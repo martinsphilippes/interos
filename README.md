@@ -38,7 +38,7 @@ Abra http://localhost:3000. A página inicial mostra o estado da configuração 
 Todas as chaves estão documentadas em `.env.example`. As variáveis `NEXT_PUBLIC_*` são embutidas no bundle do navegador em tempo de build, portanto:
 
 - só coloque nelas valores que podem ser públicos (URL e chave publicável do Supabase são públicas por design; o schema de dados não é exposto pela Data API);
-- cadastre as mesmas chaves na Vercel em **Settings > Environment Variables**, para os ambientes Production e Preview;
+- cadastre as chaves na Vercel em **Settings > Environment Variables**. As variáveis do ERP (`ERP_INTERCERT_*`) vão só em Production. Mantenha a **Deployment Protection** ligada para tudo que não é o domínio de produção: prévias e publicações antigas alcançam o mesmo banco, e as anteriores à trava de sessão não têm a proteção do acesso rápido (`docs/arquitetura.md` › Trava de sessão);
 - qualquer segredo de servidor (`DATABASE_URL`, `SESSION_COOKIE_SECRET`, chaves de API privadas) fica **sem** o prefixo `NEXT_PUBLIC_`.
 
 ## Supabase
@@ -47,7 +47,7 @@ Todas as chaves estão documentadas em `.env.example`. As variáveis `NEXT_PUBLI
 - **Coleção nova:** adicione em `COLLECTIONS` e crie uma migration com `select interos.create_doc_table('<nome>');`. Aplique no Supabase (painel → SQL Editor, CLI `supabase db push` ou MCP) **antes** do deploy.
 - **Auth:** e-mail/senha e Microsoft (provedor Azure). O navegador só autentica; o servidor troca o token pelo cookie `interos_session`. Logins são geridos pelo INTEROS (Admin → Usuários) via funções SQL restritas.
 - **Configuração no painel do Supabase** (Authentication):
-  - *URL Configuration*: Site URL = domínio de produção; Redirect URLs com `https://<domínio>/**`, `https://*-martinsphilippes.vercel.app/**` e `http://localhost:3000/**` (links de redefinição de senha e retorno do login Microsoft).
+  - *URL Configuration*: Site URL = domínio de produção; Redirect URLs só com endereços exatos: `https://<domínio de produção>/**` (e `http://localhost:3000/**` em desenvolvimento). **Sem curinga** do tipo `https://*-<time>.vercel.app/**`: qualquer pessoa cria um endereço nesse formato na Vercel, e o link de redefinição de senha entregaria a ela a sessão de quem clicasse. Prévia que precise de login entra pelo nome exato.
   - *Emails → SMTP*: configure um SMTP próprio (ex.: Resend). O SMTP padrão do Supabase só entrega para membros da equipe do projeto e tem limite baixo por hora: sem SMTP próprio, "Esqueci minha senha" e "Ativar minha conta" não chegam aos usuários.
 
 ### Banco local

@@ -18,14 +18,13 @@ import {
 import { can, canAny, resolvePermissions } from "./permissions";
 import { loadAccessDocs, permissionsForUser } from "./permission-store";
 import { ACCESS_DENIED_MESSAGE, PermissionError } from "./errors";
-import { SESSION_LOCK_MESSAGE, SESSION_LOCK_REDIRECT, lockPermissions, sessionLockApplies, type SessionVia } from "./session-lock";
-import { getErpConfig } from "../erp/config";
+import { SESSION_LOCK_MESSAGE, SESSION_LOCK_REDIRECT, lockPermissions, sessionLockApplies, sessionLockReason, type SessionVia } from "./session-lock";
 
 // Fachada única de identidade e autorização: páginas e actions importam daqui.
 export { can, canAny, canSeeHref, resolvePermissions } from "./permissions";
 export { PermissionError, AuthenticationError, BusinessError, failAction, isUserFacingError, ACCESS_DENIED_MESSAGE } from "./errors";
 export { resolvePermissionsForUser } from "./permission-store";
-export { SESSION_LOCK_MESSAGE, SESSION_LOCK_REDIRECT, type SessionVia } from "./session-lock";
+export { SESSION_LOCK_MESSAGE, SESSION_LOCK_REDIRECT, sessionLockLosses, type SessionVia } from "./session-lock";
 
 export const SESSION_COOKIE = "interos_session";
 const SESSION_DAYS = 14;
@@ -36,7 +35,7 @@ export const ACCESS_DENIED_REDIRECT = "/meu-dia?erro=sem-permissao";
 export interface CreateSessionOptions {
   /**
    * Como a identidade foi conferida: `auth` (Supabase Auth: senha, link de senha ou Microsoft) ou `demo` (acesso
-   * rápido, sem senha). Obrigatório: vai assinado no cookie e decide a trava do ERP de produção (session-lock.ts).
+   * rápido, sem senha). Obrigatório: vai assinado no cookie e decide a trava de sessão (session-lock.ts).
    */
   via: SessionVia;
   /**
@@ -51,7 +50,8 @@ export interface CreateSessionOptions {
  * (segundos). Emitido só pelo servidor depois que o Supabase Auth confirma a identidade (/api/auth/session, via
  * "auth") ou no acesso rápido do modo demonstração (via "demo"). A marca `via` está dentro do trecho assinado: não
  * dá para trocar nem retirar. Cookie emitido antes da marca existir volta com `via` indefinido e é tratado como
- * acesso rápido. Revogação: cookies emitidos antes de users.sessionsRevokedAt são recusados (authAdmin).
+ * não verificado (travado como o acesso rápido). Revogação: cookies emitidos antes de users.sessionsRevokedAt são
+ * recusados (authAdmin).
  */
 export interface SessionPayload {
   uid: string;
@@ -172,14 +172,14 @@ export const getCurrentUser = cache(async (): Promise<CurrentUser | null> => {
 });
 
 /**
- * Trava do ERP de produção (session-lock.ts): sessão que não veio de um login verificado perde as chaves do ERP e as
- * de logins/papéis/perfis enquanto o ERP configurado for o de produção. Aplicada aqui, depois das permissões do
- * perfil (inclusive no modo degradado), porque é daqui que páginas, actions, abas e menu leem o que a sessão pode.
+ * Trava de sessão (session-lock.ts): em produção, sessão que não veio de um login verificado perde as chaves do ERP e
+ * as de logins/papéis/perfis, qualquer que seja o ERP ligado. Aplicada aqui, depois das permissões do perfil
+ * (inclusive no modo degradado), porque é daqui que páginas, actions, abas e menu leem o que a sessão pode.
  */
 function withSessionLock(user: User, permissions: EffectivePermissions, via: SessionVia | undefined): CurrentUser {
-  if (!sessionLockApplies(via, getErpConfig()?.environment)) return decorate(user, permissions);
+  if (!sessionLockApplies(via, process.env.NODE_ENV === "production")) return decorate(user, permissions);
   const locked = lockPermissions(permissions);
-  return { ...decorate(user, locked.permissions), sessionLock: { reason: "acesso-rapido", keys: locked.removed } };
+  return { ...decorate(user, locked.permissions), sessionLock: { reason: sessionLockReason(via), keys: locked.removed } };
 }
 
 /** A negação veio da trava de sessão (a pessoa teria a chave num login com senha)? */

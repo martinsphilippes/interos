@@ -11,7 +11,7 @@ import { canSeeClientId } from "@/server/clients/access";
 import { ERP_LICENSE_ITEM_STATES, type ErpChangeRequest } from "@/domain/erp/types";
 import { ERP_DISPLAY_MODES } from "@/domain/erp/license";
 import type { CurrentUser, UserRef } from "@/domain/types";
-import { ErpChangeBlocked, approveLicenseChange, assertChangeEnvironment, cancelLicenseChange, getChange, processPendingErpChanges, reviewLicenseChange, sendLicenseChange, submitLicenseChange } from "./changes";
+import { ErpChangeBlocked, approveLicenseChange, cancelLicenseChange, getChange, processPendingErpChanges, reviewLicenseChange, sendLicenseChange, submitLicenseChange } from "./changes";
 import { findErpCompaniesByCnpj, linkByIdentification, linkWithCode, provisionCompany, resumeProvisioning, retryProvisioning } from "./provisioning";
 import { getErpTowerView, getErpUsageView, type ErpTowerView, type ErpUsageView } from "./tower-view";
 import { importErpCatalog } from "./catalog-store";
@@ -35,8 +35,8 @@ async function changeInScope(user: CurrentUser, changeId: string): Promise<ErpCh
   const change = await getChange(changeId);
   if (!change) throw new ErpChangeBlocked("Alteração não encontrada.", "nao_encontrada");
   await assertClient(user, change.clientId);
-  // Só alteração do ambiente do ERP ligado agora (sobra da homologação não é reaproveitada na produção).
-  assertChangeEnvironment(change);
+  // A conferência de ambiente (alteração de outro ambiente do ERP não é reaproveitada) fica em cada função que usa a
+  // alteração: sendLicenseChange, approveLicenseChange, cancelLicenseChange, retryProvisioning e resumeProvisioning.
   return change;
 }
 

@@ -12,6 +12,7 @@ const API_NAMES = { licencas: "Licenças e módulos", provisionamento: "Criaçã
 
 /** Resultado do "Testar conexão": uma linha por credencial, sem nenhum segredo (só o identificador público). */
 function ConnectionResult({ test }: { test: ErpConnectionTest }) {
+  const mainHost = test.checks[0]?.host ?? null;
   return (
     <ul className="w-full max-w-md rounded-lg border border-border px-3 py-2 text-xs" aria-live="polite">
       {test.checks.map((c) => (
@@ -25,12 +26,17 @@ function ConnectionResult({ test }: { test: ErpConnectionTest }) {
                 {c.companies === null ? " · só empresas vinculadas ao INTEROS" : ` · lista fechada de ${c.companies} empresa(s)`}
               </>
             ) : (
-              (c.message ?? "não passou.")
+              <>
+                <span className="sr-only">não passou. </span>
+                {c.message ?? "Não passou."}
+              </>
             )}
+            {/* O endereço chamado aparece quando falhou ou quando esta função usa um endereço diferente do principal. */}
+            {c.host && (!c.ok || c.host !== mainHost) ? <span className="block font-mono text-muted">{c.host}</span> : null}
           </span>
         </li>
       ))}
-      <li className="border-t border-border pt-1.5 text-muted">Este teste não grava nada. A assinatura das licenças só é provada na primeira gravação, e o segredo dos avisos, no primeiro aviso recebido do ERP.</li>
+      <li className="border-t border-border pt-1.5 text-muted">Este teste não altera nenhuma empresa. A assinatura das licenças só é provada na primeira gravação, e o segredo dos avisos, no primeiro aviso recebido do ERP.</li>
     </ul>
   );
 }
@@ -50,12 +56,13 @@ export function ErpAdminActions({ canImport, canReprocess, canTest = false, pend
           disabled={Boolean(busy)}
           onClick={async () => {
             setBusy("test");
+            setTest(null); // resultado anterior não fica na tela como se fosse deste teste
             const res = await testErpConnectionAction().catch(() => ({ ok: false as const, error: "A conexão caiu." }));
             setBusy(null);
             if (!res.ok) return void toast.error(res.error);
             setTest(res.data);
             if (res.data.ok) toast.success("O ERP aceitou as três credenciais.");
-            else toast.error("Uma ou mais credenciais não passaram. Veja o detalhe ao lado.");
+            else toast.error("Uma ou mais credenciais não passaram. Veja o detalhe abaixo dos botões.");
           }}
         >
           <PlugZap aria-hidden /> Testar conexão

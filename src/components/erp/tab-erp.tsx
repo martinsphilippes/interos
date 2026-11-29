@@ -7,10 +7,13 @@ import { ErpWorkspace, type ErpSubView, type ErpWorkspaceCaps } from "./erp-work
 import type { ProvisionDefaults } from "./erp-provision-dialog";
 
 /**
- * Aba Módulos ERP da ficha (seção operacao.clientes.erp.ver, conferida pela página). A leitura do ERP pode levar alguns
- * segundos: a aba carrega em streaming, sem segurar o resto da ficha.
+ * Aba Módulos ERP da ficha (seção operacao.clientes.erp.ver). A página já decide se a aba aparece; aqui a chave é
+ * conferida de novo antes de qualquer leitura do ERP, para a proteção não depender de quem monta o componente (sessão
+ * de acesso rápido não tem a chave: session-lock.ts). A leitura do ERP pode levar alguns segundos: a aba carrega em
+ * streaming, sem segurar o resto da ficha.
  */
 export function TabErp({ user, client, initialView }: { user: CurrentUser; client: Client; initialView?: string }) {
+  if (!can(user, "operacao.clientes.erp.ver")) return null;
   return (
     <Suspense fallback={<ErpTabSkeleton />}>
       <ErpTabContent user={user} client={client} initialView={initialView} />
@@ -21,6 +24,7 @@ export function TabErp({ user, client, initialView }: { user: CurrentUser; clien
 const SUB_VIEWS = new Set<ErpSubView>(["modulos", "torre", "historico"]);
 
 async function ErpTabContent({ user, client, initialView }: { user: CurrentUser; client: Client; initialView?: string }) {
+  if (!can(user, "operacao.clientes.erp.ver")) return null;
   const caps: ErpWorkspaceCaps = {
     userId: user.id,
     change: can(user, "operacao.clientes.erp.alterar"),

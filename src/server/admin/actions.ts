@@ -353,7 +353,10 @@ export async function updateUser(input: unknown): Promise<ActionResult<{ id: str
     };
     // Chaves adicionais conforme o que mudou (checkedIn do catálogo).
     if (current.role !== data.role) requireAlso(user, "admin.usuarios.alterar-papel");
-    if ((current.active !== false) !== data.active) requireAlso(user, "admin.usuarios.ativar");
+    // "Ativo" como a sessão entende: só `active === true` entra (documento sem o campo conta como desativado). Com
+    // `!== false`, ativar um documento sem o campo passaria sem a chave de ativar.
+    const wasActive = current.active === true;
+    if (wasActive !== data.active) requireAlso(user, "admin.usuarios.ativar");
     if ((current.baseSalary ?? null) !== (baseSalary ?? null)) requireAlso(user, "admin.usuarios.remuneracao.editar");
 
     // Invariantes no estado resultante (papel/situação/departamento do alvo mudam as permissões efetivas).
@@ -367,7 +370,7 @@ export async function updateUser(input: unknown): Promise<ActionResult<{ id: str
     const changed = Object.keys(audit.changes).map((k) => USER_FIELD_LABELS[k] ?? k);
 
     await replaceDoc<User>(COLLECTIONS.users, current, patch);
-    if ((current.active !== false) !== data.active) await syncAuthDisabled(data.id, data.active);
+    if (wasActive !== data.active) await syncAuthDisabled(data.id, data.active);
     // Desativado ou com papel alterado: derruba as sessões abertas para valer o novo acesso.
     if ((!data.active && current.active !== data.active) || current.role !== data.role) await revokeSessions(data.id);
     if (!data.active && current.active !== false) await releaseFromCentral(data.id);
@@ -388,7 +391,7 @@ export async function updateUser(input: unknown): Promise<ActionResult<{ id: str
     });
 
     revalidateUsers();
-    if (current.role !== data.role || current.departmentId !== data.departmentId || (current.active !== false) !== data.active) revalidateAccess();
+    if (current.role !== data.role || current.departmentId !== data.departmentId || wasActive !== data.active) revalidateAccess();
     return { ok: true, data: { id: data.id } };
   } catch (error) {
     return fail(error, "Não foi possível salvar o usuário");

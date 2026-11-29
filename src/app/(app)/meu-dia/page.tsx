@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { KeyRound, Lock } from "lucide-react";
-import { can, requireScreen } from "@/server/auth/session";
+import { can, requireScreen, sessionLockLosses } from "@/server/auth/session";
+import { SessionLockNotice } from "@/components/auth/session-lock-notice";
 import { getMeuDia } from "@/server/meu-dia/queries";
 import { PageContainer } from "@/components/layout/page-container";
 import { MeuDiaHeader } from "@/components/meu-dia/meu-dia-header";
@@ -34,8 +35,11 @@ export default async function MeuDiaPage({ searchParams }: { searchParams: Searc
   const scope = first(sp.escopo) === "equipe" ? "equipe" : "eu";
   const filter = parsePriorityFilter(first(sp.filtro));
   const deniedAccess = first(sp.erro) === "sem-permissao";
-  // Página fechada pela trava do acesso rápido (ERP de produção): não é falta de perfil.
-  const quickAccessLocked = first(sp.erro) === "acesso-rapido";
+  // Trava de sessão (acesso rápido): resumo do que ficou fechado para ESTA pessoa, na tela de entrada. O aviso de
+  // "tela fechada" só aparece se a sessão está mesmo travada (o parâmetro sozinho não basta).
+  const lockLosses = sessionLockLosses(user.sessionLock);
+  const sessionLocked = Boolean(user.sessionLock) && (lockLosses.erp || lockLosses.identity);
+  const quickAccessLocked = sessionLocked && first(sp.erro) === "acesso-rapido";
   // Alertas de gestão (gargalos detectados pelas regras de insights): seção própria (padrão: gestores e diretoria).
   const showInsights = can(user, "inicio.meu-dia.insights.ver");
   // Varreduras operacionais vencidas (SLA, leads sem contato, implantações atrasadas, tarefas recorrentes, resumo de
@@ -59,9 +63,10 @@ export default async function MeuDiaPage({ searchParams }: { searchParams: Searc
       {quickAccessLocked ? (
         <div role="alert" className="mb-4 flex items-start gap-2 rounded-lg border border-warning/40 bg-warning-soft px-4 py-3 text-sm text-warning-fg">
           <KeyRound className="mt-0.5 size-4 shrink-0" aria-hidden />
-          <span>Você entrou pelo acesso rápido. Com o ERP de produção ligado, a tela que você abriu pede login com e-mail e senha. Você foi trazido de volta ao Meu Dia.</span>
+          <span>A tela que você abriu pede login com senha. Você foi trazido de volta ao Meu Dia.</span>
         </div>
       ) : null}
+      {sessionLocked && user.sessionLock ? <SessionLockNotice variant="banner" reason={user.sessionLock.reason} erp={lockLosses.erp} identity={lockLosses.identity} className="mb-4" /> : null}
 
       <MeuDiaHeader data={data} filter={filter} />
 

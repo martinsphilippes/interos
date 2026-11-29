@@ -2,7 +2,7 @@ import Link from "next/link";
 import type { CurrentUser } from "@/domain/types";
 import { ERP_CHANGE_STATUS_LABELS } from "@/domain/erp/types";
 import { ERP_EVENTS_WEBHOOK_PATH, ERP_INBOUND_STATUS_LABELS } from "@/domain/erp/events";
-import { can } from "@/server/auth/session";
+import { can, sessionLockLosses } from "@/server/auth/session";
 import { getErpAdminSummary } from "@/server/erp/admin-view";
 import { resolvePortalBaseUrl } from "@/server/portal/service";
 import { Badge } from "@/components/ui/badge";
@@ -16,19 +16,19 @@ const API_LABELS = { licencas: "Licenças e módulos", provisionamento: "Criaç�
 
 /** Administração › Integrações: detalhe operacional do ERP Intercert (catálogo, fila de alterações e eventos recebidos). */
 export async function ErpAdminPanel({ user }: { user: CurrentUser }) {
-  // Trava do acesso rápido (ERP de produção): este painel não depende de nenhuma chave do ERP e mostra clientes com
-  // alteração pendente e eventos recebidos. Sessão travada não lê o resumo — só vê o aviso.
-  if (user.sessionLock) {
+  // Trava de sessão (acesso rápido): quem perdeu o ERP nesta sessão vê só o aviso. Isto é a explicação, não a
+  // proteção: os dados de clientes são retidos em getErpAdminSummary pela chave do ERP de quem pediu.
+  if (user.sessionLock && sessionLockLosses(user.sessionLock).erp) {
     return (
       <Card className="mt-5">
         <CardContent className="flex flex-col gap-3 p-5 text-sm">
           <p className="label-caps">ERP Intercert · módulos por empresa</p>
-          <SessionLockNotice />
+          <SessionLockNotice reason={user.sessionLock.reason} erp identity={false} />
         </CardContent>
       </Card>
     );
   }
-  const [s, base] = await Promise.all([getErpAdminSummary(), resolvePortalBaseUrl()]);
+  const [s, base] = await Promise.all([getErpAdminSummary(user), resolvePortalBaseUrl()]);
   const { integration } = s;
   return (
     <Card className="mt-5">
@@ -76,7 +76,11 @@ export async function ErpAdminPanel({ user }: { user: CurrentUser }) {
           <p className="text-muted">Catálogo ainda não importado neste ambiente.</p>
         ) : null}
 
-        {integration.configured ? (
+        {integration.configured && !s.customerData ? (
+          <p className="text-xs text-muted">Seu perfil não inclui os Módulos ERP dos clientes: as empresas vinculadas, as alterações em andamento e os avisos recebidos não aparecem aqui.</p>
+        ) : null}
+
+        {integration.configured && s.customerData ? (
           <section>
             <h3 className="mb-1 text-xs font-semibold uppercase tracking-wide text-muted">
               Empresas vinculadas: {s.linked} · alterações em andamento: {s.pending.length}
@@ -111,7 +115,7 @@ export async function ErpAdminPanel({ user }: { user: CurrentUser }) {
               <h3 className="text-xs font-semibold uppercase tracking-wide text-muted">Avisos do ERP na hora</h3>
               {integration.events ? <Badge variant="success" size="sm">Recebendo</Badge> : <Badge variant="warning" size="sm">Desligados</Badge>}
               <span className="text-xs text-muted">
-                {s.events?.lastReceivedAt ? `último em ${fmtDateTime(s.events.lastReceivedAt)}` : "nenhum recebido ainda"}
+                {!s.customerData ? "" : s.events?.lastReceivedAt ? `último em ${fmtDateTime(s.events.lastReceivedAt)}` : "nenhum recebido ainda"}
                 {s.events?.staleCompanies ? ` · ${s.events.staleCompanies} empresa(s) com o aviso diário de licença sem novidade (informativo)` : ""}
               </span>
             </div>

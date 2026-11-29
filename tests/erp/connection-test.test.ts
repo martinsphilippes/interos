@@ -1,7 +1,8 @@
 /**
- * "Testar conexão" (src/server/erp/connection-test.ts): confere as três credenciais no ERP sem gravar nada — uma
+ * "Testar conexão" (src/server/erp/connection-test.ts): confere as três credenciais no ERP sem alterar empresa — uma
  * chamada GET /api/interos/v1/status por credencial, cada uma com o próprio token; credencial recusada, de outra
- * função, sem assinatura (licenças) ou não configurada vira uma linha com a explicação; nenhum segredo no resultado.
+ * função, sem a permissão que o INTEROS usa, sem assinatura (licenças), com assinatura onde o INTEROS não assina
+ * (provisionamento) ou não configurada vira uma linha com a explicação; nenhum segredo no resultado.
  */
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { setErpFetch } from "@/server/erp/http";
@@ -24,7 +25,23 @@ interface Call {
 }
 
 /** ERP simulado: identifica a credencial pelo token, como a rota de status do ERP. */
-function fakeErp(clients: Record<string, { status?: number; familia?: string; assinaturaExigida?: boolean; empresas?: string[] | null } | "network">) {
+const SCOPES: Record<string, string[]> = {
+  licencas: ["erp.license.read", "erp.license.write", "erp.modules.read", "erp.modules.write", "erp.usage.read"],
+  provisionamento: ["provisionamento:leitura", "provisionamento:escrita"],
+  torre: ["torre:resumo"],
+};
+
+interface FakeClient {
+  status?: number;
+  /** Corpo cru para respostas fora do contrato (página de erro da hospedagem, outro serviço). */
+  raw?: string;
+  familia?: string;
+  escopos?: string[];
+  assinaturaExigida?: boolean;
+  empresas?: string[] | null;
+}
+
+function fakeErp(clients: Record<string, FakeClient | "network">) {
   const calls: Call[] = [];
   setErpFetch(async (url, init) => {
     const token = String((init.headers as Record<string, string>).authorization ?? "").replace(/^Bearer /, "");
@@ -33,8 +50,9 @@ function fakeErp(clients: Record<string, { status?: number; familia?: string; as
     const client = clients[id];
     if (client === "network") throw new TypeError("fetch failed");
     if (!client) return new Response(JSON.stringify({ erro: { codigo: "credencial_invalida", mensagem: "Credencial inválida." }, requestId: "r" }), { status: 401, headers: { "content-type": "application/json" } });
-    if (client.status && client.status !== 200) return new Response(JSON.stringify({ erro: { codigo: "nao_configurado", mensagem: "Não configurado." }, requestId: "r" }), { status: client.status, headers: { "content-type": "application/json" } });
-    return new Response(JSON.stringify({ situacao: "ok", versao: "v1", cliente: { id, nome: id, familia: client.familia, escopos: ["x:leitura"], empresas: client.empresas ?? null, assinaturaExigida: client.assinaturaExigida ?? false }, horarioServidor: "2026-11-29T12:00:00.000Z", requestId: "r" }), { status: 200, headers: { "content-type": "application/json" } });
+    if (client.raw !== undefined) return new Response(client.raw, { status: client.status ?? 200, headers: { "content-type": "text/html" } });
+    if (client.status && client.status !== 200) return new Response(JSON.stringify({ erro: { codigo: "servico_nao_configurado", mensagem: "Não configurado." }, requestId: "r" }), { status: client.status, headers: { "content-type": "application/json" } });
+    return new Response(JSON.stringify({ situacao: "ok", versao: "v1", cliente: { id, nome: id, familia: client.familia, escopos: client.escopos ?? SCOPES[client.familia ?? ""] ?? [], empresas: client.empresas ?? null, assinaturaExigida: client.assinaturaExigida ?? false }, horarioServidor: "2026-11-29T12:00:00.000Z", requestId: "r" }), { status: 200, headers: { "content-type": "application/json" } });
   });
   return calls;
 }
@@ -106,7 +124,61 @@ describe("testar conexão com o ERP", () => {
     expect(calls).toHaveLength(2);
     expect(res.checks[0].message).toMatch(/não está configurada do lado dele/);
     expect(res.checks[1].message).toMatch(/endereço ou rede/);
-    expect(res.checks[2].message).toBe("Credencial não configurada no INTEROS.");
+    expect(res.checks[2].message).toBe("Credencial desta API do ERP não configurada.");
+  });
+
+  it("ERP fora do ar (5xx sem o envelope do contrato) não é confundido com 'integração não configurada'", async () => {
+    fakeErp({ ...ALL_OK, "interos-lic-prd": { status: 503, raw: "<html>Service Unavailable</html>" } });
+    const res = await testErpConnection();
+    expect(res.checks[0].ok).toBe(false);
+    expect(res.checks[0].message).toMatch(/indisponível agora \(respondeu 503\)/);
+    expect(res.checks[0].message).not.toMatch(/não está configurada/);
+    expect(res.checks[0].host).toBe("erp.example");
+  });
+
+  it("endereço que responde 200 sem ser a rota de status do ERP: ninguém 'aceitou' nada", async () => {
+    fakeErp({ ...ALL_OK, "interos-prov-prd": { raw: "<html>outra coisa</html>" }, "interos-torre-prd": { raw: "" } });
+    const res = await testErpConnection();
+    expect(res.checks.map((c) => c.ok)).toEqual([true, false, false]);
+    for (const c of res.checks.slice(1)) {
+      expect(c.message).toMatch(/não como a rota de status do ERP/);
+      expect(c.credentialId).toBeNull();
+    }
+  });
+
+  it("credencial aceita mas sem a permissão que o INTEROS usa não passa, e diz qual falta", async () => {
+    fakeErp({
+      "interos-lic-prd": { familia: "licencas", assinaturaExigida: true, escopos: ["erp.license.read", "erp.modules.read", "erp.usage.read"] },
+      "interos-prov-prd": { familia: "provisionamento", escopos: ["provisionamento:leitura"] },
+      "interos-torre-prd": { familia: "torre", escopos: ["torre:resumo"] },
+    });
+    const res = await testErpConnection();
+    expect(res.checks.map((c) => c.ok)).toEqual([false, false, true]);
+    expect(res.checks[0].message).toMatch(/falta nela a permissão erp\.license\.write/);
+    expect(res.checks[1].message).toMatch(/provisionamento:escrita/);
+  });
+
+  it("INTEROS só de leitura (sem o segredo de assinatura) não exige a permissão de gravar licença", async () => {
+    delete process.env.ERP_INTERCERT_SEGREDO_ASSINATURA;
+    fakeErp({ ...ALL_OK, "interos-lic-prd": { familia: "licencas", assinaturaExigida: false, escopos: ["erp.license.read", "erp.modules.read", "erp.usage.read"] } });
+    const res = await testErpConnection();
+    expect(res.checks[0].ok).toBe(true);
+  });
+
+  it("provisionamento com assinatura exigida não passa (o INTEROS não assina criar nem vincular); na Torre não atrapalha", async () => {
+    fakeErp({ ...ALL_OK, "interos-prov-prd": { familia: "provisionamento", assinaturaExigida: true }, "interos-torre-prd": { familia: "torre", assinaturaExigida: true } });
+    const res = await testErpConnection();
+    expect(res.checks.map((c) => c.ok)).toEqual([true, false, true]);
+    expect(res.checks[1].message).toMatch(/não assina a criação nem o vínculo/);
+  });
+
+  it("token com caractere invisível (copiar e colar) é apontado como configuração, sem chamar a rede", async () => {
+    process.env.ERP_INTERCERT_CREDENCIAL_TORRE = "interos-torre-prd.SEGREDO\u200b-TORRE";
+    const calls = fakeErp(ALL_OK);
+    const res = await testErpConnection();
+    expect(res.checks[2].ok).toBe(false);
+    expect(res.checks[2].message).toMatch(/espaço ou caractere invisível/);
+    expect(calls).toHaveLength(2);
   });
 
   it("lista fechada de empresas (homologação) aparece como quantidade; origem própria por função é respeitada", async () => {

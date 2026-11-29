@@ -63,8 +63,8 @@ export default async function ClientePage({ params, searchParams }: { params: Pa
 
   const sections = clientSectionAccess(user);
   const caps = clientCapabilities(user);
-  // Trava do acesso rápido (ERP de produção): quem teria a aba Módulos ERP continua vendo a aba, com o aviso no lugar
-  // do conteúdo — o TabErp não é montado e nada do ERP é lido (`sections.erp` segue falso).
+  // Trava de sessão (acesso rápido): quem teria a aba Módulos ERP continua vendo a aba, com o aviso no lugar do
+  // conteúdo — o TabErp não é montado e nada do ERP é lido (`sections.erp` segue falso, e o TabErp confere de novo).
   const erpLocked = !sections.erp && Boolean(user.sessionLock?.keys.has("operacao.clientes.erp.ver"));
   const tabOpen = (key: ClientTab) => sections[key] || (key === "erp" && erpLocked);
   const visibleTabs = CLIENT_TABS.map((t) => t.key).filter(tabOpen);
@@ -180,7 +180,7 @@ export default async function ClientePage({ params, searchParams }: { params: Pa
     ),
     tarefas: <TabTarefas data={data} canCreate={caps.createTask} />,
     // Módulos ERP: lê o ERP só quando a aba está aberta (streaming, sem segurar a ficha).
-    erp: erpLocked ? <SessionLockNotice /> : <TabErp user={user} client={data.client} initialView={typeof query.vista === "string" ? query.vista : undefined} />,
+    erp: erpLocked && user.sessionLock ? <SessionLockNotice reason={user.sessionLock.reason} erp identity={false} /> : <TabErp user={user} client={data.client} initialView={typeof query.vista === "string" ? query.vista : undefined} />,
   };
 
   return (

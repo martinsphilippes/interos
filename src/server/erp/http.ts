@@ -186,6 +186,11 @@ export async function erpRequest<T>(request: ErpRequest): Promise<ErpResponse<T>
   if (!config) throw new ErpError({ api: request.api, status: 0, code: "not_configured", message: "Integração com o ERP não configurada (URL ou ambiente ausentes).", requestId, kind: "not_configured" });
   const credential = credentialFor(request.api, config);
   if (!credential) throw new ErpError({ api: request.api, status: 0, code: "not_configured", message: "Credencial desta API do ERP não configurada.", requestId, kind: "not_configured" });
+  // Caractere fora do ASCII visível (ex.: espaço invisível de copiar e colar) faria o fetch falhar antes de sair, e a
+  // falha pareceria "rede", repetida à toa. É configuração errada: diz isso, sem tentar.
+  if (!/^[\x21-\x7e]+$/.test(credential)) {
+    throw new ErpError({ api: request.api, status: 0, code: "not_configured", message: "A credencial desta API do ERP tem espaço ou caractere invisível: grave a variável de novo.", requestId, kind: "not_configured" });
+  }
   if (request.sign && !config.licenseSigningSecret) {
     throw new ErpError({ api: request.api, status: 0, code: "not_configured", message: "Segredo de assinatura das licenças não configurado.", requestId, kind: "not_configured" });
   }

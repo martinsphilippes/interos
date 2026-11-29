@@ -669,35 +669,62 @@ cada módulo passa capacidades calculadas no servidor aos Client Components (`Sa
 `FinanceAccessProvider`, `MarketingAccessProvider`, props `capabilities`). Salvar perfil/exceção/módulos revalida o
 layout: o menu muda na próxima navegação.
 
-### Sessão de acesso rápido × ERP de produção (trava de sessão)
+### Trava de sessão: acesso rápido sem ERP e sem gestão de logins
 
 O cookie de sessão guarda, dentro do trecho assinado, **como a sessão foi criada** (`via`): `auth` quando o Supabase
 Auth conferiu a identidade (`/api/auth/session`: senha, link de senha ou Microsoft) e `demo` no acesso rápido da tela
 de login (`NEXT_PUBLIC_DEMO_MODE`). `createSession` exige a marca; cookie emitido antes dela existir volta sem `via` e
-é tratado como acesso rápido (na dúvida, fecha).
+é tratado como não verificado (na dúvida, fecha).
 
-Enquanto o ERP configurado for o de **produção** (`ERP_INTERCERT_AMBIENTE=producao` com URL válida), toda sessão que não
-seja `auth` perde, em `getCurrentUser`, um conjunto fixo de chaves (`src/server/auth/session-lock.ts`):
+Em produção (`NODE_ENV=production`, o que inclui toda publicação na Vercel), toda sessão que não seja `auth` perde, em
+`getCurrentUser`, um conjunto fixo de chaves (`src/server/auth/session-lock.ts`):
 
 - **ERP**: `operacao.clientes.erp*`, `admin.empresas-erp.ver` e `admin.integracoes.erp-*` — ver, alterar, aprovar,
   criar empresa, Torre, catálogo, reenvio e teste de conexão;
-- **logins, papéis e perfis**: `admin.usuarios.criar`, `.redefinir-senha`, `.ativar`, `.alterar-papel` e
-  `admin.acessos.gerir`. Sem isso a trava seria contornável em dois cliques: a sessão de acesso rápido de um
-  administrador criaria um usuário com senha (ou trocaria a senha de um administrador, reativaria uma conta antiga,
-  promoveria a própria conta) e entraria de novo como login verificado.
+- **logins, papéis e perfis**: `admin.usuarios.criar`, `.redefinir-senha`, `.ativar`, `.excluir`, `.alterar-papel` e
+  `admin.acessos.gerir`.
+
+A trava **não depende do ambiente do ERP** (nem de haver ERP ligado), por três motivos:
+
+1. Um login fabricado é para sempre. Se a metade de logins só valesse "com o ERP em produção", qualquer visitante
+   criaria um usuário com senha (ou trocaria a senha de um administrador) **antes** da virada e usaria esse login
+   depois — o `/api/auth/session` não tem como saber como uma senha passou a existir.
+2. `ERP_INTERCERT_AMBIENTE` é só um rótulo. Com a trava amarrada a ele, `homologacao` apontando para o endereço de
+   produção abriria o ERP de produção ao acesso rápido.
+3. Desligar a integração não pode reabrir a gestão de logins.
 
 Como páginas, actions, abas, menu e mapa de rotas leem `user.permissions`, a máscara num ponto só cobre tudo. A trava é
-por **sessão**, não por pessoa: quem entra com e-mail e senha tem o que o perfil concede. Em homologação ou com a
-integração desligada nada muda. O que foi retirado fica em `CurrentUser.sessionLock.keys` e serve só para explicar:
-mensagem própria nas actions (`SESSION_LOCK_MESSAGE`), aviso próprio no Meu Dia (`?erro=acesso-rapido`), faixa no topo
-das telas, aviso no lugar da aba Módulos ERP e do painel do ERP em Integrações (que não depende de chave do ERP e por
-isso confere `sessionLock` direto). Rotinas e webhooks não passam por sessão e não são afetados.
+por **sessão**, não por pessoa: quem entra com e-mail e senha (ou Microsoft) tem o que o perfil concede. Fora de
+produção (`next dev` e testes) ela não vale, para o desenvolvimento local sem o Supabase Auth.
 
-O que a trava **não** esconde: os registros que o INTEROS já guardou a partir do ERP e que aparecem em telas sem chave
-do ERP (linha do tempo do cliente, tarefas e notificações com textos como "Pediram <módulo> no ERP"). Ela fecha as telas
-e todas as chamadas ao ERP, não esse rastro. Saída de emergência: tirar `ERP_INTERCERT_URL` (ou voltar o ambiente para
-`homologacao`) e publicar desliga a integração e, com ela, a trava. Testes: `tests/auth/session-lock.test.ts` (inclui
-"toda chave do catálogo que fala de ERP está na lista") e `tests/auth/session-cookie.test.ts`.
+O que foi retirado fica em `CurrentUser.sessionLock` (`reason`: `acesso-rapido` ou `sessao-antiga`; `keys`) e serve só
+para explicar: mensagem própria nas actions (`SESSION_LOCK_MESSAGE`), aviso de entrada no Meu Dia, aviso no lugar da aba
+Módulos ERP, do painel do ERP em Integrações e no topo de Usuários. Os avisos citam só a metade que a pessoa perdeu
+(`src/lib/session-lock-text.ts`). Proteção e explicação são separadas: o painel do ERP em Integrações (tela sem chave
+do ERP) só recebe dados de clientes se quem pediu tem `operacao.clientes.erp.ver` (`getErpAdminSummary`), e o
+`TabErp` confere a mesma chave antes de ler o ERP. Rotinas e webhooks não passam por sessão e não são afetados.
+
+O que a trava **não** esconde (dados do INTEROS em telas sem chave do ERP):
+
+- o catálogo de módulos importado do ERP, em Gestão de Produtos (nomes e situação de venda; nenhum dado de cliente);
+- o que o INTEROS já registrou a partir do ERP na linha do tempo, nas tarefas e nas notificações do cliente — inclusive
+  o antes e depois de cada alteração de módulos, o motivo, os limites atingidos e os pedidos de módulo.
+
+Limites, que a trava não resolve sozinha:
+
+- **O resto do INTEROS continua aberto** a qualquer visitante enquanto o acesso rápido estiver ligado (clientes,
+  financeiro, contratos…). A trava cobre o ERP e a porta para fabricar logins; a proteção completa é desligar o
+  acesso rápido.
+- **Outras publicações com o mesmo banco**: uma publicação anterior a esta versão não tem a trava. A proteção de
+  publicações da Vercel (Deployment Protection) precisa continuar ligada para todo endereço que não seja o domínio de
+  produção, e não se publica de novo um commit anterior à trava (ver o roteiro em `docs/central-de-produtos.md` §20).
+- **Senha conhecida de mais gente**: o login por senha vale o que a senha vale. Os logins do seed nasceram com a
+  mesma senha; cada pessoa que opera o ERP precisa de uma senha só dela.
+- **Link de senha**: o Supabase só pode redirecionar para endereços exatos do INTEROS (sem curinga), ou um link de
+  redefinição poderia entregar a sessão a outro site (README › Supabase).
+
+Testes: `tests/auth/session-lock.test.ts` (regra, caminho real do clique ao cookie, toda action do ERP recusada, toda
+chave que guarda função de `src/server/erp` na lista) e `tests/auth/session-cookie.test.ts`.
 
 ### Administração de acessos (`/admin/usuarios`)
 - Abas `?aba=usuarios|perfis|modulos`. **Perfis e acessos**: árvore Módulo › Tela › Seção › Ação com Padrão/Permitir/Negar

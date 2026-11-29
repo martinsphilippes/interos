@@ -204,7 +204,7 @@ describe("desligamento com pendência", () => {
     erp.companies.get(COMPANY_A)!.blockers.delete("compras.pedidos");
   });
 
-  it("virada de ambiente: alteração que sobrou do outro ambiente não é aprovada, cancelada nem enviada por id", async () => {
+  it("virada de ambiente: alteração aguardando aprovação que sobrou do outro ambiente não é aprovada nem cancelada", async () => {
     const base = (await licenseOf(CLIENT_A))!.issuedVersion;
     erp.companies.get(COMPANY_A)!.blockers.set("compras.pedidos", [{ key: "open_orders", label: "Pedidos de compra abertos", count: 2 }]);
     const change = await submitLicenseChange({ clientId: CLIENT_A, draft: [{ code: "05.04", state: "inactive" }], baseVersion: base, reason: "Sobra da homologação", actor: ANA, canApprove: false });
@@ -213,19 +213,12 @@ describe("desligamento com pendência", () => {
     // O INTEROS passa a apontar para a produção: a alteração (de homologação) não pode ser reaproveitada.
     process.env.ERP_INTERCERT_AMBIENTE = "producao";
     try {
-      expect(await blocked(approveLicenseChange(change.id, BRUNO))).toBe("estado_invalido");
-      expect(await blocked(cancelLicenseChange(change.id, BRUNO, "Virada de ambiente"))).toBe("estado_invalido");
-      // Mesmo se estivesse aguardando sincronização ("Tentar de novo" e reenvio por id).
-      await update<ErpChangeRequest>(COLLECTIONS.erpChangeRequests, change.id, { status: "falhou" });
-      expect(await blocked(sendLicenseChange(change.id))).toBe("estado_invalido");
-      // A rotina do ambiente novo não enxerga alteração do outro.
-      const swept = await processPendingErpChanges(new Date(Date.now() + 30 * 86_400_000), 50, { includeUnscheduled: true });
-      expect(swept.attempted).toBe(0);
+      // Pela mensagem, e não só pelo código: sem a guarda, aprovar pararia em "sem vínculo" e cancelar passaria.
+      expect((await blockedError(approveLicenseChange(change.id, BRUNO))).message).toMatch(/outro ambiente do ERP/);
+      expect((await blockedError(cancelLicenseChange(change.id, BRUNO, "Virada de ambiente"))).message).toMatch(/outro ambiente do ERP/);
     } finally {
       process.env.ERP_INTERCERT_AMBIENTE = "homologacao";
-      await update<ErpChangeRequest>(COLLECTIONS.erpChangeRequests, change.id, { status: "aguardando_aprovacao" });
     }
-    // Nada foi ao ERP enquanto o ambiente era outro.
     expect(erp.calls.length).toBe(callsBefore);
     expect((await getChange(change.id))?.status).toBe("aguardando_aprovacao");
     // De volta ao ambiente dela, segue o fluxo normal.
@@ -249,6 +242,36 @@ describe("falha e retomada sem duplicar", () => {
     const puts = putsOf(change.id);
     expect(puts.length).toBeGreaterThanOrEqual(1);
     expect(new Set(puts.map((p) => JSON.stringify(p.body))).size).toBe(1);
+  });
+
+  it("virada de ambiente: alteração aguardando sincronização (com retrato) não é reenviada ao ERP do outro ambiente", async () => {
+    const base = (await licenseOf(CLIENT_A))!.issuedVersion;
+    erp.failNextPut("network");
+    // Uma unidade livre qualquer (o teste devolve a unidade no fim: cancela em vez de aplicar).
+    const [[unit]] = await spareUnits(CLIENT_A, COMPANY_A);
+    const change = await submitLicenseChange({ clientId: CLIENT_A, draft: [{ code: unit, state: "active" }], baseVersion: base, reason: "Sobra da homologação com retrato", actor: ANA, canApprove: false });
+    expect(change.status).toBe("falhou");
+    expect(change.snapshot).not.toBeNull(); // é o corpo que seria reenviado
+    const putsBefore = putsOf(change.id).length;
+    const callsBefore = erp.calls.length;
+    process.env.ERP_INTERCERT_AMBIENTE = "producao";
+    try {
+      // "Tentar de novo" e o reenvio por id: recusados pela guarda de ambiente (o retrato existe, então nada mais barraria).
+      expect((await blockedError(sendLicenseChange(change.id))).message).toMatch(/outro ambiente do ERP/);
+      expect((await blockedError(cancelLicenseChange(change.id, BRUNO, "Virada de ambiente"))).message).toMatch(/outro ambiente do ERP/);
+      // A rotina do ambiente novo não enxerga alteração do outro, nem com "reenviar agora".
+      await processPendingErpChanges(new Date(Date.parse(change.nextAttemptAt!) + 86_400_000), 50, { includeUnscheduled: true });
+    } finally {
+      process.env.ERP_INTERCERT_AMBIENTE = "homologacao";
+    }
+    // Nada foi ao ERP enquanto o ambiente era outro, e a alteração continua como estava.
+    expect(erp.calls.length).toBe(callsBefore);
+    expect(putsOf(change.id).length).toBe(putsBefore);
+    expect((await getChange(change.id))?.status).toBe("falhou");
+    // De volta ao ambiente dela, volta a poder ser usada (aqui: cancelada, para não gastar a unidade livre).
+    expect((await cancelLicenseChange(change.id, BRUNO, "Fim do teste de ambiente")).status).toBe("cancelada");
+    expect((await licenseOf(CLIENT_A))?.openChangeId).toBeNull();
+    expect(putsOf(change.id).length).toBe(putsBefore);
   });
 
   it("empresa ocupada no ERP (license_busy) é temporário: nova tentativa aplica", async () => {

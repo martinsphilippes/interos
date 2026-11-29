@@ -15,7 +15,7 @@ export async function demoSignInAction(input: unknown): Promise<ActionResult<{ u
   if (!parsed.success) return { ok: false, error: "Usuário inválido." };
   try {
     const user = await resolveDemoUser(parsed.data.userId);
-    // Marca "demo": sem senha conferida. Com o ERP de produção ligado, esta sessão fica sem o ERP (session-lock.ts).
+    // Marca "demo": sem senha conferida. Esta sessão fica sem o ERP e sem gestão de logins/papéis/perfis (session-lock.ts).
     return { ok: true, data: await createSession(user.id, { via: "demo" }) };
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message : "Não foi possível entrar." };
