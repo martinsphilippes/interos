@@ -66,6 +66,12 @@ shell próprios, destino por público, recorte por escritório, projeção expl�
 por escritório. O que muda é o lugar da identidade: fora de `users`. É uma segunda coleção de pessoas, não um segundo
 sistema de autenticação nem de permissões; é o preço da falha fechada, e acho que vale.
 
+O sistema por trás do mock mostra na prática o risco do desenho A. Lá o contador é um usuário comum com a chave
+"Usuário contador" no cadastro; o menu do contador aparece conforme os apps ligados ao usuário, mas as rotas
+`/accountant/*` não têm guarda: o painel de certificados abre sem o app liberado, e as telas de Notas liberam a tela
+quando a consulta de permissão falha (`01`, seções de shell e defeitos). É exatamente a classe de erro que o desenho B
+elimina por construção.
+
 ### 1.3 Como o desenho B funciona
 
 **Identidade.** `partner_users` guarda a pessoa externa (nome, e-mail, situação, revogação). O login continua no
@@ -391,7 +397,9 @@ CNPJ do escritório? quem pode trocar a conta?).
 tem IA de verdade (resposta fixa), anuncia 1 e 3 créditos mas cobra pelo custo da habilidade (5, 10, 3 ou 7; no código,
 3 fixos com anexo, senão o custo da habilidade) e mistura assunto e habilidade. **Recomendo:** razão de créditos transacional com custos em configuração, reserva antes da
 chamada e estorno em falha, crédito por evento confirmado uma vez só; anexos no armazenamento existente com cota
-própria; conversa por escritório e por cliente vinculado. **Preciso:** quem paga os créditos; se 1, 3, +50 e +200 valem;
+própria; conversa por escritório e por cliente vinculado; habilidades cadastradas pela equipe interna, como no mock
+(que tem tela interna de skills com custo de 1 a 10 créditos e prompt de sistema). **Preciso:** quem paga os créditos;
+se 1, 3, +50 e +200 valem;
 cota grátis mensal; modelo.
 
 **D12. Extrator Windows.** Nada no Interos nem no ERP. **Recomendo:** esconder a opção até existir componente oficial
@@ -458,6 +466,8 @@ Notas
   é o civil corrente ou os três últimos meses fechados?
 - **D-N8** Download de XMLs: nome do ZIP e das pastas, eventos (cancelamento, carta de correção) e notas de entrada
   entram?
+- **D-N9** No mock, a equipe interna libera planos por usuário (tela interna do Notas). O portal propõe liberar por
+  escritório, como política comercial. Vale?
 
 Financeiro do escritório
 
