@@ -1,0 +1,164 @@
+# Portal do Contador — Matriz mock × existente
+
+Situação: etapa 1, antes da fundação. Esta matriz é mantida até a entrega (spec §4, item 5, e §5): cada PR de
+submódulo atualiza as linhas que tocou.
+
+Como ler:
+
+- **Onde existe:** Interos (este repositório), ERP (Intercert ERP, somente leitura para nós) ou nenhum.
+- **Decisão:** reutilizar (usa como está), complementar (existe em parte; estender), integrar por API (o dado ou a
+  regra é do ERP), implementar (não existe), não fazer.
+- **Regra vem de:** onde está a regra de negócio que vale (spec, mock, Interos, ERP ou decisão pendente).
+- **Status:** `fundação` (entra na fundação), `pronto` (sem bloqueio além de especificar e codar), `decisão Dn`
+  (espera resposta da spec §6), `ERP Pn` (espera rota nova do ERP; fichas em `contrato-erp-contabil.md`),
+  `indisponível` (fica desligado e identificado).
+
+Evidências de cada linha: `01-inventario-mock.md` (o que o mock mostra), `04-inventario-repositorio.md` (o que o código
+tem, com arquivo:linha) e `03-especificacao.md` (chaves, rotas e submódulos).
+
+---
+
+## 1. Tela do mock → rota no Interos → submódulo → fonte de dados → status
+
+| Tela do mock | Rota no mock | Rota no Interos | Submódulo | Fonte de dados | Status |
+| --- | --- | --- | --- | --- | --- |
+| Boas-vindas e tour | `/` | sem tela; tour no Perfil | `escritorio` | — | fundação (tour opcional) |
+| Visão geral | `/accountant/overview` | `/portal-contador` | `escritorio` | resumos de cada submódulo, da mesma fonte das telas de origem | fundação (só o bloco do escritório); blocos chegam com cada submódulo |
+| Licenças | `/accountant/licenses` | `/portal-contador/licencas` | `licencas` | `client_products` + `contracts` (e `erp_licenses`) dos clientes vinculados | pronto; janela de vencimento em D-L1 |
+| Minhas comissões | `/accountant/commissions` | `/portal-contador/comissoes` | `comissoes` | motor de comissões do Interos com beneficiário escritório; aba Certificação do ERP | decisão D4; aba Certificação decisão D1 |
+| Meus planos | `/accountant/plans` | `/portal-contador/notas/planos` | `notas` | `product_packages` + política comercial do escritório (nova) | decisão D9, D-N1 |
+| Assistente de IA | `/accountant/ai-assistant` | `/portal-contador/assistente` | `assistente` | provedor de IA do Interos + conversas e créditos novos | decisão D11 |
+| Dashboard de certificados | `/accountant/certificates/dashboard` | `/portal-contador/certificados/painel` | `certificados` | ERP (sem API hoje) | decisão D1 |
+| Certificados digitais (validades, Bird ID, vendas, agendamentos) | `/accountant` | `/portal-contador/certificados` | `certificados` | ERP (sem API hoje) | decisão D1 |
+| Vender certificado (modal) | `/accountant` | ação em `/portal-contador/certificados` | `certificados` | ERP (sem API hoje) | decisão D1 |
+| Clientes (carteira) | `/accountant/clients` | `/portal-contador/clientes` | `carteira` | `clients` + vínculo escritório ↔ cliente (novo) + `leads` | fundação (vínculo); tela no submódulo 2 |
+| Importação de clientes | `/accountant/clients/import` | `/portal-contador/clientes/importar` | `carteira` | `clients` + vínculo; revisão antes de gravar (nova) | pronto |
+| Meus Clientes (Notas) | `/accountant/notas/clients` | `/portal-contador/notas/clientes` | `notas` | vínculo + ERP (`/v1/empresas`) + contrato e cobrança do Interos | decisão D9, D10 |
+| Módulos do cliente (modal) | `/accountant/notas/clients` | ação em Clientes Notas | `notas` | ERP v2 (licença) + limite por contrato (novo) | decisão D9 |
+| Vender plano (modal) | `/accountant/notas/clients` | ação em Clientes Notas | `notas` | `product_packages`, `contracts`, cobranças do Interos | decisão D9, D10, D-N3 |
+| Vendas de Planos | `/accountant/notas/plan-sales` | `/portal-contador/notas/vendas` | `notas` | contratos e cobranças do Interos | decisão D10 |
+| Acessar como cliente | `/accountant/notas/client/*` | a definir | `acesso-delegado` | ERP (sessão delegada não existe) | ERP P6; D-N4, D-N5 |
+| Notas dos Clientes | `/accountant/notas/invoices` | `/portal-contador/notas/documentos` | `notas-dados` | ERP Torre fiscal (agregados hoje) | ERP P2 |
+| Dashboard Financeiro | `/accountant/notas/financial` | `/portal-contador/notas/painel` | `notas` | cobranças, margens e comissões do Interos, recortadas pelo escritório | decisão D10 |
+| DRE dos Clientes | `/accountant/notas/financial/dre` | `/portal-contador/notas/dre` | `notas-dados` | ERP Torre financeiro (DRE por grupo hoje) | função cliente nova; ERP P8 para conta e mês; D-N7 |
+| Financeiro dos Clientes | `/accountant/notas/financial/clients` | `/portal-contador/notas/financeiro-clientes` | `notas-dados` | ERP Torre financeiro (posição e aging hoje) | ERP P1 |
+| Financeiro do Escritório | `/accountant/notas/financial/office` | `/portal-contador/financeiro` | `financeiro-escritorio` | coleção própria do escritório (nova) | decisão D-F1, D-F2 |
+| Minha Chave PIX | `/accountant/notas/financial/pix` (oculta no menu) | `/portal-contador/pix` | — | — | indisponível (D10) |
+| Download XMLs | `/accountant/notas/reports/xml` | `/portal-contador/notas/xml` | `notas-dados` | ERP (pacote mensal existe só como tela e serviço) | ERP P3, P4; D-N8 |
+| Configurar senha | `/accountant/notas/settings/password` | `/portal-contador/perfil?aba=seguranca` | `escritorio` | Supabase Auth (senha do próprio portal) | fundação |
+| Perfil | menu do usuário | `/portal-contador/perfil` | `escritorio` | `partner_users` | fundação |
+| Equipe do escritório | não existe no mock | `/portal-contador/equipe` | `escritorio` | `partner_memberships` | fundação, se D-A1 |
+| Administração › Parceiros (interno) | não existe no mock | `/admin/parceiros` | módulo interno `admin` | `partner_offices`, `partner_users`, `partner_memberships`, `partner_client_links` | fundação |
+
+---
+
+## 2. Função por função
+
+### 2.1 Entrada, shell e acesso
+
+| Função | Onde existe | Decisão | Regra vem de | Observação |
+| --- | --- | --- | --- | --- |
+| Login por e-mail e senha | Interos (`/login`, Supabase Auth) | complementar | Interos | destino por público decidido no servidor |
+| Login com Microsoft | Interos (provedor `azure`) | decisão D-A4 | — | depende do aplicativo no Entra ID aceitar contas de fora |
+| Primeiro acesso e recuperação de senha | Interos (`/ativar-conta`, `/redefinir-senha`) | complementar | Interos | hoje vão fixos para `/meu-dia` |
+| Convite | nenhum (só senha digitada pelo administrador) | implementar | spec §1 | login sem senha + mensagem pelos canais do `sendOrRecord` |
+| Desligamento e revogação | Interos (usuário inteiro) | complementar | spec §1 | revogação por vínculo, conferida a cada requisição |
+| Escritório ativo e seletor | nenhum | implementar | spec §1 | cookie do parceiro com `oid`, autoridade no vínculo |
+| Pessoa com vários escritórios | ERP (escritório ↔ equipe) | implementar no Interos | spec §1 | o ERP não expõe por API |
+| Funções responsável, operador, consulta | nenhum | implementar | spec §1 | regra `partnerRole` no catálogo |
+| Shell (menu, cabeçalho, menu do usuário) | Interos (`AppShell`) | complementar | design system | shell próprio; reaproveita só componentes de apresentação |
+| Menu em grupos recolhíveis | Interos (uma seção por módulo, sem subgrupo) | complementar | mock | grupo por tela do portal |
+| Tour de boas-vindas | nenhum (a abertura em vídeo não é tour) | implementar ou não fazer | spec §2 | [PROPOSTA] três passos, "já vi" por pessoa |
+| Notificações | Interos (só por usuário interno) | implementar | spec §1 | coleção do portal com escritório; D-A5 |
+| Ordenar apps arrastando | mock (anunciado) | não fazer | — | sem valor para o trabalho do contador |
+| Busca no cabeçalho | Interos (busca global, carrega coleções inteiras) | não reutilizar | spec §1 | só buscas por tela, recortadas pelo escritório |
+| Isolamento entre escritórios | nenhum (só organização) | implementar | spec §1.1 | camada de dados do portal; seção 1 do `03` |
+
+### 2.2 Meu escritório
+
+| Função | Onde existe | Decisão | Regra vem de | Observação |
+| --- | --- | --- | --- | --- |
+| Visão geral: bloco Certificados | ERP (sem API) | integrar por API | ERP | D1 |
+| Visão geral: bloco Licenças | Interos | complementar | Interos + D-L1 | mesma função de resumo da tela Licenças |
+| Visão geral: bloco Notas | Interos (cobranças) + ERP | complementar | D10 | mesma função de resumo do Painel financeiro |
+| Licenças: ativas, a vencer, vencidas, sistemas | Interos (`client_products`, `contracts.endDate`) | complementar | Interos + D-L1 | não há janela de vencimento configurada; "sistema" a definir |
+| Comissões: Clientes e licenças | Interos (motor de comissões, só usuário interno) | complementar | Interos + D4 | beneficiário escritório; `sourceKey` com beneficiário |
+| Comissões: Certificação | ERP (comissão de indicação na rede) | integrar por API | ERP | D1, D4 |
+| Comissões: filtros, paginação | Interos (`FilterBar`; sem paginação no servidor) | complementar | spec §3 item 6 | filtros na URL |
+| Comissões: pagamento ao escritório | Interos (contas a pagar; fornecedor só em título manual) | complementar | Interos + D4 | título com o escritório como fornecedor; baixa manual |
+| Meus planos: lista de planos liberados | Interos (`product_packages`, preço de tabela) | complementar | D9, D-N1 | liberação por escritório, custo por cliente e mínimo são dados novos |
+| Meus planos: preço, custo, margem | nenhum | implementar | D-N1 | o mock mostra duas noções de margem |
+| Assistente: transporte até o provedor | Interos (`src/server/ai/provider.ts`) | complementar | Interos | multi-turno, anexos e uso de tokens são novos |
+| Assistente: conversas, habilidades, assuntos | nenhum | implementar | mock + D11 | o mock mistura assunto e habilidade |
+| Assistente: créditos (saldo, custo, crédito por evento) | nenhum | implementar | D11 | razão transacional, reserva e estorno |
+| Assistente: anexos | Interos (`stored_files`) | complementar | D11 | dono novo e cota própria |
+
+### 2.3 Certificado digital
+
+| Função | Onde existe | Decisão | Regra vem de | Observação |
+| --- | --- | --- | --- | --- |
+| Painel (períodos, taxa de renovação, urgência, certificadoras) | ERP (telas) | integrar por API | ERP | sem API de certificados; D1 |
+| Validades e renovações | ERP (Tela 67) | integrar por API | ERP | renovação ligada à anterior já é regra do ERP |
+| Bird ID | ERP (só na venda de Revenda para cima) | integrar por API | ERP + D1 | o contador não tem Bird ID gratuito no ERP |
+| Vendas (pagamento → emissão) | ERP | integrar por API | ERP | pagamento e emissão são registro manual no ERP |
+| Agendamentos | ERP (data, hora, modalidade; sem atendente nem revogação) | integrar por API | ERP | o mock tem oito situações |
+| Vender certificado: catálogo, preço mínimo | ERP (preço da rede) | integrar por API | ERP | |
+| Vender certificado: voucher e cupom | ERP (só na venda da rede) | decisão D1 | ERP | o mock mostra para o contador |
+| Aviso de venda repetida | ERP (só na venda da rede) | decisão D1 | ERP | defeito registrado do InterSuite |
+
+### 2.4 Carteira (Clientes)
+
+| Função | Onde existe | Decisão | Regra vem de | Observação |
+| --- | --- | --- | --- | --- |
+| Cliente mestre | Interos (`clients`) | complementar | Interos | sem unicidade por documento nem dígito verificador |
+| Vínculo escritório ↔ cliente | ERP (só PJ, sem API) | implementar no Interos | D3 | `partner_client_links` com categorias |
+| Aceite do cliente | ERP (empresa com login) | implementar | D3 | [PROPOSTA] pelo Portal do Cliente por token |
+| Cadastro PF e PJ | Interos (sem PF, nascimento nem IBGE) | complementar | mock + D-C1 | |
+| Busca por nome, razão social, documento, celular | Interos (`matchesSearch` privada; lista sem paginação) | complementar | mock | |
+| Indicação | Interos (leads; origem é só o canal) | complementar | Interos + D-C3 | `partnerOfficeId` e `referralId` no lead, na oportunidade e no contrato |
+| Funil indicada → negociação → licença ativa | Interos (lead → oportunidade → contrato) | complementar | D-C4 | o terceiro marco está em aberto |
+| Importação CSV com revisão | Interos (`parseCsv`, `ImportReport` dos leads, sem revisão) | complementar | spec §2 | Server Action aceita 1 MB: arquivo sobe em partes |
+| Extrator Windows | nenhum | não fazer | D12 | |
+
+### 2.5 Notas
+
+| Função | Onde existe | Decisão | Regra vem de | Observação |
+| --- | --- | --- | --- | --- |
+| Criar empresa do cliente com convite | ERP (`POST /v1/empresas`); Interos (`createCompany`) | integrar por API | ERP | barrar e-mail do próprio escritório como administrador; nunca mostrar `convite.link` |
+| Suspender e reativar empresa | ERP (rotas existem) | integrar por API | ERP | o Interos não tem função cliente para elas |
+| Situação "Em teste", "Ativo", bloqueado | ERP (teste por unidade) | implementar no Interos | D-N2 | teste da empresa não existe em lugar nenhum |
+| Mensalidade, mínimo, descontos anual e bianual | nenhum | implementar | D-N1, D-N3 | política comercial por escritório |
+| Módulos do cliente | ERP v2 (licença); Interos (`reviewLicenseChange`, `submitLicenseChange`) | integrar por API | ERP + contrato | limite por contrato e por delegação é novo; uma alteração aberta por empresa |
+| Vender plano | Interos (pacotes; venda → contrato → cobrança com módulos ainda não codada) | complementar | D9, D10 | |
+| Vendas de planos e cobranças | Interos (contratos e cobranças) | complementar | D10 | sem provedor: baixa manual |
+| Acessar como cliente | nenhum (o ERP só tem retrato fiscal somente leitura) | integrar por API | P6 | sessão curta, auditada, sem credencial do cliente |
+| Notas dos clientes (lista) | ERP (só totais na Torre) | integrar por API | ERP | P2; 12 situações no ERP |
+| Download de XMLs | ERP (pacote mensal por tela e e-mail) | integrar por API | ERP | P3, P4; ZIP sem ZIP64 no Interos hoje |
+| DRE dos clientes | ERP (DRE gerencial por grupo, período inteiro) | integrar por API | ERP | função cliente nova; P8 para conta e mês |
+| Financeiro dos clientes | ERP (posição e aging) | integrar por API | ERP | P1 para a lista |
+| Painel financeiro (a receber, inadimplência, margens) | Interos (cobranças, comissões) | complementar | D10 | recorte pelo escritório |
+| Senha do contador no Notas | mock (guarda a senha) | não fazer | spec §2 | vira Perfil e segurança |
+
+### 2.6 Financeiro do escritório
+
+| Função | Onde existe | Decisão | Regra vem de | Observação |
+| --- | --- | --- | --- | --- |
+| Lançamento de receita e despesa | Interos (só despesa, em contas a pagar) | complementar | Interos + D-F1 | coleção própria do escritório; nunca os dados da Intercert |
+| Parcelas 2 a 60 | Interos (2 a 48, valor total dividido) | complementar | Interos + D-F2 | |
+| Oito frequências de repetição | Interos (mensal e anual) | complementar | spec §2 | |
+| Baixa inicial e baixa posterior | Interos (contas a pagar) | complementar | Interos | |
+| Calendário de vencimentos | Interos (`TaskCalendar`, de tarefas) | complementar | mock | |
+| Previsto x realizado | Interos (contas a pagar) | complementar | spec §2 | |
+
+---
+
+## 3. Funções do mock que não entram, e por quê
+
+| Função | Motivo |
+| --- | --- |
+| Senha provisória digitada pelo contador para o cliente | convite pelo fluxo de identidade (spec §2); o mock ainda manda a senha em texto puro |
+| Guardar a senha do contador no Notas para entrar sozinho | a spec proíbe guardar senha legível; usar SSO ou fluxo oficial |
+| Emitir nota e enviar certificado A1 do cliente na área "Acessando como" | a spec diz que a tela não infere emissão pelo contador; D-N4 |
+| Ordenar apps arrastando | sem valor operacional |
+| Persona "Solu" no assistente | D11 |
+| Extrator Windows | D12 |
