@@ -315,8 +315,9 @@ Para cada uma: o que o repositório e o mock mostram, o que recomendo e o que pr
 única rota de certificado em `src/app/api/**` baixa o `.pfx` com sessão de usuário do ERP, e a interface de serviço do
 Interos não tem família de escopo de certificados. Para o contador, o ERP só aplica preço da rede e renovação ligada à
 anterior; voucher, cupom, Bird ID gratuito e aviso de venda repetida são da venda de Master, Regional e Revenda, e o
-mock mostra os três na venda do contador. Não há integração real com certificadora, pagamento ou agenda: tudo é
-registro manual da equipe de certificação. Assumir as regras no Interos (caminho b) seria reescrever cerca de 5.500
+mock mostra os três na venda do contador. No ERP não há integração real com certificadora, pagamento ou agenda: tudo é
+registro manual da equipe de certificação (o código do mock cita Soluti/SISCD para agendamento e emissão; se essa
+integração for necessária, ela entra no ERP, dentro da D1). Assumir as regras no Interos (caminho b) seria reescrever cerca de 5.500
 linhas de domínio. **Recomendo (a) em duas fases:** leitura (validades, protocolos e vendas da carteira do escritório)
 e depois mutações (nova venda, renovação), quando o ERP publicar a API. Até lá o submódulo `certificados` fica
 desligado e o bloco da Visão geral mostra "em breve". **Preciso:** do seu sim e de saber se a equipe do ERP aceita
@@ -356,7 +357,9 @@ início próprios) ou usa o navegador.
 **D6. Integrações reais.** No Interos: e-mail (Resend ou SMTP) e WhatsApp têm integração configurável
 (`sendOrRecord`); assinatura pela Clicksign; cobrança só no modo manual (Asaas e Iugu citados no código, webhook de
 cobrança responde 503). No ERP: certificados todos em registro manual. Não dá para ver pelo repositório o que está
-configurado em produção. **Recomendo:** convites e avisos pelos canais existentes; cobrança, repasse, emissão e
+configurado em produção. O código do mock cita os provedores do sistema por trás dele: Safe2Pay (subconta, split,
+boleto, PIX e link), Soluti/SISCD (agendamento e emissão de certificado), Bird ID, ReceitaWS (consulta de CNPJ) e
+ViaCEP; nenhum deles está integrado no Interos nem no ERP. **Recomendo:** convites e avisos pelos canais existentes; cobrança, repasse, emissão e
 validação de certificado como registro manual identificado até D1 e D10. **Preciso:** confirmar o que está ligado em
 produção.
 
@@ -379,14 +382,14 @@ com adaptador do ERP. **Preciso:** confirmação; se é outro serviço, onde est
 teste; data das credenciais de produção do ERP.
 
 **D10. Pagamento e repasse.** Não há provedor integrado. O mock esconde uma tela completa de subconta Safe2Pay com split
-atrás do item "Minha Chave PIX". **Recomendo:** até a decisão, a venda de plano gera contrato e cobranças no Interos com
+atrás do item "Minha Chave PIX", e o código dele cobra por boleto, PIX ou link do Safe2Pay. **Recomendo:** até a decisão, a venda de plano gera contrato e cobranças no Interos com
 baixa manual; o excedente do contador vira título a pagar ao escritório; a Chave PIX fica indisponível. **Preciso:** o
 provedor; quem recebe a mensalidade; como e quando o excedente chega ao escritório; como se valida o recebedor (mesmo
 CNPJ do escritório? quem pode trocar a conta?).
 
 **D11. Assistente de IA.** O Interos chama a API da Anthropic sem saldo, créditos, medição nem histórico; o mock não
-tem IA de verdade (resposta fixa), anuncia 1 e 3 créditos mas cobra pelo custo da habilidade (5, 10, 3 ou 7) e mistura
-assunto e habilidade. **Recomendo:** razão de créditos transacional com custos em configuração, reserva antes da
+tem IA de verdade (resposta fixa), anuncia 1 e 3 créditos mas cobra pelo custo da habilidade (5, 10, 3 ou 7; no código,
+3 fixos com anexo, senão o custo da habilidade) e mistura assunto e habilidade. **Recomendo:** razão de créditos transacional com custos em configuração, reserva antes da
 chamada e estorno em falha, crédito por evento confirmado uma vez só; anexos no armazenamento existente com cota
 própria; conversa por escritório e por cliente vinculado. **Preciso:** quem paga os créditos; se 1, 3, +50 e +200 valem;
 cota grátis mensal; modelo.
@@ -442,8 +445,9 @@ Carteira, licenças e comissões
 Notas
 
 - **D-N1** Margem = mensalidade do cliente − custo do plano (por plano) ou − preço único por cliente? O custo é
-  negociado por escritório?
-- **D-N2** Duração do teste grátis, onde se configura, e o que o contador pode fazer com empresa bloqueada.
+  negociado por escritório? (No código do mock: preço − custo, nunca negativa; descontos padrão 15% e 20%, teto de 50%.)
+- **D-N2** Duração do teste grátis, onde se configura, e o que o contador pode fazer com empresa bloqueada. (No código
+  do mock a duração vem do plano, `trial_days`.)
 - **D-N3** "Vale até {mês}": acesso até o último dia do mês? Cobra-se uma mensalidade ou a soma dos meses? Onde entram
   os descontos anual e bianual?
 - **D-N4** O contador emite nota ou envia o certificado A1 do cliente na sessão delegada? (o mock oferece; a spec diz
@@ -591,7 +595,9 @@ já mostra:
 Defeitos do mock a não copiar: lista completa no `01`. Os mais graves: celular inutilizável (menu fixo de 256 px, 134
 px de conteúdo); nenhuma tela guarda estado na URL; números que não fecham entre telas; cadastro que diz "Empresa
 cadastrada" e não grava; senha provisória em texto puro; seletor de módulos com nomes de empresas; emissão de nota pelo
-contador na área "Acessando como".
+contador na área "Acessando como"; guarda das telas de Notas que libera a tela quando a consulta falha (o portal nega
+quando não consegue conferir); venda de certificado criada, com protocolo, antes do pagamento; valor mínimo e
+duplicidade conferidos só no navegador (o portal confere no servidor).
 
 ---
 
