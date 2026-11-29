@@ -9,10 +9,11 @@ import { Button } from "@/components/ui/button";
 import { FormField } from "@/components/ui/form-field";
 import { Input } from "@/components/ui/input";
 import { AuthCard } from "./auth-card";
-import { authErrorMessage, establishSession, readAuthFragment } from "./session-client";
+import { authErrorMessage, completePasswordReset, readAuthFragment } from "./session-client";
 
 const MIN_LENGTH = 8;
 const LINK_INVALID = "Link inválido ou expirado. Peça um novo em “Esqueci minha senha” ou “Ativar minha conta”.";
+const SAVED_NO_SESSION = "Sua nova senha foi salva. Entre com ela na tela de login.";
 
 type LinkState = { status: "lendo" } | { status: "invalido"; message: string } | { status: "ok"; accessToken: string; refreshToken: string };
 
@@ -28,6 +29,8 @@ export function ResetPasswordForm() {
   const [show, setShow] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   const [loading, setLoading] = React.useState(false);
+  // A senha já foi gravada numa tentativa anterior? (aí "tentar de novo" só refaz a entrada, sem gravar outra vez)
+  const progress = React.useRef({ saved: false });
 
   React.useEffect(() => {
     const fragment = readAuthFragment();
@@ -47,19 +50,17 @@ export function ResetPasswordForm() {
     setLoading(true);
     setError(null);
     try {
-      const auth = getSupabaseBrowser().auth;
-      const { data, error: sessionError } = await auth.setSession({ access_token: link.accessToken, refresh_token: link.refreshToken });
-      if (sessionError || !data.session) {
-        setLink({ status: "invalido", message: LINK_INVALID });
+      // Entra pedindo para encerrar as outras sessões desta pessoa (quem sabia a senha antiga sai).
+      const outcome = await completePasswordReset(getSupabaseBrowser().auth, link, password, progress.current);
+      if (outcome !== "entrou") {
+        setLink({ status: "invalido", message: outcome === "link_invalido" ? LINK_INVALID : SAVED_NO_SESSION });
         return;
       }
-      const { error: updateError } = await auth.updateUser({ password });
-      if (updateError) throw updateError;
-      await establishSession(data.session.access_token);
       router.replace("/meu-dia");
       router.refresh();
     } catch (err) {
-      setError(authErrorMessage(err, "Não foi possível definir a senha. Tente novamente."));
+      const message = authErrorMessage(err, "Não foi possível definir a senha. Tente novamente.");
+      setError(progress.current.saved ? `Sua nova senha foi salva, mas não foi possível entrar agora. ${message}` : message);
       setLoading(false);
     }
   };

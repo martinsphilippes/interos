@@ -339,8 +339,9 @@ export async function updateUser(input: unknown): Promise<ActionResult<{ id: str
     if (data.managerId === data.id) throw new BusinessError("Um usuário não pode ser gestor de si mesmo");
     if (data.managerId) await loadUser(data.managerId);
 
-    // Quem não vê o salário não o recebe no formulário: o valor atual é mantido.
-    const baseSalary = can(user, "admin.usuarios.remuneracao.ver") ? data.baseSalary : current.baseSalary;
+    // Quem não vê o salário não o recebe no formulário: o salário fica fora da gravação (vale o do documento atual).
+    const canSeeSalary = can(user, "admin.usuarios.remuneracao.ver");
+    const baseSalary = canSeeSalary ? data.baseSalary : current.baseSalary;
     const patch: Partial<User> = {
       name: data.name,
       role: data.role,
@@ -350,7 +351,7 @@ export async function updateUser(input: unknown): Promise<ActionResult<{ id: str
       phone: data.phone,
       active: data.active,
       monthlyGoals: Object.keys(data.monthlyGoals).length > 0 ? data.monthlyGoals : undefined,
-      baseSalary,
+      ...(canSeeSalary ? { baseSalary } : {}),
     };
     // Chaves adicionais conforme o que mudou (checkedIn do catálogo).
     if (current.role !== data.role) requireAlso(user, "admin.usuarios.alterar-papel");

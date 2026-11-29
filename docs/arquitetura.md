@@ -728,15 +728,24 @@ Limites, que a trava não resolve sozinha:
 
 Duas peças em volta da trava fecham caminhos de borda:
 
-- Entrar por um link de e-mail (claim `amr` do token com `recovery`, `invite`, `magiclink`…) grava
-  `users.sessionsRevokedAt` antes de emitir o cookie novo (`src/app/api/auth/session/route.ts`): trocar a senha pelo
-  e-mail encerra as sessões do INTEROS abertas antes, inclusive a de quem sabia a senha antiga.
-- A edição de usuário grava sobre o documento atual, sob trava, e recusa se papel ou situação mudaram desde a leitura
-  em que as chaves foram conferidas (`src/server/admin/user-store.ts`). Sem isso, a sessão travada — que mantém a
-  chave de editar cadastro — poderia, repetindo edições "sem mudança", desfazer uma desativação ou troca de papel.
+- Entrar por um link de e-mail (claim `amr` do token com `recovery`, `invite`, `magiclink`…), ou com o pedido
+  explícito da tela "definir nova senha" (`revokeOtherSessions`), encerra as sessões do INTEROS abertas antes
+  (`src/server/auth/session-revocation.ts`, chamado por `src/app/api/auth/session/route.ts`): `sessionsRevokedAt` com a
+  hora exata em milissegundos (sem janela de 1 segundo para quem fica renovando o cookie), nunca para trás, com novas
+  tentativas; o cookie novo é emitido a partir do corte (o `iat` arredonda para cima). Se o corte não for gravado,
+  ninguém entra (503) e a tela permite tentar de novo sem gravar a senha outra vez — a sessão do link fica no
+  navegador em erro 5xx (`src/components/auth/session-client.ts`).
+- A edição de usuário grava sobre o documento atual, sob trava de linha, e recusa se papel ou situação mudaram desde a
+  leitura em que as chaves foram conferidas (`src/server/admin/user-store.ts`). Sem isso, a sessão travada — que
+  mantém a chave de editar cadastro — poderia, repetindo edições "sem mudança", desfazer uma desativação ou troca de
+  papel. Quem não vê o salário não o grava (vale o do documento atual).
 
 Testes: `tests/auth/session-lock.test.ts` (regra, caminho real do clique ao cookie, toda action do ERP recusada, toda
-chave que guarda função de `src/server/erp` na lista) e `tests/auth/session-cookie.test.ts`.
+chave que guarda função de `src/server/erp` na lista, corte das sessões pelo link de e-mail),
+`tests/auth/session-cookie.test.ts`, `tests/auth/session-client.test.ts` e `tests/auth/supabase-identity.test.ts` (nova
+senha com nova tentativa, método de entrada do token), `tests/admin/update-user.test.ts` (edição de usuário pela sessão
+travada), `tests/erp/admin-view.test.ts` e `tests/erp/tab-erp.test.ts` (dados do ERP só com a chave) e, no banco,
+`tests/auth/session-revocation.dbtest.ts` e `tests/admin/user-store.dbtest.ts`.
 
 ### Administração de acessos (`/admin/usuarios`)
 - Abas `?aba=usuarios|perfis|modulos`. **Perfis e acessos**: árvore Módulo › Tela › Seção › Ação com Padrão/Permitir/Negar

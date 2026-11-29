@@ -2,7 +2,8 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import { clearSession, createSession } from "@/server/auth/session";
 import { IdentityError, enteredByEmailLink, verifyAccessToken } from "@/server/auth/supabase-identity";
-import { getById, list, update } from "@/server/db";
+import { revokeSessionsBefore } from "@/server/auth/session-revocation";
+import { getById, list } from "@/server/db";
 import { COLLECTIONS, type User } from "@/domain/types";
 
 export const dynamic = "force-dynamic";
@@ -12,6 +13,11 @@ const bodySchema = z.object({
   accessToken: z.string().min(1, "accessToken ausente"),
   /** "Lembrar meu acesso": sem lembrar, o cookie dura só a sessão do navegador. */
   remember: z.boolean().optional(),
+  /**
+   * Encerrar as outras sessões desta pessoa (a tela "definir nova senha" sempre pede). Só alcança as sessões de quem
+   * o Supabase acabou de confirmar no token: ninguém encerra a sessão de outra pessoa.
+   */
+  revokeOtherSessions: z.boolean().optional(),
 });
 
 /** Mensagem clara quando o login do Supabase Auth não corresponde a um usuário do INTEROS. */
@@ -49,15 +55,17 @@ export async function POST(request: Request) {
     const identity = await verifyAccessToken(body.accessToken);
     const rejection = await rejectionFor(identity.uid, identity.email, identity.provider);
     if (rejection) return NextResponse.json({ error: rejection, code: "not_linked" }, { status: 403 });
-    // Entrou por um link de e-mail (ex.: "Esqueci minha senha", "Ativar minha conta"): quem pede um link novo quase sempre
-    // está trocando a senha — às vezes porque outra pessoa a sabia. As sessões do INTEROS abertas antes deste segundo
-    // deixam de valer (getCurrentUser confere users.sessionsRevokedAt). O corte é no segundo cheio, para o cookie novo
-    // (emitido logo abaixo, no mesmo segundo ou depois) continuar valendo.
-    if (enteredByEmailLink(identity)) {
-      await update<User>(COLLECTIONS.users, identity.uid, { sessionsRevokedAt: new Date(Math.floor(Date.now() / 1000) * 1000).toISOString() });
+    // Entrou por um link de e-mail (ex.: "Esqueci minha senha", "Ativar minha conta"), ou a tela de nova senha pediu:
+    // quem troca a senha pelo e-mail às vezes o faz porque outra pessoa a sabia. As sessões do INTEROS abertas antes
+    // deste instante deixam de valer (hora exata, nunca para trás, com novas tentativas); a sessão nova é emitida a
+    // partir do corte. Se o corte não puder ser gravado, ninguém entra (503) e a tela permite tentar de novo.
+    const viaEmailLink = enteredByEmailLink(identity);
+    if (body.revokeOtherSessions && !viaEmailLink) {
+      console.warn(`[auth] encerrar sessões pedido sem link de e-mail no token (métodos: ${identity.methods.join(",") || "nenhum"})`);
     }
+    const notBeforeMs = viaEmailLink || body.revokeOtherSessions ? await revokeSessionsBefore(identity.uid, Date.now()) : undefined;
     // Identidade conferida no Supabase Auth (senha, link de senha ou Microsoft): sessão marcada como login verificado.
-    const { uid } = await createSession(identity.uid, { via: "auth", remember: body.remember });
+    const { uid } = await createSession(identity.uid, { via: "auth", remember: body.remember, notBeforeMs });
     return NextResponse.json({ ok: true, uid });
   } catch (error) {
     if (error instanceof IdentityError) return NextResponse.json({ error: error.message }, { status: error.status });

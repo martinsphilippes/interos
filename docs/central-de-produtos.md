@@ -595,8 +595,8 @@ visitante criaria para si um login com senha — que continuaria valendo depois 
 | Nome de quem pediu | O cabeçalho `X-Interos-Actor` passa a aceitar nome com travessão, aspas curvas ou emoji (antes o envio falhava como "rede" e era repetido à toa). Credencial com caractere invisível é apontada como configuração errada. |
 | Aviso recusado | Assinatura inválida no webhook deixa uma linha no log (antes era silêncio). |
 | Ativar conta | Editar um usuário sem o campo de situação não o ativa mais sem a permissão de ativar. |
-| Edição sem desfazer | A edição de um usuário grava sobre o documento atual e recusa se papel ou situação mudaram no meio tempo (`src/server/admin/user-store.ts`): uma edição comum não desfaz uma troca de papel ou desativação feita por outra pessoa. |
-| Link de e-mail encerra sessões | Entrar por um link de e-mail ("Esqueci minha senha", "Ativar minha conta") encerra as sessões do INTEROS abertas antes — inclusive a de quem sabia a senha antiga. Login comum com senha ou Microsoft não encerra nada. |
+| Edição sem desfazer | A edição de um usuário grava sobre o documento atual, sob trava, e recusa se papel ou situação mudaram no meio tempo (`src/server/admin/user-store.ts`): uma edição comum não desfaz uma troca de papel ou desativação feita por outra pessoa. Quem não vê o salário não o grava. |
+| Link de e-mail encerra sessões | Entrar por um link de e-mail ("Esqueci minha senha", "Ativar minha conta") encerra as sessões do INTEROS abertas antes — inclusive a de quem sabia a senha antiga, mesmo que ela fique renovando a sessão. Corte com a hora exata, nunca para trás; se não puder ser gravado, ninguém entra e a tela permite tentar de novo sem perder o link. Login comum com senha ou Microsoft não encerra nada. |
 | Seed recusado | Com empresas vinculadas ao ERP de produção, o seed (que apaga tudo e recria os logins com a senha compartilhada) recusa rodar, salvo `INTEROS_SEED_APAGAR_PRODUCAO_ERP=sim`. |
 
 ### 20.3 Roteiro da virada
@@ -628,7 +628,8 @@ Depois de publicar esta versão (a trava já vale):
      diretoria); nenhum perfil de papel (`role_*`) nem exceção individual (`user_*`) em `permission_profiles` concede
      chave do ERP, `admin.usuarios.*` ou `admin.acessos.*`; todo login do Supabase Auth corresponde a um usuário;
    - nos logins (`auth.users`), entradas (`last_sign_in_at`) e alterações (`updated_at`) desde a última revisão, e nos
-     eventos `user.updated` e `permissions.updated` do mesmo período: só o que alguém reconhece. Qualquer coisa
+     eventos `user.created`, `user.updated`, `user.deleted` e `permissions.updated` do mesmo período: só o que alguém
+     reconhece. Qualquer coisa
      desconhecida é tratada como invasão (redefinir a senha da conta, que também encerra as sessões dela).
 5. **Conferir o banco**: nenhuma alteração de homologação em `enviando`, `falhou` ou `aguardando_aprovacao` e nenhum
    registro de `producao` nas coleções `erp_*`.
@@ -679,7 +680,8 @@ A virada:
   sua; os demais também deveriam.
 - **E-mail na Central**: quando a Central passar a receber e-mail, o endereço de recebimento nunca pode ser o e-mail de
   um login. A Central continua aberta ao acesso rápido, e um link de "Esqueci minha senha" que caísse lá daria a
-  qualquer visitante uma sessão verificada daquela pessoa. (Hoje a Central não recebe e-mail.)
+  qualquer visitante uma sessão verificada daquela pessoa. (Até 29/11 nenhum e-mail chegou à Central; ela passa a
+  receber quando `RESEND_WEBHOOK_SECRET` ou `EMAIL_INBOUND_TOKEN` forem configurados.)
 - A linha do tempo, as tarefas e as notificações do cliente continuam mostrando o que o INTEROS registrou do ERP
   (inclusive o antes e depois de cada alteração de módulos), e Gestão de Produtos mostra o catálogo de módulos
   importado, mesmo na sessão de acesso rápido.
@@ -688,14 +690,18 @@ A virada:
 
 ### 20.6 Testes
 
-- `tests/auth/session-lock.test.ts` (30) e `tests/auth/session-cookie.test.ts` (5): marca assinada, cookie antigo,
+- `tests/auth/session-lock.test.ts` (31) e `tests/auth/session-cookie.test.ts` (5): marca assinada, cookie antigo,
   trava em qualquer ambiente do ERP e também no modo degradado, do clique ao cookie (`demo` × `auth`), toda action do
-  ERP recusada, mensagem e destino próprios, menu e rotas, lista travada × catálogo (por nome e por função guardada),
-  edição de usuário sem troca de papel nem situação pela sessão travada, e link de e-mail encerrando sessões antigas.
+  ERP recusada, mensagem e destino próprios, menu e rotas, lista travada × catálogo (por nome e por função guardada) e
+  o link de e-mail encerrando as sessões abertas antes (inclusive no mesmo segundo; sem gravar o corte, ninguém entra).
+- `tests/auth/session-client.test.ts` (6) e `tests/auth/supabase-identity.test.ts` (3): nova senha com nova tentativa
+  sem gravar outra vez, sessão do link mantida em erro 5xx, método de entrada lido do token.
+- `tests/admin/update-user.test.ts` (5): a sessão travada edita cadastro, mas não papel nem situação; a edição chega à
+  gravação conferida; salário fora do patch para quem não o vê.
 - `tests/erp/admin-view.test.ts` (3) e `tests/erp/tab-erp.test.ts` (3): sem a chave do ERP, os dados de clientes não
   são lidos (nem chamando o conteúdo da aba direto).
-- `tests/admin/user-store.dbtest.ts` (4): edição de usuário não desfaz troca de papel nem desativação feita no meio
-  tempo, e mantém o que a tela não edita.
+- No banco: `tests/admin/user-store.dbtest.ts` (5: inclusive com outra transação segurando o usuário) e
+  `tests/auth/session-revocation.dbtest.ts` (3: hora exata, nunca para trás, sem criar documento).
 - `tests/erp/connection-test.test.ts` (12) e `tests/erp/http.test.ts` (+2: nome com travessão ou emoji).
 - `tests/erp/erp-changes.dbtest.ts` (+2) e `tests/erp/erp-provisioning.dbtest.ts` (+1): alteração e criação de outro
   ambiente não são aprovadas, canceladas, reenviadas nem retomadas.

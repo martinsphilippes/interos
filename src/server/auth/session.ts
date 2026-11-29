@@ -39,6 +39,12 @@ export interface CreateSessionOptions {
    */
   via: SessionVia;
   /**
+   * A sessão nova não pode ser anterior a este instante (ms): usado logo depois de encerrar as sessões anteriores
+   * (users.sessionsRevokedAt = este instante). O `iat` do cookie novo é arredondado para cima, ao segundo seguinte,
+   * para ele continuar valendo enquanto todo cookie emitido antes do corte cai.
+   */
+  notBeforeMs?: number;
+  /**
    * "Lembrar meu acesso" (padrão true): cookie persistente por SESSION_DAYS. Com false o cookie não tem
    * maxAge e dura só a sessão do navegador (a assinatura continua expirando em SESSION_DAYS).
    */
@@ -100,7 +106,8 @@ export function decodeSession(token: string, nowMs = Date.now()): SessionPayload
 export async function createSession(uid: string, options: CreateSessionOptions): Promise<{ uid: string }> {
   const maxAge = SESSION_DAYS * 24 * 60 * 60;
   const store = await cookies();
-  store.set(SESSION_COOKIE, encodeSession(uid, options.via), {
+  const issuedMs = options.notBeforeMs === undefined ? Date.now() : Math.ceil(Math.max(Date.now(), options.notBeforeMs) / 1000) * 1000;
+  store.set(SESSION_COOKIE, encodeSession(uid, options.via, issuedMs), {
     httpOnly: true,
     secure: process.env.NODE_ENV === "production",
     sameSite: "lax",

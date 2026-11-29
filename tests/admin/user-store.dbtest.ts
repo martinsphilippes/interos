@@ -5,7 +5,8 @@
  * (sessionsRevokedAt) vem do documento atual; campo `undefined` no patch é removido.
  */
 import { afterAll, describe, expect, it } from "vitest";
-import { create, getById, remove, update } from "@/server/db";
+import { col, create, getById, remove, txGetOwn, update } from "@/server/db";
+import { docdb } from "@/server/docdb";
 import { COLLECTIONS, type User } from "@/domain/types";
 import { USER_CHANGED_MESSAGE, replaceUserChecked } from "@/server/admin/user-store";
 
@@ -53,6 +54,33 @@ describe("edição de usuário sem desfazer o que mudou no meio tempo", () => {
     expect(after?.managerId).toBeUndefined();
     expect(after?.role).toBe("vendas");
     expect(after?.organizationId).toBe(read.organizationId);
+  });
+
+  it("trava de verdade: com outra transação segurando o usuário, espera, vê a mudança e recusa", async () => {
+    const read = await seedUser("trava");
+    const ref = col(COLLECTIONS.users).doc(read.id);
+    let release!: () => void;
+    const holding = new Promise<void>((resolve) => (release = resolve));
+    let signalLocked!: () => void;
+    const locked = new Promise<void>((resolve) => (signalLocked = resolve));
+    // Outra pessoa: trava o usuário, demora, troca o papel e confirma.
+    const other = docdb.runTransaction(async (tx) => {
+      await txGetOwn(tx, ref);
+      signalLocked();
+      await holding;
+      tx.update(ref, { role: "admin" });
+    });
+    await locked;
+    // A edição começa com a outra ainda aberta (leitura antiga: papel "vendas").
+    const attempt = errorOf(replaceUserChecked(read, { name: "Durante a trava" }));
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    release();
+    await other;
+    // Sem a trava de linha, a edição leria "vendas", passaria e regravaria o papel antigo por cima.
+    expect(await attempt).toBe(USER_CHANGED_MESSAGE);
+    const after = await getById<User>(COLLECTIONS.users, read.id);
+    expect(after?.role).toBe("admin");
+    expect(after?.name).toBe("Pessoa Teste");
   });
 
   it("documento sem a situação conta como desativado: a leitura antiga 'sem situação' não vira ativa por engano", async () => {
