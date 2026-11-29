@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
-import { ACCESS_DENIED_MESSAGE, BusinessError, PermissionError, can, failAction, requirePermission, resolvePermissionsForUser } from "@/server/auth/session";
+import { BusinessError, PermissionError, can, failAction, requireAlso, requirePermission, resolvePermissionsForUser } from "@/server/auth/session";
 import { canSeeRecord } from "@/server/auth/scope";
 import { authAdmin } from "@/server/auth/auth-admin";
 import { batchSet, create, getById, list, remove, update, nowIso, ORG_ID, type CreateInput } from "@/server/db";
@@ -76,11 +76,6 @@ import {
  */
 
 const actor = (user: CurrentUser): UserRef => ({ id: user.id, name: user.name });
-
-/** Chave adicional exigida quando a condição ocorre (checkedIn do catálogo). */
-function requireAlso(user: CurrentUser, key: PermissionKey): void {
-  if (!can(user, key)) throw new PermissionError(ACCESS_DENIED_MESSAGE, key);
-}
 
 function fail(error: unknown, fallback: string): { ok: false; error: string } {
   const authMessage = authErrorMessage(error);

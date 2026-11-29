@@ -904,6 +904,15 @@ export const ADMIN = {
           rule: { role: "admin" },
           guards: ["src/server/erp/actions.ts#reprocessErpChangesAction"],
         },
+        {
+          key: "admin.integracoes.erp-testar",
+          label: "ERP Intercert: testar a conexão (confere as três credenciais, sem gravar nada)",
+          verb: "erp-testar",
+          // Novo (29/11/2026): GET /api/interos/v1/status com cada credencial. Prova, antes do primeiro cliente, que
+          // licenças, provisionamento e Torre são aceitos pelo ERP configurado.
+          rule: { role: "admin" },
+          guards: ["src/server/erp/actions.ts#testErpConnectionAction"],
+        },
       ],
       scope: null,
     },

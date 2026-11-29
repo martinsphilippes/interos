@@ -2708,6 +2708,12 @@ export interface CurrentUser extends User {
   isDirector: boolean;
   /** Permissões efetivas (catálogo + perfil + exceções + módulos ativos), resolvidas em getCurrentUser. */
   permissions: EffectivePermissions;
+  /**
+   * Trava de sessão em vigor (src/server/auth/session-lock.ts): presente só na sessão de acesso rápido enquanto o ERP
+   * configurado for o de produção. `keys` = o que o perfil concede e esta sessão não pode usar (já fora de
+   * `permissions`). Ausente em login verificado e em CurrentUser montado para outra pessoa.
+   */
+  sessionLock?: { reason: "acesso-rapido"; keys: ReadonlySet<PermissionKey> };
 }
 
 // ---------------------------------------------------------------------------

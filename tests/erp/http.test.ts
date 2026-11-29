@@ -4,7 +4,7 @@
  * "não configurado" sem chamar a rede.
  */
 import { afterEach, describe, expect, it } from "vitest";
-import { erpRequest, setErpFetch, buildErpUrl } from "@/server/erp/http";
+import { erpRequest, setErpFetch, buildErpUrl, headerSafe } from "@/server/erp/http";
 import { ErpError, classifyErpError } from "@/server/erp/errors";
 import { normalizeErpBaseUrl, erpIntegrationState, type ErpConfig } from "@/server/erp/config";
 import { signBody, verifySignature, parseSignatureHeader, hmacHex } from "@/server/erp/signature";
@@ -173,5 +173,24 @@ describe("assinatura e classificação", () => {
     expect(classifyErpError(409, "solicitacao_em_andamento")).toBe("conflict");
     expect(new ErpError({ api: "provisionamento", status: 409, code: "solicitacao_em_andamento", message: "" }).retryable).toBe(true);
     expect(classifyErpError(422, "changes_rejected")).toBe("rejected");
+  });
+});
+
+describe("cabeçalho com o nome de quem pediu", () => {
+  it("headerSafe mantém o que cabe num cabeçalho (acentos do português) e tira o que o fetch recusaria", () => {
+    expect(headerSafe("João Conceição (user_joao)")).toBe("João Conceição (user_joao)");
+    expect(headerSafe("Ana – Vendas (u2)")).toBe("Ana Vendas (u2)"); // travessão
+    expect(headerSafe("Bia 🚀 “Diretora” (u3)")).toBe("Bia Diretora (u3)"); // emoji e aspas curvas
+    expect(headerSafe("Łukasz Ω (u4)")).toBe("ukasz (u4)"); // fora do Latin-1 sem equivalente simples
+    expect(headerSafe("Fulano\r\nX-Outro: 1")).toBe("Fulano X-Outro: 1"); // quebra de linha não vira outro cabeçalho
+    for (const value of ["Ana – Vendas", "Bia 🚀", "日本語 (u5)", "a\u0000b"]) expect(() => new Headers({ "x-interos-actor": headerSafe(value) || "-" })).not.toThrow();
+  });
+
+  it("nome com travessão ou emoji não derruba o envio (antes falhava como 'rede', sem sair do servidor)", async () => {
+    const calls = fakeFetch([json(200, { data: { ok: true }, meta: {} })]);
+    await erpRequest({ api: "licencas", method: "PUT", path: "/api/interos/v2/companies/c1/license", body: { a: 1 }, actor: "Ana – Vendas 🚀 (user_ana)", sign: true, eventId: "evt_1", config: CONFIG });
+    expect(header(calls[0].init, "x-interos-actor")).toBe("Ana Vendas (user_ana)");
+    // O valor enviado é aceito por um fetch de verdade.
+    expect(() => new Headers(calls[0].init.headers as Record<string, string>)).not.toThrow();
   });
 });

@@ -11,10 +11,11 @@ import { canSeeClientId } from "@/server/clients/access";
 import { ERP_LICENSE_ITEM_STATES, type ErpChangeRequest } from "@/domain/erp/types";
 import { ERP_DISPLAY_MODES } from "@/domain/erp/license";
 import type { CurrentUser, UserRef } from "@/domain/types";
-import { ErpChangeBlocked, approveLicenseChange, cancelLicenseChange, getChange, processPendingErpChanges, reviewLicenseChange, sendLicenseChange, submitLicenseChange } from "./changes";
+import { ErpChangeBlocked, approveLicenseChange, assertChangeEnvironment, cancelLicenseChange, getChange, processPendingErpChanges, reviewLicenseChange, sendLicenseChange, submitLicenseChange } from "./changes";
 import { findErpCompaniesByCnpj, linkByIdentification, linkWithCode, provisionCompany, resumeProvisioning, retryProvisioning } from "./provisioning";
 import { getErpTowerView, getErpUsageView, type ErpTowerView, type ErpUsageView } from "./tower-view";
 import { importErpCatalog } from "./catalog-store";
+import { testErpConnection, type ErpConnectionTest } from "./connection-test";
 import { getCurrentCatalog } from "./catalog-store";
 
 type Result<T> = { ok: true; data: T } | { ok: false; error: string; code?: string };
@@ -34,6 +35,8 @@ async function changeInScope(user: CurrentUser, changeId: string): Promise<ErpCh
   const change = await getChange(changeId);
   if (!change) throw new ErpChangeBlocked("Alteração não encontrada.", "nao_encontrada");
   await assertClient(user, change.clientId);
+  // Só alteração do ambiente do ERP ligado agora (sobra da homologação não é reaproveitada na produção).
+  assertChangeEnvironment(change);
   return change;
 }
 
@@ -374,6 +377,16 @@ export async function importErpCatalogAction(): Promise<Result<{ status: string;
     return { ok: true, data: { status: res.status, version: res.record.catalogVersion, added: res.record.diff.added.length, removed: res.record.diff.removed.length, changed: res.record.diff.changed.length } };
   } catch (error) {
     return fail(error, "Não foi possível importar o catálogo do ERP");
+  }
+}
+
+/** Prova, sem gravar nada, que o ERP aceita as três credenciais configuradas (licenças, provisionamento e Torre). */
+export async function testErpConnectionAction(): Promise<Result<ErpConnectionTest>> {
+  try {
+    await requirePermission("admin.integracoes.erp-testar");
+    return { ok: true, data: await testErpConnection() };
+  } catch (error) {
+    return fail(error, "Não foi possível testar a conexão com o ERP");
   }
 }
 

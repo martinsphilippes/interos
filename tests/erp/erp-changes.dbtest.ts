@@ -17,7 +17,7 @@ import type { ErpChangeRequest, ErpLicenseRecord } from "@/domain/erp/types";
 import { setErpFetch } from "@/server/erp/http";
 import { importErpCatalog, resetCatalogCache } from "@/server/erp/catalog-store";
 import { linkClientToErp } from "@/server/erp/links";
-import { ErpChangeBlocked, approveLicenseChange, cancelLicenseChange, getChange, listClientChanges, processPendingErpChanges, reconcileChange, reviewLicenseChange, submitLicenseChange } from "@/server/erp/changes";
+import { ErpChangeBlocked, approveLicenseChange, cancelLicenseChange, getChange, listClientChanges, processPendingErpChanges, reconcileChange, reviewLicenseChange, sendLicenseChange, submitLicenseChange } from "@/server/erp/changes";
 import { RUNTIME_KEYS, createFakeErp, type FakeErp } from "./fake-erp";
 
 const RUN = `erp${Date.now().toString(36)}`;
@@ -200,6 +200,36 @@ describe("desligamento com pendência", () => {
     expect(cancelled.status).toBe("cancelada");
     expect(cancelled.cancelled?.reason).toBe("Cliente desistiu");
     expect(putsOf(change.id)).toHaveLength(0);
+    expect((await licenseOf(CLIENT_A))?.openChangeId).toBeNull();
+    erp.companies.get(COMPANY_A)!.blockers.delete("compras.pedidos");
+  });
+
+  it("virada de ambiente: alteração que sobrou do outro ambiente não é aprovada, cancelada nem enviada por id", async () => {
+    const base = (await licenseOf(CLIENT_A))!.issuedVersion;
+    erp.companies.get(COMPANY_A)!.blockers.set("compras.pedidos", [{ key: "open_orders", label: "Pedidos de compra abertos", count: 2 }]);
+    const change = await submitLicenseChange({ clientId: CLIENT_A, draft: [{ code: "05.04", state: "inactive" }], baseVersion: base, reason: "Sobra da homologação", actor: ANA, canApprove: false });
+    expect(change.status).toBe("aguardando_aprovacao");
+    const callsBefore = erp.calls.length;
+    // O INTEROS passa a apontar para a produção: a alteração (de homologação) não pode ser reaproveitada.
+    process.env.ERP_INTERCERT_AMBIENTE = "producao";
+    try {
+      expect(await blocked(approveLicenseChange(change.id, BRUNO))).toBe("estado_invalido");
+      expect(await blocked(cancelLicenseChange(change.id, BRUNO, "Virada de ambiente"))).toBe("estado_invalido");
+      // Mesmo se estivesse aguardando sincronização ("Tentar de novo" e reenvio por id).
+      await update<ErpChangeRequest>(COLLECTIONS.erpChangeRequests, change.id, { status: "falhou" });
+      expect(await blocked(sendLicenseChange(change.id))).toBe("estado_invalido");
+      // A rotina do ambiente novo não enxerga alteração do outro.
+      const swept = await processPendingErpChanges(new Date(Date.now() + 30 * 86_400_000), 50, { includeUnscheduled: true });
+      expect(swept.attempted).toBe(0);
+    } finally {
+      process.env.ERP_INTERCERT_AMBIENTE = "homologacao";
+      await update<ErpChangeRequest>(COLLECTIONS.erpChangeRequests, change.id, { status: "aguardando_aprovacao" });
+    }
+    // Nada foi ao ERP enquanto o ambiente era outro.
+    expect(erp.calls.length).toBe(callsBefore);
+    expect((await getChange(change.id))?.status).toBe("aguardando_aprovacao");
+    // De volta ao ambiente dela, segue o fluxo normal.
+    expect((await cancelLicenseChange(change.id, BRUNO, "Fim do teste de ambiente")).status).toBe("cancelada");
     expect((await licenseOf(CLIENT_A))?.openChangeId).toBeNull();
     erp.companies.get(COMPANY_A)!.blockers.delete("compras.pedidos");
   });

@@ -669,6 +669,36 @@ cada módulo passa capacidades calculadas no servidor aos Client Components (`Sa
 `FinanceAccessProvider`, `MarketingAccessProvider`, props `capabilities`). Salvar perfil/exceção/módulos revalida o
 layout: o menu muda na próxima navegação.
 
+### Sessão de acesso rápido × ERP de produção (trava de sessão)
+
+O cookie de sessão guarda, dentro do trecho assinado, **como a sessão foi criada** (`via`): `auth` quando o Supabase
+Auth conferiu a identidade (`/api/auth/session`: senha, link de senha ou Microsoft) e `demo` no acesso rápido da tela
+de login (`NEXT_PUBLIC_DEMO_MODE`). `createSession` exige a marca; cookie emitido antes dela existir volta sem `via` e
+é tratado como acesso rápido (na dúvida, fecha).
+
+Enquanto o ERP configurado for o de **produção** (`ERP_INTERCERT_AMBIENTE=producao` com URL válida), toda sessão que não
+seja `auth` perde, em `getCurrentUser`, um conjunto fixo de chaves (`src/server/auth/session-lock.ts`):
+
+- **ERP**: `operacao.clientes.erp*`, `admin.empresas-erp.ver` e `admin.integracoes.erp-*` — ver, alterar, aprovar,
+  criar empresa, Torre, catálogo, reenvio e teste de conexão;
+- **logins, papéis e perfis**: `admin.usuarios.criar`, `.redefinir-senha`, `.ativar`, `.alterar-papel` e
+  `admin.acessos.gerir`. Sem isso a trava seria contornável em dois cliques: a sessão de acesso rápido de um
+  administrador criaria um usuário com senha (ou trocaria a senha de um administrador, reativaria uma conta antiga,
+  promoveria a própria conta) e entraria de novo como login verificado.
+
+Como páginas, actions, abas, menu e mapa de rotas leem `user.permissions`, a máscara num ponto só cobre tudo. A trava é
+por **sessão**, não por pessoa: quem entra com e-mail e senha tem o que o perfil concede. Em homologação ou com a
+integração desligada nada muda. O que foi retirado fica em `CurrentUser.sessionLock.keys` e serve só para explicar:
+mensagem própria nas actions (`SESSION_LOCK_MESSAGE`), aviso próprio no Meu Dia (`?erro=acesso-rapido`), faixa no topo
+das telas, aviso no lugar da aba Módulos ERP e do painel do ERP em Integrações (que não depende de chave do ERP e por
+isso confere `sessionLock` direto). Rotinas e webhooks não passam por sessão e não são afetados.
+
+O que a trava **não** esconde: os registros que o INTEROS já guardou a partir do ERP e que aparecem em telas sem chave
+do ERP (linha do tempo do cliente, tarefas e notificações com textos como "Pediram <módulo> no ERP"). Ela fecha as telas
+e todas as chamadas ao ERP, não esse rastro. Saída de emergência: tirar `ERP_INTERCERT_URL` (ou voltar o ambiente para
+`homologacao`) e publicar desliga a integração e, com ela, a trava. Testes: `tests/auth/session-lock.test.ts` (inclui
+"toda chave do catálogo que fala de ERP está na lista") e `tests/auth/session-cookie.test.ts`.
+
 ### Administração de acessos (`/admin/usuarios`)
 - Abas `?aba=usuarios|perfis|modulos`. **Perfis e acessos**: árvore Módulo › Tela › Seção › Ação com Padrão/Permitir/Negar
   por nó, badge "Ajustado", escopo por tela, busca, "Só ajustados", restaurar padrão, motivo e últimas alterações.

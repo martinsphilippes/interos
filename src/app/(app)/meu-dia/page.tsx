@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { Lock } from "lucide-react";
+import { KeyRound, Lock } from "lucide-react";
 import { can, requireScreen } from "@/server/auth/session";
 import { getMeuDia } from "@/server/meu-dia/queries";
 import { PageContainer } from "@/components/layout/page-container";
@@ -34,6 +34,8 @@ export default async function MeuDiaPage({ searchParams }: { searchParams: Searc
   const scope = first(sp.escopo) === "equipe" ? "equipe" : "eu";
   const filter = parsePriorityFilter(first(sp.filtro));
   const deniedAccess = first(sp.erro) === "sem-permissao";
+  // Página fechada pela trava do acesso rápido (ERP de produção): não é falta de perfil.
+  const quickAccessLocked = first(sp.erro) === "acesso-rapido";
   // Alertas de gestão (gargalos detectados pelas regras de insights): seção própria (padrão: gestores e diretoria).
   const showInsights = can(user, "inicio.meu-dia.insights.ver");
   // Varreduras operacionais vencidas (SLA, leads sem contato, implantações atrasadas, tarefas recorrentes, resumo de
@@ -51,6 +53,13 @@ export default async function MeuDiaPage({ searchParams }: { searchParams: Searc
         <div role="alert" className="mb-4 flex items-start gap-2 rounded-lg border border-warning/40 bg-warning-soft px-4 py-3 text-sm text-warning-fg">
           <Lock className="mt-0.5 size-4 shrink-0" aria-hidden />
           <span>Seu perfil não tem acesso ao módulo solicitado. Você foi trazido de volta ao Meu Dia.</span>
+        </div>
+      ) : null}
+
+      {quickAccessLocked ? (
+        <div role="alert" className="mb-4 flex items-start gap-2 rounded-lg border border-warning/40 bg-warning-soft px-4 py-3 text-sm text-warning-fg">
+          <KeyRound className="mt-0.5 size-4 shrink-0" aria-hidden />
+          <span>Você entrou pelo acesso rápido. Com o ERP de produção ligado, a tela que você abriu pede login com e-mail e senha. Você foi trazido de volta ao Meu Dia.</span>
         </div>
       ) : null}
 

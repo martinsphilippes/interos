@@ -86,7 +86,7 @@ export const EXEMPTIONS = [
     target: "src/server/auth/demo-actions.ts#demoSignInAction",
     kind: "action",
     // Hoje: flag NEXT_PUBLIC_DEMO_MODE
-    reason: "Pré-login (sem sessão), chamado por login-form.tsx:137. Guarda real = isDemoMode()/NEXT_PUBLIC_DEMO_MODE (auth/demo.ts:12-14, 37); emite custom token para qualquer usuário ativo, inclusive admin. /api/health deve informar demoMode (A0).",
+    reason: "Pré-login (sem sessão), chamado por login-form.tsx:137. Guarda real = isDemoMode()/NEXT_PUBLIC_DEMO_MODE (auth/demo.ts:12-14, 37); cria a sessão de qualquer usuário ativo, inclusive admin, marcada como 'demo' no cookie: com o ERP de produção ligado, essa sessão fica sem o ERP e sem gestão de logins/papéis/perfis (src/server/auth/session-lock.ts). /api/health deve informar demoMode (A0).",
   },
   {
     target: "src/app/api/auth/session/route.ts#POST",

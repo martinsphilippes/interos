@@ -10,11 +10,24 @@ import { Card, CardContent } from "@/components/ui/card";
 import { CopyLine } from "@/components/conversations/channel-connect";
 import { CHANGE_STATUS_BADGE, INBOUND_STATUS_BADGE, fmtDateTime } from "./erp-format";
 import { ErpAdminActions } from "./erp-admin-actions";
+import { SessionLockNotice } from "@/components/auth/session-lock-notice";
 
 const API_LABELS = { licencas: "Licenças e módulos", provisionamento: "Criação e vínculo de empresas", torre: "Torre de Controle" } as const;
 
 /** Administração › Integrações: detalhe operacional do ERP Intercert (catálogo, fila de alterações e eventos recebidos). */
 export async function ErpAdminPanel({ user }: { user: CurrentUser }) {
+  // Trava do acesso rápido (ERP de produção): este painel não depende de nenhuma chave do ERP e mostra clientes com
+  // alteração pendente e eventos recebidos. Sessão travada não lê o resumo — só vê o aviso.
+  if (user.sessionLock) {
+    return (
+      <Card className="mt-5">
+        <CardContent className="flex flex-col gap-3 p-5 text-sm">
+          <p className="label-caps">ERP Intercert · módulos por empresa</p>
+          <SessionLockNotice />
+        </CardContent>
+      </Card>
+    );
+  }
   const [s, base] = await Promise.all([getErpAdminSummary(), resolvePortalBaseUrl()]);
   const { integration } = s;
   return (
@@ -29,7 +42,7 @@ export async function ErpAdminPanel({ user }: { user: CurrentUser }) {
             </h2>
             {!integration.configured && integration.missing.length ? <p className="mt-1 text-xs text-muted">Faltam: {integration.missing.join(", ")}.</p> : null}
           </div>
-          <ErpAdminActions canImport={integration.configured && can(user, "admin.integracoes.erp-catalogo")} canReprocess={integration.configured && can(user, "admin.integracoes.erp-reprocessar")} pending={s.pending.filter((p) => p.status !== "aguardando_aprovacao").length} />
+          <ErpAdminActions canImport={integration.configured && can(user, "admin.integracoes.erp-catalogo")} canReprocess={integration.configured && can(user, "admin.integracoes.erp-reprocessar")} canTest={integration.configured && can(user, "admin.integracoes.erp-testar")} pending={s.pending.filter((p) => p.status !== "aguardando_aprovacao").length} />
         </div>
 
         <ul className="grid gap-2 sm:grid-cols-3">

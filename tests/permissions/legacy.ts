@@ -75,6 +75,7 @@ export const KEYS_AFTER_T0: readonly string[] = [
   "admin.produtos.pacotes.editar",
   "admin.integracoes.erp-catalogo",
   "admin.integracoes.erp-reprocessar",
+  "admin.integracoes.erp-testar",
   // Administração › Empresas ERP: lista central das empresas vinculadas ao ERP (tela nova, item novo no menu).
   "admin.empresas-erp",
 ];

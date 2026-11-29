@@ -24,6 +24,7 @@ import { TabSuporte } from "@/components/clients/tab-suporte";
 import { TabDocumentos } from "@/components/clients/tab-documentos";
 import { TabTarefas } from "@/components/clients/tab-tarefas";
 import { TabErp } from "@/components/erp/tab-erp";
+import { SessionLockNotice } from "@/components/auth/session-lock-notice";
 import { getClientCs } from "@/server/cs/queries";
 import { csCapabilities, csLinks } from "@/server/cs/access";
 import { getSupportOptions } from "@/server/support/queries";
@@ -62,9 +63,13 @@ export default async function ClientePage({ params, searchParams }: { params: Pa
 
   const sections = clientSectionAccess(user);
   const caps = clientCapabilities(user);
-  const visibleTabs = CLIENT_TABS.map((t) => t.key).filter((key) => sections[key]);
+  // Trava do acesso rápido (ERP de produção): quem teria a aba Módulos ERP continua vendo a aba, com o aviso no lugar
+  // do conteúdo — o TabErp não é montado e nada do ERP é lido (`sections.erp` segue falso).
+  const erpLocked = !sections.erp && Boolean(user.sessionLock?.keys.has("operacao.clientes.erp.ver"));
+  const tabOpen = (key: ClientTab) => sections[key] || (key === "erp" && erpLocked);
+  const visibleTabs = CLIENT_TABS.map((t) => t.key).filter(tabOpen);
   const requested = parseClientTab(query.aba);
-  const tab: ClientTab | null = sections[requested] ? requested : (visibleTabs[0] ?? null);
+  const tab: ClientTab | null = tabOpen(requested) ? requested : (visibleTabs[0] ?? null);
 
   const [data, options] = await Promise.all([getClient360(id, { sections, withAvailableProducts: caps.createOpportunity, user }), getClientFormOptions()]);
   if (!data) notFound();
@@ -175,7 +180,7 @@ export default async function ClientePage({ params, searchParams }: { params: Pa
     ),
     tarefas: <TabTarefas data={data} canCreate={caps.createTask} />,
     // Módulos ERP: lê o ERP só quando a aba está aberta (streaming, sem segurar a ficha).
-    erp: <TabErp user={user} client={data.client} initialView={typeof query.vista === "string" ? query.vista : undefined} />,
+    erp: erpLocked ? <SessionLockNotice /> : <TabErp user={user} client={data.client} initialView={typeof query.vista === "string" ? query.vista : undefined} />,
   };
 
   return (

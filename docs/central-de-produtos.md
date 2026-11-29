@@ -205,6 +205,12 @@ ERP (27/11/2026), as três APIs ficam no mesmo endereço (`ERP_INTERCERT_URL`) e
   (com dados do administrador) não vai para o navegador.
 - Endereço do ERP só `https` (ou `http` para `localhost` em desenvolvimento); redirecionamentos recusados.
 - Escopo de cliente conferido em toda action; quem pediu não aprova o próprio pedido.
+- **Acesso rápido × produção**: com `ERP_INTERCERT_AMBIENTE=producao`, a sessão que entrou pelo acesso rápido (sem
+  senha) não vê nem altera nada do ERP e não cria usuário, redefine senha, ativa conta, troca papel nem mexe em perfis
+  de acesso. Só o login com e-mail e senha (ou Microsoft) opera o ERP (seção 20 e "Sessão de acesso rápido × ERP de
+  produção" em `docs/arquitetura.md`).
+- Alteração de outro ambiente não é reaproveitada: enviar, aprovar, cancelar, tentar de novo e retomar conferem que a
+  alteração é do ambiente do ERP ligado agora (uma sobra da homologação não vai para a produção).
 
 ---
 
@@ -271,8 +277,8 @@ licença junto com o time do ERP e a validação do catálogo v2 pelo titular. O
 5. **Primeiras empresas**: vincule 2 ou 3 clientes piloto; a primeira alteração de cada um registra o retrato do que já
    usam (nada é desligado por omissão). Use o modo "Observação" antes de "Contrato aplicado" se quiser ver o que seria
    bloqueado sem bloquear.
-6. **Produção**: só depois da homologação aprovada, troque para `ERP_INTERCERT_AMBIENTE=producao` com as
-   credenciais de produção e o endereço de produção do ERP. Vínculos e histórico de homologação ficam separados. As
+6. **Produção** (roteiro completo na seção 20): só depois da homologação aprovada, troque para
+   `ERP_INTERCERT_AMBIENTE=producao` com as credenciais de produção e o endereço de produção do ERP. Vínculos e histórico de homologação ficam separados. As
    credenciais de produção vão **sem lista de empresas** (decisão de 27/11), e o ERP só deixa a de licenças alcançar as
    empresas ligadas ao INTEROS: as criadas por ele e as vinculadas com o código do administrador. A empresa criada pelo
    INTEROS recebe a licença inicial na hora. Uma empresa que já usa o ERP se vincula com o código de vínculo, porque na
@@ -563,3 +569,74 @@ aba Módulos ERP do próprio cliente. Esta tela junta todas numa lista só (`/ad
   - recusa resolvida pela licença aplicada;
   - evento atrasado e aviso diário não mexem no vínculo.
 - Mais as contagens do catálogo de acessos (78 telas, 105 páginas).
+
+---
+
+## 20. Virada para o ERP de produção (29/11/2026)
+
+O que mudou no INTEROS para a virada ser segura, e o roteiro.
+
+### 20.1 Problema
+
+O INTEROS de produção mantém o **acesso rápido** ligado por decisão do titular (qualquer visitante da tela de login
+entra como qualquer usuário, inclusive administrador). Ligado ao ERP de produção, isso daria a um visitante anônimo o
+poder de criar empresas, desligar módulos de clientes reais e ler a Torre. A revisão independente do plano de virada
+tratou isso como impeditivo.
+
+### 20.2 O que foi feito
+
+| Item | O que faz |
+| --- | --- |
+| Trava de sessão | O cookie guarda como a sessão foi criada; com o ERP em produção, a sessão de acesso rápido fica sem o ERP e sem gestão de logins, papéis e perfis (`src/server/auth/session-lock.ts`). Quem entra com senha não muda. |
+| Avisos | Faixa no topo para quem perdeu algo, aviso no lugar da aba Módulos ERP e do painel do ERP em Integrações, mensagem própria nas ações e no Meu Dia. Todos com o botão "Entrar com e-mail e senha". |
+| Testar conexão | Administração › Integrações › **Testar conexão**: confere as três credenciais no ERP (`GET /api/interos/v1/status`), sem gravar nada. Antes, um token errado de provisionamento ou da Torre só apareceria no primeiro cliente real. Chave `admin.integracoes.erp-testar`. |
+| Alteração de outro ambiente | Enviar, aprovar, cancelar, tentar de novo e retomar recusam alteração que não é do ambiente ligado agora. |
+| Nome de quem pediu | O cabeçalho `X-Interos-Actor` passa a aceitar nome com travessão, aspas curvas ou emoji (antes o envio falhava como "rede" e era repetido à toa). |
+| Aviso recusado | Assinatura inválida no webhook deixa uma linha no log (antes era silêncio). |
+
+### 20.3 Roteiro da virada
+
+1. **Antes**: esta versão publicada (a trava é inerte em homologação) e pelo menos um administrador com **senha
+   própria funcionando** — entrar em `https://<domínio>/login` com e-mail e senha, não pelo acesso rápido. Enquanto o
+   ambiente é homologação, o administrador ainda define a própria senha por Administração › Usuários.
+2. **Conferir o banco**: nenhuma alteração de homologação em `enviando`, `falhou` ou `aguardando_aprovacao` e nenhum
+   registro de `producao` nas coleções `erp_*`.
+3. **Gravar as variáveis** nos dois projetos da Vercel (ERP: `INTEROS_CREDENCIAIS`, `INTEROS_ASSINATURA_PRD`,
+   `INTEROS_OUTBOUND_SECRET`, `INTEROS_EVENTS_URL`; INTEROS: os cinco segredos, depois `ERP_INTERCERT_AMBIENTE` e por
+   último `ERP_INTERCERT_URL`). Sem publicar nada entre uma gravação e outra, e sem `ERP_INTERCERT_URL_PROVISIONAMENTO`
+   nem `ERP_INTERCERT_URL_TORRE` sobrando.
+4. **Publicar o INTEROS primeiro**, esperar ficar no ar, e **depois o ERP**. Nessa ordem nenhum aviso do ERP chega ao
+   INTEROS antes de ele ter o segredo novo (aviso recusado com 401 é descartado pelo ERP, sem nova tentativa).
+5. **Conferir, com login por senha**: Integrações mostra "Produção"; **Testar conexão** aceita as três credenciais;
+   "Conferir catálogo agora" importa o catálogo; Empresas ERP abre vazia. Pelo acesso rápido, as mesmas telas mostram
+   só o aviso.
+6. **Primeira empresa real**: de preferência um vínculo com código de uma empresa piloto, acompanhado — é a primeira
+   gravação de licença que prova o segredo de assinatura, e o primeiro aviso recebido que prova o segredo dos eventos.
+
+### 20.4 Depois da virada
+
+- Não use "Instant Rollback" nem promova uma publicação anterior à virada: ela guarda as variáveis de homologação.
+  Para voltar código, publique de novo o commit antigo.
+- Linhas "Ignorado · sem vínculo" em Avisos do ERP são esperadas: o ERP avisa pedidos de módulo de empresas que o
+  INTEROS ainda não vinculou.
+- Desligar: tirar `ERP_INTERCERT_URL` do INTEROS e publicar (a integração e a trava saem juntas). Para o ERP parar de
+  mandar avisos, tirar `INTEROS_EVENTS_URL` de lá e publicar.
+
+### 20.5 Limites conhecidos
+
+- A trava protege de quem **não tem login**: um funcionário com senha própria continua tendo o que o perfil dele
+  concede. Com o acesso rápido ligado, o restante do INTEROS (fora ERP e gestão de acessos) segue aberto a qualquer
+  visitante — decisão do titular, registrada aqui como risco.
+- A linha do tempo, as tarefas e as notificações do cliente continuam mostrando o que o ERP avisou, mesmo na sessão de
+  acesso rápido.
+- O ERP de produção ainda está marcado como ambiente de teste, com logins de demonstração públicos (decisão do
+  titular). Antes da primeira empresa real, decidir se continua assim.
+
+### 20.6 Testes
+
+- `tests/auth/session-lock.test.ts` (19) e `tests/auth/session-cookie.test.ts` (5): marca assinada, cookie antigo,
+  trava só em produção, mensagem e destino próprios, menu e rotas, lista travada × catálogo.
+- `tests/erp/connection-test.test.ts` (6) e `tests/erp/http.test.ts` (+2: nome com travessão ou emoji).
+- `tests/erp/erp-changes.dbtest.ts` (+1): alteração de outro ambiente não é aprovada, cancelada nem enviada.
+- Catálogo de acessos: 580 chaves, 320 ações.
+

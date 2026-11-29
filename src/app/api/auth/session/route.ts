@@ -49,7 +49,8 @@ export async function POST(request: Request) {
     const identity = await verifyAccessToken(body.accessToken);
     const rejection = await rejectionFor(identity.uid, identity.email, identity.provider);
     if (rejection) return NextResponse.json({ error: rejection, code: "not_linked" }, { status: 403 });
-    const { uid } = await createSession(identity.uid, { remember: body.remember });
+    // Identidade conferida no Supabase Auth (senha, link de senha ou Microsoft): sessão marcada como login verificado.
+    const { uid } = await createSession(identity.uid, { via: "auth", remember: body.remember });
     return NextResponse.json({ ok: true, uid });
   } catch (error) {
     if (error instanceof IdentityError) return NextResponse.json({ error: error.message }, { status: error.status });
