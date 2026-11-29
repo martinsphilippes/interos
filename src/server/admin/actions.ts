@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
-import { ACCESS_DENIED_MESSAGE, BusinessError, PermissionError, can, failAction, requirePermission, resolvePermissionsForUser } from "@/server/auth/session";
+import { BusinessError, PermissionError, can, failAction, requireAlso, requirePermission, resolvePermissionsForUser } from "@/server/auth/session";
 import { canSeeRecord } from "@/server/auth/scope";
 import { authAdmin } from "@/server/auth/auth-admin";
 import { batchSet, create, getById, list, remove, update, nowIso, ORG_ID, type CreateInput } from "@/server/db";
@@ -42,6 +42,7 @@ import {
 import { resolvePermissions } from "@/server/auth/permissions";
 import { loadAccessState, roleProfileDocId, userOverrideDocId, type LoadedAccessState } from "./access";
 import { countOpenTasksForUser } from "./queries";
+import { isActiveUser, replaceUserChecked } from "./user-store";
 import {
   createProductSchema,
   createUserSchema,
@@ -76,11 +77,6 @@ import {
  */
 
 const actor = (user: CurrentUser): UserRef => ({ id: user.id, name: user.name });
-
-/** Chave adicional exigida quando a condição ocorre (checkedIn do catálogo). */
-function requireAlso(user: CurrentUser, key: PermissionKey): void {
-  if (!can(user, key)) throw new PermissionError(ACCESS_DENIED_MESSAGE, key);
-}
 
 function fail(error: unknown, fallback: string): { ok: false; error: string } {
   const authMessage = authErrorMessage(error);
@@ -343,8 +339,9 @@ export async function updateUser(input: unknown): Promise<ActionResult<{ id: str
     if (data.managerId === data.id) throw new BusinessError("Um usuário não pode ser gestor de si mesmo");
     if (data.managerId) await loadUser(data.managerId);
 
-    // Quem não vê o salário não o recebe no formulário: o valor atual é mantido.
-    const baseSalary = can(user, "admin.usuarios.remuneracao.ver") ? data.baseSalary : current.baseSalary;
+    // Quem não vê o salário não o recebe no formulário: o salário fica fora da gravação (vale o do documento atual).
+    const canSeeSalary = can(user, "admin.usuarios.remuneracao.ver");
+    const baseSalary = canSeeSalary ? data.baseSalary : current.baseSalary;
     const patch: Partial<User> = {
       name: data.name,
       role: data.role,
@@ -354,11 +351,14 @@ export async function updateUser(input: unknown): Promise<ActionResult<{ id: str
       phone: data.phone,
       active: data.active,
       monthlyGoals: Object.keys(data.monthlyGoals).length > 0 ? data.monthlyGoals : undefined,
-      baseSalary,
+      ...(canSeeSalary ? { baseSalary } : {}),
     };
     // Chaves adicionais conforme o que mudou (checkedIn do catálogo).
     if (current.role !== data.role) requireAlso(user, "admin.usuarios.alterar-papel");
-    if ((current.active !== false) !== data.active) requireAlso(user, "admin.usuarios.ativar");
+    // "Ativo" como a sessão entende: só `active === true` entra (documento sem o campo conta como desativado). Com
+    // `!== false`, ativar um documento sem o campo passaria sem a chave de ativar.
+    const wasActive = isActiveUser(current);
+    if (wasActive !== data.active) requireAlso(user, "admin.usuarios.ativar");
     if ((current.baseSalary ?? null) !== (baseSalary ?? null)) requireAlso(user, "admin.usuarios.remuneracao.editar");
 
     // Invariantes no estado resultante (papel/situação/departamento do alvo mudam as permissões efetivas).
@@ -371,8 +371,10 @@ export async function updateUser(input: unknown): Promise<ActionResult<{ id: str
     const audit = redactSalary(auditChanges<Record<string, unknown>>(userAuditView(current, names), userAuditView({ ...current, ...patch }, names), USER_FIELDS));
     const changed = Object.keys(audit.changes).map((k) => USER_FIELD_LABELS[k] ?? k);
 
-    await replaceDoc<User>(COLLECTIONS.users, current, patch);
-    if ((current.active !== false) !== data.active) await syncAuthDisabled(data.id, data.active);
+    // Grava sobre o documento atual e recusa se papel ou situação mudaram desde a leitura acima (onde as chaves foram
+    // conferidas): uma edição comum não desfaz a troca de papel ou a desativação feita por outra pessoa no meio tempo.
+    await replaceUserChecked(current, patch);
+    if (wasActive !== data.active) await syncAuthDisabled(data.id, data.active);
     // Desativado ou com papel alterado: derruba as sessões abertas para valer o novo acesso.
     if ((!data.active && current.active !== data.active) || current.role !== data.role) await revokeSessions(data.id);
     if (!data.active && current.active !== false) await releaseFromCentral(data.id);
@@ -393,7 +395,7 @@ export async function updateUser(input: unknown): Promise<ActionResult<{ id: str
     });
 
     revalidateUsers();
-    if (current.role !== data.role || current.departmentId !== data.departmentId || (current.active !== false) !== data.active) revalidateAccess();
+    if (current.role !== data.role || current.departmentId !== data.departmentId || wasActive !== data.active) revalidateAccess();
     return { ok: true, data: { id: data.id } };
   } catch (error) {
     return fail(error, "Não foi possível salvar o usuário");

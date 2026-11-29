@@ -15,6 +15,7 @@ import { ErpChangeBlocked, approveLicenseChange, cancelLicenseChange, getChange,
 import { findErpCompaniesByCnpj, linkByIdentification, linkWithCode, provisionCompany, resumeProvisioning, retryProvisioning } from "./provisioning";
 import { getErpTowerView, getErpUsageView, type ErpTowerView, type ErpUsageView } from "./tower-view";
 import { importErpCatalog } from "./catalog-store";
+import { testErpConnection, type ErpConnectionTest } from "./connection-test";
 import { getCurrentCatalog } from "./catalog-store";
 
 type Result<T> = { ok: true; data: T } | { ok: false; error: string; code?: string };
@@ -34,6 +35,8 @@ async function changeInScope(user: CurrentUser, changeId: string): Promise<ErpCh
   const change = await getChange(changeId);
   if (!change) throw new ErpChangeBlocked("Alteração não encontrada.", "nao_encontrada");
   await assertClient(user, change.clientId);
+  // A conferência de ambiente (alteração de outro ambiente do ERP não é reaproveitada) fica em cada função que usa a
+  // alteração: sendLicenseChange, approveLicenseChange, cancelLicenseChange, retryProvisioning e resumeProvisioning.
   return change;
 }
 
@@ -374,6 +377,16 @@ export async function importErpCatalogAction(): Promise<Result<{ status: string;
     return { ok: true, data: { status: res.status, version: res.record.catalogVersion, added: res.record.diff.added.length, removed: res.record.diff.removed.length, changed: res.record.diff.changed.length } };
   } catch (error) {
     return fail(error, "Não foi possível importar o catálogo do ERP");
+  }
+}
+
+/** Prova, sem alterar nenhuma empresa, que o ERP aceita as três credenciais configuradas (licenças, provisionamento e Torre). */
+export async function testErpConnectionAction(): Promise<Result<ErpConnectionTest>> {
+  try {
+    await requirePermission("admin.integracoes.erp-testar");
+    return { ok: true, data: await testErpConnection() };
+  } catch (error) {
+    return fail(error, "Não foi possível testar a conexão com o ERP");
   }
 }
 

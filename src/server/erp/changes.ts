@@ -482,6 +482,16 @@ async function afterApprovalRequested(change: ErpChangeRequest): Promise<void> {
 }
 
 const actorHeader = (who: UserRef) => `${who.name} (${who.id})`.slice(0, 200);
+
+/**
+ * A alteração é do ambiente do ERP configurado agora? As listas e a rotina já filtram por ambiente; aqui fica a guarda
+ * dos caminhos por id (enviar, aprovar, cancelar, tentar de novo, retomar). Sem ela, uma alteração que sobrou da
+ * homologação poderia ser reenviada ao ERP de produção depois da virada, com o corpo e a empresa do outro ambiente.
+ */
+export function assertChangeEnvironment(change: Pick<ErpChangeRequest, "environment">): void {
+  const current = getErpConfig()?.environment;
+  if (current && change.environment !== current) throw new ErpChangeBlocked("Esta alteração é de outro ambiente do ERP e não pode ser usada neste.", "estado_invalido");
+}
 const offLabel = (o: ErpOnlyOff) => (o.unit ? `${o.unit} ${o.name}` : o.name);
 
 /**
@@ -526,6 +536,7 @@ export async function sendLicenseChange(id: string): Promise<ErpChangeRequest> {
   const change = await getChange(id);
   if (!change) throw new ErpChangeBlocked("Alteração não encontrada.", "nao_encontrada");
   if (change.status !== "enviando" && change.status !== "falhou") return change;
+  assertChangeEnvironment(change);
   if (!change.snapshot || !change.erpCompanyId) throw new ErpChangeBlocked("Esta alteração não tem retrato para enviar.", "estado_invalido");
   const startedAt = nowIso();
   // Marca o envio sob trava: se a alteração foi cancelada (ou concluída) entre a leitura e aqui, não envia.
@@ -687,6 +698,7 @@ async function recordOutcome(change: ErpChangeRequest): Promise<void> {
 export async function approveLicenseChange(id: string, approver: UserRef): Promise<ErpChangeRequest> {
   const change = await getChange(id);
   if (!change || change.kind !== "licenca") throw new ErpChangeBlocked("Alteração não encontrada.", "nao_encontrada");
+  assertChangeEnvironment(change);
   if (change.status !== "aguardando_aprovacao") throw new ErpChangeBlocked("Esta alteração não está aguardando aprovação.", "estado_invalido");
   if (change.requestedBy.id === approver.id) throw new ErpChangeBlocked("Quem pediu não aprova o próprio pedido: peça a outra pessoa com a permissão de aprovar.", "estado_invalido");
   const { loaded, record } = await context(change.clientId);
@@ -751,6 +763,7 @@ export async function cancelLicenseChange(id: string, actor: UserRef, reason: st
   if (why.length < 3) throw new ErpChangeBlocked("Informe o motivo do cancelamento.", "lote_invalido");
   const change = await getChange(id);
   if (!change) throw new ErpChangeBlocked("Alteração não encontrada.", "nao_encontrada");
+  assertChangeEnvironment(change);
   if (change.status !== "aguardando_aprovacao" && change.status !== "falhou") throw new ErpChangeBlocked("Só é possível cancelar alteração aguardando aprovação ou sincronização.", "estado_invalido");
   if (change.status === "falhou" && (await reconcileChange(change))) {
     const after = await getChange(id);

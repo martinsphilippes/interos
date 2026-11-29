@@ -101,7 +101,12 @@ export async function receiveErpEvent(input: { rawBody: string; signature: strin
   if (!config?.eventsSecret) return { status: 503, body: { error: "Recebimento de eventos do ERP não configurado (ERP_INTERCERT_URL, ERP_INTERCERT_AMBIENTE e ERP_INTERCERT_SEGREDO_EVENTOS)." } };
   if (Buffer.byteLength(input.rawBody, "utf8") > ERP_EVENTS_MAX_BYTES) return { status: 413, body: { error: "Corpo acima de 64 KB." } };
   const check = verifySignature(config.eventsSecret, input.signature, input.rawBody, now.getTime());
-  if (check !== "ok") return { status: 401, body: { error: "Assinatura do evento inválida.", reason: check } };
+  if (check !== "ok") {
+    // Sem gravar nada (não há como saber de quem veio), mas com rastro no log: segredo trocado de um lado só ou um ERP
+    // de outro ambiente apontando para cá apareciam como silêncio.
+    console.warn(`[erp:eventos] assinatura recusada (${check})`);
+    return { status: 401, body: { error: "Assinatura do evento inválida.", reason: check } };
+  }
 
   let raw: unknown;
   try {

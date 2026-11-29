@@ -314,6 +314,10 @@ describe("authAdmin (funções SQL sobre auth.users)", () => {
     expect((await authAdmin.listUsers()).some((u) => u.uid === uid && u.email === email)).toBe(true);
     await authAdmin.deleteUser(uid);
     await expect(authAdmin.deleteUser(uid)).rejects.toMatchObject({ code: "auth/user-not-found" });
+    // Sem login no Auth: encerrar as sessões ainda grava o corte do INTEROS (depois da tentativa no Auth) e o erro sobe.
+    await docdb.collection("users").doc(uid).update({ sessionsRevokedAt: "2020-01-01T00:00:00.000Z" });
+    const before = Date.now();
     await expect(authAdmin.revokeRefreshTokens(uid)).rejects.toMatchObject({ code: "auth/user-not-found" });
+    expect(Date.parse(String((await docdb.collection("users").doc(uid).get()).get("sessionsRevokedAt")))).toBeGreaterThanOrEqual(before);
   });
 });
