@@ -3,7 +3,9 @@
 Documentação do Portal do Contador no Interos: o portal em que escritórios contábeis parceiros operam sobre o próprio
 escritório e a carteira autorizada. Referência funcional: o mock InterSuite (https://mock.intersuite.com.br/).
 
-Situação: **etapa 1 (inventário e desenho), aguardando aprovação**. Nenhum código do portal foi escrito.
+Situação (29/11/2026): **etapa 1 aprovada** — desenho do isolamento e mapa de submódulos aceitos; decisões D2 (só
+escritórios contábeis) e D-A1 (o Interos convida o primeiro login; o responsável convida os demais) tomadas; D-A2 e D13
+aguardam confirmação. Nenhum código do portal foi escrito ainda.
 
 | Documento | O que tem |
 | --- | --- |
@@ -15,5 +17,4 @@ Situação: **etapa 1 (inventário e desenho), aguardando aprovação**. Nenhum 
 | [`contrato-erp-contabil.md`](contrato-erp-contabil.md) | Rotas do ERP que o portal usa e as fichas das rotas novas que ele precisa, no formato das fichas da Torre. |
 | [`evidencias/`](evidencias/) | Capturas do mock (JPEG leve), nomeadas pela tela e pelo estado. |
 
-Próximo passo: a sua aprovação do desenho (`03`, seção 1), do mapa de submódulos (`03`, seção 2) e as respostas às
-decisões (`03`, seção 4). Depois vêm a fundação, em dois PRs, e um PR por submódulo (`03`, seção 8).
+Próximo passo: a fundação, em dois PRs, e depois um PR por submódulo (`03`, seção 8).

@@ -1,7 +1,9 @@
 # Portal do Contador — Especificação (etapa 1)
 
-Situação: **proposta para aprovação** na parada da etapa 1. Nada desta especificação está implementado. A fundação só
-começa depois da sua aprovação.
+Situação (29/11/2026): **desenho do isolamento (seção 1) e mapa de submódulos (seção 2) aprovados** pelo dono do produto.
+Decisões tomadas: D2 e D-A1 (seção 4 e seção 5). Aguardam confirmação: D-A2 (funções fixas) e D13 (ordem dos
+submódulos); as demais decisões da seção 4 seguem abertas e não bloqueiam a fundação. Nada desta especificação está
+implementado ainda.
 
 Fontes: requisitos em `00-prompt-original.md` (citado como "spec §N"); o que o mock mostra em `01-inventario-mock.md`;
 tela a tela, o que já existe, em `02-matriz-mock-x-existente.md`; o que o código tem, com evidência arquivo:linha, em
@@ -149,8 +151,9 @@ parceiro o papel que o Meu Dia faz no invariante I4: `contador.acessar` e `conta
 negados a vínculo ativo, então não há laço. Interno: continua `/meu-dia`.
 
 **Convite e desligamento.** Não existe convite por e-mail no Interos hoje: o administrador digita a senha inicial e o
-único e-mail é o de recuperação do Supabase, pedido em `/ativar-conta`. Para o parceiro [PROPOSTA]: a equipe
-Intercert (ou o responsável do escritório, ver seção 4) cadastra a pessoa com função; o servidor cria o login sem
+único e-mail é o de recuperação do Supabase, pedido em `/ativar-conta`. Para o parceiro (decidido em D-A1): a
+equipe Intercert convida o primeiro login de cada escritório, como responsável; depois disso, o responsável convida os
+demais logins do mesmo escritório e escolhe a função de cada um. Em qualquer dos dois casos o servidor cria o login sem
 senha e envia, pelos canais já integrados (`sendOrRecord`: e-mail por Resend ou SMTP, WhatsApp), uma mensagem com o
 link de `/ativar-conta`, sem segredo nenhum; a pessoa define a senha pelo e-mail do Supabase. Sem canal configurado, a
 tela mostra a mensagem para envio manual, identificado como tal. Desligar o vínculo bloqueia a próxima requisição da
@@ -311,7 +314,7 @@ Funções do vínculo pessoa ↔ escritório, padrão [PROPOSTA]:
 | Operar o financeiro do escritório | sim | não por padrão (ajustável) | não |
 | Administrar módulos do cliente | sim | não por padrão (ajustável) | não |
 | Acessar como cliente | só com o submódulo ligado e permissão interna explícita | idem | não |
-| Gerir a equipe do escritório | sim [PROPOSTA] | não | não |
+| Convidar, mudar a função e desligar logins do escritório | sim (decidido em D-A1) | não | não |
 | Ver margem e valores do escritório | sim | sim (ajustável) | sim (ajustável) |
 
 Invariantes do portal [PROPOSTA], no molde dos I1–I6 internos e avaliados no estado resultante:
@@ -345,8 +348,8 @@ ou não.
 
 **D2. Quem entra no portal.** O ERP tem a rede (Master, Regional, Revenda, Contador) com portal próprio em `/rede`, e
 nela o nível de cima lê certificados e vendas dos de baixo sem aceite. **Recomendo:** só escritórios contábeis nesta
-fase; a rede continua no ERP. O cadastro nasce com `kind: "contabil"`, para crescer depois sem refazer. **Preciso:**
-confirmação.
+fase; a rede continua no ERP. O cadastro nasce com `kind: "contabil"`, para crescer depois sem refazer. **Decidido (29/11/2026):**
+só escritórios contábeis.
 
 **D3. Vínculo entre contador e cliente.** O ERP tem vínculo escritório ↔ empresa com aceite das duas partes por
 código, mas só para PJ, com um escritório ativo por empresa, escopos que não andam juntos e nenhuma rota na API. No
@@ -441,9 +444,13 @@ Só as que mudam o desenho ou a regra. As técnicas estão no `04`, seção 9; a
 
 Fundação e acesso
 
-- **D-A1** Quem cadastra escritórios e convida pessoas: só a equipe Intercert, ou também o responsável do escritório
-  (tela Equipe)?
-- **D-A2** As três funções são fixas ou ajustáveis por pessoa? Quem ajusta?
+- **D-A1** ~~Quem cadastra escritórios e convida pessoas?~~ **Decidido (29/11/2026):** só o Interos (a equipe
+  Intercert) cadastra o escritório e convida o primeiro login, como responsável. Depois disso o responsável convida os
+  demais logins do mesmo portal, na tela Equipe. [PROPOSTA] Só o responsável convida (operador e consulta não), e ele
+  pode convidar outro responsável, para o escritório não depender de uma pessoa só (invariante P1).
+- **D-A2** As três funções são fixas ou ajustáveis por pessoa? **Recomendação:** fixas na fundação (o sistema define
+  o que cada função faz, igual em todos os escritórios); ajuste por pessoa entra depois, se fizer falta. Aguardando
+  confirmação.
 - **D-A3** Uma pessoa que é funcionária da Intercert e contadora existe? (no desenho B, precisa de dois logins com
   e-mails diferentes)
 - **D-A4** ~~O login com Microsoft vale para o contador?~~ Respondida pela arquitetura: o provedor Microsoft só pode
@@ -515,7 +522,8 @@ administra escritórios, pessoas, submódulos e vínculos, com as cinco regras d
 6. Administração › Parceiros (interno): lista e cadastro de escritórios; situação; submódulos; pessoas (convidar,
    mudar função, desligar, reenviar convite); vínculos com clientes (criar, categorias, suspender, encerrar, histórico);
    vendedor responsável.
-7. Equipe (portal, para o responsável) [PROPOSTA, depende de D-A1].
+7. Equipe (portal, para o responsável): convidar os demais logins do escritório, escolher a função de cada um,
+   reenviar convite e desligar (decidido em D-A1).
 
 ### 6.4 Regras de negócio
 - Escritório: CNPJ válido (dígito verificador) e único entre escritórios; situações `implantacao`, `ativo`, `suspenso`,
@@ -540,7 +548,8 @@ administra escritórios, pessoas, submódulos e vínculos, com as cinco regras d
 2. Convida a pessoa (função responsável). A pessoa recebe a mensagem, abre `/ativar-conta`, define a senha pelo e-mail
    do Supabase e entra.
 3. O login a leva à Visão geral do escritório. Com vários escritórios, ao último usado.
-4. O responsável convida o operador e a consulta [PROPOSTA].
+4. O responsável convida os demais logins do escritório (operador, consulta ou outro responsável) na tela Equipe
+   (decidido em D-A1).
 5. A equipe Intercert vincula clientes à carteira (ou o vínculo nasce de indicação e aceite, nos submódulos seguintes).
 
 ### 6.7 Papéis e permissões
@@ -632,12 +641,13 @@ duplicidade conferidos só no navegador (o portal confere no servidor).
 
 Pré-requisito fora dos PRs, antes de convidar o primeiro escritório real: a virada que desliga o acesso rápido em
 produção (seção 1.3, "Modo demonstração"). Os PRs podem entrar antes dela; o portal fica sem escritório real até lá.
-2. **PR 2, fundação, parte 1:** módulo `contador` no catálogo, passo de público e de submódulo no resolvedor, sessão e
-   guardas do parceiro, `check:access` estendido, proxy, login e destinos por público, shell do portal, Visão geral
-   base; testes das regras 1, 4 e 5, da função consulta e da rota de retorno.
-3. **PR 3, fundação, parte 2:** as quatro coleções e a migration, Administração › Parceiros, convite e desligamento,
-   seletor de escritório, seed com dois escritórios, pessoas nas três funções e vínculos; testes das regras 2 e 3;
-   seção "Portal do Contador" em `docs/arquitetura.md`.
+2. **PR 2, fundação, parte 1:** as quatro coleções e a migration (a sessão do parceiro precisa delas para conferir
+   pessoa, vínculo e escritório a cada requisição), módulo `contador` no catálogo, passo de público e de submódulo no
+   resolvedor, sessão e guardas do parceiro, `check:access` estendido, proxy, login e destinos por público, shell do
+   portal e Visão geral base; testes das regras 1, 2, 4 e 5, da função consulta e da rota de retorno.
+3. **PR 3, fundação, parte 2:** Administração › Parceiros, convite pelo Interos, tela Equipe (o responsável convida os
+   demais logins), desligamento, seletor de escritório, seed com dois escritórios, pessoas nas três funções e vínculos;
+   teste da regra 3; seção "Portal do Contador" em `docs/arquitetura.md`.
 4. **Um PR por submódulo**, na ordem de D13, cada um com a especificação dos 16 itens registrada antes nesta pasta e a
    matriz `02` atualizada.
 
