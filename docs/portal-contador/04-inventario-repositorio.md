@@ -9,7 +9,7 @@ seção 1.1. Não desenha a fundação. Sugestão vem marcada [PROPOSTA]; o que 
 
 | Item | Valor |
 | --- | --- |
-| Interos | `/home/user/interos`, commit `ea15ec4` |
+| Interos | `/home/user/interos`, commit `ea15ec4`. Os commits seguintes até `e01dab5` só acrescentam documentos e imagens em `docs/portal-contador/`: as citações de código valem nos dois |
 | ERP Intercert | `/home/user/martinsphilippes/intercerterp`, commit `1fca43b`, somente leitura |
 | Fontes | 15 relatórios de leitura: R01 a R12 (Interos) e E01 a E03 (ERP) |
 | Com verificação independente prévia | R06 (catálogo comercial), R10 (IA), E01 (API do ERP), E02 (escritório contábil no ERP) |
@@ -486,8 +486,9 @@ Os 22 pontos de X2 (usuário parceiro ativo, gravado em `users`):
 - A passagem para Vendas reaproveita cliente por telefone, e-mail ou nome, nunca por documento
   (`findMatchingClient`, `service.ts:159-165`, conferido). `createOpportunity` copia `client.leadId`
   (`src/server/sales/service.ts:190-195`, conferido): oportunidades futuras herdam o lead da indicação.
-- Gate de MQL: contato, interesse, consentimento LGPD e pontuação mínima = limiar "morno" (`src/server/marketing/scoring.ts:100-127`,
-  conferido). Com a pontuação do seed, contador (25) + Internotas (10) = 35 < 40 (`scripts/seed/catalog.ts:264-267`, conferido).
+- Gate de MQL: contato, interesse, consentimento LGPD e pontuação mínima = limiar "morno"
+  (`src/server/marketing/scoring.ts:100-127`, conferido). Com a pontuação do seed, contador (25) + Internotas (10) =
+  35 < 40 (`scripts/seed/catalog.ts:264-267`, conferido).
 
 (b) Reúso.
 
@@ -512,9 +513,11 @@ Os 22 pontos de X2 (usuário parceiro ativo, gravado em `users`):
 (a) O que existe.
 - Criação com "Senha inicial" digitada pelo administrador (`src/components/admin/new-user-dialog.tsx:120`;
   `src/server/admin/schemas.ts:66-71`, conferido); desativação completa; exclusão bloqueada só por tarefas abertas
-  e liderados (do relatório). Nenhum e-mail sai no ciclo; `sendEmail` existe (`src/server/integrations/providers.ts:161`, conferido).
-- O drawer exige papel e departamento internos e oferece qualquer papel (`src/components/admin/user-drawer.tsx:188`, conferido).
-- Tela administrativa nova segue o precedente `admin.empresas-erp` (`src/domain/permissions/admin.ts:851-871`, do relatório).
+  e liderados (do relatório). Nenhum e-mail sai no ciclo; `sendEmail` existe
+  (`src/server/integrations/providers.ts:161`, conferido).
+- O drawer exige papel e departamento internos e oferece qualquer papel (`src/components/admin/user-drawer.tsx:188`,
+  conferido). Tela administrativa nova segue o precedente `admin.empresas-erp` (`src/domain/permissions/admin.ts:851-871`,
+  do relatório).
 - Kit: `KpiStrip`, `StatCard`, `Table`, `FilterBar`, `Tabs`, `Dialog`, `Drawer`, `SidePanelShell`, `EmptyState`,
   `Skeleton`. Faltam paginação no servidor, cabeçalho ordenável, gráficos prontos, Stepper, calendário genérico,
   campo de moeda, máscaras, seletor de mês e erro inline (do relatório).
@@ -628,10 +631,10 @@ coleções do leitor; conferir `pacote.entrega`; zerar a autorização de certif
   `src/domain/network/*.ts`, `certificates.ts`, `cert-catalog.ts` e `routines/network.ts` (contagem conferida).
 - Não há API de certificados. A única rota é `POST /api/certificados/[id]`, que baixa o `.pfx` com sessão de usuário do
   ERP e senha (`ERP:src/app/api/certificados/[id]/route.ts:11-12`, conferido); as famílias de escopo não têm certificado (5.1).
-- O contador não vende pela rede (`ERP:src/domain/network/sales.ts:45-53`, recusa em `:50`, conferido). Cupom, voucher, Bird ID gratuito
-  e aviso de venda repetida são só da venda do parceiro (`ERP:docs/regras-assumidas.md:995`, conferido); a Tela 67 recusa
-  produto gratuito (`ERP:src/domain/accounting/certificates.ts:286-299`, conferido) e usa "uma solicitação aberta por
-  cliente".
+- O contador não vende pela rede (`ERP:src/domain/network/sales.ts:45-53`, recusa em `:50`, conferido). Cupom,
+  voucher, Bird ID gratuito e aviso de venda repetida são só da venda do parceiro (`ERP:docs/regras-assumidas.md:995`,
+  conferido); a Tela 67 recusa produto gratuito (`ERP:src/domain/accounting/certificates.ts:286-299`, conferido) e
+  usa "uma solicitação aberta por cliente".
 - Situações da solicitação: aguardando pagamento, validação, pronto para emitir, emitindo, falha, aguardando
   autorização, pronto para baixar, baixado, cancelada (`ERP:src/domain/accounting/common.ts:61-72`, conferido). Não há
   "revogado" nem entidade de agendamento (busca, conferido).

@@ -49,7 +49,7 @@ Fatos que decidem o desenho (conferidos no código; detalhes e linhas no `04`):
 | --- | --- | --- | --- |
 | Onde mora o contador | `users`, com `audience: "parceiro"` | coleção nova `partner_users`, fora de `users` | `users`, com `audience` |
 | Sessão | o mesmo cookie `interos_session` | cookie próprio `interos_partner_session` com o escritório ativo | cookie próprio |
-| Regra 1 (nada interno) | **falha aberta**: cada guarda, action isenta, layout e um dos cinco pontos de resolução precisa lembrar do público; esquecer um devolve 75 chaves internas ao contador | **falha fechada**: o contador não tem sessão interna, então toda página, action e API interna (inclusive as isentas e o layout) o trata como não autenticado | falha fechada nas guardas |
+| Regra 1 (nada interno) | **falha aberta**: cada guarda, action isenta, layout e um dos cinco pontos de resolução precisa lembrar do público; esquecer um devolve de 75 a 87 chaves internas ao contador, conforme o departamento | **falha fechada**: o contador não tem sessão interna, então toda página, action e API interna (inclusive as isentas e o layout) o trata como não autenticado | falha fechada nas guardas |
 | Vazamento inverso (contador nas listas internas) | 22 pontos a filtrar hoje e todo `list<User>` futuro | **nenhum**: o contador não está em `users` | 22 pontos a filtrar |
 | `role` e `departmentId` obrigatórios | papel e departamento fictícios, ou afrouxar o tipo (40 e 69 linhas de uso) | não se aplica: o parceiro tem função no escritório (responsável, operador, consulta) | papel fictício |
 | `/admin/usuarios` | o parceiro aparece; um administrador pode dar a ele papel interno, até admin | não aparece; gestão em tela própria | aparece |
