@@ -1,6 +1,6 @@
 "use client";
 
-import { isAuthRetryableFetchError, type SupabaseClient } from "@supabase/supabase-js";
+import { isAuthApiError, isAuthRetryableFetchError, type SupabaseClient } from "@supabase/supabase-js";
 import { discardSupabaseSession } from "@/lib/supabase/client";
 
 /**
@@ -23,11 +23,12 @@ export class SessionError extends Error {
 
 /*
  * Corte pendente: a senha foi trocada pelo link do e-mail, mas a entrada no INTEROS não terminou (ex.: servidor fora
- * do ar e a pessoa saiu da página). A marca fica neste navegador por 24 h, com o id da pessoa no Supabase (`sub` do
- * token, nunca o e-mail); a próxima entrada DELA aqui (senha, Microsoft ou outro link) pede o corte das outras sessões
- * e apaga a marca. Pedir o corte só encerra as sessões da própria pessoa: uma marca a mais nunca abre nada.
+ * do ar e a pessoa saiu da página). A marca fica neste navegador por 24 h, uma por pessoa, com o id dela no Supabase
+ * (`sub` do token, nunca o e-mail) no nome; a próxima entrada DELA aqui (senha, Microsoft ou outro link) pede o corte
+ * das outras sessões e apaga a marca. Pedir o corte só encerra as sessões da própria pessoa: uma marca a mais nunca
+ * abre nada.
  */
-const PENDING_CUT_KEY = "interos.corte-pendente";
+const PENDING_CUT_PREFIX = "interos.corte-pendente:";
 const PENDING_CUT_TTL_MS = 24 * 60 * 60 * 1000;
 
 /** Id da pessoa no Supabase (claim `sub`) lido do token, sem conferir a assinatura: serve só para comparar marcas. */
@@ -48,31 +49,33 @@ export function markPendingCut(accessToken: string): void {
   const sub = tokenSubject(accessToken);
   if (!sub) return;
   try {
-    window.localStorage.setItem(PENDING_CUT_KEY, JSON.stringify({ sub, until: Date.now() + PENDING_CUT_TTL_MS }));
+    window.localStorage.setItem(PENDING_CUT_PREFIX + sub, JSON.stringify({ until: Date.now() + PENDING_CUT_TTL_MS }));
   } catch {
     // Armazenamento indisponível: nada a fazer.
   }
 }
 
-/** Esta entrada é da pessoa com corte pendente neste navegador (dentro do prazo)? */
+/** Esta entrada é de uma pessoa com corte pendente neste navegador (dentro do prazo)? */
 export function hasPendingCut(accessToken: string): boolean {
+  const sub = tokenSubject(accessToken);
+  if (!sub) return false;
   try {
-    const raw = window.localStorage.getItem(PENDING_CUT_KEY);
+    const raw = window.localStorage.getItem(PENDING_CUT_PREFIX + sub);
     if (!raw) return false;
-    const mark = JSON.parse(raw) as { sub?: unknown; until?: unknown };
-    if (typeof mark.until !== "number" || mark.until < Date.now()) {
-      window.localStorage.removeItem(PENDING_CUT_KEY);
-      return false;
-    }
-    return typeof mark.sub === "string" && mark.sub === tokenSubject(accessToken);
+    const mark = JSON.parse(raw) as { until?: unknown };
+    if (typeof mark.until === "number" && mark.until >= Date.now()) return true;
+    window.localStorage.removeItem(PENDING_CUT_PREFIX + sub);
+    return false;
   } catch {
     return false;
   }
 }
 
-function clearPendingCut(): void {
+function clearPendingCut(accessToken: string): void {
+  const sub = tokenSubject(accessToken);
+  if (!sub) return;
   try {
-    window.localStorage.removeItem(PENDING_CUT_KEY);
+    window.localStorage.removeItem(PENDING_CUT_PREFIX + sub);
   } catch {
     // Armazenamento indisponível: nada a fazer.
   }
@@ -95,11 +98,13 @@ export async function establishSession(accessToken: string, remember = true, opt
     body: JSON.stringify({ accessToken, remember, ...(revoke ? { revokeOtherSessions: true } : {}) }),
   });
   if (response.ok) {
-    if (revoke) clearPendingCut();
+    if (revoke) clearPendingCut(accessToken);
     await discardSupabaseSession();
     return;
   }
-  const body = (await response.json().catch(() => ({}))) as { error?: string };
+  const body = (await response.json().catch(() => ({}))) as { error?: string; code?: string };
+  // 409: já existe um corte posterior ao início desta entrada — o pendente está cumprido.
+  if (body.code === "sessions_revoked") clearPendingCut(accessToken);
   const error = new SessionError(body.error ?? "Não foi possível entrar. Tente novamente.", response.status);
   if (!error.retryable) await discardSupabaseSession();
   throw error;
@@ -154,19 +159,25 @@ export interface ResetProgress {
   saved: boolean;
   /** A sessão do link já foi aberta numa tentativa anterior: as seguintes a reaproveitam. */
   opened?: boolean;
-  /** A resposta da gravação se perdeu (rede): a senha pode ter sido gravada mesmo assim. */
-  saveUncertain?: boolean;
+  /** A resposta da gravação desta senha se perdeu (rede): ela pode ter sido gravada mesmo assim. */
+  uncertainPassword?: string;
   /** O INTEROS recusou o token na última tentativa (401): a próxima força a renovação. */
   tokenRejected?: boolean;
+}
+
+/** Recusas do Supabase que dizem que a sessão do link acabou (encerrada lá, ou token inválido). */
+const LINK_ENDED_CODES = new Set(["session_not_found", "session_expired", "bad_jwt", "refresh_token_not_found"]);
+function linkEnded(error: unknown): boolean {
+  return isAuthApiError(error) && (error.status === 401 || LINK_ENDED_CODES.has(error.code ?? ""));
 }
 
 /**
  * Conclui "definir nova senha" pelo link do e-mail: abre a sessão do link, grava a senha e entra no INTEROS pedindo
  * para encerrar as outras sessões. Regras entre tentativas:
  * - a sessão do link é aberta uma vez; as tentativas seguintes a reaproveitam (o Supabase pode já ter trocado o token
- *   de renovação do link, que não serviria uma segunda vez);
- * - a senha é gravada uma vez. Se a resposta da gravação se perdeu, "igual à atual" na nova tentativa prova que ela foi
- *   gravada;
+ *   de renovação do link, que não serviria uma segunda vez). Se o Supabase disser que ela acabou, é "link inválido";
+ * - a senha é gravada uma vez. Se a resposta da gravação se perdeu, "igual à atual" na nova tentativa COM A MESMA
+ *   senha prova que ela foi gravada (com outra senha, por exemplo a antiga, continua sendo recusa);
  * - gravada a senha, fica a marca de corte pendente neste navegador até a entrada terminar (ver markPendingCut);
  * - com a senha gravada, a nova tentativa só refaz a entrada: getSession() (renova só o token vencido, sem ir ao
  *   Supabase quando ele está válido) ou, depois de um token recusado, refreshSession() (o relógio do aparelho pode
@@ -181,9 +192,10 @@ export async function completePasswordReset(auth: ResetAuth, link: { accessToken
     if (error || !data.session) return "link_invalido";
     state.opened = true;
     const { error: updateError } = await auth.updateUser({ password });
-    const alreadySaved = updateError !== null && state.saveUncertain === true && (updateError as { code?: string }).code === "same_password";
+    const alreadySaved = updateError !== null && state.uncertainPassword === password && (updateError as { code?: string }).code === "same_password";
     if (updateError && !alreadySaved) {
-      if (isAuthRetryableFetchError(updateError)) state.saveUncertain = true;
+      if (linkEnded(updateError)) return "link_invalido";
+      if (isAuthRetryableFetchError(updateError)) state.uncertainPassword = password;
       throw updateError;
     }
     state.saved = true;

@@ -744,15 +744,17 @@ Duas peças em volta da trava fecham caminhos de borda:
   - corte posterior ao início da entrada (as sessões foram encerradas enquanto ela acontecia, ou um corte no futuro):
     a entrada é recusada com 409 e aviso, em vez de emitir um cookie que já nasceria encerrado.
   Se o corte não for gravado, ninguém entra (503). Na tela de nova senha (`src/components/auth/session-client.ts`):
-  - a sessão do link é aberta uma vez e reaproveitada nas tentativas seguintes; a senha é gravada uma vez (se a
-    resposta da gravação se perdeu, "igual à atual" na nova tentativa prova que ela foi gravada);
+  - a sessão do link é aberta uma vez e reaproveitada nas tentativas seguintes (se o Supabase disser que ela acabou,
+    a tela mostra "link inválido"); a senha é gravada uma vez (se a resposta da gravação se perdeu, "igual à atual" na
+    nova tentativa com a MESMA senha prova que ela foi gravada; com outra, por exemplo a antiga, continua recusa);
   - gravada a senha, os campos travam e o botão vira "Entrar": refaz só a entrada (depois de um token recusado, renova
     o token antes). A sessão do link fica só naquela página, mantida em erro 5xx e em token recusado (401), e no
     computador o navegador pergunta antes de recarregar ou fechar;
-  - **corte pendente**: gravada a senha, fica neste navegador, por 24 h, uma marca com o id da pessoa no Supabase
-    (`sub`, nunca o e-mail). Se a pessoa sair da página sem concluir (link "Voltar para o login", celular, aba
-    recarregada), a próxima entrada DELA aqui — senha, Microsoft ou outro link — pede o corte e apaga a marca. A marca
-    só pede para encerrar as sessões da própria pessoa: uma marca a mais não abre nada.
+  - **corte pendente**: gravada a senha, fica neste navegador, por 24 h, uma marca por pessoa, com o id dela no
+    Supabase (`sub`, nunca o e-mail). Se a pessoa sair da página sem concluir (link "Voltar para o login", celular, aba
+    recarregada), a próxima entrada DELA aqui — senha, Microsoft ou outro link — pede o corte e apaga a marca (um 409
+    também a apaga: o corte já existe). A marca só pede para encerrar as sessões da própria pessoa: uma marca a mais
+    não abre nada.
   Limites: entrando por outro aparelho (ou com o armazenamento do navegador bloqueado), o corte pendente não acontece —
   basta pedir outro link em "Esqueci minha senha" (ou um administrador redefinir a senha). E a hora da sessão e o corte
   vêm do relógio dos servidores da Vercel (sincronizados): a folga é o tempo de uma ida ao Supabase; para tirar até

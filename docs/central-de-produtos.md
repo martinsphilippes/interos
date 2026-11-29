@@ -696,11 +696,12 @@ A virada:
   o link de e-mail encerrando as sessões abertas antes (inclusive no mesmo segundo e para quem fica entrando de novo,
   com ou sem o pedido de encerrar; sem gravar o corte, ninguém entra; corte posterior ao início da entrada, ou no
   futuro, recusa com 409; hora da sessão assinada, em ms, nunca no futuro).
-- `tests/auth/session-client.test.ts` (18) e `tests/auth/supabase-identity.test.ts` (3): nova senha com nova tentativa
-  sem gravar outra vez (sessão do link reaproveitada; resposta perdida + "igual à atual" = gravada), sessão do link
-  mantida em erro 5xx e em token recusado no caminho (401: a nova tentativa força a renovação), falta de rede no
-  Supabase vira "tente de novo" (nunca "link inválido"), corte pendente no navegador (só para a mesma pessoa, 24 h,
-  apagado ao entrar), método de entrada lido do token.
+- `tests/auth/session-client.test.ts` (22) e `tests/auth/supabase-identity.test.ts` (3): nova senha com nova tentativa
+  sem gravar outra vez (sessão do link reaproveitada, e "link inválido" se ela acabou no Supabase; resposta perdida +
+  "igual à atual" com a mesma senha = gravada, com outra = recusa), sessão do link mantida em erro 5xx e em token
+  recusado no caminho (401: a nova tentativa força a renovação), falta de rede no Supabase vira "tente de novo" (nunca
+  "link inválido"), corte pendente no navegador (uma marca por pessoa, 24 h, apagada ao entrar ou no 409), método de
+  entrada lido do token.
 - `tests/auth/auth-admin.test.ts` (5): o administrador encerra primeiro as sessões no Supabase e corta depois; o corte
   é gravado mesmo sem login no Auth.
 - `tests/admin/update-user.test.ts` (5): a sessão travada edita cadastro, mas não papel nem situação; a edição chega à
