@@ -60,6 +60,27 @@ Correções em relação aos relatórios (este documento já traz o texto corrig
 | 5 | R01 | "73 chamadas `list<User>(COLLECTIONS.users …)`" | 74 leituras em lista em 54 arquivos (73 `list` e 1 `recent`, da busca global); 52 sem filtro | busca (conferido) |
 | 6 | R09 | "Dezenove [rotas] chamam `requireApiPermission`" | 19 chamadas em 15 arquivos de `src/app/api` (19 handlers guardados = 43 contados − 24 isentos) | busca (conferido) |
 
+### 0.1 Atualização: o PR #57 entrou no `main` depois desta leitura
+
+A leitura foi feita sobre `ea15ec4` (base `4b8d247`). Depois dela entrou no `main` o PR #57, "trava de sessão (acesso
+rápido sem ERP e sem gestão de logins)", trazido para este branch em `340f583`. Ele não toca o catálogo do portal nem
+as coleções, mas muda a sessão e o login. O que muda neste inventário:
+
+| Item | Antes (o que este documento registra) | Depois do PR #57 |
+| --- | --- | --- |
+| Cookie de sessão (F10, seção 4.1) | `{ uid, iat, exp }` em `session.ts:46-50` | `{ uid, iat, iatMs, exp, via }` em `session.ts:64-70`; `via` (`auth` ou `demo`) vai no trecho assinado; `createSession` exige a marca; cookie sem ela é tratado como não verificado |
+| Resolução da sessão (seção 4.1) | `getCurrentUser` em `session.ts:128-157` | `session.ts:160-191`, com `withSessionLock` no fim: em produção, sessão que não é `auth` perde as chaves do ERP e da gestão de logins, papéis e perfis (`src/server/auth/session-lock.ts`) |
+| Acesso rápido em produção (X13, A5.1, T10) | entra como qualquer usuário ativo, sem senha | continua entrando, agora sem ERP e sem gestão de logins. A arquitetura registra que o acesso rápido está ligado em produção e que "o resto do INTEROS continua aberto a qualquer visitante" enquanto ele estiver (`docs/arquitetura.md`, "Trava de sessão"). Para o portal: pré-requisito de produção (`03`, seção 1.3) |
+| Revogação (A2.6) | senha trocada pela própria pessoa não revoga cookies antigos | a entrada por link de e-mail e a tela de nova senha cortam as sessões anteriores ao início da entrada (`src/server/auth/session-revocation.ts`, `revokeSessionsBefore`; `/api/auth/session` responde 409 se o corte for posterior). Continua valendo: `sessionsRevokedAt` é da pessoa inteira e sair só apaga o cookie |
+| Microsoft (T3) | o tenant aceita contas externas? | a arquitetura exige o provedor restrito ao tenant da empresa: o contador entra com e-mail e senha (`03`, D-A4) |
+| Contagens do catálogo (V1, V9, seção 8) | 319 ações, 579 chaves; 373 funções `use server` | 320 ações e 580 chaves (nova `admin.integracoes.erp-testar`); 374 funções `use server` |
+
+As citações de linha deste documento para `src/server/auth/session.ts`, `src/app/api/auth/session/route.ts`,
+`src/server/auth/auth-admin.ts`, `src/server/auth/supabase-identity.ts`, `src/server/auth/demo-actions.ts`,
+`src/server/admin/actions.ts`, `src/components/auth/reset-password-form.tsx` e `src/components/auth/session-client.ts`
+referem-se a `4b8d247`; esses arquivos mudaram. As conclusões sobre o isolamento não mudam: a sessão interna continua
+lendo só `interos_session` e só a coleção `users`.
+
 ## 1. Fatos do código da seção 1.2
 
 | # | Fato (como a especificação escreve) | Veredito | Evidência | O que muda para o portal |

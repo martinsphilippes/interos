@@ -25,8 +25,13 @@ Fatos que decidem o desenho (conferidos no código; detalhes e linhas no `04`):
 
 - Toda guarda interna (`requireUser`, `requireScreen`, `requirePermission`, `requireApiPermission`) passa por
   `getCurrentUser`, que lê **só** o cookie `interos_session` e **só** a coleção `users`
-  (`src/server/auth/session.ts:128-157`).
-- O cookie carrega `{ uid, iat, exp }` e nada mais (`session.ts:46-50`): não há lugar para o escritório ativo.
+  (`src/server/auth/session.ts:160-191`).
+- O cookie carrega `{ uid, iat, iatMs, exp, via }` (`session.ts:64-70`): `via` diz, dentro do trecho assinado, se a
+  sessão veio de login verificado (`auth`) ou do acesso rápido (`demo`). Não há lugar para o escritório ativo.
+- **O acesso rápido do modo demonstração está ligado em produção hoje.** A trava de sessão do PR #57 tira das sessões
+  `demo` as chaves do ERP e da gestão de logins, mas, nas palavras da própria arquitetura, "o resto do INTEROS continua
+  aberto a qualquer visitante enquanto o acesso rápido estiver ligado" (`docs/arquitetura.md`, seção "Trava de
+  sessão").
 - `can()` sem permissões anexadas cai na matriz padrão do papel (`src/server/auth/permissions.ts:331-333`). Há cinco
   pontos que resolvem permissões só com id, papel e departamento. Um parceiro resolvido por qualquer um deles vira
   interno.
@@ -78,8 +83,11 @@ elimina por construção.
 Supabase Auth, criado por `authAdmin` com `interos_uid = pu_<id>`. O prefixo `pu_` impede colisão com ids internos.
 
 **Sessão.** Cookie `interos_partner_session`, HMAC com chave derivada de rótulo próprio (o mesmo padrão que separa a
-sessão interna dos tokens do CSAT), `httpOnly`, 14 dias, preso ao host. Payload `{ uid, oid, iat, exp }`, em que `oid`
-é o escritório ativo. Em **toda requisição** o servidor lê, numa só ida ao banco (`getAll`), a pessoa, o vínculo
+sessão interna dos tokens do CSAT), `httpOnly`, 14 dias, preso ao host. Payload `{ uid, oid, iat, iatMs, exp, via }`, em que `oid`
+é o escritório ativo; `via` e `iatMs` seguem a sessão interna desde o PR #57. **Em produção, só login verificado
+(`via: "auth"`) abre o portal**: cookie do parceiro sem essa marca é recusado, não apenas travado como a sessão interna
+do acesso rápido. O corte de sessões da pessoa (entrada por link de e-mail, senha trocada, vínculo desligado) usa o
+mesmo procedimento de `revokeSessionsBefore` (`src/server/auth/session-revocation.ts`), aplicado a `partner_users`. Em **toda requisição** o servidor lê, numa só ida ao banco (`getAll`), a pessoa, o vínculo
 pessoa ↔ escritório e o escritório, e confere: pessoa ativa; cookie posterior a `sessionsRevokedAt`; vínculo ativo;
 escritório ativo. Qualquer falha de leitura **nega** (falha fechada, ao contrário do modo degradado interno, que libera
 a matriz padrão). Um navegador tem um público por vez: emitir um cookie apaga o outro.
@@ -174,9 +182,13 @@ entram em `EVENT_TYPES` e em `EVENT_TYPE_LABELS`.
 sensível, evento de auditoria por abertura, renderizando os componentes do portal com os dados projetados, sem nunca
 emitir cookie do parceiro.
 
-**Modo demonstração.** Com `NEXT_PUBLIC_DEMO_MODE=true`, o acesso rápido do login já deixa qualquer visitante entrar
-como qualquer usuário interno. Os usuários do portal do seed entram num grupo próprio do acesso rápido, só nesse modo.
-É o que permite navegar a demonstração; o modo continua proibido em produção.
+**Modo demonstração.** Com `NEXT_PUBLIC_DEMO_MODE=true`, o acesso rápido do login deixa qualquer visitante entrar como
+qualquer usuário interno, e hoje ele está ligado em produção (seção 1.1). Fora de produção, os usuários do portal do
+seed entram num grupo próprio do acesso rápido, para navegar a demonstração. Em produção, o acesso rápido nunca lista
+nem cria sessão de parceiro. **Pré-requisito para escritórios e clientes reais no portal: a virada que desliga o
+acesso rápido em produção** (roteiro em `docs/central-de-produtos.md`, §20). Enquanto ele estiver ligado, qualquer
+visitante entra como usuário interno e vê clientes, financeiro e contratos, inclusive os dados que o portal mostra e a
+Administração › Parceiros.
 
 ### 1.4 Cada regra da spec §1.1, como fica garantida e qual teste a prova
 
@@ -193,7 +205,8 @@ como qualquer usuário interno. Os usuários do portal do seed entram num grupo 
 ### 1.5 O que muda no código existente (fundação)
 
 Arquivos internos tocados, todos com teste: `src/server/auth/session.ts` (guardas recusam chaves `contador.*`; nada
-muda para o interno), `src/server/auth/permissions.ts` (passo de público e de submódulo), `src/domain/permissions/*`
+muda para o interno), `src/server/auth/session-revocation.ts` (o corte de sessões passa a servir também a
+`partner_users`), `src/server/auth/permissions.ts` (passo de público e de submódulo), `src/domain/permissions/*`
 (módulo `contador`, regra `partnerRole`, campo de submódulo e grupo de menu nas telas do portal), `src/server/admin/*`
 e `src/components/admin/*` (esconder o módulo `contador` de Perfis e de Módulos da empresa),
 `src/app/api/auth/session/route.ts` (ramo do parceiro e destino), `src/proxy.ts` (ramo do portal), formulários de login,
@@ -433,7 +446,9 @@ Fundação e acesso
 - **D-A2** As três funções são fixas ou ajustáveis por pessoa? Quem ajusta?
 - **D-A3** Uma pessoa que é funcionária da Intercert e contadora existe? (no desenho B, precisa de dois logins com
   e-mails diferentes)
-- **D-A4** O login com Microsoft vale para o contador? (o aplicativo no Entra ID aceita contas de fora da Intercert?)
+- **D-A4** ~~O login com Microsoft vale para o contador?~~ Respondida pela arquitetura: o provedor Microsoft só pode
+  ser ligado restrito ao tenant da empresa (`docs/arquitetura.md`, "Trava de sessão"). O contador entra com e-mail e
+  senha.
 - **D-A5** Notificações do portal: quais eventos avisam o contador, e o aviso é por pessoa ou por escritório?
 - **D-A6** O escritório parceiro que também é cliente da Intercert tem um cadastro só (o escritório aponta para o
   cliente existente)?
@@ -576,8 +591,8 @@ finais seguem a convenção de `EVENT_TYPES`).
 
 ### 6.15 Segurança
 Seção 1 inteira. Mais: limite de tentativas de login fica no Supabase; nenhuma senha passa pelo servidor do Interos;
-nenhum link de convite com segredo; cabeçalhos `no-store` nas páginas do portal; o modo demonstração continua proibido
-em produção.
+nenhum link de convite com segredo; cabeçalhos `no-store` nas páginas do portal; em produção, sessão de parceiro só
+por login verificado; escritórios e clientes reais só depois da virada que desliga o acesso rápido em produção.
 
 ### 6.16 Melhorias futuras
 Segundo fator (D8); "ver como parceiro" somente leitura; notificações do portal; busca do portal recortada por
@@ -614,6 +629,9 @@ duplicidade conferidos só no navegador (o portal confere no servidor).
 ## 8. Plano de entrega depois da aprovação
 
 1. **PR 1 (este):** documentos da etapa 1 (`00` a `04`, contrato com o ERP, evidências).
+
+Pré-requisito fora dos PRs, antes de convidar o primeiro escritório real: a virada que desliga o acesso rápido em
+produção (seção 1.3, "Modo demonstração"). Os PRs podem entrar antes dela; o portal fica sem escritório real até lá.
 2. **PR 2, fundação, parte 1:** módulo `contador` no catálogo, passo de público e de submódulo no resolvedor, sessão e
    guardas do parceiro, `check:access` estendido, proxy, login e destinos por público, shell do portal, Visão geral
    base; testes das regras 1, 4 e 5, da função consulta e da rota de retorno.
