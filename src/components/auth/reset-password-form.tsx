@@ -49,7 +49,8 @@ export function ResetPasswordForm() {
   }, []);
 
   // Senha gravada e entrada ainda pendente: o navegador pergunta antes de recarregar ou fechar (a sessão do link só
-  // existe nesta página; sem ela, as outras sessões desta pessoa não seriam encerradas).
+  // existe nesta página; sem ela, o corte das outras sessões fica para a próxima entrada da pessoa neste navegador —
+  // ver markPendingCut).
   React.useEffect(() => {
     if (!saved || link.status !== "ok") return;
     const warn = (event: BeforeUnloadEvent) => {
@@ -85,7 +86,8 @@ export function ResetPasswordForm() {
       // sessão do link foi descartada, então o caminho é a tela de login com a senha nova.
       if (err instanceof SessionError && !err.retryable) return setLink({ status: "invalido", message: `${SAVED_REFUSED} ${message}` });
       // Erro do servidor, rede ou token vencido no caminho: a sessão do link continua só nesta página (recarregar a
-      // perderia, e as outras sessões não seriam encerradas). "Entrar" refaz a entrada sem gravar a senha de novo.
+      // perderia, e o corte ficaria para a próxima entrada neste navegador). "Entrar" refaz a entrada sem gravar a
+      // senha de novo.
       setError(SAVED_RETRY);
     }
   };

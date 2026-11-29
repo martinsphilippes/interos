@@ -21,7 +21,7 @@ const bodySchema = z.object({
 });
 
 /** Resposta quando as sessões desta pessoa foram encerradas depois que esta entrada começou. */
-const SESSIONS_JUST_REVOKED = "As sessões desta conta acabaram de ser encerradas. Entre novamente.";
+const SESSIONS_JUST_REVOKED = "As sessões desta conta acabaram de ser encerradas. Entre novamente; se continuar acontecendo, use “Esqueci minha senha” ou fale com o administrador.";
 
 /** Mensagem clara quando o login do Supabase Auth não corresponde a um usuário ativo do INTEROS. */
 async function rejectionFor(user: User | null, email: string | undefined, provider: string | undefined): Promise<string> {

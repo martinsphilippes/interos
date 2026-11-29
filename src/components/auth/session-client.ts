@@ -21,21 +21,81 @@ export class SessionError extends Error {
   }
 }
 
+/*
+ * Corte pendente: a senha foi trocada pelo link do e-mail, mas a entrada no INTEROS não terminou (ex.: servidor fora
+ * do ar e a pessoa saiu da página). A marca fica neste navegador por 24 h, com o id da pessoa no Supabase (`sub` do
+ * token, nunca o e-mail); a próxima entrada DELA aqui (senha, Microsoft ou outro link) pede o corte das outras sessões
+ * e apaga a marca. Pedir o corte só encerra as sessões da própria pessoa: uma marca a mais nunca abre nada.
+ */
+const PENDING_CUT_KEY = "interos.corte-pendente";
+const PENDING_CUT_TTL_MS = 24 * 60 * 60 * 1000;
+
+/** Id da pessoa no Supabase (claim `sub`) lido do token, sem conferir a assinatura: serve só para comparar marcas. */
+export function tokenSubject(accessToken: string): string | null {
+  try {
+    const part = accessToken.split(".")[1];
+    if (!part) return null;
+    const base64 = part.replace(/-/g, "+").replace(/_/g, "/");
+    const sub = (JSON.parse(atob(base64.padEnd(Math.ceil(base64.length / 4) * 4, "="))) as { sub?: unknown }).sub;
+    return typeof sub === "string" && sub.length > 0 ? sub : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Grava a marca do corte pendente (sem armazenamento disponível, ex.: aba privada, fica só o aviso da tela). */
+export function markPendingCut(accessToken: string): void {
+  const sub = tokenSubject(accessToken);
+  if (!sub) return;
+  try {
+    window.localStorage.setItem(PENDING_CUT_KEY, JSON.stringify({ sub, until: Date.now() + PENDING_CUT_TTL_MS }));
+  } catch {
+    // Armazenamento indisponível: nada a fazer.
+  }
+}
+
+/** Esta entrada é da pessoa com corte pendente neste navegador (dentro do prazo)? */
+export function hasPendingCut(accessToken: string): boolean {
+  try {
+    const raw = window.localStorage.getItem(PENDING_CUT_KEY);
+    if (!raw) return false;
+    const mark = JSON.parse(raw) as { sub?: unknown; until?: unknown };
+    if (typeof mark.until !== "number" || mark.until < Date.now()) {
+      window.localStorage.removeItem(PENDING_CUT_KEY);
+      return false;
+    }
+    return typeof mark.sub === "string" && mark.sub === tokenSubject(accessToken);
+  } catch {
+    return false;
+  }
+}
+
+function clearPendingCut(): void {
+  try {
+    window.localStorage.removeItem(PENDING_CUT_KEY);
+  } catch {
+    // Armazenamento indisponível: nada a fazer.
+  }
+}
+
 /**
  * Troca o access token do Supabase Auth pelo cookie de sessão do INTEROS e descarta a sessão local do Supabase.
  * Lança SessionError com a mensagem do servidor quando o login não está vinculado/ativo.
  * Em erro do servidor (5xx) ou token recusado (401, ex.: venceu no caminho) a sessão do Supabase é mantida: dá para
  * tentar de novo com o mesmo login — getSession() renova o token (na tela de nova senha, o link já foi usado e não
  * serviria uma segunda vez). Nas demais recusas (403, 409…) ela é descartada: tentar de novo não mudaria a resposta.
+ * Com corte pendente desta pessoa neste navegador, pede o corte das outras sessões mesmo sem o pedido explícito.
  */
 export async function establishSession(accessToken: string, remember = true, options: { revokeOtherSessions?: boolean } = {}): Promise<void> {
+  const revoke = options.revokeOtherSessions === true || hasPendingCut(accessToken);
   const response = await fetch("/api/auth/session", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     credentials: "same-origin",
-    body: JSON.stringify({ accessToken, remember, ...(options.revokeOtherSessions ? { revokeOtherSessions: true } : {}) }),
+    body: JSON.stringify({ accessToken, remember, ...(revoke ? { revokeOtherSessions: true } : {}) }),
   });
   if (response.ok) {
+    if (revoke) clearPendingCut();
     await discardSupabaseSession();
     return;
   }
@@ -92,28 +152,43 @@ export type ResetOutcome = "entrou" | "link_invalido" | "senha_salva_sem_sessao"
 export interface ResetProgress {
   /** A senha já foi gravada: a nova tentativa só refaz a entrada. */
   saved: boolean;
+  /** A sessão do link já foi aberta numa tentativa anterior: as seguintes a reaproveitam. */
+  opened?: boolean;
+  /** A resposta da gravação se perdeu (rede): a senha pode ter sido gravada mesmo assim. */
+  saveUncertain?: boolean;
   /** O INTEROS recusou o token na última tentativa (401): a próxima força a renovação. */
   tokenRejected?: boolean;
 }
 
 /**
  * Conclui "definir nova senha" pelo link do e-mail: abre a sessão do link, grava a senha e entra no INTEROS pedindo
- * para encerrar as outras sessões. Se a senha já foi gravada numa tentativa anterior (a entrada falhou, ex.: banco
- * fora do ar ou token vencido no caminho), não grava de novo: só refaz a entrada com a sessão do link, que continua
- * no navegador — getSession() (renova só o token vencido, sem ir ao Supabase quando ele está válido) ou, depois de um
- * token recusado, refreshSession() (renova de qualquer jeito: o relógio do aparelho pode estar atrasado).
+ * para encerrar as outras sessões. Regras entre tentativas:
+ * - a sessão do link é aberta uma vez; as tentativas seguintes a reaproveitam (o Supabase pode já ter trocado o token
+ *   de renovação do link, que não serviria uma segunda vez);
+ * - a senha é gravada uma vez. Se a resposta da gravação se perdeu, "igual à atual" na nova tentativa prova que ela foi
+ *   gravada;
+ * - gravada a senha, fica a marca de corte pendente neste navegador até a entrada terminar (ver markPendingCut);
+ * - com a senha gravada, a nova tentativa só refaz a entrada: getSession() (renova só o token vencido, sem ir ao
+ *   Supabase quando ele está válido) ou, depois de um token recusado, refreshSession() (o relógio do aparelho pode
+ *   estar atrasado).
  * Falta de rede no Supabase vira erro (dá para tentar de novo), nunca "link inválido" nem "sem sessão".
  */
 export async function completePasswordReset(auth: ResetAuth, link: { accessToken: string; refreshToken: string }, password: string, state: ResetProgress): Promise<ResetOutcome> {
   let accessToken: string | undefined;
   if (!state.saved) {
-    const { data, error } = await auth.setSession({ access_token: link.accessToken, refresh_token: link.refreshToken });
+    const { data, error } = state.opened ? await auth.getSession() : await auth.setSession({ access_token: link.accessToken, refresh_token: link.refreshToken });
     if (isAuthRetryableFetchError(error)) throw error;
     if (error || !data.session) return "link_invalido";
+    state.opened = true;
     const { error: updateError } = await auth.updateUser({ password });
-    if (updateError) throw updateError;
+    const alreadySaved = updateError !== null && state.saveUncertain === true && (updateError as { code?: string }).code === "same_password";
+    if (updateError && !alreadySaved) {
+      if (isAuthRetryableFetchError(updateError)) state.saveUncertain = true;
+      throw updateError;
+    }
     state.saved = true;
     accessToken = data.session.access_token;
+    markPendingCut(accessToken);
   } else {
     const { data, error } = state.tokenRejected ? await auth.refreshSession() : await auth.getSession();
     accessToken = data.session?.access_token;

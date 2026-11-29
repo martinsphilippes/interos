@@ -4,14 +4,17 @@
  *   mas a mantém em erro do servidor (5xx) e em token recusado no caminho (401), para dar para tentar de novo — na tela
  *   de nova senha o link não serve duas vezes;
  * - "definir nova senha" grava a senha uma vez só: se a entrada falhar, a nova tentativa só refaz a entrada, com a
- *   sessão do link (token renovado por getSession), e sempre pede para encerrar as outras sessões.
+ *   sessão do link (token renovado por getSession), e sempre pede para encerrar as outras sessões;
+ * - a sessão do link é aberta uma vez; resposta da gravação perdida + "igual à atual" = senha gravada;
+ * - senha gravada sem entrada concluída deixa a marca de corte pendente neste navegador: a próxima entrada da mesma
+ *   pessoa (e só dela) pede o corte e apaga a marca.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const discardSupabaseSession = vi.fn(async () => undefined);
 vi.mock("@/lib/supabase/client", () => ({ discardSupabaseSession, getSupabaseBrowser: vi.fn() }));
 
-const { establishSession, completePasswordReset, SessionError } = await import("@/components/auth/session-client");
+const { establishSession, completePasswordReset, SessionError, tokenSubject } = await import("@/components/auth/session-client");
 const { AuthApiError, AuthRetryableFetchError } = await import("@supabase/supabase-js");
 
 const posted: Record<string, unknown>[] = [];
@@ -31,6 +34,21 @@ beforeEach(() => {
   posted.length = 0;
   discardSupabaseSession.mockClear();
 });
+
+/** Token com a forma de um JWT do Supabase (só o meio importa aqui). */
+const jwt = (claims: Record<string, unknown>) => `h.${Buffer.from(JSON.stringify(claims)).toString("base64url")}.s`;
+
+/** localStorage de mentira, num `window` de mentira (os testes rodam no Node). */
+function fakeStorage() {
+  const data = new Map<string, string>();
+  const storage = {
+    getItem: (key: string) => data.get(key) ?? null,
+    setItem: (key: string, value: string) => void data.set(key, value),
+    removeItem: (key: string) => void data.delete(key),
+  };
+  vi.stubGlobal("window", { localStorage: storage });
+  return data;
+}
 afterEach(() => vi.unstubAllGlobals());
 
 describe("establishSession", () => {
@@ -76,7 +94,7 @@ describe("definir nova senha pelo link do e-mail", () => {
   function fakeAuth(session: { access_token: string } | null = { access_token: "do-link" }) {
     return {
       setSession: vi.fn(async (): Promise<{ data: { session: { access_token: string } | null; user: null }; error: Error | null }> => ({ data: { session, user: null }, error: session ? null : new Error("link expirado") })),
-      updateUser: vi.fn(async () => ({ data: { user: null }, error: null })),
+      updateUser: vi.fn(async (): Promise<{ data: { user: null }; error: Error | null }> => ({ data: { user: null }, error: null })),
       getSession: vi.fn(async () => ({ data: { session }, error: null })),
       refreshSession: vi.fn(async (): Promise<{ data: { session: { access_token: string } | null; user: null }; error: Error | null }> => ({ data: { session: { access_token: "renovado" }, user: null }, error: null })),
     };
@@ -131,6 +149,41 @@ describe("definir nova senha pelo link do e-mail", () => {
     expect(auth.updateUser).not.toHaveBeenCalled();
   });
 
+  it("senha recusada (ex.: fraca) e nova tentativa: reaproveita a sessão do link, sem abri-la de novo", async () => {
+    const auth = fakeAuth();
+    auth.updateUser.mockResolvedValueOnce({ data: { user: null }, error: new AuthApiError("Password is too weak", 422, "weak_password") });
+    const state = { saved: false };
+    await expect(completePasswordReset(auth as never, link, "fraca", state)).rejects.toBeInstanceOf(AuthApiError);
+    respondWith(200);
+    expect(await completePasswordReset(auth as never, link, "senha-forte-1", state)).toBe("entrou");
+    expect(auth.setSession).toHaveBeenCalledTimes(1);
+    expect(auth.getSession).toHaveBeenCalledTimes(1);
+    expect(auth.updateUser).toHaveBeenCalledTimes(2);
+  });
+
+  it("resposta da gravação perdida: na nova tentativa, 'igual à atual' prova que a senha foi gravada e a entrada segue", async () => {
+    const auth = fakeAuth();
+    auth.updateUser
+      .mockResolvedValueOnce({ data: { user: null }, error: new AuthRetryableFetchError("Failed to fetch", 0) })
+      .mockResolvedValueOnce({ data: { user: null }, error: new AuthApiError("New password should be different from the old password.", 422, "same_password") });
+    const state = { saved: false };
+    await expect(completePasswordReset(auth as never, link, "senha-nova-1", state)).rejects.toBeInstanceOf(AuthRetryableFetchError);
+    expect(state.saved).toBe(false);
+    respondWith(200);
+    expect(await completePasswordReset(auth as never, link, "senha-nova-1", state)).toBe("entrou");
+    expect(state.saved).toBe(true);
+    expect(posted[0]).toMatchObject({ revokeOtherSessions: true });
+  });
+
+  it("'igual à atual' sem resposta perdida antes é recusa de verdade (a pessoa escolheu a senha que já tinha)", async () => {
+    const auth = fakeAuth();
+    auth.updateUser.mockResolvedValueOnce({ data: { user: null }, error: new AuthApiError("New password should be different from the old password.", 422, "same_password") });
+    const state = { saved: false };
+    await expect(completePasswordReset(auth as never, link, "a-mesma", state)).rejects.toBeInstanceOf(AuthApiError);
+    expect(state.saved).toBe(false);
+    expect(posted).toHaveLength(0);
+  });
+
   it("link inválido ou expirado: não grava nada", async () => {
     const auth = fakeAuth(null);
     respondWith(200);
@@ -144,5 +197,70 @@ describe("definir nova senha pelo link do e-mail", () => {
     respondWith(200);
     expect(await completePasswordReset(auth as never, link, "senha-nova-1", { saved: true })).toBe("senha_salva_sem_sessao");
     expect(posted).toHaveLength(0);
+  });
+});
+
+describe("corte pendente neste navegador", () => {
+  const link = { accessToken: "do-link", refreshToken: "refresh-do-link" };
+  const linkSession = { access_token: jwt({ sub: "pessoa-1", amr: [{ method: "recovery" }] }) };
+  function fakeAuth() {
+    return {
+      setSession: vi.fn(async () => ({ data: { session: linkSession, user: null }, error: null })),
+      updateUser: vi.fn(async () => ({ data: { user: null }, error: null })),
+      getSession: vi.fn(async () => ({ data: { session: linkSession }, error: null })),
+      refreshSession: vi.fn(async () => ({ data: { session: linkSession, user: null }, error: null })),
+    };
+  }
+
+  it("lê o id da pessoa do token (sem e-mail); token sem a forma de JWT não tem id", () => {
+    expect(tokenSubject(jwt({ sub: "pessoa-1", email: "x@y" }))).toBe("pessoa-1");
+    expect(tokenSubject(jwt({ email: "x@y" }))).toBeNull();
+    expect(tokenSubject("tok")).toBeNull();
+    expect(tokenSubject("a.%%%.c")).toBeNull();
+  });
+
+  it("senha gravada e entrada que falhou: a próxima entrada da MESMA pessoa aqui pede o corte e apaga a marca; a de outra, não", async () => {
+    const data = fakeStorage();
+    respondWith(503);
+    await expect(completePasswordReset(fakeAuth() as never, link, "senha-nova-1", { saved: false })).rejects.toThrow("erro 503");
+    const mark = JSON.parse(data.get("interos.corte-pendente") ?? "{}") as { sub?: string; until?: number };
+    expect(mark.sub).toBe("pessoa-1");
+    expect(JSON.stringify(mark)).not.toMatch(/@/); // nada de e-mail no navegador
+    respondWith(200);
+    await establishSession(jwt({ sub: "outra-pessoa" }));
+    expect(posted.at(-1)).not.toHaveProperty("revokeOtherSessions");
+    expect(data.has("interos.corte-pendente")).toBe(true);
+    // A pessoa voltou para a tela de login e entrou com a senha nova (sem a tela de nova senha).
+    await establishSession(jwt({ sub: "pessoa-1", amr: [{ method: "password" }] }));
+    expect(posted.at(-1)).toMatchObject({ revokeOtherSessions: true });
+    expect(data.has("interos.corte-pendente")).toBe(false);
+  });
+
+  it("entrada concluída na própria tela de nova senha: a marca é apagada", async () => {
+    const data = fakeStorage();
+    respondWith(200);
+    expect(await completePasswordReset(fakeAuth() as never, link, "senha-nova-1", { saved: false })).toBe("entrou");
+    expect(data.has("interos.corte-pendente")).toBe(false);
+  });
+
+  it("marca vencida (mais de 24 h) é ignorada e apagada", async () => {
+    const data = fakeStorage();
+    data.set("interos.corte-pendente", JSON.stringify({ sub: "pessoa-1", until: Date.now() - 1 }));
+    respondWith(200);
+    await establishSession(jwt({ sub: "pessoa-1" }));
+    expect(posted.at(-1)).not.toHaveProperty("revokeOtherSessions");
+    expect(data.has("interos.corte-pendente")).toBe(false);
+  });
+
+  it("sem armazenamento (aba privada, bloqueado): nada quebra", async () => {
+    vi.stubGlobal("window", {
+      get localStorage(): Storage {
+        throw new Error("SecurityError");
+      },
+    });
+    respondWith(503, 200);
+    await expect(completePasswordReset(fakeAuth() as never, link, "senha-nova-1", { saved: false })).rejects.toThrow("erro 503");
+    await establishSession(jwt({ sub: "pessoa-1" }));
+    expect(posted.at(-1)).not.toHaveProperty("revokeOtherSessions");
   });
 });

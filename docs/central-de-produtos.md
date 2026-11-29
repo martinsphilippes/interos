@@ -596,7 +596,7 @@ visitante criaria para si um login com senha — que continuaria valendo depois 
 | Aviso recusado | Assinatura inválida no webhook deixa uma linha no log (antes era silêncio). |
 | Ativar conta | Editar um usuário sem o campo de situação não o ativa mais sem a permissão de ativar. |
 | Edição sem desfazer | A edição de um usuário grava sobre o documento atual, sob trava, e recusa se papel ou situação mudaram no meio tempo (`src/server/admin/user-store.ts`): uma edição comum não desfaz uma troca de papel ou desativação feita por outra pessoa. Quem não vê o salário não o grava. |
-| Link de e-mail encerra sessões | Entrar por um link de e-mail ("Esqueci minha senha", "Ativar minha conta") encerra as sessões do INTEROS abertas antes — inclusive a de quem sabia a senha antiga, mesmo que ela fique entrando de novo: a troca de senha encerra as sessões dela no Supabase, e a hora de cada sessão é o início da entrada (em milissegundos), então toda entrada anterior ao corte cai. O administrador (senha redefinida, papel trocado, desativação) encerra primeiro no Supabase e corta depois. Se o corte não puder ser gravado, ninguém entra; com a senha já gravada, a tela trava os campos e deixa tentar de novo na mesma página (o navegador avisa antes de recarregar). Login comum com senha ou Microsoft não encerra nada. |
+| Link de e-mail encerra sessões | Entrar por um link de e-mail ("Esqueci minha senha", "Ativar minha conta") encerra as sessões do INTEROS abertas antes — inclusive a de quem sabia a senha antiga, mesmo que ela fique entrando de novo: a troca de senha encerra as sessões dela no Supabase, e a hora de cada sessão é o início da entrada (em milissegundos), então toda entrada anterior ao corte cai. O administrador (senha redefinida, papel trocado, desativação) encerra primeiro no Supabase e corta depois. Se o corte não puder ser gravado, ninguém entra; com a senha já gravada, a tela trava os campos e deixa tentar de novo na mesma página (no computador, o navegador avisa antes de recarregar). Se a pessoa sair sem concluir, a próxima entrada dela no mesmo navegador (em até 24 h) faz o corte. Login comum com senha ou Microsoft não encerra nada. |
 | Seed recusado | Com empresas vinculadas ao ERP de produção, o seed (que apaga tudo e recria os logins com a senha compartilhada) recusa rodar, salvo `INTEROS_SEED_APAGAR_PRODUCAO_ERP=sim`. |
 
 ### 20.3 Roteiro da virada
@@ -696,9 +696,11 @@ A virada:
   o link de e-mail encerrando as sessões abertas antes (inclusive no mesmo segundo e para quem fica entrando de novo,
   com ou sem o pedido de encerrar; sem gravar o corte, ninguém entra; corte posterior ao início da entrada, ou no
   futuro, recusa com 409; hora da sessão assinada, em ms, nunca no futuro).
-- `tests/auth/session-client.test.ts` (10) e `tests/auth/supabase-identity.test.ts` (3): nova senha com nova tentativa
-  sem gravar outra vez, sessão do link mantida em erro 5xx e em token recusado no caminho (401: a nova tentativa força
-  a renovação), falta de rede no Supabase vira "tente de novo" (nunca "link inválido"), método de entrada lido do token.
+- `tests/auth/session-client.test.ts` (18) e `tests/auth/supabase-identity.test.ts` (3): nova senha com nova tentativa
+  sem gravar outra vez (sessão do link reaproveitada; resposta perdida + "igual à atual" = gravada), sessão do link
+  mantida em erro 5xx e em token recusado no caminho (401: a nova tentativa força a renovação), falta de rede no
+  Supabase vira "tente de novo" (nunca "link inválido"), corte pendente no navegador (só para a mesma pessoa, 24 h,
+  apagado ao entrar), método de entrada lido do token.
 - `tests/auth/auth-admin.test.ts` (5): o administrador encerra primeiro as sessões no Supabase e corta depois; o corte
   é gravado mesmo sem login no Auth.
 - `tests/admin/update-user.test.ts` (5): a sessão travada edita cadastro, mas não papel nem situação; a edição chega à
