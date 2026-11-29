@@ -16,7 +16,8 @@
 - Dinheiro: números em reais com centavos (ex.: `1234.5`). Formatação com `formatCurrency` de `@/lib/format`.
 - Sessão: cookie `interos_session` emitido pelo servidor (HMAC com `SESSION_COOKIE_SECRET`, 14 dias) depois que o
   Supabase Auth confirma a identidade em `/api/auth/session`. `requireUser()` em toda página/ação. Revogação:
-  `users.sessionsRevokedAt`. Logins são vinculados ao usuário por `auth.users.raw_app_meta_data.interos_uid` e
+  `users.sessionsRevokedAt` × hora da sessão (`iatMs`: o início da entrada, em ms, tomado antes de perguntar ao
+  Supabase). Logins são vinculados ao usuário por `auth.users.raw_app_meta_data.interos_uid` e
   geridos por `authAdmin` (`src/server/auth/auth-admin.ts`, funções SQL restritas). Ver `src/server/auth/session.ts`.
 - Multiempresa: todo documento tem `organizationId`. Onda 1 usa a organização única `intercert`
   (`ORG_ID` em `src/server/db.ts`). Toda consulta filtra por `organizationId`.
@@ -730,22 +731,37 @@ Duas peças em volta da trava fecham caminhos de borda:
 
 - Entrar por um link de e-mail (claim `amr` do token com `recovery`, `invite`, `magiclink`…), ou com o pedido
   explícito da tela "definir nova senha" (`revokeOtherSessions`), encerra as sessões do INTEROS abertas antes
-  (`src/server/auth/session-revocation.ts`, chamado por `src/app/api/auth/session/route.ts`): `sessionsRevokedAt` com a
-  hora exata em milissegundos (sem janela de 1 segundo para quem fica renovando o cookie), nunca para trás, com novas
-  tentativas; o cookie novo é emitido a partir do corte (o `iat` arredonda para cima). Se o corte não for gravado,
-  ninguém entra (503) e a tela permite tentar de novo sem gravar a senha outra vez — a sessão do link fica no
-  navegador em erro 5xx (`src/components/auth/session-client.ts`).
+  (`src/server/auth/session-revocation.ts`, chamado por `src/app/api/auth/session/route.ts`). Como funciona:
+  - a hora de toda sessão verificada (`iatMs` no cookie) é o instante em que a entrada **começou**, antes de perguntar
+    ao Supabase se o token vale; o corte (`sessionsRevokedAt`) é em milissegundos, nunca volta para trás e tem novas
+    tentativas. Na troca pelo e-mail, o corte é o início da própria entrada; o cookie novo tem a mesma hora e vale;
+  - trocar a senha encerra no Supabase todas as outras sessões da pessoa, e o Supabase recusa o token de uma sessão
+    encerrada (`/auth/v1/user`). Então quem sabia a senha antiga não entra de novo, e toda entrada dele conferida
+    antes da troca tem hora anterior ao corte e cai — mesmo que fique entrando de novo, com ou sem o pedido de
+    encerrar (sem janela no mesmo segundo);
+  - o administrador (senha redefinida, papel trocado, login desativado) encerra primeiro as sessões no Supabase e só
+    depois grava o corte (`src/server/auth/auth-admin.ts`), pelo mesmo motivo;
+  - corte posterior ao início da entrada (as sessões foram encerradas enquanto ela acontecia, ou um corte no futuro):
+    a entrada é recusada com 409 e aviso, em vez de emitir um cookie que já nasceria encerrado.
+  Se o corte não for gravado, ninguém entra (503). Na tela de nova senha, depois de gravar a senha, os campos travam,
+  o botão vira "Entrar" (refaz só a entrada, sem gravar a senha outra vez; depois de um token recusado, renova o token
+  antes) e o navegador pergunta antes de recarregar ou fechar: a sessão do link fica só naquela página, mantida em erro
+  5xx e em token recusado no caminho (401) (`src/components/auth/session-client.ts`). Limites: se mesmo assim a pessoa fechar a página, a senha
+  nova vale, mas o corte das sessões do INTEROS não acontece — basta pedir outro link em "Esqueci minha senha" (ou um
+  administrador redefinir a senha), o que corta. E a hora da sessão e o corte vêm do relógio dos servidores da Vercel
+  (sincronizados): a folga é o tempo de uma ida ao Supabase.
 - A edição de usuário grava sobre o documento atual, sob trava de linha, e recusa se papel ou situação mudaram desde a
   leitura em que as chaves foram conferidas (`src/server/admin/user-store.ts`). Sem isso, a sessão travada — que
   mantém a chave de editar cadastro — poderia, repetindo edições "sem mudança", desfazer uma desativação ou troca de
   papel. Quem não vê o salário não o grava (vale o do documento atual).
 
 Testes: `tests/auth/session-lock.test.ts` (regra, caminho real do clique ao cookie, toda action do ERP recusada, toda
-chave que guarda função de `src/server/erp` na lista, corte das sessões pelo link de e-mail),
-`tests/auth/session-cookie.test.ts`, `tests/auth/session-client.test.ts` e `tests/auth/supabase-identity.test.ts` (nova
-senha com nova tentativa, método de entrada do token), `tests/admin/update-user.test.ts` (edição de usuário pela sessão
-travada), `tests/erp/admin-view.test.ts` e `tests/erp/tab-erp.test.ts` (dados do ERP só com a chave) e, no banco,
-`tests/auth/session-revocation.dbtest.ts` e `tests/admin/user-store.dbtest.ts`.
+chave que guarda função de `src/server/erp` na lista, corte das sessões pelo link de e-mail, hora da sessão no início
+da entrada e recusa 409), `tests/auth/session-cookie.test.ts`, `tests/auth/session-client.test.ts` e
+`tests/auth/supabase-identity.test.ts` (nova senha com nova tentativa, 401 tentável, método de entrada do token),
+`tests/auth/auth-admin.test.ts` (Supabase primeiro, corte depois), `tests/admin/update-user.test.ts` (edição de usuário
+pela sessão travada), `tests/erp/admin-view.test.ts` e `tests/erp/tab-erp.test.ts` (dados do ERP só com a chave) e, no
+banco, `tests/auth/session-revocation.dbtest.ts`, `tests/admin/user-store.dbtest.ts` e `tests/docdb/docdb.dbtest.ts`.
 
 ### Administração de acessos (`/admin/usuarios`)
 - Abas `?aba=usuarios|perfis|modulos`. **Perfis e acessos**: árvore Módulo › Tela › Seção › Ação com Padrão/Permitir/Negar

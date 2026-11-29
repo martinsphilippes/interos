@@ -9,7 +9,10 @@
  * - toda chave do catálogo que fala de ERP, e toda chave que guarda uma função de src/server/erp, está na lista
  *   travada; e toda action do ERP é recusada para a sessão travada;
  * - entrar por um link de e-mail ("Esqueci minha senha") derruba as sessões abertas antes, inclusive uma senha
- *   plantada por outra pessoa e um cookie emitido um instante antes, no mesmo segundo.
+ *   plantada por outra pessoa e um cookie emitido um instante antes, no mesmo segundo;
+ * - a hora da sessão é o início da entrada, em milissegundos: quem fica entrando de novo (com ou sem o pedido de
+ *   encerrar as outras sessões) não escapa de um corte posterior, e um corte gravado enquanto a entrada acontecia
+ *   (ou no futuro) recusa a entrada (409) em vez de emitir um cookie que já nasceria encerrado.
  * (A edição de usuário pela sessão travada fica em tests/admin/update-user.test.ts.)
  */
 import { createHmac } from "node:crypto";
@@ -377,12 +380,24 @@ describe("link de e-mail derruba as sessões abertas antes", () => {
     expect((await session.getCurrentUser())?.id).toBe("user_admin");
   });
 
-  it("corte já gravado mais à frente não volta; a sessão nova é emitida a partir dele e vale", async () => {
-    const future = new Date(Date.now() + 3000).toISOString();
+  it("corte gravado no futuro (relógio adiantado, edição manual): não volta, e nenhuma entrada sai — 409, sem cookie", async () => {
+    const future = "2099-01-01T00:00:00.000Z";
     users.set("user_admin", { ...addUser("user_admin", "admin"), sessionsRevokedAt: future });
-    expect((await login("token-de-user_admin#recovery")).status).toBe(200);
+    const attempts: [string, Record<string, unknown>][] = [
+      ["token-de-user_admin#password", {}],
+      ["token-de-user_admin#recovery", {}],
+      ["token-de-user_admin#password", { revokeOtherSessions: true }],
+    ];
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    for (const [token, extra] of attempts) {
+      cookieJar.value = null;
+      const response = await login(token, extra);
+      expect(response.status, token).toBe(409);
+      expect(((await response.json()) as { code?: string }).code).toBe("sessions_revoked");
+      expect(cookieJar.value, token).toBeNull();
+    }
+    warn.mockRestore();
     expect(users.get("user_admin")?.sessionsRevokedAt).toBe(future);
-    expect((await session.getCurrentUser())?.id).toBe("user_admin");
   });
 
   it("a tela de nova senha pede para encerrar as outras sessões: vale mesmo se o token não disser que veio do e-mail", async () => {
@@ -414,6 +429,124 @@ describe("link de e-mail derruba as sessões abertas antes", () => {
     expect(users.get("user_admin")?.sessionsRevokedAt).toBeUndefined();
     cookieJar.value = other;
     expect((await session.getCurrentUser())?.id).toBe("user_admin");
+  });
+
+  describe("hora da sessão: o início da entrada, em milissegundos", () => {
+    const at = (when: string | number) => vi.setSystemTime(new Date(when));
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it("quem sabe a senha e fica entrando pedindo para encerrar as outras sessões não escapa da troca pelo e-mail no mesmo segundo", async () => {
+      addUser("user_admin", "admin");
+      at("2026-11-29T12:00:00.100Z");
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+      expect((await login("token-de-user_admin#password", { revokeOtherSessions: true })).status).toBe(200);
+      warn.mockRestore();
+      const intruder = cookieJar.value!;
+      expect(session.decodeSession(intruder)?.iatMs).toBe(Date.parse("2026-11-29T12:00:00.100Z"));
+      // A dona da conta troca a senha pelo link do e-mail meio segundo depois.
+      at("2026-11-29T12:00:00.600Z");
+      expect((await login("token-de-user_admin#recovery")).status).toBe(200);
+      const owner = cookieJar.value!;
+      cookieJar.value = intruder;
+      expect(await session.getCurrentUser()).toBeNull();
+      cookieJar.value = owner;
+      expect((await session.getCurrentUser())?.id).toBe("user_admin");
+    });
+
+    it("corte do administrador logo depois (senha redefinida, papel trocado) derruba a entrada anterior, com ou sem o pedido", async () => {
+      addUser("user_admin", "admin");
+      const { revokeSessionsBefore } = await import("@/server/auth/session-revocation");
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+      for (const extra of [{ revokeOtherSessions: true }, {}]) {
+        users.set("user_admin", { ...users.get("user_admin")!, sessionsRevokedAt: undefined });
+        at("2026-11-29T12:00:00.100Z");
+        expect((await login("token-de-user_admin#password", extra)).status).toBe(200);
+        const earlier = cookieJar.value!;
+        at("2026-11-29T12:00:00.140Z");
+        await revokeSessionsBefore("user_admin", Date.now());
+        cookieJar.value = earlier;
+        expect(await session.getCurrentUser(), JSON.stringify(extra)).toBeNull();
+      }
+      warn.mockRestore();
+    });
+
+    it("conferida no Supabase antes de um corte e terminada depois dele: a entrada é recusada (409) e nenhum cookie sai", async () => {
+      addUser("user_admin", "admin");
+      const identity = await import("@/server/auth/supabase-identity");
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+      for (const extra of [{}, { revokeOtherSessions: true }]) {
+        users.set("user_admin", { ...users.get("user_admin")!, sessionsRevokedAt: undefined });
+        at("2026-11-29T12:00:00.100Z");
+        // Enquanto o Supabase confere o token, um administrador encerra as sessões desta pessoa.
+        vi.mocked(identity.verifyAccessToken).mockImplementationOnce(async () => {
+          users.set("user_admin", { ...users.get("user_admin")!, sessionsRevokedAt: "2026-11-29T12:00:00.105Z" });
+          at("2026-11-29T12:00:00.130Z");
+          return { uid: "user_admin", email: "x@teste.local", provider: "email", methods: ["password"] };
+        });
+        cookieJar.value = null;
+        const response = await login("token-de-user_admin", extra);
+        expect(response.status, JSON.stringify(extra)).toBe(409);
+        expect(cookieJar.value, JSON.stringify(extra)).toBeNull();
+        expect(users.get("user_admin")?.sessionsRevokedAt).toBe("2026-11-29T12:00:00.105Z"); // não volta
+      }
+      warn.mockRestore();
+    });
+
+    it("corte gravado entre a conferência e a emissão do cookie: o cookie tem a hora do início da entrada e cai", async () => {
+      addUser("user_admin", "admin");
+      const { revokeSessionsBefore } = await import("@/server/auth/session-revocation");
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+      const variants: [string, Record<string, unknown>][] = [
+        ["token-de-user_admin#recovery", {}],
+        ["token-de-user_admin#password", { revokeOtherSessions: true }],
+      ];
+      for (const [token, extra] of variants) {
+        users.set("user_admin", { ...users.get("user_admin")!, sessionsRevokedAt: undefined });
+        at("2026-11-29T12:00:00.100Z");
+        vi.mocked(revokeSessionsBefore).mockImplementationOnce(async (_uid: string, cutoffMs: number) => {
+          // O corte desta entrada é gravado; logo em seguida, antes de o cookie sair, um administrador encerra as sessões.
+          users.set("user_admin", { ...users.get("user_admin")!, sessionsRevokedAt: "2026-11-29T12:00:00.120Z" });
+          at("2026-11-29T12:00:00.130Z");
+          return cutoffMs;
+        });
+        expect((await login(token, extra)).status, token).toBe(200);
+        expect(session.decodeSession(cookieJar.value!)?.iatMs, token).toBe(Date.parse("2026-11-29T12:00:00.100Z"));
+        expect(await session.getCurrentUser(), token).toBeNull();
+      }
+      warn.mockRestore();
+    });
+
+    it("cookie emitido com o início da entrada cai num corte gravado um instante depois, ainda que chegue depois dele", () => {
+      const started = Date.parse("2026-11-29T12:00:00.100Z");
+      const cookie = session.decodeSession(session.encodeSession("user_admin", "auth", started), started + 1000)!;
+      expect(session.sessionIssuedMs(cookie)).toBe(started);
+      expect(session.sessionIssuedMs(cookie) < Date.parse("2026-11-29T12:00:00.101Z")).toBe(true);
+    });
+
+    it("a hora da sessão nunca fica no futuro", async () => {
+      at("2026-11-29T12:00:00.100Z");
+      await session.createSession("user_admin", { via: "auth", issuedAtMs: Date.parse("2026-11-29T13:00:00.000Z") });
+      expect(session.decodeSession(cookieJar.value!)?.iatMs).toBe(Date.parse("2026-11-29T12:00:00.100Z"));
+    });
+
+    it("cookie antigo (sem a hora em ms) usa o segundo do iat: cai também se for do mesmo segundo do corte", async () => {
+      addUser("user_admin", "admin");
+      at("2026-11-29T12:00:00.600Z");
+      users.set("user_admin", { ...users.get("user_admin")!, sessionsRevokedAt: "2026-11-29T12:00:00.600Z" });
+      const legacy = (second: string) => {
+        const iat = Date.parse(second) / 1000;
+        return signed({ uid: "user_admin", iat, exp: iat + 3600, via: "auth" });
+      };
+      cookieJar.value = legacy("2026-11-29T12:00:00.000Z"); // emitido às 12:00:00.9, por exemplo
+      expect(await session.getCurrentUser()).toBeNull();
+      cookieJar.value = legacy("2026-11-29T12:00:01.000Z");
+      expect((await session.getCurrentUser())?.id).toBe("user_admin");
+    });
   });
 
   it("lê o método de entrada do token (claim amr do Supabase), sem confiar em nada além disso", async () => {

@@ -1,8 +1,8 @@
 /**
  * Cookie de sessão do INTEROS (substitui o session cookie do Firebase): assinatura HMAC, validade, recusa de
  * adulteração e a marca de como a sessão foi criada (`via`: login verificado × acesso rápido), que vai dentro do
- * trecho assinado. A revogação por users.sessionsRevokedAt e a trava de sessão são conferidas em getCurrentUser
- * (tests/auth/session-lock.test.ts).
+ * trecho assinado; e a hora da sessão em milissegundos (`iatMs`), também assinada. A revogação por
+ * users.sessionsRevokedAt e a trava de sessão são conferidas em getCurrentUser (tests/auth/session-lock.test.ts).
  */
 import { createHmac } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
@@ -11,7 +11,7 @@ vi.mock("next/headers", () => ({ cookies: vi.fn() }));
 vi.mock("@/server/db", () => ({ getById: vi.fn() }));
 vi.mock("@/server/auth/permission-store", () => ({ loadAccessDocs: vi.fn(), permissionsForUser: vi.fn(), resolvePermissionsForUser: vi.fn() }));
 
-const { decodeSession, encodeSession } = await import("@/server/auth/session");
+const { decodeSession, encodeSession, sessionIssuedMs } = await import("@/server/auth/session");
 
 /** Assina um payload qualquer com a mesma chave do servidor (segredo de desenvolvimento nos testes). */
 function signed(payload: Record<string, unknown>): string {
@@ -26,6 +26,23 @@ describe("cookie de sessão", () => {
     const payload = decodeSession(encodeSession("user_igor", "auth", now), now + 1000);
     expect(payload?.uid).toBe("user_igor");
     expect(payload?.iat).toBe(Math.floor(now / 1000));
+    expect(payload?.iatMs).toBe(now);
+  });
+
+  it("guarda a hora da sessão em milissegundos; sem ela (cookie antigo) ou com valor inválido, vale o segundo do iat", () => {
+    const now = Date.UTC(2026, 10, 29, 12, 0, 0, 750);
+    expect(sessionIssuedMs(decodeSession(encodeSession("user_igor", "auth", now), now)!)).toBe(now);
+    const iat = Math.floor(now / 1000);
+    for (const iatMs of [undefined, "750", Number.NaN, null]) {
+      const payload = decodeSession(signed({ uid: "user_igor", iat, ...(iatMs === undefined ? {} : { iatMs }), exp: iat + 3600 }), now)!;
+      expect(payload.iatMs, String(iatMs)).toBeUndefined();
+      expect(sessionIssuedMs(payload), String(iatMs)).toBe(iat * 1000);
+    }
+    // Mexer na hora invalida a assinatura (não dá para "rejuvenescer" um cookie para escapar de um corte).
+    const [body, mac] = encodeSession("user_igor", "auth", now).split(".");
+    const data = JSON.parse(Buffer.from(body, "base64url").toString("utf8")) as Record<string, unknown>;
+    const later = Buffer.from(JSON.stringify({ ...data, iatMs: now + 60_000 })).toString("base64url");
+    expect(decodeSession(`${later}.${mac}`, now)).toBeNull();
   });
 
   it("expira em 14 dias", () => {

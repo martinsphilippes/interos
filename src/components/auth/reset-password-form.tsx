@@ -9,11 +9,13 @@ import { Button } from "@/components/ui/button";
 import { FormField } from "@/components/ui/form-field";
 import { Input } from "@/components/ui/input";
 import { AuthCard } from "./auth-card";
-import { authErrorMessage, completePasswordReset, readAuthFragment } from "./session-client";
+import { SessionError, authErrorMessage, completePasswordReset, readAuthFragment, type ResetProgress } from "./session-client";
 
 const MIN_LENGTH = 8;
 const LINK_INVALID = "Link inválido ou expirado. Peça um novo em “Esqueci minha senha” ou “Ativar minha conta”.";
 const SAVED_NO_SESSION = "Sua nova senha foi salva. Entre com ela na tela de login.";
+const SAVED_RETRY = "Sua nova senha foi salva, mas não foi possível entrar agora. Toque em “Entrar” para tentar de novo, sem recarregar esta página.";
+const SAVED_REFUSED = "Sua nova senha foi salva, mas não foi possível entrar.";
 
 type LinkState = { status: "lendo" } | { status: "invalido"; message: string } | { status: "ok"; accessToken: string; refreshToken: string };
 
@@ -30,7 +32,11 @@ export function ResetPasswordForm() {
   const [error, setError] = React.useState<string | null>(null);
   const [loading, setLoading] = React.useState(false);
   // A senha já foi gravada numa tentativa anterior? (aí "tentar de novo" só refaz a entrada, sem gravar outra vez)
-  const progress = React.useRef({ saved: false });
+  const progress = React.useRef<ResetProgress>({ saved: false });
+  // Espelho de progress.saved para a tela: com a senha gravada, os campos travam (a nova tentativa não troca a senha).
+  const [saved, setSaved] = React.useState(false);
+  // Entrada concluída: ir para o Meu Dia não pode disparar a pergunta de sair da página.
+  const entered = React.useRef(false);
 
   React.useEffect(() => {
     const fragment = readAuthFragment();
@@ -41,6 +47,17 @@ export function ResetPasswordForm() {
     if (fragment.error || !fragment.accessToken || !fragment.refreshToken) setLink({ status: "invalido", message: LINK_INVALID });
     else setLink({ status: "ok", accessToken: fragment.accessToken, refreshToken: fragment.refreshToken });
   }, []);
+
+  // Senha gravada e entrada ainda pendente: o navegador pergunta antes de recarregar ou fechar (a sessão do link só
+  // existe nesta página; sem ela, as outras sessões desta pessoa não seriam encerradas).
+  React.useEffect(() => {
+    if (!saved || link.status !== "ok") return;
+    const warn = (event: BeforeUnloadEvent) => {
+      if (!entered.current) event.preventDefault();
+    };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [saved, link.status]);
 
   const submit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -56,12 +73,20 @@ export function ResetPasswordForm() {
         setLink({ status: "invalido", message: outcome === "link_invalido" ? LINK_INVALID : SAVED_NO_SESSION });
         return;
       }
+      entered.current = true;
       router.replace("/meu-dia");
       router.refresh();
     } catch (err) {
       const message = authErrorMessage(err, "Não foi possível definir a senha. Tente novamente.");
-      setError(progress.current.saved ? `Sua nova senha foi salva, mas não foi possível entrar agora. ${message}` : message);
       setLoading(false);
+      if (!progress.current.saved) return setError(message);
+      setSaved(true);
+      // Recusa definitiva depois de gravar a senha (ex.: usuário desativado, sessões encerradas agora há pouco): a
+      // sessão do link foi descartada, então o caminho é a tela de login com a senha nova.
+      if (err instanceof SessionError && !err.retryable) return setLink({ status: "invalido", message: `${SAVED_REFUSED} ${message}` });
+      // Erro do servidor, rede ou token vencido no caminho: a sessão do link continua só nesta página (recarregar a
+      // perderia, e as outras sessões não seriam encerradas). "Entrar" refaz a entrada sem gravar a senha de novo.
+      setError(SAVED_RETRY);
     }
   };
 
@@ -82,7 +107,7 @@ export function ResetPasswordForm() {
               onChange={(e) => setPassword(e.target.value)}
               leadingIcon={<Lock />}
               className="h-12 rounded-xl text-[15px]"
-              disabled={link.status !== "ok"}
+              disabled={link.status !== "ok" || saved}
               autoFocus
               trailing={
                 <button
@@ -105,7 +130,7 @@ export function ResetPasswordForm() {
               onChange={(e) => setConfirm(e.target.value)}
               leadingIcon={<Lock />}
               className="h-12 rounded-xl text-[15px]"
-              disabled={link.status !== "ok"}
+              disabled={link.status !== "ok" || saved}
             />
           </FormField>
           {error ? (
@@ -114,7 +139,7 @@ export function ResetPasswordForm() {
             </p>
           ) : null}
           <Button type="submit" size="lg" loading={loading} disabled={link.status !== "ok"} className="h-12 w-full rounded-xl text-base">
-            Salvar e entrar
+            {saved ? "Entrar" : "Salvar e entrar"}
             {!loading ? <ArrowRight /> : null}
           </Button>
         </form>

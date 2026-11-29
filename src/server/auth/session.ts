@@ -39,11 +39,12 @@ export interface CreateSessionOptions {
    */
   via: SessionVia;
   /**
-   * A sessão nova não pode ser anterior a este instante (ms): usado logo depois de encerrar as sessões anteriores
-   * (users.sessionsRevokedAt = este instante). O `iat` do cookie novo é arredondado para cima, ao segundo seguinte,
-   * para ele continuar valendo enquanto todo cookie emitido antes do corte cai.
+   * Hora da sessão (ms), comparada com users.sessionsRevokedAt. O login verificado passa o instante em que a
+   * conferência da identidade COMEÇOU (antes de perguntar ao Supabase): um corte de sessões gravado depois disso
+   * derruba também este cookie, mesmo que ele chegue ao navegador um instante depois do corte. Nunca fica no futuro
+   * (vale no máximo "agora"). Padrão: agora.
    */
-  notBeforeMs?: number;
+  issuedAtMs?: number;
   /**
    * "Lembrar meu acesso" (padrão true): cookie persistente por SESSION_DAYS. Com false o cookie não tem
    * maxAge e dura só a sessão do navegador (a assinatura continua expirando em SESSION_DAYS).
@@ -52,18 +53,26 @@ export interface CreateSessionOptions {
 }
 
 /*
- * Cookie de sessão do INTEROS: "<payload base64url>.<HMAC-SHA256 base64url>", payload { uid, iat, exp, via }
- * (segundos). Emitido só pelo servidor depois que o Supabase Auth confirma a identidade (/api/auth/session, via
- * "auth") ou no acesso rápido do modo demonstração (via "demo"). A marca `via` está dentro do trecho assinado: não
- * dá para trocar nem retirar. Cookie emitido antes da marca existir volta com `via` indefinido e é tratado como
- * não verificado (travado como o acesso rápido). Revogação: cookies emitidos antes de users.sessionsRevokedAt são
- * recusados (authAdmin).
+ * Cookie de sessão do INTEROS: "<payload base64url>.<HMAC-SHA256 base64url>", payload { uid, iat, iatMs, exp, via }
+ * (`iat` e `exp` em segundos; `iatMs`, a hora da sessão em milissegundos). Emitido só pelo servidor depois que o
+ * Supabase Auth confirma a identidade (/api/auth/session, via "auth") ou no acesso rápido do modo demonstração (via
+ * "demo"). A marca `via` está dentro do trecho assinado: não dá para trocar nem retirar. Cookie emitido antes da marca
+ * existir volta com `via` indefinido e é tratado como não verificado (travado como o acesso rápido). Revogação:
+ * cookies com hora anterior a users.sessionsRevokedAt são recusados (sessionIssuedMs; cookie antigo, sem `iatMs`,
+ * usa o segundo do `iat` — arredondado para baixo, então cai também no mesmo segundo do corte).
  */
 export interface SessionPayload {
   uid: string;
   iat: number;
+  /** Hora da sessão em ms (cookies anteriores a este campo não têm). */
+  iatMs?: number;
   exp: number;
   via?: SessionVia;
+}
+
+/** Hora da sessão em ms, para comparar com users.sessionsRevokedAt. */
+export function sessionIssuedMs(session: Pick<SessionPayload, "iat" | "iatMs">): number {
+  return session.iatMs ?? session.iat * 1000;
 }
 
 function sessionKey(): Buffer {
@@ -78,8 +87,9 @@ function sign(payload: string): string {
 }
 
 export function encodeSession(uid: string, via: SessionVia, nowMs = Date.now()): string {
-  const iat = Math.floor(nowMs / 1000);
-  const payload = Buffer.from(JSON.stringify({ uid, iat, exp: iat + SESSION_DAYS * 24 * 60 * 60, via } satisfies SessionPayload)).toString("base64url");
+  const iatMs = Math.floor(nowMs);
+  const iat = Math.floor(iatMs / 1000);
+  const payload = Buffer.from(JSON.stringify({ uid, iat, iatMs, exp: iat + SESSION_DAYS * 24 * 60 * 60, via } satisfies SessionPayload)).toString("base64url");
   return `${payload}.${sign(payload)}`;
 }
 
@@ -96,7 +106,8 @@ export function decodeSession(token: string, nowMs = Date.now()): SessionPayload
     if (data.exp * 1000 <= nowMs) return null;
     // Só os dois valores conhecidos passam; qualquer outra coisa (ou a falta da marca) fica indefinida = não verificada.
     const via: SessionVia | undefined = data.via === "auth" ? "auth" : data.via === "demo" ? "demo" : undefined;
-    return { uid: data.uid, iat: data.iat, exp: data.exp, ...(via ? { via } : {}) };
+    const iatMs = typeof data.iatMs === "number" && Number.isFinite(data.iatMs) ? data.iatMs : undefined;
+    return { uid: data.uid, iat: data.iat, ...(iatMs !== undefined ? { iatMs } : {}), exp: data.exp, ...(via ? { via } : {}) };
   } catch {
     return null;
   }
@@ -106,7 +117,8 @@ export function decodeSession(token: string, nowMs = Date.now()): SessionPayload
 export async function createSession(uid: string, options: CreateSessionOptions): Promise<{ uid: string }> {
   const maxAge = SESSION_DAYS * 24 * 60 * 60;
   const store = await cookies();
-  const issuedMs = options.notBeforeMs === undefined ? Date.now() : Math.ceil(Math.max(Date.now(), options.notBeforeMs) / 1000) * 1000;
+  const now = Date.now();
+  const issuedMs = Math.min(options.issuedAtMs ?? now, now);
   store.set(SESSION_COOKIE, encodeSession(uid, options.via, issuedMs), {
     httpOnly: true,
     secure: process.env.NODE_ENV === "production",
@@ -164,8 +176,8 @@ export const getCurrentUser = cache(async (): Promise<CurrentUser | null> => {
   }
   // Sessão estrita: só usuário explicitamente ativo (documento sem `active` não entra).
   if (!user || user.active !== true) return null;
-  // Sessões encerradas pelo administrador (troca de papel, senha redefinida, "encerrar sessões").
-  if (user.sessionsRevokedAt && session.iat * 1000 < Date.parse(user.sessionsRevokedAt)) return null;
+  // Sessões encerradas (senha redefinida, papel trocado, login desativado, entrada por link de e-mail).
+  if (user.sessionsRevokedAt && sessionIssuedMs(session) < Date.parse(user.sessionsRevokedAt)) return null;
   // Perfis/exceções/módulos: falha na leitura NÃO desloga (A4.6) — loadAccessDocs já cai na matriz padrão.
   const docs = await loadAccessDocs(user);
   let permissions: EffectivePermissions;
