@@ -2708,6 +2708,13 @@ export interface CurrentUser extends User {
   isDirector: boolean;
   /** Permissões efetivas (catálogo + perfil + exceções + módulos ativos), resolvidas em getCurrentUser. */
   permissions: EffectivePermissions;
+  /**
+   * Trava de sessão em vigor (src/server/auth/session-lock.ts): presente, em produção, em toda sessão que não veio
+   * de um login verificado — acesso rápido, ou cookie anterior à marca (`sessao-antiga`). `keys` = o que o perfil
+   * concede e esta sessão não pode usar (já fora de `permissions`). Ausente em login verificado e em CurrentUser
+   * montado para outra pessoa.
+   */
+  sessionLock?: { reason: "acesso-rapido" | "sessao-antiga"; keys: ReadonlySet<PermissionKey> };
 }
 
 // ---------------------------------------------------------------------------

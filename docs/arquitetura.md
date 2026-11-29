@@ -16,7 +16,8 @@
 - Dinheiro: números em reais com centavos (ex.: `1234.5`). Formatação com `formatCurrency` de `@/lib/format`.
 - Sessão: cookie `interos_session` emitido pelo servidor (HMAC com `SESSION_COOKIE_SECRET`, 14 dias) depois que o
   Supabase Auth confirma a identidade em `/api/auth/session`. `requireUser()` em toda página/ação. Revogação:
-  `users.sessionsRevokedAt`. Logins são vinculados ao usuário por `auth.users.raw_app_meta_data.interos_uid` e
+  `users.sessionsRevokedAt` × hora da sessão (`iatMs`: o início da entrada, em ms, tomado antes de perguntar ao
+  Supabase). Logins são vinculados ao usuário por `auth.users.raw_app_meta_data.interos_uid` e
   geridos por `authAdmin` (`src/server/auth/auth-admin.ts`, funções SQL restritas). Ver `src/server/auth/session.ts`.
 - Multiempresa: todo documento tem `organizationId`. Onda 1 usa a organização única `intercert`
   (`ORG_ID` em `src/server/db.ts`). Toda consulta filtra por `organizationId`.
@@ -668,6 +669,108 @@ ao navegador. Linha digitável e PIX copia-e-cola também saem (codificam o valo
 cada módulo passa capacidades calculadas no servidor aos Client Components (`SalesAccessProvider`,
 `FinanceAccessProvider`, `MarketingAccessProvider`, props `capabilities`). Salvar perfil/exceção/módulos revalida o
 layout: o menu muda na próxima navegação.
+
+### Trava de sessão: acesso rápido sem ERP e sem gestão de logins
+
+O cookie de sessão guarda, dentro do trecho assinado, **como a sessão foi criada** (`via`): `auth` quando o Supabase
+Auth conferiu a identidade (`/api/auth/session`: senha, link de senha ou Microsoft) e `demo` no acesso rápido da tela
+de login (`NEXT_PUBLIC_DEMO_MODE`). `createSession` exige a marca; cookie emitido antes dela existir volta sem `via` e
+é tratado como não verificado (na dúvida, fecha).
+
+Em produção (`NODE_ENV=production`, o que inclui toda publicação na Vercel), toda sessão que não seja `auth` perde, em
+`getCurrentUser`, um conjunto fixo de chaves (`src/server/auth/session-lock.ts`):
+
+- **ERP**: `operacao.clientes.erp*`, `admin.empresas-erp.ver` e `admin.integracoes.erp-*` — ver, alterar, aprovar,
+  criar empresa, Torre, catálogo, reenvio e teste de conexão;
+- **logins, papéis e perfis**: `admin.usuarios.criar`, `.redefinir-senha`, `.ativar`, `.excluir`, `.alterar-papel` e
+  `admin.acessos.gerir`.
+
+A trava **não depende do ambiente do ERP** (nem de haver ERP ligado), por três motivos:
+
+1. Um login fabricado é para sempre. Se a metade de logins só valesse "com o ERP em produção", qualquer visitante
+   criaria um usuário com senha (ou trocaria a senha de um administrador) **antes** da virada e usaria esse login
+   depois — o `/api/auth/session` não tem como saber como uma senha passou a existir.
+2. `ERP_INTERCERT_AMBIENTE` é só um rótulo. Com a trava amarrada a ele, `homologacao` apontando para o endereço de
+   produção abriria o ERP de produção ao acesso rápido.
+3. Desligar a integração não pode reabrir a gestão de logins.
+
+Como páginas, actions, abas, menu e mapa de rotas leem `user.permissions`, a máscara num ponto só cobre tudo. A trava é
+por **sessão**, não por pessoa: quem entra com e-mail e senha (ou Microsoft) tem o que o perfil concede. Fora de
+produção (`next dev` e testes) ela não vale, para o desenvolvimento local sem o Supabase Auth.
+
+O que foi retirado fica em `CurrentUser.sessionLock` (`reason`: `acesso-rapido` ou `sessao-antiga`; `keys`) e serve só
+para explicar: mensagem própria nas actions (`SESSION_LOCK_MESSAGE`), aviso de entrada no Meu Dia, aviso no lugar da aba
+Módulos ERP, do painel do ERP em Integrações e no topo de Usuários. Os avisos citam só a metade que a pessoa perdeu
+(`src/lib/session-lock-text.ts`). Proteção e explicação são separadas: o painel do ERP em Integrações (tela sem chave
+do ERP) só recebe dados de clientes se quem pediu tem `operacao.clientes.erp.ver` (`getErpAdminSummary`), e o
+`TabErp` confere a mesma chave antes de ler o ERP. Rotinas e webhooks não passam por sessão e não são afetados.
+
+O que a trava **não** esconde (dados do INTEROS em telas sem chave do ERP):
+
+- o catálogo de módulos importado do ERP, em Gestão de Produtos (nomes e situação de venda; nenhum dado de cliente);
+- o que o INTEROS já registrou a partir do ERP na linha do tempo, nas tarefas e nas notificações do cliente — inclusive
+  o antes e depois de cada alteração de módulos, o motivo, os limites atingidos e os pedidos de módulo.
+
+Limites, que a trava não resolve sozinha:
+
+- **O resto do INTEROS continua aberto** a qualquer visitante enquanto o acesso rápido estiver ligado (clientes,
+  financeiro, contratos…). A trava cobre o ERP e a porta para fabricar logins; a proteção completa é desligar o
+  acesso rápido.
+- **Outras publicações com o mesmo banco**: uma publicação anterior a esta versão não tem a trava. A proteção de
+  publicações da Vercel (Deployment Protection) precisa continuar ligada para todo endereço que não seja o domínio de
+  produção, e não se publica de novo um commit anterior à trava (ver o roteiro em `docs/central-de-produtos.md` §20).
+- **Senha conhecida de mais gente**: o login por senha vale o que a senha vale. Os logins do seed nasceram com a
+  mesma senha; cada pessoa que opera o ERP precisa de uma senha só dela.
+- **Link de senha**: o Supabase só pode redirecionar para endereços exatos do INTEROS (sem curinga), ou um link de
+  redefinição poderia entregar a sessão a outro site (README › Supabase). E o endereço de e-mail que a Central de
+  Atendimento recebe nunca pode ser o de um login (a Central segue aberta ao acesso rápido).
+- **Microsoft**: o provedor só pode ser ligado restrito ao tenant da empresa (o Supabase pode associar uma conta
+  Microsoft a um login existente pelo e-mail).
+
+Duas peças em volta da trava fecham caminhos de borda:
+
+- Entrar por um link de e-mail (claim `amr` do token com `recovery`, `invite`, `magiclink`…), ou com o pedido
+  explícito da tela "definir nova senha" (`revokeOtherSessions`), encerra as sessões do INTEROS abertas antes
+  (`src/server/auth/session-revocation.ts`, chamado por `src/app/api/auth/session/route.ts`). Como funciona:
+  - a hora de toda sessão verificada (`iatMs` no cookie) é o instante em que a entrada **começou**, antes de perguntar
+    ao Supabase se o token vale; o corte (`sessionsRevokedAt`) é em milissegundos, nunca volta para trás e tem novas
+    tentativas. Na troca pelo e-mail, o corte é o início da própria entrada; o cookie novo tem a mesma hora e vale;
+  - trocar a senha encerra no Supabase todas as outras sessões da pessoa, e o Supabase recusa o token de uma sessão
+    encerrada (`/auth/v1/user`). Então quem sabia a senha antiga não entra de novo, e toda entrada dele conferida
+    antes da troca tem hora anterior ao corte e cai — mesmo que fique entrando de novo, com ou sem o pedido de
+    encerrar (sem janela no mesmo segundo);
+  - o administrador (senha redefinida, papel trocado, login desativado) encerra primeiro as sessões no Supabase e só
+    depois grava o corte (`src/server/auth/auth-admin.ts`), pelo mesmo motivo;
+  - corte posterior ao início da entrada (as sessões foram encerradas enquanto ela acontecia, ou um corte no futuro):
+    a entrada é recusada com 409 e aviso, em vez de emitir um cookie que já nasceria encerrado.
+  Se o corte não for gravado, ninguém entra (503). Na tela de nova senha (`src/components/auth/session-client.ts`):
+  - a sessão do link é aberta uma vez e reaproveitada nas tentativas seguintes (se o Supabase disser que ela acabou,
+    a tela mostra "link inválido"); a senha é gravada uma vez (se a resposta da gravação se perdeu, "igual à atual" na
+    nova tentativa com a MESMA senha prova que ela foi gravada; com outra, por exemplo a antiga, continua recusa);
+  - gravada a senha, os campos travam e o botão vira "Entrar": refaz só a entrada (depois de um token recusado, renova
+    o token antes). A sessão do link fica só naquela página, mantida em erro 5xx e em token recusado (401), e no
+    computador o navegador pergunta antes de recarregar ou fechar;
+  - **corte pendente**: gravada a senha, fica neste navegador, por 24 h, uma marca por pessoa, com o id dela no
+    Supabase (`sub`, nunca o e-mail). Se a pessoa sair da página sem concluir (link "Voltar para o login", celular, aba
+    recarregada), a próxima entrada DELA aqui — senha, Microsoft ou outro link — pede o corte e apaga a marca (um 409
+    também a apaga: o corte já existe). A marca só pede para encerrar as sessões da própria pessoa: uma marca a mais
+    não abre nada.
+  Limites: entrando por outro aparelho (ou com o armazenamento do navegador bloqueado), o corte pendente não acontece —
+  basta pedir outro link em "Esqueci minha senha" (ou um administrador redefinir a senha). E a hora da sessão e o corte
+  vêm do relógio dos servidores da Vercel (sincronizados): a folga é o tempo de uma ida ao Supabase; para tirar até
+  isso, as duas horas teriam de vir do relógio do banco (uma ida a mais por entrada).
+- A edição de usuário grava sobre o documento atual, sob trava de linha, e recusa se papel ou situação mudaram desde a
+  leitura em que as chaves foram conferidas (`src/server/admin/user-store.ts`). Sem isso, a sessão travada — que
+  mantém a chave de editar cadastro — poderia, repetindo edições "sem mudança", desfazer uma desativação ou troca de
+  papel. Quem não vê o salário não o grava (vale o do documento atual).
+
+Testes: `tests/auth/session-lock.test.ts` (regra, caminho real do clique ao cookie, toda action do ERP recusada, toda
+chave que guarda função de `src/server/erp` na lista, corte das sessões pelo link de e-mail, hora da sessão no início
+da entrada e recusa 409), `tests/auth/session-cookie.test.ts`, `tests/auth/session-client.test.ts` e
+`tests/auth/supabase-identity.test.ts` (nova senha com nova tentativa, 401 tentável, método de entrada do token),
+`tests/auth/auth-admin.test.ts` (Supabase primeiro, corte depois), `tests/admin/update-user.test.ts` (edição de usuário
+pela sessão travada), `tests/erp/admin-view.test.ts` e `tests/erp/tab-erp.test.ts` (dados do ERP só com a chave) e, no
+banco, `tests/auth/session-revocation.dbtest.ts`, `tests/admin/user-store.dbtest.ts` e `tests/docdb/docdb.dbtest.ts`.
 
 ### Administração de acessos (`/admin/usuarios`)
 - Abas `?aba=usuarios|perfis|modulos`. **Perfis e acessos**: árvore Módulo › Tela › Seção › Ação com Padrão/Permitir/Negar

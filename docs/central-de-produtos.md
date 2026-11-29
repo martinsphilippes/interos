@@ -205,6 +205,12 @@ ERP (27/11/2026), as três APIs ficam no mesmo endereço (`ERP_INTERCERT_URL`) e
   (com dados do administrador) não vai para o navegador.
 - Endereço do ERP só `https` (ou `http` para `localhost` em desenvolvimento); redirecionamentos recusados.
 - Escopo de cliente conferido em toda action; quem pediu não aprova o próprio pedido.
+- **Acesso rápido**: a sessão que entrou pelo acesso rápido (sem senha) não lê dados de clientes no ERP, não envia
+  nada ao ERP e não cria nem exclui usuário, redefine senha, ativa conta, troca papel ou mexe em perfis de acesso —
+  em qualquer ambiente do ERP. Só o login com e-mail e senha (ou Microsoft) opera o ERP (seção 20 e "Trava de
+  sessão" em `docs/arquitetura.md`).
+- Alteração de outro ambiente não é reaproveitada: enviar, aprovar, cancelar, tentar de novo e retomar conferem que a
+  alteração é do ambiente do ERP ligado agora (uma sobra da homologação não vai para a produção).
 
 ---
 
@@ -271,8 +277,8 @@ licença junto com o time do ERP e a validação do catálogo v2 pelo titular. O
 5. **Primeiras empresas**: vincule 2 ou 3 clientes piloto; a primeira alteração de cada um registra o retrato do que já
    usam (nada é desligado por omissão). Use o modo "Observação" antes de "Contrato aplicado" se quiser ver o que seria
    bloqueado sem bloquear.
-6. **Produção**: só depois da homologação aprovada, troque para `ERP_INTERCERT_AMBIENTE=producao` com as
-   credenciais de produção e o endereço de produção do ERP. Vínculos e histórico de homologação ficam separados. As
+6. **Produção** (roteiro completo na seção 20): só depois da homologação aprovada, troque para
+   `ERP_INTERCERT_AMBIENTE=producao` com as credenciais de produção e o endereço de produção do ERP. Vínculos e histórico de homologação ficam separados. As
    credenciais de produção vão **sem lista de empresas** (decisão de 27/11), e o ERP só deixa a de licenças alcançar as
    empresas ligadas ao INTEROS: as criadas por ele e as vinculadas com o código do administrador. A empresa criada pelo
    INTEROS recebe a licença inicial na hora. Uma empresa que já usa o ERP se vincula com o código de vínculo, porque na
@@ -563,3 +569,148 @@ aba Módulos ERP do próprio cliente. Esta tela junta todas numa lista só (`/ad
   - recusa resolvida pela licença aplicada;
   - evento atrasado e aviso diário não mexem no vínculo.
 - Mais as contagens do catálogo de acessos (78 telas, 105 páginas).
+
+---
+
+## 20. Virada para o ERP de produção (29/11/2026)
+
+O que mudou no INTEROS para a virada ser segura, e o roteiro.
+
+### 20.1 Problema
+
+O INTEROS de produção mantém o **acesso rápido** ligado por decisão do titular (qualquer visitante da tela de login
+entra como qualquer usuário, inclusive administrador). Ligado ao ERP de produção, isso daria a um visitante anônimo o
+poder de criar empresas, desligar módulos de clientes reais e ler a Torre. E, pior: pela gestão de usuários, o mesmo
+visitante criaria para si um login com senha — que continuaria valendo depois de qualquer trava posta só no ERP.
+
+### 20.2 O que foi feito
+
+| Item | O que faz |
+| --- | --- |
+| Trava de sessão | O cookie guarda como a sessão foi criada. A sessão de acesso rápido fica sem o ERP e sem gestão de logins, papéis e perfis, **sempre** (não depende do ambiente do ERP). Quem entra com senha não muda. `src/server/auth/session-lock.ts`. |
+| Avisos | Resumo no Meu Dia para quem perdeu algo, aviso no lugar da aba Módulos ERP, do painel do ERP em Integrações e no topo de Usuários (com o botão "Sair e entrar com senha", que volta para a mesma tela), e mensagem própria nas ações. Cada aviso cita só o que aquela pessoa perdeu. |
+| Dados de clientes em Integrações | O painel do ERP só recebe empresas vinculadas, alterações pendentes e eventos se quem pediu tem a chave dos Módulos ERP (antes bastava abrir a tela). |
+| Testar conexão | Administração › Integrações › **Testar conexão**: confere no ERP (`GET /api/interos/v1/status`) se as três credenciais são aceitas, são da função certa e têm as permissões que o INTEROS usa. Não altera nenhuma empresa. Chave `admin.integracoes.erp-testar`. |
+| Alteração de outro ambiente | Enviar, aprovar, cancelar, tentar de novo e retomar recusam alteração que não é do ambiente ligado agora. |
+| Nome de quem pediu | O cabeçalho `X-Interos-Actor` passa a aceitar nome com travessão, aspas curvas ou emoji (antes o envio falhava como "rede" e era repetido à toa). Credencial com caractere invisível é apontada como configuração errada. |
+| Aviso recusado | Assinatura inválida no webhook deixa uma linha no log (antes era silêncio). |
+| Ativar conta | Editar um usuário sem o campo de situação não o ativa mais sem a permissão de ativar. |
+| Edição sem desfazer | A edição de um usuário grava sobre o documento atual, sob trava, e recusa se papel ou situação mudaram no meio tempo (`src/server/admin/user-store.ts`): uma edição comum não desfaz uma troca de papel ou desativação feita por outra pessoa. Quem não vê o salário não o grava. |
+| Link de e-mail encerra sessões | Entrar por um link de e-mail ("Esqueci minha senha", "Ativar minha conta") encerra as sessões do INTEROS abertas antes — inclusive a de quem sabia a senha antiga, mesmo que ela fique entrando de novo: a troca de senha encerra as sessões dela no Supabase, e a hora de cada sessão é o início da entrada (em milissegundos), então toda entrada anterior ao corte cai. O administrador (senha redefinida, papel trocado, desativação) encerra primeiro no Supabase e corta depois. Se o corte não puder ser gravado, ninguém entra; com a senha já gravada, a tela trava os campos e deixa tentar de novo na mesma página (no computador, o navegador avisa antes de recarregar). Se a pessoa sair sem concluir, a próxima entrada dela no mesmo navegador (em até 24 h) faz o corte. Login comum com senha ou Microsoft não encerra nada. |
+| Seed recusado | Com empresas vinculadas ao ERP de produção, o seed (que apaga tudo e recria os logins com a senha compartilhada) recusa rodar, salvo `INTEROS_SEED_APAGAR_PRODUCAO_ERP=sim`. |
+
+### 20.3 Roteiro da virada
+
+Antes de publicar esta versão:
+
+1. **Senha de quem opera o ERP.** Cada administrador define uma senha só dele e prova que entra com e-mail e senha
+   em `https://<domínio>/login`. Enquanto esta versão não está no ar, a senha ainda pode ser definida pelo acesso
+   rápido (Administração › Usuários). Depois dela, só por login com senha ou pelo link "Esqueci minha senha" — que
+   depende de SMTP próprio configurado no Supabase (README › Supabase). Fazer isto **logo antes** de publicar: até a
+   publicação, qualquer visitante do acesso rápido ainda pode trocar senhas e papéis (o passo 4 confere).
+2. **Supabase › Authentication › URL Configuration**: Redirect URLs só com endereços exatos do INTEROS (o domínio de
+   produção). Nenhum curinga do tipo `https://*-<time>.vercel.app/**`: qualquer pessoa cria um endereço nesse formato
+   e receberia a sessão de quem clicasse num link de senha.
+3. **Vercel › Deployment Protection** ligada para tudo que não é o domínio de produção (padrão "Standard
+   Protection"). Publicações antigas e prévias usam o mesmo banco e não têm a trava.
+   **Login com Microsoft**: só ligar restrito ao tenant da empresa. O Supabase pode associar uma conta Microsoft a um
+   login existente pelo e-mail; com qualquer conta Microsoft aceita, alguém com um e-mail igual ao de um administrador
+   entraria como ele, sem senha.
+
+Depois de publicar esta versão (a trava já vale):
+
+4. **Revisão dos logins**, logo depois da publicação e **antes** de gravar as variáveis do ERP. Até a publicação o
+   acesso rápido podia trocar senhas, papéis e perfis; um login assim preparado vale como verificado depois. Conferir:
+   - cada administrador entra com a própria senha. Se não entrar, alguém a trocou: redefinir pelo link "Esqueci
+     minha senha" (que também encerra as sessões abertas antes) ou por outro administrador já logado com senha
+     (Administração › Usuários, idem);
+   - no banco: quem tem papel `admin` e `diretoria` é exatamente quem deveria ter (hoje: 2 administradores e nenhuma
+     diretoria); nenhum perfil de papel (`role_*`) nem exceção individual (`user_*`) em `permission_profiles` concede
+     chave do ERP, `admin.usuarios.*` ou `admin.acessos.*`; todo login do Supabase Auth corresponde a um usuário;
+   - nos logins (`auth.users`), entradas (`last_sign_in_at`) e alterações (`updated_at`) desde a última revisão, e nos
+     eventos `user.created`, `user.updated`, `user.deleted` e `permissions.updated` do mesmo período: só o que alguém
+     reconhece. Qualquer coisa
+     desconhecida é tratada como invasão (redefinir a senha da conta, que também encerra as sessões dela).
+5. **Conferir o banco**: nenhuma alteração de homologação em `enviando`, `falhou` ou `aguardando_aprovacao` e nenhum
+   registro de `producao` nas coleções `erp_*`.
+
+A virada:
+
+6. **Gravar as variáveis**, só no ambiente **Production** dos dois projetos da Vercel (ERP: `INTEROS_CREDENCIAIS`,
+   `INTEROS_ASSINATURA_PRD`, `INTEROS_OUTBOUND_SECRET`, `INTEROS_EVENTS_URL`; INTEROS: os cinco segredos, depois
+   `ERP_INTERCERT_AMBIENTE` e por último `ERP_INTERCERT_URL`). Os segredos de produção são **novos** — o dos avisos
+   não pode ser o da homologação, ou os avisos do ERP de homologação seriam aceitos como de produção. Sem publicar nada
+   entre uma gravação e outra, e sem `ERP_INTERCERT_URL_PROVISIONAMENTO` nem `ERP_INTERCERT_URL_TORRE` sobrando.
+7. **Publicar o INTEROS primeiro**, esperar ficar no ar, e **depois o ERP**. Nessa ordem nenhum aviso do ERP chega ao
+   INTEROS antes de ele ter o segredo novo (aviso recusado com 401 é descartado pelo ERP, sem nova tentativa).
+8. **Conferir, com login por senha feito depois desta versão** (sessão aberta antes dela conta como não verificada:
+   sair e entrar de novo): Integrações mostra "Produção"; **Testar conexão** aceita as três credenciais; "Conferir
+   catálogo agora" importa o catálogo; Empresas ERP abre vazia. Pelo acesso rápido, as mesmas telas mostram só o aviso.
+9. **Primeira empresa real**: de preferência um vínculo com código de uma empresa piloto, acompanhado — é a primeira
+   gravação de licença que prova o segredo de assinatura, e o primeiro aviso recebido que prova o segredo dos eventos.
+
+### 20.4 Depois da virada
+
+- **Nunca** `ERP_INTERCERT_AMBIENTE=homologacao` com o endereço ou as credenciais de produção: o rótulo separa os
+  registros no INTEROS, não o destino das chamadas. Voltar à homologação é trocar endereço, os cinco segredos e o rótulo
+  na mesma publicação.
+- **Voltar código**: não use "Instant Rollback" nem promova uma publicação anterior à virada (ela guarda as variáveis
+  de homologação). E nunca publique no domínio de produção, com o acesso rápido ligado, um commit que não tenha
+  `src/server/auth/session-lock.ts`: ele reabriria o ERP **e** a gestão de logins a qualquer visitante, e um login
+  fabricado nessa janela continuaria valendo depois. Se for inevitável voltar além disso: primeiro desligar o acesso
+  rápido (`NEXT_PUBLIC_DEMO_MODE=false`) e tirar `ERP_INTERCERT_URL`; na volta, repetir a revisão do passo 4 antes de
+  religar.
+- **Desligar a integração**: tirar `ERP_INTERCERT_URL` do INTEROS e publicar. A trava continua (ela não depende do
+  ERP). Para o ERP parar de mandar avisos, tirar `INTEROS_EVENTS_URL` de lá e publicar.
+- Linhas "Ignorado · sem vínculo" em Avisos do ERP são esperadas: o ERP avisa pedidos de módulo de empresas que o
+  INTEROS ainda não vinculou.
+- O ERP de homologação continua mandando avisos para este INTEROS com o segredo antigo: cada um gera uma linha
+  `[erp:eventos] assinatura recusada (mismatch)` no log, que não é defeito da produção. Para parar, tirar
+  `INTEROS_EVENTS_URL` do ERP de homologação.
+- **Não rodar o workflow "Preparar produção"** (GitHub Actions): ele apaga todas as coleções e recria os logins com
+  a senha compartilhada. Com empresas vinculadas ao ERP de produção, o seed recusa rodar
+  (`INTEROS_SEED_APAGAR_PRODUCAO_ERP=sim` libera, de propósito).
+
+### 20.5 Limites conhecidos
+
+- A trava protege o ERP e a fabricação de logins. Com o acesso rápido ligado, **o restante do INTEROS segue aberto a
+  qualquer visitante** (clientes, financeiro, contratos) — decisão do titular, registrada aqui como risco. Com
+  clientes reais dentro, o caminho seguro é desligar o acesso rápido (`NEXT_PUBLIC_DEMO_MODE=false`).
+- O login por senha vale o que a senha vale: os logins do seed nasceram com a mesma senha. Quem opera o ERP troca a
+  sua; os demais também deveriam.
+- **E-mail na Central**: quando a Central passar a receber e-mail, o endereço de recebimento nunca pode ser o e-mail de
+  um login. A Central continua aberta ao acesso rápido, e um link de "Esqueci minha senha" que caísse lá daria a
+  qualquer visitante uma sessão verificada daquela pessoa. (Até 29/11 nenhum e-mail chegou à Central; ela passa a
+  receber quando `RESEND_WEBHOOK_SECRET` ou `EMAIL_INBOUND_TOKEN` forem configurados.)
+- A linha do tempo, as tarefas e as notificações do cliente continuam mostrando o que o INTEROS registrou do ERP
+  (inclusive o antes e depois de cada alteração de módulos), e Gestão de Produtos mostra o catálogo de módulos
+  importado, mesmo na sessão de acesso rápido.
+- O ERP de produção ainda está marcado como ambiente de teste, com logins de demonstração públicos (decisão do
+  titular). Antes da primeira empresa real, decidir se continua assim.
+
+### 20.6 Testes
+
+- `tests/auth/session-lock.test.ts` (38) e `tests/auth/session-cookie.test.ts` (6): marca assinada, cookie antigo,
+  trava em qualquer ambiente do ERP e também no modo degradado, do clique ao cookie (`demo` × `auth`), toda action do
+  ERP recusada, mensagem e destino próprios, menu e rotas, lista travada × catálogo (por nome e por função guardada) e
+  o link de e-mail encerrando as sessões abertas antes (inclusive no mesmo segundo e para quem fica entrando de novo,
+  com ou sem o pedido de encerrar; sem gravar o corte, ninguém entra; corte posterior ao início da entrada, ou no
+  futuro, recusa com 409; hora da sessão assinada, em ms, nunca no futuro).
+- `tests/auth/session-client.test.ts` (22) e `tests/auth/supabase-identity.test.ts` (3): nova senha com nova tentativa
+  sem gravar outra vez (sessão do link reaproveitada, e "link inválido" se ela acabou no Supabase; resposta perdida +
+  "igual à atual" com a mesma senha = gravada, com outra = recusa), sessão do link mantida em erro 5xx e em token
+  recusado no caminho (401: a nova tentativa força a renovação), falta de rede no Supabase vira "tente de novo" (nunca
+  "link inválido"), corte pendente no navegador (uma marca por pessoa, 24 h, apagada ao entrar ou no 409), método de
+  entrada lido do token.
+- `tests/auth/auth-admin.test.ts` (5): o administrador encerra primeiro as sessões no Supabase e corta depois; o corte
+  é gravado mesmo sem login no Auth.
+- `tests/admin/update-user.test.ts` (5): a sessão travada edita cadastro, mas não papel nem situação; a edição chega à
+  gravação conferida; salário fora do patch para quem não o vê.
+- `tests/erp/admin-view.test.ts` (3) e `tests/erp/tab-erp.test.ts` (3): sem a chave do ERP, os dados de clientes não
+  são lidos (nem chamando o conteúdo da aba direto).
+- No banco: `tests/admin/user-store.dbtest.ts` (5: inclusive com outra transação segurando o usuário) e
+  `tests/auth/session-revocation.dbtest.ts` (3: hora exata, nunca para trás, sem criar documento).
+- `tests/erp/connection-test.test.ts` (12) e `tests/erp/http.test.ts` (+2: nome com travessão ou emoji).
+- `tests/erp/erp-changes.dbtest.ts` (+2) e `tests/erp/erp-provisioning.dbtest.ts` (+1): alteração e criação de outro
+  ambiente não são aprovadas, canceladas, reenviadas nem retomadas.
+- Catálogo de acessos: 580 chaves, 320 ações.

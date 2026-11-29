@@ -1,5 +1,6 @@
 import "server-only";
 import { autoId, docdb } from "../docdb";
+import { revokeSessionsBefore } from "./session-revocation";
 
 /**
  * Gestão de logins no Supabase Auth pelo servidor (substitui o `adminAuth` do Firebase Admin).
@@ -52,8 +53,9 @@ export const authAdmin = {
     await call(
       () => docdb.sql()`select interos.auth_update_user(${uid}, ${changes.password ?? null}, ${changes.displayName ?? null}, ${changes.disabled ?? null})`,
     );
-    // Senha nova ou login desativado: sessões abertas do INTEROS também deixam de valer.
-    if (changes.password !== undefined || changes.disabled === true) await markSessionsRevoked(uid);
+    // Senha nova ou login desativado: a função SQL já encerrou as sessões no Auth (mesma instrução); agora o corte do
+    // INTEROS, depois dela — ver revokeSessionsBefore.
+    if (changes.password !== undefined || changes.disabled === true) await revokeSessionsBefore(uid, Date.now());
   },
 
   async deleteUser(uid: string): Promise<void> {
@@ -61,12 +63,19 @@ export const authAdmin = {
   },
 
   /**
-   * Encerra as sessões: as do INTEROS (cookie emitido antes de agora deixa de valer — ver getCurrentUser) e as do
-   * Supabase Auth. Mesmo sem login no Auth, as sessões do INTEROS são encerradas antes do erro auth/user-not-found.
+   * Encerra as sessões: primeiro as do Supabase Auth, depois as do INTEROS (cookie com hora anterior a agora deixa de
+   * valer — ver getCurrentUser). Nessa ordem, uma entrada conferida no Supabase antes da exclusão tem hora anterior ao
+   * corte e cai. Mesmo sem login no Auth (ou com falha nele), o corte do INTEROS é gravado antes de o erro subir.
    */
   async revokeRefreshTokens(uid: string): Promise<void> {
-    await markSessionsRevoked(uid);
-    await call(() => docdb.sql()`select interos.auth_revoke_sessions(${uid})`);
+    let failure: unknown = null;
+    try {
+      await call(() => docdb.sql()`select interos.auth_revoke_sessions(${uid})`);
+    } catch (error) {
+      failure = error;
+    }
+    await revokeSessionsBefore(uid, Date.now());
+    if (failure) throw failure;
   },
 
   /** Logins existentes com o uid do INTEROS e o e-mail (seed). */
@@ -75,10 +84,3 @@ export const authAdmin = {
     return rows.map((r) => ({ uid: r.interos_uid, email: r.email }));
   },
 };
-
-/** Marca no documento do usuário o instante a partir do qual cookies de sessão anteriores são recusados. */
-async function markSessionsRevoked(uid: string): Promise<void> {
-  const ref = docdb.collection("users").doc(uid);
-  const snap = await ref.get();
-  if (snap.exists) await ref.update({ sessionsRevokedAt: new Date().toISOString() });
-}

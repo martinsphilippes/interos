@@ -76,6 +76,20 @@ function credentialFor(api: ErpApi, config: ErpConfig): string | null {
   return config.towerCredential;
 }
 
+/**
+ * Texto livre (nome de pessoa) num cabeçalho HTTP. O fetch recusa, antes de sair para a rede, qualquer caractere fora
+ * do Latin-1 (travessão, aspas curvas, emoji, outros alfabetos) e quebras de linha — e a falha parecia "rede", repetida
+ * à toa. Mantém o que cabe (acentos do português passam), aproxima o resto (NFKD) e descarta o que sobrar.
+ */
+export function headerSafe(value: string): string {
+  return Array.from(value)
+    .map((ch) => ((ch.codePointAt(0) ?? 0) <= 0xff ? ch : ch.normalize("NFKD").replace(/[^\x20-\x7e]/g, "")))
+    .join("")
+    .replace(/[\x00-\x1f\x7f]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
 export function buildErpUrl(baseUrl: string, path: string, query?: Record<string, ErpQueryValue>): string {
   const url = new URL(path, `${baseUrl}/`);
   for (const [key, value] of Object.entries(query ?? {})) {
@@ -172,6 +186,11 @@ export async function erpRequest<T>(request: ErpRequest): Promise<ErpResponse<T>
   if (!config) throw new ErpError({ api: request.api, status: 0, code: "not_configured", message: "Integração com o ERP não configurada (URL ou ambiente ausentes).", requestId, kind: "not_configured" });
   const credential = credentialFor(request.api, config);
   if (!credential) throw new ErpError({ api: request.api, status: 0, code: "not_configured", message: "Credencial desta API do ERP não configurada.", requestId, kind: "not_configured" });
+  // Caractere fora do ASCII visível (ex.: espaço invisível de copiar e colar) faria o fetch falhar antes de sair, e a
+  // falha pareceria "rede", repetida à toa. É configuração errada: diz isso, sem tentar.
+  if (!/^[\x21-\x7e]+$/.test(credential)) {
+    throw new ErpError({ api: request.api, status: 0, code: "not_configured", message: "A credencial desta API do ERP tem espaço ou caractere invisível: grave a variável de novo.", requestId, kind: "not_configured" });
+  }
   if (request.sign && !config.licenseSigningSecret) {
     throw new ErpError({ api: request.api, status: 0, code: "not_configured", message: "Segredo de assinatura das licenças não configurado.", requestId, kind: "not_configured" });
   }
@@ -189,7 +208,7 @@ export async function erpRequest<T>(request: ErpRequest): Promise<ErpResponse<T>
     if (bodyText !== undefined) headers["content-type"] = "application/json";
     if (request.idempotencyKey) headers["idempotency-key"] = request.idempotencyKey;
     if (request.ifMatch !== undefined) headers["if-match"] = `"${String(request.ifMatch).replace(/"/g, "")}"`;
-    if (request.actor) headers["x-interos-actor"] = request.actor;
+    if (request.actor) headers["x-interos-actor"] = headerSafe(request.actor);
     if (request.eventId) headers["x-interos-event-id"] = request.eventId;
     // Assinatura recalculada a cada tentativa: o ERP aceita só ±5 minutos.
     if (request.sign && config.licenseSigningSecret) headers["x-interos-signature"] = signBody(config.licenseSigningSecret, bodyText ?? "");

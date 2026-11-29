@@ -18,16 +18,20 @@ export async function performLogout(): Promise<void> {
 
 export interface LogoutButtonProps extends Omit<ButtonProps, "onClick" | "loading"> {
   showIcon?: boolean;
+  /** Para onde ir depois de sair (padrão /login). Função: calculada na hora do clique (ex.: voltar à mesma tela). */
+  redirectTo?: string | (() => string);
 }
 
-export function LogoutButton({ children = "Sair", showIcon = true, variant = "ghost", ...props }: LogoutButtonProps) {
+export function LogoutButton({ children = "Sair", showIcon = true, variant = "ghost", redirectTo, ...props }: LogoutButtonProps) {
   const router = useRouter();
   const [loading, setLoading] = React.useState(false);
 
   const handleClick = async () => {
     setLoading(true);
+    // Calculado antes de sair: depende do endereço atual.
+    const target = typeof redirectTo === "function" ? redirectTo() : (redirectTo ?? "/login");
     await performLogout();
-    router.replace("/login");
+    router.replace(target);
     router.refresh();
   };
 

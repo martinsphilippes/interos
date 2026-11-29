@@ -3,7 +3,8 @@ import { Suspense } from "react";
 import { ShieldCheck, UserCheck, UserX, Users } from "lucide-react";
 import { ROLE_KEYS, type RoleKey } from "@/domain/constants";
 import { PROTECTED_KEYS } from "@/domain/permissions";
-import { can, requireScreen } from "@/server/auth/session";
+import { can, requireScreen, sessionLockLosses } from "@/server/auth/session";
+import { SessionLockNotice } from "@/components/auth/session-lock-notice";
 import { NEVER_DENIED_KEYS } from "@/server/auth/invariants";
 import { listUsersForAdmin } from "@/server/admin/queries";
 import { getUserCentral } from "@/server/conversations/queues";
@@ -44,8 +45,13 @@ export default async function UsuariosPage({ searchParams }: { searchParams: Sea
   const tab: UsersPageTab = requested === "perfis" && canProfiles ? "perfis" : requested === "modulos" && canModules ? "modulos" : "usuarios";
   const visibleTabs: UsersPageTab[] = ["usuarios", ...(canProfiles ? (["perfis"] as const) : []), ...(canModules ? (["modulos"] as const) : [])];
 
+  // Trava de sessão (acesso rápido): os botões de criar, senha, ativar, papel, excluir e perfis somem; o aviso diz por quê.
+  const identityLocked = user.sessionLock && sessionLockLosses(user.sessionLock).identity ? user.sessionLock : null;
   const header = (subtitle: string, badge: React.ReactNode, actions?: React.ReactNode) => (
-    <PageHeader title="Usuários" description={subtitle} breadcrumbs={[{ label: "Administração", href: "/admin" }, { label: "Usuários" }]} badge={badge} actions={actions} />
+    <>
+      <PageHeader title="Usuários" description={subtitle} breadcrumbs={[{ label: "Administração", href: "/admin" }, { label: "Usuários" }]} badge={badge} actions={actions} />
+      {identityLocked ? <SessionLockNotice reason={identityLocked.reason} erp={false} identity className="mb-4" /> : null}
+    </>
   );
 
   if (tab === "perfis") {

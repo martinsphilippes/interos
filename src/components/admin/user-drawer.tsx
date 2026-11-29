@@ -163,7 +163,8 @@ function DrawerInner({ user, users, departments, abilities, currentUserId, acces
     managerId: user.managerId ?? "",
     jobTitle: user.jobTitle ?? "",
     phone: user.phone ?? "",
-    active: user.active !== false,
+    // Só `active === true` é ativo (mesma regra da sessão e do servidor ao decidir se a edição ativa a conta).
+    active: user.active === true,
     goals: recordToRows(user.monthlyGoals),
     baseSalary: user.baseSalary === undefined || user.baseSalary === null ? "" : String(user.baseSalary),
   }));

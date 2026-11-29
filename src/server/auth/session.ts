@@ -18,11 +18,13 @@ import {
 import { can, canAny, resolvePermissions } from "./permissions";
 import { loadAccessDocs, permissionsForUser } from "./permission-store";
 import { ACCESS_DENIED_MESSAGE, PermissionError } from "./errors";
+import { SESSION_LOCK_MESSAGE, SESSION_LOCK_REDIRECT, lockPermissions, sessionLockApplies, sessionLockReason, type SessionVia } from "./session-lock";
 
 // Fachada única de identidade e autorização: páginas e actions importam daqui.
 export { can, canAny, canSeeHref, resolvePermissions } from "./permissions";
 export { PermissionError, AuthenticationError, BusinessError, failAction, isUserFacingError, ACCESS_DENIED_MESSAGE } from "./errors";
 export { resolvePermissionsForUser } from "./permission-store";
+export { SESSION_LOCK_MESSAGE, SESSION_LOCK_REDIRECT, sessionLockLosses, type SessionVia } from "./session-lock";
 
 export const SESSION_COOKIE = "interos_session";
 const SESSION_DAYS = 14;
@@ -32,6 +34,18 @@ export const ACCESS_DENIED_REDIRECT = "/meu-dia?erro=sem-permissao";
 
 export interface CreateSessionOptions {
   /**
+   * Como a identidade foi conferida: `auth` (Supabase Auth: senha, link de senha ou Microsoft) ou `demo` (acesso
+   * rápido, sem senha). Obrigatório: vai assinado no cookie e decide a trava de sessão (session-lock.ts).
+   */
+  via: SessionVia;
+  /**
+   * Hora da sessão (ms), comparada com users.sessionsRevokedAt. O login verificado passa o instante em que a
+   * conferência da identidade COMEÇOU (antes de perguntar ao Supabase): um corte de sessões gravado depois disso
+   * derruba também este cookie, mesmo que ele chegue ao navegador um instante depois do corte. Nunca fica no futuro
+   * (vale no máximo "agora"). Padrão: agora.
+   */
+  issuedAtMs?: number;
+  /**
    * "Lembrar meu acesso" (padrão true): cookie persistente por SESSION_DAYS. Com false o cookie não tem
    * maxAge e dura só a sessão do navegador (a assinatura continua expirando em SESSION_DAYS).
    */
@@ -39,14 +53,26 @@ export interface CreateSessionOptions {
 }
 
 /*
- * Cookie de sessão do INTEROS: "<payload base64url>.<HMAC-SHA256 base64url>", payload { uid, iat, exp } (segundos).
- * Emitido só pelo servidor depois que o Supabase Auth confirma a identidade (/api/auth/session) ou no acesso rápido
- * do modo demonstração. Revogação: cookies emitidos antes de users.sessionsRevokedAt são recusados (authAdmin).
+ * Cookie de sessão do INTEROS: "<payload base64url>.<HMAC-SHA256 base64url>", payload { uid, iat, iatMs, exp, via }
+ * (`iat` e `exp` em segundos; `iatMs`, a hora da sessão em milissegundos). Emitido só pelo servidor depois que o
+ * Supabase Auth confirma a identidade (/api/auth/session, via "auth") ou no acesso rápido do modo demonstração (via
+ * "demo"). A marca `via` está dentro do trecho assinado: não dá para trocar nem retirar. Cookie emitido antes da marca
+ * existir volta com `via` indefinido e é tratado como não verificado (travado como o acesso rápido). Revogação:
+ * cookies com hora anterior a users.sessionsRevokedAt são recusados (sessionIssuedMs; cookie antigo, sem `iatMs`,
+ * usa o segundo do `iat` — arredondado para baixo, então cai também no mesmo segundo do corte).
  */
-interface SessionPayload {
+export interface SessionPayload {
   uid: string;
   iat: number;
+  /** Hora da sessão em ms (cookies anteriores a este campo não têm). */
+  iatMs?: number;
   exp: number;
+  via?: SessionVia;
+}
+
+/** Hora da sessão em ms, para comparar com users.sessionsRevokedAt. */
+export function sessionIssuedMs(session: Pick<SessionPayload, "iat" | "iatMs">): number {
+  return session.iatMs ?? session.iat * 1000;
 }
 
 function sessionKey(): Buffer {
@@ -60,9 +86,10 @@ function sign(payload: string): string {
   return createHmac("sha256", sessionKey()).update(payload).digest("base64url");
 }
 
-export function encodeSession(uid: string, nowMs = Date.now()): string {
-  const iat = Math.floor(nowMs / 1000);
-  const payload = Buffer.from(JSON.stringify({ uid, iat, exp: iat + SESSION_DAYS * 24 * 60 * 60 } satisfies SessionPayload)).toString("base64url");
+export function encodeSession(uid: string, via: SessionVia, nowMs = Date.now()): string {
+  const iatMs = Math.floor(nowMs);
+  const iat = Math.floor(iatMs / 1000);
+  const payload = Buffer.from(JSON.stringify({ uid, iat, iatMs, exp: iat + SESSION_DAYS * 24 * 60 * 60, via } satisfies SessionPayload)).toString("base64url");
   return `${payload}.${sign(payload)}`;
 }
 
@@ -77,17 +104,22 @@ export function decodeSession(token: string, nowMs = Date.now()): SessionPayload
     const data = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as Partial<SessionPayload>;
     if (typeof data.uid !== "string" || typeof data.iat !== "number" || typeof data.exp !== "number") return null;
     if (data.exp * 1000 <= nowMs) return null;
-    return data as SessionPayload;
+    // Só os dois valores conhecidos passam; qualquer outra coisa (ou a falta da marca) fica indefinida = não verificada.
+    const via: SessionVia | undefined = data.via === "auth" ? "auth" : data.via === "demo" ? "demo" : undefined;
+    const iatMs = typeof data.iatMs === "number" && Number.isFinite(data.iatMs) ? data.iatMs : undefined;
+    return { uid: data.uid, iat: data.iat, ...(iatMs !== undefined ? { iatMs } : {}), exp: data.exp, ...(via ? { via } : {}) };
   } catch {
     return null;
   }
 }
 
 /** Grava o cookie de sessão do usuário (identidade já verificada pelo chamador). */
-export async function createSession(uid: string, options: CreateSessionOptions = {}): Promise<{ uid: string }> {
+export async function createSession(uid: string, options: CreateSessionOptions): Promise<{ uid: string }> {
   const maxAge = SESSION_DAYS * 24 * 60 * 60;
   const store = await cookies();
-  store.set(SESSION_COOKIE, encodeSession(uid), {
+  const now = Date.now();
+  const issuedMs = Math.min(options.issuedAtMs ?? now, now);
+  store.set(SESSION_COOKIE, encodeSession(uid, options.via, issuedMs), {
     httpOnly: true,
     secure: process.env.NODE_ENV === "production",
     sameSite: "lax",
@@ -144,17 +176,36 @@ export const getCurrentUser = cache(async (): Promise<CurrentUser | null> => {
   }
   // Sessão estrita: só usuário explicitamente ativo (documento sem `active` não entra).
   if (!user || user.active !== true) return null;
-  // Sessões encerradas pelo administrador (troca de papel, senha redefinida, "encerrar sessões").
-  if (user.sessionsRevokedAt && session.iat * 1000 < Date.parse(user.sessionsRevokedAt)) return null;
+  // Sessões encerradas (senha redefinida, papel trocado, login desativado, entrada por link de e-mail).
+  if (user.sessionsRevokedAt && sessionIssuedMs(session) < Date.parse(user.sessionsRevokedAt)) return null;
   // Perfis/exceções/módulos: falha na leitura NÃO desloga (A4.6) — loadAccessDocs já cai na matriz padrão.
   const docs = await loadAccessDocs(user);
+  let permissions: EffectivePermissions;
   try {
-    return decorate(user, resolvePermissions(user, docs));
+    permissions = resolvePermissions(user, docs);
   } catch (error) {
     console.error("[permissoes] falha ao resolver os ajustes de acesso; usando a matriz padrão", error);
-    return decorate(user, resolvePermissions(user, { degraded: true }));
+    permissions = resolvePermissions(user, { degraded: true });
   }
+  return withSessionLock(user, permissions, session.via);
 });
+
+/**
+ * Trava de sessão (session-lock.ts): em produção, sessão que não veio de um login verificado perde as chaves do ERP e
+ * as de logins/papéis/perfis, qualquer que seja o ERP ligado. Aplicada aqui, depois das permissões do perfil
+ * (inclusive no modo degradado), porque é daqui que páginas, actions, abas e menu leem o que a sessão pode.
+ */
+function withSessionLock(user: User, permissions: EffectivePermissions, via: SessionVia | undefined): CurrentUser {
+  if (!sessionLockApplies(via, process.env.NODE_ENV === "production")) return decorate(user, permissions);
+  const locked = lockPermissions(permissions);
+  return { ...decorate(user, locked.permissions), sessionLock: { reason: sessionLockReason(via), keys: locked.removed } };
+}
+
+/** A negação veio da trava de sessão (a pessoa teria a chave num login com senha)? */
+function lockedOut(user: CurrentUser, keys: readonly PermissionKey[]): boolean {
+  const lock = user.sessionLock;
+  return lock !== undefined && keys.some((k) => lock.keys.has(k));
+}
 
 /** Exige usuário autenticado; redireciona para /login quando não há sessão. */
 export async function requireUser(): Promise<CurrentUser> {
@@ -221,7 +272,10 @@ function acceptedKeys(node: ScreenNodeKey): PermissionKey[] {
  */
 export async function requireScreen(node: ScreenNodeKey, options: RequireScreenOptions = {}): Promise<CurrentUser> {
   const user = await requireUser();
-  if (canAny(user, acceptedKeys(node))) return user;
+  const keys = acceptedKeys(node);
+  if (canAny(user, keys)) return user;
+  // Negado pela trava do acesso rápido: o Meu Dia explica (não é falta de perfil).
+  if (lockedOut(user, keys)) redirect(SESSION_LOCK_REDIRECT);
   redirect(options.redirectTo ?? deniedRedirectFor(node));
 }
 
@@ -229,6 +283,7 @@ export async function requireScreen(node: ScreenNodeKey, options: RequireScreenO
 export async function requireScreenAny(nodes: readonly ScreenNodeKey[], options: RequireScreenOptions = {}): Promise<CurrentUser> {
   const user = await requireUser();
   if (nodes.some((n) => canAny(user, acceptedKeys(n)))) return user;
+  if (lockedOut(user, nodes.flatMap((n) => acceptedKeys(n)))) redirect(SESSION_LOCK_REDIRECT);
   redirect(options.redirectTo ?? (nodes[0] ? deniedRedirectFor(nodes[0]) : ACCESS_DENIED_REDIRECT));
 }
 
@@ -238,15 +293,23 @@ export async function requireScreenAny(nodes: readonly ScreenNodeKey[], options:
  */
 export async function requirePermission(key: PermissionKey, message?: string): Promise<CurrentUser> {
   const user = await requireUser();
-  if (!can(user, key)) throw new PermissionError(message ?? ACCESS_DENIED_MESSAGE, key);
+  if (!can(user, key)) throw new PermissionError(lockedOut(user, [key]) ? SESSION_LOCK_MESSAGE : (message ?? ACCESS_DENIED_MESSAGE), key);
   return user;
+}
+
+/**
+ * Chave adicional dentro de uma action que já passou por requirePermission (ex.: trocar o papel ao editar um
+ * usuário). Mesma regra e mesma mensagem, inclusive a da trava do acesso rápido.
+ */
+export function requireAlso(user: CurrentUser, key: PermissionKey, message?: string): void {
+  if (!can(user, key)) throw new PermissionError(lockedOut(user, [key]) ? SESSION_LOCK_MESSAGE : (message ?? ACCESS_DENIED_MESSAGE), key);
 }
 
 /** Route Handler: devolve o usuário ou uma Response JSON 401 (sem sessão) / 403 (sem permissão). */
 export async function requireApiPermission(key: PermissionKey): Promise<CurrentUser | Response> {
   const user = await getCurrentUser();
   if (!user) return Response.json({ ok: false, error: "Sessão ausente ou expirada." }, { status: 401 });
-  if (!can(user, key)) return Response.json({ ok: false, error: ACCESS_DENIED_MESSAGE }, { status: 403 });
+  if (!can(user, key)) return Response.json({ ok: false, error: lockedOut(user, [key]) ? SESSION_LOCK_MESSAGE : ACCESS_DENIED_MESSAGE }, { status: 403 });
   return user;
 }
 

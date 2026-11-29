@@ -20,7 +20,7 @@ import { ErpError, erpErrorSummary } from "./errors";
 import { getErpLink, linkClientToErp } from "./links";
 import { createCompany, getCompany, linkCompany, provisioningModulesFor, resumeImplementation, type CreateCompanyBody, type ErpConvite, type ErpEmpresa } from "./api-provisionamento";
 import { listLicenseCompanies } from "./api-licencas";
-import { ErpChangeBlocked, submitLicenseChange } from "./changes";
+import { ErpChangeBlocked, assertChangeEnvironment, submitLicenseChange } from "./changes";
 import { getCurrentCatalog } from "./catalog-store";
 import { planLicenseChanges } from "@/domain/erp/license";
 
@@ -173,6 +173,7 @@ export async function provisionCompany(input: ProvisionInput): Promise<Provision
 export async function retryProvisioning(changeId: string, actor: UserRef): Promise<ProvisionResult> {
   const change = await getById<ErpChangeRequest>(COLLECTIONS.erpChangeRequests, changeId);
   if (!change || change.kind !== "provisionamento") throw new ErpChangeBlocked("Criação não encontrada.", "nao_encontrada");
+  assertChangeEnvironment(change);
   if (change.status !== "falhou" && change.status !== "enviando") throw new ErpChangeBlocked("Esta criação não está aguardando nova tentativa.", "estado_invalido");
   return runProvisioning(change, actor);
 }
@@ -267,6 +268,7 @@ async function runProvisioning(change: ErpChangeRequest, actor: UserRef): Promis
 export async function resumeProvisioning(changeId: string, actor: UserRef): Promise<{ change: ErpChangeRequest; invite: InviteOnce | null; implantacao: string | null }> {
   const change = await getById<ErpChangeRequest>(COLLECTIONS.erpChangeRequests, changeId);
   if (!change || change.kind !== "provisionamento" || !change.erpCompanyId) throw new ErpChangeBlocked("Criação não encontrada.", "nao_encontrada");
+  assertChangeEnvironment(change);
   const key = `${change.id}__retomar__${change.attempts + 1}`;
   try {
     const res = await resumeImplementation(change.erpCompanyId, key);

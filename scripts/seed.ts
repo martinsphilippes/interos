@@ -7,7 +7,8 @@
  * (módulos server-only) para gerar definições, snapshots e o fechamento do bônus coerentes com os dados.
  */
 import { COLLECTIONS, type CollectionName, type SlaInstance } from "../src/domain/types";
-import { clearCollection } from "../src/server/db";
+import { clearCollection, list } from "../src/server/db";
+import type { ErpLink } from "../src/domain/erp/types";
 import { computeSlaState } from "../src/server/sla";
 import { Store } from "./seed/lib";
 import type { SeedContext } from "./seed/context";
@@ -30,6 +31,15 @@ async function main(): Promise<void> {
   const t0 = Date.now();
   const target = /@(localhost|127\.0\.0\.1)[:/]/.test(process.env.DATABASE_URL ?? "") ? "banco local" : "PRODUÇÃO";
   console.log(`INTEROS seed — alvo: ${target}`);
+
+  // 0. Trava: com empresas vinculadas ao ERP de PRODUÇÃO, o seed apagaria vínculos, licenças e histórico de clientes
+  // reais e recriaria todos os logins com a senha compartilhada (inclusive os dos administradores que operam o ERP).
+  // Só segue com INTEROS_SEED_APAGAR_PRODUCAO_ERP=sim, de propósito e longe do dia a dia.
+  const erpProduction = await list<ErpLink>(COLLECTIONS.erpLinks, { where: [["environment", "==", "producao"]], limit: 1 });
+  if (erpProduction.length > 0 && process.env.INTEROS_SEED_APAGAR_PRODUCAO_ERP !== "sim") {
+    console.error("Seed recusado: este banco tem empresas vinculadas ao ERP de produção. Apagar tudo e recriar os logins com a senha compartilhada exige INTEROS_SEED_APAGAR_PRODUCAO_ERP=sim.");
+    process.exit(1);
+  }
 
   // 1. Limpeza de todas as coleções da organização.
   const names = Object.values(COLLECTIONS) as CollectionName[];

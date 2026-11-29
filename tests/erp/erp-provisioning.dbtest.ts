@@ -7,13 +7,13 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { docdb } from "@/server/docdb";
-import { create, list } from "@/server/db";
+import { create, list, update } from "@/server/db";
 import { COLLECTIONS, type Client } from "@/domain/types";
 import type { ErpChangeRequest } from "@/domain/erp/types";
 import { setErpFetch } from "@/server/erp/http";
 import { importErpCatalog, resetCatalogCache } from "@/server/erp/catalog-store";
 import { ErpChangeBlocked } from "@/server/erp/changes";
-import { provisionCompany, type ProvisionInput } from "@/server/erp/provisioning";
+import { provisionCompany, resumeProvisioning, retryProvisioning, type ProvisionInput } from "@/server/erp/provisioning";
 import { createFakeErp, fixtureCatalog, type FakeErp } from "./fake-erp";
 
 const RUN = `erpprov${Date.now().toString(36)}`;
@@ -91,5 +91,32 @@ describe("criar empresa no ERP com dependência 'basta um'", () => {
     expect(erp.calls.some((c) => c.method === "POST" && c.path === "/api/interos/v1/empresas")).toBe(true);
     expect(result.change.kind).toBe("provisionamento");
     expect(result.change.provisioning?.units).toEqual(["01.03", "01.04", "05.04", "05.08"]);
+  });
+
+  it("virada de ambiente: criação que sobrou do outro ambiente não é tentada de novo nem retomada", async () => {
+    const [change] = await changesOfClient();
+    expect(change?.kind).toBe("provisionamento");
+    // Deixa a criação como uma que ficou aguardando nova tentativa, já com a empresa do ERP registrada (é o estado em
+    // que "Tentar de novo" e "Retomar a implantação" chamariam o ERP): só a guarda de ambiente fica no caminho.
+    await update<ErpChangeRequest>(COLLECTIONS.erpChangeRequests, change.id, { status: "falhou", erpCompanyId: "empresa-do-outro-ambiente" });
+    const callsBefore = erp.calls.length;
+    const message = async (promise: Promise<unknown>) => {
+      try {
+        await promise;
+      } catch (error) {
+        if (error instanceof ErpChangeBlocked) return error.message;
+        throw error;
+      }
+      return "(passou)";
+    };
+    process.env.ERP_INTERCERT_AMBIENTE = "producao";
+    try {
+      // Sem a guarda, o corpo guardado (empresa e administrador de homologação) seria enviado ao ERP de produção.
+      expect(await message(retryProvisioning(change.id, ANA))).toMatch(/outro ambiente do ERP/);
+      expect(await message(resumeProvisioning(change.id, ANA))).toMatch(/outro ambiente do ERP/);
+    } finally {
+      process.env.ERP_INTERCERT_AMBIENTE = "homologacao";
+    }
+    expect(erp.calls.length).toBe(callsBefore);
   });
 });
