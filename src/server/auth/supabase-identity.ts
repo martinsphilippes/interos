@@ -8,6 +8,37 @@ export interface VerifiedIdentity {
   email?: string;
   /** "email", "azure"… */
   provider?: string;
+  /**
+   * Como esta sessão do Supabase foi aberta (claim `amr` do token): "password", "oauth", "recovery"… Vazio quando o
+   * token não traz a claim. Confiável porque o próprio Supabase acabou de validar este mesmo token.
+   */
+  methods: string[];
+}
+
+/** Métodos de entrada que chegam por um link enviado por e-mail (recuperação de senha, convite, link mágico…). */
+const EMAIL_LINK_METHODS = new Set(["recovery", "invite", "magiclink", "otp", "email/signup", "email_change"]);
+
+/** A sessão foi aberta por um link de e-mail (ex.: "Esqueci minha senha")? */
+export function enteredByEmailLink(identity: Pick<VerifiedIdentity, "methods">): boolean {
+  return identity.methods.some((m) => EMAIL_LINK_METHODS.has(m));
+}
+
+/**
+ * Métodos da claim `amr` de um access token do Supabase (JWT). Só lê a parte do meio: a assinatura já foi conferida
+ * pelo Supabase em /auth/v1/user. Formato do Supabase: [{ method, timestamp }]; aceita também uma lista de textos.
+ */
+export function authMethodsOf(accessToken: string): string[] {
+  const payload = accessToken.split(".")[1];
+  if (!payload) return [];
+  try {
+    const claims = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as { amr?: unknown };
+    if (!Array.isArray(claims.amr)) return [];
+    return claims.amr
+      .map((entry) => (typeof entry === "string" ? entry : entry && typeof entry === "object" ? (entry as { method?: unknown }).method : null))
+      .filter((m): m is string => typeof m === "string" && m.length > 0 && m.length <= 40);
+  } catch {
+    return [];
+  }
 }
 
 export class IdentityError extends Error {
@@ -44,5 +75,6 @@ export async function verifyAccessToken(accessToken: string): Promise<VerifiedId
     uid: user.app_metadata?.interos_uid || user.id,
     email: user.email,
     provider: user.app_metadata?.provider,
+    methods: authMethodsOf(accessToken),
   };
 }

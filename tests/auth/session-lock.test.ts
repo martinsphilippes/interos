@@ -7,7 +7,10 @@
  * - a negação tem mensagem e destino próprios (não é "sem permissão");
  * - o clique no acesso rápido emite mesmo um cookie "demo" e o login pelo Supabase Auth emite "auth";
  * - toda chave do catálogo que fala de ERP, e toda chave que guarda uma função de src/server/erp, está na lista
- *   travada; e toda action do ERP é recusada para a sessão travada.
+ *   travada; e toda action do ERP é recusada para a sessão travada;
+ * - editar um usuário pela sessão travada não troca papel nem situação (a chave de editar continua);
+ * - entrar por um link de e-mail ("Esqueci minha senha") derruba as sessões abertas antes, inclusive uma senha
+ *   plantada por outra pessoa.
  */
 import { createHmac } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -40,6 +43,10 @@ vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("@/server/db", () => ({
   getById: vi.fn(async (_collection: string, id: string) => users.get(id) ?? null),
   list: vi.fn(async () => [...users.values()]),
+  update: vi.fn(async (_collection: string, id: string, data: Partial<User>) => {
+    const user = users.get(id);
+    if (user) users.set(id, { ...user, ...data });
+  }),
 }));
 vi.mock("@/server/auth/permission-store", () => ({
   loadAccessDocs: vi.fn(async () => {
@@ -52,13 +59,16 @@ vi.mock("@/server/auth/permission-store", () => ({
   resolvePermissionsForUser: vi.fn(),
 }));
 vi.mock("@/lib/demo-mode", () => ({ isDemoMode: () => true }));
-vi.mock("@/server/auth/supabase-identity", () => {
-  class IdentityError extends Error {
-    constructor(message: string, readonly status: number) {
-      super(message);
-    }
-  }
-  return { IdentityError, verifyAccessToken: vi.fn(async (token: string) => ({ uid: token.replace(/^token-de-/, ""), email: "x@teste.local", provider: "email" })) };
+vi.mock("@/server/auth/supabase-identity", async () => {
+  // Real: authMethodsOf, enteredByEmailLink e IdentityError. Simulado: a ida ao Supabase ("token-de-<uid>[#método]").
+  const actual = await vi.importActual<typeof import("@/server/auth/supabase-identity")>("@/server/auth/supabase-identity");
+  return {
+    ...actual,
+    verifyAccessToken: vi.fn(async (token: string) => {
+      const [base, method] = token.split("#");
+      return { uid: base.replace(/^token-de-/, ""), email: "x@teste.local", provider: "email", methods: [method ?? "password"] };
+    }),
+  };
 });
 
 const session = await import("@/server/auth/session");
@@ -315,6 +325,95 @@ describe("do clique ao cookie: quem marca a sessão", () => {
     const user = await session.getCurrentUser();
     expect(user?.sessionLock).toBeUndefined();
     expect((await session.requirePermission("admin.usuarios.criar")).id).toBe("user_admin");
+  });
+});
+
+describe("link de e-mail derruba as sessões abertas antes", () => {
+  const login = async (token: string) => {
+    const { POST } = await import("@/app/api/auth/session/route");
+    return POST(new Request("https://interos.example/api/auth/session", { method: "POST", body: JSON.stringify({ accessToken: token, remember: true }) }));
+  };
+
+  it("'Esqueci minha senha': a sessão aberta antes (ex.: com uma senha plantada) deixa de valer; a nova vale", async () => {
+    addUser("user_admin", "admin");
+    // Sessão verificada aberta há 5 segundos (por exemplo, por quem sabia a senha antiga).
+    const old = session.encodeSession("user_admin", "auth", Date.now() - 5000);
+    cookieJar.value = old;
+    expect((await session.getCurrentUser())?.id).toBe("user_admin");
+    // A pessoa troca a senha pelo link do e-mail.
+    expect((await login("token-de-user_admin#recovery")).status).toBe(200);
+    const fresh = cookieJar.value!;
+    expect(users.get("user_admin")?.sessionsRevokedAt).toBeTruthy();
+    expect((await session.getCurrentUser())?.id).toBe("user_admin"); // a nova sessão vale
+    cookieJar.value = old;
+    expect(await session.getCurrentUser()).toBeNull(); // a antiga, não
+    cookieJar.value = fresh;
+    expect((await session.getCurrentUser())?.sessionLock).toBeUndefined();
+  });
+
+  it("login comum com senha (ou Microsoft) não derruba as outras sessões", async () => {
+    addUser("user_admin", "admin");
+    const other = session.encodeSession("user_admin", "auth", Date.now() - 5000);
+    expect((await login("token-de-user_admin#password")).status).toBe(200);
+    expect((await login("token-de-user_admin#oauth")).status).toBe(200);
+    expect(users.get("user_admin")?.sessionsRevokedAt).toBeUndefined();
+    cookieJar.value = other;
+    expect((await session.getCurrentUser())?.id).toBe("user_admin");
+  });
+
+  it("lê o método de entrada do token (claim amr do Supabase), sem confiar em nada além disso", async () => {
+    const { authMethodsOf, enteredByEmailLink } = await vi.importActual<typeof import("@/server/auth/supabase-identity")>("@/server/auth/supabase-identity");
+    const jwt = (claims: unknown) => `h.${Buffer.from(JSON.stringify(claims)).toString("base64url")}.s`;
+    expect(authMethodsOf(jwt({ amr: [{ method: "recovery", timestamp: 1 }] }))).toEqual(["recovery"]);
+    expect(authMethodsOf(jwt({ amr: [{ method: "password", timestamp: 1 }, { method: "otp", timestamp: 2 }] }))).toEqual(["password", "otp"]);
+    expect(authMethodsOf(jwt({ amr: ["invite"] }))).toEqual(["invite"]);
+    expect(authMethodsOf(jwt({ sub: "x" }))).toEqual([]);
+    expect(authMethodsOf("não-é-jwt")).toEqual([]);
+    expect(authMethodsOf("a.%%%.c")).toEqual([]);
+    expect(enteredByEmailLink({ methods: ["recovery"] })).toBe(true);
+    expect(enteredByEmailLink({ methods: ["invite"] })).toBe(true);
+    expect(enteredByEmailLink({ methods: ["password"] })).toBe(false);
+    expect(enteredByEmailLink({ methods: ["oauth"] })).toBe(false);
+    expect(enteredByEmailLink({ methods: [] })).toBe(false);
+  });
+});
+
+describe("Usuários: a sessão travada edita cadastro, mas não papel nem situação", () => {
+  const base = { name: "Vendedor Teste", departmentId: "vendas", monthlyGoals: {} };
+  beforeEach(() => {
+    addUser("user_admin", "admin");
+    users.set("user_alvo", { ...addUser("user_alvo", "vendas", "vendas"), name: "Vendedor Teste" });
+    signIn("user_admin", "demo");
+  });
+
+  it("trocar o papel é recusado com a mensagem da trava (mesmo mantendo a chave de editar)", async () => {
+    const { updateUser } = await import("@/server/admin/actions");
+    const locked = (await session.getCurrentUser())!;
+    expect(session.can(locked, "admin.usuarios.editar")).toBe(true);
+    expect(await updateUser({ id: "user_alvo", ...base, role: "admin", active: true })).toEqual({ ok: false, error: SESSION_LOCK_MESSAGE });
+  });
+
+  it("ativar conta desativada, ou documento sem a situação, também é recusado", async () => {
+    const { updateUser } = await import("@/server/admin/actions");
+    users.set("user_alvo", { ...users.get("user_alvo")!, active: false });
+    expect(await updateUser({ id: "user_alvo", ...base, role: "vendas", active: true })).toEqual({ ok: false, error: SESSION_LOCK_MESSAGE });
+    const legacy = { ...users.get("user_alvo")! } as Partial<User>;
+    delete legacy.active;
+    users.set("user_alvo", legacy as User);
+    expect(await updateUser({ id: "user_alvo", ...base, role: "vendas", active: true })).toEqual({ ok: false, error: SESSION_LOCK_MESSAGE });
+  });
+
+  it("controle: com login verificado a mesma troca passa da trava (para depois, em outra etapa)", async () => {
+    const { updateUser } = await import("@/server/admin/actions");
+    signIn("user_admin", "auth");
+    const quiet = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const result = await updateUser({ id: "user_alvo", ...base, role: "gestor", active: true });
+    quiet.mockRestore();
+    // Sem banco neste teste, a gravação não acontece; o que importa é que a recusa não veio da trava.
+    if (!result.ok) {
+      expect(result.error).not.toBe(SESSION_LOCK_MESSAGE);
+      expect(result.error).not.toBe(session.ACCESS_DENIED_MESSAGE);
+    }
   });
 });
 

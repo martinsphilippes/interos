@@ -42,6 +42,7 @@ import {
 import { resolvePermissions } from "@/server/auth/permissions";
 import { loadAccessState, roleProfileDocId, userOverrideDocId, type LoadedAccessState } from "./access";
 import { countOpenTasksForUser } from "./queries";
+import { isActiveUser, replaceUserChecked } from "./user-store";
 import {
   createProductSchema,
   createUserSchema,
@@ -355,7 +356,7 @@ export async function updateUser(input: unknown): Promise<ActionResult<{ id: str
     if (current.role !== data.role) requireAlso(user, "admin.usuarios.alterar-papel");
     // "Ativo" como a sessão entende: só `active === true` entra (documento sem o campo conta como desativado). Com
     // `!== false`, ativar um documento sem o campo passaria sem a chave de ativar.
-    const wasActive = current.active === true;
+    const wasActive = isActiveUser(current);
     if (wasActive !== data.active) requireAlso(user, "admin.usuarios.ativar");
     if ((current.baseSalary ?? null) !== (baseSalary ?? null)) requireAlso(user, "admin.usuarios.remuneracao.editar");
 
@@ -369,7 +370,9 @@ export async function updateUser(input: unknown): Promise<ActionResult<{ id: str
     const audit = redactSalary(auditChanges<Record<string, unknown>>(userAuditView(current, names), userAuditView({ ...current, ...patch }, names), USER_FIELDS));
     const changed = Object.keys(audit.changes).map((k) => USER_FIELD_LABELS[k] ?? k);
 
-    await replaceDoc<User>(COLLECTIONS.users, current, patch);
+    // Grava sobre o documento atual e recusa se papel ou situação mudaram desde a leitura acima (onde as chaves foram
+    // conferidas): uma edição comum não desfaz a troca de papel ou a desativação feita por outra pessoa no meio tempo.
+    await replaceUserChecked(current, patch);
     if (wasActive !== data.active) await syncAuthDisabled(data.id, data.active);
     // Desativado ou com papel alterado: derruba as sessões abertas para valer o novo acesso.
     if ((!data.active && current.active !== data.active) || current.role !== data.role) await revokeSessions(data.id);

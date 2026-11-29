@@ -1,8 +1,8 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { clearSession, createSession } from "@/server/auth/session";
-import { IdentityError, verifyAccessToken } from "@/server/auth/supabase-identity";
-import { getById, list } from "@/server/db";
+import { IdentityError, enteredByEmailLink, verifyAccessToken } from "@/server/auth/supabase-identity";
+import { getById, list, update } from "@/server/db";
 import { COLLECTIONS, type User } from "@/domain/types";
 
 export const dynamic = "force-dynamic";
@@ -49,6 +49,13 @@ export async function POST(request: Request) {
     const identity = await verifyAccessToken(body.accessToken);
     const rejection = await rejectionFor(identity.uid, identity.email, identity.provider);
     if (rejection) return NextResponse.json({ error: rejection, code: "not_linked" }, { status: 403 });
+    // Entrou por um link de e-mail (ex.: "Esqueci minha senha", "Ativar minha conta"): quem pede um link novo quase sempre
+    // está trocando a senha — às vezes porque outra pessoa a sabia. As sessões do INTEROS abertas antes deste segundo
+    // deixam de valer (getCurrentUser confere users.sessionsRevokedAt). O corte é no segundo cheio, para o cookie novo
+    // (emitido logo abaixo, no mesmo segundo ou depois) continuar valendo.
+    if (enteredByEmailLink(identity)) {
+      await update<User>(COLLECTIONS.users, identity.uid, { sessionsRevokedAt: new Date(Math.floor(Date.now() / 1000) * 1000).toISOString() });
+    }
     // Identidade conferida no Supabase Auth (senha, link de senha ou Microsoft): sessão marcada como login verificado.
     const { uid } = await createSession(identity.uid, { via: "auth", remember: body.remember });
     return NextResponse.json({ ok: true, uid });

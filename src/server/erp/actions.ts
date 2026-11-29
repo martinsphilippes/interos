@@ -380,7 +380,7 @@ export async function importErpCatalogAction(): Promise<Result<{ status: string;
   }
 }
 
-/** Prova, sem gravar nada, que o ERP aceita as três credenciais configuradas (licenças, provisionamento e Torre). */
+/** Prova, sem alterar nenhuma empresa, que o ERP aceita as três credenciais configuradas (licenças, provisionamento e Torre). */
 export async function testErpConnectionAction(): Promise<Result<ErpConnectionTest>> {
   try {
     await requirePermission("admin.integracoes.erp-testar");

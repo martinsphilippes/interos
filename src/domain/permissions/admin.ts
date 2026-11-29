@@ -906,7 +906,7 @@ export const ADMIN = {
         },
         {
           key: "admin.integracoes.erp-testar",
-          label: "ERP Intercert: testar a conexão (confere as três credenciais, sem gravar nada)",
+          label: "ERP Intercert: testar a conexão (confere as três credenciais, sem alterar nenhuma empresa)",
           verb: "erp-testar",
           // Novo (29/11/2026): GET /api/interos/v1/status com cada credencial. Prova, antes do primeiro cliente, que
           // licenças, provisionamento e Torre são aceitos pelo ERP configurado.

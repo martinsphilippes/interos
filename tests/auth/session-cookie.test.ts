@@ -1,8 +1,8 @@
 /**
  * Cookie de sessão do INTEROS (substitui o session cookie do Firebase): assinatura HMAC, validade, recusa de
  * adulteração e a marca de como a sessão foi criada (`via`: login verificado × acesso rápido), que vai dentro do
- * trecho assinado. A revogação por users.sessionsRevokedAt e a trava do ERP de produção são conferidas em
- * getCurrentUser (tests/auth/session-lock.test.ts).
+ * trecho assinado. A revogação por users.sessionsRevokedAt e a trava de sessão são conferidas em getCurrentUser
+ * (tests/auth/session-lock.test.ts).
  */
 import { createHmac } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";

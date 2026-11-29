@@ -721,7 +721,19 @@ Limites, que a trava não resolve sozinha:
 - **Senha conhecida de mais gente**: o login por senha vale o que a senha vale. Os logins do seed nasceram com a
   mesma senha; cada pessoa que opera o ERP precisa de uma senha só dela.
 - **Link de senha**: o Supabase só pode redirecionar para endereços exatos do INTEROS (sem curinga), ou um link de
-  redefinição poderia entregar a sessão a outro site (README › Supabase).
+  redefinição poderia entregar a sessão a outro site (README › Supabase). E o endereço de e-mail que a Central de
+  Atendimento recebe nunca pode ser o de um login (a Central segue aberta ao acesso rápido).
+- **Microsoft**: o provedor só pode ser ligado restrito ao tenant da empresa (o Supabase pode associar uma conta
+  Microsoft a um login existente pelo e-mail).
+
+Duas peças em volta da trava fecham caminhos de borda:
+
+- Entrar por um link de e-mail (claim `amr` do token com `recovery`, `invite`, `magiclink`…) grava
+  `users.sessionsRevokedAt` antes de emitir o cookie novo (`src/app/api/auth/session/route.ts`): trocar a senha pelo
+  e-mail encerra as sessões do INTEROS abertas antes, inclusive a de quem sabia a senha antiga.
+- A edição de usuário grava sobre o documento atual, sob trava, e recusa se papel ou situação mudaram desde a leitura
+  em que as chaves foram conferidas (`src/server/admin/user-store.ts`). Sem isso, a sessão travada — que mantém a
+  chave de editar cadastro — poderia, repetindo edições "sem mudança", desfazer uma desativação ou troca de papel.
 
 Testes: `tests/auth/session-lock.test.ts` (regra, caminho real do clique ao cookie, toda action do ERP recusada, toda
 chave que guarda função de `src/server/erp` na lista) e `tests/auth/session-cookie.test.ts`.
