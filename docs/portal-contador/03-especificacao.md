@@ -6,7 +6,7 @@ D-C1 (correção só por pedido), D-C2/D-C3 (cadastro do contador fica na cartei
 (licença pelo contrato no Interos); as demais decisões da seção 4 seguem abertas. Implementado: a fundação inteira (seção 8, PRs 2 e 3); o resumo técnico está
 em `docs/arquitetura.md`, seção "Portal do Contador". Carteira entregue: consulta (seção 7.1) e cadastro pelo contador,
 pedido de correção e regra de aceite (seção 7.2); importação por planilha e aceite pelo Portal do Cliente ficam para
-depois.
+depois. Licenças entregue (seção 7.3).
 
 Fontes: requisitos em `00-prompt-original.md` (citado como "spec §N"); o que o mock mostra em `01-inventario-mock.md`;
 tela a tela, o que já existe, em `02-matriz-mock-x-existente.md`; o que o código tem, com evidência arquivo:linha, em
@@ -476,7 +476,8 @@ Carteira, licenças e comissões
 - **D-C4** Qual marco conta como "licença ativa" no funil de indicação: ganho, liberação financeira, go-live ou licença
   aplicada no ERP?
 - **D-L1** ~~Licença "a vencer": qual janela? O que é "sistema"?~~ **Decidido (01/12/2026):** o contrato no Interos;
-  "a vencer" = fim da vigência nos próximos 30 dias (ajustável); "sistema" = produto do catálogo.
+  "a vencer" = fim da vigência nos próximos 30 dias (ajustável); "sistema" = produto do catálogo. [PROPOSTA, aplicada
+  na seção 7.3] O ajuste é por escritório, pela equipe Intercert (Administração › Parceiros), de 1 a 180 dias.
 
 Notas
 
@@ -710,6 +711,57 @@ Decisões D-C1, D-C2/D-C3 e D3 (01/12/2026).
     confere vínculo e categoria no servidor; nada grava no cadastro mestre sem a Intercert.
 16. **Melhorias futuras.** Importação por planilha (o mesmo pedido, em lote); aceite do cliente pelo Portal do Cliente
     para fiscal, financeiro e folha; conversão do lead em cliente vinculando à carteira do escritório sozinha.
+
+### 7.3 Licenças (submódulo `licencas`)
+
+Decisão D-L1 (01/12/2026): a licença é o produto contratado pelo cliente no Interos; "a vencer" é o fim da vigência do
+contrato nos próximos 30 dias (ajustável); "sistema" é o produto do catálogo.
+
+1. **Problema.** O contador não sabe quais clientes da carteira estão com o sistema da Intercert vencido, perto do fim
+   do contrato ou suspenso; descobre quando o cliente reclama ou para de usar. O mock só mostra totais de uma amostra
+   fixa, sem dizer de quem são.
+2. **Objetivo.** Situação das licenças dos clientes da carteira, por sistema, e a lista de quem precisa de atenção, da
+   mesma leitura na tela e na Visão geral, sem valores.
+3. **Requisitos funcionais.** Tela `/portal-contador/licencas`: cartões Ativa, A vencer, Vencida, Suspensa e Sistemas;
+   cada cartão de situação abre a lista filtrada (`?situacao=`, na URL; clicar de novo mostra todas); "Licenças por
+   sistema" com a barra empilhada por situação (até 8 sistemas, o resto contado); lista com o cliente (link para a
+   ficha), sistema, plano, documento, fim da vigência, "renova automaticamente" (quando a vencer), "em implantação" e a
+   situação; celular com a lista em cartões. Bloco "Licenças" na Visão geral com os quatro totais, cada um abrindo a
+   lista filtrada. Administração › Parceiros: campo "Licenças a vencer (dias)" no cadastro do escritório (vazio = 30).
+4. **Regras de negócio.** Licença = produto do cliente não cancelado, de contrato não cancelado. Situação: produto
+   suspenso → suspensa; fim da vigência antes de hoje → vencida; de hoje até hoje + janela → a vencer; o resto
+   (inclusive sem prazo e em implantação) → ativa. Janela por escritório, de 1 a 180 dias, padrão 30 [PROPOSTA]. Datas
+   no fuso da operação. Só clientes com vínculo ativo e a categoria licenças (vale com a autorização registrada pela
+   Intercert, D3). O contrato só conta se for do mesmo cliente do produto. Ordem: vencida, a vencer, suspensa, ativa;
+   dentro de cada uma, pelo fim da vigência e pelo nome.
+5. **Casos especiais.** Contrato com renovação automática: o Interos renova antes do fim (aditivo de renovação) e a
+   licença sai de "a vencer" sozinha; o selo "renova automaticamente" evita alarme falso. Produto sem contrato
+   (legado): ativa, sem prazo. Cada produto contratado é uma licença (dúvida M-7 do `01`): dois produtos do mesmo
+   cliente contam dois; módulos que são produtos diferentes no catálogo aparecem como sistemas diferentes. Vínculo
+   encerrado ou sem a categoria: as licenças somem na próxima requisição. Carteira sem licenças: estado vazio com a
+   explicação. Filtro inválido na URL: ignorado (mostra todas). A lista responde à dúvida M-6 do `01` [PROPOSTA]: o
+   contador precisa saber de quem é a licença, não só os totais.
+6. **Fluxo do usuário.** Visão geral → bloco Licenças → "A vencer" → lista filtrada → ficha do cliente → voltar; ou
+   menu Meu escritório → Licenças.
+7. **Papéis e permissões.** Tela `contador.licencas` (submódulo `licencas`, que depende de `carteira`), regra "all":
+   as três funções consultam; sem ações. O campo da janela usa `admin.parceiros.editar` (já existente).
+8. **Banco de dados.** Nenhuma coleção nova: leitura de `client_products` e `contracts` (vigência e renovação
+   automática) pela camada escopada (`licenseRecords` em `scope.ts`); campo opcional `licenseWindowDays` em
+   `partner_offices` (documento JSON, sem migration; ausente = 30).
+9. **APIs e integrações.** Nenhuma. A licença aplicada no ERP (`erp_licenses`) fica de fora: pela D-L1, a fonte é o
+   contrato no Interos.
+10. **Automações.** Nenhuma nesta fase; o aviso "licença vence em N dias" entra com as notificações do portal (D-A5).
+11. **Relatórios.** Nenhum.
+12. **Dashboards.** Cartões e barras da tela; bloco da Visão geral, da mesma função (`getOfficeLicenses`).
+13. **Indicadores.** Licenças por situação; sistemas; licenças por sistema e situação.
+14. **Auditoria.** Leitura não gera evento; a mudança da janela entra em `partner.office_updated` ("Janela de licenças
+    a vencer").
+15. **Segurança.** Projeção montada no servidor sem valores (mensalidade, adesão, equipamentos) e sem número nem dados
+    do contrato além da vigência e da renovação; o teste no banco prova escritório isolado, categoria exigida,
+    cancelados fora, contrato de outro cliente ignorado e nenhum valor na saída.
+16. **Melhorias futuras.** Aviso automático de vencimento (D-A5); situação no ERP (`erp_licenses`) ao lado da do
+    contrato; exportar a lista; filtro por sistema na URL; pedido de renovação pelo contador, no mesmo fluxo dos
+    pedidos da Carteira.
 
 Defeitos do mock a não copiar: lista completa no `01`. Os mais graves: celular inutilizável (menu fixo de 256 px, 134
 px de conteúdo); nenhuma tela guarda estado na URL; números que não fecham entre telas; cadastro que diz "Empresa

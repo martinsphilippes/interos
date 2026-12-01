@@ -1029,6 +1029,13 @@ que segue abaixo); cada submódulo entra num PR próprio, na ordem de D13.
 - **Aceite do cliente (D3)**: fiscal, financeiro e folha só valem com autorização do próprio cliente
   (`CLIENT_CONSENT_CATEGORIES`): a Intercert não as concede, e `linkAllows` ignora concessão registrada pela Intercert
   para elas. O aceite pelo Portal do Cliente entra com o submódulo que usa esses dados.
+- **Licenças** (`/portal-contador/licencas`, tela `contador.licencas`, submódulo `licencas`; seção 7.3, decisão D-L1):
+  a licença é o produto do cliente no Interos (`client_products`) dos clientes com vínculo ativo e a categoria
+  licenças; a situação vem do produto e da vigência do contrato (`licenseSituation` em
+  `src/domain/partners/licenses.ts`): suspensa, vencida, a vencer (fim da vigência nos próximos N dias, N =
+  `licenseWindowDays` do escritório, de 1 a 180, padrão 30) ou ativa; produto ou contrato cancelado não conta.
+  `getOfficeLicenses` (`src/server/accountant-portal/licenses.ts`) alimenta a tela e o bloco da Visão geral e nunca
+  leva valores nem dados do contrato além da vigência.
 - **Auditoria**: eventos `partner.*` (escritório, situação, submódulos, convite, reenvio, aceite, função,
   desligamento, carteira, pedidos e troca de escritório) com `entity = partner_office`, que formam o histórico da
   ficha.
@@ -1039,8 +1046,9 @@ que segue abaixo); cada submódulo entra num PR próprio, na ordem de D13.
 - **Testes**: `tests/portal-contador/` — isolamento derivado do catálogo (regras 1, 4 e 5, integridade, destinos por
   público), regras da equipe (P1, P2, submódulos, convite, permissões por função), sessão e guardas, proxy, rota de
   entrada (aceite do convite), fronteira de imports (com o ESLint do projeto), `scope.dbtest.ts` (regra 2 e a sessão no
-  Postgres real) e `partners.dbtest.ts` (cadastro, convite com login real, aceite, P1/P2, desligamento, carteira e
-  regra 3, ações do portal e troca de escritório).
+  Postgres real), `partners.dbtest.ts` (cadastro, convite com login real, aceite, P1/P2, desligamento, carteira e
+  regra 3, ações do portal, troca de escritório e janela de licenças), `licenses.test.ts` (situação, janela e resumo)
+  e `licenses.dbtest.ts` (licenças só da carteira do escritório, sem valores).
 - **Pré-requisito de produção**: nenhum escritório real antes de desligar o acesso rápido em produção (o resto do
   Interos ainda está aberto a visitantes; `docs/portal-contador/03-especificacao.md`, seção 1.3).
 

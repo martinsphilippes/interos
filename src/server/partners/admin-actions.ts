@@ -42,6 +42,7 @@ const officeSchema = z.object({
   email: z.union([z.string().trim().email("E-mail inválido").max(200), z.literal("")]).optional(),
   phone: optionalText(30),
   salesRepId: optionalText(128),
+  licenseWindowDays: z.number().int("Janela em dias inteiros").min(1).max(180).optional(),
 });
 
 export async function createPartnerOfficeAction(input: unknown): Promise<ActionResult<{ id: string }>> {

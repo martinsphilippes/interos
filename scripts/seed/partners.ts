@@ -110,6 +110,18 @@ export async function seedPartners(ctx: SeedContext): Promise<void> {
     { office: "beta", client: clients[4], status: "ativo", categories: ["cadastro", "licencas", "certificados"], days: 20 },
     { office: "beta", client: clients[5], status: "encerrado", categories: ["cadastro"], days: 22 },
   ];
+  // Licenças (seção 7.3): para a demonstração ter "a vencer" e "suspensa", o escritório Alfa recebe também um cliente
+  // ativo com contrato liberado terminando nos próximos 30 dias e um cliente inativo (produtos suspensos).
+  const used = new Set(links.map((l) => l.client?.id));
+  const in30Days = new Date(Date.now() + 30 * 86_400_000).toISOString();
+  const nowIso = new Date().toISOString();
+  const endingSoon = ctx.contracts.find((k) => k.status === "liberado" && k.endDate && k.endDate > nowIso && k.endDate <= in30Days && clients.some((c) => c.id === k.clientId && !used.has(c.id)));
+  const ending = endingSoon ? clients.find((c) => c.id === endingSoon.clientId) : undefined;
+  const inactive = ctx.clients.find((c) => c.doc.status === "inativo" && c.products.some((p) => p.status === "suspenso"))?.doc;
+  links.push(
+    { office: "alfa", client: ending, status: "ativo", categories: ["cadastro", "licencas"], days: 12 },
+    { office: "alfa", client: inactive, status: "ativo", categories: ["licencas"], days: 40 },
+  );
   for (const l of links) {
     if (!l.client) continue;
     const officeId = SEED_PARTNER_OFFICES[l.office];

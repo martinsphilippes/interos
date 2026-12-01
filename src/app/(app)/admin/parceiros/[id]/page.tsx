@@ -11,6 +11,7 @@ import {
 } from "@/server/partners/admin-actions";
 import { PARTNER_MEMBERSHIP_STATUS_LABELS, PARTNER_OFFICE_STATUS_LABELS, PARTNER_ROLE_LABELS } from "@/domain/partners/types";
 import { effectiveSubmodules } from "@/domain/partners/submodules";
+import { licenseWindowOf } from "@/domain/partners/licenses";
 import { formatDate, formatDateTime, formatDocument } from "@/lib/format";
 import { PageContainer } from "@/components/layout/page-container";
 import { PageHeader } from "@/components/ui/page-header";
@@ -72,7 +73,15 @@ export default async function PartnerOfficePage({ params }: { params: Params }) 
               <PartnerOfficeDialog
                 officeId={office.id}
                 reps={reps}
-                initial={{ name: office.name, legalName: office.legalName ?? "", document: office.document, email: office.email ?? "", phone: office.phone ?? "", salesRepId: office.salesRepId ?? "" }}
+                initial={{
+                  name: office.name,
+                  legalName: office.legalName ?? "",
+                  document: office.document,
+                  email: office.email ?? "",
+                  phone: office.phone ?? "",
+                  salesRepId: office.salesRepId ?? "",
+                  licenseWindowDays: office.licenseWindowDays ? String(office.licenseWindowDays) : "",
+                }}
               />
             </div>
           ) : null
@@ -140,6 +149,7 @@ export default async function PartnerOfficePage({ params }: { params: Params }) 
                   { label: "E-mail", value: office.email },
                   { label: "Telefone", value: office.phone },
                   { label: "Vendedor", value: detail.salesRepName },
+                  { label: "Licenças a vencer", value: `${licenseWindowOf(office.licenseWindowDays)} dias antes do fim da vigência` },
                   { label: "Situação", value: `${PARTNER_OFFICE_STATUS_LABELS[office.status]}${office.statusChangedAt ? ` desde ${formatDate(office.statusChangedAt)}` : ""}` },
                   { label: "Cadastrado em", value: formatDateTime(office.createdAt) },
                 ]}

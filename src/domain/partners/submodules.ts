@@ -64,11 +64,11 @@ export const PORTAL_SUBMODULES: readonly PortalSubmoduleDef[] = [
   {
     key: "licencas",
     label: "Licenças",
-    description: "Licenças dos clientes da carteira: ativas, a vencer e vencidas, por sistema.",
+    description: "Licenças dos clientes da carteira: ativas, a vencer, vencidas e suspensas, por sistema, pela vigência do contrato.",
     icon: "KeyRound",
     dependsOn: ["carteira"],
     defaultEnabled: true,
-    stage: "em-construcao",
+    stage: "disponivel",
   },
   {
     key: "comissoes",

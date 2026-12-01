@@ -20,9 +20,11 @@ export interface PartnerOfficeValues {
   email: string;
   phone: string;
   salesRepId: string;
+  /** Licenças "a vencer": dias (texto do campo; vazio = padrão). */
+  licenseWindowDays: string;
 }
 
-const EMPTY: PartnerOfficeValues = { name: "", legalName: "", document: "", email: "", phone: "", salesRepId: "" };
+const EMPTY: PartnerOfficeValues = { name: "", legalName: "", document: "", email: "", phone: "", salesRepId: "", licenseWindowDays: "" };
 
 /** Máscara de CNPJ enquanto digita (o servidor confere os dígitos verificadores). */
 function maskCnpj(value: string): string {
@@ -61,7 +63,8 @@ function OfficeForm({ officeId, initial, reps, onClose }: { officeId?: string; i
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
-    const payload = { name: form.name, legalName: form.legalName || undefined, document: form.document, email: form.email, phone: form.phone || undefined, salesRepId: form.salesRepId || undefined };
+    const windowDays = form.licenseWindowDays.trim() ? Number(form.licenseWindowDays) : undefined;
+    const payload = { name: form.name, legalName: form.legalName || undefined, document: form.document, email: form.email, phone: form.phone || undefined, salesRepId: form.salesRepId || undefined, licenseWindowDays: windowDays };
     startTransition(async () => {
       if (officeId) {
         const result = await updatePartnerOfficeAction({ id: officeId, ...payload });
@@ -105,6 +108,9 @@ function OfficeForm({ officeId, initial, reps, onClose }: { officeId?: string; i
         </FormField>
         <FormField label="Telefone" htmlFor="po-phone">
           <Input id="po-phone" value={form.phone} onChange={(e) => set("phone", e.target.value)} maxLength={30} inputMode="tel" />
+        </FormField>
+        <FormField label="Licenças a vencer (dias)" htmlFor="po-window" hint="Dias antes do fim da vigência em que a licença aparece como a vencer. Vazio = 30.">
+          <Input id="po-window" type="number" min={1} max={180} step={1} value={form.licenseWindowDays} onChange={(e) => set("licenseWindowDays", e.target.value)} placeholder="30" />
         </FormField>
         <div className="sm:col-span-2">
           <FormError message={error} />

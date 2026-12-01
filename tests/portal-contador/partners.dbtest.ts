@@ -147,6 +147,20 @@ describe("escritório", () => {
     expect((await getById<PartnerOffice>(COLLECTIONS.partnerOffices, office.id))?.submodules).toEqual(["escritorio", "carteira"]);
     expect((await eventsOf(office.id)).map((e) => e.type)).toContain("partner.office_submodules_changed");
   });
+
+  it("licenças (D-L1): janela de 'a vencer' ajustável de 1 a 180 dias; 30 é o padrão e não fica gravado", async () => {
+    await expect(service.createPartnerOffice({ name: "Janela errada", document: cnpj(24), licenseWindowDays: 0 }, ADMIN)).rejects.toThrow("de 1 a 180 dias");
+    const office = await newOffice("Delta Teste", 25);
+    const base = { name: office.name, document: office.document };
+    await expect(service.updatePartnerOffice(office.id, { ...base, licenseWindowDays: 181 }, ADMIN)).rejects.toThrow("de 1 a 180 dias");
+    await service.updatePartnerOffice(office.id, { ...base, licenseWindowDays: 45 }, ADMIN);
+    expect((await getById<PartnerOffice>(COLLECTIONS.partnerOffices, office.id))?.licenseWindowDays).toBe(45);
+    const changed = (await eventsOf(office.id)).find((e) => e.type === "partner.office_updated");
+    expect(changed?.description).toContain("Janela de licenças a vencer");
+    // Voltar ao padrão apaga o campo (o resto do sistema lê o padrão).
+    await service.updatePartnerOffice(office.id, { ...base, licenseWindowDays: 30 }, ADMIN);
+    expect((await getById<PartnerOffice>(COLLECTIONS.partnerOffices, office.id))?.licenseWindowDays).toBeUndefined();
+  });
 });
 
 describe("convite, aceite e equipe", () => {

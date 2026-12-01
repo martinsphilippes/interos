@@ -26,7 +26,7 @@ tem, com arquivo:linha) e `03-especificacao.md` (chaves, rotas e submódulos).
 | --- | --- | --- | --- | --- | --- |
 | Boas-vindas e tour | `/` | sem tela; tour no Perfil | `escritorio` | — | fundação (tour opcional) |
 | Visão geral | `/accountant/overview` | `/portal-contador` | `escritorio` | resumos de cada submódulo, da mesma fonte das telas de origem | entregue (bloco do escritório, função e submódulos contratados); blocos chegam com cada submódulo |
-| Licenças | `/accountant/licenses` | `/portal-contador/licencas` | `licencas` | `client_products` + `contracts` (e `erp_licenses`) dos clientes vinculados | pronto; janela de vencimento em D-L1 |
+| Licenças | `/accountant/licenses` | `/portal-contador/licencas` | `licencas` | `client_products` + `contracts` dos clientes vinculados com a categoria licenças | entregue (`03`, seção 7.3): cartões que abrem a lista filtrada, barras por sistema e lista; janela por escritório (padrão 30) |
 | Minhas comissões | `/accountant/commissions` | `/portal-contador/comissoes` | `comissoes` | motor de comissões do Interos com beneficiário escritório; aba Certificação do ERP | decisão D4; aba Certificação decisão D1 |
 | Meus planos | `/accountant/plans` | `/portal-contador/notas/planos` | `notas` | `product_packages` + política comercial do escritório (nova) | decisão D9, D-N1 |
 | Assistente de IA | `/accountant/ai-assistant` | `/portal-contador/assistente` | `assistente` | provedor de IA do Interos + conversas e créditos novos | decisão D11 |
@@ -81,9 +81,9 @@ tem, com arquivo:linha) e `03-especificacao.md` (chaves, rotas e submódulos).
 | Função | Onde existe | Decisão | Regra vem de | Observação |
 | --- | --- | --- | --- | --- |
 | Visão geral: bloco Certificados | ERP (sem API) | integrar por API | ERP | D1 |
-| Visão geral: bloco Licenças | Interos | complementar | Interos + D-L1 | mesma função de resumo da tela Licenças |
+| Visão geral: bloco Licenças | Interos | complementar | Interos + D-L1 | entregue: mesma função de resumo da tela Licenças (`getOfficeLicenses`) |
 | Visão geral: bloco Notas | Interos (cobranças) + ERP | complementar | D10 | mesma função de resumo do Painel financeiro |
-| Licenças: ativas, a vencer, vencidas, sistemas | Interos (`client_products`, `contracts.endDate`) | complementar | Interos + D-L1 | não há janela de vencimento configurada; "sistema" a definir |
+| Licenças: ativas, a vencer, vencidas, sistemas | Interos (`client_products`, `contracts.endDate`) | complementar | Interos + D-L1 | entregue: + suspensas e a lista; janela por escritório (padrão 30); sistema = produto do catálogo |
 | Comissões: Clientes e licenças | Interos (motor de comissões, só usuário interno) | complementar | Interos + D4 | beneficiário escritório; `sourceKey` com beneficiário |
 | Comissões: Certificação | ERP (comissão de indicação na rede) | integrar por API | ERP | D1, D4 |
 | Comissões: filtros, paginação | Interos (`FilterBar`; sem paginação no servidor) | complementar | spec §3 item 6 | filtros na URL |
