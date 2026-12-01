@@ -674,8 +674,8 @@ A virada:
 ### 20.5 Limites conhecidos
 
 - A trava protege o ERP e a fabricação de logins. Com o acesso rápido ligado, **o restante do INTEROS segue aberto a
-  qualquer visitante** (clientes, financeiro, contratos) — decisão do titular, registrada aqui como risco. Com
-  clientes reais dentro, o caminho seguro é desligar o acesso rápido (`NEXT_PUBLIC_DEMO_MODE=false`).
+  qualquer visitante** (clientes, financeiro, contratos). Por isso, na entrada em produção (§21), o acesso rápido foi
+  desligado (`NEXT_PUBLIC_DEMO_MODE=false`). Se um dia for religado, este risco volta.
 - O login por senha vale o que a senha vale: os logins do seed nasceram com a mesma senha. Quem opera o ERP troca a
   sua; os demais também deveriam.
 - **E-mail na Central**: quando a Central passar a receber e-mail, o endereço de recebimento nunca pode ser o e-mail de
@@ -685,8 +685,8 @@ A virada:
 - A linha do tempo, as tarefas e as notificações do cliente continuam mostrando o que o INTEROS registrou do ERP
   (inclusive o antes e depois de cada alteração de módulos), e Gestão de Produtos mostra o catálogo de módulos
   importado, mesmo na sessão de acesso rápido.
-- O ERP de produção ainda está marcado como ambiente de teste, com logins de demonstração públicos (decisão do
-  titular). Antes da primeira empresa real, decidir se continua assim.
+- ~~O ERP de produção ainda está marcado como ambiente de teste.~~ Resolvido em 01/12/2026 (§21): o ERP de produção
+  publica com `ERP_AMBIENTE=producao` e a demonstração saiu do banco dele.
 
 ### 20.6 Testes
 
@@ -714,3 +714,25 @@ A virada:
 - `tests/erp/erp-changes.dbtest.ts` (+2) e `tests/erp/erp-provisioning.dbtest.ts` (+1): alteração e criação de outro
   ambiente não são aprovadas, canceladas, reenviadas nem retomadas.
 - Catálogo de acessos: 580 chaves, 320 ações.
+
+## 21. Entrada em produção (01/12/2026)
+
+Decisão do titular: tirar a marcação de teste do ERP de produção, desligar o acesso rápido e apagar os dados de teste e
+os fictícios. Só Hércules e Philippe são usuários reais; o restante da equipe será cadastrado depois.
+
+| Onde | O que foi feito |
+| --- | --- |
+| INTEROS | `NEXT_PUBLIC_DEMO_MODE=false` em Production e Preview: a tela de login não mostra mais o acesso rápido (a variável é lida na compilação; vale a partir da publicação seguinte). `/api/health` informa `demoMode`. |
+| INTEROS | Movimento de teste apagado: clientes, leads, propostas, contratos, cobranças, tarefas, atendimento, documentos, arquivos e os demais registros operacionais. Os eventos ficaram só os de configuração (usuários, permissões, ajustes, produtos e pacotes, índices). |
+| INTEROS | Os 13 usuários fictícios foram excluídos, também do Supabase Auth. O que estava em nome deles (gestor de departamento, dono de indicador e de campanha, autor de artigo, aprovador de regra de comissão, cadastros financeiros) passou para o Hércules. As regras de comissão individuais e as sobreposições de permissão por usuário deles saíram, e as filas de atendimento ficaram sem membros. |
+| INTEROS | Ficaram: os logins de Philippe e Hércules (administradores), configurações, a Gestão de Produtos (13 módulos e o pacote "Pacote Intercert 1", em definição, do Hércules) e 4 regras de comissão. Cópia completa antes da limpeza no esquema `interos_backup_20261129` (acesso só do `postgres`), apagada em 29/12/2026 se nada pedir o contrário. |
+| ERP | `ERP_AMBIENTE=producao` em Production: credenciais de demonstração recusadas, sessões de demonstração derrubadas, acesso rápido fora e carga da demonstração bloqueada. `SHOW_DEMO_LOGIN` ficou só em Preview (homologação). |
+| ERP | A demonstração sai do banco pela etapa `remover-demonstracao` da rota de instalação do ERP (regras-assumidas do ERP, §54): simulação antes, falha fechada se houver vínculo com empresa real, registro em `migration_runs`. A empresa da plataforma da demonstração sai junto: a rede de certificação fica sem efeito até a Intercert real ser cadastrada no ERP como plataforma. |
+
+Conferência do titular (com login por senha): Administração › Integrações mostra "Ligado ao ERP de produção";
+**Testar conexão** aceita as três credenciais (Licenças e módulos, Criação e vínculo de empresas, Torre de Controle);
+**Conferir catálogo agora** importa o catálogo de produção; Administração › Empresas ERP abre vazia.
+
+Depois da importação do catálogo de produção, o pacote "Pacote Intercert 1" (montado sobre o catálogo de homologação)
+mostra "(fora do catálogo)" nos códigos que não existirem em produção. Ele só vai "À venda" com uma versão nova sem
+esses códigos.
