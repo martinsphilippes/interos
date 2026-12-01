@@ -7,7 +7,8 @@ D-C1 (correção só por pedido), D-C2/D-C3 (cadastro do contador fica na cartei
 de Notas: dados (seção 4.1); as demais decisões da seção 4 seguem abertas. Implementado: a fundação inteira (seção 8, PRs 2 e 3); o resumo técnico está
 em `docs/arquitetura.md`, seção "Portal do Contador". Carteira entregue: consulta (seção 7.1) e cadastro pelo contador,
 pedido de correção e regra de aceite (seção 7.2); importação por planilha e aceite pelo Portal do Cliente ficam para
-depois. Licenças entregue (seção 7.3).
+depois. Licenças entregue (seção 7.3). Comissões entregue (seção 7.4): regras e motor no Interos e a tela "Minhas
+comissões"; a comissão de certificados espera D1.
 
 Fontes: requisitos em `00-prompt-original.md` (citado como "spec §N"); o que o mock mostra em `01-inventario-mock.md`;
 tela a tela, o que já existe, em `02-matriz-mock-x-existente.md`; o que o código tem, com evidência arquivo:linha, em
@@ -36,7 +37,7 @@ Fatos que decidem o desenho (conferidos no código; detalhes e linhas no `04`):
   sessão veio de login verificado (`auth`) ou do acesso rápido (`demo`). Não há lugar para o escritório ativo.
 - **O acesso rápido do modo demonstração estava ligado em produção quando esta análise foi feita.** O titular o desligou
   em 29/11/2026 (`NEXT_PUBLIC_DEMO_MODE=false` em Production e Preview; conferido em 01/12/2026: `/api/health` com
-  `demoMode: false` e login sem os cartões). Antes disso, a trava de sessão do PR #57 tirava das sessões `demo` as
+  `demoMode: false` e login sem os cartões; registro da entrada em produção em `docs/central-de-produtos.md`, §21). Antes disso, a trava de sessão do PR #57 tirava das sessões `demo` as
   chaves do ERP e da gestão de logins, mas "o resto do INTEROS continua aberto a qualquer visitante enquanto o acesso
   rápido estiver ligado" (`docs/arquitetura.md`, seção "Trava de sessão").
 - `can()` sem permissões anexadas cai na matriz padrão do papel (`src/server/auth/permissions.ts:331-333`). Há cinco

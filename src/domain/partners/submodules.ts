@@ -73,11 +73,11 @@ export const PORTAL_SUBMODULES: readonly PortalSubmoduleDef[] = [
   {
     key: "comissoes",
     label: "Minhas comissões",
-    description: "Comissões do escritório por clientes e licenças, e por certificação.",
+    description: "Comissões do escritório pelas indicações que viraram venda: previstas, a receber e pagas. Certificação entra com a decisão D1.",
     icon: "HandCoins",
     dependsOn: ["carteira"],
     defaultEnabled: false,
-    stage: "em-construcao",
+    stage: "disponivel",
   },
   {
     key: "notas",

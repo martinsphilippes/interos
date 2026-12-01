@@ -1059,10 +1059,18 @@ que segue abaixo); cada submódulo entra num PR próprio, na ordem de D13.
   público), regras da equipe (P1, P2, submódulos, convite, permissões por função), sessão e guardas, proxy, rota de
   entrada (aceite do convite), fronteira de imports (com o ESLint do projeto), `scope.dbtest.ts` (regra 2 e a sessão no
   Postgres real), `partners.dbtest.ts` (cadastro, convite com login real, aceite, P1/P2, desligamento, carteira e
-  regra 3, ações do portal, troca de escritório e janela de licenças), `licenses.test.ts` (situação, janela e resumo)
-  e `licenses.dbtest.ts` (licenças só da carteira do escritório, sem valores).
+  regra 3, ações do portal, troca de escritório, janela de licenças e indicação gravada no lead), `licenses.test.ts`
+  (situação, janela e resumo), `licenses.dbtest.ts` (licenças só da carteira do escritório, sem valores),
+  `commissions.test.ts` (grupos, rótulos e quem vê) e `commissions.dbtest.ts` (comissões só do escritório, sem dado
+  interno); o motor tem `tests/commissions/` (regras puras e ponta a ponta no banco).
 - **Comissões do escritório** (seção 7.4; D4 e D-C4): calculadas pelo motor de comissões (seção "Motor de
-  comissões" acima), pagas por título com o escritório como fornecedor; a tela do portal vem no PR seguinte.
+  comissões" acima), pagas por título com o escritório como fornecedor. Tela `/portal-contador/comissoes` (tela
+  `contador.comissoes`, submódulo `comissoes`, responsável e operador): `commissionRecords` em `scope.ts` lê só as
+  comissões com o `officeId` do escritório ativo (coleção na lista de `OfficeOwnedCollection`), com o nome do cliente
+  e as datas do título; `getOfficeCommissions` (`src/server/accountant-portal/commissions.ts`) projeta cliente, sistema,
+  parcela, competência, valor, situação (`portalCommissionGroup` em `src/domain/partners/commissions.ts`: prevista, a
+  receber, paga, cancelada) e datas — nunca base de cálculo, regra, contrato, vendedor ou título. Bloco na Visão geral
+  pela mesma função.
 - **Pré-requisito de produção**: nenhum escritório real com o acesso rápido ligado em produção. Cumprido: o titular o
   desligou em 29/11/2026 (`NEXT_PUBLIC_DEMO_MODE=false`; `docs/portal-contador/03-especificacao.md`, seção 1.3).
 

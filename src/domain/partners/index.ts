@@ -5,3 +5,4 @@ export * from "./redirects";
 export * from "./team";
 export * from "./links";
 export * from "./licenses";
+export * from "./commissions";

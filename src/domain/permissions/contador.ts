@@ -90,6 +90,20 @@ export const CONTADOR = {
       scope: null,
     },
     {
+      key: "contador.comissoes",
+      module: "contador",
+      label: "Minhas comissões",
+      description:
+        "Comissões do escritório inteiro pelas indicações que viraram venda (D4): previstas, a receber e pagas, com cliente, sistema, parcela, competência, valor e datas. Sem base de cálculo, regra, contrato ou vendedor. Responsável e operador; consulta não vê valores do escritório.",
+      routes: ["/portal-contador/comissoes"],
+      submodule: "comissoes",
+      portalNav: { group: "escritorio", order: 5, icon: "HandCoins" },
+      rule: { partnerRole: ["responsavel", "operador"] },
+      sections: [],
+      actions: [],
+      scope: null,
+    },
+    {
       key: "contador.equipe",
       module: "contador",
       label: "Equipe",
