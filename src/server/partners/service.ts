@@ -40,7 +40,7 @@ import { DEFAULT_LICENSE_WINDOW_DAYS, LICENSE_WINDOW_MAX_DAYS, LICENSE_WINDOW_MI
 import { FieldValue, autoId, docdb, type Transaction } from "../docdb";
 import { ORG_ID, col, create, getById, list, nowIso, txGetOwn, txList, update } from "../db";
 import { AuthAdminError, authAdmin } from "../auth/auth-admin";
-import { BusinessError } from "../auth/errors";
+import { BusinessError } from "../auth/error-classes";
 import { emitEvent } from "../events";
 import { sendOrRecord, type SendOrRecordResult } from "../integrations/communications";
 import { resolvePortalBaseUrl } from "../portal/service";
@@ -572,6 +572,37 @@ export async function createPartnerClientLink(input: ClientLinkInput, actor: Par
     description: `Categorias autorizadas: ${categoryList(result.grants)} · autorizado por ${input.authorizedBy.trim()}${result.reopened ? " · vínculo reaberto" : ""}`,
     payload: { clientId: client.id, categories: result.grants.map((g) => g.category), authorizedBy: input.authorizedBy.trim(), reopened: result.reopened },
   });
+}
+
+/**
+ * Cliente novo da venda de certificado pelo portal (seção 7.7) entra na carteira do escritório que vendeu, com cadastro
+ * e certificados [PROPOSTA]: a venda (com o aceite do cliente) é o motivo do vínculo. Cliente que já tem vínculo com o
+ * escritório (ativo, suspenso ou encerrado) fica como está; escritório encerrado não recebe clientes.
+ */
+export async function linkClientFromPortalSale(input: { officeId: string; clientId: string; orderCode: string }, actor: PartnerActor): Promise<boolean> {
+  const client = await getById<Client>(COLLECTIONS.clients, input.clientId);
+  if (!client) return false;
+  const result = await docdb.runTransaction(async (tx) => {
+    const { office } = await lockOffice(tx, input.officeId);
+    if (office.status === "encerrado") return null;
+    const ref = linkRef(clientLinkId(office.id, client.id));
+    if (await txGetOwn(tx, ref)) return null;
+    const now = nowIso();
+    const grants = grantsFor(["cadastro", "certificados"], `Venda de certificado pelo Portal do Contador (pedido ${input.orderCode})`, now);
+    tx.create(ref, { organizationId: ORG_ID, createdAt: now, updatedAt: now, officeId: office.id, clientId: client.id, status: "ativo", origin: "venda_portal", grants, startedAt: now, createdBy: actor.id });
+    return { office, grants };
+  });
+  if (!result) return false;
+  await audit({
+    type: "partner.client_link_created",
+    actor,
+    office: result.office,
+    clientId: client.id,
+    title: `${client.tradeName} entrou na carteira do escritório parceiro ${result.office.name} pela venda de certificado`,
+    description: `Categorias autorizadas: ${categoryList(result.grants)} · pedido ${input.orderCode}`,
+    payload: { clientId: client.id, categories: result.grants.map((g) => g.category), origin: "venda_portal", orderCode: input.orderCode },
+  });
+  return true;
 }
 
 /** Muda as categorias autorizadas e/ou suspende ou reativa o vínculo. */

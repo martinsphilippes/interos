@@ -128,6 +128,29 @@ export const CONTADOR = {
       scope: null,
     },
     {
+      key: "contador.certificados",
+      module: "contador",
+      label: "Certificados",
+      description:
+        "Certificado digital (seção 7.7; D1): os pedidos que o escritório vendeu e os dos clientes da carteira com a categoria certificados — em andamento, válidos, que vencem em 30 dias, vencidos e cancelados — e a venda pelo escritório (cliente da carteira ou novo; desconto até o máximo do produto; cobrança pela Intercert). Preço só nos pedidos do escritório.",
+      routes: ["/portal-contador/certificados"],
+      submodule: "certificados",
+      portalNav: { group: "certificados", order: 1, icon: "BadgeCheck" },
+      rule: "all",
+      sections: [],
+      actions: [
+        {
+          key: "contador.certificados.vender",
+          label: "Vender certificado (cliente da carteira ou novo; a cobrança sai pela Intercert)",
+          verb: "criar",
+          rule: { partnerRole: ["responsavel", "operador"] },
+          mutation: true,
+          guards: ["src/server/accountant-portal/certificate-actions.ts#sellPortalCertificateAction"],
+        },
+      ],
+      scope: null,
+    },
+    {
       key: "contador.equipe",
       module: "contador",
       label: "Equipe",

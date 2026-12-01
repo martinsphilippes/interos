@@ -7,7 +7,8 @@
  * (eslint.config.mjs) recusa `db`/`docdb` no resto de src/server/accountant-portal e qualquer `@/server/*` fora daqui
  * e da sessão do parceiro nas telas e componentes do portal.
  */
-import type { BaseEntity, Client, ClientProduct, Commission, Contact, Contract, Payable } from "@/domain/types";
+import type { BaseEntity, Client, ClientProduct, Commission, Contact, Contract, Payable, Product } from "@/domain/types";
+import type { CertificateOrder } from "@/domain/certificates";
 import { COLLECTIONS } from "@/domain/types";
 import {
   clientLinkId,
@@ -43,7 +44,8 @@ export type OfficeOwnedCollection =
   | typeof COLLECTIONS.partnerClientLinks
   | typeof COLLECTIONS.partnerRequests
   | typeof COLLECTIONS.commissions
-  | typeof COLLECTIONS.partnerNotices;
+  | typeof COLLECTIONS.partnerNotices
+  | typeof COLLECTIONS.certificateOrders;
 
 type OfficeOwned = BaseEntity & { officeId: string };
 type Where = NonNullable<ListOptions["where"]>;
@@ -208,6 +210,39 @@ export async function commissionRecords(scope: PortalScope): Promise<CommissionR
       paidAt: commission.paidAt ?? (payable?.status === "pago" ? payable.paidAt : undefined),
     };
   });
+}
+
+// ---------------------------------------------------------------------------
+// Certificados (seção 7.7)
+// ---------------------------------------------------------------------------
+
+export interface CertificateOrderRecord {
+  /** SÓ SERVIDOR: quem chama monta a projeção (preço só dos pedidos que o escritório vendeu). */
+  order: CertificateOrder;
+  /** O escritório ativo vendeu este pedido. */
+  soldByOffice: boolean;
+  clientName: string;
+}
+
+/**
+ * Pedidos de certificado que o escritório ativo vê: os que ele vendeu (mesmo se o vínculo com o cliente acabou depois) e
+ * os dos clientes da carteira com a categoria certificados, vendidos por ele ou pela Intercert.
+ */
+export async function certificateOrderRecords(scope: PortalScope): Promise<CertificateOrderRecord[]> {
+  const [own, clientIds] = await Promise.all([listOwn<CertificateOrder & { officeId: string }>(COLLECTIONS.certificateOrders, scope), linkedClientIds(scope, "certificados")]);
+  const allowed = new Set(clientIds);
+  const ofPortfolio = clientIds.length ? (await list<CertificateOrder>(COLLECTIONS.certificateOrders, { where: [["clientId", "in", clientIds]] })).filter((o) => allowed.has(o.clientId)) : [];
+  const byId = new Map<string, CertificateOrder>();
+  for (const o of [...own, ...ofPortfolio]) byId.set(o.id, o);
+  const orders = [...byId.values()];
+  const clients = await getManyByIds<Client>(COLLECTIONS.clients, orders.map((o) => o.clientId));
+  return orders.map((order) => ({ order, soldByOffice: order.officeId === scope.officeId, clientName: clients.get(order.clientId)?.tradeName ?? "Cliente" }));
+}
+
+/** Certificados à venda pelo portal: ativos, com o perfil, com preço e liberados para o escritório no catálogo. */
+export async function portalCertificateProducts(): Promise<Product[]> {
+  const products = await list<Product>(COLLECTIONS.products, { where: [["category", "==", "certificado"]] });
+  return products.filter((p) => p.active && p.certificate && p.partnerSale?.enabled && p.setupPrice > 0).sort((a, b) => a.order - b.order);
 }
 
 /** Avisos da própria pessoa no escritório ativo (D-A5), do mais recente para o mais antigo. */

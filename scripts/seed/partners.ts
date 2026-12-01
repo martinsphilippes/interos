@@ -45,7 +45,7 @@ export async function seedPartners(ctx: SeedContext): Promise<void> {
     status: "ativo",
     statusChangedAt: daysAgo(40),
     statusChangedBy: adminId,
-    submodules: ["escritorio", "carteira", "licencas", "comissoes"],
+    submodules: ["escritorio", "carteira", "licencas", "comissoes", "certificados"],
     salesRepId: rep?.id,
     email: "contato@alfacontabil.example",
     phone: "(88) 3521-0000",
@@ -188,6 +188,25 @@ export async function seedPartners(ctx: SeedContext): Promise<void> {
     createdBy: adminId,
     createdAt: daysAgo(400),
     updatedAt: daysAgo(400),
+  });
+  // Certificados vendidos pelo escritório no portal (seção 7.7): regra de demonstração da família do escritório, só para
+  // a categoria certificado, sobre a adesão recebida.
+  store.add(COLLECTIONS.commissionRules, "comm_rule_parceiros_certificado", {
+    name: "Escritórios parceiros — 15% do certificado digital",
+    scope: "parceiro",
+    productCategory: "certificado",
+    revenueType: "setup",
+    mode: "percentual",
+    value: 15,
+    releaseCondition: "pagamento",
+    trigger: "pagamento",
+    baseSource: "recebido",
+    minTenureDays: 0,
+    overridesDefault: true,
+    active: true,
+    createdBy: adminId,
+    createdAt: daysAgo(30),
+    updatedAt: daysAgo(30),
   });
   const billings = store.all<Billing>(COLLECTIONS.billing);
   const paidMonthly = (contractId: string) => billings.filter((b) => b.contractId === contractId && b.type === "mensalidade" && b.status === "paga").length;

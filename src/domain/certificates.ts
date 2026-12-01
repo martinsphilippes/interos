@@ -58,6 +58,9 @@ export const VALIDATION_MODE_LABELS: Record<ValidationMode, string> = { videocon
 
 export type CertificateSaleChannel = "interno" | "portal";
 
+/** Formas de pagamento da venda pelo Portal do Contador [PROPOSTA, seção 7.7]: boleto ou PIX (a Intercert emite e dá a baixa). */
+export const PORTAL_SALE_PAYMENT_METHODS = ["boleto", "pix"] as const;
+
 export interface CertificateHolder {
   /** CPF (11) ou CNPJ (14), só dígitos. */
   document: string;
@@ -89,8 +92,9 @@ export interface CertificateOrder extends BaseEntity {
   discountPct: number;
   price: number;
   channel: CertificateSaleChannel;
-  /** Escritório parceiro que vendeu (venda pelo portal, fase 2). */
+  /** Escritório parceiro que vendeu (venda pelo portal, seção 7.7) e o nome dele na venda (para a fila interna). */
   officeId?: string;
+  officeName?: string;
   sellerId?: string;
   sellerName?: string;
   /** Contrato de venda simples e a cobrança da adesão. */
@@ -113,6 +117,37 @@ export interface CertificateOrder extends BaseEntity {
 }
 
 const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
+
+/**
+ * Situação do certificado para quem acompanha a validade (Portal do Contador, seção 7.7): em andamento (até a
+ * emissão), válido, a vencer (fim da validade nos próximos `windowDays` dias), vencido ou cancelado.
+ */
+export const CERTIFICATE_SITUATIONS = ["em_andamento", "valido", "a_vencer", "vencido", "cancelado"] as const;
+export type CertificateSituation = (typeof CERTIFICATE_SITUATIONS)[number];
+export const CERTIFICATE_SITUATION_LABELS: Record<CertificateSituation, string> = {
+  em_andamento: "Em andamento",
+  valido: "Válido",
+  a_vencer: "Vence em breve",
+  vencido: "Vencido",
+  cancelado: "Cancelado",
+};
+
+export function isCertificateSituation(value: unknown): value is CertificateSituation {
+  return typeof value === "string" && (CERTIFICATE_SITUATIONS as readonly string[]).includes(value);
+}
+
+/** Dia AAAA-MM-DD somado de `days` dias (sem fuso: a conta é sobre o dia). */
+export function addDaysKey(key: string, days: number): string {
+  return new Date(Date.parse(`${key.slice(0, 10)}T12:00:00.000Z`) + days * 86_400_000).toISOString().slice(0, 10);
+}
+
+export function certificateSituation(order: Pick<CertificateOrder, "status" | "validUntil">, today: string, windowDays = 30): CertificateSituation {
+  if (order.status === "cancelado") return "cancelado";
+  if (order.status !== "emitido") return "em_andamento";
+  if (!order.validUntil) return "valido";
+  if (order.validUntil < today) return "vencido";
+  return order.validUntil <= addDaysKey(today, windowDays) ? "a_vencer" : "valido";
+}
 
 /** Documento é de pessoa (11 dígitos) ou empresa (14)? */
 export function holderKind(document: string): "cpf" | "cnpj" | null {

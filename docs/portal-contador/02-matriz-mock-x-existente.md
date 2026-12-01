@@ -30,9 +30,9 @@ tem, com arquivo:linha) e `03-especificacao.md` (chaves, rotas e submódulos).
 | Minhas comissões | `/accountant/commissions` | `/portal-contador/comissoes` | `comissoes` | motor de comissões do Interos com beneficiário escritório; aba Certificação depende de D1 | entregue (seção 7.4 do `03`): cartões por situação, filtro de competência na URL e lista; certificação espera D1 |
 | Meus planos | `/accountant/plans` | `/portal-contador/notas/planos` | `notas` | `product_packages` + política comercial do escritório (nova) | decisão D9, D-N1 |
 | Assistente de IA | `/accountant/ai-assistant` | `/portal-contador/assistente` | `assistente` | provedor de IA do Interos + conversas e créditos novos | decisão D11 |
-| Dashboard de certificados | `/accountant/certificates/dashboard` | `/portal-contador/certificados/painel` | `certificados` | Interos (`certificate_orders`, D1 decidida: seção 7.6 do `03`) | fase 2 (portal) |
-| Certificados digitais (validades, Bird ID, vendas, agendamentos) | `/accountant` | `/portal-contador/certificados` | `certificados` | Interos (`certificate_orders`, seção 7.6 do `03`) | fase 1 entregue no interno (`/certificados`: venda, cobrança, fila, validade); a tela do portal é a fase 2 |
-| Vender certificado (modal) | `/accountant` | ação em `/portal-contador/certificados` | `certificados` | Interos (venda simples com aceite na compra, seção 7.6 do `03`) | fase 1 entregue no interno; pelo portal, fase 2 |
+| Dashboard de certificados | `/accountant/certificates/dashboard` | cartões de `/portal-contador/certificados` | `certificados` | Interos (`certificate_orders`, seções 7.6 e 7.7 do `03`) | entregue: cartões por situação (em andamento, válidos, vencem em 30 dias, vencidos, cancelados) que filtram a lista na URL |
+| Certificados digitais (validades, Bird ID, vendas, agendamentos) | `/accountant` | `/portal-contador/certificados` | `certificados` | Interos (`certificate_orders`, seções 7.6 e 7.7 do `03`) | entregue: pedidos vendidos pelo escritório e os da carteira com a categoria certificados, validade, agendamento e protocolo; Bird ID fora (D1) |
+| Vender certificado (modal) | `/accountant` | ação em `/portal-contador/certificados` | `certificados` | Interos (venda simples com aceite na compra, seções 7.6 e 7.7 do `03`) | entregue: cliente da carteira ou novo (entra na carteira), desconto até o máximo do produto, recusa neutra fora da carteira, renovar |
 | Clientes (carteira) | `/accountant/clients` | `/portal-contador/clientes` e `/portal-contador/clientes/[id]` | `carteira` | `clients` + vínculo escritório ↔ cliente + `partner_requests` + `leads` | entregue: lista, busca, filtro por categoria, ficha, cadastro de cliente (aguarda a Intercert; aprovado vira lead) e pedido de correção |
 | Importação de clientes | `/accountant/clients/import` | `/portal-contador/clientes/importar` | `carteira` | `clients` + vínculo; revisão antes de gravar (nova) | pronto |
 | Meus Clientes (Notas) | `/accountant/notas/clients` | `/portal-contador/notas/clientes` | `notas` | vínculo + ERP (`/v1/empresas`) + contrato e cobrança do Interos | decisão D9, D10 |
@@ -80,12 +80,12 @@ tem, com arquivo:linha) e `03-especificacao.md` (chaves, rotas e submódulos).
 
 | Função | Onde existe | Decisão | Regra vem de | Observação |
 | --- | --- | --- | --- | --- |
-| Visão geral: bloco Certificados | Interos (`certificate_orders`) | implementar | Interos (D1, seção 7.6) | fase 2 (portal) |
+| Visão geral: bloco Certificados | Interos (`certificate_orders`) | implementar | Interos (D1, seção 7.7) | entregue: em andamento, vencem em 30 dias, vencidos e válidos (a mesma leitura da tela) |
 | Visão geral: bloco Licenças | Interos | complementar | Interos + D-L1 | entregue: mesma função de resumo da tela Licenças (`getOfficeLicenses`) |
 | Visão geral: bloco Notas | Interos (cobranças) + ERP | complementar | D10 | mesma função de resumo do Painel financeiro |
 | Licenças: ativas, a vencer, vencidas, sistemas | Interos (`client_products`, `contracts.endDate`) | complementar | Interos + D-L1 | entregue: + suspensas e a lista; janela por escritório (padrão 30); sistema = produto do catálogo |
 | Comissões: Clientes e licenças | Interos (motor de comissões) | complementar | Interos + D4 | entregue (seção 7.4 do `03`): família de regras do escritório, gatilho licença aplicada pelo ERP (D-C4), teto, título ao escritório como fornecedor e a tela do portal |
-| Comissões: Certificação | Interos (motor de comissões) | complementar | Interos (D1, D4) | venda interna já passa pelo motor com o vendedor; a comissão do escritório chega com a venda pelo portal (fase 2) |
+| Comissões: Certificação | Interos (motor de comissões) | complementar | Interos (D1, D4) | entregue: a venda pelo portal é do escritório (`partnerOfficeId`) e gera a comissão pela regra da família do escritório; aparece em "Minhas comissões" |
 | Comissões: filtros, paginação | Interos (`FilterBar`; sem paginação no servidor) | complementar | spec §3 item 6 | filtros na URL |
 | Comissões: pagamento ao escritório | Interos (contas a pagar; fornecedor só em título manual) | complementar | Interos + D4 | título com o escritório como fornecedor; baixa manual |
 | Meus planos: lista de planos liberados | Interos (`product_packages`, preço de tabela) | complementar | D9, D-N1 | liberação por escritório, custo por cliente e mínimo são dados novos |

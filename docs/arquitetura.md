@@ -481,7 +481,15 @@ export async function createTask(input: unknown): Promise<ActionResult<{ id: str
   (`cancelCertificateOrder`, só com a cobrança sem pagamento) cancela o contrato e o handler cancela o pedido (o mesmo
   caminho do cancelamento feito no Financeiro). Toda troca de situação é transação condicionada à situação lida.
 - **Comissões**: a venda interna leva o vendedor no contrato e passa pelo motor (`reconcileContractCommissions`) com as
-  regras configuradas; a do escritório parceiro chega com a venda pelo portal (fase C2).
+  regras configuradas; a venda pelo portal leva o escritório (`Contract.partnerOfficeId`), que o motor usa antes da
+  indicação pelo lead (`isCommissionable` também aceita o contrato só com o escritório), e paga pela regra da família
+  do escritório (com o filtro de categoria).
+- **Venda pelo Portal do Contador** (seção 7.7, `sellCertificateFromPortal`): cliente da carteira com a categoria
+  certificados ou cliente novo — que nasce na venda e entra na carteira do escritório (`linkClientFromPortalSale`,
+  origem `venda_portal`, categorias cadastro e certificados). Documento de cliente fora da carteira (ou sem a
+  categoria): recusa neutra (`PORTAL_SALE_REFUSAL`), sem revelar nada do cliente. O pedido guarda o escritório e o
+  nome dele; a fila interna mostra "vendido pelo escritório X (pessoa)". O vencimento é conferido antes de criar o
+  cliente (recusa não deixa cliente sem venda).
 - **Permissões** (tela `operacao.certificados`, menu Operação depois de Compras) [PROPOSTA]: veem gestores,
   diretoria/admin e Vendas, Financeiro, Administrativo, Implantação e Suporte; `vender` (Vendas), `agendar` e `emitir`
   (Administrativo), `cancelar` (diretoria/admin e gestores do Administrativo e de Vendas). A chave privada do
@@ -1116,6 +1124,13 @@ que segue abaixo); cada submódulo entra num PR próprio, na ordem de D13.
   entraram em "a vencer", pela mesma leitura da tela, com um e-mail de resumo por escritório e dia). No portal: sino no
   cabeçalho (layout) e `/portal-contador/avisos` (`contador.avisos`); "marcar como lido" muda só a leitura da pessoa
   (`markMyNoticesRead` em `scope.ts`, `mutation: false`).
+- **Certificados** (`/portal-contador/certificados`, tela `contador.certificados`, submódulo `certificados`, que depende
+  da Carteira; seção 7.7, D1): leitura por `certificateOrderRecords` em `scope.ts` (os pedidos que o escritório vendeu
+  e os dos clientes da carteira com a categoria certificados) e projeção em `src/server/accountant-portal/certificates.ts`
+  (situação pela validade: em andamento, válido, vence em 30 dias, vencido, cancelado; preço só nos pedidos do
+  escritório; nunca contrato, cobrança, vendedor interno ou contato do titular). Venda e renovação pela action
+  `sellPortalCertificateAction` (`contador.certificados.vender`: responsável e operador) → `sellCertificateFromPortal`
+  (seção "Certificados digitais"). Bloco na Visão geral com a mesma leitura da tela.
 - **Pré-requisito de produção**: nenhum escritório real com o acesso rápido ligado em produção. Cumprido: o titular o
   desligou em 29/11/2026 (`NEXT_PUBLIC_DEMO_MODE=false`; `docs/portal-contador/03-especificacao.md`, seção 1.3).
 

@@ -30,6 +30,9 @@ export interface CertificateRow {
   discountPct: number;
   channel: CertificateOrder["channel"];
   sellerName?: string;
+  /** Venda pelo portal: o escritório e a pessoa que registrou o aceite. */
+  officeName?: string;
+  soldByPartner?: string;
   status: CertificateOrderStatus;
   createdAt: string;
   schedule?: CertificateOrder["schedule"];
@@ -108,6 +111,8 @@ export async function getCertificatesWorkspace(viewer: CurrentUser, view: Certif
     discountPct: o.discountPct,
     channel: o.channel,
     sellerName: o.sellerName,
+    officeName: o.channel === "portal" ? o.officeName : undefined,
+    soldByPartner: o.channel === "portal" ? o.acceptance.byName : undefined,
     status: o.status,
     createdAt: o.createdAt,
     schedule: o.schedule,

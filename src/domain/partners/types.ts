@@ -89,7 +89,7 @@ export function requiresClientConsent(category: PartnerLinkCategory): boolean {
   return CLIENT_CONSENT_CATEGORIES.includes(category);
 }
 
-export const PARTNER_LINK_ORIGINS = ["indicacao", "cadastro_intercert", "pedido_escritorio", "importacao"] as const;
+export const PARTNER_LINK_ORIGINS = ["indicacao", "cadastro_intercert", "pedido_escritorio", "importacao", "venda_portal"] as const;
 export type PartnerLinkOrigin = (typeof PARTNER_LINK_ORIGINS)[number];
 
 export const PARTNER_LINK_ORIGIN_LABELS: Record<PartnerLinkOrigin, string> = {
@@ -97,6 +97,7 @@ export const PARTNER_LINK_ORIGIN_LABELS: Record<PartnerLinkOrigin, string> = {
   cadastro_intercert: "Cadastro pela Intercert",
   pedido_escritorio: "Pedido do escritório",
   importacao: "Importação",
+  venda_portal: "Venda pelo portal",
 };
 
 /** Escritório contábil parceiro. */
