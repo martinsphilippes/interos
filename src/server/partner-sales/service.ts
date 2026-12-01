@@ -138,7 +138,8 @@ export async function sellErpPackageFromPortal(input: ErpSaleInput, ctx: ErpSale
 
   const item: ProposalItem = {
     productId: offer.product.id,
-    productName: `${offer.product.name} — ${offer.package.name}`,
+    // Até 120 caracteres: o limite do nome do item no Financeiro (a edição dos itens recusaria um nome maior).
+    productName: `${offer.product.name} — ${offer.package.name}`.slice(0, 120),
     quantity: 1,
     setupValue: offer.version.setup,
     monthlyValue: offer.version.monthly,

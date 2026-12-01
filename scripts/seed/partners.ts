@@ -8,6 +8,10 @@
  */
 import { COLLECTIONS, type Billing, type Client } from "../../src/domain/types";
 import { clientLinkId, membershipId, type PartnerLinkCategory, type PartnerRole } from "../../src/domain/partners/types";
+import { ERP_PACKAGES, packageUnits } from "../../src/domain/erp/packages";
+import { referenceCatalogIndex } from "../../src/server/products/catalog";
+import { dateKey } from "../../src/lib/format";
+import { PRODUCT_IDS } from "./catalog";
 import { daysAgo } from "./lib";
 import type { SeedContext } from "./context";
 
@@ -45,7 +49,7 @@ export async function seedPartners(ctx: SeedContext): Promise<void> {
     status: "ativo",
     statusChangedAt: daysAgo(40),
     statusChangedBy: adminId,
-    submodules: ["escritorio", "carteira", "licencas", "comissoes", "certificados"],
+    submodules: ["escritorio", "carteira", "licencas", "comissoes", "certificados", "vendas"],
     salesRepId: rep?.id,
     email: "contato@alfacontabil.example",
     phone: "(88) 3521-0000",
@@ -189,6 +193,25 @@ export async function seedPartners(ctx: SeedContext): Promise<void> {
     createdAt: daysAgo(400),
     updatedAt: daysAgo(400),
   });
+  // Venda de sistemas pelo portal (seção 7.9): um pacote da Gestão de Produtos à venda e liberado para o escritório, com
+  // as unidades do pacote de partida "Varejo essencial" no catálogo de referência; o produto do contrato é o ERP do
+  // catálogo do seed. A comissão do escritório vem da regra "Escritórios parceiros — 10% da mensalidade" acima.
+  const starter = ERP_PACKAGES.find((p) => p.key === "varejo_essencial")!;
+  const { units } = packageUnits(referenceCatalogIndex(), starter);
+  const packageAuthor = { id: adminId, name: admin?.name ?? "Administrador" };
+  store.add(COLLECTIONS.productPackages, "pkg_demo_varejo_essencial", {
+    name: "Varejo Essencial",
+    segment: "varejo",
+    description: "Frente de caixa, estoque, financeiro e notas fiscais para o varejo.",
+    status: "a_venda",
+    basedOn: starter.key,
+    versions: [{ version: 1, validFrom: dateKey(new Date(daysAgo(60))), validTo: null, reason: "Preço de lançamento", createdAt: daysAgo(60), createdBy: packageAuthor, units, monthly: 349, setup: 990 }],
+    partnerSale: { enabled: true, contractProductId: PRODUCT_IDS.erpIntersys, maxDiscountPct: 10 },
+    createdAt: daysAgo(60),
+    updatedAt: daysAgo(60),
+    updatedBy: packageAuthor,
+  });
+
   // Certificados vendidos pelo escritório no portal (seção 7.7): regra de demonstração da família do escritório, só para
   // a categoria certificado, sobre a adesão recebida.
   store.add(COLLECTIONS.commissionRules, "comm_rule_parceiros_certificado", {

@@ -12,7 +12,8 @@ comissões"; a comissão de certificados chega com a venda pelo portal. Avisos d
 Certificados, fase 1 entregue (seção 7.6): catálogo com o perfil do certificado, venda simples pelo Interos com aceite
 na compra, cobrança e fila de emissão com validade (`/certificados`); fase 2 entregue (seção 7.7): venda e consulta
 pelo Portal do Contador, com a comissão do escritório; fase 3 entregue (seção 7.8): avisos de emissão, cancelamento e
-certificado a vencer (30, 15 e 7 dias).
+certificado a vencer (30, 15 e 7 dias). Venda de módulos do ERP pelo portal entregue (seção 7.9): configuração do pacote,
+contrato da venda do escritório com o pacote no item e a tela "Venda de sistemas".
 
 Fontes: requisitos em `00-prompt-original.md` (citado como "spec §N"); o que o mock mostra em `01-inventario-mock.md`;
 tela a tela, o que já existe, em `02-matriz-mock-x-existente.md`; o que o código tem, com evidência arquivo:linha, em
@@ -1088,7 +1089,8 @@ Decisões que valem: D-A5 (o aviso vai para cada pessoa e para o escritório) e 
 
 Decisões de 01/12/2026 (D9-V1 a D9-V4): o contrato nasce direto da venda do escritório, sem funil; comissão só do
 escritório; o pacote entra no contrato pelo produto "ERP Intercert" com o pacote guardado no item; desconto com limite
-por pacote. Em dois PRs: (1) configuração do pacote, contrato e regras no servidor; (2) a tela do portal.
+por pacote. Em dois PRs: (1) configuração do pacote, contrato e regras no servidor; (2) a tela do portal — os dois
+entregues em 01/12/2026.
 
 1. **Problema.** O escritório indica o ERP por fora e a venda depende do comercial da Intercert; os pacotes da Gestão
    de Produtos só existem nas telas de Produtos e não chegam ao contrato, então o preço vendido, a versão e os módulos

@@ -37,8 +37,8 @@ tem, com arquivo:linha) e `03-especificacao.md` (chaves, rotas e submódulos).
 | Importação de clientes | `/accountant/clients/import` | `/portal-contador/clientes/importar` | `carteira` | `clients` + vínculo; revisão antes de gravar (nova) | pronto |
 | Meus Clientes (Notas) | `/accountant/notas/clients` | `/portal-contador/notas/clientes` | `notas` | vínculo + ERP (`/v1/empresas`) + contrato e cobrança do Interos | decisão D9, D10 |
 | Módulos do cliente (modal) | `/accountant/notas/clients` | ação em Clientes Notas | `notas` | ERP v2 (licença) + limite por contrato (novo) | decisão D9 |
-| Vender plano (modal) | `/accountant/notas/clients` | ação em Venda de sistemas | `vendas` | `product_packages`, `contracts`, cobranças do Interos (seção 7.9 do `03`) | parte 1 entregue: pacote com venda pelo portal configurável, contrato da venda do escritório com o pacote no item e comissão só do escritório; tela do portal na parte 2 |
-| Vendas de Planos | `/accountant/notas/plan-sales` | `/portal-contador/vendas` | `vendas` | contratos e cobranças do Interos (seção 7.9 do `03`) | parte 2 da seção 7.9 |
+| Vender plano (modal) | `/accountant/notas/clients` | ação "Vender sistema" em `/portal-contador/vendas` | `vendas` | `product_packages`, `contracts`, cobranças do Interos (seção 7.9 do `03`) | entregue: pacote liberado pela Intercert, cliente da carteira ou novo, desconto até o máximo do pacote, quem assina pelo cliente e as condições; contrato para a assinatura do cliente e comissão só do escritório |
+| Vendas de Planos | `/accountant/notas/plan-sales` | `/portal-contador/vendas` | `vendas` | contratos do escritório (seção 7.9 do `03`) | entregue: etapas (em preparação, assinatura, pagamento, implantação, cancelada) que filtram a lista na URL, valores e módulos; bloco na Visão geral |
 | Acessar como cliente | `/accountant/notas/client/*` | a definir | `acesso-delegado` | ERP (sessão delegada não existe) | ERP P6; D-N4, D-N5 |
 | Notas dos Clientes | `/accountant/notas/invoices` | `/portal-contador/notas/documentos` | `notas-dados` | ERP Torre fiscal (agregados hoje) | ERP P2 |
 | Dashboard Financeiro | `/accountant/notas/financial` | `/portal-contador/notas/painel` | `notas` | cobranças, margens e comissões do Interos, recortadas pelo escritório | decisão D10 |
@@ -131,7 +131,7 @@ tem, com arquivo:linha) e `03-especificacao.md` (chaves, rotas e submódulos).
 | Situação "Em teste", "Ativo", bloqueado | ERP (teste por unidade) | implementar no Interos | D-N2 | teste da empresa não existe em lugar nenhum |
 | Mensalidade, mínimo, descontos anual e bianual | nenhum | implementar | D-N1, D-N3 | política comercial por escritório |
 | Módulos do cliente | ERP v2 (licença); Interos (`reviewLicenseChange`, `submitLicenseChange`) | integrar por API | ERP + contrato | limite por contrato e por delegação é novo; uma alteração aberta por empresa |
-| Vender plano | Interos (pacotes; venda → contrato → cobrança) | complementar | D9, D9-V1 a D9-V4 | parte 1 entregue (seção 7.9): o contrato guarda o pacote, a versão e os módulos; fora do funil; sem vendedor |
+| Vender plano | Interos (pacotes; venda → contrato → cobrança) | complementar | D9, D9-V1 a D9-V4 | entregue (seção 7.9): o contrato guarda o pacote, a versão e os módulos; fora do funil; sem vendedor; o pacote acompanha o item quando o Financeiro edita os itens |
 | Vendas de planos e cobranças | Interos (contratos e cobranças) | complementar | D10 | sem provedor: baixa manual |
 | Acessar como cliente | nenhum (o ERP só tem retrato fiscal somente leitura) | integrar por API | P6 | sessão curta, auditada, sem credencial do cliente |
 | Notas dos clientes (lista) | ERP (só totais na Torre) | integrar por API | ERP | P2; 12 situações no ERP |

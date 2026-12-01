@@ -496,7 +496,7 @@ export async function createTask(input: unknown): Promise<ActionResult<{ id: str
   certificado nunca passa pelo Interos.
 - Eventos: `certificate.order_created|order_paid|order_scheduled|order_emitted|order_cancelled`.
 
-## Venda de pacotes do ERP pelo Portal do Contador (seção 7.9, parte 1, `src/server/partner-sales/*`)
+## Venda de pacotes do ERP pelo Portal do Contador (seção 7.9, `src/server/partner-sales/*`)
 
 - **Configuração do pacote** (Produtos › Pacotes, `updatePackagePartnerSale`, chave `admin.produtos.pacotes.editar`):
   `ProductPackage.partnerSale` — ligada, produto do contrato (produto ativo da categoria ERP do catálogo; dele vêm
@@ -513,7 +513,14 @@ export async function createTask(input: unknown): Promise<ActionResult<{ id: str
   do cliente em implantação e a tarefa "Emitir contrato e cobrança" (a mesma do ganho da venda, concluída na
   assinatura). Item: produto do contrato, "<produto> — <pacote>", valores da versão e `ProposalItem.erp` (pacote,
   versão, unidades e nomes), que entra no snapshot/hash assinado; o PDF lista os módulos no item e o campo de modelo
-  `contrato.modulos` traz a lista. As comissões acompanham a edição dos itens também no contrato só com o escritório.
+  `contrato.modulos` traz a lista. As comissões acompanham a edição dos itens também no contrato só com o escritório, e
+  o pacote (que não se edita na tela) acompanha o item do mesmo produto em `updateContractItems`; a ficha do contrato
+  mostra o pacote e os módulos no item.
+- **Portal** (`/portal-contador/vendas`, tela `contador.vendas`, submódulo `vendas`, que depende da Carteira): leitura por
+  `officeSaleContracts` em `scope.ts` (contratos com `partnerOfficeId` do escritório, sem as vendas de certificado) e
+  projeção em `src/server/accountant-portal/sales.ts` (etapa pela situação do contrato — em preparação, assinatura,
+  pagamento, implantação, cancelada —, valores, pacote e módulos; nunca signatários, cobranças, dono interno ou notas).
+  Venda pela action `sellErpPackageAction` (`contador.vendas.vender`: responsável e operador). Bloco na Visão geral.
 
 ## Arquivos em partes, comprovantes LGPD e documentos do cliente (`src/server/files/*`, `src/server/marketing/consent-evidence.ts`, `src/server/clients/documents.ts`)
 
