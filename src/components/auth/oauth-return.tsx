@@ -31,9 +31,10 @@ export function OAuthReturn() {
       setError(fragment.error ? "Login com Microsoft cancelado ou recusado." : "Retorno do login inválido. Tente novamente.");
       return;
     }
-    establishSession(fragment.accessToken, query.get("lembrar") !== "0")
-      .then(() => {
-        router.replace(safeNext(query.get("next")));
+    establishSession(fragment.accessToken, query.get("lembrar") !== "0", { next: safeNext(query.get("next")) })
+      .then((destination) => {
+        // Destino decidido pelo servidor conforme o público de quem entrou.
+        router.replace(destination);
         router.refresh();
       })
       .catch((err: unknown) => setError(authErrorMessage(err)));

@@ -2,7 +2,7 @@ import "server-only";
 import { cache } from "react";
 import { ROLE_KEYS, ROLE_LABELS, type RoleKey } from "@/domain/constants";
 import { COLLECTIONS, type CurrentUser, type Department, type DomainEvent, type Organization, type PermissionProfile, type User } from "@/domain/types";
-import { MODULES, PERMISSION_NODES, type ModuleKey, type PermissionOrigin, type ScopeKind } from "@/domain/permissions";
+import { INTERNAL_MODULES, INTERNAL_PERMISSION_NODES, type ModuleKey, type PermissionOrigin, type ScopeKind } from "@/domain/permissions";
 import { getById, list, ORG_ID } from "@/server/db";
 import { can } from "@/server/auth/permissions";
 import { activeModulesOfOrganization, resolvePermissions, sanitizeAdjustments, type PermissionAdjustments } from "@/server/auth/permissions";
@@ -212,7 +212,8 @@ export async function getModulesTabData(loaded?: LoadedAccessState): Promise<Mod
   const data = loaded ?? (await loadAccessState());
   const inactive = inactiveModulesFrom(data.state.activeModules);
   const activeUsers = data.state.users.filter((u) => u.active === true);
-  return MODULES.map((m): ModuleImpact => {
+  // Só os módulos internos: o Portal do Contador não se liga por empresa (submódulos por escritório).
+  return INTERNAL_MODULES.map((m): ModuleImpact => {
     const isActive = !inactive.includes(m.key);
     // Estado com o módulo ligado: quem tem acesso a ele (e quantas telas) — o que se perde ao desligar ou se ganha ao ligar.
     const on = withActiveModules(data.state, activeModulesFrom(inactive.filter((k) => k !== m.key)));
@@ -281,7 +282,7 @@ export async function getUserAccessView(actor: CurrentUser, target: User, caps: 
   const options = { roleProfile: data.state.roleProfiles[target.role] ?? null, organization: { activeModules: data.state.activeModules } };
   const profilePerms = resolvePermissions(target, options);
   const values: Record<string, boolean> = {};
-  for (const n of PERMISSION_NODES) values[n.key] = profilePerms.has(n.key);
+  for (const n of INTERNAL_PERMISSION_NODES) values[n.key] = profilePerms.has(n.key);
   const view: UserAccessView = {
     userId: target.id,
     isSelf: target.id === actor.id,
@@ -299,7 +300,7 @@ export async function getUserAccessView(actor: CurrentUser, target: User, caps: 
     const perms = resolvePermissions(target, { ...options, userOverride: override ?? null });
     const eff: Record<string, boolean> = {};
     const origins: Record<string, PermissionOrigin> = {};
-    for (const n of PERMISSION_NODES) {
+    for (const n of INTERNAL_PERMISSION_NODES) {
       eff[n.key] = perms.has(n.key);
       origins[n.key] = perms.origin[n.key];
     }

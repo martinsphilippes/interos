@@ -1,0 +1,157 @@
+/**
+ * Portal do Contador — entidades do parceiro (puro, sem servidor). Desenho em docs/portal-contador/03-especificacao.md,
+ * seção 1 (identidade e sessão próprias do parceiro) e seção 6.8 (estrutura do banco).
+ *
+ * A pessoa do portal NÃO mora em `users`: tem identidade própria (`partner_users`), vínculo com cada escritório
+ * (`partner_memberships`, um por par) e o escritório parceiro (`partner_offices`). Os clientes chegam ao escritório só
+ * pelo vínculo escritório ↔ cliente (`partner_client_links`, um por par).
+ */
+import type { BaseEntity } from "../types";
+
+/** Funções fixas da pessoa no escritório (decisão D-A2): o sistema define o que cada uma faz, igual em todo escritório. */
+export const PARTNER_ROLES = ["responsavel", "operador", "consulta"] as const;
+export type PartnerRole = (typeof PARTNER_ROLES)[number];
+
+export const PARTNER_ROLE_LABELS: Record<PartnerRole, string> = {
+  responsavel: "Responsável",
+  operador: "Operador",
+  consulta: "Consulta",
+};
+
+export const PARTNER_ROLE_DESCRIPTIONS: Record<PartnerRole, string> = {
+  responsavel: "Tudo o que o escritório contratou, inclusive convidar e desligar pessoas.",
+  operador: "O dia a dia: clientes, vendas, renovações e exportações. Não gere a equipe nem o financeiro do escritório.",
+  consulta: "Só consulta: não cadastra, não vende, não altera nada.",
+};
+
+export function isPartnerRole(value: unknown): value is PartnerRole {
+  return typeof value === "string" && (PARTNER_ROLES as readonly string[]).includes(value);
+}
+
+/** Situação do escritório: só "ativo" dá acesso ao portal. */
+export const PARTNER_OFFICE_STATUSES = ["implantacao", "ativo", "suspenso", "encerrado"] as const;
+export type PartnerOfficeStatus = (typeof PARTNER_OFFICE_STATUSES)[number];
+
+export const PARTNER_OFFICE_STATUS_LABELS: Record<PartnerOfficeStatus, string> = {
+  implantacao: "Em implantação",
+  ativo: "Ativo",
+  suspenso: "Suspenso",
+  encerrado: "Encerrado",
+};
+
+/** Situação do vínculo pessoa ↔ escritório: só "ativo" dá acesso àquele escritório. */
+export const PARTNER_MEMBERSHIP_STATUSES = ["convidado", "ativo", "suspenso", "desligado"] as const;
+export type PartnerMembershipStatus = (typeof PARTNER_MEMBERSHIP_STATUSES)[number];
+
+export const PARTNER_MEMBERSHIP_STATUS_LABELS: Record<PartnerMembershipStatus, string> = {
+  convidado: "Convidado",
+  ativo: "Ativo",
+  suspenso: "Suspenso",
+  desligado: "Desligado",
+};
+
+/** Situação do vínculo escritório ↔ cliente: só "ativo" mostra o cliente no portal. */
+export const PARTNER_CLIENT_LINK_STATUSES = ["pendente", "ativo", "suspenso", "encerrado"] as const;
+export type PartnerClientLinkStatus = (typeof PARTNER_CLIENT_LINK_STATUSES)[number];
+
+/** Categorias de dado que o vínculo autoriza (cada uma com quem autorizou e quando). */
+export const PARTNER_LINK_CATEGORIES = ["cadastro", "licencas", "certificados", "fiscal", "financeiro", "folha"] as const;
+export type PartnerLinkCategory = (typeof PARTNER_LINK_CATEGORIES)[number];
+
+export const PARTNER_LINK_ORIGINS = ["indicacao", "cadastro_intercert", "pedido_escritorio", "importacao"] as const;
+export type PartnerLinkOrigin = (typeof PARTNER_LINK_ORIGINS)[number];
+
+/** Escritório contábil parceiro. */
+export interface PartnerOffice extends BaseEntity {
+  /** Nome de exibição (fantasia). */
+  name: string;
+  /** Razão social. */
+  legalName?: string;
+  /** CNPJ só com dígitos. */
+  document: string;
+  /** Só escritórios contábeis nesta fase (decisão D2). */
+  kind: "contabil";
+  status: PartnerOfficeStatus;
+  statusReason?: string;
+  statusChangedAt?: string;
+  statusChangedBy?: string;
+  /** Submódulos ligados (ativação comercial). O submódulo base `escritorio` vale sempre, gravado ou não. */
+  submodules: string[];
+  /** Vendedor responsável (usuário interno). */
+  salesRepId?: string;
+  /** O escritório como cliente da Intercert, quando for (cadastro único). */
+  clientId?: string;
+  email?: string;
+  phone?: string;
+  updatedBy?: string;
+}
+
+/** Pessoa do portal (identidade própria; nunca em `users`). Id `pu_<automático>`. */
+export interface PartnerUser extends BaseEntity {
+  name: string;
+  /** Minúsculas. Único entre as pessoas do portal; nunca o de um usuário interno. */
+  email: string;
+  phone?: string;
+  active: boolean;
+  /** Corte de sessões: cookie com hora anterior é recusado (mesma regra de users.sessionsRevokedAt). */
+  sessionsRevokedAt?: string;
+  lastLoginAt?: string;
+  /** Último escritório usado: a próxima entrada começa nele se o vínculo continuar ativo. */
+  lastOfficeId?: string;
+}
+
+/** Vínculo pessoa ↔ escritório. Id determinístico `<officeId>__<partnerUserId>` (um por par). */
+export interface PartnerMembership extends BaseEntity {
+  officeId: string;
+  partnerUserId: string;
+  role: PartnerRole;
+  status: PartnerMembershipStatus;
+  invitedAt: string;
+  invitedBy: string;
+  /** Quem convidou: a equipe Intercert ou o responsável do escritório. */
+  invitedByKind: "interno" | "parceiro";
+  activatedAt?: string;
+  endedAt?: string;
+  endedBy?: string;
+  endReason?: string;
+}
+
+export interface PartnerLinkGrant {
+  category: PartnerLinkCategory;
+  /** Nome de quem autorizou (o cliente pelo Portal do Cliente, ou a equipe Intercert com evidência). */
+  authorizedBy: string;
+  authorizedByKind: "cliente" | "intercert";
+  authorizedAt: string;
+  evidenceFileId?: string;
+}
+
+/** Vínculo escritório ↔ cliente. Id determinístico `<officeId>__<clientId>` (um por par). */
+export interface PartnerClientLink extends BaseEntity {
+  officeId: string;
+  clientId: string;
+  status: PartnerClientLinkStatus;
+  origin: PartnerLinkOrigin;
+  grants: PartnerLinkGrant[];
+  referralId?: string;
+  startedAt: string;
+  endedAt?: string;
+  endedBy?: string;
+  endReason?: string;
+}
+
+/** Id do vínculo pessoa ↔ escritório. */
+export function membershipId(officeId: string, partnerUserId: string): string {
+  return `${officeId}__${partnerUserId}`;
+}
+
+/** Id do vínculo escritório ↔ cliente. */
+export function clientLinkId(officeId: string, clientId: string): string {
+  return `${officeId}__${clientId}`;
+}
+
+/** Prefixo dos ids das pessoas do portal (nunca colide com os ids de `users`). */
+export const PARTNER_USER_ID_PREFIX = "pu_";
+
+export function isPartnerUserId(uid: string): boolean {
+  return uid.startsWith(PARTNER_USER_ID_PREFIX) && uid.length > PARTNER_USER_ID_PREFIX.length;
+}

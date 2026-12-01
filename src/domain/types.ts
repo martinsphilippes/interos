@@ -182,6 +182,14 @@ export const COLLECTIONS = {
   productModules: "product_modules",
   /** Pacotes comerciais por segmento, com as versões (módulos incluídos, mensalidade e implantação por vigência). */
   productPackages: "product_packages",
+  /** Portal do Contador: escritórios contábeis parceiros (situação, submódulos ligados, vendedor responsável). */
+  partnerOffices: "partner_offices",
+  /** Portal do Contador: pessoas do portal (identidade própria, fora de `users`; id `pu_…`). */
+  partnerUsers: "partner_users",
+  /** Portal do Contador: vínculo pessoa ↔ escritório (função fixa e situação; id `<escritório>__<pessoa>`). */
+  partnerMemberships: "partner_memberships",
+  /** Portal do Contador: vínculo escritório ↔ cliente (categorias autorizadas e histórico; id `<escritório>__<cliente>`). */
+  partnerClientLinks: "partner_client_links",
 } as const;
 export type CollectionName = (typeof COLLECTIONS)[keyof typeof COLLECTIONS];
 

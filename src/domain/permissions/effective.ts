@@ -11,7 +11,11 @@ import type { ModuleKey, ScopeKind } from "./types";
  * das exceções: "caminho" = liberado por estar no caminho até um item marcado como Permitir; "restrito" = bloqueado
  * por não ter sido marcado.
  */
-export type PermissionOrigin = "padrao" | "perfil" | "excecao" | "modulo-inativo" | "hierarquia" | "caminho" | "restrito";
+/**
+ * Portal do Contador: "publico" = nó de outro público (módulo interno para o parceiro, ou o portal para o interno);
+ * "submodulo-inativo" = submódulo desligado no escritório; "funcao" = ação que grava, recusada à função consulta.
+ */
+export type PermissionOrigin = "padrao" | "perfil" | "excecao" | "modulo-inativo" | "hierarquia" | "caminho" | "restrito" | "publico" | "submodulo-inativo" | "funcao";
 
 export interface EffectivePermissions {
   /** A chave está concedida (efetiva, já com a hierarquia e os módulos ativos). */

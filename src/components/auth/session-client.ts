@@ -89,18 +89,20 @@ function clearPendingCut(accessToken: string): void {
  * serviria uma segunda vez). Nas demais recusas (403, 409…) ela é descartada: tentar de novo não mudaria a resposta.
  * Com corte pendente desta pessoa neste navegador, pede o corte das outras sessões mesmo sem o pedido explícito.
  */
-export async function establishSession(accessToken: string, remember = true, options: { revokeOtherSessions?: boolean } = {}): Promise<void> {
+export async function establishSession(accessToken: string, remember = true, options: { revokeOtherSessions?: boolean; next?: string } = {}): Promise<string> {
   const revoke = options.revokeOtherSessions === true || hasPendingCut(accessToken);
   const response = await fetch("/api/auth/session", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     credentials: "same-origin",
-    body: JSON.stringify({ accessToken, remember, ...(revoke ? { revokeOtherSessions: true } : {}) }),
+    body: JSON.stringify({ accessToken, remember, ...(revoke ? { revokeOtherSessions: true } : {}), ...(options.next ? { next: options.next } : {}) }),
   });
   if (response.ok) {
     if (revoke) clearPendingCut(accessToken);
     await discardSupabaseSession();
-    return;
+    // Destino decidido pelo servidor conforme o público de quem entrou (equipe interna ou Portal do Contador).
+    const body = (await response.json().catch(() => ({}))) as { redirectTo?: unknown };
+    return typeof body.redirectTo === "string" && body.redirectTo.startsWith("/") && !body.redirectTo.startsWith("//") ? body.redirectTo : "/";
   }
   const body = (await response.json().catch(() => ({}))) as { error?: string; code?: string };
   // 409: já existe um corte posterior ao início desta entrada — o pendente está cumprido.
@@ -163,6 +165,8 @@ export interface ResetProgress {
   uncertainPassword?: string;
   /** O INTEROS recusou o token na última tentativa (401): a próxima força a renovação. */
   tokenRejected?: boolean;
+  /** Destino depois de entrar, decidido pelo servidor conforme o público (equipe interna ou Portal do Contador). */
+  destination?: string;
 }
 
 /** Recusas do Supabase que dizem que a sessão do link acabou (encerrada lá, ou token inválido). */
@@ -211,7 +215,7 @@ export async function completePasswordReset(auth: ResetAuth, link: { accessToken
     }
   }
   try {
-    await establishSession(accessToken, true, { revokeOtherSessions: true });
+    state.destination = await establishSession(accessToken, true, { revokeOtherSessions: true });
   } catch (error) {
     state.tokenRejected = error instanceof SessionError && error.status === 401;
     throw error;

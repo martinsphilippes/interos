@@ -59,8 +59,9 @@ export function LoginForm({ next, quickAccessUsers = [] }: LoginFormProps) {
   const [quickId, setQuickId] = React.useState<string | null>(null);
   const [forgotOpen, setForgotOpen] = React.useState(false);
 
-  const finish = () => {
-    router.replace(next ?? "/meu-dia");
+  /** Destino: o que o servidor decidiu pelo público de quem entrou; no acesso rápido (só equipe interna), o next. */
+  const finish = (destination?: string) => {
+    router.replace(destination ?? next ?? "/meu-dia");
     router.refresh();
   };
 
@@ -72,8 +73,7 @@ export function LoginForm({ next, quickAccessUsers = [] }: LoginFormProps) {
     try {
       const { data, error: authError } = await getSupabaseBrowser().auth.signInWithPassword({ email: email.trim(), password });
       if (authError || !data.session) throw authError ?? new Error("sem sessão");
-      await establishSession(data.session.access_token, remember);
-      finish();
+      finish(await establishSession(data.session.access_token, remember, { next }));
     } catch (err) {
       setError(authErrorMessage(err));
       setLoading(null);

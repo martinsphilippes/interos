@@ -1,0 +1,105 @@
+import type { Metadata } from "next";
+import { requirePortalScreen } from "@/server/auth/partner-session";
+import { getOfficeOverview } from "@/server/accountant-portal/overview";
+import { scopeOf } from "@/server/accountant-portal/scope";
+import { BASE_SUBMODULE, PORTAL_SUBMODULES } from "@/domain/partners/submodules";
+import { PARTNER_OFFICE_STATUS_LABELS, PARTNER_ROLE_DESCRIPTIONS, PARTNER_ROLE_LABELS } from "@/domain/partners/types";
+import { formatDocument, formatNumber } from "@/lib/format";
+import { PageContainer } from "@/components/layout/page-container";
+import { PageHeader } from "@/components/ui/page-header";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Badge } from "@/components/ui/badge";
+
+export const metadata: Metadata = { title: "Visão geral" };
+
+type SearchParams = Promise<Record<string, string | string[] | undefined>>;
+
+/** Visão geral do Portal do Contador: o escritório ativo, a função da pessoa e os módulos contratados. */
+export default async function PortalContadorHome({ searchParams }: { searchParams: SearchParams }) {
+  const ctx = await requirePortalScreen("contador.visao-geral");
+  const sp = await searchParams;
+  const denied = sp.erro === "sem-permissao";
+  const overview = await getOfficeOverview(scopeOf(ctx));
+  const modules = PORTAL_SUBMODULES.filter((s) => s.key !== BASE_SUBMODULE);
+  const contracted = modules.filter((s) => ctx.submodules.has(s.key));
+  const notContracted = modules.filter((s) => !ctx.submodules.has(s.key));
+
+  return (
+    <PageContainer>
+      <PageHeader title="Visão geral" description={`Olá, ${ctx.user.name.split(" ")[0]}. Este é o portal do escritório ${ctx.office.name}.`} />
+
+      {denied ? (
+        <div role="alert" className="mb-6 rounded-lg border border-warning bg-warning-soft px-4 py-3 text-sm text-warning-fg">
+          Você não tem acesso à tela que tentou abrir. Se precisar dela, fale com o responsável do seu escritório.
+        </div>
+      ) : null}
+
+      <div className="grid gap-4 lg:grid-cols-3">
+        <Card className="lg:col-span-1">
+          <CardHeader>
+            <CardTitle>Seu escritório</CardTitle>
+            <CardDescription>{ctx.office.legalName ?? ctx.office.name}</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <dl className="space-y-3 text-sm">
+              <div className="flex justify-between gap-4">
+                <dt className="text-muted">CNPJ</dt>
+                <dd className="font-medium text-foreground">{formatDocument(ctx.office.document)}</dd>
+              </div>
+              <div className="flex justify-between gap-4">
+                <dt className="text-muted">Situação</dt>
+                <dd>
+                  <Badge variant="success">{PARTNER_OFFICE_STATUS_LABELS[ctx.office.status]}</Badge>
+                </dd>
+              </div>
+              <div className="flex justify-between gap-4">
+                <dt className="text-muted">Pessoas com acesso</dt>
+                <dd className="font-medium text-foreground">{formatNumber(overview.activeMembers)}</dd>
+              </div>
+              <div className="flex justify-between gap-4">
+                <dt className="text-muted">Clientes vinculados</dt>
+                <dd className="font-medium text-foreground">{formatNumber(overview.activeClients)}</dd>
+              </div>
+            </dl>
+          </CardContent>
+        </Card>
+
+        <Card className="lg:col-span-1">
+          <CardHeader>
+            <CardTitle>Sua função</CardTitle>
+            <CardDescription>{PARTNER_ROLE_LABELS[ctx.role]}</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <p className="text-sm text-muted">{PARTNER_ROLE_DESCRIPTIONS[ctx.role]}</p>
+          </CardContent>
+        </Card>
+
+        <Card className="lg:col-span-1">
+          <CardHeader>
+            <CardTitle>Módulos do portal</CardTitle>
+            <CardDescription>O portal chega em etapas. Os módulos contratados aparecem no menu assim que ficam prontos.</CardDescription>
+          </CardHeader>
+          <CardContent>
+            {contracted.length ? (
+              <ul className="space-y-2 text-sm">
+                {contracted.map((s) => (
+                  <li key={s.key} className="flex items-center justify-between gap-3">
+                    <span className="text-foreground">{s.label}</span>
+                    <Badge variant={s.stage === "disponivel" ? "success" : "info"}>{s.stage === "disponivel" ? "Disponível" : "Em construção"}</Badge>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="text-sm text-muted">Nenhum módulo além do básico está contratado para o escritório.</p>
+            )}
+            {notContracted.length ? (
+              <p className="mt-4 text-xs text-muted">
+                Não contratados: {notContracted.map((s) => s.label).join(", ")}. Para contratar, fale com a Intercert.
+              </p>
+            ) : null}
+          </CardContent>
+        </Card>
+      </div>
+    </PageContainer>
+  );
+}

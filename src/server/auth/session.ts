@@ -18,6 +18,7 @@ import {
 import { can, canAny, resolvePermissions } from "./permissions";
 import { loadAccessDocs, permissionsForUser } from "./permission-store";
 import { ACCESS_DENIED_MESSAGE, PermissionError } from "./errors";
+import { PARTNER_SESSION_COOKIE } from "./partner-session-token";
 import { SESSION_LOCK_MESSAGE, SESSION_LOCK_REDIRECT, lockPermissions, sessionLockApplies, sessionLockReason, type SessionVia } from "./session-lock";
 
 // Fachada única de identidade e autorização: páginas e actions importam daqui.
@@ -119,6 +120,8 @@ export async function createSession(uid: string, options: CreateSessionOptions):
   const store = await cookies();
   const now = Date.now();
   const issuedMs = Math.min(options.issuedAtMs ?? now, now);
+  // Um público por navegador: a sessão interna apaga a do Portal do Contador (e vice-versa, partner-session.ts).
+  store.delete(PARTNER_SESSION_COOKIE);
   store.set(SESSION_COOKIE, encodeSession(uid, options.via, issuedMs), {
     httpOnly: true,
     secure: process.env.NODE_ENV === "production",

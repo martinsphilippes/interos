@@ -8,14 +8,19 @@
  *     requirePermission (direto ou por helper local);
  *  3. todo handler de `src/app/api/**\/route.ts` chama requireApiPermission (ou é isento: token/assinatura/público);
  *  4. toda chave passada às funções de autorização existe no catálogo;
- *  5. toda rota de tela do catálogo tem página, e todo guard do catálogo aponta para uma função existente.
+ *  5. toda rota de tela do catálogo tem página, e todo guard do catálogo aponta para uma função existente;
+ *  6. Portal do Contador (público parceiro, módulo `contador`): páginas do grupo `(contador)` ficam em /portal-contador
+ *     e chamam requirePortalScreen; funções e APIs com dono no portal chamam requirePortalPermission /
+ *     requirePortalApiPermission; layouts do grupo exigem a sessão do parceiro (requirePartner); guardas internas nunca
+ *     recebem chave do portal e as do portal nunca recebem chave interna ("audiência trocada").
  *
  * Puro em relação ao runtime da aplicação: lê arquivos e o catálogo; não abre banco nem servidor.
  */
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import ts from "typescript";
-import { EXEMPTIONS, NODE_BY_KEY, SCREENS, SCREEN_BY_KEY, SETTING_PERMISSION, type ScreenDef } from "@/domain/permissions";
+import { EXEMPTIONS, NODE_BY_KEY, PORTAL_MODULE_KEY, SCREENS, SCREEN_BY_KEY, SETTING_PERMISSION, type ScreenDef } from "@/domain/permissions";
+import { isPortalPath } from "@/domain/partners/redirects";
 
 export type FindingKind =
   | "pagina-sem-guarda"
@@ -27,7 +32,9 @@ export type FindingKind =
   | "api-sem-guarda"
   | "chave-inexistente"
   | "tela-sem-pagina"
-  | "guard-sem-funcao";
+  | "guard-sem-funcao"
+  | "audiencia-trocada"
+  | "layout-sem-guarda";
 
 export interface Finding {
   kind: FindingKind;
@@ -49,28 +56,46 @@ export interface AccessReport {
     dynamicKeys: number;
     /** futureGuards do catálogo cujas funções ainda não existem (informativo). */
     futurePending: string[];
+    /** Portal do Contador: páginas, funções "use server" e handlers de API com dono no módulo `contador`. */
+    portalPages: number;
+    portalServerFunctions: number;
+    portalApiHandlers: number;
   };
 }
 
 /** Rótulos das categorias (ordem de impressão). */
 export const FINDING_LABELS: Record<FindingKind, string> = {
-  "pagina-sem-guarda": "Páginas sem requireScreen/requireScreenAny",
+  "pagina-sem-guarda": "Páginas sem requireScreen/requireScreenAny (no portal: requirePortalScreen/requirePartner)",
   "pagina-sem-tela": "Páginas sem tela no catálogo (nem isenção)",
   "pagina-tela-divergente": "Páginas que exigem uma tela diferente da dona da rota",
   "funcao-sem-dono": 'Funções "use server" sem dono no catálogo (nem isenção)',
-  "funcao-sem-guarda": 'Funções "use server" sem requirePermission',
+  "funcao-sem-guarda": 'Funções "use server" sem requirePermission (no portal: requirePortalPermission)',
   "funcao-chave-divergente": 'Funções "use server" que exigem chave fora do dono no catálogo',
-  "api-sem-guarda": "Handlers de API sem requireApiPermission (nem isenção)",
+  "api-sem-guarda": "Handlers de API sem requireApiPermission/requirePortalApiPermission (nem isenção)",
   "chave-inexistente": "Chaves usadas no código que não existem no catálogo",
   "tela-sem-pagina": "Rotas de tela do catálogo sem página",
   "guard-sem-funcao": "Guards do catálogo que apontam para função inexistente",
+  "audiencia-trocada": "Guardas ou chaves do público errado (interno × Portal do Contador)",
+  "layout-sem-guarda": "Layouts do Portal do Contador sem requirePartner",
 };
 
 const PAGE_GUARDS = new Set(["requireScreen", "requireScreenAny"]);
 const ACTION_GUARDS = new Set(["requirePermission", "guardAction"]);
 const API_GUARDS = new Set(["requireApiPermission"]);
+/** Guardas do Portal do Contador (sessão de parceiro, `src/server/auth/partner-session.ts`). */
+const PORTAL_PAGE_GUARDS = new Set(["requirePortalScreen"]);
+const PORTAL_ACTION_GUARDS = new Set(["requirePortalPermission"]);
+const PORTAL_API_GUARDS = new Set(["requirePortalApiPermission"]);
+/** Sessão de parceiro sem tela específica: o mínimo de layouts e páginas isentas do grupo `(contador)`. */
+const PARTNER_SESSION_GUARDS = new Set(["requirePartner", ...PORTAL_PAGE_GUARDS]);
+const PORTAL_GROUP = "src/app/(contador)/";
+/** Funções de autorização do público parceiro: só aceitam chaves do portal. */
+const PORTAL_KEY_FUNCTIONS = new Set([...PORTAL_PAGE_GUARDS, ...PORTAL_ACTION_GUARDS, ...PORTAL_API_GUARDS, "canPortal"]);
+/** Funções de autorização do público interno: nunca aceitam chave do portal (rótulos e conversões são neutros). */
+const INTERNAL_KEY_FUNCTIONS = new Set(["can", "canAny", "requirePermission", "guardAction", "requireScreen", "requireScreenAny", "requireApiPermission", "canSeeRecord", "resolveDataScope"]);
 /** Funções cujos argumentos string são chaves do catálogo (permissão, tela ou seção). */
 const KEY_FUNCTIONS = new Set([
+  ...PORTAL_KEY_FUNCTIONS,
   "can",
   "canAny",
   "requirePermission",
@@ -221,6 +246,18 @@ function isCatalogKey(value: string): boolean {
   return NODE_BY_KEY.has(value) || SCREEN_BY_KEY.has(value);
 }
 
+/** Chave (permissão, tela ou seção) do Portal do Contador? */
+function isPortalCatalogKey(value: string): boolean {
+  return (NODE_BY_KEY.get(value)?.module ?? SCREEN_BY_KEY.get(value)?.module) === PORTAL_MODULE_KEY;
+}
+
+/** Público dono de um conjunto de chaves: todas do portal, todas internas, ou misturado (erro de catálogo). */
+function ownerAudience(keys: readonly string[]): "parceiro" | "interno" | "misto" {
+  const portal = keys.filter(isPortalCatalogKey).length;
+  if (!portal) return "interno";
+  return portal === keys.length ? "parceiro" : "misto";
+}
+
 interface Owner {
   keys: Set<string>;
   extra: Set<string>;
@@ -280,7 +317,20 @@ export function analyzeAccess(root: string): AccessReport {
   const { owners, guardRefs, future } = catalogOwners();
   const src = path.join(root, "src");
   const files = walk(src, (n) => /\.tsx?$/.test(n) && !n.endsWith(".d.ts")).map((f) => ({ abs: f, rel: rel(root, f) }));
-  const totals: AccessReport["totals"] = { pages: 0, pagesExempt: 0, serverFunctions: 0, serverFunctionsExempt: 0, apiHandlers: 0, apiExempt: 0, keyLiterals: 0, dynamicKeys: 0, futurePending: [] };
+  const totals: AccessReport["totals"] = {
+    pages: 0,
+    pagesExempt: 0,
+    serverFunctions: 0,
+    serverFunctionsExempt: 0,
+    apiHandlers: 0,
+    apiExempt: 0,
+    keyLiterals: 0,
+    dynamicKeys: 0,
+    futurePending: [],
+    portalPages: 0,
+    portalServerFunctions: 0,
+    portalApiHandlers: 0,
+  };
 
   /** Funções existentes por arquivo (para conferir os guards do catálogo). */
   const existing = new Set<string>();
@@ -297,28 +347,55 @@ export function analyzeAccess(root: string): AccessReport {
       for (const lit of literals) {
         if (!KEY_SHAPE.test(lit.value)) continue;
         totals.keyLiterals += 1;
-        if (!isCatalogKey(lit.value)) add("chave-inexistente", `${file.rel}:${lit.line}`, `${lit.call}("${lit.value}")`);
+        if (!isCatalogKey(lit.value)) {
+          add("chave-inexistente", `${file.rel}:${lit.line}`, `${lit.call}("${lit.value}")`);
+          continue;
+        }
+        // (6) chave do público errado: guarda interna com chave do portal, ou guarda do portal com chave interna.
+        const portalKey = isPortalCatalogKey(lit.value);
+        if (portalKey && INTERNAL_KEY_FUNCTIONS.has(lit.call)) add("audiencia-trocada", `${file.rel}:${lit.line}`, `${lit.call}("${lit.value}"): chave do Portal do Contador em guarda interna`);
+        if (!portalKey && PORTAL_KEY_FUNCTIONS.has(lit.call)) add("audiencia-trocada", `${file.rel}:${lit.line}`, `${lit.call}("${lit.value}"): chave interna em guarda do Portal do Contador`);
       }
+    }
+
+    // (6) layouts do Portal do Contador: o shell do portal só monta com a sessão do parceiro.
+    if (file.rel.startsWith(PORTAL_GROUP) && /(^|\/)layout\.tsx$/.test(file.rel)) {
+      const called = calledNames(sf);
+      if (![...PARTNER_SESSION_GUARDS].some((g) => called.has(g))) add("layout-sem-guarda", file.rel, "→ requirePartner()");
+      continue;
     }
 
     // (1) páginas
     if (/^src\/app\/(.*\/)?page\.tsx$/.test(file.rel)) {
       totals.pages += 1;
+      const route = pageRoute(file.rel);
+      const called = calledNames(sf);
+      // (6) o grupo (contador) e o endereço /portal-contador andam juntos: nem página do portal fora do grupo (cairia no
+      // shell interno), nem página do grupo fora do endereço do portal (o proxy a trataria como interna).
+      const portalPage = file.rel.startsWith(PORTAL_GROUP);
+      if (portalPage) totals.portalPages += 1;
+      if (portalPage !== isPortalPath(route)) {
+        add("audiencia-trocada", file.rel, portalPage ? `rota ${route} fora de /portal-contador` : `rota ${route} do portal fora do grupo (contador)`);
+      }
       if (exempt.get(file.rel) === "page") {
         totals.pagesExempt += 1;
+        // Isenta de tela, nunca da sessão: página isenta do portal ainda exige o parceiro.
+        if (portalPage && ![...PARTNER_SESSION_GUARDS].some((g) => called.has(g))) add("pagina-sem-guarda", file.rel, `rota ${route} → requirePartner()`);
         continue;
       }
-      const route = pageRoute(file.rel);
       const { nodes, accepted } = pageOwners(route);
       if (!nodes.size) add("pagina-sem-tela", file.rel, `rota ${route}`);
-      const called = calledNames(sf);
-      const guarded = [...PAGE_GUARDS].some((g) => called.has(g));
+      const guards = portalPage ? PORTAL_PAGE_GUARDS : PAGE_GUARDS;
+      const otherGuards = portalPage ? PAGE_GUARDS : PORTAL_PAGE_GUARDS;
+      const crossed = [...otherGuards].filter((g) => called.has(g));
+      if (crossed.length) add("audiencia-trocada", file.rel, `${portalPage ? "página do portal" : "página interna"} chama ${crossed.join(", ")}`);
+      const guarded = [...guards].some((g) => called.has(g));
       const expected = [...nodes].join(" | ") || "(sem tela)";
       if (!guarded) {
-        add("pagina-sem-guarda", file.rel, `rota ${route} → requireScreen("${expected}")`);
+        add("pagina-sem-guarda", file.rel, `rota ${route} → ${portalPage ? "requirePortalScreen" : "requireScreen"}("${expected}")`);
         continue;
       }
-      const used = keyLiterals(sf, PAGE_GUARDS).literals.map((l) => l.value);
+      const used = keyLiterals(sf, guards).literals.map((l) => l.value);
       const wrong = used.filter((k) => !accepted.has(k));
       if (nodes.size && wrong.length) add("pagina-tela-divergente", file.rel, `exige ${wrong.join(", ")}; dona da rota: ${expected}`);
       continue;
@@ -334,9 +411,19 @@ export function analyzeAccess(root: string): AccessReport {
           totals.apiExempt += 1;
           continue;
         }
-        if (!reachesGuard(name, fns, API_GUARDS)) {
-          const owner = owners.get(target);
-          add("api-sem-guarda", target, owner ? `→ requireApiPermission("${[...owner.keys].join(" | ")}")` : "sem dono no catálogo nem isenção");
+        const owner = owners.get(target);
+        const audience = owner ? ownerAudience([...owner.keys]) : "interno";
+        if (audience === "parceiro") totals.portalApiHandlers += 1;
+        if (audience === "misto") {
+          add("audiencia-trocada", target, `dono no catálogo mistura chaves internas e do portal: ${[...owner!.keys].join(" | ")}`);
+          continue;
+        }
+        const guards = audience === "parceiro" ? PORTAL_API_GUARDS : API_GUARDS;
+        const otherGuards = audience === "parceiro" ? API_GUARDS : PORTAL_API_GUARDS;
+        if (reachesGuard(name, fns, otherGuards)) add("audiencia-trocada", target, `${audience === "parceiro" ? "rota do portal" : "rota interna"} chama ${[...otherGuards].join("/")}`);
+        if (!reachesGuard(name, fns, guards)) {
+          const guard = audience === "parceiro" ? "requirePortalApiPermission" : "requireApiPermission";
+          add("api-sem-guarda", target, owner ? `→ ${guard}("${[...owner.keys].join(" | ")}")` : "sem dono no catálogo nem isenção");
         }
       }
       continue;
@@ -359,11 +446,20 @@ export function analyzeAccess(root: string): AccessReport {
         continue;
       }
       const expectedKeys = [...owner.keys];
-      if (!reachesGuard(name, fns, ACTION_GUARDS)) {
-        add("funcao-sem-guarda", target, `→ requirePermission("${expectedKeys.join(" | ")}")`);
+      const audience = ownerAudience(expectedKeys);
+      if (audience === "parceiro") totals.portalServerFunctions += 1;
+      if (audience === "misto") {
+        add("audiencia-trocada", target, `dono no catálogo mistura chaves internas e do portal: ${expectedKeys.join(" | ")}`);
         continue;
       }
-      const used = keyLiterals(fn.node, ACTION_GUARDS).literals.map((l) => l.value);
+      const guards = audience === "parceiro" ? PORTAL_ACTION_GUARDS : ACTION_GUARDS;
+      const otherGuards = audience === "parceiro" ? ACTION_GUARDS : PORTAL_ACTION_GUARDS;
+      if (reachesGuard(name, fns, otherGuards)) add("audiencia-trocada", target, `${audience === "parceiro" ? "função do portal" : "função interna"} chama ${[...otherGuards].join("/")}`);
+      if (!reachesGuard(name, fns, guards)) {
+        add("funcao-sem-guarda", target, `→ ${audience === "parceiro" ? "requirePortalPermission" : "requirePermission"}("${expectedKeys.join(" | ")}")`);
+        continue;
+      }
+      const used = keyLiterals(fn.node, guards).literals.map((l) => l.value);
       const allowed = new Set([...owner.keys, ...owner.extra]);
       const wrong = used.filter((k) => !allowed.has(k));
       if (wrong.length) add("funcao-chave-divergente", target, `exige ${wrong.join(", ")}; dono no catálogo: ${expectedKeys.join(" | ")}`);
@@ -385,7 +481,12 @@ export function analyzeAccess(root: string): AccessReport {
   // (5b) rotas de telas do catálogo sem página
   const pageRoutes = new Set(files.filter((f) => /^src\/app\/(.*\/)?page\.tsx$/.test(f.rel)).map((f) => pageRoute(f.rel)));
   for (const s of SCREENS as readonly ScreenDef[]) {
-    for (const r of [...s.routes, ...s.sections.flatMap((x) => x.routes ?? [])]) if (!pageRoutes.has(r)) add("tela-sem-pagina", s.key, `rota ${r}`);
+    const portalScreen = s.module === PORTAL_MODULE_KEY;
+    for (const r of [...s.routes, ...s.sections.flatMap((x) => x.routes ?? [])]) {
+      if (!pageRoutes.has(r)) add("tela-sem-pagina", s.key, `rota ${r}`);
+      // (6) tela do portal só em /portal-contador; tela interna nunca lá.
+      if (portalScreen !== isPortalPath(r)) add("audiencia-trocada", s.key, portalScreen ? `rota ${r} fora de /portal-contador` : `rota ${r} do portal em tela interna`);
+    }
     // "(layout)" = o shell autenticado (src/app/(app)/layout.tsx), que abriga a barra superior e a navegação.
     for (const host of s.hostRoutes ?? []) {
       const ok = host === "(layout)" ? existsSync(path.join(root, "src/app/(app)/layout.tsx")) : pageRoutes.has(host);
@@ -406,6 +507,7 @@ export function formatReport(report: AccessReport): string {
   lines.push("");
   lines.push(`Páginas: ${totals.pages} (${totals.pagesExempt} isentas) · funções "use server": ${totals.serverFunctions} (${totals.serverFunctionsExempt} isentas) · handlers de API: ${totals.apiHandlers} (${totals.apiExempt} isentos)`);
   lines.push(`Chaves literais conferidas: ${totals.keyLiterals} · chaves montadas dinamicamente (template): ${totals.dynamicKeys}`);
+  lines.push(`Portal do Contador: ${totals.portalPages} páginas · ${totals.portalServerFunctions} funções "use server" · ${totals.portalApiHandlers} handlers de API`);
   if (totals.futurePending.length) lines.push(`Funções previstas no catálogo (futureGuards) ainda não criadas: ${totals.futurePending.join(", ")}`);
   lines.push("");
   lines.push("Resumo:");

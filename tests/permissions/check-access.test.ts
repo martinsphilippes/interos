@@ -81,6 +81,91 @@ export async function GET() { const u = await requireApiPermission("gestao.relat
   });
 });
 
+describe("analisador — Portal do Contador (árvore sintética)", () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "check-access-portal-"));
+  afterAll(() => rmSync(root, { recursive: true, force: true }));
+  const write = (file: string, content: string) => {
+    const full = path.join(root, file);
+    mkdirSync(path.dirname(full), { recursive: true });
+    writeFileSync(full, content);
+  };
+  // Certo: guarda do portal com a tela dona; layout com a sessão do parceiro; 404 isento exigindo o parceiro.
+  write(
+    "src/app/(contador)/portal-contador/page.tsx",
+    `import { requirePortalScreen } from "@/server/auth/partner-session";
+export default async function Page() { await requirePortalScreen("contador.visao-geral"); return null; }`,
+  );
+  write(
+    "src/app/(contador)/portal-contador/layout.tsx",
+    `import { requirePartner } from "@/server/auth/partner-session";
+export default async function Layout({ children }: { children: unknown }) { await requirePartner(); return children; }`,
+  );
+  write(
+    "src/app/(contador)/portal-contador/[...slug]/page.tsx",
+    `import { notFound } from "next/navigation";
+import { requirePartner } from "@/server/auth/partner-session";
+export default async function Page() { await requirePartner(); notFound(); }`,
+  );
+  // Errado: página do portal com a guarda interna (a tela do portal nunca vale para o público interno, mas o código
+  // fica errado e a página ficaria sem a sessão do parceiro).
+  write(
+    "src/app/(contador)/portal-contador/perfil/page.tsx",
+    `import { requireScreen } from "@/server/auth/session";
+export default async function Page() { await requireScreen("contador.perfil"); return null; }`,
+  );
+  // Errado: página do grupo (contador) fora de /portal-contador, e layout do grupo sem a sessão do parceiro.
+  write("src/app/(contador)/outra/page.tsx", `import { requirePortalScreen } from "@/server/auth/partner-session";
+export default async function Page() { await requirePortalScreen("contador.visao-geral"); return null; }`);
+  write("src/app/(contador)/outra/layout.tsx", `export default function Layout({ children }: { children: unknown }) { return children; }`);
+  // Errado: página interna com a guarda do portal; action interna com chave do portal; guarda do portal com chave interna.
+  write(
+    "src/app/(app)/tarefas/page.tsx",
+    `import { requirePortalScreen } from "@/server/auth/partner-session";
+export default async function Page() { await requirePortalScreen("operacao.tarefas"); return null; }`,
+  );
+  write(
+    "src/server/tasks/actions.ts",
+    `"use server";
+import { requirePermission } from "@/server/auth/session";
+import { canPortal } from "@/server/auth/permissions";
+export async function createTask() { await requirePermission("operacao.tarefas.criar"); return canPortal({} as never, "contador.visao-geral.ver"); }
+export async function updateTask() { await requirePermission("contador.perfil.ver" as never); }`,
+  );
+
+  const report = analyzeAccess(root);
+  const of = (kind: FindingKind) => report.findings.filter((f) => f.kind === kind);
+  const targets = (kind: FindingKind) => of(kind).map((f) => f.target);
+
+  it("página do portal com requirePortalScreen da tela dona, layout com requirePartner e 404 isento passam", () => {
+    const all = report.findings.map((f) => f.target);
+    expect(all).not.toContain("src/app/(contador)/portal-contador/page.tsx");
+    expect(all).not.toContain("src/app/(contador)/portal-contador/layout.tsx");
+    expect(all).not.toContain("src/app/(contador)/portal-contador/[...slug]/page.tsx");
+    expect(report.totals.portalPages).toBe(4);
+  });
+
+  it("página do portal com a guarda interna: audiência trocada e sem a guarda do portal", () => {
+    expect(targets("audiencia-trocada")).toContain("src/app/(contador)/portal-contador/perfil/page.tsx");
+    expect(targets("pagina-sem-guarda")).toContain("src/app/(contador)/portal-contador/perfil/page.tsx");
+    expect(of("pagina-sem-guarda").find((f) => f.target.endsWith("perfil/page.tsx"))?.detail).toContain('requirePortalScreen("contador.perfil")');
+  });
+
+  it("grupo (contador) fora de /portal-contador e layout do grupo sem requirePartner são acusados", () => {
+    expect(of("audiencia-trocada").find((f) => f.target === "src/app/(contador)/outra/page.tsx")?.detail).toContain("fora de /portal-contador");
+    expect(targets("layout-sem-guarda")).toEqual(["src/app/(contador)/outra/layout.tsx"]);
+  });
+
+  it("página interna com a guarda do portal e chaves do público errado são acusadas", () => {
+    const crossed = targets("audiencia-trocada");
+    expect(crossed).toContain("src/app/(app)/tarefas/page.tsx");
+    // canPortal com chave do portal é o uso certo; requirePermission com chave do portal, não.
+    expect(crossed).toContain("src/server/tasks/actions.ts:5");
+    expect(crossed).not.toContain("src/server/tasks/actions.ts:4");
+    // requirePortalScreen("operacao.tarefas"): chave interna em guarda do portal.
+    expect(of("audiencia-trocada").some((f) => f.target.startsWith("src/app/(app)/tarefas/page.tsx:") && f.detail.includes("chave interna"))).toBe(true);
+  });
+});
+
 describe("repositório real", () => {
   const report = analyzeAccess(path.resolve(__dirname, "../.."));
   const count = (kind: FindingKind) => report.findings.filter((f) => f.kind === kind).length;
@@ -106,12 +191,13 @@ describe("repositório real", () => {
   // Comprovantes do consentimento LGPD: + 1 action (remover) e 4 rotas (abrir o envio, mandar parte, concluir, abrir/baixar).
   // Documentos do cliente: + 1 action (remover) e 4 rotas (abrir o envio, mandar parte, concluir, abrir/baixar).
   // Gestão de Produtos: + 8 actions (ficha, preço criar/cancelar, pacote criar/editar/versão/cancelar, detalhe da unidade).
-  it("inventário: 105 páginas (10 isentas), 374 funções 'use server' (3 isentas), 43 handlers de API (24 isentos)", () => {
-    expect(report.totals).toMatchObject({ pages: 105, pagesExempt: 10, serverFunctions: 374, serverFunctionsExempt: 3, apiHandlers: 43, apiExempt: 24 });
+  // Portal do Contador (fundação): + /portal-contador, /portal-contador/perfil e o 404 do portal (isento, com requirePartner).
+  it("inventário: 108 páginas (11 isentas; 3 do Portal do Contador), 374 funções 'use server' (3 isentas), 43 handlers de API (24 isentos)", () => {
+    expect(report.totals).toMatchObject({ pages: 108, pagesExempt: 11, serverFunctions: 374, serverFunctionsExempt: 3, apiHandlers: 43, apiExempt: 24, portalPages: 3 });
   });
 
-  it("categorias estruturais zeradas: toda página/função/rota tem dono, toda chave existe, todo guard aponta para função", () => {
-    for (const kind of ["pagina-sem-tela", "pagina-tela-divergente", "funcao-sem-dono", "funcao-chave-divergente", "chave-inexistente", "tela-sem-pagina", "guard-sem-funcao"] as const) {
+  it("categorias estruturais zeradas: toda página/função/rota tem dono, toda chave existe, todo guard aponta para função, nenhum público trocado", () => {
+    for (const kind of ["pagina-sem-tela", "pagina-tela-divergente", "funcao-sem-dono", "funcao-chave-divergente", "chave-inexistente", "tela-sem-pagina", "guard-sem-funcao", "audiencia-trocada", "layout-sem-guarda"] as const) {
       expect(report.findings.filter((f) => f.kind === kind), kind).toEqual([]);
     }
   });

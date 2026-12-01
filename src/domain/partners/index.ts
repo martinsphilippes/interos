@@ -1,0 +1,4 @@
+/** Portal do Contador — domínio do parceiro (puro). */
+export * from "./types";
+export * from "./submodules";
+export * from "./redirects";

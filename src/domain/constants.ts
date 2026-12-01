@@ -77,6 +77,8 @@ export const MODULE_ACCESS: Record<ModuleKey, readonly RoleKey[] | "all"> = {
   performance: "all",
   gestao: ["diretoria", "gestor"],
   admin: ["admin"],
+  // Portal do Contador: nenhum papel interno (só o público parceiro, pela sessão própria).
+  contador: [],
 };
 
 /** Onda de entrega atual: itens com `wave` até este número já têm tela pronta. */

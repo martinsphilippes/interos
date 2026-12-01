@@ -4,6 +4,7 @@
  */
 import { ADMIN } from "./admin";
 import { COMUNICACAO } from "./comunicacao";
+import { CONTADOR } from "./contador";
 import { CS } from "./cs";
 import { FINANCEIRO } from "./financeiro";
 import { GESTAO } from "./gestao";
@@ -16,8 +17,8 @@ import { SUPORTE } from "./suporte";
 import { VENDAS } from "./vendas";
 import type { AccessRule, ModuleDef, ModuleKey, ScreenDef, SectionDef } from "./types";
 
-/** Módulos na ordem do menu. */
-export const MODULES = [INICIO, OPERACAO, MARKETING, VENDAS, FINANCEIRO, IMPLANTACAO, CS, SUPORTE, COMUNICACAO, PERFORMANCE, GESTAO, ADMIN] as const;
+/** Módulos na ordem do menu (o Portal do Contador por último: tem menu próprio e nunca aparece no interno). */
+export const MODULES = [INICIO, OPERACAO, MARKETING, VENDAS, FINANCEIRO, IMPLANTACAO, CS, SUPORTE, COMUNICACAO, PERFORMANCE, GESTAO, ADMIN, CONTADOR] as const;
 
 type AnyScreen = (typeof MODULES)[number]["screens"][number];
 export type ScreenKey = AnyScreen["key"];
@@ -29,6 +30,13 @@ export type ScreenViewKey = `${ScreenKey}.ver`;
 export type PermissionKey = ModuleAccessKey | ScreenViewKey | SectionKey | ActionKey;
 /** Nó que pode ser exigido por uma página: a tela ou uma seção com página própria. */
 export type ScreenNodeKey = ScreenKey | SectionKey;
+/** Chaves do Portal do Contador (só o público parceiro; guardas `requirePortal*`). */
+export type PortalPermissionKey = Extract<PermissionKey, `contador.${string}`>;
+/** Telas e seções do Portal do Contador exigíveis por página (`requirePortalScreen`). */
+export type PortalScreenNodeKey = Extract<ScreenNodeKey, `contador.${string}`>;
+
+/** Módulo do Portal do Contador. */
+export const PORTAL_MODULE_KEY = "contador" satisfies ModuleKey;
 
 /** Tabela única de telas. */
 export const SCREENS: readonly ScreenDef[] = MODULES.flatMap((m) => m.screens as readonly ScreenDef[]);
@@ -140,6 +148,18 @@ function buildNodes(): PermissionNode[] {
 export const PERMISSION_NODES: readonly PermissionNode[] = buildNodes();
 export const NODE_BY_KEY: ReadonlyMap<string, PermissionNode> = new Map(PERMISSION_NODES.map((n) => [n.key, n]));
 export const PERMISSION_KEYS: readonly PermissionKey[] = PERMISSION_NODES.map((n) => n.key);
+
+/**
+ * Módulos e nós do público interno (sem o Portal do Contador). A administração de acessos (perfis dos papéis,
+ * exceções, acesso efetivo, módulos da empresa) só trata destes: o portal tem funções fixas por escritório.
+ */
+export const INTERNAL_MODULES: readonly ModuleDef[] = (MODULES as readonly ModuleDef[]).filter((m) => m.key !== PORTAL_MODULE_KEY);
+export const INTERNAL_PERMISSION_NODES: readonly PermissionNode[] = PERMISSION_NODES.filter((n) => n.module !== PORTAL_MODULE_KEY);
+
+/** A chave é do Portal do Contador? */
+export function isPortalKey(key: string): key is PortalPermissionKey {
+  return NODE_BY_KEY.get(key)?.module === PORTAL_MODULE_KEY;
+}
 
 export function isPermissionKey(key: string): key is PermissionKey {
   return NODE_BY_KEY.has(key);

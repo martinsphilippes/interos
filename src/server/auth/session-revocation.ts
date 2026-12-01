@@ -26,8 +26,11 @@ const ATTEMPTS = 3;
 const LOCK_TIMEOUT_MS = 2000;
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-export async function revokeSessionsBefore(uid: string, cutoffMs: number): Promise<number> {
-  const ref = col(COLLECTIONS.users).doc(uid);
+/** Onde mora a pessoa: `users` (equipe interna) ou `partner_users` (Portal do Contador, mesma regra de corte). */
+export type SessionOwnerCollection = typeof COLLECTIONS.users | typeof COLLECTIONS.partnerUsers;
+
+export async function revokeSessionsBefore(uid: string, cutoffMs: number, collection: SessionOwnerCollection = COLLECTIONS.users): Promise<number> {
+  const ref = col(collection).doc(uid);
   for (let attempt = 1; ; attempt += 1) {
     try {
       return await docdb.runTransaction(async (tx) => {
