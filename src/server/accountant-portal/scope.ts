@@ -7,7 +7,7 @@
  * (eslint.config.mjs) recusa `db`/`docdb` no resto de src/server/accountant-portal e qualquer `@/server/*` fora daqui
  * e da sessão do parceiro nas telas e componentes do portal.
  */
-import type { BaseEntity, Client, ClientProduct, Contact, Contract } from "@/domain/types";
+import type { BaseEntity, Client, ClientProduct, Commission, Contact, Contract, Payable } from "@/domain/types";
 import { COLLECTIONS } from "@/domain/types";
 import { clientLinkId, type PartnerClientLink, type PartnerLinkCategory, type PartnerMembership, type PartnerMembershipStatus, type PartnerRequest, type PartnerRole, type PartnerUser } from "@/domain/partners/types";
 import { linkAllows } from "@/domain/partners/links";
@@ -28,7 +28,7 @@ export function scopeOf(ctx: PartnerContext): PortalScope {
 }
 
 /** Coleções do portal com dono por escritório (`officeId`). Cada submódulo novo acrescenta as suas aqui. */
-export type OfficeOwnedCollection = typeof COLLECTIONS.partnerMemberships | typeof COLLECTIONS.partnerClientLinks | typeof COLLECTIONS.partnerRequests;
+export type OfficeOwnedCollection = typeof COLLECTIONS.partnerMemberships | typeof COLLECTIONS.partnerClientLinks | typeof COLLECTIONS.partnerRequests | typeof COLLECTIONS.commissions;
 
 type OfficeOwned = BaseEntity & { officeId: string };
 type Where = NonNullable<ListOptions["where"]>;
@@ -161,5 +161,36 @@ export async function licenseRecords(scope: PortalScope): Promise<LicenseRecord[
     if (!client) return [];
     const contract = product.contractId ? (contracts.get(product.contractId) ?? null) : null;
     return [{ client, product, contract: contract && contract.clientId === product.clientId ? contract : null }];
+  });
+}
+
+export interface CommissionRecord {
+  commission: Commission & { officeId: string };
+  /** Nome fantasia do cliente indicado (o escritório o conhece: foi ele que indicou). */
+  clientName: string;
+  /** Vencimento e pagamento do título da Intercert, quando há (só as datas). */
+  paymentDueAt?: string;
+  paidAt?: string;
+}
+
+/**
+ * Comissões do escritório ativo (D4, seção 7.4): as do motor com `officeId` do escritório, com o nome do cliente e as
+ * datas do título — nunca o título, o vendedor nem o contrato.
+ */
+export async function commissionRecords(scope: PortalScope): Promise<CommissionRecord[]> {
+  const commissions = await listOwn<Commission & { officeId: string }>(COLLECTIONS.commissions, scope);
+  if (!commissions.length) return [];
+  const [clients, payables] = await Promise.all([
+    getManyByIds<Client>(COLLECTIONS.clients, commissions.map((c) => c.clientId)),
+    getManyByIds<Payable>(COLLECTIONS.payables, commissions.map((c) => c.payableId ?? "")),
+  ]);
+  return commissions.map((commission) => {
+    const payable = commission.payableId ? payables.get(commission.payableId) : undefined;
+    return {
+      commission,
+      clientName: clients.get(commission.clientId)?.tradeName ?? "Cliente",
+      paymentDueAt: payable && payable.status !== "cancelado" ? payable.dueDate : undefined,
+      paidAt: commission.paidAt ?? (payable?.status === "pago" ? payable.paidAt : undefined),
+    };
   });
 }

@@ -3,11 +3,12 @@ import Link from "next/link";
 import { canPortal, requirePortalScreen } from "@/server/auth/partner-session";
 import { getOfficeOverview } from "@/server/accountant-portal/overview";
 import { getOfficeLicenses } from "@/server/accountant-portal/licenses";
+import { getOfficeCommissions } from "@/server/accountant-portal/commissions";
 import { LICENSE_SITUATIONS, LICENSE_SITUATION_LABELS } from "@/domain/partners/licenses";
 import { scopeOf } from "@/server/accountant-portal/scope";
 import { BASE_SUBMODULE, PORTAL_SUBMODULES } from "@/domain/partners/submodules";
 import { PARTNER_LINK_CATEGORIES, PARTNER_LINK_CATEGORY_LABELS, PARTNER_OFFICE_STATUS_LABELS, PARTNER_ROLE_DESCRIPTIONS, PARTNER_ROLE_LABELS } from "@/domain/partners/types";
-import { formatDocument, formatNumber } from "@/lib/format";
+import { formatCurrency, formatDocument, formatNumber } from "@/lib/format";
 import { PageContainer } from "@/components/layout/page-container";
 import { PageHeader } from "@/components/ui/page-header";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -29,7 +30,9 @@ export default async function PortalContadorHome({ searchParams }: { searchParam
   const notContracted = modules.filter((s) => !ctx.submodules.has(s.key));
   const showPortfolio = canPortal(ctx, "contador.clientes.ver");
   const showLicenses = canPortal(ctx, "contador.licencas.ver");
+  const showCommissions = canPortal(ctx, "contador.comissoes.ver");
   const licenses = showLicenses ? await getOfficeLicenses(scopeOf(ctx), ctx.office.licenseWindowDays) : null;
+  const commissions = showCommissions ? await getOfficeCommissions(scopeOf(ctx)) : null;
 
   return (
     <PageContainer>
@@ -160,6 +163,30 @@ export default async function PortalContadorHome({ searchParams }: { searchParam
               </ul>
               <Button asChild variant="outline" className="self-start">
                 <Link href="/portal-contador/licencas">Ver licenças</Link>
+              </Button>
+            </CardContent>
+          </Card>
+        ) : null}
+
+        {commissions ? (
+          <Card className="lg:col-span-1">
+            <CardHeader>
+              <CardTitle>Comissões</CardTitle>
+              <CardDescription>Do escritório, pelas indicações que viraram venda.</CardDescription>
+            </CardHeader>
+            <CardContent className="flex flex-col gap-4">
+              <dl className="grid grid-cols-2 gap-2 text-sm">
+                <div className="rounded-md border border-border px-3 py-2">
+                  <dt className="text-muted">A receber</dt>
+                  <dd className="font-semibold text-foreground tabular-nums">{formatCurrency(commissions.totals.a_receber.amount)}</dd>
+                </div>
+                <div className="rounded-md border border-border px-3 py-2">
+                  <dt className="text-muted">Pagas</dt>
+                  <dd className="font-semibold text-foreground tabular-nums">{formatCurrency(commissions.totals.paga.amount)}</dd>
+                </div>
+              </dl>
+              <Button asChild variant="outline" className="self-start">
+                <Link href="/portal-contador/comissoes">Ver comissões</Link>
               </Button>
             </CardContent>
           </Card>

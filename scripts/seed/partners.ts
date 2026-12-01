@@ -6,7 +6,7 @@
  * Sem login no Supabase Auth para estas pessoas: fora de produção elas entram pelo acesso rápido; em produção nenhuma
  * entra (a sessão de parceiro em produção exige login verificado, e só o convite da Intercert cria esse login).
  */
-import { COLLECTIONS } from "../../src/domain/types";
+import { COLLECTIONS, type Billing, type Client } from "../../src/domain/types";
 import { clientLinkId, membershipId, type PartnerLinkCategory, type PartnerRole } from "../../src/domain/partners/types";
 import { daysAgo } from "./lib";
 import type { SeedContext } from "./context";
@@ -45,7 +45,7 @@ export async function seedPartners(ctx: SeedContext): Promise<void> {
     status: "ativo",
     statusChangedAt: daysAgo(40),
     statusChangedBy: adminId,
-    submodules: ["escritorio", "carteira", "licencas"],
+    submodules: ["escritorio", "carteira", "licencas", "comissoes"],
     salesRepId: rep?.id,
     email: "contato@alfacontabil.example",
     phone: "(88) 3521-0000",
@@ -167,4 +167,82 @@ export async function seedPartners(ctx: SeedContext): Promise<void> {
       createdAt: daysAgo(6),
     });
   }
+
+  // Comissões (seção 7.4, D4): regra de todos os escritórios e duas vendas indicadas pelo escritório Alfa (cadastros
+  // aprovados que viraram venda). O motor do seed (seedCommissionEngine) calcula as do escritório junto com as dos
+  // vendedores. Gatilho "no recebimento": o seed não tem ERP ligado para o gatilho "licença aplicada pelo ERP".
+  store.add(COLLECTIONS.commissionRules, "comm_rule_parceiros_mensalidade", {
+    name: "Escritórios parceiros — 10% da mensalidade",
+    scope: "parceiro",
+    revenueType: "recorrencia",
+    mode: "percentual",
+    value: 10,
+    releaseCondition: "parcela",
+    trigger: "pagamento",
+    baseSource: "recebido",
+    minTenureDays: 0,
+    recurringCompetences: 12,
+    releaseInstallment: 1,
+    overridesDefault: true,
+    active: true,
+    createdBy: adminId,
+    createdAt: daysAgo(400),
+    updatedAt: daysAgo(400),
+  });
+  const billings = store.all<Billing>(COLLECTIONS.billing);
+  const paidMonthly = (contractId: string) => billings.filter((b) => b.contractId === contractId && b.type === "mensalidade" && b.status === "paga").length;
+  const inCarteira = new Set(links.map((l) => l.client?.id));
+  // As vendas do seed não vêm de leads: para duas delas (contrato liberado, de vendedor, com mensalidades pagas e cliente
+  // fora das carteiras), o seed cria o caminho real — cadastro aprovado do escritório → lead com a indicação →
+  // cliente ligado ao lead —, e o motor acha a indicação pelo lead do cliente.
+  const referred = ctx.contracts
+    .filter((c) => c.status === "liberado" && Boolean(c.sellerId) && !inCarteira.has(c.clientId) && paidMonthly(c.id) >= 2)
+    .filter((c) => !ctx.clients.find((x) => x.doc.id === c.clientId)?.doc.leadId)
+    .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id))
+    .slice(0, 2);
+  referred.forEach((contract, i) => {
+    const seeded = ctx.clients.find((c) => c.doc.id === contract.clientId);
+    const client = seeded ? store.get<Client>(COLLECTIONS.clients, seeded.doc.id) : undefined;
+    if (!seeded || !client) return;
+    const contact = seeded.contacts.find((c) => c.isPrimary) ?? seeded.contacts[0];
+    const requestId = `partner_request_alfa_indicacao_${i + 1}`;
+    const leadId = `lead_indicacao_alfa_${i + 1}`;
+    const leadAt = new Date(Date.parse(contract.createdAt) - 20 * 86_400_000).toISOString();
+    const sentAt = new Date(Date.parse(leadAt) - 86_400_000).toISOString();
+    store.add(COLLECTIONS.leads, leadId, {
+      name: contact?.name ?? "Contato do cliente",
+      company: client.tradeName,
+      phone: contact?.phone,
+      email: contact?.email,
+      city: client.address?.city,
+      state: client.address?.state,
+      origin: "contador",
+      productInterestIds: [],
+      ownerId: contract.sellerId,
+      score: 70,
+      temperature: "quente",
+      status: "convertido",
+      consent: false,
+      clientId: client.id,
+      notes: `Cadastrado pelo escritório parceiro Alfa Contabilidade (Bruno Teixeira) no Portal do Contador.`,
+      partnerReferral: { officeId: SEED_PARTNER_OFFICES.alfa, requestId },
+      createdAt: leadAt,
+      updatedAt: leadAt,
+    });
+    client.leadId = leadId;
+    store.add(COLLECTIONS.partnerRequests, requestId, {
+      officeId: SEED_PARTNER_OFFICES.alfa,
+      kind: "cadastro",
+      status: "aprovada",
+      requestedBy: "pu_demo_bruno",
+      requestedByName: "Bruno Teixeira",
+      registration: { tradeName: client.tradeName, legalName: client.legalName, document: client.document ?? "", contactName: contact?.name ?? "Contato do cliente", email: contact?.email, phone: contact?.phone, city: client.address?.city, state: client.address?.state },
+      leadId,
+      reviewedBy: adminId,
+      reviewedByName: admin?.name ?? "Intercert",
+      reviewedAt: leadAt,
+      decisionNote: "Indicação conferida: segue para o comercial.",
+      createdAt: sentAt,
+    });
+  });
 }
