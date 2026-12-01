@@ -1,0 +1,198 @@
+/**
+ * Portal do Contador — registro único dos submódulos (ativação comercial por escritório) e dos grupos do menu.
+ * Puro. Desenho em docs/portal-contador/03-especificacao.md, seção 2.
+ *
+ * - Cada tela do módulo `contador` do catálogo declara a que submódulo pertence (`ScreenDef.submodule`).
+ * - O escritório guarda a lista dos ligados (`PartnerOffice.submodules`); o resolvedor nega as telas dos desligados
+ *   (origem "submodulo-inativo"), o menu as esconde e os registros continuam gravados.
+ * - Dependência é explícita: um submódulo ligado cuja dependência está desligada conta como desligado.
+ */
+
+export const PORTAL_SUBMODULE_KEYS = [
+  "escritorio",
+  "carteira",
+  "licencas",
+  "comissoes",
+  "notas",
+  "notas-dados",
+  "acesso-delegado",
+  "certificados",
+  "financeiro-escritorio",
+  "assistente",
+] as const;
+export type PortalSubmoduleKey = (typeof PORTAL_SUBMODULE_KEYS)[number];
+
+/** Base do portal: sempre ligado (Visão geral, Perfil, Equipe); não aparece como interruptor. */
+export const BASE_SUBMODULE: PortalSubmoduleKey = "escritorio";
+
+/** Situação de construção (o que a interface diz quando o submódulo ainda não está pronto). */
+export type SubmoduleStage = "disponivel" | "em-construcao";
+
+export interface PortalSubmoduleDef {
+  readonly key: PortalSubmoduleKey;
+  readonly label: string;
+  readonly description: string;
+  readonly icon: string;
+  /** Submódulos que precisam estar ligados para este valer. */
+  readonly dependsOn: readonly PortalSubmoduleKey[];
+  /** Ligado ao criar um escritório. */
+  readonly defaultEnabled: boolean;
+  readonly stage: SubmoduleStage;
+  /** O que falta de fora para o submódulo ter dados (exibido na administração). */
+  readonly externalDependency?: string;
+}
+
+export const PORTAL_SUBMODULES: readonly PortalSubmoduleDef[] = [
+  {
+    key: "escritorio",
+    label: "Meu escritório",
+    description: "Visão geral, perfil e equipe do escritório. Sempre ligado.",
+    icon: "Building2",
+    dependsOn: [],
+    defaultEnabled: true,
+    stage: "disponivel",
+  },
+  {
+    key: "carteira",
+    label: "Carteira de clientes",
+    description: "Clientes vinculados ao escritório, cadastro, importação e indicações.",
+    icon: "Users",
+    dependsOn: ["escritorio"],
+    defaultEnabled: true,
+    stage: "em-construcao",
+  },
+  {
+    key: "licencas",
+    label: "Licenças",
+    description: "Licenças dos clientes da carteira: ativas, a vencer e vencidas, por sistema.",
+    icon: "KeyRound",
+    dependsOn: ["carteira"],
+    defaultEnabled: true,
+    stage: "em-construcao",
+  },
+  {
+    key: "comissoes",
+    label: "Minhas comissões",
+    description: "Comissões do escritório por clientes e licenças, e por certificação.",
+    icon: "HandCoins",
+    dependsOn: ["carteira"],
+    defaultEnabled: false,
+    stage: "em-construcao",
+  },
+  {
+    key: "notas",
+    label: "Notas: venda e gestão",
+    description: "Planos liberados, clientes do Notas, venda de planos e painel financeiro do escritório.",
+    icon: "FileText",
+    dependsOn: ["carteira"],
+    defaultEnabled: false,
+    stage: "em-construcao",
+    externalDependency: "Definição do Notas (D9) e do provedor de pagamento (D10).",
+  },
+  {
+    key: "notas-dados",
+    label: "Notas: dados dos clientes",
+    description: "Notas fiscais, XMLs, DRE e financeiro dos clientes, só com a categoria autorizada no vínculo.",
+    icon: "FileSpreadsheet",
+    dependsOn: ["carteira"],
+    defaultEnabled: false,
+    stage: "em-construcao",
+    externalDependency: "Rotas novas do ERP (fichas P1 a P4 e P8 em docs/portal-contador/contrato-erp-contabil.md).",
+  },
+  {
+    key: "acesso-delegado",
+    label: "Acessar como cliente",
+    description: "Sessão curta e auditada na empresa do cliente, sem a senha dele.",
+    icon: "LogIn",
+    dependsOn: ["notas"],
+    defaultEnabled: false,
+    stage: "em-construcao",
+    externalDependency: "Sessão delegada no ERP (ficha P6).",
+  },
+  {
+    key: "certificados",
+    label: "Certificado digital",
+    description: "Validades, renovações, vendas, Bird ID e agendamentos da carteira.",
+    icon: "BadgeCheck",
+    dependsOn: ["carteira"],
+    defaultEnabled: false,
+    stage: "em-construcao",
+    externalDependency: "API de certificados do ERP (decisão D1).",
+  },
+  {
+    key: "financeiro-escritorio",
+    label: "Financeiro do escritório",
+    description: "Receitas e despesas do próprio escritório, separadas dos dados dos clientes.",
+    icon: "Wallet",
+    dependsOn: ["escritorio"],
+    defaultEnabled: false,
+    stage: "em-construcao",
+  },
+  {
+    key: "assistente",
+    label: "Assistente de IA",
+    description: "Perguntas fiscais, contábeis e de DP, com créditos.",
+    icon: "Sparkles",
+    dependsOn: ["escritorio"],
+    defaultEnabled: false,
+    stage: "em-construcao",
+    externalDependency: "Regras de créditos (decisão D11).",
+  },
+];
+
+export const SUBMODULE_BY_KEY: ReadonlyMap<PortalSubmoduleKey, PortalSubmoduleDef> = new Map(PORTAL_SUBMODULES.map((s) => [s.key, s]));
+
+export function isPortalSubmoduleKey(value: unknown): value is PortalSubmoduleKey {
+  return typeof value === "string" && (PORTAL_SUBMODULE_KEYS as readonly string[]).includes(value);
+}
+
+/**
+ * Submódulos que valem para o escritório: os conhecidos da lista gravada, mais a base, menos os que dependem de um
+ * submódulo desligado (repetido até estabilizar). Lista gravada ausente ou inválida = só a base (falha fechada).
+ */
+export function effectiveSubmodules(stored: unknown): Set<PortalSubmoduleKey> {
+  const list = Array.isArray(stored) ? stored : [];
+  const on = new Set<PortalSubmoduleKey>(list.filter(isPortalSubmoduleKey));
+  on.add(BASE_SUBMODULE);
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const key of [...on]) {
+      const def = SUBMODULE_BY_KEY.get(key);
+      if (def && def.dependsOn.some((d) => !on.has(d))) {
+        on.delete(key);
+        changed = true;
+      }
+    }
+  }
+  return on;
+}
+
+/** Submódulos que caem junto quando `key` é desligado (dependentes diretos e indiretos). */
+export function dependentsOf(key: PortalSubmoduleKey): PortalSubmoduleKey[] {
+  const out = new Set<PortalSubmoduleKey>();
+  const visit = (k: PortalSubmoduleKey) => {
+    for (const s of PORTAL_SUBMODULES) if (s.dependsOn.includes(k) && !out.has(s.key)) {
+      out.add(s.key);
+      visit(s.key);
+    }
+  };
+  visit(key);
+  return [...out];
+}
+
+/** Submódulos ligados por padrão num escritório novo. */
+export function defaultSubmodules(): PortalSubmoduleKey[] {
+  return PORTAL_SUBMODULES.filter((s) => s.defaultEnabled).map((s) => s.key);
+}
+
+/** Grupos do menu do portal, na ordem. */
+export const PORTAL_NAV_GROUPS = ["escritorio", "certificados", "notas", "configuracoes"] as const;
+export type PortalNavGroup = (typeof PORTAL_NAV_GROUPS)[number];
+
+export const PORTAL_NAV_GROUP_LABELS: Record<PortalNavGroup, string> = {
+  escritorio: "Meu escritório",
+  certificados: "Certificado digital",
+  notas: "Notas",
+  configuracoes: "Configurações",
+};

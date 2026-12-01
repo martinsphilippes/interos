@@ -481,10 +481,15 @@ describe("consistência interna — menu e canSeeHref", () => {
 });
 
 describe("T0 — sem curto-circuito de admin", () => {
-  it("admin tem todas as chaves pela regra padrão; um papel qualquer não herda nada de admin", () => {
+  it("admin tem todas as chaves internas pela regra padrão e nenhuma do Portal do Contador; um papel qualquer não herda nada de admin", () => {
     const admin = resolvePermissions({ role: "admin", departmentId: "diretoria" });
-    const missing = SCREENS.flatMap((s) => [`${s.key}.ver`, ...s.sections.map((x) => x.key), ...s.actions.map((a) => a.key)]).filter((k) => !admin.has(k as PermissionKey));
+    const keysOf = (s: (typeof SCREENS)[number]) => [`${s.key}.ver`, ...s.sections.map((x) => x.key), ...s.actions.map((a) => a.key)];
+    const missing = SCREENS.filter((s) => s.module !== "contador").flatMap(keysOf).filter((k) => !admin.has(k as PermissionKey));
     expect(missing).toEqual([]);
+    // Regra 5 do isolamento: nem o admin opera o portal (o "ver como parceiro" é outra coisa, só leitura e auditado).
+    const portal = SCREENS.filter((s) => s.module === "contador").flatMap(keysOf).filter((k) => admin.has(k as PermissionKey));
+    expect(portal).toEqual([]);
+    expect(admin.has("contador.acessar")).toBe(false);
     for (const d of DEPARTMENT_KEYS) expect(resolvePermissions({ role: "colaborador", departmentId: d }).has("admin.acessar")).toBe(false);
   });
 });

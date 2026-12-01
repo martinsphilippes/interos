@@ -10,9 +10,9 @@ import { REPORT_DEFINITIONS, type ReportKey } from "@/server/reports/definitions
 /**
  * Módulos criados DEPOIS do catálogo (não existiam no commit congelado): não têm comportamento anterior para comparar.
  * O T0 compara só o que já existia; as regras padrão destes módulos são provadas nos testes próprios
- * (tests/permissions/comunicacao.test.ts).
+ * (tests/permissions/comunicacao.test.ts; Portal do Contador, só do público parceiro: tests/portal-contador/).
  */
-export const MODULES_AFTER_T0: readonly string[] = ["comunicacao"];
+export const MODULES_AFTER_T0: readonly string[] = ["comunicacao", "contador"];
 
 /** Chaves avulsas criadas depois do T0 em módulos antigos (provadas em comunicacao.test.ts e assinatura.test.ts). */
 export const KEYS_AFTER_T0: readonly string[] = [

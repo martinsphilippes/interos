@@ -36,10 +36,24 @@ export function reloadForNewVersion() {
 }
 
 /**
- * Tela de erro do app: troca de versão recarrega; o resto mostra "Algo deu errado" com o código. Usada pelos dois
- * error.tsx; `inApp` liga o atalho "Ir para Meu Dia" (só faz sentido dentro do shell, não no portal, CSAT ou login).
+ * Tela de erro do app: troca de versão recarrega; o resto mostra "Algo deu errado" com o código. Usada pelos error.tsx;
+ * `inApp` liga o atalho "Ir para Meu Dia" (só faz sentido dentro do shell, não no portal, CSAT ou login); `home` troca
+ * esse atalho pelo início de outro shell (o Portal do Contador volta à Visão geral, nunca ao Meu Dia).
  */
-export function AppErrorView({ error, reset, retry, inApp = true }: { error: Error & { digest?: string }; reset: () => void; retry?: () => void; inApp?: boolean }) {
+export function AppErrorView({
+  error,
+  reset,
+  retry,
+  inApp = true,
+  home,
+}: {
+  error: Error & { digest?: string };
+  reset: () => void;
+  retry?: () => void;
+  inApp?: boolean;
+  home?: { href: string; label: string };
+}) {
+  const homeLink = home ?? (inApp ? { href: "/meu-dia", label: "Ir para Meu Dia" } : null);
   const newVersion = isNewVersionError(error);
   const [autoReload, setAutoReload] = useState<boolean | null>(null);
 
@@ -90,9 +104,9 @@ export function AppErrorView({ error, reset, retry, inApp = true }: { error: Err
               <>
                 {/* retry (Next 16.3) refaz a busca no servidor; reset só re-renderiza e repetiria o mesmo erro. */}
                 <Button onClick={retry ?? reset}>Tentar novamente</Button>
-                {inApp ? (
+                {homeLink ? (
                   <Button asChild variant="outline">
-                    <Link href="/meu-dia">Ir para Meu Dia</Link>
+                    <Link href={homeLink.href}>{homeLink.label}</Link>
                   </Button>
                 ) : null}
               </>

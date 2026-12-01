@@ -11,7 +11,9 @@ import {
   MODULES,
   MODULE_BY_KEY,
   NODE_BY_KEY,
-  PERMISSION_NODES,
+  INTERNAL_MODULES,
+  INTERNAL_PERMISSION_NODES,
+  isPortalKey,
   PROTECTED_KEYS,
   SCOPE_KINDS,
   SCREEN_BY_KEY,
@@ -56,6 +58,9 @@ export const ORIGIN_LABELS: Record<PermissionOrigin, string> = {
   hierarquia: "Nível acima negado",
   caminho: "Caminho até item liberado",
   restrito: "Não marcado (modo restrito)",
+  publico: "Outro público",
+  "submodulo-inativo": "Submódulo desligado",
+  funcao: "Consulta não grava",
 };
 
 const SCOPE_ORDER: Record<ScopeKind, number> = { meus: 0, equipe: 1, departamento: 2, unidades: 3, empresa: 4 };
@@ -150,7 +155,7 @@ export function buildAccessTree(): AccessTreeNode[] {
   if (treeCache) return treeCache;
   const depthOf = new Map<string, number>();
   const nodes: AccessTreeNode[] = [];
-  for (const n of PERMISSION_NODES) {
+  for (const n of INTERNAL_PERMISSION_NODES) {
     const parent = displayParentOf(n.key);
     const depth = parent ? (depthOf.get(parent) ?? 0) + 1 : 0;
     depthOf.set(n.key, depth);
@@ -181,7 +186,7 @@ function configurableScope(def: ScopeDef | null | undefined): def is ScopeDef & 
 /** Telas cujo escopo de dados o CEO/CTO pode escolher (sem "unidades"; "Equipe" com a semântica da tela). */
 export function buildScopeOptions(): AccessScreenScope[] {
   const out: AccessScreenScope[] = [];
-  for (const m of MODULES) {
+  for (const m of INTERNAL_MODULES) {
     for (const s of m.screens) {
       const def = s.scope as ScopeDef | null;
       if (!configurableScope(def)) continue;
@@ -199,7 +204,7 @@ export function buildScopeOptions(): AccessScreenScope[] {
 }
 
 export function buildModuleInfo(): AccessModuleInfo[] {
-  return MODULES.map((m) => ({ key: m.key, label: m.label, deactivatable: m.deactivatable, screens: m.screens.length }));
+  return INTERNAL_MODULES.map((m) => ({ key: m.key, label: m.label, deactivatable: m.deactivatable, screens: m.screens.length }));
 }
 
 /** Escopo configurável da tela (para validar a gravação). */
@@ -220,7 +225,7 @@ export type DefaultValue = "s" | "n" | "d";
 export function roleDefaults(role: RoleKey): Record<string, DefaultValue> {
   const perms = DEPARTMENT_KEYS.map((d) => resolvePermissions({ role, departmentId: d }));
   const out: Record<string, DefaultValue> = {};
-  for (const n of PERMISSION_NODES) {
+  for (const n of INTERNAL_PERMISSION_NODES) {
     const values = perms.map((p) => p.has(n.key));
     out[n.key] = values.every(Boolean) ? "s" : values.some(Boolean) ? "d" : "n";
   }
@@ -241,7 +246,7 @@ export function roleDefaultScopes(role: RoleKey): Record<string, ScopeKind | nul
 /** Valor efetivo (sim/não) de cada chave em um conjunto de permissões. */
 export function effectiveValues(perms: EffectivePermissions): Record<string, boolean> {
   const out: Record<string, boolean> = {};
-  for (const n of PERMISSION_NODES) out[n.key] = perms.has(n.key);
+  for (const n of INTERNAL_PERMISSION_NODES) out[n.key] = perms.has(n.key);
   return out;
 }
 
@@ -280,6 +285,11 @@ export function validateAdjustments(input: { grants?: unknown; scopes?: unknown 
       const value = rawGrants[key];
       if (key === "__proto__" || key === "constructor" || key === "prototype" || !isPermissionKey(key)) {
         errors.push(`Acesso desconhecido: ${key}`);
+        continue;
+      }
+      if (isPortalKey(key)) {
+        // Portal do Contador: funções fixas por escritório; perfil e exceção de papel interno não o ajustam.
+        errors.push(`Acesso do Portal do Contador não se ajusta em perfil interno: ${permissionPath(key)}`);
         continue;
       }
       if (typeof value !== "boolean") {
@@ -381,7 +391,7 @@ export function diffAdjustments(
   const bg = before?.grants ?? {};
   const bs = before?.scopes ?? {};
   const grantKeys = new Set([...Object.keys(bg), ...Object.keys(after.grants)]);
-  for (const node of PERMISSION_NODES) {
+  for (const node of INTERNAL_PERMISSION_NODES) {
     const key = node.key;
     if (!grantKeys.has(key)) continue;
     const from = Object.hasOwn(bg, key) ? bg[key] : undefined;
@@ -453,7 +463,7 @@ export function summarizeAccessPreview(perms: EffectivePermissions, restricted: 
   const marked = { screens: 0, items: 0 };
   const inherited = { screens: 0, items: 0 };
   let screens = 0;
-  for (const n of PERMISSION_NODES) {
+  for (const n of INTERNAL_PERMISSION_NODES) {
     if (n.kind === "modulo" || !perms.has(n.key)) continue;
     const entry = byModule.get(n.module) ?? { key: n.module, label: MODULE_BY_KEY.get(n.module)?.label ?? n.module, screens: 0, inheritedScreens: 0, inheritedItems: 0 };
     byModule.set(n.module, entry);
@@ -476,6 +486,6 @@ export function summarizeAccessPreview(perms: EffectivePermissions, restricted: 
       else marked.items += 1;
     }
   }
-  const modules = MODULES.map((m) => byModule.get(m.key)).filter((m): m is AccessPreviewModule => Boolean(m && m.screens > 0));
+  const modules = INTERNAL_MODULES.map((m) => byModule.get(m.key)).filter((m): m is AccessPreviewModule => Boolean(m && m.screens > 0));
   return { restricted, screens, modules, marked, inherited };
 }

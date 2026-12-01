@@ -51,6 +51,10 @@ src/components/layout/     AppShell, Sidebar, TopBar, MobileNav, PageHeader, Glo
 src/components/<modulo>/   componentes do módulo (client components quando precisam de estado)
 src/app/(auth)/login       login
 src/app/(app)/...          rotas autenticadas (layout aplica requireUser e o AppShell)
+src/app/(contador)/portal-contador  Portal do Contador (público parceiro: requirePartner e shell próprio)
+src/server/auth/partner-session.ts  sessão e guardas do parceiro (requirePortalScreen/requirePortalPermission)
+src/server/accountant-portal/       única camada de dados do portal (escopo do escritório ativo)
+src/domain/partners/       tipos, submódulos, destinos por público e menu do portal (puro)
 scripts/seed.ts            dados demonstrativos (idempotente, IDs determinísticos)
 ```
 
@@ -825,13 +829,19 @@ que mudou; salário ocultado), `user.deleted`, `department.updated`. Histórico 
 5. Interface: esconda botões com capacidades calculadas no servidor (props/contexto), nunca decida no cliente.
 6. Rode `npm test` (integridade do catálogo, cobertura, equivalência, precedência, invariantes) e
    `npm run check:access` (estrito: sai 1 com qualquer pendência).
+7. Tela ou ação do Portal do Contador: declare em `src/domain/permissions/contador.ts` (com `submodule`, `portalNav`
+   e, em toda ação, `mutation`), use as guardas do parceiro e leia dados só por `src/server/accountant-portal/`
+   (seção "Portal do Contador").
 
 ### Verificador de cobertura (A15/A21 — `npm run check:access`)
 Estrito por padrão (sai 1 com pendência; `-- --report` só lista; `-- --json`). Confere: toda `page.tsx` chama
 `requireScreen` da tela dona da rota (exceto as públicas isentas); toda função exportada de arquivo `"use server"` tem
 dono no catálogo e chama `requirePermission` com a chave dona (ou `checkedIn`); todo `route.ts` tem
 `requireApiPermission` ou isenção justificada (webhook/cron com token); chaves literais usadas no código existem no
-catálogo; toda rota de tela tem página; todo guard aponta para função existente.
+catálogo; toda rota de tela tem página; todo guard aponta para função existente. Portal do Contador: página do grupo
+`(contador)` só em `/portal-contador` (e vice-versa), com `requirePortalScreen` (a isenta, com `requirePartner`); layout
+do grupo com `requirePartner`; função/API com dono no portal com `requirePortalPermission`/`requirePortalApiPermission`;
+e nenhuma chave do público errado em guarda nenhuma (categoria "audiência trocada").
 
 ### Testes
 `npm test` (vitest, puros): catálogo, DSL, precedência, módulos (`inactiveModules`), invariantes, T0 de equivalência,
@@ -931,6 +941,56 @@ módulo e `script-imports.test.ts` (serviços usados pelo seed/scripts não pode
   cliente e relatório de Auditoria (entidade "Link do portal do cliente").
 - **Rate limit**: fica na infraestrutura (Vercel Firewall/WAF para `/portal/*`); o token de 256 bits torna adivinhação
   inviável e cada acesso válido é contado.
+
+## Portal do Contador (público parceiro, `src/app/(contador)`, `src/server/auth/partner-session.ts`, `src/server/accountant-portal/*`)
+Desenho, decisões e plano em `docs/portal-contador/` (`03-especificacao.md`). Fundação parte 1 implementada (o que segue
+abaixo); Administração › Parceiros, convites, tela Equipe, seletor de escritório e seed entram na parte 2, e cada
+submódulo num PR próprio.
+- **Público próprio (desenho B)**: a pessoa do portal fica em `partner_users` (id `pu_…`, que é também o `interos_uid`
+  do login no Supabase Auth), nunca em `users`. Vínculo pessoa ↔ escritório em `partner_memberships` (id
+  `<officeId>__<partnerUserId>`, função fixa `responsavel | operador | consulta` — D-A2 —, situação), escritório em
+  `partner_offices` (situação, submódulos contratados), carteira em `partner_client_links` (id `<officeId>__<clientId>`,
+  categorias autorizadas). Tipos e regras puras em `src/domain/partners/*`; migration
+  `20261201000000_portal_contador.sql`.
+- **Sessão** (`partner-session-token.ts`, puro): cookie `interos_partner_session`, HMAC com rótulo próprio
+  (`interos-partner-session-v1`: um cookie nunca vale pelo outro público), payload `{ uid, oid, iat, iatMs, exp, via }`,
+  14 dias; em produção só `via: "auth"` (o acesso rápido nunca abre o portal). Emitir o cookie de um público apaga o do
+  outro. `getCurrentPartner` lê pessoa, vínculo e escritório num `getAll` a cada requisição e confere pessoa ativa,
+  cookie posterior a `sessionsRevokedAt`, vínculo ativo no escritório do cookie, escritório ativo e documentos da
+  organização; falha de leitura lança (nunca libera, ao contrário do modo degradado interno).
+- **Entrada**: a mesma `/api/auth/session`. Identidade `pu_…` fora de `users` → pessoa ativa, ao menos um vínculo ativo
+  em escritório ativo (o último usado, se ainda vale; senão o primeiro por nome), o mesmo corte de sessões da equipe
+  interna (em `partner_users`) e cookie próprio. O destino é decidido no servidor (`safeNextFor`,
+  `src/domain/partners/redirects.ts`): parceiro só `/portal-contador…`, interno nunca o portal; a resposta traz
+  `redirectTo` e o login, o retorno do OAuth e a tela de nova senha só seguem esse valor.
+- **Proxy**: `/portal-contador` só com o cookie do parceiro (sem ele, login com `next`); o parceiro numa rota interna
+  volta ao portal; `/login?sessao=expirada` apaga os dois cookies. `/portal` (Portal do Cliente) segue público.
+- **Autorização**: módulo `contador` no catálogo (`src/domain/permissions/contador.ts`, `deactivatable: false`): telas
+  com `submodule` e `portalNav`, regras só com `"all"` e `{ partnerRole }`, toda ação com `mutation`. No resolvedor,
+  antes de qualquer regra: passo de público (nó do outro público = negado, origem `publico`: nem o admin interno tem
+  chave `contador.*`, nem o parceiro chave interna); submódulo desligado (origem `submodulo-inativo`); função consulta
+  em ação que grava (origem `funcao`). Perfil e exceção não se aplicam ao parceiro, e a administração de acessos interna
+  só trata `INTERNAL_MODULES`/`INTERNAL_PERMISSION_NODES` (recusa ajuste de chave do portal).
+- **Guardas**: páginas `requirePortalScreen` (negado → `/portal-contador?erro=sem-permissao`; a Visão geral nunca é
+  negada a um vínculo ativo, então não há laço), Server Actions `requirePortalPermission(chave, { officeId })` (recusa
+  quando o escritório ativo mudou em outra aba), APIs `requirePortalApiPermission` (401/403 em JSON). As guardas
+  internas leem só `interos_session` e `users`: para elas a pessoa do portal não está autenticada, por construção.
+- **Dados**: só por `src/server/accountant-portal/scope.ts` (`PortalScope` montado no servidor a partir da sessão;
+  `listOwn` filtra pelo escritório na consulta e de novo no resultado; `getOwn` de outro escritório devolve null, "não
+  encontrado"). O ESLint (`eslint.config.mjs`) prende a fronteira: telas, componentes e APIs do portal só importam do
+  servidor `@/server/accountant-portal/*` e `@/server/auth/partner-session`, e de componentes só `ui/`, `auth/`,
+  `portal-contador/` e o contêiner de página; na camada de dados, só `scope.ts` importa `db`/`docdb`.
+- **Submódulos** (`src/domain/partners/submodules.ts`): registro único com dependências; `effectiveSubmodules` liga
+  sempre a base (`escritorio`) e derruba quem depende de submódulo desligado; lista ausente ou inválida = só a base.
+  Desligar esconde do menu e nega tela, ação e API, sem apagar registro.
+- **Interface**: shell próprio (`src/components/portal-contador/portal-shell.tsx`): menu por grupos derivado do
+  catálogo, gaveta no celular, sem busca, notificações, chat ou telefonia internos; 404, erro e carregamento do portal;
+  `robots: noindex`.
+- **Testes**: `tests/portal-contador/` — isolamento derivado do catálogo (regras 1, 4 e 5, integridade, destinos por
+  público), sessão e guardas, proxy, rota de entrada, fronteira de imports (com o ESLint do projeto) e
+  `scope.dbtest.ts` (regra 2 e a sessão no Postgres real).
+- **Pré-requisito de produção**: nenhum escritório real antes de desligar o acesso rápido em produção (o resto do
+  Interos ainda está aberto a visitantes; `docs/portal-contador/03-especificacao.md`, seção 1.3).
 
 ## Assinatura eletrônica (Clicksign, `src/server/finance/{contract-templates,contract-document,docx,signature-inbox,signature-clicksign,signature-webhook}.ts`, `/financeiro/assinaturas`)
 

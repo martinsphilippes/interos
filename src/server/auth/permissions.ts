@@ -2,6 +2,9 @@
  * Resolução das permissões efetivas (A4) e helpers de consulta (can, canSeeHref).
  *
  * Precedência (determinística, documentada em docs/arquitetura.md › Autorização):
+ *   0. Público (Portal do Contador): o parceiro só enxerga o módulo `contador`; o interno nunca o enxerga ("publico").
+ *      Para o parceiro, tela de submódulo desligado no escritório nega ("submodulo-inativo") e a função consulta
+ *      nunca recebe ação que grava ("funcao"). Perfil e exceção de papel interno não se aplicam ao parceiro.
  *   1. Módulo inativo na empresa → nega tudo do módulo, para todos (inicio e admin não são desativáveis).
  *   2. Hierarquia por E lógico: efetivo(ação) = própria(ação) ∧ efetivo(seção) ∧ efetivo(tela) ∧ efetivo(módulo);
  *      tela com `moduleGate: "ativo"` exige só o módulo ativo; tela com `modules` exige QUALQUER um dos módulos.
@@ -26,6 +29,7 @@ import {
   SCREEN_BY_KEY,
   MODULE_KEYS,
   MODULE_BY_KEY,
+  PORTAL_MODULE_KEY,
   deriveSubject,
   evaluateRule,
   type EffectivePermissions,
@@ -37,7 +41,10 @@ import {
   type ScopeKind,
   type ScreenDef,
   type ScreenKey,
+  type ActionDef,
+  type PortalPermissionKey,
 } from "@/domain/permissions";
+import type { PartnerRole } from "@/domain/partners/types";
 import { DEPARTMENT_KEYS, type DepartmentKey, type RoleKey } from "@/domain/constants";
 import { compileRoute, findRoute, hrefTab, sortRoutes, type RoutePattern } from "@/domain/permissions/href";
 
@@ -58,6 +65,13 @@ export interface ResolveOptions {
   organization?: { activeModules?: readonly string[] } | null;
   /** Marca que a leitura dos ajustes falhou e a matriz padrão está em uso (A4.6). */
   degraded?: boolean;
+  /**
+   * Público (Portal do Contador). Ausente = interno. Passo zero da precedência: o parceiro só enxerga o módulo
+   * `contador`; o interno nunca o enxerga (origem "publico").
+   */
+  audience?: "interno" | "parceiro";
+  /** Só público parceiro: função no escritório ativo e submódulos que valem para ele (já com as dependências). */
+  partner?: { role: PartnerRole; submodules: readonly string[] };
 }
 
 export interface PermissionSubjectInput {
@@ -197,10 +211,14 @@ export function sanitizeAdjustments(adjustments: PermissionAdjustments | null | 
 
 /** Resolve as permissões efetivas de um usuário (puro). */
 export function resolvePermissions(user: PermissionSubjectInput, options: ResolveOptions = {}): EffectivePermissions {
-  const subject = deriveSubject({ id: user.id, role: user.role, departmentId: asDepartment(user.departmentId), managedDepartments: user.managedDepartments });
+  const audience: "interno" | "parceiro" = options.audience === "parceiro" ? "parceiro" : "interno";
+  const partnerRole = audience === "parceiro" ? options.partner?.role : undefined;
+  const enabledSubmodules = new Set(audience === "parceiro" ? (options.partner?.submodules ?? []) : []);
+  const subject = { ...deriveSubject({ id: user.id, role: user.role, departmentId: asDepartment(user.departmentId), managedDepartments: user.managedDepartments }), audience, partnerRole };
   const active = normalizeActiveModules(options.organization?.activeModules);
-  const exception = sanitizeAdjustments(options.userOverride);
-  const profile = sanitizeAdjustments(options.roleProfile);
+  // Portal do Contador: funções fixas (decisão D-A2) — perfil e exceção de papel interno não se aplicam ao parceiro.
+  const exception = sanitizeAdjustments(audience === "parceiro" ? null : options.userOverride);
+  const profile = sanitizeAdjustments(audience === "parceiro" ? null : options.roleProfile);
   const exceptionGrants = exception.grants;
   const profileGrants = profile.grants;
   const restricted = exception.restricted;
@@ -213,6 +231,12 @@ export function resolvePermissions(user: PermissionSubjectInput, options: Resolv
   const values = new Map<string, boolean>();
   const origins = new Map<string, PermissionOrigin>();
   const visiting = new Set<string>();
+  /** Submódulo da tela ligado no escritório (nós sem tela = o próprio módulo). Tela do portal sem submódulo nega. */
+  const submoduleOn = (screenKey: string | undefined): boolean => {
+    if (!screenKey) return true;
+    const sub = SCREEN_BY_KEY.get(screenKey)?.submodule;
+    return sub !== undefined && enabledSubmodules.has(sub);
+  };
 
   const own = (key: string): { value: boolean; origin: PermissionOrigin } => {
     if (Object.hasOwn(exceptionGrants, key)) return { value: exceptionGrants[key], origin: "excecao" };
@@ -242,9 +266,20 @@ export function resolvePermissions(user: PermissionSubjectInput, options: Resolv
     visiting.add(key);
     let value: boolean;
     let origin: PermissionOrigin;
-    if (!active.has(node.module)) {
+    if ((node.module === PORTAL_MODULE_KEY) !== (audience === "parceiro")) {
+      // Passo zero: nó de outro público. O parceiro nunca recebe chave interna; o interno nunca recebe chave do portal.
+      value = false;
+      origin = "publico";
+    } else if (!active.has(node.module)) {
       value = false;
       origin = "modulo-inativo";
+    } else if (audience === "parceiro" && !submoduleOn(node.screen)) {
+      value = false;
+      origin = "submodulo-inativo";
+    } else if (audience === "parceiro" && node.kind === "acao" && partnerRole === "consulta" && isMutation(node.key)) {
+      // A função consulta nunca grava (recusa estrutural, independente de qualquer regra).
+      value = false;
+      origin = "funcao";
     } else {
       const mine = own(key);
       if (!mine.value) {
@@ -287,6 +322,8 @@ export function resolvePermissions(user: PermissionSubjectInput, options: Resolv
     return clampScope(chosen, def.allowed);
   };
   for (const screen of SCREENS) {
+    // Escopo só das telas do próprio público (o parceiro não recebe nada das telas internas).
+    if ((screen.module === PORTAL_MODULE_KEY) !== (audience === "parceiro")) continue;
     const kind = screenScope(screen);
     if (kind) scopes[screen.key as ScreenKey] = kind;
   }
@@ -299,6 +336,28 @@ export function resolvePermissions(user: PermissionSubjectInput, options: Resolv
     activeModules: active,
     degraded: Boolean(options.degraded),
   };
+}
+
+let mutationKeys: ReadonlySet<string> | null = null;
+
+/** Ação marcada como `mutation: true` no catálogo (Portal do Contador). */
+function isMutation(key: string): boolean {
+  mutationKeys ??= new Set(SCREENS.flatMap((s) => (s.actions as readonly ActionDef[]).filter((a) => a.mutation === true).map((a) => a.key)));
+  return mutationKeys.has(key);
+}
+
+/**
+ * Permissões efetivas de uma pessoa do Portal do Contador no escritório ativo (puro). O papel interno passado ao
+ * núcleo não importa: o passo de público nega todo nó interno antes de qualquer regra, e as regras do portal só usam
+ * "all" e `partnerRole` (garantido pelo teste de integridade do catálogo). "colaborador" é o papel de menor alcance.
+ */
+export function resolvePartnerPermissions(input: { id?: string; role: PartnerRole; submodules: Iterable<string> }): EffectivePermissions {
+  return resolvePermissions({ id: input.id, role: "colaborador" }, { audience: "parceiro", partner: { role: input.role, submodules: [...input.submodules] } });
+}
+
+/** Permissão do Portal do Contador: lê só as permissões anexadas (nunca cai na matriz padrão de um papel interno). */
+export function canPortal(holder: { permissions: EffectivePermissions }, key: PortalPermissionKey): boolean {
+  return holder.permissions.has(key);
 }
 
 // ---------------------------------------------------------------------------

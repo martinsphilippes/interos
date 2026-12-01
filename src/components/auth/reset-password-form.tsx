@@ -75,7 +75,8 @@ export function ResetPasswordForm() {
         return;
       }
       entered.current = true;
-      router.replace("/meu-dia");
+      // Cada público cai na sua área (o servidor decidiu: equipe interna → Meu Dia; parceiro → Portal do Contador).
+      router.replace(progress.current.destination ?? "/");
       router.refresh();
     } catch (err) {
       const message = authErrorMessage(err, "Não foi possível definir a senha. Tente novamente.");

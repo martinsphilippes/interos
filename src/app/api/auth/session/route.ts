@@ -1,10 +1,14 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { clearSession, createSession } from "@/server/auth/session";
-import { IdentityError, enteredByEmailLink, verifyAccessToken } from "@/server/auth/supabase-identity";
+import { clearPartnerSession, createPartnerSession } from "@/server/auth/partner-session";
+import { IdentityError, enteredByEmailLink, verifyAccessToken, type VerifiedIdentity } from "@/server/auth/supabase-identity";
 import { revokeSessionsBefore } from "@/server/auth/session-revocation";
-import { getById, list } from "@/server/db";
+import { activeOfficesOf, pickOffice } from "@/server/partners/offices";
+import { getById, list, update } from "@/server/db";
 import { COLLECTIONS, type User } from "@/domain/types";
+import { safeNextFor } from "@/domain/partners/redirects";
+import { isPartnerUserId, type PartnerUser } from "@/domain/partners/types";
 
 export const dynamic = "force-dynamic";
 
@@ -18,7 +22,16 @@ const bodySchema = z.object({
    * o Supabase acabou de confirmar no token: ninguém encerra a sessão de outra pessoa.
    */
   revokeOtherSessions: z.boolean().optional(),
+  /**
+   * Destino pedido (`?next=` do login). Não é confiável: o servidor só o aceita se for do público de quem entrou
+   * (parceiro: só o Portal do Contador; interno: nunca o portal) e devolve o destino final em `redirectTo`.
+   */
+  next: z.string().max(2048).optional(),
 });
+type SessionBody = z.infer<typeof bodySchema>;
+
+const PARTNER_INACTIVE = "Seu acesso ao Portal do Contador está desativado. Fale com a Intercert.";
+const PARTNER_NO_OFFICE = "Você não tem nenhum escritório ativo no Portal do Contador. Fale com a Intercert ou com o responsável do seu escritório.";
 
 /** Resposta quando as sessões desta pessoa foram encerradas depois que esta entrada começou. */
 const SESSIONS_JUST_REVOKED = "As sessões desta conta acabaram de ser encerradas. Entre novamente; se continuar acontecendo, use “Esqueci minha senha” ou fale com o administrador.";
@@ -52,7 +65,7 @@ export async function POST(request: Request) {
   // entrada por link de e-mail) derruba também o cookie que esta entrada emitir — mesmo que ele seja gravado no
   // navegador um instante depois do corte.
   const startedMs = Date.now();
-  let body: z.infer<typeof bodySchema>;
+  let body: SessionBody;
   try {
     body = bodySchema.parse(await request.json());
   } catch {
@@ -61,6 +74,8 @@ export async function POST(request: Request) {
   try {
     const identity = await verifyAccessToken(body.accessToken);
     const user = await getById<User>(COLLECTIONS.users, identity.uid);
+    // Pessoa do Portal do Contador (identidade própria, fora de users): mesma conferência, cookie próprio.
+    if (!user && isPartnerUserId(identity.uid)) return await enterPartner(identity, body, startedMs);
     if (!user || user.active !== true) {
       return NextResponse.json({ error: await rejectionFor(user, identity.email, identity.provider), code: "not_linked" }, { status: 403 });
     }
@@ -79,7 +94,7 @@ export async function POST(request: Request) {
     if (cutMs > startedMs) return NextResponse.json({ error: SESSIONS_JUST_REVOKED, code: "sessions_revoked" }, { status: 409 });
     // Identidade conferida no Supabase Auth (senha, link de senha ou Microsoft): sessão marcada como login verificado.
     const { uid } = await createSession(identity.uid, { via: "auth", remember: body.remember, issuedAtMs: startedMs });
-    return NextResponse.json({ ok: true, uid });
+    return NextResponse.json({ ok: true, uid, redirectTo: safeNextFor("interno", body.next) });
   } catch (error) {
     if (error instanceof IdentityError) return NextResponse.json({ error: error.message }, { status: error.status });
     console.error("[auth] falha ao criar sessão", error);
@@ -87,7 +102,32 @@ export async function POST(request: Request) {
   }
 }
 
+/**
+ * Entrada de uma pessoa do Portal do Contador: pessoa ativa, ao menos um vínculo ativo num escritório ativo, o mesmo
+ * corte de sessões da equipe interna (entrada por link de e-mail ou tela de nova senha) e cookie próprio com o
+ * escritório escolhido (o último usado, se ainda vale). Sessão marcada como login verificado.
+ */
+async function enterPartner(identity: VerifiedIdentity, body: SessionBody, startedMs: number): Promise<NextResponse> {
+  const partner = await getById<PartnerUser>(COLLECTIONS.partnerUsers, identity.uid);
+  if (!partner || partner.active !== true) return NextResponse.json({ error: PARTNER_INACTIVE, code: "not_linked" }, { status: 403 });
+  const choice = pickOffice(await activeOfficesOf(partner.id), partner.lastOfficeId);
+  if (!choice) return NextResponse.json({ error: PARTNER_NO_OFFICE, code: "not_linked" }, { status: 403 });
+  const viaEmailLink = enteredByEmailLink(identity);
+  const cutMs = viaEmailLink || body.revokeOtherSessions ? await revokeSessionsBefore(partner.id, startedMs, COLLECTIONS.partnerUsers) : Date.parse(partner.sessionsRevokedAt ?? "") || 0;
+  if (cutMs > startedMs) return NextResponse.json({ error: SESSIONS_JUST_REVOKED, code: "sessions_revoked" }, { status: 409 });
+  await createPartnerSession(partner.id, choice.office.id, { via: "auth", remember: body.remember, issuedAtMs: startedMs });
+  try {
+    await update<PartnerUser>(COLLECTIONS.partnerUsers, partner.id, { lastLoginAt: new Date().toISOString(), lastOfficeId: choice.office.id });
+  } catch (error) {
+    // Só registro de uso: a entrada já valeu.
+    console.warn("[auth] falha ao registrar a entrada do parceiro", error);
+  }
+  return NextResponse.json({ ok: true, uid: partner.id, redirectTo: safeNextFor("parceiro", body.next) });
+}
+
+/** Saída: apaga os dois cookies (um navegador tem um público por vez, mas a saída não depende disso). */
 export async function DELETE() {
   await clearSession();
+  await clearPartnerSession();
   return NextResponse.json({ ok: true });
 }

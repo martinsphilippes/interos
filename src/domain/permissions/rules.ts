@@ -4,6 +4,7 @@
  * quickAction.rule, checkedIn) são aplicadas pelo resolvedor sobre esta mesma função.
  */
 import { DEPARTMENT_LABELS, ROLE_KEYS, ROLE_LABELS, type DepartmentKey, type RoleKey } from "../constants";
+import { PARTNER_ROLES, PARTNER_ROLE_LABELS, type PartnerRole } from "../partners/types";
 import { NODE_BY_KEY } from "./catalog";
 import type { AccessRule } from "./types";
 
@@ -20,6 +21,10 @@ export interface RuleSubject {
   readonly isDirector: boolean;
   /** Departamentos que o usuário lidera (`departments.managerId`) — usado no escopo, não nas regras. */
   readonly managedDepartments?: readonly DepartmentKey[];
+  /** Público: ausente = interno. O parceiro (Portal do Contador) nunca passa em regra interna. */
+  readonly audience?: "interno" | "parceiro";
+  /** Função da pessoa no escritório ativo (só público parceiro). */
+  readonly partnerRole?: PartnerRole;
 }
 
 export interface RuleContext {
@@ -31,6 +36,7 @@ export interface RuleContext {
 export function deriveSubject(user: { id?: string; role: RoleKey; departmentId?: DepartmentKey; managedDepartments?: readonly DepartmentKey[] }): RuleSubject {
   const role = user.role;
   return {
+    audience: "interno",
     id: user.id,
     role,
     departmentId: user.departmentId,
@@ -51,6 +57,9 @@ export function evaluateRule(rule: AccessRule, subject: RuleSubject, ctx: RuleCo
   if (typeof rule !== "object" || rule === null) return false;
   if ("any" in rule) return rule.any.some((r) => evaluateRule(r, subject, ctx));
   if ("all" in rule) return rule.all.every((r) => evaluateRule(r, subject, ctx));
+  if ("partnerRole" in rule) return subject.audience === "parceiro" && subject.partnerRole !== undefined && asList(rule.partnerRole).includes(subject.partnerRole);
+  // Regras do público interno nunca valem para o parceiro (falha fechada mesmo se alguém as usar numa tela do portal).
+  if (subject.audience === "parceiro" && ("role" in rule || "department" in rule || "manager" in rule || "director" in rule || "managerOf" in rule)) return false;
   if ("role" in rule) return asList(rule.role).includes(subject.role);
   if ("department" in rule) return subject.departmentId !== undefined && asList(rule.department).includes(subject.departmentId);
   if ("manager" in rule) return rule.manager === true && subject.isManager;
@@ -82,6 +91,8 @@ export function isValidRule(rule: unknown): rule is AccessRule {
       return typeof value === "string" && value in DEPARTMENT_LABELS;
     case "can":
       return typeof value === "string" && NODE_BY_KEY.has(value);
+    case "partnerRole":
+      return asList(value as string).length > 0 && asList(value as string).every((r) => (PARTNER_ROLES as readonly string[]).includes(r));
     default:
       return false;
   }
@@ -129,6 +140,10 @@ function describeInner(rule: AccessRule, nested: boolean): string {
   if ("department" in rule) return departmentList(asList(rule.department));
   if ("manager" in rule) return "gestores (gestor, diretoria e administrador)";
   if ("director" in rule) return "diretoria e administrador";
+  if ("partnerRole" in rule) {
+    const labels = asList(rule.partnerRole).map((r) => PARTNER_ROLE_LABELS[r]);
+    return `${labels.length > 1 ? "funções" : "função"} ${joinPt(labels)} do escritório`;
+  }
   if ("managerOf" in rule) return `gestores de ${DEPARTMENT_LABELS[rule.managerOf]} (gestor, diretoria ou administrador com papel ou departamento ${DEPARTMENT_LABELS[rule.managerOf]})`;
   if ("can" in rule) {
     const node = NODE_BY_KEY.get(rule.can);

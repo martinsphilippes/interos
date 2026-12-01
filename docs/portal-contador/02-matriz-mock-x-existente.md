@@ -1,7 +1,8 @@
 # Portal do Contador — Matriz mock × existente
 
-Situação: etapa 1, antes da fundação. Esta matriz é mantida até a entrega (spec §4, item 5, e §5): cada PR de
-submódulo atualiza as linhas que tocou.
+Situação (01/12/2026): fundação parte 1 entregue (Visão geral com o bloco do escritório, Perfil e segurança, sessão,
+guardas e coleções). Esta matriz é mantida até a entrega (spec §4, item 5, e §5): cada PR de submódulo atualiza as
+linhas que tocou. Status `entregue` = a linha já está no Interos.
 
 Como ler:
 
@@ -23,7 +24,7 @@ tem, com arquivo:linha) e `03-especificacao.md` (chaves, rotas e submódulos).
 | Tela do mock | Rota no mock | Rota no Interos | Submódulo | Fonte de dados | Status |
 | --- | --- | --- | --- | --- | --- |
 | Boas-vindas e tour | `/` | sem tela; tour no Perfil | `escritorio` | — | fundação (tour opcional) |
-| Visão geral | `/accountant/overview` | `/portal-contador` | `escritorio` | resumos de cada submódulo, da mesma fonte das telas de origem | fundação (só o bloco do escritório); blocos chegam com cada submódulo |
+| Visão geral | `/accountant/overview` | `/portal-contador` | `escritorio` | resumos de cada submódulo, da mesma fonte das telas de origem | entregue (bloco do escritório, função e submódulos contratados); blocos chegam com cada submódulo |
 | Licenças | `/accountant/licenses` | `/portal-contador/licencas` | `licencas` | `client_products` + `contracts` (e `erp_licenses`) dos clientes vinculados | pronto; janela de vencimento em D-L1 |
 | Minhas comissões | `/accountant/commissions` | `/portal-contador/comissoes` | `comissoes` | motor de comissões do Interos com beneficiário escritório; aba Certificação do ERP | decisão D4; aba Certificação decisão D1 |
 | Meus planos | `/accountant/plans` | `/portal-contador/notas/planos` | `notas` | `product_packages` + política comercial do escritório (nova) | decisão D9, D-N1 |
@@ -45,8 +46,8 @@ tem, com arquivo:linha) e `03-especificacao.md` (chaves, rotas e submódulos).
 | Financeiro do Escritório | `/accountant/notas/financial/office` | `/portal-contador/financeiro` | `financeiro-escritorio` | coleção própria do escritório (nova) | decisão D-F1, D-F2 |
 | Minha Chave PIX | `/accountant/notas/financial/pix` (oculta no menu) | `/portal-contador/pix` | — | — | indisponível (D10) |
 | Download XMLs | `/accountant/notas/reports/xml` | `/portal-contador/notas/xml` | `notas-dados` | ERP (pacote mensal existe só como tela e serviço) | ERP P3, P4; D-N8 |
-| Configurar senha | `/accountant/notas/settings/password` | `/portal-contador/perfil?aba=seguranca` | `escritorio` | Supabase Auth (senha do próprio portal) | fundação |
-| Perfil | menu do usuário | `/portal-contador/perfil` | `escritorio` | `partner_users` | fundação |
+| Configurar senha | `/accountant/notas/settings/password` | `/portal-contador/perfil` (card Segurança: troca pelo link do e-mail) | `escritorio` | Supabase Auth (senha do próprio portal) | entregue |
+| Perfil | menu do usuário | `/portal-contador/perfil` | `escritorio` | `partner_users` | entregue (dados, escritório e função; edição pelo responsável na parte 2) |
 | Equipe do escritório | não existe no mock | `/portal-contador/equipe` | `escritorio` | `partner_memberships` | fundação, se D-A1 |
 | Administração › Parceiros (interno) | não existe no mock | `/admin/parceiros` | módulo interno `admin` | `partner_offices`, `partner_users`, `partner_memberships`, `partner_client_links` | fundação |
 

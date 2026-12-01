@@ -109,12 +109,15 @@ describe("módulos ativos (A4.1)", () => {
     expect(perms.has("financeiro.comissoes.ver")).toBe(false);
   });
 
-  it("inicio e admin nunca são desativados; lista ausente = todos ativos; chave desconhecida ignorada", () => {
+  it("inicio, admin e contador nunca são desativados; lista ausente = todos ativos; chave desconhecida ignorada", () => {
     const perms = resolvePermissions(hercules, { organization: { activeModules: ["vendas", "modulo-fantasma"] } });
     expect(perms.has("inicio.meu-dia.ver")).toBe(true);
     expect(perms.has("admin.usuarios.ver")).toBe(true);
     expect(perms.has("operacao.acessar")).toBe(false);
-    expect([...perms.activeModules].sort()).toEqual(["admin", "inicio", "vendas"]);
+    // contador (Portal do Contador) fica "ativo" para a empresa — o liga/desliga é por escritório (submódulos) —, mas
+    // nenhuma chave dele vale para o público interno (passo zero do resolvedor).
+    expect([...perms.activeModules].sort()).toEqual(["admin", "contador", "inicio", "vendas"]);
+    expect(perms.has("contador.acessar")).toBe(false);
     expect(resolvePermissions(hercules, { organization: {} }).activeModules.size).toBe(MODULE_KEYS.length);
   });
 

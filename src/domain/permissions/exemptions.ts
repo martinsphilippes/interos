@@ -19,6 +19,11 @@ export const EXEMPTIONS = [
     reason: "Login (pública por natureza). Riscos: safeNext (l.13-17) aceita '/\\\\host' (verificar redirecionamento aberto); listDemoUsers (l.22; auth/demo.ts:26-33) expõe usuários ativos quando NEXT_PUBLIC_DEMO_MODE=true.",
   },
   {
+    target: "src/app/(contador)/portal-contador/[...slug]/page.tsx",
+    kind: "page",
+    reason: "404 do Portal do Contador: exige a sessão do parceiro (requirePartner) e só chama notFound(); sem tela e sem dados. Existe para o endereço inexistente sob /portal-contador não cair no catch-all interno de (app).",
+  },
+  {
     target: "src/app/(auth)/ativar-conta/page.tsx",
     kind: "page",
     // Hoje: P

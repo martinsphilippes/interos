@@ -3,9 +3,15 @@
  * Módulo puro (sem imports de servidor): usado pelo servidor, pelos testes e, no futuro, pela UI de perfis.
  */
 import type { DepartmentKey, RoleKey } from "../constants";
+import type { PartnerRole } from "../partners/types";
+import type { PortalNavGroup, PortalSubmoduleKey } from "../partners/submodules";
 
 /** Módulos do sistema (as mesmas chaves de MODULE_ACCESS). */
-export const MODULE_KEYS = ["inicio", "operacao", "marketing", "vendas", "financeiro", "implantacao", "cs", "suporte", "comunicacao", "performance", "gestao", "admin"] as const;
+/**
+ * Módulos do sistema. `contador` é o Portal do Contador: só o público parceiro o enxerga (passo de público do
+ * resolvedor, src/server/auth/permissions.ts); os demais só o público interno.
+ */
+export const MODULE_KEYS = ["inicio", "operacao", "marketing", "vendas", "financeiro", "implantacao", "cs", "suporte", "comunicacao", "performance", "gestao", "admin", "contador"] as const;
 export type ModuleKey = (typeof MODULE_KEYS)[number];
 
 /**
@@ -24,6 +30,8 @@ export type ScopeKind = (typeof SCOPE_KINDS)[number];
  * - manager: gestor, diretoria ou administrador (isManager); director: diretoria ou administrador (isDirector);
  * - managerOf: isManager ∧ (papel ou departamento = d) — a semântica de isFinanceManager, NÃO departments.managerId;
  * - can: a permissão EFETIVA de outra chave (acompanha ajustes de perfil; o grafo de `can` é acíclico).
+ * - partnerRole: função da pessoa no escritório parceiro (só nas telas do Portal do Contador; o público interno nunca
+ *   passa, e as regras internas nunca valem para o parceiro).
  */
 export type AccessRule =
   | "all"
@@ -34,7 +42,8 @@ export type AccessRule =
   | { readonly manager: true }
   | { readonly director: true }
   | { readonly managerOf: DepartmentKey }
-  | { readonly can: string };
+  | { readonly can: string }
+  | { readonly partnerRole: PartnerRole | readonly PartnerRole[] };
 
 /** Parâmetros de "equipe"/"departamento" de uma tela (A23: cada tela mantém a semântica atual do seu módulo). */
 export interface TeamVariant {
@@ -124,6 +133,11 @@ export interface ActionDef {
   readonly recordCondition?: string;
   /** Funções ainda não existentes que usarão a chave. */
   readonly futureGuards?: readonly string[];
+  /**
+   * Portal do Contador: a ação grava (cadastra, altera, vende, exporta…). Obrigatório nas ações do módulo `contador`;
+   * a função consulta nunca recebe ação com `mutation: true` (recusa estrutural no resolvedor).
+   */
+  readonly mutation?: boolean;
   readonly sensitive?: true;
   readonly protected?: true;
 }
@@ -160,6 +174,14 @@ export interface NavDef {
   readonly quickAction?: QuickActionDef;
 }
 
+/** Item do menu do Portal do Contador (só telas do módulo `contador`; o menu interno lê `nav`). */
+export interface PortalNavDef {
+  readonly group: PortalNavGroup;
+  readonly order: number;
+  readonly label?: string;
+  readonly icon?: string;
+}
+
 export interface ScreenDef {
   /** Chave da tela (`<modulo>.<tela>`); a chave de visualização é `<tela>.ver`. */
   readonly key: string;
@@ -183,6 +205,10 @@ export interface ScreenDef {
   readonly rule: AccessRule;
   readonly viewGuards?: readonly ViewGuard[];
   readonly nav?: NavDef;
+  /** Portal do Contador: submódulo dono da tela (ativação comercial por escritório). */
+  readonly submodule?: PortalSubmoduleKey;
+  /** Portal do Contador: item do menu do portal. */
+  readonly portalNav?: PortalNavDef;
   readonly sections: readonly SectionDef[];
   readonly actions: readonly ActionDef[];
   readonly scope: ScopeDef | null;

@@ -1,9 +1,9 @@
 # Portal do Contador — Especificação (etapa 1)
 
-Situação (29/11/2026): **desenho do isolamento (seção 1) e mapa de submódulos (seção 2) aprovados** pelo dono do produto.
-Decisões tomadas: D2 e D-A1 (seção 4 e seção 5). Aguardam confirmação: D-A2 (funções fixas) e D13 (ordem dos
-submódulos); as demais decisões da seção 4 seguem abertas e não bloqueiam a fundação. Nada desta especificação está
-implementado ainda.
+Situação (01/12/2026): **desenho do isolamento (seção 1) e mapa de submódulos (seção 2) aprovados** pelo dono do produto.
+Decisões tomadas: D2, D-A1, D-A2 (funções fixas) e D13 (ordem recomendada dos submódulos); as demais decisões da seção 4
+seguem abertas e não bloqueiam a fundação. Implementado: fundação parte 1 (seção 8, PR 2); o resumo técnico está em
+`docs/arquitetura.md`, seção "Portal do Contador".
 
 Fontes: requisitos em `00-prompt-original.md` (citado como "spec §N"); o que o mock mostra em `01-inventario-mock.md`;
 tela a tela, o que já existe, em `02-matriz-mock-x-existente.md`; o que o código tem, com evidência arquivo:linha, em
@@ -434,7 +434,7 @@ que exporte metadados sem tocar na chave privada; oferecer modelo e CSV. **Preci
 9. Assistente de IA (D11).
 10. Acesso delegado (P6) e Chave PIX (D10).
 
-**Preciso:** sua ordem.
+~~**Preciso:** sua ordem.~~ **Decidido (01/12/2026):** a ordem recomendada acima.
 
 ---
 
@@ -448,9 +448,9 @@ Fundação e acesso
   Intercert) cadastra o escritório e convida o primeiro login, como responsável. Depois disso o responsável convida os
   demais logins do mesmo portal, na tela Equipe. [PROPOSTA] Só o responsável convida (operador e consulta não), e ele
   pode convidar outro responsável, para o escritório não depender de uma pessoa só (invariante P1).
-- **D-A2** As três funções são fixas ou ajustáveis por pessoa? **Recomendação:** fixas na fundação (o sistema define
-  o que cada função faz, igual em todos os escritórios); ajuste por pessoa entra depois, se fizer falta. Aguardando
-  confirmação.
+- **D-A2** ~~As três funções são fixas ou ajustáveis por pessoa?~~ **Decidido (01/12/2026):** fixas (o sistema define
+  o que cada função faz, igual em todos os escritórios); ajuste por pessoa entra depois, se fizer falta. No código:
+  perfil e exceção de papel interno não se aplicam ao parceiro, e a função consulta nunca recebe ação que grava.
 - **D-A3** Uma pessoa que é funcionária da Intercert e contadora existe? (no desenho B, precisa de dois logins com
   e-mails diferentes)
 - **D-A4** ~~O login com Microsoft vale para o contador?~~ Respondida pela arquitetura: o provedor Microsoft só pode

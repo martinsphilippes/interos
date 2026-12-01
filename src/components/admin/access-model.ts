@@ -21,6 +21,9 @@ export const ORIGIN_TEXT: Record<PermissionOrigin, string> = {
   hierarquia: "Nível acima negado",
   caminho: "Caminho até um item liberado",
   restrito: "Não marcado (modo restrito)",
+  publico: "Outro público (Portal do Contador × equipe interna)",
+  "submodulo-inativo": "Submódulo desligado no escritório",
+  funcao: "Função de consulta não grava",
 };
 
 /** Origem em texto; com o papel, deixa claro quando a decisão vem dele ("papel Gestor · regra padrão"). */
