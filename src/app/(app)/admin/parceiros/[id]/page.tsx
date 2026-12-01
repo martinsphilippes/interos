@@ -1,0 +1,168 @@
+import type { Metadata } from "next";
+import { notFound } from "next/navigation";
+import { History } from "lucide-react";
+import { can, requireScreen } from "@/server/auth/session";
+import { getPartnerOfficeDetail, listClientOptionsForPortfolio, listSalesRepOptions } from "@/server/partners/admin-queries";
+import {
+  changePartnerMemberRoleAction,
+  endPartnerMembershipAction,
+  invitePartnerMemberAction,
+  resendPartnerInviteAction,
+} from "@/server/partners/admin-actions";
+import { PARTNER_MEMBERSHIP_STATUS_LABELS, PARTNER_OFFICE_STATUS_LABELS, PARTNER_ROLE_LABELS } from "@/domain/partners/types";
+import { effectiveSubmodules } from "@/domain/partners/submodules";
+import { formatDate, formatDateTime, formatDocument } from "@/lib/format";
+import { PageContainer } from "@/components/layout/page-container";
+import { PageHeader } from "@/components/ui/page-header";
+import { Badge } from "@/components/ui/badge";
+import { Card, CardContent } from "@/components/ui/card";
+import { DataList } from "@/components/ui/data-list";
+import { EmptyState } from "@/components/ui/empty-state";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { TeamManager } from "@/components/portal-contador/team-manager";
+import { PartnerOfficeDialog } from "@/components/partners-admin/partner-office-dialog";
+import { OfficeStatusControl } from "@/components/partners-admin/office-status-control";
+import { SubmodulesEditor } from "@/components/partners-admin/submodules-editor";
+import { PortfolioManager } from "@/components/partners-admin/portfolio-manager";
+
+type Params = Promise<{ id: string }>;
+
+const STATUS_VARIANT = { ativo: "success", implantacao: "info", suspenso: "warning", encerrado: "muted" } as const;
+
+export async function generateMetadata({ params }: { params: Params }): Promise<Metadata> {
+  await requireScreen("admin.parceiros");
+  const { id } = await params;
+  const detail = await getPartnerOfficeDetail(id);
+  return { title: detail ? `${detail.office.name} · Parceiros` : "Parceiro não encontrado" };
+}
+
+/** Ficha do escritório parceiro: equipe, carteira, submódulos, dados e histórico (cada mudança registrada). */
+export default async function PartnerOfficePage({ params }: { params: Params }) {
+  const user = await requireScreen("admin.parceiros");
+  const { id } = await params;
+  const detail = await getPartnerOfficeDetail(id);
+  if (!detail) notFound();
+  const { office } = detail;
+  const perm = {
+    edit: can(user, "admin.parceiros.editar"),
+    submodules: can(user, "admin.parceiros.submodulos.editar"),
+    invite: can(user, "admin.parceiros.equipe.convidar"),
+    role: can(user, "admin.parceiros.equipe.editar"),
+    end: can(user, "admin.parceiros.equipe.desligar"),
+    portfolio: can(user, "admin.parceiros.carteira.editar"),
+  };
+  const [reps, clients] = await Promise.all([perm.edit ? listSalesRepOptions() : Promise.resolve([]), perm.portfolio ? listClientOptionsForPortfolio() : Promise.resolve([])]);
+  const hasResponsible = detail.team.some((m) => m.role === "responsavel");
+  const activeLinks = detail.links.filter((l) => l.status === "ativo").length;
+
+  return (
+    <PageContainer size="full">
+      <PageHeader
+        title={office.name}
+        description={`${formatDocument(office.document)}${office.legalName ? ` · ${office.legalName}` : ""}`}
+        badge={<Badge variant={STATUS_VARIANT[office.status]}>{PARTNER_OFFICE_STATUS_LABELS[office.status]}</Badge>}
+        breadcrumbs={[{ label: "Administração", href: "/admin" }, { label: "Parceiros", href: "/admin/parceiros" }, { label: office.name }]}
+        actions={
+          perm.edit ? (
+            <div className="flex flex-wrap gap-2">
+              <OfficeStatusControl officeId={office.id} status={office.status} />
+              <PartnerOfficeDialog
+                officeId={office.id}
+                reps={reps}
+                initial={{ name: office.name, legalName: office.legalName ?? "", document: office.document, email: office.email ?? "", phone: office.phone ?? "", salesRepId: office.salesRepId ?? "" }}
+              />
+            </div>
+          ) : null
+        }
+      />
+      {office.status !== "ativo" ? (
+        <p className="mb-4 rounded-lg border border-warning/30 bg-warning-soft px-4 py-3 text-sm text-warning-fg">
+          {office.status === "implantacao"
+            ? hasResponsible
+              ? "Em implantação: ninguém do escritório entra no portal ainda. Quando estiver pronto, mude a situação para Ativo."
+              : "Em implantação: convide o responsável do escritório e depois ative o escritório."
+            : `${PARTNER_OFFICE_STATUS_LABELS[office.status]}: o acesso de todas as pessoas do escritório está fechado.${office.statusReason ? ` Motivo: ${office.statusReason}` : ""}`}
+        </p>
+      ) : null}
+      <Tabs defaultValue="equipe">
+        <TabsList className="mb-4">
+          <TabsTrigger value="equipe">Equipe ({detail.team.length})</TabsTrigger>
+          <TabsTrigger value="carteira">Carteira ({activeLinks})</TabsTrigger>
+          <TabsTrigger value="submodulos">Submódulos</TabsTrigger>
+          <TabsTrigger value="dados">Dados</TabsTrigger>
+          <TabsTrigger value="historico">Histórico</TabsTrigger>
+        </TabsList>
+        <TabsContent value="equipe" className="flex flex-col gap-4">
+          <TeamManager
+            officeId={office.id}
+            members={detail.team}
+            can={{ invite: perm.invite && office.status !== "encerrado", edit: perm.role, end: perm.end }}
+            audience="interno"
+            defaultRole={hasResponsible ? "operador" : "responsavel"}
+            actions={{ invite: invitePartnerMemberAction, resend: resendPartnerInviteAction, changeRole: changePartnerMemberRoleAction, end: endPartnerMembershipAction }}
+          />
+          {detail.formerTeam.length ? (
+            <Card>
+              <CardContent>
+                <h2 className="mb-2 text-sm font-semibold text-foreground">Pessoas desligadas</h2>
+                <ul className="flex flex-col gap-1 text-sm text-muted">
+                  {detail.formerTeam.map((m) => (
+                    <li key={m.partnerUserId}>
+                      {m.name} · {m.email} · {PARTNER_ROLE_LABELS[m.role]} · {PARTNER_MEMBERSHIP_STATUS_LABELS[m.status]}
+                    </li>
+                  ))}
+                </ul>
+              </CardContent>
+            </Card>
+          ) : null}
+        </TabsContent>
+        <TabsContent value="carteira">
+          <PortfolioManager officeId={office.id} links={detail.links} clients={clients} canEdit={perm.portfolio && office.status !== "encerrado"} />
+        </TabsContent>
+        <TabsContent value="submodulos">
+          <SubmodulesEditor officeId={office.id} current={[...effectiveSubmodules(office.submodules)]} canEdit={perm.submodules} />
+        </TabsContent>
+        <TabsContent value="dados">
+          <Card>
+            <CardContent>
+              <DataList
+                items={[
+                  { label: "Nome", value: office.name },
+                  { label: "Razão social", value: office.legalName },
+                  { label: "CNPJ", value: formatDocument(office.document) },
+                  { label: "E-mail", value: office.email },
+                  { label: "Telefone", value: office.phone },
+                  { label: "Vendedor", value: detail.salesRepName },
+                  { label: "Situação", value: `${PARTNER_OFFICE_STATUS_LABELS[office.status]}${office.statusChangedAt ? ` desde ${formatDate(office.statusChangedAt)}` : ""}` },
+                  { label: "Cadastrado em", value: formatDateTime(office.createdAt) },
+                ]}
+              />
+            </CardContent>
+          </Card>
+        </TabsContent>
+        <TabsContent value="historico">
+          <Card>
+            <CardContent>
+              {detail.history.length === 0 ? (
+                <EmptyState size="sm" icon={<History />} title="Sem histórico ainda" />
+              ) : (
+                <ol className="flex flex-col divide-y divide-border">
+                  {detail.history.map((h) => (
+                    <li key={h.id} className="py-2.5">
+                      <p className="text-sm font-medium text-foreground">{h.title}</p>
+                      {h.description ? <p className="text-sm text-muted">{h.description}</p> : null}
+                      <p className="text-xs text-muted">
+                        {formatDateTime(h.occurredAt)} · {h.actorName}
+                        {h.actorKind === "parceiro" ? " (pelo portal)" : ""}
+                      </p>
+                    </li>
+                  ))}
+                </ol>
+              )}
+            </CardContent>
+          </Card>
+        </TabsContent>
+      </Tabs>
+    </PageContainer>
+  );
+}

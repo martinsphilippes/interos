@@ -3,7 +3,7 @@ import { redirect } from "next/navigation";
 import { getCurrentUser } from "@/server/auth/session";
 import { getCurrentPartner } from "@/server/auth/partner-session";
 import { PORTAL_HOME } from "@/domain/partners/redirects";
-import { listDemoUsers } from "@/server/auth/demo";
+import { listDemoPartners, listDemoUsers } from "@/server/auth/demo";
 import { LoginForm } from "@/components/auth/login-form";
 import { AuthHero } from "@/components/auth/auth-hero";
 
@@ -25,11 +25,11 @@ export default async function LoginPage({ searchParams }: { searchParams: Search
   const user = await getCurrentUser();
   if (user) redirect("/meu-dia");
   if (await getCurrentPartner()) redirect(PORTAL_HOME);
-  const [{ next }, quickAccessUsers] = await Promise.all([searchParams, listDemoUsers()]);
+  const [{ next }, quickAccessUsers, quickAccessPartners] = await Promise.all([searchParams, listDemoUsers(), listDemoPartners()]);
   return (
     <div className="mx-auto grid w-full max-w-6xl flex-1 items-center gap-10 px-4 py-6 sm:px-6 lg:grid-cols-[minmax(0,1fr)_460px] lg:gap-16 lg:py-10">
       <AuthHero className="hidden lg:flex" />
-      <LoginForm next={safeNext(next)} quickAccessUsers={quickAccessUsers} />
+      <LoginForm next={safeNext(next)} quickAccessUsers={quickAccessUsers} quickAccessPartners={quickAccessPartners} />
     </div>
   );
 }

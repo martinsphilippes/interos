@@ -11,9 +11,9 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { FormField } from "@/components/ui/form-field";
 import { AuthCard } from "./auth-card";
-import { demoSignInAction } from "@/server/auth/demo-actions";
+import { demoPartnerSignInAction, demoSignInAction } from "@/server/auth/demo-actions";
 import { ForgotPasswordDialog } from "./forgot-password-dialog";
-import { QuickAccess, type QuickAccessUser } from "./quick-access";
+import { QuickAccess, QuickAccessPartners, type QuickAccessPartner, type QuickAccessUser } from "./quick-access";
 import { authErrorMessage, establishSession, SessionError } from "./session-client";
 
 const MICROSOFT_DISABLED = "O login com Microsoft ainda não foi habilitado pelo administrador.";
@@ -42,13 +42,15 @@ export interface LoginFormProps {
   next?: string;
   /** Usuários do acesso rápido (só vem preenchido com NEXT_PUBLIC_DEMO_MODE=true). */
   quickAccessUsers?: QuickAccessUser[];
+  /** Pessoas do Portal do Contador no acesso rápido (só fora de produção). */
+  quickAccessPartners?: QuickAccessPartner[];
 }
 
 /**
  * Formulário de login. Devolve um fragmento: o card e, em modo demonstração, o acesso rápido, que ocupa as duas
  * colunas da grade da página (lg:col-span-2).
  */
-export function LoginForm({ next, quickAccessUsers = [] }: LoginFormProps) {
+export function LoginForm({ next, quickAccessUsers = [], quickAccessPartners = [] }: LoginFormProps) {
   const router = useRouter();
   const [email, setEmail] = React.useState("");
   const [password, setPassword] = React.useState("");
@@ -92,6 +94,23 @@ export function LoginForm({ next, quickAccessUsers = [] }: LoginFormProps) {
       const result = await demoSignInAction({ userId: user.id });
       if (!result.ok) throw new SessionError(result.error);
       finish();
+    } catch (err) {
+      setError(authErrorMessage(err));
+      setLoading(null);
+      setQuickId(null);
+    }
+  };
+
+  /** Acesso rápido do Portal do Contador (fora de produção): o servidor cria a sessão do parceiro e devolve o destino. */
+  const handlePartnerQuickAccess = async (partner: QuickAccessPartner) => {
+    if (loading) return;
+    setError(null);
+    setLoading("quick");
+    setQuickId(partner.id);
+    try {
+      const result = await demoPartnerSignInAction({ partnerUserId: partner.id });
+      if (!result.ok) throw new SessionError(result.error);
+      finish(result.data.redirectTo);
     } catch (err) {
       setError(authErrorMessage(err));
       setLoading(null);
@@ -206,6 +225,7 @@ export function LoginForm({ next, quickAccessUsers = [] }: LoginFormProps) {
       <ForgotPasswordDialog key={forgotOpen ? "aberto" : "fechado"} open={forgotOpen} onOpenChange={setForgotOpen} initialEmail={email} />
     </AuthCard>
     <QuickAccess users={quickAccessUsers} pendingId={quickId} disabled={loading !== null} onSelect={handleQuickAccess} className="lg:col-span-2" />
+    <QuickAccessPartners partners={quickAccessPartners} pendingId={quickId} disabled={loading !== null} onSelect={handlePartnerQuickAccess} className="lg:col-span-2" />
     </>
   );
 }

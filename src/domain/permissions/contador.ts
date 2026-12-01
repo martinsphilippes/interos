@@ -29,7 +29,56 @@ export const CONTADOR = {
       portalNav: { group: "escritorio", order: 1, icon: "LayoutDashboard" },
       rule: "all",
       sections: [],
-      actions: [],
+      actions: [
+        {
+          key: "contador.visao-geral.trocar-escritorio",
+          label: "Trocar de escritório (quem tem acesso a mais de um)",
+          verb: "trocar-escritorio",
+          // Não grava dado do escritório: reemite o cookie para outro escritório com vínculo ativo da mesma pessoa.
+          rule: "all",
+          mutation: false,
+          guards: ["src/server/accountant-portal/session-actions.ts#switchOfficeAction"],
+        },
+      ],
+      scope: null,
+    },
+    {
+      key: "contador.equipe",
+      module: "contador",
+      label: "Equipe",
+      description:
+        "Pessoas com acesso ao escritório, com função e situação. O responsável convida os demais logins, muda a função, reenvia o convite e desliga (decisão D-A1); operador e consulta só veem a lista.",
+      routes: ["/portal-contador/equipe"],
+      submodule: "escritorio",
+      portalNav: { group: "escritorio", order: 2, icon: "Users" },
+      rule: "all",
+      sections: [],
+      actions: [
+        {
+          key: "contador.equipe.convidar",
+          label: "Convidar pessoa para o escritório e reenviar convite",
+          verb: "convidar",
+          rule: { partnerRole: "responsavel" },
+          mutation: true,
+          guards: ["src/server/accountant-portal/team-actions.ts#invitePortalMemberAction", "src/server/accountant-portal/team-actions.ts#resendPortalInviteAction"],
+        },
+        {
+          key: "contador.equipe.editar",
+          label: "Mudar a função de uma pessoa do escritório",
+          verb: "editar",
+          rule: { partnerRole: "responsavel" },
+          mutation: true,
+          guards: ["src/server/accountant-portal/team-actions.ts#changePortalMemberRoleAction"],
+        },
+        {
+          key: "contador.equipe.desligar",
+          label: "Desligar pessoa do escritório",
+          verb: "desligar",
+          rule: { partnerRole: "responsavel" },
+          mutation: true,
+          guards: ["src/server/accountant-portal/team-actions.ts#endPortalMembershipAction"],
+        },
+      ],
       scope: null,
     },
     {

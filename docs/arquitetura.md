@@ -687,7 +687,8 @@ Em produção (`NODE_ENV=production`, o que inclui toda publicação na Vercel),
 - **ERP**: `operacao.clientes.erp*`, `admin.empresas-erp.ver` e `admin.integracoes.erp-*` — ver, alterar, aprovar,
   criar empresa, Torre, catálogo, reenvio e teste de conexão;
 - **logins, papéis e perfis**: `admin.usuarios.criar`, `.redefinir-senha`, `.ativar`, `.excluir`, `.alterar-papel` e
-  `admin.acessos.gerir`.
+  `admin.acessos.gerir`; e o acesso externo do Portal do Contador: toda gravação de `admin.parceiros.*` (escritório,
+  situação, submódulos, convite/função/desligamento de pessoas — o convite cria o login — e a carteira de clientes).
 
 A trava **não depende do ambiente do ERP** (nem de haver ERP ligado), por três motivos:
 
@@ -943,9 +944,8 @@ módulo e `script-imports.test.ts` (serviços usados pelo seed/scripts não pode
   inviável e cada acesso válido é contado.
 
 ## Portal do Contador (público parceiro, `src/app/(contador)`, `src/server/auth/partner-session.ts`, `src/server/accountant-portal/*`)
-Desenho, decisões e plano em `docs/portal-contador/` (`03-especificacao.md`). Fundação parte 1 implementada (o que segue
-abaixo); Administração › Parceiros, convites, tela Equipe, seletor de escritório e seed entram na parte 2, e cada
-submódulo num PR próprio.
+Desenho, decisões e plano em `docs/portal-contador/` (`03-especificacao.md`). Fundação implementada (partes 1 e 2: o
+que segue abaixo); cada submódulo entra num PR próprio, na ordem de D13.
 - **Público próprio (desenho B)**: a pessoa do portal fica em `partner_users` (id `pu_…`, que é também o `interos_uid`
   do login no Supabase Auth), nunca em `users`. Vínculo pessoa ↔ escritório em `partner_memberships` (id
   `<officeId>__<partnerUserId>`, função fixa `responsavel | operador | consulta` — D-A2 —, situação), escritório em
@@ -986,9 +986,43 @@ submódulo num PR próprio.
 - **Interface**: shell próprio (`src/components/portal-contador/portal-shell.tsx`): menu por grupos derivado do
   catálogo, gaveta no celular, sem busca, notificações, chat ou telefonia internos; 404, erro e carregamento do portal;
   `robots: noindex`.
+- **Administração › Parceiros** (`/admin/parceiros` e a ficha `/admin/parceiros/[id]`, tela `admin.parceiros`, só
+  administrador por padrão): cadastro (CNPJ válido e único; nasce em implantação com os submódulos padrão), situação
+  (ativar exige responsável — P1; suspender e encerrar pedem motivo e derrubam o acesso na hora), submódulos (com as
+  dependências), equipe, carteira e histórico. Regras em `src/server/partners/service.ts` (um só lugar para a
+  administração e para a tela Equipe do portal; toda mudança de equipe trava o escritório na transação); ações em
+  `src/server/partners/admin-actions.ts`; leituras em `src/server/partners/admin-queries.ts`.
+- **Convite e aceite**: a pessoa é uma só em todos os escritórios (e-mail único entre as pessoas do portal; nunca o
+  e-mail de um usuário interno). O convite cria o login no Supabase Auth sem senha (`interos_uid = pu_…`), grava o
+  vínculo como convidado e manda a mensagem por `sendOrRecord` (sem e-mail configurado, o `mailto` pronto volta para
+  quem convidou) com o caminho de `/ativar-conta` — nenhum segredo no link. A primeira entrada (e a troca de escritório)
+  aceita o convite: vínculo convidado → ativo, evento `partner.user_activated`. Desligar a pessoa do último escritório
+  desativa a pessoa e o login (sessões encerradas em `partner_users`); convidar de novo religa.
+- **Equipe** (`/portal-contador/equipe`): todos veem quem tem acesso (nome, e-mail, função, situação e as datas do
+  vínculo — nunca a atividade da pessoa em outros escritórios); só o responsável convida, muda a função, reenvia o
+  convite e desliga (D-A1), sempre no escritório da sessão, com no máximo `PORTAL_INVITES_PER_DAY` (20) convites e
+  reenvios por dia pelo portal (o e-mail sai em nome da Intercert); a própria linha não tem ações (P2). O componente
+  `TeamManager` (`src/components/portal-contador/team-manager.tsx`) é o mesmo na ficha da administração, com as ações
+  de cada lado passadas por props.
+- **Seletor de escritório**: aparece no cabeçalho com mais de um escritório (vínculos ativos ou convidados em
+  escritórios ativos). `switchOfficeAction` reemite o cookie para o escolhido com a mesma hora de sessão e o mesmo
+  "lembrar meu acesso" (a troca não renova a sessão), grava o último escritório e o evento `partner.office_switched`;
+  a página recarrega inteira.
+- **Carteira e regra 3**: `partner_client_links` com categorias autorizadas (quem autorizou e quando); só vínculo ATIVO
+  e com a categoria vale no portal (`linkedClientIds`, `clientLinkFor`, `linkedClientSummaries` em `scope.ts`, que
+  devolvem só nome e documento do cliente). Criar, mudar categorias (categoria nova exige quem autorizou), suspender,
+  encerrar e reabrir geram eventos também na timeline do cliente.
+- **Auditoria**: eventos `partner.*` (escritório, situação, submódulos, convite, reenvio, aceite, função,
+  desligamento, carteira e troca de escritório) com `entity = partner_office`, que formam o histórico da ficha.
+- **Seed e acesso rápido**: `scripts/seed/partners.ts` cria dois escritórios ativos, pessoas nas três funções (uma em
+  dois escritórios, outra só convidada) e carteiras com vínculo ativo, suspenso e encerrado, sem login no Supabase Auth.
+  Fora de produção, os cards "Portal do Contador" do acesso rápido entram como essas pessoas (`demoPartnerSignInAction`,
+  cookie `demo`); em produção nem aparecem, e o cookie `demo` de parceiro nunca vale.
 - **Testes**: `tests/portal-contador/` — isolamento derivado do catálogo (regras 1, 4 e 5, integridade, destinos por
-  público), sessão e guardas, proxy, rota de entrada, fronteira de imports (com o ESLint do projeto) e
-  `scope.dbtest.ts` (regra 2 e a sessão no Postgres real).
+  público), regras da equipe (P1, P2, submódulos, convite, permissões por função), sessão e guardas, proxy, rota de
+  entrada (aceite do convite), fronteira de imports (com o ESLint do projeto), `scope.dbtest.ts` (regra 2 e a sessão no
+  Postgres real) e `partners.dbtest.ts` (cadastro, convite com login real, aceite, P1/P2, desligamento, carteira e
+  regra 3, ações do portal e troca de escritório).
 - **Pré-requisito de produção**: nenhum escritório real antes de desligar o acesso rápido em produção (o resto do
   Interos ainda está aberto a visitantes; `docs/portal-contador/03-especificacao.md`, seção 1.3).
 

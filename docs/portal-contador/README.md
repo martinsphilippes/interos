@@ -5,9 +5,10 @@ escritório e a carteira autorizada. Referência funcional: o mock InterSuite (h
 
 Situação (01/12/2026): **etapa 1 aprovada** — desenho do isolamento e mapa de submódulos aceitos; decisões D2 (só
 escritórios contábeis), D-A1 (o Interos convida o primeiro login; o responsável convida os demais), D-A2 (funções fixas)
-e D13 (ordem dos submódulos) tomadas. **Fundação parte 1 implementada**: coleções, catálogo, sessão e guardas do
-parceiro, entrada e destinos por público, proxy, shell, Visão geral e Perfil (resumo técnico em `docs/arquitetura.md`,
-seção "Portal do Contador"). Ainda sem escritório cadastrado: a parte 2 traz Administração › Parceiros e os convites.
+e D13 (ordem dos submódulos) tomadas. **Fundação implementada**: coleções, catálogo, sessão e guardas do parceiro,
+entrada e destinos por público, proxy, shell, Visão geral, Perfil, Equipe, seletor de escritório, Administração ›
+Parceiros (cadastro, situação, submódulos, convites, carteira e histórico) e seed (resumo técnico em
+`docs/arquitetura.md`, seção "Portal do Contador"). Escritório real só depois de desligar o acesso rápido em produção.
 
 | Documento | O que tem |
 | --- | --- |
@@ -19,5 +20,4 @@ seção "Portal do Contador"). Ainda sem escritório cadastrado: a parte 2 traz 
 | [`contrato-erp-contabil.md`](contrato-erp-contabil.md) | Rotas do ERP que o portal usa e as fichas das rotas novas que ele precisa, no formato das fichas da Torre. |
 | [`evidencias/`](evidencias/) | Capturas do mock (JPEG leve), nomeadas pela tela e pelo estado. |
 
-Próximo passo: fundação parte 2 (Administração › Parceiros, convites, Equipe, seletor de escritório e seed) e depois
-um PR por submódulo, na ordem de D13 (`03`, seção 8).
+Próximo passo: um PR por submódulo, na ordem de D13 (`03`, seção 8), começando por Carteira e indicações.

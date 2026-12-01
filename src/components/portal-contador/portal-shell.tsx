@@ -13,7 +13,9 @@ import * as DialogPrimitive from "@radix-ui/react-dialog";
 import {
   BadgeCheck,
   Building2,
+  Check,
   ChevronDown,
+  ChevronsUpDown,
   Circle,
   FileSpreadsheet,
   FileText,
@@ -31,10 +33,13 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import type { ActionResult } from "@/domain/types";
 import { InterosMark } from "@/components/layout/logo";
 import { performLogout } from "@/components/auth/logout-button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { toast } from "@/components/ui/toast";
 import type { PortalNavSection } from "@/domain/partners/navigation";
+import type { OfficeOption } from "@/server/accountant-portal/offices";
 
 const PORTAL_HOME = "/portal-contador";
 
@@ -59,11 +64,15 @@ function PortalIcon({ name, className }: { name: string; className?: string }) {
 }
 
 export interface PortalShellProps {
+  officeId: string;
   officeName: string;
   userName: string;
   userEmail: string;
   roleLabel: string;
   sections: PortalNavSection[];
+  /** Escritórios que a pessoa pode abrir (o seletor aparece com mais de um). */
+  offices: OfficeOption[];
+  switchOffice: (input: { officeId: string }) => Promise<ActionResult<{ officeId: string }>>;
   children: React.ReactNode;
 }
 
@@ -155,6 +164,64 @@ function SidebarBody({ officeName, roleLabel, sections, onNavigate, onClose }: P
   );
 }
 
+/**
+ * Troca de escritório (quem tem acesso a mais de um). O servidor reemite o cookie para o escolhido e a página recarrega
+ * inteira: nada do escritório anterior fica em cache no navegador.
+ */
+function OfficeSwitcher({ officeId, officeName, offices, switchOffice }: Pick<PortalShellProps, "officeId" | "officeName" | "offices" | "switchOffice">) {
+  const [switching, setSwitching] = React.useState<string | null>(null);
+  if (offices.length < 2) {
+    return (
+      <span className="truncate text-sm font-semibold text-foreground md:text-base" title={officeName}>
+        {officeName}
+      </span>
+    );
+  }
+  const choose = async (target: OfficeOption) => {
+    if (target.id === officeId || switching) return;
+    setSwitching(target.id);
+    const result = await switchOffice({ officeId: target.id });
+    if (!result.ok) {
+      setSwitching(null);
+      toast.error(result.error);
+      return;
+    }
+    // Carga completa (não navegação do cliente): nada do escritório anterior fica no cache do roteador.
+    window.location.replace(new URL(PORTAL_HOME, window.location.origin).href);
+  };
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        className="inline-flex min-h-11 min-w-0 items-center gap-2 rounded-lg px-2 text-left hover:bg-surface-hover focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        aria-label={`Escritório ativo: ${officeName}. Trocar de escritório`}
+      >
+        <span className="truncate text-sm font-semibold text-foreground md:text-base">{switching ? "Trocando de escritório…" : officeName}</span>
+        <ChevronsUpDown className="size-4 shrink-0 text-muted" aria-hidden />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" className="w-72">
+        <DropdownMenuLabel>Seus escritórios</DropdownMenuLabel>
+        <DropdownMenuSeparator />
+        {offices.map((o) => (
+          <DropdownMenuItem
+            key={o.id}
+            disabled={Boolean(switching)}
+            onSelect={(e) => {
+              e.preventDefault();
+              void choose(o);
+            }}
+          >
+            {o.id === officeId ? <Check aria-hidden /> : <Building2 aria-hidden />}
+            <span className="min-w-0 flex-1">
+              <span className="block truncate">{o.name}</span>
+              <span className="block text-xs text-muted">{o.pending ? `${o.roleLabel} · convite novo` : o.roleLabel}</span>
+            </span>
+          </DropdownMenuItem>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
 function UserMenu({ userName, userEmail, roleLabel }: Pick<PortalShellProps, "userName" | "userEmail" | "roleLabel">) {
   const router = useRouter();
   const [leaving, setLeaving] = React.useState(false);
@@ -200,7 +267,7 @@ function UserMenu({ userName, userEmail, roleLabel }: Pick<PortalShellProps, "us
   );
 }
 
-export function PortalShell({ officeName, userName, userEmail, roleLabel, sections, children }: PortalShellProps) {
+export function PortalShell({ officeId, officeName, userName, userEmail, roleLabel, sections, offices, switchOffice, children }: PortalShellProps) {
   const [mobileOpen, setMobileOpen] = React.useState(false);
   return (
     <div className="min-h-dvh bg-canvas">
@@ -223,9 +290,7 @@ export function PortalShell({ officeName, userName, userEmail, roleLabel, sectio
             <button type="button" onClick={() => setMobileOpen(true)} className="inline-flex size-11 items-center justify-center rounded-lg text-foreground hover:bg-surface-hover md:hidden" aria-label="Abrir o menu">
               <Menu className="size-5" aria-hidden />
             </button>
-            <span className="truncate text-sm font-semibold text-foreground md:text-base" title={officeName}>
-              {officeName}
-            </span>
+            <OfficeSwitcher officeId={officeId} officeName={officeName} offices={offices} switchOffice={switchOffice} />
           </div>
           <UserMenu userName={userName} userEmail={userEmail} roleLabel={roleLabel} />
         </header>

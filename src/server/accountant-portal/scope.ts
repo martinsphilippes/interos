@@ -7,12 +7,12 @@
  * (eslint.config.mjs) recusa `db`/`docdb` no resto de src/server/accountant-portal e qualquer `@/server/*` fora daqui
  * e da sessão do parceiro nas telas e componentes do portal.
  */
-import type { BaseEntity } from "@/domain/types";
+import type { BaseEntity, Client } from "@/domain/types";
 import { COLLECTIONS } from "@/domain/types";
-import type { PartnerRole } from "@/domain/partners/types";
+import { clientLinkId, type PartnerClientLink, type PartnerLinkCategory, type PartnerMembership, type PartnerMembershipStatus, type PartnerRole, type PartnerUser } from "@/domain/partners/types";
 import type { PortalSubmoduleKey } from "@/domain/partners/submodules";
 import type { PartnerContext } from "../auth/partner-session";
-import { getById, list, type ListOptions } from "../db";
+import { getById, getManyByIds, list, type ListOptions } from "../db";
 
 /** Escopo de dados da requisição do parceiro. Nunca vem do navegador. */
 export interface PortalScope {
@@ -42,4 +42,65 @@ export async function listOwn<T extends OfficeOwned>(name: OfficeOwnedCollection
 export async function getOwn<T extends OfficeOwned>(name: OfficeOwnedCollection, scope: PortalScope, id: string): Promise<T | null> {
   const doc = await getById<T>(name, id);
   return doc && doc.officeId === scope.officeId ? doc : null;
+}
+
+// ---------------------------------------------------------------------------
+// Equipe do escritório
+// ---------------------------------------------------------------------------
+
+/** Pessoa do escritório como o portal a mostra: só nome e e-mail (nada de sessão, corte ou atividade em outros escritórios). */
+export interface OfficePerson {
+  membership: PartnerMembership;
+  person: Pick<PartnerUser, "id" | "name" | "email">;
+}
+
+/** Pessoas com vínculo no escritório ativo (por padrão, ativos e convidados). */
+export async function listOfficePeople(scope: PortalScope, statuses: readonly PartnerMembershipStatus[] = ["ativo", "convidado"]): Promise<OfficePerson[]> {
+  const memberships = await listOwn<PartnerMembership>(COLLECTIONS.partnerMemberships, scope, [["status", "in", [...statuses]]]);
+  const people = await getManyByIds<PartnerUser>(COLLECTIONS.partnerUsers, memberships.map((m) => m.partnerUserId));
+  return memberships.flatMap((membership) => {
+    const p = people.get(membership.partnerUserId);
+    return p ? [{ membership, person: { id: p.id, name: p.name, email: p.email } }] : [];
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Carteira (regra 3: só cliente com vínculo ATIVO e a categoria autorizada)
+// ---------------------------------------------------------------------------
+
+/** O vínculo vale para a categoria: ativo e com a categoria autorizada. */
+export function linkAllows(link: Pick<PartnerClientLink, "status" | "grants">, category: PartnerLinkCategory): boolean {
+  return link.status === "ativo" && (link.grants ?? []).some((g) => g.category === category);
+}
+
+/** Ids dos clientes da carteira com vínculo ativo que autoriza a categoria. */
+export async function linkedClientIds(scope: PortalScope, category: PartnerLinkCategory): Promise<string[]> {
+  const links = await listOwn<PartnerClientLink>(COLLECTIONS.partnerClientLinks, scope, [["status", "==", "ativo"]]);
+  return links.filter((l) => linkAllows(l, category)).map((l) => l.clientId);
+}
+
+/** Vínculo do cliente com o escritório ativo, se vale para a categoria; senão null ("não encontrado"). */
+export async function clientLinkFor(scope: PortalScope, clientId: string, category: PartnerLinkCategory): Promise<PartnerClientLink | null> {
+  const link = await getOwn<PartnerClientLink>(COLLECTIONS.partnerClientLinks, scope, clientLinkId(scope.officeId, clientId));
+  if (!link || link.clientId !== clientId || !linkAllows(link, category)) return null;
+  return link;
+}
+
+/** Resumo de cliente que o portal pode mostrar (nunca o documento interno inteiro). */
+export interface LinkedClientSummary {
+  id: string;
+  tradeName: string;
+  document?: string;
+}
+
+/** Clientes da carteira para a categoria, só com nome e documento, em ordem de nome. */
+export async function linkedClientSummaries(scope: PortalScope, category: PartnerLinkCategory): Promise<LinkedClientSummary[]> {
+  const ids = await linkedClientIds(scope, category);
+  const clients = await getManyByIds<Client>(COLLECTIONS.clients, ids);
+  return ids
+    .flatMap((id) => {
+      const c = clients.get(id);
+      return c ? [{ id: c.id, tradeName: c.tradeName, document: c.document }] : [];
+    })
+    .sort((a, b) => a.tradeName.localeCompare(b.tradeName, "pt-BR"));
 }

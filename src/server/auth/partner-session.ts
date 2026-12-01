@@ -31,6 +31,8 @@ import type { SessionVia } from "./session-lock";
 import { PARTNER_SESSION_COOKIE, PARTNER_SESSION_DAYS, decodePartnerSession, encodePartnerSession, partnerSessionAllowed } from "./partner-session-token";
 
 export { PARTNER_SESSION_COOKIE } from "./partner-session-token";
+/** Fachada de autorização do portal: telas e ações do portal importam daqui (nunca de ./session ou ./permissions). */
+export { canPortal } from "./permissions";
 
 /** Contexto da requisição do parceiro: tudo já conferido no servidor. Nada aqui vem do navegador. */
 export interface PartnerContext {
@@ -43,6 +45,10 @@ export interface PartnerContext {
   permissions: EffectivePermissions;
   /** Como a sessão foi criada (`auth` em produção, sempre). */
   via: SessionVia;
+  /** Hora da sessão (início da entrada): a troca de escritório reemite o cookie com ela, sem "rejuvenescer" a sessão. */
+  issuedAtMs: number;
+  /** A pessoa pediu para lembrar o acesso (cookie persistente). */
+  remember: boolean;
 }
 
 const UNAVAILABLE = "Sistema temporariamente indisponível. Tente novamente em alguns minutos.";
@@ -63,7 +69,7 @@ export async function createPartnerSession(uid: string, oid: string, options: { 
   const issuedMs = Math.min(options.issuedAtMs ?? now, now);
   // Um público por navegador: a sessão do parceiro apaga a interna (e vice-versa, session.ts).
   store.delete(SESSION_COOKIE);
-  store.set(PARTNER_SESSION_COOKIE, encodePartnerSession(uid, oid, options.via, issuedMs), {
+  store.set(PARTNER_SESSION_COOKIE, encodePartnerSession(uid, oid, options.via, issuedMs, options.remember !== false), {
     httpOnly: true,
     secure: process.env.NODE_ENV === "production",
     sameSite: "lax",
@@ -105,7 +111,7 @@ export const getCurrentPartner = cache(async (): Promise<PartnerContext | null> 
   if (!office || office.status !== "ativo") return null;
   const submodules = effectiveSubmodules(office.submodules);
   const permissions = resolvePartnerPermissions({ id: user.id, role: membership.role, submodules });
-  return { user, office, membership, role: membership.role, submodules, permissions, via: session.via };
+  return { user, office, membership, role: membership.role, submodules, permissions, via: session.via, issuedAtMs: session.iatMs, remember: session.rem !== false };
 });
 
 /** Exige sessão válida do parceiro; sem ela, o login (o proxy apaga os cookies inválidos). */

@@ -44,7 +44,9 @@ vi.mock("@/server/db", () => ({
   col: (name: string) => ({ doc: (id: string) => ({ name, id }) }),
   getById: vi.fn(async (name: string, id: string) => table(name).get(id) ?? null),
   list: vi.fn(async (name: string, options: { where?: [string, string, unknown][] } = {}) =>
-    [...table(name).values()].filter((d) => (options.where ?? []).every(([field, op, value]) => op === "==" && d[field] === value)),
+    [...table(name).values()].filter((d) =>
+      (options.where ?? []).every(([field, op, value]) => (op === "==" ? d[field] === value : op === "in" ? (value as unknown[]).includes(d[field]) : false)),
+    ),
   ),
   getManyByIds: vi.fn(async (name: string, ids: string[]) => new Map(ids.filter((id) => table(name).has(id)).map((id) => [id, table(name).get(id)!]))),
   update: vi.fn(async (name: string, id: string, data: Record<string, unknown>) => {
@@ -71,6 +73,23 @@ vi.mock("@/server/auth/session-revocation", () => ({
     return cut;
   }),
 }));
+/** Aceite do convite na entrada: o real (transação + evento) é provado no banco (partners.dbtest.ts). */
+const activations: string[][] = [];
+vi.mock("@/server/partners/offices", async () => {
+  const actual = await vi.importActual<typeof import("@/server/partners/offices")>("@/server/partners/offices");
+  return {
+    ...actual,
+    activateInvitedMemberships: vi.fn(async (_person: unknown, choices: { membership: { id: string; status: string } }[]) => {
+      const ids = choices.filter((c) => c.membership.status === "convidado").map((c) => c.membership.id);
+      for (const id of ids) {
+        const doc = table("partner_memberships").get(id);
+        if (doc) table("partner_memberships").set(id, { ...doc, status: "ativo" });
+      }
+      activations.push(ids);
+      return ids;
+    }),
+  };
+});
 vi.mock("@/server/auth/supabase-identity", async () => {
   // Real: enteredByEmailLink e IdentityError. Simulado: a ida ao Supabase ("token-de-<uid>[#método]").
   const actual = await vi.importActual<typeof import("@/server/auth/supabase-identity")>("@/server/auth/supabase-identity");
@@ -115,6 +134,7 @@ beforeEach(() => {
   jar.clear();
   updates.length = 0;
   revocations.length = 0;
+  activations.length = 0;
   revocation.forcedCutMs = null;
   addOffice("off_a", "Alfa Contabilidade");
   addOffice("off_b", "Beta Contábil");
@@ -156,7 +176,6 @@ describe("entrada da pessoa do portal", () => {
     ["pessoa desativada", () => addPartner("pu_ana", { active: false }), /desativado/],
     ["pessoa inexistente em partner_users", () => table("partner_users").delete("pu_ana"), /desativado/],
     ["vínculo suspenso", () => link("off_a", "pu_ana", "suspenso"), /nenhum escritório ativo/],
-    ["vínculo só convidado", () => link("off_a", "pu_ana", "convidado"), /nenhum escritório ativo/],
     ["escritório suspenso", () => addOffice("off_a", "Alfa Contabilidade", "suspenso"), /nenhum escritório ativo/],
     ["escritório em implantação", () => addOffice("off_a", "Alfa Contabilidade", "implantacao"), /nenhum escritório ativo/],
   ];
@@ -170,6 +189,23 @@ describe("entrada da pessoa do portal", () => {
       expect(jar.has(session.SESSION_COOKIE)).toBe(false);
     });
   }
+
+  it("convite pendente: a primeira entrada aceita o convite (vínculo convidado → ativo) e entra no escritório", async () => {
+    link("off_a", "pu_ana", "convidado");
+    const { status } = await login("token-de-pu_ana");
+    expect(status).toBe(200);
+    expect(activations).toEqual([["off_a__pu_ana"]]);
+    expect(partnerCookie()?.oid).toBe("off_a");
+  });
+
+  it("convite em escritório que não está ativo não conta: sem escritório, sem cookie e sem aceite", async () => {
+    link("off_a", "pu_ana", "convidado");
+    addOffice("off_a", "Alfa Contabilidade", "implantacao");
+    const { status } = await login("token-de-pu_ana");
+    expect(status).toBe(403);
+    expect(activations).toEqual([]);
+    expect(jar.has(token.PARTNER_SESSION_COOKIE)).toBe(false);
+  });
 
   it("identidade sem o prefixo do portal e fora de users: recusa como login sem acesso (nunca vira parceiro)", async () => {
     const { status } = await login("token-de-alguem_sem_cadastro");

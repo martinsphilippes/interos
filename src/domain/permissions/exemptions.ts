@@ -94,6 +94,11 @@ export const EXEMPTIONS = [
     reason: "Pré-login (sem sessão), chamado por login-form.tsx:137. Guarda real = isDemoMode()/NEXT_PUBLIC_DEMO_MODE (auth/demo.ts:12-14, 37); cria a sessão de qualquer usuário ativo, inclusive admin, marcada como 'demo' no cookie: essa sessão fica sem o ERP e sem gestão de logins/papéis/perfis (src/server/auth/session-lock.ts). /api/health deve informar demoMode (A0).",
   },
   {
+    target: "src/server/auth/demo-actions.ts#demoPartnerSignInAction",
+    kind: "action",
+    reason: "Pré-login do Portal do Contador (sem sessão), só fora de produção: partnerQuickAccessEnabled() = NEXT_PUBLIC_DEMO_MODE e NODE_ENV diferente de production (auth/demo.ts). Cria o cookie do parceiro marcado 'demo', que em produção nunca vale (partner-session-token.ts#partnerSessionAllowed).",
+  },
+  {
     target: "src/app/api/auth/session/route.ts#POST",
     kind: "api",
     // Hoje: verifyIdToken (l.47) + rejectionFor (l.17-36: doc existe e active !== false) → 403/401 JSON

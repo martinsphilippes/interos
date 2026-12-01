@@ -1,7 +1,8 @@
 # Portal do Contador — Matriz mock × existente
 
-Situação (01/12/2026): fundação parte 1 entregue (Visão geral com o bloco do escritório, Perfil e segurança, sessão,
-guardas e coleções). Esta matriz é mantida até a entrega (spec §4, item 5, e §5): cada PR de submódulo atualiza as
+Situação (01/12/2026): fundação entregue (partes 1 e 2: Visão geral com o bloco do escritório, Perfil e segurança,
+Equipe, seletor de escritório, Administração › Parceiros, convites, carteira com categorias, sessão, guardas e
+coleções). Esta matriz é mantida até a entrega (spec §4, item 5, e §5): cada PR de submódulo atualiza as
 linhas que tocou. Status `entregue` = a linha já está no Interos.
 
 Como ler:
@@ -48,8 +49,8 @@ tem, com arquivo:linha) e `03-especificacao.md` (chaves, rotas e submódulos).
 | Download XMLs | `/accountant/notas/reports/xml` | `/portal-contador/notas/xml` | `notas-dados` | ERP (pacote mensal existe só como tela e serviço) | ERP P3, P4; D-N8 |
 | Configurar senha | `/accountant/notas/settings/password` | `/portal-contador/perfil` (card Segurança: troca pelo link do e-mail) | `escritorio` | Supabase Auth (senha do próprio portal) | entregue |
 | Perfil | menu do usuário | `/portal-contador/perfil` | `escritorio` | `partner_users` | entregue (dados, escritório e função; edição pelo responsável na parte 2) |
-| Equipe do escritório | não existe no mock | `/portal-contador/equipe` | `escritorio` | `partner_memberships` | fundação, se D-A1 |
-| Administração › Parceiros (interno) | não existe no mock | `/admin/parceiros` | módulo interno `admin` | `partner_offices`, `partner_users`, `partner_memberships`, `partner_client_links` | fundação |
+| Equipe do escritório | não existe no mock | `/portal-contador/equipe` | `escritorio` | `partner_memberships` | entregue (D-A1: o responsável convida, muda a função e desliga) |
+| Administração › Parceiros (interno) | não existe no mock | `/admin/parceiros` e `/admin/parceiros/[id]` | módulo interno `admin` | `partner_offices`, `partner_users`, `partner_memberships`, `partner_client_links` | entregue |
 
 ---
 
@@ -62,9 +63,9 @@ tem, com arquivo:linha) e `03-especificacao.md` (chaves, rotas e submódulos).
 | Login por e-mail e senha | Interos (`/login`, Supabase Auth) | complementar | Interos | destino por público decidido no servidor |
 | Login com Microsoft | Interos (provedor `azure`) | decisão D-A4 | — | depende do aplicativo no Entra ID aceitar contas de fora |
 | Primeiro acesso e recuperação de senha | Interos (`/ativar-conta`, `/redefinir-senha`) | complementar | Interos | hoje vão fixos para `/meu-dia` |
-| Convite | nenhum (só senha digitada pelo administrador) | implementar | spec §1 | login sem senha + mensagem pelos canais do `sendOrRecord` |
-| Desligamento e revogação | Interos (usuário inteiro) | complementar | spec §1 | revogação por vínculo, conferida a cada requisição |
-| Escritório ativo e seletor | nenhum | implementar | spec §1 | cookie do parceiro com `oid`, autoridade no vínculo |
+| Convite | nenhum (só senha digitada pelo administrador) | implementado | spec §1 | login sem senha + mensagem pelo `sendOrRecord`; a primeira entrada aceita o convite |
+| Desligamento e revogação | Interos (usuário inteiro) | implementado | spec §1 | revogação por vínculo, conferida a cada requisição; sem vínculo restante, pessoa e login desativados |
+| Escritório ativo e seletor | nenhum | implementado | spec §1 | cookie do parceiro com `oid`, autoridade no vínculo; troca sem renovar a sessão |
 | Pessoa com vários escritórios | ERP (escritório ↔ equipe) | implementar no Interos | spec §1 | o ERP não expõe por API |
 | Funções responsável, operador, consulta | nenhum | implementar | spec §1 | regra `partnerRole` no catálogo |
 | Shell (menu, cabeçalho, menu do usuário) | Interos (`AppShell`) | complementar | design system | shell próprio; reaproveita só componentes de apresentação |

@@ -1,5 +1,7 @@
 import type { Metadata } from "next";
 import { requirePartner } from "@/server/auth/partner-session";
+import { listSwitchableOffices } from "@/server/accountant-portal/offices";
+import { switchOfficeAction } from "@/server/accountant-portal/session-actions";
 import { derivePortalNavigation } from "@/domain/partners/navigation";
 import { PARTNER_ROLE_LABELS } from "@/domain/partners/types";
 import { PortalShell } from "@/components/portal-contador/portal-shell";
@@ -17,8 +19,18 @@ export const metadata: Metadata = {
 export default async function PortalContadorLayout({ children }: { children: React.ReactNode }) {
   const ctx = await requirePartner();
   const sections = derivePortalNavigation((key) => ctx.permissions.has(key));
+  const offices = await listSwitchableOffices(ctx);
   return (
-    <PortalShell officeName={ctx.office.name} userName={ctx.user.name} userEmail={ctx.user.email} roleLabel={PARTNER_ROLE_LABELS[ctx.role]} sections={sections}>
+    <PortalShell
+      officeId={ctx.office.id}
+      officeName={ctx.office.name}
+      userName={ctx.user.name}
+      userEmail={ctx.user.email}
+      roleLabel={PARTNER_ROLE_LABELS[ctx.role]}
+      sections={sections}
+      offices={offices}
+      switchOffice={switchOfficeAction}
+    >
       {children}
     </PortalShell>
   );

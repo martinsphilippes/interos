@@ -1,0 +1,162 @@
+import "server-only";
+/**
+ * Administração › Parceiros — leituras (servidor). A página chama requireScreen("admin.parceiros") antes de qualquer
+ * leitura. Volume pequeno (dezenas de escritórios): lê as coleções do portal e agrega em memória.
+ */
+import { COLLECTIONS, type Client, type DomainEvent, type User } from "@/domain/types";
+import { effectiveSubmodules, type PortalSubmoduleKey } from "@/domain/partners/submodules";
+import type { PartnerClientLink, PartnerMembership, PartnerOffice, PartnerUser } from "@/domain/partners/types";
+import { TEAM_STATUSES, sortTeam, type TeamMemberView } from "@/domain/partners/team";
+import { getById, getManyByIds, list } from "../db";
+
+export interface PartnerOfficeRow {
+  id: string;
+  name: string;
+  legalName?: string;
+  document: string;
+  status: PartnerOffice["status"];
+  submodules: PortalSubmoduleKey[];
+  activeMembers: number;
+  invitedMembers: number;
+  activeClients: number;
+  salesRepName?: string;
+  createdAt: string;
+}
+
+export interface PartnerOfficesOverview {
+  rows: PartnerOfficeRow[];
+  totals: { activeOffices: number; activePeople: number; pendingInvites: number; activeClients: number };
+}
+
+export async function listPartnerOfficesForAdmin(): Promise<PartnerOfficesOverview> {
+  const [offices, memberships, links] = await Promise.all([
+    list<PartnerOffice>(COLLECTIONS.partnerOffices),
+    list<PartnerMembership>(COLLECTIONS.partnerMemberships, { where: [["status", "in", [...TEAM_STATUSES]]] }),
+    list<PartnerClientLink>(COLLECTIONS.partnerClientLinks, { where: [["status", "==", "ativo"]] }),
+  ]);
+  const reps = await getManyByIds<User>(COLLECTIONS.users, offices.map((o) => o.salesRepId ?? "").filter(Boolean));
+  const rows = offices
+    .map((o) => ({
+      id: o.id,
+      name: o.name,
+      legalName: o.legalName,
+      document: o.document,
+      status: o.status,
+      submodules: [...effectiveSubmodules(o.submodules)],
+      activeMembers: memberships.filter((m) => m.officeId === o.id && m.status === "ativo").length,
+      invitedMembers: memberships.filter((m) => m.officeId === o.id && m.status === "convidado").length,
+      activeClients: links.filter((l) => l.officeId === o.id).length,
+      salesRepName: o.salesRepId ? reps.get(o.salesRepId)?.name : undefined,
+      createdAt: o.createdAt,
+    }))
+    .sort((a, b) => a.name.localeCompare(b.name, "pt-BR"));
+  const activeIds = new Set(rows.filter((r) => r.status === "ativo").map((r) => r.id));
+  return {
+    rows,
+    totals: {
+      activeOffices: activeIds.size,
+      activePeople: new Set(memberships.filter((m) => m.status === "ativo" && activeIds.has(m.officeId)).map((m) => m.partnerUserId)).size,
+      pendingInvites: memberships.filter((m) => m.status === "convidado").length,
+      activeClients: links.filter((l) => activeIds.has(l.officeId)).length,
+    },
+  };
+}
+
+export interface PartnerLinkRow {
+  clientId: string;
+  clientName: string;
+  clientDocument?: string;
+  status: PartnerClientLink["status"];
+  origin: PartnerClientLink["origin"];
+  grants: PartnerClientLink["grants"];
+  startedAt: string;
+  endedAt?: string;
+  endReason?: string;
+}
+
+export interface PartnerHistoryRow {
+  id: string;
+  type: DomainEvent["type"];
+  title: string;
+  description?: string;
+  actorName: string;
+  actorKind?: string;
+  occurredAt: string;
+}
+
+export interface PartnerOfficeDetail {
+  office: PartnerOffice;
+  salesRepName?: string;
+  team: TeamMemberView[];
+  /** Desligados e suspensos (histórico da equipe). */
+  formerTeam: TeamMemberView[];
+  links: PartnerLinkRow[];
+  history: PartnerHistoryRow[];
+}
+
+export async function getPartnerOfficeDetail(id: string): Promise<PartnerOfficeDetail | null> {
+  const office = await getById<PartnerOffice>(COLLECTIONS.partnerOffices, id);
+  if (!office) return null;
+  const [memberships, links, events, rep] = await Promise.all([
+    list<PartnerMembership>(COLLECTIONS.partnerMemberships, { where: [["officeId", "==", id]] }),
+    list<PartnerClientLink>(COLLECTIONS.partnerClientLinks, { where: [["officeId", "==", id]] }),
+    list<DomainEvent>(COLLECTIONS.events, {
+      where: [
+        ["entityType", "==", "partner_office"],
+        ["entityId", "==", id],
+      ],
+    }),
+    office.salesRepId ? getById<User>(COLLECTIONS.users, office.salesRepId) : Promise.resolve(null),
+  ]);
+  const [people, clients] = await Promise.all([
+    getManyByIds<PartnerUser>(COLLECTIONS.partnerUsers, memberships.map((m) => m.partnerUserId)),
+    getManyByIds<Client>(COLLECTIONS.clients, links.map((l) => l.clientId)),
+  ]);
+  const view = (m: PartnerMembership): TeamMemberView => {
+    const p = people.get(m.partnerUserId);
+    return { partnerUserId: m.partnerUserId, name: p?.name ?? "(pessoa removida)", email: p?.email ?? "", role: m.role, status: m.status, invitedAt: m.invitedAt, activatedAt: m.activatedAt, lastLoginAt: p?.lastLoginAt };
+  };
+  const current = memberships.filter((m) => TEAM_STATUSES.includes(m.status));
+  const former = memberships.filter((m) => !TEAM_STATUSES.includes(m.status));
+  const linkOrder: Record<PartnerClientLink["status"], number> = { ativo: 0, pendente: 1, suspenso: 2, encerrado: 3 };
+  return {
+    office,
+    salesRepName: rep?.name,
+    team: sortTeam(current.map(view)),
+    formerTeam: sortTeam(former.map(view)),
+    links: links
+      .map((l) => {
+        const c = clients.get(l.clientId);
+        return { clientId: l.clientId, clientName: c?.tradeName ?? "(cliente removido)", clientDocument: c?.document, status: l.status, origin: l.origin, grants: l.grants ?? [], startedAt: l.startedAt, endedAt: l.endedAt, endReason: l.endReason };
+      })
+      .sort((a, b) => linkOrder[a.status] - linkOrder[b.status] || a.clientName.localeCompare(b.clientName, "pt-BR")),
+    history: events
+      .sort((a, b) => b.occurredAt.localeCompare(a.occurredAt))
+      .slice(0, 200)
+      .map((e) => ({ id: e.id, type: e.type, title: e.title, description: e.description, actorName: e.actorName, actorKind: typeof e.payload?.actorKind === "string" ? e.payload.actorKind : undefined, occurredAt: e.occurredAt })),
+  };
+}
+
+export interface Option {
+  id: string;
+  label: string;
+  hint?: string;
+}
+
+/** Vendedores para o campo "vendedor responsável": usuários ativos do departamento de Vendas. */
+export async function listSalesRepOptions(): Promise<Option[]> {
+  const users = await list<User>(COLLECTIONS.users, { where: [["active", "==", true]] });
+  return users
+    .filter((u) => u.departmentId === "vendas" || u.role === "vendas")
+    .map((u) => ({ id: u.id, label: u.name, hint: u.jobTitle }))
+    .sort((a, b) => a.label.localeCompare(b.label, "pt-BR"));
+}
+
+/** Clientes que podem entrar na carteira (fora os cancelados), no formato do seletor de cliente. */
+export async function listClientOptionsForPortfolio(): Promise<{ id: string; tradeName: string; status: string; document?: string }[]> {
+  const clients = await list<Client>(COLLECTIONS.clients);
+  return clients
+    .filter((c) => c.status !== "cancelado")
+    .map((c) => ({ id: c.id, tradeName: c.tradeName, status: c.status, document: c.document }))
+    .sort((a, b) => a.tradeName.localeCompare(b.tradeName, "pt-BR"));
+}

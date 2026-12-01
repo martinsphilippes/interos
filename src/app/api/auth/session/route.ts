@@ -4,7 +4,7 @@ import { clearSession, createSession } from "@/server/auth/session";
 import { clearPartnerSession, createPartnerSession } from "@/server/auth/partner-session";
 import { IdentityError, enteredByEmailLink, verifyAccessToken, type VerifiedIdentity } from "@/server/auth/supabase-identity";
 import { revokeSessionsBefore } from "@/server/auth/session-revocation";
-import { activeOfficesOf, pickOffice } from "@/server/partners/offices";
+import { activateInvitedMemberships, loginOfficesOf, pickOffice } from "@/server/partners/offices";
 import { getById, list, update } from "@/server/db";
 import { COLLECTIONS, type User } from "@/domain/types";
 import { safeNextFor } from "@/domain/partners/redirects";
@@ -103,18 +103,21 @@ export async function POST(request: Request) {
 }
 
 /**
- * Entrada de uma pessoa do Portal do Contador: pessoa ativa, ao menos um vínculo ativo num escritório ativo, o mesmo
- * corte de sessões da equipe interna (entrada por link de e-mail ou tela de nova senha) e cookie próprio com o
- * escritório escolhido (o último usado, se ainda vale). Sessão marcada como login verificado.
+ * Entrada de uma pessoa do Portal do Contador: pessoa ativa, ao menos um vínculo ativo ou convidado num escritório
+ * ativo, o mesmo corte de sessões da equipe interna (entrada por link de e-mail ou tela de nova senha) e cookie próprio
+ * com o escritório escolhido (o último usado, se ainda vale). A primeira entrada aceita os convites (vínculo convidado
+ * → ativo). Sessão marcada como login verificado.
  */
 async function enterPartner(identity: VerifiedIdentity, body: SessionBody, startedMs: number): Promise<NextResponse> {
   const partner = await getById<PartnerUser>(COLLECTIONS.partnerUsers, identity.uid);
   if (!partner || partner.active !== true) return NextResponse.json({ error: PARTNER_INACTIVE, code: "not_linked" }, { status: 403 });
-  const choice = pickOffice(await activeOfficesOf(partner.id), partner.lastOfficeId);
+  const choices = await loginOfficesOf(partner.id);
+  const choice = pickOffice(choices, partner.lastOfficeId);
   if (!choice) return NextResponse.json({ error: PARTNER_NO_OFFICE, code: "not_linked" }, { status: 403 });
   const viaEmailLink = enteredByEmailLink(identity);
   const cutMs = viaEmailLink || body.revokeOtherSessions ? await revokeSessionsBefore(partner.id, startedMs, COLLECTIONS.partnerUsers) : Date.parse(partner.sessionsRevokedAt ?? "") || 0;
   if (cutMs > startedMs) return NextResponse.json({ error: SESSIONS_JUST_REVOKED, code: "sessions_revoked" }, { status: 409 });
+  await activateInvitedMemberships(partner, choices);
   await createPartnerSession(partner.id, choice.office.id, { via: "auth", remember: body.remember, issuedAtMs: startedMs });
   try {
     await update<PartnerUser>(COLLECTIONS.partnerUsers, partner.id, { lastLoginAt: new Date().toISOString(), lastOfficeId: choice.office.id });

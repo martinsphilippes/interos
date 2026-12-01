@@ -2,8 +2,8 @@
 
 Situação (01/12/2026): **desenho do isolamento (seção 1) e mapa de submódulos (seção 2) aprovados** pelo dono do produto.
 Decisões tomadas: D2, D-A1, D-A2 (funções fixas) e D13 (ordem recomendada dos submódulos); as demais decisões da seção 4
-seguem abertas e não bloqueiam a fundação. Implementado: fundação parte 1 (seção 8, PR 2); o resumo técnico está em
-`docs/arquitetura.md`, seção "Portal do Contador".
+seguem abertas e não bloqueiam a fundação. Implementado: a fundação inteira (seção 8, PRs 2 e 3); o resumo técnico está
+em `docs/arquitetura.md`, seção "Portal do Contador". Próximo: o submódulo Carteira e indicações (D13, item 2).
 
 Fontes: requisitos em `00-prompt-original.md` (citado como "spec §N"); o que o mock mostra em `01-inventario-mock.md`;
 tela a tela, o que já existe, em `02-matriz-mock-x-existente.md`; o que o código tem, com evidência arquivo:linha, em
@@ -319,7 +319,8 @@ Funções do vínculo pessoa ↔ escritório, padrão [PROPOSTA]:
 
 Invariantes do portal [PROPOSTA], no molde dos I1–I6 internos e avaliados no estado resultante:
 
-- **P1** todo escritório ativo tem ao menos um responsável ativo;
+- **P1** todo escritório ativo tem ao menos um responsável ativo (implementado contando também o convidado: ele só
+  entra com o escritório ativo, e a primeira entrada aceita o convite — sem isso, o primeiro escritório nunca ativaria);
 - **P2** ninguém muda a própria função nem desativa o próprio vínculo;
 - **P3** `contador.acessar` e `contador.visao-geral.ver` não podem ser negados a vínculo ativo (destino de acesso
   negado);
@@ -561,7 +562,7 @@ Portal: módulo `contador`, telas `contador.visao-geral`, `contador.perfil`, `co
 gestão comercial por ajuste de perfil.
 
 ### 6.8 Estrutura do banco de dados
-Migration nova `supabase/migrations/20261130000000_portal_contador.sql`, com `select interos.create_doc_table(…)` para
+Migration nova `supabase/migrations/20261201000000_portal_contador.sql`, com `select interos.create_doc_table(…)` para
 quatro coleções, todas em `COLLECTIONS`:
 
 | Coleção | Id | Campos principais |
