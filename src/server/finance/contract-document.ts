@@ -312,7 +312,9 @@ export function contractPdf(data: ContractDocumentData): Promise<{ buffer: Buffe
     row(cols.map((x) => x.label), true);
     for (const i of c.items) {
       const n = netItem(i);
-      row([`${i.productName}${i.discountPct ? ` (desconto ${i.discountPct}%)` : ""}`, String(i.quantity), money(n.setupTotal), money(n.monthlyTotal), money(n.hardwareTotal)]);
+      // Pacote do ERP (seção 7.9): os módulos vendidos aparecem no item, como foram vendidos.
+      const modules = i.erp?.unitNames.length ? `\nMódulos: ${i.erp.unitNames.join(", ")}` : "";
+      row([`${i.productName}${i.discountPct ? ` (desconto ${i.discountPct}%)` : ""}${modules}`, String(i.quantity), money(n.setupTotal), money(n.monthlyTotal), money(n.hardwareTotal)]);
     }
     if (c.items.length === 0) row(["Nenhum item", "", "", "", ""]);
     doc.moveDown(0.5);

@@ -5,7 +5,7 @@ import "server-only";
  * escreve o documento dentro de uma transação (a leitura trava o documento: duas versões criadas ao mesmo tempo não
  * recebem o mesmo número nem se intercalam) e registra o antes e o depois em um evento de auditoria.
  */
-import { COLLECTIONS } from "@/domain/types";
+import { COLLECTIONS, type Product } from "@/domain/types";
 import { compareCodes, type ErpCatalogIndex } from "@/domain/erp/catalog";
 import {
   appendVersion,
@@ -19,6 +19,7 @@ import {
   versionAt,
   type Actor,
   type CommercialModule,
+  type PackagePartnerSale,
   type PackageVersion,
   type PriceVersion,
   type ProductPackage,
@@ -26,13 +27,13 @@ import {
 import { packageUnitProblems, type QuoteUnit } from "@/domain/products/quote";
 import { normalizeSearch } from "@/domain/erp/catalog";
 import { dateKey, formatCurrency, formatDateKey } from "@/lib/format";
-import { col, list, newId, nowIso, ORG_ID, stripUndefined, txGetOwn } from "@/server/db";
+import { col, getById, list, newId, nowIso, ORG_ID, stripUndefined, txGetOwn } from "@/server/db";
 import { docdb, type Transaction } from "@/server/docdb";
 import { emitEvent } from "@/server/events";
 import { BusinessError } from "@/server/auth/error-classes";
 import type { DepartmentKey } from "@/domain/constants";
 import type { z } from "zod";
-import type { cancelPackageVersionSchema, cancelPriceSchema, createPackageSchema, packageVersionSchema, priceSchema, saveModuleSchema, updatePackageSchema } from "./schemas";
+import type { cancelPackageVersionSchema, cancelPriceSchema, createPackageSchema, packagePartnerSaleSchema, packageVersionSchema, priceSchema, saveModuleSchema, updatePackageSchema } from "./schemas";
 
 type ModuleDoc = CommercialModule & { organizationId: string };
 type PackageDoc = ProductPackage & { organizationId: string };
@@ -328,6 +329,46 @@ export async function updateProductPackage(input: z.output<typeof updatePackageS
     description: describeChanges(changes),
     department: eventDepartment(actor),
     payload: { packageId: r.after.id, changes },
+  });
+}
+
+/**
+ * Venda do pacote pelo Portal do Contador (seção 7.9; D9-V3, D9-V4). Ligada exige o produto do contrato: um produto ativo
+ * da categoria ERP do catálogo (dele vêm implantação, comissão e fiscal) [PROPOSTA: categoria ERP]. Auditado.
+ */
+export async function updatePackagePartnerSale(input: z.output<typeof packagePartnerSaleSchema>, actor: ProductActor): Promise<void> {
+  const productId = input.contractProductId?.trim() || null;
+  if (input.enabled) {
+    if (!productId) throw new BusinessError("Escolha o produto do contrato (o produto do catálogo que leva o pacote no contrato).");
+    const product = await getById<Product>(COLLECTIONS.products, productId);
+    if (!product || !product.active) throw new BusinessError("O produto do contrato precisa estar ativo no catálogo.");
+    if (product.category !== "erp") throw new BusinessError("O produto do contrato precisa ser da categoria ERP.");
+  }
+  const next: PackagePartnerSale = { enabled: input.enabled, contractProductId: productId, maxDiscountPct: Math.round(input.maxDiscountPct * 100) / 100 };
+  const now = nowIso();
+  let result: { before: PackageDoc; after: PackageDoc } | null = null;
+  await inTransaction(async (tx) => {
+    const doc = await readPackage(tx, input.id);
+    if (!doc) throw new BusinessError("Pacote não encontrado.");
+    const prev = doc.partnerSale;
+    if (prev && prev.enabled === next.enabled && (prev.contractProductId ?? null) === next.contractProductId && prev.maxDiscountPct === next.maxDiscountPct) return;
+    const after: PackageDoc = { ...doc, partnerSale: next, updatedAt: now, updatedBy: actorRef(actor) };
+    tx.set(packageRef(input.id), stripUndefined({ ...after, id: undefined }));
+    result = { before: doc, after };
+  });
+  const r = result as { before: PackageDoc; after: PackageDoc } | null;
+  if (!r) return;
+  const label = (v: PackagePartnerSale | undefined) => (v?.enabled ? `ligada (desconto até ${String(v.maxDiscountPct).replace(".", ",")}%)` : "desligada");
+  const changes: Record<string, { from: string; to: string }> = { "Venda pelo portal": { from: label(r.before.partnerSale), to: label(next) } };
+  if ((r.before.partnerSale?.contractProductId ?? null) !== next.contractProductId) changes["Produto do contrato"] = { from: r.before.partnerSale?.contractProductId ?? "—", to: next.contractProductId ?? "—" };
+  await safeEmit({
+    type: "product_package.updated",
+    actor: actorRef(actor),
+    entity: { type: "product_package", id: r.after.id },
+    title: `Pacote alterado: ${r.after.name}`,
+    description: describeChanges(changes),
+    department: eventDepartment(actor),
+    payload: { packageId: r.after.id, changes, partnerSale: next },
   });
 }
 

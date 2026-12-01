@@ -456,6 +456,102 @@ export async function createManualContract(input: { clientId: string; recurrence
   return contract;
 }
 
+export interface PartnerSaleContractInput {
+  clientId: string;
+  /** O item vendido (com o pacote do ERP em `erp`); desconto em `discountPct`. */
+  item: ProposalItem;
+  /** Quem assina pelo cliente (informado pelo escritório). */
+  signer: { name: string; email: string };
+  billingDay: number;
+  termMonths: number;
+  paymentMethod: NonNullable<Contract["paymentMethod"]>;
+  /** 1º vencimento (AAAA-MM-DD), opcional: sem ele, o Financeiro decide pelo dia de vencimento. */
+  firstDueDate?: string;
+  office: { id: string; name: string };
+  /** Pessoa do escritório que registrou a venda. */
+  sellerName: string;
+  notes?: string;
+}
+
+/**
+ * Venda pelo Portal do Contador (seção 7.9; D9-V1 a D9-V3): o contrato de sempre, sem passar pelo funil — "aguardando
+ * contrato", com quem assina pelo cliente e a Intercert da configuração de assinatura, o escritório no contrato
+ * (`partnerOfficeId`) e SEM vendedor interno (a comissão é só do escritório). Daí em diante o caminho é o do comercial:
+ * a tarefa "Emitir contrato e cobrança" do Financeiro, assinatura, cobrança, liberação e implantação; os produtos do
+ * cliente nascem em implantação.
+ */
+export async function createPartnerSaleContract(input: PartnerSaleContractInput, actor: UserRef): Promise<Contract> {
+  const client = await loadClient(input.clientId);
+  if (!isSignerEmail(input.signer.email)) throw new Error("E-mail de quem assina pelo cliente inválido");
+  if (input.signer.name.trim().length < 2) throw new Error("Informe quem assina pelo cliente");
+  if (!Number.isInteger(input.billingDay) || input.billingDay < 1 || input.billingDay > 28) throw new Error("Dia de vencimento entre 1 e 28");
+  if (!Number.isInteger(input.termMonths) || input.termMonths < 1 || input.termMonths > 60) throw new Error("Prazo do contrato entre 1 e 60 meses");
+  if (input.firstDueDate !== undefined) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(input.firstDueDate)) throw new Error("1º vencimento inválido");
+    if (input.firstDueDate < todayKey()) throw new Error("O 1º vencimento não pode ser no passado");
+  }
+  const net = proposalTotals([input.item]);
+  if (net.monthlyTotal <= 0 && net.setupTotal <= 0) throw new Error("O item vendido não tem valor");
+  const [financeManager, settings] = await Promise.all([getDepartmentManager("financeiro"), getSignatureSettings()]);
+  const label = `Venda pelo Portal do Contador · ${input.office.name} (${input.sellerName})`;
+  const contract = await create<Contract>(COLLECTIONS.contracts, {
+    clientId: client.id,
+    number: await nextContractNumber(),
+    version: 1,
+    status: "aguardando_contrato",
+    items: [input.item],
+    setupTotal: net.setupTotal,
+    monthlyTotal: net.monthlyTotal,
+    hardwareTotal: net.hardwareTotal,
+    billingDay: input.billingDay,
+    firstDueDate: input.firstDueDate ? dueIso(input.firstDueDate) : undefined,
+    recurrence: "mensal",
+    termMonths: input.termMonths,
+    paymentMethod: input.paymentMethod,
+    setupInstallments: 1,
+    implementationRequired: true,
+    signers: withCompanySigner([{ name: input.signer.name.trim(), email: input.signer.email.trim().toLowerCase(), role: "Contratante", status: "pendente" }], companySignerEntry(settings)),
+    partnerOfficeId: input.office.id,
+    partnerSellerName: input.sellerName,
+    financialStatus: "pendente",
+    ownerId: financeManager?.id ?? actor.id,
+    documentIds: [],
+    commercialNotes: input.notes?.trim() ? `${label} · ${input.notes.trim()}` : label,
+    createdBy: actor.id,
+  });
+  await emitEvent({
+    type: "contract.created",
+    actor,
+    clientId: client.id,
+    entity: { type: "contract", id: contract.id },
+    title: `Contrato ${contract.number} criado pela venda do escritório ${input.office.name} (aguardando contrato)`,
+    description: [contract.monthlyTotal > 0 ? `${formatCurrency(contract.monthlyTotal)}/mês` : null, contract.setupTotal > 0 ? `adesão ${formatCurrency(contract.setupTotal)}` : null, `${contract.termMonths} meses`, `vencimento dia ${contract.billingDay}`, input.item.productName].filter(Boolean).join(" · "),
+    department: "financeiro",
+    payload: { ownerId: contract.ownerId, number: contract.number, monthlyTotal: contract.monthlyTotal, setupTotal: contract.setupTotal, hardwareTotal: contract.hardwareTotal, source: "portal_contador", partnerOfficeId: input.office.id, actorKind: "parceiro" },
+  });
+  // Produtos do cliente em implantação, como no ganho da venda (o contrato é a fonte).
+  await syncClientProductsFromContract(contract, actor);
+  // A mesma tarefa do ganho da venda: o Financeiro confere, gera o documento e envia para assinatura (concluída na assinatura).
+  const holidays = await getHolidays();
+  await createTaskInternal(
+    {
+      title: `Emitir contrato e cobrança: ${client.tradeName}`,
+      description: `${label}. Contrato ${contract.number} aguardando geração do documento e assinatura; assinado por todos, esta tarefa é concluída e nasce a tarefa de gerar cobrança e liberar.`,
+      clientId: client.id,
+      assigneeId: financeManager?.id,
+      departmentId: "financeiro",
+      priority: "alta",
+      dueAt: addBusinessHours(new Date(), 8, holidays).toISOString(),
+      processType: "contract",
+      processId: contract.id,
+      origin: "evento",
+      checklist: ["Conferir dados de faturamento", "Gerar contrato e enviar para assinatura", "Acompanhar a assinatura (registrar com evidência)"],
+    },
+    actor,
+  );
+  return contract;
+}
+
 export interface SimpleSaleInput {
   clientId: string;
   /** O item vendido (líquido do desconto em `discountPct`; valores totais da linha). */
@@ -619,8 +715,9 @@ export async function updateContractItems(contractId: string, items: ContractIte
   const audit = auditChanges<Contract>(contract, next, ["items", "setupTotal", "monthlyTotal", "hardwareTotal"]);
   // D4: produtos do cliente acompanham os itens do contrato de venda enquanto não estão ativos.
   const synced = contract.opportunityId || (await list<ClientProduct>(COLLECTIONS.clientProducts, { where: [["contractId", "==", contract.id]] })).length > 0 ? await syncClientProductsFromContract(next, actor) : null;
-  // D4: comissões ainda não adquiridas acompanham os itens do contrato (motor v2, idempotente).
-  if (contract.sellerId || contract.opportunityId) {
+  // D4: comissões ainda não adquiridas acompanham os itens do contrato (motor v2, idempotente); também a venda do
+  // escritório pelo portal, que não tem vendedor (seção 7.9).
+  if (contract.sellerId || contract.opportunityId || contract.partnerOfficeId) {
     try {
       const { reconcileContractCommissions } = await import("@/server/commissions/engine");
       await reconcileContractCommissions(contract.id, actor);

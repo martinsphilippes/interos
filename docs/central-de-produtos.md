@@ -371,6 +371,12 @@ ficha, criar versões de preço e editar pacotes (as duas últimas são sensíve
 **Próximo passo (fase 9).** Usar a simulação na proposta e no contrato (guardando a versão de preço e de pacote usada),
 para o aceite preparar a alteração de licença no ERP.
 
+**Primeiro uso no contrato (venda pelo Portal do Contador, `docs/portal-contador/03-especificacao.md`, seção 7.9).** O
+pacote ganhou a configuração "Venda pelo Portal do Contador" (ligada, produto do contrato da categoria ERP e desconto
+máximo do escritório). A venda do escritório leva para o item do contrato o pacote, a versão de preço e as unidades
+(com os nomes dos módulos), que entram no snapshot e no hash do documento assinado (`ProposalItem.erp`). A proposta
+interna e a alteração de licença no ERP a partir do contrato continuam como próximo passo.
+
 ---
 
 ## 17. Avisos do ERP na hora (webhook ERP → INTEROS, 27/11/2026)

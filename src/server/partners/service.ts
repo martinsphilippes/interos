@@ -575,11 +575,16 @@ export async function createPartnerClientLink(input: ClientLinkInput, actor: Par
 }
 
 /**
- * Cliente novo da venda de certificado pelo portal (seção 7.7) entra na carteira do escritório que vendeu, com cadastro
- * e certificados [PROPOSTA]: a venda (com o aceite do cliente) é o motivo do vínculo. Cliente que já tem vínculo com o
- * escritório (ativo, suspenso ou encerrado) fica como está; escritório encerrado não recebe clientes.
+ * Cliente novo de uma venda pelo portal entra na carteira do escritório que vendeu [PROPOSTA]: a venda é o motivo do
+ * vínculo. Certificado (seção 7.7): cadastro e certificados; sistema (seção 7.9): cadastro e licenças. Cliente que já tem
+ * vínculo com o escritório (ativo, suspenso ou encerrado) fica como está; escritório encerrado não recebe clientes.
  */
-export async function linkClientFromPortalSale(input: { officeId: string; clientId: string; orderCode: string }, actor: PartnerActor): Promise<boolean> {
+export async function linkClientFromPortalSale(
+  input: { officeId: string; clientId: string; reference: string; categories?: readonly PartnerLinkCategory[]; saleLabel?: string },
+  actor: PartnerActor,
+): Promise<boolean> {
+  const categories = input.categories ?? (["cadastro", "certificados"] as const);
+  const saleLabel = input.saleLabel ?? "Venda de certificado";
   const client = await getById<Client>(COLLECTIONS.clients, input.clientId);
   if (!client) return false;
   const result = await docdb.runTransaction(async (tx) => {
@@ -588,7 +593,7 @@ export async function linkClientFromPortalSale(input: { officeId: string; client
     const ref = linkRef(clientLinkId(office.id, client.id));
     if (await txGetOwn(tx, ref)) return null;
     const now = nowIso();
-    const grants = grantsFor(["cadastro", "certificados"], `Venda de certificado pelo Portal do Contador (pedido ${input.orderCode})`, now);
+    const grants = grantsFor(categories, `${saleLabel} pelo Portal do Contador (${input.reference})`, now);
     tx.create(ref, { organizationId: ORG_ID, createdAt: now, updatedAt: now, officeId: office.id, clientId: client.id, status: "ativo", origin: "venda_portal", grants, startedAt: now, createdBy: actor.id });
     return { office, grants };
   });
@@ -598,9 +603,9 @@ export async function linkClientFromPortalSale(input: { officeId: string; client
     actor,
     office: result.office,
     clientId: client.id,
-    title: `${client.tradeName} entrou na carteira do escritório parceiro ${result.office.name} pela venda de certificado`,
-    description: `Categorias autorizadas: ${categoryList(result.grants)} · pedido ${input.orderCode}`,
-    payload: { clientId: client.id, categories: result.grants.map((g) => g.category), origin: "venda_portal", orderCode: input.orderCode },
+    title: `${client.tradeName} entrou na carteira do escritório parceiro ${result.office.name} pela ${saleLabel.toLowerCase()}`,
+    description: `Categorias autorizadas: ${categoryList(result.grants)} · ${input.reference}`,
+    payload: { clientId: client.id, categories: result.grants.map((g) => g.category), origin: "venda_portal", reference: input.reference },
   });
   return true;
 }

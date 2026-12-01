@@ -496,6 +496,25 @@ export async function createTask(input: unknown): Promise<ActionResult<{ id: str
   certificado nunca passa pelo Interos.
 - Eventos: `certificate.order_created|order_paid|order_scheduled|order_emitted|order_cancelled`.
 
+## Venda de pacotes do ERP pelo Portal do Contador (seção 7.9, parte 1, `src/server/partner-sales/*`)
+
+- **Configuração do pacote** (Produtos › Pacotes, `updatePackagePartnerSale`, chave `admin.produtos.pacotes.editar`):
+  `ProductPackage.partnerSale` — ligada, produto do contrato (produto ativo da categoria ERP do catálogo; dele vêm
+  implantação, comissão e fiscal) e desconto máximo do escritório; auditada em `product_package.updated`.
+- **Oferta** (`portalErpOffers`): pacotes à venda, com a venda pelo portal ligada, produto do contrato ativo e versão
+  vigente com valor; nomes dos módulos pela ficha comercial ou, sem ela, pelo catálogo do ERP.
+- **Venda** (`sellErpPackageFromPortal`): cliente da carteira (vínculo ativo com o cadastro) ou novo — que nasce na venda
+  e entra na carteira com cadastro e licenças (`linkClientFromPortalSale`, origem `venda_portal`); recusa neutra
+  (`PORTAL_ERP_SALE_REFUSAL`); desconto até o máximo do pacote; uma venda em andamento por cliente e pacote; tudo que o
+  contrato recusaria é conferido antes de criar o cliente novo.
+- **Contrato** (`createPartnerSaleContract` em `src/server/finance/service.ts`): o de sempre, sem funil — "aguardando
+  contrato", signatário do cliente informado pelo escritório e o da Intercert da configuração de assinatura, mensal,
+  implantação contratada, `partnerOfficeId` e `partnerSellerName`, sem `sellerId` (comissão só do escritório), produtos
+  do cliente em implantação e a tarefa "Emitir contrato e cobrança" (a mesma do ganho da venda, concluída na
+  assinatura). Item: produto do contrato, "<produto> — <pacote>", valores da versão e `ProposalItem.erp` (pacote,
+  versão, unidades e nomes), que entra no snapshot/hash assinado; o PDF lista os módulos no item e o campo de modelo
+  `contrato.modulos` traz a lista. As comissões acompanham a edição dos itens também no contrato só com o escritório.
+
 ## Arquivos em partes, comprovantes LGPD e documentos do cliente (`src/server/files/*`, `src/server/marketing/consent-evidence.ts`, `src/server/clients/documents.ts`)
 
 - **Por que em partes**: o corpo de cada requisição a uma função na Vercel tem limite de ~4,5 MB. Arquivos grandes

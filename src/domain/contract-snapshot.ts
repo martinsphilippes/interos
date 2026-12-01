@@ -55,7 +55,8 @@ export type SnapshotField = (typeof SNAPSHOT_FIELDS)[number];
 export function contractSnapshot(contract: Contract): ContractSnapshot {
   const snap: ContractSnapshot = {
     version: contract.version,
-    items: contract.items.map((i) => ({ productId: i.productId, productName: i.productName, quantity: i.quantity, setupValue: i.setupValue, monthlyValue: i.monthlyValue, hardwareValue: i.hardwareValue, discountPct: i.discountPct })),
+    // O pacote do ERP vendido (seção 7.9) entra no que é assinado; itens sem pacote ficam como sempre (hash igual).
+    items: contract.items.map((i) => ({ productId: i.productId, productName: i.productName, quantity: i.quantity, setupValue: i.setupValue, monthlyValue: i.monthlyValue, hardwareValue: i.hardwareValue, discountPct: i.discountPct, ...(i.erp ? { erp: { ...i.erp, units: [...i.erp.units], unitNames: [...i.erp.unitNames] } } : {}) })),
     setupTotal: contract.setupTotal,
     monthlyTotal: contract.monthlyTotal,
     hardwareTotal: contract.hardwareTotal,

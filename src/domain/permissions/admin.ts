@@ -368,6 +368,7 @@ export const ADMIN = {
           guards: [
             "src/server/products/actions.ts#createPackageAction",
             "src/server/products/actions.ts#updatePackageAction",
+            "src/server/products/actions.ts#updatePackagePartnerSaleAction",
             "src/server/products/actions.ts#addPackageVersionAction",
             "src/server/products/actions.ts#cancelPackageVersionAction",
           ],
