@@ -38,7 +38,7 @@ import type { DataScope } from "@/server/auth/scope";
 import { canSeeFinanceValues, filterBillingsByContracts, filterContractsByScope, isCompanyScope, ownersPredicate, visibleContractIds } from "./access";
 import { maskMoneyText, redactAmendment, redactBilling, redactContract } from "./redact";
 import { belongsToContractHistory, eventChanges, redactChanges } from "@/domain/audit-format";
-import { BILLING_STATUSES, BILLING_TYPES, BOLETO_FILTERS, boletoState, CONTRACT_QUEUE_GROUPS, PERIOD_OPTIONS, type BoletoFilter, type ContractQueueGroup, type PeriodKey, type ReleaseGate } from "./schemas";
+import { BILLING_STATUSES, BILLING_TYPES, BOLETO_FILTERS, boletoState, CONTRACT_QUEUE_GROUPS, inContractQueueGroup, PERIOD_OPTIONS, type BoletoFilter, type ContractQueueGroup, type PeriodKey, type ReleaseGate } from "./schemas";
 
 // ---------------------------------------------------------------------------
 // Utilitários
@@ -183,7 +183,7 @@ export interface ContractListResult {
 function matchesStatus(contract: Contract, status: string | undefined, releasedMonth: string): boolean {
   if (!status) return true;
   if (status === "liberados_mes") return contract.status === "liberado" && monthOf(contract.releasedAt) === releasedMonth;
-  if (status in CONTRACT_QUEUE_GROUPS) return (CONTRACT_QUEUE_GROUPS[status as ContractQueueGroup] as readonly string[]).includes(contract.status);
+  if (status in CONTRACT_QUEUE_GROUPS) return inContractQueueGroup(contract, status as ContractQueueGroup);
   return contract.status === status;
 }
 
@@ -292,7 +292,7 @@ export async function getFinanceOverview(options: FinanceReadOptions = {}): Prom
   const allows = scope ? await ownersPredicate(scope) : () => true;
   const wonOpps = allWon.filter((o) => allows([o.ownerId]));
   const month = todayKey().slice(0, 7);
-  const inGroup = (g: ContractQueueGroup) => contracts.filter((c) => (CONTRACT_QUEUE_GROUPS[g] as readonly string[]).includes(c.status)).length;
+  const inGroup = (g: ContractQueueGroup) => contracts.filter((c) => inContractQueueGroup(c, g)).length;
   const released = contracts.filter((c) => c.status === "liberado");
   // MRR só dos contratos liberados com vigência em curso (vencidos sem renovação ficam de fora, D24b).
   const inForce = released.filter((c) => !isContractExpired(c));

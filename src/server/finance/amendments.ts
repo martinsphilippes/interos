@@ -191,6 +191,8 @@ function renewalAnniversary(contract: Contract, covered: readonly string[], effe
 export async function createAmendment(input: AmendmentInput, actor: UserRef, options: CreateAmendmentOptions = {}): Promise<ContractAmendment> {
   const contract = await loadContract(input.contractId);
   if (!APPLICABLE_STATUSES.includes(contract.status)) throw new Error("Aditivo só em contrato assinado (ou já liberado). Antes da assinatura, altere itens e condições diretamente no contrato.");
+  // Venda simples (certificado, seção 7.6): item único sem recorrência; outra venda é outro pedido.
+  if (contract.saleMode === "venda_simples") throw new Error("Venda de certificado não tem aditivo: para vender outro certificado, registre um novo pedido em Certificados");
   const existing = await listContractAmendments(contract.id);
   const open = existing.find((a) => AMENDMENT_OPEN_STATUSES.includes(a.status));
   if (open) throw new Error(`Já existe o aditivo ${open.number} em andamento (${open.status.replace("_", " ")}). Aplique ou cancele antes de criar outro.`);

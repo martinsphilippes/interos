@@ -29,12 +29,12 @@ import { screenForHref } from "@/server/auth/permissions";
 const KEY = /^[a-z0-9]+(?:-[a-z0-9]+)*(?:\.[a-z0-9]+(?:-[a-z0-9]+)*)+$/;
 
 describe("catálogo — números e chaves", () => {
-  it("tem 13 módulos, 86 telas, 170 seções e 335 ações (604 chaves únicas) — Portal do Contador: + módulo contador (público parceiro: Visão geral com a troca de escritório, Perfil, Equipe com convidar, editar e desligar, Clientes da carteira com cadastrar e pedir correção, Licenças, Minhas comissões e Avisos com marcar como lido) e Administração › Parceiros (tela e 8 ações, com a decisão dos pedidos); Central de Atendimento: + módulo Comunicação (8 telas, 20 abas, 27 ações); fase 4: + 2 relatórios, agendar envio; assinatura eletrônica: + 3 abas e 4 ações (inclui testar a conexão com a Clicksign); reajuste: + aba Índices (4 ações), seção Reajuste anual e aplicar/dispensar o reajuste do contrato; faturamento: + tela Faturamento (1 aba, 7 ações); estoque: + tela Estoque (custos, 1 aba, 6 ações); compras: + tela Compras (1 aba, 4 ações); comprovantes do consentimento LGPD: + 2 ações em Leads (anexar e remover); documentos do cliente: + 2 ações (remover, editar); módulos do ERP: + 3 seções na ficha (Módulos ERP, histórico, Torre) e 5 ações (alterar, aprovar, provisionar, importar catálogo, reprocessar); Gestão de Produtos: + 3 abas em Produtos (Módulos, Pacotes, Simulador) e 3 ações (ficha, preço, pacotes); Empresas ERP: + tela em Administração (lista central, só leitura); ERP em produção: + ação testar a conexão", () => {
+  it("tem 13 módulos, 87 telas, 170 seções e 339 ações (609 chaves únicas) — Certificados: + tela em Operação (vender, agendar, emitir e cancelar); Portal do Contador: + módulo contador (público parceiro: Visão geral com a troca de escritório, Perfil, Equipe com convidar, editar e desligar, Clientes da carteira com cadastrar e pedir correção, Licenças, Minhas comissões e Avisos com marcar como lido) e Administração › Parceiros (tela e 8 ações, com a decisão dos pedidos); Central de Atendimento: + módulo Comunicação (8 telas, 20 abas, 27 ações); fase 4: + 2 relatórios, agendar envio; assinatura eletrônica: + 3 abas e 4 ações (inclui testar a conexão com a Clicksign); reajuste: + aba Índices (4 ações), seção Reajuste anual e aplicar/dispensar o reajuste do contrato; faturamento: + tela Faturamento (1 aba, 7 ações); estoque: + tela Estoque (custos, 1 aba, 6 ações); compras: + tela Compras (1 aba, 4 ações); comprovantes do consentimento LGPD: + 2 ações em Leads (anexar e remover); documentos do cliente: + 2 ações (remover, editar); módulos do ERP: + 3 seções na ficha (Módulos ERP, histórico, Torre) e 5 ações (alterar, aprovar, provisionar, importar catálogo, reprocessar); Gestão de Produtos: + 3 abas em Produtos (Módulos, Pacotes, Simulador) e 3 ações (ficha, preço, pacotes); Empresas ERP: + tela em Administração (lista central, só leitura); ERP em produção: + ação testar a conexão", () => {
     expect(MODULES.length).toBe(13);
-    expect(SCREENS.length).toBe(86);
+    expect(SCREENS.length).toBe(87);
     expect(SCREENS.reduce((n, s) => n + s.sections.length, 0)).toBe(170);
-    expect(SCREENS.reduce((n, s) => n + s.actions.length, 0)).toBe(335);
-    expect(PERMISSION_KEYS.length).toBe(604);
+    expect(SCREENS.reduce((n, s) => n + s.actions.length, 0)).toBe(339);
+    expect(PERMISSION_KEYS.length).toBe(609);
     expect(new Set(PERMISSION_KEYS).size).toBe(PERMISSION_KEYS.length);
   });
 
@@ -201,8 +201,8 @@ describe("catálogo — cobertura de páginas", () => {
       .filter((s) => s && !/^\(.*\)$/.test(s))
       .join("/");
 
-  it("toda page.tsx é rota de uma tela/seção do catálogo ou isenção justificada (116 páginas — Central de Atendimento: + /comunicacao, canais, historico, supervisao, supervisao/tv, ativacao, ligacoes, correio-de-voz e pabx; faturamento: + /financeiro/faturamento; estoque: + /estoque; compras: + /compras; Empresas ERP: + /admin/empresas-erp; Portal do Contador: + /portal-contador, /portal-contador/perfil, /portal-contador/equipe, /portal-contador/clientes, a ficha do cliente, /portal-contador/licencas, /portal-contador/comissoes, /portal-contador/avisos e o 404 do portal, isento; Parceiros: + /admin/parceiros e /admin/parceiros/[id])", () => {
-    expect(pages.length).toBe(116);
+  it("toda page.tsx é rota de uma tela/seção do catálogo ou isenção justificada (117 páginas — Certificados: + /certificados; Central de Atendimento: + /comunicacao, canais, historico, supervisao, supervisao/tv, ativacao, ligacoes, correio-de-voz e pabx; faturamento: + /financeiro/faturamento; estoque: + /estoque; compras: + /compras; Empresas ERP: + /admin/empresas-erp; Portal do Contador: + /portal-contador, /portal-contador/perfil, /portal-contador/equipe, /portal-contador/clientes, a ficha do cliente, /portal-contador/licencas, /portal-contador/comissoes, /portal-contador/avisos e o 404 do portal, isento; Parceiros: + /admin/parceiros e /admin/parceiros/[id])", () => {
+    expect(pages.length).toBe(117);
     const exempt = new Set<string>(EXEMPTIONS.filter((e) => e.kind === "page").map((e) => e.target));
     const routes = new Set(SCREENS.flatMap((s) => [...s.routes, ...s.sections.flatMap((x) => x.routes ?? [])]));
     const missing = pages.filter((p) => !exempt.has(p) && !routes.has(toRoute(p)));

@@ -786,7 +786,7 @@ function revalidateProducts() {
 }
 
 /** Campos do produto auditados (preços e comissão entram nas propostas e no motor de comissões). */
-const PRODUCT_AUDIT_FIELDS = ["name", "category", "description", "setupPrice", "monthlyPrice", "hardwarePrice", "billingType", "commission", "implementationTemplateId", "implementationDays", "active"] as const;
+const PRODUCT_AUDIT_FIELDS = ["name", "category", "description", "setupPrice", "monthlyPrice", "hardwarePrice", "billingType", "commission", "implementationTemplateId", "implementationDays", "certificate", "partnerSale", "active"] as const;
 
 /** Auditoria do catálogo (D29): `product.updated` com o valor anterior → novo (criação = tudo a partir de vazio). */
 async function emitProductAudit(user: CurrentUser, before: Product | null, after: Product, action: "criado" | "alterado" | "ativado" | "desativado"): Promise<void> {
@@ -814,6 +814,8 @@ const PRODUCT_FIELD_LABELS: Record<string, string> = {
   commission: "comissão do produto",
   implementationTemplateId: "modelo de implantação",
   implementationDays: "prazo de implantação (dias)",
+  certificate: "certificado digital (validade, mídia e titular)",
+  partnerSale: "venda no Portal do Contador",
   active: "ativo",
 };
 
@@ -842,6 +844,8 @@ export async function createProduct(input: unknown): Promise<ActionResult<{ id: 
       commission: data.commission,
       implementationTemplateId: data.implementationTemplateId,
       implementationDays: data.implementationDays,
+      certificate: data.category === "certificado" ? data.certificate : undefined,
+      partnerSale: data.partnerSale,
       active: data.active,
       order,
       createdBy: user.id,
@@ -874,6 +878,8 @@ export async function updateProduct(input: unknown): Promise<ActionResult<{ id: 
       commission: data.commission,
       implementationTemplateId: data.implementationTemplateId,
       implementationDays: data.implementationDays,
+      certificate: data.category === "certificado" ? data.certificate : undefined,
+      partnerSale: data.partnerSale,
       active: data.active,
       order: data.order ?? current.order,
     };

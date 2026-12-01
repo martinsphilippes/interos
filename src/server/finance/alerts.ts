@@ -165,7 +165,8 @@ export async function contractAlerts(now: Date = new Date()): Promise<ContractAl
   if (contracts.length === 0) return result;
 
   const awaiting = contracts.filter((c) => c.status === "aguardando_assinatura");
-  const paid = contracts.filter((c) => c.status === "pago");
+  // Venda simples paga (certificado, seção 7.6) já terminou: não há liberação a cobrar.
+  const paid = contracts.filter((c) => c.status === "pago" && c.saleMode !== "venda_simples");
   const released = contracts.filter((c) => c.status === "liberado");
   const [clients, opps, sentEvents, contractTasks, paidBillings, projects, users] = await Promise.all([
     getManyByIds<Client>(COLLECTIONS.clients, contracts.map((c) => c.clientId)),

@@ -7,6 +7,11 @@ import { EVENT_TYPES, type EventType } from "./constants";
 
 export const EVENT_TYPE_LABELS: Record<EventType, string> = {
   "client.created": "Cliente cadastrado",
+  "certificate.order_created": "Certificado vendido",
+  "certificate.order_paid": "Pagamento do certificado",
+  "certificate.order_scheduled": "Validação do certificado agendada",
+  "certificate.order_emitted": "Certificado emitido",
+  "certificate.order_cancelled": "Pedido de certificado cancelado",
   "client.updated": "Cliente atualizado",
   "client.status_changed": "Status do cliente alterado",
   "contact.created": "Contato cadastrado",

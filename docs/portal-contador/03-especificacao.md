@@ -8,7 +8,10 @@ de Notas: dados (seção 4.1); as demais decisões da seção 4 seguem abertas. 
 em `docs/arquitetura.md`, seção "Portal do Contador". Carteira entregue: consulta (seção 7.1) e cadastro pelo contador,
 pedido de correção e regra de aceite (seção 7.2); importação por planilha e aceite pelo Portal do Cliente ficam para
 depois. Licenças entregue (seção 7.3). Comissões entregue (seção 7.4): regras e motor no Interos e a tela "Minhas
-comissões"; a comissão de certificados espera D1. Avisos do portal entregues (seção 7.5, D-A5).
+comissões"; a comissão de certificados chega com a venda pelo portal. Avisos do portal entregues (seção 7.5, D-A5).
+Certificados, fase 1 entregue (seção 7.6): catálogo com o perfil do certificado, venda simples pelo Interos com aceite
+na compra, cobrança e fila de emissão com validade (`/certificados`); a venda pelo portal (fase 2) e os avisos de
+renovação (fase 3) vêm a seguir.
 
 Fontes: requisitos em `00-prompt-original.md` (citado como "spec §N"); o que o mock mostra em `01-inventario-mock.md`;
 tela a tela, o que já existe, em `02-matriz-mock-x-existente.md`; o que o código tem, com evidência arquivo:linha, em
@@ -356,6 +359,10 @@ ou não.
   certificados é o ERP (caminho a, com a API de certificados do ERP) ou o Interos (caminho b, com integração direta com
   a certificadora e sem depender do ERP)? A comissão de venda de certificado (D4) espera essa resposta, porque precisa
   da fonte das vendas.
+  **Decidido (01/12/2026, segunda rodada):** o certificado é vendido pelo Interos e pelo Portal do Contador, para quem
+  usa o ERP e para quem não usa; depois de paga a venda, validação e emissão ficam no Interos (fila da equipe de
+  certificação: agendamento, validação, protocolo, emissão, validade e aviso de renovação em 30, 15 e 7 dias). A
+  integração direta com a certificadora vem depois.
 
 **D2. Quem entra no portal.** O ERP tem a rede (Master, Regional, Revenda, Contador) com portal próprio em `/rede`, e
 nela o nível de cima lê certificados e vendas dos de baixo sem aceite. **Recomendo:** só escritórios contábeis nesta
@@ -418,12 +425,20 @@ com adaptador do ERP. **Preciso:** confirmação; se é outro serviço, onde est
 teste; data das credenciais de produção do ERP.
 **Direção (01/12/2026):** as regras do Notas são configuráveis no Interos, nada fixo no código — margem, teste grátis e
 até quando o acesso vale (D-N1 a D-N3) viram cadastro. Falta confirmar o que forma o produto "Notas" no catálogo.
+**Decidido (01/12/2026, segunda rodada):** o escritório vende os módulos do ERP (pacotes da Gestão de Produtos) e
+certificados digitais (por exemplo, o A1). O ganho do escritório é a comissão configurável (regras da seção 7.4), sobre
+o preço da tabela da Intercert; o escritório pode dar desconto até o limite configurado por produto (0% = sem
+desconto). Quem compra pelo portal e ainda não é cliente vira cliente na venda (sem duplicar pelo CPF/CNPJ) e entra
+na carteira do escritório.
 
 **D10. Pagamento e repasse.** Não há provedor integrado. O mock esconde uma tela completa de subconta Safe2Pay com split
 atrás do item "Minha Chave PIX", e o código dele cobra por boleto, PIX ou link do Safe2Pay. **Recomendo:** até a decisão, a venda de plano gera contrato e cobranças no Interos com
 baixa manual; o excedente do contador vira título a pagar ao escritório; a Chave PIX fica indisponível. **Preciso:** o
 provedor; quem recebe a mensalidade; como e quando o excedente chega ao escritório; como se valida o recebedor (mesmo
 CNPJ do escritório? quem pode trocar a conta?).
+**Decidido (01/12/2026, segunda rodada):** cobrança no Interos com baixa manual por enquanto; a Intercert cobra o
+cliente e paga a comissão do escritório por título (seção 7.4). Em seguida, integração com o Bradesco por API
+(boletos, recebimentos, conciliação e controle financeiro), depois de concluído o que está planejado para o portal.
 
 **D11. Assistente de IA.** O Interos chama a API da Anthropic sem saldo, créditos, medição nem histórico; o mock não
 tem IA de verdade (resposta fixa), anuncia 1 e 3 créditos mas cobra pelo custo da habilidade (5, 10, 3 ou 7; no código,
@@ -464,6 +479,9 @@ que exporte metadados sem tocar na chave privada; oferecer modelo e CSV. **Preci
 | D-C4 | Licença ativa = quando o ERP aplica a licença | Gatilho "licença aplicada pelo ERP" (seção 7.4) |
 | D1 | Explicação pedida (resposta na própria D1) | Aguardando: o sistema oficial dos certificados é o ERP ou o Interos? |
 | Acesso rápido | Desligar antes de tudo | Já estava desligado desde 29/11/2026 (seção 1.1) |
+| D1 (segunda rodada) | Certificado vendido pelo Interos e pelo portal, para quem usa o ERP ou não; validação e emissão no Interos | Módulo de certificados no Interos (fila, validade, renovação) |
+| D9 (segunda rodada) | O escritório vende módulos do ERP (pacotes da Gestão de Produtos) e certificados; ganha comissão configurável; desconto até o limite por produto; comprador novo vira cliente na venda | Venda pelo portal reaproveitando o caminho venda → contrato → cobrança → comissão |
+| D10 (segunda rodada) | Cobrança no Interos com baixa manual por enquanto | Depois: integração com o Bradesco por API (boletos, recebimentos, conciliação, controle financeiro) |
 
 ---
 
@@ -901,6 +919,73 @@ comissão); o aviso vai para cada pessoa e para o escritório.
     não leva base de cálculo, regra nem contrato; o e-mail vai só ao endereço cadastrado do escritório.
 16. **Melhorias futuras.** Preferências por pessoa (e-mail individual, WhatsApp); aviso de convite e de vínculo novo
     na carteira; resumo semanal.
+
+### 7.6 Certificados digitais no Interos (decisão D1, segunda rodada)
+
+Decisões de 01/12/2026: o certificado é vendido pelo Interos e pelo Portal do Contador, para quem usa o ERP e para quem
+não usa; a venda é simples (sem contrato para assinar: o comprador aceita os termos na compra); depois de paga, a
+validação e a emissão ficam no Interos, pela equipe de certificação. Em fases: (1) catálogo, venda pelo Interos,
+cobrança e fila de emissão; (2) venda e consulta pelo portal; (3) avisos de renovação.
+
+1. **Problema.** O certificado é vendido hoje no ERP, pela rede, com registro manual; o Interos não vê a venda, a
+   cobrança, a validade nem a renovação, e o escritório não vende pelo portal. A renovação se perde.
+2. **Objetivo.** Vender certificado pelo Interos e pelo portal com a cobrança no Interos, acompanhar a emissão numa fila
+   da equipe de certificação, guardar a validade e renovar no tempo certo, com a comissão de quem vendeu.
+3. **Requisitos funcionais.**
+   - Catálogo: produto da categoria "Certificado digital" com o perfil do certificado (validade em meses; mídia:
+     arquivo A1, token, cartão ou nuvem; titular CPF, CNPJ ou os dois) e a venda no portal (ligada ou não, desconto
+     máximo em %).
+   - Venda simples: cliente (existente ou criado na venda, sem duplicar pelo CPF/CNPJ), titular (documento, nome,
+     e-mail e telefone), produto, desconto até o limite, vencimento e forma de pagamento; o aceite dos termos fica
+     registrado (data e quem vendeu). Gera o pedido de certificado, a venda no financeiro e a cobrança na hora.
+   - Fila da certificação (Operação › Certificados): aguardando pagamento → pago (a agendar) → agendado (data e
+     modalidade: videoconferência ou presencial) → emitido (protocolo da certificadora e data de emissão; a validade
+     é calculada) ou cancelado (com motivo).
+   - Validade: certificados emitidos com o fim da validade; "a vencer" nos próximos 30 dias; renovar cria uma venda
+     nova ligada à anterior (fase 3, com os avisos de 30, 15 e 7 dias).
+4. **Regras de negócio.**
+   - Preço: o preço de adesão do produto (tabela da Intercert); desconto até o máximo do produto [PROPOSTA: o mesmo
+     limite vale para a venda interna].
+   - Venda simples: o aceite é registrado como a assinatura do comprador, com a evidência "aceite na compra"; sem
+     signatário da Intercert; uma cobrança de adesão, gerada na hora, com o vencimento escolhido.
+   - Só o pedido pago vai para o agendamento; o pagamento é a baixa da cobrança (manual hoje; Bradesco depois).
+   - Emissão: protocolo obrigatório; validade = data de emissão + meses de validade do produto.
+   - Cancelar: só antes da emissão; com a cobrança em aberto, ela é cancelada junto; com a cobrança paga, o estorno é
+     feito antes no Financeiro [PROPOSTA]. O contrato é a fonte da venda: cancelar pela fila cancela o contrato, e o
+     contrato cancelado no Financeiro cancela o pedido ainda não emitido (o mesmo caminho nos dois casos).
+   - A venda simples termina no pagamento: não tem liberação para implantação, nem aditivo, nem a tarefa "Liberar
+     contrato pago"; paga, sai das filas de trabalho de contratos do Financeiro (continua no filtro "pago").
+   - Um pedido aberto por titular e produto (pedido novo do mesmo certificado com outro aberto é recusado).
+   - Comissão pelas regras (vendedor; escritório na venda pelo portal), base adesão; sem projeto de implantação e sem
+     produto do cliente (o certificado não entra em Licenças nem na receita recorrente).
+   - A chave privada nunca passa pelo Interos: o titular baixa o A1 no sistema da certificadora.
+5. **Casos especiais.** Titular pessoa física (CPF) sem empresa: o cliente é a própria pessoa. Pagamento estornado
+   antes da emissão: o pedido volta a "aguardando pagamento"; depois da emissão, o pedido não muda (o acerto é do
+   Financeiro). Cobrança vencida: a régua de cobrança de sempre. Renovação antes do fim: a venda nova guarda o pedido
+   anterior (só a partir de um certificado emitido). Contrato cancelado direto no Financeiro: o pedido em andamento é
+   cancelado junto, com o motivo do Financeiro.
+6. **Fluxo do usuário.** Comercial: Operação › Certificados → Vender certificado → cobrança na hora → Financeiro dá
+   baixa → a certificação agenda → emite (protocolo) → a validade fica no pedido. Escritório (fase 2): Portal →
+   Certificados → Vender certificado.
+7. **Papéis e permissões.** Tela `operacao.certificados` com as ações vender, agendar, emitir e cancelar
+   [PROPOSTA: ver = comercial, financeiro, administrativo, implantação, suporte, gestores e diretoria/admin; vender =
+   comercial e gestores; agendar e emitir = administrativo e gestores; cancelar (sensível) = diretoria/admin e os
+   gestores do Administrativo e de Vendas; ajustável em Administração › Acessos].
+8. **Banco de dados.** Coleção nova `certificate_orders` (migration). `Product.certificate` e `Product.partnerSale`;
+   `Contract.saleMode` ("venda_simples"); o vínculo com o escritório na venda pelo portal (fase 2).
+9. **APIs e integrações.** Nenhuma nesta fase (a certificadora entra depois).
+10. **Automações.** O pagamento aprovado leva o pedido a "pago"; o estorno o devolve; a varredura de validade e os
+    avisos vêm na fase 3.
+11. **Relatórios.** Certificados vendidos e emitidos por período e canal (fase 3).
+12. **Dashboards.** Contagem por situação na fila.
+13. **Indicadores.** Vendidos, emitidos, tempo do pagamento à emissão, a vencer, renovados.
+14. **Auditoria.** Eventos do pedido (criado, pago, agendado, emitido, cancelado) na timeline do cliente.
+15. **Segurança.** Dados do titular só para quem tem a tela; nenhuma chave privada; no portal, só os pedidos dos
+    clientes da carteira com a categoria certificados (fase 2).
+16. **Melhorias futuras.** Integração com a certificadora (agenda e emissão); lembrete ao titular por e-mail e
+    WhatsApp; voucher, cupom e Bird ID; certificados no Portal do Cliente; comprovante da venda com o aceite (hoje o
+    "Ver contrato" da tela do contrato no Financeiro mostra o modelo-padrão de contrato com o item do certificado)
+    [PROPOSTA, fase 2].
 
 Defeitos do mock a não copiar: lista completa no `01`. Os mais graves: celular inutilizável (menu fixo de 256 px, 134
 px de conteúdo); nenhuma tela guarda estado na URL; números que não fecham entre telas; cadastro que diz "Empresa

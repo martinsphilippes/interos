@@ -456,6 +456,95 @@ export async function createManualContract(input: { clientId: string; recurrence
   return contract;
 }
 
+export interface SimpleSaleInput {
+  clientId: string;
+  /** O item vendido (líquido do desconto em `discountPct`; valores totais da linha). */
+  item: ProposalItem;
+  /** 1º vencimento (AAAA-MM-DD), hoje ou depois. */
+  firstDueDate: string;
+  paymentMethod: NonNullable<Contract["paymentMethod"]>;
+  /** Quem aceitou os termos na compra (o comprador: vira o signatário "assinado" com a evidência do aceite). */
+  buyer: { name: string; email: string };
+  /** Registro do aceite: quando, quem registrou e por onde ("Interos" ou "Portal do Contador"). */
+  acceptance: { at: string; by: UserRef; channelLabel: string };
+  /** Vendedor interno (comissão de vendedor); ausente na venda pelo portal. */
+  sellerId?: string;
+  /** Referência da origem (ex.: o pedido de certificado), para o envelope do aceite e a auditoria. */
+  reference: { type: string; id: string; label: string };
+}
+
+/**
+ * Venda simples (certificado digital, D1 — docs/portal-contador/03-especificacao.md, seção 7.6): contrato de item único
+ * SEM contrato para assinar. O aceite dos termos na compra fica registrado como a assinatura do comprador (manual, com a
+ * evidência do aceite), sem signatário da Intercert; a cobrança da adesão sai na hora pelo caminho de sempre
+ * (`generateBillings`). A baixa leva o contrato a "pago"; não há liberação (sem projeto de implantação nem produto do
+ * cliente).
+ */
+export async function createSimpleSaleContract(input: SimpleSaleInput, actor: UserRef): Promise<{ contract: Contract; billings: Billing[] }> {
+  const client = await loadClient(input.clientId);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(input.firstDueDate)) throw new Error("Vencimento inválido");
+  if (input.firstDueDate < todayKey()) throw new Error("O vencimento não pode ser no passado");
+  if (!isSignerEmail(input.buyer.email)) throw new Error("E-mail do comprador inválido");
+  const net = proposalTotals([input.item]);
+  if (net.setupTotal <= 0 || net.monthlyTotal > 0 || net.hardwareTotal > 0) throw new Error("A venda simples é de um item só, com valor de adesão");
+  const financeManager = await getDepartmentManager("financeiro");
+  const at = input.acceptance.at;
+  const evidence = `Aceite dos termos da Intercert na compra (${input.acceptance.channelLabel}), registrado por ${input.acceptance.by.name} em ${formatDate(at)} · ${input.reference.label}`;
+  const contract = await create<Contract>(COLLECTIONS.contracts, {
+    clientId: client.id,
+    number: await nextContractNumber(),
+    version: 1,
+    status: "assinado",
+    saleMode: "venda_simples",
+    items: [input.item],
+    setupTotal: net.setupTotal,
+    monthlyTotal: 0,
+    hardwareTotal: 0,
+    billingDay: Math.min(28, Math.max(1, Number(input.firstDueDate.slice(8, 10)))),
+    // Mesmo formato das condições do contrato (meio-dia UTC): o dia não muda com o fuso de quem vê.
+    firstDueDate: dueIso(input.firstDueDate),
+    recurrence: "unico",
+    termMonths: 12,
+    paymentMethod: input.paymentMethod,
+    setupInstallments: 1,
+    implementationRequired: false,
+    signers: [
+      {
+        name: input.buyer.name,
+        email: input.buyer.email.trim().toLowerCase(),
+        role: "Comprador (aceite na compra)",
+        status: "assinado",
+        signedAt: at,
+        method: "manual",
+        evidence,
+        registeredBy: input.acceptance.by.id,
+        registeredAt: at,
+        party: "contratante",
+      },
+    ],
+    signatureEnvelopeId: `aceite_${input.reference.id}`,
+    signedAt: at,
+    sellerId: input.sellerId,
+    financialStatus: "pendente",
+    ownerId: financeManager?.id ?? actor.id,
+    documentIds: [],
+    commercialNotes: input.reference.label,
+    createdBy: actor.id,
+  });
+  await emitEvent({
+    type: "contract.created",
+    actor,
+    clientId: client.id,
+    entity: { type: "contract", id: contract.id },
+    title: `Venda simples ${contract.number}: ${input.item.productName} (${formatCurrency(net.setupTotal)})`,
+    description: `Aceite na compra (${input.acceptance.channelLabel}) · ${input.reference.label}`,
+    department: "financeiro",
+    payload: { ownerId: contract.ownerId, number: contract.number, setupTotal: net.setupTotal, monthlyTotal: 0, hardwareTotal: 0, source: "venda_simples", reference: input.reference },
+  });
+  const billings = await generateBillings(contract.id, actor);
+  return { contract: { ...contract, status: "aguardando_pagamento" }, billings };
+}
+
 // ---------------------------------------------------------------------------
 // Edição: itens, condições, dados de faturamento, signatários
 // ---------------------------------------------------------------------------
@@ -2304,6 +2393,8 @@ export async function releaseContract(contractId: string, actor: FinanceActor, e
   const contract = await loadContract(contractId);
   if (contract.status === "liberado") throw new Error("Este contrato já foi liberado");
   if (contract.status === "cancelado") throw new Error("Contrato cancelado não pode ser liberado");
+  // Venda simples (certificado, seção 7.6): termina no pagamento; a emissão segue pela fila de Certificados.
+  if (contract.saleMode === "venda_simples") throw new Error("Venda de certificado não tem liberação para implantação: depois do pagamento, a validação e a emissão seguem pela fila de Certificados");
   const [billings, settings, client] = await Promise.all([contractBillings(contract.id), getGateSettings(), loadClient(contract.clientId)]);
   const gate = evaluateReleaseGate(contract, billings, settings);
   const reason = exceptionReason?.trim();

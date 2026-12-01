@@ -4,6 +4,7 @@ import * as React from "react";
 import { useRouter } from "next/navigation";
 import { PRODUCT_CATEGORIES, PRODUCT_CATEGORY_LABELS, type ProductCategory } from "@/domain/constants";
 import type { Product } from "@/domain/types";
+import { CERTIFICATE_HOLDER_LABELS, CERTIFICATE_HOLDER_TYPES, CERTIFICATE_MEDIA, CERTIFICATE_MEDIA_LABELS, type CertificateHolderType, type CertificateMedia } from "@/domain/certificates";
 import type { TemplateOption } from "@/server/admin/queries";
 import type { CreateProductInput } from "@/server/admin/schemas";
 import { BILLING_TYPES } from "@/server/admin/schemas";
@@ -57,6 +58,13 @@ interface FormState {
   implementationDays: string;
   active: boolean;
   order: string;
+  /** Certificado digital (categoria "certificado"). */
+  certValidityMonths: string;
+  certMedia: CertificateMedia;
+  certHolder: CertificateHolderType;
+  /** Venda pelo Portal do Contador. */
+  partnerEnabled: boolean;
+  partnerMaxDiscountPct: string;
 }
 
 function toForm(product: Product | null): FormState {
@@ -76,6 +84,11 @@ function toForm(product: Product | null): FormState {
     implementationDays: numberToInput(product?.implementationDays),
     active: product?.active ?? true,
     order: numberToInput(product?.order),
+    certValidityMonths: numberToInput(product?.certificate?.validityMonths ?? 12),
+    certMedia: product?.certificate?.media ?? "arquivo",
+    certHolder: product?.certificate?.holder ?? "ambos",
+    partnerEnabled: product?.partnerSale?.enabled ?? false,
+    partnerMaxDiscountPct: numberToInput(product?.partnerSale?.maxDiscountPct ?? 0),
   };
 }
 
@@ -116,6 +129,11 @@ function ProductForm({ product, templates, onClose, readOnly }: { product: Produ
         implementationDays: number("Dias de implantação", form.implementationDays, true),
         active: form.active,
         order: number("Ordem", form.order, true),
+        certificate:
+          form.category === "certificado"
+            ? { validityMonths: number("Validade (meses)", form.certValidityMonths) as number, media: form.certMedia, holder: form.certHolder }
+            : undefined,
+        partnerSale: { enabled: form.partnerEnabled, maxDiscountPct: number("Desconto máximo no portal", form.partnerMaxDiscountPct) as number },
       };
     } catch (err) {
       setError(err instanceof Error ? err.message : "Dados inválidos");
@@ -229,6 +247,34 @@ function ProductForm({ product, templates, onClose, readOnly }: { product: Produ
             <div className="flex items-end">
               <Switch label="Produto ativo" description="Inativos não aparecem em propostas novas." checked={form.active} onCheckedChange={(v) => set("active", v)} className="w-full rounded-lg border border-border px-3 py-2" />
             </div>
+          </div>
+        </section>
+
+        {form.category === "certificado" ? (
+          <section className="flex flex-col gap-3">
+            <h3 className="text-sm font-semibold text-foreground">Certificado digital</h3>
+            <p className="text-xs text-muted">Usado na venda simples e na fila da certificação (Operação › Certificados). O preço é o valor de setup.</p>
+            <div className="grid gap-3 sm:grid-cols-3">
+              <FormField label="Validade (meses)" htmlFor="pd-cert-validity" required>
+                <Input id="pd-cert-validity" type="number" inputMode="numeric" min={1} max={60} step={1} value={form.certValidityMonths} onChange={(e) => set("certValidityMonths", e.target.value)} className="tabular-nums" />
+              </FormField>
+              <FormField label="Mídia" htmlFor="pd-cert-media" required>
+                <Select id="pd-cert-media" value={form.certMedia} onChange={(e) => set("certMedia", e.target.value as CertificateMedia)} options={CERTIFICATE_MEDIA.map((m) => ({ value: m, label: CERTIFICATE_MEDIA_LABELS[m] }))} />
+              </FormField>
+              <FormField label="Titular" htmlFor="pd-cert-holder" required>
+                <Select id="pd-cert-holder" value={form.certHolder} onChange={(e) => set("certHolder", e.target.value as CertificateHolderType)} options={CERTIFICATE_HOLDER_TYPES.map((h) => ({ value: h, label: CERTIFICATE_HOLDER_LABELS[h] }))} />
+              </FormField>
+            </div>
+          </section>
+        ) : null}
+
+        <section className="flex flex-col gap-3">
+          <h3 className="text-sm font-semibold text-foreground">Venda pelo Portal do Contador</h3>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Switch label="À venda no portal" description="O escritório parceiro pode vender este produto aos clientes dele." checked={form.partnerEnabled} onCheckedChange={(v) => set("partnerEnabled", v)} className="w-full rounded-lg border border-border px-3 py-2" />
+            <FormField label="Desconto máximo do escritório (%)" htmlFor="pd-partner-discount" hint="0 = sem desconto. Vale também na venda interna de certificado.">
+              <Input id="pd-partner-discount" type="number" inputMode="decimal" min={0} max={100} step="0.5" value={form.partnerMaxDiscountPct} onChange={(e) => set("partnerMaxDiscountPct", e.target.value)} className="tabular-nums" />
+            </FormField>
           </div>
         </section>
 
