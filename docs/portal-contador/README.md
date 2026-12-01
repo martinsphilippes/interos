@@ -20,5 +20,5 @@ Parceiros (cadastro, situação, submódulos, convites, carteira e histórico) e
 | [`contrato-erp-contabil.md`](contrato-erp-contabil.md) | Rotas do ERP que o portal usa e as fichas das rotas novas que ele precisa, no formato das fichas da Torre. |
 | [`evidencias/`](evidencias/) | Capturas do mock (JPEG leve), nomeadas pela tela e pelo estado. |
 
-Carteira em consulta entregue (`03`, seção 7.1). Próximo passo: o resto da Carteira (cadastro, indicação, importação e
-pedido de vínculo) depois das decisões D3 e D-C1 a D-C4, e os submódulos seguintes na ordem de D13 (`03`, seção 8).
+Carteira entregue (`03`, seções 7.1 e 7.2: consulta, cadastro pelo contador, pedido de correção e regra de aceite).
+Próximo passo: Licenças (D-L1 decidida), e os submódulos seguintes na ordem de D13 (`03`, seção 8).

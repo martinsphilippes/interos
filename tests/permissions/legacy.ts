@@ -88,6 +88,7 @@ export const KEYS_AFTER_T0: readonly string[] = [
   "admin.parceiros.equipe.editar",
   "admin.parceiros.equipe.desligar",
   "admin.parceiros.carteira.editar",
+  "admin.parceiros.solicitacoes.decidir",
 ];
 
 /** Rotas de telas novas em módulos antigos (itens de menu criados depois do T0). */

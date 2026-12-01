@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { Building2, Briefcase, MailQuestion, Users } from "lucide-react";
+import { Building2, Briefcase, Inbox, MailQuestion, Users } from "lucide-react";
 import { can, requireScreen } from "@/server/auth/session";
 import { listPartnerOfficesForAdmin, listSalesRepOptions } from "@/server/partners/admin-queries";
 import { PARTNER_OFFICE_STATUS_LABELS } from "@/domain/partners/types";
@@ -38,11 +38,12 @@ export default async function PartnersPage() {
         breadcrumbs={[{ label: "Administração", href: "/admin" }, { label: "Parceiros" }]}
         actions={canCreate ? <PartnerOfficeDialog reps={reps} /> : null}
       />
-      <KpiStrip columns={4} mobileColumns={2}>
+      <KpiStrip columns={5} mobileColumns={2}>
         <StatCard label="Escritórios ativos" value={formatNumber(totals.activeOffices)} icon={<Building2 />} tone="info" compact />
         <StatCard label="Pessoas ativas" value={formatNumber(totals.activePeople)} icon={<Users />} tone="neutral" hint="Em escritórios ativos" compact />
         <StatCard label="Convites pendentes" value={formatNumber(totals.pendingInvites)} icon={<MailQuestion />} tone="warning" hint="Ainda não entraram pela primeira vez" compact />
         <StatCard label="Clientes vinculados" value={formatNumber(totals.activeClients)} icon={<Briefcase />} tone="neutral" hint="Vínculos ativos em escritórios ativos" compact />
+        <StatCard label="Pedidos dos escritórios" value={formatNumber(totals.pendingRequests)} icon={<Inbox />} tone={totals.pendingRequests ? "warning" : "neutral"} hint="Cadastros e correções aguardando decisão" compact />
       </KpiStrip>
       {rows.length === 0 ? (
         <Card>
@@ -69,6 +70,11 @@ export default async function PartnersPage() {
                       {r.name}
                     </Link>
                     <div className="text-xs text-muted">{formatDocument(r.document)}</div>
+                    {r.pendingRequests ? (
+                      <Badge size="sm" variant="warning" className="mt-1">
+                        {r.pendingRequests} pedido(s) aguardando
+                      </Badge>
+                    ) : null}
                   </TableCell>
                   <TableCell>
                     <Badge variant={STATUS_VARIANT[r.status]}>{PARTNER_OFFICE_STATUS_LABELS[r.status]}</Badge>

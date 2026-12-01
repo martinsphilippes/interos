@@ -24,6 +24,7 @@ import { PartnerOfficeDialog } from "@/components/partners-admin/partner-office-
 import { OfficeStatusControl } from "@/components/partners-admin/office-status-control";
 import { SubmodulesEditor } from "@/components/partners-admin/submodules-editor";
 import { PortfolioManager } from "@/components/partners-admin/portfolio-manager";
+import { RequestsReviewer } from "@/components/partners-admin/requests-reviewer";
 
 type Params = Promise<{ id: string }>;
 
@@ -50,7 +51,9 @@ export default async function PartnerOfficePage({ params }: { params: Params }) 
     role: can(user, "admin.parceiros.equipe.editar"),
     end: can(user, "admin.parceiros.equipe.desligar"),
     portfolio: can(user, "admin.parceiros.carteira.editar"),
+    decide: can(user, "admin.parceiros.solicitacoes.decidir"),
   };
+  const pendingRequests = detail.requests.filter((r) => r.status === "pendente").length;
   const [reps, clients] = await Promise.all([perm.edit ? listSalesRepOptions() : Promise.resolve([]), perm.portfolio ? listClientOptionsForPortfolio() : Promise.resolve([])]);
   const hasResponsible = detail.team.some((m) => m.role === "responsavel");
   const activeLinks = detail.links.filter((l) => l.status === "ativo").length;
@@ -84,10 +87,11 @@ export default async function PartnerOfficePage({ params }: { params: Params }) 
             : `${PARTNER_OFFICE_STATUS_LABELS[office.status]}: o acesso de todas as pessoas do escritório está fechado.${office.statusReason ? ` Motivo: ${office.statusReason}` : ""}`}
         </p>
       ) : null}
-      <Tabs defaultValue="equipe">
+      <Tabs defaultValue={pendingRequests ? "solicitacoes" : "equipe"}>
         <TabsList className="mb-4">
           <TabsTrigger value="equipe">Equipe ({detail.team.length})</TabsTrigger>
           <TabsTrigger value="carteira">Carteira ({activeLinks})</TabsTrigger>
+          <TabsTrigger value="solicitacoes">Solicitações{pendingRequests ? ` (${pendingRequests})` : ""}</TabsTrigger>
           <TabsTrigger value="submodulos">Submódulos</TabsTrigger>
           <TabsTrigger value="dados">Dados</TabsTrigger>
           <TabsTrigger value="historico">Histórico</TabsTrigger>
@@ -118,6 +122,9 @@ export default async function PartnerOfficePage({ params }: { params: Params }) 
         </TabsContent>
         <TabsContent value="carteira">
           <PortfolioManager officeId={office.id} links={detail.links} clients={clients} canEdit={perm.portfolio && office.status !== "encerrado"} />
+        </TabsContent>
+        <TabsContent value="solicitacoes">
+          <RequestsReviewer officeId={office.id} requests={detail.requests} canDecide={perm.decide} />
         </TabsContent>
         <TabsContent value="submodulos">
           <SubmodulesEditor officeId={office.id} current={[...effectiveSubmodules(office.submodules)]} canEdit={perm.submodules} />

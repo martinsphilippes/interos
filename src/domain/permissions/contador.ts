@@ -47,13 +47,32 @@ export const CONTADOR = {
       module: "contador",
       label: "Clientes",
       description:
-        "Carteira do escritório (fase consulta): os clientes com vínculo ativo, cada um só nas categorias autorizadas, com quem autorizou e quando. Cadastro, indicação e importação entram depois das decisões D3 e D-C1 a D-C4.",
+        "Carteira do escritório: os clientes com vínculo ativo, cada um só nas categorias autorizadas, com quem autorizou e quando; o escritório cadastra cliente (fica aguardando a Intercert) e pede correção de cadastro.",
       routes: ["/portal-contador/clientes", "/portal-contador/clientes/[id]"],
       submodule: "carteira",
       portalNav: { group: "escritorio", order: 3, icon: "Briefcase" },
       rule: "all",
       sections: [],
-      actions: [],
+      actions: [
+        {
+          key: "contador.clientes.cadastrar",
+          label: "Cadastrar cliente na carteira (fica aguardando a Intercert, fora do funil)",
+          verb: "cadastrar",
+          // Decisão D-C2 (01/12/2026): o cadastro fica na carteira até a Intercert aprovar.
+          rule: { partnerRole: ["responsavel", "operador"] },
+          mutation: true,
+          guards: ["src/server/accountant-portal/request-actions.ts#requestClientRegistrationAction"],
+        },
+        {
+          key: "contador.clientes.pedir-correcao",
+          label: "Pedir correção do cadastro de um cliente da carteira",
+          verb: "pedir-correcao",
+          // Decisão D-C1 (01/12/2026): o contador não edita o cadastro mestre; pede e a Intercert aprova.
+          rule: { partnerRole: ["responsavel", "operador"] },
+          mutation: true,
+          guards: ["src/server/accountant-portal/request-actions.ts#requestClientCorrectionAction"],
+        },
+      ],
       scope: null,
     },
     {

@@ -9,7 +9,8 @@
  */
 import type { BaseEntity, Client, Contact } from "@/domain/types";
 import { COLLECTIONS } from "@/domain/types";
-import { clientLinkId, type PartnerClientLink, type PartnerLinkCategory, type PartnerMembership, type PartnerMembershipStatus, type PartnerRole, type PartnerUser } from "@/domain/partners/types";
+import { clientLinkId, type PartnerClientLink, type PartnerLinkCategory, type PartnerMembership, type PartnerMembershipStatus, type PartnerRequest, type PartnerRole, type PartnerUser } from "@/domain/partners/types";
+import { linkAllows } from "@/domain/partners/links";
 import type { PortalSubmoduleKey } from "@/domain/partners/submodules";
 import type { PartnerContext } from "../auth/partner-session";
 import { getById, getManyByIds, list, type ListOptions } from "../db";
@@ -27,7 +28,7 @@ export function scopeOf(ctx: PartnerContext): PortalScope {
 }
 
 /** Coleções do portal com dono por escritório (`officeId`). Cada submódulo novo acrescenta as suas aqui. */
-export type OfficeOwnedCollection = typeof COLLECTIONS.partnerMemberships | typeof COLLECTIONS.partnerClientLinks;
+export type OfficeOwnedCollection = typeof COLLECTIONS.partnerMemberships | typeof COLLECTIONS.partnerClientLinks | typeof COLLECTIONS.partnerRequests;
 
 type OfficeOwned = BaseEntity & { officeId: string };
 type Where = NonNullable<ListOptions["where"]>;
@@ -68,10 +69,8 @@ export async function listOfficePeople(scope: PortalScope, statuses: readonly Pa
 // Carteira (regra 3: só cliente com vínculo ATIVO e a categoria autorizada)
 // ---------------------------------------------------------------------------
 
-/** O vínculo vale para a categoria: ativo e com a categoria autorizada. */
-export function linkAllows(link: Pick<PartnerClientLink, "status" | "grants">, category: PartnerLinkCategory): boolean {
-  return link.status === "ativo" && (link.grants ?? []).some((g) => g.category === category);
-}
+/** Regra do vínculo por categoria (pura, em src/domain/partners/links.ts). */
+export { linkAllows } from "@/domain/partners/links";
 
 /** Ids dos clientes da carteira com vínculo ativo que autoriza a categoria. */
 export async function linkedClientIds(scope: PortalScope, category: PartnerLinkCategory): Promise<string[]> {
@@ -134,4 +133,10 @@ export async function primaryContactOf(scope: PortalScope, clientId: string): Pr
   if (!(await clientLinkFor(scope, clientId, "cadastro"))) return null;
   const contacts = await list<Contact>(COLLECTIONS.contacts, { where: [["clientId", "==", clientId]] });
   return contacts.find((c) => c.clientId === clientId && c.isPrimary) ?? null;
+}
+
+/** Pedidos do escritório à Intercert (cadastros e correções), do mais novo para o mais antigo. */
+export async function listOfficeRequests(scope: PortalScope): Promise<PartnerRequest[]> {
+  const rows = await listOwn<PartnerRequest>(COLLECTIONS.partnerRequests, scope);
+  return rows.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
 }

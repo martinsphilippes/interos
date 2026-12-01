@@ -244,6 +244,9 @@ export const EVENT_TYPE_LABELS: Record<EventType, string> = {
   "partner.client_link_changed": "Vínculo do cliente com o escritório parceiro alterado",
   "partner.client_link_ended": "Vínculo do cliente com o escritório parceiro encerrado",
   "partner.office_switched": "Troca de escritório no Portal do Contador",
+  "partner.request_created": "Escritório parceiro enviou cadastro ou correção de cliente",
+  "partner.request_approved": "Cadastro ou correção do escritório parceiro aprovado",
+  "partner.request_rejected": "Cadastro ou correção do escritório parceiro recusado",
 };
 
 const DOMAIN_LABELS: Record<string, string> = {
