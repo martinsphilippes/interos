@@ -108,7 +108,7 @@ export const CONTADOR = {
       module: "contador",
       label: "Avisos",
       description:
-        "Avisos da pessoa no escritório ativo (D-A5): licença a vencer, pedido aprovado ou recusado e comissão liberada, paga ou estornada — cada um só para quem pode ver o assunto. Também no sino do cabeçalho.",
+        "Avisos da pessoa no escritório ativo (D-A5): licença a vencer, pedido aprovado ou recusado, comissão liberada, paga ou estornada e certificado emitido, cancelado ou a vencer (30, 15 e 7 dias) — cada um só para quem pode ver o assunto. Também no sino do cabeçalho.",
       routes: ["/portal-contador/avisos"],
       submodule: "escritorio",
       portalNav: { group: "escritorio", order: 6, icon: "Bell" },
@@ -123,6 +123,29 @@ export const CONTADOR = {
           rule: "all",
           mutation: false,
           guards: ["src/server/accountant-portal/notice-actions.ts#markPortalNoticesReadAction"],
+        },
+      ],
+      scope: null,
+    },
+    {
+      key: "contador.certificados",
+      module: "contador",
+      label: "Certificados",
+      description:
+        "Certificado digital (seção 7.7; D1): os pedidos que o escritório vendeu e os dos clientes da carteira com a categoria certificados — em andamento, válidos, que vencem em 30 dias, vencidos e cancelados — e a venda pelo escritório (cliente da carteira ou novo; desconto até o máximo do produto; cobrança pela Intercert). Preço só nos pedidos do escritório.",
+      routes: ["/portal-contador/certificados"],
+      submodule: "certificados",
+      portalNav: { group: "certificados", order: 1, icon: "BadgeCheck" },
+      rule: "all",
+      sections: [],
+      actions: [
+        {
+          key: "contador.certificados.vender",
+          label: "Vender certificado (cliente da carteira ou novo; a cobrança sai pela Intercert)",
+          verb: "criar",
+          rule: { partnerRole: ["responsavel", "operador"] },
+          mutation: true,
+          guards: ["src/server/accountant-portal/certificate-actions.ts#sellPortalCertificateAction"],
         },
       ],
       scope: null,

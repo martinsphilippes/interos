@@ -469,6 +469,8 @@ export interface SimpleSaleInput {
   acceptance: { at: string; by: UserRef; channelLabel: string };
   /** Vendedor interno (comissão de vendedor); ausente na venda pelo portal. */
   sellerId?: string;
+  /** Escritório parceiro que vendeu pelo Portal do Contador (comissão do escritório, seção 7.7). */
+  partnerOfficeId?: string;
   /** Referência da origem (ex.: o pedido de certificado), para o envelope do aceite e a auditoria. */
   reference: { type: string; id: string; label: string };
 }
@@ -525,6 +527,7 @@ export async function createSimpleSaleContract(input: SimpleSaleInput, actor: Us
     signatureEnvelopeId: `aceite_${input.reference.id}`,
     signedAt: at,
     sellerId: input.sellerId,
+    partnerOfficeId: input.partnerOfficeId,
     financialStatus: "pendente",
     ownerId: financeManager?.id ?? actor.id,
     documentIds: [],
@@ -539,7 +542,7 @@ export async function createSimpleSaleContract(input: SimpleSaleInput, actor: Us
     title: `Venda simples ${contract.number}: ${input.item.productName} (${formatCurrency(net.setupTotal)})`,
     description: `Aceite na compra (${input.acceptance.channelLabel}) · ${input.reference.label}`,
     department: "financeiro",
-    payload: { ownerId: contract.ownerId, number: contract.number, setupTotal: net.setupTotal, monthlyTotal: 0, hardwareTotal: 0, source: "venda_simples", reference: input.reference },
+    payload: { ownerId: contract.ownerId, number: contract.number, setupTotal: net.setupTotal, monthlyTotal: 0, hardwareTotal: 0, source: "venda_simples", reference: input.reference, partnerOfficeId: input.partnerOfficeId },
   });
   const billings = await generateBillings(contract.id, actor);
   return { contract: { ...contract, status: "aguardando_pagamento" }, billings };

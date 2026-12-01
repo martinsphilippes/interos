@@ -5,16 +5,23 @@ import "server-only";
  * - comissão do escritório liberada, paga ou estornada (handlers de `commission.released`, `commission.paid` e
  *   `commission.reversed`; só a comissão com `officeId`);
  * - licença que entrou em "a vencer" (varredura diária `avisos_portal`, pela mesma leitura da tela Licenças; um
- *   e-mail de resumo por escritório e dia).
+ *   e-mail de resumo por escritório e dia);
+ * - certificado emitido ou pedido cancelado (handlers de `certificate.order_emitted` e `certificate.order_cancelled`) e
+ *   certificado a vencer nos marcos de 30, 15 e 7 dias (na mesma varredura), a quem acompanha o pedido: o escritório
+ *   que vendeu e os que têm o cliente na carteira com a categoria certificados (seção 7.8).
  * Textos sem base de cálculo, regra, contrato nem dado interno da decisão além do motivo da recusa.
  */
 import { getById, list } from "@/server/db";
 import { dateKey, formatCompetence, formatCurrency, formatDateKey } from "@/lib/format";
 import { COLLECTIONS, type Client, type Commission } from "@/domain/types";
+import type { CertificateOrder } from "@/domain/certificates";
+import { linkAllows } from "@/domain/partners/links";
+import { certificateReminderMark } from "@/domain/partners/notices";
 import { effectiveSubmodules } from "@/domain/partners/submodules";
 import { portalSlotLabel } from "@/domain/partners/commissions";
-import type { PartnerNoticeKind, PartnerOffice, PartnerRequest } from "@/domain/partners/types";
+import type { PartnerClientLink, PartnerNoticeKind, PartnerOffice, PartnerRequest } from "@/domain/partners/types";
 import { getOfficeLicenses } from "@/server/accountant-portal/licenses";
+import { getOfficeCertificates } from "@/server/accountant-portal/certificates";
 import { emailOffice, noticeOffice, type OfficeNoticeResult } from "./notices";
 
 /** Pedido do escritório decidido pela Intercert. */
@@ -111,6 +118,101 @@ export async function noticeLicensesDue(now: Date = new Date(), options: { offic
       out.offices++;
       const subject = `${fresh.length} licença(s) a vencer nos clientes da carteira`;
       if (await emailOffice(office, `lic_resumo_${office.id}_${today}`, "resumo", subject, `${subject}:\n${fresh.join("\n")}`, "/portal-contador/licencas?situacao=a_vencer")) out.emails++;
+    }
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------------------
+// Certificados (seção 7.8)
+// ---------------------------------------------------------------------------
+
+/** Escritórios que acompanham o pedido: o que vendeu e os que têm o cliente na carteira com a categoria certificados. */
+async function officesWatchingOrder(order: CertificateOrder): Promise<string[]> {
+  const links = await list<PartnerClientLink>(COLLECTIONS.partnerClientLinks, { where: [["clientId", "==", order.clientId]] });
+  const ids = new Set(links.filter((l) => l.clientId === order.clientId && linkAllows(l, "certificados")).map((l) => l.officeId));
+  if (order.officeId) ids.add(order.officeId);
+  return [...ids].sort();
+}
+
+/**
+ * Certificado emitido ou pedido cancelado: aviso a cada escritório que acompanha o pedido (o envio filtra quem pode ver:
+ * escritório ativo, submódulo e função). Sem o motivo interno do cancelamento.
+ */
+export async function noticeCertificateOrder(orderId: string, kind: "certificado_emitido" | "certificado_cancelado"): Promise<OfficeNoticeResult[]> {
+  const order = await getById<CertificateOrder>(COLLECTIONS.certificateOrders, orderId);
+  if (!order || order.status !== (kind === "certificado_emitido" ? "emitido" : "cancelado")) return [];
+  const client = await getById<Client>(COLLECTIONS.clients, order.clientId);
+  const clientName = client?.tradeName ?? "cliente";
+  const title = kind === "certificado_emitido" ? `Certificado emitido: ${order.holder.name}` : `Pedido de certificado cancelado: ${order.holder.name}`;
+  const body =
+    kind === "certificado_emitido"
+      ? `${order.productName} · cliente ${clientName} · válido até ${order.validUntil ? formatDateKey(order.validUntil) : "—"}${order.protocol ? ` · protocolo ${order.protocol}` : ""}.`
+      : `Pedido ${order.code} · ${order.productName} · cliente ${clientName}. A cobrança em aberto foi cancelada; fale com a Intercert se precisar de detalhes.`;
+  const results: OfficeNoticeResult[] = [];
+  for (const officeId of await officesWatchingOrder(order)) {
+    results.push(
+      await noticeOffice({
+        officeId,
+        kind,
+        title,
+        body,
+        href: kind === "certificado_emitido" ? "/portal-contador/certificados" : "/portal-contador/certificados?situacao=cancelado",
+        entity: { type: "certificate_order", id: order.id },
+        eventKey: `cert_${order.id}_${kind}_${officeId}`,
+        email: { subject: title, text: `${title}.\n${body}` },
+      }),
+    );
+  }
+  return results;
+}
+
+export interface CertificateNoticeSweepResult {
+  offices: number;
+  notices: number;
+  emails: number;
+}
+
+/**
+ * Varredura diária: certificados que vencem em até 30 dias viram aviso uma vez por marco (30, 15 e 7 dias), pela mesma
+ * leitura da tela Certificados; o que já tem renovação vendida não é lembrado. O e-mail ao escritório é um resumo dos
+ * avisos do dia (um por escritório e dia).
+ */
+export async function noticeCertificatesDue(now: Date = new Date(), options: { officeIds?: readonly string[] } = {}): Promise<CertificateNoticeSweepResult> {
+  const out: CertificateNoticeSweepResult = { offices: 0, notices: 0, emails: 0 };
+  const today = dateKey(now);
+  const offices = (await list<PartnerOffice>(COLLECTIONS.partnerOffices)).filter(
+    (o) => o.status === "ativo" && effectiveSubmodules(o.submodules).has("certificados") && (!options.officeIds || options.officeIds.includes(o.id)),
+  );
+  for (const office of offices) {
+    const submodules = effectiveSubmodules(office.submodules);
+    // Leitura de sistema do escritório: a mesma função da tela (o escopo só usa o escritório).
+    const { rows } = await getOfficeCertificates({ officeId: office.id, partnerUserId: "sistema", role: "responsavel", submodules }, now);
+    const fresh: string[] = [];
+    for (const r of rows) {
+      if (r.situation !== "a_vencer" || !r.validUntil || r.daysToEnd === undefined || r.renewedBy) continue;
+      const mark = certificateReminderMark(r.daysToEnd);
+      if (!mark) continue;
+      const when = r.daysToEnd === 0 ? "vence hoje" : `vence em ${r.daysToEnd} ${r.daysToEnd === 1 ? "dia" : "dias"}`;
+      const res = await noticeOffice({
+        officeId: office.id,
+        kind: "certificado_a_vencer",
+        title: `Certificado a vencer: ${r.holderName}`,
+        body: `${r.productName} · cliente ${r.clientName} · válido até ${formatDateKey(r.validUntil)} (${when}). Renove pelo portal.`,
+        href: "/portal-contador/certificados?situacao=a_vencer",
+        entity: { type: "certificate_order", id: r.id },
+        eventKey: `cert_vence_${office.id}_${r.id}_${mark}`,
+        email: null,
+      });
+      if (res.created > 0) {
+        out.notices += res.created;
+        fresh.push(`- ${r.holderName} (${r.clientName}) · ${r.productName}: válido até ${formatDateKey(r.validUntil)} (${when})`);
+      }
+    }
+    if (fresh.length > 0) {
+      out.offices++;
+      const subject = `${fresh.length} certificado(s) a vencer na carteira`;
+      if (await emailOffice(office, `cert_resumo_${office.id}_${today}`, "resumo", subject, `${subject}:\n${fresh.join("\n")}`, "/portal-contador/certificados?situacao=a_vencer")) out.emails++;
     }
   }
   return out;

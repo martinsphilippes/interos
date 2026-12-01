@@ -154,7 +154,7 @@ export const SWEEP_DEFINITIONS: Record<SweepKey, { label: string; description: s
   },
   avisos_portal: {
     label: "Avisos do Portal do Contador",
-    description: "Licenças dos clientes da carteira que entraram em \"a vencer\" (janela de cada escritório) viram aviso para as pessoas do escritório, uma vez por licença e fim de vigência, e um e-mail de resumo ao escritório (D-A5).",
+    description: "Licenças dos clientes da carteira que entraram em \"a vencer\" (janela de cada escritório) e certificados que vencem em até 30 dias (marcos de 30, 15 e 7 dias; sem os já renovados) viram aviso para as pessoas do escritório, uma vez por licença ou marco, e um e-mail de resumo ao escritório (D-A5; seção 7.8).",
     schedule: "diaria",
   },
 };

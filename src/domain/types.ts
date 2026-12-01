@@ -1001,6 +1001,11 @@ export interface Contract extends BaseEntity {
    * comprador), cobrança gerada na hora e sem liberação para implantação. Ausente = contrato comum.
    */
   saleMode?: "venda_simples";
+  /**
+   * Escritório parceiro que fez a venda pelo Portal do Contador (seção 7.7): o motor de comissões atribui a venda a ele
+   * (antes da indicação pelo lead) e não há vendedor interno.
+   */
+  partnerOfficeId?: string;
   commercialNotes?: string;
   implementationNotes?: string;
   /** Número da venda (VEN-AAAA-NNNN) que originou o contrato. */

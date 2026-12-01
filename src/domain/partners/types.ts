@@ -89,7 +89,7 @@ export function requiresClientConsent(category: PartnerLinkCategory): boolean {
   return CLIENT_CONSENT_CATEGORIES.includes(category);
 }
 
-export const PARTNER_LINK_ORIGINS = ["indicacao", "cadastro_intercert", "pedido_escritorio", "importacao"] as const;
+export const PARTNER_LINK_ORIGINS = ["indicacao", "cadastro_intercert", "pedido_escritorio", "importacao", "venda_portal"] as const;
 export type PartnerLinkOrigin = (typeof PARTNER_LINK_ORIGINS)[number];
 
 export const PARTNER_LINK_ORIGIN_LABELS: Record<PartnerLinkOrigin, string> = {
@@ -97,6 +97,7 @@ export const PARTNER_LINK_ORIGIN_LABELS: Record<PartnerLinkOrigin, string> = {
   cadastro_intercert: "Cadastro pela Intercert",
   pedido_escritorio: "Pedido do escritório",
   importacao: "Importação",
+  venda_portal: "Venda pelo portal",
 };
 
 /** Escritório contábil parceiro. */
@@ -296,7 +297,17 @@ export function isPartnerUserId(uid: string): boolean {
 // Avisos do portal (D-A5; docs/portal-contador/03-especificacao.md, seção 7.5)
 // ---------------------------------------------------------------------------
 
-export const PARTNER_NOTICE_KINDS = ["licenca_a_vencer", "pedido_aprovado", "pedido_recusado", "comissao_liberada", "comissao_paga", "comissao_estornada"] as const;
+export const PARTNER_NOTICE_KINDS = [
+  "licenca_a_vencer",
+  "pedido_aprovado",
+  "pedido_recusado",
+  "comissao_liberada",
+  "comissao_paga",
+  "comissao_estornada",
+  "certificado_emitido",
+  "certificado_cancelado",
+  "certificado_a_vencer",
+] as const;
 export type PartnerNoticeKind = (typeof PARTNER_NOTICE_KINDS)[number];
 
 /** Aviso do portal para uma pessoa do escritório. Id determinístico por evento e pessoa (`noticeId`). */

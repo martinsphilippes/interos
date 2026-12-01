@@ -19,6 +19,9 @@ import { reconcileContractCommissions } from "@/server/commissions/engine";
 import { dateKey, formatCurrency, formatDateKey } from "@/lib/format";
 import { isValidCnpj, isValidCpf } from "@/domain/documents";
 import { COLLECTIONS, type Billing, type Client, type Contract, type Product, type SalePaymentMethod, type UserRef } from "@/domain/types";
+import { clientLinkId, type PartnerClientLink, type PartnerOffice } from "@/domain/partners/types";
+import { linkAllows } from "@/domain/partners/links";
+import { linkClientFromPortalSale } from "@/server/partners/service";
 import {
   CERTIFICATE_OPEN_STATUSES,
   CERTIFICATE_ORDER_STATUS_LABELS,
@@ -113,8 +116,9 @@ export interface CertificateSaleContext {
   actor: UserRef;
   /** Vendedor interno (comissão de vendedor). */
   sellerId?: string;
-  /** Escritório parceiro (venda pelo portal, fase 2). */
+  /** Escritório parceiro (venda pelo portal, seção 7.7): vai no pedido e no contrato (comissão do escritório). */
   officeId?: string;
+  officeName?: string;
   /** Origem do cliente novo. */
   clientOrigin?: string;
 }
@@ -149,6 +153,9 @@ export async function sellCertificate(input: CertificateSaleInput, ctx: Certific
     const previous = await getById<CertificateOrder>(COLLECTIONS.certificateOrders, input.renewalOf);
     if (!previous || previous.status !== "emitido") throw new BusinessError("A renovação parte de um certificado emitido");
   }
+  // Antes de criar o cliente novo: vencimento inválido não deixa cliente sem venda.
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(input.dueDate)) throw new BusinessError("Vencimento da cobrança inválido");
+  if (input.dueDate < dateKey(new Date())) throw new BusinessError("O vencimento da cobrança não pode ser no passado");
 
   // Cliente: o informado, ou o do documento (sem duplicar).
   let client: Client;
@@ -176,8 +183,9 @@ export async function sellCertificate(input: CertificateSaleInput, ctx: Certific
       firstDueDate: input.dueDate,
       paymentMethod: input.paymentMethod,
       buyer: { name: holder.name, email: holder.email },
-      acceptance: { at, by: ctx.actor, channelLabel: CHANNEL_LABEL[ctx.channel] },
+      acceptance: { at, by: ctx.actor, channelLabel: ctx.channel === "portal" && ctx.officeName ? `${CHANNEL_LABEL.portal} · ${ctx.officeName}` : CHANNEL_LABEL[ctx.channel] },
       sellerId: ctx.sellerId,
+      partnerOfficeId: ctx.channel === "portal" ? ctx.officeId : undefined,
       reference: { type: "certificate_order", id, label: `Pedido ${code}: ${product.name} para ${holder.name}` },
     },
     ctx.actor,
@@ -198,6 +206,7 @@ export async function sellCertificate(input: CertificateSaleInput, ctx: Certific
       price,
       channel: ctx.channel,
       officeId: ctx.officeId,
+      officeName: ctx.officeName,
       sellerId: ctx.sellerId,
       sellerName: ctx.sellerId ? ctx.actor.name : undefined,
       contractId: contract.id,
@@ -205,7 +214,7 @@ export async function sellCertificate(input: CertificateSaleInput, ctx: Certific
       status: "aguardando_pagamento",
       acceptance: { at, byId: ctx.actor.id, byName: ctx.actor.name, channel: ctx.channel },
       renewalOf: input.renewalOf,
-      history: [{ at, byId: ctx.actor.id, byName: ctx.actor.name, to: "aguardando_pagamento", note: `Venda pelo ${CHANNEL_LABEL[ctx.channel]}; cobrança ${formatCurrency(price)} gerada (contrato ${contract.number})` }],
+      history: [{ at, byId: ctx.actor.id, byName: ctx.actor.name, to: "aguardando_pagamento", note: `Venda pelo ${CHANNEL_LABEL[ctx.channel]}${ctx.officeName ? ` (${ctx.officeName})` : ""}; cobrança ${formatCurrency(price)} gerada (contrato ${contract.number})` }],
       createdBy: ctx.actor.id,
     } as Parameters<typeof create<CertificateOrder & { holderDocument: string }>>[1],
     id,
@@ -216,12 +225,81 @@ export async function sellCertificate(input: CertificateSaleInput, ctx: Certific
     clientId: client.id,
     entity: { type: "certificate_order", id },
     title: `Certificado vendido: ${product.name} · ${formatCurrency(price)}`,
-    description: `Pedido ${code} · titular ${holder.name} · ${CHANNEL_LABEL[ctx.channel]}${input.discountPct > 0 ? ` · desconto ${input.discountPct}%` : ""}${input.renewalOf ? " · renovação" : ""}`,
+    description: `Pedido ${code} · titular ${holder.name} · ${CHANNEL_LABEL[ctx.channel]}${ctx.officeName ? ` (${ctx.officeName})` : ""}${input.discountPct > 0 ? ` · desconto ${input.discountPct}%` : ""}${input.renewalOf ? " · renovação" : ""}`,
     department: "vendas",
     payload: { orderId: id, code, productId: product.id, price, listPrice, discountPct: input.discountPct, channel: ctx.channel, officeId: ctx.officeId, contractId: contract.id, billingId: billings[0]?.id, renewalOf: input.renewalOf },
   });
-  // Comissões (vendedor; escritório na fase 2) pelas regras: previstas até o pagamento.
+  // Comissões pelas regras (vendedor; escritório na venda pelo portal): previstas até o pagamento.
   await reconcileContractCommissions(contract.id, ctx.actor);
+  return order;
+}
+
+// ---------------------------------------------------------------------------
+// Venda pelo Portal do Contador (seção 7.7)
+// ---------------------------------------------------------------------------
+
+/**
+ * Recusa neutra: não diz se o CPF/CNPJ é ou não cliente da Intercert nem nada dele (seção 7.7, regra 4) — só como o
+ * escritório pode seguir.
+ */
+export const PORTAL_SALE_REFUSAL =
+  "Não é possível vender pelo portal para este cliente. Se ele já é atendido pela Intercert, peça a inclusão na sua carteira (Clientes › Cadastrar cliente) com a categoria Certificados.";
+
+/** O escritório pode vender ao cliente: vínculo ativo com a categoria certificados. */
+async function officeCanSellTo(officeId: string, clientId: string): Promise<boolean> {
+  const link = await getById<PartnerClientLink>(COLLECTIONS.partnerClientLinks, clientLinkId(officeId, clientId));
+  return Boolean(link && link.officeId === officeId && link.clientId === clientId && linkAllows(link, "certificados"));
+}
+
+export interface PortalSaleContext {
+  office: Pick<PartnerOffice, "id" | "name" | "status">;
+  /** A pessoa do escritório que registra a venda (e declara o aceite do cliente). */
+  actor: UserRef;
+}
+
+/**
+ * Venda pelo escritório (seção 7.7): para cliente da carteira com a categoria certificados ou para quem ainda não é
+ * cliente da Intercert (o cliente nasce na venda e entra na carteira do escritório). Documento de cliente fora da carteira:
+ * recusa neutra. O contrato leva o escritório (`partnerOfficeId`): a comissão é dele, pelas regras da família do
+ * escritório; não há vendedor interno.
+ */
+export async function sellCertificateFromPortal(input: CertificateSaleInput, ctx: PortalSaleContext): Promise<CertificateOrder> {
+  if (ctx.office.status !== "ativo") throw new BusinessError("O escritório não está ativo para vender pelo portal");
+  let clientId: string | undefined;
+  let newClient: NewClientInput | undefined;
+  if (input.clientId) {
+    if (!(await officeCanSellTo(ctx.office.id, input.clientId))) throw new BusinessError(PORTAL_SALE_REFUSAL);
+    clientId = input.clientId;
+  } else if (input.newClient) {
+    const document = cleanDocument(input.newClient.document, "CPF ou CNPJ do cliente");
+    const existing = (await list<Client>(COLLECTIONS.clients, { where: [["document", "==", document]] }))[0];
+    if (existing) {
+      // Já é cliente: só serve se estiver na carteira do escritório com a categoria certificados.
+      if (!(await officeCanSellTo(ctx.office.id, existing.id))) throw new BusinessError(PORTAL_SALE_REFUSAL);
+      clientId = existing.id;
+    } else {
+      newClient = { ...input.newClient, document };
+    }
+  } else {
+    throw new BusinessError("Escolha o cliente da carteira ou cadastre um novo");
+  }
+  if (input.renewalOf) {
+    const previous = await getById<CertificateOrder>(COLLECTIONS.certificateOrders, input.renewalOf);
+    const visible = previous && (previous.officeId === ctx.office.id || (await officeCanSellTo(ctx.office.id, previous.clientId)));
+    if (!visible) throw new BusinessError("A renovação parte de um certificado emitido");
+  }
+  const order = await sellCertificate(
+    { ...input, clientId, newClient },
+    { channel: "portal", actor: ctx.actor, officeId: ctx.office.id, officeName: ctx.office.name, clientOrigin: `Portal do Contador · ${ctx.office.name}` },
+  );
+  if (newClient) {
+    try {
+      await linkClientFromPortalSale({ officeId: ctx.office.id, clientId: order.clientId, orderCode: order.code }, { kind: "parceiro", id: ctx.actor.id, name: ctx.actor.name });
+    } catch (error) {
+      // A venda vale (o pedido é do escritório); o vínculo pode ser feito pela Intercert em Administração › Parceiros.
+      console.error(`[certificados] pedido ${order.code}: falha ao incluir o cliente na carteira do escritório ${ctx.office.id}`, error);
+    }
+  }
   return order;
 }
 

@@ -140,7 +140,8 @@ function statusLine(r: CertificateRow): string {
   if (r.status === "agendado" && r.schedule) return `Validação ${VALIDATION_MODE_LABELS[r.schedule.mode].toLowerCase()} em ${formatDateTime(r.schedule.at)}${r.schedule.notes ? ` · ${r.schedule.notes}` : ""}`;
   if (r.status === "pago") return "Pago: falta agendar a validação";
   if (r.status === "cancelado") return `Cancelado${r.cancelReason ? `: ${r.cancelReason}` : ""}`;
-  return `Vendido em ${formatDate(r.createdAt)}${r.sellerName ? ` por ${r.sellerName}` : ""} · aguardando o pagamento no Financeiro`;
+  const by = r.channel === "portal" ? ` pelo escritório ${r.officeName ?? "parceiro"}${r.soldByPartner ? ` (${r.soldByPartner})` : ""}` : r.sellerName ? ` por ${r.sellerName}` : "";
+  return `Vendido em ${formatDate(r.createdAt)}${by} · aguardando o pagamento no Financeiro`;
 }
 
 function useSubmit(onDone: () => void) {

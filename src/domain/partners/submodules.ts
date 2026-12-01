@@ -112,12 +112,11 @@ export const PORTAL_SUBMODULES: readonly PortalSubmoduleDef[] = [
   {
     key: "certificados",
     label: "Certificado digital",
-    description: "Validades, renovações, vendas, Bird ID e agendamentos da carteira.",
+    description: "Venda de certificado digital pelo escritório e os pedidos e validades da carteira (seção 7.7; D1).",
     icon: "BadgeCheck",
     dependsOn: ["carteira"],
     defaultEnabled: false,
-    stage: "em-construcao",
-    externalDependency: "API de certificados do ERP (decisão D1).",
+    stage: "disponivel",
   },
   {
     key: "financeiro-escritorio",

@@ -197,8 +197,9 @@ describe("repositório real", () => {
   // Carteira (consulta): + /portal-contador/clientes e a ficha /portal-contador/clientes/[id].
   // Carteira fase 2: + 2 actions do portal (cadastrar cliente, pedir correção) e 2 da administração (aprovar, recusar).
   // Certificados (seção 7.6): + página /certificados e 4 actions (vender, agendar, emitir, cancelar).
-  it("inventário: 117 páginas (11 isentas; 9 do Portal do Contador), 400 funções 'use server' (4 isentas; 8 do portal), 43 handlers de API (24 isentos)", () => {
-    expect(report.totals).toMatchObject({ pages: 117, pagesExempt: 11, serverFunctions: 400, serverFunctionsExempt: 4, apiHandlers: 43, apiExempt: 24, portalPages: 9, portalServerFunctions: 8 });
+  // Certificados pelo portal (seção 7.7): + /portal-contador/certificados e a action de venda do escritório.
+  it("inventário: 118 páginas (11 isentas; 10 do Portal do Contador), 401 funções 'use server' (4 isentas; 9 do portal), 43 handlers de API (24 isentos)", () => {
+    expect(report.totals).toMatchObject({ pages: 118, pagesExempt: 11, serverFunctions: 401, serverFunctionsExempt: 4, apiHandlers: 43, apiExempt: 24, portalPages: 10, portalServerFunctions: 9 });
   });
 
   it("categorias estruturais zeradas: toda página/função/rota tem dono, toda chave existe, todo guard aponta para função, nenhum público trocado", () => {

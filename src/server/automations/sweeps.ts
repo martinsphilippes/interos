@@ -541,9 +541,13 @@ async function arquivosPendentes(now: Date, ctx?: SweepContext): Promise<SweepOu
 // ---------------------------------------------------------------------------
 
 async function avisosPortal(now: Date): Promise<SweepOutcome> {
-  const { noticeLicensesDue } = await import("@/server/partners/notice-triggers");
+  const { noticeCertificatesDue, noticeLicensesDue } = await import("@/server/partners/notice-triggers");
   const r = await noticeLicensesDue(now);
-  return { summary: `${r.notices} aviso(s) de licença a vencer em ${r.offices} escritório(s) · ${r.emails} e-mail(s) de resumo`, data: { ...r } };
+  const c = await noticeCertificatesDue(now);
+  return {
+    summary: `${r.notices} aviso(s) de licença a vencer em ${r.offices} escritório(s) · ${c.notices} de certificado a vencer em ${c.offices} · ${r.emails + c.emails} e-mail(s) de resumo`,
+    data: { ...r, certificates: { ...c } },
+  };
 }
 
 export const SWEEPS: Record<SweepKey, SweepFn> = {

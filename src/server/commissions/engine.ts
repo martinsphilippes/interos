@@ -23,7 +23,8 @@ import "server-only";
  *
  * Escritório parceiro (Portal do Contador, D4): quando o cliente do contrato veio da indicação de um escritório (cadastro
  * aprovado → `lead.partnerReferral`), o mesmo contrato gera também as comissões do escritório, pelas regras da família
- * de escritório (rules.ts), com `officeId` e sem vendedor; chave `...|ruleId|esc:<escritório>`. Escritório encerrado:
+ * de escritório (rules.ts), com `officeId` e sem vendedor; chave `...|ruleId|esc:<escritório>`. A venda feita pelo
+ * escritório no portal (`contract.partnerOfficeId`, seção 7.7) é atribuída a ele antes da indicação. Escritório encerrado:
  * as pendentes dele são canceladas e nada novo nasce. O gatilho "licença aplicada pelo ERP" (D-C4) usa a primeira
  * alteração de módulos aplicada pelo ERP para o cliente; o teto por contrato (`maxAmount`) vale para as duas famílias.
  */
@@ -94,9 +95,9 @@ interface Desired {
   doc: Omit<Commission, "id" | "organizationId" | "createdAt" | "updatedAt" | "status" | "history">;
 }
 
-/** Contrato que gera comissão: nasceu de uma venda (tem vendedor). */
-export function isCommissionable(contract: Pick<Contract, "sellerId" | "opportunityId">): boolean {
-  return Boolean(contract.sellerId || contract.opportunityId);
+/** Contrato que gera comissão: nasceu de uma venda (tem vendedor) ou foi vendido por um escritório pelo portal. */
+export function isCommissionable(contract: Pick<Contract, "sellerId" | "opportunityId" | "partnerOfficeId">): boolean {
+  return Boolean(contract.sellerId || contract.opportunityId || contract.partnerOfficeId);
 }
 
 /** Campos comparados para decidir se uma comissão pendente precisa ser atualizada. */
@@ -126,7 +127,9 @@ export async function reconcileCommissions(options: ReconcileOptions = {}): Prom
   const [clientById, licenseApplied] = await Promise.all([getManyByIds<Client>(COLLECTIONS.clients, clientIds), firstLicenseAppliedByClient(clientIds)]);
   const leadIdOf = (c: Contract) => (c.opportunityId ? opps.get(c.opportunityId)?.leadId : undefined) ?? clientById.get(c.clientId)?.leadId;
   const leads = await getManyByIds<Lead>(COLLECTIONS.leads, contracts.map((c) => leadIdOf(c) ?? ""));
+  // Venda feita pelo escritório no portal (seção 7.7) vale antes da indicação pelo lead.
   const officeIdOf = (c: Contract) => {
+    if (c.partnerOfficeId) return c.partnerOfficeId;
     const leadId = leadIdOf(c);
     return leadId ? leads.get(leadId)?.partnerReferral?.officeId : undefined;
   };

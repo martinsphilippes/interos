@@ -4,7 +4,9 @@ import { canPortal, requirePortalScreen } from "@/server/auth/partner-session";
 import { getOfficeOverview } from "@/server/accountant-portal/overview";
 import { getOfficeLicenses } from "@/server/accountant-portal/licenses";
 import { getOfficeCommissions } from "@/server/accountant-portal/commissions";
+import { getOfficeCertificates } from "@/server/accountant-portal/certificates";
 import { LICENSE_SITUATIONS, LICENSE_SITUATION_LABELS } from "@/domain/partners/licenses";
+import { CERTIFICATE_SITUATION_LABELS } from "@/domain/certificates";
 import { scopeOf } from "@/server/accountant-portal/scope";
 import { BASE_SUBMODULE, PORTAL_SUBMODULES } from "@/domain/partners/submodules";
 import { PARTNER_LINK_CATEGORIES, PARTNER_LINK_CATEGORY_LABELS, PARTNER_OFFICE_STATUS_LABELS, PARTNER_ROLE_DESCRIPTIONS, PARTNER_ROLE_LABELS } from "@/domain/partners/types";
@@ -31,8 +33,11 @@ export default async function PortalContadorHome({ searchParams }: { searchParam
   const showPortfolio = canPortal(ctx, "contador.clientes.ver");
   const showLicenses = canPortal(ctx, "contador.licencas.ver");
   const showCommissions = canPortal(ctx, "contador.comissoes.ver");
+  const showCertificates = canPortal(ctx, "contador.certificados.ver");
   const licenses = showLicenses ? await getOfficeLicenses(scopeOf(ctx), ctx.office.licenseWindowDays) : null;
   const commissions = showCommissions ? await getOfficeCommissions(scopeOf(ctx)) : null;
+  // Mesma leitura da tela Certificados (os totais não divergem entre telas).
+  const certificates = showCertificates ? await getOfficeCertificates(scopeOf(ctx)) : null;
 
   return (
     <PageContainer>
@@ -187,6 +192,30 @@ export default async function PortalContadorHome({ searchParams }: { searchParam
               </dl>
               <Button asChild variant="outline" className="self-start">
                 <Link href="/portal-contador/comissoes">Ver comissões</Link>
+              </Button>
+            </CardContent>
+          </Card>
+        ) : null}
+
+        {certificates ? (
+          <Card className="lg:col-span-1">
+            <CardHeader>
+              <CardTitle>Certificados</CardTitle>
+              <CardDescription>Da carteira e os vendidos pelo escritório. Vencem: nos próximos 30 dias.</CardDescription>
+            </CardHeader>
+            <CardContent className="flex flex-col gap-4">
+              <ul className="grid grid-cols-2 gap-2 text-sm">
+                {(["em_andamento", "a_vencer", "vencido", "valido"] as const).map((s) => (
+                  <li key={s}>
+                    <Link href={`/portal-contador/certificados?situacao=${s}`} className="flex items-center justify-between gap-2 rounded-md border border-border px-3 py-2 hover:border-brand/50">
+                      <span className="text-muted">{s === "a_vencer" ? "Vencem em 30 dias" : CERTIFICATE_SITUATION_LABELS[s]}</span>
+                      <span className="font-semibold text-foreground tabular-nums">{formatNumber(certificates.summary[s])}</span>
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+              <Button asChild variant="outline" className="self-start">
+                <Link href="/portal-contador/certificados">Ver certificados</Link>
               </Button>
             </CardContent>
           </Card>

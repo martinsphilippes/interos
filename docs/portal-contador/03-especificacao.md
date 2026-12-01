@@ -10,8 +10,9 @@ pedido de correção e regra de aceite (seção 7.2); importação por planilha 
 depois. Licenças entregue (seção 7.3). Comissões entregue (seção 7.4): regras e motor no Interos e a tela "Minhas
 comissões"; a comissão de certificados chega com a venda pelo portal. Avisos do portal entregues (seção 7.5, D-A5).
 Certificados, fase 1 entregue (seção 7.6): catálogo com o perfil do certificado, venda simples pelo Interos com aceite
-na compra, cobrança e fila de emissão com validade (`/certificados`); a venda pelo portal (fase 2) e os avisos de
-renovação (fase 3) vêm a seguir.
+na compra, cobrança e fila de emissão com validade (`/certificados`); fase 2 entregue (seção 7.7): venda e consulta
+pelo Portal do Contador, com a comissão do escritório; fase 3 entregue (seção 7.8): avisos de emissão, cancelamento e
+certificado a vencer (30, 15 e 7 dias).
 
 Fontes: requisitos em `00-prompt-original.md` (citado como "spec §N"); o que o mock mostra em `01-inventario-mock.md`;
 tela a tela, o que já existe, em `02-matriz-mock-x-existente.md`; o que o código tem, com evidência arquivo:linha, em
@@ -986,6 +987,98 @@ cobrança e fila de emissão; (2) venda e consulta pelo portal; (3) avisos de re
     WhatsApp; voucher, cupom e Bird ID; certificados no Portal do Cliente; comprovante da venda com o aceite (hoje o
     "Ver contrato" da tela do contrato no Financeiro mostra o modelo-padrão de contrato com o item do certificado)
     [PROPOSTA, fase 2].
+
+### 7.7 Certificados pelo Portal do Contador (fase 2 da seção 7.6)
+
+Decisões de 01/12/2026 (D1, D4, D9, segunda rodada): o escritório vende certificado aos clientes da carteira e a quem
+ainda não é cliente da Intercert; a comissão do escritório é configurável no Interos (regras da família do escritório,
+seção 7.4); o desconto do escritório vai até o máximo do produto. A venda é a mesma venda simples da seção 7.6.
+
+1. **Problema.** O escritório indica o certificado por fora (ou o cliente compra em outro lugar): a Intercert não sabe
+   quem vendeu, a comissão é acertada à mão e a renovação se perde. O escritório não enxerga as validades da carteira.
+2. **Objetivo.** O escritório vende pelo portal com a cobrança no Interos, acompanha os pedidos e as validades dos
+   clientes da carteira e recebe a comissão pela regra do escritório, sem ver nada fora da sua carteira.
+3. **Requisitos funcionais.**
+   - Tela Certificados (`/portal-contador/certificados`, submódulo `certificados`, que depende da Carteira): cartões
+     por situação (em andamento, emitidos válidos, vencem em 30 dias, vencidos) que filtram a lista na URL; a lista
+     traz os pedidos que o escritório vendeu e os dos clientes da carteira com a categoria certificados.
+   - Vender certificado: cliente da carteira (com a categoria certificados) ou cliente novo (CPF/CNPJ, nome, e-mail,
+     telefone); titular; certificado (só os liberados para o portal no catálogo); desconto até o máximo do produto;
+     vencimento e forma de pagamento (boleto ou PIX); a declaração de que o cliente aceitou os termos. A cobrança sai
+     na hora no Financeiro da Intercert, que emite o boleto e dá a baixa.
+   - Visão geral: bloco com os pedidos em andamento e os que vencem em 30 dias.
+4. **Regras de negócio.**
+   - Venda simples da seção 7.6 com o canal "portal": o aceite fica como a assinatura do comprador, com a evidência
+     "aceite declarado pelo escritório <escritório> (<pessoa>) no Portal do Contador"; cobrança única de adesão.
+   - Atribuição: o contrato guarda o escritório (`partnerOfficeId`); o motor de comissões usa esse vínculo antes da
+     indicação pelo lead e as regras da família do escritório (com o filtro de categoria); não há vendedor interno.
+     [DÚVIDA] A regra da família do escritório para a categoria certificado vale também quando o cliente indicado pelo
+     escritório compra o certificado da Intercert; separar as duas origens (venda pelo portal × indicação) fica para
+     quando a Intercert quiser pagar diferente.
+   - Cliente novo: nasce na venda (prospect, tag certificado) e entra na carteira do escritório com as categorias
+     cadastro e certificados, origem "venda pelo portal" [PROPOSTA].
+   - CPF/CNPJ de cliente da Intercert fora da carteira do escritório (ou sem a categoria certificados): a venda é
+     recusada com mensagem neutra, que não revela dados do cliente; o escritório pede o vínculo pelo cadastro de
+     cliente da Carteira [PROPOSTA].
+   - O portal mostra o valor final antes de confirmar; o preço aparece só nos pedidos que o próprio escritório vendeu
+     [PROPOSTA].
+   - Vendem o responsável e o operador; a função consulta só vê. Formas de pagamento: boleto ou PIX [PROPOSTA].
+   - Renovar: a partir de um certificado emitido que o escritório vê, de cliente que continua na carteira com a
+     categoria certificados.
+5. **Casos especiais.** Cliente da carteira sem a categoria certificados: fora da venda e da lista. Vínculo encerrado
+   depois da venda: o escritório continua vendo o pedido que vendeu; os pedidos novos do cliente, não. Escritório
+   encerrado: a comissão segue a seção 7.4. Duplicidade: um pedido em andamento por titular e produto (seção 7.6).
+6. **Fluxo do usuário.** Portal → Certificados → Vender certificado → confere o valor e o aceite → pedido "aguardando
+   pagamento" → a Intercert cobra o cliente → pago → agendado → emitido (aviso ao escritório na fase 3).
+7. **Papéis e permissões.** `contador.certificados.ver` (as três funções, com o submódulo ligado);
+   `contador.certificados.vender` (responsável e operador).
+8. **Banco de dados.** Sem coleção nova: `Contract.partnerOfficeId`; `CertificateOrder.officeId` e a pessoa do
+   escritório que vendeu; origem nova de vínculo da carteira (`venda_portal`).
+9. **APIs e integrações.** Nenhuma.
+10. **Automações.** As da seção 7.6 (pagamento, estorno, cancelamento) e a comissão do escritório pelo motor.
+11. **Relatórios.** Vendas de certificado por escritório (fase 3).
+12. **Dashboards.** Cartões da tela e o bloco da Visão geral.
+13. **Indicadores.** Vendidos pelo escritório, emitidos, a vencer na carteira, renovados.
+14. **Auditoria.** Eventos do pedido com a pessoa do escritório como autora (tipo de ator "parceiro").
+15. **Segurança.** Dados só pela camada de escopo do portal; nada de cliente fora da carteira; recusa neutra; nenhum
+    valor interno (custo, regra de comissão) na tela.
+16. **Melhorias futuras.** Avisos de pedido emitido e cancelado e de renovação (fase 3); boleto/PIX visível no portal;
+    venda de módulos do ERP pelo portal.
+
+### 7.8 Avisos de certificado (fase 3 da seção 7.6)
+
+Decisões que valem: D-A5 (o aviso vai para cada pessoa e para o escritório) e D1 (certificados no Interos e no portal).
+
+1. **Problema.** O escritório só sabe que o certificado foi emitido, cancelado ou está vencendo se abrir a tela; a
+   renovação se perde e o cliente fica sem certificado.
+2. **Objetivo.** Avisar quem acompanha o certificado na hora certa — emissão, cancelamento e os marcos antes do fim da
+   validade —, sem repetir aviso e sem lembrar o que já foi renovado.
+3. **Requisitos funcionais.** Avisos no sino e em `/portal-contador/avisos` (tipos "Certificado emitido", "Pedido de
+   certificado cancelado" e "Certificado a vencer") e e-mail ao endereço do escritório: um por emissão ou cancelamento
+   e um resumo por dia dos certificados a vencer.
+4. **Regras de negócio.**
+   - Quem acompanha o pedido: o escritório que vendeu e os escritórios com o cliente na carteira com a categoria
+     certificados; dentro de cada um, as pessoas que veem a tela Certificados (as três funções, com o submódulo ligado).
+   - A vencer: marcos de 30, 15 e 7 dias antes do fim da validade, um aviso por marco; pela faixa (se a varredura de
+     um dia não rodar, o marco avisa no dia seguinte). Certificado com renovação vendida (não cancelada) não é lembrado.
+   - Cancelamento: o aviso não leva o motivo registrado pela Intercert (pode ser interno).
+   - Idempotente: um aviso por evento (ou marco) e pessoa e um e-mail por evento; repetir não duplica.
+5. **Casos especiais.** Escritório suspenso ou sem o submódulo: nada. Pessoa em dois escritórios que acompanham o mesmo
+   pedido: um aviso em cada escritório. Certificado vencido: sem lembrete (a tela mostra "Vencido").
+6. **Fluxo do usuário.** Aviso → abre a tela Certificados já filtrada → Renovar (a mesma venda da seção 7.7).
+7. **Papéis e permissões.** Chave `contador.certificados.ver` para receber (`NOTICE_REQUIRED_KEY`).
+8. **Banco de dados.** Sem coleção nova: `partner_notices` e o registro de e-mails de sempre.
+9. **APIs e integrações.** O e-mail sai pelo provedor conectado; sem provedor, fica registrado na Central.
+10. **Automações.** Handlers de `certificate.order_emitted` e `certificate.order_cancelled`; a varredura diária
+    `avisos_portal` (a mesma das licenças) lembra os certificados a vencer.
+11. **Relatórios.** Nenhum novo.
+12. **Dashboards.** Nenhum novo (o card "Vencem em 30 dias" da tela já existe).
+13. **Indicadores.** Avisos e e-mails por varredura (no resumo da automação em Administração › Automações).
+14. **Auditoria.** O aviso guarda o evento de origem; o e-mail fica na Central de Atendimento.
+15. **Segurança.** Mesma projeção da tela (sem preço de pedido de outro canal, sem contato do titular, sem motivo
+    interno).
+16. **Melhorias futuras.** Lembrete ao titular do certificado (e-mail e WhatsApp, com opt-out); aviso interno ao
+    vendedor para a renovação dos certificados vendidos pela Intercert; relatório de vendas e renovações por escritório.
 
 Defeitos do mock a não copiar: lista completa no `01`. Os mais graves: celular inutilizável (menu fixo de 256 px, 134
 px de conteúdo); nenhuma tela guarda estado na URL; números que não fecham entre telas; cadastro que diz "Empresa
