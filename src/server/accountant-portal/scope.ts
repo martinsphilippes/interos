@@ -7,7 +7,7 @@
  * (eslint.config.mjs) recusa `db`/`docdb` no resto de src/server/accountant-portal e qualquer `@/server/*` fora daqui
  * e da sessão do parceiro nas telas e componentes do portal.
  */
-import type { BaseEntity, Client, Contact } from "@/domain/types";
+import type { BaseEntity, Client, ClientProduct, Contact, Contract } from "@/domain/types";
 import { COLLECTIONS } from "@/domain/types";
 import { clientLinkId, type PartnerClientLink, type PartnerLinkCategory, type PartnerMembership, type PartnerMembershipStatus, type PartnerRequest, type PartnerRole, type PartnerUser } from "@/domain/partners/types";
 import { linkAllows } from "@/domain/partners/links";
@@ -139,4 +139,27 @@ export async function primaryContactOf(scope: PortalScope, clientId: string): Pr
 export async function listOfficeRequests(scope: PortalScope): Promise<PartnerRequest[]> {
   const rows = await listOwn<PartnerRequest>(COLLECTIONS.partnerRequests, scope);
   return rows.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+}
+
+/** Produto contratado de um cliente da carteira com o contrato dele (SÓ SERVIDOR: quem chama projeta). */
+export interface LicenseRecord {
+  client: Client;
+  product: ClientProduct;
+  contract: Contract | null;
+}
+
+/** Produtos (não cancelados) dos clientes da carteira com a categoria licenças, com o contrato de cada um. */
+export async function licenseRecords(scope: PortalScope): Promise<LicenseRecord[]> {
+  const ids = await linkedClientIds(scope, "licencas");
+  if (!ids.length) return [];
+  const allowed = new Set(ids);
+  const [clients, products] = await Promise.all([getManyByIds<Client>(COLLECTIONS.clients, ids), list<ClientProduct>(COLLECTIONS.clientProducts, { where: [["clientId", "in", ids]] })]);
+  const visible = products.filter((p) => allowed.has(p.clientId) && p.status !== "cancelado");
+  const contracts = await getManyByIds<Contract>(COLLECTIONS.contracts, visible.map((p) => p.contractId ?? "").filter(Boolean));
+  return visible.flatMap((product) => {
+    const client = clients.get(product.clientId);
+    if (!client) return [];
+    const contract = product.contractId ? (contracts.get(product.contractId) ?? null) : null;
+    return [{ client, product, contract: contract && contract.clientId === product.clientId ? contract : null }];
+  });
 }

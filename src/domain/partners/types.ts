@@ -121,6 +121,8 @@ export interface PartnerOffice extends BaseEntity {
   clientId?: string;
   email?: string;
   phone?: string;
+  /** Licenças: dias antes do fim da vigência em que a licença conta como "a vencer" (padrão 30; D-L1). */
+  licenseWindowDays?: number;
   updatedBy?: string;
 }
 

@@ -2,6 +2,8 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { canPortal, requirePortalScreen } from "@/server/auth/partner-session";
 import { getOfficeOverview } from "@/server/accountant-portal/overview";
+import { getOfficeLicenses } from "@/server/accountant-portal/licenses";
+import { LICENSE_SITUATIONS, LICENSE_SITUATION_LABELS } from "@/domain/partners/licenses";
 import { scopeOf } from "@/server/accountant-portal/scope";
 import { BASE_SUBMODULE, PORTAL_SUBMODULES } from "@/domain/partners/submodules";
 import { PARTNER_LINK_CATEGORIES, PARTNER_LINK_CATEGORY_LABELS, PARTNER_OFFICE_STATUS_LABELS, PARTNER_ROLE_DESCRIPTIONS, PARTNER_ROLE_LABELS } from "@/domain/partners/types";
@@ -26,6 +28,8 @@ export default async function PortalContadorHome({ searchParams }: { searchParam
   const contracted = modules.filter((s) => ctx.submodules.has(s.key));
   const notContracted = modules.filter((s) => !ctx.submodules.has(s.key));
   const showPortfolio = canPortal(ctx, "contador.clientes.ver");
+  const showLicenses = canPortal(ctx, "contador.licencas.ver");
+  const licenses = showLicenses ? await getOfficeLicenses(scopeOf(ctx), ctx.office.licenseWindowDays) : null;
 
   return (
     <PageContainer>
@@ -132,6 +136,30 @@ export default async function PortalContadorHome({ searchParams }: { searchParam
               </ul>
               <Button asChild variant="outline" className="self-start">
                 <Link href="/portal-contador/clientes">Ver carteira</Link>
+              </Button>
+            </CardContent>
+          </Card>
+        ) : null}
+
+        {licenses ? (
+          <Card className="lg:col-span-1">
+            <CardHeader>
+              <CardTitle>Licenças</CardTitle>
+              <CardDescription>Dos clientes da carteira, pela vigência do contrato. A vencer: nos próximos {licenses.windowDays} dias.</CardDescription>
+            </CardHeader>
+            <CardContent className="flex flex-col gap-4">
+              <ul className="grid grid-cols-2 gap-2 text-sm">
+                {LICENSE_SITUATIONS.map((s) => (
+                  <li key={s}>
+                    <Link href={`/portal-contador/licencas?situacao=${s}`} className="flex items-center justify-between gap-2 rounded-md border border-border px-3 py-2 hover:border-brand/50">
+                      <span className="text-muted">{LICENSE_SITUATION_LABELS[s]}</span>
+                      <span className="font-semibold text-foreground tabular-nums">{formatNumber(licenses.summary.totals[s])}</span>
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+              <Button asChild variant="outline" className="self-start">
+                <Link href="/portal-contador/licencas">Ver licenças</Link>
               </Button>
             </CardContent>
           </Card>

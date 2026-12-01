@@ -36,6 +36,7 @@ import {
   type PartnerUser,
 } from "@/domain/partners/types";
 import { TEAM_STATUSES, inviteMessage, normalizeEmail, normalizeSubmoduleSelection, teamViolations, type TeamChange, type TeamMemberState } from "@/domain/partners/team";
+import { DEFAULT_LICENSE_WINDOW_DAYS, LICENSE_WINDOW_MAX_DAYS, LICENSE_WINDOW_MIN_DAYS } from "@/domain/partners/licenses";
 import { FieldValue, autoId, docdb, type Transaction } from "../docdb";
 import { ORG_ID, col, create, getById, list, nowIso, txGetOwn, txList, update } from "../db";
 import { AuthAdminError, authAdmin } from "../auth/auth-admin";
@@ -117,6 +118,8 @@ export interface PartnerOfficeInput {
   email?: string;
   phone?: string;
   salesRepId?: string;
+  /** Licenças "a vencer": dias antes do fim da vigência (1 a 180; ausente = padrão 30). */
+  licenseWindowDays?: number;
 }
 
 function cleanDocument(raw: string): string {
@@ -145,7 +148,16 @@ function officeFields(input: PartnerOfficeInput) {
     email: input.email && input.email.trim() ? normalizeEmail(input.email) : undefined,
     phone: opt(input.phone),
     salesRepId: opt(input.salesRepId),
+    licenseWindowDays: licenseWindowField(input.licenseWindowDays),
   };
+}
+
+function licenseWindowField(value: number | undefined): number | undefined {
+  if (value === undefined || value === DEFAULT_LICENSE_WINDOW_DAYS) return undefined;
+  if (!Number.isInteger(value) || value < LICENSE_WINDOW_MIN_DAYS || value > LICENSE_WINDOW_MAX_DAYS) {
+    throw new BusinessError(`Janela de licenças a vencer: de ${LICENSE_WINDOW_MIN_DAYS} a ${LICENSE_WINDOW_MAX_DAYS} dias.`);
+  }
+  return value;
 }
 
 export async function createPartnerOffice(input: PartnerOfficeInput, actor: PartnerActor): Promise<PartnerOffice> {
@@ -181,6 +193,7 @@ const OFFICE_FIELD_LABELS: Record<keyof ReturnType<typeof officeFields>, string>
   email: "E-mail",
   phone: "Telefone",
   salesRepId: "Vendedor responsável",
+  licenseWindowDays: "Janela de licenças a vencer",
 };
 
 export async function updatePartnerOffice(id: string, input: PartnerOfficeInput, actor: PartnerActor): Promise<void> {

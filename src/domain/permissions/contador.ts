@@ -76,6 +76,20 @@ export const CONTADOR = {
       scope: null,
     },
     {
+      key: "contador.licencas",
+      module: "contador",
+      label: "Licenças",
+      description:
+        "Licenças dos clientes da carteira (categoria licenças): os produtos contratados no Interos, por sistema (produto do catálogo), ativas, a vencer (janela do escritório, padrão 30 dias), vencidas e suspensas, pela vigência do contrato (D-L1). Sem valores.",
+      routes: ["/portal-contador/licencas"],
+      submodule: "licencas",
+      portalNav: { group: "escritorio", order: 4, icon: "KeyRound" },
+      rule: "all",
+      sections: [],
+      actions: [],
+      scope: null,
+    },
+    {
       key: "contador.equipe",
       module: "contador",
       label: "Equipe",
