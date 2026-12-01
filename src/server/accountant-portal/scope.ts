@@ -9,11 +9,21 @@
  */
 import type { BaseEntity, Client, ClientProduct, Commission, Contact, Contract, Payable } from "@/domain/types";
 import { COLLECTIONS } from "@/domain/types";
-import { clientLinkId, type PartnerClientLink, type PartnerLinkCategory, type PartnerMembership, type PartnerMembershipStatus, type PartnerRequest, type PartnerRole, type PartnerUser } from "@/domain/partners/types";
+import {
+  clientLinkId,
+  type PartnerClientLink,
+  type PartnerLinkCategory,
+  type PartnerMembership,
+  type PartnerMembershipStatus,
+  type PartnerNotice,
+  type PartnerRequest,
+  type PartnerRole,
+  type PartnerUser,
+} from "@/domain/partners/types";
 import { linkAllows } from "@/domain/partners/links";
 import type { PortalSubmoduleKey } from "@/domain/partners/submodules";
 import type { PartnerContext } from "../auth/partner-session";
-import { getById, getManyByIds, list, type ListOptions } from "../db";
+import { getById, getManyByIds, list, nowIso, update, type ListOptions } from "../db";
 
 /** Escopo de dados da requisição do parceiro. Nunca vem do navegador. */
 export interface PortalScope {
@@ -28,7 +38,12 @@ export function scopeOf(ctx: PartnerContext): PortalScope {
 }
 
 /** Coleções do portal com dono por escritório (`officeId`). Cada submódulo novo acrescenta as suas aqui. */
-export type OfficeOwnedCollection = typeof COLLECTIONS.partnerMemberships | typeof COLLECTIONS.partnerClientLinks | typeof COLLECTIONS.partnerRequests | typeof COLLECTIONS.commissions;
+export type OfficeOwnedCollection =
+  | typeof COLLECTIONS.partnerMemberships
+  | typeof COLLECTIONS.partnerClientLinks
+  | typeof COLLECTIONS.partnerRequests
+  | typeof COLLECTIONS.commissions
+  | typeof COLLECTIONS.partnerNotices;
 
 type OfficeOwned = BaseEntity & { officeId: string };
 type Where = NonNullable<ListOptions["where"]>;
@@ -193,4 +208,22 @@ export async function commissionRecords(scope: PortalScope): Promise<CommissionR
       paidAt: commission.paidAt ?? (payable?.status === "pago" ? payable.paidAt : undefined),
     };
   });
+}
+
+/** Avisos da própria pessoa no escritório ativo (D-A5), do mais recente para o mais antigo. */
+export async function myNotices(scope: PortalScope, limit?: number): Promise<PartnerNotice[]> {
+  const rows = await listOwn<PartnerNotice>(COLLECTIONS.partnerNotices, scope, [["partnerUserId", "==", scope.partnerUserId]]);
+  const mine = rows.filter((n) => n.partnerUserId === scope.partnerUserId).sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id));
+  return limit ? mine.slice(0, limit) : mine;
+}
+
+/**
+ * Marca como lidos avisos da própria pessoa no escritório ativo: os ids de outra pessoa ou de outro escritório são
+ * ignorados (só o estado de leitura dela muda). Devolve quantos foram marcados.
+ */
+export async function markMyNoticesRead(scope: PortalScope, ids: readonly string[] | "todos"): Promise<number> {
+  const unread = (await myNotices(scope)).filter((n) => !n.readAt && (ids === "todos" || ids.includes(n.id)));
+  const at = nowIso();
+  await Promise.all(unread.map((n) => update<PartnerNotice>(COLLECTIONS.partnerNotices, n.id, { readAt: at })));
+  return unread.length;
 }

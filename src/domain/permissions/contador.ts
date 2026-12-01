@@ -104,6 +104,30 @@ export const CONTADOR = {
       scope: null,
     },
     {
+      key: "contador.avisos",
+      module: "contador",
+      label: "Avisos",
+      description:
+        "Avisos da pessoa no escritório ativo (D-A5): licença a vencer, pedido aprovado ou recusado e comissão liberada, paga ou estornada — cada um só para quem pode ver o assunto. Também no sino do cabeçalho.",
+      routes: ["/portal-contador/avisos"],
+      submodule: "escritorio",
+      portalNav: { group: "escritorio", order: 6, icon: "Bell" },
+      rule: "all",
+      sections: [],
+      actions: [
+        {
+          key: "contador.avisos.marcar-lido",
+          label: "Marcar avisos como lidos",
+          verb: "marcar-lido",
+          // Só o estado de leitura da própria pessoa: não grava dado do escritório (como trocar de escritório).
+          rule: "all",
+          mutation: false,
+          guards: ["src/server/accountant-portal/notice-actions.ts#markPortalNoticesReadAction"],
+        },
+      ],
+      scope: null,
+    },
+    {
       key: "contador.equipe",
       module: "contador",
       label: "Equipe",

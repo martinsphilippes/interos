@@ -291,3 +291,26 @@ export const PARTNER_USER_ID_PREFIX = "pu_";
 export function isPartnerUserId(uid: string): boolean {
   return uid.startsWith(PARTNER_USER_ID_PREFIX) && uid.length > PARTNER_USER_ID_PREFIX.length;
 }
+
+// ---------------------------------------------------------------------------
+// Avisos do portal (D-A5; docs/portal-contador/03-especificacao.md, seção 7.5)
+// ---------------------------------------------------------------------------
+
+export const PARTNER_NOTICE_KINDS = ["licenca_a_vencer", "pedido_aprovado", "pedido_recusado", "comissao_liberada", "comissao_paga", "comissao_estornada"] as const;
+export type PartnerNoticeKind = (typeof PARTNER_NOTICE_KINDS)[number];
+
+/** Aviso do portal para uma pessoa do escritório. Id determinístico por evento e pessoa (`noticeId`). */
+export interface PartnerNotice extends BaseEntity {
+  officeId: string;
+  partnerUserId: string;
+  kind: PartnerNoticeKind;
+  title: string;
+  body?: string;
+  /** Tela do portal que trata o assunto. */
+  href: string;
+  entityType?: string;
+  entityId?: string;
+  /** Chave do evento de origem (um aviso por evento e pessoa). */
+  eventKey: string;
+  readAt?: string;
+}

@@ -536,6 +536,16 @@ async function arquivosPendentes(now: Date, ctx?: SweepContext): Promise<SweepOu
   return { summary: `${r.discarded} envio(s) não concluído(s) descartado(s) · ${r.purged} remoção(ões) completada(s)`, data: { ...r } };
 }
 
+// ---------------------------------------------------------------------------
+// Portal do Contador: avisos de licença a vencer (D-A5)
+// ---------------------------------------------------------------------------
+
+async function avisosPortal(now: Date): Promise<SweepOutcome> {
+  const { noticeLicensesDue } = await import("@/server/partners/notice-triggers");
+  const r = await noticeLicensesDue(now);
+  return { summary: `${r.notices} aviso(s) de licença a vencer em ${r.offices} escritório(s) · ${r.emails} e-mail(s) de resumo`, data: { ...r } };
+}
+
 export const SWEEPS: Record<SweepKey, SweepFn> = {
   sla_alerts: slaAlerts,
   followup_vendas: followupVendas,
@@ -558,6 +568,7 @@ export const SWEEPS: Record<SweepKey, SweepFn> = {
   contas_a_pagar_vencidas: contasAPagarVencidas,
   indices_reajuste: indicesReajuste,
   arquivos_pendentes: arquivosPendentes,
+  avisos_portal: avisosPortal,
 };
 
 /** Campos antigos (dos módulos) que também contam como "última execução" da varredura. */

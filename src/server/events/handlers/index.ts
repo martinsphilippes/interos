@@ -44,6 +44,7 @@ import { registerSupportHandlers } from "./support";
 import { registerKpiHandlers } from "./kpis";
 import { registerGamificationHandlers } from "./gamification";
 import { registerCommissionHandlers } from "./commissions";
+import { registerPartnerNoticeHandlers } from "./partner-notices";
 import { registerProcessEngineHandlers } from "./process-engine";
 import { registerAutomationHandlers } from "./automations";
 
@@ -65,6 +66,8 @@ export function ensureHandlersRegistered(): void {
   registerKpiHandlers(registerHandler);
   registerGamificationHandlers(registerHandler);
   registerCommissionHandlers(registerHandler);
+  // Avisos do Portal do Contador (D-A5): depois das comissões, para ler o estado já gravado.
+  registerPartnerNoticeHandlers(registerHandler);
   registerProcessEngineHandlers(registerHandler);
   registerAutomationHandlers(registerHandler);
 }

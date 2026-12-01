@@ -71,7 +71,7 @@ tem, com arquivo:linha) e `03-especificacao.md` (chaves, rotas e submódulos).
 | Shell (menu, cabeçalho, menu do usuário) | Interos (`AppShell`) | complementar | design system | shell próprio; reaproveita só componentes de apresentação |
 | Menu em grupos recolhíveis | Interos (uma seção por módulo, sem subgrupo) | complementar | mock | grupo por tela do portal |
 | Tour de boas-vindas | nenhum (a abertura em vídeo não é tour) | implementar ou não fazer | spec §2 | [PROPOSTA] três passos, "já vi" por pessoa |
-| Notificações | Interos (só por usuário interno) | implementar | spec §1 | coleção do portal com escritório; D-A5 |
+| Notificações | Interos (só por usuário interno) | implementar | spec §1 | entregue (seção 7.5 do `03`, D-A5): coleção `partner_notices` por pessoa, sino e tela de avisos, e-mail ao escritório |
 | Ordenar apps arrastando | mock (anunciado) | não fazer | — | sem valor para o trabalho do contador |
 | Busca no cabeçalho | Interos (busca global, carrega coleções inteiras) | não reutilizar | spec §1 | só buscas por tela, recortadas pelo escritório |
 | Isolamento entre escritórios | nenhum (só organização) | implementar | spec §1.1 | camada de dados do portal; seção 1 do `03` |

@@ -8,7 +8,7 @@ de Notas: dados (seção 4.1); as demais decisões da seção 4 seguem abertas. 
 em `docs/arquitetura.md`, seção "Portal do Contador". Carteira entregue: consulta (seção 7.1) e cadastro pelo contador,
 pedido de correção e regra de aceite (seção 7.2); importação por planilha e aceite pelo Portal do Cliente ficam para
 depois. Licenças entregue (seção 7.3). Comissões entregue (seção 7.4): regras e motor no Interos e a tela "Minhas
-comissões"; a comissão de certificados espera D1.
+comissões"; a comissão de certificados espera D1. Avisos do portal entregues (seção 7.5, D-A5).
 
 Fontes: requisitos em `00-prompt-original.md` (citado como "spec §N"); o que o mock mostra em `01-inventario-mock.md`;
 tela a tela, o que já existe, em `02-matriz-mock-x-existente.md`; o que o código tem, com evidência arquivo:linha, em
@@ -859,6 +859,48 @@ certificados (aba "Certificação") entra quando D1 definir a fonte das vendas, 
     vendedor nem gestor de vendas, só para quem vê todas no Financeiro.
 16. **Melhorias futuras.** Certificados (D1); aviso de comissão (D-A5); extrato mensal; pagamento pelo provedor (D10);
     teto por escritório e mês; exceção por contrato para escritório.
+
+### 7.5 Avisos do portal (decisão D-A5)
+
+Decisão D-A5 (01/12/2026): licença a vencer e pedido aprovado ou recusado avisam o contador (e, com a seção 7.4, a
+comissão); o aviso vai para cada pessoa e para o escritório.
+
+1. **Problema.** O portal só mostra o que mudou quando a pessoa entra e procura: licença perto do fim, pedido decidido
+   pela Intercert e comissão liberada passam despercebidos.
+2. **Objetivo.** O escritório fica sabendo, sem procurar, do que mudou ou pede ação: cada pessoa vê o aviso no portal
+   e o escritório recebe por e-mail.
+3. **Requisitos funcionais.** Sino no cabeçalho do portal com o número de avisos não lidos e os mais recentes; tela
+   `/portal-contador/avisos` com todos, "marcar como lido" e "marcar todos como lidos"; cada aviso leva à tela do
+   assunto. E-mail ao endereço do escritório (cadastro em Administração › Parceiros) com o mesmo texto e o link do
+   portal. Eventos: licença que entra em "a vencer" (por licença e fim de vigência, uma vez), pedido de cadastro ou de
+   correção aprovado ou recusado (com o motivo), comissão liberada, paga ou estornada.
+4. **Regras de negócio.** Cada pessoa só recebe aviso do que pode ver: licença (quem vê Licenças), pedido (quem vê
+   Clientes), comissão (quem vê Minhas comissões: responsável e operador); só vínculo ativo (convidado recebe depois
+   de aceitar). Um aviso por evento e pessoa: repetir o evento ou a varredura não duplica. Escritório suspenso ou
+   encerrado não recebe. E-mail ao escritório: um por pedido e por comissão; as licenças a vencer do dia vão num e-mail
+   só, por escritório [PROPOSTA].
+5. **Casos especiais.** Pessoa desligada: deixa de ver (a leitura confere o vínculo a cada requisição). Mais de um
+   escritório: cada um tem os seus avisos. Licença renovada: o aviso antigo fica; um fim de vigência novo gera aviso
+   novo. Sem e-mail no cadastro do escritório: só o aviso no portal. Sem provedor de e-mail configurado: o e-mail fica
+   registrado na Central para envio manual, como os demais do Interos.
+6. **Fluxo do usuário.** Varredura diária, decisão da Intercert ou o motor de comissões geram o aviso → a pessoa vê o
+   sino no portal → abre o aviso → cai na tela do assunto; o e-mail leva ao mesmo lugar.
+7. **Papéis e permissões.** Tela `contador.avisos` (base, regra "all"); "marcar como lido" muda só o estado de leitura
+   da própria pessoa, sem gravar dado do escritório (`mutation: false`, como "trocar de escritório").
+8. **Banco de dados.** Coleção nova `partner_notices` (migration): escritório, pessoa, tipo, título, texto, link,
+   entidade, chave do evento e lido em; id determinístico por evento e pessoa.
+9. **APIs e integrações.** E-mail pelo `sendOrRecord` da Central (provedor quando configurado; senão, registro).
+10. **Automações.** Varredura diária "Avisos do Portal do Contador" (licenças a vencer); handlers de
+    `partner.request_approved`, `partner.request_rejected`, `commission.released`, `commission.paid` e
+    `commission.reversed` (só com escritório).
+11. **Relatórios.** Nenhum.
+12. **Dashboards.** Não lidos no sino.
+13. **Indicadores.** Avisos por tipo; e-mails não entregues (Central).
+14. **Auditoria.** O e-mail fica na Central com a entidade do escritório; o aviso guarda o evento de origem.
+15. **Segurança.** A pessoa só lê os próprios avisos do escritório ativo, pela camada escopada; o texto de comissão
+    não leva base de cálculo, regra nem contrato; o e-mail vai só ao endereço cadastrado do escritório.
+16. **Melhorias futuras.** Preferências por pessoa (e-mail individual, WhatsApp); aviso de convite e de vínculo novo
+    na carteira; resumo semanal.
 
 Defeitos do mock a não copiar: lista completa no `01`. Os mais graves: celular inutilizável (menu fixo de 256 px, 134
 px de conteúdo); nenhuma tela guarda estado na URL; números que não fecham entre telas; cadastro que diz "Empresa

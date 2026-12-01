@@ -79,6 +79,7 @@ export const SWEEP_KEYS = [
   "contas_recorrentes",
   "contas_a_pagar_vencidas",
   "arquivos_pendentes",
+  "avisos_portal",
 ] as const;
 export type SweepKey = (typeof SWEEP_KEYS)[number];
 
@@ -149,6 +150,11 @@ export const SWEEP_DEFINITIONS: Record<SweepKey, { label: string; description: s
     label: "Índices de reajuste",
     description:
       "Financeiro: busca os meses novos dos índices do cadastro (IPCA, IGP-M, INPC e IGP-DI no Banco Central; ICTI na planilha do IPEA; séries SGS cadastradas) só quando pode haver mês novo. Um mês novo atualiza na hora a prévia de todos os contratos indexados; o reajuste entra na data-base de cada um. Roda antes de Renovações e do Reajuste anual (eles usam o índice do dia); cada fonte tem limite de 15 s.",
+    schedule: "diaria",
+  },
+  avisos_portal: {
+    label: "Avisos do Portal do Contador",
+    description: "Licenças dos clientes da carteira que entraram em \"a vencer\" (janela de cada escritório) viram aviso para as pessoas do escritório, uma vez por licença e fim de vigência, e um e-mail de resumo ao escritório (D-A5).",
     schedule: "diaria",
   },
 };

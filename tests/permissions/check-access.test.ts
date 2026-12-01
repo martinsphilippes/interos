@@ -196,8 +196,8 @@ describe("repositório real", () => {
   // Parceiros, 4 da tela Equipe, a troca de escritório e o acesso rápido do parceiro (isento: pré-login, fora de produção).
   // Carteira (consulta): + /portal-contador/clientes e a ficha /portal-contador/clientes/[id].
   // Carteira fase 2: + 2 actions do portal (cadastrar cliente, pedir correção) e 2 da administração (aprovar, recusar).
-  it("inventário: 115 páginas (11 isentas; 8 do Portal do Contador), 395 funções 'use server' (4 isentas; 7 do portal), 43 handlers de API (24 isentos)", () => {
-    expect(report.totals).toMatchObject({ pages: 115, pagesExempt: 11, serverFunctions: 395, serverFunctionsExempt: 4, apiHandlers: 43, apiExempt: 24, portalPages: 8, portalServerFunctions: 7 });
+  it("inventário: 116 páginas (11 isentas; 9 do Portal do Contador), 396 funções 'use server' (4 isentas; 8 do portal), 43 handlers de API (24 isentos)", () => {
+    expect(report.totals).toMatchObject({ pages: 116, pagesExempt: 11, serverFunctions: 396, serverFunctionsExempt: 4, apiHandlers: 43, apiExempt: 24, portalPages: 9, portalServerFunctions: 8 });
   });
 
   it("categorias estruturais zeradas: toda página/função/rota tem dono, toda chave existe, todo guard aponta para função, nenhum público trocado", () => {
