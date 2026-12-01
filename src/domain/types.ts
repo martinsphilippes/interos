@@ -508,6 +508,8 @@ export interface Lead extends BaseEntity {
   nextAction?: string;
   qualifiedAt?: string;
   notes?: string;
+  /** Indicação de escritório parceiro (cadastro aprovado no Portal do Contador): a venda que nasce deste lead é do escritório (D4). */
+  partnerReferral?: { officeId: string; requestId: string };
 }
 
 export interface ProspectList extends BaseEntity {
@@ -1899,10 +1901,14 @@ export interface BonusBlock extends BaseEntity {
 }
 
 export type CommissionRevenueType = "setup" | "recorrencia" | "hardware";
-/** Abrangência da regra (precedência: contrato > vendedor > produto > padrão). Regras antigas (sem campo) = "padrao". */
-export type CommissionRuleScope = "padrao" | "vendedor" | "contrato";
+/**
+ * Abrangência da regra. Vendedor (precedência: contrato > vendedor > produto > padrão; regras antigas sem campo =
+ * "padrao") e escritório parceiro do Portal do Contador (D4: exceção do escritório > todos os escritórios). As duas
+ * famílias nunca se misturam: regra de vendedor não vale para escritório e vice-versa.
+ */
+export type CommissionRuleScope = "padrao" | "vendedor" | "contrato" | "parceiro" | "escritorio";
 /** Quando a comissão fica elegível. Regras antigas derivam do `releaseCondition` (ver src/server/commissions/rules.ts). */
-export type CommissionTrigger = "venda" | "contrato_assinado" | "primeiro_pagamento" | "pagamento" | "permanencia" | "pagamento_e_permanencia" | "mensalidade_n";
+export type CommissionTrigger = "venda" | "contrato_assinado" | "primeiro_pagamento" | "pagamento" | "permanencia" | "pagamento_e_permanencia" | "mensalidade_n" | "licenca_aplicada";
 /** Base de cálculo: valor contratado (itens líquidos do contrato) ou valor efetivamente recebido na cobrança. */
 export type CommissionBaseSource = "contratado" | "recebido";
 
@@ -1926,6 +1932,10 @@ export interface CommissionRule extends BaseEntity {
   /** Contrato da exceção (scope "contrato"). */
   contractId?: string;
   clientId?: string;
+  /** Escritório parceiro da exceção (scope "escritorio"). */
+  officeId?: string;
+  /** Teto por contrato (R$): a soma das comissões desta regra no contrato não passa dele (ausente = sem teto). */
+  maxAmount?: number;
   /** Categoria de produto (alternativa ao productId). */
   productCategory?: ProductCategory;
   trigger?: CommissionTrigger;
@@ -1974,9 +1984,12 @@ export interface CommissionRuleSnapshot {
   overridesDefault: boolean;
   userId?: string;
   contractId?: string;
+  officeId?: string;
   productId?: string;
   productCategory?: string;
   reason?: string;
+  /** Teto por contrato (R$); null = sem teto. */
+  maxAmount?: number | null;
   /** Origem da regra: documento em commission_rules ou padrão do cadastro do produto. */
   source: "regra" | "produto";
 }
@@ -1991,7 +2004,10 @@ export interface CommissionHistoryEntry {
 }
 
 export interface Commission extends BaseEntity {
+  /** Vendedor beneficiário. Vazio na comissão de escritório parceiro (`officeId`). */
   userId: string;
+  /** Escritório parceiro beneficiário (Portal do Contador, D4): a comissão é do escritório, não de um vendedor. */
+  officeId?: string;
   clientId: string;
   contractId?: string;
   opportunityId?: string;
@@ -2043,7 +2059,7 @@ export interface Commission extends BaseEntity {
 
 export type PayableStatus = "previsto" | "aprovado" | "a_pagar" | "pago" | "cancelado";
 /** Categorias fixas do circuito + qualquer categoria do setting `contas_a_pagar` (valores antigos preservados). */
-export type PayableCategory = "comissao_comercial" | "bonus" | "outros" | "estorno_comissao" | (string & {});
+export type PayableCategory = "comissao_comercial" | "comissao_parceiro" | "bonus" | "outros" | "estorno_comissao" | (string & {});
 export type PayableOrigin = "comissao_automatica" | "bonus" | "manual" | "estorno" | "recorrencia";
 
 /** Recorrência de um título manual: a varredura `contas_recorrentes` cria a próxima ocorrência 30 dias antes do vencimento. */

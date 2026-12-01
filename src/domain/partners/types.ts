@@ -123,6 +123,8 @@ export interface PartnerOffice extends BaseEntity {
   phone?: string;
   /** Licenças: dias antes do fim da vigência em que a licença conta como "a vencer" (padrão 30; D-L1). */
   licenseWindowDays?: number;
+  /** Fornecedor em Contas a Pagar (credor dos títulos de comissão do escritório, D4); criado na primeira comissão elegível. */
+  supplierId?: string;
   updatedBy?: string;
 }
 

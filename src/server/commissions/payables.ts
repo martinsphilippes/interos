@@ -19,6 +19,7 @@ import { dateKey, formatCurrency, formatDate } from "@/lib/format";
 import { COMMISSION_REVENUE_LABELS, PAYABLE_CATEGORIES, PAYABLE_STATUS_LABELS, payableCategoryLabel } from "@/domain/commissions";
 import { COLLECTIONS, type Client, type Commission, type Document, type Payable, type PayableHistoryEntry, type PayableRecurrence, type PayableStatus, type Supplier, type User, type UserRef } from "@/domain/types";
 import { assignPayableCode, cleanPatch, deleteField, historyEntry, SYSTEM_ACTOR, transitionCommission } from "./store";
+import { ensurePartnerOfficeSupplier } from "./suppliers";
 
 export async function getCommissionPaymentSettings(): Promise<ComissoesPagamentoConfig> {
   const value = await getSetting<ComissoesPagamentoConfig>("comissoes_pagamento", SETTING_DEFAULTS.comissoes_pagamento);
@@ -62,14 +63,16 @@ export async function ensurePayableForCommission(commission: Commission, options
   const id = attempt === 1 ? `pag_${commission.id}` : `pag_${commission.id}_${attempt}`;
   const eligibleAt = commission.eligibleAt ?? commission.releaseAt ?? nowIso();
   const { competence, dueDate } = commissionPayableSchedule(eligibleAt, settings.diaPagamento);
-  const [user, client] = await Promise.all([getById<User>(COLLECTIONS.users, commission.userId), getById<Client>(COLLECTIONS.clients, commission.clientId)]);
+  // Comissão de escritório parceiro (D4): o credor é o fornecedor do escritório; a de vendedor, o colaborador.
+  const partnerSupplier = commission.officeId ? await ensurePartnerOfficeSupplier(commission.officeId, actor) : null;
+  const [user, client] = await Promise.all([partnerSupplier ? Promise.resolve(null) : getById<User>(COLLECTIONS.users, commission.userId), getById<Client>(COLLECTIONS.clients, commission.clientId)]);
   const createdAt = options.backfill ? (eligibleAt < nowIso() ? eligibleAt : nowIso()) : nowIso();
-  const description = [`Comissão ${commission.code ?? ""}`.trim(), COMMISSION_REVENUE_LABELS[commission.revenueType], commission.productName, client?.tradeName].filter(Boolean).join(" · ");
+  const description = [`Comissão ${commission.code ?? ""}`.trim(), partnerSupplier ? "Escritório parceiro" : null, COMMISSION_REVENUE_LABELS[commission.revenueType], commission.productName, client?.tradeName].filter(Boolean).join(" · ");
   const { created, doc } = await createIfAbsent<Payable>(COLLECTIONS.payables, id, {
-    creditorType: "colaborador",
-    creditorId: commission.userId,
-    creditorName: user?.name ?? "Colaborador",
-    category: "comissao_comercial",
+    creditorType: partnerSupplier ? "fornecedor" : "colaborador",
+    creditorId: partnerSupplier ? partnerSupplier.id : commission.userId,
+    creditorName: partnerSupplier ? partnerSupplier.name : (user?.name ?? "Colaborador"),
+    category: partnerSupplier ? "comissao_parceiro" : "comissao_comercial",
     description,
     amount: commission.amount,
     competence,
@@ -94,7 +97,7 @@ export async function ensurePayableForCommission(commission: Commission, options
       title: `Título ${code(payable)} gerado: ${formatCurrency(payable.amount)} para ${payable.creditorName}`,
       description: `${description} · vence ${formatDate(dueDate)}`,
       department: "financeiro",
-      payload: { payableId: id, code: payable.code, commissionIds: [commission.id], amount: payable.amount, dueDate, competence, creditorId: commission.userId, linked: Boolean(linked) },
+      payload: { payableId: id, code: payable.code, commissionIds: [commission.id], amount: payable.amount, dueDate, competence, creditorId: payable.creditorId, officeId: commission.officeId, linked: Boolean(linked) },
       timeline: false,
     });
   }

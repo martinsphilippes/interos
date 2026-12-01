@@ -8,17 +8,25 @@ import { PRODUCT_CATEGORIES } from "@/domain/constants";
 const isoDay = z.string().regex(/^\d{4}-\d{2}-\d{2}/, "Data inválida");
 const optionalText = (max: number) => z.string().trim().max(max, `Máximo de ${max} caracteres`).optional().or(z.literal("").transform(() => undefined));
 
-export const COMMISSION_TRIGGERS = ["venda", "contrato_assinado", "primeiro_pagamento", "pagamento", "permanencia", "pagamento_e_permanencia", "mensalidade_n"] as const;
-/** Recorrência: cada competência depende do recebimento da mensalidade correspondente (a partir da N-ésima). */
-export const RECURRING_TRIGGERS = ["pagamento", "pagamento_e_permanencia", "mensalidade_n"] as const;
+export const COMMISSION_TRIGGERS = ["venda", "contrato_assinado", "primeiro_pagamento", "pagamento", "permanencia", "pagamento_e_permanencia", "mensalidade_n", "licenca_aplicada"] as const;
+/**
+ * Recorrência: cada competência depende do recebimento da mensalidade correspondente (a partir da N-ésima). "Licença
+ * aplicada pelo ERP" (D-C4) soma a condição da licença ao recebimento de cada mensalidade.
+ */
+export const RECURRING_TRIGGERS = ["pagamento", "pagamento_e_permanencia", "mensalidade_n", "licenca_aplicada"] as const;
+export const COMMISSION_RULE_SCOPES = ["padrao", "vendedor", "contrato", "parceiro", "escritorio"] as const;
 
 export const ruleInputSchema = z
   .object({
     id: z.string().trim().min(1).optional(),
     name: z.string().trim().min(3, "Dê um nome à regra (mín. 3 caracteres)").max(80, "Nome muito longo"),
-    scope: z.enum(["padrao", "vendedor", "contrato"], { message: "Abrangência inválida" }),
+    scope: z.enum(COMMISSION_RULE_SCOPES, { message: "Abrangência inválida" }),
     userId: optionalText(60),
     contractId: optionalText(60),
+    /** Escritório parceiro da exceção (abrangência "escritorio"). */
+    officeId: optionalText(200),
+    /** Teto por contrato (R$); vazio = sem teto. */
+    maxAmount: z.number("Teto inválido").positive("O teto deve ser maior que zero").max(10_000_000, "Teto muito alto").optional().nullable(),
     revenueType: z.enum(["setup", "recorrencia", "hardware"], { message: "Tipo de receita inválido" }),
     productId: optionalText(60),
     productCategory: z.enum(PRODUCT_CATEGORIES).optional().or(z.literal("").transform(() => undefined)),
@@ -40,6 +48,7 @@ export const ruleInputSchema = z
     if (v.scope === "vendedor" && !v.userId) ctx.addIssue({ code: "custom", path: ["userId"], message: "Escolha o vendedor da regra" });
     if (v.scope === "contrato" && !v.contractId) ctx.addIssue({ code: "custom", path: ["contractId"], message: "Escolha o contrato da exceção" });
     if (v.scope === "contrato" && (v.reason?.length ?? 0) < 10) ctx.addIssue({ code: "custom", path: ["reason"], message: "Exceção por contrato exige o motivo (mín. 10 caracteres)" });
+    if (v.scope === "escritorio" && !v.officeId) ctx.addIssue({ code: "custom", path: ["officeId"], message: "Escolha o escritório da exceção" });
     if (v.mode === "percentual" && v.value > 100) ctx.addIssue({ code: "custom", path: ["value"], message: "Percentual máximo de 100%" });
     if (v.productId && v.productCategory) ctx.addIssue({ code: "custom", path: ["productCategory"], message: "Use produto OU categoria, não os dois" });
     if (v.revenueType === "recorrencia" && !(RECURRING_TRIGGERS as readonly string[]).includes(v.trigger)) {
@@ -120,7 +129,7 @@ export const manualPayableSchema = z
     if (v.creditorType === "colaborador" && !v.creditorId) ctx.addIssue({ code: "custom", path: ["creditorId"], message: "Escolha o colaborador" });
     if (v.creditorType === "fornecedor" && !v.creditorName && !v.supplierId) ctx.addIssue({ code: "custom", path: ["creditorName"], message: "Informe ou escolha o fornecedor" });
     if ((v.installments ?? 1) > 1 && v.recurrence) ctx.addIssue({ code: "custom", path: ["recurrence"], message: "Use parcelamento OU recorrência, não os dois" });
-    if (v.category === "comissao_comercial" || v.category === "estorno_comissao") ctx.addIssue({ code: "custom", path: ["category"], message: "Comissões e estornos nascem do motor de comissões, não de lançamento manual" });
+    if (v.category === "comissao_comercial" || v.category === "comissao_parceiro" || v.category === "estorno_comissao") ctx.addIssue({ code: "custom", path: ["category"], message: "Comissões e estornos nascem do motor de comissões, não de lançamento manual" });
   });
 export type ManualPayableSchemaInput = z.input<typeof manualPayableSchema>;
 

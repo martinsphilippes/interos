@@ -3,7 +3,8 @@
 Situação (01/12/2026): **desenho do isolamento (seção 1) e mapa de submódulos (seção 2) aprovados** pelo dono do produto.
 Decisões tomadas: D2, D-A1, D-A2 (funções fixas), D13 (ordem dos submódulos) e, em 01/12/2026, D3 (aceite do cliente),
 D-C1 (correção só por pedido), D-C2/D-C3 (cadastro do contador fica na carteira até a Intercert aprovar) e D-L1
-(licença pelo contrato no Interos); as demais decisões da seção 4 seguem abertas. Implementado: a fundação inteira (seção 8, PRs 2 e 3); o resumo técnico está
+(licença pelo contrato no Interos), e mais tarde em 01/12/2026 D4 (comissões), D-C4, D-A5, D-F1 e a direção de D9 e
+de Notas: dados (seção 4.1); as demais decisões da seção 4 seguem abertas. Implementado: a fundação inteira (seção 8, PRs 2 e 3); o resumo técnico está
 em `docs/arquitetura.md`, seção "Portal do Contador". Carteira entregue: consulta (seção 7.1) e cadastro pelo contador,
 pedido de correção e regra de aceite (seção 7.2); importação por planilha e aceite pelo Portal do Cliente ficam para
 depois. Licenças entregue (seção 7.3).
@@ -33,10 +34,11 @@ Fatos que decidem o desenho (conferidos no código; detalhes e linhas no `04`):
   (`src/server/auth/session.ts:160-191`).
 - O cookie carrega `{ uid, iat, iatMs, exp, via }` (`session.ts:64-70`): `via` diz, dentro do trecho assinado, se a
   sessão veio de login verificado (`auth`) ou do acesso rápido (`demo`). Não há lugar para o escritório ativo.
-- **O acesso rápido do modo demonstração está ligado em produção hoje.** A trava de sessão do PR #57 tira das sessões
-  `demo` as chaves do ERP e da gestão de logins, mas, nas palavras da própria arquitetura, "o resto do INTEROS continua
-  aberto a qualquer visitante enquanto o acesso rápido estiver ligado" (`docs/arquitetura.md`, seção "Trava de
-  sessão").
+- **O acesso rápido do modo demonstração estava ligado em produção quando esta análise foi feita.** O titular o desligou
+  em 29/11/2026 (`NEXT_PUBLIC_DEMO_MODE=false` em Production e Preview; conferido em 01/12/2026: `/api/health` com
+  `demoMode: false` e login sem os cartões). Antes disso, a trava de sessão do PR #57 tirava das sessões `demo` as
+  chaves do ERP e da gestão de logins, mas "o resto do INTEROS continua aberto a qualquer visitante enquanto o acesso
+  rápido estiver ligado" (`docs/arquitetura.md`, seção "Trava de sessão").
 - `can()` sem permissões anexadas cai na matriz padrão do papel (`src/server/auth/permissions.ts:331-333`). Há cinco
   pontos que resolvem permissões só com id, papel e departamento. Um parceiro resolvido por qualquer um deles vira
   interno.
@@ -189,12 +191,12 @@ sensível, evento de auditoria por abertura, renderizando os componentes do port
 emitir cookie do parceiro.
 
 **Modo demonstração.** Com `NEXT_PUBLIC_DEMO_MODE=true`, o acesso rápido do login deixa qualquer visitante entrar como
-qualquer usuário interno, e hoje ele está ligado em produção (seção 1.1). Fora de produção, os usuários do portal do
+qualquer usuário interno; em produção ele está desligado desde 29/11/2026 (seção 1.1). Fora de produção, os usuários do portal do
 seed entram num grupo próprio do acesso rápido, para navegar a demonstração. Em produção, o acesso rápido nunca lista
-nem cria sessão de parceiro. **Pré-requisito para escritórios e clientes reais no portal: a virada que desliga o
-acesso rápido em produção** (roteiro em `docs/central-de-produtos.md`, §20). Enquanto ele estiver ligado, qualquer
-visitante entra como usuário interno e vê clientes, financeiro e contratos, inclusive os dados que o portal mostra e a
-Administração › Parceiros.
+nem cria sessão de parceiro. **Pré-requisito para escritórios e clientes reais no portal: o acesso rápido desligado em
+produção** — cumprido em 29/11/2026 (roteiro em `docs/central-de-produtos.md`, §20). Se algum dia ele for religado,
+qualquer visitante volta a entrar como usuário interno e ver clientes, financeiro e contratos, inclusive os dados que o
+portal mostra e a Administração › Parceiros: nenhum escritório real pode estar ativo nessa condição.
 
 ### 1.4 Cada regra da spec §1.1, como fica garantida e qual teste a prova
 
@@ -239,7 +241,7 @@ As jornadas internas não mudam de comportamento.
 | `escritorio` | Meu escritório (base) | Visão geral, Perfil e segurança, Equipe | — | sempre ligado, não desligável | composição dos outros submódulos | — |
 | `carteira` | Carteira de clientes | Clientes (lista, ficha, cadastro, importação), Indicações | `escritorio` | ligado | `clients` + vínculo escritório ↔ cliente + `leads` | — |
 | `licencas` | Licenças | Licenças | `carteira` | ligado | `client_products` + `contracts` (e `erp_licenses`) | janela de vencimento (D-L1) |
-| `comissoes` | Minhas comissões | Comissões (abas Clientes e licenças; Certificação) | `carteira` | desligado | motor de comissões com beneficiário escritório | D4; aba Certificação depende de D1 |
+| `comissoes` | Minhas comissões | Comissões (abas Clientes e licenças; Certificação) | `carteira` | desligado | motor de comissões com beneficiário escritório | D4 decidida (seção 7.4); aba Certificação depende de D1 |
 | `notas` | Notas: venda e gestão | Meus planos, Clientes Notas, Vendas de planos, Painel financeiro, Módulos do cliente | `carteira` | desligado | `product_packages`, contratos, cobranças do Interos; ERP para empresa e licença | D9, D10 |
 | `notas-dados` | Notas: dados dos clientes | Notas fiscais, Download de XMLs, DRE dos clientes, Financeiro dos clientes | `carteira` | desligado | porta do Notas (adaptador do ERP) | D9; rotas novas do ERP (P1–P4, P8) |
 | `acesso-delegado` | Acessar como cliente | ação em Clientes Notas | `notas` | desligado; exige permissão interna explícita | ERP (P6) | D9; aceite do ERP |
@@ -349,6 +351,10 @@ e depois mutações (nova venda, renovação), quando o ERP publicar a API. Até
 desligado e o bloco da Visão geral mostra "em breve". **Preciso:** do seu sim e de saber se a equipe do ERP aceita
 entregar a família "certificados"; e se o contador vende com voucher, cupom e Bird ID gratuito (exige mudança no ERP)
 ou não.
+  **01/12/2026:** o titular pediu a explicação. A pergunta que decide: daqui para frente, o sistema oficial dos
+  certificados é o ERP (caminho a, com a API de certificados do ERP) ou o Interos (caminho b, com integração direta com
+  a certificadora e sem depender do ERP)? A comissão de venda de certificado (D4) espera essa resposta, porque precisa
+  da fonte das vendas.
 
 **D2. Quem entra no portal.** O ERP tem a rede (Master, Regional, Revenda, Contador) com portal próprio em `/rede`, e
 nela o nível de cima lê certificados e vendas dos de baixo sem aceite. **Recomendo:** só escritórios contábeis nesta
@@ -373,6 +379,9 @@ parceiro por produto, e pagar por título em contas a pagar com o escritório co
 à mão até existir provedor. A aba Certificação depende de D1 (o ERP já calcula a comissão de indicação do contador na
 rede). **Preciso:** as regras de comissão do contador (produtos, base, percentual, gatilho, teto) e se ele vê só as
 próprias comissões ou as do escritório inteiro.
+**Decidido (01/12/2026):** o escritório ganha comissão pela indicação de clientes ao ERP e pela venda de certificados;
+tudo configurável no Interos; o escritório acompanha as comissões do escritório inteiro. Especificação na seção 7.4
+(a venda de certificados entra quando D1 definir a fonte das vendas).
 
 **D5. Endereço e marca.** O cookie é preso ao host e os retornos de login usam a origem atual; subdomínio exige outra
 sessão e endereços novos na lista do Supabase. **Recomendo** o mesmo domínio, em `/portal-contador`, e marca "Portal
@@ -406,6 +415,8 @@ fiscais, XML e DRE por conta e mês (fichas P1–P8 no `contrato-erp-contabil.md
 unidades do ERP (emissão fiscal mais financeiro básico) em `product_packages`, vendido pelo contador; a porta do Notas
 com adaptador do ERP. **Preciso:** confirmação; se é outro serviço, onde estão o contrato de API e as credenciais de
 teste; data das credenciais de produção do ERP.
+**Direção (01/12/2026):** as regras do Notas são configuráveis no Interos, nada fixo no código — margem, teste grátis e
+até quando o acesso vale (D-N1 a D-N3) viram cadastro. Falta confirmar o que forma o produto "Notas" no catálogo.
 
 **D10. Pagamento e repasse.** Não há provedor integrado. O mock esconde uma tela completa de subconta Safe2Pay com split
 atrás do item "Minha Chave PIX", e o código dele cobra por boleto, PIX ou link do Safe2Pay. **Recomendo:** até a decisão, a venda de plano gera contrato e cobranças no Interos com
@@ -440,6 +451,19 @@ que exporte metadados sem tocar na chave privada; oferecer modelo e CSV. **Preci
 
 ~~**Preciso:** sua ordem.~~ **Decidido (01/12/2026):** a ordem recomendada acima.
 
+### 4.1 Decisões de 01/12/2026 (segunda rodada)
+
+| Item | Decisão do titular | Efeito |
+| --- | --- | --- |
+| D4 | Comissão pela indicação de clientes ao ERP e pela venda de certificados; tudo configurável no Interos; o escritório acompanha as comissões do escritório inteiro | Seção 7.4; certificados esperam D1 |
+| D9, D-N1 a D-N3 | Regras do Notas configuráveis no sistema, nada fixo (margem, teste, até quando o acesso vale) | Cadastro de regras no submódulo Notas |
+| Notas: dados | Sem depender do ERP: integrações próprias, bem feitas, para não esperar rotas novas | A especificação do submódulo avalia as fontes (API da Torre que já existe; direto na fonte onde faltar) [PROPOSTA a detalhar] |
+| D-F1 | Reaproveitar o financeiro do ERP | Financeiro do escritório pelo ERP |
+| D-A5 | Licença a vencer e pedidos aprovados ou recusados avisam o contador; aviso para cada pessoa e para o escritório | Notificações do portal |
+| D-C4 | Licença ativa = quando o ERP aplica a licença | Gatilho "licença aplicada pelo ERP" (seção 7.4) |
+| D1 | Explicação pedida (resposta na própria D1) | Aguardando: o sistema oficial dos certificados é o ERP ou o Interos? |
+| Acesso rápido | Desligar antes de tudo | Já estava desligado desde 29/11/2026 (seção 1.1) |
+
 ---
 
 ## 5. Dúvidas de negócio [DÚVIDA]
@@ -460,7 +484,9 @@ Fundação e acesso
 - **D-A4** ~~O login com Microsoft vale para o contador?~~ Respondida pela arquitetura: o provedor Microsoft só pode
   ser ligado restrito ao tenant da empresa (`docs/arquitetura.md`, "Trava de sessão"). O contador entra com e-mail e
   senha.
-- **D-A5** Notificações do portal: quais eventos avisam o contador, e o aviso é por pessoa ou por escritório?
+- **D-A5** ~~Notificações do portal: quais eventos avisam o contador, e o aviso é por pessoa ou por escritório?~~
+  **Decidido (01/12/2026):** licença a vencer e pedido aprovado ou recusado avisam o contador (e, com a seção 7.4, a
+  comissão elegível, paga ou estornada); o aviso vai para cada pessoa e para o escritório.
 - **D-A6** O escritório parceiro que também é cliente da Intercert tem um cadastro só (o escritório aponta para o
   cliente existente)?
 - **D-A7** A abertura em vídeo do Interos toca para o contador?
@@ -473,14 +499,16 @@ Carteira, licenças e comissões
   do escritório, fora do funil, até a Intercert aprovar (aprovado, vira lead com origem "Contador parceiro").
 - **D-C3** ~~A indicação exige CPF/CNPJ?~~ Decorre de D-C2: o cadastro pede CPF/CNPJ válido (deduplicação e atribuição),
   e a Intercert decide o caso de documento já em atendimento sem revelar nada ao escritório.
-- **D-C4** Qual marco conta como "licença ativa" no funil de indicação: ganho, liberação financeira, go-live ou licença
-  aplicada no ERP?
+- **D-C4** ~~Qual marco conta como "licença ativa" no funil de indicação: ganho, liberação financeira, go-live ou
+  licença aplicada no ERP?~~ **Decidido (01/12/2026):** quando o ERP aplica a licença (a primeira alteração de módulos
+  confirmada pelo ERP para a empresa do cliente).
 - **D-L1** ~~Licença "a vencer": qual janela? O que é "sistema"?~~ **Decidido (01/12/2026):** o contrato no Interos;
   "a vencer" = fim da vigência nos próximos 30 dias (ajustável); "sistema" = produto do catálogo. [PROPOSTA, aplicada
   na seção 7.3] O ajuste é por escritório, pela equipe Intercert (Administração › Parceiros), de 1 a 180 dias.
 
 Notas
 
+- D-N1 a D-N3: **direção de 01/12/2026** — configuráveis no Interos (ver D9), sem valor fixo no código.
 - **D-N1** Margem = mensalidade do cliente − custo do plano (por plano) ou − preço único por cliente? O custo é
   negociado por escritório? (No código do mock: preço − custo, nunca negativa; descontos padrão 15% e 20%, teto de 50%.)
 - **D-N2** Duração do teste grátis, onde se configura, e o que o contador pode fazer com empresa bloqueada. (No código
@@ -500,8 +528,8 @@ Notas
 
 Financeiro do escritório
 
-- **D-F1** Construir no Interos, reaproveitar o financeiro do ERP (exige o escritório como empresa do ERP e rotas
-  novas) ou deixar fora?
+- **D-F1** ~~Construir no Interos, reaproveitar o financeiro do ERP (exige o escritório como empresa do ERP e rotas
+  novas) ou deixar fora?~~ **Decidido (01/12/2026):** reaproveitar o financeiro do ERP.
 - **D-F2** Com parcelas, o valor é o total (dividido, como em contas a pagar) ou o de cada parcela? Repetição e
   parcelas convivem?
 
@@ -763,6 +791,74 @@ contrato nos próximos 30 dias (ajustável); "sistema" é o produto do catálogo
     contrato; exportar a lista; filtro por sistema na URL; pedido de renovação pelo contador, no mesmo fluxo dos
     pedidos da Carteira.
 
+### 7.4 Comissões (submódulo `comissoes`)
+
+Decisões D4 e D-C4 (01/12/2026). Primeira fase: a indicação de clientes (aba "Clientes e licenças" do mock). A venda de
+certificados (aba "Certificação") entra quando D1 definir a fonte das vendas, com as mesmas regras configuráveis.
+
+1. **Problema.** O escritório indica clientes à Intercert e não sabe quanto vai receber nem quando; a Intercert
+   calcula à parte, sem regra única, sem histórico e sem título em Contas a Pagar.
+2. **Objetivo.** Comissão do escritório calculada pelo mesmo motor das comissões internas, com regras configuráveis no
+   Interos, paga por título em Contas a Pagar e acompanhada no portal pelo escritório inteiro.
+3. **Requisitos funcionais.**
+   - Financeiro › Comissões › Regras: duas abrangências novas, "Todos os escritórios" e "Exceção por escritório", com
+     os mesmos campos das regras internas (produto ou categoria; adesão, mensalidade ou hardware; percentual ou valor;
+     base contratada ou recebida; gatilho; a partir de qual mensalidade e por quantas; carência; vigência; soma ou
+     substitui), mais o **teto por contrato** e o gatilho novo **"licença aplicada pelo ERP"** (D-C4), que também vale
+     para as regras internas.
+   - Indicação: o cadastro aprovado (seção 7.2) grava no lead o escritório que indicou; a venda que nasce desse lead
+     (oportunidade, contrato) é do escritório.
+   - Motor: em todo contrato de venda de cliente indicado, calcula também as comissões do escritório, no mesmo ciclo das
+     internas (prevista, em carência ou aguardando recebimento, elegível, título, paga; cancelada, bloqueada, estornada).
+   - Título: na primeira comissão elegível, o escritório vira fornecedor em Contas a Pagar (CNPJ, e-mail e telefone do
+     cadastro), e a comissão gera o título na categoria "Comissão de parceiro", no dia de pagamento das comissões.
+   - Portal (`/portal-contador/comissoes`, segundo PR desta seção): totais (a receber, pagas e previstas), lista com
+     cliente, sistema, tipo de receita, competência, valor, situação e datas; filtros na URL; celular com cartões;
+     bloco na Visão geral.
+4. **Regras de negócio.**
+   - Precedência para o escritório: exceção do escritório, depois todos os escritórios; em cada nível, produto, depois
+     categoria, depois geral; "soma" compõe como nas regras internas.
+   - Regras de vendedor (padrão, vendedor, contrato) nunca valem para escritório, e as de escritório nunca valem para
+     vendedor; o padrão do cadastro do produto só vale para vendedor. Sem regra de escritório aplicável, o escritório
+     não recebe. A comissão do vendedor do mesmo contrato não muda.
+   - "Licença aplicada pelo ERP": cumprido na primeira alteração de módulos confirmada pelo ERP para a empresa do
+     cliente (no ambiente ligado); a mensalidade continua exigindo o recebimento de cada parcela.
+   - Teto por contrato: a soma das comissões da regra no contrato não passa do teto; as já adquiridas contam primeiro;
+     a parcela que cruza o teto recebe o que resta; as seguintes não nascem.
+   - Escritório encerrado: o que não foi adquirido é cancelado e nada novo nasce; escritório suspenso ou em implantação
+     segue calculando, e o Financeiro pode bloquear a comissão [PROPOSTA].
+5. **Casos especiais.** Cadastro recusado (inclusive "já em atendimento"): sem indicação. Indicação corrigida pela
+   Intercert para outro escritório: o que o anterior não adquiriu é cancelado e o novo passa a calcular. Contrato
+   cancelado: o pendente é cancelado; o pago só sai por estorno manual com motivo (como hoje). Regra alterada:
+   pendentes recalculadas, adquiridas não mudam. ERP não configurado ou empresa não vinculada: a regra com gatilho
+   "licença aplicada" fica aguardando.
+6. **Fluxo do usuário.** Intercert: Financeiro › Comissões › Regras → "Todos os escritórios" → nova regra (por exemplo,
+   10% da mensalidade, da 1ª à 12ª, na licença aplicada pelo ERP) → as vendas de clientes indicados passam a calcular.
+   Financeiro: Comissões (o escritório aparece como beneficiário) → Contas a Pagar → pagar. Escritório: Visão geral →
+   Minhas comissões → filtro por situação.
+7. **Papéis e permissões.** Regras: as chaves atuais (`financeiro.comissoes.regras.*`); a exceção por escritório usa
+   "Alterar regras", como a regra por vendedor. Comissões e títulos: as chaves atuais do Financeiro. Portal: tela
+   `contador.comissoes` (submódulo `comissoes`) para responsável e operador [PROPOSTA]: são valores do escritório, e a
+   função consulta não vê.
+8. **Banco de dados.** Sem coleção nova e sem migration: `commission_rules` (abrangências `parceiro` e `escritorio`,
+   `officeId`, `maxAmount`, gatilho `licenca_aplicada`), `commissions` (`officeId`; `userId` vazio na comissão do
+   escritório), `leads.partnerReferral` (escritório e pedido), `partner_offices.supplierId`, `suppliers` e `payables`
+   (credor fornecedor). Leitura de `erp_change_requests` (alterações de módulos aplicadas pelo ERP).
+9. **APIs e integrações.** Nenhuma chamada nova: o motor lê o que o Interos já grava quando o ERP confirma a licença.
+10. **Automações.** O motor roda nos gatilhos de hoje (venda ganha, assinatura, pagamento, cobrança vencida,
+    cancelamento, liberação e varredura diária) e também quando o ERP confirma uma alteração de módulos
+    (`erp.license_changed`). O aviso ao escritório entra com as notificações do portal (D-A5).
+11. **Relatórios.** O relatório de comissões e o Contas a Pagar mostram o escritório como beneficiário e credor.
+12. **Dashboards.** Portal: totais e o bloco da Visão geral (segundo PR).
+13. **Indicadores.** Comissão prevista, a receber e paga por escritório; indicações que viraram licença (D-C4).
+14. **Auditoria.** Os eventos de hoje (`commission.calculated`, `commission.released`, `commission.cancelled`,
+    `payable.created`, `commission_rule.changed`), com o escritório no payload.
+15. **Segurança.** O escritório só vê as próprias comissões, pela camada escopada; a projeção do portal não leva base
+    de cálculo, número do contrato, vendedor, regra interna nem o título. As comissões do escritório não aparecem para
+    vendedor nem gestor de vendas, só para quem vê todas no Financeiro.
+16. **Melhorias futuras.** Certificados (D1); aviso de comissão (D-A5); extrato mensal; pagamento pelo provedor (D10);
+    teto por escritório e mês; exceção por contrato para escritório.
+
 Defeitos do mock a não copiar: lista completa no `01`. Os mais graves: celular inutilizável (menu fixo de 256 px, 134
 px de conteúdo); nenhuma tela guarda estado na URL; números que não fecham entre telas; cadastro que diz "Empresa
 cadastrada" e não grava; senha provisória em texto puro; seletor de módulos com nomes de empresas; emissão de nota pelo
@@ -776,8 +872,8 @@ duplicidade conferidos só no navegador (o portal confere no servidor).
 
 1. **PR 1 (este):** documentos da etapa 1 (`00` a `04`, contrato com o ERP, evidências).
 
-Pré-requisito fora dos PRs, antes de convidar o primeiro escritório real: a virada que desliga o acesso rápido em
-produção (seção 1.3, "Modo demonstração"). Os PRs podem entrar antes dela; o portal fica sem escritório real até lá.
+Pré-requisito fora dos PRs, antes de convidar o primeiro escritório real: o acesso rápido desligado em produção (seção
+1.3, "Modo demonstração") — cumprido em 29/11/2026.
 2. **PR 2, fundação, parte 1:** as quatro coleções e a migration (a sessão do parceiro precisa delas para conferir
    pessoa, vínculo e escritório a cada requisição), módulo `contador` no catálogo, passo de público e de submódulo no
    resolvedor, sessão e guardas do parceiro, `check:access` estendido, proxy, login e destinos por público, shell do

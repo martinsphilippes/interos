@@ -27,7 +27,7 @@ tem, com arquivo:linha) e `03-especificacao.md` (chaves, rotas e submódulos).
 | Boas-vindas e tour | `/` | sem tela; tour no Perfil | `escritorio` | — | fundação (tour opcional) |
 | Visão geral | `/accountant/overview` | `/portal-contador` | `escritorio` | resumos de cada submódulo, da mesma fonte das telas de origem | entregue (bloco do escritório, função e submódulos contratados); blocos chegam com cada submódulo |
 | Licenças | `/accountant/licenses` | `/portal-contador/licencas` | `licencas` | `client_products` + `contracts` dos clientes vinculados com a categoria licenças | entregue (`03`, seção 7.3): cartões que abrem a lista filtrada, barras por sistema e lista; janela por escritório (padrão 30) |
-| Minhas comissões | `/accountant/commissions` | `/portal-contador/comissoes` | `comissoes` | motor de comissões do Interos com beneficiário escritório; aba Certificação do ERP | decisão D4; aba Certificação decisão D1 |
+| Minhas comissões | `/accountant/commissions` | `/portal-contador/comissoes` | `comissoes` | motor de comissões do Interos com beneficiário escritório; aba Certificação depende de D1 | D4 decidida (01/12/2026): motor e regras entregues (seção 7.4 do `03`); tela do portal a seguir |
 | Meus planos | `/accountant/plans` | `/portal-contador/notas/planos` | `notas` | `product_packages` + política comercial do escritório (nova) | decisão D9, D-N1 |
 | Assistente de IA | `/accountant/ai-assistant` | `/portal-contador/assistente` | `assistente` | provedor de IA do Interos + conversas e créditos novos | decisão D11 |
 | Dashboard de certificados | `/accountant/certificates/dashboard` | `/portal-contador/certificados/painel` | `certificados` | ERP (sem API hoje) | decisão D1 |
@@ -84,7 +84,7 @@ tem, com arquivo:linha) e `03-especificacao.md` (chaves, rotas e submódulos).
 | Visão geral: bloco Licenças | Interos | complementar | Interos + D-L1 | entregue: mesma função de resumo da tela Licenças (`getOfficeLicenses`) |
 | Visão geral: bloco Notas | Interos (cobranças) + ERP | complementar | D10 | mesma função de resumo do Painel financeiro |
 | Licenças: ativas, a vencer, vencidas, sistemas | Interos (`client_products`, `contracts.endDate`) | complementar | Interos + D-L1 | entregue: + suspensas e a lista; janela por escritório (padrão 30); sistema = produto do catálogo |
-| Comissões: Clientes e licenças | Interos (motor de comissões, só usuário interno) | complementar | Interos + D4 | beneficiário escritório; `sourceKey` com beneficiário |
+| Comissões: Clientes e licenças | Interos (motor de comissões) | complementar | Interos + D4 | motor entregue (seção 7.4 do `03`): família de regras do escritório, gatilho licença aplicada pelo ERP (D-C4), teto, título ao escritório como fornecedor; a tela do portal vem a seguir |
 | Comissões: Certificação | ERP (comissão de indicação na rede) | integrar por API | ERP | D1, D4 |
 | Comissões: filtros, paginação | Interos (`FilterBar`; sem paginação no servidor) | complementar | spec §3 item 6 | filtros na URL |
 | Comissões: pagamento ao escritório | Interos (contas a pagar; fornecedor só em título manual) | complementar | Interos + D4 | título com o escritório como fornecedor; baixa manual |

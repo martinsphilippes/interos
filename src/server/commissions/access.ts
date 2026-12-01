@@ -21,6 +21,7 @@ import { BusinessError, PermissionError } from "@/server/auth/error-classes";
 import { resolveDataScope, type DataScope } from "@/server/auth/scope";
 import { getById, list } from "@/server/db";
 import { COLLECTIONS, type Commission, type CurrentUser, type Payable, type User } from "@/domain/types";
+import { commissionOwnerId } from "@/domain/commissions";
 import type { ScreenKey } from "@/domain/permissions";
 
 export const COMMISSIONS_SCREEN = "financeiro.comissoes" as const satisfies ScreenKey;
@@ -129,7 +130,7 @@ export const payableVisibility = cache(async (viewer: CurrentUser): Promise<Paya
 export async function assertCommissionAccess(user: CurrentUser, commissionId: string): Promise<Commission> {
   const commission = await getById<Commission>(COLLECTIONS.commissions, commissionId);
   if (!commission) throw new BusinessError("Comissão não encontrada");
-  if (!commissionAllowed(await commissionVisibility(user), commission.userId)) throw new PermissionError(COMMISSION_DENIED);
+  if (!commissionAllowed(await commissionVisibility(user), commissionOwnerId(commission))) throw new PermissionError(COMMISSION_DENIED);
   return commission;
 }
 

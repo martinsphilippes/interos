@@ -20,25 +20,36 @@ import "server-only";
  * - contrato cancelado → tudo que não foi adquirido vira cancelada (nada futuro); pagas nunca são apagadas
  *   (estorno só manual, com motivo — service.ts);
  * - regra/itens alterados → previstas que deixaram de existir são canceladas e as novas criadas.
+ *
+ * Escritório parceiro (Portal do Contador, D4): quando o cliente do contrato veio da indicação de um escritório (cadastro
+ * aprovado → `lead.partnerReferral`), o mesmo contrato gera também as comissões do escritório, pelas regras da família
+ * de escritório (rules.ts), com `officeId` e sem vendedor; chave `...|ruleId|esc:<escritório>`. Escritório encerrado:
+ * as pendentes dele são canceladas e nada novo nasce. O gatilho "licença aplicada pelo ERP" (D-C4) usa a primeira
+ * alteração de módulos aplicada pelo ERP para o cliente; o teto por contrato (`maxAmount`) vale para as duas famílias.
  */
 import { createIfAbsent, getManyByIds, list } from "@/server/db";
 import { emitEvent } from "@/server/events";
+import { getErpConfig } from "@/server/erp/config";
 import { dateKey, formatCurrency } from "@/lib/format";
 import { contractEffectiveItems, effectiveTotals } from "@/domain/sale-closing";
-import { COMMISSION_PENDING_STATUSES, COMMISSION_REVENUE_LABELS, COMMISSION_REVENUE_TYPES, COMMISSION_STATUS_LABELS } from "@/domain/commissions";
+import { COMMISSION_PENDING_STATUSES, COMMISSION_REVENUE_LABELS, COMMISSION_REVENUE_TYPES, COMMISSION_STATUS_LABELS, commissionOwnerId } from "@/domain/commissions";
+import type { ErpChangeRequest } from "@/domain/erp/types";
+import type { PartnerOffice } from "@/domain/partners/types";
 import {
   COLLECTIONS,
   type Billing,
+  type Client,
   type Commission,
   type CommissionHistoryEntry,
   type CommissionRule,
   type CommissionStatus,
   type Contract,
+  type Lead,
   type Opportunity,
   type Product,
   type UserRef,
 } from "@/domain/types";
-import { evaluateSlot, planSlots, resolveRules, type SlotEvaluation } from "./rules";
+import { capAmounts, evaluateSlot, planSlots, resolveRules, round2, type SlotEvaluation } from "./rules";
 import { assignCommissionCode, commissionIdFor, deleteField, historyEntry, SYSTEM_ACTOR, transitionCommission } from "./store";
 import { ensurePayableForCommission, getCommissionPaymentSettings } from "./payables";
 
@@ -110,14 +121,27 @@ export async function reconcileCommissions(options: ReconcileOptions = {}): Prom
     getCommissionPaymentSettings(),
   ]);
   const productById = new Map(products.map((p) => [p.id, p]));
+  // Indicação de escritório parceiro (D4): contrato → oportunidade (ou cliente) → lead → escritório.
+  const clientIds = Array.from(new Set(contracts.map((c) => c.clientId)));
+  const [clientById, licenseApplied] = await Promise.all([getManyByIds<Client>(COLLECTIONS.clients, clientIds), firstLicenseAppliedByClient(clientIds)]);
+  const leadIdOf = (c: Contract) => (c.opportunityId ? opps.get(c.opportunityId)?.leadId : undefined) ?? clientById.get(c.clientId)?.leadId;
+  const leads = await getManyByIds<Lead>(COLLECTIONS.leads, contracts.map((c) => leadIdOf(c) ?? ""));
+  const officeIdOf = (c: Contract) => {
+    const leadId = leadIdOf(c);
+    return leadId ? leads.get(leadId)?.partnerReferral?.officeId : undefined;
+  };
+  const offices = await getManyByIds<PartnerOffice>(COLLECTIONS.partnerOffices, contracts.map((c) => officeIdOf(c) ?? ""));
   for (const contract of contracts) {
     try {
+      const officeId = officeIdOf(contract);
       await reconcileContract(contract, {
         rules,
         products: productById,
         billings: billings.filter((b) => b.contractId === contract.id),
         commissions: commissions.filter((c) => c.contractId === contract.id),
         opp: contract.opportunityId ? opps.get(contract.opportunityId) : undefined,
+        partnerOffice: officeId ? offices.get(officeId) : undefined,
+        licenseAppliedAt: licenseApplied.get(contract.clientId),
         now,
         actor,
         emit: options.emit !== false,
@@ -140,6 +164,10 @@ interface ContractContext {
   billings: Billing[];
   commissions: Commission[];
   opp?: Opportunity;
+  /** Escritório parceiro que indicou o cliente do contrato (D4), quando há. */
+  partnerOffice?: PartnerOffice;
+  /** Primeira licença aplicada pelo ERP para o cliente do contrato (gatilho "licenca_aplicada", D-C4). */
+  licenseAppliedAt?: string;
   now: Date;
   actor: UserRef;
   emit: boolean;
@@ -151,22 +179,98 @@ interface ContractContext {
 
 const PENDING = COMMISSION_PENDING_STATUSES;
 const CANCELLABLE_ON_CONTRACT: readonly CommissionStatus[] = [...PENDING, "bloqueada"];
+/** Já adquiridas: consomem o teto por contrato antes das pendentes. */
+const EARNED_FOR_CAP: readonly CommissionStatus[] = ["liberada", "titulo_gerado", "paga", "bloqueada"];
 const minIso = (a: string, b: string) => (a < b ? a : b);
+
+/**
+ * D-C4: primeira alteração de módulos aplicada pelo ERP, por cliente, no ambiente do ERP ligado agora. Sem ERP
+ * configurado, nenhuma (o gatilho "licença aplicada pelo ERP" fica aguardando).
+ */
+async function firstLicenseAppliedByClient(clientIds: string[]): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  const environment = getErpConfig()?.environment;
+  if (!environment || clientIds.length === 0) return out;
+  const changes = await list<ErpChangeRequest>(COLLECTIONS.erpChangeRequests, { where: [["clientId", "in", clientIds], ["status", "==", "aplicada"]] });
+  for (const change of changes) {
+    if (change.kind !== "licenca" || change.environment !== environment) continue;
+    const at = change.result?.at ?? change.updatedAt;
+    const before = out.get(change.clientId);
+    if (!before || at < before) out.set(change.clientId, at);
+  }
+  return out;
+}
+
+/** Ordem das parcelas de uma regra (para o teto): nº da parcela/mensalidade, competência e chave. */
+const slotOrder = (a: Desired, b: Desired) => (a.doc.installment ?? 1) - (b.doc.installment ?? 1) || a.doc.competence.localeCompare(b.doc.competence) || a.sourceKey.localeCompare(b.sourceKey);
+
+/**
+ * Teto por contrato: por regra e beneficiário, as já adquiridas consomem o teto e as pendentes recebem o que resta, na
+ * ordem das parcelas (capAmounts). Ajusta valor e memória de cálculo das desejadas; devolve as que zeraram (saem).
+ */
+function applyCaps(desired: Map<string, Desired>, existing: Map<string, Commission>): Set<string> {
+  const zeroed = new Set<string>();
+  const groups = new Map<string, Desired[]>();
+  for (const d of desired.values()) {
+    const rule = d.doc.ruleSnapshot;
+    if (!rule?.maxAmount) continue;
+    const key = `${rule.id}|${commissionOwnerId(d.doc)}`;
+    groups.set(key, [...(groups.get(key) ?? []), d]);
+  }
+  for (const [key, group] of groups) {
+    const cap = group[0].doc.ruleSnapshot!.maxAmount!;
+    const ruleId = group[0].doc.ruleSnapshot!.id;
+    const owner = key.slice(ruleId.length + 1);
+    const earned = round2(
+      Array.from(existing.values())
+        .filter((c) => c.ruleSnapshot?.id === ruleId && commissionOwnerId(c) === owner && EARNED_FOR_CAP.includes(c.status))
+        .reduce((sum, c) => sum + c.amount, 0),
+    );
+    const pending = group.filter((d) => {
+      const current = existing.get(d.id);
+      return !current || PENDING.includes(current.status);
+    });
+    pending.sort(slotOrder);
+    const amounts = capAmounts(cap, earned, pending.map((d) => d.evaluation.amount));
+    pending.forEach((d, i) => {
+      const capped = amounts[i];
+      if (capped >= d.evaluation.amount) return;
+      if (capped <= 0) {
+        desired.delete(d.id);
+        zeroed.add(d.id);
+        return;
+      }
+      const steps = [...d.evaluation.steps, { label: "Teto", value: `Teto de ${formatCurrency(cap)} por contrato nesta regra: ${formatCurrency(d.evaluation.amount)} limitado a ${formatCurrency(capped)}` }];
+      d.evaluation = { ...d.evaluation, amount: capped, steps };
+      d.doc = { ...d.doc, amount: capped, calc: { steps, formula: `${d.evaluation.formula}, até o teto de ${formatCurrency(cap)} por contrato` } };
+    });
+  }
+  return zeroed;
+}
 
 async function reconcileContract(contract: Contract, ctx: ContractContext): Promise<void> {
   const { actor, now, result } = ctx;
   const nowIsoStr = now.toISOString();
   const sellerId = contract.sellerId ?? ctx.opp?.ownerId;
-  if (!sellerId) return;
+  const office = ctx.partnerOffice;
+  if (!sellerId && !office && ctx.commissions.length === 0) return;
   const saleDate = ctx.opp?.wonAt ?? contract.createdAt;
   const saleNumber = contract.saleNumber ?? ctx.opp?.saleNumber;
   const existing = new Map(ctx.commissions.map((c) => [c.id, c]));
+  const refresh = (docs: Commission[]) => docs.forEach((c) => existing.set(c.id, c));
 
   // Contrato cancelado: nada que não foi adquirido segue; nada futuro é gerado.
   if (contract.status === "cancelado") {
     const reason = `Contrato ${contract.number} cancelado${contract.cancelReason ? `: ${contract.cancelReason}` : ""}`;
     await cancelMany(Array.from(existing.values()).filter((c) => CANCELLABLE_ON_CONTRACT.includes(c.status)), reason, contract, ctx, contract.cancelledAt);
     return;
+  }
+
+  // Escritório parceiro encerrado (D4): o que não foi adquirido é cancelado e nada novo nasce.
+  const partnerOfficeId = office && office.status !== "encerrado" ? office.id : undefined;
+  if (office && !partnerOfficeId) {
+    const pendingOfOffice = Array.from(existing.values()).filter((c) => c.officeId === office.id && PENDING.includes(c.status));
+    refresh(await cancelMany(pendingOfOffice, `Escritório parceiro ${office.name} encerrado`, contract, ctx));
   }
 
   // Itens efetivos (líquidos) do contrato × regras aplicáveis → parcelas desejadas.
@@ -182,59 +286,84 @@ async function reconcileContract(contract: Contract, ctx: ContractContext): Prom
     const productKey = occurrence === 1 ? item.productId : `${item.productId}#${occurrence}`;
     const product = ctx.products.get(item.productId);
     for (const revenueType of COMMISSION_REVENUE_TYPES) {
-      if (legacyEarned.has(`${item.productId}|${revenueType}`)) {
-        result.skippedLegacy++;
-        continue;
+      // Beneficiários do item × tipo de receita: o vendedor e, havendo indicação, o escritório parceiro (D4).
+      const beneficiaries: { kind: "vendedor" | "escritorio"; userId: string; officeId?: string }[] = [];
+      if (sellerId) {
+        if (legacyEarned.has(`${item.productId}|${revenueType}`)) result.skippedLegacy++;
+        else beneficiaries.push({ kind: "vendedor", userId: sellerId });
       }
-      const applicable = resolveRules(ctx.rules, { contractId: contract.id, sellerId, productId: item.productId, productCategory: product?.category, revenueType, saleDate: dateKey(saleDate) }, product);
-      for (const rule of applicable) {
-        for (const spec of planSlots(rule, item, contract, totals, ctx.billings)) {
-          const sourceKey = [contract.id, revenueType, productKey, spec.slot, rule.id].join("|");
-          const id = commissionIdFor(sourceKey);
-          const evaluation = evaluateSlot({ rule, spec, item, contract, billings: ctx.billings, saleDate, now });
-          desired.set(id, {
-            id,
-            sourceKey,
-            productId: item.productId,
-            productName: item.productName,
-            evaluation,
-            doc: {
-              userId: sellerId,
-              clientId: contract.clientId,
-              contractId: contract.id,
-              opportunityId: contract.opportunityId,
+      if (partnerOfficeId) beneficiaries.push({ kind: "escritorio", userId: "", officeId: partnerOfficeId });
+      for (const who of beneficiaries) {
+        const applicable = resolveRules(
+          ctx.rules,
+          { contractId: contract.id, beneficiary: who.kind, officeId: who.officeId, sellerId, productId: item.productId, productCategory: product?.category, revenueType, saleDate: dateKey(saleDate) },
+          product,
+        );
+        for (const rule of applicable) {
+          for (const spec of planSlots(rule, item, contract, totals, ctx.billings)) {
+            const sourceKey = [contract.id, revenueType, productKey, spec.slot, rule.id, ...(who.officeId ? [`esc:${who.officeId}`] : [])].join("|");
+            const id = commissionIdFor(sourceKey);
+            const evaluation = evaluateSlot({ rule, spec, item, contract, billings: ctx.billings, saleDate, now, licenseAppliedAt: ctx.licenseAppliedAt });
+            desired.set(id, {
+              id,
+              sourceKey,
               productId: item.productId,
               productName: item.productName,
-              revenueType,
-              baseAmount: evaluation.base,
-              amount: evaluation.amount,
-              competence: evaluation.competence,
-              releaseAt: evaluation.eligibleAt,
-              ruleId: rule.source === "regra" ? rule.id : undefined,
-              sourceKey,
-              slot: spec.slot,
-              installment: spec.installment,
-              saleNumber,
-              ruleSnapshot: rule,
-              calc: { steps: evaluation.steps, formula: evaluation.formula },
-              billingId: evaluation.billing?.id,
-              // D27: N-ésima mensalidade que adquire a comissão e a previsão (vencimento dela).
-              gateBillingId: evaluation.gateBillingId,
-              expectedAt: evaluation.expectedAt,
-              eligibleAt: evaluation.eligibleAt,
-              createdBy: actor.id,
-            },
-          });
+              evaluation,
+              doc: {
+                userId: who.userId,
+                ...(who.officeId ? { officeId: who.officeId } : {}),
+                clientId: contract.clientId,
+                contractId: contract.id,
+                opportunityId: contract.opportunityId,
+                productId: item.productId,
+                productName: item.productName,
+                revenueType,
+                baseAmount: evaluation.base,
+                amount: evaluation.amount,
+                competence: evaluation.competence,
+                releaseAt: evaluation.eligibleAt,
+                ruleId: rule.source === "regra" ? rule.id : undefined,
+                sourceKey,
+                slot: spec.slot,
+                installment: spec.installment,
+                saleNumber,
+                ruleSnapshot: rule,
+                calc: { steps: evaluation.steps, formula: evaluation.formula },
+                billingId: evaluation.billing?.id,
+                // D27: N-ésima mensalidade que adquire a comissão e a previsão (vencimento dela).
+                gateBillingId: evaluation.gateBillingId,
+                expectedAt: evaluation.expectedAt,
+                eligibleAt: evaluation.eligibleAt,
+                createdBy: actor.id,
+              },
+            });
+          }
         }
       }
     }
   }
 
+  // Teto por contrato (regras com `maxAmount`): parcelas que zeraram saem das desejadas e, se já existiam, são canceladas.
+  const zeroed = applyCaps(desired, existing);
+  const cappedOut = Array.from(zeroed)
+    .map((id) => existing.get(id))
+    .filter((c): c is Commission => Boolean(c && PENDING.includes(c.status)));
+  refresh(await cancelMany(cappedOut, "Teto da regra de comissão atingido neste contrato", contract, ctx));
+
   // Previstas do motor v1 (sem chave) e pendentes que deixaram de existir (regra/itens alterados) → canceladas.
   const legacyPending = legacy.filter((c) => c.status === "prevista");
   await cancelMany(legacyPending, "Substituída pelo cálculo do motor de comissões v2 (itens efetivos do contrato)", contract, ctx);
-  const obsolete = Array.from(existing.values()).filter((c) => c.sourceKey && PENDING.includes(c.status) && !desired.has(c.id));
-  await cancelMany(obsolete, "Regra de comissão ou itens do contrato alterados: parcela substituída", contract, ctx);
+  // Sem vendedor (não acontece em venda), as do vendedor ficam como estão; as do escritório sempre se ajustam à indicação.
+  const obsolete = Array.from(existing.values()).filter((c) => c.sourceKey && PENDING.includes(c.status) && !desired.has(c.id) && (c.officeId ? true : Boolean(sellerId)));
+  const referralGone = obsolete.filter((c) => c.officeId && c.officeId !== partnerOfficeId);
+  await cancelMany(referralGone, "Indicação de escritório parceiro removida ou alterada", contract, ctx);
+  await cancelMany(
+    obsolete.filter((c) => !referralGone.includes(c)),
+    "Regra de comissão ou itens do contrato alterados: parcela substituída",
+    contract,
+    ctx,
+  );
 
   // Criação e atualização.
   const created: Commission[] = [];
@@ -309,22 +438,27 @@ async function reconcileContract(contract: Contract, ctx: ContractContext): Prom
   }
 
   if (created.length > 0 && ctx.emit) {
-    const total = created.reduce((s, c) => s + c.amount, 0);
-    const byType = { setup: 0, recorrencia: 0, hardware: 0 };
-    for (const c of created) byType[c.revenueType] = Math.round((byType[c.revenueType] + c.amount) * 100) / 100;
-    await emitEvent({
-      type: "commission.calculated",
-      actor,
-      clientId: contract.clientId,
-      entity: { type: "contract", id: contract.id },
-      title: `Comissão prevista calculada: ${formatCurrency(total)}`,
-      description: COMMISSION_REVENUE_TYPES.filter((t) => byType[t] > 0)
-        .map((t) => `${COMMISSION_REVENUE_LABELS[t]} ${formatCurrency(byType[t])}`)
-        .join(" · "),
-      department: "vendas",
-      payload: { userId: sellerId, opportunityId: contract.opportunityId, contractId: contract.id, saleNumber, total, byType, commissionIds: created.map((c) => c.id) },
-      timeline: false,
-    });
+    // Um evento por beneficiário: o do vendedor (como sempre) e o do escritório parceiro, quando houver.
+    for (const group of [created.filter((c) => !c.officeId), created.filter((c) => c.officeId)]) {
+      if (group.length === 0) continue;
+      const partner = Boolean(group[0].officeId);
+      const total = round2(group.reduce((s, c) => s + c.amount, 0));
+      const byType = { setup: 0, recorrencia: 0, hardware: 0 };
+      for (const c of group) byType[c.revenueType] = round2(byType[c.revenueType] + c.amount);
+      await emitEvent({
+        type: "commission.calculated",
+        actor,
+        clientId: contract.clientId,
+        entity: { type: "contract", id: contract.id },
+        title: partner ? `Comissão do escritório parceiro ${office?.name ?? ""} prevista: ${formatCurrency(total)}`.replace("  ", " ") : `Comissão prevista calculada: ${formatCurrency(total)}`,
+        description: COMMISSION_REVENUE_TYPES.filter((t) => byType[t] > 0)
+          .map((t) => `${COMMISSION_REVENUE_LABELS[t]} ${formatCurrency(byType[t])}`)
+          .join(" · "),
+        department: partner ? "financeiro" : "vendas",
+        payload: { ...(partner ? { officeId: group[0].officeId } : { userId: sellerId }), opportunityId: contract.opportunityId, contractId: contract.id, saleNumber, total, byType, commissionIds: group.map((c) => c.id) },
+        timeline: false,
+      });
+    }
   }
 }
 
@@ -352,7 +486,7 @@ async function onReleased(commission: Commission, contract: Contract, ctx: Contr
       title: `Comissão ${commission.code ?? ""} elegível: ${formatCurrency(commission.amount)}`.replace("  ", " "),
       description: `${COMMISSION_REVENUE_LABELS[commission.revenueType]} · ${commission.productName ?? ""} · contrato ${contract.number}`,
       department: "financeiro",
-      payload: { commissionId: commission.id, userId: commission.userId, contractId: contract.id, amount: commission.amount, eligibleAt: commission.eligibleAt, changes: { status: { from: "prevista", to: "liberada" } } },
+      payload: { commissionId: commission.id, userId: commission.userId, officeId: commission.officeId, contractId: contract.id, amount: commission.amount, eligibleAt: commission.eligibleAt, changes: { status: { from: "prevista", to: "liberada" } } },
       timeline: false,
     });
   }
@@ -362,8 +496,8 @@ async function onReleased(commission: Commission, contract: Contract, ctx: Contr
   }
 }
 
-async function cancelMany(list: Commission[], reason: string, contract: Contract, ctx: ContractContext, at?: string): Promise<void> {
-  if (list.length === 0) return;
+async function cancelMany(list: Commission[], reason: string, contract: Contract, ctx: ContractContext, at?: string): Promise<Commission[]> {
+  if (list.length === 0) return [];
   const when = at ?? ctx.now.toISOString();
   const cancelled: Commission[] = [];
   for (const c of list) {
@@ -391,10 +525,23 @@ async function cancelMany(list: Commission[], reason: string, contract: Contract
       timeline: false,
     });
   }
+  return cancelled;
 }
 
 /** Reconcilia só um contrato (handlers). Falhas não derrubam o fluxo que chamou. */
 export async function reconcileContractCommissions(contractId: string | undefined | null, actor?: UserRef): Promise<ReconcileResult> {
   if (!contractId) return emptyResult();
   return reconcileCommissions({ contractIds: [contractId], actor });
+}
+
+/**
+ * Reconcilia os contratos de venda de um cliente: o ERP aplicou uma alteração de módulos (gatilho "licença aplicada
+ * pelo ERP", D-C4). A varredura diária cobre o que este caminho perder.
+ */
+export async function reconcileClientCommissions(clientId: string | undefined | null, actor?: UserRef): Promise<ReconcileResult> {
+  if (!clientId) return emptyResult();
+  const contracts = await list<Contract>(COLLECTIONS.contracts, { where: [["clientId", "==", clientId]] });
+  const ids = contracts.filter(isCommissionable).map((c) => c.id);
+  if (ids.length === 0) return emptyResult();
+  return reconcileCommissions({ contractIds: ids, actor });
 }

@@ -56,7 +56,8 @@ export async function calculateCommissionsForOpportunity(opp: Opportunity, contr
   if (!contractId) return [];
   await reconcileCommissions({ contractIds: [contractId], actor });
   const all = await list<Commission>(COLLECTIONS.commissions, { where: [["contractId", "==", contractId]] });
-  return all.filter((c) => !COMMISSION_VOID_STATUSES.includes(c.status));
+  // Só as do vendedor: a do escritório parceiro do mesmo contrato (D4) não é da venda dele.
+  return all.filter((c) => !c.officeId && !COMMISSION_VOID_STATUSES.includes(c.status));
 }
 
 /** Pagamento aprovado: reconcilia o contrato da cobrança; devolve as comissões que ficaram elegíveis nesta execução. */
@@ -65,7 +66,7 @@ export async function releaseCommissionsForBilling(billing: Billing, actor: User
   const result = await reconcileCommissions({ contractIds: [billing.contractId], actor });
   if (result.commissionIds.length === 0) return [];
   const docs = await getManyByIds<Commission>(COLLECTIONS.commissions, result.commissionIds);
-  return Array.from(docs.values()).filter((c) => c.status === "liberada" || c.status === "titulo_gerado");
+  return Array.from(docs.values()).filter((c) => !c.officeId && (c.status === "liberada" || c.status === "titulo_gerado"));
 }
 
 // ---------------------------------------------------------------------------

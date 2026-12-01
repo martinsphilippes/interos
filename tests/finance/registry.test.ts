@@ -212,7 +212,8 @@ describe("importar da configuração atual (só cria, idempotente)", () => {
       { name: "Tecnologia", legacyKey: "Tecnologia" },
     ]);
     const byKey = Object.fromEntries(plan.categories.map((c) => [c.legacyKey, c]));
-    expect(Object.keys(byKey).sort()).toEqual(["aluguel", "bonus", "comissao_comercial", "estorno_comissao", "outros", "software"]);
+    // Fixas do circuito de comissões: comercial, de parceiro (Portal do Contador, D4), bônus, outros e estorno.
+    expect(Object.keys(byKey).sort()).toEqual(["aluguel", "bonus", "comissao_comercial", "comissao_parceiro", "estorno_comissao", "outros", "software"]);
     expect(byKey.software).toMatchObject({ name: "Software e assinaturas", centerName: "Tecnologia", centerSource: "historico" });
     expect(byKey.aluguel).toMatchObject({ centerName: "Administrativo", centerSource: "historico" });
     expect(byKey.bonus).toMatchObject({ centerName: "Administrativo", centerSource: "padrao" });
@@ -232,7 +233,7 @@ describe("importar da configuração atual (só cria, idempotente)", () => {
     expect(second.centers).toEqual([]);
     expect(second.categories).toEqual([]);
     expect(second.skippedCenters.length).toBe(2);
-    expect(second.skippedCategories.length).toBe(6);
+    expect(second.skippedCategories.length).toBe(7);
     expect(registryProblems(createdCategories, createdCenters)).toEqual([]);
   });
 

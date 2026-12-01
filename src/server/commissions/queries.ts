@@ -15,6 +15,7 @@ import {
   PAYABLE_STATUSES,
   commissionSlotLabel,
   payableCategoryLabel,
+  commissionOwnerId,
 } from "@/domain/commissions";
 import {
   COLLECTIONS,
@@ -33,7 +34,9 @@ import {
   type PayableStatus,
   type Product,
   type User,
+  type CommissionRuleScope,
 } from "@/domain/types";
+import type { PartnerOffice } from "@/domain/partners/types";
 import { getCommissionPaymentSettings, getPayablesSettings, listPayableAttachments } from "./payables";
 import { listSuppliers } from "./suppliers";
 import { can } from "@/server/auth/permissions";
@@ -68,7 +71,7 @@ export async function resolveCommissionScope(viewer: CurrentUser): Promise<Commi
 
 /** Comissões visíveis (só as dos donos permitidos são lidas). */
 async function commissionsVisible(vis: CommissionVisibility): Promise<Commission[]> {
-  if (vis.ownerIds === null) return (await list<Commission>(COLLECTIONS.commissions)).filter((c) => commissionAllowed(vis, c.userId));
+  if (vis.ownerIds === null) return (await list<Commission>(COLLECTIONS.commissions)).filter((c) => commissionAllowed(vis, commissionOwnerId(c)));
   if (vis.ownerIds.size === 0) return [];
   return list<Commission>(COLLECTIONS.commissions, { where: [["userId", "in", Array.from(vis.ownerIds)]] });
 }
@@ -100,8 +103,12 @@ export function parseCommissionFilters(sp: SearchParams): CommissionFilters {
 export interface CommissionRow {
   id: string;
   code: string;
+  /** Vendedor, ou `escritorio:<id>` na comissão de escritório parceiro. */
   userId: string;
+  /** Nome do vendedor, ou "Escritório <nome>". */
   userName: string;
+  /** Escritório parceiro beneficiário (D4). */
+  officeId?: string;
   clientId: string;
   clientName: string;
   contractId?: string;
@@ -184,13 +191,15 @@ const competenceLabel = (c: string) => {
   return `${m}/${y}`;
 };
 
-function toRow(c: Commission, users: Map<string, User>, clients: Map<string, Client>, contracts: Map<string, Contract>, payables: Map<string, Payable>): CommissionRow {
+function toRow(c: Commission, users: Map<string, User>, clients: Map<string, Client>, contracts: Map<string, Contract>, payables: Map<string, Payable>, offices: Map<string, PartnerOffice> = new Map()): CommissionRow {
   const contract = c.contractId ? contracts.get(c.contractId) : undefined;
   return {
     id: c.id,
     code: c.code ?? c.id,
-    userId: c.userId,
-    userName: users.get(c.userId)?.name ?? "—",
+    // Comissão de escritório parceiro (D4): o "dono" é o escritório (filtro e visibilidade usam o mesmo id).
+    userId: commissionOwnerId(c),
+    userName: c.officeId ? `Escritório ${offices.get(c.officeId)?.name ?? "parceiro"}` : (users.get(c.userId)?.name ?? "—"),
+    officeId: c.officeId,
     clientId: c.clientId,
     clientName: clients.get(c.clientId)?.tradeName ?? "—",
     contractId: c.contractId,
@@ -237,13 +246,14 @@ const STATUS_TONE: Record<CommissionStatus, HistoryItem["tone"]> = {
 export async function getCommissionsWorkspace(viewer: CurrentUser, filters: CommissionFilters, selectedId?: string): Promise<CommissionsWorkspace> {
   const vis = await commissionVisibility(viewer);
   const all = await commissionsVisible(vis);
-  const [users, clients, contracts, payables] = await Promise.all([
+  const [users, clients, contracts, payables, offices] = await Promise.all([
     getManyByIds<User>(COLLECTIONS.users, all.map((c) => c.userId)),
     getManyByIds<Client>(COLLECTIONS.clients, all.map((c) => c.clientId)),
     getManyByIds<Contract>(COLLECTIONS.contracts, all.map((c) => c.contractId ?? "")),
     getManyByIds<Payable>(COLLECTIONS.payables, all.map((c) => c.payableId ?? "")),
+    getManyByIds<PartnerOffice>(COLLECTIONS.partnerOffices, all.map((c) => c.officeId ?? "")),
   ]);
-  const rowsAll = all.map((c) => toRow(c, users, clients, contracts, payables));
+  const rowsAll = all.map((c) => toRow(c, users, clients, contracts, payables, offices));
 
   const kpis: CommissionsWorkspace["kpis"] = { prevista: z(), em_carencia: z(), aguardando_recebimento: z(), liberada: z(), titulo_gerado: z(), paga: z(), bloqueada: z(), void: z() };
   // KPIs respeitam os filtros de vendedor/competência/cliente/contrato (não o de status: cada card é um status).
@@ -271,7 +281,7 @@ export async function getCommissionsWorkspace(viewer: CurrentUser, filters: Comm
 
   const caps = { ...commissionCapabilities(viewer), viewPayables: can(viewer, "financeiro.contas-a-pagar.ver"), viewRules: can(viewer, "financeiro.comissoes.regras.ver") };
   const chosen = selectedId ? all.find((c) => c.id === selectedId) : undefined;
-  const selected = chosen && commissionAllowed(vis, chosen.userId) ? await commissionDetail(chosen, toRow(chosen, users, clients, contracts, payables), contracts, payables, caps) : null;
+  const selected = chosen && commissionAllowed(vis, commissionOwnerId(chosen)) ? await commissionDetail(chosen, toRow(chosen, users, clients, contracts, payables, offices), contracts, payables, caps) : null;
   return { scope: vis.kind, kpis, rows, total: rowsAll.length, facets, selected, can: caps };
 }
 
@@ -440,7 +450,7 @@ function legacySteps(c: Commission): CommissionCalcStep[] {
 export interface RuleRow {
   id: string;
   name: string;
-  scope: "padrao" | "vendedor" | "contrato";
+  scope: CommissionRuleScope;
   revenueType: CommissionRule["revenueType"];
   target: string;
   productLabel?: string;
@@ -456,9 +466,12 @@ export interface RuleRow {
   form: {
     id: string;
     name: string;
-    scope: "padrao" | "vendedor" | "contrato";
+    scope: CommissionRuleScope;
     userId?: string;
     contractId?: string;
+    officeId?: string;
+    /** Teto por contrato (R$); null = sem teto. */
+    maxAmount: number | null;
     revenueType: CommissionRule["revenueType"];
     productId?: string;
     productCategory?: string;
@@ -482,7 +495,7 @@ export interface RulesWorkspace {
   rules: RuleRow[];
   productDefaults: { id: string; name: string; setupPct: number; recurringPct: number; hardwarePct: number; recurringReleaseInstallment: number }[];
   history: HistoryItem[];
-  options: { sellers: Opt[]; contracts: Opt[]; products: Opt[]; categories: Opt[] };
+  options: { sellers: Opt[]; contracts: Opt[]; products: Opt[]; categories: Opt[]; offices: Opt[] };
   paymentDay: number;
   /** Alterar regras (financeiro.comissoes.regras.editar). */
   canManage: boolean;
@@ -491,7 +504,7 @@ export interface RulesWorkspace {
 }
 
 export async function getRulesWorkspace(viewer: CurrentUser, selectedId?: string): Promise<RulesWorkspace> {
-  const [rules, users, contracts, products, events, commissions, settings] = await Promise.all([
+  const [rules, users, contracts, products, events, commissions, settings, offices] = await Promise.all([
     list<CommissionRule>(COLLECTIONS.commissionRules),
     list<User>(COLLECTIONS.users),
     list<Contract>(COLLECTIONS.contracts),
@@ -499,7 +512,9 @@ export async function getRulesWorkspace(viewer: CurrentUser, selectedId?: string
     list<DomainEvent>(COLLECTIONS.events, { where: [["type", "==", "commission_rule.changed"]] }),
     list<Commission>(COLLECTIONS.commissions),
     getCommissionPaymentSettings(),
+    list<PartnerOffice>(COLLECTIONS.partnerOffices),
   ]);
+  const officeById = new Map(offices.map((o) => [o.id, o]));
   const userById = new Map(users.map((u) => [u.id, u]));
   const contractById = new Map(contracts.map((c) => [c.id, c]));
   const productById = new Map(products.map((p) => [p.id, p]));
@@ -517,7 +532,11 @@ export async function getRulesWorkspace(viewer: CurrentUser, selectedId?: string
         ? `${contract?.number ?? r.contractId} · ${contract ? (clients.get(contract.clientId)?.tradeName ?? "") : ""}`
         : scope === "vendedor"
           ? (userById.get(r.userId ?? "")?.name ?? "Vendedor")
-          : "Todos os vendedores";
+          : scope === "escritorio"
+            ? (officeById.get(r.officeId ?? "")?.name ?? "Escritório parceiro")
+            : scope === "parceiro"
+              ? "Todos os escritórios parceiros"
+              : "Todos os vendedores";
     const productLabel = r.productId ? productById.get(r.productId)?.name : r.productCategory ? `Categoria ${PRODUCT_CATEGORY_LABELS[r.productCategory] ?? r.productCategory}` : undefined;
     const validity = r.validFrom || r.validTo ? `${r.validFrom ? `de ${r.validFrom.split("-").reverse().join("/")}` : ""}${r.validTo ? ` até ${r.validTo.split("-").reverse().join("/")}` : ""}`.trim() : undefined;
     return {
@@ -541,6 +560,8 @@ export async function getRulesWorkspace(viewer: CurrentUser, selectedId?: string
         scope,
         userId: r.userId,
         contractId: r.contractId,
+        officeId: r.officeId,
+        maxAmount: snap.maxAmount ?? null,
         revenueType: r.revenueType,
         productId: r.productId,
         productCategory: r.productCategory,
@@ -560,7 +581,7 @@ export async function getRulesWorkspace(viewer: CurrentUser, selectedId?: string
       commissions: usage.get(r.id) ?? 0,
     };
   });
-  const scopeOrder = { contrato: 0, vendedor: 1, padrao: 2 } as const;
+  const scopeOrder = { contrato: 0, vendedor: 1, padrao: 2, escritorio: 3, parceiro: 4 } as const;
   rows.sort((a, b) => scopeOrder[a.scope] - scopeOrder[b.scope] || Number(b.active) - Number(a.active) || a.name.localeCompare(b.name, "pt-BR"));
 
   const history: HistoryItem[] = events
@@ -585,6 +606,10 @@ export async function getRulesWorkspace(viewer: CurrentUser, selectedId?: string
       contracts: contractOpts,
       products: products.filter((p) => p.active).map((p) => ({ value: p.id, label: p.name })),
       categories: Object.entries(PRODUCT_CATEGORY_LABELS).map(([value, label]) => ({ value, label })),
+      offices: offices
+        .filter((o) => o.status !== "encerrado")
+        .map((o) => ({ value: o.id, label: o.name }))
+        .sort((a, b) => a.label.localeCompare(b.label, "pt-BR")),
     },
     paymentDay: settings.diaPagamento,
     canManage: can(viewer, "financeiro.comissoes.regras.editar"),
@@ -794,7 +819,7 @@ export async function getPayablesWorkspace(viewer: CurrentUser, filters: Payable
     can: { ...caps, cashFlow: caps.cashFlow && full },
     users,
     suppliers,
-    settings: { categorias: settings.categoriasComRotulo.filter((c) => c.value !== "comissao_comercial" && c.value !== "estorno_comissao"), centrosDeCusto: settings.centrosDeCusto },
+    settings: { categorias: settings.categoriasComRotulo.filter((c) => c.value !== "comissao_comercial" && c.value !== "comissao_parceiro" && c.value !== "estorno_comissao"), centrosDeCusto: settings.centrosDeCusto },
     cashFlow,
   };
 }
