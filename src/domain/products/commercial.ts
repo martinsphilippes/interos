@@ -150,6 +150,17 @@ export interface CommercialModule {
   updatedBy: Actor;
 }
 
+/**
+ * Venda do pacote pelo Portal do Contador (seção 7.9; D9-V3, D9-V4): ligada ou não, o produto do catálogo que leva o
+ * pacote no contrato (normalmente "ERP Intercert": implantação, comissão e fiscal vêm dele) e o desconto máximo do
+ * escritório (0 = sem desconto).
+ */
+export interface PackagePartnerSale {
+  enabled: boolean;
+  contractProductId: string | null;
+  maxDiscountPct: number;
+}
+
 export interface ProductPackage {
   id: string;
   name: string;
@@ -159,6 +170,7 @@ export interface ProductPackage {
   /** Pacote de partida do ERP usado na criação (só referência). */
   basedOn: string | null;
   versions: PackageVersion[];
+  partnerSale?: PackagePartnerSale;
   createdAt: string;
   updatedAt: string;
   updatedBy: Actor;

@@ -12,6 +12,7 @@ import {
   cancelPackageVersionSchema,
   cancelPriceSchema,
   createPackageSchema,
+  packagePartnerSaleSchema,
   packageVersionSchema,
   priceSchema,
   saveModuleSchema,
@@ -27,6 +28,7 @@ import {
   listCommercialModules,
   saveCommercialModule,
   unitDetail,
+  updatePackagePartnerSale,
   updateProductPackage,
   type ProductActor,
   type UnitDetail,
@@ -113,6 +115,19 @@ export async function updatePackageAction(input: unknown): Promise<ActionResult<
     return { ok: true, data: null };
   } catch (error) {
     return failAction(error, "Não foi possível salvar o pacote", "produtos");
+  }
+}
+
+/** Venda do pacote pelo Portal do Contador (seção 7.9): ligada, produto do contrato e desconto máximo do escritório. */
+export async function updatePackagePartnerSaleAction(input: unknown): Promise<ActionResult<null>> {
+  try {
+    const user = await requirePermission("admin.produtos.pacotes.editar");
+    const data = packagePartnerSaleSchema.parse(input);
+    await updatePackagePartnerSale(data, actorOf(user));
+    revalidatePath(PAGE);
+    return { ok: true, data: null };
+  } catch (error) {
+    return failAction(error, "Não foi possível salvar a venda pelo portal", "produtos");
   }
 }
 

@@ -17,6 +17,7 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { FormField } from "@/components/ui/form-field";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
+import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import {
   COMMERCIAL_SEGMENTS,
@@ -33,7 +34,7 @@ import {
   type ProductPackage,
 } from "@/domain/products/commercial";
 import { comparePackage, packageUnitProblems, type QuoteUnit } from "@/domain/products/quote";
-import { addPackageVersionAction, cancelPackageVersionAction, createPackageAction, updatePackageAction } from "@/server/products/actions";
+import { addPackageVersionAction, cancelPackageVersionAction, createPackageAction, updatePackageAction, updatePackagePartnerSaleAction } from "@/server/products/actions";
 import type { ProductManagementView } from "@/server/products/queries";
 import { formatCurrency, formatDateKey, formatDateTime } from "@/lib/format";
 import { CatalogSourceNotice } from "./catalog-source";
@@ -342,6 +343,8 @@ function PackageDrawerInner({ pkg, view, units, modules, canEdit }: { pkg: Produ
           <p className="text-xs text-muted">Última alteração: {pkg.updatedBy.name}, {formatDateTime(pkg.updatedAt)}</p>
         </form>
 
+        <PartnerSaleSection pkg={pkg} view={view} canEdit={canEdit} />
+
         <section aria-labelledby={`pv-${pkg.id}`} className="flex flex-col gap-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <h3 id={`pv-${pkg.id}`} className="text-sm font-semibold">
@@ -433,5 +436,66 @@ function PackageDrawerInner({ pkg, view, units, modules, canEdit }: { pkg: Produ
         />
       ) : null}
     </div>
+  );
+}
+
+/**
+ * Venda pelo Portal do Contador (seção 7.9; D9-V3, D9-V4): o escritório vende o pacote com o preço da versão vigente; o
+ * produto do contrato (categoria ERP) leva o pacote no contrato e o desconto do escritório vai até o máximo daqui.
+ */
+function PartnerSaleSection({ pkg, view, canEdit }: { pkg: ProductPackage; view: ProductManagementView; canEdit: boolean }) {
+  const router = useRouter();
+  const [pending, startTransition] = React.useTransition();
+  const [enabled, setEnabled] = React.useState(pkg.partnerSale?.enabled ?? false);
+  const options = view.contractProducts.filter((p) => p.active || p.id === pkg.partnerSale?.contractProductId);
+  const [productId, setProductId] = React.useState(pkg.partnerSale?.contractProductId ?? options.find((p) => p.active)?.id ?? "");
+  const [maxDiscount, setMaxDiscount] = React.useState(String(pkg.partnerSale?.maxDiscountPct ?? 0));
+  const [error, setError] = React.useState<string | null>(null);
+  const save = (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    startTransition(async () => {
+      const result = await updatePackagePartnerSaleAction({ id: pkg.id, enabled, contractProductId: productId || null, maxDiscountPct: Number(maxDiscount.replace(",", ".")) || 0 });
+      if (!result.ok) return setError(result.error);
+      toast.success("Venda pelo portal salva");
+      router.refresh();
+    });
+  };
+  return (
+    <form onSubmit={save} aria-labelledby={`pp-${pkg.id}`} className="flex flex-col gap-3 rounded-lg border border-border p-3">
+      <div>
+        <h3 id={`pp-${pkg.id}`} className="text-sm font-semibold">
+          Venda pelo Portal do Contador
+        </h3>
+        <p className="text-xs text-muted">O escritório parceiro vende este pacote pelo preço da versão vigente; o contrato vai para a assinatura do cliente e a comissão é do escritório. Só aparece no portal com o pacote à venda.</p>
+      </div>
+      <Switch label="À venda no portal" checked={enabled} onCheckedChange={setEnabled} disabled={!canEdit} className="w-full rounded-lg border border-border px-3 py-2" />
+      <div className="grid gap-4 sm:grid-cols-2">
+        <FormField label="Produto do contrato" htmlFor={`pp-product-${pkg.id}`} required={enabled} hint={options.length === 0 ? "Cadastre em Produtos um produto da categoria ERP (ex.: ERP Intercert)." : "Implantação, comissão e fiscal vêm dele."}>
+          <Select
+            id={`pp-product-${pkg.id}`}
+            value={productId}
+            onChange={(e) => setProductId(e.target.value)}
+            disabled={!canEdit || options.length === 0}
+            options={[{ value: "", label: "Escolha o produto" }, ...options.map((p) => ({ value: p.id, label: p.active ? p.name : `${p.name} (inativo)` }))]}
+          />
+        </FormField>
+        <FormField label="Desconto máximo do escritório (%)" htmlFor={`pp-discount-${pkg.id}`} hint="0 = sem desconto.">
+          <Input id={`pp-discount-${pkg.id}`} type="number" inputMode="decimal" min={0} max={100} step="0.5" value={maxDiscount} onChange={(e) => setMaxDiscount(e.target.value)} disabled={!canEdit} className="tabular-nums" />
+        </FormField>
+      </div>
+      {error ? (
+        <p role="alert" className="text-sm text-danger-fg">
+          {error}
+        </p>
+      ) : null}
+      {canEdit ? (
+        <div>
+          <Button type="submit" size="sm" loading={pending}>
+            <Save /> Salvar venda pelo portal
+          </Button>
+        </div>
+      ) : null}
+    </form>
   );
 }

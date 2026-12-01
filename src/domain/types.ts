@@ -782,6 +782,19 @@ export interface ProposalItem {
   hardwareValue: number;
   discountPct: number;
   since?: ItemSince;
+  /** Pacote do ERP vendido neste item (Gestão de Produtos; seção 7.9 do Portal do Contador): entra no documento assinado. */
+  erp?: ContractErpRef;
+}
+
+/** O que foi vendido do ERP num item do contrato: o pacote, a versão de preço e as unidades comerciais (códigos NN.SS). */
+export interface ContractErpRef {
+  kind: "pacote";
+  packageId: string;
+  packageName: string;
+  packageVersion: number;
+  units: string[];
+  /** Nomes dos módulos na venda (mesma ordem de `units`): o que o cliente lê no documento. */
+  unitNames: string[];
 }
 
 export interface Proposal extends BaseEntity {
@@ -1006,6 +1019,8 @@ export interface Contract extends BaseEntity {
    * (antes da indicação pelo lead) e não há vendedor interno.
    */
   partnerOfficeId?: string;
+  /** Pessoa do escritório que registrou a venda pelo portal (seção 7.9). */
+  partnerSellerName?: string;
   commercialNotes?: string;
   implementationNotes?: string;
   /** Número da venda (VEN-AAAA-NNNN) que originou o contrato. */

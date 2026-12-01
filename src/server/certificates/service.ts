@@ -61,7 +61,7 @@ export interface NewClientInput {
  * Cliente da venda: o existente com o mesmo CPF/CNPJ, ou um novo (sem duplicar). O cliente novo de certificado nasce
  * "prospect" [PROPOSTA, seção 7.6], sem jornada de vendas: comprou um certificado, ainda não contratou sistema.
  */
-export async function ensureClientByDocument(input: NewClientInput, actor: UserRef, origin?: string): Promise<{ client: Client; created: boolean }> {
+export async function ensureClientByDocument(input: NewClientInput, actor: UserRef, origin?: string, tags: readonly string[] = ["certificado"]): Promise<{ client: Client; created: boolean }> {
   const document = cleanDocument(input.document);
   const existing = (await list<Client>(COLLECTIONS.clients, { where: [["document", "==", document]] }))[0];
   if (existing) return { client: existing, created: false };
@@ -76,7 +76,7 @@ export async function ensureClientByDocument(input: NewClientInput, actor: UserR
     phone: input.phone?.trim() || undefined,
     email: input.email?.trim().toLowerCase() || undefined,
     mrr: 0,
-    tags: ["certificado"],
+    tags: [...tags],
     createdBy: actor.id,
   } as Parameters<typeof create<Client>>[1]);
   await emitEvent({
@@ -84,10 +84,10 @@ export async function ensureClientByDocument(input: NewClientInput, actor: UserR
     actor,
     clientId: client.id,
     entity: { type: "client", id: client.id },
-    title: `Cliente ${client.tradeName} cadastrado na venda de certificado`,
+    title: `Cliente ${client.tradeName} cadastrado na venda${tags.includes("certificado") ? " de certificado" : " pelo Portal do Contador"}`,
     description: `Status inicial: Prospect${origin ? ` · origem: ${origin}` : ""}`,
     department: "vendas",
-    payload: { status: client.status, origin, source: "certificado" },
+    payload: { status: client.status, origin, source: tags.includes("certificado") ? "certificado" : "portal_contador" },
   });
   return { client, created: true };
 }
@@ -294,7 +294,7 @@ export async function sellCertificateFromPortal(input: CertificateSaleInput, ctx
   );
   if (newClient) {
     try {
-      await linkClientFromPortalSale({ officeId: ctx.office.id, clientId: order.clientId, orderCode: order.code }, { kind: "parceiro", id: ctx.actor.id, name: ctx.actor.name });
+      await linkClientFromPortalSale({ officeId: ctx.office.id, clientId: order.clientId, reference: `pedido ${order.code}` }, { kind: "parceiro", id: ctx.actor.id, name: ctx.actor.name });
     } catch (error) {
       // A venda vale (o pedido é do escritório); o vínculo pode ser feito pela Intercert em Administração › Parceiros.
       console.error(`[certificados] pedido ${order.code}: falha ao incluir o cliente na carteira do escritório ${ctx.office.id}`, error);

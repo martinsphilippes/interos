@@ -5,6 +5,8 @@ import { compareCodes } from "@/domain/erp/catalog";
 import { ERP_PACKAGES, packageUnits } from "@/domain/erp/packages";
 import type { CommercialModule, ProductPackage } from "@/domain/products/commercial";
 import type { QuoteUnit } from "@/domain/products/quote";
+import { COLLECTIONS, type Product } from "@/domain/types";
+import { list } from "@/server/db";
 import { getCommercialCatalog, quoteUnitsOf } from "./catalog";
 import { listCommercialModules, listProductPackages, todayKey } from "./service";
 
@@ -34,10 +36,12 @@ export interface ProductManagementView {
   orphanCodes: string[];
   packages: ProductPackage[];
   starters: StarterPackageView[];
+  /** Produtos da categoria ERP do catálogo: o "produto do contrato" da venda do pacote pelo portal (seção 7.9). */
+  contractProducts: { id: string; name: string; active: boolean }[];
 }
 
 export async function loadProductManagement(): Promise<ProductManagementView> {
-  const [catalog, records, packages] = await Promise.all([getCommercialCatalog(), listCommercialModules(), listProductPackages()]);
+  const [catalog, records, packages, erpProducts] = await Promise.all([getCommercialCatalog(), listCommercialModules(), listProductPackages(), list<Product>(COLLECTIONS.products, { where: [["category", "==", "erp"]] })]);
   const { index } = catalog;
   const quoteUnits = quoteUnitsOf(index);
   const units: CatalogUnitView[] = [...quoteUnits.values()].map((u) => {
@@ -57,5 +61,6 @@ export async function loadProductManagement(): Promise<ProductManagementView> {
       const { units: kept, skipped } = packageUnits(index, p);
       return { key: p.key, name: p.name, description: p.description, kind: p.kind, units: kept, skipped };
     }),
+    contractProducts: erpProducts.map((p) => ({ id: p.id, name: p.name, active: p.active })).sort((a, b) => a.name.localeCompare(b.name, "pt-BR")),
   };
 }

@@ -97,6 +97,15 @@ export const updatePackageSchema = z.object({
 });
 export type UpdatePackageInput = z.input<typeof updatePackageSchema>;
 
+/** Venda do pacote pelo Portal do Contador (seção 7.9): ligada, produto do contrato e desconto máximo do escritório. */
+export const packagePartnerSaleSchema = z.object({
+  id: z.string().min(1).max(64),
+  enabled: z.boolean(),
+  contractProductId: z.string().trim().max(64).nullish(),
+  maxDiscountPct: z.coerce.number({ message: "Desconto inválido." }).finite("Desconto inválido.").min(0, "O desconto não pode ser negativo.").max(100, "O desconto máximo é 100%."),
+});
+export type PackagePartnerSaleInput = z.input<typeof packagePartnerSaleSchema>;
+
 export const packageVersionSchema = z.object({ id: z.string().min(1).max(64), ...packageVersion });
 export type PackageVersionInput = z.input<typeof packageVersionSchema>;
 

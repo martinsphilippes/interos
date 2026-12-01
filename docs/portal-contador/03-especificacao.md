@@ -483,6 +483,10 @@ que exporte metadados sem tocar na chave privada; oferecer modelo e CSV. **Preci
 | D1 (segunda rodada) | Certificado vendido pelo Interos e pelo portal, para quem usa o ERP ou não; validação e emissão no Interos | Módulo de certificados no Interos (fila, validade, renovação) |
 | D9 (segunda rodada) | O escritório vende módulos do ERP (pacotes da Gestão de Produtos) e certificados; ganha comissão configurável; desconto até o limite por produto; comprador novo vira cliente na venda | Venda pelo portal reaproveitando o caminho venda → contrato → cobrança → comissão |
 | D10 (segunda rodada) | Cobrança no Interos com baixa manual por enquanto | Depois: integração com o Bradesco por API (boletos, recebimentos, conciliação, controle financeiro) |
+| D9-V1 (01/12, terceira rodada) | Venda de módulos do ERP pelo portal gera o contrato direto, sem passar pelo funil do comercial | Contrato "aguardando contrato" com o escritório (seção 7.9); fora do funil, das metas e da gamificação |
+| D9-V2 (01/12, terceira rodada) | Comissão da venda de módulos pelo portal: só o escritório | Contrato sem vendedor interno; regra da família do escritório |
+| D9-V3 (01/12, terceira rodada) | Pacote no contrato: produto "ERP Intercert" do catálogo + o pacote guardado no item | Item com o pacote, a versão de preço e os módulos (unidades do ERP), assinado no documento |
+| D9-V4 (01/12, terceira rodada) | Desconto do escritório com limite por pacote | Configuração do pacote em Produtos › Pacotes (sem limite cadastrado, sem desconto) |
 
 ---
 
@@ -1079,6 +1083,63 @@ Decisões que valem: D-A5 (o aviso vai para cada pessoa e para o escritório) e 
     interno).
 16. **Melhorias futuras.** Lembrete ao titular do certificado (e-mail e WhatsApp, com opt-out); aviso interno ao
     vendedor para a renovação dos certificados vendidos pela Intercert; relatório de vendas e renovações por escritório.
+
+### 7.9 Venda de módulos do ERP pelo Portal do Contador (D9, terceira rodada)
+
+Decisões de 01/12/2026 (D9-V1 a D9-V4): o contrato nasce direto da venda do escritório, sem funil; comissão só do
+escritório; o pacote entra no contrato pelo produto "ERP Intercert" com o pacote guardado no item; desconto com limite
+por pacote. Em dois PRs: (1) configuração do pacote, contrato e regras no servidor; (2) a tela do portal.
+
+1. **Problema.** O escritório indica o ERP por fora e a venda depende do comercial da Intercert; os pacotes da Gestão
+   de Produtos só existem nas telas de Produtos e não chegam ao contrato, então o preço vendido, a versão e os módulos
+   não ficam registrados no que o cliente assina.
+2. **Objetivo.** O escritório vende um pacote do ERP pelo portal com o preço da tabela (e desconto até o limite do
+   pacote); a venda vira o contrato de sempre — assinatura do cliente, cobrança, liberação, implantação — com o pacote,
+   a versão e os módulos no item e a comissão do escritório.
+3. **Requisitos funcionais.**
+   - Produtos › Pacotes: por pacote, "Venda pelo Portal do Contador" — ligada ou não, o produto do contrato (normalmente
+     "ERP Intercert", categoria ERP) e o desconto máximo do escritório (%).
+   - Portal (PR 2), submódulo novo "Venda de sistemas": vender um pacote à venda para um cliente da carteira ou para um
+     cliente novo, com quem assina pelo cliente (nome e e-mail), dia de vencimento, prazo, forma de pagamento e
+     observação; acompanhar as vendas do escritório pela situação do contrato.
+4. **Regras de negócio.**
+   - Pacote à venda no portal: situação "à venda", com a venda pelo portal ligada, produto do contrato ativo e versão
+     vigente na data da venda; preço = mensalidade e implantação da versão vigente; desconto (%) sobre os dois, até o
+     máximo do pacote.
+   - Item do contrato: produto do contrato, nome "<produto> — <pacote>", valores da versão e o pacote (id, nome, versão,
+     unidades); o pacote entra no snapshot e no hash do documento assinado.
+   - Contrato: "aguardando contrato", signatário do cliente (informado pelo escritório) e o da Intercert da configuração
+     de assinatura; mensal; vencimento e prazo informados (padrão 12 meses); implantação contratada; escritório no
+     contrato (`partnerOfficeId`); sem vendedor interno (comissão só do escritório, D9-V2); fora do funil (D9-V1).
+   - Depois: o caminho de sempre — o Financeiro confere, gera o documento e envia para assinatura (tarefa "Emitir
+     contrato e cobrança"); assinado, cobrança; pago, liberação e projeto de implantação; produtos do cliente em
+     implantação desde a venda.
+   - Cliente: da carteira do escritório (vínculo ativo) ou novo — nasce na venda e entra na carteira com cadastro e
+     licenças, origem "venda pelo portal" [PROPOSTA]; documento de cliente fora da carteira: recusa neutra (como na 7.7).
+   - Uma venda em andamento por cliente e pacote (contrato não cancelado e ainda não liberado) [PROPOSTA].
+   - Vendem o responsável e o operador; a função consulta só vê.
+5. **Casos especiais.** Pacote que sai de venda ou troca de versão depois da venda: o contrato fica com o que foi
+   vendido. Contrato cancelado no Financeiro: a venda aparece cancelada no portal e as comissões pendentes caem (motor).
+   Cliente que já usa o ERP: a venda segue igual; a licença no ERP é aplicada pela Intercert na implantação.
+6. **Fluxo do usuário.** Portal → Venda de sistemas → escolhe cliente e pacote → confere o valor → informa quem assina
+   → a Intercert envia o contrato ao cliente → assinado e pago → implantação.
+7. **Papéis e permissões.** Portal: tela `contador.vendas` e ação `contador.vendas.vender` (responsável e operador), no
+   submódulo "Venda de sistemas", que a Intercert liga por escritório. Interno: a configuração do pacote usa a ação de
+   editar pacotes que já existe.
+8. **Banco de dados.** Sem coleção nova: `ProductPackage.partnerSale`, `ProposalItem.erp`, `Contract.partnerOfficeId`
+   (já existe) e a pessoa do escritório que vendeu no contrato.
+9. **APIs e integrações.** Nenhuma nova; a licença no ERP continua aplicada pela Intercert (provisionamento de sempre)
+   [PROPOSTA: depois, a liberação pode preencher a licença com os módulos do contrato].
+10. **Automações.** As do contrato de sempre (tarefa do Financeiro, cobrança, liberação, comissões do escritório).
+11. **Relatórios.** Vendas por escritório (depois).
+12. **Dashboards.** Situação das vendas na tela do portal (PR 2).
+13. **Indicadores.** Vendas do escritório, valor mensal vendido, tempo até a assinatura e até a liberação.
+14. **Auditoria.** Configuração do pacote auditada (`product_package.updated`); contrato com a origem "Portal do
+    Contador" no evento de criação e a pessoa do escritório que vendeu.
+15. **Segurança.** O escritório só vende para a própria carteira ou para cliente novo; recusa neutra; nenhum dado
+    interno (custo, regra de comissão) no portal.
+16. **Melhorias futuras.** Módulos avulsos além do pacote; simulação de preço no portal; a liberação preencher a
+    licença no ERP; proposta para o cliente aceitar antes do contrato.
 
 Defeitos do mock a não copiar: lista completa no `01`. Os mais graves: celular inutilizável (menu fixo de 256 px, 134
 px de conteúdo); nenhuma tela guarda estado na URL; números que não fecham entre telas; cadastro que diz "Empresa
