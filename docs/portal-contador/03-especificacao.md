@@ -3,7 +3,8 @@
 Situação (01/12/2026): **desenho do isolamento (seção 1) e mapa de submódulos (seção 2) aprovados** pelo dono do produto.
 Decisões tomadas: D2, D-A1, D-A2 (funções fixas) e D13 (ordem recomendada dos submódulos); as demais decisões da seção 4
 seguem abertas e não bloqueiam a fundação. Implementado: a fundação inteira (seção 8, PRs 2 e 3); o resumo técnico está
-em `docs/arquitetura.md`, seção "Portal do Contador". Próximo: o submódulo Carteira e indicações (D13, item 2).
+em `docs/arquitetura.md`, seção "Portal do Contador". Carteira em consulta entregue (seção 7.1); o resto do submódulo
+(cadastro, indicação, importação, pedido de vínculo) espera D3 e D-C1 a D-C4.
 
 Fontes: requisitos em `00-prompt-original.md` (citado como "spec §N"); o que o mock mostra em `01-inventario-mock.md`;
 tela a tela, o que já existe, em `02-matriz-mock-x-existente.md`; o que o código tem, com evidência arquivo:linha, em
@@ -626,6 +627,44 @@ já mostra:
 | Certificado digital | renovação que cria a solicitação ligada à anterior | renovar da própria lista | venda repetida; valor abaixo do mínimo | vencimento em 30, 15 e 7 dias; cliente sem contato | prioridade de quem renovar primeiro |
 | Financeiro do escritório | recorrência e parcelas, com o centavo que sobra na última | baixa no próprio lançamento | repetição e parcelas em conflito | contas a vencer | categorização de lançamentos |
 | Assistente de IA | crédito por evento confirmado | sugestões por habilidade | saldo insuficiente bloqueia antes do envio, com o custo à vista | saldo baixo | é o próprio submódulo |
+
+### 7.1 Carteira — fase consulta (submódulo `carteira`)
+
+Primeira entrega do submódulo: o escritório **vê** os clientes que a Intercert vinculou à carteira dele, cada um só nas
+categorias autorizadas. Cadastro pelo contador, indicação, importação e pedido de vínculo ficam para a fase seguinte,
+porque dependem de D3 e D-C1 a D-C4 (abaixo, item 16).
+
+1. **Problema.** Hoje o contador não vê no Interos quais clientes estão sob a responsabilidade dele, nem o que pode
+   consultar de cada um; pergunta à Intercert por e-mail ou telefone.
+2. **Objetivo.** Lista e ficha dos clientes da carteira, com a autorização de cada categoria à vista (quem autorizou e
+   quando), sem nenhum dado interno da Intercert.
+3. **Requisitos funcionais.** Lista em `/portal-contador/clientes` com busca por nome ou documento e filtro por
+   categoria, na URL (`?q=`, `?categoria=`); ficha em `/portal-contador/clientes/[id]`; bloco "Carteira" na Visão geral
+   com o total e o atalho para a lista; celular com cartões (sem tabela larga).
+4. **Regras de negócio.** Só cliente com vínculo ATIVO com o escritório ativo (regras 2 e 3). Identificação mínima
+   (nome fantasia, CPF/CNPJ e categorias) para todo vínculo ativo, porque qualquer categoria precisa identificar o
+   cliente; razão social, endereço, telefone, e-mail, site e contato principal só com a categoria **cadastro**
+   [PROPOSTA]. Nunca: valores (mensalidade), saúde, responsáveis internos, notas, etiquetas, origem, campanha,
+   jornada, preferências de comunicação.
+5. **Casos especiais.** Vínculo suspenso ou encerrado some da lista e a ficha responde "não encontrado" (não "sem
+   permissão"); cliente de outro escritório idem; cliente removido do cadastro some; categoria retirada vale na
+   próxima requisição.
+6. **Fluxo do usuário.** Visão geral → "Ver carteira" → lista (busca/filtro) → ficha → voltar com o filtro preservado.
+7. **Papéis e permissões.** Tela `contador.clientes` (submódulo `carteira`), regra "all": as três funções consultam.
+   Sem ações nesta fase.
+8. **Banco de dados.** Nada novo: `partner_client_links` (já existe) + leitura de `clients` e `contacts` pela camada
+   escopada (`scope.ts`), que devolve só a projeção.
+9. **APIs e integrações.** Nenhuma.
+10. **Automações.** Nenhuma nesta fase (aviso de vínculo novo entra com as notificações do portal, D-A5).
+11. **Relatórios.** Nenhum.
+12. **Dashboards.** Bloco da Visão geral (total da carteira, da mesma fonte da lista).
+13. **Indicadores.** Clientes ativos na carteira; por categoria autorizada.
+14. **Auditoria.** Leitura não gera evento; as mudanças do vínculo já são auditadas (Administração › Parceiros).
+15. **Segurança.** Projeção montada no servidor; a página não recebe o documento interno; teste prova que campo interno
+    nunca sai e que vínculo inativo ou de outro escritório dá "não encontrado".
+16. **Melhorias futuras e pendências.** Fase seguinte, depois das decisões: cadastro e edição pelo contador (D-C1,
+    D-C2), indicação com atribuição e deduplicação por documento (D-C3, D-C4), importação por planilha, pedido de
+    vínculo com aceite do cliente pelo Portal do Cliente (D3); resumo semanal da carteira.
 
 Defeitos do mock a não copiar: lista completa no `01`. Os mais graves: celular inutilizável (menu fixo de 256 px, 134
 px de conteúdo); nenhuma tela guarda estado na URL; números que não fecham entre telas; cadastro que diz "Empresa

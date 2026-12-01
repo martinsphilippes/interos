@@ -55,11 +55,11 @@ export const PORTAL_SUBMODULES: readonly PortalSubmoduleDef[] = [
   {
     key: "carteira",
     label: "Carteira de clientes",
-    description: "Clientes vinculados ao escritório, cadastro, importação e indicações.",
-    icon: "Users",
+    description: "Clientes vinculados ao escritório, com as categorias autorizadas (consulta). Cadastro, importação e indicações chegam depois.",
+    icon: "Briefcase",
     dependsOn: ["escritorio"],
     defaultEnabled: true,
-    stage: "em-construcao",
+    stage: "disponivel",
   },
   {
     key: "licencas",

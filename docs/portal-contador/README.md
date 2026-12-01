@@ -20,4 +20,5 @@ Parceiros (cadastro, situação, submódulos, convites, carteira e histórico) e
 | [`contrato-erp-contabil.md`](contrato-erp-contabil.md) | Rotas do ERP que o portal usa e as fichas das rotas novas que ele precisa, no formato das fichas da Torre. |
 | [`evidencias/`](evidencias/) | Capturas do mock (JPEG leve), nomeadas pela tela e pelo estado. |
 
-Próximo passo: um PR por submódulo, na ordem de D13 (`03`, seção 8), começando por Carteira e indicações.
+Carteira em consulta entregue (`03`, seção 7.1). Próximo passo: o resto da Carteira (cadastro, indicação, importação e
+pedido de vínculo) depois das decisões D3 e D-C1 a D-C4, e os submódulos seguintes na ordem de D13 (`03`, seção 8).

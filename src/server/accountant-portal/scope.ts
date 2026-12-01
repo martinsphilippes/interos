@@ -7,7 +7,7 @@
  * (eslint.config.mjs) recusa `db`/`docdb` no resto de src/server/accountant-portal e qualquer `@/server/*` fora daqui
  * e da sessão do parceiro nas telas e componentes do portal.
  */
-import type { BaseEntity, Client } from "@/domain/types";
+import type { BaseEntity, Client, Contact } from "@/domain/types";
 import { COLLECTIONS } from "@/domain/types";
 import { clientLinkId, type PartnerClientLink, type PartnerLinkCategory, type PartnerMembership, type PartnerMembershipStatus, type PartnerRole, type PartnerUser } from "@/domain/partners/types";
 import type { PortalSubmoduleKey } from "@/domain/partners/submodules";
@@ -103,4 +103,35 @@ export async function linkedClientSummaries(scope: PortalScope, category: Partne
       return c ? [{ id: c.id, tradeName: c.tradeName, document: c.document }] : [];
     })
     .sort((a, b) => a.tradeName.localeCompare(b.tradeName, "pt-BR"));
+}
+
+/** Vínculo ativo com o cadastro interno do cliente. SÓ SERVIDOR: quem chama monta a projeção que vai para a tela. */
+export interface LinkedClientRecord {
+  link: PartnerClientLink;
+  client: Client;
+}
+
+/** Clientes da carteira ATIVA do escritório (qualquer categoria), com o cadastro interno para projeção. */
+export async function activeLinksWithClients(scope: PortalScope): Promise<LinkedClientRecord[]> {
+  const links = await listOwn<PartnerClientLink>(COLLECTIONS.partnerClientLinks, scope, [["status", "==", "ativo"]]);
+  const clients = await getManyByIds<Client>(COLLECTIONS.clients, links.map((l) => l.clientId));
+  return links.flatMap((link) => {
+    const client = clients.get(link.clientId);
+    return client ? [{ link, client }] : [];
+  });
+}
+
+/** Um cliente da carteira ativa do escritório; de outro escritório, inativo ou inexistente = null ("não encontrado"). */
+export async function activeLinkWithClient(scope: PortalScope, clientId: string): Promise<LinkedClientRecord | null> {
+  const link = await getOwn<PartnerClientLink>(COLLECTIONS.partnerClientLinks, scope, clientLinkId(scope.officeId, clientId));
+  if (!link || link.status !== "ativo" || link.clientId !== clientId) return null;
+  const client = await getById<Client>(COLLECTIONS.clients, clientId);
+  return client ? { link, client } : null;
+}
+
+/** Contato principal do cliente, só quando o vínculo ativo autoriza a categoria cadastro (conferido de novo aqui). */
+export async function primaryContactOf(scope: PortalScope, clientId: string): Promise<Contact | null> {
+  if (!(await clientLinkFor(scope, clientId, "cadastro"))) return null;
+  const contacts = await list<Contact>(COLLECTIONS.contacts, { where: [["clientId", "==", clientId]] });
+  return contacts.find((c) => c.clientId === clientId && c.isPrimary) ?? null;
 }
