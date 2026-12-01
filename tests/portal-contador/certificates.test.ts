@@ -5,6 +5,7 @@
 import { describe, expect, it } from "vitest";
 import { CERTIFICATE_SITUATIONS, CERTIFICATE_SITUATION_LABELS, PORTAL_SALE_PAYMENT_METHODS, addDaysKey, certificateSituation, isCertificateSituation } from "@/domain/certificates";
 import { effectiveSubmodules, SUBMODULE_BY_KEY } from "@/domain/partners/submodules";
+import { CERTIFICATE_REMINDER_DAYS, NOTICE_REQUIRED_KEY, certificateReminderMark } from "@/domain/partners/notices";
 import { PARTNER_LINK_ORIGIN_LABELS, PARTNER_ROLES } from "@/domain/partners/types";
 import type { PermissionKey } from "@/domain/permissions";
 import { resolvePartnerPermissions } from "@/server/auth/permissions";
@@ -71,5 +72,25 @@ describe("venda pelo portal", () => {
   it("boleto ou PIX; o vínculo criado pela venda tem origem própria", () => {
     expect([...PORTAL_SALE_PAYMENT_METHODS]).toEqual(["boleto", "pix"]);
     expect(PARTNER_LINK_ORIGIN_LABELS.venda_portal).toBe("Venda pelo portal");
+  });
+});
+
+describe("avisos de certificado (seção 7.8)", () => {
+  it("vão para quem vê a tela Certificados: as três funções com o submódulo; sem o submódulo, ninguém", () => {
+    for (const kind of ["certificado_emitido", "certificado_cancelado", "certificado_a_vencer"] as const) {
+      expect(NOTICE_REQUIRED_KEY[kind], kind).toBe("contador.certificados.ver");
+      for (const role of PARTNER_ROLES) {
+        expect(can(role, NOTICE_REQUIRED_KEY[kind]), `${kind} ${role}`).toBe(true);
+        expect(can(role, NOTICE_REQUIRED_KEY[kind], without), `${kind} ${role} sem submódulo`).toBe(false);
+      }
+    }
+  });
+
+  it("marcos de 30, 15 e 7 dias pela faixa (o dia perdido avisa no seguinte); fora de 0 a 30 dias, nada", () => {
+    expect([...CERTIFICATE_REMINDER_DAYS]).toEqual([30, 15, 7]);
+    expect([30, 16, 15, 8, 7, 1, 0].map(certificateReminderMark)).toEqual([30, 30, 15, 15, 7, 7, 7]);
+    expect(certificateReminderMark(31)).toBeNull();
+    expect(certificateReminderMark(-1)).toBeNull();
+    expect(certificateReminderMark(Number.NaN)).toBeNull();
   });
 });

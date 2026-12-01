@@ -1120,8 +1120,11 @@ que segue abaixo); cada submódulo entra num PR próprio, na ordem de D13.
   (`NOTICE_REQUIRED_KEY` em `src/domain/partners/notices.ts`: a chave da tela, pela função e pelos submódulos) e manda
   um e-mail ao endereço do escritório pelo `sendOrRecord` (um por evento; sem provedor, fica registrado na Central).
   Gatilhos (`src/server/partners/notice-triggers.ts`): handlers de `partner.request_approved`/`_rejected` e de
-  `commission.released`/`.paid`/`.reversed` (só com escritório), e a varredura diária `avisos_portal` (licenças que
-  entraram em "a vencer", pela mesma leitura da tela, com um e-mail de resumo por escritório e dia). No portal: sino no
+  `commission.released`/`.paid`/`.reversed` (só com escritório), de `certificate.order_emitted`/`_cancelled` (a quem
+  acompanha o pedido: o escritório que vendeu e os com o cliente na carteira com a categoria certificados; sem o
+  motivo interno do cancelamento), e a varredura diária `avisos_portal` (licenças que entraram em "a vencer" e
+  certificados nos marcos de 30, 15 e 7 dias — `certificateReminderMark`, sem os já renovados —, pela mesma leitura
+  das telas, com um e-mail de resumo por escritório e dia). No portal: sino no
   cabeçalho (layout) e `/portal-contador/avisos` (`contador.avisos`); "marcar como lido" muda só a leitura da pessoa
   (`markMyNoticesRead` em `scope.ts`, `mutation: false`).
 - **Certificados** (`/portal-contador/certificados`, tela `contador.certificados`, submódulo `certificados`, que depende

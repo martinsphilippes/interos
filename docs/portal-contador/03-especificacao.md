@@ -11,7 +11,8 @@ depois. Licenças entregue (seção 7.3). Comissões entregue (seção 7.4): reg
 comissões"; a comissão de certificados chega com a venda pelo portal. Avisos do portal entregues (seção 7.5, D-A5).
 Certificados, fase 1 entregue (seção 7.6): catálogo com o perfil do certificado, venda simples pelo Interos com aceite
 na compra, cobrança e fila de emissão com validade (`/certificados`); fase 2 entregue (seção 7.7): venda e consulta
-pelo Portal do Contador, com a comissão do escritório; os avisos de emissão e de renovação (fase 3) vêm a seguir.
+pelo Portal do Contador, com a comissão do escritório; fase 3 entregue (seção 7.8): avisos de emissão, cancelamento e
+certificado a vencer (30, 15 e 7 dias).
 
 Fontes: requisitos em `00-prompt-original.md` (citado como "spec §N"); o que o mock mostra em `01-inventario-mock.md`;
 tela a tela, o que já existe, em `02-matriz-mock-x-existente.md`; o que o código tem, com evidência arquivo:linha, em
@@ -1043,6 +1044,41 @@ seção 7.4); o desconto do escritório vai até o máximo do produto. A venda �
     valor interno (custo, regra de comissão) na tela.
 16. **Melhorias futuras.** Avisos de pedido emitido e cancelado e de renovação (fase 3); boleto/PIX visível no portal;
     venda de módulos do ERP pelo portal.
+
+### 7.8 Avisos de certificado (fase 3 da seção 7.6)
+
+Decisões que valem: D-A5 (o aviso vai para cada pessoa e para o escritório) e D1 (certificados no Interos e no portal).
+
+1. **Problema.** O escritório só sabe que o certificado foi emitido, cancelado ou está vencendo se abrir a tela; a
+   renovação se perde e o cliente fica sem certificado.
+2. **Objetivo.** Avisar quem acompanha o certificado na hora certa — emissão, cancelamento e os marcos antes do fim da
+   validade —, sem repetir aviso e sem lembrar o que já foi renovado.
+3. **Requisitos funcionais.** Avisos no sino e em `/portal-contador/avisos` (tipos "Certificado emitido", "Pedido de
+   certificado cancelado" e "Certificado a vencer") e e-mail ao endereço do escritório: um por emissão ou cancelamento
+   e um resumo por dia dos certificados a vencer.
+4. **Regras de negócio.**
+   - Quem acompanha o pedido: o escritório que vendeu e os escritórios com o cliente na carteira com a categoria
+     certificados; dentro de cada um, as pessoas que veem a tela Certificados (as três funções, com o submódulo ligado).
+   - A vencer: marcos de 30, 15 e 7 dias antes do fim da validade, um aviso por marco; pela faixa (se a varredura de
+     um dia não rodar, o marco avisa no dia seguinte). Certificado com renovação vendida (não cancelada) não é lembrado.
+   - Cancelamento: o aviso não leva o motivo registrado pela Intercert (pode ser interno).
+   - Idempotente: um aviso por evento (ou marco) e pessoa e um e-mail por evento; repetir não duplica.
+5. **Casos especiais.** Escritório suspenso ou sem o submódulo: nada. Pessoa em dois escritórios que acompanham o mesmo
+   pedido: um aviso em cada escritório. Certificado vencido: sem lembrete (a tela mostra "Vencido").
+6. **Fluxo do usuário.** Aviso → abre a tela Certificados já filtrada → Renovar (a mesma venda da seção 7.7).
+7. **Papéis e permissões.** Chave `contador.certificados.ver` para receber (`NOTICE_REQUIRED_KEY`).
+8. **Banco de dados.** Sem coleção nova: `partner_notices` e o registro de e-mails de sempre.
+9. **APIs e integrações.** O e-mail sai pelo provedor conectado; sem provedor, fica registrado na Central.
+10. **Automações.** Handlers de `certificate.order_emitted` e `certificate.order_cancelled`; a varredura diária
+    `avisos_portal` (a mesma das licenças) lembra os certificados a vencer.
+11. **Relatórios.** Nenhum novo.
+12. **Dashboards.** Nenhum novo (o card "Vencem em 30 dias" da tela já existe).
+13. **Indicadores.** Avisos e e-mails por varredura (no resumo da automação em Administração › Automações).
+14. **Auditoria.** O aviso guarda o evento de origem; o e-mail fica na Central de Atendimento.
+15. **Segurança.** Mesma projeção da tela (sem preço de pedido de outro canal, sem contato do titular, sem motivo
+    interno).
+16. **Melhorias futuras.** Lembrete ao titular do certificado (e-mail e WhatsApp, com opt-out); aviso interno ao
+    vendedor para a renovação dos certificados vendidos pela Intercert; relatório de vendas e renovações por escritório.
 
 Defeitos do mock a não copiar: lista completa no `01`. Os mais graves: celular inutilizável (menu fixo de 256 px, 134
 px de conteúdo); nenhuma tela guarda estado na URL; números que não fecham entre telas; cadastro que diz "Empresa

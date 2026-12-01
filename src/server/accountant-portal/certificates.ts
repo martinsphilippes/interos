@@ -48,6 +48,8 @@ export interface PortalCertificateRow {
   /** Dias até o fim da validade (negativo = vencido). */
   daysToEnd?: number;
   renewal: boolean;
+  /** Código do pedido de renovação já vendido (não cancelado) para este certificado. */
+  renewedBy?: string;
 }
 
 export interface PortalCertificateProduct {
@@ -82,6 +84,7 @@ function daysBetween(fromKey: string, toKey: string): number {
 export async function getOfficeCertificates(scope: PortalScope, now: Date = new Date()): Promise<OfficeCertificates> {
   const today = dateKey(now);
   const records = await certificateOrderRecords(scope);
+  const renewals = new Map(records.filter((r) => r.order.renewalOf && r.order.status !== "cancelado").map((r) => [r.order.renewalOf!, r.order.code]));
   const rows: PortalCertificateRow[] = records.map(({ order: o, soldByOffice, clientName }) => {
     const situation = certificateSituation(o, today, CERTIFICATE_SOON_DAYS);
     return {
@@ -107,6 +110,7 @@ export async function getOfficeCertificates(scope: PortalScope, now: Date = new 
       validUntil: o.status === "emitido" ? o.validUntil : undefined,
       daysToEnd: o.status === "emitido" && o.validUntil ? daysBetween(today, o.validUntil) : undefined,
       renewal: Boolean(o.renewalOf),
+      renewedBy: renewals.get(o.id),
     };
   });
   rows.sort((a, b) => SITUATION_ORDER[a.situation] - SITUATION_ORDER[b.situation] || (a.validUntil ?? "").localeCompare(b.validUntil ?? "") || b.createdAt.localeCompare(a.createdAt));

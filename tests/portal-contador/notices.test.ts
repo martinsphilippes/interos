@@ -16,7 +16,7 @@ describe("quem recebe cada aviso", () => {
   it("todo tipo tem rótulo e exige a chave da tela do assunto", () => {
     for (const kind of PARTNER_NOTICE_KINDS) {
       expect(PARTNER_NOTICE_KIND_LABELS[kind], kind).toBeTruthy();
-      expect(NOTICE_REQUIRED_KEY[kind], kind).toMatch(/^contador\.(licencas|clientes|comissoes)\.ver$/);
+      expect(NOTICE_REQUIRED_KEY[kind], kind).toMatch(/^contador\.(licencas|clientes|comissoes|certificados)\.ver$/);
     }
   });
 

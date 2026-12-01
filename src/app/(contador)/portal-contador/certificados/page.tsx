@@ -57,7 +57,7 @@ export default async function PortalContadorCertificados({ searchParams }: { sea
   const visible = filter ? rows.filter((r) => r.situation === filter) : rows;
   // Renovar: certificado emitido de cliente que continua na carteira com a categoria Certificados.
   const saleClients = new Set(options?.clients.map((c) => c.id) ?? []);
-  const renewable = (r: PortalCertificateRow) => (r.situation === "valido" || r.situation === "a_vencer" || r.situation === "vencido") && saleClients.has(r.clientId);
+  const renewable = (r: PortalCertificateRow) => (r.situation === "valido" || r.situation === "a_vencer" || r.situation === "vencido") && !r.renewedBy && saleClients.has(r.clientId);
 
   return (
     <PageContainer>
@@ -120,6 +120,7 @@ export default async function PortalContadorCertificados({ searchParams }: { sea
                 <p className="text-xs text-muted">
                   {detail(r)}
                   {r.protocol ? ` · protocolo ${r.protocol}` : ""}
+                  {r.renewedBy ? ` · renovação no pedido ${r.renewedBy}` : ""}
                 </p>
               </div>
               {canSell && options && options.products.length > 0 && renewable(r) ? (
