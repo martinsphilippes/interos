@@ -190,6 +190,8 @@ export const COLLECTIONS = {
   partnerMemberships: "partner_memberships",
   /** Portal do Contador: vínculo escritório ↔ cliente (categorias autorizadas e histórico; id `<escritório>__<cliente>`). */
   partnerClientLinks: "partner_client_links",
+  /** Portal do Contador: cadastros de cliente e pedidos de correção do escritório, decididos pela Intercert. */
+  partnerRequests: "partner_requests",
 } as const;
 export type CollectionName = (typeof COLLECTIONS)[keyof typeof COLLECTIONS];
 

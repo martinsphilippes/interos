@@ -23,6 +23,7 @@ import {
   updatePartnerOffice,
   type PartnerActor,
 } from "./service";
+import { approvePartnerRequest, rejectPartnerRequest } from "./requests";
 
 const ADMIN_PATH = "/admin/parceiros";
 const actorOf = (user: CurrentUser): PartnerActor => ({ kind: "interno", id: user.id, name: user.name });
@@ -186,5 +187,31 @@ export async function endPartnerClientLinkAction(input: unknown): Promise<Action
     return { ok: true, data: null };
   } catch (error) {
     return failAction(error, "Não foi possível encerrar o vínculo", "parceiros");
+  }
+}
+
+const requestSchema = z.object({ officeId: id, requestId: id });
+
+export async function approvePartnerRequestAction(input: unknown): Promise<ActionResult<{ leadId?: string }>> {
+  try {
+    const user = await requirePermission("admin.parceiros.solicitacoes.decidir");
+    const data = requestSchema.extend({ decisionNote: optionalText(1000) }).parse(input);
+    const result = await approvePartnerRequest(data.requestId, data.decisionNote, actorOf(user));
+    revalidateOffice(data.officeId);
+    return { ok: true, data: result };
+  } catch (error) {
+    return failAction(error, "Não foi possível aprovar o pedido", "parceiros");
+  }
+}
+
+export async function rejectPartnerRequestAction(input: unknown): Promise<ActionResult<null>> {
+  try {
+    const user = await requirePermission("admin.parceiros.solicitacoes.decidir");
+    const data = requestSchema.extend({ decisionNote: z.string().trim().min(3, "Informe o motivo da recusa").max(1000), duplicate: z.boolean().default(false) }).parse(input);
+    await rejectPartnerRequest(data.requestId, data.decisionNote, data.duplicate, actorOf(user));
+    revalidateOffice(data.officeId);
+    return { ok: true, data: null };
+  } catch (error) {
+    return failAction(error, "Não foi possível recusar o pedido", "parceiros");
   }
 }

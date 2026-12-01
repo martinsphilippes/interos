@@ -19,6 +19,7 @@ import { isValidCnpj } from "@/domain/documents";
 import { formatDocument } from "@/lib/format";
 import { SUBMODULE_BY_KEY, defaultSubmodules, effectiveSubmodules, type PortalSubmoduleKey } from "@/domain/partners/submodules";
 import {
+  CLIENT_CONSENT_CATEGORIES,
   PARTNER_LINK_CATEGORY_LABELS,
   PARTNER_OFFICE_STATUS_LABELS,
   PARTNER_ROLE_LABELS,
@@ -518,9 +519,18 @@ function grantsFor(categories: readonly PartnerLinkCategory[], authorizedBy: str
 
 const categoryList = (grants: readonly { category: PartnerLinkCategory }[]) => grants.map((g) => PARTNER_LINK_CATEGORY_LABELS[g.category]).join(", ") || "nenhuma";
 
+/** D3: fiscal, financeiro e folha só com a autorização do próprio cliente; a Intercert não as concede. */
+function assertIntercertGrantable(categories: readonly PartnerLinkCategory[], keep: readonly PartnerLinkGrant[] = []): void {
+  const blocked = categories.filter((c) => CLIENT_CONSENT_CATEGORIES.includes(c) && !keep.some((g) => g.category === c && g.authorizedByKind === "cliente"));
+  if (blocked.length) {
+    throw new BusinessError(`${blocked.map((c) => PARTNER_LINK_CATEGORY_LABELS[c]).join(", ")}: só com o aceite do próprio cliente (pelo Portal do Cliente), não pela Intercert.`);
+  }
+}
+
 /** Vincula o cliente ao escritório (ativo, com as categorias autorizadas). Vínculo encerrado pode ser reaberto. */
 export async function createPartnerClientLink(input: ClientLinkInput, actor: PartnerActor): Promise<void> {
   if (!input.categories.length) throw new BusinessError("Escolha ao menos uma categoria de dados autorizada.");
+  assertIntercertGrantable(input.categories);
   if (!input.authorizedBy.trim()) throw new BusinessError("Informe quem autorizou pelo cliente.");
   const client = await getById<Client>(COLLECTIONS.clients, input.clientId);
   if (!client) throw new BusinessError("Cliente não encontrado.");
@@ -568,6 +578,7 @@ export async function updatePartnerClientLink(
     const changes: Record<string, { from: unknown; to: unknown }> = {};
     const patch: Record<string, unknown> = {};
     if (input.categories) {
+      assertIntercertGrantable(input.categories, current.grants);
       const added = input.categories.filter((c) => !current.grants.some((g) => g.category === c));
       if (added.length && !input.authorizedBy?.trim()) throw new BusinessError("Informe quem autorizou pelo cliente as categorias novas.");
       const grants = grantsFor(input.categories, input.authorizedBy ?? "", now, current.grants);

@@ -939,6 +939,14 @@ export const ADMIN = {
           sensitive: true,
         },
         {
+          key: "admin.parceiros.solicitacoes.decidir",
+          label: "Decidir cadastros e pedidos de correção dos escritórios (cria lead ou grava no cadastro do cliente)",
+          verb: "solicitacoes-decidir",
+          rule: { role: "admin" },
+          guards: ["src/server/partners/admin-actions.ts#approvePartnerRequestAction", "src/server/partners/admin-actions.ts#rejectPartnerRequestAction"],
+          sensitive: true,
+        },
+        {
           key: "admin.parceiros.carteira.editar",
           label: "Vincular clientes ao escritório e autorizar categorias de dados",
           verb: "carteira-editar",

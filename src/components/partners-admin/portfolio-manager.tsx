@@ -8,6 +8,7 @@ import {
   PARTNER_LINK_CATEGORIES,
   PARTNER_LINK_CATEGORY_LABELS,
   PARTNER_LINK_ORIGIN_LABELS,
+  requiresClientConsent,
   type PartnerLinkCategory,
 } from "@/domain/partners/types";
 import { createPartnerClientLinkAction, endPartnerClientLinkAction, updatePartnerClientLinkAction } from "@/server/partners/admin-actions";
@@ -254,10 +255,22 @@ function LinkForm({
         <fieldset className="flex flex-col gap-2">
           <legend className="mb-1 text-sm font-medium text-foreground">Categorias de dados autorizadas</legend>
           <div className="grid gap-2 sm:grid-cols-2">
-            {PARTNER_LINK_CATEGORIES.map((c) => (
-              <Checkbox key={c} checked={values.categories.includes(c)} onCheckedChange={(v) => toggle(c, v === true)} label={PARTNER_LINK_CATEGORY_LABELS[c]} />
-            ))}
+            {PARTNER_LINK_CATEGORIES.map((c) =>
+              requiresClientConsent(c) ? (
+                <Checkbox
+                  key={c}
+                  checked={values.categories.includes(c)}
+                  disabled={!values.categories.includes(c)}
+                  onCheckedChange={(v) => toggle(c, v === true)}
+                  label={PARTNER_LINK_CATEGORY_LABELS[c]}
+                  description="Só com o aceite do próprio cliente"
+                />
+              ) : (
+                <Checkbox key={c} checked={values.categories.includes(c)} onCheckedChange={(v) => toggle(c, v === true)} label={PARTNER_LINK_CATEGORY_LABELS[c]} />
+              ),
+            )}
           </div>
+          <p className="text-xs text-muted">Fiscal, financeiro e folha exigem a autorização do próprio cliente (pelo Portal do Cliente): a Intercert não concede.</p>
         </fieldset>
         <FormField
           label={authorizationOptional ? "Quem autorizou as categorias novas" : "Quem autorizou pelo cliente"}

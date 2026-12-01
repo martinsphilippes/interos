@@ -1,11 +1,13 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Briefcase, ChevronRight, Search } from "lucide-react";
-import { requirePortalScreen } from "@/server/auth/partner-session";
+import { canPortal, requirePortalScreen } from "@/server/auth/partner-session";
 import { filterPortfolio, listPortfolio } from "@/server/accountant-portal/portfolio";
+import { getOfficeRequests } from "@/server/accountant-portal/requests";
+import { requestClientRegistrationAction } from "@/server/accountant-portal/request-actions";
 import { scopeOf } from "@/server/accountant-portal/scope";
 import { PARTNER_LINK_CATEGORIES, PARTNER_LINK_CATEGORY_LABELS, isPartnerLinkCategory } from "@/domain/partners/types";
-import { formatDate, formatDocument, formatNumber } from "@/lib/format";
+import { formatDate, formatDateTime, formatDocument, formatNumber } from "@/lib/format";
 import { PageContainer } from "@/components/layout/page-container";
 import { PageHeader } from "@/components/ui/page-header";
 import { Badge } from "@/components/ui/badge";
@@ -14,6 +16,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
+import { RegisterClientDialog } from "@/components/portal-contador/client-requests";
 
 export const metadata: Metadata = { title: "Clientes" };
 
@@ -31,7 +34,9 @@ export default async function PortalContadorClientes({ searchParams }: { searchP
   const q = (one(sp.q) ?? "").slice(0, 100);
   const rawCategory = one(sp.categoria);
   const category = isPartnerLinkCategory(rawCategory) ? rawCategory : undefined;
-  const all = await listPortfolio(scopeOf(ctx));
+  const scope = scopeOf(ctx);
+  const [all, requests] = await Promise.all([listPortfolio(scope), getOfficeRequests(scope)]);
+  const canRegister = canPortal(ctx, "contador.clientes.cadastrar");
   const rows = filterPortfolio(all, { q, category });
   const back = new URLSearchParams();
   if (q) back.set("q", q);
@@ -40,7 +45,11 @@ export default async function PortalContadorClientes({ searchParams }: { searchP
 
   return (
     <PageContainer>
-      <PageHeader title="Clientes" description={`Carteira do escritório ${ctx.office.name}: cada cliente aparece só nas categorias que autorizou.`} />
+      <PageHeader
+        title="Clientes"
+        description={`Carteira do escritório ${ctx.office.name}: cada cliente aparece só nas categorias que autorizou.`}
+        actions={canRegister ? <RegisterClientDialog officeId={ctx.office.id} action={requestClientRegistrationAction} /> : null}
+      />
       <Card className="mb-4">
         <CardContent>
           <form action="/portal-contador/clientes" method="get" role="search" className="flex flex-col gap-3 sm:flex-row sm:items-end">
@@ -105,6 +114,35 @@ export default async function PortalContadorClientes({ searchParams }: { searchP
           </ul>
         </>
       )}
+
+      {requests.length ? (
+        <section aria-labelledby="enviados" className="mt-8">
+          <h2 id="enviados" className="mb-1 text-base font-semibold text-foreground">
+            Enviados à Intercert
+          </h2>
+          <p className="mb-3 text-sm text-muted">Cadastros de cliente e pedidos de correção do escritório, com a resposta da Intercert.</p>
+          <ul className="flex flex-col divide-y divide-border rounded-lg border border-border bg-surface">
+            {requests.map((r) => (
+              <li key={r.id} className="flex flex-col gap-1 p-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-medium text-foreground">{r.subject}</span>
+                  <Badge size="sm" variant="outline">
+                    {r.kindLabel}
+                  </Badge>
+                  <Badge size="sm" variant={r.status === "pendente" ? "info" : r.status === "aprovada" ? "success" : "muted"}>
+                    {r.statusLabel}
+                  </Badge>
+                </div>
+                <p className="text-xs text-muted">
+                  {r.document ? `${formatDocument(r.document)} · ` : ""}enviado por {r.requestedByName} em {formatDateTime(r.createdAt)}
+                  {r.decidedAt ? ` · respondido em ${formatDateTime(r.decidedAt)}` : ""}
+                </p>
+                {r.outcome ? <p className="text-sm text-muted">{r.outcome}</p> : null}
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
     </PageContainer>
   );
 }

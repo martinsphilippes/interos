@@ -45,6 +45,9 @@ const teamActions = await import("@/server/accountant-portal/team-actions");
 const sessionActions = await import("@/server/auth/partner-session");
 const switchActions = await import("@/server/accountant-portal/session-actions");
 const token = await import("@/server/auth/partner-session-token");
+const requests = await import("@/server/partners/requests");
+const requestActions = await import("@/server/accountant-portal/request-actions");
+const { getOfficeRequests } = await import("@/server/accountant-portal/requests");
 const { authAdmin } = await import("@/server/auth/auth-admin");
 type PartnerOffice = import("@/domain/partners/types").PartnerOffice;
 type PartnerUser = import("@/domain/partners/types").PartnerUser;
@@ -57,7 +60,8 @@ const RUN = `pt${Date.now().toString(36)}`;
 const ADMIN = { kind: "interno" as const, id: `${RUN}_admin`, name: "Admin Teste" };
 const people = new Set<string>();
 const officeIds: string[] = [];
-const clientIds = [`${RUN}_cli_1`, `${RUN}_cli_2`, `${RUN}_cli_3`];
+const clientIds = [`${RUN}_cli_1`, `${RUN}_cli_2`, `${RUN}_cli_3`, `${RUN}_cli_4`];
+const createdLeads: string[] = [];
 let admin: postgres.Sql;
 
 /** CNPJs válidos e distintos por execução (dígitos verificadores calculados). */
@@ -100,11 +104,13 @@ beforeAll(async () => {
 afterAll(async () => {
   const sql = docdb.sql();
   for (const uid of people) await authAdmin.deleteUser(uid).catch(() => undefined);
+  await sql`delete from interos.leads where id = any(${createdLeads})`;
+  await sql`delete from interos.partner_requests where data->>'officeId' = any(${officeIds})`;
   await sql`delete from interos.partner_client_links where data->>'officeId' = any(${officeIds})`;
   await sql`delete from interos.partner_memberships where data->>'officeId' = any(${officeIds})`;
   await sql`delete from interos.partner_offices where id = any(${officeIds})`;
   await sql`delete from interos.partner_users where id = any(${[...people]})`;
-  await sql`delete from interos.events where data->>'entityId' = any(${officeIds})`;
+  await sql`delete from interos.events where data->>'entityId' = any(${officeIds}) or data->>'entityId' = any(${createdLeads}) or data->>'clientId' = any(${clientIds})`;
   await sql`delete from interos.timeline_events where data->>'clientId' = any(${clientIds})`;
   await sql`delete from interos.communications where data->>'entityId' = any(${officeIds})`;
   await sql`delete from interos.clients where id = any(${clientIds})`;
@@ -263,10 +269,10 @@ describe("carteira e regra 3", () => {
     expect((await scope.linkedClientSummaries(scopeA, "licencas")).map((c) => c.id)).toEqual([c1]);
 
     // Categoria nova exige quem autorizou; tirar categoria vale na hora.
-    await expect(service.updatePartnerClientLink({ officeId: a.id, clientId: c2, categories: ["cadastro", "fiscal"] }, ADMIN)).rejects.toThrow("Informe quem autorizou");
-    await service.updatePartnerClientLink({ officeId: a.id, clientId: c2, categories: ["fiscal"], authorizedBy: "Beltrano, e-mail" }, ADMIN);
+    await expect(service.updatePartnerClientLink({ officeId: a.id, clientId: c2, categories: ["cadastro", "certificados"] }, ADMIN)).rejects.toThrow("Informe quem autorizou");
+    await service.updatePartnerClientLink({ officeId: a.id, clientId: c2, categories: ["certificados"], authorizedBy: "Beltrano, e-mail" }, ADMIN);
     expect(await scope.clientLinkFor(scopeA, c2, "cadastro")).toBeNull();
-    expect(await scope.clientLinkFor(scopeA, c2, "fiscal")).not.toBeNull();
+    expect(await scope.clientLinkFor(scopeA, c2, "certificados")).not.toBeNull();
 
     // Suspenso some do portal; reativado volta; encerrado some e pode ser reaberto.
     await service.updatePartnerClientLink({ officeId: a.id, clientId: c1, status: "suspenso" }, ADMIN);
@@ -281,6 +287,86 @@ describe("carteira e regra 3", () => {
 
     const timeline = await docdb.sql()<{ type: string }[]>`select data->>'type' as type from interos.timeline_events where data->>'clientId' = ${c1}`;
     expect(timeline.map((t) => t.type)).toEqual(expect.arrayContaining(["partner.client_link_created", "partner.client_link_changed", "partner.client_link_ended"]));
+  });
+});
+
+describe("aceite do cliente (D3): a Intercert não concede fiscal, financeiro e folha", () => {
+  it("vincular ou incluir categoria com aceite é recusado; as demais seguem", async () => {
+    const office = await newOffice("Tau Teste", 19);
+    const [, , , c4] = clientIds;
+    await expect(service.createPartnerClientLink({ officeId: office.id, clientId: c4, categories: ["cadastro", "fiscal"], authorizedBy: "X" }, ADMIN)).rejects.toThrow("só com o aceite do próprio cliente");
+    await service.createPartnerClientLink({ officeId: office.id, clientId: c4, categories: ["cadastro", "certificados"], authorizedBy: "Sócio" }, ADMIN);
+    await expect(service.updatePartnerClientLink({ officeId: office.id, clientId: c4, categories: ["cadastro", "folha"], authorizedBy: "Sócio" }, ADMIN)).rejects.toThrow("só com o aceite do próprio cliente");
+  });
+});
+
+describe("pedidos do escritório (cadastro e correção) e a fila da Intercert", () => {
+  it("cadastro: documento válido, contato e sem repetição pendente; aprovado vira lead com origem contador; ninguém decide duas vezes", async () => {
+    const office = await newOffice("Upsilon Teste", 20);
+    const partner = { kind: "parceiro" as const, id: `pu_${RUN}_x`, name: "Contadora X" };
+    const base = { tradeName: "Ótica Teste", document: "11.222.333/0001-81", contactName: "Marina", phone: "(88) 99999-0000" };
+    await expect(requests.createRegistrationRequest(office.id, { ...base, document: "123" }, partner)).rejects.toThrow("CPF ou CNPJ inválido");
+    await expect(requests.createRegistrationRequest(office.id, { ...base, phone: undefined }, partner)).rejects.toThrow("telefone ou o e-mail");
+    const created = await requests.createRegistrationRequest(office.id, base, partner);
+    expect(created).toMatchObject({ status: "pendente", kind: "cadastro", requestedBy: partner.id, registration: { document: "11222333000181" } });
+    await expect(requests.createRegistrationRequest(office.id, base, partner)).rejects.toThrow("já foi enviado");
+    // A fila da Intercert vê o documento já cadastrado como cliente (os clientes de teste usam o mesmo CNPJ).
+    const dup = await requests.registrationDuplicates(created.registration!);
+    expect(dup.clients.length).toBeGreaterThan(0);
+
+    const { leadId } = await requests.approvePartnerRequest(created.id, undefined, ADMIN);
+    createdLeads.push(leadId!);
+    const lead = await getById<import("@/domain/types").Lead>(COLLECTIONS.leads, leadId!);
+    expect(lead).toMatchObject({ origin: "contador", company: "Ótica Teste", name: "Marina", status: "novo", consent: false });
+    expect(lead?.notes).toContain("Upsilon Teste");
+    await expect(requests.approvePartnerRequest(created.id, undefined, ADMIN)).rejects.toThrow("já foi decidido");
+    await expect(requests.rejectPartnerRequest(created.id, "tarde demais", false, ADMIN)).rejects.toThrow("já foi decidido");
+    expect((await eventsOf(office.id)).map((e) => e.type)).toEqual(expect.arrayContaining(["partner.request_created", "partner.request_approved"]));
+  });
+
+  it("recusa exige motivo; 'já em atendimento' aparece para o escritório sem dizer de quem", async () => {
+    const office = await newOffice("Phi Teste", 21);
+    const partner = { kind: "parceiro" as const, id: `pu_${RUN}_y`, name: "Contador Y" };
+    const created = await requests.createRegistrationRequest(office.id, { tradeName: "Mercado Teste", document: "45678912000155", contactName: "José", email: "jose@mercado.example" }, partner);
+    await expect(requests.rejectPartnerRequest(created.id, " ", true, ADMIN)).rejects.toThrow("motivo");
+    await requests.rejectPartnerRequest(created.id, "Cliente já atendido pela equipe comercial.", true, ADMIN);
+    const scopeO = { officeId: office.id, partnerUserId: partner.id, role: "responsavel" as const, submodules: new Set(["escritorio", "carteira"] as const) };
+    const [view] = await getOfficeRequests(scopeO);
+    expect(view).toMatchObject({ status: "recusada", statusLabel: "Já em atendimento", subject: "Mercado Teste" });
+    expect(view.outcome).toContain("Já em atendimento pela Intercert.");
+    expect(JSON.stringify(view)).not.toContain(ADMIN.id);
+  });
+
+  it("correção: só com vínculo ativo e a categoria cadastro; só o que muda; aprovada grava no cadastro e na timeline", async () => {
+    const office = await newOffice("Chi Teste", 22);
+    const [, , , c4] = clientIds;
+    const partner = { kind: "parceiro" as const, id: `pu_${RUN}_z`, name: "Contadora Z" };
+    await expect(requests.createCorrectionRequest(office.id, c4, { phone: "8833334444" }, undefined, partner)).rejects.toThrow("não encontrado na carteira");
+    await service.createPartnerClientLink({ officeId: office.id, clientId: c4, categories: ["licencas"], authorizedBy: "Sócio" }, ADMIN);
+    await expect(requests.createCorrectionRequest(office.id, c4, { phone: "8833334444" }, undefined, partner)).rejects.toThrow("não encontrado na carteira");
+    await service.updatePartnerClientLink({ officeId: office.id, clientId: c4, categories: ["licencas", "cadastro"], authorizedBy: "Sócio" }, ADMIN);
+    await expect(requests.createCorrectionRequest(office.id, c4, { tradeName: `Cliente ${c4}` }, undefined, partner)).rejects.toThrow("Nada mudou");
+    const created = await requests.createCorrectionRequest(office.id, c4, { tradeName: `Cliente ${c4}`, phone: "8833334444", address: { city: "Barbalha", state: "CE" } }, "Telefone novo", partner);
+    expect(created.correction).toEqual({ phone: "8833334444", address: { city: "Barbalha", state: "CE" } });
+    expect(created.clientName).toBe(`Cliente ${c4}`);
+    await expect(requests.createCorrectionRequest(office.id, c4, { email: "novo@cliente.example" }, undefined, partner)).rejects.toThrow("Já existe um pedido de correção");
+    await requests.approvePartnerRequest(created.id, "Conferido", ADMIN);
+    const client = await getById<import("@/domain/types").Client>(COLLECTIONS.clients, c4);
+    expect(client).toMatchObject({ phone: "8833334444", address: { city: "Barbalha", state: "CE" } });
+    const timeline = await docdb.sql()<{ type: string; title: string }[]>`select data->>'type' as type, data->>'title' as title from interos.timeline_events where data->>'clientId' = ${c4}`;
+    expect(timeline.some((t) => t.type === "client.updated" && t.title.includes("escritório parceiro"))).toBe(true);
+  });
+
+  it("correção que já não muda nada na hora de aprovar: erro e o pedido volta à fila", async () => {
+    const office = await newOffice("Psi Teste", 23);
+    const [, , , c4] = clientIds;
+    await service.createPartnerClientLink({ officeId: office.id, clientId: c4, categories: ["cadastro"], authorizedBy: "Sócio" }, ADMIN);
+    const partner = { kind: "parceiro" as const, id: `pu_${RUN}_w`, name: "Contador W" };
+    const created = await requests.createCorrectionRequest(office.id, c4, { website: "https://cliente.example" }, undefined, partner);
+    await docdb.sql()`update interos.clients set data = jsonb_set(data, '{website}', to_jsonb('https://cliente.example'::text)) where id = ${c4}`;
+    await expect(requests.approvePartnerRequest(created.id, undefined, ADMIN)).rejects.toThrow("já está como o pedido");
+    expect((await getById<import("@/domain/partners/types").PartnerRequest>(COLLECTIONS.partnerRequests, created.id))?.status).toBe("pendente");
+    await requests.rejectPartnerRequest(created.id, "O cadastro já estava assim.", false, ADMIN);
   });
 });
 
@@ -311,6 +397,21 @@ describe("ações do portal (sessão do parceiro real)", () => {
     // P2 pela ação do portal: o responsável não se rebaixa.
     const self = await teamActions.changePortalMemberRoleAction({ officeId: office.id, partnerUserId: resp, role: "operador" });
     expect(self).toEqual({ ok: false, error: expect.stringContaining("própria função") });
+  });
+
+  it("cadastrar cliente pelo portal: operador pode; consulta é recusada pela trava estrutural", async () => {
+    const { office, op } = await activeOffice("Ômega Teste", 24);
+    const cons = await invite(office.id, "Omegacons", "consulta");
+    await offices.activateInvitedMemberships({ id: cons.partnerUserId, name: "Omegacons" }, await offices.loginOfficesOf(cons.partnerUserId));
+    const input = { officeId: office.id, tradeName: "Padaria Portal", document: "99887766000105", contactName: "Rita", email: "rita@padaria.example" };
+    signIn(cons.partnerUserId, office.id);
+    expect(await requestActions.requestClientRegistrationAction(input)).toEqual({ ok: false, error: expect.stringMatching(/acesso negado/i) });
+    signIn(op, office.id);
+    const ok = await requestActions.requestClientRegistrationAction(input);
+    expect(ok.ok).toBe(true);
+    // Pedir correção de cliente fora da carteira: "não encontrado".
+    const refused = await requestActions.requestClientCorrectionAction({ officeId: office.id, clientId: clientIds[0], phone: "8800000000" });
+    expect(refused).toEqual({ ok: false, error: "Cliente não encontrado na carteira do escritório." });
   });
 
   it("troca de escritório: só para escritório com vínculo; reemite o cookie com a mesma hora e o mesmo 'lembrar'", async () => {

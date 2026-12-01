@@ -1017,9 +1017,21 @@ que segue abaixo); cada submódulo entra num PR próprio, na ordem de D13.
   documento e categorias para todo vínculo ativo; razão social, endereço, contatos e o contato principal só com a
   categoria cadastro; nunca valores, saúde, responsáveis internos, notas, etiquetas, origem ou jornada. Busca e filtro
   na URL; vínculo inativo ou de outro escritório dá "não encontrado". A Visão geral conta pela mesma leitura.
-  Cadastro, indicação, importação e pedido de vínculo esperam as decisões D3 e D-C1 a D-C4.
+- **Pedidos do escritório** (seção 7.2; decisões D-C1, D-C2/D-C3 e D3 de 01/12/2026): coleção `partner_requests`. O
+  escritório cadastra cliente (CPF/CNPJ válido, contato; fica na carteira aguardando a Intercert, fora do funil) e pede
+  correção de cadastro (só de cliente com vínculo ativo e a categoria cadastro; só os campos de contato, endereço, nome
+  fantasia e razão social; só o que muda — `correctionDiff` em `src/domain/partners/links.ts`). A Intercert decide na
+  aba Solicitações da ficha do escritório (`admin.parceiros.solicitacoes.decidir`, na trava de sessão): aprovar o
+  cadastro cria lead com origem `contador` (`createLead` do Marketing); aprovar a correção grava no cadastro mestre com
+  `client.updated`; recusar exige motivo, e "já em atendimento" não diz ao escritório de quem é. A decisão é um claim
+  na transação (ninguém decide duas vezes; se a aplicação falha, o pedido volta à fila). Regras em
+  `src/server/partners/requests.ts`; o escritório vê a projeção de `src/server/accountant-portal/requests.ts`.
+- **Aceite do cliente (D3)**: fiscal, financeiro e folha só valem com autorização do próprio cliente
+  (`CLIENT_CONSENT_CATEGORIES`): a Intercert não as concede, e `linkAllows` ignora concessão registrada pela Intercert
+  para elas. O aceite pelo Portal do Cliente entra com o submódulo que usa esses dados.
 - **Auditoria**: eventos `partner.*` (escritório, situação, submódulos, convite, reenvio, aceite, função,
-  desligamento, carteira e troca de escritório) com `entity = partner_office`, que formam o histórico da ficha.
+  desligamento, carteira, pedidos e troca de escritório) com `entity = partner_office`, que formam o histórico da
+  ficha.
 - **Seed e acesso rápido**: `scripts/seed/partners.ts` cria dois escritórios ativos, pessoas nas três funções (uma em
   dois escritórios, outra só convidada) e carteiras com vínculo ativo, suspenso e encerrado, sem login no Supabase Auth.
   Fora de produção, os cards "Portal do Contador" do acesso rápido entram como essas pessoas (`demoPartnerSignInAction`,

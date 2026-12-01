@@ -2,8 +2,9 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { ArrowLeft, Lock } from "lucide-react";
-import { requirePortalScreen } from "@/server/auth/partner-session";
+import { canPortal, requirePortalScreen } from "@/server/auth/partner-session";
 import { getPortfolioClient } from "@/server/accountant-portal/portfolio";
+import { requestClientCorrectionAction } from "@/server/accountant-portal/request-actions";
 import { scopeOf } from "@/server/accountant-portal/scope";
 import { PARTNER_LINK_CATEGORY_LABELS, isPartnerLinkCategory } from "@/domain/partners/types";
 import { formatDate, formatDocument, formatPhone } from "@/lib/format";
@@ -13,6 +14,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { DataList } from "@/components/ui/data-list";
+import { CorrectionDialog } from "@/components/portal-contador/client-requests";
 
 type Params = Promise<{ id: string }>;
 type SearchParams = Promise<Record<string, string | string[] | undefined>>;
@@ -52,7 +54,20 @@ export default async function PortalContadorCliente({ params, searchParams }: { 
           </Link>
         </Button>
       </div>
-      <PageHeader title={client.tradeName} description={client.document ? formatDocument(client.document) : "Sem documento cadastrado"} />
+      <PageHeader
+        title={client.tradeName}
+        description={client.document ? formatDocument(client.document) : "Sem documento cadastrado"}
+        actions={
+          reg && canPortal(ctx, "contador.clientes.pedir-correcao") ? (
+            <CorrectionDialog
+              officeId={ctx.office.id}
+              clientId={client.id}
+              action={requestClientCorrectionAction}
+              initial={{ tradeName: client.tradeName, legalName: reg.legalName, phone: reg.phone, whatsapp: reg.whatsapp, email: reg.email, website: reg.website, address: reg.address }}
+            />
+          ) : null
+        }
+      />
       <div className="flex flex-col gap-4">
         <Card>
           <CardHeader>

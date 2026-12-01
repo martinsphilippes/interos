@@ -5,7 +5,18 @@ import "server-only";
  */
 import { COLLECTIONS, type Client, type DomainEvent, type User } from "@/domain/types";
 import { effectiveSubmodules, type PortalSubmoduleKey } from "@/domain/partners/submodules";
-import type { PartnerClientLink, PartnerMembership, PartnerOffice, PartnerUser } from "@/domain/partners/types";
+import {
+  CORRECTABLE_FIELD_LABELS,
+  type CorrectableField,
+  type PartnerAddress,
+  type PartnerClientLink,
+  type PartnerMembership,
+  type PartnerOffice,
+  type PartnerRegistrationData,
+  type PartnerRequest,
+  type PartnerUser,
+} from "@/domain/partners/types";
+import { registrationDuplicates } from "./requests";
 import { TEAM_STATUSES, sortTeam, type TeamMemberView } from "@/domain/partners/team";
 import { getById, getManyByIds, list } from "../db";
 
@@ -19,20 +30,22 @@ export interface PartnerOfficeRow {
   activeMembers: number;
   invitedMembers: number;
   activeClients: number;
+  pendingRequests: number;
   salesRepName?: string;
   createdAt: string;
 }
 
 export interface PartnerOfficesOverview {
   rows: PartnerOfficeRow[];
-  totals: { activeOffices: number; activePeople: number; pendingInvites: number; activeClients: number };
+  totals: { activeOffices: number; activePeople: number; pendingInvites: number; activeClients: number; pendingRequests: number };
 }
 
 export async function listPartnerOfficesForAdmin(): Promise<PartnerOfficesOverview> {
-  const [offices, memberships, links] = await Promise.all([
+  const [offices, memberships, links, requests] = await Promise.all([
     list<PartnerOffice>(COLLECTIONS.partnerOffices),
     list<PartnerMembership>(COLLECTIONS.partnerMemberships, { where: [["status", "in", [...TEAM_STATUSES]]] }),
     list<PartnerClientLink>(COLLECTIONS.partnerClientLinks, { where: [["status", "==", "ativo"]] }),
+    list<PartnerRequest>(COLLECTIONS.partnerRequests, { where: [["status", "==", "pendente"]] }),
   ]);
   const reps = await getManyByIds<User>(COLLECTIONS.users, offices.map((o) => o.salesRepId ?? "").filter(Boolean));
   const rows = offices
@@ -46,6 +59,7 @@ export async function listPartnerOfficesForAdmin(): Promise<PartnerOfficesOvervi
       activeMembers: memberships.filter((m) => m.officeId === o.id && m.status === "ativo").length,
       invitedMembers: memberships.filter((m) => m.officeId === o.id && m.status === "convidado").length,
       activeClients: links.filter((l) => l.officeId === o.id).length,
+      pendingRequests: requests.filter((r) => r.officeId === o.id).length,
       salesRepName: o.salesRepId ? reps.get(o.salesRepId)?.name : undefined,
       createdAt: o.createdAt,
     }))
@@ -58,6 +72,7 @@ export async function listPartnerOfficesForAdmin(): Promise<PartnerOfficesOvervi
       activePeople: new Set(memberships.filter((m) => m.status === "ativo" && activeIds.has(m.officeId)).map((m) => m.partnerUserId)).size,
       pendingInvites: memberships.filter((m) => m.status === "convidado").length,
       activeClients: links.filter((l) => activeIds.has(l.officeId)).length,
+      pendingRequests: requests.length,
     },
   };
 }
@@ -84,8 +99,68 @@ export interface PartnerHistoryRow {
   occurredAt: string;
 }
 
+/** Pedido do escritório como a fila da Intercert o mostra. */
+export interface AdminRequestView {
+  id: string;
+  kind: PartnerRequest["kind"];
+  status: PartnerRequest["status"];
+  requestedByName: string;
+  createdAt: string;
+  note?: string;
+  reviewedByName?: string;
+  reviewedAt?: string;
+  decisionNote?: string;
+  duplicate?: boolean;
+  leadId?: string;
+  registration?: PartnerRegistrationData;
+  /** Só nos cadastros pendentes: o que já existe com o mesmo documento, e-mail ou telefone. */
+  duplicates?: { clients: { id: string; tradeName: string; status: string }[]; leads: { id: string; name: string; status: string }[] };
+  clientId?: string;
+  clientName?: string;
+  /** Correção: cada campo com o valor atual do cadastro e o pedido. */
+  changes?: { field: CorrectableField; label: string; current: string; requested: string }[];
+}
+
+const addressText = (a?: PartnerAddress) =>
+  a ? [a.street && `${a.street}${a.number ? `, ${a.number}` : ""}`, a.complement, a.district, a.city && `${a.city}${a.state ? `/${a.state}` : ""}`, a.zip].filter(Boolean).join(" · ") : "";
+
+async function requestViews(requests: PartnerRequest[]): Promise<AdminRequestView[]> {
+  const clientIds = requests.filter((r) => r.clientId).map((r) => r.clientId!);
+  const clients = await getManyByIds<Client>(COLLECTIONS.clients, clientIds);
+  const views: AdminRequestView[] = [];
+  for (const r of requests.sort((a, b) => (a.status === "pendente" ? 0 : 1) - (b.status === "pendente" ? 0 : 1) || b.createdAt.localeCompare(a.createdAt))) {
+    const base: AdminRequestView = {
+      id: r.id,
+      kind: r.kind,
+      status: r.status,
+      requestedByName: r.requestedByName,
+      createdAt: r.createdAt,
+      note: r.note,
+      reviewedByName: r.reviewedByName,
+      reviewedAt: r.reviewedAt,
+      decisionNote: r.decisionNote,
+      duplicate: r.duplicate,
+      leadId: r.leadId,
+    };
+    if (r.kind === "cadastro" && r.registration) {
+      views.push({ ...base, registration: r.registration, ...(r.status === "pendente" ? { duplicates: await registrationDuplicates(r.registration) } : {}) });
+      continue;
+    }
+    const client = r.clientId ? clients.get(r.clientId) : undefined;
+    const changes = (Object.keys(r.correction ?? {}) as CorrectableField[]).map((field) => {
+      const requested = field === "address" ? addressText({ ...(client?.address ?? {}), ...(r.correction?.address ?? {}) }) : String(r.correction?.[field] ?? "");
+      const current = field === "address" ? addressText(client?.address) : String((client as unknown as Record<string, unknown> | undefined)?.[field] ?? "");
+      return { field, label: CORRECTABLE_FIELD_LABELS[field], current, requested };
+    });
+    views.push({ ...base, clientId: r.clientId, clientName: client?.tradeName ?? r.clientName, changes });
+  }
+  return views;
+}
+
 export interface PartnerOfficeDetail {
   office: PartnerOffice;
+  /** Pedidos do escritório (pendentes primeiro). */
+  requests: AdminRequestView[];
   salesRepName?: string;
   team: TeamMemberView[];
   /** Desligados e suspensos (histórico da equipe). */
@@ -97,9 +172,10 @@ export interface PartnerOfficeDetail {
 export async function getPartnerOfficeDetail(id: string): Promise<PartnerOfficeDetail | null> {
   const office = await getById<PartnerOffice>(COLLECTIONS.partnerOffices, id);
   if (!office) return null;
-  const [memberships, links, events, rep] = await Promise.all([
+  const [memberships, links, requests, events, rep] = await Promise.all([
     list<PartnerMembership>(COLLECTIONS.partnerMemberships, { where: [["officeId", "==", id]] }),
     list<PartnerClientLink>(COLLECTIONS.partnerClientLinks, { where: [["officeId", "==", id]] }),
+    list<PartnerRequest>(COLLECTIONS.partnerRequests, { where: [["officeId", "==", id]] }),
     list<DomainEvent>(COLLECTIONS.events, {
       where: [
         ["entityType", "==", "partner_office"],
@@ -121,6 +197,7 @@ export async function getPartnerOfficeDetail(id: string): Promise<PartnerOfficeD
   const linkOrder: Record<PartnerClientLink["status"], number> = { ativo: 0, pendente: 1, suspenso: 2, encerrado: 3 };
   return {
     office,
+    requests: await requestViews(requests.filter((r) => r.officeId === id)),
     salesRepName: rep?.name,
     team: sortTeam(current.map(view)),
     formerTeam: sortTeam(former.map(view)),

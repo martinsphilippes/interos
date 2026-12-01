@@ -78,6 +78,17 @@ export function isPartnerLinkCategory(value: unknown): value is PartnerLinkCateg
   return typeof value === "string" && (PARTNER_LINK_CATEGORIES as readonly string[]).includes(value);
 }
 
+/**
+ * Categorias que só valem com a autorização do PRÓPRIO cliente (decisão D3, 01/12/2026): a Intercert não as concede, e
+ * uma concessão registrada pela Intercert para elas não conta. Cadastro, licenças e certificados valem com a autorização
+ * registrada pela Intercert.
+ */
+export const CLIENT_CONSENT_CATEGORIES: readonly PartnerLinkCategory[] = ["fiscal", "financeiro", "folha"];
+
+export function requiresClientConsent(category: PartnerLinkCategory): boolean {
+  return CLIENT_CONSENT_CATEGORIES.includes(category);
+}
+
 export const PARTNER_LINK_ORIGINS = ["indicacao", "cadastro_intercert", "pedido_escritorio", "importacao"] as const;
 export type PartnerLinkOrigin = (typeof PARTNER_LINK_ORIGINS)[number];
 
@@ -164,6 +175,100 @@ export interface PartnerClientLink extends BaseEntity {
   endedAt?: string;
   endedBy?: string;
   endReason?: string;
+}
+
+// ---------------------------------------------------------------------------
+// Solicitações do escritório à Intercert (cadastro de cliente e correção de cadastro)
+// ---------------------------------------------------------------------------
+
+export const PARTNER_REQUEST_KINDS = ["cadastro", "correcao"] as const;
+export type PartnerRequestKind = (typeof PARTNER_REQUEST_KINDS)[number];
+
+export const PARTNER_REQUEST_KIND_LABELS: Record<PartnerRequestKind, string> = {
+  cadastro: "Cadastro de cliente",
+  correcao: "Correção de cadastro",
+};
+
+export const PARTNER_REQUEST_STATUSES = ["pendente", "aprovada", "recusada"] as const;
+export type PartnerRequestStatus = (typeof PARTNER_REQUEST_STATUSES)[number];
+
+export const PARTNER_REQUEST_STATUS_LABELS: Record<PartnerRequestStatus, string> = {
+  pendente: "Aguardando a Intercert",
+  aprovada: "Aprovada",
+  recusada: "Recusada",
+};
+
+/** Cliente cadastrado pelo escritório: fica na carteira, fora do funil, até a Intercert aprovar (D-C2). */
+export interface PartnerRegistrationData {
+  tradeName: string;
+  legalName?: string;
+  /** CPF ou CNPJ, só dígitos (válido). */
+  document: string;
+  contactName: string;
+  email?: string;
+  phone?: string;
+  city?: string;
+  state?: string;
+}
+
+/** Campos que o escritório pode pedir para corrigir (nunca o documento). */
+export const CORRECTABLE_FIELDS = ["tradeName", "legalName", "phone", "whatsapp", "email", "website", "address"] as const;
+export type CorrectableField = (typeof CORRECTABLE_FIELDS)[number];
+
+export const CORRECTABLE_FIELD_LABELS: Record<CorrectableField, string> = {
+  tradeName: "Nome fantasia",
+  legalName: "Razão social",
+  phone: "Telefone",
+  whatsapp: "WhatsApp",
+  email: "E-mail",
+  website: "Site",
+  address: "Endereço",
+};
+
+export interface PartnerAddress {
+  street?: string;
+  number?: string;
+  complement?: string;
+  district?: string;
+  city?: string;
+  state?: string;
+  zip?: string;
+}
+
+/** Correção pedida: só os campos que mudam (D-C1: a Intercert aprova antes de gravar). */
+export interface PartnerCorrectionData {
+  tradeName?: string;
+  legalName?: string;
+  phone?: string;
+  whatsapp?: string;
+  email?: string;
+  website?: string;
+  address?: PartnerAddress;
+}
+
+export interface PartnerRequest extends BaseEntity {
+  officeId: string;
+  kind: PartnerRequestKind;
+  status: PartnerRequestStatus;
+  /** Pessoa do portal que pediu. */
+  requestedBy: string;
+  requestedByName: string;
+  registration?: PartnerRegistrationData;
+  /** Correção: o cliente (com o nome no momento do pedido) e só os campos que mudam. */
+  clientId?: string;
+  clientName?: string;
+  correction?: PartnerCorrectionData;
+  /** Observação de quem pediu. */
+  note?: string;
+  reviewedBy?: string;
+  reviewedByName?: string;
+  reviewedAt?: string;
+  /** Motivo da decisão (obrigatório na recusa; é o que o escritório lê). */
+  decisionNote?: string;
+  /** Recusado porque o cliente já está em atendimento pela Intercert (o escritório não sabe de quem). */
+  duplicate?: boolean;
+  /** Cadastro aprovado: o lead criado no funil. */
+  leadId?: string;
 }
 
 /** Id do vínculo pessoa ↔ escritório. */

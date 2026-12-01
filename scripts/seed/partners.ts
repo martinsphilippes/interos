@@ -103,7 +103,7 @@ export async function seedPartners(ctx: SeedContext): Promise<void> {
   const grants = (categories: PartnerLinkCategory[], days: number) =>
     categories.map((category) => ({ category, authorizedBy: "Intercert (autorização do cliente por e-mail)", authorizedByKind: "intercert" as const, authorizedAt: daysAgo(days) }));
   const links: { office: keyof typeof SEED_PARTNER_OFFICES; client: (typeof clients)[number] | undefined; status: "ativo" | "suspenso" | "encerrado"; categories: PartnerLinkCategory[]; days: number }[] = [
-    { office: "alfa", client: clients[0], status: "ativo", categories: ["cadastro", "licencas", "fiscal"], days: 35 },
+    { office: "alfa", client: clients[0], status: "ativo", categories: ["cadastro", "licencas", "certificados"], days: 35 },
     { office: "alfa", client: clients[1], status: "ativo", categories: ["cadastro", "licencas"], days: 30 },
     { office: "alfa", client: clients[2], status: "ativo", categories: ["cadastro"], days: 15 },
     { office: "alfa", client: clients[3], status: "suspenso", categories: ["cadastro", "licencas"], days: 20 },
@@ -123,6 +123,36 @@ export async function seedPartners(ctx: SeedContext): Promise<void> {
       ...(l.status === "encerrado" ? { endedAt: daysAgo(3), endedBy: adminId, endReason: "Cliente trocou de contador" } : {}),
       createdAt: daysAgo(l.days),
       createdBy: adminId,
+    });
+  }
+
+  // Pedidos à Intercert: um cadastro de cliente aguardando decisão e uma correção já aprovada.
+  store.add(COLLECTIONS.partnerRequests, "partner_request_alfa_cadastro", {
+    officeId: SEED_PARTNER_OFFICES.alfa,
+    kind: "cadastro",
+    status: "pendente",
+    requestedBy: "pu_demo_bruno",
+    requestedByName: "Bruno Teixeira",
+    registration: { tradeName: "Ótica Visão Clara", legalName: "Visão Clara Comércio de Óculos Ltda", document: "99887766000105", contactName: "Marina Alves", email: "marina@visaoclara.example", phone: "88999990000", city: "Crato", state: "CE" },
+    note: "Cliente novo do escritório; quer emitir nota fiscal pelo sistema.",
+    createdAt: daysAgo(2),
+  });
+  const corrected = clients[1];
+  if (corrected) {
+    store.add(COLLECTIONS.partnerRequests, "partner_request_alfa_correcao", {
+      officeId: SEED_PARTNER_OFFICES.alfa,
+      kind: "correcao",
+      status: "aprovada",
+      requestedBy: "pu_demo_ana",
+      requestedByName: "Ana Ribeiro",
+      clientId: corrected.id,
+      clientName: corrected.tradeName,
+      correction: { email: corrected.email ?? "financeiro@cliente.example" },
+      reviewedBy: adminId,
+      reviewedByName: admin?.name ?? "Intercert",
+      reviewedAt: daysAgo(5),
+      decisionNote: "Conferido com o cliente.",
+      createdAt: daysAgo(6),
     });
   }
 }

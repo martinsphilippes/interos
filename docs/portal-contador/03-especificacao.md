@@ -1,10 +1,12 @@
 # Portal do Contador — Especificação (etapa 1)
 
 Situação (01/12/2026): **desenho do isolamento (seção 1) e mapa de submódulos (seção 2) aprovados** pelo dono do produto.
-Decisões tomadas: D2, D-A1, D-A2 (funções fixas) e D13 (ordem recomendada dos submódulos); as demais decisões da seção 4
-seguem abertas e não bloqueiam a fundação. Implementado: a fundação inteira (seção 8, PRs 2 e 3); o resumo técnico está
-em `docs/arquitetura.md`, seção "Portal do Contador". Carteira em consulta entregue (seção 7.1); o resto do submódulo
-(cadastro, indicação, importação, pedido de vínculo) espera D3 e D-C1 a D-C4.
+Decisões tomadas: D2, D-A1, D-A2 (funções fixas), D13 (ordem dos submódulos) e, em 01/12/2026, D3 (aceite do cliente),
+D-C1 (correção só por pedido), D-C2/D-C3 (cadastro do contador fica na carteira até a Intercert aprovar) e D-L1
+(licença pelo contrato no Interos); as demais decisões da seção 4 seguem abertas. Implementado: a fundação inteira (seção 8, PRs 2 e 3); o resumo técnico está
+em `docs/arquitetura.md`, seção "Portal do Contador". Carteira entregue: consulta (seção 7.1) e cadastro pelo contador,
+pedido de correção e regra de aceite (seção 7.2); importação por planilha e aceite pelo Portal do Cliente ficam para
+depois.
 
 Fontes: requisitos em `00-prompt-original.md` (citado como "spec §N"); o que o mock mostra em `01-inventario-mock.md`;
 tela a tela, o que já existe, em `02-matriz-mock-x-existente.md`; o que o código tem, com evidência arquivo:linha, em
@@ -359,10 +361,10 @@ Interos o cliente final não tem login. **Recomendo** vínculo próprio no Inter
 origem (indicação convertida, cadastro pela equipe Intercert com evidência, pedido do escritório, importação);
 categorias (cadastro, licenças, certificados, fiscal, financeiro, folha); aceite do cliente obrigatório para fiscal,
 financeiro, folha e DRE, dado pelo **Portal do Cliente por token**, que já existe, com registro de evidência no molde
-dos comprovantes LGPD; desvínculo que interrompe acessos novos e guarda o histórico. **Preciso:** quem aprova cada
-origem; se cadastro e licenças podem nascer sem aceite (por contrato com a Intercert); se um cliente pode ter dois
-escritórios (um para certificado, outro para Notas); e o que acontece quando o contador cadastra um documento que já
-é cliente da Intercert ou de outro escritório.
+dos comprovantes LGPD; desvínculo que interrompe acessos novos e guarda o histórico. **Decidido (01/12/2026):** fiscal,
+financeiro e folha só valem com o aceite do próprio cliente; cadastro, licenças e certificados valem com a autorização
+registrada pela Intercert. **Ainda preciso:** se um cliente pode ter dois escritórios (um para certificado, outro para
+Notas).
 
 **D4. Comissão do contador.** O motor atual tem idempotência por `sourceKey`, gatilho na N-ésima mensalidade e
 estorno com motivo, mas só comissiona usuário interno, a chave não inclui o beneficiário e não há teto. **Recomendo**
@@ -465,14 +467,16 @@ Fundação e acesso
 
 Carteira, licenças e comissões
 
-- **D-C1** O contador edita dados do cadastro mestre de cliente que também é cliente direto da Intercert? Quais campos?
-- **D-C2** Cliente cadastrado pelo contador entra no funil interno (com vendedor e jornada) ou fica só na carteira até
-  virar indicação?
-- **D-C3** A indicação exige CPF/CNPJ para atribuir e não duplicar?
+- **D-C1** ~~O contador edita dados do cadastro mestre?~~ **Decidido (01/12/2026):** não edita; pede correção e a
+  equipe Intercert aprova antes de gravar.
+- **D-C2** ~~Cliente cadastrado pelo contador entra no funil interno?~~ **Decidido (01/12/2026):** fica só na carteira
+  do escritório, fora do funil, até a Intercert aprovar (aprovado, vira lead com origem "Contador parceiro").
+- **D-C3** ~~A indicação exige CPF/CNPJ?~~ Decorre de D-C2: o cadastro pede CPF/CNPJ válido (deduplicação e atribuição),
+  e a Intercert decide o caso de documento já em atendimento sem revelar nada ao escritório.
 - **D-C4** Qual marco conta como "licença ativa" no funil de indicação: ganho, liberação financeira, go-live ou licença
   aplicada no ERP?
-- **D-L1** Licença "a vencer": qual janela (aviso do contrato, padrão 30 dias, ou configuração nova)? O que é
-  "sistema" na tela: o produto do catálogo do Interos ou o módulo do ERP?
+- **D-L1** ~~Licença "a vencer": qual janela? O que é "sistema"?~~ **Decidido (01/12/2026):** o contrato no Interos;
+  "a vencer" = fim da vigência nos próximos 30 dias (ajustável); "sistema" = produto do catálogo.
 
 Notas
 
@@ -665,6 +669,47 @@ porque dependem de D3 e D-C1 a D-C4 (abaixo, item 16).
 16. **Melhorias futuras e pendências.** Fase seguinte, depois das decisões: cadastro e edição pelo contador (D-C1,
     D-C2), indicação com atribuição e deduplicação por documento (D-C3, D-C4), importação por planilha, pedido de
     vínculo com aceite do cliente pelo Portal do Cliente (D3); resumo semanal da carteira.
+
+### 7.2 Carteira — cadastro pelo contador e pedido de correção (submódulo `carteira`)
+
+Decisões D-C1, D-C2/D-C3 e D3 (01/12/2026).
+
+1. **Problema.** O contador não tem como trazer à Intercert um cliente novo nem avisar que um cadastro está errado,
+   a não ser por fora do sistema, sem registro.
+2. **Objetivo.** O escritório cadastra o cliente na carteira (fica aguardando a Intercert, fora do funil) e pede
+   correção de cadastro; a Intercert decide numa fila só, com histórico.
+3. **Requisitos funcionais.** Portal: "Cadastrar cliente" na lista de Clientes; "Pedir correção" na ficha (só com a
+   categoria cadastro); "Enviados à Intercert" com a situação de cada pedido. Administração › Parceiros: aba
+   Solicitações na ficha do escritório (aprovar ou recusar, com motivo) e o total pendente na lista.
+4. **Regras de negócio.** Cadastro: CPF ou CNPJ válido, nome, contato com telefone ou e-mail; o mesmo documento não
+   pode ter dois cadastros pendentes no escritório. Aprovado, vira lead no funil com origem "Contador parceiro" e o
+   escritório como autor; recusado, com motivo (ou "já em atendimento pela Intercert", sem dizer de quem). Correção: só
+   de cliente com vínculo ativo e a categoria cadastro; só os campos de contato e endereço, nome fantasia e razão
+   social (nunca o documento); só o que muda; aprovada, grava no cadastro mestre com o evento de auditoria do cliente.
+   Aceite (D3): fiscal, financeiro e folha não podem ser concedidos pela Intercert; só valem com autorização do próprio
+   cliente (o aceite pelo Portal do Cliente entra com o submódulo que usa esses dados).
+5. **Casos especiais.** Documento que já é cliente ou lead: a Intercert vê o aviso na fila; o escritório nunca. Pedido
+   já decidido não decide de novo (duas pessoas na fila ao mesmo tempo). Cliente que saiu da carteira com pedido
+   pendente: a Intercert ainda decide; o escritório deixa de ver a ficha.
+6. **Fluxo do usuário.** Contador: Clientes → Cadastrar cliente → enviado; acompanha em "Enviados à Intercert".
+   Intercert: Parceiros → escritório → Solicitações → aprovar ou recusar.
+7. **Papéis e permissões.** `contador.clientes.cadastrar` e `contador.clientes.pedir-correcao` (responsável e operador;
+   a consulta é recusada pela trava estrutural); `admin.parceiros.solicitacoes.decidir` (administrador; trava de
+   sessão).
+8. **Banco de dados.** Coleção nova `partner_requests` (migration `20261202000000_portal_contador_solicitacoes.sql`):
+   escritório, tipo, situação, quem pediu, dados do cadastro ou da correção, decisão (quem, quando, motivo), lead
+   gerado.
+9. **APIs e integrações.** `createLead` do Marketing (origem `contador`); atualização do cliente com `client.updated`.
+10. **Automações.** Nenhuma nova (avisos ao escritório entram com as notificações do portal, D-A5).
+11. **Relatórios.** Eventos novos no relatório de Auditoria.
+12. **Dashboards.** Pendentes na lista de Parceiros.
+13. **Indicadores.** Cadastros enviados, aprovados e recusados por escritório.
+14. **Auditoria.** `partner.request_created`, `partner.request_approved`, `partner.request_rejected`; a correção aplicada
+    também gera `client.updated` na timeline do cliente.
+15. **Segurança.** Escritório só vê os próprios pedidos e nunca os dados internos da decisão além do motivo; a correção
+    confere vínculo e categoria no servidor; nada grava no cadastro mestre sem a Intercert.
+16. **Melhorias futuras.** Importação por planilha (o mesmo pedido, em lote); aceite do cliente pelo Portal do Cliente
+    para fiscal, financeiro e folha; conversão do lead em cliente vinculando à carteira do escritório sozinha.
 
 Defeitos do mock a não copiar: lista completa no `01`. Os mais graves: celular inutilizável (menu fixo de 256 px, 134
 px de conteúdo); nenhuma tela guarda estado na URL; números que não fecham entre telas; cadastro que diz "Empresa
