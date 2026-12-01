@@ -5,6 +5,7 @@
  * As chaves e formatos das configurações (`settings`) espelham o que o seed grava em
  * scripts/seed/catalog.ts: outros módulos leem esses documentos via getSetting().
  */
+import { CERTIFICATE_HOLDER_TYPES, CERTIFICATE_MEDIA } from "@/domain/certificates";
 import { z } from "zod";
 import { departmentOfTaskSlaKey } from "@/domain/sla-defaults";
 import { DEFAULT_GAMIFICATION, DEFAULT_SALES_PRIZES } from "@/server/performance/schemas";
@@ -169,6 +170,16 @@ export const productFieldsSchema = z.object({
   active: z.boolean().default(true),
   /** Posição no catálogo. Na criação, se omitida, vai para o fim. */
   order: z.number("Ordem inválida").int("Ordem deve ser inteira").min(1, "Ordem mínima é 1").max(999, "Ordem máxima é 999").optional(),
+  /** Certificado digital (categoria "certificado", D1): validade, mídia e titular. */
+  certificate: z
+    .object({
+      validityMonths: z.number("Validade inválida").int("Validade em meses inteiros").min(1, "Validade mínima de 1 mês").max(60, "Validade máxima de 60 meses"),
+      media: z.enum(CERTIFICATE_MEDIA, { message: "Mídia inválida" }),
+      holder: z.enum(CERTIFICATE_HOLDER_TYPES, { message: "Titular inválido" }),
+    })
+    .optional(),
+  /** Venda pelo Portal do Contador (D9, segunda rodada): ligada e desconto máximo do escritório. */
+  partnerSale: z.object({ enabled: z.boolean(), maxDiscountPct: pct("Desconto máximo no portal") }).optional(),
 });
 
 export const createProductSchema = productFieldsSchema;

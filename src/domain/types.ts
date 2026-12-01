@@ -194,6 +194,8 @@ export const COLLECTIONS = {
   partnerRequests: "partner_requests",
   /** Portal do Contador: avisos para cada pessoa do escritório (D-A5), com o evento de origem e a leitura. */
   partnerNotices: "partner_notices",
+  /** Certificados digitais (D1): pedidos vendidos em venda simples e a fila da certificação (emissão e validade). */
+  certificateOrders: "certificate_orders",
 } as const;
 export type CollectionName = (typeof COLLECTIONS)[keyof typeof COLLECTIONS];
 
@@ -423,6 +425,10 @@ export interface Product extends BaseEntity {
   implementationDays?: number;
   /** Perfil fiscal (Financeiro › Faturamento › Configuração fiscal): códigos usados para emitir a nota. */
   fiscal?: ProductFiscalProfile;
+  /** Certificado digital (categoria "certificado"): validade, mídia e titular (D1). */
+  certificate?: import("./certificates").ProductCertificateProfile;
+  /** Venda pelo Portal do Contador: ligada e desconto máximo do escritório (D9, segunda rodada). */
+  partnerSale?: import("./certificates").ProductPartnerSale;
   active: boolean;
   order: number;
 }
@@ -990,6 +996,11 @@ export interface Contract extends BaseEntity {
   setupInstallments?: number;
   /** false quando a venda não contratou implantação (o projeto é criado com aviso). */
   implementationRequired?: boolean;
+  /**
+   * "venda_simples": certificado digital (D1) — sem contrato para assinar (o aceite na compra é a assinatura do
+   * comprador), cobrança gerada na hora e sem liberação para implantação. Ausente = contrato comum.
+   */
+  saleMode?: "venda_simples";
   commercialNotes?: string;
   implementationNotes?: string;
   /** Número da venda (VEN-AAAA-NNNN) que originou o contrato. */

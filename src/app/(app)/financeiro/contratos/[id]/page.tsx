@@ -2,7 +2,7 @@ import { signerWarnings } from "@/domain/contract-signers";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
-import { Building2, FileText, GitBranch, History } from "lucide-react";
+import { BadgeCheck, Building2, FileText, GitBranch, History } from "lucide-react";
 import { ACCESS_DENIED_REDIRECT, can, getCurrentUser, requireScreen } from "@/server/auth/session";
 import { list } from "@/server/db";
 import { canSeeClient } from "@/server/clients/access";
@@ -226,7 +226,7 @@ export default async function ContractPage({ params }: { params: Params }) {
             <ContractItemsCard contractId={contract.id} items={contract.items} products={detail.products} canEdit={sections.edit && !hidden && detail.editable} sent={sent} version={contract.version} amendable={signedByAll && !closed} />
             <ContractConditionsCard contract={contract} canEdit={sections.edit && !hidden && detail.editable} sent={sent} amendable={signedByAll && !closed} indices={indexOptions} />
             {readjustmentView && contract.status !== "cancelado" ? <ContractReadjustmentCard contractId={contract.id} rule={readjustmentView.rule} baseDate={readjustmentView.baseDate} baseLabel={readjustmentView.baseLabel} state={readjustmentView.state} log={readjustmentView.log} hideValues={hidden} indexHref={readjustmentView.indexId ? `/financeiro/cadastros?aba=indices&item=${readjustmentView.indexId}` : undefined} /> : null}
-            {sections.amendmentsView && (signedByAll || detail.amendments.length > 0) ? <ContractAmendmentsCard contract={contract} amendments={detail.amendments} products={detail.products} closed={contract.status === "cancelado"} indices={indexOptions} /> : null}
+            {sections.amendmentsView && contract.saleMode !== "venda_simples" && (signedByAll || detail.amendments.length > 0) ? <ContractAmendmentsCard contract={contract} amendments={detail.amendments} products={detail.products} closed={contract.status === "cancelado"} indices={indexOptions} /> : null}
             {caps.billings.view ? (
               <ContractBillingCard
                 contractId={contract.id}
@@ -256,14 +256,30 @@ export default async function ContractPage({ params }: { params: Params }) {
           </div>
 
           <div className="flex min-w-0 flex-col gap-4">
-            <ReleaseCard
-              contractId={contract.id}
-              number={contract.number}
-              gate={gate}
-              released={contract.releasedAt ? { at: contract.releasedAt, byName: contract.releasedBy ? users[contract.releasedBy]?.name : undefined } : undefined}
-              project={project ? { id: project.id, name: project.name, dueDate: project.dueDate, ownerName: users[project.ownerId]?.name } : null}
-              closed={closed}
-            />
+            {contract.saleMode === "venda_simples" ? (
+              <Card>
+                <CardHeader>
+                  <CardTitle className="flex items-center gap-2">
+                    <BadgeCheck className="size-4 text-muted" /> Venda de certificado
+                  </CardTitle>
+                  <CardDescription>Venda simples: o aceite na compra substitui a assinatura do contrato e não há liberação para implantação. Depois do pagamento, a validação e a emissão seguem pela fila de Certificados.</CardDescription>
+                </CardHeader>
+                <CardContent className="pt-0">
+                  <ScreenLink href="/certificados" className={buttonVariants({ variant: "outline", className: "h-11 md:h-9" })}>
+                    Abrir Certificados
+                  </ScreenLink>
+                </CardContent>
+              </Card>
+            ) : (
+              <ReleaseCard
+                contractId={contract.id}
+                number={contract.number}
+                gate={gate}
+                released={contract.releasedAt ? { at: contract.releasedAt, byName: contract.releasedBy ? users[contract.releasedBy]?.name : undefined } : undefined}
+                project={project ? { id: project.id, name: project.name, dueDate: project.dueDate, ownerName: users[project.ownerId]?.name } : null}
+                closed={closed}
+              />
+            )}
             {sections.signatureView ? (
               <SignatureCard contract={contract} sentAt={detail.sentAt} reminders={detail.reminders} editable={detail.editable} clientName={client.tradeName} clientId={client.id} signerOptions={signerOptions} signerWarnings={signersWarnings} canCreateContact={canCreateContact} integrations={getIntegrationFlags()} documentInfo={documentInfo} readiness={readiness} canEditTemplates={can(user, "financeiro.assinaturas.modelos.editar")}
                 canEditBilling={sections.edit && !closed}

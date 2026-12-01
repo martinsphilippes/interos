@@ -453,6 +453,41 @@ export async function createTask(input: unknown): Promise<ActionResult<{ id: str
 - Eventos: `purchase.order_created|updated|submitted|approved|rejected|cancelled`, `purchase.received`,
   `purchase.settings_updated`.
 
+## Certificados digitais (seção 7.6 do Portal do Contador, fase C1, `src/server/certificates/*`, `/certificados`)
+
+- **Regras puras** em `src/domain/certificates.ts`: perfil do produto (`Product.certificate`: validade em meses, mídia,
+  titular e-CPF/e-CNPJ/ambos; `Product.partnerSale`: à venda pelo portal e desconto máximo), `holderMatches`,
+  `certificatePrice` (desconto em centavos), `canTransition` (fila `aguardando_pagamento → pago → agendado → emitido`;
+  estorno devolve pago/agendado; cancelar só antes da emissão) e `validityEnd` (emissão + meses; dia que não existe vira
+  o último do mês).
+- **Coleção** (migration `20261204000000_certificados.sql`): `certificate_orders` (CERT-AAAA-NNNNN pelo contador
+  transacional; titular, produto, preço de lista, desconto e preço, canal `interno|portal`, escritório e vendedor,
+  contrato e cobrança, aceite, agendamento, protocolo, emissão e validade, renovação de, histórico). O campo de topo
+  `holderDocument` (só dígitos) atende a regra "um pedido em andamento por titular e produto".
+- **Venda simples** (`createSimpleSaleContract` em `src/server/finance/service.ts`): contrato de item único SEM contrato
+  para assinar — o aceite dos termos na compra fica registrado como a assinatura do comprador (manual, com a evidência;
+  `signatureEnvelopeId: aceite_<pedido>`), `saleMode: "venda_simples"`, e a cobrança da adesão sai na hora pelo
+  `generateBillings` de sempre. Por isso os gates do Financeiro valem sem exceção nova. A venda simples **não tem
+  liberação** (`releaseContract` recusa; sem projeto de implantação nem produto do cliente, então também não vira
+  licença no Portal do Contador) nem aditivo (`createAmendment` recusa), não gera a tarefa "Liberar contrato pago"
+  (`contractAlerts`) e, paga, sai das filas de trabalho de contratos (`inContractQueueGroup`). Na tela do contrato, o
+  cartão de liberação dá lugar a "Venda de certificado", com o atalho para a fila, e o de aditivos não aparece. O 1º
+  vencimento é gravado como nas condições do contrato (`dueIso`, meio-dia UTC).
+- **Cliente**: o existente pelo CPF/CNPJ ou um novo (`ensureClientByDocument`, sem duplicar) [PROPOSTA: nasce
+  "prospect", tag `certificado`, sem jornada de vendas].
+- **Sincronia com o Financeiro** (`src/server/events/handlers/certificates.ts`): `payment.approved` leva o pedido a
+  "pago"; `payment.reversed` devolve "pago"/"agendado" a "aguardando pagamento" (emitido não muda);
+  `contract.cancelled` cancela o pedido ainda não emitido — o contrato é a fonte da venda. Cancelar pela fila
+  (`cancelCertificateOrder`, só com a cobrança sem pagamento) cancela o contrato e o handler cancela o pedido (o mesmo
+  caminho do cancelamento feito no Financeiro). Toda troca de situação é transação condicionada à situação lida.
+- **Comissões**: a venda interna leva o vendedor no contrato e passa pelo motor (`reconcileContractCommissions`) com as
+  regras configuradas; a do escritório parceiro chega com a venda pelo portal (fase C2).
+- **Permissões** (tela `operacao.certificados`, menu Operação depois de Compras) [PROPOSTA]: veem gestores,
+  diretoria/admin e Vendas, Financeiro, Administrativo, Implantação e Suporte; `vender` (Vendas), `agendar` e `emitir`
+  (Administrativo), `cancelar` (diretoria/admin e gestores do Administrativo e de Vendas). A chave privada do
+  certificado nunca passa pelo Interos.
+- Eventos: `certificate.order_created|order_paid|order_scheduled|order_emitted|order_cancelled`.
+
 ## Arquivos em partes, comprovantes LGPD e documentos do cliente (`src/server/files/*`, `src/server/marketing/consent-evidence.ts`, `src/server/clients/documents.ts`)
 
 - **Por que em partes**: o corpo de cada requisição a uma função na Vercel tem limite de ~4,5 MB. Arquivos grandes

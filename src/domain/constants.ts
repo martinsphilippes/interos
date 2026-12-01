@@ -458,6 +458,11 @@ export const EVENT_TYPES = [
   // financeiro: boleto, baixa, estorno e régua de cobrança (etapa 4)
   "billing.updated",
   "payment.reversed",
+  "certificate.order_created",
+  "certificate.order_paid",
+  "certificate.order_scheduled",
+  "certificate.order_emitted",
+  "certificate.order_cancelled",
   "billing.reminder_due",
   // contratos: aditivos, renovação automática e contas a pagar geral (etapa 5)
   "contract.amendment_created",

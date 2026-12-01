@@ -45,6 +45,7 @@ import { registerKpiHandlers } from "./kpis";
 import { registerGamificationHandlers } from "./gamification";
 import { registerCommissionHandlers } from "./commissions";
 import { registerPartnerNoticeHandlers } from "./partner-notices";
+import { registerCertificateHandlers } from "./certificates";
 import { registerProcessEngineHandlers } from "./process-engine";
 import { registerAutomationHandlers } from "./automations";
 
@@ -66,6 +67,8 @@ export function ensureHandlersRegistered(): void {
   registerKpiHandlers(registerHandler);
   registerGamificationHandlers(registerHandler);
   registerCommissionHandlers(registerHandler);
+  // Certificados (D1): o pagamento da venda simples libera o pedido para o agendamento.
+  registerCertificateHandlers(registerHandler);
   // Avisos do Portal do Contador (D-A5): depois das comissões, para ler o estado já gravado.
   registerPartnerNoticeHandlers(registerHandler);
   registerProcessEngineHandlers(registerHandler);

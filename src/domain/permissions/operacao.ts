@@ -866,6 +866,58 @@ export const OPERACAO = {
       scope: null,
     },
     {
+      key: "operacao.certificados",
+      module: "operacao",
+      label: "Certificados",
+      description:
+        "Certificados digitais (D1): venda simples (sem contrato para assinar: o aceite na compra fica registrado e a cobrança sai na hora), fila da certificação (aguardando pagamento, pago, agendado, emitido com protocolo e validade, cancelado) e os que vencem nos próximos 30 dias. A chave privada nunca passa pelo Interos.",
+      routes: ["/certificados"],
+      // Tela NOVA (certificados, seção 7.6) [PROPOSTA]: o comercial vende; a equipe de certificação (Administrativo)
+      // agenda, emite e cancela; Financeiro, Implantação e Suporte consultam. Ajustável em Administração › Acessos.
+      rule: { any: [{ manager: true }, { role: ["admin", "diretoria"] }, { department: ["vendas", "financeiro", "administrativo", "implantacao", "suporte"] }] },
+      nav: {
+        menu: "operacao",
+        href: "/certificados",
+        order: 7,
+        label: "Certificados",
+        icon: "BadgeCheck",
+        wave: 2,
+      },
+      sections: [],
+      actions: [
+        {
+          key: "operacao.certificados.vender",
+          label: "Vender certificado (venda simples com aceite na compra; gera a cobrança na hora)",
+          verb: "criar",
+          rule: { any: [{ manager: true }, { role: ["admin", "diretoria"] }, { department: "vendas" }] },
+          guards: ["src/server/certificates/actions.ts#sellCertificateAction"],
+        },
+        {
+          key: "operacao.certificados.agendar",
+          label: "Agendar a validação do certificado",
+          verb: "editar",
+          rule: { any: [{ manager: true }, { role: ["admin", "diretoria"] }, { department: "administrativo" }] },
+          guards: ["src/server/certificates/actions.ts#scheduleCertificateAction"],
+        },
+        {
+          key: "operacao.certificados.emitir",
+          label: "Registrar a emissão do certificado (protocolo da certificadora e validade)",
+          verb: "editar",
+          rule: { any: [{ manager: true }, { role: ["admin", "diretoria"] }, { department: "administrativo" }] },
+          guards: ["src/server/certificates/actions.ts#emitCertificateAction"],
+        },
+        {
+          key: "operacao.certificados.cancelar",
+          label: "Cancelar pedido de certificado antes da emissão (cancela a cobrança em aberto)",
+          verb: "editar",
+          rule: { any: [{ role: ["admin", "diretoria"] }, { managerOf: "administrativo" }, { managerOf: "vendas" }] },
+          guards: ["src/server/certificates/actions.ts#cancelCertificateOrderAction"],
+          sensitive: true,
+        },
+      ],
+      scope: null,
+    },
+    {
       key: "operacao.compras",
       module: "operacao",
       label: "Compras",

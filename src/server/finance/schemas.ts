@@ -78,6 +78,15 @@ export const CONTRACT_QUEUE_GROUPS = {
 } as const satisfies Record<string, readonly Contract["status"][]>;
 export type ContractQueueGroup = keyof typeof CONTRACT_QUEUE_GROUPS;
 
+/**
+ * O contrato está no grupo da fila? A venda simples paga (certificado, seção 7.6) terminou no pagamento — não há
+ * liberação —, então sai das filas de trabalho ("pagamento", "abertos"); continua no filtro pelo status "pago".
+ */
+export function inContractQueueGroup(contract: Pick<Contract, "status" | "saleMode">, group: ContractQueueGroup): boolean {
+  if (contract.saleMode === "venda_simples" && contract.status === "pago") return false;
+  return (CONTRACT_QUEUE_GROUPS[group] as readonly string[]).includes(contract.status);
+}
+
 export const PERIOD_OPTIONS = [
   { value: "mes", label: "Mês atual" },
   { value: "30d", label: "Últimos 30 dias" },
