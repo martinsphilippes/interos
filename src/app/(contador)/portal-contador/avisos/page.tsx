@@ -18,7 +18,7 @@ export default async function PortalContadorAvisos() {
   const { items, unread } = await getMyNotices(scopeOf(ctx));
   return (
     <PageContainer>
-      <PageHeader title="Avisos" description="O que mudou no escritório e pede sua atenção: licenças a vencer, pedidos decididos pela Intercert e comissões. O escritório também recebe por e-mail." />
+      <PageHeader title="Avisos" description="O que mudou no escritório e pede sua atenção: licenças e certificados a vencer, certificados emitidos ou cancelados, pedidos decididos pela Intercert e comissões. O escritório também recebe por e-mail." />
       {items.length === 0 ? (
         <Card>
           <EmptyState icon={<Bell />} title="Nenhum aviso por enquanto" description="Quando uma licença entrar em “a vencer”, um pedido for decidido ou uma comissão mudar, o aviso aparece aqui e no sino." />

@@ -108,7 +108,7 @@ export const CONTADOR = {
       module: "contador",
       label: "Avisos",
       description:
-        "Avisos da pessoa no escritório ativo (D-A5): licença a vencer, pedido aprovado ou recusado e comissão liberada, paga ou estornada — cada um só para quem pode ver o assunto. Também no sino do cabeçalho.",
+        "Avisos da pessoa no escritório ativo (D-A5): licença a vencer, pedido aprovado ou recusado, comissão liberada, paga ou estornada e certificado emitido, cancelado ou a vencer (30, 15 e 7 dias) — cada um só para quem pode ver o assunto. Também no sino do cabeçalho.",
       routes: ["/portal-contador/avisos"],
       submodule: "escritorio",
       portalNav: { group: "escritorio", order: 6, icon: "Bell" },
