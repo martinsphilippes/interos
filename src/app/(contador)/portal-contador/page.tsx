@@ -5,6 +5,7 @@ import { getOfficeOverview } from "@/server/accountant-portal/overview";
 import { getOfficeLicenses } from "@/server/accountant-portal/licenses";
 import { getOfficeCommissions } from "@/server/accountant-portal/commissions";
 import { getOfficeCertificates } from "@/server/accountant-portal/certificates";
+import { getOfficeSales } from "@/server/accountant-portal/sales";
 import { LICENSE_SITUATIONS, LICENSE_SITUATION_LABELS } from "@/domain/partners/licenses";
 import { CERTIFICATE_SITUATION_LABELS } from "@/domain/certificates";
 import { scopeOf } from "@/server/accountant-portal/scope";
@@ -34,10 +35,13 @@ export default async function PortalContadorHome({ searchParams }: { searchParam
   const showLicenses = canPortal(ctx, "contador.licencas.ver");
   const showCommissions = canPortal(ctx, "contador.comissoes.ver");
   const showCertificates = canPortal(ctx, "contador.certificados.ver");
+  const showSales = canPortal(ctx, "contador.vendas.ver");
   const licenses = showLicenses ? await getOfficeLicenses(scopeOf(ctx), ctx.office.licenseWindowDays) : null;
   const commissions = showCommissions ? await getOfficeCommissions(scopeOf(ctx)) : null;
   // Mesma leitura da tela Certificados (os totais não divergem entre telas).
   const certificates = showCertificates ? await getOfficeCertificates(scopeOf(ctx)) : null;
+  // Mesma leitura da tela Venda de sistemas.
+  const sales = showSales ? await getOfficeSales(scopeOf(ctx)) : null;
 
   return (
     <PageContainer>
@@ -216,6 +220,34 @@ export default async function PortalContadorHome({ searchParams }: { searchParam
               </ul>
               <Button asChild variant="outline" className="self-start">
                 <Link href="/portal-contador/certificados">Ver certificados</Link>
+              </Button>
+            </CardContent>
+          </Card>
+        ) : null}
+
+        {sales ? (
+          <Card className="lg:col-span-1">
+            <CardHeader>
+              <CardTitle>Venda de sistemas</CardTitle>
+              <CardDescription>Pacotes do ERP vendidos pelo escritório, pela etapa do contrato.</CardDescription>
+            </CardHeader>
+            <CardContent className="flex flex-col gap-4">
+              <dl className="grid grid-cols-2 gap-2 text-sm">
+                <div className="rounded-md border border-border px-3 py-2">
+                  <dt className="text-muted">Em andamento</dt>
+                  <dd className="font-semibold text-foreground tabular-nums">{formatNumber(sales.summary.preparacao + sales.summary.assinatura + sales.summary.pagamento)}</dd>
+                </div>
+                <div className="rounded-md border border-border px-3 py-2">
+                  <dt className="text-muted">Em implantação</dt>
+                  <dd className="font-semibold text-foreground tabular-nums">{formatNumber(sales.summary.implantacao)}</dd>
+                </div>
+                <div className="col-span-2 rounded-md border border-border px-3 py-2">
+                  <dt className="text-muted">Mensalidade das vendas ativas</dt>
+                  <dd className="font-semibold text-foreground tabular-nums">{formatCurrency(sales.monthlyTotal)}</dd>
+                </div>
+              </dl>
+              <Button asChild variant="outline" className="self-start">
+                <Link href="/portal-contador/vendas">Ver vendas</Link>
               </Button>
             </CardContent>
           </Card>

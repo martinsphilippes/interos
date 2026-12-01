@@ -22,6 +22,9 @@ const { todayKey } = await import("@/server/finance/billing");
 const { contractSnapshot } = await import("@/domain/contract-snapshot");
 const { updatePackagePartnerSale } = await import("@/server/products/service");
 const { PORTAL_ERP_SALE_REFUSAL, portalErpOffers, sellErpPackageFromPortal } = await import("@/server/partner-sales/service");
+const { getErpSaleOptions, getOfficeSales } = await import("@/server/accountant-portal/sales");
+const { updateContractItems } = await import("@/server/finance/service");
+type PortalSubmoduleKey = import("@/domain/partners/submodules").PortalSubmoduleKey;
 type Client = import("@/domain/types").Client;
 type Contract = import("@/domain/types").Contract;
 type Commission = import("@/domain/types").Commission;
@@ -209,5 +212,41 @@ describe("venda pelo escritório", () => {
     expect(link).toMatchObject({ status: "ativo", origin: "venda_portal" });
     expect(link.grants.map((g) => g.category)).toEqual(["cadastro", "licencas"]);
     expect(link.grants[0].authorizedBy).toContain(`contrato ${fresh.number}`);
+  });
+});
+
+describe("tela do portal", () => {
+  const scope = (officeId = OFFICE) => ({ officeId, partnerUserId: ANA.id, role: "responsavel" as const, submodules: new Set<PortalSubmoduleKey>(["escritorio", "carteira", "vendas"]) });
+
+  it("as vendas do escritório pela etapa, sem dado interno; a venda de certificado fica de fora; outro escritório não vê nada", async () => {
+    await create(COLLECTIONS.contracts, { clientId: CA, number: `CT-${RUN}-CERT`, version: 1, status: "aguardando_pagamento", saleMode: "venda_simples", partnerOfficeId: OFFICE, items: [], setupTotal: 200, monthlyTotal: 0, hardwareTotal: 0, billingDay: 10, recurrence: "unico", termMonths: 12, signers: [], financialStatus: "pendente", documentIds: [] } as never, `${RUN}_ct_cert`);
+    contractIds.add(`${RUN}_ct_cert`);
+    const { rows, summary, monthlyTotal } = await getOfficeSales(scope());
+    const mine = rows.filter((r) => r.number !== `CT-${RUN}-CERT`);
+    expect(rows.some((r) => r.number === `CT-${RUN}-CERT`)).toBe(false);
+    const row = mine.find((r) => r.id === sold.id)!;
+    expect(row).toMatchObject({ clientName: `Mercado da carteira ${RUN}`, packageName: `Varejo Essencial ${RUN}`, modules: ["Frente de caixa (teste)", "Estoque (teste)"], monthly: 270, setup: 810, discountPct: 10, stage: "preparacao", stageLabel: "Contrato em preparação", soldBy: "Ana Teste", termMonths: 12 });
+    expect(summary.preparacao).toBe(rows.length);
+    expect(monthlyTotal).toBe(rows.reduce((sum, r) => sum + r.monthly, 0));
+    const text = JSON.stringify(rows);
+    for (const secret of [`${RUN}@cliente-teste.com.br`, "Cliente quer começar em janeiro", "Sócio do Cliente"]) expect(text, secret).not.toContain(secret);
+    expect((await getOfficeSales(scope(`${RUN}_outro`))).rows).toEqual([]);
+  });
+
+  it("opções da venda: os pacotes liberados e os clientes da carteira", async () => {
+    const options = await getErpSaleOptions(scope());
+    expect(options.packages.filter((p) => p.id.startsWith(RUN)).map((p) => p.id)).toEqual([PKG]);
+    expect(options.packages.find((p) => p.id === PKG)).toMatchObject({ monthly: 300, setup: 900, maxDiscountPct: 10, segmentLabel: "Varejo", modules: ["Frente de caixa (teste)", "Estoque (teste)"] });
+    expect(options.clients.map((c) => c.id)).toEqual(expect.arrayContaining([CA]));
+    expect(options.clients.map((c) => c.id)).not.toContain(CX);
+  });
+
+  it("editar os itens no Financeiro mantém o pacote do item (a tela não manda o pacote)", async () => {
+    const { erp: _erp, ...withoutPackage } = sold.items[0];
+    void _erp;
+    const { contract } = await updateContractItems(sold.id, [{ ...withoutPackage, monthlyValue: 320 }], ADMIN);
+    expect(contract.items[0]).toMatchObject({ monthlyValue: 320, erp: { packageId: PKG, packageVersion: 1, units: UNITS } });
+    const stored = (await getById<Contract>(COLLECTIONS.contracts, sold.id))!;
+    expect(stored.items[0].erp?.unitNames).toEqual(["Frente de caixa (teste)", "Estoque (teste)"]);
   });
 });

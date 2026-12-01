@@ -694,15 +694,23 @@ async function versionPatchIfSent(contract: Contract, actor: UserRef, reason: st
 export async function updateContractItems(contractId: string, items: ContractItemInput[], actor: UserRef): Promise<{ contract: Contract; versioned: boolean }> {
   const contract = await loadContract(contractId);
   assertEditable(contract);
-  const normalized: ProposalItem[] = items.map((i) => ({
-    productId: i.productId,
-    productName: i.productName,
-    quantity: i.quantity,
-    setupValue: round2(i.setupValue),
-    monthlyValue: round2(i.monthlyValue),
-    hardwareValue: round2(i.hardwareValue),
-    discountPct: i.discountPct,
-  }));
+  // O pacote do ERP vendido (seção 7.9) não se edita na tela: acompanha o item do mesmo produto (na ordem).
+  const withPackage = contract.items.filter((i) => i.erp);
+  const normalized: ProposalItem[] = items.map((i) => {
+    const item: ProposalItem = {
+      productId: i.productId,
+      productName: i.productName,
+      quantity: i.quantity,
+      setupValue: round2(i.setupValue),
+      monthlyValue: round2(i.monthlyValue),
+      hardwareValue: round2(i.hardwareValue),
+      discountPct: i.discountPct,
+    };
+    const at = withPackage.findIndex((p) => p.productId === i.productId);
+    if (at < 0) return item;
+    const [kept] = withPackage.splice(at, 1);
+    return { ...item, erp: kept.erp };
+  });
   const totals = proposalTotals(normalized);
   const version = await versionPatchIfSent(contract, actor, "Itens alterados");
   const patch: Partial<Contract> = { ...version.patch, items: normalized, setupTotal: totals.setupTotal, monthlyTotal: totals.monthlyTotal, hardwareTotal: totals.hardwareTotal };

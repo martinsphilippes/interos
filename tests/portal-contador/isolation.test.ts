@@ -125,7 +125,7 @@ describe("regra 4 — submódulos por escritório", () => {
     // acesso-delegado depende de notas, que depende de carteira.
     expect(effectiveSubmodules(["acesso-delegado", "notas"]).has("acesso-delegado")).toBe(false);
     expect(effectiveSubmodules(["acesso-delegado", "notas", "carteira"]).has("acesso-delegado")).toBe(true);
-    expect(dependentsOf("carteira").sort()).toEqual(["acesso-delegado", "certificados", "comissoes", "licencas", "notas", "notas-dados"]);
+    expect(dependentsOf("carteira").sort()).toEqual(["acesso-delegado", "certificados", "comissoes", "licencas", "notas", "notas-dados", "vendas"]);
   });
 
   it("registro coerente: dependências conhecidas e sem ciclo; a base não depende de nada e vem ligada por padrão", () => {

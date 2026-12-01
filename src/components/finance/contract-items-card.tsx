@@ -102,7 +102,14 @@ export function ContractItemsEditor({ rows, onChange, products, items = [], edit
               const net = netItem(item);
               return (
                 <TableRow key={`${item.productId}-${i}`}>
-                  <TableCell className="font-medium">{item.productName}</TableCell>
+                  <TableCell className="font-medium">
+                    {item.productName}
+                    {item.erp ? (
+                      <span className="block text-xs font-normal text-muted">
+                        Pacote {item.erp.packageName} (versão {item.erp.packageVersion}) · {item.erp.unitNames.join(", ")}
+                      </span>
+                    ) : null}
+                  </TableCell>
                   {editing ? (
                     <>
                       <TableCell>

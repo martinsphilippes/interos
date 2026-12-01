@@ -17,6 +17,7 @@ export const PORTAL_SUBMODULE_KEYS = [
   "notas-dados",
   "acesso-delegado",
   "certificados",
+  "vendas",
   "financeiro-escritorio",
   "assistente",
 ] as const;
@@ -114,6 +115,15 @@ export const PORTAL_SUBMODULES: readonly PortalSubmoduleDef[] = [
     label: "Certificado digital",
     description: "Venda de certificado digital pelo escritório e os pedidos e validades da carteira (seção 7.7; D1).",
     icon: "BadgeCheck",
+    dependsOn: ["carteira"],
+    defaultEnabled: false,
+    stage: "disponivel",
+  },
+  {
+    key: "vendas",
+    label: "Venda de sistemas",
+    description: "Venda de pacotes do ERP Intercert aos clientes da carteira e a novos clientes: o contrato vai para a assinatura do cliente e a comissão é do escritório (seção 7.9; D9).",
+    icon: "ShoppingCart",
     dependsOn: ["carteira"],
     defaultEnabled: false,
     stage: "disponivel",

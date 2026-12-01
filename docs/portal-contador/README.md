@@ -24,5 +24,5 @@ Carteira entregue (`03`, seções 7.1 e 7.2: consulta, cadastro pelo contador, p
 Licenças entregue (`03`, seção 7.3), Comissões entregue (`03`, seção 7.4: regras e motor no Interos, tela "Minhas
 comissões") e Avisos do portal (`03`, seção 7.5, D-A5). Certificados (D1): no Interos (`03`, seção 7.6) e pelo
 portal, com a venda pelo escritório e a comissão dele (`03`, seção 7.7), e os avisos de emissão, cancelamento e
-validade (`03`, seção 7.8). Decisões da segunda rodada de
+validade (`03`, seção 7.8). Venda de módulos do ERP pelo escritório: `03`, seção 7.9. Decisões da segunda rodada de
 01/12/2026 em `03`, seção 4.1.

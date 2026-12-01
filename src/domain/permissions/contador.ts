@@ -151,6 +151,29 @@ export const CONTADOR = {
       scope: null,
     },
     {
+      key: "contador.vendas",
+      module: "contador",
+      label: "Venda de sistemas",
+      description:
+        "Venda de pacotes do ERP Intercert pelo escritório (seção 7.9; D9): os contratos que o escritório vendeu, com a situação (em preparação, aguardando a assinatura do cliente, aguardando o pagamento, em implantação, cancelado) e o valor; vender um pacote à venda para um cliente da carteira ou novo, com desconto até o máximo do pacote. Fora do funil do comercial; comissão do escritório.",
+      routes: ["/portal-contador/vendas"],
+      submodule: "vendas",
+      portalNav: { group: "escritorio", order: 7, icon: "ShoppingCart" },
+      rule: "all",
+      sections: [],
+      actions: [
+        {
+          key: "contador.vendas.vender",
+          label: "Vender pacote do ERP (contrato para a assinatura do cliente)",
+          verb: "criar",
+          rule: { partnerRole: ["responsavel", "operador"] },
+          mutation: true,
+          guards: ["src/server/accountant-portal/sale-actions.ts#sellErpPackageAction"],
+        },
+      ],
+      scope: null,
+    },
+    {
       key: "contador.equipe",
       module: "contador",
       label: "Equipe",

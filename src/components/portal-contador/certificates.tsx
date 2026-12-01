@@ -23,7 +23,7 @@ const onlyDigits = (v: string) => v.replace(/\D/g, "");
 const plusDays = (n: number) => dateKey(new Date(Date.now() + n * 86_400_000));
 
 /** Máscara de CPF ou CNPJ enquanto digita (o servidor confere os dígitos verificadores). */
-function maskDocument(value: string): string {
+export function maskDocument(value: string): string {
   const d = onlyDigits(value).slice(0, 14);
   if (d.length <= 11) {
     return d

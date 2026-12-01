@@ -6,8 +6,13 @@
 import { describe, expect, it } from "vitest";
 import { contractSnapshot } from "@/domain/contract-snapshot";
 import { CONTRACT_FIELDS, contractFieldValues } from "@/domain/contract-templates";
-import type { Contract, ProposalItem } from "@/domain/types";
+import type { Contract, ContractStatus, ProposalItem } from "@/domain/types";
 import { packagePartnerSaleSchema } from "@/server/products/schemas";
+import { effectiveSubmodules, SUBMODULE_BY_KEY } from "@/domain/partners/submodules";
+import { PARTNER_ROLES } from "@/domain/partners/types";
+import type { PermissionKey } from "@/domain/permissions";
+import { resolvePartnerPermissions } from "@/server/auth/permissions";
+import { SALE_STAGE_LABELS, saleStage } from "@/server/accountant-portal/sales";
 
 const plain: ProposalItem = { productId: "p_tef", productName: "TEF", quantity: 1, setupValue: 400, monthlyValue: 89, hardwareValue: 0, discountPct: 0 };
 const erp: ProposalItem = {
@@ -58,5 +63,42 @@ describe("configuração do pacote para o portal", () => {
     expect(packagePartnerSaleSchema.safeParse({ id: "pkg", enabled: false, contractProductId: null, maxDiscountPct: 0 }).success).toBe(true);
     expect(packagePartnerSaleSchema.safeParse({ id: "pkg", enabled: true, contractProductId: "p_erp", maxDiscountPct: 101 }).success).toBe(false);
     expect(packagePartnerSaleSchema.safeParse({ id: "pkg", enabled: true, contractProductId: "p_erp", maxDiscountPct: -1 }).success).toBe(false);
+  });
+});
+
+describe("Venda de sistemas no portal: acesso", () => {
+  const withSales = effectiveSubmodules(["escritorio", "carteira", "vendas"]);
+  const withoutCarteira = effectiveSubmodules(["escritorio", "vendas"]);
+  const can = (role: (typeof PARTNER_ROLES)[number], key: string, submodules = withSales) => resolvePartnerPermissions({ role, submodules }).has(key as PermissionKey);
+
+  it("o submódulo está disponível, desligado por padrão e depende da Carteira", () => {
+    expect(SUBMODULE_BY_KEY.get("vendas")).toMatchObject({ stage: "disponivel", defaultEnabled: false, dependsOn: ["carteira"] });
+    expect(withoutCarteira.has("vendas")).toBe(false);
+  });
+
+  it("veem as três funções; vendem responsável e operador; sem o submódulo (ou sem a Carteira), ninguém", () => {
+    for (const role of PARTNER_ROLES) {
+      expect(can(role, "contador.vendas.ver"), role).toBe(true);
+      expect(can(role, "contador.vendas.ver", withoutCarteira), role).toBe(false);
+    }
+    expect(can("responsavel", "contador.vendas.vender")).toBe(true);
+    expect(can("operador", "contador.vendas.vender")).toBe(true);
+    expect(can("consulta", "contador.vendas.vender")).toBe(false);
+  });
+});
+
+describe("Venda de sistemas no portal: etapa pela situação do contrato", () => {
+  it("toda situação do contrato vira uma etapa com rótulo", () => {
+    const all: ContractStatus[] = ["aguardando_contrato", "aguardando_assinatura", "assinado", "aguardando_pagamento", "pago", "pendencia", "liberado", "cancelado"];
+    for (const status of all) expect(SALE_STAGE_LABELS[saleStage(status)], status).toBeTruthy();
+    expect(["aguardando_contrato", "aguardando_assinatura", "aguardando_pagamento", "pago", "liberado", "cancelado", "pendencia"].map((s) => saleStage(s as never))).toEqual([
+      "preparacao",
+      "assinatura",
+      "pagamento",
+      "pagamento",
+      "implantacao",
+      "cancelada",
+      "preparacao",
+    ]);
   });
 });

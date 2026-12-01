@@ -245,6 +245,23 @@ export async function portalCertificateProducts(): Promise<Product[]> {
   return products.filter((p) => p.active && p.certificate && p.partnerSale?.enabled && p.setupPrice > 0).sort((a, b) => a.order - b.order);
 }
 
+// ---------------------------------------------------------------------------
+// Venda de sistemas (seção 7.9)
+// ---------------------------------------------------------------------------
+
+export interface SaleContractRecord {
+  /** SÓ SERVIDOR: quem chama monta a projeção (sem signatários, cobranças, dono interno ou notas). */
+  contract: Contract;
+  clientName: string;
+}
+
+/** Contratos que o escritório ativo vendeu pelo portal (sem as vendas de certificado, que têm a tela delas). */
+export async function officeSaleContracts(scope: PortalScope): Promise<SaleContractRecord[]> {
+  const contracts = (await list<Contract>(COLLECTIONS.contracts, { where: [["partnerOfficeId", "==", scope.officeId]] })).filter((c) => c.partnerOfficeId === scope.officeId && c.saleMode !== "venda_simples");
+  const clients = await getManyByIds<Client>(COLLECTIONS.clients, contracts.map((c) => c.clientId));
+  return contracts.map((contract) => ({ contract, clientName: clients.get(contract.clientId)?.tradeName ?? "Cliente" }));
+}
+
 /** Avisos da própria pessoa no escritório ativo (D-A5), do mais recente para o mais antigo. */
 export async function myNotices(scope: PortalScope, limit?: number): Promise<PartnerNotice[]> {
   const rows = await listOwn<PartnerNotice>(COLLECTIONS.partnerNotices, scope, [["partnerUserId", "==", scope.partnerUserId]]);
