@@ -21,5 +21,6 @@ Parceiros (cadastro, situação, submódulos, convites, carteira e histórico) e
 | [`evidencias/`](evidencias/) | Capturas do mock (JPEG leve), nomeadas pela tela e pelo estado. |
 
 Carteira entregue (`03`, seções 7.1 e 7.2: consulta, cadastro pelo contador, pedido de correção e regra de aceite) e
-Licenças entregue (`03`, seção 7.3) e Comissões entregue (`03`, seção 7.4: regras e motor no Interos, tela "Minhas
-comissões"; certificados esperam D1). Decisões da segunda rodada de 01/12/2026 em `03`, seção 4.1.
+Licenças entregue (`03`, seção 7.3), Comissões entregue (`03`, seção 7.4: regras e motor no Interos, tela "Minhas
+comissões"; certificados esperam D1) e Avisos do portal (`03`, seção 7.5, D-A5). Decisões da segunda rodada de
+01/12/2026 em `03`, seção 4.1.

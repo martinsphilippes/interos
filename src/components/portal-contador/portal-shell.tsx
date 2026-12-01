@@ -1,9 +1,9 @@
 "use client";
 
 /**
- * Shell do Portal do Contador: menu lateral (gaveta no celular), barra superior com o escritório ativo e o menu da
- * pessoa. Enxuto de propósito: sem busca global, presença, softphone nem notificações internas (docs/portal-contador,
- * 03-especificacao.md, seção 1.3). Só recebe o que o servidor já recortou para a pessoa (menu derivado das permissões
+ * Shell do Portal do Contador: menu lateral (gaveta no celular), barra superior com o escritório ativo, o sino dos
+ * avisos do portal (D-A5, seção 7.5) e o menu da pessoa. Enxuto de propósito: sem busca global, presença, softphone nem
+ * notificações internas (docs/portal-contador, 03-especificacao.md, seção 1.3). Só recebe o que o servidor já recortou para a pessoa (menu derivado das permissões
  * efetivas dela no escritório ativo).
  */
 import * as React from "react";
@@ -12,6 +12,7 @@ import { usePathname, useRouter } from "next/navigation";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import {
   BadgeCheck,
+  Bell,
   Briefcase,
   Building2,
   Check,
@@ -41,10 +42,13 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel,
 import { toast } from "@/components/ui/toast";
 import type { PortalNavSection } from "@/domain/partners/navigation";
 import type { OfficeOption } from "@/server/accountant-portal/offices";
+import type { PortalNoticeView } from "@/server/accountant-portal/notices";
+import { NoticeBell, type MarkNoticesRead } from "./notices";
 
 const PORTAL_HOME = "/portal-contador";
 
 const ICONS: Record<string, LucideIcon> = {
+  Bell,
   LayoutDashboard,
   Briefcase,
   UserCog,
@@ -75,6 +79,8 @@ export interface PortalShellProps {
   /** Escritórios que a pessoa pode abrir (o seletor aparece com mais de um). */
   offices: OfficeOption[];
   switchOffice: (input: { officeId: string }) => Promise<ActionResult<{ officeId: string }>>;
+  /** Avisos da pessoa no escritório ativo (o sino); ausente sem a tela de avisos. */
+  notices?: { unread: number; items: PortalNoticeView[]; markRead: MarkNoticesRead };
   children: React.ReactNode;
 }
 
@@ -269,7 +275,7 @@ function UserMenu({ userName, userEmail, roleLabel }: Pick<PortalShellProps, "us
   );
 }
 
-export function PortalShell({ officeId, officeName, userName, userEmail, roleLabel, sections, offices, switchOffice, children }: PortalShellProps) {
+export function PortalShell({ officeId, officeName, userName, userEmail, roleLabel, sections, offices, switchOffice, notices, children }: PortalShellProps) {
   const [mobileOpen, setMobileOpen] = React.useState(false);
   return (
     <div className="min-h-dvh bg-canvas">
@@ -294,7 +300,10 @@ export function PortalShell({ officeId, officeName, userName, userEmail, roleLab
             </button>
             <OfficeSwitcher officeId={officeId} officeName={officeName} offices={offices} switchOffice={switchOffice} />
           </div>
-          <UserMenu userName={userName} userEmail={userEmail} roleLabel={roleLabel} />
+          <div className="flex shrink-0 items-center gap-1">
+            {notices ? <NoticeBell unread={notices.unread} items={notices.items} markRead={notices.markRead} /> : null}
+            <UserMenu userName={userName} userEmail={userEmail} roleLabel={roleLabel} />
+          </div>
         </header>
         <main id="conteudo" className="flex flex-1 flex-col">
           {children}

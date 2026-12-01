@@ -1061,8 +1061,9 @@ que segue abaixo); cada submódulo entra num PR próprio, na ordem de D13.
   Postgres real), `partners.dbtest.ts` (cadastro, convite com login real, aceite, P1/P2, desligamento, carteira e
   regra 3, ações do portal, troca de escritório, janela de licenças e indicação gravada no lead), `licenses.test.ts`
   (situação, janela e resumo), `licenses.dbtest.ts` (licenças só da carteira do escritório, sem valores),
-  `commissions.test.ts` (grupos, rótulos e quem vê) e `commissions.dbtest.ts` (comissões só do escritório, sem dado
-  interno); o motor tem `tests/commissions/` (regras puras e ponta a ponta no banco).
+  `commissions.test.ts` (grupos, rótulos e quem vê), `commissions.dbtest.ts` (comissões só do escritório, sem dado
+  interno), `notices.test.ts` e `notices.dbtest.ts` (quem recebe, idempotência, leitura só dos próprios avisos e os
+  três gatilhos); o motor tem `tests/commissions/` (regras puras e ponta a ponta no banco).
 - **Comissões do escritório** (seção 7.4; D4 e D-C4): calculadas pelo motor de comissões (seção "Motor de
   comissões" acima), pagas por título com o escritório como fornecedor. Tela `/portal-contador/comissoes` (tela
   `contador.comissoes`, submódulo `comissoes`, responsável e operador): `commissionRecords` em `scope.ts` lê só as
@@ -1071,6 +1072,15 @@ que segue abaixo); cada submódulo entra num PR próprio, na ordem de D13.
   parcela, competência, valor, situação (`portalCommissionGroup` em `src/domain/partners/commissions.ts`: prevista, a
   receber, paga, cancelada) e datas — nunca base de cálculo, regra, contrato, vendedor ou título. Bloco na Visão geral
   pela mesma função.
+- **Avisos** (seção 7.5; decisão D-A5): coleção `partner_notices` (um aviso por evento e pessoa, id `noticeId`). O
+  serviço `noticeOffice` (`src/server/partners/notices.ts`) avisa cada pessoa com vínculo ativo que pode ver o assunto
+  (`NOTICE_REQUIRED_KEY` em `src/domain/partners/notices.ts`: a chave da tela, pela função e pelos submódulos) e manda
+  um e-mail ao endereço do escritório pelo `sendOrRecord` (um por evento; sem provedor, fica registrado na Central).
+  Gatilhos (`src/server/partners/notice-triggers.ts`): handlers de `partner.request_approved`/`_rejected` e de
+  `commission.released`/`.paid`/`.reversed` (só com escritório), e a varredura diária `avisos_portal` (licenças que
+  entraram em "a vencer", pela mesma leitura da tela, com um e-mail de resumo por escritório e dia). No portal: sino no
+  cabeçalho (layout) e `/portal-contador/avisos` (`contador.avisos`); "marcar como lido" muda só a leitura da pessoa
+  (`markMyNoticesRead` em `scope.ts`, `mutation: false`).
 - **Pré-requisito de produção**: nenhum escritório real com o acesso rápido ligado em produção. Cumprido: o titular o
   desligou em 29/11/2026 (`NEXT_PUBLIC_DEMO_MODE=false`; `docs/portal-contador/03-especificacao.md`, seção 1.3).
 
