@@ -356,6 +356,10 @@ ou não.
   certificados é o ERP (caminho a, com a API de certificados do ERP) ou o Interos (caminho b, com integração direta com
   a certificadora e sem depender do ERP)? A comissão de venda de certificado (D4) espera essa resposta, porque precisa
   da fonte das vendas.
+  **Decidido (01/12/2026, segunda rodada):** o certificado é vendido pelo Interos e pelo Portal do Contador, para quem
+  usa o ERP e para quem não usa; depois de paga a venda, validação e emissão ficam no Interos (fila da equipe de
+  certificação: agendamento, validação, protocolo, emissão, validade e aviso de renovação em 30, 15 e 7 dias). A
+  integração direta com a certificadora vem depois.
 
 **D2. Quem entra no portal.** O ERP tem a rede (Master, Regional, Revenda, Contador) com portal próprio em `/rede`, e
 nela o nível de cima lê certificados e vendas dos de baixo sem aceite. **Recomendo:** só escritórios contábeis nesta
@@ -418,12 +422,20 @@ com adaptador do ERP. **Preciso:** confirmação; se é outro serviço, onde est
 teste; data das credenciais de produção do ERP.
 **Direção (01/12/2026):** as regras do Notas são configuráveis no Interos, nada fixo no código — margem, teste grátis e
 até quando o acesso vale (D-N1 a D-N3) viram cadastro. Falta confirmar o que forma o produto "Notas" no catálogo.
+**Decidido (01/12/2026, segunda rodada):** o escritório vende os módulos do ERP (pacotes da Gestão de Produtos) e
+certificados digitais (por exemplo, o A1). O ganho do escritório é a comissão configurável (regras da seção 7.4), sobre
+o preço da tabela da Intercert; o escritório pode dar desconto até o limite configurado por produto (0% = sem
+desconto). Quem compra pelo portal e ainda não é cliente vira cliente na venda (sem duplicar pelo CPF/CNPJ) e entra
+na carteira do escritório.
 
 **D10. Pagamento e repasse.** Não há provedor integrado. O mock esconde uma tela completa de subconta Safe2Pay com split
 atrás do item "Minha Chave PIX", e o código dele cobra por boleto, PIX ou link do Safe2Pay. **Recomendo:** até a decisão, a venda de plano gera contrato e cobranças no Interos com
 baixa manual; o excedente do contador vira título a pagar ao escritório; a Chave PIX fica indisponível. **Preciso:** o
 provedor; quem recebe a mensalidade; como e quando o excedente chega ao escritório; como se valida o recebedor (mesmo
 CNPJ do escritório? quem pode trocar a conta?).
+**Decidido (01/12/2026, segunda rodada):** cobrança no Interos com baixa manual por enquanto; a Intercert cobra o
+cliente e paga a comissão do escritório por título (seção 7.4). Em seguida, integração com o Bradesco por API
+(boletos, recebimentos, conciliação e controle financeiro), depois de concluído o que está planejado para o portal.
 
 **D11. Assistente de IA.** O Interos chama a API da Anthropic sem saldo, créditos, medição nem histórico; o mock não
 tem IA de verdade (resposta fixa), anuncia 1 e 3 créditos mas cobra pelo custo da habilidade (5, 10, 3 ou 7; no código,
@@ -464,6 +476,9 @@ que exporte metadados sem tocar na chave privada; oferecer modelo e CSV. **Preci
 | D-C4 | Licença ativa = quando o ERP aplica a licença | Gatilho "licença aplicada pelo ERP" (seção 7.4) |
 | D1 | Explicação pedida (resposta na própria D1) | Aguardando: o sistema oficial dos certificados é o ERP ou o Interos? |
 | Acesso rápido | Desligar antes de tudo | Já estava desligado desde 29/11/2026 (seção 1.1) |
+| D1 (segunda rodada) | Certificado vendido pelo Interos e pelo portal, para quem usa o ERP ou não; validação e emissão no Interos | Módulo de certificados no Interos (fila, validade, renovação) |
+| D9 (segunda rodada) | O escritório vende módulos do ERP (pacotes da Gestão de Produtos) e certificados; ganha comissão configurável; desconto até o limite por produto; comprador novo vira cliente na venda | Venda pelo portal reaproveitando o caminho venda → contrato → cobrança → comissão |
+| D10 (segunda rodada) | Cobrança no Interos com baixa manual por enquanto | Depois: integração com o Bradesco por API (boletos, recebimentos, conciliação, controle financeiro) |
 
 ---
 
