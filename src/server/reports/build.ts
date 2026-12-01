@@ -6,7 +6,7 @@ import "server-only";
  * Nada de fórmula de indicador é refeito aqui; os volumes operacionais são contagens simples.
  */
 import { getReferenceGoals } from "@/server/kpis/reference-goals";
-import { list } from "@/server/db";
+import { getManyByIds, list } from "@/server/db";
 import { computeKpis, statusFor, type KpiResult } from "@/server/kpis/engine";
 import { loadDataBundle, type DataBundle } from "@/server/kpis/formulas";
 import { getCompanyScorecard } from "@/server/kpis/queries";
@@ -23,6 +23,7 @@ import { canSeeFinanceValues } from "@/server/finance/access";
 import { maskMoneyText } from "@/server/finance/redact";
 import { formatDateTime } from "@/lib/format";
 import { COMMISSION_STATUS_LABELS, PAYABLE_ORIGIN_LABELS, PAYABLE_STATUS_LABELS, payableCategoryLabel } from "@/domain/commissions";
+import type { PartnerOffice } from "@/domain/partners/types";
 import { can } from "@/server/auth/permissions";
 import { resolveDataScope, scopeAllows, type DataScope } from "@/server/auth/scope";
 import type { PermissionKey } from "@/domain/permissions";
@@ -666,14 +667,17 @@ async function buildCommissions(months: Period[], filters: ReportFilters, bundle
     COLLECTIONS.commissions,
     filters.colaborador ? { where: [["userId", "==", filters.colaborador]] } : allowedUserIds ? { where: [["userId", "in", allowedUserIds]] } : {},
   );
+  // Comissão de escritório parceiro (D4): só na visão de todas; o beneficiário é o escritório.
+  const offices = await getManyByIds<PartnerOffice>(COLLECTIONS.partnerOffices, commissions.map((c) => c.officeId ?? ""));
+  const beneficiary = (c: Commission) => (c.officeId ? `Escritório ${offices.get(c.officeId)?.name ?? "parceiro"}` : userName(bundle, c.userId));
   return commissions
     .filter((c) => keys.has(c.competence))
     .filter((c) => !allowedUserIds || allowedUserIds.includes(c.userId))
     .filter((c) => (!filters.cliente || c.clientId === filters.cliente) && (!filters.produto || c.productId === filters.produto) && (!filters.status || c.status === filters.status))
-    .sort((a, b) => a.competence.localeCompare(b.competence) || (userName(bundle, a.userId) ?? "").localeCompare(userName(bundle, b.userId) ?? "", "pt-BR"))
+    .sort((a, b) => a.competence.localeCompare(b.competence) || (beneficiary(a) ?? "").localeCompare(beneficiary(b) ?? "", "pt-BR"))
     .map((c) => ({
       cells: {
-        colaborador: userName(bundle, c.userId),
+        colaborador: beneficiary(c),
         cliente: clientName(bundle, c.clientId),
         produto: (c.productId && products.get(c.productId)?.name) || null,
         tipo: REVENUE_LABELS[c.revenueType] ?? c.revenueType,

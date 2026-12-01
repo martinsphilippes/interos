@@ -165,8 +165,9 @@ export async function createTask(input: unknown): Promise<ActionResult<{ id: str
 ## Motor de comissões (v2, `src/server/commissions/*`)
 - Regras (`commission_rules`) com precedência **contrato > vendedor > produto/categoria > padrão > Product.commission**;
   gatilhos (`venda`, `contrato_assinado`, `primeiro_pagamento`, `pagamento`, `permanencia`,
-  `pagamento_e_permanencia`, `mensalidade_n`), base contratado/recebido, carência, competências recorrentes, vigência,
-  `overridesDefault` e motivo obrigatório em exceção por contrato. Regras antigas valem como "padrão".
+  `pagamento_e_permanencia`, `mensalidade_n`, `licenca_aplicada`), base contratado/recebido, carência, competências
+  recorrentes, vigência, teto por contrato (`maxAmount`), `overridesDefault` e motivo obrigatório em exceção por
+  contrato. Regras antigas valem como "padrão".
 - Comissão = documento por `sourceKey` (`contractId|revenueType|productId[#n]|slot|ruleId`), id determinístico
   `com_<sha1>` criado com `createIfAbsent` (nunca duplica), código COM-AAAA-NNNNN, `ruleSnapshot` congelado e
   `calc.steps` (memória de cálculo). Ciclo: `prevista → em_carencia | aguardando_recebimento → liberada ("Elegível")
@@ -177,6 +178,17 @@ export async function createTask(input: unknown): Promise<ActionResult<{ id: str
 - Visibilidade no servidor (`permissions.ts`): financeiro/admin/diretoria veem tudo; gestor, a equipe
   (`getPerformanceAccess`); vendedor, só as próprias — vale para /financeiro/comissoes, relatório e o bloco
   "Minhas comissões" do Meu Desempenho (`getUserCommissionsDigest`).
+- **Escritório parceiro (Portal do Contador, D4; `docs/portal-contador/03-especificacao.md`, seção 7.4)**: família
+  própria de regras — abrangências `parceiro` (todos os escritórios) e `escritorio` (exceção, `officeId`), com a
+  mesma composição — que nunca se mistura com a de vendedor; `Product.commission` só vale para vendedor. A indicação
+  vem do cadastro aprovado do escritório (`lead.partnerReferral`); o contrato da venda desse lead gera também as
+  comissões do escritório (`officeId`, `userId` vazio, chave `...|ruleId|esc:<escritório>`), no mesmo ciclo. Gatilho
+  `licenca_aplicada` (D-C4): a primeira alteração de módulos aplicada pelo ERP para o cliente (`erp_change_requests`,
+  ambiente ligado), com o handler de `erp.license_changed` (`reconcileClientCommissions`). Teto por contrato
+  (`maxAmount`, `capAmounts`) para qualquer regra. Escritório encerrado: pendentes canceladas. O título vai para o
+  escritório como fornecedor (`ensurePartnerOfficeSupplier`: mesmo CNPJ reaproveitado, senão `sup_parceiro_<id>`;
+  `partner_offices.supplierId`), categoria `comissao_parceiro`. Visibilidade pelo dono `commissionOwnerId`
+  (`escritorio:<id>`): só a visão "todas" (Financeiro) inclui a do escritório; vendedor e gestor de vendas nunca.
 
 ## Boleto, baixa bancária, estorno e régua (etapa 4, `src/server/finance/*`)
 - **Boleto (D20)**: `Billing` ganhou campos opcionais `provider`, `externalId`, `chargeStatus`, `paymentUrl`, `boleto`
@@ -1049,8 +1061,10 @@ que segue abaixo); cada submódulo entra num PR próprio, na ordem de D13.
   Postgres real), `partners.dbtest.ts` (cadastro, convite com login real, aceite, P1/P2, desligamento, carteira e
   regra 3, ações do portal, troca de escritório e janela de licenças), `licenses.test.ts` (situação, janela e resumo)
   e `licenses.dbtest.ts` (licenças só da carteira do escritório, sem valores).
-- **Pré-requisito de produção**: nenhum escritório real antes de desligar o acesso rápido em produção (o resto do
-  Interos ainda está aberto a visitantes; `docs/portal-contador/03-especificacao.md`, seção 1.3).
+- **Comissões do escritório** (seção 7.4; D4 e D-C4): calculadas pelo motor de comissões (seção "Motor de
+  comissões" acima), pagas por título com o escritório como fornecedor; a tela do portal vem no PR seguinte.
+- **Pré-requisito de produção**: nenhum escritório real com o acesso rápido ligado em produção. Cumprido: o titular o
+  desligou em 29/11/2026 (`NEXT_PUBLIC_DEMO_MODE=false`; `docs/portal-contador/03-especificacao.md`, seção 1.3).
 
 ## Assinatura eletrônica (Clicksign, `src/server/finance/{contract-templates,contract-document,docx,signature-inbox,signature-clicksign,signature-webhook}.ts`, `/financeiro/assinaturas`)
 

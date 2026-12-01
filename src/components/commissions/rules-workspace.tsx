@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { CalendarDays, History, Package, Pencil, Plus, Power, PowerOff, Scale, UserRound } from "lucide-react";
+import { Briefcase, Building2, CalendarDays, History, Package, Pencil, Plus, Power, PowerOff, Scale, UserRound } from "lucide-react";
 import type { RuleRow, RulesWorkspace } from "@/server/commissions/queries";
 import { saveCommissionPaymentDayAction, saveCommissionRuleAction, setCommissionRuleActiveAction } from "@/server/commissions/actions";
 import { COMMISSION_BASE_LABELS, COMMISSION_REVENUE_LABELS, COMMISSION_SCOPE_LABELS, COMMISSION_TRIGGER_LABELS } from "@/domain/commissions";
@@ -27,10 +27,23 @@ const SECTIONS: { scope: Scope; title: string; description: string; icon: React.
   { scope: "contrato", title: "Exceções por contrato", description: "Valem só para o contrato indicado e têm precedência sobre todas as outras. Exigem motivo.", icon: <Scale className="size-4 text-muted" /> },
   { scope: "vendedor", title: "Regras por vendedor", description: "Valem para as vendas do vendedor (opcionalmente só para um produto ou categoria).", icon: <UserRound className="size-4 text-muted" /> },
   { scope: "padrao", title: "Regras padrão", description: "Valem para todos os vendedores quando não há regra mais específica.", icon: <Package className="size-4 text-muted" /> },
+  {
+    scope: "escritorio",
+    title: "Exceções por escritório parceiro",
+    description: "Valem só para o escritório indicado (Portal do Contador) e têm precedência sobre a regra de todos os escritórios.",
+    icon: <Briefcase className="size-4 text-muted" />,
+  },
+  {
+    scope: "parceiro",
+    title: "Escritórios parceiros",
+    description: "Comissão do escritório que indicou o cliente (cadastro aprovado no Portal do Contador). Não vale para vendedor; sem regra aqui, o escritório não recebe.",
+    icon: <Building2 className="size-4 text-muted" />,
+  },
 ];
 
 const TRIGGERS = Object.keys(COMMISSION_TRIGGER_LABELS) as CommissionTrigger[];
-const RECURRING: CommissionTrigger[] = ["pagamento", "pagamento_e_permanencia", "mensalidade_n"];
+const RECURRING: CommissionTrigger[] = ["pagamento", "pagamento_e_permanencia", "mensalidade_n", "licenca_aplicada"];
+const isPartnerScope = (scope: Scope) => scope === "parceiro" || scope === "escritorio";
 
 const emptyForm = (scope: Scope = "padrao"): Form => ({
   id: "",
@@ -45,6 +58,7 @@ const emptyForm = (scope: Scope = "padrao"): Form => ({
   recurringCompetences: 12,
   releaseInstallment: 1,
   overridesDefault: true,
+  maxAmount: null,
   active: true,
 });
 
@@ -259,6 +273,7 @@ function RuleDialog({ initial, ws, onClose }: { initial: Form; ws: RulesWorkspac
   const id = React.useId();
   const [f, setF] = React.useState<Form>(initial);
   const [competencesText, setCompetencesText] = React.useState(initial.recurringCompetences === null ? "" : String(initial.recurringCompetences));
+  const [capText, setCapText] = React.useState(initial.maxAmount === null ? "" : String(initial.maxAmount));
   const { pending, run } = useFinanceAction();
   const set = <K extends keyof Form>(key: K, value: Form[K]) => setF((prev) => ({ ...prev, [key]: value }));
   const recurring = f.revenueType === "recorrencia";
@@ -272,6 +287,8 @@ function RuleDialog({ initial, ws, onClose }: { initial: Form; ws: RulesWorkspac
       id: f.id || undefined,
       userId: f.scope === "vendedor" ? f.userId : undefined,
       contractId: f.scope === "contrato" ? f.contractId : undefined,
+      officeId: f.scope === "escritorio" ? f.officeId : undefined,
+      maxAmount: capText.trim() ? Number(capText) : null,
       trigger: recurring && !RECURRING.includes(f.trigger) ? "pagamento" : f.trigger,
       recurringCompetences: recurring ? (competencesText.trim() ? Number(competencesText) : null) : null,
       releaseInstallment: Number(f.releaseInstallment) || 1,
@@ -288,20 +305,30 @@ function RuleDialog({ initial, ws, onClose }: { initial: Form; ws: RulesWorkspac
         <form onSubmit={submit} className="contents">
           <DialogHeader>
             <DialogTitle>{editingExisting ? "Editar regra de comissão" : "Nova regra de comissão"}</DialogTitle>
-            <DialogDescription>Precedência: exceção do contrato → regra do vendedor → regra do produto → padrão. Comissões já elegíveis ou pagas não mudam.</DialogDescription>
+            <DialogDescription>
+              {isPartnerScope(f.scope)
+                ? "Escritórios parceiros: exceção do escritório → todos os escritórios (produto, depois categoria, depois geral). Regras de vendedor não valem para escritório. Comissões já elegíveis ou pagas não mudam."
+                : "Precedência: exceção do contrato → regra do vendedor → regra do produto → padrão. Comissões já elegíveis ou pagas não mudam."}
+            </DialogDescription>
           </DialogHeader>
           <DialogBody className="grid gap-4 sm:grid-cols-2">
             <FormField label="Nome" htmlFor={`${id}-nome`} required className="sm:col-span-2">
-              <Input id={`${id}-nome`} value={f.name} onChange={(e) => set("name", e.target.value)} placeholder="Ex.: Vinícius — adesão 10% no recebimento" />
+              <Input id={`${id}-nome`} value={f.name} onChange={(e) => set("name", e.target.value)} placeholder={isPartnerScope(f.scope) ? "Ex.: Escritórios — 10% da mensalidade na licença aplicada" : "Ex.: Vinícius — adesão 10% no recebimento"} />
             </FormField>
             <FormField label="Abrangência" htmlFor={`${id}-escopo`} required>
               <Select id={`${id}-escopo`} value={f.scope} onChange={(e) => set("scope", e.target.value as Scope)} disabled={editingExisting}>
                 <option value="padrao">{COMMISSION_SCOPE_LABELS.padrao}</option>
                 <option value="vendedor">{COMMISSION_SCOPE_LABELS.vendedor}</option>
                 {ws.can.exception || f.scope === "contrato" ? <option value="contrato">{COMMISSION_SCOPE_LABELS.contrato}</option> : null}
+                <option value="parceiro">{COMMISSION_SCOPE_LABELS.parceiro}</option>
+                <option value="escritorio">{COMMISSION_SCOPE_LABELS.escritorio}</option>
               </Select>
             </FormField>
-            {f.scope === "vendedor" ? (
+            {f.scope === "escritorio" ? (
+              <FormField label="Escritório parceiro" htmlFor={`${id}-escritorio`} required>
+                <Select id={`${id}-escritorio`} value={f.officeId ?? ""} onChange={(e) => set("officeId", e.target.value || undefined)} placeholder="Escolha" options={ws.options.offices} disabled={editingExisting} />
+              </FormField>
+            ) : f.scope === "vendedor" ? (
               <FormField label="Vendedor" htmlFor={`${id}-vendedor`} required>
                 <Select id={`${id}-vendedor`} value={f.userId ?? ""} onChange={(e) => set("userId", e.target.value || undefined)} placeholder="Escolha" options={ws.options.sellers} />
               </FormField>
@@ -363,6 +390,9 @@ function RuleDialog({ initial, ws, onClose }: { initial: Form; ws: RulesWorkspac
             ) : null}
             <FormField label="Carência (dias)" htmlFor={`${id}-carencia`} hint="Contada do início do contrato; 0 = sem carência">
               <Input id={`${id}-carencia`} type="number" inputMode="numeric" min={0} max={730} value={String(f.minTenureDays)} onChange={(e) => set("minTenureDays", Number(e.target.value))} />
+            </FormField>
+            <FormField label="Teto por contrato (R$)" htmlFor={`${id}-teto`} hint="Soma máxima desta regra em cada contrato. Vazio = sem teto">
+              <Input id={`${id}-teto`} type="number" inputMode="decimal" min={0} step="0.01" value={capText} onChange={(e) => setCapText(e.target.value)} placeholder="Sem teto" />
             </FormField>
             {f.scope !== "contrato" ? (
               <>

@@ -10,6 +10,7 @@ import { auditChanges, describeChanges, hasChanges } from "@/server/audit";
 import { formatCurrency, formatDate } from "@/lib/format";
 import { COMMISSION_PENDING_STATUSES, COMMISSION_STATUS_LABELS } from "@/domain/commissions";
 import { COLLECTIONS, type Commission, type CommissionRule, type Contract, type Payable, type Product, type Settings, type User, type UserRef } from "@/domain/types";
+import type { PartnerOffice } from "@/domain/partners/types";
 import { SETTING_DESCRIPTIONS } from "@/server/admin/schemas";
 import { reconcileCommissions } from "./engine";
 import { cancelPayable, commissionPayableSchedule, ensurePayableForCommission, getCommissionPaymentSettings } from "./payables";
@@ -22,6 +23,7 @@ const RULE_FIELDS = [
   "scope",
   "userId",
   "contractId",
+  "officeId",
   "revenueType",
   "productId",
   "productCategory",
@@ -35,6 +37,7 @@ const RULE_FIELDS = [
   "validFrom",
   "validTo",
   "overridesDefault",
+  "maxAmount",
   "reason",
   "active",
 ] as const satisfies readonly (keyof CommissionRule)[];
@@ -44,6 +47,7 @@ export const RULE_FIELD_LABELS: Record<string, string> = {
   scope: "Abrangência",
   userId: "Vendedor",
   contractId: "Contrato",
+  officeId: "Escritório parceiro",
   revenueType: "Tipo de receita",
   productId: "Produto",
   productCategory: "Categoria",
@@ -57,6 +61,7 @@ export const RULE_FIELD_LABELS: Record<string, string> = {
   validFrom: "Vigência (início)",
   validTo: "Vigência (fim)",
   overridesDefault: "Substitui a padrão",
+  maxAmount: "Teto por contrato",
   reason: "Motivo",
   active: "Ativa",
 };
@@ -77,10 +82,11 @@ async function recalcAfterRuleChange(rule: Pick<CommissionRule, "contractId" | "
 }
 
 export async function saveCommissionRule(input: RuleInput, actor: UserRef): Promise<{ rule: CommissionRule; created: boolean }> {
-  const [contract, seller, product] = await Promise.all([
+  const [contract, seller, product, office] = await Promise.all([
     input.scope === "contrato" && input.contractId ? getById<Contract>(COLLECTIONS.contracts, input.contractId) : Promise.resolve(null),
     input.scope === "vendedor" && input.userId ? getById<User>(COLLECTIONS.users, input.userId) : Promise.resolve(null),
     input.productId ? getById<Product>(COLLECTIONS.products, input.productId) : Promise.resolve(null),
+    input.scope === "escritorio" && input.officeId ? getById<PartnerOffice>(COLLECTIONS.partnerOffices, input.officeId) : Promise.resolve(null),
   ]);
   if (input.scope === "contrato") {
     if (!contract) throw new Error("Contrato da exceção não encontrado");
@@ -88,6 +94,7 @@ export async function saveCommissionRule(input: RuleInput, actor: UserRef): Prom
     if (!contract.sellerId && !contract.opportunityId) throw new Error("Este contrato não veio de uma venda (sem vendedor): não gera comissão");
   }
   if (input.scope === "vendedor" && !seller) throw new Error("Vendedor não encontrado");
+  if (input.scope === "escritorio" && !office) throw new Error("Escritório parceiro não encontrado");
   if (input.productId && !product) throw new Error("Produto não encontrado");
 
   const data: Omit<CommissionRule, "id" | "organizationId" | "createdAt" | "updatedAt"> = {
@@ -95,6 +102,7 @@ export async function saveCommissionRule(input: RuleInput, actor: UserRef): Prom
     scope: input.scope,
     userId: input.scope === "vendedor" ? input.userId : undefined,
     contractId: input.scope === "contrato" ? input.contractId : undefined,
+    officeId: input.scope === "escritorio" ? input.officeId : undefined,
     clientId: contract?.clientId,
     revenueType: input.revenueType,
     productId: input.productId,
@@ -110,6 +118,7 @@ export async function saveCommissionRule(input: RuleInput, actor: UserRef): Prom
     validFrom: input.scope === "contrato" ? undefined : input.validFrom,
     validTo: input.scope === "contrato" ? undefined : input.validTo,
     overridesDefault: input.overridesDefault,
+    maxAmount: input.maxAmount ?? undefined,
     reason: input.reason,
     active: input.active,
   };
@@ -156,7 +165,7 @@ async function emitRuleEvent(action: "created" | "updated" | "activated" | "deac
     title: `${kind} ${verb}: ${rule.name}`,
     description: action === "created" ? audit.reason : [describeChanges(audit, RULE_FIELD_LABELS), audit.reason ? `motivo: ${audit.reason}` : null].filter(Boolean).join(" · "),
     department: "financeiro",
-    payload: { ruleId: rule.id, action, scope: rule.scope ?? "padrao", contractId: rule.contractId, userId: rule.userId, ...audit },
+    payload: { ruleId: rule.id, action, scope: rule.scope ?? "padrao", contractId: rule.contractId, userId: rule.userId, officeId: rule.officeId, ...audit },
     timeline: false,
   });
 }

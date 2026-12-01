@@ -21,5 +21,5 @@ Parceiros (cadastro, situação, submódulos, convites, carteira e histórico) e
 | [`evidencias/`](evidencias/) | Capturas do mock (JPEG leve), nomeadas pela tela e pelo estado. |
 
 Carteira entregue (`03`, seções 7.1 e 7.2: consulta, cadastro pelo contador, pedido de correção e regra de aceite) e
-Licenças entregue (`03`, seção 7.3). Próximo na ordem de D13: Comissões, que depende da decisão D4; os seguintes
-dependem de decisões e de rotas do ERP (`03`, seções 4, 5 e 8).
+Licenças entregue (`03`, seção 7.3). Em andamento: Comissões (`03`, seção 7.4; D4 decidida em 01/12/2026) — primeiro
+as regras e o motor no Interos, depois a tela do portal. Decisões da segunda rodada de 01/12/2026 em `03`, seção 4.1.

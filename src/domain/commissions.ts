@@ -60,6 +60,7 @@ export const COMMISSION_TRIGGER_LABELS: Record<CommissionTrigger, string> = {
   permanencia: "Após a carência (permanência)",
   pagamento_e_permanencia: "Recebimento + carência",
   mensalidade_n: "Na N-ésima mensalidade paga",
+  licenca_aplicada: "Na licença aplicada pelo ERP",
 };
 
 /** Gatilho por extenso com o número da mensalidade ("Na 3ª mensalidade paga"). */
@@ -69,17 +70,38 @@ export function commissionTriggerText(trigger: CommissionTrigger, releaseInstall
 
 export const COMMISSION_BASE_LABELS: Record<CommissionBaseSource, string> = { contratado: "Valor contratado", recebido: "Valor recebido" };
 
-export const COMMISSION_SCOPE_LABELS: Record<CommissionRuleScope | "produto", string> = { padrao: "Padrão", vendedor: "Por vendedor", contrato: "Exceção por contrato", produto: "Padrão do produto" };
+export const COMMISSION_SCOPE_LABELS: Record<CommissionRuleScope | "produto", string> = {
+  padrao: "Padrão",
+  vendedor: "Por vendedor",
+  contrato: "Exceção por contrato",
+  produto: "Padrão do produto",
+  parceiro: "Todos os escritórios",
+  escritorio: "Exceção por escritório",
+};
+
+/** Abrangências das regras de escritório parceiro (Portal do Contador, D4); as demais são de vendedor. */
+export const PARTNER_RULE_SCOPES: readonly CommissionRuleScope[] = ["parceiro", "escritorio"];
+export const isPartnerRuleScope = (scope: CommissionRuleScope | "produto"): boolean => scope === "parceiro" || scope === "escritorio";
+
+/** Comissão de escritório parceiro (beneficiário `officeId`, sem vendedor). */
+export const isPartnerCommission = (c: { officeId?: string }): boolean => Boolean(c.officeId);
+
+/**
+ * Dono da comissão para visibilidade e filtros: o vendedor, ou `escritorio:<id>` na comissão de escritório parceiro.
+ * Visão "todas" (Financeiro) inclui as de escritório; equipe e próprias (vendedor, gestor de vendas) nunca as incluem.
+ */
+export const commissionOwnerId = (c: { userId: string; officeId?: string }): string => (c.officeId ? `escritorio:${c.officeId}` : c.userId);
 
 export const PAYABLE_STATUSES: PayableStatus[] = ["previsto", "aprovado", "a_pagar", "pago", "cancelado"];
 export const PAYABLE_STATUS_LABELS: Record<PayableStatus, string> = { previsto: "Previsto", aprovado: "Aprovado", a_pagar: "A pagar", pago: "Pago", cancelado: "Cancelado" };
 export const PAYABLE_STATUS_VARIANT: Record<PayableStatus, Variant> = { previsto: "muted", aprovado: "info", a_pagar: "warning", pago: "success", cancelado: "muted" };
 
 /** Categorias fixas do circuito (sempre válidas). As demais vêm do setting `contas_a_pagar`. */
-export const PAYABLE_CATEGORIES: PayableCategory[] = ["comissao_comercial", "bonus", "outros", "estorno_comissao"];
+export const PAYABLE_CATEGORIES: PayableCategory[] = ["comissao_comercial", "comissao_parceiro", "bonus", "outros", "estorno_comissao"];
 /** Rótulos das categorias conhecidas (fixas + gerais propostas). Categoria desconhecida: `payableCategoryLabel`. */
 export const PAYABLE_CATEGORY_LABELS: Record<string, string> = {
   comissao_comercial: "Comissão comercial",
+  comissao_parceiro: "Comissão de parceiro",
   bonus: "Bônus",
   outros: "Outros",
   estorno_comissao: "Estorno de comissão",

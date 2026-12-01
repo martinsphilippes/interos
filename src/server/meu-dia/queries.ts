@@ -1166,7 +1166,7 @@ export async function getMeuDia(user: CurrentUser, requestedScope: MeuDiaScope =
         .map((c) => ({
           id: `comissao:${c.id}`,
           kind: "comissao",
-          title: `${c.code ?? c.id} · ${nameOf(c.userId) ?? "Vendedor"}`,
+          title: `${c.code ?? c.id} · ${c.officeId ? "Escritório parceiro" : (nameOf(c.userId) ?? "Vendedor")}`,
           detail: `Elegível sem título a pagar${c.productName ? ` · ${c.productName}` : ""}`,
           amount: c.amount,
           dueAt: c.eligibleAt,

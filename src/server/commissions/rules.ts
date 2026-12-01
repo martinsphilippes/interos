@@ -9,6 +9,13 @@
  * mais específico substitui as de baixo; uma regra com `overridesDefault: false` SOMA-SE às de baixo (composição).
  * Tipos de receita diferentes resolvem independentemente (ex.: exceção só para adesão + padrão na recorrência).
  *
+ * Escritório parceiro (Portal do Contador, D4): família própria de regras — exceção do escritório > todos os
+ * escritórios (+produto/categoria) — com a mesma composição. As famílias nunca se misturam (regra de vendedor não vale
+ * para escritório e vice-versa) e o padrão do cadastro do produto só vale para vendedor.
+ *
+ * Teto por contrato (`maxAmount`, qualquer família): `capAmounts` distribui o que resta do teto entre as parcelas
+ * pendentes, na ordem delas, depois de descontar as já adquiridas.
+ *
  * Parcelas (chave de idempotência contractId|revenueType|productId|slot|ruleId):
  * - adesão: "s1" (base contratada: adesão total do item, liberada com o recebimento da 1ª parcela) ou "s1".."sN"
  *   (base recebida com adesão parcelada: proporcional a cada parcela paga);
@@ -20,7 +27,7 @@
  */
 import { dateKey, formatCurrency, formatDate } from "@/lib/format";
 import { splitInstallments, type EffectiveContractItem } from "@/domain/sale-closing";
-import { COMMISSION_BASE_LABELS, COMMISSION_REVENUE_LABELS, COMMISSION_SCOPE_LABELS, commissionTriggerText } from "@/domain/commissions";
+import { COMMISSION_BASE_LABELS, COMMISSION_REVENUE_LABELS, COMMISSION_SCOPE_LABELS, commissionTriggerText, isPartnerRuleScope } from "@/domain/commissions";
 import type {
   Billing,
   CommissionCalcStep,
@@ -45,8 +52,8 @@ export function isLegacyRule(rule: Pick<CommissionRule, "trigger" | "scope" | "b
   return rule.trigger === undefined && rule.scope === undefined && rule.baseSource === undefined && rule.recurringCompetences === undefined;
 }
 
-export function ruleScope(rule: Pick<CommissionRule, "scope" | "contractId" | "userId">): CommissionRuleScope {
-  return rule.scope ?? (rule.contractId ? "contrato" : rule.userId ? "vendedor" : "padrao");
+export function ruleScope(rule: Pick<CommissionRule, "scope" | "contractId" | "userId"> & { officeId?: string }): CommissionRuleScope {
+  return rule.scope ?? (rule.contractId ? "contrato" : rule.userId ? "vendedor" : rule.officeId ? "escritorio" : "padrao");
 }
 
 /** Gatilho da regra; regras antigas: venda → venda, contrato_assinado → contrato_assinado, pagamento/parcela → pagamento. */
@@ -84,9 +91,11 @@ export function snapshotRule(rule: CommissionRule): CommissionRuleSnapshot {
     overridesDefault: rule.overridesDefault !== false,
     userId: rule.userId,
     contractId: rule.contractId,
+    officeId: rule.officeId,
     productId: rule.productId,
     productCategory: rule.productCategory,
     reason: rule.reason,
+    maxAmount: rule.maxAmount && rule.maxAmount > 0 ? round2(rule.maxAmount) : null,
     source: "regra",
   };
 }
@@ -122,6 +131,10 @@ export function productDefaultSnapshot(product: Product, revenueType: Commission
 
 export interface RuleContext {
   contractId: string;
+  /** Quem recebe: vendedor (padrão) ou escritório parceiro (D4). Cada um só enxerga a própria família de regras. */
+  beneficiary?: "vendedor" | "escritorio";
+  /** Escritório parceiro (beneficiary "escritorio"). */
+  officeId?: string;
   sellerId?: string;
   productId: string;
   productCategory?: string;
@@ -133,6 +146,9 @@ export interface RuleContext {
 export function ruleMatches(rule: CommissionRule, ctx: RuleContext): boolean {
   if (!rule.active || rule.revenueType !== ctx.revenueType) return false;
   const scope = ruleScope(rule);
+  // Famílias separadas: regra de escritório só para escritório; regra de vendedor só para vendedor.
+  if (isPartnerRuleScope(scope) !== (ctx.beneficiary === "escritorio")) return false;
+  if (scope === "escritorio" && (!ctx.officeId || rule.officeId !== ctx.officeId)) return false;
   if (scope === "contrato") {
     if (rule.contractId !== ctx.contractId) return false;
   } else {
@@ -145,11 +161,11 @@ export function ruleMatches(rule: CommissionRule, ctx: RuleContext): boolean {
   return true;
 }
 
-/** 0 = contrato, 1 = vendedor, 2 = produto/categoria, 3 = padrão. */
+/** 0 = contrato, 1 = vendedor ou escritório (exceção), 2 = produto/categoria, 3 = padrão (ou todos os escritórios). */
 function ruleLevel(rule: CommissionRule): number {
   const scope = ruleScope(rule);
   if (scope === "contrato") return 0;
-  if (scope === "vendedor") return 1;
+  if (scope === "vendedor" || scope === "escritorio") return 1;
   return rule.productId || rule.productCategory ? 2 : 3;
 }
 
@@ -169,7 +185,8 @@ export function resolveRules(rules: CommissionRule[], ctx: RuleContext, product:
       return out;
     }
   }
-  const fallback = product ? productDefaultSnapshot(product, ctx.revenueType) : null;
+  // O padrão do cadastro do produto é comissão de vendedor: escritório sem regra própria não recebe.
+  const fallback = product && ctx.beneficiary !== "escritorio" ? productDefaultSnapshot(product, ctx.revenueType) : null;
   if (fallback) out.push(fallback);
   return out;
 }
@@ -378,6 +395,8 @@ export interface EvaluateInput {
   /** Data da venda (ISO). */
   saleDate: string;
   now: Date;
+  /** Primeira licença aplicada pelo ERP para a empresa do cliente (gatilho "licenca_aplicada", D-C4). */
+  licenseAppliedAt?: string;
 }
 
 export function evaluateSlot(input: EvaluateInput): SlotEvaluation {
@@ -443,6 +462,10 @@ export function evaluateSlot(input: EvaluateInput): SlotEvaluation {
       waiting = gate ? `pagamento da ${nth}ª mensalidade (vence ${formatDate(gate.dueDate)})` : `pagamento da ${nth}ª mensalidade (cobrança ainda não gerada${expectedAt ? `; previsão ${formatDate(expectedAt)}` : ""})`;
       awaitingPayment = isOverdue(gate, today);
     }
+  } else if (trigger === "licenca_aplicada") {
+    // D-C4: a primeira alteração de módulos confirmada pelo ERP para a empresa do cliente.
+    if (input.licenseAppliedAt) triggeredAt = input.licenseAppliedAt;
+    else waiting = "licença aplicada pelo ERP (empresa do cliente no ERP)";
   } else if (trigger === "primeiro_pagamento") {
     const firstPaid = billings.filter((b) => b.status === "paga" && b.paidAt).sort((a, b) => a.paidAt!.localeCompare(b.paidAt!))[0];
     if (firstPaid) triggeredAt = firstPaid.paidAt;
@@ -496,13 +519,34 @@ export function evaluateSlot(input: EvaluateInput): SlotEvaluation {
 }
 
 /** Descrição curta da regra para listas ("10% sobre o recebido · no recebimento · 12 competências · carência 30 dias"). */
-export function describeSnapshot(rule: Pick<CommissionRuleSnapshot, "mode" | "value" | "trigger" | "baseSource" | "minTenureDays" | "recurringCompetences" | "releaseInstallment" | "revenueType">): string {
+export function describeSnapshot(rule: Pick<CommissionRuleSnapshot, "mode" | "value" | "trigger" | "baseSource" | "minTenureDays" | "recurringCompetences" | "releaseInstallment" | "revenueType" | "maxAmount">): string {
   const value = rule.mode === "percentual" ? `${pct(rule.value)} sobre o ${rule.baseSource === "recebido" ? "recebido" : "contratado"}` : `${formatCurrency(rule.value)} fixo por unidade`;
-  const parts = [value, commissionTriggerText(rule.trigger, rule.releaseInstallment).toLowerCase()];
+  const trigger = commissionTriggerText(rule.trigger, rule.releaseInstallment);
+  // Só a inicial em minúscula ("na licença aplicada pelo ERP" mantém a sigla).
+  const parts = [value, trigger.charAt(0).toLowerCase() + trigger.slice(1)];
   if (rule.revenueType === "recorrencia") {
     const from = rule.releaseInstallment > 1 ? ` a partir da ${rule.releaseInstallment}ª` : "";
     parts.push(rule.recurringCompetences === null ? `enquanto ativo${from}` : rule.recurringCompetences === 1 ? `1 competência (${rule.releaseInstallment}ª mensalidade)` : `${rule.recurringCompetences} competências${from}`);
   }
   if (rule.minTenureDays > 0) parts.push(`carência de ${rule.minTenureDays} dias`);
+  if (rule.maxAmount) parts.push(`teto de ${formatCurrency(rule.maxAmount)} por contrato`);
   return parts.join(" · ");
+}
+
+// ---------------------------------------------------------------------------
+// Teto por contrato
+// ---------------------------------------------------------------------------
+
+/**
+ * Teto por contrato de uma regra: `earned` (já adquiridas: elegíveis, com título, pagas ou bloqueadas) consome o teto
+ * primeiro; as pendentes, já na ordem das parcelas, recebem o que resta — a que cruza o teto fica com a sobra e as
+ * seguintes ficam com zero (não nascem). Devolve o valor de cada pendente, na mesma ordem.
+ */
+export function capAmounts(cap: number, earned: number, pending: readonly number[]): number[] {
+  let remaining = round2(Math.max(0, cap - earned));
+  return pending.map((amount) => {
+    const take = round2(Math.max(0, Math.min(amount, remaining)));
+    remaining = round2(remaining - take);
+    return take;
+  });
 }

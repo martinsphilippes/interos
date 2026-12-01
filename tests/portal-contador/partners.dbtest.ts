@@ -332,6 +332,8 @@ describe("pedidos do escritório (cadastro e correção) e a fila da Intercert",
     createdLeads.push(leadId!);
     const lead = await getById<import("@/domain/types").Lead>(COLLECTIONS.leads, leadId!);
     expect(lead).toMatchObject({ origin: "contador", company: "Ótica Teste", name: "Marina", status: "novo", consent: false });
+    // D4: a indicação fica no lead (o motor de comissões credita o escritório pela venda que nascer dele).
+    expect(lead?.partnerReferral).toEqual({ officeId: office.id, requestId: created.id });
     expect(lead?.notes).toContain("Upsilon Teste");
     await expect(requests.approvePartnerRequest(created.id, undefined, ADMIN)).rejects.toThrow("já foi decidido");
     await expect(requests.rejectPartnerRequest(created.id, "tarde demais", false, ADMIN)).rejects.toThrow("já foi decidido");

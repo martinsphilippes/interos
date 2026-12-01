@@ -191,6 +191,8 @@ export async function approvePartnerRequest(requestId: string, decisionNote: str
         notes: `Cadastrado pelo escritório parceiro ${office.name} (${request.requestedByName}) no Portal do Contador. ${r.legalName ? `Razão social: ${r.legalName}. ` : ""}Documento: ${formatDocument(r.document)}.${request.note ? ` Observação do escritório: ${request.note}` : ""}`,
       });
       const lead = await createLead(input, { id: actor.id, name: actor.name });
+      // D4: a venda que nascer deste lead é do escritório que indicou (o motor de comissões lê daqui).
+      await update<Lead>(COLLECTIONS.leads, lead.id, { partnerReferral: { officeId: office.id, requestId } });
       await update<PartnerRequest>(COLLECTIONS.partnerRequests, requestId, { leadId: lead.id });
       await audit("partner.request_approved", actor, office, request, `Cadastro de ${r.tradeName} aprovado: lead no funil`, opt(decisionNote), { leadId: lead.id, document: r.document });
       return { leadId: lead.id };

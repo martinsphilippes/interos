@@ -10,7 +10,9 @@ import { COLLECTIONS, type Billing, type DomainEvent } from "@/domain/types";
  * - payment.approved   → gera/atualiza a comissão da parcela/competência paga (em carência ou Elegível → título);
  * - payment.overdue    → comissões que dependem da cobrança vencida ficam "aguardando recebimento";
  * - contract.cancelled → o que não foi adquirido vira cancelada (nada futuro é gerado);
- * - financial.released → início do contrato conhecido: conta a carência.
+ * - financial.released → início do contrato conhecido: conta a carência;
+ * - erp.license_changed → o ERP aplicou uma alteração de módulos: gatilho "licença aplicada pelo ERP" (D-C4) dos
+ *   contratos do cliente (comissões de vendedor e de escritório parceiro).
  *
  * A venda ganha (opportunity.won) gera as previstas pelo handler de Vendas (processWonOpportunity →
  * calculateCommissionsForOpportunity), depois que o contrato existe.
@@ -56,6 +58,11 @@ export function registerCommissionHandlers(registerHandler: typeof RegisterFn): 
   });
   registerHandler("financial.released", async function commissionsOnFinancialReleased(event) {
     await reconcile(contractIdOf(event), event);
+  });
+  registerHandler("erp.license_changed", async function commissionsOnErpLicenseApplied(event) {
+    if (!event.clientId) return;
+    const { reconcileClientCommissions } = await import("@/server/commissions/engine");
+    await reconcileClientCommissions(event.clientId, { id: event.actorId, name: event.actorName });
   });
   // Estorno de pagamento (D22): título não pago é cancelado e a comissão volta a aguardar recebimento;
   // comissão já paga fica como está (estorno manual) e o gestor financeiro é avisado.
