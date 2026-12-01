@@ -33,6 +33,7 @@ const { COLLECTIONS } = await import("@/domain/types");
 const { clientLinkId, membershipId } = await import("@/domain/partners/types");
 const { getOwn, listOwn, scopeOf } = await import("@/server/accountant-portal/scope");
 const { getOfficeOverview } = await import("@/server/accountant-portal/overview");
+const { getPortfolioClient, listPortfolio } = await import("@/server/accountant-portal/portfolio");
 const { getCurrentPartner } = await import("@/server/auth/partner-session");
 const { PARTNER_SESSION_COOKIE, encodePartnerSession } = await import("@/server/auth/partner-session-token");
 type PartnerOffice = import("@/domain/partners/types").PartnerOffice;
@@ -73,6 +74,10 @@ async function clientLink(officeId: string, clientId: string, status: PartnerCli
 
 beforeAll(async () => {
   if (!process.env.DATABASE_URL) throw new Error("Defina DATABASE_URL (veja scripts/db-local.sh)");
+  for (const n of [1, 2, 3, 9]) {
+    await create(COLLECTIONS.clients, { tradeName: `Cliente ${n} ${RUN}`, legalName: `Cliente ${n} Ltda`, status: "ativo", document: "11222333000181", address: { city: "Crato", state: "CE" }, mrr: 4321, notes: "nota interna", tags: [], ownerSalesId: "user_x" } as never, `${RUN}_cli_${n}`);
+    await create(COLLECTIONS.contacts, { clientId: `${RUN}_cli_${n}`, name: `Contato ${n}`, email: `contato${n}@cliente.example`, isPrimary: true } as never, `${RUN}_ct_${n}`);
+  }
   await office(OFFICE_A, "Alfa Contabilidade", ["escritorio", "carteira"]);
   await office(OFFICE_B, "Beta Contábil", ["escritorio"]);
   await person(ANA, "Ana");
@@ -96,6 +101,8 @@ afterAll(async () => {
   await sql`delete from interos.partner_memberships where id like ${RUN + "%"}`;
   await sql`delete from interos.partner_offices where id like ${RUN + "%"}`;
   await sql`delete from interos.partner_users where id like ${"pu_" + RUN + "%"}`;
+  await sql`delete from interos.contacts where id like ${RUN + "%"}`;
+  await sql`delete from interos.clients where id like ${RUN + "%"}`;
   await closeDocdb();
 });
 
@@ -128,9 +135,31 @@ describe("regra 2 — cada escritório só vê o que é dele", () => {
     expect(await getOwn<PartnerClientLink>(COLLECTIONS.partnerClientLinks, scopeA, `${RUN}_inexistente`)).toBeNull();
   });
 
-  it("Visão geral conta só o escritório ativo (pessoas ativas e clientes com vínculo ativo)", async () => {
-    expect(await getOfficeOverview(scopeA)).toEqual({ activeMembers: 2, activeClients: 2 });
-    expect(await getOfficeOverview(scopeB)).toEqual({ activeMembers: 1, activeClients: 1 });
+  it("Visão geral conta só o escritório ativo (pessoas ativas e clientes da carteira ativa, da mesma leitura da tela)", async () => {
+    expect(await getOfficeOverview(scopeA)).toMatchObject({ activeMembers: 2, activeClients: 2 });
+    expect(await getOfficeOverview(scopeB)).toMatchObject({ activeMembers: 1, activeClients: 1 });
+  });
+
+  it("carteira (consulta): só vínculo ativo do próprio escritório; ficha de outro escritório ou de vínculo encerrado = não encontrado", async () => {
+    expect((await listPortfolio(scopeA)).map((r) => r.id).sort()).toEqual([`${RUN}_cli_1`, `${RUN}_cli_2`]);
+    expect((await listPortfolio(scopeB)).map((r) => r.id)).toEqual([`${RUN}_cli_9`]);
+    expect(await getPortfolioClient(scopeA, `${RUN}_cli_9`)).toBeNull(); // do escritório B
+    expect(await getPortfolioClient(scopeA, `${RUN}_cli_3`)).toBeNull(); // vínculo encerrado
+    expect(await getPortfolioClient(scopeA, `${RUN}_inexistente`)).toBeNull();
+  });
+
+  it("carteira: sem a categoria cadastro não há cadastro nem contato; com ela, sim — e nada interno", async () => {
+    // Os vínculos do beforeAll não têm categorias: autoriza "cadastro" só no cliente 1.
+    await update<PartnerClientLink>(COLLECTIONS.partnerClientLinks, clientLinkId(OFFICE_A, `${RUN}_cli_1`), {
+      grants: [{ category: "cadastro", authorizedBy: "Teste", authorizedByKind: "intercert", authorizedAt: now }],
+    });
+    const withRegistration = await getPortfolioClient(scopeA, `${RUN}_cli_1`);
+    expect(withRegistration?.registration).toMatchObject({ legalName: "Cliente 1 Ltda", primaryContact: { name: "Contato 1" } });
+    const without = await getPortfolioClient(scopeA, `${RUN}_cli_2`);
+    expect(without).not.toBeNull();
+    expect(without?.registration).toBeUndefined();
+    const text = JSON.stringify([withRegistration, without, await listPortfolio(scopeA)]);
+    for (const word of ["4321", "nota interna", "user_x", "mrr", "ownerSalesId"]) expect(text, word).not.toContain(word);
   });
 });
 

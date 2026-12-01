@@ -29,12 +29,12 @@ import { screenForHref } from "@/server/auth/permissions";
 const KEY = /^[a-z0-9]+(?:-[a-z0-9]+)*(?:\.[a-z0-9]+(?:-[a-z0-9]+)*)+$/;
 
 describe("catálogo — números e chaves", () => {
-  it("tem 13 módulos, 82 telas, 170 seções e 331 ações (596 chaves únicas) — Portal do Contador: + módulo contador (público parceiro: Visão geral com a troca de escritório, Perfil e Equipe com convidar, editar e desligar) e Administração › Parceiros (tela e 7 ações); Central de Atendimento: + módulo Comunicação (8 telas, 20 abas, 27 ações); fase 4: + 2 relatórios, agendar envio; assinatura eletrônica: + 3 abas e 4 ações (inclui testar a conexão com a Clicksign); reajuste: + aba Índices (4 ações), seção Reajuste anual e aplicar/dispensar o reajuste do contrato; faturamento: + tela Faturamento (1 aba, 7 ações); estoque: + tela Estoque (custos, 1 aba, 6 ações); compras: + tela Compras (1 aba, 4 ações); comprovantes do consentimento LGPD: + 2 ações em Leads (anexar e remover); documentos do cliente: + 2 ações (remover, editar); módulos do ERP: + 3 seções na ficha (Módulos ERP, histórico, Torre) e 5 ações (alterar, aprovar, provisionar, importar catálogo, reprocessar); Gestão de Produtos: + 3 abas em Produtos (Módulos, Pacotes, Simulador) e 3 ações (ficha, preço, pacotes); Empresas ERP: + tela em Administração (lista central, só leitura); ERP em produção: + ação testar a conexão", () => {
+  it("tem 13 módulos, 83 telas, 170 seções e 331 ações (597 chaves únicas) — Portal do Contador: + módulo contador (público parceiro: Visão geral com a troca de escritório, Perfil, Equipe com convidar, editar e desligar, e Clientes da carteira em consulta) e Administração › Parceiros (tela e 7 ações); Central de Atendimento: + módulo Comunicação (8 telas, 20 abas, 27 ações); fase 4: + 2 relatórios, agendar envio; assinatura eletrônica: + 3 abas e 4 ações (inclui testar a conexão com a Clicksign); reajuste: + aba Índices (4 ações), seção Reajuste anual e aplicar/dispensar o reajuste do contrato; faturamento: + tela Faturamento (1 aba, 7 ações); estoque: + tela Estoque (custos, 1 aba, 6 ações); compras: + tela Compras (1 aba, 4 ações); comprovantes do consentimento LGPD: + 2 ações em Leads (anexar e remover); documentos do cliente: + 2 ações (remover, editar); módulos do ERP: + 3 seções na ficha (Módulos ERP, histórico, Torre) e 5 ações (alterar, aprovar, provisionar, importar catálogo, reprocessar); Gestão de Produtos: + 3 abas em Produtos (Módulos, Pacotes, Simulador) e 3 ações (ficha, preço, pacotes); Empresas ERP: + tela em Administração (lista central, só leitura); ERP em produção: + ação testar a conexão", () => {
     expect(MODULES.length).toBe(13);
-    expect(SCREENS.length).toBe(82);
+    expect(SCREENS.length).toBe(83);
     expect(SCREENS.reduce((n, s) => n + s.sections.length, 0)).toBe(170);
     expect(SCREENS.reduce((n, s) => n + s.actions.length, 0)).toBe(331);
-    expect(PERMISSION_KEYS.length).toBe(596);
+    expect(PERMISSION_KEYS.length).toBe(597);
     expect(new Set(PERMISSION_KEYS).size).toBe(PERMISSION_KEYS.length);
   });
 
@@ -201,8 +201,8 @@ describe("catálogo — cobertura de páginas", () => {
       .filter((s) => s && !/^\(.*\)$/.test(s))
       .join("/");
 
-  it("toda page.tsx é rota de uma tela/seção do catálogo ou isenção justificada (111 páginas — Central de Atendimento: + /comunicacao, canais, historico, supervisao, supervisao/tv, ativacao, ligacoes, correio-de-voz e pabx; faturamento: + /financeiro/faturamento; estoque: + /estoque; compras: + /compras; Empresas ERP: + /admin/empresas-erp; Portal do Contador: + /portal-contador, /portal-contador/perfil, /portal-contador/equipe e o 404 do portal, isento; Parceiros: + /admin/parceiros e /admin/parceiros/[id])", () => {
-    expect(pages.length).toBe(111);
+  it("toda page.tsx é rota de uma tela/seção do catálogo ou isenção justificada (113 páginas — Central de Atendimento: + /comunicacao, canais, historico, supervisao, supervisao/tv, ativacao, ligacoes, correio-de-voz e pabx; faturamento: + /financeiro/faturamento; estoque: + /estoque; compras: + /compras; Empresas ERP: + /admin/empresas-erp; Portal do Contador: + /portal-contador, /portal-contador/perfil, /portal-contador/equipe, /portal-contador/clientes, a ficha do cliente e o 404 do portal, isento; Parceiros: + /admin/parceiros e /admin/parceiros/[id])", () => {
+    expect(pages.length).toBe(113);
     const exempt = new Set<string>(EXEMPTIONS.filter((e) => e.kind === "page").map((e) => e.target));
     const routes = new Set(SCREENS.flatMap((s) => [...s.routes, ...s.sections.flatMap((x) => x.routes ?? [])]));
     const missing = pages.filter((p) => !exempt.has(p) && !routes.has(toRoute(p)));

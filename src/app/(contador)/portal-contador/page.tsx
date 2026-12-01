@@ -1,14 +1,16 @@
 import type { Metadata } from "next";
-import { requirePortalScreen } from "@/server/auth/partner-session";
+import Link from "next/link";
+import { canPortal, requirePortalScreen } from "@/server/auth/partner-session";
 import { getOfficeOverview } from "@/server/accountant-portal/overview";
 import { scopeOf } from "@/server/accountant-portal/scope";
 import { BASE_SUBMODULE, PORTAL_SUBMODULES } from "@/domain/partners/submodules";
-import { PARTNER_OFFICE_STATUS_LABELS, PARTNER_ROLE_DESCRIPTIONS, PARTNER_ROLE_LABELS } from "@/domain/partners/types";
+import { PARTNER_LINK_CATEGORIES, PARTNER_LINK_CATEGORY_LABELS, PARTNER_OFFICE_STATUS_LABELS, PARTNER_ROLE_DESCRIPTIONS, PARTNER_ROLE_LABELS } from "@/domain/partners/types";
 import { formatDocument, formatNumber } from "@/lib/format";
 import { PageContainer } from "@/components/layout/page-container";
 import { PageHeader } from "@/components/ui/page-header";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 
 export const metadata: Metadata = { title: "Visão geral" };
 
@@ -23,6 +25,7 @@ export default async function PortalContadorHome({ searchParams }: { searchParam
   const modules = PORTAL_SUBMODULES.filter((s) => s.key !== BASE_SUBMODULE);
   const contracted = modules.filter((s) => ctx.submodules.has(s.key));
   const notContracted = modules.filter((s) => !ctx.submodules.has(s.key));
+  const showPortfolio = canPortal(ctx, "contador.clientes.ver");
 
   return (
     <PageContainer>
@@ -57,8 +60,16 @@ export default async function PortalContadorHome({ searchParams }: { searchParam
                 <dd className="font-medium text-foreground">{formatNumber(overview.activeMembers)}</dd>
               </div>
               <div className="flex justify-between gap-4">
-                <dt className="text-muted">Clientes vinculados</dt>
-                <dd className="font-medium text-foreground">{formatNumber(overview.activeClients)}</dd>
+                <dt className="text-muted">Clientes na carteira</dt>
+                <dd className="font-medium text-foreground">
+                  {showPortfolio ? (
+                    <Link href="/portal-contador/clientes" className="hover:text-brand-fg hover:underline">
+                      {formatNumber(overview.activeClients)}
+                    </Link>
+                  ) : (
+                    formatNumber(overview.activeClients)
+                  )}
+                </dd>
               </div>
             </dl>
           </CardContent>
@@ -99,6 +110,32 @@ export default async function PortalContadorHome({ searchParams }: { searchParam
             ) : null}
           </CardContent>
         </Card>
+
+        {showPortfolio ? (
+          <Card className="lg:col-span-1">
+            <CardHeader>
+              <CardTitle>Carteira</CardTitle>
+              <CardDescription>Clientes com vínculo ativo e o que cada um autorizou o escritório a ver.</CardDescription>
+            </CardHeader>
+            <CardContent className="flex flex-col gap-4">
+              <p className="text-3xl font-semibold text-foreground tabular-nums">{formatNumber(overview.activeClients)}</p>
+              <ul className="flex flex-wrap gap-1.5">
+                {PARTNER_LINK_CATEGORIES.filter((c) => overview.clientsByCategory[c] > 0).map((c) => (
+                  <li key={c}>
+                    <Link href={`/portal-contador/clientes?categoria=${c}`}>
+                      <Badge variant="outline" className="hover:border-brand/60">
+                        {PARTNER_LINK_CATEGORY_LABELS[c]}: {formatNumber(overview.clientsByCategory[c])}
+                      </Badge>
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+              <Button asChild variant="outline" className="self-start">
+                <Link href="/portal-contador/clientes">Ver carteira</Link>
+              </Button>
+            </CardContent>
+          </Card>
+        ) : null}
       </div>
     </PageContainer>
   );

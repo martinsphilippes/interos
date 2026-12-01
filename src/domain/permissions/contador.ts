@@ -43,6 +43,20 @@ export const CONTADOR = {
       scope: null,
     },
     {
+      key: "contador.clientes",
+      module: "contador",
+      label: "Clientes",
+      description:
+        "Carteira do escritório (fase consulta): os clientes com vínculo ativo, cada um só nas categorias autorizadas, com quem autorizou e quando. Cadastro, indicação e importação entram depois das decisões D3 e D-C1 a D-C4.",
+      routes: ["/portal-contador/clientes", "/portal-contador/clientes/[id]"],
+      submodule: "carteira",
+      portalNav: { group: "escritorio", order: 3, icon: "Briefcase" },
+      rule: "all",
+      sections: [],
+      actions: [],
+      scope: null,
+    },
+    {
       key: "contador.equipe",
       module: "contador",
       label: "Equipe",

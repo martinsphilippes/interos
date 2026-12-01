@@ -1012,6 +1012,12 @@ que segue abaixo); cada submódulo entra num PR próprio, na ordem de D13.
   e com a categoria vale no portal (`linkedClientIds`, `clientLinkFor`, `linkedClientSummaries` em `scope.ts`, que
   devolvem só nome e documento do cliente). Criar, mudar categorias (categoria nova exige quem autorizou), suspender,
   encerrar e reabrir geram eventos também na timeline do cliente.
+- **Carteira, fase consulta** (`/portal-contador/clientes` e a ficha `/portal-contador/clientes/[id]`, tela
+  `contador.clientes`, submódulo `carteira`): `src/server/accountant-portal/portfolio.ts` monta a projeção — nome,
+  documento e categorias para todo vínculo ativo; razão social, endereço, contatos e o contato principal só com a
+  categoria cadastro; nunca valores, saúde, responsáveis internos, notas, etiquetas, origem ou jornada. Busca e filtro
+  na URL; vínculo inativo ou de outro escritório dá "não encontrado". A Visão geral conta pela mesma leitura.
+  Cadastro, indicação, importação e pedido de vínculo esperam as decisões D3 e D-C1 a D-C4.
 - **Auditoria**: eventos `partner.*` (escritório, situação, submódulos, convite, reenvio, aceite, função,
   desligamento, carteira e troca de escritório) com `entity = partner_office`, que formam o histórico da ficha.
 - **Seed e acesso rápido**: `scripts/seed/partners.ts` cria dois escritórios ativos, pessoas nas três funções (uma em

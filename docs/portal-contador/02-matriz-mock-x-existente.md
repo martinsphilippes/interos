@@ -33,7 +33,7 @@ tem, com arquivo:linha) e `03-especificacao.md` (chaves, rotas e submódulos).
 | Dashboard de certificados | `/accountant/certificates/dashboard` | `/portal-contador/certificados/painel` | `certificados` | ERP (sem API hoje) | decisão D1 |
 | Certificados digitais (validades, Bird ID, vendas, agendamentos) | `/accountant` | `/portal-contador/certificados` | `certificados` | ERP (sem API hoje) | decisão D1 |
 | Vender certificado (modal) | `/accountant` | ação em `/portal-contador/certificados` | `certificados` | ERP (sem API hoje) | decisão D1 |
-| Clientes (carteira) | `/accountant/clients` | `/portal-contador/clientes` | `carteira` | `clients` + vínculo escritório ↔ cliente (novo) + `leads` | fundação (vínculo); tela no submódulo 2 |
+| Clientes (carteira) | `/accountant/clients` | `/portal-contador/clientes` e `/portal-contador/clientes/[id]` | `carteira` | `clients` + vínculo escritório ↔ cliente + `leads` | entregue em consulta (lista, busca, filtro por categoria e ficha); cadastro e indicação esperam D3 e D-C1 a D-C4 |
 | Importação de clientes | `/accountant/clients/import` | `/portal-contador/clientes/importar` | `carteira` | `clients` + vínculo; revisão antes de gravar (nova) | pronto |
 | Meus Clientes (Notas) | `/accountant/notas/clients` | `/portal-contador/notas/clientes` | `notas` | vínculo + ERP (`/v1/empresas`) + contrato e cobrança do Interos | decisão D9, D10 |
 | Módulos do cliente (modal) | `/accountant/notas/clients` | ação em Clientes Notas | `notas` | ERP v2 (licença) + limite por contrato (novo) | decisão D9 |

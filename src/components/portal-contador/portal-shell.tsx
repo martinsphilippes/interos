@@ -12,6 +12,7 @@ import { usePathname, useRouter } from "next/navigation";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import {
   BadgeCheck,
+  Briefcase,
   Building2,
   Check,
   ChevronDown,
@@ -45,6 +46,7 @@ const PORTAL_HOME = "/portal-contador";
 
 const ICONS: Record<string, LucideIcon> = {
   LayoutDashboard,
+  Briefcase,
   UserCog,
   Users,
   KeyRound,
