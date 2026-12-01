@@ -19,6 +19,7 @@ import "server-only";
  * início da entrada, a sessão nasceria encerrada e a rota de entrada recusa (409).
  */
 import { COLLECTIONS } from "@/domain/types";
+import { isPartnerUserId } from "@/domain/partners/types";
 import { docdb } from "@/server/docdb";
 import { col, txGetOwn } from "@/server/db";
 
@@ -29,7 +30,12 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 /** Onde mora a pessoa: `users` (equipe interna) ou `partner_users` (Portal do Contador, mesma regra de corte). */
 export type SessionOwnerCollection = typeof COLLECTIONS.users | typeof COLLECTIONS.partnerUsers;
 
-export async function revokeSessionsBefore(uid: string, cutoffMs: number, collection: SessionOwnerCollection = COLLECTIONS.users): Promise<number> {
+/** Coleção da pessoa pelo id: `pu_…` é do Portal do Contador (o authAdmin encerra sessões dos dois públicos). */
+export function sessionOwnerOf(uid: string): SessionOwnerCollection {
+  return isPartnerUserId(uid) ? COLLECTIONS.partnerUsers : COLLECTIONS.users;
+}
+
+export async function revokeSessionsBefore(uid: string, cutoffMs: number, collection: SessionOwnerCollection = sessionOwnerOf(uid)): Promise<number> {
   const ref = col(collection).doc(uid);
   for (let attempt = 1; ; attempt += 1) {
     try {

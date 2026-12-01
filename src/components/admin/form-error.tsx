@@ -1,9 +1,2 @@
-/** Mensagem de erro de formulário (resultado de uma Server Action ou validação local). */
-export function FormError({ message }: { message: string | null | undefined }) {
-  if (!message) return null;
-  return (
-    <p role="alert" className="rounded-md bg-danger-soft px-3 py-2 text-sm text-danger-fg">
-      {message}
-    </p>
-  );
-}
+/** Mensagem de erro de formulário: mora no kit de UI (src/components/ui/form-error.tsx), usada também pelo portal. */
+export { FormError } from "@/components/ui/form-error";

@@ -530,6 +530,20 @@ export const EVENT_TYPES = [
   "purchase.order_cancelled",
   "purchase.received",
   "purchase.settings_updated",
+  // Portal do Contador: escritórios parceiros, pessoas do portal, vínculos e carteira (docs/portal-contador)
+  "partner.office_created",
+  "partner.office_updated",
+  "partner.office_status_changed",
+  "partner.office_submodules_changed",
+  "partner.user_invited",
+  "partner.invite_resent",
+  "partner.user_activated",
+  "partner.membership_changed",
+  "partner.membership_ended",
+  "partner.client_link_created",
+  "partner.client_link_changed",
+  "partner.client_link_ended",
+  "partner.office_switched",
 ] as const;
 export type EventType = (typeof EVENT_TYPES)[number];
 

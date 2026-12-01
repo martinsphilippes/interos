@@ -2,9 +2,10 @@
  * Portal do Contador — token do cookie de sessão do parceiro (puro: sem banco nem `next/headers`, testável).
  *
  * Formato igual ao da sessão interna ("<payload base64url>.<HMAC-SHA256 base64url>"), com payload
- * `{ uid, oid, iat, iatMs, exp, via }`: `uid` é a pessoa (`pu_…`), `oid` o escritório ativo, `via` como a identidade foi
- * conferida (`auth` = Supabase Auth; `demo` = acesso rápido, só fora de produção). A chave é derivada do mesmo segredo
- * com RÓTULO PRÓPRIO: um cookie do parceiro nunca vale como cookie interno, nem o contrário.
+ * `{ uid, oid, iat, iatMs, exp, via, rem? }`: `uid` é a pessoa (`pu_…`), `oid` o escritório ativo, `via` como a
+ * identidade foi conferida (`auth` = Supabase Auth; `demo` = acesso rápido, só fora de produção) e `rem: false` quando a
+ * pessoa não pediu para lembrar o acesso (a troca de escritório reemite o cookie do mesmo jeito). A chave é derivada do
+ * mesmo segredo com RÓTULO PRÓPRIO: um cookie do parceiro nunca vale como cookie interno, nem o contrário.
  */
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { isPartnerUserId } from "@/domain/partners/types";
@@ -20,6 +21,8 @@ export interface PartnerSessionPayload {
   iatMs: number;
   exp: number;
   via?: SessionVia;
+  /** false: cookie só da sessão do navegador ("lembrar meu acesso" desmarcado). Ausente = lembrar. */
+  rem?: false;
 }
 
 function partnerSessionKey(): Buffer {
@@ -32,10 +35,10 @@ function sign(payload: string): string {
   return createHmac("sha256", partnerSessionKey()).update(payload).digest("base64url");
 }
 
-export function encodePartnerSession(uid: string, oid: string, via: SessionVia, nowMs = Date.now()): string {
+export function encodePartnerSession(uid: string, oid: string, via: SessionVia, nowMs = Date.now(), remember = true): string {
   const iatMs = Math.floor(nowMs);
   const iat = Math.floor(iatMs / 1000);
-  const body: PartnerSessionPayload = { uid, oid, iat, iatMs, exp: iat + PARTNER_SESSION_DAYS * 24 * 60 * 60, via };
+  const body: PartnerSessionPayload = { uid, oid, iat, iatMs, exp: iat + PARTNER_SESSION_DAYS * 24 * 60 * 60, via, ...(remember ? {} : { rem: false as const }) };
   const payload = Buffer.from(JSON.stringify(body)).toString("base64url");
   return `${payload}.${sign(payload)}`;
 }
@@ -54,7 +57,7 @@ export function decodePartnerSession(token: string, nowMs = Date.now()): Partner
     if (typeof data.iat !== "number" || typeof data.exp !== "number" || typeof data.iatMs !== "number" || !Number.isFinite(data.iatMs)) return null;
     if (data.exp * 1000 <= nowMs) return null;
     const via: SessionVia | undefined = data.via === "auth" ? "auth" : data.via === "demo" ? "demo" : undefined;
-    return { uid: data.uid, oid: data.oid, iat: data.iat, iatMs: data.iatMs, exp: data.exp, ...(via ? { via } : {}) };
+    return { uid: data.uid, oid: data.oid, iat: data.iat, iatMs: data.iatMs, exp: data.exp, ...(via ? { via } : {}), ...(data.rem === false ? { rem: false as const } : {}) };
   } catch {
     return null;
   }

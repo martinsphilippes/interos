@@ -78,10 +78,20 @@ export const KEYS_AFTER_T0: readonly string[] = [
   "admin.integracoes.erp-testar",
   // Administração › Empresas ERP: lista central das empresas vinculadas ao ERP (tela nova, item novo no menu).
   "admin.empresas-erp",
+  // Administração › Parceiros: escritórios do Portal do Contador (tela nova, item novo no menu; só administrador).
+  "admin.parceiros",
+  "admin.parceiros.ver",
+  "admin.parceiros.criar",
+  "admin.parceiros.editar",
+  "admin.parceiros.submodulos.editar",
+  "admin.parceiros.equipe.convidar",
+  "admin.parceiros.equipe.editar",
+  "admin.parceiros.equipe.desligar",
+  "admin.parceiros.carteira.editar",
 ];
 
 /** Rotas de telas novas em módulos antigos (itens de menu criados depois do T0). */
-export const HREFS_AFTER_T0: readonly string[] = ["/financeiro/faturamento", "/estoque", "/compras", "/admin/empresas-erp"];
+export const HREFS_AFTER_T0: readonly string[] = ["/financeiro/faturamento", "/estoque", "/compras", "/admin/empresas-erp", "/admin/parceiros"];
 
 /** A chave (ou tela) pertence a um módulo criado depois do T0 (ou é uma chave nova)? */
 export function isAfterT0Key(key: string): boolean {

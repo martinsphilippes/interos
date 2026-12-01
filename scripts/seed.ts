@@ -21,6 +21,7 @@ import { seedSupport } from "./seed/journey-support";
 import { seedWorkflowAndTasks } from "./seed/journey-workflow";
 import { seedEventsAndNotifications } from "./seed/journey-events";
 import { seedPerformance } from "./seed/journey-performance";
+import { seedPartners } from "./seed/partners";
 import { seedAmendments, seedBoletos, seedCommissionEngine, seedDerived, seedFinanceRegistry, seedPayablesGeneral, seedPortalLinks } from "./seed/derived";
 
 function elapsed(from: number): string {
@@ -59,6 +60,7 @@ async function main(): Promise<void> {
     ["workflow, tarefas e SLA", seedWorkflowAndTasks],
     ["eventos, timeline e notificações", seedEventsAndNotifications],
     ["KPIs, metas, comissões e bônus", seedPerformance],
+    ["Portal do Contador: escritórios, pessoas e carteiras", seedPartners],
   ];
   for (const [label, fn] of steps) {
     const t = Date.now();

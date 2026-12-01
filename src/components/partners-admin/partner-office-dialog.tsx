@@ -1,0 +1,123 @@
+"use client";
+
+import * as React from "react";
+import { useRouter } from "next/navigation";
+import { Pencil, Plus } from "lucide-react";
+import { createPartnerOfficeAction, updatePartnerOfficeAction } from "@/server/partners/admin-actions";
+import type { Option } from "@/server/partners/admin-queries";
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { FormError } from "@/components/ui/form-error";
+import { FormField } from "@/components/ui/form-field";
+import { Input } from "@/components/ui/input";
+import { Select } from "@/components/ui/select";
+import { toast } from "@/components/ui/toast";
+
+export interface PartnerOfficeValues {
+  name: string;
+  legalName: string;
+  document: string;
+  email: string;
+  phone: string;
+  salesRepId: string;
+}
+
+const EMPTY: PartnerOfficeValues = { name: "", legalName: "", document: "", email: "", phone: "", salesRepId: "" };
+
+/** Máscara de CNPJ enquanto digita (o servidor confere os dígitos verificadores). */
+function maskCnpj(value: string): string {
+  const d = value.replace(/\D/g, "").slice(0, 14);
+  return d
+    .replace(/^(\d{2})(\d)/, "$1.$2")
+    .replace(/^(\d{2})\.(\d{3})(\d)/, "$1.$2.$3")
+    .replace(/\.(\d{3})(\d)/, ".$1/$2")
+    .replace(/(\d{4})(\d)/, "$1-$2");
+}
+
+/** Cadastrar escritório (botão "Novo escritório") ou editar os dados (botão "Editar dados"). */
+export function PartnerOfficeDialog({ officeId, initial, reps }: { officeId?: string; initial?: PartnerOfficeValues; reps: Option[] }) {
+  const [open, setOpen] = React.useState(false);
+  const editing = Boolean(officeId);
+  return (
+    <>
+      <Button variant={editing ? "outline" : "primary"} onClick={() => setOpen(true)}>
+        {editing ? <Pencil /> : <Plus />}
+        {editing ? "Editar dados" : "Novo escritório"}
+      </Button>
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogContent size="lg">{open ? <OfficeForm officeId={officeId} initial={initial ?? EMPTY} reps={reps} onClose={() => setOpen(false)} /> : null}</DialogContent>
+      </Dialog>
+    </>
+  );
+}
+
+function OfficeForm({ officeId, initial, reps, onClose }: { officeId?: string; initial: PartnerOfficeValues; reps: Option[]; onClose: () => void }) {
+  const router = useRouter();
+  const [form, setForm] = React.useState<PartnerOfficeValues>({ ...initial, document: maskCnpj(initial.document) });
+  const [error, setError] = React.useState<string | null>(null);
+  const [pending, startTransition] = React.useTransition();
+  const set = <K extends keyof PartnerOfficeValues>(key: K, value: PartnerOfficeValues[K]) => setForm((f) => ({ ...f, [key]: value }));
+
+  const submit = (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    const payload = { name: form.name, legalName: form.legalName || undefined, document: form.document, email: form.email, phone: form.phone || undefined, salesRepId: form.salesRepId || undefined };
+    startTransition(async () => {
+      if (officeId) {
+        const result = await updatePartnerOfficeAction({ id: officeId, ...payload });
+        if (!result.ok) return setError(result.error);
+        toast.success("Dados do escritório salvos");
+        onClose();
+        router.refresh();
+        return;
+      }
+      const result = await createPartnerOfficeAction(payload);
+      if (!result.ok) return setError(result.error);
+      toast.success("Escritório cadastrado. Convide o responsável e ative quando estiver pronto.");
+      onClose();
+      router.push(`/admin/parceiros/${result.data.id}`);
+    });
+  };
+
+  return (
+    <form onSubmit={submit} className="flex min-h-0 flex-1 flex-col">
+      <DialogHeader>
+        <DialogTitle>{officeId ? "Editar escritório" : "Novo escritório parceiro"}</DialogTitle>
+        <DialogDescription>
+          {officeId ? "Dados cadastrais do escritório." : "O escritório nasce em implantação: convide o responsável e ative quando estiver tudo pronto. Só escritórios contábeis nesta fase."}
+        </DialogDescription>
+      </DialogHeader>
+      <DialogBody className="grid gap-4 py-3 sm:grid-cols-2">
+        <FormField label="Nome do escritório" htmlFor="po-name" required className="sm:col-span-2">
+          <Input id="po-name" autoFocus value={form.name} onChange={(e) => set("name", e.target.value)} required minLength={2} maxLength={120} placeholder="Ex.: Alfa Contabilidade" />
+        </FormField>
+        <FormField label="Razão social" htmlFor="po-legal" className="sm:col-span-2">
+          <Input id="po-legal" value={form.legalName} onChange={(e) => set("legalName", e.target.value)} maxLength={200} />
+        </FormField>
+        <FormField label="CNPJ" htmlFor="po-document" required>
+          <Input id="po-document" value={form.document} onChange={(e) => set("document", maskCnpj(e.target.value))} required inputMode="numeric" placeholder="00.000.000/0000-00" />
+        </FormField>
+        <FormField label="Vendedor responsável" htmlFor="po-rep">
+          <Select id="po-rep" value={form.salesRepId} onChange={(e) => set("salesRepId", e.target.value)} placeholder="Sem vendedor" options={reps.map((r) => ({ value: r.id, label: r.label }))} />
+        </FormField>
+        <FormField label="E-mail do escritório" htmlFor="po-email">
+          <Input id="po-email" type="email" value={form.email} onChange={(e) => set("email", e.target.value)} maxLength={200} />
+        </FormField>
+        <FormField label="Telefone" htmlFor="po-phone">
+          <Input id="po-phone" value={form.phone} onChange={(e) => set("phone", e.target.value)} maxLength={30} inputMode="tel" />
+        </FormField>
+        <div className="sm:col-span-2">
+          <FormError message={error} />
+        </div>
+      </DialogBody>
+      <DialogFooter>
+        <Button type="button" variant="outline" onClick={onClose}>
+          Cancelar
+        </Button>
+        <Button type="submit" loading={pending}>
+          {officeId ? "Salvar" : "Cadastrar"}
+        </Button>
+      </DialogFooter>
+    </form>
+  );
+}

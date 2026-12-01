@@ -231,6 +231,19 @@ export const EVENT_TYPE_LABELS: Record<EventType, string> = {
   "purchase.order_cancelled": "Pedido de compra cancelado",
   "purchase.received": "Compra recebida (entrada no estoque e título a pagar)",
   "purchase.settings_updated": "Configuração de compras alterada",
+  "partner.office_created": "Escritório parceiro cadastrado",
+  "partner.office_updated": "Escritório parceiro alterado",
+  "partner.office_status_changed": "Situação do escritório parceiro alterada",
+  "partner.office_submodules_changed": "Submódulos do escritório parceiro alterados",
+  "partner.user_invited": "Pessoa convidada para o Portal do Contador",
+  "partner.invite_resent": "Convite do Portal do Contador reenviado",
+  "partner.user_activated": "Pessoa entrou no Portal do Contador pela primeira vez",
+  "partner.membership_changed": "Função no escritório parceiro alterada",
+  "partner.membership_ended": "Pessoa desligada do escritório parceiro",
+  "partner.client_link_created": "Cliente vinculado ao escritório parceiro",
+  "partner.client_link_changed": "Vínculo do cliente com o escritório parceiro alterado",
+  "partner.client_link_ended": "Vínculo do cliente com o escritório parceiro encerrado",
+  "partner.office_switched": "Troca de escritório no Portal do Contador",
 };
 
 const DOMAIN_LABELS: Record<string, string> = {
@@ -290,6 +303,7 @@ const DOMAIN_LABELS: Record<string, string> = {
   fiscal: "Financeiro",
   stock: "Estoque",
   purchase: "Compras",
+  partner: "Portal do Contador",
   bonus: "Performance",
   gamification: "Performance",
   achievement: "Performance",

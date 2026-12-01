@@ -54,12 +54,39 @@ export const PARTNER_MEMBERSHIP_STATUS_LABELS: Record<PartnerMembershipStatus, s
 export const PARTNER_CLIENT_LINK_STATUSES = ["pendente", "ativo", "suspenso", "encerrado"] as const;
 export type PartnerClientLinkStatus = (typeof PARTNER_CLIENT_LINK_STATUSES)[number];
 
+export const PARTNER_CLIENT_LINK_STATUS_LABELS: Record<PartnerClientLinkStatus, string> = {
+  pendente: "Aguardando aceite",
+  ativo: "Ativo",
+  suspenso: "Suspenso",
+  encerrado: "Encerrado",
+};
+
 /** Categorias de dado que o vínculo autoriza (cada uma com quem autorizou e quando). */
 export const PARTNER_LINK_CATEGORIES = ["cadastro", "licencas", "certificados", "fiscal", "financeiro", "folha"] as const;
 export type PartnerLinkCategory = (typeof PARTNER_LINK_CATEGORIES)[number];
 
+export const PARTNER_LINK_CATEGORY_LABELS: Record<PartnerLinkCategory, string> = {
+  cadastro: "Cadastro",
+  licencas: "Licenças",
+  certificados: "Certificados",
+  fiscal: "Fiscal (notas e XML)",
+  financeiro: "Financeiro",
+  folha: "Folha (DP)",
+};
+
+export function isPartnerLinkCategory(value: unknown): value is PartnerLinkCategory {
+  return typeof value === "string" && (PARTNER_LINK_CATEGORIES as readonly string[]).includes(value);
+}
+
 export const PARTNER_LINK_ORIGINS = ["indicacao", "cadastro_intercert", "pedido_escritorio", "importacao"] as const;
 export type PartnerLinkOrigin = (typeof PARTNER_LINK_ORIGINS)[number];
+
+export const PARTNER_LINK_ORIGIN_LABELS: Record<PartnerLinkOrigin, string> = {
+  indicacao: "Indicação",
+  cadastro_intercert: "Cadastro pela Intercert",
+  pedido_escritorio: "Pedido do escritório",
+  importacao: "Importação",
+};
 
 /** Escritório contábil parceiro. */
 export interface PartnerOffice extends BaseEntity {

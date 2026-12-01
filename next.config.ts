@@ -10,9 +10,17 @@ const nextConfig: NextConfig = {
   // pdfkit lê as fontes padrão (data/*.afm) via __dirname: precisa rodar fora do bundle do servidor.
   serverExternalPackages: ["pdfkit", "exceljs"],
   // Portal do Cliente (D31): o token está na URL — nada em cache (proxy/CDN/navegador), nada indexado e nenhum
-  // Referer para links externos (PDF do boleto, wa.me).
+  // Referer para links externos (PDF do boleto, wa.me). Portal do Contador: sem cache compartilhado e sem indexação.
   async headers() {
     return [
+      // Portal do Contador: páginas autenticadas de um público externo — nunca em cache compartilhado, nunca indexadas.
+      {
+        source: "/portal-contador/:path*",
+        headers: [
+          { key: "Cache-Control", value: "private, no-store, max-age=0" },
+          { key: "X-Robots-Tag", value: "noindex, nofollow, noarchive" },
+        ],
+      },
       {
         source: "/portal/:path*",
         headers: [

@@ -215,7 +215,21 @@ describe("lista travada × catálogo", () => {
   });
 
   it("os caminhos para fabricar (ou destruir) um login verificado estão travados", () => {
-    expect([...IDENTITY_SESSION_LOCKED_KEYS].sort()).toEqual(["admin.acessos.gerir", "admin.usuarios.alterar-papel", "admin.usuarios.ativar", "admin.usuarios.criar", "admin.usuarios.excluir", "admin.usuarios.redefinir-senha"]);
+    expect([...IDENTITY_SESSION_LOCKED_KEYS].sort()).toEqual([
+      "admin.acessos.gerir",
+      "admin.parceiros.carteira.editar",
+      "admin.parceiros.criar",
+      "admin.parceiros.editar",
+      "admin.parceiros.equipe.convidar",
+      "admin.parceiros.equipe.desligar",
+      "admin.parceiros.equipe.editar",
+      "admin.parceiros.submodulos.editar",
+      "admin.usuarios.alterar-papel",
+      "admin.usuarios.ativar",
+      "admin.usuarios.criar",
+      "admin.usuarios.excluir",
+      "admin.usuarios.redefinir-senha",
+    ]);
     // Toda action de src/server/admin/actions.ts que grava login, papel, situação ou perfil é guardada por uma delas.
     const identity = new Set<string>(IDENTITY_SESSION_LOCKED_KEYS);
     const guardedByIdentity = SCREENS.flatMap((s) => s.actions)
@@ -224,6 +238,12 @@ describe("lista travada × catálogo", () => {
     for (const fn of ["createUser", "resetUserPassword", "setUserActive", "deleteUser", "savePermissionProfile", "saveUserPermissionOverrides"]) {
       expect(guardedByIdentity.some((ref) => ref.startsWith(`src/server/admin/actions.ts#${fn}`)), fn).toBe(true);
     }
+    // Portal do Contador: toda action da Administração › Parceiros (escritório, submódulos, convite e login das
+    // pessoas do portal, carteira com dados de clientes) é guardada por uma chave travada.
+    const partnerAdmin = SCREENS.find((s) => s.key === "admin.parceiros")!;
+    const partnerGuards = partnerAdmin.actions.flatMap((a) => a.guards);
+    expect(partnerGuards.length).toBeGreaterThanOrEqual(11);
+    for (const ref of partnerGuards) expect(guardedByIdentity, ref).toContain(ref);
   });
 });
 

@@ -1,0 +1,190 @@
+"use server";
+/**
+ * Administração › Parceiros — ações da equipe Intercert sobre escritórios, pessoas e carteira do Portal do Contador.
+ * Cada uma confere a chave dona no catálogo (src/domain/permissions/admin.ts, tela admin.parceiros); todas estão na
+ * trava de sessão (em produção, só com login verificado). As regras ficam em src/server/partners/service.ts.
+ */
+import { revalidatePath } from "next/cache";
+import { z } from "zod";
+import type { ActionResult, CurrentUser } from "@/domain/types";
+import { PARTNER_LINK_CATEGORIES, PARTNER_OFFICE_STATUSES, PARTNER_ROLES } from "@/domain/partners/types";
+import { failAction, requirePermission } from "../auth/session";
+import {
+  changePartnerMemberRole,
+  changePartnerOfficeStatus,
+  createPartnerClientLink,
+  createPartnerOffice,
+  endPartnerClientLink,
+  endPartnerMembership,
+  invitePartnerMember,
+  resendPartnerInvite,
+  setPartnerOfficeSubmodules,
+  updatePartnerClientLink,
+  updatePartnerOffice,
+  type PartnerActor,
+} from "./service";
+
+const ADMIN_PATH = "/admin/parceiros";
+const actorOf = (user: CurrentUser): PartnerActor => ({ kind: "interno", id: user.id, name: user.name });
+
+function revalidateOffice(id?: string): void {
+  revalidatePath(ADMIN_PATH);
+  if (id) revalidatePath(`${ADMIN_PATH}/${id}`);
+}
+
+const id = z.string().trim().min(1).max(200);
+const optionalText = (max: number) => z.string().trim().max(max).optional();
+const officeSchema = z.object({
+  name: z.string().trim().min(2, "Informe o nome do escritório").max(120),
+  legalName: optionalText(200),
+  document: z.string().trim().min(14, "Informe o CNPJ").max(20),
+  email: z.union([z.string().trim().email("E-mail inválido").max(200), z.literal("")]).optional(),
+  phone: optionalText(30),
+  salesRepId: optionalText(128),
+});
+
+export async function createPartnerOfficeAction(input: unknown): Promise<ActionResult<{ id: string }>> {
+  try {
+    const user = await requirePermission("admin.parceiros.criar");
+    const data = officeSchema.parse(input);
+    const office = await createPartnerOffice(data, actorOf(user));
+    revalidateOffice();
+    return { ok: true, data: { id: office.id } };
+  } catch (error) {
+    return failAction(error, "Não foi possível cadastrar o escritório", "parceiros");
+  }
+}
+
+export async function updatePartnerOfficeAction(input: unknown): Promise<ActionResult<null>> {
+  try {
+    const user = await requirePermission("admin.parceiros.editar");
+    const data = officeSchema.extend({ id }).parse(input);
+    await updatePartnerOffice(data.id, data, actorOf(user));
+    revalidateOffice(data.id);
+    return { ok: true, data: null };
+  } catch (error) {
+    return failAction(error, "Não foi possível salvar o escritório", "parceiros");
+  }
+}
+
+const statusSchema = z
+  .object({ id, status: z.enum(PARTNER_OFFICE_STATUSES), reason: optionalText(500) })
+  .refine((v) => (v.status !== "suspenso" && v.status !== "encerrado") || (v.reason?.length ?? 0) >= 3, { message: "Informe o motivo para suspender ou encerrar.", path: ["reason"] });
+
+export async function changePartnerOfficeStatusAction(input: unknown): Promise<ActionResult<null>> {
+  try {
+    const user = await requirePermission("admin.parceiros.editar");
+    const data = statusSchema.parse(input);
+    await changePartnerOfficeStatus(data.id, data.status, data.reason, actorOf(user));
+    revalidateOffice(data.id);
+    return { ok: true, data: null };
+  } catch (error) {
+    return failAction(error, "Não foi possível mudar a situação do escritório", "parceiros");
+  }
+}
+
+export async function updatePartnerSubmodulesAction(input: unknown): Promise<ActionResult<null>> {
+  try {
+    const user = await requirePermission("admin.parceiros.submodulos.editar");
+    const data = z.object({ id, submodules: z.array(z.string().trim().max(60)).max(30) }).parse(input);
+    await setPartnerOfficeSubmodules(data.id, data.submodules, actorOf(user));
+    revalidateOffice(data.id);
+    return { ok: true, data: null };
+  } catch (error) {
+    return failAction(error, "Não foi possível salvar os submódulos", "parceiros");
+  }
+}
+
+const memberSchema = z.object({ officeId: id, partnerUserId: id });
+
+export async function invitePartnerMemberAction(input: unknown): Promise<ActionResult<{ delivery: string; manualUrl: string | null }>> {
+  try {
+    const user = await requirePermission("admin.parceiros.equipe.convidar");
+    const data = z
+      .object({ officeId: id, name: z.string().trim().min(2, "Informe o nome").max(120), email: z.string().trim().email("E-mail inválido").max(200), phone: optionalText(30), role: z.enum(PARTNER_ROLES) })
+      .parse(input);
+    const outcome = await invitePartnerMember(data, actorOf(user));
+    revalidateOffice(data.officeId);
+    return { ok: true, data: { delivery: outcome.delivery, manualUrl: outcome.manualUrl } };
+  } catch (error) {
+    return failAction(error, "Não foi possível convidar a pessoa", "parceiros");
+  }
+}
+
+export async function resendPartnerInviteAction(input: unknown): Promise<ActionResult<{ delivery: string; manualUrl: string | null }>> {
+  try {
+    const user = await requirePermission("admin.parceiros.equipe.convidar");
+    const data = memberSchema.parse(input);
+    const sent = await resendPartnerInvite(data.officeId, data.partnerUserId, actorOf(user));
+    revalidateOffice(data.officeId);
+    return { ok: true, data: sent };
+  } catch (error) {
+    return failAction(error, "Não foi possível reenviar o convite", "parceiros");
+  }
+}
+
+export async function changePartnerMemberRoleAction(input: unknown): Promise<ActionResult<null>> {
+  try {
+    const user = await requirePermission("admin.parceiros.equipe.editar");
+    const data = memberSchema.extend({ role: z.enum(PARTNER_ROLES) }).parse(input);
+    await changePartnerMemberRole(data.officeId, data.partnerUserId, data.role, actorOf(user));
+    revalidateOffice(data.officeId);
+    return { ok: true, data: null };
+  } catch (error) {
+    return failAction(error, "Não foi possível mudar a função", "parceiros");
+  }
+}
+
+export async function endPartnerMembershipAction(input: unknown): Promise<ActionResult<null>> {
+  try {
+    const user = await requirePermission("admin.parceiros.equipe.desligar");
+    const data = memberSchema.extend({ reason: optionalText(500) }).parse(input);
+    await endPartnerMembership(data.officeId, data.partnerUserId, data.reason, actorOf(user));
+    revalidateOffice(data.officeId);
+    return { ok: true, data: null };
+  } catch (error) {
+    return failAction(error, "Não foi possível desligar a pessoa", "parceiros");
+  }
+}
+
+const categories = z.array(z.enum(PARTNER_LINK_CATEGORIES)).max(PARTNER_LINK_CATEGORIES.length);
+
+export async function createPartnerClientLinkAction(input: unknown): Promise<ActionResult<null>> {
+  try {
+    const user = await requirePermission("admin.parceiros.carteira.editar");
+    const data = z
+      .object({ officeId: id, clientId: id, categories: categories.min(1, "Escolha ao menos uma categoria"), authorizedBy: z.string().trim().min(2, "Informe quem autorizou pelo cliente").max(200) })
+      .parse(input);
+    await createPartnerClientLink(data, actorOf(user));
+    revalidateOffice(data.officeId);
+    return { ok: true, data: null };
+  } catch (error) {
+    return failAction(error, "Não foi possível vincular o cliente", "parceiros");
+  }
+}
+
+export async function updatePartnerClientLinkAction(input: unknown): Promise<ActionResult<null>> {
+  try {
+    const user = await requirePermission("admin.parceiros.carteira.editar");
+    const data = z
+      .object({ officeId: id, clientId: id, categories: categories.min(1, "Escolha ao menos uma categoria").optional(), status: z.enum(["ativo", "suspenso"]).optional(), authorizedBy: optionalText(200) })
+      .parse(input);
+    await updatePartnerClientLink(data, actorOf(user));
+    revalidateOffice(data.officeId);
+    return { ok: true, data: null };
+  } catch (error) {
+    return failAction(error, "Não foi possível alterar o vínculo", "parceiros");
+  }
+}
+
+export async function endPartnerClientLinkAction(input: unknown): Promise<ActionResult<null>> {
+  try {
+    const user = await requirePermission("admin.parceiros.carteira.editar");
+    const data = z.object({ officeId: id, clientId: id, reason: optionalText(500) }).parse(input);
+    await endPartnerClientLink(data, actorOf(user));
+    revalidateOffice(data.officeId);
+    return { ok: true, data: null };
+  } catch (error) {
+    return failAction(error, "Não foi possível encerrar o vínculo", "parceiros");
+  }
+}

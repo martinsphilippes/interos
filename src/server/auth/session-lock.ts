@@ -48,7 +48,10 @@ export const ERP_SESSION_LOCKED_KEYS = [
 
 /**
  * Caminhos para fabricar (ou destruir) um login verificado: criar usuário com senha, redefinir senha, ativar ou
- * desativar conta, excluir usuário (o login vai junto), trocar papel e gerir perfis e exceções de acesso.
+ * desativar conta, excluir usuário (o login vai junto), trocar papel e gerir perfis e exceções de acesso. E o acesso
+ * externo do Portal do Contador: cadastrar e ativar escritório, ligar submódulos, convidar, mudar a função e desligar
+ * pessoas do portal (o convite cria o login delas) e vincular clientes à carteira (dá a um escritório externo os dados
+ * de um cliente).
  */
 export const IDENTITY_SESSION_LOCKED_KEYS = [
   "admin.usuarios.criar",
@@ -57,6 +60,13 @@ export const IDENTITY_SESSION_LOCKED_KEYS = [
   "admin.usuarios.excluir",
   "admin.usuarios.alterar-papel",
   "admin.acessos.gerir",
+  "admin.parceiros.criar",
+  "admin.parceiros.editar",
+  "admin.parceiros.submodulos.editar",
+  "admin.parceiros.equipe.convidar",
+  "admin.parceiros.equipe.editar",
+  "admin.parceiros.equipe.desligar",
+  "admin.parceiros.carteira.editar",
 ] as const satisfies readonly PermissionKey[];
 
 export const SESSION_LOCKED_KEYS: ReadonlySet<PermissionKey> = new Set<PermissionKey>([...ERP_SESSION_LOCKED_KEYS, ...IDENTITY_SESSION_LOCKED_KEYS]);
