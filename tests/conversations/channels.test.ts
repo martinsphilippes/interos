@@ -85,9 +85,17 @@ describe("cofre de tokens", () => {
     expect(s.startsWith("v1.")).toBe(true);
     expect(s).not.toContain("EAAG");
     expect(unseal(s)).toBe("EAAG-token-da-pagina");
-    const parts = s.split(".");
-    parts[3] = parts[3].slice(0, -2) + (parts[3].endsWith("A") ? "BB" : "AA");
-    expect(unseal(parts.join("."))).toBeNull();
+    // Adultera os BYTES, não o texto: trocar os últimos caracteres do base64url pode mexer só em bits de
+    // preenchimento que a decodificação descarta (ex.: "…BA" → "…BB"), e o "adulterado" abriria (teste instável).
+    const tampered = (index: 2 | 3) => {
+      const parts = s.split(".");
+      const bytes = Buffer.from(parts[index], "base64url");
+      bytes[0] ^= 0x01;
+      parts[index] = bytes.toString("base64url");
+      return parts.join(".");
+    };
+    expect(unseal(tampered(3))).toBeNull(); // dados
+    expect(unseal(tampered(2))).toBeNull(); // etiqueta de autenticação
     expect(unseal("lixo")).toBeNull();
   });
 });
