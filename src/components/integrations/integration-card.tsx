@@ -44,7 +44,7 @@ export function IntegrationCard({ integration: i }: { integration: IntegrationSt
 
         {i.envVars.length > 0 ? (
           <div>
-            <p className="mb-1.5 text-xs font-medium text-foreground">
+            <p className="mb-1.5 text-xs font-medium text-foreground [overflow-wrap:anywhere]">
               Variáveis de ambiente{i.requirements.length > 1 ? ` (${i.requirements.map((r) => `${r.label}: ${r.vars.join(" + ")}${r.implemented ? "" : " — adaptador pendente"}`).join(" ou ")})` : ""}
             </p>
             <ul className="flex flex-col gap-1.5">
@@ -52,7 +52,7 @@ export function IntegrationCard({ integration: i }: { integration: IntegrationSt
                 <li key={v.name} className="flex items-start gap-2 text-xs">
                   {v.present ? <CheckCircle2 className="mt-0.5 size-3.5 shrink-0 text-success" aria-label="presente" /> : <CircleDashed className="mt-0.5 size-3.5 shrink-0 text-muted-light" aria-label="ausente" />}
                   <span className="min-w-0">
-                    <code className="rounded bg-surface-muted px-1 py-0.5 font-mono text-[11px] text-foreground">{v.name}</code>
+                    <code className="break-all rounded bg-surface-muted px-1 py-0.5 font-mono text-[11px] text-foreground">{v.name}</code>
                     {v.required ? null : <span className="ml-1 text-muted-light">(opcional)</span>}
                     {v.description ? <span className="block text-muted">{v.description}</span> : null}
                   </span>

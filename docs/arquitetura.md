@@ -204,6 +204,13 @@ export async function createTask(input: unknown): Promise<ActionResult<{ id: str
   assinatura/token PRÓPRIOS do provedor e devolve `payments[] { externalId, eventId, status, paidAmount, paidAt }`).
   A rota `/api/webhooks/cobranca` responde 503 sem provedor e, com ele, chama `applyWebhookPayments` →
   `registerPayment(source: "provedor")`. Depois marque `implemented: true` no catálogo (`status.ts`).
+- **Bradesco (provedor escolhido em 02/12/2026; especificação em `docs/integracao-bradesco.md`)**: parte 1 pronta —
+  coleção `bank_integrations` (id `bradesco__<ambiente>`) com o certificado digital do mTLS cifrado no cofre
+  (`src/server/integrations/vault.ts`; `.pfx` antigo lido com `node-forge`), dados públicos do certificado, parte
+  pública para cadastrar no banco e chave Pix no formato do DICT (`src/domain/banking.ts`); painel em Administração ›
+  Integrações com a lista do que falta; ação `admin.integracoes.bradesco-configurar`. Credenciais (`BRADESCO_*`) só
+  na Vercel. O catálogo de integrações (`cobranca`) já lista o Bradesco com `implemented: false`: Pix (parte 2) e
+  boleto (parte 3) aguardam a documentação técnica do banco.
 - **Baixa (D21)**: `registerPayment` é o caminho ÚNICO e é transacional (status conferido dentro da transação:
   duas baixas concorrentes → só uma). Entrada ganha `source` (manual | provedor | conciliacao), `externalPaymentId`,
   `providerEventId`, `provider`. Deduplicação de evento externo na coleção `payment_events` (id `<provedor>_<eventId>`,

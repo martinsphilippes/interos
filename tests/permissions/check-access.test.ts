@@ -200,8 +200,9 @@ describe("repositório real", () => {
   // Certificados pelo portal (seção 7.7): + /portal-contador/certificados e a action de venda do escritório.
   // Venda de pacotes do ERP pelo portal (seção 7.9, parte 1): + a action da venda do pacote pelo portal em Produtos › Pacotes.
   // Parte 2: + /portal-contador/vendas e a action de venda do escritório.
-  it("inventário: 119 páginas (11 isentas; 11 do Portal do Contador), 403 funções 'use server' (4 isentas; 10 do portal), 43 handlers de API (24 isentos)", () => {
-    expect(report.totals).toMatchObject({ pages: 119, pagesExempt: 11, serverFunctions: 403, serverFunctionsExempt: 4, apiHandlers: 43, apiExempt: 24, portalPages: 11, portalServerFunctions: 10 });
+  // Bradesco (parte 1): + 3 actions em Integrações (enviar e remover o certificado, salvar a chave Pix).
+  it("inventário: 119 páginas (11 isentas; 11 do Portal do Contador), 406 funções 'use server' (4 isentas; 10 do portal), 43 handlers de API (24 isentos)", () => {
+    expect(report.totals).toMatchObject({ pages: 119, pagesExempt: 11, serverFunctions: 406, serverFunctionsExempt: 4, apiHandlers: 43, apiExempt: 24, portalPages: 11, portalServerFunctions: 10 });
   });
 
   it("categorias estruturais zeradas: toda página/função/rota tem dono, toda chave existe, todo guard aponta para função, nenhum público trocado", () => {
