@@ -196,6 +196,8 @@ export const COLLECTIONS = {
   partnerNotices: "partner_notices",
   /** Certificados digitais (D1): pedidos vendidos em venda simples e a fila da certificação (emissão e validade). */
   certificateOrders: "certificate_orders",
+  /** Integração bancária (docs/integracao-bradesco.md): certificado cifrado e chave Pix, um documento por banco e ambiente. */
+  bankIntegrations: "bank_integrations",
 } as const;
 export type CollectionName = (typeof COLLECTIONS)[keyof typeof COLLECTIONS];
 

@@ -10,6 +10,7 @@ import { PageHeader } from "@/components/ui/page-header";
 import { StatCard } from "@/components/ui/stat-card";
 import { IntegrationCard } from "@/components/integrations/integration-card";
 import { ErpAdminPanel } from "@/components/erp/erp-admin-panel";
+import { BradescoPanel } from "@/components/integrations/bradesco-panel";
 
 export const metadata: Metadata = { title: "Integrações" };
 
@@ -58,6 +59,8 @@ export default async function IntegrationsPage() {
           </li>
         ))}
       </ul>
+
+      <BradescoPanel user={user} />
 
       <ErpAdminPanel user={user} />
     </PageContainer>

@@ -1,0 +1,155 @@
+import "server-only";
+/**
+ * Certificado digital do mTLS com o Bradesco (docs/integracao-bradesco.md, RF2): leitura do arquivo enviado pela tela e
+ * conferência antes de gravar.
+ *
+ * Aceita `.pfx`/`.p12` com senha — inclusive os antigos (RC2/3DES), comuns nos e-CNPJ A1, que o Node 22 recusa
+ * ("Unsupported PKCS12 PFX data"); por isso o `node-forge` abre o arquivo — ou o par certificado (`.crt`/`.cer`/`.pem`,
+ * PEM ou DER) + chave (`.key`, PEM, com ou sem senha). Confere: senha, chave privada correspondente ao certificado, RSA
+ * de 2048 bits ou mais, validade e, por fim, se o próprio TLS do Node aceita o par (a mesma montagem da chamada ao
+ * banco). Devolve o material em PEM (para o TLS, gravado só cifrado) e os dados públicos (para a tela).
+ * Nada aqui grava, loga ou devolve a senha.
+ */
+import { createPrivateKey, X509Certificate, type KeyObject } from "node:crypto";
+import { createSecureContext } from "node:tls";
+import forge from "node-forge";
+import { BusinessError } from "@/server/auth/error-classes";
+import { cnpjFromCommonName, type BankCertificateInfo } from "@/domain/banking";
+
+/** Tamanho máximo de cada arquivo enviado (um A1 com a cadeia tem poucos KB). */
+export const MAX_CERTIFICATE_BYTES = 64 * 1024;
+export const MIN_RSA_BITS = 2048;
+
+/** Material do TLS em PEM: chave privada (PKCS#8, aberta só em memória), certificado e cadeia. */
+export interface CertificateMaterial {
+  key: string;
+  cert: string;
+  chain: string[];
+}
+
+export type CertificateUpload = { kind: "pfx"; data: Buffer; password: string } | { kind: "pem"; cert: Buffer; key: Buffer; password?: string };
+
+export interface ParsedCertificate {
+  material: CertificateMaterial;
+  info: Omit<BankCertificateInfo, "uploadedAt" | "uploadedById" | "uploadedByName">;
+}
+
+const PEM_CERTIFICATE = /-----BEGIN CERTIFICATE-----[\s\S]+?-----END CERTIFICATE-----/g;
+
+/** Lê e confere o certificado enviado. Recusa (BusinessError, mensagem para quem envia) sem gravar nada. */
+export function readCertificate(upload: CertificateUpload, now: Date = new Date()): ParsedCertificate {
+  const opened = upload.kind === "pfx" ? openPfx(upload.data, upload.password) : openPemPair(upload.cert, upload.key, upload.password);
+  return check(opened.key, opened.certs, upload.kind, now);
+}
+
+function assertSize(data: Buffer, what: string): void {
+  if (data.length === 0) throw new BusinessError(`Arquivo ${what} vazio`);
+  if (data.length > MAX_CERTIFICATE_BYTES) throw new BusinessError(`Arquivo ${what} grande demais (máximo ${MAX_CERTIFICATE_BYTES / 1024} KB)`);
+}
+
+function openPfx(data: Buffer, password: string): { key: KeyObject; certs: X509Certificate[] } {
+  assertSize(data, "do certificado");
+  let p12: forge.pkcs12.Pkcs12Pfx;
+  try {
+    p12 = forge.pkcs12.pkcs12FromAsn1(forge.asn1.fromDer(forge.util.createBuffer(data.toString("binary"))), false, password);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "";
+    if (/MAC could not be verified|Invalid password/i.test(message)) throw new BusinessError("Senha do certificado incorreta");
+    throw new BusinessError("Não foi possível ler o arquivo: envie o certificado .pfx ou .p12 (ou o par .crt e .key)");
+  }
+  const bags = (type: string) => p12.getBags({ bagType: type })[type] ?? [];
+  const keyBags = [...bags(forge.pki.oids.pkcs8ShroudedKeyBag), ...bags(forge.pki.oids.keyBag)];
+  if (keyBags.length === 0) throw new BusinessError("O arquivo não tem a chave privada: exporte o certificado com a chave privada (.pfx)");
+  if (keyBags.length > 1) throw new BusinessError("O arquivo tem mais de uma chave privada: exporte só o certificado da integração");
+  // O forge só decodifica chaves e certificados RSA: sem `key`/`cert` é outro algoritmo.
+  const forgeKey = keyBags[0].key;
+  const certBags = bags(forge.pki.oids.certBag);
+  if (!forgeKey || certBags.some((b) => !b.cert)) throw new BusinessError("O certificado precisa ter chave RSA");
+  if (certBags.length === 0) throw new BusinessError("O arquivo não tem o certificado");
+  return {
+    key: createPrivateKey(forge.pki.privateKeyToPem(forgeKey)),
+    certs: certBags.map((b) => new X509Certificate(forge.pki.certificateToPem(b.cert!))),
+  };
+}
+
+function openPemPair(cert: Buffer, key: Buffer, password?: string): { key: KeyObject; certs: X509Certificate[] } {
+  assertSize(cert, "do certificado");
+  assertSize(key, "da chave");
+  const text = cert.toString("utf8");
+  let certs: X509Certificate[];
+  try {
+    const blocks = text.match(PEM_CERTIFICATE);
+    // Sem bloco PEM: certificado em DER (.cer binário).
+    certs = blocks ? blocks.map((b) => new X509Certificate(b)) : [new X509Certificate(cert)];
+  } catch {
+    throw new BusinessError("Não foi possível ler o certificado (.crt, .cer ou .pem)");
+  }
+  let privateKey: KeyObject;
+  try {
+    privateKey = createPrivateKey({ key: key.toString("utf8"), format: "pem", ...(password ? { passphrase: password } : {}) });
+  } catch {
+    throw new BusinessError(password ? "Não foi possível abrir a chave: confira a senha da chave" : "Não foi possível ler a chave privada (.key em PEM; se ela tiver senha, informe a senha)");
+  }
+  return { key: privateKey, certs };
+}
+
+/** Nome comum (CN) de um DN do Node ("C=BR\nO=…\nCN=…"); sem CN, o DN inteiro em uma linha. */
+function commonName(dn: string): string {
+  const match = /(?:^|\n)CN=([^\n]+)/.exec(dn);
+  return (match?.[1] ?? dn.replace(/\n/g, ", ")).trim();
+}
+
+function parseCertDate(value: string, what: string): Date {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) throw new BusinessError(`Não foi possível ler a data de ${what} do certificado`);
+  return date;
+}
+
+function check(key: KeyObject, certs: X509Certificate[], sourceFormat: "pfx" | "pem", now: Date): ParsedCertificate {
+  if (key.asymmetricKeyType !== "rsa") throw new BusinessError("O certificado precisa ter chave RSA");
+  const keyBits = key.asymmetricKeyDetails?.modulusLength ?? 0;
+  if (keyBits < MIN_RSA_BITS) throw new BusinessError(`Chave de ${keyBits} bits: o mínimo é ${MIN_RSA_BITS}`);
+  const leafIndex = certs.findIndex((c) => c.checkPrivateKey(key));
+  if (leafIndex < 0) throw new BusinessError("A chave privada não corresponde ao certificado");
+  const leaf = certs[leafIndex];
+  const chain = certs.filter((_, i) => i !== leafIndex);
+  const validFrom = parseCertDate(leaf.validFrom, "início");
+  const validTo = parseCertDate(leaf.validTo, "vencimento");
+  if (validTo.getTime() <= now.getTime()) throw new BusinessError(`Certificado vencido em ${validTo.toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" })}`);
+  if (validFrom.getTime() > now.getTime()) throw new BusinessError(`O certificado só vale a partir de ${validFrom.toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" })}`);
+
+  const material: CertificateMaterial = {
+    key: key.export({ type: "pkcs8", format: "pem" }).toString(),
+    cert: leaf.toString(),
+    chain: chain.map((c) => c.toString()),
+  };
+  // Prova final: o TLS do Node aceita o par como a chamada ao banco vai montá-lo.
+  try {
+    createSecureContext({ key: material.key, cert: [material.cert, ...material.chain].join("\n") });
+  } catch {
+    throw new BusinessError("O par chave e certificado não foi aceito pelo TLS");
+  }
+
+  const subject = commonName(leaf.subject);
+  return {
+    material,
+    info: {
+      subject,
+      issuer: commonName(leaf.issuer),
+      ...(cnpjFromCommonName(subject) ? { cnpj: cnpjFromCommonName(subject) } : {}),
+      serialNumber: leaf.serialNumber,
+      fingerprint256: leaf.fingerprint256,
+      validFrom: validFrom.toISOString(),
+      validTo: validTo.toISOString(),
+      keyBits,
+      selfSigned: leaf.checkIssued(leaf) && leaf.verify(leaf.publicKey),
+      icpBrasil: /(?:^|\n)O=ICP-Brasil(?:\n|$)/.test(leaf.issuer),
+      sourceFormat,
+    },
+  };
+}
+
+/** Opções de TLS para a chamada ao banco (parte 2): chave + certificado com a cadeia. */
+export function mtlsOptions(material: CertificateMaterial): { key: string; cert: string } {
+  return { key: material.key, cert: [material.cert, ...material.chain].join("\n") };
+}

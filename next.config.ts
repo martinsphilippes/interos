@@ -7,8 +7,9 @@ const nextConfig: NextConfig = {
   // Sem os ids (variáveis de sistema da Vercel desligadas) fica "local" e o aviso não existe; nada de carimbo por
   // Date.now(): o config é avaliado mais de uma vez no build e servidor e cliente divergiriam.
   env: { NEXT_PUBLIC_APP_VERSION: packageJson.version, NEXT_PUBLIC_BUILD_ID: process.env.VERCEL_DEPLOYMENT_ID ?? process.env.VERCEL_GIT_COMMIT_SHA ?? "local" },
-  // pdfkit lê as fontes padrão (data/*.afm) via __dirname: precisa rodar fora do bundle do servidor.
-  serverExternalPackages: ["pdfkit", "exceljs"],
+  // pdfkit lê as fontes padrão (data/*.afm) via __dirname: precisa rodar fora do bundle do servidor. node-forge (leitura
+  // do certificado .pfx do Bradesco) detecta o ambiente em tempo de execução: também fica fora do bundle.
+  serverExternalPackages: ["pdfkit", "exceljs", "node-forge"],
   // Portal do Cliente (D31): o token está na URL — nada em cache (proxy/CDN/navegador), nada indexado e nenhum
   // Referer para links externos (PDF do boleto, wa.me). Portal do Contador: sem cache compartilhado e sem indexação.
   async headers() {

@@ -962,7 +962,7 @@ export const ADMIN = {
       key: "admin.integracoes",
       module: "admin",
       label: "Integrações",
-      description: "Estado real de cada provedor (env + adaptador), variáveis necessárias (só nomes) e fallback. Somente leitura.",
+      description: "Estado real de cada provedor (env + adaptador), variáveis necessárias (só nomes) e fallback; ações do ERP e configuração do Bradesco (certificado e chave Pix).",
       routes: ["/admin/integracoes"],
       // Hoje: src/app/(app)/admin/integracoes/page.tsx:21 requireRole('admin')
       rule: { role: "admin" },
@@ -1001,6 +1001,20 @@ export const ADMIN = {
           // licenças, provisionamento e Torre são aceitos pelo ERP configurado.
           rule: { role: "admin" },
           guards: ["src/server/erp/actions.ts#testErpConnectionAction"],
+        },
+        {
+          key: "admin.integracoes.bradesco-configurar",
+          label: "Bradesco: enviar, trocar ou remover o certificado digital e definir a chave Pix",
+          verb: "bradesco-configurar",
+          // Novo (02/12/2026, docs/integracao-bradesco.md, parte 1): o certificado fica cifrado no cofre e a chave
+          // privada nunca volta para a tela; Client ID e Client Secret continuam só na Vercel.
+          rule: { role: "admin" },
+          guards: [
+            "src/server/integrations/bradesco/actions.ts#uploadBradescoCertificateAction",
+            "src/server/integrations/bradesco/actions.ts#removeBradescoCertificateAction",
+            "src/server/integrations/bradesco/actions.ts#saveBradescoPixKeyAction",
+          ],
+          sensitive: true,
         },
       ],
       scope: null,

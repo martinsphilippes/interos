@@ -121,16 +121,25 @@ const CATALOG: CatalogEntry[] = [
   },
   {
     key: "cobranca",
-    name: "Cobrança (Asaas / Iugu)",
-    enables: "Boletos/PIX emitidos pelo provedor e baixa automática de pagamentos via webhook /api/webhooks/cobranca.",
-    requirements: [{ label: "Provedor de cobrança", vars: ["BILLING_PROVIDER_API_KEY", "BILLING_WEBHOOK_TOKEN"], implemented: false }],
-    optional: [{ name: "BILLING_PROVIDER", description: "asaas ou iugu." }],
+    name: "Cobrança (Bradesco: boleto e Pix)",
+    enables: "Boletos e Pix com QR Code emitidos pelo Bradesco a partir das cobranças do INTEROS e baixa automática dos pagamentos (consulta ao banco).",
+    // Adaptador em construção (docs/integracao-bradesco.md): parte 1 guarda o certificado e a chave Pix; a emissão
+    // (partes 2 e 3) aguarda a documentação técnica do Bradesco. Até lá, "Verificar" e o modo manual seguem.
+    requirements: [
+      { label: "Bradesco — Pix", vars: ["BRADESCO_AMBIENTE", "BRADESCO_PIX_CLIENT_ID", "BRADESCO_PIX_CLIENT_SECRET"], implemented: false },
+      { label: "Bradesco — Cobrança (boleto)", vars: ["BRADESCO_AMBIENTE", "BRADESCO_COBRANCA_CLIENT_ID", "BRADESCO_COBRANCA_CLIENT_SECRET"], implemented: false },
+    ],
+    optional: [{ name: "BILLING_WEBHOOK_TOKEN", description: "Token exigido no header x-interos-token do webhook /api/webhooks/cobranca (avisos de pagamento, quando o banco puder enviá-los)." }],
     descriptions: {
-      BILLING_PROVIDER_API_KEY: "Chave de API do provedor de cobrança.",
-      BILLING_WEBHOOK_TOKEN: "Token exigido no header x-interos-token do webhook /api/webhooks/cobranca.",
+      BRADESCO_AMBIENTE: "homologacao (testes) ou producao. O certificado e a chave Pix ficam guardados por ambiente.",
+      BRADESCO_PIX_CLIENT_ID: "Client ID da aplicação da API Pix no portal do Bradesco.",
+      BRADESCO_PIX_CLIENT_SECRET: "Client Secret da aplicação da API Pix.",
+      BRADESCO_COBRANCA_CLIENT_ID: "Client ID da aplicação da API de Cobrança (boleto) no portal do Bradesco.",
+      BRADESCO_COBRANCA_CLIENT_SECRET: "Client Secret da aplicação da API de Cobrança.",
     },
-    docsUrl: "https://docs.asaas.com/",
-    fallback: "Cobranças controladas no INTEROS; boleto/PIX emitidos fora e pagamento registrado manualmente com comprovante.",
+    docsUrl: "https://github.com/martinsphilippes/interos/blob/main/docs/integracao-bradesco.md",
+    fallback: "Cobranças controladas no INTEROS; boleto e Pix emitidos no banco e registrados à mão; pagamento baixado manualmente com comprovante.",
+    whereToConfigure: `${VERCEL_ENV} O certificado digital e a chave Pix são enviados no painel do Bradesco, mais abaixo nesta página.`,
   },
   {
     key: "mapas",
