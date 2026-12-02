@@ -274,7 +274,7 @@ export function bradescoReadiness(input: BradescoReadinessInput): ReadinessItem[
             label: "Bradesco aceitou o certificado e as credenciais",
             status: "aguardando",
             detail: cert
-              ? "A credencial (Client ID e Secret) precisa ter sido gerada no portal do Bradesco com este mesmo certificado (cadastre a parte pública .pem). Depois, use «Testar conexão»."
+              ? "A credencial (Client ID e Secret) precisa ter sido gerada no portal do Bradesco com a parte pública deste certificado (o .cer em base64). Se foi gerada com outro, gere credenciais novas com este e atualize-as na Vercel. Depois, use «Testar conexão»."
               : "Depois de enviar o certificado, cadastre a parte pública no portal do Bradesco e use «Testar conexão».",
           },
   );

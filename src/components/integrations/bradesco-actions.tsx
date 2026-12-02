@@ -89,10 +89,13 @@ export function BradescoRemoveCertificate() {
   );
 }
 
-/** Baixa a parte pública (.pem) para cadastrar no Bradesco. Não é segredo. */
+/**
+ * Baixa a parte pública para cadastrar no Bradesco. O portal pede o ".cer em base64" (o X.509 em Base-64, com as linhas
+ * BEGIN/END CERTIFICATE): é o mesmo conteúdo do PEM, só com o final .cer. Não é segredo.
+ */
 export function BradescoPublicCertificateDownload({ pem, fileName }: { pem: string; fileName: string }) {
   const download = () => {
-    const url = URL.createObjectURL(new Blob([pem], { type: "application/x-pem-file" }));
+    const url = URL.createObjectURL(new Blob([pem], { type: "application/x-x509-ca-cert" }));
     const a = document.createElement("a");
     a.href = url;
     a.download = fileName;
@@ -101,7 +104,7 @@ export function BradescoPublicCertificateDownload({ pem, fileName }: { pem: stri
   };
   return (
     <Button variant="secondary" size="sm" onClick={download}>
-      <Download aria-hidden /> Baixar a parte pública (.pem)
+      <Download aria-hidden /> Baixar a parte pública (.cer)
     </Button>
   );
 }
@@ -187,7 +190,7 @@ export function BradescoHomologCertificateForm({ hasCertificate }: { hasCertific
         <FileKey2 className="size-4" aria-hidden /> Não tem o arquivo do certificado? Gere um de homologação aqui
       </p>
       <p className="text-xs text-muted">
-        O Bradesco aceita, na homologação, certificado autoassinado com a razão social e o CNPJ no nome. O INTEROS gera o par, guarda a chave cifrada e você baixa a parte pública (.pem) para gerar a credencial no portal do banco. Depois, se o Client ID e o Secret mudarem, atualize-os na Vercel.
+        O Bradesco aceita, na homologação, certificado autoassinado com a razão social e o CNPJ no nome. O INTEROS gera o par, guarda a chave cifrada e você baixa a parte pública (.cer em base64, o arquivo que o portal pede) para gerar a credencial no portal do banco. A credencial fica presa ao certificado: com um certificado novo, gere credenciais novas e atualize o Client ID e o Secret na Vercel.
       </p>
       <div className="grid gap-3 sm:grid-cols-[1fr_200px_140px]">
         <FormField label="Razão social" htmlFor="bradesco-gen-nome">
