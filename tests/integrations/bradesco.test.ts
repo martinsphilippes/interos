@@ -191,6 +191,12 @@ describe("leitura do certificado", () => {
     expect(() => readCertificate({ kind: "pfx", data: Buffer.alloc(0), password: "x" }, NOW)).toThrow("vazio");
   });
 
+  it("só a parte pública (.cer em DER ou PEM) enviada como certificado: explica que falta a chave", () => {
+    const der = new X509Certificate(holder.certPem).raw;
+    expect(() => readCertificate({ kind: "pfx", data: der, password: "x" }, NOW)).toThrow("só a parte pública");
+    expect(() => readCertificate({ kind: "pfx", data: Buffer.from(holder.certPem), password: "x" }, NOW)).toThrow("só a parte pública");
+  });
+
   it(".pfx sem a chave privada é recusado", () => {
     expect(() => readCertificate({ kind: "pfx", data: makePfx(null, [holder.cert], "s3nha"), password: "s3nha" }, NOW)).toThrow("não tem a chave privada");
   });

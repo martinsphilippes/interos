@@ -45,7 +45,8 @@ export function BradescoCertificateForm({ hasCertificate }: { hasCertificate: bo
           </FormField>
         ) : null}
         <FormField label={pair ? "Senha da chave (se tiver)" : "Senha do certificado"} htmlFor="bradesco-pass">
-          <Input id="bradesco-pass" name="senha" type="password" autoComplete="new-password" required={!pair} />
+          {/* Sem `required`: a senha é conferida no servidor, que explica antes quando o arquivo é só a parte pública. */}
+          <Input id="bradesco-pass" name="senha" type="password" autoComplete="new-password" />
         </FormField>
       </div>
       <div className="flex flex-wrap items-center gap-2">

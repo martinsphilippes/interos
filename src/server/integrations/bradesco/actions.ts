@@ -9,7 +9,7 @@ import { failAction, requirePermission } from "@/server/auth/session";
 import { BusinessError } from "@/server/auth/error-classes";
 import type { ActionResult, CurrentUser, UserRef } from "@/domain/types";
 import type { BankConnectionTest, PixKeyType } from "@/domain/banking";
-import { MAX_CERTIFICATE_BYTES, type CertificateUpload } from "./certificate";
+import { isPublicCertificateOnly, MAX_CERTIFICATE_BYTES, PUBLIC_ONLY_MESSAGE, type CertificateUpload } from "./certificate";
 import { generateBradescoHomologCertificate, removeBradescoCertificate, saveBradescoCertificate, saveBradescoPixKey, testBradescoConnection } from "./store";
 
 const actor = (u: CurrentUser): UserRef => ({ id: u.id, name: u.name });
@@ -35,6 +35,8 @@ export async function uploadBradescoCertificateAction(form: FormData): Promise<A
     const key = await fileOf(form, "chave");
     const password = String(form.get("senha") ?? "");
     const isPfx = /\.(pfx|p12)$/i.test(certificate.name) || !key;
+    // Só a parte pública (.cer/.crt/.pem) sem a chave: explica antes de pedir senha.
+    if (!key && isPublicCertificateOnly(certificate.data)) throw new BusinessError(PUBLIC_ONLY_MESSAGE);
     if (isPfx && !password) throw new BusinessError("Informe a senha do certificado");
     const upload: CertificateUpload = isPfx ? { kind: "pfx", data: certificate.data, password } : { kind: "pem", cert: certificate.data, key: key!.data, ...(password ? { password } : {}) };
     const info = await saveBradescoCertificate(upload, actor(user));

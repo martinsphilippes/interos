@@ -49,6 +49,23 @@ function assertSize(data: Buffer, what: string): void {
   if (data.length > MAX_CERTIFICATE_BYTES) throw new BusinessError(`Arquivo ${what} grande demais (máximo ${MAX_CERTIFICATE_BYTES / 1024} KB)`);
 }
 
+/** Mensagem para quem envia só a parte pública (.cer/.crt/.pem sem a chave). */
+export const PUBLIC_ONLY_MESSAGE =
+  "Este arquivo é só a parte pública do certificado (.cer, .crt ou .pem), sem a chave privada. Envie o .pfx (que traz as duas partes, com a senha) ou o par certificado + chave (.key) — ou, na homologação, gere um certificado aqui mesmo.";
+
+/** O arquivo é um certificado X.509 (PEM ou DER) e não um .pfx: só a parte pública. */
+export function isPublicCertificateOnly(data: Buffer): boolean {
+  try {
+    const text = data.toString("utf8");
+    if (/-----BEGIN (?:ENCRYPTED |RSA )?PRIVATE KEY-----/.test(text)) return false;
+    const pem = text.match(PEM_CERTIFICATE);
+    new X509Certificate(pem ? pem[0] : data);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function openPfx(data: Buffer, password: string): { key: KeyObject; certs: X509Certificate[] } {
   assertSize(data, "do certificado");
   let p12: forge.pkcs12.Pkcs12Pfx;
@@ -57,6 +74,7 @@ function openPfx(data: Buffer, password: string): { key: KeyObject; certs: X509C
   } catch (error) {
     const message = error instanceof Error ? error.message : "";
     if (/MAC could not be verified|Invalid password/i.test(message)) throw new BusinessError("Senha do certificado incorreta");
+    if (isPublicCertificateOnly(data)) throw new BusinessError(PUBLIC_ONLY_MESSAGE);
     throw new BusinessError("Não foi possível ler o arquivo: envie o certificado .pfx ou .p12 (ou o par .crt e .key)");
   }
   const bags = (type: string) => p12.getBags({ bagType: type })[type] ?? [];
