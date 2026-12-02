@@ -14,7 +14,7 @@ import { createPrivateKey, generateKeyPairSync, randomBytes, X509Certificate, ty
 import { createSecureContext } from "node:tls";
 import forge from "node-forge";
 import { BusinessError } from "@/server/auth/error-classes";
-import { cnpjFromCommonName, type BankCertificateInfo } from "@/domain/banking";
+import { cnpjFromCommonName, foldToAscii, type BankCertificateInfo } from "@/domain/banking";
 
 /** Tamanho máximo de cada arquivo enviado (um A1 com a cadeia tem poucos KB). */
 export const MAX_CERTIFICATE_BYTES = 64 * 1024;
@@ -202,10 +202,12 @@ export function generateSelfSignedCertificate(input: SelfSignedInput): { cert: s
   const notAfter = new Date(now.getTime());
   notAfter.setUTCMonth(notAfter.getUTCMonth() + input.months);
   cert.validity.notAfter = notAfter;
+  // UTF8String explícito (o padrão do forge é PrintableString, que não admite acento nem "&") e texto sem acento.
+  const utf8 = (value: string) => ({ value: forge.util.encodeUtf8(value), valueTagClass: forge.asn1.Type.UTF8 });
   const attrs = [
     { name: "countryName", value: "BR" },
-    { name: "organizationName", value: input.organization.slice(0, 64) },
-    { name: "commonName", value: input.commonName },
+    { name: "organizationName", ...utf8(foldToAscii(input.organization).slice(0, 64)) },
+    { name: "commonName", ...utf8(foldToAscii(input.commonName).slice(0, 64)) },
   ];
   cert.setSubject(attrs);
   cert.setIssuer(attrs);

@@ -152,11 +152,22 @@ describe("regras do Bradesco para o certificado (manual mTLS v1.0.0)", () => {
     expect(certificateRuleIssues({ ...span(365), cnpj: "11222333000181", selfSigned: true }, "producao")[0]).toContain("autoridade certificadora");
   });
 
-  it("nome comum no padrão RAZÃO SOCIAL:CNPJ, com no máximo 64 caracteres", () => {
+  it("nome comum no padrão RAZÃO SOCIAL:CNPJ, maiúsculo, sem acento e com no máximo 64 caracteres", () => {
     expect(companyCommonName(" Intercert  Tecnologia Ltda ", "11.222.333/0001-81")).toBe("INTERCERT TECNOLOGIA LTDA:11222333000181");
+    expect(companyCommonName("Intercert Comércio e Serviços Tecnológicos Ltda", "24.261.709/0001-09")).toBe("INTERCERT COMERCIO E SERVICOS TECNOLOGICOS LTDA:24261709000109");
     const long = companyCommonName("Uma Razão Social Muito Comprida De Empresa Brasileira Com Muitos Nomes Ltda", "11222333000181");
     expect(long.length).toBeLessThanOrEqual(64);
     expect(cnpjFromCommonName(long)).toBe("11222333000181");
+  });
+
+  it("nome do certificado gerado em UTF8String e só com ASCII (nada de PrintableString com acento)", () => {
+    const g = generateSelfSignedCertificate({ commonName: companyCommonName("Intercert Comércio e Serviços Tecnológicos Ltda", "24261709000109"), organization: "Intercert Comércio & Serviços Ltda", months: 12, now: NOW });
+    const x = new X509Certificate(g.cert);
+    expect(x.subject).toBe("C=BR\nO=Intercert Comercio & Servicos Ltda\nCN=INTERCERT COMERCIO E SERVICOS TECNOLOGICOS LTDA:24261709000109");
+    const der = x.raw;
+    const at = der.indexOf(Buffer.from("INTERCERT COMERCIO"));
+    expect(der[at - 2]).toBe(0x0c); // UTF8String
+    expect([...der.subarray(at, at + 62)].every((b) => b < 0x80)).toBe(true);
   });
 
   it("certificado de homologação gerado pelo INTEROS: autoassinado, uso de cliente TLS, CN com CNPJ, aceito pelo leitor", () => {
