@@ -209,8 +209,12 @@ export async function createTask(input: unknown): Promise<ActionResult<{ id: str
   (`src/server/integrations/vault.ts`; `.pfx` antigo lido com `node-forge`), dados públicos do certificado, parte
   pública para cadastrar no banco e chave Pix no formato do DICT (`src/domain/banking.ts`); painel em Administração ›
   Integrações com a lista do que falta; ação `admin.integracoes.bradesco-configurar`. Credenciais (`BRADESCO_*`) só
-  na Vercel. O catálogo de integrações (`cobranca`) já lista o Bradesco com `implemented: false`: Pix (parte 2) e
-  boleto (parte 3) aguardam a documentação técnica do banco.
+  na Vercel. O catálogo de integrações (`cobranca`) já lista o Bradesco com `implemented: false`. Parte 2a
+  (Manual do Desenvolvedor mTLS v1.0.0): `src/server/integrations/bradesco/client.ts` pede o token
+  (`/auth/server-mtls/v2/token`, mTLS, formulário client_credentials) em `openapisandbox.prebanco.com.br`
+  (homologação) ou `openapi.bradesco.com.br` (produção), com cache em memória e cifrado no documento;
+  «Testar conexão» (`admin.integracoes.bradesco-testar`) e certificado autoassinado gerado no servidor para a
+  homologação. A emissão (Cobrança com QR Code) aguarda o manual da API.
 - **Baixa (D21)**: `registerPayment` é o caminho ÚNICO e é transacional (status conferido dentro da transação:
   duas baixas concorrentes → só uma). Entrada ganha `source` (manual | provedor | conciliacao), `externalPaymentId`,
   `providerEventId`, `provider`. Deduplicação de evento externo na coleção `payment_events` (id `<provedor>_<eventId>`,

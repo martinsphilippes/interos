@@ -10,7 +10,7 @@ import "server-only";
  * banco). Devolve o material em PEM (para o TLS, gravado só cifrado) e os dados públicos (para a tela).
  * Nada aqui grava, loga ou devolve a senha.
  */
-import { createPrivateKey, X509Certificate, type KeyObject } from "node:crypto";
+import { createPrivateKey, generateKeyPairSync, randomBytes, X509Certificate, type KeyObject } from "node:crypto";
 import { createSecureContext } from "node:tls";
 import forge from "node-forge";
 import { BusinessError } from "@/server/auth/error-classes";
@@ -29,6 +29,8 @@ export interface CertificateMaterial {
 
 export type CertificateUpload = { kind: "pfx"; data: Buffer; password: string } | { kind: "pem"; cert: Buffer; key: Buffer; password?: string };
 
+type SourceFormat = BankCertificateInfo["sourceFormat"];
+
 export interface ParsedCertificate {
   material: CertificateMaterial;
   info: Omit<BankCertificateInfo, "uploadedAt" | "uploadedById" | "uploadedByName">;
@@ -37,9 +39,9 @@ export interface ParsedCertificate {
 const PEM_CERTIFICATE = /-----BEGIN CERTIFICATE-----[\s\S]+?-----END CERTIFICATE-----/g;
 
 /** Lê e confere o certificado enviado. Recusa (BusinessError, mensagem para quem envia) sem gravar nada. */
-export function readCertificate(upload: CertificateUpload, now: Date = new Date()): ParsedCertificate {
+export function readCertificate(upload: CertificateUpload, now: Date = new Date(), sourceFormat: SourceFormat = upload.kind): ParsedCertificate {
   const opened = upload.kind === "pfx" ? openPfx(upload.data, upload.password) : openPemPair(upload.cert, upload.key, upload.password);
-  return check(opened.key, opened.certs, upload.kind, now);
+  return check(opened.key, opened.certs, sourceFormat, now);
 }
 
 function assertSize(data: Buffer, what: string): void {
@@ -105,7 +107,7 @@ function parseCertDate(value: string, what: string): Date {
   return date;
 }
 
-function check(key: KeyObject, certs: X509Certificate[], sourceFormat: "pfx" | "pem", now: Date): ParsedCertificate {
+function check(key: KeyObject, certs: X509Certificate[], sourceFormat: SourceFormat, now: Date): ParsedCertificate {
   if (key.asymmetricKeyType !== "rsa") throw new BusinessError("O certificado precisa ter chave RSA");
   const keyBits = key.asymmetricKeyDetails?.modulusLength ?? 0;
   if (keyBits < MIN_RSA_BITS) throw new BusinessError(`Chave de ${keyBits} bits: o mínimo é ${MIN_RSA_BITS}`);
@@ -142,7 +144,8 @@ function check(key: KeyObject, certs: X509Certificate[], sourceFormat: "pfx" | "
       validFrom: validFrom.toISOString(),
       validTo: validTo.toISOString(),
       keyBits,
-      selfSigned: leaf.checkIssued(leaf) && leaf.verify(leaf.publicKey),
+      // Autoassinado = emissor igual ao titular e assinado pela própria chave (checkIssued exigiria keyCertSign).
+      selfSigned: leaf.subject === leaf.issuer && leaf.verify(leaf.publicKey),
       icpBrasil: /(?:^|\n)O=ICP-Brasil(?:\n|$)/.test(leaf.issuer),
       sourceFormat,
     },
@@ -152,4 +155,48 @@ function check(key: KeyObject, certs: X509Certificate[], sourceFormat: "pfx" | "
 /** Opções de TLS para a chamada ao banco (parte 2): chave + certificado com a cadeia. */
 export function mtlsOptions(material: CertificateMaterial): { key: string; cert: string } {
   return { key: material.key, cert: [material.cert, ...material.chain].join("\n") };
+}
+
+export interface SelfSignedInput {
+  /** Nome comum já no padrão "RAZÃO SOCIAL:CNPJ". */
+  commonName: string;
+  organization: string;
+  /** Meses de validade (o Bradesco aceita de 2 meses a 3 anos). */
+  months: number;
+  now?: Date;
+}
+
+/**
+ * Certificado autoassinado para a HOMOLOGAÇÃO do Bradesco (o manual aceita "A1 auto assinado" com razão social + CNPJ
+ * no CN): RSA 2048 gerado no servidor, uso de cliente TLS. A chave nunca sai do servidor: quem opera baixa só a parte
+ * pública para gerar a credencial no portal do banco. Produção exige certificado de autoridade certificadora.
+ */
+export function generateSelfSignedCertificate(input: SelfSignedInput): { cert: string; key: string } {
+  const now = input.now ?? new Date();
+  const { privateKey } = generateKeyPairSync("rsa", { modulusLength: MIN_RSA_BITS });
+  const keyPem = privateKey.export({ type: "pkcs8", format: "pem" }).toString();
+  const key = forge.pki.privateKeyFromPem(keyPem) as forge.pki.rsa.PrivateKey;
+  const cert = forge.pki.createCertificate();
+  cert.publicKey = forge.pki.setRsaPublicKey(key.n, key.e);
+  // Número de série positivo e aleatório (o primeiro byte abaixo de 0x80).
+  cert.serialNumber = `0${randomBytes(15).toString("hex")}`;
+  cert.validity.notBefore = new Date(now.getTime() - 5 * 60_000);
+  const notAfter = new Date(now.getTime());
+  notAfter.setUTCMonth(notAfter.getUTCMonth() + input.months);
+  cert.validity.notAfter = notAfter;
+  const attrs = [
+    { name: "countryName", value: "BR" },
+    { name: "organizationName", value: input.organization.slice(0, 64) },
+    { name: "commonName", value: input.commonName },
+  ];
+  cert.setSubject(attrs);
+  cert.setIssuer(attrs);
+  cert.setExtensions([
+    { name: "basicConstraints", cA: false },
+    { name: "keyUsage", critical: true, digitalSignature: true, keyEncipherment: true },
+    { name: "extKeyUsage", clientAuth: true },
+    { name: "subjectKeyIdentifier" },
+  ]);
+  cert.sign(key, forge.md.sha256.create());
+  return { cert: forge.pki.certificateToPem(cert), key: keyPem };
 }
