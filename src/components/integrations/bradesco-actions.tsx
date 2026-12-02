@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { useRouter } from "next/navigation";
-import { Download, FileKey2, KeyRound, PlugZap, ShieldCheck, Trash2, Upload } from "lucide-react";
+import { Download, FileKey2, FileUp, KeyRound, PlugZap, ShieldCheck, Trash2, Upload } from "lucide-react";
 import { generateBradescoHomologCertificateAction, removeBradescoCertificateAction, saveBradescoPixKeyAction, testBradescoConnectionAction, uploadBradescoCertificateAction } from "@/server/integrations/bradesco/actions";
 import { BANK_TOKEN_API_LABELS } from "@/domain/banking";
 import { Button } from "@/components/ui/button";
@@ -17,48 +17,88 @@ import { toast } from "@/components/ui/toast";
  */
 export function BradescoCertificateForm({ hasCertificate }: { hasCertificate: boolean }) {
   const router = useRouter();
-  const formRef = React.useRef<HTMLFormElement>(null);
   const [pair, setPair] = React.useState(false);
+  const [certFile, setCertFile] = React.useState<File | null>(null);
+  const [keyFile, setKeyFile] = React.useState<File | null>(null);
+  const [password, setPassword] = React.useState("");
   const [pending, startTransition] = React.useTransition();
-  const submit = (event: React.FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    const data = new FormData(event.currentTarget);
+  const switchMode = () => {
+    setPair((v) => !v);
+    setCertFile(null);
+    setKeyFile(null);
+  };
+  const submit = () => {
+    if (!certFile) return void toast.error(pair ? "Escolha o arquivo do certificado (.crt, .cer ou .pem)" : "Escolha o arquivo do certificado (.pfx)");
+    if (pair && !keyFile) return void toast.error("Escolha o arquivo da chave privada (.key)");
+    const data = new FormData();
+    data.append("certificado", certFile);
+    if (pair && keyFile) data.append("chave", keyFile);
+    data.append("senha", password);
     startTransition(async () => {
       const r = await uploadBradescoCertificateAction(data);
       if (!r.ok) return void toast.error(r.error);
       toast.success(`Certificado gravado: ${r.data.subject}`);
-      formRef.current?.reset();
+      setCertFile(null);
+      setKeyFile(null);
+      setPassword("");
       router.refresh();
     });
   };
   return (
-    <form ref={formRef} onSubmit={submit} className="flex flex-col gap-3" autoComplete="off">
+    <div className="flex flex-col gap-3">
       <div className="grid gap-3 sm:grid-cols-2">
-        <FormField label={pair ? "Certificado (.crt, .cer ou .pem)" : "Certificado (.pfx ou .p12)"} htmlFor="bradesco-cert">
-          {/* Sem `accept`: no iPad/iPhone o filtro por extensão (.pfx, .p12, .key) deixa os arquivos acinzentados e não
-              dá para escolher. O servidor confere o arquivo de qualquer jeito. */}
-          <Input id="bradesco-cert" name="certificado" type="file" required />
-        </FormField>
-        {pair ? (
-          <FormField label="Chave privada (.key)" htmlFor="bradesco-key">
-            <Input id="bradesco-key" name="chave" type="file" required />
-          </FormField>
-        ) : null}
+        <FilePick label={pair ? "Certificado (.crt, .cer ou .pem)" : "Certificado (.pfx ou .p12)"} file={certFile} onFile={setCertFile} disabled={pending} />
+        {pair ? <FilePick label="Chave privada (.key)" file={keyFile} onFile={setKeyFile} disabled={pending} /> : null}
         <FormField label={pair ? "Senha da chave (se tiver)" : "Senha do certificado"} htmlFor="bradesco-pass">
           {/* Sem `required`: a senha é conferida no servidor, que explica antes quando o arquivo é só a parte pública. */}
-          <Input id="bradesco-pass" name="senha" type="password" autoComplete="new-password" />
+          <Input id="bradesco-pass" type="password" autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} />
         </FormField>
       </div>
       <div className="flex flex-wrap items-center gap-2">
-        <Button type="submit" loading={pending}>
+        <Button onClick={submit} loading={pending}>
           <Upload aria-hidden /> {hasCertificate ? "Trocar o certificado" : "Enviar o certificado"}
         </Button>
-        <Button type="button" variant="ghost" size="sm" onClick={() => setPair((v) => !v)} disabled={pending}>
+        <Button type="button" variant="ghost" size="sm" onClick={switchMode} disabled={pending}>
           {pair ? "Tenho o arquivo .pfx" : "Tenho o par .crt e .key"}
         </Button>
       </div>
       <p className="text-xs text-muted">O arquivo e a senha são conferidos e guardados cifrados no servidor; a chave privada nunca é mostrada de volta.</p>
-    </form>
+    </div>
+  );
+}
+
+/**
+ * Escolha de arquivo por botão (o mesmo padrão da área de Documentos): o campo nativo fica escondido e o botão o abre.
+ * No Safari do iPad o campo nativo estilizado (display: flex) não abre o seletor ao toque. Sem `accept`: o filtro por
+ * extensão (.pfx, .p12, .key) deixa os arquivos acinzentados no iPad/iPhone; o servidor confere o arquivo.
+ */
+function FilePick({ label, file, onFile, disabled }: { label: string; file: File | null; onFile: (file: File | null) => void; disabled?: boolean }) {
+  const input = React.useRef<HTMLInputElement>(null);
+  const id = React.useId();
+  return (
+    <div className="flex flex-col gap-1.5">
+      <span id={`${id}-label`} className="text-sm font-medium text-foreground">
+        {label}
+      </span>
+      <div className="flex min-h-9 flex-wrap items-center gap-2">
+        <Button type="button" variant="outline" size="sm" onClick={() => input.current?.click()} disabled={disabled} aria-describedby={`${id}-label`}>
+          <FileUp aria-hidden /> Escolher arquivo
+        </Button>
+        <span className="min-w-0 break-all text-xs text-muted">{file ? file.name : "nenhum arquivo escolhido"}</span>
+      </div>
+      <input
+        ref={input}
+        type="file"
+        className="sr-only"
+        tabIndex={-1}
+        aria-hidden
+        disabled={disabled}
+        onChange={(e) => {
+          onFile(e.target.files?.[0] ?? null);
+          e.target.value = "";
+        }}
+      />
+    </div>
   );
 }
 
