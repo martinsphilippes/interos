@@ -119,12 +119,12 @@ export async function BradescoPanel({ user }: { user: CurrentUser }) {
               </dl>
               <CertificateSeal opens={cert.opens} />
               <div className="flex flex-wrap gap-2">
-                {cert.pem ? <BradescoPublicCertificateDownload pem={cert.pem} fileName={`bradesco-${s.environment ?? "certificado"}-parte-publica.pem`} /> : null}
+                {cert.pem ? <BradescoPublicCertificateDownload pem={cert.pem} fileName={`bradesco-${s.environment ?? "certificado"}-parte-publica.cer`} /> : null}
                 {canTest && cert.opens && s.testableApis.length > 0 ? <BradescoTestConnection /> : null}
                 {canEdit ? <BradescoRemoveCertificate /> : null}
               </div>
               <p className="text-xs text-muted">
-                A credencial (Client ID e Secret) precisa ser gerada no portal do Bradesco com este mesmo certificado: cadastre lá a parte pública (.pem). Ela não é segredo. Depois, use «Testar conexão».
+                A credencial (Client ID e Secret) é gerada no portal do Bradesco com a parte pública deste certificado (o &ldquo;.cer em base64&rdquo; que o portal pede) e fica presa a ele: com um certificado novo, gere credenciais novas e atualize-as na Vercel. A parte pública não é segredo. Depois, use «Testar conexão».
               </p>
               {test ? (
                 <div className="rounded-md bg-surface-muted px-3 py-2 text-xs">

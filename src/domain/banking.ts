@@ -173,10 +173,23 @@ export function certificateRuleIssues(info: Pick<BankCertificateInfo, "validFrom
 /** Limite do nome comum (X.520): 64 caracteres. */
 const CN_MAX = 64;
 
-/** Nome comum no padrão "RAZÃO SOCIAL:CNPJ" (a razão social é cortada para caber em 64 caracteres). */
+/**
+ * Texto só com ASCII imprimível: sem acentos (É → E, Ç → C) e sem outros caracteres fora do ASCII. Nomes de
+ * certificado com acento quebram leitores rígidos de X.509, e o cadastro do CNPJ guarda o nome sem acento.
+ */
+export function foldToAscii(value: string): string {
+  return value
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^\x20-\x7e]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/** Nome comum no padrão "RAZÃO SOCIAL:CNPJ", em maiúsculas sem acento (cortado para caber em 64 caracteres). */
 export function companyCommonName(legalName: string, cnpj: string): string {
   const digits = cnpj.replace(/\D/g, "");
-  const name = legalName.trim().replace(/\s+/g, " ").toUpperCase();
+  const name = foldToAscii(legalName).toUpperCase();
   return `${name.slice(0, CN_MAX - digits.length - 1).trim()}:${digits}`;
 }
 
@@ -261,7 +274,7 @@ export function bradescoReadiness(input: BradescoReadinessInput): ReadinessItem[
             label: "Bradesco aceitou o certificado e as credenciais",
             status: "aguardando",
             detail: cert
-              ? "A credencial (Client ID e Secret) precisa ter sido gerada no portal do Bradesco com este mesmo certificado (cadastre a parte pública .pem). Depois, use «Testar conexão»."
+              ? "A credencial (Client ID e Secret) precisa ter sido gerada no portal do Bradesco com a parte pública deste certificado (o .cer em base64). Se foi gerada com outro, gere credenciais novas com este e atualize-as na Vercel. Depois, use «Testar conexão»."
               : "Depois de enviar o certificado, cadastre a parte pública no portal do Bradesco e use «Testar conexão».",
           },
   );

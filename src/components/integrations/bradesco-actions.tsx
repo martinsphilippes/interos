@@ -35,15 +35,18 @@ export function BradescoCertificateForm({ hasCertificate }: { hasCertificate: bo
     <form ref={formRef} onSubmit={submit} className="flex flex-col gap-3" autoComplete="off">
       <div className="grid gap-3 sm:grid-cols-2">
         <FormField label={pair ? "Certificado (.crt, .cer ou .pem)" : "Certificado (.pfx ou .p12)"} htmlFor="bradesco-cert">
-          <Input id="bradesco-cert" name="certificado" type="file" accept={pair ? ".crt,.cer,.pem" : ".pfx,.p12"} required />
+          {/* Sem `accept`: no iPad/iPhone o filtro por extensão (.pfx, .p12, .key) deixa os arquivos acinzentados e não
+              dá para escolher. O servidor confere o arquivo de qualquer jeito. */}
+          <Input id="bradesco-cert" name="certificado" type="file" required />
         </FormField>
         {pair ? (
           <FormField label="Chave privada (.key)" htmlFor="bradesco-key">
-            <Input id="bradesco-key" name="chave" type="file" accept=".key,.pem" required />
+            <Input id="bradesco-key" name="chave" type="file" required />
           </FormField>
         ) : null}
         <FormField label={pair ? "Senha da chave (se tiver)" : "Senha do certificado"} htmlFor="bradesco-pass">
-          <Input id="bradesco-pass" name="senha" type="password" autoComplete="new-password" required={!pair} />
+          {/* Sem `required`: a senha é conferida no servidor, que explica antes quando o arquivo é só a parte pública. */}
+          <Input id="bradesco-pass" name="senha" type="password" autoComplete="new-password" />
         </FormField>
       </div>
       <div className="flex flex-wrap items-center gap-2">
@@ -86,10 +89,13 @@ export function BradescoRemoveCertificate() {
   );
 }
 
-/** Baixa a parte pública (.pem) para cadastrar no Bradesco. Não é segredo. */
+/**
+ * Baixa a parte pública para cadastrar no Bradesco. O portal pede o ".cer em base64" (o X.509 em Base-64, com as linhas
+ * BEGIN/END CERTIFICATE): é o mesmo conteúdo do PEM, só com o final .cer. Não é segredo.
+ */
 export function BradescoPublicCertificateDownload({ pem, fileName }: { pem: string; fileName: string }) {
   const download = () => {
-    const url = URL.createObjectURL(new Blob([pem], { type: "application/x-pem-file" }));
+    const url = URL.createObjectURL(new Blob([pem], { type: "application/x-x509-ca-cert" }));
     const a = document.createElement("a");
     a.href = url;
     a.download = fileName;
@@ -98,7 +104,7 @@ export function BradescoPublicCertificateDownload({ pem, fileName }: { pem: stri
   };
   return (
     <Button variant="secondary" size="sm" onClick={download}>
-      <Download aria-hidden /> Baixar a parte pública (.pem)
+      <Download aria-hidden /> Baixar a parte pública (.cer)
     </Button>
   );
 }
@@ -184,7 +190,7 @@ export function BradescoHomologCertificateForm({ hasCertificate }: { hasCertific
         <FileKey2 className="size-4" aria-hidden /> Não tem o arquivo do certificado? Gere um de homologação aqui
       </p>
       <p className="text-xs text-muted">
-        O Bradesco aceita, na homologação, certificado autoassinado com a razão social e o CNPJ no nome. O INTEROS gera o par, guarda a chave cifrada e você baixa a parte pública (.pem) para gerar a credencial no portal do banco. Depois, se o Client ID e o Secret mudarem, atualize-os na Vercel.
+        O Bradesco aceita, na homologação, certificado autoassinado com a razão social e o CNPJ no nome. O INTEROS gera o par, guarda a chave cifrada e você baixa a parte pública (.cer em base64, o arquivo que o portal pede) para gerar a credencial no portal do banco. A credencial fica presa ao certificado: com um certificado novo, gere credenciais novas e atualize o Client ID e o Secret na Vercel.
       </p>
       <div className="grid gap-3 sm:grid-cols-[1fr_200px_140px]">
         <FormField label="Razão social" htmlFor="bradesco-gen-nome">

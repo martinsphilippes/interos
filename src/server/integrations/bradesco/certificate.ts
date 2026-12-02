@@ -14,7 +14,7 @@ import { createPrivateKey, generateKeyPairSync, randomBytes, X509Certificate, ty
 import { createSecureContext } from "node:tls";
 import forge from "node-forge";
 import { BusinessError } from "@/server/auth/error-classes";
-import { cnpjFromCommonName, type BankCertificateInfo } from "@/domain/banking";
+import { cnpjFromCommonName, foldToAscii, type BankCertificateInfo } from "@/domain/banking";
 
 /** Tamanho máximo de cada arquivo enviado (um A1 com a cadeia tem poucos KB). */
 export const MAX_CERTIFICATE_BYTES = 64 * 1024;
@@ -49,6 +49,23 @@ function assertSize(data: Buffer, what: string): void {
   if (data.length > MAX_CERTIFICATE_BYTES) throw new BusinessError(`Arquivo ${what} grande demais (máximo ${MAX_CERTIFICATE_BYTES / 1024} KB)`);
 }
 
+/** Mensagem para quem envia só a parte pública (.cer/.crt/.pem sem a chave). */
+export const PUBLIC_ONLY_MESSAGE =
+  "Este arquivo é só a parte pública do certificado (.cer, .crt ou .pem), sem a chave privada. Envie o .pfx (que traz as duas partes, com a senha) ou o par certificado + chave (.key) — ou, na homologação, gere um certificado aqui mesmo.";
+
+/** O arquivo é um certificado X.509 (PEM ou DER) e não um .pfx: só a parte pública. */
+export function isPublicCertificateOnly(data: Buffer): boolean {
+  try {
+    const text = data.toString("utf8");
+    if (/-----BEGIN (?:ENCRYPTED |RSA )?PRIVATE KEY-----/.test(text)) return false;
+    const pem = text.match(PEM_CERTIFICATE);
+    new X509Certificate(pem ? pem[0] : data);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 function openPfx(data: Buffer, password: string): { key: KeyObject; certs: X509Certificate[] } {
   assertSize(data, "do certificado");
   let p12: forge.pkcs12.Pkcs12Pfx;
@@ -57,6 +74,7 @@ function openPfx(data: Buffer, password: string): { key: KeyObject; certs: X509C
   } catch (error) {
     const message = error instanceof Error ? error.message : "";
     if (/MAC could not be verified|Invalid password/i.test(message)) throw new BusinessError("Senha do certificado incorreta");
+    if (isPublicCertificateOnly(data)) throw new BusinessError(PUBLIC_ONLY_MESSAGE);
     throw new BusinessError("Não foi possível ler o arquivo: envie o certificado .pfx ou .p12 (ou o par .crt e .key)");
   }
   const bags = (type: string) => p12.getBags({ bagType: type })[type] ?? [];
@@ -184,10 +202,13 @@ export function generateSelfSignedCertificate(input: SelfSignedInput): { cert: s
   const notAfter = new Date(now.getTime());
   notAfter.setUTCMonth(notAfter.getUTCMonth() + input.months);
   cert.validity.notAfter = notAfter;
+  // UTF8String explícito (o padrão do forge é PrintableString, que não admite acento nem "&") e texto sem acento.
+  // `valueTagClass` é, em tempo de execução, o tipo ASN.1 do valor (o @types/node-forge o declara como Class).
+  const utf8 = (value: string) => ({ value: forge.util.encodeUtf8(value), valueTagClass: forge.asn1.Type.UTF8 as unknown as forge.asn1.Class });
   const attrs = [
     { name: "countryName", value: "BR" },
-    { name: "organizationName", value: input.organization.slice(0, 64) },
-    { name: "commonName", value: input.commonName },
+    { name: "organizationName", ...utf8(foldToAscii(input.organization).slice(0, 64)) },
+    { name: "commonName", ...utf8(foldToAscii(input.commonName).slice(0, 64)) },
   ];
   cert.setSubject(attrs);
   cert.setIssuer(attrs);
