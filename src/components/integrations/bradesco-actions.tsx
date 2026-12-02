@@ -5,7 +5,8 @@ import { useRouter } from "next/navigation";
 import { Download, FileKey2, FileUp, KeyRound, PlugZap, ShieldCheck, Trash2, Upload } from "lucide-react";
 import { generateBradescoHomologCertificateAction, removeBradescoCertificateAction, saveBradescoPixKeyAction, testBradescoConnectionAction, uploadBradescoCertificateAction } from "@/server/integrations/bradesco/actions";
 import { BANK_TOKEN_API_LABELS } from "@/domain/banking";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { FormField } from "@/components/ui/form-field";
 import { Input } from "@/components/ui/input";
@@ -68,36 +69,39 @@ export function BradescoCertificateForm({ hasCertificate }: { hasCertificate: bo
 }
 
 /**
- * Escolha de arquivo por botão (o mesmo padrão da área de Documentos): o campo nativo fica escondido e o botão o abre.
- * No Safari do iPad o campo nativo estilizado (display: flex) não abre o seletor ao toque. Sem `accept`: o filtro por
- * extensão (.pfx, .p12, .key) deixa os arquivos acinzentados no iPad/iPhone; o servidor confere o arquivo.
+ * Escolha de arquivo que funciona no Safari do iPad: o próprio campo nativo fica TRANSPARENTE por cima do botão, então o
+ * toque cai direto nele (sem clique programático, que o Safari do iPad ignorou, e sem `display: flex` no campo, que
+ * também não abria o seletor). Se ainda assim não abrir, «Usar o campo padrão do navegador» troca por um campo nativo
+ * sem estilo nenhum. Sem `accept`: o filtro por extensão deixa .pfx/.p12/.key acinzentados no iPad; o servidor confere.
  */
 function FilePick({ label, file, onFile, disabled }: { label: string; file: File | null; onFile: (file: File | null) => void; disabled?: boolean }) {
-  const input = React.useRef<HTMLInputElement>(null);
   const id = React.useId();
+  const [plain, setPlain] = React.useState(false);
+  const choose = (e: React.ChangeEvent<HTMLInputElement>) => {
+    onFile(e.target.files?.[0] ?? null);
+    // No botão, limpa o campo para poder escolher o mesmo arquivo de novo (o nome fica ao lado); no campo padrão, o
+    // próprio navegador mostra o nome escolhido.
+    if (!plain) e.target.value = "";
+  };
   return (
     <div className="flex flex-col gap-1.5">
       <span id={`${id}-label`} className="text-sm font-medium text-foreground">
         {label}
       </span>
-      <div className="flex min-h-9 flex-wrap items-center gap-2">
-        <Button type="button" variant="outline" size="sm" onClick={() => input.current?.click()} disabled={disabled} aria-describedby={`${id}-label`}>
-          <FileUp aria-hidden /> Escolher arquivo
-        </Button>
-        <span className="min-w-0 break-all text-xs text-muted">{file ? file.name : "nenhum arquivo escolhido"}</span>
-      </div>
-      <input
-        ref={input}
-        type="file"
-        className="sr-only"
-        tabIndex={-1}
-        aria-hidden
-        disabled={disabled}
-        onChange={(e) => {
-          onFile(e.target.files?.[0] ?? null);
-          e.target.value = "";
-        }}
-      />
+      {plain ? (
+        <input type="file" aria-labelledby={`${id}-label`} disabled={disabled} onChange={choose} className="text-sm text-foreground" />
+      ) : (
+        <div className="flex min-h-9 flex-wrap items-center gap-2">
+          <label className={cn(buttonVariants({ variant: "outline", size: "sm" }), "relative cursor-pointer overflow-hidden", disabled && "pointer-events-none opacity-60")}>
+            <FileUp aria-hidden /> Escolher arquivo
+            <input type="file" aria-labelledby={`${id}-label`} disabled={disabled} onChange={choose} className="absolute inset-0 z-10 block h-full w-full cursor-pointer opacity-0" />
+          </label>
+          <span className="min-w-0 break-all text-xs text-muted">{file ? file.name : "nenhum arquivo escolhido"}</span>
+        </div>
+      )}
+      <button type="button" className="self-start text-xs text-muted underline-offset-2 hover:underline" onClick={() => setPlain((v) => !v)} disabled={disabled}>
+        {plain ? "Voltar ao botão" : "O botão não abriu? Usar o campo padrão do navegador"}
+      </button>
     </div>
   );
 }
