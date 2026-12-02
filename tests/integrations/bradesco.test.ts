@@ -7,10 +7,24 @@
  * Os certificados são gerados na hora (tests/integrations/cert-fixtures.ts): nenhuma chave fica no repositório.
  */
 import { createPrivateKey, X509Certificate } from "node:crypto";
+import { createServer, type Server } from "node:https";
+import type { AddressInfo } from "node:net";
+import type { TLSSocket } from "node:tls";
 import { createSecureContext } from "node:tls";
-import { describe, expect, it } from "vitest";
-import { bradescoReadiness, certificateState, cnpjFromCommonName, normalizePixKey, parseBankEnvironment, type BankCertificateInfo } from "@/domain/banking";
-import { MAX_CERTIFICATE_BYTES, mtlsOptions, readCertificate } from "@/server/integrations/bradesco/certificate";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import {
+  bradescoReadiness,
+  certificateRuleIssues,
+  certificateState,
+  cnpjFromCommonName,
+  companyCommonName,
+  normalizePixKey,
+  parseBankEnvironment,
+  type BankCertificateInfo,
+  type BankConnectionTest,
+} from "@/domain/banking";
+import { generateSelfSignedCertificate, MAX_CERTIFICATE_BYTES, mtlsOptions, readCertificate } from "@/server/integrations/bradesco/certificate";
+import { BRADESCO_BASE_URL, BRADESCO_TOKEN_PATH, BradescoError, explainNetworkError, explainTokenError, requestBradescoToken, tokenStillValid } from "@/server/integrations/bradesco/client";
 import { makeCert, makeLegacyPfx, makePfx } from "./cert-fixtures";
 
 const DAY = 86_400_000;
@@ -69,6 +83,7 @@ describe("certificado: regras puras", () => {
 describe("o que falta para ligar o Bradesco", () => {
   const info = (over: Partial<BankCertificateInfo> = {}): BankCertificateInfo => ({
     subject: "INTERCERT LTDA:11222333000181",
+    cnpj: "11222333000181",
     issuer: "AC TESTE",
     serialNumber: "01",
     fingerprint256: "AA:BB",
@@ -114,6 +129,43 @@ describe("o que falta para ligar o Bradesco", () => {
     expect(status({ info: info({ validTo: new Date(NOW.getTime() - DAY).toISOString() }), opens: true })).toBe("atencao");
     expect(status({ info: info({ icpBrasil: false, selfSigned: true }), opens: true }, "producao")).toBe("atencao");
     expect(status({ info: info({ icpBrasil: false, selfSigned: true }), opens: true }, "homologacao")).toBe("ok");
+    expect(status({ info: info({ cnpj: undefined }), opens: true })).toBe("atencao");
+  });
+
+  it("o teste de conexão com o certificado atual fecha o passo do banco (ok ou atenção); com outro certificado, não vale", () => {
+    const test = (ok: boolean, fingerprint256 = "AA:BB"): BankConnectionTest => ({ at: NOW.toISOString(), byId: "u1", byName: "Admin", fingerprint256, results: [{ api: "cobranca", ok, message: ok ? "ok" : "O Bradesco não reconheceu o certificado" }] });
+    const cadastro = (lastTest: BankConnectionTest) => bradescoReadiness({ ...base, certificate: { info: info(), opens: true }, lastTest }).find((i) => i.key === "cadastro_banco")!;
+    expect(cadastro(test(true)).status).toBe("ok");
+    expect(cadastro(test(false))).toMatchObject({ status: "atencao" });
+    expect(cadastro(test(false)).detail).toContain("não reconheceu o certificado");
+    expect(cadastro(test(true, "OUTRO")).status).toBe("aguardando");
+  });
+});
+
+describe("regras do Bradesco para o certificado (manual mTLS v1.0.0)", () => {
+  const span = (days: number) => ({ validFrom: NOW.toISOString(), validTo: new Date(NOW.getTime() + days * DAY).toISOString() });
+  it("validade de 2 meses a 3 anos, razão social + CNPJ no nome; autoassinado só em homologação", () => {
+    expect(certificateRuleIssues({ ...span(365), cnpj: "11222333000181", selfSigned: true }, "homologacao")).toEqual([]);
+    expect(certificateRuleIssues({ ...span(30), cnpj: "11222333000181", selfSigned: false }, "producao")).toHaveLength(1);
+    expect(certificateRuleIssues({ ...span(4 * 365), cnpj: "11222333000181", selfSigned: false }, "producao")[0]).toContain("entre 2 meses e 3 anos");
+    expect(certificateRuleIssues({ ...span(365), selfSigned: false }, "producao")[0]).toContain("razão social e o CNPJ");
+    expect(certificateRuleIssues({ ...span(365), cnpj: "11222333000181", selfSigned: true }, "producao")[0]).toContain("autoridade certificadora");
+  });
+
+  it("nome comum no padrão RAZÃO SOCIAL:CNPJ, com no máximo 64 caracteres", () => {
+    expect(companyCommonName(" Intercert  Tecnologia Ltda ", "11.222.333/0001-81")).toBe("INTERCERT TECNOLOGIA LTDA:11222333000181");
+    const long = companyCommonName("Uma Razão Social Muito Comprida De Empresa Brasileira Com Muitos Nomes Ltda", "11222333000181");
+    expect(long.length).toBeLessThanOrEqual(64);
+    expect(cnpjFromCommonName(long)).toBe("11222333000181");
+  });
+
+  it("certificado de homologação gerado pelo INTEROS: autoassinado, uso de cliente TLS, CN com CNPJ, aceito pelo leitor", () => {
+    const g = generateSelfSignedCertificate({ commonName: companyCommonName("Intercert Tecnologia Ltda", "11222333000181"), organization: "Intercert Tecnologia Ltda", months: 12, now: NOW });
+    const r = readCertificate({ kind: "pem", cert: Buffer.from(g.cert), key: Buffer.from(g.key) }, NOW, "gerado");
+    expect(r.info).toMatchObject({ subject: "INTERCERT TECNOLOGIA LTDA:11222333000181", cnpj: "11222333000181", selfSigned: true, keyBits: 2048, sourceFormat: "gerado" });
+    expect(new X509Certificate(g.cert).keyUsage).toContain("1.3.6.1.5.5.7.3.2");
+    expect(certificateRuleIssues(r.info, "homologacao")).toEqual([]);
+    expect(certificateRuleIssues(r.info, "producao")).toHaveLength(1);
   });
 });
 
@@ -180,5 +232,81 @@ describe("leitura do certificado", () => {
     const r = readCertificate({ kind: "pfx", data: legacy!, password: "legado1" }, NOW);
     expect(r.info.fingerprint256).toBe(new X509Certificate(holder.certPem).fingerprint256);
     expect(() => readCertificate({ kind: "pfx", data: legacy!, password: "errada" }, NOW)).toThrow("Senha do certificado incorreta");
+  });
+});
+
+describe("token do Bradesco (mTLS)", () => {
+  it("endereços oficiais do manual (homologação e produção)", () => {
+    expect(new URL(BRADESCO_TOKEN_PATH, BRADESCO_BASE_URL.homologacao).toString()).toBe("https://openapisandbox.prebanco.com.br/auth/server-mtls/v2/token");
+    expect(new URL(BRADESCO_TOKEN_PATH, BRADESCO_BASE_URL.producao).toString()).toBe("https://openapi.bradesco.com.br/auth/server-mtls/v2/token");
+  });
+
+  it("erros documentados viram mensagens para quem opera", () => {
+    expect(explainTokenError(401, '{"message":"SSL with client authentication is required"}')).toMatchObject({ code: "certificado", status: 401 });
+    expect(explainTokenError(401, "The given client credentials were not valid")).toMatchObject({ code: "credenciais" });
+    expect(explainTokenError(503, "  indisponível  ").message).toBe("O Bradesco respondeu 503: indisponível");
+    expect(explainNetworkError(Object.assign(new Error("x"), { code: "UNABLE_TO_VERIFY_LEAF_SIGNATURE" })).code).toBe("tls_servidor");
+    expect(explainNetworkError(Object.assign(new Error("x"), { code: "ETIMEDOUT" })).code).toBe("rede");
+  });
+
+  it("token em cache vale só para o mesmo certificado e longe do vencimento", () => {
+    const at = (min: number) => new Date(NOW.getTime() + min * 60_000).toISOString();
+    expect(tokenStillValid({ expiresAt: at(30), fingerprint256: "A" }, "A", NOW)).toBe(true);
+    expect(tokenStillValid({ expiresAt: at(30), fingerprint256: "A" }, "B", NOW)).toBe(false);
+    expect(tokenStillValid({ expiresAt: at(1), fingerprint256: "A" }, "A", NOW)).toBe(false);
+    expect(tokenStillValid(undefined, "A", NOW)).toBe(false);
+  });
+
+  describe("contra um servidor local que se comporta como o do manual", () => {
+    const ca = makeCert({ cn: "AC DE TESTE", ca: true });
+    const server = makeCert({ cn: "localhost", issuer: ca, ca: false, altNames: { dns: ["localhost"], ips: ["127.0.0.1"] } });
+    const client = makeCert({ cn: "EMPRESA TESTE LTDA:11222333000181" });
+    const other = makeCert({ cn: "OUTRA EMPRESA LTDA:11222333000181" });
+    const material = readCertificate({ kind: "pem", cert: Buffer.from(client.certPem), key: Buffer.from(client.keyPem) }, NOW).material;
+    const otherMaterial = readCertificate({ kind: "pem", cert: Buffer.from(other.certPem), key: Buffer.from(other.keyPem) }, NOW).material;
+    const expected = new X509Certificate(client.certPem).fingerprint256;
+    let srv: Server;
+    let baseUrl = "";
+    const seen: { contentType?: string; form?: Record<string, string> } = {};
+
+    beforeAll(async () => {
+      srv = createServer({ key: server.keyPem, cert: server.certPem, requestCert: true, rejectUnauthorized: false }, (req, res) => {
+        let body = "";
+        req.on("data", (c: Buffer) => (body += c.toString()));
+        req.on("end", () => {
+          seen.contentType = req.headers["content-type"];
+          seen.form = Object.fromEntries(new URLSearchParams(body));
+          const peer = (req.socket as TLSSocket).getPeerCertificate();
+          if (req.url !== BRADESCO_TOKEN_PATH || req.method !== "POST") return void res.writeHead(404).end();
+          if (!peer?.fingerprint256 || peer.fingerprint256 !== expected) return void res.writeHead(401, { "content-type": "application/json" }).end('{"message":"SSL with client authentication is required"}');
+          if (seen.form.client_id !== "id-teste" || seen.form.client_secret !== "segredo-teste") return void res.writeHead(401).end("The given client credentials were not valid");
+          res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ access_token: "eyJ.token.teste", token_type: "Bearer", expires_in: 3600 }));
+        });
+      });
+      await new Promise<void>((resolve) => srv.listen(0, "127.0.0.1", resolve));
+      baseUrl = `https://localhost:${(srv.address() as AddressInfo).port}`;
+    });
+    afterAll(() => new Promise<void>((resolve) => srv.close(() => resolve())));
+
+    const call = (over: Partial<Parameters<typeof requestBradescoToken>[0]> = {}) =>
+      requestBradescoToken({ environment: "homologacao", material, clientId: "id-teste", clientSecret: "segredo-teste", baseUrl, ca: ca.certPem, timeoutMs: 5000, ...over });
+
+    it("com o certificado certo: envia o formulário do manual e recebe o token", async () => {
+      await expect(call()).resolves.toEqual({ accessToken: "eyJ.token.teste", expiresIn: 3600 });
+      expect(seen.contentType).toBe("application/x-www-form-urlencoded");
+      expect(seen.form).toEqual({ grant_type: "client_credentials", client_id: "id-teste", client_secret: "segredo-teste" });
+    });
+
+    it("certificado diferente do da credencial e Client Secret errado: mensagens do manual", async () => {
+      await expect(call({ material: otherMaterial })).rejects.toMatchObject({ code: "certificado" });
+      await expect(call({ clientSecret: "errado" })).rejects.toMatchObject({ code: "credenciais" });
+      await expect(call({ clientId: "" })).rejects.toBeInstanceOf(BradescoError);
+    });
+
+    it("servidor que não se prova (AC desconhecida): recusa antes de enviar as credenciais", async () => {
+      seen.form = undefined;
+      await expect(call({ ca: undefined })).rejects.toMatchObject({ code: "tls_servidor" });
+      expect(seen.form).toBeUndefined();
+    });
   });
 });

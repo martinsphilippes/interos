@@ -28,6 +28,10 @@ export interface CertOptions {
   notAfter?: Date;
   /** Assina com esta AC (sem ela, autoassinado). */
   issuer?: TestCert;
+  /** Certificado de AC (pode assinar outros). Padrão: só para o autoassinado. */
+  ca?: boolean;
+  /** Nomes do servidor (subjectAltName), para um servidor TLS de teste. */
+  altNames?: { dns?: string[]; ips?: string[] };
 }
 
 export function makeCert(opts: CertOptions): TestCert {
@@ -42,7 +46,10 @@ export function makeCert(opts: CertOptions): TestCert {
   const attrs = [{ name: "countryName", value: "BR" }, ...(opts.organization ? [{ name: "organizationName", value: opts.organization }] : []), { name: "commonName", value: opts.cn }];
   cert.setSubject(attrs);
   cert.setIssuer(opts.issuer ? opts.issuer.cert.subject.attributes : attrs);
-  if (!opts.issuer) cert.setExtensions([{ name: "basicConstraints", cA: true }]);
+  const extensions: Record<string, unknown>[] = [];
+  if (opts.ca ?? !opts.issuer) extensions.push({ name: "basicConstraints", cA: true });
+  if (opts.altNames) extensions.push({ name: "subjectAltName", altNames: [...(opts.altNames.dns ?? []).map((value) => ({ type: 2, value })), ...(opts.altNames.ips ?? []).map((ip) => ({ type: 7, ip }))] });
+  if (extensions.length) cert.setExtensions(extensions);
   cert.sign(opts.issuer?.key ?? key, forge.md.sha256.create());
   return { key, keyPem, cert, certPem: forge.pki.certificateToPem(cert) };
 }

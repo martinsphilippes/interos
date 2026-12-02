@@ -123,8 +123,8 @@ const CATALOG: CatalogEntry[] = [
     key: "cobranca",
     name: "Cobrança (Bradesco: boleto e Pix)",
     enables: "Boletos e Pix com QR Code emitidos pelo Bradesco a partir das cobranças do INTEROS e baixa automática dos pagamentos (consulta ao banco).",
-    // Adaptador em construção (docs/integracao-bradesco.md): parte 1 guarda o certificado e a chave Pix; a emissão
-    // (partes 2 e 3) aguarda a documentação técnica do Bradesco. Até lá, "Verificar" e o modo manual seguem.
+    // Adaptador em construção (docs/integracao-bradesco.md): certificado, chave Pix, token com mTLS e «Testar conexão»
+    // prontos; a emissão (Cobrança com QR Code) aguarda o manual da API. Até lá, "Verificar" e o modo manual seguem.
     requirements: [
       { label: "Bradesco — Pix", vars: ["BRADESCO_AMBIENTE", "BRADESCO_PIX_CLIENT_ID", "BRADESCO_PIX_CLIENT_SECRET"], implemented: false },
       { label: "Bradesco — Cobrança (boleto)", vars: ["BRADESCO_AMBIENTE", "BRADESCO_COBRANCA_CLIENT_ID", "BRADESCO_COBRANCA_CLIENT_SECRET"], implemented: false },

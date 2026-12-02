@@ -1,16 +1,16 @@
 "use server";
 /**
- * Server Actions do Bradesco em Administração › Integrações (docs/integracao-bradesco.md, parte 1): enviar e remover o
- * certificado digital e salvar a chave Pix. Padrão: requirePermission → leitura/validação → serviço. A resposta nunca
- * traz a chave privada nem a senha, só os dados públicos.
+ * Server Actions do Bradesco em Administração › Integrações (docs/integracao-bradesco.md, partes 1 e 2a): enviar,
+ * gerar (homologação) e remover o certificado digital, salvar a chave Pix e testar a conexão (token com mTLS).
+ * Padrão: requirePermission → leitura/validação → serviço. A resposta nunca traz a chave privada, a senha nem o token.
  */
 import { revalidatePath } from "next/cache";
 import { failAction, requirePermission } from "@/server/auth/session";
 import { BusinessError } from "@/server/auth/error-classes";
 import type { ActionResult, CurrentUser, UserRef } from "@/domain/types";
-import type { PixKeyType } from "@/domain/banking";
+import type { BankConnectionTest, PixKeyType } from "@/domain/banking";
 import { MAX_CERTIFICATE_BYTES, type CertificateUpload } from "./certificate";
-import { removeBradescoCertificate, saveBradescoCertificate, saveBradescoPixKey } from "./store";
+import { generateBradescoHomologCertificate, removeBradescoCertificate, saveBradescoCertificate, saveBradescoPixKey, testBradescoConnection } from "./store";
 
 const actor = (u: CurrentUser): UserRef => ({ id: u.id, name: u.name });
 const PAGE = "/admin/integracoes";
@@ -65,5 +65,32 @@ export async function saveBradescoPixKeyAction(input: { value: string }): Promis
     return { ok: true, data: { value: pixKey.value, type: pixKey.type } };
   } catch (error) {
     return failAction(error, "Não foi possível salvar a chave Pix", "bradesco");
+  }
+}
+
+/** Gera um certificado autoassinado para a homologação (razão social + CNPJ no nome, validade em meses). */
+export async function generateBradescoHomologCertificateAction(input: { legalName: string; cnpj: string; months: number }): Promise<ActionResult<{ subject: string; validTo: string }>> {
+  try {
+    const user = await requirePermission("admin.integracoes.bradesco-configurar");
+    const info = await generateBradescoHomologCertificate(
+      { legalName: typeof input?.legalName === "string" ? input.legalName.slice(0, 200) : "", cnpj: typeof input?.cnpj === "string" ? input.cnpj.slice(0, 30) : "", months: Number(input?.months) },
+      actor(user),
+    );
+    revalidatePath(PAGE);
+    return { ok: true, data: { subject: info.subject, validTo: info.validTo } };
+  } catch (error) {
+    return failAction(error, "Não foi possível gerar o certificado", "bradesco");
+  }
+}
+
+/** «Testar conexão»: pede o token de cada API ao Bradesco com o certificado gravado (só leitura no banco). */
+export async function testBradescoConnectionAction(): Promise<ActionResult<BankConnectionTest>> {
+  try {
+    const user = await requirePermission("admin.integracoes.bradesco-testar");
+    const test = await testBradescoConnection(actor(user));
+    revalidatePath(PAGE);
+    return { ok: true, data: test };
+  } catch (error) {
+    return failAction(error, "Não foi possível testar a conexão com o Bradesco", "bradesco");
   }
 }

@@ -2,8 +2,9 @@
 
 import * as React from "react";
 import { useRouter } from "next/navigation";
-import { Download, KeyRound, ShieldCheck, Trash2, Upload } from "lucide-react";
-import { removeBradescoCertificateAction, saveBradescoPixKeyAction, uploadBradescoCertificateAction } from "@/server/integrations/bradesco/actions";
+import { Download, FileKey2, KeyRound, PlugZap, ShieldCheck, Trash2, Upload } from "lucide-react";
+import { generateBradescoHomologCertificateAction, removeBradescoCertificateAction, saveBradescoPixKeyAction, testBradescoConnectionAction, uploadBradescoCertificateAction } from "@/server/integrations/bradesco/actions";
+import { BANK_TOKEN_API_LABELS } from "@/domain/banking";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { FormField } from "@/components/ui/form-field";
@@ -133,5 +134,83 @@ export function CertificateSeal({ opens }: { opens: boolean }) {
     <span className="inline-flex items-center gap-1 text-xs text-muted">
       <ShieldCheck className="size-3.5" aria-hidden /> {opens ? "Guardado cifrado no servidor" : "Gravado, mas não abre com a chave atual do cofre"}
     </span>
+  );
+}
+
+/** «Testar conexão»: pede o token de cada API ao Bradesco com o certificado gravado. */
+export function BradescoTestConnection() {
+  const router = useRouter();
+  const [pending, startTransition] = React.useTransition();
+  const run = () =>
+    startTransition(async () => {
+      const r = await testBradescoConnectionAction();
+      if (!r.ok) return void toast.error(r.error);
+      const failed = r.data.results.filter((x) => !x.ok);
+      if (failed.length === 0) toast.success(`O Bradesco aceitou: ${r.data.results.map((x) => BANK_TOKEN_API_LABELS[x.api]).join(" e ")}`);
+      else toast.error(failed.map((x) => `${BANK_TOKEN_API_LABELS[x.api]}: ${x.message}`).join(" "));
+      router.refresh();
+    });
+  return (
+    <Button variant="secondary" size="sm" onClick={run} loading={pending}>
+      <PlugZap aria-hidden /> Testar conexão
+    </Button>
+  );
+}
+
+/**
+ * Certificado autoassinado para a HOMOLOGAÇÃO, gerado no servidor (para quem não tem o arquivo nem um computador com
+ * openssl): razão social + CNPJ no nome, como o Bradesco pede. A chave fica cifrada no INTEROS; baixa-se só a parte
+ * pública para gerar a credencial no portal do banco.
+ */
+export function BradescoHomologCertificateForm({ hasCertificate }: { hasCertificate: boolean }) {
+  const router = useRouter();
+  const [legalName, setLegalName] = React.useState("");
+  const [cnpj, setCnpj] = React.useState("");
+  const [months, setMonths] = React.useState("12");
+  const [confirm, setConfirm] = React.useState(false);
+  const [pending, startTransition] = React.useTransition();
+  const generate = () =>
+    startTransition(async () => {
+      const r = await generateBradescoHomologCertificateAction({ legalName, cnpj, months: Number(months) });
+      if (!r.ok) return void toast.error(r.error);
+      toast.success(`Certificado de homologação gerado: ${r.data.subject}`);
+      setConfirm(false);
+      router.refresh();
+    });
+  const ready = legalName.trim().length >= 3 && cnpj.replace(/\D/g, "").length === 14;
+  return (
+    <div className="flex flex-col gap-3 rounded-lg border border-dashed border-border p-3">
+      <p className="flex items-center gap-2 font-medium">
+        <FileKey2 className="size-4" aria-hidden /> Não tem o arquivo do certificado? Gere um de homologação aqui
+      </p>
+      <p className="text-xs text-muted">
+        O Bradesco aceita, na homologação, certificado autoassinado com a razão social e o CNPJ no nome. O INTEROS gera o par, guarda a chave cifrada e você baixa a parte pública (.pem) para gerar a credencial no portal do banco. Depois, se o Client ID e o Secret mudarem, atualize-os na Vercel.
+      </p>
+      <div className="grid gap-3 sm:grid-cols-[1fr_200px_140px]">
+        <FormField label="Razão social" htmlFor="bradesco-gen-nome">
+          <Input id="bradesco-gen-nome" value={legalName} onChange={(e) => setLegalName(e.target.value)} placeholder="Ex.: Intercert Tecnologia Ltda" autoComplete="off" />
+        </FormField>
+        <FormField label="CNPJ" htmlFor="bradesco-gen-cnpj">
+          <Input id="bradesco-gen-cnpj" value={cnpj} onChange={(e) => setCnpj(e.target.value)} inputMode="numeric" placeholder="00.000.000/0000-00" autoComplete="off" />
+        </FormField>
+        <FormField label="Validade (meses)" htmlFor="bradesco-gen-meses">
+          <Input id="bradesco-gen-meses" type="number" min={3} max={36} value={months} onChange={(e) => setMonths(e.target.value)} />
+        </FormField>
+      </div>
+      <div>
+        <Button variant="outline" onClick={() => (hasCertificate ? setConfirm(true) : generate())} loading={pending && !confirm} disabled={!ready}>
+          <FileKey2 aria-hidden /> Gerar certificado de homologação
+        </Button>
+      </div>
+      <ConfirmDialog
+        open={confirm}
+        onOpenChange={setConfirm}
+        title="Trocar o certificado atual por um gerado?"
+        description="O certificado gravado neste ambiente será substituído. A credencial do Bradesco precisará ser gerada de novo com a parte pública do novo certificado."
+        confirmLabel="Gerar e substituir"
+        destructive
+        onConfirm={async () => generate()}
+      />
+    </div>
   );
 }

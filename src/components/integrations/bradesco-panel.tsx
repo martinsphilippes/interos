@@ -1,13 +1,13 @@
 import type { ReactNode } from "react";
 import { CheckCircle2, CircleDashed, Clock3, TriangleAlert } from "lucide-react";
 import type { CurrentUser } from "@/domain/types";
-import { BANK_ENVIRONMENT_LABELS, CERTIFICATE_STATE_LABELS, PIX_KEY_TYPE_LABELS, type ReadinessStatus } from "@/domain/banking";
+import { BANK_ENVIRONMENT_LABELS, BANK_TOKEN_API_LABELS, CERTIFICATE_STATE_LABELS, PIX_KEY_TYPE_LABELS, type ReadinessStatus } from "@/domain/banking";
 import { can } from "@/server/auth/session";
 import { getBradescoAdminSummary } from "@/server/integrations/bradesco/store";
 import { formatDate, formatDateTime } from "@/lib/format";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
-import { BradescoCertificateForm, BradescoPixKeyForm, BradescoPublicCertificateDownload, BradescoRemoveCertificate, CertificateSeal } from "./bradesco-actions";
+import { BradescoCertificateForm, BradescoHomologCertificateForm, BradescoPixKeyForm, BradescoPublicCertificateDownload, BradescoRemoveCertificate, BradescoTestConnection, CertificateSeal } from "./bradesco-actions";
 
 const STATUS_ICON: Record<ReadinessStatus, ReactNode> = {
   ok: <CheckCircle2 className="size-4 text-success-fg" aria-label="Pronto" />,
@@ -26,7 +26,9 @@ const CERT_BADGE = { valido: "success", vence_em_breve: "warning", vencido: "dan
 export async function BradescoPanel({ user }: { user: CurrentUser }) {
   const s = await getBradescoAdminSummary();
   const canEdit = can(user, "admin.integracoes.bradesco-configurar") && Boolean(s.environment);
+  const canTest = can(user, "admin.integracoes.bradesco-testar") && Boolean(s.environment);
   const cert = s.certificate;
+  const test = s.lastTest;
   return (
     <Card className="mt-5" id="bradesco">
       <CardContent className="flex flex-col gap-5 p-5 text-sm">
@@ -118,16 +120,36 @@ export async function BradescoPanel({ user }: { user: CurrentUser }) {
               <CertificateSeal opens={cert.opens} />
               <div className="flex flex-wrap gap-2">
                 {cert.pem ? <BradescoPublicCertificateDownload pem={cert.pem} fileName={`bradesco-${s.environment ?? "certificado"}-parte-publica.pem`} /> : null}
+                {canTest && cert.opens && s.testableApis.length > 0 ? <BradescoTestConnection /> : null}
                 {canEdit ? <BradescoRemoveCertificate /> : null}
               </div>
               <p className="text-xs text-muted">
-                Cadastre a parte pública no Bradesco, na aplicação de cada API (Pix e Cobrança). Ela não é segredo: é o que o banco usa para reconhecer o INTEROS.
+                A credencial (Client ID e Secret) precisa ser gerada no portal do Bradesco com este mesmo certificado: cadastre lá a parte pública (.pem). Ela não é segredo. Depois, use «Testar conexão».
               </p>
+              {test ? (
+                <div className="rounded-md bg-surface-muted px-3 py-2 text-xs">
+                  <p className="font-medium">
+                    Último teste: {formatDateTime(test.at)} · {test.byName}
+                    {test.current ? "" : " (feito com outro certificado — teste de novo)"}
+                  </p>
+                  <ul className="mt-1 flex flex-col gap-1">
+                    {test.results.map((r) => (
+                      <li key={r.api} className="flex items-start gap-1.5">
+                        <span className="mt-0.5 shrink-0">{r.ok ? STATUS_ICON.ok : STATUS_ICON.atencao}</span>
+                        <span>
+                          <span className="font-medium">{BANK_TOKEN_API_LABELS[r.api]}:</span> {r.message}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ) : null}
             </div>
           ) : (
             <p className="text-muted">Nenhum certificado neste ambiente. Use o e-CNPJ A1 (arquivo .pfx e a senha) do mesmo CNPJ da conta Bradesco — de preferência um só para esta integração.</p>
           )}
           {canEdit ? <BradescoCertificateForm hasCertificate={Boolean(cert)} /> : null}
+          {canEdit && s.environment === "homologacao" ? <BradescoHomologCertificateForm hasCertificate={Boolean(cert)} /> : null}
         </section>
 
         <section aria-labelledby="bradesco-secao-pix" className="flex flex-col gap-2">

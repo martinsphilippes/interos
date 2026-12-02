@@ -1013,8 +1013,17 @@ export const ADMIN = {
             "src/server/integrations/bradesco/actions.ts#uploadBradescoCertificateAction",
             "src/server/integrations/bradesco/actions.ts#removeBradescoCertificateAction",
             "src/server/integrations/bradesco/actions.ts#saveBradescoPixKeyAction",
+            "src/server/integrations/bradesco/actions.ts#generateBradescoHomologCertificateAction",
           ],
           sensitive: true,
+        },
+        {
+          key: "admin.integracoes.bradesco-testar",
+          label: "Bradesco: testar a conexão (pede o token de cada API com o certificado; não emite nada)",
+          verb: "bradesco-testar",
+          // Novo (02/12/2026, parte 2a): POST /auth/server-mtls/v2/token com mTLS (Manual do Desenvolvedor mTLS v1.0.0).
+          rule: { role: "admin" },
+          guards: ["src/server/integrations/bradesco/actions.ts#testBradescoConnectionAction"],
         },
       ],
       scope: null,

@@ -85,7 +85,8 @@ export interface BankCertificateInfo {
   selfSigned: boolean;
   /** Emitido por uma AC da ICP-Brasil (O=ICP-Brasil no emissor). */
   icpBrasil: boolean;
-  sourceFormat: "pfx" | "pem";
+  /** pfx/pem = enviado pela tela; gerado = autoassinado gerado pelo INTEROS (só homologação). */
+  sourceFormat: "pfx" | "pem" | "gerado";
   uploadedAt: string;
   uploadedById: string;
   uploadedByName: string;
@@ -99,6 +100,28 @@ export interface BankPixKey {
   updatedByName: string;
 }
 
+/** APIs do Bradesco com credencial própria (Client ID/Secret na Vercel). */
+export const BANK_TOKEN_APIS = ["cobranca", "pix"] as const;
+export type BankTokenApi = (typeof BANK_TOKEN_APIS)[number];
+export const BANK_TOKEN_API_LABELS: Record<BankTokenApi, string> = { cobranca: "Cobrança com QR Code", pix: "Pix" };
+
+/** Resultado do «Testar conexão» (pedido do token com o certificado), sem nenhum segredo. */
+export interface BankConnectionTest {
+  at: string;
+  byId: string;
+  byName: string;
+  /** Impressão digital do certificado usado no teste (o resultado só vale para ele). */
+  fingerprint256?: string;
+  results: { api: BankTokenApi; ok: boolean; message: string; expiresIn?: number }[];
+}
+
+/** Token em cache (cifrado): o Bradesco pede para reaproveitar o token na hora de validade. */
+export interface BankCachedToken {
+  sealed: string;
+  expiresAt: string;
+  fingerprint256: string;
+}
+
 /** Documento de `bank_integrations` (id `<banco>__<ambiente>`). */
 export interface BankIntegration extends BaseEntity {
   bank: Bank;
@@ -109,6 +132,8 @@ export interface BankIntegration extends BaseEntity {
   /** Parte pública do certificado (PEM): não é segredo; é o que se cadastra no banco. */
   certificatePem?: string;
   pixKey?: BankPixKey;
+  lastTest?: BankConnectionTest;
+  tokenCache?: Partial<Record<BankTokenApi, BankCachedToken>>;
 }
 
 /** Dias antes do vencimento em que o certificado passa a pedir atenção. */
@@ -125,6 +150,34 @@ export function certificateState(info: Pick<BankCertificateInfo, "validFrom" | "
   if (to <= now.getTime()) return { state: "vencido", daysLeft };
   if (Date.parse(info.validFrom) > now.getTime()) return { state: "ainda_nao_vale", daysLeft };
   return { state: daysLeft < CERTIFICATE_WARNING_DAYS ? "vence_em_breve" : "valido", daysLeft };
+}
+
+/**
+ * Regras do Bradesco para o certificado do mTLS (Manual do Desenvolvedor "mTLS" v1.0.0, 06/07/2026): validade entre
+ * 2 meses e 3 anos; razão social + CNPJ no nome comum (CN); em produção, emitido por uma autoridade certificadora
+ * (autoassinado só em homologação).
+ */
+export const CERTIFICATE_MIN_VALIDITY_DAYS = 60;
+export const CERTIFICATE_MAX_VALIDITY_DAYS = 3 * 365 + 1;
+
+/** Problemas do certificado frente às regras do Bradesco (vazio = atende). */
+export function certificateRuleIssues(info: Pick<BankCertificateInfo, "validFrom" | "validTo" | "cnpj" | "selfSigned">, environment: BankEnvironment | null): string[] {
+  const issues: string[] = [];
+  const days = (Date.parse(info.validTo) - Date.parse(info.validFrom)) / DAY_MS;
+  if (days < CERTIFICATE_MIN_VALIDITY_DAYS || days > CERTIFICATE_MAX_VALIDITY_DAYS) issues.push("A validade do certificado precisa ficar entre 2 meses e 3 anos.");
+  if (!info.cnpj) issues.push("O nome (CN) do certificado precisa ter a razão social e o CNPJ (ex.: EMPRESA LTDA:12345678000199).");
+  if (environment === "producao" && info.selfSigned) issues.push("Em produção o Bradesco exige certificado emitido por uma autoridade certificadora (o e-CNPJ A1 serve).");
+  return issues;
+}
+
+/** Limite do nome comum (X.520): 64 caracteres. */
+const CN_MAX = 64;
+
+/** Nome comum no padrão "RAZÃO SOCIAL:CNPJ" (a razão social é cortada para caber em 64 caracteres). */
+export function companyCommonName(legalName: string, cnpj: string): string {
+  const digits = cnpj.replace(/\D/g, "");
+  const name = legalName.trim().replace(/\s+/g, " ").toUpperCase();
+  return `${name.slice(0, CN_MAX - digits.length - 1).trim()}:${digits}`;
 }
 
 /** CNPJ do e-CNPJ da ICP-Brasil: o nome comum termina em ":<CNPJ>" (14 dígitos, verificadores conferidos). */
@@ -156,6 +209,8 @@ export interface BradescoReadinessInput {
   missingCobranca: string[];
   certificate?: { info: BankCertificateInfo; opens: boolean };
   pixKey?: BankPixKey;
+  /** Último «Testar conexão» (vale só se foi feito com o certificado atual). */
+  lastTest?: BankConnectionTest;
   now: Date;
 }
 
@@ -177,7 +232,7 @@ export function bradescoReadiness(input: BradescoReadinessInput): ReadinessItem[
   const credentials = (key: "credenciais_pix" | "credenciais_cobranca", label: string, missing: string[]): ReadinessItem =>
     missing.length === 0 ? { key, label, status: "ok", detail: "Client ID e Client Secret na Vercel." } : { key, label, status: "pendente", detail: `Falta na Vercel: ${missing.join(", ")}.` };
   items.push(credentials("credenciais_pix", "Credenciais da API Pix", input.missingPix));
-  items.push(credentials("credenciais_cobranca", "Credenciais da API de Cobrança (boleto)", input.missingCobranca));
+  items.push(credentials("credenciais_cobranca", "Credenciais da API Cobrança com QR Code (boleto)", input.missingCobranca));
 
   const cert = input.certificate;
   if (!cert) {
@@ -186,19 +241,30 @@ export function bradescoReadiness(input: BradescoReadinessInput): ReadinessItem[
     items.push({ key: "certificado", label: "Certificado digital", status: "atencao", detail: "O certificado gravado não abre mais (a chave do cofre mudou): envie o certificado de novo." });
   } else {
     const { state, daysLeft } = certificateState(cert.info, input.now);
-    const productionWarning = input.environment === "producao" && !cert.info.icpBrasil ? " Em produção o Bradesco pede certificado ICP-Brasil (A1)." : "";
+    const issues = certificateRuleIssues(cert.info, input.environment);
+    const rules = issues.length ? ` ${issues.join(" ")}` : "";
     if (state === "vencido") items.push({ key: "certificado", label: "Certificado digital", status: "atencao", detail: "Certificado vencido: envie o novo e cadastre a parte pública dele no Bradesco." });
     else if (state === "ainda_nao_vale") items.push({ key: "certificado", label: "Certificado digital", status: "atencao", detail: "O certificado ainda não começou a valer." });
     else if (state === "vence_em_breve")
-      items.push({ key: "certificado", label: "Certificado digital", status: "atencao", detail: `Vence em ${daysLeft} dia(s): providencie o novo e cadastre-o no Bradesco antes.${productionWarning}` });
-    else items.push({ key: "certificado", label: "Certificado digital", status: productionWarning ? "atencao" : "ok", detail: `${cert.info.subject} · vence em ${daysLeft} dias.${productionWarning}` });
+      items.push({ key: "certificado", label: "Certificado digital", status: "atencao", detail: `Vence em ${daysLeft} dia(s): providencie o novo e cadastre-o no Bradesco antes.${rules}` });
+    else items.push({ key: "certificado", label: "Certificado digital", status: issues.length ? "atencao" : "ok", detail: `${cert.info.subject} · vence em ${daysLeft} dias.${rules}` });
   }
-  items.push({
-    key: "cadastro_banco",
-    label: "Certificado cadastrado no Bradesco",
-    status: "aguardando",
-    detail: cert ? "Baixe a parte pública (.pem) e cadastre no Bradesco, na aplicação de cada API. O «Testar conexão» vai confirmar." : "Depois de enviar o certificado, baixe a parte pública e cadastre no Bradesco.",
-  });
+  const test = cert && input.lastTest && input.lastTest.fingerprint256 === cert.info.fingerprint256 ? input.lastTest : undefined;
+  const failed = test?.results.filter((r) => !r.ok) ?? [];
+  items.push(
+    test && test.results.length > 0 && failed.length === 0
+      ? { key: "cadastro_banco", label: "Bradesco aceitou o certificado e as credenciais", status: "ok", detail: `Conferido no «Testar conexão» (${test.results.map((r) => BANK_TOKEN_API_LABELS[r.api]).join(" e ")}).` }
+      : test && failed.length > 0
+        ? { key: "cadastro_banco", label: "Bradesco aceitou o certificado e as credenciais", status: "atencao", detail: failed.map((r) => `${BANK_TOKEN_API_LABELS[r.api]}: ${r.message}`).join(" ") }
+        : {
+            key: "cadastro_banco",
+            label: "Bradesco aceitou o certificado e as credenciais",
+            status: "aguardando",
+            detail: cert
+              ? "A credencial (Client ID e Secret) precisa ter sido gerada no portal do Bradesco com este mesmo certificado (cadastre a parte pública .pem). Depois, use «Testar conexão»."
+              : "Depois de enviar o certificado, cadastre a parte pública no portal do Bradesco e use «Testar conexão».",
+          },
+  );
   items.push(
     input.pixKey
       ? { key: "chave_pix", label: "Chave Pix que recebe", status: "ok", detail: `${PIX_KEY_TYPE_LABELS[input.pixKey.type]}: ${input.pixKey.value}.` }
@@ -208,7 +274,7 @@ export function bradescoReadiness(input: BradescoReadinessInput): ReadinessItem[
     key: "emissao",
     label: "Emissão de Pix e boleto pelo INTEROS",
     status: "aguardando",
-    detail: "Aguardando a documentação técnica do Bradesco (APIs de Pix e de Cobrança). Até lá, os boletos e Pix continuam emitidos no banco e registrados à mão.",
+    detail: "Aguardando o manual da API Cobrança com QR Code (o boleto que já traz o QR Code do Pix). Até lá, os boletos e Pix continuam emitidos no banco e registrados à mão.",
   });
   return items;
 }

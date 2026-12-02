@@ -9,12 +9,30 @@ documentação oficial antes de virar código.
 
 | Parte | O quê | Situação |
 | --- | --- | --- |
-| 1 | Certificado digital no cofre, chave Pix e painel em Administração › Integrações (lista do que falta) | em implementação |
-| 2 | Pix: token com mTLS, cobrança com vencimento e imediata, copia e cola e QR Code, consulta e baixa automática, «Testar conexão» | aguarda a documentação oficial e o certificado cadastrado no banco |
-| 3 | Boleto: registro, consulta, baixa automática e cancelamento | aguarda a documentação oficial e os dados do convênio |
+| 1 | Certificado digital no cofre, chave Pix e painel em Administração › Integrações (lista do que falta) | pronto (PR #73) |
+| 2a | Token com mTLS conforme o manual oficial, cache do token, «Testar conexão», regras do certificado do manual e certificado autoassinado gerado pelo INTEROS para a homologação | em implementação |
+| 2b | Emissão: API **Cobrança com QR Code** (boleto com o QR Code Pix) — registro, consulta, baixa automática, cancelamento e webhook | aguarda o manual da API (Cobrança com QR Code) e o certificado cadastrado no banco |
+| 3 | API Pix avulsa (cob/cobv), se ainda fizer falta depois da 2b | a decidir |
 
 **Fontes e grau de confiança**
 
+- **Conferido — Manual do Desenvolvedor "mTLS" do Bradesco, v1.0.0 (06/07/2026)**, enviado pelo titular em
+  02/12/2026 (os sites do banco bloqueiam o ambiente de desenvolvimento):
+  - token: `POST https://openapisandbox.prebanco.com.br/auth/server-mtls/v2/token` (sandbox/homologação) e
+    `POST https://openapi.bradesco.com.br/auth/server-mtls/v2/token` (produção); hosts das APIs:
+    `https://openapisandbox.prebanco.com.br` e `https://openapi.bradesco.com.br`;
+  - corpo `application/x-www-form-urlencoded`: `grant_type=client_credentials`, `client_id`, `client_secret`; o
+    certificado do cliente (.crt/.pem + .key) vai no TLS (mTLS);
+  - resposta: `{ "access_token": "…", "token_type": "Bearer", "expires_in": 3600 }`; o token vale 1 hora e deve ser
+    reaproveitado — criar tokens demais pode levar a bloqueio;
+  - certificado: **produção** A1 emitido por uma autoridade certificadora; **homologação** A1 autoassinado; nos dois,
+    validade de 2 meses a 3 anos e **razão social + CNPJ no CN**; o certificado precisa ser **o mesmo usado na geração
+    da credencial** no portal;
+  - erros 401: "SSL with client authentication is required" (certificado diferente do da credencial ou ausente) e
+    "The given client credentials were not valid" (Client ID/Secret).
+- **Portal Bradesco Developers (prints do titular)**: a API contratada é **"Cobrança com QR code"** (versão 1.8.3,
+  20/04/2026, categoria Recebimentos), com Manual do produto, Collection, Visão Geral do Webhook Cobrança, Manual da
+  API token (Autenticação - Gerar Token - mTLS) e o guia "Como Gerar sua Credencial".
 - **Conferido — padrão da API Pix do Banco Central** (OpenAPI 2.x publicado pelo BCB): `PUT/GET/PATCH /cob/{txid}`,
   `PUT/GET/PATCH /cobv/{txid}`, `GET /pix`, `PUT/GET/DELETE /webhook/{chave}`; OAuth 2.0 (client credentials) com
   mTLS; a resposta da cobrança traz `pixCopiaECola` (o BR Code, até 512 caracteres); situações `ATIVA`, `CONCLUIDA`,
@@ -22,15 +40,10 @@ documentação oficial antes de virar código.
 - **Conferido em trecho do manual oficial do Bradesco ("Layout API PIX")**: autenticação OAuth 2.0 *Client
   Credentials* com TLS mútuo (RFC 8705, token vinculado ao certificado); um certificado para homologação e outro para
   produção, ou o mesmo usado em homologação e depois trocado para produção.
-- **[NÃO CONFERIDO] — guia de um ERP de mercado e fórum de desenvolvedores**: em produção o certificado deve ser
-  ICP-Brasil A1, RSA de 2048 bits ou mais; em homologação um autoassinado é aceito; o token do Pix fica em
-  `/auth/server/oauth/token` no endereço de produção `qrpix.bradesco.com.br` (o de homologação não foi encontrado).
-- **[NÃO CONFERIDO] — bibliotecas de terceiros e notas de ERP para a API de Cobrança**: também mTLS + token com o
-  certificado `.pfx`; o registro de boleto por API precisa ser liberado no convênio pelo gerente; os endereços de
-  autenticação, registro e baixa mudaram recentemente.
-- Os sites do Bradesco (biblioteca de APIs e PDFs oficiais) respondem "Access Denied" ao ambiente de desenvolvimento:
-  a documentação oficial das duas APIs precisa ser baixada pelo titular no portal e anexada à conversa (não é
-  segredo). Nada das partes 2 e 3 é escrito antes disso.
+- **[NÃO CONFERIDO] — fontes secundárias (guia de ERP, fórum, bibliotecas de terceiros)**, superadas pelo manual
+  oficial no que se sobrepõem: o registro de boleto por API precisa ser liberado no convênio pelo gerente.
+- Os sites do Bradesco respondem "Access Denied" ao ambiente de desenvolvimento: cada manual oficial é baixado pelo
+  titular e anexado à conversa (não é segredo). A emissão (2b) só é escrita com o manual da Cobrança com QR Code.
 
 ---
 
@@ -82,9 +95,18 @@ operação.
   Produção com `homologacao` mostra o aviso "cobranças de teste" no painel.
 - **RN2 — Certificado obrigatório**: toda chamada usa mTLS. Sem certificado válido no ambiente em uso, o Bradesco
   fica "Verificar" e o modo manual segue.
-- **RN3 — Certificado aceito**: RSA de 2048 bits ou mais; dentro da validade; chave privada correspondente ao
-  certificado. Em produção, ICP-Brasil A1 [NÃO CONFERIDO]: o painel avisa quando o emissor não é ICP-Brasil, mas não
-  bloqueia (quem recusa é o banco). Certificado de outro CNPJ: aviso.
+- **RN3 — Certificado aceito** (manual mTLS): RSA de 2048 bits ou mais; dentro da validade; chave privada
+  correspondente ao certificado; validade total de 2 meses a 3 anos; razão social + CNPJ no CN; em produção, emitido
+  por autoridade certificadora (autoassinado só em homologação). O leitor recusa o que impede o TLS (senha, chave,
+  validade, tamanho); as regras do banco aparecem como "atenção" no painel (quem recusa é o banco).
+- **RN3a — Mesmo certificado da credencial**: a credencial (Client ID/Secret) é gerada no portal com a parte pública
+  do certificado; trocar o certificado no INTEROS exige gerar a credencial de novo. O «Testar conexão» confirma.
+- **RN3b — Certificado gerado pelo INTEROS (só homologação)**: RSA 2048, uso de cliente TLS, CN "RAZÃO SOCIAL:CNPJ"
+  (até 64 caracteres), validade de 3 a 36 meses; a chave nunca sai do servidor. Para quem não tem o arquivo nem um
+  computador com openssl.
+- **RN3c — Token**: reaproveitado enquanto vale (memória da instância + cifrado no documento, por API e pelo
+  certificado); renovado 2 minutos antes do vencimento; certificado novo descarta os tokens. «Testar conexão» pede
+  tokens novos, no máximo a cada 30 segundos.
 - **RN4 — Chave Pix**: formatos do DICT — CPF e CNPJ só dígitos (com dígito verificador válido), e-mail em minúsculas
   (até 77 caracteres), telefone `+55` + DDD + número, aleatória no formato UUID. A chave precisa ser da conta
   Bradesco (o banco recusa a cobrança se não for).
@@ -120,12 +142,13 @@ operação.
 **Configuração (uma vez por ambiente)**
 
 1. Vercel: `BRADESCO_AMBIENTE` + Client ID/Secret do Pix e da Cobrança (feito em 02/12/2026).
-2. Administração › Integrações › Bradesco: enviar o certificado (`.pfx` + senha).
-3. Baixar a parte pública (`.pem`) e cadastrá-la no Bradesco, na aplicação de cada API (ou com o suporte de APIs do
-   banco) [NÃO CONFERIDO: onde exatamente — a documentação oficial dirá].
+2. Administração › Integrações › Bradesco: enviar o certificado com que a credencial foi gerada (`.pfx` + senha, ou
+   `.crt` + `.key`). Sem esse arquivo, na homologação: «Gerar certificado de homologação» (razão social + CNPJ).
+3. Baixar a parte pública (`.pem`). Se a credencial ainda não foi gerada com ele, gerar (ou gerar de novo) a credencial
+   no portal com esse arquivo e atualizar o Client ID/Secret na Vercel, se mudarem.
 4. Informar a chave Pix.
-5. «Testar conexão» (parte 2).
-6. Produção: credenciais de produção na Vercel, `BRADESCO_AMBIENTE=producao`, certificado de produção.
+5. «Testar conexão»: o Bradesco aceitou o certificado e as credenciais de cada API.
+6. Produção: credenciais de produção na Vercel, `BRADESCO_AMBIENTE=producao`, e-CNPJ A1 de certificadora.
 
 **Operação**
 
@@ -138,7 +161,8 @@ o contrato segue (liberação, comissões, implantação).
 - `admin.integracoes` (tela, papel admin) — já existe.
 - **Nova ação `admin.integracoes.bradesco-configurar`** (admin, sensível): enviar, trocar ou remover o certificado e
   salvar a chave Pix. Baixar a parte pública não exige mais que a tela (não é segredo).
-- Parte 2: `admin.integracoes.bradesco-testar`.
+- `admin.integracoes.bradesco-testar` (admin): «Testar conexão» (parte 2a). O gerador do certificado de homologação
+  usa `admin.integracoes.bradesco-configurar`.
 - Financeiro: as permissões de cobrança que já existem (gerar, cancelar, registrar pagamento).
 
 ## 8. Estrutura do banco de dados
@@ -168,13 +192,15 @@ interface BankIntegration {
 
 ## 9. APIs e integrações
 
-- **Pix (padrão BCB, conferido)**: token `POST` (client credentials, `Authorization: Basic`, mTLS); `PUT /cobv/{txid}`
+- **Token (conferido, manual mTLS)**: `POST <host>/auth/server-mtls/v2/token`, formulário `grant_type`,
+  `client_id`, `client_secret`, com mTLS — implementado em `src/server/integrations/bradesco/client.ts`.
+- **Pix (padrão BCB, conferido)**: `PUT /cobv/{txid}`
   e `PUT /cob/{txid}`; `GET /cob(v)/{txid}` (situação e `pix[]`); `PATCH /cob(v)/{txid}` com
   `status: REMOVIDA_PELO_USUARIO_RECEBEDOR` (cancelar); `GET /pix?inicio&fim` (conciliação por período);
   `PUT /webhook/{chave}`.
-- **Endereços do Bradesco (homologação e produção), prefixos de versão e eventuais endpoints próprios**: [NÃO
-  CONFERIDO] — da documentação oficial.
-- **Cobrança (boleto)**: [NÃO CONFERIDO] — contrato inteiro a partir da documentação oficial.
+- **Cobrança com QR Code (boleto com QR Code Pix)**: caminhos, campos e webhook a partir do Manual do produto e da
+  Collection (a receber). Pelo nome, um só boleto atende quem paga pelo código de barras ou pelo Pix [DÚVIDA até o
+  manual].
 - **Webhook**: o padrão BCB exige mTLS no servidor que recebe; a Vercel não confere certificado de cliente.
   [DÚVIDA] se o Bradesco aceita webhook sem mTLS. [PROPOSTA] começar pela consulta ativa (item 10) e ligar o webhook
   depois, se possível.
@@ -224,6 +250,5 @@ conexão; por cobrança: emissão, cancelamento e baixa (já em `payment_events`
 
 ## 16. Melhorias futuras
 
-Gerar no INTEROS um certificado autoassinado para homologação (se o banco aceitar); boleto híbrido (boleto com QR
-Code Pix); Pix Automático (recorrência); conciliação pelo extrato (API de extrato); DDA; outros bancos na mesma
+Pix Automático (recorrência); conciliação pelo extrato (API de extrato); DDA; outros bancos na mesma
 coleção `bank_integrations`; webhook com mTLS por um intermediário que confira o certificado do banco.
