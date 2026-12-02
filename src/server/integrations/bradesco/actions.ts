@@ -9,7 +9,7 @@ import { failAction, requirePermission } from "@/server/auth/session";
 import { BusinessError } from "@/server/auth/error-classes";
 import type { ActionResult, CurrentUser, UserRef } from "@/domain/types";
 import type { BankConnectionTest, PixKeyType } from "@/domain/banking";
-import { isPublicCertificateOnly, MAX_CERTIFICATE_BYTES, PUBLIC_ONLY_MESSAGE, type CertificateUpload } from "./certificate";
+import { certificateFromText, isPublicCertificateOnly, MAX_CERTIFICATE_BYTES, PUBLIC_ONLY_MESSAGE, type CertificateUpload } from "./certificate";
 import { generateBradescoHomologCertificate, removeBradescoCertificate, saveBradescoCertificate, saveBradescoPixKey, testBradescoConnection } from "./store";
 
 const actor = (u: CurrentUser): UserRef => ({ id: u.id, name: u.name });
@@ -30,10 +30,17 @@ async function fileOf(form: FormData, field: string): Promise<{ name: string; da
 export async function uploadBradescoCertificateAction(form: FormData): Promise<ActionResult<{ subject: string; validTo: string }>> {
   try {
     const user = await requirePermission("admin.integracoes.bradesco-configurar");
+    const password = String(form.get("senha") ?? "");
+    // Certificado colado como texto (.pfx em base64 ou PEM): quando o seletor de arquivos do aparelho não abre.
+    const text = form.get("certificadoTexto");
+    if (typeof text === "string" && text.trim()) {
+      const info = await saveBradescoCertificate(certificateFromText(text, password), actor(user));
+      revalidatePath(PAGE);
+      return { ok: true, data: { subject: info.subject, validTo: info.validTo } };
+    }
     const certificate = await fileOf(form, "certificado");
     if (!certificate) throw new BusinessError("Escolha o arquivo do certificado (.pfx)");
     const key = await fileOf(form, "chave");
-    const password = String(form.get("senha") ?? "");
     const isPfx = /\.(pfx|p12)$/i.test(certificate.name) || !key;
     // Só a parte pública (.cer/.crt/.pem) sem a chave: explica antes de pedir senha.
     if (!key && isPublicCertificateOnly(certificate.data)) throw new BusinessError(PUBLIC_ONLY_MESSAGE);

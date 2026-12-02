@@ -10,6 +10,7 @@ import { cn } from "@/lib/utils";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { FormField } from "@/components/ui/form-field";
 import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/toast";
 
 /**
@@ -18,22 +19,30 @@ import { toast } from "@/components/ui/toast";
  */
 export function BradescoCertificateForm({ hasCertificate }: { hasCertificate: boolean }) {
   const router = useRouter();
-  const [pair, setPair] = React.useState(false);
+  /** pfx = arquivo .pfx/.p12; par = .crt/.cer/.pem + .key; texto = colado (.pfx em base64 ou PEM). */
+  const [mode, setMode] = React.useState<"pfx" | "par" | "texto">("pfx");
   const [certFile, setCertFile] = React.useState<File | null>(null);
   const [keyFile, setKeyFile] = React.useState<File | null>(null);
+  const [text, setText] = React.useState("");
   const [password, setPassword] = React.useState("");
   const [pending, startTransition] = React.useTransition();
-  const switchMode = () => {
-    setPair((v) => !v);
+  const switchMode = (next: "pfx" | "par" | "texto") => {
+    setMode(next);
     setCertFile(null);
     setKeyFile(null);
+    setText("");
   };
   const submit = () => {
-    if (!certFile) return void toast.error(pair ? "Escolha o arquivo do certificado (.crt, .cer ou .pem)" : "Escolha o arquivo do certificado (.pfx)");
-    if (pair && !keyFile) return void toast.error("Escolha o arquivo da chave privada (.key)");
     const data = new FormData();
-    data.append("certificado", certFile);
-    if (pair && keyFile) data.append("chave", keyFile);
+    if (mode === "texto") {
+      if (!text.trim()) return void toast.error("Cole o certificado em texto (o .pfx em base64)");
+      data.append("certificadoTexto", text);
+    } else {
+      if (!certFile) return void toast.error(mode === "par" ? "Escolha o arquivo do certificado (.crt, .cer ou .pem)" : "Escolha o arquivo do certificado (.pfx)");
+      if (mode === "par" && !keyFile) return void toast.error("Escolha o arquivo da chave privada (.key)");
+      data.append("certificado", certFile);
+      if (mode === "par" && keyFile) data.append("chave", keyFile);
+    }
     data.append("senha", password);
     startTransition(async () => {
       const r = await uploadBradescoCertificateAction(data);
@@ -41,27 +50,52 @@ export function BradescoCertificateForm({ hasCertificate }: { hasCertificate: bo
       toast.success(`Certificado gravado: ${r.data.subject}`);
       setCertFile(null);
       setKeyFile(null);
+      setText("");
       setPassword("");
       router.refresh();
     });
   };
+  const passwordLabel = mode === "par" ? "Senha da chave (se tiver)" : "Senha do certificado";
   return (
     <div className="flex flex-col gap-3">
-      <div className="grid gap-3 sm:grid-cols-2">
-        <FilePick label={pair ? "Certificado (.crt, .cer ou .pem)" : "Certificado (.pfx ou .p12)"} file={certFile} onFile={setCertFile} disabled={pending} />
-        {pair ? <FilePick label="Chave privada (.key)" file={keyFile} onFile={setKeyFile} disabled={pending} /> : null}
-        <FormField label={pair ? "Senha da chave (se tiver)" : "Senha do certificado"} htmlFor="bradesco-pass">
-          {/* Sem `required`: a senha é conferida no servidor, que explica antes quando o arquivo é só a parte pública. */}
-          <Input id="bradesco-pass" type="password" autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} />
-        </FormField>
-      </div>
+      {mode === "texto" ? (
+        <div className="flex flex-col gap-3">
+          <FormField label="Certificado em texto (.pfx em base64)" htmlFor="bradesco-texto" hint="Para quando o seletor de arquivos não abre (como no iPad): peça a quem tem o .pfx que o converta em texto base64 e cole aqui. Também aceita o certificado e a chave em PEM no mesmo texto.">
+            <Textarea id="bradesco-texto" rows={6} value={text} onChange={(e) => setText(e.target.value)} placeholder="MIIK… (cole o texto inteiro)" className="font-mono text-xs" autoComplete="off" spellCheck={false} />
+          </FormField>
+          <FormField label={passwordLabel} htmlFor="bradesco-pass">
+            <Input id="bradesco-pass" type="password" autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} />
+          </FormField>
+        </div>
+      ) : (
+        <div className="grid gap-3 sm:grid-cols-2">
+          <FilePick label={mode === "par" ? "Certificado (.crt, .cer ou .pem)" : "Certificado (.pfx ou .p12)"} file={certFile} onFile={setCertFile} disabled={pending} />
+          {mode === "par" ? <FilePick label="Chave privada (.key)" file={keyFile} onFile={setKeyFile} disabled={pending} /> : null}
+          <FormField label={passwordLabel} htmlFor="bradesco-pass">
+            {/* Sem `required`: a senha é conferida no servidor, que explica antes quando o arquivo é só a parte pública. */}
+            <Input id="bradesco-pass" type="password" autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} />
+          </FormField>
+        </div>
+      )}
       <div className="flex flex-wrap items-center gap-2">
         <Button onClick={submit} loading={pending}>
           <Upload aria-hidden /> {hasCertificate ? "Trocar o certificado" : "Enviar o certificado"}
         </Button>
-        <Button type="button" variant="ghost" size="sm" onClick={switchMode} disabled={pending}>
-          {pair ? "Tenho o arquivo .pfx" : "Tenho o par .crt e .key"}
-        </Button>
+        {mode !== "pfx" ? (
+          <Button type="button" variant="ghost" size="sm" onClick={() => switchMode("pfx")} disabled={pending}>
+            Tenho o arquivo .pfx
+          </Button>
+        ) : null}
+        {mode !== "par" ? (
+          <Button type="button" variant="ghost" size="sm" onClick={() => switchMode("par")} disabled={pending}>
+            Tenho o par .crt e .key
+          </Button>
+        ) : null}
+        {mode !== "texto" ? (
+          <Button type="button" variant="ghost" size="sm" onClick={() => switchMode("texto")} disabled={pending}>
+            Colar o certificado em texto
+          </Button>
+        ) : null}
       </div>
       <p className="text-xs text-muted">O arquivo e a senha são conferidos e guardados cifrados no servidor; a chave privada nunca é mostrada de volta.</p>
     </div>
@@ -84,7 +118,19 @@ function FilePick({ label, file, onFile, disabled }: { label: string; file: File
     if (!plain) e.target.value = "";
   };
   return (
-    <div className="flex flex-col gap-1.5">
+    <div
+      className="flex flex-col gap-1.5"
+      // Arrastar o arquivo do app Arquivos (iPad) ou do computador e soltar aqui também vale.
+      onDragOver={(e) => {
+        if (!disabled) e.preventDefault();
+      }}
+      onDrop={(e) => {
+        if (disabled) return;
+        e.preventDefault();
+        const dropped = e.dataTransfer.files?.[0];
+        if (dropped) onFile(dropped);
+      }}
+    >
       <span id={`${id}-label`} className="text-sm font-medium text-foreground">
         {label}
       </span>

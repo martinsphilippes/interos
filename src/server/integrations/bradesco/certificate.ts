@@ -49,6 +49,35 @@ function assertSize(data: Buffer, what: string): void {
   if (data.length > MAX_CERTIFICATE_BYTES) throw new BusinessError(`Arquivo ${what} grande demais (máximo ${MAX_CERTIFICATE_BYTES / 1024} KB)`);
 }
 
+/** Tamanho máximo do certificado colado como texto (um .pfx em base64 tem poucos KB). */
+export const MAX_CERTIFICATE_TEXT = 200 * 1024;
+const PEM_PRIVATE_KEY = /-----BEGIN (?:ENCRYPTED |RSA )?PRIVATE KEY-----[\s\S]+?-----END (?:ENCRYPTED |RSA )?PRIVATE KEY-----/;
+
+/**
+ * Certificado colado como TEXTO (para quando o seletor de arquivos do aparelho não abre, como no Safari do iPad):
+ * - o .pfx em base64 — com ou sem as linhas -----BEGIN/END----- que o `certutil -encode` do Windows acrescenta;
+ * - ou o certificado e a chave em PEM, no mesmo texto.
+ */
+export function certificateFromText(text: string, password: string): CertificateUpload {
+  const trimmed = text.trim();
+  if (!trimmed) throw new BusinessError("Cole o certificado em texto");
+  if (trimmed.length > MAX_CERTIFICATE_TEXT) throw new BusinessError("Texto grande demais para um certificado");
+  const key = PEM_PRIVATE_KEY.exec(trimmed)?.[0];
+  const certs = trimmed.match(PEM_CERTIFICATE);
+  if (key && certs) return { kind: "pem", cert: Buffer.from(certs.join("\n")), key: Buffer.from(key), ...(password ? { password } : {}) };
+  const base64 = trimmed
+    .split(/\r?\n/)
+    .filter((line) => !line.trim().startsWith("-----"))
+    .join("")
+    .replace(/\s+/g, "");
+  if (!/^[A-Za-z0-9+/_-]+=*$/.test(base64)) throw new BusinessError("O texto colado não é um certificado em base64 nem em PEM: confira se veio inteiro");
+  const data = Buffer.from(base64.replace(/-/g, "+").replace(/_/g, "/"), "base64");
+  if (data.length < 100) throw new BusinessError("O texto colado está incompleto");
+  if (isPublicCertificateOnly(data)) throw new BusinessError(PUBLIC_ONLY_MESSAGE);
+  if (!password) throw new BusinessError("Informe a senha do certificado");
+  return { kind: "pfx", data, password };
+}
+
 /** Mensagem para quem envia só a parte pública (.cer/.crt/.pem sem a chave). */
 export const PUBLIC_ONLY_MESSAGE =
   "Este arquivo é só a parte pública do certificado (.cer, .crt ou .pem), sem a chave privada. Envie o .pfx (que traz as duas partes, com a senha) ou o par certificado + chave (.key) — ou, na homologação, gere um certificado aqui mesmo.";

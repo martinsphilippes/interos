@@ -23,7 +23,7 @@ import {
   type BankCertificateInfo,
   type BankConnectionTest,
 } from "@/domain/banking";
-import { generateSelfSignedCertificate, MAX_CERTIFICATE_BYTES, mtlsOptions, readCertificate } from "@/server/integrations/bradesco/certificate";
+import { certificateFromText, generateSelfSignedCertificate, MAX_CERTIFICATE_BYTES, mtlsOptions, readCertificate } from "@/server/integrations/bradesco/certificate";
 import { BRADESCO_BASE_URL, BRADESCO_TOKEN_PATH, BradescoError, explainNetworkError, explainTokenError, requestBradescoToken, tokenStillValid } from "@/server/integrations/bradesco/client";
 import { makeCert, makeLegacyPfx, makePfx } from "./cert-fixtures";
 
@@ -242,6 +242,28 @@ describe("leitura do certificado", () => {
 
     const other = makeCert({ cn: "OUTRO" });
     expect(() => readCertificate({ kind: "pem", cert: Buffer.from(holder.certPem), key: Buffer.from(other.keyPem) }, NOW)).toThrow("A chave privada não corresponde ao certificado");
+  });
+
+  it("certificado colado como texto: .pfx em base64 (puro ou com as linhas do certutil) e PEM com a chave", () => {
+    const pfx = makePfx(holder.key, [holder.cert], "s3nha");
+    const b64 = pfx.toString("base64");
+    const fingerprint = new X509Certificate(holder.certPem).fingerprint256;
+    for (const text of [b64, `  ${b64.match(/.{1,64}/g)!.join("\r\n")}  `, `-----BEGIN CERTIFICATE-----\n${b64.match(/.{1,64}/g)!.join("\n")}\n-----END CERTIFICATE-----\n`]) {
+      const upload = certificateFromText(text, "s3nha");
+      expect(upload.kind).toBe("pfx");
+      expect(readCertificate(upload, NOW).info.fingerprint256).toBe(fingerprint);
+    }
+    const pem = certificateFromText(`${holder.certPem}\n${holder.keyPem}`, "");
+    expect(pem.kind).toBe("pem");
+    expect(readCertificate(pem, NOW).info.fingerprint256).toBe(fingerprint);
+  });
+
+  it("texto colado errado: só a parte pública, incompleto, sem senha ou que não é certificado", () => {
+    expect(() => certificateFromText(holder.certPem, "x")).toThrow("só a parte pública");
+    expect(() => certificateFromText(makePfx(holder.key, [holder.cert], "s").toString("base64"), "")).toThrow("Informe a senha");
+    expect(() => certificateFromText("isto não é um certificado!", "x")).toThrow("não é um certificado");
+    expect(() => certificateFromText("QUJD", "x")).toThrow("incompleto");
+    expect(() => certificateFromText("   ", "x")).toThrow("Cole o certificado");
   });
 
   const legacy = makeLegacyPfx(holder, "legado1");
