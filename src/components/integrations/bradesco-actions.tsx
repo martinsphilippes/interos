@@ -35,11 +35,13 @@ export function BradescoCertificateForm({ hasCertificate }: { hasCertificate: bo
     <form ref={formRef} onSubmit={submit} className="flex flex-col gap-3" autoComplete="off">
       <div className="grid gap-3 sm:grid-cols-2">
         <FormField label={pair ? "Certificado (.crt, .cer ou .pem)" : "Certificado (.pfx ou .p12)"} htmlFor="bradesco-cert">
-          <Input id="bradesco-cert" name="certificado" type="file" accept={pair ? ".crt,.cer,.pem" : ".pfx,.p12"} required />
+          {/* Sem `accept`: no iPad/iPhone o filtro por extensão (.pfx, .p12, .key) deixa os arquivos acinzentados e não
+              dá para escolher. O servidor confere o arquivo de qualquer jeito. */}
+          <Input id="bradesco-cert" name="certificado" type="file" required />
         </FormField>
         {pair ? (
           <FormField label="Chave privada (.key)" htmlFor="bradesco-key">
-            <Input id="bradesco-key" name="chave" type="file" accept=".key,.pem" required />
+            <Input id="bradesco-key" name="chave" type="file" required />
           </FormField>
         ) : null}
         <FormField label={pair ? "Senha da chave (se tiver)" : "Senha do certificado"} htmlFor="bradesco-pass">
