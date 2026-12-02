@@ -203,7 +203,8 @@ export function generateSelfSignedCertificate(input: SelfSignedInput): { cert: s
   notAfter.setUTCMonth(notAfter.getUTCMonth() + input.months);
   cert.validity.notAfter = notAfter;
   // UTF8String explícito (o padrão do forge é PrintableString, que não admite acento nem "&") e texto sem acento.
-  const utf8 = (value: string) => ({ value: forge.util.encodeUtf8(value), valueTagClass: forge.asn1.Type.UTF8 });
+  // `valueTagClass` é, em tempo de execução, o tipo ASN.1 do valor (o @types/node-forge o declara como Class).
+  const utf8 = (value: string) => ({ value: forge.util.encodeUtf8(value), valueTagClass: forge.asn1.Type.UTF8 as unknown as forge.asn1.Class });
   const attrs = [
     { name: "countryName", value: "BR" },
     { name: "organizationName", ...utf8(foldToAscii(input.organization).slice(0, 64)) },
