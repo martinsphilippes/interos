@@ -69,8 +69,11 @@ const byId = (id: string) => SEED_USERS.find((u) => u.id === id)!;
 // Cobertura (A15) no repositório real
 // ---------------------------------------------------------------------------
 describe("cobertura do trilho B (verificador de acesso)", () => {
+  // A varredura do repositório inteiro leva de 4 a 5 s no CI: roda uma vez na coleta (como em guards-admin e
+  // check-access), fora do limite de 5 s de cada teste.
+  const report = analyzeAccess(path.resolve(__dirname, "../.."));
+
   it("nenhuma pendência em páginas, actions e guards de Início/Operação", () => {
-    const report = analyzeAccess(path.resolve(__dirname, "../.."));
     const mine = report.findings.filter((f) => SCOPE_PATHS.test(f.target));
     expect(mine).toEqual([]);
   });

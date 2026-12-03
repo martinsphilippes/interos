@@ -68,8 +68,11 @@ const isManager = (u: Pick<FixtureUser, "role">) => u.role === "gestor" || u.rol
 // Cobertura (A15) no repositório real
 // ---------------------------------------------------------------------------
 describe("cobertura do trilho B (verificador de acesso) — Vendas", () => {
+  // A varredura do repositório inteiro leva de 4 a 5 s no CI: roda uma vez na coleta (como em guards-admin e
+  // check-access), fora do limite de 5 s de cada teste.
+  const report = analyzeAccess(path.resolve(__dirname, "../.."));
+
   it("nenhuma pendência em páginas, actions e guards de Vendas", () => {
-    const report = analyzeAccess(path.resolve(__dirname, "../.."));
     const mine = report.findings.filter((f) => SCOPE_PATHS.test(f.target));
     expect(mine).toEqual([]);
   });
