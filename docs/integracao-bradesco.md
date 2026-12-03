@@ -5,14 +5,15 @@ automática e conciliação. Marcas: **[PROPOSTA]** decisão sugerida, ainda nã
 resposta do titular ou do banco; **[NÃO CONFERIDO]** informação de fonte secundária ou de memória, a confirmar na
 documentação oficial antes de virar código.
 
-**Situação (02/12/2026)**
+**Situação (03/12/2026)**
 
 | Parte | O quê | Situação |
 | --- | --- | --- |
 | 1 | Certificado digital no cofre, chave Pix e painel em Administração › Integrações (lista do que falta) | pronto (PR #73) |
-| 2a | Token com mTLS conforme o manual oficial, cache do token, «Testar conexão», regras do certificado do manual e certificado autoassinado gerado pelo INTEROS para a homologação | em implementação |
-| 2b | Emissão: API **Cobrança com QR Code** (boleto com o QR Code Pix) — registro, consulta, baixa automática, cancelamento e webhook | aguarda o manual da API (Cobrança com QR Code) e o certificado cadastrado no banco |
-| 3 | API Pix avulsa (cob/cobv), se ainda fizer falta depois da 2b | a decidir |
+| 2a | Token com mTLS conforme o manual oficial, cache do token, «Testar conexão», regras do certificado do manual e certificado autoassinado gerado pelo INTEROS para a homologação | pronto (PRs #74–#78); conexão aceita pelo banco nas duas APIs |
+| 2b-1 | Cliente da API **Cobrança com QR Code**, «Emitir boleto de teste» em homologação (linha digitável, código de barras, copia e cola e QR Code no painel) e dados do contrato de cobrança (para a produção) | em implementação |
+| 2b-2 | Emissão nas cobranças dos contratos (`providerChargeFields`/`generateBillings`), PDF do boleto, «Conferir pagamento», baixa automática pela consulta e cancelamento (baixa 57) | depois da 2b-1 e das respostas do gerente (seção 9) |
+| 3 | Webhook do Bradesco (exige domínio próprio com certificado SSL OV/EV) e API Pix avulsa (cob/cobv), se ainda fizerem falta | a decidir |
 
 **Fontes e grau de confiança**
 
@@ -42,8 +43,10 @@ documentação oficial antes de virar código.
   produção, ou o mesmo usado em homologação e depois trocado para produção.
 - **[NÃO CONFERIDO] — fontes secundárias (guia de ERP, fórum, bibliotecas de terceiros)**, superadas pelo manual
   oficial no que se sobrepõem: o registro de boleto por API precisa ser liberado no convênio pelo gerente.
+- **Conferido — Manual da API "Cobrança com QR Code" v1.0.6 (06/11/2026), Collection oficial e "Visão Geral do
+  Webhook Cobrança"**, enviados pelo titular em 02/12/2026 — detalhes na seção 9.
 - Os sites do Bradesco respondem "Access Denied" ao ambiente de desenvolvimento: cada manual oficial é baixado pelo
-  titular e anexado à conversa (não é segredo). A emissão (2b) só é escrita com o manual da Cobrança com QR Code.
+  titular e anexado à conversa (não é segredo).
 
 ---
 
@@ -78,8 +81,10 @@ operação.
   de pagamento Pix, cria a cobrança no Bradesco e guarda o copia e cola e o QR Code na cobrança, que aparecem no
   painel da cobrança, no e-mail/WhatsApp de cobrança e na 2ª via. [PROPOSTA] cobrança com vencimento (`cobv`) para
   mensalidades e adesão; imediata (`cob`) para venda simples (certificados), que é paga na hora.
-- **RF6 — Boleto (parte 3)**: registra o boleto no convênio e guarda linha digitável, código de barras e nosso
-  número (e o PDF, se a API devolver; [DÚVIDA] se não devolver, gerar o PDF no INTEROS).
+- **RF6 — Boleto com QR Code (parte 2b)**: registra o boleto híbrido no contrato de cobrança e guarda nosso número,
+  linha digitável, código de barras, TXID e o Pix copia e cola. A API não devolve PDF (`cformaEmisPplta` "02" =
+  cliente emite): o INTEROS gera o PDF do boleto com o QR Code (parte 2b-2). Na 2b-1, «Emitir boleto de teste»
+  (homologação) mostra o resultado no painel.
 - **RF7 — Baixa automática (partes 2 e 3)**: consulta no banco das cobranças abertas emitidas nele e baixa com
   `registerPayment(source: "conciliacao" | "provedor")`, deduplicada em `payment_events`; botão «Conferir pagamento»
   na cobrança.
@@ -91,7 +96,9 @@ operação.
 ## 4. Regras de negócio
 
 - **RN1 — Um ambiente por implantação**: `BRADESCO_AMBIENTE` = `homologacao` ou `producao` (aceita com acento e em
-  maiúsculas). Certificado e chave Pix são guardados **por ambiente**: trocar o ambiente não mistura os dados.
+  maiúsculas). Certificado e chave Pix são guardados **por ambiente**: trocar o ambiente não mistura os dados. O contrato de
+  cobrança (agência, conta, carteira e regras do boleto) só existe em produção: o sandbox responde pelos dados de
+  teste do banco.
   Produção com `homologacao` mostra o aviso "cobranças de teste" no painel.
 - **RN2 — Certificado obrigatório**: toda chamada usa mTLS. Sem certificado válido no ambiente em uso, o Bradesco
   fica "Verificar" e o modo manual segue.
@@ -161,8 +168,9 @@ o contrato segue (liberação, comissões, implantação).
 - `admin.integracoes` (tela, papel admin) — já existe.
 - **Nova ação `admin.integracoes.bradesco-configurar`** (admin, sensível): enviar, trocar ou remover o certificado e
   salvar a chave Pix. Baixar a parte pública não exige mais que a tela (não é segredo).
-- `admin.integracoes.bradesco-testar` (admin): «Testar conexão» (parte 2a). O gerador do certificado de homologação
-  usa `admin.integracoes.bradesco-configurar`.
+- `admin.integracoes.bradesco-testar` (admin): «Testar conexão» (parte 2a) e «Emitir boleto de teste» (parte 2b-1,
+  só em homologação). O gerador do certificado de homologação e os dados do contrato de cobrança usam
+  `admin.integracoes.bradesco-configurar`.
 - Financeiro: as permissões de cobrança que já existem (gerar, cancelar, registrar pagamento).
 
 ## 8. Estrutura do banco de dados
@@ -183,6 +191,14 @@ interface BankIntegration {
     sourceFormat: "pfx" | "pem"; uploadedAt: string; uploadedById: string; uploadedByName: string;
   };
   pixKey?: { value: string; type: "cpf" | "cnpj" | "email" | "telefone" | "aleatoria"; updatedAt: string; updatedById: string; updatedByName: string };
+  /** Parte 2b-1: contrato de cobrança (só no documento de produção) e o último boleto de teste (homologação). */
+  collection?: {
+    beneficiaryDocument: string; agency: string; account: string; wallet: number; species: number;
+    finePct: number; interestMonthPct: number; chargesFromDays: number; writeOffDays: number;
+    updatedAt: string; updatedById: string; updatedByName: string;
+  };
+  lastIssueTest?: { at: string; byId: string; byName: string; ok: boolean; message?: string; dueDate: string; amountCents: number;
+    registration?: { nossoNumero: string; linhaDigitavel: string; codigoBarras: string; txid?: string; pixCopiaECola?: string; qrLocation?: string; pixKey?: string; status?: string; statusCode?: number } };
 }
 ```
 
@@ -198,20 +214,52 @@ interface BankIntegration {
   e `PUT /cob/{txid}`; `GET /cob(v)/{txid}` (situação e `pix[]`); `PATCH /cob(v)/{txid}` com
   `status: REMOVIDA_PELO_USUARIO_RECEBEDOR` (cancelar); `GET /pix?inicio&fim` (conciliação por período);
   `PUT /webhook/{chave}`.
-- **Cobrança com QR Code (boleto com QR Code Pix)**: caminhos, campos e webhook a partir do Manual do produto e da
-  Collection (a receber). Pelo nome, um só boleto atende quem paga pelo código de barras ou pelo Pix [DÚVIDA até o
-  manual].
-- **Webhook**: o padrão BCB exige mTLS no servidor que recebe; a Vercel não confere certificado de cliente.
-  [DÚVIDA] se o Bradesco aceita webhook sem mTLS. [PROPOSTA] começar pela consulta ativa (item 10) e ligar o webhook
-  depois, se possível.
-- **QR Code**: gerado no INTEROS a partir do `pixCopiaECola` [PROPOSTA: biblioteca `qrcode`, na parte 2].
+- **Cobrança com QR Code (conferido, manual v1.0.6 e Collection)** — um só boleto ("boleto híbrido") é pago pelo
+  código de barras ou pelo QR Code Pix. Os caminhos são os mesmos nos dois hosts:
+  - registrar `POST /boleto-hibrido/cobranca-registro/v1/gerarBoleto`; consultar
+    `/boleto-hibrido/cobranca-consulta-titulo/v1/consultar`; listar pagos `/boleto-hibrido/cobranca-lista/v1/listar`;
+    baixar `/boleto/cobranca-baixa/v1/baixar` (código 57 = "conforme seu pedido"); alterar
+    `/boleto-hibrido/cobranca-alteracao/v1/alteraBoletoConsulta`; webhook `/boleto/cobranca-webhook/v1/cadastrar`
+    (sandbox) e `/executar` (produção);
+  - **pré-requisitos no banco (o gerente faz)**: contrato de cobrança ativo; **"175 – Registro via Webservice"**
+    liberado; **chave Pix vinculada à negociação de cobrança** (a chave não vai na requisição: o banco devolve em
+    `ialiasAdsaoCta`; sem ela o boleto sai sem QR Code); primeiro acesso ao Net Empresa feito;
+  - campos (implementados em `src/domain/bradesco-cobranca.ts`): beneficiário em raiz/filial/controle do CNPJ;
+    negociação de 18 dígitos = agência (4) + 7 zeros + conta (7), enviada **como texto** como no exemplo de entrada
+    do manual (18 dígitos passam do inteiro seguro do JavaScript); datas `dd.mm.aaaa`; valor em centavos; moeda
+    `6` (manual: "fixo = 00006"; a Collection usa 9); campos de contrato "fixo = 0"; multa e juros **só em
+    percentual**, com 5 casas (`2.00000`), a partir de no mínimo 1 dia; `cformaEmisPplta` "02" (o cliente emite);
+    `ctitloCobrCdent` 0 = o banco gera o nosso número; textos do pagador em maiúsculas, sem acento e no tamanho do
+    campo;
+  - resposta: `statusHttp`, `ctitloCobrCdent` (nosso número), `linhaDig10`, `codBarras10` (desenho das barras, não
+    os dígitos — o INTEROS deriva os 44 dígitos da linha digitável e confere o DV), `iconcPgtoSpi` (TXID),
+    `ilinkGeracQrcd` (location), `wqrcdPdraoMercd` (copia e cola), `ialiasAdsaoCta` (chave Pix), `codStatus10`/
+    `status10`; erros em `{ status, mensagem, causa }` ou `{ listaErros: [{ codigoErro, descricaoErro }] }`;
+  - **sandbox**: responde cenários fixos escolhidos pela negociação (`111…111` sucesso; `…113` já cadastrado;
+    `…118` campo excedido; `…114` negociação não autorizada; `…115` dados inconsistentes; `…116` vencimento
+    anterior à emissão). Por isso o boleto de teste usa sempre os dados de teste da Collection, e o contrato real só
+    vale em produção;
+  - **Authorization**: o manual não diz o formato; a Collection manda o **token puro**. O INTEROS manda como a
+    Collection e, com 401, repete com `Bearer <token>` e guarda o que funcionou (`cobranca.ts`);
+  - o banco pode ficar indisponível entre 0h e 3h; o QR Code vale até 60 dias depois do vencimento; pagamento por
+    Pix aparece como "pago no dia" em até 20 minutos (status 13; 61 = pago).
+- **Webhook (conferido, "Visão Geral do Webhook Cobrança")**: o endereço do cliente precisa de certificado SSL **OV
+  ou EV** (DV não é aceito) — `interos-two.vercel.app` usa DV. [PROPOSTA] baixa pela consulta (seção 10) até haver
+  domínio próprio com certificado OV/EV (parte 3).
+- **QR Code**: desenhado no servidor do INTEROS a partir do copia e cola (biblioteca `qrcode`, SVG). O copia e cola é
+  guardado **exatamente como veio** (cada campo tem tamanho declarado e o CRC16 no fim) e conferido pelo CRC antes de
+  ser mostrado; se não conferir, o painel avisa para não usar.
+- **[DÚVIDA] para a 2b-2 (ao gerente)**: agência e conta de cobrança, carteira, se o contrato permite o INTEROS
+  numerar o nosso número (registro idempotente: uma repetição devolveria "já cadastrado" em vez de criar outro
+  boleto) e se o decurso de prazo está zerado (para a baixa automática em N dias).
 - **Rede**: as chamadas saem do servidor da Vercel (região `gru1`). O ambiente de desenvolvimento não alcança o
   banco (o Bradesco bloqueia e o proxy não faz mTLS): os testes reais são feitos pelo INTEROS publicado.
 
 ## 10. Automações
 
 - Emissão automática ao gerar cobranças (já ligada a `providerChargeFields`/`generateBillings` quando conectado).
-- Conciliação: a varredura `conciliacao_bancaria` (diária) consulta as cobranças abertas emitidas no banco.
+- Conciliação: a varredura `conciliacao_bancaria` (diária) consulta as cobranças abertas emitidas no banco
+  (parte 2b-2: "listar pagos" do dia e a consulta por nosso número).
   [PROPOSTA] para o Pix, conferir também as cobranças Pix em aberto a cada 5 minutos pelo agendador do Supabase
   (o mesmo da Central de Atendimento) e na hora em que alguém abre a cobrança — o cliente que paga Pix espera
   confirmação rápida.

@@ -1,0 +1,328 @@
+/**
+ * Bradesco, parte 2b-1 (docs/integracao-bradesco.md): API Cobrança com QR Code — regras puras e o cliente HTTP.
+ * - montagem do registro conforme o manual v1.0.6, com as mesmas chaves do cenário de sucesso da Collection oficial;
+ * - leitura da resposta de exemplo do manual (linha digitável, código de barras, TXID, QR Code e status);
+ * - código de barras pela linha digitável (DV geral módulo 11) e conferência do Pix copia e cola (CRC16);
+ * - mensagens de erro do banco nos formatos do manual;
+ * - o cliente fala com um servidor local com mTLS: formato do Authorization (token puro como na Collection, ou
+ *   "Bearer"), token novo depois de 401 e recusa com a mensagem do banco.
+ */
+import { X509Certificate } from "node:crypto";
+import { createServer, type Server } from "node:https";
+import type { AddressInfo } from "node:net";
+import type { TLSSocket } from "node:tls";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import {
+  bankText,
+  barcodeCheckDigit,
+  bradescoDate,
+  bradescoErrorMessage,
+  buildBoletoPayload,
+  COBRANCA_PATHS,
+  linhaDigitavelToBarcode,
+  negociacao11,
+  negociacao18,
+  parseBoletoRegistration,
+  pct5,
+  pixCrc16,
+  pixEmvValid,
+  SANDBOX_TEST_DATA,
+  splitBeneficiaryDocument,
+  type BoletoRequest,
+} from "@/domain/bradesco-cobranca";
+import { readCertificate } from "@/server/integrations/bradesco/certificate";
+import { BradescoError } from "@/server/integrations/bradesco/client";
+import { cobrancaRequest, registerBoleto, resetAuthSchemeForTests, type CobrancaDeps } from "@/server/integrations/bradesco/cobranca";
+import { makeCert } from "./cert-fixtures";
+
+/** Resposta de exemplo do registro no manual v1.0.6 (campos usados pelo INTEROS; quebras de linha do PDF removidas). */
+const MANUAL_EMV =
+  "00020101021226930014BR.GOV.BCB.PIX2571qrpix-h.bradesco.com.br/qr/v2/cobv/4de4b076-c2c9-42f9-9a81-a86ae66541a2520400005303986540550.005802BR5924EMPRESA PGIT NET EMPRESA6006OSASCO62070503***63049C6A";
+const MANUAL_RESPONSE = {
+  statusHttp: 200,
+  cidtfdProdCobr: 9,
+  ctitloCobrCdent: 46576895814,
+  codStatus10: 1,
+  status10: "A VENCER/VENCIDO",
+  dataVencto10: "11.12.2024",
+  valMoeda10: 5000,
+  codBarras10: "<NWnnwnNnWwwNnNwnWnwNnnNWwnnWWnnnWWnNnWwnnnWWnNNwwnwNNwnwnNNwn>",
+  linhaDig10: "23793.86101 94657.689587 14004.100005 1 99270000005000",
+  cindcdCobrMisto: "S",
+  ialiasAdsaoCta: "9fb698d6-b191-4cec-99a5-ae7b86818039",
+  iconcPgtoSpi: "20240902237093861004100046576895814",
+  ilinkGeracQrcd: "qrpix-h.bradesco.com.br/qr/v2/cobv/4de4b076-c2c9-42f9-9a81-a86ae66541a2",
+  wqrcdPdraoMercd: MANUAL_EMV,
+  validadeAposVencimento: 0,
+  sfase: 1,
+};
+
+const SANDBOX_REQUEST: BoletoRequest = {
+  beneficiary: { ...SANDBOX_TEST_DATA.beneficiary },
+  negociacao18: SANDBOX_TEST_DATA.negociacao18,
+  wallet: SANDBOX_TEST_DATA.wallet,
+  species: 2,
+  nossoNumero: 0,
+  seuNumero: "INTEROS-TESTE",
+  issueDate: "2026-12-03",
+  dueDate: "2026-12-10",
+  amountCents: 100,
+  finePct: 0,
+  interestMonthPct: 0,
+  chargesFromDays: 1,
+  writeOffDays: 0,
+  payer: { ...SANDBOX_TEST_DATA.payer },
+};
+
+/** Chaves do corpo do cenário "Gerar Boleto de Cobrança - Sucesso" da Collection oficial (na ordem da Collection). */
+const COLLECTION_KEYS =
+  "ctitloCobrCdent registrarTitulo nroCpfCnpjBenef codUsuario filCpfCnpjBenef tipoAcesso digCpfCnpjBenef cpssoaJuridContr ctpoContrNegoc cidtfdProdCobr nseqContrNegoc cnegocCobr filler eNseqContrNegoc tipoRegistro codigoBanco cprodtServcOper demisTitloCobr ctitloCliCdent dvctoTitloCobr cidtfdTpoVcto vnmnalTitloCobr cindcdEconmMoeda cespceTitloCobr qmoedaNegocTitlo ctpoProteTitlo cindcdAceitSacdo ctpoPrzProte ctpoPrzDecurs ctpoProteDecurs cctrlPartcTitlo cindcdPgtoParcial cformaEmisPplta qtdePgtoParcial qtdDecurPrz codNegativacao diasNegativacao ptxJuroVcto filler1 vdiaJuroMora pmultaAplicVcto qdiaInicJuro vmultaAtrsoPgto pdescBonifPgto01 qdiaInicMulta vdescBonifPgto01 pdescBonifPgto02 dlimDescBonif1 vdescBonifPgto02 pdescBonifPgto03 dlimDescBonif2 vdescBonifPgto03 ctpoPrzCobr dlimDescBonif3 pdescBonifPgto dlimBonifPgto vdescBonifPgto vabtmtTitloCobr filler2 viofPgtoTitlo isacdoTitloCobr enroLogdrSacdo elogdrSacdoTitlo ecomplLogdrSacdo ccepSacdoTitlo ebairoLogdrSacdo ccomplCepSacdo imunSacdoTitlo indCpfCnpjSacdo csglUfSacdo renderEletrSacdo cdddFoneSacdo nroCpfCnpjSacdo bancoDeb cfoneSacdoTitlo agenciaDebDv agenciaDeb bancoCentProt contaDeb isacdrAvalsTitlo agenciaDvCentPr enroLogdrSacdr elogdrSacdrAvals ecomplLogdrSacdr ccomplCepSacdr ebairoLogdrSacdr csglUfSacdr ccepSacdrTitlo imunSacdrAvals indCpfCnpjSacdr renderEletrSacdr nroCpfCnpjSacdr cdddFoneSacdr filler3 cfoneSacdrTitlo iconcPgtoSpi fase cindcdCobrMisto ialiasAdsaoCta ilinkGeracQrcd caliasAdsaoCta wqrcdPdraoMercd validadeAposVencimento filler4 idLoc".split(
+    " ",
+  );
+
+describe("Cobrança com QR Code: montagem do registro", () => {
+  it("beneficiário: raiz, filial e controle do CNPJ (ou CPF, sem filial); documento inválido é recusado", () => {
+    expect(splitBeneficiaryDocument("33.416.079/0001-95")).toEqual({ root: 33416079, branch: 1, check: 95 });
+    expect(splitBeneficiaryDocument("68542653101838")).toEqual(SANDBOX_TEST_DATA.beneficiary);
+    expect(splitBeneficiaryDocument("529.982.247-25")).toEqual({ root: 529982247, branch: 0, check: 25 });
+    expect(splitBeneficiaryDocument("33.416.079/0001-96")).toBeNull();
+    expect(splitBeneficiaryDocument("")).toBeNull();
+  });
+
+  it("negociação: agência + 7 zeros + conta (18), como no exemplo do manual; e agência + conta (11)", () => {
+    expect(negociacao18("3861", "41000")).toBe("386100000000041000");
+    expect(negociacao18("386", "0041000")).toBe("038600000000041000");
+    expect(negociacao11("3861", "41000")).toBe("38610041000");
+  });
+
+  it("datas dd.mm.aaaa, percentual com 5 casas e texto do banco (maiúsculas, sem acento, no tamanho do campo)", () => {
+    expect(bradescoDate("2026-12-10")).toBe("10.12.2026");
+    expect(bradescoDate("2026-01-05T12:00:00.000Z")).toBe("05.01.2026");
+    expect(pct5(2)).toBe("2.00000");
+    expect(pct5(1.5)).toBe("1.50000");
+    expect(pct5(0.033)).toBe("0.03300");
+    expect(bankText("  José da Conceição   Ltda. ", 18)).toBe("JOSE DA CONCEICAO ");
+    expect(bankText("Avenida São João, 1º andar", 40)).toBe("AVENIDA SAO JOAO, 1 ANDAR");
+    expect(bankText(undefined, 10)).toBe("");
+  });
+
+  it("tem exatamente os campos do cenário de sucesso da Collection, com os valores fixos do manual", () => {
+    const body = buildBoletoPayload(SANDBOX_REQUEST);
+    expect(Object.keys(body).sort()).toEqual([...COLLECTION_KEYS].sort());
+    expect(body).toMatchObject({
+      ctitloCobrCdent: 0,
+      registrarTitulo: 1,
+      nroCpfCnpjBenef: 68542653,
+      filCpfCnpjBenef: 1018,
+      digCpfCnpjBenef: 38,
+      codUsuario: "APISERVIC",
+      tipoAcesso: 2,
+      cidtfdProdCobr: 9,
+      // 18 dígitos não cabem no número do JavaScript: vai como texto, como no exemplo de entrada do manual.
+      cnegocCobr: "111111111111111111",
+      codigoBanco: 237,
+      tipoRegistro: 1,
+      demisTitloCobr: "03.12.2026",
+      dvctoTitloCobr: "10.12.2026",
+      ctitloCliCdent: "INTEROS-TESTE",
+      vnmnalTitloCobr: 100,
+      cindcdEconmMoeda: 6,
+      cespceTitloCobr: 2,
+      cindcdAceitSacdo: "N",
+      cindcdPgtoParcial: "N",
+      cformaEmisPplta: "02",
+      qtdDecurPrz: "0",
+      ptxJuroVcto: 0,
+      qdiaInicJuro: 0,
+      pmultaAplicVcto: 0,
+      qdiaInicMulta: 0,
+      isacdoTitloCobr: "TESTE EMPRESA PGIT",
+      ccepSacdoTitlo: 6332,
+      ccomplCepSacdo: 130,
+      csglUfSacdo: "SP",
+      indCpfCnpjSacdo: 1,
+      nroCpfCnpjSacdo: 38453450803,
+      fase: "1",
+      cindcdCobrMisto: "S",
+      ialiasAdsaoCta: "",
+      wqrcdPdraoMercd: "",
+    });
+    // Os campos de contrato que o manual pede "fixo = 0".
+    for (const k of ["cpssoaJuridContr", "ctpoContrNegoc", "nseqContrNegoc", "eNseqContrNegoc", "cprodtServcOper"]) expect(body[k]).toBe(0);
+  });
+
+  it("multa e juros em percentual (nunca valor e percentual juntos), a partir de no mínimo 1 dia; baixa pelo decurso; pagador CNPJ", () => {
+    const body = buildBoletoPayload({
+      ...SANDBOX_REQUEST,
+      finePct: 2,
+      interestMonthPct: 1,
+      chargesFromDays: 0,
+      writeOffDays: 30,
+      payer: { name: "Ação & Cia Comércio de Equipamentos Eletrônicos e Serviços Técnicos Especializados Ltda", document: "11.222.333/0001-81", street: "Rua Doutor Antônio Bento", number: "1.234", complement: "Sala 12 bloco B andar 3", district: "Centro", city: "São Paulo", uf: "sp", cep: "01310-100", email: "financeiro@exemplo.com.br" },
+    });
+    expect(body).toMatchObject({ pmultaAplicVcto: "2.00000", vmultaAtrsoPgto: 0, qdiaInicMulta: 1, ptxJuroVcto: "1.00000", vdiaJuroMora: 0, qdiaInicJuro: 1, qtdDecurPrz: "30" });
+    expect(body).toMatchObject({ indCpfCnpjSacdo: 2, nroCpfCnpjSacdo: 11222333000181, ccepSacdoTitlo: 1310, ccomplCepSacdo: 100, csglUfSacdo: "SP", imunSacdoTitlo: "SAO PAULO", renderEletrSacdo: "financeiro@exemplo.com.br" });
+    expect(String(body.isacdoTitloCobr)).toHaveLength(70);
+    expect(String(body.ecomplLogdrSacdo)).toHaveLength(15);
+    expect(body.enroLogdrSacdo).toBe("1.234");
+  });
+});
+
+describe("Cobrança com QR Code: resposta do banco", () => {
+  it("lê a resposta de exemplo do manual: nosso número, linha digitável, código de barras, TXID, QR Code e situação", () => {
+    expect(parseBoletoRegistration(MANUAL_RESPONSE)).toEqual({
+      nossoNumero: "46576895814",
+      linhaDigitavel: "23793.86101 94657.689587 14004.100005 1 99270000005000",
+      codigoBarras: "23791992700000050003861094657689581400410000",
+      txid: "20240902237093861004100046576895814",
+      pixCopiaECola: MANUAL_EMV,
+      qrLocation: "qrpix-h.bradesco.com.br/qr/v2/cobv/4de4b076-c2c9-42f9-9a81-a86ae66541a2",
+      pixKey: "9fb698d6-b191-4cec-99a5-ae7b86818039",
+      status: "A VENCER/VENCIDO",
+      statusCode: 1,
+    });
+  });
+
+  it("boleto sem QR Code (sem chave Pix vinculada): registra assim mesmo, sem o copia e cola", () => {
+    const r = parseBoletoRegistration({ ...MANUAL_RESPONSE, wqrcdPdraoMercd: "", ilinkGeracQrcd: "", iconcPgtoSpi: "", ialiasAdsaoCta: "" });
+    expect(r.linhaDigitavel).toBe(MANUAL_RESPONSE.linhaDig10);
+    expect(r.pixCopiaECola).toBeUndefined();
+    expect(r.txid).toBeUndefined();
+  });
+
+  it("sem linha digitável, ou com statusHttp de erro, não é registro: lança com a mensagem do banco", () => {
+    expect(() => parseBoletoRegistration({ statusHttp: 200 })).toThrow("O Bradesco respondeu sem a linha digitável: o boleto não foi registrado");
+    expect(() => parseBoletoRegistration({ statusHttp: 409, mensagem: "Título já cadastrado" })).toThrow("O Bradesco recusou (409): Título já cadastrado");
+    expect(() => parseBoletoRegistration("<html>erro</html>")).toThrow("sem a linha digitável");
+  });
+
+  it("mensagens de erro nos formatos do manual (lista de erros, mensagem e causa) e sem detalhe", () => {
+    expect(bradescoErrorMessage({ listaErros: [{ codigoErro: "CBTT0123", descricaoErro: "NEGOCIACAO NAO AUTORIZADA" }, { codigoErro: "CBTT0456", mensagem: "DATA INVALIDA" }] }, 400)).toBe(
+      "O Bradesco recusou (400): CBTT0123 - NEGOCIACAO NAO AUTORIZADA · CBTT0456 - DATA INVALIDA",
+    );
+    expect(bradescoErrorMessage({ status: 422, mensagem: "Dados inconsistentes", causa: "Campo cnegocCobr" }, 422)).toBe("O Bradesco recusou (422): Dados inconsistentes · Campo cnegocCobr");
+    expect(bradescoErrorMessage({ mensagem: "Operação realizada com sucesso." }, 500)).toBe("O Bradesco respondeu 500 sem detalhar o motivo");
+    expect(bradescoErrorMessage(null, 503)).toBe("O Bradesco respondeu 503 sem detalhar o motivo");
+  });
+
+  it("código de barras pela linha digitável: DV geral módulo 11 confere; linha de tamanho errado vira vazio", () => {
+    const code = linhaDigitavelToBarcode("23793.86101 94657.689587 14004.100005 1 99270000005000");
+    expect(code).toHaveLength(44);
+    expect(code.slice(0, 3)).toBe("237");
+    expect(String(barcodeCheckDigit(code.slice(0, 4) + code.slice(5)))).toBe(code[4]);
+    expect(code.slice(5, 19)).toBe("99270000005000");
+    expect(linhaDigitavelToBarcode("2379386101")).toBe("");
+  });
+
+  it("Pix copia e cola: CRC16 do padrão EMV (valor de referência e o exemplo do manual); um caractere a mais o invalida", () => {
+    expect(pixCrc16("123456789")).toBe("29B1");
+    expect(pixEmvValid(MANUAL_EMV)).toBe(true);
+    expect(pixEmvValid(MANUAL_EMV.replace("EMPRESA PGIT", "EMPRESA  PGIT"))).toBe(false);
+    expect(pixEmvValid(MANUAL_EMV.slice(0, -4) + "0000")).toBe(false);
+    expect(pixEmvValid("texto qualquer")).toBe(false);
+  });
+});
+
+describe("Cobrança com QR Code: cliente HTTP contra um servidor local com mTLS", () => {
+  const ca = makeCert({ cn: "AC DE TESTE", ca: true });
+  const server = makeCert({ cn: "localhost", issuer: ca, ca: false, altNames: { dns: ["localhost"], ips: ["127.0.0.1"] } });
+  const client = makeCert({ cn: "EMPRESA TESTE LTDA:11222333000181" });
+  const material = readCertificate({ kind: "pem", cert: Buffer.from(client.certPem), key: Buffer.from(client.keyPem) }, new Date()).material;
+  const expected = new X509Certificate(client.certPem).fingerprint256;
+  let srv: Server;
+  let baseUrl = "";
+  /** O que o servidor recebeu, em ordem. */
+  let seen: { path?: string; auth?: string; contentType?: string; body: string }[] = [];
+  /** Authorization aceito pelo servidor nesta rodada. */
+  let accepts = "tok-1";
+  /** Resposta do servidor quando o Authorization confere. */
+  let reply: { status: number; body: unknown } = { status: 200, body: MANUAL_RESPONSE };
+
+  beforeAll(async () => {
+    srv = createServer({ key: server.keyPem, cert: server.certPem, requestCert: true, rejectUnauthorized: false }, (req, res) => {
+      let body = "";
+      req.on("data", (c: Buffer) => (body += c.toString()));
+      req.on("end", () => {
+        seen.push({ path: req.url, auth: req.headers.authorization, contentType: req.headers["content-type"], body });
+        const peer = (req.socket as TLSSocket).getPeerCertificate();
+        if (!peer?.fingerprint256 || peer.fingerprint256 !== expected) return void res.writeHead(401, { "content-type": "application/json" }).end('{"message":"SSL with client authentication is required"}');
+        if (req.headers.authorization !== accepts) return void res.writeHead(401, { "content-type": "application/json" }).end('{"message":"Invalid token"}');
+        res.writeHead(reply.status, { "content-type": "application/json" }).end(typeof reply.body === "string" ? reply.body : JSON.stringify(reply.body));
+      });
+    });
+    await new Promise<void>((resolve) => srv.listen(0, "127.0.0.1", resolve));
+    baseUrl = `https://localhost:${(srv.address() as AddressInfo).port}`;
+  });
+  afterAll(() => new Promise<void>((resolve) => srv.close(() => resolve())));
+  beforeEach(() => {
+    resetAuthSchemeForTests();
+    seen = [];
+    accepts = "tok-1";
+    reply = { status: 200, body: MANUAL_RESPONSE };
+  });
+
+  const deps = (tokens: boolean[] = []): CobrancaDeps => ({
+    environment: "homologacao",
+    material,
+    baseUrl,
+    ca: ca.certPem,
+    timeoutMs: 5000,
+    getToken: async (force) => {
+      tokens.push(force);
+      return force ? "tok-2" : "tok-1";
+    },
+  });
+
+  it("registra: POST JSON no caminho do manual, token puro (como a Collection), e devolve o boleto lido", async () => {
+    const r = await registerBoleto(deps(), SANDBOX_REQUEST);
+    expect(r).toMatchObject({ nossoNumero: "46576895814", pixCopiaECola: MANUAL_EMV });
+    expect(seen).toHaveLength(1);
+    expect(seen[0]).toMatchObject({ path: COBRANCA_PATHS.registrar, auth: "tok-1", contentType: "application/json" });
+    expect(seen[0].body).toContain('"cnegocCobr":"111111111111111111"');
+    expect(JSON.parse(seen[0].body)).toMatchObject({ vnmnalTitloCobr: 100, dvctoTitloCobr: "10.12.2026" });
+  });
+
+  it("banco que exige \"Bearer\": repete com Bearer e passa a usar direto nas próximas chamadas", async () => {
+    accepts = "Bearer tok-1";
+    await expect(registerBoleto(deps(), SANDBOX_REQUEST)).resolves.toMatchObject({ nossoNumero: "46576895814" });
+    expect(seen.map((s) => s.auth)).toEqual(["tok-1", "Bearer tok-1"]);
+    seen = [];
+    await registerBoleto(deps(), SANDBOX_REQUEST);
+    expect(seen.map((s) => s.auth)).toEqual(["Bearer tok-1"]);
+  });
+
+  it("token recusado nos dois formatos: pede um token novo uma vez; ainda recusado, explica", async () => {
+    accepts = "tok-2";
+    const tokens: boolean[] = [];
+    await expect(registerBoleto(deps(tokens), SANDBOX_REQUEST)).resolves.toMatchObject({ nossoNumero: "46576895814" });
+    expect(tokens).toEqual([false, true]);
+    expect(seen.map((s) => s.auth)).toEqual(["tok-1", "Bearer tok-1", "tok-2"]);
+
+    accepts = "nenhum";
+    await expect(cobrancaRequest(deps(), COBRANCA_PATHS.registrar, {})).rejects.toBeInstanceOf(BradescoError);
+  });
+
+  it("401 com a lista de erros do banco é recusa de negócio: mostra o motivo, sem repetir nem pedir outro token", async () => {
+    reply = { status: 401, body: { listaErros: [{ codigoErro: "CBTT0114", descricaoErro: "ACESSO A NEGOCIACAO NAO AUTORIZADO" }] } };
+    const tokens: boolean[] = [];
+    await expect(registerBoleto(deps(tokens), SANDBOX_REQUEST)).rejects.toMatchObject({ code: "resposta", status: 401, message: "O Bradesco recusou (401): CBTT0114 - ACESSO A NEGOCIACAO NAO AUTORIZADO" });
+    expect(tokens).toEqual([false]);
+    expect(seen).toHaveLength(1);
+  });
+
+  it("recusa do banco: BradescoError com o código e a mensagem dele; resposta sem boleto também", async () => {
+    reply = { status: 400, body: { listaErros: [{ codigoErro: "CBTT0114", descricaoErro: "ACESSO A NEGOCIACAO NAO AUTORIZADO" }] } };
+    await expect(registerBoleto(deps(), SANDBOX_REQUEST)).rejects.toMatchObject({ code: "resposta", status: 400, message: "O Bradesco recusou (400): CBTT0114 - ACESSO A NEGOCIACAO NAO AUTORIZADO" });
+    reply = { status: 200, body: { statusHttp: 422, mensagem: "Dados inconsistentes" } };
+    await expect(registerBoleto(deps(), SANDBOX_REQUEST)).rejects.toMatchObject({ code: "resposta", message: "O Bradesco recusou (422): Dados inconsistentes" });
+  });
+
+  it("certificado que o servidor não reconhece: erro de certificado, sem repetir com outro token", async () => {
+    const other = makeCert({ cn: "OUTRA EMPRESA LTDA:11222333000181" });
+    const otherMaterial = readCertificate({ kind: "pem", cert: Buffer.from(other.certPem), key: Buffer.from(other.keyPem) }, new Date()).material;
+    const tokens: boolean[] = [];
+    await expect(registerBoleto({ ...deps(tokens), material: otherMaterial }, SANDBOX_REQUEST)).rejects.toMatchObject({ code: "certificado" });
+    expect(tokens).toEqual([false]);
+    expect(seen).toHaveLength(1);
+  });
+});

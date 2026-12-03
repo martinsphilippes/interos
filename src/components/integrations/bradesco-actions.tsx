@@ -3,8 +3,18 @@
 import * as React from "react";
 import { useRouter } from "next/navigation";
 import { Download, FileKey2, FileUp, KeyRound, PlugZap, ShieldCheck, Trash2, Upload } from "lucide-react";
-import { generateBradescoHomologCertificateAction, removeBradescoCertificateAction, saveBradescoPixKeyAction, testBradescoConnectionAction, uploadBradescoCertificateAction } from "@/server/integrations/bradesco/actions";
+import {
+  generateBradescoHomologCertificateAction,
+  issueBradescoTestBoletoAction,
+  removeBradescoCertificateAction,
+  saveBradescoCollectionSettingsAction,
+  saveBradescoPixKeyAction,
+  testBradescoConnectionAction,
+  uploadBradescoCertificateAction,
+} from "@/server/integrations/bradesco/actions";
 import { BANK_TOKEN_API_LABELS } from "@/domain/banking";
+import { BOLETO_SPECIES, type BankCollectionSettings } from "@/domain/bradesco-cobranca";
+import { Select } from "@/components/ui/select";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
@@ -308,5 +318,101 @@ export function BradescoHomologCertificateForm({ hasCertificate }: { hasCertific
         onConfirm={async () => generate()}
       />
     </div>
+  );
+}
+
+/**
+ * Dados do contrato de cobrança (o gerente informa agência, conta de cobrança e carteira) e regras do boleto. Só com o
+ * Bradesco em produção: em homologação o sandbox usa os dados de teste do banco.
+ */
+export function BradescoCollectionForm({ current }: { current?: BankCollectionSettings }) {
+  const router = useRouter();
+  const [form, setForm] = React.useState({
+    beneficiaryDocument: current?.beneficiaryDocument ?? "",
+    agency: current?.agency ?? "",
+    account: current?.account ?? "",
+    wallet: String(current?.wallet ?? 9),
+    species: String(current?.species ?? 4),
+    finePct: String(current?.finePct ?? 2),
+    interestMonthPct: String(current?.interestMonthPct ?? 1),
+    chargesFromDays: String(current?.chargesFromDays ?? 1),
+    writeOffDays: String(current?.writeOffDays ?? 0),
+  });
+  const [pending, startTransition] = React.useTransition();
+  const set = (key: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setForm((f) => ({ ...f, [key]: e.target.value }));
+  const num = (v: string) => Number(v.replace(",", "."));
+  const save = () =>
+    startTransition(async () => {
+      const r = await saveBradescoCollectionSettingsAction({
+        beneficiaryDocument: form.beneficiaryDocument,
+        agency: form.agency,
+        account: form.account,
+        wallet: num(form.wallet),
+        species: num(form.species),
+        finePct: num(form.finePct),
+        interestMonthPct: num(form.interestMonthPct),
+        chargesFromDays: num(form.chargesFromDays),
+        writeOffDays: num(form.writeOffDays),
+      });
+      if (!r.ok) return void toast.error(r.error);
+      toast.success("Dados da cobrança salvos");
+      router.refresh();
+    });
+  return (
+    <div className="flex flex-col gap-3">
+      <div className="grid gap-3 sm:grid-cols-3">
+        <FormField label="CNPJ do beneficiário" htmlFor="bra-cnpj">
+          <Input id="bra-cnpj" inputMode="numeric" value={form.beneficiaryDocument} onChange={set("beneficiaryDocument")} placeholder="00.000.000/0000-00" />
+        </FormField>
+        <FormField label="Agência (sem dígito)" htmlFor="bra-ag">
+          <Input id="bra-ag" inputMode="numeric" value={form.agency} onChange={set("agency")} placeholder="1234" />
+        </FormField>
+        <FormField label="Conta de cobrança (sem dígito)" htmlFor="bra-conta">
+          <Input id="bra-conta" inputMode="numeric" value={form.account} onChange={set("account")} placeholder="0012345" />
+        </FormField>
+        <FormField label="Carteira" htmlFor="bra-cart">
+          <Input id="bra-cart" type="number" min={1} max={99} value={form.wallet} onChange={set("wallet")} />
+        </FormField>
+        <FormField label="Espécie do título" htmlFor="bra-esp">
+          <Select id="bra-esp" value={form.species} onChange={set("species")} options={Object.entries(BOLETO_SPECIES).map(([value, label]) => ({ value, label }))} />
+        </FormField>
+        <FormField label="Multa após o vencimento (%)" htmlFor="bra-multa">
+          <Input id="bra-multa" inputMode="decimal" value={form.finePct} onChange={set("finePct")} />
+        </FormField>
+        <FormField label="Juros (% ao mês)" htmlFor="bra-juros">
+          <Input id="bra-juros" inputMode="decimal" value={form.interestMonthPct} onChange={set("interestMonthPct")} />
+        </FormField>
+        <FormField label="Multa e juros a partir de (dias após o vencimento)" htmlFor="bra-dias">
+          <Input id="bra-dias" type="number" min={1} max={30} value={form.chargesFromDays} onChange={set("chargesFromDays")} />
+        </FormField>
+        <FormField label="Baixa automática após (dias; 0 = a do contrato)" htmlFor="bra-baixa" hint="Diferente de 0 só funciona se o gerente zerar o decurso de prazo no contrato.">
+          <Input id="bra-baixa" type="number" min={0} max={365} value={form.writeOffDays} onChange={set("writeOffDays")} />
+        </FormField>
+      </div>
+      <div>
+        <Button onClick={save} loading={pending}>
+          Salvar dados da cobrança
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+/** «Emitir boleto de teste» (homologação): registra no sandbox um boleto com QR Code de R$ 1,00. */
+export function BradescoIssueTestButton() {
+  const router = useRouter();
+  const [pending, startTransition] = React.useTransition();
+  const run = () =>
+    startTransition(async () => {
+      const r = await issueBradescoTestBoletoAction();
+      if (!r.ok) return void toast.error(r.error);
+      if (r.data.ok) toast.success(`Boleto de teste registrado${r.data.registration?.pixCopiaECola ? " com QR Code" : ""}: nosso número ${r.data.registration?.nossoNumero ?? "—"}`);
+      else toast.error(r.data.message ?? "O Bradesco recusou o boleto de teste");
+      router.refresh();
+    });
+  return (
+    <Button variant="secondary" onClick={run} loading={pending}>
+      <FileKey2 aria-hidden /> Emitir boleto de teste
+    </Button>
   );
 }

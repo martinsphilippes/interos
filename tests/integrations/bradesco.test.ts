@@ -23,6 +23,7 @@ import {
   type BankCertificateInfo,
   type BankConnectionTest,
 } from "@/domain/banking";
+import type { BankCollectionSettings, BankIssueTest } from "@/domain/bradesco-cobranca";
 import { certificateFromText, generateSelfSignedCertificate, MAX_CERTIFICATE_BYTES, mtlsOptions, readCertificate } from "@/server/integrations/bradesco/certificate";
 import { BRADESCO_BASE_URL, BRADESCO_TOKEN_PATH, BradescoError, explainNetworkError, explainTokenError, requestBradescoToken, tokenStillValid } from "@/server/integrations/bradesco/client";
 import { makeCert, makeLegacyPfx, makePfx } from "./cert-fixtures";
@@ -101,14 +102,15 @@ describe("o que falta para ligar o Bradesco", () => {
   const base = { environmentSet: true, environment: "homologacao" as const, missingPix: [], missingCobranca: [], now: NOW };
   const byKey = (items: ReturnType<typeof bradescoReadiness>) => Object.fromEntries(items.map((i) => [i.key, i.status]));
 
-  it("sem nada: ambiente, certificado e chave Pix pendentes; cadastro no banco e emissão aguardando", () => {
+  it("sem nada: ambiente, credenciais, certificado e contrato pendentes; cadastro no banco, chave Pix e emissão aguardando", () => {
     expect(byKey(bradescoReadiness({ ...base, environmentSet: false, environment: null, missingPix: ["BRADESCO_PIX_CLIENT_ID"], missingCobranca: ["BRADESCO_COBRANCA_CLIENT_SECRET"] }))).toEqual({
       ambiente: "pendente",
       credenciais_pix: "pendente",
       credenciais_cobranca: "pendente",
       certificado: "pendente",
       cadastro_banco: "aguardando",
-      chave_pix: "pendente",
+      dados_cobranca: "pendente",
+      chave_pix: "aguardando",
       emissao: "aguardando",
     });
   });
@@ -119,7 +121,24 @@ describe("o que falta para ligar o Bradesco", () => {
 
   it("tudo configurado: só o cadastro no banco e a emissão aguardam", () => {
     const items = bradescoReadiness({ ...base, certificate: { info: info(), opens: true }, pixKey: { value: "11222333000181", type: "cnpj", updatedAt: "", updatedById: "", updatedByName: "" } });
-    expect(byKey(items)).toMatchObject({ ambiente: "ok", credenciais_pix: "ok", credenciais_cobranca: "ok", certificado: "ok", chave_pix: "ok", cadastro_banco: "aguardando", emissao: "aguardando" });
+    expect(byKey(items)).toMatchObject({ ambiente: "ok", credenciais_pix: "ok", credenciais_cobranca: "ok", certificado: "ok", dados_cobranca: "ok", chave_pix: "ok", cadastro_banco: "aguardando", emissao: "aguardando" });
+  });
+
+  it("contrato de cobrança: em homologação valem os dados de teste do banco; em produção é preciso informar", () => {
+    const item = (environment: "homologacao" | "producao", collection?: BankCollectionSettings) => bradescoReadiness({ ...base, environment, ...(collection ? { collection } : {}) }).find((i) => i.key === "dados_cobranca")!;
+    expect(item("homologacao")).toMatchObject({ status: "ok", detail: expect.stringContaining("dados de teste") });
+    expect(item("producao").status).toBe("pendente");
+    const contract: BankCollectionSettings = { beneficiaryDocument: "33416079000195", agency: "0386", account: "0041000", wallet: 9, species: 4, finePct: 2, interestMonthPct: 1, chargesFromDays: 1, writeOffDays: 0, updatedAt: "", updatedById: "", updatedByName: "" };
+    expect(item("producao", contract)).toMatchObject({ status: "ok", detail: "Agência 0386 · conta 0041000 · carteira 09." });
+  });
+
+  it("emissão: boleto de teste registrado mostra o nosso número; recusado pede atenção com o motivo do banco", () => {
+    const issue = (lastIssueTest: BankIssueTest) => bradescoReadiness({ ...base, lastIssueTest }).find((i) => i.key === "emissao")!;
+    const at = { at: NOW.toISOString(), byId: "u1", byName: "Admin", dueDate: "2026-12-10", amountCents: 100 };
+    const reg = { nossoNumero: "46576895814", linhaDigitavel: "23793.86101 94657.689587 14004.100005 1 99270000005000", codigoBarras: "" };
+    expect(issue({ ...at, ok: true, registration: { ...reg, pixCopiaECola: "000201" } })).toMatchObject({ status: "aguardando", detail: expect.stringContaining("nosso número 46576895814, com QR Code") });
+    expect(issue({ ...at, ok: true, registration: reg }).detail).toContain("sem QR Code");
+    expect(issue({ ...at, ok: false, message: "O Bradesco recusou (400): CBTT0114" })).toMatchObject({ status: "atencao", detail: expect.stringContaining("CBTT0114") });
   });
 
   it("certificado que não abre, vencendo, vencido ou não ICP-Brasil em produção pede atenção", () => {

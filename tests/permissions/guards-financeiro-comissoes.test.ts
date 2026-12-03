@@ -88,8 +88,11 @@ async function legacyCommissionOwners(u: FixtureUser): Promise<string[] | null> 
 // Cobertura (A15) no repositório real
 // ---------------------------------------------------------------------------
 describe("cobertura do trilho B (verificador de acesso) — Comissões e Contas a Pagar", () => {
+  // A varredura do repositório inteiro leva de 4 a 5 s no CI: roda uma vez na coleta (como em guards-admin e
+  // check-access), fora do limite de 5 s de cada teste.
+  const report = analyzeAccess(ROOT);
+
   it("nenhuma pendência em páginas, actions e guards do escopo", () => {
-    const report = analyzeAccess(ROOT);
     expect(report.findings.filter((f) => SCOPE_PATHS.test(f.target))).toEqual([]);
   });
 });

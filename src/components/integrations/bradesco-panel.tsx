@@ -4,10 +4,23 @@ import type { CurrentUser } from "@/domain/types";
 import { BANK_ENVIRONMENT_LABELS, BANK_TOKEN_API_LABELS, CERTIFICATE_STATE_LABELS, PIX_KEY_TYPE_LABELS, type ReadinessStatus } from "@/domain/banking";
 import { can } from "@/server/auth/session";
 import { getBradescoAdminSummary } from "@/server/integrations/bradesco/store";
-import { formatDate, formatDateTime } from "@/lib/format";
+import QRCode from "qrcode";
+import { BOLETO_SPECIES, pixEmvValid, type BankIssueTest } from "@/domain/bradesco-cobranca";
+import { formatCurrency, formatDate, formatDateKey, formatDateTime } from "@/lib/format";
+import { CopyLine } from "@/components/conversations/channel-connect";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
-import { BradescoCertificateForm, BradescoHomologCertificateForm, BradescoPixKeyForm, BradescoPublicCertificateDownload, BradescoRemoveCertificate, BradescoTestConnection, CertificateSeal } from "./bradesco-actions";
+import {
+  BradescoCertificateForm,
+  BradescoCollectionForm,
+  BradescoHomologCertificateForm,
+  BradescoIssueTestButton,
+  BradescoPixKeyForm,
+  BradescoPublicCertificateDownload,
+  BradescoRemoveCertificate,
+  BradescoTestConnection,
+  CertificateSeal,
+} from "./bradesco-actions";
 
 const STATUS_ICON: Record<ReadinessStatus, ReactNode> = {
   ok: <CheckCircle2 className="size-4 text-success-fg" aria-label="Pronto" />,
@@ -152,6 +165,27 @@ export async function BradescoPanel({ user }: { user: CurrentUser }) {
           {canEdit && s.environment === "homologacao" ? <BradescoHomologCertificateForm hasCertificate={Boolean(cert)} /> : null}
         </section>
 
+        <section aria-labelledby="bradesco-secao-cobranca" className="flex flex-col gap-3">
+          <h3 id="bradesco-secao-cobranca" className="text-xs font-semibold uppercase tracking-wide text-muted">
+            Boleto com QR Code (API de Cobrança)
+          </h3>
+          <p className="text-xs text-muted">
+            {s.environment === "homologacao"
+              ? "Em homologação o Bradesco responde pelos dados de teste dele (beneficiário, negociação e pagador de teste). Os dados do seu contrato de cobrança são pedidos aqui quando o ambiente for produção."
+              : s.collection
+                ? `Agência ${s.collection.agency} · conta de cobrança ${s.collection.account} · carteira ${String(s.collection.wallet).padStart(2, "0")} · ${BOLETO_SPECIES[s.collection.species] ?? `espécie ${s.collection.species}`} · multa ${s.collection.finePct}% · juros ${s.collection.interestMonthPct}% a.m.`
+                : "Dados do contrato de cobrança ainda não informados."}
+          </p>
+          {canEdit && s.environment === "producao" ? <BradescoCollectionForm current={s.collection} /> : null}
+          {canTest && s.environment === "homologacao" && cert?.opens && s.testableApis.includes("cobranca") ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <BradescoIssueTestButton />
+              <span className="text-xs text-muted">Registra no ambiente de testes um boleto de R$ 1,00 com vencimento em 7 dias. Nada é cobrado de verdade.</span>
+            </div>
+          ) : null}
+          {s.lastIssueTest ? <IssueTestResult test={s.lastIssueTest} /> : null}
+        </section>
+
         <section aria-labelledby="bradesco-secao-pix" className="flex flex-col gap-2">
           <h3 id="bradesco-secao-pix" className="text-xs font-semibold uppercase tracking-wide text-muted">
             Chave Pix que recebe
@@ -172,5 +206,41 @@ export async function BradescoPanel({ user }: { user: CurrentUser }) {
         {!s.environment ? <p className="text-xs text-warning-fg">Defina BRADESCO_AMBIENTE na Vercel (homologacao ou producao) e faça um novo deploy: o certificado e a chave Pix são guardados por ambiente.</p> : null}
       </CardContent>
     </Card>
+  );
+}
+
+/** Resultado do último boleto de teste: linha digitável, código de barras e o QR Code Pix (desenhado no servidor). */
+async function IssueTestResult({ test }: { test: BankIssueTest }) {
+  const reg = test.registration;
+  const qr = reg?.pixCopiaECola ? await QRCode.toString(reg.pixCopiaECola, { type: "svg", margin: 1, errorCorrectionLevel: "M" }) : null;
+  return (
+    <div className="flex flex-col gap-2 rounded-lg border border-border p-3 text-sm">
+      <p className="flex flex-wrap items-center gap-2">
+        <span className="font-medium">Último boleto de teste</span>
+        <Badge variant={test.ok ? "success" : "danger"}>{test.ok ? "Registrado" : "Recusado"}</Badge>
+        <span className="text-xs text-muted">
+          {formatDateTime(test.at)} · {test.byName} · {formatCurrency(test.amountCents / 100)} · vence {formatDateKey(test.dueDate)} · dados de teste do Bradesco
+        </span>
+      </p>
+      {!test.ok ? <p className="text-xs text-danger-fg">{test.message}</p> : null}
+      {reg ? (
+        <div className="grid gap-3 md:grid-cols-[1fr_auto]">
+          <div className="flex min-w-0 flex-col gap-2">
+            <p className="text-xs text-muted">
+              Nosso número <span className="font-mono text-foreground">{reg.nossoNumero}</span>
+              {reg.status ? ` · situação ${reg.status}` : ""}
+            </p>
+            <CopyLine label="Linha digitável" value={reg.linhaDigitavel} />
+            {reg.codigoBarras ? <CopyLine label="Código de barras (44 dígitos)" value={reg.codigoBarras} /> : null}
+            {reg.pixCopiaECola ? <CopyLine label="Pix copia e cola" value={reg.pixCopiaECola} /> : <p className="text-xs text-warning-fg">O banco registrou o boleto sem QR Code (confira a chave Pix vinculada à negociação de cobrança).</p>}
+            {reg.pixCopiaECola && !pixEmvValid(reg.pixCopiaECola) ? <p className="text-xs text-warning-fg">O Pix copia e cola devolvido não passou na conferência (CRC); não use este QR Code e avise o suporte.</p> : null}
+          </div>
+          {qr ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img alt="QR Code Pix do boleto de teste" src={`data:image/svg+xml;charset=utf-8,${encodeURIComponent(qr)}`} className="size-40 rounded-md bg-white p-1" />
+          ) : null}
+        </div>
+      ) : null}
+    </div>
   );
 }
