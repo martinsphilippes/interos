@@ -1,7 +1,8 @@
 "use server";
 /**
- * Server Actions do Bradesco em Administração › Integrações (docs/integracao-bradesco.md, partes 1 e 2a): enviar,
- * gerar (homologação) e remover o certificado digital, salvar a chave Pix e testar a conexão (token com mTLS).
+ * Server Actions do Bradesco em Administração › Integrações (docs/integracao-bradesco.md, partes 1, 2a e 2b): enviar,
+ * gerar (homologação) e remover o certificado digital, salvar a chave Pix, testar a conexão (token com mTLS), salvar
+ * os dados do contrato de cobrança e emitir o boleto de teste (homologação).
  * Padrão: requirePermission → leitura/validação → serviço. A resposta nunca traz a chave privada, a senha nem o token.
  */
 import { revalidatePath } from "next/cache";
@@ -9,8 +10,18 @@ import { failAction, requirePermission } from "@/server/auth/session";
 import { BusinessError } from "@/server/auth/error-classes";
 import type { ActionResult, CurrentUser, UserRef } from "@/domain/types";
 import type { BankConnectionTest, PixKeyType } from "@/domain/banking";
+import type { BankIssueTest } from "@/domain/bradesco-cobranca";
 import { certificateFromText, isPublicCertificateOnly, MAX_CERTIFICATE_BYTES, PUBLIC_ONLY_MESSAGE, type CertificateUpload } from "./certificate";
-import { generateBradescoHomologCertificate, removeBradescoCertificate, saveBradescoCertificate, saveBradescoPixKey, testBradescoConnection } from "./store";
+import {
+  generateBradescoHomologCertificate,
+  issueBradescoTestBoleto,
+  removeBradescoCertificate,
+  saveBradescoCertificate,
+  saveBradescoCollectionSettings,
+  saveBradescoPixKey,
+  testBradescoConnection,
+  type CollectionSettingsInput,
+} from "./store";
 
 const actor = (u: CurrentUser): UserRef => ({ id: u.id, name: u.name });
 const PAGE = "/admin/integracoes";
@@ -101,5 +112,43 @@ export async function testBradescoConnectionAction(): Promise<ActionResult<BankC
     return { ok: true, data: test };
   } catch (error) {
     return failAction(error, "Não foi possível testar a conexão com o Bradesco", "bradesco");
+  }
+}
+
+/** Dados do contrato de cobrança (agência, conta, carteira e regras do boleto), com o Bradesco em produção. */
+export async function saveBradescoCollectionSettingsAction(input: CollectionSettingsInput): Promise<ActionResult<{ saved: true }>> {
+  try {
+    const user = await requirePermission("admin.integracoes.bradesco-configurar");
+    const text = (v: unknown, max: number) => (typeof v === "string" ? v.slice(0, max) : "");
+    await saveBradescoCollectionSettings(
+      {
+        beneficiaryDocument: text(input?.beneficiaryDocument, 30),
+        agency: text(input?.agency, 10),
+        account: text(input?.account, 15),
+        wallet: Number(input?.wallet),
+        species: Number(input?.species),
+        finePct: Number(input?.finePct),
+        interestMonthPct: Number(input?.interestMonthPct),
+        chargesFromDays: Number(input?.chargesFromDays),
+        writeOffDays: Number(input?.writeOffDays),
+      },
+      actor(user),
+    );
+    revalidatePath(PAGE);
+    return { ok: true, data: { saved: true } };
+  } catch (error) {
+    return failAction(error, "Não foi possível salvar os dados da cobrança", "bradesco");
+  }
+}
+
+/** «Emitir boleto de teste»: registra um boleto com QR Code no sandbox do Bradesco (só em homologação). */
+export async function issueBradescoTestBoletoAction(): Promise<ActionResult<BankIssueTest>> {
+  try {
+    const user = await requirePermission("admin.integracoes.bradesco-testar");
+    const result = await issueBradescoTestBoleto(actor(user));
+    revalidatePath(PAGE);
+    return { ok: true, data: result };
+  } catch (error) {
+    return failAction(error, "Não foi possível emitir o boleto de teste", "bradesco");
   }
 }

@@ -5,6 +5,9 @@
  * - a chave Pix é gravada normalizada; homologação e produção ficam em documentos separados;
  * - remover o certificado apaga só o certificado (a chave Pix fica); o resumo do painel reflete cada passo.
  *
+ * - parte 2b-1: os dados do contrato de cobrança só em produção (com as validações); o boleto de teste só em
+ *   homologação, sempre com os dados de teste do Bradesco, guardando o registro ou a recusa para o painel.
+ *
  * Isolamento: os documentos `bradesco__homologacao`/`bradesco__producao` que existirem antes são guardados e voltam no
  * fim; BRADESCO_AMBIENTE é restaurada.
  */
@@ -13,6 +16,8 @@ import { closeDocdb } from "@/server/docdb";
 import { create, getById, remove } from "@/server/db";
 import { COLLECTIONS } from "@/domain/types";
 import type { BankIntegration } from "@/domain/banking";
+import type { BoletoRegistration, BoletoRequest } from "@/domain/bradesco-cobranca";
+import type { CobrancaDeps } from "@/server/integrations/bradesco/cobranca";
 import { makeCert, makePfx } from "./cert-fixtures";
 
 const {
@@ -20,8 +25,10 @@ const {
   generateBradescoHomologCertificate,
   getBradescoAccessToken,
   getBradescoAdminSummary,
+  issueBradescoTestBoleto,
   removeBradescoCertificate,
   saveBradescoCertificate,
+  saveBradescoCollectionSettings,
   saveBradescoPixKey,
   testBradescoConnection,
 } = await import("@/server/integrations/bradesco/store");
@@ -166,5 +173,91 @@ describe("Bradesco: certificado e chave Pix no banco", () => {
     const after = await getById<BankIntegration>(COLLECTIONS.bankIntegrations, "bradesco__homologacao");
     expect(after?.tokenCache).toBeUndefined();
     expect((await getBradescoAdminSummary()).lastTest?.current).toBe(false);
+  });
+});
+
+describe("Bradesco: contrato de cobrança e boleto de teste (parte 2b-1)", () => {
+  const CONTRACT = { beneficiaryDocument: "33.416.079/0001-95", agency: "386", account: "41000", wallet: 9, species: 4, finePct: 2, interestMonthPct: 1, chargesFromDays: 1, writeOffDays: 0 };
+  const REGISTRATION: BoletoRegistration = {
+    nossoNumero: "46576895814",
+    linhaDigitavel: "23793.86101 94657.689587 14004.100005 1 99270000005000",
+    codigoBarras: "23791992700000050003861094657689581400410000",
+    pixCopiaECola: "000201...6304ABCD",
+    txid: "20240902237093861004100046576895814",
+  };
+  // O stub não usa as dependências: nenhuma chamada sai para a rede.
+  const fakeDeps = {} as CobrancaDeps;
+
+  it("em homologação: o contrato real não é gravado; o boleto de teste usa os dados de teste do Bradesco e fica no painel", async () => {
+    process.env.BRADESCO_AMBIENTE = "homologacao";
+    await expect(saveBradescoCollectionSettings(CONTRACT, ADMIN)).rejects.toThrow("em homologação o banco usa os dados de teste");
+
+    const sent: BoletoRequest[] = [];
+    const now = new Date("2026-12-03T15:00:00.000Z");
+    const ok = await issueBradescoTestBoleto(ADMIN, now, { cobrancaDeps: fakeDeps, register: async (_deps, request) => (sent.push(request), REGISTRATION) });
+    expect(ok).toMatchObject({ ok: true, byId: ADMIN.id, amountCents: 100, dueDate: "2026-12-10", registration: REGISTRATION });
+    expect(sent[0]).toMatchObject({
+      beneficiary: { root: 68542653, branch: 1018, check: 38 },
+      negociacao18: "111111111111111111",
+      wallet: 9,
+      species: 2,
+      nossoNumero: 0,
+      seuNumero: "INTEROS-TESTE",
+      issueDate: "2026-12-03",
+      dueDate: "2026-12-10",
+      amountCents: 100,
+      finePct: 0,
+      interestMonthPct: 0,
+    });
+    const doc = await getById<BankIntegration>(COLLECTIONS.bankIntegrations, "bradesco__homologacao");
+    expect(doc?.lastIssueTest).toMatchObject({ ok: true, registration: { nossoNumero: "46576895814" } });
+    const summary = await getBradescoAdminSummary(now);
+    expect(summary.lastIssueTest?.ok).toBe(true);
+    expect(summary.readiness.find((i) => i.key === "dados_cobranca")?.status).toBe("ok");
+    expect(summary.readiness.find((i) => i.key === "emissao")?.detail).toContain("nosso número 46576895814, com QR Code");
+  });
+
+  it("recusa do banco fica guardada com o motivo; sem certificado não emite", async () => {
+    process.env.BRADESCO_AMBIENTE = "homologacao";
+    const refused = await issueBradescoTestBoleto(ADMIN, new Date(), {
+      cobrancaDeps: fakeDeps,
+      register: async () => {
+        throw new BradescoError("O Bradesco recusou (400): CBTT0114 - ACESSO A NEGOCIACAO NAO AUTORIZADO", "resposta", 400);
+      },
+    });
+    expect(refused).toMatchObject({ ok: false, message: "O Bradesco recusou (400): CBTT0114 - ACESSO A NEGOCIACAO NAO AUTORIZADO" });
+    expect(refused.registration).toBeUndefined();
+    const summary = await getBradescoAdminSummary();
+    expect(summary.readiness.find((i) => i.key === "emissao")).toMatchObject({ status: "atencao", detail: expect.stringContaining("CBTT0114") });
+
+    await removeBradescoCertificate(ADMIN);
+    await expect(issueBradescoTestBoleto(ADMIN, new Date(), { cobrancaDeps: fakeDeps, register: async () => REGISTRATION })).rejects.toThrow("Envie o certificado digital");
+  });
+
+  it("em produção: sem boleto de teste; o contrato é validado e gravado (agência e conta com zeros à esquerda)", async () => {
+    process.env.BRADESCO_AMBIENTE = "producao";
+    await expect(issueBradescoTestBoleto(ADMIN, new Date(), { cobrancaDeps: fakeDeps, register: async () => REGISTRATION })).rejects.toThrow("só é emitido em homologação");
+    expect((await getBradescoAdminSummary()).readiness.find((i) => i.key === "dados_cobranca")?.status).toBe("pendente");
+
+    const bad: [Partial<typeof CONTRACT>, string][] = [
+      [{ beneficiaryDocument: "33.416.079/0001-96" }, "CNPJ (ou CPF) do beneficiário inválido"],
+      [{ agency: "12345" }, "Agência com até 4 dígitos"],
+      [{ account: "" }, "Conta de cobrança com até 7 dígitos"],
+      [{ wallet: 0 }, "Carteira inválida"],
+      [{ species: 99 }, "Espécie do título inválida"],
+      [{ finePct: 25 }, "Multa entre 0% e 20%"],
+      [{ interestMonthPct: 11 }, "Juros entre 0% e 10% ao mês"],
+      [{ chargesFromDays: 0 }, "Encargos a partir de 1 a 30 dias"],
+      [{ writeOffDays: 400 }, "Baixa automática entre 0"],
+    ];
+    for (const [over, message] of bad) await expect(saveBradescoCollectionSettings({ ...CONTRACT, ...over }, ADMIN)).rejects.toThrow(message);
+
+    const saved = await saveBradescoCollectionSettings(CONTRACT, ADMIN);
+    expect(saved).toMatchObject({ beneficiaryDocument: "33416079000195", agency: "0386", account: "0041000", wallet: 9, species: 4, finePct: 2, interestMonthPct: 1, updatedById: ADMIN.id });
+    const doc = await getById<BankIntegration>(COLLECTIONS.bankIntegrations, "bradesco__producao");
+    expect(doc?.collection?.agency).toBe("0386");
+    const summary = await getBradescoAdminSummary();
+    expect(summary.collection?.account).toBe("0041000");
+    expect(summary.readiness.find((i) => i.key === "dados_cobranca")).toMatchObject({ status: "ok", detail: "Agência 0386 · conta 0041000 · carteira 09." });
   });
 });

@@ -5,6 +5,7 @@
  */
 import { isValidCnpj, isValidCpf } from "./documents";
 import type { BaseEntity } from "./types";
+import type { BankCollectionSettings, BankIssueTest } from "./bradesco-cobranca";
 
 export const BANK_ENVIRONMENTS = ["homologacao", "producao"] as const;
 export type BankEnvironment = (typeof BANK_ENVIRONMENTS)[number];
@@ -134,6 +135,10 @@ export interface BankIntegration extends BaseEntity {
   pixKey?: BankPixKey;
   lastTest?: BankConnectionTest;
   tokenCache?: Partial<Record<BankTokenApi, BankCachedToken>>;
+  /** Dados do contrato de cobrança (agência, conta, carteira, regras do boleto). */
+  collection?: BankCollectionSettings;
+  /** Último «Emitir boleto de teste» (homologação). */
+  lastIssueTest?: BankIssueTest;
 }
 
 /** Dias antes do vencimento em que o certificado passa a pedir atenção. */
@@ -206,7 +211,7 @@ export function cnpjFromCommonName(commonName: string): string | undefined {
 export type ReadinessStatus = "ok" | "pendente" | "atencao" | "aguardando";
 
 export interface ReadinessItem {
-  key: "ambiente" | "credenciais_pix" | "credenciais_cobranca" | "certificado" | "cadastro_banco" | "chave_pix" | "emissao";
+  key: "ambiente" | "credenciais_pix" | "credenciais_cobranca" | "certificado" | "cadastro_banco" | "dados_cobranca" | "chave_pix" | "emissao";
   label: string;
   status: ReadinessStatus;
   /** O que está feito ou o próximo passo, em linguagem simples. */
@@ -224,6 +229,9 @@ export interface BradescoReadinessInput {
   pixKey?: BankPixKey;
   /** Último «Testar conexão» (vale só se foi feito com o certificado atual). */
   lastTest?: BankConnectionTest;
+  /** Dados do contrato de cobrança e o último boleto de teste. */
+  collection?: BankCollectionSettings;
+  lastIssueTest?: BankIssueTest;
   now: Date;
 }
 
@@ -279,15 +287,27 @@ export function bradescoReadiness(input: BradescoReadinessInput): ReadinessItem[
           },
   );
   items.push(
-    input.pixKey
-      ? { key: "chave_pix", label: "Chave Pix que recebe", status: "ok", detail: `${PIX_KEY_TYPE_LABELS[input.pixKey.type]}: ${input.pixKey.value}.` }
-      : { key: "chave_pix", label: "Chave Pix que recebe", status: "pendente", detail: "Informe a chave Pix da conta Bradesco que vai receber (CNPJ, e-mail, telefone ou aleatória)." },
+    input.environment === "homologacao"
+      ? { key: "dados_cobranca", label: "Dados do contrato de cobrança", status: "ok", detail: "Em homologação o Bradesco usa os dados de teste dele. Ao ativar a produção, o painel pede a agência, a conta de cobrança e a carteira do contrato (o gerente informa)." }
+      : input.collection
+        ? { key: "dados_cobranca", label: "Dados do contrato de cobrança", status: "ok", detail: `Agência ${input.collection.agency} · conta ${input.collection.account} · carteira ${String(input.collection.wallet).padStart(2, "0")}.` }
+        : { key: "dados_cobranca", label: "Dados do contrato de cobrança", status: "pendente", detail: "Informe o CNPJ do beneficiário, a agência, a conta de cobrança e a carteira (o gerente informa) e as regras do boleto." },
   );
+  items.push(
+    input.pixKey
+      ? { key: "chave_pix", label: "Chave Pix do QR Code", status: "ok", detail: `${PIX_KEY_TYPE_LABELS[input.pixKey.type]}: ${input.pixKey.value} (precisa estar vinculada pelo gerente à negociação de cobrança).` }
+      : { key: "chave_pix", label: "Chave Pix do QR Code", status: "aguardando", detail: "O QR Code usa a chave Pix que o gerente vincular à negociação de cobrança. Informe-a aqui para conferência." },
+  );
+  const issue = input.lastIssueTest;
   items.push({
     key: "emissao",
-    label: "Emissão de Pix e boleto pelo INTEROS",
-    status: "aguardando",
-    detail: "Aguardando o manual da API Cobrança com QR Code (o boleto que já traz o QR Code do Pix). Até lá, os boletos e Pix continuam emitidos no banco e registrados à mão.",
+    label: "Emissão do boleto com QR Code",
+    status: issue && !issue.ok ? "atencao" : "aguardando",
+    detail: issue?.ok
+      ? `Boleto de teste emitido em homologação (nosso número ${issue.registration?.nossoNumero ?? "—"}${issue.registration?.pixCopiaECola ? ", com QR Code" : ", sem QR Code"}). Próxima etapa: emitir nas cobranças dos contratos, com o PDF e a baixa automática.`
+      : issue
+        ? `O último boleto de teste foi recusado: ${issue.message ?? "sem detalhe"}`
+        : "Use «Emitir boleto de teste» (homologação) para ver o banco registrar um boleto com QR Code. Até a próxima etapa, os boletos continuam emitidos no banco e registrados à mão.",
   });
   return items;
 }

@@ -27,9 +27,13 @@ import {
   type ReadinessItem,
 } from "@/domain/banking";
 import { isValidCnpj } from "@/domain/documents";
+import { BOLETO_SPECIES, SANDBOX_TEST_DATA, splitBeneficiaryDocument, type BankCollectionSettings, type BankIssueTest, type BoletoRequest } from "@/domain/bradesco-cobranca";
+import { addDaysKey } from "@/domain/certificates";
+import { dateKey } from "@/lib/format";
 import { seal, unseal } from "@/server/integrations/vault";
 import { generateSelfSignedCertificate, readCertificate, type CertificateMaterial, type CertificateUpload } from "./certificate";
 import { BRADESCO_CREDENTIAL_ENV, BradescoError, requestBradescoToken, tokenStillValid, type BradescoToken, type TokenRequest } from "./client";
+import { registerBoleto, type CobrancaDeps } from "./cobranca";
 
 /** Variáveis da Vercel (nomes). Os valores só são lidos no servidor, e o Client Secret só na chamada ao banco. */
 export const BRADESCO_ENV = {
@@ -179,16 +183,16 @@ type TokenRequester = (input: TokenRequest) => Promise<BradescoToken>;
  * Token de acesso da API (só no servidor): o da memória ou o do cofre enquanto valem para o certificado atual; senão,
  * um novo do Bradesco (guardado nos dois). Lança BradescoError com a mensagem para quem opera.
  */
-export async function getBradescoAccessToken(api: BankTokenApi, now: Date = new Date(), requestToken: TokenRequester = requestBradescoToken): Promise<string> {
+export async function getBradescoAccessToken(api: BankTokenApi, now: Date = new Date(), requestToken: TokenRequester = requestBradescoToken, options: { force?: boolean } = {}): Promise<string> {
   const environment = bradescoEnvironment();
   if (!environment) throw new BradescoError("Defina BRADESCO_AMBIENTE na Vercel (homologacao ou producao).", "configuracao");
   const doc = await getBradescoIntegration(environment);
   const material = openMaterial(doc);
   const fingerprint = doc?.certificate?.fingerprint256;
   if (!material || !fingerprint) throw new BradescoError("Envie o certificado digital em Administração › Integrações › Bradesco.", "configuracao");
-  const memory = memoryTokens.get(memoryKey(environment, api));
+  const memory = options.force ? undefined : memoryTokens.get(memoryKey(environment, api));
   if (memory && tokenStillValid(memory, fingerprint, now)) return memory.accessToken;
-  const stored = doc?.tokenCache?.[api];
+  const stored = options.force ? undefined : doc?.tokenCache?.[api];
   if (stored && tokenStillValid(stored, fingerprint, now)) {
     const accessToken = unseal(stored.sealed);
     if (accessToken) {
@@ -240,6 +244,117 @@ export async function testBradescoConnection(actor: UserRef, now: Date = new Dat
   return test;
 }
 
+// ---------------------------------------------------------------------------
+// Cobrança com QR Code (parte 2b): dados do contrato e boleto de teste em homologação
+// ---------------------------------------------------------------------------
+
+export interface CollectionSettingsInput {
+  beneficiaryDocument: string;
+  agency: string;
+  account: string;
+  wallet: number;
+  species: number;
+  finePct: number;
+  interestMonthPct: number;
+  chargesFromDays: number;
+  writeOffDays: number;
+}
+
+const between = (n: number, min: number, max: number) => Number.isFinite(n) && n >= min && n <= max;
+
+/**
+ * Grava os dados do contrato de cobrança (só em produção: em homologação o sandbox do Bradesco responde pelos dados de
+ * teste dele, e o contrato real não teria efeito).
+ */
+export async function saveBradescoCollectionSettings(input: CollectionSettingsInput, actor: UserRef): Promise<BankCollectionSettings> {
+  const environment = requireEnvironment();
+  if (environment !== "producao") throw new BusinessError("Os dados do contrato são informados com o Bradesco em produção; em homologação o banco usa os dados de teste dele");
+  const document = input.beneficiaryDocument.replace(/\D/g, "");
+  const agency = input.agency.replace(/\D/g, "");
+  const account = input.account.replace(/\D/g, "");
+  if (!splitBeneficiaryDocument(document)) throw new BusinessError("CNPJ (ou CPF) do beneficiário inválido");
+  if (agency.length < 1 || agency.length > 4) throw new BusinessError("Agência com até 4 dígitos, sem o dígito verificador");
+  if (account.length < 1 || account.length > 7) throw new BusinessError("Conta de cobrança com até 7 dígitos, sem o dígito verificador");
+  if (!Number.isInteger(input.wallet) || !between(input.wallet, 1, 99)) throw new BusinessError("Carteira inválida (normalmente 9)");
+  if (!BOLETO_SPECIES[input.species]) throw new BusinessError("Espécie do título inválida");
+  if (!between(input.finePct, 0, 20)) throw new BusinessError("Multa entre 0% e 20%");
+  if (!between(input.interestMonthPct, 0, 10)) throw new BusinessError("Juros entre 0% e 10% ao mês");
+  if (!Number.isInteger(input.chargesFromDays) || !between(input.chargesFromDays, 1, 30)) throw new BusinessError("Encargos a partir de 1 a 30 dias após o vencimento");
+  if (!Number.isInteger(input.writeOffDays) || !between(input.writeOffDays, 0, 365)) throw new BusinessError("Baixa automática entre 0 (a do contrato) e 365 dias");
+  const collection: BankCollectionSettings = {
+    beneficiaryDocument: document,
+    agency: agency.padStart(4, "0"),
+    account: account.padStart(7, "0"),
+    wallet: input.wallet,
+    species: input.species,
+    finePct: input.finePct,
+    interestMonthPct: input.interestMonthPct,
+    chargesFromDays: input.chargesFromDays,
+    writeOffDays: input.writeOffDays,
+    updatedAt: nowIso(),
+    updatedById: actor.id,
+    updatedByName: actor.name,
+  };
+  await saveFields(environment, { collection });
+  await audit(actor, `${actor.name} atualizou os dados da cobrança do Bradesco (${environment})`, { environment, action: "dados_cobranca", wallet: input.wallet, species: input.species });
+  return collection;
+}
+
+/** Dependências das chamadas à API de Cobrança do ambiente em uso (certificado do cofre e token da credencial). */
+export async function bradescoCobrancaDeps(environment: BankEnvironment, requestToken: TokenRequester = requestBradescoToken): Promise<CobrancaDeps> {
+  const material = openMaterial(await getBradescoIntegration(environment));
+  if (!material) throw new BradescoError("Envie o certificado digital em Administração › Integrações › Bradesco.", "configuracao");
+  return { environment, material, getToken: (force) => getBradescoAccessToken("cobranca", new Date(), requestToken, { force }) };
+}
+
+type Register = (deps: CobrancaDeps, request: BoletoRequest) => ReturnType<typeof registerBoleto>;
+
+/**
+ * «Emitir boleto de teste» (só em homologação): registra no sandbox do Bradesco um boleto com QR Code de R$ 1,00,
+ * vencimento em 7 dias, com os dados de teste do banco — o cenário de sucesso da Collection (espécie DM, sem multa e
+ * sem juros), com as datas de hoje. Guarda o resultado para o painel, inclusive a recusa, com o motivo do banco.
+ */
+export async function issueBradescoTestBoleto(actor: UserRef, now: Date = new Date(), deps: { register?: Register; cobrancaDeps?: CobrancaDeps } = {}): Promise<BankIssueTest> {
+  const environment = requireEnvironment();
+  if (environment !== "homologacao") throw new BusinessError("O boleto de teste só é emitido em homologação");
+  const doc = await getBradescoIntegration(environment);
+  if (!doc?.certificate) throw new BusinessError("Envie o certificado digital antes de emitir o boleto de teste");
+  const issueDate = dateKey(now);
+  const request: BoletoRequest = {
+    beneficiary: { ...SANDBOX_TEST_DATA.beneficiary },
+    negociacao18: SANDBOX_TEST_DATA.negociacao18,
+    wallet: SANDBOX_TEST_DATA.wallet,
+    species: 2,
+    nossoNumero: 0,
+    seuNumero: "INTEROS-TESTE",
+    issueDate,
+    dueDate: addDaysKey(issueDate, 7),
+    amountCents: 100,
+    finePct: 0,
+    interestMonthPct: 0,
+    chargesFromDays: 1,
+    writeOffDays: 0,
+    payer: { ...SANDBOX_TEST_DATA.payer },
+  };
+  const base: Omit<BankIssueTest, "ok"> = { at: now.toISOString(), byId: actor.id, byName: actor.name, dueDate: request.dueDate, amountCents: request.amountCents };
+  let result: BankIssueTest;
+  try {
+    const registration = await (deps.register ?? registerBoleto)(deps.cobrancaDeps ?? (await bradescoCobrancaDeps(environment)), request);
+    result = { ...base, ok: true, registration };
+  } catch (error) {
+    if (!(error instanceof BradescoError)) console.error("[bradesco] boleto de teste falhou", error instanceof Error ? error.message : error);
+    result = { ...base, ok: false, message: error instanceof BradescoError ? error.message : "Falha inesperada ao registrar o boleto de teste" };
+  }
+  await update<BankIntegration>(COLLECTIONS.bankIntegrations, bankIntegrationId("bradesco", environment), { lastIssueTest: result });
+  await audit(actor, `${actor.name} emitiu um boleto de teste no Bradesco (${environment}): ${result.ok ? "registrado" : "recusado"}`, {
+    environment,
+    action: "boleto_teste",
+    ok: result.ok,
+    ...(result.registration ? { nossoNumero: result.registration.nossoNumero, qrCode: Boolean(result.registration.pixCopiaECola) } : {}),
+  });
+  return result;
+}
+
 export interface BradescoAdminSummary {
   environment: BankEnvironment | null;
   environmentSet: boolean;
@@ -251,6 +366,8 @@ export interface BradescoAdminSummary {
   lastTest?: BankConnectionTest & { current: boolean };
   /** APIs com Client ID e Secret na Vercel (as que o teste confere). */
   testableApis: BankTokenApi[];
+  collection?: BankCollectionSettings;
+  lastIssueTest?: BankIssueTest;
   readiness: ReadinessItem[];
 }
 
@@ -270,6 +387,8 @@ export async function getBradescoAdminSummary(now: Date = new Date()): Promise<B
     ...(doc?.pixKey ? { pixKey: doc.pixKey } : {}),
     ...(doc?.lastTest ? { lastTest: { ...doc.lastTest, current: doc.lastTest.fingerprint256 === doc.certificate?.fingerprint256 } } : {}),
     testableApis: BANK_TOKEN_APIS.filter((api) => credentialsOf(api)),
+    ...(doc?.collection ? { collection: doc.collection } : {}),
+    ...(doc?.lastIssueTest ? { lastIssueTest: doc.lastIssueTest } : {}),
     readiness: bradescoReadiness({
       environmentSet,
       environment,
@@ -278,6 +397,8 @@ export async function getBradescoAdminSummary(now: Date = new Date()): Promise<B
       ...(doc?.certificate ? { certificate: { info: doc.certificate, opens } } : {}),
       ...(doc?.pixKey ? { pixKey: doc.pixKey } : {}),
       ...(doc?.lastTest ? { lastTest: doc.lastTest } : {}),
+      ...(doc?.collection ? { collection: doc.collection } : {}),
+      ...(doc?.lastIssueTest ? { lastIssueTest: doc.lastIssueTest } : {}),
       now,
     }),
   };

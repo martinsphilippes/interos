@@ -85,8 +85,8 @@ export function explainNetworkError(error: unknown): BradescoError {
   return new BradescoError(`Falha na conexão com o Bradesco: ${message.slice(0, 160)}`, "rede");
 }
 
-/** POST com mTLS; devolve status e corpo (texto). */
-function post(url: URL, body: string, headers: Record<string, string>, tls: { key: string; cert: string; ca?: string }, timeoutMs: number): Promise<{ status: number; body: string }> {
+/** POST com mTLS; devolve status e corpo (texto). Usado pelo token e pelas APIs (Cobrança). */
+export function mtlsPost(url: URL, body: string, headers: Record<string, string>, tls: { key: string; cert: string; ca?: string }, timeoutMs: number): Promise<{ status: number; body: string }> {
   return new Promise((resolve, reject) => {
     const req = httpsRequest(
       url,
@@ -116,7 +116,7 @@ export async function requestBradescoToken(input: TokenRequest): Promise<Bradesc
   const form = new URLSearchParams({ grant_type: "client_credentials", client_id: input.clientId, client_secret: input.clientSecret }).toString();
   let response: { status: number; body: string };
   try {
-    response = await post(url, form, { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" }, { ...mtlsOptions(input.material), ...(input.ca ? { ca: input.ca } : {}) }, input.timeoutMs ?? 15_000);
+    response = await mtlsPost(url, form, { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" }, { ...mtlsOptions(input.material), ...(input.ca ? { ca: input.ca } : {}) }, input.timeoutMs ?? 15_000);
   } catch (error) {
     throw explainNetworkError(error);
   }
