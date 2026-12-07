@@ -551,3 +551,39 @@ export function pixEmvValid(emv: string): boolean {
   const body = emv.slice(0, -4);
   return body.endsWith("6304") && pixCrc16(body) === emv.slice(-4).toUpperCase();
 }
+
+const DAY_MS = 86_400_000;
+const utcDay = (y: number, m: number, d: number) => Date.UTC(y, m - 1, d) / DAY_MS;
+
+/**
+ * Fator de vencimento do código de barras (FEBRABAN) para uma data `aaaa-mm-dd`: dias desde 07/10/1997 até 21/02/2025
+ * (fator 9999); a partir de 22/02/2025 o fator recomeça em 1000 (dias desde 29/05/2022).
+ */
+export function boletoDueFactor(dateKey: string): number {
+  const [y, m, d] = dateKey.split("-").map(Number);
+  const day = utcDay(y, m, d);
+  return day < utcDay(2025, 2, 22) ? day - utcDay(1997, 10, 7) : day - utcDay(2022, 5, 29);
+}
+
+const BRL = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" });
+
+/**
+ * Conferência do boleto que o banco devolveu, antes de usá-lo: no código de barras, o DV geral e o vencimento e o
+ * valor iguais aos pedidos; no Pix copia e cola, o CRC. Devolve o que não confere (vazio = tudo certo).
+ * O sandbox devolve dados de exemplo mascarados depois de calcular os dígitos (valor zerado, nome do recebedor trocado),
+ * então lá a conferência falha de propósito (docs/integracao-bradesco.md).
+ */
+export function boletoRegistrationIssues(reg: Pick<BoletoRegistration, "codigoBarras" | "pixCopiaECola">, expected: { amountCents: number; dueDate: string }): string[] {
+  const issues: string[] = [];
+  const code = reg.codigoBarras;
+  if (!/^\d{44}$/.test(code)) {
+    issues.push("A linha digitável não tem os 47 dígitos esperados");
+  } else {
+    if (String(barcodeCheckDigit(code.slice(0, 4) + code.slice(5))) !== code[4]) issues.push("O dígito verificador do código de barras não confere");
+    if (Number(code.slice(5, 9)) !== boletoDueFactor(expected.dueDate)) issues.push("O vencimento no código de barras é diferente do pedido");
+    const cents = Number(code.slice(9, 19));
+    if (cents !== expected.amountCents) issues.push(`O valor no código de barras (${BRL.format(cents / 100)}) é diferente do pedido (${BRL.format(expected.amountCents / 100)})`);
+  }
+  if (reg.pixCopiaECola && !pixEmvValid(reg.pixCopiaECola)) issues.push("O código de conferência (CRC) do Pix copia e cola não confere");
+  return issues;
+}

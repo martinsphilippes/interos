@@ -18,6 +18,8 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import {
   bankText,
   barcodeCheckDigit,
+  boletoDueFactor,
+  boletoRegistrationIssues,
   bradescoDate,
   bradescoErrorMessage,
   buildBoletoPayload,
@@ -253,6 +255,43 @@ describe("Cobrança com QR Code: resposta do banco", () => {
     expect(pixEmvValid(MANUAL_EMV.slice(0, -4) + "0000")).toBe(false);
     expect(pixEmvValid("texto qualquer")).toBe(false);
   });
+
+  it("fator de vencimento: dias desde 07/10/1997 até 21/02/2025 (9999); de 22/02/2025 em diante recomeça em 1000", () => {
+    expect(boletoDueFactor("2024-12-11")).toBe(9927);
+    expect(boletoDueFactor("2025-02-20")).toBe(9998);
+    expect(boletoDueFactor("2025-02-21")).toBe(9999);
+    expect(boletoDueFactor("2025-02-22")).toBe(1000);
+    expect(boletoDueFactor("2026-12-07")).toBe(1653);
+  });
+
+  it("conferência do boleto devolvido: o exemplo do manual confere; vencimento, valor e CRC diferentes aparecem", () => {
+    const reg = parseBoletoRegistration(MANUAL_RESPONSE);
+    expect(boletoRegistrationIssues(reg, { amountCents: 5000, dueDate: "2024-12-11" })).toEqual([]);
+    const issues = boletoRegistrationIssues({ ...reg, pixCopiaECola: MANUAL_EMV.slice(0, -4) + "0000" }, { amountCents: 6000, dueDate: "2024-12-12" });
+    expect(issues.map((i) => i.replace(/\s/g, " "))).toEqual([
+      "O vencimento no código de barras é diferente do pedido",
+      "O valor no código de barras (R$ 50,00) é diferente do pedido (R$ 60,00)",
+      "O código de conferência (CRC) do Pix copia e cola não confere",
+    ]);
+    expect(boletoRegistrationIssues({ codigoBarras: "" }, { amountCents: 5000, dueDate: "2024-12-11" })).toEqual(["A linha digitável não tem os 47 dígitos esperados"]);
+  });
+
+  it("sandbox em 07/12/2026: devolve dados mascarados depois de calcular os dígitos (com o valor e o nome originais, tudo confere)", () => {
+    const linha = "23793.86101 90097.002126 36004.100008 1 99980000000000";
+    const emv =
+      "00020101021226930014BR.GOV.BCB.PIX2571qrpix-h.bradesco.com.br/qr/v2/cobv/a7d53d47-3820-4090-bd1a-420e7dec89f0520400005303986540560.005802BR5924EMPRESA VIRTUALIZACAO6006OSASCO62070503***63044199";
+    const reg = { codigoBarras: linhaDigitavelToBarcode(linha), pixCopiaECola: emv };
+    expect(boletoRegistrationIssues(reg, { amountCents: 6000, dueDate: "2025-02-20" }).map((i) => i.replace(/\s/g, " "))).toEqual([
+      "O dígito verificador do código de barras não confere",
+      "O valor no código de barras (R$ 0,00) é diferente do pedido (R$ 60,00)",
+      "O código de conferência (CRC) do Pix copia e cola não confere",
+    ]);
+    // O DV geral veio calculado com R$ 60,00 (o valor pedido), e o CRC, com o nome do exemplo do manual (24 letras,
+    // o tamanho que o campo 59 declara; «EMPRESA VIRTUALIZACAO» tem 21).
+    const withRequestedValue = reg.codigoBarras.slice(0, 9) + "0000006000" + reg.codigoBarras.slice(19);
+    expect(boletoRegistrationIssues({ codigoBarras: withRequestedValue }, { amountCents: 6000, dueDate: "2025-02-20" })).toEqual([]);
+    expect(pixEmvValid(emv.replace("5924EMPRESA VIRTUALIZACAO", "5924EMPRESA PGIT NET EMPRESA"))).toBe(true);
+  });
 });
 
 describe("Cobrança com QR Code: cliente HTTP contra um servidor local com mTLS", () => {
@@ -390,8 +429,9 @@ describe("Cobrança com QR Code: cliente HTTP contra um servidor local com mTLS"
     const error = (await registerBoleto(deps(), SANDBOX_REQUEST).catch((e: unknown) => e)) as BradescoError;
     expect(error).toMatchObject({ code: "acesso", status: 403 });
     expect(error.message).toContain("devolveu o próprio pedido (403), sem registrar o boleto e sem mensagem de erro");
-    // Aponta o que conferir: o produto da aplicação no portal (com QR Code, não a cobrança comum).
-    expect(error.message).toContain("não está associada à API «Cobrança com QR Code»");
+    // Aponta a correção confirmada em 07/12/2026: o produto com QR Code na aplicação, sem credencial nova.
+    expect(error.message).toContain("não tem o produto «Cobrança com QR Code»");
+    expect(error.message).toContain("registre nele a aplicação dessa credencial e use a credencial que já existe");
     expect(error.diagnostic).toMatchObject({ status: 403, echo: true, headers: { "x-correlationid": "Id-15ba166b1161a35a013d5cf0 0" } });
     expect(error.diagnostic?.attempts).toHaveLength(3);
     // O eco teria os dados do pagador: não vai para o diagnóstico.

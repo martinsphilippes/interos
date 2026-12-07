@@ -5,7 +5,7 @@ import { BANK_ENVIRONMENT_LABELS, BANK_TOKEN_API_LABELS, CERTIFICATE_STATE_LABEL
 import { can } from "@/server/auth/session";
 import { getBradescoAdminSummary } from "@/server/integrations/bradesco/store";
 import QRCode from "qrcode";
-import { BOLETO_SPECIES, pixEmvValid, type BankCallAttempt, type BankCallDiagnostic, type BankIssueTest } from "@/domain/bradesco-cobranca";
+import { BOLETO_SPECIES, boletoRegistrationIssues, type BankCallAttempt, type BankCallDiagnostic, type BankIssueTest } from "@/domain/bradesco-cobranca";
 import { formatCurrency, formatDate, formatDateKey, formatDateTime } from "@/lib/format";
 import { CopyLine } from "@/components/conversations/channel-connect";
 import { Badge } from "@/components/ui/badge";
@@ -213,6 +213,7 @@ export async function BradescoPanel({ user }: { user: CurrentUser }) {
 async function IssueTestResult({ test }: { test: BankIssueTest }) {
   const reg = test.registration;
   const qr = reg?.pixCopiaECola ? await QRCode.toString(reg.pixCopiaECola, { type: "svg", margin: 1, errorCorrectionLevel: "M" }) : null;
+  const issues = reg ? boletoRegistrationIssues(reg, test) : [];
   return (
     <div className="flex flex-col gap-2 rounded-lg border border-border p-3 text-sm">
       <p className="flex flex-wrap items-center gap-2">
@@ -234,7 +235,21 @@ async function IssueTestResult({ test }: { test: BankIssueTest }) {
             <CopyLine label="Linha digitável" value={reg.linhaDigitavel} />
             {reg.codigoBarras ? <CopyLine label="Código de barras (44 dígitos)" value={reg.codigoBarras} /> : null}
             {reg.pixCopiaECola ? <CopyLine label="Pix copia e cola" value={reg.pixCopiaECola} /> : <p className="text-xs text-warning-fg">O banco registrou o boleto sem QR Code (confira a chave Pix vinculada à negociação de cobrança).</p>}
-            {reg.pixCopiaECola && !pixEmvValid(reg.pixCopiaECola) ? <p className="text-xs text-warning-fg">O Pix copia e cola devolvido não passou na conferência (CRC); não use este QR Code e avise o suporte.</p> : null}
+            {issues.length ? (
+              <div className="text-xs text-warning-fg">
+                <p>A conferência do INTEROS encontrou:</p>
+                <ul className="ml-4 list-disc">
+                  {issues.map((issue) => (
+                    <li key={issue}>{issue}</li>
+                  ))}
+                </ul>
+                <p className="mt-1">
+                  Em homologação isso vem do simulador do Bradesco: ele devolve dados de exemplo e, depois de calcular os dígitos, zera o valor e troca o nome do recebedor do Pix. A comunicação com o banco funcionou; só não use esses dados para pagar.
+                </p>
+              </div>
+            ) : (
+              <p className="text-xs text-success-fg">Conferência do INTEROS: dígito, vencimento e valor do código de barras conferem{reg.pixCopiaECola ? ", e o CRC do Pix também" : ""}.</p>
+            )}
           </div>
           {qr ? (
             // eslint-disable-next-line @next/next/no-img-element
