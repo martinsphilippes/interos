@@ -27,13 +27,11 @@ import {
   type ReadinessItem,
 } from "@/domain/banking";
 import { isValidCnpj } from "@/domain/documents";
-import { BOLETO_SPECIES, SANDBOX_TEST_DATA, splitBeneficiaryDocument, type BankCollectionSettings, type BankIssueTest, type BoletoRequest } from "@/domain/bradesco-cobranca";
-import { addDaysKey } from "@/domain/certificates";
-import { dateKey } from "@/lib/format";
+import { BOLETO_SPECIES, SANDBOX_SUCCESS_EXAMPLE, splitBeneficiaryDocument, type BankCollectionSettings, type BankIssueTest } from "@/domain/bradesco-cobranca";
 import { seal, unseal } from "@/server/integrations/vault";
 import { generateSelfSignedCertificate, readCertificate, type CertificateMaterial, type CertificateUpload } from "./certificate";
 import { BRADESCO_CREDENTIAL_ENV, BradescoError, requestBradescoToken, tokenStillValid, type BradescoToken, type TokenRequest } from "./client";
-import { registerBoleto, type CobrancaDeps } from "./cobranca";
+import { registerBoletoPayload, type CobrancaDeps } from "./cobranca";
 
 /** Variáveis da Vercel (nomes). Os valores só são lidos no servidor, e o Client Secret só na chamada ao banco. */
 export const BRADESCO_ENV = {
@@ -307,7 +305,7 @@ export async function bradescoCobrancaDeps(environment: BankEnvironment, request
   return { environment, material, getToken: (force) => getBradescoAccessToken("cobranca", new Date(), requestToken, { force }) };
 }
 
-type Register = (deps: CobrancaDeps, request: BoletoRequest) => ReturnType<typeof registerBoleto>;
+type Register = (deps: CobrancaDeps, payload: string) => ReturnType<typeof registerBoletoPayload>;
 
 /** Final do Client ID da Cobrança (nunca o Secret) e se é a mesma credencial do Pix: para achar a aplicação no portal. */
 function credentialHint(): { clientIdEnd?: string; sameCredentialAsPix?: boolean } {
@@ -317,36 +315,21 @@ function credentialHint(): { clientIdEnd?: string; sameCredentialAsPix?: boolean
 }
 
 /**
- * «Emitir boleto de teste» (só em homologação): registra no sandbox do Bradesco um boleto com QR Code de R$ 1,00,
- * vencimento em 7 dias, com os dados de teste do banco — o cenário de sucesso da Collection (espécie DM, sem multa e
- * sem juros), com as datas de hoje. Guarda o resultado para o painel, inclusive a recusa, com o motivo do banco.
+ * «Emitir boleto de teste» (só em homologação): manda ao sandbox do Bradesco o exemplo do cenário de sucesso da
+ * Collection, exatamente como está nela (R$ 60,00, vencimento 20/02/2025, dados fictícios) — o sandbox parece
+ * responder só aos exemplos prontos. Prova o caminho inteiro (certificado, token, chamada e leitura da resposta) e guarda
+ * o resultado para o painel, inclusive a recusa, com o motivo do banco.
  */
 export async function issueBradescoTestBoleto(actor: UserRef, now: Date = new Date(), deps: { register?: Register; cobrancaDeps?: CobrancaDeps } = {}): Promise<BankIssueTest> {
   const environment = requireEnvironment();
   if (environment !== "homologacao") throw new BusinessError("O boleto de teste só é emitido em homologação");
   const doc = await getBradescoIntegration(environment);
   if (!doc?.certificate) throw new BusinessError("Envie o certificado digital antes de emitir o boleto de teste");
-  const issueDate = dateKey(now);
-  const request: BoletoRequest = {
-    beneficiary: { ...SANDBOX_TEST_DATA.beneficiary },
-    negociacao18: SANDBOX_TEST_DATA.negociacao18,
-    wallet: SANDBOX_TEST_DATA.wallet,
-    species: 2,
-    nossoNumero: 0,
-    seuNumero: "INTEROS-TESTE",
-    issueDate,
-    dueDate: addDaysKey(issueDate, 7),
-    amountCents: 100,
-    finePct: 0,
-    interestMonthPct: 0,
-    chargesFromDays: 1,
-    writeOffDays: 0,
-    payer: { ...SANDBOX_TEST_DATA.payer },
-  };
-  const base: Omit<BankIssueTest, "ok"> = { at: now.toISOString(), byId: actor.id, byName: actor.name, dueDate: request.dueDate, amountCents: request.amountCents };
+  const example = SANDBOX_SUCCESS_EXAMPLE;
+  const base: Omit<BankIssueTest, "ok"> = { at: now.toISOString(), byId: actor.id, byName: actor.name, dueDate: example.dueDate, amountCents: example.amountCents };
   let result: BankIssueTest;
   try {
-    const registration = await (deps.register ?? registerBoleto)(deps.cobrancaDeps ?? (await bradescoCobrancaDeps(environment)), request);
+    const registration = await (deps.register ?? registerBoletoPayload)(deps.cobrancaDeps ?? (await bradescoCobrancaDeps(environment)), example.body);
     result = { ...base, ok: true, registration };
   } catch (error) {
     if (!(error instanceof BradescoError)) console.error("[bradesco] boleto de teste falhou", error instanceof Error ? error.message : error);

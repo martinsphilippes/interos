@@ -398,7 +398,7 @@ export function BradescoCollectionForm({ current }: { current?: BankCollectionSe
   );
 }
 
-/** «Emitir boleto de teste» (homologação): registra no sandbox um boleto com QR Code de R$ 1,00. */
+/** «Emitir boleto de teste» (homologação): manda ao sandbox o boleto com QR Code do exemplo da Collection. */
 export function BradescoIssueTestButton() {
   const router = useRouter();
   const [pending, startTransition] = React.useTransition();

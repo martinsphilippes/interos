@@ -171,7 +171,7 @@ export async function BradescoPanel({ user }: { user: CurrentUser }) {
           </h3>
           <p className="text-xs text-muted">
             {s.environment === "homologacao"
-              ? "Em homologação o Bradesco responde pelos dados de teste dele (beneficiário, negociação e pagador de teste). Os dados do seu contrato de cobrança são pedidos aqui quando o ambiente for produção."
+              ? "Em homologação o Bradesco responde aos exemplos de teste dele (beneficiário, negociação e pagador fictícios). Os dados do seu contrato de cobrança são pedidos aqui quando o ambiente for produção."
               : s.collection
                 ? `Agência ${s.collection.agency} · conta de cobrança ${s.collection.account} · carteira ${String(s.collection.wallet).padStart(2, "0")} · ${BOLETO_SPECIES[s.collection.species] ?? `espécie ${s.collection.species}`} · multa ${s.collection.finePct}% · juros ${s.collection.interestMonthPct}% a.m.`
                 : "Dados do contrato de cobrança ainda não informados."}
@@ -180,7 +180,7 @@ export async function BradescoPanel({ user }: { user: CurrentUser }) {
           {canTest && s.environment === "homologacao" && cert?.opens && s.testableApis.includes("cobranca") ? (
             <div className="flex flex-wrap items-center gap-2">
               <BradescoIssueTestButton />
-              <span className="text-xs text-muted">Registra no ambiente de testes um boleto de R$ 1,00 com vencimento em 7 dias. Nada é cobrado de verdade.</span>
+              <span className="text-xs text-muted">Manda ao ambiente de testes do Bradesco o boleto de exemplo da documentação dele (R$ 60,00, dados fictícios). Nada é cobrado de verdade.</span>
             </div>
           ) : null}
           {s.lastIssueTest ? <IssueTestResult test={s.lastIssueTest} /> : null}
@@ -219,7 +219,7 @@ async function IssueTestResult({ test }: { test: BankIssueTest }) {
         <span className="font-medium">Último boleto de teste</span>
         <Badge variant={test.ok ? "success" : "danger"}>{test.ok ? "Registrado" : "Recusado"}</Badge>
         <span className="text-xs text-muted">
-          {formatDateTime(test.at)} · {test.byName} · {formatCurrency(test.amountCents / 100)} · vence {formatDateKey(test.dueDate)} · dados de teste do Bradesco
+          {formatDateTime(test.at)} · {test.byName} · {formatCurrency(test.amountCents / 100)} · vence {formatDateKey(test.dueDate)} · exemplo de teste do Bradesco
         </span>
       </p>
       {!test.ok ? <p className="text-xs text-danger-fg">{test.message}</p> : null}
@@ -285,7 +285,8 @@ function CallDiagnostic({ diagnostic: d }: { diagnostic: BankCallDiagnostic }) {
           </div>
         ) : null}
         <p className="break-all">
-          Corpo da resposta: <span className="font-mono text-foreground">{d.body ?? "(vazio)"}</span>
+          Corpo da resposta:{" "}
+          <span className="font-mono text-foreground">{d.echo ? "o próprio pedido enviado, devolvido sem mensagem (eco)" : (d.body ?? "(vazio)")}</span>
         </p>
       </div>
     </details>

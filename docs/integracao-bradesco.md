@@ -237,18 +237,29 @@ interface BankIntegration {
     `status10`; erros em `{ status, mensagem, causa }` ou `{ listaErros: [{ codigoErro, descricaoErro }] }`;
   - **sandbox**: responde cenários fixos escolhidos pela negociação (`111…111` sucesso; `…113` já cadastrado;
     `…118` campo excedido; `…114` negociação não autorizada; `…115` dados inconsistentes; `…116` vencimento
-    anterior à emissão). Por isso o boleto de teste usa sempre os dados de teste da Collection, e o contrato real só
-    vale em produção;
+    anterior à emissão). Por isso o boleto de teste manda o corpo do cenário de sucesso **exatamente como na
+    Collection** (`SANDBOX_SUCCESS_EXAMPLE`: o mesmo texto, com CRLF, os tipos dela e a negociação como número JSON;
+    R$ 60,00, vencimento 20/02/2025, dados fictícios), e o contrato real só vale em produção;
   - **Authorization**: o manual não diz o formato; a Collection manda o **token puro**. O INTEROS manda como a
     Collection e, com recusa de acesso (401 ou 403 sem a lista de erros da cobrança), repete com `Bearer <token>` e
     guarda o que funcionou; ainda recusado, pede um token novo uma vez (`cobranca.ts`). Toda recusa guarda um
     **diagnóstico sem segredo** (tentativas e status, cabeçalhos da resposta sem cookies, começo do corpo, final do
-    Client ID da Cobrança e se é o mesmo do Pix), mostrado em «Detalhe técnico» no painel e escrito no log do servidor;
+    Client ID da Cobrança e se é o mesmo do Pix), mostrado em «Detalhe técnico» no painel e escrito no log do servidor.
+    Quando o corpo da resposta é o **próprio pedido** (eco), o diagnóstico só marca o eco: não guarda o corpo, que em
+    produção teria os dados do pagador;
   - **07/12/2026 — primeiro boleto de teste pelo INTEROS publicado**: o token saiu, e o registro voltou **403 sem
     motivo reconhecível** (a versão de então não guardava a resposta; o manual só lista 200, 400, 412 e 500 nessa
     operação, então o 403 vem do portão de acesso do banco, antes da cobrança). [DÚVIDA] a causa: formato do
     Authorization (agora o INTEROS tenta os dois), permissão da aplicação da credencial para essa API no sandbox ou
     outra regra do portão; o diagnóstico da próxima tentativa decide;
+  - **07/12/2026 — segunda tentativa, com o diagnóstico**: 403 nas três tentativas (token puro, `Bearer`, token
+    novo), com a credencial de Cobrança (diferente da do Pix), e o corpo da resposta era **o próprio pedido**, sem
+    mensagem de erro: 2.133 bytes, o tamanho exato do que foi enviado. Cabeçalhos: `server-timing` com `ak_p`
+    (Akamai na frente) e `x-correlationid` no formato `Id-… 0`. Leitura: o pedido passou do portão (o corpo foi lido e
+    devolvido) e o sandbox não o reconheceu. O pedido montado pelo INTEROS tinha as chaves da Collection, mas tipos
+    (`cnegocCobr` texto; campos de contrato `0` em vez de `""`), moeda (6 × 9), datas e valor diferentes do exemplo.
+    O boleto de teste passa a mandar o exemplo exato (acima). [A CONFIRMAR no próximo teste] se o sandbox responde ao
+    exemplo exato; se ainda voltar o eco, a causa é outra (ex.: permissão da aplicação no portal);
   - o resultado do boleto de teste **substitui o anterior por inteiro** (sem mesclar): uma recusa não mostra a linha
     digitável de um teste anterior que deu certo, e um sucesso não carrega o motivo da recusa anterior;
   - o banco pode ficar indisponível entre 0h e 3h; o QR Code vale até 60 dias depois do vencimento; pagamento por
@@ -262,6 +273,10 @@ interface BankIntegration {
 - **[DÚVIDA] para a 2b-2 (ao gerente)**: agência e conta de cobrança, carteira, se o contrato permite o INTEROS
   numerar o nosso número (registro idempotente: uma repetição devolveria "já cadastrado" em vez de criar outro
   boleto) e se o decurso de prazo está zerado (para a baixa automática em N dias).
+- **[DÚVIDA] para a 2b-2 (formato em produção)**: o sandbox só responde aos exemplos prontos, então não valida o
+  pedido montado pelo INTEROS. O tipo dos campos (texto, como no exemplo de entrada do manual, × número, como na
+  Collection) e a moeda (`6`, "fixo = 00006" no manual, × `9` na Collection) só se confirmam no primeiro boleto real
+  em produção. [PROPOSTA] primeiro boleto real de valor baixo, para a própria empresa, cancelado (baixa) em seguida.
 - **Rede**: as chamadas saem do servidor da Vercel (região `gru1`). O ambiente de desenvolvimento não alcança o
   banco (o Bradesco bloqueia e o proxy não faz mTLS): os testes reais são feitos pelo INTEROS publicado.
 
