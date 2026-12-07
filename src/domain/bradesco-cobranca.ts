@@ -52,10 +52,10 @@ export interface BankCollectionSettings {
 
 /**
  * Exemplo do cenário «Gerar Boleto de Cobrança - Sucesso» da Collection oficial do Bradesco, linha por linha, para o
- * boleto de teste da homologação. Em 07/12/2026 um pedido montado pelo INTEROS com os mesmos dados de teste (mesmas
- * chaves; tipos, datas e valor diferentes) voltou 403 com o próprio pedido como resposta: o sandbox parece responder só
- * aos exemplos prontos. Por isso o teste manda este texto exatamente como o Postman manda (CRLF, 4 espaços). É texto, e
- * não objeto, porque a negociação 111111111111111111 vai como número JSON maior que o inteiro seguro do JavaScript.
+ * boleto de teste da homologação: é o pedido que o próprio banco documenta, então uma recusa com ele não vem do pedido
+ * montado pelo INTEROS (em 07/12/2026 o exemplo exato voltou com o mesmo 403 em eco: a causa estava no acesso, não no
+ * pedido). Vai exatamente como o Postman manda (CRLF, 4 espaços). É texto, e não objeto, porque a negociação
+ * 111111111111111111 vai como número JSON maior que o inteiro seguro do JavaScript.
  */
 const SANDBOX_SUCCESS_LINES = [
   '"ctitloCobrCdent": 0',
