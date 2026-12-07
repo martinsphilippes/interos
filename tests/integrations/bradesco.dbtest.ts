@@ -6,7 +6,7 @@
  * - remover o certificado apaga só o certificado (a chave Pix fica); o resumo do painel reflete cada passo.
  *
  * - parte 2b-1: os dados do contrato de cobrança só em produção (com as validações); o boleto de teste só em
- *   homologação, sempre com os dados de teste do Bradesco, guardando o registro ou a recusa para o painel.
+ *   homologação, sempre com o exemplo exato da Collection do Bradesco, guardando o registro ou a recusa para o painel.
  *
  * Isolamento: os documentos `bradesco__homologacao`/`bradesco__producao` que existirem antes são guardados e voltam no
  * fim; BRADESCO_AMBIENTE é restaurada.
@@ -16,7 +16,7 @@ import { closeDocdb } from "@/server/docdb";
 import { create, getById, remove } from "@/server/db";
 import { COLLECTIONS } from "@/domain/types";
 import type { BankIntegration } from "@/domain/banking";
-import type { BoletoRegistration, BoletoRequest } from "@/domain/bradesco-cobranca";
+import { SANDBOX_SUCCESS_EXAMPLE, type BoletoRegistration } from "@/domain/bradesco-cobranca";
 import type { CobrancaDeps } from "@/server/integrations/bradesco/cobranca";
 import { makeCert, makePfx } from "./cert-fixtures";
 
@@ -188,27 +188,16 @@ describe("Bradesco: contrato de cobrança e boleto de teste (parte 2b-1)", () =>
   // O stub não usa as dependências: nenhuma chamada sai para a rede.
   const fakeDeps = {} as CobrancaDeps;
 
-  it("em homologação: o contrato real não é gravado; o boleto de teste usa os dados de teste do Bradesco e fica no painel", async () => {
+  it("em homologação: o contrato real não é gravado; o boleto de teste manda o exemplo exato do Bradesco e fica no painel", async () => {
     process.env.BRADESCO_AMBIENTE = "homologacao";
     await expect(saveBradescoCollectionSettings(CONTRACT, ADMIN)).rejects.toThrow("em homologação o banco usa os dados de teste");
 
-    const sent: BoletoRequest[] = [];
+    const sent: string[] = [];
     const now = new Date("2026-12-03T15:00:00.000Z");
-    const ok = await issueBradescoTestBoleto(ADMIN, now, { cobrancaDeps: fakeDeps, register: async (_deps, request) => (sent.push(request), REGISTRATION) });
-    expect(ok).toMatchObject({ ok: true, byId: ADMIN.id, amountCents: 100, dueDate: "2026-12-10", registration: REGISTRATION });
-    expect(sent[0]).toMatchObject({
-      beneficiary: { root: 68542653, branch: 1018, check: 38 },
-      negociacao18: "111111111111111111",
-      wallet: 9,
-      species: 2,
-      nossoNumero: 0,
-      seuNumero: "INTEROS-TESTE",
-      issueDate: "2026-12-03",
-      dueDate: "2026-12-10",
-      amountCents: 100,
-      finePct: 0,
-      interestMonthPct: 0,
-    });
+    const ok = await issueBradescoTestBoleto(ADMIN, now, { cobrancaDeps: fakeDeps, register: async (_deps, payload) => (sent.push(payload), REGISTRATION) });
+    // O painel mostra o vencimento e o valor do exemplo (não os de hoje): é o que foi mandado.
+    expect(ok).toMatchObject({ ok: true, byId: ADMIN.id, amountCents: 6000, dueDate: "2025-02-20", registration: REGISTRATION });
+    expect(sent).toEqual([SANDBOX_SUCCESS_EXAMPLE.body]);
     const doc = await getById<BankIntegration>(COLLECTIONS.bankIntegrations, "bradesco__homologacao");
     expect(doc?.lastIssueTest).toMatchObject({ ok: true, registration: { nossoNumero: "46576895814" } });
     const summary = await getBradescoAdminSummary(now);

@@ -1,14 +1,16 @@
 /**
  * Bradesco, parte 2b-1 (docs/integracao-bradesco.md): API Cobrança com QR Code — regras puras e o cliente HTTP.
  * - montagem do registro conforme o manual v1.0.6, com as mesmas chaves do cenário de sucesso da Collection oficial;
+ * - o exemplo do sandbox (boleto de teste) é o texto exato do cenário de sucesso da Collection;
  * - leitura da resposta de exemplo do manual (linha digitável, código de barras, TXID, QR Code e status);
  * - código de barras pela linha digitável (DV geral módulo 11) e conferência do Pix copia e cola (CRC16);
  * - mensagens de erro do banco nos formatos do manual;
  * - o cliente fala com um servidor local com mTLS: formato do Authorization (token puro como na Collection, ou
  *   "Bearer"), token novo depois de recusa de acesso (401 ou 403 sem motivo de negócio), recusa com a mensagem do
- *   banco e o diagnóstico da recusa (tentativas, cabeçalhos sem cookies e começo do corpo, nunca o token).
+ *   banco e o diagnóstico da recusa (tentativas, cabeçalhos sem cookies e começo do corpo, nunca o token; o eco do
+ *   pedido só é marcado, sem guardar o corpo).
  */
-import { X509Certificate } from "node:crypto";
+import { createHash, X509Certificate } from "node:crypto";
 import { createServer, type Server } from "node:https";
 import type { AddressInfo } from "node:net";
 import type { TLSSocket } from "node:tls";
@@ -21,6 +23,7 @@ import {
   buildBoletoPayload,
   callDiagnostic,
   COBRANCA_PATHS,
+  isEchoOf,
   linhaDigitavelToBarcode,
   negociacao11,
   negociacao18,
@@ -28,13 +31,13 @@ import {
   pct5,
   pixCrc16,
   pixEmvValid,
-  SANDBOX_TEST_DATA,
+  SANDBOX_SUCCESS_EXAMPLE,
   splitBeneficiaryDocument,
   type BoletoRequest,
 } from "@/domain/bradesco-cobranca";
 import { readCertificate } from "@/server/integrations/bradesco/certificate";
 import { BradescoError } from "@/server/integrations/bradesco/client";
-import { cobrancaRequest, registerBoleto, resetAuthSchemeForTests, type CobrancaDeps } from "@/server/integrations/bradesco/cobranca";
+import { cobrancaRequest, registerBoleto, registerBoletoPayload, resetAuthSchemeForTests, type CobrancaDeps } from "@/server/integrations/bradesco/cobranca";
 import { makeCert } from "./cert-fixtures";
 
 /** Resposta de exemplo do registro no manual v1.0.6 (campos usados pelo INTEROS; quebras de linha do PDF removidas). */
@@ -59,10 +62,18 @@ const MANUAL_RESPONSE = {
   sfase: 1,
 };
 
+/** Dados de teste do Bradesco (cenário "Gerar Boleto de Cobrança - Sucesso" da Collection), para a montagem. */
+const SANDBOX_DATA = {
+  beneficiary: { root: 68542653, branch: 1018, check: 38 },
+  negociacao18: "111111111111111111",
+  wallet: 9,
+  payer: { name: "TESTE EMPRESA PGIT", document: "38453450803", street: "TESTE", number: "1", complement: "", district: "TESTE", city: "TESTE", uf: "SP", cep: "06332130" },
+};
+
 const SANDBOX_REQUEST: BoletoRequest = {
-  beneficiary: { ...SANDBOX_TEST_DATA.beneficiary },
-  negociacao18: SANDBOX_TEST_DATA.negociacao18,
-  wallet: SANDBOX_TEST_DATA.wallet,
+  beneficiary: { ...SANDBOX_DATA.beneficiary },
+  negociacao18: SANDBOX_DATA.negociacao18,
+  wallet: SANDBOX_DATA.wallet,
   species: 2,
   nossoNumero: 0,
   seuNumero: "INTEROS-TESTE",
@@ -73,7 +84,7 @@ const SANDBOX_REQUEST: BoletoRequest = {
   interestMonthPct: 0,
   chargesFromDays: 1,
   writeOffDays: 0,
-  payer: { ...SANDBOX_TEST_DATA.payer },
+  payer: { ...SANDBOX_DATA.payer },
 };
 
 /** Chaves do corpo do cenário "Gerar Boleto de Cobrança - Sucesso" da Collection oficial (na ordem da Collection). */
@@ -85,7 +96,7 @@ const COLLECTION_KEYS =
 describe("Cobrança com QR Code: montagem do registro", () => {
   it("beneficiário: raiz, filial e controle do CNPJ (ou CPF, sem filial); documento inválido é recusado", () => {
     expect(splitBeneficiaryDocument("33.416.079/0001-95")).toEqual({ root: 33416079, branch: 1, check: 95 });
-    expect(splitBeneficiaryDocument("68542653101838")).toEqual(SANDBOX_TEST_DATA.beneficiary);
+    expect(splitBeneficiaryDocument("68542653101838")).toEqual(SANDBOX_DATA.beneficiary);
     expect(splitBeneficiaryDocument("529.982.247-25")).toEqual({ root: 529982247, branch: 0, check: 25 });
     expect(splitBeneficiaryDocument("33.416.079/0001-96")).toBeNull();
     expect(splitBeneficiaryDocument("")).toBeNull();
@@ -168,6 +179,25 @@ describe("Cobrança com QR Code: montagem do registro", () => {
     expect(String(body.ecomplLogdrSacdo)).toHaveLength(15);
     expect(body.enroLogdrSacdo).toBe("1.234");
   });
+
+  it("exemplo do sandbox: o texto exato do cenário de sucesso da Collection (CRLF), com a negociação como número sem perder dígitos", () => {
+    const { body } = SANDBOX_SUCCESS_EXAMPLE;
+    // SHA-256 do corpo do cenário «Gerar Boleto de Cobrança - Sucesso» na Collection oficial (2.881 bytes).
+    expect(Buffer.byteLength(body)).toBe(2881);
+    expect(createHash("sha256").update(body).digest("hex")).toBe("43bad7a357798085ffa51f42530a0d9e1b7cbb6a7e5384a211eba99af0b2e305");
+    expect(body.startsWith('{\r\n    "ctitloCobrCdent": 0,\r\n')).toBe(true);
+    expect(body).toContain('\r\n    "cnegocCobr": 111111111111111111,\r\n');
+    const parsed = JSON.parse(body) as Record<string, unknown>;
+    expect(Object.keys(parsed)).toEqual(COLLECTION_KEYS);
+    // O que o painel mostra (datas e valor) é o que vai no corpo.
+    expect(parsed).toMatchObject({
+      demisTitloCobr: bradescoDate(SANDBOX_SUCCESS_EXAMPLE.issueDate),
+      dvctoTitloCobr: bradescoDate(SANDBOX_SUCCESS_EXAMPLE.dueDate),
+      vnmnalTitloCobr: SANDBOX_SUCCESS_EXAMPLE.amountCents,
+      nroCpfCnpjBenef: SANDBOX_DATA.beneficiary.root,
+      nroCpfCnpjSacdo: Number(SANDBOX_DATA.payer.document),
+    });
+  });
 });
 
 describe("Cobrança com QR Code: resposta do banco", () => {
@@ -239,8 +269,8 @@ describe("Cobrança com QR Code: cliente HTTP contra um servidor local com mTLS"
   let accepts = "tok-1";
   /** Resposta do servidor quando o Authorization confere. */
   let reply: { status: number; body: unknown } = { status: 200, body: MANUAL_RESPONSE };
-  /** Como o portão de acesso recusa o Authorization que não confere (status, cabeçalhos e corpo). */
-  let deny: { status: number; headers: Record<string, string>; body: string } = { status: 401, headers: { "content-type": "application/json" }, body: '{"message":"Invalid token"}' };
+  /** Como o portão de acesso recusa o Authorization que não confere (status, cabeçalhos e corpo; `echo` devolve o pedido). */
+  let deny: { status: number; headers: Record<string, string>; body: string; echo?: boolean } = { status: 401, headers: { "content-type": "application/json" }, body: '{"message":"Invalid token"}' };
 
   beforeAll(async () => {
     srv = createServer({ key: server.keyPem, cert: server.certPem, requestCert: true, rejectUnauthorized: false }, (req, res) => {
@@ -250,7 +280,7 @@ describe("Cobrança com QR Code: cliente HTTP contra um servidor local com mTLS"
         seen.push({ path: req.url, auth: req.headers.authorization, contentType: req.headers["content-type"], userAgent: req.headers["user-agent"], body });
         const peer = (req.socket as TLSSocket).getPeerCertificate();
         if (!peer?.fingerprint256 || peer.fingerprint256 !== expected) return void res.writeHead(401, { "content-type": "application/json" }).end('{"message":"SSL with client authentication is required"}');
-        if (req.headers.authorization !== accepts) return void res.writeHead(deny.status, deny.headers).end(deny.body);
+        if (req.headers.authorization !== accepts) return void res.writeHead(deny.status, deny.headers).end(deny.echo ? body : deny.body);
         res.writeHead(reply.status, { "content-type": "application/json" }).end(typeof reply.body === "string" ? reply.body : JSON.stringify(reply.body));
       });
     });
@@ -287,6 +317,13 @@ describe("Cobrança com QR Code: cliente HTTP contra um servidor local com mTLS"
     expect(JSON.parse(seen[0].body)).toMatchObject({ vnmnalTitloCobr: 100, dvctoTitloCobr: "10.12.2026" });
   });
 
+  it("exemplo do sandbox: o texto chega ao banco exatamente como está na Collection, sem reformatar", async () => {
+    await expect(registerBoletoPayload(deps(), SANDBOX_SUCCESS_EXAMPLE.body)).resolves.toMatchObject({ nossoNumero: "46576895814" });
+    expect(seen).toHaveLength(1);
+    expect(seen[0]).toMatchObject({ path: COBRANCA_PATHS.registrar, auth: "tok-1", contentType: "application/json" });
+    expect(seen[0].body).toBe(SANDBOX_SUCCESS_EXAMPLE.body);
+  });
+
   it("banco que exige \"Bearer\": repete com Bearer e passa a usar direto nas próximas chamadas", async () => {
     accepts = "Bearer tok-1";
     await expect(registerBoleto(deps(), SANDBOX_REQUEST)).resolves.toMatchObject({ nossoNumero: "46576895814" });
@@ -304,7 +341,7 @@ describe("Cobrança com QR Code: cliente HTTP contra um servidor local com mTLS"
     expect(seen.map((s) => s.auth)).toEqual(["tok-1", "Bearer tok-1", "tok-2"]);
 
     accepts = "nenhum";
-    const error = await cobrancaRequest(deps(), COBRANCA_PATHS.registrar, {}).catch((e: unknown) => e);
+    const error = await cobrancaRequest(deps(), COBRANCA_PATHS.registrar, "{}").catch((e: unknown) => e);
     expect(error).toBeInstanceOf(BradescoError);
     expect((error as BradescoError).diagnostic?.attempts.map((a) => a.status)).toEqual([401, 401, 401]);
   });
@@ -347,6 +384,19 @@ describe("Cobrança com QR Code: cliente HTTP contra um servidor local com mTLS"
     expect(generic.diagnostic?.body).toBe("Forbidden por política");
   });
 
+  it("403 que devolve o próprio pedido (eco, como o sandbox em 07/12/2026): diz isso e só marca o eco, sem guardar o corpo", async () => {
+    accepts = "nenhum";
+    deny = { status: 403, headers: { "content-type": "application/json", "x-correlationid": "Id-15ba166b1161a35a013d5cf0 0" }, body: "", echo: true };
+    const error = (await registerBoleto(deps(), SANDBOX_REQUEST).catch((e: unknown) => e)) as BradescoError;
+    expect(error).toMatchObject({ code: "acesso", status: 403 });
+    expect(error.message).toContain("devolveu o próprio pedido (403), sem registrar o boleto e sem mensagem de erro");
+    expect(error.diagnostic).toMatchObject({ status: 403, echo: true, headers: { "x-correlationid": "Id-15ba166b1161a35a013d5cf0 0" } });
+    expect(error.diagnostic?.attempts).toHaveLength(3);
+    // O eco teria os dados do pagador: não vai para o diagnóstico.
+    expect(error.diagnostic?.body).toBeUndefined();
+    expect(JSON.stringify(error.diagnostic)).not.toContain("TESTE EMPRESA PGIT");
+  });
+
   it("diagnóstico: cabeçalhos sem cookies, no máximo 25, cada um e o corpo cortados", () => {
     const headers: Record<string, string | string[]> = { "Set-Cookie": ["a=1", "b=2"], Authorization: "x", Via: ["1.1 a", "1.1 b"] };
     for (let i = 0; i < 40; i++) headers[`x-h${i}`] = "v".repeat(300);
@@ -358,6 +408,17 @@ describe("Cobrança com QR Code: cliente HTTP contra um servidor local com mTLS"
     expect(d.headers["x-h0"]).toHaveLength(200);
     expect(d.body).toHaveLength(600);
     expect(callDiagnostic("/p", 403, {}, "   ", []).body).toBeUndefined();
+  });
+
+  it("eco: o mesmo texto ou o mesmo JSON com outra formatação; corpo vazio ou diferente não é eco", () => {
+    const sent = '{\r\n    "a": 1,\r\n    "b": "x"\r\n}';
+    expect(isEchoOf(sent, sent)).toBe(true);
+    expect(isEchoOf('{"a":1,"b":"x"}', sent)).toBe(true);
+    expect(isEchoOf('{"a":1,"b":"y"}', sent)).toBe(false);
+    expect(isEchoOf("", sent)).toBe(false);
+    expect(isEchoOf("Forbidden", sent)).toBe(false);
+    expect(callDiagnostic("/p", 403, {}, '{"a":1,"b":"x"}', [], sent)).toEqual({ path: "/p", status: 403, attempts: [], headers: {}, echo: true });
+    expect(callDiagnostic("/p", 403, {}, "Forbidden", [], sent)).toMatchObject({ body: "Forbidden" });
   });
 
   it("401 com a lista de erros do banco é recusa de negócio: mostra o motivo, sem repetir nem pedir outro token", async () => {

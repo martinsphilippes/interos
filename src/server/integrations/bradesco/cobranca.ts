@@ -6,13 +6,15 @@ import "server-only";
  * Cabeçalho Authorization: o manual não diz o formato e a Collection oficial manda o token puro (sem "Bearer"). O
  * INTEROS manda como a Collection e, se o banco recusar o acesso (401 ou 403 sem motivo de negócio), repete com
  * "Bearer <token>" (o padrão OAuth) e fica com o que funcionou; ainda recusado, pede um token novo uma vez. Toda
- * recusa leva o diagnóstico (tentativas, cabeçalhos e começo do corpo da resposta), sem segredo.
+ * recusa leva o diagnóstico (tentativas, cabeçalhos e começo do corpo da resposta), sem segredo; quando o banco devolve
+ * o próprio pedido (eco), o diagnóstico só marca o eco.
  */
 import {
   buildBoletoPayload,
   bradescoErrorMessage,
   callDiagnostic,
   COBRANCA_PATHS,
+  isEchoOf,
   parseBoletoRegistration,
   type BankCallAttempt,
   type BankCallDiagnostic,
@@ -70,23 +72,26 @@ function isAccessRefusal(r: MtlsResponse): boolean {
 }
 
 /** 403 do portão de acesso do banco (antes da cobrança), explicado para quem opera. */
-function explainForbidden(response: MtlsResponse): string {
+function explainForbidden(response: MtlsResponse, echo: boolean): string {
   const challenge = String(response.headers["www-authenticate"] ?? "");
   if (/insufficient_scope/i.test(challenge)) {
     return "O Bradesco recusou o acesso (403): o token da credencial de Cobrança não tem permissão (escopo) para esta API. No portal Bradesco Developers, confira se a aplicação dessa credencial tem a API «Cobrança com QR Code» liberada neste ambiente.";
   }
   // Sem o desafio de escopo o banco não diz o motivo: a mensagem não afirma a causa, só o que conferir.
-  return "O Bradesco recusou o acesso (403) antes de processar o boleto, sem informar o motivo (o token da credencial de Cobrança foi emitido normalmente). Confira no portal Bradesco Developers se a aplicação desse Client ID tem a API «Cobrança com QR Code» liberada neste ambiente. O detalhe técnico mostra o que o banco respondeu.";
+  const what = echo
+    ? "O Bradesco devolveu o próprio pedido (403), sem registrar o boleto e sem mensagem de erro"
+    : "O Bradesco recusou o acesso (403) antes de processar o boleto, sem informar o motivo";
+  return `${what} (o token da credencial de Cobrança foi emitido normalmente). Confira no portal Bradesco Developers se a aplicação desse Client ID tem a API «Cobrança com QR Code» liberada neste ambiente. O detalhe técnico mostra o que o banco respondeu.`;
 }
 
 /**
- * POST JSON numa operação da API de Cobrança. Recusa de acesso (401/403 sem motivo de negócio): tenta o outro formato
- * do Authorization e, ainda recusado, um token novo, uma vez. Lança BradescoError (com o diagnóstico) em falha de rede,
- * de certificado, de token ou de acesso; as demais respostas voltam para quem chamou.
+ * POST JSON numa operação da API de Cobrança, com o corpo já em texto (`payload`): o exemplo do sandbox vai exatamente
+ * como na Collection. Recusa de acesso (401/403 sem motivo de negócio): tenta o outro formato do Authorization e, ainda
+ * recusado, um token novo, uma vez. Lança BradescoError (com o diagnóstico) em falha de rede, de certificado, de token
+ * ou de acesso; as demais respostas voltam para quem chamou.
  */
-export async function cobrancaRequest(deps: CobrancaDeps, path: string, body: unknown): Promise<CobrancaResponse> {
+export async function cobrancaRequest(deps: CobrancaDeps, path: string, payload: string): Promise<CobrancaResponse> {
   const url = new URL(path, deps.baseUrl ?? BRADESCO_BASE_URL[deps.environment]);
-  const payload = JSON.stringify(body);
   const tls = { ...mtlsOptions(deps.material), ...(deps.ca ? { ca: deps.ca } : {}) };
   const attempts: BankCallAttempt[] = [];
   const send = async (token: string, scheme: "bearer" | "raw", freshToken: boolean) => {
@@ -112,19 +117,27 @@ export async function cobrancaRequest(deps: CobrancaDeps, path: string, body: un
       response = await send(token, authScheme, true);
     }
   }
-  const diagnostic = callDiagnostic(url.pathname, response.status, response.headers, response.body, attempts);
+  const diagnostic = callDiagnostic(url.pathname, response.status, response.headers, response.body, attempts, payload);
   if (response.status === 401) {
     if (isBusinessRefusal(response.body)) throw new BradescoError(bradescoErrorMessage(parseJson(response.body), 401), "resposta", 401, diagnostic);
     const explained = explainTokenError(401, response.body);
     throw new BradescoError(explained.message, explained.code, 401, diagnostic);
   }
-  if (response.status === 403 && !isBusinessRefusal(response.body)) throw new BradescoError(explainForbidden(response), "acesso", 403, diagnostic);
+  if (response.status === 403 && !isBusinessRefusal(response.body)) throw new BradescoError(explainForbidden(response, isEchoOf(response.body, payload)), "acesso", 403, diagnostic);
   return { status: response.status, json: parseJson(response.body), text: response.body, diagnostic };
 }
 
-/** Registra o boleto com QR Code. Lança BradescoError com a mensagem do banco (e o diagnóstico) quando não registra. */
+/** Registra o boleto com QR Code montado pelo INTEROS (layout do manual). */
 export async function registerBoleto(deps: CobrancaDeps, request: BoletoRequest): Promise<BoletoRegistration> {
-  const response = await cobrancaRequest(deps, COBRANCA_PATHS.registrar, buildBoletoPayload(request));
+  return registerBoletoPayload(deps, JSON.stringify(buildBoletoPayload(request)));
+}
+
+/**
+ * Registra o boleto com o corpo já em texto (o exemplo do sandbox vai assim). Lança BradescoError com a mensagem do
+ * banco (e o diagnóstico) quando não registra.
+ */
+export async function registerBoletoPayload(deps: CobrancaDeps, payload: string): Promise<BoletoRegistration> {
+  const response = await cobrancaRequest(deps, COBRANCA_PATHS.registrar, payload);
   if (response.status < 200 || response.status >= 300) throw new BradescoError(bradescoErrorMessage(response.json, response.status), "resposta", response.status, response.diagnostic);
   try {
     return parseBoletoRegistration(response.json);

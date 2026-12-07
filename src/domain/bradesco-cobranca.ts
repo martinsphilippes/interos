@@ -51,14 +51,126 @@ export interface BankCollectionSettings {
 }
 
 /**
- * Dados de teste do Bradesco para a homologação (cenário "Gerar Boleto de Cobrança - Sucesso" da Collection). Os
- * cenários do sandbox são escolhidos pela negociação (111…111 = sucesso); o contrato real só vale em produção.
+ * Exemplo do cenário «Gerar Boleto de Cobrança - Sucesso» da Collection oficial do Bradesco, linha por linha, para o
+ * boleto de teste da homologação. Em 07/12/2026 um pedido montado pelo INTEROS com os mesmos dados de teste (mesmas
+ * chaves; tipos, datas e valor diferentes) voltou 403 com o próprio pedido como resposta: o sandbox parece responder só
+ * aos exemplos prontos. Por isso o teste manda este texto exatamente como o Postman manda (CRLF, 4 espaços). É texto, e
+ * não objeto, porque a negociação 111111111111111111 vai como número JSON maior que o inteiro seguro do JavaScript.
  */
-export const SANDBOX_TEST_DATA = {
-  beneficiary: { root: 68542653, branch: 1018, check: 38 },
-  negociacao18: "111111111111111111",
-  wallet: 9,
-  payer: { name: "TESTE EMPRESA PGIT", document: "38453450803", street: "TESTE", number: "1", complement: "", district: "TESTE", city: "TESTE", uf: "SP", cep: "06332130" },
+const SANDBOX_SUCCESS_LINES = [
+  '"ctitloCobrCdent": 0',
+  '"registrarTitulo": 1',
+  '"nroCpfCnpjBenef": 68542653',
+  '"codUsuario": "APISERVIC"',
+  '"filCpfCnpjBenef": "1018"',
+  '"tipoAcesso": 2',
+  '"digCpfCnpjBenef": 38',
+  '"cpssoaJuridContr": ""',
+  '"ctpoContrNegoc": ""',
+  '"cidtfdProdCobr": 9',
+  '"nseqContrNegoc": ""',
+  '"cnegocCobr": 111111111111111111',
+  '"filler": ""',
+  '"eNseqContrNegoc": ""',
+  '"tipoRegistro": 1',
+  '"codigoBanco": 237',
+  '"cprodtServcOper": ""',
+  '"demisTitloCobr": "17.12.2024"',
+  '"ctitloCliCdent": "TESTEBIA"',
+  '"dvctoTitloCobr": "20.02.2025"',
+  '"cidtfdTpoVcto": ""',
+  '"vnmnalTitloCobr": 6000',
+  '"cindcdEconmMoeda": 9',
+  '"cespceTitloCobr": 2',
+  '"qmoedaNegocTitlo": 0',
+  '"ctpoProteTitlo": 0',
+  '"cindcdAceitSacdo": "N"',
+  '"ctpoPrzProte": 0',
+  '"ctpoPrzDecurs": 0',
+  '"ctpoProteDecurs": 0',
+  '"cctrlPartcTitlo": 0',
+  '"cindcdPgtoParcial": "N"',
+  '"cformaEmisPplta": "02"',
+  '"qtdePgtoParcial": 0',
+  '"qtdDecurPrz": "0"',
+  '"codNegativacao": "0"',
+  '"diasNegativacao": "0"',
+  '"ptxJuroVcto": 0',
+  '"filler1": ""',
+  '"vdiaJuroMora": 0',
+  '"pmultaAplicVcto": 0',
+  '"qdiaInicJuro": 0',
+  '"vmultaAtrsoPgto": 0',
+  '"pdescBonifPgto01": 0',
+  '"qdiaInicMulta": 0',
+  '"vdescBonifPgto01": 0',
+  '"pdescBonifPgto02": 0',
+  '"dlimDescBonif1": ""',
+  '"vdescBonifPgto02": 0',
+  '"pdescBonifPgto03": 0',
+  '"dlimDescBonif2": ""',
+  '"vdescBonifPgto03": 0',
+  '"ctpoPrzCobr": 0',
+  '"dlimDescBonif3": ""',
+  '"pdescBonifPgto": 0',
+  '"dlimBonifPgto": ""',
+  '"vdescBonifPgto": 0',
+  '"vabtmtTitloCobr": 0',
+  '"filler2": ""',
+  '"viofPgtoTitlo": 0',
+  '"isacdoTitloCobr": "TESTE EMPRESA PGIT"',
+  '"enroLogdrSacdo": "TESTE"',
+  '"elogdrSacdoTitlo": "TESTE"',
+  '"ecomplLogdrSacdo": "TESTE"',
+  '"ccepSacdoTitlo": 6332',
+  '"ebairoLogdrSacdo": "TESTE"',
+  '"ccomplCepSacdo": 130',
+  '"imunSacdoTitlo": "TESTE"',
+  '"indCpfCnpjSacdo": 1',
+  '"csglUfSacdo": "SP"',
+  '"renderEletrSacdo": ""',
+  '"cdddFoneSacdo": 0',
+  '"nroCpfCnpjSacdo": 38453450803',
+  '"bancoDeb": 0',
+  '"cfoneSacdoTitlo": 0',
+  '"agenciaDebDv": 0',
+  '"agenciaDeb": 0',
+  '"bancoCentProt": 0',
+  '"contaDeb": 0',
+  '"isacdrAvalsTitlo": ""',
+  '"agenciaDvCentPr": 0',
+  '"enroLogdrSacdr": "0"',
+  '"elogdrSacdrAvals": ""',
+  '"ecomplLogdrSacdr": ""',
+  '"ccomplCepSacdr": 0',
+  '"ebairoLogdrSacdr": ""',
+  '"csglUfSacdr": ""',
+  '"ccepSacdrTitlo": 0',
+  '"imunSacdrAvals": ""',
+  '"indCpfCnpjSacdr": 0',
+  '"renderEletrSacdr": ""',
+  '"nroCpfCnpjSacdr": 0',
+  '"cdddFoneSacdr": 0',
+  '"filler3": "0"',
+  '"cfoneSacdrTitlo": 0',
+  '"iconcPgtoSpi": ""',
+  '"fase": "1"',
+  '"cindcdCobrMisto": "S"',
+  '"ialiasAdsaoCta": ""',
+  '"ilinkGeracQrcd": ""',
+  '"caliasAdsaoCta": ""',
+  '"wqrcdPdraoMercd": ""',
+  '"validadeAposVencimento": ""',
+  '"filler4": ""',
+  '"idLoc": ""',
+];
+
+export const SANDBOX_SUCCESS_EXAMPLE = {
+  body: `{\r\n${SANDBOX_SUCCESS_LINES.map((line) => `    ${line}`).join(",\r\n")}\r\n}`,
+  /** Datas e valor do exemplo (demisTitloCobr, dvctoTitloCobr e vnmnalTitloCobr), para o painel. */
+  issueDate: "2024-12-17",
+  dueDate: "2025-02-20",
+  amountCents: 6000,
 } as const;
 
 export interface BeneficiaryParts {
@@ -279,6 +391,8 @@ export interface BankCallDiagnostic {
   attempts: BankCallAttempt[];
   headers: Record<string, string>;
   body?: string;
+  /** O corpo da resposta era o próprio pedido enviado (eco, sem mensagem do banco): não é guardado. */
+  echo?: boolean;
   /** Final do Client ID da Cobrança (para achar a aplicação no portal) e se é o mesmo do Pix. */
   clientIdEnd?: string;
   sameCredentialAsPix?: boolean;
@@ -287,13 +401,36 @@ export interface BankCallDiagnostic {
 /** Cabeçalhos que nunca entram no diagnóstico. */
 const PRIVATE_HEADERS = new Set(["set-cookie", "cookie", "authorization", "proxy-authorization"]);
 
-/** Resume a resposta recusada: cabeçalhos (sem cookies, até 25, cada um com até 200 caracteres) e até 600 do corpo. */
-export function callDiagnostic(path: string, status: number, headers: Record<string, string | string[] | undefined>, body: string, attempts: BankCallAttempt[]): BankCallDiagnostic {
+/** O corpo da resposta é o próprio pedido (igual ao texto enviado, ou ao mesmo JSON com outra formatação)? */
+export function isEchoOf(body: string, sent: string): boolean {
+  if (!body.trim()) return false;
+  if (body === sent) return true;
+  try {
+    return JSON.stringify(JSON.parse(body)) === JSON.stringify(JSON.parse(sent));
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Resume a resposta recusada: cabeçalhos (sem cookies, até 25, cada um com até 200 caracteres) e até 600 do corpo. Se
+ * o corpo é o eco do pedido (`sent`), não é guardado: não diz nada além do que foi enviado e, em produção, teria os
+ * dados do pagador.
+ */
+export function callDiagnostic(
+  path: string,
+  status: number,
+  headers: Record<string, string | string[] | undefined>,
+  body: string,
+  attempts: BankCallAttempt[],
+  sent?: string,
+): BankCallDiagnostic {
   const kept: Record<string, string> = {};
   for (const [name, value] of Object.entries(headers)) {
     if (value === undefined || PRIVATE_HEADERS.has(name.toLowerCase()) || Object.keys(kept).length >= 25) continue;
     kept[name.toLowerCase()] = (Array.isArray(value) ? value.join(", ") : String(value)).slice(0, 200);
   }
+  if (sent !== undefined && isEchoOf(body, sent)) return { path, status, attempts, headers: kept, echo: true };
   const text = body.replace(/\s+/g, " ").trim();
   return { path, status, attempts, headers: kept, ...(text ? { body: text.slice(0, 600) } : {}) };
 }
