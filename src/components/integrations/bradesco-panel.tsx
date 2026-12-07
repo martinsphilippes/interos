@@ -5,7 +5,7 @@ import { BANK_ENVIRONMENT_LABELS, BANK_TOKEN_API_LABELS, CERTIFICATE_STATE_LABEL
 import { can } from "@/server/auth/session";
 import { getBradescoAdminSummary } from "@/server/integrations/bradesco/store";
 import QRCode from "qrcode";
-import { BOLETO_SPECIES, pixEmvValid, type BankIssueTest } from "@/domain/bradesco-cobranca";
+import { BOLETO_SPECIES, pixEmvValid, type BankCallAttempt, type BankCallDiagnostic, type BankIssueTest } from "@/domain/bradesco-cobranca";
 import { formatCurrency, formatDate, formatDateKey, formatDateTime } from "@/lib/format";
 import { CopyLine } from "@/components/conversations/channel-connect";
 import { Badge } from "@/components/ui/badge";
@@ -223,6 +223,7 @@ async function IssueTestResult({ test }: { test: BankIssueTest }) {
         </span>
       </p>
       {!test.ok ? <p className="text-xs text-danger-fg">{test.message}</p> : null}
+      {test.diagnostic ? <CallDiagnostic diagnostic={test.diagnostic} /> : null}
       {reg ? (
         <div className="grid gap-3 md:grid-cols-[1fr_auto]">
           <div className="flex min-w-0 flex-col gap-2">
@@ -242,5 +243,51 @@ async function IssueTestResult({ test }: { test: BankIssueTest }) {
         </div>
       ) : null}
     </div>
+  );
+}
+
+const SCHEME_LABEL: Record<BankCallAttempt["scheme"], string> = { raw: "token puro", bearer: "Bearer" };
+
+/** O que o banco respondeu numa recusa (sem segredo), para mandar ao suporte ou aos técnicos do banco. */
+function CallDiagnostic({ diagnostic: d }: { diagnostic: BankCallDiagnostic }) {
+  return (
+    <details className="rounded-md border border-border bg-surface-muted p-2 text-xs">
+      <summary className="cursor-pointer font-medium">Detalhe técnico (para o suporte)</summary>
+      <div className="mt-2 flex min-w-0 flex-col gap-1.5 text-muted">
+        <p>
+          Resposta <span className="font-mono text-foreground">{d.status}</span> em <span className="break-all font-mono">POST {d.path}</span>
+        </p>
+        <p>
+          Tentativas:{" "}
+          {d.attempts.map((a, i) => (
+            <span key={i}>
+              {i ? " · " : ""}
+              {SCHEME_LABEL[a.scheme]}
+              {a.freshToken ? " (token novo)" : ""} → <span className="font-mono text-foreground">{a.status}</span>
+            </span>
+          ))}
+        </p>
+        {d.clientIdEnd ? (
+          <p>
+            Credencial da Cobrança: Client ID terminado em <span className="font-mono text-foreground">…{d.clientIdEnd}</span> ({d.sameCredentialAsPix ? "a mesma do Pix" : "diferente da do Pix"})
+          </p>
+        ) : null}
+        {Object.keys(d.headers).length ? (
+          <div>
+            <p>Cabeçalhos da resposta:</p>
+            <ul className="mt-1 flex flex-col gap-0.5 font-mono">
+              {Object.entries(d.headers).map(([name, value]) => (
+                <li key={name} className="break-all">
+                  {name}: {value}
+                </li>
+              ))}
+            </ul>
+          </div>
+        ) : null}
+        <p className="break-all">
+          Corpo da resposta: <span className="font-mono text-foreground">{d.body ?? "(vazio)"}</span>
+        </p>
+      </div>
+    </details>
   );
 }

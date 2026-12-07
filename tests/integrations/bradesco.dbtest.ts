@@ -222,13 +222,33 @@ describe("Bradesco: contrato de cobrança e boleto de teste (parte 2b-1)", () =>
     const refused = await issueBradescoTestBoleto(ADMIN, new Date(), {
       cobrancaDeps: fakeDeps,
       register: async () => {
-        throw new BradescoError("O Bradesco recusou (400): CBTT0114 - ACESSO A NEGOCIACAO NAO AUTORIZADO", "resposta", 400);
+        throw new BradescoError("O Bradesco recusou (400): CBTT0114 - ACESSO A NEGOCIACAO NAO AUTORIZADO", "resposta", 400, {
+          path: "/boleto-hibrido/cobranca-registro/v1/gerarBoleto",
+          status: 400,
+          attempts: [{ scheme: "raw", freshToken: false, status: 400 }],
+          headers: { "content-type": "application/json" },
+          body: '{"listaErros":[{"codigoErro":"CBTT0114"}]}',
+        });
       },
     });
     expect(refused).toMatchObject({ ok: false, message: "O Bradesco recusou (400): CBTT0114 - ACESSO A NEGOCIACAO NAO AUTORIZADO" });
     expect(refused.registration).toBeUndefined();
+    // O diagnóstico fica guardado com o final do Client ID da Cobrança (nunca o Secret) e se é a credencial do Pix.
+    expect(refused.diagnostic).toMatchObject({ status: 400, attempts: [{ scheme: "raw", status: 400 }], clientIdEnd: "anca", sameCredentialAsPix: false });
+    const stored = await getById<BankIntegration>(COLLECTIONS.bankIntegrations, "bradesco__homologacao");
+    expect(stored?.lastIssueTest?.diagnostic?.body).toContain("CBTT0114");
+    expect(JSON.stringify(stored?.lastIssueTest)).not.toContain("segredo-cobranca");
+    // O resultado novo substitui o anterior por inteiro: a linha digitável do teste que deu certo não fica na recusa...
+    expect(stored?.lastIssueTest?.registration).toBeUndefined();
     const summary = await getBradescoAdminSummary();
     expect(summary.readiness.find((i) => i.key === "emissao")).toMatchObject({ status: "atencao", detail: expect.stringContaining("CBTT0114") });
+
+    // ...e o sucesso seguinte não carrega o motivo nem o detalhe técnico da recusa.
+    await issueBradescoTestBoleto(ADMIN, new Date(), { cobrancaDeps: fakeDeps, register: async () => REGISTRATION });
+    const again = await getById<BankIntegration>(COLLECTIONS.bankIntegrations, "bradesco__homologacao");
+    expect(again?.lastIssueTest).toMatchObject({ ok: true, registration: { nossoNumero: "46576895814" } });
+    expect(again?.lastIssueTest?.message).toBeUndefined();
+    expect(again?.lastIssueTest?.diagnostic).toBeUndefined();
 
     await removeBradescoCertificate(ADMIN);
     await expect(issueBradescoTestBoleto(ADMIN, new Date(), { cobrancaDeps: fakeDeps, register: async () => REGISTRATION })).rejects.toThrow("Envie o certificado digital");

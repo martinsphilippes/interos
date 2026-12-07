@@ -309,6 +309,13 @@ export async function bradescoCobrancaDeps(environment: BankEnvironment, request
 
 type Register = (deps: CobrancaDeps, request: BoletoRequest) => ReturnType<typeof registerBoleto>;
 
+/** Final do Client ID da Cobrança (nunca o Secret) e se é a mesma credencial do Pix: para achar a aplicação no portal. */
+function credentialHint(): { clientIdEnd?: string; sameCredentialAsPix?: boolean } {
+  const cobranca = credentialsOf("cobranca");
+  const pix = credentialsOf("pix");
+  return cobranca ? { clientIdEnd: cobranca.clientId.slice(-4), sameCredentialAsPix: Boolean(pix && pix.clientId === cobranca.clientId) } : {};
+}
+
 /**
  * «Emitir boleto de teste» (só em homologação): registra no sandbox do Bradesco um boleto com QR Code de R$ 1,00,
  * vencimento em 7 dias, com os dados de teste do banco — o cenário de sucesso da Collection (espécie DM, sem multa e
@@ -343,9 +350,14 @@ export async function issueBradescoTestBoleto(actor: UserRef, now: Date = new Da
     result = { ...base, ok: true, registration };
   } catch (error) {
     if (!(error instanceof BradescoError)) console.error("[bradesco] boleto de teste falhou", error instanceof Error ? error.message : error);
-    result = { ...base, ok: false, message: error instanceof BradescoError ? error.message : "Falha inesperada ao registrar o boleto de teste" };
+    // O que o banco respondeu (sem segredo) vai para o painel e para o log do servidor, para o suporte.
+    const diagnostic = error instanceof BradescoError && error.diagnostic ? { ...error.diagnostic, ...credentialHint() } : undefined;
+    if (diagnostic) console.warn(`[bradesco] boleto de teste recusado (${environment}): ${JSON.stringify(diagnostic)}`);
+    result = { ...base, ok: false, message: error instanceof BradescoError ? error.message : "Falha inesperada ao registrar o boleto de teste", ...(diagnostic ? { diagnostic } : {}) };
   }
-  await update<BankIntegration>(COLLECTIONS.bankIntegrations, bankIntegrationId("bradesco", environment), { lastIssueTest: result });
+  // update() do documento substitui o campo inteiro: a mescla (set com merge) manteria a linha digitável ou o
+  // detalhe técnico do teste anterior no resultado novo.
+  await col(COLLECTIONS.bankIntegrations).doc(bankIntegrationId("bradesco", environment)).update({ lastIssueTest: result, updatedAt: nowIso() });
   await audit(actor, `${actor.name} emitiu um boleto de teste no Bradesco (${environment}): ${result.ok ? "registrado" : "recusado"}`, {
     environment,
     action: "boleto_teste",
