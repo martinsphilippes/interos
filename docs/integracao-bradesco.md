@@ -5,13 +5,13 @@ automática e conciliação. Marcas: **[PROPOSTA]** decisão sugerida, ainda nã
 resposta do titular ou do banco; **[NÃO CONFERIDO]** informação de fonte secundária ou de memória, a confirmar na
 documentação oficial antes de virar código.
 
-**Situação (03/12/2026)**
+**Situação (07/12/2026)**
 
 | Parte | O quê | Situação |
 | --- | --- | --- |
 | 1 | Certificado digital no cofre, chave Pix e painel em Administração › Integrações (lista do que falta) | pronto (PR #73) |
 | 2a | Token com mTLS conforme o manual oficial, cache do token, «Testar conexão», regras do certificado do manual e certificado autoassinado gerado pelo INTEROS para a homologação | pronto (PRs #74–#78); conexão aceita pelo banco nas duas APIs |
-| 2b-1 | Cliente da API **Cobrança com QR Code**, «Emitir boleto de teste» em homologação (linha digitável, código de barras, copia e cola e QR Code no painel) e dados do contrato de cobrança (para a produção) | em implementação |
+| 2b-1 | Cliente da API **Cobrança com QR Code**, «Emitir boleto de teste» em homologação (linha digitável, código de barras, copia e cola e QR Code no painel, com a conferência do INTEROS) e dados do contrato de cobrança (para a produção) | pronto (PRs #79–#83); boleto de teste **registrado** no sandbox em 07/12/2026 |
 | 2b-2 | Emissão nas cobranças dos contratos (`providerChargeFields`/`generateBillings`), PDF do boleto, «Conferir pagamento», baixa automática pela consulta e cancelamento (baixa 57) | depois da 2b-1 e das respostas do gerente (seção 9) |
 | 3 | Webhook do Bradesco (exige domínio próprio com certificado SSL OV/EV) e API Pix avulsa (cob/cobv), se ainda fizerem falta | a decidir |
 
@@ -45,6 +45,14 @@ documentação oficial antes de virar código.
   oficial no que se sobrepõem: o registro de boleto por API precisa ser liberado no convênio pelo gerente.
 - **Conferido — Manual da API "Cobrança com QR Code" v1.0.6 (06/11/2026), Collection oficial e "Visão Geral do
   Webhook Cobrança"**, enviados pelo titular em 02/12/2026 — detalhes na seção 9.
+- **Conferido — Guia do Usuário do portal Bradesco Developers** (cópia pública; a primeira página é a mesma que o
+  titular colou em 02/12/2026) e **página do produto «Cobrança com QR Code» no portal** (prints do titular,
+  07/12/2026): a assinatura é **por ambiente e por produto** (Sandbox aprovada na hora; Produção liberada pelo time do
+  Bradesco em até 2 dias úteis, se os pré-requisitos estiverem atendidos); depois, a aplicação é registrada nos
+  recursos do produto e usa a credencial dela ("Caso não tenha atrelado os recursos na mesma aplicação e credencial,
+  você receberá erro 403"); credencial nova leva até 10 minutos para valer e o Client Secret só fica visível por 3
+  dias. Pré-requisitos de produção na página do produto: ser cliente pessoa jurídica Bradesco, contrato de cobrança
+  ativo **com os indicadores 175 e 182** habilitados e ter acessado o Bradesco Net Empresa pelo menos uma vez.
 - Os sites do Bradesco respondem "Access Denied" ao ambiente de desenvolvimento: cada manual oficial é baixado pelo
   titular e anexado à conversa (não é segredo).
 
@@ -139,6 +147,9 @@ operação.
   certificado gravado não abre mais; o painel pede para enviar de novo.
 - Banco fora do ar na emissão: a cobrança fica "aguardando emissão manual" com nota no contrato (como hoje).
   [PROPOSTA] botão «Emitir no banco» na cobrança para tentar de novo.
+- Boleto registrado que não passa na conferência do INTEROS (DV, vencimento ou valor do código de barras; CRC do
+  Pix): [PROPOSTA] não vai ao cliente — a cobrança fica com aviso ao Financeiro, com o que não conferiu, para conferir
+  no banco antes de enviar.
 - Cliente paga duas vezes (Pix e boleto da mesma cobrança, ou Pix repetido): a primeira baixa vale; a segunda vira
   aviso ao Financeiro para devolução [PROPOSTA].
 - Pix devolvido pelo recebedor (`/pix/{e2eid}/devolucao`): [DÚVIDA] estorno automático ou só aviso.
@@ -222,7 +233,8 @@ interface BankIntegration {
     `/boleto-hibrido/cobranca-alteracao/v1/alteraBoletoConsulta`; webhook `/boleto/cobranca-webhook/v1/cadastrar`
     (sandbox) e `/executar` (produção);
   - **pré-requisitos no banco (o gerente faz)**: contrato de cobrança ativo; **"175 – Registro via Webservice"**
-    liberado; **chave Pix vinculada à negociação de cobrança** (a chave não vai na requisição: o banco devolve em
+    liberado e também o **indicador 182** (pedido na página do produto no portal; o manual só cita o 175 e o portal
+    não diz o nome do 182 — [DÚVIDA] ao gerente); **chave Pix vinculada à negociação de cobrança** (a chave não vai na requisição: o banco devolve em
     `ialiasAdsaoCta`; sem ela o boleto sai sem QR Code); primeiro acesso ao Net Empresa feito;
   - campos (implementados em `src/domain/bradesco-cobranca.ts`): beneficiário em raiz/filial/controle do CNPJ;
     negociação de 18 dígitos = agência (4) + 7 zeros + conta (7), enviada **como texto** como no exemplo de entrada
@@ -270,6 +282,23 @@ interface BankIntegration {
     oficiais. [DÚVIDA] conferir no portal Bradesco Developers os produtos da aplicação do Client ID da Cobrança
     (final `2822`) no sandbox; se estiver certo, abrir chamado no suporte de APIs do Bradesco com o `x-correlationid`
     e o horário;
+  - **07/12/2026 — causa confirmada e resolvida no portal**: a credencial final `2822` (aplicação «InterCert Hub»,
+    plano Sandbox) tinha 13 recursos, todos da **«Cobrança» comum** (busca por "QR" nos recursos da credencial: nada;
+    por "Registro": só «Cobrança - Registro de boleto»), e não havia assinatura do produto **«Cobrança com QR Code»**.
+    Correção, sem credencial nova: (1) PRODUTOS › «Cobrança com QR Code» › Inscrever-se, plano **Sandbox** (aprovada na
+    hora); (2) Registro de Aplicações: a **mesma aplicação** da credencial, com os recursos do produto (6 aprovados; o
+    do webhook já estava); (3) o pedido de credencial avisa «Credencial existente encontrada» — **cancelar** e usar a
+    existente. Client ID e Secret não mudam, então nada muda na Vercel e não há novo deploy. Às 16:47 o «Emitir boleto
+    de teste» voltou **Registrado** (nosso número `00970021236`, situação "A VENCER/VENCIDO", com QR Code);
+  - **para a produção, o mesmo caminho**: assinatura do produto no plano **Produção** (validada pelo Gestor de APIs do
+    Bradesco em até 2 dias úteis, conferindo os pré-requisitos acima) e a aplicação de produção registrada nos recursos
+    do produto. A credencial de produção é outra (Client ID e Secret próprios, na Vercel de produção);
+  - **o sandbox devolve dados mascarados (conferido 07/12/2026)**: o código de barras veio com valor **zero**
+    (`…9998 0000000000…`) e DV geral 1 — que é o DV do mesmo código com **R$ 60,00**, o valor pedido; o Pix copia e
+    cola veio com o nome «EMPRESA VIRTUALIZACAO» (21 letras) num campo que declara 24, e o CRC `4199` — que é o CRC
+    do mesmo QR com «EMPRESA PGIT NET EMPRESA», o nome do exemplo do manual. Ou seja, o simulador calcula os dígitos e
+    depois troca o valor e o nome: o sandbox prova a comunicação (mTLS, token, autorização e registro), não o conteúdo
+    do boleto. Os testes guardam essa prova (`tests/integrations/bradesco-cobranca.test.ts`);
   - o resultado do boleto de teste **substitui o anterior por inteiro** (sem mesclar): uma recusa não mostra a linha
     digitável de um teste anterior que deu certo, e um sucesso não carrega o motivo da recusa anterior;
   - o banco pode ficar indisponível entre 0h e 3h; o QR Code vale até 60 dias depois do vencimento; pagamento por
@@ -278,13 +307,17 @@ interface BankIntegration {
   ou EV** (DV não é aceito) — `interos-two.vercel.app` usa DV. [PROPOSTA] baixa pela consulta (seção 10) até haver
   domínio próprio com certificado OV/EV (parte 3).
 - **QR Code**: desenhado no servidor do INTEROS a partir do copia e cola (biblioteca `qrcode`, SVG). O copia e cola é
-  guardado **exatamente como veio** (cada campo tem tamanho declarado e o CRC16 no fim) e conferido pelo CRC antes de
-  ser mostrado; se não conferir, o painel avisa para não usar.
+  guardado **exatamente como veio** (cada campo tem tamanho declarado e o CRC16 no fim).
+- **Conferência do boleto devolvido** (`boletoRegistrationIssues`, em `src/domain/bradesco-cobranca.ts`): no código
+  de barras, o DV geral (módulo 11), o fator de vencimento (de 22/02/2025 em diante recomeça em 1000) e o valor iguais
+  aos pedidos; no Pix copia e cola, o CRC. O painel do boleto de teste mostra o que não confere e explica que, em
+  homologação, vem do simulador (acima). [PROPOSTA] na 2b-2, a mesma conferência antes de enviar o boleto ao cliente
+  (seção 5).
 - **[DÚVIDA] para a 2b-2 (ao gerente)**: agência e conta de cobrança, carteira, se o contrato permite o INTEROS
   numerar o nosso número (registro idempotente: uma repetição devolveria "já cadastrado" em vez de criar outro
   boleto) e se o decurso de prazo está zerado (para a baixa automática em N dias).
-- **[DÚVIDA] para a 2b-2 (formato em produção)**: o sandbox só responde aos exemplos prontos, então não valida o
-  pedido montado pelo INTEROS. O tipo dos campos (texto, como no exemplo de entrada do manual, × número, como na
+- **[DÚVIDA] para a 2b-2 (formato em produção)**: o sandbox só responde aos exemplos prontos (e mascara o conteúdo
+  devolvido), então não valida o pedido montado pelo INTEROS. O tipo dos campos (texto, como no exemplo de entrada do manual, × número, como na
   Collection) e a moeda (`6`, "fixo = 00006" no manual, × `9` na Collection) só se confirmam no primeiro boleto real
   em produção. [PROPOSTA] primeiro boleto real de valor baixo, para a própria empresa, cancelado (baixa) em seguida.
 - **Rede**: as chamadas saem do servidor da Vercel (região `gru1`). O ambiente de desenvolvimento não alcança o
