@@ -390,6 +390,8 @@ describe("Cobrança com QR Code: cliente HTTP contra um servidor local com mTLS"
     const error = (await registerBoleto(deps(), SANDBOX_REQUEST).catch((e: unknown) => e)) as BradescoError;
     expect(error).toMatchObject({ code: "acesso", status: 403 });
     expect(error.message).toContain("devolveu o próprio pedido (403), sem registrar o boleto e sem mensagem de erro");
+    // Aponta o que conferir: o produto da aplicação no portal (com QR Code, não a cobrança comum).
+    expect(error.message).toContain("não está associada à API «Cobrança com QR Code»");
     expect(error.diagnostic).toMatchObject({ status: 403, echo: true, headers: { "x-correlationid": "Id-15ba166b1161a35a013d5cf0 0" } });
     expect(error.diagnostic?.attempts).toHaveLength(3);
     // O eco teria os dados do pagador: não vai para o diagnóstico.

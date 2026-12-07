@@ -78,10 +78,11 @@ function explainForbidden(response: MtlsResponse, echo: boolean): string {
     return "O Bradesco recusou o acesso (403): o token da credencial de Cobrança não tem permissão (escopo) para esta API. No portal Bradesco Developers, confira se a aplicação dessa credencial tem a API «Cobrança com QR Code» liberada neste ambiente.";
   }
   // Sem o desafio de escopo o banco não diz o motivo: a mensagem não afirma a causa, só o que conferir.
-  const what = echo
-    ? "O Bradesco devolveu o próprio pedido (403), sem registrar o boleto e sem mensagem de erro"
-    : "O Bradesco recusou o acesso (403) antes de processar o boleto, sem informar o motivo";
-  return `${what} (o token da credencial de Cobrança foi emitido normalmente). Confira no portal Bradesco Developers se a aplicação desse Client ID tem a API «Cobrança com QR Code» liberada neste ambiente. O detalhe técnico mostra o que o banco respondeu.`;
+  // O eco é o caso relatado por guias de integração de outros sistemas: aplicação do portal sem o produto com QR Code.
+  if (echo) {
+    return "O Bradesco devolveu o próprio pedido (403), sem registrar o boleto e sem mensagem de erro (o token da credencial de Cobrança foi emitido normalmente). Essa resposta costuma indicar que a aplicação desse Client ID no portal Bradesco Developers não está associada à API «Cobrança com QR Code» (só à «Cobrança» comum, sem QR Code, por exemplo): confira os produtos da aplicação neste ambiente. O detalhe técnico mostra o que o banco respondeu.";
+  }
+  return "O Bradesco recusou o acesso (403) antes de processar o boleto, sem informar o motivo (o token da credencial de Cobrança foi emitido normalmente). Confira no portal Bradesco Developers se a aplicação desse Client ID tem a API «Cobrança com QR Code» liberada neste ambiente. O detalhe técnico mostra o que o banco respondeu.";
 }
 
 /**

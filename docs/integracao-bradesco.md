@@ -258,8 +258,18 @@ interface BankIntegration {
     (Akamai na frente) e `x-correlationid` no formato `Id-… 0`. Leitura: o pedido passou do portão (o corpo foi lido e
     devolvido) e o sandbox não o reconheceu. O pedido montado pelo INTEROS tinha as chaves da Collection, mas tipos
     (`cnegocCobr` texto; campos de contrato `0` em vez de `""`), moeda (6 × 9), datas e valor diferentes do exemplo.
-    O boleto de teste passa a mandar o exemplo exato (acima). [A CONFIRMAR no próximo teste] se o sandbox responde ao
-    exemplo exato; se ainda voltar o eco, a causa é outra (ex.: permissão da aplicação no portal);
+    O boleto de teste passa a mandar o exemplo exato (acima);
+  - **07/12/2026 — terceira tentativa, com o exemplo exato da Collection**: o mesmo 403 em eco nas três tentativas
+    (2.881 bytes, o tamanho exato do exemplo; `x-correlationid` `Id-f6f0166b129b5ab0f4f832be 0`, 17:46:30 GMT).
+    **Descartado o pedido como causa**: nem o exemplo do próprio banco passa. Guias de integração de outros sistemas
+    descrevem exatamente esse sintoma (403 sem mensagem, com a resposta repetindo os dados enviados) quando a aplicação
+    do portal está associada à API de cobrança **sem** QR Code; certificado diferente do vinculado aparece como 401,
+    não 403 ([TryIdeas, «Como homologar boletos Bradesco»](https://ajuda.tryideas.com.br/books/boleto-banc%C3%A1rio/page/como-homologar-boletos-bradesco));
+    a inscrição é no produto «Cobrança com QR Code», com aprovação imediata no sandbox e até 48 h em produção
+    ([Centrium](https://wiki.centrium.com.br/financeiro/homologacao-boleto-hibrido-bradesco-237/)). Fontes não
+    oficiais. [DÚVIDA] conferir no portal Bradesco Developers os produtos da aplicação do Client ID da Cobrança
+    (final `2822`) no sandbox; se estiver certo, abrir chamado no suporte de APIs do Bradesco com o `x-correlationid`
+    e o horário;
   - o resultado do boleto de teste **substitui o anterior por inteiro** (sem mesclar): uma recusa não mostra a linha
     digitável de um teste anterior que deu certo, e um sucesso não carrega o motivo da recusa anterior;
   - o banco pode ficar indisponível entre 0h e 3h; o QR Code vale até 60 dias depois do vencimento; pagamento por
