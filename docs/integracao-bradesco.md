@@ -240,7 +240,17 @@ interface BankIntegration {
     anterior à emissão). Por isso o boleto de teste usa sempre os dados de teste da Collection, e o contrato real só
     vale em produção;
   - **Authorization**: o manual não diz o formato; a Collection manda o **token puro**. O INTEROS manda como a
-    Collection e, com 401, repete com `Bearer <token>` e guarda o que funcionou (`cobranca.ts`);
+    Collection e, com recusa de acesso (401 ou 403 sem a lista de erros da cobrança), repete com `Bearer <token>` e
+    guarda o que funcionou; ainda recusado, pede um token novo uma vez (`cobranca.ts`). Toda recusa guarda um
+    **diagnóstico sem segredo** (tentativas e status, cabeçalhos da resposta sem cookies, começo do corpo, final do
+    Client ID da Cobrança e se é o mesmo do Pix), mostrado em «Detalhe técnico» no painel e escrito no log do servidor;
+  - **07/12/2026 — primeiro boleto de teste pelo INTEROS publicado**: o token saiu, e o registro voltou **403 sem
+    motivo reconhecível** (a versão de então não guardava a resposta; o manual só lista 200, 400, 412 e 500 nessa
+    operação, então o 403 vem do portão de acesso do banco, antes da cobrança). [DÚVIDA] a causa: formato do
+    Authorization (agora o INTEROS tenta os dois), permissão da aplicação da credencial para essa API no sandbox ou
+    outra regra do portão; o diagnóstico da próxima tentativa decide;
+  - o resultado do boleto de teste **substitui o anterior por inteiro** (sem mesclar): uma recusa não mostra a linha
+    digitável de um teste anterior que deu certo, e um sucesso não carrega o motivo da recusa anterior;
   - o banco pode ficar indisponível entre 0h e 3h; o QR Code vale até 60 dias depois do vencimento; pagamento por
     Pix aparece como "pago no dia" em até 20 minutos (status 13; 61 = pago).
 - **Webhook (conferido, "Visão Geral do Webhook Cobrança")**: o endereço do cliente precisa de certificado SSL **OV

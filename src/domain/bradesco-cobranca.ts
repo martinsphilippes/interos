@@ -260,6 +260,44 @@ export function buildBoletoPayload(r: BoletoRequest): Record<string, string | nu
   };
 }
 
+/** Uma tentativa da chamada: formato do Authorization, se o token era novo e o status HTTP. */
+export interface BankCallAttempt {
+  /** "raw" = token puro (como na Collection); "bearer" = "Bearer <token>". */
+  scheme: "raw" | "bearer";
+  /** Token pedido de novo porque o anterior foi recusado. */
+  freshToken: boolean;
+  status: number;
+}
+
+/**
+ * O que o banco respondeu numa chamada recusada, para o suporte. Sem segredo: nunca o token, a chave privada nem o
+ * Client Secret — só o status, os cabeçalhos da resposta (sem cookies) e o começo do corpo.
+ */
+export interface BankCallDiagnostic {
+  path: string;
+  status: number;
+  attempts: BankCallAttempt[];
+  headers: Record<string, string>;
+  body?: string;
+  /** Final do Client ID da Cobrança (para achar a aplicação no portal) e se é o mesmo do Pix. */
+  clientIdEnd?: string;
+  sameCredentialAsPix?: boolean;
+}
+
+/** Cabeçalhos que nunca entram no diagnóstico. */
+const PRIVATE_HEADERS = new Set(["set-cookie", "cookie", "authorization", "proxy-authorization"]);
+
+/** Resume a resposta recusada: cabeçalhos (sem cookies, até 25, cada um com até 200 caracteres) e até 600 do corpo. */
+export function callDiagnostic(path: string, status: number, headers: Record<string, string | string[] | undefined>, body: string, attempts: BankCallAttempt[]): BankCallDiagnostic {
+  const kept: Record<string, string> = {};
+  for (const [name, value] of Object.entries(headers)) {
+    if (value === undefined || PRIVATE_HEADERS.has(name.toLowerCase()) || Object.keys(kept).length >= 25) continue;
+    kept[name.toLowerCase()] = (Array.isArray(value) ? value.join(", ") : String(value)).slice(0, 200);
+  }
+  const text = body.replace(/\s+/g, " ").trim();
+  return { path, status, attempts, headers: kept, ...(text ? { body: text.slice(0, 600) } : {}) };
+}
+
 /** Resultado do «Emitir boleto de teste» (homologação), guardado para o painel. Nada aqui é segredo. */
 export interface BankIssueTest {
   at: string;
@@ -271,6 +309,8 @@ export interface BankIssueTest {
   dueDate: string;
   amountCents: number;
   registration?: BoletoRegistration;
+  /** Quando recusado: o que o banco respondeu (para o suporte). */
+  diagnostic?: BankCallDiagnostic;
 }
 
 /** Boleto registrado, lido da resposta do banco. */

@@ -13,6 +13,7 @@ import "server-only";
  */
 import { request as httpsRequest } from "node:https";
 import type { BankEnvironment, BankTokenApi } from "@/domain/banking";
+import type { BankCallDiagnostic } from "@/domain/bradesco-cobranca";
 import { mtlsOptions, type CertificateMaterial } from "./certificate";
 
 export const BRADESCO_BASE_URL: Record<BankEnvironment, string> = {
@@ -31,8 +32,10 @@ export const BRADESCO_CREDENTIAL_ENV: Record<BankTokenApi, { clientId: string; c
 export class BradescoError extends Error {
   constructor(
     message: string,
-    readonly code: "certificado" | "credenciais" | "rede" | "tls_servidor" | "resposta" | "configuracao",
+    readonly code: "certificado" | "credenciais" | "acesso" | "rede" | "tls_servidor" | "resposta" | "configuracao",
     readonly status?: number,
+    /** O que o banco respondeu (sem segredo), quando a chamada chegou a ele. */
+    readonly diagnostic?: BankCallDiagnostic,
   ) {
     super(message);
     this.name = "BradescoError";
@@ -85,12 +88,21 @@ export function explainNetworkError(error: unknown): BradescoError {
   return new BradescoError(`Falha na conexão com o Bradesco: ${message.slice(0, 160)}`, "rede");
 }
 
-/** POST com mTLS; devolve status e corpo (texto). Usado pelo token e pelas APIs (Cobrança). */
-export function mtlsPost(url: URL, body: string, headers: Record<string, string>, tls: { key: string; cert: string; ca?: string }, timeoutMs: number): Promise<{ status: number; body: string }> {
+/** Identificação do INTEROS nas chamadas (o Node não manda User-Agent sozinho). */
+export const BRADESCO_USER_AGENT = "INTEROS/1.0";
+
+export interface MtlsResponse {
+  status: number;
+  body: string;
+  headers: Record<string, string | string[] | undefined>;
+}
+
+/** POST com mTLS; devolve status, corpo (texto) e cabeçalhos. Usado pelo token e pelas APIs (Cobrança). */
+export function mtlsPost(url: URL, body: string, headers: Record<string, string>, tls: { key: string; cert: string; ca?: string }, timeoutMs: number): Promise<MtlsResponse> {
   return new Promise((resolve, reject) => {
     const req = httpsRequest(
       url,
-      { method: "POST", headers: { ...headers, "Content-Length": Buffer.byteLength(body).toString() }, key: tls.key, cert: tls.cert, ...(tls.ca ? { ca: tls.ca } : {}), timeout: timeoutMs },
+      { method: "POST", headers: { "User-Agent": BRADESCO_USER_AGENT, ...headers, "Content-Length": Buffer.byteLength(body).toString() }, key: tls.key, cert: tls.cert, ...(tls.ca ? { ca: tls.ca } : {}), timeout: timeoutMs },
       (res) => {
         const chunks: Buffer[] = [];
         let size = 0;
@@ -99,7 +111,7 @@ export function mtlsPost(url: URL, body: string, headers: Record<string, string>
           // Resposta de token tem poucos KB; mais que 1 MB é erro do outro lado.
           if (size <= 1_048_576) chunks.push(c);
         });
-        res.on("end", () => resolve({ status: res.statusCode ?? 0, body: Buffer.concat(chunks).toString("utf8") }));
+        res.on("end", () => resolve({ status: res.statusCode ?? 0, body: Buffer.concat(chunks).toString("utf8"), headers: res.headers }));
         res.on("error", reject);
       },
     );
@@ -114,7 +126,7 @@ export async function requestBradescoToken(input: TokenRequest): Promise<Bradesc
   if (!input.clientId || !input.clientSecret) throw new BradescoError("Faltam o Client ID e o Client Secret na Vercel.", "configuracao");
   const url = new URL(BRADESCO_TOKEN_PATH, input.baseUrl ?? BRADESCO_BASE_URL[input.environment]);
   const form = new URLSearchParams({ grant_type: "client_credentials", client_id: input.clientId, client_secret: input.clientSecret }).toString();
-  let response: { status: number; body: string };
+  let response: MtlsResponse;
   try {
     response = await mtlsPost(url, form, { "Content-Type": "application/x-www-form-urlencoded", Accept: "application/json" }, { ...mtlsOptions(input.material), ...(input.ca ? { ca: input.ca } : {}) }, input.timeoutMs ?? 15_000);
   } catch (error) {

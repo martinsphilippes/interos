@@ -5,7 +5,8 @@
  * - código de barras pela linha digitável (DV geral módulo 11) e conferência do Pix copia e cola (CRC16);
  * - mensagens de erro do banco nos formatos do manual;
  * - o cliente fala com um servidor local com mTLS: formato do Authorization (token puro como na Collection, ou
- *   "Bearer"), token novo depois de 401 e recusa com a mensagem do banco.
+ *   "Bearer"), token novo depois de recusa de acesso (401 ou 403 sem motivo de negócio), recusa com a mensagem do
+ *   banco e o diagnóstico da recusa (tentativas, cabeçalhos sem cookies e começo do corpo, nunca o token).
  */
 import { X509Certificate } from "node:crypto";
 import { createServer, type Server } from "node:https";
@@ -18,6 +19,7 @@ import {
   bradescoDate,
   bradescoErrorMessage,
   buildBoletoPayload,
+  callDiagnostic,
   COBRANCA_PATHS,
   linhaDigitavelToBarcode,
   negociacao11,
@@ -232,21 +234,23 @@ describe("Cobrança com QR Code: cliente HTTP contra um servidor local com mTLS"
   let srv: Server;
   let baseUrl = "";
   /** O que o servidor recebeu, em ordem. */
-  let seen: { path?: string; auth?: string; contentType?: string; body: string }[] = [];
+  let seen: { path?: string; auth?: string; contentType?: string; userAgent?: string; body: string }[] = [];
   /** Authorization aceito pelo servidor nesta rodada. */
   let accepts = "tok-1";
   /** Resposta do servidor quando o Authorization confere. */
   let reply: { status: number; body: unknown } = { status: 200, body: MANUAL_RESPONSE };
+  /** Como o portão de acesso recusa o Authorization que não confere (status, cabeçalhos e corpo). */
+  let deny: { status: number; headers: Record<string, string>; body: string } = { status: 401, headers: { "content-type": "application/json" }, body: '{"message":"Invalid token"}' };
 
   beforeAll(async () => {
     srv = createServer({ key: server.keyPem, cert: server.certPem, requestCert: true, rejectUnauthorized: false }, (req, res) => {
       let body = "";
       req.on("data", (c: Buffer) => (body += c.toString()));
       req.on("end", () => {
-        seen.push({ path: req.url, auth: req.headers.authorization, contentType: req.headers["content-type"], body });
+        seen.push({ path: req.url, auth: req.headers.authorization, contentType: req.headers["content-type"], userAgent: req.headers["user-agent"], body });
         const peer = (req.socket as TLSSocket).getPeerCertificate();
         if (!peer?.fingerprint256 || peer.fingerprint256 !== expected) return void res.writeHead(401, { "content-type": "application/json" }).end('{"message":"SSL with client authentication is required"}');
-        if (req.headers.authorization !== accepts) return void res.writeHead(401, { "content-type": "application/json" }).end('{"message":"Invalid token"}');
+        if (req.headers.authorization !== accepts) return void res.writeHead(deny.status, deny.headers).end(deny.body);
         res.writeHead(reply.status, { "content-type": "application/json" }).end(typeof reply.body === "string" ? reply.body : JSON.stringify(reply.body));
       });
     });
@@ -256,6 +260,7 @@ describe("Cobrança com QR Code: cliente HTTP contra um servidor local com mTLS"
   afterAll(() => new Promise<void>((resolve) => srv.close(() => resolve())));
   beforeEach(() => {
     resetAuthSchemeForTests();
+    deny = { status: 401, headers: { "content-type": "application/json" }, body: '{"message":"Invalid token"}' };
     seen = [];
     accepts = "tok-1";
     reply = { status: 200, body: MANUAL_RESPONSE };
@@ -277,7 +282,7 @@ describe("Cobrança com QR Code: cliente HTTP contra um servidor local com mTLS"
     const r = await registerBoleto(deps(), SANDBOX_REQUEST);
     expect(r).toMatchObject({ nossoNumero: "46576895814", pixCopiaECola: MANUAL_EMV });
     expect(seen).toHaveLength(1);
-    expect(seen[0]).toMatchObject({ path: COBRANCA_PATHS.registrar, auth: "tok-1", contentType: "application/json" });
+    expect(seen[0]).toMatchObject({ path: COBRANCA_PATHS.registrar, auth: "tok-1", contentType: "application/json", userAgent: "INTEROS/1.0" });
     expect(seen[0].body).toContain('"cnegocCobr":"111111111111111111"');
     expect(JSON.parse(seen[0].body)).toMatchObject({ vnmnalTitloCobr: 100, dvctoTitloCobr: "10.12.2026" });
   });
@@ -299,7 +304,60 @@ describe("Cobrança com QR Code: cliente HTTP contra um servidor local com mTLS"
     expect(seen.map((s) => s.auth)).toEqual(["tok-1", "Bearer tok-1", "tok-2"]);
 
     accepts = "nenhum";
-    await expect(cobrancaRequest(deps(), COBRANCA_PATHS.registrar, {})).rejects.toBeInstanceOf(BradescoError);
+    const error = await cobrancaRequest(deps(), COBRANCA_PATHS.registrar, {}).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(BradescoError);
+    expect((error as BradescoError).diagnostic?.attempts.map((a) => a.status)).toEqual([401, 401, 401]);
+  });
+
+  it("portão que responde 403 ao formato errado do token: repete com Bearer e segue", async () => {
+    accepts = "Bearer tok-1";
+    deny = { status: 403, headers: {}, body: "" };
+    await expect(registerBoleto(deps(), SANDBOX_REQUEST)).resolves.toMatchObject({ nossoNumero: "46576895814" });
+    expect(seen.map((s) => s.auth)).toEqual(["tok-1", "Bearer tok-1"]);
+  });
+
+  it("403 em todas as tentativas: erro de acesso com o diagnóstico (tentativas, cabeçalhos sem cookie, corpo; nunca o token)", async () => {
+    accepts = "nenhum";
+    deny = { status: 403, headers: { "www-authenticate": 'Bearer error="insufficient_scope"', "set-cookie": "sessao=abc", "x-request-id": "req-123" }, body: "" };
+    const tokens: boolean[] = [];
+    const error = (await registerBoleto(deps(tokens), SANDBOX_REQUEST).catch((e: unknown) => e)) as BradescoError;
+    expect(error).toBeInstanceOf(BradescoError);
+    expect(error).toMatchObject({ code: "acesso", status: 403 });
+    expect(error.message).toContain("escopo");
+    expect(tokens).toEqual([false, true]);
+    expect(error.diagnostic).toMatchObject({
+      path: COBRANCA_PATHS.registrar,
+      status: 403,
+      attempts: [
+        { scheme: "raw", freshToken: false, status: 403 },
+        { scheme: "bearer", freshToken: false, status: 403 },
+        { scheme: "raw", freshToken: true, status: 403 },
+      ],
+      headers: { "www-authenticate": 'Bearer error="insufficient_scope"', "x-request-id": "req-123" },
+    });
+    expect(error.diagnostic?.headers["set-cookie"]).toBeUndefined();
+    expect(error.diagnostic?.body).toBeUndefined();
+    expect(JSON.stringify(error.diagnostic)).not.toMatch(/tok-1|tok-2/);
+
+    // Sem o desafio de escopo: a explicação geral do 403, com o começo do corpo no diagnóstico.
+    deny = { status: 403, headers: { "content-type": "text/plain" }, body: "  Forbidden \n por política  " };
+    const generic = (await registerBoleto(deps(), SANDBOX_REQUEST).catch((e: unknown) => e)) as BradescoError;
+    expect(generic).toMatchObject({ code: "acesso", status: 403 });
+    expect(generic.message).toContain("Cobrança com QR Code");
+    expect(generic.diagnostic?.body).toBe("Forbidden por política");
+  });
+
+  it("diagnóstico: cabeçalhos sem cookies, no máximo 25, cada um e o corpo cortados", () => {
+    const headers: Record<string, string | string[]> = { "Set-Cookie": ["a=1", "b=2"], Authorization: "x", Via: ["1.1 a", "1.1 b"] };
+    for (let i = 0; i < 40; i++) headers[`x-h${i}`] = "v".repeat(300);
+    const d = callDiagnostic("/p", 403, headers, " a ".repeat(500), []);
+    expect(d.headers["set-cookie"]).toBeUndefined();
+    expect(d.headers.authorization).toBeUndefined();
+    expect(d.headers.via).toBe("1.1 a, 1.1 b");
+    expect(Object.keys(d.headers)).toHaveLength(25);
+    expect(d.headers["x-h0"]).toHaveLength(200);
+    expect(d.body).toHaveLength(600);
+    expect(callDiagnostic("/p", 403, {}, "   ", []).body).toBeUndefined();
   });
 
   it("401 com a lista de erros do banco é recusa de negócio: mostra o motivo, sem repetir nem pedir outro token", async () => {
