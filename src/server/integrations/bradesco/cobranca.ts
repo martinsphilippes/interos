@@ -10,6 +10,7 @@ import "server-only";
  * o próprio pedido (eco), o diagnóstico só marca o eco.
  */
 import {
+  boletoResponseStatus,
   buildBoletoPayload,
   bradescoErrorMessage,
   callDiagnostic,
@@ -23,7 +24,7 @@ import {
 } from "@/domain/bradesco-cobranca";
 import type { BankEnvironment } from "@/domain/banking";
 import { mtlsOptions, type CertificateMaterial } from "./certificate";
-import { BRADESCO_BASE_URL, BradescoError, explainNetworkError, explainTokenError, mtlsPost, type MtlsResponse } from "./client";
+import { BRADESCO_BASE_URL, BradescoError, BradescoUncertainError, explainNetworkError, explainTokenError, mtlsPost, requestSentOf, type MtlsResponse } from "./client";
 
 export interface CobrancaDeps {
   environment: BankEnvironment;
@@ -101,7 +102,7 @@ export async function cobrancaRequest(deps: CobrancaDeps, path: string, payload:
     try {
       r = await mtlsPost(url, payload, { "Content-Type": "application/json", Accept: "application/json", Authorization: scheme === "bearer" ? `Bearer ${token}` : token }, tls, deps.timeoutMs ?? 20_000);
     } catch (error) {
-      throw explainNetworkError(error);
+      throw explainNetworkError(error, requestSentOf(error));
     }
     attempts.push({ scheme, freshToken, status: r.status });
     return r;
@@ -136,14 +137,27 @@ export async function registerBoleto(deps: CobrancaDeps, request: BoletoRequest)
 
 /**
  * Registra o boleto com o corpo já em texto (o exemplo do sandbox vai assim). Lança BradescoError com a mensagem do
- * banco (e o diagnóstico) quando não registra.
+ * banco (e o diagnóstico) quando ele recusa (4xx, acesso, certificado, token) ou quando nada chegou a ser enviado; e
+ * BradescoUncertainError quando o pedido pode ter sido processado sem o INTEROS saber (a conexão caiu depois do envio,
+ * erro 5xx, ou resposta de sucesso sem o boleto) — aí não se repete sem conferir no banco.
  */
 export async function registerBoletoPayload(deps: CobrancaDeps, payload: string): Promise<BoletoRegistration> {
-  const response = await cobrancaRequest(deps, COBRANCA_PATHS.registrar, payload);
+  let response: CobrancaResponse;
+  try {
+    response = await cobrancaRequest(deps, COBRANCA_PATHS.registrar, payload);
+  } catch (error) {
+    if (error instanceof BradescoError && error.code === "rede" && error.requestSent) throw new BradescoUncertainError("A conexão com o Bradesco caiu depois do envio do pedido, sem resposta.", "rede");
+    throw error;
+  }
+  if (response.status >= 500) throw new BradescoUncertainError(`O Bradesco respondeu com erro (${response.status}) ao pedido de registro.`, "resposta", response.status, response.diagnostic);
   if (response.status < 200 || response.status >= 300) throw new BradescoError(bradescoErrorMessage(response.json, response.status), "resposta", response.status, response.diagnostic);
   try {
     return parseBoletoRegistration(response.json);
   } catch (error) {
-    throw new BradescoError(error instanceof Error ? error.message : "Resposta do registro sem os dados do boleto", "resposta", response.status, response.diagnostic);
+    const message = error instanceof Error ? error.message : "Resposta do registro sem os dados do boleto";
+    // Recusa declarada no corpo (statusHttp 4xx) não registrou; o resto (sucesso sem o boleto, 5xx no corpo) fica em dúvida.
+    const declared = boletoResponseStatus(response.json);
+    if (declared >= 400 && declared < 500) throw new BradescoError(message, "resposta", declared, response.diagnostic);
+    throw new BradescoUncertainError(message, "resposta", response.status, response.diagnostic);
   }
 }

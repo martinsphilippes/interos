@@ -1,6 +1,6 @@
 import { isValidCpf } from "@/domain/documents";
 import { z } from "zod";
-import { CLIENT_STATUS } from "@/domain/constants";
+import { BR_STATES, CLIENT_STATUS } from "@/domain/constants";
 import { CLIENT_DOCUMENT_REASON_MIN } from "@/domain/client-documents";
 
 /**
@@ -29,8 +29,6 @@ export function segmentLabel(value: string | undefined | null): string {
   if (!value) return "—";
   return SEGMENT_OPTIONS.find((s) => s.value === value)?.label ?? value;
 }
-
-export const BR_STATES = ["AC", "AL", "AP", "AM", "BA", "CE", "DF", "ES", "GO", "MA", "MT", "MS", "MG", "PA", "PB", "PR", "PE", "PI", "RJ", "RN", "RS", "RO", "RR", "SC", "SP", "SE", "TO"] as const;
 
 /** Texto opcional: string vazia vira undefined. */
 const optionalText = (max = 200) =>

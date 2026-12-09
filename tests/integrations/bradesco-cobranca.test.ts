@@ -38,7 +38,7 @@ import {
   type BoletoRequest,
 } from "@/domain/bradesco-cobranca";
 import { readCertificate } from "@/server/integrations/bradesco/certificate";
-import { BradescoError } from "@/server/integrations/bradesco/client";
+import { BradescoError, BradescoUncertainError } from "@/server/integrations/bradesco/client";
 import { cobrancaRequest, registerBoleto, registerBoletoPayload, resetAuthSchemeForTests, type CobrancaDeps } from "@/server/integrations/bradesco/cobranca";
 import { makeCert } from "./cert-fixtures";
 
@@ -179,7 +179,8 @@ describe("Cobrança com QR Code: montagem do registro", () => {
     expect(body).toMatchObject({ indCpfCnpjSacdo: 2, nroCpfCnpjSacdo: 11222333000181, ccepSacdoTitlo: 1310, ccomplCepSacdo: 100, csglUfSacdo: "SP", imunSacdoTitlo: "SAO PAULO", renderEletrSacdo: "financeiro@exemplo.com.br" });
     expect(String(body.isacdoTitloCobr)).toHaveLength(70);
     expect(String(body.ecomplLogdrSacdo)).toHaveLength(15);
-    expect(body.enroLogdrSacdo).toBe("1.234");
+    // Número do endereço: o campo do banco é numérico (só os dígitos).
+    expect(body.enroLogdrSacdo).toBe("1234");
   });
 
   it("exemplo do sandbox: o texto exato do cenário de sucesso da Collection (CRLF), com a negociação como número sem perder dígitos", () => {
@@ -225,7 +226,7 @@ describe("Cobrança com QR Code: resposta do banco", () => {
   });
 
   it("sem linha digitável, ou com statusHttp de erro, não é registro: lança com a mensagem do banco", () => {
-    expect(() => parseBoletoRegistration({ statusHttp: 200 })).toThrow("O Bradesco respondeu sem a linha digitável: o boleto não foi registrado");
+    expect(() => parseBoletoRegistration({ statusHttp: 200 })).toThrow("O Bradesco respondeu sem a linha digitável (os dados do boleto não vieram na resposta)");
     expect(() => parseBoletoRegistration({ statusHttp: 409, mensagem: "Título já cadastrado" })).toThrow("O Bradesco recusou (409): Título já cadastrado");
     expect(() => parseBoletoRegistration("<html>erro</html>")).toThrow("sem a linha digitável");
   });
@@ -272,6 +273,7 @@ describe("Cobrança com QR Code: resposta do banco", () => {
       "O vencimento no código de barras é diferente do pedido",
       "O valor no código de barras (R$ 50,00) é diferente do pedido (R$ 60,00)",
       "O código de conferência (CRC) do Pix copia e cola não confere",
+      "O valor do Pix copia e cola (R$ 50,00) é diferente do pedido (R$ 60,00)",
     ]);
     expect(boletoRegistrationIssues({ codigoBarras: "" }, { amountCents: 5000, dueDate: "2024-12-11" })).toEqual(["A linha digitável não tem os 47 dígitos esperados"]);
   });
@@ -310,6 +312,8 @@ describe("Cobrança com QR Code: cliente HTTP contra um servidor local com mTLS"
   let reply: { status: number; body: unknown } = { status: 200, body: MANUAL_RESPONSE };
   /** Como o portão de acesso recusa o Authorization que não confere (status, cabeçalhos e corpo; `echo` devolve o pedido). */
   let deny: { status: number; headers: Record<string, string>; body: string; echo?: boolean } = { status: 401, headers: { "content-type": "application/json" }, body: '{"message":"Invalid token"}' };
+  /** Derruba a conexão depois de receber o pedido inteiro (sem responder). */
+  let drop = false;
 
   beforeAll(async () => {
     srv = createServer({ key: server.keyPem, cert: server.certPem, requestCert: true, rejectUnauthorized: false }, (req, res) => {
@@ -317,6 +321,7 @@ describe("Cobrança com QR Code: cliente HTTP contra um servidor local com mTLS"
       req.on("data", (c: Buffer) => (body += c.toString()));
       req.on("end", () => {
         seen.push({ path: req.url, auth: req.headers.authorization, contentType: req.headers["content-type"], userAgent: req.headers["user-agent"], body });
+        if (drop) return void req.socket.destroy();
         const peer = (req.socket as TLSSocket).getPeerCertificate();
         if (!peer?.fingerprint256 || peer.fingerprint256 !== expected) return void res.writeHead(401, { "content-type": "application/json" }).end('{"message":"SSL with client authentication is required"}');
         if (req.headers.authorization !== accepts) return void res.writeHead(deny.status, deny.headers).end(deny.echo ? body : deny.body);
@@ -329,6 +334,7 @@ describe("Cobrança com QR Code: cliente HTTP contra um servidor local com mTLS"
   afterAll(() => new Promise<void>((resolve) => srv.close(() => resolve())));
   beforeEach(() => {
     resetAuthSchemeForTests();
+    drop = false;
     deny = { status: 401, headers: { "content-type": "application/json" }, body: '{"message":"Invalid token"}' };
     seen = [];
     accepts = "tok-1";
@@ -475,7 +481,42 @@ describe("Cobrança com QR Code: cliente HTTP contra um servidor local com mTLS"
     reply = { status: 400, body: { listaErros: [{ codigoErro: "CBTT0114", descricaoErro: "ACESSO A NEGOCIACAO NAO AUTORIZADO" }] } };
     await expect(registerBoleto(deps(), SANDBOX_REQUEST)).rejects.toMatchObject({ code: "resposta", status: 400, message: "O Bradesco recusou (400): CBTT0114 - ACESSO A NEGOCIACAO NAO AUTORIZADO" });
     reply = { status: 200, body: { statusHttp: 422, mensagem: "Dados inconsistentes" } };
-    await expect(registerBoleto(deps(), SANDBOX_REQUEST)).rejects.toMatchObject({ code: "resposta", message: "O Bradesco recusou (422): Dados inconsistentes" });
+    const declared = await registerBoleto(deps(), SANDBOX_REQUEST).catch((e: unknown) => e);
+    expect(declared).toMatchObject({ code: "resposta", status: 422, message: "O Bradesco recusou (422): Dados inconsistentes" });
+    expect(declared).not.toBeInstanceOf(BradescoUncertainError);
+  });
+
+  it("registro sem resposta conclusiva vira dúvida (nunca repetir às cegas): erro 5xx, sucesso sem o boleto e conexão que cai depois do envio", async () => {
+    reply = { status: 500, body: { mensagem: "Erro inesperado na solicitação" } };
+    const e500 = await registerBoleto(deps(), SANDBOX_REQUEST).catch((e: unknown) => e);
+    expect(e500).toBeInstanceOf(BradescoUncertainError);
+    expect(e500).toMatchObject({ code: "resposta", status: 500, requestSent: true, message: "O Bradesco respondeu com erro (500) ao pedido de registro." });
+
+    reply = { status: 200, body: { statusHttp: 200, mensagem: "Operação realizada com sucesso" } };
+    const empty = await registerBoleto(deps(), SANDBOX_REQUEST).catch((e: unknown) => e);
+    expect(empty).toBeInstanceOf(BradescoUncertainError);
+    expect((empty as Error).message).toContain("sem a linha digitável");
+
+    drop = true;
+    seen = [];
+    const tokens: boolean[] = [];
+    const dropped = await registerBoleto(deps(tokens), SANDBOX_REQUEST).catch((e: unknown) => e);
+    expect(dropped).toBeInstanceOf(BradescoUncertainError);
+    expect(dropped).toMatchObject({ code: "rede", requestSent: true, message: "A conexão com o Bradesco caiu depois do envio do pedido, sem resposta." });
+    // O pedido chegou ao servidor uma vez só: o INTEROS não repete o registro.
+    expect(seen).toHaveLength(1);
+    expect(tokens).toEqual([false]);
+  });
+
+  it("conexão recusada (nada enviado): erro de rede comum, sem dúvida sobre o registro", async () => {
+    const closed = createServer();
+    await new Promise<void>((resolve) => closed.listen(0, "127.0.0.1", resolve));
+    const port = (closed.address() as AddressInfo).port;
+    await new Promise<void>((resolve) => closed.close(() => resolve()));
+    const error = await registerBoleto({ ...deps(), baseUrl: `https://localhost:${port}` }, SANDBOX_REQUEST).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(BradescoError);
+    expect(error).not.toBeInstanceOf(BradescoUncertainError);
+    expect(error).toMatchObject({ code: "rede", requestSent: false });
   });
 
   it("certificado que o servidor não reconhece: erro de certificado, sem repetir com outro token", async () => {

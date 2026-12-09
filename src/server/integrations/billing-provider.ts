@@ -9,6 +9,9 @@ import "server-only";
  * CONTRATO DO ADAPTADOR REAL (a implementar quando o provedor for definido — ver docs/arquitetura.md):
  *   createCharge(billing, client)  → POST no provedor; devolve { externalId, status, paymentUrl, boleto?, pix? }.
  *                                    Chamado por `generateBillings` (e pela extensão do plano) SÓ quando conectado.
+ *                                    Recusa (nada criado): lança Error com o motivo. Sem saber se criou: lança
+ *                                    ChargeUncertainError (não repetir sem conferir). Criou, mas a conferência do
+ *                                    INTEROS falhou: devolve `problems`, sem os dados do boleto.
  *   getChargeStatus(billing)       → GET do status; usado pela varredura `conciliacao_bancaria`.
  *   getChargeDetail?(billing)      → opcional: status + valor/data do pagamento (conciliação precisa; sem ele a
  *                                    conciliação usa o valor da cobrança e a data de hoje).
@@ -37,8 +40,26 @@ export interface ChargeResult {
   /** Dados do boleto/PIX devolvidos pelo provedor (linha digitável, PDF, copia-e-cola). */
   boleto?: BillingBoleto;
   pix?: { copiaECola?: string; qrCodeUrl?: string };
-  /** Orientação ao usuário no modo manual. */
+  /** Orientação ao usuário (modo manual, ou o que fazer quando há `problems`). */
   instructions?: string;
+  /**
+   * O provedor criou a cobrança, mas a conferência do INTEROS achou diferenças (valor, vencimento, conta, dígitos): os
+   * dados do boleto não vêm (nada vai ao cliente) e o Financeiro confere no provedor pelo `externalId`.
+   */
+  problems?: string[];
+  /** Avisos que não impedem o uso (ex.: boleto sem QR Code Pix). */
+  warnings?: string[];
+}
+
+/**
+ * Não se sabe se a cobrança foi criada no provedor (a conexão caiu depois do envio, erro do provedor no meio): NÃO
+ * emitir de novo, nem à mão, antes de conferir no provedor — outra tentativa pode cobrar o cliente em dobro.
+ */
+export class ChargeUncertainError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "ChargeUncertainError";
+  }
 }
 
 /** Detalhe do pagamento no provedor (conciliação). */
