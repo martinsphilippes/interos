@@ -203,8 +203,10 @@ describe("repositório real", () => {
   // Bradesco (parte 1): + 3 actions em Integrações (enviar e remover o certificado, salvar a chave Pix).
   // Bradesco (parte 2a): + 2 actions (gerar o certificado de homologação, testar a conexão).
   // Bradesco (parte 2b-1): + 2 actions (salvar os dados do contrato de cobrança, emitir o boleto de teste).
-  it("inventário: 119 páginas (11 isentas; 11 do Portal do Contador), 410 funções 'use server' (4 isentas; 10 do portal), 43 handlers de API (24 isentos)", () => {
-    expect(report.totals).toMatchObject({ pages: 119, pagesExempt: 11, serverFunctions: 410, serverFunctionsExempt: 4, apiHandlers: 43, apiExempt: 24, portalPages: 11, portalServerFunctions: 10 });
+  // Senha sem e-mail no Portal do Contador: + 2 actions (definir a senha provisória na Administração › Parceiros; criar
+  // ou trocar a própria senha no portal).
+  it("inventário: 119 páginas (11 isentas; 11 do Portal do Contador), 412 funções 'use server' (4 isentas; 11 do portal), 43 handlers de API (24 isentos)", () => {
+    expect(report.totals).toMatchObject({ pages: 119, pagesExempt: 11, serverFunctions: 412, serverFunctionsExempt: 4, apiHandlers: 43, apiExempt: 24, portalPages: 11, portalServerFunctions: 11 });
   });
 
   it("categorias estruturais zeradas: toda página/função/rota tem dono, toda chave existe, todo guard aponta para função, nenhum público trocado", () => {

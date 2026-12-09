@@ -548,6 +548,8 @@ export const EVENT_TYPES = [
   "partner.user_activated",
   "partner.membership_changed",
   "partner.membership_ended",
+  "partner.password_set",
+  "partner.password_changed",
   "partner.client_link_created",
   "partner.client_link_changed",
   "partner.client_link_ended",

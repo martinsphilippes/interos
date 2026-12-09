@@ -223,6 +223,7 @@ describe("lista travada × catálogo", () => {
       "admin.parceiros.equipe.convidar",
       "admin.parceiros.equipe.desligar",
       "admin.parceiros.equipe.editar",
+      "admin.parceiros.equipe.senha",
       "admin.parceiros.solicitacoes.decidir",
       "admin.parceiros.submodulos.editar",
       "admin.usuarios.alterar-papel",

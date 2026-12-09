@@ -37,10 +37,12 @@ import {
 } from "@/domain/partners/types";
 import { TEAM_STATUSES, inviteMessage, normalizeEmail, normalizeSubmoduleSelection, teamViolations, type TeamChange, type TeamMemberState } from "@/domain/partners/team";
 import { DEFAULT_LICENSE_WINDOW_DAYS, LICENSE_WINDOW_MAX_DAYS, LICENSE_WINDOW_MIN_DAYS } from "@/domain/partners/licenses";
+import { passwordProblem } from "@/domain/partners/password";
 import { FieldValue, autoId, docdb, type Transaction } from "../docdb";
 import { ORG_ID, col, create, getById, list, nowIso, txGetOwn, txList, update } from "../db";
 import { AuthAdminError, authAdmin } from "../auth/auth-admin";
 import { BusinessError } from "../auth/error-classes";
+import { checkPassword } from "../auth/supabase-identity";
 import { emitEvent } from "../events";
 import { sendOrRecord, type SendOrRecordResult } from "../integrations/communications";
 import { resolvePortalBaseUrl } from "../portal/service";
@@ -446,6 +448,83 @@ export async function resendPartnerInvite(officeId: string, partnerUserId: strin
     payload: { partnerUserId, delivery: sent.delivery },
   });
   return { delivery: sent.delivery, manualUrl: sent.manualUrl };
+}
+
+// ---------------------------------------------------------------------------
+// Senha sem e-mail: provisória definida pela Intercert e troca pela própria pessoa (src/domain/partners/password.ts)
+// ---------------------------------------------------------------------------
+
+const AUTH_UNAVAILABLE = "Serviço de autenticação indisponível. Tente novamente em alguns minutos.";
+const TOO_MANY_ATTEMPTS = "Muitas tentativas. Aguarde alguns minutos e tente novamente.";
+
+/**
+ * Senha provisória definida pela Intercert (Administração › Parceiros › Equipe › "Definir senha"), para o primeiro
+ * acesso sem depender de e-mail. Grava no Supabase Auth, encerra as sessões abertas da pessoa e liga a troca
+ * obrigatória: no próximo acesso o portal só mostra "Crie sua senha", e quem definiu não fica sabendo a senha final.
+ * Só para quem está na equipe deste escritório (ativo ou convidado) e com o acesso ligado.
+ */
+export async function setPartnerMemberPassword(officeId: string, partnerUserId: string, password: string, actor: PartnerActor): Promise<{ name: string; email: string }> {
+  const problem = passwordProblem(password);
+  if (problem) throw new BusinessError(problem);
+  const office = await loadOffice(officeId);
+  const membership = await getById<PartnerMembership>(COLLECTIONS.partnerMemberships, membershipId(officeId, partnerUserId));
+  if (!membership || membership.officeId !== officeId || !TEAM_STATUSES.includes(membership.status)) throw new BusinessError("Pessoa não encontrada na equipe deste escritório.");
+  const person = await getById<PartnerUser>(COLLECTIONS.partnerUsers, partnerUserId);
+  if (!person) throw new BusinessError("Pessoa não encontrada.");
+  if (person.active !== true) throw new BusinessError("O acesso desta pessoa está desligado: convide-a de novo para religar.");
+  // A troca obrigatória entra ANTES da senha: nunca há um instante em que a provisória vale sem ela. Se a gravação da
+  // senha falhar, a marca volta ao que era.
+  await update<PartnerUser>(COLLECTIONS.partnerUsers, partnerUserId, { mustChangePassword: true });
+  try {
+    await authAdmin.updateUser(partnerUserId, { password });
+  } catch (error) {
+    if (person.mustChangePassword !== true) await update<PartnerUser>(COLLECTIONS.partnerUsers, partnerUserId, { mustChangePassword: false }).catch(() => undefined);
+    throw error;
+  }
+  await update<PartnerUser>(COLLECTIONS.partnerUsers, partnerUserId, { passwordSetAt: nowIso(), passwordSetBy: actor.id });
+  await audit({
+    type: "partner.password_set",
+    actor,
+    office,
+    title: `Senha provisória definida para ${person.name}`,
+    description: `${person.email} · no primeiro acesso, a pessoa cria a própria senha`,
+    payload: { partnerUserId },
+  });
+  return { name: person.name, email: person.email };
+}
+
+/**
+ * A própria pessoa cria a senha (primeiro acesso, com a provisória da Intercert) ou troca a dela (Perfil e segurança, com
+ * a senha atual), sem e-mail. A senha atual é conferida no Supabase Auth; no primeiro acesso, a nova não pode ser a
+ * provisória. Gravar encerra todas as sessões da pessoa (inclusive a desta tela: quem chama reemite o cookie deste
+ * navegador) e desliga a troca obrigatória.
+ */
+export async function changeOwnPartnerPassword(person: PartnerUser, office: Pick<PartnerOffice, "id" | "name">, input: { password: string; currentPassword?: string }): Promise<void> {
+  const problem = passwordProblem(input.password);
+  if (problem) throw new BusinessError(problem);
+  const firstAccess = person.mustChangePassword === true;
+  if (firstAccess) {
+    const same = await checkPassword(person.email, input.password);
+    if (same === "confere") throw new BusinessError("Escolha uma senha diferente da senha provisória.");
+    if (same === "limite") throw new BusinessError(TOO_MANY_ATTEMPTS);
+    if (same === "indisponivel") throw new BusinessError(AUTH_UNAVAILABLE);
+  } else {
+    if (!input.currentPassword) throw new BusinessError("Informe a senha atual.");
+    if (input.currentPassword === input.password) throw new BusinessError("A nova senha precisa ser diferente da atual.");
+    const current = await checkPassword(person.email, input.currentPassword);
+    if (current === "nao-confere") throw new BusinessError("Senha atual incorreta.");
+    if (current === "limite") throw new BusinessError(TOO_MANY_ATTEMPTS);
+    if (current === "indisponivel") throw new BusinessError(AUTH_UNAVAILABLE);
+  }
+  await authAdmin.updateUser(person.id, { password: input.password });
+  await update<PartnerUser>(COLLECTIONS.partnerUsers, person.id, { mustChangePassword: false, passwordChangedAt: nowIso() });
+  await audit({
+    type: "partner.password_changed",
+    actor: { kind: "parceiro", id: person.id, name: person.name },
+    office,
+    title: firstAccess ? `${person.name} criou a própria senha (primeiro acesso)` : `${person.name} trocou a senha`,
+    payload: { partnerUserId: person.id, firstAccess },
+  });
 }
 
 /** Muda a função (P1: o escritório ativo não fica sem responsável; P2: ninguém muda a própria função pelo portal). */

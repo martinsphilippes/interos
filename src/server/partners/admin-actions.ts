@@ -18,6 +18,7 @@ import {
   endPartnerMembership,
   invitePartnerMember,
   resendPartnerInvite,
+  setPartnerMemberPassword,
   setPartnerOfficeSubmodules,
   updatePartnerClientLink,
   updatePartnerOffice,
@@ -99,7 +100,7 @@ export async function updatePartnerSubmodulesAction(input: unknown): Promise<Act
 
 const memberSchema = z.object({ officeId: id, partnerUserId: id });
 
-export async function invitePartnerMemberAction(input: unknown): Promise<ActionResult<{ delivery: string; manualUrl: string | null }>> {
+export async function invitePartnerMemberAction(input: unknown): Promise<ActionResult<{ delivery: string; manualUrl: string | null; partnerUserId: string }>> {
   try {
     const user = await requirePermission("admin.parceiros.equipe.convidar");
     const data = z
@@ -107,7 +108,8 @@ export async function invitePartnerMemberAction(input: unknown): Promise<ActionR
       .parse(input);
     const outcome = await invitePartnerMember(data, actorOf(user));
     revalidateOffice(data.officeId);
-    return { ok: true, data: { delivery: outcome.delivery, manualUrl: outcome.manualUrl } };
+    // partnerUserId: a tela já abre a senha provisória da pessoa convidada (primeiro acesso sem e-mail).
+    return { ok: true, data: { delivery: outcome.delivery, manualUrl: outcome.manualUrl, partnerUserId: outcome.partnerUserId } };
   } catch (error) {
     return failAction(error, "Não foi possível convidar a pessoa", "parceiros");
   }
@@ -122,6 +124,22 @@ export async function resendPartnerInviteAction(input: unknown): Promise<ActionR
     return { ok: true, data: sent };
   } catch (error) {
     return failAction(error, "Não foi possível reenviar o convite", "parceiros");
+  }
+}
+
+/**
+ * Senha provisória da pessoa (primeiro acesso sem e-mail): a Intercert entrega a senha à pessoa, que cria a própria no
+ * primeiro acesso. As regras (equipe, pessoa ativa, troca obrigatória, sessões encerradas) ficam no serviço.
+ */
+export async function setPartnerMemberPasswordAction(input: unknown): Promise<ActionResult<null>> {
+  try {
+    const user = await requirePermission("admin.parceiros.equipe.senha");
+    const data = memberSchema.extend({ password: z.string().max(200) }).parse(input);
+    await setPartnerMemberPassword(data.officeId, data.partnerUserId, data.password, actorOf(user));
+    revalidateOffice(data.officeId);
+    return { ok: true, data: null };
+  } catch (error) {
+    return failAction(error, "Não foi possível definir a senha", "parceiros");
   }
 }
 

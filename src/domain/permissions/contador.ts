@@ -216,13 +216,24 @@ export const CONTADOR = {
       key: "contador.perfil",
       module: "contador",
       label: "Perfil e segurança",
-      description: "Dados da pessoa, escritório e função ativos, troca de senha (pelo e-mail do Supabase Auth) e saída.",
+      description: "Dados da pessoa, escritório e função ativos, troca de senha (na própria tela, com a senha atual) e saída.",
       routes: ["/portal-contador/perfil"],
       submodule: "escritorio",
       portalNav: { group: "configuracoes", order: 1, icon: "UserCog" },
       rule: "all",
       sections: [],
-      actions: [],
+      actions: [
+        {
+          key: "contador.perfil.senha",
+          label: "Criar a própria senha (primeiro acesso com senha provisória) ou trocá-la",
+          verb: "senha",
+          // Não grava dado do escritório, só a senha da própria pessoa: vale também para a função consulta. É a única
+          // ação liberada enquanto a senha provisória não foi trocada (requirePortalPermission).
+          rule: "all",
+          mutation: false,
+          guards: ["src/server/accountant-portal/password-actions.ts#savePortalPasswordAction"],
+        },
+      ],
       scope: null,
     },
   ],

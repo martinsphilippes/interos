@@ -1090,6 +1090,17 @@ que segue abaixo); cada submódulo entra num PR próprio, na ordem de D13.
   quem convidou) com o caminho de `/ativar-conta` — nenhum segredo no link. A primeira entrada (e a troca de escritório)
   aceita o convite: vínculo convidado → ativo, evento `partner.user_activated`. Desligar a pessoa do último escritório
   desativa a pessoa e o login (sessões encerradas em `partner_users`); convidar de novo religa.
+- **Senha sem e-mail** (`src/domain/partners/password.ts`): na ficha do escritório, "Definir senha" (chave
+  `admin.parceiros.equipe.senha`, travada no acesso rápido) grava uma senha provisória no login (`authAdmin.updateUser`,
+  que encerra as sessões da pessoa), liga `partner_users.mustChangePassword` e mostra a mensagem pronta (link de entrada,
+  e-mail e senha) para mandar por WhatsApp; ao convidar pela administração, a janela já abre com uma senha sorteada.
+  Com a marca ligada, o layout do portal só mostra "Crie sua senha" e `requirePortalPermission` /
+  `requirePortalApiPermission` recusam tudo menos `contador.perfil.senha`. `savePortalPasswordAction` grava a senha da
+  própria pessoa: no primeiro acesso, a nova não pode ser a provisória; depois, em Perfil e segurança, exige a senha
+  atual. A conferência é no próprio Supabase Auth (`checkPassword`, grant password no servidor; a senha não vai para log
+  nem para eventos). Gravar encerra todas as sessões da pessoa e reemite o cookie deste navegador para ela seguir.
+  Eventos `partner.password_set` e `partner.password_changed` no histórico do escritório. "Ativar minha conta" (e-mail
+  do Supabase) continua valendo para quem tiver o e-mail funcionando.
 - **Equipe** (`/portal-contador/equipe`): todos veem quem tem acesso (nome, e-mail, função, situação e as datas do
   vínculo — nunca a atividade da pessoa em outros escritórios); só o responsável convida, muda a função, reenvia o
   convite e desliga (D-A1), sempre no escritório da sessão, com no máximo `PORTAL_INVITES_PER_DAY` (20) convites e
