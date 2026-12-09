@@ -8,14 +8,18 @@
  * - a sessão do link é aberta uma vez (se o Supabase disser que ela acabou, "link inválido"); resposta da gravação
  *   perdida + "igual à atual" com a MESMA senha = senha gravada (com outra, é recusa);
  * - senha gravada sem entrada concluída deixa a marca de corte pendente neste navegador (uma por pessoa): a próxima
- *   entrada da mesma pessoa (e só dela) pede o corte e apaga a marca; um 409 também a apaga (o corte já existe).
+ *   entrada da mesma pessoa (e só dela) pede o corte e apaga a marca; um 409 também a apaga (o corte já existe);
+ * - mensagens: erro do lado do Supabase (5xx, ex.: o SMTP recusou o envio) não aparece como "sem conexão" — essa fica
+ *   para quando nenhuma resposta chegou.
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const discardSupabaseSession = vi.fn(async () => undefined);
 vi.mock("@/lib/supabase/client", () => ({ discardSupabaseSession, getSupabaseBrowser: vi.fn() }));
 
-const { establishSession, completePasswordReset, SessionError, tokenSubject } = await import("@/components/auth/session-client");
+const { establishSession, completePasswordReset, SessionError, tokenSubject, authErrorMessage, authUnavailable, passwordEmailError } = await import(
+  "@/components/auth/session-client"
+);
 const { AuthApiError, AuthRetryableFetchError } = await import("@supabase/supabase-js");
 
 const posted: Record<string, unknown>[] = [];
@@ -315,5 +319,46 @@ describe("corte pendente neste navegador", () => {
     await expect(completePasswordReset(fakeAuth() as never, link, "senha-nova-1", { saved: false })).rejects.toThrow("erro 503");
     await establishSession(jwt({ sub: "pessoa-1" }));
     expect(posted.at(-1)).not.toHaveProperty("revokeOtherSessions");
+  });
+});
+
+describe("mensagens de erro do Supabase Auth", () => {
+  const SEND_FAILED = "Não foi possível enviar o e-mail agora. Tente de novo em alguns minutos; se continuar, avise a Intercert.";
+  const SERVER_FAILED = "O servidor de autenticação teve um problema. Tente de novo em alguns minutos.";
+  const NO_CONNECTION = "Sem conexão com o servidor de autenticação.";
+
+  it("o Supabase respondeu com erro do lado dele (5xx, ex.: o Gmail recusou o login do SMTP): falha do servidor, não 'sem conexão'", () => {
+    // O supabase-js em uso entrega o 500 como AuthRetryableFetchError, o mesmo tipo da falta de rede.
+    const smtp = new AuthRetryableFetchError("Error sending recovery email", 500);
+    expect(authUnavailable(smtp)).toBe("servidor");
+    expect(passwordEmailError(smtp)).toBe(SEND_FAILED);
+    expect(authErrorMessage(smtp)).toBe(SERVER_FAILED);
+    expect(authErrorMessage(new AuthRetryableFetchError("Service Unavailable", 503), "Não foi possível definir a senha.")).toBe(SERVER_FAILED);
+    // Versões antigas entregavam o 500 como AuthApiError: mesma leitura.
+    expect(authUnavailable(new AuthApiError("Error sending recovery email", 500, "unexpected_failure"))).toBe("servidor");
+  });
+
+  it("nenhuma resposta chegou (rede, bloqueio): 'sem conexão'", () => {
+    const offline = new AuthRetryableFetchError("Failed to fetch", 0);
+    expect(authUnavailable(offline)).toBe("sem_conexao");
+    expect(passwordEmailError(offline)).toBe(NO_CONNECTION);
+    expect(authErrorMessage(offline)).toBe(NO_CONNECTION);
+  });
+
+  it("pedido do e-mail de senha: formato e limite aparecem; o resto é resposta neutra (não revela se o e-mail existe)", () => {
+    expect(passwordEmailError(new AuthApiError("Invalid email", 400, "email_address_invalid"))).toBe("Informe um e-mail válido.");
+    expect(passwordEmailError(new AuthApiError("Rate limit exceeded", 429, "over_email_send_rate_limit"))).toBe(
+      "Muitas tentativas. Aguarde alguns minutos e tente novamente.",
+    );
+    expect(passwordEmailError(new AuthApiError("User not found", 404, "user_not_found"))).toBeNull();
+    expect(passwordEmailError(new Error("qualquer outra coisa"))).toBeNull();
+    expect(passwordEmailError(undefined)).toBeNull();
+  });
+
+  it("erros conhecidos continuam com a mensagem própria; o resto cai no texto da tela", () => {
+    expect(authErrorMessage(new AuthApiError("Invalid login credentials", 400, "invalid_credentials"))).toBe("E-mail ou senha inválidos.");
+    expect(authErrorMessage(new AuthApiError("Rate limit", 429, "over_request_rate_limit"))).toBe("Muitas tentativas. Aguarde alguns minutos e tente novamente.");
+    expect(authErrorMessage(new AuthApiError("Bad request", 400, "algo_novo"), "Texto da tela.")).toBe("Texto da tela.");
+    expect(authUnavailable(new AuthApiError("Bad request", 400, "algo_novo"))).toBeNull();
   });
 });

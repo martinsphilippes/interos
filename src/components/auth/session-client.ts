@@ -126,6 +126,40 @@ export function readAuthFragment(): { accessToken?: string; refreshToken?: strin
   };
 }
 
+const NO_CONNECTION = "Sem conexão com o servidor de autenticação.";
+const RATE_LIMITED = "Muitas tentativas. Aguarde alguns minutos e tente novamente.";
+
+/**
+ * O Supabase Auth não atendeu: "sem_conexao" quando nenhuma resposta chegou (rede, DNS, bloqueio do navegador) e
+ * "servidor" quando ele respondeu com erro do lado dele (5xx — ex.: o provedor de e-mail recusou o login do SMTP). O
+ * supabase-js em uso entrega os dois como AuthRetryableFetchError (o 500 inclusive); só o status os separa.
+ */
+export function authUnavailable(error: unknown): "sem_conexao" | "servidor" | null {
+  const e = (error ?? {}) as { status?: number; name?: string };
+  if (typeof e.status === "number" && e.status >= 500) return "servidor";
+  if (e.status === 0 || e.name === "AuthRetryableFetchError") return "sem_conexao";
+  return null;
+}
+
+/**
+ * Erro a mostrar no pedido do e-mail de senha ("Esqueci minha senha", "Ativar minha conta"); null = resposta neutra
+ * (e-mail inexistente e demais). A falha do envio aparece: o Supabase só tenta enviar para e-mail cadastrado, então quem
+ * chama a API direto já distingue os dois casos pelo 500 — esconder aqui só deixaria a pessoa esperando um e-mail que
+ * não sai.
+ */
+export function passwordEmailError(error: unknown): string | null {
+  const e = (error ?? {}) as { code?: string; status?: number };
+  if (e.code === "validation_failed" || e.code === "email_address_invalid") return "Informe um e-mail válido.";
+  if (e.code === "over_email_send_rate_limit" || e.code === "over_request_rate_limit" || e.status === 429) return RATE_LIMITED;
+  switch (authUnavailable(error)) {
+    case "servidor":
+      return "Não foi possível enviar o e-mail agora. Tente de novo em alguns minutos; se continuar, avise a Intercert.";
+    case "sem_conexao":
+      return NO_CONNECTION;
+  }
+  return null;
+}
+
 /** Mensagem amigável para os erros do Supabase Auth (AuthApiError.code / status). */
 export function authErrorMessage(error: unknown, fallback = "Não foi possível entrar. Tente novamente."): string {
   if (error instanceof SessionError) return error.message;
@@ -139,7 +173,7 @@ export function authErrorMessage(error: unknown, fallback = "Não foi possível 
       return "E-mail ainda não confirmado. Fale com o administrador.";
     case "over_request_rate_limit":
     case "over_email_send_rate_limit":
-      return "Muitas tentativas. Aguarde alguns minutos e tente novamente.";
+      return RATE_LIMITED;
     case "weak_password":
       return "Senha fraca: use pelo menos 8 caracteres, misturando letras e números.";
     case "same_password":
@@ -147,7 +181,12 @@ export function authErrorMessage(error: unknown, fallback = "Não foi possível 
     case "validation_failed":
       return "Informe um e-mail válido.";
   }
-  if (e.name === "AuthRetryableFetchError" || e.status === 0) return "Sem conexão com o servidor de autenticação.";
+  switch (authUnavailable(e)) {
+    case "servidor":
+      return "O servidor de autenticação teve um problema. Tente de novo em alguns minutos.";
+    case "sem_conexao":
+      return NO_CONNECTION;
+  }
   if (e.message?.includes("Configuração do Supabase")) return "Configuração do Supabase ausente neste ambiente.";
   return fallback;
 }
