@@ -6,6 +6,7 @@ import { can } from "@/server/auth/session";
 import { getBradescoAdminSummary } from "@/server/integrations/bradesco/store";
 import QRCode from "qrcode";
 import { BOLETO_SPECIES, boletoRegistrationIssues, type BankCallAttempt, type BankCallDiagnostic, type BankIssueTest } from "@/domain/bradesco-cobranca";
+import { TITLE_TEST_API_LABELS, type BankTitlesTest } from "@/domain/bradesco-titulos";
 import { formatCurrency, formatDate, formatDateKey, formatDateTime } from "@/lib/format";
 import { CopyLine } from "@/components/conversations/channel-connect";
 import { Badge } from "@/components/ui/badge";
@@ -19,6 +20,7 @@ import {
   BradescoPublicCertificateDownload,
   BradescoRemoveCertificate,
   BradescoTestConnection,
+  BradescoTitlesTestButton,
   CertificateSeal,
 } from "./bradesco-actions";
 
@@ -184,6 +186,13 @@ export async function BradescoPanel({ user }: { user: CurrentUser }) {
             </div>
           ) : null}
           {s.lastIssueTest ? <IssueTestResult test={s.lastIssueTest} /> : null}
+          {canTest && s.environment === "homologacao" && cert?.opens && s.testableApis.includes("cobranca") ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <BradescoTitlesTestButton />
+              <span className="text-xs text-muted">Manda ao ambiente de testes do Bradesco os exemplos da documentação dele para consultar um boleto, listar os boletos pagos e dar baixa (cancelar). Dados fictícios: nada de verdade é consultado nem cancelado.</span>
+            </div>
+          ) : null}
+          {s.lastTitlesTest ? <TitlesTestResult test={s.lastTitlesTest} /> : null}
         </section>
 
         <section aria-labelledby="bradesco-secao-pix" className="flex flex-col gap-2">
@@ -257,6 +266,35 @@ async function IssueTestResult({ test }: { test: BankIssueTest }) {
           ) : null}
         </div>
       ) : null}
+    </div>
+  );
+}
+
+/** Resultado do último «Testar consulta, lista e baixa»: cada operação, o que o banco respondeu e, na recusa, o detalhe. */
+function TitlesTestResult({ test }: { test: BankTitlesTest }) {
+  const failed = test.results.filter((r) => !r.ok).length;
+  return (
+    <div className="flex flex-col gap-2 rounded-lg border border-border p-3 text-sm">
+      <p className="flex flex-wrap items-center gap-2">
+        <span className="font-medium">Último teste da consulta, lista e baixa</span>
+        <Badge variant={failed ? "danger" : "success"}>{failed ? `${failed} recusada(s)` : "Todas responderam"}</Badge>
+        <span className="text-xs text-muted">
+          {formatDateTime(test.at)} · {test.byName} · exemplos de teste do Bradesco
+        </span>
+      </p>
+      <ul className="flex flex-col gap-2 text-xs">
+        {test.results.map((r) => (
+          <li key={r.api} className="flex min-w-0 flex-col gap-1">
+            <span className="flex items-start gap-1.5">
+              <span className="mt-0.5 shrink-0">{r.ok ? STATUS_ICON.ok : STATUS_ICON.atencao}</span>
+              <span className="min-w-0 break-words">
+                <span className="font-medium">{TITLE_TEST_API_LABELS[r.api]}:</span> {r.message}
+              </span>
+            </span>
+            {r.diagnostic ? <CallDiagnostic diagnostic={r.diagnostic} /> : null}
+          </li>
+        ))}
+      </ul>
     </div>
   );
 }

@@ -2,7 +2,8 @@
 /**
  * Server Actions do Bradesco em Administração › Integrações (docs/integracao-bradesco.md, partes 1, 2a e 2b): enviar,
  * gerar (homologação) e remover o certificado digital, salvar a chave Pix, testar a conexão (token com mTLS), salvar
- * os dados do contrato de cobrança e emitir o boleto de teste (homologação).
+ * os dados do contrato de cobrança, emitir o boleto de teste e testar a consulta, a lista de pagos e a baixa
+ * (homologação).
  * Padrão: requirePermission → leitura/validação → serviço. A resposta nunca traz a chave privada, a senha nem o token.
  */
 import { revalidatePath } from "next/cache";
@@ -11,6 +12,7 @@ import { BusinessError } from "@/server/auth/error-classes";
 import type { ActionResult, CurrentUser, UserRef } from "@/domain/types";
 import type { BankConnectionTest, PixKeyType } from "@/domain/banking";
 import type { BankIssueTest } from "@/domain/bradesco-cobranca";
+import type { BankTitlesTest } from "@/domain/bradesco-titulos";
 import { certificateFromText, isPublicCertificateOnly, MAX_CERTIFICATE_BYTES, PUBLIC_ONLY_MESSAGE, type CertificateUpload } from "./certificate";
 import {
   generateBradescoHomologCertificate,
@@ -20,6 +22,7 @@ import {
   saveBradescoCollectionSettings,
   saveBradescoPixKey,
   testBradescoConnection,
+  testBradescoTitleApis,
   type CollectionSettingsInput,
 } from "./store";
 
@@ -150,5 +153,17 @@ export async function issueBradescoTestBoletoAction(): Promise<ActionResult<Bank
     return { ok: true, data: result };
   } catch (error) {
     return failAction(error, "Não foi possível emitir o boleto de teste", "bradesco");
+  }
+}
+
+/** «Testar consulta, lista e baixa»: exemplos do Bradesco no sandbox para as operações depois do registro (só em homologação). */
+export async function testBradescoTitleApisAction(): Promise<ActionResult<BankTitlesTest>> {
+  try {
+    const user = await requirePermission("admin.integracoes.bradesco-testar");
+    const result = await testBradescoTitleApis(actor(user));
+    revalidatePath(PAGE);
+    return { ok: true, data: result };
+  } catch (error) {
+    return failAction(error, "Não foi possível testar a consulta, a lista e a baixa", "bradesco");
   }
 }

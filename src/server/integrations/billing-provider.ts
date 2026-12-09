@@ -69,6 +69,8 @@ export interface ChargeDetail {
   paidAt?: string;
   /** Id do pagamento no provedor (deduplicação); ausente = usa o externalId da cobrança. */
   externalPaymentId?: string;
+  /** Situação como o provedor descreve (para quem opera, ex.: "A VENCER / VENCIDO"). */
+  providerStatus?: string;
 }
 
 /** Pagamento informado por um evento do provedor (webhook). */
@@ -96,6 +98,8 @@ export interface WebhookResult {
 export interface CancelChargeResult {
   ok: boolean;
   message?: string;
+  /** O provedor diz que a cobrança já foi paga (ou tem pagamento em processamento): não cancelar — registrar o pagamento ou esperar a confirmação. */
+  alreadyPaid?: boolean;
 }
 
 export interface BillingProvider {

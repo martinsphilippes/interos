@@ -9,6 +9,8 @@
  *   "Bearer"), token novo depois de recusa de acesso (401 ou 403 sem motivo de negócio), recusa com a mensagem do
  *   banco e o diagnóstico da recusa (tentativas, cabeçalhos sem cookies e começo do corpo, nunca o token; o eco do
  *   pedido só é marcado, sem guardar o corpo).
+ * - parte 2b-2b: consulta, lista de pagos (página a página) e baixa nos caminhos do manual; a baixa sem resposta
+ *   conclusiva vira dúvida (quem chama confere pela consulta), e o exemplo do sandbox chega ao banco sem reformatar.
  */
 import { createHash, X509Certificate } from "node:crypto";
 import { createServer, type Server } from "node:https";
@@ -39,7 +41,18 @@ import {
 } from "@/domain/bradesco-cobranca";
 import { readCertificate } from "@/server/integrations/bradesco/certificate";
 import { BradescoError, BradescoUncertainError } from "@/server/integrations/bradesco/client";
-import { cobrancaRequest, registerBoleto, registerBoletoPayload, resetAuthSchemeForTests, type CobrancaDeps } from "@/server/integrations/bradesco/cobranca";
+import { SANDBOX_TITLE_EXAMPLES } from "@/domain/bradesco-titulos";
+import {
+  cobrancaRequest,
+  consultTitle,
+  listPaidTitles,
+  listPaidTitlesPage,
+  registerBoleto,
+  registerBoletoPayload,
+  resetAuthSchemeForTests,
+  writeOffTitle,
+  type CobrancaDeps,
+} from "@/server/integrations/bradesco/cobranca";
 import { makeCert } from "./cert-fixtures";
 
 /** Resposta de exemplo do registro no manual v1.0.6 (campos usados pelo INTEROS; quebras de linha do PDF removidas). */
@@ -310,6 +323,8 @@ describe("Cobrança com QR Code: cliente HTTP contra um servidor local com mTLS"
   let accepts = "tok-1";
   /** Resposta do servidor quando o Authorization confere. */
   let reply: { status: number; body: unknown } = { status: 200, body: MANUAL_RESPONSE };
+  /** Respostas em sequência (uma por pedido aceito); vazia, vale `reply`. */
+  let replies: { status: number; body: unknown }[] = [];
   /** Como o portão de acesso recusa o Authorization que não confere (status, cabeçalhos e corpo; `echo` devolve o pedido). */
   let deny: { status: number; headers: Record<string, string>; body: string; echo?: boolean } = { status: 401, headers: { "content-type": "application/json" }, body: '{"message":"Invalid token"}' };
   /** Derruba a conexão depois de receber o pedido inteiro (sem responder). */
@@ -325,7 +340,8 @@ describe("Cobrança com QR Code: cliente HTTP contra um servidor local com mTLS"
         const peer = (req.socket as TLSSocket).getPeerCertificate();
         if (!peer?.fingerprint256 || peer.fingerprint256 !== expected) return void res.writeHead(401, { "content-type": "application/json" }).end('{"message":"SSL with client authentication is required"}');
         if (req.headers.authorization !== accepts) return void res.writeHead(deny.status, deny.headers).end(deny.echo ? body : deny.body);
-        res.writeHead(reply.status, { "content-type": "application/json" }).end(typeof reply.body === "string" ? reply.body : JSON.stringify(reply.body));
+        const r = replies.shift() ?? reply;
+        res.writeHead(r.status, { "content-type": "application/json" }).end(typeof r.body === "string" ? r.body : JSON.stringify(r.body));
       });
     });
     await new Promise<void>((resolve) => srv.listen(0, "127.0.0.1", resolve));
@@ -339,6 +355,7 @@ describe("Cobrança com QR Code: cliente HTTP contra um servidor local com mTLS"
     seen = [];
     accepts = "tok-1";
     reply = { status: 200, body: MANUAL_RESPONSE };
+    replies = [];
   });
 
   const deps = (tokens: boolean[] = []): CobrancaDeps => ({
@@ -526,5 +543,114 @@ describe("Cobrança com QR Code: cliente HTTP contra um servidor local com mTLS"
     await expect(registerBoleto({ ...deps(tokens), material: otherMaterial }, SANDBOX_REQUEST)).rejects.toMatchObject({ code: "certificado" });
     expect(tokens).toEqual([false]);
     expect(seen).toHaveLength(1);
+  });
+
+  // Parte 2b-2b: consulta, lista de pagos e baixa.
+  const CONSULTA_OK = { codStatus: 1, status: "A VENCER / VENCIDO", valMoeda: 6000, dataVencto: "20/06/2025", linhaDig: "23793.86101 90097.003934 24004.100004 3 11180000006000", snumero: "TESTEDEV" };
+  const listaPayload = (previous: number) => JSON.stringify({ ...JSON.parse(SANDBOX_TITLE_EXAMPLES.lista.body), paginaAnterior: previous });
+  /** Resposta HTTP 200 com uma página da lista de pagos. */
+  const paidPage = (pagina: number, more: boolean, nosso: number[]) => ({
+    status: 200,
+    body: {
+      status: 200,
+      pagina,
+      indMaisPagina: more ? "S" : "N",
+      titulos: nosso.map((n) => ({ nossoNumero: n, dataPagamento: "14062017", valorTitulo: 1000, valorPagamento: 1000, indicadorPagoQrCode: "N" })),
+    },
+  });
+
+  it("consulta: POST no caminho do manual com o exemplo do sandbox sem reformatar; lê a situação; recusa com a mensagem do banco", async () => {
+    reply = { status: 200, body: CONSULTA_OK };
+    const c = await consultTitle(deps(), SANDBOX_TITLE_EXAMPLES.consulta.body, SANDBOX_TITLE_EXAMPLES.consulta.nossoNumero);
+    expect(c).toMatchObject({ nossoNumero: "00970039324", statusCode: 1, situation: "aberto", amountCents: 6000, dueDate: "2025-06-20", seuNumero: "TESTEDEV" });
+    expect(seen).toHaveLength(1);
+    expect(seen[0]).toMatchObject({ path: COBRANCA_PATHS.consultar, auth: "tok-1", contentType: "application/json" });
+    expect(seen[0].body).toBe(SANDBOX_TITLE_EXAMPLES.consulta.body);
+
+    reply = { status: 400, body: { status: 400, mensagem: "Parâmetros informados inválidos", causa: "CBTT0552 - TITULO INEXISTENTE PARA O CONTRATO INFORMADO" } };
+    await expect(consultTitle(deps(), SANDBOX_TITLE_EXAMPLES.consulta.body, "1")).rejects.toMatchObject({
+      code: "resposta",
+      status: 400,
+      message: "O Bradesco recusou (400): Parâmetros informados inválidos · CBTT0552 - TITULO INEXISTENTE PARA O CONTRATO INFORMADO",
+    });
+    reply = { status: 200, body: { mensagem: "Operação realizada com sucesso" } };
+    const noStatus = await consultTitle(deps(), SANDBOX_TITLE_EXAMPLES.consulta.body, "1").catch((e: unknown) => e);
+    expect(noStatus).toBeInstanceOf(BradescoError);
+    expect((noStatus as Error).message).toContain("sem a situação do título");
+  });
+
+  it("lista de pagos: página a página com a página anterior que o banco devolveu, até o fim; parada quando o banco não avança", async () => {
+    replies = [paidPage(1, true, [111, 112]), paidPage(2, false, [113])];
+    const all = await listPaidTitles(deps(), listaPayload);
+    expect(all.complete).toBe(true);
+    expect(all.titles.map((t) => t.nossoNumero)).toEqual(["00000000111", "00000000112", "00000000113"]);
+    expect(seen.map((r) => r.path)).toEqual([COBRANCA_PATHS.listarPagos, COBRANCA_PATHS.listarPagos]);
+    expect(seen.map((r) => JSON.parse(r.body).paginaAnterior)).toEqual([0, 1]);
+    // O primeiro pedido é o exemplo do sandbox (página anterior 0), byte a byte como o JSON montado.
+    expect(seen[0].body).toBe(listaPayload(0));
+
+    seen = [];
+    replies = [paidPage(1, true, [111]), paidPage(1, true, [111])];
+    await expect(listPaidTitles(deps(), listaPayload)).resolves.toMatchObject({ complete: false });
+    expect(seen).toHaveLength(2);
+
+    seen = [];
+    replies = [paidPage(1, true, [111])];
+    await expect(listPaidTitles(deps(), listaPayload, 1)).resolves.toMatchObject({ complete: false, titles: [{ nossoNumero: "00000000111" }] });
+    expect(seen).toHaveLength(1);
+  });
+
+  it("lista de pagos: \"solicitação inexistente\" é lista vazia; outra recusa vem com a mensagem do banco", async () => {
+    reply = { status: 400, body: { status: 400, mensagem: "Parâmetros informados inválidos", causa: "CBTT0157 - SOLICITACAO INEXISTENTE" } };
+    await expect(listPaidTitlesPage(deps(), listaPayload(0))).resolves.toEqual({ titles: [], page: 0, more: false });
+    await expect(listPaidTitles(deps(), listaPayload)).resolves.toEqual({ titles: [], complete: true });
+    reply = { status: 400, body: { status: 400, mensagem: "Parâmetros informados inválidos", causa: "CBTT0558 - DATA INICIAL MAIOR QUE DATA FINAL" } };
+    await expect(listPaidTitlesPage(deps(), listaPayload(0))).rejects.toMatchObject({ code: "resposta", status: 400, message: "O Bradesco recusou (400): Parâmetros informados inválidos · CBTT0558 - DATA INICIAL MAIOR QUE DATA FINAL" });
+    reply = { status: 503, body: { mensagem: "Serviço indisponível" } };
+    await expect(listPaidTitlesPage(deps(), listaPayload(0))).rejects.toBeInstanceOf(BradescoError);
+    // Resposta 200 vazia: erro, não "ninguém pagou".
+    reply = { status: 200, body: "" };
+    await expect(listPaidTitles(deps(), listaPayload)).rejects.toMatchObject({ code: "resposta", message: "O Bradesco respondeu a lista de pagos sem a lista de títulos" });
+  });
+
+  it("baixa: POST no caminho do manual com o exemplo do sandbox sem reformatar; confirmada pela situação 57", async () => {
+    reply = { status: 200, body: { status: 200, transacao: "CBTTIAGQ", mensagem: "CBTT0532 - SOLICITACAO DE BAIXA EFETUADA", dados: { dataHoraSolicitacao: "2024-08-23-14.58.13.290548", status: 57, statusAnterior: 1 } } };
+    await expect(writeOffTitle(deps(), SANDBOX_TITLE_EXAMPLES.baixa.body)).resolves.toMatchObject({ statusCode: 57, previousStatusCode: 1 });
+    expect(seen).toHaveLength(1);
+    expect(seen[0]).toMatchObject({ path: COBRANCA_PATHS.baixar, auth: "tok-1", contentType: "application/json" });
+    expect(seen[0].body).toBe(SANDBOX_TITLE_EXAMPLES.baixa.body);
+  });
+
+  it("baixa recusada (já paga, já baixada...): BradescoError com a mensagem do banco, sem dúvida", async () => {
+    reply = { status: 400, body: { status: 400, mensagem: "CBTT0931 - STATUS DO TITULO INVALIDO PARA BAIXA" } };
+    const refused = await writeOffTitle(deps(), SANDBOX_TITLE_EXAMPLES.baixa.body).catch((e: unknown) => e);
+    expect(refused).toMatchObject({ code: "resposta", status: 400, message: "O Bradesco recusou (400): CBTT0931 - STATUS DO TITULO INVALIDO PARA BAIXA" });
+    expect(refused).not.toBeInstanceOf(BradescoUncertainError);
+    // Recusa declarada no corpo de uma resposta 200.
+    reply = { status: 200, body: { status: 422, mensagem: "CBTT0931 - STATUS DO TITULO INVALIDO PARA BAIXA" } };
+    const declared = await writeOffTitle(deps(), SANDBOX_TITLE_EXAMPLES.baixa.body).catch((e: unknown) => e);
+    expect(declared).toMatchObject({ code: "resposta", status: 422 });
+    expect(declared).not.toBeInstanceOf(BradescoUncertainError);
+  });
+
+  it("baixa sem resposta conclusiva vira dúvida: erro 5xx, resposta sem a confirmação e conexão que cai depois do envio (sem repetir)", async () => {
+    reply = { status: 502, body: { mensagem: "Bad gateway" } };
+    const e502 = await writeOffTitle(deps(), SANDBOX_TITLE_EXAMPLES.baixa.body).catch((e: unknown) => e);
+    expect(e502).toBeInstanceOf(BradescoUncertainError);
+    expect(e502).toMatchObject({ status: 502, message: "O Bradesco respondeu com erro (502) ao pedido de baixa." });
+
+    reply = { status: 200, body: { status: 200, mensagem: "Operação realizada com sucesso" } };
+    const unconfirmed = await writeOffTitle(deps(), SANDBOX_TITLE_EXAMPLES.baixa.body).catch((e: unknown) => e);
+    expect(unconfirmed).toBeInstanceOf(BradescoUncertainError);
+    expect((unconfirmed as Error).message).toBe("O Bradesco respondeu ao pedido de baixa sem confirmá-la.");
+
+    drop = true;
+    seen = [];
+    const tokens: boolean[] = [];
+    const dropped = await writeOffTitle(deps(tokens), SANDBOX_TITLE_EXAMPLES.baixa.body).catch((e: unknown) => e);
+    expect(dropped).toBeInstanceOf(BradescoUncertainError);
+    expect(dropped).toMatchObject({ code: "rede", requestSent: true, message: "A conexão com o Bradesco caiu depois do envio do pedido de baixa, sem resposta." });
+    expect(seen).toHaveLength(1);
+    expect(tokens).toEqual([false]);
   });
 });

@@ -9,6 +9,9 @@
  *   homologação, sempre com o exemplo exato da Collection do Bradesco, guardando o registro ou a recusa para o painel.
  * - parte 2b-2a: o boleto de uma cobrança só em produção, com o contrato de cobrança gravado e o número do contrato do
  *   INTEROS; a conferência compara o código de barras com a conta do contrato.
+ * - parte 2b-2b: consulta, baixa e lista de pagos das cobranças só em produção, com o contrato de cobrança gravado; o
+ *   teste da consulta, da lista e da baixa só em homologação (com certificado), mandando os exemplos exatos da
+ *   Collection e guardando o resultado (com o diagnóstico da recusa) para o painel.
  *
  * Isolamento: os documentos `bradesco__homologacao`/`bradesco__producao` que existirem antes são guardados e voltam no
  * fim; BRADESCO_AMBIENTE é restaurada.
@@ -19,6 +22,7 @@ import { create, getById, remove } from "@/server/db";
 import { COLLECTIONS, type Billing, type Client, type Contract } from "@/domain/types";
 import type { BankIntegration } from "@/domain/banking";
 import { SANDBOX_SUCCESS_EXAMPLE, type BoletoRegistration, type BoletoRequest } from "@/domain/bradesco-cobranca";
+import { SANDBOX_TITLE_EXAMPLES, type TitleConsultation } from "@/domain/bradesco-titulos";
 import type { CobrancaDeps } from "@/server/integrations/bradesco/cobranca";
 import { makeCert, makePfx } from "./cert-fixtures";
 
@@ -33,9 +37,10 @@ const {
   saveBradescoCollectionSettings,
   saveBradescoPixKey,
   testBradescoConnection,
+  testBradescoTitleApis,
 } = await import("@/server/integrations/bradesco/store");
 const { BradescoError } = await import("@/server/integrations/bradesco/client");
-const { createBradescoCharge } = await import("@/server/integrations/bradesco/charge");
+const { cancelBradescoCharge, createBradescoCharge, getBradescoChargeDetail, listBradescoPayments } = await import("@/server/integrations/bradesco/charge");
 type TokenInput = Parameters<typeof testBradescoConnection>[2] extends ((input: infer I) => unknown) | undefined ? I : never;
 
 const ADMIN = { id: `bra${Date.now().toString(36)}_admin`, name: "Admin Teste" };
@@ -324,5 +329,102 @@ describe("Bradesco: boleto de uma cobrança (parte 2b-2a, ainda sem ligar à ger
     expect(result.boleto).toBeUndefined();
     expect(result.problems?.join(" · ")).toContain("e não da conta do contrato de cobrança (agência 0386, conta 41000)");
     expect(result.problems?.join(" · ")).toContain("O vencimento no código de barras é diferente do pedido");
+  });
+});
+
+describe("Bradesco: consulta, baixa e lista de pagos (parte 2b-2b, ainda sem ligar)", () => {
+  // As funções de chamada são substituídas: nenhuma chamada sai para a rede.
+  const fakeDeps = {} as CobrancaDeps;
+  const billing = { id: "bill_teste_m2", provider: "bradesco", externalId: "00970021236" } as Billing;
+  const now = new Date("2026-12-09T15:00:00.000Z");
+  const OPEN: TitleConsultation = { nossoNumero: "00970021236", statusCode: 1, statusText: "A VENCER / VENCIDO", situation: "aberto" };
+  // Contrato de cobrança gravado na parte 2b-1: CNPJ 33.416.079/0001-95, agência 0386, conta 0041000, carteira 9.
+  const BENEFICIARY = { cpfCnpj: 33416079, filial: 1, controle: 95 };
+
+  it("só em produção, com o contrato de cobrança gravado: consulta, baixa e lista de pagos montadas com ele", async () => {
+    process.env.BRADESCO_AMBIENTE = "homologacao";
+    await expect(getBradescoChargeDetail(billing, { cobranca: fakeDeps, consult: async () => OPEN })).rejects.toThrow("A consulta dos boletos das cobranças só funciona com o Bradesco em produção");
+    await expect(cancelBradescoCharge(billing, { cobranca: fakeDeps, writeOff: async () => ({ statusCode: 57 }) })).rejects.toThrow("A baixa dos boletos das cobranças só funciona com o Bradesco em produção");
+    await expect(listBradescoPayments({ from: "2026-12-01", to: "2026-12-08" }, now, { cobranca: fakeDeps, list: async () => ({ titles: [], complete: true }) })).rejects.toThrow(
+      "A lista dos boletos pagos só funciona com o Bradesco em produção",
+    );
+
+    process.env.BRADESCO_AMBIENTE = "producao";
+    const consulted: unknown[] = [];
+    const detail = await getBradescoChargeDetail(billing, {
+      cobranca: fakeDeps,
+      consult: async (_d, payload, nosso) => (consulted.push(JSON.parse(payload), nosso), { ...OPEN, statusCode: 61, statusText: "PAGO", situation: "pago", paidCents: 5000, paidAt: "2026-12-08" }),
+    });
+    expect(detail).toEqual({ status: "pago", providerStatus: "PAGO", externalPaymentId: "00970021236", paidAmount: 50, paidAt: "2026-12-08" });
+    expect(consulted).toEqual([
+      { contaProduto: 3860041000, controleCpfCnpjUsuario: 95, cpfCnpjUsuario: 33416079, filialCnpjUsuario: 1, idProduto: 9, nomePersonalizado: "", nossoNumero: 970021236, seqTitulo: 0, status: 0 },
+      "00970021236",
+    ]);
+
+    const writeOffs: unknown[] = [];
+    const cancelled = await cancelBradescoCharge(billing, { cobranca: fakeDeps, writeOff: async (_d, payload) => (writeOffs.push(JSON.parse(payload)), { statusCode: 57, previousStatusCode: 1 }) });
+    expect(cancelled).toEqual({ ok: true, message: "boleto baixado no Bradesco, nosso número 00970021236" });
+    expect(writeOffs).toEqual([{ cpfCnpj: BENEFICIARY, produto: 9, negociacao: 3860041000, nossoNumero: 970021236, sequencia: 0, codigoBaixa: 57 }]);
+
+    // Período até o fim do mês: a data final para em hoje (09/12/2026).
+    const lists: unknown[] = [];
+    const listed = await listBradescoPayments({ from: "2026-12-01", to: "2026-12-31" }, now, { cobranca: fakeDeps, list: async (_d, payloadFor) => (lists.push(JSON.parse(payloadFor(0))), { titles: [], complete: true }) });
+    expect(listed).toEqual({ titles: [], complete: true });
+    expect(lists).toEqual([
+      { cpfCnpj: BENEFICIARY, produto: 9, negociacao: 3860041000, dataMovimentoDe: 0, dataMovimentoAte: 0, dataPagamentoDe: 1122026, dataPagamentoAte: 9122026, origemPagamento: 0, valorTituloDe: 0, valorTituloAte: 0, paginaAnterior: 0 },
+    ]);
+  });
+
+  it("teste da consulta, da lista e da baixa: só em homologação e com certificado; manda os exemplos exatos e guarda o resultado para o painel", async () => {
+    process.env.BRADESCO_AMBIENTE = "producao";
+    await expect(testBradescoTitleApis(ADMIN, now, { cobrancaDeps: fakeDeps })).rejects.toThrow("só roda em homologação");
+
+    process.env.BRADESCO_AMBIENTE = "homologacao";
+    // A parte 2b-1 removeu o certificado da homologação no fim.
+    await expect(testBradescoTitleApis(ADMIN, now, { cobrancaDeps: fakeDeps })).rejects.toThrow("Envie o certificado digital antes de testar");
+    await saveBradescoCertificate({ kind: "pfx", data: makePfx(holder.key, [holder.cert], "s3nha"), password: "s3nha" }, ADMIN);
+
+    const sent: Record<string, string> = {};
+    const test = await testBradescoTitleApis(ADMIN, now, {
+      cobrancaDeps: fakeDeps,
+      consult: async (_d, payload, nosso) => (
+        (sent.consulta = `${payload}|${nosso}`),
+        { nossoNumero: "00970039324", statusCode: 1, statusText: "A VENCER / VENCIDO", situation: "aberto", amountCents: 6000, dueDate: "2025-06-20", linhaDigitavel: "23793.86101 90097.003934 24004.100004 3 11180000006000", pixCopiaECola: "000201..." }
+      ),
+      listPage: async (_d, payload) => ((sent.lista = payload), { titles: [{ nossoNumero: "17124005843", viaPix: true }, { nossoNumero: "17080004198", viaPix: false }], page: 1, more: true }),
+      writeOff: async (_d, payload) => {
+        sent.baixa = payload;
+        throw new BradescoError("O Bradesco recusou o acesso (403)", "acesso", 403, { path: "/boleto/cobranca-baixa/v1/baixar", status: 403, attempts: [{ scheme: "raw", freshToken: false, status: 403 }], headers: {}, body: "" });
+      },
+    });
+    expect(sent).toEqual({ consulta: `${SANDBOX_TITLE_EXAMPLES.consulta.body}|${SANDBOX_TITLE_EXAMPLES.consulta.nossoNumero}`, lista: SANDBOX_TITLE_EXAMPLES.lista.body, baixa: SANDBOX_TITLE_EXAMPLES.baixa.body });
+    expect(test).toMatchObject({ at: now.toISOString(), byId: ADMIN.id, byName: ADMIN.name });
+    expect(test.results.map((r) => [r.api, r.ok, r.message.replace(/\s/g, " ")])).toEqual([
+      ["consulta", true, "Situação A VENCER / VENCIDO · R$ 60,00 · vence 20/06/2025 · com linha digitável · com Pix copia e cola"],
+      ["lista", true, "2 boleto(s) pago(s) na primeira página (1 pelo Pix); o banco tem mais páginas"],
+      ["baixa", false, "O Bradesco recusou o acesso (403)"],
+    ]);
+    // O diagnóstico da recusa vai com o final do Client ID da Cobrança (nunca o Secret).
+    expect(test.results[2].diagnostic).toMatchObject({ path: "/boleto/cobranca-baixa/v1/baixar", status: 403, clientIdEnd: "anca", sameCredentialAsPix: false });
+    const stored = await getById<BankIntegration>(COLLECTIONS.bankIntegrations, "bradesco__homologacao");
+    expect(stored?.lastTitlesTest).toEqual(test);
+    expect(JSON.stringify(stored?.lastTitlesTest)).not.toContain("segredo-cobranca");
+    expect((await getBradescoAdminSummary(now)).lastTitlesTest).toEqual(test);
+
+    // O teste seguinte substitui o anterior por inteiro: sem o diagnóstico da recusa antiga.
+    const again = await testBradescoTitleApis(ADMIN, now, {
+      cobrancaDeps: fakeDeps,
+      consult: async () => OPEN,
+      listPage: async () => ({ titles: [], page: 0, more: false }),
+      writeOff: async () => ({ statusCode: 57, previousStatusCode: 1 }),
+    });
+    expect(again.results.map((r) => [r.api, r.ok, r.message])).toEqual([
+      ["consulta", true, "Situação A VENCER / VENCIDO · sem linha digitável · sem Pix copia e cola"],
+      ["lista", true, "0 boleto(s) pago(s) na primeira página"],
+      ["baixa", true, "Baixa aceita: CONFORME SEU PEDIDO (antes: A VENCER / VENCIDO)"],
+    ]);
+    const replaced = await getById<BankIntegration>(COLLECTIONS.bankIntegrations, "bradesco__homologacao");
+    expect(replaced?.lastTitlesTest).toEqual(again);
+    expect(JSON.stringify(replaced?.lastTitlesTest)).not.toContain("diagnostic");
   });
 });

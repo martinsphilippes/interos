@@ -1020,12 +1020,17 @@ export const ADMIN = {
         },
         {
           key: "admin.integracoes.bradesco-testar",
-          label: "Bradesco: testar a conexão (token de cada API com o certificado) e emitir o boleto de teste em homologação",
+          label: "Bradesco: testar a conexão (token de cada API com o certificado) e, em homologação, emitir o boleto de teste e testar a consulta, a lista e a baixa",
           verb: "bradesco-testar",
           // Novo (02/12/2026, parte 2a): POST /auth/server-mtls/v2/token com mTLS (Manual do Desenvolvedor mTLS v1.0.0).
           rule: { role: "admin" },
-          // Parte 2b: «Emitir boleto de teste» (sandbox, só em homologação) usa a mesma ação.
-          guards: ["src/server/integrations/bradesco/actions.ts#testBradescoConnectionAction", "src/server/integrations/bradesco/actions.ts#issueBradescoTestBoletoAction"],
+          // Parte 2b: «Emitir boleto de teste» e, na 2b-2b, «Testar consulta, lista e baixa» (sandbox, só em homologação)
+          // usam a mesma ação: só mandam os exemplos do banco.
+          guards: [
+            "src/server/integrations/bradesco/actions.ts#testBradescoConnectionAction",
+            "src/server/integrations/bradesco/actions.ts#issueBradescoTestBoletoAction",
+            "src/server/integrations/bradesco/actions.ts#testBradescoTitleApisAction",
+          ],
         },
       ],
       scope: null,
