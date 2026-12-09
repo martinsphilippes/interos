@@ -107,7 +107,10 @@ export async function checkPassword(email: string, password: string): Promise<Pa
     await response.body?.cancel().catch(() => undefined);
     return "confere";
   }
-  if (response.status === 429) return "limite";
+  if (response.status === 429) {
+    await response.body?.cancel().catch(() => undefined);
+    return "limite";
+  }
   // Só "credenciais inválidas" é senha errada; outro 400 (e-mail não confirmado, login bloqueado, captcha…) não diz nada
   // sobre a senha e não pode passar como "não confere".
   let code = "";

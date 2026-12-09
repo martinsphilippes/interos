@@ -363,12 +363,17 @@ function SetPasswordDialog({
   onSubmit: (target: PasswordTarget, password: string) => Promise<string | null>;
 }) {
   const done = React.useRef(false);
+  // Gravando: a janela não fecha (senão o aviso de "não recebeu o acesso" sairia com a senha sendo definida).
+  const busy = React.useRef(false);
+  React.useEffect(() => {
+    if (target) done.current = false;
+  }, [target]);
   const close = () => {
     onClose(done.current);
     done.current = false;
   };
   return (
-    <Dialog open={target !== null} onOpenChange={(open) => !open && close()}>
+    <Dialog open={target !== null} onOpenChange={(open) => !open && !busy.current && close()}>
       {/* Montado só aberto: cada abertura começa com uma senha nova sorteada. */}
       <DialogContent size="md">
         {target ? (
@@ -378,6 +383,9 @@ function SetPasswordDialog({
             officeActive={officeActive}
             onDone={() => {
               done.current = true;
+            }}
+            onBusy={(value) => {
+              busy.current = value;
             }}
             onClose={close}
             onSubmit={onSubmit}
@@ -397,6 +405,7 @@ function SetPasswordBody({
   loginUrl: configuredLoginUrl,
   officeActive,
   onDone,
+  onBusy,
   onClose,
   onSubmit,
 }: {
@@ -404,6 +413,7 @@ function SetPasswordBody({
   loginUrl: string | null;
   officeActive: boolean;
   onDone: () => void;
+  onBusy: (busy: boolean) => void;
   onClose: () => void;
   onSubmit: (target: PasswordTarget, password: string) => Promise<string | null>;
 }) {
@@ -424,12 +434,17 @@ function SetPasswordBody({
       return;
     }
     setError(null);
+    onBusy(true);
     startTransition(async () => {
-      const failure = await onSubmit(target, password);
-      if (failure) setError(failure);
-      else {
-        onDone();
-        setDone(true);
+      try {
+        const failure = await onSubmit(target, password);
+        if (failure) setError(failure);
+        else {
+          onDone();
+          setDone(true);
+        }
+      } finally {
+        onBusy(false);
       }
     });
   };
@@ -498,7 +513,7 @@ function SetPasswordBody({
         </FormField>
       </DialogBody>
       <DialogFooter>
-        <Button type="button" variant="outline" onClick={onClose}>
+        <Button type="button" variant="outline" onClick={onClose} disabled={pending}>
           Cancelar
         </Button>
         <Button type="submit" loading={pending}>
