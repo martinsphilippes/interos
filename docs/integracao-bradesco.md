@@ -418,8 +418,11 @@ interface BankIntegration {
   depois emite, uma vez por cobrança.
 - [PROPOSTA] **Janela de emissão (2b-2c)**: em vez de registrar no banco todas as parcelas do contrato de uma vez
   (12 boletos registrados meses antes, com tarifa por boleto [NÃO CONFERIDO: tarifa do contrato] e baixa a pedir a
-  cada cancelamento ou reajuste), a rotina diária registra cada boleto **N dias antes do vencimento** (ajustável, ex.:
-  10) e «Emitir no banco» emite na hora. As cobranças continuam sendo geradas no INTEROS como hoje.
+  cada cancelamento ou reajuste), a rotina diária registra cada boleto **N dias antes do vencimento** (ajustável) e
+  «Emitir no banco» emite na hora. As cobranças continuam sendo geradas no INTEROS como hoje. **N não pode ser menor
+  que o primeiro lembrete da régua de cobrança**: o marco padrão "15 dias antes" (WhatsApp) já leva `{linhaDigitavel}`
+  e `{linkBoleto}`, então o boleto precisa existir antes dele — [PROPOSTA] 20 dias, com aviso na configuração se a
+  régua tiver um marco antes disso. [DÚVIDA] decisão do titular.
 - Conciliação: a varredura `conciliacao_bancaria` (diária) consulta as cobranças abertas emitidas no banco. [PROPOSTA]
   2b-2c: a lista de pagos (uma chamada para até 50 boletos, com valor e data) desde o dia do boleto aberto mais
   antigo, até 60 dias atrás; a consulta por nosso número para «Conferir pagamento» e para o boleto mais antigo que a
