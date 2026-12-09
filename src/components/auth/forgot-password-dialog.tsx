@@ -7,12 +7,14 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { FormField } from "@/components/ui/form-field";
 import { Input } from "@/components/ui/input";
+import { passwordEmailError } from "./session-client";
 
 const NEUTRAL_MESSAGE = "Se o e-mail existir, enviaremos o link para redefinir a senha.";
 
 /**
  * Envia o e-mail de definição/redefinição de senha pelo Supabase Auth; o link abre /redefinir-senha. A resposta é
- * sempre neutra (não revela se o e-mail existe); só erros de formato, limite ou rede aparecem ao usuário.
+ * neutra (não revela se o e-mail existe); só erros de formato, limite, rede ou falha do envio aparecem ao usuário
+ * (passwordEmailError).
  */
 export async function requestPasswordEmail(email: string): Promise<{ ok: true } | { ok: false; error: string }> {
   const value = email.trim();
@@ -23,14 +25,9 @@ export async function requestPasswordEmail(email: string): Promise<{ ok: true } 
     if (error) throw error;
     return { ok: true };
   } catch (error) {
-    const e = (error ?? {}) as { code?: string; status?: number; name?: string };
-    if (e.code === "validation_failed" || e.code === "email_address_invalid") return { ok: false, error: "Informe um e-mail válido." };
-    if (e.name === "AuthRetryableFetchError" || e.status === 0) return { ok: false, error: "Sem conexão com o servidor de autenticação." };
-    if (e.code === "over_email_send_rate_limit" || e.code === "over_request_rate_limit" || e.status === 429) {
-      return { ok: false, error: "Muitas tentativas. Aguarde alguns minutos e tente novamente." };
-    }
+    const message = passwordEmailError(error);
     // Usuário inexistente e demais: resposta neutra.
-    return { ok: true };
+    return message ? { ok: false, error: message } : { ok: true };
   }
 }
 
