@@ -28,10 +28,12 @@ import {
 } from "@/domain/banking";
 import { isValidCnpj } from "@/domain/documents";
 import { BOLETO_SPECIES, SANDBOX_SUCCESS_EXAMPLE, splitBeneficiaryDocument, type BankCollectionSettings, type BankIssueTest } from "@/domain/bradesco-cobranca";
+import { SANDBOX_TITLE_EXAMPLES, titleStatusLabel, type BankTitlesTest, type TitleTestApi } from "@/domain/bradesco-titulos";
+import { formatCurrency, formatDateKey } from "@/lib/format";
 import { seal, unseal } from "@/server/integrations/vault";
 import { generateSelfSignedCertificate, readCertificate, type CertificateMaterial, type CertificateUpload } from "./certificate";
 import { BRADESCO_CREDENTIAL_ENV, BradescoError, requestBradescoToken, tokenStillValid, type BradescoToken, type TokenRequest } from "./client";
-import { registerBoletoPayload, type CobrancaDeps } from "./cobranca";
+import { consultTitle, listPaidTitlesPage, registerBoletoPayload, writeOffTitle, type CobrancaDeps } from "./cobranca";
 
 /** Variáveis da Vercel (nomes). Os valores só são lidos no servidor, e o Client Secret só na chamada ao banco. */
 export const BRADESCO_ENV = {
@@ -350,6 +352,71 @@ export async function issueBradescoTestBoleto(actor: UserRef, now: Date = new Da
   return result;
 }
 
+type TitleCalls = {
+  consult?: typeof consultTitle;
+  listPage?: typeof listPaidTitlesPage;
+  writeOff?: typeof writeOffTitle;
+  cobrancaDeps?: CobrancaDeps;
+};
+
+/**
+ * «Testar consulta, lista e baixa» (só em homologação): manda ao sandbox do Bradesco os exemplos de sucesso da Collection
+ * para as três operações que vêm depois do registro — consulta do boleto, lista dos pagos e baixa — e guarda o resultado
+ * de cada uma para o painel, inclusive a recusa, com o motivo do banco. Prova que a aplicação do portal tem esses recursos
+ * (a baixa fica em outro caminho da API, `/boleto/cobranca-baixa`) e que o INTEROS entende as respostas. Dados fictícios
+ * do banco: nada de verdade é consultado nem baixado.
+ */
+export async function testBradescoTitleApis(actor: UserRef, now: Date = new Date(), deps: TitleCalls = {}): Promise<BankTitlesTest> {
+  const environment = requireEnvironment();
+  if (environment !== "homologacao") throw new BusinessError("O teste da consulta, da lista e da baixa só roda em homologação");
+  const doc = await getBradescoIntegration(environment);
+  if (!doc?.certificate) throw new BusinessError("Envie o certificado digital antes de testar");
+  const cobranca = deps.cobrancaDeps ?? (await bradescoCobrancaDeps(environment));
+  const ex = SANDBOX_TITLE_EXAMPLES;
+  const run = async (api: TitleTestApi, call: () => Promise<string>): Promise<BankTitlesTest["results"][number]> => {
+    try {
+      return { api, ok: true, message: await call() };
+    } catch (error) {
+      if (!(error instanceof BradescoError)) console.error(`[bradesco] teste da ${api} falhou`, error instanceof Error ? error.message : error);
+      const diagnostic = error instanceof BradescoError && error.diagnostic ? { ...error.diagnostic, ...credentialHint() } : undefined;
+      if (diagnostic) console.warn(`[bradesco] teste da ${api} recusado (${environment}): ${JSON.stringify(diagnostic)}`);
+      return { api, ok: false, message: error instanceof BradescoError ? error.message : "Falha inesperada no teste", ...(diagnostic ? { diagnostic } : {}) };
+    }
+  };
+  const results = [
+    await run("consulta", async () => {
+      const t = await (deps.consult ?? consultTitle)(cobranca, ex.consulta.body, ex.consulta.nossoNumero);
+      return [
+        `Situação ${t.statusText}`,
+        t.amountCents !== undefined ? formatCurrency(t.amountCents / 100) : "",
+        t.dueDate ? `vence ${formatDateKey(t.dueDate)}` : "",
+        t.linhaDigitavel ? "com linha digitável" : "sem linha digitável",
+        t.pixCopiaECola ? "com Pix copia e cola" : "sem Pix copia e cola",
+      ]
+        .filter(Boolean)
+        .join(" · ");
+    }),
+    await run("lista", async () => {
+      const page = await (deps.listPage ?? listPaidTitlesPage)(cobranca, ex.lista.body);
+      const viaPix = page.titles.filter((t) => t.viaPix).length;
+      return `${page.titles.length} boleto(s) pago(s) na primeira página${viaPix ? ` (${viaPix} pelo Pix)` : ""}${page.more ? "; o banco tem mais páginas" : ""}`;
+    }),
+    await run("baixa", async () => {
+      const w = await (deps.writeOff ?? writeOffTitle)(cobranca, ex.baixa.body);
+      return `Baixa aceita: ${titleStatusLabel(w.statusCode)}${w.previousStatusCode !== undefined ? ` (antes: ${titleStatusLabel(w.previousStatusCode)})` : ""}`;
+    }),
+  ];
+  const test: BankTitlesTest = { at: now.toISOString(), byId: actor.id, byName: actor.name, results };
+  // Substitui o teste anterior por inteiro (como o boleto de teste).
+  await col(COLLECTIONS.bankIntegrations).doc(bankIntegrationId("bradesco", environment)).update({ lastTitlesTest: test, updatedAt: nowIso() });
+  await audit(actor, `${actor.name} testou a consulta, a lista e a baixa no Bradesco (${environment}): ${results.map((r) => `${r.api} ${r.ok ? "ok" : "recusada"}`).join(", ")}`, {
+    environment,
+    action: "teste_consulta_lista_baixa",
+    ...Object.fromEntries(results.map((r) => [r.api, r.ok])),
+  });
+  return test;
+}
+
 export interface BradescoAdminSummary {
   environment: BankEnvironment | null;
   environmentSet: boolean;
@@ -363,6 +430,7 @@ export interface BradescoAdminSummary {
   testableApis: BankTokenApi[];
   collection?: BankCollectionSettings;
   lastIssueTest?: BankIssueTest;
+  lastTitlesTest?: BankTitlesTest;
   readiness: ReadinessItem[];
 }
 
@@ -384,6 +452,7 @@ export async function getBradescoAdminSummary(now: Date = new Date()): Promise<B
     testableApis: BANK_TOKEN_APIS.filter((api) => credentialsOf(api)),
     ...(doc?.collection ? { collection: doc.collection } : {}),
     ...(doc?.lastIssueTest ? { lastIssueTest: doc.lastIssueTest } : {}),
+    ...(doc?.lastTitlesTest ? { lastTitlesTest: doc.lastTitlesTest } : {}),
     readiness: bradescoReadiness({
       environmentSet,
       environment,

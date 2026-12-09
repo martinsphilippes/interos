@@ -22,6 +22,17 @@ import {
   type BoletoRegistration,
   type BoletoRequest,
 } from "@/domain/bradesco-cobranca";
+import {
+  parsePaidTitlesPage,
+  parseTitleConsultation,
+  parseTitleWriteOff,
+  isEmptyPaidList,
+  writeOffConfirmed,
+  type PaidTitle,
+  type PaidTitlesPage,
+  type TitleConsultation,
+  type TitleWriteOff,
+} from "@/domain/bradesco-titulos";
 import type { BankEnvironment } from "@/domain/banking";
 import { mtlsOptions, type CertificateMaterial } from "./certificate";
 import { BRADESCO_BASE_URL, BradescoError, BradescoUncertainError, explainNetworkError, explainTokenError, mtlsPost, requestSentOf, type MtlsResponse } from "./client";
@@ -160,4 +171,80 @@ export async function registerBoletoPayload(deps: CobrancaDeps, payload: string)
     if (declared >= 400 && declared < 500) throw new BradescoError(message, "resposta", declared, response.diagnostic);
     throw new BradescoUncertainError(message, "resposta", response.status, response.diagnostic);
   }
+}
+
+const reasonOf = (error: unknown, fallback: string) => (error instanceof Error ? error.message : fallback);
+
+/**
+ * Consulta um título pelo nosso número (situação, pagamento e os dados da 2ª via). Só leitura: repetir não tem risco.
+ * Lança BradescoError com a mensagem do banco na recusa (ex.: título inexistente para o contrato) e em falha de rede.
+ */
+export async function consultTitle(deps: CobrancaDeps, payload: string, nossoNumero: string): Promise<TitleConsultation> {
+  const response = await cobrancaRequest(deps, COBRANCA_PATHS.consultar, payload);
+  if (response.status < 200 || response.status >= 300) throw new BradescoError(bradescoErrorMessage(response.json, response.status), "resposta", response.status, response.diagnostic);
+  try {
+    return parseTitleConsultation(response.json, nossoNumero);
+  } catch (error) {
+    throw new BradescoError(reasonOf(error, "Resposta da consulta sem a situação do título"), "resposta", response.status, response.diagnostic);
+  }
+}
+
+/** Uma página da lista de títulos pagos (até 50). Recusa "solicitação inexistente" = lista vazia (ver isEmptyPaidList). */
+export async function listPaidTitlesPage(deps: CobrancaDeps, payload: string): Promise<PaidTitlesPage> {
+  const response = await cobrancaRequest(deps, COBRANCA_PATHS.listarPagos, payload);
+  if (response.status < 200 || response.status >= 300) {
+    if (response.status < 500 && isEmptyPaidList(response.json)) return { titles: [], page: 0, more: false };
+    throw new BradescoError(bradescoErrorMessage(response.json, response.status), "resposta", response.status, response.diagnostic);
+  }
+  try {
+    return parsePaidTitlesPage(response.json);
+  } catch (error) {
+    throw new BradescoError(reasonOf(error, "Resposta da lista de pagos ilegível"), "resposta", response.status, response.diagnostic);
+  }
+}
+
+/**
+ * Lista inteira de títulos pagos, página a página (`payloadFor(paginaAnterior)`), até `maxPages`. `complete` = false
+ * quando parou antes do fim (limite de páginas, ou o banco não avançou a página): o que veio vale, o resto fica para a
+ * próxima conferência.
+ */
+export async function listPaidTitles(deps: CobrancaDeps, payloadFor: (previousPage: number) => string, maxPages = 40): Promise<{ titles: PaidTitle[]; complete: boolean }> {
+  const titles: PaidTitle[] = [];
+  let previous = 0;
+  for (let i = 0; i < maxPages; i++) {
+    const page = await listPaidTitlesPage(deps, payloadFor(previous));
+    titles.push(...page.titles);
+    if (!page.more) return { titles, complete: true };
+    if (!(page.page > previous)) return { titles, complete: false };
+    previous = page.page;
+  }
+  return { titles, complete: false };
+}
+
+/**
+ * Pede a baixa do título (código 57, «conforme seu pedido»): o banco impede o pagamento na hora. Lança BradescoError na
+ * recusa (ex.: título já pago ou já baixado) e BradescoUncertainError quando não dá para saber se baixou (a conexão caiu
+ * depois do envio, erro 5xx, resposta sem a confirmação) — quem chama confere pela consulta.
+ */
+export async function writeOffTitle(deps: CobrancaDeps, payload: string): Promise<TitleWriteOff> {
+  let response: CobrancaResponse;
+  try {
+    response = await cobrancaRequest(deps, COBRANCA_PATHS.baixar, payload);
+  } catch (error) {
+    if (error instanceof BradescoError && error.code === "rede" && error.requestSent) throw new BradescoUncertainError("A conexão com o Bradesco caiu depois do envio do pedido de baixa, sem resposta.", "rede");
+    throw error;
+  }
+  if (response.status >= 500) throw new BradescoUncertainError(`O Bradesco respondeu com erro (${response.status}) ao pedido de baixa.`, "resposta", response.status, response.diagnostic);
+  if (response.status < 200 || response.status >= 300) throw new BradescoError(bradescoErrorMessage(response.json, response.status), "resposta", response.status, response.diagnostic);
+  let writeOff: TitleWriteOff;
+  try {
+    writeOff = parseTitleWriteOff(response.json);
+  } catch (error) {
+    // Recusa declarada no corpo (4xx): não baixou. 5xx no corpo: não dá para saber.
+    const declared = boletoResponseStatus(response.json);
+    if (declared >= 400 && declared < 500) throw new BradescoError(reasonOf(error, "O Bradesco recusou a baixa"), "resposta", declared, response.diagnostic);
+    throw new BradescoUncertainError(reasonOf(error, "Resposta da baixa ilegível"), "resposta", response.status, response.diagnostic);
+  }
+  if (!writeOffConfirmed(writeOff)) throw new BradescoUncertainError("O Bradesco respondeu ao pedido de baixa sem confirmá-la.", "resposta", response.status, response.diagnostic);
+  return writeOff;
 }

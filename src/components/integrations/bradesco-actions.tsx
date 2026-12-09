@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { useRouter } from "next/navigation";
-import { Download, FileKey2, FileUp, KeyRound, PlugZap, ShieldCheck, Trash2, Upload } from "lucide-react";
+import { Download, FileKey2, FileUp, KeyRound, ListChecks, PlugZap, ShieldCheck, Trash2, Upload } from "lucide-react";
 import {
   generateBradescoHomologCertificateAction,
   issueBradescoTestBoletoAction,
@@ -10,10 +10,12 @@ import {
   saveBradescoCollectionSettingsAction,
   saveBradescoPixKeyAction,
   testBradescoConnectionAction,
+  testBradescoTitleApisAction,
   uploadBradescoCertificateAction,
 } from "@/server/integrations/bradesco/actions";
 import { BANK_TOKEN_API_LABELS } from "@/domain/banking";
 import { BOLETO_SPECIES, type BankCollectionSettings } from "@/domain/bradesco-cobranca";
+import { TITLE_TEST_API_LABELS } from "@/domain/bradesco-titulos";
 import { Select } from "@/components/ui/select";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -413,6 +415,26 @@ export function BradescoIssueTestButton() {
   return (
     <Button variant="secondary" onClick={run} loading={pending}>
       <FileKey2 aria-hidden /> Emitir boleto de teste
+    </Button>
+  );
+}
+
+/** «Testar consulta, lista e baixa» (homologação): os exemplos do Bradesco no sandbox, para as operações depois do registro. */
+export function BradescoTitlesTestButton() {
+  const router = useRouter();
+  const [pending, startTransition] = React.useTransition();
+  const run = () =>
+    startTransition(async () => {
+      const r = await testBradescoTitleApisAction();
+      if (!r.ok) return void toast.error(r.error);
+      const failed = r.data.results.filter((x) => !x.ok);
+      if (failed.length === 0) toast.success("Consulta, lista de pagos e baixa responderam no ambiente de testes do Bradesco");
+      else toast.error(`O Bradesco recusou: ${failed.map((x) => TITLE_TEST_API_LABELS[x.api]).join(", ")}`);
+      router.refresh();
+    });
+  return (
+    <Button variant="secondary" onClick={run} loading={pending}>
+      <ListChecks aria-hidden /> Testar consulta, lista e baixa
     </Button>
   );
 }

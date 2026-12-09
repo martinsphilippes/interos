@@ -13,8 +13,8 @@ documentação oficial antes de virar código.
 | 2a | Token com mTLS conforme o manual oficial, cache do token, «Testar conexão», regras do certificado do manual e certificado autoassinado gerado pelo INTEROS para a homologação | pronto (PRs #74–#78); conexão aceita pelo banco nas duas APIs |
 | 2b-1 | Cliente da API **Cobrança com QR Code**, «Emitir boleto de teste» em homologação (linha digitável, código de barras, copia e cola e QR Code no painel, com a conferência do INTEROS) e dados do contrato de cobrança (para a produção) | pronto (PRs #79–#83); boleto de teste **registrado** no sandbox em 07/12/2026 |
 | 2b-2a | Boleto de uma cobrança: pedido montado da cobrança e do cadastro do cliente ("seu número" = contrato + parcela), registro, conferência (inclusive a conta do contrato e o valor do Pix) e a dúvida tratada sem repetir às cegas (`src/server/integrations/bradesco/charge.ts`) — **ainda não ligado** às cobranças | pronto (PR #85) |
-| 2b-2b | Consulta do boleto (pagamento, valor e data) para a baixa e «Conferir pagamento»; cancelamento (baixa 57) | a seguir |
-| 2b-2c | Ligar a emissão: só em produção, uma vez por cobrança (a cobrança é criada antes de emitir), janela de emissão, «Emitir no banco» e avisos ao Financeiro | depois da 2b-2b e da credencial de produção |
+| 2b-2b | Consulta do boleto (situação, valor e data do pagamento), lista de boletos pagos (conciliação) e baixa 57 (cancelamento, conferida pela consulta) no adaptador (`src/domain/bradesco-titulos.ts`, `charge.ts`) e «Testar consulta, lista e baixa» em homologação — **ainda não ligado** às cobranças | pronto (PR #86) |
+| 2b-2c | Ligar a emissão: só em produção, uma vez por cobrança (a cobrança é criada antes de emitir), janela de emissão, «Emitir no banco», «Conferir pagamento», baixa pela lista de pagos e avisos ao Financeiro | depois da credencial de produção |
 | 2b-2d | PDF do boleto com o QR Code | depois da 2b-2c |
 | 3 | Webhook do Bradesco (exige domínio próprio com certificado SSL OV/EV) e API Pix avulsa (cob/cobv), se ainda fizerem falta | a decidir |
 
@@ -98,9 +98,12 @@ operação.
   (homologação) mostra o resultado no painel.
 - **RF7 — Baixa automática (partes 2 e 3)**: consulta no banco das cobranças abertas emitidas nele e baixa com
   `registerPayment(source: "conciliacao" | "provedor")`, deduplicada em `payment_events`; botão «Conferir pagamento»
-  na cobrança.
+  na cobrança. Na 2b-2b ficam prontos, sem ligar: a consulta de um boleto (`getBradescoChargeDetail`) e a lista dos
+  boletos pagos num período (`listBradescoPayments`), com o nosso número como id do pagamento.
 - **RF8 — Cancelamento (partes 2 e 3)**: cancelar a cobrança ou o contrato no INTEROS cancela no banco
-  (`cancelChargeAtProvider`, que já existe); falha do banco não impede o cancelamento local (fica em nota).
+  (`cancelChargeAtProvider`, que já existe); falha do banco não impede o cancelamento local (fica em nota). Na 2b-2b
+  fica pronta, sem ligar, a baixa do boleto (`cancelBradescoCharge`, código 57), que confere pela consulta quando o
+  banco não confirma e **avisa quando o cliente já pagou** (aí não se cancela: registra-se o pagamento).
 - **RF9 — Avisos**: certificado vencendo (30, 15 e 7 dias) e falhas de emissão (nota no contrato + aviso ao
   Financeiro, como já acontece com falha de provedor).
 
@@ -175,6 +178,18 @@ operação.
   Empresa e pedir a baixa se estiver errado (2b-2a; o aviso entra na 2b-2c).
 - Boleto sem QR Code (o banco não devolveu o Pix copia e cola: chave Pix não vinculada ao contrato): vale pelo código
   de barras, com aviso ao Financeiro.
+- **Cancelar um boleto que o cliente já pagou (2b-2b)**: o banco recusa a baixa; o INTEROS consulta o boleto e, se
+  está pago, responde "o cliente já pagou este boleto no Bradesco (valor e data): registre o pagamento em vez de
+  cancelar" (`alreadyPaid`). Com pagamento em processamento (situações 2, 3, 5 e 14 a 18, como "pagamento
+  vinculado"), o mesmo aviso, para esperar a confirmação. A 2b-2c impede o cancelamento local nesses casos.
+- **Baixa sem resposta conclusiva (2b-2b)** (a conexão caiu depois do envio, erro 5xx, resposta sem a confirmação): o
+  INTEROS consulta o boleto; baixado = feito; senão, "não dá para saber se a baixa foi feita", com o nosso número para
+  conferir no Net Empresa. Repetir a baixa não faz mal: o banco recusa a baixa de um boleto já baixado e a consulta
+  mostra a situação.
+- **Situação do boleto fora da tabela do manual** (ou um código que não é aberto, pago nem baixado, como protesto ou
+  cartório): a cobrança fica "desconhecido" (verificar), nunca paga por suposição.
+- **Lista de pagos ilegível (2b-2b)**: resposta sem a lista de títulos (e sem o banco dizer "zero títulos") é erro,
+  nunca "ninguém pagou" — senão o cliente que pagou seria cobrado de novo.
 - Cadastro do cliente incompleto para o boleto (CPF/CNPJ, endereço, UF ou CEP): não emite e diz o que falta.
 - Cliente paga duas vezes (Pix e boleto da mesma cobrança, ou Pix repetido): a primeira baixa vale; a segunda vira
   aviso ao Financeiro para devolução [PROPOSTA].
@@ -205,9 +220,9 @@ o contrato segue (liberação, comissões, implantação).
 - `admin.integracoes` (tela, papel admin) — já existe.
 - **Nova ação `admin.integracoes.bradesco-configurar`** (admin, sensível): enviar, trocar ou remover o certificado e
   salvar a chave Pix. Baixar a parte pública não exige mais que a tela (não é segredo).
-- `admin.integracoes.bradesco-testar` (admin): «Testar conexão» (parte 2a) e «Emitir boleto de teste» (parte 2b-1,
-  só em homologação). O gerador do certificado de homologação e os dados do contrato de cobrança usam
-  `admin.integracoes.bradesco-configurar`.
+- `admin.integracoes.bradesco-testar` (admin): «Testar conexão» (parte 2a), «Emitir boleto de teste» (parte 2b-1) e
+  «Testar consulta, lista e baixa» (parte 2b-2b), os dois últimos só em homologação. O gerador do certificado de
+  homologação e os dados do contrato de cobrança usam `admin.integracoes.bradesco-configurar`.
 - Financeiro: as permissões de cobrança que já existem (gerar, cancelar, registrar pagamento).
 
 ## 8. Estrutura do banco de dados
@@ -236,6 +251,9 @@ interface BankIntegration {
   };
   lastIssueTest?: { at: string; byId: string; byName: string; ok: boolean; message?: string; dueDate: string; amountCents: number;
     registration?: { nossoNumero: string; linhaDigitavel: string; codigoBarras: string; txid?: string; pixCopiaECola?: string; qrLocation?: string; pixKey?: string; status?: string; statusCode?: number } };
+  /** Parte 2b-2b: último «Testar consulta, lista e baixa» (homologação), substituído por inteiro a cada teste. */
+  lastTitlesTest?: { at: string; byId: string; byName: string;
+    results: { api: "consulta" | "lista" | "baixa"; ok: boolean; message: string; diagnostic?: BankCallDiagnostic }[] };
 }
 ```
 
@@ -350,6 +368,36 @@ interface BankIntegration {
   resposta 200; acesso; certificado; token) e falha antes de a conexão abrir = nada registrado; conexão que cai depois
   do envio, 5xx e sucesso sem a linha digitável = **dúvida** (`BradescoUncertainError`), nunca repetida às cegas. O
   manual lista os erros de negócio como 400 e o 500 como "erro inesperado na solicitação".
+- **Consulta, lista de pagos e baixa (2b-2b; conferido no manual v1.0.6 e na Collection)** — regras em
+  `src/domain/bradesco-titulos.ts`, chamadas em `cobranca.ts`, uso pela cobrança em `charge.ts` (só em produção,
+  com o contrato de cobrança gravado):
+  - **consulta** (`consultar`): pedido com `contaProduto` = negociação de 11 dígitos (agência + conta),
+    `cpfCnpjUsuario`/`filialCnpjUsuario`/`controleCpfCnpjUsuario` (raiz, filial e controle do beneficiário),
+    `idProduto` = carteira, `nossoNumero`, `seqTitulo` 0 e `status` 0 — igual ao exemplo de entrada do manual. Na
+    resposta, **`status` é o texto da situação e o código vem em `codStatus`**; valores em centavos (`valMoeda` 6000 =
+    R$ 60,00); datas em formatos variados (`20/06/2025`, `20032025`, ou número que perde o zero da frente, como
+    `1062017` = 01/06/2017), lidas com tolerância e nunca inventadas; também `linhaDig`, `semvQrcode` (Pix copia e
+    cola), `snumero` ([NÃO CONFERIDO] parece ser o seu número), `dtBaixa`/`descBaixa`. [NÃO CONFERIDO] `vlrPagto` e
+    `dtPagto` (valor e data do pagamento) aparecem no exemplo de resposta, mas não na tabela de campos: o boleto pago
+    sem eles fica pago sem valor e data, e quem concilia usa a lista de pagos;
+  - **situação do boleto → cobrança** (tabela de situações do manual): aberto (1 "a vencer/vencido", 99) e em
+    processamento (2, 3, 5, 14 a 18, como "pagamento vinculado") = pendente; **pago só com 13, 51, 61 e 62**; baixado
+    (11, 52 a 55, 57 "conforme seu pedido", 98) = cancelado; o resto (protesto, cartório, códigos fora da tabela) =
+    desconhecido, para conferir;
+  - **lista de pagos** (`listar`): período de pagamento de **até 60 dias** atrás, dados até o dia anterior (D-1), 50
+    títulos por página; a página seguinte vai com `paginaAnterior` = a `pagina` devolvida, enquanto o banco disser
+    que há mais (`indMaisPagina` "S" ou a mensagem CBTT0018). Cada título traz nosso número, seu número, vencimento,
+    pagamento, crédito, valor do título e o pago, se foi pelo Pix (com o TXID) e o canal. A recusa "CBTT0157 -
+    solicitação inexistente" é lida como lista vazia [NÃO CONFERIDO]; resposta sem a lista é erro (seção 5);
+  - **baixa** (`baixar`): código **57** ("conforme seu pedido"); confirmada pela situação 57 em `dados` ou pela
+    mensagem CBTT0532 ("solicitação de baixa efetuada"). Recusa (4xx) = não baixou; conexão que cai depois do envio,
+    5xx ou resposta sem a confirmação = dúvida, conferida pela consulta (seção 5);
+  - **id do pagamento** (`externalPaymentId`) = o nosso número (11 dígitos), na consulta e na lista: o
+    `registerPayment` não baixa duas vezes o mesmo boleto, venha da conferência ou da lista;
+  - **«Testar consulta, lista e baixa» (homologação)**: manda ao sandbox os três exemplos **exatos** da Collection
+    (como o boleto de teste) e mostra o que cada operação respondeu, com o diagnóstico da recusa. Prova que a
+    aplicação da credencial tem os recursos dessas operações. [DÚVIDA] a baixa fica em `/boleto/…` (as outras em
+    `/boleto-hibrido/…`): se só ela voltar 403, conferir no portal se o recurso da baixa está entre os da aplicação.
 - **Respondido sem o gerente (09/12/2026)**: agência, conta e carteira do contrato de cobrança o titular tem (Net
   Empresa) e informa em Administração › Integrações › Bradesco (produção); o nosso número fica com o banco
   (`ctitloCobrCdent` 0) — a proteção contra boleto em dobro fica no INTEROS (RN6); a baixa automática em N dias vai no
@@ -372,8 +420,14 @@ interface BankIntegration {
   (12 boletos registrados meses antes, com tarifa por boleto [NÃO CONFERIDO: tarifa do contrato] e baixa a pedir a
   cada cancelamento ou reajuste), a rotina diária registra cada boleto **N dias antes do vencimento** (ajustável, ex.:
   10) e «Emitir no banco» emite na hora. As cobranças continuam sendo geradas no INTEROS como hoje.
-- Conciliação: a varredura `conciliacao_bancaria` (diária) consulta as cobranças abertas emitidas no banco
-  (parte 2b-2: "listar pagos" do dia e a consulta por nosso número).
+- Conciliação: a varredura `conciliacao_bancaria` (diária) consulta as cobranças abertas emitidas no banco. [PROPOSTA]
+  2b-2c: a lista de pagos (uma chamada para até 50 boletos, com valor e data) desde o dia do boleto aberto mais
+  antigo, até 60 dias atrás; a consulta por nosso número para «Conferir pagamento» e para o boleto mais antigo que a
+  janela. Lista que parou antes do fim (o banco não avançou a página) fica para a próxima varredura.
+- **Para ligar (2b-2c)**: o `BillingProvider` do Bradesco usa `createBradescoCharge`, `getBradescoChargeDetail`,
+  `cancelBradescoCharge` e `listBradescoPayments`; `cancelChargeAtProvider` precisa tratar `alreadyPaid` (não
+  cancelar a cobrança paga; o texto atual "cancele manualmente" não serve para esse caso); a cobrança "desconhecido"
+  precisa de um jeito de voltar ao normal depois da conferência (ou de adotar o boleto achado pela consulta).
   [PROPOSTA] para o Pix, conferir também as cobranças Pix em aberto a cada 5 minutos pelo agendador do Supabase
   (o mesmo da Central de Atendimento) e na hora em que alguém abre a cobrança — o cliente que paga Pix espera
   confirmação rápida.
@@ -397,7 +451,8 @@ por dia; dias até o vencimento do certificado.
 ## 14. Auditoria
 
 Envio, troca e remoção do certificado (com a impressão digital, nunca o conteúdo), troca da chave Pix, testes de
-conexão; por cobrança: emissão, cancelamento e baixa (já em `payment_events` e no histórico do contrato).
+conexão, boleto de teste e «Testar consulta, lista e baixa» (`teste_consulta_lista_baixa`, com o resultado de cada
+operação); por cobrança: emissão, cancelamento e baixa (já em `payment_events` e no histórico do contrato).
 
 ## 15. Segurança
 
