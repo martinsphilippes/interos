@@ -4,7 +4,9 @@
  * mensagens de erro do banco e a conversão linha digitável → código de barras. Sem rede e sem segredo.
  * Ver docs/integracao-bradesco.md (parte 2b).
  */
+import { BR_STATES } from "./constants";
 import { isValidCnpj, isValidCpf } from "./documents";
+import type { Billing, BillingChargeStatus } from "./types";
 
 /** Caminhos da API (os mesmos em homologação e produção; muda só o host). */
 export const COBRANCA_PATHS = {
@@ -223,6 +225,11 @@ export function bankText(value: string | undefined, max: number): string {
     .slice(0, max);
 }
 
+/** Número do endereço para o campo numérico do banco (10): só os dígitos; sem número ("S/N"), 0. */
+export function addressNumber(value: string | undefined): string {
+  return (value ?? "").replace(/\D/g, "").replace(/^0+/, "").slice(0, 10) || "0";
+}
+
 export interface BoletoPayer {
   name: string;
   /** CPF (11) ou CNPJ (14). */
@@ -326,7 +333,7 @@ export function buildBoletoPayload(r: BoletoRequest): Record<string, string | nu
     viofPgtoTitlo: 0,
     isacdoTitloCobr: bankText(r.payer.name, 70),
     elogdrSacdoTitlo: bankText(r.payer.street, 40),
-    enroLogdrSacdo: bankText(r.payer.number, 10) || "0",
+    enroLogdrSacdo: addressNumber(r.payer.number),
     ecomplLogdrSacdo: bankText(r.payer.complement, 15),
     ccepSacdoTitlo: Number(cep.slice(0, 5)),
     ccomplCepSacdo: Number(cep.slice(5)),
@@ -369,6 +376,128 @@ export function buildBoletoPayload(r: BoletoRequest): Record<string, string | nu
     validadeAposVencimento: "",
     filler4: "",
     idLoc: "",
+  };
+}
+
+/** Dados do cliente que vão no boleto (o cadastro do INTEROS). */
+export interface PayerSource {
+  legalName: string;
+  tradeName?: string;
+  document?: string;
+  address?: { street?: string; number?: string; complement?: string; district?: string; city?: string; state?: string; zip?: string };
+}
+
+const UFS = new Set<string>(BR_STATES);
+
+/**
+ * Pagador do boleto pelo cadastro do cliente, com o que o manual exige: nome, CPF/CNPJ válido, logradouro, bairro,
+ * município, UF e CEP (8 dígitos). Número sem dígitos ("S/N") vai 0. O e-mail não vai ao banco (campo opcional): quem
+ * manda o boleto ao cliente é o INTEROS, que respeita a preferência de contato dele. Devolve o que falta no cadastro.
+ */
+export function boletoPayerFromClient(c: PayerSource): { ok: true; payer: BoletoPayer } | { ok: false; missing: string[] } {
+  const a = c.address ?? {};
+  const name = bankText(c.legalName, 70) ? c.legalName.trim() : (c.tradeName ?? "").trim();
+  const document = (c.document ?? "").replace(/\D/g, "");
+  const cep = (a.zip ?? "").replace(/\D/g, "");
+  const uf = (a.state ?? "").trim().toUpperCase();
+  const missing: string[] = [];
+  if (!bankText(name, 70)) missing.push("razão social");
+  if (!((document.length === 11 && isValidCpf(document)) || (document.length === 14 && isValidCnpj(document)))) missing.push("CPF ou CNPJ válido");
+  if (!bankText(a.street, 40)) missing.push("logradouro");
+  if (!bankText(a.district, 40)) missing.push("bairro");
+  if (!bankText(a.city, 30)) missing.push("cidade");
+  if (!UFS.has(uf)) missing.push("UF");
+  if (!/^\d{8}$/.test(cep) || /^0+$/.test(cep)) missing.push("CEP com 8 dígitos");
+  if (missing.length > 0) return { ok: false, missing };
+  const complement = a.complement?.trim();
+  return {
+    ok: true,
+    payer: { name, document, street: a.street!.trim(), number: addressNumber(a.number), ...(complement ? { complement } : {}), district: a.district!.trim(), city: a.city!.trim(), uf, cep },
+  };
+}
+
+/** Letra do tipo da cobrança no "seu número": Mensalidade, Adesão, Hardware e Serviço. */
+const BILLING_TYPE_LETTER: Record<Billing["type"], string> = { mensalidade: "M", setup: "A", hardware: "H", servico: "S" };
+
+/**
+ * "Seu número" do boleto (campo livre do beneficiário, até 25): número do contrato + tipo e parcela, ex.
+ * CT-2026-0001-M3 (mensalidade 3) ou CT-2026-0001-A1 (adesão). Sai impresso no boleto e acha o boleto no Net Empresa.
+ */
+export function boletoSeuNumero(contractNumber: string, billing: { type: Billing["type"]; installment?: number }): string {
+  const ref = `${bankText(contractNumber, 25)}-${BILLING_TYPE_LETTER[billing.type] ?? "X"}${billing.installment ?? 1}`;
+  return ref.length > 25 ? ref.slice(-25) : ref;
+}
+
+/** O que o boleto usa da cobrança. */
+export interface BoletoBillingSource {
+  type: Billing["type"];
+  installment?: number;
+  amount: number;
+  /** Vencimento (AAAA-MM-DD). */
+  dueDate: string;
+  status: Billing["status"];
+  provider?: string;
+  externalId?: string;
+  chargeStatus?: BillingChargeStatus;
+  boleto?: { linhaDigitavel?: string; nossoNumero?: string; pdfUrl?: string };
+  pix?: { copiaECola?: string };
+}
+
+const brDate = (key: string) => `${key.slice(8, 10)}/${key.slice(5, 7)}/${key.slice(0, 4)}`;
+
+/**
+ * Pedido de registro do boleto de uma cobrança. Confere a cobrança (aberta; sem boleto do banco, sem emissão anterior
+ * em dúvida e sem boleto registrado à mão — um boleto por cobrança; valor positivo; vencimento depois da emissão — o
+ * manual recusa "vencimento menor ou igual à emissão" — e até 3 anos, o limite do boleto com QR Code) e o cadastro do
+ * cliente; o nosso número é gerado pelo banco. Devolve os problemas, em português, quando não dá para emitir.
+ */
+export function boletoRequestFromBilling(input: {
+  billing: BoletoBillingSource;
+  client: PayerSource;
+  contractNumber: string;
+  settings: BankCollectionSettings;
+  /** Data de emissão (hoje, AAAA-MM-DD). */
+  issueDate: string;
+}): { ok: true; request: BoletoRequest } | { ok: false; problems: string[] } {
+  const { billing, settings } = input;
+  const issueDate = input.issueDate.slice(0, 10);
+  const dueDate = billing.dueDate.slice(0, 10);
+  const problems: string[] = [];
+  if (billing.status === "paga") problems.push("A cobrança já está paga");
+  if (billing.status === "cancelada") problems.push("A cobrança está cancelada");
+  if (billing.externalId) problems.push(`A cobrança já tem boleto emitido pelo INTEROS (nosso número ${billing.externalId}): não se emite outro`);
+  else if (billing.chargeStatus === "desconhecido") problems.push("A emissão anterior desta cobrança ficou sem resposta do banco: confira no Net Empresa se o boleto foi registrado antes de emitir de novo");
+  else if (billing.provider === "manual" || billing.boleto?.linhaDigitavel || billing.boleto?.nossoNumero || billing.boleto?.pdfUrl || billing.pix?.copiaECola) {
+    problems.push("A cobrança já tem um boleto registrado à mão (emitido fora do INTEROS): para não cobrar em dobro, o INTEROS não emite outro");
+  }
+  const amountCents = Math.round(billing.amount * 100);
+  if (!(amountCents > 0)) problems.push("O valor da cobrança precisa ser maior que zero");
+  const limit = `${Number(issueDate.slice(0, 4)) + 3}${issueDate.slice(4)}`;
+  if (dueDate <= issueDate) problems.push(`O vencimento (${brDate(dueDate)}) precisa ser depois de hoje: altere o vencimento da cobrança antes de emitir o boleto`);
+  else if (dueDate > limit) problems.push(`O vencimento (${brDate(dueDate)}) passa de 3 anos, o limite do boleto com QR Code`);
+  const beneficiary = splitBeneficiaryDocument(settings.beneficiaryDocument);
+  if (!beneficiary) problems.push("O CNPJ do beneficiário nos dados do contrato de cobrança é inválido");
+  const payer = boletoPayerFromClient(input.client);
+  if (!payer.ok) problems.push(`Cadastro do cliente incompleto para o boleto: falta ${payer.missing.join(", ")}`);
+  if (problems.length > 0 || !beneficiary || !payer.ok) return { ok: false, problems };
+  return {
+    ok: true,
+    request: {
+      beneficiary,
+      negociacao18: negociacao18(settings.agency, settings.account),
+      wallet: settings.wallet,
+      species: settings.species,
+      nossoNumero: 0,
+      seuNumero: boletoSeuNumero(input.contractNumber, billing),
+      issueDate,
+      dueDate,
+      amountCents,
+      finePct: settings.finePct,
+      interestMonthPct: settings.interestMonthPct,
+      chargesFromDays: settings.chargesFromDays,
+      writeOffDays: settings.writeOffDays,
+      payer: payer.payer,
+    },
   };
 }
 
@@ -485,13 +614,22 @@ export function bradescoErrorMessage(body: unknown, status: number): string {
   return parts.length ? `O Bradesco recusou (${status}): ${parts.join(" · ").slice(0, 400)}` : `O Bradesco respondeu ${status} sem detalhar o motivo`;
 }
 
-/** Lê a resposta do registro; lança Error com a mensagem do banco quando não registrou. */
+/** Status que o banco declara no corpo da resposta do registro (`statusHttp`; sem ele, 200). */
+export function boletoResponseStatus(body: unknown): number {
+  const b = (body && typeof body === "object" ? body : {}) as Record<string, unknown>;
+  return Number(b.statusHttp ?? b.status ?? 200);
+}
+
+/**
+ * Lê a resposta do registro; lança Error com a mensagem do banco quando ele recusa (status declarado diferente de 200)
+ * ou quando a resposta não traz o boleto (aí não dá para saber se registrou: quem chama trata como dúvida).
+ */
 export function parseBoletoRegistration(body: unknown): BoletoRegistration {
   const b = (body && typeof body === "object" ? body : {}) as Record<string, unknown>;
-  const httpStatus = Number(b.statusHttp ?? b.status ?? 200);
+  const httpStatus = boletoResponseStatus(body);
   const linha = str(b.linhaDig10) ?? str(b.linhaDig);
   if (httpStatus !== 200) throw new Error(bradescoErrorMessage(body, httpStatus));
-  if (!linha) throw new Error("O Bradesco respondeu sem a linha digitável: o boleto não foi registrado");
+  if (!linha) throw new Error("O Bradesco respondeu sem a linha digitável (os dados do boleto não vieram na resposta)");
   const nosso = str(b.ctitloCobrCdent) ?? str(b.nossoNumero) ?? "";
   return {
     nossoNumero: nosso.replace(/\D/g, "").padStart(11, "0"),
@@ -568,12 +706,44 @@ export function boletoDueFactor(dateKey: string): number {
 const BRL = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" });
 
 /**
- * Conferência do boleto que o banco devolveu, antes de usá-lo: no código de barras, o DV geral e o vencimento e o
- * valor iguais aos pedidos; no Pix copia e cola, o CRC. Devolve o que não confere (vazio = tudo certo).
+ * Campo livre do Bradesco no código de barras (posições 20 a 44): agência (4), carteira (2), nosso número (11), conta
+ * (7) e um zero — como no exemplo do manual (agência 3861, carteira 09, nosso número 46576895814, conta 0041000).
+ */
+export function bradescoFreeField(barcode: string): { agency: string; wallet: number; nossoNumero: string; account: string } | null {
+  if (!/^\d{44}$/.test(barcode)) return null;
+  const free = barcode.slice(19);
+  return { agency: free.slice(0, 4), wallet: Number(free.slice(4, 6)), nossoNumero: free.slice(6, 17), account: free.slice(17, 24) };
+}
+
+/** Campos de primeiro nível do Pix copia e cola (EMV: identificador e tamanho com 2 dígitos cada, e o valor); null se a estrutura não fecha. */
+export function pixEmvFields(emv: string): Map<string, string> | null {
+  const fields = new Map<string, string>();
+  for (let i = 0; i < emv.length; ) {
+    const id = emv.slice(i, i + 2);
+    const size = emv.slice(i + 2, i + 4);
+    if (!/^\d{2}$/.test(id) || !/^\d{2}$/.test(size) || i + 4 + Number(size) > emv.length) return null;
+    fields.set(id, emv.slice(i + 4, i + 4 + Number(size)));
+    i += 4 + Number(size);
+  }
+  return fields;
+}
+
+/** O que a conferência compara: o pedido e, na emissão de verdade, o contrato de cobrança (para onde vai o dinheiro). */
+export interface BoletoExpectation {
+  amountCents: number;
+  dueDate: string;
+  collection?: Pick<BankCollectionSettings, "agency" | "account" | "wallet">;
+}
+
+/**
+ * Conferência do boleto que o banco devolveu, antes de usá-lo: no código de barras, o DV geral, o vencimento e o valor
+ * iguais aos pedidos e, no campo livre, o nosso número devolvido e — com o contrato informado — a agência, a conta e
+ * a carteira do contrato (o dinheiro cai na conta certa); no Pix copia e cola, o CRC e o valor (quando vem). Devolve o
+ * que não confere (vazio = tudo certo).
  * O sandbox devolve dados de exemplo mascarados depois de calcular os dígitos (valor zerado, nome do recebedor trocado),
  * então lá a conferência falha de propósito (docs/integracao-bradesco.md).
  */
-export function boletoRegistrationIssues(reg: Pick<BoletoRegistration, "codigoBarras" | "pixCopiaECola">, expected: { amountCents: number; dueDate: string }): string[] {
+export function boletoRegistrationIssues(reg: Pick<BoletoRegistration, "codigoBarras" | "pixCopiaECola"> & { nossoNumero?: string }, expected: BoletoExpectation): string[] {
   const issues: string[] = [];
   const code = reg.codigoBarras;
   if (!/^\d{44}$/.test(code)) {
@@ -583,7 +753,25 @@ export function boletoRegistrationIssues(reg: Pick<BoletoRegistration, "codigoBa
     if (Number(code.slice(5, 9)) !== boletoDueFactor(expected.dueDate)) issues.push("O vencimento no código de barras é diferente do pedido");
     const cents = Number(code.slice(9, 19));
     if (cents !== expected.amountCents) issues.push(`O valor no código de barras (${BRL.format(cents / 100)}) é diferente do pedido (${BRL.format(expected.amountCents / 100)})`);
+    const free = bradescoFreeField(code)!;
+    if (reg.nossoNumero && free.nossoNumero !== reg.nossoNumero.replace(/\D/g, "").padStart(11, "0")) {
+      issues.push(`O nosso número no código de barras (${free.nossoNumero}) é diferente do devolvido pelo banco (${reg.nossoNumero})`);
+    }
+    const c = expected.collection;
+    if (c && (free.agency !== c.agency.padStart(4, "0") || free.account !== c.account.padStart(7, "0"))) {
+      issues.push(`O código de barras é da agência ${free.agency}, conta ${Number(free.account)}, e não da conta do contrato de cobrança (agência ${c.agency.padStart(4, "0")}, conta ${Number(c.account)})`);
+    }
+    if (c && free.wallet !== c.wallet) issues.push(`A carteira no código de barras (${free.wallet}) é diferente da do contrato de cobrança (${c.wallet})`);
   }
-  if (reg.pixCopiaECola && !pixEmvValid(reg.pixCopiaECola)) issues.push("O código de conferência (CRC) do Pix copia e cola não confere");
+  if (reg.pixCopiaECola) {
+    if (!pixEmvValid(reg.pixCopiaECola)) issues.push("O código de conferência (CRC) do Pix copia e cola não confere");
+    const amount = pixEmvFields(reg.pixCopiaECola)?.get("54");
+    if (amount !== undefined) {
+      const value = Number(amount);
+      if (!Number.isFinite(value) || Math.round(value * 100) !== expected.amountCents) {
+        issues.push(`O valor do Pix copia e cola (${Number.isFinite(value) ? BRL.format(value) : amount}) é diferente do pedido (${BRL.format(expected.amountCents / 100)})`);
+      }
+    }
+  }
   return issues;
 }

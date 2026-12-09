@@ -207,6 +207,9 @@ export const CLIENT_STATUS_LABELS: Record<ClientStatus, string> = {
   cancelado: "Cancelado",
 };
 
+/** Siglas das UFs (cadastro de clientes e endereço do pagador no boleto). */
+export const BR_STATES = ["AC", "AL", "AP", "AM", "BA", "CE", "DF", "ES", "GO", "MA", "MT", "MS", "MG", "PA", "PB", "PR", "PE", "PI", "RJ", "RN", "RS", "RO", "RR", "SC", "SP", "SE", "TO"] as const;
+
 export const HEALTH_LEVELS = ["saudavel", "atencao", "risco"] as const;
 export type HealthLevel = (typeof HEALTH_LEVELS)[number];
 

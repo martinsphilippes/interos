@@ -5,14 +5,17 @@ automática e conciliação. Marcas: **[PROPOSTA]** decisão sugerida, ainda nã
 resposta do titular ou do banco; **[NÃO CONFERIDO]** informação de fonte secundária ou de memória, a confirmar na
 documentação oficial antes de virar código.
 
-**Situação (07/12/2026)**
+**Situação (09/12/2026)**
 
 | Parte | O quê | Situação |
 | --- | --- | --- |
 | 1 | Certificado digital no cofre, chave Pix e painel em Administração › Integrações (lista do que falta) | pronto (PR #73) |
 | 2a | Token com mTLS conforme o manual oficial, cache do token, «Testar conexão», regras do certificado do manual e certificado autoassinado gerado pelo INTEROS para a homologação | pronto (PRs #74–#78); conexão aceita pelo banco nas duas APIs |
 | 2b-1 | Cliente da API **Cobrança com QR Code**, «Emitir boleto de teste» em homologação (linha digitável, código de barras, copia e cola e QR Code no painel, com a conferência do INTEROS) e dados do contrato de cobrança (para a produção) | pronto (PRs #79–#83); boleto de teste **registrado** no sandbox em 07/12/2026 |
-| 2b-2 | Emissão nas cobranças dos contratos (`providerChargeFields`/`generateBillings`), PDF do boleto, «Conferir pagamento», baixa automática pela consulta e cancelamento (baixa 57) | depois da 2b-1 e das respostas do gerente (seção 9) |
+| 2b-2a | Boleto de uma cobrança: pedido montado da cobrança e do cadastro do cliente ("seu número" = contrato + parcela), registro, conferência (inclusive a conta do contrato e o valor do Pix) e a dúvida tratada sem repetir às cegas (`src/server/integrations/bradesco/charge.ts`) — **ainda não ligado** às cobranças | pronto (PR #85) |
+| 2b-2b | Consulta do boleto (pagamento, valor e data) para a baixa e «Conferir pagamento»; cancelamento (baixa 57) | a seguir |
+| 2b-2c | Ligar a emissão: só em produção, uma vez por cobrança (a cobrança é criada antes de emitir), janela de emissão, «Emitir no banco» e avisos ao Financeiro | depois da 2b-2b e da credencial de produção |
+| 2b-2d | PDF do boleto com o QR Code | depois da 2b-2c |
 | 3 | Webhook do Bradesco (exige domínio próprio com certificado SSL OV/EV) e API Pix avulsa (cob/cobv), se ainda fizerem falta | a decidir |
 
 **Fontes e grau de confiança**
@@ -128,13 +131,26 @@ operação.
 - **RN5 — Nunca simula emissão (D20)**: só emite quando o adaptador está implementado e conectado
   (`isConnected("cobranca")`); sem isso, "aguardando emissão manual", como hoje.
 - **RN6 — Idempotência**: o `txid` do Pix (26 a 35 caracteres `[a-zA-Z0-9]`, padrão BCB) é derivado do id da
-  cobrança; repetir a emissão não duplica a cobrança no banco. [PROPOSTA] o mesmo para o "seu número" do boleto.
+  cobrança; repetir a emissão não duplica a cobrança no banco. **Boleto**: o nosso número é gerado pelo banco
+  (`ctitloCobrCdent` 0), então o banco não barra um segundo registro da mesma cobrança — a proteção fica no INTEROS:
+  um boleto por cobrança (não emite outro para a cobrança já emitida, com emissão anterior em dúvida ou com boleto
+  registrado à mão, nem que seja só o PDF), a cobrança criada antes de emitir (2b-2c) e o registro sem resposta
+  conclusiva nunca repetido sem conferir (seção 5). O "seu número"
+  (campo livre do beneficiário, até 25) é o contrato + tipo e parcela — ex. `CT-2026-0001-M3` (mensalidade 3), `-A1`
+  (adesão), `-H1` (hardware), `-S1` (serviço) — e acha o boleto no Net Empresa.
 - **RN7 — Valor e encargos**: o valor é o da cobrança. Multa, juros e desconto seguem as regras do convênio,
   configuradas uma vez [DÚVIDA: valores a informar pelo titular].
 - **RN8 — Baixa só com confirmação do banco**: Pix `CONCLUIDA` com o pagamento em `pix[]` (valor e horário); boleto
   liquidado. Recebido a menor que a tolerância vira pendência (`partialPaidAmount`), regra que já existe.
 - **RN9 — Segredos**: Client ID e Client Secret na Vercel; certificado e senha no cofre do INTEROS (AES-256-GCM).
   Nada disso vai para o navegador, para logs ou para o chat.
+- **RN10 — Dados do boleto (2b-2a)**: emissão só em produção. Pagador pelo cadastro do cliente: razão social (sem
+  ela, o nome fantasia), CPF/CNPJ válido, logradouro, número (só os dígitos, porque o campo do banco é numérico;
+  "S/N" vai 0), complemento, bairro, cidade, UF e CEP com 8 dígitos. [PROPOSTA] o e-mail do cliente **não** vai ao
+  banco (campo opcional): quem manda o boleto é o INTEROS, que respeita a preferência de contato do cliente, e assim
+  não chega e-mail repetido do banco. Vencimento **depois** da data de emissão (o manual recusa "vencimento menor ou
+  igual à emissão") e até **3 anos** (limite do boleto com QR Code, FAQ do manual). Valor em centavos, sem erro de
+  arredondamento. Multa, juros e baixa por decurso vêm dos dados do contrato de cobrança.
 
 ## 5. Casos especiais
 
@@ -145,11 +161,21 @@ operação.
 - Arquivo com a cadeia (intermediárias): guardada junto e enviada no TLS.
 - Troca de `SESSION_COOKIE_SECRET` (sem `INTEGRATIONS_SECRET_KEY`) ou da própria `INTEGRATIONS_SECRET_KEY`: o
   certificado gravado não abre mais; o painel pede para enviar de novo.
-- Banco fora do ar na emissão: a cobrança fica "aguardando emissão manual" com nota no contrato (como hoje).
-  [PROPOSTA] botão «Emitir no banco» na cobrança para tentar de novo.
-- Boleto registrado que não passa na conferência do INTEROS (DV, vencimento ou valor do código de barras; CRC do
-  Pix): [PROPOSTA] não vai ao cliente — a cobrança fica com aviso ao Financeiro, com o que não conferiu, para conferir
-  no banco antes de enviar.
+- Recusa do banco na emissão (dado inválido, contrato) ou banco fora do ar antes de a conexão abrir (nada enviado): a
+  cobrança fica "aguardando emissão manual" com nota e o motivo do banco. [PROPOSTA] botão «Emitir no banco» na
+  cobrança para tentar de novo depois de corrigir (2b-2c).
+- **Sem resposta conclusiva** (a conexão caiu depois do envio, erro 5xx do banco, resposta de sucesso sem o boleto): o
+  boleto **pode** ter sido registrado. O INTEROS não repete sozinho — outra tentativa poderia registrar o boleto em
+  dobro, porque o nosso número é do banco (RN6). A cobrança fica "desconhecido" com aviso ao Financeiro para conferir
+  no Net Empresa pelo "seu número" (2b-2a: `ChargeUncertainError`; a cobrança e o aviso entram na 2b-2c). Para saber
+  se a conexão abriu, cada chamada usa conexão própria (sem reaproveitar).
+- Boleto registrado que não passa na conferência do INTEROS (DV, vencimento, valor, nosso número, **agência, conta e
+  carteira do contrato** no código de barras — o dinheiro cai na conta certa —; CRC e valor do Pix): não vai ao
+  cliente — volta sem os dados do boleto, com o nosso número e o que não conferiu, para o Financeiro conferir no Net
+  Empresa e pedir a baixa se estiver errado (2b-2a; o aviso entra na 2b-2c).
+- Boleto sem QR Code (o banco não devolveu o Pix copia e cola: chave Pix não vinculada ao contrato): vale pelo código
+  de barras, com aviso ao Financeiro.
+- Cadastro do cliente incompleto para o boleto (CPF/CNPJ, endereço, UF ou CEP): não emite e diz o que falta.
 - Cliente paga duas vezes (Pix e boleto da mesma cobrança, ou Pix repetido): a primeira baixa vale; a segunda vira
   aviso ao Financeiro para devolução [PROPOSTA].
 - Pix devolvido pelo recebedor (`/pix/{e2eid}/devolucao`): [DÚVIDA] estorno automático ou só aviso.
@@ -233,9 +259,11 @@ interface BankIntegration {
     `/boleto-hibrido/cobranca-alteracao/v1/alteraBoletoConsulta`; webhook `/boleto/cobranca-webhook/v1/cadastrar`
     (sandbox) e `/executar` (produção);
   - **pré-requisitos no banco (o gerente faz)**: contrato de cobrança ativo; **"175 – Registro via Webservice"**
-    liberado e também o **indicador 182** (pedido na página do produto no portal; o manual só cita o 175 e o portal
-    não diz o nome do 182 — [DÚVIDA] ao gerente); **chave Pix vinculada à negociação de cobrança** (a chave não vai na requisição: o banco devolve em
-    `ialiasAdsaoCta`; sem ela o boleto sai sem QR Code); primeiro acesso ao Net Empresa feito;
+    liberado e também o **indicador 182** (pedido na página do produto no portal; o manual só cita o 175); **chave Pix
+    vinculada à negociação de cobrança** (a chave não vai na requisição: o banco devolve em `ialiasAdsaoCta`; sem ela o
+    boleto sai sem QR Code); primeiro acesso ao Net Empresa feito. **08/12/2026, por volta das 18h10: o gerente
+    habilitou os indicadores e o webservice no contrato de cobrança e conferiu o QR Code no contrato** (mensagem do
+    gerente ao titular em 09/12/2026);
   - campos (implementados em `src/domain/bradesco-cobranca.ts`): beneficiário em raiz/filial/controle do CNPJ;
     negociação de 18 dígitos = agência (4) + 7 zeros + conta (7), enviada **como texto** como no exemplo de entrada
     do manual (18 dígitos passam do inteiro seguro do JavaScript); datas `dd.mm.aaaa`; valor em centavos; moeda
@@ -292,7 +320,9 @@ interface BankIntegration {
     de teste» voltou **Registrado** (nosso número `00970021236`, situação "A VENCER/VENCIDO", com QR Code);
   - **para a produção, o mesmo caminho**: assinatura do produto no plano **Produção** (validada pelo Gestor de APIs do
     Bradesco em até 2 dias úteis, conferindo os pré-requisitos acima) e a aplicação de produção registrada nos recursos
-    do produto. A credencial de produção é outra (Client ID e Secret próprios, na Vercel de produção);
+    do produto. A credencial de produção é outra (Client ID e Secret próprios, na Vercel de produção), pedida em
+    «Novas Credenciais» **só na aplicação de produção**, com o e-CNPJ A1 de certificadora (a parte pública). **09/12/2026,
+    08:45: assinatura de Produção pedida no portal — «Assinatura Pendente»**, em análise pelo Bradesco;
   - **o sandbox devolve dados mascarados (conferido 07/12/2026)**: o código de barras veio com valor **zero**
     (`…9998 0000000000…`) e DV geral 1 — que é o DV do mesmo código com **R$ 60,00**, o valor pedido; o Pix copia e
     cola veio com o nome «EMPRESA VIRTUALIZACAO» (21 letras) num campo que declara 24, e o CRC `4199` — que é o CRC
@@ -310,12 +340,20 @@ interface BankIntegration {
   guardado **exatamente como veio** (cada campo tem tamanho declarado e o CRC16 no fim).
 - **Conferência do boleto devolvido** (`boletoRegistrationIssues`, em `src/domain/bradesco-cobranca.ts`): no código
   de barras, o DV geral (módulo 11), o fator de vencimento (de 22/02/2025 em diante recomeça em 1000) e o valor iguais
-  aos pedidos; no Pix copia e cola, o CRC. O painel do boleto de teste mostra o que não confere e explica que, em
-  homologação, vem do simulador (acima). [PROPOSTA] na 2b-2, a mesma conferência antes de enviar o boleto ao cliente
-  (seção 5).
-- **[DÚVIDA] para a 2b-2 (ao gerente)**: agência e conta de cobrança, carteira, se o contrato permite o INTEROS
-  numerar o nosso número (registro idempotente: uma repetição devolveria "já cadastrado" em vez de criar outro
-  boleto) e se o decurso de prazo está zerado (para a baixa automática em N dias).
+  aos pedidos, e o **campo livre do Bradesco** — agência (4), carteira (2), nosso número (11), conta (7) e um zero,
+  conferido no exemplo do manual (agência 3861, carteira 09, nosso número 46576895814, conta 0041000) — com o nosso
+  número devolvido e, na emissão de verdade, a agência, a conta e a carteira do contrato; no Pix copia e cola, o CRC e
+  o valor (campo 54, quando vem). O painel do boleto de teste mostra o que não confere e explica que, em homologação,
+  vem do simulador (acima); lá a conta do contrato não entra (o sandbox usa a conta do exemplo). Na emissão (2b-2a), o
+  boleto que não confere não vai ao cliente (seção 5).
+- **Falhas no registro (2b-2a, `registerBoletoPayload`)**: recusa (4xx, inclusive o `statusHttp` 4xx no corpo de uma
+  resposta 200; acesso; certificado; token) e falha antes de a conexão abrir = nada registrado; conexão que cai depois
+  do envio, 5xx e sucesso sem a linha digitável = **dúvida** (`BradescoUncertainError`), nunca repetida às cegas. O
+  manual lista os erros de negócio como 400 e o 500 como "erro inesperado na solicitação".
+- **Respondido sem o gerente (09/12/2026)**: agência, conta e carteira do contrato de cobrança o titular tem (Net
+  Empresa) e informa em Administração › Integrações › Bradesco (produção); o nosso número fica com o banco
+  (`ctitloCobrCdent` 0) — a proteção contra boleto em dobro fica no INTEROS (RN6); a baixa automática em N dias vai no
+  próprio boleto (`qtdDecurPrz`, dos dados do contrato no INTEROS).
 - **[DÚVIDA] para a 2b-2 (formato em produção)**: o sandbox só responde aos exemplos prontos (e mascara o conteúdo
   devolvido), então não valida o pedido montado pelo INTEROS. O tipo dos campos (texto, como no exemplo de entrada do manual, × número, como na
   Collection) e a moeda (`6`, "fixo = 00006" no manual, × `9` na Collection) só se confirmam no primeiro boleto real
@@ -326,6 +364,14 @@ interface BankIntegration {
 ## 10. Automações
 
 - Emissão automática ao gerar cobranças (já ligada a `providerChargeFields`/`generateBillings` quando conectado).
+  **Antes de ligar o Bradesco (2b-2c)**: hoje o provedor é chamado **antes** de a cobrança ser gravada (e o aditivo
+  usa o id da 1ª tentativa, que pode virar `_r2`); com um banco de verdade isso poderia registrar boleto de uma
+  cobrança que não chegou a ser criada, ou registrar duas vezes numa repetição. A 2b-2c inverte: grava a cobrança,
+  depois emite, uma vez por cobrança.
+- [PROPOSTA] **Janela de emissão (2b-2c)**: em vez de registrar no banco todas as parcelas do contrato de uma vez
+  (12 boletos registrados meses antes, com tarifa por boleto [NÃO CONFERIDO: tarifa do contrato] e baixa a pedir a
+  cada cancelamento ou reajuste), a rotina diária registra cada boleto **N dias antes do vencimento** (ajustável, ex.:
+  10) e «Emitir no banco» emite na hora. As cobranças continuam sendo geradas no INTEROS como hoje.
 - Conciliação: a varredura `conciliacao_bancaria` (diária) consulta as cobranças abertas emitidas no banco
   (parte 2b-2: "listar pagos" do dia e a consulta por nosso número).
   [PROPOSTA] para o Pix, conferir também as cobranças Pix em aberto a cada 5 minutos pelo agendador do Supabase

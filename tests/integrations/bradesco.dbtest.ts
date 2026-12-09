@@ -7,6 +7,8 @@
  *
  * - parte 2b-1: os dados do contrato de cobrança só em produção (com as validações); o boleto de teste só em
  *   homologação, sempre com o exemplo exato da Collection do Bradesco, guardando o registro ou a recusa para o painel.
+ * - parte 2b-2a: o boleto de uma cobrança só em produção, com o contrato de cobrança gravado e o número do contrato do
+ *   INTEROS; a conferência compara o código de barras com a conta do contrato.
  *
  * Isolamento: os documentos `bradesco__homologacao`/`bradesco__producao` que existirem antes são guardados e voltam no
  * fim; BRADESCO_AMBIENTE é restaurada.
@@ -14,9 +16,9 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { closeDocdb } from "@/server/docdb";
 import { create, getById, remove } from "@/server/db";
-import { COLLECTIONS } from "@/domain/types";
+import { COLLECTIONS, type Billing, type Client, type Contract } from "@/domain/types";
 import type { BankIntegration } from "@/domain/banking";
-import { SANDBOX_SUCCESS_EXAMPLE, type BoletoRegistration } from "@/domain/bradesco-cobranca";
+import { SANDBOX_SUCCESS_EXAMPLE, type BoletoRegistration, type BoletoRequest } from "@/domain/bradesco-cobranca";
 import type { CobrancaDeps } from "@/server/integrations/bradesco/cobranca";
 import { makeCert, makePfx } from "./cert-fixtures";
 
@@ -33,6 +35,7 @@ const {
   testBradescoConnection,
 } = await import("@/server/integrations/bradesco/store");
 const { BradescoError } = await import("@/server/integrations/bradesco/client");
+const { createBradescoCharge } = await import("@/server/integrations/bradesco/charge");
 type TokenInput = Parameters<typeof testBradescoConnection>[2] extends ((input: infer I) => unknown) | undefined ? I : never;
 
 const ADMIN = { id: `bra${Date.now().toString(36)}_admin`, name: "Admin Teste" };
@@ -268,5 +271,58 @@ describe("Bradesco: contrato de cobrança e boleto de teste (parte 2b-1)", () =>
     const summary = await getBradescoAdminSummary();
     expect(summary.collection?.account).toBe("0041000");
     expect(summary.readiness.find((i) => i.key === "dados_cobranca")).toMatchObject({ status: "ok", detail: "Agência 0386 · conta 0041000 · carteira 09." });
+  });
+});
+
+describe("Bradesco: boleto de uma cobrança (parte 2b-2a, ainda sem ligar à geração)", () => {
+  const CONTRACT_ID = `bra${Date.now().toString(36)}_ct`;
+  // Boleto do exemplo do manual (agência 3861, vencimento 11/12/2024, R$ 50,00): o stub não fala com a rede.
+  const MANUAL: BoletoRegistration = {
+    nossoNumero: "46576895814",
+    linhaDigitavel: "23793.86101 94657.689587 14004.100005 1 99270000005000",
+    codigoBarras: "23791992700000050003861094657689581400410000",
+  };
+  const fakeDeps = {} as CobrancaDeps;
+  const billing = { id: "bill_teste_m1", contractId: CONTRACT_ID, clientId: "cli_teste", type: "mensalidade", competence: "2026-12", installment: 1, amount: 50, dueDate: "2026-12-20T12:00:00.000Z", status: "aberta" } as Billing;
+  const client = {
+    legalName: "Cliente Teste Ltda",
+    tradeName: "Cliente Teste",
+    document: "11222333000181",
+    address: { street: "Rua A", number: "10", district: "Centro", city: "Osasco", state: "SP", zip: "06010-000" },
+  } as Client;
+  const now = new Date("2026-12-09T15:00:00.000Z");
+
+  afterAll(async () => {
+    await remove(COLLECTIONS.contracts, CONTRACT_ID).catch(() => undefined);
+  });
+
+  it("só em produção; usa o contrato de cobrança gravado e o número do contrato; a conferência compara com a conta do contrato", async () => {
+    process.env.BRADESCO_AMBIENTE = "homologacao";
+    await expect(createBradescoCharge(billing, client, now, { cobranca: fakeDeps, register: async () => MANUAL })).rejects.toThrow("só funciona com o Bradesco em produção");
+
+    process.env.BRADESCO_AMBIENTE = "producao";
+    await expect(createBradescoCharge(billing, client, now, { cobranca: fakeDeps, register: async () => MANUAL })).rejects.toThrow(`Contrato ${CONTRACT_ID} da cobrança bill_teste_m1 não encontrado`);
+
+    await create<Contract>(COLLECTIONS.contracts, { clientId: "cli_teste", number: "CT-2026-0042", version: 1, status: "assinado", items: [], setupTotal: 0, monthlyTotal: 50, hardwareTotal: 0, billingDay: 20, recurrence: "mensal", termMonths: 12, signers: [], documentIds: [], createdBy: ADMIN.id } as never, CONTRACT_ID);
+    const sent: BoletoRequest[] = [];
+    const result = await createBradescoCharge(billing, client, now, { cobranca: fakeDeps, register: async (_deps, request) => (sent.push(request), MANUAL) });
+    // Contrato de cobrança gravado no teste anterior (agência 0386, conta 0041000, carteira 9, espécie 4).
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({
+      seuNumero: "CT-2026-0042-M1",
+      negociacao18: "038600000000041000",
+      beneficiary: { root: 33416079, branch: 1, check: 95 },
+      wallet: 9,
+      species: 4,
+      nossoNumero: 0,
+      amountCents: 5000,
+      issueDate: "2026-12-09",
+      dueDate: "2026-12-20",
+    });
+    // O boleto do exemplo é de outra agência e de outro vencimento: não confere, e os dados não vêm para a cobrança.
+    expect(result).toMatchObject({ provider: "bradesco", externalId: "46576895814", status: "desconhecido" });
+    expect(result.boleto).toBeUndefined();
+    expect(result.problems?.join(" · ")).toContain("e não da conta do contrato de cobrança (agência 0386, conta 41000)");
+    expect(result.problems?.join(" · ")).toContain("O vencimento no código de barras é diferente do pedido");
   });
 });

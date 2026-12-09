@@ -36,9 +36,26 @@ export class BradescoError extends Error {
     readonly status?: number,
     /** O que o banco respondeu (sem segredo), quando a chamada chegou a ele. */
     readonly diagnostic?: BankCallDiagnostic,
+    /**
+     * Falha de rede numa chamada às APIs (não no token): se o pedido pode ter chegado ao banco (a conexão segura chegou
+     * a abrir). false = nada foi enviado. Importa nas operações que mudam algo no banco, como o registro do boleto.
+     */
+    readonly requestSent?: boolean,
   ) {
     super(message);
     this.name = "BradescoError";
+  }
+}
+
+/**
+ * Operação que muda algo no banco (registro do boleto) sem resposta conclusiva: o pedido pode ter sido processado (a
+ * conexão caiu depois do envio, o banco respondeu erro 5xx ou respondeu sucesso sem os dados). Quem chama NÃO repete
+ * sem conferir no banco: outra tentativa pode registrar em dobro.
+ */
+export class BradescoUncertainError extends BradescoError {
+  constructor(message: string, code: "rede" | "resposta", status?: number, diagnostic?: BankCallDiagnostic) {
+    super(message, code, status, diagnostic, true);
+    this.name = "BradescoUncertainError";
   }
 }
 
@@ -75,17 +92,25 @@ export function explainTokenError(status: number, body: string): BradescoError {
   return new BradescoError(`O Bradesco respondeu ${status}${short ? `: ${short}` : ""}`, "resposta", status);
 }
 
-/** Erro de rede/TLS do Node em mensagem para quem opera. */
-export function explainNetworkError(error: unknown): BradescoError {
+/**
+ * Erro de rede/TLS do Node em mensagem para quem opera. `requestSent` (só nas chamadas às APIs): se o pedido pode ter
+ * chegado ao banco — vem de `mtlsPost` (`requestSentOf`).
+ */
+export function explainNetworkError(error: unknown, requestSent?: boolean): BradescoError {
   const code = (error as { code?: string })?.code ?? "";
   if (["UNABLE_TO_VERIFY_LEAF_SIGNATURE", "UNABLE_TO_GET_ISSUER_CERT_LOCALLY", "SELF_SIGNED_CERT_IN_CHAIN", "CERT_HAS_EXPIRED", "ERR_TLS_CERT_ALTNAME_INVALID"].includes(code)) {
-    return new BradescoError(`O certificado do servidor do Bradesco não pôde ser conferido (${code}). Nada foi enviado.`, "tls_servidor");
+    return new BradescoError(`O certificado do servidor do Bradesco não pôde ser conferido (${code}). Nada foi enviado.`, "tls_servidor", undefined, undefined, requestSent === undefined ? undefined : false);
   }
   if (code === "ETIMEDOUT" || code === "ESOCKETTIMEDOUT" || code === "ECONNRESET" || code === "ECONNREFUSED" || code === "ENOTFOUND" || code === "EAI_AGAIN") {
-    return new BradescoError(`Não foi possível falar com o Bradesco (${code}). Tente de novo em alguns minutos.`, "rede");
+    return new BradescoError(`Não foi possível falar com o Bradesco (${code}). Tente de novo em alguns minutos.`, "rede", undefined, undefined, requestSent);
   }
   const message = error instanceof Error ? error.message : String(error);
-  return new BradescoError(`Falha na conexão com o Bradesco: ${message.slice(0, 160)}`, "rede");
+  return new BradescoError(`Falha na conexão com o Bradesco: ${message.slice(0, 160)}`, "rede", undefined, undefined, requestSent);
+}
+
+/** Se a falha de `mtlsPost` aconteceu com a conexão segura já aberta (o pedido pode ter saído). Sem a marca: na dúvida, sim. */
+export function requestSentOf(error: unknown): boolean {
+  return (error as { requestSent?: unknown } | null)?.requestSent !== false;
 }
 
 /** Identificação do INTEROS nas chamadas (o Node não manda User-Agent sozinho). */
@@ -97,12 +122,27 @@ export interface MtlsResponse {
   headers: Record<string, string | string[] | undefined>;
 }
 
-/** POST com mTLS; devolve status, corpo (texto) e cabeçalhos. Usado pelo token e pelas APIs (Cobrança). */
+/**
+ * POST com mTLS; devolve status, corpo (texto) e cabeçalhos. Usado pelo token e pelas APIs (Cobrança).
+ * A falha leva a marca `requestSent` (ver `requestSentOf`): antes de a conexão segura abrir, nada do pedido sai daqui.
+ * Por isso cada chamada abre a própria conexão (`agent: false`): uma conexão reaproveitada já estaria aberta e não
+ * daria para saber.
+ */
 export function mtlsPost(url: URL, body: string, headers: Record<string, string>, tls: { key: string; cert: string; ca?: string }, timeoutMs: number): Promise<MtlsResponse> {
   return new Promise((resolve, reject) => {
+    let sent = false;
+    const fail = (error: Error) => reject(Object.assign(error, { requestSent: sent }));
     const req = httpsRequest(
       url,
-      { method: "POST", headers: { "User-Agent": BRADESCO_USER_AGENT, ...headers, "Content-Length": Buffer.byteLength(body).toString() }, key: tls.key, cert: tls.cert, ...(tls.ca ? { ca: tls.ca } : {}), timeout: timeoutMs },
+      {
+        method: "POST",
+        agent: false,
+        headers: { "User-Agent": BRADESCO_USER_AGENT, ...headers, "Content-Length": Buffer.byteLength(body).toString() },
+        key: tls.key,
+        cert: tls.cert,
+        ...(tls.ca ? { ca: tls.ca } : {}),
+        timeout: timeoutMs,
+      },
       (res) => {
         const chunks: Buffer[] = [];
         let size = 0;
@@ -112,11 +152,12 @@ export function mtlsPost(url: URL, body: string, headers: Record<string, string>
           if (size <= 1_048_576) chunks.push(c);
         });
         res.on("end", () => resolve({ status: res.statusCode ?? 0, body: Buffer.concat(chunks).toString("utf8"), headers: res.headers }));
-        res.on("error", reject);
+        res.on("error", fail);
       },
     );
+    req.on("socket", (socket) => socket.once("secureConnect", () => (sent = true)));
     req.on("timeout", () => req.destroy(Object.assign(new Error("timeout"), { code: "ETIMEDOUT" })));
-    req.on("error", reject);
+    req.on("error", fail);
     req.end(body);
   });
 }
