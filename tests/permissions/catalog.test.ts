@@ -201,8 +201,8 @@ describe("catálogo — cobertura de páginas", () => {
       .filter((s) => s && !/^\(.*\)$/.test(s))
       .join("/");
 
-  it("toda page.tsx é rota de uma tela/seção do catálogo ou isenção justificada (119 páginas — Venda de sistemas: + /portal-contador/vendas; Certificados: + /certificados e /portal-contador/certificados; Central de Atendimento: + /comunicacao, canais, historico, supervisao, supervisao/tv, ativacao, ligacoes, correio-de-voz e pabx; faturamento: + /financeiro/faturamento; estoque: + /estoque; compras: + /compras; Empresas ERP: + /admin/empresas-erp; Portal do Contador: + /portal-contador, /portal-contador/perfil, /portal-contador/equipe, /portal-contador/clientes, a ficha do cliente, /portal-contador/licencas, /portal-contador/comissoes, /portal-contador/avisos e o 404 do portal, isento; Parceiros: + /admin/parceiros e /admin/parceiros/[id])", () => {
-    expect(pages.length).toBe(119);
+  it("toda page.tsx é rota de uma tela/seção do catálogo ou isenção justificada (120 páginas — senha sem e-mail: + /portal-contador/criar-senha, isenta; Venda de sistemas: + /portal-contador/vendas; Certificados: + /certificados e /portal-contador/certificados; Central de Atendimento: + /comunicacao, canais, historico, supervisao, supervisao/tv, ativacao, ligacoes, correio-de-voz e pabx; faturamento: + /financeiro/faturamento; estoque: + /estoque; compras: + /compras; Empresas ERP: + /admin/empresas-erp; Portal do Contador: + /portal-contador, /portal-contador/perfil, /portal-contador/equipe, /portal-contador/clientes, a ficha do cliente, /portal-contador/licencas, /portal-contador/comissoes, /portal-contador/avisos e o 404 do portal, isento; Parceiros: + /admin/parceiros e /admin/parceiros/[id])", () => {
+    expect(pages.length).toBe(120);
     const exempt = new Set<string>(EXEMPTIONS.filter((e) => e.kind === "page").map((e) => e.target));
     const routes = new Set(SCREENS.flatMap((s) => [...s.routes, ...s.sections.flatMap((x) => x.routes ?? [])]));
     const missing = pages.filter((p) => !exempt.has(p) && !routes.has(toRoute(p)));

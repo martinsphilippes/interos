@@ -49,13 +49,13 @@ describe("verifyAccessToken", () => {
 });
 
 describe("checkPassword (troca de senha no Portal do Contador)", () => {
-  function answers(status: number) {
+  function answers(status: number, body: unknown = status === 200 ? { access_token: "x" } : { code: status, error_code: "invalid_credentials", msg: "Invalid login credentials" }) {
     const calls: { url: string; init: RequestInit }[] = [];
     vi.stubGlobal(
       "fetch",
       vi.fn(async (url: string, init: RequestInit) => {
         calls.push({ url, init });
-        return new Response(JSON.stringify(status === 200 ? { access_token: "x" } : { error_code: "invalid_credentials" }), { status, headers: { "content-type": "application/json" } });
+        return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
       }),
     );
     return calls;
@@ -74,6 +74,14 @@ describe("checkPassword (troca de senha no Portal do Contador)", () => {
   it("senha recusada, limite de tentativas e Supabase fora do ar têm respostas próprias", async () => {
     answers(400);
     expect(await checkPassword("a@b.test", "errada")).toBe("nao-confere");
+    // Formato antigo do Supabase Auth para senha errada.
+    answers(400, { error: "invalid_grant", error_description: "Invalid login credentials" });
+    expect(await checkPassword("a@b.test", "errada")).toBe("nao-confere");
+    // Outro 400 não diz nada sobre a senha: não pode virar "não confere" (nem pular a conferência do primeiro acesso).
+    answers(400, { code: 400, error_code: "email_not_confirmed", msg: "Email not confirmed" });
+    expect(await checkPassword("a@b.test", "qualquer")).toBe("indisponivel");
+    answers(400, { code: 400, error_code: "over_request_rate_limit" });
+    expect(await checkPassword("a@b.test", "qualquer")).toBe("limite");
     answers(429);
     expect(await checkPassword("a@b.test", "errada")).toBe("limite");
     answers(503);

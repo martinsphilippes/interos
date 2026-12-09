@@ -16,7 +16,7 @@ export async function savePortalPasswordAction(input: unknown): Promise<ActionRe
   try {
     const ctx = await requirePortalPermission("contador.perfil.senha");
     const data = passwordSchema.parse(input);
-    await changeOwnPartnerPassword(ctx.user, ctx.office, data);
+    await changeOwnPartnerPassword(ctx.user, ctx.office, data, { issuedAtMs: ctx.issuedAtMs });
     // Gravar a senha encerrou todas as sessões da pessoa, inclusive esta: o cookie deste navegador é reemitido (hora de
     // agora, depois do corte) para ela seguir sem entrar de novo. As outras sessões continuam encerradas.
     await createPartnerSession(ctx.user.id, ctx.office.id, { via: ctx.via, remember: ctx.remember });

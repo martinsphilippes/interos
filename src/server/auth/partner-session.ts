@@ -18,7 +18,7 @@ import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { COLLECTIONS } from "@/domain/types";
 import { nodeViewKey, type PortalPermissionKey, type PortalScreenNodeKey, type EffectivePermissions } from "@/domain/permissions";
-import { PORTAL_DENIED_REDIRECT } from "@/domain/partners/redirects";
+import { PORTAL_CREATE_PASSWORD, PORTAL_DENIED_REDIRECT } from "@/domain/partners/redirects";
 import { effectiveSubmodules, type PortalSubmoduleKey } from "@/domain/partners/submodules";
 import { membershipId, type PartnerMembership, type PartnerOffice, type PartnerRole, type PartnerUser } from "@/domain/partners/types";
 import type { DocumentSnapshot } from "../docdb";
@@ -131,6 +131,8 @@ export async function requirePartner(): Promise<PartnerContext> {
 /** Página do portal: exige a tela (ou seção com página). Sem permissão → Visão geral com aviso (nunca negada). */
 export async function requirePortalScreen(node: PortalScreenNodeKey): Promise<PartnerContext> {
   const ctx = await requirePartner();
+  // Senha provisória ainda não trocada: a página não roda (nem os dados dela vão para o navegador).
+  if (ctx.user.mustChangePassword === true) redirect(PORTAL_CREATE_PASSWORD);
   if (canPortal(ctx, nodeViewKey(node) as PortalPermissionKey)) return ctx;
   redirect(PORTAL_DENIED_REDIRECT);
 }

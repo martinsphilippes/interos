@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { Eye, EyeOff, KeyRound } from "lucide-react";
 import type { ActionResult } from "@/domain/types";
 import { PASSWORD_MIN_LENGTH, passwordProblem } from "@/domain/partners/password";
+import { PORTAL_HOME } from "@/domain/partners/redirects";
 import { AuthCard } from "@/components/auth/auth-card";
 import { LogoutButton } from "@/components/auth/logout-button";
 import { Button } from "@/components/ui/button";
@@ -13,6 +14,12 @@ import { FormError } from "@/components/ui/form-error";
 import { FormField } from "@/components/ui/form-field";
 import { Input } from "@/components/ui/input";
 import { toast } from "@/components/ui/toast";
+
+/**
+ * Com "mostrar senha", o campo vira texto: sem isto, o teclado do iPad/iPhone põe maiúscula na primeira letra e corrige
+ * palavras, e a senha gravada não é a que a pessoa acha que digitou.
+ */
+const NO_AUTOCORRECT = { autoCapitalize: "none", autoCorrect: "off", spellCheck: false } as const;
 
 /** Grava a senha da própria pessoa (savePortalPasswordAction): sem `currentPassword` só no primeiro acesso. */
 export type SavePasswordAction = (input: { password: string; currentPassword?: string }) => Promise<ActionResult<null>>;
@@ -66,7 +73,16 @@ function PasswordForm({
       <input type="email" name="username" autoComplete="username" value={email} readOnly hidden />
       {requireCurrent ? (
         <FormField label="Senha atual" htmlFor="portal-current-password" required>
-          <Input id="portal-current-password" type={show ? "text" : "password"} value={current} onChange={(e) => setCurrent(e.target.value)} autoComplete="current-password" autoFocus maxLength={200} />
+          <Input
+            id="portal-current-password"
+            type={show ? "text" : "password"}
+            value={current}
+            onChange={(e) => setCurrent(e.target.value)}
+            autoComplete="current-password"
+            autoFocus
+            maxLength={200}
+            {...NO_AUTOCORRECT}
+          />
         </FormField>
       ) : null}
       <FormField label="Nova senha" htmlFor="portal-new-password" required hint={`Mínimo de ${PASSWORD_MIN_LENGTH} caracteres.`}>
@@ -79,10 +95,19 @@ function PasswordForm({
           autoFocus={!requireCurrent}
           maxLength={72}
           trailing={toggle}
+          {...NO_AUTOCORRECT}
         />
       </FormField>
       <FormField label="Confirmar nova senha" htmlFor="portal-confirm-password" required>
-        <Input id="portal-confirm-password" type={show ? "text" : "password"} value={confirm} onChange={(e) => setConfirm(e.target.value)} autoComplete="new-password" maxLength={72} />
+        <Input
+          id="portal-confirm-password"
+          type={show ? "text" : "password"}
+          value={confirm}
+          onChange={(e) => setConfirm(e.target.value)}
+          autoComplete="new-password"
+          maxLength={72}
+          {...NO_AUTOCORRECT}
+        />
       </FormField>
       <FormError message={error} />
       {footer(
@@ -149,7 +174,6 @@ export function ChangePasswordButton({ email, save }: { email: string; save: Sav
  * (as ações e APIs do portal recusam o resto). Ao salvar, a pessoa segue direto para o portal.
  */
 export function CreatePasswordScreen({ name, email, save }: { name: string; email: string; save: SavePasswordAction }) {
-  const router = useRouter();
   const first = name.trim().split(/\s+/)[0] || name;
   return (
     <AuthCard title="Crie sua senha" description={`Olá, ${first}! Você entrou com uma senha provisória. Crie a sua para continuar.`}>
@@ -161,7 +185,8 @@ export function CreatePasswordScreen({ name, email, save }: { name: string; emai
           const result = await save(values);
           if (!result.ok) return result.error;
           toast.success("Senha criada. Bem-vindo(a) ao Portal do Contador.");
-          router.refresh();
+          // Carga completa: o layout do portal (que mostrava só esta tela) precisa ser montado de novo.
+          window.location.assign(PORTAL_HOME);
           return null;
         }}
         footer={(submitButton) => (

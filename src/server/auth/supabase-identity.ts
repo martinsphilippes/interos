@@ -102,10 +102,22 @@ export async function checkPassword(email: string, password: string): Promise<Pa
     console.error("[auth] Supabase Auth indisponível ao conferir a senha", error instanceof Error ? error.message : error);
     return "indisponivel";
   }
-  // O corpo (com os tokens, quando confere) não é lido.
-  await response.body?.cancel().catch(() => undefined);
-  if (response.ok) return "confere";
+  if (response.ok) {
+    // O corpo (com os tokens) não é lido.
+    await response.body?.cancel().catch(() => undefined);
+    return "confere";
+  }
   if (response.status === 429) return "limite";
-  if (response.status === 400 || response.status === 401 || response.status === 403) return "nao-confere";
+  // Só "credenciais inválidas" é senha errada; outro 400 (e-mail não confirmado, login bloqueado, captcha…) não diz nada
+  // sobre a senha e não pode passar como "não confere".
+  let code = "";
+  try {
+    const body = (await response.json()) as { error_code?: unknown; error?: unknown };
+    code = String(body.error_code ?? body.error ?? "");
+  } catch {
+    // Corpo fora do formato: fica como indisponível.
+  }
+  if (code === "over_request_rate_limit") return "limite";
+  if (response.status === 400 && (code === "invalid_credentials" || code === "invalid_grant")) return "nao-confere";
   return "indisponivel";
 }

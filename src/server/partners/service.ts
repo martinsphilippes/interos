@@ -472,16 +472,12 @@ export async function setPartnerMemberPassword(officeId: string, partnerUserId: 
   const person = await getById<PartnerUser>(COLLECTIONS.partnerUsers, partnerUserId);
   if (!person) throw new BusinessError("Pessoa não encontrada.");
   if (person.active !== true) throw new BusinessError("O acesso desta pessoa está desligado: convide-a de novo para religar.");
-  // A troca obrigatória entra ANTES da senha: nunca há um instante em que a provisória vale sem ela. Se a gravação da
-  // senha falhar, a marca volta ao que era.
-  await update<PartnerUser>(COLLECTIONS.partnerUsers, partnerUserId, { mustChangePassword: true });
-  try {
-    await authAdmin.updateUser(partnerUserId, { password });
-  } catch (error) {
-    if (person.mustChangePassword !== true) await update<PartnerUser>(COLLECTIONS.partnerUsers, partnerUserId, { mustChangePassword: false }).catch(() => undefined);
-    throw error;
-  }
-  await update<PartnerUser>(COLLECTIONS.partnerUsers, partnerUserId, { passwordSetAt: nowIso(), passwordSetBy: actor.id });
+  // Primeiro a senha e o corte (Supabase e INTEROS, em authAdmin.updateUser); só depois a troca obrigatória. Na ordem
+  // inversa, uma sessão antiga ainda viva entre a marca e o corte usaria o caminho do primeiro acesso (sem senha atual)
+  // para gravar a senha dela. Se a gravação ou o corte falhar, nada é marcado e o erro sobe.
+  await authAdmin.updateUser(partnerUserId, { password });
+  // passwordSetAt depois do corte: no primeiro acesso, só vale sessão aberta depois dela (changeOwnPartnerPassword).
+  await update<PartnerUser>(COLLECTIONS.partnerUsers, partnerUserId, { mustChangePassword: true, passwordSetAt: nowIso(), passwordSetBy: actor.id });
   await audit({
     type: "partner.password_set",
     actor,
@@ -499,11 +495,20 @@ export async function setPartnerMemberPassword(officeId: string, partnerUserId: 
  * provisória. Gravar encerra todas as sessões da pessoa (inclusive a desta tela: quem chama reemite o cookie deste
  * navegador) e desliga a troca obrigatória.
  */
-export async function changeOwnPartnerPassword(person: PartnerUser, office: Pick<PartnerOffice, "id" | "name">, input: { password: string; currentPassword?: string }): Promise<void> {
+export async function changeOwnPartnerPassword(
+  person: PartnerUser,
+  office: Pick<PartnerOffice, "id" | "name">,
+  input: { password: string; currentPassword?: string },
+  session: { issuedAtMs: number },
+): Promise<void> {
   const problem = passwordProblem(input.password);
   if (problem) throw new BusinessError(problem);
   const firstAccess = person.mustChangePassword === true;
   if (firstAccess) {
+    // Só quem entrou COM a senha provisória (sessão aberta depois dela) cria a senha sem a atual. Sessões anteriores já
+    // foram cortadas ao definir a provisória; esta conferência fecha qualquer brecha de ordem entre corte e marca.
+    const setAt = Date.parse(person.passwordSetAt ?? "");
+    if (!Number.isFinite(setAt) || session.issuedAtMs < setAt) throw new BusinessError("Entre de novo com a senha provisória para criar a sua.");
     const same = await checkPassword(person.email, input.password);
     if (same === "confere") throw new BusinessError("Escolha uma senha diferente da senha provisória.");
     if (same === "limite") throw new BusinessError(TOO_MANY_ATTEMPTS);
@@ -517,14 +522,27 @@ export async function changeOwnPartnerPassword(person: PartnerUser, office: Pick
     if (current === "indisponivel") throw new BusinessError(AUTH_UNAVAILABLE);
   }
   await authAdmin.updateUser(person.id, { password: input.password });
-  await update<PartnerUser>(COLLECTIONS.partnerUsers, person.id, { mustChangePassword: false, passwordChangedAt: nowIso() });
+  // A senha já valeu (e as sessões caíram): daqui em diante nada derruba a resposta, para quem chama reemitir o cookie
+  // deste navegador. Falha em desligar a marca só faz a tela "Crie sua senha" voltar; fica no log.
+  await update<PartnerUser>(COLLECTIONS.partnerUsers, person.id, { mustChangePassword: false, passwordChangedAt: nowIso() }).catch((error: unknown) =>
+    console.error("[portal-contador] senha gravada, mas a troca obrigatória não foi desligada", error),
+  );
   await audit({
     type: "partner.password_changed",
     actor: { kind: "parceiro", id: person.id, name: person.name },
     office,
     title: firstAccess ? `${person.name} criou a própria senha (primeiro acesso)` : `${person.name} trocou a senha`,
     payload: { partnerUserId: person.id, firstAccess },
-  });
+  }).catch((error: unknown) => console.error("[portal-contador] senha gravada, mas o evento não foi registrado", error));
+}
+
+/**
+ * Entrada por link de e-mail ("Ativar minha conta", "Esqueci minha senha"): a pessoa acabou de definir a senha dela
+ * pelo Supabase, então a troca obrigatória da senha provisória não vale mais.
+ */
+export async function clearPasswordChangeAfterEmailLink(person: PartnerUser): Promise<void> {
+  if (person.mustChangePassword !== true) return;
+  await update<PartnerUser>(COLLECTIONS.partnerUsers, person.id, { mustChangePassword: false, passwordChangedAt: nowIso() });
 }
 
 /** Muda a função (P1: o escritório ativo não fica sem responsável; P2: ninguém muda a própria função pelo portal). */

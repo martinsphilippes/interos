@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 import { History } from "lucide-react";
 import { can, requireScreen } from "@/server/auth/session";
 import { getPartnerOfficeDetail, listClientOptionsForPortfolio, listSalesRepOptions } from "@/server/partners/admin-queries";
+import { resolvePortalBaseUrl } from "@/server/portal/service";
 import {
   changePartnerMemberRoleAction,
   endPartnerMembershipAction,
@@ -57,7 +58,11 @@ export default async function PartnerOfficePage({ params }: { params: Params }) 
     decide: can(user, "admin.parceiros.solicitacoes.decidir"),
   };
   const pendingRequests = detail.requests.filter((r) => r.status === "pendente").length;
-  const [reps, clients] = await Promise.all([perm.edit ? listSalesRepOptions() : Promise.resolve([]), perm.portfolio ? listClientOptionsForPortfolio() : Promise.resolve([])]);
+  const [reps, clients, portalBase] = await Promise.all([
+    perm.edit ? listSalesRepOptions() : Promise.resolve([]),
+    perm.portfolio ? listClientOptionsForPortfolio() : Promise.resolve([]),
+    perm.password ? resolvePortalBaseUrl() : Promise.resolve(null),
+  ]);
   const hasResponsible = detail.team.some((m) => m.role === "responsavel");
   const activeLinks = detail.links.filter((l) => l.status === "ativo").length;
 
@@ -121,6 +126,7 @@ export default async function PartnerOfficePage({ params }: { params: Params }) 
               end: endPartnerMembershipAction,
               setPassword: setPartnerMemberPasswordAction,
             }}
+            passwordContext={perm.password ? { loginUrl: portalBase ? `${portalBase}/login` : null, officeActive: office.status === "ativo" } : undefined}
           />
           {detail.formerTeam.length ? (
             <Card>

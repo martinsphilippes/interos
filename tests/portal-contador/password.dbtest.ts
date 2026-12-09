@@ -137,6 +137,8 @@ describe("senha provisória definida pela Intercert", () => {
     const after = await person(pu);
     expect(after).toMatchObject({ mustChangePassword: true, passwordSetBy: ADMIN.id });
     expect(Date.parse(after!.sessionsRevokedAt!)).toBeGreaterThanOrEqual(before);
+    // A marca nasce depois do corte: nenhuma sessão antiga chega a ver a troca obrigatória ligada.
+    expect(Date.parse(after!.passwordSetAt!)).toBeGreaterThanOrEqual(Date.parse(after!.sessionsRevokedAt!));
     expect(await passwordIs(pu, "Provisoria9")).toBe(true);
     // Sessão aberta antes da senha provisória caiu.
     signIn(pu, office.id, before - 1_000);
@@ -155,7 +157,8 @@ describe("primeiro acesso com a senha provisória", () => {
     signIn(pu, office.id);
     expect((await sessionActions.getCurrentPartner())?.user.mustChangePassword).toBe(true);
 
-    // Enquanto não troca: as demais ações e as APIs do portal recusam.
+    // Enquanto não troca: as páginas vão para "Crie sua senha" (sem rodar), e as demais ações e as APIs recusam.
+    await expect(sessionActions.requirePortalScreen("contador.perfil")).rejects.toThrow("REDIRECT /portal-contador/criar-senha");
     const invite = await teamActions.invitePortalMemberAction({ officeId: office.id, name: "Nova Pessoa", email: `${RUN}.nova@escritorio.test`, role: "consulta" });
     expect(invite).toEqual({ ok: false, error: "Crie sua senha para continuar." });
     const api = await sessionActions.requirePortalApiPermission("contador.perfil.senha");
@@ -174,10 +177,34 @@ describe("primeiro acesso com a senha provisória", () => {
     // Este navegador segue entrando (cookie reemitido depois do corte) e o portal volta a valer.
     const ctx = await sessionActions.getCurrentPartner();
     expect(ctx?.user.id).toBe(pu);
+    expect((await sessionActions.requirePortalScreen("contador.perfil")).user.id).toBe(pu);
     expect(await sessionActions.requirePortalApiPermission("contador.perfil.senha")).not.toBeInstanceOf(Response);
     const events = await eventsOf(office.id);
     expect(events.find((e) => e.type === "partner.password_changed")).toMatchObject({ payload: expect.objectContaining({ partnerUserId: pu, firstAccess: true }) });
     expect(JSON.stringify(events)).not.toContain("MinhaSenha123");
+  });
+});
+
+describe("primeiro acesso: só quem entrou com a senha provisória", () => {
+  it("sessão aberta antes da senha provisória não cria senha sem a atual; a provisória continua valendo", async () => {
+    const { office, pu } = await activeOffice("Delta Senha", 44);
+    const oldSession = Date.now() - 5_000;
+    await service.setPartnerMemberPassword(office.id, pu, "Provisoria9", ADMIN);
+    const flagged = (await person(pu))!;
+    await expect(service.changeOwnPartnerPassword(flagged, office, { password: "Invasora123" }, { issuedAtMs: oldSession })).rejects.toThrow(
+      "Entre de novo com a senha provisória para criar a sua.",
+    );
+    expect(await passwordIs(pu, "Provisoria9")).toBe(true);
+    expect((await person(pu))?.mustChangePassword).toBe(true);
+  });
+
+  it("senha definida pelo link de e-mail (Ativar minha conta / Esqueci minha senha) desliga a troca obrigatória", async () => {
+    const { office, pu } = await activeOffice("Épsilon Senha", 45);
+    await service.setPartnerMemberPassword(office.id, pu, "Provisoria9", ADMIN);
+    await service.clearPasswordChangeAfterEmailLink((await person(pu))!);
+    const after = await person(pu);
+    expect(after?.mustChangePassword).toBe(false);
+    expect(after?.passwordChangedAt).toBeTruthy();
   });
 });
 

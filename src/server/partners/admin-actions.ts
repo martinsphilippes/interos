@@ -100,7 +100,7 @@ export async function updatePartnerSubmodulesAction(input: unknown): Promise<Act
 
 const memberSchema = z.object({ officeId: id, partnerUserId: id });
 
-export async function invitePartnerMemberAction(input: unknown): Promise<ActionResult<{ delivery: string; manualUrl: string | null; partnerUserId: string }>> {
+export async function invitePartnerMemberAction(input: unknown): Promise<ActionResult<{ delivery: string; manualUrl: string | null; partnerUserId: string; createdPerson: boolean }>> {
   try {
     const user = await requirePermission("admin.parceiros.equipe.convidar");
     const data = z
@@ -108,8 +108,8 @@ export async function invitePartnerMemberAction(input: unknown): Promise<ActionR
       .parse(input);
     const outcome = await invitePartnerMember(data, actorOf(user));
     revalidateOffice(data.officeId);
-    // partnerUserId: a tela já abre a senha provisória da pessoa convidada (primeiro acesso sem e-mail).
-    return { ok: true, data: { delivery: outcome.delivery, manualUrl: outcome.manualUrl, partnerUserId: outcome.partnerUserId } };
+    // partnerUserId e createdPerson: para login novo, a tela já abre a senha provisória (primeiro acesso sem e-mail).
+    return { ok: true, data: { delivery: outcome.delivery, manualUrl: outcome.manualUrl, partnerUserId: outcome.partnerUserId, createdPerson: outcome.createdPerson } };
   } catch (error) {
     return failAction(error, "Não foi possível convidar a pessoa", "parceiros");
   }
