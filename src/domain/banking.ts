@@ -6,6 +6,7 @@
 import { isValidCnpj, isValidCpf } from "./documents";
 import type { BaseEntity } from "./types";
 import type { BankCollectionSettings, BankIssueTest } from "./bradesco-cobranca";
+import type { BankTitlesTest } from "./bradesco-titulos";
 
 export const BANK_ENVIRONMENTS = ["homologacao", "producao"] as const;
 export type BankEnvironment = (typeof BANK_ENVIRONMENTS)[number];
@@ -139,6 +140,8 @@ export interface BankIntegration extends BaseEntity {
   collection?: BankCollectionSettings;
   /** Último «Emitir boleto de teste» (homologação). */
   lastIssueTest?: BankIssueTest;
+  /** Último «Testar consulta, lista e baixa» (homologação). */
+  lastTitlesTest?: BankTitlesTest;
 }
 
 /** Dias antes do vencimento em que o certificado passa a pedir atenção. */

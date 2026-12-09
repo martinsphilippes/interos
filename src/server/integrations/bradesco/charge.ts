@@ -1,9 +1,10 @@
 import "server-only";
 /**
- * Bradesco, parte 2b-2a (docs/integracao-bradesco.md, seção 6): registra no banco o boleto com QR Code de uma cobrança
- * do INTEROS e confere o que voltou. AINDA NÃO ESTÁ LIGADO à geração das cobranças: isso é a parte 2b-2c (só em
- * produção, uma vez por cobrança, sem boleto em dobro); até lá o catálogo mantém a cobrança como não implementada.
+ * Adaptador de cobrança do Bradesco (docs/integracao-bradesco.md, seção 6). AINDA NÃO ESTÁ LIGADO às cobranças: isso é
+ * a parte 2b-2c (só em produção, uma vez por cobrança, sem boleto em dobro); até lá o catálogo mantém a cobrança como
+ * não implementada.
  *
+ * Registro (2b-2a, `createBradescoCharge`): registra no banco o boleto com QR Code de uma cobrança e confere o que voltou.
  * - Só em produção: o sandbox responde só aos exemplos prontos e devolve dados mascarados.
  * - A cobrança precisa estar aberta, sem boleto e com vencimento entre amanhã e 3 anos; o pagador vem do cadastro do
  *   cliente (o que faltar volta listado). O nosso número é do banco; o "seu número" é contrato + parcela.
@@ -12,9 +13,15 @@ import "server-only";
  *   não se repete sem conferir no Net Empresa.
  * - Registrado, mas a conferência do INTEROS falhou (dígito, vencimento, valor, conta do contrato, Pix): volta sem os
  *   dados do boleto (nada vai ao cliente), com o nosso número para conferir no banco.
+ *
+ * Depois do registro (2b-2b), pelo nosso número do boleto emitido pelo INTEROS:
+ * - consulta (`getBradescoChargeDetail`): situação no banco e, quando pago, valor e data do pagamento;
+ * - baixa (`cancelBradescoCharge`, código 57): o banco impede o pagamento na hora; recusa ou falta de resposta é
+ *   conferida pela consulta (já pago → não cancelar; já baixado → ok);
+ * - lista de pagos (`listBradescoPayments`): os boletos pagos num período, para a conciliação diária.
  */
 import { getById } from "@/server/db";
-import { dateKey, formatCurrency } from "@/lib/format";
+import { dateKey, formatCurrency, formatDateKey } from "@/lib/format";
 import { COLLECTIONS, type Billing, type Client, type Contract } from "@/domain/types";
 import {
   boletoRegistrationIssues,
@@ -24,14 +31,30 @@ import {
   type BoletoRequest,
   type PayerSource,
 } from "@/domain/bradesco-cobranca";
-import { ChargeUncertainError, type ChargeResult } from "@/server/integrations/billing-provider";
+import {
+  buildConsultaPayload,
+  buildPaidListPayload,
+  buildWriteOffPayload,
+  nossoNumero11,
+  PAID_LIST_MAX_DAYS,
+  SITUATION_CHARGE_STATUS,
+  type PaidTitle,
+  type TitleConsultation,
+  type TitleRef,
+  type TitleWriteOff,
+} from "@/domain/bradesco-titulos";
+import { addDaysKey } from "@/domain/readjustment";
+import { ChargeUncertainError, type CancelChargeResult, type ChargeDetail, type ChargeResult } from "@/server/integrations/billing-provider";
 import { BradescoError, BradescoUncertainError } from "./client";
-import { registerBoleto, type CobrancaDeps } from "./cobranca";
+import { consultTitle, listPaidTitles, registerBoleto, writeOffTitle, type CobrancaDeps } from "./cobranca";
 import { bradescoCobrancaDeps, bradescoEnvironment, getBradescoIntegration } from "./store";
 
 export const BRADESCO_PROVIDER = "bradesco";
 
 type Register = (deps: CobrancaDeps, request: BoletoRequest) => Promise<BoletoRegistration>;
+type Consult = (deps: CobrancaDeps, payload: string, nossoNumero: string) => Promise<TitleConsultation>;
+type WriteOff = (deps: CobrancaDeps, payload: string) => Promise<TitleWriteOff>;
+type ListPaid = (deps: CobrancaDeps, payloadFor: (previousPage: number) => string) => Promise<{ titles: PaidTitle[]; complete: boolean }>;
 
 export interface BradescoChargeInput {
   billing: Pick<Billing, "id" | "type" | "installment" | "amount" | "dueDate" | "status" | "provider" | "externalId" | "chargeStatus" | "boleto" | "pix">;
@@ -97,21 +120,138 @@ export async function registerBradescoCharge(input: BradescoChargeInput, deps: {
   return chargeFromRegistration(registration, request, input.settings, input.now);
 }
 
+/** Contrato de cobrança do ambiente de produção; fora dela, Error dizendo o que só funciona em produção. */
+async function productionCollection(what: string): Promise<BankCollectionSettings> {
+  const environment = bradescoEnvironment();
+  if (environment !== "producao") throw new Error(`${what} só funciona com o Bradesco em produção (BRADESCO_AMBIENTE=producao): em homologação o banco responde só aos exemplos prontos`);
+  const settings = (await getBradescoIntegration(environment))?.collection;
+  if (!settings) throw new Error("Informe os dados do contrato de cobrança em Administração › Integrações › Bradesco");
+  return settings;
+}
+
 /**
  * Registra no Bradesco o boleto da cobrança (contrato de `BillingProvider.createCharge`): só com BRADESCO_AMBIENTE de
  * produção, com os dados do contrato de cobrança, o certificado e o número do contrato do INTEROS.
  */
 export async function createBradescoCharge(billing: Billing, client: Client, now: Date = new Date(), deps: { cobranca?: CobrancaDeps; register?: Register } = {}): Promise<ChargeResult> {
-  const environment = bradescoEnvironment();
-  if (environment !== "producao") {
-    throw new Error("A emissão de boletos das cobranças só funciona com o Bradesco em produção (BRADESCO_AMBIENTE=producao): em homologação o banco responde só aos exemplos prontos");
-  }
-  const settings = (await getBradescoIntegration(environment))?.collection;
-  if (!settings) throw new Error("Informe os dados do contrato de cobrança em Administração › Integrações › Bradesco");
+  const settings = await productionCollection("A emissão de boletos das cobranças");
   const contract = await getById<Contract>(COLLECTIONS.contracts, billing.contractId);
   if (!contract) throw new Error(`Contrato ${billing.contractId} da cobrança ${billing.id} não encontrado`);
   return registerBradescoCharge(
     { billing, client, contractNumber: contract.number, settings, now },
-    { cobranca: deps.cobranca ?? (await bradescoCobrancaDeps(environment)), ...(deps.register ? { register: deps.register } : {}) },
+    { cobranca: deps.cobranca ?? (await bradescoCobrancaDeps("producao")), ...(deps.register ? { register: deps.register } : {}) },
   );
+}
+
+// ---------------------------------------------------------------------------
+// Depois do registro (2b-2b): consulta, baixa e lista de pagos
+// ---------------------------------------------------------------------------
+
+type BradescoBilling = Pick<Billing, "id" | "provider" | "externalId" | "boleto">;
+
+/** O título da cobrança no Bradesco: só o boleto emitido pelo INTEROS (provedor bradesco, com o nosso número). */
+export function bradescoTitleRef(billing: BradescoBilling, collection: TitleRef["collection"]): TitleRef {
+  const nossoNumero = billing.externalId ?? billing.boleto?.nossoNumero;
+  if (billing.provider !== BRADESCO_PROVIDER || !nossoNumero) throw new Error(`A cobrança ${billing.id} não tem boleto emitido pelo INTEROS no Bradesco`);
+  return { collection, nossoNumero };
+}
+
+/**
+ * Consulta → situação da cobrança no provedor. O pagamento só entra com a situação "pago", com o valor e a data que o
+ * banco informar (sem eles, quem concilia decide: a lista de pagos traz os dois). O id do pagamento é o nosso número —
+ * o mesmo da lista de pagos —, então a baixa pelos dois caminhos não se repete (`registerPayment`).
+ */
+export function chargeDetailFromConsultation(c: TitleConsultation): ChargeDetail {
+  const paid = c.situation === "pago";
+  return {
+    status: SITUATION_CHARGE_STATUS[c.situation],
+    providerStatus: c.statusText,
+    ...(paid ? { externalPaymentId: c.nossoNumero } : {}),
+    ...(paid && c.paidCents ? { paidAmount: c.paidCents / 100 } : {}),
+    ...(paid && c.paidAt ? { paidAt: c.paidAt } : {}),
+  };
+}
+
+/** Consulta o boleto da cobrança (sem banco de dados: recebe o contrato de cobrança). */
+export async function consultBradescoTitle(billing: BradescoBilling, settings: TitleRef["collection"], deps: { cobranca: CobrancaDeps; consult?: Consult }): Promise<TitleConsultation> {
+  const ref = bradescoTitleRef(billing, settings);
+  return (deps.consult ?? consultTitle)(deps.cobranca, JSON.stringify(buildConsultaPayload(ref)), ref.nossoNumero);
+}
+
+const paidPhrase = (t: TitleConsultation) =>
+  [t.paidCents ? formatCurrency(t.paidCents / 100) : "", t.paidAt ? `em ${formatDateKey(t.paidAt)}` : ""].filter(Boolean).join(" ");
+
+/**
+ * Baixa (código 57) o boleto da cobrança e confere (sem banco de dados). Na recusa ou sem resposta conclusiva, a
+ * situação do título na consulta decide: já baixado → ok; pago ou com pagamento em processamento → `alreadyPaid` (não
+ * cancelar a cobrança: registrar o pagamento); em aberto ou sem consulta → falhou, com o motivo e o nosso número para
+ * conferir no Net Empresa. Repetir a baixa não tem risco: o banco recusa a de um título já baixado.
+ */
+export async function writeOffBradescoTitle(
+  billing: BradescoBilling,
+  settings: TitleRef["collection"],
+  deps: { cobranca: CobrancaDeps; writeOff?: WriteOff; consult?: Consult },
+): Promise<CancelChargeResult> {
+  const ref = bradescoTitleRef(billing, settings);
+  const nosso = nossoNumero11(ref.nossoNumero);
+  try {
+    await (deps.writeOff ?? writeOffTitle)(deps.cobranca, JSON.stringify(buildWriteOffPayload(ref)));
+    return { ok: true, message: `boleto baixado no Bradesco, nosso número ${nosso}` };
+  } catch (error) {
+    if (!(error instanceof BradescoError)) console.error("[bradesco] falha inesperada na baixa do boleto", billing.id, error instanceof Error ? error.message : error);
+    let title: TitleConsultation | undefined;
+    try {
+      title = await consultBradescoTitle(billing, settings, deps);
+    } catch {
+      title = undefined;
+    }
+    if (title?.situation === "baixado") return { ok: true, message: `o boleto já estava baixado no Bradesco (${title.statusText}), nosso número ${nosso}` };
+    if (title?.situation === "pago") {
+      const paid = paidPhrase(title);
+      return { ok: false, alreadyPaid: true, message: `o cliente já pagou este boleto no Bradesco${paid ? ` (${paid})` : ""}, nosso número ${nosso}: registre o pagamento em vez de cancelar` };
+    }
+    if (title?.situation === "processando") {
+      return { ok: false, alreadyPaid: true, message: `o boleto tem pagamento em processamento no Bradesco (${title.statusText}), nosso número ${nosso}: espere a confirmação em vez de cancelar` };
+    }
+    const reason = error instanceof BradescoError ? error.message : "Falha inesperada no pedido de baixa.";
+    const doubt = error instanceof BradescoUncertainError || !(error instanceof BradescoError);
+    const state = title ? ` Situação no banco: ${title.statusText}.` : "";
+    return { ok: false, message: `${reason}${doubt ? " Não dá para saber se a baixa foi feita." : ""}${state} Confira no Net Empresa o boleto de nosso número ${nosso}.` };
+  }
+}
+
+/**
+ * Boletos pagos no Bradesco entre duas datas de pagamento (sem banco de dados), todas as páginas. O banco alcança até
+ * 60 dias atrás e mostra o pagamento com 1 dia útil de atraso; a data final depois de hoje vira hoje. Vêm
+ * também os boletos emitidos fora do INTEROS: quem concilia procura a cobrança pelo nosso número.
+ */
+export async function listBradescoPaidTitles(
+  settings: TitleRef["collection"],
+  range: { from: string; to: string },
+  today: string,
+  deps: { cobranca: CobrancaDeps; list?: ListPaid },
+): Promise<{ titles: PaidTitle[]; complete: boolean }> {
+  const to = range.to > today ? today : range.to;
+  if (range.from > to) throw new Error("A data inicial da lista de pagos é depois da final");
+  if (range.from < addDaysKey(today, -PAID_LIST_MAX_DAYS)) throw new Error(`A lista de pagos do Bradesco alcança só os últimos ${PAID_LIST_MAX_DAYS} dias`);
+  return (deps.list ?? listPaidTitles)(deps.cobranca, (previousPage) => JSON.stringify(buildPaidListPayload({ collection: settings, paidFrom: range.from, paidTo: to, previousPage })));
+}
+
+/** Situação do boleto da cobrança no Bradesco (contrato de `BillingProvider.getChargeDetail`), só em produção. */
+export async function getBradescoChargeDetail(billing: Billing, deps: { cobranca?: CobrancaDeps; consult?: Consult } = {}): Promise<ChargeDetail> {
+  const settings = await productionCollection("A consulta dos boletos das cobranças");
+  const title = await consultBradescoTitle(billing, settings, { cobranca: deps.cobranca ?? (await bradescoCobrancaDeps("producao")), ...(deps.consult ? { consult: deps.consult } : {}) });
+  return chargeDetailFromConsultation(title);
+}
+
+/** Baixa do boleto da cobrança no Bradesco (contrato de `BillingProvider.cancelCharge`), só em produção. */
+export async function cancelBradescoCharge(billing: Billing, deps: { cobranca?: CobrancaDeps; writeOff?: WriteOff; consult?: Consult } = {}): Promise<CancelChargeResult> {
+  const settings = await productionCollection("A baixa dos boletos das cobranças");
+  return writeOffBradescoTitle(billing, settings, { ...deps, cobranca: deps.cobranca ?? (await bradescoCobrancaDeps("producao")) });
+}
+
+/** Boletos pagos no Bradesco num período de pagamento (`aaaa-mm-dd`), para a conciliação, só em produção. */
+export async function listBradescoPayments(range: { from: string; to: string }, now: Date = new Date(), deps: { cobranca?: CobrancaDeps; list?: ListPaid } = {}): Promise<{ titles: PaidTitle[]; complete: boolean }> {
+  const settings = await productionCollection("A lista dos boletos pagos");
+  return listBradescoPaidTitles(settings, range, dateKey(now), { cobranca: deps.cobranca ?? (await bradescoCobrancaDeps("producao")), ...(deps.list ? { list: deps.list } : {}) });
 }
