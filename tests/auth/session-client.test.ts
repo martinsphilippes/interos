@@ -355,6 +355,12 @@ describe("mensagens de erro do Supabase Auth", () => {
     expect(passwordEmailError(undefined)).toBeNull();
   });
 
+  it("resposta do próprio INTEROS (SessionError) mantém a mensagem do servidor, mesmo com 5xx ou 0", () => {
+    // A ordem importa: a SessionError carrega o status do /api/auth/session e vem antes da leitura do status.
+    expect(authErrorMessage(new SessionError("Mensagem do servidor", 503))).toBe("Mensagem do servidor");
+    expect(authErrorMessage(new SessionError("Login com Microsoft desligado", 0))).toBe("Login com Microsoft desligado");
+  });
+
   it("erros conhecidos continuam com a mensagem própria; o resto cai no texto da tela", () => {
     expect(authErrorMessage(new AuthApiError("Invalid login credentials", 400, "invalid_credentials"))).toBe("E-mail ou senha inválidos.");
     expect(authErrorMessage(new AuthApiError("Rate limit", 429, "over_request_rate_limit"))).toBe("Muitas tentativas. Aguarde alguns minutos e tente novamente.");

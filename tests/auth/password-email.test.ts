@@ -26,7 +26,7 @@ afterEach(() => {
 });
 
 describe("requestPasswordEmail", () => {
-  it("pedido aceito: resposta neutra, com o link voltando para /redefinir-senha", async () => {
+  it("pedido aceito (o Supabase responde 200 também a e-mail inexistente, sem enviar): resposta neutra, link para /redefinir-senha", async () => {
     supabaseAnswers(null);
     await expect(requestPasswordEmail(" contador@escritorio.com.br ")).resolves.toEqual({ ok: true });
     expect(resetPasswordForEmail).toHaveBeenCalledWith("contador@escritorio.com.br", { redirectTo: "https://interos.test/redefinir-senha" });
@@ -45,7 +45,7 @@ describe("requestPasswordEmail", () => {
     await expect(requestPasswordEmail("contador@escritorio.com.br")).resolves.toEqual({ ok: false, error: "Sem conexão com o servidor de autenticação." });
   });
 
-  it("e-mail inexistente e demais recusas do pedido: resposta neutra", async () => {
+  it("outras recusas do pedido (4xx sem mensagem própria): resposta neutra", async () => {
     supabaseAnswers(new AuthApiError("User not found", 404, "user_not_found"));
     await expect(requestPasswordEmail("ninguem@escritorio.com.br")).resolves.toEqual({ ok: true });
   });
