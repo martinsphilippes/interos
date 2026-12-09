@@ -18,7 +18,7 @@ import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { COLLECTIONS } from "@/domain/types";
 import { nodeViewKey, type PortalPermissionKey, type PortalScreenNodeKey, type EffectivePermissions } from "@/domain/permissions";
-import { PORTAL_DENIED_REDIRECT } from "@/domain/partners/redirects";
+import { PORTAL_CREATE_PASSWORD, PORTAL_DENIED_REDIRECT } from "@/domain/partners/redirects";
 import { effectiveSubmodules, type PortalSubmoduleKey } from "@/domain/partners/submodules";
 import { membershipId, type PartnerMembership, type PartnerOffice, type PartnerRole, type PartnerUser } from "@/domain/partners/types";
 import type { DocumentSnapshot } from "../docdb";
@@ -114,6 +114,14 @@ export const getCurrentPartner = cache(async (): Promise<PartnerContext | null> 
   return { user, office, membership, role: membership.role, submodules, permissions, via: session.via, issuedAtMs: session.iatMs, remember: session.rem !== false };
 });
 
+/**
+ * Senha provisória (definida pela Intercert) ainda não trocada: as páginas vão para /portal-contador/criar-senha sem
+ * rodar (requirePortalScreen), o layout só mostra "Crie sua senha", as ações recusam tudo menos a própria criação da
+ * senha (requirePortalPermission) e as APIs recusam tudo (requirePortalApiPermission). Ver src/domain/partners/password.ts.
+ */
+const PASSWORD_KEY: PortalPermissionKey = "contador.perfil.senha";
+const CREATE_PASSWORD_FIRST = "Crie sua senha para continuar.";
+
 /** Exige sessão válida do parceiro; sem ela, o login (o proxy apaga os cookies inválidos). */
 export async function requirePartner(): Promise<PartnerContext> {
   const ctx = await getCurrentPartner();
@@ -124,6 +132,8 @@ export async function requirePartner(): Promise<PartnerContext> {
 /** Página do portal: exige a tela (ou seção com página). Sem permissão → Visão geral com aviso (nunca negada). */
 export async function requirePortalScreen(node: PortalScreenNodeKey): Promise<PartnerContext> {
   const ctx = await requirePartner();
+  // Senha provisória ainda não trocada: a página não roda (nem os dados dela vão para o navegador).
+  if (ctx.user.mustChangePassword === true) redirect(PORTAL_CREATE_PASSWORD);
   if (canPortal(ctx, nodeViewKey(node) as PortalPermissionKey)) return ctx;
   redirect(PORTAL_DENIED_REDIRECT);
 }
@@ -134,6 +144,7 @@ export async function requirePortalScreen(node: PortalScreenNodeKey): Promise<Pa
  */
 export async function requirePortalPermission(key: PortalPermissionKey, options: { officeId?: string } = {}): Promise<PartnerContext> {
   const ctx = await requirePartner();
+  if (ctx.user.mustChangePassword === true && key !== PASSWORD_KEY) throw new BusinessError(CREATE_PASSWORD_FIRST);
   if (options.officeId !== undefined && options.officeId !== ctx.office.id) throw new BusinessError(OFFICE_CHANGED);
   if (!canPortal(ctx, key)) throw new PermissionError(ACCESS_DENIED_MESSAGE, key);
   return ctx;
@@ -143,6 +154,7 @@ export async function requirePortalPermission(key: PortalPermissionKey, options:
 export async function requirePortalApiPermission(key: PortalPermissionKey): Promise<PartnerContext | Response> {
   const ctx = await getCurrentPartner();
   if (!ctx) return Response.json({ ok: false, error: "Sessão ausente ou expirada." }, { status: 401 });
+  if (ctx.user.mustChangePassword === true) return Response.json({ ok: false, error: CREATE_PASSWORD_FIRST }, { status: 403 });
   if (!canPortal(ctx, key)) return Response.json({ ok: false, error: ACCESS_DENIED_MESSAGE }, { status: 403 });
   return ctx;
 }

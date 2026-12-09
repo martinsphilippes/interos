@@ -8,6 +8,8 @@ import { scopeOf } from "@/server/accountant-portal/scope";
 import { derivePortalNavigation } from "@/domain/partners/navigation";
 import { PARTNER_ROLE_LABELS } from "@/domain/partners/types";
 import { PortalShell } from "@/components/portal-contador/portal-shell";
+import { CreatePasswordScreen } from "@/components/portal-contador/change-password";
+import { savePortalPasswordAction } from "@/server/accountant-portal/password-actions";
 
 export const metadata: Metadata = {
   title: { default: "Portal do Contador", template: "%s · Portal do Contador" },
@@ -21,6 +23,15 @@ export const metadata: Metadata = {
  */
 export default async function PortalContadorLayout({ children }: { children: React.ReactNode }) {
   const ctx = await requirePartner();
+  // Senha provisória (definida pela Intercert) ainda não trocada: só a tela "Crie sua senha", em qualquer endereço do
+  // portal; as ações e APIs também recusam o resto até a troca (requirePortalPermission).
+  if (ctx.user.mustChangePassword === true) {
+    return (
+      <main className="flex min-h-dvh items-center justify-center px-4 py-10">
+        <CreatePasswordScreen name={ctx.user.name} email={ctx.user.email} save={savePortalPasswordAction} />
+      </main>
+    );
+  }
   const sections = derivePortalNavigation((key) => ctx.permissions.has(key));
   const offices = await listSwitchableOffices(ctx);
   // Sino dos avisos (D-A5): os mais recentes e o total de não lidos (atualiza a cada carga completa da página).

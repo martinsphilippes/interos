@@ -1090,6 +1090,22 @@ que segue abaixo); cada submódulo entra num PR próprio, na ordem de D13.
   quem convidou) com o caminho de `/ativar-conta` — nenhum segredo no link. A primeira entrada (e a troca de escritório)
   aceita o convite: vínculo convidado → ativo, evento `partner.user_activated`. Desligar a pessoa do último escritório
   desativa a pessoa e o login (sessões encerradas em `partner_users`); convidar de novo religa.
+- **Senha sem e-mail** (`src/domain/partners/password.ts`): na ficha do escritório, "Definir senha" (chave
+  `admin.parceiros.equipe.senha`, travada no acesso rápido) grava uma senha provisória no login e encerra as sessões da
+  pessoa (`authAdmin.updateUser`: Supabase e corte do INTEROS) e SÓ DEPOIS liga `partner_users.mustChangePassword` com
+  `passwordSetAt` — na ordem inversa, uma sessão antiga ainda viva usaria o caminho do primeiro acesso. A janela mostra a
+  mensagem pronta (endereço configurado, e-mail e senha) para mandar por WhatsApp, avisa quando o escritório ainda não
+  está ativo e, ao convidar pela administração, abre sozinha só para login novo (`createdPerson`; quem já tem login em
+  outro escritório não tem a senha trocada sem querer). Com a marca ligada, `requirePortalScreen` manda toda página para
+  `/portal-contador/criar-senha` (isenta, sem dados) antes de ler qualquer dado, o layout mostra só "Crie sua senha",
+  `requirePortalPermission` recusa tudo menos `contador.perfil.senha` e `requirePortalApiPermission` recusa tudo.
+  `savePortalPasswordAction` grava a senha da própria pessoa: no primeiro acesso, só com sessão aberta depois de
+  `passwordSetAt` e com uma senha diferente da provisória; depois, em Perfil e segurança, com a senha atual. A conferência
+  é no próprio Supabase Auth (`checkPassword`, grant password no servidor; só "credenciais inválidas" conta como senha
+  errada; a senha não vai para log nem para eventos). Gravar encerra todas as sessões da pessoa e reemite o cookie deste
+  navegador para ela seguir. Entrar pela tela de nova senha do link de e-mail ("Ativar minha conta", "Esqueci minha
+  senha") desliga a troca obrigatória. Eventos `partner.password_set` e `partner.password_changed` no histórico do
+  escritório. Limite conhecido: a conferência da senha atual usa o limite por IP do Supabase Auth (o do servidor).
 - **Equipe** (`/portal-contador/equipe`): todos veem quem tem acesso (nome, e-mail, função, situação e as datas do
   vínculo — nunca a atividade da pessoa em outros escritórios); só o responsável convida, muda a função, reenvia o
   convite e desliga (D-A1), sempre no escritório da sessão, com no máximo `PORTAL_INVITES_PER_DAY` (20) convites e

@@ -5,6 +5,7 @@ import { clearPartnerSession, createPartnerSession } from "@/server/auth/partner
 import { IdentityError, enteredByEmailLink, verifyAccessToken, type VerifiedIdentity } from "@/server/auth/supabase-identity";
 import { revokeSessionsBefore } from "@/server/auth/session-revocation";
 import { activateInvitedMemberships, loginOfficesOf, pickOffice } from "@/server/partners/offices";
+import { clearPasswordChangeAfterEmailLink } from "@/server/partners/service";
 import { getById, list, update } from "@/server/db";
 import { COLLECTIONS, type User } from "@/domain/types";
 import { safeNextFor } from "@/domain/partners/redirects";
@@ -118,6 +119,11 @@ async function enterPartner(identity: VerifiedIdentity, body: SessionBody, start
   const cutMs = viaEmailLink || body.revokeOtherSessions ? await revokeSessionsBefore(partner.id, startedMs, COLLECTIONS.partnerUsers) : Date.parse(partner.sessionsRevokedAt ?? "") || 0;
   if (cutMs > startedMs) return NextResponse.json({ error: SESSIONS_JUST_REVOKED, code: "sessions_revoked" }, { status: 409 });
   await activateInvitedMemberships(partner, choices);
+  // Senha definida agora pelo link de e-mail (tela de nova senha): a troca obrigatória da senha provisória não vale mais.
+  if (viaEmailLink && body.revokeOtherSessions) {
+    // Falha aqui não impede a entrada: a tela "Crie sua senha" só volta a aparecer.
+    await clearPasswordChangeAfterEmailLink(partner).catch((error: unknown) => console.warn("[auth] falha ao desligar a troca obrigatória do parceiro", error));
+  }
   await createPartnerSession(partner.id, choice.office.id, { via: "auth", remember: body.remember, issuedAtMs: startedMs });
   try {
     await update<PartnerUser>(COLLECTIONS.partnerUsers, partner.id, { lastLoginAt: new Date().toISOString(), lastOfficeId: choice.office.id });

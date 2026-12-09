@@ -78,3 +78,49 @@ export async function verifyAccessToken(accessToken: string): Promise<VerifiedId
     methods: authMethodsOf(accessToken),
   };
 }
+
+/** Resultado da conferência de e-mail e senha no Supabase Auth (troca de senha no Portal do Contador). */
+export type PasswordCheck = "confere" | "nao-confere" | "limite" | "indisponivel";
+
+/**
+ * Confere e-mail e senha no próprio Supabase Auth (POST /auth/v1/token, grant password), sem guardar nada: a sessão que
+ * o Supabase abre na conferência não é usada e cai quando a senha nova é gravada (interos.auth_update_user encerra as
+ * sessões da pessoa). Senha nunca vai para log.
+ */
+export async function checkPassword(email: string, password: string): Promise<PasswordCheck> {
+  const { url, publishableKey } = getSupabaseConfig();
+  let response: Response;
+  try {
+    response = await fetch(`${url}/auth/v1/token?grant_type=password`, {
+      method: "POST",
+      headers: { apikey: publishableKey, "Content-Type": "application/json" },
+      body: JSON.stringify({ email, password }),
+      cache: "no-store",
+      signal: AbortSignal.timeout(10_000),
+    });
+  } catch (error) {
+    console.error("[auth] Supabase Auth indisponível ao conferir a senha", error instanceof Error ? error.message : error);
+    return "indisponivel";
+  }
+  if (response.ok) {
+    // O corpo (com os tokens) não é lido.
+    await response.body?.cancel().catch(() => undefined);
+    return "confere";
+  }
+  if (response.status === 429) {
+    await response.body?.cancel().catch(() => undefined);
+    return "limite";
+  }
+  // Só "credenciais inválidas" é senha errada; outro 400 (e-mail não confirmado, login bloqueado, captcha…) não diz nada
+  // sobre a senha e não pode passar como "não confere".
+  let code = "";
+  try {
+    const body = (await response.json()) as { error_code?: unknown; error?: unknown };
+    code = String(body.error_code ?? body.error ?? "");
+  } catch {
+    // Corpo fora do formato: fica como indisponível.
+  }
+  if (code === "over_request_rate_limit") return "limite";
+  if (response.status === 400 && (code === "invalid_credentials" || code === "invalid_grant")) return "nao-confere";
+  return "indisponivel";
+}

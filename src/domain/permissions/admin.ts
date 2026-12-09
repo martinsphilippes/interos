@@ -924,6 +924,14 @@ export const ADMIN = {
           sensitive: true,
         },
         {
+          key: "admin.parceiros.equipe.senha",
+          label: "Definir senha provisória de uma pessoa do escritório (no primeiro acesso, a pessoa cria a própria)",
+          verb: "equipe-senha",
+          rule: { role: "admin" },
+          guards: ["src/server/partners/admin-actions.ts#setPartnerMemberPasswordAction"],
+          sensitive: true,
+        },
+        {
           key: "admin.parceiros.equipe.editar",
           label: "Mudar a função de uma pessoa no escritório",
           verb: "equipe-editar",

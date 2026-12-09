@@ -37,10 +37,12 @@ import {
 } from "@/domain/partners/types";
 import { TEAM_STATUSES, inviteMessage, normalizeEmail, normalizeSubmoduleSelection, teamViolations, type TeamChange, type TeamMemberState } from "@/domain/partners/team";
 import { DEFAULT_LICENSE_WINDOW_DAYS, LICENSE_WINDOW_MAX_DAYS, LICENSE_WINDOW_MIN_DAYS } from "@/domain/partners/licenses";
+import { passwordProblem } from "@/domain/partners/password";
 import { FieldValue, autoId, docdb, type Transaction } from "../docdb";
 import { ORG_ID, col, create, getById, list, nowIso, txGetOwn, txList, update } from "../db";
 import { AuthAdminError, authAdmin } from "../auth/auth-admin";
 import { BusinessError } from "../auth/error-classes";
+import { checkPassword } from "../auth/supabase-identity";
 import { emitEvent } from "../events";
 import { sendOrRecord, type SendOrRecordResult } from "../integrations/communications";
 import { resolvePortalBaseUrl } from "../portal/service";
@@ -446,6 +448,101 @@ export async function resendPartnerInvite(officeId: string, partnerUserId: strin
     payload: { partnerUserId, delivery: sent.delivery },
   });
   return { delivery: sent.delivery, manualUrl: sent.manualUrl };
+}
+
+// ---------------------------------------------------------------------------
+// Senha sem e-mail: provisória definida pela Intercert e troca pela própria pessoa (src/domain/partners/password.ts)
+// ---------------------------------------------------------------------------
+
+const AUTH_UNAVAILABLE = "Serviço de autenticação indisponível. Tente novamente em alguns minutos.";
+const TOO_MANY_ATTEMPTS = "Muitas tentativas. Aguarde alguns minutos e tente novamente.";
+
+/**
+ * Senha provisória definida pela Intercert (Administração › Parceiros › Equipe › "Definir senha"), para o primeiro
+ * acesso sem depender de e-mail. Grava no Supabase Auth, encerra as sessões abertas da pessoa e liga a troca
+ * obrigatória: no próximo acesso o portal só mostra "Crie sua senha", e quem definiu não fica sabendo a senha final.
+ * Só para quem está na equipe deste escritório (ativo ou convidado) e com o acesso ligado.
+ */
+export async function setPartnerMemberPassword(officeId: string, partnerUserId: string, password: string, actor: PartnerActor): Promise<{ name: string; email: string }> {
+  const problem = passwordProblem(password);
+  if (problem) throw new BusinessError(problem);
+  const office = await loadOffice(officeId);
+  const membership = await getById<PartnerMembership>(COLLECTIONS.partnerMemberships, membershipId(officeId, partnerUserId));
+  if (!membership || membership.officeId !== officeId || !TEAM_STATUSES.includes(membership.status)) throw new BusinessError("Pessoa não encontrada na equipe deste escritório.");
+  const person = await getById<PartnerUser>(COLLECTIONS.partnerUsers, partnerUserId);
+  if (!person) throw new BusinessError("Pessoa não encontrada.");
+  if (person.active !== true) throw new BusinessError("O acesso desta pessoa está desligado: convide-a de novo para religar.");
+  // Primeiro a senha e o corte (Supabase e INTEROS, em authAdmin.updateUser); só depois a troca obrigatória. Na ordem
+  // inversa, uma sessão antiga ainda viva entre a marca e o corte usaria o caminho do primeiro acesso (sem senha atual)
+  // para gravar a senha dela. Se a gravação ou o corte falhar, nada é marcado e o erro sobe.
+  await authAdmin.updateUser(partnerUserId, { password });
+  // passwordSetAt depois do corte: no primeiro acesso, só vale sessão aberta depois dela (changeOwnPartnerPassword).
+  await update<PartnerUser>(COLLECTIONS.partnerUsers, partnerUserId, { mustChangePassword: true, passwordSetAt: nowIso(), passwordSetBy: actor.id });
+  await audit({
+    type: "partner.password_set",
+    actor,
+    office,
+    title: `Senha provisória definida para ${person.name}`,
+    description: `${person.email} · no primeiro acesso, a pessoa cria a própria senha`,
+    payload: { partnerUserId },
+  });
+  return { name: person.name, email: person.email };
+}
+
+/**
+ * A própria pessoa cria a senha (primeiro acesso, com a provisória da Intercert) ou troca a dela (Perfil e segurança, com
+ * a senha atual), sem e-mail. A senha atual é conferida no Supabase Auth; no primeiro acesso, a nova não pode ser a
+ * provisória. Gravar encerra todas as sessões da pessoa (inclusive a desta tela: quem chama reemite o cookie deste
+ * navegador) e desliga a troca obrigatória.
+ */
+export async function changeOwnPartnerPassword(
+  person: PartnerUser,
+  office: Pick<PartnerOffice, "id" | "name">,
+  input: { password: string; currentPassword?: string },
+  session: { issuedAtMs: number },
+): Promise<void> {
+  const problem = passwordProblem(input.password);
+  if (problem) throw new BusinessError(problem);
+  const firstAccess = person.mustChangePassword === true;
+  if (firstAccess) {
+    // Só quem entrou COM a senha provisória (sessão aberta depois dela) cria a senha sem a atual. Sessões anteriores já
+    // foram cortadas ao definir a provisória; esta conferência fecha qualquer brecha de ordem entre corte e marca.
+    const setAt = Date.parse(person.passwordSetAt ?? "");
+    if (!Number.isFinite(setAt) || session.issuedAtMs < setAt) throw new BusinessError("Entre de novo com a senha provisória para criar a sua.");
+    const same = await checkPassword(person.email, input.password);
+    if (same === "confere") throw new BusinessError("Escolha uma senha diferente da senha provisória.");
+    if (same === "limite") throw new BusinessError(TOO_MANY_ATTEMPTS);
+    if (same === "indisponivel") throw new BusinessError(AUTH_UNAVAILABLE);
+  } else {
+    if (!input.currentPassword) throw new BusinessError("Informe a senha atual.");
+    if (input.currentPassword === input.password) throw new BusinessError("A nova senha precisa ser diferente da atual.");
+    const current = await checkPassword(person.email, input.currentPassword);
+    if (current === "nao-confere") throw new BusinessError("Senha atual incorreta.");
+    if (current === "limite") throw new BusinessError(TOO_MANY_ATTEMPTS);
+    if (current === "indisponivel") throw new BusinessError(AUTH_UNAVAILABLE);
+  }
+  await authAdmin.updateUser(person.id, { password: input.password });
+  // A senha já valeu (e as sessões caíram): daqui em diante nada derruba a resposta, para quem chama reemitir o cookie
+  // deste navegador. Falha em desligar a marca só faz a tela "Crie sua senha" voltar; fica no log.
+  await update<PartnerUser>(COLLECTIONS.partnerUsers, person.id, { mustChangePassword: false, passwordChangedAt: nowIso() }).catch((error: unknown) =>
+    console.error("[portal-contador] senha gravada, mas a troca obrigatória não foi desligada", error),
+  );
+  await audit({
+    type: "partner.password_changed",
+    actor: { kind: "parceiro", id: person.id, name: person.name },
+    office,
+    title: firstAccess ? `${person.name} criou a própria senha (primeiro acesso)` : `${person.name} trocou a senha`,
+    payload: { partnerUserId: person.id, firstAccess },
+  }).catch((error: unknown) => console.error("[portal-contador] senha gravada, mas o evento não foi registrado", error));
+}
+
+/**
+ * Entrada por link de e-mail ("Ativar minha conta", "Esqueci minha senha"): a pessoa acabou de definir a senha dela
+ * pelo Supabase, então a troca obrigatória da senha provisória não vale mais.
+ */
+export async function clearPasswordChangeAfterEmailLink(person: PartnerUser): Promise<void> {
+  if (person.mustChangePassword !== true) return;
+  await update<PartnerUser>(COLLECTIONS.partnerUsers, person.id, { mustChangePassword: false, passwordChangedAt: nowIso() });
 }
 
 /** Muda a função (P1: o escritório ativo não fica sem responsável; P2: ninguém muda a própria função pelo portal). */

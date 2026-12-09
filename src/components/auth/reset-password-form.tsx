@@ -106,6 +106,9 @@ export function ResetPasswordForm() {
               id="new-password"
               type={show ? "text" : "password"}
               autoComplete="new-password"
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               leadingIcon={<Lock />}
@@ -129,6 +132,9 @@ export function ResetPasswordForm() {
               id="confirm-password"
               type={show ? "text" : "password"}
               autoComplete="new-password"
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
               value={confirm}
               onChange={(e) => setConfirm(e.target.value)}
               leadingIcon={<Lock />}

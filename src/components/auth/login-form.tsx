@@ -165,6 +165,10 @@ export function LoginForm({ next, quickAccessUsers = [], quickAccessPartners = [
             type={showPassword ? "text" : "password"}
             name="password"
             autoComplete="current-password"
+            // Com "mostrar senha", o campo vira texto: sem isto o teclado do iPad/iPhone põe maiúscula na primeira letra.
+            autoCapitalize="none"
+            autoCorrect="off"
+            spellCheck={false}
             placeholder="••••••••"
             value={password}
             onChange={(e) => setPassword(e.target.value)}

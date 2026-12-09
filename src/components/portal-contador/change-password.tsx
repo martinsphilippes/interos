@@ -1,15 +1,127 @@
 "use client";
 
 import * as React from "react";
-import { KeyRound } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { Eye, EyeOff, KeyRound } from "lucide-react";
+import type { ActionResult } from "@/domain/types";
+import { PASSWORD_MIN_LENGTH, passwordProblem } from "@/domain/partners/password";
+import { PORTAL_HOME } from "@/domain/partners/redirects";
+import { AuthCard } from "@/components/auth/auth-card";
+import { LogoutButton } from "@/components/auth/logout-button";
 import { Button } from "@/components/ui/button";
-import { ForgotPasswordDialog } from "@/components/auth/forgot-password-dialog";
+import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { FormError } from "@/components/ui/form-error";
+import { FormField } from "@/components/ui/form-field";
+import { Input } from "@/components/ui/input";
+import { toast } from "@/components/ui/toast";
 
 /**
- * Troca de senha do Portal do Contador: o mesmo fluxo oficial da equipe interna (e-mail do Supabase Auth com o link de
- * `/redefinir-senha`). Nenhuma senha passa pelo servidor do Interos; ao entrar pelo link, as outras sessões caem.
+ * Com "mostrar senha", o campo vira texto: sem isto, o teclado do iPad/iPhone põe maiúscula na primeira letra e corrige
+ * palavras, e a senha gravada não é a que a pessoa acha que digitou.
  */
-export function ChangePasswordButton({ email }: { email: string }) {
+const NO_AUTOCORRECT = { autoCapitalize: "none", autoCorrect: "off", spellCheck: false } as const;
+
+/** Grava a senha da própria pessoa (savePortalPasswordAction): sem `currentPassword` só no primeiro acesso. */
+export type SavePasswordAction = (input: { password: string; currentPassword?: string }) => Promise<ActionResult<null>>;
+
+/**
+ * Formulário de senha do portal, sem e-mail. Com `requireCurrent`, pede a senha atual (troca em Perfil e segurança); sem
+ * ele, é o primeiro acesso depois da senha provisória. O campo oculto com o e-mail ajuda o gerenciador de senhas do
+ * navegador a guardar a senha nova no login certo.
+ */
+function PasswordForm({
+  email,
+  requireCurrent,
+  submitLabel,
+  onSubmit,
+  footer,
+}: {
+  email: string;
+  requireCurrent: boolean;
+  submitLabel: string;
+  onSubmit: (values: { password: string; currentPassword?: string }) => Promise<string | null>;
+  footer: (submit: React.ReactNode) => React.ReactNode;
+}) {
+  const [current, setCurrent] = React.useState("");
+  const [password, setPassword] = React.useState("");
+  const [confirm, setConfirm] = React.useState("");
+  const [show, setShow] = React.useState(false);
+  const [error, setError] = React.useState<string | null>(null);
+  const [pending, startTransition] = React.useTransition();
+
+  const submit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (requireCurrent && !current) return setError("Informe a senha atual.");
+    const problem = passwordProblem(password);
+    if (problem) return setError(problem);
+    if (password !== confirm) return setError("As senhas não conferem.");
+    setError(null);
+    startTransition(async () => {
+      const failure = await onSubmit({ password, currentPassword: requireCurrent ? current : undefined });
+      if (failure) setError(failure);
+    });
+  };
+
+  const toggle = (
+    <button type="button" onClick={() => setShow((v) => !v)} className="inline-flex size-7 items-center justify-center rounded-sm hover:bg-surface-hover" aria-label={show ? "Ocultar senha" : "Mostrar senha"}>
+      {show ? <EyeOff /> : <Eye />}
+    </button>
+  );
+
+  return (
+    <form onSubmit={submit} className="flex min-h-0 flex-1 flex-col gap-4" noValidate>
+      <input type="email" name="username" autoComplete="username" value={email} readOnly hidden />
+      {requireCurrent ? (
+        <FormField label="Senha atual" htmlFor="portal-current-password" required>
+          <Input
+            id="portal-current-password"
+            type={show ? "text" : "password"}
+            value={current}
+            onChange={(e) => setCurrent(e.target.value)}
+            autoComplete="current-password"
+            autoFocus
+            maxLength={200}
+            {...NO_AUTOCORRECT}
+          />
+        </FormField>
+      ) : null}
+      <FormField label="Nova senha" htmlFor="portal-new-password" required hint={`Mínimo de ${PASSWORD_MIN_LENGTH} caracteres.`}>
+        <Input
+          id="portal-new-password"
+          type={show ? "text" : "password"}
+          value={password}
+          onChange={(e) => setPassword(e.target.value)}
+          autoComplete="new-password"
+          autoFocus={!requireCurrent}
+          maxLength={72}
+          trailing={toggle}
+          {...NO_AUTOCORRECT}
+        />
+      </FormField>
+      <FormField label="Confirmar nova senha" htmlFor="portal-confirm-password" required>
+        <Input
+          id="portal-confirm-password"
+          type={show ? "text" : "password"}
+          value={confirm}
+          onChange={(e) => setConfirm(e.target.value)}
+          autoComplete="new-password"
+          maxLength={72}
+          {...NO_AUTOCORRECT}
+        />
+      </FormField>
+      <FormError message={error} />
+      {footer(
+        <Button type="submit" loading={pending}>
+          {submitLabel}
+        </Button>,
+      )}
+    </form>
+  );
+}
+
+/** Perfil e segurança: troca direta (senha atual + nova). Ao trocar, as outras sessões abertas caem; esta continua. */
+export function ChangePasswordButton({ email, save }: { email: string; save: SavePasswordAction }) {
+  const router = useRouter();
   const [open, setOpen] = React.useState(false);
   return (
     <>
@@ -17,7 +129,78 @@ export function ChangePasswordButton({ email }: { email: string }) {
         <KeyRound />
         Trocar senha
       </Button>
-      <ForgotPasswordDialog open={open} onOpenChange={setOpen} initialEmail={email} />
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogContent size="sm">
+          {/* Montado só aberto: cada abertura começa com os campos limpos. */}
+          {open ? (
+            <>
+              <DialogHeader>
+                <DialogTitle>Trocar senha</DialogTitle>
+                <DialogDescription>Esqueceu a senha atual? Peça à Intercert uma senha provisória.</DialogDescription>
+              </DialogHeader>
+              <DialogBody className="py-3">
+                <PasswordForm
+                  email={email}
+                  requireCurrent
+                  submitLabel="Trocar senha"
+                  onSubmit={async (values) => {
+                    const result = await save(values);
+                    if (!result.ok) return result.error;
+                    setOpen(false);
+                    toast.success("Senha trocada. As outras sessões abertas foram encerradas.");
+                    router.refresh();
+                    return null;
+                  }}
+                  footer={(submitButton) => (
+                    <DialogFooter className="px-0 pb-0">
+                      <Button type="button" variant="outline" onClick={() => setOpen(false)}>
+                        Cancelar
+                      </Button>
+                      {submitButton}
+                    </DialogFooter>
+                  )}
+                />
+              </DialogBody>
+            </>
+          ) : null}
+        </DialogContent>
+      </Dialog>
     </>
+  );
+}
+
+/**
+ * Primeiro acesso com a senha provisória da Intercert: o portal só mostra esta tela até a pessoa criar a própria senha
+ * (as ações e APIs do portal recusam o resto). Ao salvar, a pessoa segue direto para o portal.
+ */
+export function CreatePasswordScreen({ name, email, save }: { name: string; email: string; save: SavePasswordAction }) {
+  const first = name.trim().split(/\s+/)[0] || name;
+  return (
+    <AuthCard title="Crie sua senha" description={`Olá, ${first}! Você entrou com uma senha provisória. Crie a sua para continuar.`}>
+      <PasswordForm
+        email={email}
+        requireCurrent={false}
+        submitLabel="Salvar e continuar"
+        onSubmit={async (values) => {
+          const result = await save(values);
+          if (!result.ok) return result.error;
+          toast.success("Senha criada. Bem-vindo(a) ao Portal do Contador.");
+          // Carga completa: o layout do portal (que mostrava só esta tela) precisa ser montado de novo.
+          window.location.assign(PORTAL_HOME);
+          return null;
+        }}
+        footer={(submitButton) => (
+          <div className="flex flex-col gap-3">
+            <div className="[&>button]:h-12 [&>button]:w-full [&>button]:rounded-xl [&>button]:text-base">{submitButton}</div>
+            <p className="text-center text-xs text-muted">Login: {email}</p>
+            <div className="flex justify-center">
+              <LogoutButton variant="ghost" size="sm">
+                Sair
+              </LogoutButton>
+            </div>
+          </div>
+        )}
+      />
+    </AuthCard>
   );
 }

@@ -7,6 +7,7 @@ import { PageHeader } from "@/components/ui/page-header";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { LogoutButton } from "@/components/auth/logout-button";
 import { ChangePasswordButton } from "@/components/portal-contador/change-password";
+import { savePortalPasswordAction } from "@/server/accountant-portal/password-actions";
 
 export const metadata: Metadata = { title: "Perfil e segurança" };
 
@@ -53,10 +54,10 @@ export default async function PortalContadorPerfil() {
         <Card>
           <CardHeader>
             <CardTitle>Segurança</CardTitle>
-            <CardDescription>A troca de senha é feita pelo link enviado ao seu e-mail. Ao entrar pelo link, as outras sessões abertas são encerradas.</CardDescription>
+            <CardDescription>Troque sua senha aqui mesmo, com a senha atual. Ao trocar, as outras sessões abertas são encerradas.</CardDescription>
           </CardHeader>
           <CardContent className="flex flex-wrap gap-3">
-            <ChangePasswordButton email={ctx.user.email} />
+            {ctx.permissions.has("contador.perfil.senha") ? <ChangePasswordButton email={ctx.user.email} save={savePortalPasswordAction} /> : null}
             <LogoutButton variant="outline">Sair do portal</LogoutButton>
           </CardContent>
         </Card>

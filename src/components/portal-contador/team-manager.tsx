@@ -2,10 +2,11 @@
 
 import * as React from "react";
 import { useRouter } from "next/navigation";
-import { Mail, Plus, RotateCw, UserMinus, Users } from "lucide-react";
+import { Copy, KeyRound, Mail, Plus, RefreshCw, RotateCw, UserMinus, Users } from "lucide-react";
 import type { ActionResult } from "@/domain/types";
 import { PARTNER_MEMBERSHIP_STATUS_LABELS, PARTNER_ROLES, PARTNER_ROLE_DESCRIPTIONS, PARTNER_ROLE_LABELS, type PartnerRole } from "@/domain/partners/types";
 import type { TeamMemberView } from "@/domain/partners/team";
+import { PASSWORD_MIN_LENGTH, generateProvisionalPassword, passwordProblem, provisionalPasswordMessage } from "@/domain/partners/password";
 import { formatDate, formatDateTime } from "@/lib/format";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -20,7 +21,13 @@ import { Select } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/toast";
 
-type Delivery = { delivery: string; manualUrl: string | null };
+/** createdPerson: o convite criou o login agora (pessoa nova, ainda sem senha). */
+type Delivery = { delivery: string; manualUrl: string | null; partnerUserId?: string; createdPerson?: boolean };
+
+/** Quem recebe a senha provisória (Administração › Parceiros). */
+type PasswordTarget = Pick<TeamMemberView, "partnerUserId" | "name" | "email">;
+/** Janela da senha aberta; `afterInvite`: aberta sozinha logo depois do convite (com o resultado do envio). */
+type PasswordRequest = { target: PasswordTarget; afterInvite?: Delivery };
 
 /** Ações da equipe: as do portal (escritório da sessão) ou as da Administração › Parceiros, com a mesma forma. */
 export interface TeamActions {
@@ -28,6 +35,8 @@ export interface TeamActions {
   resend: (input: { officeId: string; partnerUserId: string }) => Promise<ActionResult<Delivery>>;
   changeRole: (input: { officeId: string; partnerUserId: string; role: PartnerRole }) => Promise<ActionResult<null>>;
   end: (input: { officeId: string; partnerUserId: string; reason?: string }) => Promise<ActionResult<null>>;
+  /** Só na Administração › Parceiros: senha provisória para o primeiro acesso sem e-mail. */
+  setPassword?: (input: { officeId: string; partnerUserId: string; password: string }) => Promise<ActionResult<null>>;
 }
 
 export interface TeamManagerProps {
@@ -35,11 +44,16 @@ export interface TeamManagerProps {
   members: TeamMemberView[];
   /** Quem está vendo (no portal): a própria linha não tem ações (ninguém muda a própria função nem se desliga). */
   selfId?: string;
-  can: { invite: boolean; edit: boolean; end: boolean };
+  can: { invite: boolean; edit: boolean; end: boolean; password?: boolean };
   actions: TeamActions;
   audience: "interno" | "parceiro";
   /** Função sugerida no convite (o primeiro login de um escritório é o responsável). */
   defaultRole?: PartnerRole;
+  /**
+   * Senha provisória (Administração › Parceiros): endereço de entrada configurado para a mensagem pronta e se o
+   * escritório já está ativo (sem isso a pessoa não entra, e a janela avisa).
+   */
+  passwordContext?: { loginUrl: string | null; officeActive: boolean };
 }
 
 /** Aviso quando o e-mail não está configurado: a mensagem pronta abre no e-mail de quem convidou. */
@@ -56,10 +70,12 @@ function deliveryToast(result: Delivery, sentText: string) {
   toast.warning("Convite registrado, mas o e-mail não saiu. Tente reenviar mais tarde.");
 }
 
-export function TeamManager({ officeId, members, selfId, can, actions, audience, defaultRole = "operador" }: TeamManagerProps) {
+export function TeamManager({ officeId, members, selfId, can, actions, audience, defaultRole = "operador", passwordContext }: TeamManagerProps) {
   const router = useRouter();
   const [inviteOpen, setInviteOpen] = React.useState(false);
   const [ending, setEnding] = React.useState<TeamMemberView | null>(null);
+  const [passwordFor, setPasswordFor] = React.useState<PasswordRequest | null>(null);
+  const canSetPassword = Boolean(can.password && actions.setPassword);
   const [reason, setReason] = React.useState("");
   const [busy, setBusy] = React.useState<string | null>(null);
 
@@ -93,7 +109,7 @@ export function TeamManager({ officeId, members, selfId, can, actions, audience,
             <p className="text-sm text-muted">
               {audience === "parceiro"
                 ? "Cada pessoa recebe um e-mail com o caminho para criar a senha. A função define o que ela pode fazer no portal."
-                : "Pessoas com acesso ao Portal do Contador neste escritório. O convite cria o login e manda o e-mail para criar a senha."}
+                : "Pessoas com acesso ao Portal do Contador neste escritório. O convite cria o login; em “Definir senha” você entrega uma senha provisória, e a pessoa cria a dela no primeiro acesso."}
             </p>
           </div>
           {can.invite ? (
@@ -144,6 +160,11 @@ export function TeamManager({ officeId, members, selfId, can, actions, audience,
                         <RotateCw /> Reenviar convite
                       </Button>
                     ) : null}
+                    {canSetPassword && !self && (m.status === "ativo" || m.status === "convidado") ? (
+                      <Button size="sm" variant="outline" disabled={busy !== null} onClick={() => setPasswordFor({ target: m })}>
+                        <KeyRound /> Definir senha
+                      </Button>
+                    ) : null}
                     {can.end && editable ? (
                       <Button
                         size="sm"
@@ -181,15 +202,46 @@ export function TeamManager({ officeId, members, selfId, can, actions, audience,
         open={inviteOpen}
         onOpenChange={setInviteOpen}
         defaultRole={defaultRole}
+        passwordNext={canSetPassword}
         onSubmit={async (form) => {
           const result = await actions.invite({ officeId, ...form });
           if (!result.ok) return result.error;
-          deliveryToast(result.data, `Convite enviado para ${form.email}.`);
           setInviteOpen(false);
           router.refresh();
+          if (canSetPassword && result.data.partnerUserId && result.data.createdPerson) {
+            // Login novo (ainda sem senha): já abre a senha provisória, para o primeiro acesso sem e-mail. Quem já tinha
+            // login (de outro escritório) não abre sozinho: trocar a senha dele derrubaria o acesso nos outros escritórios.
+            if (result.data.delivery === "enviada") toast.success(`Convite enviado para ${form.email}.`);
+            setPasswordFor({ target: { partnerUserId: result.data.partnerUserId, name: form.name.trim(), email: form.email.trim().toLowerCase() }, afterInvite: result.data });
+          } else {
+            deliveryToast(result.data, `Convite enviado para ${form.email}.`);
+          }
           return null;
         }}
       />
+
+      {canSetPassword ? (
+        <SetPasswordDialog
+          target={passwordFor?.target ?? null}
+          loginUrl={passwordContext?.loginUrl ?? null}
+          officeActive={passwordContext?.officeActive ?? true}
+          onClose={(done) => {
+            const request = passwordFor;
+            setPasswordFor(null);
+            // Aberta sozinha depois do convite e fechada sem definir a senha: a pessoa ainda não recebeu nada.
+            if (!done && request?.afterInvite && request.afterInvite.delivery !== "enviada") {
+              toast.warning(`${request.target.name} ainda não recebeu o acesso: use “Definir senha” na linha dela ou reenvie o convite.`);
+            }
+          }}
+          onSubmit={async (target, password) => {
+            if (!actions.setPassword) return "Ação indisponível.";
+            const result = await actions.setPassword({ officeId, partnerUserId: target.partnerUserId, password });
+            if (!result.ok) return result.error;
+            router.refresh();
+            return null;
+          }}
+        />
+      ) : null}
 
       <ConfirmDialog
         open={ending !== null}
@@ -219,16 +271,29 @@ interface InviteForm {
   role: PartnerRole;
 }
 
-function InviteDialog({ open, onOpenChange, defaultRole, onSubmit }: { open: boolean; onOpenChange: (open: boolean) => void; defaultRole: PartnerRole; onSubmit: (form: InviteForm) => Promise<string | null> }) {
+function InviteDialog({
+  open,
+  onOpenChange,
+  defaultRole,
+  passwordNext,
+  onSubmit,
+}: {
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  defaultRole: PartnerRole;
+  /** Administração › Parceiros: depois do convite abre a senha provisória (primeiro acesso sem e-mail). */
+  passwordNext: boolean;
+  onSubmit: (form: InviteForm) => Promise<string | null>;
+}) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       {/* Montado só aberto: cada abertura começa com o formulário limpo. */}
-      <DialogContent size="md">{open ? <InviteFormBody defaultRole={defaultRole} onCancel={() => onOpenChange(false)} onSubmit={onSubmit} /> : null}</DialogContent>
+      <DialogContent size="md">{open ? <InviteFormBody defaultRole={defaultRole} passwordNext={passwordNext} onCancel={() => onOpenChange(false)} onSubmit={onSubmit} /> : null}</DialogContent>
     </Dialog>
   );
 }
 
-function InviteFormBody({ defaultRole, onCancel, onSubmit }: { defaultRole: PartnerRole; onCancel: () => void; onSubmit: (form: InviteForm) => Promise<string | null> }) {
+function InviteFormBody({ defaultRole, passwordNext, onCancel, onSubmit }: { defaultRole: PartnerRole; passwordNext: boolean; onCancel: () => void; onSubmit: (form: InviteForm) => Promise<string | null> }) {
   const [form, setForm] = React.useState<InviteForm>({ name: "", email: "", phone: "", role: defaultRole });
   const [error, setError] = React.useState<string | null>(null);
   const [pending, startTransition] = React.useTransition();
@@ -247,7 +312,13 @@ function InviteFormBody({ defaultRole, onCancel, onSubmit }: { defaultRole: Part
       <DialogHeader>
         <DialogTitle>Convidar pessoa</DialogTitle>
         <DialogDescription>
-          A pessoa recebe um e-mail para criar a senha em <span className="whitespace-nowrap">“Ativar minha conta”</span>. O link não leva senha nem código.
+          {passwordNext ? (
+            "Depois de convidar, você define a senha provisória e copia a mensagem pronta para mandar à pessoa (WhatsApp ou e-mail). No primeiro acesso, ela cria a própria senha."
+          ) : (
+            <>
+              A pessoa recebe um e-mail para criar a senha em <span className="whitespace-nowrap">“Ativar minha conta”</span>. O link não leva senha nem código.
+            </>
+          )}
         </DialogDescription>
       </DialogHeader>
       <DialogBody className="flex flex-col gap-4 py-3">
@@ -274,5 +345,190 @@ function InviteFormBody({ defaultRole, onCancel, onSubmit }: { defaultRole: Part
         </Button>
       </DialogFooter>
     </form>
+  );
+}
+
+function SetPasswordDialog({
+  target,
+  loginUrl,
+  officeActive,
+  onClose,
+  onSubmit,
+}: {
+  target: PasswordTarget | null;
+  loginUrl: string | null;
+  officeActive: boolean;
+  /** done: a senha foi definida nesta abertura. */
+  onClose: (done: boolean) => void;
+  onSubmit: (target: PasswordTarget, password: string) => Promise<string | null>;
+}) {
+  const done = React.useRef(false);
+  // Gravando: a janela não fecha (senão o aviso de "não recebeu o acesso" sairia com a senha sendo definida).
+  const busy = React.useRef(false);
+  React.useEffect(() => {
+    if (target) done.current = false;
+  }, [target]);
+  const close = () => {
+    onClose(done.current);
+    done.current = false;
+  };
+  return (
+    <Dialog open={target !== null} onOpenChange={(open) => !open && !busy.current && close()}>
+      {/* Montado só aberto: cada abertura começa com uma senha nova sorteada. */}
+      <DialogContent size="md">
+        {target ? (
+          <SetPasswordBody
+            target={target}
+            loginUrl={loginUrl}
+            officeActive={officeActive}
+            onDone={() => {
+              done.current = true;
+            }}
+            onBusy={(value) => {
+              busy.current = value;
+            }}
+            onClose={close}
+            onSubmit={onSubmit}
+          />
+        ) : null}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/**
+ * Senha provisória: já vem sorteada (dá para trocar ou digitar outra) e aparece por inteiro, porque quem define precisa
+ * passá-la adiante. Depois de gravar, a mensagem pronta (link, e-mail e senha) fica para copiar e mandar à pessoa.
+ */
+function SetPasswordBody({
+  target,
+  loginUrl: configuredLoginUrl,
+  officeActive,
+  onDone,
+  onBusy,
+  onClose,
+  onSubmit,
+}: {
+  target: PasswordTarget;
+  loginUrl: string | null;
+  officeActive: boolean;
+  onDone: () => void;
+  onBusy: (busy: boolean) => void;
+  onClose: () => void;
+  onSubmit: (target: PasswordTarget, password: string) => Promise<string | null>;
+}) {
+  const [password, setPassword] = React.useState(() => generateProvisionalPassword());
+  const [error, setError] = React.useState<string | null>(null);
+  const [done, setDone] = React.useState(false);
+  const [pending, startTransition] = React.useTransition();
+  const first = target.name.trim().split(/\s+/)[0] || target.name;
+  // O endereço configurado do INTEROS (o mesmo dos convites); sem ele, o desta janela.
+  const loginUrl = configuredLoginUrl ?? `${typeof window === "undefined" ? "" : window.location.origin}/login`;
+  const message = provisionalPasswordMessage({ name: target.name, email: target.email, password, loginUrl });
+
+  const submit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const problem = passwordProblem(password);
+    if (problem) {
+      setError(problem);
+      return;
+    }
+    setError(null);
+    onBusy(true);
+    startTransition(async () => {
+      try {
+        const failure = await onSubmit(target, password);
+        if (failure) setError(failure);
+        else {
+          onDone();
+          setDone(true);
+        }
+      } finally {
+        onBusy(false);
+      }
+    });
+  };
+
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(message);
+      toast.success("Mensagem copiada. Cole no WhatsApp ou no e-mail.");
+    } catch {
+      toast.error("Não foi possível copiar. Selecione o texto e copie.");
+    }
+  };
+
+  if (done) {
+    return (
+      <div className="flex min-h-0 flex-1 flex-col">
+        <DialogHeader>
+          <DialogTitle>Senha definida</DialogTitle>
+          <DialogDescription>Mande a mensagem abaixo para {first}. No primeiro acesso, a pessoa cria a própria senha.</DialogDescription>
+        </DialogHeader>
+        <DialogBody className="flex flex-col gap-3 py-3">
+          {!officeActive ? <OfficeNotActiveNotice /> : null}
+          <Textarea readOnly value={message} rows={8} aria-label={`Mensagem para ${target.name}`} className="font-mono text-sm" onFocus={(e) => e.currentTarget.select()} />
+        </DialogBody>
+        <DialogFooter>
+          <Button type="button" variant="outline" onClick={onClose}>
+            Concluir
+          </Button>
+          <Button type="button" onClick={() => void copy()}>
+            <Copy /> Copiar mensagem
+          </Button>
+        </DialogFooter>
+      </div>
+    );
+  }
+
+  return (
+    <form onSubmit={submit} className="flex min-h-0 flex-1 flex-col">
+      <DialogHeader>
+        <DialogTitle>Definir senha de {first}</DialogTitle>
+        <DialogDescription>
+          Senha provisória para entrar no portal sem depender de e-mail. No primeiro acesso, a pessoa cria a própria senha. Se ela já tinha uma senha ou
+          estava com o portal aberto, a senha antiga deixa de valer e as sessões abertas caem.
+        </DialogDescription>
+      </DialogHeader>
+      <DialogBody className="flex flex-col gap-4 py-3">
+        {!officeActive ? <OfficeNotActiveNotice /> : null}
+        <FormField label="Senha provisória" htmlFor="provisional-password" required hint={`Mínimo de ${PASSWORD_MIN_LENGTH} caracteres. Login: ${target.email}`} error={error ?? undefined}>
+          <div className="flex gap-2">
+            <Input
+              id="provisional-password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              autoComplete="off"
+              autoCapitalize="off"
+              autoCorrect="off"
+              spellCheck={false}
+              maxLength={72}
+              className="font-mono"
+              invalid={Boolean(error)}
+            />
+            <Button type="button" variant="outline" onClick={() => setPassword(generateProvisionalPassword())} aria-label="Sortear outra senha">
+              <RefreshCw /> Outra
+            </Button>
+          </div>
+        </FormField>
+      </DialogBody>
+      <DialogFooter>
+        <Button type="button" variant="outline" onClick={onClose} disabled={pending}>
+          Cancelar
+        </Button>
+        <Button type="submit" loading={pending}>
+          Definir senha
+        </Button>
+      </DialogFooter>
+    </form>
+  );
+}
+
+/** O login só aceita escritório ativo: sem isso a pessoa vê "nenhum escritório ativo" ao entrar com a senha. */
+function OfficeNotActiveNotice() {
+  return (
+    <p role="note" className="rounded-lg border border-warning/35 bg-warning-soft px-3 py-2 text-sm text-warning-fg">
+      O escritório ainda não está <strong>Ativo</strong>: a pessoa só consegue entrar depois que você mudar a situação para Ativo (botão “Mudar situação”).
+    </p>
   );
 }

@@ -50,8 +50,9 @@ export const ERP_SESSION_LOCKED_KEYS = [
  * Caminhos para fabricar (ou destruir) um login verificado: criar usuário com senha, redefinir senha, ativar ou
  * desativar conta, excluir usuário (o login vai junto), trocar papel e gerir perfis e exceções de acesso. E o acesso
  * externo do Portal do Contador: cadastrar e ativar escritório, ligar submódulos, convidar, mudar a função e desligar
- * pessoas do portal (o convite cria o login delas), vincular clientes à carteira (dá a um escritório externo os dados
- * de um cliente) e decidir os pedidos dos escritórios (cria lead e grava no cadastro mestre a pedido de fora).
+ * pessoas do portal (o convite cria o login delas), definir a senha provisória delas, vincular clientes à carteira (dá
+ * a um escritório externo os dados de um cliente) e decidir os pedidos dos escritórios (cria lead e grava no cadastro
+ * mestre a pedido de fora).
  */
 export const IDENTITY_SESSION_LOCKED_KEYS = [
   "admin.usuarios.criar",
@@ -64,6 +65,7 @@ export const IDENTITY_SESSION_LOCKED_KEYS = [
   "admin.parceiros.editar",
   "admin.parceiros.submodulos.editar",
   "admin.parceiros.equipe.convidar",
+  "admin.parceiros.equipe.senha",
   "admin.parceiros.equipe.editar",
   "admin.parceiros.equipe.desligar",
   "admin.parceiros.carteira.editar",
