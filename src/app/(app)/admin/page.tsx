@@ -135,7 +135,7 @@ export default async function AdminPage() {
                         <p className="mt-1 text-sm text-muted">{area.description}</p>
                       </div>
                     </div>
-                    {/* Áreas sem contagem (Automações, Empresas ERP) não desenham a linha vazia. */}
+                    {/* Áreas sem contagem (Empresas ERP) não desenham a linha vazia. */}
                     {area.stats.length > 0 ? (
                       <dl className="mt-auto flex flex-wrap gap-x-4 gap-y-1 text-sm">
                         {area.stats.map((s) => (

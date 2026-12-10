@@ -33,6 +33,12 @@ function pct(value: number): string {
   return `${String(value).replace(".", ",")}%`;
 }
 
+/** Template e prazo de implantação por extenso (linha menor da célula do produto, sem a coluna Implantação). */
+function implementationText(p: ProductRow): string {
+  if (p.templateName) return p.implementationDays !== undefined ? `${p.templateName} · ${p.implementationDays} d` : p.templateName;
+  return p.implementationDays !== undefined ? `${p.implementationDays} dias (sem template)` : "sem template";
+}
+
 /** Catálogo de produtos: filtros na URL, tabela/cards, reordenação, ativar/desativar e drawer de edição. */
 export function ProductsWorkspace({ products, templates, permissions = { create: true, edit: true, toggle: true } }: ProductsWorkspaceProps) {
   const router = useRouter();
@@ -132,7 +138,7 @@ export function ProductsWorkspace({ products, templates, permissions = { create:
           {/*
             Desktop: colunas por largura. Sempre à vista: ordem, produto, mensalidade, ativo e ações (fixa à direita).
             iPad deitado soma categoria e setup; o computador, hardware e comissão; cobrança e implantação só em telas
-            largas. Categoria e cobrança escondidas aparecem em linha menor na célula do produto.
+            largas. Cada coluna escondida aparece em linha menor na célula do produto (com a classe inversa).
           */}
           <Card className="hidden overflow-hidden md:block">
             <Table stickyEnd className="min-w-0">
@@ -182,6 +188,20 @@ export function ProductsWorkspace({ products, templates, permissions = { create:
                           <span className="lg:hidden">{PRODUCT_CATEGORY_LABELS[p.category]} · </span>
                           {BILLING_TYPE_LABELS[p.billingType]}
                         </span>
+                        {/* Valores sem corte: rótulo e valor ficam juntos; a linha só quebra depois de um "·". */}
+                        <span className="block text-xs tabular-nums text-muted xl:hidden">
+                          <span className="lg:hidden">
+                            <span className="whitespace-nowrap">Setup {formatCurrency(p.setupPrice)} ·</span>{" "}
+                          </span>
+                          <span className="whitespace-nowrap">Hardware {formatCurrency(p.hardwarePrice)}</span>
+                        </span>
+                        <span className="block text-xs tabular-nums text-muted xl:hidden">
+                          <span className="whitespace-nowrap">
+                            Comissão {pct(p.commission.setupPct)} / {pct(p.commission.recurringPct)} / {pct(p.commission.hardwarePct)} ·
+                          </span>{" "}
+                          <span className="whitespace-nowrap">liberação na parc. {p.commission.recurringReleaseInstallment}</span>
+                        </span>
+                        <span className="block text-xs text-muted 2xl:hidden">Implantação: {implementationText(p)}</span>
                       </button>
                     </TableCell>
                     <TableCell className="hidden lg:table-cell">

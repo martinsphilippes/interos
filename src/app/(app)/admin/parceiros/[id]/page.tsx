@@ -65,6 +65,9 @@ export default async function PartnerOfficePage({ params }: { params: Params }) 
   ]);
   const hasResponsible = detail.team.some((m) => m.role === "responsavel");
   const activeLinks = detail.links.filter((l) => l.status === "ativo").length;
+  // Telefone com 10 ou 11 dígitos sai formatado e não quebra no meio; texto livre (dois números, ramal) quebra normalmente.
+  const phoneDigits = office.phone?.replace(/\D/g, "").length ?? 0;
+  const phoneFormatted = phoneDigits === 10 || phoneDigits === 11;
 
   return (
     <PageContainer size="full">
@@ -161,7 +164,7 @@ export default async function PartnerOfficePage({ params }: { params: Params }) 
                   { label: "Razão social", value: office.legalName },
                   { label: "CNPJ", value: formatDocument(office.document) },
                   { label: "E-mail", value: office.email },
-                  { label: "Telefone", value: office.phone ? <span className="whitespace-nowrap">{formatPhone(office.phone)}</span> : null },
+                  { label: "Telefone", value: office.phone ? <span className={phoneFormatted ? "whitespace-nowrap" : undefined}>{formatPhone(office.phone)}</span> : null },
                   { label: "Vendedor", value: detail.salesRepName },
                   { label: "Licenças a vencer", value: `${licenseWindowOf(office.licenseWindowDays)} dias antes do fim da vigência` },
                   { label: "Situação", value: `${PARTNER_OFFICE_STATUS_LABELS[office.status]}${office.statusChangedAt ? ` desde ${formatDate(office.statusChangedAt)}` : ""}` },

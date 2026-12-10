@@ -124,6 +124,8 @@ function Builder({ data, webhooksEnabled, access = ALL_BUILDER_ACCESS }: { data:
   const isXl = useIsXl();
   const [propertiesOpen, setPropertiesOpen] = React.useState(false);
   const propertiesSheet = React.useRef<HTMLDivElement>(null);
+  // Botão que abre a folha (fica fora do DrawerTrigger): recebe o foco de volta quando ela fecha.
+  const propertiesButton = React.useRef<HTMLButtonElement>(null);
 
   // Canvas estreito (celular): "caber tudo" deixava o texto dos blocos com 5–6px. Na primeira exibição o zoom não fica
   // abaixo de 75% (texto legível); o que passar das bordas o usuário arrasta, aproxima ou vê com "caber tudo".
@@ -521,8 +523,18 @@ function Builder({ data, webhooksEnabled, access = ALL_BUILDER_ACCESS }: { data:
             <Controls position={isXl === false ? "top-left" : "bottom-left"} showInteractive className="!rounded-lg !border !border-border [&_button]:!size-8" aria-label="Zoom e centralizar" />
             <ZoomBadge placement={isXl === false ? "top" : "bottom"} />
           </ReactFlow>
-          {/* iPad e celular: as propriedades (do bloco, da ligação ou do processo) abrem numa folha. */}
-          <Button variant="secondary" size="sm" className="absolute right-3 top-3 z-10 max-w-[calc(100%-1.5rem)] shadow-pop xl:hidden" onClick={() => setPropertiesOpen(true)} data-testid="open-properties">
+          {/*
+            iPad e celular: as propriedades (do bloco, da ligação ou do processo) abrem numa folha. Com rótulo longo o
+            botão encolhe (reticências) antes de chegar aos botões e ao indicador de zoom do canto superior esquerdo.
+          */}
+          <Button
+            ref={propertiesButton}
+            variant="secondary"
+            size="sm"
+            className="absolute right-3 top-3 z-10 max-w-[calc(100%-8rem)] shadow-pop xl:hidden"
+            onClick={() => setPropertiesOpen(true)}
+            data-testid="open-properties"
+          >
             <SlidersHorizontal />
             <span className="min-w-0 truncate">
               {selectedNode ? `Editar ${selectedNode.data.label || PROCESS_NODE_LABELS[selectedNode.type as ProcessNodeType]}` : selectedEdge ? "Editar ligação" : "Propriedades"}
@@ -554,6 +566,11 @@ function Builder({ data, webhooksEnabled, access = ALL_BUILDER_ACCESS }: { data:
             onOpenAutoFocus={(e) => {
               e.preventDefault();
               propertiesSheet.current?.focus();
+            }}
+            // Sem DrawerTrigger o Radix devolvia o foco ao body; volta para o botão que abriu a folha.
+            onCloseAutoFocus={(e) => {
+              e.preventDefault();
+              propertiesButton.current?.focus();
             }}
           >
             <DrawerHeader>

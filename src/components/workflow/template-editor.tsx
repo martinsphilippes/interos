@@ -166,9 +166,21 @@ export function TemplateEditor({ template, versions, instances, slaRuleKeys, can
           <FormField label="Nome" htmlFor="tpl-name" required>
             <Input id="tpl-name" value={name} onChange={(e) => setName(e.target.value)} disabled={pending} />
           </FormField>
-          {/* Várias linhas: a descrição do fluxo não cabia num campo de uma linha e era cortada. */}
+          {/*
+            Várias linhas só para ler: a descrição do fluxo não cabia num campo de uma linha e era cortada. O valor
+            continua de uma linha só, como no campo antigo: Enter não quebra a linha e quebras coladas viram espaço.
+          */}
           <FormField label="Descrição" htmlFor="tpl-desc">
-            <Textarea id="tpl-desc" rows={2} value={description} onChange={(e) => setDescription(e.target.value)} disabled={pending} />
+            <Textarea
+              id="tpl-desc"
+              rows={2}
+              value={description}
+              onChange={(e) => setDescription(e.target.value.replace(/\s*[\r\n]+\s*/g, " "))}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.nativeEvent.isComposing) e.preventDefault();
+              }}
+              disabled={pending}
+            />
           </FormField>
         </div>
         {versions.length > 1 ? (

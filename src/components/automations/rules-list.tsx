@@ -156,6 +156,11 @@ export function RulesList({ rules, canToggle = true, canCreate = true }: { rules
                     <TriggerBadge rule={rule} />
                     {rule.triggerLabel.replace(/^Evento /, "")}
                   </p>
+                  {/* iPad em pé: a coluna Condições só aparece a partir do iPad deitado. */}
+                  <div className="mt-1.5 text-xs lg:hidden">
+                    <p className="label-caps mb-0.5">Condições</p>
+                    <Summary items={rule.conditions} empty="Sempre" />
+                  </div>
                   <div className="mt-1.5 xl:hidden">
                     <RunInfo rule={rule} inline />
                   </div>
