@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { flushSync } from "react-dom";
-import { useRouter } from "next/navigation";
+import { unstable_rethrow, useRouter } from "next/navigation";
 import { Eye, EyeOff, KeyRound } from "lucide-react";
 import type { ActionResult } from "@/domain/types";
 import { PASSWORD_MIN_LENGTH, passwordProblem } from "@/domain/partners/password";
@@ -21,6 +21,13 @@ import { toast } from "@/components/ui/toast";
  * palavras, e a senha gravada não é a que a pessoa acha que digitou.
  */
 const NO_AUTOCORRECT = { autoCapitalize: "none", autoCorrect: "off", spellCheck: false } as const;
+
+/**
+ * O pedido não chegou ao servidor (internet caiu no meio, por exemplo): o aviso fica no formulário, em vez de a tela
+ * inteira virar a de erro. Os desvios do próprio Next (redirecionamento para o login com a sessão expirada) seguem o
+ * caminho deles (unstable_rethrow).
+ */
+const NO_CONNECTION = "Não foi possível falar com o servidor. Verifique sua internet e tente novamente.";
 
 /** Grava a senha da própria pessoa (savePortalPasswordAction): sem `currentPassword` só no primeiro acesso. */
 export type SavePasswordAction = (input: { password: string; currentPassword?: string }) => Promise<ActionResult<null>>;
@@ -70,8 +77,13 @@ function PasswordForm({
     if (password !== confirm) return setError("As senhas não conferem.");
     setError(null);
     startTransition(async () => {
-      const failure = await onSubmit({ password, currentPassword: requireCurrent ? current : undefined });
-      if (failure) setError(failure);
+      try {
+        const failure = await onSubmit({ password, currentPassword: requireCurrent ? current : undefined });
+        if (failure) setError(failure);
+      } catch (err) {
+        unstable_rethrow(err);
+        setError(NO_CONNECTION);
+      }
     });
   };
 
@@ -210,9 +222,15 @@ export function CreatePasswordScreen({ name, email, save, keep }: { name: string
   const keepCurrent = () => {
     setError(null);
     startKeeping(async () => {
-      const result = await keep();
-      if (!result.ok) {
-        setError(result.error);
+      try {
+        const result = await keep();
+        if (!result.ok) {
+          setError(result.error);
+          return;
+        }
+      } catch (err) {
+        unstable_rethrow(err);
+        setError(NO_CONNECTION);
         return;
       }
       enterPortal("keep");
