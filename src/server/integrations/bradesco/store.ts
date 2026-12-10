@@ -28,7 +28,15 @@ import {
 } from "@/domain/banking";
 import { isValidCnpj } from "@/domain/documents";
 import { BOLETO_SPECIES, SANDBOX_SUCCESS_EXAMPLE, splitBeneficiaryDocument, type BankCollectionSettings, type BankIssueTest } from "@/domain/bradesco-cobranca";
-import { SANDBOX_TITLE_EXAMPLES, titleStatusLabel, type BankTitlesTest, type TitleTestApi } from "@/domain/bradesco-titulos";
+import {
+  SANDBOX_TITLE_EXAMPLES,
+  TITLE_SITUATION_LABELS,
+  titleStatusLabel,
+  type BankTitleSituation,
+  type BankTitlesTest,
+  type TitleConsultation,
+  type TitleTestApi,
+} from "@/domain/bradesco-titulos";
 import { DEFAULT_EMISSION_LEAD_DAYS, MAX_EMISSION_LEAD_DAYS, MIN_EMISSION_LEAD_DAYS } from "@/domain/billing-emission";
 import { formatCurrency, formatDateKey } from "@/lib/format";
 import { seal, unseal } from "@/server/integrations/vault";
@@ -367,12 +375,31 @@ type TitleCalls = {
   cobrancaDeps?: CobrancaDeps;
 };
 
+/** Resumo de uma consulta: situação, valor, vencimento, pagamento e baixa como o INTEROS leu. */
+function describeConsultation(t: TitleConsultation): string {
+  const money = (c: number) => formatCurrency(c / 100);
+  const paid = t.paidCents || t.paidAt ? `pago${t.paidCents ? ` ${money(t.paidCents)}` : ""}${t.paidAt ? ` em ${formatDateKey(t.paidAt)}` : ""}` : t.situation === "pago" ? "sem o valor e a data do pagamento" : "";
+  const writtenOff = t.writtenOffAt || t.writeOffText ? `baixa${t.writtenOffAt ? ` em ${formatDateKey(t.writtenOffAt)}` : ""}${t.writeOffText ? ` (${t.writeOffText})` : ""}` : "";
+  return [
+    `Situação ${t.statusText}`,
+    t.amountCents !== undefined ? money(t.amountCents) : "",
+    t.dueDate ? `vence ${formatDateKey(t.dueDate)}` : "",
+    paid,
+    writtenOff,
+    t.linhaDigitavel ? "com linha digitável" : "sem linha digitável",
+    t.pixCopiaECola ? "com Pix copia e cola" : "sem Pix copia e cola",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+
 /**
- * «Testar consulta, lista e baixa» (só em homologação): manda ao sandbox do Bradesco os exemplos de sucesso da Collection
- * para as três operações que vêm depois do registro — consulta do boleto, lista dos pagos e baixa — e guarda o resultado
- * de cada uma para o painel, inclusive a recusa, com o motivo do banco. Prova que a aplicação do portal tem esses recursos
- * (a baixa fica em outro caminho da API, `/boleto/cobranca-baixa`) e que o INTEROS entende as respostas. Dados fictícios
- * do banco: nada de verdade é consultado nem baixado.
+ * «Testar consulta, lista e baixa» (só em homologação): manda ao sandbox do Bradesco os exemplos que o simulador conhece
+ * para as operações que vêm depois do registro — a consulta de um boleto em aberto, de um pago e de um baixado, a lista
+ * dos pagos e a baixa — e guarda o resultado de cada uma para o painel, inclusive a recusa, com o motivo do banco. Prova
+ * que a aplicação do portal tem esses recursos (a baixa fica em outro caminho da API, `/boleto/cobranca-baixa`) e que o
+ * INTEROS entende as respostas: a consulta que o INTEROS lê com outra situação também fica com problema. Dados
+ * fictícios do banco: nada de verdade é consultado nem baixado.
  */
 export async function testBradescoTitleApis(actor: UserRef, now: Date = new Date(), deps: TitleCalls = {}): Promise<BankTitlesTest> {
   const environment = requireEnvironment();
@@ -381,9 +408,9 @@ export async function testBradescoTitleApis(actor: UserRef, now: Date = new Date
   if (!doc?.certificate) throw new BusinessError("Envie o certificado digital antes de testar");
   const cobranca = deps.cobrancaDeps ?? (await bradescoCobrancaDeps(environment));
   const ex = SANDBOX_TITLE_EXAMPLES;
-  const run = async (api: TitleTestApi, call: () => Promise<string>): Promise<BankTitlesTest["results"][number]> => {
+  const run = async (api: TitleTestApi, call: () => Promise<{ ok: boolean; message: string }>): Promise<BankTitlesTest["results"][number]> => {
     try {
-      return { api, ok: true, message: await call() };
+      return { api, ...(await call()) };
     } catch (error) {
       if (!(error instanceof BradescoError)) console.error(`[bradesco] teste da ${api} falhou`, error instanceof Error ? error.message : error);
       const diagnostic = error instanceof BradescoError && error.diagnostic ? { ...error.diagnostic, ...credentialHint() } : undefined;
@@ -391,33 +418,35 @@ export async function testBradescoTitleApis(actor: UserRef, now: Date = new Date
       return { api, ok: false, message: error instanceof BradescoError ? error.message : "Falha inesperada no teste", ...(diagnostic ? { diagnostic } : {}) };
     }
   };
+  // A consulta só está certa se o INTEROS lê a situação do exemplo (em aberto, pago ou baixado).
+  const consultation = (api: TitleTestApi, example: { body: string; nossoNumero: string; expected: BankTitleSituation }) =>
+    run(api, async () => {
+      const t = await (deps.consult ?? consultTitle)(cobranca, example.body, example.nossoNumero);
+      const summary = describeConsultation(t);
+      if (t.situation === example.expected) return { ok: true, message: summary };
+      return {
+        ok: false,
+        message: `O banco respondeu, mas o INTEROS leu o boleto como ${TITLE_SITUATION_LABELS[t.situation]}${t.statusCode !== undefined ? ` (código ${t.statusCode})` : ""}, e o exemplo é de boleto ${TITLE_SITUATION_LABELS[example.expected]}: ${summary}`,
+      };
+    });
   const results = [
-    await run("consulta", async () => {
-      const t = await (deps.consult ?? consultTitle)(cobranca, ex.consulta.body, ex.consulta.nossoNumero);
-      return [
-        `Situação ${t.statusText}`,
-        t.amountCents !== undefined ? formatCurrency(t.amountCents / 100) : "",
-        t.dueDate ? `vence ${formatDateKey(t.dueDate)}` : "",
-        t.linhaDigitavel ? "com linha digitável" : "sem linha digitável",
-        t.pixCopiaECola ? "com Pix copia e cola" : "sem Pix copia e cola",
-      ]
-        .filter(Boolean)
-        .join(" · ");
-    }),
+    await consultation("consulta", ex.consulta),
+    await consultation("consulta_paga", ex.consultaPaga),
+    await consultation("consulta_baixada", ex.consultaBaixada),
     await run("lista", async () => {
       const page = await (deps.listPage ?? listPaidTitlesPage)(cobranca, ex.lista.body);
       const viaPix = page.titles.filter((t) => t.viaPix).length;
-      return `${page.titles.length} boleto(s) pago(s) na primeira página${viaPix ? ` (${viaPix} pelo Pix)` : ""}${page.more ? "; o banco tem mais páginas" : ""}`;
+      return { ok: true, message: `${page.titles.length} boleto(s) pago(s) na primeira página${viaPix ? ` (${viaPix} pelo Pix)` : ""}${page.more ? "; o banco tem mais páginas" : ""}` };
     }),
     await run("baixa", async () => {
       const w = await (deps.writeOff ?? writeOffTitle)(cobranca, ex.baixa.body);
-      return `Baixa aceita: ${titleStatusLabel(w.statusCode)}${w.previousStatusCode !== undefined ? ` (antes: ${titleStatusLabel(w.previousStatusCode)})` : ""}`;
+      return { ok: true, message: `Baixa aceita: ${titleStatusLabel(w.statusCode)}${w.previousStatusCode !== undefined ? ` (antes: ${titleStatusLabel(w.previousStatusCode)})` : ""}` };
     }),
   ];
   const test: BankTitlesTest = { at: now.toISOString(), byId: actor.id, byName: actor.name, results };
   // Substitui o teste anterior por inteiro (como o boleto de teste).
   await col(COLLECTIONS.bankIntegrations).doc(bankIntegrationId("bradesco", environment)).update({ lastTitlesTest: test, updatedAt: nowIso() });
-  await audit(actor, `${actor.name} testou a consulta, a lista e a baixa no Bradesco (${environment}): ${results.map((r) => `${r.api} ${r.ok ? "ok" : "recusada"}`).join(", ")}`, {
+  await audit(actor, `${actor.name} testou a consulta, a lista e a baixa no Bradesco (${environment}): ${results.map((r) => `${r.api} ${r.ok ? "ok" : "com problema"}`).join(", ")}`, {
     environment,
     action: "teste_consulta_lista_baixa",
     ...Object.fromEntries(results.map((r) => [r.api, r.ok])),

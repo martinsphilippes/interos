@@ -117,17 +117,28 @@ describe("Consulta, lista de pagos e baixa: pedidos", () => {
     for (const bad of ["", "00000000000", "123456789012"]) expect(() => buildWriteOffPayload({ collection: COLLECTION, nossoNumero: bad })).toThrow("Nosso número inválido");
   });
 
-  it("exemplos do sandbox: o texto exato da Collection (CRLF, 4 espaços); a consulta é a do manual com o nosso número do sandbox", () => {
-    expect(SANDBOX_TITLE_EXAMPLES.consulta.body).toBe(
-      '{\r\n    "contaProduto": 38610041000,\r\n    "controleCpfCnpjUsuario": 38,\r\n    "cpfCnpjUsuario": 68542653,\r\n    "filialCnpjUsuario": 1018,\r\n    "idProduto": 9,\r\n    "nomePersonalizado": "",\r\n    "nossoNumero": 970039324,\r\n    "seqTitulo": 0,\r\n    "status": 0\r\n}',
-    );
+  it("exemplos do sandbox: o texto exato da Collection (CRLF, 4 espaços); a consulta com os nossos números que o simulador conhece (em aberto, pago e baixado)", () => {
+    const consulta = (nosso: number) =>
+      `{\r\n    "contaProduto": 38610041000,\r\n    "controleCpfCnpjUsuario": 38,\r\n    "cpfCnpjUsuario": 68542653,\r\n    "filialCnpjUsuario": 1018,\r\n    "idProduto": 9,\r\n    "nomePersonalizado": "",\r\n    "nossoNumero": ${nosso},\r\n    "seqTitulo": 0,\r\n    "status": 0\r\n}`;
+    // A Collection traz 970039324, que o simulador recusa (422 de 10/12/2026): ele conhece 974439324 (o do manual), 33360000086 e 1.
+    expect(SANDBOX_TITLE_EXAMPLES.consulta.body).toBe(consulta(974439324));
+    expect(SANDBOX_TITLE_EXAMPLES.consultaPaga.body).toBe(consulta(33360000086));
+    expect(SANDBOX_TITLE_EXAMPLES.consultaBaixada.body).toBe(consulta(1));
+    expect([SANDBOX_TITLE_EXAMPLES.consulta, SANDBOX_TITLE_EXAMPLES.consultaPaga, SANDBOX_TITLE_EXAMPLES.consultaBaixada].map((e) => [e.nossoNumero, e.expected])).toEqual([
+      ["974439324", "aberto"],
+      ["33360000086", "pago"],
+      ["1", "baixado"],
+    ]);
     expect(SANDBOX_TITLE_EXAMPLES.lista.body).toBe(
       '{\r\n    "cpfCnpj": {\r\n        "cpfCnpj": 114383908,\r\n        "filial": 0,\r\n        "controle": 7\r\n    },\r\n    "produto": 9,\r\n    "negociacao": 28560230114,\r\n    "dataMovimentoDe": 0,\r\n    "dataMovimentoAte": 0,\r\n    "dataPagamentoDe": 14092017,\r\n    "dataPagamentoAte": 15092025,\r\n    "origemPagamento": 0,\r\n    "valorTituloDe": 0,\r\n    "valorTituloAte": 0,\r\n    "paginaAnterior": 0\r\n}',
     );
     expect(SANDBOX_TITLE_EXAMPLES.baixa.body).toBe(
       '{\r\n    "cpfCnpj": {\r\n        "cpfCnpj": "1234567",\r\n        "filial": "1",\r\n        "controle": "99"\r\n    },\r\n    "produto": 9,\r\n    "negociacao": 28560222654,\r\n    "nossoNumero": "50150001462",\r\n    "sequencia": 0,\r\n    "codigoBaixa": 57\r\n}',
     );
-    expect(JSON.parse(SANDBOX_TITLE_EXAMPLES.consulta.body)).toEqual(buildConsultaPayload({ collection: COLLECTION, nossoNumero: SANDBOX_TITLE_EXAMPLES.consulta.nossoNumero }));
+    // O pedido que o INTEROS monta em produção é o mesmo JSON dos três exemplos.
+    for (const ex of [SANDBOX_TITLE_EXAMPLES.consulta, SANDBOX_TITLE_EXAMPLES.consultaPaga, SANDBOX_TITLE_EXAMPLES.consultaBaixada]) {
+      expect(JSON.parse(ex.body)).toEqual(buildConsultaPayload({ collection: COLLECTION, nossoNumero: ex.nossoNumero }));
+    }
   });
 });
 

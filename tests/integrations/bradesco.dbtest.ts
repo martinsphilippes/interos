@@ -391,46 +391,65 @@ describe("Bradesco: consulta, baixa e lista de pagos (parte 2b-2b, ainda sem lig
     await saveBradescoCertificate({ kind: "pfx", data: makePfx(holder.key, [holder.cert], "s3nha"), password: "s3nha" }, ADMIN);
 
     const sent: Record<string, string> = {};
+    const consultas: string[] = [];
+    // Respostas do simulador para cada exemplo: em aberto, pago e baixado.
+    const BY_EXAMPLE: Record<string, TitleConsultation> = {
+      "974439324": { nossoNumero: "00974439324", statusCode: 1, statusText: "A VENCER / VENCIDO", situation: "aberto", amountCents: 6000, dueDate: "2025-06-20", linhaDigitavel: "23793.86101 90097.003934 24004.100004 3 11180000006000", pixCopiaECola: "000201..." },
+      "33360000086": { nossoNumero: "33360000086", statusCode: 61, statusText: "PAGO", situation: "pago", amountCents: 6000, paidCents: 6000, paidAt: "2025-06-18" },
+      "1": { nossoNumero: "00000000001", statusCode: 57, statusText: "CONFORME SEU PEDIDO", situation: "baixado", writtenOffAt: "2025-06-21", writeOffText: "BAIXA SOLICITADA" },
+    };
     const test = await testBradescoTitleApis(ADMIN, now, {
       cobrancaDeps: fakeDeps,
-      consult: async (_d, payload, nosso) => (
-        (sent.consulta = `${payload}|${nosso}`),
-        { nossoNumero: "00970039324", statusCode: 1, statusText: "A VENCER / VENCIDO", situation: "aberto", amountCents: 6000, dueDate: "2025-06-20", linhaDigitavel: "23793.86101 90097.003934 24004.100004 3 11180000006000", pixCopiaECola: "000201..." }
-      ),
+      consult: async (_d, payload, nosso) => (consultas.push(`${payload}|${nosso}`), BY_EXAMPLE[nosso]),
       listPage: async (_d, payload) => ((sent.lista = payload), { titles: [{ nossoNumero: "17124005843", viaPix: true }, { nossoNumero: "17080004198", viaPix: false }], page: 1, more: true }),
       writeOff: async (_d, payload) => {
         sent.baixa = payload;
         throw new BradescoError("O Bradesco recusou o acesso (403)", "acesso", 403, { path: "/boleto/cobranca-baixa/v1/baixar", status: 403, attempts: [{ scheme: "raw", freshToken: false, status: 403 }], headers: {}, body: "" });
       },
     });
-    expect(sent).toEqual({ consulta: `${SANDBOX_TITLE_EXAMPLES.consulta.body}|${SANDBOX_TITLE_EXAMPLES.consulta.nossoNumero}`, lista: SANDBOX_TITLE_EXAMPLES.lista.body, baixa: SANDBOX_TITLE_EXAMPLES.baixa.body });
+    const ex = SANDBOX_TITLE_EXAMPLES;
+    expect(consultas).toEqual([ex.consulta, ex.consultaPaga, ex.consultaBaixada].map((e) => `${e.body}|${e.nossoNumero}`));
+    expect(sent).toEqual({ lista: ex.lista.body, baixa: ex.baixa.body });
     expect(test).toMatchObject({ at: now.toISOString(), byId: ADMIN.id, byName: ADMIN.name });
     expect(test.results.map((r) => [r.api, r.ok, r.message.replace(/\s/g, " ")])).toEqual([
       ["consulta", true, "Situação A VENCER / VENCIDO · R$ 60,00 · vence 20/06/2025 · com linha digitável · com Pix copia e cola"],
+      ["consulta_paga", true, "Situação PAGO · R$ 60,00 · pago R$ 60,00 em 18/06/2025 · sem linha digitável · sem Pix copia e cola"],
+      ["consulta_baixada", true, "Situação CONFORME SEU PEDIDO · baixa em 21/06/2025 (BAIXA SOLICITADA) · sem linha digitável · sem Pix copia e cola"],
       ["lista", true, "2 boleto(s) pago(s) na primeira página (1 pelo Pix); o banco tem mais páginas"],
       ["baixa", false, "O Bradesco recusou o acesso (403)"],
     ]);
     // O diagnóstico da recusa vai com o final do Client ID da Cobrança (nunca o Secret).
-    expect(test.results[2].diagnostic).toMatchObject({ path: "/boleto/cobranca-baixa/v1/baixar", status: 403, clientIdEnd: "anca", sameCredentialAsPix: false });
+    expect(test.results[4].diagnostic).toMatchObject({ path: "/boleto/cobranca-baixa/v1/baixar", status: 403, clientIdEnd: "anca", sameCredentialAsPix: false });
     const stored = await getById<BankIntegration>(COLLECTIONS.bankIntegrations, "bradesco__homologacao");
     expect(stored?.lastTitlesTest).toEqual(test);
     expect(JSON.stringify(stored?.lastTitlesTest)).not.toContain("segredo-cobranca");
     expect((await getBradescoAdminSummary(now)).lastTitlesTest).toEqual(test);
 
-    // O teste seguinte substitui o anterior por inteiro: sem o diagnóstico da recusa antiga.
+    // O teste seguinte substitui o anterior por inteiro: sem o diagnóstico da recusa antiga. O exemplo pago lido como
+    // em aberto fica com problema, com a situação e o código que o INTEROS leu.
     const again = await testBradescoTitleApis(ADMIN, now, {
       cobrancaDeps: fakeDeps,
-      consult: async () => OPEN,
+      consult: async (_d, _p, nosso) => (nosso === "1" ? { ...OPEN, statusCode: 57, statusText: "CONFORME SEU PEDIDO", situation: "baixado" } : OPEN),
       listPage: async () => ({ titles: [], page: 0, more: false }),
       writeOff: async () => ({ statusCode: 57, previousStatusCode: 1 }),
     });
     expect(again.results.map((r) => [r.api, r.ok, r.message])).toEqual([
       ["consulta", true, "Situação A VENCER / VENCIDO · sem linha digitável · sem Pix copia e cola"],
+      ["consulta_paga", false, "O banco respondeu, mas o INTEROS leu o boleto como em aberto (código 1), e o exemplo é de boleto pago: Situação A VENCER / VENCIDO · sem linha digitável · sem Pix copia e cola"],
+      ["consulta_baixada", true, "Situação CONFORME SEU PEDIDO · sem linha digitável · sem Pix copia e cola"],
       ["lista", true, "0 boleto(s) pago(s) na primeira página"],
       ["baixa", true, "Baixa aceita: CONFORME SEU PEDIDO (antes: A VENCER / VENCIDO)"],
     ]);
     const replaced = await getById<BankIntegration>(COLLECTIONS.bankIntegrations, "bradesco__homologacao");
     expect(replaced?.lastTitlesTest).toEqual(again);
     expect(JSON.stringify(replaced?.lastTitlesTest)).not.toContain("diagnostic");
+    // Pago sem o valor e a data do pagamento: continua certo (a situação é a do exemplo), e o resumo avisa.
+    const paidWithoutData = await testBradescoTitleApis(ADMIN, now, {
+      cobrancaDeps: fakeDeps,
+      consult: async (_d, _p, nosso) => (nosso === "33360000086" ? { ...OPEN, statusCode: 61, statusText: "PAGO", situation: "pago" } : BY_EXAMPLE[nosso]),
+      listPage: async () => ({ titles: [], page: 0, more: false }),
+      writeOff: async () => ({ statusCode: 57, previousStatusCode: 1 }),
+    });
+    expect(paidWithoutData.results[1]).toMatchObject({ api: "consulta_paga", ok: true, message: "Situação PAGO · sem o valor e a data do pagamento · sem linha digitável · sem Pix copia e cola" });
   });
 });

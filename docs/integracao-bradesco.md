@@ -13,7 +13,7 @@ documentação oficial antes de virar código.
 | 2a | Token com mTLS conforme o manual oficial, cache do token, «Testar conexão», regras do certificado do manual e certificado autoassinado gerado pelo INTEROS para a homologação | pronto (PRs #74–#78); conexão aceita pelo banco nas duas APIs |
 | 2b-1 | Cliente da API **Cobrança com QR Code**, «Emitir boleto de teste» em homologação (linha digitável, código de barras, copia e cola e QR Code no painel, com a conferência do INTEROS) e dados do contrato de cobrança (para a produção) | pronto (PRs #79–#83); boleto de teste **registrado** no sandbox em 07/12/2026 |
 | 2b-2a | Boleto de uma cobrança: pedido montado da cobrança e do cadastro do cliente ("seu número" = contrato + parcela), registro, conferência (inclusive a conta do contrato e o valor do Pix) e a dúvida tratada sem repetir às cegas (`src/server/integrations/bradesco/charge.ts`) — **ainda não ligado** às cobranças | pronto (PR #85) |
-| 2b-2b | Consulta do boleto (situação, valor e data do pagamento), lista de boletos pagos (conciliação) e baixa 57 (cancelamento, conferida pela consulta) no adaptador (`src/domain/bradesco-titulos.ts`, `charge.ts`) e «Testar consulta, lista e baixa» em homologação — **ainda não ligado** às cobranças | pronto (PR #86) |
+| 2b-2b | Consulta do boleto (situação, valor e data do pagamento), lista de boletos pagos (conciliação) e baixa 57 (cancelamento, conferida pela consulta) no adaptador (`src/domain/bradesco-titulos.ts`, `charge.ts`) e «Testar consulta, lista e baixa» em homologação — **ainda não ligado** às cobranças | pronto (PR #86); no sandbox, em 10/12/2026, a lista e a baixa responderam e a consulta passou a usar os exemplos que o simulador conhece |
 | 2b-2c-1 | Emissão no banco pela cobrança já gravada: a cobrança nasce "emissão agendada" e o boleto vai ao banco **20 dias antes do vencimento** (decisão do titular em 09/12/2026; ajustável de 1 a 60), pela varredura `emissao_boletos` ou por «Emitir no banco»; uma emissão por vez, recusa que tenta de novo no dia seguinte, dúvida que trava até conferir no Net Empresa («Liberar nova emissão») e avisos ao Financeiro (`src/server/finance/bank-emission.ts`, RF10 e RN11) — **ainda não ligado**: o provedor de cobrança continua manual | pronto (PR #89) |
 | 2b-2c-2 | «Conferir pagamento», baixa pela lista de pagos, cancelamento que respeita o boleto pago, adotar o boleto achado pela consulta e resolver "a conferir" | a fazer |
 | 2b-2c-3 | Ligar o Bradesco como provedor de cobrança só em produção (credencial, certificado e dados do contrato de cobrança) e o primeiro boleto real | depois da credencial de produção |
@@ -305,7 +305,7 @@ interface BankIntegration {
     registration?: { nossoNumero: string; linhaDigitavel: string; codigoBarras: string; txid?: string; pixCopiaECola?: string; qrLocation?: string; pixKey?: string; status?: string; statusCode?: number } };
   /** Parte 2b-2b: último «Testar consulta, lista e baixa» (homologação), substituído por inteiro a cada teste. */
   lastTitlesTest?: { at: string; byId: string; byName: string;
-    results: { api: "consulta" | "lista" | "baixa"; ok: boolean; message: string; diagnostic?: BankCallDiagnostic }[] };
+    results: { api: "consulta" | "consulta_paga" | "consulta_baixada" | "lista" | "baixa"; ok: boolean; message: string; diagnostic?: BankCallDiagnostic }[] };
 }
 ```
 
@@ -457,10 +457,20 @@ emissionWarnings?: string[];  // avisos que não impedem o uso (ex.: boleto sem 
     5xx ou resposta sem a confirmação = dúvida, conferida pela consulta (seção 5);
   - **id do pagamento** (`externalPaymentId`) = o nosso número (11 dígitos), na consulta e na lista: o
     `registerPayment` não baixa duas vezes o mesmo boleto, venha da conferência ou da lista;
-  - **«Testar consulta, lista e baixa» (homologação)**: manda ao sandbox os três exemplos **exatos** da Collection
-    (como o boleto de teste) e mostra o que cada operação respondeu, com o diagnóstico da recusa. Prova que a
-    aplicação da credencial tem os recursos dessas operações. [DÚVIDA] a baixa fica em `/boleto/…` (as outras em
-    `/boleto-hibrido/…`): se só ela voltar 403, conferir no portal se o recurso da baixa está entre os da aplicação.
+  - **«Testar consulta, lista e baixa» (homologação)**: manda ao sandbox os exemplos que o simulador conhece e mostra
+    o que cada operação respondeu, com o diagnóstico da recusa. Prova que a aplicação da credencial tem os recursos
+    dessas operações e que o INTEROS entende as respostas. A lista e a baixa vão com os exemplos **exatos** da
+    Collection (como o boleto de teste). A consulta vai com o texto da Collection, mas com o nosso número de cada
+    exemplo do simulador: boleto **em aberto** (974439324, o do manual), **pago** (33360000086) e **baixado** (1); cada
+    uma só fica certa se o INTEROS lê a situação do exemplo, senão fica "com problema", com a situação e o código que
+    leu. [NÃO CONFERIDO] o que o simulador devolve para o pago e o baixado: o teste mostra;
+  - **resultado de 10/12/2026** (clique do titular): **lista** respondeu (50 pagos na primeira página, 25 pelo Pix,
+    com mais páginas); **baixa** aceita ("conforme seu pedido", antes "a vencer / vencido") — o recurso da baixa, em
+    `/boleto/…` (as outras em `/boleto-hibrido/…`), está na aplicação: não houve 403. A **consulta** voltou **422**
+    ("Nao foi possivel processar as instrucoes contidas na requisicao"): o nosso número da Collection (970039324) não
+    é de nenhum exemplo do simulador. A própria resposta listou os que ele conhece — 974439324 (`200.json`),
+    33360000086 (`200-PAGO.json`) e 1 (`200-BAIXA.json`) — e, para cada um, só o nosso número diferia do nosso pedido.
+    Corrigido no mesmo dia: a consulta usa esses três números;
 - **Respondido sem o gerente (09/12/2026)**: agência, conta e carteira do contrato de cobrança o titular tem (Net
   Empresa) e informa em Administração › Integrações › Bradesco (produção); o nosso número fica com o banco
   (`ctitloCobrCdent` 0) — a proteção contra boleto em dobro fica no INTEROS (RN6); a baixa automática em N dias vai no
