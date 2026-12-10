@@ -102,7 +102,11 @@ export function TabFinanceiro({ data, portal }: { data: Client360; /** Card "Por
           {contracts.length === 0 ? (
             <EmptyState size="sm" icon={<FileSignature />} title="Nenhum contrato" description="O contrato é gerado pelo Financeiro quando a venda é ganha." />
           ) : (
-            /* iPad em pé: número, status, mensal e vigência; iPad deitado: + assinatura e responsável; computador: + adesão, hardware e liberação. */
+            /*
+             * iPad em pé: número, status, mensal e vigência; iPad deitado: + assinatura e responsável; computador: + adesão,
+             * hardware e liberação. Sem versão de celular: enquanto a coluna Assinatura está escondida, ela aparece
+             * embaixo do status (assinaturas pendentes em destaque).
+             */
             <Table>
               <TableHeader>
                 <TableRow>
@@ -136,6 +140,9 @@ export function TabFinanceiro({ data, portal }: { data: Client360; /** Card "Por
                         {CONTRACT_STATUS_LABELS[c.status]}
                       </Badge>
                       {c.pendingReason ? <p className="mt-1 max-w-[220px] text-xs text-danger-fg">{c.pendingReason}</p> : null}
+                      <p className={cn("mt-1 whitespace-nowrap text-xs lg:hidden", c.signedAt ? "text-muted" : "text-warning-fg")}>
+                        {c.signedAt ? `Assinado em ${formatDate(c.signedAt)}` : `Assinatura: ${c.signers.filter((s) => s.status === "pendente").length} pendente(s)`}
+                      </p>
                     </TableCell>
                     <TableCell className="whitespace-nowrap text-right tabular-nums">{money(c.monthlyTotal, hidden)}</TableCell>
                     <TableCell className="hidden whitespace-nowrap text-right tabular-nums xl:table-cell">{money(c.setupTotal, hidden)}</TableCell>

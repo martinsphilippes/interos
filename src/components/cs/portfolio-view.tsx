@@ -132,11 +132,11 @@ function HealthLink({ row, show, showLabel, className, title }: { row: Portfolio
 // Células
 // ---------------------------------------------------------------------------
 
-function FinanceCell({ row }: { row: PortfolioRow }) {
-  if (row.overdueCount === 0) return <span className="text-sm text-success-fg">Em dia</span>;
+function FinanceCell({ row, className }: { row: PortfolioRow; className?: string }) {
+  if (row.overdueCount === 0) return <span className={cn("text-sm text-success-fg", className)}>Em dia</span>;
   // Sem separador: quando falta espaço o valor desce inteiro para a linha de baixo (sem "·" solto no fim da linha).
   return (
-    <span className="inline-flex flex-wrap gap-x-1 text-sm text-danger-fg" title={`${row.overdueCount} cobrança(s) vencida(s)`}>
+    <span className={cn("inline-flex flex-wrap gap-x-1 text-sm text-danger-fg", className)} title={`${row.overdueCount} cobrança(s) vencida(s)`}>
       <span>Vencido</span>
       <span className="whitespace-nowrap tabular-nums">{formatCurrency(row.overdueAmount)}</span>
     </span>
@@ -165,6 +165,9 @@ function RiskCell({ row, className }: { row: PortfolioRow; className?: string })
 }
 
 const adoptionTone = (v: number) => (v >= 70 ? "success" : v >= 40 ? "warning" : "danger");
+/** Produtos em uma linha: os dois primeiros e "+N", como a coluna Produtos (a lista completa vai no title). */
+const productsText = (names: string[]) => (names.length > 2 ? `${names.slice(0, 2).join(", ")} +${names.length - 2}` : names.join(", "));
+const opportunitiesLabel = (n: number) => (n === 1 ? "1 oportunidade aberta" : `${n} oportunidades abertas`);
 
 // ---------------------------------------------------------------------------
 // Tabela (desktop) e cards (celular)
@@ -179,12 +182,15 @@ export function PortfolioTable({ rows, capabilities = ALL_CS_CAPABILITIES, links
     );
   }
   /*
-   * Colunas por largura (a coluna de ações fica fixa à direita):
-   * - iPad em pé (md, ~700px): cliente (com responsável e tempo de casa), MRR, saúde (com o nº de motivos de
-   *   risco e a adoção embaixo), próxima interação (com a última embaixo) e ações;
-   * - iPad deitado (lg, ~850px): + financeiro e risco (a adoção segue embaixo da saúde);
+   * Colunas por largura (a coluna de ações fica fixa à direita). Enquanto uma coluna está escondida, a informação
+   * dela aparece numa linha menor dentro de uma célula sempre visível:
+   * - iPad em pé (md, ~700px): cliente (com responsável, tempo de casa e produtos), MRR (com financeiro e
+   *   oportunidades), saúde (com motivos de risco, adoção, CSAT e chamados), próxima interação (com a última) e ações;
+   * - iPad deitado (lg, ~850px): + financeiro e risco;
    * - computador (xl, ~1110px): + adoção e chamados;
    * - telas largas (2xl): + produtos, CSAT e oportunidades.
+   * No iPad deitado a soma das larguras mínimas fica a poucos pixels dos ~850px: as linhas menores usam textos curtos
+   * ("CSAT 8,5", "2 chamados", "1 oport.") para não alargar a coluna e criar rolagem lateral.
    */
   const lg = "hidden lg:table-cell";
   const xl = "hidden xl:table-cell";
@@ -220,16 +226,37 @@ export function PortfolioTable({ rows, capabilities = ALL_CS_CAPABILITIES, links
                     <OwnerCell owner={r.owner} />
                   </div>
                   {r.activatedAt ? <p className="mt-0.5 text-xs text-muted">cliente há {relationshipLabel(r.activatedAt)}</p> : null}
+                  {/* Sem a coluna Produtos (abaixo de 2xl), os produtos aparecem embaixo do cliente. */}
+                  {r.products.length > 0 ? (
+                    <p className="mt-0.5 text-xs text-muted 2xl:hidden" title={r.products.length > 2 ? r.products.map((p) => p.name).join(", ") : undefined}>
+                      {productsText(r.products.map((p) => p.name))}
+                    </p>
+                  ) : null}
                 </TableCell>
                 <TableCell className={cn(xxl, "max-w-[220px]")}>
                   <ChipList items={r.products.map((p) => p.name)} max={2} />
                 </TableCell>
-                <TableCell className="whitespace-nowrap text-right tabular-nums">{formatCurrency(r.mrr)}</TableCell>
+                <TableCell className="whitespace-nowrap text-right tabular-nums">
+                  {formatCurrency(r.mrr)}
+                  {/* Sem as colunas Financeiro (abaixo de lg) e Oport. (abaixo de 2xl), os dois aparecem embaixo do MRR. */}
+                  <FinanceCell row={r} className="mt-0.5 flex justify-end text-xs lg:hidden" />
+                  {r.openOpportunities > 0 ? (
+                    <p className="mt-0.5 text-xs text-muted 2xl:hidden" title={opportunitiesLabel(r.openOpportunities)}>
+                      {r.openOpportunities} oport.
+                    </p>
+                  ) : null}
+                </TableCell>
                 <TableCell>
                   <HealthLink row={r} show={links.health} className="hover:underline" title="Ver fatores do score" />
-                  {/* Sem as colunas Risco (abaixo de lg) e Adoção (abaixo de xl), os dois aparecem embaixo da saúde. */}
+                  {/* Sem as colunas Risco (abaixo de lg), Adoção e Chamados (abaixo de xl) e CSAT (abaixo de 2xl), eles aparecem embaixo da saúde. */}
                   {r.riskReasons.length > 0 ? <RiskCell row={r} className="mt-0.5 flex text-xs lg:hidden" /> : null}
                   {r.adoptionPct !== undefined ? <p className="mt-0.5 whitespace-nowrap text-xs text-muted xl:hidden">adoção {r.adoptionPct}%</p> : null}
+                  {r.csatAvg !== undefined ? (
+                    <p className="mt-0.5 whitespace-nowrap text-xs text-muted 2xl:hidden" title="CSAT médio dos últimos 90 dias">
+                      CSAT {formatScore(r.csatAvg)}
+                    </p>
+                  ) : null}
+                  {r.openTickets > 0 ? <p className="mt-0.5 text-xs text-muted xl:hidden">{r.openTickets === 1 ? "1 chamado" : `${r.openTickets} chamados`}</p> : null}
                 </TableCell>
                 <TableCell className={xl}>{r.adoptionPct !== undefined ? <Progress value={r.adoptionPct} size="sm" showValue tone={adoptionTone(r.adoptionPct)} className="min-w-[6.5rem]" /> : <span className="text-muted-light">—</span>}</TableCell>
                 <TableCell className={cn(xxl, "text-right tabular-nums")}>{r.csatAvg !== undefined ? formatScore(r.csatAvg) : <span className="text-muted-light">—</span>}</TableCell>
@@ -263,6 +290,7 @@ export function PortfolioTable({ rows, capabilities = ALL_CS_CAPABILITIES, links
                   <ClientName row={r} show={links.client} className="font-medium hover:underline" />
                   <p className="text-xs text-muted">
                     {formatCurrency(r.mrr)}/mês · cliente há {relationshipLabel(r.activatedAt)}
+                    {r.openOpportunities > 0 ? ` · ${opportunitiesLabel(r.openOpportunities)}` : null}
                   </p>
                 </div>
                 <HealthLink row={r} show={links.health} showLabel />

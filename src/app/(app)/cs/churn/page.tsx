@@ -143,7 +143,10 @@ export default async function ChurnPage({ searchParams }: { searchParams: Search
           </Card>
         ) : (
           <Card className="overflow-hidden">
-            {/* iPad em pé: data, cliente, tipo, MRR perdido e motivo; iPad deitado: + produtos; computador: + responsável. */}
+            {/*
+             * iPad em pé: data, cliente, tipo, MRR perdido e motivo; iPad deitado: + produtos; computador: + responsável.
+             * Sem versão de celular: enquanto Produtos e Responsável estão escondidos, aparecem embaixo do cliente.
+             */}
             <Table>
               <TableHeader>
                 <TableRow>
@@ -168,6 +171,8 @@ export default async function ChurnPage({ searchParams }: { searchParams: Search
                       ) : (
                         <span className="font-medium">{r.tradeName}</span>
                       )}
+                      {r.products.length > 0 ? <p className="mt-0.5 text-xs text-muted lg:hidden">Produtos: {r.products.join(", ")}</p> : null}
+                      {r.responsible ? <p className="mt-0.5 text-xs text-muted xl:hidden">Responsável: {r.responsible.name}</p> : null}
                     </TableCell>
                     <TableCell>
                       <Badge variant={r.full ? "danger" : "warning"} size="sm">

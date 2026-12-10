@@ -68,7 +68,9 @@ export default async function UpsellPage({ searchParams }: { searchParams: Searc
           <Card className="overflow-hidden">
             {/*
              * Tipo e data de criação ficam na segunda linha da oportunidade. iPad em pé: oportunidade, cliente, etapa e
-             * mensal; iPad deitado: + vendedor e adesão; computador: + quem gerou.
+             * mensal; iPad deitado: + vendedor e adesão; computador: + quem gerou. Sem versão de celular: enquanto essas
+             * colunas estão escondidas, quem gerou vai na segunda linha da oportunidade, o vendedor embaixo do cliente e
+             * a adesão embaixo do mensal.
              */}
             <Table>
               <TableHeader>
@@ -95,6 +97,7 @@ export default async function UpsellPage({ searchParams }: { searchParams: Searc
                       )}
                       <p className="mt-0.5 text-xs text-muted">
                         {OPPORTUNITY_KIND_LABELS[o.kind]} · criada <span className="whitespace-nowrap">{formatRelative(o.createdAt)}</span>
+                        {o.origin ? <span className="xl:hidden"> por {o.origin.name}</span> : null}
                       </p>
                     </TableCell>
                     <TableCell className="min-w-[8rem]">
@@ -105,13 +108,17 @@ export default async function UpsellPage({ searchParams }: { searchParams: Searc
                       ) : (
                         o.tradeName
                       )}
+                      {o.owner ? <p className="mt-0.5 text-xs text-muted lg:hidden">Vendedor: {o.owner.name}</p> : null}
                     </TableCell>
                     <TableCell>
                       <Badge variant={OPPORTUNITY_STAGE_VARIANT[o.stage]} size="sm">
                         {OPPORTUNITY_STAGE_LABELS[o.stage]}
                       </Badge>
                     </TableCell>
-                    <TableCell className="whitespace-nowrap text-right tabular-nums">{formatCurrency(o.monthlyTotal)}</TableCell>
+                    <TableCell className="whitespace-nowrap text-right tabular-nums">
+                      {formatCurrency(o.monthlyTotal)}
+                      {o.setupTotal > 0 ? <span className="block text-xs text-muted lg:hidden">+ {formatCurrency(o.setupTotal)} adesão</span> : null}
+                    </TableCell>
                     <TableCell className="hidden whitespace-nowrap text-right tabular-nums lg:table-cell">{formatCurrency(o.setupTotal)}</TableCell>
                     <TableCell className="hidden lg:table-cell">
                       <OwnerCell owner={o.owner} />

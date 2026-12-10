@@ -17,12 +17,13 @@ export function formatScore(value: number): string {
 }
 
 /**
- * Textos montados no servidor (motivos de risco, notas e leitura do score) trazem decimais com ponto ("3.1/10",
- * "1.5×", "peso 22.7%"). Na exibição o decimal vira vírgula; milhares ("R$ 1.234,56") não casam porque o ponto
- * de milhar é seguido de três dígitos.
+ * Registros antigos de textos montados no servidor (motivos de risco, notas e leitura do score) trazem decimais com
+ * ponto ("3.1/10", "média da carteira 1.2 (1.5× a média)", "peso 22.7%", "−12.3 pts", "tiram 12.3 ponto(s)"); o
+ * servidor já gera esses textos com vírgula. Só os números do score viram vírgula: os riscos manuais misturados na
+ * mesma lista são texto digitado ("versão 2.0", "Cláusula 4.2", "192.168.0.1") e ficam como estão.
  */
 export function decimalComma(text: string): string {
-  return text.replace(/(\d)\.(\d)(?!\d)/g, "$1,$2");
+  return text.replace(/(\d)\.(\d)(?=\/10|×|%| pts| ponto)/g, "$1,$2").replace(/(média da carteira \d+)\.(\d)/g, "$1,$2");
 }
 
 export interface OwnerLite {

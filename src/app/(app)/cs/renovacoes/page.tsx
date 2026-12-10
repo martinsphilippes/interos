@@ -40,6 +40,11 @@ function StatusBadge({ status }: { status: RenewalRow["status"] }) {
   );
 }
 
+/** Coluna Negociação: as notas da renovação ou, sem notas, a situação da janela de negociação. */
+function negotiationText(r: RenewalRow): string {
+  return r.notes ?? (r.windowOpen ? "Janela de negociação aberta" : "Janela ainda não aberta");
+}
+
 /**
  * Renovações: abertas (com ações), contratos vencendo sem renovação e encerradas nos últimos 90 dias. Tela
  * cs.renovacoes; as listas respeitam o escopo efetivo e cada ação (negociar, renovar, perder, criar) segue a
@@ -85,7 +90,7 @@ export default async function RenewalsPage() {
               {/*
                * Contrato na segunda linha do cliente e "restam" embaixo do vencimento; ações fixas à direita ("Renovar"
                * + menu). iPad em pé: cliente, MRR, vencimento, status e ações; iPad deitado: + risco; computador: +
-               * responsável e negociação.
+               * responsável e negociação (antes disso, as notas da negociação aparecem embaixo do status).
                */}
               <Table stickyEnd={hasActions}>
                 <TableHeader>
@@ -134,8 +139,9 @@ export default async function RenewalsPage() {
                       </TableCell>
                       <TableCell>
                         <StatusBadge status={r.status} />
+                        <p className="mt-1 max-w-[240px] text-xs text-muted xl:hidden">{negotiationText(r)}</p>
                       </TableCell>
-                      <TableCell className="hidden min-w-[10rem] max-w-[240px] text-sm text-muted xl:table-cell">{r.notes ?? (r.windowOpen ? "Janela de negociação aberta" : "Janela ainda não aberta")}</TableCell>
+                      <TableCell className="hidden min-w-[10rem] max-w-[240px] text-sm text-muted xl:table-cell">{negotiationText(r)}</TableCell>
                       {hasActions ? (
                         <TableCell sticky="end">
                           <RenewalActions compact renewalId={r.id} status={r.status} tradeName={r.tradeName} contractNumber={r.contractNumber} dueDate={r.dueDate} mrr={r.mrr} indices={indices} capabilities={actionCaps} />

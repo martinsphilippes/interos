@@ -13,10 +13,13 @@ import { SlaBadge } from "@/components/ui/sla-badge";
 import { StatCard } from "@/components/ui/stat-card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { formatScore } from "@/components/cs/cs-bits";
+import { cn } from "@/lib/utils";
 import { UserCell } from "./client-badges";
 import { TICKET_PRIORITY_LABELS, TICKET_PRIORITY_VARIANT, TICKET_STATUS_LABELS, TICKET_STATUS_VARIANT } from "./labels";
 
 const CHANNEL_LABELS: Record<string, string> = { whatsapp: "WhatsApp", telefone: "Telefone", email: "E-mail", portal: "Portal", interno: "Interno" };
+/** Prioridade em texto (embaixo do status enquanto a coluna está escondida): crítico e alto em destaque. */
+const PRIORITY_TEXT_CLASS: Record<keyof typeof TICKET_PRIORITY_LABELS, string> = { critico: "font-medium text-danger-fg", alto: "text-warning-fg", medio: "text-muted", baixo: "text-muted" };
 
 /**
  * Aba Atendimentos (chave «suporte»): conversas da Central (WhatsApp e e-mail), como falar com cada contato, e os
@@ -75,7 +78,10 @@ export function TabSuporte({
           {tickets.length === 0 ? (
             <EmptyState size="sm" icon={<Headset />} title="Nenhum chamado" description="Chamados abertos pelo cliente em qualquer canal aparecem aqui." />
           ) : (
-            /* iPad em pé: número, assunto, status, SLA e o atalho; iPad deitado: + prioridade; computador: + atendente, abertura e CSAT. */
+            /*
+             * iPad em pé: número, assunto, status, SLA e o atalho; iPad deitado: + prioridade; computador: + atendente,
+             * abertura e CSAT. Sem versão de celular: enquanto a coluna Prioridade está escondida, ela aparece embaixo do status.
+             */
             <Table>
               <TableHeader>
                 <TableRow>
@@ -116,6 +122,7 @@ export function TabSuporte({
                       <Badge variant={TICKET_STATUS_VARIANT[t.status]} size="sm">
                         {TICKET_STATUS_LABELS[t.status]}
                       </Badge>
+                      <p className={cn("mt-1 whitespace-nowrap text-xs lg:hidden", PRIORITY_TEXT_CLASS[t.priority])}>Prioridade: {TICKET_PRIORITY_LABELS[t.priority]}</p>
                     </TableCell>
                     <TableCell className="hidden xl:table-cell">
                       <UserCell users={users} id={t.assigneeId} />
