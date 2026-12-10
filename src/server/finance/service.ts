@@ -103,7 +103,7 @@ export async function loadContract(id: string): Promise<Contract> {
   return contract;
 }
 
-async function loadBilling(id: string): Promise<Billing> {
+export async function loadBilling(id: string): Promise<Billing> {
   const billing = await getById<Billing>(COLLECTIONS.billing, id);
   if (!billing) throw new Error("Cobrança não encontrada");
   return billing;

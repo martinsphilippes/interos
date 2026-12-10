@@ -81,6 +81,7 @@ import {
 } from "./schemas";
 import { assertAmendmentAccess, assertBillingAccess, assertContractAccess, assertOpportunityContractAccess, canSeeContractValues } from "./access";
 import { emitBillingAtBank, releaseBankEmission, type EmissionOutcome } from "./bank-emission";
+import { checkBankPayment, type BankCheckResult } from "./bank-payments";
 
 type Failure = { ok: false; error: string };
 
@@ -497,6 +498,23 @@ export async function releaseBankEmissionAction(input: unknown): Promise<ActionR
     return { ok: true, data: { scheduled: billing.chargeStatus === "emissao_agendada" } };
   } catch (error) {
     return fail(error, "Não foi possível liberar a emissão");
+  }
+}
+
+/**
+ * «Conferir pagamento» (Bradesco 2b-2c-2b): consulta agora no banco o boleto da cobrança e, se pago, dá a baixa pelo
+ * mesmo caminho da conciliação diária. O que o banco disse volta como sucesso com o tipo (a tela mostra o texto).
+ */
+export async function checkBankPaymentAction(input: unknown): Promise<ActionResult<Pick<BankCheckResult, "kind" | "message" | "divergent">>> {
+  try {
+    const user = await requirePermission("financeiro.cobrancas.boleto.conferir");
+    const { billingId } = billingIdSchema.parse(input);
+    const billing = await assertBillingAccess(user, billingId);
+    const out = await checkBankPayment(billingId, actorOf(user));
+    revalidateFinance(billing.clientId, billing.contractId);
+    return { ok: true, data: { kind: out.kind, message: out.message, ...(out.divergent ? { divergent: true } : {}) } };
+  } catch (error) {
+    return fail(error, "Não foi possível conferir o pagamento no banco");
   }
 }
 

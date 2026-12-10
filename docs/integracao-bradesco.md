@@ -16,7 +16,7 @@ documentação oficial antes de virar código.
 | 2b-2b | Consulta do boleto (situação, valor e data do pagamento), lista de boletos pagos (conciliação) e baixa 57 (cancelamento, conferida pela consulta) no adaptador (`src/domain/bradesco-titulos.ts`, `charge.ts`) e «Testar consulta, lista e baixa» em homologação — **ainda não ligado** às cobranças | pronto (PR #86); no sandbox, em 10/12/2026, as consultas (em aberto, pago e baixado), a lista e a baixa responderam e foram lidas certo |
 | 2b-2c-1 | Emissão no banco pela cobrança já gravada: a cobrança nasce "emissão agendada" e o boleto vai ao banco **20 dias antes do vencimento** (decisão do titular em 09/12/2026; ajustável de 1 a 60), pela varredura `emissao_boletos` ou por «Emitir no banco»; uma emissão por vez, recusa que tenta de novo no dia seguinte, dúvida que trava até conferir no Net Empresa («Liberar nova emissão») e avisos ao Financeiro (`src/server/finance/bank-emission.ts`, RF10 e RN11) — **ainda não ligado**: o provedor de cobrança continua manual | pronto (PR #89) |
 | 2b-2c-2a | Baixa automática pela lista de pagos: uma chamada por dia, desde a emissão do boleto em aberto mais antigo (de 7 a 60 dias), e consulta um a um só do boleto mais antigo que isso; regra do valor pago (D-a) e da cobrança cancelada (D-b), decididas pelo titular em 10/12/2026; aviso de pagamento em dobro; pagamento que falhou no meio refeito (`src/server/finance/bank-payments.ts`, RN12) — **ainda não ligado**: o provedor de cobrança continua manual | pronto (PR #94) |
-| 2b-2c-2b | «Conferir pagamento» na cobrança (consulta na hora, pelo mesmo caminho da baixa automática) | a fazer |
+| 2b-2c-2b | «Conferir pagamento no banco» no menu da cobrança: consulta o boleto na hora e, se pago, dá a baixa pelo mesmo caminho da baixa automática (D-a e D-b), em nome de quem conferiu; senão, mostra o que o banco respondeu (ação `financeiro.cobrancas.boleto.conferir`) — **ainda não ligado**: o provedor de cobrança continua manual | pronto (PR #95) |
 | 2b-2c-2c | Cancelamento que respeita o boleto pago (cobrança, contrato e aditivo) | a fazer |
 | 2b-2c-2d | Adotar o boleto achado pela consulta (nosso número) e resolver "a conferir" | a fazer |
 | 2b-2c-3 | Ligar o Bradesco como provedor de cobrança só em produção (credencial, certificado e dados do contrato de cobrança) e o primeiro boleto real | depois da credencial de produção |
@@ -103,8 +103,9 @@ operação.
   cliente emite): o INTEROS gera o PDF do boleto com o QR Code (parte 2b-2). Na 2b-1, «Emitir boleto de teste»
   (homologação) mostra o resultado no painel.
 - **RF7 — Baixa automática (partes 2 e 3)**: consulta no banco das cobranças abertas emitidas nele e baixa com
-  `registerPayment(source: "conciliacao" | "provedor")`, deduplicada em `payment_events`; botão «Conferir pagamento»
-  na cobrança (2b-2c-2b). Na 2b-2b ficaram prontos, sem ligar: a consulta de um boleto (`getBradescoChargeDetail`) e
+  `registerPayment(source: "conciliacao" | "provedor")`, deduplicada em `payment_events`; «Conferir pagamento no
+  banco» no menu da cobrança (2b-2c-2b: `checkBankPayment`, a mesma baixa, em nome de quem conferiu). Na 2b-2b
+  ficaram prontos, sem ligar: a consulta de um boleto (`getBradescoChargeDetail`) e
   a lista dos boletos pagos num período (`listBradescoPayments`), com o nosso número como id do pagamento. Na
   2b-2c-2a, a varredura diária `conciliacao_bancaria` dá baixa pela lista de pagos (`listBradescoProviderPayments`,
   no `listPayments` do provedor de cobrança), com as regras do valor pago e da cobrança cancelada (RN12).
@@ -277,7 +278,8 @@ operação.
   titular em 10/12/2026 (D-a, "Dar baixa e avisar")**: valor fora da faixa que o boleto aceita → baixa pelo valor da
   cobrança e aviso ao Financeiro com os dois valores, para conferir no Net Empresa (RN12; pronto na 2b-2c-2a). A
   alternativa "a conferir, sem baixa" deixaria o cliente que pagou como devedor (e na régua de cobrança) até alguém
-  conferir. [PROPOSTA] o «Conferir pagamento» (2b-2c-2b) mostra o valor da consulta ao lado do valor da lista.
+  conferir. O «Conferir pagamento no banco» (2b-2c-2b) segue a mesma regra, com o valor da consulta. [PROPOSTA]
+  mostrar ali também o valor da lista de pagos, para comparar as duas leituras do banco.
 - **Cobrança cancelada no INTEROS e paga no banco (D-b, decisão do titular em 10/12/2026: "Só avisar o
   Financeiro")**: o cliente pagou o boleto antes de o banco dar a baixa (ou a baixa falhou). A cobrança continua
   cancelada; aviso crítico ao Financeiro e nota na cobrança, uma vez, com o valor, a data e o nosso número, para
@@ -286,7 +288,7 @@ operação.
 - **Lista de pagos que não cabe numa rodada (2b-2c-2a)**: a lista lê até 40 páginas de 50 (2.000 pagamentos) por
   rodada; se parar antes, o resumo da varredura diz "incompleta" e o que veio vale. [NÃO CONFERIDO] a ordem das
   páginas e o volume de pagamentos da Intercert: se a lista não couber todo dia, as cobranças das páginas não lidas
-  ficam em aberto até o «Conferir pagamento» (2b-2c-2b). [PROPOSTA] se acontecer, guardar até onde a lista chegou e
+  ficam em aberto até alguém usar «Conferir pagamento no banco» (2b-2c-2b). [PROPOSTA] se acontecer, guardar até onde a lista chegou e
   continuar na rodada seguinte.
 - **O mesmo boleto mais de uma vez na lista** (mais de uma sequência de pagamento): entra uma vez, com o primeiro
   pagamento. [NÃO CONFERIDO] quando o banco repete o título na lista — o boleto não aceita pagamento parcial.
@@ -318,6 +320,13 @@ cobrança o QR Code/copia e cola ou a linha digitável → paga → o INTEROS co
 (liberação, comissões, implantação). Recusa, dúvida e "a conferir" chegam ao gestor do Financeiro e ao responsável
 financeiro do contrato (sino), com o que fazer.
 
+**Cliente diz que pagou (2b-2c-2b)**: no menu da cobrança, «Conferir pagamento no banco» consulta o boleto na hora.
+Pago → a cobrança é baixada ali mesmo (aviso verde; amarelo quando o valor do banco ficou fora da faixa, D-a) e a
+varredura do dia seguinte não repete a baixa. Ainda não pago → aviso com a situação no banco ("A VENCER / VENCIDO",
+por exemplo) e nada muda; se o cliente pagou há pouco, conferir de novo no dia seguinte. Boleto baixado no banco ou
+situação desconhecida → aviso amarelo com o que fazer. Só aparece na cobrança em aberto com boleto emitido pelo
+INTEROS no banco.
+
 ## 7. Papéis e permissões
 
 - `admin.integracoes` (tela, papel admin) — já existe.
@@ -330,6 +339,10 @@ financeiro do contrato (sino), com o que fazer.
 - **Nova ação `financeiro.cobrancas.boleto.emitir`** (2b-2c-1, sensível, mesma regra de criar boleto: quem opera o
   Financeiro): «Emitir no banco» e «Liberar nova emissão». Os botões só aparecem com o provedor de cobrança conectado
   e para quem vê valores e o boleto.
+- **Nova ação `financeiro.cobrancas.boleto.conferir`** (2b-2c-2b, sensível, mesma regra de dar baixa: quem opera o
+  Financeiro): «Conferir pagamento no banco». Separada de "registrar pagamento" para que o administrador possa deixar
+  alguém conferir no banco sem poder dar baixa à mão. Só aparece com o provedor de cobrança conectado e para quem vê
+  valores e o boleto (a resposta mostra o valor pago).
 
 ## 8. Estrutura do banco de dados
 
@@ -612,7 +625,8 @@ operação); por cobrança: emissão, cancelamento e baixa (já em `payment_even
 2b-2c-1, na cobrança: boleto registrado no banco (nosso número; emissão automática ou «Emitir no banco», com quem
 clicou), recusa do banco, emissão em dúvida, boleto a conferir, venceu sem boleto e emissão liberada (quem conferiu no
 Net Empresa); prazo de emissão na auditoria dos dados da cobrança (`emissionLeadDays`). Desde a 2b-2c-2a: baixa pela
-conciliação (`payment.approved` com origem "conciliação bancária" e o nosso número) e notas na cobrança "Valor pago
+conciliação (`payment.approved` com origem "conciliação bancária" e o nosso número; pelo «Conferir pagamento no
+banco», em nome de quem clicou) e notas na cobrança "Valor pago
 diferente do boleto" (com os dois valores), "Pagamento de cobrança cancelada" e "Possível pagamento em dobro"; cada
 aviso fica também em `payment_events` (resultado "ignorado"), o que impede repeti-lo.
 

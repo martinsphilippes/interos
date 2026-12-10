@@ -85,8 +85,8 @@ describe("actions do Financeiro: a primeira chave exigida é a dona no catálogo
   const owners = new Map<string, string>();
   for (const s of SCREENS) for (const a of s.actions) for (const g of a.guards) if (g.startsWith(`${ACTIONS_FILE}#`)) owners.set(g.split("#")[1].split("?")[0], a.key);
 
-  it("todas as 37 funções exportadas têm dono e o exigem antes de qualquer leitura", () => {
-    expect(functions.length).toBe(37);
+  it("todas as 38 funções exportadas têm dono e o exigem antes de qualquer leitura", () => {
+    expect(functions.length).toBe(38);
     for (const fn of functions) {
       const first = fn.body.match(/requirePermission\("([^"]+)"\)/);
       expect(first?.[1], fn.name).toBe(owners.get(fn.name));
@@ -126,8 +126,9 @@ describe("capacidades padrão ≡ comportamento anterior", () => {
       const { view, signatureView, amendmentsView, readjustView, pendenciesView, documentsView, historyView, releaseWithPendency, ...contractOps } = caps.contracts;
       const { view: billingView, boletoView, ...billingOps } = caps.billings;
       for (const [k, v] of Object.entries({ ...contractOps, ...billingOps })) {
-        // bankEmit (emitir no banco) é ação nova da 2b-2c-1 e depende do provedor: teste próprio abaixo.
-        if (k !== "bankEmit") expect(v, `${label(u)} ${k}`).toBe(operates(u));
+        // bankEmit (emitir no banco, 2b-2c-1) e bankCheck (conferir pagamento, 2b-2c-2b) são ações novas e dependem do
+        // provedor: testes próprios abaixo.
+        if (k !== "bankEmit" && k !== "bankCheck") expect(v, `${label(u)} ${k}`).toBe(operates(u));
       }
       // Liberar com pendência: antes, isManager (com o botão só para quem opera).
       expect(releaseWithPendency, label(u)).toBe(operates(u) && isManager(u));
@@ -144,6 +145,21 @@ describe("capacidades padrão ≡ comportamento anterior", () => {
           const caps = access.financeCapabilities(asCurrentUser(u));
           expect(caps.billings.bankEmit, `${label(u)} conectado=${connected}`).toBe(connected && operates(u));
           expect(caps.billings.bankEmit, label(u)).toBe(connected && caps.billings.boletoCreate);
+        }
+      }
+    } finally {
+      provider.connected = false;
+    }
+  });
+
+  it("conferir pagamento no banco: só com o provedor de cobrança conectado; aí, por padrão, quem opera (como dar baixa)", () => {
+    try {
+      for (const connected of [false, true]) {
+        provider.connected = connected;
+        for (const u of ALL_USERS) {
+          const caps = access.financeCapabilities(asCurrentUser(u));
+          expect(caps.billings.bankCheck, `${label(u)} conectado=${connected}`).toBe(connected && operates(u));
+          expect(caps.billings.bankCheck, label(u)).toBe(connected && caps.billings.pay);
         }
       }
     } finally {

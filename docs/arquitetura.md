@@ -243,7 +243,10 @@ export async function createTask(input: unknown): Promise<ActionResult<{ id: str
   quando ela falha, todos os abertos com `externalId`, até o prazo da rodada. Valor pago fora da faixa que o boleto
   aceita → baixa pelo valor da cobrança com aviso; cobrança cancelada ou já paga por outro caminho → só aviso, uma vez
   (decisões de 10/12/2026, RN12 em `docs/integracao-bradesco.md`). Sem provedor fica "ignorada: provedor de cobrança
-  não conectado" em /admin/automacoes.
+  não conectado" em /admin/automacoes. «Conferir pagamento no banco» (`checkBankPaymentAction`, chave
+  `financeiro.cobrancas.boleto.conferir`, capacidade `bankCheck` só com o provedor conectado): `checkBankPayment`
+  consulta uma cobrança na hora e, se paga, aplica o mesmo `applyBankPayment` em nome de quem clicou; senão devolve a
+  situação no banco sem mudar nada. `useFinanceAction.run` aceita o tom do aviso (sucesso, informação ou atenção).
 - **Estorno (D22)**: `reversePayment({ billingId, reason })` (requireFinanceOperator, motivo obrigatório): cobrança
   paga volta a `aberta`/`vencida` pela data, `paidAt/paidAmount` limpos e guardados em `reversedPayments[]`, evento
   `payment.reversed` com `changes`. Handler (`src/server/commissions/reversal.ts`): comissão elegível/com título que

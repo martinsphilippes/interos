@@ -95,6 +95,8 @@ export function financeCapabilities(user: PermissionHolder): FinanceCapabilities
       boletoCreate: k("financeiro.cobrancas.boleto.criar") && values,
       // «Emitir no banco» / «Liberar nova emissão»: só com o provedor de cobrança conectado (Bradesco em produção).
       bankEmit: k("financeiro.cobrancas.boleto.emitir") && values && billingProviderConnected(),
+      // «Conferir pagamento»: a resposta mostra o valor pago, então exige "Visualizar valores"; só com o provedor conectado.
+      bankCheck: k("financeiro.cobrancas.boleto.conferir") && values && billingProviderConnected(),
       boletoSend: k("financeiro.cobrancas.boleto.enviar") && k("financeiro.cobrancas.cobrar"),
       collect: k("financeiro.cobrancas.cobrar"),
       pay: k("financeiro.cobrancas.baixar") && values,

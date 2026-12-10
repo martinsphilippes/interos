@@ -101,9 +101,12 @@ Regras do motor (parametrizáveis em Financeiro › Comissões › Regras; nada 
   decisão do titular em 09/12/2026) — ou na hora, por «Emitir no banco» —, uma vez por cobrança; o cancelamento é
   espelhado.
 - **Baixa**: registro manual com comprovante é o padrão; a baixa automática (webhook do provedor ou conciliação
-  diária) só existe com provedor conectado e é deduplicada (o mesmo evento nunca baixa duas vezes). Tolerância:
+  diária) só existe com provedor conectado e é deduplicada (o mesmo evento nunca baixa duas vezes); «Conferir
+  pagamento no banco» faz a mesma conferência na hora, para uma cobrança. Tolerância:
   diferença ≤ R$ 1,00 (configurável) baixa como paga; abaixo disso a cobrança fica em aberto com pendência no
-  contrato e aviso ao Financeiro. Estorno de pagamento exige motivo; comissão com título não pago volta a aguardar,
+  contrato e aviso ao Financeiro — menos no boleto do banco, que não aceita pagamento parcial: valor informado pelo
+  banco fora da faixa do boleto baixa pelo valor da cobrança, com aviso ao Financeiro, e o boleto pago de cobrança
+  cancelada só gera aviso (a cobrança continua cancelada) — decisões do titular em 10/12/2026. Estorno de pagamento exige motivo; comissão com título não pago volta a aguardar,
   comissão já paga não é alterada automaticamente (estorno manual).
 - **Canais com o cliente — política**: **WhatsApp é o canal principal**; **e-mail é complementar** (usado quando
   o cliente não tem WhatsApp, quando o marco da régua pede os dois, ou quando o Financeiro escolhe "Cobrar por

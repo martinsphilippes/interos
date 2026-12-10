@@ -1,10 +1,10 @@
 "use client";
 
 import * as React from "react";
-import { Ban, CircleDollarSign, FileText, Landmark, Link2, Mail, MessageCircle, MoreHorizontal, Phone, Receipt, RotateCcw, Send, Undo2 } from "lucide-react";
+import { Ban, CircleDollarSign, FileText, Landmark, Link2, Mail, MessageCircle, MoreHorizontal, Phone, Receipt, RotateCcw, SearchCheck, Send, Undo2 } from "lucide-react";
 import type { Billing } from "@/domain/types";
 import { BANK_EMISSION_LABELS, bankEmissionState, type BankEmissionState } from "@/domain/billing-emission";
-import { cancelBillingAction, getBillingContactAction, registerBillingCallAction, registerBoletoAction, registerPaymentAction, reversePaymentAction, sendBillingMessageAction } from "@/server/finance/actions";
+import { cancelBillingAction, checkBankPaymentAction, getBillingContactAction, registerBillingCallAction, registerBoletoAction, registerPaymentAction, reversePaymentAction, sendBillingMessageAction } from "@/server/finance/actions";
 import type { BillingChannelResult, BillingContactInfo } from "@/server/finance/service";
 import { BOLETO_FILTER_LABELS, boletoState, PAYMENT_METHOD_LABELS, PAYMENT_METHODS, type BoletoFilter } from "@/server/finance/schemas";
 import { dateKey, formatCurrency, formatDate, formatPhone } from "@/lib/format";
@@ -244,6 +244,9 @@ export function BillingActions({ billing, compact, hideValues }: { billing: Bill
   const canSendBoleto = can.boletoSend && can.boletoView;
   // «Emitir no banco» / «Liberar nova emissão»: só com o provedor de cobrança conectado (capacidade do servidor).
   const canBankEmit = can.bankEmit && can.boletoView && !hidden;
+  // «Conferir pagamento no banco»: só a cobrança com boleto emitido pelo INTEROS no banco (2b-2c-2b).
+  const canBankCheck = can.bankCheck && can.boletoView && !hidden;
+  const emittedAtBank = Boolean(billing.externalId && billing.provider && billing.provider !== "manual");
   const [mode, setMode] = React.useState<Mode>(null);
   const [text, setText] = React.useState("");
   const [channel, setChannel] = React.useState<ChannelChoice>("whatsapp");
@@ -254,7 +257,7 @@ export function BillingActions({ billing, compact, hideValues }: { billing: Bill
   const paid = billing.status === "paga";
   const hasBoleto = boletoState(billing) !== "sem_boleto";
   const bank = bankEmissionState(billing);
-  const anyOpenAction = canPay || can.collect || canBoleto || canSendBoleto || canBankEmit || can.cancel;
+  const anyOpenAction = canPay || can.collect || canBoleto || canSendBoleto || canBankEmit || (canBankCheck && emittedAtBank) || can.cancel;
   if (!open && !paid) return null;
   if ((open && !anyOpenAction) || (paid && !can.reverse)) return null;
 
@@ -287,6 +290,17 @@ export function BillingActions({ billing, compact, hideValues }: { billing: Bill
   };
   const registerCall = async () => {
     if (await run(() => registerBillingCallAction({ billingId: billing.id, notes: text }), "Ligação registrada")) close();
+  };
+  // Consulta o boleto no banco agora; pago → baixa pelo caminho da conciliação. O tom do aviso segue o desfecho.
+  const checkPayment = async () => {
+    const waiting = toast.loading("Consultando o boleto no banco…");
+    await run(
+      () => checkBankPaymentAction({ billingId: billing.id }),
+      (d) => d.message,
+      undefined,
+      (d) => ((d.kind === "baixada" && !d.divergent) || d.kind === "ja_processada" ? "success" : d.kind === "nao_pago" ? "info" : "warning"),
+    );
+    toast.dismiss(waiting);
   };
   const reverse = async () => {
     if (await run(() => reversePaymentAction({ billingId: billing.id, reason: text }), (d) => `Pagamento estornado: cobrança volta a ${d.status === "vencida" ? "vencida" : "em aberto"}`)) close();
@@ -389,6 +403,11 @@ export function BillingActions({ billing, compact, hideValues }: { billing: Bill
                 {canPay ? (
                   <DropdownMenuItem onSelect={() => openMode("pagar")}>
                     <CircleDollarSign /> Registrar pagamento
+                  </DropdownMenuItem>
+                ) : null}
+                {canBankCheck && emittedAtBank ? (
+                  <DropdownMenuItem onSelect={() => void checkPayment()} disabled={pending}>
+                    <SearchCheck /> Conferir pagamento no banco
                   </DropdownMenuItem>
                 ) : null}
                 {can.collect ? (
