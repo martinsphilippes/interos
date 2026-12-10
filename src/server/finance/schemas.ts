@@ -407,12 +407,17 @@ export function boletoState(b: Pick<Billing, "status" | "boleto" | "pix" | "paym
   return b.status === "paga" ? "pago" : "emitido";
 }
 
-/** «Liberar nova emissão»: quem libera conferiu no Net Empresa que o boleto em dúvida NÃO existe. */
 /** «Emitir no banco»: fora da emissão agendada (antiga "aguardando emissão manual"), exige `confirmed` (Net Empresa conferido). */
 export const emitBillingAtBankSchema = z.object({ billingId: id("Cobrança"), confirmed: z.boolean().optional() });
+/** «Liberar nova emissão»: quem libera conferiu no Net Empresa que o boleto em dúvida NÃO existe. */
 export const releaseBankEmissionSchema = z.object({
   billingId: id("Cobrança"),
   confirmed: z.literal(true, { message: "Confirme que conferiu no Net Empresa e o boleto não existe" }),
+});
+/** «Achei o boleto no banco»: o nosso número do boleto em dúvida achado no Net Empresa (o provedor confere os dígitos). */
+export const adoptBankBoletoSchema = z.object({
+  billingId: id("Cobrança"),
+  nossoNumero: z.string().trim().min(1, "Informe o nosso número do boleto").max(20, "Nosso número muito longo"),
 });
 
 export const cancelBillingSchema = z.object({ billingId: id("Cobrança"), reason: z.string().trim().min(3, "Informe o motivo do cancelamento").max(300, "Motivo muito longo") });

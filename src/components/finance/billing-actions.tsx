@@ -208,7 +208,7 @@ export function BoletoDialog({ billing, open, onOpenChange }: { billing: Billing
   );
 }
 
-type Mode = "pagar" | "cancelar" | "whatsapp" | "email" | "ligar" | "boleto" | "enviar_boleto" | "segunda_via" | "estornar" | "emitir_banco" | "liberar_emissao" | null;
+type Mode = "pagar" | "cancelar" | "whatsapp" | "email" | "ligar" | "boleto" | "enviar_boleto" | "segunda_via" | "estornar" | "emitir_banco" | "liberar_emissao" | "ligar_boleto" | null;
 type MessageMode = "whatsapp" | "email" | "enviar_boleto" | "segunda_via";
 type ChannelChoice = "whatsapp" | "email" | "ambos";
 
@@ -381,7 +381,7 @@ export function BillingActions({ billing, compact, hideValues }: { billing: Bill
   const dialogTitle = mode === "ligar" ? "Ligação de cobrança" : mode === "cancelar" ? "Cancelar cobrança" : mode === "estornar" ? "Estornar pagamento" : isMessage(mode) ? MESSAGE_TITLES[mode] : "";
   const textLabel = mode === "ligar" ? "Resultado da ligação" : mode === "cancelar" || mode === "estornar" ? "Motivo" : "Mensagem";
   const placeholder = mode === "ligar" ? "Ex.: cliente prometeu pagar até sexta" : mode === "cancelar" ? "Ex.: cobrança duplicada" : mode === "estornar" ? "Ex.: pagamento identificado no cliente errado" : "Mensagem com valor, vencimento e oferta de 2ª via/PIX";
-  const textDialogOpen = mode !== null && mode !== "pagar" && mode !== "boleto" && mode !== "emitir_banco" && mode !== "liberar_emissao";
+  const textDialogOpen = mode !== null && mode !== "pagar" && mode !== "boleto" && mode !== "emitir_banco" && mode !== "liberar_emissao" && mode !== "ligar_boleto";
 
   return (
     <>
@@ -426,9 +426,14 @@ export function BillingActions({ billing, compact, hideValues }: { billing: Bill
                 {canBoleto || canSendBoleto || canBankEmit ? <DropdownMenuSeparator /> : null}
                 {canBankEmit && !hasBoleto ? (
                   bank === "em_duvida" ? (
-                    <DropdownMenuItem onSelect={() => openMode("liberar_emissao")}>
-                      <RotateCcw /> Liberar nova emissão
-                    </DropdownMenuItem>
+                    <>
+                      <DropdownMenuItem onSelect={() => openMode("ligar_boleto")}>
+                        <Link2 /> Achei o boleto no banco
+                      </DropdownMenuItem>
+                      <DropdownMenuItem onSelect={() => openMode("liberar_emissao")}>
+                        <RotateCcw /> Liberar nova emissão
+                      </DropdownMenuItem>
+                    </>
                   ) : (
                     <DropdownMenuItem onSelect={() => openMode("emitir_banco")}>
                       <Landmark /> Emitir no banco
@@ -470,7 +475,9 @@ export function BillingActions({ billing, compact, hideValues }: { billing: Bill
 
       {mode === "pagar" ? <PaymentDialog billing={billing} open onOpenChange={(o) => !o && close()} /> : null}
       {mode === "boleto" ? <BoletoDialog billing={billing} open onOpenChange={(o) => !o && close()} /> : null}
-      {mode === "emitir_banco" || mode === "liberar_emissao" ? <BankEmissionDialog billing={billing} label={billingLabel(billing)} mode={mode === "emitir_banco" ? "emitir" : "liberar"} hidden={hidden} onClose={close} /> : null}
+      {mode === "emitir_banco" || mode === "liberar_emissao" || mode === "ligar_boleto" ? (
+        <BankEmissionDialog billing={billing} label={billingLabel(billing)} mode={mode === "emitir_banco" ? "emitir" : mode === "ligar_boleto" ? "ligar" : "liberar"} hidden={hidden} onClose={close} />
+      ) : null}
 
       <Dialog open={textDialogOpen} onOpenChange={(o) => !pending && !o && close()}>
         <DialogContent size="md">

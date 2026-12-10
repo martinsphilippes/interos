@@ -6,7 +6,8 @@
  *   nomes de campo); recusas com a mensagem do banco; lista vazia;
  * - o que cada situação do banco significa para a cobrança (só "pago" dá baixa);
  * - adaptador (sem rede): situação da cobrança pela consulta, baixa conferida pela consulta (já pago, já baixado, sem
- *   resposta conclusiva) e a janela da lista de pagos.
+ *   resposta conclusiva) e a janela da lista de pagos;
+ * - boleto achado no Net Empresa (2b-2c-2d): consulta pelo nosso número informado e conferência com a cobrança.
  */
 import { describe, expect, it } from "vitest";
 import { linhaDigitavelToBarcode, type BankCollectionSettings } from "@/domain/bradesco-cobranca";
@@ -28,7 +29,16 @@ import {
   writeOffConfirmed,
   type TitleConsultation,
 } from "@/domain/bradesco-titulos";
-import { bradescoTitleRef, chargeDetailFromConsultation, consultBradescoTitle, lateChargesOf, listBradescoPaidTitles, providerPaymentsFromTitles, writeOffBradescoTitle } from "@/server/integrations/bradesco/charge";
+import {
+  bradescoTitleRef,
+  chargeDetailFromConsultation,
+  consultBradescoTitle,
+  findBradescoTitleForBilling,
+  lateChargesOf,
+  listBradescoPaidTitles,
+  providerPaymentsFromTitles,
+  writeOffBradescoTitle,
+} from "@/server/integrations/bradesco/charge";
 import { BradescoError, BradescoUncertainError } from "@/server/integrations/bradesco/client";
 import type { CobrancaDeps } from "@/server/integrations/bradesco/cobranca";
 
@@ -378,5 +388,85 @@ describe("Adaptador do Bradesco (sem rede): consulta, baixa e lista de pagos", (
     const never = { cobranca: fakeDeps, list: async () => ({ titles: [], complete: true }) };
     await expect(listBradescoPaidTitles(COLLECTION, { from: "2026-10-09", to: "2026-12-09" }, "2026-12-09", never)).rejects.toThrow("alcança só os últimos 60 dias");
     await expect(listBradescoPaidTitles(COLLECTION, { from: "2026-12-10", to: "2026-12-12" }, "2026-12-09", never)).rejects.toThrow("depois da final");
+  });
+});
+
+describe("Boleto achado no Net Empresa (2b-2c-2d): consulta pelo nosso número e confere com a cobrança", () => {
+  const fakeDeps = {} as CobrancaDeps;
+  // Linha digitável do exemplo do manual: agência 3861, carteira 09, nosso número 00970039324, conta 41000, R$ 60,00,
+  // vence 20/06/2025 (a conta e a carteira são as do contrato de cobrança deste arquivo).
+  const LD = "23793.86101 90097.003934 24004.100004 3 11180000006000";
+  const NOSSO = "00970039324";
+  const SETTINGS = { ...COLLECTION, finePct: 2, interestMonthPct: 1 } as BankCollectionSettings;
+  const BILL = { id: "bill_ct1_m3", type: "mensalidade" as const, installment: 3, amount: 60, dueDate: "2025-06-20" };
+  const REF = "CT-2025-0001-M3";
+  const NOW = new Date("2025-06-01T15:00:00Z");
+  const clean = (texts: string[]) => texts.map((t) => t.replace(/\s/g, " "));
+
+  function find(over: Partial<TitleConsultation> = {}, typed = "970039324") {
+    const sent: { payload: string; nosso: string }[] = [];
+    const run = findBradescoTitleForBilling({ billing: BILL, contractNumber: "CT-2025-0001", settings: SETTINGS, now: NOW }, typed, {
+      cobranca: fakeDeps,
+      consult: async (_d, payload, nosso) => {
+        sent.push({ payload, nosso });
+        return { nossoNumero: nosso, statusCode: 1, statusText: "A VENCER / VENCIDO", situation: "aberto", seuNumero: REF, amountCents: 6000, dueDate: "2025-06-20", linhaDigitavel: LD, codigoBarras: linhaDigitavelToBarcode(LD), ...over };
+      },
+    });
+    return { run, sent };
+  }
+
+  it("confere (seu número, valor, vencimento, conta e carteira): devolve o boleto para gravar; sem o Pix na consulta, com aviso", async () => {
+    const { run, sent } = find();
+    expect(await run).toEqual({
+      charge: {
+        provider: "bradesco",
+        externalId: NOSSO,
+        status: "pendente",
+        boleto: { linhaDigitavel: LD, nossoNumero: NOSSO, codigoBarras: linhaDigitavelToBarcode(LD), emitidoEm: NOW.toISOString(), banco: "Bradesco" },
+        warnings: ["A consulta do banco não trouxe o Pix copia e cola deste boleto: ele vale pelo código de barras."],
+      },
+      detail: { status: "pendente", providerStatus: "A VENCER / VENCIDO", charges: { finePct: 2, interestMonthPct: 1 } },
+      problems: [],
+    });
+    // A consulta vai com o nosso número completo (11 dígitos) e o contrato de cobrança.
+    expect(sent).toEqual([{ payload: JSON.stringify(buildConsultaPayload({ collection: SETTINGS, nossoNumero: NOSSO })), nosso: NOSSO }]);
+    // Como aparece no Net Empresa (com pontos, traço ou espaços) e o seu número em minúsculas: o mesmo boleto.
+    expect((await find({ seuNumero: "ct-2025-0001-m3 " }, " 0097003932-4 ").run).problems).toEqual([]);
+  });
+
+  it("boleto já pago: devolve o pagamento da consulta (a baixa fica com quem chama)", async () => {
+    const r = await find({ statusCode: 61, statusText: "PAGO", situation: "pago", paidCents: 6000, paidAt: "2025-06-18" }).run;
+    expect(r.problems).toEqual([]);
+    expect(r.charge.status).toBe("pendente");
+    expect(r.detail).toEqual({ status: "pago", providerStatus: "PAGO", externalPaymentId: NOSSO, paidAmount: 60, paidAt: "2025-06-18", charges: { finePct: 2, interestMonthPct: 1 } });
+  });
+
+  it("não confere: diz o que não bate e não devolve os dados do boleto", async () => {
+    const problems = async (over: Partial<TitleConsultation>, typed?: string) => {
+      const r = await find(over, typed).run;
+      expect(r.charge).toEqual({ provider: "bradesco", externalId: r.charge.externalId, status: "desconhecido" });
+      return clean(r.problems);
+    };
+    // O seu número é o que garante que o boleto é desta cobrança, e não de outra com o mesmo valor e vencimento.
+    expect(await problems({ seuNumero: "CT-2025-0001-M4" })).toEqual(["O seu número do boleto (CT-2025-0001-M4) não é o desta cobrança (CT-2025-0001-M3)"]);
+    expect(await problems({ seuNumero: undefined })).toEqual(["O banco não informou o seu número do boleto: não dá para garantir que ele é desta cobrança"]);
+    expect(await problems({ amountCents: 6100 })).toEqual(["O valor do boleto (R$ 61,00) é diferente do da cobrança (R$ 60,00)"]);
+    expect(await problems({ dueDate: "2025-06-21" })).toEqual(["O vencimento do boleto (21/06/2025) é diferente do da cobrança (20/06/2025)"]);
+    expect(await problems({ statusCode: 57, statusText: "BAIXADO CONFORME SEU PEDIDO", situation: "baixado" })).toEqual([
+      "O boleto está baixado no banco (BAIXADO CONFORME SEU PEDIDO) e não recebe mais pagamento: se ele não existe mais, use «Liberar nova emissão»",
+    ]);
+    expect(await problems({ statusCode: 58, statusText: "PROTESTADO", situation: "verificar" })).toEqual(["O banco informou uma situação que o INTEROS não sabe ler (PROTESTADO)"]);
+    expect(await problems({ linhaDigitavel: undefined, codigoBarras: undefined })).toEqual(["O banco não devolveu a linha digitável do boleto na consulta"]);
+    // O código de barras é de outro nosso número, ou o Pix não confere: a conferência do registro vale aqui também.
+    expect(await problems({}, "970039325")).toEqual(["O nosso número no código de barras (00970039324) é diferente do devolvido pelo banco (00970039325)"]);
+    expect(await problems({ pixCopiaECola: "00020101021226930014BR..." })).toEqual(["O código de conferência (CRC) do Pix copia e cola não confere"]);
+  });
+
+  it("nosso número que não é número (ou com mais de 11 dígitos): recusa sem consultar", async () => {
+    for (const typed of ["abc", "", "123456789012"]) {
+      const { run, sent } = find({}, typed);
+      await expect(run).rejects.toThrow("Informe o nosso número do boleto como aparece no Net Empresa (até 11 dígitos)");
+      expect(sent).toEqual([]);
+    }
   });
 });

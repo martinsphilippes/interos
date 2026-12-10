@@ -18,7 +18,8 @@ documentação oficial antes de virar código.
 | 2b-2c-2a | Baixa automática pela lista de pagos: uma chamada por dia, desde a emissão do boleto em aberto mais antigo (de 7 a 60 dias), e consulta um a um só do boleto mais antigo que isso; regra do valor pago (D-a) e da cobrança cancelada (D-b), decididas pelo titular em 10/12/2026; aviso de pagamento em dobro; pagamento que falhou no meio refeito (`src/server/finance/bank-payments.ts`, RN12) — **ainda não ligado**: o provedor de cobrança continua manual | pronto (PR #94) |
 | 2b-2c-2b | «Conferir pagamento no banco» no menu da cobrança: consulta o boleto na hora e, se pago, dá a baixa pelo mesmo caminho da baixa automática (D-a e D-b), em nome de quem conferiu; senão, mostra o que o banco respondeu (ação `financeiro.cobrancas.boleto.conferir`) — **ainda não ligado**: o provedor de cobrança continua manual | pronto (PR #95) |
 | 2b-2c-2c | Cancelamento que respeita o boleto pago: a cobrança cujo boleto o banco diz pago (ou com pagamento em processamento) não é cancelada; no cancelamento do contrato e no aditivo ela fica em aberto, com nota e aviso ao Financeiro, para a baixa pela conciliação — **ainda não ligado**: o provedor de cobrança continua manual | pronto (PR #96) |
-| 2b-2c-2d | Adotar o boleto achado pela consulta (nosso número) e resolver "a conferir" | a fazer |
+| 2b-2c-2d-1 | «Achei o boleto no banco» na cobrança com a emissão em dúvida: o Financeiro informa o nosso número achado no Net Empresa; o INTEROS consulta o boleto e só o liga à cobrança se o seu número, o valor, o vencimento e a conta conferirem (boleto já pago: baixa na hora, pelas regras D-a e D-b); daí em diante a conciliação diária cuida dele (`findCharge` do provedor, `adoptBankBoleto`) — **ainda não ligado**: o provedor de cobrança continua manual | pronto (PR #97) |
+| 2b-2c-2d-2 | Resolver o boleto "a conferir": conferir de novo no banco ou baixar o boleto | a fazer |
 | 2b-2c-3 | Ligar o Bradesco como provedor de cobrança só em produção (credencial, certificado e dados do contrato de cobrança) e o primeiro boleto real | depois da credencial de produção |
 | 2b-2d | PDF do boleto com o QR Code | depois da 2b-2c |
 | 3 | Webhook do Bradesco (exige domínio próprio com certificado SSL OV/EV) e API Pix avulsa (cob/cobv), se ainda fizerem falta | a decidir |
@@ -126,7 +127,17 @@ operação.
   - **«Emitir no banco»**: emite na hora (cobrança dentro ou fora da janela); também a antiga "aguardando emissão
     manual", com a confirmação "Conferi no Net Empresa: não há boleto desta cobrança" (exigida também no servidor);
   - **«Liberar nova emissão»**: na cobrança com a emissão em dúvida, depois de conferir no Net Empresa que o boleto
-    **não** existe (confirmação obrigatória); se existe, o caminho é «Registrar boleto», que encerra a dúvida;
+    **não** existe (confirmação obrigatória); se existe, o caminho é «Achei o boleto no banco» (abaixo);
+  - **«Achei o boleto no banco»** (2b-2c-2d-1): na cobrança com a emissão em dúvida, o Financeiro informa o nosso
+    número do boleto achado no Net Empresa (pelo seu número). O INTEROS consulta o boleto e confere com a cobrança: o
+    seu número (contrato + parcela — sem ele, o boleto de outra cobrança com o mesmo valor e vencimento passaria; vem
+    do campo `snumero` da consulta, [NÃO CONFERIDO] com um boleto real), o valor, o vencimento, o código de barras
+    (dígito, agência, conta e carteira do contrato de cobrança) e o Pix. Conferido, o boleto é ligado à cobrança como
+    se a emissão tivesse respondido (nosso número, linha digitável, Pix; a data de emissão é a da tentativa que ficou
+    em dúvida), a dúvida acaba e a conciliação diária passa a cuidar dele; se o banco já o mostra pago, a baixa sai na
+    hora, pelas regras D-a e D-b, em nome de quem informou. Não confere, está baixado no banco, ou o nosso número já
+    está ligado a outra cobrança: recusa com o motivo, e a cobrança fica como estava. «Registrar boleto» continua para
+    o boleto emitido à mão, fora do INTEROS — esse não entra na conciliação automática;
   - selo da cobrança: "Boleto agendado", "Emitindo no banco", "Banco recusou", "Emissão em dúvida" ou "Boleto a
     conferir" (no lugar de "Sem boleto").
 
@@ -242,7 +253,8 @@ operação.
   boleto **pode** ter sido registrado. O INTEROS não repete sozinho — outra tentativa poderia registrar o boleto em
   dobro, porque o nosso número é do banco (RN6). A cobrança fica "desconhecido" com aviso ao Financeiro para conferir
   no Net Empresa pelo "seu número" (2b-2a: `ChargeUncertainError`; desde a 2b-2c-1: selo "Emissão em dúvida", nota e
-  aviso crítico; conferido, «Registrar boleto» se o boleto existe ou «Liberar nova emissão» se não existe). Para saber
+  aviso crítico; conferido, «Achei o boleto no banco» se o boleto existe — desde a 2b-2c-2d-1; antes, «Registrar
+  boleto» — ou «Liberar nova emissão» se não existe). Para saber
   se a conexão abriu, cada chamada usa conexão própria (sem reaproveitar).
 - **Tentativa interrompida (2b-2c-1)**: a função caiu no meio da chamada ao banco (reserva com mais de 5 minutos): a
   mesma dúvida, com a mensagem "a tentativa parou no meio", a parcela, o contrato, o vencimento e o valor para achar
@@ -357,7 +369,8 @@ INTEROS no banco.
   homologação e os dados do contrato de cobrança usam `admin.integracoes.bradesco-configurar`.
 - Financeiro: as permissões de cobrança que já existem (gerar, cancelar, registrar pagamento).
 - **Nova ação `financeiro.cobrancas.boleto.emitir`** (2b-2c-1, sensível, mesma regra de criar boleto: quem opera o
-  Financeiro): «Emitir no banco» e «Liberar nova emissão». Os botões só aparecem com o provedor de cobrança conectado
+  Financeiro): «Emitir no banco», «Liberar nova emissão» e, desde a 2b-2c-2d-1, «Achei o boleto no banco». Os botões
+  só aparecem com o provedor de cobrança conectado
   e para quem vê valores e o boleto.
 - **Nova ação `financeiro.cobrancas.boleto.conferir`** (2b-2c-2b, sensível, mesma regra de dar baixa: quem opera o
   Financeiro): «Conferir pagamento no banco». Separada de "registrar pagamento" para que o administrador possa deixar
@@ -610,11 +623,11 @@ e `_dobro` para os avisos que não se repetem (RN12).
   pagamentos de cobrança cancelada e em dobro (com aviso), os boletos de fora do INTEROS e os erros. A conciliação saiu
   de `src/server/finance/alerts.ts` para `src/server/finance/bank-payments.ts`.
 - **Para ligar (2b-2c-2 e 2b-2c-3)**: o `BillingProvider` do Bradesco usa `createBradescoCharge`,
-  `getBradescoChargeDetail`, `cancelBradescoCharge` e `listBradescoProviderPayments` (no `listPayments`), e `emissionLeadDays()` lê
-  `collection.emissionLeadDays`; `cancelChargeAtProvider` já trata `alreadyPaid` (2b-2c-2c: não cancela a cobrança
-  paga); a dúvida já volta ao normal pela conferência no Net
-  Empresa («Registrar boleto» ou «Liberar nova emissão», 2b-2c-1) — [PROPOSTA] adotar o boleto achado pela consulta
-  por nosso número (2b-2c-2).
+  `getBradescoChargeDetail`, `cancelBradescoCharge`, `listBradescoProviderPayments` (no `listPayments`) e
+  `findBradescoCharge` (no `findCharge`), e `emissionLeadDays()` lê `collection.emissionLeadDays`;
+  `cancelChargeAtProvider` já trata `alreadyPaid` (2b-2c-2c: não cancela a cobrança paga); a dúvida volta ao normal
+  pela conferência no Net Empresa: «Liberar nova emissão» se o boleto não existe (2b-2c-1) ou «Achei o boleto no
+  banco» se existe (2b-2c-2d-1).
   [PROPOSTA] para o Pix, conferir também as cobranças Pix em aberto a cada 5 minutos pelo agendador do Supabase
   (o mesmo da Central de Atendimento) e na hora em que alguém abre a cobrança — o cliente que paga Pix espera
   confirmação rápida.
@@ -650,7 +663,10 @@ banco», em nome de quem clicou) e notas na cobrança "Valor pago
 diferente do boleto" (com os dois valores), "Pagamento de cobrança cancelada" e "Possível pagamento em dobro"; cada
 aviso fica também em `payment_events` (resultado "ignorado"), o que impede repeti-lo. Desde a 2b-2c-2c: nota "Cobrança
 mantida, boleto pago no banco" (com o que o banco disse e o que conferir), `keptPaidBillingIds` no `contract.cancelled`
-e no `billing.created` do aditivo, e `billingsRebuilt.keptPaid` no aditivo aplicado.
+e no `billing.created` do aditivo, e `billingsRebuilt.keptPaid` no aditivo aplicado. Desde a 2b-2c-2d-1: "Boleto
+achado no banco ligado à cobrança" (`billing.updated` com `emission: "ligado"`, o nosso número informado, quem
+informou e o erro da emissão que estava em dúvida); a baixa na hora do boleto já pago, como no «Conferir pagamento no
+banco», em nome de quem informou.
 
 ## 15. Segurança
 

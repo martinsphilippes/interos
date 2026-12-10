@@ -99,7 +99,9 @@ Regras do motor (parametrizáveis em Financeiro › Comissões › Regras; nada 
   a cobrança fica "aguardando emissão manual" e mostra "Sem boleto" até o registro. Com provedor, a cobrança nasce
   "emissão agendada" e o boleto é registrado no banco automaticamente **20 dias antes do vencimento** (ajustável;
   decisão do titular em 09/12/2026) — ou na hora, por «Emitir no banco» —, uma vez por cobrança; o cancelamento é
-  espelhado.
+  espelhado. Se o banco não responde de forma conclusiva, a emissão fica "em dúvida" (nada é reenviado) até o
+  Financeiro procurar o boleto no Net Empresa: achou → «Achei o boleto no banco», com o nosso número, e o INTEROS
+  confere no banco antes de ligá-lo à cobrança; não achou → «Liberar nova emissão».
 - **Baixa**: registro manual com comprovante é o padrão; a baixa automática (webhook do provedor ou conciliação
   diária) só existe com provedor conectado e é deduplicada (o mesmo evento nunca baixa duas vezes); «Conferir
   pagamento no banco» faz a mesma conferência na hora, para uma cobrança. Tolerância:

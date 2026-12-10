@@ -9,6 +9,8 @@ import "server-only";
  *   é consultado um a um (`getChargeDetail`).
  * - `checkBankPayment` («Conferir pagamento», 2b-2c-2b): consulta na hora o boleto de uma cobrança e, se pago, dá a
  *   baixa pelo mesmo caminho.
+ * - `adoptBankBoletoAndCheck` («Achei o boleto no banco», 2b-2c-2d): liga à cobrança com a emissão em dúvida o boleto
+ *   achado no Net Empresa e, se ele já foi pago, dá a baixa pelo mesmo caminho.
  * - `applyBankPayment`: um pagamento do banco numa cobrança do INTEROS (caminho único da conciliação e do
  *   «Conferir pagamento»):
  *   - em aberto/vencida → `registerPayment` (origem "conciliacao", deduplicado em `payment_events`; o id do pagamento é
@@ -26,7 +28,7 @@ import { billingProviderConnected, getBillingProvider, type ChargeDetail, type P
 import { decidePaidAmount, paymentsWindowStart, type LateCharges, type PaidAmountDecision } from "@/domain/bank-payment";
 import { COLLECTIONS, type Billing, type Contract, type PaymentEvent, type UserRef } from "@/domain/types";
 import { dateKey, formatCurrency, formatDate, formatDateKey } from "@/lib/format";
-import { notifyFinance } from "./bank-emission";
+import { adoptBankBoleto, notifyFinance } from "./bank-emission";
 import { SYSTEM_ACTOR } from "./billing";
 import { billingLabel } from "./billing-message";
 import { PAYMENT_METHODS } from "./schemas";
@@ -211,6 +213,42 @@ export async function checkBankPayment(billingId: string, actor: UserRef, now: D
     return { kind: "baixado_no_banco", message: `O boleto está baixado no banco${situation} e não recebe mais pagamento. Se o cliente pagou de outro jeito, use «Registrar pagamento».`, ...providerStatus };
   }
   return { kind: "verificar", message: `O banco informou uma situação que o INTEROS não sabe ler${situation}: confira o boleto no Net Empresa.`, ...providerStatus };
+}
+
+export interface AdoptBoletoResult {
+  /** "ligado": boleto ligado, sem pagamento no banco; com o boleto já pago, o desfecho da baixa. */
+  kind: "ligado" | BankPaymentOutcome["kind"];
+  /** Texto para quem informou o nosso número. */
+  message: string;
+  /** Avisos do boleto ligado (ex.: a consulta não trouxe o Pix copia e cola). */
+  warnings: string[];
+  /** Baixada pelo valor da cobrança porque o valor do banco ficou fora da faixa do boleto (D-a): pede conferência. */
+  divergent?: boolean;
+}
+
+/**
+ * «Achei o boleto no banco» (2b-2c-2d): liga à cobrança com a emissão em dúvida o boleto achado no Net Empresa
+ * (`adoptBankBoleto`: consultado e conferido no banco) e, se a consulta já mostra o boleto pago, dá a baixa na hora pelo
+ * caminho da conciliação (`applyBankPayment`: regras D-a e D-b; o id do pagamento é o da lista de pagos, sem baixa em
+ * dobro). Pagamento em processamento fica para a conciliação diária, como qualquer boleto em aberto.
+ */
+export async function adoptBankBoletoAndCheck(billingId: string, nossoNumero: string, actor: UserRef, now: Date = new Date()): Promise<AdoptBoletoResult> {
+  const { billing, found } = await adoptBankBoleto(billingId, nossoNumero, actor, now);
+  const warnings = found.charge.warnings ?? [];
+  const linked = `Boleto ligado à cobrança: nosso número ${billing.externalId}, conferido no banco (seu número, valor, vencimento e conta).`;
+  if (found.detail.status !== "pago") {
+    const situation = found.detail.providerStatus ? ` Situação no banco: ${found.detail.providerStatus}.` : "";
+    return { kind: "ligado", message: `${linked} A dúvida da emissão acabou.${situation}`, warnings };
+  }
+  try {
+    const { toleranciaValor: tolerance } = await getPaymentSettings();
+    const outcome = await applyBankPayment(billing, paymentFromDetail(billing, found.detail), { provider: getBillingProvider().name, tolerance, now, actor });
+    return { kind: outcome.kind, message: `${linked} ${checkMessage(outcome)}`, warnings, ...(outcome.kind === "baixada" && outcome.divergence ? { divergent: true } : {}) };
+  } catch (error) {
+    // O boleto já está ligado: a falha da baixa não desfaz isso — a conciliação diária (ou «Conferir pagamento») tenta de novo.
+    console.error("[financeiro] baixa do boleto ligado", billingId, error);
+    return { kind: "ligado", message: `${linked} O banco mostra o boleto pago, mas a baixa não saiu agora: use «Conferir pagamento no banco» ou aguarde a conciliação diária.`, warnings };
+  }
 }
 
 export interface BankReconciliationResult {
