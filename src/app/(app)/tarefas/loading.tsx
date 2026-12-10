@@ -1,4 +1,5 @@
 import { PageContainer } from "@/components/layout/page-container";
+import { KpiStrip } from "@/components/ui/kpi-strip";
 import { Skeleton, SkeletonRows } from "@/components/ui/skeleton";
 
 export default function Loading() {
@@ -14,11 +15,11 @@ export default function Loading() {
         </div>
         <Skeleton className="h-9 w-full max-w-xl" />
       </div>
-      <div className="mb-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+      <KpiStrip columns={4}>
         {Array.from({ length: 4 }).map((_, i) => (
-          <Skeleton key={i} className="h-[92px]" />
+          <Skeleton key={i} className="h-[104px]" />
         ))}
-      </div>
+      </KpiStrip>
       <Skeleton className="mb-4 h-9 w-full" />
       <div className="rounded-lg border border-border bg-surface p-5">
         <SkeletonRows rows={8} />

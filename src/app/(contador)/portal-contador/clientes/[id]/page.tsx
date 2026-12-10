@@ -13,13 +13,29 @@ import { PageHeader } from "@/components/ui/page-header";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { DataList } from "@/components/ui/data-list";
 import { CorrectionDialog } from "@/components/portal-contador/client-requests";
 
 type Params = Promise<{ id: string }>;
 type SearchParams = Promise<Record<string, string | string[] | undefined>>;
 
 const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v);
+
+/**
+ * Dados cadastrais em pares rótulo/valor. No celular o rótulo fica acima do valor: com o rótulo ao lado, o valor
+ * ficava com ~160px e o e-mail quebrava no meio. A partir de 640px, rótulo à esquerda (como o DataList).
+ */
+function CadastroList({ items }: { items: { label: string; value?: React.ReactNode }[] }) {
+  return (
+    <dl className="flex flex-col divide-y divide-border/70">
+      {items.map((item) => (
+        <div key={item.label} className="grid gap-0.5 py-2.5 first:pt-0 last:pb-0 sm:grid-cols-[9rem_minmax(0,1fr)] sm:items-center sm:gap-3">
+          <dt className="text-sm text-muted">{item.label}</dt>
+          <dd className="min-w-0 break-words text-sm text-foreground">{item.value === undefined || item.value === "" ? <span className="text-muted-light">—</span> : item.value}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
 
 export async function generateMetadata({ params }: { params: Params }): Promise<Metadata> {
   const ctx = await requirePortalScreen("contador.clientes");
@@ -93,14 +109,14 @@ export default async function PortalContadorCliente({ params, searchParams }: { 
               <CardTitle>Cadastro</CardTitle>
             </CardHeader>
             <CardContent>
-              <DataList
+              <CadastroList
                 items={[
                   { label: "Razão social", value: reg.legalName },
                   { label: "Endereço", value: addressText },
-                  { label: "Telefone", value: reg.phone ? formatPhone(reg.phone) : undefined },
-                  { label: "WhatsApp", value: reg.whatsapp ? formatPhone(reg.whatsapp) : undefined },
-                  { label: "E-mail", value: reg.email },
-                  { label: "Site", value: reg.website },
+                  { label: "Telefone", value: reg.phone ? <span className="whitespace-nowrap">{formatPhone(reg.phone)}</span> : undefined },
+                  { label: "WhatsApp", value: reg.whatsapp ? <span className="whitespace-nowrap">{formatPhone(reg.whatsapp)}</span> : undefined },
+                  { label: "E-mail", value: reg.email ? <span className="[overflow-wrap:anywhere]">{reg.email}</span> : undefined },
+                  { label: "Site", value: reg.website ? <span className="[overflow-wrap:anywhere]">{reg.website}</span> : undefined },
                   {
                     label: "Contato principal",
                     value: reg.primaryContact

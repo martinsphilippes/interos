@@ -13,6 +13,7 @@ import { Drawer, DrawerBody, DrawerContent, DrawerDescription, DrawerFooter, Dra
 import { EmptyState } from "@/components/ui/empty-state";
 import { FormField } from "@/components/ui/form-field";
 import { Input } from "@/components/ui/input";
+import { ScrollRow } from "@/components/ui/scroll-row";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { Select } from "@/components/ui/select";
 import { toast } from "@/components/ui/toast";
@@ -82,21 +83,27 @@ export function GoalsWorkspace({ board }: { board: GoalsBoard }) {
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
-        <SegmentedControl<Filter>
-          aria-label="Filtrar metas por escopo"
-          value={filter}
-          onChange={setFilter}
-          className="max-w-full overflow-x-auto"
-          options={[
-            { value: "todas", label: `Todas (${counts.todas})` },
-            { value: "empresa", label: `Empresa (${counts.empresa})` },
-            { value: "departamento", label: `Departamentos (${counts.departamento})` },
-            { value: "usuario", label: `Colaboradores (${counts.usuario})` },
-          ]}
-        />
+      {/* Filtro e botões dividem a linha só quando cabem; senão os botões descem (alinhados à direita). O filtro nunca
+          é espremido: no celular a faixa rola de lado com a borda esmaecida e o filtro atual à vista. */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <ScrollRow className="-mx-4 max-w-[calc(100%+2rem)] px-4 md:mx-0 md:max-w-full md:px-0">
+          <SegmentedControl<Filter>
+            aria-label="Filtrar metas por escopo"
+            value={filter}
+            onChange={setFilter}
+            className="shrink-0"
+            options={(
+              [
+                ["todas", `Todas (${counts.todas})`],
+                ["empresa", `Empresa (${counts.empresa})`],
+                ["departamento", `Departamentos (${counts.departamento})`],
+                ["usuario", `Colaboradores (${counts.usuario})`],
+              ] as const
+            ).map(([value, label]) => ({ value, label: <span data-active={value === filter ? "true" : undefined}>{label}</span> }))}
+          />
+        </ScrollRow>
         {board.canManageAny ? (
-          <div className="flex flex-wrap gap-2">
+          <div className="flex flex-wrap gap-2 md:ml-auto md:justify-end">
             {board.canCopy ? (
               <Button variant="outline" className="min-h-[44px] md:min-h-0" disabled={board.copyableFromPrevious === 0} onClick={() => setCopyOpen(true)} title={board.copyableFromPrevious === 0 ? `Nada a copiar de ${board.previousLabel.toLowerCase()}` : undefined}>
                 <Copy /> Copiar metas do mês anterior

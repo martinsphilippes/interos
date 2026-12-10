@@ -3,9 +3,11 @@
 import * as React from "react";
 import { cn } from "@/lib/utils";
 
-/** Item "ativo" dentro de uma faixa: aba do Radix, link da rota atual, opção marcada ou etiqueta com data-active. */
-const ACTIVE_SELECTOR = '[data-state="active"], [aria-current="page"], [aria-current="true"], [aria-selected="true"], [aria-pressed="true"], [data-active="true"]';
-const ACTIVE_ATTRIBUTES = ["data-state", "aria-current", "aria-selected", "aria-pressed", "data-active"];
+/** Item "ativo" dentro de uma faixa: aba do Radix, link da rota atual, opção marcada (inclusive o SegmentedControl, com
+ * role=radio + aria-checked) ou etiqueta com data-active. */
+const ACTIVE_SELECTOR =
+  '[data-state="active"], [aria-current="page"], [aria-current="true"], [aria-selected="true"], [aria-pressed="true"], [aria-checked="true"], [data-active="true"]';
+const ACTIVE_ATTRIBUTES = ["data-state", "aria-current", "aria-selected", "aria-pressed", "aria-checked", "data-active"];
 
 /**
  * Faixa que rola de lado (abas, etiquetas de filtro, tabelas):

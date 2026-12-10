@@ -5,6 +5,7 @@ import { implementationCapabilities } from "@/server/implementation/access";
 import { dateKey } from "@/lib/format";
 import { PageContainer } from "@/components/layout/page-container";
 import { PageHeader } from "@/components/ui/page-header";
+import { KpiStrip } from "@/components/ui/kpi-strip";
 import { StatCard } from "@/components/ui/stat-card";
 import { TrainingsTab } from "@/components/implementation/trainings-tab";
 import { CalendarClock, CheckCircle2, GraduationCap } from "lucide-react";
@@ -31,11 +32,11 @@ export default async function TrainingsPage() {
         description="Treinamentos de implantação: agende, registre presença e evidência. O go-live exige pelo menos um realizado."
         breadcrumbs={[{ label: "Implantação", href: "/implantacao" }, { label: "Treinamentos" }]}
       />
-      <div className="mb-5 grid grid-cols-2 gap-3 md:grid-cols-3">
+      <KpiStrip columns={3}>
         <StatCard label="Próximos" value={upcoming.length} icon={<CalendarClock />} tone="info" compact />
         <StatCard label="Data passou sem registro" value={late.length} icon={<GraduationCap />} tone={late.length > 0 ? "warning" : "success"} hint="Conclua ou cancele" compact />
         <StatCard label="Realizados no mês" value={doneMonth.length} icon={<CheckCircle2 />} tone="success" compact />
-      </div>
+      </KpiStrip>
       <TrainingsTab
         items={ordered}
         projects={projects}

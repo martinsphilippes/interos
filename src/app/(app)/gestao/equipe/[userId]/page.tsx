@@ -13,6 +13,7 @@ import { PageHeader } from "@/components/ui/page-header";
 import { Avatar } from "@/components/ui/avatar";
 import { buttonVariants } from "@/components/ui/button-variants";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { KpiStrip } from "@/components/ui/kpi-strip";
 import { StatCard } from "@/components/ui/stat-card";
 import { PeriodSelect } from "@/components/kpis/period-select";
 import { RedistributeButton } from "@/components/management/redistribute-dialog";
@@ -88,14 +89,14 @@ export default async function TeamMemberPage({ params, searchParams }: { params:
         }
       />
 
-      <div className="mb-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
+      <KpiStrip columns={6}>
         <StatCard compact label="Tarefas atrasadas" value={tasks.overdue.length} icon={<ClipboardX />} tone={tasks.overdue.length > 0 ? "danger" : "success"} href={`${back("atrasadas")}#tarefas`} />
         <StatCard compact label="Tarefas abertas" value={tasks.overdue.length + tasks.open.length + tasks.waiting.length} icon={<ListChecks />} tone="info" href={`${back()}#tarefas`} />
         <StatCard compact label="SLAs em risco" value={slaRisk} icon={<Timer />} tone={slaRisk > 0 ? "danger" : "success"} href={`${back("sla")}#slas`} />
         <StatCard compact label="Etapas paradas" value={stalled} icon={<Workflow />} tone={stalled > 0 ? "warning" : "success"} href={`${back("etapas")}#etapas`} />
         <StatCard compact label="Clientes críticos" value={critical} icon={<Building2 />} tone={critical > 0 ? "danger" : "success"} href={`${back("clientes")}#clientes`} />
         <StatCard compact label="Atingimento das metas" value={formatPercent(card?.overallAttainment)} icon={<Target />} tone={card?.overallAttainment === null || card?.overallAttainment === undefined ? "neutral" : card.overallAttainment >= 1 ? "success" : "warning"} href={`${back("metas")}#metas`} hint={card ? `${card.achieved} de ${card.withTarget} atingidas` : undefined} />
-      </div>
+      </KpiStrip>
 
       <div className="grid grid-cols-1 gap-5 xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
         <div className="flex min-w-0 flex-col gap-5">

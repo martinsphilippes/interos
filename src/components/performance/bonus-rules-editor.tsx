@@ -179,9 +179,20 @@ function RuleCard({ rule, kpis, onEdit, versions }: { rule: BonusRule; kpis: Kpi
             </ul>
           </div>
         ))}
+        {/* Uma faixa por linha, como os indicadores acima: o parágrafo corrido quebrava no meio das expressões
+            ("80–" / "89%", "(≥ / 0% → 0%)"). */}
         <div>
           <p className="mb-1 label-caps">Faixas</p>
-          <p className="text-muted">{sortTiers(rule.tiers).map((t) => `${t.label} (≥ ${formatPercent(t.minAttainment)} → ${t.payoutPct}%)`).join(" · ")}</p>
+          <ul className="flex flex-col gap-0.5">
+            {sortTiers(rule.tiers).map((t) => (
+              <li key={`${t.label}-${t.minAttainment}`} className="flex justify-between gap-2">
+                <span className="truncate">{t.label}</span>
+                <span className="shrink-0 whitespace-nowrap tabular-nums text-muted">
+                  ≥ {formatPercent(t.minAttainment)} → {t.payoutPct}%
+                </span>
+              </li>
+            ))}
+          </ul>
         </div>
         <div>
           <p className="mb-1 label-caps">Bloqueadores e extras</p>

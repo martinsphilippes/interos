@@ -1,6 +1,6 @@
 "use client";
 
-import { CartesianGrid, ComposedChart, Line, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { CartesianGrid, ComposedChart, LabelList, Line, ResponsiveContainer, Tooltip, XAxis, YAxis, type LabelProps } from "recharts";
 import { formatPercent } from "@/lib/format";
 import { CHART_COLORS, chartActiveDot, chartAxisTick, chartDot, chartGridProps, chartLineCursor, chartTooltipClassName } from "@/lib/chart-theme";
 
@@ -9,6 +9,22 @@ export interface EvolutionPoint {
   label: string;
   index: number | null;
   attainment: number | null;
+}
+
+/**
+ * Rótulo do valor de cada ponto, acima dele. Quando o ponto fica logo abaixo da meta, a linha tracejada atravessava o
+ * número: aí o rótulo vai para baixo do ponto. O contorno na cor do card separa o número das linhas por trás.
+ */
+function pointLabel(meta: number) {
+  return function PointLabel({ x, y, value }: LabelProps) {
+    if (typeof x !== "number" || typeof y !== "number" || typeof value !== "number") return null;
+    const below = value < meta && meta - value <= 11 && value >= 10;
+    return (
+      <text x={x} y={below ? y + 16 : y - 9} textAnchor="middle" fontSize={11} fill="var(--color-foreground)" stroke="var(--color-surface)" strokeWidth={3} paintOrder="stroke">
+        {value}
+      </text>
+    );
+  };
 }
 
 /**
@@ -32,7 +48,8 @@ export function PerformanceEvolutionChart({ points, meta, height = 240 }: { poin
         <ResponsiveContainer width="100%" height="100%">
           <ComposedChart data={data} margin={{ top: 18, right: 16, bottom: 0, left: -6 }}>
             <CartesianGrid vertical={false} {...chartGridProps} />
-            <XAxis dataKey="short" tick={chartAxisTick} axisLine={false} tickLine={false} />
+            {/* Folga nas pontas: o primeiro e o último ponto (e os rótulos) não encostam na borda do card. */}
+            <XAxis dataKey="short" tick={chartAxisTick} axisLine={false} tickLine={false} interval={0} padding={{ left: 16, right: 16 }} />
             <YAxis domain={[0, 100]} ticks={[0, 25, 50, 75, 100]} tick={chartAxisTick} axisLine={false} tickLine={false} width={40} />
             <Tooltip
               cursor={chartLineCursor}
@@ -62,8 +79,9 @@ export function PerformanceEvolutionChart({ points, meta, height = 240 }: { poin
               dot={chartDot(CHART_COLORS.primary)}
               activeDot={chartActiveDot(CHART_COLORS.primary)}
               isAnimationActive={false}
-              label={{ position: "top", fill: "var(--color-foreground)", fontSize: 11, formatter: (v: unknown) => (typeof v === "number" ? String(v) : "") }}
-            />
+            >
+              <LabelList dataKey="index" content={pointLabel(meta)} />
+            </Line>
           </ComposedChart>
         </ResponsiveContainer>
       </div>

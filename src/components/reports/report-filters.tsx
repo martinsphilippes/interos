@@ -17,6 +17,12 @@ export interface ReportFiltersFormProps {
   /** Filtros efetivos (já com os padrões de período aplicados pelo servidor). */
   values: ReportFilters;
   options: { users: Option[]; clients: Option[]; products: Option[]; departments: Option[]; status: Option[]; entities?: Option[]; events?: Option[] };
+  /**
+   * Competências do período mensal (AAAA-MM → "Dezembro de 2026"), da mais recente à mais antiga, já com as da URL.
+   * Seletor em português no lugar do campo de mês nativo, que segue o idioma do navegador ("July 2026") e nem existe
+   * em alguns navegadores.
+   */
+  months?: Option[];
   /** Rótulo do filtro de colaborador (Auditoria: "Usuário (quem fez)"). */
   collaboratorLabel?: string;
   /** Filtros travados pelo perfil do usuário (não editáveis). */
@@ -24,7 +30,7 @@ export interface ReportFiltersFormProps {
 }
 
 /** Filtros do relatório: atualizam a URL (?tipo=&de=&ate=&...) e a prévia é recalculada no servidor. */
-export function ReportFiltersForm({ reportKey, filters, values, options, locked, collaboratorLabel }: ReportFiltersFormProps) {
+export function ReportFiltersForm({ reportKey, filters, values, options, months = [], locked, collaboratorLabel }: ReportFiltersFormProps) {
   const router = useRouter();
   const pathname = usePathname();
   const [pending, startTransition] = React.useTransition();
@@ -64,10 +70,10 @@ export function ReportFiltersForm({ reportKey, filters, values, options, locked,
       {monthly ? (
         <>
           <FormField label="De (competência)" htmlFor="f-de">
-            <input id="f-de" type="month" value={state.de?.slice(0, 7) ?? ""} onChange={set("de")} className="h-11 w-full rounded-lg border border-border bg-surface px-3 text-sm shadow-xs focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/25 md:h-9" />
+            <Select id="f-de" value={state.de?.slice(0, 7) ?? ""} onChange={set("de")} options={months} placeholder="Escolha o mês" className="[&_select]:h-11 md:[&_select]:h-9" />
           </FormField>
           <FormField label="Até (competência)" htmlFor="f-ate">
-            <input id="f-ate" type="month" value={state.ate?.slice(0, 7) ?? ""} onChange={set("ate")} className="h-11 w-full rounded-lg border border-border bg-surface px-3 text-sm shadow-xs focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/25 md:h-9" />
+            <Select id="f-ate" value={state.ate?.slice(0, 7) ?? ""} onChange={set("ate")} options={months} placeholder="Escolha o mês" className="[&_select]:h-11 md:[&_select]:h-9" />
           </FormField>
         </>
       ) : null}

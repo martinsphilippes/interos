@@ -53,7 +53,8 @@ export function StatCard({ label, value, delta, icon, tone = "neutral", valueTon
   const compactContent = (
     <div className="@container min-w-0">
       <div className="flex items-start justify-between gap-2">
-        <p data-slot="stat-label" className="line-clamp-2 min-w-0 hyphens-auto break-words text-[13px] font-medium leading-snug text-muted">
+        {/* Cards bem estreitos (5 por linha entre 1150 e 1280px): rótulo em 12px, para "Colaboradores" caber sem hífen. */}
+        <p data-slot="stat-label" className="line-clamp-2 min-w-0 hyphens-auto break-words text-[13px] font-medium leading-snug text-muted @max-[8.5rem]:text-xs">
           {label}
         </p>
         {icon ? <IconTile icon={icon} tone={tone} size="sm" className="-mt-0.5" /> : null}

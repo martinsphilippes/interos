@@ -3,10 +3,10 @@ import Link from "next/link";
 import { Building2, CircleDollarSign, Goal, LayoutDashboard, Search, ShoppingCart, Users, Wallet, BarChart3 } from "lucide-react";
 import { can, canSeeHref, requireScreen } from "@/server/auth/session";
 import { getCockpit } from "@/server/management/queries";
-import { currentMonthKey, listFormulas, parsePeriod, periodOptions, type KpiResult } from "@/server/kpis/queries";
+import { currentMonthKey, listFormulas, parsePeriod, periodOptions, type KpiResult, type Period } from "@/server/kpis/queries";
 import { getOperationHealthConfig } from "@/server/kpis/operation-health";
 import { formatKpiDelta, formatKpiValue } from "@/server/kpis/schemas";
-import { formatCurrency, formatNumber, formatPercent } from "@/lib/format";
+import { formatCompetence, formatCurrency, formatNumber, formatPercent } from "@/lib/format";
 import { PageContainer } from "@/components/layout/page-container";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -29,12 +29,20 @@ export const metadata: Metadata = { title: "Cockpit da Diretoria" };
 
 type SearchParams = Promise<Record<string, string | string[] | undefined>>;
 
+/**
+ * Período de comparação curto para caber ao lado da variação nos cards compactos (2 por linha no celular): mês vira
+ * "nov/2026"; trimestre, ano e janelas ficam por extenso.
+ */
+function comparedTo(period: Period): string {
+  return `vs. ${period.kind === "mes" ? formatCompetence(period.key) : period.label.toLowerCase()}`;
+}
+
 /** Variação do indicador vs. período anterior no formato do StatCard (verde = melhorou, pelo sentido do indicador). */
 function deltaOf(r: KpiResult | null, relative = true): { value: string; direction: "up" | "down" | "flat"; tone?: "success" | "danger" | "neutral"; label: string } | undefined {
   const t = r?.trend;
   if (!r || !t || t.delta === null || !t.direction) return undefined;
   const value = relative && t.deltaPct !== null ? formatPercent(Math.abs(t.deltaPct)) : formatKpiDelta(Math.abs(t.delta), r.kpi.unit, r.kpi.formulaMeta?.suffix).replace(/^[+−]/, "");
-  return { value, direction: t.direction, tone: t.favorable === null ? "neutral" : t.favorable ? "success" : "danger", label: `vs. ${t.period.label.toLowerCase()}` };
+  return { value, direction: t.direction, tone: t.favorable === null ? "neutral" : t.favorable ? "success" : "danger", label: comparedTo(t.period) };
 }
 
 /**
@@ -127,7 +135,7 @@ export default async function CockpitPage({ searchParams }: { searchParams: Sear
           tone="brand"
           valueTone
           progress={goal.attainment === null ? undefined : Math.min(100, goal.attainment * 100)}
-          delta={goalDelta === null ? undefined : { value: `${formatNumber(Math.round(Math.abs(goalDelta) * 1000) / 10)} p.p.`, direction: goalDelta > 0 ? "up" : goalDelta < 0 ? "down" : "flat", label: `vs. ${cockpit.previous.label.toLowerCase()}` }}
+          delta={goalDelta === null ? undefined : { value: `${formatNumber(Math.round(Math.abs(goalDelta) * 1000) / 10)} p.p.`, direction: goalDelta > 0 ? "up" : goalDelta < 0 ? "down" : "flat", label: comparedTo(cockpit.previous) }}
           hint={goal.count === 0 ? "Sem metas da empresa no período" : `${goal.count} meta(s) da empresa`}
           href={visible(goal.href)}
           compact

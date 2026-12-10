@@ -69,8 +69,10 @@ export default async function PortalContadorCertificados({ searchParams }: { sea
       {canSell && options && options.products.length === 0 ? (
         <p className="mb-4 rounded-lg border border-border bg-surface-muted px-4 py-3 text-sm text-muted">Nenhum certificado liberado para venda pelo portal no momento. Fale com a Intercert.</p>
       ) : null}
+      {/* O número fica no pé do cartão, na mesma altura em toda a linha, mesmo quando um rótulo quebra em 2 linhas
+          ("Vencem em 30 dias" no iPad deitado). */}
       <nav aria-label="Situação dos certificados" className="mb-4 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
-        <Link href="/portal-contador/certificados" aria-current={!filter ? "page" : undefined} className={cn("flex flex-col rounded-lg border px-3 py-2 text-sm", !filter ? "border-brand bg-brand-soft" : "border-border hover:bg-surface-hover")}>
+        <Link href="/portal-contador/certificados" aria-current={!filter ? "page" : undefined} className={cn("flex flex-col justify-between gap-1 rounded-lg border px-3 py-2 text-sm", !filter ? "border-brand bg-brand-soft" : "border-border hover:bg-surface-hover")}>
           <span className="text-muted">Todos</span>
           <span className="text-lg font-semibold tabular-nums text-foreground">{rows.length}</span>
         </Link>
@@ -79,7 +81,7 @@ export default async function PortalContadorCertificados({ searchParams }: { sea
             key={s}
             href={`/portal-contador/certificados?situacao=${s}`}
             aria-current={filter === s ? "page" : undefined}
-            className={cn("flex flex-col rounded-lg border px-3 py-2 text-sm", filter === s ? "border-brand bg-brand-soft" : "border-border hover:bg-surface-hover")}
+            className={cn("flex flex-col justify-between gap-1 rounded-lg border px-3 py-2 text-sm", filter === s ? "border-brand bg-brand-soft" : "border-border hover:bg-surface-hover")}
           >
             <span className="text-muted">{s === "a_vencer" ? "Vencem em 30 dias" : CERTIFICATE_SITUATION_LABELS[s]}</span>
             <span className="text-lg font-semibold tabular-nums text-foreground">{summary[s]}</span>

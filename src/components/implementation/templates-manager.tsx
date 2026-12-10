@@ -92,7 +92,8 @@ export function TemplatesManager({ templates, products, permissions }: { templat
       ) : (
         <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
           {templates.map((t) => (
-            <Card key={t.id} className={cn(!t.active && "opacity-70")}>
+            // Card em coluna com o conteúdo esticado: "Ativo" e "Editar" ficam no pé, alinhados entre os cards da linha.
+            <Card key={t.id} className={cn("flex flex-col", !t.active && "opacity-70")}>
               <CardHeader className="gap-2">
                 <div className="flex items-start justify-between gap-2">
                   <CardTitle>{t.name}</CardTitle>
@@ -104,7 +105,7 @@ export function TemplatesManager({ templates, products, permissions }: { templat
                   {t.productName ?? "Sem produto"} · {t.totalDays} dia(s) útil(eis) · {t.phases.length} fase(s) · {t.taskCount} tarefa(s) · {t.checklistCount} item(ns) de checklist
                 </CardDescription>
               </CardHeader>
-              <CardContent className="flex flex-col gap-3 pt-0">
+              <CardContent className="flex flex-1 flex-col gap-3 pt-0">
                 <div className="flex flex-wrap gap-1">
                   {t.phases.map((p) => (
                     <span key={p.key} className="rounded-sm bg-surface-hover px-1.5 py-0.5 text-[11px] text-muted">
@@ -114,7 +115,7 @@ export function TemplatesManager({ templates, products, permissions }: { templat
                 </div>
                 {t.linkedProducts.length > 0 ? <p className="text-xs text-muted">Vinculado a: {t.linkedProducts.join(", ")}</p> : null}
                 {permissions.toggle || permissions.edit ? (
-                  <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="mt-auto flex flex-wrap items-center justify-between gap-2">
                     {permissions.toggle ? (
                       <Switch
                         size="sm"

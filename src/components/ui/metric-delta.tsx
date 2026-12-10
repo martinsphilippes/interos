@@ -25,7 +25,8 @@ export function MetricDelta({ value, direction, tone, label, size = "sm", classN
         <Icon className={size === "sm" ? "size-3.5" : "size-4"} aria-hidden />
         {value}
       </span>
-      {label ? <span className="truncate text-muted">{label}</span> : null}
+      {/* Comparativo em até 2 linhas: nos cards compactos ele era cortado ("vs. 12/10 a…"). */}
+      {label ? <span className="line-clamp-2 min-w-0 text-muted">{label}</span> : null}
     </span>
   );
 }
