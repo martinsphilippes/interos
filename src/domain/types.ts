@@ -1161,8 +1161,11 @@ export interface ContractAmendment extends BaseEntity {
   annualModel?: boolean;
   /** Renovação: meses acrescentados à vigência (mensalidades a gerar na aplicação). */
   renewalMonths?: number;
-  /** Cobranças refeitas na aplicação (canceladas → recriadas com a mesma numeração). */
-  billingsRebuilt?: { cancelled: string[]; created: string[] };
+  /**
+   * Cobranças refeitas na aplicação (canceladas → recriadas com a mesma numeração); `keptPaid`: mensalidades mantidas
+   * com o valor antigo porque o boleto já estava pago no banco (2b-2c-2c; ausente nos aditivos antigos).
+   */
+  billingsRebuilt?: { cancelled: string[]; created: string[]; keptPaid?: string[] };
   /** Itens novos que exigem implantação: só aviso ao gestor (nenhum projeto automático). */
   implementationNoticeProductIds?: string[];
 }

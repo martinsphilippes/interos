@@ -327,11 +327,11 @@ describe("Adaptador do Bradesco (sem rede): consulta, baixa e lista de pagos", (
     };
     const paid = await writeOffBradescoTitle(BILLING, COLLECTION, { cobranca: fakeDeps, writeOff: refused, consult: async () => title({ statusCode: 61, statusText: "PAGO", situation: "pago", paidCents: 24990, paidAt: "2026-12-05" }) });
     // O valor formatado usa espaço não separável depois do "R$".
-    expect({ ...paid, message: (paid.message ?? "").replace(/\s/g, " ") }).toEqual({ ok: false, alreadyPaid: true, message: "o cliente já pagou este boleto no Bradesco (R$ 249,90 em 05/12/2026), nosso número 00970021236: registre o pagamento em vez de cancelar" });
+    expect({ ...paid, message: (paid.message ?? "").replace(/\s/g, " ") }).toEqual({ ok: false, alreadyPaid: true, message: "o cliente já pagou este boleto no Bradesco (R$ 249,90 em 05/12/2026), nosso número 00970021236" });
 
     const processing = await writeOffBradescoTitle(BILLING, COLLECTION, { cobranca: fakeDeps, writeOff: refused, consult: async () => title({ statusCode: 2, statusText: "COM PAGAMENTO VINCULADO", situation: "processando" }) });
     expect(processing).toMatchObject({ ok: false, alreadyPaid: true });
-    expect(processing.message).toContain("pagamento em processamento no Bradesco (COM PAGAMENTO VINCULADO)");
+    expect(processing.message).toBe("o boleto tem pagamento em processamento no Bradesco (COM PAGAMENTO VINCULADO), nosso número 00970021236");
 
     const done = await writeOffBradescoTitle(BILLING, COLLECTION, { cobranca: fakeDeps, writeOff: refused, consult: async () => title({ statusCode: 53, statusText: "POR DECURSO DE PRAZO", situation: "baixado" }) });
     expect(done).toEqual({ ok: true, message: "o boleto já estava baixado no Bradesco (POR DECURSO DE PRAZO), nosso número 00970021236" });

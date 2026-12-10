@@ -106,7 +106,9 @@ Regras do motor (parametrizáveis em Financeiro › Comissões › Regras; nada 
   diferença ≤ R$ 1,00 (configurável) baixa como paga; abaixo disso a cobrança fica em aberto com pendência no
   contrato e aviso ao Financeiro — menos no boleto do banco, que não aceita pagamento parcial: valor informado pelo
   banco fora da faixa do boleto baixa pelo valor da cobrança, com aviso ao Financeiro, e o boleto pago de cobrança
-  cancelada só gera aviso (a cobrança continua cancelada) — decisões do titular em 10/12/2026. Estorno de pagamento exige motivo; comissão com título não pago volta a aguardar,
+  cancelada só gera aviso (a cobrança continua cancelada) — decisões do titular em 10/12/2026. Cobrança cujo boleto o
+  banco diz que já foi pago não é cancelada no INTEROS: o cancelamento dela é recusado e, no cancelamento do contrato
+  ou no aditivo, ela fica em aberto para a baixa, com aviso ao Financeiro. Estorno de pagamento exige motivo; comissão com título não pago volta a aguardar,
   comissão já paga não é alterada automaticamente (estorno manual).
 - **Canais com o cliente — política**: **WhatsApp é o canal principal**; **e-mail é complementar** (usado quando
   o cliente não tem WhatsApp, quando o marco da régua pede os dois, ou quando o Financeiro escolhe "Cobrar por

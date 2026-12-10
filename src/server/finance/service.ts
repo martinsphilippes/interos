@@ -70,7 +70,7 @@ import { MANUAL, manualSendUrl, recordCommunication, sendOrRecord, type SendChan
 import { sendEmail } from "@/server/integrations/providers";
 import { isConnected } from "@/server/integrations/status";
 import { billingProviderConnected, getBillingProvider } from "@/server/integrations/billing-provider";
-import { initialChargeStatus } from "./bank-emission";
+import { initialChargeStatus, notifyFinance } from "./bank-emission";
 import { claimIsFresh, EMISSION_IN_PROGRESS } from "@/domain/billing-emission";
 import { telHref, whatsappHref } from "@/components/clients/contact-links";
 import { billingEmailSubject, billingLabel, billingTemplateValues, boletoLines, defaultBillingMessage, hasBoletoData, loadBillingMessageContext } from "./billing-message";
@@ -1979,7 +1979,10 @@ export async function cancelBilling(billingId: string, reason: string, actor: Us
   if (billing.status === "cancelada") throw new Error("Esta cobrança já está cancelada");
   // Boleto sendo registrado no banco agora: cancelar no meio deixaria um boleto vivo sem cobrança.
   if (claimIsFresh(billing.emissionClaimedAt, Date.now())) throw new Error(EMISSION_IN_PROGRESS);
-  const providerNote = await cancelChargeAtProvider(billing);
+  const atProvider = await cancelChargeAtProvider(billing);
+  // O cliente já pagou o boleto (ou o pagamento está em processamento): cancelar apagaria uma dívida que foi paga.
+  if (atProvider.alreadyPaid) throw new Error(paidAtProviderRefusal(atProvider.alreadyPaid));
+  const providerNote = atProvider.note;
   const patch = billingCancellationPatch(billing, actor, trimmed);
   await update<Billing>(COLLECTIONS.billing, billing.id, patch);
   const audit = auditChanges<Billing>(billing, { ...billing, ...patch }, ["status", "chargeStatus", "cancelReason"], trimmed);
@@ -1995,17 +1998,55 @@ export async function cancelBilling(billingId: string, reason: string, actor: Us
   });
 }
 
+/** Resultado do cancelamento no provedor de cobrança (`cancelChargeAtProvider`). */
+export interface ProviderCancelOutcome {
+  /** Nota para o evento do cancelamento: cancelada também no provedor, ou a falha para resolver à mão no provedor. */
+  note?: string;
+  /**
+   * O provedor diz que o cliente já pagou o boleto (ou que o pagamento está em processamento), com o valor, a data e o
+   * nosso número: a cobrança NÃO é cancelada — a baixa sai pela conciliação ou por «Conferir pagamento no banco».
+   */
+  alreadyPaid?: string;
+}
+
+/** Recusa do cancelamento da cobrança cujo boleto o banco diz que já foi pago (ou está com o pagamento em processamento). */
+export const paidAtProviderRefusal = (detail: string) => `A cobrança não foi cancelada: ${detail}. Use «Conferir pagamento no banco» para dar a baixa.`;
+
+/**
+ * Cobrança que ia ser cancelada junto com outra operação (cancelamento do contrato, aditivo) e ficou em aberto porque o
+ * banco diz que o boleto já foi pago (2b-2c-2c): nota na cobrança e aviso ao Financeiro, uma vez por cobrança e
+ * operação (`key`), com o que conferir.
+ */
+export async function recordKeptPaidBilling(billing: Billing, contract: Contract, input: { why: string; detail: string; decide: string; key: string }, actor: UserRef): Promise<void> {
+  const message = `${input.why}, mas o banco diz que ${input.detail}. A cobrança não foi cancelada: a baixa sai pela conciliação diária ou por «Conferir pagamento no banco». ${input.decide}`;
+  const where = `${billingLabel(billing)} · ${contract.number}`;
+  await emitEvent({
+    type: "note.added",
+    actor,
+    clientId: billing.clientId,
+    entity: { type: "billing", id: billing.id },
+    title: `Cobrança mantida, boleto pago no banco: ${where}`,
+    description: message,
+    department: "financeiro",
+    payload: { billingId: billing.id, contractId: contract.id, bankPayment: "cancelamento_recusado" },
+    timeline: false,
+  });
+  await notifyFinance(billing, contract, { title: `Boleto pago, cobrança mantida: ${where}`, body: message, key: `boleto_pago_mantido_${billing.id}_${input.key}` });
+}
+
 /**
  * Cancela a cobrança no provedor quando ele está conectado e a cobrança foi emitida lá (`externalId`). Falha do
- * provedor NÃO impede o cancelamento local: devolve a nota do erro para ficar registrada no evento.
+ * provedor NÃO impede o cancelamento local: devolve a nota do erro para ficar registrada no evento. Boleto já pago
+ * (ou com pagamento em processamento) volta em `alreadyPaid`: quem chama NÃO cancela a cobrança (2b-2c-2c).
  */
-export async function cancelChargeAtProvider(billing: Billing): Promise<string | undefined> {
-  if (!billing.externalId || !billingProviderConnected()) return undefined;
+export async function cancelChargeAtProvider(billing: Billing): Promise<ProviderCancelOutcome> {
+  if (!billing.externalId || !billingProviderConnected()) return {};
   try {
     const r = await getBillingProvider().cancelCharge(billing);
-    return r.ok ? `cancelada também no provedor (${r.message ?? billing.provider ?? "provedor"})` : `falha ao cancelar no provedor: ${r.message ?? "sem detalhe"} — cancele manualmente no provedor`;
+    if (r.alreadyPaid) return { alreadyPaid: r.message ?? "o provedor diz que o cliente já pagou esta cobrança" };
+    return { note: r.ok ? `cancelada também no provedor (${r.message ?? billing.provider ?? "provedor"})` : `falha ao cancelar no provedor: ${r.message ?? "sem detalhe"} — cancele manualmente no provedor` };
   } catch (error) {
-    return `falha ao cancelar no provedor: ${error instanceof Error ? error.message : String(error)} — cancele manualmente no provedor`;
+    return { note: `falha ao cancelar no provedor: ${error instanceof Error ? error.message : String(error)} — cancele manualmente no provedor` };
   }
 }
 
@@ -2345,12 +2386,15 @@ export interface CancelContractOptions {
 export interface CancelContractResult {
   contract: Contract;
   cancelledBillingIds: string[];
+  /** Em aberto, mas com o boleto já pago no banco (ou pagamento em processamento): NÃO canceladas, ficam para a baixa (2b-2c-2c). */
+  keptPaidBillingIds: string[];
   cancelledProductIds: string[];
 }
 
 /**
  * Cancela o contrato: status "cancelado" com data, motivo e autor; cobranças em aberto/vencidas passam a
- * "cancelada"; tarefas abertas do processo do contrato são canceladas; emite `contract.cancelled`
+ * "cancelada" (menos as de boleto que o cliente já pagou no banco, que ficam para a baixa, com aviso ao Financeiro);
+ * tarefas abertas do processo do contrato são canceladas; emite `contract.cancelled`
  * ({ contractId, reason, cancelledBillingIds }) — ponto de entrada para os efeitos em comissões (etapa 2).
  *
  * Pelo Financeiro só antes da liberação (a venda não se concretizou): produtos do cliente ainda em implantação
@@ -2379,16 +2423,29 @@ export async function cancelContract(input: { contractId: string; reason: string
   if (!sendAtWrite.signedAt) await cancelClicksignSend(contract, sendAtWrite, actor, "O contrato foi cancelado.");
 
   // Cobranças em aberto/vencidas deixam de ser devidas (pagas ficam como estão). Emitidas no provedor conectado
-  // são canceladas lá também (falha do provedor não impede o cancelamento local: fica na nota do evento).
+  // são canceladas lá também (falha do provedor não impede o cancelamento local: fica na nota do evento). Boleto que
+  // o cliente já pagou no banco NÃO é cancelado: a cobrança fica em aberto para a baixa (2b-2c-2c).
   const open = billings.filter((b) => b.status === "aberta" || b.status === "vencida");
   const stamp = nowIso();
   const providerNotes: string[] = [];
+  const toCancel: Billing[] = [];
+  const keptPaid: { billing: Billing; detail: string }[] = [];
   for (const b of open) {
-    const note = await cancelChargeAtProvider(b);
-    if (note) providerNotes.push(`${TYPE_LABEL[b.type]}${b.installment ? ` ${b.installment}` : ""}: ${note}`);
+    const r = await cancelChargeAtProvider(b);
+    if (r.alreadyPaid) {
+      keptPaid.push({ billing: b, detail: r.alreadyPaid });
+      providerNotes.push(`${billingLabel(b)}: não cancelada, ${r.alreadyPaid}`);
+      continue;
+    }
+    toCancel.push(b);
+    if (r.note) providerNotes.push(`${billingLabel(b)}: ${r.note}`);
   }
-  await batchSet(open.map((b) => ({ collection: COLLECTIONS.billing, id: b.id, data: { ...billingCancellationPatch(b, actor, `Contrato ${contract.number} cancelado: ${reason}`, stamp), updatedAt: stamp }, merge: true })));
-  const cancelledBillingIds = open.map((b) => b.id);
+  await batchSet(toCancel.map((b) => ({ collection: COLLECTIONS.billing, id: b.id, data: { ...billingCancellationPatch(b, actor, `Contrato ${contract.number} cancelado: ${reason}`, stamp), updatedAt: stamp }, merge: true })));
+  const cancelledBillingIds = toCancel.map((b) => b.id);
+  const keptPaidBillingIds = keptPaid.map(({ billing }) => billing.id);
+  for (const { billing, detail } of keptPaid) {
+    await recordKeptPaidBilling(billing, contract, { why: `O contrato ${contract.number} foi cancelado`, detail, decide: "Confira se o valor deve ser devolvido ao cliente.", key: "contrato" }, actor);
+  }
   if (providerNotes.length > 0) {
     await emitEvent({
       type: "note.added",
@@ -2420,7 +2477,7 @@ export async function cancelContract(input: { contractId: string; reason: string
     }
   }
 
-  const openAmount = open.reduce((s, b) => s + b.amount, 0);
+  const openAmount = toCancel.reduce((s, b) => s + b.amount, 0);
   const opp = contract.opportunityId ? await getById<Opportunity>(COLLECTIONS.opportunities, contract.opportunityId) : null;
   const sellerId = contract.sellerId ?? opp?.ownerId;
   const event = await emitEvent({
@@ -2429,12 +2486,20 @@ export async function cancelContract(input: { contractId: string; reason: string
     clientId: contract.clientId,
     entity: { type: "contract", id: contract.id },
     title: `Contrato ${contract.number} cancelado`,
-    description: [reason, cancelledBillingIds.length > 0 ? `${cancelledBillingIds.length} cobrança(s) em aberto cancelada(s) (${formatCurrency(openAmount)})` : "sem cobranças em aberto", source === "churn" ? "cancelamento do cliente registrado pelo CS" : null].filter(Boolean).join(" · "),
+    description: [
+      reason,
+      cancelledBillingIds.length > 0 ? `${cancelledBillingIds.length} cobrança(s) em aberto cancelada(s) (${formatCurrency(openAmount)})` : keptPaid.length > 0 ? null : "sem cobranças em aberto",
+      keptPaid.length > 0 ? `${keptPaid.length} cobrança(s) com o boleto já pago no banco ficaram em aberto para a baixa` : null,
+      source === "churn" ? "cancelamento do cliente registrado pelo CS" : null,
+    ]
+      .filter(Boolean)
+      .join(" · "),
     department: "financeiro",
     payload: {
       contractId: contract.id,
       reason,
       cancelledBillingIds,
+      ...(keptPaidBillingIds.length > 0 ? { keptPaidBillingIds } : {}),
       cancelledProductIds,
       previousStatus: contract.status,
       source,
@@ -2457,7 +2522,7 @@ export async function cancelContract(input: { contractId: string; reason: string
     entity: { type: "contract", id: contract.id },
     eventId: event.id,
   });
-  return { contract: { ...contract, ...patch }, cancelledBillingIds, cancelledProductIds };
+  return { contract: { ...contract, ...patch }, cancelledBillingIds, keptPaidBillingIds, cancelledProductIds };
 }
 
 // ---------------------------------------------------------------------------

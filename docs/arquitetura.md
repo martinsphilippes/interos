@@ -204,7 +204,10 @@ export async function createTask(input: unknown): Promise<ActionResult<{ id: str
   com a cobrança já gravada e reservada — uma emissão por vez), `emissionLeadDays?` (dias antes do vencimento em que o
   boleto vai ao banco; padrão 20), `getChargeStatus`/`getChargeDetail?` (conciliação; o detalhe traz também a multa e
   os juros do boleto), `listPayments?` (cobranças pagas num período: a conciliação diária numa chamada só), `cancelCharge` (em
-  `cancelBilling`/`cancelContract`; falha não impede o cancelamento local, fica em nota), `handleWebhook` (valida a
+  `cancelBilling`/`cancelContract` e no aditivo, via `cancelChargeAtProvider`; falha não impede o cancelamento local,
+  fica em nota; `alreadyPaid` — boleto já pago ou com pagamento em processamento — impede: `cancelBilling` recusa, e
+  `cancelContract`/`rebuildFutureBillings` deixam a cobrança em aberto com `recordKeptPaidBilling`, nota e aviso ao
+  Financeiro, para a conciliação dar a baixa), `handleWebhook` (valida a
   assinatura/token PRÓPRIOS do provedor e devolve `payments[] { externalId, eventId, status, paidAmount, paidAt }`).
   A rota `/api/webhooks/cobranca` responde 503 sem provedor e, com ele, chama `applyWebhookPayments` →
   `registerPayment(source: "provedor")`. Depois marque `implemented: true` no catálogo (`status.ts`).

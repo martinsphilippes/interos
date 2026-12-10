@@ -127,7 +127,10 @@ export interface WebhookResult {
 export interface CancelChargeResult {
   ok: boolean;
   message?: string;
-  /** O provedor diz que a cobrança já foi paga (ou tem pagamento em processamento): não cancelar — registrar o pagamento ou esperar a confirmação. */
+  /**
+   * O provedor diz que a cobrança já foi paga (ou tem pagamento em processamento), com o fato em `message`: a cobrança
+   * NÃO é cancelada no INTEROS — a baixa sai pela conciliação ou por «Conferir pagamento no banco» (2b-2c-2c).
+   */
   alreadyPaid?: boolean;
 }
 

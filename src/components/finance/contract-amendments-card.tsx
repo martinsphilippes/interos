@@ -148,7 +148,15 @@ export function ContractAmendmentsCard({ contract, amendments, products, closed,
                       </Button>
                     ) : null}
                     {can.amendmentApply && applyable ? (
-                      <Button size="sm" variant="success" className="h-9 md:h-8" loading={pending} onClick={() => run(() => applyAmendmentAction({ amendmentId: a.id }), (d) => `Aditivo aplicado: contrato v${d.version}${d.billingsRebuilt > 0 ? ` · ${d.billingsRebuilt} cobrança(s) refeita(s)` : ""}${d.billingsCreated > 0 ? ` · ${d.billingsCreated} gerada(s)` : ""}`)}>
+                      <Button size="sm" variant="success" className="h-9 md:h-8" loading={pending} onClick={() =>
+                          run(
+                            () => applyAmendmentAction({ amendmentId: a.id }),
+                            (d) =>
+                              `Aditivo aplicado: contrato v${d.version}${d.billingsRebuilt > 0 ? ` · ${d.billingsRebuilt} cobrança(s) refeita(s)` : ""}${d.billingsCreated > 0 ? ` · ${d.billingsCreated} gerada(s)` : ""}${d.billingsKeptPaid > 0 ? ` · ${d.billingsKeptPaid} mensalidade(s) com o boleto já pago no banco ficaram com o valor antigo (o Financeiro foi avisado)` : ""}`,
+                            undefined,
+                            (d) => (d.billingsKeptPaid > 0 ? "warning" : "success"),
+                          )
+                        }>
                         <CheckCircle2 /> Aplicar
                       </Button>
                     ) : null}
