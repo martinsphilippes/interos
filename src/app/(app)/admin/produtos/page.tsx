@@ -7,6 +7,7 @@ import { loadProductManagement } from "@/server/products/queries";
 import { formatCurrency, formatNumber } from "@/lib/format";
 import { PageContainer } from "@/components/layout/page-container";
 import { PageHeader } from "@/components/ui/page-header";
+import { KpiStrip } from "@/components/ui/kpi-strip";
 import { StatCard } from "@/components/ui/stat-card";
 import { ProductsWorkspace } from "@/components/admin/products-workspace";
 import { ProductsPageTabs } from "@/components/products/products-page-tabs";
@@ -70,12 +71,12 @@ export default async function ProdutosPage({ searchParams }: { searchParams: Sea
       {header}
       <ProductsPageTabs current={tab} visible={visible} />
 
-      <div className="mb-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+      <KpiStrip columns={4}>
         <StatCard label="Ativos" value={formatNumber(active.length)} icon={<PackageCheck />} tone="success" href="/admin/produtos?ativo=1" hint={`${formatNumber(products.length)} no catálogo`} compact />
         <StatCard label="Categorias" value={formatNumber(categories)} icon={<Layers />} tone="info" hint="entre os produtos ativos" compact />
         <StatCard label="Recorrentes" value={formatNumber(recurring.length)} icon={<Repeat />} tone="neutral" hint={recurring.length > 0 ? `mensalidade média ${formatCurrency(avgMonthly)}` : "nenhum produto recorrente"} compact />
-        <StatCard label="Com template de implantação" value={formatNumber(withTemplate)} icon={<Package />} tone={withTemplate < active.length ? "warning" : "success"} hint={`${formatNumber(active.length - withTemplate)} sem template`} compact />
-      </div>
+        <StatCard label="Template de implantação" value={formatNumber(withTemplate)} icon={<Package />} tone={withTemplate < active.length ? "warning" : "success"} hint={`${formatNumber(active.length - withTemplate)} sem template`} compact />
+      </KpiStrip>
 
       <Suspense fallback={null}>
         <ProductsWorkspace products={products} templates={templates} permissions={permissions} />

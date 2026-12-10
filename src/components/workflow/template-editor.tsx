@@ -166,8 +166,9 @@ export function TemplateEditor({ template, versions, instances, slaRuleKeys, can
           <FormField label="Nome" htmlFor="tpl-name" required>
             <Input id="tpl-name" value={name} onChange={(e) => setName(e.target.value)} disabled={pending} />
           </FormField>
+          {/* Várias linhas: a descrição do fluxo não cabia num campo de uma linha e era cortada. */}
           <FormField label="Descrição" htmlFor="tpl-desc">
-            <Input id="tpl-desc" value={description} onChange={(e) => setDescription(e.target.value)} disabled={pending} />
+            <Textarea id="tpl-desc" rows={2} value={description} onChange={(e) => setDescription(e.target.value)} disabled={pending} />
           </FormField>
         </div>
         {versions.length > 1 ? (
@@ -344,13 +345,17 @@ export function TemplateEditor({ template, versions, instances, slaRuleKeys, can
         </ol>
       </section>
 
-      {/* Rodapé fixo */}
-      <div className="sticky bottom-[calc(var(--spacing-mobile-nav)+8px)] z-10 flex flex-col-reverse gap-2 rounded-lg border border-border bg-surface/95 p-3 shadow-pop backdrop-blur md:bottom-4 md:flex-row md:items-center md:justify-between">
+      {/*
+        Rodapé fixo colado na borda de baixo (no celular, logo acima da barra de navegação) e com a largura toda da
+        página: flutuando a alguns pixels da borda, os campos apareciam na faixa por baixo dele. No celular, a folga de
+        baixo deixa o conteúdo livre do "+" da barra de navegação.
+      */}
+      <div className="sticky bottom-[calc(var(--spacing-mobile-nav)+env(safe-area-inset-bottom))] z-10 -mx-4 flex flex-col-reverse gap-2 border-t border-border bg-surface/95 px-4 pb-7 pt-3 shadow-pop backdrop-blur md:bottom-0 md:pb-3 md:-mx-6 md:flex-row md:items-center md:justify-between md:px-6 lg:-mx-8 lg:px-8">
         <p className="flex items-center gap-1.5 text-xs text-muted">
-          {template.published ? <Lock className="size-3.5" /> : null}
+          {template.published ? <Lock className="size-3.5 shrink-0" /> : null}
           {template.published ? "Versão publicada: salvar cria uma nova versão em rascunho." : "Rascunho: salvar atualiza esta versão. Publique para usar em novas jornadas."}
         </p>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
           {!template.published && canPublish ? (
             <Button variant="secondary" disabled={pending || dirty} title={dirty ? "Salve antes de publicar" : undefined} onClick={() => setConfirmPublish(true)}>
               <Rocket /> Publicar v{template.version}

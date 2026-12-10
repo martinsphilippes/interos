@@ -105,7 +105,8 @@ export function SettingsTabs({ tab, values, stored, slaRules, originKeys, intere
         setLocal({ aba: next === firstTab ? null : next });
       }}
     >
-      <TabsList aria-label="Seções de configuração" className="w-full">
+      {/* 13 abas: a partir do iPad elas quebram em mais de uma linha (rolando de lado, só 6 apareciam no iPad deitado). */}
+      <TabsList aria-label="Seções de configuração" className="w-full" wrap>
         {TAB_ITEMS.filter((t) => tabs.includes(t.value)).map((t) => (
           <TabsTrigger key={t.value} value={t.value}>
             {t.icon} {t.label}

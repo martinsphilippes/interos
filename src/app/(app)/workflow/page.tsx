@@ -5,6 +5,7 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { getStepDetail, getWorkflowBoard, listAssignableUsers } from "@/server/workflow/queries";
 import { PageContainer } from "@/components/layout/page-container";
 import { PageHeader } from "@/components/ui/page-header";
+import { KpiStrip } from "@/components/ui/kpi-strip";
 import { StatCard } from "@/components/ui/stat-card";
 import { StepDrawer } from "@/components/workflow/step-drawer";
 import { WorkflowBoard } from "@/components/workflow/workflow-board";
@@ -37,13 +38,13 @@ export default async function WorkflowPage({ searchParams }: { searchParams: Sea
 
       {board ? (
         <>
-          <div className="mb-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
+          <KpiStrip columns={5}>
             <StatCard label="Processos ativos" value={board.summary.active} icon={<GitBranch />} tone="info" href="/workflow" hint="Jornadas em andamento" compact />
             <StatCard label="Etapas comigo" value={board.summary.mine} icon={<UserRound />} tone={board.summary.mine > 0 ? "info" : "neutral"} href="/workflow?mine=1" hint="Sob minha responsabilidade" compact />
             <StatCard label="SLA em risco ou violado" value={board.summary.slaRisk} icon={<Timer />} tone={board.summary.slaRisk > 0 ? "danger" : "success"} href="/workflow?sla=risco" hint="Precisam de ação agora" compact />
             <StatCard label="Aguardando aprovação" value={board.summary.awaitingApproval} icon={<ShieldCheck />} tone={board.summary.awaitingApproval > 0 ? "warning" : "neutral"} href="/workflow?status=aguardando_aprovacao" hint="Gates pendentes de aprovador" compact />
             <StatCard label="Aguardando cliente" value={board.summary.waitingClient} icon={<Hourglass />} tone={board.summary.waitingClient > 0 ? "warning" : "neutral"} href="/workflow?status=aguardando_cliente" hint="SLA pausado por dependência" compact />
-          </div>
+          </KpiStrip>
 
           <WorkflowBoard board={board} users={users} currentUserId={user.id} />
         </>

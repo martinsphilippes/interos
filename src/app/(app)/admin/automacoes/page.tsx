@@ -7,6 +7,7 @@ import { dateKey, formatNumber } from "@/lib/format";
 import { PageContainer } from "@/components/layout/page-container";
 import { PageHeader } from "@/components/ui/page-header";
 import { buttonVariants } from "@/components/ui/button-variants";
+import { KpiStrip } from "@/components/ui/kpi-strip";
 import { SectionTitle } from "@/components/ui/section-title";
 import { StatCard } from "@/components/ui/stat-card";
 import { RulesList } from "@/components/automations/rules-list";
@@ -49,12 +50,12 @@ export default async function AdminAutomacoesPage() {
         }
       />
 
-      <div className="mb-6 grid grid-cols-2 gap-3 lg:grid-cols-4">
+      <KpiStrip columns={showSweeps ? 4 : 3} className="mb-6">
         <StatCard label="Regras ativas" value={`${formatNumber(stats.active)}/${formatNumber(stats.total)}`} icon={<Zap />} tone={stats.active > 0 ? "info" : "neutral"} compact />
         <StatCard label="Execuções em 7 dias" value={formatNumber(stats.runs7d)} icon={<Activity />} tone="neutral" hint="Sucesso e erro (sem as ignoradas)" compact />
         <StatCard label="Erros em 7 dias" value={formatNumber(stats.errors7d)} icon={<AlertTriangle />} tone={stats.errors7d > 0 ? "danger" : "success"} compact />
         {showSweeps ? <StatCard label="Varreduras com erro" value={formatNumber(sweepErrors)} icon={<Timer />} tone={sweepErrors > 0 ? "danger" : "success"} hint={`${sweeps.length} varreduras nativas`} compact /> : null}
-      </div>
+      </KpiStrip>
 
       <section className="mb-8">
         <SectionTitle title="Regras" count={rules.length} description="Ative ou desative direto na lista; clique para editar, testar e ver o histórico." />

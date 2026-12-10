@@ -75,32 +75,34 @@ export function ProductsWorkspace({ products, templates, permissions = { create:
 
   return (
     <div className="flex flex-col gap-3">
-      <div className="flex flex-col gap-2 md:flex-row md:items-center md:justify-between">
-        <div className="flex flex-col gap-2 md:flex-row md:items-center">
-          <SearchInput value={q} onChange={(value) => setLocal({ q: value || null })} debounceMs={200} placeholder="Buscar produto…" className="md:max-w-xs" aria-label="Buscar produtos" />
-          <div className="flex flex-wrap items-center gap-2">
-            <Select size="sm" aria-label="Categoria" value={category} onChange={(e) => setLocal({ categoria: e.target.value || null })} className="w-auto min-w-[160px]">
-              <option value="">Todas as categorias</option>
-              {PRODUCT_CATEGORIES.map((c) => (
-                <option key={c} value={c}>
-                  {PRODUCT_CATEGORY_LABELS[c]}
-                </option>
-              ))}
-            </Select>
-            <Select size="sm" aria-label="Situação" value={active} onChange={(e) => setLocal({ ativo: e.target.value || null })} className="w-auto min-w-[130px]">
-              <option value="">Ativos e inativos</option>
-              <option value="1">Só ativos</option>
-              <option value="0">Só inativos</option>
-            </Select>
-            {filtered ? (
-              <Button variant="link" size="sm" className="h-auto text-xs" onClick={() => setLocal({ q: null, categoria: null, ativo: null })}>
-                <X /> Limpar filtros
-              </Button>
-            ) : null}
-          </div>
+      {/*
+        iPad em pé: busca numa linha, filtros e "Novo produto" na de baixo; a partir do iPad deitado, tudo numa linha só
+        (a busca encolhe até 10rem). Com largura em % a busca ocupava o espaço dos filtros, que ficavam empilhados.
+      */}
+      <div className="flex flex-col gap-2 md:flex-row md:flex-wrap md:items-center">
+        <SearchInput value={q} onChange={(value) => setLocal({ q: value || null })} debounceMs={200} placeholder="Buscar produto…" className="lg:min-w-40 lg:max-w-xs lg:flex-1" aria-label="Buscar produtos" />
+        <div className="flex flex-wrap items-center gap-2 md:contents">
+          <Select size="sm" aria-label="Categoria" value={category} onChange={(e) => setLocal({ categoria: e.target.value || null })} className="w-auto min-w-[160px]">
+            <option value="">Todas as categorias</option>
+            {PRODUCT_CATEGORIES.map((c) => (
+              <option key={c} value={c}>
+                {PRODUCT_CATEGORY_LABELS[c]}
+              </option>
+            ))}
+          </Select>
+          <Select size="sm" aria-label="Situação" value={active} onChange={(e) => setLocal({ ativo: e.target.value || null })} className="w-auto min-w-[130px]">
+            <option value="">Ativos e inativos</option>
+            <option value="1">Só ativos</option>
+            <option value="0">Só inativos</option>
+          </Select>
+          {filtered ? (
+            <Button variant="link" size="sm" className="h-auto text-xs" onClick={() => setLocal({ q: null, categoria: null, ativo: null })}>
+              <X /> Limpar filtros
+            </Button>
+          ) : null}
         </div>
         {permissions.create ? (
-          <Button onClick={() => setDrawer({ mode: "new" })}>
+          <Button className="md:ml-auto" onClick={() => setDrawer({ mode: "new" })}>
             <Plus /> Novo produto
           </Button>
         ) : null}
@@ -127,22 +129,31 @@ export function ProductsWorkspace({ products, templates, permissions = { create:
         </Card>
       ) : (
         <>
-          {/* Desktop */}
+          {/*
+            Desktop: colunas por largura. Sempre à vista: ordem, produto, mensalidade, ativo e ações (fixa à direita).
+            iPad deitado soma categoria e setup; o computador, hardware e comissão; cobrança e implantação só em telas
+            largas. Categoria e cobrança escondidas aparecem em linha menor na célula do produto.
+          */}
           <Card className="hidden overflow-hidden md:block">
-            <Table className="min-w-[1180px]">
+            <Table stickyEnd className="min-w-0">
               <TableHeader>
                 <TableRow>
                   <TableHead className="w-[72px]">Ordem</TableHead>
                   <TableHead>Produto</TableHead>
-                  <TableHead>Categoria</TableHead>
-                  <TableHead className="text-right">Setup</TableHead>
+                  <TableHead className="hidden lg:table-cell">Categoria</TableHead>
+                  <TableHead className="hidden text-right lg:table-cell">Setup</TableHead>
                   <TableHead className="text-right">Mensal</TableHead>
-                  <TableHead className="text-right">Hardware</TableHead>
-                  <TableHead>Cobrança</TableHead>
-                  <TableHead>Comissão (setup / rec. / hw)</TableHead>
-                  <TableHead>Implantação</TableHead>
+                  <TableHead className="hidden text-right xl:table-cell">Hardware</TableHead>
+                  <TableHead className="hidden 2xl:table-cell">Cobrança</TableHead>
+                  <TableHead className="hidden xl:table-cell">
+                    Comissão
+                    <span className="block text-[11px] font-normal leading-tight text-muted-light">setup / rec. / hw</span>
+                  </TableHead>
+                  <TableHead className="hidden 2xl:table-cell">Implantação</TableHead>
                   <TableHead>Ativo</TableHead>
-                  <TableHead className="text-right">Ações</TableHead>
+                  <TableHead sticky="end" className="text-right">
+                    Ações
+                  </TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -163,25 +174,30 @@ export function ProductsWorkspace({ products, templates, permissions = { create:
                         ) : null}
                       </div>
                     </TableCell>
-                    <TableCell className="max-w-[280px]">
-                      <button type="button" onClick={() => setDrawer({ mode: "edit", id: p.id })} className="block w-full min-w-0 max-w-[280px] text-left">
+                    <TableCell className="max-w-[260px]">
+                      <button type="button" onClick={() => setDrawer({ mode: "edit", id: p.id })} className="block w-full min-w-0 max-w-[260px] text-left">
                         <span className="block truncate font-medium text-foreground">{p.name}</span>
                         {p.description ? <span className="block truncate text-xs text-muted">{p.description}</span> : null}
+                        <span className="block truncate text-xs text-muted 2xl:hidden">
+                          <span className="lg:hidden">{PRODUCT_CATEGORY_LABELS[p.category]} · </span>
+                          {BILLING_TYPE_LABELS[p.billingType]}
+                        </span>
                       </button>
                     </TableCell>
-                    <TableCell>
+                    <TableCell className="hidden lg:table-cell">
                       <Badge variant="outline" size="sm">
                         {PRODUCT_CATEGORY_LABELS[p.category]}
                       </Badge>
                     </TableCell>
-                    <TableCell className="whitespace-nowrap text-right tabular-nums">{formatCurrency(p.setupPrice)}</TableCell>
+                    <TableCell className="hidden whitespace-nowrap text-right tabular-nums lg:table-cell">{formatCurrency(p.setupPrice)}</TableCell>
                     <TableCell className="whitespace-nowrap text-right tabular-nums">{formatCurrency(p.monthlyPrice)}</TableCell>
-                    <TableCell className="whitespace-nowrap text-right tabular-nums">{formatCurrency(p.hardwarePrice)}</TableCell>
-                    <TableCell className="whitespace-nowrap">{BILLING_TYPE_LABELS[p.billingType]}</TableCell>
-                    <TableCell className="whitespace-nowrap tabular-nums text-muted">
-                      {pct(p.commission.setupPct)} / {pct(p.commission.recurringPct)} <span className="text-muted-light">(parc. {p.commission.recurringReleaseInstallment})</span> / {pct(p.commission.hardwarePct)}
+                    <TableCell className="hidden whitespace-nowrap text-right tabular-nums xl:table-cell">{formatCurrency(p.hardwarePrice)}</TableCell>
+                    <TableCell className="hidden whitespace-nowrap 2xl:table-cell">{BILLING_TYPE_LABELS[p.billingType]}</TableCell>
+                    <TableCell className="hidden whitespace-nowrap tabular-nums text-muted xl:table-cell">
+                      {pct(p.commission.setupPct)} / {pct(p.commission.recurringPct)} / {pct(p.commission.hardwarePct)}
+                      <span className="block text-xs text-muted-light">liberação na parc. {p.commission.recurringReleaseInstallment}</span>
                     </TableCell>
-                    <TableCell className="max-w-[200px]">
+                    <TableCell className="hidden max-w-[200px] 2xl:table-cell">
                       {p.templateName ? (
                         <span className="block truncate">
                           {p.templateName}
@@ -196,7 +212,7 @@ export function ProductsWorkspace({ products, templates, permissions = { create:
                     <TableCell>
                       <Switch size="sm" checked={p.active} onCheckedChange={(next) => toggle(p.id, next)} disabled={pending || !permissions.toggle} aria-label={p.active ? `Desativar ${p.name}` : `Ativar ${p.name}`} />
                     </TableCell>
-                    <TableCell className="text-right">
+                    <TableCell sticky="end" className="text-right">
                       <Button variant="outline" size="sm" onClick={() => setDrawer({ mode: "edit", id: p.id })}>
                         <Pencil /> {permissions.edit ? "Editar" : "Ver"}
                       </Button>

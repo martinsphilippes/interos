@@ -30,11 +30,12 @@ export function GateDataPanel({ detail, className }: { detail: InstanceDetail; c
             {fields.length === 0 && extra.length === 0 ? (
               <p className="mt-2 text-xs text-muted">Sem campos de gate nesta etapa.</p>
             ) : (
-              <dl className="mt-2 grid gap-x-4 gap-y-1.5 text-sm sm:grid-cols-2">
+              // Valores por extenso (quebram a linha): cortados com reticências, só se liam passando o mouse.
+              <dl className="mt-2 grid grid-cols-1 gap-x-4 gap-y-1.5 text-sm sm:grid-cols-2">
                 {fields.map((f) => (
                   <div key={f.path} className="flex flex-col">
                     <dt className="text-xs text-muted">{f.label}</dt>
-                    <dd className="truncate text-foreground" title={displayGateValue(data[f.path], f.type)}>
+                    <dd className="text-foreground [overflow-wrap:anywhere]" title={displayGateValue(data[f.path], f.type)}>
                       {displayGateValue(data[f.path], f.type)}
                     </dd>
                   </div>
@@ -42,7 +43,7 @@ export function GateDataPanel({ detail, className }: { detail: InstanceDetail; c
                 {extra.map((k) => (
                   <div key={k} className="flex flex-col">
                     <dt className="text-xs text-muted">{k}</dt>
-                    <dd className="truncate text-foreground">{displayGateValue(data[k], "texto")}</dd>
+                    <dd className="text-foreground [overflow-wrap:anywhere]">{displayGateValue(data[k], "texto")}</dd>
                   </div>
                 ))}
               </dl>
