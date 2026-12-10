@@ -182,8 +182,14 @@ export function ChangePasswordButton({ email, save }: { email: string; save: Sav
 export function CreatePasswordScreen({ name, email, save, keep }: { name: string; email: string; save: SavePasswordAction; keep: KeepPasswordAction }) {
   const first = name.trim().split(/\s+/)[0] || name;
   const [keeping, startKeeping] = React.useTransition();
-  // Carga completa: o layout do portal (que mostrava só esta tela) precisa ser montado de novo.
-  const enterPortal = () => window.location.assign(PORTAL_HOME);
+  // Depois de dar certo, os botões ficam travados até o portal carregar (sem um segundo pedido no meio da navegação).
+  const [leaving, setLeaving] = React.useState(false);
+  const [formKey, setFormKey] = React.useState(0);
+  const enterPortal = () => {
+    setLeaving(true);
+    // Carga completa: o layout do portal (que mostrava só esta tela) precisa ser montado de novo.
+    window.location.assign(PORTAL_HOME);
+  };
   const keepCurrent = () =>
     startKeeping(async () => {
       const result = await keep();
@@ -191,15 +197,18 @@ export function CreatePasswordScreen({ name, email, save, keep }: { name: string
         toast.error(result.error);
         return;
       }
+      // Campos limpos antes de sair: o gerenciador de senhas do navegador não oferece guardar uma senha que não foi gravada.
+      setFormKey((key) => key + 1);
       enterPortal();
     });
   return (
     <AuthCard title="Crie sua senha" description={`Olá, ${first}! Você entrou com uma senha provisória. Crie uma nova ou continue com ela.`}>
       <PasswordForm
+        key={formKey}
         email={email}
         requireCurrent={false}
         submitLabel="Salvar e continuar"
-        disabled={keeping}
+        disabled={keeping || leaving}
         onSubmit={async (values) => {
           const result = await save(values);
           if (!result.ok) return result.error;
@@ -210,7 +219,7 @@ export function CreatePasswordScreen({ name, email, save, keep }: { name: string
         footer={(submitButton, saving) => (
           <div className="flex flex-col gap-3">
             <div className="[&>button]:h-12 [&>button]:w-full [&>button]:rounded-xl [&>button]:text-base">{submitButton}</div>
-            <Button type="button" variant="ghost" className="self-center" loading={keeping} disabled={saving} onClick={keepCurrent}>
+            <Button type="button" variant="ghost" className="self-center" loading={keeping} disabled={saving || leaving} onClick={keepCurrent}>
               Continuar com a senha atual
             </Button>
             <p className="text-center text-xs text-muted">Login: {email}</p>

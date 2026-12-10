@@ -26,7 +26,7 @@ export const EXEMPTIONS = [
   {
     target: "src/app/(contador)/portal-contador/criar-senha/page.tsx",
     kind: "page",
-    reason: "Portal do Contador: destino das páginas enquanto a senha provisória não foi trocada (requirePortalScreen redireciona para cá). Exige a sessão do parceiro (requirePartner) e não lê dado; o layout mostra só \"Crie sua senha\" e a única ação liberada é savePortalPasswordAction (contador.perfil.senha). Sem troca pendente, volta ao início.",
+    reason: "Portal do Contador: destino das páginas enquanto a senha provisória não foi trocada (requirePortalScreen redireciona para cá). Exige a sessão do parceiro (requirePartner) e não lê dado; o layout mostra só \"Crie sua senha\" e as únicas ações liberadas são savePortalPasswordAction e keepPortalPasswordAction (contador.perfil.senha). Sem troca pendente, volta ao início.",
   },
   {
     target: "src/app/(auth)/ativar-conta/page.tsx",

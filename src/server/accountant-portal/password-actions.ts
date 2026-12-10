@@ -17,10 +17,12 @@ export async function savePortalPasswordAction(input: unknown): Promise<ActionRe
   try {
     const ctx = await requirePortalPermission("contador.perfil.senha");
     const data = passwordSchema.parse(input);
-    await changeOwnPartnerPassword(ctx.user, ctx.office, data, { issuedAtMs: ctx.issuedAtMs });
+    const outcome = await changeOwnPartnerPassword(ctx.user, ctx.office, data, { issuedAtMs: ctx.issuedAtMs });
     // Gravar a senha encerrou todas as sessões da pessoa, inclusive esta: o cookie deste navegador é reemitido (hora de
-    // agora, depois do corte) para ela seguir sem entrar de novo. As outras sessões continuam encerradas.
-    await createPartnerSession(ctx.user.id, ctx.office.id, { via: ctx.via, remember: ctx.remember });
+    // agora, depois do corte) para ela seguir sem entrar de novo. As outras sessões continuam encerradas. Quem só repetiu
+    // a provisória não encerrou nada e segue com o cookie que já tem: reemitir faria valer de novo uma sessão cortada no
+    // meio do pedido (a Intercert definindo outra provisória).
+    if (outcome === "changed") await createPartnerSession(ctx.user.id, ctx.office.id, { via: ctx.via, remember: ctx.remember });
     return { ok: true, data: null };
   } catch (error) {
     return failAction(error, "Não foi possível salvar a senha", "portal-contador");

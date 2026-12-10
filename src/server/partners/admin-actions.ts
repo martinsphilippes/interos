@@ -128,8 +128,9 @@ export async function resendPartnerInviteAction(input: unknown): Promise<ActionR
 }
 
 /**
- * Senha provisória da pessoa (primeiro acesso sem e-mail): a Intercert entrega a senha à pessoa, que cria a própria no
- * primeiro acesso. As regras (equipe, pessoa ativa, troca obrigatória, sessões encerradas) ficam no serviço.
+ * Senha provisória da pessoa (primeiro acesso sem e-mail): a Intercert entrega a senha à pessoa, que no primeiro acesso
+ * cria a própria ou segue com esta. As regras (equipe, pessoa ativa, troca obrigatória, sessões encerradas) ficam no
+ * serviço.
  */
 export async function setPartnerMemberPasswordAction(input: unknown): Promise<ActionResult<null>> {
   try {

@@ -2,8 +2,9 @@
  * Portal do Contador — senha sem e-mail, no banco (npm run test:db):
  * - a Intercert define a senha provisória: grava no login (Supabase Auth), liga a troca obrigatória, encerra as sessões
  *   da pessoa e registra o evento (sem a senha); recusa senha curta e quem não está na equipe;
- * - primeiro acesso: enquanto a provisória não é trocada, só a criação da senha passa (ações e APIs do portal recusam);
- *   a provisória não serve como nova; ao criar, a troca obrigatória sai e este navegador segue com o cookie reemitido;
+ * - primeiro acesso: enquanto a provisória está pendente, só criar a senha ou seguir com a provisória passa (ações e APIs
+ *   do portal recusam); ao criar, a troca obrigatória sai e este navegador segue com o cookie reemitido; ao seguir com a
+ *   provisória (botão ou repetindo-a), nada é gravado, nenhuma sessão cai e o cookie não é reemitido;
  * - Perfil e segurança: troca direta exige a senha atual correta e uma nova diferente; as outras sessões caem.
  * A conferência da senha no Supabase Auth (checkPassword) é simulada contra o próprio auth.users do banco de teste.
  */
@@ -231,13 +232,34 @@ describe("primeiro acesso: seguir com a senha provisória", () => {
     expect(kept).toHaveLength(1);
     expect(kept[0]).toMatchObject({ payload: { partnerUserId: pu } });
     expect(JSON.stringify(kept)).not.toContain("Provisoria9");
+
+    // Outra aba ainda em "Crie sua senha": salvar sem a senha atual explica o que fazer (e não troca nada).
+    expect(await passwordActions.savePortalPasswordAction({ password: "NovaSenha789" })).toEqual({ ok: false, error: expect.stringContaining("Sua senha já está definida.") });
+    expect(await passwordIs(pu, "Provisoria9")).toBe(true);
+    // Depois, a troca em Perfil e segurança usa a provisória como senha atual.
+    expect(await passwordActions.savePortalPasswordAction({ password: "NovaSenha789", currentPassword: "Provisoria9" })).toEqual({ ok: true, data: null });
+    expect(await passwordIs(pu, "NovaSenha789")).toBe(true);
+  });
+
+  it("se a Intercert definiu outra provisória no meio do pedido, não desliga a troca obrigatória da nova", async () => {
+    const { office, pu } = await activeOffice("Teta Senha", 48);
+    await service.setPartnerMemberPassword(office.id, pu, "Provisoria9", ADMIN);
+    const stale = (await person(pu))!;
+    const issuedAtMs = Date.now();
+    await service.setPartnerMemberPassword(office.id, pu, "OutraProvisoria8", ADMIN);
+    await expect(service.keepProvisionalPartnerPassword(stale, office, { issuedAtMs })).rejects.toThrow("Entre de novo com a senha provisória para continuar.");
+    expect((await person(pu))?.mustChangePassword).toBe(true);
+    expect((await eventsOf(office.id)).some((e) => e.type === "partner.password_kept")).toBe(false);
   });
 
   it("digitar a própria senha provisória em \"Crie sua senha\" também segue com ela, sem gravar senha", async () => {
     const { office, pu } = await activeOffice("Eta Senha", 47);
     await service.setPartnerMemberPassword(office.id, pu, "Provisoria9", ADMIN);
     signIn(pu, office.id);
+    const cookie = jar.get(token.PARTNER_SESSION_COOKIE);
     expect(await passwordActions.savePortalPasswordAction({ password: "Provisoria9" })).toEqual({ ok: true, data: null });
+    // Nada foi encerrado: segue o mesmo cookie (reemitir faria valer uma sessão cortada no meio do pedido).
+    expect(jar.get(token.PARTNER_SESSION_COOKIE)).toBe(cookie);
     expect(await passwordIs(pu, "Provisoria9")).toBe(true);
     expect((await person(pu))?.mustChangePassword).toBe(false);
     expect((await sessionActions.getCurrentPartner())?.user.id).toBe(pu);
@@ -255,7 +277,7 @@ describe("troca de senha em Perfil e segurança", () => {
     expect((await passwordActions.savePortalPasswordAction({ password: "MinhaSenha123" })).ok).toBe(true);
 
     const otherDevice = token.encodePartnerSession(pu, office.id, "auth", Date.now() - 1_000, false);
-    expect(await passwordActions.savePortalPasswordAction({ password: "OutraSenha456" })).toEqual({ ok: false, error: "Informe a senha atual." });
+    expect(await passwordActions.savePortalPasswordAction({ password: "OutraSenha456" })).toEqual({ ok: false, error: expect.stringContaining("Sua senha já está definida.") });
     expect(await passwordActions.savePortalPasswordAction({ password: "OutraSenha456", currentPassword: "errada-123" })).toEqual({ ok: false, error: "Senha atual incorreta." });
     expect(await passwordActions.savePortalPasswordAction({ password: "MinhaSenha123", currentPassword: "MinhaSenha123" })).toEqual({ ok: false, error: "A nova senha precisa ser diferente da atual." });
     expect(await passwordActions.savePortalPasswordAction({ password: "OutraSenha456", currentPassword: "MinhaSenha123" })).toEqual({ ok: true, data: null });

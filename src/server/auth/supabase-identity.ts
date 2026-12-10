@@ -84,8 +84,9 @@ export type PasswordCheck = "confere" | "nao-confere" | "limite" | "indisponivel
 
 /**
  * Confere e-mail e senha no próprio Supabase Auth (POST /auth/v1/token, grant password), sem guardar nada: a sessão que
- * o Supabase abre na conferência não é usada e cai quando a senha nova é gravada (interos.auth_update_user encerra as
- * sessões da pessoa). Senha nunca vai para log.
+ * o Supabase abre na conferência não é usada (os tokens nem são lidos) e cai quando a senha nova é gravada
+ * (interos.auth_update_user encerra as sessões da pessoa); quando a pessoa só repete a provisória, nada é gravado e ela
+ * expira sozinha. Senha nunca vai para log.
  */
 export async function checkPassword(email: string, password: string): Promise<PasswordCheck> {
   const { url, publishableKey } = getSupabaseConfig();
