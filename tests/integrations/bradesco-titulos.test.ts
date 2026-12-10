@@ -28,7 +28,7 @@ import {
   writeOffConfirmed,
   type TitleConsultation,
 } from "@/domain/bradesco-titulos";
-import { bradescoTitleRef, chargeDetailFromConsultation, consultBradescoTitle, listBradescoPaidTitles, writeOffBradescoTitle } from "@/server/integrations/bradesco/charge";
+import { bradescoTitleRef, chargeDetailFromConsultation, consultBradescoTitle, lateChargesOf, listBradescoPaidTitles, providerPaymentsFromTitles, writeOffBradescoTitle } from "@/server/integrations/bradesco/charge";
 import { BradescoError, BradescoUncertainError } from "@/server/integrations/bradesco/client";
 import type { CobrancaDeps } from "@/server/integrations/bradesco/cobranca";
 
@@ -277,6 +277,30 @@ describe("Adaptador do Bradesco (sem rede): consulta, baixa e lista de pagos", (
     expect(chargeDetailFromConsultation(title({ statusCode: 2, situation: "processando", paidCents: 100 }))).toMatchObject({ status: "pendente" });
     expect(chargeDetailFromConsultation(title({ statusCode: 57, situation: "baixado" })).status).toBe("cancelado");
     expect(chargeDetailFromConsultation(title({ statusCode: 58, situation: "verificar" })).status).toBe("desconhecido");
+  });
+
+  it("lista de pagos → pagamentos do provedor (2b-2c-2): o nosso número é o id da cobrança e do pagamento; o boleto repetido entra uma vez", () => {
+    // Só a multa e os juros saem dos dados do contrato de cobrança.
+    const charges = lateChargesOf({ ...COLLECTION, finePct: 2, interestMonthPct: 1 });
+    expect(charges).toEqual({ finePct: 2, interestMonthPct: 1 });
+    const r = providerPaymentsFromTitles({
+      titles: [
+        { nossoNumero: "00970021236", paidCents: 6150, paidAt: "2026-12-09", amountCents: 6000, viaPix: true },
+        { nossoNumero: "00970021236", paidCents: 6150, paidAt: "2026-12-09", viaPix: false, paymentSequence: 2 },
+        { nossoNumero: "00000000001", viaPix: false },
+      ],
+      complete: false,
+      charges,
+    });
+    expect(r).toEqual({
+      payments: [
+        { externalId: "00970021236", externalPaymentId: "00970021236", paidAmount: 61.5, paidAt: "2026-12-09" },
+        // Sem valor e data: a conciliação usa o valor da cobrança e o dia de hoje.
+        { externalId: "00000000001", externalPaymentId: "00000000001" },
+      ],
+      complete: false,
+      charges,
+    });
   });
 
   it("consulta: manda o pedido montado com o nosso número da cobrança", async () => {

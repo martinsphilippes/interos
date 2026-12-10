@@ -18,7 +18,10 @@ import "server-only";
  * - consulta (`getBradescoChargeDetail`): situação no banco e, quando pago, valor e data do pagamento;
  * - baixa (`cancelBradescoCharge`, código 57): o banco impede o pagamento na hora; recusa ou falta de resposta é
  *   conferida pela consulta (já pago → não cancelar; já baixado → ok);
- * - lista de pagos (`listBradescoPayments`): os boletos pagos num período, para a conciliação diária.
+ * - lista de pagos (`listBradescoPayments`): os boletos pagos num período, para a conciliação diária;
+ *   `listBradescoProviderPayments` entrega no formato do `BillingProvider.listPayments` (2b-2c-2).
+ * A consulta e a lista levam a multa e os juros do contrato de cobrança: a conciliação só aceita o valor pago dentro
+ * da faixa que o boleto aceita (regra D-a, src/domain/bank-payment.ts).
  */
 import { getById } from "@/server/db";
 import { dateKey, formatCurrency, formatDateKey } from "@/lib/format";
@@ -43,8 +46,9 @@ import {
   type TitleRef,
   type TitleWriteOff,
 } from "@/domain/bradesco-titulos";
+import type { LateCharges } from "@/domain/bank-payment";
 import { addDaysKey } from "@/domain/readjustment";
-import { ChargeUncertainError, type CancelChargeResult, type ChargeDetail, type ChargeResult } from "@/server/integrations/billing-provider";
+import { ChargeUncertainError, type CancelChargeResult, type ChargeDetail, type ChargeResult, type ProviderPaymentList } from "@/server/integrations/billing-provider";
 import { BradescoError, BradescoUncertainError } from "./client";
 import { consultTitle, listPaidTitles, registerBoleto, writeOffTitle, type CobrancaDeps } from "./cobranca";
 import { bradescoCobrancaDeps, bradescoEnvironment, getBradescoIntegration } from "./store";
@@ -250,11 +254,14 @@ export async function listBradescoPaidTitles(
   return (deps.list ?? listPaidTitles)(deps.cobranca, (previousPage) => JSON.stringify(buildPaidListPayload({ collection: settings, paidFrom: range.from, paidTo: to, previousPage })));
 }
 
+/** Multa e juros do contrato de cobrança (os mesmos que vão em cada boleto). */
+export const lateChargesOf = (settings: Pick<BankCollectionSettings, "finePct" | "interestMonthPct">): LateCharges => ({ finePct: settings.finePct, interestMonthPct: settings.interestMonthPct });
+
 /** Situação do boleto da cobrança no Bradesco (contrato de `BillingProvider.getChargeDetail`), só em produção. */
 export async function getBradescoChargeDetail(billing: Billing, deps: { cobranca?: CobrancaDeps; consult?: Consult } = {}): Promise<ChargeDetail> {
   const settings = await productionCollection("A consulta dos boletos das cobranças");
   const title = await consultBradescoTitle(billing, settings, { cobranca: deps.cobranca ?? (await bradescoCobrancaDeps("producao")), ...(deps.consult ? { consult: deps.consult } : {}) });
-  return chargeDetailFromConsultation(title);
+  return { ...chargeDetailFromConsultation(title), charges: lateChargesOf(settings) };
 }
 
 /** Baixa do boleto da cobrança no Bradesco (contrato de `BillingProvider.cancelCharge`), só em produção. */
@@ -264,7 +271,34 @@ export async function cancelBradescoCharge(billing: Billing, deps: { cobranca?: 
 }
 
 /** Boletos pagos no Bradesco num período de pagamento (`aaaa-mm-dd`), para a conciliação, só em produção. */
-export async function listBradescoPayments(range: { from: string; to: string }, now: Date = new Date(), deps: { cobranca?: CobrancaDeps; list?: ListPaid } = {}): Promise<{ titles: PaidTitle[]; complete: boolean }> {
+export async function listBradescoPayments(range: { from: string; to: string }, now: Date = new Date(), deps: { cobranca?: CobrancaDeps; list?: ListPaid } = {}): Promise<{ titles: PaidTitle[]; complete: boolean; charges: LateCharges }> {
   const settings = await productionCollection("A lista dos boletos pagos");
-  return listBradescoPaidTitles(settings, range, dateKey(now), { cobranca: deps.cobranca ?? (await bradescoCobrancaDeps("producao")), ...(deps.list ? { list: deps.list } : {}) });
+  const list = await listBradescoPaidTitles(settings, range, dateKey(now), { cobranca: deps.cobranca ?? (await bradescoCobrancaDeps("producao")), ...(deps.list ? { list: deps.list } : {}) });
+  return { ...list, charges: lateChargesOf(settings) };
+}
+
+/**
+ * Lista de pagos → pagamentos do provedor (sem banco de dados): o id da cobrança e o do pagamento são o nosso número (11
+ * dígitos, como em `Billing.externalId`), o mesmo da consulta — a baixa pela lista e pela consulta não se repete. O
+ * mesmo boleto repetido na lista (mais de uma sequência de pagamento) entra uma vez, com o primeiro pagamento.
+ */
+export function providerPaymentsFromTitles(list: { titles: PaidTitle[]; complete: boolean; charges?: LateCharges }): ProviderPaymentList {
+  const seen = new Set<string>();
+  const payments: ProviderPaymentList["payments"] = [];
+  for (const t of list.titles) {
+    if (seen.has(t.nossoNumero)) continue;
+    seen.add(t.nossoNumero);
+    payments.push({
+      externalId: t.nossoNumero,
+      externalPaymentId: t.nossoNumero,
+      ...(t.paidCents ? { paidAmount: t.paidCents / 100 } : {}),
+      ...(t.paidAt ? { paidAt: t.paidAt } : {}),
+    });
+  }
+  return { payments, complete: list.complete, ...(list.charges ? { charges: list.charges } : {}) };
+}
+
+/** Contrato de `BillingProvider.listPayments` (2b-2c-2): os boletos pagos no Bradesco no período, só em produção. */
+export async function listBradescoProviderPayments(range: { from: string; to: string }, now: Date = new Date(), deps: { cobranca?: CobrancaDeps; list?: ListPaid } = {}): Promise<ProviderPaymentList> {
+  return providerPaymentsFromTitles(await listBradescoPayments(range, now, deps));
 }

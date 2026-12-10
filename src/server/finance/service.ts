@@ -1647,7 +1647,19 @@ export type PaidBillingResult = Billing & {
   partial?: boolean;
 };
 
-function paymentEventDocId(provider: string, eventId: string): string {
+/** Reserva sem resultado há mais que isso: a tentativa parou no meio (a função caiu) e pode ser refeita. */
+const PAYMENT_EVENT_STALE_MS = 10 * 60_000;
+
+/** O evento já reservado pode ser processado de novo: a tentativa anterior terminou em erro ou parou no meio. */
+export function paymentEventRetryable(event: Pick<PaymentEvent, "result" | "receivedAt">, nowMs: number): boolean {
+  if (event.result === "erro") return true;
+  if (event.result !== undefined) return false;
+  const at = Date.parse(event.receivedAt);
+  return Number.isFinite(at) && nowMs - at > PAYMENT_EVENT_STALE_MS;
+}
+
+/** Id do registro em `payment_events` do evento externo de um provedor (deduplicação da baixa automática). */
+export function paymentEventDocId(provider: string, eventId: string): string {
   return `${provider}_${eventId}`.replace(/[^A-Za-z0-9_.-]/g, "_").slice(0, 300);
 }
 
@@ -1656,7 +1668,9 @@ function paymentEventDocId(provider: string, eventId: string): string {
  * cancelada (duas baixas concorrentes → só uma vence). Origem (`source`): "manual" (tela, com o valor que o
  * humano informou), "provedor" (webhook) ou "conciliacao" (varredura). Para origem externa:
  * - `providerEventId` é reservado em `payment_events` (`<provedor>_<eventId>`, createIfAbsent) ANTES da baixa:
- *   o reenvio do mesmo evento devolve `alreadyProcessed: true` sem erro;
+ *   o reenvio do mesmo evento devolve `alreadyProcessed: true` sem erro — salvo se a tentativa anterior terminou em
+ *   erro ou parou no meio (reserva sem resultado há mais de 10 minutos): aí tenta de novo, senão a falha passageira
+ *   deixaria o cliente que pagou como devedor para sempre; a transação abaixo impede a baixa em dobro;
  * - cobrança já paga com o mesmo `externalPaymentId` também devolve `alreadyProcessed`;
  * - valor recebido abaixo de (valor da cobrança − tolerância do setting `financeiro_baixa`) NÃO baixa: grava
  *   `partialPaidAmount/partialPaidAt`, registra pendência no contrato (ou avisa o Financeiro quando o contrato já
@@ -1685,7 +1699,7 @@ export async function registerPayment(input: RegisterPaymentInput, actor: UserRe
       receivedAt: nowIso(),
       createdBy: actor.id,
     });
-    if (!claim.created) {
+    if (!claim.created && !paymentEventRetryable(claim.doc, Date.now())) {
       const current = await loadBilling(input.billingId);
       return { ...current, alreadyProcessed: true };
     }

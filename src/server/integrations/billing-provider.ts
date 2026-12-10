@@ -17,7 +17,11 @@ import "server-only";
  *   emissionLeadDays?()            → opcional: quantos dias antes do vencimento o boleto vai ao provedor (padrão 20).
  *   getChargeStatus(billing)       → GET do status; usado pela varredura `conciliacao_bancaria`.
  *   getChargeDetail?(billing)      → opcional: status + valor/data do pagamento (conciliação precisa; sem ele a
- *                                    conciliação usa o valor da cobrança e a data de hoje).
+ *                                    conciliação usa o valor da cobrança e a data de hoje) e a multa e os juros do
+ *                                    boleto (a faixa de valor aceito, src/domain/bank-payment.ts).
+ *   listPayments?(range)           → opcional: as cobranças do provedor pagas num período de pagamento, para a
+ *                                    conciliação diária numa chamada só (src/server/finance/bank-payments.ts); sem
+ *                                    ela, a conciliação consulta cobrança por cobrança.
  *   cancelCharge(billing)          → cancela no provedor; chamado por `cancelBilling`/`cancelContract` quando há
  *                                    externalId. Falha do provedor NÃO impede o cancelamento local (fica em nota).
  *   handleWebhook(payload)         → valida o evento (assinatura/token PRÓPRIOS do provedor, além do
@@ -28,6 +32,7 @@ import "server-only";
  * Depois: marcar `implemented: true` no catálogo (./status.ts) e devolver o adaptador em `getBillingProvider()`.
  */
 import { getById } from "@/server/db";
+import type { LateCharges } from "@/domain/bank-payment";
 import { COLLECTIONS, type Billing, type BillingBoleto, type Client } from "@/domain/types";
 import { isConnected } from "./status";
 
@@ -74,6 +79,27 @@ export interface ChargeDetail {
   externalPaymentId?: string;
   /** Situação como o provedor descreve (para quem opera, ex.: "A VENCER / VENCIDO"). */
   providerStatus?: string;
+  /** Multa e juros do boleto depois do vencimento: limitam o valor pago aceito (regra D-a). */
+  charges?: LateCharges;
+}
+
+/** Uma cobrança do provedor paga num período (lista de pagos da conciliação). */
+export interface ProviderPayment {
+  /** Id da cobrança no provedor, no mesmo formato de `Billing.externalId` (no Bradesco, o nosso número). */
+  externalId: string;
+  /** Id do pagamento (deduplicação); no Bradesco, o nosso número, o mesmo da consulta. */
+  externalPaymentId: string;
+  paidAmount?: number;
+  /** Data do pagamento (`AAAA-MM-DD`). */
+  paidAt?: string;
+}
+
+export interface ProviderPaymentList {
+  payments: ProviderPayment[];
+  /** false: a lista parou antes do fim (o resto fica para a próxima conciliação). */
+  complete: boolean;
+  /** Multa e juros dos boletos (regra D-a). */
+  charges?: LateCharges;
 }
 
 /** Pagamento informado por um evento do provedor (webhook). */
@@ -112,6 +138,8 @@ export interface BillingProvider {
   emissionLeadDays?(): Promise<number>;
   getChargeStatus(billing: Billing): Promise<ChargeStatus>;
   getChargeDetail?(billing: Billing): Promise<ChargeDetail>;
+  /** Cobranças pagas entre duas datas de pagamento (`AAAA-MM-DD`). */
+  listPayments?(range: { from: string; to: string }, now?: Date): Promise<ProviderPaymentList>;
   cancelCharge(billing: Billing): Promise<CancelChargeResult>;
   handleWebhook(payload: unknown): Promise<WebhookResult>;
 }

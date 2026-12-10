@@ -202,7 +202,8 @@ export async function createTask(input: unknown): Promise<ActionResult<{ id: str
 - **Contrato do adaptador de cobrança** (`src/server/integrations/billing-provider.ts`, a implementar quando o
   provedor for definido — Asaas, Iugu, banco): `createCharge` (chamado SÓ por `src/server/finance/bank-emission.ts`,
   com a cobrança já gravada e reservada — uma emissão por vez), `emissionLeadDays?` (dias antes do vencimento em que o
-  boleto vai ao banco; padrão 20), `getChargeStatus`/`getChargeDetail?` (conciliação), `cancelCharge` (em
+  boleto vai ao banco; padrão 20), `getChargeStatus`/`getChargeDetail?` (conciliação; o detalhe traz também a multa e
+  os juros do boleto), `listPayments?` (cobranças pagas num período: a conciliação diária numa chamada só), `cancelCharge` (em
   `cancelBilling`/`cancelContract`; falha não impede o cancelamento local, fica em nota), `handleWebhook` (valida a
   assinatura/token PRÓPRIOS do provedor e devolve `payments[] { externalId, eventId, status, paidAmount, paidAt }`).
   A rota `/api/webhooks/cobranca` responde 503 sem provedor e, com ele, chama `applyWebhookPayments` →
@@ -234,8 +235,15 @@ export async function createTask(input: unknown): Promise<ActionResult<{ id: str
   `financeiro_baixa`, só para baixa automática): recebido < cobrança − tolerância → NÃO baixa; grava
   `partialPaidAmount/partialPaidAt`, registra pendência no contrato (ou avisa o Financeiro quando já liberado) e
   devolve `partial: true`. `payment.approved` leva `source`, `externalPaymentId` e `changes` (status/paidAmount/paidAt).
-  Varredura `conciliacao_bancaria`: só age com provedor conectado (`getChargeDetail`/`getChargeStatus` das cobranças
-  abertas com `externalId`); sem provedor fica "ignorada: provedor de cobrança não conectado" em /admin/automacoes.
+  Reserva cuja tentativa terminou em erro, ou parou no meio (sem resultado há mais de 10 minutos), é refeita
+  (`paymentEventRetryable`); a transação impede a baixa em dobro. Varredura `conciliacao_bancaria`
+  (`src/server/finance/bank-payments.ts`, regras puras em `src/domain/bank-payment.ts`): só age com provedor
+  conectado; com `listPayments`, uma chamada traz os pagos desde a emissão do boleto em aberto mais antigo (de 7 a 60
+  dias) e só os emitidos antes disso são consultados um a um (`getChargeDetail`/`getChargeStatus`); sem a lista, ou
+  quando ela falha, todos os abertos com `externalId`, até o prazo da rodada. Valor pago fora da faixa que o boleto
+  aceita → baixa pelo valor da cobrança com aviso; cobrança cancelada ou já paga por outro caminho → só aviso, uma vez
+  (decisões de 10/12/2026, RN12 em `docs/integracao-bradesco.md`). Sem provedor fica "ignorada: provedor de cobrança
+  não conectado" em /admin/automacoes.
 - **Estorno (D22)**: `reversePayment({ billingId, reason })` (requireFinanceOperator, motivo obrigatório): cobrança
   paga volta a `aberta`/`vencida` pela data, `paidAt/paidAmount` limpos e guardados em `reversedPayments[]`, evento
   `payment.reversed` com `changes`. Handler (`src/server/commissions/reversal.ts`): comissão elegível/com título que

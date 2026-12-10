@@ -125,8 +125,8 @@ function stalePatch(current: Billing, message: string, at: string): Record<strin
   };
 }
 
-/** Gestor do Financeiro e responsável financeiro do contrato. */
-async function notifyFinance(billing: Billing, contract: Contract | null, input: { title: string; body: string; key: string; kind?: "atencao" | "critica" }): Promise<void> {
+/** Aviso ao gestor do Financeiro e ao responsável financeiro do contrato (também usado pela baixa automática). */
+export async function notifyFinance(billing: Billing, contract: Contract | null, input: { title: string; body: string; key: string; kind?: "atencao" | "critica" }): Promise<void> {
   const manager = await getDepartmentManager("financeiro");
   const userIds = [manager?.id, contract?.ownerId].filter((id): id is string => Boolean(id));
   if (userIds.length === 0) return;

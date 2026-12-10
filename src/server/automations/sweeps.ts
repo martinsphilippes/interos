@@ -13,7 +13,7 @@ import { emitEvent } from "@/server/events";
 import { notify } from "@/server/notifications";
 import { computeSlaState } from "@/server/sla";
 import { createTaskInternal, nextOccurrenceDueAt } from "@/server/tasks/service";
-import { dateKey, formatDate, formatDateTime } from "@/lib/format";
+import { dateKey, formatDate, formatDateKey, formatDateTime } from "@/lib/format";
 import {
   COLLECTIONS,
   type Client,
@@ -467,15 +467,25 @@ async function contratosAlertas(now: Date): Promise<SweepOutcome> {
   };
 }
 
-/** Conciliação bancária: só age com provedor conectado (senão "ignorada"). */
-async function conciliacaoBancaria(now: Date): Promise<SweepOutcome> {
-  const { reconcileBankPayments } = await import("@/server/finance/alerts");
-  const r = await reconcileBankPayments(now);
+/** Conciliação bancária (src/server/finance/bank-payments.ts): só age com provedor conectado (senão "ignorada"). */
+async function conciliacaoBancaria(now: Date, ctx?: SweepContext): Promise<SweepOutcome> {
+  const { reconcileBankPayments } = await import("@/server/finance/bank-payments");
+  const r = await reconcileBankPayments(now, { deadline: ctx?.deadline });
   if (r.skipped) return { summary: `ignorada: ${r.reason}`, data: { ...r } };
-  return {
-    summary: `${r.checked} cobrança(s) consultada(s) no provedor · ${r.paid} baixada(s) · ${r.alreadyProcessed} já processada(s) · ${r.partial} parcial(is)${r.errors.length ? ` · ${r.errors.length} erro(s)` : ""}`,
-    data: { ...r },
-  };
+  const parts = [
+    r.range ? `${r.listed} pagamento(s) na lista do banco (pagos de ${formatDateKey(r.range.from)} a ${formatDateKey(r.range.to)})${r.incomplete ? ", incompleta" : ""}` : null,
+    r.checked ? `${r.checked} cobrança(s) consultada(s) uma a uma` : null,
+    `${r.paid} baixada(s)`,
+    r.divergent ? `${r.divergent} pelo valor da cobrança (valor do banco fora da faixa)` : null,
+    `${r.alreadyProcessed} já processada(s)`,
+    r.partial ? `${r.partial} parcial(is)` : null,
+    r.cancelledPaid ? `${r.cancelledPaid} de cobrança cancelada (aviso)` : null,
+    r.paidElsewhere ? `${r.paidElsewhere} já paga(s) por outro caminho (aviso)` : null,
+    r.unmatched ? `${r.unmatched} boleto(s) de fora do INTEROS` : null,
+    r.leftForNextRun ? `${r.leftForNextRun} para a próxima rodada` : null,
+    r.errors.length ? `${r.errors.length} erro(s)` : null,
+  ];
+  return { summary: parts.filter(Boolean).join(" · "), data: { ...r, errors: r.errors.slice(0, 20) } };
 }
 
 /** Emissão de boletos no banco (src/server/finance/bank-emission.ts): só com provedor conectado. */

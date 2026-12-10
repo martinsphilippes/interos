@@ -40,7 +40,7 @@ const {
   testBradescoTitleApis,
 } = await import("@/server/integrations/bradesco/store");
 const { BradescoError } = await import("@/server/integrations/bradesco/client");
-const { cancelBradescoCharge, createBradescoCharge, getBradescoChargeDetail, listBradescoPayments } = await import("@/server/integrations/bradesco/charge");
+const { cancelBradescoCharge, createBradescoCharge, getBradescoChargeDetail, listBradescoPayments, listBradescoProviderPayments } = await import("@/server/integrations/bradesco/charge");
 type TokenInput = Parameters<typeof testBradescoConnection>[2] extends ((input: infer I) => unknown) | undefined ? I : never;
 
 const ADMIN = { id: `bra${Date.now().toString(36)}_admin`, name: "Admin Teste" };
@@ -361,7 +361,9 @@ describe("Bradesco: consulta, baixa e lista de pagos (parte 2b-2b, ainda sem lig
       cobranca: fakeDeps,
       consult: async (_d, payload, nosso) => (consulted.push(JSON.parse(payload), nosso), { ...OPEN, statusCode: 61, statusText: "PAGO", situation: "pago", paidCents: 5000, paidAt: "2026-12-08" }),
     });
-    expect(detail).toEqual({ status: "pago", providerStatus: "PAGO", externalPaymentId: "00970021236", paidAmount: 50, paidAt: "2026-12-08" });
+    // Multa e juros do contrato de cobrança vão junto: a baixa confere se o valor pago cabe no que o boleto aceita (2b-2c-2).
+    const CHARGES = { finePct: 2, interestMonthPct: 1 };
+    expect(detail).toEqual({ status: "pago", providerStatus: "PAGO", externalPaymentId: "00970021236", paidAmount: 50, paidAt: "2026-12-08", charges: CHARGES });
     expect(consulted).toEqual([
       { contaProduto: 3860041000, controleCpfCnpjUsuario: 95, cpfCnpjUsuario: 33416079, filialCnpjUsuario: 1, idProduto: 9, nomePersonalizado: "", nossoNumero: 970021236, seqTitulo: 0, status: 0 },
       "00970021236",
@@ -375,10 +377,17 @@ describe("Bradesco: consulta, baixa e lista de pagos (parte 2b-2b, ainda sem lig
     // Período até o fim do mês: a data final para em hoje (09/12/2026).
     const lists: unknown[] = [];
     const listed = await listBradescoPayments({ from: "2026-12-01", to: "2026-12-31" }, now, { cobranca: fakeDeps, list: async (_d, payloadFor) => (lists.push(JSON.parse(payloadFor(0))), { titles: [], complete: true }) });
-    expect(listed).toEqual({ titles: [], complete: true });
+    expect(listed).toEqual({ titles: [], complete: true, charges: CHARGES });
     expect(lists).toEqual([
       { cpfCnpj: BENEFICIARY, produto: 9, negociacao: 3860041000, dataMovimentoDe: 0, dataMovimentoAte: 0, dataPagamentoDe: 1122026, dataPagamentoAte: 9122026, origemPagamento: 0, valorTituloDe: 0, valorTituloAte: 0, paginaAnterior: 0 },
     ]);
+
+    // No formato do provedor de cobrança (2b-2c-2): nosso número como id da cobrança e do pagamento, valor em reais.
+    const payments = await listBradescoProviderPayments({ from: "2026-12-01", to: "2026-12-08" }, now, {
+      cobranca: fakeDeps,
+      list: async () => ({ titles: [{ nossoNumero: "00970021236", paidCents: 5000, paidAt: "2026-12-08", viaPix: false }], complete: false }),
+    });
+    expect(payments).toEqual({ payments: [{ externalId: "00970021236", externalPaymentId: "00970021236", paidAmount: 50, paidAt: "2026-12-08" }], complete: false, charges: CHARGES });
   });
 
   it("teste da consulta, da lista e da baixa: só em homologação e com certificado; manda os exemplos exatos e guarda o resultado para o painel", async () => {
