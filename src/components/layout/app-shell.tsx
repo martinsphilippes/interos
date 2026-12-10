@@ -52,8 +52,9 @@ function writeCollapsed(value: boolean) {
  * recolhida antes da hidratação, sem pulo de layout.
  */
 // Em rem, como os breakpoints md (48rem) e lg (64rem) do Tailwind: com a fonte do navegador fora do padrão (ex.: 20px),
-// uma consulta em px discordaria do CSS e o menu largo ficaria por cima do conteúdo.
-const TABLET_QUERY = "(min-width: 48rem) and (max-width: 63.99rem)";
+// uma consulta em px discordaria do CSS e o menu largo ficaria por cima do conteúdo. Mesma forma das media queries que o
+// Tailwind gera para md:max-lg: ("width < 64rem"), sem faixa morta em larguras fracionárias (zoom).
+const TABLET_QUERY = "(width >= 48rem) and (width < 64rem)";
 function subscribeTablet(listener: () => void) {
   const query = window.matchMedia(TABLET_QUERY);
   query.addEventListener("change", listener);
