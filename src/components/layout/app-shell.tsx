@@ -91,17 +91,32 @@ export function AppShell({ user, sections, mobileNav = [], links, unreadCount, q
   const collapsed = React.useSyncExternalStore(subscribeCollapsed, readCollapsed, () => false);
   const tablet = React.useSyncExternalStore(subscribeTablet, readTablet, () => false);
   const [mobileOpen, setMobileOpen] = React.useState(false);
+  // Espelho do estado para o atalho de teclado (o efeito do atalho não depende de mobileOpen).
+  const mobileOpenRef = React.useRef(mobileOpen);
+  React.useEffect(() => {
+    mobileOpenRef.current = mobileOpen;
+  }, [mobileOpen]);
   const [prevPathname, setPrevPathname] = React.useState(pathname);
 
   const toggleCollapsed = React.useCallback(() => writeCollapsed(!readCollapsed()), []);
   const focus = useFocusMode();
+  // Quem abriu o menu completo por cima (iPad em pé): o foco volta para ele ao fechar.
+  const menuOpenerRef = React.useRef<HTMLElement | null>(null);
+  const openTabletMenu = React.useCallback(() => {
+    menuOpenerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    setMobileOpen(true);
+  }, []);
 
-  // Ctrl+B (⌘B no Mac): recolhe/expande o menu lateral de qualquer tela.
+  // Ctrl+B (⌘B no Mac): recolhe/expande o menu lateral de qualquer tela. No iPad em pé (menu sempre recolhido) abre e
+  // fecha o menu completo por cima, sem mexer na preferência salva.
   React.useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || e.key.toLowerCase() !== "b") return;
       e.preventDefault();
-      toggleCollapsed();
+      if (readTablet()) {
+        if (!mobileOpenRef.current) menuOpenerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+        setMobileOpen((open) => !open);
+      } else toggleCollapsed();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
@@ -125,7 +140,7 @@ export function AppShell({ user, sections, mobileNav = [], links, unreadCount, q
           variant="desktop"
           collapsed={collapsed || tablet}
           tabletRail={!tablet}
-          onToggleCollapsed={tablet ? () => setMobileOpen(true) : toggleCollapsed}
+          onToggleCollapsed={tablet ? openTabletMenu : toggleCollapsed}
           expandLabel={tablet ? "Abrir o menu completo" : undefined}
           className={focus ? "hidden" : "hidden md:flex"}
         />
@@ -134,7 +149,18 @@ export function AppShell({ user, sections, mobileNav = [], links, unreadCount, q
         <DialogPrimitive.Root open={mobileOpen} onOpenChange={setMobileOpen}>
           <DialogPrimitive.Portal>
             <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-overlay backdrop-blur-[3px] animate-fade-in lg:hidden" />
-            <DialogPrimitive.Content className="fixed inset-y-0 left-0 z-50 w-sidebar max-w-[85vw] shadow-drawer animate-slide-in-left focus:outline-none lg:hidden">
+            <DialogPrimitive.Content
+              className="fixed inset-y-0 left-0 z-50 w-sidebar max-w-[85vw] shadow-drawer animate-slide-in-left focus:outline-none lg:hidden"
+              onCloseAutoFocus={(e) => {
+                // Sem DialogPrimitive.Trigger o Radix mandaria o foco para o body; devolve a quem abriu o menu.
+                const opener = menuOpenerRef.current;
+                menuOpenerRef.current = null;
+                if (opener?.isConnected) {
+                  e.preventDefault();
+                  opener.focus();
+                }
+              }}
+            >
               <DialogPrimitive.Title className="sr-only">Menu</DialogPrimitive.Title>
               <DialogPrimitive.Description className="sr-only">Navegação principal do INTEROS.</DialogPrimitive.Description>
               <Sidebar user={user} sections={sections} userLinks={links?.userMenu} variant="drawer" onNavigate={() => setMobileOpen(false)} className="w-full" />

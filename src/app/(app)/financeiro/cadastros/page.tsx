@@ -44,7 +44,16 @@ export default async function FinanceRegistryPage({ searchParams }: { searchPara
         actions={(ws.tab === "centros" || ws.tab === "categorias") && importButton ? importButton : undefined}
       />
 
-      <KpiStrip columns={5} mobileColumns={2}>
+      {/* Quantidade real de cards (cada um depende de uma aba visível): o KpiStrip escolhe as colunas por ela. */}
+      <KpiStrip
+        columns={
+          Math.max(
+            2,
+            Number(ws.visibleTabs.includes("contas")) + Number(ws.visibleTabs.includes("centros")) + 2 * Number(ws.visibleTabs.includes("categorias")) + Number(ws.visibleTabs.includes("indices")),
+          ) as 2 | 3 | 4 | 5
+        }
+        mobileColumns={2}
+      >
         {ws.visibleTabs.includes("contas") ? <StatCard label="Contas ativas" value={ws.counts.accounts} icon={<Landmark />} tone="info" href="/financeiro/cadastros?aba=contas" compact /> : null}
         {ws.visibleTabs.includes("centros") ? <StatCard label="Centros ativos" value={ws.counts.centers} icon={<Target />} tone="secondary" href="/financeiro/cadastros?aba=centros" compact /> : null}
         {ws.visibleTabs.includes("categorias") ? <StatCard label="Categorias ativas" value={ws.counts.categories} hint={`${ws.counts.subcategories} subcategoria(s)`} icon={<Tags />} tone="brand" href="/financeiro/cadastros?aba=categorias" compact /> : null}

@@ -53,7 +53,7 @@ export function PageHeader({ title, description, breadcrumbs, actions, children,
           </div>
           {description ? <p className="mt-1 text-sm text-muted md:text-[15px]">{description}</p> : null}
         </div>
-        {actions ? <div className="flex max-w-full flex-wrap items-center gap-2">{actions}</div> : null}
+        {actions ? <div className="flex max-w-full flex-wrap items-center gap-2 max-md:w-full">{actions}</div> : null}
       </div>
       {children}
     </header>

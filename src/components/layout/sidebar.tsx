@@ -193,7 +193,11 @@ export function Sidebar({ user, sections, userLinks = [], variant = "desktop", c
                         )}
                       >
                         <NavIcon name={item.icon} className={cn("size-[18px] shrink-0", active ? "text-white" : "text-sidebar-muted group-hover/item:text-white")} />
-                        {!isCollapsed ? <span className={cn("flex-1 truncate", rail && "max-lg:sr-only")}>{item.label}</span> : null}
+                        {isCollapsed ? (
+                          <span className="sr-only">{item.label}</span>
+                        ) : (
+                          <span className={cn("flex-1 truncate", rail && "max-lg:sr-only")}>{item.label}</span>
+                        )}
                         {!isCollapsed && soon ? (
                           <span className={cn("size-1.5 shrink-0 rounded-full", active ? "bg-white/70" : "bg-sidebar-muted", rail && "max-lg:hidden")} aria-label={`Em breve (onda ${item.wave})`} />
                         ) : null}

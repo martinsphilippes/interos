@@ -34,7 +34,10 @@ export interface StatCardProps {
  * variação "↑ 12,4% vs. mês anterior". O valor nunca é cortado com reticências: no compacto a fonte acompanha a
  * largura do card e, no limite, o valor quebra no espaço ("R$" / "131.965,00"). Rótulo e dica usam até 2 linhas.
  */
-export function StatCard({ label, value, delta, icon, tone = "neutral", valueTone, href, hint, progress, compact, className }: StatCardProps) {
+export function StatCard({ label, value: rawValue, delta, icon, tone = "neutral", valueTone, href, hint, progress, compact, className }: StatCardProps) {
+  // formatCurrency (Intl pt-BR) separa "R$" do número com espaço não separável: sem trocá-lo, um valor que não cabe
+  // quebraria no meio do número em vez de depois do "R$".
+  const value = typeof rawValue === "string" ? rawValue.replace(/R\$\u00A0/g, "R$ ") : rawValue;
   const deltaLine =
     delta || hint ? (
       <div className="mt-1.5 flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs">
