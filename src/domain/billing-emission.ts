@@ -55,7 +55,7 @@ export type EmissionView = Pick<Billing, "status" | "amount"> &
 
 export const EMISSION_IN_PROGRESS = "O boleto desta cobrança está sendo registrado no banco agora: aguarde um instante e recarregue a tela";
 export const EMISSION_UNCERTAIN =
-  "A emissão anterior ficou em dúvida: confira no Net Empresa se o boleto existe. Se existir, registre-o com «Registrar boleto»; se não existir, use «Liberar nova emissão»";
+  "A emissão anterior ficou em dúvida: confira no Net Empresa se o boleto existe. Se existir, use «Achei o boleto no banco» e informe o nosso número; se não existir, use «Liberar nova emissão»";
 export const EMISSION_NEEDS_CHECK = "Confirme que conferiu no Net Empresa que não há boleto desta cobrança: ele pode ter sido emitido à mão";
 
 /**

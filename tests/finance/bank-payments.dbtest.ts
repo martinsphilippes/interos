@@ -7,12 +7,14 @@
  * «Conferir pagamento no banco» (2b-2c-2b): baixa em nome de quem conferiu, o que o banco respondeu e D-a/D-b.
  * Cancelamento que respeita o boleto pago (2b-2c-2c): a cobrança não é cancelada; no contrato cancelado e no aditivo,
  * ela fica em aberto (com nota e aviso ao Financeiro) e a conciliação dá a baixa.
+ * «Achei o boleto no banco» (2b-2c-2d): o boleto da emissão em dúvida, achado pelo nosso número e conferido, é ligado à
+ * cobrança (e baixado na hora se já foi pago); o que não confere é recusado e a cobrança fica como estava.
  *
  * Isolamento: provedor com nome próprio ("fakepay"), nossos números e registros com prefixo próprio, apagados no fim.
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Billing, Client, Contract } from "@/domain/types";
-import type { CancelChargeResult, ChargeDetail, ProviderPaymentList } from "@/server/integrations/billing-provider";
+import type { CancelChargeResult, ChargeDetail, ChargeResult, FoundCharge, ProviderPaymentList } from "@/server/integrations/billing-provider";
 
 const fake = vi.hoisted(() => ({
   connected: true,
@@ -23,6 +25,9 @@ const fake = vi.hoisted(() => ({
   ranges: [] as { from: string; to: string }[],
   cancels: new Map<string, CancelChargeResult>(),
   cancelled: [] as string[],
+  withFind: true,
+  found: new Map<string, FoundCharge>(),
+  searched: [] as string[],
 }));
 
 vi.mock("@/server/integrations/billing-provider", async (importOriginal) => {
@@ -43,6 +48,12 @@ vi.mock("@/server/integrations/billing-provider", async (importOriginal) => {
       fake.cancelled.push(b.id);
       return fake.cancels.get(b.id) ?? { ok: true, message: "boleto baixado no banco de mentira" };
     },
+    async findCharge(_b: Billing, externalId: string): Promise<FoundCharge> {
+      fake.searched.push(externalId);
+      const found = fake.found.get(externalId);
+      if (!found) throw new Error("O banco não achou boleto com este nosso número");
+      return found;
+    },
     async handleWebhook() {
       return { handled: false, billingIds: [], message: "" };
     },
@@ -55,14 +66,20 @@ vi.mock("@/server/integrations/billing-provider", async (importOriginal) => {
       return fake.list(range);
     },
   };
-  return { ...actual, billingProviderConnected: () => fake.connected, getBillingProvider: () => (!fake.connected ? actual.manualBillingProvider : fake.withList ? withList : base) };
+  const current = () => (fake.withList ? withList : base);
+  return {
+    ...actual,
+    billingProviderConnected: () => fake.connected,
+    getBillingProvider: () => (!fake.connected ? actual.manualBillingProvider : fake.withFind ? current() : { ...current(), findCharge: undefined }),
+  };
 });
 
 const { create, createIfAbsent, getById } = await import("@/server/db");
 const { docdb } = await import("@/server/docdb");
 const { COLLECTIONS } = await import("@/domain/types");
 const { addDaysKey } = await import("@/domain/readjustment");
-const { checkBankPayment, reconcileBankPayments } = await import("@/server/finance/bank-payments");
+const { adoptBankBoletoAndCheck, checkBankPayment, reconcileBankPayments } = await import("@/server/finance/bank-payments");
+const { EMISSION_IN_PROGRESS } = await import("@/domain/billing-emission");
 const { cancelBilling, cancelContract, paymentEventDocId } = await import("@/server/finance/service");
 const { rebuildFutureBillings } = await import("@/server/finance/amendments");
 const { dueIso, todayKey } = await import("@/server/finance/billing");
@@ -132,6 +149,9 @@ beforeEach(() => {
   fake.ranges = [];
   fake.cancels.clear();
   fake.cancelled = [];
+  fake.withFind = true;
+  fake.found.clear();
+  fake.searched = [];
 });
 
 afterAll(async () => {
@@ -489,5 +509,146 @@ describe("cancelamento que respeita o boleto pago (2b-2c-2c)", () => {
     fake.list = listOf(paid(keep, 150));
     expect(await reconcileBankPayments(new Date())).toMatchObject({ paid: 1, errors: [] });
     expect(await load(keep.id)).toMatchObject({ status: "paga", paidAmount: 150 });
+  });
+});
+
+describe("«Achei o boleto no banco» (2b-2c-2d)", () => {
+  const USER = { id: `${RUN}_user3`, name: "Sicrana do Financeiro" };
+  const UNCERTAIN_AT = new Date(Date.now() - 2 * 86_400_000).toISOString();
+  const NO_PIX = "A consulta do banco não trouxe o Pix copia e cola deste boleto: ele vale pelo código de barras.";
+  const br = (key: string) => key.split("-").reverse().join("/");
+  const plain = <T extends { message: string }>(r: T) => ({ ...r, message: r.message.replace(/\s/g, " ") });
+  const linked = (n: string) => `Boleto ligado à cobrança: nosso número ${n}, conferido no banco (seu número, valor, vencimento e conta).`;
+  const eventsOf = async (billingId: string, type: string) =>
+    ((await docdb.sql()`select data from interos.events where data->>'entityId' = ${billingId} and data->>'type' = ${type}`) as unknown as { data: Record<string, unknown> }[]).map((r) => r.data);
+
+  /** Cobrança cuja emissão ficou em dúvida: sem boleto, travada até alguém conferir no Net Empresa. */
+  const doubtful = (patch: Partial<Billing> = {}, opts: { dueInDays?: number } = {}) =>
+    billing(
+      {
+        provider: undefined,
+        externalId: undefined,
+        boleto: undefined,
+        chargeStatus: "emissao_agendada",
+        emissionUncertain: true,
+        emissionUncertainAt: UNCERTAIN_AT,
+        emissionError: "Sem resposta do banco. Não dá para saber se o boleto foi registrado: confira no Net Empresa pelo seu número.",
+        ...patch,
+      },
+      opts,
+    );
+
+  let atBankSeq = 0;
+  /** Boleto que o banco de mentira acha pelo nosso número: conferido (sem problemas) ou não. Devolve o nosso número. */
+  function atBank(detail: ChargeDetail = { status: "pendente", providerStatus: "A VENCER / VENCIDO" }, problems: string[] = [], extra: Partial<ChargeResult> = {}): string {
+    atBankSeq += 1;
+    const n = nosso(5000 + atBankSeq);
+    const charge: ChargeResult =
+      problems.length > 0
+        ? { provider: "fakepay", externalId: n, status: "desconhecido" }
+        : { provider: "fakepay", externalId: n, status: "pendente", boleto: { linhaDigitavel: `23793.38128 ${n}`, nossoNumero: n, codigoBarras: `2379${n}`, banco: "Bradesco", emitidoEm: new Date().toISOString() }, pix: { copiaECola: `000201${n}` }, ...extra };
+    fake.found.set(n, { charge, detail: detail.status === "pago" ? { externalPaymentId: n, ...detail } : detail, problems });
+    return n;
+  }
+
+  it("liga o boleto conferido: dados do banco, fim da dúvida, evento em nome de quem informou; a conciliação passa a dar a baixa dele", async () => {
+    const b = await doubtful();
+    const n = atBank();
+    expect(plain(await adoptBankBoletoAndCheck(b.id, n, USER))).toEqual({ kind: "ligado", message: `${linked(n)} A dúvida da emissão acabou. Situação no banco: A VENCER / VENCIDO.`, warnings: [] });
+    expect(fake.searched).toEqual([n]);
+    const after = await load(b.id);
+    // A emissão é a da tentativa que ficou em dúvida (foi ali que o banco registrou o boleto).
+    expect(after).toMatchObject({ status: "aberta", provider: "fakepay", externalId: n, chargeStatus: "pendente", boleto: { nossoNumero: n, linhaDigitavel: `23793.38128 ${n}`, banco: "Bradesco", emitidoEm: UNCERTAIN_AT }, pix: { copiaECola: `000201${n}` } });
+    for (const k of ["emissionUncertain", "emissionUncertainAt", "emissionError", "emissionClaimedAt", "emissionProblems"] as const) expect(after[k]).toBeUndefined();
+    expect(await eventsOf(b.id, "billing.updated")).toEqual([
+      expect.objectContaining({ actorId: USER.id, title: `Boleto achado no banco ligado à cobrança: Mensalidade ${b.installment} do contrato CT-${RUN}`, payload: expect.objectContaining({ emission: "ligado", provider: "fakepay", externalId: n }) }),
+    ]);
+    // Daqui em diante a conciliação diária cuida dele (o boleto registrado à mão, com «Registrar boleto», não).
+    fake.list = listOf(paid(after, 150));
+    await reconcileBankPayments(new Date());
+    expect(await load(b.id)).toMatchObject({ status: "paga", paidAmount: 150, paymentSource: "conciliacao", chargeStatus: "pago" });
+  });
+
+  it("boleto já pago no banco: liga e dá a baixa na hora, em nome de quem informou (D-a vale); a conciliação não repete", async () => {
+    const b = await doubtful();
+    const n = atBank({ status: "pago", providerStatus: "PAGO", paidAmount: 150, paidAt: day(-1), charges: CHARGES });
+    expect(plain(await adoptBankBoletoAndCheck(b.id, n, USER))).toEqual({ kind: "baixada", message: `${linked(n)} Pagamento confirmado pelo banco: R$ 150,00 em ${br(day(-1))}. A cobrança foi baixada.`, warnings: [] });
+    const after = await load(b.id);
+    expect(after).toMatchObject({ status: "paga", paidAmount: 150, paidAt: dueIso(day(-1)), paymentSource: "conciliacao", externalPaymentId: n, externalId: n, chargeStatus: "pago" });
+    expect(await eventsOf(b.id, "payment.approved")).toEqual([expect.objectContaining({ actorId: USER.id, actorName: USER.name })]);
+    fake.list = listOf(paid(after, 150));
+    await reconcileBankPayments(new Date());
+    expect(await paymentEvents(b.id)).toHaveLength(1);
+
+    const odd = await doubtful();
+    const nOdd = atBank({ status: "pago", providerStatus: "PAGO", paidAmount: 1.5, paidAt: day(-1), charges: CHARGES });
+    expect(await adoptBankBoletoAndCheck(odd.id, nOdd, USER)).toMatchObject({ kind: "baixada", divergent: true });
+    expect(await load(odd.id)).toMatchObject({ status: "paga", paidAmount: 150 });
+  });
+
+  it("vencida, com a reserva velha no lugar da marca de dúvida, e sem o Pix na consulta: fica 'vencido', com o aviso", async () => {
+    const claimedAt = new Date(Date.now() - 86_400_000).toISOString();
+    const b = await doubtful({ status: "vencida", emissionUncertain: undefined, emissionUncertainAt: undefined, emissionError: undefined, emissionClaimedAt: claimedAt }, { dueInDays: -3 });
+    const n = atBank(undefined, [], { pix: undefined, warnings: [NO_PIX] });
+    expect(await adoptBankBoletoAndCheck(b.id, n, USER)).toMatchObject({ kind: "ligado", warnings: [NO_PIX] });
+    const after = await load(b.id);
+    expect(after).toMatchObject({ status: "vencida", chargeStatus: "vencido", externalId: n, boleto: { emitidoEm: claimedAt }, emissionWarnings: [NO_PIX] });
+    expect(after.pix).toBeUndefined();
+    expect(after.emissionClaimedAt).toBeUndefined();
+  });
+
+  it("não confere, ou o banco não acha: recusa com o motivo e a cobrança continua em dúvida, sem boleto", async () => {
+    const b = await doubtful();
+    const n = atBank(undefined, ["O seu número do boleto (CT-9-M9) não é o desta cobrança (CT-1-M1)"]);
+    await expect(adoptBankBoletoAndCheck(b.id, n, USER)).rejects.toThrow("O boleto não foi ligado à cobrança: O seu número do boleto (CT-9-M9) não é o desta cobrança (CT-1-M1).");
+    await expect(adoptBankBoletoAndCheck(b.id, nosso(9999), USER)).rejects.toThrow("O banco não achou boleto com este nosso número");
+    const after = await load(b.id);
+    expect(after).toMatchObject({ status: "aberta", emissionUncertain: true, chargeStatus: "emissao_agendada" });
+    expect(after.externalId).toBeUndefined();
+    expect(after.boleto).toBeUndefined();
+    expect(await eventsOf(b.id, "billing.updated")).toEqual([]);
+  });
+
+  it("nosso número já ligado a outra cobrança: recusa (a baixa pelo banco não saberia qual cobrança pagar)", async () => {
+    const other = await billing();
+    const b = await doubtful();
+    const n = other.externalId!;
+    fake.found.set(n, { charge: { provider: "fakepay", externalId: n, status: "pendente", boleto: { nossoNumero: n, linhaDigitavel: `23793.38128 ${n}` } }, detail: { status: "pendente" }, problems: [] });
+    await expect(adoptBankBoletoAndCheck(b.id, n, USER)).rejects.toThrow(`Este boleto (nosso número ${n}) já está ligado a outra cobrança (Mensalidade ${other.installment}): confira o nosso número no Net Empresa`);
+    expect(await load(b.id)).toMatchObject({ emissionUncertain: true });
+  });
+
+  it("só a cobrança em dúvida, em aberto e sem boleto; sem o banco conectado, ou sem a procura no provedor, recusa sem ir ao banco", async () => {
+    const n = atBank();
+    const notInDoubt = await billing({ provider: undefined, externalId: undefined, boleto: undefined, chargeStatus: "emissao_agendada" });
+    await expect(adoptBankBoletoAndCheck(notInDoubt.id, n, USER)).rejects.toThrow("Esta cobrança não está com a emissão em dúvida");
+    const withBoleto = await billing({ emissionUncertain: true });
+    await expect(adoptBankBoletoAndCheck(withBoleto.id, n, USER)).rejects.toThrow("Esta cobrança já tem boleto");
+    const cancelled = await doubtful({ status: "cancelada", cancelledAt: dueIso(day(-1)), cancelReason: "teste" });
+    await expect(adoptBankBoletoAndCheck(cancelled.id, n, USER)).rejects.toThrow("Só a cobrança em aberto recebe o boleto achado no banco");
+    const emitting = await doubtful({ emissionUncertain: undefined, emissionClaimedAt: new Date().toISOString() });
+    await expect(adoptBankBoletoAndCheck(emitting.id, n, USER)).rejects.toThrow(EMISSION_IN_PROGRESS);
+    const b = await doubtful();
+    fake.withFind = false;
+    await expect(adoptBankBoletoAndCheck(b.id, n, USER)).rejects.toThrow("O provedor de cobrança não procura boleto pelo nosso número");
+    fake.connected = false;
+    await expect(adoptBankBoletoAndCheck(b.id, n, USER)).rejects.toThrow("O banco não está conectado ao INTEROS");
+    expect(fake.searched).toEqual([]);
+    expect((await load(b.id)).emissionUncertain).toBe(true);
+  });
+
+  it("a baixa do boleto já pago falha: o boleto continua ligado e a mensagem diz o caminho", async () => {
+    // Cobrança de valor zero: o único jeito, aqui, de a baixa recusar (valor pago precisa ser maior que zero).
+    const b = await doubtful({ amount: 0 });
+    const n = atBank({ status: "pago", providerStatus: "PAGO", paidAmount: 150, paidAt: day(-1), charges: CHARGES });
+    const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      const r = await adoptBankBoletoAndCheck(b.id, n, USER);
+      expect(plain(r)).toEqual({ kind: "ligado", message: `${linked(n)} O banco mostra o boleto pago, mas a baixa não saiu agora: use «Conferir pagamento no banco» ou aguarde a conciliação diária.`, warnings: [] });
+      expect(logged).toHaveBeenCalledWith("[financeiro] baixa do boleto ligado", b.id, expect.any(Error));
+    } finally {
+      logged.mockRestore();
+    }
+    expect(await load(b.id)).toMatchObject({ status: "aberta", externalId: n, provider: "fakepay" });
   });
 });

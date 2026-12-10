@@ -203,7 +203,8 @@ export async function createTask(input: unknown): Promise<ActionResult<{ id: str
   provedor for definido — Asaas, Iugu, banco): `createCharge` (chamado SÓ por `src/server/finance/bank-emission.ts`,
   com a cobrança já gravada e reservada — uma emissão por vez), `emissionLeadDays?` (dias antes do vencimento em que o
   boleto vai ao banco; padrão 20), `getChargeStatus`/`getChargeDetail?` (conciliação; o detalhe traz também a multa e
-  os juros do boleto), `listPayments?` (cobranças pagas num período: a conciliação diária numa chamada só), `cancelCharge` (em
+  os juros do boleto), `listPayments?` (cobranças pagas num período: a conciliação diária numa chamada só),
+  `findCharge?` (procura a cobrança pelo id achado no provedor e confere com a do INTEROS: emissão em dúvida), `cancelCharge` (em
   `cancelBilling`/`cancelContract` e no aditivo, via `cancelChargeAtProvider`; falha não impede o cancelamento local,
   fica em nota; `alreadyPaid` — boleto já pago ou com pagamento em processamento — impede: `cancelBilling` recusa, e
   `cancelContract`/`rebuildFutureBillings` deixam a cobrança em aberto com `recordKeptPaidBilling`, nota e aviso ao
@@ -229,7 +230,9 @@ export async function createTask(input: unknown): Promise<ActionResult<{ id: str
   `emissionClaimedAt` numa transação antes da chamada (fora da transação); o resultado é gravado numa segunda
   transação que relê a cobrança. Recusa → `emissionError` (a varredura tenta de novo no dia seguinte); sem resposta
   conclusiva ou reserva com mais de 5 minutos → `emissionUncertain` ("Emissão em dúvida", nada é reenviado até
-  conferir no Net Empresa: «Registrar boleto» se existe, «Liberar nova emissão» se não). `cancelBilling` e
+  conferir no Net Empresa: «Achei o boleto no banco» se existe — `adoptBankBoleto` consulta pelo nosso número
+  informado (`findCharge?` do provedor), confere com a cobrança e só então liga; já pago, `adoptBankBoletoAndCheck`
+  dá a baixa pelo caminho da conciliação — ou «Liberar nova emissão» se não existe). `cancelBilling` e
   `registerBoleto` recusam durante uma emissão. Sem provedor conectado a varredura é ignorada e a ação recusa.
 - **Baixa (D21)**: `registerPayment` é o caminho ÚNICO e é transacional (status conferido dentro da transação:
   duas baixas concorrentes → só uma). Entrada ganha `source` (manual | provedor | conciliacao), `externalPaymentId`,

@@ -20,6 +20,8 @@ import "server-only";
  *   conferida pela consulta (já pago → não cancelar; já baixado → ok);
  * - lista de pagos (`listBradescoPayments`): os boletos pagos num período, para a conciliação diária;
  *   `listBradescoProviderPayments` entrega no formato do `BillingProvider.listPayments` (2b-2c-2).
+ * Emissão em dúvida (2b-2c-2d): o boleto achado no Net Empresa é consultado pelo nosso número informado e conferido
+ * com a cobrança (`findBradescoTitleForBilling`) antes de ser ligado a ela.
  * A consulta e a lista levam a multa e os juros do contrato de cobrança: a conciliação só aceita o valor pago dentro
  * da faixa que o boleto aceita (regra D-a, src/domain/bank-payment.ts).
  */
@@ -27,8 +29,10 @@ import { getById } from "@/server/db";
 import { dateKey, formatCurrency, formatDateKey } from "@/lib/format";
 import { COLLECTIONS, type Billing, type Client, type Contract } from "@/domain/types";
 import {
+  bankText,
   boletoRegistrationIssues,
   boletoRequestFromBilling,
+  boletoSeuNumero,
   type BankCollectionSettings,
   type BoletoRegistration,
   type BoletoRequest,
@@ -48,7 +52,7 @@ import {
 } from "@/domain/bradesco-titulos";
 import type { LateCharges } from "@/domain/bank-payment";
 import { addDaysKey } from "@/domain/readjustment";
-import { ChargeUncertainError, type CancelChargeResult, type ChargeDetail, type ChargeResult, type ProviderPaymentList } from "@/server/integrations/billing-provider";
+import { ChargeUncertainError, type CancelChargeResult, type ChargeDetail, type ChargeResult, type FoundCharge, type ProviderPaymentList } from "@/server/integrations/billing-provider";
 import { BradescoError, BradescoUncertainError } from "./client";
 import { consultTitle, listPaidTitles, registerBoleto, writeOffTitle, type CobrancaDeps } from "./cobranca";
 import { bradescoCobrancaDeps, bradescoEnvironment, getBradescoIntegration } from "./store";
@@ -239,6 +243,50 @@ export async function writeOffBradescoTitle(
 }
 
 /**
+ * Boleto achado no Net Empresa para a cobrança cuja emissão ficou em dúvida (2b-2c-2d; sem banco de dados): consulta pelo
+ * nosso número informado e confere com a cobrança — o seu número (contrato + parcela: sem ele, um boleto de outro
+ * cliente com o mesmo valor e vencimento passaria), o valor, o vencimento, o código de barras (dígito, conta e carteira
+ * do contrato de cobrança) e o Pix. Baixado ou em situação que o INTEROS não lê não serve.
+ */
+export async function findBradescoTitleForBilling(
+  input: { billing: Pick<Billing, "id" | "type" | "installment" | "amount" | "dueDate">; contractNumber: string; settings: BankCollectionSettings; now: Date },
+  nossoNumero: string,
+  deps: { cobranca: CobrancaDeps; consult?: Consult },
+): Promise<FoundCharge> {
+  const digits = nossoNumero.replace(/[\s.-]/g, "");
+  if (!/^\d{1,11}$/.test(digits)) throw new Error("Informe o nosso número do boleto como aparece no Net Empresa (até 11 dígitos)");
+  const nosso = nossoNumero11(digits);
+  const title = await (deps.consult ?? consultTitle)(deps.cobranca, JSON.stringify(buildConsultaPayload({ collection: input.settings, nossoNumero: nosso })), nosso);
+  const due = dayOf(input.billing.dueDate);
+  const amountCents = Math.round(input.billing.amount * 100);
+  const expectedRef = boletoSeuNumero(input.contractNumber, input.billing);
+  const problems: string[] = [];
+  if (title.situation === "baixado") problems.push(`O boleto está baixado no banco (${title.statusText}) e não recebe mais pagamento: se ele não existe mais, use «Liberar nova emissão»`);
+  if (title.situation === "verificar") problems.push(`O banco informou uma situação que o INTEROS não sabe ler (${title.statusText})`);
+  if (!title.seuNumero) problems.push("O banco não informou o seu número do boleto: não dá para garantir que ele é desta cobrança");
+  else if (bankText(title.seuNumero, 25) !== expectedRef) problems.push(`O seu número do boleto (${title.seuNumero}) não é o desta cobrança (${expectedRef})`);
+  if (title.amountCents !== undefined && title.amountCents !== amountCents) problems.push(`O valor do boleto (${formatCurrency(title.amountCents / 100)}) é diferente do da cobrança (${formatCurrency(amountCents / 100)})`);
+  if (title.dueDate && title.dueDate !== due) problems.push(`O vencimento do boleto (${brDate(title.dueDate)}) é diferente do da cobrança (${brDate(due)})`);
+  if (!title.codigoBarras || !title.linhaDigitavel) problems.push("O banco não devolveu a linha digitável do boleto na consulta");
+  else problems.push(...boletoRegistrationIssues({ codigoBarras: title.codigoBarras, pixCopiaECola: title.pixCopiaECola, nossoNumero: nosso }, { amountCents, dueDate: due, collection: input.settings }));
+  const detail: ChargeDetail = { ...chargeDetailFromConsultation(title), charges: lateChargesOf(input.settings) };
+  if (problems.length > 0 || !title.linhaDigitavel || !title.codigoBarras) return { charge: { provider: BRADESCO_PROVIDER, externalId: nosso, status: "desconhecido" }, detail, problems };
+  return {
+    charge: {
+      provider: BRADESCO_PROVIDER,
+      externalId: nosso,
+      status: "pendente",
+      boleto: { linhaDigitavel: title.linhaDigitavel, nossoNumero: nosso, codigoBarras: title.codigoBarras, emitidoEm: input.now.toISOString(), banco: "Bradesco" },
+      ...(title.pixCopiaECola
+        ? { pix: { copiaECola: title.pixCopiaECola } }
+        : { warnings: ["A consulta do banco não trouxe o Pix copia e cola deste boleto: ele vale pelo código de barras."] }),
+    },
+    detail,
+    problems,
+  };
+}
+
+/**
  * Boletos pagos no Bradesco entre duas datas de pagamento (sem banco de dados), todas as páginas. O banco alcança até
  * 60 dias atrás e mostra o pagamento com 1 dia útil de atraso; a data final depois de hoje vira hoje. Vêm
  * também os boletos emitidos fora do INTEROS: quem concilia procura a cobrança pelo nosso número.
@@ -269,6 +317,14 @@ export async function getBradescoChargeDetail(billing: Billing, deps: { cobranca
 export async function cancelBradescoCharge(billing: Billing, deps: { cobranca?: CobrancaDeps; writeOff?: WriteOff; consult?: Consult } = {}): Promise<CancelChargeResult> {
   const settings = await productionCollection("A baixa dos boletos das cobranças");
   return writeOffBradescoTitle(billing, settings, { ...deps, cobranca: deps.cobranca ?? (await bradescoCobrancaDeps("producao")) });
+}
+
+/** Boleto achado no Net Empresa pelo nosso número, conferido com a cobrança (contrato de `BillingProvider.findCharge`), só em produção. */
+export async function findBradescoCharge(billing: Billing, nossoNumero: string, now: Date = new Date(), deps: { cobranca?: CobrancaDeps; consult?: Consult } = {}): Promise<FoundCharge> {
+  const settings = await productionCollection("A consulta dos boletos das cobranças");
+  const contract = await getById<Contract>(COLLECTIONS.contracts, billing.contractId);
+  if (!contract) throw new Error(`Contrato ${billing.contractId} da cobrança ${billing.id} não encontrado`);
+  return findBradescoTitleForBilling({ billing, contractNumber: contract.number, settings, now }, nossoNumero, { cobranca: deps.cobranca ?? (await bradescoCobrancaDeps("producao")), ...(deps.consult ? { consult: deps.consult } : {}) });
 }
 
 /** Boletos pagos no Bradesco num período de pagamento (`aaaa-mm-dd`), para a conciliação, só em produção. */

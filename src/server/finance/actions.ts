@@ -64,6 +64,7 @@ import {
   registerBoletoSchema,
   registerPaymentSchema,
   releaseBankEmissionSchema,
+  adoptBankBoletoSchema,
   emitBillingAtBankSchema,
   releaseSchema,
   resolvePendencySchema,
@@ -81,7 +82,7 @@ import {
 } from "./schemas";
 import { assertAmendmentAccess, assertBillingAccess, assertContractAccess, assertOpportunityContractAccess, canSeeContractValues } from "./access";
 import { emitBillingAtBank, releaseBankEmission, type EmissionOutcome } from "./bank-emission";
-import { checkBankPayment, type BankCheckResult } from "./bank-payments";
+import { adoptBankBoletoAndCheck, checkBankPayment, type AdoptBoletoResult, type BankCheckResult } from "./bank-payments";
 
 type Failure = { ok: false; error: string };
 
@@ -498,6 +499,24 @@ export async function releaseBankEmissionAction(input: unknown): Promise<ActionR
     return { ok: true, data: { scheduled: billing.chargeStatus === "emissao_agendada" } };
   } catch (error) {
     return fail(error, "Não foi possível liberar a emissão");
+  }
+}
+
+/**
+ * «Achei o boleto no banco» (Bradesco 2b-2c-2d): na cobrança com a emissão em dúvida, liga o boleto achado no Net
+ * Empresa pelo nosso número, depois de consultar e conferir no banco; se ele já foi pago, dá a baixa pelo caminho da
+ * conciliação. O que não confere volta como erro, e a cobrança fica como estava.
+ */
+export async function adoptBankBoletoAction(input: unknown): Promise<ActionResult<Pick<AdoptBoletoResult, "kind" | "message" | "divergent"> & { details: string[] }>> {
+  try {
+    const user = await requirePermission("financeiro.cobrancas.boleto.emitir");
+    const data = adoptBankBoletoSchema.parse(input);
+    const billing = await assertBillingAccess(user, data.billingId);
+    const out = await adoptBankBoletoAndCheck(data.billingId, data.nossoNumero, actorOf(user));
+    revalidateFinance(billing.clientId, billing.contractId);
+    return { ok: true, data: { kind: out.kind, message: out.message, details: out.warnings, ...(out.divergent ? { divergent: true } : {}) } };
+  } catch (error) {
+    return fail(error, "Não foi possível ligar o boleto à cobrança");
   }
 }
 

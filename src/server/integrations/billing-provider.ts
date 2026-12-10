@@ -24,6 +24,9 @@ import "server-only";
  *                                    ela, a conciliação consulta cobrança por cobrança.
  *   cancelCharge(billing)          → cancela no provedor; chamado por `cancelBilling`/`cancelContract` quando há
  *                                    externalId. Falha do provedor NÃO impede o cancelamento local (fica em nota).
+ *   findCharge?(billing, id)       → opcional: procura no provedor a cobrança `id` (achada pelo Financeiro no
+ *                                    provedor) e confere com a cobrança do INTEROS; resolve a emissão em dúvida
+ *                                    («Achei o boleto no banco», src/server/finance/bank-emission.ts).
  *   handleWebhook(payload)         → valida o evento (assinatura/token PRÓPRIOS do provedor, além do
  *                                    BILLING_WEBHOOK_TOKEN da rota) e devolve `payments[]`
  *                                    { externalId, eventId, status, paidAmount, paidAt }; a rota
@@ -81,6 +84,19 @@ export interface ChargeDetail {
   providerStatus?: string;
   /** Multa e juros do boleto depois do vencimento: limitam o valor pago aceito (regra D-a). */
   charges?: LateCharges;
+}
+
+/**
+ * Cobrança achada no provedor pelo id (o nosso número que o Financeiro achou no provedor), conferida contra a cobrança
+ * do INTEROS (emissão em dúvida, Bradesco 2b-2c-2d).
+ */
+export interface FoundCharge {
+  /** O boleto no formato do registro (`createCharge`), para gravar na cobrança quando confere. */
+  charge: ChargeResult;
+  /** Situação no provedor e, quando pago, o pagamento (a baixa sai pelo caminho da conciliação). */
+  detail: ChargeDetail;
+  /** O que não confere com a cobrança; vazio = é o boleto desta cobrança. */
+  problems: string[];
 }
 
 /** Uma cobrança do provedor paga num período (lista de pagos da conciliação). */
@@ -144,6 +160,8 @@ export interface BillingProvider {
   /** Cobranças pagas entre duas datas de pagamento (`AAAA-MM-DD`). */
   listPayments?(range: { from: string; to: string }, now?: Date): Promise<ProviderPaymentList>;
   cancelCharge(billing: Billing): Promise<CancelChargeResult>;
+  /** Procura no provedor a cobrança `externalId` e confere com a cobrança do INTEROS (emissão em dúvida). */
+  findCharge?(billing: Billing, externalId: string): Promise<FoundCharge>;
   handleWebhook(payload: unknown): Promise<WebhookResult>;
 }
 
