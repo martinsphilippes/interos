@@ -9,7 +9,7 @@ import { derivePortalNavigation } from "@/domain/partners/navigation";
 import { PARTNER_ROLE_LABELS } from "@/domain/partners/types";
 import { PortalShell } from "@/components/portal-contador/portal-shell";
 import { CreatePasswordScreen } from "@/components/portal-contador/change-password";
-import { savePortalPasswordAction } from "@/server/accountant-portal/password-actions";
+import { keepPortalPasswordAction, savePortalPasswordAction } from "@/server/accountant-portal/password-actions";
 
 export const metadata: Metadata = {
   title: { default: "Portal do Contador", template: "%s · Portal do Contador" },
@@ -28,7 +28,7 @@ export default async function PortalContadorLayout({ children }: { children: Rea
   if (ctx.user.mustChangePassword === true) {
     return (
       <main className="flex min-h-dvh items-center justify-center px-4 py-10">
-        <CreatePasswordScreen name={ctx.user.name} email={ctx.user.email} save={savePortalPasswordAction} />
+        <CreatePasswordScreen name={ctx.user.name} email={ctx.user.email} save={savePortalPasswordAction} keep={keepPortalPasswordAction} />
       </main>
     );
   }

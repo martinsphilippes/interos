@@ -1112,12 +1112,14 @@ que segue abaixo); cada submódulo entra num PR próprio, na ordem de D13.
   `/portal-contador/criar-senha` (isenta, sem dados) antes de ler qualquer dado, o layout mostra só "Crie sua senha",
   `requirePortalPermission` recusa tudo menos `contador.perfil.senha` e `requirePortalApiPermission` recusa tudo.
   `savePortalPasswordAction` grava a senha da própria pessoa: no primeiro acesso, só com sessão aberta depois de
-  `passwordSetAt` e com uma senha diferente da provisória; depois, em Perfil e segurança, com a senha atual. A conferência
+  `passwordSetAt` (repetir a provisória vale como seguir com ela); depois, em Perfil e segurança, com a senha atual. A conferência
   é no próprio Supabase Auth (`checkPassword`, grant password no servidor; só "credenciais inválidas" conta como senha
   errada; a senha não vai para log nem para eventos). Gravar encerra todas as sessões da pessoa e reemite o cookie deste
   navegador para ela seguir. Entrar pela tela de nova senha do link de e-mail ("Ativar minha conta", "Esqueci minha
-  senha") desliga a troca obrigatória. Eventos `partner.password_set` e `partner.password_changed` no histórico do
-  escritório. Limite conhecido: a conferência da senha atual usa o limite por IP do Supabase Auth (o do servidor).
+  senha") desliga a troca obrigatória. "Continuar com a senha atual" (`keepPortalPasswordAction`, mesma chave e mesma
+  conferência de sessão) desliga a troca obrigatória sem mexer na senha nem nas sessões: a pessoa fica com a provisória
+  (quem a definiu continua sabendo; dá para trocar em Perfil e segurança). Eventos `partner.password_set`,
+  `partner.password_changed` e `partner.password_kept` no histórico do escritório. Limite conhecido: a conferência da senha atual usa o limite por IP do Supabase Auth (o do servidor).
 - **Equipe** (`/portal-contador/equipe`): todos veem quem tem acesso (nome, e-mail, função, situação e as datas do
   vínculo — nunca a atividade da pessoa em outros escritórios); só o responsável convida, muda a função, reenvia o
   convite e desliga (D-A1), sempre no escritório da sessão, com no máximo `PORTAL_INVITES_PER_DAY` (20) convites e

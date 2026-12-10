@@ -250,12 +250,14 @@
    * forte sugerida, senha forte visível e senha oculta). Então uma sombra interna pinta o fundo do tema por cima do
    * amarelo e -webkit-text-fill-color dá a cor do texto (herdada também pelo rótulo "Senha forte" do Safari).
    * A sombra leva !important e repete as sombras do Tailwind: sem isso, o anel de foco (camada utilities) trocava a
-   * sombra, o amarelo voltava e o texto claro ficava ilegível sobre ele. Cada pseudo-classe do Safari fica numa regra
-   * própria, porque um seletor desconhecido derruba a regra inteira nos outros navegadores.
+   * sombra, o amarelo voltava e o texto claro ficava ilegível sobre ele. background-clip: padding-box tira o amarelo de
+   * baixo da borda (que fica semitransparente no hover). Cada pseudo-classe do Safari fica numa regra própria, porque um
+   * seletor desconhecido derruba a regra inteira nos outros navegadores.
    */
   input:-webkit-autofill {
     -webkit-text-fill-color: var(--color-foreground);
     caret-color: var(--color-foreground);
+    background-clip: padding-box;
     box-shadow:
       var(--tw-inset-shadow, 0 0 #0000), var(--tw-inset-ring-shadow, 0 0 #0000), var(--tw-ring-offset-shadow, 0 0 #0000),
       var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow, 0 0 #0000), inset 0 0 0 1000px var(--color-surface-muted) !important;
@@ -263,6 +265,7 @@
   input:-webkit-autofill-strong-password {
     -webkit-text-fill-color: var(--color-foreground);
     caret-color: var(--color-foreground);
+    background-clip: padding-box;
     box-shadow:
       var(--tw-inset-shadow, 0 0 #0000), var(--tw-inset-ring-shadow, 0 0 #0000), var(--tw-ring-offset-shadow, 0 0 #0000),
       var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow, 0 0 #0000), inset 0 0 0 1000px var(--color-surface-muted) !important;
@@ -270,6 +273,7 @@
   input:-webkit-autofill-strong-password-viewable {
     -webkit-text-fill-color: var(--color-foreground);
     caret-color: var(--color-foreground);
+    background-clip: padding-box;
     box-shadow:
       var(--tw-inset-shadow, 0 0 #0000), var(--tw-inset-ring-shadow, 0 0 #0000), var(--tw-ring-offset-shadow, 0 0 #0000),
       var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow, 0 0 #0000), inset 0 0 0 1000px var(--color-surface-muted) !important;
@@ -277,6 +281,7 @@
   input:-webkit-autofill-and-obscured {
     -webkit-text-fill-color: var(--color-foreground);
     caret-color: var(--color-foreground);
+    background-clip: padding-box;
     box-shadow:
       var(--tw-inset-shadow, 0 0 #0000), var(--tw-inset-ring-shadow, 0 0 #0000), var(--tw-ring-offset-shadow, 0 0 #0000),
       var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow, 0 0 #0000), inset 0 0 0 1000px var(--color-surface-muted) !important;

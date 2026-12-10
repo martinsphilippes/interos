@@ -225,13 +225,13 @@ export const CONTADOR = {
       actions: [
         {
           key: "contador.perfil.senha",
-          label: "Criar a própria senha (primeiro acesso com senha provisória) ou trocá-la",
+          label: "Criar a própria senha ou seguir com a provisória (primeiro acesso) e trocá-la",
           verb: "senha",
           // Não grava dado do escritório, só a senha da própria pessoa: vale também para a função consulta. É a única
           // ação liberada enquanto a senha provisória não foi trocada (requirePortalPermission).
           rule: "all",
           mutation: false,
-          guards: ["src/server/accountant-portal/password-actions.ts#savePortalPasswordAction"],
+          guards: ["src/server/accountant-portal/password-actions.ts#savePortalPasswordAction", "src/server/accountant-portal/password-actions.ts#keepPortalPasswordAction"],
         },
       ],
       scope: null,

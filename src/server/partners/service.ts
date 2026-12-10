@@ -460,8 +460,9 @@ const TOO_MANY_ATTEMPTS = "Muitas tentativas. Aguarde alguns minutos e tente nov
 /**
  * Senha provisória definida pela Intercert (Administração › Parceiros › Equipe › "Definir senha"), para o primeiro
  * acesso sem depender de e-mail. Grava no Supabase Auth, encerra as sessões abertas da pessoa e liga a troca
- * obrigatória: no próximo acesso o portal só mostra "Crie sua senha", e quem definiu não fica sabendo a senha final.
- * Só para quem está na equipe deste escritório (ativo ou convidado) e com o acesso ligado.
+ * obrigatória: no próximo acesso o portal só mostra "Crie sua senha", onde a pessoa cria a dela (e quem definiu não fica
+ * sabendo a senha final) ou segue com a provisória. Só para quem está na equipe deste escritório (ativo ou convidado) e
+ * com o acesso ligado.
  */
 export async function setPartnerMemberPassword(officeId: string, partnerUserId: string, password: string, actor: PartnerActor): Promise<{ name: string; email: string }> {
   const problem = passwordProblem(password);
@@ -483,38 +484,88 @@ export async function setPartnerMemberPassword(officeId: string, partnerUserId: 
     actor,
     office,
     title: `Senha provisória definida para ${person.name}`,
-    description: `${person.email} · no primeiro acesso, a pessoa cria a própria senha`,
+    description: `${person.email} · no primeiro acesso, a pessoa pode criar a própria senha ou seguir com esta`,
     payload: { partnerUserId },
   });
   return { name: person.name, email: person.email };
 }
 
 /**
+ * No primeiro acesso, só vale a sessão aberta COM a senha provisória (depois dela). Sessões anteriores já foram cortadas
+ * ao definir a provisória; esta conferência fecha qualquer brecha de ordem entre o corte e a marca.
+ */
+function assertProvisionalSession(person: PartnerUser, session: { issuedAtMs: number }, message: string): void {
+  const setAt = Date.parse(person.passwordSetAt ?? "");
+  if (!Number.isFinite(setAt) || session.issuedAtMs < setAt) throw new BusinessError(message);
+}
+
+const SIGN_IN_AGAIN_TO_CONTINUE = "Entre de novo com a senha provisória para continuar.";
+/** Formulário de "Crie sua senha" aberto (outra aba, outro aparelho) depois de a pessoa já ter seguido com a senha. */
+const PASSWORD_ALREADY_SET = "Sua senha já está definida. Toque em “Continuar com a senha atual” para entrar; para trocá-la, use Perfil e segurança.";
+
+/**
+ * Desliga a troca obrigatória sem mexer na senha nem nas sessões: a pessoa segue com a provisória. Com a linha travada,
+ * só desliga se ainda for a mesma provisória lida no começo do pedido: se a Intercert definiu outra no meio (o que já
+ * encerrou as sessões da pessoa), a marca da nova fica e a pessoa entra de novo com ela. Já desligada, não faz nada.
+ */
+async function keepProvisionalPassword(person: PartnerUser, office: Pick<PartnerOffice, "id" | "name">): Promise<void> {
+  const ref = col(COLLECTIONS.partnerUsers).doc(person.id);
+  const kept = await docdb.runTransaction(async (tx) => {
+    const current = (await txGetOwn(tx, ref))?.data() as PartnerUser | undefined;
+    if (current?.mustChangePassword !== true) return false;
+    if (current.passwordSetAt !== person.passwordSetAt) throw new BusinessError(SIGN_IN_AGAIN_TO_CONTINUE);
+    tx.update(ref, { mustChangePassword: false, updatedAt: nowIso() });
+    return true;
+  });
+  if (!kept) return;
+  await audit({
+    type: "partner.password_kept",
+    actor: { kind: "parceiro", id: person.id, name: person.name },
+    office,
+    title: `${person.name} seguiu com a senha provisória (primeiro acesso)`,
+    payload: { partnerUserId: person.id },
+  }).catch((error: unknown) => console.error("[portal-contador] senha provisória mantida, mas o evento não foi registrado", error));
+}
+
+/**
+ * "Continuar com a senha atual" no primeiro acesso: a pessoa fica com a senha provisória que a Intercert definiu, sem
+ * criar outra (quem definiu continua sabendo a senha; dá para trocar depois em Perfil e segurança). Só para quem entrou
+ * com a provisória; sem a troca obrigatória ligada, não faz nada.
+ */
+export async function keepProvisionalPartnerPassword(person: PartnerUser, office: Pick<PartnerOffice, "id" | "name">, session: { issuedAtMs: number }): Promise<void> {
+  if (person.mustChangePassword !== true) return;
+  assertProvisionalSession(person, session, SIGN_IN_AGAIN_TO_CONTINUE);
+  await keepProvisionalPassword(person, office);
+}
+
+/**
  * A própria pessoa cria a senha (primeiro acesso, com a provisória da Intercert) ou troca a dela (Perfil e segurança, com
- * a senha atual), sem e-mail. A senha atual é conferida no Supabase Auth; no primeiro acesso, a nova não pode ser a
- * provisória. Gravar encerra todas as sessões da pessoa (inclusive a desta tela: quem chama reemite o cookie deste
- * navegador) e desliga a troca obrigatória.
+ * a senha atual), sem e-mail. A senha atual é conferida no Supabase Auth; no primeiro acesso, repetir a provisória vale
+ * como seguir com ela ("kept": nada é gravado e nenhuma sessão cai). Gravar ("changed") encerra todas as sessões da
+ * pessoa (inclusive a desta tela: quem chama reemite o cookie deste navegador) e desliga a troca obrigatória.
  */
 export async function changeOwnPartnerPassword(
   person: PartnerUser,
   office: Pick<PartnerOffice, "id" | "name">,
   input: { password: string; currentPassword?: string },
   session: { issuedAtMs: number },
-): Promise<void> {
+): Promise<"kept" | "changed"> {
   const problem = passwordProblem(input.password);
   if (problem) throw new BusinessError(problem);
   const firstAccess = person.mustChangePassword === true;
   if (firstAccess) {
-    // Só quem entrou COM a senha provisória (sessão aberta depois dela) cria a senha sem a atual. Sessões anteriores já
-    // foram cortadas ao definir a provisória; esta conferência fecha qualquer brecha de ordem entre corte e marca.
-    const setAt = Date.parse(person.passwordSetAt ?? "");
-    if (!Number.isFinite(setAt) || session.issuedAtMs < setAt) throw new BusinessError("Entre de novo com a senha provisória para criar a sua.");
+    assertProvisionalSession(person, session, "Entre de novo com a senha provisória para criar a sua.");
     const same = await checkPassword(person.email, input.password);
-    if (same === "confere") throw new BusinessError("Escolha uma senha diferente da senha provisória.");
+    // Digitou a própria senha provisória: é o mesmo que "Continuar com a senha atual" (nada a gravar no login).
+    if (same === "confere") {
+      await keepProvisionalPassword(person, office);
+      return "kept";
+    }
     if (same === "limite") throw new BusinessError(TOO_MANY_ATTEMPTS);
     if (same === "indisponivel") throw new BusinessError(AUTH_UNAVAILABLE);
   } else {
-    if (!input.currentPassword) throw new BusinessError("Informe a senha atual.");
+    // Sem a senha atual, o pedido só pode vir de "Crie sua senha" aberta depois de a pessoa já ter seguido (outra aba).
+    if (!input.currentPassword) throw new BusinessError(PASSWORD_ALREADY_SET);
     if (input.currentPassword === input.password) throw new BusinessError("A nova senha precisa ser diferente da atual.");
     const current = await checkPassword(person.email, input.currentPassword);
     if (current === "nao-confere") throw new BusinessError("Senha atual incorreta.");
@@ -534,6 +585,7 @@ export async function changeOwnPartnerPassword(
     title: firstAccess ? `${person.name} criou a própria senha (primeiro acesso)` : `${person.name} trocou a senha`,
     payload: { partnerUserId: person.id, firstAccess },
   }).catch((error: unknown) => console.error("[portal-contador] senha gravada, mas o evento não foi registrado", error));
+  return "changed";
 }
 
 /**
