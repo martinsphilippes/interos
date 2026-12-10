@@ -45,7 +45,7 @@ describe("provisionalPasswordMessage", () => {
         "E-mail: maria@escritorio.test",
         "Senha provisória: abcDEF2345",
         "",
-        "No primeiro acesso, você cria a sua própria senha.",
+        "No primeiro acesso, você pode criar a sua própria senha ou continuar com esta.",
       ].join("\n"),
     );
   });

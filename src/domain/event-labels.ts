@@ -247,6 +247,7 @@ export const EVENT_TYPE_LABELS: Record<EventType, string> = {
   "partner.membership_ended": "Pessoa desligada do escritório parceiro",
   "partner.password_set": "Senha provisória definida para pessoa do Portal do Contador",
   "partner.password_changed": "Pessoa do Portal do Contador criou ou trocou a senha",
+  "partner.password_kept": "Pessoa do Portal do Contador seguiu com a senha provisória",
   "partner.client_link_created": "Cliente vinculado ao escritório parceiro",
   "partner.client_link_changed": "Vínculo do cliente com o escritório parceiro alterado",
   "partner.client_link_ended": "Vínculo do cliente com o escritório parceiro encerrado",

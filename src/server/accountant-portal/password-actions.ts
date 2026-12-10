@@ -1,14 +1,15 @@
 "use server";
 /**
  * Portal do Contador — senha da própria pessoa, sem e-mail: criar no primeiro acesso (depois da senha provisória
- * definida pela Intercert em Administração › Parceiros) ou trocar em Perfil e segurança (com a senha atual). As regras
- * ficam em src/server/partners/service.ts (changeOwnPartnerPassword).
+ * definida pela Intercert em Administração › Parceiros) ou seguir com a provisória, e trocar em Perfil e segurança (com
+ * a senha atual). As regras ficam em src/server/partners/service.ts (changeOwnPartnerPassword e
+ * keepProvisionalPartnerPassword).
  */
 import { z } from "zod";
 import type { ActionResult } from "@/domain/types";
 import { failAction } from "../auth/errors";
 import { createPartnerSession, requirePortalPermission } from "../auth/partner-session";
-import { changeOwnPartnerPassword } from "../partners/service";
+import { changeOwnPartnerPassword, keepProvisionalPartnerPassword } from "../partners/service";
 
 const passwordSchema = z.object({ password: z.string().max(200), currentPassword: z.string().max(200).optional() });
 
@@ -23,5 +24,16 @@ export async function savePortalPasswordAction(input: unknown): Promise<ActionRe
     return { ok: true, data: null };
   } catch (error) {
     return failAction(error, "Não foi possível salvar a senha", "portal-contador");
+  }
+}
+
+/** "Continuar com a senha atual" no primeiro acesso: segue com a senha provisória (a senha e as sessões não mudam). */
+export async function keepPortalPasswordAction(): Promise<ActionResult<null>> {
+  try {
+    const ctx = await requirePortalPermission("contador.perfil.senha");
+    await keepProvisionalPartnerPassword(ctx.user, ctx.office, { issuedAtMs: ctx.issuedAtMs });
+    return { ok: true, data: null };
+  } catch (error) {
+    return failAction(error, "Não foi possível continuar", "portal-contador");
   }
 }

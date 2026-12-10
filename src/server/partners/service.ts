@@ -483,17 +483,49 @@ export async function setPartnerMemberPassword(officeId: string, partnerUserId: 
     actor,
     office,
     title: `Senha provisória definida para ${person.name}`,
-    description: `${person.email} · no primeiro acesso, a pessoa cria a própria senha`,
+    description: `${person.email} · no primeiro acesso, a pessoa pode criar a própria senha ou seguir com esta`,
     payload: { partnerUserId },
   });
   return { name: person.name, email: person.email };
 }
 
 /**
+ * No primeiro acesso, só vale a sessão aberta COM a senha provisória (depois dela). Sessões anteriores já foram cortadas
+ * ao definir a provisória; esta conferência fecha qualquer brecha de ordem entre o corte e a marca.
+ */
+function assertProvisionalSession(person: PartnerUser, session: { issuedAtMs: number }, message: string): void {
+  const setAt = Date.parse(person.passwordSetAt ?? "");
+  if (!Number.isFinite(setAt) || session.issuedAtMs < setAt) throw new BusinessError(message);
+}
+
+/** Desliga a troca obrigatória sem mexer na senha nem nas sessões: a pessoa segue com a provisória. */
+async function keepProvisionalPassword(person: PartnerUser, office: Pick<PartnerOffice, "id" | "name">): Promise<void> {
+  await update<PartnerUser>(COLLECTIONS.partnerUsers, person.id, { mustChangePassword: false });
+  await audit({
+    type: "partner.password_kept",
+    actor: { kind: "parceiro", id: person.id, name: person.name },
+    office,
+    title: `${person.name} seguiu com a senha provisória (primeiro acesso)`,
+    payload: { partnerUserId: person.id },
+  }).catch((error: unknown) => console.error("[portal-contador] senha provisória mantida, mas o evento não foi registrado", error));
+}
+
+/**
+ * "Continuar com a senha atual" no primeiro acesso: a pessoa fica com a senha provisória que a Intercert definiu, sem
+ * criar outra (quem definiu continua sabendo a senha; dá para trocar depois em Perfil e segurança). Só para quem entrou
+ * com a provisória; sem a troca obrigatória ligada, não faz nada.
+ */
+export async function keepProvisionalPartnerPassword(person: PartnerUser, office: Pick<PartnerOffice, "id" | "name">, session: { issuedAtMs: number }): Promise<void> {
+  if (person.mustChangePassword !== true) return;
+  assertProvisionalSession(person, session, "Entre de novo com a senha provisória para continuar.");
+  await keepProvisionalPassword(person, office);
+}
+
+/**
  * A própria pessoa cria a senha (primeiro acesso, com a provisória da Intercert) ou troca a dela (Perfil e segurança, com
- * a senha atual), sem e-mail. A senha atual é conferida no Supabase Auth; no primeiro acesso, a nova não pode ser a
- * provisória. Gravar encerra todas as sessões da pessoa (inclusive a desta tela: quem chama reemite o cookie deste
- * navegador) e desliga a troca obrigatória.
+ * a senha atual), sem e-mail. A senha atual é conferida no Supabase Auth; no primeiro acesso, repetir a provisória vale
+ * como seguir com ela (keepProvisionalPartnerPassword). Gravar encerra todas as sessões da pessoa (inclusive a desta
+ * tela: quem chama reemite o cookie deste navegador) e desliga a troca obrigatória.
  */
 export async function changeOwnPartnerPassword(
   person: PartnerUser,
@@ -505,12 +537,10 @@ export async function changeOwnPartnerPassword(
   if (problem) throw new BusinessError(problem);
   const firstAccess = person.mustChangePassword === true;
   if (firstAccess) {
-    // Só quem entrou COM a senha provisória (sessão aberta depois dela) cria a senha sem a atual. Sessões anteriores já
-    // foram cortadas ao definir a provisória; esta conferência fecha qualquer brecha de ordem entre corte e marca.
-    const setAt = Date.parse(person.passwordSetAt ?? "");
-    if (!Number.isFinite(setAt) || session.issuedAtMs < setAt) throw new BusinessError("Entre de novo com a senha provisória para criar a sua.");
+    assertProvisionalSession(person, session, "Entre de novo com a senha provisória para criar a sua.");
     const same = await checkPassword(person.email, input.password);
-    if (same === "confere") throw new BusinessError("Escolha uma senha diferente da senha provisória.");
+    // Digitou a própria senha provisória: é o mesmo que "Continuar com a senha atual" (nada a gravar no login).
+    if (same === "confere") return keepProvisionalPassword(person, office);
     if (same === "limite") throw new BusinessError(TOO_MANY_ATTEMPTS);
     if (same === "indisponivel") throw new BusinessError(AUTH_UNAVAILABLE);
   } else {

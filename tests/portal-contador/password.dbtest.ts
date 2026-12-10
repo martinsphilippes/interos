@@ -151,7 +151,7 @@ describe("senha provisória definida pela Intercert", () => {
 });
 
 describe("primeiro acesso com a senha provisória", () => {
-  it("só a criação da senha passa; a provisória não serve como nova; ao criar, segue com o cookie reemitido", async () => {
+  it("só a criação da senha passa; ao criar, segue com o cookie reemitido", async () => {
     const { office, pu } = await activeOffice("Beta Senha", 42);
     await service.setPartnerMemberPassword(office.id, pu, "Provisoria9", ADMIN);
     signIn(pu, office.id);
@@ -166,7 +166,6 @@ describe("primeiro acesso com a senha provisória", () => {
     expect((api as Response).status).toBe(403);
 
     expect(await passwordActions.savePortalPasswordAction({ password: "curta" })).toEqual({ ok: false, error: expect.stringContaining("pelo menos 8 caracteres") });
-    expect(await passwordActions.savePortalPasswordAction({ password: "Provisoria9" })).toEqual({ ok: false, error: "Escolha uma senha diferente da senha provisória." });
     expect(await passwordActions.savePortalPasswordAction({ password: "MinhaSenha123" })).toEqual({ ok: true, data: null });
 
     expect(await passwordIs(pu, "MinhaSenha123")).toBe(true);
@@ -194,8 +193,10 @@ describe("primeiro acesso: só quem entrou com a senha provisória", () => {
     await expect(service.changeOwnPartnerPassword(flagged, office, { password: "Invasora123" }, { issuedAtMs: oldSession })).rejects.toThrow(
       "Entre de novo com a senha provisória para criar a sua.",
     );
+    await expect(service.keepProvisionalPartnerPassword(flagged, office, { issuedAtMs: oldSession })).rejects.toThrow("Entre de novo com a senha provisória para continuar.");
     expect(await passwordIs(pu, "Provisoria9")).toBe(true);
     expect((await person(pu))?.mustChangePassword).toBe(true);
+    expect((await eventsOf(office.id)).some((e) => e.type === "partner.password_kept")).toBe(false);
   });
 
   it("senha definida pelo link de e-mail (Ativar minha conta / Esqueci minha senha) desliga a troca obrigatória", async () => {
@@ -205,6 +206,44 @@ describe("primeiro acesso: só quem entrou com a senha provisória", () => {
     const after = await person(pu);
     expect(after?.mustChangePassword).toBe(false);
     expect(after?.passwordChangedAt).toBeTruthy();
+  });
+});
+
+describe("primeiro acesso: seguir com a senha provisória", () => {
+  it("\"Continuar com a senha atual\" desliga a troca obrigatória sem mexer na senha nem nas sessões; repetir não faz nada", async () => {
+    const { office, pu } = await activeOffice("Zeta Senha", 46);
+    await service.setPartnerMemberPassword(office.id, pu, "Provisoria9", ADMIN);
+    signIn(pu, office.id);
+    const otherDevice = token.encodePartnerSession(pu, office.id, "auth", Date.now(), false);
+
+    expect(await passwordActions.keepPortalPasswordAction()).toEqual({ ok: true, data: null });
+    expect(await passwordIs(pu, "Provisoria9")).toBe(true);
+    const after = await person(pu);
+    expect(after?.mustChangePassword).toBe(false);
+    expect(after?.passwordChangedAt).toBeUndefined();
+    // O portal volta a valer nesta sessão e nas outras abertas com a provisória (nada foi cortado).
+    expect((await sessionActions.requirePortalScreen("contador.perfil")).user.id).toBe(pu);
+    jar.set(token.PARTNER_SESSION_COOKIE, otherDevice);
+    expect((await sessionActions.getCurrentPartner())?.user.id).toBe(pu);
+
+    expect(await passwordActions.keepPortalPasswordAction()).toEqual({ ok: true, data: null });
+    const kept = (await eventsOf(office.id)).filter((e) => e.type === "partner.password_kept");
+    expect(kept).toHaveLength(1);
+    expect(kept[0]).toMatchObject({ payload: { partnerUserId: pu } });
+    expect(JSON.stringify(kept)).not.toContain("Provisoria9");
+  });
+
+  it("digitar a própria senha provisória em \"Crie sua senha\" também segue com ela, sem gravar senha", async () => {
+    const { office, pu } = await activeOffice("Eta Senha", 47);
+    await service.setPartnerMemberPassword(office.id, pu, "Provisoria9", ADMIN);
+    signIn(pu, office.id);
+    expect(await passwordActions.savePortalPasswordAction({ password: "Provisoria9" })).toEqual({ ok: true, data: null });
+    expect(await passwordIs(pu, "Provisoria9")).toBe(true);
+    expect((await person(pu))?.mustChangePassword).toBe(false);
+    expect((await sessionActions.getCurrentPartner())?.user.id).toBe(pu);
+    const events = await eventsOf(office.id);
+    expect(events.some((e) => e.type === "partner.password_kept")).toBe(true);
+    expect(events.some((e) => e.type === "partner.password_changed")).toBe(false);
   });
 });
 

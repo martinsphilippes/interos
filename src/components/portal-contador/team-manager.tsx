@@ -109,7 +109,7 @@ export function TeamManager({ officeId, members, selfId, can, actions, audience,
             <p className="text-sm text-muted">
               {audience === "parceiro"
                 ? "Cada pessoa recebe um e-mail com o caminho para criar a senha. A função define o que ela pode fazer no portal."
-                : "Pessoas com acesso ao Portal do Contador neste escritório. O convite cria o login; em “Definir senha” você entrega uma senha provisória, e a pessoa cria a dela no primeiro acesso."}
+                : "Pessoas com acesso ao Portal do Contador neste escritório. O convite cria o login; em “Definir senha” você entrega uma senha provisória, que a pessoa pode trocar pela dela no primeiro acesso."}
             </p>
           </div>
           {can.invite ? (
@@ -313,7 +313,7 @@ function InviteFormBody({ defaultRole, passwordNext, onCancel, onSubmit }: { def
         <DialogTitle>Convidar pessoa</DialogTitle>
         <DialogDescription>
           {passwordNext ? (
-            "Depois de convidar, você define a senha provisória e copia a mensagem pronta para mandar à pessoa (WhatsApp ou e-mail). No primeiro acesso, ela cria a própria senha."
+            "Depois de convidar, você define a senha provisória e copia a mensagem pronta para mandar à pessoa (WhatsApp ou e-mail). No primeiro acesso, ela pode criar a própria senha."
           ) : (
             <>
               A pessoa recebe um e-mail para criar a senha em <span className="whitespace-nowrap">“Ativar minha conta”</span>. O link não leva senha nem código.
@@ -463,7 +463,7 @@ function SetPasswordBody({
       <div className="flex min-h-0 flex-1 flex-col">
         <DialogHeader>
           <DialogTitle>Senha definida</DialogTitle>
-          <DialogDescription>Mande a mensagem abaixo para {first}. No primeiro acesso, a pessoa cria a própria senha.</DialogDescription>
+          <DialogDescription>Mande a mensagem abaixo para {first}. No primeiro acesso, a pessoa pode criar a própria senha ou seguir com esta.</DialogDescription>
         </DialogHeader>
         <DialogBody className="flex flex-col gap-3 py-3">
           {!officeActive ? <OfficeNotActiveNotice /> : null}
@@ -486,7 +486,7 @@ function SetPasswordBody({
       <DialogHeader>
         <DialogTitle>Definir senha de {first}</DialogTitle>
         <DialogDescription>
-          Senha provisória para entrar no portal sem depender de e-mail. No primeiro acesso, a pessoa cria a própria senha. Se ela já tinha uma senha ou
+          Senha provisória para entrar no portal sem depender de e-mail. No primeiro acesso, a pessoa pode criar a própria senha ou seguir com esta. Se ela já tinha uma senha ou
           estava com o portal aberto, a senha antiga deixa de valer e as sessões abertas caem.
         </DialogDescription>
       </DialogHeader>

@@ -23,24 +23,28 @@ const NO_AUTOCORRECT = { autoCapitalize: "none", autoCorrect: "off", spellCheck:
 
 /** Grava a senha da própria pessoa (savePortalPasswordAction): sem `currentPassword` só no primeiro acesso. */
 export type SavePasswordAction = (input: { password: string; currentPassword?: string }) => Promise<ActionResult<null>>;
+/** Segue com a senha provisória no primeiro acesso (keepPortalPasswordAction). */
+export type KeepPasswordAction = () => Promise<ActionResult<null>>;
 
 /**
  * Formulário de senha do portal, sem e-mail. Com `requireCurrent`, pede a senha atual (troca em Perfil e segurança); sem
  * ele, é o primeiro acesso depois da senha provisória. O campo oculto com o e-mail ajuda o gerenciador de senhas do
- * navegador a guardar a senha nova no login certo.
+ * navegador a guardar a senha nova no login certo. `footer` recebe o botão de salvar e se o envio está em andamento.
  */
 function PasswordForm({
   email,
   requireCurrent,
   submitLabel,
+  disabled = false,
   onSubmit,
   footer,
 }: {
   email: string;
   requireCurrent: boolean;
   submitLabel: string;
+  disabled?: boolean;
   onSubmit: (values: { password: string; currentPassword?: string }) => Promise<string | null>;
-  footer: (submit: React.ReactNode) => React.ReactNode;
+  footer: (submit: React.ReactNode, pending: boolean) => React.ReactNode;
 }) {
   const [current, setCurrent] = React.useState("");
   const [password, setPassword] = React.useState("");
@@ -92,7 +96,6 @@ function PasswordForm({
           value={password}
           onChange={(e) => setPassword(e.target.value)}
           autoComplete="new-password"
-          autoFocus={!requireCurrent}
           maxLength={72}
           trailing={toggle}
           {...NO_AUTOCORRECT}
@@ -111,9 +114,10 @@ function PasswordForm({
       </FormField>
       <FormError message={error} />
       {footer(
-        <Button type="submit" loading={pending}>
+        <Button type="submit" loading={pending} disabled={disabled}>
           {submitLabel}
         </Button>,
+        pending,
       )}
     </form>
   );
@@ -171,27 +175,44 @@ export function ChangePasswordButton({ email, save }: { email: string; save: Sav
 
 /**
  * Primeiro acesso com a senha provisória da Intercert: o portal só mostra esta tela até a pessoa criar a própria senha
- * (as ações e APIs do portal recusam o resto). Ao salvar, a pessoa segue direto para o portal.
+ * ou seguir com a provisória (as ações e APIs do portal recusam o resto). Nos dois casos, segue direto para o portal.
+ * Sem foco automático no campo: no iPad, ele abriria o teclado e a sugestão de senha forte do Safari antes de a pessoa
+ * escolher entre criar uma senha e continuar com a atual.
  */
-export function CreatePasswordScreen({ name, email, save }: { name: string; email: string; save: SavePasswordAction }) {
+export function CreatePasswordScreen({ name, email, save, keep }: { name: string; email: string; save: SavePasswordAction; keep: KeepPasswordAction }) {
   const first = name.trim().split(/\s+/)[0] || name;
+  const [keeping, startKeeping] = React.useTransition();
+  // Carga completa: o layout do portal (que mostrava só esta tela) precisa ser montado de novo.
+  const enterPortal = () => window.location.assign(PORTAL_HOME);
+  const keepCurrent = () =>
+    startKeeping(async () => {
+      const result = await keep();
+      if (!result.ok) {
+        toast.error(result.error);
+        return;
+      }
+      enterPortal();
+    });
   return (
-    <AuthCard title="Crie sua senha" description={`Olá, ${first}! Você entrou com uma senha provisória. Crie a sua para continuar.`}>
+    <AuthCard title="Crie sua senha" description={`Olá, ${first}! Você entrou com uma senha provisória. Crie uma nova ou continue com ela.`}>
       <PasswordForm
         email={email}
         requireCurrent={false}
         submitLabel="Salvar e continuar"
+        disabled={keeping}
         onSubmit={async (values) => {
           const result = await save(values);
           if (!result.ok) return result.error;
-          toast.success("Senha criada. Bem-vindo(a) ao Portal do Contador.");
-          // Carga completa: o layout do portal (que mostrava só esta tela) precisa ser montado de novo.
-          window.location.assign(PORTAL_HOME);
+          toast.success("Senha salva. Bem-vindo(a) ao Portal do Contador.");
+          enterPortal();
           return null;
         }}
-        footer={(submitButton) => (
+        footer={(submitButton, saving) => (
           <div className="flex flex-col gap-3">
             <div className="[&>button]:h-12 [&>button]:w-full [&>button]:rounded-xl [&>button]:text-base">{submitButton}</div>
+            <Button type="button" variant="ghost" className="self-center" loading={keeping} disabled={saving} onClick={keepCurrent}>
+              Continuar com a senha atual
+            </Button>
             <p className="text-center text-xs text-muted">Login: {email}</p>
             <div className="flex justify-center">
               <LogoutButton variant="ghost" size="sm">
