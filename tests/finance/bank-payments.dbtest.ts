@@ -5,12 +5,14 @@
  * mão gera aviso de possível pagamento em dobro; boleto de fora do INTEROS só conta; janela da lista e consulta um a um
  * do boleto mais antigo; lista que falha cai na consulta; prazo da rodada; evento que terminou em erro é refeito;
  * «Conferir pagamento no banco» (2b-2c-2b): baixa em nome de quem conferiu, o que o banco respondeu e D-a/D-b.
+ * Cancelamento que respeita o boleto pago (2b-2c-2c): a cobrança não é cancelada; no contrato cancelado e no aditivo,
+ * ela fica em aberto (com nota e aviso ao Financeiro) e a conciliação dá a baixa.
  *
  * Isolamento: provedor com nome próprio ("fakepay"), nossos números e registros com prefixo próprio, apagados no fim.
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Billing, Client, Contract } from "@/domain/types";
-import type { ChargeDetail, ProviderPaymentList } from "@/server/integrations/billing-provider";
+import type { CancelChargeResult, ChargeDetail, ProviderPaymentList } from "@/server/integrations/billing-provider";
 
 const fake = vi.hoisted(() => ({
   connected: true,
@@ -19,6 +21,8 @@ const fake = vi.hoisted(() => ({
   details: new Map<string, ChargeDetail>(),
   consulted: [] as string[],
   ranges: [] as { from: string; to: string }[],
+  cancels: new Map<string, CancelChargeResult>(),
+  cancelled: [] as string[],
 }));
 
 vi.mock("@/server/integrations/billing-provider", async (importOriginal) => {
@@ -35,8 +39,9 @@ vi.mock("@/server/integrations/billing-provider", async (importOriginal) => {
       fake.consulted.push(b.id);
       return fake.details.get(b.id) ?? { status: "pendente" };
     },
-    async cancelCharge() {
-      return { ok: true };
+    async cancelCharge(b: Billing): Promise<CancelChargeResult> {
+      fake.cancelled.push(b.id);
+      return fake.cancels.get(b.id) ?? { ok: true, message: "boleto baixado no banco de mentira" };
     },
     async handleWebhook() {
       return { handled: false, billingIds: [], message: "" };
@@ -58,7 +63,8 @@ const { docdb } = await import("@/server/docdb");
 const { COLLECTIONS } = await import("@/domain/types");
 const { addDaysKey } = await import("@/domain/readjustment");
 const { checkBankPayment, reconcileBankPayments } = await import("@/server/finance/bank-payments");
-const { paymentEventDocId } = await import("@/server/finance/service");
+const { cancelBilling, cancelContract, paymentEventDocId } = await import("@/server/finance/service");
+const { rebuildFutureBillings } = await import("@/server/finance/amendments");
 const { dueIso, todayKey } = await import("@/server/finance/billing");
 
 const RUN = `bp${Date.now().toString(36)}`;
@@ -124,6 +130,8 @@ beforeEach(() => {
   fake.details.clear();
   fake.consulted = [];
   fake.ranges = [];
+  fake.cancels.clear();
+  fake.cancelled = [];
 });
 
 afterAll(async () => {
@@ -132,7 +140,7 @@ afterAll(async () => {
   await sql`delete from interos.payment_events where data->>'billingId' like ${`${RUN}%`}`;
   await sql`delete from interos.events where data->>'clientId' = ${CLIENT_ID}`;
   await sql`delete from interos.billing where data->>'clientId' = ${CLIENT_ID}`;
-  await sql`delete from interos.contracts where id = ${CONTRACT_ID}`;
+  await sql`delete from interos.contracts where data->>'clientId' = ${CLIENT_ID}`;
   await sql`delete from interos.clients where id = ${CLIENT_ID}`;
 });
 
@@ -365,5 +373,121 @@ describe("«Conferir pagamento no banco» (2b-2c-2b)", () => {
     expect((await checkBankPayment(b.id, USER)).message).toContain("o Financeiro já tinha sido avisado");
     expect(await load(b.id)).toMatchObject({ status: "cancelada" });
     expect(await notes(b.id)).toHaveLength(1);
+  });
+});
+
+describe("cancelamento que respeita o boleto pago (2b-2c-2c)", () => {
+  const FIN = { id: `${RUN}_fin2`, name: "Beltrana do Financeiro" };
+  const OWNER = `${RUN}_owner`;
+  const plain = (text: string) => text.replace(/\s/g, " ");
+  const eventsOf = async (entityId: string, type: string) =>
+    ((await docdb.sql()`select data from interos.events where data->>'entityId' = ${entityId} and data->>'type' = ${type}`) as unknown as { data: { title: string; description: string; payload: Record<string, unknown> } }[]).map((r) => ({
+      ...r.data,
+      description: plain(r.data.description),
+    }));
+  const ownerNotices = async (billingId: string) =>
+    ((await docdb.sql()`select data from interos.notifications where data->>'entityId' = ${billingId} and data->>'userId' = ${OWNER}`) as unknown as { data: { title: string; body: string } }[]).map((r) => ({
+      title: r.data.title,
+      body: plain(r.data.body),
+    }));
+  const paidAtBank = (b: Billing): CancelChargeResult => ({ ok: false, alreadyPaid: true, message: `o cliente já pagou este boleto no Bradesco (R$ 150,00 em 09/12/2026), nosso número ${b.externalId}` });
+  const KEPT_TAIL = "A cobrança não foi cancelada: a baixa sai pela conciliação diária ou por «Conferir pagamento no banco».";
+
+  let ctSeq = 0;
+  async function ownContract(patch: Partial<Contract> = {}): Promise<Contract> {
+    ctSeq += 1;
+    return create<Contract>(
+      COLLECTIONS.contracts,
+      { clientId: CLIENT_ID, number: `CT-${RUN}-${ctSeq}`, version: 1, status: "aguardando_pagamento", items: [], setupTotal: 0, monthlyTotal: 150, hardwareTotal: 0, billingDay: 10, recurrence: "mensal", termMonths: 12, signers: [], financialStatus: "aprovado", documentIds: [], createdBy: ACTOR_ID, ownerId: OWNER, paymentMethod: "boleto", ...patch } as never,
+      `${RUN}_cx${ctSeq}`,
+    );
+  }
+
+  it("cobrança com o boleto já pago (ou com pagamento em processamento) no banco: não cancela e diz o caminho", async () => {
+    const b = await billing();
+    fake.cancels.set(b.id, paidAtBank(b));
+    await expect(cancelBilling(b.id, "Cliente pediu o cancelamento", FIN)).rejects.toThrow(
+      `A cobrança não foi cancelada: o cliente já pagou este boleto no Bradesco (R$ 150,00 em 09/12/2026), nosso número ${b.externalId}. Use «Conferir pagamento no banco» para dar a baixa.`,
+    );
+    fake.cancels.set(b.id, { ok: false, alreadyPaid: true, message: `o boleto tem pagamento em processamento no Bradesco (COM PAGAMENTO VINCULADO), nosso número ${b.externalId}` });
+    await expect(cancelBilling(b.id, "Cliente pediu o cancelamento", FIN)).rejects.toThrow(
+      `A cobrança não foi cancelada: o boleto tem pagamento em processamento no Bradesco (COM PAGAMENTO VINCULADO), nosso número ${b.externalId}. Use «Conferir pagamento no banco» para dar a baixa.`,
+    );
+    expect(await load(b.id)).toMatchObject({ status: "aberta", chargeStatus: "pendente" });
+    expect(await eventsOf(b.id, "billing.cancelled")).toEqual([]);
+  });
+
+  it("baixa no banco aceita, ou que falha sem o boleto pago: a cobrança é cancelada, com a nota do banco (como antes)", async () => {
+    const ok = await billing();
+    await cancelBilling(ok.id, "Cliente pediu o cancelamento", FIN);
+    expect(await load(ok.id)).toMatchObject({ status: "cancelada", chargeStatus: "cancelado", cancelReason: "Cliente pediu o cancelamento", cancelledBy: FIN.id });
+    expect((await eventsOf(ok.id, "billing.cancelled")).map((e) => e.description)).toEqual(["Cliente pediu o cancelamento · cancelada também no provedor (boleto baixado no banco de mentira)"]);
+
+    const failed = await billing();
+    fake.cancels.set(failed.id, { ok: false, message: `O Bradesco recusou (400). Confira no Net Empresa o boleto de nosso número ${failed.externalId}.` });
+    await cancelBilling(failed.id, "Cliente pediu o cancelamento", FIN);
+    expect(await load(failed.id)).toMatchObject({ status: "cancelada" });
+    expect((await eventsOf(failed.id, "billing.cancelled")).map((e) => e.description)).toEqual([
+      `Cliente pediu o cancelamento · falha ao cancelar no provedor: O Bradesco recusou (400). Confira no Net Empresa o boleto de nosso número ${failed.externalId}. — cancele manualmente no provedor`,
+    ]);
+  });
+
+  it("contrato cancelado: a de boleto já pago fica em aberto (nota e aviso), as outras são canceladas; a conciliação dá a baixa e o contrato continua cancelado", async () => {
+    const ct = await ownContract();
+    const keep = await billing({ contractId: ct.id });
+    const drop = await billing({ contractId: ct.id });
+    const manual = await billing({ contractId: ct.id, provider: "manual", externalId: undefined });
+    fake.cancels.set(keep.id, paidAtBank(keep));
+    const r = await cancelContract({ contractId: ct.id, reason: "Cliente desistiu da compra" }, FIN);
+    expect(r.keptPaidBillingIds).toEqual([keep.id]);
+    expect([...r.cancelledBillingIds].sort()).toEqual([drop.id, manual.id].sort());
+    // A cobrança sem boleto emitido pelo INTEROS não vai ao banco.
+    expect([...fake.cancelled].sort()).toEqual([keep.id, drop.id].sort());
+    expect(await load(keep.id)).toMatchObject({ status: "aberta", chargeStatus: "pendente" });
+    expect(await load(drop.id)).toMatchObject({ status: "cancelada", chargeStatus: "cancelado" });
+    expect(await load(manual.id)).toMatchObject({ status: "cancelada" });
+
+    const message = `O contrato ${ct.number} foi cancelado, mas o banco diz que o cliente já pagou este boleto no Bradesco (R$ 150,00 em 09/12/2026), nosso número ${keep.externalId}. ${KEPT_TAIL} Confira se o valor deve ser devolvido ao cliente.`;
+    expect((await eventsOf(keep.id, "note.added")).map((n) => [n.title, n.description])).toEqual([[`Cobrança mantida, boleto pago no banco: Mensalidade ${keep.installment} · ${ct.number}`, message]]);
+    expect(await ownerNotices(keep.id)).toEqual([{ title: `Boleto pago, cobrança mantida: Mensalidade ${keep.installment} · ${ct.number}`, body: message }]);
+    const [cancelled] = await eventsOf(ct.id, "contract.cancelled");
+    expect(cancelled.description).toBe("Cliente desistiu da compra · 2 cobrança(s) em aberto cancelada(s) (R$ 300,00) · 1 cobrança(s) com o boleto já pago no banco ficaram em aberto para a baixa");
+    expect(cancelled.payload).toMatchObject({ keptPaidBillingIds: [keep.id] });
+    const [providerNote] = await eventsOf(ct.id, "note.added");
+    expect(providerNote.description).toContain(`Mensalidade ${keep.installment}: não cancelada, o cliente já pagou este boleto no Bradesco`);
+    expect(providerNote.description).toContain(`Mensalidade ${drop.installment}: cancelada também no provedor (boleto baixado no banco de mentira)`);
+
+    fake.list = listOf(paid(keep, 150));
+    expect(await reconcileBankPayments(new Date())).toMatchObject({ paid: 1, errors: [] });
+    expect(await load(keep.id)).toMatchObject({ status: "paga", paidAmount: 150, paymentSource: "conciliacao" });
+    expect((await getById<Contract>(COLLECTIONS.contracts, ct.id))?.status).toBe("cancelado");
+  });
+
+  it("aditivo: a mensalidade de boleto já pago (pagamento adiantado) fica com o valor antigo, com nota e aviso; as outras são refeitas", async () => {
+    const previous = await ownContract({ status: "liberado" });
+    const next = { ...previous, version: 2, monthlyTotal: 200 };
+    const keep = await billing({ contractId: previous.id }, { dueInDays: 17 });
+    const redo = await billing({ contractId: previous.id }, { dueInDays: 47 });
+    fake.cancels.set(keep.id, paidAtBank(keep));
+    const amendment = { id: `${RUN}_adt`, number: `AD-${RUN}`, contractId: previous.id, effectiveFrom: TODAY, reason: "Plano maior" } as never;
+    const r = await rebuildFutureBillings(next, previous, amendment, FIN);
+    expect(r.keptPaid).toEqual([keep.id]);
+    expect(r.cancelled).toEqual([redo.id]);
+    expect(r.created).toHaveLength(1);
+    expect(await load(keep.id)).toMatchObject({ status: "aberta", amount: 150 });
+    expect(await load(redo.id)).toMatchObject({ status: "cancelada" });
+    expect(await load(r.created[0])).toMatchObject({ status: "aberta", amount: 200, installment: redo.installment, dueDate: redo.dueDate, chargeStatus: "emissao_agendada" });
+
+    const message = `O aditivo AD-${RUN} refez as mensalidades a partir de ${TODAY.slice(0, 7)}, mas o banco diz que o cliente já pagou este boleto no Bradesco (R$ 150,00 em 09/12/2026), nosso número ${keep.externalId}. ${KEPT_TAIL} A parcela fica com o valor antigo (R$ 150,00; o novo é R$ 200,00): combine a diferença com o cliente.`;
+    expect((await eventsOf(keep.id, "note.added")).map((n) => n.description)).toEqual([message]);
+    expect(await ownerNotices(keep.id)).toEqual([{ title: `Boleto pago, cobrança mantida: Mensalidade ${keep.installment} · ${previous.number}`, body: message }]);
+    const [rebuilt] = await eventsOf(previous.id, "billing.created");
+    expect(rebuilt.description).toContain("1 mensalidade(s) com o boleto já pago no banco mantida(s) com o valor antigo");
+    expect(rebuilt.payload).toMatchObject({ cancelledBillingIds: [redo.id], keptPaidBillingIds: [keep.id] });
+
+    // A conciliação dá a baixa da mantida pelo valor pago no banco.
+    fake.list = listOf(paid(keep, 150));
+    expect(await reconcileBankPayments(new Date())).toMatchObject({ paid: 1, errors: [] });
+    expect(await load(keep.id)).toMatchObject({ status: "paga", paidAmount: 150 });
   });
 });

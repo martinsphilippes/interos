@@ -37,7 +37,7 @@ import { readjustmentBaseDate } from "./readjustment-base";
 import { getReadjustmentIndexMap, normalizeReadjustment } from "@/server/finance-registry/indices";
 import { dayInMonth, dueIso, lastRecurringBilling, recurringStep, round2, todayKey } from "./billing";
 import type { AmendmentInput, AmendmentSignatureInput } from "./schemas";
-import { addContractDocument, billingCancellationPatch, cancelChargeAtProvider, createBillingWithDeterministicId, generateNextBillings, loadContract, syncClientProductsFromContract } from "./service";
+import { addContractDocument, billingCancellationPatch, cancelChargeAtProvider, createBillingWithDeterministicId, generateNextBillings, loadContract, recordKeptPaidBilling, syncClientProductsFromContract } from "./service";
 import { initialChargeStatus } from "./bank-emission";
 
 const APPLICABLE_STATUSES: readonly Contract["status"][] = ["assinado", "aguardando_pagamento", "pago", "liberado", "pendencia"];
@@ -433,7 +433,7 @@ export interface ApplyAmendmentOptions {
 export interface ApplyAmendmentResult {
   amendment: ContractAmendment;
   contract: Contract;
-  billings: { cancelled: string[]; created: string[] };
+  billings: { cancelled: string[]; created: string[]; keptPaid: string[] };
   products: { created: number; updated: number; cancelled: number };
 }
 
@@ -578,7 +578,7 @@ export async function applyAmendment(amendmentId: string, actor: UserRef, option
       console.error(`[financeiro] renovação ${a.number}: falha ao gerar as mensalidades do novo prazo`, error);
     }
   }
-  if (billings.cancelled.length > 0 || billings.created.length > 0) await update<ContractAmendment>(COLLECTIONS.contractAmendments, a.id, { billingsRebuilt: billings });
+  if (billings.cancelled.length > 0 || billings.created.length > 0 || billings.keptPaid.length > 0) await update<ContractAmendment>(COLLECTIONS.contractAmendments, a.id, { billingsRebuilt: billings });
 
   // 3b. Itens incluídos pelo aditivo ganham a origem (`since`): 1ª mensalidade em aberto a partir da vigência (ou a
   // próxima a gerar) e a cobrança avulsa de adesão/hardware. O motor de comissões não comissiona mensalidades pagas
@@ -588,9 +588,11 @@ export async function applyAmendment(amendmentId: string, actor: UserRef, option
     const all = await list<Billing>(COLLECTIONS.billing, { where: [["contractId", "==", next.id]] });
     const createdIds = new Set(billings.created);
     const fromComp = a.effectiveFrom.slice(0, 7);
-    // Mesmo critério do refazimento (passo 3): mensalidade em aberto já vencida ficou com o valor antigo, sem o item.
+    // Mesmo critério do refazimento (passo 3): mensalidade em aberto já vencida ficou com o valor antigo, sem o item; a
+    // de boleto já pago no banco também (mantida pelo passo 3).
     const notDue = todayKey();
-    const openFrom = all.filter((b) => b.type === "mensalidade" && b.status === "aberta" && dateKey(b.dueDate) >= notDue && b.competence >= fromComp).map((b) => b.installment ?? 1);
+    const kept = new Set(billings.keptPaid);
+    const openFrom = all.filter((b) => b.type === "mensalidade" && b.status === "aberta" && dateKey(b.dueDate) >= notDue && b.competence >= fromComp && !kept.has(b.id)).map((b) => b.installment ?? 1);
     const installment = openFrom.length > 0 ? Math.min(...openFrom) : lastRecurringBilling(all).installment + 1;
     const setupInstallment = all.find((b) => b.type === "setup" && createdIds.has(b.id))?.installment;
     const hardwareInstallment = all.find((b) => b.type === "hardware" && createdIds.has(b.id))?.installment;
@@ -651,6 +653,7 @@ export async function applyAmendment(amendmentId: string, actor: UserRef, option
         next.monthlyTotal !== before.monthlyTotal ? `mensalidade ${formatCurrency(before.monthlyTotal)} → ${formatCurrency(next.monthlyTotal)}` : null,
         billings.cancelled.length > 0 ? `${billings.cancelled.length} cobrança(s) refeita(s)` : null,
         billings.created.length > 0 ? `${billings.created.length} cobrança(s) gerada(s)` : null,
+        billings.keptPaid.length > 0 ? `${billings.keptPaid.length} mensalidade(s) com o boleto já pago no banco mantida(s) com o valor antigo` : null,
         synced.created + synced.updated + synced.cancelled > 0 ? `produtos: ${synced.created} novo(s), ${synced.updated} atualizado(s), ${synced.cancelled} cancelado(s)` : null,
       ]
         .filter(Boolean)
@@ -666,11 +669,13 @@ export async function applyAmendment(amendmentId: string, actor: UserRef, option
  * Cobranças futuras do contrato depois do aditivo: mensalidades EM ABERTO e ainda não vencidas com competência ≥
  * vigência do aditivo são canceladas (também no provedor, quando conectado) e recriadas com o novo valor mantendo
  * `installment`, competência e vencimento (ids determinísticos). Pagas e vencidas (inclusive em aberto com vencimento
- * passado, que a rotina ainda não marcou) não são tocadas. Reajuste anual de contrato com cobrança ANUAL entra 30 dias
- * antes da data-base: a parcela do ano que vence nesse intervalo também é refeita. Diferença de adesão/hardware para
- * mais vira uma cobrança avulsa no próximo vencimento; mensalidade zerada só cancela.
+ * passado, que a rotina ainda não marcou) não são tocadas; a de boleto que o cliente já pagou no banco (pagamento
+ * adiantado) também não: fica com o valor antigo, em `keptPaid`, com nota e aviso ao Financeiro (2b-2c-2c). Reajuste
+ * anual de contrato com cobrança ANUAL entra 30 dias antes da data-base: a parcela do ano que vence nesse intervalo
+ * também é refeita. Diferença de adesão/hardware para mais vira uma cobrança avulsa no próximo vencimento; mensalidade
+ * zerada só cancela.
  */
-export async function rebuildFutureBillings(contract: Contract, previous: Contract, amendment: ContractAmendment, actor: UserRef, options: { emit?: boolean } = {}): Promise<{ cancelled: string[]; created: string[] }> {
+export async function rebuildFutureBillings(contract: Contract, previous: Contract, amendment: ContractAmendment, actor: UserRef, options: { emit?: boolean } = {}): Promise<{ cancelled: string[]; created: string[]; keptPaid: string[] }> {
   const all = await list<Billing>(COLLECTIONS.billing, { where: [["contractId", "==", contract.id]] });
   const fromComp = amendment.effectiveFrom.slice(0, 7);
   const today = todayKey();
@@ -679,6 +684,7 @@ export async function rebuildFutureBillings(contract: Contract, previous: Contra
   const fromLabel = leadFrom ? `${fromComp} (e a parcela anual que vence a partir de ${formatDate(dueIso(leadFrom))})` : fromComp;
   const cancelled: string[] = [];
   const created: Billing[] = [];
+  const keptPaid: string[] = [];
   const stamp = nowIso();
   const providerNotes: string[] = [];
   const { amount: monthlyAmount } = recurringStep(contract);
@@ -690,8 +696,21 @@ export async function rebuildFutureBillings(contract: Contract, previous: Contra
       .filter((b) => b.type === "mensalidade" && b.status === "aberta" && dateKey(b.dueDate) >= today && (b.competence >= fromComp || (leadFrom !== null && dateKey(b.dueDate) >= leadFrom)))
       .sort((x, y) => (x.installment ?? 0) - (y.installment ?? 0));
     for (const b of targets) {
-      const note = await cancelChargeAtProvider(b);
-      if (note) providerNotes.push(`${b.installment}: ${note}`);
+      const atProvider = await cancelChargeAtProvider(b);
+      if (atProvider.alreadyPaid) {
+        // Boleto já pago no banco (pagamento adiantado): a parcela fica como está, para a baixa (2b-2c-2c).
+        keptPaid.push(b.id);
+        providerNotes.push(`${b.installment}: mantida, ${atProvider.alreadyPaid}`);
+        const ends = monthlyAmount <= 0 || contract.recurrence === "unico";
+        const decide = ends
+          ? "Com o aditivo, esta mensalidade deixou de existir: confira se o valor deve ser devolvido ao cliente."
+          : monthlyAmount !== b.amount
+            ? `A parcela fica com o valor antigo (${formatCurrency(b.amount)}; o novo é ${formatCurrency(monthlyAmount)}): combine a diferença com o cliente.`
+            : "O valor da parcela é o mesmo do aditivo: não há diferença a acertar.";
+        await recordKeptPaidBilling(b, contract, { why: `O aditivo ${amendment.number} refez as mensalidades a partir de ${fromLabel}`, detail: atProvider.alreadyPaid, decide, key: `aditivo_${amendment.id}` }, actor);
+        continue;
+      }
+      if (atProvider.note) providerNotes.push(`${b.installment}: ${atProvider.note}`);
       await update<Billing>(COLLECTIONS.billing, b.id, billingCancellationPatch(b, actor, `Refeita pelo aditivo ${amendment.number} (novo valor a partir de ${fromLabel})`, stamp));
       cancelled.push(b.id);
       if (monthlyAmount <= 0 || contract.recurrence === "unico") continue;
@@ -716,7 +735,7 @@ export async function rebuildFutureBillings(contract: Contract, previous: Contra
     const r = await createBillingWithDeterministicId(contract.id, draft, { chargeStatus, createdBy: actor.id });
     if (r.created) created.push(r.billing);
   }
-  if (options.emit !== false && (cancelled.length > 0 || created.length > 0)) {
+  if (options.emit !== false && (cancelled.length > 0 || created.length > 0 || keptPaid.length > 0)) {
     const total = created.reduce((s, b) => s + b.amount, 0);
     await emitEvent({
       type: "billing.created",
@@ -724,12 +743,19 @@ export async function rebuildFutureBillings(contract: Contract, previous: Contra
       clientId: contract.clientId,
       entity: { type: "contract", id: contract.id },
       title: `Cobranças do contrato ${contract.number} refeitas pelo aditivo ${amendment.number}`,
-      description: [cancelled.length > 0 ? `${cancelled.length} mensalidade(s) em aberto cancelada(s) a partir de ${fromLabel}` : null, created.length > 0 ? `${created.length} cobrança(s) gerada(s) com os novos valores (mesma numeração) · total ${formatCurrency(total)}` : null, providerNotes.length > 0 ? providerNotes.join(" · ") : null].filter(Boolean).join(" · "),
+      description: [
+        cancelled.length > 0 ? `${cancelled.length} mensalidade(s) em aberto cancelada(s) a partir de ${fromLabel}` : null,
+        created.length > 0 ? `${created.length} cobrança(s) gerada(s) com os novos valores (mesma numeração) · total ${formatCurrency(total)}` : null,
+        keptPaid.length > 0 ? `${keptPaid.length} mensalidade(s) com o boleto já pago no banco mantida(s) com o valor antigo` : null,
+        providerNotes.length > 0 ? providerNotes.join(" · ") : null,
+      ]
+        .filter(Boolean)
+        .join(" · "),
       department: "financeiro",
-      payload: { contractId: contract.id, amendmentId: amendment.id, amendmentNumber: amendment.number, cancelledBillingIds: cancelled, billingIds: created.map((b) => b.id), total, reason: `Aditivo ${amendment.number}: ${amendment.reason}`, source: "aditivo" },
+      payload: { contractId: contract.id, amendmentId: amendment.id, amendmentNumber: amendment.number, cancelledBillingIds: cancelled, billingIds: created.map((b) => b.id), ...(keptPaid.length > 0 ? { keptPaidBillingIds: keptPaid } : {}), total, reason: `Aditivo ${amendment.number}: ${amendment.reason}`, source: "aditivo" },
     });
   }
-  return { cancelled, created: created.map((b) => b.id) };
+  return { cancelled, created: created.map((b) => b.id), keptPaid };
 }
 
 /** Documento "Aditivo" nos documentos do contrato (usado pelo seed e por quem quiser anexar o PDF do termo). */

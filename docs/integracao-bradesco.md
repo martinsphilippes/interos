@@ -17,7 +17,7 @@ documentação oficial antes de virar código.
 | 2b-2c-1 | Emissão no banco pela cobrança já gravada: a cobrança nasce "emissão agendada" e o boleto vai ao banco **20 dias antes do vencimento** (decisão do titular em 09/12/2026; ajustável de 1 a 60), pela varredura `emissao_boletos` ou por «Emitir no banco»; uma emissão por vez, recusa que tenta de novo no dia seguinte, dúvida que trava até conferir no Net Empresa («Liberar nova emissão») e avisos ao Financeiro (`src/server/finance/bank-emission.ts`, RF10 e RN11) — **ainda não ligado**: o provedor de cobrança continua manual | pronto (PR #89) |
 | 2b-2c-2a | Baixa automática pela lista de pagos: uma chamada por dia, desde a emissão do boleto em aberto mais antigo (de 7 a 60 dias), e consulta um a um só do boleto mais antigo que isso; regra do valor pago (D-a) e da cobrança cancelada (D-b), decididas pelo titular em 10/12/2026; aviso de pagamento em dobro; pagamento que falhou no meio refeito (`src/server/finance/bank-payments.ts`, RN12) — **ainda não ligado**: o provedor de cobrança continua manual | pronto (PR #94) |
 | 2b-2c-2b | «Conferir pagamento no banco» no menu da cobrança: consulta o boleto na hora e, se pago, dá a baixa pelo mesmo caminho da baixa automática (D-a e D-b), em nome de quem conferiu; senão, mostra o que o banco respondeu (ação `financeiro.cobrancas.boleto.conferir`) — **ainda não ligado**: o provedor de cobrança continua manual | pronto (PR #95) |
-| 2b-2c-2c | Cancelamento que respeita o boleto pago (cobrança, contrato e aditivo) | a fazer |
+| 2b-2c-2c | Cancelamento que respeita o boleto pago: a cobrança cujo boleto o banco diz pago (ou com pagamento em processamento) não é cancelada; no cancelamento do contrato e no aditivo ela fica em aberto, com nota e aviso ao Financeiro, para a baixa pela conciliação — **ainda não ligado**: o provedor de cobrança continua manual | pronto (PR #96) |
 | 2b-2c-2d | Adotar o boleto achado pela consulta (nosso número) e resolver "a conferir" | a fazer |
 | 2b-2c-3 | Ligar o Bradesco como provedor de cobrança só em produção (credencial, certificado e dados do contrato de cobrança) e o primeiro boleto real | depois da credencial de produção |
 | 2b-2d | PDF do boleto com o QR Code | depois da 2b-2c |
@@ -112,7 +112,11 @@ operação.
 - **RF8 — Cancelamento (partes 2 e 3)**: cancelar a cobrança ou o contrato no INTEROS cancela no banco
   (`cancelChargeAtProvider`, que já existe); falha do banco não impede o cancelamento local (fica em nota). Na 2b-2b
   fica pronta, sem ligar, a baixa do boleto (`cancelBradescoCharge`, código 57), que confere pela consulta quando o
-  banco não confirma e **avisa quando o cliente já pagou** (aí não se cancela: registra-se o pagamento).
+  banco não confirma e **avisa quando o cliente já pagou** (aí não se cancela: dá-se a baixa pelo pagamento). Na
+  2b-2c-2c, `cancelChargeAtProvider` devolve esse aviso em `alreadyPaid` e quem chama não cancela a cobrança: o
+  cancelamento da cobrança é recusado ("A cobrança não foi cancelada: … Use «Conferir pagamento no banco» para dar a
+  baixa."); o do contrato e o aditivo seguem, mas deixam essa cobrança em aberto, com nota e aviso ao Financeiro
+  (`recordKeptPaidBilling`).
 - **RF9 — Avisos**: certificado vencendo (30, 15 e 7 dias) e falhas de emissão (nota no contrato + aviso ao
   Financeiro, como já acontece com falha de provedor).
 - **RF10 — Emissão no banco pela cobrança gravada (2b-2c-1)**: com o provedor de cobrança conectado, a cobrança nasce
@@ -256,10 +260,24 @@ operação.
   boleto. [PROPOSTA] agendar em lote as que ainda não venceram, ao ligar o Bradesco (2b-2c-3).
 - Boleto sem QR Code (o banco não devolveu o Pix copia e cola: chave Pix não vinculada ao contrato): vale pelo código
   de barras, com aviso ao Financeiro.
-- **Cancelar um boleto que o cliente já pagou (2b-2b)**: o banco recusa a baixa; o INTEROS consulta o boleto e, se
-  está pago, responde "o cliente já pagou este boleto no Bradesco (valor e data): registre o pagamento em vez de
-  cancelar" (`alreadyPaid`). Com pagamento em processamento (situações 2, 3, 5 e 14 a 18, como "pagamento
-  vinculado"), o mesmo aviso, para esperar a confirmação. A 2b-2c impede o cancelamento local nesses casos.
+- **Cancelar um boleto que o cliente já pagou (2b-2b e 2b-2c-2c)**: o banco recusa a baixa; o INTEROS consulta o
+  boleto e, se está pago, o adaptador responde "o cliente já pagou este boleto no Bradesco (valor em data), nosso
+  número …" (`alreadyPaid`). Com pagamento em processamento (situações 2, 3, 5 e 14 a 18, como "pagamento
+  vinculado"), "o boleto tem pagamento em processamento no Bradesco (situação), nosso número …". Desde a 2b-2c-2c:
+  - **cancelar a cobrança**: recusado, com o fato e o caminho: "A cobrança não foi cancelada: o cliente já pagou este
+    boleto no Bradesco (…). Use «Conferir pagamento no banco» para dar a baixa." Nada muda na cobrança. O caminho não
+    é «Registrar pagamento»: o registro à mão faria a conciliação avisar depois um possível pagamento em dobro;
+  - **cancelar o contrato**: o contrato é cancelado, as outras cobranças em aberto também, e a de boleto pago fica em
+    aberto para a baixa, com nota na cobrança ("Cobrança mantida, boleto pago no banco") e aviso ao Financeiro para
+    conferir se o valor deve ser devolvido ao cliente. A régua de cobrança não roda para contrato cancelado e o
+    pagamento não muda a situação do contrato cancelado; comissões de contrato cancelado não nascem (motor de
+    comissões);
+  - **aditivo que refaz as mensalidades**: a mensalidade de boleto pago adiantado fica com o valor antigo (não é
+    refeita), com nota e aviso para combinar a diferença com o cliente; ela também não conta como a primeira parcela
+    dos itens novos do aditivo (comissões). As outras são refeitas como antes;
+  - nos três casos, a baixa sai pela conciliação diária (ou por «Conferir pagamento no banco»), pelas regras D-a/D-b.
+  [PROPOSTA] dar a baixa na hora, no próprio cancelamento, quando o banco já confirma o pagamento (hoje é um clique a
+  mais, de propósito: quem cancelava vê a recusa e decide).
 - **Baixa sem resposta conclusiva (2b-2b)** (a conexão caiu depois do envio, erro 5xx, resposta sem a confirmação): o
   INTEROS consulta o boleto; baixado = feito; senão, "não dá para saber se a baixa foi feita", com o nosso número para
   conferir no Net Empresa. Repetir a baixa não faz mal: o banco recusa a baixa de um boleto já baixado e a consulta
@@ -284,7 +302,9 @@ operação.
   Financeiro")**: o cliente pagou o boleto antes de o banco dar a baixa (ou a baixa falhou). A cobrança continua
   cancelada; aviso crítico ao Financeiro e nota na cobrança, uma vez, com o valor, a data e o nosso número, para
   decidir entre devolver o dinheiro e reativar a cobrança (RN12). Reativar sozinho poderia cobrar o que foi cancelado
-  de propósito (um aditivo, por exemplo). A 2b-2c-2c impede cancelar no INTEROS a cobrança cujo boleto já foi pago.
+  de propósito (um aditivo, por exemplo). Desde a 2b-2c-2c, o INTEROS não cancela a cobrança cujo boleto o banco diz
+  que já foi pago; D-b fica para o pagamento feito depois da baixa (cancelamento sem o banco conectado, baixa que
+  falhou ou pagamento no meio do caminho).
 - **Lista de pagos que não cabe numa rodada (2b-2c-2a)**: a lista lê até 40 páginas de 50 (2.000 pagamentos) por
   rodada; se parar antes, o resumo da varredura diz "incompleta" e o que veio vale. [NÃO CONFERIDO] a ordem das
   páginas e o volume de pagamentos da Intercert: se a lista não couber todo dia, as cobranças das páginas não lidas
@@ -591,8 +611,8 @@ e `_dobro` para os avisos que não se repetem (RN12).
   de `src/server/finance/alerts.ts` para `src/server/finance/bank-payments.ts`.
 - **Para ligar (2b-2c-2 e 2b-2c-3)**: o `BillingProvider` do Bradesco usa `createBradescoCharge`,
   `getBradescoChargeDetail`, `cancelBradescoCharge` e `listBradescoProviderPayments` (no `listPayments`), e `emissionLeadDays()` lê
-  `collection.emissionLeadDays`; `cancelChargeAtProvider` precisa tratar `alreadyPaid` (não cancelar a cobrança paga;
-  o texto atual "cancele manualmente" não serve para esse caso); a dúvida já volta ao normal pela conferência no Net
+  `collection.emissionLeadDays`; `cancelChargeAtProvider` já trata `alreadyPaid` (2b-2c-2c: não cancela a cobrança
+  paga); a dúvida já volta ao normal pela conferência no Net
   Empresa («Registrar boleto» ou «Liberar nova emissão», 2b-2c-1) — [PROPOSTA] adotar o boleto achado pela consulta
   por nosso número (2b-2c-2).
   [PROPOSTA] para o Pix, conferir também as cobranças Pix em aberto a cada 5 minutos pelo agendador do Supabase
@@ -628,7 +648,9 @@ Net Empresa); prazo de emissão na auditoria dos dados da cobrança (`emissionLe
 conciliação (`payment.approved` com origem "conciliação bancária" e o nosso número; pelo «Conferir pagamento no
 banco», em nome de quem clicou) e notas na cobrança "Valor pago
 diferente do boleto" (com os dois valores), "Pagamento de cobrança cancelada" e "Possível pagamento em dobro"; cada
-aviso fica também em `payment_events` (resultado "ignorado"), o que impede repeti-lo.
+aviso fica também em `payment_events` (resultado "ignorado"), o que impede repeti-lo. Desde a 2b-2c-2c: nota "Cobrança
+mantida, boleto pago no banco" (com o que o banco disse e o que conferir), `keptPaidBillingIds` no `contract.cancelled`
+e no `billing.created` do aditivo, e `billingsRebuilt.keptPaid` no aditivo aplicado.
 
 ## 15. Segurança
 

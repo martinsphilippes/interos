@@ -26,7 +26,19 @@ export function CancelContractButton({ contractId, number, openBillings, classNa
   const { pending, run } = useFinanceAction();
 
   const confirm = async () => {
-    const ok = await run(() => cancelContractAction({ contractId, reason }), (d) => (d.cancelledBillings > 0 ? `Contrato cancelado · ${d.cancelledBillings} cobrança(s) em aberto cancelada(s)` : "Contrato cancelado"));
+    const ok = await run(
+      () => cancelContractAction({ contractId, reason }),
+      (d) =>
+        [
+          "Contrato cancelado",
+          d.cancelledBillings > 0 ? `${d.cancelledBillings} cobrança(s) em aberto cancelada(s)` : null,
+          d.keptPaidBillings > 0 ? `${d.keptPaidBillings} cobrança(s) com o boleto já pago no banco ficaram em aberto para a baixa (o Financeiro foi avisado)` : null,
+        ]
+          .filter(Boolean)
+          .join(" · "),
+      undefined,
+      (d) => (d.keptPaidBillings > 0 ? "warning" : "success"),
+    );
     if (ok) {
       setOpen(false);
       setReason("");
@@ -44,7 +56,7 @@ export function CancelContractButton({ contractId, number, openBillings, classNa
             <DialogTitle>Cancelar o contrato {number}?</DialogTitle>
             <DialogDescription>
               O contrato fica cancelado e não pode ser reaberto.{" "}
-              {openBillings > 0 ? `${openBillings} cobrança(s) em aberto ou vencida(s) serão canceladas.` : "Não há cobranças em aberto."} Cobranças pagas continuam registradas. O vendedor e o
+              {openBillings > 0 ? `${openBillings} cobrança(s) em aberto ou vencida(s) serão canceladas (menos a de boleto que o cliente já pagou no banco, que fica para a baixa).` : "Não há cobranças em aberto."} Cobranças pagas continuam registradas. O vendedor e o
               Financeiro são avisados.
             </DialogDescription>
           </DialogHeader>

@@ -200,9 +200,10 @@ const paidPhrase = (t: TitleConsultation) =>
 
 /**
  * Baixa (código 57) o boleto da cobrança e confere (sem banco de dados). Na recusa ou sem resposta conclusiva, a
- * situação do título na consulta decide: já baixado → ok; pago ou com pagamento em processamento → `alreadyPaid` (não
- * cancelar a cobrança: registrar o pagamento); em aberto ou sem consulta → falhou, com o motivo e o nosso número para
- * conferir no Net Empresa. Repetir a baixa não tem risco: o banco recusa a de um título já baixado.
+ * situação do título na consulta decide: já baixado → ok; pago ou com pagamento em processamento → `alreadyPaid`, com o
+ * fato (valor, data, nosso número) na mensagem — quem chama não cancela a cobrança e diz o que fazer (2b-2c-2c); em
+ * aberto ou sem consulta → falhou, com o motivo e o nosso número para conferir no Net Empresa. Repetir a baixa não tem
+ * risco: o banco recusa a de um título já baixado.
  */
 export async function writeOffBradescoTitle(
   billing: BradescoBilling,
@@ -225,10 +226,10 @@ export async function writeOffBradescoTitle(
     if (title?.situation === "baixado") return { ok: true, message: `o boleto já estava baixado no Bradesco (${title.statusText}), nosso número ${nosso}` };
     if (title?.situation === "pago") {
       const paid = paidPhrase(title);
-      return { ok: false, alreadyPaid: true, message: `o cliente já pagou este boleto no Bradesco${paid ? ` (${paid})` : ""}, nosso número ${nosso}: registre o pagamento em vez de cancelar` };
+      return { ok: false, alreadyPaid: true, message: `o cliente já pagou este boleto no Bradesco${paid ? ` (${paid})` : ""}, nosso número ${nosso}` };
     }
     if (title?.situation === "processando") {
-      return { ok: false, alreadyPaid: true, message: `o boleto tem pagamento em processamento no Bradesco (${title.statusText}), nosso número ${nosso}: espere a confirmação em vez de cancelar` };
+      return { ok: false, alreadyPaid: true, message: `o boleto tem pagamento em processamento no Bradesco (${title.statusText}), nosso número ${nosso}` };
     }
     const reason = error instanceof BradescoError ? error.message : "Falha inesperada no pedido de baixa.";
     const doubt = error instanceof BradescoUncertainError || !(error instanceof BradescoError);

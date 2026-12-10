@@ -348,7 +348,7 @@ export async function registerAmendmentSignatureAction(input: unknown): Promise<
   }
 }
 
-export async function applyAmendmentAction(input: unknown): Promise<ActionResult<{ version: number; billingsRebuilt: number; billingsCreated: number }>> {
+export async function applyAmendmentAction(input: unknown): Promise<ActionResult<{ version: number; billingsRebuilt: number; billingsCreated: number; billingsKeptPaid: number }>> {
   try {
     const user = await requirePermission("financeiro.contratos.aditivos.aplicar");
     const { amendmentId } = amendmentIdSchema.parse(input);
@@ -357,7 +357,7 @@ export async function applyAmendmentAction(input: unknown): Promise<ActionResult
     revalidateFinance(r.contract.clientId, r.contract.id);
     revalidatePath("/clientes", "layout");
     revalidatePath("/cs", "layout");
-    return { ok: true, data: { version: r.contract.version, billingsRebuilt: r.billings.cancelled.length, billingsCreated: r.billings.created.length } };
+    return { ok: true, data: { version: r.contract.version, billingsRebuilt: r.billings.cancelled.length, billingsCreated: r.billings.created.length, billingsKeptPaid: r.billings.keptPaid.length } };
   } catch (error) {
     return fail(error, "Não foi possível aplicar o aditivo");
   }
@@ -670,7 +670,7 @@ export async function releaseContractAction(input: unknown): Promise<ActionResul
  * Cancela o contrato (antes da liberação) com motivo: cobranças em aberto são canceladas e o evento
  * contract.cancelled vai para a timeline. Equipe financeira, gestores, diretoria e admin.
  */
-export async function cancelContractAction(input: unknown): Promise<ActionResult<{ cancelledBillings: number }>> {
+export async function cancelContractAction(input: unknown): Promise<ActionResult<{ cancelledBillings: number; keptPaidBillings: number }>> {
   try {
     const user = await requirePermission("financeiro.contratos.cancelar");
     const data = cancelContractSchema.parse(input);
@@ -678,7 +678,7 @@ export async function cancelContractAction(input: unknown): Promise<ActionResult
     const result = await cancelContract(data, actorOf(user), { source: "financeiro" });
     revalidateFinance(result.contract.clientId, data.contractId);
     revalidatePath("/vendas", "layout");
-    return { ok: true, data: { cancelledBillings: result.cancelledBillingIds.length } };
+    return { ok: true, data: { cancelledBillings: result.cancelledBillingIds.length, keptPaidBillings: result.keptPaidBillingIds.length } };
   } catch (error) {
     return fail(error, "Não foi possível cancelar o contrato");
   }
