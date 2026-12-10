@@ -3,6 +3,7 @@
 import * as React from "react";
 import { flushSync } from "react-dom";
 import { unstable_rethrow, useRouter } from "next/navigation";
+import { isNewVersionError } from "@/lib/version";
 import { Eye, EyeOff, KeyRound } from "lucide-react";
 import type { ActionResult } from "@/domain/types";
 import { PASSWORD_MIN_LENGTH, passwordProblem } from "@/domain/partners/password";
@@ -22,12 +23,23 @@ import { toast } from "@/components/ui/toast";
  */
 const NO_AUTOCORRECT = { autoCapitalize: "none", autoCorrect: "off", spellCheck: false } as const;
 
-/**
- * O pedido não chegou ao servidor (internet caiu no meio, por exemplo): o aviso fica no formulário, em vez de a tela
- * inteira virar a de erro. Os desvios do próprio Next (redirecionamento para o login com a sessão expirada) seguem o
- * caminho deles (unstable_rethrow).
- */
 const NO_CONNECTION = "Não foi possível falar com o servidor. Verifique sua internet e tente novamente.";
+
+/**
+ * Chama a ação do servidor. Se o pedido não chegou (internet caiu no meio, por exemplo), devolve o aviso de conexão
+ * para o formulário, em vez de a tela inteira virar a de erro. Seguem o caminho deles: os desvios do próprio Next
+ * (redirecionamento para o login com a sessão expirada) e a troca de versão com a tela aberta (a tela de erro avisa e
+ * recarrega sozinha, ver src/lib/version.ts). Só a chamada fica aqui dentro: o que roda depois do sucesso não vira aviso.
+ */
+async function callAction<T>(call: () => Promise<ActionResult<T>>): Promise<ActionResult<T>> {
+  try {
+    return await call();
+  } catch (err) {
+    unstable_rethrow(err);
+    if (isNewVersionError(err)) throw err;
+    return { ok: false, error: NO_CONNECTION };
+  }
+}
 
 /** Grava a senha da própria pessoa (savePortalPasswordAction): sem `currentPassword` só no primeiro acesso. */
 export type SavePasswordAction = (input: { password: string; currentPassword?: string }) => Promise<ActionResult<null>>;
@@ -77,13 +89,8 @@ function PasswordForm({
     if (password !== confirm) return setError("As senhas não conferem.");
     setError(null);
     startTransition(async () => {
-      try {
-        const failure = await onSubmit({ password, currentPassword: requireCurrent ? current : undefined });
-        if (failure) setError(failure);
-      } catch (err) {
-        unstable_rethrow(err);
-        setError(NO_CONNECTION);
-      }
+      const failure = await onSubmit({ password, currentPassword: requireCurrent ? current : undefined });
+      if (failure) setError(failure);
     });
   };
 
@@ -169,7 +176,7 @@ export function ChangePasswordButton({ email, save }: { email: string; save: Sav
                   requireCurrent
                   submitLabel="Trocar senha"
                   onSubmit={async (values) => {
-                    const result = await save(values);
+                    const result = await callAction(() => save(values));
                     if (!result.ok) return result.error;
                     setOpen(false);
                     toast.success("Senha trocada. As outras sessões abertas foram encerradas.");
@@ -222,15 +229,9 @@ export function CreatePasswordScreen({ name, email, save, keep }: { name: string
   const keepCurrent = () => {
     setError(null);
     startKeeping(async () => {
-      try {
-        const result = await keep();
-        if (!result.ok) {
-          setError(result.error);
-          return;
-        }
-      } catch (err) {
-        unstable_rethrow(err);
-        setError(NO_CONNECTION);
+      const result = await callAction(keep);
+      if (!result.ok) {
+        setError(result.error);
         return;
       }
       enterPortal("keep");
@@ -247,7 +248,7 @@ export function CreatePasswordScreen({ name, email, save, keep }: { name: string
         leaving={leaving === "save"}
         errorState={errorState}
         onSubmit={async (values) => {
-          const result = await save(values);
+          const result = await callAction(() => save(values));
           if (!result.ok) return result.error;
           toast.success("Senha salva. Bem-vindo(a) ao Portal do Contador.");
           enterPortal("save");
