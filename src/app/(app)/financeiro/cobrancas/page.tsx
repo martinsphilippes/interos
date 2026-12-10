@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { after } from "next/server";
 import { AlertTriangle, CheckCircle2, Clock, Receipt } from "lucide-react";
 import { requireScreen } from "@/server/auth/session";
 import { resolveDataScope } from "@/server/auth/scope";
@@ -20,6 +21,12 @@ import { money } from "@/components/finance/values";
 
 export const metadata: Metadata = { title: "Cobranças" };
 
+/**
+ * A emissão de boletos no banco roda depois da resposta (after), dentro deste prazo: a rodada para de começar emissões
+ * 20 s depois do início, e a que já começou precisa terminar (ver src/server/finance/bank-emission.ts).
+ */
+export const maxDuration = 300;
+
 type SearchParams = Promise<Record<string, string | string[] | undefined>>;
 
 /**
@@ -34,6 +41,8 @@ export default async function BillingsPage({ searchParams }: { searchParams: Sea
   const hidden = !caps.values;
   // Varreduras preguiçosas do Financeiro (só rodam quando vencidas pela frequência): régua e conciliação.
   await runDueSweeps(["regua_cobranca", "conciliacao_bancaria"]);
+  // Emissão de boletos no banco: depois da resposta (não atrasa a tela), só quando vencida pela frequência (1 h).
+  after(() => runDueSweeps(["emissao_boletos"]));
   const filters = parseBillingFilters(await searchParams);
   const result = await listBillings(filters, { scope: await resolveDataScope(user, "financeiro.cobrancas"), hideValues: hidden });
   const { totals, facets } = result;

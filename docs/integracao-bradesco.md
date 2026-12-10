@@ -5,7 +5,7 @@ automática e conciliação. Marcas: **[PROPOSTA]** decisão sugerida, ainda nã
 resposta do titular ou do banco; **[NÃO CONFERIDO]** informação de fonte secundária ou de memória, a confirmar na
 documentação oficial antes de virar código.
 
-**Situação (09/12/2026)**
+**Situação (10/12/2026)**
 
 | Parte | O quê | Situação |
 | --- | --- | --- |
@@ -14,7 +14,9 @@ documentação oficial antes de virar código.
 | 2b-1 | Cliente da API **Cobrança com QR Code**, «Emitir boleto de teste» em homologação (linha digitável, código de barras, copia e cola e QR Code no painel, com a conferência do INTEROS) e dados do contrato de cobrança (para a produção) | pronto (PRs #79–#83); boleto de teste **registrado** no sandbox em 07/12/2026 |
 | 2b-2a | Boleto de uma cobrança: pedido montado da cobrança e do cadastro do cliente ("seu número" = contrato + parcela), registro, conferência (inclusive a conta do contrato e o valor do Pix) e a dúvida tratada sem repetir às cegas (`src/server/integrations/bradesco/charge.ts`) — **ainda não ligado** às cobranças | pronto (PR #85) |
 | 2b-2b | Consulta do boleto (situação, valor e data do pagamento), lista de boletos pagos (conciliação) e baixa 57 (cancelamento, conferida pela consulta) no adaptador (`src/domain/bradesco-titulos.ts`, `charge.ts`) e «Testar consulta, lista e baixa» em homologação — **ainda não ligado** às cobranças | pronto (PR #86) |
-| 2b-2c | Ligar a emissão: só em produção, uma vez por cobrança (a cobrança é criada antes de emitir), janela de emissão, «Emitir no banco», «Conferir pagamento», baixa pela lista de pagos e avisos ao Financeiro | depois da credencial de produção |
+| 2b-2c-1 | Emissão no banco pela cobrança já gravada: a cobrança nasce "emissão agendada" e o boleto vai ao banco **20 dias antes do vencimento** (decisão do titular em 09/12/2026; ajustável de 1 a 60), pela varredura `emissao_boletos` ou por «Emitir no banco»; uma emissão por vez, recusa que tenta de novo no dia seguinte, dúvida que trava até conferir no Net Empresa («Liberar nova emissão») e avisos ao Financeiro (`src/server/finance/bank-emission.ts`, RF10 e RN11) — **ainda não ligado**: o provedor de cobrança continua manual | pronto (PR #89) |
+| 2b-2c-2 | «Conferir pagamento», baixa pela lista de pagos, cancelamento que respeita o boleto pago, adotar o boleto achado pela consulta e resolver "a conferir" | a fazer |
+| 2b-2c-3 | Ligar o Bradesco como provedor de cobrança só em produção (credencial, certificado e dados do contrato de cobrança) e o primeiro boleto real | depois da credencial de produção |
 | 2b-2d | PDF do boleto com o QR Code | depois da 2b-2c |
 | 3 | Webhook do Bradesco (exige domínio próprio com certificado SSL OV/EV) e API Pix avulsa (cob/cobv), se ainda fizerem falta | a decidir |
 
@@ -88,8 +90,9 @@ operação.
 - **RF3 — Chave Pix (parte 1)**: CPF, CNPJ, e-mail, telefone ou aleatória, validada e normalizada no formato do DICT.
 - **RF4 — Testar conexão (parte 2)**: pede o token do Pix e o da Cobrança com o certificado e faz uma consulta só de
   leitura; mostra o resultado por API, sem nenhum segredo.
-- **RF5 — Pix (parte 2)**: ao gerar as cobranças (`generateBillings`/`providerChargeFields`) de um contrato com forma
-  de pagamento Pix, cria a cobrança no Bradesco e guarda o copia e cola e o QR Code na cobrança, que aparecem no
+- **RF5 — Pix (parte 2)**: a cobrança de um contrato com forma de pagamento Pix é criada no Bradesco N dias antes do
+  vencimento (desde a 2b-2c-1 nada vai ao banco na geração das cobranças — RF10) e guarda o copia e cola e o QR Code
+  na cobrança, que aparecem no
   painel da cobrança, no e-mail/WhatsApp de cobrança e na 2ª via. [PROPOSTA] cobrança com vencimento (`cobv`) para
   mensalidades e adesão; imediata (`cob`) para venda simples (certificados), que é paga na hora.
 - **RF6 — Boleto com QR Code (parte 2b)**: registra o boleto híbrido no contrato de cobrança e guarda nosso número,
@@ -106,6 +109,16 @@ operação.
   banco não confirma e **avisa quando o cliente já pagou** (aí não se cancela: registra-se o pagamento).
 - **RF9 — Avisos**: certificado vencendo (30, 15 e 7 dias) e falhas de emissão (nota no contrato + aviso ao
   Financeiro, como já acontece com falha de provedor).
+- **RF10 — Emissão no banco pela cobrança gravada (2b-2c-1)**: com o provedor de cobrança conectado, a cobrança nasce
+  "emissão agendada" (`chargeStatus: "emissao_agendada"`); sem ele, "aguardando emissão manual", como antes. O boleto
+  vai ao banco **N dias antes do vencimento** (padrão 20, de 1 a 60, em Administração › Integrações › Bradesco, nos
+  dados da cobrança), pela varredura `emissao_boletos`, as que vencem antes primeiro. No menu da cobrança:
+  - **«Emitir no banco»**: emite na hora (cobrança dentro ou fora da janela); também a antiga "aguardando emissão
+    manual", com a confirmação "Conferi no Net Empresa: não há boleto desta cobrança" (exigida também no servidor);
+  - **«Liberar nova emissão»**: na cobrança com a emissão em dúvida, depois de conferir no Net Empresa que o boleto
+    **não** existe (confirmação obrigatória); se existe, o caminho é «Registrar boleto», que encerra a dúvida;
+  - selo da cobrança: "Boleto agendado", "Emitindo no banco", "Banco recusou", "Emissão em dúvida" ou "Boleto a
+    conferir" (no lugar de "Sem boleto").
 
 ## 4. Regras de negócio
 
@@ -154,6 +167,26 @@ operação.
   não chega e-mail repetido do banco. Vencimento **depois** da data de emissão (o manual recusa "vencimento menor ou
   igual à emissão") e até **3 anos** (limite do boleto com QR Code, FAQ do manual). Valor em centavos, sem erro de
   arredondamento. Multa, juros e baixa por decurso vêm dos dados do contrato de cobrança.
+- **RN11 — Emissão (2b-2c-1)**:
+  - **janela**: decisão do titular em 09/12/2026, "20 dias antes (Recomendado)" — o 1º lembrete da régua (15 dias
+    antes, WhatsApp) já leva `{linhaDigitavel}` e `{linkBoleto}`, então o boleto precisa existir antes dele;
+  - **uma emissão por vez**: a cobrança é reservada (`emissionClaimedAt`) numa transação antes da chamada ao banco;
+    a chamada fica fora da transação; o resultado é gravado numa segunda transação, que relê a cobrança. Reserva com
+    mais de 5 minutos é de uma tentativa que morreu no meio e **pode** ter registrado o boleto: vira dúvida;
+  - **recusa** (nada registrado): fica o motivo (`emissionError`); a varredura tenta de novo **só no dia seguinte**
+    (o motivo costuma pedir correção no cadastro) e «Emitir no banco» tenta na hora; aviso ao Financeiro uma vez por
+    mensagem, na emissão automática;
+  - **dúvida** (sem resposta conclusiva ou tentativa interrompida): `emissionUncertain` e "desconhecido"; nada é
+    reenviado sozinho;
+  - **a conferir**: o banco registrou, mas a conferência do INTEROS achou diferença, ou a cobrança foi cancelada ou
+    paga durante a emissão — fica `emissionProblems` (com "peça a baixa do boleto (nosso número …) no Net Empresa"
+    quando é o caso) e o boleto não vai ao cliente;
+  - **vencida sem boleto**: a cobrança agendada cujo vencimento passou volta para "aguardando emissão manual", com
+    nota e aviso (o banco não registra boleto vencido);
+  - **durante uma emissão**, cancelar a cobrança e «Registrar boleto» são recusados ("aguarde um instante");
+  - **prazo da rodada**: até 3 emissões ao mesmo tempo; a varredura só começa emissões nos primeiros 20 s da rodada
+    de varreduras e as que sobram ficam para a próxima; a rota do cron e as telas que rodam a varredura têm 300 s,
+    para a emissão que começou terminar (cortada no meio, viraria dúvida).
 
 ## 5. Casos especiais
 
@@ -165,17 +198,29 @@ operação.
 - Troca de `SESSION_COOKIE_SECRET` (sem `INTEGRATIONS_SECRET_KEY`) ou da própria `INTEGRATIONS_SECRET_KEY`: o
   certificado gravado não abre mais; o painel pede para enviar de novo.
 - Recusa do banco na emissão (dado inválido, contrato) ou banco fora do ar antes de a conexão abrir (nada enviado): a
-  cobrança fica "aguardando emissão manual" com nota e o motivo do banco. [PROPOSTA] botão «Emitir no banco» na
-  cobrança para tentar de novo depois de corrigir (2b-2c).
+  cobrança continua agendada, com o motivo do banco (selo "Banco recusou"), nota e, na emissão automática, aviso ao
+  Financeiro; a varredura tenta de novo no dia seguinte e «Emitir no banco» tenta na hora, depois de corrigir
+  (2b-2c-1).
 - **Sem resposta conclusiva** (a conexão caiu depois do envio, erro 5xx do banco, resposta de sucesso sem o boleto): o
   boleto **pode** ter sido registrado. O INTEROS não repete sozinho — outra tentativa poderia registrar o boleto em
   dobro, porque o nosso número é do banco (RN6). A cobrança fica "desconhecido" com aviso ao Financeiro para conferir
-  no Net Empresa pelo "seu número" (2b-2a: `ChargeUncertainError`; a cobrança e o aviso entram na 2b-2c). Para saber
+  no Net Empresa pelo "seu número" (2b-2a: `ChargeUncertainError`; desde a 2b-2c-1: selo "Emissão em dúvida", nota e
+  aviso crítico; conferido, «Registrar boleto» se o boleto existe ou «Liberar nova emissão» se não existe). Para saber
   se a conexão abriu, cada chamada usa conexão própria (sem reaproveitar).
+- **Tentativa interrompida (2b-2c-1)**: a função caiu no meio da chamada ao banco (reserva com mais de 5 minutos): a
+  mesma dúvida, com a mensagem "a tentativa parou no meio", a parcela, o contrato, o vencimento e o valor para achar
+  o boleto no Net Empresa. Vale em qualquer situação da cobrança (cancelada no meio também pode ter boleto).
 - Boleto registrado que não passa na conferência do INTEROS (DV, vencimento, valor, nosso número, **agência, conta e
-  carteira do contrato** no código de barras — o dinheiro cai na conta certa —; CRC e valor do Pix): não vai ao
+  carteira do contrato** no código de barras — o dinheiro cai na conta certa —; CRC e valor do Pix), ou cuja própria
+  conferência falha (resposta fora do formato; nunca vira recusa, que seria emitida de novo): não vai ao
   cliente — volta sem os dados do boleto, com o nosso número e o que não conferiu, para o Financeiro conferir no Net
-  Empresa e pedir a baixa se estiver errado (2b-2a; o aviso entra na 2b-2c).
+  Empresa e pedir a baixa se estiver errado (2b-2a; desde a 2b-2c-1: selo "Boleto a conferir", nota e aviso crítico
+  ao Financeiro; [PROPOSTA] o jeito de resolver "a conferir" na tela entra na 2b-2c-2).
+- **Cobrança cancelada ou paga enquanto o boleto era registrado (2b-2c-1)**: o resultado do banco é gravado com o
+  pedido "peça a baixa do boleto (nosso número …) no Net Empresa para o cliente não pagar de novo" (a conferir).
+- **Cobranças antigas "aguardando emissão manual" (2b-2c-1)**: não entram na emissão automática (o boleto pode ter sido
+  emitido à mão no Net Empresa sem registro no INTEROS); «Emitir no banco» emite com a confirmação de que não há
+  boleto. [PROPOSTA] agendar em lote as que ainda não venceram, ao ligar o Bradesco (2b-2c-3).
 - Boleto sem QR Code (o banco não devolveu o Pix copia e cola: chave Pix não vinculada ao contrato): vale pelo código
   de barras, com aviso ao Financeiro.
 - **Cancelar um boleto que o cliente já pagou (2b-2b)**: o banco recusa a baixa; o INTEROS consulta o boleto e, se
@@ -211,9 +256,11 @@ operação.
 
 **Operação**
 
-Financeiro gera as cobranças do contrato → o INTEROS emite no Bradesco (Pix ou boleto) → o cliente recebe pelo
-e-mail/WhatsApp de cobrança o QR Code/copia e cola ou a linha digitável → paga → o INTEROS confere no banco e baixa →
-o contrato segue (liberação, comissões, implantação).
+Financeiro gera as cobranças do contrato → cada cobrança nasce "emissão agendada" → 20 dias antes do vencimento o
+INTEROS registra o boleto no Bradesco (ou na hora, por «Emitir no banco») → o cliente recebe pelo e-mail/WhatsApp de
+cobrança o QR Code/copia e cola ou a linha digitável → paga → o INTEROS confere no banco e baixa → o contrato segue
+(liberação, comissões, implantação). Recusa, dúvida e "a conferir" chegam ao gestor do Financeiro e ao responsável
+financeiro do contrato (sino), com o que fazer.
 
 ## 7. Papéis e permissões
 
@@ -224,6 +271,9 @@ o contrato segue (liberação, comissões, implantação).
   «Testar consulta, lista e baixa» (parte 2b-2b), os dois últimos só em homologação. O gerador do certificado de
   homologação e os dados do contrato de cobrança usam `admin.integracoes.bradesco-configurar`.
 - Financeiro: as permissões de cobrança que já existem (gerar, cancelar, registrar pagamento).
+- **Nova ação `financeiro.cobrancas.boleto.emitir`** (2b-2c-1, sensível, mesma regra de criar boleto: quem opera o
+  Financeiro): «Emitir no banco» e «Liberar nova emissão». Os botões só aparecem com o provedor de cobrança conectado
+  e para quem vê valores e o boleto.
 
 ## 8. Estrutura do banco de dados
 
@@ -247,6 +297,8 @@ interface BankIntegration {
   collection?: {
     beneficiaryDocument: string; agency: string; account: string; wallet: number; species: number;
     finePct: number; interestMonthPct: number; chargesFromDays: number; writeOffDays: number;
+    /** 2b-2c-1: dias antes do vencimento em que o boleto vai ao banco (1 a 60; padrão 20). */
+    emissionLeadDays?: number;
     updatedAt: string; updatedById: string; updatedByName: string;
   };
   lastIssueTest?: { at: string; byId: string; byName: string; ok: boolean; message?: string; dueDate: string; amountCents: number;
@@ -259,7 +311,18 @@ interface BankIntegration {
 
 `Billing` já tem o que as partes 2 e 3 precisam: `provider: "bradesco"`, `externalId` (txid ou nosso número),
 `chargeStatus`, `pix { copiaECola, qrCodeUrl }`, `boleto { linhaDigitavel, nossoNumero, codigoBarras, banco }`,
-`paymentSource`, `externalPaymentId` (endToEndId do Pix).
+`paymentSource`, `externalPaymentId` (endToEndId do Pix). A 2b-2c-1 acrescentou (sem migration: campos do documento):
+
+```ts
+// chargeStatus ganhou "emissao_agendada" (com o provedor conectado, o boleto vai ao banco N dias antes do vencimento)
+emissionClaimedAt?: string;   // reserva da emissão em andamento (uma por vez); some quando a tentativa termina
+emissionError?: string;       // última recusa do banco (nada registrado lá) ou o motivo da dúvida
+emissionErrorAt?: string;
+emissionUncertain?: boolean;  // não se sabe se o boleto foi registrado: nada é reenviado até conferir no Net Empresa
+emissionUncertainAt?: string;
+emissionProblems?: string[];  // registrado, mas a conferência achou diferenças: não enviar antes de conferir
+emissionWarnings?: string[];  // avisos que não impedem o uso (ex.: boleto sem QR Code Pix)
+```
 
 ## 9. APIs e integrações
 
@@ -411,26 +474,30 @@ interface BankIntegration {
 
 ## 10. Automações
 
-- Emissão automática ao gerar cobranças (já ligada a `providerChargeFields`/`generateBillings` quando conectado).
-  **Antes de ligar o Bradesco (2b-2c)**: hoje o provedor é chamado **antes** de a cobrança ser gravada (e o aditivo
-  usa o id da 1ª tentativa, que pode virar `_r2`); com um banco de verdade isso poderia registrar boleto de uma
-  cobrança que não chegou a ser criada, ou registrar duas vezes numa repetição. A 2b-2c inverte: grava a cobrança,
-  depois emite, uma vez por cobrança.
-- [PROPOSTA] **Janela de emissão (2b-2c)**: em vez de registrar no banco todas as parcelas do contrato de uma vez
-  (12 boletos registrados meses antes, com tarifa por boleto [NÃO CONFERIDO: tarifa do contrato] e baixa a pedir a
-  cada cancelamento ou reajuste), a rotina diária registra cada boleto **N dias antes do vencimento** (ajustável) e
-  «Emitir no banco» emite na hora. As cobranças continuam sendo geradas no INTEROS como hoje. **N não pode ser menor
-  que o primeiro lembrete da régua de cobrança**: o marco padrão "15 dias antes" (WhatsApp) já leva `{linhaDigitavel}`
-  e `{linkBoleto}`, então o boleto precisa existir antes dele — [PROPOSTA] 20 dias, com aviso na configuração se a
-  régua tiver um marco antes disso. [DÚVIDA] decisão do titular.
+- **Emissão depois de gravar (2b-2c-1)**: até a 2b-2b o provedor era chamado **antes** de a cobrança ser gravada (e o
+  aditivo usava o id da 1ª tentativa, que podia virar `_r2`); com um banco de verdade isso poderia registrar boleto de
+  uma cobrança que não chegou a ser criada, ou registrar duas vezes numa repetição. Desde a 2b-2c-1 a geração
+  (`generateBillings`, a próxima recorrência e os aditivos) não chama o provedor (`providerChargeFields` saiu): grava
+  a cobrança e o boleto vai ao banco depois, uma vez por cobrança (`src/server/finance/bank-emission.ts`).
+- **Janela de emissão (2b-2c-1; decidida pelo titular em 09/12/2026: "20 dias antes (Recomendado)")**: em vez de
+  registrar no banco todas as parcelas do contrato de uma vez (12 boletos registrados meses antes, com tarifa por
+  boleto [NÃO CONFERIDO: tarifa do contrato] e baixa a pedir a cada cancelamento ou reajuste), a varredura
+  `emissao_boletos` (horária: no cron diário e, depois da resposta, ao abrir Cobranças ou Contas a receber) registra
+  cada boleto **N dias antes do vencimento** e «Emitir no banco» emite na hora. **N não pode ser menor que o primeiro
+  lembrete da régua de cobrança**: o marco padrão "15 dias antes" (WhatsApp) já leva `{linhaDigitavel}` e
+  `{linkBoleto}`, então o boleto precisa existir antes dele — por isso 20 dias; o campo da configuração lembra disso.
+  A varredura roda antes da `regua_cobranca`. [PROPOSTA] conferir a régua configurada e avisar na configuração se
+  algum marco vier antes de N.
 - Conciliação: a varredura `conciliacao_bancaria` (diária) consulta as cobranças abertas emitidas no banco. [PROPOSTA]
   2b-2c: a lista de pagos (uma chamada para até 50 boletos, com valor e data) desde o dia do boleto aberto mais
   antigo, até 60 dias atrás; a consulta por nosso número para «Conferir pagamento» e para o boleto mais antigo que a
   janela. Lista que parou antes do fim (o banco não avançou a página) fica para a próxima varredura.
-- **Para ligar (2b-2c)**: o `BillingProvider` do Bradesco usa `createBradescoCharge`, `getBradescoChargeDetail`,
-  `cancelBradescoCharge` e `listBradescoPayments`; `cancelChargeAtProvider` precisa tratar `alreadyPaid` (não
-  cancelar a cobrança paga; o texto atual "cancele manualmente" não serve para esse caso); a cobrança "desconhecido"
-  precisa de um jeito de voltar ao normal depois da conferência (ou de adotar o boleto achado pela consulta).
+- **Para ligar (2b-2c-2 e 2b-2c-3)**: o `BillingProvider` do Bradesco usa `createBradescoCharge`,
+  `getBradescoChargeDetail`, `cancelBradescoCharge` e `listBradescoPayments`, e `emissionLeadDays()` lê
+  `collection.emissionLeadDays`; `cancelChargeAtProvider` precisa tratar `alreadyPaid` (não cancelar a cobrança paga;
+  o texto atual "cancele manualmente" não serve para esse caso); a dúvida já volta ao normal pela conferência no Net
+  Empresa («Registrar boleto» ou «Liberar nova emissão», 2b-2c-1) — [PROPOSTA] adotar o boleto achado pela consulta
+  por nosso número (2b-2c-2).
   [PROPOSTA] para o Pix, conferir também as cobranças Pix em aberto a cada 5 minutos pelo agendador do Supabase
   (o mesmo da Central de Atendimento) e na hora em que alguém abre a cobrança — o cliente que paga Pix espera
   confirmação rápida.
@@ -455,7 +522,10 @@ por dia; dias até o vencimento do certificado.
 
 Envio, troca e remoção do certificado (com a impressão digital, nunca o conteúdo), troca da chave Pix, testes de
 conexão, boleto de teste e «Testar consulta, lista e baixa» (`teste_consulta_lista_baixa`, com o resultado de cada
-operação); por cobrança: emissão, cancelamento e baixa (já em `payment_events` e no histórico do contrato).
+operação); por cobrança: emissão, cancelamento e baixa (já em `payment_events` e no histórico do contrato). Desde a
+2b-2c-1, na cobrança: boleto registrado no banco (nosso número; emissão automática ou «Emitir no banco», com quem
+clicou), recusa do banco, emissão em dúvida, boleto a conferir, venceu sem boleto e emissão liberada (quem conferiu no
+Net Empresa); prazo de emissão na auditoria dos dados da cobrança (`emissionLeadDays`).
 
 ## 15. Segurança
 

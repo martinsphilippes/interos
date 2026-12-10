@@ -134,6 +134,7 @@ export async function saveBradescoCollectionSettingsAction(input: CollectionSett
         interestMonthPct: Number(input?.interestMonthPct),
         chargesFromDays: Number(input?.chargesFromDays),
         writeOffDays: Number(input?.writeOffDays),
+        emissionLeadDays: input?.emissionLeadDays === undefined ? undefined : Number(input.emissionLeadDays),
       },
       actor(user),
     );

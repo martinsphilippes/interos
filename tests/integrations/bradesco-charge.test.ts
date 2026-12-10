@@ -298,6 +298,18 @@ describe("Adaptador do Bradesco (sem rede): boleto da cobrança", () => {
     expect(result.instructions).toContain("não envie ao cliente");
   });
 
+  it("falha inesperada na conferência depois do registro: a conferir (nunca recusa, que seria emitida de novo)", async () => {
+    const quiet = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    // Resposta fora do formato (o leitor de hoje sempre entrega texto): a conferência lança no meio.
+    const result = await registerBradescoCharge(input(), { cobranca, register: async (_d, r) => ({ ...bankReply(r), pixCopiaECola: 123 as unknown as string }) });
+    quiet.mockRestore();
+    expect(result).toMatchObject({ provider: "bradesco", externalId: "00012345678", status: "desconhecido" });
+    expect(result.boleto).toBeUndefined();
+    expect(result.pix).toBeUndefined();
+    expect(result.problems).toEqual(["O INTEROS não conseguiu conferir o boleto registrado (falha inesperada na conferência)"]);
+    expect(result.instructions).toContain("nosso número 00012345678, seu número CT-2026-0001-M3");
+  });
+
   it("recusa do banco: erro com o motivo dele (nada registrado; dá para corrigir e emitir de novo)", async () => {
     const error = await registerBradescoCharge(input(), {
       cobranca,

@@ -16,6 +16,7 @@ import {
 import { BANK_TOKEN_API_LABELS } from "@/domain/banking";
 import { BOLETO_SPECIES, type BankCollectionSettings } from "@/domain/bradesco-cobranca";
 import { TITLE_TEST_API_LABELS } from "@/domain/bradesco-titulos";
+import { DEFAULT_EMISSION_LEAD_DAYS, MAX_EMISSION_LEAD_DAYS, MIN_EMISSION_LEAD_DAYS } from "@/domain/billing-emission";
 import { Select } from "@/components/ui/select";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
@@ -339,6 +340,7 @@ export function BradescoCollectionForm({ current }: { current?: BankCollectionSe
     interestMonthPct: String(current?.interestMonthPct ?? 1),
     chargesFromDays: String(current?.chargesFromDays ?? 1),
     writeOffDays: String(current?.writeOffDays ?? 0),
+    emissionLeadDays: String(current?.emissionLeadDays ?? DEFAULT_EMISSION_LEAD_DAYS),
   });
   const [pending, startTransition] = React.useTransition();
   const set = (key: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setForm((f) => ({ ...f, [key]: e.target.value }));
@@ -355,6 +357,7 @@ export function BradescoCollectionForm({ current }: { current?: BankCollectionSe
         interestMonthPct: num(form.interestMonthPct),
         chargesFromDays: num(form.chargesFromDays),
         writeOffDays: num(form.writeOffDays),
+        emissionLeadDays: num(form.emissionLeadDays),
       });
       if (!r.ok) return void toast.error(r.error);
       toast.success("Dados da cobrança salvos");
@@ -389,6 +392,9 @@ export function BradescoCollectionForm({ current }: { current?: BankCollectionSe
         </FormField>
         <FormField label="Baixa automática após (dias; 0 = a do contrato)" htmlFor="bra-baixa" hint="Diferente de 0 só funciona se o gerente zerar o decurso de prazo no contrato.">
           <Input id="bra-baixa" type="number" min={0} max={365} value={form.writeOffDays} onChange={set("writeOffDays")} />
+        </FormField>
+        <FormField label="Registrar o boleto no banco (dias antes do vencimento)" htmlFor="bra-emissao" hint="Use mais dias que o 1º lembrete da régua de cobrança (padrão: 15 dias antes), para o lembrete já levar o boleto.">
+          <Input id="bra-emissao" type="number" min={MIN_EMISSION_LEAD_DAYS} max={MAX_EMISSION_LEAD_DAYS} value={form.emissionLeadDays} onChange={set("emissionLeadDays")} />
         </FormField>
       </div>
       <div>

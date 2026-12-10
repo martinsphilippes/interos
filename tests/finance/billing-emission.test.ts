@@ -1,0 +1,137 @@
+/**
+ * Regras puras da emissão do boleto no banco (Bradesco 2b-2c): prazo de 20 dias, janela, reserva (uma emissão por
+ * vez), o que impede emitir e a situação mostrada no badge.
+ */
+import { describe, expect, it } from "vitest";
+import {
+  bankEmissionState,
+  billingHasBoleto,
+  claimIsFresh,
+  claimIsStale,
+  DEFAULT_EMISSION_LEAD_DAYS,
+  EMISSION_IN_PROGRESS,
+  EMISSION_LEASE_MS,
+  EMISSION_NEEDS_CHECK,
+  EMISSION_UNCERTAIN,
+  emissionBlocker,
+  emissionDateKey,
+  manualEmissionNeedsCheck,
+  messageKey,
+  normalizeEmissionLeadDays,
+  retryDue,
+  type EmissionView,
+} from "@/domain/billing-emission";
+
+const NOW = Date.parse("2026-12-10T12:00:00.000Z");
+const iso = (ms: number) => new Date(ms).toISOString();
+const open = (patch: Partial<EmissionView> = {}): EmissionView => ({ status: "aberta", amount: 290, chargeStatus: "emissao_agendada", ...patch });
+const opts = (patch: Partial<{ today: string; dueKey: string; mode: "automatica" | "manual"; confirmedNoBoleto: boolean }> = {}) => ({ today: "2026-12-10", dueKey: "2026-12-30", nowMs: NOW, mode: "automatica" as const, ...patch });
+
+describe("prazo e janela", () => {
+  it("20 dias antes do vencimento é o padrão (decisão do titular em 09/12/2026)", () => {
+    expect(DEFAULT_EMISSION_LEAD_DAYS).toBe(20);
+    expect(emissionDateKey("2026-12-30", 20)).toBe("2026-12-10");
+    expect(emissionDateKey("2027-03-01", 20)).toBe("2027-02-09");
+    expect(emissionDateKey("2027-01-05", 20)).toBe("2026-12-16");
+  });
+
+  it("prazo inválido volta ao padrão", () => {
+    expect(normalizeEmissionLeadDays(25)).toBe(25);
+    expect(normalizeEmissionLeadDays("30")).toBe(30);
+    for (const bad of [0, 61, 2.5, -3, "", "abc", null, undefined, NaN]) expect(normalizeEmissionLeadDays(bad)).toBe(20);
+  });
+});
+
+describe("reserva (uma emissão por vez)", () => {
+  it("fresca até 5 minutos; depois é de uma tentativa que morreu", () => {
+    expect(claimIsFresh(iso(NOW - 1000), NOW)).toBe(true);
+    expect(claimIsFresh(iso(NOW - EMISSION_LEASE_MS + 1), NOW)).toBe(true);
+    expect(claimIsFresh(iso(NOW - EMISSION_LEASE_MS), NOW)).toBe(false);
+    expect(claimIsStale(iso(NOW - EMISSION_LEASE_MS - 1), NOW)).toBe(true);
+    expect(claimIsStale(undefined, NOW)).toBe(false);
+    expect(claimIsFresh(undefined, NOW)).toBe(false);
+  });
+});
+
+describe("o que impede emitir", () => {
+  it("agendada, em aberto e na data: pode", () => {
+    expect(emissionBlocker(open(), opts())).toBeNull();
+    // Vence hoje: ainda pode (o banco recusa vencimento no passado, não o de hoje).
+    expect(emissionBlocker(open(), opts({ dueKey: "2026-12-10" }))).toBeNull();
+  });
+
+  it("paga, cancelada, já com boleto, sem valor, vencida", () => {
+    expect(emissionBlocker(open({ status: "paga" }), opts())).toMatch(/paga/);
+    expect(emissionBlocker(open({ status: "cancelada" }), opts())).toMatch(/cancelada/);
+    expect(emissionBlocker(open({ externalId: "12345678901" }), opts())).toBe("Esta cobrança já tem boleto");
+    expect(emissionBlocker(open({ boleto: { linhaDigitavel: "2379..." } }), opts())).toBe("Esta cobrança já tem boleto");
+    expect(emissionBlocker(open({ amount: 0 }), opts())).toMatch(/sem valor/);
+    expect(emissionBlocker(open(), opts({ dueKey: "2026-12-09" }))).toMatch(/vencimento já passou/);
+  });
+
+  it("dúvida e emissão em andamento travam (nunca boleto em dobro)", () => {
+    expect(emissionBlocker(open({ emissionUncertain: true }), opts())).toBe(EMISSION_UNCERTAIN);
+    expect(emissionBlocker(open({ emissionClaimedAt: iso(NOW - 1000) }), opts())).toBe(EMISSION_IN_PROGRESS);
+  });
+
+  it("automática só pega agendadas; manual também as antigas de emissão manual, com o Net Empresa conferido", () => {
+    const manual = open({ chargeStatus: "aguardando_emissao_manual" });
+    expect(emissionBlocker(manual, opts())).toBe("Cobrança fora da emissão automática");
+    expect(emissionBlocker(manual, opts({ mode: "manual", confirmedNoBoleto: true }))).toBeNull();
+    expect(emissionBlocker(open({ chargeStatus: undefined }), opts({ mode: "manual", confirmedNoBoleto: true }))).toBeNull();
+    expect(emissionBlocker(open({ chargeStatus: "desconhecido" }), opts({ mode: "manual", confirmedNoBoleto: true }))).toBe("Esta cobrança não está aguardando boleto");
+  });
+
+  it("antiga de emissão manual sem a confirmação: recusa (o boleto pode ter sido emitido à mão); agendada não precisa", () => {
+    expect(emissionBlocker(open({ chargeStatus: "aguardando_emissao_manual" }), opts({ mode: "manual" }))).toBe(EMISSION_NEEDS_CHECK);
+    expect(emissionBlocker(open({ chargeStatus: undefined }), opts({ mode: "manual" }))).toBe(EMISSION_NEEDS_CHECK);
+    expect(emissionBlocker(open(), opts({ mode: "manual" }))).toBeNull();
+    expect(manualEmissionNeedsCheck({ chargeStatus: "emissao_agendada" })).toBe(false);
+    expect(manualEmissionNeedsCheck({ chargeStatus: "aguardando_emissao_manual" })).toBe(true);
+    expect(manualEmissionNeedsCheck({})).toBe(true);
+  });
+});
+
+describe("situação no badge", () => {
+  it("agendada, emitindo, recusada, em dúvida, a conferir", () => {
+    expect(bankEmissionState(open(), NOW)).toBe("agendada");
+    expect(bankEmissionState(open({ emissionClaimedAt: iso(NOW - 1000) }), NOW)).toBe("emitindo");
+    expect(bankEmissionState(open({ emissionClaimedAt: iso(NOW - EMISSION_LEASE_MS - 1) }), NOW)).toBe("em_duvida");
+    // Na tela (sem relógio), toda reserva é "emitindo": a velha vira dúvida na próxima tentativa ou na varredura.
+    expect(bankEmissionState(open({ emissionClaimedAt: iso(NOW - EMISSION_LEASE_MS - 1) }))).toBe("emitindo");
+    expect(bankEmissionState({ ...open(), emissionError: "CEP inválido" }, NOW)).toBe("recusada");
+    expect(bankEmissionState(open({ emissionUncertain: true }), NOW)).toBe("em_duvida");
+    expect(bankEmissionState({ ...open({ externalId: "12345678901", chargeStatus: "desconhecido" }), emissionProblems: ["valor diferente"] }, NOW)).toBe("a_conferir");
+  });
+
+  it("com boleto, paga, cancelada ou fora da emissão no banco: nada a acrescentar", () => {
+    expect(bankEmissionState(open({ externalId: "12345678901", chargeStatus: "pendente" }), NOW)).toBeNull();
+    expect(bankEmissionState(open({ status: "paga" }), NOW)).toBeNull();
+    expect(bankEmissionState(open({ status: "cancelada", emissionUncertain: true }), NOW)).toBeNull();
+    expect(bankEmissionState(open({ chargeStatus: "aguardando_emissao_manual" }), NOW)).toBeNull();
+  });
+
+  it("boleto: qualquer dado do boleto/PIX ou id no provedor", () => {
+    expect(billingHasBoleto({})).toBe(false);
+    expect(billingHasBoleto({ boleto: { banco: "Bradesco" } })).toBe(false);
+    expect(billingHasBoleto({ boleto: { nossoNumero: "1" } })).toBe(true);
+    expect(billingHasBoleto({ pix: { copiaECola: "000201" } })).toBe(true);
+    expect(billingHasBoleto({ paymentUrl: "https://x" })).toBe(true);
+    expect(billingHasBoleto({ externalId: "1" })).toBe(true);
+  });
+});
+
+describe("nova tentativa depois de recusa", () => {
+  const key = (v: string) => v.slice(0, 10);
+  it("a varredura tenta de novo só no dia seguinte", () => {
+    expect(retryDue({}, "2026-12-10", key)).toBe(true);
+    expect(retryDue({ emissionError: "CEP inválido", emissionErrorAt: "2026-12-10T08:00:00.000Z" }, "2026-12-10", key)).toBe(false);
+    expect(retryDue({ emissionError: "CEP inválido", emissionErrorAt: "2026-12-09T08:00:00.000Z" }, "2026-12-10", key)).toBe(true);
+  });
+
+  it("chave de aviso estável por mensagem", () => {
+    expect(messageKey("CEP inválido")).toBe(messageKey("CEP inválido"));
+    expect(messageKey("CEP inválido")).not.toBe(messageKey("CPF inválido"));
+    expect(messageKey("x")).toMatch(/^[0-9a-z]+$/);
+  });
+});

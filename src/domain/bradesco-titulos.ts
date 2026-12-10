@@ -106,7 +106,7 @@ export function titleSituation(code: number | undefined): BankTitleSituation {
 }
 
 /** Situação do título → situação da cobrança no provedor (`chargeStatus`). */
-export const SITUATION_CHARGE_STATUS: Record<BankTitleSituation, BillingChargeStatus> = {
+export const SITUATION_CHARGE_STATUS: Record<BankTitleSituation, Exclude<BillingChargeStatus, "aguardando_emissao_manual" | "emissao_agendada">> = {
   aberto: "pendente",
   processando: "pendente",
   pago: "pago",

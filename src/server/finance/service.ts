@@ -70,6 +70,8 @@ import { MANUAL, manualSendUrl, recordCommunication, sendOrRecord, type SendChan
 import { sendEmail } from "@/server/integrations/providers";
 import { isConnected } from "@/server/integrations/status";
 import { billingProviderConnected, getBillingProvider } from "@/server/integrations/billing-provider";
+import { initialChargeStatus } from "./bank-emission";
+import { claimIsFresh, EMISSION_IN_PROGRESS } from "@/domain/billing-emission";
 import { telHref, whatsappHref } from "@/components/clients/contact-links";
 import { billingEmailSubject, billingLabel, billingTemplateValues, boletoLines, defaultBillingMessage, hasBoletoData, loadBillingMessageContext } from "./billing-message";
 import { fillTemplate, placeholderCount, templateParams } from "@/domain/message-variables";
@@ -1419,40 +1421,13 @@ export async function generateBillings(contractId: string, actor: UserRef): Prom
   if (drafts.length === 0) throw new Error("O contrato não tem valores a cobrar");
 
   const now = nowIso();
-  const writes = drafts.map((d) => ({ id: newId(COLLECTIONS.billing), data: { ...d, organizationId: contract.organizationId, createdAt: now, updatedAt: now, createdBy: actor.id } as Record<string, unknown> }));
-  // D20: emissão no provedor SOMENTE quando conectado (adaptador real + credenciais). Sem provedor, a cobrança
-  // fica "aguardando emissão manual": o boleto é emitido no banco/ERP e registrado com "Registrar boleto".
-  const providerErrors: string[] = [];
-  if (billingProviderConnected()) {
-    const provider = getBillingProvider();
-    const client = await loadClient(contract.clientId);
-    for (const w of writes) {
-      try {
-        const charge = await provider.createCharge({ ...(w.data as unknown as Billing), id: w.id }, client);
-        Object.assign(w.data, stripUndefined({ provider: charge.provider, externalId: charge.externalId, chargeStatus: charge.status, paymentUrl: charge.paymentUrl, boleto: charge.boleto, pix: charge.pix }));
-      } catch (error) {
-        providerErrors.push(`${w.id}: ${error instanceof Error ? error.message : String(error)}`);
-        w.data.chargeStatus = "aguardando_emissao_manual";
-      }
-    }
-  } else {
-    for (const w of writes) w.data.chargeStatus = "aguardando_emissao_manual";
-  }
+  // D20/2b-2c: a geração não fala com o provedor de cobrança. Com ele conectado, a cobrança nasce "emissao_agendada"
+  // e o boleto vai ao banco N dias antes do vencimento (bank-emission.ts); sem ele, "aguardando emissão manual" (o
+  // boleto é emitido no banco/ERP e registrado com "Registrar boleto").
+  const chargeStatus = initialChargeStatus();
+  const writes = drafts.map((d) => ({ id: newId(COLLECTIONS.billing), data: { ...d, organizationId: contract.organizationId, createdAt: now, updatedAt: now, createdBy: actor.id, chargeStatus } as Record<string, unknown> }));
   await batchSet(writes.map((w) => ({ collection: COLLECTIONS.billing, id: w.id, data: w.data })));
   const created = writes.map((w) => ({ ...w.data, id: w.id }) as Billing);
-  if (providerErrors.length > 0) {
-    await emitEvent({
-      type: "note.added",
-      actor,
-      clientId: contract.clientId,
-      entity: { type: "contract", id: contract.id },
-      title: `Falha ao emitir ${providerErrors.length} cobrança(s) no provedor de cobrança`,
-      description: `${providerErrors.join(" · ")} · as cobranças ficaram aguardando emissão manual`,
-      department: "financeiro",
-      payload: { contractId: contract.id, providerErrors },
-      timeline: false,
-    });
-  }
 
   const settings = await getGateSettings();
   const status = contract.status === "pendencia" ? "pendencia" : deriveContractStatus(contract, created, settings);
@@ -1484,21 +1459,6 @@ export async function generateBillings(contractId: string, actor: UserRef): Prom
 // ---------------------------------------------------------------------------
 // Cobrança recorrente (D24b): próximas mensalidades com ids determinísticos (idempotente)
 // ---------------------------------------------------------------------------
-
-/**
- * Campos do provedor de cobrança para uma cobrança nova: `createCharge` SOMENTE quando conectado (mesmo padrão de
- * `generateBillings`); sem provedor (ou com falha), "aguardando emissão manual". Nunca simula emissão.
- */
-export async function providerChargeFields(draft: Record<string, unknown>, id: string, client: Client, errors: string[]): Promise<Record<string, unknown>> {
-  if (!billingProviderConnected()) return { chargeStatus: "aguardando_emissao_manual" };
-  try {
-    const charge = await getBillingProvider().createCharge({ ...(draft as unknown as Billing), id }, client);
-    return stripUndefined({ provider: charge.provider, externalId: charge.externalId, chargeStatus: charge.status, paymentUrl: charge.paymentUrl, boleto: charge.boleto, pix: charge.pix });
-  } catch (error) {
-    errors.push(`${id}: ${error instanceof Error ? error.message : String(error)}`);
-    return { chargeStatus: "aguardando_emissao_manual" };
-  }
-}
 
 /** Cria a cobrança com id determinístico; se o id já existe (cobrança anterior cancelada com o mesmo número), usa o sufixo _r2, _r3… */
 export async function createBillingWithDeterministicId(contractId: string, draft: BillingDraft, extra: Record<string, unknown>): Promise<{ billing: Billing; created: boolean }> {
@@ -1545,30 +1505,14 @@ export async function generateNextBillings(contractId: string, actor: UserRef, o
   const pending = pendingRecurringInstallments(contract, billings, { horizonMonths, months: options.months });
   if (pending.length === 0) return { created: [], skipped: 0 };
   const drafts = extendBillingPlan(contract, { fromInstallment: pending[0], months: pending.length * (contract.recurrence === "anual" ? 12 : 1), firstDueDate: nextRecurringDueDate(contract, last, pending[0]) });
-  const client = await loadClient(contract.clientId);
-  const now = nowIso();
-  const providerErrors: string[] = [];
+  // Nada vai ao provedor aqui (2b-2c): com ele conectado, o boleto é registrado N dias antes do vencimento.
+  const chargeStatus = initialChargeStatus();
   const created: Billing[] = [];
   let skipped = 0;
   for (const draft of drafts) {
-    const id = billingDocId(contract.id, draft.type, draft.installment ?? 1);
-    const fields = await providerChargeFields({ ...draft, organizationId: contract.organizationId, createdAt: now, updatedAt: now }, id, client, providerErrors);
-    const r = await createBillingWithDeterministicId(contract.id, draft, { ...fields, createdBy: actor.id });
+    const r = await createBillingWithDeterministicId(contract.id, draft, { chargeStatus, createdBy: actor.id });
     if (r.created) created.push(r.billing);
     else skipped += 1;
-  }
-  if (providerErrors.length > 0) {
-    await emitEvent({
-      type: "note.added",
-      actor,
-      clientId: contract.clientId,
-      entity: { type: "contract", id: contract.id },
-      title: `Falha ao emitir ${providerErrors.length} cobrança(s) no provedor de cobrança`,
-      description: `${providerErrors.join(" · ")} · as cobranças ficaram aguardando emissão manual`,
-      department: "financeiro",
-      payload: { contractId: contract.id, providerErrors },
-      timeline: false,
-    });
   }
   if (created.length > 0 && options.emit !== false) {
     const total = created.reduce((s, b) => s + b.amount, 0);
@@ -1592,6 +1536,9 @@ export async function generateNextBillings(contractId: string, actor: UserRef, o
 // Boleto (D20): registro manual do boleto emitido no banco/ERP enquanto não há provedor
 // ---------------------------------------------------------------------------
 
+/** Campos da emissão no banco (2b-2c) que o boleto registrado à mão encerra. */
+const EMISSION_FIELDS = ["emissionClaimedAt", "emissionError", "emissionErrorAt", "emissionUncertain", "emissionUncertainAt", "emissionProblems", "emissionWarnings"] as const;
+
 const BOLETO_LABELS: Record<string, string> = { boleto: "Boleto", pix: "PIX", chargeStatus: "Situação da cobrança", provider: "Provedor", paymentUrl: "Link de pagamento" };
 
 /**
@@ -1604,6 +1551,8 @@ export async function registerBoleto(input: RegisterBoletoInput, actor: UserRef,
   if (billing.status === "paga") throw new Error("Cobrança paga não recebe boleto novo");
   if (billing.status === "cancelada") throw new Error("Cobrança cancelada não recebe boleto");
   if (billing.externalId && billing.provider && billing.provider !== "manual") throw new Error("Esta cobrança foi emitida pelo provedor de cobrança: o boleto vem de lá");
+  // O INTEROS está registrando o boleto desta cobrança no banco agora: um boleto à mão agora seria o segundo.
+  if (claimIsFresh(billing.emissionClaimedAt, Date.now())) throw new Error(EMISSION_IN_PROGRESS);
   const contract = await loadContract(billing.contractId);
   const clean = (v: string | undefined) => (v?.trim() ? v.trim() : undefined);
   const emitidoEm = input.emitidoEm ? dueIso(input.emitidoEm) : nowIso();
@@ -1643,7 +1592,11 @@ export async function registerBoleto(input: RegisterBoletoInput, actor: UserRef,
     paymentUrl: clean(input.paymentUrl) ?? billing.paymentUrl,
   };
   await update<Billing>(COLLECTIONS.billing, billing.id, patch);
+  // Boleto registrado à mão encerra a emissão no banco — inclusive a dúvida: quem registra conferiu no Net Empresa.
+  const emissionKeys = EMISSION_FIELDS.filter((k) => billing[k] !== undefined);
+  if (emissionKeys.length > 0) await col(COLLECTIONS.billing).doc(billing.id).update(Object.fromEntries(emissionKeys.map((k) => [k, FieldValue.delete()])));
   const next: Billing = { ...billing, ...stripUndefined(patch) };
+  for (const k of emissionKeys) delete next[k];
   const audit = auditChanges<Billing>(billing, next, ["boleto", "pix", "chargeStatus", "provider", "paymentUrl"]);
   if (options.emit !== false) {
     await emitEvent({
@@ -1652,7 +1605,17 @@ export async function registerBoleto(input: RegisterBoletoInput, actor: UserRef,
       clientId: billing.clientId,
       entity: { type: "billing", id: billing.id },
       title: `Boleto registrado: ${TYPE_LABEL[billing.type]}${billing.installment ? ` ${billing.installment}` : ""} de ${formatCurrency(billing.amount)}`,
-      description: [boleto.banco ? `banco ${boleto.banco}` : null, boleto.nossoNumero ? `nosso número ${boleto.nossoNumero}` : null, boleto.linhaDigitavel ? "linha digitável" : null, boleto.pdfUrl ? "PDF" : null, pix?.copiaECola ? "PIX" : null, `contrato ${contract.number}`, `vence ${formatDate(billing.dueDate)}`, `emitido fora do INTEROS (sem provedor conectado)`]
+      description: [
+        boleto.banco ? `banco ${boleto.banco}` : null,
+        boleto.nossoNumero ? `nosso número ${boleto.nossoNumero}` : null,
+        boleto.linhaDigitavel ? "linha digitável" : null,
+        boleto.pdfUrl ? "PDF" : null,
+        pix?.copiaECola ? "PIX" : null,
+        `contrato ${contract.number}`,
+        `vence ${formatDate(billing.dueDate)}`,
+        billingProviderConnected() ? "emitido fora do INTEROS" : "emitido fora do INTEROS (sem provedor conectado)",
+        billing.emissionUncertain ? "encerra a emissão em dúvida no banco" : null,
+      ]
         .filter(Boolean)
         .join(" · "),
       department: "financeiro",
@@ -2000,6 +1963,8 @@ export async function cancelBilling(billingId: string, reason: string, actor: Us
   const billing = await loadBilling(billingId);
   if (billing.status === "paga") throw new Error("Cobrança paga não pode ser cancelada");
   if (billing.status === "cancelada") throw new Error("Esta cobrança já está cancelada");
+  // Boleto sendo registrado no banco agora: cancelar no meio deixaria um boleto vivo sem cobrança.
+  if (claimIsFresh(billing.emissionClaimedAt, Date.now())) throw new Error(EMISSION_IN_PROGRESS);
   const providerNote = await cancelChargeAtProvider(billing);
   const patch = billingCancellationPatch(billing, actor, trimmed);
   await update<Billing>(COLLECTIONS.billing, billing.id, patch);

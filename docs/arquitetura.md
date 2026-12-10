@@ -194,12 +194,15 @@ export async function createTask(input: unknown): Promise<ActionResult<{ id: str
 - **Boleto (D20)**: `Billing` ganhou campos opcionais `provider`, `externalId`, `chargeStatus`, `paymentUrl`, `boleto`
   (linha digitável, nosso número, código de barras, PDF → documento "Boleto", emitido em, banco) e `pix`. Sem provedor
   conectado (situação atual) o boleto é emitido no banco/ERP e **registrado** na cobrança (`registerBoleto`, evento
-  `billing.updated` com `changes`); `generateBillings` deixa `chargeStatus: "aguardando_emissao_manual"`. Ações no
+  `billing.updated` com `changes`); a geração (`generateBillings`, a próxima recorrência e os aditivos) nunca chama o
+  provedor: a cobrança nasce `chargeStatus: "aguardando_emissao_manual"` sem provedor e `"emissao_agendada"` com ele
+  (`initialChargeStatus`, Bradesco 2b-2c-1). Ações no
   painel da cobrança: Registrar boleto · Enviar boleto · 2ª via (mesmo helper) · Cobrar por WhatsApp/e-mail; badge e
   filtro "Boleto" (sem boleto · emitido · pago) em Cobranças e Contas a Receber.
 - **Contrato do adaptador de cobrança** (`src/server/integrations/billing-provider.ts`, a implementar quando o
-  provedor for definido — Asaas, Iugu, banco): `createCharge` (chamado em `generateBillings` só quando
-  `billingProviderConnected()`), `getChargeStatus`/`getChargeDetail?` (conciliação), `cancelCharge` (em
+  provedor for definido — Asaas, Iugu, banco): `createCharge` (chamado SÓ por `src/server/finance/bank-emission.ts`,
+  com a cobrança já gravada e reservada — uma emissão por vez), `emissionLeadDays?` (dias antes do vencimento em que o
+  boleto vai ao banco; padrão 20), `getChargeStatus`/`getChargeDetail?` (conciliação), `cancelCharge` (em
   `cancelBilling`/`cancelContract`; falha não impede o cancelamento local, fica em nota), `handleWebhook` (valida a
   assinatura/token PRÓPRIOS do provedor e devolve `payments[] { externalId, eventId, status, paidAmount, paidAt }`).
   A rota `/api/webhooks/cobranca` responde 503 sem provedor e, com ele, chama `applyWebhookPayments` →
@@ -214,7 +217,16 @@ export async function createTask(input: unknown): Promise<ActionResult<{ id: str
   (`/auth/server-mtls/v2/token`, mTLS, formulário client_credentials) em `openapisandbox.prebanco.com.br`
   (homologação) ou `openapi.bradesco.com.br` (produção), com cache em memória e cifrado no documento;
   «Testar conexão» (`admin.integracoes.bradesco-testar`) e certificado autoassinado gerado no servidor para a
-  homologação. A emissão (Cobrança com QR Code) aguarda o manual da API.
+  homologação. A emissão (Cobrança com QR Code, partes 2b-1 a 2b-2c) está em `docs/integracao-bradesco.md`.
+- **Emissão no banco (Bradesco 2b-2c-1; `src/server/finance/bank-emission.ts`, regras puras em
+  `src/domain/billing-emission.ts`)**: o boleto vai ao banco N dias antes do vencimento (padrão 20, de 1 a 60, nos
+  dados da cobrança do Bradesco) pela varredura `emissao_boletos` (horária: cron diário e, depois da resposta, ao abrir
+  Cobranças ou Contas a receber) ou por «Emitir no banco» (`financeiro.cobrancas.boleto.emitir`). Reserva
+  `emissionClaimedAt` numa transação antes da chamada (fora da transação); o resultado é gravado numa segunda
+  transação que relê a cobrança. Recusa → `emissionError` (a varredura tenta de novo no dia seguinte); sem resposta
+  conclusiva ou reserva com mais de 5 minutos → `emissionUncertain` ("Emissão em dúvida", nada é reenviado até
+  conferir no Net Empresa: «Registrar boleto» se existe, «Liberar nova emissão» se não). `cancelBilling` e
+  `registerBoleto` recusam durante uma emissão. Sem provedor conectado a varredura é ignorada e a ação recusa.
 - **Baixa (D21)**: `registerPayment` é o caminho ÚNICO e é transacional (status conferido dentro da transação:
   duas baixas concorrentes → só uma). Entrada ganha `source` (manual | provedor | conciliacao), `externalPaymentId`,
   `providerEventId`, `provider`. Deduplicação de evento externo na coleção `payment_events` (id `<provedor>_<eventId>`,
