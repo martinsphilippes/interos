@@ -90,7 +90,9 @@ export default async function AdminPage() {
       title: "Automações",
       description: "Regras por evento ou agendadas, varreduras nativas e histórico de execuções.",
       icon: <Zap />,
-      stats: [],
+      stats: [
+        { label: "regras ativas", value: `${formatNumber(o.automations.active)}/${formatNumber(o.automations.total)}` },
+      ],
     },
     {
       href: "/admin/integracoes",
@@ -108,6 +110,7 @@ export default async function AdminPage() {
       title: "Empresas ERP",
       description: "Todas as empresas vinculadas ao ERP Intercert: licença, alterações em andamento, avisos do ERP e clientes ainda sem empresa no ERP.",
       icon: <Building2 />,
+      // Sem contagem: o total de empresas viria da API do ERP (chamada externa a cada abertura desta página).
       stats: [],
     },
   ];
