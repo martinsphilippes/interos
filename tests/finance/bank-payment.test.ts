@@ -1,0 +1,75 @@
+/**
+ * Regras puras da baixa automática dos boletos pagos (Bradesco 2b-2c-2): o valor da baixa (decisão do titular em
+ * 10/12/2026, D-a: boleto pago com valor fora da faixa que ele aceita baixa pelo valor da cobrança, com aviso), a faixa
+ * com multa e juros e a janela da lista de pagos.
+ */
+import { describe, expect, it } from "vitest";
+import { decidePaidAmount, expectedPaidMax, PAYMENTS_LOOKBACK_DAYS, PAYMENTS_RECENT_DAYS, paymentsWindowStart } from "@/domain/bank-payment";
+
+const CHARGES = { finePct: 2, interestMonthPct: 1 };
+
+describe("maior valor que o boleto aceita", () => {
+  it("pago até o vencimento: o próprio valor", () => {
+    expect(expectedPaidMax({ amount: 290, dueDate: "2026-12-10", paidAt: "2026-12-10", charges: CHARGES })).toBe(290);
+    expect(expectedPaidMax({ amount: 290, dueDate: "2026-12-10", paidAt: "2026-12-01", charges: CHARGES })).toBe(290);
+  });
+
+  it("pago com atraso: valor + multa + juros de cada dia desde o vencimento (valor × % ao mês ÷ 30)", () => {
+    // 290 + 2% (5,80) + 1% ao mês por 10 dias (290 × 0,01 ÷ 30 × 10 = 0,97)
+    expect(expectedPaidMax({ amount: 290, dueDate: "2026-12-10", paidAt: "2026-12-20", charges: CHARGES })).toBe(296.77);
+    expect(expectedPaidMax({ amount: 290, dueDate: "2026-12-10T12:00:00.000Z", paidAt: "2026-12-20", charges: { finePct: 0, interestMonthPct: 0 } })).toBe(290);
+  });
+});
+
+describe("valor da baixa (D-a)", () => {
+  const base = { billingAmount: 290, dueDate: "2026-12-10", paidAt: "2026-12-10", charges: CHARGES, tolerance: 1 };
+
+  it("sem o valor pago (ou zero): o valor da cobrança, sem aviso", () => {
+    expect(decidePaidAmount({ ...base })).toEqual({ amount: 290 });
+    expect(decidePaidAmount({ ...base, reported: 0 })).toEqual({ amount: 290 });
+  });
+
+  it("dentro da faixa: o valor pago (inclusive centavos a menos dentro da tolerância e multa e juros do atraso)", () => {
+    expect(decidePaidAmount({ ...base, reported: 290 })).toEqual({ amount: 290 });
+    expect(decidePaidAmount({ ...base, reported: 289.5 })).toEqual({ amount: 289.5 });
+    expect(decidePaidAmount({ ...base, paidAt: "2026-12-20", reported: 296.77 })).toEqual({ amount: 296.77 });
+  });
+
+  it("o achado do simulador: boleto de R$ 150,00 com R$ 1,50 pagos — baixa pelo valor da cobrança e aviso com os dois valores", () => {
+    expect(decidePaidAmount({ billingAmount: 150, dueDate: "2024-07-08", paidAt: "2024-07-08", reported: 1.5, charges: CHARGES, tolerance: 1 })).toEqual({
+      amount: 150,
+      divergence: { reported: 1.5, min: 149, max: 151 },
+    });
+  });
+
+  it("abaixo da tolerância: o boleto não aceita pagamento parcial, então é leitura a conferir (nunca pendência parcial)", () => {
+    expect(decidePaidAmount({ ...base, reported: 288 })).toEqual({ amount: 290, divergence: { reported: 288, min: 289, max: 291 } });
+  });
+
+  it("acima do que multa e juros permitem (ex.: 100 vezes o valor): valor da cobrança e aviso", () => {
+    expect(decidePaidAmount({ ...base, reported: 29_000 })).toEqual({ amount: 290, divergence: { reported: 29_000, min: 289, max: 291 } });
+    expect(decidePaidAmount({ ...base, paidAt: "2026-12-20", reported: 300 })).toEqual({ amount: 290, divergence: { reported: 300, min: 289, max: 297.77 } });
+  });
+
+  it("sem a multa e os juros do provedor, não há limite de cima (só o de baixo)", () => {
+    expect(decidePaidAmount({ billingAmount: 290, dueDate: "2026-12-10", paidAt: "2026-12-10", reported: 500, tolerance: 1 })).toEqual({ amount: 500 });
+    expect(decidePaidAmount({ billingAmount: 290, dueDate: "2026-12-10", paidAt: "2026-12-10", reported: 2.9, tolerance: 1 })).toEqual({ amount: 290, divergence: { reported: 2.9, min: 289 } });
+  });
+});
+
+describe("janela da lista de pagos", () => {
+  const today = "2026-12-10";
+
+  it("sem boleto em aberto (ou emitido há poucos dias): os últimos 7 dias", () => {
+    expect(PAYMENTS_RECENT_DAYS).toBe(7);
+    expect(paymentsWindowStart(today)).toBe("2026-12-03");
+    expect(paymentsWindowStart(today, "2026-12-08")).toBe("2026-12-03");
+  });
+
+  it("desde a emissão do boleto em aberto mais antigo, no máximo 60 dias atrás (o que o banco alcança)", () => {
+    expect(paymentsWindowStart(today, "2026-11-10")).toBe("2026-11-10");
+    expect(paymentsWindowStart(today, "2026-11-10T15:00:00.000Z")).toBe("2026-11-10");
+    expect(PAYMENTS_LOOKBACK_DAYS).toBe(60);
+    expect(paymentsWindowStart(today, "2026-08-01")).toBe("2026-10-11");
+  });
+});

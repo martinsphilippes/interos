@@ -15,7 +15,10 @@ documentação oficial antes de virar código.
 | 2b-2a | Boleto de uma cobrança: pedido montado da cobrança e do cadastro do cliente ("seu número" = contrato + parcela), registro, conferência (inclusive a conta do contrato e o valor do Pix) e a dúvida tratada sem repetir às cegas (`src/server/integrations/bradesco/charge.ts`) — **ainda não ligado** às cobranças | pronto (PR #85) |
 | 2b-2b | Consulta do boleto (situação, valor e data do pagamento), lista de boletos pagos (conciliação) e baixa 57 (cancelamento, conferida pela consulta) no adaptador (`src/domain/bradesco-titulos.ts`, `charge.ts`) e «Testar consulta, lista e baixa» em homologação — **ainda não ligado** às cobranças | pronto (PR #86); no sandbox, em 10/12/2026, as consultas (em aberto, pago e baixado), a lista e a baixa responderam e foram lidas certo |
 | 2b-2c-1 | Emissão no banco pela cobrança já gravada: a cobrança nasce "emissão agendada" e o boleto vai ao banco **20 dias antes do vencimento** (decisão do titular em 09/12/2026; ajustável de 1 a 60), pela varredura `emissao_boletos` ou por «Emitir no banco»; uma emissão por vez, recusa que tenta de novo no dia seguinte, dúvida que trava até conferir no Net Empresa («Liberar nova emissão») e avisos ao Financeiro (`src/server/finance/bank-emission.ts`, RF10 e RN11) — **ainda não ligado**: o provedor de cobrança continua manual | pronto (PR #89) |
-| 2b-2c-2 | «Conferir pagamento», baixa pela lista de pagos, cancelamento que respeita o boleto pago, adotar o boleto achado pela consulta e resolver "a conferir" | a fazer |
+| 2b-2c-2a | Baixa automática pela lista de pagos: uma chamada por dia, desde a emissão do boleto em aberto mais antigo (de 7 a 60 dias), e consulta um a um só do boleto mais antigo que isso; regra do valor pago (D-a) e da cobrança cancelada (D-b), decididas pelo titular em 10/12/2026; aviso de pagamento em dobro; pagamento que falhou no meio refeito (`src/server/finance/bank-payments.ts`, RN12) — **ainda não ligado**: o provedor de cobrança continua manual | pronto (PR #94) |
+| 2b-2c-2b | «Conferir pagamento» na cobrança (consulta na hora, pelo mesmo caminho da baixa automática) | a fazer |
+| 2b-2c-2c | Cancelamento que respeita o boleto pago (cobrança, contrato e aditivo) | a fazer |
+| 2b-2c-2d | Adotar o boleto achado pela consulta (nosso número) e resolver "a conferir" | a fazer |
 | 2b-2c-3 | Ligar o Bradesco como provedor de cobrança só em produção (credencial, certificado e dados do contrato de cobrança) e o primeiro boleto real | depois da credencial de produção |
 | 2b-2d | PDF do boleto com o QR Code | depois da 2b-2c |
 | 3 | Webhook do Bradesco (exige domínio próprio com certificado SSL OV/EV) e API Pix avulsa (cob/cobv), se ainda fizerem falta | a decidir |
@@ -101,8 +104,10 @@ operação.
   (homologação) mostra o resultado no painel.
 - **RF7 — Baixa automática (partes 2 e 3)**: consulta no banco das cobranças abertas emitidas nele e baixa com
   `registerPayment(source: "conciliacao" | "provedor")`, deduplicada em `payment_events`; botão «Conferir pagamento»
-  na cobrança. Na 2b-2b ficam prontos, sem ligar: a consulta de um boleto (`getBradescoChargeDetail`) e a lista dos
-  boletos pagos num período (`listBradescoPayments`), com o nosso número como id do pagamento.
+  na cobrança (2b-2c-2b). Na 2b-2b ficaram prontos, sem ligar: a consulta de um boleto (`getBradescoChargeDetail`) e
+  a lista dos boletos pagos num período (`listBradescoPayments`), com o nosso número como id do pagamento. Na
+  2b-2c-2a, a varredura diária `conciliacao_bancaria` dá baixa pela lista de pagos (`listBradescoProviderPayments`,
+  no `listPayments` do provedor de cobrança), com as regras do valor pago e da cobrança cancelada (RN12).
 - **RF8 — Cancelamento (partes 2 e 3)**: cancelar a cobrança ou o contrato no INTEROS cancela no banco
   (`cancelChargeAtProvider`, que já existe); falha do banco não impede o cancelamento local (fica em nota). Na 2b-2b
   fica pronta, sem ligar, a baixa do boleto (`cancelBradescoCharge`, código 57), que confere pela consulta quando o
@@ -157,7 +162,8 @@ operação.
 - **RN7 — Valor e encargos**: o valor é o da cobrança. Multa, juros e desconto seguem as regras do convênio,
   configuradas uma vez [DÚVIDA: valores a informar pelo titular].
 - **RN8 — Baixa só com confirmação do banco**: Pix `CONCLUIDA` com o pagamento em `pix[]` (valor e horário); boleto
-  liquidado. Recebido a menor que a tolerância vira pendência (`partialPaidAmount`), regra que já existe.
+  liquidado. Recebido a menor que a tolerância vira pendência (`partialPaidAmount`), regra que já existe — **menos no
+  boleto do Bradesco**, que não aceita pagamento parcial: nele vale a regra do valor pago (D-a, RN12).
 - **RN9 — Segredos**: Client ID e Client Secret na Vercel; certificado e senha no cofre do INTEROS (AES-256-GCM).
   Nada disso vai para o navegador, para logs ou para o chat.
 - **RN10 — Dados do boleto (2b-2a)**: emissão só em produção. Pagador pelo cadastro do cliente: razão social (sem
@@ -187,6 +193,32 @@ operação.
   - **prazo da rodada**: até 3 emissões ao mesmo tempo; a varredura só começa emissões nos primeiros 20 s da rodada
     de varreduras e as que sobram ficam para a próxima; a rota do cron e as telas que rodam a varredura têm 300 s,
     para a emissão que começou terminar (cortada no meio, viraria dúvida).
+- **RN12 — Baixa pela conciliação (2b-2c-2a; decisões do titular em 10/12/2026)** (`src/server/finance/bank-payments.ts`,
+  regras puras em `src/domain/bank-payment.ts`):
+  - **lista de pagos**: a varredura diária pede ao banco os boletos pagos **desde o dia da emissão do boleto em aberto
+    mais antigo** — no mínimo os últimos 7 dias (o banco mostra o pagamento com 1 dia útil de atraso, e uma semana
+    cobre a varredura parada alguns dias) e no máximo 60 (o limite do banco); o boleto em aberto emitido antes disso é
+    consultado um a um. Sem a lista, ou quando ela falha, todos os em aberto são consultados um a um, até o prazo da
+    rodada (o resto fica para a próxima);
+  - **o mesmo pagamento não baixa duas vezes**: o id do pagamento é o nosso número, o mesmo na lista e na consulta
+    (`payment_events`);
+  - **valor pago (D-a, "Dar baixa e avisar")**: o boleto não aceita pagamento parcial, então o valor pago aceito vai
+    do valor do boleto menos a tolerância (`financeiro_baixa`, padrão R$ 1,00) até o valor com a multa e os juros do
+    atraso, mais a tolerância (multa e juros do contrato de cobrança; juros do dia = valor × juros ao mês ÷ 30,
+    contados desde o vencimento — limite folgado, porque no boleto eles só começam depois dos dias de "Multa e juros
+    a partir de"). Dentro da faixa, baixa com o valor pago. Fora dela (como os R$ 1,50 do
+    boleto de R$ 150,00 no simulador), baixa **com o valor da cobrança** — o cliente que pagou não é cobrado de novo —
+    e o Financeiro recebe o aviso "Valor pago diferente do boleto" com os dois valores, também em nota na cobrança.
+    Sem o valor, baixa com o valor da cobrança;
+  - **cobrança cancelada no INTEROS e paga no banco (D-b, "Só avisar o Financeiro")**: a cobrança continua cancelada
+    (nada é reativado sozinho); o Financeiro recebe um aviso crítico, uma vez, com o valor, a data e o nosso número,
+    para decidir entre devolver o dinheiro e reativar a cobrança;
+  - **cobrança já paga por outro caminho** (registro manual, por exemplo um Pix): aviso de "Possível pagamento em
+    dobro", uma vez — se foram dois pagamentos, devolve-se um;
+  - **boleto pago que não é de cobrança do INTEROS** (emitido à mão no Net Empresa): só conta no resumo da varredura;
+  - **falha no meio**: o pagamento cuja tentativa terminou em erro, ou parou no meio (reserva sem resultado há mais de
+    10 minutos), é refeito na varredura seguinte — antes ficava "já processado" para sempre e o cliente que pagou
+    continuava devedor; a transação da baixa impede a baixa em dobro.
 
 ## 5. Casos especiais
 
@@ -239,17 +271,29 @@ operação.
   R$ 150,00 e o valor pago lido é R$ 1,50 (100 vezes menor). [DÚVIDA] ou o exemplo do simulador é incoerente, ou o
   `vlrPagto` da consulta vem em outra escala — só o primeiro boleto real pago confirma. O boleto do INTEROS **não
   aceita pagamento parcial** (`cindcdPgtoParcial` "N"), então, com o boleto pago, um valor muito diferente do valor do
-  boleto é leitura a conferir, nunca pagamento parcial. Hoje a conciliação genérica (`reconcileBankPayments`) usaria
-  esse valor: com a configuração padrão (`pagamentoParcialAutomatico` "pendencia"), R$ 1,50 viraria pagamento
-  parcial e o cliente que pagou tudo seria cobrado do resto; com "baixar", a cobrança ficaria paga com R$ 1,50 nos
-  relatórios. Não roda: o provedor do Bradesco ainda não está ligado (2b-2c-3). [PROPOSTA] para a 2b-2c-2, antes de
-  ligar: boleto pago com valor fora da faixa esperada (valor do boleto, menos o desconto, mais multa e juros do
-  atraso) fica "a conferir", com os dois valores e aviso ao Financeiro, sem baixa automática; dentro da faixa, baixa
-  com o valor pago; sem o valor, baixa com o valor da cobrança (como hoje); e o valor pago da lista de pagos é
-  comparado com o da consulta.
+  boleto é leitura a conferir, nunca pagamento parcial. Até a 2b-2c-2a, a conciliação genérica usaria esse valor: com
+  a configuração padrão (`pagamentoParcialAutomatico` "pendencia"), R$ 1,50 viraria pagamento parcial e o cliente que
+  pagou tudo seria cobrado do resto; com "baixar", a cobrança ficaria paga com R$ 1,50 nos relatórios. **Decisão do
+  titular em 10/12/2026 (D-a, "Dar baixa e avisar")**: valor fora da faixa que o boleto aceita → baixa pelo valor da
+  cobrança e aviso ao Financeiro com os dois valores, para conferir no Net Empresa (RN12; pronto na 2b-2c-2a). A
+  alternativa "a conferir, sem baixa" deixaria o cliente que pagou como devedor (e na régua de cobrança) até alguém
+  conferir. [PROPOSTA] o «Conferir pagamento» (2b-2c-2b) mostra o valor da consulta ao lado do valor da lista.
+- **Cobrança cancelada no INTEROS e paga no banco (D-b, decisão do titular em 10/12/2026: "Só avisar o
+  Financeiro")**: o cliente pagou o boleto antes de o banco dar a baixa (ou a baixa falhou). A cobrança continua
+  cancelada; aviso crítico ao Financeiro e nota na cobrança, uma vez, com o valor, a data e o nosso número, para
+  decidir entre devolver o dinheiro e reativar a cobrança (RN12). Reativar sozinho poderia cobrar o que foi cancelado
+  de propósito (um aditivo, por exemplo). A 2b-2c-2c impede cancelar no INTEROS a cobrança cujo boleto já foi pago.
+- **Lista de pagos que não cabe numa rodada (2b-2c-2a)**: a lista lê até 40 páginas de 50 (2.000 pagamentos) por
+  rodada; se parar antes, o resumo da varredura diz "incompleta" e o que veio vale. [NÃO CONFERIDO] a ordem das
+  páginas e o volume de pagamentos da Intercert: se a lista não couber todo dia, as cobranças das páginas não lidas
+  ficam em aberto até o «Conferir pagamento» (2b-2c-2b). [PROPOSTA] se acontecer, guardar até onde a lista chegou e
+  continuar na rodada seguinte.
+- **O mesmo boleto mais de uma vez na lista** (mais de uma sequência de pagamento): entra uma vez, com o primeiro
+  pagamento. [NÃO CONFERIDO] quando o banco repete o título na lista — o boleto não aceita pagamento parcial.
 - Cadastro do cliente incompleto para o boleto (CPF/CNPJ, endereço, UF ou CEP): não emite e diz o que falta.
 - Cliente paga duas vezes (Pix e boleto da mesma cobrança, ou Pix repetido): a primeira baixa vale; a segunda vira
-  aviso ao Financeiro para devolução [PROPOSTA].
+  aviso ao Financeiro para devolução. No boleto, pronto na 2b-2c-2a: "Possível pagamento em dobro", uma vez, com nota
+  na cobrança (RN12); no Pix, [PROPOSTA] o mesmo na parte 3.
 - Pix devolvido pelo recebedor (`/pix/{e2eid}/devolucao`): [DÚVIDA] estorno automático ou só aviso.
 - Certificado vencendo: avisos; vencido: o banco recusa e o painel mostra "vencido".
 
@@ -335,6 +379,10 @@ emissionUncertainAt?: string;
 emissionProblems?: string[];  // registrado, mas a conferência achou diferenças: não enviar antes de conferir
 emissionWarnings?: string[];  // avisos que não impedem o uso (ex.: boleto sem QR Code Pix)
 ```
+
+A baixa pela conciliação (2b-2c-2a) não cria campo nem coleção: usa `payment_events` (já existe), com o id
+`bradesco_conc_<nosso número>_<nosso número>` para a baixa (o mesmo na lista e na consulta) e os sufixos `_cancelada`
+e `_dobro` para os avisos que não se repetem (RN12).
 
 ## 9. APIs e integrações
 
@@ -491,7 +539,7 @@ emissionWarnings?: string[];  // avisos que não impedem o uso (ex.: boleto sem 
     digitável nem Pix), **baixado** ("COM BAIXA SOLICITADA", o texto do código 11 da tabela; R$ 1,05, vence
     05/05/2025, com linha digitável), lista (50 pagos na primeira página, 25 pelo Pix, com mais páginas) e baixa
     (conforme seu pedido). Dois pontos para a 2b-2c-2: o valor pago 100 vezes menor que o do título no exemplo pago
-    (seção 5) e "com baixa solicitada" lido como baixado — [NÃO CONFERIDO] se é uma situação de passagem antes da
+    (seção 5; decidido no mesmo dia, D-a em RN12) e "com baixa solicitada" lido como baixado — [NÃO CONFERIDO] se é uma situação de passagem antes da
     baixa efetiva; um pagamento que entre nesse meio aparece na lista de pagos;
 - **Respondido sem o gerente (09/12/2026)**: agência, conta e carteira do contrato de cobrança o titular tem (Net
   Empresa) e informa em Administração › Integrações › Bradesco (produção); o nosso número fica com o banco
@@ -520,12 +568,16 @@ emissionWarnings?: string[];  // avisos que não impedem o uso (ex.: boleto sem 
   `{linkBoleto}`, então o boleto precisa existir antes dele — por isso 20 dias; o campo da configuração lembra disso.
   A varredura roda antes da `regua_cobranca`. [PROPOSTA] conferir a régua configurada e avisar na configuração se
   algum marco vier antes de N.
-- Conciliação: a varredura `conciliacao_bancaria` (diária) consulta as cobranças abertas emitidas no banco. [PROPOSTA]
-  2b-2c: a lista de pagos (uma chamada para até 50 boletos, com valor e data) desde o dia do boleto aberto mais
-  antigo, até 60 dias atrás; a consulta por nosso número para «Conferir pagamento» e para o boleto mais antigo que a
-  janela. Lista que parou antes do fim (o banco não avançou a página) fica para a próxima varredura.
+- **Conciliação (2b-2c-2a)**: a varredura `conciliacao_bancaria` (diária) pede a lista de pagos (50 boletos por
+  página, com valor e data) desde o dia da emissão do boleto em aberto mais antigo — de 7 a 60 dias atrás — e dá baixa
+  pelas regras D-a e D-b (RN12); o boleto em aberto emitido antes da janela é consultado por nosso número, e todos
+  quando a lista falha (até o prazo da rodada; o resto fica para a próxima). Lista que parou antes do fim (o banco não
+  avançou a página, ou passou de 40 páginas) fica para a próxima varredura. O resumo em /admin/automacoes diz o
+  período, as baixas, as baixadas pelo valor da cobrança (valor do banco fora da faixa), as já processadas, os
+  pagamentos de cobrança cancelada e em dobro (com aviso), os boletos de fora do INTEROS e os erros. A conciliação saiu
+  de `src/server/finance/alerts.ts` para `src/server/finance/bank-payments.ts`.
 - **Para ligar (2b-2c-2 e 2b-2c-3)**: o `BillingProvider` do Bradesco usa `createBradescoCharge`,
-  `getBradescoChargeDetail`, `cancelBradescoCharge` e `listBradescoPayments`, e `emissionLeadDays()` lê
+  `getBradescoChargeDetail`, `cancelBradescoCharge` e `listBradescoProviderPayments` (no `listPayments`), e `emissionLeadDays()` lê
   `collection.emissionLeadDays`; `cancelChargeAtProvider` precisa tratar `alreadyPaid` (não cancelar a cobrança paga;
   o texto atual "cancele manualmente" não serve para esse caso); a dúvida já volta ao normal pela conferência no Net
   Empresa («Registrar boleto» ou «Liberar nova emissão», 2b-2c-1) — [PROPOSTA] adotar o boleto achado pela consulta
@@ -538,7 +590,9 @@ emissionWarnings?: string[];  // avisos que não impedem o uso (ex.: boleto sem 
 ## 11. Relatórios
 
 Cobranças por forma (boleto, Pix, manual), emitidas no banco × manuais, falhas de emissão, tempo entre pagamento e
-baixa, pagamentos duplicados e parciais.
+baixa, pagamentos duplicados e parciais. [PROPOSTA] boletos pagos que não são de cobranças do INTEROS (emitidos à mão
+no Net Empresa), hoje só contados no resumo da conciliação, e baixas pelo valor da cobrança com valor do banco
+diferente (D-a).
 
 ## 12. Dashboards
 
@@ -557,7 +611,10 @@ conexão, boleto de teste e «Testar consulta, lista e baixa» (`teste_consulta_
 operação); por cobrança: emissão, cancelamento e baixa (já em `payment_events` e no histórico do contrato). Desde a
 2b-2c-1, na cobrança: boleto registrado no banco (nosso número; emissão automática ou «Emitir no banco», com quem
 clicou), recusa do banco, emissão em dúvida, boleto a conferir, venceu sem boleto e emissão liberada (quem conferiu no
-Net Empresa); prazo de emissão na auditoria dos dados da cobrança (`emissionLeadDays`).
+Net Empresa); prazo de emissão na auditoria dos dados da cobrança (`emissionLeadDays`). Desde a 2b-2c-2a: baixa pela
+conciliação (`payment.approved` com origem "conciliação bancária" e o nosso número) e notas na cobrança "Valor pago
+diferente do boleto" (com os dois valores), "Pagamento de cobrança cancelada" e "Possível pagamento em dobro"; cada
+aviso fica também em `payment_events` (resultado "ignorado"), o que impede repeti-lo.
 
 ## 15. Segurança
 

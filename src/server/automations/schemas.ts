@@ -116,7 +116,7 @@ export const SWEEP_DEFINITIONS: Record<SweepKey, { label: string; description: s
   conciliacao_bancaria: {
     label: "Conciliação bancária",
     description:
-      "Financeiro: com o provedor de cobrança conectado, consulta o status das cobranças abertas/vencidas emitidas nele e dá baixa pelo caminho único (origem conciliação, deduplicada). Sem provedor conectado a varredura é ignorada — nunca inventa pagamento.",
+      "Financeiro: com o provedor de cobrança conectado, lê a lista de pagos do banco (desde o boleto em aberto mais antigo, no mínimo 7 e no máximo 60 dias) e dá baixa pelo caminho único (origem conciliação, deduplicada); o boleto mais antigo que isso é consultado um a um. Valor pago fora da faixa que o boleto aceita: baixa pelo valor da cobrança e aviso ao Financeiro. Pagamento de cobrança cancelada ou já paga: só aviso. Sem provedor conectado a varredura é ignorada — nunca inventa pagamento.",
     schedule: "diaria",
   },
   emissao_boletos: {
