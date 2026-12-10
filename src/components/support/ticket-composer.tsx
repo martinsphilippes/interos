@@ -55,8 +55,9 @@ interface ManualSend {
  * aparece só com a sua capacidade. Ausente = tudo liberado (chamadores antigos).
  *
  * `collapsible`: no celular (abaixo de 768px) a caixa fixa no rodapé fica compacta — só o campo de texto, ~1 linha —
- * até receber foco; ao tocar mostra anexo, canal, nota interna, enviar e o aviso do canal, e volta a ficar compacta
- * quando o foco sai sem texto digitado. Assim ela não cobre a conversa enquanto a pessoa lê.
+ * até receber foco; ao tocar mostra anexo, canal, nota interna, enviar e o aviso do canal, e volta a ficar compacta,
+ * sem texto digitado, quando o foco vai para fora dela ou a pessoa toca fora dela. Assim ela não cobre a conversa
+ * enquanto a pessoa lê.
  */
 export function TicketComposer({
   detail,
@@ -90,10 +91,37 @@ export function TicketComposer({
   const [manual, setManual] = React.useState<ManualSend | null>(null);
   const [pending, startTransition] = React.useTransition();
   const [focused, setFocused] = React.useState(false);
+  const rootRef = React.useRef<HTMLDivElement>(null);
+  // Toque/clique em andamento (do pointerdown ao click) que começou dentro da caixa.
+  const pointerInside = React.useRef(false);
   const id = React.useId();
-  // Compacta (só no celular) enquanto ninguém está usando: sem foco, sem texto e sem envio em andamento.
+  // Compacta (só no celular) enquanto ninguém está usando: sem foco nem toque na caixa, sem texto e sem envio em andamento.
   const compact = collapsible && !focused && text.trim() === "" && !pending;
   const hideWhenCompact = compact ? "max-md:hidden" : undefined;
+
+  // Recolher (`collapsible`). Um toque em algo que não recebe foco gera blur sem destino (relatedTarget nulo): no iPhone
+  // nenhum botão recebe foco no toque (switch, anexar, botões do popover) e, em qualquer navegador, o texto do <label>
+  // do switch. Se o toque começou dentro da caixa ela continua aberta — recolher já no mousedown sumiria com o controle
+  // antes do clique. Um toque fora com o foco já fora da caixa (ex.: depois de tocar num botão dela no iPhone) não gera
+  // blur: recolhe aqui. Com o foco ainda dentro (ex.: rolando a conversa com o teclado aberto), decide o blur.
+  React.useEffect(() => {
+    if (!collapsible) return;
+    const onPointerDown = (e: PointerEvent) => {
+      pointerInside.current = insideComposer(rootRef.current, e.target);
+      if (!pointerInside.current && !insideComposer(rootRef.current, document.activeElement)) setFocused(false);
+    };
+    const onPointerEnd = () => {
+      pointerInside.current = false;
+    };
+    document.addEventListener("pointerdown", onPointerDown, true);
+    document.addEventListener("pointercancel", onPointerEnd, true);
+    document.addEventListener("click", onPointerEnd, true);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown, true);
+      document.removeEventListener("pointercancel", onPointerEnd, true);
+      document.removeEventListener("click", onPointerEnd, true);
+    };
+  }, [collapsible]);
 
   const connected = channel === "portal" || (channel === "ligacao" ? channels.voip : channel === "whatsapp" ? channels.whatsapp : channels.email);
   const canSend = text.trim().length > 0 && (internal || channel !== "ligacao" || Number(minutes) >= 1);
@@ -148,7 +176,20 @@ export function TicketComposer({
   }
 
   return (
-    <div className={cn("flex flex-col gap-2", className)}>
+    <div
+      ref={rootRef}
+      className={cn("flex flex-col gap-2", className)}
+      onBlur={
+        collapsible
+          ? (e) => {
+              // Foco indo para outro ponto da caixa (inclusive o popover do anexo), ou blur sem destino causado por um
+              // toque dentro dela: continua aberta.
+              if (e.relatedTarget ? insideComposer(rootRef.current, e.relatedTarget) : pointerInside.current) return;
+              setFocused(false);
+            }
+          : undefined
+      }
+    >
       {manual ? (
         <div className="flex flex-wrap items-center gap-2 rounded-lg border border-info/35 bg-info-soft px-3 py-2 text-xs text-foreground" role="status">
           <Info className="size-4 shrink-0 text-info-fg" aria-hidden />
@@ -180,17 +221,8 @@ export function TicketComposer({
           e.preventDefault();
           if (canSend) submit();
         }}
+        // Abre só com foco no formulário (não no aviso acima dele): abrir muda a altura e moveria o aviso sob o dedo.
         onFocus={collapsible ? () => setFocused(true) : undefined}
-        onBlur={
-          collapsible
-            ? (e) => {
-                const next = e.relatedTarget instanceof HTMLElement ? e.relatedTarget : null;
-                // O popover do anexo é renderizado fora do formulário: ir para ele não conta como sair da caixa.
-                if (next && (e.currentTarget.contains(next) || next.closest("[data-radix-popper-content-wrapper]"))) return;
-                setFocused(false);
-              }
-            : undefined
-        }
       >
         <div className="flex items-start gap-2">
           <Textarea
@@ -261,6 +293,14 @@ export function TicketComposer({
       </form>
     </div>
   );
+}
+
+/**
+ * O nó está dentro da caixa de resposta: no composer (formulário e aviso de envio manual) ou no popover do anexo, que é
+ * renderizado fora dele (portal).
+ */
+function insideComposer(root: HTMLElement | null, node: EventTarget | null): boolean {
+  return node instanceof Element && (Boolean(root?.contains(node)) || node.closest("[data-radix-popper-content-wrapper]") !== null);
 }
 
 /** Anexo por URL (documento já hospedado): vira documento do chamado e aparece na conversa. */

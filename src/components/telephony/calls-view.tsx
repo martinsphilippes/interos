@@ -220,7 +220,7 @@ export function CallsView({ rows, pendingCallbacks, requireReason, days, softpho
                         </Badge>
                         <span className="whitespace-nowrap">{formatDateTime(r.at)}</span>
                         {r.durationSeconds ? <span className="whitespace-nowrap">{formatCallDuration(r.durationSeconds)}</span> : null}
-                        {r.userName ? <span>{r.userName}</span> : null}
+                        {r.userName || r.queueName ? <span>{[r.userName, r.queueName].filter(Boolean).join(" · ")}</span> : null}
                         {r.manual ? <span>registro manual</span> : null}
                         {r.returnedByName ? <span className="text-success-fg">retornada por {r.returnedByName.split(" ")[0]}</span> : null}
                       </div>
@@ -247,7 +247,8 @@ export function CallsView({ rows, pendingCallbacks, requireReason, days, softpho
                       {r.userName ?? <span className="text-muted">—</span>}
                       {r.queueName ? <span className="text-muted"> · {r.queueName}</span> : null}
                     </TableCell>
-                    <TableCell sticky="end" className={cn(r.needsCallback && "bg-[color-mix(in_srgb,var(--color-danger-soft)_30%,var(--color-surface))]")}>
+                    {/* Mesmo tom da linha (danger-soft/30 = vermelho a 4,5% sobre a superfície), mas opaco: cobre o que rola por baixo. */}
+                    <TableCell sticky="end" className={cn(r.needsCallback && "bg-[color-mix(in_srgb,var(--color-danger)_4.5%,var(--color-surface))]")}>
                       {hasActions ? (
                         <div className="flex flex-wrap justify-end gap-1.5">
                           {r.canListen ? <RecordingButton id={r.id} requireReason={requireReason} compact /> : null}

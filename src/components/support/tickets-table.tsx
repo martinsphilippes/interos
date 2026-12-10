@@ -276,6 +276,8 @@ export function TicketsTable({ rows, mode, team, products, currentUserId, canAss
                 <TableBody>
                   {visible.map((row) => {
                     const violated = row.open && row.sla?.view.state === "violado";
+                    const clientHref = `/clientes/${row.clientId}?aba=suporte`;
+                    const canSeeClient = canSee(clientHref);
                     return (
                       <TableRow key={row.id} clickable onClick={() => openTicket(row)} className={cn(violated && "bg-danger-soft/30")}>
                         <TableCell>
@@ -301,14 +303,23 @@ export function TicketsTable({ rows, mode, team, products, currentUserId, canAss
                           </p>
                           <p className="line-clamp-1 text-xs text-muted">{[row.productName, row.category].filter(Boolean).join(" · ") || "—"}</p>
                           <p className="line-clamp-1 text-xs text-muted xl:hidden">
-                            <span className="text-foreground lg:hidden">{row.clientName} · </span>
+                            <span className="text-foreground lg:hidden">
+                              {canSeeClient ? (
+                                <Link href={clientHref} onClick={(e) => e.stopPropagation()} className="hover:text-brand hover:underline">
+                                  {row.clientName}
+                                </Link>
+                              ) : (
+                                row.clientName
+                              )}
+                              {" · "}
+                            </span>
                             <UserRound className="mr-0.5 inline size-3 align-[-2px]" aria-label="Atendente" />
                             {row.assigneeName ?? "sem atendente"}
                           </p>
                         </TableCell>
                         <TableCell className="hidden max-w-[200px] lg:table-cell">
-                          {canSee(`/clientes/${row.clientId}?aba=suporte`) ? (
-                            <Link href={`/clientes/${row.clientId}?aba=suporte`} onClick={(e) => e.stopPropagation()} className="line-clamp-2 text-sm hover:text-brand hover:underline">
+                          {canSeeClient ? (
+                            <Link href={clientHref} onClick={(e) => e.stopPropagation()} className="line-clamp-2 text-sm hover:text-brand hover:underline">
                               {row.clientName}
                             </Link>
                           ) : (
@@ -325,7 +336,8 @@ export function TicketsTable({ rows, mode, team, products, currentUserId, canAss
                           {mode === "todos" && row.resolvedAt ? <p className="text-[11px] text-muted">resolvido {formatDateTime(row.resolvedAt)}</p> : null}
                           {row.csatScore !== undefined ? <p className="text-[11px] text-muted">CSAT {row.csatScore}</p> : null}
                         </TableCell>
-                        <TableCell sticky="end" className={cn("text-right", violated && "bg-[color-mix(in_srgb,var(--color-danger-soft)_30%,var(--color-surface))]")}>
+                        {/* Mesmo tom da linha (danger-soft/30 = vermelho a 4,5% sobre a superfície), mas opaco: cobre o que rola por baixo. */}
+                        <TableCell sticky="end" className={cn("text-right", violated && "bg-[color-mix(in_srgb,var(--color-danger)_4.5%,var(--color-surface))]")}>
                           <div className="flex items-center justify-end gap-1">
                             {canAssume && row.open && row.assigneeId !== currentUserId ? (
                               <Button
