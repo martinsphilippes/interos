@@ -51,7 +51,7 @@ export function PeriodSelect({ options, value, param = "periodo", className, lab
         value={value}
         onChange={(e) => onChange(e.target.value)}
         aria-busy={pending || undefined}
-        className="h-11 w-full appearance-none rounded-lg border border-border bg-surface pl-9 pr-8 text-sm text-foreground shadow-xs transition-colors hover:border-border-strong focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/25 md:h-9"
+        className="h-11 w-full min-w-0 appearance-none truncate rounded-lg border border-border bg-surface pl-9 pr-8 text-sm text-foreground shadow-xs transition-colors hover:border-border-strong focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/25 md:h-9"
       >
         {!known ? <option value={value}>Período personalizado</option> : null}
         {groups.map(([group, items]) =>

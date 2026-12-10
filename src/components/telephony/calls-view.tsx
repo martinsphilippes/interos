@@ -178,67 +178,102 @@ export function CallsView({ rows, pendingCallbacks, requireReason, days, softpho
       {rows.length === 0 ? (
         <EmptyState icon={<PhoneCall />} title={view === "perdidas" ? "Nenhuma perdida sem retorno" : "Nenhuma ligação no período"} description="Ligações feitas pelo softphone ou registradas à mão aparecem aqui." />
       ) : (
-        <div className="overflow-x-auto rounded-xl border border-border bg-surface shadow-card">
-          <Table className="min-w-[860px]">
+        // Sempre à vista: quem, quando, resultado e as ações (fixas à direita). A duração vira coluna a partir de 1024px e
+        // o atendente · fila a partir de 1280px; antes disso vão em linhas menores dentro de "Resultado" e "Quando". No
+        // celular, quando e resultado vão para baixo do nome e a tabela cabe na tela.
+        <div className="overflow-hidden rounded-xl border border-border bg-surface shadow-card">
+          <Table stickyEnd className="min-w-0 sm:min-w-[640px]">
             <TableHeader>
               <TableRow>
                 <TableHead className="w-8" />
                 <TableHead>Quem</TableHead>
-                <TableHead>Quando</TableHead>
-                <TableHead>Resultado</TableHead>
-                <TableHead>Duração</TableHead>
-                <TableHead>Atendente · fila</TableHead>
-                <TableHead className="text-right">Ações</TableHead>
+                <TableHead className="hidden sm:table-cell">Quando</TableHead>
+                <TableHead className="hidden sm:table-cell">Resultado</TableHead>
+                <TableHead className="hidden lg:table-cell">Duração</TableHead>
+                <TableHead className="hidden xl:table-cell">Atendente · fila</TableHead>
+                <TableHead sticky="end" className="text-right">
+                  Ações
+                </TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
-              {rows.map((r) => (
-                <TableRow key={r.id} className={cn(r.needsCallback && "bg-danger-soft/30")}>
-                  <TableCell>
-                    <CallIcon row={r} />
-                  </TableCell>
-                  <TableCell>
-                    {r.clientId ? (
-                      <Link href={`/clientes/${r.clientId}?aba=suporte`} className="font-medium hover:underline">
-                        {r.name}
-                      </Link>
-                    ) : (
-                      <span className="font-medium">{r.name}</span>
-                    )}
-                    <p className="text-xs text-muted">{r.subtitle}</p>
-                  </TableCell>
-                  <TableCell className="whitespace-nowrap text-sm tabular-nums">{formatDateTime(r.at)}</TableCell>
-                  <TableCell>
-                    <Badge size="sm" variant={r.status === "atendida" ? "success" : r.status === "perdida" ? "danger" : r.status === "em_andamento" ? "info" : "muted"}>
-                      {r.statusLabel}
-                    </Badge>
-                    {r.manual ? <p className="mt-0.5 text-[11px] text-muted">registro manual</p> : null}
-                    {r.returnedByName ? <p className="mt-0.5 text-[11px] text-success-fg">retornada por {r.returnedByName.split(" ")[0]}</p> : null}
-                  </TableCell>
-                  <TableCell className="text-sm tabular-nums">{r.durationSeconds ? formatCallDuration(r.durationSeconds) : "—"}</TableCell>
-                  <TableCell className="text-sm">
-                    {r.userName ?? <span className="text-muted">—</span>}
-                    {r.queueName ? <span className="text-muted"> · {r.queueName}</span> : null}
-                  </TableCell>
-                  <TableCell>
-                    <div className="flex justify-end gap-1.5">
-                      {r.canListen ? <RecordingButton id={r.id} requireReason={requireReason} compact /> : null}
-                      {r.number ? (
-                        <Button asChild size="sm" variant={r.needsCallback ? "primary" : "outline"} className="h-8">
-                          <a href={`tel:${r.number}`}>
-                            <PhoneCall /> {r.direction === "entrada" ? "Ligar de volta" : "Ligar"}
-                          </a>
-                        </Button>
+              {rows.map((r) => {
+                const hasActions = r.canListen || Boolean(r.number) || r.needsCallback;
+                const statusVariant = r.status === "atendida" ? "success" : r.status === "perdida" ? "danger" : r.status === "em_andamento" ? "info" : "muted";
+                return (
+                  <TableRow key={r.id} className={cn(r.needsCallback && "bg-danger-soft/30")}>
+                    <TableCell>
+                      <CallIcon row={r} />
+                    </TableCell>
+                    <TableCell>
+                      {r.clientId ? (
+                        <Link href={`/clientes/${r.clientId}?aba=suporte`} className="font-medium hover:underline">
+                          {r.name}
+                        </Link>
+                      ) : (
+                        <span className="font-medium">{r.name}</span>
+                      )}
+                      <p className="text-xs text-muted">{r.subtitle}</p>
+                      <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs tabular-nums text-muted sm:hidden">
+                        <Badge size="sm" variant={statusVariant}>
+                          {r.statusLabel}
+                        </Badge>
+                        <span className="whitespace-nowrap">{formatDateTime(r.at)}</span>
+                        {r.durationSeconds ? <span className="whitespace-nowrap">{formatCallDuration(r.durationSeconds)}</span> : null}
+                        {r.userName ? <span>{r.userName}</span> : null}
+                        {r.manual ? <span>registro manual</span> : null}
+                        {r.returnedByName ? <span className="text-success-fg">retornada por {r.returnedByName.split(" ")[0]}</span> : null}
+                      </div>
+                    </TableCell>
+                    <TableCell className="hidden sm:table-cell">
+                      <span className="whitespace-nowrap text-sm tabular-nums">{formatDateTime(r.at)}</span>
+                      {r.userName || r.queueName ? (
+                        <p className="text-xs text-muted xl:hidden">
+                          {r.userName ?? "—"}
+                          {r.queueName ? ` · ${r.queueName}` : ""}
+                        </p>
                       ) : null}
-                      {r.needsCallback ? (
-                        <Button size="sm" variant="ghost" className="h-8" onClick={() => markReturned(r.id)} disabled={pending} title="Já falei com o cliente por outro meio">
-                          <CheckCheck /> Retornada
-                        </Button>
-                      ) : null}
-                    </div>
-                  </TableCell>
-                </TableRow>
-              ))}
+                    </TableCell>
+                    <TableCell className="hidden sm:table-cell">
+                      <Badge size="sm" variant={statusVariant}>
+                        {r.statusLabel}
+                      </Badge>
+                      {r.durationSeconds ? <p className="mt-0.5 text-[11px] tabular-nums text-muted lg:hidden">{formatCallDuration(r.durationSeconds)}</p> : null}
+                      {r.manual ? <p className="mt-0.5 text-[11px] text-muted">registro manual</p> : null}
+                      {r.returnedByName ? <p className="mt-0.5 text-[11px] text-success-fg">retornada por {r.returnedByName.split(" ")[0]}</p> : null}
+                    </TableCell>
+                    <TableCell className="hidden text-sm tabular-nums lg:table-cell">{r.durationSeconds ? formatCallDuration(r.durationSeconds) : "—"}</TableCell>
+                    <TableCell className="hidden text-sm xl:table-cell">
+                      {r.userName ?? <span className="text-muted">—</span>}
+                      {r.queueName ? <span className="text-muted"> · {r.queueName}</span> : null}
+                    </TableCell>
+                    <TableCell sticky="end" className={cn(r.needsCallback && "bg-[color-mix(in_srgb,var(--color-danger-soft)_30%,var(--color-surface))]")}>
+                      {hasActions ? (
+                        <div className="flex flex-wrap justify-end gap-1.5">
+                          {r.canListen ? <RecordingButton id={r.id} requireReason={requireReason} compact /> : null}
+                          {r.number ? (
+                            <Button asChild size="sm" variant={r.needsCallback ? "primary" : "outline"} className="h-8">
+                              <a href={`tel:${r.number}`}>
+                                <PhoneCall /> {r.direction === "entrada" ? "Ligar de volta" : "Ligar"}
+                              </a>
+                            </Button>
+                          ) : null}
+                          {r.needsCallback ? (
+                            <Button size="sm" variant="ghost" className="h-8" onClick={() => markReturned(r.id)} disabled={pending} title="Já falei com o cliente por outro meio">
+                              <CheckCheck /> Retornada
+                            </Button>
+                          ) : null}
+                        </div>
+                      ) : (
+                        // Registro manual sem número e sem gravação: nada a fazer na linha.
+                        <span className="block text-right text-sm text-muted" title="Sem número para ligar nem gravação para ouvir">
+                          —
+                        </span>
+                      )}
+                    </TableCell>
+                  </TableRow>
+                );
+              })}
             </TableBody>
           </Table>
         </div>

@@ -15,6 +15,7 @@ import { FilterBar, FilterField } from "@/components/ui/filter-bar";
 import { SearchInput } from "@/components/ui/search-input";
 import { Select } from "@/components/ui/select";
 import { RelativeTime } from "@/components/ui/relative-time";
+import { articleTags } from "./format";
 
 export interface ArticleFilters {
   q: string;
@@ -71,14 +72,15 @@ export function ArticlesList({ articles, products, categories, modules, initial 
         <FilterField label="Busca" className="min-w-[240px] flex-[2]">
           <SearchInput value={filters.q} onChange={(q) => update({ q })} debounceMs={200} placeholder="Problema, palavra-chave ou título" />
         </FilterField>
+        {/* O rótulo acima já diz o campo: "Todos"/"Todas" cabem inteiros mesmo nos campos de 160px do iPad deitado. */}
         <FilterField label="Produto" className="min-w-[180px] flex-1">
-          <Select aria-label="Produto" value={filters.produto} onChange={(e) => update({ produto: e.target.value })} placeholder="Todos os produtos" options={products.map((p) => ({ value: p.id, label: p.name }))} />
+          <Select aria-label="Produto" value={filters.produto} onChange={(e) => update({ produto: e.target.value })} placeholder="Todos" options={products.map((p) => ({ value: p.id, label: p.name }))} />
         </FilterField>
         <FilterField label="Módulo" className="min-w-[160px] flex-1">
-          <Select aria-label="Módulo" value={filters.modulo} onChange={(e) => update({ modulo: e.target.value })} placeholder="Todos os módulos" options={modules.map((m) => ({ value: m, label: m }))} />
+          <Select aria-label="Módulo" value={filters.modulo} onChange={(e) => update({ modulo: e.target.value })} placeholder="Todos" options={modules.map((m) => ({ value: m, label: m }))} />
         </FilterField>
         <FilterField label="Categoria" className="min-w-[160px] flex-1">
-          <Select aria-label="Categoria" value={filters.categoria} onChange={(e) => update({ categoria: e.target.value })} placeholder="Todas as categorias" options={categories.map((c) => ({ value: c, label: c }))} />
+          <Select aria-label="Categoria" value={filters.categoria} onChange={(e) => update({ categoria: e.target.value })} placeholder="Todas" options={categories.map((c) => ({ value: c, label: c }))} />
         </FilterField>
       </FilterBar>
       <p className="text-xs text-muted" aria-live="polite">
@@ -99,25 +101,12 @@ export function ArticlesList({ articles, products, categories, modules, initial 
             <li key={a.id}>
               <Link href={`/suporte/base-de-conhecimento/${a.id}`} className="flex h-full flex-col gap-2 rounded-xl border border-border bg-surface p-4 shadow-card transition-colors hover:border-border-strong hover:bg-surface-hover/60">
                 <div className="flex flex-wrap items-center gap-1.5">
-                  {a.productName ? (
-                    <Badge variant="info" size="sm">
-                      {a.productName}
+                  {/* Produto, módulo e categoria sem repetir o mesmo nome ("TEF TEF TEF" vira "TEF"). */}
+                  {articleTags(a).map((t) => (
+                    <Badge key={t.kind} variant={t.variant} size="sm" className="max-w-full">
+                      <span className="truncate">{t.label}</span>
                     </Badge>
-                  ) : (
-                    <Badge variant="muted" size="sm">
-                      Geral
-                    </Badge>
-                  )}
-                  {a.module ? (
-                    <Badge variant="secondary" size="sm">
-                      {a.module}
-                    </Badge>
-                  ) : null}
-                  {a.category ? (
-                    <Badge variant="outline" size="sm">
-                      {a.category}
-                    </Badge>
-                  ) : null}
+                  ))}
                   {!a.published ? (
                     <Badge variant="warning" size="sm">
                       Rascunho
@@ -134,8 +123,8 @@ export function ArticlesList({ articles, products, categories, modules, initial 
                   <p className="line-clamp-2 text-sm text-muted">{a.excerpt}</p>
                 )}
                 {a.keywords.length ? (
-                  <p className="flex items-center gap-1 truncate text-xs text-muted">
-                    <KeyRound className="size-3.5 shrink-0" aria-hidden /> {a.keywords.slice(0, 5).join(", ")}
+                  <p className="flex min-w-0 items-center gap-1 text-xs text-muted">
+                    <KeyRound className="size-3.5 shrink-0" aria-hidden /> <span className="min-w-0 truncate">{a.keywords.slice(0, 5).join(", ")}</span>
                   </p>
                 ) : null}
                 <div className="mt-auto flex flex-wrap items-center gap-x-3 gap-y-1 pt-1 text-xs text-muted">

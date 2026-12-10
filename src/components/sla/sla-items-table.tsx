@@ -32,6 +32,11 @@ const REMAINING_TONE: Record<string, string> = {
   concluido: "text-muted",
 };
 
+/** Texto do item: o título, com o protocolo na frente quando a referência é um número (chamado, conversa...). */
+function itemLabel(item: SlaItem): string {
+  return item.reference === "Tarefa" || item.reference === "Etapa" || item.reference === "Projeto" || item.reference === "Oportunidade" ? item.title : `${item.reference} · ${item.title}`;
+}
+
 function liveView(item: SlaItem, now: number | null) {
   return now === null ? item.live.view : slaStateAt(item.live, now);
 }
@@ -61,6 +66,11 @@ export function SlaItemsTable({ items, emptyTitle, emptyDescription }: { items: 
   if (items.length === 0) return <EmptyState size="sm" title={emptyTitle} description={emptyDescription} />;
   return (
     <>
+      {/*
+        iPad em pé: cliente, item, responsável, prazo e status (a prioridade vai para baixo do status); a coluna de
+        prioridade volta a partir de 1024px. Cliente/item usam a largura livre no iPad deitado e ficam um pouco mais
+        estreitos a partir de 1280px, quando a tabela divide a linha com o painel lateral.
+      */}
       <div className="hidden md:block">
         <Table>
           <TableHeader>
@@ -69,7 +79,7 @@ export function SlaItemsTable({ items, emptyTitle, emptyDescription }: { items: 
               <TableHead>Protocolo / item</TableHead>
               <TableHead className="hidden 2xl:table-cell">Departamento</TableHead>
               <TableHead>Responsável</TableHead>
-              <TableHead>Prioridade</TableHead>
+              <TableHead className="hidden lg:table-cell">Prioridade</TableHead>
               <TableHead className="text-right">Prazo restante</TableHead>
               <TableHead>Status</TableHead>
             </TableRow>
@@ -77,21 +87,19 @@ export function SlaItemsTable({ items, emptyTitle, emptyDescription }: { items: 
           <TableBody>
             {items.map((item) => (
               <TableRow key={item.id}>
-                <TableCell className="max-w-[150px]">
+                <TableCell className="max-w-[150px] lg:max-w-[180px] xl:max-w-[140px]">
                   {item.clientId ? (
-                    <Link href={`/clientes/${item.clientId}`} className="block truncate font-medium text-foreground hover:underline">
+                    <Link href={`/clientes/${item.clientId}`} className="block truncate font-medium text-foreground hover:underline" title={item.clientName ?? undefined}>
                       {item.clientName ?? "Cliente"}
                     </Link>
                   ) : (
                     <span className="text-muted">—</span>
                   )}
                 </TableCell>
-                <TableCell className="max-w-[220px]">
+                <TableCell className="max-w-[220px] lg:max-w-[260px] xl:max-w-[200px]">
                   <Link href={item.href} className="block min-w-0 hover:underline">
-                    <span className="block truncate text-sm text-foreground">
-                      {item.reference === "Tarefa" || item.reference === "Etapa" || item.reference === "Projeto" || item.reference === "Oportunidade"
-                        ? item.title
-                        : `${item.reference} · ${item.title}`}
+                    <span className="block truncate text-sm text-foreground" title={itemLabel(item)}>
+                      {itemLabel(item)}
                     </span>
                     <span className="block truncate text-xs text-muted">
                       {item.typeLabel}
@@ -112,12 +120,15 @@ export function SlaItemsTable({ items, emptyTitle, emptyDescription }: { items: 
                     <span className="text-sm text-muted">Sem responsável</span>
                   )}
                 </TableCell>
-                <TableCell>{item.priority ? <PriorityBadge priority={item.priority} /> : <span className="text-xs text-muted">—</span>}</TableCell>
+                <TableCell className="hidden lg:table-cell">{item.priority ? <PriorityBadge priority={item.priority} /> : <span className="text-xs text-muted">—</span>}</TableCell>
                 <TableCell className="text-right">
                   <Remaining item={item} now={now} />
                 </TableCell>
                 <TableCell>
-                  <StateBadge item={item} now={now} />
+                  <div className="flex flex-col items-start gap-1">
+                    <StateBadge item={item} now={now} />
+                    {item.priority ? <PriorityBadge priority={item.priority} className="lg:hidden" /> : null}
+                  </div>
                 </TableCell>
               </TableRow>
             ))}
@@ -131,8 +142,8 @@ export function SlaItemsTable({ items, emptyTitle, emptyDescription }: { items: 
               <div className="min-w-0 flex-1">
                 <p className="truncate text-sm font-medium">{item.clientName ?? item.title}</p>
                 <p className="truncate text-xs text-muted">
-                  {item.reference === "Tarefa" || item.reference === "Etapa" ? item.title : item.reference} · {item.departmentLabel ?? item.typeLabel}
-                  {item.ownerName ? ` · ${item.ownerName.split(" ")[0]}` : ""}
+                  {/* Sem repetir o mesmo texto ("Customer Success · Customer Success"). */}
+                  {[...new Set([item.reference === "Tarefa" || item.reference === "Etapa" ? item.title : item.reference, item.departmentLabel ?? item.typeLabel, item.ownerName?.split(" ")[0]].filter(Boolean))].join(" · ")}
                 </p>
                 <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
                   {item.priority ? <PriorityBadge priority={item.priority} /> : null}

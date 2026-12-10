@@ -29,6 +29,12 @@ export const metadata: Metadata = { title: "Gestão de SLA" };
 
 type SearchParams = Promise<Record<string, string | string[] | undefined>>;
 
+/** Campo de filtro: meia largura no celular; a partir de 640px cresce a partir de ~176px até preencher a linha. */
+const FILTER_FIELD = "w-[calc(50%-0.375rem)] min-w-0 sm:w-auto sm:flex-1 sm:basis-44";
+/** Valor do seletor com reticências quando não cabe; no celular sem o ícone da esquerda (mais espaço para o valor). */
+const SELECT_FIT = "max-sm:[&>select]:pl-3 [&>select]:truncate";
+const URL_SELECT_FIT = cn("max-sm:[&>span:not(.sr-only)]:hidden", SELECT_FIT);
+
 function pctOfTotal(n: number, total: number): string {
   return total > 0 ? `${formatPercent(n / total)} do total` : "Sem itens no período";
 }
@@ -124,6 +130,11 @@ export default async function SlaPage({ searchParams }: { searchParams: SearchPa
         }
       />
 
+      {/*
+        Celular: 2 colunas sem o ícone à esquerda (o rótulo já diz o campo), para o valor caber ("Dezembro de 2026");
+        valor longo termina em reticências. A partir de 640px os campos crescem até preencher cada linha (sem sobra
+        à direita) e a busca divide a última linha com os demais.
+      */}
       <FilterBar
         actions={
           hasFilters ? (
@@ -133,28 +144,29 @@ export default async function SlaPage({ searchParams }: { searchParams: SearchPa
           ) : null
         }
       >
-        <FilterField label="Período" className="w-[calc(50%-0.375rem)] min-w-0 sm:w-auto sm:min-w-[160px]">
-          <PeriodSelect options={periodOptions(12)} value={period.key} className="w-full min-w-0 sm:min-w-[190px]" />
+        <FilterField label="Período" className={FILTER_FIELD}>
+          <PeriodSelect options={periodOptions(12)} value={period.key} className={cn("w-full min-w-0 sm:min-w-[190px]", "max-sm:[&>svg:first-of-type]:hidden", SELECT_FIT)} />
         </FilterField>
-        <FilterField label="Departamento" className="w-[calc(50%-0.375rem)] min-w-0 sm:w-auto sm:min-w-[160px]">
+        <FilterField label="Departamento" className={FILTER_FIELD}>
           <UrlSelect
             param="departamento"
             label="Departamento"
             value={filters.departamento ?? ""}
-            allLabel="Todos os departamentos"
+            allLabel="Todos"
             options={data.options.departments}
             icon={<Building2 />}
             clear={["lista", "janela"]}
             disabled={Boolean(allowedDepartments)}
+            className={URL_SELECT_FIT}
           />
         </FilterField>
-        <FilterField label="Responsável" className="w-[calc(50%-0.375rem)] min-w-0 sm:w-auto sm:min-w-[160px]">
-          <UrlSelect param="responsavel" label="Responsável" value={filters.responsavel ?? ""} allLabel="Todos" options={data.options.owners} icon={<UserRound />} />
+        <FilterField label="Responsável" className={FILTER_FIELD}>
+          <UrlSelect param="responsavel" label="Responsável" value={filters.responsavel ?? ""} allLabel="Todos" options={data.options.owners} icon={<UserRound />} className={URL_SELECT_FIT} />
         </FilterField>
-        <FilterField label="Cliente" className="w-[calc(50%-0.375rem)] min-w-0 sm:w-auto sm:min-w-[160px]">
-          <UrlSelect param="cliente" label="Cliente" value={filters.cliente ?? ""} allLabel="Todos os clientes" options={data.options.clients} icon={<Network />} />
+        <FilterField label="Cliente" className={FILTER_FIELD}>
+          <UrlSelect param="cliente" label="Cliente" value={filters.cliente ?? ""} allLabel="Todos" options={data.options.clients} icon={<Network />} className={URL_SELECT_FIT} />
         </FilterField>
-        <FilterField label="Prioridade" className="w-[calc(50%-0.375rem)] min-w-0 sm:w-auto sm:min-w-[160px]">
+        <FilterField label="Prioridade" className={FILTER_FIELD}>
           <UrlSelect
             param="prioridade"
             label="Prioridade"
@@ -165,22 +177,24 @@ export default async function SlaPage({ searchParams }: { searchParams: SearchPa
               label: SLA_PRIORITY_LABELS[p],
             }))}
             icon={<Filter />}
+            className={URL_SELECT_FIT}
           />
         </FilterField>
-        <FilterField label="Tipo de processo" className="w-[calc(50%-0.375rem)] min-w-0 sm:w-auto sm:min-w-[160px]">
+        <FilterField label="Tipo de processo" className={FILTER_FIELD}>
           <UrlSelect
             param="tipo"
             label="Tipo de processo"
             value={filters.tipo ?? ""}
-            allLabel="Todos os tipos"
+            allLabel="Todos"
             options={SLA_ENTITY_TYPES.map((t) => ({
               value: t,
               label: SLA_TYPE_LABELS[t],
             }))}
             icon={<Layers />}
+            className={URL_SELECT_FIT}
           />
         </FilterField>
-        <FilterField label="Busca" className="w-full sm:w-64">
+        <FilterField label="Busca" className="w-full min-w-0 sm:w-auto sm:flex-1 sm:basis-64">
           <SlaSearch value={filters.q ?? ""} />
         </FilterField>
       </FilterBar>

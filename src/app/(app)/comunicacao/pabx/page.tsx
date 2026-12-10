@@ -1,5 +1,4 @@
 import type { Metadata } from "next";
-import Link from "next/link";
 import { headers } from "next/headers";
 import { can, requireScreen } from "@/server/auth/session";
 import { getPabx, pabxHistory } from "@/server/telephony/service";
@@ -14,7 +13,7 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { PageHeader } from "@/components/ui/page-header";
 import { ChangesView, ExtensionsAdmin, PabxConfigAdmin, ProviderStatus, QualityView, RecordingAccessView } from "@/components/telephony/pabx-view";
 import { PABX_TABS, type PabxTab } from "@/components/telephony/model";
-import { cn } from "@/lib/utils";
+import { LinkTabs } from "@/components/conversations/link-tabs";
 
 export const metadata: Metadata = { title: "PABX" };
 
@@ -77,16 +76,10 @@ export default async function PabxPage({ searchParams }: { searchParams: SearchP
       {!tab ? (
         <EmptyState title="Sem acesso às seções" description="Seu perfil não inclui as seções do PABX." />
       ) : (
-        <>
-          <nav role="tablist" aria-label="Seções" className="mb-5 flex gap-1 overflow-x-auto border-b border-border">
-            {visible.map((t) => (
-              <Link key={t} role="tab" aria-selected={tab === t} href={`/comunicacao/pabx?aba=${t}`} className={cn("-mb-px inline-flex min-h-[44px] shrink-0 items-center whitespace-nowrap border-b-2 px-3 text-sm font-medium transition-colors", tab === t ? "border-brand text-brand-fg" : "border-transparent text-muted hover:text-foreground")}>
-                {LABEL[t]}
-              </Link>
-            ))}
-          </nav>
+        // A aba tocada fica marcada na hora, com "Carregando…" sobre a seção anterior até a nova chegar do servidor.
+        <LinkTabs label="Seções" active={tab} tabs={visible.map((t) => ({ key: t, label: LABEL[t], href: `/comunicacao/pabx?aba=${t}` }))}>
           {content}
-        </>
+        </LinkTabs>
       )}
     </PageContainer>
   );

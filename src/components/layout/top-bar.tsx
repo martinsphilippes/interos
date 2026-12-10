@@ -91,7 +91,7 @@ export function TopBar({ user, unreadCount, sections = [], mobileNav = [], links
               <ArrowLeft className="size-5" />
             </button>
           )}
-          <p className="truncate text-base font-semibold text-foreground">{title}</p>
+          <p className="line-clamp-2 break-words text-[15px] font-semibold leading-tight text-foreground">{title}</p>
         </div>
 
         {/* Busca: ícone no mobile, pílula no desktop */}

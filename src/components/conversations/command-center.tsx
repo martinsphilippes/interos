@@ -115,31 +115,32 @@ export function CommandCenterView({ data, monitored, caps, queues }: { data: Com
 
       <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_320px] xl:items-start">
         <section aria-label="Operadores" className="min-w-0 overflow-hidden rounded-xl border border-border bg-surface shadow-card">
-          <div className="flex items-center justify-between border-b border-border px-4 py-3">
+          {/* A dica desce para a linha de baixo quando não cabe ao lado do título. */}
+          <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-0.5 border-b border-border px-4 py-3">
             <h2 className="text-sm font-semibold">Operadores</h2>
             <span className="text-xs text-muted">clique para ver o que a pessoa está atendendo</span>
           </div>
           {data.operators.length === 0 ? <p className="px-4 py-8 text-center text-sm text-muted">Nenhum operador nas filas do seu escopo.</p> : null}
           {data.operators.length > 0 ? (
-            <div className="overflow-x-auto">
-              <Table className="min-w-[720px]">
-                <TableHeader>
-                  <TableRow>
-                    <TableHead className="w-8" />
-                    <TableHead>Operador</TableHead>
-                    <TableHead>Estado</TableHead>
-                    <TableHead>No estado</TableHead>
-                    <TableHead>Atend.</TableHead>
-                    <TableHead>Filas</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {data.operators.map((o) => (
-                    <OperatorLine key={o.id} o={o} expanded={open === o.id} onToggle={() => setOpen(open === o.id ? null : o.id)} now={now} canMonitor={caps.monitor} onMonitor={(id) => setParam("acompanhar", id)} monitoredId={monitored?.id} />
-                  ))}
-                </TableBody>
-              </Table>
-            </div>
+            // Celular: operador e estado (tempo no estado, atendimentos e filas vão para segundas linhas); a partir de
+            // 640px, tempo e atendimentos em colunas; filas em coluna a partir do iPad.
+            <Table className="min-w-0">
+              <TableHeader>
+                <TableRow>
+                  <TableHead className="w-8" />
+                  <TableHead>Operador</TableHead>
+                  <TableHead>Estado</TableHead>
+                  <TableHead className="hidden sm:table-cell">No estado</TableHead>
+                  <TableHead className="hidden sm:table-cell">Atend.</TableHead>
+                  <TableHead className="hidden md:table-cell">Filas</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {data.operators.map((o) => (
+                  <OperatorLine key={o.id} o={o} expanded={open === o.id} onToggle={() => setOpen(open === o.id ? null : o.id)} now={now} canMonitor={caps.monitor} onMonitor={(id) => setParam("acompanhar", id)} monitoredId={monitored?.id} />
+                ))}
+              </TableBody>
+            </Table>
           ) : null}
         </section>
 
@@ -174,19 +175,27 @@ function OperatorLine({ o, expanded, onToggle, now, canMonitor, onMonitor, monit
         </TableCell>
         <TableCell>
           <span className="font-medium">{o.name}</span>
+          <p className="text-xs text-muted sm:hidden">
+            <span className={cn("tabular-nums", o.load >= o.limit && "text-warning-fg")}>
+              {o.load}/{o.limit} atend.
+            </span>
+            {o.queues.length ? ` · ${o.queues.join(", ")}` : ""}
+          </p>
+          {o.queues.length ? <p className="hidden truncate text-xs text-muted sm:block md:hidden">{o.queues.join(", ")}</p> : null}
         </TableCell>
         <TableCell>
-          <span className="inline-flex items-center gap-1.5 text-sm">
+          <span className="inline-flex flex-wrap items-center gap-x-1.5 text-sm">
             <StatusDot tone={STATE_TONE[o.state]} />
             {o.stateLabel}
             {o.pauseLabel ? <span className="text-muted">· {o.pauseLabel.toLowerCase()}</span> : null}
           </span>
+          {o.minutes !== undefined ? <p className={cn("text-xs tabular-nums text-muted sm:hidden", o.pauseOverdue && "font-medium text-warning-fg")}>há {formatDurationShort(o.minutes * 60_000)}</p> : null}
         </TableCell>
-        <TableCell className={cn("text-sm tabular-nums", o.pauseOverdue && "font-medium text-warning-fg")}>{o.minutes !== undefined ? formatDurationShort(o.minutes * 60_000) : "—"}</TableCell>
-        <TableCell className={cn("text-sm tabular-nums", o.load >= o.limit && "text-warning-fg")}>
+        <TableCell className={cn("hidden text-sm tabular-nums sm:table-cell", o.pauseOverdue && "font-medium text-warning-fg")}>{o.minutes !== undefined ? formatDurationShort(o.minutes * 60_000) : "—"}</TableCell>
+        <TableCell className={cn("hidden text-sm tabular-nums sm:table-cell", o.load >= o.limit && "text-warning-fg")}>
           {o.load} / {o.limit}
         </TableCell>
-        <TableCell className="max-w-[220px] truncate text-sm text-muted" title={o.queues.join(", ")}>
+        <TableCell className="hidden max-w-[220px] truncate text-sm text-muted md:table-cell" title={o.queues.join(", ")}>
           {o.queues.join(", ")}
         </TableCell>
       </TableRow>

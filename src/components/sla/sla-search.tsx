@@ -17,5 +17,5 @@ export function SlaSearch({ value }: { value: string }) {
     const query = params.toString();
     startTransition(() => router.replace(query ? `${pathname}?${query}` : pathname));
   };
-  return <SearchInput value={value} onChange={onChange} debounceMs={450} placeholder="Buscar chamado, tarefa ou cliente" aria-label="Buscar SLA" className="md:[&_input]:h-9 [&_input]:h-11" />;
+  return <SearchInput value={value} onChange={onChange} debounceMs={450} placeholder="Chamado, tarefa ou cliente" aria-label="Buscar SLA" className="md:[&_input]:h-9 [&_input]:h-11" />;
 }

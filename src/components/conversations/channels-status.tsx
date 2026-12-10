@@ -40,7 +40,17 @@ function ChannelCard({ title, icon, tone, status, health, webhook, note }: { tit
         <dl className="flex flex-col gap-1.5">
           {missing.length > 0 ? (
             <Line label="Falta configurar">
-              <span className="break-all font-mono text-xs">{missing.join(", ")}</span>
+              {/* Cada variável é um bloco: a linha quebra entre as variáveis, nunca no meio do nome (só se um nome sozinho não couber). */}
+              <span className="font-mono text-xs">
+                {missing.map((name, i) => (
+                  <React.Fragment key={name}>
+                    <span className="inline-block max-w-full [overflow-wrap:anywhere]">
+                      {name}
+                      {i < missing.length - 1 ? "," : ""}
+                    </span>{" "}
+                  </React.Fragment>
+                ))}
+              </span>
             </Line>
           ) : null}
           {webhook ? <Line label="Webhook">{webhook}</Line> : null}

@@ -3,7 +3,7 @@
 import * as React from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ArrowRight, Filter, Hand, Headset, Repeat, SlidersHorizontal } from "lucide-react";
+import { ArrowRight, Filter, Hand, Headset, Repeat, SlidersHorizontal, UserRound } from "lucide-react";
 import { useCanSeeFn } from "@/components/auth/access-provider";
 import type { SupportTicket } from "@/domain/types";
 import type { SupportUser, TicketRow } from "@/server/support/queries";
@@ -169,7 +169,8 @@ export function TicketsTable({ rows, mode, team, products, currentUserId, canAss
       : [{ value: "abertos", label: "Todos os abertos" }, { value: "aberto,reaberto", label: "Aguardando atendimento" }, ...TICKET_STATUSES.map((s) => ({ value: s, label: TICKET_STATUS_LABELS[s] })), { value: "resolvido,fechado", label: "Resolvidos e fechados" }];
 
   const filterBar = (
-    <div className={cn("grid gap-2 sm:grid-cols-2 lg:grid-cols-4 xl:grid-cols-8", !showFilters && "hidden md:grid")}>
+    // 8 filtros numa linha só a partir de ~1800px: abaixo disso cada campo ficava com ~130px e o valor era cortado.
+    <div className={cn("grid gap-2 sm:grid-cols-2 lg:grid-cols-4 min-[112rem]:grid-cols-8", !showFilters && "hidden md:grid")}>
       <Select size="sm" aria-label="Status" value={filters.status} onChange={(e) => update({ status: e.target.value })} placeholder="Status: todos" options={statusOptions} />
       <Select size="sm" aria-label="Criticidade" value={filters.prioridade} onChange={(e) => update({ prioridade: e.target.value })} placeholder="Criticidade: todas" options={TICKET_PRIORITIES.map((p) => ({ value: p, label: TICKET_PRIORITY_LABELS[p] }))} />
       <Select size="sm" aria-label="Fila" value={filters.fila} onChange={(e) => update({ fila: e.target.value })} placeholder="Fila: todas" options={TICKET_QUEUES.map((q) => ({ value: q, label: q.toUpperCase() }))} />
@@ -252,90 +253,103 @@ export function TicketsTable({ rows, mode, team, products, currentUserId, canAss
           />
         ) : (
           <>
-            {/* Desktop: tabela */}
+            {/*
+              Tabela (a partir do iPad em pé). Sempre à vista: SLA, chamado (número, criticidade, fila e canal; abaixo,
+              assunto, produto e — enquanto não têm coluna própria — cliente e atendente), status com a abertura/solução
+              e as ações, fixas à direita. Cliente ganha coluna a partir de 1024px e atendente a partir de 1280px. Textos
+              longos quebram/abreviam em vez de alargar a tabela.
+            */}
             <div className="hidden md:block">
-              <Table className="min-w-[1080px]">
+              <Table stickyEnd className="min-w-0">
                 <TableHeader>
                   <TableRow>
                     <TableHead className="w-[150px]">SLA</TableHead>
                     <TableHead>Chamado</TableHead>
-                    <TableHead>Cliente</TableHead>
-                    <TableHead className="w-12 text-center">Canal</TableHead>
-                    <TableHead>Atendente</TableHead>
-                    <TableHead className="w-14">Fila</TableHead>
-                    <TableHead>Status</TableHead>
-                    <TableHead>{mode === "todos" ? "Abertura / solução" : "Aberto há"}</TableHead>
-                    <TableHead className="w-[168px] text-right">Ações</TableHead>
+                    <TableHead className="hidden lg:table-cell">Cliente</TableHead>
+                    <TableHead className="hidden xl:table-cell">Atendente</TableHead>
+                    <TableHead>{mode === "todos" ? "Status · abertura" : "Status · aberto há"}</TableHead>
+                    <TableHead sticky="end" className="text-right">
+                      Ações
+                    </TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {visible.map((row) => (
-                    <TableRow key={row.id} clickable onClick={() => openTicket(row)} className={cn(row.open && row.sla?.view.state === "violado" && "bg-danger-soft/30")}>
-                      <TableCell>
-                        {row.open ? <SlaBadgeAt sla={row.sla} now={now} /> : <SlaBadgeAt sla={row.sla} now={null} />}
-                        {row.open ? <ResponseCountdown sla={row.sla} firstResponseAt={row.firstResponseAt} now={now} className="mt-1" /> : null}
-                      </TableCell>
-                      <TableCell className="max-w-[320px]">
-                        <div className="flex items-center gap-2">
-                          <span className="font-mono text-xs text-muted">{row.number}</span>
-                          <TicketPriorityBadge priority={row.priority} />
-                          {row.reopenedFromId ? (
-                            <span className="inline-flex items-center gap-0.5 text-[11px] font-medium text-danger-fg" title="Chamado reaberto (reincidência)">
-                              <Repeat className="size-3" /> reaberto
+                  {visible.map((row) => {
+                    const violated = row.open && row.sla?.view.state === "violado";
+                    return (
+                      <TableRow key={row.id} clickable onClick={() => openTicket(row)} className={cn(violated && "bg-danger-soft/30")}>
+                        <TableCell>
+                          {row.open ? <SlaBadgeAt sla={row.sla} now={now} /> : <SlaBadgeAt sla={row.sla} now={null} />}
+                          {row.open ? <ResponseCountdown sla={row.sla} firstResponseAt={row.firstResponseAt} now={now} className="mt-1" /> : null}
+                        </TableCell>
+                        <TableCell className="min-w-[180px] max-w-[360px]">
+                          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                            <span className="whitespace-nowrap font-mono text-xs text-muted">{row.number}</span>
+                            <TicketPriorityBadge priority={row.priority} />
+                            <span title={`Fila ${row.queue.toUpperCase()}`}>
+                              <QueueBadge queue={row.queue} />
                             </span>
-                          ) : null}
-                        </div>
-                        <p className="mt-0.5 truncate font-medium text-foreground">{row.subject}</p>
-                        <p className="truncate text-xs text-muted">{[row.productName, row.category].filter(Boolean).join(" · ") || "—"}</p>
-                      </TableCell>
-                      <TableCell className="max-w-[200px]">
-                        {canSee(`/clientes/${row.clientId}?aba=suporte`) ? (
-                          <Link href={`/clientes/${row.clientId}?aba=suporte`} onClick={(e) => e.stopPropagation()} className="block truncate text-sm hover:text-brand hover:underline">
-                            {row.clientName}
-                          </Link>
-                        ) : (
-                          <span className="block truncate text-sm">{row.clientName}</span>
-                        )}
-                      </TableCell>
-                      <TableCell className="text-center">
-                        <ChannelIcon channel={row.channel} />
-                      </TableCell>
-                      <TableCell>{row.assigneeName ? <UserChip name={row.assigneeName} size="sm" /> : <span className="text-xs text-muted">Sem atendente</span>}</TableCell>
-                      <TableCell>
-                        <QueueBadge queue={row.queue} />
-                      </TableCell>
-                      <TableCell>
-                        <TicketStatusBadge status={row.status} />
-                        {row.csatScore !== undefined ? <p className="mt-1 text-[11px] text-muted">CSAT {row.csatScore}</p> : null}
-                      </TableCell>
-                      <TableCell className="whitespace-nowrap text-xs text-muted" title={formatDateTime(row.openedAt)}>
-                        <RelativeTime value={row.openedAt} />
-                        {mode === "todos" && row.resolvedAt ? <p>resolvido {formatDateTime(row.resolvedAt)}</p> : null}
-                      </TableCell>
-                      <TableCell className="text-right">
-                        <div className="flex items-center justify-end gap-1">
-                          {canAssume && row.open && row.assigneeId !== currentUserId ? (
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              loading={pendingId === row.id}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                assume(row);
-                              }}
-                            >
-                              <Hand /> Assumir
-                            </Button>
-                          ) : null}
-                          <Button size="sm" variant="ghost" asChild>
-                            <Link href={ticketHref(row.id)} onClick={(e) => e.stopPropagation()} aria-label={`Abrir chamado ${row.number}`}>
-                              Abrir <ArrowRight />
+                            <ChannelIcon channel={row.channel} />
+                            {row.reopenedFromId ? (
+                              <span className="inline-flex items-center gap-0.5 text-[11px] font-medium text-danger-fg" title="Chamado reaberto (reincidência)">
+                                <Repeat className="size-3" /> reaberto
+                              </span>
+                            ) : null}
+                          </div>
+                          <p className="mt-0.5 line-clamp-2 font-medium text-foreground" title={row.subject}>
+                            {row.subject}
+                          </p>
+                          <p className="line-clamp-1 text-xs text-muted">{[row.productName, row.category].filter(Boolean).join(" · ") || "—"}</p>
+                          <p className="line-clamp-1 text-xs text-muted xl:hidden">
+                            <span className="text-foreground lg:hidden">{row.clientName} · </span>
+                            <UserRound className="mr-0.5 inline size-3 align-[-2px]" aria-label="Atendente" />
+                            {row.assigneeName ?? "sem atendente"}
+                          </p>
+                        </TableCell>
+                        <TableCell className="hidden max-w-[200px] lg:table-cell">
+                          {canSee(`/clientes/${row.clientId}?aba=suporte`) ? (
+                            <Link href={`/clientes/${row.clientId}?aba=suporte`} onClick={(e) => e.stopPropagation()} className="line-clamp-2 text-sm hover:text-brand hover:underline">
+                              {row.clientName}
                             </Link>
-                          </Button>
-                        </div>
-                      </TableCell>
-                    </TableRow>
-                  ))}
+                          ) : (
+                            <span className="line-clamp-2 text-sm">{row.clientName}</span>
+                          )}
+                        </TableCell>
+                        <TableCell className="hidden xl:table-cell">{row.assigneeName ? <UserChip name={row.assigneeName} size="sm" /> : <span className="text-xs text-muted">Sem atendente</span>}</TableCell>
+                        <TableCell>
+                          <TicketStatusBadge status={row.status} />
+                          <p className="mt-1 text-[11px] text-muted" title={formatDateTime(row.openedAt)}>
+                            {mode === "todos" ? "aberto " : null}
+                            <RelativeTime value={row.openedAt} />
+                          </p>
+                          {mode === "todos" && row.resolvedAt ? <p className="text-[11px] text-muted">resolvido {formatDateTime(row.resolvedAt)}</p> : null}
+                          {row.csatScore !== undefined ? <p className="text-[11px] text-muted">CSAT {row.csatScore}</p> : null}
+                        </TableCell>
+                        <TableCell sticky="end" className={cn("text-right", violated && "bg-[color-mix(in_srgb,var(--color-danger-soft)_30%,var(--color-surface))]")}>
+                          <div className="flex items-center justify-end gap-1">
+                            {canAssume && row.open && row.assigneeId !== currentUserId ? (
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                loading={pendingId === row.id}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  assume(row);
+                                }}
+                              >
+                                <Hand /> Assumir
+                              </Button>
+                            ) : null}
+                            <Button size="sm" variant="ghost" asChild>
+                              <Link href={ticketHref(row.id)} onClick={(e) => e.stopPropagation()} aria-label={`Abrir chamado ${row.number}`} title="Abrir a página do chamado">
+                                <span className="hidden xl:inline">Abrir</span> <ArrowRight />
+                              </Link>
+                            </Button>
+                          </div>
+                        </TableCell>
+                      </TableRow>
+                    );
+                  })}
                 </TableBody>
               </Table>
             </div>

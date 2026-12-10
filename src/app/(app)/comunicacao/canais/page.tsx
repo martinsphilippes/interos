@@ -1,5 +1,4 @@
 import type { Metadata } from "next";
-import Link from "next/link";
 import { can, requireScreen } from "@/server/auth/session";
 import { getAutoMessagesAdmin, getChannelEventsAdmin, getChannelHealth, getQueuesAdmin, getQuickRepliesAdmin, getTemplatesAdmin } from "@/server/conversations/queries";
 import { getIntegration } from "@/server/integrations/status";
@@ -19,7 +18,7 @@ import type { SocialChannelState } from "@/components/conversations/channels-sta
 import { getSocialStatus, getTelegramStatus } from "@/server/conversations/channel-setup";
 import { getSiteChat } from "@/server/conversations/site-chat";
 import { CANAIS_TABS, type CanaisTab } from "@/components/conversations/model";
-import { cn } from "@/lib/utils";
+import { LinkTabs } from "@/components/conversations/link-tabs";
 import { PauseReasonsAdmin, ManagerAlertsAdmin } from "@/components/conversations/ops-admin";
 import { getManagerAlertsConfig, getPauseReasons } from "@/server/conversations/ops-settings";
 import { getSchedulerStatus } from "@/server/conversations/activation";
@@ -115,23 +114,9 @@ export default async function ChannelsPage({ searchParams }: { searchParams: Sea
       {!tab ? (
         <EmptyState title="Sem acesso às seções" description="Seu perfil não inclui o estado dos canais nem as filas." />
       ) : (
-        <>
-          <nav role="tablist" aria-label="Seções" className="mb-5 flex gap-1 overflow-x-auto border-b border-border">
-            {visible.map((t) => (
-              <Link
-                key={t}
-                role="tab"
-                aria-selected={tab === t}
-                href={`/comunicacao/canais?aba=${t}`}
-                className={cn(
-                  "-mb-px inline-flex min-h-[44px] shrink-0 items-center whitespace-nowrap border-b-2 px-3 text-sm font-medium transition-colors",
-                  tab === t ? "border-brand text-brand-fg" : "border-transparent text-muted hover:text-foreground",
-                )}
-              >
-                {TAB_LABEL[t]}
-              </Link>
-            ))}
-          </nav>
+        // 11 seções: no celular a faixa rola de lado (borda esmaecida); a partir do iPad as abas quebram linha e todas
+        // ficam à vista. A aba tocada fica marcada na hora, com "Carregando…" até a seção chegar do servidor.
+        <LinkTabs label="Seções" active={tab} wrap tabs={visible.map((t) => ({ key: t, label: TAB_LABEL[t], href: `/comunicacao/canais?aba=${t}` }))}>
           {tab === "canais" ? (
             <ChannelsStatus
               whatsapp={getIntegration("whatsapp")}
@@ -169,7 +154,7 @@ export default async function ChannelsPage({ searchParams }: { searchParams: Sea
               })}
             />
           )}
-        </>
+        </LinkTabs>
       )}
     </PageContainer>
   );

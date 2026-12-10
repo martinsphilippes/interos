@@ -31,7 +31,7 @@ export function LiveCallsPanel({ rows, canMonitor, softphone }: { rows: LiveCall
     });
   return (
     <section aria-label="Ligações em andamento" className="overflow-hidden rounded-xl border border-border bg-surface shadow-card">
-      <div className="flex items-center justify-between border-b border-border px-4 py-3">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-0.5 border-b border-border px-4 py-3">
         <h2 className="text-sm font-semibold">Ligações em andamento</h2>
         <span className="text-xs text-muted">{softphone ? "ouvir abre no seu telefone (canto da tela)" : "para ouvir, é preciso o telefone do INTEROS ativo"}</span>
       </div>

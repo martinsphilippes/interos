@@ -131,7 +131,7 @@ export function TicketClientCard({ detail }: { detail: TicketDetail }) {
                         {t.number}
                         {t.reopenedFromId ? <Repeat className="size-3 text-danger-fg" aria-label="reaberto" /> : null}
                       </span>
-                      <span className="block truncate">{t.subject}</span>
+                      <span className="block truncate" title={t.subject}>{t.subject}</span>
                     </span>
                     <span className="flex shrink-0 flex-col items-end gap-0.5">
                       <TicketStatusBadge status={t.status} />

@@ -14,6 +14,7 @@ import { DataList } from "@/components/ui/data-list";
 import { PageHeader } from "@/components/ui/page-header";
 import { ArticleEditor } from "@/components/support/article-editor";
 import { ArticleFeedback } from "@/components/support/article-feedback";
+import { articleTags } from "@/components/support/format";
 import { Markdown } from "@/components/support/markdown";
 
 type Params = Promise<{ id: string }>;
@@ -40,6 +41,7 @@ export default async function ArticlePage({ params }: { params: Params }) {
   if (!detail || (!detail.article.published && !showDrafts)) notFound();
   const { article } = detail;
   const keywords = article.keywords ?? [];
+  const tags = articleTags({ productName: detail.productName, module: article.module, category: article.category });
 
   // Cada abertura conta uma visualização (o número exibido é o anterior + esta leitura).
   try {
@@ -53,12 +55,15 @@ export default async function ArticlePage({ params }: { params: Params }) {
       <PageHeader
         title={article.title}
         breadcrumbs={[{ label: "Suporte", href: "/suporte" }, { label: "Base de Conhecimento", href: "/suporte/base-de-conhecimento" }, { label: article.title }]}
-        badge={!article.published ? <Badge variant="warning">Rascunho</Badge> : null}
+        // "Rascunho" fica na linha das etiquetas (e não ao lado do título): no celular o título usa a largura toda.
         description={
           <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
-            {detail.productName ? <Badge variant="info">{detail.productName}</Badge> : <Badge variant="muted">Geral</Badge>}
-            {article.module ? <Badge variant="secondary">{article.module}</Badge> : null}
-            {article.category ? <Badge variant="outline">{article.category}</Badge> : null}
+            {!article.published ? <Badge variant="warning">Rascunho</Badge> : null}
+            {tags.map((t) => (
+              <Badge key={t.kind} variant={t.variant}>
+                {t.label}
+              </Badge>
+            ))}
             <span>atualizado em {formatDate(article.updatedAt)}</span>
             <span className="inline-flex items-center gap-1">
               <Eye className="size-3.5" /> {formatNumber((article.views ?? 0) + 1)} visualizações
