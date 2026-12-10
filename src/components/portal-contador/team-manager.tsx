@@ -418,6 +418,8 @@ function SetPasswordBody({
   onSubmit: (target: PasswordTarget, password: string) => Promise<string | null>;
 }) {
   const [password, setPassword] = React.useState(() => generateProvisionalPassword());
+  // Digitada à mão: como a pessoa pode seguir com a provisória no primeiro acesso, uma senha fraca pode virar a definitiva.
+  const [typed, setTyped] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   const [done, setDone] = React.useState(false);
   const [pending, startTransition] = React.useTransition();
@@ -497,7 +499,10 @@ function SetPasswordBody({
             <Input
               id="provisional-password"
               value={password}
-              onChange={(e) => setPassword(e.target.value)}
+              onChange={(e) => {
+                setPassword(e.target.value);
+                setTyped(true);
+              }}
               autoComplete="off"
               autoCapitalize="off"
               autoCorrect="off"
@@ -506,11 +511,24 @@ function SetPasswordBody({
               className="font-mono"
               invalid={Boolean(error)}
             />
-            <Button type="button" variant="outline" onClick={() => setPassword(generateProvisionalPassword())} aria-label="Sortear outra senha">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => {
+                setPassword(generateProvisionalPassword());
+                setTyped(false);
+              }}
+              aria-label="Sortear outra senha"
+            >
               <RefreshCw /> Outra
             </Button>
           </div>
         </FormField>
+        {typed ? (
+          <p role="note" className="-mt-2 text-xs text-warning-fg">
+            A pessoa pode continuar com esta senha. Prefira a sorteada (botão “Outra”).
+          </p>
+        ) : null}
       </DialogBody>
       <DialogFooter>
         <Button type="button" variant="outline" onClick={onClose} disabled={pending}>

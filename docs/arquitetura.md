@@ -1107,9 +1107,9 @@ que segue abaixo); cada submódulo entra num PR próprio, na ordem de D13.
   pessoa (`authAdmin.updateUser`: Supabase e corte do INTEROS) e SÓ DEPOIS liga `partner_users.mustChangePassword` com
   `passwordSetAt` — na ordem inversa, uma sessão antiga ainda viva usaria o caminho do primeiro acesso. A janela mostra a
   mensagem pronta (endereço configurado, e-mail e senha) para mandar por WhatsApp, avisa quando o escritório ainda não
-  está ativo e, ao convidar pela administração, abre sozinha só para login novo (`createdPerson`; quem já tem login em
+  está ativo e quando a provisória foi digitada à mão (a pessoa pode seguir com ela; melhor a sorteada) e, ao convidar pela administração, abre sozinha só para login novo (`createdPerson`; quem já tem login em
   outro escritório não tem a senha trocada sem querer). Com a marca ligada, `requirePortalScreen` manda toda página para
-  `/portal-contador/criar-senha` (isenta, sem dados) antes de ler qualquer dado, o layout mostra só "Crie sua senha",
+  `/portal-contador/criar-senha` (isenta, sem dados) antes de ler qualquer dado, o layout mostra só "Sua senha de acesso",
   `requirePortalPermission` recusa tudo menos `contador.perfil.senha` e `requirePortalApiPermission` recusa tudo.
   `savePortalPasswordAction` grava a senha da própria pessoa: no primeiro acesso, só com sessão aberta depois de
   `passwordSetAt` (repetir a provisória vale como seguir com ela); depois, em Perfil e segurança, com a senha atual. A conferência

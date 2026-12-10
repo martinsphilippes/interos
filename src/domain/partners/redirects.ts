@@ -10,7 +10,7 @@ export type Audience = "interno" | "parceiro";
 export const PORTAL_HOME = "/portal-contador";
 /**
  * Senha provisória ainda não trocada: toda página do portal manda para cá (requirePortalScreen), e o layout mostra só
- * "Crie sua senha" — nenhuma página lê dado antes da troca.
+ * "Sua senha de acesso" — nenhuma página lê dado antes da troca.
  */
 export const PORTAL_CREATE_PASSWORD = `${PORTAL_HOME}/criar-senha`;
 /** Destino de acesso negado no portal: a Visão geral nunca é negada a um vínculo ativo, então não há laço. */

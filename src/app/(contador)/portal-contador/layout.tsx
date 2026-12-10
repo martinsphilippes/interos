@@ -23,7 +23,7 @@ export const metadata: Metadata = {
  */
 export default async function PortalContadorLayout({ children }: { children: React.ReactNode }) {
   const ctx = await requirePartner();
-  // Senha provisória (definida pela Intercert) ainda não trocada: só a tela "Crie sua senha", em qualquer endereço do
+  // Senha provisória (definida pela Intercert) ainda não trocada: só a tela "Sua senha de acesso", em qualquer endereço do
   // portal; as ações e APIs também recusam o resto até a troca (requirePortalPermission).
   if (ctx.user.mustChangePassword === true) {
     return (

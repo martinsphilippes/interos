@@ -158,10 +158,10 @@ describe("primeiro acesso com a senha provisória", () => {
     signIn(pu, office.id);
     expect((await sessionActions.getCurrentPartner())?.user.mustChangePassword).toBe(true);
 
-    // Enquanto não troca: as páginas vão para "Crie sua senha" (sem rodar), e as demais ações e as APIs recusam.
+    // Enquanto não troca: as páginas vão para "Sua senha de acesso" (sem rodar), e as demais ações e as APIs recusam.
     await expect(sessionActions.requirePortalScreen("contador.perfil")).rejects.toThrow("REDIRECT /portal-contador/criar-senha");
     const invite = await teamActions.invitePortalMemberAction({ officeId: office.id, name: "Nova Pessoa", email: `${RUN}.nova@escritorio.test`, role: "consulta" });
-    expect(invite).toEqual({ ok: false, error: "Crie sua senha para continuar." });
+    expect(invite).toEqual({ ok: false, error: "Escolha sua senha de acesso para continuar." });
     const api = await sessionActions.requirePortalApiPermission("contador.perfil.senha");
     expect(api).toBeInstanceOf(Response);
     expect((api as Response).status).toBe(403);
@@ -233,7 +233,7 @@ describe("primeiro acesso: seguir com a senha provisória", () => {
     expect(kept[0]).toMatchObject({ payload: { partnerUserId: pu } });
     expect(JSON.stringify(kept)).not.toContain("Provisoria9");
 
-    // Outra aba ainda em "Crie sua senha": salvar sem a senha atual explica o que fazer (e não troca nada).
+    // Outra aba ainda em "Sua senha de acesso": salvar sem a senha atual explica o que fazer (e não troca nada).
     expect(await passwordActions.savePortalPasswordAction({ password: "NovaSenha789" })).toEqual({ ok: false, error: expect.stringContaining("Sua senha já está definida.") });
     expect(await passwordIs(pu, "Provisoria9")).toBe(true);
     // Depois, a troca em Perfil e segurança usa a provisória como senha atual.
@@ -252,7 +252,31 @@ describe("primeiro acesso: seguir com a senha provisória", () => {
     expect((await eventsOf(office.id)).some((e) => e.type === "partner.password_kept")).toBe(false);
   });
 
-  it("digitar a própria senha provisória em \"Crie sua senha\" também segue com ela, sem gravar senha", async () => {
+  it("repetir a provisória enquanto a Intercert define outra: recusa, o cookie não volta a valer e a troca obrigatória da nova fica", async () => {
+    const { office, pu } = await activeOffice("Iota Senha", 49);
+    await service.setPartnerMemberPassword(office.id, pu, "Provisoria9", ADMIN);
+    signIn(pu, office.id);
+    const cookie = jar.get(token.PARTNER_SESSION_COOKIE);
+    const check = passwordCheck.run;
+    // A Intercert redefine a provisória no meio do pedido: depois da conferência ("confere") e antes de seguir com ela.
+    passwordCheck.run = async (email, password) => {
+      const result = await check(email, password);
+      await service.setPartnerMemberPassword(office.id, pu, "OutraProvisoria8", ADMIN);
+      return result;
+    };
+    try {
+      expect(await passwordActions.savePortalPasswordAction({ password: "Provisoria9" })).toEqual({ ok: false, error: "Entre de novo com a senha provisória para continuar." });
+    } finally {
+      passwordCheck.run = check;
+    }
+    expect(jar.get(token.PARTNER_SESSION_COOKIE)).toBe(cookie);
+    expect(await sessionActions.getCurrentPartner()).toBeNull();
+    expect((await person(pu))?.mustChangePassword).toBe(true);
+    expect(await passwordIs(pu, "OutraProvisoria8")).toBe(true);
+    expect((await eventsOf(office.id)).some((e) => e.type === "partner.password_kept")).toBe(false);
+  });
+
+  it("digitar a própria senha provisória em \"Sua senha de acesso\" também segue com ela, sem gravar senha", async () => {
     const { office, pu } = await activeOffice("Eta Senha", 47);
     await service.setPartnerMemberPassword(office.id, pu, "Provisoria9", ADMIN);
     signIn(pu, office.id);

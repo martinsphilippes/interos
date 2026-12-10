@@ -460,7 +460,7 @@ const TOO_MANY_ATTEMPTS = "Muitas tentativas. Aguarde alguns minutos e tente nov
 /**
  * Senha provisória definida pela Intercert (Administração › Parceiros › Equipe › "Definir senha"), para o primeiro
  * acesso sem depender de e-mail. Grava no Supabase Auth, encerra as sessões abertas da pessoa e liga a troca
- * obrigatória: no próximo acesso o portal só mostra "Crie sua senha", onde a pessoa cria a dela (e quem definiu não fica
+ * obrigatória: no próximo acesso o portal só mostra "Sua senha de acesso", onde a pessoa cria a dela (e quem definiu não fica
  * sabendo a senha final) ou segue com a provisória. Só para quem está na equipe deste escritório (ativo ou convidado) e
  * com o acesso ligado.
  */
@@ -500,8 +500,8 @@ function assertProvisionalSession(person: PartnerUser, session: { issuedAtMs: nu
 }
 
 const SIGN_IN_AGAIN_TO_CONTINUE = "Entre de novo com a senha provisória para continuar.";
-/** Formulário de "Crie sua senha" aberto (outra aba, outro aparelho) depois de a pessoa já ter seguido com a senha. */
-const PASSWORD_ALREADY_SET = "Sua senha já está definida. Toque em “Continuar com a senha atual” para entrar; para trocá-la, use Perfil e segurança.";
+/** Formulário de "Sua senha de acesso" aberto (outra aba, outro aparelho) depois de a pessoa já ter seguido com a senha. */
+const PASSWORD_ALREADY_SET = "Sua senha já está definida. Use o botão “Continuar com a senha atual” para entrar; depois, se quiser trocá-la, vá em Perfil e segurança.";
 
 /**
  * Desliga a troca obrigatória sem mexer na senha nem nas sessões: a pessoa segue com a provisória. Com a linha travada,
@@ -564,7 +564,7 @@ export async function changeOwnPartnerPassword(
     if (same === "limite") throw new BusinessError(TOO_MANY_ATTEMPTS);
     if (same === "indisponivel") throw new BusinessError(AUTH_UNAVAILABLE);
   } else {
-    // Sem a senha atual, o pedido só pode vir de "Crie sua senha" aberta depois de a pessoa já ter seguido (outra aba).
+    // Sem a senha atual, o pedido só pode vir de "Sua senha de acesso" aberta depois de a pessoa já ter seguido (outra aba).
     if (!input.currentPassword) throw new BusinessError(PASSWORD_ALREADY_SET);
     if (input.currentPassword === input.password) throw new BusinessError("A nova senha precisa ser diferente da atual.");
     const current = await checkPassword(person.email, input.currentPassword);
@@ -574,7 +574,7 @@ export async function changeOwnPartnerPassword(
   }
   await authAdmin.updateUser(person.id, { password: input.password });
   // A senha já valeu (e as sessões caíram): daqui em diante nada derruba a resposta, para quem chama reemitir o cookie
-  // deste navegador. Falha em desligar a marca só faz a tela "Crie sua senha" voltar; fica no log.
+  // deste navegador. Falha em desligar a marca só faz a tela "Sua senha de acesso" voltar; fica no log.
   await update<PartnerUser>(COLLECTIONS.partnerUsers, person.id, { mustChangePassword: false, passwordChangedAt: nowIso() }).catch((error: unknown) =>
     console.error("[portal-contador] senha gravada, mas a troca obrigatória não foi desligada", error),
   );

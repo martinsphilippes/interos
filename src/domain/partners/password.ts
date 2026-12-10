@@ -3,7 +3,7 @@
  *
  * - A Intercert define uma senha PROVISÓRIA (Administração › Parceiros › Equipe › "Definir senha") e a entrega à pessoa
  *   por um canal à escolha (WhatsApp, por exemplo).
- * - No primeiro acesso com ela, o portal só mostra "Crie sua senha": a pessoa troca pela dela (quem definiu a provisória
+ * - No primeiro acesso com ela, o portal só mostra "Sua senha de acesso": a pessoa troca pela dela (quem definiu a provisória
  *   não fica sabendo a senha final) ou segue com a provisória ("Continuar com a senha atual").
  * - Depois, a troca é direta em Perfil e segurança (senha atual + nova).
  *
