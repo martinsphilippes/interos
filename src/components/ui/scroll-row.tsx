@@ -92,16 +92,18 @@ ScrollArea.displayName = "ScrollArea";
 export interface ScrollRowProps extends React.HTMLAttributes<HTMLDivElement> {
   /** Rola até o item ativo ao abrir e quando ele muda (padrão: sim). */
   revealActive?: boolean;
+  /** Barra de rolagem: escondida (padrão; a borda esmaecida avisa) ou fina, para quem usa mouse sem trackpad. */
+  scrollbar?: "none" | "thin";
 }
 
 /**
  * Faixa horizontal de etiquetas/atalhos que rola de lado com bordas esmaecidas quando há mais itens.
  * Use no lugar de `<div className="flex overflow-x-auto scrollbar-none">`.
  */
-export const ScrollRow = React.forwardRef<HTMLDivElement, ScrollRowProps>(({ className, revealActive = true, ...props }, forwarded) => {
+export const ScrollRow = React.forwardRef<HTMLDivElement, ScrollRowProps>(({ className, revealActive = true, scrollbar = "none", ...props }, forwarded) => {
   const inner = React.useRef<HTMLDivElement>(null);
   const ref = useMergedRef(inner, forwarded);
   useScrollEdges(inner, { revealActive });
-  return <div ref={ref} className={cn("flex overflow-x-auto overscroll-x-contain scrollbar-none", className)} {...props} />;
+  return <div ref={ref} className={cn("flex overflow-x-auto overscroll-x-contain", scrollbar === "thin" ? "scrollbar-thin" : "scrollbar-none", className)} {...props} />;
 });
 ScrollRow.displayName = "ScrollRow";

@@ -107,7 +107,7 @@ export function ContractBillingCard({ contractId, clientName, billings, required
                 deitado. O pagamento desce para baixo do vencimento e o atalho "Pagar" sai (fica no menu) até caber;
                 a coluna de ações fica fixa à direita.
               */}
-              <Table stickyEnd wrapperClassName="@container" className="min-w-[480px]">
+              <Table stickyEnd={canOperate} wrapperClassName="@container" className="min-w-[480px]">
                 <TableHeader>
                   <TableRow>
                     <TableHead>Cobrança</TableHead>

@@ -59,7 +59,7 @@ function DueCell({ row }: { row: ProjectRow }) {
  * Lista de projetos: tabela a partir do iPad, cards no celular. Linha/card leva ao projeto. A tabela mostra em cada
  * tamanho o que cabe sem rolar: cliente, progresso, prazo e status sempre; SLA a partir do iPad deitado; fase no
  * computador; responsável e atraso em telas largas; produtos e início nas bem largas. O que sai de coluna aparece em
- * linhas menores dentro da célula do cliente (fase · responsável e produtos).
+ * linhas menores dentro da célula do cliente (fase · responsável, produtos, SLA, atraso e início).
  */
 export function ProjectsTable({ rows, emptyDescription }: { rows: ProjectRow[]; emptyDescription?: string }) {
   if (rows.length === 0) {
@@ -99,6 +99,20 @@ export function ProjectsTable({ rows, emptyDescription }: { rows: ProjectRow[]; 
                   </p>
                   <div className="mt-1 min-[106.25rem]:hidden">
                     <ProductChips products={r.products} max={2} />
+                  </div>
+                  {/* SLA (até o iPad deitado), atraso (até telas largas) e início (até as bem largas) quando não têm coluna. */}
+                  <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs min-[106.25rem]:hidden">
+                    {r.sla ? (
+                      <span className="lg:hidden">
+                        <SlaBadge state={r.sla.state} remainingMs={r.sla.remainingMs} />
+                      </span>
+                    ) : null}
+                    {r.internalDelayDays > 0 || r.externalDelayDays > 0 ? (
+                      <span className="2xl:hidden">
+                        <Delay row={r} />
+                      </span>
+                    ) : null}
+                    <span className="whitespace-nowrap text-muted">Início {formatDate(r.startDate)}</span>
                   </div>
                   {r.implementationRequired === false ? (
                     <Badge variant="warning" size="sm" className="relative z-10 mt-1" title="A venda não contratou implantação">

@@ -51,7 +51,9 @@ function writeCollapsed(value: boolean) {
  * ganhar ~190px; o botão do menu abre o menu completo por cima da página. O CSS (classes lg:) já aplica a largura
  * recolhida antes da hidratação, sem pulo de layout.
  */
-const TABLET_QUERY = "(min-width: 768px) and (max-width: 1023.98px)";
+// Em rem, como os breakpoints md (48rem) e lg (64rem) do Tailwind: com a fonte do navegador fora do padrão (ex.: 20px),
+// uma consulta em px discordaria do CSS e o menu largo ficaria por cima do conteúdo.
+const TABLET_QUERY = "(min-width: 48rem) and (max-width: 63.99rem)";
 function subscribeTablet(listener: () => void) {
   const query = window.matchMedia(TABLET_QUERY);
   query.addEventListener("change", listener);

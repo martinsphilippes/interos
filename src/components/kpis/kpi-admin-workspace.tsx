@@ -234,6 +234,15 @@ export function KpiAdminWorkspace({ rows, formulas, owners, periodLabel, snapsho
                             </>
                           ) : null}
                         </p>
+                        {/* Sentido e atenção (até o iPad em pé), peso (até o iPad deitado) e unidade (até telas largas) quando
+                            não têm coluna: quem não pode editar não abre o painel, então a informação tem de estar na linha. */}
+                        <p className="mt-0.5 text-xs text-muted 2xl:hidden">
+                          <span className="lg:hidden">
+                            {DIRECTION_LABELS[d.direction]} · atenção {d.attentionPct}% ·{" "}
+                          </span>
+                          <span className="xl:hidden">peso {d.weight} · </span>
+                          {UNIT_LABELS[d.unit]}
+                        </p>
                       </TableCell>
                       <TableCell className="hidden text-muted lg:table-cell">{departmentLabel(d.department)}</TableCell>
                       <TableCell className="hidden xl:table-cell">{formulaTag}</TableCell>

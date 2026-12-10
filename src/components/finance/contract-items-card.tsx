@@ -105,9 +105,10 @@ export function ContractItemsEditor({ rows, onChange, products, items = [], edit
     onChange([...rows, toEdit({ productId: product.id, productName: product.name, quantity: 1, setupValue: product.setupPrice, monthlyValue: product.monthlyPrice, hardwareValue: product.hardwarePrice, discountPct: 0 })]);
     setPick("");
   };
-  const field = (index: number, name: (typeof NUMERIC)[number], className?: string) => (
+  // `labelled`: o campo já está dentro de um <label> visível (cartões); aí o nome vem dele, não do aria-label.
+  const field = (index: number, name: (typeof NUMERIC)[number], className?: string, labelled = false) => (
     <Input
-      aria-label={FIELD_LABEL[name]}
+      aria-label={labelled ? undefined : FIELD_LABEL[name]}
       inputMode={name === "quantity" ? "numeric" : "decimal"}
       className={cn("h-10 text-right md:h-9", className)}
       value={rows[index][name]}
@@ -150,11 +151,11 @@ export function ContractItemsEditor({ rows, onChange, products, items = [], edit
                     </div>
                     {editing ? (
                       <div className="mt-2 grid grid-cols-2 gap-2 @md:grid-cols-3 @xl:grid-cols-5">
-                        <LineField label="Qtd.">{field(i, "quantity", "text-left")}</LineField>
-                        <LineField label="Adesão (R$)">{field(i, "setupValue", "text-left")}</LineField>
-                        <LineField label="Mensal (R$)">{field(i, "monthlyValue", "text-left")}</LineField>
-                        <LineField label="Hardware (R$)">{field(i, "hardwareValue", "text-left")}</LineField>
-                        <LineField label="Desconto (%)">{field(i, "discountPct", "text-left")}</LineField>
+                        <LineField label="Qtd.">{field(i, "quantity", "text-left", true)}</LineField>
+                        <LineField label="Adesão (R$)">{field(i, "setupValue", "text-left", true)}</LineField>
+                        <LineField label="Mensal (R$)">{field(i, "monthlyValue", "text-left", true)}</LineField>
+                        <LineField label="Hardware (R$)">{field(i, "hardwareValue", "text-left", true)}</LineField>
+                        <LineField label="Desconto (%)">{field(i, "discountPct", "text-left", true)}</LineField>
                       </div>
                     ) : (
                       <dl className="mt-2 grid grid-cols-3 gap-2 text-sm">

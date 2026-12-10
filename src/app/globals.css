@@ -314,6 +314,13 @@
   [data-fade-start][data-fade-end]:not([data-sticky-end]) {
     mask-image: linear-gradient(to right, transparent, #000 2.5rem, #000 calc(100% - 2.5rem), transparent);
   }
+  /* Na impressão (contrato, termo aditivo, PDF) a tabela sai inteira: sem borda esmaecida, que apagaria a última coluna. */
+  @media print {
+    [data-fade-start],
+    [data-fade-end] {
+      mask-image: none !important;
+    }
+  }
 }
 
 @utility scrollbar-thin {

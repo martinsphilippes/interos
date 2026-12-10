@@ -13,7 +13,7 @@ import { ExportButtons, ReportPreview } from "@/components/reports/report-previe
 import { ScheduleButton, ScheduleList, type SchedulePerson } from "@/components/reports/report-schedules";
 import { canScheduleReport, listReportSchedules, periodKindOf } from "@/server/reports/schedules";
 import { isConnected } from "@/server/integrations/status";
-import { listRecentMonths, monthPeriod } from "@/server/kpis/period";
+import { currentMonthKey, listRecentMonths, monthPeriod } from "@/server/kpis/period";
 import { list } from "@/server/db";
 import { COLLECTIONS, type User } from "@/domain/types";
 
@@ -61,9 +61,12 @@ export default async function ReportsPage({ searchParams }: { searchParams: Sear
     canSchedule ? schedulePeople(selected) : Promise.resolve([] as SchedulePerson[]),
   ]);
   const fixedFilters = Object.fromEntries(Object.entries(data.effective).filter(([k, v]) => k !== "de" && k !== "ate" && v)) as Record<string, string>;
-  // Competências do filtro mensal (seletor em português no lugar do campo de mês nativo): os últimos 3 anos e as que
-  // vierem na URL fora deles, para o valor escolhido nunca sumir do seletor.
-  const monthKeys = new Set(listRecentMonths(36).map((p) => p.key));
+  // Competências do filtro mensal (seletor em português no lugar do campo de mês nativo): 5 anos para trás e 12 meses à
+  // frente (contas a pagar parceladas e recorrentes já nascem com competência futura), mais as que vierem na URL fora
+  // disso, para o valor escolhido nunca sumir do seletor.
+  const [nowYear, nowMonth] = currentMonthKey().split("-").map(Number);
+  const lastMonthKey = new Date(Date.UTC(nowYear, nowMonth - 1 + 12, 1)).toISOString().slice(0, 7);
+  const monthKeys = new Set(listRecentMonths(72, lastMonthKey).map((p) => p.key));
   for (const value of [data.effective.de, data.effective.ate]) {
     const key = value?.slice(0, 7);
     if (key && /^\d{4}-(0[1-9]|1[0-2])$/.test(key)) monthKeys.add(key);

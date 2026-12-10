@@ -79,7 +79,7 @@ export function BillingsTable({ rows }: { rows: BillingRow[] }) {
           (coluna fixa à direita). Contrato, cobrança/competência e boleto entram quando cabem; antes disso vão em
           segunda linha (contrato e cobrança embaixo do cliente; boleto e nota embaixo do status).
         */}
-        <Table stickyEnd wrapperClassName="@container" className="min-w-[600px]">
+        <Table stickyEnd={canOperate} wrapperClassName="@container" className="min-w-[600px]">
           <TableHeader>
             <TableRow>
               <TableHead>Cliente</TableHead>
@@ -107,7 +107,12 @@ export function BillingsTable({ rows }: { rows: BillingRow[] }) {
                         {b.clientName}
                       </ScreenLink>
                     </span>
-                    <span className="block truncate text-xs font-normal text-muted @5xl:hidden">{b.contractNumber}</span>
+                    {/* Contrato com o mesmo link da coluna própria, enquanto ela não cabe. */}
+                    <span className="block truncate text-xs font-normal text-muted @5xl:hidden">
+                      <ScreenLink href={`/financeiro/contratos/${b.contractId}`} className="hover:text-brand" fallback={b.contractNumber}>
+                        {b.contractNumber}
+                      </ScreenLink>
+                    </span>
                     <span className="block truncate text-xs font-normal text-muted @3xl:hidden">
                       {billingLabel(b)} · {formatCompetence(b.competence)}
                     </span>

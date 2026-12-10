@@ -70,7 +70,9 @@ export function ContractsTable({ rows, emptyDescription, hideValues }: { rows: C
           ocupa 2/3 da largura a partir do iPad deitado e fica mais estreito (≈560px) que no iPad em pé (≈700px).
           Sempre à vista: contrato (com o cliente embaixo enquanto a coluna Cliente não cabe), status e SLA da etapa;
           depois, pela largura medida das colunas: mensalidade (42rem), assinatura (56rem), situação financeira (64rem),
-          cliente e responsável (72rem); adesão, hardware e datas só num cartão bem largo (90rem).
+          cliente e responsável (72rem); adesão, hardware e datas só num cartão bem largo (90rem). O que sai de coluna
+          aparece numa linha menor (cliente, responsável e mensalidade no contrato; assinatura e financeiro no status;
+          adesão e hardware na mensalidade; última atualização no SLA).
         */}
         <Table wrapperClassName="@container" className="min-w-[520px]">
           <TableHeader>
@@ -99,6 +101,9 @@ export function ContractsTable({ rows, emptyDescription, hideValues }: { rows: C
                     <span className="text-xs text-muted">v{r.version}</span>
                   </span>
                   <span className="block truncate text-sm font-normal @6xl:hidden">{r.clientName}</span>
+                  {/* Responsável e mensalidade quando as colunas próprias não cabem no cartão. */}
+                  {r.ownerName ? <span className="block truncate text-xs font-normal text-muted @6xl:hidden">Resp.: {r.ownerName}</span> : null}
+                  <span className="block whitespace-nowrap text-xs font-normal tabular-nums text-muted @2xl:hidden">Mensal {money(r.monthlyTotal, hideValues)}</span>
                 </TableCell>
                 <TableCell className="hidden max-w-[220px] truncate @6xl:table-cell">{r.clientName}</TableCell>
                 <TableCell>
@@ -117,11 +122,21 @@ export function ContractsTable({ rows, emptyDescription, hideValues }: { rows: C
                       {r.pendingReason}
                     </p>
                   ) : null}
+                  {/* Assinatura e situação financeira quando as colunas próprias não cabem no cartão. */}
+                  <div className="mt-1 flex flex-wrap items-center gap-1 text-xs @5xl:hidden">
+                    <span className="whitespace-nowrap @4xl:hidden">
+                      <Signatures row={r} />
+                    </span>
+                    <Badge variant={FINANCIAL_STATUS_VARIANT[r.financialStatus]} size="sm">
+                      {FINANCIAL_STATUS_LABELS[r.financialStatus]}
+                    </Badge>
+                  </div>
                 </TableCell>
                 <TableCell className="hidden whitespace-nowrap text-right tabular-nums @min-[90rem]:table-cell">{money(r.setupTotal, hideValues)}</TableCell>
                 <TableCell className="hidden whitespace-nowrap text-right tabular-nums @2xl:table-cell">
                   {money(r.monthlyTotal, hideValues)}
                   {!hideValues && r.setupTotal > 0 ? <span className="block text-xs text-muted @min-[90rem]:hidden">adesão {formatCurrency(r.setupTotal)}</span> : null}
+                  {!hideValues && r.hardwareTotal > 0 ? <span className="block text-xs text-muted @min-[90rem]:hidden">hardware {formatCurrency(r.hardwareTotal)}</span> : null}
                 </TableCell>
                 <TableCell className="hidden whitespace-nowrap text-right tabular-nums @min-[90rem]:table-cell">{money(r.hardwareTotal, hideValues)}</TableCell>
                 <TableCell className="hidden whitespace-nowrap @4xl:table-cell">
@@ -140,6 +155,7 @@ export function ContractsTable({ rows, emptyDescription, hideValues }: { rows: C
                 </TableCell>
                 <TableCell className="whitespace-nowrap">
                   <Sla row={r} />
+                  <span className="block text-xs text-muted @min-[90rem]:hidden">atualizado {formatRelative(r.updatedAt)}</span>
                 </TableCell>
               </TableRow>
             ))}

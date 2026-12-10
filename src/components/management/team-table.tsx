@@ -152,6 +152,14 @@ export function TeamTable({ members, teamAverageOpen, tasksByUser, targets, canR
                       <Rank points={m.points} rank={m.rank} />
                     </span>
                   </Link>
+                  {/* Carga e qualidade no iPad em pé, onde as colunas próprias não cabem. */}
+                  <p className="flex flex-wrap items-center gap-x-1.5 text-xs text-muted lg:hidden">
+                    <span>
+                      Carga <LoadText load={m.load} />
+                    </span>
+                    <span aria-hidden>·</span>
+                    <span>Qualidade {m.quality === null ? "—" : `${Math.round(m.quality)}/100`}</span>
+                  </p>
                 </TableCell>
                 <TableCell className="hidden max-w-[200px] truncate text-sm text-muted xl:table-cell">{m.jobTitle ?? m.roleLabel}</TableCell>
                 <TableCell>
