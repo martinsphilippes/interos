@@ -123,7 +123,6 @@ export default async function CentralDeVendasPage({ searchParams }: { searchPara
             hint={`${kpis.wonMonth} ganhas / ${kpis.createdMonth} criadas no mês`}
             href={sections.painel ? `/vendas?view=painel${scopeQs}` : undefined}
             compact
-            className="col-span-2 sm:col-span-1"
           />
         </KpiStrip>
         <SalesWorkspace

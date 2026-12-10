@@ -5,6 +5,7 @@ import { MARKETING_SCREENS, marketingCapabilities, screenScope } from "@/server/
 import { getMarketingOptions, listProspectLists } from "@/server/marketing/queries";
 import { formatNumber, formatPercent } from "@/lib/format";
 import { PageContainer } from "@/components/layout/page-container";
+import { KpiStrip } from "@/components/ui/kpi-strip";
 import { PageHeader } from "@/components/ui/page-header";
 import { StatCard } from "@/components/ui/stat-card";
 import { NewProspectListDialog, ProspectListsView } from "@/components/marketing/prospect-lists-view";
@@ -34,12 +35,12 @@ export default async function ProspeccaoPage() {
           breadcrumbs={[{ label: "Marketing", href: "/marketing" }, { label: "Prospecção Ativa" }]}
           actions={caps.prospect.create ? <NewProspectListDialog options={options} /> : undefined}
         />
-        <div className="mb-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        <KpiStrip columns={4}>
           <StatCard label="Listas ativas" value={formatNumber(active.length)} icon={<Crosshair />} tone="info" hint={`${lists.length} no total`} compact />
           <StatCard label="Contatos" value={formatNumber(contacts)} icon={<Users />} tone="neutral" hint={`${formatNumber(lists.reduce((s, l) => s + l.computed.pending, 0))} ainda sem resposta`} compact />
           <StatCard label="Tentativas" value={formatNumber(sum("attempts"))} icon={<PhoneCall />} tone="neutral" hint={`${formatNumber(sum("responses"))} respostas`} compact />
           <StatCard label="Oportunidades geradas" value={formatNumber(sum("opportunities"))} icon={<Target />} tone="success" hint={`Conversão ${formatPercent(contacts ? sum("converted") / contacts : null)}`} compact />
-        </div>
+        </KpiStrip>
         <ProspectListsView lists={lists} options={options} />
       </PageContainer>
     </MarketingAccessProvider>

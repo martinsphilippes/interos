@@ -49,6 +49,11 @@ export function OpportunitiesTable({ rows, stages, sellers, products, currentUse
         </div>
       ) : (
         <>
+          {/*
+           * Colunas por tamanho: cliente, etapa, mensal e próxima ação sempre (a adesão desce para baixo do mensal e o
+           * vendedor para a linha do título até caberem como colunas); vendedor com nome a partir de lg (iPad deitado);
+           * adesão e última atividade a partir de xl.
+           */}
           <div className="hidden overflow-hidden rounded-lg border border-border bg-surface md:block">
             <Table>
               <TableHeader>
@@ -56,39 +61,50 @@ export function OpportunitiesTable({ rows, stages, sellers, products, currentUse
                   <TableHead>Cliente / oportunidade</TableHead>
                   <TableHead>Etapa</TableHead>
                   <TableHead className="text-right">Mensal</TableHead>
-                  <TableHead className="text-right">Adesão</TableHead>
+                  <TableHead className="hidden text-right xl:table-cell">Adesão</TableHead>
                   <TableHead>Próxima ação</TableHead>
-                  <TableHead>Vendedor</TableHead>
-                  <TableHead>Atividade</TableHead>
+                  <TableHead className="hidden lg:table-cell">Vendedor</TableHead>
+                  <TableHead className="hidden xl:table-cell">Atividade</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
                 {visible.map((r) => (
                   <TableRow key={r.id} clickable onClick={() => open(r.id)}>
-                    <TableCell className="max-w-[320px]">
+                    {/* line-clamp-1 (e não truncate): corta com reticências mas deixa a coluna encolher quando falta espaço. */}
+                    <TableCell className="min-w-[200px] max-w-[320px]">
                       <div className="flex items-center gap-2">
                         <TemperatureDot temperature={r.temperature} withLabel={false} />
-                        <span className="truncate font-medium">{r.clientName}</span>
+                        <span className="line-clamp-1 min-w-0 font-medium" title={r.clientName}>
+                          {r.clientName}
+                        </span>
                         <ProposalIcon status={r.proposalStatus} />
                       </div>
-                      <p className="truncate text-xs text-muted">{r.title}</p>
+                      <p className="line-clamp-1 text-xs text-muted">
+                        {r.title}
+                        <span className="lg:hidden"> · {r.ownerName.split(" ")[0]}</span>
+                      </p>
                     </TableCell>
                     <TableCell>
                       <StageBadge stage={r.stage} label={stageLabel(r.stage)} />
                       {r.stalled ? <span className="ml-1.5 text-xs font-medium text-warning-fg">parada</span> : null}
                     </TableCell>
-                    <TableCell className="text-right tabular-nums">{formatCurrency(r.monthlyTotal)}</TableCell>
-                    <TableCell className="text-right tabular-nums">{formatCurrency(r.setupTotal)}</TableCell>
-                    <TableCell className="max-w-[240px]">
-                      <NextActionLabel opp={r} />
+                    <TableCell className="whitespace-nowrap text-right tabular-nums">
+                      {formatCurrency(r.monthlyTotal)}
+                      {r.setupTotal > 0 ? <span className="block text-xs text-muted xl:hidden">+ {formatCurrency(r.setupTotal)} adesão</span> : null}
                     </TableCell>
-                    <TableCell>
-                      <span className="inline-flex items-center gap-2">
+                    <TableCell className="hidden whitespace-nowrap text-right tabular-nums xl:table-cell">{formatCurrency(r.setupTotal)}</TableCell>
+                    <TableCell className="min-w-[150px] max-w-[240px]">
+                      <NextActionLabel opp={r} stacked />
+                    </TableCell>
+                    <TableCell className="hidden lg:table-cell">
+                      <span className="inline-flex items-center gap-2 whitespace-nowrap" title={r.ownerName}>
                         <Avatar name={r.ownerName} src={r.ownerAvatarUrl} size="xs" />
-                        <span className="truncate text-sm">{r.ownerName}</span>
+                        <span className="text-sm">{r.ownerName.split(" ")[0]}</span>
                       </span>
                     </TableCell>
-                    <TableCell className="whitespace-nowrap text-xs text-muted"><RelativeTime value={r.lastActivityAt} /></TableCell>
+                    <TableCell className="hidden whitespace-nowrap text-xs text-muted xl:table-cell">
+                      <RelativeTime value={r.lastActivityAt} />
+                    </TableCell>
                   </TableRow>
                 ))}
               </TableBody>

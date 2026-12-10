@@ -26,17 +26,33 @@ function normalize(text: string): string {
     .toLowerCase();
 }
 
-export interface ProposalsTableProps {
-  rows: ProposalRow[];
+export interface NewProposalButtonProps {
   opportunityOptions: { id: string; title: string; clientName: string; products: Opportunity["products"] }[];
   products: ProductOption[];
 }
 
-/** Lista de propostas com filtro por status (efetivo, inclui vencida) e busca; vira cards no celular. "Nova proposta" só com vendas.propostas.criar. */
-export function ProposalsTable({ rows, opportunityOptions, products }: ProposalsTableProps) {
-  const { searchParams, setLocal, navigate } = useSalesUrl();
+/**
+ * "Nova proposta" (só com vendas.propostas.criar), no cabeçalho da página como as outras telas de Vendas: na barra de
+ * filtros ele espremia a busca, o "Mostrar versões anteriores" e o contador no iPad deitado.
+ */
+export function NewProposalButton({ opportunityOptions, products }: NewProposalButtonProps) {
+  const { navigate } = useSalesUrl();
   const caps = useSalesAccess();
   const [creating, setCreating] = React.useState(false);
+  if (!caps.proposals.create) return null;
+  return (
+    <>
+      <Button onClick={() => setCreating(true)} disabled={opportunityOptions.length === 0} title={opportunityOptions.length === 0 ? "Nenhuma oportunidade aberta para propor" : undefined} className="min-h-[44px] md:min-h-0">
+        <Plus /> Nova proposta
+      </Button>
+      {creating ? <ProposalEditorDialog open onOpenChange={setCreating} opportunityOptions={opportunityOptions} products={products} onSaved={(id) => navigate({ proposta: id })} /> : null}
+    </>
+  );
+}
+
+/** Lista de propostas com filtro por status (efetivo, inclui vencida) e busca; vira cards no celular. */
+export function ProposalsTable({ rows }: { rows: ProposalRow[] }) {
+  const { searchParams, setLocal, navigate } = useSalesUrl();
   const q = searchParams.get("q") ?? "";
   const status = searchParams.get("status") ?? "";
   const allVersions = searchParams.get("versoes") === "1";
@@ -51,9 +67,10 @@ export function ProposalsTable({ rows, opportunityOptions, products }: Proposals
 
   return (
     <div>
-      <div className="mb-4 flex flex-col gap-2 md:flex-row md:items-center">
-        <SearchInput value={q} onChange={(v) => setLocal({ q: v })} debounceMs={200} placeholder="Buscar número, cliente ou vendedor…" size="sm" className="md:w-80" />
-        <Select size="sm" aria-label="Status" value={status} onChange={(e) => setLocal({ status: e.target.value })} className="md:w-48">
+      {/* Faixa que quebra linha em vez de espremer: nada aqui encolhe abaixo do próprio texto. */}
+      <div className="mb-4 flex flex-col gap-2 md:flex-row md:flex-wrap md:items-center md:gap-x-3">
+        <SearchInput value={q} onChange={(v) => setLocal({ q: v })} debounceMs={200} placeholder="Buscar número, cliente ou vendedor…" size="sm" className="md:w-80 md:shrink-0" />
+        <Select size="sm" aria-label="Status" value={status} onChange={(e) => setLocal({ status: e.target.value })} className="md:w-48 md:shrink-0">
           <option value="">Todos os status</option>
           {STATUSES.map((s) => (
             <option key={s} value={s}>
@@ -61,15 +78,10 @@ export function ProposalsTable({ rows, opportunityOptions, products }: Proposals
             </option>
           ))}
         </Select>
-        <Switch size="sm" checked={allVersions} onCheckedChange={(v) => setLocal({ versoes: v ? "1" : null })} label="Mostrar versões anteriores" />
-        <span className="text-xs text-muted tabular-nums md:ml-auto">
+        <Switch size="sm" checked={allVersions} onCheckedChange={(v) => setLocal({ versoes: v ? "1" : null })} label="Mostrar versões anteriores" className="shrink-0 whitespace-nowrap" />
+        <span className="whitespace-nowrap text-xs text-muted tabular-nums md:ml-auto">
           {filtered.length} de {rows.length}
         </span>
-        {caps.proposals.create ? (
-          <Button onClick={() => setCreating(true)} disabled={opportunityOptions.length === 0} className="min-h-[44px] md:min-h-0">
-            <Plus /> Nova proposta
-          </Button>
-        ) : null}
       </div>
 
       {filtered.length === 0 ? (
@@ -78,6 +90,10 @@ export function ProposalsTable({ rows, opportunityOptions, products }: Proposals
         </div>
       ) : (
         <>
+          {/*
+           * Colunas por tamanho: número, cliente, status, mensal e validade sempre; adesão a partir de lg (antes disso
+           * fica embaixo do mensal) e vendedor a partir de xl (antes disso vai na linha da oportunidade).
+           */}
           <div className="hidden overflow-hidden rounded-lg border border-border bg-surface md:block">
             <Table>
               <TableHeader>
@@ -86,9 +102,9 @@ export function ProposalsTable({ rows, opportunityOptions, products }: Proposals
                   <TableHead>Cliente / oportunidade</TableHead>
                   <TableHead>Status</TableHead>
                   <TableHead className="text-right">Mensal</TableHead>
-                  <TableHead className="text-right">Adesão</TableHead>
+                  <TableHead className="hidden text-right lg:table-cell">Adesão</TableHead>
                   <TableHead>Validade</TableHead>
-                  <TableHead>Vendedor</TableHead>
+                  <TableHead className="hidden xl:table-cell">Vendedor</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -97,17 +113,26 @@ export function ProposalsTable({ rows, opportunityOptions, products }: Proposals
                     <TableCell className="whitespace-nowrap font-medium tabular-nums">
                       {r.number} <span className="text-muted">v{r.version}</span>
                     </TableCell>
-                    <TableCell className="max-w-[300px]">
-                      <p className="truncate font-medium">{r.clientName}</p>
-                      <p className="truncate text-xs text-muted">{r.opportunityTitle}</p>
+                    {/* line-clamp-1 (e não truncate): corta com reticências mas deixa a coluna encolher quando falta espaço. */}
+                    <TableCell className="min-w-[180px] max-w-[300px]">
+                      <p className="line-clamp-1 font-medium" title={r.clientName}>
+                        {r.clientName}
+                      </p>
+                      <p className="line-clamp-1 text-xs text-muted">
+                        {r.opportunityTitle}
+                        <span className="xl:hidden"> · {r.ownerName.split(" ")[0]}</span>
+                      </p>
                     </TableCell>
                     <TableCell>
                       <ProposalStatusBadge status={r.effectiveStatus} />
                     </TableCell>
-                    <TableCell className="text-right tabular-nums">{formatCurrency(r.monthlyTotal)}</TableCell>
-                    <TableCell className="text-right tabular-nums">{formatCurrency(r.setupTotal)}</TableCell>
+                    <TableCell className="whitespace-nowrap text-right tabular-nums">
+                      {formatCurrency(r.monthlyTotal)}
+                      {r.setupTotal > 0 ? <span className="block text-xs text-muted lg:hidden">+ {formatCurrency(r.setupTotal)} adesão</span> : null}
+                    </TableCell>
+                    <TableCell className="hidden whitespace-nowrap text-right tabular-nums lg:table-cell">{formatCurrency(r.setupTotal)}</TableCell>
                     <TableCell className="whitespace-nowrap text-sm">{formatDate(r.validUntil)}</TableCell>
-                    <TableCell className="text-sm">{r.ownerName}</TableCell>
+                    <TableCell className="hidden whitespace-nowrap text-sm xl:table-cell">{r.ownerName}</TableCell>
                   </TableRow>
                 ))}
               </TableBody>
@@ -118,7 +143,7 @@ export function ProposalsTable({ rows, opportunityOptions, products }: Proposals
               <li key={r.id}>
                 <button type="button" onClick={() => open(r.id)} className="w-full rounded-lg border border-border bg-surface p-3 text-left shadow-card active:bg-surface-hover">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="font-medium tabular-nums">
+                    <span className="whitespace-nowrap font-medium tabular-nums">
                       {r.number} v{r.version}
                     </span>
                     <ProposalStatusBadge status={r.effectiveStatus} />
@@ -133,7 +158,6 @@ export function ProposalsTable({ rows, opportunityOptions, products }: Proposals
           </ul>
         </>
       )}
-      {creating && caps.proposals.create ? <ProposalEditorDialog open onOpenChange={setCreating} opportunityOptions={opportunityOptions} products={products} onSaved={(id) => navigate({ proposta: id })} /> : null}
     </div>
   );
 }

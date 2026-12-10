@@ -20,7 +20,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/toast";
 import { cn } from "@/lib/utils";
 import { LeadChannelIcon } from "@/components/ui/lead-channel-icon";
-import { PROSPECT_LIST_STATUS_LABELS } from "./marketing-model";
+import { PROSPECT_LIST_STATUS_LABELS, prospectSegmentLabel } from "./marketing-model";
 import type { CaptureAutomation, ProspectHighlight, SourcePerformance } from "./workspace-model";
 import { CanSee, useCanSee } from "@/components/auth/access-provider";
 import { useMarketingAccess } from "./marketing-access";
@@ -206,7 +206,7 @@ export function ProspectHighlightCard({ list, otherActiveLists }: { list: Prospe
                   <Badge variant={list.status === "ativa" ? "success" : "muted"} size="sm">
                     {PROSPECT_LIST_STATUS_LABELS[list.status]}
                   </Badge>
-                  {list.segment ? <span>Segmento: {list.segment}</span> : null}
+                  {list.segment ? <span>Segmento: {prospectSegmentLabel(list.segment)}</span> : null}
                   {list.optOut ? (
                     <Badge variant="outline" size="sm">
                       Opt-out ativo
