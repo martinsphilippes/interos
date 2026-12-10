@@ -13,7 +13,7 @@ import { emitEvent } from "@/server/events";
 import { notify } from "@/server/notifications";
 import { computeSlaState } from "@/server/sla";
 import { createTaskInternal, nextOccurrenceDueAt } from "@/server/tasks/service";
-import { dateKey, formatDate, formatDateTime } from "@/lib/format";
+import { dateKey, formatDate, formatDateKey, formatDateTime } from "@/lib/format";
 import {
   COLLECTIONS,
   type Client,
@@ -473,7 +473,7 @@ async function conciliacaoBancaria(now: Date, ctx?: SweepContext): Promise<Sweep
   const r = await reconcileBankPayments(now, { deadline: ctx?.deadline });
   if (r.skipped) return { summary: `ignorada: ${r.reason}`, data: { ...r } };
   const parts = [
-    r.range ? `${r.listed} pagamento(s) na lista do banco (${r.range.from} a ${r.range.to})${r.incomplete ? ", incompleta" : ""}` : null,
+    r.range ? `${r.listed} pagamento(s) na lista do banco (pagos de ${formatDateKey(r.range.from)} a ${formatDateKey(r.range.to)})${r.incomplete ? ", incompleta" : ""}` : null,
     r.checked ? `${r.checked} cobrança(s) consultada(s) uma a uma` : null,
     `${r.paid} baixada(s)`,
     r.divergent ? `${r.divergent} pelo valor da cobrança (valor do banco fora da faixa)` : null,
