@@ -58,7 +58,9 @@ const DND_TYPE = "application/x-interos-node";
  * A partir de xl (computador) paleta, canvas e propriedades ficam lado a lado. Abaixo disso (iPad e celular) o canvas
  * ganha a largura toda e as propriedades abrem numa folha (Drawer). `null` antes da hidratação: o CSS decide.
  */
-const XL_QUERY = "(min-width: 1280px)";
+// Em rem, como o breakpoint xl (80rem) das classes xl:hidden / hidden xl:block: em px, com a fonte do navegador fora do
+// padrão, o botão "Propriedades" aparecia sem a folha montada (ou o contrário).
+const XL_QUERY = "(min-width: 80rem)";
 
 function useIsXl(): boolean | null {
   const [isXl, setIsXl] = React.useState<boolean | null>(null);
