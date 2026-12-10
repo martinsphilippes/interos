@@ -1,0 +1,134 @@
+/**
+ * Emissão do boleto no banco a partir da cobrança já gravada (Bradesco 2b-2c). Regras puras, sem banco de dados:
+ *
+ * - Com o provedor de cobrança conectado, a cobrança nasce "emissao_agendada": nada vai ao banco na geração. O boleto
+ *   é registrado N dias antes do vencimento (padrão 20 — decisão do titular em 09/12/2026, para o 1º lembrete da régua,
+ *   15 dias antes, já levar o boleto), pela varredura `emissao_boletos` ou pelo botão «Emitir no banco».
+ * - Uma emissão por vez: a cobrança é reservada (`emissionClaimedAt`) antes da chamada ao banco. Reserva com mais de
+ *   5 minutos é de uma tentativa que morreu no meio — pode ter registrado o boleto —, então vira "em dúvida".
+ * - Em dúvida (`emissionUncertain`): nada é reenviado até alguém conferir no Net Empresa; outra tentativa pode cobrar
+ *   o cliente em dobro.
+ * - Recusa do banco (nada registrado): fica `emissionError`; a varredura tenta de novo no dia seguinte.
+ */
+import type { Billing } from "./types";
+import { addDaysKey } from "./readjustment";
+
+/** Dias antes do vencimento em que o boleto vai ao banco (decisão do titular, 09/12/2026). */
+export const DEFAULT_EMISSION_LEAD_DAYS = 20;
+export const MIN_EMISSION_LEAD_DAYS = 1;
+export const MAX_EMISSION_LEAD_DAYS = 60;
+/** Uma tentativa leva no máximo ~35 s (token + registro); reserva mais velha que isto é de tentativa que morreu. */
+export const EMISSION_LEASE_MS = 5 * 60_000;
+
+/** Prazo válido (inteiro de 1 a 60); qualquer outra coisa volta ao padrão de 20 dias. */
+export function normalizeEmissionLeadDays(value: unknown): number {
+  const n = typeof value === "number" ? value : typeof value === "string" && value.trim() ? Number(value) : NaN;
+  return Number.isInteger(n) && n >= MIN_EMISSION_LEAD_DAYS && n <= MAX_EMISSION_LEAD_DAYS ? n : DEFAULT_EMISSION_LEAD_DAYS;
+}
+
+/** A cobrança já tem boleto/PIX (registrado à mão ou devolvido pelo provedor) ou id no provedor. */
+export function billingHasBoleto(b: Partial<Pick<Billing, "boleto" | "pix" | "paymentUrl" | "externalId">>): boolean {
+  return Boolean(b.boleto?.linhaDigitavel || b.boleto?.nossoNumero || b.boleto?.pdfUrl || b.boleto?.codigoBarras || b.pix?.copiaECola || b.paymentUrl || b.externalId);
+}
+
+/** Dia (AAAA-MM-DD) em que o boleto vai ao banco: o vencimento (AAAA-MM-DD) menos N dias. */
+export function emissionDateKey(dueKey: string, leadDays: number): string {
+  return addDaysKey(dueKey, -leadDays);
+}
+
+/** A reserva ainda é de uma tentativa em andamento? */
+export function claimIsFresh(claimedAt: string | undefined, nowMs: number): boolean {
+  if (!claimedAt) return false;
+  const at = Date.parse(claimedAt);
+  return Number.isFinite(at) && nowMs - at < EMISSION_LEASE_MS;
+}
+
+/** Reserva velha: a tentativa morreu no meio e pode ter registrado o boleto. */
+export function claimIsStale(claimedAt: string | undefined, nowMs: number): boolean {
+  return Boolean(claimedAt) && !claimIsFresh(claimedAt, nowMs);
+}
+
+export type EmissionMode = "automatica" | "manual";
+
+export type EmissionView = Pick<Billing, "status" | "amount"> &
+  Partial<Pick<Billing, "chargeStatus" | "boleto" | "pix" | "paymentUrl" | "externalId" | "emissionClaimedAt" | "emissionUncertain">>;
+
+export const EMISSION_IN_PROGRESS = "O boleto desta cobrança está sendo registrado no banco agora: aguarde um instante e recarregue a tela";
+export const EMISSION_UNCERTAIN =
+  "A emissão anterior ficou em dúvida: confira no Net Empresa se o boleto existe. Se existir, registre-o com «Registrar boleto»; se não existir, use «Liberar nova emissão»";
+export const EMISSION_NEEDS_CHECK = "Confirme que conferiu no Net Empresa que não há boleto desta cobrança: ele pode ter sido emitido à mão";
+
+/**
+ * «Emitir no banco» numa cobrança fora da emissão agendada (a antiga "aguardando emissão manual") exige confirmar no
+ * Net Empresa que não há boleto: ele pode ter sido emitido à mão sem registro no INTEROS (boleto em dobro).
+ */
+export function manualEmissionNeedsCheck(b: Partial<Pick<Billing, "chargeStatus">>): boolean {
+  return b.chargeStatus !== "emissao_agendada";
+}
+
+/**
+ * Por que NÃO emitir agora (null = pode). `dueKey` e `today` em AAAA-MM-DD. A emissão automática só pega cobranças
+ * "emissao_agendada"; a manual também aceita as antigas "aguardando emissão manual", com a confirmação de que não há
+ * boleto no Net Empresa (`confirmedNoBoleto`). Reserva velha cai em "em andamento" aqui: quem reserva (o servidor) a
+ * transforma em dúvida antes de chegar a esta regra.
+ */
+export function emissionBlocker(b: EmissionView, opts: { today: string; dueKey: string; nowMs: number; mode: EmissionMode; confirmedNoBoleto?: boolean }): string | null {
+  if (b.status === "paga") return "Cobrança paga: não precisa de boleto";
+  if (b.status === "cancelada") return "Cobrança cancelada: não recebe boleto";
+  if (billingHasBoleto(b)) return "Esta cobrança já tem boleto";
+  if (b.emissionUncertain) return EMISSION_UNCERTAIN;
+  if (b.emissionClaimedAt) return EMISSION_IN_PROGRESS;
+  if (!(b.amount > 0)) return "Cobrança sem valor: não há boleto a emitir";
+  if (opts.dueKey < opts.today) return "O vencimento já passou: o banco não registra boleto vencido";
+  if (opts.mode === "automatica" && b.chargeStatus !== "emissao_agendada") return "Cobrança fora da emissão automática";
+  if (opts.mode === "manual" && b.chargeStatus !== undefined && b.chargeStatus !== "emissao_agendada" && b.chargeStatus !== "aguardando_emissao_manual") {
+    return "Esta cobrança não está aguardando boleto";
+  }
+  if (opts.mode === "manual" && manualEmissionNeedsCheck(b) && !opts.confirmedNoBoleto) return EMISSION_NEEDS_CHECK;
+  return null;
+}
+
+/** Situação da emissão no banco (para o badge). null = nada a acrescentar ao estado do boleto. */
+export type BankEmissionState = "agendada" | "emitindo" | "recusada" | "em_duvida" | "a_conferir";
+
+export const BANK_EMISSION_LABELS: Record<BankEmissionState, string> = {
+  agendada: "Boleto agendado",
+  emitindo: "Emitindo no banco",
+  recusada: "Banco recusou",
+  em_duvida: "Emissão em dúvida",
+  a_conferir: "Boleto a conferir",
+};
+
+export type BankEmissionView = Pick<Billing, "status"> &
+  Partial<Pick<Billing, "chargeStatus" | "boleto" | "pix" | "paymentUrl" | "externalId" | "emissionClaimedAt" | "emissionError" | "emissionUncertain" | "emissionProblems">>;
+
+/**
+ * Sem `nowMs` (tela: sem relógio na renderização), toda reserva conta como "emitindo" — reserva velha vira dúvida na
+ * próxima tentativa ou na varredura horária.
+ */
+export function bankEmissionState(b: BankEmissionView, nowMs?: number): BankEmissionState | null {
+  if (b.status === "paga" || b.status === "cancelada") return null;
+  if (b.emissionUncertain) return "em_duvida";
+  if (b.emissionProblems && b.emissionProblems.length > 0) return "a_conferir";
+  if (billingHasBoleto(b)) return null;
+  if (b.emissionClaimedAt) return nowMs === undefined || claimIsFresh(b.emissionClaimedAt, nowMs) ? "emitindo" : "em_duvida";
+  if (b.emissionError) return "recusada";
+  if (b.chargeStatus === "emissao_agendada") return "agendada";
+  return null;
+}
+
+/**
+ * A varredura tenta de novo uma recusa só no dia seguinte (o motivo costuma pedir correção de cadastro; o botão
+ * «Emitir no banco» tenta na hora depois de corrigir).
+ */
+export function retryDue(b: Partial<Pick<Billing, "emissionError" | "emissionErrorAt">>, today: string, dateKeyOf: (iso: string) => string): boolean {
+  if (!b.emissionError || !b.emissionErrorAt) return true;
+  return dateKeyOf(b.emissionErrorAt) < today;
+}
+
+/** Chave curta e estável de um texto (aviso único por mensagem de erro). */
+export function messageKey(text: string): string {
+  let h = 5381;
+  for (let i = 0; i < text.length; i++) h = ((h << 5) + h + text.charCodeAt(i)) >>> 0;
+  return h.toString(36);
+}

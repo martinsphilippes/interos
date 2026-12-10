@@ -60,7 +60,10 @@ export interface SweepReport {
 
 const SCHEDULE_ORDER: RuleSchedule[] = ["horaria", "diaria", "semanal"];
 
-/** Até quando, depois do início, as varreduras pesadas aplicam mudanças (a função do cron tem 60 s). */
+/**
+ * Até quando, depois do início, as varreduras pesadas começam trabalho novo. A rota do cron (e as telas que rodam a
+ * emissão de boletos) têm 300 s: o que já começou termina (uma emissão no banco) e as varreduras seguintes rodam.
+ */
 const RUN_DEADLINE_MS = 45_000;
 
 function effectiveSchedule(key: SweepKey, rules: AutomationRuleRecord[]): { schedule: RuleSchedule; ruleIds: string[] } {
@@ -118,7 +121,8 @@ export async function runSweeps(options: { only?: string[]; force?: boolean } = 
   const only = options.only && options.only.length > 0 ? new Set(options.only) : null;
   const now = new Date();
   const ranAt = now.toISOString();
-  // A rota do cron tem 60 s: as varreduras pesadas (reajustes) param de aplicar perto do fim e deixam o resto para amanhã.
+  // Prazo das varreduras pesadas (reajustes, emissão de boletos): perto dele param de começar trabalho e deixam o resto
+  // para a próxima rodada.
   const deadline = now.getTime() + RUN_DEADLINE_MS;
   const [state, rules] = await Promise.all([readState(), activeScheduledRules()]);
   const items: SweepReportItem[] = [];

@@ -29,6 +29,7 @@ import {
 import { isValidCnpj } from "@/domain/documents";
 import { BOLETO_SPECIES, SANDBOX_SUCCESS_EXAMPLE, splitBeneficiaryDocument, type BankCollectionSettings, type BankIssueTest } from "@/domain/bradesco-cobranca";
 import { SANDBOX_TITLE_EXAMPLES, titleStatusLabel, type BankTitlesTest, type TitleTestApi } from "@/domain/bradesco-titulos";
+import { DEFAULT_EMISSION_LEAD_DAYS, MAX_EMISSION_LEAD_DAYS, MIN_EMISSION_LEAD_DAYS } from "@/domain/billing-emission";
 import { formatCurrency, formatDateKey } from "@/lib/format";
 import { seal, unseal } from "@/server/integrations/vault";
 import { generateSelfSignedCertificate, readCertificate, type CertificateMaterial, type CertificateUpload } from "./certificate";
@@ -258,6 +259,8 @@ export interface CollectionSettingsInput {
   interestMonthPct: number;
   chargesFromDays: number;
   writeOffDays: number;
+  /** Dias antes do vencimento para registrar o boleto no banco (1 a 60); sem ele, 20. */
+  emissionLeadDays?: number;
 }
 
 const between = (n: number, min: number, max: number) => Number.isFinite(n) && n >= min && n <= max;
@@ -281,6 +284,10 @@ export async function saveBradescoCollectionSettings(input: CollectionSettingsIn
   if (!between(input.interestMonthPct, 0, 10)) throw new BusinessError("Juros entre 0% e 10% ao mês");
   if (!Number.isInteger(input.chargesFromDays) || !between(input.chargesFromDays, 1, 30)) throw new BusinessError("Encargos a partir de 1 a 30 dias após o vencimento");
   if (!Number.isInteger(input.writeOffDays) || !between(input.writeOffDays, 0, 365)) throw new BusinessError("Baixa automática entre 0 (a do contrato) e 365 dias");
+  const emissionLeadDays = input.emissionLeadDays ?? DEFAULT_EMISSION_LEAD_DAYS;
+  if (!Number.isInteger(emissionLeadDays) || !between(emissionLeadDays, MIN_EMISSION_LEAD_DAYS, MAX_EMISSION_LEAD_DAYS)) {
+    throw new BusinessError(`Registro no banco entre ${MIN_EMISSION_LEAD_DAYS} e ${MAX_EMISSION_LEAD_DAYS} dias antes do vencimento`);
+  }
   const collection: BankCollectionSettings = {
     beneficiaryDocument: document,
     agency: agency.padStart(4, "0"),
@@ -291,12 +298,13 @@ export async function saveBradescoCollectionSettings(input: CollectionSettingsIn
     interestMonthPct: input.interestMonthPct,
     chargesFromDays: input.chargesFromDays,
     writeOffDays: input.writeOffDays,
+    emissionLeadDays,
     updatedAt: nowIso(),
     updatedById: actor.id,
     updatedByName: actor.name,
   };
   await saveFields(environment, { collection });
-  await audit(actor, `${actor.name} atualizou os dados da cobrança do Bradesco (${environment})`, { environment, action: "dados_cobranca", wallet: input.wallet, species: input.species });
+  await audit(actor, `${actor.name} atualizou os dados da cobrança do Bradesco (${environment})`, { environment, action: "dados_cobranca", wallet: input.wallet, species: input.species, emissionLeadDays });
   return collection;
 }
 

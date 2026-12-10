@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { after } from "next/server";
 import { AlertTriangle, CalendarClock, UserX, Wallet } from "lucide-react";
 import { can, requireScreen } from "@/server/auth/session";
 import { resolveDataScope } from "@/server/auth/scope";
@@ -26,6 +27,12 @@ import { cn } from "@/lib/utils";
 export const metadata: Metadata = { title: "Contas a Receber" };
 
 /**
+ * A emissão de boletos no banco roda depois da resposta (after), dentro deste prazo: a rodada para de começar emissões
+ * 20 s depois do início, e a que já começou precisa terminar (ver src/server/finance/bank-emission.ts).
+ */
+export const maxDuration = 300;
+
+/**
  * Contas a receber: aging por faixa, por cliente, inadimplentes e faturado x recebido.
  * Acesso (catálogo): tela financeiro.contas-a-receber; seções Aging e totais / Faturado × recebido / Inadimplentes /
  * Por cliente (seção negada não é renderizada nem enviada); escopo pelos donos do contrato; valores sob
@@ -42,6 +49,8 @@ export default async function ReceivablesPage() {
     byClient: can(user, "financeiro.contas-a-receber.por-cliente.ver"),
   };
   await runDueSweeps(["regua_cobranca", "conciliacao_bancaria"]);
+  // Emissão de boletos no banco: depois da resposta (não atrasa a tela), só quando vencida pela frequência (1 h).
+  after(() => runDueSweeps(["emissao_boletos"]));
   const aging = await getReceivablesAging({ scope: await resolveDataScope(user, "financeiro.contas-a-receber"), hideValues: hidden });
   const canOperate = hasBillingActions(caps);
   const oldest = (c: (typeof aging.delinquents)[number]) => (c.oldestOverdue && !caps.billings.boletoView ? stripBoleto(c.oldestOverdue) : c.oldestOverdue);

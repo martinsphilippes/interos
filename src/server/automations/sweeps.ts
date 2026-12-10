@@ -478,6 +478,28 @@ async function conciliacaoBancaria(now: Date): Promise<SweepOutcome> {
   };
 }
 
+/** Emissão de boletos no banco (src/server/finance/bank-emission.ts): só com provedor conectado. */
+async function emissaoBoletos(now: Date, ctx?: SweepContext): Promise<SweepOutcome> {
+  const { runBankEmissions } = await import("@/server/finance/bank-emission");
+  const r = await runBankEmissions(now, { deadline: ctx?.deadline });
+  if (r.skipped) return { summary: `ignorada: ${r.reason}`, data: { ...r } };
+  const parts = [
+    `${r.due} na janela de ${r.leadDays} dia(s)`,
+    `${r.emitted} emitido(s)`,
+    r.toReview ? `${r.toReview} a conferir` : null,
+    r.refused ? `${r.refused} recusado(s) pelo banco` : null,
+    r.uncertain ? `${r.uncertain} em dúvida` : null,
+    r.staleClaims ? `${r.staleClaims} tentativa(s) interrompida(s) → dúvida` : null,
+    r.waitingRetry ? `${r.waitingRetry} recusado(s) hoje (tentam amanhã)` : null,
+    r.expired ? `${r.expired} vencido(s) sem boleto → emissão manual` : null,
+    r.inProgress ? `${r.inProgress} em andamento` : null,
+    r.leftForNextRun ? `${r.leftForNextRun} para a próxima rodada` : null,
+    `${r.scheduled} agendado(s)`,
+    r.errors.length ? `${r.errors.length} erro(s)` : null,
+  ];
+  return { summary: parts.filter(Boolean).join(" · "), data: { ...r, errors: r.errors.slice(0, 20) } };
+}
+
 /** Régua de cobrança (src/server/finance/regua.ts): desligada por padrão. */
 async function reguaCobranca(now: Date): Promise<SweepOutcome> {
   const { runBillingReminders } = await import("@/server/finance/regua");
@@ -566,6 +588,7 @@ export const SWEEPS: Record<SweepKey, SweepFn> = {
   contratos_alertas: contratosAlertas,
   comissoes,
   conciliacao_bancaria: conciliacaoBancaria,
+  emissao_boletos: emissaoBoletos,
   regua_cobranca: reguaCobranca,
   cobrancas_recorrentes: cobrancasRecorrentes,
   contas_recorrentes: contasRecorrentes,

@@ -63,6 +63,8 @@ import {
   pendencySchema,
   registerBoletoSchema,
   registerPaymentSchema,
+  releaseBankEmissionSchema,
+  emitBillingAtBankSchema,
   releaseSchema,
   resolvePendencySchema,
   reversePaymentSchema,
@@ -78,6 +80,7 @@ import {
   zodMessage,
 } from "./schemas";
 import { assertAmendmentAccess, assertBillingAccess, assertContractAccess, assertOpportunityContractAccess, canSeeContractValues } from "./access";
+import { emitBillingAtBank, releaseBankEmission, type EmissionOutcome } from "./bank-emission";
 
 type Failure = { ok: false; error: string };
 
@@ -460,6 +463,40 @@ export async function registerBoletoAction(input: unknown): Promise<ActionResult
     return { ok: true, data: { hasPdf: Boolean(billing.boleto?.pdfUrl) } };
   } catch (error) {
     return fail(error, "Não foi possível registrar o boleto");
+  }
+}
+
+/**
+ * «Emitir no banco» (Bradesco 2b-2c): registra agora o boleto da cobrança no provedor de cobrança conectado. Desfecho
+ * do banco (emitido, a conferir, recusado, em dúvida) volta como sucesso com o tipo — a tela mostra o que fazer; só
+ * "não pode emitir agora" vira erro.
+ */
+export async function emitBillingAtBankAction(input: unknown): Promise<ActionResult<{ kind: Exclude<EmissionOutcome["kind"], "bloqueado">; message: string; details: string[] }>> {
+  try {
+    const user = await requirePermission("financeiro.cobrancas.boleto.emitir");
+    const data = emitBillingAtBankSchema.parse(input);
+    const billing = await assertBillingAccess(user, data.billingId);
+    const out = await emitBillingAtBank(data.billingId, actorOf(user), { mode: "manual", confirmedNoBoleto: data.confirmed === true });
+    if (out.kind === "bloqueado") return { ok: false, error: out.message };
+    revalidateFinance(billing.clientId, billing.contractId);
+    const details = out.kind === "emitido" ? out.warnings : out.kind === "a_conferir" ? out.problems : [];
+    return { ok: true, data: { kind: out.kind, message: out.message, details } };
+  } catch (error) {
+    return fail(error, "Não foi possível emitir o boleto no banco");
+  }
+}
+
+/** «Liberar nova emissão»: a cobrança em dúvida volta para a emissão no banco (o boleto NÃO existe no Net Empresa). */
+export async function releaseBankEmissionAction(input: unknown): Promise<ActionResult<{ scheduled: boolean }>> {
+  try {
+    const user = await requirePermission("financeiro.cobrancas.boleto.emitir");
+    const data = releaseBankEmissionSchema.parse(input);
+    await assertBillingAccess(user, data.billingId);
+    const billing = await releaseBankEmission(data.billingId, actorOf(user));
+    revalidateFinance(billing.clientId, billing.contractId);
+    return { ok: true, data: { scheduled: billing.chargeStatus === "emissao_agendada" } };
+  } catch (error) {
+    return fail(error, "Não foi possível liberar a emissão");
   }
 }
 

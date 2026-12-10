@@ -96,8 +96,10 @@ Regras do motor (parametrizáveis em Financeiro › Comissões › Regras; nada 
 ## Cobrança: boleto, baixa, canais e régua (etapa 4)
 - **Boleto**: enquanto não há provedor de cobrança conectado (banco/Asaas/Iugu a definir), o boleto é emitido no
   banco/ERP e **registrado** na cobrança (linha digitável, nosso número, PDF, PIX). O sistema nunca simula emissão:
-  a cobrança fica "aguardando emissão manual" e mostra "Sem boleto" até o registro. Com provedor, a emissão passa a
-  ser automática na geração das cobranças e o cancelamento é espelhado.
+  a cobrança fica "aguardando emissão manual" e mostra "Sem boleto" até o registro. Com provedor, a cobrança nasce
+  "emissão agendada" e o boleto é registrado no banco automaticamente **20 dias antes do vencimento** (ajustável;
+  decisão do titular em 09/12/2026) — ou na hora, por «Emitir no banco» —, uma vez por cobrança; o cancelamento é
+  espelhado.
 - **Baixa**: registro manual com comprovante é o padrão; a baixa automática (webhook do provedor ou conciliação
   diária) só existe com provedor conectado e é deduplicada (o mesmo evento nunca baixa duas vezes). Tolerância:
   diferença ≤ R$ 1,00 (configurável) baixa como paga; abaixo disso a cobrança fica em aberto com pendência no

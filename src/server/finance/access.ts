@@ -18,6 +18,7 @@ import { can, type PermissionHolder } from "@/server/auth/permissions";
 import { BusinessError, PermissionError } from "@/server/auth/error-classes";
 import { resolveDataScope, scopeAllows, type DataScope } from "@/server/auth/scope";
 import type { FinanceCapabilities } from "@/components/finance/access-model";
+import { billingProviderConnected } from "@/server/integrations/billing-provider";
 
 /**
  * Quem opera o Financeiro (altera contratos e cobranças): equipe financeira, gestores, diretoria e admin — COM o
@@ -92,6 +93,8 @@ export function financeCapabilities(user: PermissionHolder): FinanceCapabilities
       generate: k("financeiro.cobrancas.gerar"),
       // Registrar boleto e dar baixa pedem o valor (linha digitável/valor pago): exigem "Visualizar valores".
       boletoCreate: k("financeiro.cobrancas.boleto.criar") && values,
+      // «Emitir no banco» / «Liberar nova emissão»: só com o provedor de cobrança conectado (Bradesco em produção).
+      bankEmit: k("financeiro.cobrancas.boleto.emitir") && values && billingProviderConnected(),
       boletoSend: k("financeiro.cobrancas.boleto.enviar") && k("financeiro.cobrancas.cobrar"),
       collect: k("financeiro.cobrancas.cobrar"),
       pay: k("financeiro.cobrancas.baixar") && values,

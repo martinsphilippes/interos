@@ -8,10 +8,13 @@ import "server-only";
  *
  * CONTRATO DO ADAPTADOR REAL (a implementar quando o provedor for definido — ver docs/arquitetura.md):
  *   createCharge(billing, client)  → POST no provedor; devolve { externalId, status, paymentUrl, boleto?, pix? }.
- *                                    Chamado por `generateBillings` (e pela extensão do plano) SÓ quando conectado.
+ *                                    Chamado SÓ pela emissão no banco (src/server/finance/bank-emission.ts), com a
+ *                                    cobrança já gravada e reservada: a geração das cobranças não fala com o provedor
+ *                                    (com ele conectado, a cobrança nasce "emissao_agendada").
  *                                    Recusa (nada criado): lança Error com o motivo. Sem saber se criou: lança
  *                                    ChargeUncertainError (não repetir sem conferir). Criou, mas a conferência do
  *                                    INTEROS falhou: devolve `problems`, sem os dados do boleto.
+ *   emissionLeadDays?()            → opcional: quantos dias antes do vencimento o boleto vai ao provedor (padrão 20).
  *   getChargeStatus(billing)       → GET do status; usado pela varredura `conciliacao_bancaria`.
  *   getChargeDetail?(billing)      → opcional: status + valor/data do pagamento (conciliação precisa; sem ele a
  *                                    conciliação usa o valor da cobrança e a data de hoje).
@@ -105,6 +108,8 @@ export interface CancelChargeResult {
 export interface BillingProvider {
   readonly name: string;
   createCharge(billing: Billing, client: Client): Promise<ChargeResult>;
+  /** Dias antes do vencimento em que o boleto vai ao provedor; sem ele, DEFAULT_EMISSION_LEAD_DAYS (20). */
+  emissionLeadDays?(): Promise<number>;
   getChargeStatus(billing: Billing): Promise<ChargeStatus>;
   getChargeDetail?(billing: Billing): Promise<ChargeDetail>;
   cancelCharge(billing: Billing): Promise<CancelChargeResult>;

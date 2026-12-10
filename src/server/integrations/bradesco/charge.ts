@@ -117,7 +117,20 @@ export async function registerBradescoCharge(input: BradescoChargeInput, deps: {
       `${reason} Não dá para saber se o boleto foi registrado: confira no Net Empresa pelo seu número ${request.seuNumero} (vencimento ${brDate(request.dueDate)}, ${formatCurrency(request.amountCents / 100)}) antes de emitir de novo.`,
     );
   }
-  return chargeFromRegistration(registration, request, input.settings, input.now);
+  // O banco registrou (há nosso número): uma falha inesperada na conferência nunca pode virar recusa — a emissão
+  // tentaria de novo e o cliente receberia boleto em dobro. Vira "a conferir", sem os dados do boleto.
+  try {
+    return chargeFromRegistration(registration, request, input.settings, input.now);
+  } catch (error) {
+    console.error("[bradesco] falha inesperada na conferência do boleto registrado", input.billing.id, error instanceof Error ? error.message : error);
+    return {
+      provider: BRADESCO_PROVIDER,
+      externalId: registration.nossoNumero,
+      status: "desconhecido",
+      problems: ["O INTEROS não conseguiu conferir o boleto registrado (falha inesperada na conferência)"],
+      instructions: `O boleto foi registrado no Bradesco (nosso número ${registration.nossoNumero}, seu número ${request.seuNumero}), mas a conferência do INTEROS falhou: não envie ao cliente. Confira no Net Empresa e, se estiver errado, peça a baixa do boleto.`,
+    };
+  }
 }
 
 /** Contrato de cobrança do ambiente de produção; fora dela, Error dizendo o que só funciona em produção. */

@@ -95,6 +95,10 @@ export function redactBilling<T extends Partial<Billing> & Pick<Billing, "amount
     ...(b.partialPaidAmount !== undefined ? { partialPaidAmount: 0 } : {}),
     ...(b.reversedPayments ? { reversedPayments: b.reversedPayments.map((r) => ({ ...r, paidAmount: 0 })) } : {}),
     ...(b.cancelReason ? { cancelReason: maskMoneyText(b.cancelReason) } : {}),
+    // Mensagens da emissão no banco (2b-2c) citam valor do boleto.
+    ...(b.emissionError ? { emissionError: maskMoneyText(b.emissionError) } : {}),
+    ...(b.emissionProblems ? { emissionProblems: b.emissionProblems.map((m) => maskMoneyText(m)) } : {}),
+    ...(b.emissionWarnings ? { emissionWarnings: b.emissionWarnings.map((m) => maskMoneyText(m)) } : {}),
     ...(b.boleto ? { boleto: { ...b.boleto, linhaDigitavel: restricted(b.boleto.linhaDigitavel), codigoBarras: restricted(b.boleto.codigoBarras) } } : {}),
     ...(b.pix ? { pix: { ...b.pix, copiaECola: restricted(b.pix.copiaECola) } } : {}),
   };
@@ -110,11 +114,15 @@ function restricted(value: string | undefined): string | undefined {
  * Cobrança sem a seção "Boleto / PIX" (`financeiro.cobrancas.boleto.ver`): os dados do boleto/PIX não saem do
  * servidor; fica só o marcador de emissão (a interface esconde o badge e os diálogos de boleto).
  */
-export function stripBoleto<T extends Partial<Pick<Billing, "boleto" | "pix" | "paymentUrl">>>(b: T): T {
+export function stripBoleto<T extends Partial<Pick<Billing, "boleto" | "pix" | "paymentUrl" | "emissionError" | "emissionProblems" | "emissionWarnings">>>(b: T): T {
   return {
     ...b,
     boleto: b.boleto ? { nossoNumero: RESTRICTED_CODE } : undefined,
     pix: b.pix ? { copiaECola: RESTRICTED_CODE } : undefined,
     paymentUrl: b.paymentUrl ? RESTRICTED_CODE : undefined,
+    // Emissão no banco (2b-2c): fica só a marca (o estado), sem o texto do banco.
+    emissionError: b.emissionError ? RESTRICTED_CODE : undefined,
+    emissionProblems: b.emissionProblems ? [RESTRICTED_CODE] : undefined,
+    emissionWarnings: undefined,
   };
 }
