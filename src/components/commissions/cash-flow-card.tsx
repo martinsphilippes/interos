@@ -33,12 +33,15 @@ export function CashFlowCard({ cashFlow, className }: { cashFlow: PayablesWorksp
   const total = cashFlow.months.reduce((s, m) => s + m.net, 0) + cashFlow.overdue.net;
   return (
     <Card className={className} data-testid="cash-flow">
-      <CardHeader className="flex-row items-start justify-between gap-3">
-        <div>
+      {/* No celular o saldo desce para baixo do título (ao lado, ele espremia o título em 3 linhas). */}
+      <CardHeader className="gap-2 sm:flex-row sm:items-start sm:justify-between sm:gap-3">
+        <div className="min-w-0">
           <CardTitle>Fluxo de caixa simplificado</CardTitle>
           <CardDescription>Cobranças em aberto (a receber) e títulos em aberto (a pagar) por mês de vencimento, mais o que já está em atraso. Só o que está no sistema: nada é projetado.</CardDescription>
         </div>
-        <p className={cn("shrink-0 text-right text-sm font-semibold tabular-nums", total >= 0 ? "text-success-fg" : "text-danger-fg")}>Saldo do período {formatCurrency(total)}</p>
+        <p className={cn("text-sm font-semibold tabular-nums sm:max-w-[45%] sm:shrink-0 sm:text-right", total >= 0 ? "text-success-fg" : "text-danger-fg")}>
+          Saldo do período <span className="whitespace-nowrap">{formatCurrency(total)}</span>
+        </p>
       </CardHeader>
       <CardContent className="grid grid-cols-1 gap-3 pt-0 sm:grid-cols-2 xl:grid-cols-4">
         <Cell m={cashFlow.overdue} overdue />

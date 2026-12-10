@@ -44,7 +44,7 @@ export function CommissionsTable({ rows, selectedId, showSeller }: { rows: Commi
                 <span className="truncate font-medium">{r.clientName}</span>
                 <span className="shrink-0 font-semibold tabular-nums">{formatCurrency(r.amount)}</span>
               </span>
-              <span className="truncate text-xs text-muted">
+              <span className="line-clamp-2 text-xs text-muted">
                 {r.code} · {r.slotLabel} · {r.productName}
                 {showSeller ? ` · ${r.userName}` : ""}
               </span>
@@ -57,13 +57,14 @@ export function CommissionsTable({ rows, selectedId, showSeller }: { rows: Commi
         ))}
       </ul>
       <div className="hidden md:block">
-        <Table className="min-w-[640px]">
+        {/* Colunas pela largura da lista (container query): com o painel da comissão aberto ela fica com ≈700px. */}
+        <Table wrapperClassName="@container" className="min-w-[600px]">
           <TableHeader>
             <TableRow>
               <TableHead>Comissão</TableHead>
               <TableHead>Cliente / contrato</TableHead>
-              {showSeller ? <TableHead className="hidden 2xl:table-cell">Vendedor</TableHead> : null}
-              <TableHead className="hidden 2xl:table-cell">Competência</TableHead>
+              {showSeller ? <TableHead className="hidden @5xl:table-cell">Vendedor</TableHead> : null}
+              <TableHead className="hidden @5xl:table-cell">Competência</TableHead>
               <TableHead className="text-right">Base</TableHead>
               <TableHead className="text-right">Valor</TableHead>
               <TableHead>Situação</TableHead>
@@ -89,16 +90,17 @@ export function CommissionsTable({ rows, selectedId, showSeller }: { rows: Commi
                     {COMMISSION_REVENUE_LABELS[r.revenueType]} · {r.slotLabel}
                   </span>
                 </TableCell>
-                <TableCell className="max-w-[220px]">
+                {/* Ocupa o espaço que sobra (w-full + max-w-0): a segunda linha corta só quando a lista é estreita. */}
+                <TableCell className="w-full max-w-0">
                   <span className="block truncate">{r.clientName}</span>
                   <span className="block truncate text-xs text-muted">
                     {[r.contractNumber, r.productName].filter(Boolean).join(" · ")}
-                    {showSeller ? <span className="2xl:hidden"> · {r.userName}</span> : null}
-                    <span className="2xl:hidden"> · {formatCompetence(r.competence)}</span>
+                    {showSeller ? <span className="@5xl:hidden"> · {r.userName}</span> : null}
+                    <span className="@5xl:hidden"> · {formatCompetence(r.competence)}</span>
                   </span>
                 </TableCell>
-                {showSeller ? <TableCell className="hidden whitespace-nowrap text-sm 2xl:table-cell">{r.userName}</TableCell> : null}
-                <TableCell className="hidden whitespace-nowrap text-sm 2xl:table-cell">{formatCompetence(r.competence)}</TableCell>
+                {showSeller ? <TableCell className="hidden whitespace-nowrap text-sm @5xl:table-cell">{r.userName}</TableCell> : null}
+                <TableCell className="hidden whitespace-nowrap text-sm @5xl:table-cell">{formatCompetence(r.competence)}</TableCell>
                 <TableCell className="whitespace-nowrap text-right tabular-nums text-muted">{formatCurrency(r.baseAmount)}</TableCell>
                 <TableCell className="whitespace-nowrap text-right font-semibold tabular-nums">{formatCurrency(r.amount)}</TableCell>
                 <TableCell>

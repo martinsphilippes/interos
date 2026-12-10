@@ -223,9 +223,12 @@ function CreateAmendmentDialog({ contract, products, indices, onClose }: { contr
 
   return (
     <Dialog open onOpenChange={(o) => !o && !pending && onClose()}>
-      <DialogContent size="lg">
+      {/* Larga (xl) para a tabela de itens caber no iPad e no computador; no celular os itens viram cartões. */}
+      <DialogContent size="xl">
         <DialogHeader>
-          <DialogTitle>Criar aditivo — contrato {contract.number}</DialogTitle>
+          <DialogTitle>
+            Criar aditivo — contrato <span className="whitespace-nowrap">{contract.number}</span>
+          </DialogTitle>
           <DialogDescription>O servidor calcula o antes/depois e registra cada mudança (de → para). O contrato original fica preservado como versão anterior.</DialogDescription>
         </DialogHeader>
         <DialogBody className="flex flex-col gap-4">
@@ -240,8 +243,9 @@ function CreateAmendmentDialog({ contract, products, indices, onClose }: { contr
             aria-label="O que muda"
           />
           {withItems ? (
-            <section className="-mx-4 md:-mx-6">
-              <h4 className="mb-2 px-4 text-sm font-semibold md:px-6">Itens depois do aditivo</h4>
+            // Sai do recuo do corpo da janela (px-5) para a tabela usar a largura toda; o editor recua os cartões.
+            <section className="-mx-5">
+              <h4 className="mb-2 px-5 text-sm font-semibold">Itens depois do aditivo</h4>
               <ContractItemsEditor rows={rows} onChange={setRows} products={products} items={contract.items} editing />
             </section>
           ) : null}

@@ -170,21 +170,24 @@ export function ContractsWorkspaceTable({ rows, selectedId }: { rows: WorkspaceR
       </ul>
 
       <div className="hidden md:block">
-        {/* Com o painel lateral (xl) a tabela fica estreita: até 2xl produto/responsável vão para baixo do cliente,
-            o vencimento para baixo do valor e WhatsApp/Ligar para o menu da linha. */}
-        <Table className="min-w-[640px]">
+        {/*
+          Colunas pela largura da lista (container query), não pela da tela: com o painel lateral do contrato a lista
+          fica com ≈700px até em telas largas. Enquanto não cabem, produto/responsável vão para baixo do cliente, o
+          vencimento para baixo do valor e WhatsApp/Ligar para o menu da linha; o menu fica fixo à direita.
+        */}
+        <Table stickyEnd wrapperClassName="@container" className="min-w-[680px]">
           <TableHeader>
             <TableRow>
               <TableHead>Contrato</TableHead>
               <TableHead>Cliente</TableHead>
-              <TableHead className="hidden 2xl:table-cell">Produto principal</TableHead>
+              <TableHead className="hidden @6xl:table-cell">Produto principal</TableHead>
               <TableHead className="text-right">Valor</TableHead>
-              <TableHead className="hidden 2xl:table-cell">Vencimento</TableHead>
+              <TableHead className="hidden @6xl:table-cell">Vencimento</TableHead>
               <TableHead>Assinatura</TableHead>
               <TableHead>Financeiro</TableHead>
-              <TableHead className="hidden 2xl:table-cell">Responsável</TableHead>
-              <TableHead className="w-12 text-right">
-                <span className="sr-only 2xl:not-sr-only">Ações</span>
+              <TableHead className="hidden @6xl:table-cell">Responsável</TableHead>
+              <TableHead sticky="end" className="w-12 text-right">
+                <span className="sr-only @6xl:not-sr-only">Ações</span>
               </TableHead>
             </TableRow>
           </TableHeader>
@@ -216,20 +219,21 @@ export function ContractsWorkspaceTable({ rows, selectedId }: { rows: WorkspaceR
                     ) : null}
                   </span>
                 </TableCell>
-                <TableCell className="max-w-[150px] 2xl:max-w-[220px]">
+                {/* O cliente ocupa o espaço que sobra (w-full + max-w-0): nunca empurra a tabela para fora do cartão. */}
+                <TableCell className="w-full max-w-0">
                   <span className="block truncate">{r.clientName}</span>
-                  <span className="block truncate text-xs text-muted 2xl:hidden">
+                  <span className="block truncate text-xs text-muted @6xl:hidden">
                     {r.productName}
                     {r.extraProducts > 0 ? ` +${r.extraProducts}` : ""}
                     {r.ownerName ? ` · ${r.ownerName}` : ""}
                   </span>
                   {r.pendingReason ? (
-                    <span className="block truncate text-xs text-danger-fg" title={r.pendingReason}>
+                    <span className="line-clamp-2 text-xs text-danger-fg" title={r.pendingReason}>
                       {r.pendingReason}
                     </span>
                   ) : null}
                 </TableCell>
-                <TableCell className="hidden max-w-[180px] 2xl:table-cell">
+                <TableCell className="hidden max-w-[180px] @6xl:table-cell">
                   <span className="block truncate">{r.productName}</span>
                   {r.extraProducts > 0 ? <span className="text-xs text-muted">+{r.extraProducts} item(ns)</span> : null}
                 </TableCell>
@@ -237,16 +241,17 @@ export function ContractsWorkspaceTable({ rows, selectedId }: { rows: WorkspaceR
                   {money(r.amount, hidden)}
                   <span className="text-xs text-muted">{r.amountKind === "mensal" && !hidden ? "/mês" : ""}</span>
                   {r.amountKind === "unico" ? <span className="block text-xs text-muted">valor único</span> : null}
-                  <span className="block text-xs text-muted 2xl:hidden">vence {dueText(r, true)}</span>
+                  <span className="block text-xs text-muted @6xl:hidden">vence {dueText(r, true)}</span>
                 </TableCell>
-                <TableCell className="hidden whitespace-nowrap tabular-nums 2xl:table-cell">{dueText(r)}</TableCell>
+                <TableCell className="hidden whitespace-nowrap tabular-nums @6xl:table-cell">{dueText(r)}</TableCell>
                 <TableCell className="whitespace-nowrap">
                   <span className="inline-flex items-center gap-1">
                     <SignatureBadge row={r} />
+                    {/* Atalho do documento só com espaço; o menu da linha também tem "Ver documento". */}
                     <Link
                       href={contractDocumentPath(r.id)}
                       onClick={(e) => e.stopPropagation()}
-                      className="relative z-10 inline-flex size-6 items-center justify-center rounded-md text-muted hover:bg-surface-hover hover:text-foreground"
+                      className="relative z-10 hidden size-6 items-center justify-center rounded-md text-muted hover:bg-surface-hover hover:text-foreground @3xl:inline-flex"
                       aria-label={`Documento do contrato ${r.number}`}
                       title="Ver documento do contrato"
                     >
@@ -259,10 +264,10 @@ export function ContractsWorkspaceTable({ rows, selectedId }: { rows: WorkspaceR
                     {BILLING_STATE[r.billingState].label}
                   </Badge>
                 </TableCell>
-                <TableCell className="hidden whitespace-nowrap text-sm 2xl:table-cell">{r.ownerName ?? <span className="text-muted-light">—</span>}</TableCell>
-                <TableCell>
+                <TableCell className="hidden whitespace-nowrap text-sm @6xl:table-cell">{r.ownerName ?? <span className="text-muted-light">—</span>}</TableCell>
+                <TableCell sticky="end">
                   <div className="flex items-center justify-end gap-0.5">
-                    <ContactActions row={r} className="hidden 2xl:flex" />
+                    <ContactActions row={r} className="hidden @6xl:flex" />
                     <RowMenu row={r} onSelect={() => select(r.id)} />
                   </div>
                 </TableCell>

@@ -42,22 +42,25 @@ export function PayablesTable({ rows, selectedId }: { rows: PayableRow[]; select
                 <span className={cn("shrink-0 font-semibold tabular-nums", r.amount < 0 && "text-danger-fg")}>{formatCurrency(r.amount)}</span>
               </span>
               <span className="truncate text-xs text-muted">
-                {r.code} · {payableCategoryLabel(r.category)}{r.installments ? ` · ${r.installment}/${r.installments}` : ""}{r.recurring ? " · recorrente" : ""} · vence {formatDate(r.dueDate)}
+                {r.code} · {payableCategoryLabel(r.category)}{r.installments ? ` · ${r.installment}/${r.installments}` : ""}{r.recurring ? " · recorrente" : ""}
               </span>
+              {/* O vencimento fica ao lado da situação: no fim da linha de cima ele era cortado. */}
               <span className="flex flex-wrap items-center gap-1.5">
                 <PayableStatusBadge status={r.status} overdue={r.overdue} />
+                <span className={cn("whitespace-nowrap text-xs", r.overdue ? "text-danger-fg" : "text-muted")}>vence {formatDate(r.dueDate)}</span>
               </span>
             </button>
           </li>
         ))}
       </ul>
       <div className="hidden md:block">
-        <Table className="min-w-[640px]">
+        {/* Colunas pela largura da lista (container query): com o painel do título aberto ela fica com ≈700px. */}
+        <Table wrapperClassName="@container" className="min-w-[600px]">
           <TableHeader>
             <TableRow>
               <TableHead>Título</TableHead>
               <TableHead>Credor / descrição</TableHead>
-              <TableHead className="hidden 2xl:table-cell">Competência</TableHead>
+              <TableHead className="hidden @4xl:table-cell">Competência</TableHead>
               <TableHead>Vencimento</TableHead>
               <TableHead className="text-right">Valor</TableHead>
               <TableHead>Situação</TableHead>
@@ -85,13 +88,14 @@ export function PayablesTable({ rows, selectedId }: { rows: PayableRow[]; select
                     {r.recurring ? " · recorrente" : ""}
                   </span>
                 </TableCell>
-                <TableCell className="max-w-[260px]">
+                {/* Ocupa o espaço que sobra (w-full + max-w-0): a descrição corta só quando a lista é estreita. */}
+                <TableCell className="w-full max-w-0">
                   <span className="block truncate">{r.creditorName}</span>
                   <span className="block truncate text-xs text-muted" title={r.description}>
                     {r.description}
                   </span>
                 </TableCell>
-                <TableCell className="hidden whitespace-nowrap text-sm 2xl:table-cell">{formatCompetence(r.competence)}</TableCell>
+                <TableCell className="hidden whitespace-nowrap text-sm @4xl:table-cell">{formatCompetence(r.competence)}</TableCell>
                 <TableCell className={cn("whitespace-nowrap tabular-nums", r.overdue && "text-danger-fg")}>{formatDate(r.dueDate)}</TableCell>
                 <TableCell className={cn("whitespace-nowrap text-right font-semibold tabular-nums", r.amount < 0 && "text-danger-fg")}>{formatCurrency(r.amount)}</TableCell>
                 <TableCell>
