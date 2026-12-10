@@ -244,14 +244,46 @@
   input::-webkit-date-and-time-value {
     text-align: left;
   }
-  /* Autofill do navegador sem fundo amarelo/branco. */
-  input:-webkit-autofill,
-  input:-webkit-autofill:hover,
-  input:-webkit-autofill:focus {
+  /*
+   * Preenchimento automático e senha forte do navegador com as cores do tema. O navegador pinta o campo de amarelo
+   * claro e o texto de preto com !important, que não dá para trocar; no Safari são quatro estados (preenchido, senha
+   * forte sugerida, senha forte visível e senha oculta). Então uma sombra interna pinta o fundo do tema por cima do
+   * amarelo e -webkit-text-fill-color dá a cor do texto (herdada também pelo rótulo "Senha forte" do Safari).
+   * A sombra leva !important e repete as sombras do Tailwind: sem isso, o anel de foco (camada utilities) trocava a
+   * sombra, o amarelo voltava e o texto claro ficava ilegível sobre ele. Cada pseudo-classe do Safari fica numa regra
+   * própria, porque um seletor desconhecido derruba a regra inteira nos outros navegadores.
+   */
+  input:-webkit-autofill {
     -webkit-text-fill-color: var(--color-foreground);
-    -webkit-box-shadow: 0 0 0 1000px var(--color-surface-muted) inset;
     caret-color: var(--color-foreground);
-    transition: background-color 9999s ease-out 0s;
+    box-shadow:
+      var(--tw-inset-shadow, 0 0 #0000), var(--tw-inset-ring-shadow, 0 0 #0000), var(--tw-ring-offset-shadow, 0 0 #0000),
+      var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow, 0 0 #0000), inset 0 0 0 1000px var(--color-surface-muted) !important;
+  }
+  input:-webkit-autofill-strong-password {
+    -webkit-text-fill-color: var(--color-foreground);
+    caret-color: var(--color-foreground);
+    box-shadow:
+      var(--tw-inset-shadow, 0 0 #0000), var(--tw-inset-ring-shadow, 0 0 #0000), var(--tw-ring-offset-shadow, 0 0 #0000),
+      var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow, 0 0 #0000), inset 0 0 0 1000px var(--color-surface-muted) !important;
+  }
+  input:-webkit-autofill-strong-password-viewable {
+    -webkit-text-fill-color: var(--color-foreground);
+    caret-color: var(--color-foreground);
+    box-shadow:
+      var(--tw-inset-shadow, 0 0 #0000), var(--tw-inset-ring-shadow, 0 0 #0000), var(--tw-ring-offset-shadow, 0 0 #0000),
+      var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow, 0 0 #0000), inset 0 0 0 1000px var(--color-surface-muted) !important;
+  }
+  input:-webkit-autofill-and-obscured {
+    -webkit-text-fill-color: var(--color-foreground);
+    caret-color: var(--color-foreground);
+    box-shadow:
+      var(--tw-inset-shadow, 0 0 #0000), var(--tw-inset-ring-shadow, 0 0 #0000), var(--tw-ring-offset-shadow, 0 0 #0000),
+      var(--tw-ring-shadow, 0 0 #0000), var(--tw-shadow, 0 0 #0000), inset 0 0 0 1000px var(--color-surface-muted) !important;
+  }
+  /* Rótulo "Senha forte" do Safari um tom abaixo da senha, como no original (lá é preto 80% sobre o amarelo). */
+  input::-webkit-strong-password-auto-fill-button {
+    -webkit-text-fill-color: var(--color-muted);
   }
 }
 
