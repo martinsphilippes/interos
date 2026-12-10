@@ -11,6 +11,7 @@ import { cn } from "@/lib/utils";
 import { PageContainer } from "@/components/layout/page-container";
 import { KpiStrip } from "@/components/ui/kpi-strip";
 import { PageHeader } from "@/components/ui/page-header";
+import { ScrollRow } from "@/components/ui/scroll-row";
 import { StatCard } from "@/components/ui/stat-card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -124,24 +125,27 @@ export default async function StockPage({ searchParams }: { searchParams: Search
         </p>
       ) : null}
 
-      <nav aria-label="Estoque" className="mb-5 flex max-w-full items-center gap-1 overflow-x-auto border-b border-border scrollbar-none">
-        {visible.map((x) => {
-          const active = x.key === tab;
-          return (
-            <Link
-              key={x.key}
-              href={`/estoque?aba=${x.key}`}
-              aria-current={active ? "page" : undefined}
-              className={cn(
-                "-mb-px inline-flex min-h-[44px] shrink-0 items-center gap-1.5 whitespace-nowrap border-b-2 px-3 text-sm font-medium transition-colors md:min-h-[40px] [&_svg]:size-4",
-                active ? "border-brand text-brand-fg" : "border-transparent text-muted hover:text-foreground",
-              )}
-            >
-              {x.icon}
-              {x.label}
-            </Link>
-          );
-        })}
+      {/* Abas que rolam de lado no celular, com a borda esmaecida e a aba atual sempre à vista. */}
+      <nav aria-label="Estoque" className="mb-5">
+        <ScrollRow className="max-w-full items-center gap-1 border-b border-border">
+          {visible.map((x) => {
+            const active = x.key === tab;
+            return (
+              <Link
+                key={x.key}
+                href={`/estoque?aba=${x.key}`}
+                aria-current={active ? "page" : undefined}
+                className={cn(
+                  "-mb-px inline-flex min-h-[44px] shrink-0 items-center gap-1.5 whitespace-nowrap border-b-2 px-3 text-sm font-medium transition-colors md:min-h-[40px] [&_svg]:size-4",
+                  active ? "border-brand text-brand-fg" : "border-transparent text-muted hover:text-foreground",
+                )}
+              >
+                {x.icon}
+                {x.label}
+              </Link>
+            );
+          })}
+        </ScrollRow>
       </nav>
 
       {tab === "itens" ? <StockItemList rows={overview.items} products={products} can={caps} focusId={itemFilter} /> : null}

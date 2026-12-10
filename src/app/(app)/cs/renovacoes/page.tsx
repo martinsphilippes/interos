@@ -12,6 +12,7 @@ import { PageContainer } from "@/components/layout/page-container";
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
+import { KpiStrip } from "@/components/ui/kpi-strip";
 import { PageHeader } from "@/components/ui/page-header";
 import { SectionTitle } from "@/components/ui/section-title";
 import { StatCard } from "@/components/ui/stat-card";
@@ -39,6 +40,11 @@ function StatusBadge({ status }: { status: RenewalRow["status"] }) {
   );
 }
 
+/** Coluna Negociação: as notas da renovação ou, sem notas, a situação da janela de negociação. */
+function negotiationText(r: RenewalRow): string {
+  return r.notes ?? (r.windowOpen ? "Janela de negociação aberta" : "Janela ainda não aberta");
+}
+
 /**
  * Renovações: abertas (com ações), contratos vencendo sem renovação e encerradas nos últimos 90 dias. Tela
  * cs.renovacoes; as listas respeitam o escopo efetivo e cada ação (negociar, renovar, perder, criar) segue a
@@ -63,13 +69,14 @@ export default async function RenewalsPage() {
         breadcrumbs={[{ label: "Customer Success", href: links.portfolio ? "/cs" : undefined }, { label: "Renovações" }]}
       />
 
-      <div className="mb-6 grid grid-cols-2 gap-3 md:grid-cols-5">
+      {/* Rótulos curtos (o período vai na dica) para caberem nos cards estreitos de 5 por linha. */}
+      <KpiStrip columns={5} className="mb-6">
         <StatCard label="Renovações abertas" value={formatNumber(totals.openCount)} icon={<RefreshCw />} tone="info" hint={`${formatCurrency(totals.openMrr)}/mês em jogo`} compact />
         <StatCard label="Vencendo em 60 dias" value={formatNumber(totals.in60)} icon={<CalendarClock />} tone={totals.in60 > 0 ? "warning" : "neutral"} compact />
         <StatCard label="Em negociação" value={formatNumber(totals.negotiating)} icon={<Handshake />} tone="info" compact />
-        <StatCard label="MRR renovado (90 dias)" value={formatCurrency(totals.renewedMrr90)} icon={<CircleDollarSign />} tone="success" compact />
-        <StatCard label="MRR perdido (90 dias)" value={formatCurrency(totals.lostMrr90)} icon={<TrendingDown />} tone={totals.lostMrr90 > 0 ? "danger" : "success"} href={links.churn ? "/cs/churn" : undefined} compact />
-      </div>
+        <StatCard label="MRR renovado" value={formatCurrency(totals.renewedMrr90)} icon={<CircleDollarSign />} tone="success" hint="Últimos 90 dias" compact />
+        <StatCard label="MRR perdido" value={formatCurrency(totals.lostMrr90)} icon={<TrendingDown />} tone={totals.lostMrr90 > 0 ? "danger" : "success"} href={links.churn ? "/cs/churn" : undefined} hint="Últimos 90 dias" compact />
+      </KpiStrip>
 
       <section className="mb-8">
         <SectionTitle title="Renovações abertas" count={data.open.length} />
@@ -80,54 +87,64 @@ export default async function RenewalsPage() {
         ) : (
           <>
             <Card className="hidden overflow-hidden md:block">
-              <Table className="min-w-[1200px]">
+              {/*
+               * Contrato na segunda linha do cliente e "restam" embaixo do vencimento; ações fixas à direita ("Renovar"
+               * + menu). iPad em pé: cliente, MRR, vencimento, status e ações; iPad deitado: + risco; computador: +
+               * responsável e negociação (antes disso, as notas da negociação aparecem embaixo do status).
+               */}
+              <Table stickyEnd={hasActions}>
                 <TableHeader>
                   <TableRow>
                     <TableHead>Cliente</TableHead>
-                    <TableHead>Contrato</TableHead>
                     <TableHead className="text-right">MRR</TableHead>
                     <TableHead>Vencimento</TableHead>
-                    <TableHead>Restam</TableHead>
-                    <TableHead>Risco</TableHead>
-                    <TableHead>Responsável</TableHead>
+                    <TableHead className="hidden lg:table-cell">Risco</TableHead>
+                    <TableHead className="hidden xl:table-cell">Responsável</TableHead>
                     <TableHead>Status</TableHead>
-                    <TableHead>Negociação</TableHead>
-                    {hasActions ? <TableHead className="text-right">Ações</TableHead> : null}
+                    <TableHead className="hidden xl:table-cell">Negociação</TableHead>
+                    {hasActions ? (
+                      <TableHead sticky="end" className="text-right">
+                        Ações
+                      </TableHead>
+                    ) : null}
                   </TableRow>
                 </TableHeader>
                 <TableBody>
                   {data.open.map((r) => (
                     <TableRow key={r.id}>
-                      <TableCell className="font-medium">
-                        <ClientLink clientId={r.clientId} tradeName={r.tradeName} show={links.client} className="hover:text-brand hover:underline" />
+                      <TableCell className="min-w-[9rem]">
+                        <ClientLink clientId={r.clientId} tradeName={r.tradeName} show={links.client} className="font-medium hover:text-brand hover:underline" />
+                        <div className="mt-0.5 whitespace-nowrap text-xs">
+                          {links.contracts ? (
+                            <Link href={`/financeiro/contratos?contrato=${r.contractId}`} className="text-muted hover:underline">
+                              {r.contractNumber}
+                            </Link>
+                          ) : (
+                            <span className="text-muted">{r.contractNumber}</span>
+                          )}
+                        </div>
                       </TableCell>
+                      <TableCell className="whitespace-nowrap text-right tabular-nums">{formatCurrency(r.mrr)}</TableCell>
                       <TableCell>
-                        {links.contracts ? (
-                          <Link href={`/financeiro/contratos?contrato=${r.contractId}`} className="text-sm text-muted hover:underline">
-                            {r.contractNumber}
-                          </Link>
-                        ) : (
-                          <span className="text-sm text-muted">{r.contractNumber}</span>
-                        )}
+                        <span className="block whitespace-nowrap">{formatDate(r.dueDate)}</span>
+                        <span className="mt-1 block">
+                          <DaysLeftBadge days={r.daysLeft} />
+                        </span>
                       </TableCell>
-                      <TableCell className="text-right tabular-nums">{formatCurrency(r.mrr)}</TableCell>
-                      <TableCell className="whitespace-nowrap">{formatDate(r.dueDate)}</TableCell>
-                      <TableCell>
-                        <DaysLeftBadge days={r.daysLeft} />
+                      <TableCell className="hidden lg:table-cell">
+                        <HealthIndicator score={r.healthScore} level={r.healthLevel} showLabel className="whitespace-nowrap" />
                       </TableCell>
-                      <TableCell>
-                        <HealthIndicator score={r.healthScore} level={r.healthLevel} showLabel />
-                      </TableCell>
-                      <TableCell>
+                      <TableCell className="hidden xl:table-cell">
                         <OwnerCell owner={r.owner} />
                       </TableCell>
                       <TableCell>
                         <StatusBadge status={r.status} />
+                        <p className="mt-1 max-w-[240px] text-xs text-muted xl:hidden">{negotiationText(r)}</p>
                       </TableCell>
-                      <TableCell className="max-w-[240px] text-sm text-muted">{r.notes ?? (r.windowOpen ? "Janela de negociação aberta" : "Janela ainda não aberta")}</TableCell>
+                      <TableCell className="hidden min-w-[10rem] max-w-[240px] text-sm text-muted xl:table-cell">{negotiationText(r)}</TableCell>
                       {hasActions ? (
-                        <TableCell>
-                          <RenewalActions renewalId={r.id} status={r.status} tradeName={r.tradeName} contractNumber={r.contractNumber} dueDate={r.dueDate} mrr={r.mrr} indices={indices} capabilities={actionCaps} />
+                        <TableCell sticky="end">
+                          <RenewalActions compact renewalId={r.id} status={r.status} tradeName={r.tradeName} contractNumber={r.contractNumber} dueDate={r.dueDate} mrr={r.mrr} indices={indices} capabilities={actionCaps} />
                         </TableCell>
                       ) : null}
                     </TableRow>
@@ -144,7 +161,7 @@ export default async function RenewalsPage() {
                       <StatusBadge status={r.status} />
                     </div>
                     <p className="text-sm text-muted">
-                      {r.contractNumber} · {formatCurrency(r.mrr)}/mês · vence {formatDate(r.dueDate)}
+                      <span className="whitespace-nowrap">{r.contractNumber}</span> · {formatCurrency(r.mrr)}/mês · vence {formatDate(r.dueDate)}
                     </p>
                     <div className="flex flex-wrap items-center gap-2">
                       <DaysLeftBadge days={r.daysLeft} />
@@ -173,7 +190,7 @@ export default async function RenewalsPage() {
                     <div className="min-w-0">
                       <ClientLink clientId={c.clientId} tradeName={c.tradeName} show={links.client} className="text-sm font-medium hover:underline" />
                       <p className="text-xs text-muted">
-                        {c.contractNumber} · {formatCurrency(c.mrr)}/mês · vence {formatDate(c.endDate)}
+                        <span className="whitespace-nowrap">{c.contractNumber}</span> · {formatCurrency(c.mrr)}/mês · vence {formatDate(c.endDate)}
                       </p>
                     </div>
                     <div className="flex items-center gap-2">
@@ -200,7 +217,7 @@ export default async function RenewalsPage() {
                       <StatusBadge status={r.status} />
                     </div>
                     <p className="text-xs text-muted">
-                      {r.contractNumber} · {formatCurrency(r.mrr)}/mês · {formatRelative(r.updatedAt)}
+                      <span className="whitespace-nowrap">{r.contractNumber}</span> · {formatCurrency(r.mrr)}/mês · {formatRelative(r.updatedAt)}
                     </p>
                     {r.result ? <p className="mt-0.5 text-sm">{r.result}</p> : null}
                   </li>

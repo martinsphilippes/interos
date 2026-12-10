@@ -1,8 +1,12 @@
 import { PageContainer } from "@/components/layout/page-container";
+import { KpiStrip, type KpiStripProps } from "@/components/ui/kpi-strip";
 import { Skeleton, SkeletonRows } from "@/components/ui/skeleton";
 
-/** Esqueleto das telas de Performance: cabeçalho com filtros, linha de indicadores e blocos. */
-export function PerformanceSkeleton({ cards = 4, blocks = 2 }: { cards?: number; blocks?: number }) {
+/**
+ * Esqueleto das telas de Performance: cabeçalho com filtros, linha de indicadores (mesma KpiStrip da página, com
+ * `cards` = quantidade de indicadores, 2 a 6) e blocos.
+ */
+export function PerformanceSkeleton({ cards = 4, blocks = 2 }: { cards?: 0 | NonNullable<KpiStripProps["columns"]>; blocks?: number }) {
   return (
     <PageContainer aria-busy>
       <div className="mb-5 flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
@@ -15,12 +19,12 @@ export function PerformanceSkeleton({ cards = 4, blocks = 2 }: { cards?: number;
           <Skeleton className="h-9 w-44" />
         </div>
       </div>
-      {cards > 0 ? (
-        <div className="mb-6 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+      {cards !== 0 ? (
+        <KpiStrip columns={cards} className="mb-6">
           {Array.from({ length: cards }).map((_, i) => (
-            <Skeleton key={i} className="h-[92px]" />
+            <Skeleton key={i} className="h-[104px]" />
           ))}
-        </div>
+        </KpiStrip>
       ) : null}
       <div className="flex flex-col gap-4">
         {Array.from({ length: blocks }).map((_, i) => (

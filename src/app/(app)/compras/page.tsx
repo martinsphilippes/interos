@@ -11,6 +11,7 @@ import { cn } from "@/lib/utils";
 import { PageContainer } from "@/components/layout/page-container";
 import { KpiStrip } from "@/components/ui/kpi-strip";
 import { PageHeader } from "@/components/ui/page-header";
+import { ScrollRow } from "@/components/ui/scroll-row";
 import { StatCard } from "@/components/ui/stat-card";
 import { NeedsList } from "@/components/purchases/needs-list";
 import { OrderList } from "@/components/purchases/order-list";
@@ -70,7 +71,11 @@ export default async function PurchasesPage({ searchParams }: { searchParams: Se
     <PageContainer size="full" className="max-w-[1480px]">
       <PageHeader
         title="Compras"
-        description={`O que comprar (falta dos contratos e estoque mínimo), pedidos, aprovação e recebimento · ${settings.approvalEnabled ? `aprovação acima de ${formatCurrency(settings.approvalThreshold)}` : "sem aprovação"}`}
+        description={
+          settings.approvalEnabled
+            ? `O que comprar (falta dos contratos e estoque mínimo), pedidos, aprovação e recebimento. Pedidos acima de ${formatCurrency(settings.approvalThreshold)} esperam aprovação.`
+            : "O que comprar (falta dos contratos e estoque mínimo), pedidos e recebimento. Aprovação desligada: todo pedido enviado já fica aprovado."
+        }
         breadcrumbs={[{ label: "Operação" }, { label: "Compras" }]}
       />
 
@@ -89,24 +94,27 @@ export default async function PurchasesPage({ searchParams }: { searchParams: Se
         <StatCard label="Rascunhos" value={orders.filter((o) => o.status === "rascunho").length} icon={<ShoppingCart />} tone="neutral" href="/compras?aba=pedidos" compact />
       </KpiStrip>
 
-      <nav aria-label="Compras" className="mb-5 flex max-w-full items-center gap-1 overflow-x-auto border-b border-border scrollbar-none">
-        {visible.map((x) => {
-          const active = x.key === tab;
-          return (
-            <Link
-              key={x.key}
-              href={`/compras?aba=${x.key}`}
-              aria-current={active ? "page" : undefined}
-              className={cn(
-                "-mb-px inline-flex min-h-[44px] shrink-0 items-center gap-1.5 whitespace-nowrap border-b-2 px-3 text-sm font-medium transition-colors md:min-h-[40px] [&_svg]:size-4",
-                active ? "border-brand text-brand-fg" : "border-transparent text-muted hover:text-foreground",
-              )}
-            >
-              {x.icon}
-              {x.label}
-            </Link>
-          );
-        })}
+      {/* Abas que rolam de lado no celular, com a borda esmaecida e a aba atual sempre à vista. */}
+      <nav aria-label="Compras" className="mb-5">
+        <ScrollRow className="max-w-full items-center gap-1 border-b border-border">
+          {visible.map((x) => {
+            const active = x.key === tab;
+            return (
+              <Link
+                key={x.key}
+                href={`/compras?aba=${x.key}`}
+                aria-current={active ? "page" : undefined}
+                className={cn(
+                  "-mb-px inline-flex min-h-[44px] shrink-0 items-center gap-1.5 whitespace-nowrap border-b-2 px-3 text-sm font-medium transition-colors md:min-h-[40px] [&_svg]:size-4",
+                  active ? "border-brand text-brand-fg" : "border-transparent text-muted hover:text-foreground",
+                )}
+              >
+                {x.icon}
+                {x.label}
+              </Link>
+            );
+          })}
+        </ScrollRow>
       </nav>
 
       {tab === "necessidades" ? <NeedsList rows={needs} items={items} suppliers={supplierOptions} can={caps} paymentDays={settings.paymentDays} /> : null}

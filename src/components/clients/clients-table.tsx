@@ -79,25 +79,28 @@ export function ClientsTable({ items, filtered }: ClientsTableProps) {
 
   return (
     <>
-      {/* Desktop */}
+      {/*
+       * Desktop. Colunas por largura: iPad em pé (~700px) cliente, status, etapa, MRR e saúde; iPad deitado (~850px)
+       * + gestor da conta; computador + cidade e última interação (a cidade também está na busca e nos filtros).
+       */}
       <Card className="hidden overflow-hidden md:block">
-        <Table className="min-w-[900px]">
+        <Table>
           <TableHeader>
             <TableRow>
               <TableHead>Cliente</TableHead>
-              <TableHead>Cidade</TableHead>
+              <TableHead className="hidden xl:table-cell">Cidade</TableHead>
               <TableHead>Status</TableHead>
               <TableHead>Etapa</TableHead>
               <TableHead className="text-right">MRR</TableHead>
               <TableHead>Saúde</TableHead>
-              <TableHead>Gestor da conta</TableHead>
+              <TableHead className="hidden lg:table-cell">Gestor da conta</TableHead>
               <TableHead className="hidden xl:table-cell">Última interação</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
             {items.map((client) => (
               <TableRow key={client.id} className="relative">
-                <TableCell className="max-w-[340px]">
+                <TableCell className="min-w-[13rem] max-w-[340px]">
                   <Link href={`/clientes/${client.id}`} className="flex min-w-0 items-center gap-3 after:absolute after:inset-0 after:content-['']">
                     <span aria-hidden className="flex size-9 shrink-0 items-center justify-center rounded-lg border border-secondary/25 bg-gradient-to-br from-secondary/30 to-info/10 text-xs font-bold text-foreground">
                       {initials(client.tradeName)}
@@ -108,7 +111,7 @@ export function ClientsTable({ items, filtered }: ClientsTableProps) {
                     </span>
                   </Link>
                 </TableCell>
-                <TableCell className="whitespace-nowrap">{cityLabel(client)}</TableCell>
+                <TableCell className="hidden whitespace-nowrap xl:table-cell">{cityLabel(client)}</TableCell>
                 <TableCell>
                   <ClientStatusBadge status={client.status} />
                 </TableCell>
@@ -119,7 +122,7 @@ export function ClientsTable({ items, filtered }: ClientsTableProps) {
                 <TableCell>
                   <HealthIndicator score={client.healthScore} level={client.healthLevel} />
                 </TableCell>
-                <TableCell className="max-w-[160px]">
+                <TableCell className="hidden max-w-[160px] lg:table-cell">
                   <Manager client={client} />
                 </TableCell>
                 <TableCell className="hidden whitespace-nowrap text-muted xl:table-cell">{client.lastInteractionAt ? formatRelative(client.lastInteractionAt) : "—"}</TableCell>
@@ -135,12 +138,13 @@ export function ClientsTable({ items, filtered }: ClientsTableProps) {
           <li key={client.id}>
             <Link href={`/clientes/${client.id}`} className="flex min-h-[44px] items-center gap-3 rounded-lg border border-border bg-surface p-3 shadow-card transition-colors active:bg-surface-hover">
               <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-2">
-                  <p className="min-w-0 flex-1 truncate font-medium">{client.tradeName}</p>
+                <div className="flex items-start gap-2">
+                  <p className="line-clamp-2 min-w-0 flex-1 break-words font-medium">{client.tradeName}</p>
                   <ClientStatusBadge status={client.status} />
                 </div>
-                <p className="mt-0.5 truncate text-xs text-muted">
-                  {cityLabel(client)} · {formatDocument(client.document)}
+                {/* Cidade e CNPJ quebram entre si (o CNPJ nunca é cortado nem partido no meio). */}
+                <p className="mt-0.5 text-xs text-muted">
+                  {cityLabel(client)} · <span className="whitespace-nowrap">{formatDocument(client.document)}</span>
                 </p>
                 <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
                   <StageBadge stage={client.currentStage} />

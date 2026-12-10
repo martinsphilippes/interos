@@ -20,6 +20,7 @@ import { Drawer, DrawerBody, DrawerContent, DrawerDescription, DrawerFooter, Dra
 import { EmptyState } from "@/components/ui/empty-state";
 import { FormField } from "@/components/ui/form-field";
 import { Input } from "@/components/ui/input";
+import { ScrollRow } from "@/components/ui/scroll-row";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { Select } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
@@ -133,9 +134,11 @@ function CampaignCard({ item, canEdit, canDelete, onEdit, onDelete }: { item: Ca
         </div>
       </dl>
       <div>
-        <div className="mb-1 flex justify-between text-xs text-muted">
+        {/* As duas partes da legenda quebram em linhas separadas quando não cabem lado a lado (no celular pareciam uma
+            frase só). */}
+        <div className="mb-1 flex flex-wrap justify-between gap-x-3 gap-y-0.5 text-xs text-muted">
           <span>Progresso médio dos participantes</span>
-          <span>
+          <span className="whitespace-nowrap">
             {item.reachedCount} de {item.participants.length} atingiram a meta
           </span>
         </div>
@@ -255,21 +258,27 @@ export function CampaignsWorkspace({
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
-        <SegmentedControl<Filter>
-          aria-label="Filtrar campanhas"
-          value={filter}
-          onChange={setFilter}
-          className="max-w-full overflow-x-auto"
-          options={[
-            { value: "todas", label: `Todas (${counts.todas})` },
-            { value: "ativa", label: `Ativas (${counts.ativa})` },
-            { value: "planejada", label: `Planejadas (${counts.planejada})` },
-            { value: "encerrada", label: `Encerradas (${counts.encerrada})` },
-          ]}
-        />
+      {/* O filtro nunca é espremido: no celular a faixa rola de lado com a borda esmaecida (a última aba aparecia
+          cortada, sem o contador) e o filtro atual fica à vista. */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <ScrollRow className="-mx-4 max-w-[calc(100%+2rem)] px-4 md:mx-0 md:max-w-full md:px-0">
+          <SegmentedControl<Filter>
+            aria-label="Filtrar campanhas"
+            value={filter}
+            onChange={setFilter}
+            className="shrink-0"
+            options={(
+              [
+                ["todas", `Todas (${counts.todas})`],
+                ["ativa", `Ativas (${counts.ativa})`],
+                ["planejada", `Planejadas (${counts.planejada})`],
+                ["encerrada", `Encerradas (${counts.encerrada})`],
+              ] as const
+            ).map(([value, label]) => ({ value, label: <span data-active={value === filter ? "true" : undefined}>{label}</span> }))}
+          />
+        </ScrollRow>
         {canManage ? (
-          <Button className="min-h-[44px] md:min-h-0" onClick={() => setForm(toForm(null, today))}>
+          <Button className="min-h-[44px] max-md:w-full md:min-h-0" onClick={() => setForm(toForm(null, today))}>
             <Plus /> Nova campanha
           </Button>
         ) : null}

@@ -158,7 +158,7 @@ export function TabVisao({ data, originName, ticketOptions, sections = ALL_CLIEN
       <div className="grid gap-4 lg:grid-cols-2 xl:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)_minmax(0,1.1fr)]">
         <SectionCard title="Dados gerais" icon={<UserRound />}>
           <DataList
-            labelWidth="7.75rem"
+            labelWidth="8.5rem"
             items={[
               { key: "cnpj", icon: <Building2 />, label: "CNPJ", value: client.document ? formatDocument(client.document) : undefined },
               { key: "resp", icon: <UserRound />, label: "Responsável", value: primary ? `${primary.name}${primary.role ? ` · ${primary.role}` : ""}` : undefined },
@@ -235,8 +235,12 @@ export function TabVisao({ data, originName, ticketOptions, sections = ALL_CLIEN
         </SectionCard>
       </div>
 
-      {/* Linha 2: o dia a dia do cliente (tarefas e atendimentos) com largura para todas as colunas. */}
-      <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.25fr)]">
+      {/*
+       * Linha 2: o dia a dia do cliente (tarefas e atendimentos) com largura para todas as colunas: lado a lado só a
+       * partir de 1600px (as tabelas pedem ~570px e ~680px); abaixo disso um embaixo do outro, na largura toda (em
+       * 1440px, lado a lado, 15% e 10% das colunas ficavam escondidas).
+       */}
+      <div className="grid gap-4 min-[1600px]:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)]">
         <SectionCard hidden={!sections.tarefas} title="Tarefas em aberto" icon={<ClipboardList />} action={can.createTask ? <ActionLink href={`/tarefas?novo=1&cliente=${client.id}`}>Adicionar tarefa</ActionLink> : undefined} contentClassName="px-0 pb-2">
           {openTasks.length === 0 ? (
             <div className="px-5 pb-3">
@@ -261,8 +265,8 @@ export function TabVisao({ data, originName, ticketOptions, sections = ALL_CLIEN
                   const overdue = Boolean(t.dueAt && t.dueAt < now);
                   return (
                     <TableRow key={t.id}>
-                      <TableCell className="max-w-[200px] pl-5">
-                        <Link href={`/tarefas?tarefa=${t.id}`} className="block truncate text-sm font-medium hover:text-brand-fg">
+                      <TableCell className="min-w-[12rem] pl-5">
+                        <Link href={`/tarefas?tarefa=${t.id}`} className="line-clamp-2 break-words text-sm font-medium hover:text-brand-fg" title={t.title}>
                           {t.title}
                         </Link>
                       </TableCell>
@@ -344,8 +348,8 @@ export function TabVisao({ data, originName, ticketOptions, sections = ALL_CLIEN
                         {t.number}
                       </Link>
                     </TableCell>
-                    <TableCell className="max-w-[140px]">
-                      <p className="truncate text-sm" title={t.subject}>
+                    <TableCell className="min-w-[10rem]">
+                      <p className="line-clamp-2 break-words text-sm" title={t.subject}>
                         {t.subject}
                       </p>
                     </TableCell>
@@ -444,8 +448,8 @@ export function TabVisao({ data, originName, ticketOptions, sections = ALL_CLIEN
                   <Link href={u.href} className="flex items-center gap-3 rounded-lg px-1 py-1.5 transition-colors hover:bg-surface-hover/60">
                     <IconTile icon={UPCOMING_ICON[u.kind].icon} tone={UPCOMING_ICON[u.kind].tone} size="xs" />
                     <div className="min-w-0 flex-1">
-                      <p className="truncate text-sm font-medium">{u.title}</p>
-                      <p className="truncate text-xs text-muted">{[u.detail, u.amount ? formatCurrency(u.amount) : null].filter(Boolean).join(" · ")}</p>
+                      <p className="break-words text-sm font-medium">{u.title}</p>
+                      <p className="break-words text-xs text-muted">{[u.detail, u.amount ? formatCurrency(u.amount) : null].filter(Boolean).join(" · ")}</p>
                     </div>
                     <span className="shrink-0 text-xs tabular-nums text-foreground">{formatDate(u.date)}</span>
                   </Link>

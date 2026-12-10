@@ -11,6 +11,7 @@ import { BR_STATES } from "@/domain/constants";
 import { SEGMENT_OPTIONS, createClientSchema, updateClientSchema, zodFieldErrors, zodMessage } from "@/server/clients/schemas";
 import { formatDocument, formatPhone } from "@/lib/format";
 import { Button } from "@/components/ui/button";
+import { DrawerBody, DrawerFooter } from "@/components/ui/drawer";
 import { FormField } from "@/components/ui/form-field";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
@@ -165,7 +166,10 @@ export interface ClientFormProps {
   /** Chamado após salvar com sucesso (recebe o id do cliente). */
   onSuccess?: (id: string) => void;
   onCancel?: () => void;
-  /** "page" usa cards com seções; "drawer" é mais compacto. */
+  /**
+   * "page" usa cards com seções; "drawer" é mais compacto e monta DrawerBody (campos) + DrawerFooter fixo (botões):
+   * renderize-o direto dentro do DrawerContent.
+   */
   layout?: "page" | "drawer";
   /**
    * Cadastro aberto de outra tela (ex.: Nova oportunidade): ao cadastrar, volta para `href` com `param=<id do cliente>`
@@ -239,16 +243,13 @@ export function ClientForm({ mode, clientId, initial, options, onSuccess, onCanc
 
   const isPage = layout === "page";
   const Section = isPage ? PageSection : DrawerSection;
+  const onSubmit = (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    submit(false);
+  };
 
-  return (
-    <form
-      className={cn("flex flex-col gap-4", className)}
-      noValidate
-      onSubmit={(e) => {
-        e.preventDefault();
-        submit(false);
-      }}
-    >
+  const fields = (
+    <>
       <Section title="Identificação" description="Como a empresa aparece no INTEROS e nos documentos.">
         <FormField label="Nome fantasia" htmlFor={fid("tradeName")} required error={errors.tradeName}>
           <Input id={fid("tradeName")} value={values.tradeName} onChange={set("tradeName")} invalid={Boolean(errors.tradeName)} autoFocus={mode === "create"} placeholder="Ex.: Supermercado Bom Jesus" />
@@ -347,51 +348,82 @@ export function ClientForm({ mode, clientId, initial, options, onSuccess, onCanc
           <Textarea id={fid("notes")} value={values.notes} onChange={set("notes")} placeholder="Preferências de contato, particularidades da operação…" />
         </FormField>
       </Section>
+    </>
+  );
 
-      {duplicates && duplicates.length > 0 ? (
-        <div role="alert" className="rounded-lg border border-warning/40 bg-warning-soft p-4">
-          <div className="flex items-start gap-3">
-            <AlertTriangle className="mt-0.5 size-5 shrink-0 text-warning-fg" aria-hidden />
-            <div className="min-w-0 flex-1">
-              <p className="font-medium text-warning-fg">Possível duplicidade</p>
-              <p className="mt-0.5 text-sm text-foreground">
-                {duplicates.length === 1 ? "Já existe um cliente" : `Já existem ${duplicates.length} clientes`} com os mesmos dados de identificação. Abra o cadastro existente ou confirme para salvar mesmo assim.
-              </p>
-              <ul className="mt-3 flex flex-col gap-2">
-                {duplicates.map((d) => (
-                  <li key={d.id} className="flex flex-wrap items-center gap-2 rounded-md bg-surface px-3 py-2 text-sm">
-                    <Link href={`/clientes/${d.id}`} className="font-medium text-secondary hover:underline" target="_blank" rel="noreferrer">
-                      {d.tradeName}
-                    </Link>
-                    <ClientStatusBadge status={d.status} />
-                    <span className="text-xs text-muted">{d.reasons.join(", ")}</span>
-                  </li>
-                ))}
-              </ul>
-            </div>
+  const duplicateAlert =
+    duplicates && duplicates.length > 0 ? (
+      <div role="alert" className="rounded-lg border border-warning/40 bg-warning-soft p-4">
+        <div className="flex items-start gap-3">
+          <AlertTriangle className="mt-0.5 size-5 shrink-0 text-warning-fg" aria-hidden />
+          <div className="min-w-0 flex-1">
+            <p className="font-medium text-warning-fg">Possível duplicidade</p>
+            <p className="mt-0.5 text-sm text-foreground">
+              {duplicates.length === 1 ? "Já existe um cliente" : `Já existem ${duplicates.length} clientes`} com os mesmos dados de identificação. Abra o cadastro existente ou confirme para salvar mesmo assim.
+            </p>
+            <ul className="mt-3 flex flex-col gap-2">
+              {duplicates.map((d) => (
+                <li key={d.id} className="flex flex-wrap items-center gap-2 rounded-md bg-surface px-3 py-2 text-sm">
+                  <Link href={`/clientes/${d.id}`} className="font-medium text-secondary hover:underline" target="_blank" rel="noreferrer">
+                    {d.tradeName}
+                  </Link>
+                  <ClientStatusBadge status={d.status} />
+                  <span className="text-xs text-muted">{d.reasons.join(", ")}</span>
+                </li>
+              ))}
+            </ul>
           </div>
         </div>
-      ) : null}
+      </div>
+    ) : null;
 
-      <div className={cn("flex flex-col-reverse gap-2 sm:flex-row sm:justify-end", isPage && "sticky bottom-[calc(var(--spacing-mobile-nav)+8px)] rounded-lg border border-border bg-surface/95 p-3 shadow-card backdrop-blur md:static md:border-0 md:bg-transparent md:p-0 md:shadow-none")}>
-        {onCancel ? (
-          <Button type="button" variant="outline" size="lg" onClick={onCancel} disabled={pending}>
-            Cancelar
-          </Button>
-        ) : mode === "create" ? (
-          <Button asChild type="button" variant="outline" size="lg">
-            <Link href={returnTo?.href ?? "/clientes"}>Cancelar</Link>
-          </Button>
-        ) : null}
-        {duplicates && duplicates.length > 0 ? (
-          <Button type="button" variant="secondary" size="lg" loading={pending} onClick={() => submit(true)}>
-            {mode === "create" ? "Cadastrar mesmo assim" : "Salvar mesmo assim"}
-          </Button>
-        ) : (
-          <Button type="submit" size="lg" loading={pending}>
-            <Save /> {mode === "create" ? "Cadastrar cliente" : "Salvar alterações"}
-          </Button>
-        )}
+  // Botões em lg (44px) também no painel: alvo de toque confortável no celular e no iPad.
+  const actions = (
+    <>
+      {onCancel ? (
+        <Button type="button" variant="outline" size="lg" onClick={onCancel} disabled={pending}>
+          Cancelar
+        </Button>
+      ) : mode === "create" ? (
+        <Button asChild type="button" variant="outline" size="lg">
+          <Link href={returnTo?.href ?? "/clientes"}>Cancelar</Link>
+        </Button>
+      ) : null}
+      {duplicates && duplicates.length > 0 ? (
+        <Button type="button" variant="secondary" size="lg" loading={pending} onClick={() => submit(true)}>
+          {mode === "create" ? "Cadastrar mesmo assim" : "Salvar mesmo assim"}
+        </Button>
+      ) : (
+        <Button type="submit" size="lg" loading={pending}>
+          <Save /> {mode === "create" ? "Cadastrar cliente" : "Salvar alterações"}
+        </Button>
+      )}
+    </>
+  );
+
+  /*
+   * No painel lateral o formulário ocupa o DrawerContent inteiro: os campos rolam no DrawerBody e "Salvar"/"Cancelar"
+   * ficam no DrawerFooter fixo, à vista desde a abertura (antes ficavam no fim de ~24 campos). O componente que abre
+   * o painel renderiza este formulário direto no DrawerContent, sem DrawerBody em volta. O aviso de duplicidade fica
+   * fora da área que rola, logo acima dos botões: quem troca telefone ou CNPJ no alto e clica em "Salvar" vê a lista
+   * junto do "Salvar mesmo assim" (com muitos clientes parecidos, o aviso rola sozinho até 40% da altura).
+   */
+  if (!isPage) {
+    return (
+      <form className={cn("flex min-h-0 flex-1 flex-col", className)} noValidate onSubmit={onSubmit}>
+        <DrawerBody className="flex flex-col gap-4">{fields}</DrawerBody>
+        {duplicateAlert ? <div className="max-h-[40dvh] shrink-0 overflow-y-auto border-t border-border-strong/70 px-5 pt-3 scrollbar-thin">{duplicateAlert}</div> : null}
+        <DrawerFooter className={duplicateAlert ? "border-t-0" : undefined}>{actions}</DrawerFooter>
+      </form>
+    );
+  }
+
+  return (
+    <form className={cn("flex flex-col gap-4", className)} noValidate onSubmit={onSubmit}>
+      {fields}
+      {duplicateAlert}
+      <div className="sticky bottom-[calc(var(--spacing-mobile-nav)+8px)] flex flex-col-reverse gap-2 rounded-lg border border-border bg-surface/95 p-3 shadow-card backdrop-blur sm:flex-row sm:justify-end md:static md:border-0 md:bg-transparent md:p-0 md:shadow-none">
+        {actions}
       </div>
     </form>
   );

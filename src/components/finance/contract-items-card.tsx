@@ -5,7 +5,8 @@ import { Package, Pencil, Plus, Trash2 } from "lucide-react";
 import type { ProposalItem } from "@/domain/types";
 import type { ProductOption } from "@/server/finance/queries";
 import { updateContractItemsAction } from "@/server/finance/actions";
-import { formatCurrency } from "@/lib/format";
+import { formatCurrency, formatNumber } from "@/lib/format";
+import { cn } from "@/lib/utils";
 import { netItem, proposalTotals } from "@/components/sales/model";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -63,9 +64,32 @@ export interface ContractItemsEditorProps {
   editing: boolean;
 }
 
+/** Campo rotulado de um item nos cartões (celular e colunas estreitas). */
+function LineField({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <label className="flex min-w-0 flex-col gap-1">
+      <span className="text-[11px] font-medium uppercase tracking-wide text-muted">{label}</span>
+      {children}
+    </label>
+  );
+}
+
+/** Valor (somente leitura) de um item ou total nos cartões. */
+function ValueLine({ label, value, className }: { label: string; value: React.ReactNode; className?: string }) {
+  return (
+    <div className={cn("min-w-0", className)}>
+      <dt className="text-xs text-muted">{label}</dt>
+      <dd className="font-semibold tabular-nums">{value}</dd>
+    </div>
+  );
+}
+
 /**
  * Tabela de itens do contrato (leitura ou edição) com totais líquidos e "Adicionar produto". Reutilizada pelo card
  * de itens e pelo diálogo de aditivo (D25): o mesmo editor, sem segundo formulário.
+ * A forma acompanha a largura onde o editor está (container query), não a da tela: em espaço estreito (celular,
+ * janela do aditivo no celular, coluna do contrato no iPad deitado) cada item vira um cartão com os campos rotulados
+ * e os totais embaixo; quando cabe, a tabela. Na edição os dois formatos usam o mesmo estado (só um fica visível).
  */
 export function ContractItemsEditor({ rows, onChange, products, items = [], editing }: ContractItemsEditorProps) {
   // Sem "Visualizar valores" do contrato (A13) os números chegam zerados: leitura mostra "Restrito" (edição exige valores).
@@ -74,87 +98,165 @@ export function ContractItemsEditor({ rows, onChange, products, items = [], edit
   const view = editing ? rows.map(fromEdit) : items;
   const totals = proposalTotals(view);
   const patch = (index: number, change: Partial<EditRow>) => onChange(rows.map((r, i) => (i === index ? { ...r, ...change } : r)));
+  const remove = (index: number) => onChange(rows.filter((_, k) => k !== index));
   const add = () => {
     const product = products.find((p) => p.id === pick);
     if (!product) return;
     onChange([...rows, toEdit({ productId: product.id, productName: product.name, quantity: 1, setupValue: product.setupPrice, monthlyValue: product.monthlyPrice, hardwareValue: product.hardwarePrice, discountPct: 0 })]);
     setPick("");
   };
+  // `labelled`: o campo já está dentro de um <label> visível (cartões); aí o nome vem dele, não do aria-label.
+  const field = (index: number, name: (typeof NUMERIC)[number], className?: string, labelled = false) => (
+    <Input
+      aria-label={labelled ? undefined : FIELD_LABEL[name]}
+      inputMode={name === "quantity" ? "numeric" : "decimal"}
+      className={cn("h-10 text-right md:h-9", className)}
+      value={rows[index][name]}
+      onChange={(e) => patch(index, { [name]: e.target.value })}
+    />
+  );
+  const discountTotal = hidden ? RESTRICTED_LABEL : totals.discountTotal > 0 ? `-${formatCurrency(totals.discountTotal)}` : "—";
+  // Classes escritas por extenso (o Tailwind precisa encontrá-las): edição troca para a tabela em 48rem, leitura em 32rem.
+  const cardsClass = editing ? "@3xl:hidden" : "@lg:hidden";
+  const tableClass = editing ? "hidden @3xl:block" : "hidden @lg:block";
+
   return (
-    <>
+    <div className="@container">
       {view.length === 0 ? (
         <EmptyState size="sm" icon={<Package />} title="Nenhum item" description="Adicione os produtos vendidos." />
       ) : (
-        <Table className="min-w-[680px]">
-          <TableHeader>
-            <TableRow>
-              <TableHead>Produto</TableHead>
-              <TableHead className="w-20 text-right">Qtd.</TableHead>
-              <TableHead className="text-right">Adesão</TableHead>
-              <TableHead className="text-right">Mensal</TableHead>
-              <TableHead className="text-right">Hardware</TableHead>
-              <TableHead className="w-20 text-right">Desc. %</TableHead>
-              {editing ? <TableHead className="w-12" /> : null}
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {view.map((item, i) => {
-              const net = netItem(item);
-              return (
-                <TableRow key={`${item.productId}-${i}`}>
-                  <TableCell className="font-medium">
-                    {item.productName}
-                    {item.erp ? (
-                      <span className="block text-xs font-normal text-muted">
-                        Pacote {item.erp.packageName} (versão {item.erp.packageVersion}) · {item.erp.unitNames.join(", ")}
-                      </span>
-                    ) : null}
-                  </TableCell>
-                  {editing ? (
-                    <>
-                      <TableCell>
-                        <Input aria-label="Quantidade" inputMode="numeric" className="h-10 text-right md:h-9" value={rows[i].quantity} onChange={(e) => patch(i, { quantity: e.target.value })} />
-                      </TableCell>
-                      {NUMERIC.slice(1).map((field) => (
-                        <TableCell key={field}>
-                          <Input aria-label={FIELD_LABEL[field]} inputMode="decimal" className="h-10 text-right md:h-9" value={rows[i][field]} onChange={(e) => patch(i, { [field]: e.target.value })} />
-                        </TableCell>
-                      ))}
-                      <TableCell>
-                        <Button variant="ghost" size="icon" className="size-10 text-danger md:size-9" aria-label={`Remover ${item.productName}`} onClick={() => onChange(rows.filter((_, k) => k !== i))}>
+        <>
+          <div className={cn("flex flex-col gap-2 px-5", cardsClass)}>
+            <ul className="flex flex-col gap-2">
+              {view.map((item, i) => {
+                const net = netItem(item);
+                return (
+                  <li key={`${item.productId}-${i}`} className="rounded-lg border border-border bg-surface-muted p-3">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="text-sm font-medium">{item.productName}</p>
+                        {item.erp ? (
+                          <p className="text-xs text-muted">
+                            Pacote {item.erp.packageName} (versão {item.erp.packageVersion}) · {item.erp.unitNames.join(", ")}
+                          </p>
+                        ) : null}
+                      </div>
+                      {editing ? (
+                        <Button variant="ghost" size="icon" className="-mr-1 -mt-1 size-10 shrink-0 text-danger md:size-9" aria-label={`Remover ${item.productName}`} onClick={() => remove(i)}>
                           <Trash2 />
                         </Button>
-                      </TableCell>
-                    </>
-                  ) : (
-                    <>
-                      <TableCell className="text-right tabular-nums">{item.quantity}</TableCell>
-                      <TableCell className="text-right tabular-nums">{money(net.setupTotal, hidden)}</TableCell>
-                      <TableCell className="text-right tabular-nums">{money(net.monthlyTotal, hidden)}</TableCell>
-                      <TableCell className="text-right tabular-nums">{money(net.hardwareTotal, hidden)}</TableCell>
-                      <TableCell className="text-right tabular-nums text-muted">{item.discountPct ? `${item.discountPct}%` : "—"}</TableCell>
-                    </>
-                  )}
+                      ) : (
+                        <span className="shrink-0 text-xs text-muted tabular-nums">Qtd. {item.quantity}</span>
+                      )}
+                    </div>
+                    {editing ? (
+                      <div className="mt-2 grid grid-cols-2 gap-2 @md:grid-cols-3 @xl:grid-cols-5">
+                        <LineField label="Qtd.">{field(i, "quantity", "text-left", true)}</LineField>
+                        <LineField label="Adesão (R$)">{field(i, "setupValue", "text-left", true)}</LineField>
+                        <LineField label="Mensal (R$)">{field(i, "monthlyValue", "text-left", true)}</LineField>
+                        <LineField label="Hardware (R$)">{field(i, "hardwareValue", "text-left", true)}</LineField>
+                        <LineField label="Desconto (%)">{field(i, "discountPct", "text-left", true)}</LineField>
+                      </div>
+                    ) : (
+                      <dl className="mt-2 grid grid-cols-3 gap-2 text-sm">
+                        <ValueLine label="Adesão" value={money(net.setupTotal, hidden)} />
+                        <ValueLine label="Mensal" value={money(net.monthlyTotal, hidden)} />
+                        <ValueLine label="Hardware" value={money(net.hardwareTotal, hidden)} />
+                      </dl>
+                    )}
+                    {item.discountPct ? (
+                      <p className="mt-1.5 text-xs text-muted tabular-nums">
+                        {editing
+                          ? `Com desconto: ${formatCurrency(net.setupTotal)} adesão · ${formatCurrency(net.monthlyTotal)}/mês · ${formatCurrency(net.hardwareTotal)} hardware`
+                          : `Valores com desconto de ${formatNumber(item.discountPct)}%`}
+                      </p>
+                    ) : null}
+                  </li>
+                );
+              })}
+            </ul>
+            <div className="rounded-lg bg-surface-hover p-3 text-sm">
+              <p className="mb-2 text-xs font-medium text-muted">Total{editing ? " (com desconto)" : ""}</p>
+              <dl className="grid grid-cols-2 gap-2 @md:grid-cols-4">
+                <ValueLine label="Adesão" value={money(totals.setupTotal, hidden)} />
+                <ValueLine label="Mensalidade" value={money(totals.monthlyTotal, hidden)} />
+                <ValueLine label="Hardware" value={money(totals.hardwareTotal, hidden)} />
+                <ValueLine label="Descontos" value={discountTotal} />
+              </dl>
+            </div>
+          </div>
+          <div className={tableClass}>
+            <Table className="min-w-0">
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Produto</TableHead>
+                  <TableHead className={cn("text-right", editing ? "w-20" : "w-16")}>Qtd.</TableHead>
+                  <TableHead className="text-right">Adesão</TableHead>
+                  <TableHead className="text-right">Mensal</TableHead>
+                  <TableHead className="text-right">Hardware</TableHead>
+                  <TableHead className="hidden w-20 text-right @2xl:table-cell">Desc. %</TableHead>
+                  {editing ? <TableHead className="w-12" /> : null}
                 </TableRow>
-              );
-            })}
-          </TableBody>
-          <TableFooter>
-            <TableRow>
-              <TableCell>Total{editing ? " (com desconto)" : ""}</TableCell>
-              <TableCell />
-              <TableCell className="text-right tabular-nums">{money(totals.setupTotal, hidden)}</TableCell>
-              <TableCell className="text-right tabular-nums">{money(totals.monthlyTotal, hidden)}</TableCell>
-              <TableCell className="text-right tabular-nums">{money(totals.hardwareTotal, hidden)}</TableCell>
-              <TableCell className="text-right tabular-nums text-muted">{hidden ? RESTRICTED_LABEL : totals.discountTotal > 0 ? `-${formatCurrency(totals.discountTotal)}` : "—"}</TableCell>
-              {editing ? <TableCell /> : null}
-            </TableRow>
-          </TableFooter>
-        </Table>
+              </TableHeader>
+              <TableBody>
+                {view.map((item, i) => {
+                  const net = netItem(item);
+                  return (
+                    <TableRow key={`${item.productId}-${i}`}>
+                      <TableCell className="font-medium">
+                        {item.productName}
+                        {item.erp ? (
+                          <span className="block text-xs font-normal text-muted">
+                            Pacote {item.erp.packageName} (versão {item.erp.packageVersion}) · {item.erp.unitNames.join(", ")}
+                          </span>
+                        ) : null}
+                        {item.discountPct ? <span className="block text-xs font-normal text-muted @2xl:hidden">desconto {formatNumber(item.discountPct)}%</span> : null}
+                      </TableCell>
+                      {editing ? (
+                        <>
+                          <TableCell>{field(i, "quantity")}</TableCell>
+                          {NUMERIC.slice(1).map((name) => (
+                            <TableCell key={name} className={name === "discountPct" ? "hidden @2xl:table-cell" : undefined}>
+                              {field(i, name)}
+                            </TableCell>
+                          ))}
+                          <TableCell>
+                            <Button variant="ghost" size="icon" className="size-10 text-danger md:size-9" aria-label={`Remover ${item.productName}`} onClick={() => remove(i)}>
+                              <Trash2 />
+                            </Button>
+                          </TableCell>
+                        </>
+                      ) : (
+                        <>
+                          <TableCell className="text-right tabular-nums">{item.quantity}</TableCell>
+                          <TableCell className="whitespace-nowrap text-right tabular-nums">{money(net.setupTotal, hidden)}</TableCell>
+                          <TableCell className="whitespace-nowrap text-right tabular-nums">{money(net.monthlyTotal, hidden)}</TableCell>
+                          <TableCell className="whitespace-nowrap text-right tabular-nums">{money(net.hardwareTotal, hidden)}</TableCell>
+                          <TableCell className="hidden text-right tabular-nums text-muted @2xl:table-cell">{item.discountPct ? `${formatNumber(item.discountPct)}%` : "—"}</TableCell>
+                        </>
+                      )}
+                    </TableRow>
+                  );
+                })}
+              </TableBody>
+              <TableFooter>
+                <TableRow>
+                  <TableCell>Total{editing ? " (com desconto)" : ""}</TableCell>
+                  <TableCell />
+                  <TableCell className="whitespace-nowrap text-right tabular-nums">{money(totals.setupTotal, hidden)}</TableCell>
+                  <TableCell className="whitespace-nowrap text-right tabular-nums">{money(totals.monthlyTotal, hidden)}</TableCell>
+                  <TableCell className="whitespace-nowrap text-right tabular-nums">{money(totals.hardwareTotal, hidden)}</TableCell>
+                  <TableCell className="hidden whitespace-nowrap text-right tabular-nums text-muted @2xl:table-cell">{discountTotal}</TableCell>
+                  {editing ? <TableCell /> : null}
+                </TableRow>
+              </TableFooter>
+            </Table>
+          </div>
+        </>
       )}
       {editing ? (
         <div className="mt-3 flex gap-2 px-5" data-testid="items-add">
-          <Select aria-label="Produto a adicionar" value={pick} onChange={(e) => setPick(e.target.value)} className="md:max-w-xs [&_select]:h-10 md:[&_select]:h-9">
+          <Select aria-label="Produto a adicionar" value={pick} onChange={(e) => setPick(e.target.value)} className="min-w-0 md:max-w-xs [&_select]:h-10 md:[&_select]:h-9">
             <option value="">Adicionar produto…</option>
             {products.map((p) => (
               <option key={p.id} value={p.id}>
@@ -167,7 +269,7 @@ export function ContractItemsEditor({ rows, onChange, products, items = [], edit
           </Button>
         </div>
       ) : null}
-    </>
+    </div>
   );
 }
 

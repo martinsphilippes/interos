@@ -1,5 +1,4 @@
 import type { Metadata } from "next";
-import Link from "next/link";
 import { can, requireScreen } from "@/server/auth/session";
 import {
   getCommandCenter,
@@ -15,7 +14,7 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { PageHeader } from "@/components/ui/page-header";
 import { CommandCenterView } from "@/components/conversations/command-center";
 import { SupervisionLogView } from "@/components/conversations/supervision-log";
-import { cn } from "@/lib/utils";
+import { LinkTabs } from "@/components/conversations/link-tabs";
 
 export const metadata: Metadata = { title: "Central de Comando" };
 
@@ -120,31 +119,18 @@ export default async function SupervisionPage({
           description="Seu perfil não inclui o painel nem o registro de supervisão."
         />
       ) : (
-        <>
-          <nav
-            role="tablist"
-            aria-label="Seções"
-            className="mb-5 flex gap-1 overflow-x-auto border-b border-border"
-          >
-            {visible.map((t) => (
-              <Link
-                key={t.key}
-                role="tab"
-                aria-selected={tab.key === t.key}
-                href={`/comunicacao/supervisao?aba=${t.key}`}
-                className={cn(
-                  "-mb-px inline-flex min-h-[44px] shrink-0 items-center whitespace-nowrap border-b-2 px-3 text-sm font-medium transition-colors",
-                  tab.key === t.key
-                    ? "border-brand text-brand-fg"
-                    : "border-transparent text-muted hover:text-foreground",
-                )}
-              >
-                {t.label}
-              </Link>
-            ))}
-          </nav>
+        // A aba tocada fica marcada na hora, com "Carregando…" até a seção chegar do servidor.
+        <LinkTabs
+          label="Seções"
+          active={tab.key}
+          tabs={visible.map((t) => ({
+            key: t.key,
+            label: t.label,
+            href: `/comunicacao/supervisao?aba=${t.key}`,
+          }))}
+        >
           {content}
-        </>
+        </LinkTabs>
       )}
     </PageContainer>
   );

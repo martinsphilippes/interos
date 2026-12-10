@@ -24,6 +24,14 @@ export interface OpportunitiesTableProps {
 
 const PAGE_SIZE = 25;
 
+/** `ownerName` chega assim do servidor quando o vendedor não existe mais (src/server/sales/queries.ts). */
+const NO_SELLER = "Sem vendedor";
+
+/** Primeiro nome do vendedor; sem vendedor de verdade, o texto inteiro ("Sem vendedor", e não "Sem"). */
+function sellerFirstName(name: string): string {
+  return name === NO_SELLER ? name : name.split(" ")[0];
+}
+
 /** Tabela completa com filtros/ordenação na URL; vira cards no celular. Clique abre o drawer. */
 export function OpportunitiesTable({ rows, stages, sellers, products, currentUserId, competence }: OpportunitiesTableProps) {
   const { searchParams, navigate } = useSalesUrl();
@@ -49,6 +57,12 @@ export function OpportunitiesTable({ rows, stages, sellers, products, currentUse
         </div>
       ) : (
         <>
+          {/*
+           * Colunas por tamanho: cliente, etapa, mensal e próxima ação sempre (a adesão desce para baixo do mensal, o
+           * vendedor para uma linha própria embaixo do título e a última atividade para baixo da etapa até caberem como
+           * colunas); vendedor com nome a partir de lg (iPad deitado); adesão e última atividade a partir de xl. A próxima
+           * ação fica por último por estar sempre visível: o recuo da borda (last:pr-4) nunca cai numa coluna escondida.
+           */}
           <div className="hidden overflow-hidden rounded-lg border border-border bg-surface md:block">
             <Table>
               <TableHeader>
@@ -56,39 +70,55 @@ export function OpportunitiesTable({ rows, stages, sellers, products, currentUse
                   <TableHead>Cliente / oportunidade</TableHead>
                   <TableHead>Etapa</TableHead>
                   <TableHead className="text-right">Mensal</TableHead>
-                  <TableHead className="text-right">Adesão</TableHead>
+                  <TableHead className="hidden text-right xl:table-cell">Adesão</TableHead>
+                  <TableHead className="hidden lg:table-cell">Vendedor</TableHead>
+                  <TableHead className="hidden xl:table-cell">Atividade</TableHead>
                   <TableHead>Próxima ação</TableHead>
-                  <TableHead>Vendedor</TableHead>
-                  <TableHead>Atividade</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
                 {visible.map((r) => (
                   <TableRow key={r.id} clickable onClick={() => open(r.id)}>
-                    <TableCell className="max-w-[320px]">
+                    {/* line-clamp-1 (e não truncate): corta com reticências mas deixa a coluna encolher quando falta espaço. */}
+                    <TableCell className="min-w-[200px] max-w-[320px]">
                       <div className="flex items-center gap-2">
                         <TemperatureDot temperature={r.temperature} withLabel={false} />
-                        <span className="truncate font-medium">{r.clientName}</span>
+                        <span className="line-clamp-1 min-w-0 font-medium" title={r.clientName}>
+                          {r.clientName}
+                        </span>
                         <ProposalIcon status={r.proposalStatus} />
                       </div>
-                      <p className="truncate text-xs text-muted">{r.title}</p>
+                      <p className="line-clamp-1 text-xs text-muted" title={r.title}>
+                        {r.title}
+                      </p>
+                      <p className="line-clamp-1 text-xs text-muted lg:hidden" title={r.ownerName}>
+                        {r.ownerName === NO_SELLER ? NO_SELLER : `Vendedor: ${sellerFirstName(r.ownerName)}`}
+                      </p>
                     </TableCell>
                     <TableCell>
                       <StageBadge stage={r.stage} label={stageLabel(r.stage)} />
                       {r.stalled ? <span className="ml-1.5 text-xs font-medium text-warning-fg">parada</span> : null}
-                    </TableCell>
-                    <TableCell className="text-right tabular-nums">{formatCurrency(r.monthlyTotal)}</TableCell>
-                    <TableCell className="text-right tabular-nums">{formatCurrency(r.setupTotal)}</TableCell>
-                    <TableCell className="max-w-[240px]">
-                      <NextActionLabel opp={r} />
-                    </TableCell>
-                    <TableCell>
-                      <span className="inline-flex items-center gap-2">
-                        <Avatar name={r.ownerName} src={r.ownerAvatarUrl} size="xs" />
-                        <span className="truncate text-sm">{r.ownerName}</span>
+                      <span className="mt-0.5 block whitespace-nowrap text-xs text-muted xl:hidden">
+                        Atividade <RelativeTime value={r.lastActivityAt} />
                       </span>
                     </TableCell>
-                    <TableCell className="whitespace-nowrap text-xs text-muted"><RelativeTime value={r.lastActivityAt} /></TableCell>
+                    <TableCell className="whitespace-nowrap text-right tabular-nums">
+                      {formatCurrency(r.monthlyTotal)}
+                      {r.setupTotal > 0 ? <span className="block text-xs text-muted xl:hidden">+ {formatCurrency(r.setupTotal)} adesão</span> : null}
+                    </TableCell>
+                    <TableCell className="hidden whitespace-nowrap text-right tabular-nums xl:table-cell">{formatCurrency(r.setupTotal)}</TableCell>
+                    <TableCell className="hidden lg:table-cell">
+                      <span className="inline-flex items-center gap-2 whitespace-nowrap" title={r.ownerName}>
+                        <Avatar name={r.ownerName} src={r.ownerAvatarUrl} size="xs" />
+                        <span className="text-sm">{sellerFirstName(r.ownerName)}</span>
+                      </span>
+                    </TableCell>
+                    <TableCell className="hidden whitespace-nowrap text-xs text-muted xl:table-cell">
+                      <RelativeTime value={r.lastActivityAt} />
+                    </TableCell>
+                    <TableCell className="min-w-[150px] max-w-[240px]">
+                      <NextActionLabel opp={r} stacked />
+                    </TableCell>
                   </TableRow>
                 ))}
               </TableBody>

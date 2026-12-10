@@ -53,8 +53,10 @@ export default async function PortalContadorVendas({ searchParams }: { searchPar
       {canSell && options && options.packages.length === 0 ? (
         <p className="mb-4 rounded-lg border border-border bg-surface-muted px-4 py-3 text-sm text-muted">Nenhum pacote liberado para venda pelo portal no momento. Fale com a Intercert.</p>
       ) : null}
-      <nav aria-label="Etapa das vendas" className="mb-4 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
-        <Link href="/portal-contador/vendas" aria-current={!filter ? "page" : undefined} className={cn("flex flex-col rounded-lg border px-3 py-2 text-sm", !filter ? "border-brand bg-brand-soft" : "border-border hover:bg-surface-hover")}>
+      {/* 6 por linha só no computador (no iPad deitado os rótulos quebravam em 3 linhas); o número fica no pé do
+          cartão, na mesma altura em toda a linha, por mais linhas que o rótulo tenha. */}
+      <nav aria-label="Etapa das vendas" className="mb-4 grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-6">
+        <Link href="/portal-contador/vendas" aria-current={!filter ? "page" : undefined} className={cn("flex flex-col justify-between gap-1 rounded-lg border px-3 py-2 text-sm", !filter ? "border-brand bg-brand-soft" : "border-border hover:bg-surface-hover")}>
           <span className="text-muted">Todas</span>
           <span className="text-lg font-semibold tabular-nums text-foreground">{rows.length}</span>
         </Link>
@@ -63,7 +65,7 @@ export default async function PortalContadorVendas({ searchParams }: { searchPar
             key={s}
             href={`/portal-contador/vendas?etapa=${s}`}
             aria-current={filter === s ? "page" : undefined}
-            className={cn("flex flex-col rounded-lg border px-3 py-2 text-sm", filter === s ? "border-brand bg-brand-soft" : "border-border hover:bg-surface-hover")}
+            className={cn("flex flex-col justify-between gap-1 rounded-lg border px-3 py-2 text-sm", filter === s ? "border-brand bg-brand-soft" : "border-border hover:bg-surface-hover")}
           >
             <span className="text-muted">{SALE_STAGE_LABELS[s]}</span>
             <span className="text-lg font-semibold tabular-nums text-foreground">{summary[s]}</span>

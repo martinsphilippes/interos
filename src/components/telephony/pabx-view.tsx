@@ -20,9 +20,13 @@ import { Textarea } from "@/components/ui/textarea";
 import { FilterBar, FilterField } from "@/components/ui/filter-bar";
 import { toast } from "@/components/ui/toast";
 
+/**
+ * Barra fixa Descartar/Salvar: fundo opaco (a linha da tabela que passa por trás não fica borrada) e sombra para
+ * separar do conteúdo; no celular fica acima da barra inferior de navegação, e os botões quebram linha se faltar espaço.
+ */
 function SaveBar({ dirty, pending, onSave, onReset }: { dirty: boolean; pending: boolean; onSave: () => void; onReset: () => void }) {
   return (
-    <div className="sticky bottom-0 flex items-center justify-end gap-2 border-t border-border bg-background/95 py-3 backdrop-blur">
+    <div className="sticky bottom-[calc(var(--spacing-mobile-nav)+env(safe-area-inset-bottom)+12px)] z-10 flex flex-wrap items-center justify-end gap-2 border-t border-border bg-canvas py-3 shadow-[0_-10px_16px_-12px_rgb(0_0_0/0.7)] md:bottom-0">
       {dirty ? <span className="text-sm text-muted">Alterações não salvas</span> : null}
       <Button variant="ghost" onClick={onReset} disabled={!dirty || pending}>
         Descartar
@@ -60,14 +64,15 @@ export function ExtensionsAdmin({ rows, canEdit }: { rows: ExtensionRow[]; canEd
   return (
     <div className="flex flex-col gap-4">
       <p className="max-w-3xl text-sm text-muted">Quem tem ramal toca nas ligações das filas em que está, quando está online. As filas de cada pessoa ficam em Canais e filas › Filas (ou na ficha do usuário).</p>
-      <div className="overflow-x-auto rounded-xl border border-border bg-surface shadow-card">
-        <Table className="min-w-[640px]">
+      {/* No celular a tabela fica com Pessoa e Ramal: quem está online e as filas vão para dentro da célula da pessoa. */}
+      <div className="overflow-hidden rounded-xl border border-border bg-surface shadow-card">
+        <Table className="min-w-0">
           <TableHeader>
             <TableRow>
               <TableHead>Pessoa</TableHead>
-              <TableHead className="w-[140px]">Ramal</TableHead>
-              <TableHead>Filas</TableHead>
-              <TableHead>Agora</TableHead>
+              <TableHead className="w-[120px]">Ramal</TableHead>
+              <TableHead className="hidden sm:table-cell">Filas</TableHead>
+              <TableHead className="hidden sm:table-cell">Agora</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -75,13 +80,19 @@ export function ExtensionsAdmin({ rows, canEdit }: { rows: ExtensionRow[]; canEd
               <TableRow key={r.userId}>
                 <TableCell>
                   <span className="font-medium">{r.name}</span>
+                  {r.online ? (
+                    <Badge size="sm" variant="success" className="ml-1.5 align-text-bottom sm:hidden">
+                      Online
+                    </Badge>
+                  ) : null}
                   <p className="text-xs text-muted">{r.department}</p>
+                  <p className="text-xs text-muted sm:hidden">{r.queues.length ? `Filas: ${r.queues.join(", ")}` : "Nenhuma fila"}</p>
                 </TableCell>
                 <TableCell>
                   <Input aria-label={`Ramal de ${r.name}`} inputMode="numeric" value={values[r.userId] ?? ""} disabled={!canEdit} placeholder="—" onChange={(e) => setValues((v) => ({ ...v, [r.userId]: e.target.value.replace(/\D/g, "").slice(0, 6) }))} className="h-9 w-24 font-mono" />
                 </TableCell>
-                <TableCell className="text-sm text-muted">{r.queues.join(", ") || "nenhuma fila"}</TableCell>
-                <TableCell>{r.online ? <Badge size="sm" variant="success">Online</Badge> : <span className="text-sm text-muted">—</span>}</TableCell>
+                <TableCell className="hidden text-sm text-muted sm:table-cell">{r.queues.join(", ") || "nenhuma fila"}</TableCell>
+                <TableCell className="hidden sm:table-cell">{r.online ? <Badge size="sm" variant="success">Online</Badge> : <span className="text-sm text-muted">—</span>}</TableCell>
               </TableRow>
             ))}
           </TableBody>
@@ -195,20 +206,24 @@ export function ProviderStatus({ vars, base, connected }: { vars: { name: string
       <p className="text-sm">
         Provedor: <strong>Twilio</strong> · {connected ? <Badge variant="success">Conectado</Badge> : <Badge variant="muted">Não conectado</Badge>}
       </p>
-      <div className="overflow-x-auto rounded-xl border border-border bg-surface shadow-card">
-        <Table className="min-w-[560px]">
+      {/* No celular, "Para quê" vai para baixo do nome da variável e a Situação (a informação principal) fica à vista. */}
+      <div className="overflow-hidden rounded-xl border border-border bg-surface shadow-card">
+        <Table className="min-w-0">
           <TableHeader>
             <TableRow>
               <TableHead>Variável (Vercel)</TableHead>
-              <TableHead>Para quê</TableHead>
+              <TableHead className="hidden sm:table-cell">Para quê</TableHead>
               <TableHead>Situação</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
             {vars.map((v) => (
               <TableRow key={v.name}>
-                <TableCell className="font-mono text-xs">{v.name}</TableCell>
-                <TableCell className="text-sm text-muted">{v.description}</TableCell>
+                <TableCell>
+                  <span className="font-mono text-xs [overflow-wrap:anywhere]">{v.name}</span>
+                  {v.description ? <p className="mt-0.5 text-xs text-muted sm:hidden">{v.description}</p> : null}
+                </TableCell>
+                <TableCell className="hidden text-sm text-muted sm:table-cell">{v.description}</TableCell>
                 <TableCell>{v.present ? <Badge size="sm" variant="success">Configurada</Badge> : <Badge size="sm" variant="warning">Falta</Badge>}</TableCell>
               </TableRow>
             ))}
@@ -219,7 +234,7 @@ export function ProviderStatus({ vars, base, connected }: { vars: { name: string
         <p className="font-medium">Endereços para o painel da Twilio (método POST)</p>
         {urls.map((u) => (
           <p key={u.url}>
-            {u.label}: <code className="break-all font-mono text-xs">{u.url}</code>
+            {u.label}: <code className="block font-mono text-xs [overflow-wrap:anywhere] sm:inline">{u.url}</code>
           </p>
         ))}
         <p className="text-xs text-muted">Os avisos da Twilio têm a assinatura conferida com o Auth Token. Outro provedor = outro adaptador (src/server/integrations/twilio.ts mostra as funções necessárias).</p>
@@ -323,49 +338,47 @@ export function RecordingAccessView({ rows, users, days }: { rows: RecordingAcce
           />
         </FilterField>
       </FilterBar>
-      <div className="overflow-x-auto rounded-xl border border-border bg-surface shadow-card">
-        <Table className="min-w-[760px]">
-          <TableHeader>
-            <TableRow>
-              <TableHead>Quando</TableHead>
-              <TableHead>Quem</TableHead>
-              <TableHead>O que fez</TableHead>
-              <TableHead>Ligação</TableHead>
-              <TableHead>Motivo</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {rows.length === 0 ? (
+      {/* Lista vazia: aviso fora da tabela (centrado numa tabela larga, ficava cortado no celular). */}
+      {rows.length === 0 ? (
+        <p className="rounded-xl border border-dashed border-border px-4 py-8 text-center text-sm text-muted">Nenhum acesso às gravações no período.</p>
+      ) : (
+        <div className="overflow-hidden rounded-xl border border-border bg-surface shadow-card">
+          <Table>
+            <TableHeader>
               <TableRow>
-                <TableCell colSpan={5} className="py-8 text-center text-sm text-muted">
-                  Nenhum acesso às gravações no período.
-                </TableCell>
+                <TableHead>Quando</TableHead>
+                <TableHead>Quem</TableHead>
+                <TableHead>O que fez</TableHead>
+                <TableHead>Ligação</TableHead>
+                <TableHead>Motivo</TableHead>
               </TableRow>
-            ) : null}
-            {rows.map((r) => (
-              <TableRow key={r.id}>
-                <TableCell className="whitespace-nowrap text-sm tabular-nums">{formatDateTime(r.at)}</TableCell>
-                <TableCell className="text-sm">{r.userName}</TableCell>
-                <TableCell>
-                  <Badge size="sm" variant={r.action === "baixar" ? "warning" : "info"}>
-                    {ACCESS_LABEL[r.action]}
-                  </Badge>
-                </TableCell>
-                <TableCell className="text-sm">
-                  <span className="font-medium">{r.callLabel}</span>
-                  <p className="text-xs text-muted">
-                    {r.callAt ? formatDateTime(r.callAt) : ""}
-                    {r.agentName ? ` · atendeu: ${r.agentName}` : ""}
-                  </p>
-                </TableCell>
-                <TableCell className="max-w-[320px] text-sm" title={r.reason}>
-                  {r.reason ?? <span className="text-muted">—</span>}
-                </TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
-      </div>
+            </TableHeader>
+            <TableBody>
+              {rows.map((r) => (
+                <TableRow key={r.id}>
+                  <TableCell className="whitespace-nowrap text-sm tabular-nums">{formatDateTime(r.at)}</TableCell>
+                  <TableCell className="text-sm">{r.userName}</TableCell>
+                  <TableCell>
+                    <Badge size="sm" variant={r.action === "baixar" ? "warning" : "info"}>
+                      {ACCESS_LABEL[r.action]}
+                    </Badge>
+                  </TableCell>
+                  <TableCell className="text-sm">
+                    <span className="font-medium">{r.callLabel}</span>
+                    <p className="text-xs text-muted">
+                      {r.callAt ? formatDateTime(r.callAt) : ""}
+                      {r.agentName ? ` · atendeu: ${r.agentName}` : ""}
+                    </p>
+                  </TableCell>
+                  <TableCell className="max-w-[320px] text-sm" title={r.reason}>
+                    {r.reason ?? <span className="text-muted">—</span>}
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </div>
+      )}
       <p className="text-xs text-muted">Todo acesso a uma gravação fica registrado aqui (não pode ser apagado pela tela). Mostra até 300 registros.</p>
     </div>
   );

@@ -176,17 +176,17 @@ export function ContactsCard({ clientId, contacts, className, canEdit = true, ca
                       <div className="mt-1.5 flex flex-col gap-0.5 text-xs text-muted">
                         {c.phone ? (
                           <a href={tel ?? undefined} className="inline-flex items-center gap-1.5 hover:text-foreground">
-                            <Phone className="size-3" aria-hidden /> {formatPhone(c.phone)}
+                            <Phone className="size-3" aria-hidden /> <span className="whitespace-nowrap">{formatPhone(c.phone)}</span>
                           </a>
                         ) : null}
                         {c.whatsapp ? (
                           <a href={wa ?? undefined} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1.5 hover:text-foreground">
-                            <MessageCircle className="size-3" aria-hidden /> {formatPhone(c.whatsapp)}
+                            <MessageCircle className="size-3" aria-hidden /> <span className="whitespace-nowrap">{formatPhone(c.whatsapp)}</span>
                           </a>
                         ) : null}
                         {c.email ? (
-                          <a href={`mailto:${c.email}`} className="inline-flex min-w-0 items-center gap-1.5 hover:text-foreground">
-                            <Mail className="size-3 shrink-0" aria-hidden /> <span className="truncate">{c.email}</span>
+                          <a href={`mailto:${c.email}`} className="inline-flex min-w-0 items-start gap-1.5 hover:text-foreground">
+                            <Mail className="size-3 shrink-0" aria-hidden /> <span className="min-w-0 [overflow-wrap:anywhere]">{c.email}</span>
                           </a>
                         ) : null}
                       </div>

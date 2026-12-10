@@ -22,7 +22,7 @@ import { useMarketingAccess } from "./marketing-access";
 import type { ImportReport } from "@/server/marketing/service";
 import { CsvInput, ImportReportView } from "./csv-import-panel";
 import { PROSPECT_CSV_FIELDS, csvToRecords } from "./csv";
-import { PROSPECT_LIST_STATUS_LABELS, type MarketingOptions, type ProspectListRow } from "./marketing-model";
+import { PROSPECT_LIST_STATUS_LABELS, prospectSegmentLabel, type MarketingOptions, type ProspectListRow } from "./marketing-model";
 
 /** Listas de prospecção com totais calculados dos contatos. */
 /** Cartões das listas; criar e importar só com as chaves (marketing.prospeccao.criar / .importar). */
@@ -45,45 +45,60 @@ export function ProspectListsView({ lists, options }: { lists: ProspectListRow[]
 
   return (
     <>
-      <ul className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+      {/* grid-cols-1 explícito: a coluna do celular pode encolher (sem ela o cartão crescia até o texto mais largo). */}
+      <ul className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
         {lists.map((l) => {
           const t = l.computed;
           const worked = t.contacts > 0 ? (t.worked / t.contacts) * 100 : 0;
+          const segment = prospectSegmentLabel(l.segment);
           return (
-            <li key={l.id} className="flex flex-col rounded-lg border border-border bg-surface p-4 shadow-card">
+            <li key={l.id} className="@container flex min-w-0 flex-col rounded-lg border border-border bg-surface p-4 shadow-card">
               <div className="flex items-start justify-between gap-2">
                 <div className="min-w-0">
-                  <Link href={`/marketing/prospeccao/${l.id}`} className="block truncate font-semibold hover:underline">
+                  <Link href={`/marketing/prospeccao/${l.id}`} className="line-clamp-2 font-semibold hover:underline">
                     {l.name}
                   </Link>
-                  <p className="truncate text-xs text-muted">{[l.segment, l.ownerName, l.campaignName].filter(Boolean).join(" · ") || "Sem segmento"}</p>
+                  <p className="text-xs text-muted">{[segment, l.ownerName].filter(Boolean).join(" · ") || "Sem segmento"}</p>
+                  {l.campaignName ? (
+                    <p className="line-clamp-2 text-xs text-muted" title={l.campaignName}>
+                      Campanha: {l.campaignName}
+                    </p>
+                  ) : null}
                 </div>
-                <Badge variant={l.status === "ativa" ? "success" : l.status === "pausada" ? "warning" : "muted"} size="sm">
+                <Badge variant={l.status === "ativa" ? "success" : l.status === "pausada" ? "warning" : "muted"} size="sm" className="shrink-0">
                   {PROSPECT_LIST_STATUS_LABELS[l.status]}
                 </Badge>
               </div>
-              {l.objective || l.startDate || l.endDate ? (
-                <p className="mt-2 line-clamp-2 text-xs text-muted">
-                  {l.objective ? <span className="text-foreground">Objetivo: {l.objective}</span> : null}
-                  {l.startDate || l.endDate ? <span className="block">Período: {l.startDate ? formatDateKey(l.startDate) : "—"} a {l.endDate ? formatDateKey(l.endDate) : "—"}</span> : null}
+              {l.objective ? (
+                <p className="mt-2 line-clamp-3 text-xs" title={l.objective}>
+                  Objetivo: {l.objective}
                 </p>
               ) : null}
-              <dl className="mt-3 grid grid-cols-5 gap-1 text-center">
+              {l.startDate || l.endDate ? (
+                <p className="mt-1 text-xs text-muted tabular-nums">
+                  Período: {l.startDate ? formatDateKey(l.startDate) : "—"} a {l.endDate ? formatDateKey(l.endDate) : "—"}
+                </p>
+              ) : null}
+              {/*
+               * Rótulos inteiros: 5 numa linha quando o cartão tem largura para "Interessados" (~65px por coluna, iPad
+               * deitado); mais estreito, 3 + 2 (os dois últimos mais largos), sem abreviar nem deixar buraco.
+               */}
+              <dl className="mt-3 grid grid-cols-6 gap-x-1 gap-y-2 text-center [&>*]:col-span-2 [&>*:nth-last-child(-n+2)]:col-span-3 @min-[21.5rem]:grid-cols-5 @min-[21.5rem]:[&>*]:col-span-1 @min-[21.5rem]:[&>*:nth-last-child(-n+2)]:col-span-1">
                 {[
                   ["Contatos", t.contacts],
-                  ["Trabalh.", t.worked],
-                  ["Interess.", t.interested],
+                  ["Trabalhados", t.worked],
+                  ["Interessados", t.interested],
                   ["Reuniões", t.meetings],
-                  ["Convers.", t.converted],
+                  ["Convertidos", t.converted],
                 ].map(([label, value]) => (
-                  <div key={label as string}>
+                  <div key={label as string} className="min-w-0">
                     <dt className="text-[11px] text-muted">{label}</dt>
                     <dd className="text-lg font-semibold tabular-nums">{formatNumber(value as number)}</dd>
                   </div>
                 ))}
               </dl>
               <div className="mt-3">
-                <div className="mb-1 flex justify-between text-xs text-muted">
+                <div className="mb-1 flex flex-wrap justify-between gap-x-3 text-xs text-muted">
                   <span>Progresso</span>
                   <span className="tabular-nums">
                     {t.worked} de {t.contacts} trabalhados · conversão {formatPercent(t.contacts ? t.converted / t.contacts : null)}

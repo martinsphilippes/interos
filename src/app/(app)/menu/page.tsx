@@ -19,9 +19,11 @@ export default async function MenuPage() {
   return (
     <PageContainer>
       <PageHeader title="Menu" description="Todos os módulos disponíveis para o seu perfil." />
-      <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+      {/* Colunas no estilo "alvenaria": cada seção tem a altura dos seus itens (uma seção curta, como Início, não estica
+          até a altura da vizinha) e as seguintes sobem para ocupar o espaço. */}
+      <div className="gap-4 md:columns-2 xl:columns-3">
         {sections.map((section) => (
-          <Card key={section.key} className="overflow-hidden">
+          <Card key={section.key} className="mb-4 break-inside-avoid overflow-hidden">
             <p className="label-caps border-b border-border px-4 py-2.5">{section.label}</p>
             <ul className="divide-y divide-border">
               {section.items.map((item) => (

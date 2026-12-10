@@ -90,7 +90,9 @@ export default async function AdminPage() {
       title: "Automações",
       description: "Regras por evento ou agendadas, varreduras nativas e histórico de execuções.",
       icon: <Zap />,
-      stats: [],
+      stats: [
+        { label: "regras ativas", value: `${formatNumber(o.automations.active)}/${formatNumber(o.automations.total)}` },
+      ],
     },
     {
       href: "/admin/integracoes",
@@ -108,6 +110,7 @@ export default async function AdminPage() {
       title: "Empresas ERP",
       description: "Todas as empresas vinculadas ao ERP Intercert: licença, alterações em andamento, avisos do ERP e clientes ainda sem empresa no ERP.",
       icon: <Building2 />,
+      // Sem contagem: o total de empresas viria da API do ERP (chamada externa a cada abertura desta página).
       stats: [],
     },
   ];
@@ -115,7 +118,7 @@ export default async function AdminPage() {
   return (
     <PageContainer>
       <PageHeader title="Administração" description="Cadastros e parâmetros que sustentam a operação do INTEROS. Só administradores alteram estes dados." />
-      <ul className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+      <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
         {areas.map((area) => (
           <CanSee key={area.href} href={area.href}>
             <li>
@@ -132,16 +135,20 @@ export default async function AdminPage() {
                         <p className="mt-1 text-sm text-muted">{area.description}</p>
                       </div>
                     </div>
-                    <dl className="mt-auto flex flex-wrap gap-x-4 gap-y-1 text-sm">
-                      {area.stats.map((s) => (
-                        <div key={s.label} className="flex items-baseline gap-1">
-                          <dd className="font-semibold tabular-nums text-foreground">{s.value}</dd>
-                          <dt className="text-muted">{s.label}</dt>
-                        </div>
-                      ))}
-                    </dl>
+                    {/* Áreas sem contagem (Empresas ERP) não desenham a linha vazia. */}
+                    {area.stats.length > 0 ? (
+                      <dl className="mt-auto flex flex-wrap gap-x-4 gap-y-1 text-sm">
+                        {area.stats.map((s) => (
+                          <div key={s.label} className="flex items-baseline gap-1">
+                            <dd className="font-semibold tabular-nums text-foreground">{s.value}</dd>
+                            <dt className="text-muted">{s.label}</dt>
+                          </div>
+                        ))}
+                      </dl>
+                    ) : null}
                     {area.warning ? (
-                      <Badge variant="warning" size="sm" className="self-start">
+                      // O aviso quebra linha no celular (numa linha só ele passava da largura do card e da tela).
+                      <Badge variant="warning" size="sm" className="h-auto min-h-5 max-w-full self-start whitespace-normal py-1 leading-snug">
                         {area.warning}
                       </Badge>
                     ) : null}

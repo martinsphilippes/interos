@@ -4,7 +4,8 @@ import * as React from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Drawer, DrawerBody, DrawerContent, DrawerHeader, DrawerTitle } from "@/components/ui/drawer";
 
-const XL_QUERY = "(min-width: 1280px)";
+// Em rem, como o breakpoint xl (80rem) das classes: em px discordaria do CSS com a fonte do navegador fora do padrão.
+const XL_QUERY = "(min-width: 80rem)";
 
 function useIsXl(): boolean | null {
   const [isXl, setIsXl] = React.useState<boolean | null>(null);

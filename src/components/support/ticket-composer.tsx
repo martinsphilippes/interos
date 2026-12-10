@@ -53,8 +53,27 @@ interface ManualSend {
  *
  * `can` (servidor): responder ao cliente (enviar), ligação/nota interna (registrar) e anexo (anexar); cada controle
  * aparece só com a sua capacidade. Ausente = tudo liberado (chamadores antigos).
+ *
+ * `collapsible`: no celular (abaixo de 768px) a caixa fixa no rodapé fica compacta — só o campo de texto, ~1 linha —
+ * até receber foco; ao tocar mostra anexo, canal, nota interna, enviar e o aviso do canal, e volta a ficar compacta,
+ * sem texto digitado, quando o foco vai para fora dela ou a pessoa toca fora dela. Assim ela não cobre a conversa
+ * enquanto a pessoa lê.
  */
-export function TicketComposer({ detail, channels, className, onSent, can = FULL }: { detail: TicketDetail; channels: ChannelStatus; className?: string; onSent?: () => void; can?: ComposerCapabilities }) {
+export function TicketComposer({
+  detail,
+  channels,
+  className,
+  onSent,
+  can = FULL,
+  collapsible = false,
+}: {
+  detail: TicketDetail;
+  channels: ChannelStatus;
+  className?: string;
+  onSent?: () => void;
+  can?: ComposerCapabilities;
+  collapsible?: boolean;
+}) {
   const router = useRouter();
   const { ticket } = detail;
   const target = contactTarget(detail);
@@ -71,7 +90,38 @@ export function TicketComposer({ detail, channels, className, onSent, can = FULL
   const [direction, setDirection] = React.useState<"saida" | "entrada">("saida");
   const [manual, setManual] = React.useState<ManualSend | null>(null);
   const [pending, startTransition] = React.useTransition();
+  const [focused, setFocused] = React.useState(false);
+  const rootRef = React.useRef<HTMLDivElement>(null);
+  // Toque/clique em andamento (do pointerdown ao click) que começou dentro da caixa.
+  const pointerInside = React.useRef(false);
   const id = React.useId();
+  // Compacta (só no celular) enquanto ninguém está usando: sem foco nem toque na caixa, sem texto e sem envio em andamento.
+  const compact = collapsible && !focused && text.trim() === "" && !pending;
+  const hideWhenCompact = compact ? "max-md:hidden" : undefined;
+
+  // Recolher (`collapsible`). Um toque em algo que não recebe foco gera blur sem destino (relatedTarget nulo): no iPhone
+  // nenhum botão recebe foco no toque (switch, anexar, botões do popover) e, em qualquer navegador, o texto do <label>
+  // do switch. Se o toque começou dentro da caixa ela continua aberta — recolher já no mousedown sumiria com o controle
+  // antes do clique. Um toque fora com o foco já fora da caixa (ex.: depois de tocar num botão dela no iPhone) não gera
+  // blur: recolhe aqui. Com o foco ainda dentro (ex.: rolando a conversa com o teclado aberto), decide o blur.
+  React.useEffect(() => {
+    if (!collapsible) return;
+    const onPointerDown = (e: PointerEvent) => {
+      pointerInside.current = insideComposer(rootRef.current, e.target);
+      if (!pointerInside.current && !insideComposer(rootRef.current, document.activeElement)) setFocused(false);
+    };
+    const onPointerEnd = () => {
+      pointerInside.current = false;
+    };
+    document.addEventListener("pointerdown", onPointerDown, true);
+    document.addEventListener("pointercancel", onPointerEnd, true);
+    document.addEventListener("click", onPointerEnd, true);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown, true);
+      document.removeEventListener("pointercancel", onPointerEnd, true);
+      document.removeEventListener("click", onPointerEnd, true);
+    };
+  }, [collapsible]);
 
   const connected = channel === "portal" || (channel === "ligacao" ? channels.voip : channel === "whatsapp" ? channels.whatsapp : channels.email);
   const canSend = text.trim().length > 0 && (internal || channel !== "ligacao" || Number(minutes) >= 1);
@@ -126,7 +176,20 @@ export function TicketComposer({ detail, channels, className, onSent, can = FULL
   }
 
   return (
-    <div className={cn("flex flex-col gap-2", className)}>
+    <div
+      ref={rootRef}
+      className={cn("flex flex-col gap-2", className)}
+      onBlur={
+        collapsible
+          ? (e) => {
+              // Foco indo para outro ponto da caixa (inclusive o popover do anexo), ou blur sem destino causado por um
+              // toque dentro dela: continua aberta.
+              if (e.relatedTarget ? insideComposer(rootRef.current, e.relatedTarget) : pointerInside.current) return;
+              setFocused(false);
+            }
+          : undefined
+      }
+    >
       {manual ? (
         <div className="flex flex-wrap items-center gap-2 rounded-lg border border-info/35 bg-info-soft px-3 py-2 text-xs text-foreground" role="status">
           <Info className="size-4 shrink-0 text-info-fg" aria-hidden />
@@ -153,11 +216,13 @@ export function TicketComposer({ detail, channels, className, onSent, can = FULL
       ) : null}
 
       <form
-        className={cn("flex flex-col gap-2 rounded-xl border bg-surface-muted p-2.5 transition-colors", internal ? "border-warning/50 bg-warning-soft/40" : "border-border-strong focus-within:border-brand/50")}
+        className={cn("flex flex-col gap-2 rounded-xl border bg-surface-muted p-2.5 transition-colors", internal ? "border-warning/50 bg-warning-soft/40" : "border-border-strong focus-within:border-brand/50", compact && "max-md:p-1.5")}
         onSubmit={(e) => {
           e.preventDefault();
           if (canSend) submit();
         }}
+        // Abre só com foco no formulário (não no aviso acima dele): abrir muda a altura e moveria o aviso sob o dedo.
+        onFocus={collapsible ? () => setFocused(true) : undefined}
       >
         <div className="flex items-start gap-2">
           <Textarea
@@ -166,7 +231,7 @@ export function TicketComposer({ detail, channels, className, onSent, can = FULL
             onChange={(e) => setText(e.target.value)}
             placeholder={internal ? "Nota interna — visível só para a equipe (diagnóstico, acessos, próximos passos)…" : channel === "ligacao" ? "Resumo da ligação: o que foi tratado, testes, combinados…" : "Digite sua mensagem…"}
             className="min-h-[44px] flex-1 resize-none border-0 bg-transparent px-1.5 py-1.5 shadow-none focus-visible:ring-0 md:min-h-[52px]"
-            rows={2}
+            rows={compact ? 1 : 2}
             onKeyDown={(e) => {
               if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && canSend) submit();
             }}
@@ -178,7 +243,7 @@ export function TicketComposer({ detail, channels, className, onSent, can = FULL
         </div>
 
         {channel === "ligacao" && !internal ? (
-          <div className="grid grid-cols-[minmax(0,1fr)_110px] gap-2 px-1">
+          <div className={cn("grid grid-cols-[minmax(0,1fr)_110px] gap-2 px-1", hideWhenCompact)}>
             <FormField label="Tipo" htmlFor={`${id}-dir`}>
               <Select id={`${id}-dir`} size="sm" value={direction} onChange={(e) => setDirection(e.target.value as "saida" | "entrada")} options={[{ value: "saida", label: "Feita para o cliente" }, { value: "entrada", label: "Recebida do cliente" }]} />
             </FormField>
@@ -188,7 +253,7 @@ export function TicketComposer({ detail, channels, className, onSent, can = FULL
           </div>
         ) : null}
 
-        <div className="flex flex-wrap items-center gap-2 px-1">
+        <div className={cn("flex flex-wrap items-center gap-2 px-1", hideWhenCompact)}>
           {can.attach ? <AttachButton ticketId={ticket.id} onDone={() => router.refresh()} /> : null}
           {channelOptions.length > 0 ? (
             <Select
@@ -213,7 +278,7 @@ export function TicketComposer({ detail, channels, className, onSent, can = FULL
           </div>
         </div>
         {!internal ? (
-          <p className="flex items-center gap-1.5 px-1 text-[11px] leading-4 text-muted">
+          <p className={cn("flex items-center gap-1.5 px-1 text-[11px] leading-4 text-muted", hideWhenCompact)}>
             <StatusDot tone={connected ? "success" : "muted"} size="sm" />
             {channel === "portal"
               ? "Resposta publicada no chamado (portal)."
@@ -228,6 +293,14 @@ export function TicketComposer({ detail, channels, className, onSent, can = FULL
       </form>
     </div>
   );
+}
+
+/**
+ * O nó está dentro da caixa de resposta: no composer (formulário e aviso de envio manual) ou no popover do anexo, que é
+ * renderizado fora dele (portal).
+ */
+function insideComposer(root: HTMLElement | null, node: EventTarget | null): boolean {
+  return node instanceof Element && (Boolean(root?.contains(node)) || node.closest("[data-radix-popper-content-wrapper]") !== null);
 }
 
 /** Anexo por URL (documento já hospedado): vira documento do chamado e aparece na conversa. */

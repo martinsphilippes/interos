@@ -8,6 +8,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
+import { KpiStrip } from "@/components/ui/kpi-strip";
 import { StatCard } from "@/components/ui/stat-card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { UserChip } from "@/components/ui/user-chip";
@@ -61,7 +62,8 @@ export async function SupportSlaSection({ month, canEditRules, viewer }: { month
         <h2 className="text-lg font-semibold">Suporte · {formatCompetence(report.month)}</h2>
         <Badge variant={overallStatus.variant}>{overallStatus.label}</Badge>
       </div>
-      <div className="mb-6 grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
+      {/* Mesma faixa de 6 indicadores do topo da Gestão de SLA (6 numa linha a partir de 1280px). */}
+      <KpiStrip columns={6} className="mb-6 xl:grid-cols-6">
         <StatCard
           compact
           label="SLA 1ª resposta"
@@ -89,7 +91,7 @@ export async function SupportSlaSection({ month, canEditRules, viewer }: { month
           tone={report.critical.length > 0 ? "danger" : "success"}
           href="/suporte/chamados?sla=violado"
         />
-      </div>
+      </KpiStrip>
 
       <div className="mb-6 grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]">
         <Card>
@@ -166,7 +168,8 @@ export async function SupportSlaSection({ month, canEditRules, viewer }: { month
             {report.byAttendant.length === 0 ? (
               <EmptyState size="sm" title="Sem chamados avaliados no mês" />
             ) : (
-              <Table className="min-w-[560px]">
+              // Mínimo de 500px: cabe no cartão de meia largura do computador (~546px); nomes longos são abreviados.
+              <Table className="min-w-[500px]">
                 <TableHeader>
                   <TableRow>
                     <TableHead>Atendente</TableHead>
@@ -243,7 +246,7 @@ export async function SupportSlaSection({ month, canEditRules, viewer }: { month
         <h2 className="mb-3 flex items-center gap-2 text-lg font-semibold">
           <Smile className="size-5 text-muted" /> Satisfação (CSAT) · {formatCompetence(csat.month)}
         </h2>
-        <div className="mb-4 grid grid-cols-2 gap-3 md:grid-cols-4">
+        <KpiStrip columns={4} className="mb-4">
           <StatCard
             compact
             label="CSAT da equipe"
@@ -269,7 +272,7 @@ export async function SupportSlaSection({ month, canEditRules, viewer }: { month
             tone={csat.team.detractors > 0 ? "danger" : "success"}
             hint="geram tarefa de investigação"
           />
-        </div>
+        </KpiStrip>
         <div className="grid grid-cols-1 gap-4 xl:grid-cols-3">
           <Card>
             <CardHeader>

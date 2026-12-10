@@ -67,7 +67,8 @@ export default async function HealthPage({ searchParams }: { searchParams: Searc
         }
       />
 
-      <div className="mb-6 grid gap-4 lg:grid-cols-3">
+      {/* items-start: cada cartão com a própria altura (a distribuição não estica até a altura dos pesos). */}
+      <div className="mb-6 grid items-start gap-4 lg:grid-cols-3">
         <Card className="lg:col-span-2">
           <CardHeader>
             <CardTitle>Distribuição por nível</CardTitle>
@@ -81,17 +82,25 @@ export default async function HealthPage({ searchParams }: { searchParams: Searc
                 {HEALTH_LEVELS.map((l) => (data.distribution[l].count > 0 ? <span key={l} className={LEVEL_BG[l]} style={{ width: `${(data.distribution[l].count / total) * 100}%` }} /> : null))}
               </div>
             ) : null}
-            <div className="grid grid-cols-3 gap-3">
+            {/*
+             * Percentual e MRR em linhas próprias: no celular cada quadro tem ~100px e "R$ 4,2 mil/mês" (espaços não
+             * separáveis) encostava na borda, com o "·" solto no fim da linha de cima. <wbr> deixa "/mês" descer.
+             */}
+            <div className="grid grid-cols-3 gap-2 sm:gap-3">
               {HEALTH_LEVELS.map((l) => (
                 <Link
                   key={l}
                   href={link({ nivel: levelParam === l ? "" : l })}
-                  className={cn("rounded-lg border border-border p-3 transition-colors hover:border-border-strong hover:bg-surface-muted", levelParam === l && "border-brand bg-brand-soft/40")}
+                  aria-current={levelParam === l ? "true" : undefined}
+                  className={cn("min-w-0 rounded-lg border border-border p-2.5 transition-colors hover:border-border-strong hover:bg-surface-muted sm:p-3", levelParam === l && "border-brand bg-brand-soft/40")}
                 >
                   <p className="label-caps">{HEALTH_LEVEL_LABELS[l]}</p>
                   <p className={cn("mt-1 text-2xl font-semibold tabular-nums", LEVEL_TEXT[l])}>{data.distribution[l].count}</p>
-                  <p className="text-xs text-muted">
-                    {total > 0 ? formatPercent(data.distribution[l].count / total) : "—"} · {formatCurrency(data.distribution[l].mrr, true)}/mês
+                  <p className="text-xs tabular-nums text-muted">{total > 0 ? formatPercent(data.distribution[l].count / total) : "—"}</p>
+                  <p className="text-xs tabular-nums text-muted">
+                    {formatCurrency(data.distribution[l].mrr, true)}
+                    <wbr />
+                    /mês
                   </p>
                 </Link>
               ))}
@@ -137,16 +146,17 @@ export default async function HealthPage({ searchParams }: { searchParams: Searc
       ) : (
         <>
           <Card className="hidden overflow-hidden md:block">
+            {/* iPad em pé: cliente, score, nível, fatores e MRR; iPad deitado: + responsável; computador: + cálculo. */}
             <Table>
               <TableHeader>
                 <TableRow>
                   <TableHead>Cliente</TableHead>
-                  <TableHead>Responsável</TableHead>
+                  <TableHead className="hidden lg:table-cell">Responsável</TableHead>
                   <TableHead>Score</TableHead>
                   <TableHead>Nível</TableHead>
                   <TableHead>Principais fatores</TableHead>
                   <TableHead className="text-right">MRR</TableHead>
-                  <TableHead>Calculado</TableHead>
+                  <TableHead className="hidden xl:table-cell">Calculado</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -154,12 +164,12 @@ export default async function HealthPage({ searchParams }: { searchParams: Searc
                   const delta = r.score !== undefined && r.previousScore !== undefined ? r.score - r.previousScore : 0;
                   return (
                     <TableRow key={r.clientId}>
-                      <TableCell>
+                      <TableCell className="min-w-[9rem]">
                         <Link href={link({ cliente: r.clientId })} scroll={false} className="font-medium hover:text-brand hover:underline">
                           {r.tradeName}
                         </Link>
                       </TableCell>
-                      <TableCell>
+                      <TableCell className="hidden lg:table-cell">
                         <OwnerCell owner={r.owner} />
                       </TableCell>
                       <TableCell>
@@ -176,9 +186,9 @@ export default async function HealthPage({ searchParams }: { searchParams: Searc
                       <TableCell>
                         <LevelBadge level={r.level} />
                       </TableCell>
-                      <TableCell className="text-sm text-muted">{r.weakest.length > 0 ? r.weakest.map((f) => `${f.label} (${f.value})`).join(" · ") : "Todos os fatores saudáveis"}</TableCell>
-                      <TableCell className="text-right tabular-nums">{formatCurrency(r.mrr)}</TableCell>
-                      <TableCell className="whitespace-nowrap text-sm text-muted">{r.computedAt ? formatRelative(r.computedAt) : "—"}</TableCell>
+                      <TableCell className="min-w-[11rem] text-sm text-muted">{r.weakest.length > 0 ? r.weakest.map((f) => `${f.label} (${f.value})`).join(" · ") : "Todos os fatores saudáveis"}</TableCell>
+                      <TableCell className="whitespace-nowrap text-right tabular-nums">{formatCurrency(r.mrr)}</TableCell>
+                      <TableCell className="hidden whitespace-nowrap text-sm text-muted xl:table-cell">{r.computedAt ? formatRelative(r.computedAt) : "—"}</TableCell>
                     </TableRow>
                   );
                 })}

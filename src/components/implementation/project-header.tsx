@@ -73,7 +73,8 @@ export function ProjectHeader({ row, scope, client, contract, sla, users, workfl
           </div>
         </div>
 
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        {/* 4 colunas só no computador: no iPad deitado (4 × ~190px) os vínculos e as datas quebravam no meio. */}
+        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
           <div>
             <p className="label-caps mb-1.5">Progresso</p>
             <Progress value={row.progress} showValue tone={progressTone(row)} />
@@ -86,7 +87,7 @@ export function ProjectHeader({ row, scope, client, contract, sla, users, workfl
               <CalendarDays className="size-3.5" aria-hidden /> Datas
             </p>
             <p className="text-sm">
-              Início {formatDate(row.startDate)} · <span className={cn(row.overdue && "font-medium text-danger-fg")}>Prazo {formatDate(row.dueDate)}</span>
+              <span className="whitespace-nowrap">Início {formatDate(row.startDate)}</span> · <span className={cn("whitespace-nowrap", row.overdue && "font-medium text-danger-fg")}>Prazo {formatDate(row.dueDate)}</span>
             </p>
             <p className="text-xs text-muted">
               {row.goLiveAt ? `Go-live ${formatDate(row.goLiveAt)}` : row.overdue ? `${row.daysLate} dia(s) de atraso` : "Go-live pendente"} · Atraso int. {row.internalDelayDays.toLocaleString("pt-BR")}d / ext.{" "}
@@ -115,21 +116,23 @@ export function ProjectHeader({ row, scope, client, contract, sla, users, workfl
               ) : null}
             </div>
           </div>
-          <div className="flex flex-col gap-1 text-sm">
+          {/* Ícone e texto em linha (o texto quebra entre palavras, nunca no código "CT-2026-0030"); a data de liberação
+              e a situação da etapa vão numa linha menor embaixo. */}
+          <div className="flex flex-col gap-1.5 text-sm">
             <p className="label-caps mb-0.5">Vínculos</p>
             {contract ? (
               <ScreenLink
                 href={`/financeiro/contratos/${contract.id}`}
-                className="inline-flex items-center gap-1.5 hover:underline"
+                className="group flex items-start gap-1.5"
                 fallback={
-                  <span className="inline-flex items-center gap-1.5">
-                    <FileSignature className="size-3.5 text-muted" aria-hidden /> Contrato {contract.number}
-                    {contract.releasedAt ? <span className="text-xs text-muted">· liberado {formatDate(contract.releasedAt)}</span> : null}
+                  <span className="flex items-start gap-1.5">
+                    <FileSignature className="mt-0.5 size-3.5 shrink-0 text-muted" aria-hidden />
+                    <ContractLink number={contract.number} releasedAt={contract.releasedAt} />
                   </span>
                 }
               >
-                <FileSignature className="size-3.5 text-muted" aria-hidden /> Contrato {contract.number}
-                {contract.releasedAt ? <span className="text-xs text-muted">· liberado {formatDate(contract.releasedAt)}</span> : null}
+                <FileSignature className="mt-0.5 size-3.5 shrink-0 text-muted" aria-hidden />
+                <ContractLink number={contract.number} releasedAt={contract.releasedAt} />
               </ScreenLink>
             ) : (
               <span className="text-muted">Sem contrato vinculado</span>
@@ -137,14 +140,16 @@ export function ProjectHeader({ row, scope, client, contract, sla, users, workfl
             {workflowStep ? (
               <ScreenLink
                 href={`/workflow?etapa=${workflowStep.id}`}
-                className="inline-flex items-center gap-1.5 hover:underline"
+                className="group flex items-start gap-1.5"
                 fallback={
-                  <span className="inline-flex items-center gap-1.5">
-                    <GitBranch className="size-3.5 text-muted" aria-hidden /> Etapa {workflowStep.stageName}: {WORKFLOW_STEP_STATUS_LABELS[workflowStep.status]}
+                  <span className="flex items-start gap-1.5">
+                    <GitBranch className="mt-0.5 size-3.5 shrink-0 text-muted" aria-hidden />
+                    <StepLink stageName={workflowStep.stageName} status={workflowStep.status} />
                   </span>
                 }
               >
-                <GitBranch className="size-3.5 text-muted" aria-hidden /> Etapa {workflowStep.stageName}: {WORKFLOW_STEP_STATUS_LABELS[workflowStep.status]}
+                <GitBranch className="mt-0.5 size-3.5 shrink-0 text-muted" aria-hidden />
+                <StepLink stageName={workflowStep.stageName} status={workflowStep.status} />
               </ScreenLink>
             ) : null}
           </div>
@@ -152,6 +157,28 @@ export function ProjectHeader({ row, scope, client, contract, sla, users, workfl
       </CardContent>
       {editing ? <TeamDialog projectId={row.id} ownerId={row.ownerId} teamIds={row.teamIds} users={users} onClose={() => setEditing(false)} /> : null}
     </Card>
+  );
+}
+
+/** "Contrato CT-2026-0030" com a liberação numa linha menor embaixo (o código não quebra no hífen). */
+function ContractLink({ number, releasedAt }: { number: string; releasedAt?: string }) {
+  return (
+    <span className="min-w-0">
+      <span className="group-hover:underline">
+        Contrato <span className="whitespace-nowrap">{number}</span>
+      </span>
+      {releasedAt ? <span className="block text-xs text-muted">Liberado em {formatDate(releasedAt)}</span> : null}
+    </span>
+  );
+}
+
+/** "Etapa Implantação" com a situação ("Em andamento") numa linha menor embaixo. */
+function StepLink({ stageName, status }: { stageName: string; status: WorkflowStepStatus }) {
+  return (
+    <span className="min-w-0">
+      <span className="group-hover:underline">Etapa {stageName}</span>
+      <span className="block text-xs text-muted">{WORKFLOW_STEP_STATUS_LABELS[status]}</span>
+    </span>
   );
 }
 

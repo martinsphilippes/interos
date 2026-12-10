@@ -54,60 +54,62 @@ export function ClientsFilters({ filters, facets, total, className }: ClientsFil
 
   return (
     <div className={cn("flex flex-col gap-3", className)}>
-      <div className="flex flex-col gap-2 md:flex-row md:items-center">
+      {/*
+       * Busca e filtros numa só faixa que quebra linha: quando falta espaço, os filtros descem alinhados à esquerda
+       * (antes ficavam em duas linhas desalinhadas ao lado da busca).
+       */}
+      <div className="flex flex-wrap items-center gap-2">
         <SearchInput
           value={filters.q ?? ""}
           onChange={(value) => setParams({ q: value || undefined })}
           debounceMs={350}
           placeholder="Buscar por nome, CNPJ, cidade ou contato…"
-          className="md:max-w-md"
+          className="w-full md:w-auto md:min-w-[14rem] md:max-w-md md:flex-1"
           aria-label="Buscar clientes"
         />
-        <div className="flex flex-wrap items-center gap-2">
-          <Select
-            size="sm"
-            aria-label="Status"
-            value={filters.status?.length === 1 ? filters.status[0] : filters.status?.length ? filters.status.join(",") : ""}
-            onChange={(e) => setParams({ status: e.target.value || undefined })}
-            className="w-auto min-w-[150px]"
-          >
-            <option value="">Todos os status</option>
-            {CLIENT_STATUS.map((s) => (
-              <option key={s} value={s}>
-                {CLIENT_STATUS_LABELS[s]}
-              </option>
-            ))}
-            <option value="prospect,lead">Prospects e leads</option>
-          </Select>
-          <Select size="sm" aria-label="Saúde" value={filters.health ?? ""} onChange={(e) => setParams({ saude: e.target.value || undefined })} className="w-auto min-w-[130px]">
-            <option value="">Toda saúde</option>
-            {HEALTH_LEVELS.map((h) => (
-              <option key={h} value={h}>
-                {HEALTH_LABELS[h]}
-              </option>
-            ))}
-          </Select>
-          <Select size="sm" aria-label="Ordenar por" value={sort} onChange={(e) => setParams({ ordenar: e.target.value === "nome" ? undefined : e.target.value, dir: undefined })} className="w-auto min-w-[150px]">
-            {SORT_OPTIONS.map((o) => (
-              <option key={o.value} value={o.value}>
-                Ordenar: {o.label}
-              </option>
-            ))}
-          </Select>
-          <Button
-            variant="outline"
-            size="icon"
-            className="size-8"
-            aria-label={dir === "asc" ? "Ordem crescente (clique para decrescente)" : "Ordem decrescente (clique para crescente)"}
-            title={dir === "asc" ? "Crescente" : "Decrescente"}
-            onClick={() => setParams({ dir: dir === "asc" ? "desc" : "asc" })}
-          >
-            {dir === "asc" ? <ArrowDownAZ /> : <ArrowUpZA />}
-          </Button>
-          <Button variant={showAll ? "secondary" : "outline"} size="sm" onClick={() => setShowAll((v) => !v)} aria-expanded={showAll}>
-            <SlidersHorizontal /> Mais filtros
-          </Button>
-        </div>
+        <Select
+          size="sm"
+          aria-label="Status"
+          value={filters.status?.length === 1 ? filters.status[0] : filters.status?.length ? filters.status.join(",") : ""}
+          onChange={(e) => setParams({ status: e.target.value || undefined })}
+          className="w-auto min-w-[150px]"
+        >
+          <option value="">Todos os status</option>
+          {CLIENT_STATUS.map((s) => (
+            <option key={s} value={s}>
+              {CLIENT_STATUS_LABELS[s]}
+            </option>
+          ))}
+          <option value="prospect,lead">Prospects e leads</option>
+        </Select>
+        <Select size="sm" aria-label="Saúde" value={filters.health ?? ""} onChange={(e) => setParams({ saude: e.target.value || undefined })} className="w-auto min-w-[130px]">
+          <option value="">Toda saúde</option>
+          {HEALTH_LEVELS.map((h) => (
+            <option key={h} value={h}>
+              {HEALTH_LABELS[h]}
+            </option>
+          ))}
+        </Select>
+        <Select size="sm" aria-label="Ordenar por" value={sort} onChange={(e) => setParams({ ordenar: e.target.value === "nome" ? undefined : e.target.value, dir: undefined })} className="w-auto min-w-[150px]">
+          {SORT_OPTIONS.map((o) => (
+            <option key={o.value} value={o.value}>
+              Ordenar: {o.label}
+            </option>
+          ))}
+        </Select>
+        <Button
+          variant="outline"
+          size="icon"
+          className="size-8"
+          aria-label={dir === "asc" ? "Ordem crescente (clique para decrescente)" : "Ordem decrescente (clique para crescente)"}
+          title={dir === "asc" ? "Crescente" : "Decrescente"}
+          onClick={() => setParams({ dir: dir === "asc" ? "desc" : "asc" })}
+        >
+          {dir === "asc" ? <ArrowDownAZ /> : <ArrowUpZA />}
+        </Button>
+        <Button variant={showAll ? "secondary" : "outline"} size="sm" onClick={() => setShowAll((v) => !v)} aria-expanded={showAll}>
+          <SlidersHorizontal /> Mais filtros
+        </Button>
       </div>
 
       {showAll ? (

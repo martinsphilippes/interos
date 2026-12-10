@@ -145,13 +145,13 @@ export function GlobalSearch({ shortcuts = [], createLinks = [], className }: Gl
         aria-label="Buscar (Ctrl+K)"
         className={cn(
           "inline-flex size-10 items-center justify-center rounded-lg text-muted transition-colors hover:bg-surface-hover hover:text-foreground",
-          "md:h-10 md:w-full md:max-w-md md:justify-start md:gap-2.5 md:rounded-full md:border md:border-border-strong md:bg-surface-muted md:px-4 md:hover:border-muted-light/60 md:hover:bg-surface-muted",
+          "md:h-10 md:w-full md:min-w-0 md:max-w-md md:justify-start md:gap-2.5 md:rounded-full md:border md:border-border-strong md:bg-surface-muted md:px-4 md:hover:border-muted-light/60 md:hover:bg-surface-muted",
           className,
         )}
       >
-        <Search className="size-5 md:size-4" />
-        <span className="hidden flex-1 text-left text-sm text-muted md:inline">Buscar clientes, tarefas, chamados…</span>
-        <span className="hidden items-center gap-0.5 md:inline-flex">
+        <Search className="size-5 shrink-0 md:size-4" />
+        <span className="hidden min-w-0 flex-1 truncate text-left text-sm text-muted md:inline">Buscar clientes, tarefas, chamados…</span>
+        <span className="hidden shrink-0 items-center gap-0.5 lg:inline-flex">
           <Kbd>Ctrl</Kbd>
           <Kbd>K</Kbd>
         </span>

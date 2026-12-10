@@ -1,4 +1,5 @@
 import { PageContainer } from "@/components/layout/page-container";
+import { KpiStrip } from "@/components/ui/kpi-strip";
 import { Skeleton } from "@/components/ui/skeleton";
 
 export default function ProspeccaoLoading() {
@@ -11,12 +12,12 @@ export default function ProspeccaoLoading() {
         </div>
         <Skeleton className="h-9 w-32" />
       </div>
-      <div className="mb-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+      <KpiStrip columns={4}>
         {Array.from({ length: 4 }).map((_, i) => (
-          <Skeleton key={i} className="h-[76px]" />
+          <Skeleton key={i} className="h-[100px]" />
         ))}
-      </div>
-      <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+      </KpiStrip>
+      <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
         {Array.from({ length: 3 }).map((_, i) => (
           <Skeleton key={i} className="h-[220px]" />
         ))}

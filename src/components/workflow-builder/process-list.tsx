@@ -72,17 +72,20 @@ export function ProcessList({ processes, canCreate = true }: { processes: Proces
           </li>
         ))}
       </ul>
+      {/* iPad em pé: gatilho e blocos vão para a linha de baixo do nome; data de atualização só no computador. */}
       <div className="hidden overflow-hidden rounded-lg border border-border bg-surface shadow-card md:block">
-        <Table>
+        <Table stickyEnd className="min-w-0">
           <TableHeader>
             <TableRow>
               <TableHead>Processo</TableHead>
-              <TableHead>Gatilho</TableHead>
+              <TableHead className="hidden lg:table-cell">Gatilho</TableHead>
               <TableHead>Versões</TableHead>
-              <TableHead>Blocos</TableHead>
+              <TableHead className="hidden lg:table-cell">Blocos</TableHead>
               <TableHead>Execuções</TableHead>
-              <TableHead>Atualizado</TableHead>
-              <TableHead />
+              <TableHead className="hidden xl:table-cell">Atualizado</TableHead>
+              <TableHead sticky="end">
+                <span className="sr-only">Abrir construtor</span>
+              </TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -93,22 +96,25 @@ export function ProcessList({ processes, canCreate = true }: { processes: Proces
                     {p.name}
                   </Link>
                   {p.description ? <p className="line-clamp-1 max-w-md text-xs text-muted">{p.description}</p> : null}
+                  <p className="mt-0.5 flex items-center gap-1 text-xs text-muted lg:hidden">
+                    <Zap className="size-3 shrink-0" /> {triggerLabel(p)} · {p.nodes} blocos
+                  </p>
                 </TableCell>
-                <TableCell>
+                <TableCell className="hidden lg:table-cell">
                   <code className="text-xs text-muted">{triggerLabel(p)}</code>
                 </TableCell>
                 <TableCell>
                   <StatusBadges p={p} />
                 </TableCell>
-                <TableCell className="tabular-nums">{p.nodes}</TableCell>
+                <TableCell className="hidden tabular-nums lg:table-cell">{p.nodes}</TableCell>
                 <TableCell>
                   <Link href={`/admin/workflows/processos/${p.publishedId ?? p.latestId}/execucoes`} className="text-sm hover:underline">
                     <span className="tabular-nums text-brand-fg">{p.runs.em_andamento}</span> ativa(s) · <span className="tabular-nums">{p.runs.concluido}</span> concluída(s)
                     {p.runs.erro ? <span className="text-danger-fg"> · {p.runs.erro} com erro</span> : null}
                   </Link>
                 </TableCell>
-                <TableCell className="whitespace-nowrap text-xs text-muted">{formatRelative(p.updatedAt)}</TableCell>
-                <TableCell className="text-right">
+                <TableCell className="hidden whitespace-nowrap text-xs text-muted xl:table-cell">{formatRelative(p.updatedAt)}</TableCell>
+                <TableCell sticky="end" className="text-right">
                   <Link href={`/admin/workflows/processos/${p.latestId}`} className="inline-flex min-h-[36px] items-center gap-1 whitespace-nowrap text-sm text-secondary-fg hover:underline">
                     Abrir construtor <ChevronRight className="size-4" />
                   </Link>

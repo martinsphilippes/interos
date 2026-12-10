@@ -28,6 +28,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Progress } from "@/components/ui/progress";
+import { ScrollArea } from "@/components/ui/scroll-row";
 import { SlaBadge } from "@/components/ui/sla-badge";
 import { toast } from "@/components/ui/toast";
 import { IMPLEMENTATION_PHASE_LABELS, IMPLEMENTATION_STATUS_LABELS, IMPLEMENTATION_STATUS_VARIANT } from "@/components/clients/labels";
@@ -124,12 +125,15 @@ export function KanbanBoard({ rows, users, permissions }: KanbanBoardProps) {
   return (
     <>
       <DndContext id={dndId} sensors={sensors} collisionDetection={closestCorners} onDragStart={onDragStart} onDragEnd={onDragEnd} onDragCancel={() => setActiveId(null)}>
-        <div className="flex flex-col gap-3 lg:flex-row">
-          <div className="relative -mx-4 flex min-w-0 flex-1 snap-x gap-3 overflow-x-auto px-4 pb-3 scrollbar-thin md:mx-0 md:px-0">
+        {/* A zona "Aguardando cliente" só vira coluna lateral no computador: no iPad deitado ela comia ~290px e
+            sobravam 2 fases à vista. O quadro rola de lado com a borda esmaecida; no celular, o scroll-padding
+            mantém a primeira coluna na margem de 16px (o snap a encostava na borda da tela). */}
+        <div className="flex flex-col gap-3 xl:flex-row">
+          <ScrollArea className="relative -mx-4 flex min-w-0 flex-1 snap-x scroll-px-4 gap-3 overflow-x-auto px-4 pb-3 scrollbar-thin md:mx-0 md:scroll-px-0 md:px-0">
             {IMPLEMENTATION_PHASES.map((phase) => (
               <Column key={phase} id={`col:${phase}`} label={IMPLEMENTATION_PHASE_LABELS[phase]} rows={onBoard.filter((r) => phaseOf(r) === phase)} canDrop={permissions.move} canDrag={canDrag} />
             ))}
-          </div>
+          </ScrollArea>
           <WaitingZone rows={waiting} canDrop={permissions.registerWaiting} canResume={permissions.resume} />
         </div>
         <DragOverlay dropAnimation={null}>{active ? <ProjectCard row={active} overlay /> : null}</DragOverlay>
@@ -174,7 +178,7 @@ function WaitingZone({ rows, canDrop, canResume }: { rows: ProjectRow[]; canDrop
     <aside
       ref={setNodeRef}
       aria-label="Aguardando cliente"
-      className={cn("flex shrink-0 flex-col rounded-lg border-2 border-dashed border-warning/50 bg-warning-soft/40 lg:w-72", isOver && "bg-warning-soft")}
+      className={cn("flex shrink-0 flex-col rounded-lg border-2 border-dashed border-warning/50 bg-warning-soft/40 xl:w-72", isOver && "bg-warning-soft")}
     >
       <header className="flex items-center gap-2 px-3 py-2.5 text-warning-fg">
         <PauseCircle className="size-4" aria-hidden />
@@ -182,7 +186,8 @@ function WaitingZone({ rows, canDrop, canResume }: { rows: ProjectRow[]; canDrop
         <span className="ml-auto rounded-full bg-surface px-2 py-0.5 text-xs font-medium tabular-nums text-muted">{rows.length}</span>
       </header>
       <p className="px-3 text-xs text-muted">{canDrop ? "Solte um card aqui para registrar a pendência do cliente (pausa o SLA)." : "Projetos com SLA pausado por pendência do cliente."}</p>
-      <div className="flex flex-col gap-2 p-2">
+      {/* Abaixo do quadro (até o computador) os cards se dividem em colunas em vez de ocupar a largura toda. */}
+      <div className="grid grid-cols-1 gap-2 p-2 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-1">
         {rows.map((r) => (
           <div key={r.id} className="rounded-lg border border-border bg-surface p-2.5 shadow-card">
             <Link href={`/implantacao/${r.id}?aba=pendencias`} className="text-sm font-semibold hover:underline">
@@ -195,7 +200,7 @@ function WaitingZone({ rows, canDrop, canResume }: { rows: ProjectRow[]; canDrop
             </div>
           </div>
         ))}
-        {rows.length === 0 ? <p className="rounded-md border border-dashed border-border-strong px-3 py-5 text-center text-xs text-muted">Nenhum projeto parado pelo cliente</p> : null}
+        {rows.length === 0 ? <p className="col-span-full rounded-md border border-dashed border-border-strong px-3 py-5 text-center text-xs text-muted">Nenhum projeto parado pelo cliente</p> : null}
       </div>
     </aside>
   );
@@ -234,8 +239,9 @@ function ProjectCard({ row, handleRef, handleProps, overlay }: { row: ProjectRow
         </button>
       ) : null}
       <div className="min-w-0 flex-1">
-        <div className="flex items-start justify-between gap-2">
-          <Link href={`/implantacao/${row.id}`} className="truncate text-sm font-semibold leading-snug hover:underline">
+        {/* Nome em até 2 linhas; o selo de status desce para baixo do nome quando os dois não cabem lado a lado. */}
+        <div className="flex flex-wrap items-start justify-between gap-x-2 gap-y-1">
+          <Link href={`/implantacao/${row.id}`} className="line-clamp-2 min-w-0 break-words text-sm font-semibold leading-snug hover:underline">
             {row.clientName}
           </Link>
           {row.status !== "em_implantacao" ? (

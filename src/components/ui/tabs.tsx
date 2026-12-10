@@ -3,25 +3,36 @@
 import * as React from "react";
 import * as TabsPrimitive from "@radix-ui/react-tabs";
 import { cn } from "@/lib/utils";
+import { useMergedRef, useScrollEdges } from "./scroll-row";
 
 export const Tabs = TabsPrimitive.Root;
 
-/** Lista de abas. `variant="line"` (padrão, sublinhado e texto laranja) ou `variant="pills"` (pílula laranja preenchida). */
+/**
+ * Lista de abas. `variant="line"` (padrão, sublinhado e texto laranja) ou `variant="pills"` (pílula laranja preenchida).
+ * Quando as abas não cabem, a lista rola de lado com a borda esmaecida do lado das abas escondidas, e a aba ativa
+ * sempre fica à vista. `wrap`: com muitas abas, quebra em mais de uma linha a partir do iPad (sem rolagem).
+ */
 export const TabsList = React.forwardRef<
   React.ComponentRef<typeof TabsPrimitive.List>,
-  React.ComponentPropsWithoutRef<typeof TabsPrimitive.List> & { variant?: "line" | "pills" }
->(({ className, variant = "line", ...props }, ref) => (
-  <TabsPrimitive.List
-    ref={ref}
-    data-variant={variant}
-    className={cn(
-      "group/tabs inline-flex max-w-full items-center overflow-x-auto scrollbar-none",
-      variant === "line" ? "gap-1 border-b border-border" : "gap-1 rounded-lg border border-border bg-surface-muted p-1",
-      className,
-    )}
-    {...props}
-  />
-));
+  React.ComponentPropsWithoutRef<typeof TabsPrimitive.List> & { variant?: "line" | "pills"; wrap?: boolean }
+>(({ className, variant = "line", wrap = false, ...props }, forwarded) => {
+  const inner = React.useRef<React.ComponentRef<typeof TabsPrimitive.List>>(null);
+  const ref = useMergedRef(inner, forwarded);
+  useScrollEdges(inner, { revealActive: true });
+  return (
+    <TabsPrimitive.List
+      ref={ref}
+      data-variant={variant}
+      className={cn(
+        "group/tabs inline-flex max-w-full items-center overflow-x-auto overscroll-x-contain scrollbar-none",
+        variant === "line" ? "gap-1 border-b border-border" : "gap-1 rounded-lg border border-border bg-surface-muted p-1",
+        wrap && "md:flex-wrap md:overflow-visible",
+        className,
+      )}
+      {...props}
+    />
+  );
+});
 TabsList.displayName = "TabsList";
 
 export const TabsTrigger = React.forwardRef<React.ComponentRef<typeof TabsPrimitive.Trigger>, React.ComponentPropsWithoutRef<typeof TabsPrimitive.Trigger>>(

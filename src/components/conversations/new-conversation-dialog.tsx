@@ -162,7 +162,7 @@ export function NewConversationDialog({
                     </Button>
                   </div>
                 ) : (
-                  <Input id="new-target" leadingIcon={<Search />} value={term} onChange={(e) => setTerm(e.target.value)} placeholder="Ex.: Joana, (88) 99612-7659 ou nome@empresa.com" autoFocus />
+                  <Input id="new-target" leadingIcon={<Search />} value={term} onChange={(e) => setTerm(e.target.value)} placeholder="Nome, telefone ou e-mail" autoFocus />
                 )}
               </FormField>
               {!target && term.trim().length < 2 && suggestions.length > 0 ? (

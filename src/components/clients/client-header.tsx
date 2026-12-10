@@ -75,7 +75,14 @@ export function ClientHeader({ data, options, ticketOptions, channels, can }: Cl
             </span>
             <div className="min-w-0">
               <h2 className="text-xl font-semibold leading-tight tracking-tight text-foreground md:text-2xl">{client.tradeName}</h2>
-              <p className="mt-0.5 truncate text-sm text-muted">{[client.legalName !== client.tradeName ? client.legalName : null, client.document ? formatDocument(client.document) : null].filter(Boolean).join(" · ")}</p>
+              {/* Razão social e CNPJ quebram linha entre si; o CNPJ nunca é cortado nem partido. */}
+              {client.legalName !== client.tradeName || client.document ? (
+                <p className="mt-0.5 break-words text-sm text-muted">
+                  {client.legalName !== client.tradeName ? client.legalName : null}
+                  {client.legalName !== client.tradeName && client.document ? " · " : null}
+                  {client.document ? <span className="whitespace-nowrap">{formatDocument(client.document)}</span> : null}
+                </p>
+              ) : null}
               <div className="mt-2 flex flex-wrap items-center gap-1.5">
                 <Badge variant={STATUS_VARIANT[client.status]} size="md">
                   <span className="size-1.5 rounded-full bg-current" aria-hidden />
@@ -135,15 +142,19 @@ export function ClientKpis({ data, sections = ALL_CLIENT_SECTIONS, showValues = 
   const level = data.healthScore?.level ?? client.healthLevel;
   const healthTone = level === "saudavel" ? "success" : level === "atencao" ? "warning" : level === "risco" ? "danger" : "neutral";
 
-  // Celular: grade 2x2 com cards compactos; a partir de md, cards completos (padrão 12).
+  /*
+   * Cards compactos em todos os tamanhos: no card completo o valor (28px) ao lado do ícone não cabe em 4 colunas
+   * (iPad e computador de 1440px) e quebrava no meio do número ("R$ 2.752,0" / "0"). No compacto a fonte acompanha
+   * a largura do card.
+   */
   const money = (value: number) => (showValues ? formatCurrency(value) : "Restrito");
-  const cards = (compact: boolean) => (
+  const cards = (
     <>
       {sections.financeiro ? (
         <>
-          <StatCard compact={compact} label="Receita mensal" value={mrr > 0 ? money(mrr) : "—"} icon={<DollarSign />} tone="brand" href={`${base}?aba=financeiro`} hint="Ver detalhes" />
+          <StatCard compact label="Receita mensal" value={mrr > 0 ? money(mrr) : "—"} icon={<DollarSign />} tone="brand" href={`${base}?aba=financeiro`} hint="Ver detalhes" />
           <StatCard
-            compact={compact}
+            compact
             label="Em aberto"
             value={money(openTotal)}
             icon={<Receipt />}
@@ -153,7 +164,7 @@ export function ClientKpis({ data, sections = ALL_CLIENT_SECTIONS, showValues = 
             hint={financial.overdueCount > 0 ? `${money(financial.overdueAmount)} vencido` : `${financial.openCount} cobrança${financial.openCount === 1 ? "" : "s"} a vencer`}
           />
           <StatCard
-            compact={compact}
+            compact
             label="Próximo vencimento"
             value={next ? formatDate(next.date) : "—"}
             icon={<CalendarClock />}
@@ -165,11 +176,11 @@ export function ClientKpis({ data, sections = ALL_CLIENT_SECTIONS, showValues = 
       ) : null}
       {sections.cs ? (
         <StatCard
-          compact={compact}
+          compact
           label="Saúde do cliente"
           value={
             health !== undefined ? (
-              <span className="inline-flex items-baseline gap-2">
+              <span className="inline-flex flex-wrap items-baseline gap-x-2 gap-y-1">
                 {/* Pontuação de 0 a 100, exibida como percentual. */}
                 {health}%
                 {level ? <span className={cn("rounded-md px-1.5 py-0.5 text-xs font-medium", healthTone === "success" ? "bg-success-soft text-success-fg" : healthTone === "warning" ? "bg-warning-soft text-warning-fg" : "bg-danger-soft text-danger-fg")}>{HEALTH_LABELS[level]}</span> : null}
@@ -189,13 +200,8 @@ export function ClientKpis({ data, sections = ALL_CLIENT_SECTIONS, showValues = 
   if (!sections.financeiro && !sections.cs) return null;
   const columns = sections.financeiro && sections.cs ? 4 : sections.financeiro ? 3 : 2;
   return (
-    <>
-      <KpiStrip columns={columns} mobileColumns={2} className="mt-4 md:hidden">
-        {cards(true)}
-      </KpiStrip>
-      <KpiStrip columns={columns} className="mt-4 hidden md:grid">
-        {cards(false)}
-      </KpiStrip>
-    </>
+    <KpiStrip columns={columns} mobileColumns={2} className="mt-4">
+      {cards}
+    </KpiStrip>
   );
 }

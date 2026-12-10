@@ -13,7 +13,7 @@ import { toast } from "@/components/ui/toast";
 
 function SaveBar({ dirty, pending, onSave, onReset }: { dirty: boolean; pending: boolean; onSave: () => void; onReset: () => void }) {
   return (
-    <div className="sticky bottom-0 flex items-center justify-end gap-2 border-t border-border bg-background/95 py-3 backdrop-blur">
+    <div className="sticky bottom-[calc(var(--spacing-mobile-nav)+env(safe-area-inset-bottom))] z-10 flex flex-wrap items-center justify-end gap-2 border-t border-border bg-surface/95 py-3 backdrop-blur md:bottom-0">
       {dirty ? <span className="text-sm text-muted">Alterações não salvas</span> : null}
       <Button variant="ghost" onClick={onReset} disabled={!dirty || pending}>
         Descartar

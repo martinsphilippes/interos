@@ -25,7 +25,11 @@ export default async function AdminWorkflowTemplatePage({ params }: { params: Pa
   if (!detail) notFound();
   return (
     <PageContainer>
-      <PageHeader title={detail.template.name} description={detail.template.description} breadcrumbs={[{ label: "Administração" }, { label: "Workflows", href: "/admin/workflows" }, { label: `v${detail.template.version}` }]} />
+      <PageHeader
+        title={detail.template.name}
+        description={detail.template.description}
+        breadcrumbs={[{ label: "Administração", href: "/admin" }, { label: "Workflows", href: "/admin/workflows" }, { label: `${detail.template.name} · v${detail.template.version}` }]}
+      />
       <TemplateEditor key={detail.template.id} template={detail.template} versions={detail.versions} instances={detail.instances} slaRuleKeys={detail.slaRuleKeys} canSave={can(user, "admin.workflows.jornada.editar")} canPublish={can(user, "admin.workflows.jornada.publicar")} />
     </PageContainer>
   );

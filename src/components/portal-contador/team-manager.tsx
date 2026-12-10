@@ -136,10 +136,17 @@ export function TeamManager({ officeId, members, selfId, can, actions, audience,
                         {PARTNER_MEMBERSHIP_STATUS_LABELS[m.status]}
                       </Badge>
                     </div>
-                    <p className="break-all text-sm text-muted">{m.email}</p>
+                    <p className="text-sm text-muted [overflow-wrap:anywhere]">{m.email}</p>
                     <p className="text-xs text-muted">
                       {m.status === "convidado" ? `Convidado(a) em ${formatDate(m.invitedAt)}` : m.lastLoginAt ? `Último acesso: ${formatDateTime(m.lastLoginAt)}` : m.activatedAt ? `Entrou em ${formatDate(m.activatedAt)}` : null}
                     </p>
+                    {/* "Reenviar convite" fica junto da data do convite: à direita ele empurrava a função da convidada para
+                        fora da coluna das outras linhas. */}
+                    {can.invite && !self && m.status === "convidado" ? (
+                      <Button size="sm" variant="outline" className="mt-2" loading={busy === `resend:${m.partnerUserId}`} disabled={busy !== null} onClick={() => void resend(m)}>
+                        <RotateCw /> Reenviar convite
+                      </Button>
+                    ) : null}
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
                     {can.edit && editable ? (
@@ -155,11 +162,6 @@ export function TeamManager({ officeId, members, selfId, can, actions, audience,
                     ) : (
                       <Badge variant="outline">{PARTNER_ROLE_LABELS[m.role]}</Badge>
                     )}
-                    {can.invite && !self && m.status === "convidado" ? (
-                      <Button size="sm" variant="outline" loading={busy === `resend:${m.partnerUserId}`} disabled={busy !== null} onClick={() => void resend(m)}>
-                        <RotateCw /> Reenviar convite
-                      </Button>
-                    ) : null}
                     {canSetPassword && !self && (m.status === "ativo" || m.status === "convidado") ? (
                       <Button size="sm" variant="outline" disabled={busy !== null} onClick={() => setPasswordFor({ target: m })}>
                         <KeyRound /> Definir senha

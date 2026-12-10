@@ -69,9 +69,13 @@ export function UsersTable({ users, departments, currentUserId }: UsersTableProp
 
   return (
     <div className="flex flex-col gap-3">
-      <div className="flex flex-col gap-2 md:flex-row md:items-center">
-        <SearchInput value={q} onChange={(value) => setLocal({ q: value || null })} debounceMs={200} placeholder="Buscar por nome, e-mail ou cargo…" className="md:max-w-sm" aria-label="Buscar usuários" />
-        <div className="flex flex-wrap items-center gap-2">
+      {/*
+        iPad em pé: busca numa linha e filtros na de baixo; a partir do iPad deitado, tudo numa linha só (a busca encolhe
+        até 10rem). Com largura em % a busca tomava o espaço dos filtros e o último caía sozinho para a linha de baixo.
+      */}
+      <div className="flex flex-col gap-2 md:flex-row md:flex-wrap md:items-center">
+        <SearchInput value={q} onChange={(value) => setLocal({ q: value || null })} debounceMs={200} placeholder="Buscar por nome, e-mail ou cargo…" className="lg:min-w-40 lg:max-w-sm lg:flex-1" aria-label="Buscar usuários" />
+        <div className="flex flex-wrap items-center gap-2 md:contents">
           <Select size="sm" aria-label="Papel" value={role} onChange={(e) => setLocal({ papel: e.target.value || null })} className="w-auto min-w-[150px]">
             <option value="">Todos os papéis</option>
             {ROLE_KEYS.map((r) => (
@@ -111,18 +115,21 @@ export function UsersTable({ users, departments, currentUserId }: UsersTableProp
         </Card>
       ) : (
         <>
-          {/* Desktop */}
+          {/*
+            Desktop: colunas por largura. Sempre à vista: usuário, papel, departamento e situação; o iPad deitado soma o
+            gestor; cargo e data de criação só no computador (o cargo vai em linha menor na célula do usuário).
+          */}
           <Card className="hidden overflow-hidden md:block">
-            <Table className="min-w-[960px]">
+            <Table className="min-w-0">
               <TableHeader>
                 <TableRow>
                   <TableHead>Usuário</TableHead>
                   <TableHead>Papel</TableHead>
                   <TableHead>Departamento</TableHead>
-                  <TableHead>Gestor</TableHead>
-                  <TableHead>Cargo</TableHead>
+                  <TableHead className="hidden lg:table-cell">Gestor</TableHead>
+                  <TableHead className="hidden xl:table-cell">Cargo</TableHead>
                   <TableHead>Situação</TableHead>
-                  <TableHead>Criado em</TableHead>
+                  <TableHead className="hidden xl:table-cell">Criado em</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -135,7 +142,7 @@ export function UsersTable({ users, departments, currentUserId }: UsersTableProp
                           e.stopPropagation();
                           open(u.id);
                         }}
-                        className="flex min-w-0 items-center gap-3 text-left"
+                        className="flex min-w-0 max-w-full items-center gap-3 text-left"
                       >
                         <Avatar name={u.name} src={u.avatarUrl} size="sm" />
                         <span className="min-w-0">
@@ -144,6 +151,7 @@ export function UsersTable({ users, departments, currentUserId }: UsersTableProp
                             {u.id === currentUserId ? <span className="ml-1 text-xs text-muted">(você)</span> : null}
                           </span>
                           <span className="block truncate text-xs text-muted">{u.email}</span>
+                          {u.jobTitle ? <span className="block truncate text-xs text-muted xl:hidden">{u.jobTitle}</span> : null}
                         </span>
                       </button>
                     </TableCell>
@@ -151,12 +159,12 @@ export function UsersTable({ users, departments, currentUserId }: UsersTableProp
                       <RoleBadge role={u.role} />
                     </TableCell>
                     <TableCell className="whitespace-nowrap">{u.departmentName}</TableCell>
-                    <TableCell className="whitespace-nowrap">{u.managerName ?? <span className="text-muted-light">—</span>}</TableCell>
-                    <TableCell className="max-w-[220px] truncate">{u.jobTitle ?? <span className="text-muted-light">—</span>}</TableCell>
+                    <TableCell className="hidden whitespace-nowrap lg:table-cell">{u.managerName ?? <span className="text-muted-light">—</span>}</TableCell>
+                    <TableCell className="hidden max-w-[240px] xl:table-cell">{u.jobTitle ?? <span className="text-muted-light">—</span>}</TableCell>
                     <TableCell>
                       <ActiveIndicator active={u.active !== false} />
                     </TableCell>
-                    <TableCell className="whitespace-nowrap tabular-nums text-muted">{formatDate(u.createdAt)}</TableCell>
+                    <TableCell className="hidden whitespace-nowrap tabular-nums text-muted xl:table-cell">{formatDate(u.createdAt)}</TableCell>
                   </TableRow>
                 ))}
               </TableBody>

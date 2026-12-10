@@ -206,7 +206,8 @@ export function SignatureCard({ contract, sentAt, reminders, editable, clientNam
                         </Badge>
                       ) : null}
                     </p>
-                    <p className="truncate text-xs text-muted">
+                    {/* E-mail inteiro (quebra em qualquer ponto se precisar) em vez de cortado na coluna estreita. */}
+                    <p className="text-xs text-muted [overflow-wrap:anywhere]">
                       {s.role} · {s.email}
                     </p>
                     {viaClicksign && sent && s.status === "pendente" && !s.providerSignerId ? (

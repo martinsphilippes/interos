@@ -7,6 +7,7 @@ import type { HealthLevel } from "@/domain/constants";
 import { formatDate } from "@/lib/format";
 import { factorLevel, HEALTH_LEVEL_LABELS } from "@/server/cs/schemas";
 import { Progress } from "@/components/ui/progress";
+import { decimalComma, formatScore } from "./cs-bits";
 import { chartAxisTick, chartTooltipItemStyle, chartTooltipLabelStyle, chartTooltipStyle } from "@/lib/chart-theme";
 
 const AXIS = chartAxisTick;
@@ -44,11 +45,11 @@ export function FactorBars({ factors }: { factors: Factor[] }) {
             <div className="flex items-baseline justify-between gap-2 text-sm">
               <span className="font-medium">{f.label}</span>
               <span className="shrink-0 text-xs tabular-nums text-muted">
-                {f.value}/100 · peso {f.weight}% · +{f.contribution.toFixed(1)} pts
+                {f.value}/100 · peso {formatScore(f.weight)}% · +{formatScore(f.contribution)} pts
               </span>
             </div>
             <Progress value={f.value} size="sm" tone={LEVEL_TONE[level]} className="mt-1" aria-label={`${f.label}: ${f.value} de 100 (${HEALTH_LEVEL_LABELS[level]})`} />
-            {f.note ? <p className="mt-0.5 text-xs text-muted">{f.note}</p> : null}
+            {f.note ? <p className="mt-0.5 text-xs text-muted">{decimalComma(f.note)}</p> : null}
           </li>
         );
       })}

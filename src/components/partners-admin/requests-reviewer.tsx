@@ -16,6 +16,7 @@ import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, Dia
 import { EmptyState } from "@/components/ui/empty-state";
 import { FormError } from "@/components/ui/form-error";
 import { FormField } from "@/components/ui/form-field";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/toast";
 
@@ -72,7 +73,22 @@ export function RequestsReviewer({ officeId, requests, canDecide }: { officeId: 
                   <div>
                     <dt className="inline text-muted">Contato: </dt>
                     <dd className="inline text-foreground">
-                      {[r.registration.contactName, r.registration.email, r.registration.phone ? formatPhone(r.registration.phone) : undefined].filter(Boolean).join(" · ")}
+                      {/* E-mail quebra onde precisar (não alarga a página); telefone nunca é partido no meio. */}
+                      {[
+                        r.registration.contactName ? <span key="nome">{r.registration.contactName}</span> : null,
+                        r.registration.email ? (
+                          <span key="email" className="[overflow-wrap:anywhere]">
+                            {r.registration.email}
+                          </span>
+                        ) : null,
+                        r.registration.phone ? (
+                          <span key="telefone" className="whitespace-nowrap">
+                            {formatPhone(r.registration.phone)}
+                          </span>
+                        ) : null,
+                      ]
+                        .filter(Boolean)
+                        .reduce<React.ReactNode[]>((acc, el, i) => (i ? [...acc, " · ", el] : [el]), [])}
                     </dd>
                   </div>
                   {r.registration.city ? (
@@ -87,24 +103,28 @@ export function RequestsReviewer({ officeId, requests, canDecide }: { officeId: 
                 </dl>
               ) : null}
               {r.changes?.length ? (
-                <table className="w-full text-sm">
-                  <thead>
-                    <tr className="text-left text-xs text-muted">
-                      <th className="py-1 pr-3 font-medium">Campo</th>
-                      <th className="py-1 pr-3 font-medium">Hoje</th>
-                      <th className="py-1 font-medium">Pedido</th>
-                    </tr>
-                  </thead>
-                  <tbody>
+                /*
+                 * Colunas de largura fixa e valores que quebram em qualquer ponto: um e-mail longo deixava a tabela (e a
+                 * página inteira) com 600px no celular. A moldura da Table ainda rola de lado se algo não couber.
+                 */
+                <Table className="min-w-0 table-fixed" wrapperClassName="rounded-md border border-border">
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead className="w-[30%] sm:w-[22%]">Campo</TableHead>
+                      <TableHead>Hoje</TableHead>
+                      <TableHead>Pedido</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
                     {r.changes.map((c) => (
-                      <tr key={c.field} className="align-top">
-                        <td className="py-1 pr-3 text-muted">{c.label}</td>
-                        <td className="py-1 pr-3 text-foreground">{c.current || "—"}</td>
-                        <td className="py-1 font-medium text-foreground">{c.requested || "—"}</td>
-                      </tr>
+                      <TableRow key={c.field} className="[&>td]:align-top">
+                        <TableCell className="text-muted [overflow-wrap:anywhere]">{c.label}</TableCell>
+                        <TableCell className="text-foreground [overflow-wrap:anywhere]">{c.current || "—"}</TableCell>
+                        <TableCell className="font-medium text-foreground [overflow-wrap:anywhere]">{c.requested || "—"}</TableCell>
+                      </TableRow>
                     ))}
-                  </tbody>
-                </table>
+                  </TableBody>
+                </Table>
               ) : null}
               {r.note ? <p className="text-sm text-muted">Observação do escritório: {r.note}</p> : null}
               {r.duplicates && (r.duplicates.clients.length || r.duplicates.leads.length) ? (

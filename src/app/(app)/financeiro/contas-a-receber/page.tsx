@@ -12,6 +12,7 @@ import { PageContainer } from "@/components/layout/page-container";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
+import { KpiStrip } from "@/components/ui/kpi-strip";
 import { PageHeader } from "@/components/ui/page-header";
 import { StatCard } from "@/components/ui/stat-card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -62,12 +63,12 @@ export default async function ReceivablesPage() {
         <PageHeader title="Contas a Receber" description="Cobranças em aberto e vencidas, por faixa de vencimento e por cliente." breadcrumbs={[{ label: "Financeiro", href: "/financeiro" }, { label: "Contas a Receber" }]} />
 
         {show.aging ? (
-          <div className="mb-6 grid grid-cols-2 gap-3 md:grid-cols-4">
+          <KpiStrip columns={4} className="mb-6">
             <StatCard label="Total a receber" value={money(aging.totalToReceive, hidden)} icon={<Wallet />} tone="info" hint={hidden ? RESTRICTED_HINT : undefined} compact />
             <StatCard label="A vencer" value={money(aging.totalOpen, hidden)} icon={<CalendarClock />} href={caps.billings.view ? "/financeiro/cobrancas?status=aberta" : undefined} compact />
             <StatCard label="Vencido" value={money(aging.totalOverdue, hidden)} icon={<AlertTriangle />} tone={hidden ? "neutral" : aging.totalOverdue > 0 ? "danger" : "success"} href={caps.billings.view ? "/financeiro/cobrancas?status=vencida" : undefined} compact />
             <StatCard label="Inadimplentes" value={formatNumber(aging.delinquents.length)} icon={<UserX />} tone={aging.delinquents.length > 0 ? "danger" : "success"} hint="Clientes com cobrança vencida" compact />
-          </div>
+          </KpiStrip>
         ) : null}
 
         <div className="mb-6 grid gap-4 lg:grid-cols-2">
@@ -156,31 +157,24 @@ export default async function ReceivablesPage() {
               {aging.byClient.length === 0 ? (
                 <EmptyState size="sm" icon={<Wallet />} title="Nada a receber" description="Não há cobranças em aberto." />
               ) : (
-                <Table className="min-w-[860px]">
+                // Colunas pela largura do cartão (container query): cliente, vencido e total sempre; "a vencer",
+                // próximo vencimento e boletos ganham coluna quando cabem (antes disso, embaixo do nome do cliente).
+                <Table wrapperClassName="@container" className="min-w-[320px]">
                   <TableHeader>
                     <TableRow>
                       <TableHead>Cliente</TableHead>
-                      <TableHead className="text-right">A vencer</TableHead>
+                      <TableHead className="hidden text-right @xl:table-cell">A vencer</TableHead>
                       <TableHead className="text-right">Vencido</TableHead>
                       <TableHead className="text-right">Total</TableHead>
-                      <TableHead>Próximo vencimento</TableHead>
-                      <TableHead>Boleto</TableHead>
+                      <TableHead className="hidden @3xl:table-cell">Próximo vencimento</TableHead>
+                      <TableHead className={cn("hidden", caps.billings.boletoView && "@5xl:table-cell")}>Boleto</TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
-                    {aging.byClient.map((c) => (
-                      <TableRow key={c.clientId}>
-                        <TableCell className="max-w-[260px] truncate font-medium">
-                          <ScreenLink href={`/financeiro/cobrancas?cliente=${c.clientId}`} className="hover:text-brand" fallback={c.clientName}>
-                            {c.clientName}
-                          </ScreenLink>
-                        </TableCell>
-                        <TableCell className="text-right tabular-nums">{money(c.open, hidden)}</TableCell>
-                        <TableCell className={cn("text-right tabular-nums", c.overdueCount > 0 && "font-medium text-danger-fg")}>{money(c.overdue, hidden)}</TableCell>
-                        <TableCell className="text-right tabular-nums">{money(c.open + c.overdue, hidden)}</TableCell>
-                        <TableCell className="whitespace-nowrap text-muted">{c.nextDueDate ? formatDate(c.nextDueDate) : "—"}</TableCell>
-                        <TableCell className="whitespace-nowrap">
-                          <span className={cn("inline-flex flex-wrap items-center gap-1", !caps.billings.boletoView && "hidden")}>
+                    {aging.byClient.map((c) => {
+                      const boletos =
+                        caps.billings.boletoView && (c.boletoIssued > 0 || c.boletoMissing > 0) ? (
+                          <>
                             {c.boletoIssued > 0 ? (
                               <Badge variant="info" size="sm">
                                 {c.boletoIssued} emitido{c.boletoIssued === 1 ? "" : "s"}
@@ -191,10 +185,31 @@ export default async function ReceivablesPage() {
                                 {c.boletoMissing} sem boleto
                               </Badge>
                             ) : null}
-                          </span>
-                        </TableCell>
-                      </TableRow>
-                    ))}
+                          </>
+                        ) : null;
+                      return (
+                        <TableRow key={c.clientId}>
+                          {/* O cliente ocupa o espaço que sobra (w-full + max-w-0): no celular a tabela cabe sem rolar. */}
+                          <TableCell className="w-full max-w-0 font-medium">
+                            <span className="line-clamp-2 break-words">
+                              <ScreenLink href={`/financeiro/cobrancas?cliente=${c.clientId}`} className="hover:text-brand" fallback={c.clientName}>
+                                {c.clientName}
+                              </ScreenLink>
+                            </span>
+                            {c.nextDueDate ? <span className="block truncate text-xs font-normal text-muted @3xl:hidden">próx. venc. {formatDate(c.nextDueDate)}</span> : null}
+                            {!hidden && c.open > 0 ? <span className="block truncate text-xs font-normal text-muted @xl:hidden">a vencer {money(c.open, hidden)}</span> : null}
+                            {boletos ? <span className="mt-1 flex flex-wrap gap-1 @5xl:hidden">{boletos}</span> : null}
+                          </TableCell>
+                          <TableCell className="hidden whitespace-nowrap text-right tabular-nums @xl:table-cell">{money(c.open, hidden)}</TableCell>
+                          <TableCell className={cn("whitespace-nowrap text-right tabular-nums", c.overdueCount > 0 && "font-medium text-danger-fg")}>{money(c.overdue, hidden)}</TableCell>
+                          <TableCell className="whitespace-nowrap text-right tabular-nums">{money(c.open + c.overdue, hidden)}</TableCell>
+                          <TableCell className="hidden whitespace-nowrap text-muted @3xl:table-cell">{c.nextDueDate ? formatDate(c.nextDueDate) : "—"}</TableCell>
+                          <TableCell className={cn("hidden whitespace-nowrap", caps.billings.boletoView && "@5xl:table-cell")}>
+                            <span className="inline-flex flex-wrap items-center gap-1">{boletos}</span>
+                          </TableCell>
+                        </TableRow>
+                      );
+                    })}
                   </TableBody>
                 </Table>
               )}

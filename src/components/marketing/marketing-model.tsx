@@ -5,6 +5,7 @@
 import type { Campaign, Communication, Lead, LeadStatus, LeadTemperature, Prospect, ProspectList } from "@/domain/types";
 import type { DepartmentKey } from "@/domain/constants";
 import { dateKey } from "@/lib/format";
+import { segmentLabel } from "@/server/clients/schemas";
 import type { LeadScoreResult, MqlGateResult } from "@/server/marketing/scoring";
 
 // ---------------------------------------------------------------------------
@@ -55,6 +56,17 @@ export const PROSPECT_STATUS_LABELS: Record<Prospect["status"], string> = {
   descartado: "Descartado",
 };
 export const PROSPECT_LIST_STATUS_LABELS: Record<ProspectList["status"], string> = { ativa: "Ativa", pausada: "Pausada", encerrada: "Encerrada" };
+
+/**
+ * Segmento da lista de prospecção para exibir: o código do cadastro de clientes vira o rótulo ("farmacia" →
+ * "Farmácia", "supermercado" → "Supermercado"); texto livre digitado na lista fica como está, com inicial maiúscula.
+ */
+export function prospectSegmentLabel(value: string | undefined | null): string | undefined {
+  const raw = value?.trim();
+  if (!raw) return undefined;
+  const known = segmentLabel(raw);
+  return known !== raw ? known : raw.charAt(0).toLocaleUpperCase("pt-BR") + raw.slice(1);
+}
 
 export const CONTACT_CHANNEL_LABELS = { ligacao: "Ligação", whatsapp: "WhatsApp", email: "E-mail" } as const;
 export type ContactChannel = keyof typeof CONTACT_CHANNEL_LABELS;

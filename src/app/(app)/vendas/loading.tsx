@@ -1,4 +1,5 @@
 import { PageContainer } from "@/components/layout/page-container";
+import { KpiStrip } from "@/components/ui/kpi-strip";
 import { Skeleton, SkeletonRows } from "@/components/ui/skeleton";
 
 /** Esqueleto do workspace da Central de Vendas (fila | oportunidade | contexto). */
@@ -12,11 +13,11 @@ export default function Loading() {
         </div>
         <Skeleton className="h-9 w-80 max-md:hidden" />
       </div>
-      <div className="mb-4 grid grid-cols-2 gap-3 md:gap-4 lg:grid-cols-3 xl:grid-cols-5">
+      <KpiStrip columns={5} className="mb-4">
         {Array.from({ length: 5 }).map((_, i) => (
-          <Skeleton key={i} className="h-[84px]" />
+          <Skeleton key={i} className="h-[100px]" />
         ))}
-      </div>
+      </KpiStrip>
       <div className="grid gap-4 lg:grid-cols-[290px_minmax(0,1fr)] xl:grid-cols-[280px_minmax(0,1fr)_320px] 2xl:grid-cols-[300px_minmax(0,1fr)_360px]">
         <div className="rounded-xl border border-border bg-surface p-4">
           <SkeletonRows rows={6} />

@@ -29,7 +29,7 @@ function Sla({ row }: { row: ContractRow }) {
 }
 
 /**
- * Fila de contratos: tabela no desktop, cards no celular. Cada linha abre a página do contrato. `hideValues` (sem
+ * Fila de contratos: tabela a partir do iPad, cards no celular. Cada linha abre a página do contrato. `hideValues` (sem
  * "Visualizar valores", A13): as colunas de valor mostram "Restrito" (os números chegam zerados do servidor).
  */
 export function ContractsTable({ rows, emptyDescription, hideValues }: { rows: ContractRow[]; emptyDescription?: string; hideValues?: boolean }) {
@@ -65,62 +65,97 @@ export function ContractsTable({ rows, emptyDescription, hideValues }: { rows: C
         ))}
       </ul>
       <div className="hidden md:block">
-        <Table className="min-w-[1100px]">
+        {/*
+          Colunas pela largura do cartão (container query no invólucro da tabela), não pela da tela: no painel o cartão
+          ocupa 2/3 da largura a partir do iPad deitado e fica mais estreito (≈560px) que no iPad em pé (≈700px).
+          Sempre à vista: contrato (com o cliente embaixo enquanto a coluna Cliente não cabe), status e SLA da etapa;
+          depois, pela largura medida das colunas: mensalidade (42rem), assinatura (56rem), situação financeira (64rem),
+          cliente e responsável (72rem); adesão, hardware e datas só num cartão bem largo (90rem). O que sai de coluna
+          aparece numa linha menor (cliente, responsável e mensalidade no contrato; assinatura e financeiro no status;
+          adesão e hardware na mensalidade; última atualização no SLA).
+        */}
+        <Table wrapperClassName="@container" className="min-w-[520px]">
           <TableHeader>
             <TableRow>
               <TableHead>Contrato</TableHead>
-              <TableHead>Cliente</TableHead>
+              <TableHead className="hidden @6xl:table-cell">Cliente</TableHead>
               <TableHead>Status</TableHead>
-              <TableHead className="text-right">Adesão</TableHead>
-              <TableHead className="text-right">Mensal</TableHead>
-              <TableHead className="text-right">Hardware</TableHead>
-              <TableHead>Assinatura</TableHead>
-              <TableHead>Financeiro</TableHead>
-              <TableHead>Responsável</TableHead>
-              <TableHead>Criado / atualizado</TableHead>
+              <TableHead className="hidden text-right @min-[90rem]:table-cell">Adesão</TableHead>
+              <TableHead className="hidden text-right @2xl:table-cell">Mensal</TableHead>
+              <TableHead className="hidden text-right @min-[90rem]:table-cell">Hardware</TableHead>
+              <TableHead className="hidden @4xl:table-cell">Assinatura</TableHead>
+              <TableHead className="hidden @5xl:table-cell">Financeiro</TableHead>
+              <TableHead className="hidden @6xl:table-cell">Responsável</TableHead>
+              <TableHead className="hidden @min-[90rem]:table-cell">Criado / atualizado</TableHead>
               <TableHead>SLA da etapa</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
             {rows.map((r) => (
               <TableRow key={r.id} className="relative">
-                <TableCell className="whitespace-nowrap font-medium">
-                  <Link href={href(r.id)} className="after:absolute after:inset-0 hover:text-brand focus-visible:outline-brand">
-                    {r.number}
-                  </Link>{" "}
-                  <span className="text-xs text-muted">v{r.version}</span>
+                <TableCell className="max-w-[220px] font-medium">
+                  <span className="whitespace-nowrap">
+                    <Link href={href(r.id)} className="after:absolute after:inset-0 hover:text-brand focus-visible:outline-brand">
+                      {r.number}
+                    </Link>{" "}
+                    <span className="text-xs text-muted">v{r.version}</span>
+                  </span>
+                  <span className="block truncate text-sm font-normal @6xl:hidden">{r.clientName}</span>
+                  {/* Responsável e mensalidade quando as colunas próprias não cabem no cartão. */}
+                  {r.ownerName ? <span className="block truncate text-xs font-normal text-muted @6xl:hidden">Resp.: {r.ownerName}</span> : null}
+                  <span className="block whitespace-nowrap text-xs font-normal tabular-nums text-muted @2xl:hidden">Mensal {money(r.monthlyTotal, hideValues)}</span>
                 </TableCell>
-                <TableCell className="max-w-[220px] truncate">{r.clientName}</TableCell>
+                <TableCell className="hidden max-w-[220px] truncate @6xl:table-cell">{r.clientName}</TableCell>
                 <TableCell>
-                  <Badge variant={CONTRACT_STATUS_VARIANT[r.status]} size="sm">
-                    {CONTRACT_STATUS_LABELS[r.status]}
-                  </Badge>
-                  {r.expired ? (
-                    <Badge variant="danger" size="sm" className="ml-1" title={r.endDate ? `Vigência terminou em ${formatDate(r.endDate)}` : undefined}>
-                      Vencido
+                  <span className="flex flex-wrap items-center gap-1">
+                    <Badge variant={CONTRACT_STATUS_VARIANT[r.status]} size="sm">
+                      {CONTRACT_STATUS_LABELS[r.status]}
                     </Badge>
+                    {r.expired ? (
+                      <Badge variant="danger" size="sm" title={r.endDate ? `Vigência terminou em ${formatDate(r.endDate)}` : undefined}>
+                        Vencido
+                      </Badge>
+                    ) : null}
+                  </span>
+                  {r.pendingReason ? (
+                    <p className="mt-1 line-clamp-2 max-w-[240px] text-xs text-danger-fg" title={r.pendingReason}>
+                      {r.pendingReason}
+                    </p>
                   ) : null}
-                  {r.pendingReason ? <p className="mt-1 max-w-[220px] truncate text-xs text-danger-fg" title={r.pendingReason}>{r.pendingReason}</p> : null}
+                  {/* Assinatura e situação financeira quando as colunas próprias não cabem no cartão. */}
+                  <div className="mt-1 flex flex-wrap items-center gap-1 text-xs @5xl:hidden">
+                    <span className="whitespace-nowrap @4xl:hidden">
+                      <Signatures row={r} />
+                    </span>
+                    <Badge variant={FINANCIAL_STATUS_VARIANT[r.financialStatus]} size="sm">
+                      {FINANCIAL_STATUS_LABELS[r.financialStatus]}
+                    </Badge>
+                  </div>
                 </TableCell>
-                <TableCell className="whitespace-nowrap text-right tabular-nums">{money(r.setupTotal, hideValues)}</TableCell>
-                <TableCell className="whitespace-nowrap text-right tabular-nums">{money(r.monthlyTotal, hideValues)}</TableCell>
-                <TableCell className="whitespace-nowrap text-right tabular-nums">{money(r.hardwareTotal, hideValues)}</TableCell>
-                <TableCell className="whitespace-nowrap">
+                <TableCell className="hidden whitespace-nowrap text-right tabular-nums @min-[90rem]:table-cell">{money(r.setupTotal, hideValues)}</TableCell>
+                <TableCell className="hidden whitespace-nowrap text-right tabular-nums @2xl:table-cell">
+                  {money(r.monthlyTotal, hideValues)}
+                  {!hideValues && r.setupTotal > 0 ? <span className="block text-xs text-muted @min-[90rem]:hidden">adesão {formatCurrency(r.setupTotal)}</span> : null}
+                  {!hideValues && r.hardwareTotal > 0 ? <span className="block text-xs text-muted @min-[90rem]:hidden">hardware {formatCurrency(r.hardwareTotal)}</span> : null}
+                </TableCell>
+                <TableCell className="hidden whitespace-nowrap text-right tabular-nums @min-[90rem]:table-cell">{money(r.hardwareTotal, hideValues)}</TableCell>
+                <TableCell className="hidden whitespace-nowrap @4xl:table-cell">
                   <Signatures row={r} />
                 </TableCell>
-                <TableCell>
+                <TableCell className="hidden @5xl:table-cell">
                   <Badge variant={FINANCIAL_STATUS_VARIANT[r.financialStatus]} size="sm">
                     {FINANCIAL_STATUS_LABELS[r.financialStatus]}
                   </Badge>
                 </TableCell>
-                <TableCell className="whitespace-nowrap text-sm">{r.ownerName ?? <span className="text-muted-light">—</span>}</TableCell>
-                <TableCell className="whitespace-nowrap text-xs text-muted">
+                <TableCell className="hidden whitespace-nowrap text-sm @6xl:table-cell">{r.ownerName ?? <span className="text-muted-light">—</span>}</TableCell>
+                <TableCell className="hidden whitespace-nowrap text-xs text-muted @min-[90rem]:table-cell">
                   {formatDate(r.createdAt)}
                   <br />
                   {formatRelative(r.updatedAt)}
                 </TableCell>
                 <TableCell className="whitespace-nowrap">
                   <Sla row={r} />
+                  <span className="block text-xs text-muted @min-[90rem]:hidden">atualizado {formatRelative(r.updatedAt)}</span>
                 </TableCell>
               </TableRow>
             ))}

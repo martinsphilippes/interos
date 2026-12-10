@@ -5,6 +5,7 @@ import { CalendarClock, ChevronLeft, ChevronRight, Inbox, Mail, MapPin, MessageC
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { IconTile } from "@/components/ui/icon-tile";
+import { ScrollRow } from "@/components/ui/scroll-row";
 import { SearchInput } from "@/components/ui/search-input";
 import { formatCurrency, formatDay, formatTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -120,8 +121,10 @@ export function WorkspaceQueue({ items, stages, selectedId, title, showOwner, cl
           <h2 className="text-base font-semibold">{title}</h2>
           <span className="text-xs tabular-nums text-muted">{items.length} no total</span>
         </div>
-        <SearchInput value={query} onChange={setQuery} placeholder="Buscar código, empresa ou produto" size="sm" aria-label="Buscar no funil" />
-        <div role="tablist" aria-label="Situação" className="-mx-3.5 flex gap-1 overflow-x-auto px-3.5 scrollbar-none">
+        {/* Texto de exemplo curto: na coluna de ~290px do iPad deitado o longo era cortado ("…empresa ou prod"). */}
+        <SearchInput value={query} onChange={setQuery} placeholder="Código, empresa ou produto" size="sm" aria-label="Buscar no funil por código, empresa ou produto" />
+        {/* 9 abas não cabem na coluna: a faixa rola com a borda esmaecida e a aba ativa sempre à vista. */}
+        <ScrollRow role="tablist" aria-label="Situação" className="-mx-3.5 gap-1 px-3.5">
           {QUEUE_TABS.map((t) => {
             const active = t.key === tab;
             return (
@@ -142,7 +145,7 @@ export function WorkspaceQueue({ items, stages, selectedId, title, showOwner, cl
               </button>
             );
           })}
-        </div>
+        </ScrollRow>
       </div>
 
       <div className="min-h-0 flex-1 overflow-y-auto p-2.5 scrollbar-thin">

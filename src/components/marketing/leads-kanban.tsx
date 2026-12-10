@@ -101,7 +101,8 @@ export function LeadsKanban({ items, sellers }: { items: LeadListItem[]; sellers
   return (
     <>
       <DndContext id={dndId} sensors={sensors} collisionDetection={closestCorners} onDragStart={(e) => setActiveId(String(e.active.id))} onDragEnd={onDragEnd} onDragCancel={() => setActiveId(null)}>
-        <div className="relative -mx-4 flex snap-x gap-3 overflow-x-auto px-4 pb-3 scrollbar-thin md:mx-0 md:grid md:grid-cols-5 md:overflow-visible md:px-0">
+        {/* scroll-px-4: o "snap" respeita o recuo da faixa no celular (sem ele a coluna encaixava colada na borda). */}
+        <div className="relative -mx-4 flex snap-x scroll-px-4 gap-3 overflow-x-auto px-4 pb-3 scrollbar-thin md:mx-0 md:grid md:grid-cols-5 md:scroll-px-0 md:overflow-visible md:px-0">
           {columns.map((col) => (
             <Column key={col.status} status={col.status} leads={col.leads} onOpen={(id) => navigate({ lead: id })} draggable={canMove} />
           ))}

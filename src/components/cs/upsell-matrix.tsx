@@ -23,14 +23,54 @@ const LEGEND = [
 const LEGEND_READ_ONLY = [...LEGEND.slice(0, 3), { icon: <Minus className="size-3.5 text-muted" />, label: "Disponível (não contratado)" }];
 
 /**
+ * Bordas da matriz que rola de lado: `data-more` quando há colunas de produto escondidas à direita (a borda direita
+ * esmaece) e `data-scrolled` depois de rolar (a coluna fixa do cliente ganha sombra). Atributos próprios, e não os
+ * da Table, porque o esmaecimento da esquerda apagaria a coluna fixa. Escrito direto no elemento: rolar não
+ * re-renderiza a matriz.
+ */
+function useMatrixEdges(ref: React.RefObject<HTMLDivElement | null>, active: boolean) {
+  React.useEffect(() => {
+    const el = ref.current;
+    if (!el || !active) return;
+    let frame = 0;
+    const update = () => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => {
+        const max = el.scrollWidth - el.clientWidth;
+        el.toggleAttribute("data-more", max > 1 && el.scrollLeft < max - 1);
+        el.toggleAttribute("data-scrolled", max > 1 && el.scrollLeft > 1);
+      });
+    };
+    update();
+    el.addEventListener("scroll", update, { passive: true });
+    const resize = new ResizeObserver(update);
+    resize.observe(el);
+    if (el.firstElementChild) resize.observe(el.firstElementChild);
+    return () => {
+      cancelAnimationFrame(frame);
+      el.removeEventListener("scroll", update);
+      resize.disconnect();
+    };
+  }, [ref, active]);
+}
+
+/** Sombra da coluna fixa do cliente quando há produtos rolados por baixo dela. */
+const stickyShadow = "group-data-[scrolled]/matrix:shadow-[12px_0_12px_-10px_rgb(0_0_0/0.65)]";
+
+/**
  * Matriz cliente × produto da carteira; células disponíveis geram oportunidade de upsell/cross-sell. Sem
  * `canGenerate` (capacidade do servidor) a matriz é somente leitura: a célula disponível só indica o produto.
+ *
+ * Os nomes dos produtos aparecem inteiros (quebram entre palavras, em até duas ou três linhas); quando a tela não
+ * comporta todas as colunas, a matriz rola de lado com o cliente fixo à esquerda e a borda direita esmaecida.
  */
 export function UpsellMatrixView({ data, canGenerate = true, clientLink = true }: { data: Pick<Matrix, "products" | "rows">; canGenerate?: boolean; clientLink?: boolean }) {
   const { pending, run } = useCsAction();
   const [selected, setSelected] = React.useState<{ clientId: string; tradeName: string; productId: string; productName: string; monthly: number; setup: number } | null>(null);
   const [need, setNeed] = React.useState("");
   const id = React.useId();
+  const scroller = React.useRef<HTMLDivElement>(null);
+  useMatrixEdges(scroller, data.rows.length > 0);
 
   if (data.rows.length === 0) return <p className="p-6 text-center text-sm text-muted">Nenhum cliente na carteira selecionada.</p>;
 
@@ -43,16 +83,19 @@ export function UpsellMatrixView({ data, canGenerate = true, clientLink = true }
           </span>
         ))}
       </div>
-      <div className="relative mt-2 w-full overflow-x-auto scrollbar-thin">
-        <table className="w-full min-w-[900px] border-separate border-spacing-0 text-sm">
+      <div
+        ref={scroller}
+        className="group/matrix relative mt-2 w-full overflow-x-auto overscroll-x-contain scrollbar-thin data-[more]:[mask-image:linear-gradient(to_right,#000_calc(100%-2.5rem),transparent)]"
+      >
+        <table className="w-full border-separate border-spacing-0 text-sm">
           <thead>
             <tr>
-              <th scope="col" className="sticky left-0 z-10 min-w-[200px] border-b border-border bg-surface-muted px-4 py-2 text-left text-xs font-semibold uppercase tracking-wide text-muted">
+              <th scope="col" className={cn("sticky left-0 z-10 min-w-[9rem] border-b border-border bg-surface-muted px-4 py-2 text-left align-bottom text-xs font-semibold uppercase tracking-wide text-muted", stickyShadow)}>
                 Cliente
               </th>
               {data.products.map((p) => (
-                <th key={p.id} scope="col" className="border-b border-border bg-surface-muted px-2 py-2 text-center text-[11px] font-semibold leading-tight text-muted">
-                  <span className="line-clamp-2">{p.name}</span>
+                <th key={p.id} scope="col" title={p.name} className="min-w-[3rem] border-b border-border bg-surface-muted px-1 py-2 text-center align-bottom text-[11px] font-semibold leading-tight text-muted">
+                  {p.name}
                 </th>
               ))}
             </tr>
@@ -60,20 +103,22 @@ export function UpsellMatrixView({ data, canGenerate = true, clientLink = true }
           <tbody>
             {data.rows.map((r) => (
               <tr key={r.clientId} className="hover:bg-surface-muted/60">
-                <th scope="row" className="sticky left-0 z-10 border-b border-border bg-surface px-4 py-1.5 text-left font-normal">
+                <th scope="row" className={cn("sticky left-0 z-10 min-w-[9rem] border-b border-border bg-surface px-4 py-1.5 text-left font-normal", stickyShadow)}>
                   {clientLink ? (
-                    <Link href={`/clientes/${r.clientId}?aba=produtos`} className="block truncate font-medium hover:underline">
+                    <Link href={`/clientes/${r.clientId}?aba=produtos`} className="line-clamp-2 break-words font-medium leading-snug hover:underline" title={r.tradeName}>
                       {r.tradeName}
                     </Link>
                   ) : (
-                    <span className="block truncate font-medium">{r.tradeName}</span>
+                    <span className="line-clamp-2 break-words font-medium leading-snug" title={r.tradeName}>
+                      {r.tradeName}
+                    </span>
                   )}
                   <HealthIndicator score={r.healthScore} level={r.healthLevel} className="text-xs" />
                 </th>
                 {data.products.map((p) => {
                   const state = r.cells[p.id];
                   return (
-                    <td key={p.id} className="border-b border-border px-1 py-1 text-center">
+                    <td key={p.id} className="border-b border-border px-0.5 py-1 text-center">
                       {state === "contratado" ? (
                         <Check className="mx-auto size-4 text-success" aria-label="Contratado" />
                       ) : state === "em_implantacao" ? (

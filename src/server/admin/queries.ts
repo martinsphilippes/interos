@@ -2,7 +2,7 @@ import "server-only";
 import { getManyByIds, list } from "@/server/db";
 import { can } from "@/server/auth/permissions";
 import { filterByScope, resolveDataScope } from "@/server/auth/scope";
-import { COLLECTIONS, type CurrentUser, type Department, type ImplementationTemplate, type LeadSource, type Product, type Settings, type SlaRule, type Task, type User, type WorkflowTemplate } from "@/domain/types";
+import { COLLECTIONS, type AutomationRule, type CurrentUser, type Department, type ImplementationTemplate, type LeadSource, type Product, type Settings, type SlaRule, type Task, type User, type WorkflowTemplate } from "@/domain/types";
 import { SETTING_DEFAULTS, SETTING_KEYS, type SettingKey, type SettingValues } from "./schemas";
 
 /**
@@ -190,16 +190,18 @@ export interface AdminOverview {
   settings: { stored: number; expected: number };
   slaRules: { total: number; active: number };
   workflows: { templates: number; published: number };
+  automations: { total: number; active: number };
 }
 
 export async function getAdminOverview(): Promise<AdminOverview> {
-  const [users, departments, products, settings, slaRules, workflows] = await Promise.all([
+  const [users, departments, products, settings, slaRules, workflows, automations] = await Promise.all([
     list<User>(COLLECTIONS.users),
     list<Department>(COLLECTIONS.departments),
     list<Product>(COLLECTIONS.products),
     list<Settings>(COLLECTIONS.settings),
     list<SlaRule>(COLLECTIONS.slaRules),
     list<WorkflowTemplate>(COLLECTIONS.workflowTemplates),
+    list<AutomationRule>(COLLECTIONS.automationRules),
   ]);
   const storedKeys = new Set(settings.map((s) => s.key));
   return {
@@ -214,5 +216,6 @@ export async function getAdminOverview(): Promise<AdminOverview> {
     settings: { stored: SETTING_KEYS.filter((k) => storedKeys.has(k)).length, expected: SETTING_KEYS.length },
     slaRules: { total: slaRules.length, active: slaRules.filter((r) => r.active).length },
     workflows: { templates: workflows.length, published: workflows.filter((w) => w.published).length },
+    automations: { total: automations.length, active: automations.filter((r) => r.active).length },
   };
 }

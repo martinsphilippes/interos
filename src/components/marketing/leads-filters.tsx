@@ -27,32 +27,44 @@ export function LeadsFilters({ filters, options, total }: LeadsFiltersProps) {
 
   return (
     <div className="flex flex-col gap-3">
-      <div className="flex flex-col gap-2 md:flex-row md:items-center">
-        <SearchInput value={filters.q ?? ""} onChange={(q) => set({ q: q || undefined })} debounceMs={350} placeholder="Buscar por nome, empresa, telefone, e-mail ou cidade…" className="md:max-w-md" aria-label="Buscar leads" />
-        <div className="flex flex-wrap items-center gap-2">
-          <Select size="sm" aria-label="Status" value={statusValue} onChange={(e) => set({ status: e.target.value || undefined })} className="w-auto min-w-[150px]">
-            <option value="">Todos os status</option>
-            {LEAD_STATUSES.map((s) => (
-              <option key={s} value={s}>
-                {LEAD_STATUS_LABELS[s]}
-              </option>
-            ))}
-            <option value="novo,em_contato">Abertos (novo + em contato)</option>
-            <option value="qualificado,convertido">MQLs (qualificado + convertido)</option>
-            {statusValue && !LEAD_STATUSES.includes(statusValue as never) && !["novo,em_contato", "qualificado,convertido"].includes(statusValue) ? <option value={statusValue}>Seleção atual</option> : null}
-          </Select>
-          <Select size="sm" aria-label="Temperatura" value={filters.temperature ?? ""} onChange={(e) => set({ temperatura: e.target.value || undefined })} className="w-auto min-w-[140px]">
-            <option value="">Toda temperatura</option>
-            {TEMPERATURES.map((t) => (
-              <option key={t} value={t}>
-                {TEMPERATURE_LABELS[t]}
-              </option>
-            ))}
-          </Select>
-          <Select size="sm" aria-label="Ordenar" value={filters.sort ?? "score"} onChange={(e) => set({ ordenar: e.target.value === "data" ? "data" : undefined })} className="w-auto min-w-[160px]">
-            <option value="score">Maior score</option>
-            <option value="data">Mais recentes</option>
-          </Select>
+      {/*
+       * Celular: grade de 2 colunas com as bordas alinhadas (busca e status na largura toda, temperatura e ordem lado a
+       * lado). A partir do iPad: uma faixa só que quebra linha (busca e seletores em cima; "Mais filtros", "Limpar" e o
+       * total embaixo quando não cabem), em vez de seletores soltos em 3 linhas desiguais ao lado da busca.
+       */}
+      <div className="grid grid-cols-2 gap-2 md:flex md:flex-wrap md:items-center">
+        <SearchInput
+          value={filters.q ?? ""}
+          onChange={(q) => set({ q: q || undefined })}
+          debounceMs={350}
+          placeholder="Nome, empresa, telefone, e-mail ou cidade"
+          className="col-span-2 md:w-auto md:min-w-[16rem] md:flex-1 xl:max-w-md"
+          aria-label="Buscar leads por nome, empresa, telefone, e-mail ou cidade"
+        />
+        <Select size="sm" aria-label="Status" value={statusValue} onChange={(e) => set({ status: e.target.value || undefined })} className="col-span-2 md:w-44">
+          <option value="">Todos os status</option>
+          {LEAD_STATUSES.map((s) => (
+            <option key={s} value={s}>
+              {LEAD_STATUS_LABELS[s]}
+            </option>
+          ))}
+          <option value="novo,em_contato">Abertos (novo + em contato)</option>
+          <option value="qualificado,convertido">MQLs (qualificado + convertido)</option>
+          {statusValue && !LEAD_STATUSES.includes(statusValue as never) && !["novo,em_contato", "qualificado,convertido"].includes(statusValue) ? <option value={statusValue}>Seleção atual</option> : null}
+        </Select>
+        <Select size="sm" aria-label="Temperatura" value={filters.temperature ?? ""} onChange={(e) => set({ temperatura: e.target.value || undefined })} className="md:w-36">
+          <option value="">Temperatura</option>
+          {TEMPERATURES.map((t) => (
+            <option key={t} value={t}>
+              {TEMPERATURE_LABELS[t]}
+            </option>
+          ))}
+        </Select>
+        <Select size="sm" aria-label="Ordenar" value={filters.sort ?? "score"} onChange={(e) => set({ ordenar: e.target.value === "data" ? "data" : undefined })} className="md:w-36">
+          <option value="score">Maior score</option>
+          <option value="data">Mais recentes</option>
+        </Select>
+        <div className="col-span-2 flex flex-wrap items-center gap-2 md:contents">
           <Button variant={expanded ? "secondary" : "outline"} size="sm" onClick={() => setExpanded((v) => !v)} aria-expanded={expanded}>
             <SlidersHorizontal /> Mais filtros
           </Button>
@@ -61,7 +73,7 @@ export function LeadsFilters({ filters, options, total }: LeadsFiltersProps) {
               <X /> Limpar ({activeCount})
             </Button>
           ) : null}
-          <span className="flex items-center gap-2 text-sm text-muted tabular-nums">
+          <span className="ml-auto flex items-center gap-2 whitespace-nowrap text-sm text-muted tabular-nums">
             {pending ? <Spinner size="sm" /> : null}
             {total} {total === 1 ? "lead" : "leads"}
           </span>

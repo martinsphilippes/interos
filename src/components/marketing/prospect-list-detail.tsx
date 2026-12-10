@@ -26,6 +26,7 @@ import { useCanSeeFn } from "@/components/auth/access-provider";
 import { useMarketingAccess } from "./marketing-access";
 import type { Prospect } from "@/domain/types";
 import { ProspectStatusBadge } from "./lead-badges";
+import { ContactLine } from "./leads-table";
 import { ImportProspectsDialog } from "./prospect-lists-view";
 import { ATTEMPT_RESULT_LABELS, PROSPECT_LIST_STATUS_LABELS, PROSPECT_STATUS_LABELS, type AttemptResult, type ContactChannel, type MarketingOptions, type ProspectListDetail, type ProspectRowItem } from "./marketing-model";
 import { RelativeTime } from "@/components/ui/relative-time";
@@ -83,6 +84,22 @@ export function ProspectListDetailView({ detail, options, autoImport }: { detail
       }
     });
 
+  // Links para o lead/oportunidade gerados pelo contato (só quando o usuário abre a tela de destino).
+  const conversionLinks = (p: ProspectRowItem) => (
+    <>
+      {p.leadId && canSee(`/marketing/leads?lead=${p.leadId}`) ? (
+        <Link href={`/marketing/leads?lead=${p.leadId}`} className="text-xs font-medium text-brand hover:underline">
+          ver lead
+        </Link>
+      ) : null}
+      {p.opportunityId && canSee(`/vendas/oportunidades?oportunidade=${p.opportunityId}`) ? (
+        <Link href={`/vendas/oportunidades?oportunidade=${p.opportunityId}`} className="text-xs font-medium text-brand hover:underline">
+          ver oportunidade
+        </Link>
+      ) : null}
+    </>
+  );
+
   // Itens do menu conforme as chaves (registrar / converter); sem nenhuma, o menu não aparece.
   const actionsMenu = (p: ProspectRowItem) => {
     if (!hasRowActions) return null;
@@ -118,18 +135,20 @@ export function ProspectListDetailView({ detail, options, autoImport }: { detail
 
   return (
     <section className="flex flex-col gap-3">
-      <div className="flex flex-col gap-2 md:flex-row md:items-center md:justify-between">
-        <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-          <SearchInput value={q} onChange={setQ} placeholder="Buscar contato, empresa, cidade…" className="sm:w-72" aria-label="Buscar contatos" />
-          <Select size="sm" aria-label="Status" value={status} onChange={(e) => setStatus(e.target.value as Prospect["status"] | "")} className="sm:w-48">
-            {STATUS_FILTERS.map((s) => (
-              <option key={s || "todos"} value={s}>
-                {s ? PROSPECT_STATUS_LABELS[s] : "Todos os status"}
-              </option>
-            ))}
-          </Select>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
+      {/*
+       * Uma faixa só que quebra linha: busca e filtro à esquerda; status da lista e importar juntos, à direita, descendo
+       * para a linha de baixo quando não cabem (antes passavam da tela no iPad em pé).
+       */}
+      <div className="flex flex-wrap items-center gap-2">
+        <SearchInput value={q} onChange={setQ} placeholder="Buscar contato, empresa, cidade…" className="sm:w-72" aria-label="Buscar contatos" />
+        <Select size="sm" aria-label="Status" value={status} onChange={(e) => setStatus(e.target.value as Prospect["status"] | "")} className="sm:w-48">
+          {STATUS_FILTERS.map((s) => (
+            <option key={s || "todos"} value={s}>
+              {s ? PROSPECT_STATUS_LABELS[s] : "Todos os status"}
+            </option>
+          ))}
+        </Select>
+        <div className="flex flex-wrap items-center gap-2 sm:ml-auto">
           <Select size="sm" aria-label="Status da lista" value={list.status} onChange={(e) => changeStatus(e.target.value)} disabled={pending || !caps.edit} className="w-40">
             {Object.entries(PROSPECT_LIST_STATUS_LABELS).map(([value, label]) => (
               <option key={value} value={value}>
@@ -197,8 +216,14 @@ export function ProspectListDetailView({ detail, options, autoImport }: { detail
         </Card>
       ) : (
         <>
+          {/*
+           * Colunas por tamanho: contato, status, próxima ação e o menu (fixo à direita) sempre; até caberem como colunas,
+           * as tentativas viram uma linha menor na célula de status (colunas em xl) e o responsável e o resultado, linhas na
+           * célula de contato (colunas a partir de lg, iPad deitado). A próxima ação vem depois das colunas que somem: sem o
+           * menu, ela é a última e o recuo da borda e o contorno da linha selecionada nunca caem numa célula escondida.
+           */}
           <Card className="hidden overflow-hidden md:block">
-            <Table className="min-w-[1000px]">
+            <Table stickyEnd={hasRowActions}>
               <TableHeader>
                 <TableRow>
                   {caps.assign ? (
@@ -208,12 +233,16 @@ export function ProspectListDetailView({ detail, options, autoImport }: { detail
                   ) : null}
                   <TableHead>Contato</TableHead>
                   <TableHead>Status</TableHead>
-                  <TableHead className="text-right">Tentativas</TableHead>
-                  <TableHead>Última tentativa</TableHead>
+                  <TableHead className="hidden text-right xl:table-cell">Tentativas</TableHead>
+                  <TableHead className="hidden xl:table-cell">Última tentativa</TableHead>
+                  <TableHead className="hidden lg:table-cell">Resultado</TableHead>
+                  <TableHead className="hidden lg:table-cell">Responsável</TableHead>
                   <TableHead>Próxima ação</TableHead>
-                  <TableHead>Resultado</TableHead>
-                  <TableHead>Responsável</TableHead>
-                  <TableHead />
+                  {hasRowActions ? (
+                    <TableHead sticky="end">
+                      <span className="sr-only">Ações</span>
+                    </TableHead>
+                  ) : null}
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -224,31 +253,42 @@ export function ProspectListDetailView({ detail, options, autoImport }: { detail
                         <Checkbox checked={selected.has(p.id)} onCheckedChange={(c) => toggle(p.id, c === true)} aria-label={`Selecionar ${p.name}`} />
                       </TableCell>
                     ) : null}
-                    <TableCell>
+                    <TableCell className="min-w-[200px]">
                       <span className="block font-medium">{p.name}</span>
-                      <span className="text-xs text-muted">{[p.company !== p.name ? p.company : null, p.phone ? formatPhone(p.phone) : p.email, p.city].filter(Boolean).join(" · ")}</span>
+                      <ContactLine place={[p.company !== p.name ? p.company : null, p.city]} phone={p.phone} email={p.email} />
+                      <span className="block text-xs text-muted lg:hidden">Responsável: {p.ownerName ?? "—"}</span>
+                      {p.result ? (
+                        <span className="line-clamp-2 text-xs text-muted lg:hidden" title={p.result}>
+                          Resultado: {p.result}
+                        </span>
+                      ) : null}
+                      <span className="flex gap-2 lg:hidden">{conversionLinks(p)}</span>
                     </TableCell>
                     <TableCell>
                       <ProspectStatusBadge status={p.status} />
+                      <span className="mt-0.5 block whitespace-nowrap text-xs text-muted xl:hidden">
+                        {p.attempts} tentativa{p.attempts === 1 ? "" : "s"}
+                        {p.lastAttemptAt ? (
+                          <>
+                            {" · "}
+                            <RelativeTime value={p.lastAttemptAt} />
+                          </>
+                        ) : null}
+                      </span>
                     </TableCell>
-                    <TableCell className="text-right tabular-nums">{p.attempts}</TableCell>
-                    <TableCell className="text-sm text-muted">{p.lastAttemptAt ? <RelativeTime value={p.lastAttemptAt} /> : "—"}</TableCell>
-                    <TableCell className="text-sm">{p.nextActionAt ? <span className={p.overdue ? "font-medium text-danger-fg" : undefined}>{formatDateTime(p.nextActionAt)}</span> : <span className="text-muted-light">—</span>}</TableCell>
-                    <TableCell className="max-w-[220px] text-sm">
+                    <TableCell className="hidden text-right tabular-nums xl:table-cell">{p.attempts}</TableCell>
+                    <TableCell className="hidden whitespace-nowrap text-sm text-muted xl:table-cell">{p.lastAttemptAt ? <RelativeTime value={p.lastAttemptAt} /> : "—"}</TableCell>
+                    <TableCell className="hidden max-w-[220px] text-sm lg:table-cell">
                       <span className="line-clamp-2">{p.result ?? <span className="text-muted-light">—</span>}</span>
-                      {p.leadId && canSee(`/marketing/leads?lead=${p.leadId}`) ? (
-                        <Link href={`/marketing/leads?lead=${p.leadId}`} className="text-xs font-medium text-brand hover:underline">
-                          ver lead
-                        </Link>
-                      ) : null}
-                      {p.opportunityId && canSee(`/vendas/oportunidades?oportunidade=${p.opportunityId}`) ? (
-                        <Link href={`/vendas/oportunidades?oportunidade=${p.opportunityId}`} className="text-xs font-medium text-brand hover:underline">
-                          ver oportunidade
-                        </Link>
-                      ) : null}
+                      {conversionLinks(p)}
                     </TableCell>
-                    <TableCell className="text-sm">{p.ownerName ?? <span className="text-muted-light">—</span>}</TableCell>
-                    <TableCell className="text-right">{actionsMenu(p)}</TableCell>
+                    <TableCell className="hidden text-sm lg:table-cell">{p.ownerName ?? <span className="text-muted-light">—</span>}</TableCell>
+                    <TableCell className="whitespace-nowrap text-sm tabular-nums">{p.nextActionAt ? <span className={p.overdue ? "font-medium text-danger-fg" : undefined}>{formatDateTime(p.nextActionAt)}</span> : <span className="text-muted-light">—</span>}</TableCell>
+                    {hasRowActions ? (
+                      <TableCell sticky="end" className="text-right">
+                        {actionsMenu(p)}
+                      </TableCell>
+                    ) : null}
                   </TableRow>
                 ))}
               </TableBody>

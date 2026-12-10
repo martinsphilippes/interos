@@ -13,6 +13,7 @@ import { ExportButtons, ReportPreview } from "@/components/reports/report-previe
 import { ScheduleButton, ScheduleList, type SchedulePerson } from "@/components/reports/report-schedules";
 import { canScheduleReport, listReportSchedules, periodKindOf } from "@/server/reports/schedules";
 import { isConnected } from "@/server/integrations/status";
+import { currentMonthKey, listRecentMonths, monthPeriod } from "@/server/kpis/period";
 import { list } from "@/server/db";
 import { COLLECTIONS, type User } from "@/domain/types";
 
@@ -60,22 +61,38 @@ export default async function ReportsPage({ searchParams }: { searchParams: Sear
     canSchedule ? schedulePeople(selected) : Promise.resolve([] as SchedulePerson[]),
   ]);
   const fixedFilters = Object.fromEntries(Object.entries(data.effective).filter(([k, v]) => k !== "de" && k !== "ate" && v)) as Record<string, string>;
+  // Competências do filtro mensal (seletor em português no lugar do campo de mês nativo): 5 anos para trás e 12 meses à
+  // frente (contas a pagar parceladas e recorrentes já nascem com competência futura), mais as que vierem na URL fora
+  // disso, para o valor escolhido nunca sumir do seletor.
+  const [nowYear, nowMonth] = currentMonthKey().split("-").map(Number);
+  const lastMonthKey = new Date(Date.UTC(nowYear, nowMonth - 1 + 12, 1)).toISOString().slice(0, 7);
+  const monthKeys = new Set(listRecentMonths(72, lastMonthKey).map((p) => p.key));
+  for (const value of [data.effective.de, data.effective.ate]) {
+    const key = value?.slice(0, 7);
+    if (key && /^\d{4}-(0[1-9]|1[0-2])$/.test(key)) monthKeys.add(key);
+  }
+  const monthOptions = [...monthKeys]
+    .sort()
+    .reverse()
+    .map((key) => ({ value: key, label: monthPeriod(key).label }));
 
   return (
     <PageContainer size="full" className="max-w-[1600px]">
       <PageHeader title="Relatórios" description="Os mesmos números dos dashboards, prontos para exportar." breadcrumbs={[{ label: "Gestão", href: canSeeHref(user, "/gestao") ? "/gestao" : undefined }, { label: "Relatórios" }]} />
 
-      <div className="grid grid-cols-1 gap-5 lg:grid-cols-[260px_minmax(0,1fr)]">
+      {/* Catálogo em coluna lateral só em telas largas: até lá ele fica acima e a prévia usa a largura toda. */}
+      <div className="grid grid-cols-1 gap-5 2xl:grid-cols-[260px_minmax(0,1fr)]">
         <aside className="min-w-0">
           <ReportCatalog reports={reports} selected={selected} />
         </aside>
 
         <div className="flex min-w-0 flex-col gap-5">
           <Card>
-            <CardHeader className="gap-3 md:flex-row md:items-start md:justify-between">
-              <div>
+            {/* Os botões ficam ao lado da descrição só quando cabem numa linha; senão descem para baixo dela. */}
+            <CardHeader className="flex-row flex-wrap items-start justify-between gap-3">
+              <div className="min-w-0 flex-[1_1_22rem]">
                 <CardTitle>Relatório de {def.title}</CardTitle>
-                <CardDescription>
+                <CardDescription className="mt-1">
                   {def.description} {data.filters.map((f) => `${f.label}: ${f.value}`).join(" · ")}
                 </CardDescription>
               </div>
@@ -94,6 +111,7 @@ export default async function ReportsPage({ searchParams }: { searchParams: Sear
                 values={data.effective}
                 locked={locked}
                 options={{ users, clients: options.clients, products: options.products, departments: options.departments, status: def.statusOptions ?? [], entities: options.entities, events: options.events }}
+                months={monthOptions}
                 collaboratorLabel={def.collaboratorLabel}
               />
             </CardContent>

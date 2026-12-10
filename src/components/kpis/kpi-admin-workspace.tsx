@@ -112,10 +112,12 @@ export function KpiAdminWorkspace({ rows, formulas, owners, periodLabel, snapsho
 
   return (
     <div className="flex flex-col gap-5">
-      <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
-        <div className="flex flex-1 flex-col gap-2 sm:flex-row sm:items-center">
-          <SearchInput value={query} onChange={setQuery} placeholder="Buscar por nome, chave ou fórmula" aria-label="Buscar indicadores" className="sm:max-w-xs" />
-          <Select value={department} onChange={(e) => setDepartment(e.target.value)} aria-label="Filtrar por departamento" className="sm:max-w-[220px]">
+      {/* Filtros e botões dividem a linha só a partir do iPad deitado; no iPad em pé os botões descem e a busca e o
+          departamento usam a largura toda (antes os dois ficavam espremidos e cortados). */}
+      <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+        <div className="flex min-w-0 flex-1 flex-col gap-2 sm:flex-row sm:items-center">
+          <SearchInput value={query} onChange={setQuery} placeholder="Nome, chave ou fórmula" aria-label="Buscar indicadores" className="sm:min-w-40 sm:flex-1 xl:max-w-sm" />
+          <Select value={department} onChange={(e) => setDepartment(e.target.value)} aria-label="Filtrar por departamento" className="sm:w-56 sm:shrink-0">
             <option value="">Todos os departamentos</option>
             {KPI_DEPARTMENTS.map((d) => (
               <option key={d} value={d}>
@@ -175,53 +177,83 @@ export function KpiAdminWorkspace({ rows, formulas, owners, periodLabel, snapsho
             })}
           </ul>
 
-          {/* Desktop: tabela */}
+          {/* Desktop: tabela. Em cada tamanho só as colunas que cabem (larguras medidas): indicador, meta, valor atual e
+              ativo sempre; departamento, sentido e atenção a partir do iPad deitado; peso e fórmula no computador;
+              unidade em telas largas. O que sai de coluna (departamento, fórmula) aparece numa linha menor embaixo do
+              nome; "Ativo" fica fixo à direita. */}
           <div className="hidden rounded-lg border border-border bg-surface shadow-card md:block">
-            <Table className="min-w-[1100px]">
+            <Table stickyEnd>
               <TableHeader>
                 <TableRow>
                   <TableHead>Indicador</TableHead>
-                  <TableHead>Departamento</TableHead>
-                  <TableHead>Fórmula</TableHead>
-                  <TableHead>Unidade</TableHead>
-                  <TableHead>Sentido</TableHead>
+                  <TableHead className="hidden lg:table-cell">Departamento</TableHead>
+                  <TableHead className="hidden xl:table-cell">Fórmula</TableHead>
+                  <TableHead className="hidden 2xl:table-cell">Unidade</TableHead>
+                  <TableHead className="hidden lg:table-cell">Sentido</TableHead>
                   <TableHead className="text-right">Meta / faixa</TableHead>
-                  <TableHead className="text-right">Atenção</TableHead>
-                  <TableHead className="text-right">Peso</TableHead>
-                  <TableHead className="text-right">Valor atual ({periodLabel.toLowerCase()})</TableHead>
-                  <TableHead className="text-center">Ativo</TableHead>
+                  <TableHead className="hidden text-right lg:table-cell">Atenção</TableHead>
+                  <TableHead className="hidden text-right xl:table-cell">Peso</TableHead>
+                  {/* Período numa segunda linha: "Valor atual (dezembro de 2026)" numa linha só alargava a coluna. */}
+                  <TableHead className="text-right leading-tight">
+                    Valor atual
+                    <span className="block text-[11px] font-normal">{periodLabel.toLowerCase()}</span>
+                  </TableHead>
+                  <TableHead sticky="end" className="text-center">
+                    Ativo
+                  </TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
                 {filtered.map((row) => {
                   const d = row.definition;
                   const formula = formulaByKey.get(d.formula);
+                  const formulaTag = formula ? (
+                    <span className="font-mono text-xs text-foreground" title={formula.description}>
+                      {d.formula}
+                    </span>
+                  ) : (
+                    <Badge variant="danger" size="sm">
+                      {d.formula} (inexistente)
+                    </Badge>
+                  );
                   return (
                     <TableRow key={d.id} clickable={canEdit} onClick={canEdit ? () => setDrawer({ mode: "edit", row }) : undefined} className={d.active === false ? "opacity-60" : undefined}>
                       <TableCell>
                         <p className="font-medium text-foreground">{d.name}</p>
                         <p className="font-mono text-xs text-muted">{d.key}</p>
-                      </TableCell>
-                      <TableCell className="text-muted">{departmentLabel(d.department)}</TableCell>
-                      <TableCell>
-                        {formula ? (
-                          <span className="font-mono text-xs text-foreground" title={formula.description}>
-                            {d.formula}
+                        {/* Departamento (até o iPad em pé) e fórmula (até o iPad deitado) quando não têm coluna. A fórmula
+                            só aparece aqui se for diferente da chave (já mostrada acima) ou não existir no registro. */}
+                        <p className={`mt-0.5 flex flex-wrap items-center gap-x-1.5 text-xs text-muted xl:hidden${formula && d.formula === d.key ? " lg:hidden" : ""}`}>
+                          <span className="lg:hidden">{departmentLabel(d.department)}</span>
+                          {!formula || d.formula !== d.key ? (
+                            <>
+                              <span className="lg:hidden" aria-hidden>
+                                ·
+                              </span>
+                              {formula ? <span className="font-mono">{d.formula}</span> : formulaTag}
+                            </>
+                          ) : null}
+                        </p>
+                        {/* Sentido e atenção (até o iPad em pé), peso (até o iPad deitado) e unidade (até telas largas) quando
+                            não têm coluna: quem não pode editar não abre o painel, então a informação tem de estar na linha. */}
+                        <p className="mt-0.5 text-xs text-muted 2xl:hidden">
+                          <span className="lg:hidden">
+                            {DIRECTION_LABELS[d.direction]} · atenção {d.attentionPct}% ·{" "}
                           </span>
-                        ) : (
-                          <Badge variant="danger" size="sm">
-                            {d.formula} (inexistente)
-                          </Badge>
-                        )}
+                          <span className="xl:hidden">peso {d.weight} · </span>
+                          {UNIT_LABELS[d.unit]}
+                        </p>
                       </TableCell>
-                      <TableCell className="text-muted">{UNIT_LABELS[d.unit]}</TableCell>
-                      <TableCell className="text-muted">{DIRECTION_LABELS[d.direction]}</TableCell>
+                      <TableCell className="hidden text-muted lg:table-cell">{departmentLabel(d.department)}</TableCell>
+                      <TableCell className="hidden xl:table-cell">{formulaTag}</TableCell>
+                      <TableCell className="hidden text-muted 2xl:table-cell">{UNIT_LABELS[d.unit]}</TableCell>
+                      <TableCell className="hidden whitespace-nowrap text-muted lg:table-cell">{DIRECTION_LABELS[d.direction]}</TableCell>
                       <TableCell className="text-right tabular-nums">{targetText(row)}</TableCell>
-                      <TableCell className="text-right tabular-nums text-muted">{d.attentionPct}%</TableCell>
-                      <TableCell className="text-right tabular-nums text-muted">{d.weight}</TableCell>
+                      <TableCell className="hidden text-right tabular-nums text-muted lg:table-cell">{d.attentionPct}%</TableCell>
+                      <TableCell className="hidden text-right tabular-nums text-muted xl:table-cell">{d.weight}</TableCell>
                       <TableCell className="text-right">
                         {row.current ? (
-                          <Link href={row.current.href} onClick={(e) => e.stopPropagation()} className="inline-flex items-center justify-end gap-2 font-medium tabular-nums text-foreground hover:text-brand">
+                          <Link href={row.current.href} onClick={(e) => e.stopPropagation()} className="inline-flex flex-col items-end gap-1 font-medium tabular-nums text-foreground hover:text-brand">
                             {formatKpiValue(row.current.value, d.unit, d.formulaMeta?.suffix)}
                             <KpiStatusBadge status={row.current.status} />
                           </Link>
@@ -229,7 +261,7 @@ export function KpiAdminWorkspace({ rows, formulas, owners, periodLabel, snapsho
                           "—"
                         )}
                       </TableCell>
-                      <TableCell className="text-center" onClick={(e) => e.stopPropagation()}>
+                      <TableCell sticky="end" className="text-center" onClick={(e) => e.stopPropagation()}>
                         <Switch size="sm" checked={d.active !== false} disabled={pendingId === d.id || !canToggle} onCheckedChange={(v) => onToggle(row, v)} aria-label={d.active !== false ? "Desativar indicador" : "Ativar indicador"} />
                       </TableCell>
                     </TableRow>

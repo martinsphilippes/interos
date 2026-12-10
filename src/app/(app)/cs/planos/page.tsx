@@ -14,6 +14,7 @@ import { Card } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
 import { PageHeader } from "@/components/ui/page-header";
 import { Progress } from "@/components/ui/progress";
+import { ScrollRow } from "@/components/ui/scroll-row";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { OwnerCell } from "@/components/cs/cs-bits";
 import { PlanDrawer } from "@/components/cs/plan-drawer";
@@ -72,18 +73,20 @@ export default async function PlansPage({ searchParams }: { searchParams: Search
           </>
         }
       >
-        <nav className="flex gap-1 overflow-x-auto border-b border-border" aria-label="Status">
-          {STATUS_TABS.map((t) => (
-            <Link
-              key={t.value}
-              href={link({ status: t.value })}
-              aria-current={data.status === t.value ? "page" : undefined}
-              className={cn("-mb-px inline-flex min-h-[40px] items-center gap-1.5 border-b-2 px-3 text-sm font-medium", data.status === t.value ? "border-brand text-foreground" : "border-transparent text-muted hover:text-foreground")}
-            >
-              {t.label}
-              {t.value !== "todos" ? <span className="rounded-full bg-surface-hover px-1.5 text-xs tabular-nums">{data.counts[t.value]}</span> : null}
-            </Link>
-          ))}
+        <nav aria-label="Status">
+          <ScrollRow className="gap-1 border-b border-border">
+            {STATUS_TABS.map((t) => (
+              <Link
+                key={t.value}
+                href={link({ status: t.value })}
+                aria-current={data.status === t.value ? "page" : undefined}
+                className={cn("-mb-px inline-flex min-h-[40px] shrink-0 items-center gap-1.5 whitespace-nowrap border-b-2 px-3 text-sm font-medium", data.status === t.value ? "border-brand text-foreground" : "border-transparent text-muted hover:text-foreground")}
+              >
+                {t.label}
+                {t.value !== "todos" ? <span className="rounded-full bg-surface-hover px-1.5 text-xs tabular-nums">{data.counts[t.value]}</span> : null}
+              </Link>
+            ))}
+          </ScrollRow>
         </nav>
       </PageHeader>
 
@@ -107,31 +110,35 @@ export default async function PlansPage({ searchParams }: { searchParams: Search
       ) : (
         <>
           <Card className="hidden overflow-hidden md:block">
+            {/*
+             * O objetivo é o que identifica o plano: tem largura mínima (nunca fica espremido em ~100px). iPad em pé:
+             * cliente, objetivo, ações, checkpoint e status; iPad deitado: + responsável; computador: + origem.
+             */}
             <Table>
               <TableHeader>
                 <TableRow>
                   <TableHead>Cliente</TableHead>
                   <TableHead>Objetivo</TableHead>
-                  <TableHead>Responsável</TableHead>
+                  <TableHead className="hidden lg:table-cell">Responsável</TableHead>
                   <TableHead>Ações</TableHead>
                   <TableHead>Checkpoint</TableHead>
                   <TableHead>Status</TableHead>
-                  <TableHead>Origem</TableHead>
+                  <TableHead className="hidden xl:table-cell">Origem</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
                 {data.rows.map((r) => (
                   <TableRow key={r.plan.id}>
-                    <TableCell className="whitespace-nowrap font-medium">{r.tradeName}</TableCell>
-                    <TableCell className="max-w-[360px]">
-                      <Link href={link({ plano: r.plan.id })} scroll={false} className="line-clamp-2 hover:text-brand hover:underline">
+                    <TableCell className="min-w-[8rem] font-medium">{r.tradeName}</TableCell>
+                    <TableCell className="min-w-[13rem] max-w-[360px]">
+                      <Link href={link({ plano: r.plan.id })} scroll={false} className="line-clamp-3 hover:text-brand hover:underline" title={r.plan.objective}>
                         {r.plan.objective}
                       </Link>
                     </TableCell>
-                    <TableCell>
+                    <TableCell className="hidden lg:table-cell">
                       <OwnerCell owner={r.owner} />
                     </TableCell>
-                    <TableCell className="w-40">
+                    <TableCell className="w-32 min-w-[7rem]">
                       <Progress value={r.total ? (r.done / r.total) * 100 : 0} size="sm" tone="success" />
                       <p className="mt-0.5 text-xs tabular-nums text-muted">
                         {r.done}/{r.total}
@@ -144,7 +151,7 @@ export default async function PlansPage({ searchParams }: { searchParams: Search
                         {SUCCESS_PLAN_STATUS_LABELS[r.plan.status]}
                       </Badge>
                     </TableCell>
-                    <TableCell className="text-sm text-muted">{SUCCESS_PLAN_ORIGIN_LABELS[r.plan.origin]}</TableCell>
+                    <TableCell className="hidden text-sm text-muted xl:table-cell">{SUCCESS_PLAN_ORIGIN_LABELS[r.plan.origin]}</TableCell>
                   </TableRow>
                 ))}
               </TableBody>

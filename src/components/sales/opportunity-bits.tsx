@@ -28,8 +28,11 @@ export function ProposalStatusBadge({ status, size = "sm" }: { status: Proposal[
   );
 }
 
-/** Próxima ação com data: vermelho quando vencida; destaque "SEM PRÓXIMA AÇÃO" quando ausente. */
-export function NextActionLabel({ opp, className, compact }: { opp: Pick<Opportunity, "nextAction" | "nextActionAt" | "stage">; className?: string; compact?: boolean }) {
+/**
+ * Próxima ação com data: vermelho quando vencida; destaque "SEM PRÓXIMA AÇÃO" quando ausente. `stacked`: data numa
+ * linha e o texto da ação embaixo, em até 2 linhas (tabelas, onde a linha única cortava a ação com reticências).
+ */
+export function NextActionLabel({ opp, className, compact, stacked }: { opp: Pick<Opportunity, "nextAction" | "nextActionAt" | "stage">; className?: string; compact?: boolean; stacked?: boolean }) {
   if (opp.stage === "ganho" || opp.stage === "perdido") return null;
   if (!opp.nextActionAt) {
     return (
@@ -40,6 +43,17 @@ export function NextActionLabel({ opp, className, compact }: { opp: Pick<Opportu
     );
   }
   const overdue = opp.nextActionAt < new Date().toISOString();
+  if (stacked) {
+    return (
+      <span className={cn("flex min-w-0 flex-col gap-0.5 text-xs", overdue ? "text-danger-fg" : "text-muted", className)} title={overdue ? "Próxima ação vencida" : undefined}>
+        <span className={cn("inline-flex items-center gap-1 whitespace-nowrap tabular-nums", overdue && "font-medium")}>
+          <CalendarClock className="size-3.5 shrink-0" aria-hidden />
+          {formatDay(opp.nextActionAt)} {formatTime(opp.nextActionAt)}
+        </span>
+        {opp.nextAction ? <span className={cn("line-clamp-2", overdue ? "text-danger-fg" : "text-foreground")}>{opp.nextAction}</span> : null}
+      </span>
+    );
+  }
   return (
     <span className={cn("inline-flex min-w-0 items-center gap-1 text-xs", overdue ? "font-medium text-danger-fg" : "text-muted", className)} title={overdue ? "Próxima ação vencida" : undefined}>
       <CalendarClock className="size-3.5 shrink-0" aria-hidden />

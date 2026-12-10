@@ -17,6 +17,7 @@ import { formatDate, formatDateTime, formatDocument } from "@/lib/format";
 import { isCompanySigner } from "@/domain/contract-templates";
 import { CONTRACT_STATUS_LABELS } from "@/components/clients/labels";
 import { netItem } from "@/components/sales/model";
+import { ScrollArea } from "@/components/ui/scroll-row";
 import { ContractSummaryCard } from "@/components/finance/contract-summary-card";
 import { redactContractSummary, type ContractSummaryData } from "@/components/finance/contract-summary";
 import { money } from "@/components/finance/values";
@@ -233,7 +234,8 @@ export function ContractDocument({ contract, historical, client, billingData, se
 export function ContractItemsTable({ contract, hidden }: { contract: Pick<Contract, "items">; hidden: boolean }) {
   if (contract.items.length === 0) return <p className="text-muted">Nenhum item cadastrado.</p>;
   return (
-    <div className="-mx-1 overflow-x-auto px-1">
+    // No celular a tabela rola de lado: ScrollArea esmaece a borda com colunas escondidas (na impressão cabe inteira).
+    <ScrollArea className="-mx-1 overflow-x-auto px-1">
       <table className="w-full min-w-[520px] border-collapse tabular-nums">
         <thead>
           <tr className="border-b border-border-strong text-left text-xs uppercase tracking-wide text-muted">
@@ -261,7 +263,7 @@ export function ContractItemsTable({ contract, hidden }: { contract: Pick<Contra
           })}
         </tbody>
       </table>
-    </div>
+    </ScrollArea>
   );
 }
 

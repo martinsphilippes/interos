@@ -8,10 +8,11 @@ export default function Loading() {
         <Skeleton className="h-8 w-72" />
         <Skeleton className="h-4 w-96 max-w-full" />
       </div>
-      <div className="grid gap-4 lg:grid-cols-[156px_minmax(0,1fr)_340px]">
-        <Skeleton className="h-24 lg:h-[600px]" />
-        <Skeleton className="h-[420px] lg:h-[600px]" />
-        <Skeleton className="h-64 lg:h-[600px]" />
+      {/* Mesmo arranjo do construtor: três colunas no computador; faixa de blocos + canvas no iPad e no celular. */}
+      <div className="grid grid-cols-1 gap-4 xl:grid-cols-[192px_minmax(0,1fr)_330px]">
+        <Skeleton className="h-24 xl:h-[600px]" />
+        <Skeleton className="h-[420px] xl:h-[600px]" />
+        <Skeleton className="hidden xl:block xl:h-[600px]" />
       </div>
     </PageContainer>
   );

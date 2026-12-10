@@ -6,6 +6,7 @@ import { MARKETING_SCREENS, marketingCapabilities, screenScope } from "@/server/
 import { getMarketingOptions, listCampaigns } from "@/server/marketing/queries";
 import { formatCurrency, formatNumber } from "@/lib/format";
 import { PageContainer } from "@/components/layout/page-container";
+import { KpiStrip } from "@/components/ui/kpi-strip";
 import { PageHeader } from "@/components/ui/page-header";
 import { StatCard } from "@/components/ui/stat-card";
 import { CampaignsView, NewCampaignButton } from "@/components/marketing/campaigns-view";
@@ -52,12 +53,12 @@ export default async function CampanhasPage({ searchParams }: { searchParams: Se
             ) : undefined
           }
         />
-        <div className="mb-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        <KpiStrip columns={4}>
           <StatCard label="Campanhas ativas" value={formatNumber(active.length)} icon={<Flag />} tone="info" hint={`${campaigns.length} no total`} compact />
           <StatCard label="Gasto nas ativas" value={formatCurrency(spent)} icon={<CircleDollarSign />} tone="neutral" hint={`Orçamento: ${formatCurrency(active.reduce((s, c) => s + c.budget, 0))}`} compact />
           <StatCard label="Leads das ativas" value={formatNumber(leads)} icon={<UserPlus />} tone="info" href={canSeeHref(user, leadsHref) ? leadsHref : undefined} hint={leads > 0 ? `CPL médio ${formatCurrency(spent / leads)}` : "Sem leads ainda"} compact />
           <StatCard label="MQLs das ativas" value={formatNumber(mqls)} icon={<Target />} tone="success" hint={leads > 0 ? `${Math.round((mqls / leads) * 100)}% dos leads` : undefined} compact />
-        </div>
+        </KpiStrip>
         <Suspense fallback={null}>
           <CampaignsView campaigns={campaigns} editing={editing} users={options.users} canEdit={canEdit} canCreate={canCreate} />
         </Suspense>

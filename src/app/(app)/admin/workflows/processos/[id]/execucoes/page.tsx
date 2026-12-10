@@ -1,12 +1,9 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
-import Link from "next/link";
-import { GitBranch } from "lucide-react";
 import { can, requireScreen } from "@/server/auth/session";
 import { getRunsPageData } from "@/server/process-engine/queries";
 import { PageContainer } from "@/components/layout/page-container";
 import { PageHeader } from "@/components/ui/page-header";
-import { buttonVariants } from "@/components/ui/button-variants";
 import { RunViewer } from "@/components/workflow-builder/run-viewer";
 
 type Params = Promise<{ id: string }>;
@@ -27,17 +24,15 @@ export default async function ProcessRunsPage({ params, searchParams }: { params
         title={`Execuções · ${data.definition.name}`}
         description="Execuções em andamento e encerradas, com o caminho percorrido e as respostas pendentes."
         breadcrumbs={[{ label: "Administração" }, { label: "Workflows", href: "/admin/workflows" }, { label: data.definition.name, href: `/admin/workflows/processos/${data.definition.id}` }, { label: "Execuções" }]}
-        actions={
-          can(user, "admin.workflows.processos.ver") ? (
-            <Link href={`/admin/workflows/processos/${data.definition.id}`} className={buttonVariants({ variant: "outline" })}>
-              <GitBranch /> Abrir construtor
-            </Link>
-          ) : null
-        }
       />
       <RunViewer
         data={data}
-        access={{ sweep: can(user, "admin.workflows.execucoes.executar-varredura"), start: can(user, "admin.workflows.execucoes.iniciar"), cancel: can(user, "admin.workflows.execucoes.cancelar") }}
+        access={{
+          sweep: can(user, "admin.workflows.execucoes.executar-varredura"),
+          start: can(user, "admin.workflows.execucoes.iniciar"),
+          cancel: can(user, "admin.workflows.execucoes.cancelar"),
+          builder: can(user, "admin.workflows.processos.ver"),
+        }}
       />
     </PageContainer>
   );

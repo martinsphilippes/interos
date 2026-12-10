@@ -12,6 +12,27 @@ import { chartAxisTick, chartCursor, chartTooltipClassName } from "@/lib/chart-t
 
 const AXIS = chartAxisTick;
 
+/**
+ * Rótulo do mês no eixo X em duas linhas ("jul" e, embaixo, "26"): estreito o bastante para os 6–8 meses ficarem
+ * todos à vista (interval 0) lado a lado até no celular — o padrão do recharts pulava meses em cartões estreitos.
+ * O tooltip e a tabela mantêm o mês com o ano inteiro ("jul/2026"). O recharts injeta x, y e payload no clone.
+ */
+function MonthTick({ x, y, payload }: { x?: number | string; y?: number | string; payload?: { value?: unknown } }) {
+  const [month, year] = String(payload?.value ?? "").split("/");
+  return (
+    <text x={x} y={y} textAnchor="middle" fontSize={AXIS.fontSize} fill={AXIS.fill}>
+      <tspan x={x} dy="0.71em">
+        {month}
+      </tspan>
+      {year ? (
+        <tspan x={x} dy="1.2em">
+          {year.slice(-2)}
+        </tspan>
+      ) : null}
+    </text>
+  );
+}
+
 function ChartTooltip({ active, title, rows }: { active?: boolean; title?: string; rows: { label: string; value: string; color?: string }[] }) {
   if (!active || !title) return null;
   return (
@@ -87,7 +108,7 @@ export function ReceivedBilledChart({ data }: { data: FlowDatum[] }) {
         <ResponsiveContainer width="100%" height="100%">
           <BarChart data={data} margin={{ top: 8, right: 8, bottom: 4, left: 4 }} barCategoryGap="24%" barGap={3}>
             <CartesianGrid vertical={false} stroke="var(--color-chart-grid)" />
-            <XAxis dataKey="label" tick={AXIS} axisLine={false} tickLine={false} />
+            <XAxis dataKey="label" tick={<MonthTick />} axisLine={false} tickLine={false} interval={0} height={38} />
             <YAxis tick={AXIS} axisLine={false} tickLine={false} width={64} tickFormatter={(v: number) => formatCurrency(v, true)} />
             <Tooltip
               cursor={chartCursor}
@@ -136,7 +157,7 @@ export function MrrHistoryChart({ data }: { data: MrrDatum[] }) {
         <ResponsiveContainer width="100%" height="100%">
           <BarChart data={data} margin={{ top: 8, right: 8, bottom: 4, left: 4 }} barCategoryGap="30%">
             <CartesianGrid vertical={false} stroke="var(--color-chart-grid)" />
-            <XAxis dataKey="label" tick={AXIS} axisLine={false} tickLine={false} />
+            <XAxis dataKey="label" tick={<MonthTick />} axisLine={false} tickLine={false} interval={0} height={38} />
             <YAxis tick={AXIS} axisLine={false} tickLine={false} width={64} tickFormatter={(v: number) => formatCurrency(v, true)} />
             <Tooltip
               cursor={chartCursor}

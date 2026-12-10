@@ -50,7 +50,8 @@ export function WorkflowBoard({ board, users, currentUserId }: WorkflowBoardProp
     <div className="flex flex-col gap-4">
       <div className="flex flex-col gap-3 rounded-lg border border-border bg-surface p-3 shadow-card md:flex-row md:flex-wrap md:items-center">
         <SearchInput value={filters.q ?? ""} onChange={(q) => setFilter({ q })} placeholder="Buscar cliente ou responsável…" size="sm" className="md:max-w-xs" aria-label="Buscar" />
-        <Select size="sm" aria-label="Departamento" value={filters.departmentId ?? ""} onChange={(e) => setFilter({ departmentId: (e.target.value || undefined) as DepartmentKey | undefined })} className="md:max-w-[190px]">
+        {/* 13.5rem: "Todos os departamentos" inteiro (com 190px o texto era cortado). */}
+        <Select size="sm" aria-label="Departamento" value={filters.departmentId ?? ""} onChange={(e) => setFilter({ departmentId: (e.target.value || undefined) as DepartmentKey | undefined })} className="md:max-w-[13.5rem]">
           <option value="">Todos os departamentos</option>
           {DEPARTMENT_KEYS.map((d) => (
             <option key={d} value={d}>

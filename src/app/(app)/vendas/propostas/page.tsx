@@ -7,7 +7,7 @@ import { getProposalDetail, listOpenOpportunityOptions, listProductOptions, list
 import { PageContainer } from "@/components/layout/page-container";
 import { PageHeader } from "@/components/ui/page-header";
 import { ProposalDrawer } from "@/components/sales/proposal-drawer";
-import { ProposalsTable } from "@/components/sales/proposals-table";
+import { NewProposalButton, ProposalsTable } from "@/components/sales/proposals-table";
 import { SalesAccessProvider } from "@/components/sales/sales-access";
 
 export const metadata: Metadata = { title: "Propostas" };
@@ -37,8 +37,13 @@ export default async function PropostasPage({ searchParams }: { searchParams: Se
   return (
     <SalesAccessProvider value={caps}>
       <PageContainer>
-        <PageHeader title="Propostas" description="Rascunho → enviada → visualizada → negociação → aceita ou recusada." breadcrumbs={[{ label: "Vendas", href: "/vendas" }, { label: "Propostas" }]} />
-        <ProposalsTable rows={rows} opportunityOptions={opportunityOptions} products={products} />
+        <PageHeader
+          title="Propostas"
+          description="Rascunho → enviada → visualizada → negociação → aceita ou recusada."
+          breadcrumbs={[{ label: "Vendas", href: "/vendas" }, { label: "Propostas" }]}
+          actions={caps.proposals.create ? <NewProposalButton opportunityOptions={opportunityOptions} products={products} /> : undefined}
+        />
+        <ProposalsTable rows={rows} />
         <ProposalDrawer detail={detail} />
       </PageContainer>
     </SalesAccessProvider>

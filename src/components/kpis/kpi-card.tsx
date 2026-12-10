@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { ArrowDownRight, ArrowUpRight, ChevronRight, Minus } from "lucide-react";
+import { formatCompetence } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import type { KpiResult } from "@/server/kpis/engine";
 import { departmentLabel, formatKpiDelta, formatKpiValue } from "@/server/kpis/schemas";
@@ -28,7 +29,8 @@ export function KpiTrendText({ result, className }: { result: Pick<KpiResult, "t
         <Icon className="size-3.5" aria-hidden />
         {formatKpiDelta(trend.delta, result.kpi.unit, result.kpi.formulaMeta?.suffix)}
       </span>
-      <span className="truncate text-muted">vs {trend.period.label.toLowerCase()}</span>
+      {/* Mês em forma curta ("nov/2026"): por extenso ("novembro de 2026") o comparativo saía cortado nos cards. */}
+      <span className="truncate text-muted">vs {trend.period.kind === "mes" ? formatCompetence(trend.period.key) : trend.period.label.toLowerCase()}</span>
     </span>
   );
 }

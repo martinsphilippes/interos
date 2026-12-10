@@ -56,12 +56,14 @@ export default async function TicketPage({ params }: { params: Params }) {
   return (
     <PageContainer>
       <PageHeader
-        title={ticket.subject}
+        title={<span title={ticket.subject}>{ticket.subject}</span>}
         breadcrumbs={[{ label: "Suporte", href: "/suporte" }, { label: "Chamados", href: "/suporte/chamados" }, { label: ticket.number }]}
-        badge={<TicketPriorityBadge priority={ticket.priority} size="md" />}
+        // No celular a criticidade vai para a linha de baixo: o assunto usa a largura toda e cabe inteiro em 2 linhas.
+        badge={<TicketPriorityBadge priority={ticket.priority} size="md" className="hidden md:inline-flex" />}
         description={
           <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
-            <span className="font-mono">{ticket.number}</span>
+            <TicketPriorityBadge priority={ticket.priority} size="md" className="md:hidden" />
+            <span className="whitespace-nowrap font-mono">{ticket.number}</span>
             <span>Aberto em {formatDateTime(ticket.openedAt)}</span>
             <ChannelIcon channel={ticket.channel} showLabel />
             <QueueBadge queue={ticket.queue} />

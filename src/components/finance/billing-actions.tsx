@@ -20,6 +20,7 @@ import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/toast";
+import { cn } from "@/lib/utils";
 import { whatsappWithText } from "./contract-links";
 import { useFinanceAction } from "./use-finance-action";
 import { useFinanceAccess } from "./finance-access";
@@ -233,7 +234,18 @@ function describeResults(results: BillingChannelResult[]): string {
  * texto pronto e registra "enviado manualmente"; sem VoIP, o tel: abre o discador e o resultado é registrado à mão.
  * Sem provedor de cobrança, o boleto é emitido no banco/ERP e registrado aqui — nunca simulado.
  */
-export function BillingActions({ billing, compact, hideValues }: { billing: BillingLite; compact?: boolean; hideValues?: boolean }) {
+export function BillingActions({
+  billing,
+  compact,
+  hideValues,
+  payButtonClassName,
+}: {
+  billing: BillingLite;
+  compact?: boolean;
+  hideValues?: boolean;
+  /** Classes do atalho "Pagar" ao lado do menu (ex.: esconder em tabelas estreitas; o menu mantém "Registrar pagamento"). */
+  payButtonClassName?: string;
+}) {
   const id = React.useId();
   // Capacidades do servidor (uma chave por ação); baixa e boleto pedem o valor, então exigem "Visualizar valores".
   const access = useFinanceAccess();
@@ -387,7 +399,7 @@ export function BillingActions({ billing, compact, hideValues }: { billing: Bill
     <>
       <div className="flex items-center justify-end gap-1">
         {!compact && open && canPay ? (
-          <Button size="sm" variant="outline" className="h-10 md:h-8" onClick={() => openMode("pagar")}>
+          <Button size="sm" variant="outline" className={cn("h-10 md:h-8", payButtonClassName)} onClick={() => openMode("pagar")}>
             <CircleDollarSign /> Pagar
           </Button>
         ) : null}

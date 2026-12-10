@@ -10,6 +10,7 @@ import { Badge } from "@/components/ui/badge";
 import { EmptyState } from "@/components/ui/empty-state";
 import { SearchInput } from "@/components/ui/search-input";
 import { Select } from "@/components/ui/select";
+import { KpiStrip } from "@/components/ui/kpi-strip";
 import { StatCard } from "@/components/ui/stat-card";
 import { normalizeSearch } from "@/domain/erp/catalog";
 import { COMMERCIAL_STATUSES, COMMERCIAL_STATUS_LABELS, describePrice, versionAt, versionState, type CommercialModule } from "@/domain/products/commercial";
@@ -49,12 +50,12 @@ export function ModulesWorkspace({ view, permissions }: { view: ProductManagemen
   return (
     <div className="flex flex-col gap-4">
       <CatalogSourceNotice catalog={view.catalog} />
-      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+      <KpiStrip columns={4} className="mb-0">
         <StatCard label="Unidades no catálogo" value={formatNumber(view.units.length)} icon={<PackageCheck />} tone="neutral" hint={`${formatNumber(view.catalog.sellable)} o ERP já vende`} compact />
         <StatCard label="À venda" value={formatNumber(onSale)} icon={<BadgeDollarSign />} tone="success" hint={`${formatNumber(view.records.length)} com ficha comercial`} compact />
         <StatCard label="Com preço vigente" value={formatNumber(withPrice)} icon={<FilePen />} tone="info" hint="hoje" compact />
         <StatCard label="À venda sem preço" value={formatNumber(missingPrice)} icon={<CircleAlert />} tone={missingPrice ? "warning" : "success"} hint="vendidos só em pacote ou a definir" compact />
-      </div>
+      </KpiStrip>
       {view.orphanCodes.length ? (
         <p className="rounded-md bg-warning-soft px-3 py-2 text-sm text-warning-fg">
           {view.orphanCodes.length === 1 ? "Uma ficha comercial tem código" : `${view.orphanCodes.length} fichas comerciais têm código`} fora do catálogo em uso: {view.orphanCodes.join(", ")}. Revise quando o catálogo do ERP for atualizado.

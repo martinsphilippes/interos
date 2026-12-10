@@ -10,6 +10,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardHeader, CardLink, CardTitle } from "@/components/ui/card";
 import { ScoreRing } from "@/components/ui/score-ring";
+import { ScrollRow } from "@/components/ui/scroll-row";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { cn } from "@/lib/utils";
 import { telHref, whatsappHref } from "@/components/clients/contact-links";
@@ -71,7 +72,9 @@ export function LeadCapture({ sources, leads, sellers, channels = { whatsapp: fa
         {chips.length === 0 ? (
           <p className="text-sm text-muted">Nenhum lead captado no período.</p>
         ) : (
-          <div className="-mx-1 flex gap-2 overflow-x-auto px-1 pb-1 scrollbar-thin">
+          // Faixa que rola de lado: borda esmaecida quando há mais canais e o canal ativo sempre à vista; barra fina para
+          // quem usa mouse sem trackpad alcançar os canais de fora.
+          <ScrollRow scrollbar="thin" className="-mx-1 gap-2 px-1 pb-1">
             {chips.map((s) => {
               const active = origin === s.key;
               return (
@@ -98,14 +101,14 @@ export function LeadCapture({ sources, leads, sellers, channels = { whatsapp: fa
                 <X className="size-3.5" /> Limpar
               </button>
             ) : null}
-          </div>
+          </ScrollRow>
         )}
       </Card>
 
       <Card className="overflow-hidden">
         <CardHeader className="flex-col gap-3 pb-3 2xl:flex-row 2xl:items-center 2xl:justify-between">
           <CardTitle className="text-[17px]">Caixa de entrada de leads</CardTitle>
-          <div role="tablist" aria-label="Status do lead" className="-mx-1 flex gap-1 overflow-x-auto px-1 scrollbar-none">
+          <ScrollRow role="tablist" aria-label="Status do lead" className="-mx-1 gap-1 px-1">
             {INBOX_TABS.map((t) => (
               <button
                 key={t.key}
@@ -122,7 +125,7 @@ export function LeadCapture({ sources, leads, sellers, channels = { whatsapp: fa
                 <span className={cn("text-[11px] tabular-nums", tab === t.key ? "text-white/80" : "text-muted-light")}>{counts[t.key]}</span>
               </button>
             ))}
-          </div>
+          </ScrollRow>
         </CardHeader>
 
         {rows.length === 0 ? (
@@ -168,8 +171,10 @@ export function LeadCapture({ sources, leads, sellers, channels = { whatsapp: fa
                         <Score lead={l} labelClassName="hidden 2xl:inline" />
                       </TableCell>
                       <TableCell className="whitespace-nowrap text-sm">{l.ownerName ? l.ownerName.split(" ")[0] : <span className="text-warning-fg" title="Sem responsável">Sem resp.</span>}</TableCell>
-                      <TableCell className="max-w-[120px]">
-                        <p className="truncate text-sm">{l.nextAction ?? (l.awaitingReply ? "Responder agora" : "—")}</p>
+                      <TableCell className="min-w-[120px] max-w-[160px]">
+                        <p className="line-clamp-2 text-sm" title={l.nextAction}>
+                          {l.nextAction ?? (l.awaitingReply ? "Responder agora" : "—")}
+                        </p>
                         {l.nextActionAt ? <p className={cn("whitespace-nowrap text-xs tabular-nums", l.overdue ? "text-danger-fg" : "text-muted")}>{formatDate(l.nextActionAt, "dd/MM HH:mm")}</p> : null}
                       </TableCell>
                       <TableCell>

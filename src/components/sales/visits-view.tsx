@@ -65,19 +65,20 @@ export function VisitsList({ rows }: { rows: VisitRow[] }) {
           <EmptyState icon={<MapPin />} title="Nenhuma visita" description={status === "pendentes" ? "Sem visitas agendadas. Agende a próxima a partir de uma oportunidade ou pelo botão acima." : "Nada neste filtro."} />
         </div>
       ) : (
-        <ul className="grid gap-2 md:grid-cols-2">
+        // grid-cols-1 explícito: no celular a coluna encolhe com a tela (sem ela os cartões passavam da borda direita).
+        <ul className="grid grid-cols-1 gap-2 md:grid-cols-2">
           {filtered.map((v) => {
             const late = PENDING.has(v.status) && v.scheduledAt < nowIso;
             return (
-              <li key={v.id}>
-                <button type="button" onClick={() => navigate({ visita: v.id })} className="flex w-full gap-3 rounded-lg border border-border bg-surface p-3 text-left shadow-card transition-colors hover:border-border-strong active:bg-surface-hover">
+              <li key={v.id} className="min-w-0">
+                <button type="button" onClick={() => navigate({ visita: v.id })} className="flex h-full w-full gap-3 rounded-lg border border-border bg-surface p-3 text-left shadow-card transition-colors hover:border-border-strong active:bg-surface-hover">
                   <span className={cn("flex w-14 shrink-0 flex-col items-center justify-center rounded-md py-1 text-center", late ? "bg-danger-soft text-danger-fg" : "bg-secondary-soft text-secondary-fg")}>
                     <span className="text-[11px] font-semibold uppercase">{formatDay(v.scheduledAt)}</span>
                     <span className="text-sm font-bold tabular-nums">{formatTime(v.scheduledAt)}</span>
                   </span>
                   <span className="min-w-0 flex-1">
-                    <span className="flex items-center justify-between gap-2">
-                      <span className="truncate font-medium">{v.clientName}</span>
+                    <span className="flex items-start justify-between gap-2">
+                      <span className="line-clamp-2 font-medium [overflow-wrap:anywhere]">{v.clientName}</span>
                       <span className="flex shrink-0 items-center gap-1">
                         {v.kind === "tecnica" ? (
                           <Badge variant="purple" size="sm">
@@ -89,7 +90,7 @@ export function VisitsList({ rows }: { rows: VisitRow[] }) {
                         </Badge>
                       </span>
                     </span>
-                    <span className="block truncate text-sm text-muted">{v.objective}</span>
+                    <span className="line-clamp-2 text-sm text-muted">{v.objective}</span>
                     <span className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1">
                       <span className="inline-flex items-center gap-1 text-xs text-muted">
                         <Avatar name={v.sellerName} src={v.sellerAvatarUrl} size="xs" /> {v.sellerName}
