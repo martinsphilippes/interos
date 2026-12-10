@@ -13,7 +13,7 @@ documentação oficial antes de virar código.
 | 2a | Token com mTLS conforme o manual oficial, cache do token, «Testar conexão», regras do certificado do manual e certificado autoassinado gerado pelo INTEROS para a homologação | pronto (PRs #74–#78); conexão aceita pelo banco nas duas APIs |
 | 2b-1 | Cliente da API **Cobrança com QR Code**, «Emitir boleto de teste» em homologação (linha digitável, código de barras, copia e cola e QR Code no painel, com a conferência do INTEROS) e dados do contrato de cobrança (para a produção) | pronto (PRs #79–#83); boleto de teste **registrado** no sandbox em 07/12/2026 |
 | 2b-2a | Boleto de uma cobrança: pedido montado da cobrança e do cadastro do cliente ("seu número" = contrato + parcela), registro, conferência (inclusive a conta do contrato e o valor do Pix) e a dúvida tratada sem repetir às cegas (`src/server/integrations/bradesco/charge.ts`) — **ainda não ligado** às cobranças | pronto (PR #85) |
-| 2b-2b | Consulta do boleto (situação, valor e data do pagamento), lista de boletos pagos (conciliação) e baixa 57 (cancelamento, conferida pela consulta) no adaptador (`src/domain/bradesco-titulos.ts`, `charge.ts`) e «Testar consulta, lista e baixa» em homologação — **ainda não ligado** às cobranças | pronto (PR #86); no sandbox, em 10/12/2026, a lista e a baixa responderam e a consulta passou a usar os exemplos que o simulador conhece |
+| 2b-2b | Consulta do boleto (situação, valor e data do pagamento), lista de boletos pagos (conciliação) e baixa 57 (cancelamento, conferida pela consulta) no adaptador (`src/domain/bradesco-titulos.ts`, `charge.ts`) e «Testar consulta, lista e baixa» em homologação — **ainda não ligado** às cobranças | pronto (PR #86); no sandbox, em 10/12/2026, as consultas (em aberto, pago e baixado), a lista e a baixa responderam e foram lidas certo |
 | 2b-2c-1 | Emissão no banco pela cobrança já gravada: a cobrança nasce "emissão agendada" e o boleto vai ao banco **20 dias antes do vencimento** (decisão do titular em 09/12/2026; ajustável de 1 a 60), pela varredura `emissao_boletos` ou por «Emitir no banco»; uma emissão por vez, recusa que tenta de novo no dia seguinte, dúvida que trava até conferir no Net Empresa («Liberar nova emissão») e avisos ao Financeiro (`src/server/finance/bank-emission.ts`, RF10 e RN11) — **ainda não ligado**: o provedor de cobrança continua manual | pronto (PR #89) |
 | 2b-2c-2 | «Conferir pagamento», baixa pela lista de pagos, cancelamento que respeita o boleto pago, adotar o boleto achado pela consulta e resolver "a conferir" | a fazer |
 | 2b-2c-3 | Ligar o Bradesco como provedor de cobrança só em produção (credencial, certificado e dados do contrato de cobrança) e o primeiro boleto real | depois da credencial de produção |
@@ -235,6 +235,18 @@ operação.
   cartório): a cobrança fica "desconhecido" (verificar), nunca paga por suposição.
 - **Lista de pagos ilegível (2b-2b)**: resposta sem a lista de títulos (e sem o banco dizer "zero títulos") é erro,
   nunca "ninguém pagou" — senão o cliente que pagou seria cobrado de novo.
+- **Valor pago diferente do valor do boleto (achado de 10/12/2026)**: no exemplo pago do simulador, o título é de
+  R$ 150,00 e o valor pago lido é R$ 1,50 (100 vezes menor). [DÚVIDA] ou o exemplo do simulador é incoerente, ou o
+  `vlrPagto` da consulta vem em outra escala — só o primeiro boleto real pago confirma. O boleto do INTEROS **não
+  aceita pagamento parcial** (`cindcdPgtoParcial` "N"), então, com o boleto pago, um valor muito diferente do valor do
+  boleto é leitura a conferir, nunca pagamento parcial. Hoje a conciliação genérica (`reconcileBankPayments`) usaria
+  esse valor: com a configuração padrão (`pagamentoParcialAutomatico` "pendencia"), R$ 1,50 viraria pagamento
+  parcial e o cliente que pagou tudo seria cobrado do resto; com "baixar", a cobrança ficaria paga com R$ 1,50 nos
+  relatórios. Não roda: o provedor do Bradesco ainda não está ligado (2b-2c-3). [PROPOSTA] para a 2b-2c-2, antes de
+  ligar: boleto pago com valor fora da faixa esperada (valor do boleto, menos o desconto, mais multa e juros do
+  atraso) fica "a conferir", com os dois valores e aviso ao Financeiro, sem baixa automática; dentro da faixa, baixa
+  com o valor pago; sem o valor, baixa com o valor da cobrança (como hoje); e o valor pago da lista de pagos é
+  comparado com o da consulta.
 - Cadastro do cliente incompleto para o boleto (CPF/CNPJ, endereço, UF ou CEP): não emite e diz o que falta.
 - Cliente paga duas vezes (Pix e boleto da mesma cobrança, ou Pix repetido): a primeira baixa vale; a segunda vira
   aviso ao Financeiro para devolução [PROPOSTA].
@@ -442,7 +454,9 @@ emissionWarnings?: string[];  // avisos que não impedem o uso (ex.: boleto sem 
     `1062017` = 01/06/2017), lidas com tolerância e nunca inventadas; também `linhaDig`, `semvQrcode` (Pix copia e
     cola), `snumero` ([NÃO CONFERIDO] parece ser o seu número), `dtBaixa`/`descBaixa`. [NÃO CONFERIDO] `vlrPagto` e
     `dtPagto` (valor e data do pagamento) aparecem no exemplo de resposta, mas não na tabela de campos: o boleto pago
-    sem eles fica pago sem valor e data, e quem concilia usa a lista de pagos;
+    sem eles fica pago sem valor e data, e quem concilia usa a lista de pagos. No exemplo pago do simulador
+    (10/12/2026), o `vlrPagto` lido em centavos dá R$ 1,50 para um título de R$ 150,00 (`valMoeda`): seção 5, "valor
+    pago diferente do valor do boleto";
   - **situação do boleto → cobrança** (tabela de situações do manual): aberto (1 "a vencer/vencido", 99) e em
     processamento (2, 3, 5, 14 a 18, como "pagamento vinculado") = pendente; **pago só com 13, 51, 61 e 62**; baixado
     (11, 52 a 55, 57 "conforme seu pedido", 98) = cancelado; o resto (protesto, cartório, códigos fora da tabela) =
@@ -470,7 +484,15 @@ emissionWarnings?: string[];  // avisos que não impedem o uso (ex.: boleto sem 
     ("Nao foi possivel processar as instrucoes contidas na requisicao"): o nosso número da Collection (970039324) não
     é de nenhum exemplo do simulador. A própria resposta listou os que ele conhece — 974439324 (`200.json`),
     33360000086 (`200-PAGO.json`) e 1 (`200-BAIXA.json`) — e, para cada um, só o nosso número diferia do nosso pedido.
-    Corrigido no mesmo dia: a consulta usa esses três números;
+    Corrigido no mesmo dia: a consulta usa esses três números (PR #91);
+  - **2º teste, 10/12/2026 às 07:06** (clique do titular): **as cinco responderam e foram lidas certo** — em aberto
+    ("A VENCER / VENCIDO", R$ 60,00, vence 20/06/2025, com linha digitável e Pix copia e cola), **pago** ("PAGO";
+    título de R$ 150,00, vence 08/07/2024, pago R$ 1,50 em 08/07/2024, baixa em 09/07/2024 "PAGO", sem linha
+    digitável nem Pix), **baixado** ("COM BAIXA SOLICITADA", o texto do código 11 da tabela; R$ 1,05, vence
+    05/05/2025, com linha digitável), lista (50 pagos na primeira página, 25 pelo Pix, com mais páginas) e baixa
+    (conforme seu pedido). Dois pontos para a 2b-2c-2: o valor pago 100 vezes menor que o do título no exemplo pago
+    (seção 5) e "com baixa solicitada" lido como baixado — [NÃO CONFERIDO] se é uma situação de passagem antes da
+    baixa efetiva; um pagamento que entre nesse meio aparece na lista de pagos;
 - **Respondido sem o gerente (09/12/2026)**: agência, conta e carteira do contrato de cobrança o titular tem (Net
   Empresa) e informa em Administração › Integrações › Bradesco (produção); o nosso número fica com o banco
   (`ctitloCobrCdent` 0) — a proteção contra boleto em dobro fica no INTEROS (RN6); a baixa automática em N dias vai no
