@@ -277,7 +277,7 @@ function TitlesTestResult({ test }: { test: BankTitlesTest }) {
     <div className="flex flex-col gap-2 rounded-lg border border-border p-3 text-sm">
       <p className="flex flex-wrap items-center gap-2">
         <span className="font-medium">Último teste da consulta, lista e baixa</span>
-        <Badge variant={failed ? "danger" : "success"}>{failed ? `${failed} recusada(s)` : "Todas responderam"}</Badge>
+        <Badge variant={failed ? "danger" : "success"}>{failed ? `${failed} com problema` : "Todas responderam"}</Badge>
         <span className="text-xs text-muted">
           {formatDateTime(test.at)} · {test.byName} · exemplos de teste do Bradesco
         </span>

@@ -434,8 +434,8 @@ export function BradescoTitlesTestButton() {
       const r = await testBradescoTitleApisAction();
       if (!r.ok) return void toast.error(r.error);
       const failed = r.data.results.filter((x) => !x.ok);
-      if (failed.length === 0) toast.success("Consulta, lista de pagos e baixa responderam no ambiente de testes do Bradesco");
-      else toast.error(`O Bradesco recusou: ${failed.map((x) => TITLE_TEST_API_LABELS[x.api]).join(", ")}`);
+      if (failed.length === 0) toast.success("Consultas (em aberto, pago e baixado), lista de pagos e baixa responderam no ambiente de testes do Bradesco");
+      else toast.error(`Com problema: ${failed.map((x) => TITLE_TEST_API_LABELS[x.api]).join(", ")}`);
       router.refresh();
     });
   return (

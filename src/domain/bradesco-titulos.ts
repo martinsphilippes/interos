@@ -472,28 +472,36 @@ export function writeOffConfirmed(w: TitleWriteOff): boolean {
 
 const postman = (lines: string[]) => lines.join("\r\n");
 
+/** Pedido da consulta da Collection (como o Postman manda), com o nosso número de um exemplo que o simulador conhece. */
+const sandboxConsulta = (nossoNumero: number) =>
+  postman([
+    "{",
+    '    "contaProduto": 38610041000,',
+    '    "controleCpfCnpjUsuario": 38,',
+    '    "cpfCnpjUsuario": 68542653,',
+    '    "filialCnpjUsuario": 1018,',
+    '    "idProduto": 9,',
+    '    "nomePersonalizado": "",',
+    `    "nossoNumero": ${nossoNumero},`,
+    '    "seqTitulo": 0,',
+    '    "status": 0',
+    "}",
+  ]);
+
 /**
- * Exemplos dos cenários de sucesso da Collection oficial para a consulta, a lista de pagos e a baixa, exatamente como o
- * Postman manda (CRLF, 4 espaços) — no sandbox o banco responde só aos exemplos prontos. Usados pelo «Testar consulta,
- * lista e baixa» (homologação). Dados fictícios do banco.
+ * Exemplos que o simulador do Bradesco reconhece para a consulta, a lista de pagos e a baixa, exatamente como o Postman
+ * manda (CRLF, 4 espaços) — no sandbox o banco responde só aos exemplos prontos. Usados pelo «Testar consulta, lista e
+ * baixa» (homologação). Dados fictícios do banco.
+ *
+ * Consulta: o pedido é o da Collection, mas o nosso número dela (970039324) o simulador não conhece. A recusa 422 de
+ * 10/12/2026 listou os exemplos que ele conhece: 974439324 (em aberto, `200.json` — o do manual), 33360000086 (pago,
+ * `200-PAGO.json`) e 1 (baixado, `200-BAIXA.json`). Os três provam que o INTEROS lê cada situação como deve; é a
+ * situação "pago" que quita a cobrança no INTEROS.
  */
 export const SANDBOX_TITLE_EXAMPLES = {
-  consulta: {
-    nossoNumero: "970039324",
-    body: postman([
-      "{",
-      '    "contaProduto": 38610041000,',
-      '    "controleCpfCnpjUsuario": 38,',
-      '    "cpfCnpjUsuario": 68542653,',
-      '    "filialCnpjUsuario": 1018,',
-      '    "idProduto": 9,',
-      '    "nomePersonalizado": "",',
-      '    "nossoNumero": 970039324,',
-      '    "seqTitulo": 0,',
-      '    "status": 0',
-      "}",
-    ]),
-  },
+  consulta: { nossoNumero: "974439324", expected: "aberto", body: sandboxConsulta(974439324) },
+  consultaPaga: { nossoNumero: "33360000086", expected: "pago", body: sandboxConsulta(33360000086) },
+  consultaBaixada: { nossoNumero: "1", expected: "baixado", body: sandboxConsulta(1) },
   lista: {
     body: postman([
       "{",
@@ -533,9 +541,24 @@ export const SANDBOX_TITLE_EXAMPLES = {
   },
 } as const;
 
-export const TITLE_TEST_APIS = ["consulta", "lista", "baixa"] as const;
+export const TITLE_TEST_APIS = ["consulta", "consulta_paga", "consulta_baixada", "lista", "baixa"] as const;
 export type TitleTestApi = (typeof TITLE_TEST_APIS)[number];
-export const TITLE_TEST_API_LABELS: Record<TitleTestApi, string> = { consulta: "Consulta do boleto", lista: "Lista de boletos pagos", baixa: "Baixa (cancelamento)" };
+export const TITLE_TEST_API_LABELS: Record<TitleTestApi, string> = {
+  consulta: "Consulta do boleto em aberto",
+  consulta_paga: "Consulta do boleto pago",
+  consulta_baixada: "Consulta do boleto baixado",
+  lista: "Lista de boletos pagos",
+  baixa: "Baixa (cancelamento)",
+};
+
+/** A situação do título em palavras (mensagens do teste). */
+export const TITLE_SITUATION_LABELS: Record<BankTitleSituation, string> = {
+  aberto: "em aberto",
+  processando: "com pagamento em processamento",
+  pago: "pago",
+  baixado: "baixado",
+  verificar: "a verificar no Net Empresa",
+};
 
 /** Resultado do «Testar consulta, lista e baixa» (homologação), guardado para o painel. Nada aqui é segredo. */
 export interface BankTitlesTest {

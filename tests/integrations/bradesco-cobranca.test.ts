@@ -562,7 +562,7 @@ describe("Cobrança com QR Code: cliente HTTP contra um servidor local com mTLS"
   it("consulta: POST no caminho do manual com o exemplo do sandbox sem reformatar; lê a situação; recusa com a mensagem do banco", async () => {
     reply = { status: 200, body: CONSULTA_OK };
     const c = await consultTitle(deps(), SANDBOX_TITLE_EXAMPLES.consulta.body, SANDBOX_TITLE_EXAMPLES.consulta.nossoNumero);
-    expect(c).toMatchObject({ nossoNumero: "00970039324", statusCode: 1, situation: "aberto", amountCents: 6000, dueDate: "2025-06-20", seuNumero: "TESTEDEV" });
+    expect(c).toMatchObject({ nossoNumero: "00974439324", statusCode: 1, situation: "aberto", amountCents: 6000, dueDate: "2025-06-20", seuNumero: "TESTEDEV" });
     expect(seen).toHaveLength(1);
     expect(seen[0]).toMatchObject({ path: COBRANCA_PATHS.consultar, auth: "tok-1", contentType: "application/json" });
     expect(seen[0].body).toBe(SANDBOX_TITLE_EXAMPLES.consulta.body);
