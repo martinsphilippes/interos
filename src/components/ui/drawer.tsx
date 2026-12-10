@@ -79,7 +79,13 @@ export function DrawerBody({ className, ...props }: React.HTMLAttributes<HTMLDiv
 }
 
 export function DrawerFooter({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) {
-  return <div className={cn("flex shrink-0 flex-col-reverse gap-2 border-t border-border-strong/70 px-5 py-3 safe-bottom sm:flex-row sm:justify-end", className)} {...props} />;
+  // Margem de baixo somada à área segura do iPhone (a classe safe-bottom sozinha trocava o py-3 por 0 nos outros aparelhos).
+  return (
+    <div
+      className={cn("flex shrink-0 flex-col-reverse gap-2 border-t border-border-strong/70 px-5 pt-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] sm:flex-row sm:justify-end", className)}
+      {...props}
+    />
+  );
 }
 
 export const DrawerTitle = React.forwardRef<React.ComponentRef<typeof DialogPrimitive.Title>, React.ComponentPropsWithoutRef<typeof DialogPrimitive.Title>>(

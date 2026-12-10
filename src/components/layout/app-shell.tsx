@@ -46,6 +46,21 @@ function writeCollapsed(value: boolean) {
   collapsedListeners.forEach((listener) => listener());
 }
 
+/*
+ * iPad em pé e telas médias (768–1023px): o menu lateral fica sempre recolhido (só ícones, 72px) para o conteúdo
+ * ganhar ~190px; o botão do menu abre o menu completo por cima da página. O CSS (classes lg:) já aplica a largura
+ * recolhida antes da hidratação, sem pulo de layout.
+ */
+const TABLET_QUERY = "(min-width: 768px) and (max-width: 1023.98px)";
+function subscribeTablet(listener: () => void) {
+  const query = window.matchMedia(TABLET_QUERY);
+  query.addEventListener("change", listener);
+  return () => query.removeEventListener("change", listener);
+}
+function readTablet(): boolean {
+  return window.matchMedia(TABLET_QUERY).matches;
+}
+
 export interface AppShellProps {
   user: ShellUser;
   /** Seções de NAVIGATION já filtradas por permissão no servidor. */
@@ -72,6 +87,7 @@ export function AppShell({ user, sections, mobileNav = [], links, unreadCount, q
   const pathname = usePathname();
   // No servidor (e na hidratação) a sidebar começa expandida; o cliente aplica a preferência salva.
   const collapsed = React.useSyncExternalStore(subscribeCollapsed, readCollapsed, () => false);
+  const tablet = React.useSyncExternalStore(subscribeTablet, readTablet, () => false);
   const [mobileOpen, setMobileOpen] = React.useState(false);
   const [prevPathname, setPrevPathname] = React.useState(pathname);
 
@@ -94,18 +110,29 @@ export function AppShell({ user, sections, mobileNav = [], links, unreadCount, q
     setPrevPathname(pathname);
     setMobileOpen(false);
   }
+  // O menu completo por cima só existe no iPad em pé: ao alargar a janela ele fecha.
+  if (mobileOpen && !tablet) setMobileOpen(false);
 
   return (
     <AccessProvider access={user.access}>
     <TooltipProvider delayDuration={300}>
       <div className="min-h-dvh bg-canvas">
-        <Sidebar user={user} sections={sections} variant="desktop" collapsed={collapsed} onToggleCollapsed={toggleCollapsed} className={focus ? "hidden" : "hidden md:flex"} />
+        <Sidebar
+          user={user}
+          sections={sections}
+          variant="desktop"
+          collapsed={collapsed || tablet}
+          tabletRail={!tablet}
+          onToggleCollapsed={tablet ? () => setMobileOpen(true) : toggleCollapsed}
+          expandLabel={tablet ? "Abrir o menu completo" : undefined}
+          className={focus ? "hidden" : "hidden md:flex"}
+        />
 
         {/* Menu mobile (drawer à esquerda) */}
         <DialogPrimitive.Root open={mobileOpen} onOpenChange={setMobileOpen}>
           <DialogPrimitive.Portal>
-            <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-overlay backdrop-blur-[3px] animate-fade-in md:hidden" />
-            <DialogPrimitive.Content className="fixed inset-y-0 left-0 z-50 w-sidebar max-w-[85vw] shadow-drawer animate-slide-in-left focus:outline-none md:hidden">
+            <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-overlay backdrop-blur-[3px] animate-fade-in lg:hidden" />
+            <DialogPrimitive.Content className="fixed inset-y-0 left-0 z-50 w-sidebar max-w-[85vw] shadow-drawer animate-slide-in-left focus:outline-none lg:hidden">
               <DialogPrimitive.Title className="sr-only">Menu</DialogPrimitive.Title>
               <DialogPrimitive.Description className="sr-only">Navegação principal do INTEROS.</DialogPrimitive.Description>
               <Sidebar user={user} sections={sections} userLinks={links?.userMenu} variant="drawer" onNavigate={() => setMobileOpen(false)} className="w-full" />
@@ -113,7 +140,7 @@ export function AppShell({ user, sections, mobileNav = [], links, unreadCount, q
           </DialogPrimitive.Portal>
         </DialogPrimitive.Root>
 
-        <div className={cn("flex min-h-dvh flex-col transition-[padding] duration-200", focus ? "md:pl-0" : collapsed ? "md:pl-sidebar-collapsed" : "md:pl-sidebar")}>
+        <div className={cn("flex min-h-dvh flex-col transition-[padding] duration-200", focus ? "md:pl-0" : collapsed ? "md:pl-sidebar-collapsed" : "md:pl-sidebar-collapsed lg:pl-sidebar")}>
           <TopBar user={user} unreadCount={unreadCount} onOpenMenu={() => setMobileOpen(true)} sections={sections} mobileNav={mobileNav} links={links} showPresence={showPresence} className={focus ? "md:hidden" : undefined} />
           {focus ? (
             <FocusBar>

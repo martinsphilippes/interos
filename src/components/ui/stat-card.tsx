@@ -30,15 +30,16 @@ export interface StatCardProps {
 }
 
 /**
- * Card de indicador no padrão das referências: ícone em quadrado tingido à esquerda, rótulo muted,
- * valor grande (26–30px) e linha de variação "↑ 12,4% vs. mês anterior". Sem ícone, o valor ocupa a largura.
+ * Card de indicador no padrão das referências: ícone em quadrado tingido, rótulo muted, valor grande e linha de
+ * variação "↑ 12,4% vs. mês anterior". O valor nunca é cortado com reticências: no compacto a fonte acompanha a
+ * largura do card e, no limite, o valor quebra no espaço ("R$" / "131.965,00"). Rótulo e dica usam até 2 linhas.
  */
 export function StatCard({ label, value, delta, icon, tone = "neutral", valueTone, href, hint, progress, compact, className }: StatCardProps) {
   const deltaLine =
     delta || hint ? (
-      <div className="mt-1.5 flex min-w-0 items-center gap-1.5 text-xs">
+      <div className="mt-1.5 flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs">
         {delta ? <MetricDelta value={delta.value} direction={delta.direction} tone={delta.tone} label={delta.label} /> : null}
-        {!delta?.label && hint ? <span className="truncate text-muted">{hint}</span> : null}
+        {!delta?.label && hint ? <span className="line-clamp-2 min-w-0 text-muted">{hint}</span> : null}
       </div>
     ) : null;
   const progressBar =
@@ -47,16 +48,24 @@ export function StatCard({ label, value, delta, icon, tone = "neutral", valueTon
         <div className={cn("h-full rounded-full", toneSolid[tone === "neutral" ? "brand" : tone])} style={{ width: `${Math.max(0, Math.min(100, progress))}%` }} />
       </div>
     ) : null;
-  // Compacto (grades de 2 colunas no celular): rótulo na largura toda, valor e ícone lado a lado abaixo.
+  // Compacto (grades de 2 colunas no celular, 5 por linha no iPad): rótulo e ícone em cima, valor na largura toda
+  // abaixo. A fonte do valor acompanha a largura do card (container query): 16px nos cards estreitos, até 20px.
   const compactContent = (
-    <div className="min-w-0">
-      <p data-slot="stat-label" className="truncate text-[13px] font-medium text-muted">
-        {label}
-      </p>
-      <div className="mt-1 flex items-center justify-between gap-2">
-        <p className={cn("min-w-0 truncate text-xl font-semibold leading-7 tabular-nums tracking-tight", valueTone ? toneText[tone] : "text-foreground")}>{value}</p>
-        {icon ? <IconTile icon={icon} tone={tone} size="sm" /> : null}
+    <div className="@container min-w-0">
+      <div className="flex items-start justify-between gap-2">
+        <p data-slot="stat-label" className="line-clamp-2 min-w-0 text-[13px] font-medium leading-snug text-muted">
+          {label}
+        </p>
+        {icon ? <IconTile icon={icon} tone={tone} size="sm" className="-mt-0.5" /> : null}
       </div>
+      <p
+        className={cn(
+          "mt-1 break-words text-base font-semibold leading-7 tabular-nums tracking-tight @min-[10rem]:text-lg @min-[12.5rem]:text-xl",
+          valueTone ? toneText[tone] : "text-foreground",
+        )}
+      >
+        {value}
+      </p>
       {progressBar}
       {deltaLine}
     </div>
@@ -67,12 +76,12 @@ export function StatCard({ label, value, delta, icon, tone = "neutral", valueTon
       <div className="min-w-0 flex-1">
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0">
-            <p data-slot="stat-label" className="truncate text-[13px] font-medium text-muted">
+            <p data-slot="stat-label" className="line-clamp-2 text-[13px] font-medium leading-snug text-muted">
               {label}
             </p>
             <p
               className={cn(
-                "mt-1 font-semibold tabular-nums tracking-tight",
+                "mt-1 break-words font-semibold tabular-nums tracking-tight",
                 "text-[26px] leading-8 md:text-[28px] md:leading-9",
                 valueTone ? toneText[tone] : "text-foreground",
               )}

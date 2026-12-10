@@ -39,8 +39,9 @@ export const Avatar = React.forwardRef<React.ComponentRef<typeof AvatarPrimitive
     {...props}
   >
     {src ? <AvatarPrimitive.Image src={src} alt={name} className="size-full object-cover" /> : null}
+    {/* Sem foto, as iniciais saem já no HTML do servidor: com delayMs={0} o Radix só as mostrava depois da hidratação. */}
     <AvatarPrimitive.Fallback
-      delayMs={src ? 300 : 0}
+      delayMs={src ? 300 : undefined}
       className="flex size-full items-center justify-center font-semibold uppercase text-white"
       style={{ backgroundColor: avatarColor(name) }}
     >

@@ -290,6 +290,30 @@
   input::-webkit-strong-password-auto-fill-button {
     -webkit-text-fill-color: var(--color-muted);
   }
+  /*
+   * Grade responsiva sem coluna base (ex.: "grid gap-3 sm:grid-cols-2"): abaixo do primeiro breakpoint ela tinha
+   * uma coluna implícita "auto", que cresce até o texto mais largo de um filho com truncate/nowrap e empurra a
+   * página para fora da tela do celular. Aqui ela ganha a mesma coluna do grid-cols-1, que pode encolher; as
+   * classes grid-cols-* responsivas (camada utilities) continuam valendo nos seus breakpoints. Grades sem
+   * grid-cols responsivo (pilhas, conteúdo de células) e as que fluem em colunas ficam como estão.
+   */
+  .grid[class*=":grid-cols-"]:not([class^="grid-cols-"], [class*=" grid-cols-"], [class*="grid-flow-col"], [class*="auto-cols-"]) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  /*
+   * Faixas e tabelas que rolam de lado: useScrollEdges (components/ui/scroll-row.tsx) marca data-fade-start/end
+   * quando há conteúdo escondido no começo/fim, e a borda correspondente fica esmaecida. Com coluna fixa à direita
+   * (data-sticky-end), a borda direita fica com a sombra da própria coluna.
+   */
+  [data-fade-end]:not([data-fade-start], [data-sticky-end]) {
+    mask-image: linear-gradient(to right, #000 calc(100% - 2.5rem), transparent);
+  }
+  [data-fade-start]:is(:not([data-fade-end]), [data-sticky-end]) {
+    mask-image: linear-gradient(to left, #000 calc(100% - 2.5rem), transparent);
+  }
+  [data-fade-start][data-fade-end]:not([data-sticky-end]) {
+    mask-image: linear-gradient(to right, transparent, #000 2.5rem, #000 calc(100% - 2.5rem), transparent);
+  }
 }
 
 @utility scrollbar-thin {

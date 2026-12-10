@@ -64,6 +64,13 @@ export interface SidebarProps {
   variant?: "desktop" | "drawer";
   collapsed?: boolean;
   onToggleCollapsed?: () => void;
+  /**
+   * Antes da hidratação (e sem preferência salva) o servidor não sabe a largura da tela: com `tabletRail`, o CSS já
+   * mostra a versão recolhida entre 768 e 1023px (iPad em pé), sem pulo de layout quando o cliente assume.
+   */
+  tabletRail?: boolean;
+  /** Texto do botão de recolher quando ele abre o menu completo por cima (iPad em pé). */
+  expandLabel?: string;
   /** Chamado ao clicar em um item (fecha o drawer no mobile). */
   onNavigate?: () => void;
   className?: string;
@@ -74,9 +81,12 @@ export interface SidebarProps {
  * versão no rodapé. A seção do item ativo abre sozinha a cada navegação (o item atual nunca fica escondido sem o
  * usuário pedir), mas também pode ser recolhida pela seta; recolhida, o título fica destacado.
  */
-export function Sidebar({ user, sections, userLinks = [], variant = "desktop", collapsed = false, onToggleCollapsed, onNavigate, className }: SidebarProps) {
+export function Sidebar({ user, sections, userLinks = [], variant = "desktop", collapsed = false, tabletRail = false, expandLabel, onToggleCollapsed, onNavigate, className }: SidebarProps) {
   const pathname = usePathname();
   const isCollapsed = variant === "desktop" && collapsed;
+  // Versão recolhida só por CSS no iPad em pé (antes da hidratação): esconde textos e centraliza os ícones.
+  const rail = variant === "desktop" && !isCollapsed && tabletRail;
+  const toggleLabel = expandLabel ?? (isCollapsed ? "Expandir menu" : "Recolher menu");
   const allHrefs = React.useMemo(() => sections.flatMap((s) => s.items.map((i) => i.href)), [sections]);
   const activeHref = resolveActiveHref(pathname, allHrefs);
   const closedRaw = React.useSyncExternalStore(subscribeSections, readSections, () => "");
@@ -104,25 +114,32 @@ export function Sidebar({ user, sections, userLinks = [], variant = "desktop", c
       className={cn(
         "flex h-dvh flex-col bg-sidebar text-sidebar-fg",
         variant === "desktop" && "fixed inset-y-0 left-0 z-40 border-r border-sidebar-border transition-[width] duration-200",
-        variant === "desktop" && (isCollapsed ? "w-sidebar-collapsed" : "w-sidebar"),
+        variant === "desktop" && (isCollapsed ? "w-sidebar-collapsed" : rail ? "w-sidebar-collapsed lg:w-sidebar" : "w-sidebar"),
         variant === "drawer" && "w-sidebar",
         className,
       )}
     >
       {/* Cabeçalho: logo e o botão de recolher/expandir o menu (Ctrl+B) */}
-      <div className={cn("flex h-topbar shrink-0 items-center border-b border-sidebar-border", isCollapsed ? "justify-center px-0" : "justify-between gap-2 pl-5 pr-3")}>
+      <div
+        className={cn(
+          "flex h-topbar shrink-0 items-center border-b border-sidebar-border",
+          isCollapsed ? "justify-center px-0" : "justify-between gap-2 pl-5 pr-3",
+          rail && "max-lg:justify-center max-lg:px-0",
+        )}
+      >
         {isCollapsed ? null : (
-          <Link href="/meu-dia" onClick={onNavigate} className="rounded-md focus-visible:outline-brand" aria-label="INTEROS · ir para Meu Dia">
+          <Link href="/meu-dia" onClick={onNavigate} className={cn("rounded-md focus-visible:outline-brand", rail && "max-lg:hidden")} aria-label="INTEROS · ir para Meu Dia">
             <InterosLogo collapsed={false} />
           </Link>
         )}
         {variant === "desktop" ? (
-          <Tooltip content={isCollapsed ? "Expandir menu (Ctrl+B)" : "Recolher menu (Ctrl+B)"} side="right">
+          <Tooltip content={expandLabel ?? (isCollapsed ? "Expandir menu (Ctrl+B)" : "Recolher menu (Ctrl+B)")} side="right">
             <button
               type="button"
               onClick={onToggleCollapsed}
-              aria-label={isCollapsed ? "Expandir menu" : "Recolher menu"}
-              aria-expanded={!isCollapsed}
+              aria-label={toggleLabel}
+              aria-expanded={expandLabel ? undefined : !isCollapsed}
+              aria-haspopup={expandLabel ? "dialog" : undefined}
               className="inline-flex size-10 shrink-0 items-center justify-center rounded-lg text-sidebar-muted transition-colors hover:bg-sidebar-hover hover:text-white"
             >
               {isCollapsed ? <PanelLeftOpen className="size-[18px]" /> : <PanelLeftClose className="size-[18px]" />}
@@ -150,6 +167,7 @@ export function Sidebar({ user, sections, userLinks = [], variant = "desktop", c
                   className={cn(
                     "flex h-8 w-full items-center justify-between rounded-md px-3 text-[11px] font-semibold uppercase tracking-[0.08em] transition-colors hover:text-sidebar-fg",
                     hasActive && !open ? "text-sidebar-active" : "text-sidebar-muted",
+                    rail && "max-lg:hidden",
                   )}
                 >
                   {section.label}
@@ -171,12 +189,13 @@ export function Sidebar({ user, sections, userLinks = [], variant = "desktop", c
                           "group/item flex min-h-[44px] items-center gap-3 rounded-lg px-3 text-sm font-medium transition-colors md:min-h-10",
                           active ? "bg-sidebar-active text-sidebar-active-fg shadow-brand" : "text-sidebar-fg hover:bg-sidebar-hover hover:text-white",
                           isCollapsed && "justify-center px-0",
+                          rail && "max-lg:justify-center max-lg:px-0",
                         )}
                       >
                         <NavIcon name={item.icon} className={cn("size-[18px] shrink-0", active ? "text-white" : "text-sidebar-muted group-hover/item:text-white")} />
-                        {!isCollapsed ? <span className="flex-1 truncate">{item.label}</span> : null}
+                        {!isCollapsed ? <span className={cn("flex-1 truncate", rail && "max-lg:sr-only")}>{item.label}</span> : null}
                         {!isCollapsed && soon ? (
-                          <span className={cn("size-1.5 shrink-0 rounded-full", active ? "bg-white/70" : "bg-sidebar-muted")} aria-label={`Em breve (onda ${item.wave})`} />
+                          <span className={cn("size-1.5 shrink-0 rounded-full", active ? "bg-white/70" : "bg-sidebar-muted", rail && "max-lg:hidden")} aria-label={`Em breve (onda ${item.wave})`} />
                         ) : null}
                       </Link>
                     );
@@ -201,7 +220,7 @@ export function Sidebar({ user, sections, userLinks = [], variant = "desktop", c
 
       {/* Rodapé: marca e versão (desktop expandida) · usuário (drawer mobile) */}
       {isCollapsed ? null : (
-      <div className={cn("shrink-0 border-t border-sidebar-border p-3", variant === "drawer" && "safe-bottom")}>
+      <div className={cn("shrink-0 border-t border-sidebar-border p-3", variant === "drawer" && "pb-[calc(0.75rem+env(safe-area-inset-bottom))]", rail && "max-lg:hidden")}>
         {variant === "drawer" ? <UserMenu user={user} links={userLinks} variant="sidebar" /> : null}
         {variant === "desktop" ? (
           <>
