@@ -7,7 +7,9 @@ import "server-only";
  *   (`listPayments`), uma chamada traz os pagamentos desde a emissão do boleto em aberto mais antigo (no mínimo os
  *   últimos 7 dias, no máximo 60); o boleto em aberto emitido antes disso — ou todos, sem a lista ou quando ela falha —
  *   é consultado um a um (`getChargeDetail`).
- * - `applyBankPayment`: um pagamento do banco numa cobrança do INTEROS (caminho único da conciliação e, depois, do
+ * - `checkBankPayment` («Conferir pagamento», 2b-2c-2b): consulta na hora o boleto de uma cobrança e, se pago, dá a
+ *   baixa pelo mesmo caminho.
+ * - `applyBankPayment`: um pagamento do banco numa cobrança do INTEROS (caminho único da conciliação e do
  *   «Conferir pagamento»):
  *   - em aberto/vencida → `registerPayment` (origem "conciliacao", deduplicado em `payment_events`; o id do pagamento é
  *     o mesmo na lista e na consulta) com o valor da regra D-a (`decidePaidAmount`): fora da faixa que o boleto aceita,
@@ -28,13 +30,13 @@ import { notifyFinance } from "./bank-emission";
 import { SYSTEM_ACTOR } from "./billing";
 import { billingLabel } from "./billing-message";
 import { PAYMENT_METHODS } from "./schemas";
-import { getPaymentSettings, loadContract, paymentEventDocId, registerPayment } from "./service";
+import { getPaymentSettings, loadBilling, loadContract, paymentEventDocId, registerPayment } from "./service";
 
 /** Folga antes do prazo da rodada para não começar uma consulta que não termina a tempo. */
 const DEADLINE_MARGIN_MS = 10_000;
 
 export type BankPaymentOutcome =
-  | { kind: "baixada"; amount: number; divergence?: PaidAmountDecision["divergence"] }
+  | { kind: "baixada"; amount: number; paidAt: string; divergence?: PaidAmountDecision["divergence"] }
   | { kind: "ja_processada" }
   | { kind: "parcial" }
   | { kind: "cancelada"; alerted: boolean }
@@ -140,7 +142,75 @@ export async function applyBankPayment(b: Billing, p: BankPaymentInput, ctx: { p
     await noteOnBilling(b, contract, `Valor pago diferente do boleto: ${where(b, contract)}`, message, { bankPayment: "valor_divergente", reportedAmount: d.reported, registeredAmount: decision.amount, externalPaymentId: p.externalPaymentId }, actor);
     await notifyFinance(b, contract, { title: `Valor pago diferente do boleto: ${where(b, contract)}`, body: message, key: `pagamento_divergente_${b.id}_${p.externalPaymentId}` });
   }
-  return { kind: "baixada", amount: decision.amount, ...(decision.divergence ? { divergence: decision.divergence } : {}) };
+  return { kind: "baixada", amount: decision.amount, paidAt, ...(decision.divergence ? { divergence: decision.divergence } : {}) };
+}
+
+/** Pagamento do provedor a partir da consulta de uma cobrança: o id do pagamento é o mesmo da lista de pagos. */
+function paymentFromDetail(b: Billing, detail: ChargeDetail): BankPaymentInput {
+  return {
+    externalId: b.externalId!,
+    externalPaymentId: detail.externalPaymentId ?? b.externalId!,
+    ...(detail.paidAmount !== undefined ? { paidAmount: detail.paidAmount } : {}),
+    ...(detail.paidAt ? { paidAt: detail.paidAt } : {}),
+    ...(detail.charges ? { charges: detail.charges } : {}),
+  };
+}
+
+export interface BankCheckResult {
+  /** Desfecho da baixa (boleto pago) ou o que o banco disse: ainda não pago, baixado no banco, situação a verificar. */
+  kind: BankPaymentOutcome["kind"] | "nao_pago" | "baixado_no_banco" | "verificar";
+  /** Texto para quem clicou. */
+  message: string;
+  /** Baixada pelo valor da cobrança porque o valor do banco ficou fora da faixa do boleto (D-a): pede conferência. */
+  divergent?: boolean;
+  /** Situação como o banco descreve (ex.: "A VENCER / VENCIDO"). */
+  providerStatus?: string;
+}
+
+const notified = (alerted: boolean) => (alerted ? "o Financeiro foi avisado" : "o Financeiro já tinha sido avisado");
+
+function checkMessage(outcome: BankPaymentOutcome): string {
+  switch (outcome.kind) {
+    case "baixada":
+      return outcome.divergence
+        ? `O banco confirma o pagamento, mas informou ${formatCurrency(outcome.divergence.reported)}, fora da faixa que o boleto aceita. A cobrança foi baixada pelo valor da cobrança, ${formatCurrency(outcome.amount)}, e o Financeiro foi avisado para conferir no Net Empresa.`
+        : `Pagamento confirmado pelo banco: ${formatCurrency(outcome.amount)} em ${formatDateKey(outcome.paidAt)}. A cobrança foi baixada.`;
+    case "ja_processada":
+      return "O banco confirma o pagamento, que já estava registrado no INTEROS.";
+    case "parcial":
+      return "O banco informou um valor menor que o da cobrança: ficou registrado como pagamento parcial, com pendência.";
+    case "cancelada":
+      return `O banco confirma o pagamento, mas a cobrança está cancelada no INTEROS: ela continua cancelada e ${notified(outcome.alerted)} para decidir entre devolver o dinheiro e reativar a cobrança.`;
+    case "paga_antes":
+      return `O banco confirma o pagamento do boleto, mas a cobrança já estava paga por outro caminho (possível pagamento em dobro): ${notified(outcome.alerted)}.`;
+  }
+}
+
+/**
+ * «Conferir pagamento» (2b-2c-2b): consulta agora, no provedor de cobrança, o boleto de uma cobrança emitida nele; se
+ * está pago, dá a baixa pelo mesmo caminho da conciliação diária (`applyBankPayment`: regras D-a e D-b, sem baixa em
+ * dobro). Sem pagamento, nada muda na cobrança: só devolve o que o banco disse.
+ */
+export async function checkBankPayment(billingId: string, actor: UserRef, now: Date = new Date()): Promise<BankCheckResult> {
+  if (!billingProviderConnected()) throw new Error("O banco não está conectado ao INTEROS: confira o pagamento no Net Empresa");
+  const provider = getBillingProvider();
+  const b = await loadBilling(billingId);
+  if (!b.externalId || b.provider !== provider.name) throw new Error("Esta cobrança não tem boleto emitido pelo INTEROS no banco: confira o pagamento no Net Empresa e use «Registrar pagamento»");
+  const detail: ChargeDetail = provider.getChargeDetail ? await provider.getChargeDetail(b) : { status: await provider.getChargeStatus(b) };
+  const providerStatus = detail.providerStatus ? { providerStatus: detail.providerStatus } : {};
+  const situation = detail.providerStatus ? ` (situação no banco: ${detail.providerStatus})` : "";
+  if (detail.status === "pago") {
+    const { toleranciaValor: tolerance } = await getPaymentSettings();
+    const outcome = await applyBankPayment(b, paymentFromDetail(b, detail), { provider: provider.name, tolerance, now, actor });
+    return { kind: outcome.kind, message: checkMessage(outcome), ...(outcome.kind === "baixada" && outcome.divergence ? { divergent: true } : {}), ...providerStatus };
+  }
+  if (detail.status === "pendente" || detail.status === "vencido") {
+    return { kind: "nao_pago", message: `O banco ainda não confirma o pagamento deste boleto${situation}. Se o cliente pagou há pouco, confira de novo amanhã.`, ...providerStatus };
+  }
+  if (detail.status === "cancelado") {
+    return { kind: "baixado_no_banco", message: `O boleto está baixado no banco${situation} e não recebe mais pagamento. Se o cliente pagou de outro jeito, use «Registrar pagamento».`, ...providerStatus };
+  }
+  return { kind: "verificar", message: `O banco informou uma situação que o INTEROS não sabe ler${situation}: confira o boleto no Net Empresa.`, ...providerStatus };
 }
 
 export interface BankReconciliationResult {
@@ -242,14 +312,7 @@ export async function reconcileBankPayments(now: Date = new Date(), options: { d
     try {
       const detail: ChargeDetail = provider.getChargeDetail ? await provider.getChargeDetail(b) : { status: await provider.getChargeStatus(b) };
       if (detail.status !== "pago") continue;
-      const payment: BankPaymentInput = {
-        externalId: b.externalId!,
-        externalPaymentId: detail.externalPaymentId ?? b.externalId!,
-        ...(detail.paidAmount !== undefined ? { paidAmount: detail.paidAmount } : {}),
-        ...(detail.paidAt ? { paidAt: detail.paidAt } : {}),
-        ...(detail.charges ? { charges: detail.charges } : {}),
-      };
-      tally(await applyBankPayment(b, payment, ctx));
+      tally(await applyBankPayment(b, paymentFromDetail(b, detail), ctx));
     } catch (error) {
       result.errors.push(`${b.id}: ${message(error)}`);
     }

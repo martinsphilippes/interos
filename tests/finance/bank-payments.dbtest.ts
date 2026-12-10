@@ -3,7 +3,8 @@
  * cobrança de mentira (nada sai para a rede): a lista de pagos dá baixa uma vez só; valor fora da faixa baixa pelo
  * valor da cobrança com aviso (D-a); cobrança cancelada paga no banco só gera aviso, uma vez (D-b); cobrança já paga à
  * mão gera aviso de possível pagamento em dobro; boleto de fora do INTEROS só conta; janela da lista e consulta um a um
- * do boleto mais antigo; lista que falha cai na consulta; prazo da rodada; evento que terminou em erro é refeito.
+ * do boleto mais antigo; lista que falha cai na consulta; prazo da rodada; evento que terminou em erro é refeito;
+ * «Conferir pagamento no banco» (2b-2c-2b): baixa em nome de quem conferiu, o que o banco respondeu e D-a/D-b.
  *
  * Isolamento: provedor com nome próprio ("fakepay"), nossos números e registros com prefixo próprio, apagados no fim.
  */
@@ -56,7 +57,7 @@ const { create, createIfAbsent, getById } = await import("@/server/db");
 const { docdb } = await import("@/server/docdb");
 const { COLLECTIONS } = await import("@/domain/types");
 const { addDaysKey } = await import("@/domain/readjustment");
-const { reconcileBankPayments } = await import("@/server/finance/bank-payments");
+const { checkBankPayment, reconcileBankPayments } = await import("@/server/finance/bank-payments");
 const { paymentEventDocId } = await import("@/server/finance/service");
 const { dueIso, todayKey } = await import("@/server/finance/billing");
 
@@ -289,5 +290,80 @@ describe("baixa automática pela lista de pagos (2b-2c-2)", () => {
     expect(await load(b.id)).toMatchObject({ status: "paga", paidAmount: 150 });
     const [event] = await paymentEvents(b.id);
     expect(event.data.result).toBe("processado");
+  });
+});
+
+describe("«Conferir pagamento no banco» (2b-2c-2b)", () => {
+  const USER = { id: `${RUN}_user`, name: "Fulana do Financeiro" };
+  const br = (key: string) => key.split("-").reverse().join("/");
+  const plain = <T extends { message: string }>(r: T) => ({ ...r, message: r.message.replace(/\s/g, " ") });
+  const eventsOf = async (billingId: string, type: string) =>
+    ((await docdb.sql()`select data from interos.events where data->>'entityId' = ${billingId} and data->>'type' = ${type}`) as unknown as { data: Record<string, unknown> }[]).map((r) => r.data);
+
+  it("sem o banco conectado, ou cobrança sem boleto emitido pelo INTEROS: recusa e diz o caminho", async () => {
+    const b = await billing();
+    fake.connected = false;
+    await expect(checkBankPayment(b.id, USER)).rejects.toThrow("O banco não está conectado ao INTEROS: confira o pagamento no Net Empresa");
+    fake.connected = true;
+    const manual = await billing({ provider: "manual", externalId: undefined });
+    await expect(checkBankPayment(manual.id, USER)).rejects.toThrow("Esta cobrança não tem boleto emitido pelo INTEROS no banco");
+    expect(fake.consulted).toEqual([]);
+  });
+
+  it("pago: dá a baixa em nome de quem conferiu; conferir de novo e a varredura seguinte não repetem a baixa", async () => {
+    const b = await billing();
+    fake.details.set(b.id, { status: "pago", providerStatus: "PAGO", externalPaymentId: b.externalId, paidAmount: 150, paidAt: day(-1), charges: CHARGES });
+    expect(plain(await checkBankPayment(b.id, USER))).toEqual({ kind: "baixada", message: `Pagamento confirmado pelo banco: R$ 150,00 em ${br(day(-1))}. A cobrança foi baixada.`, providerStatus: "PAGO" });
+    expect(await load(b.id)).toMatchObject({ status: "paga", paidAmount: 150, paidAt: dueIso(day(-1)), paymentSource: "conciliacao", externalPaymentId: b.externalId });
+    expect(await eventsOf(b.id, "payment.approved")).toEqual([expect.objectContaining({ actorId: USER.id, actorName: USER.name })]);
+
+    expect(await checkBankPayment(b.id, USER)).toMatchObject({ kind: "ja_processada", message: "O banco confirma o pagamento, que já estava registrado no INTEROS." });
+    fake.list = listOf(paid(b, 150));
+    expect(await reconcileBankPayments(new Date())).toMatchObject({ paid: 0, alreadyProcessed: 1 });
+    expect(await paymentEvents(b.id)).toHaveLength(1);
+  });
+
+  it("pago com valor fora da faixa (D-a): baixa pelo valor da cobrança, com aviso, e o resultado pede conferência", async () => {
+    const b = await billing();
+    fake.details.set(b.id, { status: "pago", providerStatus: "PAGO", externalPaymentId: b.externalId, paidAmount: 1.5, paidAt: day(-1), charges: CHARGES });
+    expect(plain(await checkBankPayment(b.id, USER))).toEqual({
+      kind: "baixada",
+      divergent: true,
+      message: "O banco confirma o pagamento, mas informou R$ 1,50, fora da faixa que o boleto aceita. A cobrança foi baixada pelo valor da cobrança, R$ 150,00, e o Financeiro foi avisado para conferir no Net Empresa.",
+      providerStatus: "PAGO",
+    });
+    expect(await load(b.id)).toMatchObject({ status: "paga", paidAmount: 150 });
+    expect((await notes(b.id)).map((n) => n.title)).toEqual([`Valor pago diferente do boleto: Mensalidade ${b.installment} · CT-${RUN}`]);
+  });
+
+  it("sem pagamento: diz o que o banco respondeu e não muda a cobrança", async () => {
+    const b = await billing();
+    fake.details.set(b.id, { status: "pendente", providerStatus: "A VENCER / VENCIDO" });
+    expect(await checkBankPayment(b.id, USER)).toEqual({
+      kind: "nao_pago",
+      message: "O banco ainda não confirma o pagamento deste boleto (situação no banco: A VENCER / VENCIDO). Se o cliente pagou há pouco, confira de novo amanhã.",
+      providerStatus: "A VENCER / VENCIDO",
+    });
+    fake.details.set(b.id, { status: "cancelado", providerStatus: "BAIXADO CONFORME SEU PEDIDO" });
+    expect(await checkBankPayment(b.id, USER)).toMatchObject({
+      kind: "baixado_no_banco",
+      message: "O boleto está baixado no banco (situação no banco: BAIXADO CONFORME SEU PEDIDO) e não recebe mais pagamento. Se o cliente pagou de outro jeito, use «Registrar pagamento».",
+    });
+    fake.details.set(b.id, { status: "desconhecido", providerStatus: "PROTESTADO" });
+    expect(await checkBankPayment(b.id, USER)).toMatchObject({ kind: "verificar", message: "O banco informou uma situação que o INTEROS não sabe ler (situação no banco: PROTESTADO): confira o boleto no Net Empresa." });
+    expect(await load(b.id)).toMatchObject({ status: "aberta", chargeStatus: "pendente" });
+    expect(await paymentEvents(b.id)).toEqual([]);
+    expect(fake.consulted.filter((id) => id === b.id)).toHaveLength(3);
+  });
+
+  it("cobrança cancelada que o banco diz paga (D-b): continua cancelada; o aviso sai uma vez", async () => {
+    const b = await billing({ status: "cancelada", cancelledAt: dueIso(day(-2)), cancelReason: "teste" });
+    fake.details.set(b.id, { status: "pago", providerStatus: "PAGO", externalPaymentId: b.externalId, paidAmount: 150, paidAt: day(-1) });
+    const first = await checkBankPayment(b.id, USER);
+    expect(first.kind).toBe("cancelada");
+    expect(first.message).toContain("ela continua cancelada e o Financeiro foi avisado para decidir");
+    expect((await checkBankPayment(b.id, USER)).message).toContain("o Financeiro já tinha sido avisado");
+    expect(await load(b.id)).toMatchObject({ status: "cancelada" });
+    expect(await notes(b.id)).toHaveLength(1);
   });
 });

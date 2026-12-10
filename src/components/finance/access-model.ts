@@ -59,6 +59,8 @@ export interface FinanceCapabilities {
     boletoCreate: boolean;
     /** «Emitir no banco» e «Liberar nova emissão» (só com o provedor de cobrança conectado). */
     bankEmit: boolean;
+    /** «Conferir pagamento» no banco, com a baixa quando pago (só com o provedor de cobrança conectado). */
+    bankCheck: boolean;
     /** Enviar boleto / 2ª via. */
     boletoSend: boolean;
     /** Cobrar por WhatsApp/e-mail e registrar ligação. */
@@ -104,11 +106,11 @@ export const NO_FINANCE_CAPABILITIES: FinanceCapabilities = {
     portalCreate: false,
     portalRevoke: false,
   },
-  billings: { view: false, boletoView: false, generate: false, boletoCreate: false, bankEmit: false, boletoSend: false, collect: false, pay: false, reverse: false, cancel: false },
+  billings: { view: false, boletoView: false, generate: false, boletoCreate: false, bankEmit: false, bankCheck: false, boletoSend: false, collect: false, pay: false, reverse: false, cancel: false },
 };
 
 /** Alguma ação sobre cobranças (o menu "…" da cobrança só aparece com ao menos uma). */
 export function hasBillingActions(caps: FinanceCapabilities): boolean {
   const b = caps.billings;
-  return b.pay || b.collect || b.boletoCreate || b.bankEmit || b.boletoSend || b.cancel || b.reverse;
+  return b.pay || b.collect || b.boletoCreate || b.bankEmit || b.bankCheck || b.boletoSend || b.cancel || b.reverse;
 }
