@@ -4,11 +4,26 @@ import { UserChip } from "@/components/ui/user-chip";
 import { HealthIndicator } from "@/components/clients/client-badges";
 import type { HealthLevel } from "@/domain/constants";
 import { HEALTH_LEVEL_LABELS, HEALTH_LEVEL_VARIANT } from "@/server/cs/schemas";
+import { formatNumber } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
 /** Componentes pequenos (sem estado) compartilhados pelas telas de Customer Success. */
 
 export { HealthIndicator };
+
+/** Nota ou média com até uma casa decimal no padrão brasileiro: 8.46 → "8,5"; 8 → "8". */
+export function formatScore(value: number): string {
+  return formatNumber(Math.round(value * 10) / 10);
+}
+
+/**
+ * Textos montados no servidor (motivos de risco, notas e leitura do score) trazem decimais com ponto ("3.1/10",
+ * "1.5×", "peso 22.7%"). Na exibição o decimal vira vírgula; milhares ("R$ 1.234,56") não casam porque o ponto
+ * de milhar é seguido de três dígitos.
+ */
+export function decimalComma(text: string): string {
+  return text.replace(/(\d)\.(\d)(?!\d)/g, "$1,$2");
+}
 
 export interface OwnerLite {
   id: string;

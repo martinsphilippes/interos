@@ -11,6 +11,7 @@ import { BR_STATES } from "@/domain/constants";
 import { SEGMENT_OPTIONS, createClientSchema, updateClientSchema, zodFieldErrors, zodMessage } from "@/server/clients/schemas";
 import { formatDocument, formatPhone } from "@/lib/format";
 import { Button } from "@/components/ui/button";
+import { DrawerBody, DrawerFooter } from "@/components/ui/drawer";
 import { FormField } from "@/components/ui/form-field";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
@@ -165,7 +166,10 @@ export interface ClientFormProps {
   /** Chamado após salvar com sucesso (recebe o id do cliente). */
   onSuccess?: (id: string) => void;
   onCancel?: () => void;
-  /** "page" usa cards com seções; "drawer" é mais compacto. */
+  /**
+   * "page" usa cards com seções; "drawer" é mais compacto e monta DrawerBody (campos) + DrawerFooter fixo (botões):
+   * renderize-o direto dentro do DrawerContent.
+   */
   layout?: "page" | "drawer";
   /**
    * Cadastro aberto de outra tela (ex.: Nova oportunidade): ao cadastrar, volta para `href` com `param=<id do cliente>`
@@ -239,16 +243,13 @@ export function ClientForm({ mode, clientId, initial, options, onSuccess, onCanc
 
   const isPage = layout === "page";
   const Section = isPage ? PageSection : DrawerSection;
+  const onSubmit = (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    submit(false);
+  };
 
-  return (
-    <form
-      className={cn("flex flex-col gap-4", className)}
-      noValidate
-      onSubmit={(e) => {
-        e.preventDefault();
-        submit(false);
-      }}
-    >
+  const fields = (
+    <>
       <Section title="Identificação" description="Como a empresa aparece no INTEROS e nos documentos.">
         <FormField label="Nome fantasia" htmlFor={fid("tradeName")} required error={errors.tradeName}>
           <Input id={fid("tradeName")} value={values.tradeName} onChange={set("tradeName")} invalid={Boolean(errors.tradeName)} autoFocus={mode === "create"} placeholder="Ex.: Supermercado Bom Jesus" />
@@ -372,26 +373,52 @@ export function ClientForm({ mode, clientId, initial, options, onSuccess, onCanc
           </div>
         </div>
       ) : null}
+    </>
+  );
 
-      <div className={cn("flex flex-col-reverse gap-2 sm:flex-row sm:justify-end", isPage && "sticky bottom-[calc(var(--spacing-mobile-nav)+8px)] rounded-lg border border-border bg-surface/95 p-3 shadow-card backdrop-blur md:static md:border-0 md:bg-transparent md:p-0 md:shadow-none")}>
-        {onCancel ? (
-          <Button type="button" variant="outline" size="lg" onClick={onCancel} disabled={pending}>
-            Cancelar
-          </Button>
-        ) : mode === "create" ? (
-          <Button asChild type="button" variant="outline" size="lg">
-            <Link href={returnTo?.href ?? "/clientes"}>Cancelar</Link>
-          </Button>
-        ) : null}
-        {duplicates && duplicates.length > 0 ? (
-          <Button type="button" variant="secondary" size="lg" loading={pending} onClick={() => submit(true)}>
-            {mode === "create" ? "Cadastrar mesmo assim" : "Salvar mesmo assim"}
-          </Button>
-        ) : (
-          <Button type="submit" size="lg" loading={pending}>
-            <Save /> {mode === "create" ? "Cadastrar cliente" : "Salvar alterações"}
-          </Button>
-        )}
+  const buttonSize = isPage ? "lg" : "md";
+  const actions = (
+    <>
+      {onCancel ? (
+        <Button type="button" variant="outline" size={buttonSize} onClick={onCancel} disabled={pending}>
+          Cancelar
+        </Button>
+      ) : mode === "create" ? (
+        <Button asChild type="button" variant="outline" size={buttonSize}>
+          <Link href={returnTo?.href ?? "/clientes"}>Cancelar</Link>
+        </Button>
+      ) : null}
+      {duplicates && duplicates.length > 0 ? (
+        <Button type="button" variant="secondary" size={buttonSize} loading={pending} onClick={() => submit(true)}>
+          {mode === "create" ? "Cadastrar mesmo assim" : "Salvar mesmo assim"}
+        </Button>
+      ) : (
+        <Button type="submit" size={buttonSize} loading={pending}>
+          <Save /> {mode === "create" ? "Cadastrar cliente" : "Salvar alterações"}
+        </Button>
+      )}
+    </>
+  );
+
+  /*
+   * No painel lateral o formulário ocupa o DrawerContent inteiro: os campos rolam no DrawerBody e "Salvar"/"Cancelar"
+   * ficam no DrawerFooter fixo, à vista desde a abertura (antes ficavam no fim de ~24 campos). O componente que abre
+   * o painel renderiza este formulário direto no DrawerContent, sem DrawerBody em volta.
+   */
+  if (!isPage) {
+    return (
+      <form className={cn("flex min-h-0 flex-1 flex-col", className)} noValidate onSubmit={onSubmit}>
+        <DrawerBody className="flex flex-col gap-4">{fields}</DrawerBody>
+        <DrawerFooter>{actions}</DrawerFooter>
+      </form>
+    );
+  }
+
+  return (
+    <form className={cn("flex flex-col gap-4", className)} noValidate onSubmit={onSubmit}>
+      {fields}
+      <div className="sticky bottom-[calc(var(--spacing-mobile-nav)+8px)] flex flex-col-reverse gap-2 rounded-lg border border-border bg-surface/95 p-3 shadow-card backdrop-blur sm:flex-row sm:justify-end md:static md:border-0 md:bg-transparent md:p-0 md:shadow-none">
+        {actions}
       </div>
     </form>
   );

@@ -8,6 +8,7 @@ import { Progress } from "@/components/ui/progress";
 import { SectionTitle } from "@/components/ui/section-title";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { cn } from "@/lib/utils";
+import { decimalComma, formatScore } from "@/components/cs/cs-bits";
 import { HEALTH_LABELS, HealthIndicator, UserCell, healthTone } from "./client-badges";
 import { RENEWAL_STATUS_LABELS, RENEWAL_STATUS_VARIANT, SUCCESS_PLAN_STATUS_LABELS } from "./labels";
 
@@ -50,7 +51,7 @@ export function TabCs({ data, panel }: { data: Client360; panel?: React.ReactNod
                   <Field label="Adoção">
                     <Progress value={csAccount.adoptionPct} showValue tone={csAccount.adoptionPct >= 70 ? "success" : csAccount.adoptionPct >= 40 ? "warning" : "danger"} />
                   </Field>
-                  <Field label="Satisfação">{csAccount.satisfaction !== undefined ? <span className="tabular-nums">{csAccount.satisfaction.toFixed(1)} / 10</span> : "—"}</Field>
+                  <Field label="Satisfação">{csAccount.satisfaction !== undefined ? <span className="tabular-nums">{formatScore(csAccount.satisfaction)} / 10</span> : "—"}</Field>
                   <Field label="Última interação">{csAccount.lastInteractionAt ? formatRelative(csAccount.lastInteractionAt) : "—"}</Field>
                   <Field label="Próxima interação">
                     {csAccount.nextInteractionAt ? (
@@ -70,8 +71,9 @@ export function TabCs({ data, panel }: { data: Client360; panel?: React.ReactNod
                     <ul className="flex flex-wrap gap-1.5">
                       {csAccount.riskReasons.map((r) => (
                         <li key={r}>
-                          <Badge variant={csAccount.riskLevel === "risco" ? "danger" : "warning"} size="sm">
-                            {r}
+                          {/* Motivo é uma frase: quebra linha dentro da etiqueta em vez de estourar a tela. */}
+                          <Badge variant={csAccount.riskLevel === "risco" ? "danger" : "warning"} size="sm" className="h-auto whitespace-normal py-1 leading-snug">
+                            {decimalComma(r)}
                           </Badge>
                         </li>
                       ))}
@@ -109,11 +111,11 @@ export function TabCs({ data, panel }: { data: Client360; panel?: React.ReactNod
                       <div className="flex items-center justify-between gap-2 text-sm">
                         <span className="font-medium">{f.label}</span>
                         <span className="text-xs tabular-nums text-muted">
-                          peso {f.weight}% · contribui {f.contribution.toFixed(1)}
+                          peso {formatScore(f.weight)}% · contribui {formatScore(f.contribution)}
                         </span>
                       </div>
                       <Progress value={f.value} size="sm" tone={healthTone(factorLevel) === "success" ? "success" : healthTone(factorLevel) === "warning" ? "warning" : "danger"} className="mt-1" />
-                      {f.note ? <p className="mt-0.5 text-xs text-muted">{f.note}</p> : null}
+                      {f.note ? <p className="mt-0.5 text-xs text-muted">{decimalComma(f.note)}</p> : null}
                     </li>
                   );
                 })}

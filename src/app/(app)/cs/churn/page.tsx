@@ -10,6 +10,7 @@ import { PageContainer } from "@/components/layout/page-container";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
+import { KpiStrip } from "@/components/ui/kpi-strip";
 import { PageHeader } from "@/components/ui/page-header";
 import { SectionTitle } from "@/components/ui/section-title";
 import { StatCard, type StatTone } from "@/components/ui/stat-card";
@@ -35,8 +36,8 @@ function BarList({ items }: { items: { key: string; label: string; value: number
       {items.map((i) => (
         <li key={i.key}>
           <div className="mb-1 flex items-baseline justify-between gap-2 text-sm">
-            <span className="truncate">{i.label}</span>
-            <span className="shrink-0 tabular-nums text-muted">{i.detail}</span>
+            <span className="min-w-0 break-words">{i.label}</span>
+            <span className="shrink-0 whitespace-nowrap tabular-nums text-muted">{i.detail}</span>
           </div>
           <div className="h-1.5 overflow-hidden rounded-full bg-surface-hover">
             <div className="h-full rounded-full bg-danger/70" style={{ width: `${(i.value / max) * 100}%` }} />
@@ -71,7 +72,7 @@ export default async function ChurnPage({ searchParams }: { searchParams: Search
         actions={form ? <ChurnDialog key={initialClientId ?? "novo"} clients={form.clients} users={form.users} currentUserId={user.id} initialClientId={initialClientId} /> : undefined}
       />
 
-      <div className="mb-6 grid grid-cols-2 gap-3 md:grid-cols-4">
+      <KpiStrip columns={4} className="mb-6">
         <StatCard
           label={`Churn em ${formatCompetence(m.current.month)}`}
           value={m.current.rate === null ? "—" : formatPercent(m.current.rate)}
@@ -90,7 +91,7 @@ export default async function ChurnPage({ searchParams }: { searchParams: Search
         />
         <StatCard label="Receita perdida no mês" value={formatCurrency(m.current.lostMrr)} icon={<CircleDollarSign />} tone={m.current.lostMrr > 0 ? "danger" : "success"} hint={`${m.current.records} registro(s) · inclui parciais`} compact />
         <StatCard label="Últimos 8 meses" value={formatCurrency(m.totals.lostMrr8m)} icon={<Users />} tone="neutral" hint={`${m.totals.cancelled8m} cliente(s) cancelado(s)`} compact />
-      </div>
+      </KpiStrip>
 
       <div className="mb-6 grid gap-4 lg:grid-cols-3">
         <Card className="lg:col-span-2">
@@ -142,23 +143,24 @@ export default async function ChurnPage({ searchParams }: { searchParams: Search
           </Card>
         ) : (
           <Card className="overflow-hidden">
-            <Table className="min-w-[960px]">
+            {/* iPad em pé: data, cliente, tipo, MRR perdido e motivo; iPad deitado: + produtos; computador: + responsável. */}
+            <Table>
               <TableHeader>
                 <TableRow>
                   <TableHead>Data</TableHead>
                   <TableHead>Cliente</TableHead>
                   <TableHead>Tipo</TableHead>
-                  <TableHead>Produtos</TableHead>
+                  <TableHead className="hidden lg:table-cell">Produtos</TableHead>
                   <TableHead className="text-right">MRR perdido</TableHead>
                   <TableHead>Motivo</TableHead>
-                  <TableHead>Responsável</TableHead>
+                  <TableHead className="hidden xl:table-cell">Responsável</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
                 {m.records.map((r) => (
                   <TableRow key={r.id}>
                     <TableCell className="whitespace-nowrap">{formatDate(r.date)}</TableCell>
-                    <TableCell>
+                    <TableCell className="min-w-[8rem]">
                       {timelineLink ? (
                         <Link href={`/clientes/${r.clientId}?aba=timeline`} className="font-medium hover:underline">
                           {r.tradeName}
@@ -172,15 +174,15 @@ export default async function ChurnPage({ searchParams }: { searchParams: Search
                         {r.full ? "Total" : "Parcial"}
                       </Badge>
                     </TableCell>
-                    <TableCell className="max-w-[220px]">
+                    <TableCell className="hidden max-w-[220px] lg:table-cell">
                       <ChipList items={r.products} max={2} />
                     </TableCell>
-                    <TableCell className="text-right tabular-nums">{formatCurrency(r.lostMrr)}</TableCell>
-                    <TableCell className="max-w-[320px] text-sm">
+                    <TableCell className="whitespace-nowrap text-right tabular-nums">{formatCurrency(r.lostMrr)}</TableCell>
+                    <TableCell className="min-w-[12rem] max-w-[320px] text-sm">
                       <span className="font-medium">{CHURN_REASON_LABELS[r.reasonCategory]}</span>
                       <span className="text-muted"> · {r.reason}</span>
                     </TableCell>
-                    <TableCell>
+                    <TableCell className="hidden xl:table-cell">
                       <OwnerCell owner={r.responsible} />
                     </TableCell>
                   </TableRow>

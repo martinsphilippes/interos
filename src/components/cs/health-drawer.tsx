@@ -9,7 +9,7 @@ import { Drawer, DrawerBody, DrawerContent, DrawerDescription, DrawerFooter, Dra
 import { EmptyState } from "@/components/ui/empty-state";
 import { SectionTitle } from "@/components/ui/section-title";
 import { cn } from "@/lib/utils";
-import { LevelBadge } from "./cs-bits";
+import { LevelBadge, decimalComma } from "./cs-bits";
 import { FactorBars, FactorRadar, ScoreHistoryChart } from "./health-charts";
 import { RecalculateClientButton } from "./health-actions";
 import { CheckpointDialog } from "./checkpoint-dialog";
@@ -56,7 +56,7 @@ export function HealthDrawer({ detail, limiares, capabilities = ALL_CS_CAPABILIT
                     <ul className="flex flex-col gap-1.5 rounded-md bg-surface-muted p-3 text-sm">
                       {detail.explanation.map((line, i) => (
                         <li key={i} className={cn(i === 0 && "font-medium")}>
-                          {line}
+                          {decimalComma(line)}
                         </li>
                       ))}
                     </ul>

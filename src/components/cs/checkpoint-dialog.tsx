@@ -23,6 +23,12 @@ export interface CheckpointDialogProps {
   trigger?: React.ReactElement<{ onClick?: () => void }>;
   size?: "sm" | "md";
   variant?: "primary" | "outline" | "ghost";
+  /**
+   * Botão padrão com rótulo que acompanha a largura do cartão em volta (container query do pai `@container`):
+   * "Registrar" em colunas estreitas, "Registrar checkpoint" quando cabe; o nome acessível cita o cliente. Use em
+   * vez de `trigger` quando quem chama é um componente de servidor (o `trigger` é clonado aqui no cliente).
+   */
+  fitLabel?: boolean;
 }
 
 const lines = (text: string) =>
@@ -35,7 +41,7 @@ const lines = (text: string) =>
  * Registro de checkpoint: atualiza a conta de CS (adoção, satisfação, riscos, próxima interação),
  * grava o evento na timeline, recalcula a saúde e, opcionalmente, cria tarefas dos próximos passos.
  */
-export function CheckpointDialog({ clientId, clientName, adoptionPct, satisfaction, trigger, size = "sm", variant = "outline" }: CheckpointDialogProps) {
+export function CheckpointDialog({ clientId, clientName, adoptionPct, satisfaction, trigger, size = "sm", variant = "outline", fitLabel }: CheckpointDialogProps) {
   const [open, setOpen] = React.useState(false);
   const { pending, run } = useCsAction();
   const [type, setType] = React.useState<CheckpointType>("ligacao");
@@ -80,8 +86,16 @@ export function CheckpointDialog({ clientId, clientName, adoptionPct, satisfacti
   const openButton = trigger ? (
     React.cloneElement(trigger, { onClick: () => setOpen(true) })
   ) : (
-    <Button size={size} variant={variant} onClick={() => setOpen(true)} className="min-h-[44px] max-w-full md:min-h-0" title="Registrar checkpoint">
-      <CalendarCheck /> <span className="truncate">Registrar checkpoint</span>
+    <Button size={size} variant={variant} onClick={() => setOpen(true)} className="min-h-[44px] max-w-full md:min-h-0" title="Registrar checkpoint" aria-label={fitLabel ? `Registrar checkpoint de ${clientName}` : undefined}>
+      <CalendarCheck />
+      {fitLabel ? (
+        <>
+          <span className="@max-[12rem]:hidden">Registrar checkpoint</span>
+          <span className="hidden @max-[12rem]:inline">Registrar</span>
+        </>
+      ) : (
+        <span className="truncate">Registrar checkpoint</span>
+      )}
     </Button>
   );
 

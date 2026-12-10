@@ -5,6 +5,7 @@ import { formatCompetence, formatCurrency, formatDate, formatRelative } from "@/
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
+import { KpiStrip } from "@/components/ui/kpi-strip";
 import { SectionTitle } from "@/components/ui/section-title";
 import { StatCard } from "@/components/ui/stat-card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -36,7 +37,7 @@ export function TabFinanceiro({ data, portal }: { data: Client360; /** Card "Por
 
   return (
     <div className="flex flex-col gap-5">
-      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
+      <KpiStrip columns={5} className="mb-0">
         <StatCard label="MRR" value={money(mrr, hidden)} icon={<Wallet />} tone="success" hint={hidden ? RESTRICTED_HINT : "mensalidades dos contratos liberados"} compact />
         <StatCard label="Em aberto" value={money(financial.openAmount, hidden)} icon={<Receipt />} tone="info" hint={`${financial.openCount} cobrança${financial.openCount === 1 ? "" : "s"} a vencer`} compact />
         <StatCard
@@ -63,7 +64,7 @@ export function TabFinanceiro({ data, portal }: { data: Client360; /** Card "Por
           hint={last ? `${money(last.amount, hidden)}${last.method ? ` · ${last.method}` : ""} · ${BILLING_TYPE_LABELS[last.type]}${last.installment ? ` ${last.installment}` : ""}` : "nenhum pagamento identificado"}
           compact
         />
-      </div>
+      </KpiStrip>
 
       {current && summary ? (
         <div data-testid="resumo-contratado">
@@ -101,28 +102,31 @@ export function TabFinanceiro({ data, portal }: { data: Client360; /** Card "Por
           {contracts.length === 0 ? (
             <EmptyState size="sm" icon={<FileSignature />} title="Nenhum contrato" description="O contrato é gerado pelo Financeiro quando a venda é ganha." />
           ) : (
-            <Table className="min-w-[900px]">
+            /* iPad em pé: número, status, mensal e vigência; iPad deitado: + assinatura e responsável; computador: + adesão, hardware e liberação. */
+            <Table>
               <TableHeader>
                 <TableRow>
                   <TableHead>Número</TableHead>
                   <TableHead>Status</TableHead>
                   <TableHead className="text-right">Mensal</TableHead>
-                  <TableHead className="text-right">Adesão</TableHead>
-                  <TableHead className="text-right">Hardware</TableHead>
-                  <TableHead>Assinatura</TableHead>
-                  <TableHead>Liberação</TableHead>
+                  <TableHead className="hidden text-right xl:table-cell">Adesão</TableHead>
+                  <TableHead className="hidden text-right xl:table-cell">Hardware</TableHead>
+                  <TableHead className="hidden lg:table-cell">Assinatura</TableHead>
+                  <TableHead className="hidden xl:table-cell">Liberação</TableHead>
                   <TableHead>Vigência</TableHead>
-                  <TableHead>Responsável</TableHead>
+                  <TableHead className="hidden lg:table-cell">Responsável</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
                 {contracts.map((c) => (
                   <TableRow key={c.id}>
-                    <TableCell className="whitespace-nowrap font-medium">
-                      <ScreenLink href={`/financeiro/contratos/${c.id}`} className="hover:text-secondary hover:underline" fallback={c.number}>
-                        {c.number}
-                      </ScreenLink>{" "}
-                      <span className="text-xs text-muted">v{c.version}</span>
+                    <TableCell className="min-w-[12rem] font-medium">
+                      <span className="whitespace-nowrap">
+                        <ScreenLink href={`/financeiro/contratos/${c.id}`} className="hover:text-secondary hover:underline" fallback={c.number}>
+                          {c.number}
+                        </ScreenLink>{" "}
+                        <span className="text-xs text-muted">v{c.version}</span>
+                      </span>
                       <p className="text-xs font-normal text-muted">
                         {c.items.length} item{c.items.length === 1 ? "" : "s"} · {c.recurrence === "mensal" ? "mensal" : c.recurrence === "anual" ? "anual" : "único"} · {c.termMonths} meses · dia {c.billingDay}
                       </p>
@@ -134,14 +138,23 @@ export function TabFinanceiro({ data, portal }: { data: Client360; /** Card "Por
                       {c.pendingReason ? <p className="mt-1 max-w-[220px] text-xs text-danger-fg">{c.pendingReason}</p> : null}
                     </TableCell>
                     <TableCell className="whitespace-nowrap text-right tabular-nums">{money(c.monthlyTotal, hidden)}</TableCell>
-                    <TableCell className="whitespace-nowrap text-right tabular-nums">{money(c.setupTotal, hidden)}</TableCell>
-                    <TableCell className="whitespace-nowrap text-right tabular-nums">{money(c.hardwareTotal, hidden)}</TableCell>
-                    <TableCell className="whitespace-nowrap text-muted">
+                    <TableCell className="hidden whitespace-nowrap text-right tabular-nums xl:table-cell">{money(c.setupTotal, hidden)}</TableCell>
+                    <TableCell className="hidden whitespace-nowrap text-right tabular-nums xl:table-cell">{money(c.hardwareTotal, hidden)}</TableCell>
+                    <TableCell className="hidden whitespace-nowrap text-muted lg:table-cell">
                       {c.signedAt ? formatDate(c.signedAt) : <span className="text-warning-fg">{c.signers.filter((s) => s.status === "pendente").length} pendente(s)</span>}
                     </TableCell>
-                    <TableCell className="whitespace-nowrap text-muted">{c.releasedAt ? formatDate(c.releasedAt) : "—"}</TableCell>
-                    <TableCell className="whitespace-nowrap text-muted">{c.startDate ? `${formatDate(c.startDate)} – ${formatDate(c.endDate)}` : "—"}</TableCell>
-                    <TableCell>
+                    <TableCell className="hidden whitespace-nowrap text-muted xl:table-cell">{c.releasedAt ? formatDate(c.releasedAt) : "—"}</TableCell>
+                    {/* Início e fim quebram entre si ("01/01/2024 –" / "31/12/2026"), cada data inteira. */}
+                    <TableCell className="text-muted">
+                      {c.startDate ? (
+                        <>
+                          <span className="whitespace-nowrap">{formatDate(c.startDate)} –</span> <span className="whitespace-nowrap">{formatDate(c.endDate)}</span>
+                        </>
+                      ) : (
+                        "—"
+                      )}
+                    </TableCell>
+                    <TableCell className="hidden lg:table-cell">
                       <UserCell users={users} id={c.ownerId} />
                     </TableCell>
                   </TableRow>
@@ -158,7 +171,8 @@ export function TabFinanceiro({ data, portal }: { data: Client360; /** Card "Por
           {recent.length === 0 ? (
             <EmptyState size="sm" icon={<Receipt />} title="Nenhuma cobrança" description="As cobranças são geradas a partir do contrato liberado." />
           ) : (
-            <Table className="min-w-[760px]">
+            /* Detalhes (parcela, atraso, forma de pagamento) na segunda linha de cada célula: todas as colunas cabem no iPad. */
+            <Table>
               <TableHeader>
                 <TableRow>
                   <TableHead>Competência</TableHead>
@@ -175,26 +189,27 @@ export function TabFinanceiro({ data, portal }: { data: Client360; /** Card "Por
                   return (
                     <TableRow key={b.id} className={cn(overdue && "bg-danger-soft/40 hover:bg-danger-soft/60")}>
                       <TableCell className="whitespace-nowrap font-medium capitalize">{formatCompetence(b.competence)}</TableCell>
-                      <TableCell className="whitespace-nowrap">
-                        {BILLING_TYPE_LABELS[b.type]}
-                        {b.installment ? <span className="text-xs text-muted"> · parcela {b.installment}</span> : null}
+                      <TableCell>
+                        <span className="whitespace-nowrap">{BILLING_TYPE_LABELS[b.type]}</span>
+                        {b.installment ? <span className="block whitespace-nowrap text-xs text-muted">parcela {b.installment}</span> : null}
                       </TableCell>
                       <TableCell className="whitespace-nowrap text-right tabular-nums">{money(b.amount, hidden)}</TableCell>
-                      <TableCell className={cn("whitespace-nowrap", overdue ? "text-danger-fg" : "text-muted")}>
-                        {formatDate(b.dueDate)}
-                        {overdue ? <span className="ml-1 text-xs">({formatRelative(b.dueDate)})</span> : null}
+                      <TableCell className={cn(overdue ? "text-danger-fg" : "text-muted")}>
+                        <span className="whitespace-nowrap">{formatDate(b.dueDate)}</span>
+                        {overdue ? <span className="block whitespace-nowrap text-xs">{formatRelative(b.dueDate)}</span> : null}
                       </TableCell>
                       <TableCell>
                         <Badge variant={BILLING_STATUS_VARIANT[b.status]} size="sm">
                           {BILLING_STATUS_LABELS[b.status]}
                         </Badge>
                       </TableCell>
-                      <TableCell className="whitespace-nowrap text-muted">
+                      <TableCell className="text-muted">
                         {b.paidAt ? (
                           <>
-                            {formatDate(b.paidAt)}
-                            {b.method ? <span className="text-xs"> · {b.method}</span> : null}
-                            {!hidden && b.paidAmount !== undefined && b.paidAmount !== b.amount ? <span className="text-xs"> · {formatCurrency(b.paidAmount)}</span> : null}
+                            <span className="whitespace-nowrap">{formatDate(b.paidAt)}</span>
+                            {b.method || (!hidden && b.paidAmount !== undefined && b.paidAmount !== b.amount) ? (
+                              <span className="block text-xs">{[b.method, !hidden && b.paidAmount !== undefined && b.paidAmount !== b.amount ? formatCurrency(b.paidAmount) : null].filter(Boolean).join(" · ")}</span>
+                            ) : null}
                           </>
                         ) : (
                           "—"

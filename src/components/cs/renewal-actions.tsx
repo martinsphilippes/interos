@@ -2,14 +2,16 @@
 
 import * as React from "react";
 import { useRouter } from "next/navigation";
-import { CalendarPlus, Handshake, RefreshCw, XCircle } from "lucide-react";
+import { CalendarPlus, Handshake, MoreHorizontal, RefreshCw, XCircle } from "lucide-react";
 import { createRenewal, markRenewalLost, renewContract, startNegotiation } from "@/server/cs/actions";
 import type { ContractReadjustment, Renewal } from "@/domain/types";
 import { READJUSTMENT_TYPE_LABELS } from "@/domain/contract-snapshot";
 import { indexSelectOptions, type ReadjustmentIndexOption } from "@/domain/readjustment";
 import { formatCurrency, formatDate } from "@/lib/format";
+import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { FormField } from "@/components/ui/form-field";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
@@ -30,6 +32,11 @@ const ALL_RENEWAL_ACTIONS: RenewalActionCapabilities = { negotiate: true, renew:
 
 export interface RenewalActionsProps {
   capabilities?: RenewalActionCapabilities;
+  /**
+   * Versão da tabela: "Renovar" à vista e as demais ações (negociar, perder) no menu "Mais ações", para a coluna
+   * fixa de ações caber sem quebrar a linha em três botões empilhados.
+   */
+  compact?: boolean;
   renewalId: string;
   status: Renewal["status"];
   tradeName: string;
@@ -45,7 +52,7 @@ type RenewalReadjustmentChoice = ContractReadjustment["type"] | "contrato";
 const READJUSTMENT_CHOICES: { value: RenewalReadjustmentChoice; label: string }[] = [{ value: "contrato", label: "Conforme o contrato" }, ...(Object.keys(READJUSTMENT_TYPE_LABELS) as ContractReadjustment["type"][]).map((t) => ({ value: t, label: READJUSTMENT_TYPE_LABELS[t] }))];
 
 /** Ações de uma renovação aberta: iniciar negociação, renovar (novo prazo no contrato) ou perder (abre o churn). */
-export function RenewalActions({ renewalId, status, tradeName, contractNumber, dueDate, mrr, indices = [], capabilities = ALL_RENEWAL_ACTIONS }: RenewalActionsProps) {
+export function RenewalActions({ renewalId, status, tradeName, contractNumber, dueDate, mrr, indices = [], capabilities = ALL_RENEWAL_ACTIONS, compact }: RenewalActionsProps) {
   const router = useRouter();
   const { pending, run } = useCsAction();
   const [dialog, setDialog] = React.useState<"renovar" | "perder" | null>(null);
@@ -78,23 +85,59 @@ export function RenewalActions({ renewalId, status, tradeName, contractNumber, d
     if (ok) setDialog(null);
   };
 
+  const canNegotiate = status === "aguardando" && capabilities.negotiate;
+  const negotiate = () => run(() => startNegotiation({ renewalId }), "Negociação iniciada · tarefa criada");
+
   return (
-    <div className="flex flex-wrap items-center justify-end gap-1">
-      {status === "aguardando" && capabilities.negotiate ? (
-        <Button size="sm" variant="outline" loading={pending && dialog === null} onClick={() => run(() => startNegotiation({ renewalId }), "Negociação iniciada · tarefa criada")} className="min-h-[44px] md:min-h-0">
-          <Handshake /> Negociar
-        </Button>
-      ) : null}
-      {capabilities.renew ? (
-        <Button size="sm" variant="primary" onClick={() => setDialog("renovar")} className="min-h-[44px] md:min-h-0">
-          <RefreshCw /> Renovar
-        </Button>
-      ) : null}
-      {capabilities.lose ? (
-        <Button size="sm" variant="ghost" onClick={() => setDialog("perder")} className="min-h-[44px] text-danger-fg md:min-h-0">
-          <XCircle /> Perder
-        </Button>
-      ) : null}
+    <div className={cn("flex items-center justify-end gap-1", compact ? "flex-nowrap" : "flex-wrap")}>
+      {compact ? (
+        <>
+          {capabilities.renew ? (
+            <Button size="sm" variant="primary" onClick={() => setDialog("renovar")} className="min-h-[44px] md:min-h-0">
+              <RefreshCw /> Renovar
+            </Button>
+          ) : null}
+          {canNegotiate || capabilities.lose ? (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button size="icon" variant="outline" className="size-11 shrink-0 md:size-8" loading={pending && dialog === null} aria-label={`Mais ações da renovação de ${tradeName}`} title="Mais ações">
+                  {pending && dialog === null ? null : <MoreHorizontal />}
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="min-w-[200px]">
+                {canNegotiate ? (
+                  <DropdownMenuItem onSelect={negotiate}>
+                    <Handshake /> Iniciar negociação
+                  </DropdownMenuItem>
+                ) : null}
+                {capabilities.lose ? (
+                  <DropdownMenuItem onSelect={() => setDialog("perder")} className="text-danger-fg">
+                    <XCircle /> Registrar perda
+                  </DropdownMenuItem>
+                ) : null}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          ) : null}
+        </>
+      ) : (
+        <>
+          {canNegotiate ? (
+            <Button size="sm" variant="outline" loading={pending && dialog === null} onClick={negotiate} className="min-h-[44px] md:min-h-0">
+              <Handshake /> Negociar
+            </Button>
+          ) : null}
+          {capabilities.renew ? (
+            <Button size="sm" variant="primary" onClick={() => setDialog("renovar")} className="min-h-[44px] md:min-h-0">
+              <RefreshCw /> Renovar
+            </Button>
+          ) : null}
+          {capabilities.lose ? (
+            <Button size="sm" variant="ghost" onClick={() => setDialog("perder")} className="min-h-[44px] text-danger-fg md:min-h-0">
+              <XCircle /> Perder
+            </Button>
+          ) : null}
+        </>
+      )}
 
       <Dialog open={dialog === "renovar"} onOpenChange={(o) => !pending && setDialog(o ? "renovar" : null)}>
         <DialogContent size="sm">
