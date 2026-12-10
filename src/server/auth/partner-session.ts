@@ -116,12 +116,12 @@ export const getCurrentPartner = cache(async (): Promise<PartnerContext | null> 
 
 /**
  * Senha provisória (definida pela Intercert) ainda pendente: as páginas vão para /portal-contador/criar-senha sem
- * rodar (requirePortalScreen), o layout só mostra "Crie sua senha", as ações recusam tudo menos criar a senha ou seguir
+ * rodar (requirePortalScreen), o layout só mostra "Sua senha de acesso", as ações recusam tudo menos criar a senha ou seguir
  * com a provisória (requirePortalPermission) e as APIs recusam tudo (requirePortalApiPermission). Ver
  * src/domain/partners/password.ts.
  */
 const PASSWORD_KEY: PortalPermissionKey = "contador.perfil.senha";
-const CREATE_PASSWORD_FIRST = "Crie sua senha para continuar.";
+const CREATE_PASSWORD_FIRST = "Escolha sua senha de acesso para continuar.";
 
 /** Exige sessão válida do parceiro; sem ela, o login (o proxy apaga os cookies inválidos). */
 export async function requirePartner(): Promise<PartnerContext> {

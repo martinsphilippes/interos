@@ -121,7 +121,7 @@ async function enterPartner(identity: VerifiedIdentity, body: SessionBody, start
   await activateInvitedMemberships(partner, choices);
   // Senha definida agora pelo link de e-mail (tela de nova senha): a troca obrigatória da senha provisória não vale mais.
   if (viaEmailLink && body.revokeOtherSessions) {
-    // Falha aqui não impede a entrada: a tela "Crie sua senha" só volta a aparecer.
+    // Falha aqui não impede a entrada: a tela "Sua senha de acesso" só volta a aparecer.
     await clearPasswordChangeAfterEmailLink(partner).catch((error: unknown) => console.warn("[auth] falha ao desligar a troca obrigatória do parceiro", error));
   }
   await createPartnerSession(partner.id, choice.office.id, { via: "auth", remember: body.remember, issuedAtMs: startedMs });

@@ -142,7 +142,7 @@ export interface PartnerUser extends BaseEntity {
   /** Último escritório usado: a próxima entrada começa nele se o vínculo continuar ativo. */
   lastOfficeId?: string;
   /**
-   * Senha provisória definida pela Intercert ainda pendente: o portal só mostra "Crie sua senha" e recusa as demais
+   * Senha provisória definida pela Intercert ainda pendente: o portal só mostra "Sua senha de acesso" e recusa as demais
    * ações até a pessoa criar a dela ou seguir com a provisória (src/domain/partners/password.ts).
    */
   mustChangePassword?: boolean;
