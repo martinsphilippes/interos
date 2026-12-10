@@ -1,4 +1,5 @@
 import { isValidCpf } from "@/domain/documents";
+import { billingHasBoleto } from "@/domain/billing-emission";
 import { z } from "zod";
 import type { Billing, Contract } from "@/domain/types";
 
@@ -402,10 +403,17 @@ export const BOLETO_FILTER_LABELS: Record<BoletoFilter, string> = { sem_boleto: 
 
 /** Situação do boleto de uma cobrança para badge/filtro: sem boleto · emitido · pago. */
 export function boletoState(b: Pick<Billing, "status" | "boleto" | "pix" | "paymentUrl" | "externalId">): BoletoFilter {
-  const issued = Boolean(b.boleto?.linhaDigitavel || b.boleto?.nossoNumero || b.boleto?.pdfUrl || b.boleto?.codigoBarras || b.pix?.copiaECola || b.paymentUrl || b.externalId);
-  if (!issued) return "sem_boleto";
+  if (!billingHasBoleto(b)) return "sem_boleto";
   return b.status === "paga" ? "pago" : "emitido";
 }
+
+/** «Liberar nova emissão»: quem libera conferiu no Net Empresa que o boleto em dúvida NÃO existe. */
+/** «Emitir no banco»: fora da emissão agendada (antiga "aguardando emissão manual"), exige `confirmed` (Net Empresa conferido). */
+export const emitBillingAtBankSchema = z.object({ billingId: id("Cobrança"), confirmed: z.boolean().optional() });
+export const releaseBankEmissionSchema = z.object({
+  billingId: id("Cobrança"),
+  confirmed: z.literal(true, { message: "Confirme que conferiu no Net Empresa e o boleto não existe" }),
+});
 
 export const cancelBillingSchema = z.object({ billingId: id("Cobrança"), reason: z.string().trim().min(3, "Informe o motivo do cancelamento").max(300, "Motivo muito longo") });
 

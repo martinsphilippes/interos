@@ -47,6 +47,11 @@ export interface BankCollectionSettings {
   chargesFromDays: number;
   /** Dias após o vencimento para a baixa automática (decurso de prazo); 0 = o que estiver no contrato. */
   writeOffDays: number;
+  /**
+   * Dias antes do vencimento em que o INTEROS registra o boleto no banco (2b-2c); sem o campo (dados salvos antes),
+   * 20 — decisão do titular em 09/12/2026. Maior que o 1º lembrete da régua (padrão 15 dias antes).
+   */
+  emissionLeadDays?: number;
   updatedAt: string;
   updatedById: string;
   updatedByName: string;

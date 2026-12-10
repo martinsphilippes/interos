@@ -1,0 +1,480 @@
+import "server-only";
+/**
+ * Emissão do boleto no banco a partir da cobrança já gravada (Bradesco 2b-2c; regras puras em
+ * src/domain/billing-emission.ts). Sem provedor de cobrança conectado nada daqui fala com o banco: a varredura é
+ * ignorada e a ação recusa.
+ *
+ * - `emitBillingAtBank`: reserva a cobrança numa transação (uma emissão por vez), chama `createCharge` do provedor
+ *   FORA da transação e grava o resultado numa segunda transação, que relê a cobrança — cancelada ou paga durante a
+ *   emissão vira pendência "pedir a baixa do boleto no banco". Recusa (nada registrado) fica em `emissionError`;
+ *   dúvida (não se sabe se registrou) trava a cobrança até alguém conferir no Net Empresa.
+ * - `runBankEmissions` (varredura `emissao_boletos`): reservas velhas viram dúvida; cobranças "emissao_agendada" que
+ *   entraram na janela (vencimento − N dias) vão ao banco, as mais urgentes primeiro, até o prazo da rodada; as que
+ *   venceram sem boleto voltam para "aguardando emissão manual".
+ * - `releaseBankEmission`: depois de conferir no Net Empresa que o boleto NÃO existe, libera nova emissão.
+ */
+import { docdb, FieldValue } from "@/server/docdb";
+import { col, getById, list, ORG_ID, txGetOwn } from "@/server/db";
+import { emitEvent } from "@/server/events";
+import { notify } from "@/server/notifications";
+import { getDepartmentManager } from "@/server/workflow/service";
+import { billingProviderConnected, ChargeUncertainError, getBillingProvider, type ChargeResult } from "@/server/integrations/billing-provider";
+import {
+  billingHasBoleto,
+  claimIsFresh,
+  claimIsStale,
+  DEFAULT_EMISSION_LEAD_DAYS,
+  EMISSION_IN_PROGRESS,
+  emissionBlocker,
+  emissionDateKey,
+  messageKey,
+  normalizeEmissionLeadDays,
+  retryDue,
+  type EmissionMode,
+} from "@/domain/billing-emission";
+import { COLLECTIONS, type Billing, type BillingChargeStatus, type Client, type Contract, type UserRef } from "@/domain/types";
+import { dateKey, formatCurrency, formatDate } from "@/lib/format";
+import { billingLabel } from "./billing-message";
+import { SYSTEM_ACTOR } from "./billing";
+
+const BILLING = COLLECTIONS.billing;
+/**
+ * A rodada recebe o prazo (`deadline`: 45 s depois do início das varreduras). Uma emissão leva ~35 s no pior caso comum
+ * (token 15 s + registro 20 s; uma recusa de acesso refaz o pedido e pode passar disso), então a última começa 25 s
+ * antes do prazo. A rota do cron e as telas do Financeiro que rodam a varredura têm 300 s: a emissão que começou
+ * termina — cortada no meio, viraria dúvida.
+ */
+const LAST_START_BEFORE_DEADLINE_MS = 25_000;
+/** Emissões simultâneas na varredura (gentil com o banco; ~60 por rodada diária no tempo do cron). */
+const SWEEP_CONCURRENCY = 3;
+/** Campos da tentativa que somem quando o banco responde (com sucesso ou com os dados a conferir). */
+const ATTEMPT_FIELDS = ["emissionClaimedAt", "emissionError", "emissionErrorAt", "emissionUncertain", "emissionUncertainAt"] as const;
+
+/**
+ * Situação de uma cobrança nova: nada vai ao provedor na geração. Com ele conectado, a cobrança nasce
+ * "emissao_agendada" (o boleto vai ao banco N dias antes do vencimento); sem ele, "aguardando emissão manual".
+ */
+export function initialChargeStatus(): BillingChargeStatus {
+  return billingProviderConnected() ? "emissao_agendada" : "aguardando_emissao_manual";
+}
+
+/** Dias antes do vencimento em que o boleto vai ao banco (do provedor; sem ele ou com erro, 20). */
+export async function getEmissionLeadDays(): Promise<number> {
+  const provider = getBillingProvider();
+  if (!provider.emissionLeadDays) return DEFAULT_EMISSION_LEAD_DAYS;
+  try {
+    return normalizeEmissionLeadDays(await provider.emissionLeadDays());
+  } catch {
+    return DEFAULT_EMISSION_LEAD_DAYS;
+  }
+}
+
+export type EmissionOutcome =
+  /** Boleto registrado e conferido. */
+  | { kind: "emitido"; billingId: string; message: string; warnings: string[] }
+  /** O banco registrou, mas há o que conferir antes de enviar (diferenças, ou cobrança cancelada/paga no meio). */
+  | { kind: "a_conferir"; billingId: string; message: string; problems: string[] }
+  /** O banco recusou: nada foi registrado. */
+  | { kind: "recusado"; billingId: string; message: string }
+  /** Não se sabe se registrou: travada até conferir no Net Empresa. */
+  | { kind: "duvida"; billingId: string; message: string }
+  /** Não foi ao banco (não pode emitir agora, ou outra emissão em andamento). */
+  | { kind: "bloqueado"; billingId: string; message: string };
+
+const toBilling = (id: string, data: unknown) => ({ ...(data as Omit<Billing, "id">), id }) as Billing;
+const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error)).slice(0, 1000);
+
+/** FieldValue.delete() para cada campo presente (nunca passar por stripUndefined: viraria objeto comum). */
+function deletes(current: Billing, keys: readonly string[]): Record<string, FieldValue> {
+  const out: Record<string, FieldValue> = {};
+  for (const k of keys) if ((current as unknown as Record<string, unknown>)[k] !== undefined) out[k] = FieldValue.delete();
+  return out;
+}
+
+/** Relê a cobrança numa transação e grava o patch que `decide` devolver (null = nada a gravar). */
+async function patchInTx<R>(billingId: string, decide: (current: Billing) => { patch: Record<string, unknown> | null; result: R }): Promise<R | null> {
+  const ref = col(BILLING).doc(billingId);
+  return docdb.runTransaction(async (tx) => {
+    const snap = await txGetOwn(tx, ref);
+    if (!snap) return null;
+    const { patch, result } = decide(toBilling(billingId, snap.data()));
+    if (patch) tx.update(ref, patch);
+    return result;
+  });
+}
+
+/** "Mensalidade 3 do contrato CT-2026-0001 · vence 10/01/2027 · R$ 290,00" — para achar o boleto no Net Empresa. */
+function billingRef(b: Billing, contract: Contract | null): string {
+  return `${billingLabel(b)}${contract ? ` do contrato ${contract.number}` : ""} · vence ${formatDate(b.dueDate)} · ${formatCurrency(b.amount)}`;
+}
+
+function staleMessage(b: Billing, contract: Contract | null): string {
+  return `A tentativa de registrar o boleto no banco parou no meio: não dá para saber se ele foi registrado. Confira no Net Empresa (${billingRef(b, contract)}) antes de emitir de novo.`;
+}
+
+/** Patch da reserva velha: vira dúvida (em qualquer situação da cobrança — cancelada no meio também pode ter boleto). */
+function stalePatch(current: Billing, message: string, at: string): Record<string, unknown> {
+  return {
+    emissionUncertain: true,
+    emissionUncertainAt: at,
+    emissionError: message,
+    emissionErrorAt: at,
+    ...(current.status === "aberta" || current.status === "vencida" ? { chargeStatus: "desconhecido" } : {}),
+    emissionClaimedAt: FieldValue.delete(),
+    updatedAt: at,
+  };
+}
+
+/** Gestor do Financeiro e responsável financeiro do contrato. */
+async function notifyFinance(billing: Billing, contract: Contract | null, input: { title: string; body: string; key: string; kind?: "atencao" | "critica" }): Promise<void> {
+  const manager = await getDepartmentManager("financeiro");
+  const userIds = [manager?.id, contract?.ownerId].filter((id): id is string => Boolean(id));
+  if (userIds.length === 0) return;
+  await notify({ userIds, kind: input.kind ?? "atencao", title: input.title, body: input.body, href: `/financeiro/cobrancas?cliente=${billing.clientId}`, entity: { type: "billing", id: billing.id }, key: input.key });
+}
+
+async function recordDoubt(billing: Billing, contract: Contract | null, message: string, actor: UserRef): Promise<void> {
+  await emitEvent({
+    type: "note.added",
+    actor,
+    clientId: billing.clientId,
+    entity: { type: "billing", id: billing.id },
+    title: `Emissão do boleto em dúvida: ${billingLabel(billing)}${contract ? ` do contrato ${contract.number}` : ""}`,
+    description: message,
+    department: "financeiro",
+    payload: { billingId: billing.id, contractId: billing.contractId, emission: "duvida" },
+    timeline: false,
+  });
+  await notifyFinance(billing, contract, { title: `Boleto em dúvida: ${billingLabel(billing)}${contract ? ` · ${contract.number}` : ""}`, body: message, key: `emissao_duvida_${billing.id}_${messageKey(message)}`, kind: "critica" });
+}
+
+/**
+ * Registra no banco o boleto da cobrança. `automatica` (varredura): só cobranças "emissao_agendada"; `manual` (botão
+ * «Emitir no banco»): também as antigas "aguardando emissão manual", com `confirmedNoBoleto` (conferiu no Net Empresa
+ * que não há boleto). Nunca lança pelo resultado do banco: devolve o desfecho (erro de banco de dados propaga — a
+ * reserva fica e vira dúvida depois de 5 minutos, nunca boleto em dobro).
+ */
+export async function emitBillingAtBank(billingId: string, actor: UserRef, options: { mode: EmissionMode; now?: Date; confirmedNoBoleto?: boolean }): Promise<EmissionOutcome> {
+  const blocked = (message: string): EmissionOutcome => ({ kind: "bloqueado", billingId, message });
+  if (!billingProviderConnected()) return blocked("Nenhum provedor de cobrança conectado: emita o boleto no banco e registre-o com «Registrar boleto»");
+  const now = options.now ?? new Date();
+  const at = now.toISOString();
+  const nowMs = now.getTime();
+  const billing = await getById<Billing>(BILLING, billingId);
+  if (!billing) return blocked("Cobrança não encontrada");
+  const [client, contract] = await Promise.all([getById<Client>(COLLECTIONS.clients, billing.clientId), getById<Contract>(COLLECTIONS.contracts, billing.contractId)]);
+  if (!client) return blocked("Cliente da cobrança não encontrado");
+
+  // 1. Reserva (transação): uma emissão por vez; reserva velha vira dúvida.
+  type Claim = { ok: true; current: Billing } | { ok: false; stale: boolean; message: string; current: Billing };
+  const claim = await patchInTx<Claim>(billingId, (current) => {
+    if (claimIsStale(current.emissionClaimedAt, nowMs)) {
+      const message = staleMessage(current, contract);
+      return { patch: stalePatch(current, message, at), result: { ok: false, stale: true, message, current } };
+    }
+    const blocker = emissionBlocker(current, { today: dateKey(now), dueKey: dateKey(current.dueDate), nowMs, mode: options.mode, confirmedNoBoleto: options.confirmedNoBoleto });
+    if (blocker) return { patch: null, result: { ok: false, stale: false, message: blocker, current } };
+    return { patch: { emissionClaimedAt: at, updatedAt: at }, result: { ok: true, current } };
+  });
+  if (!claim) return blocked("Cobrança não encontrada");
+  if (!claim.ok) {
+    if (claim.stale) {
+      await recordDoubt(claim.current, contract, claim.message, actor);
+      return { kind: "duvida", billingId, message: claim.message };
+    }
+    return blocked(claim.message);
+  }
+
+  // 2. Banco (fora da transação).
+  let charge: ChargeResult;
+  try {
+    charge = await getBillingProvider().createCharge(claim.current, client);
+  } catch (error) {
+    const message = errorText(error);
+    if (error instanceof ChargeUncertainError) {
+      await patchInTx(billingId, (current) => ({
+        patch: {
+          emissionUncertain: true,
+          emissionUncertainAt: at,
+          emissionError: message,
+          emissionErrorAt: at,
+          ...(current.status === "aberta" || current.status === "vencida" ? { chargeStatus: "desconhecido" } : {}),
+          ...deletes(current, ["emissionClaimedAt"]),
+          updatedAt: new Date().toISOString(),
+        },
+        result: true,
+      }));
+      await recordDoubt(claim.current, contract, message, actor);
+      return { kind: "duvida", billingId, message };
+    }
+    // Recusa: nada foi registrado no banco. Aviso uma vez por mensagem (a varredura tenta de novo no dia seguinte).
+    const previous = claim.current.emissionError;
+    await patchInTx(billingId, (current) => ({ patch: { emissionError: message, emissionErrorAt: at, ...deletes(current, ["emissionClaimedAt"]), updatedAt: new Date().toISOString() }, result: true }));
+    if (previous !== message) {
+      await emitEvent({
+        type: "note.added",
+        actor,
+        clientId: billing.clientId,
+        entity: { type: "billing", id: billingId },
+        title: `O banco recusou o boleto: ${billingLabel(billing)}${contract ? ` do contrato ${contract.number}` : ""}`,
+        description: `${message}${options.mode === "automatica" ? " · a emissão automática tenta de novo amanhã; corrigido o motivo, «Emitir no banco» tenta na hora" : ""}`,
+        department: "financeiro",
+        payload: { billingId, contractId: billing.contractId, emission: "recusado", mode: options.mode },
+        timeline: false,
+      });
+      if (options.mode === "automatica") {
+        await notifyFinance(billing, contract, { title: `Banco recusou o boleto: ${billingLabel(billing)}${contract ? ` · ${contract.number}` : ""}`, body: message, key: `emissao_recusa_${billingId}_${messageKey(message)}` });
+      }
+    }
+    return { kind: "recusado", billingId, message: `O banco recusou o boleto: ${message}` };
+  }
+
+  // 3. Resultado (transação): relê a cobrança — cancelada ou paga no meio da emissão pede a baixa do boleto no banco.
+  const written = await patchInTx(billingId, (current) => {
+    const interrupted = current.status === "cancelada" || current.status === "paga" ? current.status : null;
+    const problems = [...(charge.problems ?? [])];
+    if (interrupted) {
+      problems.push(
+        `A cobrança foi ${interrupted} enquanto o boleto era registrado no banco: peça a baixa do boleto${charge.externalId ? ` (nosso número ${charge.externalId})` : ""} no Net Empresa para o cliente não pagar de novo.`,
+      );
+    }
+    const chargeStatus: BillingChargeStatus | undefined = interrupted ? current.chargeStatus : problems.length > 0 ? "desconhecido" : current.status === "vencida" && charge.status === "pendente" ? "vencido" : charge.status;
+    const set: Record<string, unknown> = {
+      provider: charge.provider,
+      externalId: charge.externalId,
+      chargeStatus,
+      paymentUrl: charge.paymentUrl,
+      boleto: charge.boleto,
+      pix: charge.pix,
+      emissionProblems: problems.length > 0 ? problems : undefined,
+      emissionWarnings: charge.warnings && charge.warnings.length > 0 ? charge.warnings : undefined,
+    };
+    const patch: Record<string, unknown> = { ...deletes(current, ATTEMPT_FIELDS), updatedAt: new Date().toISOString() };
+    for (const [k, v] of Object.entries(set)) {
+      if (v !== undefined) patch[k] = v;
+      else if ((current as unknown as Record<string, unknown>)[k] !== undefined && (k === "emissionProblems" || k === "emissionWarnings")) patch[k] = FieldValue.delete();
+    }
+    return { patch, result: { problems, interrupted } };
+  });
+  const problems = written?.problems ?? charge.problems ?? [];
+  const warnings = charge.warnings ?? [];
+  const where = `${billingLabel(billing)}${contract ? ` do contrato ${contract.number}` : ""}`;
+  if (problems.length > 0) {
+    const body = `${problems.join(" · ")}${charge.instructions ? ` · ${charge.instructions}` : ""}`;
+    await emitEvent({
+      type: "note.added",
+      actor,
+      clientId: billing.clientId,
+      entity: { type: "billing", id: billingId },
+      title: `Boleto registrado no banco, mas a conferir: ${where}`,
+      description: body,
+      department: "financeiro",
+      payload: { billingId, contractId: billing.contractId, emission: "a_conferir", provider: charge.provider, externalId: charge.externalId ?? null, mode: options.mode },
+      timeline: false,
+    });
+    await notifyFinance(billing, contract, { title: `Boleto a conferir: ${billingLabel(billing)}${contract ? ` · ${contract.number}` : ""}`, body, key: `emissao_conferir_${billingId}_${messageKey(body)}`, kind: "critica" });
+    return { kind: "a_conferir", billingId, message: "O banco registrou o boleto, mas há o que conferir antes de enviar ao cliente", problems };
+  }
+  await emitEvent({
+    type: "billing.updated",
+    actor,
+    clientId: billing.clientId,
+    entity: { type: "billing", id: billingId },
+    title: `Boleto registrado no banco: ${billingLabel(billing)} de ${formatCurrency(billing.amount)}`,
+    description: [
+      charge.boleto?.banco ? `banco ${charge.boleto.banco}` : null,
+      charge.boleto?.nossoNumero ? `nosso número ${charge.boleto.nossoNumero}` : null,
+      contract ? `contrato ${contract.number}` : null,
+      `vence ${formatDate(billing.dueDate)}`,
+      charge.pix?.copiaECola ? "com PIX" : null,
+      options.mode === "automatica" ? "emissão automática" : "«Emitir no banco»",
+      ...warnings,
+    ]
+      .filter(Boolean)
+      .join(" · "),
+    department: "financeiro",
+    payload: { billingId, contractId: billing.contractId, emission: "emitido", provider: charge.provider, externalId: charge.externalId ?? null, mode: options.mode },
+  });
+  return { kind: "emitido", billingId, message: `Boleto registrado no banco${charge.boleto?.nossoNumero ? ` (nosso número ${charge.boleto.nossoNumero})` : ""}`, warnings };
+}
+
+// ---------------------------------------------------------------------------
+// Varredura `emissao_boletos`
+// ---------------------------------------------------------------------------
+
+export interface BankEmissionRunResult {
+  skipped: boolean;
+  reason?: string;
+  leadDays: number;
+  /** Agendadas, ainda fora da janela. */
+  scheduled: number;
+  /** Na janela nesta rodada. */
+  due: number;
+  emitted: number;
+  toReview: number;
+  refused: number;
+  uncertain: number;
+  /** Recusadas hoje: tentam de novo amanhã. */
+  waitingRetry: number;
+  /** Venceram sem boleto: voltaram para "aguardando emissão manual". */
+  expired: number;
+  /** Reservas velhas (tentativa que morreu no meio) que viraram dúvida. */
+  staleClaims: number;
+  /** Emissão em andamento por outra rodada ou pelo botão. */
+  inProgress: number;
+  /** Ficaram para a próxima rodada (prazo da rodada). */
+  leftForNextRun: number;
+  errors: string[];
+}
+
+/** Roda `fn` em até `size` itens ao mesmo tempo, enquanto `canStart()`; devolve quantos não começaram. */
+async function inPool<T>(items: readonly T[], size: number, fn: (item: T) => Promise<void>, canStart: () => boolean): Promise<number> {
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length && canStart()) {
+      const item = items[next++];
+      await fn(item);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(size, items.length) }, worker));
+  return items.length - next;
+}
+
+export async function runBankEmissions(now: Date = new Date(), options: { deadline?: number } = {}): Promise<BankEmissionRunResult> {
+  const result: BankEmissionRunResult = { skipped: false, leadDays: DEFAULT_EMISSION_LEAD_DAYS, scheduled: 0, due: 0, emitted: 0, toReview: 0, refused: 0, uncertain: 0, waitingRetry: 0, expired: 0, staleClaims: 0, inProgress: 0, leftForNextRun: 0, errors: [] };
+  if (!billingProviderConnected()) return { ...result, skipped: true, reason: "provedor de cobrança não conectado" };
+  result.leadDays = await getEmissionLeadDays();
+  const today = dateKey(now);
+  const nowMs = now.getTime();
+  const at = now.toISOString();
+
+  // 1. Reservas velhas: a tentativa morreu no meio e pode ter registrado o boleto — dúvida, em qualquer situação.
+  const claimed = await col(BILLING).where("organizationId", "==", ORG_ID).where("emissionClaimedAt", ">", "").get();
+  for (const b of claimed.docs.map((d) => toBilling(d.id, d.data()))) {
+    if (!claimIsStale(b.emissionClaimedAt, nowMs)) continue;
+    try {
+      const contract = await getById<Contract>(COLLECTIONS.contracts, b.contractId);
+      const message = staleMessage(b, contract);
+      const marked = await patchInTx(b.id, (current) => (claimIsStale(current.emissionClaimedAt, nowMs) ? { patch: stalePatch(current, message, at), result: true } : { patch: null, result: false }));
+      if (marked) {
+        result.staleClaims += 1;
+        await recordDoubt(b, contract, message, SYSTEM_ACTOR);
+      }
+    } catch (error) {
+      result.errors.push(`${b.id}: ${errorText(error)}`);
+    }
+  }
+
+  // 2. Agendadas: janela, vencidas sem boleto, recusas de hoje.
+  const candidates: { billing: Billing; dueKey: string }[] = [];
+  for (const b of await list<Billing>(BILLING, { where: [["chargeStatus", "==", "emissao_agendada"]] })) {
+    if (b.status !== "aberta" && b.status !== "vencida") continue;
+    if (billingHasBoleto(b)) continue;
+    if (b.emissionUncertain) {
+      result.uncertain += 1;
+      continue;
+    }
+    if (b.emissionClaimedAt) {
+      if (claimIsFresh(b.emissionClaimedAt, nowMs)) result.inProgress += 1;
+      continue;
+    }
+    const dueKey = dateKey(b.dueDate);
+    if (dueKey < today) {
+      try {
+        const expired = await patchInTx(b.id, (current) =>
+          current.chargeStatus === "emissao_agendada" && !current.emissionClaimedAt && !billingHasBoleto(current) ? { patch: { chargeStatus: "aguardando_emissao_manual", updatedAt: at }, result: true } : { patch: null, result: false },
+        );
+        if (expired) {
+          result.expired += 1;
+          const contract = await getById<Contract>(COLLECTIONS.contracts, b.contractId);
+          const body = `A cobrança venceu em ${formatDate(b.dueDate)} sem o boleto registrado no banco${b.emissionError ? ` (última recusa do banco: ${b.emissionError})` : ""}. Combine o pagamento com o cliente; se emitir um boleto à mão no Net Empresa, registre-o com «Registrar boleto».`;
+          await emitEvent({
+            type: "note.added",
+            actor: SYSTEM_ACTOR,
+            clientId: b.clientId,
+            entity: { type: "billing", id: b.id },
+            title: `Venceu sem boleto no banco: ${billingLabel(b)}${contract ? ` do contrato ${contract.number}` : ""}`,
+            description: body,
+            department: "financeiro",
+            payload: { billingId: b.id, contractId: b.contractId, emission: "vencida_sem_boleto" },
+            timeline: false,
+          });
+          await notifyFinance(b, contract, { title: `Venceu sem boleto: ${billingLabel(b)}${contract ? ` · ${contract.number}` : ""}`, body, key: `emissao_vencida_${b.id}` });
+        }
+      } catch (error) {
+        result.errors.push(`${b.id}: ${errorText(error)}`);
+      }
+      continue;
+    }
+    if (emissionDateKey(dueKey, result.leadDays) > today) {
+      result.scheduled += 1;
+      continue;
+    }
+    if (!retryDue(b, today, dateKey)) {
+      result.waitingRetry += 1;
+      continue;
+    }
+    candidates.push({ billing: b, dueKey });
+  }
+
+  // 3. Emissão: mais urgentes primeiro, sem começar uma tentativa que não cabe no prazo da rodada.
+  candidates.sort((x, y) => x.dueKey.localeCompare(y.dueKey) || x.billing.id.localeCompare(y.billing.id));
+  result.due = candidates.length;
+  const canStart = () => options.deadline === undefined || Date.now() <= options.deadline - LAST_START_BEFORE_DEADLINE_MS;
+  result.leftForNextRun = await inPool(
+    candidates,
+    SWEEP_CONCURRENCY,
+    async ({ billing }) => {
+      try {
+        const out = await emitBillingAtBank(billing.id, SYSTEM_ACTOR, { mode: "automatica" });
+        if (out.kind === "emitido") result.emitted += 1;
+        else if (out.kind === "a_conferir") result.toReview += 1;
+        else if (out.kind === "recusado") result.refused += 1;
+        else if (out.kind === "duvida") result.uncertain += 1;
+        else if (out.message === EMISSION_IN_PROGRESS) result.inProgress += 1;
+      } catch (error) {
+        result.errors.push(`${billing.id}: ${errorText(error)}`);
+      }
+    },
+    canStart,
+  );
+  return result;
+}
+
+// ---------------------------------------------------------------------------
+// Dúvida resolvida: o boleto NÃO existe no banco
+// ---------------------------------------------------------------------------
+
+/**
+ * Libera nova emissão de uma cobrança em dúvida, depois de conferir no Net Empresa que o boleto NÃO existe (se
+ * existir, o caminho é «Registrar boleto»). Volta para "emissao_agendada" (ou "aguardando emissão manual", se o
+ * vencimento já passou).
+ */
+export async function releaseBankEmission(billingId: string, actor: UserRef, now: Date = new Date()): Promise<Billing> {
+  const at = now.toISOString();
+  const today = dateKey(now);
+  type Release = { error: string } | { before: Billing; chargeStatus: BillingChargeStatus };
+  const out = await patchInTx<Release>(billingId, (current) => {
+    if (current.status !== "aberta" && current.status !== "vencida") return { patch: null, result: { error: "Só cobranças em aberto voltam para a emissão no banco" } };
+    if (claimIsFresh(current.emissionClaimedAt, now.getTime())) return { patch: null, result: { error: EMISSION_IN_PROGRESS } };
+    if (!current.emissionUncertain && !current.emissionClaimedAt) return { patch: null, result: { error: "Esta cobrança não está com a emissão em dúvida" } };
+    if (billingHasBoleto(current)) return { patch: null, result: { error: "Esta cobrança já tem boleto" } };
+    const chargeStatus: BillingChargeStatus = dateKey(current.dueDate) >= today ? "emissao_agendada" : "aguardando_emissao_manual";
+    return { patch: { ...deletes(current, ATTEMPT_FIELDS), chargeStatus, updatedAt: at }, result: { before: current, chargeStatus } };
+  });
+  if (!out) throw new Error("Cobrança não encontrada");
+  if ("error" in out) throw new Error(out.error);
+  const contract = await getById<Contract>(COLLECTIONS.contracts, out.before.contractId);
+  await emitEvent({
+    type: "billing.updated",
+    actor,
+    clientId: out.before.clientId,
+    entity: { type: "billing", id: billingId },
+    title: `Emissão no banco liberada: ${billingLabel(out.before)}${contract ? ` do contrato ${contract.number}` : ""}`,
+    description: `${actor.name} conferiu no Net Empresa que o boleto não existe · ${out.chargeStatus === "emissao_agendada" ? "volta para a emissão automática" : "o vencimento passou: registre o boleto à mão"}`,
+    department: "financeiro",
+    payload: { billingId, contractId: out.before.contractId, emission: "liberada", previousError: out.before.emissionError ?? null },
+    timeline: false,
+  });
+  return { ...out.before, chargeStatus: out.chargeStatus, emissionUncertain: undefined, emissionUncertainAt: undefined, emissionError: undefined, emissionErrorAt: undefined, emissionClaimedAt: undefined };
+}

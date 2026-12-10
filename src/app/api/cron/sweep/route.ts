@@ -10,7 +10,13 @@ import { runSweeps } from "@/server/automations/scheduler";
  * varredura ou IDs de regra agendada).
  */
 export const dynamic = "force-dynamic";
-export const maxDuration = 60;
+/**
+ * 300 s (o mesmo da rota de documentos do cliente): as varreduras pesadas param de começar trabalho 45 s depois do
+ * início (RUN_DEADLINE_MS, em src/server/automations/scheduler.ts), mas a emissão de boleto no banco que já começou
+ * precisa terminar — cortada no meio, vira "em dúvida" e exige conferir no Net Empresa (src/server/finance/bank-emission.ts)
+ * — e as varreduras seguintes ainda precisam rodar.
+ */
+export const maxDuration = 300;
 
 const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]", "::1"]);
 

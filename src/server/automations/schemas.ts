@@ -74,6 +74,7 @@ export const SWEEP_KEYS = [
   "contratos_alertas",
   "comissoes",
   "conciliacao_bancaria",
+  "emissao_boletos",
   "regua_cobranca",
   "cobrancas_recorrentes",
   "contas_recorrentes",
@@ -117,6 +118,12 @@ export const SWEEP_DEFINITIONS: Record<SweepKey, { label: string; description: s
     description:
       "Financeiro: com o provedor de cobrança conectado, consulta o status das cobranças abertas/vencidas emitidas nele e dá baixa pelo caminho único (origem conciliação, deduplicada). Sem provedor conectado a varredura é ignorada — nunca inventa pagamento.",
     schedule: "diaria",
+  },
+  emissao_boletos: {
+    label: "Emissão de boletos no banco",
+    description:
+      "Financeiro: com o provedor de cobrança conectado, registra no banco o boleto das cobranças agendadas que entraram na janela de emissão (padrão: 20 dias antes do vencimento), as mais urgentes primeiro — antes da régua, para o lembrete já levar o boleto. Uma emissão por vez por cobrança (nunca boleto em dobro); emissão sem resposta clara fica em dúvida até alguém conferir no Net Empresa; recusa do banco tenta de novo no dia seguinte. Sem provedor conectado a varredura é ignorada.",
+    schedule: "horaria",
   },
   regua_cobranca: {
     label: "Régua de cobrança",

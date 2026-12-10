@@ -1167,8 +1167,11 @@ export interface ContractAmendment extends BaseEntity {
   implementationNoticeProductIds?: string[];
 }
 
-/** Situação da cobrança no provedor (ou no controle manual do boleto). */
-export type BillingChargeStatus = "aguardando_emissao_manual" | "pendente" | "pago" | "vencido" | "cancelado" | "desconhecido";
+/**
+ * Situação da cobrança no provedor (ou no controle manual do boleto). "emissao_agendada": com o provedor conectado, o
+ * boleto vai ao banco N dias antes do vencimento (src/domain/billing-emission.ts).
+ */
+export type BillingChargeStatus = "aguardando_emissao_manual" | "emissao_agendada" | "pendente" | "pago" | "vencido" | "cancelado" | "desconhecido";
 
 /** Origem da baixa: registro manual do Financeiro, webhook do provedor ou conciliação (varredura). */
 export type PaymentSource = "manual" | "provedor" | "conciliacao";
@@ -1229,6 +1232,19 @@ export interface Billing extends BaseEntity {
   partialPaidAmount?: number;
   partialPaidAt?: string;
   reversedPayments?: BillingReversedPayment[];
+  // Emissão no banco (Bradesco 2b-2c, src/domain/billing-emission.ts) — só com o provedor de cobrança conectado.
+  /** Reserva da emissão em andamento (uma por vez: evita boleto em dobro); some quando a tentativa termina. */
+  emissionClaimedAt?: string;
+  /** Última recusa do banco (nada foi registrado lá); a varredura tenta de novo no dia seguinte. */
+  emissionError?: string;
+  emissionErrorAt?: string;
+  /** Não se sabe se o boleto foi registrado: nada é reenviado até alguém conferir no Net Empresa. */
+  emissionUncertain?: boolean;
+  emissionUncertainAt?: string;
+  /** O banco registrou o boleto, mas a conferência do INTEROS achou diferenças: não enviar antes de conferir. */
+  emissionProblems?: string[];
+  /** Avisos da emissão que não impedem o uso (ex.: boleto sem QR Code Pix). */
+  emissionWarnings?: string[];
   // Cancelamento (etapa 6B, D29) — opcionais: cobranças canceladas antes não têm.
   cancelledAt?: string;
   cancelledBy?: string;

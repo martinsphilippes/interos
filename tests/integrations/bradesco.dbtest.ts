@@ -256,7 +256,7 @@ describe("Bradesco: contrato de cobrança e boleto de teste (parte 2b-1)", () =>
     await expect(issueBradescoTestBoleto(ADMIN, new Date(), { cobrancaDeps: fakeDeps, register: async () => REGISTRATION })).rejects.toThrow("só é emitido em homologação");
     expect((await getBradescoAdminSummary()).readiness.find((i) => i.key === "dados_cobranca")?.status).toBe("pendente");
 
-    const bad: [Partial<typeof CONTRACT>, string][] = [
+    const bad: [Partial<typeof CONTRACT> & { emissionLeadDays?: number }, string][] = [
       [{ beneficiaryDocument: "33.416.079/0001-96" }, "CNPJ (ou CPF) do beneficiário inválido"],
       [{ agency: "12345" }, "Agência com até 4 dígitos"],
       [{ account: "" }, "Conta de cobrança com até 7 dígitos"],
@@ -266,11 +266,17 @@ describe("Bradesco: contrato de cobrança e boleto de teste (parte 2b-1)", () =>
       [{ interestMonthPct: 11 }, "Juros entre 0% e 10% ao mês"],
       [{ chargesFromDays: 0 }, "Encargos a partir de 1 a 30 dias"],
       [{ writeOffDays: 400 }, "Baixa automática entre 0"],
+      [{ emissionLeadDays: 0 }, "Registro no banco entre 1 e 60 dias antes do vencimento"],
+      [{ emissionLeadDays: 61 }, "Registro no banco entre 1 e 60 dias antes do vencimento"],
+      [{ emissionLeadDays: 2.5 }, "Registro no banco entre 1 e 60 dias antes do vencimento"],
     ];
     for (const [over, message] of bad) await expect(saveBradescoCollectionSettings({ ...CONTRACT, ...over }, ADMIN)).rejects.toThrow(message);
 
     const saved = await saveBradescoCollectionSettings(CONTRACT, ADMIN);
-    expect(saved).toMatchObject({ beneficiaryDocument: "33416079000195", agency: "0386", account: "0041000", wallet: 9, species: 4, finePct: 2, interestMonthPct: 1, updatedById: ADMIN.id });
+    // Sem o prazo informado, vale a decisão do titular (09/12/2026): registrar no banco 20 dias antes do vencimento.
+    expect(saved).toMatchObject({ beneficiaryDocument: "33416079000195", agency: "0386", account: "0041000", wallet: 9, species: 4, finePct: 2, interestMonthPct: 1, emissionLeadDays: 20, updatedById: ADMIN.id });
+    expect((await saveBradescoCollectionSettings({ ...CONTRACT, emissionLeadDays: 25 }, ADMIN)).emissionLeadDays).toBe(25);
+    await saveBradescoCollectionSettings(CONTRACT, ADMIN);
     const doc = await getById<BankIntegration>(COLLECTIONS.bankIntegrations, "bradesco__producao");
     expect(doc?.collection?.agency).toBe("0386");
     const summary = await getBradescoAdminSummary();

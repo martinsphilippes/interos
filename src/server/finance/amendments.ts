@@ -35,9 +35,10 @@ import { addCompetence, addDaysKey, addMonthsClamped, coveredAnniversaries, form
 import { BusinessError } from "@/server/auth/error-classes";
 import { readjustmentBaseDate } from "./readjustment-base";
 import { getReadjustmentIndexMap, normalizeReadjustment } from "@/server/finance-registry/indices";
-import { billingDocId, dayInMonth, dueIso, lastRecurringBilling, recurringStep, round2, todayKey } from "./billing";
+import { dayInMonth, dueIso, lastRecurringBilling, recurringStep, round2, todayKey } from "./billing";
 import type { AmendmentInput, AmendmentSignatureInput } from "./schemas";
-import { addContractDocument, billingCancellationPatch, cancelChargeAtProvider, createBillingWithDeterministicId, generateNextBillings, loadContract, providerChargeFields, syncClientProductsFromContract } from "./service";
+import { addContractDocument, billingCancellationPatch, cancelChargeAtProvider, createBillingWithDeterministicId, generateNextBillings, loadContract, syncClientProductsFromContract } from "./service";
+import { initialChargeStatus } from "./bank-emission";
 
 const APPLICABLE_STATUSES: readonly Contract["status"][] = ["assinado", "aguardando_pagamento", "pago", "liberado", "pendencia"];
 
@@ -682,8 +683,8 @@ export async function rebuildFutureBillings(contract: Contract, previous: Contra
   const providerNotes: string[] = [];
   const { amount: monthlyAmount } = recurringStep(contract);
   const recurringChanged = monthlyAmount !== recurringStep(previous).amount || contract.paymentMethod !== previous.paymentMethod || contract.recurrence !== previous.recurrence;
-  const client = await getById<Client>(COLLECTIONS.clients, contract.clientId);
-  const providerErrors: string[] = [];
+  // Nada vai ao provedor na geração (2b-2c): com ele conectado, o boleto é registrado N dias antes do vencimento.
+  const chargeStatus = initialChargeStatus();
   if (recurringChanged) {
     const targets = all
       .filter((b) => b.type === "mensalidade" && b.status === "aberta" && dateKey(b.dueDate) >= today && (b.competence >= fromComp || (leadFrom !== null && dateKey(b.dueDate) >= leadFrom)))
@@ -695,9 +696,7 @@ export async function rebuildFutureBillings(contract: Contract, previous: Contra
       cancelled.push(b.id);
       if (monthlyAmount <= 0 || contract.recurrence === "unico") continue;
       const draft = { clientId: contract.clientId, contractId: contract.id, type: "mensalidade" as const, competence: b.competence, installment: b.installment, amount: monthlyAmount, dueDate: b.dueDate, status: "aberta" as const, method: contract.paymentMethod ?? b.method ?? "boleto" };
-      const id = billingDocId(contract.id, "mensalidade", b.installment ?? 1);
-      const fields = client ? await providerChargeFields({ ...draft, organizationId: contract.organizationId, createdAt: stamp, updatedAt: stamp }, id, client, providerErrors) : { chargeStatus: "aguardando_emissao_manual" };
-      const r = await createBillingWithDeterministicId(contract.id, draft, { ...fields, createdBy: actor.id });
+      const r = await createBillingWithDeterministicId(contract.id, draft, { chargeStatus, createdBy: actor.id });
       if (r.created) created.push(r.billing);
     }
   }
@@ -714,9 +713,7 @@ export async function rebuildFutureBillings(contract: Contract, previous: Contra
     if (delta <= 0) continue;
     const n = all.filter((b) => b.type === type && b.status !== "cancelada").reduce((max, b) => Math.max(max, b.installment ?? 1), 0) + 1;
     const draft = { clientId: contract.clientId, contractId: contract.id, type, competence: dateKey(nextDue).slice(0, 7), installment: n, amount: delta, dueDate: nextDue, status: "aberta" as const, method: contract.paymentMethod ?? "boleto" };
-    const id = billingDocId(contract.id, type, n);
-    const fields = client ? await providerChargeFields({ ...draft, organizationId: contract.organizationId, createdAt: stamp, updatedAt: stamp }, id, client, providerErrors) : { chargeStatus: "aguardando_emissao_manual" };
-    const r = await createBillingWithDeterministicId(contract.id, draft, { ...fields, createdBy: actor.id });
+    const r = await createBillingWithDeterministicId(contract.id, draft, { chargeStatus, createdBy: actor.id });
     if (r.created) created.push(r.billing);
   }
   if (options.emit !== false && (cancelled.length > 0 || created.length > 0)) {
@@ -727,7 +724,7 @@ export async function rebuildFutureBillings(contract: Contract, previous: Contra
       clientId: contract.clientId,
       entity: { type: "contract", id: contract.id },
       title: `Cobranças do contrato ${contract.number} refeitas pelo aditivo ${amendment.number}`,
-      description: [cancelled.length > 0 ? `${cancelled.length} mensalidade(s) em aberto cancelada(s) a partir de ${fromLabel}` : null, created.length > 0 ? `${created.length} cobrança(s) gerada(s) com os novos valores (mesma numeração) · total ${formatCurrency(total)}` : null, providerNotes.length > 0 ? providerNotes.join(" · ") : null, providerErrors.length > 0 ? `falhas no provedor: ${providerErrors.join(" · ")}` : null].filter(Boolean).join(" · "),
+      description: [cancelled.length > 0 ? `${cancelled.length} mensalidade(s) em aberto cancelada(s) a partir de ${fromLabel}` : null, created.length > 0 ? `${created.length} cobrança(s) gerada(s) com os novos valores (mesma numeração) · total ${formatCurrency(total)}` : null, providerNotes.length > 0 ? providerNotes.join(" · ") : null].filter(Boolean).join(" · "),
       department: "financeiro",
       payload: { contractId: contract.id, amendmentId: amendment.id, amendmentNumber: amendment.number, cancelledBillingIds: cancelled, billingIds: created.map((b) => b.id), total, reason: `Aditivo ${amendment.number}: ${amendment.reason}`, source: "aditivo" },
     });

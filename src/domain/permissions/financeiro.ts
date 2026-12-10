@@ -592,6 +592,16 @@ export const FINANCEIRO = {
           sensitive: true,
         },
         {
+          key: "financeiro.cobrancas.boleto.emitir",
+          label: "Emitir o boleto no banco e liberar nova emissão de boleto em dúvida",
+          verb: "emitir",
+          // Bradesco 2b-2c: «Emitir no banco» registra o boleto pela API (só com o provedor de cobrança conectado);
+          // «Liberar nova emissão» destrava a cobrança em dúvida depois de conferir no Net Empresa.
+          rule: { any: [{ manager: true }, { role: "financeiro" }, { department: "financeiro" }] },
+          guards: ["src/server/finance/actions.ts#emitBillingAtBankAction", "src/server/finance/actions.ts#releaseBankEmissionAction"],
+          sensitive: true,
+        },
+        {
           key: "financeiro.cobrancas.boleto.enviar",
           label: "Enviar boleto / 2ª via ao cliente",
           verb: "enviar",

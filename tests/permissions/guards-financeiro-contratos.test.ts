@@ -42,6 +42,13 @@ vi.mock("@/server/db", () => {
   return { ORG_ID: "intercert", nowIso: () => "2026-09-30T12:00:00.000Z", list, getById, getManyByIds, create: fail, update: fail, remove: fail, batchSet: fail, newId: () => "novo", stripUndefined: <T>(v: T) => v, counterId: () => "c", clearCollection: fail };
 });
 
+// Provedor de cobrança: desconectado por padrão (como no CI); o teste da emissão no banco liga e desliga.
+const provider = vi.hoisted(() => ({ connected: false }));
+vi.mock("@/server/integrations/billing-provider", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/server/integrations/billing-provider")>()),
+  billingProviderConnected: () => provider.connected,
+}));
+
 const { analyzeAccess } = await import("../../scripts/check-access/analyze");
 const access = await import("@/server/finance/access");
 const redact = await import("@/server/finance/redact");
@@ -78,8 +85,8 @@ describe("actions do Financeiro: a primeira chave exigida é a dona no catálogo
   const owners = new Map<string, string>();
   for (const s of SCREENS) for (const a of s.actions) for (const g of a.guards) if (g.startsWith(`${ACTIONS_FILE}#`)) owners.set(g.split("#")[1].split("?")[0], a.key);
 
-  it("todas as 35 funções exportadas têm dono e o exigem antes de qualquer leitura", () => {
-    expect(functions.length).toBe(35);
+  it("todas as 37 funções exportadas têm dono e o exigem antes de qualquer leitura", () => {
+    expect(functions.length).toBe(37);
     for (const fn of functions) {
       const first = fn.body.match(/requirePermission\("([^"]+)"\)/);
       expect(first?.[1], fn.name).toBe(owners.get(fn.name));
@@ -118,11 +125,29 @@ describe("capacidades padrão ≡ comportamento anterior", () => {
       const caps = access.financeCapabilities(asCurrentUser(u));
       const { view, signatureView, amendmentsView, readjustView, pendenciesView, documentsView, historyView, releaseWithPendency, ...contractOps } = caps.contracts;
       const { view: billingView, boletoView, ...billingOps } = caps.billings;
-      for (const [k, v] of Object.entries({ ...contractOps, ...billingOps })) expect(v, `${label(u)} ${k}`).toBe(operates(u));
+      for (const [k, v] of Object.entries({ ...contractOps, ...billingOps })) {
+        // bankEmit (emitir no banco) é ação nova da 2b-2c-1 e depende do provedor: teste próprio abaixo.
+        if (k !== "bankEmit") expect(v, `${label(u)} ${k}`).toBe(operates(u));
+      }
       // Liberar com pendência: antes, isManager (com o botão só para quem opera).
       expect(releaseWithPendency, label(u)).toBe(operates(u) && isManager(u));
       // Visualização e seções: todos com o módulo (antes: só o módulo).
       for (const [k, v] of Object.entries({ view, signatureView, amendmentsView, readjustView, pendenciesView, documentsView, historyView, billingView, boletoView })) expect(v, `${label(u)} ${k}`).toBe(inModule(u));
+    }
+  });
+
+  it("emitir no banco: só com o provedor de cobrança conectado; aí, por padrão, quem opera (como criar boleto)", () => {
+    try {
+      for (const connected of [false, true]) {
+        provider.connected = connected;
+        for (const u of ALL_USERS) {
+          const caps = access.financeCapabilities(asCurrentUser(u));
+          expect(caps.billings.bankEmit, `${label(u)} conectado=${connected}`).toBe(connected && operates(u));
+          expect(caps.billings.bankEmit, label(u)).toBe(connected && caps.billings.boletoCreate);
+        }
+      }
+    } finally {
+      provider.connected = false;
     }
   });
 
