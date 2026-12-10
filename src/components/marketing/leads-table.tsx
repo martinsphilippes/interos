@@ -82,8 +82,9 @@ export function LeadsTable({ items, filtered }: { items: LeadListItem[]; filtere
     <div className="flex flex-col gap-3">
       {/*
        * Colunas por tamanho: lead (com os alertas embaixo do nome), score, status e próxima ação sempre; responsável a
-       * partir de lg (iPad deitado); origem/campanha e último contato a partir de xl. A coluna do lead tem largura
-       * mínima: sem ela o nome quebrava em 2 linhas e o contato em 4 no iPad deitado.
+       * partir de lg (iPad deitado); origem/campanha e último contato a partir de xl (antes disso, em linhas menores na
+       * célula do lead). A coluna do lead tem largura mínima: sem ela o nome quebrava em 2 linhas e o contato em 4 no
+       * iPad deitado.
        */}
       <Card className="hidden overflow-hidden md:block">
         <Table>
@@ -114,8 +115,10 @@ export function LeadsTable({ items, filtered }: { items: LeadListItem[]; filtere
                     <ContactLine place={[lead.company, lead.city]} phone={lead.phone} email={lead.email} />
                     <span className="text-xs text-muted xl:hidden">
                       {lead.originName}
+                      {lead.campaignName ? ` · ${lead.campaignName}` : null}
                       <span className="lg:hidden">{lead.ownerName ? ` · ${lead.ownerName.split(" ")[0]}` : " · sem responsável"}</span>
                     </span>
+                    <span className="text-xs text-muted xl:hidden">Último contato: {lead.lastContactAt ? <RelativeTime value={lead.lastContactAt} /> : "nunca"}</span>
                   </button>
                   <Flags lead={lead} className="mt-1" />
                 </TableCell>

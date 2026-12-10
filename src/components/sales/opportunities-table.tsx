@@ -24,6 +24,14 @@ export interface OpportunitiesTableProps {
 
 const PAGE_SIZE = 25;
 
+/** `ownerName` chega assim do servidor quando o vendedor não existe mais (src/server/sales/queries.ts). */
+const NO_SELLER = "Sem vendedor";
+
+/** Primeiro nome do vendedor; sem vendedor de verdade, o texto inteiro ("Sem vendedor", e não "Sem"). */
+function sellerFirstName(name: string): string {
+  return name === NO_SELLER ? name : name.split(" ")[0];
+}
+
 /** Tabela completa com filtros/ordenação na URL; vira cards no celular. Clique abre o drawer. */
 export function OpportunitiesTable({ rows, stages, sellers, products, currentUserId, competence }: OpportunitiesTableProps) {
   const { searchParams, navigate } = useSalesUrl();
@@ -50,9 +58,10 @@ export function OpportunitiesTable({ rows, stages, sellers, products, currentUse
       ) : (
         <>
           {/*
-           * Colunas por tamanho: cliente, etapa, mensal e próxima ação sempre (a adesão desce para baixo do mensal e o
-           * vendedor para a linha do título até caberem como colunas); vendedor com nome a partir de lg (iPad deitado);
-           * adesão e última atividade a partir de xl.
+           * Colunas por tamanho: cliente, etapa, mensal e próxima ação sempre (a adesão desce para baixo do mensal, o
+           * vendedor para uma linha própria embaixo do título e a última atividade para baixo da etapa até caberem como
+           * colunas); vendedor com nome a partir de lg (iPad deitado); adesão e última atividade a partir de xl. A próxima
+           * ação fica por último por estar sempre visível: o recuo da borda (last:pr-4) nunca cai numa coluna escondida.
            */}
           <div className="hidden overflow-hidden rounded-lg border border-border bg-surface md:block">
             <Table>
@@ -62,9 +71,9 @@ export function OpportunitiesTable({ rows, stages, sellers, products, currentUse
                   <TableHead>Etapa</TableHead>
                   <TableHead className="text-right">Mensal</TableHead>
                   <TableHead className="hidden text-right xl:table-cell">Adesão</TableHead>
-                  <TableHead>Próxima ação</TableHead>
                   <TableHead className="hidden lg:table-cell">Vendedor</TableHead>
                   <TableHead className="hidden xl:table-cell">Atividade</TableHead>
+                  <TableHead>Próxima ação</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -79,31 +88,36 @@ export function OpportunitiesTable({ rows, stages, sellers, products, currentUse
                         </span>
                         <ProposalIcon status={r.proposalStatus} />
                       </div>
-                      <p className="line-clamp-1 text-xs text-muted">
+                      <p className="line-clamp-1 text-xs text-muted" title={r.title}>
                         {r.title}
-                        <span className="lg:hidden"> · {r.ownerName.split(" ")[0]}</span>
+                      </p>
+                      <p className="line-clamp-1 text-xs text-muted lg:hidden" title={r.ownerName}>
+                        {r.ownerName === NO_SELLER ? NO_SELLER : `Vendedor: ${sellerFirstName(r.ownerName)}`}
                       </p>
                     </TableCell>
                     <TableCell>
                       <StageBadge stage={r.stage} label={stageLabel(r.stage)} />
                       {r.stalled ? <span className="ml-1.5 text-xs font-medium text-warning-fg">parada</span> : null}
+                      <span className="mt-0.5 block whitespace-nowrap text-xs text-muted xl:hidden">
+                        Atividade <RelativeTime value={r.lastActivityAt} />
+                      </span>
                     </TableCell>
                     <TableCell className="whitespace-nowrap text-right tabular-nums">
                       {formatCurrency(r.monthlyTotal)}
                       {r.setupTotal > 0 ? <span className="block text-xs text-muted xl:hidden">+ {formatCurrency(r.setupTotal)} adesão</span> : null}
                     </TableCell>
                     <TableCell className="hidden whitespace-nowrap text-right tabular-nums xl:table-cell">{formatCurrency(r.setupTotal)}</TableCell>
-                    <TableCell className="min-w-[150px] max-w-[240px]">
-                      <NextActionLabel opp={r} stacked />
-                    </TableCell>
                     <TableCell className="hidden lg:table-cell">
                       <span className="inline-flex items-center gap-2 whitespace-nowrap" title={r.ownerName}>
                         <Avatar name={r.ownerName} src={r.ownerAvatarUrl} size="xs" />
-                        <span className="text-sm">{r.ownerName.split(" ")[0]}</span>
+                        <span className="text-sm">{sellerFirstName(r.ownerName)}</span>
                       </span>
                     </TableCell>
                     <TableCell className="hidden whitespace-nowrap text-xs text-muted xl:table-cell">
                       <RelativeTime value={r.lastActivityAt} />
+                    </TableCell>
+                    <TableCell className="min-w-[150px] max-w-[240px]">
+                      <NextActionLabel opp={r} stacked />
                     </TableCell>
                   </TableRow>
                 ))}

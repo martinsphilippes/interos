@@ -17,6 +17,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { toast } from "@/components/ui/toast";
 import { useCanSeeFn } from "@/components/auth/access-provider";
 import { formatCurrency, formatDate, formatNumber, formatPercent } from "@/lib/format";
+import { cn } from "@/lib/utils";
 import { saveCampaign } from "@/server/marketing/actions";
 import { CampaignStatusBadge } from "./lead-badges";
 import { CAMPAIGN_CHANNELS, CAMPAIGN_STATUS_LABELS, campaignChannelLabel, leadsHref, type CampaignRow, type UserOption } from "./marketing-model";
@@ -30,14 +31,22 @@ function Period({ c }: { c: CampaignRow }) {
   );
 }
 
-function Spend({ c }: { c: CampaignRow }) {
+/** Gasto sobre o orçamento: amarelo acima de 85% e vermelho quando estoura (cor da barra e, sem ela, do texto). */
+function spendStatus(c: CampaignRow) {
   const pct = c.budget > 0 ? (c.spent / c.budget) * 100 : 0;
+  return { pct, tone: pct > 100 ? "danger" : pct > 85 ? "warning" : "secondary" } as const;
+}
+
+const SPEND_TEXT = { danger: "font-medium text-danger-fg", warning: "text-warning-fg", secondary: "text-muted" } as const;
+
+function Spend({ c }: { c: CampaignRow }) {
+  const { pct, tone } = spendStatus(c);
   return (
     <div className="flex min-w-[140px] flex-col gap-1">
       <span className="text-sm tabular-nums">
         {formatCurrency(c.spent)} <span className="text-xs text-muted">de {formatCurrency(c.budget)}</span>
       </span>
-      <Progress value={pct} size="sm" tone={pct > 100 ? "danger" : pct > 85 ? "warning" : "secondary"} />
+      <Progress value={pct} size="sm" tone={tone} />
     </div>
   );
 }
@@ -106,7 +115,7 @@ export function CampaignsView({ campaigns, editing, users, canEdit, canCreate = 
                       <span className="block text-xs text-muted xl:hidden">
                         <Period c={c} />
                       </span>
-                      <span className="block text-xs text-muted tabular-nums lg:hidden">
+                      <span className={cn("block text-xs tabular-nums lg:hidden", SPEND_TEXT[spendStatus(c).tone])}>
                         Gasto {formatCurrency(c.spent)} de {formatCurrency(c.budget)}
                       </span>
                     </TableCell>

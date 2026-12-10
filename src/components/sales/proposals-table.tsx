@@ -92,7 +92,8 @@ export function ProposalsTable({ rows }: { rows: ProposalRow[] }) {
         <>
           {/*
            * Colunas por tamanho: número, cliente, status, mensal e validade sempre; adesão a partir de lg (antes disso
-           * fica embaixo do mensal) e vendedor a partir de xl (antes disso vai na linha da oportunidade).
+           * fica embaixo do mensal) e vendedor a partir de xl (antes disso, numa linha própria na célula do cliente). A
+           * validade fica por último por estar sempre visível: o recuo da borda (last:pr-4) nunca cai numa coluna escondida.
            */}
           <div className="hidden overflow-hidden rounded-lg border border-border bg-surface md:block">
             <Table>
@@ -100,11 +101,11 @@ export function ProposalsTable({ rows }: { rows: ProposalRow[] }) {
                 <TableRow>
                   <TableHead>Número</TableHead>
                   <TableHead>Cliente / oportunidade</TableHead>
+                  <TableHead className="hidden xl:table-cell">Vendedor</TableHead>
                   <TableHead>Status</TableHead>
                   <TableHead className="text-right">Mensal</TableHead>
                   <TableHead className="hidden text-right lg:table-cell">Adesão</TableHead>
                   <TableHead>Validade</TableHead>
-                  <TableHead className="hidden xl:table-cell">Vendedor</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -118,11 +119,14 @@ export function ProposalsTable({ rows }: { rows: ProposalRow[] }) {
                       <p className="line-clamp-1 font-medium" title={r.clientName}>
                         {r.clientName}
                       </p>
-                      <p className="line-clamp-1 text-xs text-muted">
+                      <p className="line-clamp-1 text-xs text-muted" title={r.opportunityTitle}>
                         {r.opportunityTitle}
-                        <span className="xl:hidden"> · {r.ownerName.split(" ")[0]}</span>
+                      </p>
+                      <p className="line-clamp-1 text-xs text-muted xl:hidden" title={r.ownerName}>
+                        Vendedor: {r.ownerName}
                       </p>
                     </TableCell>
+                    <TableCell className="hidden whitespace-nowrap text-sm xl:table-cell">{r.ownerName}</TableCell>
                     <TableCell>
                       <ProposalStatusBadge status={r.effectiveStatus} />
                     </TableCell>
@@ -132,7 +136,6 @@ export function ProposalsTable({ rows }: { rows: ProposalRow[] }) {
                     </TableCell>
                     <TableCell className="hidden whitespace-nowrap text-right tabular-nums lg:table-cell">{formatCurrency(r.setupTotal)}</TableCell>
                     <TableCell className="whitespace-nowrap text-sm">{formatDate(r.validUntil)}</TableCell>
-                    <TableCell className="hidden whitespace-nowrap text-sm xl:table-cell">{r.ownerName}</TableCell>
                   </TableRow>
                 ))}
               </TableBody>

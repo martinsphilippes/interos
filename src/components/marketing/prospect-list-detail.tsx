@@ -217,9 +217,10 @@ export function ProspectListDetailView({ detail, options, autoImport }: { detail
       ) : (
         <>
           {/*
-           * Colunas por tamanho: contato, status, próxima ação e o menu (fixo à direita) sempre; tentativas e responsável
-           * viram linhas menores nas células de status e de contato até caberem como colunas (lg/xl); o resultado
-           * aparece a partir de lg (iPad deitado).
+           * Colunas por tamanho: contato, status, próxima ação e o menu (fixo à direita) sempre; até caberem como colunas,
+           * as tentativas viram uma linha menor na célula de status (colunas em xl) e o responsável e o resultado, linhas na
+           * célula de contato (colunas a partir de lg, iPad deitado). A próxima ação vem depois das colunas que somem: sem o
+           * menu, ela é a última e o recuo da borda e o contorno da linha selecionada nunca caem numa célula escondida.
            */}
           <Card className="hidden overflow-hidden md:block">
             <Table stickyEnd={hasRowActions}>
@@ -234,9 +235,9 @@ export function ProspectListDetailView({ detail, options, autoImport }: { detail
                   <TableHead>Status</TableHead>
                   <TableHead className="hidden text-right xl:table-cell">Tentativas</TableHead>
                   <TableHead className="hidden xl:table-cell">Última tentativa</TableHead>
-                  <TableHead>Próxima ação</TableHead>
                   <TableHead className="hidden lg:table-cell">Resultado</TableHead>
                   <TableHead className="hidden lg:table-cell">Responsável</TableHead>
+                  <TableHead>Próxima ação</TableHead>
                   {hasRowActions ? (
                     <TableHead sticky="end">
                       <span className="sr-only">Ações</span>
@@ -256,6 +257,11 @@ export function ProspectListDetailView({ detail, options, autoImport }: { detail
                       <span className="block font-medium">{p.name}</span>
                       <ContactLine place={[p.company !== p.name ? p.company : null, p.city]} phone={p.phone} email={p.email} />
                       <span className="block text-xs text-muted lg:hidden">Responsável: {p.ownerName ?? "—"}</span>
+                      {p.result ? (
+                        <span className="line-clamp-2 text-xs text-muted lg:hidden" title={p.result}>
+                          Resultado: {p.result}
+                        </span>
+                      ) : null}
                       <span className="flex gap-2 lg:hidden">{conversionLinks(p)}</span>
                     </TableCell>
                     <TableCell>
@@ -272,12 +278,12 @@ export function ProspectListDetailView({ detail, options, autoImport }: { detail
                     </TableCell>
                     <TableCell className="hidden text-right tabular-nums xl:table-cell">{p.attempts}</TableCell>
                     <TableCell className="hidden whitespace-nowrap text-sm text-muted xl:table-cell">{p.lastAttemptAt ? <RelativeTime value={p.lastAttemptAt} /> : "—"}</TableCell>
-                    <TableCell className="whitespace-nowrap text-sm tabular-nums">{p.nextActionAt ? <span className={p.overdue ? "font-medium text-danger-fg" : undefined}>{formatDateTime(p.nextActionAt)}</span> : <span className="text-muted-light">—</span>}</TableCell>
                     <TableCell className="hidden max-w-[220px] text-sm lg:table-cell">
                       <span className="line-clamp-2">{p.result ?? <span className="text-muted-light">—</span>}</span>
                       {conversionLinks(p)}
                     </TableCell>
                     <TableCell className="hidden text-sm lg:table-cell">{p.ownerName ?? <span className="text-muted-light">—</span>}</TableCell>
+                    <TableCell className="whitespace-nowrap text-sm tabular-nums">{p.nextActionAt ? <span className={p.overdue ? "font-medium text-danger-fg" : undefined}>{formatDateTime(p.nextActionAt)}</span> : <span className="text-muted-light">—</span>}</TableCell>
                     {hasRowActions ? (
                       <TableCell sticky="end" className="text-right">
                         {actionsMenu(p)}

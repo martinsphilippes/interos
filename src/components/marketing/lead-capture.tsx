@@ -72,8 +72,9 @@ export function LeadCapture({ sources, leads, sellers, channels = { whatsapp: fa
         {chips.length === 0 ? (
           <p className="text-sm text-muted">Nenhum lead captado no período.</p>
         ) : (
-          // Faixa que rola de lado: borda esmaecida quando há mais canais e o canal ativo sempre à vista.
-          <ScrollRow className="-mx-1 gap-2 px-1 pb-1">
+          // Faixa que rola de lado: borda esmaecida quando há mais canais e o canal ativo sempre à vista; barra fina para
+          // quem usa mouse sem trackpad alcançar os canais de fora.
+          <ScrollRow scrollbar="thin" className="-mx-1 gap-2 px-1 pb-1">
             {chips.map((s) => {
               const active = origin === s.key;
               return (

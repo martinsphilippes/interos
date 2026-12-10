@@ -19,9 +19,8 @@ export const AGENDA_KIND_LABELS: Record<AgendaItem["kind"], string> = { visita: 
 
 function Item({ item, compact }: { item: AgendaItem; compact?: boolean }) {
   const className = cn(
+    // O ícone do tipo fica em todos os tamanhos (também nas 7 colunas da semana): sem ele o tipo seria só a cor da borda.
     "flex min-w-0 items-start gap-1.5 rounded-md border border-border border-l-[3px] bg-surface px-2 py-1.5 text-xs shadow-card transition-colors [&_svg]:mt-0.5 [&_svg]:size-3.5 [&_svg]:shrink-0 [&_svg]:text-muted",
-    // Semana em 7 colunas (~150px cada): sem o ícone do tipo, que a cor da borda e a dica já indicam, sobra espaço ao título.
-    !compact && "@min-[64rem]:[&>svg]:hidden",
     item.href && "hover:bg-surface-hover",
     KIND_TONE[item.kind],
     item.done && "opacity-60",
@@ -92,7 +91,8 @@ export function AgendaView({ data, today }: { data: AgendaData; today: string })
                     </span>
                   </p>
                 ) : (
-                  <div className="grid min-w-0 flex-1 grid-cols-1 gap-1.5 @min-[40rem]:grid-cols-2 @min-[64rem]:grid-cols-1">
+                  // Nas 7 colunas, content-start: sem ele os itens esticavam até a altura do dia mais cheio da semana.
+                  <div className="grid min-w-0 flex-1 grid-cols-1 gap-1.5 @min-[40rem]:grid-cols-2 @min-[64rem]:grid-cols-1 @min-[64rem]:content-start">
                     {items.map((i) => (
                       <Item key={i.id} item={i} />
                     ))}
