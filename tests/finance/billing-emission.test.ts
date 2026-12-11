@@ -111,6 +111,15 @@ describe("situação no badge", () => {
     expect(bankEmissionState(open({ chargeStatus: "aguardando_emissao_manual" }), NOW)).toBeNull();
   });
 
+  it("a baixar (2b-2c-2d-2): cancelada ou paga no meio da emissão, com o boleto vivo no banco", () => {
+    const leftover = { externalId: "12345678901", emissionProblems: ["A cobrança foi cancelada enquanto o boleto era registrado no banco"] };
+    expect(bankEmissionState({ ...open({ status: "cancelada" }), ...leftover }, NOW)).toBe("a_baixar");
+    expect(bankEmissionState({ ...open({ status: "paga", chargeStatus: "pago" }), ...leftover }, NOW)).toBe("a_baixar");
+    // Sem o nosso número (nada registrado) ou já baixado (sem a marca): nada a acrescentar.
+    expect(bankEmissionState({ ...open({ status: "cancelada" }), emissionProblems: leftover.emissionProblems }, NOW)).toBeNull();
+    expect(bankEmissionState(open({ status: "cancelada", externalId: "12345678901" }), NOW)).toBeNull();
+  });
+
   it("boleto: qualquer dado do boleto/PIX ou id no provedor", () => {
     expect(billingHasBoleto({})).toBe(false);
     expect(billingHasBoleto({ boleto: { banco: "Bradesco" } })).toBe(false);

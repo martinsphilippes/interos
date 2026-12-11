@@ -65,6 +65,7 @@ import {
   registerPaymentSchema,
   releaseBankEmissionSchema,
   adoptBankBoletoSchema,
+  writeOffBankBoletoSchema,
   emitBillingAtBankSchema,
   releaseSchema,
   resolvePendencySchema,
@@ -81,8 +82,8 @@ import {
   zodMessage,
 } from "./schemas";
 import { assertAmendmentAccess, assertBillingAccess, assertContractAccess, assertOpportunityContractAccess, canSeeContractValues } from "./access";
-import { emitBillingAtBank, releaseBankEmission, type EmissionOutcome } from "./bank-emission";
-import { adoptBankBoletoAndCheck, checkBankPayment, type AdoptBoletoResult, type BankCheckResult } from "./bank-payments";
+import { emitBillingAtBank, releaseBankEmission, writeOffBankBoleto, type EmissionOutcome, type WrittenOffBoleto } from "./bank-emission";
+import { adoptBankBoletoAndCheck, checkBankPayment, recheckBankBoletoAndCheck, type AdoptBoletoResult, type BankCheckResult, type RecheckBoletoResult } from "./bank-payments";
 
 type Failure = { ok: false; error: string };
 
@@ -517,6 +518,40 @@ export async function adoptBankBoletoAction(input: unknown): Promise<ActionResul
     return { ok: true, data: { kind: out.kind, message: out.message, details: out.warnings, ...(out.divergent ? { divergent: true } : {}) } };
   } catch (error) {
     return fail(error, "Não foi possível ligar o boleto à cobrança");
+  }
+}
+
+/**
+ * «Conferir de novo» (boleto a conferir, 2b-2c-2d-2): refaz a conferência do boleto no banco — passou, ele fica
+ * liberado para envio; pago, a baixa sai na hora. Continuar com diferenças volta como sucesso (a tela mostra quais).
+ */
+export async function recheckBankBoletoAction(input: unknown): Promise<ActionResult<RecheckBoletoResult>> {
+  try {
+    const user = await requirePermission("financeiro.cobrancas.boleto.emitir");
+    const { billingId } = billingIdSchema.parse(input);
+    const billing = await assertBillingAccess(user, billingId);
+    const out = await recheckBankBoletoAndCheck(billingId, actorOf(user));
+    revalidateFinance(billing.clientId, billing.contractId);
+    return { ok: true, data: out };
+  } catch (error) {
+    return fail(error, "Não foi possível conferir o boleto no banco");
+  }
+}
+
+/**
+ * «Baixar no banco» (boleto a conferir, inclusive o da cobrança cancelada ou paga no meio da emissão): pede a baixa do
+ * boleto ao banco. A cobrança em aberto fica sem boleto, esperando «Emitir no banco» (decisão D-c, 10/12/2026).
+ */
+export async function writeOffBankBoletoAction(input: unknown): Promise<ActionResult<Pick<WrittenOffBoleto, "kind" | "reopened" | "attention" | "message">>> {
+  try {
+    const user = await requirePermission("financeiro.cobrancas.boleto.emitir");
+    const data = writeOffBankBoletoSchema.parse(input);
+    const billing = await assertBillingAccess(user, data.billingId);
+    const out = await writeOffBankBoleto(data.billingId, actorOf(user));
+    revalidateFinance(billing.clientId, billing.contractId);
+    return { ok: true, data: { kind: out.kind, reopened: out.reopened, attention: out.attention, message: out.message } };
+  } catch (error) {
+    return fail(error, "Não foi possível baixar o boleto no banco");
   }
 }
 

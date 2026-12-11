@@ -5,6 +5,7 @@ import Link from "next/link";
 import { Receipt } from "lucide-react";
 import type { BillingRow } from "@/server/finance/queries";
 import { paymentMethodLabel } from "@/server/finance/schemas";
+import { bankEmissionState } from "@/domain/billing-emission";
 import { formatCompetence, formatCurrency, formatDate } from "@/lib/format";
 import { ScreenLink, useCanSeeFn } from "@/components/auth/access-provider";
 import { hasBillingActions } from "./access-model";
@@ -64,7 +65,7 @@ export function BillingsTable({ rows }: { rows: BillingRow[] }) {
                 <Badge variant={BILLING_STATUS_VARIANT[b.status]} size="sm">
                   {BILLING_STATUS_LABELS[b.status]}
                 </Badge>
-                {b.status !== "cancelada" ? <BoletoBadge billing={b} /> : null}
+                <BoletoBadge billing={b} />
                 <InvoiceBadge billing={b} />
                 <DueInfo row={b} />
               </div>
@@ -142,14 +143,14 @@ export function BillingsTable({ rows }: { rows: BillingRow[] }) {
                         {BILLING_STATUS_LABELS[b.status]}
                       </Badge>
                       <span className="flex flex-wrap gap-1 empty:hidden @5xl:hidden">
-                        {b.status !== "cancelada" ? <BoletoBadge billing={b} /> : null}
+                        <BoletoBadge billing={b} />
                         <InvoiceBadge billing={b} />
                       </span>
                     </span>
                   </TableCell>
                   <TableCell className="hidden @5xl:table-cell">
                     <span className="flex flex-wrap gap-1">
-                      {b.status !== "cancelada" ? <BoletoBadge billing={b} /> : <span className="text-xs text-muted">—</span>}
+                      {b.status !== "cancelada" || bankEmissionState(b) === "a_baixar" ? <BoletoBadge billing={b} /> : <span className="text-xs text-muted">—</span>}
                       <InvoiceBadge billing={b} />
                     </span>
                   </TableCell>

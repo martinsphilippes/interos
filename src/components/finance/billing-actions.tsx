@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { Ban, CircleDollarSign, FileText, Landmark, Link2, Mail, MessageCircle, MoreHorizontal, Phone, Receipt, RotateCcw, SearchCheck, Send, Undo2 } from "lucide-react";
+import { Ban, CircleDollarSign, FileText, FileWarning, FileX, Landmark, Link2, Mail, MessageCircle, MoreHorizontal, Phone, Receipt, RotateCcw, SearchCheck, Send, Undo2 } from "lucide-react";
 import type { Billing } from "@/domain/types";
 import { BANK_EMISSION_LABELS, bankEmissionState, type BankEmissionState } from "@/domain/billing-emission";
 import { cancelBillingAction, checkBankPaymentAction, getBillingContactAction, registerBillingCallAction, registerBoletoAction, registerPaymentAction, reversePaymentAction, sendBillingMessageAction } from "@/server/finance/actions";
@@ -25,7 +25,7 @@ import { whatsappWithText } from "./contract-links";
 import { useFinanceAction } from "./use-finance-action";
 import { useFinanceAccess } from "./finance-access";
 import { money, RESTRICTED_CODE } from "./values";
-import { BankEmissionDialog } from "./bank-emission-dialog";
+import { BankEmissionDialog, type BankEmissionMode } from "./bank-emission-dialog";
 
 /** Campos da emissão no banco (2b-2c) que o badge e o menu usam. */
 type EmissionFields = "emissionClaimedAt" | "emissionError" | "emissionErrorAt" | "emissionUncertain" | "emissionUncertainAt" | "emissionProblems" | "emissionWarnings";
@@ -38,24 +38,29 @@ export function billingLabel(b: Pick<Billing, "type" | "installment">): string {
 }
 
 const BOLETO_VARIANT: Record<BoletoFilter, "muted" | "info" | "success"> = { sem_boleto: "muted", emitido: "info", pago: "success" };
-const BANK_VARIANT: Record<BankEmissionState, "muted" | "info" | "warning" | "danger"> = { agendada: "muted", emitindo: "info", recusada: "warning", em_duvida: "danger", a_conferir: "warning" };
+const BANK_VARIANT: Record<BankEmissionState, "muted" | "info" | "warning" | "danger"> = { agendada: "muted", emitindo: "info", recusada: "warning", em_duvida: "danger", a_conferir: "warning", a_baixar: "danger" };
 const BANK_HINT: Record<BankEmissionState, string> = {
   agendada: "O INTEROS registra o boleto no banco automaticamente antes do vencimento",
   emitindo: "O boleto está sendo registrado no banco agora",
   recusada: "O banco recusou o boleto: veja o motivo em «Emitir no banco»",
   em_duvida: "Não se sabe se o boleto foi registrado: confira no Net Empresa (menu da cobrança)",
-  a_conferir: "O banco registrou o boleto, mas há diferenças a conferir antes de enviar ao cliente",
+  a_conferir: "O banco registrou o boleto, mas há diferenças a conferir antes de enviar ao cliente: «Resolver boleto a conferir» (menu da cobrança)",
+  a_baixar: "A cobrança foi cancelada ou paga enquanto o boleto era registrado: o cliente ainda pode pagá-lo — «Baixar boleto no banco» (menu da cobrança)",
 };
 
-/** Badge "Sem boleto · Boleto emitido · Boleto pago" (D20) e, com o banco conectado, a situação da emissão (2b-2c). */
+/**
+ * Badge "Sem boleto · Boleto emitido · Boleto pago" (D20) e, com o banco conectado, a situação da emissão (2b-2c). Na
+ * cobrança cancelada só aparece o boleto "a baixar" (vivo no banco).
+ */
 export function BoletoBadge({ billing, size = "sm" }: { billing: Pick<Billing, "status"> & Partial<Pick<Billing, "boleto" | "pix" | "paymentUrl" | "externalId" | "chargeStatus" | EmissionFields>>; size?: "sm" | "md" }) {
   const state = boletoState(billing);
   const bank = bankEmissionState(billing);
   // Sem a seção "Boleto / PIX" (ou sem valores: a linha digitável codifica o valor) o badge não aparece / não mostra a linha.
   const access = useFinanceAccess();
   if (!access.billings.boletoView) return null;
+  if (billing.status === "cancelada" && bank !== "a_baixar") return null;
   if (bank) {
-    const detail = bank === "recusada" || bank === "em_duvida" ? billing.emissionError : bank === "a_conferir" ? billing.emissionProblems?.join(" · ") : undefined;
+    const detail = bank === "recusada" || bank === "em_duvida" ? billing.emissionError : bank === "a_conferir" || bank === "a_baixar" ? billing.emissionProblems?.join(" · ") : undefined;
     return (
       <Badge variant={BANK_VARIANT[bank]} size={size} title={detail ? `${BANK_HINT[bank]} · ${detail}` : BANK_HINT[bank]}>
         {BANK_EMISSION_LABELS[bank]}
@@ -209,7 +214,12 @@ export function BoletoDialog({ billing, open, onOpenChange }: { billing: Billing
   );
 }
 
-type Mode = "pagar" | "cancelar" | "whatsapp" | "email" | "ligar" | "boleto" | "enviar_boleto" | "segunda_via" | "estornar" | "emitir_banco" | "liberar_emissao" | "ligar_boleto" | null;
+type BankMode = "emitir_banco" | "liberar_emissao" | "ligar_boleto" | "conferir_boleto" | "baixar_boleto";
+type Mode = "pagar" | "cancelar" | "whatsapp" | "email" | "ligar" | "boleto" | "enviar_boleto" | "segunda_via" | "estornar" | BankMode | null;
+
+/** Item do menu → modo da janela da emissão no banco. */
+const BANK_DIALOG_MODE: Record<BankMode, BankEmissionMode> = { emitir_banco: "emitir", liberar_emissao: "liberar", ligar_boleto: "ligar", conferir_boleto: "conferir", baixar_boleto: "baixar" };
+const isBankMode = (m: Mode): m is BankMode => m !== null && m in BANK_DIALOG_MODE;
 type MessageMode = "whatsapp" | "email" | "enviar_boleto" | "segunda_via";
 type ChannelChoice = "whatsapp" | "email" | "ambos";
 
@@ -269,9 +279,16 @@ export function BillingActions({
   const paid = billing.status === "paga";
   const hasBoleto = boletoState(billing) !== "sem_boleto";
   const bank = bankEmissionState(billing);
-  const anyOpenAction = canPay || can.collect || canBoleto || canSendBoleto || canBankEmit || (canBankCheck && emittedAtBank) || can.cancel;
-  if (!open && !paid) return null;
-  if ((open && !anyOpenAction) || (paid && !can.reverse)) return null;
+  // Boleto a conferir (2b-2c-2d-2): não vai ao cliente até ser conferido de novo ou baixado no banco.
+  const toReview = bank === "a_conferir";
+  const sendable = hasBoleto && !toReview;
+  // Boleto que sobrou vivo no banco na cobrança cancelada ou paga no meio da emissão: só a baixa.
+  const leftover = bank === "a_baixar" && canBankEmit && emittedAtBank;
+  // Boleto emitido pelo INTEROS no banco vem de lá: «Registrar/Atualizar boleto» é só para o boleto de fora.
+  const canManualBoleto = canBoleto && !emittedAtBank;
+  const anyOpenAction = canPay || can.collect || canManualBoleto || canSendBoleto || canBankEmit || (canBankCheck && emittedAtBank) || can.cancel;
+  if (!open && !paid && !leftover) return null;
+  if ((open && !anyOpenAction) || (paid && !can.reverse && !leftover)) return null;
 
   const isMessage = (m: Mode): m is MessageMode => m === "whatsapp" || m === "email" || m === "enviar_boleto" || m === "segunda_via";
   const includeBoleto = mode === "enviar_boleto" || mode === "segunda_via";
@@ -393,7 +410,7 @@ export function BillingActions({
   const dialogTitle = mode === "ligar" ? "Ligação de cobrança" : mode === "cancelar" ? "Cancelar cobrança" : mode === "estornar" ? "Estornar pagamento" : isMessage(mode) ? MESSAGE_TITLES[mode] : "";
   const textLabel = mode === "ligar" ? "Resultado da ligação" : mode === "cancelar" || mode === "estornar" ? "Motivo" : "Mensagem";
   const placeholder = mode === "ligar" ? "Ex.: cliente prometeu pagar até sexta" : mode === "cancelar" ? "Ex.: cobrança duplicada" : mode === "estornar" ? "Ex.: pagamento identificado no cliente errado" : "Mensagem com valor, vencimento e oferta de 2ª via/PIX";
-  const textDialogOpen = mode !== null && mode !== "pagar" && mode !== "boleto" && mode !== "emitir_banco" && mode !== "liberar_emissao" && mode !== "ligar_boleto";
+  const textDialogOpen = mode !== null && mode !== "pagar" && mode !== "boleto" && !isBankMode(mode);
 
   return (
     <>
@@ -435,7 +452,12 @@ export function BillingActions({
                     </DropdownMenuItem>
                   </>
                 ) : null}
-                {canBoleto || canSendBoleto || canBankEmit ? <DropdownMenuSeparator /> : null}
+                {canManualBoleto || canSendBoleto || canBankEmit ? <DropdownMenuSeparator /> : null}
+                {canBankEmit && toReview && emittedAtBank ? (
+                  <DropdownMenuItem onSelect={() => openMode("conferir_boleto")}>
+                    <FileWarning /> Resolver boleto a conferir
+                  </DropdownMenuItem>
+                ) : null}
                 {canBankEmit && !hasBoleto ? (
                   bank === "em_duvida" ? (
                     <>
@@ -452,17 +474,17 @@ export function BillingActions({
                     </DropdownMenuItem>
                   )
                 ) : null}
-                {canBoleto ? (
+                {canManualBoleto ? (
                   <DropdownMenuItem onSelect={() => openMode("boleto")}>
                     <Receipt /> {hasBoleto ? "Atualizar boleto" : "Registrar boleto"}
                   </DropdownMenuItem>
                 ) : null}
                 {canSendBoleto ? (
                   <>
-                    <DropdownMenuItem onSelect={() => openMode("enviar_boleto")} disabled={!hasBoleto}>
-                      <Send /> Enviar boleto{hasBoleto ? "" : " (registre antes)"}
+                    <DropdownMenuItem onSelect={() => openMode("enviar_boleto")} disabled={!sendable}>
+                      <Send /> Enviar boleto{!hasBoleto ? " (registre antes)" : toReview ? " (confira antes)" : ""}
                     </DropdownMenuItem>
-                    <DropdownMenuItem onSelect={() => openMode("segunda_via")} disabled={!hasBoleto}>
+                    <DropdownMenuItem onSelect={() => openMode("segunda_via")} disabled={!sendable}>
                       <FileText /> 2ª via do boleto
                     </DropdownMenuItem>
                   </>
@@ -477,9 +499,18 @@ export function BillingActions({
                 ) : null}
               </>
             ) : (
-              <DropdownMenuItem destructive onSelect={() => openMode("estornar")}>
-                <Undo2 /> Estornar pagamento
-              </DropdownMenuItem>
+              <>
+                {leftover ? (
+                  <DropdownMenuItem onSelect={() => openMode("baixar_boleto")}>
+                    <FileX /> Baixar boleto no banco
+                  </DropdownMenuItem>
+                ) : null}
+                {paid && can.reverse ? (
+                  <DropdownMenuItem destructive onSelect={() => openMode("estornar")}>
+                    <Undo2 /> Estornar pagamento
+                  </DropdownMenuItem>
+                ) : null}
+              </>
             )}
           </DropdownMenuContent>
         </DropdownMenu>
@@ -487,9 +518,7 @@ export function BillingActions({
 
       {mode === "pagar" ? <PaymentDialog billing={billing} open onOpenChange={(o) => !o && close()} /> : null}
       {mode === "boleto" ? <BoletoDialog billing={billing} open onOpenChange={(o) => !o && close()} /> : null}
-      {mode === "emitir_banco" || mode === "liberar_emissao" || mode === "ligar_boleto" ? (
-        <BankEmissionDialog billing={billing} label={billingLabel(billing)} mode={mode === "emitir_banco" ? "emitir" : mode === "ligar_boleto" ? "ligar" : "liberar"} hidden={hidden} onClose={close} />
-      ) : null}
+      {isBankMode(mode) ? <BankEmissionDialog billing={billing} label={billingLabel(billing)} mode={BANK_DIALOG_MODE[mode]} hidden={hidden} onClose={close} /> : null}
 
       <Dialog open={textDialogOpen} onOpenChange={(o) => !pending && !o && close()}>
         <DialogContent size="md">

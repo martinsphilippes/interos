@@ -11,6 +11,8 @@ import "server-only";
  *   baixa pelo mesmo caminho.
  * - `adoptBankBoletoAndCheck` («Achei o boleto no banco», 2b-2c-2d): liga à cobrança com a emissão em dúvida o boleto
  *   achado no Net Empresa e, se ele já foi pago, dá a baixa pelo mesmo caminho.
+ * - `recheckBankBoletoAndCheck` («Conferir de novo», 2b-2c-2d-2): refaz a conferência do boleto a conferir e, se ele já
+ *   foi pago, dá a baixa pelo mesmo caminho.
  * - `applyBankPayment`: um pagamento do banco numa cobrança do INTEROS (caminho único da conciliação e do
  *   «Conferir pagamento»):
  *   - em aberto/vencida → `registerPayment` (origem "conciliacao", deduplicado em `payment_events`; o id do pagamento é
@@ -28,7 +30,7 @@ import { billingProviderConnected, getBillingProvider, type ChargeDetail, type P
 import { decidePaidAmount, paymentsWindowStart, type LateCharges, type PaidAmountDecision } from "@/domain/bank-payment";
 import { COLLECTIONS, type Billing, type Contract, type PaymentEvent, type UserRef } from "@/domain/types";
 import { dateKey, formatCurrency, formatDate, formatDateKey } from "@/lib/format";
-import { adoptBankBoleto, notifyFinance } from "./bank-emission";
+import { adoptBankBoleto, notifyFinance, recheckBankBoleto } from "./bank-emission";
 import { SYSTEM_ACTOR } from "./billing";
 import { billingLabel } from "./billing-message";
 import { PAYMENT_METHODS } from "./schemas";
@@ -215,6 +217,26 @@ export async function checkBankPayment(billingId: string, actor: UserRef, now: D
   return { kind: "verificar", message: `O banco informou uma situação que o INTEROS não sabe ler${situation}: confira o boleto no Net Empresa.`, ...providerStatus };
 }
 
+/** O boleto consultado já está pago, mas a baixa não saiu na hora (o erro fica no log). */
+const SETTLE_LATER = "O banco mostra o boleto pago, mas a baixa não saiu agora: use «Conferir pagamento no banco» ou aguarde a conciliação diária.";
+
+/**
+ * Baixa da cobrança pelo pagamento que a consulta do boleto mostrou (`applyBankPayment`: regras D-a e D-b; o id do
+ * pagamento é o da lista de pagos, sem baixa em dobro). null = a baixa falhou agora: o que já foi gravado na cobrança
+ * fica, e a conciliação diária (ou «Conferir pagamento») tenta de novo.
+ */
+async function settleFoundPayment(billing: Billing, detail: ChargeDetail, actor: UserRef, now: Date, logLabel: string): Promise<BankPaymentOutcome | null> {
+  try {
+    const { toleranciaValor: tolerance } = await getPaymentSettings();
+    return await applyBankPayment(billing, paymentFromDetail(billing, detail), { provider: getBillingProvider().name, tolerance, now, actor });
+  } catch (error) {
+    console.error(`[financeiro] ${logLabel}`, billing.id, error);
+    return null;
+  }
+}
+
+const divergentOf = (outcome: BankPaymentOutcome) => (outcome.kind === "baixada" && outcome.divergence ? { divergent: true } : {});
+
 export interface AdoptBoletoResult {
   /** "ligado": boleto ligado, sem pagamento no banco; com o boleto já pago, o desfecho da baixa. */
   kind: "ligado" | BankPaymentOutcome["kind"];
@@ -240,15 +262,46 @@ export async function adoptBankBoletoAndCheck(billingId: string, nossoNumero: st
     const situation = found.detail.providerStatus ? ` Situação no banco: ${found.detail.providerStatus}.` : "";
     return { kind: "ligado", message: `${linked} A dúvida da emissão acabou.${situation}`, warnings };
   }
-  try {
-    const { toleranciaValor: tolerance } = await getPaymentSettings();
-    const outcome = await applyBankPayment(billing, paymentFromDetail(billing, found.detail), { provider: getBillingProvider().name, tolerance, now, actor });
-    return { kind: outcome.kind, message: `${linked} ${checkMessage(outcome)}`, warnings, ...(outcome.kind === "baixada" && outcome.divergence ? { divergent: true } : {}) };
-  } catch (error) {
-    // O boleto já está ligado: a falha da baixa não desfaz isso — a conciliação diária (ou «Conferir pagamento») tenta de novo.
-    console.error("[financeiro] baixa do boleto ligado", billingId, error);
-    return { kind: "ligado", message: `${linked} O banco mostra o boleto pago, mas a baixa não saiu agora: use «Conferir pagamento no banco» ou aguarde a conciliação diária.`, warnings };
+  // O boleto já está ligado: a falha da baixa não desfaz isso.
+  const outcome = await settleFoundPayment(billing, found.detail, actor, now, "baixa do boleto ligado");
+  if (!outcome) return { kind: "ligado", message: `${linked} ${SETTLE_LATER}`, warnings };
+  return { kind: outcome.kind, message: `${linked} ${checkMessage(outcome)}`, warnings, ...divergentOf(outcome) };
+}
+
+export interface RecheckBoletoResult {
+  /**
+   * "liberado": passou na conferência — o boleto está pronto para envio; "a_conferir": continua com diferenças e não
+   * vai ao cliente; com o boleto já pago, o desfecho da baixa.
+   */
+  kind: "liberado" | "a_conferir" | BankPaymentOutcome["kind"];
+  /** Texto para quem conferiu. */
+  message: string;
+  /** As diferenças que continuam (a conferir) ou os avisos do boleto liberado (ex.: a consulta não trouxe o Pix). */
+  details: string[];
+  /** Baixada pelo valor da cobrança porque o valor do banco ficou fora da faixa do boleto (D-a): pede conferência. */
+  divergent?: boolean;
+}
+
+/**
+ * «Conferir de novo» (boleto a conferir, 2b-2c-2d-2): refaz no banco a conferência do boleto da cobrança
+ * (`recheckBankBoleto`) e, se a consulta mostra o boleto pago, dá a baixa na hora pelo caminho da conciliação — com ou
+ * sem diferenças: o boleto foi registrado pelo INTEROS para esta cobrança e a conciliação diária também o baixaria.
+ */
+export async function recheckBankBoletoAndCheck(billingId: string, actor: UserRef, now: Date = new Date()): Promise<RecheckBoletoResult> {
+  const { billing, found, released } = await recheckBankBoleto(billingId, actor, now);
+  const nosso = billing.externalId ?? found.charge.externalId;
+  const pending = released ? "liberado" : "a_conferir";
+  if (found.detail.status !== "pago") {
+    const situation = found.detail.providerStatus ? ` Situação no banco: ${found.detail.providerStatus}.` : "";
+    if (released) return { kind: pending, message: `Boleto conferido de novo no banco: as diferenças sumiram e ele está liberado para envio (nosso número ${nosso}).${situation}`, details: found.charge.warnings ?? [] };
+    const next = found.detail.status === "cancelado" ? "Use «Baixar no banco» para tirá-lo da cobrança e depois «Emitir no banco»." : "Se ele não for corrigido no banco, use «Baixar no banco» e depois «Emitir no banco».";
+    return { kind: pending, message: `O boleto (nosso número ${nosso}) continua com diferenças e não vai ao cliente. ${next}${situation}`, details: found.problems };
   }
+  const head = released ? `Boleto conferido de novo no banco (nosso número ${nosso}).` : `O boleto (nosso número ${nosso}) tem diferenças, mas o banco já recebeu o pagamento.`;
+  const details = released ? (found.charge.warnings ?? []) : [];
+  const outcome = await settleFoundPayment(billing, found.detail, actor, now, "baixa do boleto conferido de novo");
+  if (!outcome) return { kind: pending, message: `${head} ${SETTLE_LATER}`, details: released ? details : found.problems };
+  return { kind: outcome.kind, message: `${head} ${checkMessage(outcome)}`, details, ...divergentOf(outcome) };
 }
 
 export interface BankReconciliationResult {

@@ -1748,6 +1748,8 @@ export async function registerPayment(input: RegisterPaymentInput, actor: UserRe
         patch.partialPaidAmount = FieldValue.delete();
         patch.partialPaidAt = FieldValue.delete();
       }
+      // Boleto pago no provedor: conferir de novo ou baixar o boleto a conferir perde o objeto (2b-2c-2d-2).
+      if (automatic && current.emissionProblems !== undefined) patch.emissionProblems = FieldValue.delete();
       tx.update(ref, patch);
       const after = { ...current } as Record<string, unknown>;
       for (const [k, v] of Object.entries(patch)) {

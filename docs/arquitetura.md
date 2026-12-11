@@ -232,7 +232,12 @@ export async function createTask(input: unknown): Promise<ActionResult<{ id: str
   conclusiva ou reserva com mais de 5 minutos → `emissionUncertain` ("Emissão em dúvida", nada é reenviado até
   conferir no Net Empresa: «Achei o boleto no banco» se existe — `adoptBankBoleto` consulta pelo nosso número
   informado (`findCharge?` do provedor), confere com a cobrança e só então liga; já pago, `adoptBankBoletoAndCheck`
-  dá a baixa pelo caminho da conciliação — ou «Liberar nova emissão» se não existe). `cancelBilling` e
+  dá a baixa pelo caminho da conciliação — ou «Liberar nova emissão» se não existe). Boleto registrado com
+  diferenças (`emissionProblems`, "a conferir"): `recheckBankBoleto` refaz a conferência pelo `findCharge?` com o nosso
+  número da cobrança (passou → grava o boleto; `recheckBankBoletoAndCheck` dá a baixa do já pago) e
+  `writeOffBankBoleto` pede a baixa (`cancelCharge`): a cobrança em aberto fica "aguardando emissão manual", sem
+  boleto (decisão D-c: sem nova emissão automática); na cancelada ou paga no meio da emissão ("a baixar") só a marca
+  sai. `registerPayment` de origem automática apaga `emissionProblems` (o próprio boleto foi pago). `cancelBilling` e
   `registerBoleto` recusam durante uma emissão. Sem provedor conectado a varredura é ignorada e a ação recusa.
 - **Baixa (D21)**: `registerPayment` é o caminho ÚNICO e é transacional (status conferido dentro da transação:
   duas baixas concorrentes → só uma). Entrada ganha `source` (manual | provedor | conciliacao), `externalPaymentId`,

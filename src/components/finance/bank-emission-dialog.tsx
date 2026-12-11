@@ -2,10 +2,10 @@
 
 import * as React from "react";
 import { useRouter } from "next/navigation";
-import { Landmark, Link2, RotateCcw } from "lucide-react";
+import { FileX, Landmark, Link2, RotateCcw, SearchCheck } from "lucide-react";
 import type { Billing } from "@/domain/types";
 import { EMISSION_UNCERTAIN, manualEmissionNeedsCheck } from "@/domain/billing-emission";
-import { adoptBankBoletoAction, emitBillingAtBankAction, releaseBankEmissionAction } from "@/server/finance/actions";
+import { adoptBankBoletoAction, emitBillingAtBankAction, recheckBankBoletoAction, releaseBankEmissionAction, writeOffBankBoletoAction } from "@/server/finance/actions";
 import { formatDate, formatDateTime } from "@/lib/format";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -16,7 +16,7 @@ import { toast } from "@/components/ui/toast";
 import { money } from "./values";
 
 export type BankEmissionBilling = Pick<Billing, "id" | "type" | "installment" | "amount" | "dueDate" | "status"> &
-  Partial<Pick<Billing, "chargeStatus" | "emissionError" | "emissionErrorAt" | "emissionUncertain" | "emissionUncertainAt">> & { clientName?: string };
+  Partial<Pick<Billing, "chargeStatus" | "emissionError" | "emissionErrorAt" | "emissionUncertain" | "emissionUncertainAt" | "emissionProblems" | "externalId">> & { clientName?: string };
 
 type Result = { kind: "a_conferir" | "recusado" | "duvida" | "ligado_aviso"; message: string; details: string[] };
 
@@ -27,24 +27,34 @@ const RESULT_STYLE: Record<Result["kind"], string> = {
   ligado_aviso: "border-warning/40 bg-warning-soft text-warning-fg",
 };
 
-const TITLES = { emitir: "Emitir boleto no banco", liberar: "Liberar nova emissão", ligar: "Achei o boleto no banco" } as const;
+const TITLES = { emitir: "Emitir boleto no banco", liberar: "Liberar nova emissão", ligar: "Achei o boleto no banco", conferir: "Boleto a conferir", baixar: "Baixar boleto no banco" } as const;
+export type BankEmissionMode = keyof typeof TITLES;
 
 /**
- * «Emitir no banco» (registra o boleto agora no provedor de cobrança) e a cobrança com a emissão em dúvida, depois de
+ * «Emitir no banco» (registra o boleto agora no provedor de cobrança); a cobrança com a emissão em dúvida, depois de
  * procurar o boleto no Net Empresa: «Liberar nova emissão» (o boleto não existe) ou «Achei o boleto no banco» (existe:
- * o INTEROS consulta pelo nosso número, confere com a cobrança e liga). Nada é enviado ao cliente aqui. O desfecho do
- * banco aparece na própria janela (legível no iPad: os detalhes não ficam só em dica de passar o mouse).
+ * o INTEROS consulta pelo nosso número, confere com a cobrança e liga); e o boleto a conferir (2b-2c-2d-2): «Conferir
+ * de novo» (passou → liberado para envio) ou «Baixar no banco» — modo "baixar" para o boleto que sobrou vivo na
+ * cobrança cancelada ou paga. Nada é enviado ao cliente aqui. O desfecho do banco aparece na própria janela (legível no
+ * iPad: os detalhes não ficam só em dica de passar o mouse).
  */
-export function BankEmissionDialog({ billing, label, mode, hidden, onClose }: { billing: BankEmissionBilling; label: string; mode: "emitir" | "liberar" | "ligar"; hidden: boolean; onClose: () => void }) {
+export function BankEmissionDialog({ billing, label, mode, hidden, onClose }: { billing: BankEmissionBilling; label: string; mode: BankEmissionMode; hidden: boolean; onClose: () => void }) {
   const router = useRouter();
   const [pending, startTransition] = React.useTransition();
   const [checked, setChecked] = React.useState(false);
   const [result, setResult] = React.useState<Result | null>(null);
   const [nossoNumero, setNossoNumero] = React.useState("");
   const [adoptError, setAdoptError] = React.useState<string | null>(null);
+  // Boleto a conferir: as diferenças de agora (a cada «Conferir de novo»), o que o banco disse e qual botão está rodando.
+  const [problems, setProblems] = React.useState<string[]>(() => billing.emissionProblems ?? []);
+  const [reviewNote, setReviewNote] = React.useState<string | null>(null);
+  const [reviewError, setReviewError] = React.useState<string | null>(null);
+  const [running, setRunning] = React.useState<"conferir" | "baixar" | null>(null);
+  const review = mode === "conferir" || mode === "baixar";
   // Cobrança antiga "aguardando emissão manual": o boleto pode já ter sido emitido à mão no Net Empresa.
   const wasManual = mode === "emitir" && manualEmissionNeedsCheck(billing);
-  const needsCheck = mode === "liberar" || wasManual;
+  const needsCheck = mode === "liberar" || wasManual || review;
+  const nosso = billing.externalId ? ` (nosso número ${billing.externalId})` : "";
 
   const emit = () =>
     startTransition(async () => {
@@ -73,6 +83,44 @@ export function BankEmissionDialog({ billing, label, mode, hidden, onClose }: { 
       toast.success([r.data.message, ...r.data.details].join(" · "));
       onClose();
     });
+
+  const recheck = () => {
+    setRunning("conferir");
+    startTransition(async () => {
+      setReviewError(null);
+      const r = await recheckBankBoletoAction({ billingId: billing.id });
+      setRunning(null);
+      if (!r.ok) return void setReviewError(r.error);
+      router.refresh();
+      if (r.data.kind === "a_conferir") {
+        // Continua a conferir: a janela fica com as diferenças de agora (dá para baixar o boleto em seguida).
+        setProblems(r.data.details);
+        setReviewNote(r.data.message);
+        return;
+      }
+      if (r.data.divergent || (r.data.kind !== "liberado" && r.data.kind !== "baixada" && r.data.kind !== "ja_processada")) {
+        setResult({ kind: "ligado_aviso", message: r.data.message, details: r.data.details });
+        return;
+      }
+      toast.success([r.data.message, ...r.data.details].join(" · "));
+      onClose();
+    });
+  };
+
+  const writeOff = () => {
+    setRunning("baixar");
+    startTransition(async () => {
+      setReviewError(null);
+      const r = await writeOffBankBoletoAction({ billingId: billing.id, confirmed: true });
+      setRunning(null);
+      // Recusa (o banco não baixou, ou o boleto já foi pago): nada mudou e o motivo fica na janela.
+      if (!r.ok) return void setReviewError(r.error);
+      router.refresh();
+      if (r.data.attention) toast.warning(r.data.message);
+      else toast.success(r.data.message);
+      onClose();
+    });
+  };
 
   const release = () =>
     startTransition(async () => {
@@ -139,6 +187,28 @@ export function BankEmissionDialog({ billing, label, mode, hidden, onClose }: { 
                 />
               </FormField>
             </>
+          ) : review ? (
+            <>
+              <div className="flex flex-col gap-1 rounded-lg border border-warning/40 bg-warning-soft px-3 py-2 text-xs text-warning-fg" role="status">
+                <p className="font-medium">
+                  {reviewNote ??
+                    (mode === "conferir" ? `O banco registrou o boleto${nosso}, mas ele não passou na conferência do INTEROS:` : `O boleto${nosso} continua registrado no banco e o cliente ainda pode pagá-lo:`)}
+                </p>
+                {problems.map((p) => (
+                  <p key={p}>{p}</p>
+                ))}
+              </div>
+              <p className="text-muted">
+                {mode === "conferir"
+                  ? "Se o boleto foi corrigido no banco, use «Conferir de novo»: passando na conferência, ele fica liberado para envio (se o cliente já pagou, a baixa sai na hora). Se ele está errado, baixe-o no banco: a cobrança fica sem boleto até você corrigir a causa e usar «Emitir no banco». Nada é enviado ao cliente."
+                  : `A cobrança está ${billing.status === "paga" ? "paga" : "cancelada"}: baixe o boleto no banco para o cliente não pagar de novo. A cobrança não muda.`}
+              </p>
+              {reviewError ? (
+                <p className="rounded-lg border border-danger/40 bg-danger-soft px-3 py-2 text-xs text-danger-fg" role="alert">
+                  {reviewError}
+                </p>
+              ) : null}
+            </>
           ) : (
             <>
               <p className="rounded-lg border border-danger/40 bg-danger-soft px-3 py-2 text-xs text-danger-fg">{billing.emissionError ?? EMISSION_UNCERTAIN}</p>
@@ -148,7 +218,11 @@ export function BankEmissionDialog({ billing, label, mode, hidden, onClose }: { 
             </>
           )}
           {!result && needsCheck ? (
-            <Checkbox checked={checked} onCheckedChange={(v) => setChecked(v === true)} label="Conferi no Net Empresa: não há boleto desta cobrança" />
+            <Checkbox
+              checked={checked}
+              onCheckedChange={(v) => setChecked(v === true)}
+              label={review ? "Quero baixar este boleto no banco: o cliente não poderá mais pagá-lo" : "Conferi no Net Empresa: não há boleto desta cobrança"}
+            />
           ) : null}
         </DialogBody>
         <DialogFooter>
@@ -163,6 +237,17 @@ export function BankEmissionDialog({ billing, label, mode, hidden, onClose }: { 
             <Button onClick={adopt} loading={pending} disabled={!nossoNumero.trim()} className="h-11 md:h-9">
               <Link2 /> Conferir e ligar
             </Button>
+          ) : review ? (
+            <>
+              <Button variant={mode === "conferir" ? "outline" : "destructive"} onClick={writeOff} loading={running === "baixar"} disabled={!checked || pending} className="h-11 md:h-9">
+                <FileX /> Baixar no banco
+              </Button>
+              {mode === "conferir" ? (
+                <Button onClick={recheck} loading={running === "conferir"} disabled={pending} className="h-11 md:h-9">
+                  <SearchCheck /> Conferir de novo
+                </Button>
+              ) : null}
+            </>
           ) : (
             <Button onClick={release} loading={pending} disabled={!checked} className="h-11 md:h-9">
               <RotateCcw /> Liberar nova emissão
