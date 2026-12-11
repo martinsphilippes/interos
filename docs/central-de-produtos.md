@@ -134,6 +134,7 @@ preparar (seleção na tela, guardada na sessão)
 | 5. Torre de Controle | Contratadas, configuradas e ativas; blocos com "ativo", "sem movimento", "módulo desativado" (com a data) e "dados indisponíveis"; períodos anteriores à desativação consultáveis; uso e limites |
 | 6. Homologação ponta a ponta | Ver item 12 |
 | 7. Tirar e esconder por unidade (fase A, 27/11) | Padrão da empresa no topo da aba ("Quando desligado") e escolha por unidade no detalhe ("Quando desligada"): esconder, mostrar com cadeado ou mostrar com "contratar". Ver seção 18 |
+| 8. Visão por área (11/12) | A aba abre com um cartão por área do menu do ERP (ligados, para adicionar, ainda não liberados), painel com «Ligar» e barra de alterações preparadas; o catálogo completo e as configurações ficam em «avançado». Ver seção 22 |
 
 ---
 
@@ -742,3 +743,62 @@ Conferência do titular (com login por senha): Administração › Integrações
 Depois da importação do catálogo de produção, o pacote "Pacote Intercert 1" (montado sobre o catálogo de homologação)
 mostra "(fora do catálogo)" nos códigos que não existirem em produção. Ele só vai "À venda" com uma versão nova sem
 esses códigos.
+
+---
+
+## 22. Módulos ERP por área (etapa 1, 11/12/2026)
+
+Pedido do titular (11/12/2026): o cliente de teste Quantso via «Acesso não permitido» na área Fiscal do ERP. Para liberar
+no INTEROS era preciso achar a unidade certa no catálogo completo, e a aba não deixava claro o que estava contratado.
+
+| Item | Como ficou |
+| --- | --- |
+| 1. Problema | A aba Módulos ERP mostrava o catálogo técnico (53 módulos, 62 unidades vendáveis), e não as áreas do menu que a empresa vê no ERP. Liberar o Fiscal exigia saber os códigos (22.02, 22.05...) e entender dependências. A contagem "disponíveis" incluía itens que não dava para ligar (ex.: 02.09, que precisa de NF-e ou NFC-e, ainda não liberadas pelo ERP) |
+| 2. Objetivo | Mostrar a empresa como o ERP mostra o menu: um cartão por área, com o que está ligado, o que dá para adicionar e o que o ERP ainda não liberou; ligar com um toque e enviar pela mesma revisão de sempre |
+| 3. Requisitos funcionais | Cartões na ordem: Cadastros básicos, áreas com algo contratado (na ordem do ERP), as demais e «Outros recursos» (itens fora das áreas do menu). Cada cartão: estado («Ligado», «Não contratado», «Nenhum ligado»), contagem («N ligados · N para adicionar · N ainda não liberados pelo ERP») e alterações preparadas. Ao tocar: painel com 4 grupos (Ligados; Pode ligar agora; Precisa de outro item antes; Ainda não liberado pelo ERP), botão grande «Ligar», «Desligar», «Desfazer» e «Detalhes». Barra fixa «N alterações preparadas» com «Descartar» e «Revisar e enviar». «Ver catálogo completo (avançado)» abre a lista antiga; «Quando desligado» e «Controle no ERP» foram para «Configurações avançadas» |
+| 4. Regras de negócio | A tabela de áreas é a do ERP (`translations.provisioningModules` do catálogo v2: chave, nome, tipos de empresa e unidades); o INTEROS não mantém tabela própria. «Pode ligar» segue a revisão do lote (`planLicenseChanges`): dependência obrigatória vendável entra junto («Liga junto: ...»); dependência obrigatória não vendável impede; grupo "basta um" sem opção ligada vira «Precisa de um destes» com «Ligar com ...»; se nenhuma opção do grupo é vendável, «que o ERP ainda não liberou». O filtro «Disponíveis para contratar» do catálogo completo e a contagem por módulo usam a mesma regra |
+| 5. Casos especiais | Área de outro tipo de empresa (ex.: Gestão contábil numa loja) só aparece se houver algo contratado; tipo de empresa desconhecido mostra tudo. Códigos da tabela fora do catálogo são ignorados e área sem unidade conhecida sai. Catálogo gravado antes desta versão: a aba mostra o catálogo completo com um aviso até a conferência seguinte (item 10). Emissão de NF-e, NFC-e e NFS-e (04.01, 04.02, 04.03) aparecem em «Ainda não liberado pelo ERP» (aguardando a homologação no ERP); Substituição tributária e IBS/CBS (02.09, 02.14) ficam em «Precisa de outro item antes» até o ERP liberar 04.01 ou 04.02. O INTEROS não liga nada disso antes do ERP |
+| 6. Fluxo do usuário | Ficha do cliente › Módulos ERP › cartão («+ Adicionar» ou «Ver e alterar») › «Ligar» › barra «1 alteração preparada» › «Revisar e enviar» › simulação do ERP, motivo e referência do contrato › «Confirmar e enviar ao ERP». O envio não mudou (seção 5.1) |
+| 7. Papéis e permissões | Nenhuma chave nova: ver com `operacao.clientes.erp.ver`; preparar e enviar com `operacao.clientes.erp.alterar`. Sem ela, o painel fica só consulta e o servidor continua recusando o envio |
+| 8. Estrutura de dados | Sem migration: a versão do catálogo em `erp_catalogs` ganhou o campo `areas` (lista ou `null` quando o ERP não publica a tabela). Versões antigas ficam sem o campo. O hash só muda quando há áreas, então as versões antigas mantêm o id |
+| 9. APIs e integrações | Nenhuma chamada nova: a mesma leitura `GET /api/interos/v2/catalog`. O ERP documenta a tabela no contrato v2 (`contrato-interos-erp-v2.md`). O repositório do ERP não foi alterado |
+| 10. Automações | Versão gravada sem o campo `areas`: a rotina de 5 minutos e a abertura da aba conferem o catálogo depois de 10 minutos (em vez de 6 horas). Se o ERP não publica a tabela, o campo fica `null` e a conferência volta às 6 horas. A versão nova que só acrescenta as áreas não avisa "catálogo mudou" (itens iguais) |
+| 11. Relatórios | Nenhum novo |
+| 12. Dashboards | Contagem por área nos cartões. [PROPOSTA] Torre de Controle agrupada por área |
+| 13. Indicadores | [PROPOSTA] Adoção por área (quantas empresas têm cada área), na fase 12 (seção 15) |
+| 14. Auditoria | Sem mudança: cada envio fica no histórico do cliente com autor, data, motivo, antes/depois e a referência da operação no ERP |
+| 15. Segurança | A tela só prepara; nada vai ao ERP sem revisão e confirmação. Sem rota nova; a conferência de permissão e de escopo no servidor é a mesma |
+| 16. Melhorias futuras | Etapa 2 (22.1). [PROPOSTA] Pedir ao ERP uma mensagem mais clara para área não contratada (hoje «Acesso não permitido») |
+
+Testes: `tests/erp/areas.test.ts` (tabela, regra de oferta, ordem e filtro dos cartões, contagens, hash e conferência) e
+`tests/erp/erp-catalog-areas.dbtest.ts` (versão antiga sem o campo, ERP sem a tabela e ERP passando a publicá-la).
+Conferência visual no iPad e no computador com o ERP simulado (cartões, painel Fiscal, «Ligar», barra e revisão, sem
+envio).
+
+### 22.1 Etapa 2: preço, contrato e cobrança ao ligar [PROPOSTA]
+
+Pedido do titular (11/12/2026): ao ligar, a tela já mostra o preço e ajusta o contrato e a cobrança. O Fiscal continua
+adicional (há empresa que não quer nem o fiscal); os pacotes não mudam.
+
+O que já existe (conferido no código e, em produção, só por leitura em 11/12/2026):
+
+- Preço por unidade do ERP: Gestão de Produtos (`product_modules`, seção 16). Em produção, nenhuma unidade com preço.
+- Pacote: um («Pacote Intercert 1», em definição, R$ 150,00 por mês).
+- Contrato: itens por produto; o vínculo com o ERP só aceita pacote (`ContractErpRef`). Em produção, nenhum contrato.
+- Aditivo: exige assinatura por padrão, um aberto por contrato, e refaz as mensalidades futuras em aberto a partir da
+  data (`rebuildFutureBillings`), sem mexer em boleto pago.
+- Cobrança: mensalidade = total do contrato; sem valor proporcional; sem período de teste no financeiro.
+
+[DÚVIDA] Decisões perguntadas ao titular em 11/12/2026 (sem resposta ainda):
+
+1. Assinatura: ligar na hora, com aditivo registrado sem assinatura (recomendado), ou só depois da assinatura.
+2. Início da cobrança: na próxima mensalidade cheia (recomendado, já existe) ou proporcional (a construir).
+3. Desligar: o valor sai da próxima mensalidade, sem devolução.
+4. Item sem preço: cortesia com motivo (recomendado) ou bloquear até cadastrar o preço.
+5. Cliente sem contrato: ligar sem cobrança com o aviso «cliente sem contrato» (recomendado) ou exigir contrato.
+
+Padrão proposto para teste: sem cobrança durante o teste; no fim, o ERP desliga sozinho e o INTEROS cria tarefa para o
+vendedor.
+
+Pré-requisitos: preços das unidades em Administração › Produtos, contrato do cliente e contrato que aceite unidade
+avulsa do ERP (hoje só pacote).

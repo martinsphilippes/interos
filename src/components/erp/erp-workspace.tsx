@@ -2,8 +2,10 @@
 
 import * as React from "react";
 import { useRouter } from "next/navigation";
-import { AlertTriangle, Copy, History, LayoutGrid, RefreshCw, TowerControl } from "lucide-react";
+import { cn } from "@/lib/utils";
+import { AlertTriangle, ArrowLeft, ChevronDown, Copy, History, LayoutGrid, RefreshCw, TowerControl } from "lucide-react";
 import { ERP_CONTROL_MODE_LABELS, ERP_DISPLAY_LABELS, ERP_DISPLAY_MODES, ERP_ITEM_STATE_LABELS, isOnState, type ErpControlMode, type ErpDisplayMode } from "@/domain/erp/license";
+import type { ErpLicenseItemState } from "@/domain/erp/types";
 import type { ErpCompanyView } from "@/server/erp/company-view";
 import type { ErpUsageView } from "@/server/erp/tower-view";
 import { importErpCatalogAction, loadErpUsageAction, refreshErpStateAction, type ChangeOutcome } from "@/server/erp/actions";
@@ -19,6 +21,7 @@ import { toast } from "@/components/ui/toast";
 import { useErpDisplayDraft, useErpDraft } from "./erp-draft-store";
 import { endOfDayIso, fmtDate, fmtDateTime, startOfDayIso } from "./erp-format";
 import { ErpModuleTree, type DateActionKind } from "./erp-module-tree";
+import { ErpAreaView, ErpPendingBar } from "./erp-area-view";
 import { ErpReviewDialog } from "./erp-review-dialog";
 import { ErpItemDrawer } from "./erp-item-drawer";
 import { ErpHistoryList, ErpOpenChangeCard, ErpProvisioningCard, type ErpChangeCaps } from "./erp-changes";
@@ -44,6 +47,17 @@ export interface ErpWorkspaceProps {
 }
 
 const MODE_SHORT: Record<ErpControlMode, string> = { legacy: "Legado", shadow: "Observação", enforced: "Contrato aplicado" };
+
+/** Verbo da alteração preparada, para a barra de baixo. */
+const DRAFT_VERBS: Partial<Record<ErpLicenseItemState, string>> = {
+  active: "Ligar",
+  inactive: "Desligar",
+  trial: "Testar",
+  activation_scheduled: "Ligar na data",
+  suspension_scheduled: "Desligar na data",
+  suspended: "Suspender",
+  read_only: "Somente leitura",
+};
 
 export function ErpWorkspace(props: ErpWorkspaceProps) {
   const { view, caps } = props;
@@ -128,6 +142,11 @@ function Workspace({ clientId, clientName, view, caps, initialView }: ErpWorkspa
   const [dateAction, setDateAction] = React.useState<{ code: string; kind: DateActionKind } | null>(null);
   const [usage, setUsage] = React.useState<{ loading: boolean; data: ErpUsageView | null }>({ loading: false, data: null });
   const [refreshing, setRefreshing] = React.useState(false);
+  // Cartões por área (padrão) ou o catálogo completo (árvore técnica). Sem a tabela de áreas no catálogo, só a árvore.
+  const hasAreas = Boolean(view.areas?.length);
+  const [layout, setLayout] = React.useState<"areas" | "catalogo">("areas");
+  const showAreas = hasAreas && layout === "areas";
+  const [advancedOpen, setAdvancedOpen] = React.useState(false);
 
   const erpDown = Boolean(view.erp && !view.erp.ok);
   const locked = Boolean(view.openChange) || erpDown;
@@ -138,7 +157,18 @@ function Workspace({ clientId, clientName, view, caps, initialView }: ErpWorkspa
       : null;
   // Com alteração aberta, a pessoa ainda pode preparar (a seleção fica guardada); só o envio espera.
   const canEdit = caps.change && !erpDown;
+  const reviewBlockedReason = !caps.change ? "Seu perfil não envia alterações ao ERP." : locked ? sendBlockedReason : null;
   const nameOf = React.useCallback((code: string) => byCode.get(code)?.name ?? code, [byCode]);
+  const pendingNames = [
+    ...list.map((c) => `${DRAFT_VERBS[c.state] ?? "Alterar"} ${nameOf(c.code)}`),
+    ...(pendingMode ? ["Controle no ERP"] : []),
+    ...(displayDraft.count ? ["Exibição do que está desligado"] : []),
+  ];
+  const discardAll = () => {
+    clear();
+    displayDraft.clear();
+    setModeDraft(null);
+  };
 
   const counts = React.useMemo(() => {
     const units = view.items.filter((i) => i.role === "unit");
@@ -213,15 +243,7 @@ function Workspace({ clientId, clientName, view, caps, initialView }: ErpWorkspa
               <Badge variant="brand">
                 {pending} alteraç{pending === 1 ? "ão preparada" : "ões preparadas"}
               </Badge>
-              <Button
-                variant="ghost"
-                size="sm"
-                onClick={() => {
-                  clear();
-                  displayDraft.clear();
-                  setModeDraft(null);
-                }}
-              >
+              <Button variant="ghost" size="sm" onClick={discardAll}>
                 Descartar
               </Button>
               <Button size="sm" onClick={() => setReviewOpen(true)} disabled={!caps.change || locked} title={sendBlockedReason ?? undefined}>
@@ -278,7 +300,14 @@ function Workspace({ clientId, clientName, view, caps, initialView }: ErpWorkspa
           ]}
         />
         {sub === "modulos" && caps.change ? (
-          <label className="ml-auto flex items-center gap-2 text-xs text-muted" title="Como a empresa vê no ERP o que está desligado, quando a unidade não tem escolha própria">
+          <Button variant="ghost" size="sm" className="ml-auto" aria-expanded={advancedOpen} aria-controls="erp-avancado" onClick={() => setAdvancedOpen((v) => !v)}>
+            Configurações avançadas <ChevronDown className={cn("transition-transform", advancedOpen && "rotate-180")} aria-hidden />
+          </Button>
+        ) : null}
+      </div>
+      {sub === "modulos" && caps.change && advancedOpen ? (
+        <div id="erp-avancado" className="flex flex-wrap items-center gap-3 rounded-xl border border-border bg-surface px-4 py-3">
+          <label className="flex items-center gap-2 text-xs text-muted" title="Como a empresa vê no ERP o que está desligado, quando a unidade não tem escolha própria">
             Quando desligado
             <Select
               value={displayDraft.companyDefault ?? ""}
@@ -293,8 +322,6 @@ function Workspace({ clientId, clientName, view, caps, initialView }: ErpWorkspa
               ]}
             />
           </label>
-        ) : null}
-        {sub === "modulos" && caps.change ? (
           <label className="flex items-center gap-2 text-xs text-muted">
             Controle no ERP
             <Select
@@ -310,8 +337,8 @@ function Workspace({ clientId, clientName, view, caps, initialView }: ErpWorkspa
               ]}
             />
           </label>
-        ) : null}
-      </div>
+        </div>
+      ) : null}
       {pendingMode ? <p className="-mt-2 text-xs text-muted">Preparado: {ERP_CONTROL_MODE_LABELS[pendingMode]}.</p> : null}
       {displayDraft.companyDefault ? (
         <p className="-mt-2 text-xs text-muted">
@@ -342,8 +369,40 @@ function Workspace({ clientId, clientName, view, caps, initialView }: ErpWorkspa
         </div>
       ) : null}
 
-      {sub === "modulos" ? (
+      {sub === "modulos" && showAreas ? (
         <>
+          <ErpAreaView
+            view={view}
+            contracted={contracted}
+            draft={draft}
+            canChange={canEdit}
+            lockedReason={erpDown ? sendBlockedReason : null}
+            pending={pending}
+            reviewBlockedReason={reviewBlockedReason}
+            onDraft={set}
+            onOpenItem={setOpenItem}
+            onReview={() => setReviewOpen(true)}
+          />
+          <div>
+            <Button variant="link" size="sm" onClick={() => setLayout("catalogo")}>
+              Ver catálogo completo (avançado)
+            </Button>
+          </div>
+        </>
+      ) : null}
+      {sub === "modulos" && !showAreas ? (
+        <>
+          {hasAreas ? (
+            <div>
+              <Button variant="ghost" size="sm" onClick={() => setLayout("areas")}>
+                <ArrowLeft aria-hidden /> Voltar para as áreas
+              </Button>
+            </div>
+          ) : (
+            <p className="rounded-lg border border-info/35 bg-info-soft px-3 py-2 text-sm text-info-fg">
+              A visão por área aparece quando o catálogo do ERP trouxer as áreas do menu (o INTEROS confere sozinho em poucos minutos). Enquanto isso, use o catálogo completo abaixo.
+            </p>
+          )}
           <p className="text-xs text-muted">
             {counts.contracted} contratadas · {counts.active} ativas no ERP · {counts.configured} configuradas · catálogo {view.catalog?.version ?? "—"} ({view.catalog?.counts.modules ?? 0} módulos, {view.catalog?.counts.sellableUnits ?? 0} unidades vendáveis)
           </p>
@@ -360,6 +419,7 @@ function Workspace({ clientId, clientName, view, caps, initialView }: ErpWorkspa
           />
         </>
       ) : null}
+      {sub === "modulos" && pending > 0 ? <ErpPendingBar count={pending} names={pendingNames} blockedReason={reviewBlockedReason} onDiscard={discardAll} onReview={() => setReviewOpen(true)} /> : null}
       {sub === "torre" ? <ErpTowerPanel clientId={clientId} counts={counts} usage={usage} onLoadUsage={loadUsage} /> : null}
       {sub === "historico" ? <ErpHistoryList changes={view.history ?? []} nameOf={nameOf} /> : null}
 
