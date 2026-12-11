@@ -34,7 +34,7 @@ export async function runErpSweep(now = new Date()): Promise<string> {
   const parts: string[] = [];
 
   const loaded = await getCurrentCatalog(config.environment).catch(() => null);
-  if (!loaded || catalogNeedsRefresh(loaded.pointer, now.getTime())) {
+  if (!loaded || catalogNeedsRefresh(loaded.pointer, now.getTime(), !loaded.areasRead)) {
     try {
       const res = await importErpCatalog(null);
       const diff = res.record.diff;

@@ -4,6 +4,7 @@ import * as React from "react";
 import { ChevronDown, ChevronRight, CircleAlert, Clock3, Info, Lock, MoreHorizontal, Puzzle, Sparkles } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { normalizeSearch } from "@/domain/erp/catalog";
+import { isOfferAvailable, unitOffer } from "@/domain/erp/areas";
 import { ERP_DISPLAY_LABELS, ERP_DISPLAY_SHORT, isOnState, type ErpDisplayMode, type ErpDraftChange } from "@/domain/erp/license";
 import type { ErpLicenseItemState } from "@/domain/erp/types";
 import type { ErpCompanyView, ErpItemRow, ErpModuleRow } from "@/server/erp/company-view";
@@ -14,6 +15,7 @@ import { Select } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { ROLE_LABELS, TONE_BADGE, fmtDate } from "./erp-format";
+import { contractedOn, rowsOfferLookup } from "./erp-offer";
 
 export type ErpRowFilter =
   | "todos"
@@ -80,6 +82,8 @@ export function ErpModuleTree({ view, canChange, locked, lockedReason, draft, on
     return map;
   }, [view.items]);
   const byCode = React.useMemo(() => new Map(view.items.map((i) => [i.code, i])), [view.items]);
+  const offerLookup = React.useMemo(() => rowsOfferLookup(byCode), [byCode]);
+  const isContracted = React.useMemo(() => contractedOn(contracted), [contracted]);
   const query = normalizeSearch(search);
 
   const desiredState = React.useCallback((code: string): ErpLicenseItemState | null => draft.get(code)?.state ?? contracted.get(code)?.state ?? null, [draft, contracted]);
@@ -97,7 +101,8 @@ export function ErpModuleTree({ view, canChange, locked, lockedReason, draft, on
         case "desativados":
           return row.role === "unit" && (s?.primary === "desativado" || s?.primary === "suspenso" || s?.primary === "somente_leitura");
         case "disponiveis":
-          return row.role === "unit" && row.sellable && !isOnState(contracted.get(row.code)?.state ?? null);
+          // Dá para contratar agora: não conta o que depende de item que o ERP ainda não liberou.
+          return row.role === "unit" && !isContracted(row.code) && isOfferAvailable(unitOffer(row.code, offerLookup, isContracted));
         case "configuracao":
           return s?.primary === "aguardando_configuracao";
         case "agendados":
@@ -114,7 +119,7 @@ export function ErpModuleTree({ view, canChange, locked, lockedReason, draft, on
           return draft.has(row.code) || Boolean(unitDisplays?.get(row.code)?.drafted);
       }
     },
-    [filter, contracted, draft, unitDisplays],
+    [filter, contracted, draft, unitDisplays, isContracted, offerLookup],
   );
 
   const visibleRows = React.useCallback(

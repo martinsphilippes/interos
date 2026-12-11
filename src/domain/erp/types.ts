@@ -4,7 +4,7 @@
  * Nome de código "erp" de propósito: "módulo" já é o módulo do próprio INTEROS (`ModuleKey`, `inactiveModules`).
  */
 import type { BaseEntity, UserRef } from "../types";
-import type { ErpCatalogDiff, ErpCatalogItem } from "./catalog";
+import type { ErpCatalogArea, ErpCatalogDiff, ErpCatalogItem } from "./catalog";
 import type { DisplayChange, ErpControlMode, ErpDisplayDraft, ErpDraftChange, ErpItemIssue, ErpLicenseItem, ErpLicenseSnapshot, PlannedChange } from "./license";
 
 export type ErpEnvironment = "homologacao" | "producao";
@@ -19,11 +19,13 @@ export interface ErpCatalogRecord extends BaseEntity {
   kind: "versao";
   environment: ErpEnvironment;
   catalogVersion: string;
-  /** SHA-256 dos itens normalizados: mesma versão declarada com conteúdo diferente vira outro registro. */
+  /** SHA-256 dos itens normalizados (e das áreas, quando o ERP as publica): mesma versão declarada com conteúdo diferente vira outro registro. */
   hash: string;
   status: string | null;
   product: { code: string; name: string } | null;
   items: ErpCatalogItem[];
+  /** Áreas do ERP (`translations.provisioningModules`); ausente em versões gravadas antes do campo existir. */
+  areas?: ErpCatalogArea[] | null;
   counts: { modules: number; submodules: number; resources: number; units: number; sellableUnits: number };
   importedAt: string;
   /** Quem importou (null = rotina automática). */

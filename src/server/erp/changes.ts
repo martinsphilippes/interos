@@ -245,7 +245,7 @@ async function context(clientId: string): Promise<Context> {
   const loaded = await getCurrentCatalog(config.environment);
   if (!loaded) throw new ErpChangeBlocked("O catálogo de módulos do ERP ainda não foi importado. Importe em Administração › Integrações.", "sem_catalogo");
   const record = await getLicenseRecord(link.id);
-  return { link, loaded: { record: loaded.record, catalog: loaded.catalog, index: loaded.index }, record };
+  return { link, loaded: { record: loaded.record, catalog: loaded.catalog, index: loaded.index, areasRead: loaded.areasRead }, record };
 }
 
 /** Revisa o lote: plano completo, simulação do ERP e se exige aprovação. Não grava nada. */
