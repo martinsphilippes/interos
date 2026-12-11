@@ -5,6 +5,7 @@ import { Ban, CircleDollarSign, FileDown, FileText, FileWarning, FileX, Landmark
 import type { Billing } from "@/domain/types";
 import { BANK_EMISSION_LABELS, bankEmissionState, type BankEmissionState } from "@/domain/billing-emission";
 import { hasPrintableBoleto } from "@/domain/boleto-print";
+import { templateUsesBoletoLink, templateUsesPortalLink } from "@/domain/portal";
 import { cancelBillingAction, checkBankPaymentAction, getBillingContactAction, registerBillingCallAction, registerBoletoAction, registerPaymentAction, reversePaymentAction, sendBillingMessageAction } from "@/server/finance/actions";
 import type { BillingChannelResult, BillingContactInfo } from "@/server/finance/service";
 import { BOLETO_FILTER_LABELS, boletoState, PAYMENT_METHOD_LABELS, PAYMENT_METHODS, type BoletoFilter } from "@/server/finance/schemas";
@@ -230,7 +231,7 @@ function describeResults(results: BillingChannelResult[]): string {
   return results
     .map((r) => {
       const via = r.channel === "whatsapp" ? "WhatsApp" : "E-mail";
-      if (r.delivery === "enviada") return `${via} enviado`;
+      if (r.delivery === "enviada") return `${via} enviado${r.attachment ? " com o PDF do boleto" : ""}`;
       if (r.delivery === "manual") return `${via} registrado (envio manual)`;
       if (r.delivery === "falha") return `${via}: falha no envio (registrada)`;
       return `${via} não enviado (${r.error ?? "opt-out"})`;
@@ -344,9 +345,12 @@ export function BillingActions({
     );
     if (ok) close();
   };
-  // {linkPortal} (D31): o link do portal é gerado no servidor, no envio — o texto do wa.me/mailto manual só existe
-  // depois da action. Abre-se a janela no clique (bloqueio de pop-up) e ela recebe o endereço devolvido.
-  const withPortal = text.includes("{linkPortal}");
+  // {linkPortal} (D31) e o {linkBoleto} (Bradesco 2b-2d-2b: no boleto emitido pelo INTEROS, o PDF no portal): os links
+  // são gerados no servidor, no envio — o texto do wa.me/mailto manual só existe depois da action. Abre-se a janela no
+  // clique (bloqueio de pop-up) e ela recebe o endereço devolvido.
+  const withPortal = templateUsesPortalLink(text);
+  const withBoletoLink = templateUsesBoletoLink(text);
+  const linksOnSend = withPortal || withBoletoLink;
   const sendWithPortal = async (ch: "whatsapp" | "email") => {
     const win = ch === "whatsapp" ? window.open("about:blank", "_blank") : null;
     let target: string | null = null;
@@ -394,7 +398,7 @@ export function BillingActions({
           <Icon /> Enviar por {label}
         </Button>
       );
-    if (withPortal)
+    if (linksOnSend)
       return (
         <Button key={ch} onClick={() => void sendWithPortal(ch)} loading={pending} disabled={loadingContact || !text.trim()} className="h-11 md:h-9">
           <Icon /> Abrir {ch === "whatsapp" ? "WhatsApp" : "e-mail"} e registrar
@@ -555,6 +559,12 @@ export function BillingActions({
                       <p>E-mail (complementar): {contact.optOut.email ? "cliente optou por não receber." : contact.emailConnected ? "conectado — enviado pelo INTEROS." : "não conectado · envio manual: o botão abre o seu e-mail com assunto e texto prontos e registra o envio."}</p>
                       {contact.emailWithWhatsapp && channel === "whatsapp" ? <p>Configuração de canais: ao cobrar por WhatsApp, o e-mail complementar vai junto.</p> : null}
                       {includeBoleto ? <p>Boleto registrado: {contact.boletoSummary ?? "—"}</p> : null}
+                      {includeBoleto && contact.boletoPdf ? (
+                        <p>
+                          PDF do boleto (emitido pelo INTEROS): vai pelo link {"{linkBoleto}"}
+                          {contact.emailConnected && !contact.optOut.email ? " e, no e-mail enviado pelo INTEROS, também anexo" : ""}.
+                        </p>
+                      ) : null}
                     </>
                   )}
                 </div>
@@ -583,6 +593,15 @@ export function BillingActions({
                   </Button>
                 )}
               </div>
+            ) : null}
+            {isMessage(mode) && contact && withBoletoLink ? (
+              <p className="text-xs text-muted" data-testid="boleto-placeholder-hint">
+                {!contact.boletoPdf
+                  ? "{linkBoleto} vira o link do boleto registrado (o PDF anexado a ele ou o link de pagamento), quando houver."
+                  : access.contracts.portalCreate
+                    ? "{linkBoleto} vira o link do boleto em PDF, gerado no envio: um link novo do portal do cliente, válido por 30 dias; o registro guarda o link mascarado."
+                    : "{linkBoleto} sai da mensagem: o link do boleto em PDF é um link do portal do cliente, e gerá-lo pede a permissão «Gerar e enviar link do portal do cliente». A linha digitável e o Pix continuam."}
+              </p>
             ) : null}
             {mode === "ligar" && contact?.telUrl ? (
               <Button asChild variant="outline" className="h-11 md:h-9">

@@ -90,6 +90,14 @@ export function portalBoletoPath(token: string, nossoNumero: string): string {
   return `${portalPath(encodeURIComponent(token))}/boleto/${encodeURIComponent(nossoNumero)}`;
 }
 
+/**
+ * Endereço do PDF do boleto a partir do endereço absoluto de um link do portal (`portalUrl`): o que vai na mensagem
+ * de cobrança com `{linkBoleto}` (Bradesco 2b-2d-2b). Leva o mesmo token: quem recebe o boleto também abre o portal.
+ */
+export function portalBoletoUrl(portalLinkUrl: string, nossoNumero: string): string {
+  return `${portalLinkUrl.replace(/\/$/, "")}/boleto/${encodeURIComponent(nossoNumero)}`;
+}
+
 /** Resposta do PDF do boleto que não pôde ser gerado agora (o link vale; os outros meios de pagamento seguem no portal). */
 export const PORTAL_BOLETO_UNAVAILABLE_MESSAGE =
   "Não foi possível abrir o boleto em PDF agora. No portal você encontra a linha digitável e o Pix copia e cola desta cobrança; se precisar, fale com o Financeiro da Intercert.";
@@ -101,18 +109,53 @@ export function portalLinkLine(url: string | null | undefined): string {
 
 /** Troca `{linkPortal}` pela linha do link (ou remove, sem link) e arruma espaços/quebras como a régua. */
 export function fillPortalLink(text: string, url: string | null | undefined): string {
+  return fillMarker(text, "{linkPortal}", portalLinkLine(url));
+}
+
+/**
+ * O texto de uma mensagem pede o link do boleto. No boleto emitido pelo INTEROS o link é o do PDF no portal, gerado
+ * no envio (como `{linkPortal}`); nos outros, o PDF anexado ao boleto ou o link de pagamento já gravados.
+ */
+export function templateUsesBoletoLink(text: string | undefined | null): boolean {
+  return typeof text === "string" && text.includes("{linkBoleto}");
+}
+
+/** Troca `{linkBoleto}` pela linha já pronta ("Boleto (PDF): …\n", ou "" sem link) e arruma espaços/quebras. */
+export function fillBoletoLink(text: string, line: string): string {
+  return fillMarker(text, "{linkBoleto}", line);
+}
+
+/**
+ * Marcador sozinho numa linha: a linha pronta (que já termina em quebra) toma o lugar dela, sem deixar linha em branco
+ * — e, sem link, a linha some. No meio do texto (como na régua: "{linhaDigitavel}{linkBoleto}Qualquer dúvida…"), troca
+ * só o marcador.
+ */
+function fillMarker(text: string, marker: string, line: string): string {
   return text
-    .split("{linkPortal}")
-    .join(portalLinkLine(url))
+    .replace(new RegExp(`(?<=^|\\n)${escapeRegExp(marker)}\\n`, "g"), () => line)
+    .split(marker)
+    .join(line)
     .replace(/[ \t]+\n/g, "\n")
     .trim();
 }
 
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
 /** Marcador gravado no lugar do link do portal (o link contém o token, que nunca é gravado). */
 export const PORTAL_URL_MASK = "[link do portal do cliente — não fica registrado]";
+/** Marcador gravado no lugar do link do PDF do boleto no portal (o mesmo token do portal). */
+export const PORTAL_BOLETO_URL_MASK = "[link do boleto em PDF — não fica registrado]";
 
-/** Texto gravável: o link do portal sai mascarado de comunicações, eventos e tarefas. */
+/**
+ * Texto gravável: o link do portal sai mascarado de comunicações, eventos e tarefas — o do PDF do boleto
+ * (`<link>/boleto/<nosso número>`) com o próprio marcador, antes do link do portal.
+ */
 export function redactPortalUrl(text: string, url: string | null | undefined): string {
   if (!url) return text;
-  return text.split(url).join(PORTAL_URL_MASK);
+  return text
+    .replace(new RegExp(`${escapeRegExp(url)}/boleto/\\d*`, "g"), () => PORTAL_BOLETO_URL_MASK)
+    .split(url)
+    .join(PORTAL_URL_MASK);
 }

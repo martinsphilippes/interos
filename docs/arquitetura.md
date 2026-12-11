@@ -247,7 +247,8 @@ export async function createTask(input: unknown): Promise<ActionResult<{ id: str
   confere a linha digitável e o código de barras entre si e com o contrato de cobrança de agora
   (`boletoRegistrationIssues`); não confere → 409 com o motivo. Nada é gravado. Razão social e endereço do
   beneficiário vêm dos dados do contrato de cobrança (`collection.beneficiaryName/beneficiaryAddress`). O mesmo PDF
-  sai para o cliente pelo Portal do Cliente (2b-2d-2a, `portalBoletoPdf`; ver "Portal do Cliente").
+  sai para o cliente pelo Portal do Cliente (2b-2d-2a, `portalBoletoPdf`; ver "Portal do Cliente") e nas mensagens de
+  cobrança: o link `{linkBoleto}` e o anexo do e-mail (2b-2d-2b; ver "Canais").
 - **Baixa (D21)**: `registerPayment` é o caminho ÚNICO e é transacional (status conferido dentro da transação:
   duas baixas concorrentes → só uma). Entrada ganha `source` (manual | provedor | conciliacao), `externalPaymentId`,
   `providerEventId`, `provider`. Deduplicação de evento externo na coleção `payment_events` (id `<provedor>_<eventId>`,
@@ -280,6 +281,11 @@ export async function createTask(input: unknown): Promise<ActionResult<{ id: str
   contato do contrato → e-mail de cobrança da venda → contato principal → cliente; setting `cobranca_canais`
   (principal WhatsApp, complementar e-mail, `enviarEmailJuntoAoWhatsapp`). Webhook do WhatsApp valida
   `X-Hub-Signature-256` (WHATSAPP_APP_SECRET) e processa `statuses` (entregue/lida/falha em `communications`).
+  `sendOrRecord` aceita `attachments` (só no e-mail que o INTEROS envia pelo provedor; o registro ganha a linha
+  "Anexo: <arquivos>"). Boleto emitido pelo INTEROS (Bradesco 2b-2d-2b): o `{linkBoleto}` é o PDF no portal
+  (`generatedBoletoRef`/`boletoLinkLine` em `billing-message.ts`; o link nasce no envio, como o `{linkPortal}` — ver
+  "Portal do Cliente") e o e-mail com o boleto («Enviar boleto», «2ª via» ou texto com `{linkBoleto}`) leva o PDF
+  anexo (`billingBoletoPdf`, gerado na hora); PDF que não sai não segura a mensagem (motivo no log).
 - **Régua (D24)**: setting `regua_cobranca` { ativa (padrão **false**), diasUteis, marcos [{ id, nome, offsetDias
   (negativo = antes, positivo = depois), canal, template, ativo }], pausarQuando }. Varredura `regua_cobranca`
   (`src/server/finance/regua.ts`, diária + preguiçosa em Cobranças/Contas a Receber): executa cada marco UMA vez por
@@ -1080,6 +1086,16 @@ módulo e `script-imports.test.ts` (serviços usados pelo seed/scripts não pode
   sem o link (como antes); nenhum canal entregou → o link é revogado pelo sistema. Comunicação (`recordText` em
   `sendOrRecord`), evento e tarefa gravam o texto com o link **mascarado** (`redactPortalUrl`); o wa.me/mailto com o
   link real só volta à tela que enviou. verify.ts (v) acusa token em claro em qualquer texto gravado.
+- **`{linkBoleto}` do boleto emitido pelo INTEROS (Bradesco 2b-2d-2b)**: o PDF do boleto no portal
+  (`portalBoletoUrl(<link do portal>, nosso número)` = `/portal/<token>/boleto/<nosso número>`), do MESMO link novo do
+  `{linkPortal}` (um link por envio; rótulo "Boleto · Mensalidade 3" no «Enviar boleto»). Regras: `generatedBoletoRef`
+  = `hasPrintableBoleto` sem PDF anexado ao boleto (o anexado vence; senão o link de pagamento); `boletoLines(…, {
+  linkMarker })` põe o marcador numa linha do texto padrão do «Enviar boleto»/«2ª via» (a tela troca para o fluxo do
+  link gerado no servidor, como no `{linkPortal}`); `renderBillingTemplate` o preserva para o envio (ou some, com
+  `linkBoleto: ""` — tarefa/notificação da régua); o modelo do WhatsApp com a variável `linkBoleto` recebe o link; o
+  mesmo `checkedIn` de `financeiro.contratos.portal.gerar` decide se o link é gerado. Marcador sozinho numa linha é
+  trocado sem deixar linha em branco (`fillBoletoLink`/`fillPortalLink`). O registro mascara o link do boleto com
+  marcador próprio, antes do link do portal (`redactPortalUrl`).
 - **URL absoluta**: `NEXT_PUBLIC_APP_URL` (configure em produção) → `VERCEL_PROJECT_PRODUCTION_URL` → cabeçalhos da
   requisição (ação, página, cron). Fora de requisição e sem env, nenhum link de mensagem é gerado.
 - **Eventos**: `portal.link_created` (`changes` status → ativo e validade), `portal.link_revoked` (`changes` ativo →

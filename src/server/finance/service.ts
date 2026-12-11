@@ -67,15 +67,15 @@ import { allSigned, billingDocId, buildBillingPlan, defaultFirstDueDate, deriveC
 import { getFinanceAlertSettings } from "./alerts";
 import { contractDocumentHash, getSignatureProvider } from "./signature";
 import { MANUAL, manualSendUrl, recordCommunication, sendOrRecord, type SendChannel, type SendDelivery } from "@/server/integrations/communications";
-import { sendEmail } from "@/server/integrations/providers";
+import { sendEmail, type EmailAttachment } from "@/server/integrations/providers";
 import { isConnected } from "@/server/integrations/status";
 import { billingProviderConnected, getBillingProvider } from "@/server/integrations/billing-provider";
 import { initialChargeStatus, notifyFinance } from "./bank-emission";
 import { claimIsFresh, EMISSION_IN_PROGRESS } from "@/domain/billing-emission";
 import { telHref, whatsappHref } from "@/components/clients/contact-links";
-import { billingEmailSubject, billingLabel, billingTemplateValues, boletoLines, defaultBillingMessage, hasBoletoData, loadBillingMessageContext } from "./billing-message";
+import { billingEmailSubject, billingLabel, billingTemplateValues, boletoLines, boletoLinkLine, defaultBillingMessage, generatedBoletoRef, hasBoletoData, loadBillingMessageContext } from "./billing-message";
 import { fillTemplate, placeholderCount, templateParams } from "@/domain/message-variables";
-import { fillPortalLink, templateUsesPortalLink } from "@/domain/portal";
+import { fillBoletoLink, fillPortalLink, portalBoletoUrl, templateUsesBoletoLink, templateUsesPortalLink } from "@/domain/portal";
 import { attachPortalLinkCommunication, createMessagePortalLink, redactPortalUrl, revokePortalLink } from "@/server/portal/service";
 import { DEFAULT_GATE_SETTINGS, GATE_SETTING_KEY, PAYMENT_REQUIREMENTS, type BillingDataInput, type BillingMessageChannel, type ContractItemInput, type FinanceGateSettings, type ManualSignatureInput, type RegisterBoletoInput, type RegisterPaymentInput, type UpdateConditionsInput } from "./schemas";
 
@@ -2079,6 +2079,11 @@ export interface BillingContactInfo {
   voipConnected: boolean;
   hasBoleto: boolean;
   boletoSummary: string | null;
+  /**
+   * Boleto emitido pelo INTEROS (Bradesco 2b-2d-2b): o `{linkBoleto}` do texto vira o link do PDF no portal do cliente,
+   * gerado no envio, e o e-mail enviado pelo INTEROS leva o PDF anexo.
+   */
+  boletoPdf: boolean;
   optOut: { whatsapp: boolean; email: boolean };
   /** Setting cobranca_canais: ao cobrar por WhatsApp o e-mail complementar vai junto. */
   emailWithWhatsapp: boolean;
@@ -2107,6 +2112,7 @@ export async function getBillingContactInfo(billingId: string): Promise<BillingC
     voipConnected: isConnected("voip"),
     hasBoleto: boleto,
     boletoSummary: boleto ? boletoLines(ctx.billing).join(" · ") : null,
+    boletoPdf: Boolean(generatedBoletoRef(ctx.billing)),
     optOut: { whatsapp: Boolean(ctx.client.communicationOptOut?.whatsapp), email: Boolean(ctx.client.communicationOptOut?.email) },
     emailWithWhatsapp: channels.enviarEmailJuntoAoWhatsapp && channels.complementar === "email",
   };
@@ -2125,6 +2131,8 @@ export interface BillingChannelResult {
   error?: string;
   /** false quando o id determinístico já existia (régua: execução repetida não envia de novo). */
   created: boolean;
+  /** E-mail enviado pelo INTEROS com o PDF do boleto anexo: o nome do arquivo. */
+  attachment?: string;
 }
 
 export interface SendBillingMessageOptions {
@@ -2138,8 +2146,10 @@ export interface SendBillingMessageOptions {
   /** Rótulo da origem no título do evento (ex.: "régua · 7 dias antes"). */
   originLabel?: string;
   /**
-   * Texto com `{linkPortal}`: gerar um link NOVO do portal do cliente (30 dias, origem "mensagem") para este envio
-   * (padrão true; a action passa a permissão financeiro.contratos.portal.gerar). false → o marcador some.
+   * Texto com `{linkPortal}` (ou com o `{linkBoleto}` do boleto emitido pelo INTEROS, que é o PDF no portal): gerar um
+   * link NOVO do portal do cliente (30 dias, origem "mensagem") para este envio (padrão true; a action passa a
+   * permissão financeiro.contratos.portal.gerar). false → o marcador some (o do boleto cai no link de pagamento, se
+   * houver).
    */
   portalLink?: boolean;
   /**
@@ -2155,6 +2165,10 @@ export interface SendBillingMessageOptions {
  * registrado (nada de "boleto" fictício). Quando o setting `cobranca_canais.enviarEmailJuntoAoWhatsapp` está
  * ligado, cobrar por WhatsApp também dispara o e-mail complementar. Registra communications (templateKey
  * "cobranca") e emite whatsapp.message.sent / email.sent.
+ *
+ * Boleto emitido pelo INTEROS (Bradesco 2b-2d-2b): o `{linkBoleto}` vira o link do PDF no portal do cliente (o mesmo
+ * link novo do `{linkPortal}`) e o e-mail enviado pelo INTEROS com o boleto (envio/2ª via ou texto com `{linkBoleto}`)
+ * leva o PDF anexo — PDF que não sai não segura a mensagem (o motivo fica no log).
  */
 export async function sendBillingMessage(
   billingId: string,
@@ -2170,27 +2184,52 @@ export async function sendBillingMessage(
   const settings = await getBillingChannelSettings();
   const channels: ("whatsapp" | "email")[] = input.channel === "ambos" ? ["whatsapp", "email"] : [input.channel];
   if (input.channel === "whatsapp" && settings.enviarEmailJuntoAoWhatsapp && settings.complementar === "email" && ctx.email) channels.push("email");
-  let text = input.text?.trim() || defaultBillingMessage(ctx, { includeBoleto, secondCopy: input.secondCopy });
-  // Portal do cliente (D31): `{linkPortal}` gera um link NOVO por envio (30 dias, origem "mensagem"), só quando algum
-  // canal pode de fato entregar a mensagem; o token nunca é gravado (comunicação e evento levam o link mascarado).
+  const custom = input.text?.trim();
+  let text = custom || defaultBillingMessage(ctx, { includeBoleto, secondCopy: input.secondCopy });
+  // Envio do boleto com texto próprio sem os dados do boleto: eles vão no fim (o PDF do boleto do INTEROS como
+  // `{linkBoleto}`, preenchido abaixo).
+  const lines = boletoLines(billing, { linkMarker: true });
+  if (includeBoleto && custom && !lines.some((l) => text.includes(l))) text = `${text}\n${lines.join("\n")}`;
+  const what = includeBoleto ? (input.secondCopy ? "2ª via do boleto" : "Boleto") : "Cobrança";
+  // Links gerados no envio (D31; Bradesco 2b-2d-2b): `{linkPortal}` e o `{linkBoleto}` do boleto emitido pelo INTEROS
+  // (o PDF no portal, também no modelo do WhatsApp) usam UM link NOVO do portal por envio (30 dias, origem
+  // "mensagem"), criado só quando algum canal pode de fato entregar a mensagem; o token nunca é gravado (comunicação
+  // e evento levam o link mascarado).
+  const boletoRef = generatedBoletoRef(billing);
+  const wantsBoletoLink = templateUsesBoletoLink(text);
+  const model = options.whatsappTemplate && channels.includes("whatsapp") ? options.whatsappTemplate : undefined;
+  const modelWantsBoletoLink = Boolean(model?.variables.slice(0, placeholderCount(model.body)).includes("linkBoleto"));
   let portal: { url: string; linkId: string } | null = null;
-  if (templateUsesPortalLink(text)) {
+  if (templateUsesPortalLink(text) || (boletoRef && (wantsBoletoLink || modelWantsBoletoLink))) {
     const whenNotConnected = options.whenNotConnected ?? "manual";
     const canDeliver = channels.some((ch) => Boolean(ch === "whatsapp" ? ctx.phone : ctx.email) && !client.communicationOptOut?.[ch] && (isConnected(ch) || whenNotConnected === "manual"));
-    if (options.portalLink !== false && canDeliver) portal = await createMessagePortalLink({ clientId: client.id, contractId: contract.id, label: `${options.originLabel ? options.originLabel.charAt(0).toUpperCase() + options.originLabel.slice(1) : "Cobrança"} · ${billingLabel(billing)}` }, actor);
-    text = fillPortalLink(text, portal?.url);
+    if (options.portalLink !== false && canDeliver) portal = await createMessagePortalLink({ clientId: client.id, contractId: contract.id, label: `${options.originLabel ? options.originLabel.charAt(0).toUpperCase() + options.originLabel.slice(1) : what} · ${billingLabel(billing)}` }, actor);
   }
-  const body = includeBoleto && input.text?.trim() && !boletoLines(billing).some((l) => text.includes(l)) ? `${text}\n${boletoLines(billing).join("\n")}` : text;
+  const boletoUrl = portal && boletoRef ? portalBoletoUrl(portal.url, boletoRef) : undefined;
+  if (templateUsesPortalLink(text)) text = fillPortalLink(text, portal?.url);
+  if (wantsBoletoLink) text = fillBoletoLink(text, boletoLinkLine(billing, boletoUrl));
+  const body = text;
   const recorded = redactPortalUrl(body, portal?.url);
   const subject = billingEmailSubject(ctx, { includeBoleto });
+  // E-mail com o boleto (envio/2ª via ou texto com `{linkBoleto}`) enviado pelo INTEROS: o PDF do boleto emitido pelo
+  // INTEROS vai anexo (gerado na hora, como no portal). PDF que não sai não segura a mensagem: o motivo fica no log.
+  let attachment: EmailAttachment | undefined;
+  if (boletoRef && (includeBoleto || wantsBoletoLink) && channels.includes("email") && ctx.email && !client.communicationOptOut?.email && isConnected("email")) {
+    try {
+      const { billingBoletoPdf } = await import("./boleto-pdf");
+      const pdf = await billingBoletoPdf(billing);
+      attachment = { filename: pdf.fileName, content: pdf.buffer };
+    } catch (error) {
+      console.error(`[cobranca] PDF do boleto não anexado ao e-mail (cobrança ${billing.id}): ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
   const results: BillingChannelResult[] = [];
   // Modelo do WhatsApp (régua): parâmetros a partir dos dados da cobrança.
   let template: { name: string; language: string; params: string[]; text: string } | undefined;
-  if (options.whatsappTemplate && channels.includes("whatsapp")) {
-    const t = options.whatsappTemplate;
-    const { params, missing } = templateParams(t.variables.slice(0, placeholderCount(t.body)), billingTemplateValues(ctx));
-    if (missing.length === 0) template = { name: t.name, language: t.language, params, text: fillTemplate(t.body, params) };
-    else console.warn(`[cobranca] modelo ${t.name} sem valor para ${missing.join(", ")}: segue o texto livre`);
+  if (model) {
+    const { params, missing } = templateParams(model.variables.slice(0, placeholderCount(model.body)), billingTemplateValues(ctx, { linkBoleto: boletoUrl }));
+    if (missing.length === 0) template = { name: model.name, language: model.language, params, text: fillTemplate(model.body, params) };
+    else console.warn(`[cobranca] modelo ${model.name} sem valor para ${missing.join(", ")}: segue o texto livre`);
   }
   for (const channel of channels) {
     const to = channel === "whatsapp" ? ctx.phone : ctx.email;
@@ -2200,7 +2239,7 @@ export async function sendBillingMessage(
       to,
       subject,
       text: viaTemplate ? viaTemplate.text : body,
-      recordText: viaTemplate ? viaTemplate.text : recorded,
+      recordText: viaTemplate ? redactPortalUrl(viaTemplate.text, portal?.url) : recorded,
       whatsappTemplate: viaTemplate ? { name: viaTemplate.name, language: viaTemplate.language, params: viaTemplate.params } : undefined,
       clientId: client.id,
       contactId: ctx.contact?.id ?? ctx.primary?.id,
@@ -2209,14 +2248,15 @@ export async function sendBillingMessage(
       actor,
       id: options.id ? `${options.id}_${channel}` : undefined,
       whenNotConnected: options.whenNotConnected ?? "manual",
+      attachments: channel === "email" && attachment ? [attachment] : undefined,
     });
     const manual = sent.delivery === "manual";
     const delivered = sent.delivery === "enviada";
+    const attached = channel === "email" && attachment && delivered ? attachment.filename : undefined;
     // Automação (régua): o link de envio manual vai para tarefa/registro, então sai com o portal mascarado.
     const url = portal && options.whenNotConnected === "nao_enviada" ? manualSendUrl(channel, to, subject, recorded) : sent.manualUrl;
-    results.push({ channel, delivery: sent.delivery, manual, delivered, communicationId: sent.communication.id, url, to, error: sent.error, created: sent.created });
+    results.push({ channel, delivery: sent.delivery, manual, delivered, communicationId: sent.communication.id, url, to, error: sent.error, created: sent.created, ...(attached ? { attachment: attached } : {}) });
     if (options.emit === false || !sent.created) continue;
-    const what = includeBoleto ? (input.secondCopy ? "2ª via do boleto" : "Boleto") : "Cobrança";
     const via = channel === "whatsapp" ? "WhatsApp" : "e-mail";
     const origin = options.originLabel ? ` (${options.originLabel})` : "";
     const title =
@@ -2232,10 +2272,10 @@ export async function sendBillingMessage(
       actor,
       clientId: client.id,
       entity: { type: "billing", id: billing.id },
-      title: title.replace("Cobrança enviada", "Cobrança enviada").replace("Boleto enviada", "Boleto enviado").replace("2ª via do boleto enviada", "2ª via do boleto enviada"),
+      title: `${title.replace("Cobrança enviada", "Cobrança enviada").replace("Boleto enviada", "Boleto enviado").replace("2ª via do boleto enviada", "2ª via do boleto enviada")}${attached ? " · PDF do boleto anexo" : ""}`,
       description: recorded,
       department: "financeiro",
-      payload: { billingId: billing.id, contractId: contract.id, to, channel, communicationId: sent.communication.id, manual, delivered, delivery: sent.delivery, includeBoleto, secondCopy: Boolean(input.secondCopy), optedOut: sent.optedOut, templateKey: options.templateKey ?? "cobranca", marco: options.originLabel ?? null, ...(portal ? { portalLinkId: portal.linkId } : {}) },
+      payload: { billingId: billing.id, contractId: contract.id, to, channel, communicationId: sent.communication.id, manual, delivered, delivery: sent.delivery, includeBoleto, secondCopy: Boolean(input.secondCopy), optedOut: sent.optedOut, templateKey: options.templateKey ?? "cobranca", marco: options.originLabel ?? null, ...(portal ? { portalLinkId: portal.linkId } : {}), ...(attached ? { attachments: [attached] } : {}) },
     });
   }
   if (portal) {
