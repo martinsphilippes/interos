@@ -6,6 +6,8 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
+  blockedReason,
+  blockedUnits,
   catalogDiff,
   compareCodes,
   dependentsClosure,
@@ -16,6 +18,7 @@ import {
   normalizeSearch,
   requiredClosure,
 } from "@/domain/erp/catalog";
+import { packageUnits } from "@/domain/erp/packages";
 
 const raw = JSON.parse(readFileSync(new URL("./fixtures/catalogo-v2-recorte.json", import.meta.url), "utf8"));
 const catalog = normalizeCatalog(raw);
@@ -122,5 +125,61 @@ describe("catalogDiff", () => {
 
   it("primeira importação não marca tudo como novo", () => {
     expect(catalogDiff(null, catalog)).toEqual({ added: [], removed: [], changed: [] });
+  });
+});
+
+describe("blockedUnits (unidade vendável travada por dependência ainda não liberada)", () => {
+  // Recorte do caso real de 11/12/2026: a Loja virtual exige a NF-e, e Substituição tributária exige NF-e ou NFC-e;
+  // as emissões aguardam homologação externa (EXT), então nenhuma delas pode ser ligada.
+  const synthetic = indexCatalog(
+    normalizeCatalog({
+      catalogVersion: "teste",
+      items: [
+        { code: "02", name: "Fiscal" },
+        { code: "02.09", name: "Substituição tributária", commercialUnit: "02.09", devStatus: "OP", dependencies: { requiredAnyOf: [["04.01", "04.02"]] } },
+        { code: "02.14", name: "Configuração IBS e CBS", commercialUnit: "02.14", devStatus: "OP", dependencies: { requiredAnyOf: [["04.01", "04.05"]] } },
+        { code: "04", name: "Documentos fiscais" },
+        { code: "04.01", name: "Emissão de NF-e", commercialUnit: "04.01", devStatus: "EXT" },
+        { code: "04.02", name: "Emissão de NFC-e", commercialUnit: "04.02", devStatus: "OP", sellable: false },
+        { code: "04.05", name: "Emissão liberada", commercialUnit: "04.05", devStatus: "OP" },
+        { code: "12", name: "Canais" },
+        { code: "12.01", name: "Loja virtual", commercialUnit: "12.01", devStatus: "OP", dependencies: { required: ["04.01"] } },
+        { code: "12.02", name: "Marketplace", commercialUnit: "12.02", devStatus: "OP", dependencies: { required: ["12.01"] } },
+        { code: "12.03", name: "Vitrine", commercialUnit: "12.03", devStatus: "OP", dependencies: { required: ["04.05"] } },
+        { code: "13", name: "Ciclo" },
+        { code: "13.01", name: "A", commercialUnit: "13.01", devStatus: "OP", dependencies: { required: ["13.02"] } },
+        { code: "13.02", name: "B", commercialUnit: "13.02", devStatus: "OP", dependencies: { required: ["13.01"] } },
+      ],
+    }),
+  );
+  const blocked = blockedUnits(synthetic);
+  const nameOf = (code: string) => synthetic.byCode.get(code)?.name;
+
+  it("trava a unidade vendável que exige outra não liberada, direto ou em cadeia, com a raiz", () => {
+    expect(blocked.get("12.01")).toEqual(["04.01"]);
+    expect(blocked.get("12.02")).toEqual(["04.01"]);
+  });
+
+  it("no 'basta um', trava só quando nenhuma alternativa pode ser ligada", () => {
+    expect(blocked.get("02.09")).toEqual(["04.01", "04.02"]);
+    expect(blocked.has("02.14")).toBe(false);
+  });
+
+  it("deixa de fora quem pode ser ligado, as não vendáveis (o catálogo já as marca) e os ciclos", () => {
+    expect([...blocked.keys()].sort(compareCodes)).toEqual(["02.09", "12.01", "12.02"]);
+    expect(blocked.has("04.01")).toBe(false);
+    expect(blocked.has("12.03")).toBe(false);
+    expect(blocked.has("13.01") || blocked.has("13.02")).toBe(false);
+  });
+
+  it("explica o motivo com código e nome, no singular e no plural", () => {
+    expect(blockedReason(blocked.get("12.01")!, nameOf)).toBe("Depende de 04.01 Emissão de NF-e, ainda não liberada no ERP.");
+    expect(blockedReason(blocked.get("02.09")!, nameOf)).toBe("Depende de unidades ainda não liberadas no ERP: 04.01 Emissão de NF-e, 04.02 Emissão de NFC-e.");
+  });
+
+  it("o pacote de partida deixa de fora a unidade travada (antes ia e a criação só era recusada na revisão)", () => {
+    const pkg = { key: "teste", name: "Teste", description: "", kind: "varejo" as const, units: ["12.01", "12.03", "02.14", "04.01", "99.99"] };
+    expect(packageUnits(synthetic, pkg)).toEqual({ units: ["02.14", "12.03"], skipped: ["04.01", "12.01", "99.99"] });
+    expect(packageUnits(synthetic, pkg, new Map())).toEqual({ units: ["02.14", "12.01", "12.03"], skipped: ["04.01", "99.99"] });
   });
 });

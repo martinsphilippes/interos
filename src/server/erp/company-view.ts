@@ -8,7 +8,7 @@ import "server-only";
 import { after } from "next/server";
 import type { ErpChangeRequest, ErpEnvironment, ErpLink } from "@/domain/erp/types";
 import { ERP_ENVIRONMENT_LABELS } from "@/domain/erp/types";
-import { ERP_COMMERCIAL_CLASS_LABELS, ERP_DEV_STATUS_LABELS, isUnitSellable, type ErpItemLevel, type ErpItemRole } from "@/domain/erp/catalog";
+import { blockedUnits, ERP_COMMERCIAL_CLASS_LABELS, ERP_DEV_STATUS_LABELS, isUnitSellable, type ErpItemLevel, type ErpItemRole } from "@/domain/erp/catalog";
 import { displayDivergences, type ErpDisplayMode, type ErpLicenseItem, type ErpUnitDisplay } from "@/domain/erp/license";
 import { moduleSummary, unitStatus, type ErpRuntimeModule, type ErpUnitStatus, type ModuleSummary } from "@/domain/erp/status";
 import { ERP_PACKAGES, packageUnits } from "@/domain/erp/packages";
@@ -35,6 +35,11 @@ export interface ErpItemRow {
   classLabel: string;
   available: boolean;
   sellable: boolean;
+  /**
+   * Unidade vendável que ainda não pode ser ligada: as unidades não liberadas no ERP de que ela depende, direto ou em
+   * cadeia (`blockedUnits`). Null quando nada a trava.
+   */
+  blockedBy: string[] | null;
   /** Unidade que carrega o item (incluído ou duplicata). */
   owner: string | null;
   aliasOf: string | null;
@@ -110,7 +115,8 @@ export interface ErpCompanyView {
   /** Criação da empresa no ERP pelo INTEROS (a mais recente), para acompanhar e retomar. */
   provisioning: ErpChangeRequest | null;
   history: ErpChangeRequest[] | null;
-  packages: { key: string; name: string; description: string; kind: string; units: string[] }[];
+  /** Pacotes de partida: `skipped` são as unidades do pacote que ficam de fora agora (não vendáveis ou travadas). */
+  packages: { key: string; name: string; description: string; kind: string; units: string[]; skipped: string[] }[];
 }
 
 function forScreen(change: ErpChangeRequest): ErpChangeRequest {
@@ -180,7 +186,8 @@ export async function getErpCompanyView(clientId: string, options: { withHistory
     lastError: pointer.lastError?.message ?? null,
     counts: { modules: catalogRecord.counts.modules, submodules: catalogRecord.counts.submodules, units: catalogRecord.counts.units, sellableUnits: catalogRecord.counts.sellableUnits },
   };
-  const packages = ERP_PACKAGES.map((p) => ({ key: p.key, name: p.name, description: p.description, kind: p.kind, units: packageUnits(index, p).units }));
+  const blocked = blockedUnits(index);
+  const packages = ERP_PACKAGES.map((p) => ({ key: p.key, name: p.name, description: p.description, kind: p.kind, ...packageUnits(index, p, blocked) }));
 
   let record = link ? await getLicenseRecord(link.id) : null;
   const reading = link ? await readErpState(link.erpCompanyId, PAGE_READ_TIMEOUT_MS) : null;
@@ -248,6 +255,7 @@ export async function getErpCompanyView(clientId: string, options: { withHistory
         classLabel: ERP_COMMERCIAL_CLASS_LABELS[i.commercialClass] ?? i.commercialClass,
         available: i.available,
         sellable: isUnitSellable(i),
+        blockedBy: blocked.get(i.code) ?? null,
         owner: role === "included" ? index.ownerUnitOf(i.code) : null,
         aliasOf: i.aliasOf,
         reuses: i.reuses,
