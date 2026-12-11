@@ -93,7 +93,7 @@ export function ContractBillingCard({ contractId, clientName, billings, required
                       <Badge variant={BILLING_STATUS_VARIANT[b.status]} size="sm">
                         {BILLING_STATUS_LABELS[b.status]}
                       </Badge>
-                      {b.status !== "cancelada" ? <BoletoBadge billing={b} /> : null}
+                      <BoletoBadge billing={b} />
                       <InvoiceBadge billing={b} />
                     </span>
                   </div>
@@ -130,7 +130,7 @@ export function ContractBillingCard({ contractId, clientName, billings, required
                           <Badge variant={BILLING_STATUS_VARIANT[b.status]} size="sm">
                             {BILLING_STATUS_LABELS[b.status]}
                           </Badge>
-                          {b.status !== "cancelada" ? <BoletoBadge billing={b} /> : null}
+                          <BoletoBadge billing={b} />
                           <InvoiceBadge billing={b} />
                         </span>
                       </TableCell>

@@ -419,6 +419,11 @@ export const adoptBankBoletoSchema = z.object({
   billingId: id("Cobrança"),
   nossoNumero: z.string().trim().min(1, "Informe o nosso número do boleto").max(20, "Nosso número muito longo"),
 });
+/** «Baixar no banco» (boleto a conferir): quem baixa confirma que o cliente não poderá mais pagar o boleto. */
+export const writeOffBankBoletoSchema = z.object({
+  billingId: id("Cobrança"),
+  confirmed: z.literal(true, { message: "Confirme que o boleto pode ser baixado no banco" }),
+});
 
 export const cancelBillingSchema = z.object({ billingId: id("Cobrança"), reason: z.string().trim().min(3, "Informe o motivo do cancelamento").max(300, "Motivo muito longo") });
 

@@ -9,6 +9,9 @@
  * - Em dúvida (`emissionUncertain`): nada é reenviado até alguém conferir no Net Empresa; outra tentativa pode cobrar
  *   o cliente em dobro.
  * - Recusa do banco (nada registrado): fica `emissionError`; a varredura tenta de novo no dia seguinte.
+ * - Boleto a conferir (`emissionProblems`, 2b-2c-2d-2): registrado, mas com diferenças — não vai ao cliente até alguém
+ *   «Conferir de novo» (passou → liberado) ou «Baixar no banco» (a cobrança espera «Emitir no banco», decisão D-c). Na
+ *   cobrança cancelada ou paga no meio da emissão, o boleto fica "a baixar" até a baixa no banco.
  */
 import type { Billing } from "./types";
 import { addDaysKey } from "./readjustment";
@@ -88,8 +91,11 @@ export function emissionBlocker(b: EmissionView, opts: { today: string; dueKey: 
   return null;
 }
 
-/** Situação da emissão no banco (para o badge). null = nada a acrescentar ao estado do boleto. */
-export type BankEmissionState = "agendada" | "emitindo" | "recusada" | "em_duvida" | "a_conferir";
+/**
+ * Situação da emissão no banco (para o badge). null = nada a acrescentar ao estado do boleto. "a_baixar": a cobrança
+ * foi cancelada ou paga enquanto o boleto era registrado e ele continua vivo no banco (o cliente pode pagá-lo).
+ */
+export type BankEmissionState = "agendada" | "emitindo" | "recusada" | "em_duvida" | "a_conferir" | "a_baixar";
 
 export const BANK_EMISSION_LABELS: Record<BankEmissionState, string> = {
   agendada: "Boleto agendado",
@@ -97,6 +103,7 @@ export const BANK_EMISSION_LABELS: Record<BankEmissionState, string> = {
   recusada: "Banco recusou",
   em_duvida: "Emissão em dúvida",
   a_conferir: "Boleto a conferir",
+  a_baixar: "Boleto a baixar",
 };
 
 export type BankEmissionView = Pick<Billing, "status"> &
@@ -107,7 +114,7 @@ export type BankEmissionView = Pick<Billing, "status"> &
  * próxima tentativa ou na varredura horária.
  */
 export function bankEmissionState(b: BankEmissionView, nowMs?: number): BankEmissionState | null {
-  if (b.status === "paga" || b.status === "cancelada") return null;
+  if (b.status === "paga" || b.status === "cancelada") return b.externalId && b.emissionProblems && b.emissionProblems.length > 0 ? "a_baixar" : null;
   if (b.emissionUncertain) return "em_duvida";
   if (b.emissionProblems && b.emissionProblems.length > 0) return "a_conferir";
   if (billingHasBoleto(b)) return null;

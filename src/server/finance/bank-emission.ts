@@ -14,6 +14,9 @@ import "server-only";
  * - `releaseBankEmission`: depois de conferir no Net Empresa que o boleto NÃO existe, libera nova emissão.
  * - `adoptBankBoleto` (2b-2c-2d): o boleto EXISTE — o Financeiro informa o nosso número achado no Net Empresa e o
  *   INTEROS consulta e confere no banco antes de ligá-lo à cobrança.
+ * - Boleto a conferir (2b-2c-2d-2): `recheckBankBoleto` refaz a conferência no banco (passou → liberado para envio);
+ *   `writeOffBankBoleto` baixa o boleto no banco — na cobrança em aberto ela fica esperando «Emitir no banco», sem
+ *   nova emissão automática (decisão do titular em 10/12/2026, D-c).
  */
 import { docdb, FieldValue } from "@/server/docdb";
 import { col, getById, list, ORG_ID, txGetOwn } from "@/server/db";
@@ -237,7 +240,7 @@ export async function emitBillingAtBank(billingId: string, actor: UserRef, optio
     const problems = [...(charge.problems ?? [])];
     if (interrupted) {
       problems.push(
-        `A cobrança foi ${interrupted} enquanto o boleto era registrado no banco: peça a baixa do boleto${charge.externalId ? ` (nosso número ${charge.externalId})` : ""} no Net Empresa para o cliente não pagar de novo.`,
+        `A cobrança foi ${interrupted} enquanto o boleto era registrado no banco: peça a baixa do boleto${charge.externalId ? ` (nosso número ${charge.externalId})` : ""} — «Baixar boleto no banco», no menu da cobrança — para o cliente não pagar de novo.`,
       );
     }
     const chargeStatus: BillingChargeStatus | undefined = interrupted ? current.chargeStatus : problems.length > 0 ? "desconhecido" : current.status === "vencida" && charge.status === "pendente" ? "vencido" : charge.status;
@@ -485,6 +488,28 @@ export async function releaseBankEmission(billingId: string, actor: UserRef, now
 // Dúvida resolvida: o boleto EXISTE no banco (2b-2c-2d)
 // ---------------------------------------------------------------------------
 
+/**
+ * Patch que grava na cobrança o boleto conferido no banco (`findCharge`) e encerra a emissão: tentativa, dúvida e
+ * diferenças somem; os avisos do boleto (ex.: sem Pix na consulta) ficam. `emitidoEm` troca a data de emissão.
+ */
+function foundBoletoPatch(current: Billing, found: FoundCharge, at: string, emitidoEm?: string): Record<string, unknown> {
+  const { charge } = found;
+  const chargeStatus: BillingChargeStatus = current.status === "vencida" && charge.status === "pendente" ? "vencido" : charge.status;
+  const boleto = charge.boleto && emitidoEm ? { ...charge.boleto, emitidoEm } : charge.boleto;
+  const set: Record<string, unknown> = {
+    provider: charge.provider,
+    externalId: charge.externalId,
+    chargeStatus,
+    boleto,
+    pix: charge.pix,
+    paymentUrl: charge.paymentUrl,
+    emissionWarnings: charge.warnings && charge.warnings.length > 0 ? charge.warnings : undefined,
+  };
+  const patch: Record<string, unknown> = { ...deletes(current, [...ATTEMPT_FIELDS, "emissionProblems", "emissionWarnings"]), updatedAt: at };
+  for (const [k, v] of Object.entries(set)) if (v !== undefined) patch[k] = v;
+  return patch;
+}
+
 export interface AdoptedBoleto {
   /** A cobrança já ligada ao boleto. */
   billing: Billing;
@@ -519,7 +544,11 @@ export async function adoptBankBoleto(billingId: string, nossoNumero: string, ac
   if (blocked) throw new Error(blocked);
   const found = await provider.findCharge(billing, nossoNumero);
   const externalId = found.charge.externalId;
-  if (found.problems.length > 0 || !externalId) throw new Error(`O boleto não foi ligado à cobrança: ${found.problems.length > 0 ? found.problems.join(" · ") : "o banco não devolveu o nosso número"}.`);
+  if (found.problems.length > 0 || !externalId) {
+    // Boleto baixado no banco não serve mais: quem resolve a dúvida emite outro.
+    const next = found.detail.status === "cancelado" ? " Para emitir outro, use «Liberar nova emissão»." : "";
+    throw new Error(`O boleto não foi ligado à cobrança: ${found.problems.length > 0 ? found.problems.join(" · ") : "o banco não devolveu o nosso número"}.${next}`);
+  }
   const taken = (await list<Billing>(BILLING, { where: [["externalId", "==", externalId]] })).find((b) => b.id !== billingId);
   if (taken) throw new Error(`Este boleto (nosso número ${externalId}) já está ligado a outra cobrança (${billingLabel(taken)}): confira o nosso número no Net Empresa`);
   const at = now.toISOString();
@@ -527,15 +556,8 @@ export async function adoptBankBoleto(billingId: string, nossoNumero: string, ac
   const out = await patchInTx<Adopt>(billingId, (current) => {
     const error = adoptBlocker(current, now.getTime());
     if (error) return { patch: null, result: { error } };
-    const { charge } = found;
-    const chargeStatus: BillingChargeStatus = current.status === "vencida" && charge.status === "pendente" ? "vencido" : charge.status;
     // O boleto foi registrado na tentativa que ficou em dúvida: a emissão é a daquela hora, não a de agora.
-    const emitidoEm = current.emissionUncertainAt ?? current.emissionClaimedAt;
-    const boleto = charge.boleto && emitidoEm ? { ...charge.boleto, emitidoEm } : charge.boleto;
-    const set: Record<string, unknown> = { provider: charge.provider, externalId, chargeStatus, boleto, pix: charge.pix, paymentUrl: charge.paymentUrl, emissionWarnings: charge.warnings && charge.warnings.length > 0 ? charge.warnings : undefined };
-    const patch: Record<string, unknown> = { ...deletes(current, [...ATTEMPT_FIELDS, "emissionProblems", "emissionWarnings"]), updatedAt: at };
-    for (const [k, v] of Object.entries(set)) if (v !== undefined) patch[k] = v;
-    return { patch, result: { before: current } };
+    return { patch: foundBoletoPatch(current, found, at, current.emissionUncertainAt ?? current.emissionClaimedAt), result: { before: current } };
   });
   if (!out) throw new Error("Cobrança não encontrada");
   if ("error" in out) throw new Error(out.error);
@@ -561,4 +583,178 @@ export async function adoptBankBoleto(billingId: string, nossoNumero: string, ac
   const after = await getById<Billing>(BILLING, billingId);
   if (!after) throw new Error("Cobrança não encontrada");
   return { billing: after, found };
+}
+
+// ---------------------------------------------------------------------------
+// Boleto a conferir (2b-2c-2d-2): conferir de novo ou baixar no banco
+// ---------------------------------------------------------------------------
+
+const isOpen = (b: Pick<Billing, "status">) => b.status === "aberta" || b.status === "vencida";
+
+/**
+ * Por que o boleto da cobrança não pode ser conferido de novo nem baixado por aqui (null = pode): é preciso o boleto
+ * registrado pelo INTEROS no provedor em uso com diferenças a conferir (`emissionProblems`) — inclusive o da cobrança
+ * cancelada ou paga no meio da emissão — e nenhuma emissão em andamento.
+ */
+function reviewBlocker(b: Billing, providerName: string, nowMs: number): string | null {
+  if (!b.emissionProblems || b.emissionProblems.length === 0) return "Esta cobrança não tem boleto a conferir";
+  if (!b.externalId || b.provider !== providerName) return "Esta cobrança não tem boleto emitido pelo INTEROS no banco";
+  if (claimIsFresh(b.emissionClaimedAt, nowMs)) return EMISSION_IN_PROGRESS;
+  return null;
+}
+
+const sameList = (a: readonly string[] | undefined, b: readonly string[]) => JSON.stringify(a ?? []) === JSON.stringify(b);
+
+export interface RecheckedBoleto {
+  billing: Billing;
+  /** O que o banco disse do boleto (a situação, as diferenças de agora e, quando pago, o pagamento). */
+  found: FoundCharge;
+  /** Passou na conferência: os dados do boleto foram gravados e as diferenças sumiram (liberado para envio). */
+  released: boolean;
+}
+
+/**
+ * «Conferir de novo no banco» (boleto a conferir): consulta o boleto da cobrança pelo nosso número dela e refaz a
+ * conferência (`findCharge`: seu número, valor, vencimento, conta e Pix). Passou → os dados do boleto são gravados e
+ * as diferenças somem: o boleto fica liberado para envio. Não passou → a cobrança continua a conferir, com as
+ * diferenças de agora. Só a cobrança em aberto — a cancelada ou paga no meio da emissão só tem a baixa. A baixa do
+ * boleto já pago fica com quem chama (`recheckBankBoletoAndCheck`, em bank-payments.ts).
+ */
+export async function recheckBankBoleto(billingId: string, actor: UserRef, now: Date = new Date()): Promise<RecheckedBoleto> {
+  if (!billingProviderConnected()) throw new Error("O banco não está conectado ao INTEROS: confira o boleto no Net Empresa");
+  const provider = getBillingProvider();
+  if (!provider.findCharge) throw new Error("O provedor de cobrança não consulta o boleto para conferir: confira no Net Empresa");
+  const billing = await getById<Billing>(BILLING, billingId);
+  if (!billing) throw new Error("Cobrança não encontrada");
+  const blocker = (b: Billing) => reviewBlocker(b, provider.name, now.getTime()) ?? (isOpen(b) ? null : `A cobrança está ${b.status}: o boleto não vai ao cliente — use «Baixar boleto no banco»`);
+  const blocked = blocker(billing);
+  if (blocked) throw new Error(blocked);
+  const externalId = billing.externalId!;
+  const found = await provider.findCharge(billing, externalId);
+  const at = now.toISOString();
+  const changed = (current: Billing) => (current.externalId !== externalId ? "O boleto desta cobrança mudou durante a conferência: recarregue a tela" : null);
+
+  if (found.problems.length > 0) {
+    // Continua a conferir, com as diferenças de agora (as da emissão podem ter mudado).
+    await patchInTx(billingId, (current) =>
+      blocker(current) || changed(current) || sameList(current.emissionProblems, found.problems) ? { patch: null, result: null } : { patch: { emissionProblems: found.problems, updatedAt: at }, result: null },
+    );
+    return { billing: (await getById<Billing>(BILLING, billingId)) ?? billing, found, released: false };
+  }
+
+  type Recheck = { error: string } | { before: Billing };
+  const out = await patchInTx<Recheck>(billingId, (current) => {
+    const error = blocker(current) ?? changed(current);
+    if (error) return { patch: null, result: { error } };
+    return { patch: foundBoletoPatch(current, found, at), result: { before: current } };
+  });
+  if (!out) throw new Error("Cobrança não encontrada");
+  if ("error" in out) throw new Error(out.error);
+  const contract = await getById<Contract>(COLLECTIONS.contracts, out.before.contractId);
+  await emitEvent({
+    type: "billing.updated",
+    actor,
+    clientId: out.before.clientId,
+    entity: { type: "billing", id: billingId },
+    title: `Boleto conferido de novo no banco e liberado: ${billingLabel(out.before)}${contract ? ` do contrato ${contract.number}` : ""}`,
+    description: [
+      `${actor.name} conferiu de novo o boleto (nosso número ${externalId}) no banco`,
+      "seu número, valor, vencimento e conta conferem",
+      `diferenças da emissão: ${(out.before.emissionProblems ?? []).join(" · ")}`,
+      found.detail.providerStatus ? `situação no banco: ${found.detail.providerStatus}` : null,
+      ...(found.charge.warnings ?? []),
+    ]
+      .filter(Boolean)
+      .join(" · "),
+    department: "financeiro",
+    payload: { billingId, contractId: out.before.contractId, emission: "conferido", provider: found.charge.provider, externalId, previousProblems: out.before.emissionProblems ?? [] },
+    timeline: false,
+  });
+  const after = await getById<Billing>(BILLING, billingId);
+  if (!after) throw new Error("Cobrança não encontrada");
+  return { billing: after, found, released: true };
+}
+
+export interface WrittenOffBoleto {
+  billing: Billing;
+  /**
+   * "baixado": o banco baixou o boleto (ou ele já estava baixado). "ja_pago": a cobrança está cancelada ou paga e o
+   * boleto já foi pago — não há o que baixar; a conciliação diária trata o pagamento (D-b ou pagamento em dobro).
+   */
+  kind: "baixado" | "ja_pago";
+  /** Nosso número do boleto. */
+  externalId: string;
+  /** A cobrança estava em aberto: ficou sem boleto, esperando «Emitir no banco» (D-c). */
+  reopened: boolean;
+  /** Pede atenção de quem baixou: o boleto já estava pago, ou o vencimento passou e «Emitir no banco» não serve. */
+  attention: boolean;
+  /** Texto para quem pediu a baixa. */
+  message: string;
+}
+
+/**
+ * «Baixar boleto no banco»: pede ao provedor a baixa do boleto a conferir (`cancelCharge`; no Bradesco, a baixa 57
+ * conferida pela consulta) — também o da cobrança cancelada ou paga no meio da emissão. O banco não baixou → recusa
+ * com o motivo e nada muda. Baixado: na cobrança em aberto, o boleto sai dela (provedor, nosso número e dados do
+ * boleto) e ela fica "aguardando emissão manual" — o Financeiro corrige a causa e usa «Emitir no banco»; o INTEROS não
+ * emite outro sozinho (decisão do titular em 10/12/2026, D-c). Na cancelada ou paga só as diferenças somem (o nosso
+ * número fica: a conciliação acha a cobrança por ele). Boleto já pago (ou com pagamento em processamento): na cobrança
+ * em aberto, recusa e aponta «Conferir de novo», que dá a baixa; na cancelada ou paga não há o que baixar — as
+ * diferenças somem e a conciliação diária trata o pagamento (D-b ou aviso de pagamento em dobro).
+ */
+export async function writeOffBankBoleto(billingId: string, actor: UserRef, now: Date = new Date()): Promise<WrittenOffBoleto> {
+  if (!billingProviderConnected()) throw new Error("O banco não está conectado ao INTEROS: peça a baixa do boleto no Net Empresa");
+  const provider = getBillingProvider();
+  const billing = await getById<Billing>(BILLING, billingId);
+  if (!billing) throw new Error("Cobrança não encontrada");
+  const blocked = reviewBlocker(billing, provider.name, now.getTime());
+  if (blocked) throw new Error(blocked);
+  const externalId = billing.externalId!;
+  const r = await provider.cancelCharge(billing);
+  const paidAlready = Boolean(r.alreadyPaid);
+  const bankSays = r.message ?? (paidAlready ? "o banco diz que o cliente já pagou este boleto" : "sem detalhe");
+  if (paidAlready && isOpen(billing)) throw new Error(`O boleto não foi baixado: ${bankSays}. Use «Conferir de novo» para dar a baixa na cobrança pelo pagamento do banco.`);
+  if (!r.ok && !paidAlready) throw new Error(`O banco não baixou o boleto (nosso número ${externalId}): ${bankSays}. Tente de novo ou peça a baixa no Net Empresa.`);
+  const at = now.toISOString();
+  type WriteOff = { error: string } | { before: Billing; reopened: boolean };
+  const out = await patchInTx<WriteOff>(billingId, (current) => {
+    if (current.externalId !== externalId) return { patch: null, result: { error: "O boleto desta cobrança mudou durante a baixa: recarregue a tela" } };
+    if (paidAlready || !isOpen(current)) return { patch: { ...deletes(current, ["emissionProblems", "emissionWarnings"]), updatedAt: at }, result: { before: current, reopened: false } };
+    return {
+      patch: { ...deletes(current, ["provider", "externalId", "boleto", "pix", "paymentUrl", "emissionProblems", "emissionWarnings", ...ATTEMPT_FIELDS]), chargeStatus: "aguardando_emissao_manual", updatedAt: at },
+      result: { before: current, reopened: true },
+    };
+  });
+  if (!out) throw new Error("Cobrança não encontrada");
+  if ("error" in out) throw new Error(out.error);
+  const { before, reopened } = out;
+  const contract = await getById<Contract>(COLLECTIONS.contracts, before.contractId);
+  const where = `${billingLabel(before)}${contract ? ` do contrato ${contract.number}` : ""}`;
+  // Com o vencimento passado o banco não registra boleto novo: «Emitir no banco» não serve mais.
+  const overdue = reopened && dateKey(before.dueDate) < dateKey(now);
+  const message = paidAlready
+    ? `O boleto (nosso número ${externalId}) não precisa de baixa: ${bankSays}. A cobrança continua ${before.status}; a conciliação diária trata o pagamento e avisa o Financeiro.`
+    : `Boleto baixado no banco (nosso número ${externalId}): o cliente não pode mais pagá-lo. ${
+        !reopened
+          ? `A cobrança continua ${before.status}.`
+          : overdue
+            ? "A cobrança ficou sem boleto e o vencimento já passou (o banco não registra boleto vencido): combine o pagamento com o cliente ou emita um boleto novo no Net Empresa e use «Registrar boleto»."
+            : "A cobrança ficou sem boleto: corrija a causa das diferenças e use «Emitir no banco»."
+      }`;
+  await emitEvent({
+    type: "billing.updated",
+    actor,
+    clientId: before.clientId,
+    entity: { type: "billing", id: billingId },
+    title: paidAlready ? `Boleto a baixar já pago no banco: ${where}` : `Boleto baixado no banco: ${where}`,
+    description: [`${actor.name} pediu a baixa do boleto (nosso número ${externalId})`, bankSays, `diferenças: ${(before.emissionProblems ?? []).join(" · ")}`, message]
+      .filter(Boolean)
+      .join(" · "),
+    department: "financeiro",
+    payload: { billingId, contractId: before.contractId, emission: paidAlready ? "ja_pago" : "baixado", provider: before.provider ?? null, externalId, problems: before.emissionProblems ?? [], reopened },
+    timeline: false,
+  });
+  const after = await getById<Billing>(BILLING, billingId);
+  if (!after) throw new Error("Cobrança não encontrada");
+  return { billing: after, kind: paidAlready ? "ja_pago" : "baixado", externalId, reopened, attention: paidAlready || overdue, message };
 }

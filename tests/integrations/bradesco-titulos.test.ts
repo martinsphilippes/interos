@@ -453,7 +453,7 @@ describe("Boleto achado no Net Empresa (2b-2c-2d): consulta pelo nosso número e
     expect(await problems({ amountCents: 6100 })).toEqual(["O valor do boleto (R$ 61,00) é diferente do da cobrança (R$ 60,00)"]);
     expect(await problems({ dueDate: "2025-06-21" })).toEqual(["O vencimento do boleto (21/06/2025) é diferente do da cobrança (20/06/2025)"]);
     expect(await problems({ statusCode: 57, statusText: "BAIXADO CONFORME SEU PEDIDO", situation: "baixado" })).toEqual([
-      "O boleto está baixado no banco (BAIXADO CONFORME SEU PEDIDO) e não recebe mais pagamento: se ele não existe mais, use «Liberar nova emissão»",
+      "O boleto está baixado no banco (BAIXADO CONFORME SEU PEDIDO) e não recebe mais pagamento",
     ]);
     expect(await problems({ statusCode: 58, statusText: "PROTESTADO", situation: "verificar" })).toEqual(["O banco informou uma situação que o INTEROS não sabe ler (PROTESTADO)"]);
     expect(await problems({ linhaDigitavel: undefined, codigoBarras: undefined })).toEqual(["O banco não devolveu a linha digitável do boleto na consulta"]);

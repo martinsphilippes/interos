@@ -85,7 +85,7 @@ function chargeFromRegistration(registration: BoletoRegistration, request: Bolet
       externalId: registration.nossoNumero,
       status: "desconhecido",
       problems,
-      instructions: `O boleto foi registrado no Bradesco (nosso número ${registration.nossoNumero}, seu número ${request.seuNumero}), mas a conferência do INTEROS achou diferenças: não envie ao cliente. Confira no Net Empresa e, se estiver errado, peça a baixa do boleto.`,
+      instructions: `O boleto foi registrado no Bradesco (nosso número ${registration.nossoNumero}, seu número ${request.seuNumero}), mas a conferência do INTEROS achou diferenças: não envie ao cliente. Confira no Net Empresa e resolva em «Resolver boleto a conferir», no menu da cobrança: «Conferir de novo» depois de corrigir no banco, ou «Baixar no banco».`,
     };
   }
   return {
@@ -136,7 +136,7 @@ export async function registerBradescoCharge(input: BradescoChargeInput, deps: {
       externalId: registration.nossoNumero,
       status: "desconhecido",
       problems: ["O INTEROS não conseguiu conferir o boleto registrado (falha inesperada na conferência)"],
-      instructions: `O boleto foi registrado no Bradesco (nosso número ${registration.nossoNumero}, seu número ${request.seuNumero}), mas a conferência do INTEROS falhou: não envie ao cliente. Confira no Net Empresa e, se estiver errado, peça a baixa do boleto.`,
+      instructions: `O boleto foi registrado no Bradesco (nosso número ${registration.nossoNumero}, seu número ${request.seuNumero}), mas a conferência do INTEROS falhou: não envie ao cliente. Confira no Net Empresa e resolva em «Resolver boleto a conferir», no menu da cobrança: «Conferir de novo» ou «Baixar no banco».`,
     };
   }
 }
@@ -261,7 +261,7 @@ export async function findBradescoTitleForBilling(
   const amountCents = Math.round(input.billing.amount * 100);
   const expectedRef = boletoSeuNumero(input.contractNumber, input.billing);
   const problems: string[] = [];
-  if (title.situation === "baixado") problems.push(`O boleto está baixado no banco (${title.statusText}) e não recebe mais pagamento: se ele não existe mais, use «Liberar nova emissão»`);
+  if (title.situation === "baixado") problems.push(`O boleto está baixado no banco (${title.statusText}) e não recebe mais pagamento`);
   if (title.situation === "verificar") problems.push(`O banco informou uma situação que o INTEROS não sabe ler (${title.statusText})`);
   if (!title.seuNumero) problems.push("O banco não informou o seu número do boleto: não dá para garantir que ele é desta cobrança");
   else if (bankText(title.seuNumero, 25) !== expectedRef) problems.push(`O seu número do boleto (${title.seuNumero}) não é o desta cobrança (${expectedRef})`);
