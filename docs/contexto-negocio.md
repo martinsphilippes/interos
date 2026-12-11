@@ -101,7 +101,11 @@ Regras do motor (parametrizáveis em Financeiro › Comissões › Regras; nada 
   decisão do titular em 09/12/2026) — ou na hora, por «Emitir no banco» —, uma vez por cobrança; o cancelamento é
   espelhado. Se o banco não responde de forma conclusiva, a emissão fica "em dúvida" (nada é reenviado) até o
   Financeiro procurar o boleto no Net Empresa: achou → «Achei o boleto no banco», com o nosso número, e o INTEROS
-  confere no banco antes de ligá-lo à cobrança; não achou → «Liberar nova emissão».
+  confere no banco antes de ligá-lo à cobrança; não achou → «Liberar nova emissão». Boleto registrado com diferenças
+  ("a conferir") não vai ao cliente: «Conferir de novo» depois de corrigir no banco, ou «Baixar no banco» — a cobrança
+  fica sem boleto até o Financeiro corrigir a causa e usar «Emitir no banco» (decisão do titular em 10/12/2026). Na
+  cobrança cancelada ou paga enquanto o boleto era registrado, «Baixar boleto no banco» evita que o cliente pague de
+  novo.
 - **Baixa**: registro manual com comprovante é o padrão; a baixa automática (webhook do provedor ou conciliação
   diária) só existe com provedor conectado e é deduplicada (o mesmo evento nunca baixa duas vezes); «Conferir
   pagamento no banco» faz a mesma conferência na hora, para uma cobrança. Tolerância:
