@@ -246,7 +246,8 @@ export async function createTask(input: unknown): Promise<ActionResult<{ id: str
   banco: recibo do pagador com o QR Code do Pix e ficha de compensação com o código de barras ITF. Antes de desenhar
   confere a linha digitável e o código de barras entre si e com o contrato de cobrança de agora
   (`boletoRegistrationIssues`); não confere → 409 com o motivo. Nada é gravado. Razão social e endereço do
-  beneficiário vêm dos dados do contrato de cobrança (`collection.beneficiaryName/beneficiaryAddress`).
+  beneficiário vêm dos dados do contrato de cobrança (`collection.beneficiaryName/beneficiaryAddress`). O mesmo PDF
+  sai para o cliente pelo Portal do Cliente (2b-2d-2a, `portalBoletoPdf`; ver "Portal do Cliente").
 - **Baixa (D21)**: `registerPayment` é o caminho ÚNICO e é transacional (status conferido dentro da transação:
   duas baixas concorrentes → só uma). Entrada ganha `source` (manual | provedor | conciliacao), `externalPaymentId`,
   `providerEventId`, `provider`. Deduplicação de evento externo na coleção `payment_events` (id `<provedor>_<eventId>`,
@@ -1049,6 +1050,16 @@ módulo e `script-imports.test.ts` (serviços usados pelo seed/scripts não pode
   `c1`/`b1`). Sem boleto: botão "Solicitar 2ª via pelo WhatsApp" (wa.me do setting opcional
   `cobranca_canais.whatsappCobranca`); sem número configurado, só um texto (nenhum botão sem ação). A página só lê com
   `list/getById` (não usa `listBillingsSwept`, que grava vencidas).
+- **PDF do boleto emitido pelo INTEROS (Bradesco 2b-2d-2a)**: a cobrança em aberto/vencida com `hasPrintableBoleto` e
+  sem PDF anexado leva `boletoRef` = nosso número (11 dígitos, impresso no boleto — não é id interno) e a página mostra
+  «Abrir boleto (PDF)» para `portalBoletoPath(token, nossoNumero)` = `/portal/[token]/boleto/[nossoNumero]`. A rota
+  (`portalBoletoPdf`): formato do token e do nosso número → link usável (sem registrar acesso) → cliente existe → a
+  cobrança do cliente com aquele nosso número e boleto imprimível → `billingBoletoPdf` (import dinâmico: pdfkit fora da
+  página). Inválido → 404 genérico; o link vale e o boleto não (pago, cancelado, substituído, a conferir, de outro
+  cliente) → 303 para a página do portal; PDF que não sai (contrato de cobrança incompleto, conferência, nosso número
+  repetido) → 503 com aviso ao cliente e o motivo só em `console.error`, sem o token. O nosso número (e não a chave
+  posicional `b1`, que muda quando outra cobrança é paga) deixa o link estável para as mensagens (2b-2d-2b). Isenção
+  justificada no catálogo (`EXEMPTIONS`).
 - **Ações internas** (`src/server/portal/actions.ts`): `createPortalLinkAction` e `sendPortalLinkAction`
   (`financeiro.contratos.portal.gerar`), `revokePortalLinkAction` (`financeiro.contratos.portal.revogar`); escopo:
   contrato informado → `assertContractAccess`; senão `assertClientContractsAccess` (o cliente precisa de ao menos um

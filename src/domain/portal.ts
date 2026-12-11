@@ -79,6 +79,21 @@ export function portalPath(token: string): string {
   return `/portal/${token}`;
 }
 
+/** Nosso número do boleto do Bradesco na rota do PDF do portal: 11 dígitos, o mesmo impresso no boleto. */
+export const PORTAL_BOLETO_REF_PATTERN = /^\d{11}$/;
+
+/**
+ * Caminho público do PDF do boleto emitido pelo INTEROS, pelo nosso número. Ao contrário da chave posicional (b1,
+ * b2…), não muda quando outras cobranças são pagas: serve também para o link mandado numa mensagem.
+ */
+export function portalBoletoPath(token: string, nossoNumero: string): string {
+  return `${portalPath(encodeURIComponent(token))}/boleto/${encodeURIComponent(nossoNumero)}`;
+}
+
+/** Resposta do PDF do boleto que não pôde ser gerado agora (o link vale; os outros meios de pagamento seguem no portal). */
+export const PORTAL_BOLETO_UNAVAILABLE_MESSAGE =
+  "Não foi possível abrir o boleto em PDF agora. No portal você encontra a linha digitável e o Pix copia e cola desta cobrança; se precisar, fale com o Financeiro da Intercert.";
+
 /** Linha do link do portal numa mensagem ("" quando não há link). Mesmo formato de {linkBoleto}. */
 export function portalLinkLine(url: string | null | undefined): string {
   return url ? `Portal do cliente: ${url}\n` : "";

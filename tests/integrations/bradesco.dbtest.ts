@@ -15,14 +15,16 @@
  *
  * - parte 2b-2d-1: o PDF do boleto sai da cobrança gravada só com o contrato de cobrança de produção (com a razão social
  *   e o endereço do beneficiário) e só se o boleto confere com a conta do contrato.
+ * - parte 2b-2d-2a: no Portal do Cliente, o PDF sai pelo nosso número só com o link válido e só do boleto em aberto do
+ *   próprio cliente, sem registrar acesso; o resto leva ao portal ou fica indisponível (motivo só no log, sem o token).
  *
  * Isolamento: os documentos `bradesco__homologacao`/`bradesco__producao` que existirem antes são guardados e voltam no
  * fim; BRADESCO_AMBIENTE é restaurada.
  */
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { closeDocdb } from "@/server/docdb";
 import { create, getById, remove } from "@/server/db";
-import { COLLECTIONS, type Billing, type Client, type Contract } from "@/domain/types";
+import { COLLECTIONS, type Billing, type Client, type Contract, type PortalLink } from "@/domain/types";
 import type { BankIntegration } from "@/domain/banking";
 import { barcodeCheckDigit, boletoDueFactor, linhaDigitavelToBarcode, SANDBOX_SUCCESS_EXAMPLE, type BoletoRegistration, type BoletoRequest } from "@/domain/bradesco-cobranca";
 import { SANDBOX_TITLE_EXAMPLES, type TitleConsultation } from "@/domain/bradesco-titulos";
@@ -44,6 +46,7 @@ const {
 } = await import("@/server/integrations/bradesco/store");
 const { BradescoError } = await import("@/server/integrations/bradesco/client");
 const { billingBoletoPdf } = await import("@/server/finance/boleto-pdf");
+const { createPortalLink, portalBoletoPdf, revokePortalLink } = await import("@/server/portal/service");
 const { cancelBradescoCharge, createBradescoCharge, getBradescoChargeDetail, listBradescoPayments, listBradescoProviderPayments } = await import("@/server/integrations/bradesco/charge");
 type TokenInput = Parameters<typeof testBradescoConnection>[2] extends ((input: infer I) => unknown) | undefined ? I : never;
 
@@ -53,6 +56,29 @@ const previous = new Map<string, BankIntegration | null>();
 const ENV_NAMES = ["BRADESCO_AMBIENTE", "BRADESCO_COBRANCA_CLIENT_ID", "BRADESCO_COBRANCA_CLIENT_SECRET", "BRADESCO_PIX_CLIENT_ID", "BRADESCO_PIX_CLIENT_SECRET"];
 const previousEnv = Object.fromEntries(ENV_NAMES.map((n) => [n, process.env[n]]));
 const holder = makeCert({ cn: "EMPRESA TESTE LTDA:11222333000181" });
+
+/** Módulo 10 dos campos da linha digitável. */
+const mod10 = (digits: string) => {
+  let sum = 0;
+  for (let i = digits.length - 1, w = 2; i >= 0; i--, w = w === 2 ? 1 : 2) {
+    const p = Number(digits[i]) * w;
+    sum += p > 9 ? p - 9 : p;
+  }
+  return (10 - (sum % 10)) % 10;
+};
+
+/** Boleto do Bradesco montado como o banco monta (código de barras e linha digitável) para a conta e o valor dados. */
+const boletoFor = (account: string, nossoNumero: string, dueDate: string, cents: number) => {
+  const free = `0386${"09"}${nossoNumero}${account}0`;
+  const tail = `${boletoDueFactor(dueDate)}${String(cents).padStart(10, "0")}${free}`;
+  const barcode = `2379${barcodeCheckDigit(`2379${tail}`)}${tail}`;
+  const f1 = `2379${free.slice(0, 5)}`;
+  const f2 = free.slice(5, 15);
+  const f3 = free.slice(15, 25);
+  const field = (f: string) => `${f.slice(0, 5)}.${f.slice(5)}${mod10(f)}`;
+  const linha = `${field(f1)} ${field(f2)} ${field(f3)} ${barcode[4]} ${barcode.slice(5, 19)}`;
+  return { barcode, linha };
+};
 
 beforeAll(async () => {
   for (const id of IDS) {
@@ -500,27 +526,6 @@ describe("Bradesco: PDF do boleto da cobrança (parte 2b-2d-1)", () => {
   const CONTRACT_ID = `bra${Date.now().toString(36)}_pdf`;
   const CLIENT_ID = `bra${Date.now().toString(36)}_cli`;
 
-  /** Módulo 10 dos campos da linha digitável. */
-  const mod10 = (digits: string) => {
-    let sum = 0;
-    for (let i = digits.length - 1, w = 2; i >= 0; i--, w = w === 2 ? 1 : 2) {
-      const p = Number(digits[i]) * w;
-      sum += p > 9 ? p - 9 : p;
-    }
-    return (10 - (sum % 10)) % 10;
-  };
-  /** Boleto do Bradesco montado como o banco monta (código de barras e linha digitável) para a conta e o valor dados. */
-  const boletoFor = (account: string, nossoNumero: string, dueDate: string, cents: number) => {
-    const free = `0386${"09"}${nossoNumero}${account}0`;
-    const tail = `${boletoDueFactor(dueDate)}${String(cents).padStart(10, "0")}${free}`;
-    const barcode = `2379${barcodeCheckDigit(`2379${tail}`)}${tail}`;
-    const f1 = `2379${free.slice(0, 5)}`;
-    const f2 = free.slice(5, 15);
-    const f3 = free.slice(15, 25);
-    const field = (f: string) => `${f.slice(0, 5)}.${f.slice(5)}${mod10(f)}`;
-    const linha = `${field(f1)} ${field(f2)} ${field(f3)} ${barcode[4]} ${barcode.slice(5, 19)}`;
-    return { barcode, linha };
-  };
   const ok = boletoFor("0041000", "00970021236", "2026-12-20", 5000);
   const billing = {
     id: "bill_teste_pdf",
@@ -572,5 +577,151 @@ describe("Bradesco: PDF do boleto da cobrança (parte 2b-2d-1)", () => {
     await expect(billingBoletoPdf({ ...billing, boleto: { ...billing.boleto, linhaDigitavel: other.linha, codigoBarras: other.barcode } })).rejects.toThrow("e não da conta do contrato de cobrança");
     await expect(billingBoletoPdf({ ...billing, status: "paga" })).rejects.toThrow("A cobrança está paga");
     await expect(billingBoletoPdf({ ...billing, emissionProblems: ["O valor no código de barras é diferente do pedido"] })).rejects.toThrow("O boleto está a conferir");
+  });
+});
+
+describe("Portal do Cliente: PDF do boleto pelo nosso número (parte 2b-2d-2a)", () => {
+  const RUN = `bra${Date.now().toString(36)}`;
+  const CLIENT_ID = `${RUN}_pcli`;
+  const OTHER_CLIENT_ID = `${RUN}_pcli2`;
+  const CONTRACT_ID = `${RUN}_pct`;
+  const NOSSO = "00970021301";
+  const ok = boletoFor("0041000", NOSSO, "2026-12-20", 5000);
+  const billingIds: string[] = [];
+  const linkIds: string[] = [];
+
+  const saveBilling = async (key: string, nossoNumero: string, over: Partial<Billing> = {}) => {
+    const id = `${RUN}_${key}`;
+    billingIds.push(id);
+    await create<Billing>(
+      COLLECTIONS.billing,
+      {
+        clientId: CLIENT_ID,
+        contractId: CONTRACT_ID,
+        type: "mensalidade",
+        competence: "2026-12",
+        installment: 1,
+        amount: 50,
+        dueDate: "2026-12-20T12:00:00.000Z",
+        status: "aberta",
+        provider: "bradesco",
+        externalId: nossoNumero,
+        boleto: { nossoNumero, linhaDigitavel: ok.linha, codigoBarras: ok.barcode, emitidoEm: "2026-12-01T13:00:00.000Z", banco: "Bradesco" },
+        ...over,
+      } as never,
+      id,
+    );
+  };
+  const link = async (clientId = CLIENT_ID) => {
+    const created = await createPortalLink({ clientId, label: "teste boleto" }, ADMIN, { emit: false });
+    linkIds.push(created.link.id);
+    return created;
+  };
+
+  beforeAll(async () => {
+    await create<Contract>(COLLECTIONS.contracts, { clientId: CLIENT_ID, number: "CT-2026-0044", version: 1, status: "assinado", items: [], setupTotal: 0, monthlyTotal: 50, hardwareTotal: 0, billingDay: 20, recurrence: "mensal", termMonths: 12, signers: [], documentIds: [], createdBy: ADMIN.id } as never, CONTRACT_ID);
+    const address = { street: "Rua A", number: "10", district: "Centro", city: "Osasco", state: "SP", zip: "06010-000" };
+    await create<Client>(COLLECTIONS.clients, { legalName: "Cliente Portal Ltda", tradeName: "Cliente Portal", document: "11222333000181", status: "ativo", address, mrr: 0, tags: [] } as never, CLIENT_ID);
+    await create<Client>(COLLECTIONS.clients, { legalName: "Outro Cliente Ltda", tradeName: "Outro Cliente", document: "11444777000161", status: "ativo", address, mrr: 0, tags: [] } as never, OTHER_CLIENT_ID);
+    await saveBilling("aberta", NOSSO);
+    await saveBilling("paga", "00970021302", { installment: 2, status: "paga", paidAt: "2026-12-05T12:00:00.000Z", paidAmount: 50 });
+    await saveBilling("conferir", "00970021303", { installment: 3, emissionProblems: ["O valor no código de barras é diferente do pedido"] });
+    await saveBilling("dup1", "00970021304", { installment: 4 });
+    await saveBilling("dup2", "00970021304", { installment: 5 });
+  });
+
+  afterAll(async () => {
+    for (const id of billingIds) await remove(COLLECTIONS.billing, id).catch(() => undefined);
+    for (const id of linkIds) await remove(COLLECTIONS.portalLinks, id).catch(() => undefined);
+    await remove(COLLECTIONS.contracts, CONTRACT_ID).catch(() => undefined);
+    await remove(COLLECTIONS.clients, CLIENT_ID).catch(() => undefined);
+    await remove(COLLECTIONS.clients, OTHER_CLIENT_ID).catch(() => undefined);
+  });
+
+  it("link válido: sai o PDF da cobrança em aberto do cliente, gerado na hora, sem registrar acesso", async () => {
+    process.env.BRADESCO_AMBIENTE = "producao";
+    const { token, link: created } = await link();
+    const result = await portalBoletoPdf(token, NOSSO);
+    expect(result?.kind).toBe("pdf");
+    if (result?.kind !== "pdf") return;
+    expect(result.fileName).toBe("boleto-CT-2026-0044-M1.pdf");
+    expect(result.buffer.subarray(0, 5).toString("latin1")).toBe("%PDF-");
+    const saved = await getById<PortalLink>(COLLECTIONS.portalLinks, created.id);
+    expect(saved?.accessCount).toBe(0);
+    expect(saved?.lastAccessAt).toBeUndefined();
+  });
+
+  it("link inexistente, expirado ou revogado e nosso número malformado: a mesma resposta (null)", async () => {
+    process.env.BRADESCO_AMBIENTE = "producao";
+    const { token, link: created } = await link();
+    expect(await portalBoletoPdf("token-invalido", NOSSO)).toBeNull();
+    expect(await portalBoletoPdf("A".repeat(43), NOSSO)).toBeNull();
+    for (const bad of ["123", `${NOSSO}0`, "0097002130a", ""]) expect(await portalBoletoPdf(token, bad), bad).toBeNull();
+    expect(await portalBoletoPdf(token, NOSSO, new Date(Date.parse(created.expiresAt) + 1000))).toBeNull();
+    await revokePortalLink(created.id, "teste", ADMIN, { emit: false });
+    expect(await portalBoletoPdf(token, NOSSO)).toBeNull();
+  });
+
+  it("boleto de outro cliente, cobrança paga, boleto a conferir ou substituído: o link vale e leva ao portal", async () => {
+    process.env.BRADESCO_AMBIENTE = "producao";
+    const other = await link(OTHER_CLIENT_ID);
+    expect(await portalBoletoPdf(other.token, NOSSO)).toEqual({ kind: "portal" });
+    const { token } = await link();
+    expect(await portalBoletoPdf(token, "00970021302")).toEqual({ kind: "portal" });
+    expect(await portalBoletoPdf(token, "00970021303")).toEqual({ kind: "portal" });
+    expect(await portalBoletoPdf(token, "00970029999")).toEqual({ kind: "portal" });
+  });
+
+  it("rota pública: PDF sem cache nem Referer; inválido = resposta genérica; boleto que não vale mais leva ao portal", async () => {
+    process.env.BRADESCO_AMBIENTE = "producao";
+    const { GET } = await import("@/app/portal/[token]/boleto/[nossoNumero]/route");
+    const { token } = await link();
+    const call = (t: string, nossoNumero: string) => GET(new Request(`https://interos.test/portal/${t}/boleto/${nossoNumero}`), { params: Promise.resolve({ token: t, nossoNumero }) });
+
+    const pdf = await call(token, NOSSO);
+    expect(pdf.status).toBe(200);
+    expect(pdf.headers.get("content-type")).toBe("application/pdf");
+    expect(pdf.headers.get("content-disposition")).toBe("inline; filename*=UTF-8''boleto-CT-2026-0044-M1.pdf");
+    expect(pdf.headers.get("cache-control")).toBe("private, no-store");
+    expect(pdf.headers.get("referrer-policy")).toBe("no-referrer");
+    expect(pdf.headers.get("x-robots-tag")).toBe("noindex");
+    expect(Buffer.from(await pdf.arrayBuffer()).subarray(0, 5).toString("latin1")).toBe("%PDF-");
+
+    const invalid = await call("A".repeat(43), NOSSO);
+    expect(invalid.status).toBe(404);
+    expect(await invalid.text()).toBe("Link inválido ou expirado");
+    expect(invalid.headers.get("cache-control")).toBe("private, no-store");
+
+    const paid = await call(token, "00970021302");
+    expect(paid.status).toBe(303);
+    expect(paid.headers.get("location")).toBe(`/portal/${token}`);
+    expect(paid.headers.get("referrer-policy")).toBe("no-referrer");
+
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      const unavailable = await call(token, "00970021304");
+      expect(unavailable.status).toBe(503);
+      expect(await unavailable.text()).toContain("Não foi possível abrir o boleto em PDF agora");
+    } finally {
+      errors.mockRestore();
+    }
+  });
+
+  it("sem o contrato de cobrança de produção ou com o nosso número repetido: indisponível, com o motivo só no log (sem o token)", async () => {
+    const { token } = await link();
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      process.env.BRADESCO_AMBIENTE = "homologacao";
+      expect(await portalBoletoPdf(token, NOSSO)).toEqual({ kind: "unavailable" });
+      process.env.BRADESCO_AMBIENTE = "producao";
+      expect(await portalBoletoPdf(token, "00970021304")).toEqual({ kind: "unavailable" });
+      const logged = errors.mock.calls.map((c) => c.join(" ")).join("\n");
+      expect(logged).toContain("Informe os dados do contrato de cobrança");
+      expect(logged).toContain("em 2 cobranças do mesmo cliente");
+      expect(logged).not.toContain(token);
+    } finally {
+      errors.mockRestore();
+      process.env.BRADESCO_AMBIENTE = "producao";
+    }
   });
 });

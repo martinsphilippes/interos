@@ -81,6 +81,12 @@ export const EXEMPTIONS = [
     reason: "Portal do Cliente (público, sem login): o mesmo token de 256 bits da página; só leitura, sem registrar acesso; entrega só o PDF/XML de nota EMITIDA da própria cobrança do cliente dono do link, pela chave posicional da página. Inválido = mesma resposta genérica; no-store e noindex.",
   },
   {
+    target: "src/app/portal/[token]/boleto/[nossoNumero]/route.ts#GET",
+    kind: "api",
+    // Bradesco 2b-2d-2a: PDF do boleto emitido pelo INTEROS no Portal do Cliente.
+    reason: "Portal do Cliente (público, sem login): o mesmo token de 256 bits da página; só leitura, sem registrar acesso e sem falar com o banco; gera na hora o PDF só do boleto emitido pelo INTEROS de cobrança EM ABERTO do próprio cliente dono do link, pelo nosso número impresso no boleto (conferido de novo antes de desenhar). Inválido = mesma resposta genérica; boleto que não está mais disponível leva à página do portal; no-store, noindex e sem Referer.",
+  },
+  {
     target: "src/server/search/actions.ts#searchGlobal",
     kind: "action",
     // Hoje: requireUser (search/actions.ts:13); 'automacao' só role admin (l.16)
