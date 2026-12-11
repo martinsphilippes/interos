@@ -1189,6 +1189,31 @@ export interface BillingBoleto {
   documentId?: string;
   emitidoEm?: string;
   banco?: string;
+  /**
+   * Data-limite para pagamento (AAAA-MM-DD) que o banco informa na consulta do boleto emitido pelo INTEROS: depois dela
+   * o banco baixa o boleto. A conciliação só volta a consultar o boleto vencido depois desta data (2b-2d-3).
+   */
+  paymentDeadline?: string;
+}
+
+/**
+ * Boleto que o banco baixou e saiu da cobrança em aberto (2b-2d-3): o prazo para pagar terminou ou houve outra baixa
+ * (pedido no Net Empresa, medida judicial, registro duplicado). Fica como histórico: a conciliação ainda acha a
+ * cobrança pelo nosso número e o portal explica ao cliente por que pedir a 2ª via.
+ */
+export interface BillingWrittenOffBoleto {
+  /** Provedor de cobrança que emitiu o boleto. */
+  provider: string;
+  /** Nosso número (o id do boleto no provedor). */
+  externalId: string;
+  /** Situação no banco quando saiu da cobrança (ex.: "BAIXADO POR DECURSO DE PRAZO"). */
+  bankStatus?: string;
+  /** Data da baixa no banco (AAAA-MM-DD), quando informada. */
+  writtenOffAt?: string;
+  /** Data-limite para pagamento (AAAA-MM-DD) que o banco informou. */
+  paymentDeadline?: string;
+  /** Quando o boleto saiu da cobrança (ISO). */
+  removedAt: string;
 }
 
 /** Pagamento estornado (a cobrança voltou a aberta/vencida). */
@@ -1248,6 +1273,8 @@ export interface Billing extends BaseEntity {
   emissionProblems?: string[];
   /** Avisos da emissão que não impedem o uso (ex.: boleto sem QR Code Pix). */
   emissionWarnings?: string[];
+  /** Boletos que o banco baixou e saíram da cobrança (2b-2d-3), do mais antigo ao mais recente. */
+  writtenOffBoletos?: BillingWrittenOffBoleto[];
   // Cancelamento (etapa 6B, D29) — opcionais: cobranças canceladas antes não têm.
   cancelledAt?: string;
   cancelledBy?: string;

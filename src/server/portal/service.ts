@@ -448,8 +448,9 @@ export async function portalInvoiceFile(token: string, key: string, kind: "pdf" 
 
 /**
  * Resultado do PDF do boleto no portal: o arquivo; "portal" = o link vale, mas este boleto não está mais disponível
- * (cobrança paga ou cancelada, boleto substituído ou a conferir) e o cliente vai para o portal, que mostra a situação
- * atual; "unavailable" = o boleto vale, mas o PDF não pôde ser gerado agora.
+ * (cobrança paga ou cancelada, boleto substituído, a conferir ou baixado pelo banco — 2b-2d-3) e o cliente vai para o
+ * portal, que mostra a situação atual e, sem boleto, «Solicitar 2ª via»; "unavailable" = o boleto vale, mas o PDF não
+ * pôde ser gerado agora.
  */
 export type PortalBoletoResult = { kind: "pdf"; buffer: Buffer; fileName: string } | { kind: "portal" } | { kind: "unavailable" };
 

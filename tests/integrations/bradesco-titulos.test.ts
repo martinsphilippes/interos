@@ -166,7 +166,7 @@ describe("Consulta, lista de pagos e baixa: respostas", () => {
     expect(nossoNumero11(970039324)).toBe("00970039324");
   });
 
-  it("consulta do exemplo do manual: a vencer, R$ 60,00, vence 20/06/2025, com linha digitável e Pix; sem pagamento", () => {
+  it("consulta do exemplo do manual: a vencer, R$ 60,00, vence 20/06/2025, pagável até 11/07/2025, com linha digitável e Pix; sem pagamento", () => {
     const c = parseTitleConsultation(MANUAL_CONSULTA_RESPONSE, "974439324");
     expect(c).toEqual({
       nossoNumero: "00974439324",
@@ -176,6 +176,8 @@ describe("Consulta, lista de pagos e baixa: respostas", () => {
       seuNumero: "TESTEDEV",
       amountCents: 6000,
       dueDate: "2025-06-20",
+      // "dataLimitePgt": a data-limite para pagamento (2b-2d-3).
+      paymentDeadline: "2025-07-11",
       linhaDigitavel: "23793.86101 90097.003934 24004.100004 3 11180000006000",
       codigoBarras: linhaDigitavelToBarcode("23793.86101 90097.003934 24004.100004 3 11180000006000"),
       pixCopiaECola: "00020101021226930014BR...",
@@ -287,6 +289,26 @@ describe("Adaptador do Bradesco (sem rede): consulta, baixa e lista de pagos", (
     expect(chargeDetailFromConsultation(title({ statusCode: 2, situation: "processando", paidCents: 100 }))).toMatchObject({ status: "pendente" });
     expect(chargeDetailFromConsultation(title({ statusCode: 57, situation: "baixado" })).status).toBe("cancelado");
     expect(chargeDetailFromConsultation(title({ statusCode: 58, situation: "verificar" })).status).toBe("desconhecido");
+  });
+
+  it("boleto baixado pelo banco (2b-2d-3): a data-limite para pagamento vai junto; a data da baixa, só no baixado", () => {
+    expect(chargeDetailFromConsultation(title({ paymentDeadline: "2026-12-31" }))).toEqual({ status: "pendente", providerStatus: "A VENCER / VENCIDO", paymentDeadline: "2026-12-31" });
+    expect(chargeDetailFromConsultation(title({ statusCode: 53, statusText: "BAIXADO POR DECURSO DE PRAZO", situation: "baixado", paymentDeadline: "2026-12-31", writtenOffAt: "2027-01-01" }))).toEqual({
+      status: "cancelado",
+      providerStatus: "BAIXADO POR DECURSO DE PRAZO",
+      paymentDeadline: "2026-12-31",
+      writtenOffAt: "2027-01-01",
+    });
+    expect(chargeDetailFromConsultation(title({ writtenOffAt: "2027-01-01" }))).toEqual({ status: "pendente", providerStatus: "A VENCER / VENCIDO" });
+    // Data zerada ou ausente: sem data-limite (a conciliação consulta de novo no dia seguinte).
+    const noText = Object.fromEntries(Object.entries(MANUAL_CONSULTA_RESPONSE).filter(([key]) => key !== "dataLimitePgt"));
+    expect(parseTitleConsultation(noText, "974439324").paymentDeadline).toBeUndefined();
+    expect(parseTitleConsultation({ ...MANUAL_CONSULTA_RESPONSE, dataLimitePgt: 0 }, "974439324").paymentDeadline).toBeUndefined();
+    expect(parseTitleConsultation({ ...MANUAL_CONSULTA_RESPONSE, codStatus: 53, dataLimitePgt: "31122026", dtBaixa: "01.01.2027" }, "974439324")).toMatchObject({
+      situation: "baixado",
+      paymentDeadline: "2026-12-31",
+      writtenOffAt: "2027-01-01",
+    });
   });
 
   it("lista de pagos → pagamentos do provedor (2b-2c-2): o nosso número é o id da cobrança e do pagamento; o boleto repetido entra uma vez", () => {

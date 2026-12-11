@@ -302,6 +302,11 @@ export interface TitleConsultation {
   paidAt?: string;
   writtenOffAt?: string;
   writeOffText?: string;
+  /**
+   * "dataLimitePgt" da consulta: data-limite para pagamento do título (no exemplo do manual, 21 dias depois do
+   * vencimento). [NÃO CONFERIDO] num boleto real do contrato da Intercert.
+   */
+  paymentDeadline?: string;
   linhaDigitavel?: string;
   codigoBarras?: string;
   pixCopiaECola?: string;
@@ -327,6 +332,7 @@ export function parseTitleConsultation(body: unknown, nossoNumero: string): Titl
   const paidAt = bankDateKey(pick(b, "dtPagto"));
   const writtenOffAt = bankDateKey(pick(b, "dtBaixa"));
   const writeOffText = text(pick(b, "descBaixa"));
+  const paymentDeadline = bankDateKey(pick(b, "dataLimitePgt"));
   const linha = text(pick(b, "linhaDig"));
   const emv = text(pick(b, "semvQrcode"));
   return {
@@ -342,6 +348,7 @@ export function parseTitleConsultation(body: unknown, nossoNumero: string): Titl
     ...(paidAt ? { paidAt } : {}),
     ...(writtenOffAt ? { writtenOffAt } : {}),
     ...(writeOffText ? { writeOffText } : {}),
+    ...(paymentDeadline ? { paymentDeadline } : {}),
     ...(linha ? { linhaDigitavel: linha.replace(/\s+/g, " "), codigoBarras: linhaDigitavelToBarcode(linha) } : {}),
     // Copia e cola como veio: mexer em espaço invalida o CRC.
     ...(emv?.startsWith("000201") ? { pixCopiaECola: emv } : {}),

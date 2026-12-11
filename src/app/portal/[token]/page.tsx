@@ -3,7 +3,7 @@ import { CalendarClock, Download, ExternalLink, FileSignature, FileText, LinkIco
 import { loadPortalForToken, type PortalPageData } from "@/server/portal/service";
 import type { PortalBillingView, PortalContractView } from "@/server/portal/content";
 import { PORTAL_INVALID_MESSAGE, portalBoletoPath } from "@/domain/portal";
-import { formatCompetence, formatCurrency, formatDate } from "@/lib/format";
+import { formatCompetence, formatCurrency, formatDate, formatDateKey } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
 import { buttonVariants } from "@/components/ui/button-variants";
@@ -73,6 +73,13 @@ function secondCopyHref(base: string, clientName: string, b: PortalBillingView):
   const what = `${b.typeLabel}${b.installment ? ` ${b.installment}` : ""}`.toLowerCase();
   const text = `Olá! Sou da ${clientName} e gostaria da 2ª via da ${what} (vencimento ${formatDate(b.dueDate)}${b.contractNumber ? `, contrato ${b.contractNumber}` : ""}).`;
   return `${base}?text=${encodeURIComponent(text)}`;
+}
+
+/** Por que pedir a 2ª via quando o banco baixou o boleto da cobrança (2b-2d-3). */
+function writtenOffText(w: NonNullable<PortalBillingView["boletoWrittenOff"]>): string {
+  return w.paymentDeadline
+    ? `O prazo para pagar o boleto desta cobrança terminou em ${formatDateKey(w.paymentDeadline)}: ele não pode mais ser pago.`
+    : "O boleto desta cobrança foi cancelado no banco e não pode mais ser pago.";
 }
 
 function BillingCard({ billing: b, clientName, secondCopyWhatsapp, token }: { billing: PortalBillingView; clientName: string; secondCopyWhatsapp: string | null; token: string }) {
@@ -152,13 +159,18 @@ function BillingCard({ billing: b, clientName, secondCopyWhatsapp, token }: { bi
           <ExternalLink /> {boletoHref ? "Abrir boleto (PDF)" : "Pagar online"}
         </a>
       ) : null}
+      {open && !hasPayment && b.boletoWrittenOff ? (
+        <p className="rounded-lg border border-warning/40 bg-warning-soft px-3 py-2 text-xs text-warning-fg" data-testid="portal-boleto-baixado">
+          {writtenOffText(b.boletoWrittenOff)} Peça a 2ª via.
+        </p>
+      ) : null}
       {open && !hasPayment ? (
         secondCopyWhatsapp ? (
           <a href={secondCopyHref(secondCopyWhatsapp, clientName, b)} target="_blank" rel="noreferrer noopener" className={buttonVariants({ variant: "outline", className: "h-11 w-full sm:w-auto md:h-9" })} data-testid="portal-segunda-via">
             <MessageCircle /> Solicitar 2ª via pelo WhatsApp
           </a>
         ) : (
-          <p className="text-xs text-muted">Boleto ainda não disponível por aqui. Fale com o Financeiro da Intercert para receber a 2ª via.</p>
+          <p className="text-xs text-muted">{b.boletoWrittenOff ? "Fale com o Financeiro da Intercert para receber a 2ª via." : "Boleto ainda não disponível por aqui. Fale com o Financeiro da Intercert para receber a 2ª via."}</p>
         )
       ) : null}
     </li>
