@@ -14,7 +14,7 @@ import {
   uploadBradescoCertificateAction,
 } from "@/server/integrations/bradesco/actions";
 import { BANK_TOKEN_API_LABELS } from "@/domain/banking";
-import { BOLETO_SPECIES, type BankCollectionSettings } from "@/domain/bradesco-cobranca";
+import { BENEFICIARY_ADDRESS_MAX, BENEFICIARY_NAME_MAX, BOLETO_SPECIES, type BankCollectionSettings } from "@/domain/bradesco-cobranca";
 import { TITLE_TEST_API_LABELS } from "@/domain/bradesco-titulos";
 import { DEFAULT_EMISSION_LEAD_DAYS, MAX_EMISSION_LEAD_DAYS, MIN_EMISSION_LEAD_DAYS } from "@/domain/billing-emission";
 import { Select } from "@/components/ui/select";
@@ -324,14 +324,23 @@ export function BradescoHomologCertificateForm({ hasCertificate }: { hasCertific
   );
 }
 
+/** Razão social do titular do certificado (e-CNPJ: "RAZÃO SOCIAL:CNPJ" no nome), para sugerir a do beneficiário. */
+function holderName(subject?: string): string {
+  const name = (subject ?? "").split(":")[0]?.trim() ?? "";
+  return /\d{11,14}$/.test(name) ? "" : name;
+}
+
 /**
- * Dados do contrato de cobrança (o gerente informa agência, conta de cobrança e carteira) e regras do boleto. Só com o
- * Bradesco em produção: em homologação o sandbox usa os dados de teste do banco.
+ * Dados do contrato de cobrança (o gerente informa agência, conta de cobrança e carteira), o beneficiário que sai no
+ * boleto (razão social e endereço) e as regras do boleto. Só com o Bradesco em produção: em homologação o sandbox usa
+ * os dados de teste do banco.
  */
-export function BradescoCollectionForm({ current }: { current?: BankCollectionSettings }) {
+export function BradescoCollectionForm({ current, certificateSubject }: { current?: BankCollectionSettings; certificateSubject?: string }) {
   const router = useRouter();
   const [form, setForm] = React.useState({
     beneficiaryDocument: current?.beneficiaryDocument ?? "",
+    beneficiaryName: current?.beneficiaryName ?? holderName(certificateSubject),
+    beneficiaryAddress: current?.beneficiaryAddress ?? "",
     agency: current?.agency ?? "",
     account: current?.account ?? "",
     wallet: String(current?.wallet ?? 9),
@@ -349,6 +358,8 @@ export function BradescoCollectionForm({ current }: { current?: BankCollectionSe
     startTransition(async () => {
       const r = await saveBradescoCollectionSettingsAction({
         beneficiaryDocument: form.beneficiaryDocument,
+        beneficiaryName: form.beneficiaryName,
+        beneficiaryAddress: form.beneficiaryAddress,
         agency: form.agency,
         account: form.account,
         wallet: num(form.wallet),
@@ -368,6 +379,12 @@ export function BradescoCollectionForm({ current }: { current?: BankCollectionSe
       <div className="grid gap-3 sm:grid-cols-3">
         <FormField label="CNPJ do beneficiário" htmlFor="bra-cnpj">
           <Input id="bra-cnpj" inputMode="numeric" value={form.beneficiaryDocument} onChange={set("beneficiaryDocument")} placeholder="00.000.000/0000-00" />
+        </FormField>
+        <FormField label="Razão social do beneficiário" htmlFor="bra-nome" hint="Sai no boleto, com o CNPJ e o endereço." className="sm:col-span-2">
+          <Input id="bra-nome" value={form.beneficiaryName} onChange={set("beneficiaryName")} maxLength={BENEFICIARY_NAME_MAX} />
+        </FormField>
+        <FormField label="Endereço do beneficiário" htmlFor="bra-endereco" hint="Rua, número, bairro, cidade/UF e CEP, numa linha." className="sm:col-span-3">
+          <Input id="bra-endereco" value={form.beneficiaryAddress} onChange={set("beneficiaryAddress")} maxLength={BENEFICIARY_ADDRESS_MAX} placeholder="Rua Exemplo, 100, Centro, Juazeiro do Norte/CE, CEP 63000-000" />
         </FormField>
         <FormField label="Agência (sem dígito)" htmlFor="bra-ag">
           <Input id="bra-ag" inputMode="numeric" value={form.agency} onChange={set("agency")} placeholder="1234" />

@@ -5,7 +5,7 @@ automática e conciliação. Marcas: **[PROPOSTA]** decisão sugerida, ainda nã
 resposta do titular ou do banco; **[NÃO CONFERIDO]** informação de fonte secundária ou de memória, a confirmar na
 documentação oficial antes de virar código.
 
-**Situação (10/12/2026)**
+**Situação (11/12/2026)**
 
 | Parte | O quê | Situação |
 | --- | --- | --- |
@@ -21,7 +21,8 @@ documentação oficial antes de virar código.
 | 2b-2c-2d-1 | «Achei o boleto no banco» na cobrança com a emissão em dúvida: o Financeiro informa o nosso número achado no Net Empresa; o INTEROS consulta o boleto e só o liga à cobrança se o seu número, o valor, o vencimento e a conta conferirem (boleto já pago: baixa na hora, pelas regras D-a e D-b); daí em diante a conciliação diária cuida dele (`findCharge` do provedor, `adoptBankBoleto`) — **ainda não ligado**: o provedor de cobrança continua manual | pronto (PR #97) |
 | 2b-2c-2d-2 | Boleto "a conferir": «Resolver boleto a conferir» no menu da cobrança — «Conferir de novo» refaz no banco a conferência do achado (passou → os dados do boleto entram e ele fica liberado para envio; já pago → baixa na hora, D-a e D-b) e «Baixar no banco» pede a baixa 57 (a cobrança fica sem boleto, esperando «Emitir no banco»: decisão D-c do titular, 10/12/2026); a cobrança cancelada ou paga no meio da emissão ganha o selo "Boleto a baixar" e «Baixar boleto no banco»; «Enviar boleto» e «2ª via» ficam bloqueados enquanto o boleto está a conferir (`recheckBankBoleto`, `writeOffBankBoleto`) — **ainda não ligado**: o provedor de cobrança continua manual | pronto (PR #99) |
 | 2b-2c-3 | Ligar o Bradesco como provedor de cobrança só em produção (credencial, certificado e dados do contrato de cobrança) e o primeiro boleto real | depois da credencial de produção |
-| 2b-2d | PDF do boleto com o QR Code | depois da 2b-2c |
+| 2b-2d-1 | PDF do boleto da cobrança: «Boleto em PDF» no menu da cobrança gera na hora, sem chamar o banco, uma página A4 com o recibo do pagador (QR Code do Pix e copia e cola) e a ficha de compensação com o código de barras; antes de desenhar, confere a linha digitável e o código de barras gravados com o contrato de cobrança; a razão social e o endereço do beneficiário entram nos dados do contrato de cobrança (`src/domain/boleto-print.ts`, `src/server/finance/boleto-pdf.ts`, rota `/api/financeiro/cobrancas/[id]/boleto`, RN13) — só aparece na cobrança com boleto emitido pelo INTEROS no banco, ou seja, depois da 2b-2c-3 | pronto (PR #101) |
+| 2b-2d-2 | O cliente recebe o PDF: anexo no e-mail de cobrança, download no Portal do Cliente e o `{linkBoleto}` do WhatsApp apontando para ele | a fazer |
 | 3 | Webhook do Bradesco (exige domínio próprio com certificado SSL OV/EV) e API Pix avulsa (cob/cobv), se ainda fizerem falta | a decidir |
 
 **Fontes e grau de confiança**
@@ -101,8 +102,8 @@ operação.
   mensalidades e adesão; imediata (`cob`) para venda simples (certificados), que é paga na hora.
 - **RF6 — Boleto com QR Code (parte 2b)**: registra o boleto híbrido no contrato de cobrança e guarda nosso número,
   linha digitável, código de barras, TXID e o Pix copia e cola. A API não devolve PDF (`cformaEmisPplta` "02" =
-  cliente emite): o INTEROS gera o PDF do boleto com o QR Code (parte 2b-2). Na 2b-1, «Emitir boleto de teste»
-  (homologação) mostra o resultado no painel.
+  cliente emite): o INTEROS gera o PDF do boleto com o QR Code — «Boleto em PDF» no menu da cobrança (2b-2d-1, RN13);
+  mandar o PDF ao cliente é a 2b-2d-2. Na 2b-1, «Emitir boleto de teste» (homologação) mostra o resultado no painel.
 - **RF7 — Baixa automática (partes 2 e 3)**: consulta no banco das cobranças abertas emitidas nele e baixa com
   `registerPayment(source: "conciliacao" | "provedor")`, deduplicada em `payment_events`; «Conferir pagamento no
   banco» no menu da cobrança (2b-2c-2b: `checkBankPayment`, a mesma baixa, em nome de quem conferiu). Na 2b-2b
@@ -260,6 +261,48 @@ operação.
   - **falha no meio**: o pagamento cuja tentativa terminou em erro, ou parou no meio (reserva sem resultado há mais de
     10 minutos), é refeito na varredura seguinte — antes ficava "já processado" para sempre e o cliente que pagou
     continuava devedor; a transação da baixa impede a baixa em dobro.
+- **RN13 — PDF do boleto (2b-2d-1)** (regras puras e conferência em `src/domain/boleto-print.ts`; desenho em
+  `src/server/finance/boleto-pdf.ts`, com pdfkit e qrcode, que o INTEROS já usava):
+  - **só do boleto emitido pelo INTEROS no banco** (`hasPrintableBoleto`): cobrança nem paga nem cancelada, provedor
+    Bradesco, com nosso número, linha digitável e código de barras, e sem "a conferir". O boleto registrado à mão
+    (emitido no Net Empresa) não ganha o botão: o PDF dele é o do banco, anexado ao registrá-lo;
+  - **gerado na hora, nada é gravado**: os dados vêm da cobrança, do contrato, do cadastro do cliente e do contrato de
+    cobrança no momento do clique; o PDF não vai ao banco nem ao cliente nesta parte (2b-2d-2);
+  - **conferido antes de desenhar**: a linha digitável e o código de barras gravados precisam ser o mesmo boleto, e o
+    boleto passa de novo pela conferência da emissão (`boletoRegistrationIssues`: dígitos, fator de vencimento, valor,
+    agência, conta e carteira do contrato de cobrança de agora; CRC e valor do Pix). Não conferiu → não sai PDF, e a
+    mensagem diz o quê (por exemplo, conta trocada nos dados da cobrança depois da emissão);
+  - **layout** (uma página A4): em cima o recibo do pagador — beneficiário, agência/código, vencimento, nosso número,
+    valor, pagador, número do documento ("seu número" = contrato + parcela), "Referente a" (parcela e contrato), linha
+    digitável e o bloco do Pix (QR Code, copia e cola e como pagar); linha de corte; embaixo a ficha de compensação —
+    banco 237-2, linha digitável, local de pagamento, vencimento, beneficiário (razão social, CNPJ e endereço),
+    agência/código do beneficiário, nosso número com dígito, data do documento, espécie "DS", aceite "N" (o mesmo do
+    pedido ao banco), data de processamento, carteira, "R$", valor, instruções, pagador com CPF/CNPJ e endereço,
+    "Sacador / Avalista" e o código de barras. [NÃO CONFERIDO] o modelo da FEBRABAN e o manual de layout do Bradesco: a
+    ordem e os nomes seguem a ficha de compensação de uso geral; os valores conferem com o boleto do exemplo do manual
+    (linha digitável, código de barras, nosso número 46576895814, agência 3861, conta 0041000, carteira 09);
+  - **nosso número com dígito**: módulo 11, pesos de 2 a 7 da direita para a esquerda sobre a carteira (2 dígitos) e
+    o nosso número (11); resto 0 → "0", resto 1 → "P", senão 11 − resto — conferido com os 4 pares de nosso número e
+    dígito da Collection oficial (`tests/integrations/bradesco-titulos.test.ts`);
+  - **código de barras**: Interleaved 2 of 5 (ITF) dos 44 dígitos, barra fina de 0,254 mm, larga 3 vezes a fina,
+    13 mm de altura, 5 mm em branco antes da primeira barra e espaço livre depois da última — [NÃO CONFERIDO] as
+    medidas no documento da FEBRABAN.
+    Conferido no ambiente de desenvolvimento: um leitor de código de barras (zbar) leu do PDF impresso em 150, 200 e
+    300 dpi o código de barras e o QR Code do Pix, iguais aos gravados;
+  - **instruções**: multa, juros ("a partir de N dias após o vencimento" quando N > 1) e "Não receber após N dias do
+    vencimento" vêm dos dados do contrato de cobrança **de agora** — a mesma convenção da conciliação (RN12). Se esses
+    dados mudarem depois da emissão, o texto do PDF muda e o boleto registrado no banco não. [PROPOSTA] guardar as
+    regras na cobrança na hora da emissão, se isso fizer falta;
+  - **beneficiário**: razão social e endereço (com cidade, UF e CEP) informados nos dados do contrato de cobrança — o
+    banco não os devolve; o formulário sugere a razão social do certificado. Agência e conta saem como informadas, sem
+    dígito — [NÃO CONFERIDO] se o banco exige o dígito da conta em "Agência/Código do beneficiário";
+  - **local de pagamento**: "Pagável em qualquer banco ou correspondente bancário" [PROPOSTA: texto do INTEROS; o
+    gerente pode pedir outro];
+  - **quem pode**: a mesma regra da «2ª via do boleto» (seção `financeiro.cobrancas.boleto.ver` e acesso ao contrato)
+    mais «Visualizar valores» (o boleto mostra o valor);
+  - [DÚVIDA] para o gerente: se o banco precisa aprovar (homologar) o boleto impresso pelo cliente no contrato com
+    "cliente emite" (`cformaEmisPplta` "02"). Dá para mostrar um PDF de exemplo. [PROPOSTA] no primeiro boleto real
+    (2b-2c-3), ler o PDF com o app de um banco, sem pagar, para conferir o código de barras e o QR Code.
 
 ## 5. Casos especiais
 
@@ -357,6 +400,19 @@ operação.
   na cobrança (RN12); no Pix, [PROPOSTA] o mesmo na parte 3.
 - Pix devolvido pelo recebedor (`/pix/{e2eid}/devolucao`): [DÚVIDA] estorno automático ou só aviso.
 - Certificado vencendo: avisos; vencido: o banco recusa e o painel mostra "vencido".
+- **PDF do boleto (2b-2d-1)** — quando não sai, a mensagem diz o motivo e nada muda na cobrança:
+  - cobrança paga ou cancelada: "o boleto não vai mais ao cliente" (o botão some);
+  - boleto a conferir: aponta «Resolver boleto a conferir» (o botão some);
+  - boleto registrado à mão: o botão não aparece; pela rota, a mensagem lembra que o PDF é o anexado ao boleto;
+  - dados do contrato de cobrança sem a razão social ou o endereço do beneficiário (gravados antes da 2b-2d-1): aponta
+    Administração › Integrações › Bradesco, e a lista do que falta mostra "atenção" em "Dados do contrato de cobrança";
+  - linha digitável e código de barras gravados que não conferem entre si, ou com o contrato de cobrança de agora
+    (agência, conta ou carteira trocadas depois da emissão), ou Pix com CRC ou valor errado: não gera, com a diferença;
+  - cliente sem nome no cadastro: não gera;
+  - boleto sem Pix (o banco não devolveu o copia e cola): o PDF sai sem o bloco do Pix e vale pelo código de barras;
+  - boleto vencido: o PDF sai igual — o banco aceita o pagamento com multa e juros até a baixa automática ("Não
+    receber após N dias"); depois dela o banco recusa. [PROPOSTA] na 2b-2d-2, não gerar nem mandar ao cliente o PDF do
+    boleto vencido há mais de N dias (a cobrança precisa de um boleto novo).
 
 ## 6. Fluxo do usuário
 
@@ -369,7 +425,9 @@ operação.
    no portal com esse arquivo e atualizar o Client ID/Secret na Vercel, se mudarem.
 4. Informar a chave Pix.
 5. «Testar conexão»: o Bradesco aceitou o certificado e as credenciais de cada API.
-6. Produção: credenciais de produção na Vercel, `BRADESCO_AMBIENTE=producao`, e-CNPJ A1 de certificadora.
+6. Produção: credenciais de produção na Vercel, `BRADESCO_AMBIENTE=producao`, e-CNPJ A1 de certificadora e os dados
+   do contrato de cobrança — CNPJ, razão social e endereço do beneficiário (os dois últimos saem no PDF do boleto,
+   2b-2d-1), agência, conta de cobrança, carteira e as regras do boleto.
 
 **Operação**
 
@@ -378,6 +436,11 @@ INTEROS registra o boleto no Bradesco (ou na hora, por «Emitir no banco») → 
 cobrança o QR Code/copia e cola ou a linha digitável → paga → o INTEROS confere no banco e baixa → o contrato segue
 (liberação, comissões, implantação). Recusa, dúvida e "a conferir" chegam ao gestor do Financeiro e ao responsável
 financeiro do contrato (sino), com o que fazer.
+
+**PDF do boleto (2b-2d-1)**: no menu da cobrança com boleto emitido pelo INTEROS no banco, «Boleto em PDF» abre o
+boleto numa aba nova, pronto para salvar, imprimir ou mandar ao cliente à mão (o envio junto com o e-mail de cobrança
+é a 2b-2d-2). Se o boleto não confere com o contrato de cobrança, a aba mostra o motivo, em texto, no lugar do PDF
+(como nos outros arquivos do Financeiro, por exemplo o PDF da nota).
 
 **Cliente diz que pagou (2b-2c-2b)**: no menu da cobrança, «Conferir pagamento no banco» consulta o boleto na hora.
 Pago → a cobrança é baixada ali mesmo (aviso verde; amarelo quando o valor do banco ficou fora da faixa, D-a) e a
@@ -404,6 +467,9 @@ INTEROS no banco.
   Financeiro): «Conferir pagamento no banco». Separada de "registrar pagamento" para que o administrador possa deixar
   alguém conferir no banco sem poder dar baixa à mão. Só aparece com o provedor de cobrança conectado e para quem vê
   valores e o boleto (a resposta mostra o valor pago).
+- **«Boleto em PDF» (2b-2d-1)**: sem permissão nova — é leitura. Exige a seção `financeiro.cobrancas.boleto.ver` (a
+  mesma da 2ª via), «Visualizar valores» (`financeiro.valores.ver`: o boleto mostra o valor) e acesso ao contrato da
+  cobrança (`contractAccessById`, escopo `financeiro.cobrancas`); a rota confere as três no servidor.
 
 ## 8. Estrutura do banco de dados
 
@@ -429,6 +495,9 @@ interface BankIntegration {
     finePct: number; interestMonthPct: number; chargesFromDays: number; writeOffDays: number;
     /** 2b-2c-1: dias antes do vencimento em que o boleto vai ao banco (1 a 60; padrão 20). */
     emissionLeadDays?: number;
+    /** 2b-2d-1: razão social (até 100) e endereço com cidade, UF e CEP (até 150) do beneficiário — saem no PDF do
+     *  boleto; opcionais no tipo (dados gravados antes), obrigatórios ao salvar. */
+    beneficiaryName?: string; beneficiaryAddress?: string;
     updatedAt: string; updatedById: string; updatedByName: string;
   };
   lastIssueTest?: { at: string; byId: string; byName: string; ok: boolean; message?: string; dueDate: string; amountCents: number;
@@ -625,6 +694,10 @@ e `_dobro` para os avisos que não se repetem (RN12).
   em produção. [PROPOSTA] primeiro boleto real de valor baixo, para a própria empresa, cancelado (baixa) em seguida.
 - **Rede**: as chamadas saem do servidor da Vercel (região `gru1`). O ambiente de desenvolvimento não alcança o
   banco (o Bradesco bloqueia e o proxy não faz mTLS): os testes reais são feitos pelo INTEROS publicado.
+- **PDF do boleto (2b-2d-1, rota do INTEROS, não chama o banco)**: `GET /api/financeiro/cobrancas/[id]/boleto` —
+  `application/pdf` aberto no navegador (`?download=1` baixa o arquivo `boleto-<seu número>.pdf`), `Cache-Control:
+  private, no-store`; 403 sem a seção, sem «Visualizar valores» ou sem acesso ao contrato; 404 sem a cobrança ou o
+  contrato; 409 com o motivo quando o boleto não pode ser gerado (RN13 e seção 5).
 
 ## 10. Automações
 
@@ -698,7 +771,9 @@ informou e o erro da emissão que estava em dúvida); a baixa na hora do boleto 
 banco», em nome de quem informou. Desde a 2b-2c-2d-2 (`billing.updated`, em nome de quem clicou): "Boleto conferido de
 novo no banco e liberado" (`emission: "conferido"`, com as diferenças que havia), "Boleto baixado no banco"
 (`emission: "baixado"`, com as diferenças, o que o banco disse e se a cobrança ficou sem boleto) e "Boleto a baixar já
-pago no banco" (`emission: "ja_pago"`).
+pago no banco" (`emission: "ja_pago"`). Desde a 2b-2d-1: gerar o PDF do boleto é leitura e não é auditado (como abrir
+a cobrança ou a 2ª via); a troca da razão social e do endereço do beneficiário entra no registro dos dados da cobrança
+(`dados_cobranca`, com quem e quando).
 
 ## 15. Segurança
 
@@ -710,8 +785,14 @@ pago no banco" (`emission: "ja_pago"`).
 - [PROPOSTA] definir `INTEGRATIONS_SECRET_KEY` antes de enviar o certificado de produção: assim trocar o
   `SESSION_COOKIE_SECRET` não obriga a reenviar o certificado.
 - Homologação separada de produção (RN1).
+- PDF do boleto (2b-2d-1): gerado no servidor a cada pedido, nunca guardado nem posto em cache (`private, no-store`);
+  a rota exige sessão e as mesmas permissões da cobrança; o dinheiro vai para a conta do código de barras, e o PDF só
+  sai se ela for a do contrato de cobrança (RN13) — trocar a razão social ou o endereço não desvia pagamento.
 
 ## 16. Melhorias futuras
 
 Pix Automático (recorrência); conciliação pelo extrato (API de extrato); DDA; outros bancos na mesma
 coleção `bank_integrations`; webhook com mTLS por um intermediário que confira o certificado do banco.
+[PROPOSTA] Do PDF do boleto (2b-2d): guardar as regras do boleto (multa, juros e baixa) na cobrança na emissão, para o
+texto do PDF não mudar com os dados da cobrança; página de erro amigável (em vez do texto da API) para todos os
+arquivos do Financeiro abertos em aba nova.

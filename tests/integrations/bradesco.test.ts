@@ -129,7 +129,10 @@ describe("o que falta para ligar o Bradesco", () => {
     expect(item("homologacao")).toMatchObject({ status: "ok", detail: expect.stringContaining("dados de teste") });
     expect(item("producao").status).toBe("pendente");
     const contract: BankCollectionSettings = { beneficiaryDocument: "33416079000195", agency: "0386", account: "0041000", wallet: 9, species: 4, finePct: 2, interestMonthPct: 1, chargesFromDays: 1, writeOffDays: 0, updatedAt: "", updatedById: "", updatedByName: "" };
-    expect(item("producao", contract)).toMatchObject({ status: "ok", detail: "Agência 0386 · conta 0041000 · carteira 09." });
+    // Dados salvos antes da 2b-2d, sem a razão social e o endereço do beneficiário (saem no PDF do boleto): atenção.
+    expect(item("producao", contract)).toMatchObject({ status: "atencao", detail: expect.stringContaining("Falta a razão social e o endereço do beneficiário") });
+    const complete = { ...contract, beneficiaryName: "Empresa Teste Ltda", beneficiaryAddress: "Rua Exemplo, 100, Centro, Juazeiro do Norte/CE, CEP 63010-000" };
+    expect(item("producao", complete)).toMatchObject({ status: "ok", detail: "Empresa Teste Ltda · agência 0386 · conta 0041000 · carteira 09." });
   });
 
   it("emissão: boleto de teste registrado mostra o nosso número; recusado pede atenção com o motivo do banco", () => {

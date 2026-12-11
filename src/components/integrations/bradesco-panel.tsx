@@ -178,7 +178,7 @@ export async function BradescoPanel({ user }: { user: CurrentUser }) {
                 ? `Agência ${s.collection.agency} · conta de cobrança ${s.collection.account} · carteira ${String(s.collection.wallet).padStart(2, "0")} · ${BOLETO_SPECIES[s.collection.species] ?? `espécie ${s.collection.species}`} · multa ${s.collection.finePct}% · juros ${s.collection.interestMonthPct}% a.m.`
                 : "Dados do contrato de cobrança ainda não informados."}
           </p>
-          {canEdit && s.environment === "producao" ? <BradescoCollectionForm current={s.collection} /> : null}
+          {canEdit && s.environment === "producao" ? <BradescoCollectionForm current={s.collection} certificateSubject={s.certificate?.subject} /> : null}
           {canTest && s.environment === "homologacao" && cert?.opens && s.testableApis.includes("cobranca") ? (
             <div className="flex flex-wrap items-center gap-2">
               <BradescoIssueTestButton />
