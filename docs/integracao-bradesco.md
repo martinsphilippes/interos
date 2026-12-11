@@ -23,7 +23,7 @@ documentação oficial antes de virar código.
 | 2b-2c-3 | Ligar o Bradesco como provedor de cobrança só em produção (credencial, certificado e dados do contrato de cobrança) e o primeiro boleto real | depois da credencial de produção |
 | 2b-2d-1 | PDF do boleto da cobrança: «Boleto em PDF» no menu da cobrança gera na hora, sem chamar o banco, uma página A4 com o recibo do pagador (QR Code do Pix e copia e cola) e a ficha de compensação com o código de barras; antes de desenhar, confere a linha digitável e o código de barras gravados com o contrato de cobrança; a razão social e o endereço do beneficiário entram nos dados do contrato de cobrança (`src/domain/boleto-print.ts`, `src/server/finance/boleto-pdf.ts`, rota `/api/financeiro/cobrancas/[id]/boleto`, RN13) — só aparece na cobrança com boleto emitido pelo INTEROS no banco, ou seja, depois da 2b-2c-3 | pronto (PR #101) |
 | 2b-2d-2a | Portal do Cliente: «Abrir boleto (PDF)» na cobrança em aberto com boleto emitido pelo INTEROS — rota pública `/portal/[token]/boleto/[nossoNumero]`, protegida pelo token do link do portal, que gera o PDF na hora (RN13) sem registrar acesso; boleto que não vale mais (pago, cancelado, substituído) leva à página do portal (`portalBoletoPdf`) | pronto (PR #102) |
-| 2b-2d-2b | Mensagens: o `{linkBoleto}` do e-mail e do WhatsApp apontando para o PDF do portal e o PDF anexado ao e-mail de cobrança | a fazer |
+| 2b-2d-2b | Mensagens: o `{linkBoleto}` do boleto emitido pelo INTEROS vira o link do PDF no Portal do Cliente (um link novo do portal por envio, o mesmo do `{linkPortal}`), no WhatsApp e no e-mail — «Enviar boleto» e «2ª via» já trazem o `{linkBoleto}` no texto, e a régua usa o que os marcos já tinham — e o e-mail enviado pelo INTEROS leva o PDF anexo (`sendBillingMessage`; `sendOrRecord` com `attachments`); o registro guarda o link mascarado | pronto (PR #103) |
 | 3 | Webhook do Bradesco (exige domínio próprio com certificado SSL OV/EV) e API Pix avulsa (cob/cobv), se ainda fizerem falta | a decidir |
 
 **Fontes e grau de confiança**
@@ -104,7 +104,8 @@ operação.
 - **RF6 — Boleto com QR Code (parte 2b)**: registra o boleto híbrido no contrato de cobrança e guarda nosso número,
   linha digitável, código de barras, TXID e o Pix copia e cola. A API não devolve PDF (`cformaEmisPplta` "02" =
   cliente emite): o INTEROS gera o PDF do boleto com o QR Code — «Boleto em PDF» no menu da cobrança (2b-2d-1, RN13)
-  e «Abrir boleto (PDF)» no Portal do Cliente (2b-2d-2a); o link nas mensagens e o anexo no e-mail são a 2b-2d-2b. Na
+  e «Abrir boleto (PDF)» no Portal do Cliente (2b-2d-2a); nas mensagens de cobrança, o link do PDF (`{linkBoleto}`) e o
+  PDF anexo no e-mail enviado pelo INTEROS (2b-2d-2b). Na
   2b-1, «Emitir boleto de teste» (homologação) mostra o resultado no painel.
 - **RF7 — Baixa automática (partes 2 e 3)**: consulta no banco das cobranças abertas emitidas nele e baixa com
   `registerPayment(source: "conciliacao" | "provedor")`, deduplicada em `payment_events`; «Conferir pagamento no
@@ -315,7 +316,14 @@ operação.
     vale, mas o boleto não (cobrança paga ou cancelada, boleto substituído, a conferir ou de outro cliente) → vai para a
     página do portal, que mostra a situação de agora; o boleto vale, mas o PDF não sai (dados do contrato de cobrança
     incompletos, conferência que não passa) → aviso para usar a linha digitável ou o Pix do portal, e o motivo só no log
-    do servidor (sem o token). Quem pode: quem tem o link do portal (público, sem login, como a página e a nota).
+    do servidor (sem o token). Quem pode: quem tem o link do portal (público, sem login, como a página e a nota);
+  - **nas mensagens de cobrança (2b-2d-2b)**: o `{linkBoleto}` do boleto emitido pelo INTEROS (a mesma regra do
+    portal: `hasPrintableBoleto` e sem PDF anexado ao boleto) vira "Boleto (PDF): <link>", com o endereço do PDF no
+    Portal do Cliente — `/portal/<token>/boleto/<nosso número>` de um link **novo** do portal criado no envio (origem
+    "mensagem", 30 dias), o mesmo que serve ao `{linkPortal}` da mensagem (um link por envio). O e-mail enviado pelo
+    INTEROS que leva o boleto («Enviar boleto», «2ª via» ou texto com `{linkBoleto}`) vai com o PDF anexo, gerado na
+    hora como na tela; o envio manual (wa.me, mailto) leva só o link. Quem recebe o link do boleto abre também o portal
+    (é o mesmo token): o mesmo público do `{linkPortal}`, o contato de cobrança do cliente.
 
 ## 5. Casos especiais
 
@@ -425,9 +433,10 @@ operação.
   - boleto sem Pix (o banco não devolveu o copia e cola): o PDF sai sem o bloco do Pix e vale pelo código de barras;
   - boleto vencido: o PDF sai igual — o banco aceita o pagamento com multa e juros até a baixa automática ("Não
     receber após N dias"); depois dela o banco recusa. No portal (2b-2d-2a) o PDF segue disponível enquanto a cobrança
-    está em aberto, como a linha digitável e o Pix já ficavam. [PROPOSTA] na 2b-2d-2b, não mandar o PDF nem o link do
-    boleto vencido há mais de N dias e, no portal, trocar os três meios de pagamento por «Solicitar 2ª via» depois da
-    baixa automática (a cobrança precisa de um boleto novo).
+    está em aberto, como a linha digitável e o Pix já ficavam; nas mensagens (2b-2d-2b), o link e o PDF anexo também
+    seguem enquanto a cobrança está em aberto. [PROPOSTA, não decidida] depois da baixa automática, não mandar o PDF nem
+    o link do boleto (nem a linha digitável e o Pix, que já iam) e, no portal, trocar os três meios de pagamento por
+    «Solicitar 2ª via» (a cobrança precisa de um boleto novo).
 - **PDF do boleto no Portal do Cliente (2b-2d-2a)**:
   - cobrança paga (ou cancelada) entre abrir o portal e tocar no botão: a aba nova mostra o portal, com a cobrança
     "Paga" (ou sem ela);
@@ -437,6 +446,25 @@ operação.
     sem a razão social ou o endereço, a lista do que falta no painel do Bradesco mostra "atenção");
   - o mesmo nosso número em duas cobranças do cliente (não deveria acontecer): nenhum PDF sai, e o log diz em quais;
   - boleto registrado à mão (com o PDF do banco anexado): o portal continua abrindo o PDF anexado.
+- **Link do boleto e PDF anexo nas mensagens (2b-2d-2b)**:
+  - WhatsApp, ou e-mail sem conexão (mailto): vai só o link — o envio manual não leva anexo;
+  - PDF que não sai (dados do contrato de cobrança incompletos, conferência que não passa): o e-mail vai sem o anexo,
+    com o link (que mostra o aviso do portal), e o motivo fica só no log do servidor, sem o token;
+  - quem envia sem a permissão «Gerar e enviar link do portal do cliente»: o `{linkBoleto}` sai do texto (a linha
+    digitável e o Pix continuam) e o e-mail enviado pelo INTEROS ainda leva o PDF anexo;
+  - sem o endereço do sistema (`NEXT_PUBLIC_APP_URL` ou o domínio de produção da Vercel) ou erro ao criar o link: a
+    mensagem segue sem o link, como antes;
+  - nenhum canal entregou (opt-out, falha, marco da régua já enviado): o link do portal criado é revogado, como no
+    `{linkPortal}`;
+  - cobrança paga, cancelada, boleto a conferir ou cobrança sem boleto do INTEROS: nem link gerado nem anexo; boleto
+    registrado à mão com o PDF do banco anexado: o `{linkBoleto}` continua sendo esse PDF (sem anexo no e-mail);
+  - régua: cada envio cria um link novo do portal (30 dias), listado na ficha do cliente com o rótulo do marco
+    ("Régua · 7 dias antes · Mensalidade 3") e revogável; em tarefa e notificação (internas) o `{linkBoleto}` do boleto
+    do INTEROS fica vazio — o link levaria o token para um texto gravado;
+  - modelo do WhatsApp aprovado com a variável `linkBoleto`: recebe o link do PDF (antes ficava sem valor e o envio
+    caía no texto livre);
+  - «Enviar boleto» com texto próprio sem os dados do boleto: eles vão no fim, com o `{linkBoleto}`; quem apagou só a
+    linha do `{linkBoleto}` manda sem o link (o e-mail enviado pelo INTEROS ainda leva o PDF anexo).
 
 ## 6. Fluxo do usuário
 
@@ -462,13 +490,20 @@ cobrança o QR Code/copia e cola ou a linha digitável → paga → o INTEROS co
 financeiro do contrato (sino), com o que fazer.
 
 **PDF do boleto (2b-2d-1)**: no menu da cobrança com boleto emitido pelo INTEROS no banco, «Boleto em PDF» abre o
-boleto numa aba nova, pronto para salvar, imprimir ou mandar ao cliente à mão (o envio junto com o e-mail de cobrança
-é a 2b-2d-2b). Se o boleto não confere com o contrato de cobrança, a aba mostra o motivo, em texto, no lugar do PDF
+boleto numa aba nova, pronto para salvar, imprimir ou mandar ao cliente à mão (o e-mail de cobrança enviado pelo
+INTEROS já leva o PDF anexo desde a 2b-2d-2b). Se o boleto não confere com o contrato de cobrança, a aba mostra o motivo, em texto, no lugar do PDF
 (como nos outros arquivos do Financeiro, por exemplo o PDF da nota).
 
 **Cliente abre o boleto no portal (2b-2d-2a)**: no Portal do Cliente (link mandado pelo Financeiro ou na mensagem de
 cobrança com `{linkPortal}`), a cobrança em aberto mostra a linha digitável, o Pix copia e cola e «Abrir boleto (PDF)»;
 o PDF abre numa aba nova, para pagar pelo app do banco, salvar ou imprimir.
+
+**Financeiro envia o boleto (2b-2d-2b)**: no menu da cobrança, «Enviar boleto» (ou «2ª via») já traz o texto com a
+linha digitável, a linha `{linkBoleto}` e o Pix; o aviso do diálogo explica que o `{linkBoleto}` vira o link do PDF,
+gerado no envio, e que o e-mail enviado pelo INTEROS leva o PDF anexo. WhatsApp sem conexão: o botão abre o WhatsApp
+com o texto e o link de verdade, criado na hora; e-mail conectado: sai pelo INTEROS com o PDF anexo, e o aviso de
+sucesso diz "E-mail enviado com o PDF do boleto". A régua faz o mesmo sozinha nos marcos que têm `{linkBoleto}` (os
+padrão "15 dias antes" e "7 dias antes" já têm). O cliente toca no link e o PDF abre pelo portal, ou abre o anexo.
 
 **Cliente diz que pagou (2b-2c-2b)**: no menu da cobrança, «Conferir pagamento no banco» consulta o boleto na hora.
 Pago → a cobrança é baixada ali mesmo (aviso verde; amarelo quando o valor do banco ficou fora da faixa, D-a) e a
@@ -500,6 +535,11 @@ INTEROS no banco.
   cobrança (`contractAccessById`, escopo `financeiro.cobrancas`); a rota confere as três no servidor.
 - **«Abrir boleto (PDF)» no Portal do Cliente (2b-2d-2a)**: sem permissão nova e sem login — vale o token do link do
   portal, como na página e na nota fiscal (exceção registrada, com o motivo, em `src/domain/permissions/exemptions.ts`).
+- **Link do boleto e PDF anexo nas mensagens (2b-2d-2b)**: sem permissão nova. Mandar o boleto continua com «Enviar
+  boleto / 2ª via ao cliente» (`financeiro.cobrancas.boleto.enviar`); o link do PDF é um link do portal, então
+  gerá-lo pede «Gerar e enviar link do portal do cliente» (`financeiro.contratos.portal.gerar`, `checkedIn` na
+  `sendBillingMessageAction`, como o `{linkPortal}`) — sem ela, o `{linkBoleto}` sai do texto e o anexo continua (é o
+  boleto que a pessoa já pode mandar).
 
 ## 8. Estrutura do banco de dados
 
@@ -733,6 +773,9 @@ e `_dobro` para os avisos que não se repetem (RN12).
   texto "Link inválido ou expirado" para link inválido ou nosso número malformado; 303 para a página do portal quando o
   boleto não vale mais; 503 texto com o aviso quando o PDF não pode ser gerado. Todas as respostas com `Cache-Control:
   private, no-store`, `X-Robots-Tag: noindex` e `Referrer-Policy: no-referrer`.
+- **E-mail com o PDF anexo (2b-2d-2b, Resend; não chama o banco)**: o mesmo `POST https://api.resend.com/emails` de
+  sempre, com `attachments` (`filename` e o conteúdo em base64), que `sendEmail` já aceitava; `sendOrRecord` ganhou
+  `attachments` e só os passa quando o próprio INTEROS envia o e-mail.
 
 ## 10. Automações
 
@@ -750,6 +793,9 @@ e `_dobro` para os avisos que não se repetem (RN12).
   `{linkBoleto}`, então o boleto precisa existir antes dele — por isso 20 dias; o campo da configuração lembra disso.
   A varredura roda antes da `regua_cobranca`. [PROPOSTA] conferir a régua configurada e avisar na configuração se
   algum marco vier antes de N.
+- **Régua com o boleto do INTEROS (2b-2d-2b)**: sem configuração nova, os marcos com `{linkBoleto}` mandam o link do
+  PDF no portal (um link novo por envio) e, por e-mail enviado pelo INTEROS, o PDF anexo; o texto de ajuda da
+  configuração da régua diz isso.
 - **Conciliação (2b-2c-2a)**: a varredura `conciliacao_bancaria` (diária) pede a lista de pagos (50 boletos por
   página, com valor e data) desde o dia da emissão do boleto em aberto mais antigo — de 7 a 60 dias atrás — e dá baixa
   pelas regras D-a e D-b (RN12); o boleto em aberto emitido antes da janela é consultado por nosso número, e todos
@@ -810,7 +856,11 @@ pago no banco" (`emission: "ja_pago"`). Desde a 2b-2d-1: gerar o PDF do boleto �
 a cobrança ou a 2ª via); a troca da razão social e do endereço do beneficiário entra no registro dos dados da cobrança
 (`dados_cobranca`, com quem e quando). Desde a 2b-2d-2a: abrir o PDF pelo Portal do Cliente também é leitura — não
 conta acesso ao link nem gera evento (como a nota fiscal no portal); a abertura da página do portal continua contada
-(`portal.accessed`, 1×/dia por link).
+(`portal.accessed`, 1×/dia por link). Desde a 2b-2d-2b: o e-mail enviado pelo INTEROS com o PDF do boleto grava na
+comunicação a linha "Anexo: boleto-<seu número>.pdf", e o evento `email.sent` ganha " · PDF do boleto anexo" no
+título e `attachments` no payload; o link do boleto fica mascarado ("[link do boleto em PDF — não fica registrado]")
+na comunicação, no evento e nas tarefas da régua; o link do portal criado no envio guarda a comunicação que o levou e
+o rótulo ("Boleto · Mensalidade 3", "Régua · 7 dias antes · Mensalidade 3").
 
 ## 15. Segurança
 
@@ -829,6 +879,10 @@ conta acesso ao link nem gera evento (como a nota fiscal no portal); a abertura 
   só o boleto em aberto do próprio cliente dono do link; o nosso número na URL é o impresso no boleto (não é id
   interno nem segredo) e sozinho não abre nada; nada em cache, nada indexado e sem Referer (o token está na URL); o
   motivo de um PDF que não sai fica só no log do servidor, sem o token.
+- Link do boleto nas mensagens (2b-2d-2b): o token não é gravado — comunicação, evento, tarefa e log levam o link
+  mascarado, com marcador próprio para o do boleto (`redactPortalUrl`), e `scripts/seed/verify.ts` (v) acusa token em
+  claro; o PDF anexo é gerado na hora e vai só ao provedor de e-mail, no envio (nada guardado); o link do boleto abre
+  também o portal (mesmo token), o mesmo público do `{linkPortal}`: o contato de cobrança do cliente.
 
 ## 16. Melhorias futuras
 

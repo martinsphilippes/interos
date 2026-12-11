@@ -22,7 +22,8 @@ export const MESSAGE_VARIABLES = {
   valor: { label: "Valor", contexts: ["cobranca"], example: "R$ 1.290,00" },
   vencimento: { label: "Vencimento", contexts: ["cobranca"], example: "25/10/2026" },
   linhaDigitavel: { label: "Linha digitável do boleto", contexts: ["cobranca"], example: "34191.79001 01043.510047 91020.150008 8 99990000012900" },
-  linkBoleto: { label: "Link do boleto ou de pagamento", contexts: ["cobranca"], example: "https://boleto.exemplo/abc" },
+  // Boleto emitido pelo INTEROS (Bradesco 2b-2d-2b): o link do PDF no portal do cliente, gerado no envio.
+  linkBoleto: { label: "Link do boleto (PDF) ou de pagamento", contexts: ["cobranca"], example: "https://boleto.exemplo/abc" },
 } as const satisfies Record<string, MessageVariable>;
 
 export type MessageVariableKey = keyof typeof MESSAGE_VARIABLES;

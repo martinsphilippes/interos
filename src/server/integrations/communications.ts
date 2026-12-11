@@ -12,7 +12,7 @@ import "server-only";
 import { create, createIfAbsent, getById, list, nowIso, update } from "@/server/db";
 import { COLLECTIONS, type Client, type Communication, type UserRef } from "@/domain/types";
 import { mailtoHref, whatsappHref } from "@/components/clients/contact-links";
-import { sendEmail, sendWhatsappTemplate, sendWhatsappText } from "./providers";
+import { sendEmail, sendWhatsappTemplate, sendWhatsappText, type EmailAttachment } from "./providers";
 import { isConnected } from "./status";
 
 export type CommunicationInput = Omit<Communication, "id" | "organizationId" | "createdAt" | "updatedAt" | "status" | "provider"> & {
@@ -102,6 +102,11 @@ export interface SendOrRecordInput {
   metaHumanAgentTag?: boolean;
   /** E-mail: Message-ID da mensagem do cliente que esta responde (o cliente de e-mail encadeia na mesma conversa). */
   inReplyTo?: string;
+  /**
+   * E-mail enviado pelo INTEROS: arquivos anexos (ex.: o PDF do boleto da cobrança). O envio manual (mailto) não leva
+   * anexo; quando o provedor é chamado, o registro ganha a linha "Anexo: <arquivos>".
+   */
+  attachments?: EmailAttachment[];
 }
 
 export interface SendOrRecordResult {
@@ -140,6 +145,9 @@ export async function sendOrRecord(input: SendOrRecordInput): Promise<SendOrReco
   const client = input.respectOptOut !== false && input.clientId ? await getById<Client>(COLLECTIONS.clients, input.clientId) : null;
   const optedOut = channel === "whatsapp" || channel === "email" ? Boolean(client?.communicationOptOut?.[channel]) : false;
   const manualUrl = optedOut ? null : manualSendUrl(channel, input.to, subject, input.text);
+  // Anexos só saem pelo provedor de e-mail: o registro diz o que foi junto (o envio manual não leva anexo).
+  const attachments = channel === "email" && connected && input.to && !input.forceManual && !optedOut ? (input.attachments ?? []) : [];
+  const recordBody = input.recordText ?? input.text;
 
   const base: Omit<CommunicationInput, "status" | "provider"> = {
     clientId: input.clientId,
@@ -149,7 +157,7 @@ export async function sendOrRecord(input: SendOrRecordInput): Promise<SendOrReco
     userId: input.actor.id,
     entityType: input.entity?.type,
     entityId: input.entity?.id,
-    body: input.recordText ?? input.text,
+    body: attachments.length > 0 ? `${recordBody}\n\nAnexo: ${attachments.map((a) => a.filename).join(", ")}` : recordBody,
     templateKey: input.templateKey,
     createdBy: input.actor.id,
     conversationId: input.conversationId,
@@ -172,7 +180,7 @@ export async function sendOrRecord(input: SendOrRecordInput): Promise<SendOrReco
   if (optedOut) {
     outcome = { status: "nao_enviada", provider: "manual", error: `Cliente optou por não receber ${CHANNEL_LABEL[channel]}`, delivery: "nao_enviada" };
   } else if (connected && input.to && !input.forceManual) {
-    const r = await deliver(channel, input.to, input, subject);
+    const r = await deliver(channel, input.to, { ...input, attachments }, subject);
     const provider = PROVIDER[channel];
     outcome = r.ok ? { status: "enviada", provider, externalId: r.externalId, delivery: "enviada" } : { status: "falha", provider, error: r.error, delivery: "falha" };
   } else if (input.whenNotConnected === "nao_enviada") {
@@ -208,7 +216,7 @@ async function deliver(channel: SendChannel, to: string, input: SendOrRecordInpu
     case "whatsapp":
       return input.whatsappTemplate ? sendWhatsappTemplate(to, input.whatsappTemplate) : sendWhatsappText(to, input.text);
     case "email":
-      return sendEmail({ to, subject, text: input.text, inReplyTo: input.inReplyTo });
+      return sendEmail({ to, subject, text: input.text, inReplyTo: input.inReplyTo, ...(input.attachments?.length ? { attachments: input.attachments } : {}) });
     case "instagram":
     case "messenger":
       return (await import("./meta-social")).sendMetaMessage(channel, to, input.text, Boolean(input.metaHumanAgentTag));

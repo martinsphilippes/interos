@@ -17,19 +17,33 @@
  *   e o endereço do beneficiário) e só se o boleto confere com a conta do contrato.
  * - parte 2b-2d-2a: no Portal do Cliente, o PDF sai pelo nosso número só com o link válido e só do boleto em aberto do
  *   próprio cliente, sem registrar acesso; o resto leva ao portal ou fica indisponível (motivo só no log, sem o token).
+ * - parte 2b-2d-2b: na mensagem de cobrança, o `{linkBoleto}` do boleto emitido pelo INTEROS vira o link do PDF no
+ *   portal (um link novo do portal, de mensagem) e o e-mail enviado pelo INTEROS leva o PDF anexo; o registro mascara o
+ *   link; PDF que não sai não segura a mensagem. Os provedores de e-mail e WhatsApp são substituídos: nada sai daqui.
  *
  * Isolamento: os documentos `bradesco__homologacao`/`bradesco__producao` que existirem antes são guardados e voltam no
  * fim; BRADESCO_AMBIENTE é restaurada.
  */
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { closeDocdb } from "@/server/docdb";
-import { create, getById, remove } from "@/server/db";
-import { COLLECTIONS, type Billing, type Client, type Contract, type PortalLink } from "@/domain/types";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { closeDocdb, docdb } from "@/server/docdb";
+import { create, getById, list, remove } from "@/server/db";
+import { COLLECTIONS, type Billing, type Client, type Communication, type Contract, type DomainEvent, type PortalLink } from "@/domain/types";
+import { PORTAL_BOLETO_URL_MASK } from "@/domain/portal";
 import type { BankIntegration } from "@/domain/banking";
 import { barcodeCheckDigit, boletoDueFactor, linhaDigitavelToBarcode, SANDBOX_SUCCESS_EXAMPLE, type BoletoRegistration, type BoletoRequest } from "@/domain/bradesco-cobranca";
 import { SANDBOX_TITLE_EXAMPLES, type TitleConsultation } from "@/domain/bradesco-titulos";
 import type { CobrancaDeps } from "@/server/integrations/bradesco/cobranca";
 import { makeCert, makePfx } from "./cert-fixtures";
+
+// Mensagens (2b-2d-2b): os provedores de e-mail e WhatsApp são substituídos — o teste vê o que iria, nada sai.
+type SentEmail = { to: string; subject: string; text: string; attachments?: { filename: string; content: Uint8Array }[] };
+type Sent = Promise<{ ok: true; externalId: string }>;
+const providers = vi.hoisted(() => ({
+  sendEmail: vi.fn<(input: SentEmail) => Sent>(async () => ({ ok: true, externalId: "re_teste" })),
+  sendWhatsappText: vi.fn<(to: string, text: string) => Sent>(async () => ({ ok: true, externalId: "wamid.texto" })),
+  sendWhatsappTemplate: vi.fn<(to: string, template: { name: string; language: string; params: string[] }) => Sent>(async () => ({ ok: true, externalId: "wamid.modelo" })),
+}));
+vi.mock("@/server/integrations/providers", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/server/integrations/providers")>()), ...providers }));
 
 const {
   bradescoCertificateMaterial,
@@ -47,6 +61,9 @@ const {
 const { BradescoError } = await import("@/server/integrations/bradesco/client");
 const { billingBoletoPdf } = await import("@/server/finance/boleto-pdf");
 const { createPortalLink, portalBoletoPdf, revokePortalLink } = await import("@/server/portal/service");
+const { sendBillingMessage } = await import("@/server/finance/service");
+const { renderBillingTemplate } = await import("@/server/finance/billing-message");
+const { SYSTEM_ACTOR } = await import("@/server/finance/billing");
 const { cancelBradescoCharge, createBradescoCharge, getBradescoChargeDetail, listBradescoPayments, listBradescoProviderPayments } = await import("@/server/integrations/bradesco/charge");
 type TokenInput = Parameters<typeof testBradescoConnection>[2] extends ((input: infer I) => unknown) | undefined ? I : never;
 
@@ -723,5 +740,162 @@ describe("Portal do Cliente: PDF do boleto pelo nosso número (parte 2b-2d-2a)",
       errors.mockRestore();
       process.env.BRADESCO_AMBIENTE = "producao";
     }
+  });
+});
+
+describe("Mensagens de cobrança: link do PDF do boleto e PDF anexo no e-mail (parte 2b-2d-2b)", () => {
+  const RUN = `bra${Date.now().toString(36)}m`;
+  const CLIENT_ID = `${RUN}_mcli`;
+  const CONTRACT_ID = `${RUN}_mct`;
+  const OPEN = `${RUN}_aberta`;
+  const CHECK = `${RUN}_conferir`;
+  const NOSSO = "00970021401";
+  const ok = boletoFor("0041000", NOSSO, "2026-12-30", 5000);
+  const FILE = "boleto-CT-2026-0045-M1.pdf";
+  const TOKEN_IN_TEXT = /\/portal\/[A-Za-z0-9_-]{43}/;
+  const LINK = new RegExp(`Boleto \\(PDF\\): (https://interos\\.test/portal/([A-Za-z0-9_-]{43})/boleto/${NOSSO})`);
+  const ENV = ["NEXT_PUBLIC_APP_URL", "VERCEL_PROJECT_PRODUCTION_URL", "RESEND_API_KEY", "EMAIL_FROM", "WHATSAPP_ACCESS_TOKEN", "WHATSAPP_PHONE_NUMBER_ID"];
+  const savedEnv = Object.fromEntries(ENV.map((n) => [n, process.env[n]]));
+  const lastEmail = () => providers.sendEmail.mock.calls.at(-1)![0];
+  const eventsOf = async (billingId: string) => ((await docdb.sql()`select data from interos.events where data->>'entityId' = ${billingId}`) as unknown as { data: DomainEvent }[]).map((r) => r.data);
+
+  beforeAll(async () => {
+    // Endereço do sistema para o link; e-mail "conectado" com o provedor substituído; WhatsApp sem conexão (envio manual).
+    process.env.NEXT_PUBLIC_APP_URL = "https://interos.test";
+    delete process.env.VERCEL_PROJECT_PRODUCTION_URL;
+    process.env.RESEND_API_KEY = "re_teste_sem_envio";
+    process.env.EMAIL_FROM = "Intercert <cobranca@interos.test>";
+    delete process.env.WHATSAPP_ACCESS_TOKEN;
+    delete process.env.WHATSAPP_PHONE_NUMBER_ID;
+    await create<Contract>(COLLECTIONS.contracts, { clientId: CLIENT_ID, number: "CT-2026-0045", version: 1, status: "assinado", items: [], setupTotal: 0, monthlyTotal: 50, hardwareTotal: 0, billingDay: 30, recurrence: "mensal", termMonths: 12, signers: [], documentIds: [], createdBy: ADMIN.id } as never, CONTRACT_ID);
+    const address = { street: "Rua A", number: "10", district: "Centro", city: "Osasco", state: "SP", zip: "06010-000" };
+    await create<Client>(COLLECTIONS.clients, { legalName: "Cliente Mensagem Ltda", tradeName: "Cliente Mensagem", document: "11222333000181", status: "ativo", address, email: "financeiro@cliente-mensagem.test", whatsapp: "11999990000", mrr: 0, tags: [] } as never, CLIENT_ID);
+    const boleto = { nossoNumero: NOSSO, linhaDigitavel: ok.linha, codigoBarras: ok.barcode, emitidoEm: "2026-12-10T13:00:00.000Z", banco: "Bradesco" };
+    const billing = { clientId: CLIENT_ID, contractId: CONTRACT_ID, type: "mensalidade", competence: "2026-12", installment: 1, amount: 50, dueDate: "2026-12-30T12:00:00.000Z", status: "aberta", provider: "bradesco", externalId: NOSSO, boleto };
+    await create<Billing>(COLLECTIONS.billing, billing as never, OPEN);
+    await create<Billing>(COLLECTIONS.billing, { ...billing, installment: 2, externalId: "00970021402", boleto: { ...boleto, nossoNumero: "00970021402" }, emissionProblems: ["O valor no código de barras é diferente do pedido"] } as never, CHECK);
+  });
+
+  beforeEach(() => {
+    process.env.BRADESCO_AMBIENTE = "producao";
+    providers.sendEmail.mockClear();
+    providers.sendWhatsappText.mockClear();
+    providers.sendWhatsappTemplate.mockClear();
+  });
+
+  afterAll(async () => {
+    const sql = docdb.sql();
+    await sql`delete from interos.communications where data->>'clientId' = ${CLIENT_ID}`;
+    await sql`delete from interos.events where data->>'clientId' = ${CLIENT_ID}`;
+    await sql`delete from interos.timeline_events where data->>'clientId' = ${CLIENT_ID}`;
+    await sql`delete from interos.portal_links where data->>'clientId' = ${CLIENT_ID}`;
+    await sql`delete from interos.billing where data->>'clientId' = ${CLIENT_ID}`;
+    await remove(COLLECTIONS.contracts, CONTRACT_ID).catch(() => undefined);
+    await remove(COLLECTIONS.clients, CLIENT_ID).catch(() => undefined);
+    for (const n of ENV) {
+      if (savedEnv[n] === undefined) delete process.env[n];
+      else process.env[n] = savedEnv[n];
+    }
+  });
+
+  it("«Enviar boleto» por WhatsApp e e-mail: o link do PDF no texto, o PDF anexo no e-mail e o registro com o link mascarado", async () => {
+    const out = await sendBillingMessage(OPEN, { channel: "ambos", includeBoleto: true }, ADMIN);
+
+    expect(providers.sendEmail).toHaveBeenCalledTimes(1);
+    const mail = lastEmail();
+    const found = mail.text.match(LINK);
+    expect(found, mail.text).not.toBeNull();
+    const [, url, token] = found!;
+    expect(mail.text).toContain(`Linha digitável: ${ok.linha}\nBoleto (PDF): ${url}\nQualquer dúvida`);
+    expect(mail.attachments?.map((a) => a.filename)).toEqual([FILE]);
+    expect(Buffer.from(mail.attachments![0].content).subarray(0, 5).toString("latin1")).toBe("%PDF-");
+
+    // WhatsApp sem conexão: o wa.me volta à tela com o link de verdade; o e-mail foi pelo INTEROS, com o anexo.
+    const wa = out.results.find((r) => r.channel === "whatsapp");
+    expect(wa?.delivery).toBe("manual");
+    expect(decodeURIComponent(wa?.url ?? "")).toContain(url);
+    expect(out.results.find((r) => r.channel === "email")).toMatchObject({ delivery: "enviada", attachment: FILE });
+
+    // O link abre o PDF pelo portal (o mesmo token) e é UM link novo do portal, de mensagem, ligado ao envio.
+    expect((await portalBoletoPdf(token, NOSSO))?.kind).toBe("pdf");
+    const link = await getById<PortalLink>(COLLECTIONS.portalLinks, out.portalLinkId!);
+    expect(link).toMatchObject({ clientId: CLIENT_ID, origin: "mensagem", label: "Boleto · Mensalidade 1" });
+    expect(link?.revokedAt).toBeUndefined();
+    expect(link?.communicationId).toBeTruthy();
+
+    // Registro sem o token: o link com o próprio marcador; o e-mail diz o que foi anexo.
+    expect(out.sentText).toContain(`Boleto (PDF): ${PORTAL_BOLETO_URL_MASK}`);
+    const comms = await list<Communication>(COLLECTIONS.communications, { where: [["entityId", "==", OPEN]] });
+    expect(comms.map((c) => c.channel).sort()).toEqual(["email", "whatsapp"]);
+    for (const c of comms) expect(c.body).not.toMatch(TOKEN_IN_TEXT);
+    expect(comms.find((c) => c.channel === "email")?.body).toContain(`Boleto (PDF): ${PORTAL_BOLETO_URL_MASK}\nQualquer dúvida, é só responder esta mensagem.\n\nAnexo: ${FILE}`);
+    expect(comms.find((c) => c.channel === "whatsapp")?.body).not.toContain("Anexo:");
+    const events = await eventsOf(OPEN);
+    expect(JSON.stringify(events)).not.toMatch(TOKEN_IN_TEXT);
+    const sentMail = events.find((e) => e.type === "email.sent");
+    expect(sentMail?.title).toBe("Boleto enviado por e-mail para Cliente Mensagem · PDF do boleto anexo");
+    expect(sentMail?.payload).toMatchObject({ attachments: [FILE], portalLinkId: out.portalLinkId });
+  });
+
+  it("régua com {linkBoleto}: o link vai; PDF que não sai não segura o e-mail (vai sem anexo, o motivo só no log, sem o token)", async () => {
+    const billing = (await getById<Billing>(COLLECTIONS.billing, OPEN))!;
+    const client = (await getById<Client>(COLLECTIONS.clients, CLIENT_ID))!;
+    const text = renderBillingTemplate("Olá, {contato}! A {parcela} vence em {vencimento}. {linhaDigitavel}{linkBoleto}Qualquer dúvida, é só responder.", { billing, client, contactName: client.tradeName });
+    expect(text).toContain(`Linha digitável: ${ok.linha}\n{linkBoleto}Qualquer dúvida`);
+
+    process.env.BRADESCO_AMBIENTE = "homologacao";
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      const out = await sendBillingMessage(OPEN, { channel: "email", text }, SYSTEM_ACTOR, { id: `${RUN}_regua_7`, whenNotConnected: "nao_enviada", originLabel: "régua · 7 dias antes", templateKey: "regua" });
+      expect(lastEmail().text).toMatch(LINK);
+      expect(lastEmail().text).toContain(`Linha digitável: ${ok.linha}\nBoleto (PDF): https://interos.test/portal/`);
+      expect(lastEmail().attachments).toBeUndefined();
+      expect(out.results).toHaveLength(1);
+      expect(out.results[0]).toMatchObject({ channel: "email", delivery: "enviada" });
+      expect(out.results[0].attachment).toBeUndefined();
+      expect((await getById<Communication>(COLLECTIONS.communications, `${RUN}_regua_7_email`))?.body).not.toContain("Anexo:");
+      expect((await getById<PortalLink>(COLLECTIONS.portalLinks, out.portalLinkId!))?.label).toBe("Régua · 7 dias antes · Mensalidade 1");
+      const logged = errors.mock.calls.map((c) => c.join(" ")).join("\n");
+      expect(logged).toContain(`PDF do boleto não anexado ao e-mail (cobrança ${OPEN})`);
+      expect(logged).toContain("Informe os dados do contrato de cobrança");
+      expect(logged).not.toMatch(TOKEN_IN_TEXT);
+    } finally {
+      errors.mockRestore();
+    }
+  });
+
+  it("modelo do WhatsApp com a variável linkBoleto: recebe o link do PDF; o registro do modelo mascara o link", async () => {
+    process.env.WHATSAPP_ACCESS_TOKEN = "teste-sem-envio";
+    process.env.WHATSAPP_PHONE_NUMBER_ID = "000000000000000";
+    try {
+      const model = { name: "cobranca_boleto", language: "pt_BR", body: "Olá, {{1}}! O boleto da {{2}}: {{3}}", variables: ["contato", "parcela", "linkBoleto"] };
+      await sendBillingMessage(OPEN, { channel: "whatsapp", text: "Olá! {linkBoleto}" }, SYSTEM_ACTOR, { id: `${RUN}_regua_modelo`, whenNotConnected: "nao_enviada", originLabel: "régua · no vencimento", templateKey: "regua", whatsappTemplate: model });
+      expect(providers.sendWhatsappTemplate).toHaveBeenCalledTimes(1);
+      const [, sentModel] = providers.sendWhatsappTemplate.mock.calls[0];
+      expect(sentModel.params[0]).toBe("Cliente");
+      expect(sentModel.params[2]).toMatch(new RegExp(`^https://interos\\.test/portal/[A-Za-z0-9_-]{43}/boleto/${NOSSO}$`));
+      expect((await getById<Communication>(COLLECTIONS.communications, `${RUN}_regua_modelo_whatsapp`))?.body).toBe(`Olá, Cliente! O boleto da mensalidade 1: ${PORTAL_BOLETO_URL_MASK}`);
+    } finally {
+      delete process.env.WHATSAPP_ACCESS_TOKEN;
+      delete process.env.WHATSAPP_PHONE_NUMBER_ID;
+    }
+  });
+
+  it("sem a permissão do link do portal o {linkBoleto} sai e o e-mail ainda leva o PDF; lembrete e boleto a conferir: nem link nem anexo", async () => {
+    const noLink = await sendBillingMessage(OPEN, { channel: "email", includeBoleto: true }, ADMIN, { portalLink: false });
+    expect(lastEmail().text).toContain(`Linha digitável: ${ok.linha}\nQualquer dúvida`);
+    expect(lastEmail().text).not.toMatch(/Boleto \(PDF\)|\{linkBoleto\}/);
+    expect(lastEmail().attachments?.map((a) => a.filename)).toEqual([FILE]);
+    expect(noLink.portalLinkId).toBeUndefined();
+
+    const reminder = await sendBillingMessage(OPEN, { channel: "email" }, ADMIN);
+    expect(lastEmail().text).toContain("Lembrete da Intercert");
+    expect(lastEmail().attachments).toBeUndefined();
+    expect(reminder.portalLinkId).toBeUndefined();
+
+    const toReview = await sendBillingMessage(CHECK, { channel: "email", includeBoleto: true }, ADMIN);
+    expect(lastEmail().text).not.toMatch(/Boleto \(PDF\)|\{linkBoleto\}/);
+    expect(lastEmail().attachments).toBeUndefined();
+    expect(toReview.portalLinkId).toBeUndefined();
   });
 });

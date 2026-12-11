@@ -377,11 +377,12 @@ export const FINANCEIRO = {
           label: "Gerar e enviar link do portal do cliente",
           verb: "gerar",
           // Etapa 6B (D31): gerar link (mostrado uma vez) e enviá-lo por WhatsApp/e-mail (templateKey portal_link).
-          // Também decide se `{linkPortal}` numa cobrança manual gera link (sem a chave, o marcador some).
+          // Também decide se `{linkPortal}` numa cobrança manual gera link (sem a chave, o marcador some) — e o
+          // `{linkBoleto}` do boleto emitido pelo INTEROS, que é o PDF no portal pelo mesmo link (Bradesco 2b-2d-2b).
           // Padrão = quem opera o Financeiro (regra de financeiro.contratos.editar).
           rule: { any: [{ manager: true }, { role: "financeiro" }, { department: "financeiro" }] },
           guards: ["src/server/portal/actions.ts#createPortalLinkAction", "src/server/portal/actions.ts#sendPortalLinkAction"],
-          checkedIn: ["src/server/finance/actions.ts#sendBillingMessageAction?texto com {linkPortal}"],
+          checkedIn: ["src/server/finance/actions.ts#sendBillingMessageAction?texto com {linkPortal} ou com o {linkBoleto} do boleto emitido pelo INTEROS"],
           recordCondition: "cliente com ao menos um contrato no escopo de Contratos (contrato informado: assertContractAccess)",
           sensitive: true,
         },
