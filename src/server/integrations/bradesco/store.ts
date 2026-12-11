@@ -27,7 +27,7 @@ import {
   type ReadinessItem,
 } from "@/domain/banking";
 import { isValidCnpj } from "@/domain/documents";
-import { BOLETO_SPECIES, SANDBOX_SUCCESS_EXAMPLE, splitBeneficiaryDocument, type BankCollectionSettings, type BankIssueTest } from "@/domain/bradesco-cobranca";
+import { BENEFICIARY_ADDRESS_MAX, BENEFICIARY_NAME_MAX, BOLETO_SPECIES, SANDBOX_SUCCESS_EXAMPLE, splitBeneficiaryDocument, type BankCollectionSettings, type BankIssueTest } from "@/domain/bradesco-cobranca";
 import {
   SANDBOX_TITLE_EXAMPLES,
   TITLE_SITUATION_LABELS,
@@ -259,6 +259,9 @@ export async function testBradescoConnection(actor: UserRef, now: Date = new Dat
 
 export interface CollectionSettingsInput {
   beneficiaryDocument: string;
+  /** Razão social e endereço do beneficiário (saem no PDF do boleto). */
+  beneficiaryName: string;
+  beneficiaryAddress: string;
   agency: string;
   account: string;
   wallet: number;
@@ -284,6 +287,12 @@ export async function saveBradescoCollectionSettings(input: CollectionSettingsIn
   const agency = input.agency.replace(/\D/g, "");
   const account = input.account.replace(/\D/g, "");
   if (!splitBeneficiaryDocument(document)) throw new BusinessError("CNPJ (ou CPF) do beneficiário inválido");
+  const beneficiaryName = (input.beneficiaryName ?? "").replace(/\s+/g, " ").trim();
+  const beneficiaryAddress = (input.beneficiaryAddress ?? "").replace(/\s+/g, " ").trim();
+  if (beneficiaryName.length < 3) throw new BusinessError("Informe a razão social do beneficiário (sai no boleto)");
+  if (beneficiaryName.length > BENEFICIARY_NAME_MAX) throw new BusinessError(`Razão social do beneficiário com até ${BENEFICIARY_NAME_MAX} caracteres`);
+  if (beneficiaryAddress.length < 10) throw new BusinessError("Informe o endereço do beneficiário, com cidade, UF e CEP (sai no boleto)");
+  if (beneficiaryAddress.length > BENEFICIARY_ADDRESS_MAX) throw new BusinessError(`Endereço do beneficiário com até ${BENEFICIARY_ADDRESS_MAX} caracteres`);
   if (agency.length < 1 || agency.length > 4) throw new BusinessError("Agência com até 4 dígitos, sem o dígito verificador");
   if (account.length < 1 || account.length > 7) throw new BusinessError("Conta de cobrança com até 7 dígitos, sem o dígito verificador");
   if (!Number.isInteger(input.wallet) || !between(input.wallet, 1, 99)) throw new BusinessError("Carteira inválida (normalmente 9)");
@@ -298,6 +307,8 @@ export async function saveBradescoCollectionSettings(input: CollectionSettingsIn
   }
   const collection: BankCollectionSettings = {
     beneficiaryDocument: document,
+    beneficiaryName,
+    beneficiaryAddress,
     agency: agency.padStart(4, "0"),
     account: account.padStart(7, "0"),
     wallet: input.wallet,

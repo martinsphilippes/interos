@@ -13,6 +13,9 @@
  *   teste da consulta, da lista e da baixa só em homologação (com certificado), mandando os exemplos exatos da
  *   Collection e guardando o resultado (com o diagnóstico da recusa) para o painel.
  *
+ * - parte 2b-2d-1: o PDF do boleto sai da cobrança gravada só com o contrato de cobrança de produção (com a razão social
+ *   e o endereço do beneficiário) e só se o boleto confere com a conta do contrato.
+ *
  * Isolamento: os documentos `bradesco__homologacao`/`bradesco__producao` que existirem antes são guardados e voltam no
  * fim; BRADESCO_AMBIENTE é restaurada.
  */
@@ -21,7 +24,7 @@ import { closeDocdb } from "@/server/docdb";
 import { create, getById, remove } from "@/server/db";
 import { COLLECTIONS, type Billing, type Client, type Contract } from "@/domain/types";
 import type { BankIntegration } from "@/domain/banking";
-import { SANDBOX_SUCCESS_EXAMPLE, type BoletoRegistration, type BoletoRequest } from "@/domain/bradesco-cobranca";
+import { barcodeCheckDigit, boletoDueFactor, linhaDigitavelToBarcode, SANDBOX_SUCCESS_EXAMPLE, type BoletoRegistration, type BoletoRequest } from "@/domain/bradesco-cobranca";
 import { SANDBOX_TITLE_EXAMPLES, type TitleConsultation } from "@/domain/bradesco-titulos";
 import type { CobrancaDeps } from "@/server/integrations/bradesco/cobranca";
 import { makeCert, makePfx } from "./cert-fixtures";
@@ -40,6 +43,7 @@ const {
   testBradescoTitleApis,
 } = await import("@/server/integrations/bradesco/store");
 const { BradescoError } = await import("@/server/integrations/bradesco/client");
+const { billingBoletoPdf } = await import("@/server/finance/boleto-pdf");
 const { cancelBradescoCharge, createBradescoCharge, getBradescoChargeDetail, listBradescoPayments, listBradescoProviderPayments } = await import("@/server/integrations/bradesco/charge");
 type TokenInput = Parameters<typeof testBradescoConnection>[2] extends ((input: infer I) => unknown) | undefined ? I : never;
 
@@ -185,7 +189,19 @@ describe("Bradesco: certificado e chave Pix no banco", () => {
 });
 
 describe("Bradesco: contrato de cobrança e boleto de teste (parte 2b-1)", () => {
-  const CONTRACT = { beneficiaryDocument: "33.416.079/0001-95", agency: "386", account: "41000", wallet: 9, species: 4, finePct: 2, interestMonthPct: 1, chargesFromDays: 1, writeOffDays: 0 };
+  const CONTRACT = {
+    beneficiaryDocument: "33.416.079/0001-95",
+    beneficiaryName: " Empresa   Teste Ltda ",
+    beneficiaryAddress: "Rua Exemplo, 100, Centro, Juazeiro do Norte/CE, CEP 63010-000",
+    agency: "386",
+    account: "41000",
+    wallet: 9,
+    species: 4,
+    finePct: 2,
+    interestMonthPct: 1,
+    chargesFromDays: 1,
+    writeOffDays: 0,
+  };
   const REGISTRATION: BoletoRegistration = {
     nossoNumero: "46576895814",
     linhaDigitavel: "23793.86101 94657.689587 14004.100005 1 99270000005000",
@@ -258,6 +274,11 @@ describe("Bradesco: contrato de cobrança e boleto de teste (parte 2b-1)", () =>
 
     const bad: [Partial<typeof CONTRACT> & { emissionLeadDays?: number }, string][] = [
       [{ beneficiaryDocument: "33.416.079/0001-96" }, "CNPJ (ou CPF) do beneficiário inválido"],
+      // Razão social e endereço saem no PDF do boleto (2b-2d).
+      [{ beneficiaryName: "  " }, "Informe a razão social do beneficiário"],
+      [{ beneficiaryName: "x".repeat(101) }, "Razão social do beneficiário com até 100 caracteres"],
+      [{ beneficiaryAddress: "Centro" }, "Informe o endereço do beneficiário"],
+      [{ beneficiaryAddress: "x".repeat(151) }, "Endereço do beneficiário com até 150 caracteres"],
       [{ agency: "12345" }, "Agência com até 4 dígitos"],
       [{ account: "" }, "Conta de cobrança com até 7 dígitos"],
       [{ wallet: 0 }, "Carteira inválida"],
@@ -274,14 +295,26 @@ describe("Bradesco: contrato de cobrança e boleto de teste (parte 2b-1)", () =>
 
     const saved = await saveBradescoCollectionSettings(CONTRACT, ADMIN);
     // Sem o prazo informado, vale a decisão do titular (09/12/2026): registrar no banco 20 dias antes do vencimento.
-    expect(saved).toMatchObject({ beneficiaryDocument: "33416079000195", agency: "0386", account: "0041000", wallet: 9, species: 4, finePct: 2, interestMonthPct: 1, emissionLeadDays: 20, updatedById: ADMIN.id });
+    expect(saved).toMatchObject({
+      beneficiaryDocument: "33416079000195",
+      beneficiaryName: "Empresa Teste Ltda",
+      beneficiaryAddress: "Rua Exemplo, 100, Centro, Juazeiro do Norte/CE, CEP 63010-000",
+      agency: "0386",
+      account: "0041000",
+      wallet: 9,
+      species: 4,
+      finePct: 2,
+      interestMonthPct: 1,
+      emissionLeadDays: 20,
+      updatedById: ADMIN.id,
+    });
     expect((await saveBradescoCollectionSettings({ ...CONTRACT, emissionLeadDays: 25 }, ADMIN)).emissionLeadDays).toBe(25);
     await saveBradescoCollectionSettings(CONTRACT, ADMIN);
     const doc = await getById<BankIntegration>(COLLECTIONS.bankIntegrations, "bradesco__producao");
     expect(doc?.collection?.agency).toBe("0386");
     const summary = await getBradescoAdminSummary();
     expect(summary.collection?.account).toBe("0041000");
-    expect(summary.readiness.find((i) => i.key === "dados_cobranca")).toMatchObject({ status: "ok", detail: "Agência 0386 · conta 0041000 · carteira 09." });
+    expect(summary.readiness.find((i) => i.key === "dados_cobranca")).toMatchObject({ status: "ok", detail: "Empresa Teste Ltda · agência 0386 · conta 0041000 · carteira 09." });
   });
 });
 
@@ -460,5 +493,84 @@ describe("Bradesco: consulta, baixa e lista de pagos (parte 2b-2b, ainda sem lig
       writeOff: async () => ({ statusCode: 57, previousStatusCode: 1 }),
     });
     expect(paidWithoutData.results[1]).toMatchObject({ api: "consulta_paga", ok: true, message: "Situação PAGO · sem o valor e a data do pagamento · sem linha digitável · sem Pix copia e cola" });
+  });
+});
+
+describe("Bradesco: PDF do boleto da cobrança (parte 2b-2d-1)", () => {
+  const CONTRACT_ID = `bra${Date.now().toString(36)}_pdf`;
+  const CLIENT_ID = `bra${Date.now().toString(36)}_cli`;
+
+  /** Módulo 10 dos campos da linha digitável. */
+  const mod10 = (digits: string) => {
+    let sum = 0;
+    for (let i = digits.length - 1, w = 2; i >= 0; i--, w = w === 2 ? 1 : 2) {
+      const p = Number(digits[i]) * w;
+      sum += p > 9 ? p - 9 : p;
+    }
+    return (10 - (sum % 10)) % 10;
+  };
+  /** Boleto do Bradesco montado como o banco monta (código de barras e linha digitável) para a conta e o valor dados. */
+  const boletoFor = (account: string, nossoNumero: string, dueDate: string, cents: number) => {
+    const free = `0386${"09"}${nossoNumero}${account}0`;
+    const tail = `${boletoDueFactor(dueDate)}${String(cents).padStart(10, "0")}${free}`;
+    const barcode = `2379${barcodeCheckDigit(`2379${tail}`)}${tail}`;
+    const f1 = `2379${free.slice(0, 5)}`;
+    const f2 = free.slice(5, 15);
+    const f3 = free.slice(15, 25);
+    const field = (f: string) => `${f.slice(0, 5)}.${f.slice(5)}${mod10(f)}`;
+    const linha = `${field(f1)} ${field(f2)} ${field(f3)} ${barcode[4]} ${barcode.slice(5, 19)}`;
+    return { barcode, linha };
+  };
+  const ok = boletoFor("0041000", "00970021236", "2026-12-20", 5000);
+  const billing = {
+    id: "bill_teste_pdf",
+    contractId: CONTRACT_ID,
+    clientId: CLIENT_ID,
+    type: "mensalidade",
+    competence: "2026-12",
+    installment: 1,
+    amount: 50,
+    dueDate: "2026-12-20T12:00:00.000Z",
+    status: "aberta",
+    provider: "bradesco",
+    externalId: "00970021236",
+    boleto: { nossoNumero: "00970021236", linhaDigitavel: ok.linha, codigoBarras: ok.barcode, emitidoEm: "2026-12-01T13:00:00.000Z", banco: "Bradesco" },
+  } as Billing;
+
+  beforeAll(async () => {
+    await create<Contract>(COLLECTIONS.contracts, { clientId: CLIENT_ID, number: "CT-2026-0043", version: 1, status: "assinado", items: [], setupTotal: 0, monthlyTotal: 50, hardwareTotal: 0, billingDay: 20, recurrence: "mensal", termMonths: 12, signers: [], documentIds: [], createdBy: ADMIN.id } as never, CONTRACT_ID);
+    await create<Client>(
+      COLLECTIONS.clients,
+      { legalName: "Cliente Teste Ltda", tradeName: "Cliente Teste", document: "11222333000181", address: { street: "Rua A", number: "10", district: "Centro", city: "Osasco", state: "SP", zip: "06010-000" } } as never,
+      CLIENT_ID,
+    );
+  });
+
+  afterAll(async () => {
+    await remove(COLLECTIONS.contracts, CONTRACT_ID).catch(() => undefined);
+    await remove(COLLECTIONS.clients, CLIENT_ID).catch(() => undefined);
+  });
+
+  it("o boleto montado para o teste é coerente (linha digitável ↔ código de barras)", () => {
+    expect(linhaDigitavelToBarcode(ok.linha)).toBe(ok.barcode);
+  });
+
+  it("só com o contrato de cobrança de produção; sai o PDF da cobrança gravada, com o seu número no nome do arquivo", async () => {
+    process.env.BRADESCO_AMBIENTE = "homologacao";
+    await expect(billingBoletoPdf(billing)).rejects.toThrow("Informe os dados do contrato de cobrança");
+
+    // Contrato de cobrança gravado na parte 2b-1: agência 0386, conta 0041000, carteira 9, com a razão social e o endereço.
+    process.env.BRADESCO_AMBIENTE = "producao";
+    const file = await billingBoletoPdf(billing);
+    expect(file.fileName).toBe("boleto-CT-2026-0043-M1.pdf");
+    expect(file.buffer.subarray(0, 5).toString("latin1")).toBe("%PDF-");
+  });
+
+  it("boleto de outra conta, cobrança paga ou boleto a conferir: sem PDF, com o motivo", async () => {
+    process.env.BRADESCO_AMBIENTE = "producao";
+    const other = boletoFor("0041001", "00970021236", "2026-12-20", 5000);
+    await expect(billingBoletoPdf({ ...billing, boleto: { ...billing.boleto, linhaDigitavel: other.linha, codigoBarras: other.barcode } })).rejects.toThrow("e não da conta do contrato de cobrança");
+    await expect(billingBoletoPdf({ ...billing, status: "paga" })).rejects.toThrow("A cobrança está paga");
+    await expect(billingBoletoPdf({ ...billing, emissionProblems: ["O valor no código de barras é diferente do pedido"] })).rejects.toThrow("O boleto está a conferir");
   });
 });

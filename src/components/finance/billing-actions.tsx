@@ -1,9 +1,10 @@
 "use client";
 
 import * as React from "react";
-import { Ban, CircleDollarSign, FileText, FileWarning, FileX, Landmark, Link2, Mail, MessageCircle, MoreHorizontal, Phone, Receipt, RotateCcw, SearchCheck, Send, Undo2 } from "lucide-react";
+import { Ban, CircleDollarSign, FileDown, FileText, FileWarning, FileX, Landmark, Link2, Mail, MessageCircle, MoreHorizontal, Phone, Receipt, RotateCcw, SearchCheck, Send, Undo2 } from "lucide-react";
 import type { Billing } from "@/domain/types";
 import { BANK_EMISSION_LABELS, bankEmissionState, type BankEmissionState } from "@/domain/billing-emission";
+import { hasPrintableBoleto } from "@/domain/boleto-print";
 import { cancelBillingAction, checkBankPaymentAction, getBillingContactAction, registerBillingCallAction, registerBoletoAction, registerPaymentAction, reversePaymentAction, sendBillingMessageAction } from "@/server/finance/actions";
 import type { BillingChannelResult, BillingContactInfo } from "@/server/finance/service";
 import { BOLETO_FILTER_LABELS, boletoState, PAYMENT_METHOD_LABELS, PAYMENT_METHODS, type BoletoFilter } from "@/server/finance/schemas";
@@ -286,7 +287,9 @@ export function BillingActions({
   const leftover = bank === "a_baixar" && canBankEmit && emittedAtBank;
   // Boleto emitido pelo INTEROS no banco vem de lá: «Registrar/Atualizar boleto» é só para o boleto de fora.
   const canManualBoleto = canBoleto && !emittedAtBank;
-  const anyOpenAction = canPay || can.collect || canManualBoleto || canSendBoleto || canBankEmit || (canBankCheck && emittedAtBank) || can.cancel;
+  // «Boleto em PDF» (2b-2d): o PDF do boleto do banco, gerado pelo INTEROS (mostra o valor: exige ver os valores).
+  const canBoletoPdf = can.boletoView && !hidden && hasPrintableBoleto(billing);
+  const anyOpenAction = canPay || can.collect || canManualBoleto || canSendBoleto || canBankEmit || (canBankCheck && emittedAtBank) || can.cancel || canBoletoPdf;
   if (!open && !paid && !leftover) return null;
   if ((open && !anyOpenAction) || (paid && !can.reverse && !leftover)) return null;
 
@@ -452,7 +455,7 @@ export function BillingActions({
                     </DropdownMenuItem>
                   </>
                 ) : null}
-                {canManualBoleto || canSendBoleto || canBankEmit ? <DropdownMenuSeparator /> : null}
+                {canManualBoleto || canSendBoleto || canBankEmit || canBoletoPdf ? <DropdownMenuSeparator /> : null}
                 {canBankEmit && toReview && emittedAtBank ? (
                   <DropdownMenuItem onSelect={() => openMode("conferir_boleto")}>
                     <FileWarning /> Resolver boleto a conferir
@@ -488,6 +491,13 @@ export function BillingActions({
                       <FileText /> 2ª via do boleto
                     </DropdownMenuItem>
                   </>
+                ) : null}
+                {canBoletoPdf ? (
+                  <DropdownMenuItem asChild>
+                    <a href={`/api/financeiro/cobrancas/${encodeURIComponent(billing.id)}/boleto`} target="_blank" rel="noopener noreferrer">
+                      <FileDown /> Boleto em PDF
+                    </a>
+                  </DropdownMenuItem>
                 ) : null}
                 {can.cancel ? (
                   <>
