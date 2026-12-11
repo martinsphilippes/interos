@@ -202,6 +202,8 @@ export interface PropertiesPanelProps {
   onDeleteEdge: (id: string) => void;
   onAddRule: (id: string) => void;
   onClose?: () => void;
+  /** Dentro de uma folha (Drawer) que já tem título, fechar e rolagem: só o conteúdo, sem cabeçalho nem moldura. */
+  embedded?: boolean;
 }
 
 export function PropertiesPanel(props: PropertiesPanelProps) {
@@ -218,6 +220,13 @@ export function PropertiesPanel(props: PropertiesPanelProps) {
   ) : (
     "Processo"
   );
+  const content = (
+    <>
+      <div className="mb-4 flex items-center gap-2 rounded-lg border border-border bg-surface-muted px-3 py-2.5 text-sm font-medium">{title}</div>
+      {node ? <NodeForm {...props} node={node} /> : edge ? <EdgeForm {...props} edge={edge} /> : <MetaForm {...props} />}
+    </>
+  );
+  if (props.embedded) return content;
   return (
     <div className="flex h-full flex-col">
       <div className="flex items-center justify-between gap-2 border-b border-border px-4 py-3">
@@ -228,10 +237,7 @@ export function PropertiesPanel(props: PropertiesPanelProps) {
           </Button>
         ) : null}
       </div>
-      <div className="flex-1 overflow-y-auto px-4 py-4 scrollbar-thin">
-        <div className="mb-4 flex items-center gap-2 rounded-lg border border-border bg-surface-muted px-3 py-2.5 text-sm font-medium">{title}</div>
-        {node ? <NodeForm {...props} node={node} /> : edge ? <EdgeForm {...props} edge={edge} /> : <MetaForm {...props} />}
-      </div>
+      <div className="flex-1 overflow-y-auto px-4 py-4 scrollbar-thin">{content}</div>
     </div>
   );
 }

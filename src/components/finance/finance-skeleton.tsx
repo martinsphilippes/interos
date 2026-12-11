@@ -1,8 +1,13 @@
 import { PageContainer } from "@/components/layout/page-container";
+import { KpiStrip, type KpiStripProps } from "@/components/ui/kpi-strip";
 import { Skeleton, SkeletonRows } from "@/components/ui/skeleton";
 
-/** Esqueleto das telas do Financeiro (usado pelos loading.tsx das rotas). */
+/**
+ * Esqueleto das telas do Financeiro (usado pelos loading.tsx das rotas). `cards` = quantidade de indicadores da tela:
+ * a linha usa o mesmo KpiStrip da página (8 cards = duas linhas de 4), para nada pular ao carregar.
+ */
 export function FinanceSkeleton({ cards = 8, variant = "list" }: { cards?: number; variant?: "list" | "detail" | "charts" }) {
+  const columns = (cards > 6 ? 4 : Math.max(2, cards)) as NonNullable<KpiStripProps["columns"]>;
   return (
     <PageContainer aria-busy>
       <div className="mb-5 flex flex-col gap-2">
@@ -11,11 +16,11 @@ export function FinanceSkeleton({ cards = 8, variant = "list" }: { cards?: numbe
         <Skeleton className="h-4 w-72" />
       </div>
       {cards > 0 ? (
-        <div className="mb-6 grid grid-cols-2 gap-3 md:grid-cols-4">
+        <KpiStrip columns={columns} className="mb-6">
           {Array.from({ length: cards }).map((_, i) => (
             <Skeleton key={i} className="h-[88px]" />
           ))}
-        </div>
+        </KpiStrip>
       ) : null}
       {variant === "detail" ? (
         <div className="grid gap-4 lg:grid-cols-3">

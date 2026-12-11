@@ -16,6 +16,13 @@ export function formatNumber(value: number | undefined | null): string {
   return number.format(value);
 }
 
+/** Número com até `digits` casas decimais e vírgula: 3.14 → "3,1"; 3 → "3" (notas, médias, pesos em textos). */
+export function formatDecimal(value: number | undefined | null, digits = 1): string {
+  if (value === undefined || value === null || Number.isNaN(value)) return "—";
+  const factor = 10 ** digits;
+  return number.format(Math.round(value * factor) / factor);
+}
+
 /** Recebe fração (0.85) e devolve "85%". */
 export function formatPercent(value: number | undefined | null): string {
   if (value === undefined || value === null || Number.isNaN(value)) return "—";

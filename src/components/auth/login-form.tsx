@@ -207,7 +207,8 @@ export function LoginForm({ next, quickAccessUsers = [], quickAccessPartners = [
         </Button>
       </form>
 
-      <div className="my-5 flex items-center gap-3 text-xs text-muted" aria-hidden>
+      {/* Espaços um pouco menores em telas baixas (ver AuthCard): o card inteiro cabe nos 820px do iPad deitado. */}
+      <div className="my-4 flex items-center gap-3 text-xs text-muted [@media(min-height:900px)]:my-5" aria-hidden>
         <span className="h-px flex-1 bg-border-strong" />
         ou continue com
         <span className="h-px flex-1 bg-border-strong" />
@@ -218,7 +219,7 @@ export function LoginForm({ next, quickAccessUsers = [], quickAccessPartners = [
         Entrar com Microsoft
       </Button>
 
-      <div className="mt-6 border-t border-border-strong pt-5 text-center text-sm">
+      <div className="mt-5 border-t border-border-strong pt-4 text-center text-sm [@media(min-height:900px)]:mt-6 [@media(min-height:900px)]:pt-5">
         <p className="text-muted">Primeiro acesso?</p>
         <Link href="/ativar-conta" className="mt-1 inline-flex min-h-[44px] items-center gap-1.5 font-semibold text-brand-fg underline-offset-4 hover:underline">
           Ativar minha conta <ArrowRight className="size-4" aria-hidden />

@@ -10,6 +10,7 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { IconTile } from "@/components/ui/icon-tile";
 import { MetricDelta } from "@/components/ui/metric-delta";
 import { ScoreRing } from "@/components/ui/score-ring";
+import { ScrollArea } from "@/components/ui/scroll-row";
 import { toneText, type Tone } from "@/components/ui/tone";
 
 const DIMENSION_ICON: Record<string, { icon: React.ReactNode; tone: Tone }> = {
@@ -56,14 +57,17 @@ function goalStatus(r: KpiResult): { label: string; variant: "success" | "info" 
 export function MyGoalsTable({ items, limit = 8 }: { items: KpiResult[]; limit?: number }) {
   const goals = items.filter((r) => r.target !== null).sort((a, b) => (b.weight || 0) - (a.weight || 0));
   if (goals.length === 0) return <EmptyState size="sm" icon={<Target />} title="Sem metas no período" description="Quando houver metas para seus indicadores, o progresso aparece aqui." />;
+  // No celular saem as colunas Realizado e Progresso: realizado e meta vão para uma linha menor embaixo do nome e o
+  // atingimento para baixo do status. O nome ocupa o que sobra da largura (w-full + max-w-0 deixa o "truncate"
+  // funcionar na tabela): a tabela cabe sem rolar de lado.
   return (
-    <div className="-mx-5 overflow-x-auto">
-      <table className="w-full min-w-[460px] text-sm">
+    <ScrollArea className="-mx-5 overflow-x-auto">
+      <table className="w-full text-sm sm:min-w-[460px]">
         <thead>
           <tr className="border-y border-border bg-surface-muted text-left text-xs text-muted">
             <th className="px-5 py-2 font-medium">Indicador</th>
-            <th className="px-3 py-2 text-right font-medium">Realizado</th>
-            <th className="px-3 py-2 font-medium">Progresso</th>
+            <th className="hidden px-3 py-2 text-right font-medium sm:table-cell">Realizado</th>
+            <th className="hidden px-3 py-2 font-medium sm:table-cell">Progresso</th>
             <th className="px-5 py-2 font-medium">Status</th>
           </tr>
         </thead>
@@ -73,17 +77,20 @@ export function MyGoalsTable({ items, limit = 8 }: { items: KpiResult[]; limit?:
             const pct = r.attainment === null ? 0 : Math.min(100, r.attainment * 100);
             return (
               <tr key={r.key} className="hover:bg-surface-hover">
-                <td className="px-5 py-2.5">
+                <td className="w-full max-w-0 px-5 py-2.5 sm:w-auto sm:max-w-none">
                   <Link href={r.href} className="flex items-center gap-2 font-medium hover:text-brand-fg hover:underline">
                     <CheckCircle2 className={cn("size-4 shrink-0", r.status === "atingida" ? "text-success-fg" : "text-muted-light")} aria-hidden />
                     <span className="truncate">{r.kpi.name}</span>
                   </Link>
+                  <p className="mt-0.5 truncate pl-6 text-xs tabular-nums text-muted sm:hidden">
+                    {formatKpiValue(r.value, r.kpi.unit, r.kpi.formulaMeta?.suffix)} · meta {formatKpiValue(r.target, r.kpi.unit, r.kpi.formulaMeta?.suffix)}
+                  </p>
                 </td>
-                <td className="whitespace-nowrap px-3 py-2 text-right tabular-nums">
+                <td className="hidden whitespace-nowrap px-3 py-2 text-right tabular-nums sm:table-cell">
                   <span className="block">{formatKpiValue(r.value, r.kpi.unit, r.kpi.formulaMeta?.suffix)}</span>
                   <span className="block text-xs text-muted">meta {formatKpiValue(r.target, r.kpi.unit, r.kpi.formulaMeta?.suffix)}</span>
                 </td>
-                <td className="px-3 py-2.5">
+                <td className="hidden px-3 py-2.5 sm:table-cell">
                   <span className="flex min-w-[96px] items-center gap-2">
                     <span className="w-11 shrink-0 text-right text-xs tabular-nums">{formatPercent(r.attainment)}</span>
                     <span className="h-1.5 flex-1 overflow-hidden rounded-full bg-track" aria-hidden>
@@ -95,13 +102,14 @@ export function MyGoalsTable({ items, limit = 8 }: { items: KpiResult[]; limit?:
                   <Badge variant={s.variant} size="sm">
                     {s.label}
                   </Badge>
+                  <span className="mt-0.5 block text-xs tabular-nums text-muted sm:hidden">{formatPercent(r.attainment)}</span>
                 </td>
               </tr>
             );
           })}
         </tbody>
       </table>
-    </div>
+    </ScrollArea>
   );
 }
 

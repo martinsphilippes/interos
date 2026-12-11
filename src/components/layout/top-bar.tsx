@@ -32,12 +32,23 @@ export interface TopBarProps {
 const EMPTY_LINKS: ShellLinks = { search: [], searchCreate: [], help: [], userMenu: [] };
 const EXTRA_TITLES: Record<string, string> = { "/menu": "Menu", "/notificacoes": "Notificações", "/meu-dia": "Meu Dia" };
 
-/** Título da tela no cabeçalho mobile: item de navegação mais específico que casa com a rota. */
+/** Itens de menu com nome genérico ("Visão Geral"): numa subpágina sem item próprio, o título vira o da seção. */
+const GENERIC_ITEM_LABEL = /^(Visão Geral|Painel)$/;
+
+/**
+ * Título da tela no cabeçalho mobile: item de navegação mais específico que casa com a rota. Numa subpágina sem item
+ * próprio cujo pai tem nome genérico (ex.: /financeiro/cadastros cai em "Visão Geral" de /financeiro), usa o nome da
+ * seção ("Financeiro"), que continua certo para qualquer subpágina.
+ */
 function mobileTitle(pathname: string, sections: NavSection[]): string {
-  const items = sections.flatMap((s) => s.items);
-  const href = resolveActiveHref(pathname, [...items.map((i) => i.href), ...Object.keys(EXTRA_TITLES)]);
+  const items = sections.flatMap((s) => s.items.map((item) => ({ item, section: s.label })));
+  const href = resolveActiveHref(pathname, [...items.map((i) => i.item.href), ...Object.keys(EXTRA_TITLES)]);
   if (!href) return "INTEROS";
-  return EXTRA_TITLES[href] ?? items.find((i) => i.href === href)?.label ?? "INTEROS";
+  if (EXTRA_TITLES[href]) return EXTRA_TITLES[href];
+  const match = items.find((i) => i.item.href === href);
+  if (!match) return "INTEROS";
+  if (pathname !== href && GENERIC_ITEM_LABEL.test(match.item.label)) return match.section;
+  return match.item.label;
 }
 
 /** Rota "pai" para o botão voltar quando não há histórico (link aberto direto). */
@@ -80,15 +91,15 @@ export function TopBar({ user, unreadCount, sections = [], mobileNav = [], links
               <ArrowLeft className="size-5" />
             </button>
           )}
-          <p className="truncate text-base font-semibold text-foreground">{title}</p>
+          <p className="line-clamp-2 break-words text-[15px] font-semibold leading-tight text-foreground">{title}</p>
         </div>
 
         {/* Busca: ícone no mobile, pílula no desktop */}
-        <div className="flex items-center md:flex-1">
+        <div className="flex items-center md:min-w-0 md:flex-1">
           <GlobalSearch shortcuts={links.search} createLinks={links.searchCreate} />
         </div>
 
-        <div className="flex items-center gap-1 md:gap-2">
+        <div className="flex shrink-0 items-center gap-1 md:gap-2">
           {showPresence ? <PresenceSelect value={user.presence} pauseReasonKey={user.pauseReasonKey} pauseReasons={user.pauseReasons} className="hidden md:inline-flex" /> : null}
           <HelpMenu links={links.help} className="hidden md:inline-flex" />
           <NotificationsBell unreadCount={unreadCount} />

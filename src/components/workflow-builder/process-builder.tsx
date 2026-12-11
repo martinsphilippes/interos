@@ -13,6 +13,7 @@ import {
   ReactFlowProvider,
   addEdge,
   useEdgesState,
+  useNodesInitialized,
   useNodesState,
   useReactFlow,
   useViewport,
@@ -20,11 +21,12 @@ import {
   type EdgeChange,
   type NodeChange,
 } from "@xyflow/react";
-import { AlertTriangle, Activity, GripVertical, History, Play, Rocket, Save } from "lucide-react";
+import { AlertTriangle, Activity, GripVertical, History, Play, Rocket, Save, SlidersHorizontal } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Drawer, DrawerBody, DrawerContent, DrawerDescription, DrawerHeader, DrawerTitle } from "@/components/ui/drawer";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { ScrollRow } from "@/components/ui/scroll-row";
 import { Select } from "@/components/ui/select";
 import { toast } from "@/components/ui/toast";
 import { formatDateTime } from "@/lib/format";
@@ -51,6 +53,26 @@ import { PropertiesPanel, type ProcessMeta } from "./properties-panel";
 import { TestFlowDialog } from "./test-flow-dialog";
 
 const DND_TYPE = "application/x-interos-node";
+
+/**
+ * A partir de xl (computador) paleta, canvas e propriedades ficam lado a lado. Abaixo disso (iPad e celular) o canvas
+ * ganha a largura toda e as propriedades abrem numa folha (Drawer). `null` antes da hidratação: o CSS decide.
+ */
+// Em rem, como o breakpoint xl (80rem) das classes xl:hidden / hidden xl:block: em px, com a fonte do navegador fora do
+// padrão, o botão "Propriedades" aparecia sem a folha montada (ou o contrário).
+const XL_QUERY = "(min-width: 80rem)";
+
+function useIsXl(): boolean | null {
+  const [isXl, setIsXl] = React.useState<boolean | null>(null);
+  React.useEffect(() => {
+    const mq = window.matchMedia(XL_QUERY);
+    const sync = () => setIsXl(mq.matches);
+    sync();
+    mq.addEventListener("change", sync);
+    return () => mq.removeEventListener("change", sync);
+  }, []);
+  return isXl;
+}
 
 
 /** Capacidades do construtor calculadas no servidor (só escondem; as actions revalidam). Ausentes = tudo liberado. */
@@ -99,6 +121,23 @@ function Builder({ data, webhooksEnabled, access = ALL_BUILDER_ACCESS }: { data:
   const [publishing, startPublishing] = React.useTransition();
   const { screenToFlowPosition, fitView } = useReactFlow();
   const wrapper = React.useRef<HTMLDivElement>(null);
+  const isXl = useIsXl();
+  const [propertiesOpen, setPropertiesOpen] = React.useState(false);
+  const propertiesSheet = React.useRef<HTMLDivElement>(null);
+  // Botão que abre a folha (fica fora do DrawerTrigger): recebe o foco de volta quando ela fecha.
+  const propertiesButton = React.useRef<HTMLButtonElement>(null);
+
+  // Canvas estreito (celular): "caber tudo" deixava o texto dos blocos com 5–6px. Na primeira exibição o zoom não fica
+  // abaixo de 75% (texto legível); o que passar das bordas o usuário arrasta, aproxima ou vê com "caber tudo".
+  const nodesInitialized = useNodesInitialized();
+  const initialFitDone = React.useRef(false);
+  React.useEffect(() => {
+    if (!nodesInitialized || initialFitDone.current) return;
+    initialFitDone.current = true;
+    const width = wrapper.current?.clientWidth ?? 0;
+    // Folga em cima para o início do fluxo não ficar sob o botão "Propriedades".
+    if (width > 0 && width < 640) void fitView({ padding: { top: "52px", right: "8px", bottom: "8px", left: "8px" }, maxZoom: 1, minZoom: 0.75 });
+  }, [nodesInitialized, fitView]);
 
   const graph = React.useMemo(() => fromFlow(nodes, edges), [nodes, edges]);
   const issues = React.useMemo(() => validateProcessGraph({ ...graph, name: meta.name, trigger: meta.trigger }), [graph, meta]);
@@ -273,6 +312,24 @@ function Builder({ data, webhooksEnabled, access = ALL_BUILDER_ACCESS }: { data:
     .filter((n) => nodeHasOutcome({ id: n.id, type: n.type, position: n.position, data: n.data } as ProcessNode))
     .map((n) => ({ id: n.id, label: n.data.label, question: n.type === "aprovacao" ? `${n.data.label}: aprovar?` : (n.data as ProcessNodeDataMap["tarefa"]).outcomeQuestion }));
   const canPublish = def.status === "rascunho" || dirty;
+  const panelProps = {
+    node: selectedNode,
+    edge: selectedEdge,
+    nodes,
+    meta,
+    users: data.users,
+    issues,
+    webhooksEnabled,
+    onMetaChange: (patch: Partial<ProcessMeta>) => {
+      setMeta((m) => ({ ...m, ...patch }));
+      setDirty(true);
+    },
+    onNodeChange: updateNodeData,
+    onEdgeBranch: setEdgeBranch,
+    onDeleteNode: deleteNode,
+    onDeleteEdge: deleteEdge,
+    onAddRule: addRule,
+  };
 
   return (
     <div className="flex flex-col gap-4">
@@ -367,45 +424,52 @@ function Builder({ data, webhooksEnabled, access = ALL_BUILDER_ACCESS }: { data:
         </div>
       </div>
 
-      {/* Área de trabalho: paleta · canvas · propriedades */}
-      <div className="grid grid-cols-[minmax(0,1fr)] gap-4 lg:h-[calc(100dvh-var(--spacing-topbar)-200px)] lg:min-h-[600px] lg:grid-cols-[180px_minmax(0,1fr)_330px]">
-        <aside className="flex flex-col rounded-xl border border-border bg-surface p-3 lg:overflow-y-auto" aria-label="Blocos">
+      {/*
+        Área de trabalho. Computador (xl): paleta · canvas · propriedades lado a lado. iPad e celular: a paleta vira uma
+        faixa acima do canvas, o canvas fica com a largura toda (no celular, de borda a borda) e as propriedades abrem
+        numa folha pelo botão no canto do canvas; entre os dois painéis o desenho ficava espremido em ~310px no iPad
+        deitado. A altura do canvas cabe na tela (os botões de zoom ficam à vista).
+      */}
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-4 xl:h-[calc(100dvh-var(--spacing-topbar)-200px)] xl:min-h-[600px] xl:grid-cols-[192px_minmax(0,1fr)_330px]">
+        <aside className="flex min-w-0 flex-col rounded-xl border border-border bg-surface p-3 xl:overflow-y-auto" aria-label="Blocos">
           <h2 className="mb-2 px-1 text-sm font-semibold">Blocos</h2>
-          <ul className="flex gap-2 overflow-x-auto pb-1 scrollbar-thin lg:flex-col lg:overflow-visible lg:pb-0">
-            {PROCESS_NODE_TYPES.map((type) => {
-              const kind = NODE_KINDS[type];
-              const Icon = kind.icon;
-              return (
-                <li key={type} className="shrink-0">
-                  <button
-                    type="button"
-                    draggable
-                    onDragStart={(e) => {
-                      e.dataTransfer.setData(DND_TYPE, type);
-                      e.dataTransfer.effectAllowed = "move";
-                    }}
-                    onClick={() => addNode(type)}
-                    className="flex min-h-[48px] w-full cursor-grab items-center gap-2 rounded-lg border border-border bg-surface-muted px-2.5 py-2 text-left text-sm transition-colors hover:border-border-strong hover:bg-surface-hover active:cursor-grabbing"
-                    title={`Arraste para o canvas ou clique para adicionar: ${PROCESS_NODE_LABELS[type]}`}
-                    data-testid={`palette-${type}`}
-                  >
-                    <span className={cn("flex size-7 shrink-0 items-center justify-center rounded-full [&_svg]:size-3.5", kind.iconBox, type === "condicao" && "rotate-45 rounded-sm [&_svg]:-rotate-45")}>
-                      <Icon aria-hidden />
-                    </span>
-                    <span className="min-w-0 flex-1 truncate">{PROCESS_NODE_LABELS[type]}</span>
-                    <GripVertical className="hidden size-4 shrink-0 text-muted-light lg:block" aria-hidden />
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
-          <div className="mt-auto hidden pt-3 lg:block">
+          <ScrollRow revealActive={false} className="pb-1 xl:block xl:overflow-visible xl:pb-0">
+            <ul className="flex gap-2 xl:flex-col">
+              {PROCESS_NODE_TYPES.map((type) => {
+                const kind = NODE_KINDS[type];
+                const Icon = kind.icon;
+                return (
+                  <li key={type} className="shrink-0">
+                    <button
+                      type="button"
+                      draggable
+                      onDragStart={(e) => {
+                        e.dataTransfer.setData(DND_TYPE, type);
+                        e.dataTransfer.effectAllowed = "move";
+                      }}
+                      onClick={() => addNode(type)}
+                      className="flex min-h-[48px] w-full cursor-grab items-center gap-2 rounded-lg border border-border bg-surface-muted px-2.5 py-2 text-left text-sm transition-colors hover:border-border-strong hover:bg-surface-hover active:cursor-grabbing"
+                      title={`Arraste para o canvas ou clique para adicionar: ${PROCESS_NODE_LABELS[type]}`}
+                      data-testid={`palette-${type}`}
+                    >
+                      <span className={cn("flex size-7 shrink-0 items-center justify-center rounded-full [&_svg]:size-3.5", kind.iconBox, type === "condicao" && "rotate-45 rounded-sm [&_svg]:-rotate-45")}>
+                        <Icon aria-hidden />
+                      </span>
+                      <span className="min-w-0 flex-1 truncate">{PROCESS_NODE_LABELS[type]}</span>
+                      <GripVertical className="hidden size-4 shrink-0 text-muted-light xl:block" aria-hidden />
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          </ScrollRow>
+          <div className="mt-auto hidden pt-3 xl:block">
             <MiniMap
               pannable
               zoomable
               nodeColor={(n) => NODE_MINIMAP_COLOR[(n.type as ProcessNodeType) ?? "tarefa"]}
               nodeBorderRadius={4}
-              style={{ position: "static", margin: 0, width: 154, height: 110, ...FLOW_THEME }}
+              style={{ position: "static", margin: 0, width: 166, height: 110, ...FLOW_THEME }}
               className="!m-0 overflow-hidden rounded-lg border border-border"
               ariaLabel="Minimapa"
             />
@@ -414,7 +478,7 @@ function Builder({ data, webhooksEnabled, access = ALL_BUILDER_ACCESS }: { data:
 
         <div
           ref={wrapper}
-          className="relative h-[62vh] min-h-[420px] overflow-hidden rounded-xl border border-border bg-canvas lg:h-auto"
+          className="relative h-[70dvh] min-h-[420px] overflow-hidden rounded-xl border border-border bg-canvas max-sm:-mx-4 max-sm:rounded-none max-sm:border-x-0 sm:h-[calc(100dvh-var(--spacing-topbar)-8rem)] sm:max-h-[48rem] xl:h-auto xl:max-h-none"
           style={FLOW_THEME}
           onDragOver={(e) => {
             e.preventDefault();
@@ -451,45 +515,85 @@ function Builder({ data, webhooksEnabled, access = ALL_BUILDER_ACCESS }: { data:
             snapToGrid
             snapGrid={[10, 10]}
             deleteKeyCode={["Backspace", "Delete"]}
-            attributionPosition="top-right"
+            attributionPosition="bottom-right"
             defaultEdgeOptions={{ type: "smoothstep" }}
           >
             <Background variant={BackgroundVariant.Dots} gap={22} size={1.2} color="rgb(148 163 186 / 0.18)" />
-            <Controls position="bottom-left" showInteractive className="!rounded-lg !border !border-border [&_button]:!size-8" aria-label="Zoom e centralizar" />
-            <ZoomBadge />
+            {/* iPad e celular: zoom no alto do canvas, à vista sem rolar a página (embaixo ele ficava fora da tela). */}
+            <Controls position={isXl === false ? "top-left" : "bottom-left"} showInteractive className="!rounded-lg !border !border-border [&_button]:!size-8" aria-label="Zoom e centralizar" />
+            <ZoomBadge placement={isXl === false ? "top" : "bottom"} />
           </ReactFlow>
+          {/*
+            iPad e celular: as propriedades (do bloco, da ligação ou do processo) abrem numa folha. Com rótulo longo o
+            botão encolhe (reticências) antes de chegar aos botões e ao indicador de zoom do canto superior esquerdo.
+          */}
+          <Button
+            ref={propertiesButton}
+            variant="secondary"
+            size="sm"
+            className="absolute right-3 top-3 z-10 max-w-[calc(100%-8rem)] shadow-pop xl:hidden"
+            onClick={() => setPropertiesOpen(true)}
+            data-testid="open-properties"
+          >
+            <SlidersHorizontal />
+            <span className="min-w-0 truncate">
+              {selectedNode ? `Editar ${selectedNode.data.label || PROCESS_NODE_LABELS[selectedNode.type as ProcessNodeType]}` : selectedEdge ? "Editar ligação" : "Propriedades"}
+            </span>
+          </Button>
           {simulation ? (
-            <div className="absolute left-3 top-3 z-10 flex items-center gap-2 rounded-lg border border-secondary/40 bg-surface/95 px-3 py-1.5 text-xs shadow-pop">
-              <span className="size-2 rounded-full bg-secondary" /> Caminho do teste com {simulation.client.name}
-              <button type="button" className="ml-1 text-secondary-fg hover:underline" onClick={() => setSimulation(null)}>
+            <div className={cn("absolute left-3 z-10 flex max-w-[calc(100%-6rem)] items-center gap-2 rounded-lg border border-secondary/40 bg-surface/95 px-3 py-1.5 text-xs shadow-pop", isXl === false ? "bottom-3" : "top-3")}>
+              <span className="size-2 shrink-0 rounded-full bg-secondary" /> <span className="min-w-0 truncate">Caminho do teste com {simulation.client.name}</span>
+              <button type="button" className="ml-1 shrink-0 text-secondary-fg hover:underline" onClick={() => setSimulation(null)}>
                 limpar
               </button>
             </div>
           ) : null}
         </div>
 
-        <aside className="rounded-xl border border-border bg-surface lg:overflow-hidden" aria-label="Propriedades">
-          <PropertiesPanel
-            node={selectedNode}
-            edge={selectedEdge}
-            nodes={nodes}
-            meta={meta}
-            users={data.users}
-            issues={issues}
-            webhooksEnabled={webhooksEnabled}
-            onMetaChange={(patch) => {
-              setMeta((m) => ({ ...m, ...patch }));
-              setDirty(true);
-            }}
-            onNodeChange={updateNodeData}
-            onEdgeBranch={setEdgeBranch}
-            onDeleteNode={deleteNode}
-            onDeleteEdge={deleteEdge}
-            onAddRule={addRule}
-            onClose={selectedNode || selectedEdge ? () => (setSelectedNodeId(null), setSelectedEdgeId(null)) : undefined}
-          />
-        </aside>
+        {isXl !== false ? (
+          <aside className="hidden rounded-xl border border-border bg-surface xl:block xl:overflow-hidden" aria-label="Propriedades">
+            <PropertiesPanel {...panelProps} onClose={selectedNode || selectedEdge ? () => (setSelectedNodeId(null), setSelectedEdgeId(null)) : undefined} />
+          </aside>
+        ) : null}
       </div>
+
+      {isXl === false ? (
+        <Drawer open={propertiesOpen} onOpenChange={setPropertiesOpen}>
+          {/* Abre com o foco na folha, não no primeiro campo: no iPad e no celular o teclado cobria o formulário. */}
+          <DrawerContent
+            ref={propertiesSheet}
+            size="sm"
+            onOpenAutoFocus={(e) => {
+              e.preventDefault();
+              propertiesSheet.current?.focus();
+            }}
+            // Sem DrawerTrigger o Radix devolvia o foco ao body; volta para o botão que abriu a folha.
+            onCloseAutoFocus={(e) => {
+              e.preventDefault();
+              propertiesButton.current?.focus();
+            }}
+          >
+            <DrawerHeader>
+              <DrawerTitle>Propriedades</DrawerTitle>
+              <DrawerDescription>{selectedNode ? "Bloco selecionado no canvas." : selectedEdge ? "Ligação selecionada no canvas." : "Dados do processo. Toque num bloco do canvas para editá-lo."}</DrawerDescription>
+            </DrawerHeader>
+            <DrawerBody>
+              <PropertiesPanel
+                {...panelProps}
+                embedded
+                onDeleteNode={(id) => {
+                  deleteNode(id);
+                  setPropertiesOpen(false);
+                }}
+                onDeleteEdge={(id) => {
+                  deleteEdge(id);
+                  setPropertiesOpen(false);
+                }}
+              />
+            </DrawerBody>
+          </DrawerContent>
+        </Drawer>
+      ) : null}
 
       <TestFlowDialog open={testOpen} onOpenChange={setTestOpen} clients={data.clients} decisions={decisions} getGraph={getGraph} onResult={setSimulation} />
 
@@ -536,11 +640,11 @@ function Builder({ data, webhooksEnabled, access = ALL_BUILDER_ACCESS }: { data:
   );
 }
 
-/** Indicador de zoom como na referência ("100%"). */
-function ZoomBadge() {
+/** Indicador de zoom como na referência ("100%"), ao lado dos botões de zoom (embaixo ou no alto do canvas). */
+function ZoomBadge({ placement = "bottom" }: { placement?: "top" | "bottom" }) {
   const { zoom } = useViewport();
   return (
-    <div className="pointer-events-none absolute bottom-3 left-14 z-10 flex items-center gap-1.5 rounded-lg border border-border bg-surface px-2.5 py-1 text-xs tabular-nums text-muted">
+    <div className={cn("pointer-events-none absolute left-14 z-10 flex items-center gap-1.5 rounded-lg border border-border bg-surface px-2.5 py-1 text-xs tabular-nums text-muted", placement === "top" ? "top-3" : "bottom-3")}>
       {Math.round(zoom * 100)}%
     </div>
   );

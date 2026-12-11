@@ -17,13 +17,16 @@ export interface JourneyProgressProps {
 
 type StageState = "done" | "current" | "pending";
 
-/** Barra com as 6 etapas da jornada do cliente, destacando a atual. */
+/**
+ * Barra com as 6 etapas da jornada do cliente, destacando a atual. No celular as etapas ficam em 2 linhas de 3
+ * (6 colunas de ~55px cortavam os nomes em "Mark…", "Vend…"); a partir de sm, uma linha só.
+ */
 export function JourneyProgress({ currentStage, instanceId, steps = [], compact, className }: JourneyProgressProps) {
   const currentIdx = currentStage ? JOURNEY_STAGES.indexOf(currentStage) : -1;
   const href = instanceId ? `/workflow/${instanceId}` : null;
 
   return (
-    <ol className={cn("grid grid-cols-6 gap-1", className)} aria-label="Etapas da jornada do cliente">
+    <ol className={cn("grid grid-cols-3 gap-x-1 gap-y-2 sm:grid-cols-6", className)} aria-label="Etapas da jornada do cliente">
       {JOURNEY_STAGES.map((stage, idx) => {
         const step = steps.find((s) => s.stageKey === stage);
         const state: StageState = stage === currentStage ? "current" : step?.status === "concluida" || step?.status === "pulada" || idx < currentIdx ? "done" : "pending";

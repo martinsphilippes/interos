@@ -17,6 +17,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { toast } from "@/components/ui/toast";
 import { useCanSeeFn } from "@/components/auth/access-provider";
 import { formatCurrency, formatDate, formatNumber, formatPercent } from "@/lib/format";
+import { cn } from "@/lib/utils";
 import { saveCampaign } from "@/server/marketing/actions";
 import { CampaignStatusBadge } from "./lead-badges";
 import { CAMPAIGN_CHANNELS, CAMPAIGN_STATUS_LABELS, campaignChannelLabel, leadsHref, type CampaignRow, type UserOption } from "./marketing-model";
@@ -24,20 +25,28 @@ import { useMarketingUrl } from "./use-marketing-url";
 
 function Period({ c }: { c: CampaignRow }) {
   return (
-    <span className="tabular-nums">
+    <span className="whitespace-nowrap tabular-nums">
       {formatDate(c.startDate)} – {c.endDate ? formatDate(c.endDate) : "em aberto"}
     </span>
   );
 }
 
-function Spend({ c }: { c: CampaignRow }) {
+/** Gasto sobre o orçamento: amarelo acima de 85% e vermelho quando estoura (cor da barra e, sem ela, do texto). */
+function spendStatus(c: CampaignRow) {
   const pct = c.budget > 0 ? (c.spent / c.budget) * 100 : 0;
+  return { pct, tone: pct > 100 ? "danger" : pct > 85 ? "warning" : "secondary" } as const;
+}
+
+const SPEND_TEXT = { danger: "font-medium text-danger-fg", warning: "text-warning-fg", secondary: "text-muted" } as const;
+
+function Spend({ c }: { c: CampaignRow }) {
+  const { pct, tone } = spendStatus(c);
   return (
     <div className="flex min-w-[140px] flex-col gap-1">
       <span className="text-sm tabular-nums">
         {formatCurrency(c.spent)} <span className="text-xs text-muted">de {formatCurrency(c.budget)}</span>
       </span>
-      <Progress value={pct} size="sm" tone={pct > 100 ? "danger" : pct > 85 ? "warning" : "secondary"} />
+      <Progress value={pct} size="sm" tone={tone} />
     </div>
   );
 }
@@ -70,34 +79,51 @@ export function CampaignsView({ campaigns, editing, users, canEdit, canCreate = 
         </Card>
       ) : (
         <>
+          {/*
+           * Colunas por tamanho: no iPad em pé ficam campanha, status e resultados (canal, período e gasto viram linhas
+           * menores na célula da campanha); o investimento volta a partir de lg (iPad deitado) e canal e período, em xl.
+           */}
           <Card className="hidden overflow-hidden md:block">
-            <Table className="min-w-[1080px]">
+            <Table stickyEnd={canEdit}>
               <TableHeader>
                 <TableRow>
                   <TableHead>Campanha</TableHead>
-                  <TableHead>Canal</TableHead>
-                  <TableHead>Período</TableHead>
-                  <TableHead>Investimento</TableHead>
+                  <TableHead className="hidden xl:table-cell">Canal</TableHead>
+                  <TableHead className="hidden xl:table-cell">Período</TableHead>
+                  <TableHead className="hidden lg:table-cell">Investimento</TableHead>
                   <TableHead>Status</TableHead>
                   <TableHead className="text-right">Leads</TableHead>
                   <TableHead className="text-right">MQLs</TableHead>
                   <TableHead className="text-right">CPL</TableHead>
                   <TableHead className="text-right">Conversão</TableHead>
-                  <TableHead />
+                  {canEdit ? (
+                    <TableHead sticky="end">
+                      <span className="sr-only">Ações</span>
+                    </TableHead>
+                  ) : null}
                 </TableRow>
               </TableHeader>
               <TableBody>
                 {campaigns.map((c) => (
                   <TableRow key={c.id}>
-                    <TableCell>
+                    <TableCell className="min-w-[180px]">
                       <span className="block font-medium">{c.name}</span>
-                      <span className="text-xs text-muted">{c.ownerName ?? "Sem responsável"}</span>
+                      <span className="block text-xs text-muted">
+                        <span className="xl:hidden">{campaignChannelLabel(c.channel)} · </span>
+                        {c.ownerName ?? "Sem responsável"}
+                      </span>
+                      <span className="block text-xs text-muted xl:hidden">
+                        <Period c={c} />
+                      </span>
+                      <span className={cn("block text-xs tabular-nums lg:hidden", SPEND_TEXT[spendStatus(c).tone])}>
+                        Gasto {formatCurrency(c.spent)} de {formatCurrency(c.budget)}
+                      </span>
                     </TableCell>
-                    <TableCell className="text-sm">{campaignChannelLabel(c.channel)}</TableCell>
-                    <TableCell className="text-sm">
+                    <TableCell className="hidden text-sm xl:table-cell">{campaignChannelLabel(c.channel)}</TableCell>
+                    <TableCell className="hidden text-sm xl:table-cell">
                       <Period c={c} />
                     </TableCell>
-                    <TableCell>
+                    <TableCell className="hidden lg:table-cell">
                       <Spend c={c} />
                     </TableCell>
                     <TableCell>
@@ -121,15 +147,15 @@ export function CampaignsView({ campaigns, editing, users, canEdit, canCreate = 
                         <span className="tabular-nums">{formatNumber(c.mqls)}</span>
                       )}
                     </TableCell>
-                    <TableCell className="text-right tabular-nums">{c.cpl === null ? "—" : formatCurrency(c.cpl)}</TableCell>
+                    <TableCell className="whitespace-nowrap text-right tabular-nums">{c.cpl === null ? "—" : formatCurrency(c.cpl)}</TableCell>
                     <TableCell className="text-right tabular-nums">{formatPercent(c.conversion)}</TableCell>
-                    <TableCell className="text-right">
-                      {canEdit ? (
+                    {canEdit ? (
+                      <TableCell sticky="end" className="text-right">
                         <Button variant="ghost" size="icon" onClick={() => edit(c.id)} aria-label={`Editar ${c.name}`}>
                           <Pencil />
                         </Button>
-                      ) : null}
-                    </TableCell>
+                      </TableCell>
+                    ) : null}
                   </TableRow>
                 ))}
               </TableBody>

@@ -7,7 +7,7 @@ import { getMyPerformance, getPerformanceAccess, resolveSubjectId } from "@/serv
 import { getUserCommissionsDigest } from "@/server/commissions/queries";
 import { parsePeriod, periodOptions } from "@/server/kpis/queries";
 import { DEPARTMENT_LABELS } from "@/domain/constants";
-import { formatNumber, formatPercent } from "@/lib/format";
+import { formatCompetence, formatNumber, formatPercent } from "@/lib/format";
 import { PageContainer } from "@/components/layout/page-container";
 import { Avatar } from "@/components/ui/avatar";
 import { Card, CardContent, CardDescription, CardHeader, CardLink, CardTitle } from "@/components/ui/card";
@@ -97,7 +97,8 @@ export default async function MeuDesempenhoPage({ searchParams }: { searchParams
 
   const { scorecard, user, index, previousIndex } = data;
   const periodQuery = `periodo=${encodeURIComponent(period.key)}${self ? "" : `&usuario=${user.id}`}`;
-  const prevLabel = `vs. ${data.previous.label.toLowerCase()}`;
+  // Mês anterior em forma curta ("vs. nov/2026"): por extenso, o comparativo saía cortado nos cards do celular.
+  const prevLabel = `vs. ${data.previous.kind === "mes" ? formatCompetence(data.previous.key) : data.previous.label.toLowerCase()}`;
   const onTime = data.tasks.onTime;
   const quality = index?.dimensions.find((d) => d.key === "qualidade")?.score ?? null;
   const prevQuality = previousIndex?.dimensions.find((d) => d.key === "qualidade")?.score ?? null;
@@ -209,12 +210,14 @@ export default async function MeuDesempenhoPage({ searchParams }: { searchParams
             </CardContent>
           </Card>
           <Card className="max-md:order-1">
-            <CardHeader className="flex-row items-start justify-between gap-3">
-              <div>
+            {/* "Configurar" fica na linha do título; a descrição usa a largura toda (no celular ela era espremida ao
+                lado do botão em 4 linhas). */}
+            <CardHeader>
+              <div className="flex items-center justify-between gap-3">
                 <CardTitle>Índice de desempenho</CardTitle>
-                <CardDescription>Eficiência, Entrega e Qualidade a partir dos indicadores da função (pesos por departamento).</CardDescription>
+                {indexConfig ? <PerformanceIndexSettingsButton value={indexConfig} /> : null}
               </div>
-              {indexConfig ? <PerformanceIndexSettingsButton value={indexConfig} /> : null}
+              <CardDescription>Eficiência, Entrega e Qualidade a partir dos indicadores da função (pesos por departamento).</CardDescription>
             </CardHeader>
             <CardContent className="pt-0">
               <PerformanceIndexCard index={index} previous={previousIndex} />

@@ -256,7 +256,8 @@ export function WorkspaceTicket({ detail, channels, currentUserId, capabilities:
         </div>
         {canCompose(can) || (isOpen && can.resolve) ? (
           <div className="sticky bottom-[calc(var(--spacing-mobile-nav)+env(safe-area-inset-bottom)+8px)] z-10 border-t border-border bg-surface px-3 pb-3 pt-3 md:bottom-0 md:px-4 lg:static">
-            {canCompose(can) ? <TicketComposer detail={detail} channels={channels} can={can} onSent={() => threadRef.current?.scrollTo({ top: threadRef.current.scrollHeight, behavior: "smooth" })} /> : null}
+            {/* No celular a caixa fica compacta até receber foco, para não cobrir a conversa. */}
+            {canCompose(can) ? <TicketComposer detail={detail} channels={channels} can={can} collapsible onSent={() => threadRef.current?.scrollTo({ top: threadRef.current.scrollHeight, behavior: "smooth" })} /> : null}
             {isOpen ? (
               <div className="mt-2 grid grid-cols-2 gap-2 lg:hidden">
                 {tel ? (

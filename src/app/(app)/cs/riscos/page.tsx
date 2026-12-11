@@ -11,10 +11,11 @@ import { PageContainer } from "@/components/layout/page-container";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
+import { KpiStrip } from "@/components/ui/kpi-strip";
 import { PageHeader } from "@/components/ui/page-header";
 import { StatCard } from "@/components/ui/stat-card";
 import { CheckpointDialog } from "@/components/cs/checkpoint-dialog";
-import { HealthIndicator, LevelBadge, OwnerCell } from "@/components/cs/cs-bits";
+import { HealthIndicator, LevelBadge, OwnerCell, decimalComma } from "@/components/cs/cs-bits";
 import { EscalateDialog } from "@/components/cs/escalate-dialog";
 import { ScopeSelect } from "@/components/cs/scope-select";
 
@@ -66,7 +67,7 @@ function RiskCard({ r, caps, links }: { r: RiskRow; caps: CsCapabilities; links:
           {r.riskReasons.map((reason) => (
             <li key={reason} className="flex items-start gap-2">
               <AlertTriangle className={cn("mt-0.5 size-3.5 shrink-0", r.healthLevel === "risco" ? "text-danger" : "text-warning")} aria-hidden />
-              <span>{reason}</span>
+              <span className="min-w-0 break-words">{decimalComma(reason)}</span>
             </li>
           ))}
         </ul>
@@ -138,12 +139,12 @@ export default async function RisksPage({ searchParams }: { searchParams: Search
         }
       />
 
-      <div className="mb-6 grid grid-cols-2 gap-3 md:grid-cols-4">
+      <KpiStrip columns={4} className="mb-6">
         <StatCard label="MRR em risco" value={formatCurrency(totals.mrrRisk)} icon={<CircleDollarSign />} tone="danger" hint={`${totals.risk} cliente(s) em risco`} href={links.portfolio ? "/cs?saude=risco" : undefined} compact />
         <StatCard label="MRR em atenção" value={formatCurrency(totals.mrrAttention)} icon={<HeartPulse />} tone="warning" hint={`${totals.attention} cliente(s)`} href={links.portfolio ? "/cs?saude=atencao" : undefined} compact />
         <StatCard label="Sem plano ativo" value={formatNumber(totals.withoutPlan)} icon={<Route />} tone={totals.withoutPlan > 0 ? "warning" : "success"} href={links.plans ? "/cs/planos" : undefined} compact />
         <StatCard label="Financeiro vencido" value={formatCurrency(totals.overdueAmount)} icon={<Receipt />} tone={totals.overdueAmount > 0 ? "danger" : "success"} href={links.receivables ? "/financeiro/contas-a-receber" : undefined} compact />
-      </div>
+      </KpiStrip>
 
       {data.rows.length === 0 ? (
         <Card>

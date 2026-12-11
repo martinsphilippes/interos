@@ -24,6 +24,9 @@ import { ChannelGlyph } from "./channel-icon";
 
 const PARAM: Record<string, string> = { q: "q", channel: "canal", queueId: "filaId", assigneeId: "operador", reason: "motivo", sla: "sla", days: "dias" };
 
+/** Filtro: no celular, dois por linha com a mesma largura (crescem até a margem); a partir de 640px, pelo conteúdo. */
+const FIELD = "max-sm:flex-1";
+
 function Highlight({ text, term }: { text: string; term?: string }) {
   if (!term) return <>{text}</>;
   return (
@@ -121,10 +124,11 @@ export function HistoryView({ data, filters, preview, canExport }: { data: Histo
           </>
         }
       >
+        {/* Celular: busca na linha toda e os filtros em pares de mesma largura, cada linha terminando na margem. */}
         <FilterField label="Buscar" htmlFor="h-q" className="min-w-[240px] flex-[2]">
-          <SearchInput id="h-q" value={filters.q ?? ""} onChange={(v) => setParam("q", v)} debounceMs={450} placeholder="Cliente, telefone, e-mail ou texto da conversa" />
+          <SearchInput id="h-q" value={filters.q ?? ""} onChange={(v) => setParam("q", v)} debounceMs={450} placeholder="Nome, telefone, e-mail ou texto" />
         </FilterField>
-        <FilterField label="Canal" htmlFor="h-canal">
+        <FilterField label="Canal" htmlFor="h-canal" className={FIELD}>
           <Select
             id="h-canal"
             value={filters.channel ?? ""}
@@ -135,18 +139,18 @@ export function HistoryView({ data, filters, preview, canExport }: { data: Histo
             ]}
           />
         </FilterField>
-        <FilterField label="Fila" htmlFor="h-fila">
+        <FilterField label="Fila" htmlFor="h-fila" className={FIELD}>
           <Select id="h-fila" value={filters.queueId ?? ""} onChange={(e) => setParam("queueId", e.target.value)} options={[{ value: "", label: "Todas" }, ...data.queues.map((q) => ({ value: q.id, label: q.name }))]} />
         </FilterField>
         {data.operators.length > 1 || filters.assigneeId ? (
-          <FilterField label="Operador" htmlFor="h-op">
+          <FilterField label="Operador" htmlFor="h-op" className={FIELD}>
             <Select id="h-op" value={filters.assigneeId ?? ""} onChange={(e) => setParam("assigneeId", e.target.value)} options={[{ value: "", label: "Todos" }, ...data.operators.map((o) => ({ value: o.id, label: o.name }))]} />
           </FilterField>
         ) : null}
-        <FilterField label="Motivo" htmlFor="h-motivo">
+        <FilterField label="Motivo" htmlFor="h-motivo" className={FIELD}>
           <Select id="h-motivo" value={filters.reason ?? ""} onChange={(e) => setParam("reason", e.target.value)} options={[{ value: "", label: "Todos" }, ...CONVERSATION_CLOSE_REASONS.map((r) => ({ value: r, label: CLOSE_REASON_LABELS[r] }))]} />
         </FilterField>
-        <FilterField label="SLA" htmlFor="h-sla">
+        <FilterField label="SLA" htmlFor="h-sla" className={FIELD}>
           <Select
             id="h-sla"
             value={filters.sla ?? ""}
@@ -158,7 +162,7 @@ export function HistoryView({ data, filters, preview, canExport }: { data: Histo
             ]}
           />
         </FilterField>
-        <FilterField label="Período" htmlFor="h-dias">
+        <FilterField label="Período" htmlFor="h-dias" className={FIELD}>
           <Select id="h-dias" value={String(filters.days)} onChange={(e) => setParam("days", e.target.value === "30" ? "" : e.target.value)} options={HISTORY_PERIODS.map((p) => ({ value: String(p.days), label: p.label }))} />
         </FilterField>
       </FilterBar>

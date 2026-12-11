@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { Puzzle, ShieldCheck, Users } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { ScrollRow } from "@/components/ui/scroll-row";
 
 export type UsersPageTab = "usuarios" | "perfis" | "modulos";
 
@@ -17,23 +18,25 @@ const ITEMS: { value: UsersPageTab; label: string; href: string; icon: React.Rea
 export function UsersPageTabs({ current, visible }: { current: UsersPageTab; visible: UsersPageTab[] }) {
   if (visible.length <= 1) return null;
   return (
-    <nav aria-label="Seções de usuários e acessos" className="mb-5 flex max-w-full items-center gap-1 overflow-x-auto border-b border-border scrollbar-none">
-      {ITEMS.filter((i) => visible.includes(i.value)).map((i) => {
-        const active = i.value === current;
-        return (
-          <Link
-            key={i.value}
-            href={i.href}
-            aria-current={active ? "page" : undefined}
-            className={cn(
-              "-mb-px inline-flex min-h-[40px] shrink-0 items-center gap-1.5 whitespace-nowrap border-b-2 px-3 text-sm font-medium transition-colors [&_svg]:size-4",
-              active ? "border-brand text-brand-fg" : "border-transparent text-muted hover:text-foreground",
-            )}
-          >
-            {i.icon} {i.label}
-          </Link>
-        );
-      })}
+    <nav aria-label="Seções de usuários e acessos" className="mb-5">
+      <ScrollRow className="max-w-full items-center gap-1 border-b border-border">
+        {ITEMS.filter((i) => visible.includes(i.value)).map((i) => {
+          const active = i.value === current;
+          return (
+            <Link
+              key={i.value}
+              href={i.href}
+              aria-current={active ? "page" : undefined}
+              className={cn(
+                "-mb-px inline-flex min-h-[40px] shrink-0 items-center gap-1.5 whitespace-nowrap border-b-2 px-3 text-sm font-medium transition-colors [&_svg]:size-4",
+                active ? "border-brand text-brand-fg" : "border-transparent text-muted hover:text-foreground",
+              )}
+            >
+              {i.icon} {i.label}
+            </Link>
+          );
+        })}
+      </ScrollRow>
     </nav>
   );
 }

@@ -13,7 +13,7 @@ import { getById, list } from "@/server/db";
 import { getSetting } from "@/server/admin/queries";
 import { computeSlaState } from "@/server/sla";
 import { isPastDue } from "@/server/finance/billing";
-import { dateKey, formatCurrency } from "@/lib/format";
+import { dateKey, formatCurrency, formatDecimal } from "@/lib/format";
 import { COLLECTIONS, type Billing, type Client, type CsAccount, type CsatResponse, type HealthScore, type SlaInstance, type SupportTicket } from "@/domain/types";
 import type { HealthLevel } from "@/domain/constants";
 import { HEALTH_FACTORS, levelForScore, type HealthFactorKey } from "./schemas";
@@ -109,8 +109,8 @@ function factorValues(input: HealthInput, now: Date): Record<HealthFactorKey, Fa
   // Satisfação: CSAT médio da janela; sem respostas usa a satisfação percebida no checkpoint; senão neutro.
   const avg = csatAverage(input.csat, since);
   let satisfacao: FactorValue;
-  if (avg) satisfacao = { value: clamp(avg.avg * 10), note: `CSAT médio ${avg.avg.toFixed(1)}/10 em ${plural(avg.count, "avaliação", "avaliações")} nos últimos ${HEALTH_WINDOW_DAYS} dias.` };
-  else if (account?.satisfaction !== undefined) satisfacao = { value: clamp(account.satisfaction * 10), note: `Sem CSAT no período; satisfação percebida no último checkpoint: ${account.satisfaction.toFixed(1)}/10.` };
+  if (avg) satisfacao = { value: clamp(avg.avg * 10), note: `CSAT médio ${formatDecimal(avg.avg)}/10 em ${plural(avg.count, "avaliação", "avaliações")} nos últimos ${HEALTH_WINDOW_DAYS} dias.` };
+  else if (account?.satisfaction !== undefined) satisfacao = { value: clamp(account.satisfaction * 10), note: `Sem CSAT no período; satisfação percebida no último checkpoint: ${formatDecimal(account.satisfaction)}/10.` };
   else satisfacao = { value: 70, note: `Sem avaliações nos últimos ${HEALTH_WINDOW_DAYS} dias (valor neutro 70).` };
 
   // SLA: chamados resolvidos na janela dentro do prazo.
@@ -139,7 +139,7 @@ function factorValues(input: HealthInput, now: Date): Record<HealthFactorKey, Fa
       ? { value: 100, note: `Nenhum chamado aberto nos últimos ${HEALTH_WINDOW_DAYS} dias.` }
       : {
           value: clamp(100 - 25 * ratio),
-          note: `${plural(count, "chamado", "chamados")} em ${HEALTH_WINDOW_DAYS} dias; média da carteira ${input.baseAvgTickets.toFixed(1)} (${ratio.toFixed(1)}× a média).`,
+          note: `${plural(count, "chamado", "chamados")} em ${HEALTH_WINDOW_DAYS} dias; média da carteira ${formatDecimal(input.baseAvgTickets)} (${formatDecimal(ratio)}× a média).`,
         };
 
   // Reincidência: reabertos / total da janela.

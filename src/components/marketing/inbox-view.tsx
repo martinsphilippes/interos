@@ -61,10 +61,12 @@ export function InboxView({ data, currentUserId, channels }: { data: InboxData; 
   return (
     <div className="grid gap-6 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
       <section>
+        {/* flex-wrap: no celular o seletor desce para baixo do título em vez de espremê-lo. */}
         <SectionTitle
           title="Mensagens recebidas"
           count={pendingCount}
           description="Leads e números desconhecidos, últimos 30 dias"
+          className="flex-wrap"
           actions={
             <SegmentedControl
               size="sm"

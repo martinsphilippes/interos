@@ -102,48 +102,66 @@ export function ContractBillingCard({ contractId, clientName, billings, required
               ))}
             </ul>
             <div className="hidden md:block">
-              <Table className="min-w-[640px]">
+              {/*
+                Colunas pela largura do cartão (container query): na coluna do contrato o cartão tem ≈510px no iPad
+                deitado. O pagamento desce para baixo do vencimento e o atalho "Pagar" sai (fica no menu) até caber;
+                a coluna de ações fica fixa à direita.
+              */}
+              <Table stickyEnd={canOperate} wrapperClassName="@container" className="min-w-[480px]">
                 <TableHeader>
                   <TableRow>
                     <TableHead>Cobrança</TableHead>
                     <TableHead className="text-right">Valor</TableHead>
                     <TableHead>Vencimento</TableHead>
                     <TableHead>Status</TableHead>
-                    <TableHead>Pagamento</TableHead>
-                    {canOperate ? <TableHead className="text-right">Ações</TableHead> : null}
+                    <TableHead className="hidden @2xl:table-cell">Pagamento</TableHead>
+                    {canOperate ? (
+                      <TableHead sticky="end" className="text-right">
+                        Ações
+                      </TableHead>
+                    ) : null}
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {billings.map((b) => (
-                    <TableRow key={b.id} className={cn(b.status === "vencida" && "bg-danger-soft/40 hover:bg-danger-soft/60")}>
-                      <TableCell className="whitespace-nowrap font-medium">
-                        <span className="inline-flex items-center gap-1.5">
-                          {b.id === requiredBillingId ? <Star className="size-3.5 text-brand" aria-label="Exigida para liberar" /> : null}
-                          {billingLabel(b)}
-                        </span>
-                        <span className="block text-xs font-normal capitalize text-muted">{formatCompetence(b.competence)}</span>
-                      </TableCell>
-                      <TableCell className="whitespace-nowrap text-right tabular-nums">{money(b.amount, hideValues)}</TableCell>
-                      <TableCell className={cn("whitespace-nowrap", b.status === "vencida" ? "text-danger-fg" : "text-muted")}>{formatDate(b.dueDate)}</TableCell>
-                      <TableCell>
-                        <span className="inline-flex flex-wrap gap-1.5">
-                          <Badge variant={BILLING_STATUS_VARIANT[b.status]} size="sm">
-                            {BILLING_STATUS_LABELS[b.status]}
-                          </Badge>
-                          <BoletoBadge billing={b} />
-                          <InvoiceBadge billing={b} />
-                        </span>
-                      </TableCell>
-                      <TableCell className="whitespace-nowrap text-sm text-muted">
-                        {b.paidAt ? `${formatDate(b.paidAt)} · ${paymentMethodLabel(b.method)}${!hideValues && b.paidAmount !== undefined && b.paidAmount !== b.amount ? ` · ${formatCurrency(b.paidAmount)}` : ""}` : b.status === "cancelada" && b.cancelledAt ? <span title={b.cancelReason}>cancelada {formatDate(b.cancelledAt)}</span> : "—"}
-                      </TableCell>
-                      {canOperate ? (
-                        <TableCell className="text-right">
-                          <BillingActions billing={{ ...b, clientName }} hideValues={hideValues} />
+                  {billings.map((b) => {
+                    const overdue = b.status === "vencida";
+                    const payment = b.paidAt ? (
+                      `${formatDate(b.paidAt)} · ${paymentMethodLabel(b.method)}${!hideValues && b.paidAmount !== undefined && b.paidAmount !== b.amount ? ` · ${formatCurrency(b.paidAmount)}` : ""}`
+                    ) : b.status === "cancelada" && b.cancelledAt ? (
+                      <span title={b.cancelReason}>cancelada {formatDate(b.cancelledAt)}</span>
+                    ) : null;
+                    return (
+                      <TableRow key={b.id} className={cn(overdue && "bg-danger-soft/40 hover:bg-danger-soft/60")}>
+                        <TableCell className="whitespace-nowrap font-medium">
+                          <span className="inline-flex items-center gap-1.5">
+                            {b.id === requiredBillingId ? <Star className="size-3.5 text-brand" aria-label="Exigida para liberar" /> : null}
+                            {billingLabel(b)}
+                          </span>
+                          <span className="block text-xs font-normal capitalize text-muted">{formatCompetence(b.competence)}</span>
                         </TableCell>
-                      ) : null}
-                    </TableRow>
-                  ))}
+                        <TableCell className="whitespace-nowrap text-right tabular-nums">{money(b.amount, hideValues)}</TableCell>
+                        <TableCell className={cn("whitespace-nowrap", overdue ? "text-danger-fg" : "text-muted")}>
+                          {formatDate(b.dueDate)}
+                          {payment ? <span className="block text-xs text-muted @2xl:hidden">{b.paidAt ? "pago " : null}{payment}</span> : null}
+                        </TableCell>
+                        <TableCell>
+                          <span className="inline-flex flex-wrap gap-1.5">
+                            <Badge variant={BILLING_STATUS_VARIANT[b.status]} size="sm">
+                              {BILLING_STATUS_LABELS[b.status]}
+                            </Badge>
+                            <BoletoBadge billing={b} />
+                            <InvoiceBadge billing={b} />
+                          </span>
+                        </TableCell>
+                        <TableCell className="hidden whitespace-nowrap text-sm text-muted @2xl:table-cell">{payment ?? "—"}</TableCell>
+                        {canOperate ? (
+                          <TableCell sticky="end" className={cn("text-right", overdue && "bg-[color-mix(in_srgb,var(--color-danger)_6%,var(--color-surface))]")}>
+                            <BillingActions billing={{ ...b, clientName }} hideValues={hideValues} payButtonClassName="hidden @xl:inline-flex" />
+                          </TableCell>
+                        ) : null}
+                      </TableRow>
+                    );
+                  })}
                 </TableBody>
               </Table>
             </div>

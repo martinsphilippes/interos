@@ -125,7 +125,11 @@ export function PipelineBoard({ rows, stages, sellers, products, currentUserId, 
         </div>
       ) : (
         <DndContext id={dndId} sensors={sensors} collisionDetection={closestCorners} onDragStart={onDragStart} onDragEnd={onDragEnd} onDragCancel={() => setActiveId(null)}>
-          <div className="relative -mx-4 flex snap-x gap-3 overflow-x-auto px-4 pb-3 scrollbar-thin md:mx-0 md:px-0">
+          {/*
+           * No celular a faixa vai até a borda da tela (-mx-4) com recuo interno (px-4); o scroll-padding (scroll-px-4)
+           * faz o "snap" respeitar esse recuo — sem ele a coluna encaixava colada na borda esquerda.
+           */}
+          <div className="relative -mx-4 flex snap-x scroll-px-4 gap-3 overflow-x-auto px-4 pb-3 scrollbar-thin md:mx-0 md:scroll-px-0 md:px-0">
             {stages.map((s) => {
               const cards = filtered.filter((r) => columnOf(r) === s.key);
               return <Column key={s.key} id={`col:${s.key}`} label={s.label} rows={cards} draggable={canDrag} dropHint={canMove} onOpen={(id) => navigate({ oportunidade: id })} />;

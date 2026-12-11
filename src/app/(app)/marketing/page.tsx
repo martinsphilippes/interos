@@ -27,20 +27,29 @@ export const metadata: Metadata = { title: "Marketing e Captação" };
 type SearchParams = Promise<Record<string, string | string[] | undefined>>;
 
 /** Variação relativa (%) entre períodos; `lowerIsBetter` inverte a cor (ex.: custo por lead). */
-function relativeDelta(m: WorkspaceMetric, label: string, lowerIsBetter = false): StatCardProps["delta"] {
+function relativeDelta(m: WorkspaceMetric, lowerIsBetter = false): StatCardProps["delta"] {
   if (m.value === null || m.previous === null || m.previous === 0) return undefined;
   const change = (m.value - m.previous) / m.previous;
   const direction = Math.abs(change) < 0.0005 ? "flat" : change > 0 ? "up" : "down";
   const good = lowerIsBetter ? change < 0 : change > 0;
-  return { value: `${change > 0 ? "+" : ""}${(change * 100).toFixed(1).replace(".", ",")}%`, direction, tone: direction === "flat" ? "neutral" : good ? "success" : "danger", label };
+  return { value: `${change > 0 ? "+" : ""}${(change * 100).toFixed(1).replace(".", ",")}%`, direction, tone: direction === "flat" ? "neutral" : good ? "success" : "danger" };
 }
 
 /** Variação em pontos percentuais para taxas (0–1). */
-function pointsDelta(m: WorkspaceMetric, label: string): StatCardProps["delta"] {
+function pointsDelta(m: WorkspaceMetric): StatCardProps["delta"] {
   if (m.value === null || m.previous === null) return undefined;
   const pp = (m.value - m.previous) * 100;
   const direction = Math.abs(pp) < 0.05 ? "flat" : pp > 0 ? "up" : "down";
-  return { value: `${pp > 0 ? "+" : ""}${pp.toFixed(1).replace(".", ",")} p.p.`, direction, tone: direction === "flat" ? "neutral" : pp > 0 ? "success" : "danger", label };
+  return { value: `${pp > 0 ? "+" : ""}${pp.toFixed(1).replace(".", ",")} p.p.`, direction, tone: direction === "flat" ? "neutral" : pp > 0 ? "success" : "danger" };
+}
+
+/**
+ * Variação + período de comparação. O período vai na dica (até 2 linhas, desce para baixo da variação quando não cabe)
+ * em vez do complemento da variação, que é cortado com reticências nos cards estreitos ("vs. 12/10 a…").
+ * Sem variação (sem base no período anterior), fica a dica própria do card.
+ */
+function comparison(delta: StatCardProps["delta"], vsLabel: string, fallbackHint: string): Pick<StatCardProps, "delta" | "hint"> {
+  return delta ? { delta, hint: vsLabel } : { hint: fallbackHint };
 }
 
 /**
@@ -65,42 +74,39 @@ export default async function MarketingOverviewPage({ searchParams }: { searchPa
 
   const kpis = (compact: boolean) => (
     <>
-        <StatCard compact={compact} label="Leads captados" value={formatNumber(data.captured.value)} icon={<Users />} tone="brand" href={linkIf(data.hrefs.captured)} delta={relativeDelta(data.captured, vsLabel)} hint="Nenhum no período anterior" />
-        <StatCard
-          compact={compact}
-          label="Leads qualificados"
-          value={
-            <span className="inline-flex items-baseline gap-2">
-              {formatNumber(data.qualified.value)}
-              {qualifiedPct !== null ? <span className="text-sm font-medium text-muted">{formatPercent(qualifiedPct)}</span> : null}
-            </span>
-          }
-          icon={<UserCheck />}
-          tone="success"
-          href={linkIf(data.hrefs.qualified)}
-          delta={relativeDelta(data.qualified, vsLabel)}
-          hint="dos captados no período"
-        />
-        <StatCard
-          compact={compact}
-          label="Custo por lead"
-          value={data.cpl.value === null ? "—" : formatCurrency(data.cpl.value)}
-          icon={<CircleDollarSign />}
-          tone="warning"
-          href={linkIf("/marketing/campanhas")}
-          delta={relativeDelta(data.cpl, vsLabel, true)}
-          hint={data.cpl.value === null ? "Sem investimento no período" : `Investimento ${formatCurrency(overview.investment)}`}
-        />
-        <StatCard
-          compact={compact}
-          label="Conversão para vendas"
-          value={data.conversion.value === null ? "—" : formatPercent(data.conversion.value)}
-          icon={<TrendingUp />}
-          tone="info"
-          href={linkIf(data.hrefs.conversion)}
-          delta={pointsDelta(data.conversion, vsLabel)}
-          hint="Leads do período que viraram oportunidade"
-        />
+      <StatCard compact={compact} label="Leads captados" value={formatNumber(data.captured.value)} icon={<Users />} tone="brand" href={linkIf(data.hrefs.captured)} {...comparison(relativeDelta(data.captured), vsLabel, "Nenhum no período anterior")} />
+      <StatCard
+        compact={compact}
+        label="Leads qualificados"
+        value={
+          <span className="inline-flex items-baseline gap-2">
+            {formatNumber(data.qualified.value)}
+            {qualifiedPct !== null ? <span className="text-sm font-medium text-muted">{formatPercent(qualifiedPct)}</span> : null}
+          </span>
+        }
+        icon={<UserCheck />}
+        tone="success"
+        href={linkIf(data.hrefs.qualified)}
+        {...comparison(relativeDelta(data.qualified), vsLabel, "dos captados no período")}
+      />
+      <StatCard
+        compact={compact}
+        label="Custo por lead"
+        value={data.cpl.value === null ? "—" : formatCurrency(data.cpl.value)}
+        icon={<CircleDollarSign />}
+        tone="warning"
+        href={linkIf("/marketing/campanhas")}
+        {...comparison(relativeDelta(data.cpl, true), vsLabel, data.cpl.value === null ? "Sem investimento no período" : `Investimento ${formatCurrency(overview.investment)}`)}
+      />
+      <StatCard
+        compact={compact}
+        label="Conversão para vendas"
+        value={data.conversion.value === null ? "—" : formatPercent(data.conversion.value)}
+        icon={<TrendingUp />}
+        tone="info"
+        href={linkIf(data.hrefs.conversion)}
+        {...comparison(pointsDelta(data.conversion), vsLabel, "Leads do período que viraram oportunidade")}
+      />
     </>
   );
 
@@ -128,11 +134,14 @@ export default async function MarketingOverviewPage({ searchParams }: { searchPa
           <PeriodSelect value={period} />
         </PageHeader>
 
-        {/* Celular: cards compactos em 2 colunas; a partir de md, cards completos. */}
-        <KpiStrip columns={4} mobileColumns={2} className="md:hidden">
+        {/*
+         * Cards compactos (2 colunas no celular, 4 no iPad) e completos só a partir de xl: com o ícone ao lado, o card
+         * completo em 4 colunas no iPad deixava ~80px para o texto e o valor quebrava em várias linhas ("R$ / 1 / 67…").
+         */}
+        <KpiStrip columns={4} mobileColumns={2} className="xl:hidden">
           {kpis(true)}
         </KpiStrip>
-        <KpiStrip columns={4} className="hidden md:grid">
+        <KpiStrip columns={4} className="hidden xl:grid">
           {kpis(false)}
         </KpiStrip>
 

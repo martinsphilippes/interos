@@ -58,11 +58,7 @@ export default async function FinanceOverviewPage() {
       <PageContainer>
         <PageHeader title="Financeiro" description="Portão de qualidade da jornada: contrato, assinatura, cobrança e liberação para a implantação." breadcrumbs={[{ label: "Financeiro" }]} />
 
-        {show.indicators ? (
-          <div className="mb-6">
-            <FinanceStats overview={overview} canOpen={canOpen} />
-          </div>
-        ) : null}
+        {show.indicators ? <FinanceStats overview={overview} canOpen={canOpen} className="mb-6" /> : null}
 
         {show.wonWithoutContract && overview.wonWithoutContract.length > 0 ? (
           <Card className="mb-6 border-warning/40">
@@ -100,9 +96,10 @@ export default async function FinanceOverviewPage() {
                 <span className="flex size-9 shrink-0 items-center justify-center rounded-md bg-secondary-soft text-secondary-fg [&_svg]:size-4">{s.icon}</span>
                 <span className="min-w-0 flex-1">
                   <span className="block text-sm font-medium">{s.label}</span>
-                  <span className="block truncate text-xs text-muted">{s.text}</span>
+                  {/* Na coluna estreita (1/3 do iPad deitado) o resumo quebra em até 2 linhas em vez de cortar o valor. */}
+                  <span className="line-clamp-2 text-xs text-muted">{s.text}</span>
                 </span>
-                <ArrowRight className="size-4 text-muted-light" aria-hidden />
+                <ArrowRight className="size-4 shrink-0 text-muted-light" aria-hidden />
               </ScreenLink>
             ))}
           </nav>

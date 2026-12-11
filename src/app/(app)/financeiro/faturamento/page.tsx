@@ -7,6 +7,7 @@ import { getInvoiceQueue, listFiscalProducts, listInvoices } from "@/server/fina
 import { PageContainer } from "@/components/layout/page-container";
 import { KpiStrip } from "@/components/ui/kpi-strip";
 import { PageHeader } from "@/components/ui/page-header";
+import { ScrollRow } from "@/components/ui/scroll-row";
 import { StatCard } from "@/components/ui/stat-card";
 import { InvoiceQueue, type InvoicingCan } from "@/components/finance/invoicing/invoice-queue";
 import { InvoiceList } from "@/components/finance/invoicing/invoice-list";
@@ -104,24 +105,27 @@ export default async function InvoicingPage({ searchParams }: { searchParams: Se
         <StatCard label="Enviadas" value={queue.counts.enviada} icon={<FileText />} tone="success" href="/financeiro/faturamento?aba=notas" compact />
       </KpiStrip>
 
-      <nav aria-label="Faturamento" className="mb-5 flex max-w-full items-center gap-1 overflow-x-auto border-b border-border scrollbar-none">
-        {visible.map((t) => {
-          const active = t.key === tab;
-          return (
-            <Link
-              key={t.key}
-              href={`/financeiro/faturamento?aba=${t.key}`}
-              aria-current={active ? "page" : undefined}
-              className={cn(
-                "-mb-px inline-flex min-h-[44px] shrink-0 items-center gap-1.5 whitespace-nowrap border-b-2 px-3 text-sm font-medium transition-colors md:min-h-[40px] [&_svg]:size-4",
-                active ? "border-brand text-brand-fg" : "border-transparent text-muted hover:text-foreground",
-              )}
-            >
-              {t.icon}
-              {t.label}
-            </Link>
-          );
-        })}
+      {/* Abas (?aba=): no celular a faixa rola de lado com a borda esmaecida e a aba atual (aria-current) sempre à vista. */}
+      <nav aria-label="Faturamento" className="mb-5">
+        <ScrollRow className="items-center gap-1 border-b border-border">
+          {visible.map((t) => {
+            const active = t.key === tab;
+            return (
+              <Link
+                key={t.key}
+                href={`/financeiro/faturamento?aba=${t.key}`}
+                aria-current={active ? "page" : undefined}
+                className={cn(
+                  "-mb-px inline-flex min-h-[44px] shrink-0 items-center gap-1.5 whitespace-nowrap border-b-2 px-3 text-sm font-medium transition-colors md:min-h-[40px] [&_svg]:size-4",
+                  active ? "border-brand text-brand-fg" : "border-transparent text-muted hover:text-foreground",
+                )}
+              >
+                {t.icon}
+                {t.label}
+              </Link>
+            );
+          })}
+        </ScrollRow>
       </nav>
 
       {tab === "a-faturar" ? <InvoiceQueue rows={byState("a_faturar")} can={caps} mode="a_faturar" /> : null}

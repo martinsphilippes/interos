@@ -1,4 +1,5 @@
 import { PageContainer } from "@/components/layout/page-container";
+import { KpiStrip } from "@/components/ui/kpi-strip";
 import { Skeleton, SkeletonRows } from "@/components/ui/skeleton";
 
 export default function Loading() {
@@ -8,11 +9,12 @@ export default function Loading() {
         <Skeleton className="h-7 w-64" />
         <Skeleton className="h-4 w-96 max-w-full" />
       </div>
-      <div className="mb-6 grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-5">
-        {Array.from({ length: 10 }).map((_, i) => (
+      {/* A rota redireciona para /sla?tipo=chamado: o esqueleto imita a faixa de 6 indicadores de lá. */}
+      <KpiStrip columns={6} className="mb-6 xl:grid-cols-6">
+        {Array.from({ length: 6 }).map((_, i) => (
           <Skeleton key={i} className="h-24" />
         ))}
-      </div>
+      </KpiStrip>
       <div className="rounded-lg border border-border bg-surface p-5">
         <SkeletonRows rows={8} />
       </div>

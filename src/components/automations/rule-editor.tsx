@@ -608,15 +608,29 @@ export function RuleEditor({ rule, options, eventGroups, canSave = true, canTest
       {simulation ? <SimulationView result={simulation} /> : null}
 
       {canSave || canTest || (canDelete && draft.id) ? (
-        <div className="sticky bottom-[calc(var(--spacing-mobile-nav)+8px)] z-10 flex gap-2 rounded-lg border border-border bg-surface/95 p-3 shadow-pop backdrop-blur md:bottom-4 md:justify-end">
+        /*
+         * Barra de ações colada na borda de baixo (no celular, logo acima da barra de navegação) e com a largura toda
+         * da página: antes ela flutuava a alguns pixels da borda e os campos apareciam na faixa por baixo dela. No
+         * celular o teste usa o rótulo curto, os botões quebram linha em vez de passar da tela e a folga de baixo deixa
+         * os botões livres do "+" da barra de navegação.
+         */
+        <div className="sticky bottom-[calc(var(--spacing-mobile-nav)+env(safe-area-inset-bottom))] z-10 -mx-4 flex flex-wrap gap-2 border-t border-border bg-surface/95 px-4 pb-7 pt-3 shadow-pop backdrop-blur md:bottom-0 md:pb-3 md:-mx-6 md:justify-end md:px-6 lg:-mx-8 lg:px-8">
           {draft.id && canDelete ? (
-            <Button variant="ghost" className="min-h-[44px] text-danger md:mr-auto md:min-h-0" onClick={() => setConfirmDelete(true)}>
+            <Button variant="ghost" className="min-h-[44px] text-danger md:mr-auto md:min-h-0" onClick={() => setConfirmDelete(true)} aria-label="Excluir automação">
               <Trash2 /> <span className="hidden sm:inline">Excluir</span>
             </Button>
           ) : null}
           {canTest ? (
             <Button variant="outline" className="min-h-[44px] flex-1 md:min-h-0 md:flex-none" loading={testing} onClick={test}>
-              {testing ? null : <FlaskConical />} {draft.triggerType === "evento" ? "Testar com último evento" : "Testar"}
+              {testing ? null : <FlaskConical />}
+              {draft.triggerType === "evento" ? (
+                <>
+                  <span className="sm:hidden">Testar</span>
+                  <span className="hidden sm:inline">Testar com último evento</span>
+                </>
+              ) : (
+                "Testar"
+              )}
             </Button>
           ) : null}
           {canSave ? (

@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { FileText, PenLine } from "lucide-react";
+import { BellRing, FileText, Hourglass, PenLine, Users } from "lucide-react";
 import { can, requireScreen } from "@/server/auth/session";
 import { resolveDataScope } from "@/server/auth/scope";
 import { getManyByIds, list } from "@/server/db";
@@ -16,7 +16,9 @@ import { cn } from "@/lib/utils";
 import { PageContainer } from "@/components/layout/page-container";
 import { Card } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
+import { KpiStrip } from "@/components/ui/kpi-strip";
 import { PageHeader } from "@/components/ui/page-header";
+import { ScrollRow } from "@/components/ui/scroll-row";
 import { SectionTitle } from "@/components/ui/section-title";
 import { StatCard } from "@/components/ui/stat-card";
 import { SignaturesList } from "@/components/finance/signatures-list";
@@ -74,18 +76,21 @@ export default async function SignaturesPage({ searchParams }: { searchParams: S
         ) : (
           <>
             {visible.length > 1 ? (
-              <nav role="tablist" aria-label="Seções" className="mb-5 flex gap-1 overflow-x-auto border-b border-border">
-                {visible.map((t) => (
-                  <Link
-                    key={t}
-                    role="tab"
-                    aria-selected={tab === t}
-                    href={`/financeiro/assinaturas?aba=${t}`}
-                    className={cn("-mb-px inline-flex min-h-[44px] shrink-0 items-center whitespace-nowrap border-b-2 px-3 text-sm font-medium transition-colors", tab === t ? "border-brand text-brand-fg" : "border-transparent text-muted hover:text-foreground")}
-                  >
-                    {ASSINATURAS_TAB_LABELS[t]}
-                  </Link>
-                ))}
+              // Abas são links (?aba=): a atual leva aria-current="page". No celular a faixa rola de lado com a borda
+              // esmaecida e a aba atual sempre à vista (ScrollRow).
+              <nav aria-label="Seções de Assinaturas" className="mb-5">
+                <ScrollRow className="gap-1 border-b border-border">
+                  {visible.map((t) => (
+                    <Link
+                      key={t}
+                      aria-current={tab === t ? "page" : undefined}
+                      href={`/financeiro/assinaturas?aba=${t}`}
+                      className={cn("-mb-px inline-flex min-h-[44px] shrink-0 items-center whitespace-nowrap border-b-2 px-3 text-sm font-medium transition-colors", tab === t ? "border-brand text-brand-fg" : "border-transparent text-muted hover:text-foreground")}
+                    >
+                      {ASSINATURAS_TAB_LABELS[t]}
+                    </Link>
+                  ))}
+                </ScrollRow>
               </nav>
             ) : null}
             {tab === "fila" ? <QueueTab user={user} /> : null}
@@ -137,12 +142,12 @@ async function QueueTab({ user }: { user: Awaited<ReturnType<typeof requireScree
   const reminders = queue.waiting.reduce((s, r) => s + r.remindersSent, 0);
   return (
     <>
-      <div className="mb-6 grid grid-cols-2 gap-3 md:grid-cols-4">
+      <KpiStrip columns={4} className="mb-6">
         <StatCard label="Aguardando assinatura" value={formatNumber(queue.waiting.length)} icon={<PenLine />} tone={queue.waiting.length > 0 ? "info" : "neutral"} compact />
-        <StatCard label="Signatários pendentes" value={formatNumber(pendingSigners)} tone={pendingSigners > 0 ? "warning" : "success"} compact />
-        <StatCard label="Maior espera" value={`${oldest} dia(s)`} tone={oldest > 5 ? "danger" : oldest > 2 ? "warning" : "neutral"} compact />
-        <StatCard label="Lembretes enviados" value={formatNumber(reminders)} hint="desde a geração do documento" compact />
-      </div>
+        <StatCard label="Signatários pendentes" value={formatNumber(pendingSigners)} icon={<Users />} tone={pendingSigners > 0 ? "warning" : "success"} compact />
+        <StatCard label="Maior espera" value={`${oldest} dia(s)`} icon={<Hourglass />} tone={oldest > 5 ? "danger" : oldest > 2 ? "warning" : "neutral"} compact />
+        <StatCard label="Lembretes enviados" value={formatNumber(reminders)} icon={<BellRing />} hint="desde a geração do documento" compact />
+      </KpiStrip>
 
       {show.waiting ? (
         <section className="mb-8">

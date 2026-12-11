@@ -19,7 +19,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { ContactEventDialog } from "@/components/clients/contact-event-dialog";
 import { ActivateButton } from "./activate-button";
 import { CheckpointDialog } from "./checkpoint-dialog";
-import { ChipList, HealthIndicator, OwnerCell, relationshipLabel } from "./cs-bits";
+import { ChipList, HealthIndicator, OwnerCell, decimalComma, formatScore, relationshipLabel } from "./cs-bits";
 import { ScopeSelect } from "./scope-select";
 import { useCsUrl } from "./use-cs";
 import { RelativeTime } from "@/components/ui/relative-time";
@@ -51,12 +51,16 @@ export function PortfolioFilters({ data }: { data: Pick<PortfolioResult, "scope"
 // Ações da linha
 // ---------------------------------------------------------------------------
 
-/** Ações da linha: só as que o usuário pode executar (capacidades do servidor; as actions revalidam). */
+/**
+ * Ações da linha: só as que o usuário pode executar (capacidades do servidor; as actions revalidam). Na tabela os
+ * ícones ocupam no máximo uma linha de quatro (8,75rem) e "Ativar cliente" desce para a linha de baixo, para a
+ * coluna fixa de ações não roubar espaço das demais.
+ */
 function RowActions({ row, compact, caps, links }: { row: PortfolioRow; compact?: boolean; caps: CsCapabilities; links: CsLinks }) {
   const iconBtn = "size-11 md:size-8";
   const contact = { clientId: row.clientId, clientName: row.tradeName, contacts: row.contacts, clientPhone: row.phone, clientWhatsapp: row.whatsapp };
   return (
-    <div className={cn("flex items-center gap-1", compact ? "flex-wrap" : "justify-end")}>
+    <div className={cn("flex flex-wrap items-center gap-1", !compact && "ml-auto w-[8.75rem] justify-end")}>
       {caps.checkpoint ? (
         <CheckpointDialog
           clientId={row.clientId}
@@ -128,11 +132,13 @@ function HealthLink({ row, show, showLabel, className, title }: { row: Portfolio
 // Células
 // ---------------------------------------------------------------------------
 
-function FinanceCell({ row }: { row: PortfolioRow }) {
-  if (row.overdueCount === 0) return <span className="text-sm text-success-fg">Em dia</span>;
+function FinanceCell({ row, className }: { row: PortfolioRow; className?: string }) {
+  if (row.overdueCount === 0) return <span className={cn("text-sm text-success-fg", className)}>Em dia</span>;
+  // Sem separador: quando falta espaço o valor desce inteiro para a linha de baixo (sem "·" solto no fim da linha).
   return (
-    <span className="text-sm text-danger-fg" title={`${row.overdueCount} cobrança(s) vencida(s)`}>
-      Vencido · {formatCurrency(row.overdueAmount)}
+    <span className={cn("inline-flex flex-wrap gap-x-1 text-sm text-danger-fg", className)} title={`${row.overdueCount} cobrança(s) vencida(s)`}>
+      <span>Vencido</span>
+      <span className="whitespace-nowrap tabular-nums">{formatCurrency(row.overdueAmount)}</span>
     </span>
   );
 }
@@ -140,23 +146,28 @@ function FinanceCell({ row }: { row: PortfolioRow }) {
 function NextCell({ row }: { row: PortfolioRow }) {
   if (!row.nextInteractionAt) return <span className="text-sm text-muted-light">Sem agenda</span>;
   return (
-    <span className={cn("whitespace-nowrap text-sm", row.nextOverdue && "font-medium text-danger-fg")} title={formatDate(row.nextInteractionAt)}>
+    <span className={cn("text-sm", row.nextOverdue && "font-medium text-danger-fg")} title={formatDate(row.nextInteractionAt)}>
       {row.nextOverdue ? "Vencida " : ""}
-      <RelativeTime value={row.nextInteractionAt} />
+      <span className="whitespace-nowrap">
+        <RelativeTime value={row.nextInteractionAt} />
+      </span>
     </span>
   );
 }
 
-function RiskCell({ row }: { row: PortfolioRow }) {
-  if (row.riskReasons.length === 0) return <span className="text-sm text-muted-light">—</span>;
+function RiskCell({ row, className }: { row: PortfolioRow; className?: string }) {
+  if (row.riskReasons.length === 0) return <span className={cn("text-sm text-muted-light", className)}>—</span>;
   return (
-    <span className={cn("inline-flex items-center gap-1 text-sm", row.riskLevel === "risco" ? "text-danger-fg" : "text-warning-fg")} title={row.riskReasons.join("\n")}>
-      <AlertTriangle className="size-3.5" /> {row.riskReasons.length} motivo(s)
+    <span className={cn("inline-flex items-center gap-1 whitespace-nowrap text-sm", row.riskLevel === "risco" ? "text-danger-fg" : "text-warning-fg", className)} title={row.riskReasons.map(decimalComma).join("\n")}>
+      <AlertTriangle className="size-3.5 shrink-0" aria-hidden /> {row.riskReasons.length} motivo(s)
     </span>
   );
 }
 
 const adoptionTone = (v: number) => (v >= 70 ? "success" : v >= 40 ? "warning" : "danger");
+/** Produtos em uma linha: os dois primeiros e "+N", como a coluna Produtos (a lista completa vai no title). */
+const productsText = (names: string[]) => (names.length > 2 ? `${names.slice(0, 2).join(", ")} +${names.length - 2}` : names.join(", "));
+const opportunitiesLabel = (n: number) => (n === 1 ? "1 oportunidade aberta" : `${n} oportunidades abertas`);
 
 // ---------------------------------------------------------------------------
 // Tabela (desktop) e cards (celular)
@@ -170,60 +181,98 @@ export function PortfolioTable({ rows, capabilities = ALL_CS_CAPABILITIES, links
       </Card>
     );
   }
+  /*
+   * Colunas por largura (a coluna de ações fica fixa à direita). Enquanto uma coluna está escondida, a informação
+   * dela aparece numa linha menor dentro de uma célula sempre visível:
+   * - iPad em pé (md, ~700px): cliente (com responsável, tempo de casa e produtos), MRR (com financeiro e
+   *   oportunidades), saúde (com motivos de risco, adoção, CSAT e chamados), próxima interação (com a última) e ações;
+   * - iPad deitado (lg, ~850px): + financeiro e risco;
+   * - computador (xl, ~1110px): + adoção e chamados;
+   * - telas largas (2xl): + produtos, CSAT e oportunidades.
+   * No iPad deitado a soma das larguras mínimas fica a poucos pixels dos ~850px: as linhas menores usam textos curtos
+   * ("CSAT 8,5", "2 chamados", "1 oport.") para não alargar a coluna e criar rolagem lateral.
+   */
+  const lg = "hidden lg:table-cell";
+  const xl = "hidden xl:table-cell";
+  const xxl = "hidden 2xl:table-cell";
   return (
     <>
       <Card className="hidden overflow-hidden md:block">
-        <Table className="min-w-[1500px]">
+        <Table stickyEnd>
           <TableHeader>
             <TableRow>
               <TableHead>Cliente</TableHead>
-              <TableHead>Produtos</TableHead>
+              <TableHead className={xxl}>Produtos</TableHead>
               <TableHead className="text-right">MRR</TableHead>
-              <TableHead>Relacionamento</TableHead>
               <TableHead>Saúde</TableHead>
-              <TableHead>Adoção</TableHead>
-              <TableHead className="text-right">CSAT 90d</TableHead>
-              <TableHead className="text-right">Chamados</TableHead>
-              <TableHead>Financeiro</TableHead>
-              <TableHead>Última interação</TableHead>
+              <TableHead className={xl}>Adoção</TableHead>
+              <TableHead className={cn(xxl, "text-right")}>CSAT 90d</TableHead>
+              <TableHead className={cn(xl, "text-right")}>Chamados</TableHead>
+              <TableHead className={lg}>Financeiro</TableHead>
               <TableHead>Próxima</TableHead>
-              <TableHead>Risco</TableHead>
-              <TableHead className="text-right">Oport.</TableHead>
-              <TableHead className="text-right">Ações</TableHead>
+              <TableHead className={lg}>Risco</TableHead>
+              <TableHead className={cn(xxl, "text-right")}>Oport.</TableHead>
+              <TableHead sticky="end" className="text-right">
+                Ações
+              </TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
             {rows.map((r) => (
               <TableRow key={r.clientId}>
-                <TableCell className="min-w-[200px]">
+                <TableCell className="min-w-[11rem]">
                   <ClientName row={r} show={links.client} className="font-medium hover:text-brand hover:underline" />
                   <div className="mt-0.5">
                     <OwnerCell owner={r.owner} />
                   </div>
+                  {r.activatedAt ? <p className="mt-0.5 text-xs text-muted">cliente há {relationshipLabel(r.activatedAt)}</p> : null}
+                  {/* Sem a coluna Produtos (abaixo de 2xl), os produtos aparecem embaixo do cliente. */}
+                  {r.products.length > 0 ? (
+                    <p className="mt-0.5 text-xs text-muted 2xl:hidden" title={r.products.length > 2 ? r.products.map((p) => p.name).join(", ") : undefined}>
+                      {productsText(r.products.map((p) => p.name))}
+                    </p>
+                  ) : null}
                 </TableCell>
-                <TableCell className="max-w-[220px]">
+                <TableCell className={cn(xxl, "max-w-[220px]")}>
                   <ChipList items={r.products.map((p) => p.name)} max={2} />
                 </TableCell>
-                <TableCell className="text-right tabular-nums">{formatCurrency(r.mrr)}</TableCell>
-                <TableCell className="whitespace-nowrap text-muted">{relationshipLabel(r.activatedAt)}</TableCell>
+                <TableCell className="whitespace-nowrap text-right tabular-nums">
+                  {formatCurrency(r.mrr)}
+                  {/* Sem as colunas Financeiro (abaixo de lg) e Oport. (abaixo de 2xl), os dois aparecem embaixo do MRR. */}
+                  <FinanceCell row={r} className="mt-0.5 flex justify-end text-xs lg:hidden" />
+                  {r.openOpportunities > 0 ? (
+                    <p className="mt-0.5 text-xs text-muted 2xl:hidden" title={opportunitiesLabel(r.openOpportunities)}>
+                      {r.openOpportunities} oport.
+                    </p>
+                  ) : null}
+                </TableCell>
                 <TableCell>
                   <HealthLink row={r} show={links.health} className="hover:underline" title="Ver fatores do score" />
+                  {/* Sem as colunas Risco (abaixo de lg), Adoção e Chamados (abaixo de xl) e CSAT (abaixo de 2xl), eles aparecem embaixo da saúde. */}
+                  {r.riskReasons.length > 0 ? <RiskCell row={r} className="mt-0.5 flex text-xs lg:hidden" /> : null}
+                  {r.adoptionPct !== undefined ? <p className="mt-0.5 whitespace-nowrap text-xs text-muted xl:hidden">adoção {r.adoptionPct}%</p> : null}
+                  {r.csatAvg !== undefined ? (
+                    <p className="mt-0.5 whitespace-nowrap text-xs text-muted 2xl:hidden" title="CSAT médio dos últimos 90 dias">
+                      CSAT {formatScore(r.csatAvg)}
+                    </p>
+                  ) : null}
+                  {r.openTickets > 0 ? <p className="mt-0.5 text-xs text-muted xl:hidden">{r.openTickets === 1 ? "1 chamado" : `${r.openTickets} chamados`}</p> : null}
                 </TableCell>
-                <TableCell className="w-32">{r.adoptionPct !== undefined ? <Progress value={r.adoptionPct} size="sm" showValue tone={adoptionTone(r.adoptionPct)} /> : <span className="text-muted-light">—</span>}</TableCell>
-                <TableCell className="text-right tabular-nums">{r.csatAvg !== undefined ? r.csatAvg.toFixed(1) : <span className="text-muted-light">—</span>}</TableCell>
-                <TableCell className={cn("text-right tabular-nums", r.openTickets > 0 && "font-medium")}>{r.openTickets}</TableCell>
-                <TableCell className="whitespace-nowrap">
+                <TableCell className={xl}>{r.adoptionPct !== undefined ? <Progress value={r.adoptionPct} size="sm" showValue tone={adoptionTone(r.adoptionPct)} className="min-w-[6.5rem]" /> : <span className="text-muted-light">—</span>}</TableCell>
+                <TableCell className={cn(xxl, "text-right tabular-nums")}>{r.csatAvg !== undefined ? formatScore(r.csatAvg) : <span className="text-muted-light">—</span>}</TableCell>
+                <TableCell className={cn(xl, "text-right tabular-nums", r.openTickets > 0 && "font-medium")}>{r.openTickets}</TableCell>
+                <TableCell className={lg}>
                   <FinanceCell row={r} />
                 </TableCell>
-                <TableCell className="whitespace-nowrap text-sm text-muted">{r.lastInteractionAt ? <RelativeTime value={r.lastInteractionAt} /> : "—"}</TableCell>
                 <TableCell>
                   <NextCell row={r} />
+                  <p className="mt-0.5 whitespace-nowrap text-xs text-muted">{r.lastInteractionAt ? <>última <RelativeTime value={r.lastInteractionAt} /></> : "sem interação"}</p>
                 </TableCell>
-                <TableCell>
+                <TableCell className={lg}>
                   <RiskCell row={r} />
                 </TableCell>
-                <TableCell className="text-right tabular-nums">{r.openOpportunities}</TableCell>
-                <TableCell>
+                <TableCell className={cn(xxl, "text-right tabular-nums")}>{r.openOpportunities}</TableCell>
+                <TableCell sticky="end">
                   <RowActions row={r} caps={capabilities} links={links} />
                 </TableCell>
               </TableRow>
@@ -241,6 +290,7 @@ export function PortfolioTable({ rows, capabilities = ALL_CS_CAPABILITIES, links
                   <ClientName row={r} show={links.client} className="font-medium hover:underline" />
                   <p className="text-xs text-muted">
                     {formatCurrency(r.mrr)}/mês · cliente há {relationshipLabel(r.activatedAt)}
+                    {r.openOpportunities > 0 ? ` · ${opportunitiesLabel(r.openOpportunities)}` : null}
                   </p>
                 </div>
                 <HealthLink row={r} show={links.health} showLabel />
@@ -253,7 +303,7 @@ export function PortfolioTable({ rows, capabilities = ALL_CS_CAPABILITIES, links
                 </div>
                 <div>
                   <dt className="label-caps">CSAT 90d</dt>
-                  <dd>{r.csatAvg !== undefined ? r.csatAvg.toFixed(1) : "—"}</dd>
+                  <dd>{r.csatAvg !== undefined ? formatScore(r.csatAvg) : "—"}</dd>
                 </div>
                 <div>
                   <dt className="label-caps">Chamados abertos</dt>
@@ -276,7 +326,18 @@ export function PortfolioTable({ rows, capabilities = ALL_CS_CAPABILITIES, links
                   </dd>
                 </div>
               </dl>
-              {r.riskReasons.length > 0 ? <ChipList items={r.riskReasons} max={2} variant={r.riskLevel === "risco" ? "danger" : "warning"} /> : null}
+              {/* Motivos de risco são frases: lista que quebra linha (em etiquetas eram cortados em ~180px). */}
+              {r.riskReasons.length > 0 ? (
+                <ul className={cn("flex flex-col gap-1 text-xs", r.riskLevel === "risco" ? "text-danger-fg" : "text-warning-fg")}>
+                  {r.riskReasons.slice(0, 2).map((reason) => (
+                    <li key={reason} className="flex items-start gap-1.5">
+                      <AlertTriangle className="mt-0.5 size-3 shrink-0" aria-hidden />
+                      <span className="min-w-0 break-words">{decimalComma(reason)}</span>
+                    </li>
+                  ))}
+                  {r.riskReasons.length > 2 ? <li className="pl-[1.125rem] text-muted">+{r.riskReasons.length - 2} motivo(s)</li> : null}
+                </ul>
+              ) : null}
               <RowActions row={r} compact caps={capabilities} links={links} />
             </Card>
           </li>

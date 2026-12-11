@@ -11,6 +11,7 @@ import { stripBoleto } from "@/server/finance/redact";
 import { formatNumber } from "@/lib/format";
 import { PageContainer } from "@/components/layout/page-container";
 import { Card } from "@/components/ui/card";
+import { KpiStrip } from "@/components/ui/kpi-strip";
 import { PageHeader } from "@/components/ui/page-header";
 import { StatCard } from "@/components/ui/stat-card";
 import { BILLING_STATUS_LABELS, BILLING_TYPE_LABELS } from "@/components/clients/labels";
@@ -53,12 +54,12 @@ export default async function BillingsPage({ searchParams }: { searchParams: Sea
       <PageContainer>
         <PageHeader title="Cobranças" description={`${formatNumber(totals.count)} cobrança(s) no filtro · vencidas são marcadas automaticamente`} breadcrumbs={[{ label: "Financeiro", href: "/financeiro" }, { label: "Cobranças" }]} />
 
-        <div className="mb-5 grid grid-cols-2 gap-3 md:grid-cols-4">
+        <KpiStrip columns={4}>
           <StatCard label="Total (sem canceladas)" value={money(totals.amount, hidden)} icon={<Receipt />} compact />
           <StatCard label="Em aberto" value={money(totals.open, hidden)} icon={<Clock />} tone="info" href="/financeiro/cobrancas?status=aberta" compact />
           <StatCard label="Vencido" value={money(totals.overdue, hidden)} icon={<AlertTriangle />} tone={!hidden && totals.overdue > 0 ? "danger" : hidden ? "neutral" : "success"} href="/financeiro/cobrancas?status=vencida" compact />
           <StatCard label="Recebido" value={money(totals.paid, hidden)} icon={<CheckCircle2 />} tone="success" href="/financeiro/cobrancas?status=paga" compact />
-        </div>
+        </KpiStrip>
 
         <FinanceFilters
           className="mb-4"

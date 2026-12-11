@@ -17,7 +17,7 @@ export function TemplatesTable({ templates }: { templates: TemplateListItem[] })
               <div className="min-w-0">
                 <p className="truncate text-sm font-medium">{t.name}</p>
                 <p className="text-xs text-muted">
-                  {t.key} · v{t.version} · {t.stagesCount} etapas · {t.instances} jornada(s)
+                  <span className="whitespace-nowrap">{t.key}</span> · v{t.version} · {t.stagesCount} etapas · {t.instances} jornada(s)
                 </p>
               </div>
               <div className="flex shrink-0 items-center gap-2">
@@ -30,18 +30,21 @@ export function TemplatesTable({ templates }: { templates: TemplateListItem[] })
           </li>
         ))}
       </ul>
+      {/* iPad em pé: chave e etapas vão para a linha de baixo do nome; data de atualização só a partir do iPad deitado. */}
       <div className="hidden rounded-lg border border-border bg-surface shadow-card md:block">
-        <Table>
+        <Table stickyEnd className="min-w-0">
           <TableHeader>
             <TableRow>
               <TableHead>Nome</TableHead>
-              <TableHead>Chave</TableHead>
+              <TableHead className="hidden lg:table-cell">Chave</TableHead>
               <TableHead>Versão</TableHead>
               <TableHead>Publicado</TableHead>
-              <TableHead>Etapas</TableHead>
+              <TableHead className="hidden lg:table-cell">Etapas</TableHead>
               <TableHead>Jornadas nesta versão</TableHead>
-              <TableHead>Atualizado</TableHead>
-              <TableHead />
+              <TableHead className="hidden lg:table-cell">Atualizado</TableHead>
+              <TableHead sticky="end">
+                <span className="sr-only">Editar</span>
+              </TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -51,9 +54,12 @@ export function TemplatesTable({ templates }: { templates: TemplateListItem[] })
                   <Link href={`/admin/workflows/${t.id}`} className="hover:underline">
                     {t.name}
                   </Link>
+                  <p className="text-xs font-normal text-muted lg:hidden">
+                    <code className="whitespace-nowrap">{t.key}</code> · {t.stagesCount} etapas
+                  </p>
                 </TableCell>
-                <TableCell>
-                  <code className="text-xs">{t.key}</code>
+                <TableCell className="hidden lg:table-cell">
+                  <code className="whitespace-nowrap text-xs">{t.key}</code>
                 </TableCell>
                 <TableCell className="tabular-nums">v{t.version}</TableCell>
                 <TableCell>
@@ -61,10 +67,10 @@ export function TemplatesTable({ templates }: { templates: TemplateListItem[] })
                     {t.published ? "Publicado" : "Rascunho"}
                   </Badge>
                 </TableCell>
-                <TableCell className="tabular-nums">{t.stagesCount}</TableCell>
+                <TableCell className="hidden tabular-nums lg:table-cell">{t.stagesCount}</TableCell>
                 <TableCell className="tabular-nums">{t.instances}</TableCell>
-                <TableCell className="text-xs text-muted">{t.updatedAtLabel}</TableCell>
-                <TableCell className="text-right">
+                <TableCell className="hidden text-xs text-muted lg:table-cell">{t.updatedAtLabel}</TableCell>
+                <TableCell sticky="end" className="text-right">
                   <Link href={`/admin/workflows/${t.id}`} className="inline-flex min-h-[36px] items-center gap-1 text-sm text-secondary hover:underline">
                     Editar <ChevronRight className="size-4" />
                   </Link>

@@ -52,7 +52,7 @@ export function FunnelChart({ data }: { data: FunnelDatum[] }) {
           <BarChart data={data} layout="vertical" margin={{ top: 4, right: 16, bottom: 4, left: 4 }} barCategoryGap={6}>
             <CartesianGrid horizontal={false} stroke="var(--color-chart-grid)" strokeDasharray="0" />
             <XAxis type="number" allowDecimals={false} tick={AXIS} axisLine={false} tickLine={false} />
-            <YAxis type="category" dataKey="label" width={96} tick={AXIS} axisLine={false} tickLine={false} />
+            <YAxis type="category" dataKey="label" width={96} tick={AXIS} axisLine={false} tickLine={false} interval={0} />
             <Tooltip
               cursor={chartCursor}
               content={({ active, payload }) => {
@@ -96,7 +96,8 @@ export function WonHistoryChart({ data }: { data: WonDatum[] }) {
         <ResponsiveContainer width="100%" height="100%">
           <BarChart data={data} margin={{ top: 8, right: 8, bottom: 4, left: 4 }} barCategoryGap="30%">
             <CartesianGrid vertical={false} stroke="var(--color-chart-grid)" />
-            <XAxis dataKey="label" tick={AXIS} axisLine={false} tickLine={false} />
+            {/* Todos os 6 meses com o ano abreviado ("ago/26"): com "ago/2026" o celular mostrava só 3 dos 6 rótulos. */}
+            <XAxis dataKey="label" tick={AXIS} axisLine={false} tickLine={false} interval={0} tickFormatter={(v: string) => v.replace(/\/\d{2}(\d{2})$/, "/$1")} />
             <YAxis tick={AXIS} axisLine={false} tickLine={false} width={64} tickFormatter={(v: number) => formatCurrency(v, true)} />
             <Tooltip
               cursor={chartCursor}

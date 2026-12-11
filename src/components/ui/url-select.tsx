@@ -52,7 +52,7 @@ export function UrlSelect({ param, value, options, label, allLabel, resetValue, 
         disabled={disabled}
         aria-busy={pending || undefined}
         className={cn(
-          "h-11 w-full appearance-none rounded-lg border border-border-strong bg-surface-muted pr-8 text-sm text-foreground transition-colors hover:border-muted-light/60 focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/25 disabled:cursor-not-allowed disabled:opacity-70 md:h-9",
+          "h-11 w-full min-w-0 appearance-none truncate rounded-lg border border-border-strong bg-surface-muted pr-8 text-sm text-foreground transition-colors hover:border-muted-light/60 focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/25 disabled:cursor-not-allowed disabled:opacity-70 md:h-9",
           icon ? "pl-9" : "pl-3",
         )}
       >

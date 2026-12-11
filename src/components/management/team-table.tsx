@@ -120,21 +120,25 @@ export function TeamTable({ members, teamAverageOpen, tasksByUser, targets, canR
 
   return (
     <>
+      {/* iPad em pé (~700px): carga e qualidade (secundárias) aparecem a partir do iPad deitado; o menu de ações
+          fica fixo à direita quando a tabela rola. */}
       <div className="hidden md:block">
-        <Table>
+        <Table stickyEnd>
           <TableHeader>
             <TableRow>
               <TableHead>Colaborador</TableHead>
               <TableHead className="hidden xl:table-cell">Função</TableHead>
               <TableHead>Tarefas</TableHead>
               <TableHead className={cn("text-right", hl("atrasadas"))}>Atrasadas</TableHead>
-              <TableHead className="text-right" title={`Abertas ÷ média da equipe (${teamAverageOpen.toFixed(1).replace(".", ",")})`}>
+              <TableHead className="hidden text-right lg:table-cell" title={`Abertas ÷ média da equipe (${teamAverageOpen.toFixed(1).replace(".", ",")})`}>
                 Carga
               </TableHead>
               <TableHead className={cn("text-right", hl("sla"))}>SLA</TableHead>
-              <TableHead className="text-right">Qualidade</TableHead>
+              <TableHead className="hidden text-right lg:table-cell">Qualidade</TableHead>
               <TableHead className={cn("text-center", hl("metas"))}>Resultado</TableHead>
-              <TableHead className="text-right">Ações</TableHead>
+              <TableHead sticky="end" className="text-right">
+                Ações
+              </TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -148,6 +152,14 @@ export function TeamTable({ members, teamAverageOpen, tasksByUser, targets, canR
                       <Rank points={m.points} rank={m.rank} />
                     </span>
                   </Link>
+                  {/* Carga e qualidade no iPad em pé, onde as colunas próprias não cabem. */}
+                  <p className="flex flex-wrap items-center gap-x-1.5 text-xs text-muted lg:hidden">
+                    <span>
+                      Carga <LoadText load={m.load} />
+                    </span>
+                    <span aria-hidden>·</span>
+                    <span>Qualidade {m.quality === null ? "—" : `${Math.round(m.quality)}/100`}</span>
+                  </p>
                 </TableCell>
                 <TableCell className="hidden max-w-[200px] truncate text-sm text-muted xl:table-cell">{m.jobTitle ?? m.roleLabel}</TableCell>
                 <TableCell>
@@ -162,7 +174,7 @@ export function TeamTable({ members, teamAverageOpen, tasksByUser, targets, canR
                     <span className="tabular-nums text-muted">0</span>
                   )}
                 </TableCell>
-                <TableCell className="text-right">
+                <TableCell className="hidden text-right lg:table-cell">
                   <LoadText load={m.load} />
                 </TableCell>
                 <TableCell className={cn("text-right", hl("sla"))}>
@@ -170,7 +182,7 @@ export function TeamTable({ members, teamAverageOpen, tasksByUser, targets, canR
                     {m.slaRate === null ? "—" : formatPercent(m.slaRate)}
                   </Link>
                 </TableCell>
-                <TableCell className={cn("text-right text-sm font-medium tabular-nums", pctTone(m.quality === null ? null : m.quality / 100, 0.85, 0.7))}>{m.quality === null ? "—" : `${Math.round(m.quality)}/100`}</TableCell>
+                <TableCell className={cn("hidden text-right text-sm font-medium tabular-nums lg:table-cell", pctTone(m.quality === null ? null : m.quality / 100, 0.85, 0.7))}>{m.quality === null ? "—" : `${Math.round(m.quality)}/100`}</TableCell>
                 <TableCell className={cn("text-center", hl("metas"))}>
                   <Link href={memberHref(m.id, "metas")} title={`${m.achieved} de ${m.withTarget} metas atingidas · atingimento ${formatPercent(m.attainment)}`}>
                     <Badge variant={RESULT_VARIANT[m.result.tone]} size="sm">
@@ -178,7 +190,7 @@ export function TeamTable({ members, teamAverageOpen, tasksByUser, targets, canR
                     </Badge>
                   </Link>
                 </TableCell>
-                <TableCell className="text-right">
+                <TableCell sticky="end" className="text-right">
                   <Actions m={m} tasks={tasksByUser[m.id] ?? []} targets={targets} onRedistribute={canRedistribute ? () => setRedistribute(m) : undefined} periodKey={periodKey} />
                 </TableCell>
               </TableRow>

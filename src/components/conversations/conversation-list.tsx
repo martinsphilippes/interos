@@ -8,6 +8,7 @@ import type { CentralOverview, ConversationRow } from "@/server/conversations/qu
 import { formatDate, formatTime, dateKey } from "@/lib/format";
 import { EmptyState } from "@/components/ui/empty-state";
 import { IconTile } from "@/components/ui/icon-tile";
+import { ScrollRow } from "@/components/ui/scroll-row";
 import { SearchInput } from "@/components/ui/search-input";
 import { Select } from "@/components/ui/select";
 import { SlaBadge } from "@/components/ui/sla-badge";
@@ -149,7 +150,8 @@ export function ConversationList({ overview, selectedId, now, className, teamEna
   return (
     <section className={cn("flex min-h-0 flex-col overflow-hidden rounded-xl border border-border bg-surface shadow-card", className)} aria-label="Conversas">
       {switcher}
-      <div role="tablist" aria-label="Filtrar conversas" className="scrollbar-none flex shrink-0 gap-1 overflow-x-auto border-b border-border px-3 pt-2">
+      {/* Faixa que rola de lado: borda esmaecida quando há abas escondidas e a aba atual sempre à vista. */}
+      <ScrollRow role="tablist" aria-label="Filtrar conversas" className="shrink-0 gap-1 border-b border-border px-3 pt-2">
         {CENTRAL_TAB_ORDER.map((t) => (
           <Link
             key={t}
@@ -166,7 +168,7 @@ export function ConversationList({ overview, selectedId, now, className, teamEna
             <span className={cn("rounded px-1 text-[10px] tabular-nums", overview.tab === t ? "bg-brand-soft text-brand-fg" : "bg-surface-hover text-muted")}>{overview.counts[t]}</span>
           </Link>
         ))}
-      </div>
+      </ScrollRow>
       <div className="flex shrink-0 flex-col gap-2 border-b border-border p-3">
         <SearchInput value={q} onChange={onSearch} debounceMs={350} placeholder="Nome, telefone ou texto…" aria-label="Buscar conversa" />
         <div className="grid grid-cols-2 gap-2">

@@ -4,6 +4,7 @@ import { can } from "@/server/auth/session";
 import { getSalesOverview } from "@/server/sales/queries";
 import { formatCompetence, formatCurrency, formatDateTime, formatNumber, formatPercent } from "@/lib/format";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { KpiStrip } from "@/components/ui/kpi-strip";
 import { Progress } from "@/components/ui/progress";
 import { StatCard } from "@/components/ui/stat-card";
 import { CommissionSimulator } from "@/components/sales/commission-simulator";
@@ -49,7 +50,8 @@ export async function SalesPanelView({ user, escopo, sections }: { user: Current
       <p className="-mt-2 mb-4 text-sm text-muted">
         {data.scope.label} · {formatCompetence(data.competence)}
       </p>
-      <div className="mb-6 grid grid-cols-2 gap-3 md:grid-cols-4">
+      {/* 8 cards: duas linhas de 4 (2 colunas no celular). */}
+      <KpiStrip columns={4} className="mb-6">
         <StatCard label="Pipeline aberto" value={`${formatCurrency(stats.pipelineMonthly, true)}/mês`} hint={`+ ${formatCurrency(stats.pipelineSetup)} adesão`} icon={<CircleDollarSign />} tone="info" href={drill({})} compact />
         <StatCard label="Oportunidades abertas" value={formatNumber(stats.openCount)} icon={<Target />} href={drill({})} compact />
         <StatCard label="Follow-ups atrasados" value={formatNumber(stats.overdueCount)} icon={<AlarmClock />} tone={stats.overdueCount > 0 ? "danger" : "success"} href={drill({ filtro: "atrasadas" })} compact />
@@ -58,7 +60,7 @@ export async function SalesPanelView({ user, escopo, sections }: { user: Current
         <StatCard label="Ganhas no mês" value={formatNumber(stats.wonMonthCount)} icon={<Trophy />} tone="success" hint={`${formatCurrency(stats.wonMonthMonthly)}/mês · ${formatCurrency(stats.wonMonthSetup)} adesão`} href={drill({ situacao: "ganhas", filtro: "ganhas_mes" })} compact />
         <StatCard label="Conversão do funil" value={stats.conversion === null ? "—" : formatPercent(stats.conversion)} icon={<Percent />} hint={`${stats.wonMonthCount} ganhas / ${stats.createdMonthCount} criadas no mês`} compact />
         <StatCard label="Ticket médio" value={stats.avgTicket === null ? "—" : formatCurrency(stats.avgTicket)} icon={<Receipt />} hint="Mensalidade média das ganhas no mês" compact />
-      </div>
+      </KpiStrip>
 
       <div className="mb-6 grid gap-4 lg:grid-cols-3">
         <Card className={sections.commission ? "lg:col-span-2" : "lg:col-span-3"}>

@@ -6,6 +6,7 @@ import { MARKETING_SCREENS, canSeeProspectListId, marketingCapabilities, prospec
 import { getMarketingOptions, getProspectListDetail } from "@/server/marketing/queries";
 import { formatNumber, formatPercent } from "@/lib/format";
 import { PageContainer } from "@/components/layout/page-container";
+import { KpiStrip } from "@/components/ui/kpi-strip";
 import { PageHeader } from "@/components/ui/page-header";
 import { StatCard } from "@/components/ui/stat-card";
 import { Card } from "@/components/ui/card";
@@ -14,6 +15,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { ProspectListDetailView } from "@/components/marketing/prospect-list-detail";
 import { ProspectPlanningCard } from "@/components/marketing/prospect-planning";
 import { MarketingAccessProvider } from "@/components/marketing/marketing-access";
+import { prospectSegmentLabel } from "@/components/marketing/marketing-model";
 
 type Params = Promise<{ listId: string }>;
 type SearchParams = Promise<Record<string, string | string[] | undefined>>;
@@ -50,18 +52,18 @@ export default async function ProspectListPage({ params, searchParams }: { param
       <PageContainer>
         <PageHeader
           title={list.name}
-          description={[list.description, list.segment && `Segmento: ${list.segment}`, list.ownerName && `Responsável: ${list.ownerName}`, list.campaignName && `Campanha: ${list.campaignName}`].filter(Boolean).join(" · ") || undefined}
+          description={[list.description, list.segment && `Segmento: ${prospectSegmentLabel(list.segment)}`, list.ownerName && `Responsável: ${list.ownerName}`, list.campaignName && `Campanha: ${list.campaignName}`].filter(Boolean).join(" · ") || undefined}
           breadcrumbs={[{ label: "Marketing", href: "/marketing" }, { label: "Prospecção Ativa", href: "/marketing/prospeccao" }, { label: list.name }]}
         />
 
-        <div className="mb-5 grid gap-3 sm:grid-cols-3 xl:grid-cols-6">
+        <KpiStrip columns={6}>
           <StatCard label="Contatos" value={formatNumber(dashboard.contacts)} icon={<Users />} compact />
           <StatCard label="Tentativas" value={formatNumber(dashboard.attempts)} icon={<PhoneCall />} hint={`${formatNumber(dashboard.reached)} contatos trabalhados`} compact />
           <StatCard label="Respostas" value={formatNumber(dashboard.responses)} icon={<MessageSquareReply />} tone="info" hint={`Taxa ${formatPercent(dashboard.responseRate)}`} compact />
           <StatCard label="Leads gerados" value={formatNumber(dashboard.leads)} icon={<UserPlus />} tone="info" compact />
           <StatCard label="Oportunidades" value={formatNumber(dashboard.opportunities)} icon={<Target />} tone="success" compact />
           <StatCard label="Conversão" value={formatPercent(dashboard.conversion)} icon={<TrendingUp />} tone="success" hint="Convertidos / contatos" compact />
-        </div>
+        </KpiStrip>
 
         <ProspectPlanningCard list={list} />
 

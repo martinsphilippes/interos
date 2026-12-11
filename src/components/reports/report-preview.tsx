@@ -71,7 +71,12 @@ export function ReportPreview({ data }: { data: ReportData }) {
             {rows.map((row, i) => (
               <TableRow key={i}>
                 {columns.map((c, j) => (
-                  <TableCell key={c.key} className={cn("tabular-nums", NUMERIC.includes(c.type) && "text-right", c.type === "texto" && (c.wrap ? "min-w-[170px] max-w-[380px] whitespace-normal break-words align-top" : "max-w-[260px] truncate"))}>
+                  <TableCell
+                    key={c.key}
+                    // Texto cortado com reticências: o conteúdo inteiro aparece ao passar o mouse.
+                    title={c.type === "texto" && !c.wrap && typeof row.cells[c.key] === "string" ? (row.cells[c.key] as string) : undefined}
+                    className={cn("tabular-nums", NUMERIC.includes(c.type) && "text-right", c.type === "texto" && (c.wrap ? "min-w-[170px] max-w-[380px] whitespace-normal break-words align-top" : "max-w-[260px] truncate"))}
+                  >
                     {j === 0 && row.href ? (
                       <Link href={row.href} className="font-medium text-foreground hover:underline">
                         <Cell col={c} value={row.cells[c.key]} />

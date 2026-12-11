@@ -32,7 +32,7 @@ export function QuickActionsSheet({ open, onOpenChange, actions }: QuickActionsS
           <DrawerTitle>Ações rápidas</DrawerTitle>
           <DrawerDescription>O que você quer registrar agora?</DrawerDescription>
         </DrawerHeader>
-        <DrawerBody className="pb-6 safe-bottom">
+        <DrawerBody className="pb-[calc(1.5rem+env(safe-area-inset-bottom))]">
           <ul className="grid grid-cols-2 gap-2.5 min-[360px]:grid-cols-3">
             {actions.map((action) => (
               <li key={action.key}>

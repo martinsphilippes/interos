@@ -4,7 +4,7 @@ import * as React from "react";
 import { Bar, CartesianGrid, Cell, ComposedChart, Line, Pie, PieChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import type { ChurnMetrics } from "@/server/cs/queries";
 import { CHURN_REASON_LABELS } from "@/server/cs/schemas";
-import { formatCompetence, formatCurrency, formatPercent } from "@/lib/format";
+import { formatCompetence, formatCurrency, formatNumber, formatPercent } from "@/lib/format";
 import { chartAxisTick, chartTooltipClassName } from "@/lib/chart-theme";
 
 const AXIS = chartAxisTick;
@@ -27,6 +27,18 @@ function TooltipBox({ title, rows }: { title: string; rows: { label: string; val
   );
 }
 
+/** Barras de receita perdida: série secundária (azul-petróleo), com contraste contra o fundo e a linha vermelha. */
+const LOST_COLOR = "var(--color-secondary)";
+
+/**
+ * Rótulo curto do mês no eixo X: "jun" e, no primeiro mês e em janeiro, o ano ("mai/26", "jan/27"). Assim os 8
+ * meses aparecem todos (interval 0) mesmo no celular, sem o recharts pular meses alternados.
+ */
+function shortMonth(label: string, index: number): string {
+  const [month, year] = label.split("/");
+  return index === 0 || month === "jan" ? `${month}/${(year ?? "").slice(-2)}` : month;
+}
+
 /** Churn % mensal (linha) e receita perdida (barras), com a meta de referência. */
 export function ChurnTrendChart({ months, target }: { months: ChurnMetrics["months"]; target: number }) {
   const data = months.map((m) => ({ label: formatCompetence(m.month), rate: m.rate === null ? null : m.rate * 100, lost: m.lostMrr, m }));
@@ -36,9 +48,9 @@ export function ChurnTrendChart({ months, target }: { months: ChurnMetrics["mont
         <ResponsiveContainer width="100%" height="100%">
           <ComposedChart data={data} margin={{ top: 8, right: 4, bottom: 0, left: -8 }}>
             <CartesianGrid vertical={false} stroke="var(--color-chart-grid)" strokeDasharray="3 3" />
-            <XAxis dataKey="label" tick={AXIS} tickLine={false} axisLine={false} />
-            <YAxis yAxisId="rate" tick={AXIS} tickLine={false} axisLine={false} width={44} tickFormatter={(v) => `${v}%`} />
-            <YAxis yAxisId="lost" orientation="right" tick={AXIS} tickLine={false} axisLine={false} width={64} tickFormatter={(v) => formatCurrency(v, true)} />
+            <XAxis dataKey="label" tick={AXIS} tickLine={false} axisLine={false} interval={0} tickFormatter={(v: string, i: number) => shortMonth(String(v), i)} />
+            <YAxis yAxisId="rate" tick={AXIS} tickLine={false} axisLine={false} width={40} tickFormatter={(v) => `${formatNumber(v)}%`} />
+            <YAxis yAxisId="lost" orientation="right" tick={AXIS} tickLine={false} axisLine={false} width={56} tickFormatter={(v) => formatCurrency(v, true)} />
             <ReferenceLine yAxisId="rate" y={target * 100} stroke="var(--color-danger)" strokeDasharray="4 4" label={{ value: `meta ${formatPercent(target)}`, fontSize: 10, fill: "var(--color-danger)", position: "insideTopLeft" }} />
             <Tooltip
               content={({ active, payload }) => {
@@ -50,14 +62,14 @@ export function ChurnTrendChart({ months, target }: { months: ChurnMetrics["mont
                     rows={[
                       { label: "Churn de clientes", value: p.m.rate === null ? "—" : formatPercent(p.m.rate), color: "var(--color-danger)" },
                       { label: "Cancelados / ativos no início", value: `${p.m.cancelledClients} / ${p.m.activeAtStart}` },
-                      { label: "Receita perdida", value: formatCurrency(p.m.lostMrr), color: "var(--color-brand)" },
+                      { label: "Receita perdida", value: formatCurrency(p.m.lostMrr), color: LOST_COLOR },
                     ]}
                   />
                 );
               }}
             />
-            <Bar yAxisId="lost" dataKey="lost" fill="var(--color-brand)" fillOpacity={0.35} radius={[4, 4, 0, 0]} maxBarSize={36} isAnimationActive={false} />
-            <Line yAxisId="rate" dataKey="rate" stroke="var(--color-danger)" strokeWidth={2} dot={{ r: 3 }} connectNulls isAnimationActive={false} />
+            <Bar yAxisId="lost" dataKey="lost" fill={LOST_COLOR} fillOpacity={0.8} radius={[4, 4, 0, 0]} maxBarSize={36} isAnimationActive={false} />
+            <Line yAxisId="rate" dataKey="rate" stroke="var(--color-danger)" strokeWidth={2} dot={{ r: 3, fill: "var(--color-danger)", stroke: "var(--color-surface)", strokeWidth: 1 }} connectNulls isAnimationActive={false} />
           </ComposedChart>
         </ResponsiveContainer>
       </div>

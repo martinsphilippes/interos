@@ -21,6 +21,9 @@ export const metadata: Metadata = { title: "Checkpoints" };
 
 type SearchParams = Promise<Record<string, string | string[] | undefined>>;
 
+/** Só a primeira letra maiúscula ("Segunda-feira, 07/12"); a classe `capitalize` gerava "Segunda-Feira" e "07 De Dez". */
+const capitalizeFirst = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+
 /**
  * Agenda de checkpoints (próximas interações da carteira) por semana ou mês, com vencidos em destaque. Tela
  * cs.checkpoints; a agenda respeita o escopo efetivo e o registro de checkpoint segue a capacidade do usuário.
@@ -41,7 +44,7 @@ export default async function CheckpointsPage({ searchParams }: { searchParams: 
     }
     return `/cs/checkpoints?${next.toString()}`;
   };
-  const periodLabel = agenda.view === "mes" ? formatDateKey(agenda.start, "MMMM 'de' yyyy") : `${formatDateKey(agenda.start, "dd/MM")} a ${formatDateKey(agenda.end, "dd/MM/yyyy")}`;
+  const periodLabel = agenda.view === "mes" ? capitalizeFirst(formatDateKey(agenda.start, "MMMM 'de' yyyy")) : `${formatDateKey(agenda.start, "dd/MM")} a ${formatDateKey(agenda.end, "dd/MM/yyyy")}`;
   const scheduled = agenda.days.reduce((s, d) => s + d.items.length, 0);
 
   return (
@@ -61,7 +64,8 @@ export default async function CheckpointsPage({ searchParams }: { searchParams: 
             </CardTitle>
             <CardDescription>Clientes com a próxima interação no passado. Registre o contato ou reagende.</CardDescription>
           </CardHeader>
-          <CardContent className="grid gap-2 pt-0 sm:grid-cols-2 lg:grid-cols-4">
+          {/* Cartões com pelo menos ~250px: 3 por linha no iPad deitado, 4 no computador (nome do cliente inteiro). */}
+          <CardContent className="grid gap-2 pt-0 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
             {agenda.overdue.map((item) => (
               <AgendaItemCard key={item.clientId} item={item} showDate canCheckpoint={caps.checkpoint} clientLink={links.client} />
             ))}
@@ -84,7 +88,7 @@ export default async function CheckpointsPage({ searchParams }: { searchParams: 
               <ChevronRight />
             </Link>
           </Button>
-          <h2 className="ml-1 text-base font-semibold capitalize">{periodLabel}</h2>
+          <h2 className="ml-1 text-base font-semibold">{periodLabel}</h2>
         </div>
         <div className="inline-flex items-center gap-0.5 self-start rounded-lg border border-border bg-surface-muted p-0.5" role="radiogroup" aria-label="Visão">
           {(["semana", "mes"] as const).map((v) => (
@@ -102,11 +106,37 @@ export default async function CheckpointsPage({ searchParams }: { searchParams: 
       </div>
 
       {agenda.view === "semana" ? (
-        <div className="mb-8 grid gap-3 md:grid-cols-7">
+        /*
+         * Semana: o calendário de 7 colunas só cabe com folga a partir de 2xl (colunas de ~160px ou mais). Abaixo
+         * disso cada dia vira uma linha (dia à esquerda, cartões em grade), como na visão do mês, em vez de colunas
+         * de ~110px que cortavam o nome do cliente e o botão.
+         */
+        <div className="mb-8 flex flex-col gap-2 2xl:grid 2xl:grid-cols-7 2xl:gap-3">
           {agenda.days.map((day) => (
-            <section key={day.key} className={cn("flex min-h-[120px] flex-col gap-2 rounded-lg border border-border bg-surface-muted p-2", day.key === today && "border-brand bg-brand-soft/30")} aria-label={formatDateKey(day.key, "EEEE, dd/MM")}>
-              <p className={cn("text-xs font-semibold uppercase tracking-wide text-muted", day.key === today && "text-brand-fg")}>{formatDateKey(day.key, "EEE dd/MM")}</p>
-              {day.items.length === 0 ? <p className="text-xs text-muted-light">—</p> : day.items.map((item) => <AgendaItemCard key={item.clientId} item={item} canCheckpoint={caps.checkpoint} clientLink={links.client} />)}
+            <section
+              key={day.key}
+              className={cn(
+                "grid gap-2 rounded-lg border border-border bg-surface-muted p-3 md:grid-cols-[160px_minmax(0,1fr)] md:items-start 2xl:flex 2xl:min-h-[120px] 2xl:flex-col 2xl:items-stretch 2xl:p-2",
+                day.key === today && "border-brand bg-brand-soft/30",
+              )}
+              aria-label={formatDateKey(day.key, "EEEE, dd/MM")}
+            >
+              <p className={cn("text-sm font-medium 2xl:text-xs 2xl:font-semibold 2xl:uppercase 2xl:tracking-wide 2xl:text-muted", day.key === today && "text-brand-fg 2xl:text-brand-fg")}>
+                <span className="2xl:hidden">{capitalizeFirst(formatDateKey(day.key, "EEEE, dd/MM"))}</span>
+                <span className="hidden 2xl:inline">{formatDateKey(day.key, "EEE dd/MM")}</span>
+              </p>
+              {day.items.length === 0 ? (
+                <p className="text-xs text-muted-light">
+                  <span className="2xl:hidden">Nenhum checkpoint agendado</span>
+                  <span className="hidden 2xl:inline">—</span>
+                </p>
+              ) : (
+                <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:flex 2xl:flex-col">
+                  {day.items.map((item) => (
+                    <AgendaItemCard key={item.clientId} item={item} canCheckpoint={caps.checkpoint} clientLink={links.client} />
+                  ))}
+                </div>
+              )}
             </section>
           ))}
         </div>
@@ -120,7 +150,7 @@ export default async function CheckpointsPage({ searchParams }: { searchParams: 
                 .filter((d) => d.items.length > 0)
                 .map((day) => (
                   <li key={day.key} className="grid gap-2 p-3 md:grid-cols-[160px_1fr]">
-                    <p className={cn("text-sm font-medium capitalize", day.key === today && "text-brand-fg")}>{formatDateKey(day.key, "EEE, dd 'de' MMM")}</p>
+                    <p className={cn("text-sm font-medium", day.key === today && "text-brand-fg")}>{capitalizeFirst(formatDateKey(day.key, "EEE, dd 'de' MMM"))}</p>
                     <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
                       {day.items.map((item) => (
                         <AgendaItemCard key={item.clientId} item={item} canCheckpoint={caps.checkpoint} clientLink={links.client} />

@@ -14,7 +14,7 @@ import {
 import { PARTNER_MEMBERSHIP_STATUS_LABELS, PARTNER_OFFICE_STATUS_LABELS, PARTNER_ROLE_LABELS } from "@/domain/partners/types";
 import { effectiveSubmodules } from "@/domain/partners/submodules";
 import { licenseWindowOf } from "@/domain/partners/licenses";
-import { formatDate, formatDateTime, formatDocument } from "@/lib/format";
+import { formatDate, formatDateTime, formatDocument, formatPhone } from "@/lib/format";
 import { PageContainer } from "@/components/layout/page-container";
 import { PageHeader } from "@/components/ui/page-header";
 import { Badge } from "@/components/ui/badge";
@@ -65,6 +65,9 @@ export default async function PartnerOfficePage({ params }: { params: Params }) 
   ]);
   const hasResponsible = detail.team.some((m) => m.role === "responsavel");
   const activeLinks = detail.links.filter((l) => l.status === "ativo").length;
+  // Telefone com 10 ou 11 dígitos sai formatado e não quebra no meio; texto livre (dois números, ramal) quebra normalmente.
+  const phoneDigits = office.phone?.replace(/\D/g, "").length ?? 0;
+  const phoneFormatted = phoneDigits === 10 || phoneDigits === 11;
 
   return (
     <PageContainer size="full">
@@ -161,7 +164,7 @@ export default async function PartnerOfficePage({ params }: { params: Params }) 
                   { label: "Razão social", value: office.legalName },
                   { label: "CNPJ", value: formatDocument(office.document) },
                   { label: "E-mail", value: office.email },
-                  { label: "Telefone", value: office.phone },
+                  { label: "Telefone", value: office.phone ? <span className={phoneFormatted ? "whitespace-nowrap" : undefined}>{formatPhone(office.phone)}</span> : null },
                   { label: "Vendedor", value: detail.salesRepName },
                   { label: "Licenças a vencer", value: `${licenseWindowOf(office.licenseWindowDays)} dias antes do fim da vigência` },
                   { label: "Situação", value: `${PARTNER_OFFICE_STATUS_LABELS[office.status]}${office.statusChangedAt ? ` desde ${formatDate(office.statusChangedAt)}` : ""}` },

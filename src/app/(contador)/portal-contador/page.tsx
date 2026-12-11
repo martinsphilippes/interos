@@ -53,6 +53,8 @@ export default async function PortalContadorHome({ searchParams }: { searchParam
         </div>
       ) : null}
 
+      {/* Primeira linha: escritório (com a sua função) ao lado dos módulos em 2 colunas. Antes eram 3 cards esticados até
+          a altura de "Módulos do portal" e "Sua função" ficava 2/3 vazio. */}
       <div className="grid gap-4 lg:grid-cols-3">
         <Card className="lg:col-span-1">
           <CardHeader>
@@ -88,27 +90,24 @@ export default async function PortalContadorHome({ searchParams }: { searchParam
                 </dd>
               </div>
             </dl>
+            <div className="mt-4 border-t border-border pt-4 text-sm">
+              <div className="flex justify-between gap-4">
+                <span className="text-muted">Sua função</span>
+                <span className="font-medium text-foreground">{PARTNER_ROLE_LABELS[ctx.role]}</span>
+              </div>
+              <p className="mt-1 text-muted">{PARTNER_ROLE_DESCRIPTIONS[ctx.role]}</p>
+            </div>
           </CardContent>
         </Card>
 
-        <Card className="lg:col-span-1">
-          <CardHeader>
-            <CardTitle>Sua função</CardTitle>
-            <CardDescription>{PARTNER_ROLE_LABELS[ctx.role]}</CardDescription>
-          </CardHeader>
-          <CardContent>
-            <p className="text-sm text-muted">{PARTNER_ROLE_DESCRIPTIONS[ctx.role]}</p>
-          </CardContent>
-        </Card>
-
-        <Card className="lg:col-span-1">
+        <Card className="lg:col-span-2">
           <CardHeader>
             <CardTitle>Módulos do portal</CardTitle>
             <CardDescription>O portal chega em etapas. Os módulos contratados aparecem no menu assim que ficam prontos.</CardDescription>
           </CardHeader>
           <CardContent>
             {contracted.length ? (
-              <ul className="space-y-2 text-sm">
+              <ul className="grid gap-x-8 gap-y-2 text-sm sm:grid-cols-2">
                 {contracted.map((s) => (
                   <li key={s.key} className="flex items-center justify-between gap-3">
                     <span className="text-foreground">{s.label}</span>
@@ -120,7 +119,7 @@ export default async function PortalContadorHome({ searchParams }: { searchParam
               <p className="text-sm text-muted">Nenhum módulo além do básico está contratado para o escritório.</p>
             )}
             {notContracted.length ? (
-              <p className="mt-4 text-xs text-muted">
+              <p className="mt-4 text-sm text-muted">
                 Não contratados: {notContracted.map((s) => s.label).join(", ")}. Para contratar, fale com a Intercert.
               </p>
             ) : null}

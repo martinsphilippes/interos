@@ -83,11 +83,11 @@ export function BillingDataCard({ contractId, clientId, clientName, data, canEdi
           <div className="grid grid-cols-2 gap-3">
             <div>
               <dt className="text-xs text-muted">CPF/CNPJ</dt>
-              <dd className="tabular-nums">{data.document ? formatDocument(data.document) : <span className="text-danger-fg">Não informado</span>}</dd>
+              <dd className="whitespace-nowrap tabular-nums">{data.document ? formatDocument(data.document) : <span className="text-danger-fg">Não informado</span>}</dd>
             </div>
             <div className="min-w-0">
               <dt className="text-xs text-muted">E-mail de faturamento</dt>
-              <dd className="truncate">{data.email || <span className="text-danger-fg">Não informado</span>}</dd>
+              <dd className="[overflow-wrap:anywhere]">{data.email || <span className="text-danger-fg">Não informado</span>}</dd>
             </div>
           </div>
           <div>

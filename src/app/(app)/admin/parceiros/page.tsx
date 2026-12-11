@@ -51,41 +51,54 @@ export default async function PartnersPage() {
         </Card>
       ) : (
         <Card>
-          <Table>
+          {/*
+            No celular ficam escritório, pessoas e clientes (situação, submódulos e vendedor vão em linhas menores na
+            célula do escritório); a partir do iPad, todas as colunas. Conteúdo alinhado ao topo: a lista de submódulos
+            deixava a primeira linha alta, com o nome solto no meio.
+          */}
+          <Table className="min-w-0">
             <TableHeader>
               <TableRow>
                 <TableHead>Escritório</TableHead>
-                <TableHead>Situação</TableHead>
+                <TableHead className="hidden sm:table-cell">Situação</TableHead>
                 <TableHead className="text-right">Pessoas</TableHead>
                 <TableHead className="text-right">Clientes</TableHead>
-                <TableHead>Submódulos</TableHead>
-                <TableHead>Vendedor</TableHead>
+                <TableHead className="hidden md:table-cell">Submódulos</TableHead>
+                <TableHead className="hidden md:table-cell">Vendedor</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
               {rows.map((r) => (
-                <TableRow key={r.id}>
+                <TableRow key={r.id} className="[&>td]:align-top">
                   <TableCell>
                     <Link href={`/admin/parceiros/${r.id}`} className="font-medium text-foreground hover:text-brand-fg hover:underline">
                       {r.name}
                     </Link>
                     <div className="text-xs text-muted">{formatDocument(r.document)}</div>
-                    {r.pendingRequests ? (
-                      <Badge size="sm" variant="warning" className="mt-1">
-                        {r.pendingRequests} pedido(s) aguardando
+                    <div className="mt-1 flex flex-wrap items-center gap-1">
+                      <Badge variant={STATUS_VARIANT[r.status]} size="sm" className="sm:hidden">
+                        {PARTNER_OFFICE_STATUS_LABELS[r.status]}
                       </Badge>
-                    ) : null}
+                      {r.pendingRequests ? (
+                        <Badge size="sm" variant="warning">
+                          {r.pendingRequests} pedido(s) aguardando
+                        </Badge>
+                      ) : null}
+                    </div>
+                    <p className="mt-1 text-xs text-muted md:hidden">
+                      {r.submodules.length} submódulo(s){r.salesRepName ? ` · vendedor ${r.salesRepName}` : ""}
+                    </p>
                   </TableCell>
-                  <TableCell>
+                  <TableCell className="hidden sm:table-cell">
                     <Badge variant={STATUS_VARIANT[r.status]}>{PARTNER_OFFICE_STATUS_LABELS[r.status]}</Badge>
                   </TableCell>
                   <TableCell className="text-right tabular-nums">
                     {formatNumber(r.activeMembers)}
-                    {r.invitedMembers ? <span className="block text-xs text-muted">+{formatNumber(r.invitedMembers)} convidado(s)</span> : null}
+                    {r.invitedMembers ? <span className="block whitespace-nowrap text-xs text-muted">+{formatNumber(r.invitedMembers)} convidado(s)</span> : null}
                   </TableCell>
                   <TableCell className="text-right tabular-nums">{formatNumber(r.activeClients)}</TableCell>
-                  <TableCell className="max-w-[280px] text-sm text-muted">{r.submodules.map((k) => SUBMODULE_BY_KEY.get(k)?.label ?? k).join(", ")}</TableCell>
-                  <TableCell className="text-sm text-muted">{r.salesRepName ?? "—"}</TableCell>
+                  <TableCell className="hidden max-w-[280px] text-sm text-muted md:table-cell">{r.submodules.map((k) => SUBMODULE_BY_KEY.get(k)?.label ?? k).join(", ")}</TableCell>
+                  <TableCell className="hidden text-sm text-muted md:table-cell">{r.salesRepName ?? "—"}</TableCell>
                 </TableRow>
               ))}
             </TableBody>

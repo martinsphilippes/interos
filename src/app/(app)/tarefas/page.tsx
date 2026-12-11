@@ -5,6 +5,7 @@ import { taskCapabilities } from "@/server/tasks/access";
 import { countTaskSummary, currentMonthKey, getTaskDetail, listAssignableUsers, listClientsForSelect, listTasksForUser, todayKey } from "@/server/tasks/queries";
 import { PageContainer } from "@/components/layout/page-container";
 import { PageHeader } from "@/components/ui/page-header";
+import { KpiStrip } from "@/components/ui/kpi-strip";
 import { StatCard } from "@/components/ui/stat-card";
 import { NewTaskDialog } from "@/components/tasks/new-task-dialog";
 import { TaskDrawer } from "@/components/tasks/task-drawer";
@@ -54,12 +55,12 @@ export default async function TarefasPage({ searchParams }: { searchParams: Sear
         <TaskViewSwitcher view={view} />
       </PageHeader>
 
-      <div className="mb-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+      <KpiStrip columns={4}>
         <StatCard label="Hoje" value={summary.today} icon={<CalendarCheck />} tone={summary.today > 0 ? "info" : "neutral"} href="/tarefas?view=minha&prazo=hoje" hint="Suas tarefas com prazo hoje" compact />
         <StatCard label="Atrasadas" value={summary.overdue} icon={<AlertTriangle />} tone={summary.overdue > 0 ? "danger" : "success"} href="/tarefas?view=atrasadas&mine=1" hint="Suas tarefas com prazo vencido" compact />
         <StatCard label="Em andamento" value={summary.inProgress} icon={<Loader />} tone="warning" href="/tarefas?view=minha&status=em_andamento" hint="Suas tarefas em execução" compact />
         <StatCard label="Concluídas na semana" value={summary.completedThisWeek} icon={<CheckCircle2 />} tone="success" href="/tarefas?view=concluidas&mine=1" hint="Desde segunda-feira" compact />
-      </div>
+      </KpiStrip>
 
       <TasksWorkspace view={view} items={items} users={users} clients={clients} currentUserId={user.id} todayKey={todayKey()} month={month} can={caps} />
 

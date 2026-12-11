@@ -9,6 +9,7 @@ import { TICKET_CHANNEL_LABELS } from "@/server/support/schemas";
 import { dateKey, formatDate, formatTime } from "@/lib/format";
 import { EmptyState } from "@/components/ui/empty-state";
 import { IconTile } from "@/components/ui/icon-tile";
+import { ScrollRow } from "@/components/ui/scroll-row";
 import type { Tone } from "@/components/ui/tone";
 import { cn } from "@/lib/utils";
 import { slaStateAt, useMinuteClock } from "./sla-live";
@@ -81,12 +82,6 @@ export function TicketQueue({ rows, selectedId, initialTab, baseQuery, title, cl
   const counts = React.useMemo(() => Object.fromEntries(QUEUE_TABS.map((t) => [t.key, rows.filter((r) => inTab(r, t.key, now)).length])) as Record<QueueTab, number>, [rows, now]);
   const visible = rows.filter((r) => inTab(r, tab, now));
   const today = dateKey(new Date().toISOString());
-  const tabsRef = React.useRef<HTMLDivElement>(null);
-  // Aba vinda do drill-down (?fila=) pode estar fora da área visível da lista rolável de abas.
-  React.useEffect(() => {
-    const active = tabsRef.current?.querySelector<HTMLElement>('[aria-selected="true"]');
-    if (active && tabsRef.current) tabsRef.current.scrollLeft = Math.max(0, active.offsetLeft - 12);
-  }, [tab]);
 
   const hrefFor = (id: string) => {
     const params = new URLSearchParams({ ...baseQuery, chamado: id });
@@ -103,7 +98,8 @@ export function TicketQueue({ rows, selectedId, initialTab, baseQuery, title, cl
           <SlidersHorizontal className="size-4" />
         </Link>
       </header>
-      <div ref={tabsRef} role="tablist" aria-label="Filtrar fila" className="scrollbar-none flex shrink-0 gap-1 overflow-x-auto border-b border-border px-3">
+      {/* A faixa rola de lado com as bordas esmaecidas e sempre mostra a aba ativa (inclusive a vinda do drill-down ?fila=). */}
+      <ScrollRow role="tablist" aria-label="Filtrar fila" className="shrink-0 gap-1 border-b border-border px-3">
         {QUEUE_TABS.map((t) => (
           <button
             key={t.key}
@@ -122,7 +118,7 @@ export function TicketQueue({ rows, selectedId, initialTab, baseQuery, title, cl
             </span>
           </button>
         ))}
-      </div>
+      </ScrollRow>
       <div className="scrollbar-thin min-h-0 flex-1 overflow-y-auto p-3">
         {visible.length === 0 ? (
           <EmptyState icon={<Inbox />} title="Nenhum chamado nesta aba" description={rows.length === 0 ? "A fila está vazia. Bom trabalho!" : "Escolha outra aba para ver os demais chamados."} size="sm" />

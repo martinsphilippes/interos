@@ -10,6 +10,7 @@ import { PageContainer } from "@/components/layout/page-container";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
+import { KpiStrip } from "@/components/ui/kpi-strip";
 import { PageHeader } from "@/components/ui/page-header";
 import { SectionTitle } from "@/components/ui/section-title";
 import { StatCard } from "@/components/ui/stat-card";
@@ -42,12 +43,12 @@ export default async function UpsellPage({ searchParams }: { searchParams: Searc
         actions={<ScopeSelect owners={data.owners} value={data.scope.param} restricted={data.scope.restricted} />}
       />
 
-      <div className="mb-6 grid grid-cols-2 gap-3 md:grid-cols-4">
-        <StatCard label="Oportunidades abertas (CS)" value={formatNumber(totals.open)} icon={<Target />} tone="info" hint={`${formatCurrency(totals.openMrr)}/mês em negociação`} compact />
-        <StatCard label="Ganhas (CS)" value={formatNumber(totals.won)} icon={<Trophy />} tone="success" hint={`${formatCurrency(totals.wonMrr)}/mês de expansão`} compact />
+      <KpiStrip columns={4} className="mb-6">
+        <StatCard label="Abertas pelo CS" value={formatNumber(totals.open)} icon={<Target />} tone="info" hint={`${formatCurrency(totals.openMrr)}/mês em negociação`} compact />
+        <StatCard label="Ganhas pelo CS" value={formatNumber(totals.won)} icon={<Trophy />} tone="success" hint={`${formatCurrency(totals.wonMrr)}/mês de expansão`} compact />
         <StatCard label="MRR em aberto" value={formatCurrency(totals.openMrr)} icon={<CircleDollarSign />} tone="info" compact />
         <StatCard label="Combinações disponíveis" value={formatNumber(totals.available)} icon={<LayoutGrid />} tone="neutral" hint="Cliente × produto ainda não contratado" compact />
-      </div>
+      </KpiStrip>
 
       <Card className="mb-8 overflow-hidden">
         <CardHeader className="pb-0">
@@ -65,33 +66,41 @@ export default async function UpsellPage({ searchParams }: { searchParams: Searc
           </Card>
         ) : (
           <Card className="overflow-hidden">
-            <Table className="min-w-[960px]">
+            {/*
+             * Tipo e data de criação ficam na segunda linha da oportunidade. iPad em pé: oportunidade, cliente, etapa e
+             * mensal; iPad deitado: + vendedor e adesão; computador: + quem gerou. Sem versão de celular: enquanto essas
+             * colunas estão escondidas, quem gerou vai na segunda linha da oportunidade, o vendedor embaixo do cliente e
+             * a adesão embaixo do mensal.
+             */}
+            <Table>
               <TableHeader>
                 <TableRow>
                   <TableHead>Oportunidade</TableHead>
                   <TableHead>Cliente</TableHead>
-                  <TableHead>Tipo</TableHead>
                   <TableHead>Etapa</TableHead>
                   <TableHead className="text-right">Mensal</TableHead>
-                  <TableHead className="text-right">Adesão</TableHead>
-                  <TableHead>Vendedor</TableHead>
-                  <TableHead>Gerada por</TableHead>
-                  <TableHead>Criada</TableHead>
+                  <TableHead className="hidden text-right lg:table-cell">Adesão</TableHead>
+                  <TableHead className="hidden lg:table-cell">Vendedor</TableHead>
+                  <TableHead className="hidden xl:table-cell">Gerada por</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
                 {data.opportunities.map((o) => (
                   <TableRow key={o.id}>
-                    <TableCell className="max-w-[280px]">
+                    <TableCell className="min-w-[12rem] max-w-[300px]">
                       {links.opportunities ? (
-                        <Link href={`/vendas/oportunidades?oportunidade=${o.id}`} className="line-clamp-1 font-medium hover:text-brand hover:underline">
+                        <Link href={`/vendas/oportunidades?oportunidade=${o.id}`} className="line-clamp-2 break-words font-medium hover:text-brand hover:underline">
                           {o.title}
                         </Link>
                       ) : (
-                        <span className="line-clamp-1 font-medium">{o.title}</span>
+                        <span className="line-clamp-2 break-words font-medium">{o.title}</span>
                       )}
+                      <p className="mt-0.5 text-xs text-muted">
+                        {OPPORTUNITY_KIND_LABELS[o.kind]} · criada <span className="whitespace-nowrap">{formatRelative(o.createdAt)}</span>
+                        {o.origin ? <span className="xl:hidden"> por {o.origin.name}</span> : null}
+                      </p>
                     </TableCell>
-                    <TableCell>
+                    <TableCell className="min-w-[8rem]">
                       {links.client ? (
                         <Link href={`/clientes/${o.clientId}`} className="hover:underline">
                           {o.tradeName}
@@ -99,22 +108,24 @@ export default async function UpsellPage({ searchParams }: { searchParams: Searc
                       ) : (
                         o.tradeName
                       )}
+                      {o.owner ? <p className="mt-0.5 text-xs text-muted lg:hidden">Vendedor: {o.owner.name}</p> : null}
                     </TableCell>
-                    <TableCell className="text-sm">{OPPORTUNITY_KIND_LABELS[o.kind]}</TableCell>
                     <TableCell>
                       <Badge variant={OPPORTUNITY_STAGE_VARIANT[o.stage]} size="sm">
                         {OPPORTUNITY_STAGE_LABELS[o.stage]}
                       </Badge>
                     </TableCell>
-                    <TableCell className="text-right tabular-nums">{formatCurrency(o.monthlyTotal)}</TableCell>
-                    <TableCell className="text-right tabular-nums">{formatCurrency(o.setupTotal)}</TableCell>
-                    <TableCell>
+                    <TableCell className="whitespace-nowrap text-right tabular-nums">
+                      {formatCurrency(o.monthlyTotal)}
+                      {o.setupTotal > 0 ? <span className="block text-xs text-muted lg:hidden">+ {formatCurrency(o.setupTotal)} adesão</span> : null}
+                    </TableCell>
+                    <TableCell className="hidden whitespace-nowrap text-right tabular-nums lg:table-cell">{formatCurrency(o.setupTotal)}</TableCell>
+                    <TableCell className="hidden lg:table-cell">
                       <OwnerCell owner={o.owner} />
                     </TableCell>
-                    <TableCell>
+                    <TableCell className="hidden xl:table-cell">
                       <OwnerCell owner={o.origin} />
                     </TableCell>
-                    <TableCell className="whitespace-nowrap text-sm text-muted">{formatRelative(o.createdAt)}</TableCell>
                   </TableRow>
                 ))}
               </TableBody>

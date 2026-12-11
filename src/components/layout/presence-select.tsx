@@ -51,12 +51,13 @@ export function PresenceSelect({ value = "online", pauseReasonKey, pauseReasons 
           aria-label={`Presença: ${label}`}
           aria-busy={pending || undefined}
           className={cn(
-            "inline-flex h-10 min-w-[132px] items-center gap-2 rounded-lg border border-border-strong bg-surface-muted px-3 text-sm font-medium text-foreground transition-colors hover:border-muted-light/60 data-[state=open]:border-brand",
+            "inline-flex h-10 shrink-0 items-center gap-2 rounded-lg border border-border-strong bg-surface-muted px-3 text-sm font-medium text-foreground transition-colors hover:border-muted-light/60 data-[state=open]:border-brand lg:min-w-[132px]",
             className,
           )}
         >
           <StatusDot tone={PRESENCE_TONE[current.presence]} pulse={current.presence === "online"} />
-          <span className="max-w-[140px] flex-1 truncate text-left">{label}</span>
+          {/* Abaixo de 1024px (iPad em pé) fica só a bolinha da presença; o nome está no aria-label e no menu. */}
+          <span className="hidden max-w-[140px] flex-1 truncate text-left lg:inline">{label}</span>
           <ChevronDown className="size-4 text-muted" aria-hidden />
         </button>
       </DropdownMenuTrigger>

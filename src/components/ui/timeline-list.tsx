@@ -29,8 +29,8 @@ export function TimelineList({ items, emptyText = "Nenhum evento registrado.", c
         const body = (
           <div className="flex min-w-0 flex-1 items-start justify-between gap-3 pb-4">
             <div className="min-w-0">
-              <p className="truncate text-sm font-medium text-foreground">{item.title}</p>
-              {item.subtitle ? <p className="mt-0.5 truncate text-xs text-muted">{item.subtitle}</p> : null}
+              <p className="line-clamp-2 break-words text-sm font-medium text-foreground">{item.title}</p>
+              {item.subtitle ? <p className="mt-0.5 line-clamp-2 break-words text-xs text-muted">{item.subtitle}</p> : null}
             </div>
             {item.date ? <span className="shrink-0 text-right text-xs tabular-nums text-muted">{item.date}</span> : null}
           </div>

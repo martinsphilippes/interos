@@ -23,7 +23,8 @@ export function CommissionSimulator({ rules }: { rules: CommissionRuleView[] }) 
     <div className="flex flex-col gap-3">
       <div className="grid grid-cols-3 gap-2">
         {REVENUE_TYPES.map((t) => (
-          <label key={t} htmlFor={`${id}-${t}`} className="flex flex-col gap-1">
+          // justify-end: campos alinhados embaixo mesmo quando um rótulo quebra em 2 linhas (celular).
+          <label key={t} htmlFor={`${id}-${t}`} className="flex flex-col justify-end gap-1">
             <span className="text-[11px] font-medium uppercase tracking-wide text-muted">{inputLabel[t]}</span>
             <Input id={`${id}-${t}`} type="number" inputMode="decimal" min={0} step="0.01" value={values[t]} onChange={(e) => setValues((v) => ({ ...v, [t]: e.target.value }))} placeholder="0" />
           </label>

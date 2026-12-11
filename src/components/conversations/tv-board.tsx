@@ -27,9 +27,12 @@ export function TvBoard({ data }: { data: CommandCenter }) {
   const sla = k.slaFirstResponsePct;
   return (
     <div className="flex min-h-[calc(100dvh-8rem)] flex-col gap-6">
-      <div className="flex items-center justify-between gap-4">
-        <h1 className="text-3xl font-semibold tracking-tight">Central de Atendimento · agora</h1>
-        <div className="flex items-center gap-3">
+      {/* Relógio e "Tela cheia" descem para a linha de baixo quando não há espaço ao lado do título. */}
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+        <h1 className="min-w-0 flex-[1_1_18rem] text-2xl font-semibold tracking-tight md:text-3xl">
+          Central de <span className="whitespace-nowrap">Atendimento · agora</span>
+        </h1>
+        <div className="flex shrink-0 items-center gap-3">
           <span className="text-lg tabular-nums text-muted" suppressHydrationWarning>
             {new Date(now).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit", timeZone: "America/Sao_Paulo" })}
           </span>

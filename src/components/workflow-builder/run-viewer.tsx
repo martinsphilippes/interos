@@ -6,9 +6,10 @@ import * as React from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Background, BackgroundVariant, Controls, ReactFlow, ReactFlowProvider } from "@xyflow/react";
-import { Ban, CheckCircle2, Clock, ExternalLink, Hourglass, Play, RefreshCw, TriangleAlert, User, Workflow, XCircle } from "lucide-react";
+import { Ban, CheckCircle2, Clock, ExternalLink, GitBranch, Hourglass, Play, RefreshCw, TriangleAlert, User, Workflow, XCircle } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { buttonVariants } from "@/components/ui/button-variants";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -69,6 +70,8 @@ export interface RunViewerAccess {
   start: boolean;
   /** admin.workflows.execucoes.cancelar */
   cancel: boolean;
+  /** admin.workflows.processos.ver: mostra o atalho "Abrir construtor" (ausente = mostra). */
+  builder?: boolean;
 }
 
 const ALL_RUN_ACCESS: RunViewerAccess = { sweep: true, start: true, cancel: true };
@@ -81,6 +84,7 @@ export function RunViewer({ data, access = ALL_RUN_ACCESS }: { data: RunsPageDat
   const counts = data.runs.reduce<Record<ProcessRunStatus, number>>((acc, r) => ({ ...acc, [r.status]: acc[r.status] + 1 }), { em_andamento: 0, concluido: 0, cancelado: 0, erro: 0 });
   const runs = data.runs.filter((r) => filter === "todas" || (filter === "em_andamento" ? r.status === "em_andamento" : r.status !== "em_andamento"));
   const selectedId = data.selected?.run.id;
+  const hasRuns = data.runs.length > 0;
 
   const sweep = () =>
     startSweep(async () => {
@@ -92,7 +96,13 @@ export function RunViewer({ data, access = ALL_RUN_ACCESS }: { data: RunsPageDat
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex flex-wrap items-center justify-end gap-2">
+      {/* Os três botões numa linha só (antes "Abrir construtor" ficava no cabeçalho, desalinhado destes no celular). */}
+      <div className="flex flex-wrap items-center gap-2 sm:justify-end">
+        {access.builder !== false ? (
+          <Link href={`/admin/workflows/processos/${data.definition.id}`} className={buttonVariants({ variant: "outline" })}>
+            <GitBranch /> Abrir construtor
+          </Link>
+        ) : null}
         {access.sweep ? (
           <Button variant="outline" onClick={sweep} loading={sweeping} title="Libera as esperas por horas úteis já vencidas (a varredura periódica faz o mesmo)">
             {sweeping ? null : <RefreshCw />} Verificar esperas
@@ -118,7 +128,8 @@ export function RunViewer({ data, access = ALL_RUN_ACCESS }: { data: RunsPageDat
         ))}
       </div>
 
-      <div className="grid grid-cols-[minmax(0,1fr)] gap-4 xl:grid-cols-[340px_minmax(0,1fr)]">
+      {/* Sem nenhuma execução, só a lista (com o aviso): o painel de detalhe vazio repetia o mesmo bloco abaixo. */}
+      <div className={cn("grid grid-cols-[minmax(0,1fr)] gap-4", hasRuns && "xl:grid-cols-[340px_minmax(0,1fr)]")}>
         <Card className="flex flex-col xl:self-start">
           <CardHeader className="gap-3">
             <CardTitle>Execuções</CardTitle>
@@ -165,13 +176,15 @@ export function RunViewer({ data, access = ALL_RUN_ACCESS }: { data: RunsPageDat
           </CardContent>
         </Card>
 
-        {data.selected ? <RunDetail key={data.selected.run.id + data.selected.run.updatedAt} run={data.selected.run} definition={data.selected.definition} tasks={data.selected.tasks} canCancel={access.cancel} /> : (
+        {data.selected ? (
+          <RunDetail key={data.selected.run.id + data.selected.run.updatedAt} run={data.selected.run} definition={data.selected.definition} tasks={data.selected.tasks} canCancel={access.cancel} />
+        ) : hasRuns ? (
           <Card>
             <CardContent>
               <EmptyState icon={<Workflow />} title="Selecione uma execução" description="O caminho percorrido aparece desenhado sobre o grafo da versão em que a execução começou." />
             </CardContent>
           </Card>
-        )}
+        ) : null}
       </div>
 
       <StartRunDialog open={startOpen} onOpenChange={setStartOpen} definitionId={data.publishedId ?? data.definition.id} clients={data.clients} />

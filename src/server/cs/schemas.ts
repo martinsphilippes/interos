@@ -3,6 +3,7 @@ import { readjustmentSchema } from "@/server/finance/schemas";
 import type { BadgeProps } from "@/components/ui/badge";
 import type { ChurnRecord, HealthScore, Renewal, SuccessPlan } from "@/domain/types";
 import type { HealthLevel } from "@/domain/constants";
+import { formatDecimal } from "@/lib/format";
 
 /**
  * Esquemas (zod), rótulos e funções puras do módulo de Customer Success. Sem dependência de servidor:
@@ -86,10 +87,10 @@ export function explainHealth(health: Pick<HealthScore, "score" | "level" | "fac
   }
   const lost = weak.reduce((s, f) => s + factorLoss(f), 0);
   lines.push(
-    `Score ${health.score} (${HEALTH_LEVEL_LABELS[health.level].toLowerCase()}): ${weak.length === 1 ? "um fator" : `${weak.length} fatores`} abaixo do saudável tiram ${lost.toFixed(1)} ponto(s).`,
+    `Score ${health.score} (${HEALTH_LEVEL_LABELS[health.level].toLowerCase()}): ${weak.length === 1 ? "um fator" : `${weak.length} fatores`} abaixo do saudável tiram ${formatDecimal(lost)} ponto(s).`,
   );
   for (const f of weak.slice(0, 4)) {
-    lines.push(`${f.label} em ${Math.round(f.value)}/100 (peso ${f.weight}%, −${factorLoss(f).toFixed(1)} pts)${f.note ? `: ${f.note}` : "."}`);
+    lines.push(`${f.label} em ${Math.round(f.value)}/100 (peso ${formatDecimal(f.weight)}%, −${formatDecimal(factorLoss(f))} pts)${f.note ? `: ${f.note}` : "."}`);
   }
   return lines;
 }

@@ -122,7 +122,12 @@ export default async function ContractPage({ params }: { params: Params }) {
     <FinanceAccessProvider value={caps}>
       <PageContainer>
         <PageHeader
-          title={`Contrato ${contract.number}`}
+          // O número não quebra no hífen ("CT-2026-" / "0032"): sem espaço ao lado dos botões, desce inteiro.
+          title={
+            <>
+              Contrato <span className="whitespace-nowrap">{contract.number}</span>
+            </>
+          }
           badge={
             <>
               <Badge variant={CONTRACT_STATUS_VARIANT[contract.status]}>
@@ -182,9 +187,9 @@ export default async function ContractPage({ params }: { params: Params }) {
           </p>
         ) : null}
 
-        {/* Resumo */}
-        <Card className="mb-4">
-          <CardContent className="grid grid-cols-2 gap-4 py-4 md:grid-cols-6">
+        {/* Resumo: 6 colunas só com o cartão largo (no iPad em pé os valores encostavam uns nos outros); 3 ou 2 antes. */}
+        <Card className="mb-4 @container">
+          <CardContent className="grid grid-cols-2 gap-4 py-4 @xl:grid-cols-3 @3xl:grid-cols-6">
             <div>
               <p className="label-caps">Mensal</p>
               <p className="text-lg font-semibold tabular-nums" title={hidden ? RESTRICTED_HINT : undefined}>{money(contract.monthlyTotal, hidden)}</p>

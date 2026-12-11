@@ -4,11 +4,27 @@ import { UserChip } from "@/components/ui/user-chip";
 import { HealthIndicator } from "@/components/clients/client-badges";
 import type { HealthLevel } from "@/domain/constants";
 import { HEALTH_LEVEL_LABELS, HEALTH_LEVEL_VARIANT } from "@/server/cs/schemas";
+import { formatNumber } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
 /** Componentes pequenos (sem estado) compartilhados pelas telas de Customer Success. */
 
 export { HealthIndicator };
+
+/** Nota ou média com até uma casa decimal no padrão brasileiro: 8.46 → "8,5"; 8 → "8". */
+export function formatScore(value: number): string {
+  return formatNumber(Math.round(value * 10) / 10);
+}
+
+/**
+ * Registros antigos de textos montados no servidor (motivos de risco, notas e leitura do score) trazem decimais com
+ * ponto ("3.1/10", "média da carteira 1.2 (1.5× a média)", "peso 22.7%", "−12.3 pts", "tiram 12.3 ponto(s)"); o
+ * servidor já gera esses textos com vírgula. Só os números do score viram vírgula: os riscos manuais misturados na
+ * mesma lista são texto digitado ("versão 2.0", "Cláusula 4.2", "192.168.0.1") e ficam como estão.
+ */
+export function decimalComma(text: string): string {
+  return text.replace(/(\d)\.(\d)(?=\/10|×|%| pts| ponto)/g, "$1,$2").replace(/(média da carteira \d+)\.(\d)/g, "$1,$2");
+}
 
 export interface OwnerLite {
   id: string;

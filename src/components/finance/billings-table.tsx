@@ -75,63 +75,94 @@ export function BillingsTable({ rows }: { rows: BillingRow[] }) {
         ))}
       </ul>
       <div className="hidden md:block">
-        <Table className="min-w-[1080px]">
+        {/*
+          Colunas pela largura da lista (container query): sempre à vista cliente, valor, vencimento, status e ações
+          (coluna fixa à direita). Contrato, cobrança/competência e boleto entram quando cabem; antes disso vão em
+          segunda linha (contrato e cobrança embaixo do cliente; boleto e nota embaixo do status).
+        */}
+        <Table stickyEnd={canOperate} wrapperClassName="@container" className="min-w-[600px]">
           <TableHeader>
             <TableRow>
               <TableHead>Cliente</TableHead>
-              <TableHead>Contrato</TableHead>
-              <TableHead>Cobrança</TableHead>
-              <TableHead>Competência</TableHead>
+              <TableHead className="hidden @5xl:table-cell">Contrato</TableHead>
+              <TableHead className="hidden @3xl:table-cell">Cobrança</TableHead>
               <TableHead className="text-right">Valor</TableHead>
               <TableHead>Vencimento</TableHead>
               <TableHead>Status</TableHead>
-              <TableHead>Boleto</TableHead>
-              {canOperate ? <TableHead className="text-right">Ações</TableHead> : null}
+              <TableHead className="hidden @5xl:table-cell">Boleto</TableHead>
+              {canOperate ? (
+                <TableHead sticky="end" className="text-right">
+                  Ações
+                </TableHead>
+              ) : null}
             </TableRow>
           </TableHeader>
           <TableBody>
-            {visible.map((b) => (
-              <TableRow key={b.id} className={cn(b.status === "vencida" && "bg-danger-soft/40 hover:bg-danger-soft/60")}>
-                <TableCell className="max-w-[220px] truncate font-medium">
-                  <ScreenLink href={`/clientes/${b.clientId}?aba=financeiro`} className="hover:text-brand" fallback={b.clientName}>
-                    {b.clientName}
-                  </ScreenLink>
-                </TableCell>
-                <TableCell className="whitespace-nowrap text-sm">
-                  <ScreenLink href={`/financeiro/contratos/${b.contractId}`} className="text-muted hover:text-brand" fallback={<span className="text-muted">{b.contractNumber}</span>}>
-                    {b.contractNumber}
-                  </ScreenLink>
-                </TableCell>
-                <TableCell className="whitespace-nowrap">{billingLabel(b)}</TableCell>
-                <TableCell className="whitespace-nowrap capitalize text-muted">{formatCompetence(b.competence)}</TableCell>
-                <TableCell className="whitespace-nowrap text-right tabular-nums">
-                  {money(b.amount, hidden)}
-                  {!hidden && b.paidAmount !== undefined && b.paidAmount !== b.amount ? <span className="block text-xs text-muted">pago {formatCurrency(b.paidAmount)}</span> : null}
-                </TableCell>
-                <TableCell className="whitespace-nowrap">
-                  <span className={b.status === "vencida" ? "text-danger-fg" : undefined}>{formatDate(b.dueDate)}</span>
-                  <span className="block">
-                    <DueInfo row={b} />
-                  </span>
-                </TableCell>
-                <TableCell>
-                  <Badge variant={BILLING_STATUS_VARIANT[b.status]} size="sm">
-                    {BILLING_STATUS_LABELS[b.status]}
-                  </Badge>
-                </TableCell>
-                <TableCell>
-                  <span className="flex flex-wrap gap-1">
-                    {b.status !== "cancelada" || bankEmissionState(b) === "a_baixar" ? <BoletoBadge billing={b} /> : <span className="text-xs text-muted">—</span>}
-                    <InvoiceBadge billing={b} />
-                  </span>
-                </TableCell>
-                {canOperate ? (
-                  <TableCell className="text-right">
-                    <BillingActions billing={b} />
+            {visible.map((b) => {
+              const overdue = b.status === "vencida";
+              return (
+                <TableRow key={b.id} className={cn(overdue && "bg-danger-soft/40 hover:bg-danger-soft/60")}>
+                  <TableCell className="max-w-[240px] font-medium">
+                    <span className="block truncate">
+                      <ScreenLink href={`/clientes/${b.clientId}?aba=financeiro`} className="hover:text-brand" fallback={b.clientName}>
+                        {b.clientName}
+                      </ScreenLink>
+                    </span>
+                    {/* Contrato com o mesmo link da coluna própria, enquanto ela não cabe. */}
+                    <span className="block truncate text-xs font-normal text-muted @5xl:hidden">
+                      <ScreenLink href={`/financeiro/contratos/${b.contractId}`} className="hover:text-brand" fallback={b.contractNumber}>
+                        {b.contractNumber}
+                      </ScreenLink>
+                    </span>
+                    <span className="block truncate text-xs font-normal text-muted @3xl:hidden">
+                      {billingLabel(b)} · {formatCompetence(b.competence)}
+                    </span>
                   </TableCell>
-                ) : null}
-              </TableRow>
-            ))}
+                  <TableCell className="hidden whitespace-nowrap text-sm @5xl:table-cell">
+                    <ScreenLink href={`/financeiro/contratos/${b.contractId}`} className="text-muted hover:text-brand" fallback={<span className="text-muted">{b.contractNumber}</span>}>
+                      {b.contractNumber}
+                    </ScreenLink>
+                  </TableCell>
+                  <TableCell className="hidden whitespace-nowrap @3xl:table-cell">
+                    {billingLabel(b)}
+                    <span className="block text-xs capitalize text-muted">{formatCompetence(b.competence)}</span>
+                  </TableCell>
+                  <TableCell className="whitespace-nowrap text-right tabular-nums">
+                    {money(b.amount, hidden)}
+                    {!hidden && b.paidAmount !== undefined && b.paidAmount !== b.amount ? <span className="block text-xs text-muted">pago {formatCurrency(b.paidAmount)}</span> : null}
+                  </TableCell>
+                  <TableCell className="whitespace-nowrap">
+                    <span className={overdue ? "text-danger-fg" : undefined}>{formatDate(b.dueDate)}</span>
+                    <span className="block">
+                      <DueInfo row={b} />
+                    </span>
+                  </TableCell>
+                  <TableCell>
+                    <span className="flex flex-col items-start gap-1">
+                      <Badge variant={BILLING_STATUS_VARIANT[b.status]} size="sm">
+                        {BILLING_STATUS_LABELS[b.status]}
+                      </Badge>
+                      <span className="flex flex-wrap gap-1 empty:hidden @5xl:hidden">
+                        <BoletoBadge billing={b} />
+                        <InvoiceBadge billing={b} />
+                      </span>
+                    </span>
+                  </TableCell>
+                  <TableCell className="hidden @5xl:table-cell">
+                    <span className="flex flex-wrap gap-1">
+                      {b.status !== "cancelada" || bankEmissionState(b) === "a_baixar" ? <BoletoBadge billing={b} /> : <span className="text-xs text-muted">—</span>}
+                      <InvoiceBadge billing={b} />
+                    </span>
+                  </TableCell>
+                  {canOperate ? (
+                    // Coluna fixa: fundo opaco com o mesmo tom da linha vencida.
+                    <TableCell sticky="end" className={cn("text-right", overdue && "bg-[color-mix(in_srgb,var(--color-danger)_6%,var(--color-surface))]")}>
+                      <BillingActions billing={b} payButtonClassName="hidden @3xl:inline-flex" />
+                    </TableCell>
+                  ) : null}
+                </TableRow>
+              );
+            })}
           </TableBody>
         </Table>
       </div>

@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { FormField } from "@/components/ui/form-field";
 import { Textarea } from "@/components/ui/textarea";
+import { decimalComma } from "./cs-bits";
 import { useCsAction } from "./use-cs";
 
 /** Escala o risco do cliente ao gestor de CS (notificação crítica + registro na timeline). */
@@ -41,7 +42,7 @@ export function EscalateDialog({ clientId, clientName, reasons }: { clientId: st
               {reasons.length > 0 ? (
                 <ul className="list-disc rounded-md bg-surface-muted p-3 pl-7 text-xs text-muted">
                   {reasons.slice(0, 4).map((r) => (
-                    <li key={r}>{r}</li>
+                    <li key={r}>{decimalComma(r)}</li>
                   ))}
                 </ul>
               ) : null}

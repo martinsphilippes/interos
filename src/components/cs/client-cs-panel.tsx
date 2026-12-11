@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { ActivateButton } from "./activate-button";
 import { CheckpointDialog } from "./checkpoint-dialog";
+import { decimalComma } from "./cs-bits";
 import { RecalculateClientButton } from "./health-actions";
 import { ALL_CS_CAPABILITIES, ALL_CS_LINKS, type CsCapabilities, type CsLinks } from "./access-model";
 
@@ -84,7 +85,7 @@ export function ClientCsPanel({ clientId, clientName, data, capabilities: caps =
             <ul className="flex flex-col gap-1 text-sm">
               {data.explanation.map((line, i) => (
                 <li key={i} className={i === 0 ? "font-medium" : "text-muted"}>
-                  {line}
+                  {decimalComma(line)}
                 </li>
               ))}
             </ul>

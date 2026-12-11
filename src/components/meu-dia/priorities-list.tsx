@@ -9,6 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
 import { PriorityBadge } from "@/components/ui/priority-badge";
+import { ScrollRow } from "@/components/ui/scroll-row";
 import { SlaBadge } from "@/components/ui/sla-badge";
 import { toast } from "@/components/ui/toast";
 import { completeTaskQuick } from "@/server/meu-dia/actions";
@@ -71,15 +72,17 @@ export function PrioritiesList({ items, filter, scope }: PrioritiesListProps) {
 
   return (
     <section id="prioridades" aria-labelledby="prioridades-titulo" className="mb-6 scroll-mt-20">
-      <div className="mb-3 flex flex-col gap-2 md:flex-row md:items-end md:justify-between">
-        <div>
+      {/* Título e filtros dividem a linha só quando todas as etiquetas cabem ao lado; senão as etiquetas descem para
+          a linha de baixo (largura toda) e, se ainda faltar espaço, rolam de lado com a borda esmaecida. */}
+      <div className="mb-3 flex flex-wrap items-end justify-between gap-x-4 gap-y-2">
+        <div className="min-w-0 flex-[1_1_18rem]">
           <h2 id="prioridades-titulo" className="flex items-center gap-2 text-base font-semibold leading-tight tracking-tight text-foreground">
             Prioridades de hoje
             <span className="rounded-full bg-surface-hover px-2 py-0.5 text-xs font-medium tabular-nums text-muted">{filtered.length}</span>
           </h2>
           <p className="mt-0.5 text-sm text-muted">Ordenadas por urgência, prazo, impacto e prioridade. Conclua tarefas direto daqui.</p>
         </div>
-        <div className="-mx-4 flex gap-1.5 overflow-x-auto px-4 scrollbar-none md:mx-0 md:px-0" role="group" aria-label="Filtrar prioridades">
+        <ScrollRow className="-mx-4 max-w-[calc(100%+2rem)] gap-1.5 px-4 md:mx-0 md:max-w-full md:px-0" role="group" aria-label="Filtrar prioridades">
           {PRIORITY_FILTERS.map((f) => {
             const active = f === filter;
             return (
@@ -98,7 +101,7 @@ export function PrioritiesList({ items, filter, scope }: PrioritiesListProps) {
               </Link>
             );
           })}
-        </div>
+        </ScrollRow>
       </div>
 
       <Card>

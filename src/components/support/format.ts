@@ -44,3 +44,29 @@ export function csatTone(value: number | undefined, target: number): "success" |
   if (value >= target - 1) return "warning";
   return "danger";
 }
+
+export interface ArticleTag {
+  kind: "produto" | "modulo" | "categoria";
+  label: string;
+  variant: "info" | "muted" | "secondary" | "outline";
+}
+
+/**
+ * Etiquetas do artigo da base (produto ou "Geral", módulo e categoria) sem repetir o mesmo texto: quando módulo e
+ * categoria têm o nome do produto, o cartão mostrava "TEF TEF TEF"; agora mostra "TEF" uma vez.
+ */
+export function articleTags(a: { productName?: string | null; module?: string | null; category?: string | null }): ArticleTag[] {
+  const out: ArticleTag[] = [];
+  const seen = new Set<string>();
+  const add = (kind: ArticleTag["kind"], label: string | null | undefined, variant: ArticleTag["variant"]) => {
+    const text = label?.trim();
+    const key = text?.toLocaleLowerCase("pt-BR");
+    if (!text || !key || seen.has(key)) return;
+    seen.add(key);
+    out.push({ kind, label: text, variant });
+  };
+  add("produto", a.productName || "Geral", a.productName ? "info" : "muted");
+  add("modulo", a.module, "secondary");
+  add("categoria", a.category, "outline");
+  return out;
+}

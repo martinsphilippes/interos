@@ -4,6 +4,8 @@ import { notFound } from "next/navigation";
 import { Building2, Calculator, Database, Info, Network, User as UserIcon, Users } from "lucide-react";
 import { can, canSeeHref, getCurrentUser, requireScreen } from "@/server/auth/session";
 import { resolveDataScope, type DataScope } from "@/server/auth/scope";
+import { getById, ORG_ID } from "@/server/db";
+import { COLLECTIONS, type Organization } from "@/domain/types";
 import { getKpiDrilldown, listKpiDefinitions, parsePeriod, periodOptions } from "@/server/kpis/queries";
 import { isDepartmentKey } from "@/server/kpis/engine";
 import { DIRECTION_LABELS, SCOPE_LABELS, UNIT_LABELS, departmentLabel, formatKpiValue, kpiHref, type KpiScope } from "@/server/kpis/schemas";
@@ -76,7 +78,11 @@ export default async function KpiDrilldownPage({ params, searchParams }: { param
   if (scope === "empresa") scopeId = undefined;
 
   const withBreakdown = can(user, "performance.indicadores.detalhamento.ver");
-  const data = await getKpiDrilldown(kpiKey, period, scope, scopeId, { withBreakdown });
+  // Escopo empresa: a etiqueta mostra o nome da empresa (antes saía "Empresa: Empresa").
+  const [data, organization] = await Promise.all([
+    getKpiDrilldown(kpiKey, period, scope, scopeId, { withBreakdown }),
+    scope === "empresa" ? getById<Organization>(COLLECTIONS.organizations, ORG_ID) : Promise.resolve(null),
+  ]);
   if (!data) notFound();
   const { result, history, subjectName, userNames } = data;
   // Quebra só com o que cabe no escopo (padrão da seção: gestores, escopo empresa = tudo).
@@ -88,6 +94,7 @@ export default async function KpiDrilldownPage({ params, searchParams }: { param
   const fmt = (v: number | null | undefined) => formatKpiValue(v, kpi.unit, suffix);
 
   const scopeIcon = scope === "empresa" ? <Building2 /> : scope === "departamento" ? <Network /> : <UserIcon />;
+  const scopeText = scope === "empresa" ? (organization?.name ? `${SCOPE_LABELS.empresa}: ${organization.name}` : "Empresa inteira") : `${SCOPE_LABELS[scope]}: ${subjectName}`;
 
   return (
     <PageContainer>
@@ -100,7 +107,7 @@ export default async function KpiDrilldownPage({ params, searchParams }: { param
       >
         <div className="flex flex-wrap items-center gap-2 text-sm">
           <Badge variant="outline" size="md" className="[&_svg]:size-3.5">
-            {scopeIcon} {SCOPE_LABELS[scope]}: {subjectName}
+            {scopeIcon} {scopeText}
           </Badge>
           {scope !== "empresa" && companyWide ? (
             <Link href={kpiHref(kpiKey, period, "empresa")} className="inline-flex min-h-[44px] items-center text-sm text-brand hover:underline md:min-h-0">

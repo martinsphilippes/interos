@@ -5,7 +5,7 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Pencil, Plus, Truck } from "lucide-react";
 import type { Supplier } from "@/domain/types";
 import { saveSupplierAction, setSupplierActiveAction } from "@/server/commissions/actions";
-import { formatDocument } from "@/lib/format";
+import { formatDocument, formatPhone } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -57,7 +57,9 @@ export function SuppliersWorkspace({ rows, selectedId, can }: { rows: SupplierRo
   return (
     <>
       <div className="mb-4 flex justify-end">{can.create ? <Button className="h-11 md:h-9" onClick={() => setEditing("new")}><Plus /> Novo fornecedor</Button> : null}</div>
-      <div className="grid grid-cols-[minmax(0,1fr)] gap-4 xl:grid-cols-[minmax(0,1fr)_400px]">
+      {/* A coluna do painel só existe com um fornecedor aberto: sem ele, a lista usa a largura toda (antes ficava
+          espremida ao lado de uma coluna vazia de 400px no computador). */}
+      <div className={cn("grid grid-cols-[minmax(0,1fr)] gap-4", selected && "xl:grid-cols-[minmax(0,1fr)_400px]")}>
         <Card className="min-w-0 overflow-hidden">
           <CardHeader className="flex-row items-center justify-between gap-3">
             <CardTitle>Fornecedores</CardTitle>
@@ -85,14 +87,19 @@ export function SuppliersWorkspace({ rows, selectedId, can }: { rows: SupplierRo
                 ))}
               </ul>
               <div className="hidden md:block">
-                <Table className="min-w-[720px]">
+                {/*
+                  Colunas pela largura da lista (container query): com o painel do fornecedor aberto a lista tem
+                  ≈700px até no computador. Categoria e total pago ganham coluna quando cabem (antes disso, embaixo
+                  do nome e do valor em aberto). Telefone e CPF/CNPJ não quebram no meio.
+                */}
+                <Table wrapperClassName="@container" className="min-w-[600px]">
                   <TableHeader>
                     <TableRow>
                       <TableHead>Fornecedor</TableHead>
-                      <TableHead>Categoria</TableHead>
+                      <TableHead className="hidden @3xl:table-cell">Categoria</TableHead>
                       <TableHead>Contato</TableHead>
                       <TableHead className="text-right">Em aberto</TableHead>
-                      <TableHead className="text-right">Pago</TableHead>
+                      <TableHead className="hidden text-right @3xl:table-cell">Pago</TableHead>
                       <TableHead>Situação</TableHead>
                     </TableRow>
                   </TableHeader>
@@ -101,14 +108,25 @@ export function SuppliersWorkspace({ rows, selectedId, can }: { rows: SupplierRo
                       <TableRow key={r.id} clickable selected={r.id === selectedId} className="cursor-pointer" onClick={() => select(r.id)} data-supplier={r.name}>
                         <TableCell className="font-medium">
                           {r.name}
-                          {r.document ? <span className="block text-xs font-normal text-muted">{formatDocument(r.document)}</span> : null}
+                          {r.document ? <span className="block whitespace-nowrap text-xs font-normal text-muted">{formatDocument(r.document)}</span> : null}
+                          <span className="block text-xs font-normal text-muted @3xl:hidden">{r.category ?? "Sem categoria"}</span>
                         </TableCell>
-                        <TableCell className="text-sm">{r.category ?? <span className="text-muted">—</span>}</TableCell>
-                        <TableCell className="text-sm text-muted">{[r.email, r.phone].filter(Boolean).join(" · ") || "—"}</TableCell>
+                        <TableCell className="hidden text-sm @3xl:table-cell">{r.category ?? <span className="text-muted">—</span>}</TableCell>
+                        <TableCell className="text-sm text-muted">
+                          {r.email || r.phone ? (
+                            <>
+                              {r.email ? <span className="block [overflow-wrap:anywhere]">{r.email}</span> : null}
+                              {r.phone ? <span className="block whitespace-nowrap">{formatPhone(r.phone)}</span> : null}
+                            </>
+                          ) : (
+                            "—"
+                          )}
+                        </TableCell>
                         <TableCell className="whitespace-nowrap text-right tabular-nums">
                           {money(r.openAmount)} <span className="text-xs text-muted">({r.openCount})</span>
+                          <span className="block text-xs text-muted @3xl:hidden">pago {money(r.paidAmount)}</span>
                         </TableCell>
-                        <TableCell className="whitespace-nowrap text-right tabular-nums">{money(r.paidAmount)}</TableCell>
+                        <TableCell className="hidden whitespace-nowrap text-right tabular-nums @3xl:table-cell">{money(r.paidAmount)}</TableCell>
                         <TableCell>
                           <Badge variant={r.active !== false ? "success" : "muted"} size="sm">
                             {r.active !== false ? "Ativo" : "Inativo"}
@@ -144,7 +162,7 @@ export function SuppliersWorkspace({ rows, selectedId, can }: { rows: SupplierRo
                   items={[
                     { label: "CPF/CNPJ", value: selected.document ? formatDocument(selected.document) : "—" },
                     { label: "E-mail", value: selected.email ?? "—" },
-                    { label: "Telefone", value: selected.phone ?? "—" },
+                    { label: "Telefone", value: selected.phone ? <span className="whitespace-nowrap">{formatPhone(selected.phone)}</span> : "—" },
                     { label: "Chave PIX", value: selected.pixKey ?? "—" },
                     { label: "Banco", value: selected.bank?.banco ? `${selected.bank.banco}${selected.bank.agencia ? ` · ag. ${selected.bank.agencia}` : ""}${selected.bank.conta ? ` · conta ${selected.bank.conta}` : ""}` : "—" },
                     { label: "Categoria", value: selected.category ?? "—" },

@@ -14,6 +14,7 @@ import { formatNumber } from "@/lib/format";
 import { PageContainer } from "@/components/layout/page-container";
 import { PageHeader } from "@/components/ui/page-header";
 import { Badge } from "@/components/ui/badge";
+import { KpiStrip } from "@/components/ui/kpi-strip";
 import { StatCard } from "@/components/ui/stat-card";
 import { NewUserDialog } from "@/components/admin/new-user-dialog";
 import { UserDrawer, type UserAbilities, type UserAccessData } from "@/components/admin/user-drawer";
@@ -136,12 +137,13 @@ export default async function UsuariosPage({ searchParams }: { searchParams: Sea
       )}
       <UsersPageTabs current={tab} visible={visibleTabs} />
 
-      <div className="mb-5 grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+      <KpiStrip columns={4}>
         <StatCard label="Ativos" value={formatNumber(active)} icon={<UserCheck />} tone="success" href="/admin/usuarios?ativo=1" hint={`${formatNumber(users.length)} no total`} compact />
         <StatCard label="Inativos" value={formatNumber(inactive)} icon={<UserX />} tone={inactive > 0 ? "warning" : "neutral"} href="/admin/usuarios?ativo=0" compact />
-        <StatCard label="Administradores" value={formatNumber(admins)} icon={<ShieldCheck />} tone={admins === 0 ? "danger" : "info"} href="/admin/usuarios?papel=admin&ativo=1" compact />
+        {/* Hífen opcional (\u00AD): com 4 cards por linha no iPad em pé a palavra não cabia ao lado do ícone. */}
+        <StatCard label={"Adminis\u00ADtradores"} value={formatNumber(admins)} icon={<ShieldCheck />} tone={admins === 0 ? "danger" : "info"} href="/admin/usuarios?papel=admin&ativo=1" compact />
         <StatCard label="Gestores" value={formatNumber(managers)} icon={<Users />} tone="neutral" href="/admin/usuarios?papel=gestor&ativo=1" compact />
-      </div>
+      </KpiStrip>
 
       <Suspense fallback={null}>
         <UsersTable users={users} departments={departments} currentUserId={user.id} />

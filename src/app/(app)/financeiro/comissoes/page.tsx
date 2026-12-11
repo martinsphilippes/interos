@@ -103,7 +103,7 @@ export default async function CommissionsPage({ searchParams }: { searchParams: 
         <StatCard label="A pagar (título gerado)" value={formatCurrency(kpis.titulo_gerado.amount)} icon={<FileText />} tone="secondary" hint={hint("titulo_gerado")} href={statusHref("titulo_gerado")} compact />
         <StatCard label="Pagas" value={formatCurrency(kpis.paga.amount)} icon={<CircleDollarSign />} tone="success" hint={hint("paga")} href={statusHref("paga")} compact />
         <StatCard label="Bloqueadas" value={formatCurrency(kpis.bloqueada.amount)} icon={<Lock />} tone="danger" hint={hint("bloqueada")} href={statusHref("bloqueada")} compact />
-        <StatCard label="Canceladas/estornadas" value={formatCurrency(kpis.void.amount)} icon={<Ban />} tone="neutral" hint={hint("void")} href={statusHref("cancelada")} compact />
+        <StatCard label="Canceladas / estornadas" value={formatCurrency(kpis.void.amount)} icon={<Ban />} tone="neutral" hint={hint("void")} href={statusHref("cancelada")} compact />
       </KpiStrip>
 
       <FinanceFilters
