@@ -409,7 +409,10 @@ operação.
   - linha digitável e código de barras gravados que não conferem entre si, ou com o contrato de cobrança de agora
     (agência, conta ou carteira trocadas depois da emissão), ou Pix com CRC ou valor errado: não gera, com a diferença;
   - cliente sem nome no cadastro: não gera;
-  - boleto sem Pix (o banco não devolveu o copia e cola): o PDF sai sem o bloco do Pix e vale pelo código de barras.
+  - boleto sem Pix (o banco não devolveu o copia e cola): o PDF sai sem o bloco do Pix e vale pelo código de barras;
+  - boleto vencido: o PDF sai igual — o banco aceita o pagamento com multa e juros até a baixa automática ("Não
+    receber após N dias"); depois dela o banco recusa. [PROPOSTA] na 2b-2d-2, não gerar nem mandar ao cliente o PDF do
+    boleto vencido há mais de N dias (a cobrança precisa de um boleto novo).
 
 ## 6. Fluxo do usuário
 
