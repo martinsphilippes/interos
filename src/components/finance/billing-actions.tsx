@@ -3,13 +3,13 @@
 import * as React from "react";
 import { Ban, CircleDollarSign, FileDown, FileText, FileWarning, FileX, Landmark, Link2, Mail, MessageCircle, MoreHorizontal, Phone, Receipt, RotateCcw, SearchCheck, Send, Undo2 } from "lucide-react";
 import type { Billing } from "@/domain/types";
-import { BANK_EMISSION_LABELS, bankEmissionState, type BankEmissionState } from "@/domain/billing-emission";
+import { BANK_EMISSION_LABELS, bankEmissionState, writtenOffBoleto, type BankEmissionState } from "@/domain/billing-emission";
 import { hasPrintableBoleto } from "@/domain/boleto-print";
 import { templateUsesBoletoLink, templateUsesPortalLink } from "@/domain/portal";
 import { cancelBillingAction, checkBankPaymentAction, getBillingContactAction, registerBillingCallAction, registerBoletoAction, registerPaymentAction, reversePaymentAction, sendBillingMessageAction } from "@/server/finance/actions";
 import type { BillingChannelResult, BillingContactInfo } from "@/server/finance/service";
 import { BOLETO_FILTER_LABELS, boletoState, PAYMENT_METHOD_LABELS, PAYMENT_METHODS, type BoletoFilter } from "@/server/finance/schemas";
-import { dateKey, formatCurrency, formatDate, formatPhone } from "@/lib/format";
+import { dateKey, formatCurrency, formatDate, formatDateKey, formatPhone } from "@/lib/format";
 import { BILLING_TYPE_LABELS } from "@/components/clients/labels";
 import { mailtoHref } from "@/components/clients/contact-links";
 import { Badge } from "@/components/ui/badge";
@@ -29,8 +29,8 @@ import { useFinanceAccess } from "./finance-access";
 import { money, RESTRICTED_CODE } from "./values";
 import { BankEmissionDialog, type BankEmissionMode } from "./bank-emission-dialog";
 
-/** Campos da emissão no banco (2b-2c) que o badge e o menu usam. */
-type EmissionFields = "emissionClaimedAt" | "emissionError" | "emissionErrorAt" | "emissionUncertain" | "emissionUncertainAt" | "emissionProblems" | "emissionWarnings";
+/** Campos da emissão no banco (2b-2c) e do boleto baixado pelo banco (2b-2d-3) que o badge e o menu usam. */
+type EmissionFields = "emissionClaimedAt" | "emissionError" | "emissionErrorAt" | "emissionUncertain" | "emissionUncertainAt" | "emissionProblems" | "emissionWarnings" | "writtenOffBoletos";
 
 export type BillingLite = Pick<Billing, "id" | "type" | "installment" | "amount" | "dueDate" | "status"> &
   Partial<Pick<Billing, "boleto" | "pix" | "paymentUrl" | "externalId" | "provider" | "chargeStatus" | "paidAt" | "paidAmount" | EmissionFields>> & { clientName?: string };
@@ -40,7 +40,15 @@ export function billingLabel(b: Pick<Billing, "type" | "installment">): string {
 }
 
 const BOLETO_VARIANT: Record<BoletoFilter, "muted" | "info" | "success"> = { sem_boleto: "muted", emitido: "info", pago: "success" };
-const BANK_VARIANT: Record<BankEmissionState, "muted" | "info" | "warning" | "danger"> = { agendada: "muted", emitindo: "info", recusada: "warning", em_duvida: "danger", a_conferir: "warning", a_baixar: "danger" };
+const BANK_VARIANT: Record<BankEmissionState, "muted" | "info" | "warning" | "danger"> = {
+  agendada: "muted",
+  emitindo: "info",
+  recusada: "warning",
+  em_duvida: "danger",
+  a_conferir: "warning",
+  a_baixar: "danger",
+  baixado_pelo_banco: "warning",
+};
 const BANK_HINT: Record<BankEmissionState, string> = {
   agendada: "O INTEROS registra o boleto no banco automaticamente antes do vencimento",
   emitindo: "O boleto está sendo registrado no banco agora",
@@ -48,6 +56,8 @@ const BANK_HINT: Record<BankEmissionState, string> = {
   em_duvida: "Não se sabe se o boleto foi registrado: confira no Net Empresa (menu da cobrança)",
   a_conferir: "O banco registrou o boleto, mas há diferenças a conferir antes de enviar ao cliente: «Resolver boleto a conferir» (menu da cobrança)",
   a_baixar: "A cobrança foi cancelada ou paga enquanto o boleto era registrado: o cliente ainda pode pagá-lo — «Baixar boleto no banco» (menu da cobrança)",
+  baixado_pelo_banco:
+    "O banco baixou o boleto (o prazo para pagar terminou ou houve outra baixa) e ele saiu da cobrança: o cliente não pode mais pagá-lo e o portal mostra «Solicitar 2ª via». Registre um boleto novo ou combine o pagamento",
 };
 
 /**
@@ -62,7 +72,15 @@ export function BoletoBadge({ billing, size = "sm" }: { billing: Pick<Billing, "
   if (!access.billings.boletoView) return null;
   if (billing.status === "cancelada" && bank !== "a_baixar") return null;
   if (bank) {
-    const detail = bank === "recusada" || bank === "em_duvida" ? billing.emissionError : bank === "a_conferir" || bank === "a_baixar" ? billing.emissionProblems?.join(" · ") : undefined;
+    const off = bank === "baixado_pelo_banco" ? writtenOffBoleto(billing) : undefined;
+    const detail =
+      bank === "recusada" || bank === "em_duvida"
+        ? billing.emissionError
+        : bank === "a_conferir" || bank === "a_baixar"
+          ? billing.emissionProblems?.join(" · ")
+          : off
+            ? [`nosso número ${off.externalId}`, off.bankStatus, off.paymentDeadline ? `prazo para pagar até ${formatDateKey(off.paymentDeadline)}` : null].filter(Boolean).join(" · ")
+            : undefined;
     return (
       <Badge variant={BANK_VARIANT[bank]} size={size} title={detail ? `${BANK_HINT[bank]} · ${detail}` : BANK_HINT[bank]}>
         {BANK_EMISSION_LABELS[bank]}

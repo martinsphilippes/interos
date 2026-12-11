@@ -268,6 +268,13 @@ export async function createTask(input: unknown): Promise<ActionResult<{ id: str
   `financeiro.cobrancas.boleto.conferir`, capacidade `bankCheck` só com o provedor conectado): `checkBankPayment`
   consulta uma cobrança na hora e, se paga, aplica o mesmo `applyBankPayment` em nome de quem clicou; senão devolve a
   situação no banco sem mudar nada. `useFinanceAction.run` aceita o tom do aviso (sucesso, informação ou atenção).
+  Boleto baixado pelo banco (2b-2d-3, RN14): a varredura também consulta o boleto vencido enquanto a data-limite para
+  pagamento não é conhecida ou depois dela (`needsWriteOffCheck`; vencimento mais antigo primeiro); baixado →
+  `dropWrittenOffBoleto` (transação: o boleto sai da cobrança em aberto para `writtenOffBoletos`, `chargeStatus`
+  "aguardando_emissao_manual", evento `billing.updated` e aviso ao Financeiro uma vez) — sem boleto, mensagens, régua,
+  PDF e portal já não o levam; em aberto → `rememberPaymentDeadline` grava `boleto.paymentDeadline`. O «Conferir
+  pagamento» faz o mesmo na hora (tipo `boleto_baixado`). `byExternalId` inclui os nossos números do histórico: um
+  pagamento atrasado do boleto que saiu ainda acha a cobrança.
 - **Estorno (D22)**: `reversePayment({ billingId, reason })` (requireFinanceOperator, motivo obrigatório): cobrança
   paga volta a `aberta`/`vencida` pela data, `paidAt/paidAmount` limpos e guardados em `reversedPayments[]`, evento
   `payment.reversed` com `changes`. Handler (`src/server/commissions/reversal.ts`): comissão elegível/com título que
@@ -1054,15 +1061,17 @@ módulo e `script-imports.test.ts` (serviços usados pelo seed/scripts não pode
   tipo, parcela, competência, valor, vencimento, situação (aberta vencida = vencida, sem gravar) e pago em; linha
   digitável/PDF/link de pagamento/PIX **só quando existem** na cobrança. Nenhum id interno sai (chaves posicionais
   `c1`/`b1`). Sem boleto: botão "Solicitar 2ª via pelo WhatsApp" (wa.me do setting opcional
-  `cobranca_canais.whatsappCobranca`); sem número configurado, só um texto (nenhum botão sem ação). A página só lê com
+  `cobranca_canais.whatsappCobranca`); sem número configurado, só um texto (nenhum botão sem ação). Se o banco baixou o
+  boleto da cobrança (Bradesco 2b-2d-3, `writtenOffBoleto`), `boletoWrittenOff` leva a explicação ("O prazo para pagar
+  … terminou em dd/mm/aaaa" quando a data-limite já tinha passado na baixa; senão, "foi cancelado no banco"). A página só lê com
   `list/getById` (não usa `listBillingsSwept`, que grava vencidas).
 - **PDF do boleto emitido pelo INTEROS (Bradesco 2b-2d-2a)**: a cobrança em aberto/vencida com `hasPrintableBoleto` e
   sem PDF anexado leva `boletoRef` = nosso número (11 dígitos, impresso no boleto — não é id interno) e a página mostra
   «Abrir boleto (PDF)» para `portalBoletoPath(token, nossoNumero)` = `/portal/[token]/boleto/[nossoNumero]`. A rota
   (`portalBoletoPdf`): formato do token e do nosso número → link usável (sem registrar acesso) → cliente existe → a
   cobrança do cliente com aquele nosso número e boleto imprimível → `billingBoletoPdf` (import dinâmico: pdfkit fora da
-  página). Inválido → 404 genérico; o link vale e o boleto não (pago, cancelado, substituído, a conferir, de outro
-  cliente) → 303 para a página do portal; PDF que não sai (contrato de cobrança incompleto, conferência, nosso número
+  página). Inválido → 404 genérico; o link vale e o boleto não (pago, cancelado, substituído, a conferir, baixado pelo
+  banco, de outro cliente) → 303 para a página do portal; PDF que não sai (contrato de cobrança incompleto, conferência, nosso número
   repetido) → 503 com aviso ao cliente e o motivo só em `console.error`, sem o token. O nosso número (e não a chave
   posicional `b1`, que muda quando outra cobrança é paga) deixa o link estável para as mensagens (2b-2d-2b). Isenção
   justificada no catálogo (`EXEMPTIONS`).

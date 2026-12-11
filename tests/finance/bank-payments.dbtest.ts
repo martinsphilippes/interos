@@ -12,6 +12,9 @@
  * Boleto a conferir (2b-2c-2d-2): «Conferir de novo» libera o boleto que passou (e dá a baixa do pago); «Baixar no
  * banco» tira o boleto da cobrança em aberto, que espera «Emitir no banco» (D-c), e tira a marca do boleto "a baixar"
  * da cobrança cancelada ou paga no meio da emissão.
+ * Boleto baixado pelo banco (2b-2d-3): a conciliação consulta o boleto vencido (data-limite desconhecida ou passada) e,
+ * baixado no banco, ele sai da cobrança em aberto (histórico, evento, selo); ainda em aberto, a data-limite fica
+ * guardada; o pagamento atrasado do boleto que saiu ainda acha a cobrança; «Conferir pagamento» faz o mesmo na hora.
  *
  * Isolamento: provedor com nome próprio ("fakepay"), nossos números e registros com prefixo próprio, apagados no fim.
  */
@@ -83,10 +86,10 @@ const { COLLECTIONS } = await import("@/domain/types");
 const { addDaysKey } = await import("@/domain/readjustment");
 const { adoptBankBoletoAndCheck, checkBankPayment, recheckBankBoletoAndCheck, reconcileBankPayments } = await import("@/server/finance/bank-payments");
 const { writeOffBankBoleto } = await import("@/server/finance/bank-emission");
-const { EMISSION_IN_PROGRESS, bankEmissionState, emissionBlocker } = await import("@/domain/billing-emission");
+const { EMISSION_IN_PROGRESS, bankEmissionState, emissionBlocker, writtenOffBoleto } = await import("@/domain/billing-emission");
 const { cancelBilling, cancelContract, paymentEventDocId, registerPayment } = await import("@/server/finance/service");
 const { rebuildFutureBillings } = await import("@/server/finance/amendments");
-const { dueIso, todayKey } = await import("@/server/finance/billing");
+const { SYSTEM_ACTOR, dueIso, todayKey } = await import("@/server/finance/billing");
 
 const RUN = `bp${Date.now().toString(36)}`;
 const ACTOR_ID = `${RUN}_fin`;
@@ -368,7 +371,7 @@ describe("«Conferir pagamento no banco» (2b-2c-2b)", () => {
     expect((await notes(b.id)).map((n) => n.title)).toEqual([`Valor pago diferente do boleto: Mensalidade ${b.installment} · CT-${RUN}`]);
   });
 
-  it("sem pagamento: diz o que o banco respondeu e não muda a cobrança", async () => {
+  it("sem pagamento: diz o que o banco respondeu e não muda a cobrança (boleto baixado no banco: 2b-2d-3, no fim do arquivo)", async () => {
     const b = await billing();
     fake.details.set(b.id, { status: "pendente", providerStatus: "A VENCER / VENCIDO" });
     expect(await checkBankPayment(b.id, USER)).toEqual({
@@ -376,16 +379,11 @@ describe("«Conferir pagamento no banco» (2b-2c-2b)", () => {
       message: "O banco ainda não confirma o pagamento deste boleto (situação no banco: A VENCER / VENCIDO). Se o cliente pagou há pouco, confira de novo amanhã.",
       providerStatus: "A VENCER / VENCIDO",
     });
-    fake.details.set(b.id, { status: "cancelado", providerStatus: "BAIXADO CONFORME SEU PEDIDO" });
-    expect(await checkBankPayment(b.id, USER)).toMatchObject({
-      kind: "baixado_no_banco",
-      message: "O boleto está baixado no banco (situação no banco: BAIXADO CONFORME SEU PEDIDO) e não recebe mais pagamento. Se o cliente pagou de outro jeito, use «Registrar pagamento».",
-    });
     fake.details.set(b.id, { status: "desconhecido", providerStatus: "PROTESTADO" });
     expect(await checkBankPayment(b.id, USER)).toMatchObject({ kind: "verificar", message: "O banco informou uma situação que o INTEROS não sabe ler (situação no banco: PROTESTADO): confira o boleto no Net Empresa." });
-    expect(await load(b.id)).toMatchObject({ status: "aberta", chargeStatus: "pendente" });
+    expect(await load(b.id)).toMatchObject({ status: "aberta", chargeStatus: "pendente", externalId: b.externalId });
     expect(await paymentEvents(b.id)).toEqual([]);
-    expect(fake.consulted.filter((id) => id === b.id)).toHaveLength(3);
+    expect(fake.consulted.filter((id) => id === b.id)).toHaveLength(2);
   });
 
   it("cobrança cancelada que o banco diz paga (D-b): continua cancelada; o aviso sai uma vez", async () => {
@@ -890,5 +888,135 @@ describe("Boleto a conferir: «Conferir de novo» e «Baixar no banco» (2b-2c-2
     const paidByHand = await load(byHand.id);
     expect(paidByHand).toMatchObject({ status: "paga", paymentSource: "manual", emissionProblems: [PROBLEM] });
     expect(bankEmissionState(paidByHand)).toBe("a_baixar");
+  });
+});
+
+describe("Boleto baixado pelo banco (2b-2d-3)", () => {
+  const USER = { id: `${RUN}_user4`, name: "Fulana do Financeiro" };
+  const br = (key: string) => key.split("-").reverse().join("/");
+  const flat = (text: unknown) => String(text).replace(/\s/g, " ");
+  const eventsOf = async (billingId: string, type: string) =>
+    ((await docdb.sql()`select data from interos.events where data->>'entityId' = ${billingId} and data->>'type' = ${type}`) as unknown as { data: Record<string, unknown> }[]).map((r) => r.data);
+  const DECURSO = "BAIXADO POR DECURSO DE PRAZO";
+  const overdue = (dueInDays: number, patch: Partial<Billing> = {}) => billing({ status: "vencida", chargeStatus: "vencido", ...patch }, { dueInDays, emittedDaysAgo: 20 - dueInDays });
+  const OVERDUE_NEXT =
+    "Para cobrar: o vencimento já passou (o banco não registra boleto vencido): combine o pagamento com o cliente ou emita um boleto novo no Net Empresa e use «Registrar boleto».";
+
+  it("a conciliação consulta o boleto vencido; baixado no banco, ele sai da cobrança (histórico, evento, selo) e não é consultado de novo", async () => {
+    const b = await overdue(-25);
+    fake.details.set(b.id, { status: "cancelado", providerStatus: DECURSO, paymentDeadline: day(-4), writtenOffAt: day(-3) });
+    const r = await reconcileBankPayments(new Date());
+    expect(fake.consulted).toContain(b.id);
+    expect(r).toMatchObject({ writtenOff: 1, paid: 0, errors: [] });
+
+    const after = await load(b.id);
+    expect(after).toMatchObject({
+      status: "vencida",
+      chargeStatus: "aguardando_emissao_manual",
+      writtenOffBoletos: [{ provider: "fakepay", externalId: b.externalId, bankStatus: DECURSO, writtenOffAt: day(-3), paymentDeadline: day(-4), removedAt: expect.any(String) }],
+    });
+    for (const k of ["provider", "externalId", "boleto", "pix", "paymentUrl"] as const) expect(after[k]).toBeUndefined();
+    expect(bankEmissionState(after)).toBe("baixado_pelo_banco");
+    expect(writtenOffBoleto(after)).toMatchObject({ externalId: b.externalId });
+
+    const events = await eventsOf(b.id, "billing.updated");
+    expect(events).toEqual([
+      expect.objectContaining({
+        actorId: SYSTEM_ACTOR.id,
+        title: `Boleto baixado pelo banco: Mensalidade ${b.installment} do contrato CT-${RUN}`,
+        payload: expect.objectContaining({ emission: "baixado_pelo_banco", externalId: b.externalId, bankStatus: DECURSO, writtenOffAt: day(-3), paymentDeadline: day(-4) }),
+      }),
+    ]);
+    expect(flat(events[0].description)).toBe(
+      `O banco baixou o boleto desta cobrança (nosso número ${b.externalId}; situação no banco: ${DECURSO}, prazo para pagar até ${br(day(-4))}) e o cliente não pode mais pagá-lo. O boleto saiu da cobrança: o INTEROS não o envia mais e o Portal do Cliente mostra «Solicitar 2ª via». ${OVERDUE_NEXT}`,
+    );
+
+    // A rodada seguinte não consulta de novo nem repete o evento (nem o aviso).
+    fake.consulted = [];
+    const again = await reconcileBankPayments(new Date());
+    expect(fake.consulted).not.toContain(b.id);
+    expect(again.writtenOff).toBe(0);
+    expect(await eventsOf(b.id, "billing.updated")).toHaveLength(1);
+  });
+
+  it("boleto vencido ainda em aberto no banco: a data-limite fica guardada e ele só volta a ser consultado depois dela", async () => {
+    const b = await overdue(-5);
+    fake.details.set(b.id, { status: "pendente", providerStatus: "A VENCER / VENCIDO", paymentDeadline: day(16) });
+    expect(await reconcileBankPayments(new Date())).toMatchObject({ writtenOff: 0, errors: [] });
+    expect(fake.consulted).toContain(b.id);
+    expect(await load(b.id)).toMatchObject({ chargeStatus: "vencido", externalId: b.externalId, boleto: { nossoNumero: b.externalId, paymentDeadline: day(16) } });
+
+    fake.consulted = [];
+    await reconcileBankPayments(new Date());
+    expect(fake.consulted).not.toContain(b.id);
+
+    // Data-limite que já passou: consultado de novo; baixado → sai, com a data-limite guardada.
+    const late = await overdue(-30, { boleto: { nossoNumero: nosso(seq + 1), linhaDigitavel: "23793.38128 x", banco: "Bradesco", emitidoEm: dueIso(day(-33)), paymentDeadline: day(-1) } });
+    fake.details.set(late.id, { status: "cancelado", providerStatus: DECURSO });
+    const r = await reconcileBankPayments(new Date());
+    expect(fake.consulted).toContain(late.id);
+    expect(r.writtenOff).toBe(1);
+    expect((await load(late.id)).writtenOffBoletos).toEqual([expect.objectContaining({ externalId: late.externalId, bankStatus: DECURSO, paymentDeadline: day(-1) })]);
+  });
+
+  it("antes do vencimento a lista de pagos basta: o boleto não é consultado um a um", async () => {
+    const b = await billing({}, { dueInDays: 5 });
+    await reconcileBankPayments(new Date());
+    expect(fake.consulted).not.toContain(b.id);
+  });
+
+  it("pagamento atrasado do boleto que saiu da cobrança: a lista de pagos ainda acha a cobrança e dá a baixa", async () => {
+    const b = await overdue(-25);
+    fake.details.set(b.id, { status: "cancelado", providerStatus: DECURSO });
+    await reconcileBankPayments(new Date());
+    expect((await load(b.id)).externalId).toBeUndefined();
+
+    fake.list = listOf(paid(b, 150));
+    const r = await reconcileBankPayments(new Date());
+    expect(r).toMatchObject({ paid: 1, unmatched: 0, errors: [] });
+    expect(await load(b.id)).toMatchObject({ status: "paga", paidAmount: 150, paymentSource: "conciliacao", externalPaymentId: b.externalId });
+    expect(await reconcileBankPayments(new Date())).toMatchObject({ paid: 0, alreadyProcessed: 1 });
+  });
+
+  it("«Conferir pagamento»: o boleto baixado sai da cobrança em aberto, em nome de quem conferiu; na cobrança cancelada, só a situação", async () => {
+    const b = await overdue(-25);
+    fake.details.set(b.id, { status: "cancelado", providerStatus: DECURSO, paymentDeadline: day(-4) });
+    const r = await checkBankPayment(b.id, USER);
+    expect({ ...r, message: flat(r.message) }).toEqual({
+      kind: "boleto_baixado",
+      message: `O banco baixou o boleto desta cobrança (nosso número ${b.externalId}; situação no banco: ${DECURSO}, prazo para pagar até ${br(day(-4))}) e o cliente não pode mais pagá-lo. O boleto saiu da cobrança: o INTEROS não o envia mais e o Portal do Cliente mostra «Solicitar 2ª via». ${OVERDUE_NEXT}`,
+      providerStatus: DECURSO,
+    });
+    expect(await load(b.id)).toMatchObject({ chargeStatus: "aguardando_emissao_manual", writtenOffBoletos: [expect.objectContaining({ externalId: b.externalId, paymentDeadline: day(-4) })] });
+    expect(await eventsOf(b.id, "billing.updated")).toEqual([expect.objectContaining({ actorId: USER.id, actorName: USER.name })]);
+    // Sem boleto na cobrança, não há o que consultar.
+    await expect(checkBankPayment(b.id, USER)).rejects.toThrow("Esta cobrança não tem boleto emitido pelo INTEROS no banco");
+
+    // Baixado antes do vencimento (pedido no Net Empresa): sai igual, e «Emitir no banco» volta a valer.
+    const early = await billing();
+    fake.details.set(early.id, { status: "cancelado", providerStatus: "BAIXADO CONFORME SEU PEDIDO" });
+    const r2 = await checkBankPayment(early.id, USER);
+    expect(flat(r2.message)).toBe(
+      `O banco baixou o boleto desta cobrança (nosso número ${early.externalId}; situação no banco: BAIXADO CONFORME SEU PEDIDO) e o cliente não pode mais pagá-lo. O boleto saiu da cobrança: o INTEROS não o envia mais e o Portal do Cliente mostra «Solicitar 2ª via». Para cobrar, use «Emitir no banco» ou registre um boleto emitido no Net Empresa com «Registrar boleto».`,
+    );
+    const afterEarly = await load(early.id);
+    expect(emissionBlocker(afterEarly, { today: TODAY, dueKey: day(17), nowMs: Date.now(), mode: "manual", confirmedNoBoleto: true })).toBeNull();
+
+    // Cobrança cancelada no INTEROS: nada muda, só a situação no banco.
+    const cancelled = await billing({ status: "cancelada", cancelledAt: dueIso(day(-2)), cancelReason: "teste" });
+    fake.details.set(cancelled.id, { status: "cancelado", providerStatus: "BAIXADO CONFORME SEU PEDIDO" });
+    expect(await checkBankPayment(cancelled.id, USER)).toMatchObject({
+      kind: "baixado_no_banco",
+      message: "O boleto está baixado no banco (situação no banco: BAIXADO CONFORME SEU PEDIDO) e não recebe mais pagamento. Se o cliente pagou de outro jeito, use «Registrar pagamento».",
+    });
+    expect(await load(cancelled.id)).toMatchObject({ status: "cancelada", externalId: cancelled.externalId });
+    expect(await eventsOf(cancelled.id, "billing.updated")).toEqual([]);
+  });
+
+  it("«Conferir pagamento» com o boleto em aberto guarda a data-limite para pagamento", async () => {
+    const b = await billing();
+    fake.details.set(b.id, { status: "pendente", providerStatus: "A VENCER / VENCIDO", paymentDeadline: day(38) });
+    expect(await checkBankPayment(b.id, USER)).toMatchObject({ kind: "nao_pago" });
+    expect((await load(b.id)).boleto).toMatchObject({ nossoNumero: b.externalId, paymentDeadline: day(38) });
   });
 });

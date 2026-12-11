@@ -116,7 +116,7 @@ export const SWEEP_DEFINITIONS: Record<SweepKey, { label: string; description: s
   conciliacao_bancaria: {
     label: "Conciliação bancária",
     description:
-      "Financeiro: com o provedor de cobrança conectado, lê a lista de pagos do banco (desde o boleto em aberto mais antigo, no mínimo 7 e no máximo 60 dias) e dá baixa pelo caminho único (origem conciliação, deduplicada); o boleto mais antigo que isso é consultado um a um. Valor pago fora da faixa que o boleto aceita: baixa pelo valor da cobrança e aviso ao Financeiro. Pagamento de cobrança cancelada ou já paga: só aviso. Sem provedor conectado a varredura é ignorada — nunca inventa pagamento.",
+      "Financeiro: com o provedor de cobrança conectado, lê a lista de pagos do banco (desde o boleto em aberto mais antigo, no mínimo 7 e no máximo 60 dias) e dá baixa pelo caminho único (origem conciliação, deduplicada); o boleto mais antigo que isso é consultado um a um. Valor pago fora da faixa que o boleto aceita: baixa pelo valor da cobrança e aviso ao Financeiro. Pagamento de cobrança cancelada ou já paga: só aviso. Boleto vencido é consultado para saber se o banco o baixou (quando a data-limite para pagamento é desconhecida ou já passou): baixado, ele sai da cobrança — o INTEROS para de enviá-lo, o portal mostra «Solicitar 2ª via» e o Financeiro recebe um aviso. Sem provedor conectado a varredura é ignorada — nunca inventa pagamento.",
     schedule: "diaria",
   },
   emissao_boletos: {

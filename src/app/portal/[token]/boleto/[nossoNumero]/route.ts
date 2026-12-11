@@ -12,7 +12,7 @@ function text(body: string, status: number): Response {
  * Portal do Cliente: PDF do boleto emitido pelo INTEROS no Bradesco (parte 2b-2d-2a), pelo nosso número impresso no
  * boleto. Público, protegido pelo token do portal (mesma regra da página); só o boleto da própria cobrança em aberto do
  * cliente dono do link, gerado na hora. Link inválido = mesma resposta genérica; boleto que não está mais disponível
- * (pago, cancelado, substituído) leva à página do portal, que mostra a situação atual.
+ * (pago, cancelado, substituído, baixado pelo banco) leva à página do portal, que mostra a situação atual.
  */
 export async function GET(_request: Request, { params }: { params: Promise<{ token: string; nossoNumero: string }> }) {
   const { token, nossoNumero } = await params;

@@ -17,13 +17,17 @@ import "server-only";
  * - Boleto a conferir (2b-2c-2d-2): `recheckBankBoleto` refaz a conferência no banco (passou → liberado para envio);
  *   `writeOffBankBoleto` baixa o boleto no banco — na cobrança em aberto ela fica esperando «Emitir no banco», sem
  *   nova emissão automática (decisão do titular em 10/12/2026, D-c).
+ * - Boleto baixado pelo banco (2b-2d-3): `dropWrittenOffBoleto` tira da cobrança em aberto o boleto que a consulta
+ *   mostra baixado (o prazo para pagar terminou, ou outra baixa) — o INTEROS para de enviá-lo e o portal mostra
+ *   «Solicitar 2ª via» (decisão do titular em 11/12/2026); `rememberPaymentDeadline` guarda a data-limite para
+ *   pagamento que a consulta informa.
  */
 import { docdb, FieldValue } from "@/server/docdb";
 import { col, getById, list, ORG_ID, txGetOwn } from "@/server/db";
 import { emitEvent } from "@/server/events";
 import { notify } from "@/server/notifications";
 import { getDepartmentManager } from "@/server/workflow/service";
-import { billingProviderConnected, ChargeUncertainError, getBillingProvider, type ChargeResult, type FoundCharge } from "@/server/integrations/billing-provider";
+import { billingProviderConnected, ChargeUncertainError, getBillingProvider, type ChargeDetail, type ChargeResult, type FoundCharge } from "@/server/integrations/billing-provider";
 import {
   billingHasBoleto,
   claimIsFresh,
@@ -37,8 +41,8 @@ import {
   retryDue,
   type EmissionMode,
 } from "@/domain/billing-emission";
-import { COLLECTIONS, type Billing, type BillingChargeStatus, type Client, type Contract, type UserRef } from "@/domain/types";
-import { dateKey, formatCurrency, formatDate } from "@/lib/format";
+import { COLLECTIONS, type Billing, type BillingChargeStatus, type BillingWrittenOffBoleto, type Client, type Contract, type UserRef } from "@/domain/types";
+import { dateKey, formatCurrency, formatDate, formatDateKey } from "@/lib/format";
 import { billingLabel } from "./billing-message";
 import { SYSTEM_ACTOR } from "./billing";
 
@@ -591,6 +595,10 @@ export async function adoptBankBoleto(billingId: string, nossoNumero: string, ac
 
 const isOpen = (b: Pick<Billing, "status">) => b.status === "aberta" || b.status === "vencida";
 
+/** Próximo passo da cobrança vencida que ficou sem boleto: o banco não registra boleto vencido. */
+const OVERDUE_WITHOUT_BOLETO =
+  "o vencimento já passou (o banco não registra boleto vencido): combine o pagamento com o cliente ou emita um boleto novo no Net Empresa e use «Registrar boleto»";
+
 /**
  * Por que o boleto da cobrança não pode ser conferido de novo nem baixado por aqui (null = pode): é preciso o boleto
  * registrado pelo INTEROS no provedor em uso com diferenças a conferir (`emissionProblems`) — inclusive o da cobrança
@@ -738,7 +746,7 @@ export async function writeOffBankBoleto(billingId: string, actor: UserRef, now:
         !reopened
           ? `A cobrança continua ${before.status}.`
           : overdue
-            ? "A cobrança ficou sem boleto e o vencimento já passou (o banco não registra boleto vencido): combine o pagamento com o cliente ou emita um boleto novo no Net Empresa e use «Registrar boleto»."
+            ? `A cobrança ficou sem boleto e ${OVERDUE_WITHOUT_BOLETO}.`
             : "A cobrança ficou sem boleto: corrija a causa das diferenças e use «Emitir no banco»."
       }`;
   await emitEvent({
@@ -757,4 +765,95 @@ export async function writeOffBankBoleto(billingId: string, actor: UserRef, now:
   const after = await getById<Billing>(BILLING, billingId);
   if (!after) throw new Error("Cobrança não encontrada");
   return { billing: after, kind: paidAlready ? "ja_pago" : "baixado", externalId, reopened, attention: paidAlready || overdue, message };
+}
+
+// ---------------------------------------------------------------------------
+// Boleto baixado pelo banco (2b-2d-3): o prazo para pagar terminou
+// ---------------------------------------------------------------------------
+
+/**
+ * Guarda no boleto da cobrança a data-limite para pagamento que a consulta do banco informou: a conciliação só volta a
+ * consultar o boleto vencido depois dela. Só no mesmo boleto (nosso número); a mesma data não grava de novo. true =
+ * gravou.
+ */
+export async function rememberPaymentDeadline(billingId: string, externalId: string, deadline: string, now: Date = new Date()): Promise<boolean> {
+  const at = now.toISOString();
+  const saved = await patchInTx<boolean>(billingId, (current) => {
+    if (current.externalId !== externalId || !current.boleto || current.boleto.paymentDeadline === deadline) return { patch: null, result: false };
+    return { patch: { boleto: { ...current.boleto, paymentDeadline: deadline }, updatedAt: at }, result: true };
+  });
+  return saved === true;
+}
+
+export interface DroppedBoleto {
+  /** A cobrança como estava (ainda com o boleto). */
+  before: Billing;
+  /** Nosso número do boleto baixado. */
+  externalId: string;
+  /** O que aconteceu e o próximo passo (para quem conferiu e para o aviso ao Financeiro). */
+  message: string;
+}
+
+/**
+ * Boleto baixado pelo banco (2b-2d-3; decisão do titular em 11/12/2026): a consulta mostra baixado o boleto da cobrança
+ * em aberto — o prazo para pagar terminou (baixa por decurso de prazo) ou houve outra baixa (pedido no Net Empresa,
+ * medida judicial, registro duplicado). O cliente não pode mais pagá-lo, então ele sai da cobrança (provedor, nosso
+ * número, boleto, Pix e link de pagamento) e vai para o histórico `writtenOffBoletos` — a conciliação ainda acha a
+ * cobrança pelo nosso número. Sem boleto, o INTEROS não o envia mais (mensagens, régua e PDF) e o Portal do Cliente
+ * mostra «Solicitar 2ª via». A cobrança fica "aguardando emissão manual": o INTEROS não emite outro sozinho (D-c). O
+ * Financeiro recebe um aviso, uma vez. null = nada mudou (a cobrança não está mais em aberto ou já tem outro boleto).
+ */
+export async function dropWrittenOffBoleto(billingId: string, externalId: string, detail: ChargeDetail, actor: UserRef, now: Date = new Date()): Promise<DroppedBoleto | null> {
+  const at = now.toISOString();
+  type Drop = { before: Billing; entry: BillingWrittenOffBoleto };
+  const out = await patchInTx<Drop | null>(billingId, (current) => {
+    if (!isOpen(current) || !current.provider || current.externalId !== externalId) return { patch: null, result: null };
+    const paymentDeadline = detail.paymentDeadline ?? current.boleto?.paymentDeadline;
+    const entry: BillingWrittenOffBoleto = {
+      provider: current.provider,
+      externalId,
+      ...(detail.providerStatus ? { bankStatus: detail.providerStatus } : {}),
+      ...(detail.writtenOffAt ? { writtenOffAt: detail.writtenOffAt } : {}),
+      ...(paymentDeadline ? { paymentDeadline } : {}),
+      removedAt: at,
+    };
+    return {
+      patch: {
+        ...deletes(current, ["provider", "externalId", "boleto", "pix", "paymentUrl", "emissionProblems", "emissionWarnings", ...ATTEMPT_FIELDS]),
+        chargeStatus: "aguardando_emissao_manual",
+        writtenOffBoletos: [...(current.writtenOffBoletos ?? []), entry],
+        updatedAt: at,
+      },
+      result: { before: current, entry },
+    };
+  });
+  if (!out) return null;
+  const { before, entry } = out;
+  const contract = await getById<Contract>(COLLECTIONS.contracts, before.contractId);
+  const where = `${billingLabel(before)}${contract ? ` do contrato ${contract.number}` : ""}`;
+  const facts = [entry.bankStatus ? `situação no banco: ${entry.bankStatus}` : null, entry.paymentDeadline ? `prazo para pagar até ${formatDateKey(entry.paymentDeadline)}` : null].filter(Boolean).join(", ");
+  const next = dateKey(before.dueDate) < dateKey(now) ? `Para cobrar: ${OVERDUE_WITHOUT_BOLETO}.` : "Para cobrar, use «Emitir no banco» ou registre um boleto emitido no Net Empresa com «Registrar boleto».";
+  const message = `O banco baixou o boleto desta cobrança (nosso número ${externalId}${facts ? `; ${facts}` : ""}) e o cliente não pode mais pagá-lo. O boleto saiu da cobrança: o INTEROS não o envia mais e o Portal do Cliente mostra «Solicitar 2ª via». ${next}`;
+  await emitEvent({
+    type: "billing.updated",
+    actor,
+    clientId: before.clientId,
+    entity: { type: "billing", id: billingId },
+    title: `Boleto baixado pelo banco: ${where}`,
+    description: message,
+    department: "financeiro",
+    payload: {
+      billingId,
+      contractId: before.contractId,
+      emission: "baixado_pelo_banco",
+      provider: entry.provider,
+      externalId,
+      bankStatus: entry.bankStatus ?? null,
+      writtenOffAt: entry.writtenOffAt ?? null,
+      paymentDeadline: entry.paymentDeadline ?? null,
+    },
+    timeline: false,
+  });
+  await notifyFinance(before, contract, { title: `Boleto baixado pelo banco: ${billingLabel(before)}${contract ? ` · ${contract.number}` : ""}`, body: message, key: `boleto_baixado_banco_${billingId}_${externalId}` });
+  return { before, externalId, message };
 }

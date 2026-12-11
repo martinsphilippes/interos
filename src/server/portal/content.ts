@@ -9,6 +9,7 @@
  */
 import { dateKey } from "@/lib/format";
 import { hasPrintableBoleto } from "@/domain/boleto-print";
+import { writtenOffBoleto } from "@/domain/billing-emission";
 import type { Address, Billing, Client, Contract, ContractAmendment, ContractSignerEntry, Invoice } from "@/domain/types";
 import { buildContractSummary, type ContractSummaryData } from "@/components/finance/contract-summary";
 
@@ -43,6 +44,11 @@ export interface PortalBillingView {
    */
   boletoRef?: string;
   pixCopiaECola?: string;
+  /**
+   * O banco baixou o boleto desta cobrança em aberto e ela ficou sem boleto (2b-2d-3): o portal explica por que pedir a
+   * 2ª via. `paymentDeadline` (AAAA-MM-DD) só quando o prazo para pagar já tinha terminado na baixa.
+   */
+  boletoWrittenOff?: { paymentDeadline?: string };
   /** Nota fiscal emitida da cobrança (PDF/XML baixados pela rota do portal com a mesma chave posicional). */
   invoice?: { label: string; hasPdf: boolean; hasXml: boolean };
 }
@@ -202,10 +208,18 @@ function invoiceView(b: Billing, invoices: Map<string, Invoice>): PortalBillingV
   return { label: `${inv.kind === "nfe" ? "NF-e" : "NFS-e"} nº ${inv.number}${inv.series ? `/${inv.series}` : ""}`, hasPdf: Boolean(inv.pdfFileId), hasXml: Boolean(inv.xmlFileId) };
 }
 
+/** Boleto baixado pelo banco (2b-2d-3), para a explicação da 2ª via: a data só quando o prazo para pagar já tinha terminado. */
+function writtenOffView(b: Billing): PortalBillingView["boletoWrittenOff"] {
+  const w = writtenOffBoleto(b);
+  if (!w) return undefined;
+  return w.paymentDeadline && w.paymentDeadline < dateKey(w.removedAt) ? { paymentDeadline: w.paymentDeadline } : {};
+}
+
 function billingView(b: Billing, status: PortalBillingStatus, contractNumber: string, key: string, invoices: Map<string, Invoice> = new Map()): PortalBillingView {
   const open = status !== "paga";
   const linha = open ? b.boleto?.linhaDigitavel?.trim() || undefined : undefined;
   const pdf = open ? b.boleto?.pdfUrl?.trim() || undefined : undefined;
+  const writtenOff = open ? writtenOffView(b) : undefined;
   return {
     key,
     contractNumber,
@@ -223,6 +237,7 @@ function billingView(b: Billing, status: PortalBillingStatus, contractNumber: st
     paymentUrl: open && !pdf ? b.paymentUrl?.trim() || undefined : undefined,
     boletoRef: open && !pdf && hasPrintableBoleto(b) ? b.boleto?.nossoNumero : undefined,
     pixCopiaECola: open ? b.pix?.copiaECola?.trim() || undefined : undefined,
+    ...(writtenOff ? { boletoWrittenOff: writtenOff } : {}),
     invoice: invoiceView(b, invoices),
   };
 }

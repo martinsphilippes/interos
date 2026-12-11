@@ -482,6 +482,7 @@ async function conciliacaoBancaria(now: Date, ctx?: SweepContext): Promise<Sweep
     r.cancelledPaid ? `${r.cancelledPaid} de cobrança cancelada (aviso)` : null,
     r.paidElsewhere ? `${r.paidElsewhere} já paga(s) por outro caminho (aviso)` : null,
     r.unmatched ? `${r.unmatched} boleto(s) de fora do INTEROS` : null,
+    r.writtenOff ? `${r.writtenOff} boleto(s) baixado(s) pelo banco saíram da cobrança (aviso)` : null,
     r.leftForNextRun ? `${r.leftForNextRun} para a próxima rodada` : null,
     r.errors.length ? `${r.errors.length} erro(s)` : null,
   ];
