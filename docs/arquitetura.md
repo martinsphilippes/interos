@@ -239,6 +239,14 @@ export async function createTask(input: unknown): Promise<ActionResult<{ id: str
   boleto (decisão D-c: sem nova emissão automática); na cancelada ou paga no meio da emissão ("a baixar") só a marca
   sai. `registerPayment` de origem automática apaga `emissionProblems` (o próprio boleto foi pago). `cancelBilling` e
   `registerBoleto` recusam durante uma emissão. Sem provedor conectado a varredura é ignorada e a ação recusa.
+- **PDF do boleto (Bradesco 2b-2d-1; regras puras em `src/domain/boleto-print.ts`, desenho em
+  `src/server/finance/boleto-pdf.ts`)**: `GET /api/financeiro/cobrancas/[id]/boleto` (seção
+  `financeiro.cobrancas.boleto.ver` + `financeiro.valores.ver` + `contractAccessById`; «Boleto em PDF» no menu da
+  cobrança só quando `hasPrintableBoleto`) desenha na hora, com pdfkit e qrcode, o boleto emitido pelo INTEROS no
+  banco: recibo do pagador com o QR Code do Pix e ficha de compensação com o código de barras ITF. Antes de desenhar
+  confere a linha digitável e o código de barras entre si e com o contrato de cobrança de agora
+  (`boletoRegistrationIssues`); não confere → 409 com o motivo. Nada é gravado. Razão social e endereço do
+  beneficiário vêm dos dados do contrato de cobrança (`collection.beneficiaryName/beneficiaryAddress`).
 - **Baixa (D21)**: `registerPayment` é o caminho ÚNICO e é transacional (status conferido dentro da transação:
   duas baixas concorrentes → só uma). Entrada ganha `source` (manual | provedor | conciliacao), `externalPaymentId`,
   `providerEventId`, `provider`. Deduplicação de evento externo na coleção `payment_events` (id `<provedor>_<eventId>`,
