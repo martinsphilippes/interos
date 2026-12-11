@@ -11,6 +11,8 @@ import "server-only";
  * - Página pública: `loadPortalForToken` valida formato → hash → link ativo, conta o acesso em transação
  *   (`lastAccessAt`, `accessCount` e o dia do último evento) e emite `portal.accessed` no máximo 1×/dia por link.
  *   Inexistente, revogado e expirado têm a MESMA resposta (null → "Link inválido ou expirado").
+ * - Arquivos (sem registrar acesso): nota fiscal pela chave posicional (`portalInvoiceFile`) e PDF do boleto emitido
+ *   pelo INTEROS pelo nosso número (`portalBoletoPdf`, gerado na hora).
  * - Eventos: `portal.link_created`, `portal.link_revoked` (com `changes` e motivo — entram na auditoria) e
  *   `portal.accessed`.
  */
@@ -28,6 +30,7 @@ import {
   isPortalLinkUsable,
   PORTAL_DEFAULT_DAYS,
   PORTAL_MESSAGE_DAYS,
+  PORTAL_BOLETO_REF_PATTERN,
   PORTAL_ORIGIN_LABELS,
   portalExpiresAt,
   portalLinkState,
@@ -36,6 +39,7 @@ import {
   shouldEmitPortalAccess,
   type PortalLinkState,
 } from "@/domain/portal";
+import { hasPrintableBoleto } from "@/domain/boleto-print";
 import { COLLECTIONS, type Billing, type Client, type Contact, type Contract, type ContractAmendment, type DomainEvent, type Invoice, type InvoiceFile, type Opportunity, type Organization, type PortalLink, type User, type UserRef } from "@/domain/types";
 import { generatePortalToken, hashPortalToken, portalLinkIdFor } from "./token";
 import { buildPortalContent, isContractVisibleInPortal, orderPortalBillings, type PortalContent } from "./content";
@@ -440,6 +444,40 @@ export async function portalInvoiceFile(token: string, key: string, kind: "pdf" 
   if (!invoice || invoice.status !== "emitida" || invoice.clientId !== link.clientId || invoice.billingId !== hit.b.id) return null;
   const fileId = kind === "pdf" ? invoice.pdfFileId : invoice.xmlFileId;
   return fileId ? getById<InvoiceFile>(COLLECTIONS.invoiceFiles, fileId) : null;
+}
+
+/**
+ * Resultado do PDF do boleto no portal: o arquivo; "portal" = o link vale, mas este boleto não está mais disponível
+ * (cobrança paga ou cancelada, boleto substituído ou a conferir) e o cliente vai para o portal, que mostra a situação
+ * atual; "unavailable" = o boleto vale, mas o PDF não pôde ser gerado agora.
+ */
+export type PortalBoletoResult = { kind: "pdf"; buffer: Buffer; fileName: string } | { kind: "portal" } | { kind: "unavailable" };
+
+/**
+ * PDF do boleto emitido pelo INTEROS (Bradesco, parte 2b-2d-2a) de uma cobrança em aberto do cliente dono do link,
+ * pelo nosso número — o mesmo impresso no boleto, que não muda quando outras cobranças são pagas (a chave posicional
+ * muda). Só leitura: valida o token SEM registrar acesso e gera o PDF na hora, conferido de novo (nada é gravado).
+ * null = link inválido (mesma resposta genérica da página).
+ */
+export async function portalBoletoPdf(token: string, nossoNumero: string, now: Date = new Date()): Promise<PortalBoletoResult | null> {
+  const id = portalLinkIdFor(token);
+  if (!id || !PORTAL_BOLETO_REF_PATTERN.test(nossoNumero)) return null;
+  const link = await getById<PortalLink>(COLLECTIONS.portalLinks, id);
+  if (!link || !isPortalLinkUsable(link, now)) return null;
+  // Cliente removido = link inválido, como na página.
+  if (!(await getById<Client>(COLLECTIONS.clients, link.clientId))) return null;
+  const billings = await list<Billing>(COLLECTIONS.billing, { where: [["clientId", "==", link.clientId]] });
+  const hits = billings.filter((b) => b.clientId === link.clientId && hasPrintableBoleto(b) && b.boleto?.nossoNumero === nossoNumero);
+  if (hits.length === 0) return { kind: "portal" };
+  try {
+    if (hits.length > 1) throw new Error(`nosso número ${nossoNumero} em ${hits.length} cobranças do mesmo cliente`);
+    const { billingBoletoPdf } = await import("@/server/finance/boleto-pdf");
+    return { kind: "pdf", ...(await billingBoletoPdf(hits[0])) };
+  } catch (error) {
+    // O motivo fica só no log (o Financeiro vê o mesmo motivo em «Boleto em PDF», no menu da cobrança).
+    console.error(`[portal] PDF do boleto indisponível (cobrança ${hits[0].id}): ${error instanceof Error ? error.message : String(error)}`);
+    return { kind: "unavailable" };
+  }
 }
 
 /**

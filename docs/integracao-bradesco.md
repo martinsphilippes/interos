@@ -22,7 +22,8 @@ documentação oficial antes de virar código.
 | 2b-2c-2d-2 | Boleto "a conferir": «Resolver boleto a conferir» no menu da cobrança — «Conferir de novo» refaz no banco a conferência do achado (passou → os dados do boleto entram e ele fica liberado para envio; já pago → baixa na hora, D-a e D-b) e «Baixar no banco» pede a baixa 57 (a cobrança fica sem boleto, esperando «Emitir no banco»: decisão D-c do titular, 10/12/2026); a cobrança cancelada ou paga no meio da emissão ganha o selo "Boleto a baixar" e «Baixar boleto no banco»; «Enviar boleto» e «2ª via» ficam bloqueados enquanto o boleto está a conferir (`recheckBankBoleto`, `writeOffBankBoleto`) — **ainda não ligado**: o provedor de cobrança continua manual | pronto (PR #99) |
 | 2b-2c-3 | Ligar o Bradesco como provedor de cobrança só em produção (credencial, certificado e dados do contrato de cobrança) e o primeiro boleto real | depois da credencial de produção |
 | 2b-2d-1 | PDF do boleto da cobrança: «Boleto em PDF» no menu da cobrança gera na hora, sem chamar o banco, uma página A4 com o recibo do pagador (QR Code do Pix e copia e cola) e a ficha de compensação com o código de barras; antes de desenhar, confere a linha digitável e o código de barras gravados com o contrato de cobrança; a razão social e o endereço do beneficiário entram nos dados do contrato de cobrança (`src/domain/boleto-print.ts`, `src/server/finance/boleto-pdf.ts`, rota `/api/financeiro/cobrancas/[id]/boleto`, RN13) — só aparece na cobrança com boleto emitido pelo INTEROS no banco, ou seja, depois da 2b-2c-3 | pronto (PR #101) |
-| 2b-2d-2 | O cliente recebe o PDF: anexo no e-mail de cobrança, download no Portal do Cliente e o `{linkBoleto}` do WhatsApp apontando para ele | a fazer |
+| 2b-2d-2a | Portal do Cliente: «Abrir boleto (PDF)» na cobrança em aberto com boleto emitido pelo INTEROS — rota pública `/portal/[token]/boleto/[nossoNumero]`, protegida pelo token do link do portal, que gera o PDF na hora (RN13) sem registrar acesso; boleto que não vale mais (pago, cancelado, substituído) leva à página do portal (`portalBoletoPdf`) | pronto (PR #102) |
+| 2b-2d-2b | Mensagens: o `{linkBoleto}` do e-mail e do WhatsApp apontando para o PDF do portal e o PDF anexado ao e-mail de cobrança | a fazer |
 | 3 | Webhook do Bradesco (exige domínio próprio com certificado SSL OV/EV) e API Pix avulsa (cob/cobv), se ainda fizerem falta | a decidir |
 
 **Fontes e grau de confiança**
@@ -102,8 +103,9 @@ operação.
   mensalidades e adesão; imediata (`cob`) para venda simples (certificados), que é paga na hora.
 - **RF6 — Boleto com QR Code (parte 2b)**: registra o boleto híbrido no contrato de cobrança e guarda nosso número,
   linha digitável, código de barras, TXID e o Pix copia e cola. A API não devolve PDF (`cformaEmisPplta` "02" =
-  cliente emite): o INTEROS gera o PDF do boleto com o QR Code — «Boleto em PDF» no menu da cobrança (2b-2d-1, RN13);
-  mandar o PDF ao cliente é a 2b-2d-2. Na 2b-1, «Emitir boleto de teste» (homologação) mostra o resultado no painel.
+  cliente emite): o INTEROS gera o PDF do boleto com o QR Code — «Boleto em PDF» no menu da cobrança (2b-2d-1, RN13)
+  e «Abrir boleto (PDF)» no Portal do Cliente (2b-2d-2a); o link nas mensagens e o anexo no e-mail são a 2b-2d-2b. Na
+  2b-1, «Emitir boleto de teste» (homologação) mostra o resultado no painel.
 - **RF7 — Baixa automática (partes 2 e 3)**: consulta no banco das cobranças abertas emitidas nele e baixa com
   `registerPayment(source: "conciliacao" | "provedor")`, deduplicada em `payment_events`; «Conferir pagamento no
   banco» no menu da cobrança (2b-2c-2b: `checkBankPayment`, a mesma baixa, em nome de quem conferiu). Na 2b-2b
@@ -267,7 +269,7 @@ operação.
     Bradesco, com nosso número, linha digitável e código de barras, e sem "a conferir". O boleto registrado à mão
     (emitido no Net Empresa) não ganha o botão: o PDF dele é o do banco, anexado ao registrá-lo;
   - **gerado na hora, nada é gravado**: os dados vêm da cobrança, do contrato, do cadastro do cliente e do contrato de
-    cobrança no momento do clique; o PDF não vai ao banco nem ao cliente nesta parte (2b-2d-2);
+    cobrança no momento do clique; o PDF não vai ao banco (ao cliente, pelo Portal do Cliente: ver abaixo);
   - **conferido antes de desenhar**: a linha digitável e o código de barras gravados precisam ser o mesmo boleto, e o
     boleto passa de novo pela conferência da emissão (`boletoRegistrationIssues`: dígitos, fator de vencimento, valor,
     agência, conta e carteira do contrato de cobrança de agora; CRC e valor do Pix). Não conferiu → não sai PDF, e a
@@ -302,7 +304,18 @@ operação.
     mais «Visualizar valores» (o boleto mostra o valor);
   - [DÚVIDA] para o gerente: se o banco precisa aprovar (homologar) o boleto impresso pelo cliente no contrato com
     "cliente emite" (`cformaEmisPplta` "02"). Dá para mostrar um PDF de exemplo. [PROPOSTA] no primeiro boleto real
-    (2b-2c-3), ler o PDF com o app de um banco, sem pagar, para conferir o código de barras e o QR Code.
+    (2b-2c-3), ler o PDF com o app de um banco, sem pagar, para conferir o código de barras e o QR Code;
+  - **no Portal do Cliente (2b-2d-2a)**: a cobrança em aberto ou vencida com boleto emitido pelo INTEROS ganha «Abrir
+    boleto (PDF)», ao lado da linha digitável e do Pix, que continuam. O link é `/portal/<token>/boleto/<nosso número>`:
+    o mesmo token da página e o nosso número de 11 dígitos impresso no boleto — não a chave posicional (b1, b2…), que
+    muda quando outra cobrança é paga, para o mesmo link poder ir numa mensagem (2b-2d-2b). A rota valida o token sem
+    registrar acesso, procura o boleto só entre as cobranças do cliente dono do link e gera o PDF na hora, com a mesma
+    conferência e o mesmo nome de arquivo da tela interna. Respostas: link inexistente, revogado ou expirado, cliente
+    removido ou nosso número malformado → a mesma resposta genérica da página ("Link inválido ou expirado"); o link
+    vale, mas o boleto não (cobrança paga ou cancelada, boleto substituído, a conferir ou de outro cliente) → vai para a
+    página do portal, que mostra a situação de agora; o boleto vale, mas o PDF não sai (dados do contrato de cobrança
+    incompletos, conferência que não passa) → aviso para usar a linha digitável ou o Pix do portal, e o motivo só no log
+    do servidor (sem o token). Quem pode: quem tem o link do portal (público, sem login, como a página e a nota).
 
 ## 5. Casos especiais
 
@@ -411,8 +424,19 @@ operação.
   - cliente sem nome no cadastro: não gera;
   - boleto sem Pix (o banco não devolveu o copia e cola): o PDF sai sem o bloco do Pix e vale pelo código de barras;
   - boleto vencido: o PDF sai igual — o banco aceita o pagamento com multa e juros até a baixa automática ("Não
-    receber após N dias"); depois dela o banco recusa. [PROPOSTA] na 2b-2d-2, não gerar nem mandar ao cliente o PDF do
-    boleto vencido há mais de N dias (a cobrança precisa de um boleto novo).
+    receber após N dias"); depois dela o banco recusa. No portal (2b-2d-2a) o PDF segue disponível enquanto a cobrança
+    está em aberto, como a linha digitável e o Pix já ficavam. [PROPOSTA] na 2b-2d-2b, não mandar o PDF nem o link do
+    boleto vencido há mais de N dias e, no portal, trocar os três meios de pagamento por «Solicitar 2ª via» depois da
+    baixa automática (a cobrança precisa de um boleto novo).
+- **PDF do boleto no Portal do Cliente (2b-2d-2a)**:
+  - cobrança paga (ou cancelada) entre abrir o portal e tocar no botão: a aba nova mostra o portal, com a cobrança
+    "Paga" (ou sem ela);
+  - boleto baixado e emitido de novo (D-c): o link do boleto antigo leva ao portal, que mostra o novo;
+  - PDF que não sai (razão social ou endereço do beneficiário faltando, conta trocada depois da emissão): o cliente vê o
+    aviso para usar a linha digitável ou o Pix; o Financeiro vê o motivo no «Boleto em PDF» do menu da cobrança (e,
+    sem a razão social ou o endereço, a lista do que falta no painel do Bradesco mostra "atenção");
+  - o mesmo nosso número em duas cobranças do cliente (não deveria acontecer): nenhum PDF sai, e o log diz em quais;
+  - boleto registrado à mão (com o PDF do banco anexado): o portal continua abrindo o PDF anexado.
 
 ## 6. Fluxo do usuário
 
@@ -439,8 +463,12 @@ financeiro do contrato (sino), com o que fazer.
 
 **PDF do boleto (2b-2d-1)**: no menu da cobrança com boleto emitido pelo INTEROS no banco, «Boleto em PDF» abre o
 boleto numa aba nova, pronto para salvar, imprimir ou mandar ao cliente à mão (o envio junto com o e-mail de cobrança
-é a 2b-2d-2). Se o boleto não confere com o contrato de cobrança, a aba mostra o motivo, em texto, no lugar do PDF
+é a 2b-2d-2b). Se o boleto não confere com o contrato de cobrança, a aba mostra o motivo, em texto, no lugar do PDF
 (como nos outros arquivos do Financeiro, por exemplo o PDF da nota).
+
+**Cliente abre o boleto no portal (2b-2d-2a)**: no Portal do Cliente (link mandado pelo Financeiro ou na mensagem de
+cobrança com `{linkPortal}`), a cobrança em aberto mostra a linha digitável, o Pix copia e cola e «Abrir boleto (PDF)»;
+o PDF abre numa aba nova, para pagar pelo app do banco, salvar ou imprimir.
 
 **Cliente diz que pagou (2b-2c-2b)**: no menu da cobrança, «Conferir pagamento no banco» consulta o boleto na hora.
 Pago → a cobrança é baixada ali mesmo (aviso verde; amarelo quando o valor do banco ficou fora da faixa, D-a) e a
@@ -470,6 +498,8 @@ INTEROS no banco.
 - **«Boleto em PDF» (2b-2d-1)**: sem permissão nova — é leitura. Exige a seção `financeiro.cobrancas.boleto.ver` (a
   mesma da 2ª via), «Visualizar valores» (`financeiro.valores.ver`: o boleto mostra o valor) e acesso ao contrato da
   cobrança (`contractAccessById`, escopo `financeiro.cobrancas`); a rota confere as três no servidor.
+- **«Abrir boleto (PDF)» no Portal do Cliente (2b-2d-2a)**: sem permissão nova e sem login — vale o token do link do
+  portal, como na página e na nota fiscal (exceção registrada, com o motivo, em `src/domain/permissions/exemptions.ts`).
 
 ## 8. Estrutura do banco de dados
 
@@ -698,6 +728,11 @@ e `_dobro` para os avisos que não se repetem (RN12).
   `application/pdf` aberto no navegador (`?download=1` baixa o arquivo `boleto-<seu número>.pdf`), `Cache-Control:
   private, no-store`; 403 sem a seção, sem «Visualizar valores» ou sem acesso ao contrato; 404 sem a cobrança ou o
   contrato; 409 com o motivo quando o boleto não pode ser gerado (RN13 e seção 5).
+- **PDF do boleto no Portal do Cliente (2b-2d-2a, público, não chama o banco)**: `GET
+  /portal/[token]/boleto/[nossoNumero]` — 200 `application/pdf` aberto no navegador (`boleto-<seu número>.pdf`); 404
+  texto "Link inválido ou expirado" para link inválido ou nosso número malformado; 303 para a página do portal quando o
+  boleto não vale mais; 503 texto com o aviso quando o PDF não pode ser gerado. Todas as respostas com `Cache-Control:
+  private, no-store`, `X-Robots-Tag: noindex` e `Referrer-Policy: no-referrer`.
 
 ## 10. Automações
 
@@ -773,7 +808,9 @@ novo no banco e liberado" (`emission: "conferido"`, com as diferenças que havia
 (`emission: "baixado"`, com as diferenças, o que o banco disse e se a cobrança ficou sem boleto) e "Boleto a baixar já
 pago no banco" (`emission: "ja_pago"`). Desde a 2b-2d-1: gerar o PDF do boleto é leitura e não é auditado (como abrir
 a cobrança ou a 2ª via); a troca da razão social e do endereço do beneficiário entra no registro dos dados da cobrança
-(`dados_cobranca`, com quem e quando).
+(`dados_cobranca`, com quem e quando). Desde a 2b-2d-2a: abrir o PDF pelo Portal do Cliente também é leitura — não
+conta acesso ao link nem gera evento (como a nota fiscal no portal); a abertura da página do portal continua contada
+(`portal.accessed`, 1×/dia por link).
 
 ## 15. Segurança
 
@@ -788,6 +825,10 @@ a cobrança ou a 2ª via); a troca da razão social e do endereço do beneficiá
 - PDF do boleto (2b-2d-1): gerado no servidor a cada pedido, nunca guardado nem posto em cache (`private, no-store`);
   a rota exige sessão e as mesmas permissões da cobrança; o dinheiro vai para a conta do código de barras, e o PDF só
   sai se ela for a do contrato de cobrança (RN13) — trocar a razão social ou o endereço não desvia pagamento.
+- PDF do boleto no Portal do Cliente (2b-2d-2a): protegido pelo token de 256 bits do link (revogável, com validade);
+  só o boleto em aberto do próprio cliente dono do link; o nosso número na URL é o impresso no boleto (não é id
+  interno nem segredo) e sozinho não abre nada; nada em cache, nada indexado e sem Referer (o token está na URL); o
+  motivo de um PDF que não sai fica só no log do servidor, sem o token.
 
 ## 16. Melhorias futuras
 
@@ -795,4 +836,5 @@ Pix Automático (recorrência); conciliação pelo extrato (API de extrato); DDA
 coleção `bank_integrations`; webhook com mTLS por um intermediário que confira o certificado do banco.
 [PROPOSTA] Do PDF do boleto (2b-2d): guardar as regras do boleto (multa, juros e baixa) na cobrança na emissão, para o
 texto do PDF não mudar com os dados da cobrança; página de erro amigável (em vez do texto da API) para todos os
-arquivos do Financeiro abertos em aba nova.
+arquivos do Financeiro abertos em aba nova e para os avisos do PDF no Portal do Cliente; registrar "o cliente abriu o
+boleto" (uma vez por dia e por cobrança) para o Financeiro e a régua saberem que o boleto chegou.

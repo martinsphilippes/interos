@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { CalendarClock, Download, ExternalLink, FileSignature, FileText, LinkIcon, MessageCircle, Receipt, ShieldCheck } from "lucide-react";
 import { loadPortalForToken, type PortalPageData } from "@/server/portal/service";
 import type { PortalBillingView, PortalContractView } from "@/server/portal/content";
-import { PORTAL_INVALID_MESSAGE } from "@/domain/portal";
+import { PORTAL_INVALID_MESSAGE, portalBoletoPath } from "@/domain/portal";
 import { formatCompetence, formatCurrency, formatDate } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
@@ -77,7 +77,9 @@ function secondCopyHref(base: string, clientName: string, b: PortalBillingView):
 
 function BillingCard({ billing: b, clientName, secondCopyWhatsapp, token }: { billing: PortalBillingView; clientName: string; secondCopyWhatsapp: string | null; token: string }) {
   const open = b.status !== "paga";
-  const hasPayment = Boolean(b.linhaDigitavel || b.pdfUrl || b.paymentUrl || b.pixCopiaECola);
+  // PDF anexado à cobrança ou, no boleto emitido pelo INTEROS, o PDF gerado na hora pela rota do portal.
+  const boletoHref = b.pdfUrl ?? (b.boletoRef ? portalBoletoPath(token, b.boletoRef) : undefined);
+  const hasPayment = Boolean(b.linhaDigitavel || boletoHref || b.paymentUrl || b.pixCopiaECola);
   return (
     <li className={cn("flex min-w-0 flex-col gap-3 rounded-xl border bg-surface p-4", b.status === "vencida" ? "border-danger/40" : "border-border")} data-testid="portal-billing" data-billing={b.key} data-status={b.status}>
       <div className="flex flex-wrap items-start justify-between gap-2">
@@ -145,9 +147,9 @@ function BillingCard({ billing: b, clientName, secondCopyWhatsapp, token }: { bi
           </div>
         </div>
       ) : null}
-      {open && (b.pdfUrl || b.paymentUrl) ? (
-        <a href={b.pdfUrl ?? b.paymentUrl} target="_blank" rel="noreferrer noopener" className={buttonVariants({ variant: "outline", className: "h-11 w-full sm:w-auto md:h-9" })} data-testid="portal-boleto-link">
-          <ExternalLink /> {b.pdfUrl ? "Abrir boleto (PDF)" : "Pagar online"}
+      {open && (boletoHref || b.paymentUrl) ? (
+        <a href={boletoHref ?? b.paymentUrl} target="_blank" rel="noreferrer noopener" className={buttonVariants({ variant: "outline", className: "h-11 w-full sm:w-auto md:h-9" })} data-testid="portal-boleto-link">
+          <ExternalLink /> {boletoHref ? "Abrir boleto (PDF)" : "Pagar online"}
         </a>
       ) : null}
       {open && !hasPayment ? (

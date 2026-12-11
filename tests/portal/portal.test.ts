@@ -9,10 +9,12 @@ import {
   isPortalLinkId,
   isPortalLinkUsable,
   isPortalTokenFormat,
+  PORTAL_BOLETO_REF_PATTERN,
   PORTAL_DEFAULT_DAYS,
   PORTAL_MAX_DAYS,
   PORTAL_MESSAGE_DAYS,
   PORTAL_URL_MASK,
+  portalBoletoPath,
   portalExpiresAt,
   portalLinkState,
   redactPortalUrl,
@@ -272,5 +274,45 @@ describe("conteúdo do portal (sem campos internos)", () => {
     expect(JSON.stringify(c)).not.toMatch(/user_|VEN-|Comissão|difícil|opp_|doc_1|env_interno/);
     const summary = clientSafeSummary({ ...content.contracts[0].summary, sellerName: "Vendedor X", saleNumber: "VEN-1", commercialNotes: "nota", contactEmail: "x@intercert.com.br", opportunityId: "opp_1", id: "ctr_1" });
     expect(JSON.stringify(summary)).not.toMatch(/Vendedor X|VEN-1|nota|intercert\.com\.br|opp_1|ctr_1/);
+  });
+});
+
+describe("PDF do boleto emitido pelo INTEROS no portal (Bradesco 2b-2d-2a)", () => {
+  const boleto = { nossoNumero: "00970021236", linhaDigitavel: "23790.38609 97002.123603 00041.000003 1 00000000005000", codigoBarras: "23791000000000050003860997002123600410000", emitidoEm: "2026-09-20T13:00:00.000Z", banco: "Bradesco" };
+  const bradesco = (id: string, over: Partial<Billing> = {}) => billing(id, { provider: "bradesco", externalId: boleto.nossoNumero, boleto, ...over });
+  const content = buildPortalContent({
+    client,
+    contracts: [contract("ctr_0001")],
+    billings: [
+      bradesco("bill_bra_open"),
+      bradesco("bill_bra_overdue", { installment: 8, competence: "2026-09", dueDate: "2026-09-10T12:00:00.000Z", externalId: "00970021237", boleto: { ...boleto, nossoNumero: "00970021237" } }),
+      bradesco("bill_bra_paid", { installment: 7, competence: "2026-08", dueDate: "2026-08-10T12:00:00.000Z", status: "paga", paidAt: "2026-08-09T15:00:00.000Z", paidAmount: 300 }),
+      bradesco("bill_bra_check", { installment: 10, competence: "2026-11", dueDate: "2026-11-10T12:00:00.000Z", emissionProblems: ["O valor no código de barras é diferente do pedido"] }),
+      bradesco("bill_bra_pdf", { installment: 11, competence: "2026-12", dueDate: "2026-12-10T12:00:00.000Z", boleto: { ...boleto, pdfUrl: "https://banco/boleto.pdf" } }),
+      billing("bill_manual", { installment: 12, competence: "2027-01", dueDate: "2027-01-10T12:00:00.000Z", provider: "manual", externalId: "x", boleto }),
+    ],
+    today: TODAY,
+  });
+  const byInstallment = (n: number) => content.billings.find((b) => b.installment === n)!;
+
+  it("só na cobrança em aberto/vencida com o boleto do banco, fora do 'a conferir' e sem PDF anexado: pelo nosso número", () => {
+    expect(byInstallment(9).boletoRef).toBe("00970021236");
+    expect(byInstallment(8).status).toBe("vencida");
+    expect(byInstallment(8).boletoRef).toBe("00970021237");
+    expect(byInstallment(7).boletoRef).toBeUndefined();
+    expect(byInstallment(10).boletoRef).toBeUndefined();
+    expect(byInstallment(11).boletoRef).toBeUndefined();
+    expect(byInstallment(11).pdfUrl).toBe("https://banco/boleto.pdf");
+    expect(byInstallment(12).boletoRef).toBeUndefined();
+    // A linha digitável e o Pix continuam como antes (o PDF é um meio a mais).
+    expect(byInstallment(9).linhaDigitavel).toBe(boleto.linhaDigitavel);
+    expect(byInstallment(10).linhaDigitavel).toBe(boleto.linhaDigitavel);
+  });
+
+  it("caminho público: /portal/<token>/boleto/<nosso número>; a rota aceita só os 11 dígitos", () => {
+    const token = generatePortalToken();
+    expect(portalBoletoPath(token, "00970021236")).toBe(`/portal/${token}/boleto/00970021236`);
+    expect(PORTAL_BOLETO_REF_PATTERN.test("00970021236")).toBe(true);
+    for (const bad of ["", "0097002123", "009700212360", "0097002123a", "00970021236/", "../00970021"]) expect(PORTAL_BOLETO_REF_PATTERN.test(bad), bad).toBe(false);
   });
 });

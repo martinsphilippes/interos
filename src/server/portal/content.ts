@@ -5,9 +5,10 @@
  * essencial, sem vendedor, venda, comissão, observações internas, responsável ou ids), documento do contrato
  * assinado e cobranças (tipo, parcela, competência, valor, vencimento, situação, pago em) com linha digitável, PDF /
  * link de pagamento e PIX copia-e-cola SOMENTE quando existirem de fato na cobrança. Nenhum id interno sai daqui
- * (as cobranças levam uma chave posicional opaca).
+ * (as cobranças levam uma chave posicional opaca; o boleto emitido pelo INTEROS, o nosso número impresso nele).
  */
 import { dateKey } from "@/lib/format";
+import { hasPrintableBoleto } from "@/domain/boleto-print";
 import type { Address, Billing, Client, Contract, ContractAmendment, ContractSignerEntry, Invoice } from "@/domain/types";
 import { buildContractSummary, type ContractSummaryData } from "@/components/finance/contract-summary";
 
@@ -35,6 +36,12 @@ export interface PortalBillingView {
   pdfUrl?: string;
   /** Link de pagamento do provedor (quando existe e não há PDF). */
   paymentUrl?: string;
+  /**
+   * Nosso número (11 dígitos, impresso no boleto) do boleto emitido pelo INTEROS no Bradesco, para o PDF gerado na
+   * hora pela rota do portal (`portalBoletoPath`). Só na cobrança em aberto/vencida, fora do "a conferir" e sem PDF
+   * anexado.
+   */
+  boletoRef?: string;
   pixCopiaECola?: string;
   /** Nota fiscal emitida da cobrança (PDF/XML baixados pela rota do portal com a mesma chave posicional). */
   invoice?: { label: string; hasPdf: boolean; hasXml: boolean };
@@ -214,6 +221,7 @@ function billingView(b: Billing, status: PortalBillingStatus, contractNumber: st
     linhaDigitavel: linha,
     pdfUrl: pdf,
     paymentUrl: open && !pdf ? b.paymentUrl?.trim() || undefined : undefined,
+    boletoRef: open && !pdf && hasPrintableBoleto(b) ? b.boleto?.nossoNumero : undefined,
     pixCopiaECola: open ? b.pix?.copiaECola?.trim() || undefined : undefined,
     invoice: invoiceView(b, invoices),
   };
