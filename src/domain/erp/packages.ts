@@ -7,7 +7,7 @@
  * unidades vendáveis hoje. Ficam de fora por decisão do ERP: emissão de NF-e/NFC-e/NFS-e e Banco Intercert (aguardam
  * homologação da integração externa) e Canais (em desenvolvimento). Food Service (módulo 14) ainda não existe no ERP.
  */
-import { compareCodes, isUnitSellable, type ErpCatalogIndex } from "./catalog";
+import { blockedUnits, compareCodes, isUnitSellable, type ErpCatalogIndex } from "./catalog";
 
 export interface ErpPackage {
   key: string;
@@ -69,13 +69,18 @@ export function findPackage(key: string | null | undefined): ErpPackage | null {
   return ERP_PACKAGES.find((p) => p.key === key) ?? null;
 }
 
-/** Unidades do pacote que existem e são vendáveis no catálogo vigente (o resto é ignorado, com aviso na tela). */
-export function packageUnits(index: ErpCatalogIndex, pkg: ErpPackage): { units: string[]; skipped: string[] } {
+/**
+ * Unidades do pacote que existem, são vendáveis e podem ser ligadas agora no catálogo vigente. O resto é ignorado, com
+ * aviso na tela: inclusive a unidade vendável que depende de outra ainda não liberada (`blockedUnits`, ex.: 12.01
+ * Loja virtual exige 04.01 Emissão de NF-e). Sem isso, o pacote levaria a dependência travada e a criação da empresa
+ * só seria recusada na revisão. `blocked` evita recalcular quando a tela monta vários pacotes.
+ */
+export function packageUnits(index: ErpCatalogIndex, pkg: ErpPackage, blocked: ReadonlyMap<string, readonly string[]> = blockedUnits(index)): { units: string[]; skipped: string[] } {
   const units: string[] = [];
   const skipped: string[] = [];
   for (const code of new Set(pkg.units)) {
     const item = index.byCode.get(code);
-    if (item && isUnitSellable(item)) units.push(code);
+    if (item && isUnitSellable(item) && !blocked.has(code)) units.push(code);
     else skipped.push(code);
   }
   return { units: units.sort(compareCodes), skipped: skipped.sort(compareCodes) };

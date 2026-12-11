@@ -3,7 +3,7 @@
 import * as React from "react";
 import { useRouter } from "next/navigation";
 import { CheckCircle2, Copy } from "lucide-react";
-import { compareCodes } from "@/domain/erp/catalog";
+import { blockedReason, compareCodes } from "@/domain/erp/catalog";
 import { packageCustomizations } from "@/domain/erp/packages";
 import { isValidCnpj } from "@/domain/documents";
 import type { ErpCompanyView, ErpItemRow } from "@/server/erp/company-view";
@@ -74,6 +74,14 @@ function missingAlternatives(finalCodes: readonly string[], byCode: ReadonlyMap<
   return out;
 }
 
+/** Por que uma unidade fica de fora agora: travada por dependência, não liberada no ERP ou fora do catálogo atual. */
+function skippedText(code: string, byCode: ReadonlyMap<string, ErpItemRow>, nameOf: (code: string) => string | undefined): string {
+  const row = byCode.get(code);
+  if (!row) return `${code}: não existe no catálogo atual do ERP.`;
+  if (row.blockedBy?.length) return `${code} ${row.name}: ${blockedReason(row.blockedBy, nameOf).replace(/^D/, "d")}`;
+  return `${code} ${row.name}: ainda não liberada no ERP.`;
+}
+
 export function ErpProvisionDialog({ open, onOpenChange, clientId, view, defaults }: { open: boolean; onOpenChange: (open: boolean) => void; clientId: string; view: ErpCompanyView; defaults: ProvisionDefaults }) {
   return open ? <ProvisionInner onOpenChange={onOpenChange} clientId={clientId} view={view} defaults={defaults} /> : null;
 }
@@ -104,12 +112,15 @@ function ProvisionInner({ onOpenChange, clientId, view, defaults }: { onOpenChan
   const moduleName = React.useMemo(() => new Map(view.modules.map((m) => [m.code, m.name])), [view.modules]);
   const finalSet = React.useMemo(() => withDependencies(selected, byCode), [selected, byCode]);
   const missing = React.useMemo(() => missingAlternatives(finalSet.all, byCode), [finalSet, byCode]);
+  const nameOf = React.useCallback((code: string) => byCode.get(code)?.name, [byCode]);
+  /** Marcadas que o ERP não deixa ligar agora (seleção antiga, de antes de a unidade travar): precisam sair. */
+  const unavailable = React.useMemo(() => [...selected].filter((code) => { const row = byCode.get(code); return !row?.sellable || Boolean(row.blockedBy?.length); }).sort(compareCodes), [selected, byCode]);
   const custom = pkg ? packageCustomizations(pkg.units, [...selected]) : null;
 
   const cnpjOk = isValidCnpj(company.cnpj);
   const companyOk = company.razaoSocial.trim().length >= 2 && cnpjOk && (!company.email || /.+@.+\..+/.test(company.email)) && (!addr.uf || addr.uf.length === 2);
   const adminOk = admin.nome.trim().length >= 2 && /.+@.+\..+/.test(admin.email);
-  const canNext: Record<Step, boolean> = { empresa: companyOk, modulos: selected.size > 0 && missing.length === 0, admin: adminOk, revisao: reason.trim().length >= 3 && !sending };
+  const canNext: Record<Step, boolean> = { empresa: companyOk, modulos: selected.size > 0 && missing.length === 0 && unavailable.length === 0, admin: adminOk, revisao: reason.trim().length >= 3 && !sending };
 
   const choosePackage = (key: string) => {
     setPackageKey(key);
@@ -119,6 +130,8 @@ function ProvisionInner({ onOpenChange, clientId, view, defaults }: { onOpenChan
   const toggle = (code: string, on: boolean) =>
     setSelected((prev) => {
       const next = new Set(prev);
+      // Unidade travada (depende de outra ainda não liberada no ERP) só pode sair, nunca entrar.
+      if (on && byCode.get(code)?.blockedBy?.length) return prev;
       if (on) next.add(code);
       else next.delete(code);
       return next;
@@ -267,10 +280,34 @@ function ProvisionInner({ onOpenChange, clientId, view, defaults }: { onOpenChan
                 <Select id="erp-p-pacote" value={packageKey} onChange={(e) => choosePackage(e.target.value)} options={[...packages.map((p) => ({ value: p.key, label: p.name })), { value: "", label: "Nenhum (escolher do zero)" }]} />
               </FormField>
               {pkg ? <p className="text-xs text-muted">{pkg.description}</p> : null}
+              {pkg?.skipped.length ? (
+                <div className="text-xs text-muted">
+                  <p>Fica de fora deste ponto de partida por enquanto:</p>
+                  <ul className="mt-0.5 list-disc pl-4">
+                    {pkg.skipped.map((code) => (
+                      <li key={code}>{skippedText(code, byCode, nameOf)}</li>
+                    ))}
+                  </ul>
+                </div>
+              ) : null}
               {custom && (custom.added.length || custom.removed.length) ? (
                 <p className="text-xs">
                   Personalização desta empresa: <strong>+{custom.added.length}</strong> adicionada{custom.added.length === 1 ? "" : "s"}, <strong>−{custom.removed.length}</strong> retirada{custom.removed.length === 1 ? "" : "s"} em relação ao pacote.
                 </p>
+              ) : null}
+              {unavailable.length ? (
+                <div role="alert" className="flex flex-col items-start gap-2 rounded-md bg-warning-soft px-3 py-2 text-xs text-warning-fg">
+                  <p>Estas unidades não podem ser ligadas agora:</p>
+                  <ul className="list-disc pl-4">
+                    {unavailable.map((code) => (
+                      <li key={code}>{skippedText(code, byCode, nameOf)}</li>
+                    ))}
+                  </ul>
+                  {/* Botão (e não só desmarcar): a não liberada nem aparece na lista, então não haveria onde desmarcar. */}
+                  <Button size="sm" variant="outline" onClick={() => setSelected((prev) => new Set([...prev].filter((code) => !unavailable.includes(code))))}>
+                    Tirar da seleção
+                  </Button>
+                </div>
               ) : null}
               {missing.length ? (
                 <div role="alert" className="rounded-md bg-warning-soft px-3 py-2 text-xs text-warning-fg">
@@ -291,14 +328,24 @@ function ProvisionInner({ onOpenChange, clientId, view, defaults }: { onOpenChan
                     <ul className="grid gap-1 sm:grid-cols-2">
                       {units.map((u) => {
                         const viaDep = !selected.has(u.code) && finalSet.added.has(u.code);
+                        // Travada: depende de unidade ainda não liberada no ERP. O motivo fica escrito (no iPad não há "passar o mouse").
+                        const reason = u.blockedBy?.length ? blockedReason(u.blockedBy, nameOf) : null;
                         return (
-                          <li key={u.code} className="flex items-center gap-2 text-sm">
-                            <Checkbox checked={selected.has(u.code) || viaDep} disabled={viaDep} onCheckedChange={(v) => toggle(u.code, v === true)} label={`${u.code} ${u.name}`} />
-                            {viaDep ? (
-                              <Badge variant="info" size="sm">
-                                exigido por {finalSet.added.get(u.code)}
-                              </Badge>
-                            ) : null}
+                          <li key={u.code} className="text-sm">
+                            <div className="flex items-center gap-2">
+                              <Checkbox checked={selected.has(u.code) || viaDep} disabled={viaDep || (reason !== null && !selected.has(u.code))} onCheckedChange={(v) => toggle(u.code, v === true)} label={`${u.code} ${u.name}`} />
+                              {viaDep ? (
+                                <Badge variant="info" size="sm">
+                                  exigido por {finalSet.added.get(u.code)}
+                                </Badge>
+                              ) : null}
+                              {reason ? (
+                                <Badge variant="muted" size="sm">
+                                  aguarda o ERP
+                                </Badge>
+                              ) : null}
+                            </div>
+                            {reason ? <p className="ml-6 text-xs text-muted">{reason}</p> : null}
                           </li>
                         );
                       })}

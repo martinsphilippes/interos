@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import { Activity, ArrowRight, Lock } from "lucide-react";
+import { blockedReason } from "@/domain/erp/catalog";
 import { ERP_DISPLAY_LABELS, ERP_DISPLAY_MODES, ERP_ITEM_STATE_LABELS, isOnState, type ErpDisplayMode, type ErpDraftChange, type ErpLicenseItem } from "@/domain/erp/license";
 import type { ErpItemRow } from "@/server/erp/company-view";
 import type { ErpUsageView } from "@/server/erp/tower-view";
@@ -222,6 +223,8 @@ function ItemDetails({ item, byCode, contracted, draft, canChange, usage, onLoad
             <Button variant="outline" size="sm" onClick={() => onDraft(item.code, { code: item.code, state: "inactive" })} disabled={drafted?.state === "inactive"}>
               Preparar desligamento
             </Button>
+          ) : item.sellable && item.blockedBy?.length ? (
+            <p className="text-xs text-warning-fg">{blockedReason(item.blockedBy, (code) => byCode.get(code)?.name)}</p>
           ) : item.sellable ? (
             <Button size="sm" onClick={() => onDraft(item.code, { code: item.code, state: "active" })} disabled={drafted?.state === "active"}>
               Preparar ativação

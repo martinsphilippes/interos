@@ -404,6 +404,56 @@ export function isUnitSellable(item: ErpCatalogItem): boolean {
 const SELLABLE_DEV_STATUS = new Set(["OP", "PARC", "FALHA"]);
 
 /**
+ * Unidades vendáveis que mesmo assim não podem ser ligadas agora, porque dependem, direto ou em cadeia, de uma unidade
+ * que o ERP ainda não libera. Ex.: 12.01 Loja virtual exige 04.01 Emissão de NF-e, que aguarda homologação externa.
+ * Para cada uma, devolve as unidades não liberadas que a travam (as "raízes"), em ordem de código.
+ * - Num grupo "basta um", a unidade só trava quando nenhuma alternativa pode ser ligada; as raízes são as de todas.
+ * - Unidades não vendáveis ficam de fora do resultado (o catálogo já as marca como indisponíveis).
+ * - Dependência em ciclo não trava ninguém.
+ * Sem esta regra, a tela deixava marcar a unidade, incluía a dependência não liberada e só o servidor recusava, no fim.
+ */
+export function blockedUnits(index: ErpCatalogIndex): Map<string, string[]> {
+  const memo = new Map<string, readonly string[] | null>();
+  const visiting = new Set<string>();
+  const rootsOf = (code: string): readonly string[] | null => {
+    const cached = memo.get(code);
+    if (cached !== undefined) return cached;
+    const item = index.byCode.get(code);
+    if (!item?.unit) return null;
+    if (!isUnitSellable(item)) {
+      memo.set(code, [code]);
+      return [code];
+    }
+    if (visiting.has(code)) return null;
+    visiting.add(code);
+    const roots = new Set<string>();
+    for (const dep of index.requiredUnitsOf(code)) for (const root of rootsOf(dep) ?? []) roots.add(root);
+    for (const group of index.requiredAnyUnitsOf(code)) {
+      const options = group.map(rootsOf);
+      if (options.some((o) => o === null)) continue;
+      for (const option of options) for (const root of option ?? []) roots.add(root);
+    }
+    visiting.delete(code);
+    const result = roots.size ? [...roots].sort(compareCodes) : null;
+    memo.set(code, result);
+    return result;
+  };
+  const out = new Map<string, string[]>();
+  for (const unit of index.units) {
+    if (!isUnitSellable(unit)) continue;
+    const roots = rootsOf(unit.code);
+    if (roots) out.set(unit.code, [...roots]);
+  }
+  return out;
+}
+
+/** Motivo, em uma frase, de uma unidade travada por `blockedUnits` (as raízes com código e nome). */
+export function blockedReason(roots: readonly string[], nameOf: (code: string) => string | undefined): string {
+  const names = roots.map((code) => `${code} ${nameOf(code) ?? ""}`.trim());
+  return names.length === 1 ? `Depende de ${names[0]}, ainda não liberada no ERP.` : `Depende de unidades ainda não liberadas no ERP: ${names.join(", ")}.`;
+}
+
+/**
  * Fechamento das dependências obrigatórias: as unidades pedidas mais todas as que elas exigem (em cadeia). Devolve as
  * incluídas por dependência separadas das pedidas, com quem exigiu cada uma, para a tela explicar o conjunto.
  */

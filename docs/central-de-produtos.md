@@ -742,3 +742,36 @@ Conferência do titular (com login por senha): Administração › Integrações
 Depois da importação do catálogo de produção, o pacote "Pacote Intercert 1" (montado sobre o catálogo de homologação)
 mostra "(fora do catálogo)" nos códigos que não existirem em produção. Ele só vai "À venda" com uma versão nova sem
 esses códigos.
+
+## 22. Unidades travadas por dependência (11/12/2026)
+
+**Problema.** Na primeira criação de empresa real, o assistente "Criar empresa no ERP" deixou marcar 12.01 Loja
+virtual, 02.09 Substituição tributária e 02.14 Configuração IBS e CBS. As três dependem da emissão de nota (04.01
+NF-e ou 04.02 NFC-e), que o ERP de produção ainda não libera (aguarda homologação externa). O assistente incluía a
+04.01 como dependência sem avisar, e só o servidor recusava, na revisão (etapa 4). Os pontos de partida "Depósito de
+bebidas e distribuidora" e "E-commerce" já vinham com a Loja virtual e falhavam do mesmo jeito.
+
+**Regra.** `blockedUnits` (`src/domain/erp/catalog.ts`) marca como travada a unidade vendável que depende, direto ou
+em cadeia, de uma unidade não liberada:
+- num grupo "basta um", só trava quando nenhuma alternativa pode ser ligada;
+- devolve as unidades não liberadas que a travam, para a tela explicar;
+- `blockedReason` escreve o motivo ("Depende de 04.01 Emissão de NF-e, ainda não liberada no ERP.").
+
+No catálogo de produção de 11/12/2026, ficam travadas 02.09, 02.14, 12.01 e 12.09 Cupons promocionais, que exige a
+12.01.
+
+**Onde vale.**
+- **Pontos de partida:** `packageUnits` deixa de fora as unidades travadas. O assistente lista o que ficou de fora e
+  por quê.
+- **Etapa 2 do assistente:**
+  - a unidade travada aparece desmarcada e bloqueada, com o motivo escrito embaixo (no iPad não há "passar o mouse");
+  - uma seleção antiga com unidade travada ou não liberada não deixa seguir, e o botão "Tirar da seleção" a remove.
+- **Aba Módulos ERP:**
+  - a chave da unidade travada não liga, e o motivo aparece na linha e no detalhe;
+  - o filtro "Indisponíveis" a inclui, e "Disponíveis" não;
+  - unidade já ligada continua podendo ser desligada.
+- **Servidor:** a conferência no servidor (`planLicenseChanges`) continua igual, como última barreira antes de chamar
+  o ERP.
+
+Quando o ERP liberar a emissão de nota, o catálogo novo (importado pela rotina ou ao abrir a aba) destrava tudo
+sozinho, sem mudança no INTEROS.
