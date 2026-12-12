@@ -2,6 +2,7 @@ import { Suspense } from "react";
 import type { Client, CurrentUser } from "@/domain/types";
 import { can } from "@/server/auth/session";
 import { getErpCompanyView } from "@/server/erp/company-view";
+import { getErpCommercialView } from "@/server/erp/commercial";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ErpWorkspace, type ErpSubView, type ErpWorkspaceCaps } from "./erp-workspace";
 import type { ProvisionDefaults } from "./erp-provision-dialog";
@@ -34,7 +35,14 @@ async function ErpTabContent({ user, client, initialView }: { user: CurrentUser;
     tower: can(user, "operacao.clientes.erp-torre.ver"),
     importCatalog: can(user, "admin.integracoes.erp-catalogo"),
   };
-  const view = await getErpCompanyView(client.id, { withHistory: caps.history });
+  const [view, commercial] = await Promise.all([
+    getErpCompanyView(client.id, { withHistory: caps.history }),
+    // Preço de ligar (só para quem vê valores). Falha na leitura não derruba a aba: ela só fica sem os preços.
+    getErpCommercialView(user, client.id).catch((error) => {
+      console.error("[erp] falha ao ler os preços dos módulos", error);
+      return null;
+    }),
+  ]);
   const a = client.address ?? {};
   const defaults: ProvisionDefaults = {
     razaoSocial: client.legalName ?? "",
@@ -45,7 +53,7 @@ async function ErpTabContent({ user, client, initialView }: { user: CurrentUser;
     endereco: { cep: a.zip ?? "", logradouro: a.street ?? "", numero: a.number ?? "", complemento: a.complement ?? "", bairro: a.district ?? "", municipio: a.city ?? "", uf: (a.state ?? "").slice(0, 2).toUpperCase() },
   };
   const sub = initialView && SUB_VIEWS.has(initialView as ErpSubView) ? (initialView as ErpSubView) : undefined;
-  return <ErpWorkspace clientId={client.id} clientName={client.tradeName} view={view} caps={caps} defaults={defaults} initialView={sub} />;
+  return <ErpWorkspace clientId={client.id} clientName={client.tradeName} view={view} commercial={commercial} caps={caps} defaults={defaults} initialView={sub} />;
 }
 
 function ErpTabSkeleton() {

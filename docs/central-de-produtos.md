@@ -775,12 +775,12 @@ Testes: `tests/erp/areas.test.ts` (tabela, regra de oferta, ordem e filtro dos c
 Conferência visual no iPad e no computador com o ERP simulado (cartões, painel Fiscal, «Ligar», barra e revisão, sem
 envio).
 
-### 22.1 Etapa 2: preço, contrato e cobrança ao ligar [PROPOSTA]
+### 22.1 Etapa 2: preço, contrato e cobrança ao ligar
 
 Pedido do titular (11/12/2026): ao ligar, a tela já mostra o preço e ajusta o contrato e a cobrança. O Fiscal continua
 adicional (há empresa que não quer nem o fiscal); os pacotes não mudam.
 
-O que já existe (conferido no código e, em produção, só por leitura em 11/12/2026):
+O que já existia (conferido no código e, em produção, só por leitura em 11/12/2026):
 
 - Preço por unidade do ERP: Gestão de Produtos (`product_modules`, seção 16). Em produção, nenhuma unidade com preço.
 - Pacote: um («Pacote Intercert 1», em definição, R$ 150,00 por mês).
@@ -789,16 +789,59 @@ O que já existe (conferido no código e, em produção, só por leitura em 11/1
   data (`rebuildFutureBillings`), sem mexer em boleto pago.
 - Cobrança: mensalidade = total do contrato; sem valor proporcional; sem período de teste no financeiro.
 
-[DÚVIDA] Decisões perguntadas ao titular em 11/12/2026 (sem resposta ainda):
+Decisões do titular (12/12/2026, respostas às perguntas de 11/12/2026):
 
-1. Assinatura: ligar na hora, com aditivo registrado sem assinatura (recomendado), ou só depois da assinatura.
-2. Início da cobrança: na próxima mensalidade cheia (recomendado, já existe) ou proporcional (a construir).
+1. Assinatura: liga na hora, e o aditivo aparece para o cliente assinar.
+2. Início da cobrança: na próxima mensalidade, com o valor cheio (sem proporcional).
 3. Desligar: o valor sai da próxima mensalidade, sem devolução.
-4. Item sem preço: cortesia com motivo (recomendado) ou bloquear até cadastrar o preço.
-5. Cliente sem contrato: ligar sem cobrança com o aviso «cliente sem contrato» (recomendado) ou exigir contrato.
+4. Item sem preço: liga como cortesia, com motivo.
+5. Cliente sem contrato: liga sem cobrança, com o aviso «cliente sem contrato».
 
-Padrão proposto para teste: sem cobrança durante o teste; no fim, o ERP desliga sozinho e o INTEROS cria tarefa para o
-vendedor.
+Teste (padrão não contestado): sem cobrança durante o teste; no fim, o ERP desliga sozinho e o INTEROS cria tarefa para
+o vendedor.
 
-Pré-requisitos: preços das unidades em Administração › Produtos, contrato do cliente e contrato que aceite unidade
-avulsa do ERP (hoje só pacote).
+#### Etapa 2a (12/12/2026): o preço aparece ao ligar
+
+Só mostra; o contrato e a cobrança ainda não mudam sozinhos.
+
+| Onde | O que aparece |
+|------|---------------|
+| Cabeçalho da visão por área | Contrato que recebe o que for ligado (número, mensalidade e pacote) ou o aviso «Cliente sem contrato: o que for ligado agora fica sem cobrança». |
+| Painel da área («Pode ligar agora» e «Precisa de outro item antes») | Preço de cada item: «R$ 49,90/mês · implantação R$ 100,00», «Incluído no pacote X» ou «Sem preço cadastrado: liga como cortesia» (também «Preço sob consulta», «Preço em definição», «Sem preço vigente hoje», «Descontinuado»). Na linha «Liga junto», o preço das obrigatórias que entram junto. |
+| Rodapé do painel e barra de alterações | Soma do que foi preparado, com as obrigatórias que entram junto: «+R$ 49,90 por mês e implantação de R$ 100,00 · 1 sem preço (cortesia)». |
+| Revisão | Seção «Valores» do plano completo (pedido e dependências), mensalidade a mais, implantação (uma vez), o aviso de que o Financeiro faz o aditivo nesta versão e, para cortesia, o lembrete do motivo. «Referência do contrato» já vem com o número do contrato. |
+
+Regras (`src/domain/erp/pricing.ts`, servidor em `src/server/erp/commercial.ts`):
+
+- Preço avulso vigente hoje da Gestão de Produtos (`sellingPrice`): só ficha «À venda» com versão vigente. Por quantidade
+  ou por faixa, a mensalidade de 1 unidade.
+- O que está nas unidades do pacote do contrato (`erp.units`) aparece como incluído e não é somado.
+- Contrato que recebe: valendo (assinado, aguardando pagamento, pago, liberado ou pendência — as mesmas situações que
+  aceitam aditivo, `AMENDABLE_CONTRACT_STATUSES`), recorrente e que não seja venda simples; havendo mais de um, o que já
+  tem pacote do ERP e, depois, o mais novo.
+- Soma: o que liga agora, na data ou ao efetivar um teste; teste fica sem cobrança; desligar não entra (os itens do
+  contrato ainda não têm preço por unidade).
+- Permissões: preços só para quem tem «Visualizar valores» (`financeiro.valores.ver`); número do contrato só para quem vê
+  o contrato no Financeiro (tela e escopo); mensalidade do contrato exige também «Valores do contrato». Sem a permissão,
+  a tela fica sem preço nenhum (o servidor nem lê).
+- Falha ao ler preços não derruba a aba: ela só fica sem os preços.
+
+Testes: `tests/erp/pricing.test.ts` (regra, soma e obrigatórias que entram junto) e `tests/erp/commercial.test.ts`
+(permissões).
+
+#### Etapa 2b [PROPOSTA]: contrato e cobrança ajustados ao ligar
+
+- Ao confirmar o envio ao ERP, o INTEROS cria e aplica o aditivo na hora (o item entra no contrato e na próxima
+  mensalidade ainda sem boleto emitido) e o aditivo segue para o cliente assinar depois.
+- Contrato passa a aceitar unidade avulsa do ERP (`ContractErpRef` com `kind: "modulo"`).
+- Cortesia: item no contrato com valor zero e o motivo.
+- Cliente sem contrato: liga sem cobrança e cria tarefa para o vendedor fazer o contrato.
+- [DÚVIDA] O que fazer se o cliente não assinar o aditivo; como o cliente recebe o aditivo (envio manual ou assinatura
+  eletrônica); se a implantação entra junto da próxima mensalidade; qual contrato usar quando houver mais de um.
+
+#### Etapa 2c [PROPOSTA]: desligar e teste
+
+- Desligar tira o valor da próxima mensalidade, sem devolução (aditivo de retirada).
+- Teste sem cobrança; no fim, o ERP desliga e o INTEROS cria tarefa para o vendedor.
+
+Pré-requisitos: preços das unidades em Administração › Produtos e contrato do cliente.
