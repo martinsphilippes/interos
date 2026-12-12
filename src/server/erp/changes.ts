@@ -132,15 +132,30 @@ export function currentDisplay(record: Pick<ErpLicenseRecord, "current"> | null,
   return { display: fixed ?? erpDefault, fixed, displays: record?.current ? (record.current.displays ?? []) : erpUnits };
 }
 
-/** Lê o estado da empresa no ERP (licença v2 + runtime v1), em paralelo. Falha não interrompe: vira `error`. */
+async function settleRead<T>(request: Promise<{ data: T }>): Promise<{ data: T | null; error: ErpError | null }> {
+  try {
+    return { data: (await request).data, error: null };
+  } catch (e) {
+    return { data: null, error: e instanceof ErpError ? e : new ErpError({ api: "licencas", status: 0, code: "network", message: String((e as Error)?.message ?? e) }) };
+  }
+}
+
+/**
+ * Lê o estado da empresa no ERP: a licença v2 e, depois dela, o runtime v1. Falha não interrompe: vira `error`.
+ *
+ * Em sequência, de propósito. Cada leitura do INTEROS aplica no ERP o que venceu (fim de teste, desligamento agendado,
+ * vigência), sob uma trava por empresa; quem chega com a trava ocupada (`license_busy`, que o ERP não repassa) segue com
+ * o estado gravado. Em paralelo, na primeira leitura depois do instante devido, uma das duas voltaria com o estado de
+ * antes da transição: a aba mostraria uma divergência falsa (desligamento vencido com o runtime ainda ligado) ou ficaria
+ * sem o aviso da carência até recarregar. A licença vai primeiro e aplica a transição; o runtime lido em seguida já sai
+ * com o resultado. Se a licença nem chegou ao ERP (tempo esgotado ou rede), o runtime não é tentado: a tela não espera
+ * o dobro por um ERP fora do ar.
+ */
 export async function readErpState(erpCompanyId: string, timeoutMs?: number): Promise<ErpReading> {
-  const [status, runtime] = await Promise.allSettled([getLicenseStatus(erpCompanyId, { timeoutMs }), getRuntimeModules(erpCompanyId, { timeoutMs })]);
-  const error = [status, runtime].map((r) => (r.status === "rejected" ? r.reason : null)).find((e) => e) ?? null;
-  return {
-    status: status.status === "fulfilled" ? status.value.data : null,
-    runtime: runtime.status === "fulfilled" ? runtime.value.data : null,
-    error: error instanceof ErpError ? error : error ? new ErpError({ api: "licencas", status: 0, code: "network", message: String((error as Error)?.message ?? error) }) : null,
-  };
+  const status = await settleRead(getLicenseStatus(erpCompanyId, { timeoutMs }));
+  const unreachable = status.error !== null && status.error.status === 0 && (status.error.code === "timeout" || status.error.code === "network");
+  const runtime = unreachable ? { data: null, error: null } : await settleRead(getRuntimeModules(erpCompanyId, { timeoutMs }));
+  return { status: status.data, runtime: runtime.data, error: status.error ?? runtime.error };
 }
 
 function summarizeSimulation(index: ErpCatalogIndex, plan: ErpLicensePlanResult, requestId: string | null, at: string): ErpChangeSimulation {

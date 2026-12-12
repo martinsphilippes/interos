@@ -113,7 +113,12 @@ preparar (seleção na tela, guardada na sessão)
   ("Em teste" com o aviso da carência, depois "Desativado" com "Teste encerrado sem contratação."), sem divergência.
   Desligado no contrato com o ERP encerrando (pendências, até 15 dias) é "Em encerramento", não divergência. Continua
   divergente o que o ERP não aplicou: ligado depois do desligamento vencido, desligado antes do fim do teste ou depois
-  da ativação vencida.
+  da ativação vencida. Na homologação do ERP a rotina diária não roda (prévia da Vercel): vale só a primeira leitura.
+- **Leitura do ERP em sequência (12/12/2026):** a aba, a revisão, a aprovação e a Torre leem a licença v2 e, depois
+  dela, os módulos v1 (`readErpState`). Cada leitura aplica no ERP o que venceu, sob uma trava por empresa, e quem
+  encontra a trava ocupada segue com o estado gravado. Em paralelo, a primeira leitura depois do instante voltaria com
+  metade do estado anterior (divergência falsa ou aviso faltando até recarregar). Licença sem resposta (tempo esgotado
+  ou rede): os módulos não são tentados, e a tela não espera o dobro. Teste: `tests/erp/read-erp-state.test.ts` (3).
 - **Ambientes separados** (`homologacao` / `producao`): vínculos, catálogo e histórico nunca se misturam; a rotina só
   reenvia alterações do ambiente configurado.
 - **Integração inerte sem variáveis de ambiente:** nada é lido nem enviado; a aba explica o que falta.

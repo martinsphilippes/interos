@@ -19,7 +19,7 @@ import { getErpLink, markLinkSync } from "./links";
 import { baseItemsFromErp, currentDisplay, getChange, getLicenseRecord, listClientChanges, readErpState, reconcileChange } from "./changes";
 import { latestProvisioning } from "./provisioning";
 
-/** A ficha espera o ERP no máximo isto por leitura (as duas leituras correm em paralelo). */
+/** A ficha espera o ERP no máximo isto por leitura: a licença e, depois dela, os módulos (ver `readErpState`). */
 const PAGE_READ_TIMEOUT_MS = 8_000;
 
 export interface ErpItemRow {
