@@ -183,6 +183,24 @@ export interface ErpOnlyOff {
   name: string;
 }
 
+/** Resultado do ajuste do contrato depois que o ERP aplicou a alteração (etapa 2b). */
+export interface ErpContractSync {
+  /**
+   * `processando`: em andamento (trava contra rodar duas vezes); `aditivo`: aditivo aplicado; `sem_cobranca`: nada a
+   * cobrar (cortesia, já no contrato, em teste ou desligado); `sem_contrato`: cliente sem contrato valendo; `manual`: o
+   * Financeiro ajusta (motivo em `message`); `falhou`: erro inesperado (o Financeiro foi avisado).
+   */
+  status: "processando" | "aditivo" | "sem_cobranca" | "sem_contrato" | "manual" | "falhou";
+  at: string;
+  message: string | null;
+  contractId: string | null;
+  amendmentId: string | null;
+  amendmentNumber: string | null;
+  /** Mensalidade e implantação a mais (módulos cobrados). */
+  monthly: number;
+  setup: number;
+}
+
 export interface ErpChangeRequest extends BaseEntity {
   kind: "licenca" | "provisionamento";
   clientId: string;
@@ -238,6 +256,11 @@ export interface ErpChangeRequest extends BaseEntity {
   requestIds: string[];
   catalogVersionId: string | null;
   cancelled: { by: UserRef; at: string; reason: string } | null;
+  /**
+   * Contrato e cobrança depois que o ERP aplicou (etapa 2b): aditivo aplicado, nada a cobrar, sem contrato ou ajuste
+   * manual pelo Financeiro (com o motivo). Ausente nas alterações anteriores à etapa 2b.
+   */
+  contractSync?: ErpContractSync | null;
   /** Provisionamento: dados enviados (sem segredo) e a resposta resumida. */
   provisioning?: ErpProvisioningRecord | null;
   /**

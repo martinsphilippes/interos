@@ -9,6 +9,7 @@
  */
 import { z } from "zod";
 import type { Address, Contract, ContractTemplateVariable, SignatureAuthMethod } from "./types";
+import { erpRefUnitNames } from "./erp/contract-items";
 
 export const SIGNATURE_SETTING = "assinatura_eletronica";
 
@@ -570,7 +571,7 @@ export function contractFieldValues(input: FieldValuesInput): Record<string, str
     "contrato.condicao_pagamento": c.paymentCondition ?? "",
     "contrato.itens": items,
     "contrato.produto": joinPt(Array.from(new Set(c.items.map((i) => i.productName.trim()).filter(Boolean)))),
-    "contrato.modulos": joinPt(Array.from(new Set(c.items.flatMap((i) => i.erp?.unitNames ?? [])))),
+    "contrato.modulos": joinPt(Array.from(new Set(c.items.flatMap((i) => (i.erp ? erpRefUnitNames(i.erp) : []))))),
     "valores.adesao": money(c.setupTotal),
     "valores.adesao_extenso": moneyWithWords(c.setupTotal),
     "valores.mensalidade": money(c.monthlyTotal),

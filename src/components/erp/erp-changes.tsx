@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { CheckCircle2, ChevronDown, ChevronRight, Clock3, RotateCw, ShieldQuestion, XCircle } from "lucide-react";
 import { ERP_ITEM_STATE_LABELS, describeDisplayChange } from "@/domain/erp/license";
 import { ERP_CHANGE_STATUS_LABELS, type ErpChangeRequest } from "@/domain/erp/types";
+import { ERP_CONTRACT_SYNC_LABELS } from "@/domain/erp/contract-sync";
 import { approveErpChangeAction, cancelErpChangeAction, resumeErpProvisioningAction, retryErpChangeAction } from "@/server/erp/actions";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -320,6 +321,15 @@ export function ErpHistoryList({ changes, nameOf }: { changes: ErpChangeRequest[
                       <dt className="text-muted">Cancelada</dt>
                       <dd>
                         {c.cancelled.by.name} em {fmtDateTime(c.cancelled.at)}: {c.cancelled.reason}
+                      </dd>
+                    </>
+                  ) : null}
+                  {c.contractSync ? (
+                    <>
+                      <dt className="text-muted">Contrato</dt>
+                      <dd>
+                        {ERP_CONTRACT_SYNC_LABELS[c.contractSync.status]}
+                        {c.contractSync.message ? `: ${c.contractSync.message}` : ""}
                       </dd>
                     </>
                   ) : null}

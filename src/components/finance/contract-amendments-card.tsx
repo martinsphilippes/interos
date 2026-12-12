@@ -5,7 +5,7 @@ import Link from "next/link";
 import { Ban, CheckCircle2, FileDiff, FileText, Plus, Send } from "lucide-react";
 import type { Contract, ContractAmendment, ProposalItem } from "@/domain/types";
 import type { ProductOption } from "@/server/finance/queries";
-import { AMENDMENT_FIELD_LABELS, AMENDMENT_KIND_LABELS, AMENDMENT_OPEN_STATUSES, AMENDMENT_STATUS_LABELS, AMENDMENT_STATUS_VARIANT, describeSnapshotValue } from "@/domain/contract-snapshot";
+import { AMENDMENT_FIELD_LABELS, AMENDMENT_KIND_LABELS, AMENDMENT_OPEN_STATUSES, AMENDMENT_STATUS_LABELS, AMENDMENT_STATUS_VARIANT, amendmentAwaitsLateSignature, describeSnapshotValue } from "@/domain/contract-snapshot";
 import { applyAmendmentAction, cancelAmendmentAction, createAmendmentAction, sendAmendmentForSignatureAction } from "@/server/finance/actions";
 import { dateKey, formatDate, formatDateTime } from "@/lib/format";
 import { Badge } from "@/components/ui/badge";
@@ -95,6 +95,9 @@ export function ContractAmendmentsCard({ contract, amendments, products, closed,
               const signed = (a.signers ?? []).filter((s) => s.status === "assinado").length;
               const total = a.signers?.length ?? 0;
               const applyable = a.status === "assinado" || (a.status === "rascunho" && !a.requiresSignature);
+              // Módulo ligado no ERP: o aditivo já vale e espera a assinatura do cliente (etapa 2b).
+              const lateSignature = amendmentAwaitsLateSignature(a);
+              const collecting = a.status === "aguardando_assinatura" || lateSignature;
               return (
                 <li key={a.id} className="flex flex-col gap-2 py-3 first:pt-0 last:pb-0" data-amendment={a.number}>
                   <div className="flex flex-wrap items-center gap-2">
@@ -105,6 +108,12 @@ export function ContractAmendmentsCard({ contract, amendments, products, closed,
                     <Badge variant={AMENDMENT_STATUS_VARIANT[a.status]} size="sm">
                       {AMENDMENT_STATUS_LABELS[a.status]}
                     </Badge>
+                    {lateSignature ? (
+                      <Badge variant="warning" size="sm">
+                        Aguardando assinatura
+                      </Badge>
+                    ) : null}
+                    {a.source === "erp" ? <span className="text-xs text-muted">módulo ligado no ERP · vale desde a aplicação</span> : null}
                     {a.requiresSignature ? (
                       <span className="text-xs text-muted">
                         assinaturas {signed}/{total}
@@ -121,7 +130,7 @@ export function ContractAmendmentsCard({ contract, amendments, products, closed,
                   </p>
                   <AmendmentChanges changes={a.changes} compact />
                   {!access.contractValues ? <p className="text-xs text-muted">Valores do aditivo: restrito.</p> : null}
-                  {a.status === "aguardando_assinatura" && (a.signers ?? []).length > 0 ? (
+                  {collecting && (a.signers ?? []).length > 0 ? (
                     <ul className="flex flex-col gap-1 rounded-lg border border-border px-3 py-2 text-xs">
                       {(a.signers ?? []).map((s) => (
                         <li key={s.email} className="flex flex-wrap items-center justify-between gap-2">

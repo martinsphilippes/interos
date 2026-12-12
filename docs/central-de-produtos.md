@@ -809,7 +809,7 @@ Só mostra; o contrato e a cobrança ainda não mudam sozinhos.
 | Cabeçalho da visão por área | Contrato que recebe o que for ligado (número, mensalidade e pacote) ou o aviso «Cliente sem contrato: o que for ligado agora fica sem cobrança». |
 | Painel da área («Pode ligar agora» e «Precisa de outro item antes») | Preço de cada item: «R$ 49,90/mês · implantação R$ 100,00», «Incluído no pacote X» ou «Sem preço cadastrado: liga como cortesia» (também «Preço sob consulta», «Preço em definição», «Sem preço vigente hoje», «Descontinuado»). Na linha «Liga junto», o preço das obrigatórias que entram junto. |
 | Rodapé do painel e barra de alterações | Soma do que foi preparado, com as obrigatórias que entram junto: «+R$ 49,90 por mês e implantação de R$ 100,00 · 1 sem preço (cortesia)». |
-| Revisão | Seção «Valores» do plano completo (pedido e dependências), mensalidade a mais, implantação (uma vez), o aviso de que o Financeiro faz o aditivo nesta versão e, para cortesia, o lembrete do motivo. «Referência do contrato» já vem com o número do contrato. |
+| Revisão | Seção «Valores» do plano completo (pedido e dependências), mensalidade a mais, implantação (uma vez), o aviso de que o aditivo é feito quando o ERP confirmar (2b-1) e, para cortesia, o lembrete do motivo. «Referência do contrato» já vem com o número do contrato. |
 
 Regras (`src/domain/erp/pricing.ts`, servidor em `src/server/erp/commercial.ts`):
 
@@ -829,15 +829,75 @@ Regras (`src/domain/erp/pricing.ts`, servidor em `src/server/erp/commercial.ts`)
 Testes: `tests/erp/pricing.test.ts` (regra, soma e obrigatórias que entram junto) e `tests/erp/commercial.test.ts`
 (permissões).
 
-#### Etapa 2b [PROPOSTA]: contrato e cobrança ajustados ao ligar
+#### Etapa 2b-1 (12/12/2026): módulo cobrado ligado vira aditivo
 
-- Ao confirmar o envio ao ERP, o INTEROS cria e aplica o aditivo na hora (o item entra no contrato e na próxima
-  mensalidade ainda sem boleto emitido) e o aditivo segue para o cliente assinar depois.
-- Contrato passa a aceitar unidade avulsa do ERP (`ContractErpRef` com `kind: "modulo"`).
-- Cortesia: item no contrato com valor zero e o motivo.
-- Cliente sem contrato: liga sem cobrança e cria tarefa para o vendedor fazer o contrato.
-- [DÚVIDA] O que fazer se o cliente não assinar o aditivo; como o cliente recebe o aditivo (envio manual ou assinatura
-  eletrônica); se a implantação entra junto da próxima mensalidade; qual contrato usar quando houver mais de um.
+Respostas do titular (12/12/2026) às dúvidas da 2b:
+
+1. Cliente que não assina o aditivo: o módulo continua ligado e cobrando; depois de 7 dias sem assinatura, o INTEROS cria
+   tarefa para o vendedor (2b-2).
+2. O aditivo começa com envio manual: o Financeiro envia ao cliente e registra a assinatura. A Clicksign para aditivos
+   fica para depois.
+3. Implantação: como hoje — cobrada uma vez, à parte, no próximo vencimento.
+
+Padrões informados sem objeção: o aditivo só nasce depois que o ERP confirma (alteração «aplicada»); com mais de um
+contrato, vale o mesmo da 2a (o que já tem pacote do ERP; depois, o mais novo).
+
+Como funciona (`src/domain/erp/contract-sync.ts` decide; `src/server/erp/contract-sync.ts` executa, chamado por `finish`
+em `src/server/erp/changes.ts`):
+
+- Quando: logo depois que o ERP aplica a alteração. Nunca na licença inicial (é o que a empresa já usava) nem em
+  alteração anterior a esta etapa. Uma vez por alteração: `contractSync` é reservado em transação antes de qualquer efeito.
+- O que entra: o que LIGA (de desligado ou em teste para ligado, ou «ligar na data») e tem preço avulso vigente. Já no
+  contrato, sem preço (cortesia) e em teste não entram.
+- Item: um por módulo, com o produto do ERP do contrato (o item do pacote; sem pacote, o primeiro item de um produto da
+  categoria ERP), 1 unidade, preço de tabela sem desconto, nome «<produto> — módulo <nome>» e a origem
+  `erp: { kind: "modulo", unit, unitName, priceVersion, changeId }`.
+- Aditivo: vigência hoje (ou a data de «ligar na data»), motivo com os módulos e o da alteração, autor = quem fez a
+  alteração (o aprovador, quando outra pessoa aprovou). Gerado para assinatura e aplicado na hora
+  (`appliedBeforeSignature`); a mensalidade em aberto ainda não vencida a partir da vigência é refeita com o novo valor e
+  a implantação vira cobrança avulsa no próximo vencimento (o mesmo `rebuildFutureBillings` dos aditivos). Contrato sem
+  signatários: aplicado sem assinatura.
+- Assinatura depois: o cartão «Aditivos» do contrato mostra «Aplicado» + «Aguardando assinatura» e o botão de registrar a
+  assinatura (evidência obrigatória). Com todas registradas, o aditivo continua «aplicado» e ganha a data da assinatura.
+- Comissões: o item do módulo ganha o início por aditivo (`since`), como item novo de qualquer aditivo.
+- Identidade do item: o pacote e cada módulo usam o mesmo produto, então o item é identificado pelo produto e pela origem
+  do ERP (`contractItemKey`). Isso também corrigiu o aditivo feito pelo Financeiro, que perdia a origem do pacote: a
+  edição de itens leva a chave da origem (`erpKey`); tela antiga, sem a chave, segue a ordem dos itens do mesmo produto.
+
+O que fica com o Financeiro (tarefa para o gestor do Financeiro, com os módulos, valores e o número do contrato):
+
+| Situação | Resultado na aba Módulos ERP |
+|----------|------------------------------|
+| Outro aditivo do contrato em andamento | «Com o Financeiro»: inclui o módulo depois dele |
+| Contrato sem item do ERP | «Com o Financeiro»: faz o aditivo escolhendo o produto |
+| Contrato ainda não assinado (aguardando contrato ou assinatura) | «Com o Financeiro»: inclui o módulo antes da assinatura |
+| Módulos cobrados que ligam em datas diferentes | «Com o Financeiro»: um aditivo por data |
+| Erro inesperado (o aditivo criado e não aplicado é cancelado; aplicado, fica e a tarefa pede conferir as cobranças) | «Ajuste com erro» |
+| Módulo cobrado à parte desligado no ERP | Tarefa para tirar do contrato (desligar sozinho é a 2c) |
+
+Sem cobrança: cliente sem contrato valendo («Sem contrato: ligou sem cobrança», sem tarefa — decisão 5) e alteração sem
+nada a cobrar («Nada a cobrar: 1 sem preço (cortesia)…»). A cortesia não entra no contrato (não gera aditivo para
+assinar um item de valor zero); o motivo fica na alteração.
+
+Permissões: o resultado aparece no histórico da aba Módulos ERP e no resultado do envio só com a situação e o texto (sem
+valores e sem número do contrato, que exigem o Financeiro); os valores ficam no contrato e na tarefa do Financeiro.
+
+Testes: `tests/erp/contract-items.test.ts` (identidade e origem dos itens), `tests/erp/contract-sync.test.ts` (decisão) e
+`tests/erp/contract-sync.dbtest.ts` (fluxo com o ERP simulado: aditivo aplicado, mensalidade refeita, implantação à
+parte, assinatura depois, sem repetir, licença inicial, cortesia, sem contrato, aditivo em andamento, desligado e
+aditivo do Financeiro que mantém as origens).
+
+- [DÚVIDA] Com o Bradesco ligado (2b-2c-3), refazer a mensalidade já registrada no banco baixa o boleto e registra outro
+  (regra de todos os aditivos). Confirmar se é o desejado para o módulo ligado no meio do mês.
+- [DÚVIDA] Módulo com implantação cobrada: avisar o gestor da Implantação? Hoje o aditivo só avisa quando entra produto
+  novo no contrato, e o módulo usa o produto do ERP que o contrato já tem.
+- [NÃO CONFERIDO] O preço é o da tabela no dia em que o ERP aplica (não o do dia da revisão); a diferença só aparece se a
+  tabela mudar entre a revisão e a aplicação.
+
+#### Etapa 2b-2 [PROPOSTA]
+
+- Aditivo sem assinatura há 7 dias: tarefa para o vendedor (resposta 1), pela varredura diária.
+- Pendências do cliente na visão geral (aditivo aguardando assinatura).
 
 #### Etapa 2c [PROPOSTA]: desligar e teste
 

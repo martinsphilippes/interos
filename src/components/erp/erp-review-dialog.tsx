@@ -295,7 +295,10 @@ function PriceSection({ plan, commercial }: { plan: ReviewSummary["plan"]; comme
       </ul>
       <p className={`mt-1.5 text-sm font-medium ${hasContract ? "" : "text-warning-fg"}`}>{total}</p>
       {hasContract && summary.charged.length ? (
-        <p className="mt-1 text-xs text-muted">O valor entra na próxima mensalidade, cheio. Nesta versão o contrato e a cobrança ainda não mudam sozinhos: avise o Financeiro para fazer o aditivo.</p>
+        <p className="mt-1 text-xs text-muted">
+          Quando o ERP confirmar, o INTEROS faz o aditivo do contrato: o valor entra na próxima mensalidade, cheio, e a implantação é cobrada uma vez, à parte. O
+          cliente assina o aditivo depois (o Financeiro envia e registra a assinatura).
+        </p>
       ) : null}
       {summary.courtesy.length ? <p className="mt-1 text-xs text-muted">Item sem preço liga como cortesia: escreva o motivo abaixo.</p> : null}
     </section>
@@ -367,6 +370,12 @@ function OutcomeView({ outcome }: { outcome: ChangeOutcome }) {
         <p className="flex items-center gap-2 text-sm font-medium text-success-fg">
           <CheckCircle2 className="size-4" aria-hidden /> Aplicada pelo ERP (versão {outcome.licenseVersion}).
         </p>
+        {outcome.contractSync?.message && outcome.contractSync.status !== "sem_cobranca" ? (
+          <p className={`text-xs ${outcome.contractSync.status === "aditivo" ? "text-muted" : "text-warning-fg"}`}>
+            Contrato: {outcome.contractSync.message}
+            {outcome.contractSync.status === "aditivo" ? " O cliente assina depois." : null}
+          </p>
+        ) : null}
         {outcome.result?.rejectedItems.length ? (
           <ul className="rounded-lg border border-warning/30 bg-warning-soft px-3 py-2 text-xs text-warning-fg">
             {outcome.result.rejectedItems.map((r) => (
