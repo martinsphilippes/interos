@@ -1631,8 +1631,10 @@ Camada comercial por cima do catálogo do ERP (fases 7 e 8 da Central de Produto
 `docs/central-de-produtos.md`, seção 16).
 
 - **Catálogo em uso.** `getCommercialCatalog()` usa o catálogo do ERP importado no ambiente configurado; sem a
-  integração ligada, usa o **catálogo de referência** embutido (`src/server/products/catalog-reference.json`, cópia
-  enxuta do catálogo v2 que o ERP publicou como proposta, só no servidor). A tela sempre diz qual está em uso. Os
+  integração ligada, usa o **catálogo de referência** embutido (`src/server/products/catalog-reference.json`, só no
+  servidor): cópia enxuta do catálogo v2 do ERP, na mesma versão e com o mesmo conteúdo comercial, sem rotas,
+  permissões e descrições. A cada versão nova do ERP, refazer com
+  `npx tsx scripts/catalog-reference.ts <catalogo-modulos-erp-v2.json do ERP>`. A tela sempre diz qual está em uso. Os
   códigos são os do ERP: fichas, preços e pacotes continuam valendo quando o catálogo oficial chegar; ficha com código
   que saiu do catálogo aparece como "fora do catálogo" para revisão.
 - **Coleções.** `product_modules` (id = código da unidade comercial; ficha + versões de preço embutidas) e

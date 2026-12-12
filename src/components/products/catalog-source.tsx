@@ -19,8 +19,8 @@ export function CatalogSourceNotice({ catalog }: { catalog: ProductManagementVie
     <p className="flex items-start gap-2 rounded-md bg-info-soft px-3 py-2 text-xs text-info-fg">
       <Info className="mt-0.5 size-3.5 shrink-0" aria-hidden />
       <span>
-        Catálogo de referência {catalog.version} (proposta do ERP, ainda não validada): a integração com o ERP ainda não está ligada. Os códigos são os do ERP, então fichas, preços e pacotes continuam valendo
-        quando o catálogo oficial for importado; as diferenças aparecem aqui.
+        Catálogo de referência {catalog.version} (cópia embutida do catálogo do ERP): a integração com o ERP ainda não está ligada. Os códigos são os do ERP, então fichas, preços e pacotes continuam valendo
+        quando o catálogo do ERP for importado; as diferenças aparecem aqui.
       </span>
     </p>
   );

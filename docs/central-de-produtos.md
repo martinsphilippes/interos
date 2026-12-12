@@ -254,9 +254,36 @@ com as credenciais de homologação. Dados de teste: dois clientes "TESTE HML", 
 | Avisos | `license.applied` das duas empresas processados ("a alteração já estava concluída"); nenhum erro no navegador |
 
 Não repetidos nesta rodada (passaram na seção 12 e nos testes): dois usuários na mesma empresa, desligar com pendência e
-aprovação, falha de assinatura e teste com data. Para aprovar a homologação ainda faltam a conferência do histórico de
-licença junto com o time do ERP e a validação do catálogo v2 pelo titular. O mesmo resultado, visto do ERP:
+aprovação, falha de assinatura e teste com data. Para aprovar a homologação faltam esses quatro cenários com o ERP
+publicado (passo 4 da ordem combinada com o ERP) e a conferência do histórico de licença junto com o time do ERP (passo
+5). A validação do catálogo v2 pelo titular foi feita em 11/12 (seção 12.2). O mesmo resultado, visto do ERP:
 `docs/interos/pendencias-integracao.md`, §10, no repositório do ERP.
+
+### 12.2 Catálogo v2 validado: versão 2.0.0 (11/12/2026)
+
+O titular conferiu as 67 unidades comerciais e aprovou todas, sem ajustes. O ERP publicou o catálogo como `2.0.0` na
+homologação (prévia da branch de integração, 22:57 UTC) e na produção (PR #20 do ERP, 23:20 UTC). Mudaram só
+`catalogVersion` e `status`: os itens da 2.0.0, lidos como o INTEROS lê, têm o mesmo hash da `2.0.0-proposta`
+importada (`44f9c5c62d1d41c2`).
+
+- **Na importação** a versão nova vira um registro próprio e passa a valer, com a diferença vazia (o id do registro
+  leva a versão declarada, não só o conteúdo). Fichas, preços, pacotes e alterações já registradas não mudam; as
+  alterações antigas continuam citando o catálogo da época (`tests/erp/catalog-import.dbtest.ts`).
+- **Daqui em diante a versão fixa o conteúdo** (regra do ERP, com teste do lado dele). Se o ERP servir conteúdo novo na
+  mesma versão, o INTEROS grava outro registro com a diferença e a rotina avisa quem administra a integração, como em
+  qualquer mudança de catálogo.
+- **Onde entra:** desde 01/12 (seção 21) o único ambiente do INTEROS com banco é a produção, ligada ao ERP de produção;
+  o INTEROS não tem mais ambiente de homologação. A 2.0.0 entra pela produção, com "Conferir catálogo agora"
+  (Administração › Integrações › ERP Intercert) ou na primeira abertura da aba Módulos ERP depois de 6 horas da última
+  conferência (seção 14: o agendador de 5 minutos não está instalado). Em 12/12, 00:35 UTC, a produção ainda estava na
+  `2.0.0-proposta`: a última conferência foi em 11/12, 22:07 UTC, antes da publicação do ERP.
+- **Catálogo de referência embutido** (Gestão de Produtos sem a integração ligada, e o seed): era a cópia enxuta de uma
+  proposta anterior a 26/11, sem vendável, tipos de empresa, inclusão no pai e dependências "basta um" (sem a
+  integração, o simulador não apontava que 06.12 Comissões exige 06.01, 07.01 ou 12.01). Foi refeito da 2.0.0 por
+  `scripts/catalog-reference.ts`, com as mesmas 62 unidades vendáveis e os mesmos pacotes de partida;
+  `tests/products/catalog-reference.test.ts` barra cópia de proposta ou incompleta.
+- **Rodada final** (passos 4 e 5 do ERP): precisa de um INTEROS ligado à homologação do ERP sem tocar na produção, que
+  já tem empresa vinculada (decisão pendente, seção 14).
 
 ---
 
@@ -305,12 +332,26 @@ licença junto com o time do ERP e a validação do catálogo v2 pelo titular. O
   em cascata quem perde a última alternativa. A escolha da alternativa é de quem pede. Na criação da empresa, o
   assistente não deixa continuar sem a alternativa e o servidor confere de novo ANTES de chamar o ERP (a empresa não
   fica criada lá sem a licença inicial).
-- O catálogo v2 ainda é "proposta" do ERP; preços e pacotes comerciais oficiais são da fase de Gestão de Produtos.
+- ~~O catálogo v2 ainda é "proposta" do ERP~~: validado pelo titular em 11/12/2026, versão `2.0.0` (seção 12.2).
+  Preços e pacotes comerciais são da Gestão de Produtos.
 - Teste, agendamento e encerramento valem na data: o ERP aplica sozinho na primeira requisição da empresa ou na
   próxima leitura do INTEROS (correção 3 do ERP), sem esperar a rotina diária.
 - O catálogo v2 do ERP unificado traz `companyKinds` por unidade; o INTEROS já lê o campo.
-- Pendências do ERP: validação do catálogo v2 pelo titular (sair de "proposta") e credenciais de produção, sem lista
-  de empresas (seção 13, passo 6).
+- ~~Pendências do ERP: validação do catálogo v2 pelo titular e credenciais de produção, sem lista de empresas~~:
+  resolvidas (catálogo `2.0.0` em 11/12, seção 12.2; credenciais de produção em uso desde 01/12, seção 21).
+- **Homologação sem ambiente** (decisão pendente): desde 01/12 o INTEROS só tem a produção, ligada ao ERP de produção e
+  com empresa vinculada desde 11/12. A rodada final da homologação do ERP (os quatro cenários e a conferência do
+  histórico de licença, seção 12.1) precisa de um INTEROS ligado à homologação do ERP: um ambiente de homologação
+  próprio (outro projeto no Supabase, com as variáveis do ERP de homologação só nele) ou um build local, como em 26/11
+  (seção 12). Voltar a produção para a homologação do ERP, mesmo por algumas horas, não é opção: vínculos e alterações
+  são separados por ambiente, então a empresa vinculada ficaria sem o ERP enquanto durasse a troca.
+- **Agendador de 5 minutos não instalado** (conferido em 12/12/2026): o projeto do Supabase de produção não tem
+  `pg_cron` nem `pg_net`, nem o registro de execução do agendador (`central_agendador`), e a rotina diária da Vercel
+  (`/api/cron/sweep`) não roda o passo do ERP. Sem ele, o catálogo só é conferido ao abrir a aba Módulos ERP (depois de
+  6 horas) ou em "Conferir catálogo agora", e alteração com falha temporária não é reenviada sozinha (fica para "Tentar
+  de novo" ou "Reenviar pendentes"). Os passos da Central de Atendimento também não rodam. Instalar com
+  `supabase/agendador-central.sql`; a primeira execução roda todos os passos de uma vez (inclusive relatórios
+  agendados e mensagens automáticas da Central), então vale conferir antes o que está pendente.
 
 ---
 
