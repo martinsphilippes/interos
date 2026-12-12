@@ -462,7 +462,7 @@ async function contratosAlertas(now: Date): Promise<SweepOutcome> {
   const { contractAlerts } = await import("@/server/finance/alerts");
   const r = await contractAlerts(now);
   return {
-    summary: `${r.awaitingSignature} aguardando assinatura (${r.followupTasks} follow-up) · ${r.paidNotReleased} pago(s) sem liberação (${r.releaseTasks} tarefa(s)) · ${r.releasedNotStarted} liberado(s) sem início (${r.implementationNotices} aviso(s))`,
+    summary: `${r.awaitingSignature} aguardando assinatura (${r.followupTasks} follow-up) · ${r.amendmentsAwaitingSignature} aditivo(s) sem assinatura (${r.amendmentFollowupTasks} follow-up) · ${r.paidNotReleased} pago(s) sem liberação (${r.releaseTasks} tarefa(s)) · ${r.releasedNotStarted} liberado(s) sem início (${r.implementationNotices} aviso(s))`,
     data: { ...r },
   };
 }

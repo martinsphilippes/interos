@@ -103,7 +103,7 @@ export const SWEEP_DEFINITIONS: Record<SweepKey, { label: string; description: s
   cobrancas_vencidas: { label: "Cobranças vencidas", description: "Financeiro: marca como vencidas todas as cobranças em aberto com vencimento passado e emite cobrança vencida (uma vez por cobrança), sem depender de alguém abrir as telas.", schedule: "diaria" },
   contratos_alertas: {
     label: "Contratos parados",
-    description: "Financeiro: contrato aguardando assinatura além do prazo gera follow-up ao vendedor; pago e não liberado gera tarefa ao gestor financeiro; liberado com implantação não iniciada avisa a Implantação (prazos em Configurações › Gate financeiro).",
+    description: "Financeiro: contrato aguardando assinatura além do prazo gera follow-up ao vendedor (e o aditivo que já vale e segue sem a assinatura do cliente também); pago e não liberado gera tarefa ao gestor financeiro; liberado com implantação não iniciada avisa a Implantação (prazos em Configurações › Gate financeiro).",
     schedule: "diaria",
   },
   comissoes: {

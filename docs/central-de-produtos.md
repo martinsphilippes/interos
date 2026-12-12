@@ -894,10 +894,29 @@ aditivo do Financeiro que mantém as origens).
 - [NÃO CONFERIDO] O preço é o da tabela no dia em que o ERP aplica (não o do dia da revisão); a diferença só aparece se a
   tabela mudar entre a revisão e a aplicação.
 
-#### Etapa 2b-2 [PROPOSTA]
+#### Etapa 2b-2 (12/12/2026): aditivo sem assinatura
 
-- Aditivo sem assinatura há 7 dias: tarefa para o vendedor (resposta 1), pela varredura diária.
-- Pendências do cliente na visão geral (aditivo aguardando assinatura).
+Resposta 1 do titular: o módulo segue ligado e cobrando; depois de 7 dias sem a assinatura do cliente, tarefa para o
+vendedor.
+
+- Varredura diária «Contratos parados» (`contratos_alertas`, `contractAlerts` em `src/server/finance/alerts.ts`): aditivo
+  que já vale e espera a assinatura (`appliedBeforeSignature`, sem `signedAt`), num contrato que segue valendo, há mais de
+  N dias desde o envio para assinatura vira a tarefa «Assinatura do aditivo: <cliente> (<número do aditivo>)» para o
+  vendedor (o do contrato; senão o dono da oportunidade; senão o dono comercial do cliente; senão o gestor de vendas),
+  com os signatários pendentes. Mesma prioridade e prazo do follow-up de contrato (alta, 8 horas).
+- Uma tarefa por aditivo: rodar de novo não repete, nem depois de concluída (título com o número do aditivo no processo
+  do contrato). Aditivo assinado, cancelado ou de contrato cancelado não gera tarefa.
+- Prazo: «Aditivo sem assinatura (dias)» em Configurações › Gate financeiro › Alertas de contratos parados
+  (`financeiro_alertas.diasAditivoSemAssinatura`, padrão 7, de 1 a 90). Configuração salva antes desta etapa usa o
+  padrão.
+- A tarefa do vendedor não leva valores (só o número do aditivo, as datas e quem falta assinar).
+- Ficha do cliente (Visão geral › Pendências): «Aditivo <número> — Já vale · aguardando a assinatura do cliente · N
+  assinatura(s) pendente(s)», com o link do contrato. Só com a seção Financeiro da ficha e só dos contratos no escopo do
+  usuário; o servidor manda só número, contrato, data e quantidade de assinaturas pendentes (o aditivo inteiro, com os
+  valores, não sai do servidor).
+
+Testes: `tests/finance/amendment-signature-alerts.dbtest.ts` (prazo, vendedor, sem repetir, assinado e cancelado de fora,
+ficha do cliente com e sem a seção Financeiro) e `tests/clients/overview-model.test.ts` (pendência na Visão geral).
 
 #### Etapa 2c [PROPOSTA]: desligar e teste
 

@@ -20,6 +20,7 @@ import {
   type ClientProduct,
   type Contact,
   type Contract,
+  type ContractAmendment,
   type CsAccount,
   type CsatResponse,
   type CurrentUser,
@@ -47,6 +48,7 @@ import {
 } from "@/domain/types";
 import type { ClientStatus, DepartmentKey, HealthLevel, JourneyStage, ProductCategory } from "@/domain/constants";
 import { CLIENT_STATUS, HEALTH_LEVELS, JOURNEY_STAGES } from "@/domain/constants";
+import { AMENDABLE_CONTRACT_STATUSES, amendmentAwaitsLateSignature } from "@/domain/contract-snapshot";
 
 /**
  * Leituras do módulo Clientes 360º. Todas filtram por organização via `list()` (igualdade apenas)
@@ -440,6 +442,19 @@ export interface SupportSummary {
   csatCount: number;
 }
 
+/**
+ * Aditivo que já vale e espera a assinatura do cliente (módulo ligado no ERP, etapa 2b), reduzido ao que a pendência
+ * da Visão geral mostra: nada de valores nem dos retratos do contrato (o aditivo inteiro não sai do servidor).
+ */
+export interface AmendmentAwaitingSignature {
+  id: string;
+  number: string;
+  contractId: string;
+  /** Desde quando espera (envio para assinatura; senão, aplicação). */
+  since: string;
+  pendingSigners: number;
+}
+
 export interface Client360 {
   client: Client;
   contacts: Contact[];
@@ -455,6 +470,8 @@ export interface Client360 {
   opportunities: Opportunity[];
   proposals: Proposal[];
   contracts: Contract[];
+  /** Aditivos que já valem sem a assinatura do cliente, dos contratos visíveis (seção Financeiro). */
+  amendmentsAwaitingSignature: AmendmentAwaitingSignature[];
   billing: Billing[];
   projects: ImplementationProject[];
   implementationTasks: ImplementationTask[];
@@ -535,6 +552,7 @@ export async function getClient360(id: string, access: Client360Access = {}): Pr
     steps,
     slas,
     visits,
+    appliedEarly,
   ] = await Promise.all([
     when(sec.contatos, () => list<Contact>(COLLECTIONS.contacts, byClient())),
     when(wantsCatalog, () => list<ClientProduct>(COLLECTIONS.clientProducts, byClient())),
@@ -560,6 +578,7 @@ export async function getClient360(id: string, access: Client360Access = {}): Pr
     list<WorkflowStep>(COLLECTIONS.workflowSteps, byClient()),
     list<SlaInstance>(COLLECTIONS.slaInstances, byClient()),
     when(sec.comercial, () => getClientVisits(null, id)),
+    when(sec.financeiro, () => list<ContractAmendment>(COLLECTIONS.contractAmendments, { where: [["clientId", "==", id], ["appliedBeforeSignature", "==", true]] })),
   ]);
 
   const { projects, tasks: implementationTasks, trainings } = implementation;
@@ -576,6 +595,11 @@ export async function getClient360(id: string, access: Client360Access = {}): Pr
     }
   }
   const csat = supportModule.recentCsat;
+  // Depois do escopo: só aditivos de contratos que o usuário vê e que seguem valendo.
+  const visibleContracts = new Map(contracts.map((c) => [c.id, c]));
+  const amendmentsAwaitingSignature: AmendmentAwaitingSignature[] = appliedEarly
+    .filter((a) => amendmentAwaitsLateSignature(a) && AMENDABLE_CONTRACT_STATUSES.includes(visibleContracts.get(a.contractId)?.status ?? "cancelado"))
+    .map((a) => ({ id: a.id, number: a.number, contractId: a.contractId, since: a.sentAt ?? a.appliedAt ?? a.createdAt, pendingSigners: (a.signers ?? []).filter((s) => s.status !== "assinado").length }));
 
   // Ordenações.
   contacts.sort((a, b) => Number(b.isPrimary) - Number(a.isPrimary) || a.name.localeCompare(b.name, "pt-BR"));
@@ -694,6 +718,7 @@ export async function getClient360(id: string, access: Client360Access = {}): Pr
     opportunities,
     proposals,
     contracts: contractsOut,
+    amendmentsAwaitingSignature,
     billing: billingOut,
     projects,
     implementationTasks,

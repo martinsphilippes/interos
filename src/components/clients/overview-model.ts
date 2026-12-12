@@ -97,7 +97,10 @@ export interface Pendency {
 
 const OPEN_STEP = new Set(["pendente", "em_andamento", "aguardando_cliente", "aguardando_aprovacao"]);
 
-/** Contratos aguardando assinatura/pagamento, cobranças vencidas, etapas paradas e implantação aguardando o cliente. */
+/**
+ * Contratos aguardando assinatura/pagamento, aditivos que já valem sem a assinatura do cliente, cobranças vencidas, etapas
+ * paradas e implantação aguardando o cliente.
+ */
 export function buildPendencies(data: Client360): Pendency[] {
   const out: Pendency[] = [];
   const clientHref = `/clientes/${data.client.id}`;
@@ -115,6 +118,12 @@ export function buildPendencies(data: Client360): Pendency[] {
             ? "Pago · aguardando liberação para a implantação"
             : CONTRACT_STATUS_LABELS[c.status];
     out.push({ id: `contrato:${c.id}`, kind: "contrato", title: `Contrato ${c.number}`, detail, tone, href: `/financeiro/contratos/${c.id}`, since: c.updatedAt });
+  }
+
+  // Aditivo aplicado na hora (módulo ligado no ERP): o contrato e a cobrança já mudaram; falta o cliente assinar.
+  for (const a of data.amendmentsAwaitingSignature) {
+    const signers = a.pendingSigners > 0 ? ` · ${a.pendingSigners} assinatura${a.pendingSigners === 1 ? "" : "s"} pendente${a.pendingSigners === 1 ? "" : "s"}` : "";
+    out.push({ id: `aditivo:${a.id}`, kind: "contrato", title: `Aditivo ${a.number}`, detail: `Já vale · aguardando a assinatura do cliente${signers}`, tone: "warning", href: `/financeiro/contratos/${a.contractId}`, since: a.since });
   }
 
   const overdue = data.billing.filter((b) => b.status === "vencida");
