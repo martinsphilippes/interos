@@ -1503,8 +1503,13 @@ pelo motor único (`entityType: "conversa"`), as permissões pelo catálogo (`sr
   encerramento (o operador pode desmarcar). Só saem pelo provedor conectado e dentro da janela; nunca viram registro
   manual; cada tipo no máximo 1×/12 h por conversa.
 - **Agendador** (`scheduler.ts`, `/api/cron/central`, `CRON_SECRET`): pg_cron + pg_net do Supabase a cada 5 min
-  (`supabase/agendador-central.sql`, rodado uma vez no SQL Editor; o segredo fica no Vault como `interos_cron_secret`),
-  porque o plano atual da Vercel só agenda uma vez por dia. Passos independentes: menu sem resposta (10 min), transbordo,
+  (`supabase/agendador-central.sql`, rodado uma vez no SQL Editor com o domínio principal, `interos.com.br`), porque o
+  plano atual da Vercel só agenda uma vez por dia. A chave nasce no Vault (`interos_cron_secret`) e vai para a
+  `CRON_SECRET` da Vercel, que é «sensível» (não dá para ler depois de gravada); a variável só vale depois do Redeploy.
+  As duas rotas de agendador usam a mesma guarda (`cronAuthorized`, `src/server/auth/cron-secret.ts`): comparação em
+  tempo constante e chave aparada (espaço ou quebra de linha colados junto na Vercel não derrubam o agendador).
+  O primeiro uso não dispara mensagens antigas: as automáticas nascem desligadas e, no WhatsApp, só saem dentro da
+  janela de 24 h. Passos independentes: menu sem resposta (10 min), transbordo,
   distribuição, posição na fila, cliente sem resposta, limpeza de registros e sincronização de modelos.
 
 - **Histórico** (`history.ts`, `/comunicacao/historico`, tela `comunicacao.historico`): conversas encerradas no escopo
