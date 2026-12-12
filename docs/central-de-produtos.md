@@ -148,6 +148,7 @@ preparar (seleção na tela, guardada na sessão)
 | 6. Homologação ponta a ponta | Ver item 12 |
 | 7. Tirar e esconder por unidade (fase A, 27/11) | Padrão da empresa no topo da aba ("Quando desligado") e escolha por unidade no detalhe ("Quando desligada"): esconder, mostrar com cadeado ou mostrar com "contratar". Ver seção 18 |
 | 8. Visão por área (11/12) | A aba abre com um cartão por área do menu do ERP (ligados, para adicionar, ainda não liberados), painel com «Ligar» e barra de alterações preparadas; o catálogo completo e as configurações ficam em «avançado». Ver seção 22 |
+| 9. Histórico de licença no ERP (12/12) | Aba Módulos ERP › Histórico › **Ler no ERP** (permissão "ver histórico"): lê `GET …/license/history` sob demanda e confere com o que o INTEROS enviou. Cada versão casa pelo Event-Id (o id da alteração), com versão e situação (applied/rejected/stale = aplicada/recusada/conflito). Envio sem linha no ERP também aparece. Cada transição na data (`kind: "transition"`) casa com o aviso `license.transition` recebido: mesma versão, hora mais próxima, até 10 minutos. O resultado é "Tudo confere" ou "Pede atenção", e **Copiar lista** gera o texto em horário de Brasília para mandar ao ERP. O ERP não tem tela desse histórico e a credencial só existe no INTEROS: é a lista do passo 5 da rodada final. Ler também aplica no ERP o que venceu, como abrir a aba. Regra pura em `src/domain/erp/license-history.ts`; testes `tests/erp/license-history.test.ts` (4) e `license-history.dbtest.ts` (2) |
 
 ---
 

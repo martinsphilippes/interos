@@ -29,6 +29,7 @@ import { ErpReviewDialog } from "./erp-review-dialog";
 import { ErpItemDrawer } from "./erp-item-drawer";
 import { ErpHistoryList, ErpOpenChangeCard, ErpProvisioningCard, type ErpChangeCaps } from "./erp-changes";
 import { ErpTowerPanel } from "./erp-tower-panel";
+import { ErpLicenseHistoryPanel } from "./erp-license-history";
 import { ErpLinkPanel } from "./erp-link-panel";
 import type { ProvisionDefaults } from "./erp-provision-dialog";
 
@@ -434,7 +435,12 @@ function Workspace({ clientId, clientName, view, commercial = null, caps, initia
       ) : null}
       {sub === "modulos" && pending > 0 ? <ErpPendingBar count={pending} names={pendingNames} priceLine={priceLine} blockedReason={reviewBlockedReason} onDiscard={discardAll} onReview={() => setReviewOpen(true)} /> : null}
       {sub === "torre" ? <ErpTowerPanel clientId={clientId} counts={counts} usage={usage} onLoadUsage={loadUsage} /> : null}
-      {sub === "historico" ? <ErpHistoryList changes={view.history ?? []} nameOf={nameOf} /> : null}
+      {sub === "historico" ? (
+        <div className="flex flex-col gap-4">
+          {view.link ? <ErpLicenseHistoryPanel clientId={clientId} /> : null}
+          <ErpHistoryList changes={view.history ?? []} nameOf={nameOf} />
+        </div>
+      ) : null}
 
       <ErpReviewDialog
         open={reviewOpen}
