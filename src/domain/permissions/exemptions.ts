@@ -124,20 +124,19 @@ export const EXEMPTIONS = [
   {
     target: "src/app/api/cron/sweep/route.ts#GET",
     kind: "api",
-    // Hoje: Bearer CRON_SECRET → 401 (route.ts:17-27); comparação com '===' (l.19) → trocar por
-    // timingSafeEqual
+    // Bearer CRON_SECRET → 401, em tempo constante (cronAuthorized, src/server/auth/cron-secret.ts).
     reason: "Cron (ator de sistema). Guarda por token.",
   },
   {
     target: "src/app/api/cron/sweep/route.ts#POST",
     kind: "api",
-    // Hoje: Bearer CRON_SECRET (route.ts:17-27)
+    // Bearer CRON_SECRET (cronAuthorized)
     reason: "Idem GET (mesmo handler).",
   },
   {
     target: "src/app/api/cron/central/route.ts#GET",
     kind: "api",
-    // Bearer CRON_SECRET com timingSafeEqual (route.ts:authorized); chamado pelo pg_cron do Supabase a cada 5 min.
+    // Bearer CRON_SECRET em tempo constante (cronAuthorized); chamado pelo pg_cron do Supabase a cada 5 min.
     reason: "Agendador da Central de Atendimento (ator de sistema). Guarda por token.",
   },
   {

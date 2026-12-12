@@ -112,7 +112,7 @@ export async function getActivationChecklist(now: number = Date.now()): Promise<
               : lastRunMin <= 15
                 ? `Rodou há ${lastRunMin} min${scheduler.lastRunOk === false ? " (com falha em algum passo — veja o log da Vercel)" : ""}.`
                 : `Última execução há ${lastRunMin} min: o pg_cron parou?`,
-          fix: lastRunMin !== undefined && lastRunMin <= 15 ? undefined : `${has("CRON_SECRET") ? "" : "Vercel: CRON_SECRET. "}Supabase: guardar o mesmo valor no Vault (interos_cron_secret) e rodar supabase/agendador-central.sql com o domínio.`,
+          fix: lastRunMin !== undefined && lastRunMin <= 15 ? undefined : `${has("CRON_SECRET") ? "" : "Vercel: CRON_SECRET. "}Supabase: rodar supabase/agendador-central.sql com o domínio (gera a chave no Vault); colar a chave em CRON_SECRET na Vercel e fazer o Redeploy.`,
         },
         {
           key: "filas",
