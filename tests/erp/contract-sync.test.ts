@@ -132,10 +132,10 @@ describe("sem contrato e ajustes do Financeiro", () => {
 
 describe("módulo cobrado à parte desligado no ERP", () => {
   it("fica para o Financeiro tirar do contrato (o pacote não)", () => {
-    const module = item({ erp: { kind: "modulo", unit: "05.06", unitName: "Cotações", priceVersion: 2, changeId: "chg1" }, monthlyValue: 49.9 });
+    const moduleItem = item({ erp: { kind: "modulo", unit: "05.06", unitName: "Cotações", priceVersion: 2, changeId: "chg1" }, monthlyValue: 49.9 });
     const d = decideErpContractSync(
       input({
-        contract: { number: "CT-0042", items: [item({ erp: PACKAGE }), module] },
+        contract: { number: "CT-0042", items: [item({ erp: PACKAGE }), moduleItem] },
         plan: [
           { code: "05.06", from: "active", to: "inactive" },
           { code: "01.03", from: "active", to: "suspension_scheduled", effectiveAt: "2027-01-01T12:00:00.000Z" },
