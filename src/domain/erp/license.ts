@@ -94,6 +94,15 @@ export function isOnState(state: ErpLicenseItemState | null | undefined): boolea
   return state === "active" || state === "trial" || state === "suspension_scheduled";
 }
 
+/**
+ * Linha do histórico de licença do ERP que registra o recebimento de uma versão enviada (retrato). As linhas
+ * `kind: "transition"` (mudança automática na data: fim de teste, agendamento, vigência) repetem a versão aplicada, sem
+ * evento nem itens recusados: nunca confirmam um envio.
+ */
+export function snapshotHistoryEntry<T extends { kind?: unknown; licenseVersion?: unknown }>(history: readonly T[], licenseVersion: number): T | null {
+  return history.find((h) => h.kind !== "transition" && h.licenseVersion === licenseVersion) ?? null;
+}
+
 /** Estados de desligamento (o histórico fica em consulta conforme a política do ERP). */
 export function isOffState(state: ErpLicenseItemState | null | undefined): boolean {
   return state === "inactive" || state === "suspended" || state === "expired" || state === "read_only";

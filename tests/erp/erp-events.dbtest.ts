@@ -218,6 +218,18 @@ describe("mudança automática de módulos", () => {
     const [line] = await list<TimelineEvent>(COLLECTIONS.timelineEvents, { where: [["eventId", "==", event.id]] });
     expect(line?.changes).toEqual({ "vendas.pdv": { from: "ligado", to: "desligado" } });
   });
+
+  it("só aviso (teste vencido na carência): changes vazio, a linha mostra o aviso da unidade", async () => {
+    const notice = "Teste vencido em 13/12/2026: carência até 20/12/2026.";
+    const raw = body("license.transition", COMPANY_A, { licenseVersion: 1, companyState: "active", companyNotice: null, changes: [], units: [{ code: "18.18", module: "financeiro.dre", on: true, state: "trial", notice }] });
+    expect((await deliver(raw)).status).toBe(200);
+    const eventId = (JSON.parse(raw) as { eventId: string }).eventId;
+    const [event] = (await clientEvents(CLIENT_A, "erp.license_transition")).filter((e) => e.payload?.erpEventId === eventId);
+    expect(event.description).toBe(`18.18: ${notice} · situação da empresa: ativa`);
+    expect(event.payload?.units).toEqual([{ code: "18.18", module: "financeiro.dre", on: true, state: "trial", notice }]);
+    expect(event.payload?.companyNotice).toBeNull();
+    expect((await recordOf(raw))?.outcome).toBe("Transição registrada no histórico do cliente: 1 aviso(s) de unidade.");
+  });
 });
 
 describe("licença aplicada", () => {

@@ -149,9 +149,16 @@ function operationalOf(runtime: ErpRuntimeModule | null, effective: ErpEffective
   return { state: sellable ? "desconhecido" : "indisponivel", label: sellable ? ERP_OPERATIONAL_LABELS.desconhecido : ERP_OPERATIONAL_LABELS.indisponivel, since: null, until: null };
 }
 
+/** O instante ISO já chegou? Data ausente ou inválida: não. */
+function reached(iso: string | null | undefined, now: Date): boolean {
+  const t = iso ? Date.parse(iso) : Number.NaN;
+  return Number.isFinite(t) && t <= now.getTime();
+}
+
 /**
  * Estado de uma unidade. `contracted` = item do último retrato confirmado pelo ERP (o contratado vigente); `runtime` e
- * `effective` vêm da leitura do ERP (null quando não há leitura — ERP fora do ar ou ainda sem licença).
+ * `effective` vêm da leitura do ERP (null quando não há leitura — ERP fora do ar ou ainda sem licença). `now` = instante
+ * da leitura (as datas do contrato que já chegaram valem como o ERP as aplica).
  */
 export function unitStatus(input: {
   item: ErpCatalogItem;
@@ -160,19 +167,36 @@ export function unitStatus(input: {
   effective: ErpEffectiveEntry | null;
   mode: ErpControlMode | null;
   signals?: UnitSignals;
+  now?: Date;
 }): ErpUnitStatus {
   const { item, contracted, runtime, effective, signals } = input;
+  const now = input.now ?? new Date();
   const sellable = isUnitSellable(item);
   const commercialState = contracted?.state ?? null;
   const commercial = { state: commercialState, label: commercialState ? ERP_ITEM_STATE_LABELS[commercialState] : "Não contratado" };
   const operational = operationalOf(runtime, effective, sellable);
   const configuration = runtime?.configuration && (operational.state === "ativo" || operational.state === "em_encerramento") ? { ready: Boolean(runtime.configuration.ready), missing: runtime.configuration.missing ?? [] } : null;
 
+  // Datas do contrato que já chegaram: o ERP aplica sozinho no instante devido (na primeira leitura da empresa ou, no
+  // mais tardar, na rotina diária dele), sem retrato novo. A ativação agendada vira ligada; o desligamento agendado vira
+  // desligado; o teste vencido fica com o ERP (carência ligada, depois desliga), então não há o que cobrar dele.
+  const scheduled = commercialState === "activation_scheduled" || commercialState === "suspension_scheduled";
+  const scheduledDue = scheduled && reached(contracted?.effectiveAt, now);
+  const trialEnded = commercialState === "trial" && Boolean(contracted?.until) && Date.parse(contracted?.until ?? "") < now.getTime();
+  let expected: "on" | "off" | null;
+  if (commercialState === null || trialEnded) expected = null;
+  else if (commercialState === "activation_scheduled") expected = scheduledDue ? "on" : null;
+  else if (commercialState === "suspension_scheduled") expected = scheduledDue ? "off" : "on";
+  else expected = isOnState(commercialState) ? "on" : "off";
+
   // O ERP liga quem está contratado como ligado; em modo legado ele não aplica nada, então não há divergência a apontar.
-  const wantsOn = isOnState(commercialState);
+  // Desligado no contrato com o ERP encerrando (conclui pendências) ou com o desligamento já agendado no runtime é o ERP
+  // desligando, não divergência.
   const isOn = operational.state === "ativo" || operational.state === "em_encerramento";
+  const knownOff = operational.state === "inativo" || operational.state === "somente_leitura";
+  const stillOn = operational.state === "ativo" && runtime?.state !== "scheduled_off";
   const comparable = input.mode !== "legacy" && operational.state !== "desconhecido" && operational.state !== "indisponivel";
-  const divergent = comparable && commercialState !== null && commercialState !== "activation_scheduled" && wantsOn !== isOn;
+  const divergent = comparable && expected !== null && (expected === "on" ? !isOn : stillOn);
 
   let sync: ErpSyncState = "sincronizado";
   if (signals?.openChange?.status === "enviando") sync = "processando";
@@ -185,14 +209,14 @@ export function unitStatus(input: {
   else if (sync === "processando") primary = "processando";
   else if (sync === "aguardando_aprovacao") primary = "aguardando_aprovacao";
   else if (sync === "divergente") primary = "divergente";
-  else if (commercialState === "activation_scheduled" || commercialState === "suspension_scheduled" || runtime?.state === "scheduled_off") primary = "agendado";
+  else if ((scheduled && !scheduledDue) || runtime?.state === "scheduled_off") primary = "agendado";
   else if (operational.state === "em_encerramento") primary = "em_encerramento";
   else if (isOn && configuration && !configuration.ready) primary = "aguardando_configuracao";
-  else if (commercialState === "trial") primary = "em_teste";
-  else if (wantsOn || (commercialState === null && isOn)) primary = "ativo";
-  else if (commercialState === "read_only" || commercialState === "expired") primary = commercialState === "expired" ? "desativado" : "somente_leitura";
+  else if (commercialState === "trial") primary = trialEnded && knownOff ? "desativado" : "em_teste";
+  else if (expected === "on" || (commercialState === null && isOn)) primary = "ativo";
+  else if (commercialState === "read_only") primary = "somente_leitura";
   else if (commercialState === "suspended") primary = "suspenso";
-  else if (commercialState === "inactive") primary = "desativado";
+  else if (commercialState === "inactive" || commercialState === "expired" || commercialState === "suspension_scheduled") primary = "desativado";
   else primary = sellable ? "nao_contratado" : "indisponivel";
 
   return {

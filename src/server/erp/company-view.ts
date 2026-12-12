@@ -220,6 +220,8 @@ export async function getErpCompanyView(clientId: string, options: { withHistory
   const lastDone = history?.find((c) => c.status === "recusada" || c.status === "aplicada");
   if (lastDone?.status === "recusada") for (const r of lastDone.result?.rejectedItems ?? []) rejectedByCode.set(r.code, r.message);
 
+  // Um instante só para a tela inteira: as datas do contrato (agendamentos, fim de teste) valem igual para todas as unidades.
+  const readAt = new Date();
   const statusByUnit = new Map<string, ErpUnitStatus>();
   for (const unit of index.units) {
     const runtime = unit.v1Key ? (runtimeByKey.get(unit.v1Key) ?? null) : null;
@@ -232,6 +234,7 @@ export async function getErpCompanyView(clientId: string, options: { withHistory
         runtime,
         effective: eff,
         mode,
+        now: readAt,
         signals: {
           openChange: openChange && openCodes.has(unit.code) ? { status: openChange.status as "aguardando_aprovacao" | "enviando" | "falhou" } : null,
           rejected: rejectedByCode.get(unit.code) ?? null,
@@ -299,7 +302,7 @@ export async function getErpCompanyView(clientId: string, options: { withHistory
         commercialStatus: reading.status?.commercialStatus ?? null,
         display: (reading.status?.display as string | null) ?? null,
         nextTransitionAt: reading.status?.nextTransitionAt ?? null,
-        readAt: new Date().toISOString(),
+        readAt: readAt.toISOString(),
       }
     : null;
 

@@ -106,6 +106,14 @@ preparar (seleção na tela, guardada na sessão)
 - **Estados independentes** por unidade: comercial (INTEROS), operacional (ERP: ativo, em encerramento, consulta
   histórica, inativo, aguardando configuração) e sincronização (sincronizado, processando, aguardando aprovação, falha,
   divergente). O rótulo principal mostra o mais importante para agir.
+- **Datas do contrato já alcançadas (12/12/2026):** o ERP aplica sozinho, no instante devido, o desligamento e a
+  ativação agendados e o fim do teste (na primeira leitura da empresa ou, no mais tardar, na rotina diária dele, às
+  05:47 de Brasília), sem retrato novo. A aba compara com o que o contrato manda **agora**: desligamento agendado
+  vencido e desligado no ERP = "Desativado"; ativação vencida e ligada = "Ativo"; teste vencido fica com o ERP
+  ("Em teste" com o aviso da carência, depois "Desativado" com "Teste encerrado sem contratação."), sem divergência.
+  Desligado no contrato com o ERP encerrando (pendências, até 15 dias) é "Em encerramento", não divergência. Continua
+  divergente o que o ERP não aplicou: ligado depois do desligamento vencido, desligado antes do fim do teste ou depois
+  da ativação vencida.
 - **Ambientes separados** (`homologacao` / `producao`): vínculos, catálogo e histórico nunca se misturam; a rotina só
   reenvia alterações do ambiente configurado.
 - **Integração inerte sem variáveis de ambiente:** nada é lido nem enviado; a aba explica o que falta.
@@ -336,7 +344,8 @@ importada (`44f9c5c62d1d41c2`).
 - ~~O catálogo v2 ainda é "proposta" do ERP~~: validado pelo titular em 11/12/2026, versão `2.0.0` (seção 12.2).
   Preços e pacotes comerciais são da Gestão de Produtos.
 - Teste, agendamento e encerramento valem na data: o ERP aplica sozinho na primeira requisição da empresa ou na
-  próxima leitura do INTEROS (correção 3 do ERP), sem esperar a rotina diária.
+  próxima leitura do INTEROS (correção 3 do ERP), sem esperar a rotina diária. A aba Módulos ERP compara com o que o
+  contrato manda na data da leitura (seção 5.2), sem apontar divergência no que o ERP aplicou sozinho.
 - O catálogo v2 do ERP unificado traz `companyKinds` por unidade; o INTEROS já lê o campo.
 - ~~Pendências do ERP: validação do catálogo v2 pelo titular e credenciais de produção, sem lista de empresas~~:
   resolvidas (catálogo `2.0.0` em 11/12, seção 12.2; credenciais de produção em uso desde 01/12, seção 21).
@@ -434,8 +443,8 @@ novas tentativas. O INTEROS passou a recebê-los em `POST /api/webhooks/erp`:
 
 | Aviso do ERP | O que o INTEROS faz |
 | --- | --- |
-| `license.applied` / `license.rejected` | Se a alteração daquela versão ainda aguarda resposta (resposta perdida, queda), confere no histórico do ERP e conclui na hora, sem reenviar. Já concluída: só registra |
-| `license.transition` | Linha "Mudança automática de módulos no ERP" no histórico do cliente, com o "de → para" de cada módulo (ex.: "vendas.pdv: ligado → desligado · situação da empresa: suspensa") |
+| `license.applied` / `license.rejected` | Se a alteração daquela versão ainda aguarda resposta (resposta perdida, queda), confere no histórico do ERP e conclui na hora, sem reenviar. Já concluída: só registra. A conferência usa a linha do retrato daquela versão; as linhas de transição automática (`kind: "transition"`), que repetem a versão aplicada, nunca confirmam um envio |
+| `license.transition` | Linha "Mudança automática de módulos no ERP" no histórico do cliente, com o "de → para" de cada módulo que ligou ou desligou (ex.: "vendas.pdv: ligado → desligado · situação da empresa: suspensa"), o aviso de cada unidade (`units`) e o aviso da empresa (`companyNotice`). Desde 12/12 o ERP manda o aviso também quando nada liga nem desliga (teste vencido que entra na carência): a linha mostra o aviso, ex.: "18.18: Teste vencido em 13/12/2026: carência até 20/12/2026. · situação da empresa: ativa" |
 | `upsell.requested` | Linha "Pediram … no ERP" no histórico + tarefa de prioridade alta para o comercial do cliente (ou o CS; sem nenhum, fica em vendas sem responsável), prazo de 2 dias, avisada pela notificação de tarefa |
 | `limit.reached` | Linha "Limite de usuários atingido no ERP (5 de 5)" + tarefa de ampliação do contrato, **uma por mês e tipo** (o ERP avisa no máximo uma vez por dia). Documentos fiscais: só aviso, o ERP não bloqueia |
 | `sync.stale` | Só informativo. O ERP conta desde a última confirmação (retrato recebido ou consulta do INTEROS) e só manda este aviso com a consulta diária do retrato configurada, que o INTEROS não oferece; então ele não deve chegar. Se chegar, fica um registro por empresa, fora da lista de recentes |
@@ -461,11 +470,13 @@ novidade e os 20 avisos mais recentes com situação e resultado.
 **Ligar.** Ver passo 7 da seção 13. Sem o segredo, nada muda: a rotina de 5 minutos continua confirmando as alterações
 (pedidos de módulo e limites só chegam com os avisos ligados).
 
-**Testes.** 10 de unidade (envelope e dados de cada tipo, no formato que o ERP manda hoje) e 14 de banco pela mesma
+**Testes.** 12 de unidade (envelope e dados de cada tipo, no formato que o ERP manda hoje, inclusive a transição só
+com aviso do D+1, do D+2 e do D+9 da rodada final) e 17 de banco pela mesma
 função do webhook: assinatura (ausente, malformada, outro segredo, vencida, corpo alterado), corpo grande e inválido,
 tipo novo, empresa sem vínculo, pedido com tarefa e aviso ao comercial, entrega repetida e simultânea, limite uma vez
-por mês, cliente sem comercial, documentos fiscais, transição no formato do ERP, resposta perdida concluída pelo aviso
-sem reenvio, aviso de alteração já concluída, retomada depois de queda e aviso diário em um registro por empresa.
+por mês, cliente sem comercial, documentos fiscais, transição no formato do ERP, transição só com aviso, resposta
+perdida concluída pelo aviso sem reenvio, aviso de alteração já concluída, retomada depois de queda e aviso diário em
+um registro por empresa.
 
 **Pedidos ao time do ERP (atendidos em 27/11).** Os avisos estão configurados na homologação e chegam na hora (seção
 12.1). O `sync.stale` passou a contar desde a última confirmação, e as mudanças de `license.transition` trazem o código

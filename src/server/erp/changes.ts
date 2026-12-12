@@ -24,6 +24,7 @@ import {
   hasDisplayWork,
   planDisplayChanges,
   planLicenseChanges,
+  snapshotHistoryEntry,
   type CurrentDisplay,
   type DisplayPlan,
   type ErpControlMode,
@@ -804,7 +805,7 @@ export async function reconcileChange(change: ErpChangeRequest): Promise<boolean
   if (!change.erpCompanyId || !change.licenseVersion || (change.status !== "enviando" && change.status !== "falhou")) return false;
   try {
     const history = await getLicenseHistory(change.erpCompanyId);
-    const entry = history.find((h) => h.licenseVersion === change.licenseVersion);
+    const entry = snapshotHistoryEntry(history, change.licenseVersion);
     if (!entry || (entry.eventId && entry.eventId !== change.id)) return false;
     const status = String(entry.status ?? "");
     const mapped = status === "applied" ? "applied" : status === "rejected" ? "rejected" : status === "stale" ? "stale" : null;

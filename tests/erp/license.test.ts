@@ -6,7 +6,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { catalogDiff, indexCatalog, normalizeCatalog } from "@/domain/erp/catalog";
-import { buildSnapshot, deactivations, describeDisplayChange, displayDivergences, erpOnlyDisables, hasDisplayWork, isOnState, planDisplayChanges, planLicenseChanges, type ErpLicenseItem, type PlannedChange } from "@/domain/erp/license";
+import { buildSnapshot, deactivations, describeDisplayChange, displayDivergences, erpOnlyDisables, hasDisplayWork, isOnState, planDisplayChanges, planLicenseChanges, snapshotHistoryEntry, type ErpLicenseItem, type PlannedChange } from "@/domain/erp/license";
 
 const index = indexCatalog(normalizeCatalog(JSON.parse(readFileSync(new URL("./fixtures/catalogo-v2-recorte.json", import.meta.url), "utf8"))));
 const NOW = new Date("2026-11-26T12:00:00.000Z");
@@ -274,5 +274,22 @@ describe("dependências \"basta um\" (requiredAnyOf do catálogo v2)", () => {
     const both = planLicenseChanges(anyIndex, on("01.03", "01.04", "05.04", "05.06", "05.08"), [{ code: "05.06", state: "inactive" }], NOW);
     expect(both.changes.find((c) => c.code === "05.08")).toBeUndefined();
     expect(both.items.find((i) => i.code === "05.08")?.state).toBe("active");
+  });
+});
+
+describe("snapshotHistoryEntry (histórico de licença do ERP)", () => {
+  it("confirma o envio pela linha do retrato, nunca pela transição automática da mesma versão", () => {
+    // Ordem do ERP: mais recente primeiro. A transição do D+1 repete a versão aplicada, sem evento nem recusados.
+    const history = [
+      { kind: "transition", licenseVersion: 2, status: "applied", source: "local", eventId: null, at: "2026-12-13T08:47:00Z" },
+      { kind: "snapshot", licenseVersion: 2, status: "applied", source: "interos", eventId: "chg_2", at: "2026-12-12T15:00:00Z", rejectedItems: [{ code: "07.09", message: "Depende de homologação" }] },
+      { licenseVersion: 1, status: "applied", eventId: "chg_1", at: "2026-12-12T14:00:00Z" },
+    ];
+    expect(snapshotHistoryEntry(history, 2)).toMatchObject({ kind: "snapshot", eventId: "chg_2", rejectedItems: [{ code: "07.09" }] });
+    // Linha sem kind (ERP anterior a 12/12) continua valendo.
+    expect(snapshotHistoryEntry(history, 1)).toMatchObject({ eventId: "chg_1" });
+    // Só a transição com a versão: o envio não está confirmado.
+    expect(snapshotHistoryEntry([history[0]], 2)).toBeNull();
+    expect(snapshotHistoryEntry(history, 3)).toBeNull();
   });
 });

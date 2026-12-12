@@ -157,6 +157,8 @@ export async function getRuntimeModules(companyId: string, options: ReadOptions 
 }
 
 export interface ErpLicenseHistoryEntry {
+  /** "snapshot" (versão recebida) ou "transition" (mudança automática na data, com `changes`, `units` e `companyNotice`). */
+  kind?: string;
   licenseVersion?: number;
   status?: string;
   source?: string;
