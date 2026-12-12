@@ -278,10 +278,10 @@ importada (`44f9c5c62d1d41c2`).
   conferência (seção 14: o agendador de 5 minutos não está instalado). Em 12/12, 00:35 UTC, a produção ainda estava na
   `2.0.0-proposta`: a última conferência foi em 11/12, 22:07 UTC, antes da publicação do ERP.
 - **Catálogo de referência embutido** (Gestão de Produtos sem a integração ligada, e o seed): era a cópia enxuta de uma
-  proposta anterior a 26/11, sem vendável, tipos de empresa, inclusão no pai e dependências "basta um" (sem a
-  integração, o simulador não apontava que 06.12 Comissões exige 06.01, 07.01 ou 12.01). Foi refeito da 2.0.0 por
-  `scripts/catalog-reference.ts`, com as mesmas 62 unidades vendáveis e os mesmos pacotes de partida;
-  `tests/products/catalog-reference.test.ts` barra cópia de proposta ou incompleta.
+  proposta anterior a 26/11, sem vendável, tipos de empresa, inclusão no pai e dependências "basta um". Foi refeito da
+  2.0.0 por `scripts/catalog-reference.ts`. Nada muda na tela (as mesmas 62 unidades vendáveis e os mesmos pacotes de
+  partida), mas a cópia passa a ter o conteúdo validado; `tests/products/catalog-reference.test.ts` barra cópia de
+  proposta ou incompleta.
 - **Rodada final** (passos 4 e 5 do ERP): precisa de um INTEROS ligado à homologação do ERP sem tocar na produção, que
   já tem empresa vinculada (decisão pendente, seção 14).
 
@@ -401,16 +401,18 @@ quando e em que pacote, nem como evitar cobrar duas vezes um módulo que já vem
    pacote.
 5. Pacote nasce em definição e só vai à venda com versão vigente ou agendada.
 
-**Catálogo.** Enquanto a integração com o ERP não está ligada em produção, a Gestão de Produtos usa o **catálogo de
-referência** (a proposta 2.0.0 do ERP, embutida no INTEROS) e avisa isso na tela. Quando o catálogo oficial for
-importado, ele passa a valer automaticamente; fichas cujo código saiu do catálogo aparecem para revisão.
+**Catálogo.** Sem a integração com o ERP ligada, a Gestão de Produtos usa o **catálogo de referência** (cópia do
+catálogo 2.0.0 do ERP, embutida no INTEROS) e avisa isso na tela. Quando o catálogo do ERP é importado, ele passa a
+valer automaticamente; fichas cujo código saiu do catálogo aparecem para revisão.
 
 **Acessos.** Por padrão só administradores veem e alteram. Para a diretoria ou o comercial, libere em Administração ›
 Usuários › Perfis e acessos: "Módulos do ERP", "Pacotes" e "Simulador de preço" (ver) e, se for o caso, editar a
 ficha, criar versões de preço e editar pacotes (as duas últimas são sensíveis).
 
 **Próximo passo (fase 9).** Usar a simulação na proposta e no contrato (guardando a versão de preço e de pacote usada),
-para o aceite preparar a alteração de licença no ERP.
+para o aceite preparar a alteração de licença no ERP. Antes disso: pacotes e simulador conferem só as dependências
+obrigatórias e as comerciais. As "basta um" do ERP (ex.: 06.12 Comissões exige 06.01, 07.01 ou 12.01) não são
+apontadas, e a aba Módulos ERP barra o conjunto só na hora de ligar (conferido em 12/12/2026).
 
 **Primeiro uso no contrato (venda pelo Portal do Contador, `docs/portal-contador/03-especificacao.md`, seção 7.9).** O
 pacote ganhou a configuração "Venda pelo Portal do Contador" (ligada, produto do contrato da categoria ERP e desconto

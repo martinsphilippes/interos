@@ -2,8 +2,7 @@
  * Catálogo de referência embutido (`src/server/products/catalog-reference.json`), usado pela Gestão de Produtos enquanto
  * a integração com o ERP não está ligada (e pelo seed). Ele precisa ser uma cópia de uma versão PUBLICADA do catálogo
  * v2 do ERP, com o conteúdo comercial completo: até 12/2026 a cópia era de uma proposta anterior à de 26/11 e não tinha
- * vendável, tipos de empresa, inclusão no pai nem as dependências "basta um" (o simulador não apontava, por exemplo,
- * que 06.12 Comissões exige 06.01, 07.01 ou 12.01).
+ * vendável, tipos de empresa, inclusão no pai nem as dependências "basta um".
  *
  * Para atualizar: `npx tsx scripts/catalog-reference.ts <catalogo-modulos-erp-v2.json do ERP>`.
  */
