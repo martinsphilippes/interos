@@ -149,7 +149,8 @@ export async function createTask(input: unknown): Promise<ActionResult<{ id: str
   evento `contract.cancelled`) é o único caminho de cancelamento, inclusive via churn.
 - **Financeiro**: cobranças (`buildBillingPlan`: forma de pagamento e adesão parcelada), `registerPayment` é o único
   caminho de recebimento, vencidas detectadas na leitura (`listBillingsSwept`) e pela varredura diária
-  `cobrancas_vencidas`; `contratos_alertas` cobra contratos parados (setting `financeiro_alertas`).
+  `cobrancas_vencidas`; `contratos_alertas` cobra contratos parados e aditivos que já valem sem a assinatura do
+  cliente (setting `financeiro_alertas`).
   Uma tarefa financeira por etapa do contrato: "Emitir contrato e cobrança" (no ganho) é concluída na assinatura,
   quando nasce "Gerar cobrança e liberar"; a liberação conclui o que restar.
 - **Liberação** (`releaseContract`) emite `financial.released` e cria o projeto de implantação com `saleSnapshot`
