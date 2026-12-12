@@ -6,6 +6,8 @@ import { cn } from "@/lib/utils";
 import { AlertTriangle, ArrowLeft, ChevronDown, Copy, History, LayoutGrid, RefreshCw, TowerControl } from "lucide-react";
 import { ERP_CONTROL_MODE_LABELS, ERP_DISPLAY_LABELS, ERP_DISPLAY_MODES, ERP_ITEM_STATE_LABELS, isOnState, type ErpControlMode, type ErpDisplayMode } from "@/domain/erp/license";
 import type { ErpLicenseItemState } from "@/domain/erp/types";
+import { erpPriceSummary, erpPriceSummaryText, type ErpCommercialView } from "@/domain/erp/pricing";
+import { formatCurrency } from "@/lib/format";
 import type { ErpCompanyView } from "@/server/erp/company-view";
 import type { ErpUsageView } from "@/server/erp/tower-view";
 import { importErpCatalogAction, loadErpUsageAction, refreshErpStateAction, type ChangeOutcome } from "@/server/erp/actions";
@@ -22,6 +24,7 @@ import { useErpDisplayDraft, useErpDraft } from "./erp-draft-store";
 import { endOfDayIso, fmtDate, fmtDateTime, startOfDayIso } from "./erp-format";
 import { ErpModuleTree, type DateActionKind } from "./erp-module-tree";
 import { ErpAreaView, ErpPendingBar } from "./erp-area-view";
+import { desiredOn, draftPriceChanges, rowsOfferLookup } from "./erp-offer";
 import { ErpReviewDialog } from "./erp-review-dialog";
 import { ErpItemDrawer } from "./erp-item-drawer";
 import { ErpHistoryList, ErpOpenChangeCard, ErpProvisioningCard, type ErpChangeCaps } from "./erp-changes";
@@ -41,6 +44,8 @@ export interface ErpWorkspaceProps {
   clientId: string;
   clientName: string;
   view: ErpCompanyView;
+  /** Preço de ligar cada item e o contrato (null = a pessoa não vê valores, ou a leitura falhou). */
+  commercial?: ErpCommercialView | null;
   caps: ErpWorkspaceCaps;
   defaults: ProvisionDefaults;
   initialView?: ErpSubView;
@@ -113,7 +118,7 @@ function MissingCatalog({ view, canImport }: { view: ErpCompanyView; canImport: 
   );
 }
 
-function Workspace({ clientId, clientName, view, caps, initialView }: ErpWorkspaceProps) {
+function Workspace({ clientId, clientName, view, commercial = null, caps, initialView }: ErpWorkspaceProps) {
   const router = useRouter();
   const [sub, setSub] = React.useState<ErpSubView>(initialView && (initialView !== "torre" || caps.tower) && (initialView !== "historico" || caps.history) ? initialView : "modulos");
   const contracted = React.useMemo(() => new Map(view.license.items.map((i) => [i.code, i])), [view.license.items]);
@@ -164,6 +169,12 @@ function Workspace({ clientId, clientName, view, caps, initialView }: ErpWorkspa
     ...(pendingMode ? ["Controle no ERP"] : []),
     ...(displayDraft.count ? ["Exibição do que está desligado"] : []),
   ];
+  // Soma do que vai ligar (escolhas e obrigatórias que entram junto), pelo preço de cada item; a revisão confere.
+  const priceLine = React.useMemo(() => {
+    if (!commercial || !list.length) return null;
+    const changes = draftPriceChanges(list, contracted, rowsOfferLookup(byCode), desiredOn(contracted, draft));
+    return erpPriceSummaryText(erpPriceSummary(changes, commercial.prices), Boolean(commercial.contract), (v) => formatCurrency(v)) || null;
+  }, [commercial, list, contracted, byCode, draft]);
   const discardAll = () => {
     clear();
     displayDraft.clear();
@@ -373,6 +384,8 @@ function Workspace({ clientId, clientName, view, caps, initialView }: ErpWorkspa
         <>
           <ErpAreaView
             view={view}
+            commercial={commercial}
+            priceLine={priceLine}
             contracted={contracted}
             draft={draft}
             canChange={canEdit}
@@ -419,7 +432,7 @@ function Workspace({ clientId, clientName, view, caps, initialView }: ErpWorkspa
           />
         </>
       ) : null}
-      {sub === "modulos" && pending > 0 ? <ErpPendingBar count={pending} names={pendingNames} blockedReason={reviewBlockedReason} onDiscard={discardAll} onReview={() => setReviewOpen(true)} /> : null}
+      {sub === "modulos" && pending > 0 ? <ErpPendingBar count={pending} names={pendingNames} priceLine={priceLine} blockedReason={reviewBlockedReason} onDiscard={discardAll} onReview={() => setReviewOpen(true)} /> : null}
       {sub === "torre" ? <ErpTowerPanel clientId={clientId} counts={counts} usage={usage} onLoadUsage={loadUsage} /> : null}
       {sub === "historico" ? <ErpHistoryList changes={view.history ?? []} nameOf={nameOf} /> : null}
 
@@ -428,6 +441,7 @@ function Workspace({ clientId, clientName, view, caps, initialView }: ErpWorkspa
         onOpenChange={setReviewOpen}
         clientId={clientId}
         draft={list}
+        commercial={commercial}
         display={displayDraft.payload}
         controlMode={pendingMode}
         onDone={onDone}

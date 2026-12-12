@@ -24,6 +24,7 @@ import {
   AMENDMENT_FIELD_LABELS,
   AMENDMENT_KIND_LABELS,
   AMENDMENT_OPEN_STATUSES,
+  AMENDABLE_CONTRACT_STATUSES,
   amendmentKindFor,
   amendmentRequiresSignatureByDefault,
   contractSnapshot,
@@ -40,7 +41,7 @@ import type { AmendmentInput, AmendmentSignatureInput } from "./schemas";
 import { addContractDocument, billingCancellationPatch, cancelChargeAtProvider, createBillingWithDeterministicId, generateNextBillings, loadContract, recordKeptPaidBilling, syncClientProductsFromContract } from "./service";
 import { initialChargeStatus } from "./bank-emission";
 
-const APPLICABLE_STATUSES: readonly Contract["status"][] = ["assinado", "aguardando_pagamento", "pago", "liberado", "pendencia"];
+const APPLICABLE_STATUSES = AMENDABLE_CONTRACT_STATUSES;
 
 export async function loadAmendment(id: string): Promise<ContractAmendment> {
   const a = await getById<ContractAmendment>(COLLECTIONS.contractAmendments, id);

@@ -36,6 +36,9 @@ export const AMENDMENT_STATUS_VARIANT: Record<ContractAmendmentStatus, Variant> 
 /** Aditivos ainda em andamento (bloqueiam a criação de outro no mesmo contrato). */
 export const AMENDMENT_OPEN_STATUSES: readonly ContractAmendmentStatus[] = ["rascunho", "aguardando_assinatura", "assinado"];
 
+/** Situações do contrato que aceitam aditivo (assinado ou já liberado): antes da assinatura, altera-se o próprio contrato. */
+export const AMENDABLE_CONTRACT_STATUSES: readonly Contract["status"][] = ["assinado", "aguardando_pagamento", "pago", "liberado", "pendencia"];
+
 export const READJUSTMENT_TYPE_LABELS: Record<ContractReadjustment["type"], string> = { nenhum: "Sem reajuste", percentual: "Percentual", indice: "Índice" };
 
 /**

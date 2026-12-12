@@ -5,6 +5,8 @@ import { Check, Lock, Plus } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { areaCounts, areaSections, isOfferAvailable, unitOffer, type ErpAreaSection, type ErpOfferLookup, type ErpUnitOffer } from "@/domain/erp/areas";
 import { isOffState, isOnState, type ErpDraftChange, type ErpLicenseItem } from "@/domain/erp/license";
+import { erpPriceText, priceOf, type ErpCommercialView, type ErpUnitPrice } from "@/domain/erp/pricing";
+import { formatCurrency } from "@/lib/format";
 import type { ErpCompanyView, ErpItemRow } from "@/server/erp/company-view";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -19,6 +21,10 @@ import { contractedOn, desiredOn, rowsOfferLookup } from "./erp-offer";
  */
 export interface ErpAreaViewProps {
   view: ErpCompanyView;
+  /** Preço de ligar e o contrato (null = a pessoa não vê valores: nada de preço na tela). */
+  commercial: ErpCommercialView | null;
+  /** Soma do que foi preparado («+R$ 49,90 por mês · 1 sem preço (cortesia)»); null sem preço ou sem escolha. */
+  priceLine: string | null;
   contracted: ReadonlyMap<string, ErpLicenseItem>;
   draft: ReadonlyMap<string, ErpDraftChange>;
   /** Pode preparar alterações (permissão e ERP respondendo). */
@@ -45,7 +51,7 @@ const NOT_RELEASED: Record<string, string> = {
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
-export function ErpAreaView({ view, contracted, draft, canChange, lockedReason, pending, reviewBlockedReason, onDraft, onOpenItem, onReview }: ErpAreaViewProps) {
+export function ErpAreaView({ view, commercial, priceLine, contracted, draft, canChange, lockedReason, pending, reviewBlockedReason, onDraft, onOpenItem, onReview }: ErpAreaViewProps) {
   const byCode = React.useMemo(() => new Map(view.items.map((i) => [i.code, i])), [view.items]);
   const lookup = React.useMemo(() => rowsOfferLookup(byCode), [byCode]);
   const isContracted = React.useMemo(() => contractedOn(contracted), [contracted]);
@@ -72,6 +78,7 @@ export function ErpAreaView({ view, contracted, draft, canChange, lockedReason, 
           O que esta empresa tem no ERP
         </h2>
         <p className="text-xs text-muted">Cada cartão é uma área do menu do ERP. Área «Não contratada» fica bloqueada para a empresa lá.</p>
+        {commercial ? <ContractLine commercial={commercial} /> : null}
       </div>
       {lockedReason ? (
         <p className="flex items-center gap-2 rounded-lg border border-border bg-surface-muted px-3 py-2 text-sm text-muted">
@@ -99,6 +106,8 @@ export function ErpAreaView({ view, contracted, draft, canChange, lockedReason, 
         isContracted={isContracted}
         isDesired={isDesired}
         canChange={canChange}
+        prices={commercial?.prices ?? null}
+        priceLine={priceLine}
         pending={pending}
         reviewBlockedReason={reviewBlockedReason}
         onDraft={onDraft}
@@ -176,6 +185,9 @@ interface PanelProps {
   isContracted: (code: string) => boolean;
   isDesired: (code: string) => boolean;
   canChange: boolean;
+  /** Preço de cada unidade (null = sem preço na tela). */
+  prices: ErpCommercialView["prices"] | null;
+  priceLine: string | null;
   pending: number;
   reviewBlockedReason: string | null;
   onDraft: (code: string, change: ErpDraftChange | null) => void;
@@ -225,7 +237,7 @@ function AreaPanel(props: PanelProps) {
   );
 }
 
-function PanelContent({ section, byCode, lookup, contracted, draft, isContracted, isDesired, canChange, pending, reviewBlockedReason, onDraft, onClose, onOpenItem, onReview }: PanelProps & { section: ErpAreaSection }) {
+function PanelContent({ section, byCode, lookup, contracted, draft, isContracted, isDesired, canChange, prices, priceLine, pending, reviewBlockedReason, onDraft, onClose, onOpenItem, onReview }: PanelProps & { section: ErpAreaSection }) {
   const groups = panelGroups(section, { byCode, lookup, draft, isContracted, isDesired });
   const nameOf = (code: string) => byCode.get(code)?.name ?? code;
   const listNames = (codes: readonly string[]) => {
@@ -233,6 +245,7 @@ function PanelContent({ section, byCode, lookup, contracted, draft, isContracted
     return names.length > 1 ? `${names.slice(0, -1).join(", ")} ou ${names[names.length - 1]}` : (names[0] ?? "");
   };
   const turnOn = (code: string) => onDraft(code, { code, state: "active" });
+  const priceFor = (code: string) => (prices ? priceOf(prices, code) : null);
   const empty = !groups.ligados.length && !groups.podeLigar.length && !groups.precisa.length && !groups.naoLiberado.length;
 
   return (
@@ -281,7 +294,13 @@ function PanelContent({ section, byCode, lookup, contracted, draft, isContracted
 
         <Group title="Pode ligar agora" count={groups.podeLigar.length}>
           {groups.podeLigar.map(({ row, drafted, offer }) => (
-            <PanelItem key={row.code} row={row} onDetails={() => onOpenItem(row.code)} note={offer.kind === "pode_ligar" && offer.together.length ? `Liga junto: ${offer.together.map(nameOf).join(", ")}.` : null}>
+            <PanelItem
+              key={row.code}
+              row={row}
+              price={priceFor(row.code)}
+              onDetails={() => onOpenItem(row.code)}
+              note={offer.kind === "pode_ligar" && offer.together.length ? `Liga junto: ${offer.together.map(nameOf).join(", ")}${prices ? ` (${offer.together.map((c) => erpPriceText(priceOf(prices, c))).join("; ")})` : ""}.` : null}
+            >
               {drafted ? (
                 <>
                   <Badge variant="brand" size="sm">
@@ -311,6 +330,7 @@ function PanelContent({ section, byCode, lookup, contracted, draft, isContracted
               <PanelItem
                 key={row.code}
                 row={row}
+                price={offer.blocked ? null : priceFor(row.code)}
                 onDetails={() => onOpenItem(row.code)}
                 note={
                   offer.blocked
@@ -347,7 +367,10 @@ function PanelContent({ section, byCode, lookup, contracted, draft, isContracted
         </Group>
       </DrawerBody>
       <DrawerFooter>
-        <p className="text-sm text-muted sm:mr-auto sm:self-center">{pending ? plural(pending, "alteração preparada", "alterações preparadas") : "Nada escolhido ainda."}</p>
+        <div className="text-sm text-muted sm:mr-auto sm:self-center">
+          <p>{pending ? plural(pending, "alteração preparada", "alterações preparadas") : "Nada escolhido ainda."}</p>
+          {pending && priceLine ? <p className="text-xs font-medium text-foreground">{priceLine}</p> : null}
+        </div>
         <Button variant="outline" onClick={onClose}>
           Fechar
         </Button>
@@ -381,7 +404,9 @@ function Group({ title, count, children }: { title: string; count: number; child
   );
 }
 
-function PanelItem({ row, note, muted, onDetails, children }: { row: ErpItemRow; note: string | null; muted?: boolean; onDetails: () => void; children?: React.ReactNode }) {
+const PRICE_TONE: Record<ErpUnitPrice["kind"], string> = { cobrado: "text-foreground", incluido: "text-success-fg", sem_preco: "text-warning-fg" };
+
+function PanelItem({ row, note, price, muted, onDetails, children }: { row: ErpItemRow; note: string | null; price?: ErpUnitPrice | null; muted?: boolean; onDetails: () => void; children?: React.ReactNode }) {
   return (
     <li className="flex flex-col gap-2 px-3 py-3 sm:flex-row sm:items-center sm:gap-3">
       <div className="min-w-0 flex-1">
@@ -389,6 +414,7 @@ function PanelItem({ row, note, muted, onDetails, children }: { row: ErpItemRow;
           {row.name} <span className="font-mono text-[11px] font-normal text-muted">{row.code}</span>
         </p>
         {row.description ? <p className="line-clamp-2 text-xs text-muted">{row.description}</p> : null}
+        {price ? <p className={cn("mt-0.5 text-sm font-medium", PRICE_TONE[price.kind])}>{erpPriceText(price)}</p> : null}
         {note ? <p className="mt-0.5 text-xs text-foreground/80">{note}</p> : null}
         <button type="button" onClick={onDetails} className="mt-0.5 text-xs text-brand-fg underline-offset-4 hover:underline">
           Detalhes
@@ -399,8 +425,22 @@ function PanelItem({ row, note, muted, onDetails, children }: { row: ErpItemRow;
   );
 }
 
+/** Contrato que recebe o que for ligado (ou o aviso de cliente sem contrato). */
+function ContractLine({ commercial }: { commercial: ErpCommercialView }) {
+  const contract = commercial.contract;
+  if (!contract) {
+    return <p className="mt-1 text-xs font-medium text-warning-fg">Cliente sem contrato: o que for ligado agora fica sem cobrança.</p>;
+  }
+  const parts = [
+    contract.number ? `Contrato ${contract.number}` : "Contrato vigente",
+    contract.monthlyTotal !== null ? `mensalidade ${formatCurrency(contract.monthlyTotal)}` : null,
+    contract.packages.length ? `${contract.packages.length === 1 ? "pacote" : "pacotes"} ${contract.packages.join(", ")}` : null,
+  ].filter(Boolean);
+  return <p className="mt-1 text-xs text-muted">{parts.join(" · ")}</p>;
+}
+
 /** Barra fixa embaixo: o que foi preparado e o caminho para enviar (a revisão de sempre). */
-export function ErpPendingBar({ count, names, blockedReason, onDiscard, onReview }: { count: number; names: string[]; blockedReason: string | null; onDiscard: () => void; onReview: () => void }) {
+export function ErpPendingBar({ count, names, priceLine, blockedReason, onDiscard, onReview }: { count: number; names: string[]; priceLine?: string | null; blockedReason: string | null; onDiscard: () => void; onReview: () => void }) {
   return (
     <div
       className="sticky bottom-[calc(var(--spacing-mobile-nav)+env(safe-area-inset-bottom)+8px)] z-10 flex flex-wrap items-center gap-2 rounded-xl border border-brand/40 bg-surface/95 px-4 py-3 shadow-card backdrop-blur md:bottom-3"
@@ -410,6 +450,7 @@ export function ErpPendingBar({ count, names, blockedReason, onDiscard, onReview
       <div className="min-w-0 flex-1">
         <p className="text-sm font-semibold">{plural(count, "alteração preparada", "alterações preparadas")}</p>
         {names.length ? <p className="truncate text-xs text-muted">{names.join(" · ")}</p> : null}
+        {priceLine ? <p className="text-xs font-medium text-foreground">{priceLine}</p> : null}
         {blockedReason ? <p className="text-xs text-warning-fg">{blockedReason}</p> : null}
       </div>
       <Button variant="ghost" size="sm" onClick={onDiscard}>
