@@ -116,8 +116,15 @@ export interface ErpCompanyView {
 }
 
 function forScreen(change: ErpChangeRequest): ErpChangeRequest {
-  // Sem o corpo enviado, o retrato inteiro e o e-mail do administrador da empresa (a tela não usa).
-  return { ...change, requestBody: null, snapshot: null, provisioning: change.provisioning ? { ...change.provisioning, adminEmail: "" } : change.provisioning };
+  // Sem o corpo enviado, o retrato inteiro e o e-mail do administrador da empresa (a tela não usa). Do ajuste do
+  // contrato, só a situação e o texto: valores e números do contrato ficam no Financeiro (a aba não exige vê-los).
+  return {
+    ...change,
+    requestBody: null,
+    snapshot: null,
+    provisioning: change.provisioning ? { ...change.provisioning, adminEmail: "" } : change.provisioning,
+    contractSync: change.contractSync ? { ...change.contractSync, contractId: null, amendmentId: null, amendmentNumber: null, monthly: 0, setup: 0 } : change.contractSync,
+  };
 }
 
 function blank(state: ErpCompanyView["state"], integration: ErpIntegrationState, extra: Partial<ErpCompanyView> = {}): ErpCompanyView {

@@ -9,24 +9,28 @@
  * Módulo puro: usado pelo servidor (monta os preços) e pela tela (soma do que foi preparado).
  */
 import { AMENDABLE_CONTRACT_STATUSES } from "@/domain/contract-snapshot";
+import { contractErpUnits } from "@/domain/erp/contract-items";
 import { describePrice, monthlyFor, money, type CommercialModule } from "@/domain/products/commercial";
 import { sellingPrice } from "@/domain/products/quote";
 import type { Contract, ProposalItem } from "@/domain/types";
 import type { ErpLicenseItemState } from "./types";
 
 export type ErpUnitPrice =
-  /** Cobrado à parte: mensalidade de 1 unidade (por quantidade e por faixa: a primeira) e implantação (cobrança única). */
-  | { kind: "cobrado"; monthly: number; setup: number; description: string }
-  /** Já vem no pacote do contrato: não é cobrado de novo. */
-  | { kind: "incluido"; packageName: string }
+  /**
+   * Cobrado à parte: mensalidade de 1 unidade (por quantidade e por faixa: a primeira), implantação (cobrança única) e a
+   * versão do preço usada (vai para o item do contrato no aditivo).
+   */
+  | { kind: "cobrado"; monthly: number; setup: number; description: string; priceVersion: number }
+  /** Já está no contrato: no pacote (`packageName`) ou como módulo avulso já cobrado (null). Não é cobrado de novo. */
+  | { kind: "incluido"; packageName: string | null }
   /** Sem preço para vender agora: liga como cortesia, com motivo. */
   | { kind: "sem_preco"; reason: string };
 
 export interface ErpPriceContext {
   /** Fichas comerciais por código da unidade. */
   modules: ReadonlyMap<string, CommercialModule>;
-  /** Unidades já pagas no pacote do contrato que está valendo → nome do pacote. */
-  included: ReadonlyMap<string, string>;
+  /** Unidades já pagas no contrato que está valendo → nome do pacote (módulo avulso: null). */
+  included: ReadonlyMap<string, string | null>;
   /** Dia do preço (AAAA-MM-DD, fuso da operação). */
   date: string;
   /** Formata reais (formatCurrency). */
@@ -36,11 +40,10 @@ export interface ErpPriceContext {
 const NO_PRICE: ErpUnitPrice = { kind: "sem_preco", reason: "Sem preço cadastrado" };
 
 export function erpUnitPrice(code: string, ctx: ErpPriceContext): ErpUnitPrice {
-  const packageName = ctx.included.get(code);
-  if (packageName) return { kind: "incluido", packageName };
+  if (ctx.included.has(code)) return { kind: "incluido", packageName: ctx.included.get(code) ?? null };
   const record = ctx.modules.get(code);
   const price = sellingPrice(record, ctx.date);
-  if (price) return { kind: "cobrado", monthly: monthlyFor(price, 1), setup: money(price.setup), description: describePrice(price, ctx.fmt) };
+  if (price) return { kind: "cobrado", monthly: monthlyFor(price, 1), setup: money(price.setup), description: describePrice(price, ctx.fmt), priceVersion: price.version };
   if (!record) return NO_PRICE;
   switch (record.status) {
     case "a_venda":
@@ -69,7 +72,7 @@ export function priceOf(prices: Readonly<Record<string, ErpUnitPrice>>, code: st
 /** Texto do preço na tela («R$ 49,90/mês», «Incluído no pacote X», «Sem preço cadastrado: liga como cortesia»). */
 export function erpPriceText(price: ErpUnitPrice): string {
   if (price.kind === "cobrado") return price.description;
-  if (price.kind === "incluido") return `Incluído no pacote ${price.packageName}`;
+  if (price.kind === "incluido") return price.packageName ? `Incluído no pacote ${price.packageName}` : "Já cobrado no contrato";
   return `${price.reason}: liga como cortesia`;
 }
 
@@ -84,14 +87,12 @@ export function currentErpContract<C extends Pick<Contract, "status" | "recurren
   return [...valid].sort((a, b) => hasErp(b) - hasErp(a) || since(b).localeCompare(since(a)))[0] ?? null;
 }
 
-/** Unidades vendidas nos pacotes do ERP do contrato (`erp.units`, o que o cliente assinou) → nome do pacote. */
-export function includedErpUnits(items: readonly ProposalItem[]): Map<string, string> {
-  const out = new Map<string, string>();
-  for (const item of items) {
-    if (item.erp?.kind !== "pacote") continue;
-    for (const code of item.erp.units) if (!out.has(code)) out.set(code, item.erp.packageName);
-  }
-  return out;
+/**
+ * Unidades que o contrato já paga (o que o cliente assinou): as dos pacotes do ERP (→ nome do pacote) e os módulos
+ * avulsos incluídos por aditivo (→ null).
+ */
+export function includedErpUnits(items: readonly ProposalItem[]): Map<string, string | null> {
+  return contractErpUnits(items);
 }
 
 /** O que a aba recebe do servidor (só para quem tem «Visualizar valores»). */
@@ -111,7 +112,7 @@ export interface ErpPriceSummary {
   /** Implantação (cobrança única) dos itens cobrados. */
   setup: number;
   charged: string[];
-  /** Já no pacote do contrato. */
+  /** Já no contrato (pacote ou módulo avulso). */
   included: string[];
   /** Sem preço: ligam como cortesia. */
   courtesy: string[];
@@ -160,7 +161,7 @@ export function erpPriceSummary(changes: readonly ErpPriceChange[], prices: Read
 export function erpPriceSummaryText(summary: ErpPriceSummary, hasContract: boolean, fmt: (value: number) => string): string {
   const parts: string[] = [];
   if (summary.charged.length) parts.push(hasContract ? `+${fmt(summary.monthly)} por mês${summary.setup > 0 ? ` e implantação de ${fmt(summary.setup)}` : ""}` : "cliente sem contrato: liga sem cobrança");
-  if (summary.included.length) parts.push(`${summary.included.length} já no pacote`);
+  if (summary.included.length) parts.push(`${summary.included.length} já no contrato`);
   if (summary.courtesy.length) parts.push(`${summary.courtesy.length} sem preço (cortesia)`);
   if (summary.trial.length) parts.push(`${summary.trial.length} em teste, sem cobrança`);
   const text = parts.join(" · ");

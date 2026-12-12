@@ -20,7 +20,7 @@ export async function getErpCommercialView(user: CurrentUser, clientId: string, 
   const contract = currentErpContract(contracts);
   const prices = erpPrices({
     modules: new Map(modules.map((m) => [m.id, m])),
-    included: contract ? includedErpUnits(contract.items) : new Map<string, string>(),
+    included: contract ? includedErpUnits(contract.items) : new Map<string, string | null>(),
     date: dateKey(now),
     fmt: (value: number) => formatCurrency(value),
   });
@@ -31,7 +31,7 @@ export async function getErpCommercialView(user: CurrentUser, clientId: string, 
       id: visible ? contract.id : null,
       number: visible ? contract.number : null,
       monthlyTotal: visible && canSeeContractValues(user) ? contract.monthlyTotal : null,
-      packages: [...new Set(contract.items.flatMap((i) => (i.erp ? [i.erp.packageName] : [])))],
+      packages: [...new Set(contract.items.flatMap((i) => (i.erp?.kind === "pacote" ? [i.erp.packageName] : [])))],
     },
     prices,
   };

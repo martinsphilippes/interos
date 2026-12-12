@@ -3,9 +3,10 @@
  * documento cobre, rótulos dos tipos/situações do aditivo e descrição das mudanças "de → para". Usado pelo serviço
  * (src/server/finance/amendments.ts), pelas telas (página do contrato e documento) e pelo seed/verify.
  */
-import type { Contract, ContractAmendmentKind, ContractAmendmentStatus, ContractReadjustment, ContractSnapshot } from "./types";
+import type { Contract, ContractAmendment, ContractAmendmentKind, ContractAmendmentStatus, ContractReadjustment, ContractSnapshot } from "./types";
 import { SALE_PAYMENT_METHOD_LABELS, SALE_RECURRENCE_LABELS } from "./sale-closing";
 import { indexDisplayName } from "./readjustment";
+import { cloneErpRef } from "./erp/contract-items";
 
 type Variant = "default" | "success" | "warning" | "danger" | "info" | "brand" | "purple" | "secondary" | "muted";
 
@@ -39,6 +40,11 @@ export const AMENDMENT_OPEN_STATUSES: readonly ContractAmendmentStatus[] = ["ras
 /** Situações do contrato que aceitam aditivo (assinado ou já liberado): antes da assinatura, altera-se o próprio contrato. */
 export const AMENDABLE_CONTRACT_STATUSES: readonly Contract["status"][] = ["assinado", "aguardando_pagamento", "pago", "liberado", "pendencia"];
 
+/** Aditivo que já vale (módulo ligado no ERP, etapa 2b) e ainda espera a assinatura do cliente. */
+export function amendmentAwaitsLateSignature(a: Pick<ContractAmendment, "status" | "appliedBeforeSignature" | "signedAt" | "documentHash">): boolean {
+  return a.status === "aplicado" && a.appliedBeforeSignature === true && !a.signedAt && Boolean(a.documentHash);
+}
+
 export const READJUSTMENT_TYPE_LABELS: Record<ContractReadjustment["type"], string> = { nenhum: "Sem reajuste", percentual: "Percentual", indice: "Índice" };
 
 /**
@@ -59,7 +65,7 @@ export function contractSnapshot(contract: Contract): ContractSnapshot {
   const snap: ContractSnapshot = {
     version: contract.version,
     // O pacote do ERP vendido (seção 7.9) entra no que é assinado; itens sem pacote ficam como sempre (hash igual).
-    items: contract.items.map((i) => ({ productId: i.productId, productName: i.productName, quantity: i.quantity, setupValue: i.setupValue, monthlyValue: i.monthlyValue, hardwareValue: i.hardwareValue, discountPct: i.discountPct, ...(i.erp ? { erp: { ...i.erp, units: [...i.erp.units], unitNames: [...i.erp.unitNames] } } : {}) })),
+    items: contract.items.map((i) => ({ productId: i.productId, productName: i.productName, quantity: i.quantity, setupValue: i.setupValue, monthlyValue: i.monthlyValue, hardwareValue: i.hardwareValue, discountPct: i.discountPct, ...(i.erp ? { erp: cloneErpRef(i.erp) } : {}) })),
     setupTotal: contract.setupTotal,
     monthlyTotal: contract.monthlyTotal,
     hardwareTotal: contract.hardwareTotal,

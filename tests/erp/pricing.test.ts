@@ -54,8 +54,8 @@ function contract(id: string, over: Partial<ContractPick> = {}): ContractPick {
 describe("preço de ligar uma unidade", () => {
   it("cobrado: preço avulso vigente (mensalidade de 1 unidade e implantação)", () => {
     const c = ctx([moduleOf("04.05", [price()]), moduleOf("04.06", [price({ monthly: 30, setup: 120 })]), moduleOf("04.07", [price({ model: "por_quantidade", monthly: 20, unitPrice: 5, includedQuantity: 0, unitLabel: "filial" })])]);
-    expect(erpUnitPrice("04.05", c)).toEqual({ kind: "cobrado", monthly: 49.9, setup: 0, description: "R$ 49,90/mês" });
-    expect(erpUnitPrice("04.06", c)).toEqual({ kind: "cobrado", monthly: 30, setup: 120, description: "R$ 30,00/mês · implantação R$ 120,00" });
+    expect(erpUnitPrice("04.05", c)).toEqual({ kind: "cobrado", monthly: 49.9, setup: 0, description: "R$ 49,90/mês", priceVersion: 1 });
+    expect(erpUnitPrice("04.06", c)).toEqual({ kind: "cobrado", monthly: 30, setup: 120, description: "R$ 30,00/mês · implantação R$ 120,00", priceVersion: 1 });
     // por quantidade: a base mais 1 unidade (a primeira filial)
     expect(erpUnitPrice("04.07", c)).toMatchObject({ kind: "cobrado", monthly: 25 });
   });
@@ -141,8 +141,8 @@ describe("soma do que vai ligar", () => {
     expect(summary).toEqual({ monthly: 0.3, setup: 100, charged: ["04.05", "04.06"], included: ["02.01"], courtesy: ["09.01"], trial: ["04.07"] });
     // teste efetivado: passa a cobrar
     expect(erpPriceSummary([{ code: "04.07", from: "trial", to: "active" }], prices)).toMatchObject({ charged: ["04.07"], monthly: 49.9 });
-    expect(erpPriceSummaryText(summary, true, fmt)).toBe("+R$ 0,30 por mês e implantação de R$ 100,00 · 1 já no pacote · 1 sem preço (cortesia) · 1 em teste, sem cobrança");
-    expect(erpPriceSummaryText(summary, false, fmt)).toBe("Cliente sem contrato: liga sem cobrança · 1 já no pacote · 1 sem preço (cortesia) · 1 em teste, sem cobrança");
+    expect(erpPriceSummaryText(summary, true, fmt)).toBe("+R$ 0,30 por mês e implantação de R$ 100,00 · 1 já no contrato · 1 sem preço (cortesia) · 1 em teste, sem cobrança");
+    expect(erpPriceSummaryText(summary, false, fmt)).toBe("Cliente sem contrato: liga sem cobrança · 1 já no contrato · 1 sem preço (cortesia) · 1 em teste, sem cobrança");
     expect(erpPriceSummaryText(erpPriceSummary([{ code: "03.01", from: "active", to: "inactive" }], prices), true, fmt)).toBe("");
   });
 

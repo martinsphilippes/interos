@@ -581,8 +581,10 @@ export async function createTask(input: unknown): Promise<ActionResult<{ id: str
   assinatura). Item: produto do contrato, "<produto> — <pacote>", valores da versão e `ProposalItem.erp` (pacote,
   versão, unidades e nomes), que entra no snapshot/hash assinado; o PDF lista os módulos no item e o campo de modelo
   `contrato.modulos` traz a lista. As comissões acompanham a edição dos itens também no contrato só com o escritório, e
-  o pacote (que não se edita na tela) acompanha o item do mesmo produto em `updateContractItems`; a ficha do contrato
-  mostra o pacote e os módulos no item.
+  a origem do ERP (pacote ou módulo avulso, que não se edita na tela) volta ao item pela chave `erpKey` (tela antiga: na
+  ordem do mesmo produto) em `updateContractItems` e no aditivo (`reattachErpRefs`); a ficha do contrato mostra o pacote
+  e os módulos no item. Módulo avulso ligado no ERP entra por aditivo aplicado na hora, assinado depois
+  (`src/server/erp/contract-sync.ts`, etapa 2b-1 da seção 22.1 de `docs/central-de-produtos.md`).
 - **Portal** (`/portal-contador/vendas`, tela `contador.vendas`, submódulo `vendas`, que depende da Carteira): leitura por
   `officeSaleContracts` em `scope.ts` (contratos com `partnerOfficeId` do escritório, sem as vendas de certificado) e
   projeção em `src/server/accountant-portal/sales.ts` (etapa pela situação do contrato — em preparação, assinatura,

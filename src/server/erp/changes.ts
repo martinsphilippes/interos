@@ -611,6 +611,16 @@ async function finish(id: string, data: ErpLicenseApplyResult, requestId: string
   const out = updated as ErpChangeRequest | null;
   if (!out) throw new ErpChangeBlocked("Alteração não encontrada.", "nao_encontrada");
   if (transitioned) await recordOutcome(out);
+  // Etapa 2b: módulo cobrado ligado → aditivo do contrato (uma vez por alteração; nunca derruba o resultado do ERP).
+  if (transitioned && out.status === "aplicada" && out.kind === "licenca" && !out.initial) {
+    try {
+      const { syncContractForErpChange } = await import("./contract-sync");
+      const contractSync = await syncContractForErpChange(out.id);
+      if (contractSync) return { ...out, contractSync };
+    } catch (error) {
+      console.error(`[erp] alteração ${out.id}: ajuste do contrato não rodou`, error);
+    }
+  }
   return out;
 }
 

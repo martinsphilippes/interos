@@ -8,7 +8,7 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { PermissionError, can, failAction, requirePermission } from "@/server/auth/session";
 import { canSeeClientId } from "@/server/clients/access";
-import { ERP_LICENSE_ITEM_STATES, type ErpChangeRequest } from "@/domain/erp/types";
+import { ERP_LICENSE_ITEM_STATES, type ErpChangeRequest, type ErpContractSync } from "@/domain/erp/types";
 import { ERP_DISPLAY_MODES } from "@/domain/erp/license";
 import type { CurrentUser, UserRef } from "@/domain/types";
 import { ErpChangeBlocked, approveLicenseChange, cancelLicenseChange, getChange, processPendingErpChanges, reviewLicenseChange, sendLicenseChange, submitLicenseChange } from "./changes";
@@ -148,9 +148,20 @@ export interface ChangeOutcome {
   lastError: ErpChangeRequest["lastError"];
   nextAttemptAt: string | null;
   requiresApproval: boolean;
+  /** Ajuste do contrato depois de aplicada (etapa 2b): só a situação e o texto (sem valores nem número do contrato). */
+  contractSync: { status: ErpContractSync["status"]; message: string | null } | null;
 }
 
-const outcome = (c: ErpChangeRequest): ChangeOutcome => ({ id: c.id, status: c.status, licenseVersion: c.licenseVersion, result: c.result, lastError: c.lastError, nextAttemptAt: c.nextAttemptAt, requiresApproval: c.requiresApproval });
+const outcome = (c: ErpChangeRequest): ChangeOutcome => ({
+  id: c.id,
+  status: c.status,
+  licenseVersion: c.licenseVersion,
+  result: c.result,
+  lastError: c.lastError,
+  nextAttemptAt: c.nextAttemptAt,
+  requiresApproval: c.requiresApproval,
+  contractSync: c.contractSync ? { status: c.contractSync.status, message: c.contractSync.message } : null,
+});
 
 /** Confirma e envia (ou deixa aguardando aprovação). */
 export async function submitErpChangesAction(input: unknown): Promise<Result<ChangeOutcome>> {

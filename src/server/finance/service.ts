@@ -35,6 +35,7 @@ import { auditChanges, describeChanges, hasChanges } from "@/server/audit";
 import { DEFAULT_CLOSING, SALE_PAYMENT_METHOD_LABELS, contractEffectiveItems } from "@/domain/sale-closing";
 import { contractSnapshot, describeReadjustment } from "@/domain/contract-snapshot";
 import { sameReadjustmentRule } from "@/domain/readjustment";
+import { reattachErpRefs } from "@/domain/erp/contract-items";
 import { dateKey, formatCurrency, formatDate } from "@/lib/format";
 import {
   COLLECTIONS,
@@ -696,9 +697,10 @@ async function versionPatchIfSent(contract: Contract, actor: UserRef, reason: st
 export async function updateContractItems(contractId: string, items: ContractItemInput[], actor: UserRef): Promise<{ contract: Contract; versioned: boolean }> {
   const contract = await loadContract(contractId);
   assertEditable(contract);
-  // O pacote do ERP vendido (seção 7.9) não se edita na tela: acompanha o item do mesmo produto (na ordem).
-  const withPackage = contract.items.filter((i) => i.erp);
-  const normalized: ProposalItem[] = items.map((i) => {
+  // O pacote do ERP vendido (seção 7.9) não se edita na tela: acompanha o item (pela chave da origem; tela antiga: na
+  // ordem do mesmo produto).
+  const erpRefs = reattachErpRefs(items, contract.items);
+  const normalized: ProposalItem[] = items.map((i, index) => {
     const item: ProposalItem = {
       productId: i.productId,
       productName: i.productName,
@@ -708,10 +710,8 @@ export async function updateContractItems(contractId: string, items: ContractIte
       hardwareValue: round2(i.hardwareValue),
       discountPct: i.discountPct,
     };
-    const at = withPackage.findIndex((p) => p.productId === i.productId);
-    if (at < 0) return item;
-    const [kept] = withPackage.splice(at, 1);
-    return { ...item, erp: kept.erp };
+    const erp = erpRefs[index];
+    return erp ? { ...item, erp } : item;
   });
   const totals = proposalTotals(normalized);
   const version = await versionPatchIfSent(contract, actor, "Itens alterados");
