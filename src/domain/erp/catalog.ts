@@ -77,12 +77,30 @@ export interface ErpCatalogItem {
   includedInParent: boolean | null;
 }
 
+/**
+ * Área do ERP (tabela oficial `translations.provisioningModules` do catálogo): o agrupamento que o ERP usa para abrir e
+ * fechar o menu da empresa. Sem nenhuma unidade da área contratada, a empresa não vê a área (o ERP responde «Acesso não
+ * permitido»).
+ */
+export interface ErpCatalogArea {
+  /** Chave do ERP (`pdv`, `fiscal`...). */
+  key: string;
+  /** Rótulo do ERP (ex.: "Fiscal (NF-e, NFC-e, NFS-e e arquivos fiscais)"). */
+  label: string;
+  /** Tipos de empresa em que a área existe (`retail`, `accounting`...); null = todos. */
+  kinds: string[] | null;
+  /** Unidades comerciais da área, em ordem de código. */
+  units: string[];
+}
+
 export interface ErpCatalog {
   catalogVersion: string;
   /** Situação declarada pelo ERP (ex.: "proposta — aguarda validação"). */
   status: string | null;
   product: { code: string; name: string } | null;
   items: ErpCatalogItem[];
+  /** Áreas do ERP na ordem do catálogo; null = catálogo sem a tabela (ERP antigo ou gravado antes do campo existir). */
+  areas?: ErpCatalogArea[] | null;
 }
 
 const asRecord = (v: unknown): Record<string, unknown> | null => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : null);
@@ -199,7 +217,28 @@ export function normalizeCatalog(raw: unknown): ErpCatalog {
     status: str(doc.status),
     product: product && str(product.code) ? { code: str(product.code) as string, name: str(product.name) ?? (str(product.code) as string) } : null,
     items,
+    areas: normalizeAreas(asRecord(doc.translations)?.provisioningModules, seen),
   };
+}
+
+/**
+ * Tabela de áreas do catálogo (`{ chave: { label, companyKinds, units } }`), na ordem em que o ERP a publica. Só ficam
+ * códigos que existem no catálogo; área sem unidade conhecida sai. Sem a tabela (ou vazia), null.
+ */
+function normalizeAreas(raw: unknown, knownCodes: ReadonlySet<string>): ErpCatalogArea[] | null {
+  const table = asRecord(raw);
+  if (!table) return null;
+  const areas: ErpCatalogArea[] = [];
+  for (const [key, value] of Object.entries(table)) {
+    const entry = asRecord(value);
+    const k = key.trim();
+    if (!entry || !k) continue;
+    const units = [...new Set(strList(entry.units))].filter((code) => knownCodes.has(code)).sort(compareCodes);
+    if (!units.length) continue;
+    const kinds = Array.isArray(entry.companyKinds) || Array.isArray(entry.kinds) ? strList(entry.companyKinds ?? entry.kinds) : null;
+    areas.push({ key: k, label: str(entry.label) ?? k, kinds: kinds && kinds.length ? kinds : null, units });
+  }
+  return areas.length ? areas : null;
 }
 
 /** Ordem natural dos códigos: "07" < "07.02" < "07.10" < "08". */

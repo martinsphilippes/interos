@@ -10,6 +10,10 @@ import "server-only";
  * client_products sincronizados, cobranças futuras refeitas mantendo a numeração; NENHUM projeto de implantação
  * novo — só aviso ao gestor quando entra item novo em contrato liberado). `requiresSignature: false` → "Aplicar"
  * direto pelo Financeiro. Renovação (kind "renovacao") também gera as mensalidades do novo prazo.
+ *
+ * Módulo ligado no ERP (etapa 2b da seção 22.1 de docs/central-de-produtos.md): o aditivo nasce da alteração aplicada,
+ * vale na hora (`appliedBeforeSignature`: gerado para assinatura e aplicado em seguida) e o cliente assina depois — a
+ * assinatura é registrada no aditivo já aplicado.
  */
 import { createHash } from "node:crypto";
 import { docdb, FieldValue } from "@/server/docdb";
@@ -24,12 +28,15 @@ import {
   AMENDMENT_FIELD_LABELS,
   AMENDMENT_KIND_LABELS,
   AMENDMENT_OPEN_STATUSES,
+  AMENDABLE_CONTRACT_STATUSES,
+  amendmentAwaitsLateSignature,
   amendmentKindFor,
   amendmentRequiresSignatureByDefault,
   contractSnapshot,
   describeSnapshotValue,
   SNAPSHOT_FIELDS,
 } from "@/domain/contract-snapshot";
+import { contractItemKey, reattachErpRefs } from "@/domain/erp/contract-items";
 import { COLLECTIONS, type AmendmentReadjust, type Billing, type Client, type Contract, type ContractAmendment, type ContractReadjustment, type ContractReadjustmentLogEntry, type ContractSignerEntry, type ContractSnapshot, type Document, type ItemSince, type Product, type ProposalItem, type UserRef } from "@/domain/types";
 import { addCompetence, addDaysKey, addMonthsClamped, coveredAnniversaries, formatPct, hasReadjustmentRule, inReadjustmentGap, MAX_AUTO_PERCENT, nextReadjustmentGaps, quoteReadjustment, READJUSTMENT_NOTICE_DAYS, readjustmentFloor, readjustmentSchedule, sameReadjustmentRule } from "@/domain/readjustment";
 import { BusinessError } from "@/server/auth/error-classes";
@@ -40,7 +47,7 @@ import type { AmendmentInput, AmendmentSignatureInput } from "./schemas";
 import { addContractDocument, billingCancellationPatch, cancelChargeAtProvider, createBillingWithDeterministicId, generateNextBillings, loadContract, recordKeptPaidBilling, syncClientProductsFromContract } from "./service";
 import { initialChargeStatus } from "./bank-emission";
 
-const APPLICABLE_STATUSES: readonly Contract["status"][] = ["assinado", "aguardando_pagamento", "pago", "liberado", "pendencia"];
+const APPLICABLE_STATUSES = AMENDABLE_CONTRACT_STATUSES;
 
 export async function loadAmendment(id: string): Promise<ContractAmendment> {
   const a = await getById<ContractAmendment>(COLLECTIONS.contractAmendments, id);
@@ -78,11 +85,21 @@ export function readjustItems(items: ProposalItem[], percent: number): ProposalI
   return items.map((i) => ({ ...i, monthlyValue: round2(i.monthlyValue * factor) }));
 }
 
-/** Itens normalizados; a origem por aditivo (`since`) dos itens já existentes é preservada (o motor de comissões depende dela). */
-function normalizeItems(items: NonNullable<AmendmentInput["items"]>, previous: ProposalItem[]): ProposalItem[] {
-  return items.map((i) => {
-    const prior = previous.find((p) => p.productId === i.productId && p.since);
-    return { productId: i.productId, productName: i.productName, quantity: i.quantity, setupValue: round2(i.setupValue), monthlyValue: round2(i.monthlyValue), hardwareValue: round2(i.hardwareValue), discountPct: i.discountPct, ...(prior?.since ? { since: prior.since } : {}) };
+/** Item que só leva a origem do ERP (pacote ou módulo avulso) para os itens da entrada pedirem por `erpKey`. */
+export type AmendmentErpRefSource = Pick<ProposalItem, "productId" | "erp">;
+
+/**
+ * Itens normalizados. A origem do ERP não se edita: volta pela chave enviada (`erpKey`) ou, na tela antiga, na ordem do
+ * mesmo produto; `erpRefs` são as origens novas que o servidor oferece (módulo ligado no ERP). A origem por aditivo
+ * (`since`) dos itens já existentes é preservada (o motor de comissões depende dela).
+ */
+function normalizeItems(items: NonNullable<AmendmentInput["items"]>, previous: ProposalItem[], erpRefs: readonly AmendmentErpRefSource[] = []): ProposalItem[] {
+  const refs = reattachErpRefs(items, [...previous, ...erpRefs]);
+  return items.map((i, index) => {
+    const erp = refs[index];
+    const item: ProposalItem = { productId: i.productId, productName: i.productName, quantity: i.quantity, setupValue: round2(i.setupValue), monthlyValue: round2(i.monthlyValue), hardwareValue: round2(i.hardwareValue), discountPct: i.discountPct, ...(erp ? { erp } : {}) };
+    const prior = previous.find((p) => p.since && contractItemKey(p) === contractItemKey(item));
+    return prior?.since ? { ...item, since: prior.since } : item;
   });
 }
 
@@ -92,6 +109,8 @@ export interface AmendmentReadjustOptions {
   /** Renovação numa data-base cujo índice do período ainda não saiu: fica pendente (a rotina aplica na data-base). */
   pendingIndex?: string;
   pendingIndexName?: string;
+  /** Origens novas do ERP (módulos avulsos) que os itens da entrada pedem por `erpKey`. */
+  erpRefs?: readonly AmendmentErpRefSource[];
 }
 
 /**
@@ -105,7 +124,7 @@ export function buildAmendmentAfter(contract: Contract, input: Omit<AmendmentInp
   let readjustment: ContractReadjustment | undefined;
   let renewalMonths: number | undefined;
   if (input.items) {
-    after.items = normalizeItems(input.items, before.items);
+    after.items = normalizeItems(input.items, before.items, options.erpRefs);
     const totals = proposalTotals(after.items);
     after.setupTotal = totals.setupTotal;
     after.monthlyTotal = totals.monthlyTotal;
@@ -158,6 +177,11 @@ export interface CreateAmendmentOptions {
   emit?: boolean;
   /** Aditivo de reajuste anual (sem itens/condições/renovação): data-base e percentual já calculados. */
   readjust?: AmendmentReadjust;
+  /**
+   * Alteração aplicada no ERP (etapa 2b): o aditivo vale na hora e o cliente assina depois (`appliedBeforeSignature`);
+   * `refs` são as origens novas (módulos avulsos) que os itens da entrada pedem por `erpKey`.
+   */
+  erp?: { changeId: string; refs: readonly AmendmentErpRefSource[] };
 }
 
 /**
@@ -273,7 +297,7 @@ export async function createAmendment(input: AmendmentInput, actor: UserRef, opt
     }
   }
   const before = contractSnapshot(contract);
-  const { after, renewalMonths, readjustment } = buildAmendmentAfter(contract, input, { readjust, pendingIndex, pendingIndexName });
+  const { after, renewalMonths, readjustment } = buildAmendmentAfter(contract, input, { readjust, pendingIndex, pendingIndexName, erpRefs: options.erp?.refs });
   const audit = auditChanges<ContractSnapshot>(before, after, [...SNAPSHOT_FIELDS]);
   // Mesma regra de reajuste com o nome do índice só acrescentado (contrato antigo sem `indexName`): não é mudança.
   if (audit.changes.readjustment && sameReadjustmentRule(before.readjustment, after.readjustment) && Boolean(before.readjustment?.pending) === Boolean(after.readjustment?.pending)) delete audit.changes.readjustment;
@@ -304,8 +328,10 @@ export async function createAmendment(input: AmendmentInput, actor: UserRef, opt
         after,
         changes: audit.changes,
         signers,
-        source: options.source ?? "financeiro",
+        source: options.source ?? (options.erp ? "erp" : "financeiro"),
         renewalId: options.renewalId,
+        erpChangeId: options.erp?.changeId,
+        appliedBeforeSignature: options.erp && requiresSignature ? true : undefined,
         readjustment,
         readjust,
         readjustNote,
@@ -324,7 +350,7 @@ export async function createAmendment(input: AmendmentInput, actor: UserRef, opt
       clientId: contract.clientId,
       entity: { type: "contract", id: contract.id },
       title: `Aditivo ${created.number} criado (${AMENDMENT_KIND_LABELS[kind].toLowerCase()})`,
-      description: `${input.reason.trim()} · vigência ${formatDate(dueIso(effectiveFrom))} · ${describeChanges(audit, AMENDMENT_FIELD_LABELS, describeSnapshotValue)}${requiresSignature ? " · exige assinatura do cliente" : " · sem assinatura (aplicação direta)"}`,
+      description: `${input.reason.trim()} · vigência ${formatDate(dueIso(effectiveFrom))} · ${describeChanges(audit, AMENDMENT_FIELD_LABELS, describeSnapshotValue)}${!requiresSignature ? " · sem assinatura (aplicação direta)" : options.erp ? " · vale na hora (módulo ligado no ERP); o cliente assina depois" : " · exige assinatura do cliente"}`,
       department: "financeiro",
       payload: { contractId: contract.id, amendmentId: created.id, amendmentNumber: created.number, kind, effectiveFrom, requiresSignature, ...audit },
     });
@@ -356,10 +382,14 @@ export async function sendAmendmentForSignature(amendmentId: string, actor: User
   return { ...a, ...patch };
 }
 
-/** Assinatura manual do aditivo por um signatário (evidência obrigatória). Todos assinados → "assinado". */
+/**
+ * Assinatura manual do aditivo por um signatário (evidência obrigatória). Todos assinados → "assinado"; no aditivo que
+ * já vale (módulo ligado no ERP), continua "aplicado" e ganha a data da assinatura.
+ */
 export async function registerAmendmentSignature(input: AmendmentSignatureInput, actor: UserRef): Promise<{ allSigned: boolean; amendment: ContractAmendment }> {
   const a = await loadAmendment(input.amendmentId);
-  if (a.status !== "aguardando_assinatura") throw new Error("Gere o termo aditivo para assinatura antes de registrar assinaturas");
+  const late = amendmentAwaitsLateSignature(a);
+  if (a.status !== "aguardando_assinatura" && !late) throw new Error(a.status === "aplicado" ? "Este aditivo já foi aplicado e não espera assinatura" : "Gere o termo aditivo para assinatura antes de registrar assinaturas");
   const signer = (a.signers ?? []).find((s) => s.email.toLowerCase() === input.email.toLowerCase());
   if (!signer) throw new Error("Signatário não encontrado no aditivo");
   if (signer.status === "assinado") throw new Error(`${signer.name} já assinou`);
@@ -374,7 +404,7 @@ export async function registerAmendmentSignature(input: AmendmentSignatureInput,
   const done = signers.every((s) => s.status === "assinado");
   const patch: Partial<ContractAmendment> = { signers };
   if (done) {
-    patch.status = "assinado";
+    if (!late) patch.status = "assinado";
     patch.signedAt = signers.map((s) => s.signedAt ?? "").sort().pop() || signedAt;
   }
   await update<ContractAmendment>(COLLECTIONS.contractAmendments, a.id, patch);
@@ -397,7 +427,7 @@ export async function registerAmendmentSignature(input: AmendmentSignatureInput,
       clientId: a.clientId,
       entity: { type: "contract", id: a.contractId },
       title: `Aditivo ${a.number} assinado por todos`,
-      description: `${signers.length} assinatura(s) registrada(s) com evidência · hash ${(a.documentHash ?? "").slice(0, 19)}… · pronto para aplicar`,
+      description: `${signers.length} assinatura(s) registrada(s) com evidência · hash ${(a.documentHash ?? "").slice(0, 19)}… · ${late ? "o aditivo já estava valendo" : "pronto para aplicar"}`,
       department: "financeiro",
       payload: { contractId: a.contractId, amendmentId: a.id, amendmentNumber: a.number, signedAt: patch.signedAt, documentHash: a.documentHash, method: "manual" },
     });
@@ -446,7 +476,9 @@ export async function applyAmendment(amendmentId: string, actor: UserRef, option
   const a = await loadAmendment(amendmentId);
   if (a.status === "aplicado") throw new Error(`O aditivo ${a.number} já foi aplicado`);
   if (a.status === "cancelado") throw new Error("Aditivo cancelado não pode ser aplicado");
-  if (a.requiresSignature && a.status !== "assinado") throw new Error("Este aditivo exige a assinatura do cliente: registre todas as assinaturas antes de aplicar");
+  // Módulo ligado no ERP: vale na hora, depois de gerado para assinatura (o cliente assina depois).
+  const early = a.appliedBeforeSignature === true && a.status === "aguardando_assinatura";
+  if (a.requiresSignature && a.status !== "assinado" && !early) throw new Error("Este aditivo exige a assinatura do cliente: registre todas as assinaturas antes de aplicar");
   const emit = options.emit !== false;
   const now = nowIso();
   const contractRef = col(COLLECTIONS.contracts).doc(a.contractId);
@@ -466,7 +498,7 @@ export async function applyAmendment(amendmentId: string, actor: UserRef, option
       // O snapshot não leva a origem por aditivo (`since`) dos itens: devolve a de cada item que continua no contrato
       // (sem ela, o motor de comissões trata o item como se existisse desde o início).
       items: a.after.items.map((i) => {
-        const prior = current.items.find((p) => p.productId === i.productId && p.since);
+        const prior = current.items.find((p) => p.since && contractItemKey(p) === contractItemKey(i));
         return prior?.since && !i.since ? { ...i, since: prior.since } : i;
       }),
       setupTotal: a.after.setupTotal,
@@ -583,7 +615,8 @@ export async function applyAmendment(amendmentId: string, actor: UserRef, option
   // 3b. Itens incluídos pelo aditivo ganham a origem (`since`): 1ª mensalidade em aberto a partir da vigência (ou a
   // próxima a gerar) e a cobrança avulsa de adesão/hardware. O motor de comissões não comissiona mensalidades pagas
   // antes do item existir.
-  const added = next.items.filter((i) => !i.since && !before.items.some((b) => b.productId === i.productId));
+  // Pela identidade do item (produto e origem do ERP): o módulo avulso usa o produto do ERP que o contrato já tem.
+  const added = next.items.filter((i) => !i.since && !before.items.some((b) => contractItemKey(b) === contractItemKey(i)));
   if (added.length > 0) {
     const all = await list<Billing>(COLLECTIONS.billing, { where: [["contractId", "==", next.id]] });
     const createdIds = new Set(billings.created);

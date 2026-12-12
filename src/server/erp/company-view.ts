@@ -8,7 +8,7 @@ import "server-only";
 import { after } from "next/server";
 import type { ErpChangeRequest, ErpEnvironment, ErpLink } from "@/domain/erp/types";
 import { ERP_ENVIRONMENT_LABELS } from "@/domain/erp/types";
-import { ERP_COMMERCIAL_CLASS_LABELS, ERP_DEV_STATUS_LABELS, isUnitSellable, type ErpItemLevel, type ErpItemRole } from "@/domain/erp/catalog";
+import { ERP_COMMERCIAL_CLASS_LABELS, ERP_DEV_STATUS_LABELS, isUnitSellable, type ErpCatalogArea, type ErpItemLevel, type ErpItemRole } from "@/domain/erp/catalog";
 import { displayDivergences, type ErpDisplayMode, type ErpLicenseItem, type ErpUnitDisplay } from "@/domain/erp/license";
 import { moduleSummary, unitStatus, type ErpRuntimeModule, type ErpUnitStatus, type ModuleSummary } from "@/domain/erp/status";
 import { ERP_PACKAGES, packageUnits } from "@/domain/erp/packages";
@@ -106,6 +106,8 @@ export interface ErpCompanyView {
   };
   modules: ErpModuleRow[];
   items: ErpItemRow[];
+  /** Áreas do ERP (cartões da aba); null = catálogo gravado sem a tabela (a tela mostra só o catálogo completo). */
+  areas: ErpCatalogArea[] | null;
   openChange: ErpChangeRequest | null;
   /** Criação da empresa no ERP pelo INTEROS (a mais recente), para acompanhar e retomar. */
   provisioning: ErpChangeRequest | null;
@@ -114,8 +116,15 @@ export interface ErpCompanyView {
 }
 
 function forScreen(change: ErpChangeRequest): ErpChangeRequest {
-  // Sem o corpo enviado, o retrato inteiro e o e-mail do administrador da empresa (a tela não usa).
-  return { ...change, requestBody: null, snapshot: null, provisioning: change.provisioning ? { ...change.provisioning, adminEmail: "" } : change.provisioning };
+  // Sem o corpo enviado, o retrato inteiro e o e-mail do administrador da empresa (a tela não usa). Do ajuste do
+  // contrato, só a situação e o texto: valores e números do contrato ficam no Financeiro (a aba não exige vê-los).
+  return {
+    ...change,
+    requestBody: null,
+    snapshot: null,
+    provisioning: change.provisioning ? { ...change.provisioning, adminEmail: "" } : change.provisioning,
+    contractSync: change.contractSync ? { ...change.contractSync, contractId: null, amendmentId: null, amendmentNumber: null, monthly: 0, setup: 0 } : change.contractSync,
+  };
 }
 
 function blank(state: ErpCompanyView["state"], integration: ErpIntegrationState, extra: Partial<ErpCompanyView> = {}): ErpCompanyView {
@@ -132,6 +141,7 @@ function blank(state: ErpCompanyView["state"], integration: ErpIntegrationState,
     license: { issuedVersion: 0, appliedVersion: 0, appliedAt: null, initial: true, items: [], display: null, displays: [], displayFixed: false, displaySupported: null, displayDivergences: [] },
     modules: [],
     items: [],
+    areas: null,
     openChange: null,
     provisioning: null,
     history: null,
@@ -159,7 +169,7 @@ export async function getErpCompanyView(clientId: string, options: { withHistory
     } catch (error) {
       catalogError = error instanceof ErpError ? erpErrorSummary(error) : error instanceof Error ? error.message : "Falha ao importar o catálogo.";
     }
-  } else if (catalogNeedsRefresh(loaded.pointer)) {
+  } else if (catalogNeedsRefresh(loaded.pointer, Date.now(), !loaded.areasRead)) {
     after(() => importErpCatalog(null).then(() => undefined, (error) => console.warn("[erp] conferência do catálogo em segundo plano falhou", error)));
   }
   const [link, history, provisioningChange] = await Promise.all([
@@ -315,6 +325,7 @@ export async function getErpCompanyView(clientId: string, options: { withHistory
     },
     modules,
     items,
+    areas: index.catalog.areas ?? null,
     packages,
   };
 }

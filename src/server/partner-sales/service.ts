@@ -128,7 +128,7 @@ export async function sellErpPackageFromPortal(input: ErpSaleInput, ctx: ErpSale
   // Uma venda em andamento por cliente e pacote [PROPOSTA]: contrato do escritório não cancelado e ainda não liberado.
   if (clientId) {
     const open = (await list<Contract>(COLLECTIONS.contracts, { where: [["clientId", "==", clientId]] })).find(
-      (c) => c.clientId === clientId && Boolean(c.partnerOfficeId) && c.status !== "cancelado" && c.status !== "liberado" && c.items.some((i) => i.erp?.packageId === offer.package.id),
+      (c) => c.clientId === clientId && Boolean(c.partnerOfficeId) && c.status !== "cancelado" && c.status !== "liberado" && c.items.some((i) => i.erp?.kind === "pacote" && i.erp.packageId === offer.package.id),
     );
     if (open) throw new BusinessError(`Já existe o contrato ${open.number} em andamento deste pacote para este cliente`);
   }

@@ -247,6 +247,6 @@ describe("tela do portal", () => {
     const { contract } = await updateContractItems(sold.id, [{ ...withoutPackage, monthlyValue: 320 }], ADMIN);
     expect(contract.items[0]).toMatchObject({ monthlyValue: 320, erp: { packageId: PKG, packageVersion: 1, units: UNITS } });
     const stored = (await getById<Contract>(COLLECTIONS.contracts, sold.id))!;
-    expect(stored.items[0].erp?.unitNames).toEqual(["Frente de caixa (teste)", "Estoque (teste)"]);
+    expect(stored.items[0].erp).toMatchObject({ kind: "pacote", unitNames: ["Frente de caixa (teste)", "Estoque (teste)"] });
   });
 });

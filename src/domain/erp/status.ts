@@ -10,6 +10,7 @@
 import type { ErpLicenseItemState } from "./types";
 import { isUnitSellable, type ErpCatalogIndex, type ErpCatalogItem } from "./catalog";
 import { ERP_ITEM_STATE_LABELS, isOnState, type ErpControlMode, type ErpLicenseItem } from "./license";
+import { isOfferAvailable, offerLookupFromIndex, unitOffer } from "./areas";
 
 /** Entrada do runtime (contrato de módulos v1, `GET /companies/{id}/modules`), por chave v1. */
 export interface ErpRuntimeModule {
@@ -237,10 +238,14 @@ export function moduleSummary(index: ErpCatalogIndex, moduleCode: string, status
   const contracted = statuses.filter((s) => s.commercial.state !== null && s.commercial.state !== "inactive" && s.commercial.state !== "expired").length;
   const active = statuses.filter((s) => s.operational.state === "ativo" || s.operational.state === "em_encerramento").length;
   const sellableUnits = units.filter(isUnitSellable);
-  const available = sellableUnits.filter((u) => {
-    const s = statusByUnit.get(u.code);
-    return !s || s.commercial.state === null || s.commercial.state === "inactive" || s.commercial.state === "expired";
-  }).length;
+  // Disponível = dá para contratar agora: vendável e sem depender de algo que o ERP ainda não liberou (ex.: substituição
+  // tributária exige NF-e ou NFC-e). Mesma regra dos cartões por área.
+  const contractedOn = (code: string) => {
+    const s = statusByUnit.get(code);
+    return Boolean(s && s.commercial.state !== null && s.commercial.state !== "inactive" && s.commercial.state !== "expired");
+  };
+  const lookup = offerLookupFromIndex(index);
+  const available = units.filter((u) => !contractedOn(u.code) && isOfferAvailable(unitOffer(u.code, lookup, contractedOn))).length;
   const attention = statuses.filter((s) => ["falha", "divergente", "aguardando_configuracao", "aguardando_aprovacao"].includes(s.primary)).length;
   return {
     code: moduleCode,

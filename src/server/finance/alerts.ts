@@ -7,10 +7,13 @@ import "server-only";
  *   payment.overdue uma única vez por cobrança.
  * - `contractAlerts`: contratos parados, com prazos do setting "financeiro_alertas":
  *   1. aguardando assinatura há mais de N dias → tarefa de follow-up para o vendedor;
+ *   1b. aditivo que já vale e espera a assinatura do cliente (módulo ligado no ERP, etapa 2b) há mais de N dias
+ *      (`diasAditivoSemAssinatura`, padrão 7) → tarefa de follow-up para o vendedor, uma por aditivo;
  *   2. pago e não liberado há mais de N horas → tarefa (e aviso) para o gestor financeiro;
  *   3. liberado com projeto de implantação "aguardando início" há mais de N dias → aviso ao responsável e ao
  *      gestor de implantação.
- *   Tudo idempotente: tarefa por processo (contrato) + título; aviso uma única vez por projeto.
+ *   Tudo idempotente: tarefa por processo (contrato) + título (o do aditivo leva o número dele); aviso uma única vez
+ *   por projeto.
  */
 import { getManyByIds, list } from "@/server/db";
 import { notify } from "@/server/notifications";
@@ -18,8 +21,9 @@ import { createTaskInternal } from "@/server/tasks/service";
 import { getDepartmentManager } from "@/server/workflow/service";
 import { getSetting } from "@/server/admin/queries";
 import { SETTING_DEFAULTS, type FinanceiroAlertasConfig } from "@/server/admin/schemas";
-import { dateKey, formatDate, formatDateTime } from "@/lib/format";
-import { COLLECTIONS, type Billing, type Client, type Contract, type DomainEvent, type ImplementationProject, type Notification, type Opportunity, type Task, type User } from "@/domain/types";
+import { dateKey, formatDate, formatDateKey, formatDateTime } from "@/lib/format";
+import { COLLECTIONS, type Billing, type Client, type Contract, type ContractAmendment, type DomainEvent, type ImplementationProject, type Notification, type Opportunity, type Task, type User } from "@/domain/types";
+import { AMENDABLE_CONTRACT_STATUSES, amendmentAwaitsLateSignature } from "@/domain/contract-snapshot";
 import { SYSTEM_ACTOR, sweepOverdue } from "./billing";
 
 const DAY_MS = 86_400_000;
@@ -28,7 +32,7 @@ const HOUR_MS = 3_600_000;
 export async function getFinanceAlertSettings(): Promise<FinanceiroAlertasConfig> {
   const value = await getSetting<FinanceiroAlertasConfig>("financeiro_alertas", SETTING_DEFAULTS.financeiro_alertas);
   const pick = (key: keyof FinanceiroAlertasConfig) => (Number(value[key]) > 0 ? Number(value[key]) : SETTING_DEFAULTS.financeiro_alertas[key]);
-  return { diasSemAssinatura: pick("diasSemAssinatura"), horasPagoSemLiberacao: pick("horasPagoSemLiberacao"), diasLiberadoSemInicio: pick("diasLiberadoSemInicio"), horizonteCobrancasMeses: pick("horizonteCobrancasMeses") };
+  return { diasSemAssinatura: pick("diasSemAssinatura"), diasAditivoSemAssinatura: pick("diasAditivoSemAssinatura"), horasPagoSemLiberacao: pick("horasPagoSemLiberacao"), diasLiberadoSemInicio: pick("diasLiberadoSemInicio"), horizonteCobrancasMeses: pick("horizonteCobrancasMeses") };
 }
 
 // ---------------------------------------------------------------------------
@@ -93,6 +97,9 @@ export async function ensureRecurringBillings(now: Date = new Date()): Promise<R
 export interface ContractAlertsResult {
   awaitingSignature: number;
   followupTasks: number;
+  /** Aditivos que já valem e seguem sem a assinatura do cliente além do prazo (etapa 2b-2). */
+  amendmentsAwaitingSignature: number;
+  amendmentFollowupTasks: number;
   paidNotReleased: number;
   releaseTasks: number;
   releasedNotStarted: number;
@@ -109,17 +116,28 @@ async function ensureContractTask(existing: Task[], input: Parameters<typeof cre
 
 export async function contractAlerts(now: Date = new Date()): Promise<ContractAlertsResult> {
   const settings = await getFinanceAlertSettings();
-  const contracts = (await list<Contract>(COLLECTIONS.contracts)).filter((c) => c.status === "aguardando_assinatura" || c.status === "pago" || c.status === "liberado");
-  const result: ContractAlertsResult = { awaitingSignature: 0, followupTasks: 0, paidNotReleased: 0, releaseTasks: 0, releasedNotStarted: 0, implementationNotices: 0 };
-  if (contracts.length === 0) return result;
+  const [allContracts, appliedEarly] = await Promise.all([
+    list<Contract>(COLLECTIONS.contracts),
+    list<ContractAmendment>(COLLECTIONS.contractAmendments, { where: [["appliedBeforeSignature", "==", true]] }),
+  ]);
+  const contracts = allContracts.filter((c) => c.status === "aguardando_assinatura" || c.status === "pago" || c.status === "liberado");
+  // Aditivo aplicado antes da assinatura e ainda sem ela, num contrato que segue valendo (cancelado não cobra mais nada).
+  const contractById = new Map(allContracts.map((c) => [c.id, c]));
+  const lateAmendments = appliedEarly
+    .filter(amendmentAwaitsLateSignature)
+    .map((a) => ({ amendment: a, contract: contractById.get(a.contractId) }))
+    .filter((x): x is { amendment: ContractAmendment; contract: Contract } => Boolean(x.contract && AMENDABLE_CONTRACT_STATUSES.includes(x.contract.status)));
+  const result: ContractAlertsResult = { awaitingSignature: 0, followupTasks: 0, amendmentsAwaitingSignature: 0, amendmentFollowupTasks: 0, paidNotReleased: 0, releaseTasks: 0, releasedNotStarted: 0, implementationNotices: 0 };
+  if (contracts.length === 0 && lateAmendments.length === 0) return result;
 
   const awaiting = contracts.filter((c) => c.status === "aguardando_assinatura");
   // Venda simples paga (certificado, seção 7.6) já terminou: não há liberação a cobrar.
   const paid = contracts.filter((c) => c.status === "pago" && c.saleMode !== "venda_simples");
   const released = contracts.filter((c) => c.status === "liberado");
+  const involved = [...contracts, ...lateAmendments.map((x) => x.contract)];
   const [clients, opps, sentEvents, contractTasks, paidBillings, projects, users] = await Promise.all([
-    getManyByIds<Client>(COLLECTIONS.clients, contracts.map((c) => c.clientId)),
-    getManyByIds<Opportunity>(COLLECTIONS.opportunities, contracts.map((c) => c.opportunityId ?? "")),
+    getManyByIds<Client>(COLLECTIONS.clients, involved.map((c) => c.clientId)),
+    getManyByIds<Opportunity>(COLLECTIONS.opportunities, involved.map((c) => c.opportunityId ?? "")),
     awaiting.length > 0 ? list<DomainEvent>(COLLECTIONS.events, { where: [["type", "==", "contract.sent_for_signature"]] }) : Promise.resolve([] as DomainEvent[]),
     list<Task>(COLLECTIONS.tasks, { where: [["processType", "==", "contract"]] }),
     paid.length > 0 ? list<Billing>(COLLECTIONS.billing, { where: [["contractId", "in", paid.map((c) => c.id)]] }) : Promise.resolve([] as Billing[]),
@@ -128,17 +146,19 @@ export async function contractAlerts(now: Date = new Date()): Promise<ContractAl
   ]);
   const activeUser = (id: string | undefined) => (id && users.find((u) => u.id === id && u.active !== false) ? id : undefined);
   const name = (c: Contract) => clients.get(c.clientId)?.tradeName ?? c.number;
+  // Vendedor do contrato, da oportunidade ou o dono comercial do cliente (só usuários ativos); senão o gestor de vendas.
+  const salesManager = awaiting.length > 0 || lateAmendments.length > 0 ? await getDepartmentManager("vendas") : null;
+  const sellerOf = (c: Contract) => activeUser(c.sellerId) ?? activeUser(c.opportunityId ? opps.get(c.opportunityId)?.ownerId : undefined) ?? activeUser(clients.get(c.clientId)?.ownerSalesId) ?? salesManager?.id;
 
   // 1. Aguardando assinatura há mais de N dias → follow-up do vendedor.
   const lastSent = new Map<string, string>();
   for (const e of sentEvents) if (e.entityId && e.occurredAt > (lastSent.get(e.entityId) ?? "")) lastSent.set(e.entityId, e.occurredAt);
   const signatureLimit = new Date(now.getTime() - settings.diasSemAssinatura * DAY_MS).toISOString();
-  const salesManager = awaiting.length > 0 ? await getDepartmentManager("vendas") : null;
   for (const c of awaiting) {
     const since = lastSent.get(c.id) ?? c.updatedAt;
     if (since > signatureLimit) continue;
     result.awaitingSignature += 1;
-    const sellerId = activeUser(c.sellerId) ?? activeUser(c.opportunityId ? opps.get(c.opportunityId)?.ownerId : undefined) ?? activeUser(clients.get(c.clientId)?.ownerSalesId) ?? salesManager?.id;
+    const sellerId = sellerOf(c);
     const days = Math.floor((now.getTime() - new Date(since).getTime()) / DAY_MS);
     const pendingSigners = c.signers.filter((s) => s.status !== "assinado").map((s) => s.name);
     const created = await ensureContractTask(contractTasks, {
@@ -155,6 +175,32 @@ export async function contractAlerts(now: Date = new Date()): Promise<ContractAl
       tags: ["contrato", "assinatura", "follow-up"],
     });
     if (created) result.followupTasks += 1;
+  }
+
+  // 1b. Aditivo que já vale (contrato e cobrança já mudaram) sem a assinatura do cliente há mais de N dias → vendedor.
+  // Conta desde o envio para assinatura; uma tarefa por aditivo (o título leva o número), mesmo depois de concluída.
+  const amendmentLimit = new Date(now.getTime() - settings.diasAditivoSemAssinatura * DAY_MS).toISOString();
+  for (const { amendment: a, contract: c } of lateAmendments) {
+    const since = a.sentAt ?? a.appliedAt ?? a.createdAt;
+    if (since > amendmentLimit) continue;
+    result.amendmentsAwaitingSignature += 1;
+    const days = Math.floor((now.getTime() - new Date(since).getTime()) / DAY_MS);
+    const pendingSigners = (a.signers ?? []).filter((s) => s.status !== "assinado").map((s) => s.name);
+    const origin = a.source === "erp" ? " (módulo ligado no ERP)" : "";
+    const created = await ensureContractTask(contractTasks, {
+      title: `Assinatura do aditivo: ${name(c)} (${a.number})`,
+      description: `O aditivo ${a.number}${origin} foi aplicado em ${formatDate(a.appliedAt ?? since)} (vale a partir de ${formatDateKey(a.effectiveFrom)}) e aguarda a assinatura do cliente há ${days} dia(s) (termo gerado em ${formatDate(since)}). Pendentes: ${pendingSigners.join(", ") || "—"}. Fale com o cliente e peça a assinatura; o Financeiro registra cada assinatura com a evidência no cartão «Aditivos» do contrato.`,
+      clientId: c.clientId,
+      assigneeId: sellerOf(c),
+      departmentId: "vendas",
+      priority: "alta",
+      dueAt: new Date(now.getTime() + 8 * HOUR_MS).toISOString(),
+      processType: "contract",
+      processId: c.id,
+      origin: "automacao",
+      tags: ["contrato", "aditivo", "assinatura", "follow-up"],
+    });
+    if (created) result.amendmentFollowupTasks += 1;
   }
 
   // 2. Pago e não liberado há mais de N horas → gestor financeiro.

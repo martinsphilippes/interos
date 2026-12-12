@@ -4,6 +4,8 @@ import * as React from "react";
 import { AlertTriangle, CheckCircle2, CircleSlash, Clock3, Loader2, ShieldQuestion } from "lucide-react";
 import { ERP_ITEM_STATE_LABELS, describeDisplayChange, type ErpDisplayDraft, type ErpDisplayMode, type ErpDraftChange } from "@/domain/erp/license";
 import type { ErpLicenseItemState } from "@/domain/erp/types";
+import { erpPriceSummary, erpPriceText, priceOf, type ErpCommercialView } from "@/domain/erp/pricing";
+import { formatCurrency } from "@/lib/format";
 import { reviewErpChangesAction, submitErpChangesAction, type ChangeOutcome, type ReviewSummary } from "@/server/erp/actions";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -19,6 +21,8 @@ export interface ErpReviewDialogProps {
   onOpenChange: (open: boolean) => void;
   clientId: string;
   draft: ErpDraftChange[];
+  /** Preço de ligar e o contrato (null = a pessoa não vê valores: a revisão fica sem a seção Valores). */
+  commercial?: ErpCommercialView | null;
   /** Exibição preparada (padrão da empresa e por unidade). */
   display?: ErpDisplayDraft | null;
   controlMode: "legacy" | "shadow" | "enforced" | null;
@@ -35,12 +39,13 @@ export function ErpReviewDialog(props: ErpReviewDialogProps) {
   return props.open ? <ReviewDialogInner {...props} /> : null;
 }
 
-function ReviewDialogInner({ onOpenChange, clientId, draft, display = null, controlMode, onDone, onConflict }: ErpReviewDialogProps) {
+function ReviewDialogInner({ onOpenChange, clientId, draft, commercial = null, display = null, controlMode, onDone, onConflict }: ErpReviewDialogProps) {
   const [review, setReview] = React.useState<ReviewSummary | null>(null);
   const [loading, setLoading] = React.useState(true);
   const [error, setError] = React.useState<string | null>(null);
   const [reason, setReason] = React.useState("");
-  const [contractRef, setContractRef] = React.useState("");
+  // o contrato que recebe o que liga já vem preenchido (quem vê o contrato no Financeiro)
+  const [contractRef, setContractRef] = React.useState(commercial?.contract?.number ?? "");
   const [confirmSet, setConfirmSet] = React.useState(false);
   const [sending, setSending] = React.useState(false);
   const [outcome, setOutcome] = React.useState<ChangeOutcome | null>(null);
@@ -138,6 +143,7 @@ function ReviewDialogInner({ onOpenChange, clientId, draft, display = null, cont
               <ChangeGroup title="Pedido" items={asked} />
               {deps.length ? <ChangeGroup title="Incluídos por dependência (exigidos pelo que vai ligar)" items={deps} tone="info" /> : null}
               {cascade.length ? <ChangeGroup title="Desligados em cascata (dependem do que vai desligar)" items={cascade} tone="warning" /> : null}
+              {commercial ? <PriceSection plan={review.plan} commercial={commercial} /> : null}
               {review.controlMode ? (
                 <p className="text-sm">
                   Modo de controle no ERP: <strong>{review.modeFrom ?? "—"}</strong> → <strong>{review.controlMode}</strong>
@@ -257,6 +263,48 @@ function ChangeGroup({ title, items, tone }: { title: string; items: ReviewSumma
   );
 }
 
+/**
+ * Valores do que vai ligar (pedido e dependências), pelo preço de cada item. Regra combinada (12/12/2026): cobra a
+ * partir da próxima mensalidade, valor cheio; sem preço = cortesia; sem contrato = sem cobrança; em teste = sem cobrança.
+ * Nesta etapa o contrato e a cobrança ainda não mudam sozinhos (seção 22.1 de docs/central-de-produtos.md).
+ */
+function PriceSection({ plan, commercial }: { plan: ReviewSummary["plan"]; commercial: ErpCommercialView }) {
+  const summary = erpPriceSummary(plan, commercial.prices);
+  const codes = [...summary.charged, ...summary.included, ...summary.courtesy, ...summary.trial];
+  if (!codes.length) return null;
+  const names = new Map(plan.map((p) => [p.code, p.name]));
+  const trial = new Set(summary.trial);
+  const fmt = (v: number) => formatCurrency(v);
+  const hasContract = Boolean(commercial.contract);
+  const total = !hasContract
+    ? "Cliente sem contrato: o que for ligado fica sem cobrança."
+    : summary.charged.length
+      ? `Mensalidade a mais: ${fmt(summary.monthly)}${summary.setup > 0 ? ` · implantação de ${fmt(summary.setup)} (uma vez)` : ""}`
+      : "Nada a cobrar a mais.";
+  return (
+    <section>
+      <h3 className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-muted">Valores</h3>
+      <ul className="divide-y divide-border rounded-lg border border-border">
+        {codes.map((code) => (
+          <li key={code} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2 text-sm">
+            <span className="w-12 font-mono text-xs text-muted">{code}</span>
+            <span className="min-w-0 flex-1 font-medium">{names.get(code) ?? code}</span>
+            <span className="text-xs">{trial.has(code) ? "Em teste: sem cobrança durante o teste" : erpPriceText(priceOf(commercial.prices, code))}</span>
+          </li>
+        ))}
+      </ul>
+      <p className={`mt-1.5 text-sm font-medium ${hasContract ? "" : "text-warning-fg"}`}>{total}</p>
+      {hasContract && summary.charged.length ? (
+        <p className="mt-1 text-xs text-muted">
+          Quando o ERP confirmar, o INTEROS faz o aditivo do contrato: o valor entra na próxima mensalidade, cheio, e a implantação é cobrada uma vez, à parte. O
+          cliente assina o aditivo depois (o Financeiro envia e registra a assinatura).
+        </p>
+      ) : null}
+      {summary.courtesy.length ? <p className="mt-1 text-xs text-muted">Item sem preço liga como cortesia: escreva o motivo abaixo.</p> : null}
+    </section>
+  );
+}
+
 function SimulationView({ review }: { review: ReviewSummary }) {
   const sim = review.simulation;
   if (!sim) {
@@ -322,6 +370,12 @@ function OutcomeView({ outcome }: { outcome: ChangeOutcome }) {
         <p className="flex items-center gap-2 text-sm font-medium text-success-fg">
           <CheckCircle2 className="size-4" aria-hidden /> Aplicada pelo ERP (versão {outcome.licenseVersion}).
         </p>
+        {outcome.contractSync?.message && outcome.contractSync.status !== "sem_cobranca" ? (
+          <p className={`text-xs ${outcome.contractSync.status === "aditivo" ? "text-muted" : "text-warning-fg"}`}>
+            Contrato: {outcome.contractSync.message}
+            {outcome.contractSync.status === "aditivo" ? " O cliente assina depois." : null}
+          </p>
+        ) : null}
         {outcome.result?.rejectedItems.length ? (
           <ul className="rounded-lg border border-warning/30 bg-warning-soft px-3 py-2 text-xs text-warning-fg">
             {outcome.result.rejectedItems.map((r) => (

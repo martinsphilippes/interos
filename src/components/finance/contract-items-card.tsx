@@ -4,6 +4,7 @@ import * as React from "react";
 import { Package, Pencil, Plus, Trash2 } from "lucide-react";
 import type { ProposalItem } from "@/domain/types";
 import type { ProductOption } from "@/server/finance/queries";
+import { erpRefKey, erpRefLabel } from "@/domain/erp/contract-items";
 import { updateContractItemsAction } from "@/server/finance/actions";
 import { formatCurrency, formatNumber } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -40,10 +41,11 @@ const num = (v: string) => {
 };
 
 /** Linha em edição: campos numéricos como texto (permite digitar "12,5" sem perder a vírgula). */
-export type EditRow = { productId: string; productName: string; quantity: string; setupValue: string; monthlyValue: string; hardwareValue: string; discountPct: string };
+/** `erpKey`: origem do ERP do item (pacote ou módulo avulso), que não se edita: o servidor a devolve ao item pela chave. */
+export type EditRow = { productId: string; productName: string; quantity: string; setupValue: string; monthlyValue: string; hardwareValue: string; discountPct: string; erpKey: string | null };
 const NUMERIC = ["quantity", "setupValue", "monthlyValue", "hardwareValue", "discountPct"] as const;
-export const toEdit = (i: ProposalItem): EditRow => ({ productId: i.productId, productName: i.productName, quantity: String(i.quantity), setupValue: String(i.setupValue).replace(".", ","), monthlyValue: String(i.monthlyValue).replace(".", ","), hardwareValue: String(i.hardwareValue).replace(".", ","), discountPct: String(i.discountPct).replace(".", ",") });
-export const fromEdit = (r: EditRow): ProposalItem => ({
+export const toEdit = (i: ProposalItem): EditRow => ({ productId: i.productId, productName: i.productName, quantity: String(i.quantity), setupValue: String(i.setupValue).replace(".", ","), monthlyValue: String(i.monthlyValue).replace(".", ","), hardwareValue: String(i.hardwareValue).replace(".", ","), discountPct: String(i.discountPct).replace(".", ","), erpKey: erpRefKey(i.erp) });
+export const fromEdit = (r: EditRow): ProposalItem & { erpKey: string | null } => ({
   productId: r.productId,
   productName: r.productName,
   quantity: Math.max(1, Math.round(num(r.quantity))),
@@ -51,6 +53,7 @@ export const fromEdit = (r: EditRow): ProposalItem => ({
   monthlyValue: num(r.monthlyValue),
   hardwareValue: num(r.hardwareValue),
   discountPct: Math.min(100, Math.max(0, num(r.discountPct))),
+  erpKey: r.erpKey,
 });
 
 const FIELD_LABEL: Record<(typeof NUMERIC)[number], string> = { quantity: "Quantidade", setupValue: "Adesão", monthlyValue: "Mensalidade", hardwareValue: "Hardware", discountPct: "Desconto (%)" };
@@ -135,11 +138,7 @@ export function ContractItemsEditor({ rows, onChange, products, items = [], edit
                     <div className="flex items-start justify-between gap-2">
                       <div className="min-w-0">
                         <p className="text-sm font-medium">{item.productName}</p>
-                        {item.erp ? (
-                          <p className="text-xs text-muted">
-                            Pacote {item.erp.packageName} (versão {item.erp.packageVersion}) · {item.erp.unitNames.join(", ")}
-                          </p>
-                        ) : null}
+                        {item.erp ? <p className="text-xs text-muted">{erpRefLabel(item.erp)}</p> : null}
                       </div>
                       {editing ? (
                         <Button variant="ghost" size="icon" className="-mr-1 -mt-1 size-10 shrink-0 text-danger md:size-9" aria-label={`Remover ${item.productName}`} onClick={() => remove(i)}>
@@ -205,11 +204,7 @@ export function ContractItemsEditor({ rows, onChange, products, items = [], edit
                     <TableRow key={`${item.productId}-${i}`}>
                       <TableCell className="font-medium">
                         {item.productName}
-                        {item.erp ? (
-                          <span className="block text-xs font-normal text-muted">
-                            Pacote {item.erp.packageName} (versão {item.erp.packageVersion}) · {item.erp.unitNames.join(", ")}
-                          </span>
-                        ) : null}
+                        {item.erp ? <span className="block text-xs font-normal text-muted">{erpRefLabel(item.erp)}</span> : null}
                         {item.discountPct ? <span className="block text-xs font-normal text-muted @2xl:hidden">desconto {formatNumber(item.discountPct)}%</span> : null}
                       </TableCell>
                       {editing ? (

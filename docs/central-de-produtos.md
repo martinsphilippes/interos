@@ -134,6 +134,7 @@ preparar (seleção na tela, guardada na sessão)
 | 5. Torre de Controle | Contratadas, configuradas e ativas; blocos com "ativo", "sem movimento", "módulo desativado" (com a data) e "dados indisponíveis"; períodos anteriores à desativação consultáveis; uso e limites |
 | 6. Homologação ponta a ponta | Ver item 12 |
 | 7. Tirar e esconder por unidade (fase A, 27/11) | Padrão da empresa no topo da aba ("Quando desligado") e escolha por unidade no detalhe ("Quando desligada"): esconder, mostrar com cadeado ou mostrar com "contratar". Ver seção 18 |
+| 8. Visão por área (11/12) | A aba abre com um cartão por área do menu do ERP (ligados, para adicionar, ainda não liberados), painel com «Ligar» e barra de alterações preparadas; o catálogo completo e as configurações ficam em «avançado». Ver seção 22 |
 
 ---
 
@@ -785,3 +786,184 @@ Conferência do titular (com login por senha): Administração › Integrações
 Depois da importação do catálogo de produção, o pacote "Pacote Intercert 1" (montado sobre o catálogo de homologação)
 mostra "(fora do catálogo)" nos códigos que não existirem em produção. Ele só vai "À venda" com uma versão nova sem
 esses códigos.
+
+---
+
+## 22. Módulos ERP por área (etapa 1, 11/12/2026)
+
+Pedido do titular (11/12/2026): o cliente de teste Quantso via «Acesso não permitido» na área Fiscal do ERP. Para liberar
+no INTEROS era preciso achar a unidade certa no catálogo completo, e a aba não deixava claro o que estava contratado.
+
+| Item | Como ficou |
+| --- | --- |
+| 1. Problema | A aba Módulos ERP mostrava o catálogo técnico (53 módulos, 62 unidades vendáveis), e não as áreas do menu que a empresa vê no ERP. Liberar o Fiscal exigia saber os códigos (22.02, 22.05...) e entender dependências. A contagem "disponíveis" incluía itens que não dava para ligar (ex.: 02.09, que precisa de NF-e ou NFC-e, ainda não liberadas pelo ERP) |
+| 2. Objetivo | Mostrar a empresa como o ERP mostra o menu: um cartão por área, com o que está ligado, o que dá para adicionar e o que o ERP ainda não liberou; ligar com um toque e enviar pela mesma revisão de sempre |
+| 3. Requisitos funcionais | Cartões na ordem: Cadastros básicos, áreas com algo contratado (na ordem do ERP), as demais e «Outros recursos» (itens fora das áreas do menu). Cada cartão: estado («Ligado», «Não contratado», «Nenhum ligado»), contagem («N ligados · N para adicionar · N ainda não liberados pelo ERP») e alterações preparadas. Ao tocar: painel com 4 grupos (Ligados; Pode ligar agora; Precisa de outro item antes; Ainda não liberado pelo ERP), botão grande «Ligar», «Desligar», «Desfazer» e «Detalhes». Barra fixa «N alterações preparadas» com «Descartar» e «Revisar e enviar». «Ver catálogo completo (avançado)» abre a lista antiga; «Quando desligado» e «Controle no ERP» foram para «Configurações avançadas» |
+| 4. Regras de negócio | A tabela de áreas é a do ERP (`translations.provisioningModules` do catálogo v2: chave, nome, tipos de empresa e unidades); o INTEROS não mantém tabela própria. «Pode ligar» segue a revisão do lote (`planLicenseChanges`): dependência obrigatória vendável entra junto («Liga junto: ...»); dependência obrigatória não vendável impede; grupo "basta um" sem opção ligada vira «Precisa de um destes» com «Ligar com ...»; se nenhuma opção do grupo é vendável, «que o ERP ainda não liberou». O filtro «Disponíveis para contratar» do catálogo completo e a contagem por módulo usam a mesma regra |
+| 5. Casos especiais | Área de outro tipo de empresa (ex.: Gestão contábil numa loja) só aparece se houver algo contratado; tipo de empresa desconhecido mostra tudo. Códigos da tabela fora do catálogo são ignorados e área sem unidade conhecida sai. Catálogo gravado antes desta versão: a aba mostra o catálogo completo com um aviso até a conferência seguinte (item 10). Emissão de NF-e, NFC-e e NFS-e (04.01, 04.02, 04.03) aparecem em «Ainda não liberado pelo ERP» (aguardando a homologação no ERP); Substituição tributária e IBS/CBS (02.09, 02.14) ficam em «Precisa de outro item antes» até o ERP liberar 04.01 ou 04.02. O INTEROS não liga nada disso antes do ERP |
+| 6. Fluxo do usuário | Ficha do cliente › Módulos ERP › cartão («+ Adicionar» ou «Ver e alterar») › «Ligar» › barra «1 alteração preparada» › «Revisar e enviar» › simulação do ERP, motivo e referência do contrato › «Confirmar e enviar ao ERP». O envio não mudou (seção 5.1) |
+| 7. Papéis e permissões | Nenhuma chave nova: ver com `operacao.clientes.erp.ver`; preparar e enviar com `operacao.clientes.erp.alterar`. Sem ela, o painel fica só consulta e o servidor continua recusando o envio |
+| 8. Estrutura de dados | Sem migration: a versão do catálogo em `erp_catalogs` ganhou o campo `areas` (lista ou `null` quando o ERP não publica a tabela). Versões antigas ficam sem o campo. O hash só muda quando há áreas, então as versões antigas mantêm o id |
+| 9. APIs e integrações | Nenhuma chamada nova: a mesma leitura `GET /api/interos/v2/catalog`. O ERP documenta a tabela no contrato v2 (`contrato-interos-erp-v2.md`). O repositório do ERP não foi alterado |
+| 10. Automações | Versão gravada sem o campo `areas`: a rotina de 5 minutos e a abertura da aba conferem o catálogo depois de 10 minutos (em vez de 6 horas). Se o ERP não publica a tabela, o campo fica `null` e a conferência volta às 6 horas. A versão nova que só acrescenta as áreas não avisa "catálogo mudou" (itens iguais) |
+| 11. Relatórios | Nenhum novo |
+| 12. Dashboards | Contagem por área nos cartões. [PROPOSTA] Torre de Controle agrupada por área |
+| 13. Indicadores | [PROPOSTA] Adoção por área (quantas empresas têm cada área), na fase 12 (seção 15) |
+| 14. Auditoria | Sem mudança: cada envio fica no histórico do cliente com autor, data, motivo, antes/depois e a referência da operação no ERP |
+| 15. Segurança | A tela só prepara; nada vai ao ERP sem revisão e confirmação. Sem rota nova; a conferência de permissão e de escopo no servidor é a mesma |
+| 16. Melhorias futuras | Etapa 2 (22.1). [PROPOSTA] Pedir ao ERP uma mensagem mais clara para área não contratada (hoje «Acesso não permitido») |
+
+Testes: `tests/erp/areas.test.ts` (tabela, regra de oferta, ordem e filtro dos cartões, contagens, hash e conferência) e
+`tests/erp/erp-catalog-areas.dbtest.ts` (versão antiga sem o campo, ERP sem a tabela e ERP passando a publicá-la).
+Conferência visual no iPad e no computador com o ERP simulado (cartões, painel Fiscal, «Ligar», barra e revisão, sem
+envio).
+
+### 22.1 Etapa 2: preço, contrato e cobrança ao ligar
+
+Pedido do titular (11/12/2026): ao ligar, a tela já mostra o preço e ajusta o contrato e a cobrança. O Fiscal continua
+adicional (há empresa que não quer nem o fiscal); os pacotes não mudam.
+
+O que já existia (conferido no código e, em produção, só por leitura em 11/12/2026):
+
+- Preço por unidade do ERP: Gestão de Produtos (`product_modules`, seção 16). Em produção, nenhuma unidade com preço.
+- Pacote: um («Pacote Intercert 1», em definição, R$ 150,00 por mês).
+- Contrato: itens por produto; o vínculo com o ERP só aceita pacote (`ContractErpRef`). Em produção, nenhum contrato.
+- Aditivo: exige assinatura por padrão, um aberto por contrato, e refaz as mensalidades futuras em aberto a partir da
+  data (`rebuildFutureBillings`), sem mexer em boleto pago.
+- Cobrança: mensalidade = total do contrato; sem valor proporcional; sem período de teste no financeiro.
+
+Decisões do titular (12/12/2026, respostas às perguntas de 11/12/2026):
+
+1. Assinatura: liga na hora, e o aditivo aparece para o cliente assinar.
+2. Início da cobrança: na próxima mensalidade, com o valor cheio (sem proporcional).
+3. Desligar: o valor sai da próxima mensalidade, sem devolução.
+4. Item sem preço: liga como cortesia, com motivo.
+5. Cliente sem contrato: liga sem cobrança, com o aviso «cliente sem contrato».
+
+Teste (padrão não contestado): sem cobrança durante o teste; no fim, o ERP desliga sozinho e o INTEROS cria tarefa para
+o vendedor.
+
+#### Etapa 2a (12/12/2026): o preço aparece ao ligar
+
+Só mostra; o contrato e a cobrança ainda não mudam sozinhos.
+
+| Onde | O que aparece |
+|------|---------------|
+| Cabeçalho da visão por área | Contrato que recebe o que for ligado (número, mensalidade e pacote) ou o aviso «Cliente sem contrato: o que for ligado agora fica sem cobrança». |
+| Painel da área («Pode ligar agora» e «Precisa de outro item antes») | Preço de cada item: «R$ 49,90/mês · implantação R$ 100,00», «Incluído no pacote X» ou «Sem preço cadastrado: liga como cortesia» (também «Preço sob consulta», «Preço em definição», «Sem preço vigente hoje», «Descontinuado»). Na linha «Liga junto», o preço das obrigatórias que entram junto. |
+| Rodapé do painel e barra de alterações | Soma do que foi preparado, com as obrigatórias que entram junto: «+R$ 49,90 por mês e implantação de R$ 100,00 · 1 sem preço (cortesia)». |
+| Revisão | Seção «Valores» do plano completo (pedido e dependências), mensalidade a mais, implantação (uma vez), o aviso de que o aditivo é feito quando o ERP confirmar (2b-1) e, para cortesia, o lembrete do motivo. «Referência do contrato» já vem com o número do contrato. |
+
+Regras (`src/domain/erp/pricing.ts`, servidor em `src/server/erp/commercial.ts`):
+
+- Preço avulso vigente hoje da Gestão de Produtos (`sellingPrice`): só ficha «À venda» com versão vigente. Por quantidade
+  ou por faixa, a mensalidade de 1 unidade.
+- O que está nas unidades do pacote do contrato (`erp.units`) aparece como incluído e não é somado.
+- Contrato que recebe: valendo (assinado, aguardando pagamento, pago, liberado ou pendência — as mesmas situações que
+  aceitam aditivo, `AMENDABLE_CONTRACT_STATUSES`), recorrente e que não seja venda simples; havendo mais de um, o que já
+  tem pacote do ERP e, depois, o mais novo.
+- Soma: o que liga agora, na data ou ao efetivar um teste; teste fica sem cobrança; desligar não entra (os itens do
+  contrato ainda não têm preço por unidade).
+- Permissões: preços só para quem tem «Visualizar valores» (`financeiro.valores.ver`); número do contrato só para quem vê
+  o contrato no Financeiro (tela e escopo); mensalidade do contrato exige também «Valores do contrato». Sem a permissão,
+  a tela fica sem preço nenhum (o servidor nem lê).
+- Falha ao ler preços não derruba a aba: ela só fica sem os preços.
+
+Testes: `tests/erp/pricing.test.ts` (regra, soma e obrigatórias que entram junto) e `tests/erp/commercial.test.ts`
+(permissões).
+
+#### Etapa 2b-1 (12/12/2026): módulo cobrado ligado vira aditivo
+
+Respostas do titular (12/12/2026) às dúvidas da 2b:
+
+1. Cliente que não assina o aditivo: o módulo continua ligado e cobrando; depois de 7 dias sem assinatura, o INTEROS cria
+   tarefa para o vendedor (2b-2).
+2. O aditivo começa com envio manual: o Financeiro envia ao cliente e registra a assinatura. A Clicksign para aditivos
+   fica para depois.
+3. Implantação: como hoje — cobrada uma vez, à parte, no próximo vencimento.
+
+Padrões informados sem objeção: o aditivo só nasce depois que o ERP confirma (alteração «aplicada»); com mais de um
+contrato, vale o mesmo da 2a (o que já tem pacote do ERP; depois, o mais novo).
+
+Como funciona (`src/domain/erp/contract-sync.ts` decide; `src/server/erp/contract-sync.ts` executa, chamado por `finish`
+em `src/server/erp/changes.ts`):
+
+- Quando: logo depois que o ERP aplica a alteração. Nunca na licença inicial (é o que a empresa já usava) nem em
+  alteração anterior a esta etapa. Uma vez por alteração: `contractSync` é reservado em transação antes de qualquer efeito.
+- O que entra: o que LIGA (de desligado ou em teste para ligado, ou «ligar na data») e tem preço avulso vigente. Já no
+  contrato, sem preço (cortesia) e em teste não entram.
+- Item: um por módulo, com o produto do ERP do contrato (o item do pacote; sem pacote, o primeiro item de um produto da
+  categoria ERP), 1 unidade, preço de tabela sem desconto, nome «<produto> — módulo <nome>» e a origem
+  `erp: { kind: "modulo", unit, unitName, priceVersion, changeId }`.
+- Aditivo: vigência hoje (ou a data de «ligar na data»), motivo com os módulos e o da alteração, autor = quem fez a
+  alteração (o aprovador, quando outra pessoa aprovou). Gerado para assinatura e aplicado na hora
+  (`appliedBeforeSignature`); a mensalidade em aberto ainda não vencida a partir da vigência é refeita com o novo valor e
+  a implantação vira cobrança avulsa no próximo vencimento (o mesmo `rebuildFutureBillings` dos aditivos). Contrato sem
+  signatários: aplicado sem assinatura.
+- Assinatura depois: o cartão «Aditivos» do contrato mostra «Aplicado» + «Aguardando assinatura» e o botão de registrar a
+  assinatura (evidência obrigatória). Com todas registradas, o aditivo continua «aplicado» e ganha a data da assinatura.
+- Comissões: o item do módulo ganha o início por aditivo (`since`), como item novo de qualquer aditivo.
+- Identidade do item: o pacote e cada módulo usam o mesmo produto, então o item é identificado pelo produto e pela origem
+  do ERP (`contractItemKey`). Isso também corrigiu o aditivo feito pelo Financeiro, que perdia a origem do pacote: a
+  edição de itens leva a chave da origem (`erpKey`); tela antiga, sem a chave, segue a ordem dos itens do mesmo produto.
+
+O que fica com o Financeiro (tarefa para o gestor do Financeiro, com os módulos, valores e o número do contrato):
+
+| Situação | Resultado na aba Módulos ERP |
+|----------|------------------------------|
+| Outro aditivo do contrato em andamento | «Com o Financeiro»: inclui o módulo depois dele |
+| Contrato sem item do ERP | «Com o Financeiro»: faz o aditivo escolhendo o produto |
+| Contrato ainda não assinado (aguardando contrato ou assinatura) | «Com o Financeiro»: inclui o módulo antes da assinatura |
+| Módulos cobrados que ligam em datas diferentes | «Com o Financeiro»: um aditivo por data |
+| Erro inesperado (o aditivo criado e não aplicado é cancelado; aplicado, fica e a tarefa pede conferir as cobranças) | «Ajuste com erro» |
+| Módulo cobrado à parte desligado no ERP | Tarefa para tirar do contrato (desligar sozinho é a 2c) |
+
+Sem cobrança: cliente sem contrato valendo («Sem contrato: ligou sem cobrança», sem tarefa — decisão 5) e alteração sem
+nada a cobrar («Nada a cobrar: 1 sem preço (cortesia)…»). A cortesia não entra no contrato (não gera aditivo para
+assinar um item de valor zero); o motivo fica na alteração.
+
+Permissões: o resultado aparece no histórico da aba Módulos ERP e no resultado do envio só com a situação e o texto (sem
+valores e sem número do contrato, que exigem o Financeiro); os valores ficam no contrato e na tarefa do Financeiro.
+
+Testes: `tests/erp/contract-items.test.ts` (identidade e origem dos itens), `tests/erp/contract-sync.test.ts` (decisão) e
+`tests/erp/contract-sync.dbtest.ts` (fluxo com o ERP simulado: aditivo aplicado, mensalidade refeita, implantação à
+parte, assinatura depois, sem repetir, licença inicial, cortesia, sem contrato, aditivo em andamento, desligado e
+aditivo do Financeiro que mantém as origens).
+
+- [DÚVIDA] Com o Bradesco ligado (2b-2c-3), refazer a mensalidade já registrada no banco baixa o boleto e registra outro
+  (regra de todos os aditivos). Confirmar se é o desejado para o módulo ligado no meio do mês.
+- [DÚVIDA] Módulo com implantação cobrada: avisar o gestor da Implantação? Hoje o aditivo só avisa quando entra produto
+  novo no contrato, e o módulo usa o produto do ERP que o contrato já tem.
+- [NÃO CONFERIDO] O preço é o da tabela no dia em que o ERP aplica (não o do dia da revisão); a diferença só aparece se a
+  tabela mudar entre a revisão e a aplicação.
+
+#### Etapa 2b-2 (12/12/2026): aditivo sem assinatura
+
+Resposta 1 do titular: o módulo segue ligado e cobrando; depois de 7 dias sem a assinatura do cliente, tarefa para o
+vendedor.
+
+- Varredura diária «Contratos parados» (`contratos_alertas`, `contractAlerts` em `src/server/finance/alerts.ts`): aditivo
+  que já vale e espera a assinatura (`appliedBeforeSignature`, sem `signedAt`), num contrato que segue valendo, há mais de
+  N dias desde o envio para assinatura vira a tarefa «Assinatura do aditivo: <cliente> (<número do aditivo>)» para o
+  vendedor (o do contrato; senão o dono da oportunidade; senão o dono comercial do cliente; senão o gestor de vendas),
+  com os signatários pendentes. Mesma prioridade e prazo do follow-up de contrato (alta, 8 horas).
+- Uma tarefa por aditivo: rodar de novo não repete, nem depois de concluída (título com o número do aditivo no processo
+  do contrato). Aditivo assinado, cancelado ou de contrato cancelado não gera tarefa.
+- Prazo: «Aditivo sem assinatura (dias)» em Configurações › Gate financeiro › Alertas de contratos parados
+  (`financeiro_alertas.diasAditivoSemAssinatura`, padrão 7, de 1 a 90). Configuração salva antes desta etapa usa o
+  padrão.
+- A tarefa do vendedor não leva valores (só o número do aditivo, as datas e quem falta assinar).
+- Ficha do cliente (Visão geral › Pendências): «Aditivo <número> — Já vale · aguardando a assinatura do cliente · N
+  assinatura(s) pendente(s)», com o link do contrato. Só com a seção Financeiro da ficha e só dos contratos no escopo do
+  usuário; o servidor manda só número, contrato, data e quantidade de assinaturas pendentes (o aditivo inteiro, com os
+  valores, não sai do servidor).
+
+Testes: `tests/finance/amendment-signature-alerts.dbtest.ts` (prazo, vendedor, sem repetir, assinado e cancelado de fora,
+ficha do cliente com e sem a seção Financeiro) e `tests/clients/overview-model.test.ts` (pendência na Visão geral).
+
+#### Etapa 2c [PROPOSTA]: desligar e teste
+
+- Desligar tira o valor da próxima mensalidade, sem devolução (aditivo de retirada).
+- Teste sem cobrança; no fim, o ERP desliga e o INTEROS cria tarefa para o vendedor.
+
+Pré-requisitos: preços das unidades em Administração › Produtos e contrato do cliente.

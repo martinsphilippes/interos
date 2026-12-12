@@ -149,7 +149,8 @@ export async function createTask(input: unknown): Promise<ActionResult<{ id: str
   evento `contract.cancelled`) é o único caminho de cancelamento, inclusive via churn.
 - **Financeiro**: cobranças (`buildBillingPlan`: forma de pagamento e adesão parcelada), `registerPayment` é o único
   caminho de recebimento, vencidas detectadas na leitura (`listBillingsSwept`) e pela varredura diária
-  `cobrancas_vencidas`; `contratos_alertas` cobra contratos parados (setting `financeiro_alertas`).
+  `cobrancas_vencidas`; `contratos_alertas` cobra contratos parados e aditivos que já valem sem a assinatura do
+  cliente (setting `financeiro_alertas`).
   Uma tarefa financeira por etapa do contrato: "Emitir contrato e cobrança" (no ganho) é concluída na assinatura,
   quando nasce "Gerar cobrança e liberar"; a liberação conclui o que restar.
 - **Liberação** (`releaseContract`) emite `financial.released` e cria o projeto de implantação com `saleSnapshot`
@@ -581,8 +582,10 @@ export async function createTask(input: unknown): Promise<ActionResult<{ id: str
   assinatura). Item: produto do contrato, "<produto> — <pacote>", valores da versão e `ProposalItem.erp` (pacote,
   versão, unidades e nomes), que entra no snapshot/hash assinado; o PDF lista os módulos no item e o campo de modelo
   `contrato.modulos` traz a lista. As comissões acompanham a edição dos itens também no contrato só com o escritório, e
-  o pacote (que não se edita na tela) acompanha o item do mesmo produto em `updateContractItems`; a ficha do contrato
-  mostra o pacote e os módulos no item.
+  a origem do ERP (pacote ou módulo avulso, que não se edita na tela) volta ao item pela chave `erpKey` (tela antiga: na
+  ordem do mesmo produto) em `updateContractItems` e no aditivo (`reattachErpRefs`); a ficha do contrato mostra o pacote
+  e os módulos no item. Módulo avulso ligado no ERP entra por aditivo aplicado na hora, assinado depois
+  (`src/server/erp/contract-sync.ts`, etapa 2b-1 da seção 22.1 de `docs/central-de-produtos.md`).
 - **Portal** (`/portal-contador/vendas`, tela `contador.vendas`, submódulo `vendas`, que depende da Carteira): leitura por
   `officeSaleContracts` em `scope.ts` (contratos com `partnerOfficeId` do escritório, sem as vendas de certificado) e
   projeção em `src/server/accountant-portal/sales.ts` (etapa pela situação do contrato — em preparação, assinatura,
@@ -1503,8 +1506,13 @@ pelo motor único (`entityType: "conversa"`), as permissões pelo catálogo (`sr
   encerramento (o operador pode desmarcar). Só saem pelo provedor conectado e dentro da janela; nunca viram registro
   manual; cada tipo no máximo 1×/12 h por conversa.
 - **Agendador** (`scheduler.ts`, `/api/cron/central`, `CRON_SECRET`): pg_cron + pg_net do Supabase a cada 5 min
-  (`supabase/agendador-central.sql`, rodado uma vez no SQL Editor; o segredo fica no Vault como `interos_cron_secret`),
-  porque o plano atual da Vercel só agenda uma vez por dia. Passos independentes: menu sem resposta (10 min), transbordo,
+  (`supabase/agendador-central.sql`, rodado uma vez no SQL Editor com o domínio principal, `interos.com.br`), porque o
+  plano atual da Vercel só agenda uma vez por dia. A chave nasce no Vault (`interos_cron_secret`) e vai para a
+  `CRON_SECRET` da Vercel, que é «sensível» (não dá para ler depois de gravada); a variável só vale depois do Redeploy.
+  As duas rotas de agendador usam a mesma guarda (`cronAuthorized`, `src/server/auth/cron-secret.ts`): comparação em
+  tempo constante e chave aparada (espaço ou quebra de linha colados junto na Vercel não derrubam o agendador).
+  O primeiro uso não dispara mensagens antigas: as automáticas nascem desligadas e, no WhatsApp, só saem dentro da
+  janela de 24 h. Passos independentes: menu sem resposta (10 min), transbordo,
   distribuição, posição na fila, cliente sem resposta, limpeza de registros e sincronização de modelos.
 
 - **Histórico** (`history.ts`, `/comunicacao/historico`, tela `comunicacao.historico`): conversas encerradas no escopo

@@ -275,6 +275,11 @@ export type GateFinanceiroConfig = z.infer<typeof gateFinanceiroSchema>;
 /** Alertas do circuito de contratos (lido por src/server/finance/alerts.ts → getFinanceAlertSettings). */
 export const financeiroAlertasSchema = z.object({
   diasSemAssinatura: z.number("Dias sem assinatura inválido").int("Use dias inteiros").min(1, "Mínimo de 1 dia").max(90, "Máximo de 90 dias"),
+  /**
+   * Aditivo que já vale e espera a assinatura do cliente (módulo ligado no ERP, etapa 2b): depois de N dias, tarefa de
+   * follow-up para o vendedor. Padrão 7 (decisão do titular, 12/12/2026); documento salvo antes da etapa 2b-2 sai sem o campo.
+   */
+  diasAditivoSemAssinatura: z.number("Dias do aditivo sem assinatura inválido").int("Use dias inteiros").min(1, "Mínimo de 1 dia").max(90, "Máximo de 90 dias").default(7),
   horasPagoSemLiberacao: z.number("Horas pago sem liberação inválido").int("Use horas inteiras").min(1, "Mínimo de 1 hora").max(720, "Máximo de 720 horas"),
   diasLiberadoSemInicio: z.number("Dias liberado sem início inválido").int("Use dias inteiros").min(1, "Mínimo de 1 dia").max(90, "Máximo de 90 dias"),
   /** Horizonte rolante da cobrança recorrente (D24b): meses de cobranças à frente garantidos pela varredura `cobrancas_recorrentes`. */
@@ -533,7 +538,7 @@ export const SETTING_DEFAULTS: SettingValues = {
   gamificacao: { pontos: { ...DEFAULT_GAMIFICATION.pontos }, multiplicadores: { ...DEFAULT_GAMIFICATION.multiplicadores }, niveis: DEFAULT_GAMIFICATION.niveis.map((n) => ({ ...n })) },
   premios_vendas: { ...DEFAULT_SALES_PRIZES },
   "gamificacao.sequencia": { ...DEFAULT_STREAK },
-  financeiro_alertas: { diasSemAssinatura: 3, horasPagoSemLiberacao: 24, diasLiberadoSemInicio: 3, horizonteCobrancasMeses: 3 },
+  financeiro_alertas: { diasSemAssinatura: 3, diasAditivoSemAssinatura: 7, horasPagoSemLiberacao: 24, diasLiberadoSemInicio: 3, horizonteCobrancasMeses: 3 },
   comissoes_pagamento: { diaPagamento: 10 },
   financeiro_baixa: { toleranciaValor: 1, pagamentoParcialAutomatico: "pendencia" },
   cobranca_canais: { principal: "whatsapp", complementar: "email", enviarEmailJuntoAoWhatsapp: false, remetenteEmail: undefined, whatsappCobranca: undefined },
@@ -554,7 +559,7 @@ export const SETTING_DESCRIPTIONS: Record<SettingKey, string> = {
   gamificacao: "Pontos por evento, multiplicadores de equivalência entre funções e níveis da gamificação.",
   premios_vendas: "Prêmios por meta mensal batida em Vendas (adesão, recorrência, hardware) e valor do salário mínimo de referência.",
   "gamificacao.sequencia": "Regra da sequência em dias da gamificação (critério e janela máxima em dias úteis).",
-  financeiro_alertas: "Alertas de contratos parados (aguardando assinatura, pago sem liberação, liberado sem início) e horizonte da cobrança recorrente.",
+  financeiro_alertas: "Alertas de contratos parados (aguardando assinatura, aditivo sem assinatura, pago sem liberação, liberado sem início) e horizonte da cobrança recorrente.",
   comissoes_pagamento: "Pagamento de comissões: dia do vencimento dos títulos no mês seguinte à competência da elegibilidade.",
   financeiro_baixa: "Baixa automática (provedor/conciliação): tolerância de valor e o que fazer com pagamento parcial.",
   cobranca_canais: "Canais de cobrança: WhatsApp principal, e-mail complementar, envio conjunto e WhatsApp da 2ª via (portal do cliente).",
