@@ -14,7 +14,7 @@ import { SearchInput } from "@/components/ui/search-input";
 import { Select } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { ROLE_LABELS, TONE_BADGE, fmtDate } from "./erp-format";
+import { ROLE_LABELS, TONE_BADGE, fmtDate, plural } from "./erp-format";
 import { contractedOn, rowsOfferLookup } from "./erp-offer";
 
 export type ErpRowFilter =
@@ -189,10 +189,10 @@ export function ErpModuleTree({ view, canChange, locked, lockedReason, draft, on
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-sm font-semibold text-foreground">{module.name}</span>
                     <span className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted">
-                      <span>{s.submodules} submódulos</span>
+                      <span>{plural(s.submodules, "submódulo", "submódulos")}</span>
                       {s.units > 0 ? (
                         <span>
-                          <strong className="font-semibold text-foreground">{s.active}</strong>/{s.units} ativos · {s.contracted} contratados · {s.available} disponíveis
+                          <strong className="font-semibold text-foreground">{s.active}</strong>/{s.units} {s.units === 1 ? "ativo" : "ativos"} · {plural(s.contracted, "contratado", "contratados")} · {plural(s.available, "disponível", "disponíveis")}
                         </span>
                       ) : (
                         <span>{module.role === "module" && s.core > 0 ? "plataforma" : "sem unidade contratável"}</span>

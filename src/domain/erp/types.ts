@@ -138,6 +138,17 @@ export const ERP_CHANGE_STATUS_LABELS: Record<ErpChangeStatus, string> = {
   cancelada: "Cancelada",
 };
 
+/** "falhou" sem nova tentativa automática (credencial, assinatura, limite de tentativas): só anda com alguém. */
+export const ERP_CHANGE_STALLED_LABEL = "Parada: precisa de ação";
+
+/**
+ * Situação de uma alteração para a tela. "falhou" só é "Aguardando sincronização" com nova tentativa automática
+ * agendada (`nextAttemptAt`). Sem ela, a rotina não reenvia: fica parada até alguém usar "Tentar de novo" ou cancelar.
+ */
+export function erpChangeStatusLabel(change: { status: ErpChangeStatus; nextAttemptAt?: string | null }): string {
+  return change.status === "falhou" && !change.nextAttemptAt ? ERP_CHANGE_STALLED_LABEL : ERP_CHANGE_STATUS_LABELS[change.status];
+}
+
 /** Simulação do ERP guardada com o pedido (o que a pessoa viu ao confirmar). */
 export interface ErpChangeSimulation {
   at: string;

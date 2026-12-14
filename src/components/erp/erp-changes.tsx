@@ -4,7 +4,7 @@ import * as React from "react";
 import { useRouter } from "next/navigation";
 import { CheckCircle2, ChevronDown, ChevronRight, Clock3, RotateCw, ShieldQuestion, XCircle } from "lucide-react";
 import { ERP_ITEM_STATE_LABELS, describeDisplayChange } from "@/domain/erp/license";
-import { ERP_CHANGE_STATUS_LABELS, type ErpChangeRequest } from "@/domain/erp/types";
+import { erpChangeStatusLabel, type ErpChangeRequest } from "@/domain/erp/types";
 import { ERP_CONTRACT_SYNC_LABELS } from "@/domain/erp/contract-sync";
 import { approveErpChangeAction, cancelErpChangeAction, resumeErpProvisioningAction, retryErpChangeAction } from "@/server/erp/actions";
 import { Badge } from "@/components/ui/badge";
@@ -56,7 +56,10 @@ export function ErpOpenChangeCard({ change, caps, nameOf }: { change: ErpChangeR
     }
     const s = res.data.status;
     if (s === "aplicada") toast.success(`Aplicada pelo ERP (versão ${res.data.licenseVersion ?? "—"}).`);
-    else if (s === "falhou") toast.warning(res.data.lastError?.message ?? "O ERP ainda não confirmou; nova tentativa automática agendada.");
+    else if (s === "falhou") {
+      const why = res.data.lastError?.message ?? "O ERP ainda não confirmou.";
+      toast.warning(res.data.nextAttemptAt ? `${why} Nova tentativa automática em ${fmtDateTime(res.data.nextAttemptAt)}.` : `${why} Sem nova tentativa automática: corrija a causa e tente de novo.`);
+    }
     else if (s === "recusada" || s === "conflito") toast.error("O ERP recusou a alteração. Veja os motivos no histórico.");
     router.refresh();
   }
@@ -69,7 +72,7 @@ export function ErpOpenChangeCard({ change, caps, nameOf }: { change: ErpChangeR
             {change.status === "aguardando_aprovacao" ? <ShieldQuestion className="size-4" aria-hidden /> : <Clock3 className="size-4" aria-hidden />}
             {isProvisioning ? "Criação da empresa no ERP" : "Alteração de módulos em andamento"}
             <Badge variant={CHANGE_STATUS_BADGE[change.status]} size="sm">
-              {ERP_CHANGE_STATUS_LABELS[change.status]}
+              {erpChangeStatusLabel(change)}
             </Badge>
             {change.licenseVersion ? <span className="text-xs font-normal text-muted">versão {change.licenseVersion}</span> : null}
           </p>
@@ -110,7 +113,11 @@ export function ErpOpenChangeCard({ change, caps, nameOf }: { change: ErpChangeR
       {change.lastError ? (
         <p className="mt-3 text-xs text-warning-fg">
           Última tentativa ({change.attempts}) em {fmtDateTime(change.lastAttemptAt)}: {change.lastError.message}
-          {change.nextAttemptAt ? ` Nova tentativa automática em ${fmtDateTime(change.nextAttemptAt)}, com a mesma chave (o ERP não duplica).` : ""}
+          {change.nextAttemptAt
+            ? ` Nova tentativa automática em ${fmtDateTime(change.nextAttemptAt)}, com a mesma chave (o ERP não duplica).`
+            : change.status === "falhou"
+              ? " Sem nova tentativa automática: corrija a causa e use \"Tentar de novo\" (mesma chave, o ERP não duplica)."
+              : ""}
         </p>
       ) : null}
       {change.plan.length ? <PlanList change={change} nameOf={nameOf} /> : null}
@@ -231,7 +238,7 @@ export function ErpProvisioningCard({ change, caps }: { change: ErpChangeRequest
       <p className="flex flex-wrap items-center gap-2 font-semibold">
         Criação da empresa no ERP
         <Badge variant={CHANGE_STATUS_BADGE[change.status]} size="sm">
-          {stalled ? "Implantação parada" : ERP_CHANGE_STATUS_LABELS[change.status]}
+          {stalled ? "Implantação parada" : erpChangeStatusLabel(change)}
         </Badge>
       </p>
       <p className="mt-1 text-xs text-muted">
@@ -287,7 +294,7 @@ export function ErpHistoryList({ changes, nameOf }: { changes: ErpChangeRequest[
                             ? "Modo de controle"
                             : "0 itens"}
                   <Badge variant={CHANGE_STATUS_BADGE[c.status]} size="sm">
-                    {ERP_CHANGE_STATUS_LABELS[c.status]}
+                    {erpChangeStatusLabel(c)}
                   </Badge>
                   {c.licenseVersion ? <span className="text-xs font-normal text-muted">v{c.licenseVersion}</span> : null}
                 </span>

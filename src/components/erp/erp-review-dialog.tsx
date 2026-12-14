@@ -401,13 +401,20 @@ function OutcomeView({ outcome }: { outcome: ChangeOutcome }) {
     );
   }
   if (outcome.status === "falhou") {
+    // Com nova tentativa agendada, a rotina reenvia sozinha; sem ela (credencial, assinatura), a alteração fica parada.
     return (
       <div className="flex flex-col gap-1 text-sm text-warning-fg">
-        <p className="flex items-center gap-2 font-medium">
-          <Clock3 className="size-4" aria-hidden /> Aguardando sincronização: o ERP ainda não confirmou.
-        </p>
+        {outcome.nextAttemptAt ? (
+          <p className="flex items-center gap-2 font-medium">
+            <Clock3 className="size-4" aria-hidden /> Aguardando sincronização: o ERP ainda não confirmou.
+          </p>
+        ) : (
+          <p className="flex items-center gap-2 font-medium">
+            <AlertTriangle className="size-4" aria-hidden /> Parada: o ERP não aplicou, e não haverá nova tentativa automática.
+          </p>
+        )}
         <p className="text-xs">{outcome.lastError?.message}</p>
-        {outcome.nextAttemptAt ? <p className="text-xs">Nova tentativa automática em {fmtDateTime(outcome.nextAttemptAt)}, com a mesma chave (sem duplicar).</p> : <p className="text-xs">Use &quot;Tentar de novo&quot; depois de corrigir a causa.</p>}
+        {outcome.nextAttemptAt ? <p className="text-xs">Nova tentativa automática em {fmtDateTime(outcome.nextAttemptAt)}, com a mesma chave (sem duplicar).</p> : <p className="text-xs">Corrija a causa e use &quot;Tentar de novo&quot; no quadro da alteração (mesma chave, sem duplicar).</p>}
       </div>
     );
   }
