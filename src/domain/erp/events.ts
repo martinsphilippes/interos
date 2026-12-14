@@ -128,6 +128,81 @@ export function companyStateLabel(state: string | null): string | null {
   return state ? COMPANY_STATE_LABELS[state] ?? state : null;
 }
 
+const UNIT_STATE_LABELS: Record<string, string> = {
+  active: "ativo",
+  trial: "em teste",
+  activation_scheduled: "ativação agendada",
+  suspension_scheduled: "desligamento agendado",
+  suspended: "suspenso",
+  inactive: "desligado",
+  expired: "expirado",
+  read_only: "somente leitura",
+};
+
+/** Unidade cujo estado, aviso ou acesso mudou numa transição (`units`, ERP desde 12/12/2026). */
+export interface ErpTransitionUnit {
+  /** Código comercial da unidade (07.01); a chave interna do ERP quando o código não vier. */
+  code: string;
+  module: string | null;
+  on: boolean | null;
+  state: string | null;
+  notice: string | null;
+}
+
+/**
+ * Unidades da transição, já com o estado novo. Vêm também quando nada liga nem desliga: o teste que vence e entra na
+ * carência continua ligado, e só o aviso muda ("Teste vencido em …: carência até …").
+ */
+export function transitionUnitsOf(event: Pick<ErpInboundEvent, "data">): ErpTransitionUnit[] {
+  const units = Array.isArray(event.data.units) ? event.data.units : [];
+  return units.filter(isRecord).map((u) => ({
+    code: text(u.code) ?? text(u.unit) ?? text(u.module) ?? "?",
+    module: text(u.module),
+    on: typeof u.on === "boolean" ? u.on : null,
+    state: text(u.state),
+    notice: text(u.notice),
+  }));
+}
+
+/** Aviso da empresa na transição (vigência ou teste da empresa vencidos, na carência). */
+export function transitionCompanyNoticeOf(event: Pick<ErpInboundEvent, "data">): string | null {
+  return text(event.data.companyNotice);
+}
+
+const SUMMARY_MAX = 8;
+const NOTICES_MAX = 4;
+
+/**
+ * Texto da linha "Mudança automática de módulos no ERP" no histórico do cliente, em partes separadas por " · ":
+ * o que ligou ou desligou; os avisos das unidades (mesmo aviso em várias unidades vira uma parte só); a unidade que
+ * mudou sem ligar, sem desligar e sem aviso, com o estado novo; o aviso e a situação da empresa. Com `changes` vazio
+ * (teste vencido na carência), o aviso da unidade é o conteúdo da linha. null quando o ERP não mandou nada disso.
+ */
+export function transitionDescription(event: Pick<ErpInboundEvent, "data">): string | null {
+  const changes = transitionChangesOf(event);
+  const units = transitionUnitsOf(event);
+  const companyNotice = transitionCompanyNoticeOf(event);
+  const companyState = text(event.data.companyState);
+  const parts: string[] = [];
+
+  const summary = changes.slice(0, SUMMARY_MAX).map((c) => `${c.code}${c.to ? ` ${c.to}` : ""}`);
+  if (summary.length) parts.push(`${summary.join(", ")}${changes.length > summary.length ? "…" : ""}`);
+
+  const byNotice = new Map<string, string[]>();
+  for (const u of units) if (u.notice) byNotice.set(u.notice, [...(byNotice.get(u.notice) ?? []), u.code]);
+  const notices = [...byNotice].map(([notice, codes]) => `${codes.join(", ")}: ${notice}`);
+  parts.push(...notices.slice(0, NOTICES_MAX));
+  if (notices.length > NOTICES_MAX) parts.push(`mais ${notices.length - NOTICES_MAX} aviso(s)`);
+
+  const changed = new Set(changes.map((c) => c.code));
+  const silent = units.filter((u) => !u.notice && !changed.has(u.code) && u.state);
+  if (silent.length) parts.push(silent.slice(0, SUMMARY_MAX).map((u) => `${u.code} ${UNIT_STATE_LABELS[u.state as string] ?? u.state}`).join(", ") + (silent.length > SUMMARY_MAX ? "…" : ""));
+
+  if (companyNotice) parts.push(`aviso da empresa: ${companyNotice}`);
+  if (companyState) parts.push(`situação da empresa: ${companyStateLabel(companyState)}`);
+  return parts.length ? parts.join(" · ") : null;
+}
+
 /** Mês de referência (AAAA-MM) de um instante, para não repetir a mesma tarefa de limite no mês. */
 export function monthOf(iso: string): string {
   return iso.slice(0, 7);

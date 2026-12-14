@@ -378,6 +378,13 @@ export const OPERACAO = {
           label: "Módulos ERP › Histórico e auditoria das alterações (quem, quando, motivo, antes e depois)",
           // Novo: lista as alterações enviadas ao ERP (erp_change_requests) com a referência da operação no ERP.
           rule: { director: true },
+          viewGuards: [
+            {
+              guard: "src/server/erp/actions.ts#loadErpLicenseHistoryAction",
+              label: "Ler o histórico de licença da empresa no ERP e conferir com o que o INTEROS enviou",
+              recordCondition: "cliente no escopo da tela",
+            },
+          ],
         },
         {
           key: "operacao.clientes.erp-torre.ver",

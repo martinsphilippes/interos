@@ -9,6 +9,9 @@ import type { ErpInboundStatus } from "@/domain/erp/events";
 
 export type BadgeVariant = NonNullable<BadgeProps["variant"]>;
 
+/** "1 disponível", "2 disponíveis": número com a palavra no singular ou no plural. */
+export const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+
 export const TONE_BADGE: Record<StatusTone, BadgeVariant> = {
   success: "success",
   info: "info",

@@ -24,7 +24,6 @@ import { COLLECTIONS, type BaseEntity, type Client, type Task, type User, type U
 import type { DepartmentKey } from "@/domain/constants";
 import { ERP_CHANGE_STATUS_LABELS, type ErpChangeRequest, type ErpEnvironment, type ErpLink } from "@/domain/erp/types";
 import {
-  companyStateLabel,
   eventLicenseVersion,
   limitOf,
   moduleRequestOf,
@@ -33,6 +32,9 @@ import {
   rejectedItemsOf,
   transitionChangeMap,
   transitionChangesOf,
+  transitionCompanyNoticeOf,
+  transitionDescription,
+  transitionUnitsOf,
   type ErpEventType,
   type ErpInboundEvent,
   type ErpInboundStatus,
@@ -271,16 +273,21 @@ async function processEvent(environment: ErpEnvironment, event: ErpInboundEvent,
     case "license.rejected":
       return { status: "processado", outcome: await confirmLicense(environment, event, clientId), clientId };
     case "license.transition": {
+      // Também chega sem nada ligar nem desligar (`changes` vazio): o teste que vence e entra na carência só muda o aviso
+      // da unidade (`units`); a vigência da empresa vencida, o aviso da empresa (`companyNotice`).
       const changes = transitionChangesOf(event);
+      const units = transitionUnitsOf(event);
+      const companyNotice = transitionCompanyNoticeOf(event);
       const companyState = typeof event.data.companyState === "string" ? event.data.companyState : null;
-      const summary = changes.slice(0, 8).map((c) => `${c.code}${c.to ? ` ${c.to}` : ""}`);
       await once({
         type: "erp.license_transition",
         title: "Mudança automática de módulos no ERP",
-        description: [summary.length ? `${summary.join(", ")}${changes.length > summary.length ? "…" : ""}` : null, companyState ? `situação da empresa: ${companyStateLabel(companyState)}` : null].filter(Boolean).join(" · ") || undefined,
-        payload: { erpEventId: event.eventId, licenseVersion: eventLicenseVersion(event), changes: transitionChangeMap(changes), items: changes, companyState },
+        description: transitionDescription(event) ?? undefined,
+        payload: { erpEventId: event.eventId, licenseVersion: eventLicenseVersion(event), changes: transitionChangeMap(changes), items: changes, units, companyState, companyNotice },
       });
-      return { status: "processado", outcome: `${changes.length} mudança(s) registrada(s) no histórico do cliente.`, clientId };
+      const noticed = units.filter((u) => u.notice).length;
+      const recorded = [changes.length ? `${changes.length} mudança(s)` : null, noticed ? `${noticed} aviso(s) de unidade` : null, companyNotice ? "aviso da empresa" : null].filter(Boolean).join(", ");
+      return { status: "processado", outcome: `Transição registrada no histórico do cliente${recorded ? `: ${recorded}` : ""}.`, clientId };
     }
     case "upsell.requested": {
       const req = moduleRequestOf(event);

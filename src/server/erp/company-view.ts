@@ -19,7 +19,7 @@ import { getErpLink, markLinkSync } from "./links";
 import { baseItemsFromErp, currentDisplay, getChange, getLicenseRecord, listClientChanges, readErpState, reconcileChange } from "./changes";
 import { latestProvisioning } from "./provisioning";
 
-/** A ficha espera o ERP no máximo isto por leitura (as duas leituras correm em paralelo). */
+/** A ficha espera o ERP no máximo isto por leitura: a licença e, depois dela, os módulos (ver `readErpState`). */
 const PAGE_READ_TIMEOUT_MS = 8_000;
 
 export interface ErpItemRow {
@@ -92,7 +92,10 @@ export interface ErpCompanyView {
     appliedVersion: number;
     appliedAt: string | null;
     initial: boolean;
+    /** Itens do contrato como foram enviados (com as datas). A tela os lê no instante `asOf` (`contractItemsAt`). */
     items: ErpLicenseItem[];
+    /** Instante da leitura: as datas do contrato que já chegaram valem a partir dele, igual para a tela inteira. */
+    asOf: string;
     /** Padrão da empresa para o desligado (o fixado pelo INTEROS ou, antes dele, o do ERP; null = desconhecido). */
     display: ErpDisplayMode | null;
     /** Escolhas de exibição por unidade que valem hoje. */
@@ -138,7 +141,7 @@ function blank(state: ErpCompanyView["state"], integration: ErpIntegrationState,
     catalog: null,
     catalogError: null,
     erp: null,
-    license: { issuedVersion: 0, appliedVersion: 0, appliedAt: null, initial: true, items: [], display: null, displays: [], displayFixed: false, displaySupported: null, displayDivergences: [] },
+    license: { issuedVersion: 0, appliedVersion: 0, appliedAt: null, initial: true, items: [], asOf: new Date().toISOString(), display: null, displays: [], displayFixed: false, displaySupported: null, displayDivergences: [] },
     modules: [],
     items: [],
     areas: null,
@@ -220,6 +223,8 @@ export async function getErpCompanyView(clientId: string, options: { withHistory
   const lastDone = history?.find((c) => c.status === "recusada" || c.status === "aplicada");
   if (lastDone?.status === "recusada") for (const r of lastDone.result?.rejectedItems ?? []) rejectedByCode.set(r.code, r.message);
 
+  // Um instante só para a tela inteira: as datas do contrato (agendamentos, fim de teste) valem igual para todas as unidades.
+  const readAt = new Date();
   const statusByUnit = new Map<string, ErpUnitStatus>();
   for (const unit of index.units) {
     const runtime = unit.v1Key ? (runtimeByKey.get(unit.v1Key) ?? null) : null;
@@ -232,6 +237,7 @@ export async function getErpCompanyView(clientId: string, options: { withHistory
         runtime,
         effective: eff,
         mode,
+        now: readAt,
         signals: {
           openChange: openChange && openCodes.has(unit.code) ? { status: openChange.status as "aguardando_aprovacao" | "enviando" | "falhou" } : null,
           rejected: rejectedByCode.get(unit.code) ?? null,
@@ -299,7 +305,7 @@ export async function getErpCompanyView(clientId: string, options: { withHistory
         commercialStatus: reading.status?.commercialStatus ?? null,
         display: (reading.status?.display as string | null) ?? null,
         nextTransitionAt: reading.status?.nextTransitionAt ?? null,
-        readAt: new Date().toISOString(),
+        readAt: readAt.toISOString(),
       }
     : null;
 
@@ -317,6 +323,7 @@ export async function getErpCompanyView(clientId: string, options: { withHistory
       appliedAt: record?.appliedAt ?? null,
       initial,
       items: contracted,
+      asOf: readAt.toISOString(),
       display: shownDisplay.display,
       displays: shownDisplay.displays,
       displayFixed: shownDisplay.fixed !== null,

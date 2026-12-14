@@ -11,7 +11,7 @@ import type { ErpCompanyView, ErpItemRow } from "@/server/erp/company-view";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Drawer, DrawerBody, DrawerContent, DrawerDescription, DrawerFooter, DrawerHeader, DrawerTitle } from "@/components/ui/drawer";
-import { fmtDate } from "./erp-format";
+import { fmtDate, plural } from "./erp-format";
 import { contractedOn, desiredOn, rowsOfferLookup } from "./erp-offer";
 
 /**
@@ -48,8 +48,6 @@ const NOT_RELEASED: Record<string, string> = {
   NAO: "Ainda não existe no ERP.",
   DESC: "Descontinuado no ERP.",
 };
-
-const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
 export function ErpAreaView({ view, commercial, priceLine, contracted, draft, canChange, lockedReason, pending, reviewBlockedReason, onDraft, onOpenItem, onReview }: ErpAreaViewProps) {
   const byCode = React.useMemo(() => new Map(view.items.map((i) => [i.code, i])), [view.items]);

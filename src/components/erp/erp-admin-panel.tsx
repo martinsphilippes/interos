@@ -1,6 +1,6 @@
 import Link from "next/link";
 import type { CurrentUser } from "@/domain/types";
-import { ERP_CHANGE_STATUS_LABELS } from "@/domain/erp/types";
+import { erpChangeStatusLabel } from "@/domain/erp/types";
 import { ERP_EVENTS_WEBHOOK_PATH, ERP_INBOUND_STATUS_LABELS } from "@/domain/erp/events";
 import { can, sessionLockLosses } from "@/server/auth/session";
 import { getErpAdminSummary } from "@/server/erp/admin-view";
@@ -94,7 +94,7 @@ export async function ErpAdminPanel({ user }: { user: CurrentUser }) {
                     </Link>
                     <Badge variant={CHANGE_STATUS_BADGE[p.status]} size="sm">
                       {p.kind === "provisionamento" ? "Criação · " : ""}
-                      {ERP_CHANGE_STATUS_LABELS[p.status]}
+                      {erpChangeStatusLabel(p)}
                     </Badge>
                     <span className="w-full text-xs text-muted sm:w-auto">
                       desde {fmtDateTime(p.requestedAt)} · {p.attempts} tentativa(s){p.nextAttemptAt ? ` · próxima ${fmtDateTime(p.nextAttemptAt)}` : ""}

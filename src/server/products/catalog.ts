@@ -3,8 +3,9 @@ import "server-only";
 /**
  * Catálogo usado pela Gestão de Produtos: o catálogo do ERP importado no ambiente configurado (Administração ›
  * Integrações) ou, enquanto a integração não está ligada, o CATÁLOGO DE REFERÊNCIA embutido (`catalog-reference.json`,
- * cópia enxuta do catálogo v2 que o ERP publicou como proposta). A tela sempre diz qual dos dois está em uso; os
- * códigos são os mesmos, então a ficha comercial e os preços continuam valendo quando o catálogo do ERP chegar.
+ * cópia enxuta do catálogo v2 do ERP na mesma versão, gerada por `scripts/catalog-reference.ts`). A tela sempre diz
+ * qual dos dois está em uso; os códigos são os mesmos, então a ficha comercial e os preços continuam valendo quando o
+ * catálogo do ERP chegar.
  */
 import { compareCodes, indexCatalog, isUnitSellable, normalizeCatalog, type ErpCatalogIndex } from "@/domain/erp/catalog";
 import type { QuoteUnit } from "@/domain/products/quote";

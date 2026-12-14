@@ -21,14 +21,15 @@ import { SegmentedControl } from "@/components/ui/segmented-control";
 import { Select } from "@/components/ui/select";
 import { toast } from "@/components/ui/toast";
 import { useErpDisplayDraft, useErpDraft } from "./erp-draft-store";
-import { endOfDayIso, fmtDate, fmtDateTime, startOfDayIso } from "./erp-format";
-import { ErpModuleTree, type DateActionKind } from "./erp-module-tree";
+import { endOfDayIso, fmtDate, fmtDateTime, plural, startOfDayIso } from "./erp-format";
+import { ErpModuleTree, useContracted, type DateActionKind } from "./erp-module-tree";
 import { ErpAreaView, ErpPendingBar } from "./erp-area-view";
 import { desiredOn, draftPriceChanges, rowsOfferLookup } from "./erp-offer";
 import { ErpReviewDialog } from "./erp-review-dialog";
 import { ErpItemDrawer } from "./erp-item-drawer";
 import { ErpHistoryList, ErpOpenChangeCard, ErpProvisioningCard, type ErpChangeCaps } from "./erp-changes";
 import { ErpTowerPanel } from "./erp-tower-panel";
+import { ErpLicenseHistoryPanel } from "./erp-license-history";
 import { ErpLinkPanel } from "./erp-link-panel";
 import type { ProvisionDefaults } from "./erp-provision-dialog";
 
@@ -121,7 +122,7 @@ function MissingCatalog({ view, canImport }: { view: ErpCompanyView; canImport: 
 function Workspace({ clientId, clientName, view, commercial = null, caps, initialView }: ErpWorkspaceProps) {
   const router = useRouter();
   const [sub, setSub] = React.useState<ErpSubView>(initialView && (initialView !== "torre" || caps.tower) && (initialView !== "historico" || caps.history) ? initialView : "modulos");
-  const contracted = React.useMemo(() => new Map(view.license.items.map((i) => [i.code, i])), [view.license.items]);
+  const contracted = useContracted(view);
   const byCode = React.useMemo(() => new Map(view.items.map((i) => [i.code, i])), [view.items]);
   // o estado mostrado é confiável: licença registrada no INTEROS, ou a leitura do ERP respondeu (senão a lista pode vir
   // vazia só porque o ERP não respondeu, e a limpeza do rascunho apagaria o que foi preparado)
@@ -210,7 +211,7 @@ function Workspace({ clientId, clientName, view, commercial = null, caps, initia
     setConflict(null);
     if (outcome.status === "aplicada") toast.success(`Aplicada pelo ERP (versão ${outcome.licenseVersion ?? "—"}).`);
     else if (outcome.status === "aguardando_aprovacao") toast.info("Enviada para aprovação.");
-    else if (outcome.status === "falhou") toast.warning("Registrada. O ERP ainda não confirmou: a sincronização continua sozinha.");
+    else if (outcome.status === "falhou") toast.warning(outcome.nextAttemptAt ? "Registrada. O ERP ainda não confirmou: a sincronização continua sozinha." : "O ERP não aplicou, e não haverá nova tentativa automática. Veja o motivo no quadro da alteração.");
     else toast.error("O ERP recusou a alteração. Veja o histórico.");
     router.refresh();
   }
@@ -417,7 +418,7 @@ function Workspace({ clientId, clientName, view, commercial = null, caps, initia
             </p>
           )}
           <p className="text-xs text-muted">
-            {counts.contracted} contratadas · {counts.active} ativas no ERP · {counts.configured} configuradas · catálogo {view.catalog?.version ?? "—"} ({view.catalog?.counts.modules ?? 0} módulos, {view.catalog?.counts.sellableUnits ?? 0} unidades vendáveis)
+            {plural(counts.contracted, "contratada", "contratadas")} · {plural(counts.active, "ativa", "ativas")} no ERP · {plural(counts.configured, "configurada", "configuradas")} · catálogo {view.catalog?.version ?? "—"} ({view.catalog?.counts.modules ?? 0} módulos, {view.catalog?.counts.sellableUnits ?? 0} unidades vendáveis)
           </p>
           <ErpModuleTree
             view={view}
@@ -434,7 +435,12 @@ function Workspace({ clientId, clientName, view, commercial = null, caps, initia
       ) : null}
       {sub === "modulos" && pending > 0 ? <ErpPendingBar count={pending} names={pendingNames} priceLine={priceLine} blockedReason={reviewBlockedReason} onDiscard={discardAll} onReview={() => setReviewOpen(true)} /> : null}
       {sub === "torre" ? <ErpTowerPanel clientId={clientId} counts={counts} usage={usage} onLoadUsage={loadUsage} /> : null}
-      {sub === "historico" ? <ErpHistoryList changes={view.history ?? []} nameOf={nameOf} /> : null}
+      {sub === "historico" ? (
+        <div className="flex flex-col gap-4">
+          {view.link ? <ErpLicenseHistoryPanel clientId={clientId} /> : null}
+          <ErpHistoryList changes={view.history ?? []} nameOf={nameOf} />
+        </div>
+      ) : null}
 
       <ErpReviewDialog
         open={reviewOpen}

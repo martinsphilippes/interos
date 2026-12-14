@@ -14,6 +14,7 @@ import type { CurrentUser, UserRef } from "@/domain/types";
 import { ErpChangeBlocked, approveLicenseChange, cancelLicenseChange, getChange, processPendingErpChanges, reviewLicenseChange, sendLicenseChange, submitLicenseChange } from "./changes";
 import { findErpCompaniesByCnpj, linkByIdentification, linkWithCode, provisionCompany, resumeProvisioning, retryProvisioning } from "./provisioning";
 import { getErpTowerView, getErpUsageView, type ErpTowerView, type ErpUsageView } from "./tower-view";
+import { getErpLicenseHistoryCheck, type ErpLicenseHistoryView } from "./license-history";
 import { importErpCatalog } from "./catalog-store";
 import { testErpConnection, type ErpConnectionTest } from "./connection-test";
 import { getCurrentCatalog } from "./catalog-store";
@@ -364,6 +365,21 @@ export async function loadErpTowerAction(input: unknown): Promise<Result<ErpTowe
     return { ok: true, data: await getErpTowerView(data.clientId, { de: data.de, ate: data.ate }) };
   } catch (error) {
     return fail(error, "Não foi possível ler a Torre de Controle");
+  }
+}
+
+/**
+ * Histórico de licença da empresa no ERP, conferido com o que o INTEROS enviou (versões pelo Event-Id; transições com
+ * o aviso recebido). Sob demanda: só lê.
+ */
+export async function loadErpLicenseHistoryAction(input: unknown): Promise<Result<ErpLicenseHistoryView>> {
+  try {
+    const user = await requirePermission("operacao.clientes.erp-historico.ver");
+    const { clientId } = z.object({ clientId: clientIdSchema }).parse(input);
+    await assertClient(user, clientId);
+    return { ok: true, data: await getErpLicenseHistoryCheck(clientId) };
+  } catch (error) {
+    return fail(error, "Não foi possível ler o histórico de licença no ERP");
   }
 }
 
