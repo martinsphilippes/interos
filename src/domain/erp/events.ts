@@ -7,6 +7,8 @@
  * A assinatura `X-ERP-Signature: t=<unix>,v1=<hex>` (HMAC-SHA256 de `${t}.${corpo bruto}`) é conferida antes daqui.
  */
 
+import { dateKey } from "@/lib/format";
+
 /** Endereço do webhook no INTEROS (o ERP o recebe em INTEROS_EVENTS_URL). */
 export const ERP_EVENTS_WEBHOOK_PATH = "/api/webhooks/erp";
 
@@ -203,7 +205,10 @@ export function transitionDescription(event: Pick<ErpInboundEvent, "data">): str
   return parts.length ? parts.join(" · ") : null;
 }
 
-/** Mês de referência (AAAA-MM) de um instante, para não repetir a mesma tarefa de limite no mês. */
+/**
+ * Mês de referência (AAAA-MM) de um instante em São Paulo, para não repetir a mesma tarefa de limite no mês. O ERP
+ * manda o instante em UTC: depois das 21h do último dia, o texto já seria o mês seguinte.
+ */
 export function monthOf(iso: string): string {
-  return iso.slice(0, 7);
+  return dateKey(iso).slice(0, 7);
 }

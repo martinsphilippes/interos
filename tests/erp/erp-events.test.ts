@@ -113,6 +113,8 @@ describe("dados de cada tipo", () => {
 
   it("mês de referência do instante e situação da empresa em português", () => {
     expect(monthOf("2026-11-27T12:00:00.000Z")).toBe("2026-11");
+    // 30/11 às 22h em São Paulo = 01/12 à 01h UTC: o aviso é de novembro.
+    expect(monthOf("2026-12-01T01:00:00.000Z")).toBe("2026-11");
     expect(companyStateLabel("suspended")).toBe("suspensa");
     expect(companyStateLabel("novo_estado")).toBe("novo_estado");
     expect(companyStateLabel(null)).toBeNull();

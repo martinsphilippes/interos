@@ -39,6 +39,7 @@ import {
   type ErpInboundEvent,
   type ErpInboundStatus,
 } from "@/domain/erp/events";
+import { formatDate } from "@/lib/format";
 import { col, getById, list, nowIso, ORG_ID, orgQuery, stripUndefined, txGetOwn, update } from "@/server/db";
 import { docdb, type Transaction } from "@/server/docdb";
 import { emitEvent } from "@/server/events";
@@ -328,7 +329,8 @@ async function processEvent(environment: ErpEnvironment, event: ErpInboundEvent,
   }
 }
 
-const brDate = (iso: string) => iso.slice(0, 10).split("-").reverse().join("/");
+/** Dia do aviso em São Paulo: o ERP manda o instante em UTC, e depois das 21h o texto já é o dia seguinte. */
+const brDate = (iso: string) => formatDate(iso);
 
 /** Licença aplicada/recusada: conclui a alteração que ficou aguardando a resposta, conferindo no histórico do ERP. */
 async function confirmLicense(environment: ErpEnvironment, event: ErpInboundEvent, clientId: string): Promise<string> {
