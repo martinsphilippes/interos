@@ -71,9 +71,10 @@ describe("unitStatus", () => {
     const trialUntil = "2026-12-14T02:59:59Z";
     const base = { item: pdv, effective: null, mode: "enforced" as const };
 
-    it("desligamento agendado vencido e desligado no ERP = desativado, sincronizado (D+1)", () => {
+    it("desligamento agendado vencido e desligado no ERP = desativado, sincronizado (D+1); o contrato vale desligado", () => {
       const s = unitStatus({ ...base, contracted: lic("07.01", "suspension_scheduled", { effectiveAt: offAt }), runtime: runtime("vendas.pdv", "disabled", { access: "read" }), now: d1 });
       expect([s.primary, s.sync.state]).toEqual(["desativado", "sincronizado"]);
+      expect(s.commercial).toEqual({ state: "inactive", label: "Desligado" });
     });
 
     it("desligamento agendado vencido: ainda ligado no ERP = divergente; com o desligamento no runtime = agendado", () => {
@@ -83,10 +84,12 @@ describe("unitStatus", () => {
       expect([s.primary, s.sync.state]).toEqual(["agendado", "sincronizado"]);
     });
 
-    it("teste vencido, na carência e ligado = em teste com o aviso do ERP (D+2)", () => {
+    it("teste vencido, na carência e ligado = em carência com o aviso do ERP (D+2); o contrato vale expirado", () => {
       const notice = "Teste vencido em 13/12/2026: carência até 20/12/2026.";
       const s = unitStatus({ ...base, contracted: lic("07.01", "trial", { until: trialUntil }), runtime: runtime("vendas.pdv", "enabled"), effective: { unit: "07.01", on: true, state: "trial", notice }, now: d2 });
-      expect([s.primary, s.sync.state, s.notice]).toEqual(["em_teste", "sincronizado", notice]);
+      expect([s.primary, s.label, s.sync.state, s.notice, s.commercial.state]).toEqual(["em_carencia", "Em carência", "sincronizado", notice, "expired"]);
+      // antes do fim, continua em teste
+      expect(unitStatus({ ...base, contracted: lic("07.01", "trial", { until: trialUntil }), runtime: runtime("vendas.pdv", "enabled"), now: d1 }).primary).toBe("em_teste");
     });
 
     it("teste vencido e desligado depois da carência = desativado, sem divergência (D+9)", () => {
@@ -111,9 +114,10 @@ describe("unitStatus", () => {
       expect(unitStatus({ ...base, contracted: off, runtime: runtime("vendas.pdv", "enabled"), now: d1 }).primary).toBe("divergente");
     });
 
-    it("o resumo do módulo não conta como atenção o que o ERP aplicou na data", () => {
+    it("o resumo do módulo não conta como atenção nem como contratado o que o ERP desligou na data", () => {
       const statuses = new Map<string, ErpUnitStatus>([["07.01", unitStatus({ ...base, contracted: lic("07.01", "suspension_scheduled", { effectiveAt: offAt }), runtime: runtime("vendas.pdv", "disabled"), now: d1 })]]);
-      expect(moduleSummary(index, "07", statuses).attention).toBe(0);
+      const summary = moduleSummary(index, "07", statuses);
+      expect([summary.attention, summary.contracted, summary.active]).toEqual([0, 0, 0]);
     });
   });
 

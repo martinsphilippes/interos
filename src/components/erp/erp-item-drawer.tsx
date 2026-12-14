@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { Activity, ArrowRight, Lock } from "lucide-react";
-import { ERP_DISPLAY_LABELS, ERP_DISPLAY_MODES, ERP_ITEM_STATE_LABELS, isOnState, type ErpDisplayMode, type ErpDraftChange, type ErpLicenseItem } from "@/domain/erp/license";
+import { ERP_DISPLAY_LABELS, ERP_DISPLAY_MODES, ERP_ITEM_STATE_LABELS, isOnState, type ErpDisplayMode, type ErpDraftChange, type ErpLicenseItem, type ErpLicenseItemAt } from "@/domain/erp/license";
 import type { ErpItemRow } from "@/server/erp/company-view";
 import type { ErpUsageView } from "@/server/erp/tower-view";
 import { Badge } from "@/components/ui/badge";
@@ -14,7 +14,7 @@ import { ROLE_LABELS, TONE_BADGE, fmtDate, fmtDateTime } from "./erp-format";
 export interface ErpItemDrawerProps {
   item: ErpItemRow | null;
   byCode: ReadonlyMap<string, ErpItemRow>;
-  contracted: ReadonlyMap<string, ErpLicenseItem>;
+  contracted: ReadonlyMap<string, ErpLicenseItemAt>;
   draft: ReadonlyMap<string, ErpDraftChange>;
   canChange: boolean;
   usage: { loading: boolean; data: ErpUsageView | null };
@@ -92,6 +92,7 @@ function ItemDetails({ item, byCode, contracted, draft, canChange, usage, onLoad
                 {status.commercial.label}
                 {contracted.get(item.code)?.until ? ` até ${fmtDate(contracted.get(item.code)?.until)}` : ""}
                 {contracted.get(item.code)?.effectiveAt ? ` a partir de ${fmtDate(contracted.get(item.code)?.effectiveAt)}` : ""}
+                {contracted.get(item.code)?.since ? ` desde ${fmtDate(contracted.get(item.code)?.since)}` : ""}
               </dd>
               <dt className="text-muted">No ERP agora</dt>
               <dd>

@@ -9,7 +9,7 @@
  */
 import type { ErpLicenseItemState } from "./types";
 import { isUnitSellable, type ErpCatalogIndex, type ErpCatalogItem } from "./catalog";
-import { ERP_ITEM_STATE_LABELS, isOnState, type ErpControlMode, type ErpLicenseItem } from "./license";
+import { ERP_ITEM_STATE_LABELS, contractStateAt, isOnState, type ErpControlMode, type ErpLicenseItem } from "./license";
 import { isOfferAvailable, offerLookupFromIndex, unitOffer } from "./areas";
 
 /** Entrada do runtime (contrato de módulos v1, `GET /companies/{id}/modules`), por chave v1. */
@@ -47,6 +47,7 @@ export type ErpUnitPrimary =
   | "em_encerramento"
   | "aguardando_configuracao"
   | "em_teste"
+  | "em_carencia"
   | "ativo"
   | "somente_leitura"
   | "suspenso"
@@ -65,6 +66,7 @@ export const ERP_PRIMARY_LABELS: Record<ErpUnitPrimary, string> = {
   em_encerramento: "Em encerramento",
   aguardando_configuracao: "Aguardando configuração",
   em_teste: "Em teste",
+  em_carencia: "Em carência",
   ativo: "Ativo",
   somente_leitura: "Somente leitura",
   suspenso: "Suspenso",
@@ -82,6 +84,7 @@ export const ERP_PRIMARY_TONES: Record<ErpUnitPrimary, StatusTone> = {
   em_encerramento: "warning",
   aguardando_configuracao: "warning",
   em_teste: "info",
+  em_carencia: "warning",
   ativo: "success",
   somente_leitura: "neutral",
   suspenso: "warning",
@@ -117,6 +120,7 @@ export interface UnitSignals {
 export interface ErpUnitStatus {
   code: string;
   sellable: boolean;
+  /** O contrato como vale no instante da leitura (`contractStateAt`): a data que já chegou conta. */
   commercial: { state: ErpLicenseItemState | null; label: string };
   operational: { state: ErpOperationalState; label: string; since: string | null; until: string | null };
   configuration: { ready: boolean; missing: string[] } | null;
@@ -173,7 +177,8 @@ export function unitStatus(input: {
   const now = input.now ?? new Date();
   const sellable = isUnitSellable(item);
   const commercialState = contracted?.state ?? null;
-  const commercial = { state: commercialState, label: commercialState ? ERP_ITEM_STATE_LABELS[commercialState] : "Não contratado" };
+  const contractNow = contractStateAt(contracted, now);
+  const commercial = { state: contractNow, label: contractNow ? ERP_ITEM_STATE_LABELS[contractNow] : "Não contratado" };
   const operational = operationalOf(runtime, effective, sellable);
   const configuration = runtime?.configuration && (operational.state === "ativo" || operational.state === "em_encerramento") ? { ready: Boolean(runtime.configuration.ready), missing: runtime.configuration.missing ?? [] } : null;
 
@@ -212,7 +217,8 @@ export function unitStatus(input: {
   else if ((scheduled && !scheduledDue) || runtime?.state === "scheduled_off") primary = "agendado";
   else if (operational.state === "em_encerramento") primary = "em_encerramento";
   else if (isOn && configuration && !configuration.ready) primary = "aguardando_configuracao";
-  else if (commercialState === "trial") primary = trialEnded && knownOff ? "desativado" : "em_teste";
+  // Teste vencido: o contrato acabou, mas o ERP mantém a unidade ligada na carência (aviso dele na tela).
+  else if (commercialState === "trial") primary = !trialEnded ? "em_teste" : knownOff ? "desativado" : "em_carencia";
   else if (expected === "on" || (commercialState === null && isOn)) primary = "ativo";
   else if (commercialState === "read_only") primary = "somente_leitura";
   else if (commercialState === "suspended") primary = "suspenso";

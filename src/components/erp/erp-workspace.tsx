@@ -22,7 +22,7 @@ import { Select } from "@/components/ui/select";
 import { toast } from "@/components/ui/toast";
 import { useErpDisplayDraft, useErpDraft } from "./erp-draft-store";
 import { endOfDayIso, fmtDate, fmtDateTime, startOfDayIso } from "./erp-format";
-import { ErpModuleTree, type DateActionKind } from "./erp-module-tree";
+import { ErpModuleTree, useContracted, type DateActionKind } from "./erp-module-tree";
 import { ErpAreaView, ErpPendingBar } from "./erp-area-view";
 import { desiredOn, draftPriceChanges, rowsOfferLookup } from "./erp-offer";
 import { ErpReviewDialog } from "./erp-review-dialog";
@@ -122,7 +122,7 @@ function MissingCatalog({ view, canImport }: { view: ErpCompanyView; canImport: 
 function Workspace({ clientId, clientName, view, commercial = null, caps, initialView }: ErpWorkspaceProps) {
   const router = useRouter();
   const [sub, setSub] = React.useState<ErpSubView>(initialView && (initialView !== "torre" || caps.tower) && (initialView !== "historico" || caps.history) ? initialView : "modulos");
-  const contracted = React.useMemo(() => new Map(view.license.items.map((i) => [i.code, i])), [view.license.items]);
+  const contracted = useContracted(view);
   const byCode = React.useMemo(() => new Map(view.items.map((i) => [i.code, i])), [view.items]);
   // o estado mostrado é confiável: licença registrada no INTEROS, ou a leitura do ERP respondeu (senão a lista pode vir
   // vazia só porque o ERP não respondeu, e a limpeza do rascunho apagaria o que foi preparado)

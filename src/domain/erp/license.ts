@@ -89,9 +89,67 @@ export const ERP_CONTROL_MODE_LABELS: Record<ErpControlMode, string> = {
   enforced: "Aplicado (o ERP libera só o contratado)",
 };
 
-/** Estados em que a unidade fica LIGADA agora (teste e desligamento agendado continuam ligados até a data). */
+/**
+ * Estados em que a unidade fica LIGADA (teste e desligamento agendado continuam ligados até a data). Só olha o estado:
+ * para um item do contrato, use `isOnAt`, que considera as datas que já chegaram.
+ */
 export function isOnState(state: ErpLicenseItemState | null | undefined): boolean {
   return state === "active" || state === "trial" || state === "suspension_scheduled";
+}
+
+/** O instante ISO já chegou? Data ausente ou inválida: não. */
+function reachedAt(iso: string | null | undefined, now: Date): boolean {
+  const t = iso ? Date.parse(iso) : Number.NaN;
+  return Number.isFinite(t) && t <= now.getTime();
+}
+
+/**
+ * Estado do contrato no instante `now`. A data que já chegou vale como o ERP a aplica sozinho, sem versão nova (mesma
+ * regra do `itemEffective` do ERP):
+ * - desligamento agendado com a data vencida = desligado;
+ * - ativação agendada com a data vencida = contratado;
+ * - teste depois do fim = expirado. O contrato acaba no fim do teste. A carência que o ERP dá depois disso é dele, e
+ *   a tela mostra o aviso do ERP.
+ * Serve para decidir: botão, contagens, prévia de preço e plano do lote. A versão enviada leva os itens como foram
+ * contratados, porque o ERP aceita data vencida e decide pelo instante. Normalizar o teste para "expirado" cortaria a
+ * carência no ERP.
+ */
+export function contractStateAt(item: Pick<ErpLicenseItem, "state" | "until" | "effectiveAt"> | null | undefined, now: Date): ErpLicenseItemState | null {
+  if (!item) return null;
+  switch (item.state) {
+    case "suspension_scheduled":
+      return reachedAt(item.effectiveAt, now) ? "inactive" : item.state;
+    case "activation_scheduled":
+      return reachedAt(item.effectiveAt, now) ? "active" : item.state;
+    case "trial": {
+      const end = item.until ? Date.parse(item.until) : Number.NaN;
+      return Number.isFinite(end) && end < now.getTime() ? "expired" : item.state;
+    }
+    default:
+      return item.state;
+  }
+}
+
+/** A unidade está ligada pelo contrato no instante `now` (com as datas que já chegaram). */
+export function isOnAt(item: Pick<ErpLicenseItem, "state" | "until" | "effectiveAt"> | null | undefined, now: Date): boolean {
+  return isOnState(contractStateAt(item, now));
+}
+
+/** Item do contrato como vale no instante. `since` é a data que já chegou e o mudou sozinha, sem versão nova. */
+export interface ErpLicenseItemAt extends ErpLicenseItem {
+  since?: string | null;
+}
+
+/**
+ * Itens do contrato como valem no instante, para a tela: o botão, as contagens e o rascunho comparam com isto. O item
+ * que a data já mudou perde a data de agendamento (já passou) e guarda em `since` quando mudou.
+ */
+export function contractItemsAt(items: readonly ErpLicenseItem[], now: Date): ErpLicenseItemAt[] {
+  return items.map((item) => {
+    const state = contractStateAt(item, now);
+    if (!state || state === item.state) return item;
+    return { ...item, state, until: null, effectiveAt: null, since: item.state === "trial" ? (item.until ?? null) : (item.effectiveAt ?? null) };
+  });
 }
 
 /**
@@ -150,7 +208,9 @@ const itemOf = (items: readonly ErpLicenseItem[]) => new Map(items.map((i) => [i
 /**
  * Planeja o lote: aplica as alterações pedidas sobre os itens do último retrato confirmado, inclui as dependências
  * obrigatórias de quem vai ligar e desliga em cascata quem ficaria sem dependência. Nada é enviado aqui.
- * `now` só valida datas agendadas (precisam estar no futuro).
+ * `now` valida as datas pedidas (precisam estar no futuro) e decide o que vale agora: as datas do contrato que já
+ * chegaram contam (`contractStateAt`). Isso vale para o que está ligado, para as dependências e para o "antes" de cada
+ * mudança. O item que o lote não toca segue no retrato como foi contratado.
  */
 export function planLicenseChanges(index: ErpCatalogIndex, currentItems: readonly ErpLicenseItem[], draft: readonly ErpDraftChange[], now: Date = new Date()): LicensePlan {
   const errors: PlanIssue[] = [];
@@ -159,6 +219,8 @@ export function planLicenseChanges(index: ErpCatalogIndex, currentItems: readonl
   const next = new Map(current);
   const changes = new Map<string, PlannedChange>();
   const seen = new Set<string>();
+  const stateNow = (item: ErpLicenseItem | null | undefined) => contractStateAt(item, now);
+  const onNow = (item: ErpLicenseItem | null | undefined) => isOnAt(item, now);
 
   for (const change of draft) {
     const item = index.byCode.get(change.code);
@@ -172,13 +234,13 @@ export function planLicenseChanges(index: ErpCatalogIndex, currentItems: readonl
       continue;
     }
     const before = current.get(change.code) ?? null;
-    if (change.state === "activation_scheduled" && isOnState(before?.state)) {
+    if (change.state === "activation_scheduled" && onNow(before)) {
       // No ERP, ativação agendada de unidade ligada a DESLIGA até a data (verificado na homologação local).
       errors.push({ code: change.code, reason: "data_invalida", message: `${item.name} já está ligado: agendar ativação o desligaria até a data.` });
       continue;
     }
     const turningOn = isOnState(change.state) || change.state === "activation_scheduled";
-    if (turningOn && !isOnState(before?.state) && !isUnitSellable(item)) {
+    if (turningOn && !onNow(before) && !isUnitSellable(item)) {
       errors.push({ code: change.code, reason: "nao_vendavel", message: `${item.name} ainda não pode ser ativado: ${item.devStatus === "EXT" ? "depende da homologação de integração externa" : "não está implementado no ERP"}.` });
       continue;
     }
@@ -187,7 +249,10 @@ export function planLicenseChanges(index: ErpCatalogIndex, currentItems: readonl
       errors.push({ code: change.code, reason: "data_invalida", message: `${item.name}: informe uma data futura.` });
       continue;
     }
-    if (before && before.state === change.state && (before.until ?? null) === (change.until ?? null) && (before.effectiveAt ?? null) === (change.effectiveAt ?? null)) {
+    const sameAsContracted = before && before.state === change.state && (before.until ?? null) === (change.until ?? null) && (before.effectiveAt ?? null) === (change.effectiveAt ?? null);
+    // A data que já chegou conta: desligar o que já desligou na data (ou ligar o que já ligou) não é mudança.
+    const sameAsNow = before && !dated && stateNow(before) === change.state;
+    if (sameAsContracted || sameAsNow) {
       warnings.push({ code: change.code, reason: "sem_mudanca", message: `${item.name} já está assim.` });
       continue;
     }
@@ -197,30 +262,30 @@ export function planLicenseChanges(index: ErpCatalogIndex, currentItems: readonl
     }
     const target: ErpLicenseItem = { code: change.code, state: change.state, until: change.state === "trial" ? (change.until ?? null) : null, effectiveAt: dated && change.state !== "trial" ? dated : null };
     next.set(change.code, target);
-    changes.set(change.code, { code: change.code, from: before?.state ?? null, to: change.state, until: target.until, effectiveAt: target.effectiveAt, origin: "pedido" });
+    changes.set(change.code, { code: change.code, from: stateNow(before), to: change.state, until: target.until, effectiveAt: target.effectiveAt, origin: "pedido" });
   }
 
   // Dependências de quem passa a ficar ligado (ou agendado para ligar).
-  const onNow = new Set([...next.values()].filter((i) => isOnState(i.state)).map((i) => i.code));
+  const onAfter = new Set([...next.values()].filter((i) => onNow(i)).map((i) => i.code));
   const turningOnCodes = [...changes.values()].filter((c) => isOnState(c.to) || c.to === "activation_scheduled").map((c) => c.code);
-  for (const added of requiredClosure(index, turningOnCodes, onNow).added) {
+  for (const added of requiredClosure(index, turningOnCodes, onAfter).added) {
     const unit = index.byCode.get(added.code);
     if (!unit) continue;
     const before = current.get(added.code) ?? null;
-    if (!isOnState(before?.state) && !isUnitSellable(unit)) {
+    if (!onNow(before) && !isUnitSellable(unit)) {
       errors.push({ code: added.code, reason: "nao_vendavel", message: `${index.byCode.get(added.requiredBy)?.name ?? added.requiredBy} exige ${unit.name}, que ainda não pode ser ativado.` });
       continue;
     }
     next.set(added.code, { code: added.code, state: "active" });
-    onNow.add(added.code);
-    changes.set(added.code, { code: added.code, from: before?.state ?? null, to: "active", origin: "dependencia", relatedTo: added.requiredBy });
+    onAfter.add(added.code);
+    changes.set(added.code, { code: added.code, from: stateNow(before), to: "active", origin: "dependencia", relatedTo: added.requiredBy });
   }
 
   // "Basta um": quem passa a ficar ligado precisa de pelo menos uma alternativa de cada grupo ligada (ou entrando no
   // lote). A escolha é de quem pede (não se adivinha qual): o lote para com a explicação.
   const willBeOn = (code: string) => {
-    const state = next.get(code)?.state;
-    return isOnState(state) || state === "activation_scheduled";
+    const item = next.get(code);
+    return onNow(item) || item?.state === "activation_scheduled";
   };
   const labelOf = (code: string) => `${code} ${index.byCode.get(code)?.name ?? ""}`.trim();
   for (const change of [...changes.values()]) {
@@ -237,7 +302,7 @@ export function planLicenseChanges(index: ErpCatalogIndex, currentItems: readonl
   // recusaria o retrato com eles listados como ativos, então eles entram explicitamente, no mesmo estado da causa.
   const turningOff = [...changes.values()].filter((c) => isOnState(c.from) && (isOffState(c.to) || c.to === "suspension_scheduled"));
   const offCodes = new Set(turningOff.map((c) => c.code));
-  const enabledAfter = new Set([...next.values()].filter((i) => (isOnState(i.state) && !offCodes.has(i.code)) || i.state === "activation_scheduled").map((i) => i.code));
+  const enabledAfter = new Set([...next.values()].filter((i) => (onNow(i) && !offCodes.has(i.code)) || i.state === "activation_scheduled").map((i) => i.code));
   const cascade = dependentsClosure(index, offCodes, enabledAfter);
   const because = new Map(cascade.map((c) => [c.code, c.because]));
   const rootOf = (code: string): PlannedChange | undefined => {
@@ -255,7 +320,7 @@ export function planLicenseChanges(index: ErpCatalogIndex, currentItems: readonl
     const to: ErpLicenseItemState = root?.to === "suspended" || root?.to === "suspension_scheduled" || root?.to === "read_only" ? root.to : "inactive";
     const cascadeItem: ErpLicenseItem = { code: fallen.code, state: to, effectiveAt: to === "suspension_scheduled" ? (root?.effectiveAt ?? null) : null };
     next.set(fallen.code, cascadeItem);
-    changes.set(fallen.code, { code: fallen.code, from: before?.state ?? null, to, effectiveAt: cascadeItem.effectiveAt, origin: "cascata", relatedTo: fallen.because });
+    changes.set(fallen.code, { code: fallen.code, from: stateNow(before), to, effectiveAt: cascadeItem.effectiveAt, origin: "cascata", relatedTo: fallen.because });
   }
 
   const items = [...next.values()].sort((a, b) => compareCodes(a.code, b.code));

@@ -5,7 +5,7 @@ import { ChevronDown, ChevronRight, CircleAlert, Clock3, Info, Lock, MoreHorizon
 import { cn } from "@/lib/utils";
 import { normalizeSearch } from "@/domain/erp/catalog";
 import { isOfferAvailable, unitOffer } from "@/domain/erp/areas";
-import { ERP_DISPLAY_LABELS, ERP_DISPLAY_SHORT, isOnState, type ErpDisplayMode, type ErpDraftChange } from "@/domain/erp/license";
+import { ERP_DISPLAY_LABELS, ERP_DISPLAY_SHORT, contractItemsAt, isOnState, type ErpDisplayMode, type ErpDraftChange, type ErpLicenseItemAt } from "@/domain/erp/license";
 import type { ErpLicenseItemState } from "@/domain/erp/types";
 import type { ErpCompanyView, ErpItemRow, ErpModuleRow } from "@/server/erp/company-view";
 import { Badge } from "@/components/ui/badge";
@@ -62,9 +62,15 @@ export interface ErpModuleTreeProps {
   onOpenItem: (code: string) => void;
 }
 
-/** Estado contratado vigente de uma unidade (último retrato confirmado, ou o que a empresa usa hoje). */
-function useContracted(view: ErpCompanyView) {
-  return React.useMemo(() => new Map(view.license.items.map((i) => [i.code, i])), [view.license.items]);
+/**
+ * Estado contratado vigente de cada unidade (último retrato confirmado, ou o que a empresa usa hoje), como vale no
+ * instante da leitura (`contractItemsAt`): a data que já chegou conta. Um desligamento agendado
+ * vencido aparece desligado, e o teste vencido aparece fora do contrato. O botão, as contagens, os filtros e o rascunho
+ * comparam com isto. Mesma leitura na aba inteira.
+ */
+export function useContracted(view: Pick<ErpCompanyView, "license">): ReadonlyMap<string, ErpLicenseItemAt> {
+  const { items, asOf } = view.license;
+  return React.useMemo(() => new Map(contractItemsAt(items, new Date(asOf)).map((i) => [i.code, i])), [items, asOf]);
 }
 
 export function ErpModuleTree({ view, canChange, locked, lockedReason, draft, onDraft, unitDisplays, onRequestDate, onOpenItem }: ErpModuleTreeProps) {
@@ -106,7 +112,7 @@ export function ErpModuleTree({ view, canChange, locked, lockedReason, draft, on
         case "configuracao":
           return s?.primary === "aguardando_configuracao";
         case "agendados":
-          return s?.primary === "agendado" || s?.primary === "em_encerramento";
+          return s?.primary === "agendado" || s?.primary === "em_encerramento" || s?.primary === "em_carencia";
         case "processando":
           return s?.primary === "processando" || s?.primary === "aguardando_aprovacao";
         case "falhas":

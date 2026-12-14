@@ -92,7 +92,10 @@ export interface ErpCompanyView {
     appliedVersion: number;
     appliedAt: string | null;
     initial: boolean;
+    /** Itens do contrato como foram enviados (com as datas). A tela os lê no instante `asOf` (`contractItemsAt`). */
     items: ErpLicenseItem[];
+    /** Instante da leitura: as datas do contrato que já chegaram valem a partir dele, igual para a tela inteira. */
+    asOf: string;
     /** Padrão da empresa para o desligado (o fixado pelo INTEROS ou, antes dele, o do ERP; null = desconhecido). */
     display: ErpDisplayMode | null;
     /** Escolhas de exibição por unidade que valem hoje. */
@@ -138,7 +141,7 @@ function blank(state: ErpCompanyView["state"], integration: ErpIntegrationState,
     catalog: null,
     catalogError: null,
     erp: null,
-    license: { issuedVersion: 0, appliedVersion: 0, appliedAt: null, initial: true, items: [], display: null, displays: [], displayFixed: false, displaySupported: null, displayDivergences: [] },
+    license: { issuedVersion: 0, appliedVersion: 0, appliedAt: null, initial: true, items: [], asOf: new Date().toISOString(), display: null, displays: [], displayFixed: false, displaySupported: null, displayDivergences: [] },
     modules: [],
     items: [],
     areas: null,
@@ -320,6 +323,7 @@ export async function getErpCompanyView(clientId: string, options: { withHistory
       appliedAt: record?.appliedAt ?? null,
       initial,
       items: contracted,
+      asOf: readAt.toISOString(),
       display: shownDisplay.display,
       displays: shownDisplay.displays,
       displayFixed: shownDisplay.fixed !== null,
