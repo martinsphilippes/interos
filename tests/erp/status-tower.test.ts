@@ -170,6 +170,23 @@ describe("towerBlocks", () => {
     expect(b.note).toContain("20/11/2026");
   });
 
+  it("desligado à noite em São Paulo: a data é a do dia local, não a do texto em UTC", () => {
+    // 20/11 às 23:30 em São Paulo = 21/11 às 02:30 UTC (fim de carência calculado pelo ERP).
+    const off: TowerUnitState = { code: "07.01", on: false, contracted: true, offSince: "2026-11-21T02:30:00.000Z", history: "read" };
+    const b = vendas([off], sales);
+    expect(b.note).toContain("Desligado em 20/11/2026");
+    expect(b.note).not.toContain("21/11/2026");
+  });
+
+  it("várias unidades desligadas: vale a desativação mais recente pelo tempo, com datas em UTC ou com fuso", () => {
+    // 20/11 23:00 em São Paulo (com fuso) é depois de 20/11 22:00 em São Paulo (em UTC), embora o texto diga o contrário.
+    const withOffset: TowerUnitState = { code: "07.01", on: false, contracted: true, offSince: "2026-11-20T23:00:00-03:00", history: "read" };
+    const inUtc: TowerUnitState = { code: "06.01", on: false, contracted: true, offSince: "2026-11-21T01:00:00.000Z", history: "read" };
+    const b = vendas([withOffset, inUtc], sales);
+    expect(b.offSince).toBe("2026-11-20T23:00:00-03:00");
+    expect(b.note).toContain("Desligado em 20/11/2026");
+  });
+
   it("desligado sem consulta histórica pelo contrato: não mostra números", () => {
     const off: TowerUnitState = { code: "07.01", on: false, contracted: true, offSince: "2026-11-20T15:00:00Z", history: "none" };
     expect(vendas([off], sales).indicators).toEqual([]);

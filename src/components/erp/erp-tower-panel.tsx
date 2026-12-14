@@ -9,6 +9,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { DateInput } from "@/components/ui/date-input";
 import { Skeleton } from "@/components/ui/skeleton";
+import { dateKey } from "@/lib/format";
 import { type BadgeVariant, fmtDate, fmtDateTime, fmtTower } from "./erp-format";
 
 const BLOCK_BADGE: Record<TowerBlockState, BadgeVariant> = {
@@ -135,7 +136,8 @@ export function ErpTowerPanel({ clientId, counts, usage, onLoadUsage }: Props) {
                   size="sm"
                   className="self-start"
                   onClick={() => {
-                    const ate = b.offSince!.slice(0, 10);
+                    // Dia da desativação em São Paulo: o ERP manda o instante em UTC, e depois das 21h o texto já é o dia seguinte.
+                    const ate = dateKey(b.offSince!);
                     const de = new Date(Date.parse(`${ate}T12:00:00Z`) - 30 * 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
                     setDraftPeriod({ de, ate });
                     reload({ de, ate });

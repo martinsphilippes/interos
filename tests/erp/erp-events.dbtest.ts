@@ -205,6 +205,14 @@ describe("limite do contrato", () => {
     expect(event.description).toMatch(/não bloqueia/);
     expect((await tasksOf(CLIENT_B)).filter((t) => t.sourceEventId === `erp-limite:homologacao:${COMPANY_B}:fiscalDocumentsPerMonth:2026-11`)).toHaveLength(1);
   });
+
+  it("aviso à noite em São Paulo: dia e mês da tarefa são os locais, não os do instante em UTC", async () => {
+    // 30/11 às 22:30 em São Paulo = 01/12 à 01:30 UTC.
+    const raw = body("limit.reached", COMPANY_B, { kind: "branches", used: 2, limit: 2 }, "2026-12-01T01:30:00.000Z");
+    expect((await deliver(raw)).status).toBe(200);
+    const task = await getById<Task>(COLLECTIONS.tasks, erpTaskId(`erp-limite:homologacao:${COMPANY_B}:branches:2026-11`));
+    expect(task?.description).toContain("O ERP avisou em 30/11/2026");
+  });
 });
 
 describe("mudança automática de módulos", () => {
