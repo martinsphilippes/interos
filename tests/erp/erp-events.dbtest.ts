@@ -11,7 +11,9 @@
  * - resposta perdida + "licença aplicada": a alteração conclui pelo histórico do ERP sem reenviar; aviso de alteração já
  *   concluída não muda nada;
  * - processamento interrompido: dentro de 2 minutos responde 503; depois disso é retomado sem repetir o histórico;
- * - "ERP sem licença nova": um registro por empresa, fora da lista de recentes.
+ * - "ERP sem licença nova": um registro por empresa, fora da lista de recentes;
+ * - aviso de antes do vínculo (entrega atrasada): registrado como ignorado, sem cliente, histórico, tarefa nem resumo no
+ *   vínculo; dentro da folga de 5 minutos ainda é do vínculo; datas em formatos diferentes comparam pelo instante.
  *
  * Isolamento: clientes, empresas, usuário e registros com prefixo próprio, apagados no fim.
  */
@@ -23,7 +25,7 @@ import type { ErpLink } from "@/domain/erp/types";
 import { setErpFetch } from "@/server/erp/http";
 import { signBody } from "@/server/erp/signature";
 import { importErpCatalog, resetCatalogCache } from "@/server/erp/catalog-store";
-import { linkClientToErp } from "@/server/erp/links";
+import { linkClientToErp, linkId } from "@/server/erp/links";
 import { getChange, reviewLicenseChange, submitLicenseChange } from "@/server/erp/changes";
 import { ERP_EVENTS_MAX_BYTES, erpEventDocId, erpStaleDocId, erpTaskId, getErpEventsOverview, receiveErpEvent, type ErpInboundRecord } from "@/server/erp/inbound";
 import { createFakeErp, type FakeErp } from "./fake-erp";
@@ -31,9 +33,15 @@ import { createFakeErp, type FakeErp } from "./fake-erp";
 const RUN = `erpev${Date.now().toString(36)}`;
 const CLIENT_A = `${RUN}_a`;
 const CLIENT_B = `${RUN}_b`;
-const CLIENTS = [CLIENT_A, CLIENT_B];
+const CLIENT_C = `${RUN}_c`;
+const CLIENTS = [CLIENT_A, CLIENT_B, CLIENT_C];
 const COMPANY_A = `${RUN}companyA`;
 const COMPANY_B = `${RUN}companyB`;
+const COMPANY_C = `${RUN}companyC`;
+/** Os avisos dos testes são de 27/11/2026 em diante: os vínculos da A e da B vêm de antes. */
+const LINKED_AT = "2026-11-01T00:00:00.000Z";
+/** Vínculo da C, para os avisos de antes do vínculo. */
+const LINKED_AT_C = "2026-12-10T12:00:00.000Z";
 const UNLINKED = `${RUN}semvinculo`;
 const SELLER = { id: `${RUN}_vera`, name: "Vera Vendas" };
 const ANA = { id: `${RUN}_ana`, name: "Ana Comercial" };
@@ -76,6 +84,11 @@ beforeAll(async () => {
   await create<Client>(COLLECTIONS.clients, { legalName: "Loja B Eventos", tradeName: "Loja B Eventos", status: "ativo", address: {}, mrr: 0, tags: [] } as unknown as Parameters<typeof create<Client>>[1], CLIENT_B);
   await linkClientToErp({ clientId: CLIENT_A, environment: "homologacao", erpCompanyId: COMPANY_A, erpCompanyName: "Loja A", cnpj: null, erpKind: "varejo", method: "identificacao", actor: ANA });
   await linkClientToErp({ clientId: CLIENT_B, environment: "homologacao", erpCompanyId: COMPANY_B, erpCompanyName: "Loja B", cnpj: null, erpKind: "varejo", method: "identificacao", actor: ANA });
+  await create<Client>(COLLECTIONS.clients, { legalName: "Loja C Eventos", tradeName: "Loja C Eventos", status: "ativo", address: {}, mrr: 0, tags: [] } as unknown as Parameters<typeof create<Client>>[1], CLIENT_C);
+  await linkClientToErp({ clientId: CLIENT_C, environment: "homologacao", erpCompanyId: COMPANY_C, erpCompanyName: "Loja C", cnpj: null, erpKind: "varejo", method: "identificacao", actor: ANA });
+  // O vínculo grava a hora de agora; os avisos aqui têm datas fixas, então a data do vínculo vem antes deles.
+  for (const clientId of [CLIENT_A, CLIENT_B]) await update<ErpLink>(COLLECTIONS.erpLinks, linkId("homologacao", clientId), { linkedAt: LINKED_AT });
+  await update<ErpLink>(COLLECTIONS.erpLinks, linkId("homologacao", CLIENT_C), { linkedAt: LINKED_AT_C });
 });
 
 afterAll(async () => {
@@ -324,8 +337,8 @@ describe("resumo no vínculo (Administração › Empresas ERP)", () => {
     let link = await linkOf(CLIENT_A);
     expect(link?.lastWarning).toBeNull();
     expect(link?.lastEvent).toMatchObject({ type: "license.applied", at: "2027-01-07T10:00:00.000Z" });
-    // nova tentativa atrasada de um evento antigo não apaga o mais novo
-    const late = body("upsell.requested", COMPANY_A, { requestId: "req_atrasado", code: "05.02" }, "2026-01-01T10:00:00.000Z");
+    // nova tentativa atrasada de um evento antigo (mas já do vínculo) não apaga o mais novo
+    const late = body("upsell.requested", COMPANY_A, { requestId: "req_atrasado", code: "05.02" }, "2026-12-20T10:00:00.000Z");
     expect((await deliver(late)).status).toBe(200);
     // o aviso diário "licença sem novidade" é só informativo: não vira o último evento
     const stale = body("sync.stale", COMPANY_A, { appliedVersion: 1, ageDays: 9 }, "2027-01-08T03:00:00.000Z");
@@ -333,5 +346,46 @@ describe("resumo no vínculo (Administração › Empresas ERP)", () => {
     link = await linkOf(CLIENT_A);
     expect(link?.lastEvent).toMatchObject({ type: "license.applied", at: "2027-01-07T10:00:00.000Z" });
     expect(link?.lastWarning).toBeNull();
+  });
+});
+
+describe("aviso de antes do vínculo", () => {
+  const linkOf = (clientId: string) => getById<ErpLink>(COLLECTIONS.erpLinks, linkId("homologacao", clientId));
+
+  it("entrega atrasada de antes do vínculo: 200 e ignorada, sem cliente, histórico, tarefa nem resumo no vínculo", async () => {
+    const raw = body("upsell.requested", COMPANY_C, { requestId: "req_de_antes", code: "05.02" }, "2026-12-10T11:00:00.000Z");
+    expect(await deliver(raw)).toMatchObject({ status: 200, body: { received: true, status: "ignorado" } });
+    const record = await recordOf(raw);
+    expect(record).toMatchObject({ status: "ignorado", clientId: null });
+    // 11:00 e 12:00 UTC = 08:00 e 09:00 em Brasília
+    expect(record?.outcome).toBe("Aviso de 10/12/2026 08:00, anterior ao vínculo com o cliente (10/12/2026 09:00): registrado sem efeito.");
+    expect(await clientEvents(CLIENT_C, "erp.module_requested")).toHaveLength(0);
+    expect(await tasksOf(CLIENT_C)).toHaveLength(0);
+    const link = await linkOf(CLIENT_C);
+    expect(link?.lastEvent ?? null).toBeNull();
+    expect(link?.lastWarning ?? null).toBeNull();
+  });
+
+  it("até 5 minutos antes do vínculo (relógios diferentes) ainda é do vínculo", async () => {
+    const raw = body("upsell.requested", COMPANY_C, { requestId: "req_na_folga", code: "05.02" }, "2026-12-10T11:57:00.000Z");
+    expect(await deliver(raw)).toMatchObject({ status: 200, body: { status: "processado" } });
+    expect(await clientEvents(CLIENT_C, "erp.module_requested")).toHaveLength(1);
+    expect(await tasksOf(CLIENT_C)).toHaveLength(1);
+    expect((await linkOf(CLIENT_C))?.lastEvent).toMatchObject({ type: "upsell.requested", at: "2026-12-10T11:57:00.000Z" });
+  });
+
+  it("datas em formatos diferentes comparam pelo instante: o resumo no vínculo e o aviso diário ficam com o mais novo", async () => {
+    // 09:30 em Brasília = 12:30 UTC: depois do vínculo e do último aviso, embora o texto venha antes dos dois
+    const transition = body("license.transition", COMPANY_C, { licenseVersion: 1, companyState: "active", changes: [{ module: "estoque.transferencias", action: "disable" }], units: [] }, "2026-12-10T09:30:00-03:00");
+    expect(await deliver(transition)).toMatchObject({ status: 200, body: { status: "processado" } });
+    expect((await linkOf(CLIENT_C))?.lastEvent).toMatchObject({ type: "license.transition", at: "2026-12-10T09:30:00-03:00" });
+
+    const first = body("sync.stale", COMPANY_C, { appliedVersion: 1, ageDays: 4 }, "2026-12-10T12:00:00.000Z");
+    const newer = body("sync.stale", COMPANY_C, { appliedVersion: 1, ageDays: 5 }, "2026-12-10T09:30:00-03:00");
+    expect((await deliver(first)).status).toBe(200);
+    expect((await deliver(newer)).status).toBe(200);
+    const stale = await getById<ErpInboundRecord>(COLLECTIONS.erpEvents, erpStaleDocId("homologacao", COMPANY_C));
+    expect(stale).toMatchObject({ attempts: 2, clientId: CLIENT_C, at: "2026-12-10T09:30:00-03:00" });
+    expect(stale?.outcome).toMatch(/há 5 dia\(s\)/);
   });
 });
