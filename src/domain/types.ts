@@ -407,6 +407,11 @@ export interface ClientProduct extends BaseEntity {
 // ---------------------------------------------------------------------------
 
 export interface Product extends BaseEntity {
+  /**
+   * Código do produto (único, sem espaços, em maiúsculas; ex.: ERP-WEB). Chave estável fora do sistema: a planilha de
+   * cadastro liga equipamentos e pacotes ao produto por ele. Opcional nos produtos criados antes do campo existir.
+   */
+  code?: string;
   name: string;
   category: ProductCategory;
   description?: string;

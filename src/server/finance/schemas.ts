@@ -1,5 +1,6 @@
 import { isValidCpf } from "@/domain/documents";
 import { billingHasBoleto } from "@/domain/billing-emission";
+import { PRODUCT_FISCAL_NATURES } from "@/domain/fiscal";
 import { z } from "zod";
 import type { Billing, Contract } from "@/domain/types";
 
@@ -453,3 +454,49 @@ export const billingContactSchema = z.object({ billingId: id("Cobrança"), notes
 export function zodMessage(error: z.ZodError): string {
   return error.issues[0]?.message ?? "Dados inválidos";
 }
+
+// ---------------------------------------------------------------------------
+// Perfil fiscal do produto (Faturamento › Configuração fiscal e importação da planilha de cadastro de produtos)
+// ---------------------------------------------------------------------------
+
+const fiscalText = (max: number) =>
+  z
+    .string()
+    .trim()
+    .max(max, "Texto muito longo")
+    .optional()
+    .transform((v) => v || undefined);
+
+/** Só os dígitos do código (NCM e CFOP aceitam pontos na digitação); vazio = padrão da empresa. */
+const fiscalDigits = (digits: number, message: string) =>
+  z
+    .string()
+    .trim()
+    .optional()
+    .transform((v) => v?.replace(/\D/g, "") || undefined)
+    .refine((v) => !v || new RegExp(`^\\d{${digits}}$`).test(v), message);
+
+/** Alíquota (%) de 0 a 100, com vírgula ou ponto; vazio = padrão da empresa. */
+const fiscalRate = z
+  .union([z.number(), z.string()])
+  .optional()
+  .transform((v, ctx) => {
+    if (v === undefined || v === "") return undefined;
+    const n = typeof v === "number" ? v : Number(String(v).replace(",", "."));
+    if (!Number.isFinite(n) || n < 0 || n > 100) {
+      ctx.addIssue({ code: "custom", message: "Alíquota deve estar entre 0 e 100" });
+      return z.NEVER;
+    }
+    return Math.round(n * 100) / 100;
+  });
+
+/** Perfil fiscal do produto (sem o produto): natureza e os códigos da nota. */
+export const productFiscalProfileSchema = z.object({
+  nature: z.enum(PRODUCT_FISCAL_NATURES, { message: "Escolha a natureza do produto" }),
+  serviceCode: fiscalText(20),
+  issRate: fiscalRate,
+  ncm: fiscalDigits(8, "NCM deve ter 8 dígitos"),
+  cfop: fiscalDigits(4, "CFOP deve ter 4 dígitos"),
+  invoiceDescription: fiscalText(200),
+});
+export type ProductFiscalProfileInput = z.output<typeof productFiscalProfileSchema>;

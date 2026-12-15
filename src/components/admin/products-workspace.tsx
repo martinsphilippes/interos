@@ -55,7 +55,7 @@ export function ProductsWorkspace({ products, templates, permissions = { create:
       if (category && p.category !== category) return false;
       if (active === "1" && !p.active) return false;
       if (active === "0" && p.active) return false;
-      if (term && !normalizeText(`${p.name} ${p.description ?? ""} ${PRODUCT_CATEGORY_LABELS[p.category]}`).includes(term)) return false;
+      if (term && !normalizeText(`${p.code ?? ""} ${p.name} ${p.description ?? ""} ${PRODUCT_CATEGORY_LABELS[p.category]}`).includes(term)) return false;
       return true;
     });
   }, [products, q, category, active]);
@@ -182,7 +182,10 @@ export function ProductsWorkspace({ products, templates, permissions = { create:
                     </TableCell>
                     <TableCell className="max-w-[260px]">
                       <button type="button" onClick={() => setDrawer({ mode: "edit", id: p.id })} className="block w-full min-w-0 max-w-[260px] text-left">
-                        <span className="block truncate font-medium text-foreground">{p.name}</span>
+                        <span className="block truncate font-medium text-foreground">
+                          {p.code ? <span className="mr-1.5 font-mono text-xs font-normal text-muted">{p.code}</span> : null}
+                          {p.name}
+                        </span>
                         {p.description ? <span className="block truncate text-xs text-muted">{p.description}</span> : null}
                         <span className="block truncate text-xs text-muted 2xl:hidden">
                           <span className="lg:hidden">{PRODUCT_CATEGORY_LABELS[p.category]} · </span>
@@ -251,7 +254,10 @@ export function ProductsWorkspace({ products, templates, permissions = { create:
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center gap-2">
                       <span className="text-xs tabular-nums text-muted">#{p.order}</span>
-                      <p className="min-w-0 flex-1 truncate font-medium">{p.name}</p>
+                      <p className="min-w-0 flex-1 truncate font-medium">
+                        {p.code ? <span className="mr-1.5 font-mono text-xs font-normal text-muted">{p.code}</span> : null}
+                        {p.name}
+                      </p>
                       <Badge variant="outline" size="sm">
                         {PRODUCT_CATEGORY_LABELS[p.category]}
                       </Badge>

@@ -153,6 +153,7 @@ export const EVENT_TYPE_LABELS: Record<EventType, string> = {
   "product_package.updated": "Pacote alterado",
   "product_package.version_created": "Nova versão de pacote",
   "product_package.version_cancelled": "Versão de pacote cancelada",
+  "product_import.applied": "Planilha de produtos importada",
   "support.ticket.transferred": "Chamado transferido",
   "knowledge.article.created": "Artigo da base criado",
   "knowledge.article.voted": "Avaliação de artigo da base",

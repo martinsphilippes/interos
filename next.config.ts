@@ -10,6 +10,9 @@ const nextConfig: NextConfig = {
   // pdfkit lê as fontes padrão (data/*.afm) via __dirname: precisa rodar fora do bundle do servidor. node-forge (leitura
   // do certificado .pfx do Bradesco) detecta o ambiente em tempo de execução: também fica fora do bundle.
   serverExternalPackages: ["pdfkit", "exceljs", "node-forge"],
+  // Server Actions aceitam até 1 MB por padrão. A importação da planilha de cadastro de produtos envia o .xlsx (até
+  // 1,5 MB, conferido na tela e no servidor em src/server/products/import/workbook.ts) mais a sobra do multipart.
+  experimental: { serverActions: { bodySizeLimit: "2mb" } },
   // Portal do Cliente (D31): o token está na URL — nada em cache (proxy/CDN/navegador), nada indexado e nenhum
   // Referer para links externos (PDF do boleto, wa.me). Portal do Contador: sem cache compartilhado e sem indexação.
   async headers() {

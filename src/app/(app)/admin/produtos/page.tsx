@@ -14,9 +14,17 @@ import { ProductsPageTabs } from "@/components/products/products-page-tabs";
 import { ModulesWorkspace } from "@/components/products/modules-workspace";
 import { PackagesWorkspace } from "@/components/products/packages-workspace";
 import { PriceSimulator } from "@/components/products/price-simulator";
+import { ImportProductsDialog } from "@/components/products/import-products-dialog";
+import { DownloadProductTemplateMenu } from "@/components/products/download-product-template";
 import type { ProductTab } from "@/components/products/model";
 
 export const metadata: Metadata = { title: "Produtos" };
+
+/**
+ * A importação da planilha de cadastro (Server Action desta página) grava cada registro pelo serviço da tela, com
+ * auditoria: uma planilha cheia (centenas de linhas, vários pacotes e preços) passa do tempo padrão da função.
+ */
+export const maxDuration = 300;
 
 type SearchParams = Promise<Record<string, string | string[] | undefined>>;
 
@@ -42,7 +50,21 @@ export default async function ProdutosPage({ searchParams }: { searchParams: Sea
     ...(can(user, "admin.produtos.simulador.ver") ? (["simulador"] as const) : []),
   ];
   const tab: ProductTab = visible.includes(requested as ProductTab) ? (requested as ProductTab) : "produtos";
-  const header = <PageHeader title="Produtos" description={DESCRIPTIONS[tab]} breadcrumbs={[{ label: "Administração", href: "/admin" }, { label: "Produtos" }]} />;
+  const header = (
+    <PageHeader
+      title="Produtos"
+      description={DESCRIPTIONS[tab]}
+      breadcrumbs={[{ label: "Administração", href: "/admin" }, { label: "Produtos" }]}
+      actions={
+        can(user, "admin.produtos.importar") ? (
+          <>
+            <DownloadProductTemplateMenu />
+            <ImportProductsDialog />
+          </>
+        ) : undefined
+      }
+    />
+  );
 
   if (tab !== "produtos") {
     const view = await loadProductManagement();

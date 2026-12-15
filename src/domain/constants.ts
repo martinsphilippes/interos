@@ -438,6 +438,7 @@ export const EVENT_TYPES = [
   "product_package.updated",
   "product_package.version_created",
   "product_package.version_cancelled",
+  "product_import.applied",
   // consolidação das telas conceituais
   "support.ticket.transferred",
   "knowledge.article.created",

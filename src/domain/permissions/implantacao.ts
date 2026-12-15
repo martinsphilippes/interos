@@ -344,6 +344,7 @@ export const IMPLANTACAO = {
           // canAccessModule l.76 + canOperateImplementation l.77 = implementation/schemas.ts:47-49)
           rule: { any: [{ manager: true }, { role: "implantacao" }, { department: "implantacao" }] },
           guards: ["src/server/implementation/actions.ts#saveImplementationTemplate?sem id"],
+          checkedIn: ["src/server/products/import-actions.ts#previewProductImportAction?a planilha cria roteiros de implantação", "src/server/products/import-actions.ts#applyProductImportAction?a planilha cria roteiros de implantação"],
           sensitive: true,
         },
         {
@@ -355,6 +356,7 @@ export const IMPLANTACAO = {
           // todos os projetos futuros.
           rule: { any: [{ manager: true }, { role: "implantacao" }, { department: "implantacao" }] },
           guards: ["src/server/implementation/actions.ts#saveImplementationTemplate?com id"],
+          checkedIn: ["src/server/products/import-actions.ts#previewProductImportAction?a planilha altera roteiros de implantação", "src/server/products/import-actions.ts#applyProductImportAction?a planilha altera roteiros de implantação"],
           sensitive: true,
         },
         {

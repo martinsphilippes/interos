@@ -8,7 +8,7 @@ import { z } from "zod";
 import { can, failAction, requirePermission } from "@/server/auth/session";
 import type { ActionResult, CurrentUser, UserRef } from "@/domain/types";
 import { DEPARTMENT_KEYS } from "@/domain/constants";
-import { STOCK_ORIGINS, STOCK_SERIAL_STATUSES, parseMoneyInput } from "@/domain/stock";
+import { STOCK_SERIAL_STATUSES, parseMoneyInput } from "@/domain/stock";
 import {
   adjustStock,
   fillReservation,
@@ -23,6 +23,7 @@ import {
   type EntryResult,
 } from "./service";
 import { listItemSerials } from "./queries";
+import { stockItemSchema } from "./schemas";
 
 const actorOf = (user: CurrentUser): UserRef => ({ id: user.id, name: user.name });
 
@@ -58,28 +59,10 @@ const money = z
     return Math.round(n * 100) / 100;
   });
 
-const itemSchema = z.object({
-  id: z.string().trim().max(80).optional(),
-  name: z.string().trim().min(2, "Informe o nome do item").max(120, "Nome muito longo"),
-  sku: optText(60),
-  manufacturer: optText(80),
-  model: optText(80),
-  unit: optText(10),
-  serialControlled: z.boolean(),
-  origin: z.enum(STOCK_ORIGINS, { message: "Origem inválida" }),
-  minQuantity: z.coerce.number({ message: "Estoque mínimo inválido" }).int("Estoque mínimo: número inteiro").min(0, "Estoque mínimo não pode ser negativo").max(1_000_000),
-  products: z
-    .array(z.object({ productId: id("Produto"), units: z.coerce.number().int("Unidades por produto: número inteiro").min(1, "Unidades por produto: mínimo 1").max(1000) }))
-    .max(50, "No máximo 50 produtos por item"),
-  location: optText(80),
-  notes: optText(500),
-  active: z.boolean(),
-});
-
 export async function saveStockItemAction(input: unknown): Promise<ActionResult<{ id: string }>> {
   try {
     const user = await requirePermission("operacao.estoque.itens.editar");
-    const data = itemSchema.parse(input);
+    const data = stockItemSchema.parse(input);
     const item = await saveStockItem({ ...data, id: data.id || undefined }, actorOf(user));
     revalidateStock();
     return { ok: true, data: { id: item.id } };

@@ -103,7 +103,10 @@ export async function createTask(input: unknown): Promise<ActionResult<{ id: str
 }
 ```
 - `ActionResult<T> = { ok: true; data: T } | { ok: false; error: string }` (em `src/domain/types.ts`).
-- Ações recebem objetos simples (não FormData) e são chamadas de Client Components com `useTransition`.
+- Ações recebem objetos simples (não FormData) e são chamadas de Client Components com `useTransition`. Exceção: as
+  que recebem arquivo (certificado do Bradesco, planilha de cadastro de produtos) usam FormData e conferem tamanho e
+  tipo no servidor; o corpo das Server Actions vai até 2 MB (`experimental.serverActions.bodySizeLimit` em
+  `next.config.ts`). Arquivo maior vai por rota de API em partes, como os documentos do cliente.
 - Toda mutação relevante emite um evento (`emitEvent`) — o evento alimenta timeline, notificações, SLA e KPIs.
   Não coloque regra de negócio dentro de componentes.
 
@@ -1681,10 +1684,38 @@ Camada comercial por cima do catálogo do ERP (fases 7 e 8 da Central de Produto
   simula).
 - **Auditoria.** Eventos `product_module.updated`, `product_price.created/cancelled`, `product_package.created/updated`
   e `product_package.version_created/version_cancelled`, com o antes e o depois em `payload.changes`.
+- **Importação da planilha de cadastro** (`src/server/products/import/*`, `import-actions.ts`, botão "Importar
+  planilha" na aba Produtos; regras de negócio em `docs/central-de-produtos.md`, seção 25). As etapas:
+  - `workbook.ts` confere o zip e lê só as abas e faixas do modelo, com valores simples (resultado da fórmula, texto do
+    link).
+  - `parse.ts` valida as células por posição, com o cabeçalho conferido (`layout.ts`, modelo 1.0).
+  - `plan.ts` compara com o cadastro (`state.ts`) e monta o plano por registro: criar, alterar com de → para, ou sem
+    mudança. Também confere as permissões de cada gravação e calcula a impressão digital (`planDigest`).
+  - `apply.ts` grava pelos mesmos serviços das telas: `createCatalogProduct`/`updateCatalogProduct`
+    (`src/server/admin/product-service.ts`), `saveProductFiscal`, `saveTemplate`, `saveStockItem` e os de
+    `src/server/products/service.ts`. Emite também o resumo `product_import.applied`.
+
+  Sem estado entre prévia e gravação: a gravação reenvia o arquivo e o servidor recalcula o plano. A gravação só
+  acontece se a impressão digital for igual à da prévia. Não há transação única: a idempotência (casa por código, SKU
+  e nome) torna a reimportação o caminho de recuperação. Chave `admin.produtos.importar` (sensível); cada gravação
+  exige também a chave da tela correspondente (`checkedIn` no catálogo). A página tem `maxDuration` de 300 s.
+- **Modelo da planilha** (botão "Baixar modelo"; rota `GET /api/produtos/modelo`, `?modelo=vazio` para o em branco;
+  regras em `docs/central-de-produtos.md`, seção 25.1):
+  - `template.ts`, `template-sheets.ts` e `template-kit.ts` geram o .xlsx com ExcelJS a partir do `layout.ts` do
+    importador. Antes de entregar, conferem cada coluna e faixa de linhas contra o layout: as duas pontas não divergem
+    em silêncio.
+  - `export.ts` converte o cadastro (`loadImportContext` em `state.ts`, o mesmo estado da prévia) em células no
+    vocabulário do leitor e anota no Leia-me o que ficou de fora.
+  - A garantia de que baixar e importar sem mexer não muda nada é testada em `tests/products/template.test.ts` e em
+    `import.dbtest.ts`.
+  - Mesma chave do importador. Cada parte além dos produtos exige também a permissão de ver a tela dela. Sem evento
+    de auditoria, como a exportação de relatórios.
 
 ## Qualidade
 - `npm run lint && npm run typecheck && npm test && npm run check:access && npm run build` devem passar antes de considerar uma entrega pronta.
 - Banco local: Postgres 15+ e `DATABASE_ADMIN_URL=postgres://postgres@127.0.0.1:5432/interos npm run db:local`
   (aplica o stub do Supabase e as migrations); `.env.local` com `DATABASE_URL=postgres://interos_app:local@127.0.0.1:5432/interos`.
   Seed: `npm run seed`. Dev: `npm run dev` (porta 3000) com `NEXT_PUBLIC_DEMO_MODE=true` para o acesso rápido (o
-  login por senha exige um projeto Supabase). Usuário demo local: `hercules@intercert.com.br` / `interos123`.
+  login por senha exige um projeto Supabase). Usuário demo local: `hercules@intercert.com.br` / `interos123`. Abra
+  por `http://localhost:3000`: por `127.0.0.1`, o Next 16 bloqueia os recursos de desenvolvimento de outra origem e a
+  página não hidrata (os botões não respondem).

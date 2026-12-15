@@ -323,6 +323,7 @@ export const ADMIN = {
           // Hoje: admin/actions.ts:377-379 requireAdmin() (src/server/admin/actions.ts:45-49: user.isAdmin)
           rule: { role: "admin" },
           guards: ["src/server/admin/actions.ts#createProduct"],
+          checkedIn: ["src/server/products/import-actions.ts#previewProductImportAction?a planilha cria produtos", "src/server/products/import-actions.ts#applyProductImportAction?a planilha cria produtos"],
         },
         {
           key: "admin.produtos.editar",
@@ -332,6 +333,7 @@ export const ADMIN = {
           // user.isAdmin)
           rule: { role: "admin" },
           guards: ["src/server/admin/actions.ts#updateProduct", "src/server/admin/actions.ts#moveProduct"],
+          checkedIn: ["src/server/products/import-actions.ts#previewProductImportAction?a planilha altera produtos", "src/server/products/import-actions.ts#applyProductImportAction?a planilha altera produtos"],
           sensitive: true,
         },
         {
@@ -341,6 +343,7 @@ export const ADMIN = {
           // Hoje: admin/actions.ts:462-464 requireAdmin() (src/server/admin/actions.ts:45-49: user.isAdmin)
           rule: { role: "admin" },
           guards: ["src/server/admin/actions.ts#setProductActive"],
+          checkedIn: ["src/server/products/import-actions.ts#previewProductImportAction?a planilha ativa ou desativa produtos", "src/server/products/import-actions.ts#applyProductImportAction?a planilha ativa ou desativa produtos"],
         },
         {
           key: "admin.produtos.modulos.editar",
@@ -349,6 +352,7 @@ export const ADMIN = {
           // Novo: grava em transação com o antes e o depois na auditoria (product_module.updated).
           rule: { role: "admin" },
           guards: ["src/server/products/actions.ts#saveCommercialModuleAction"],
+          checkedIn: ["src/server/products/import-actions.ts#previewProductImportAction?a planilha altera fichas de módulos", "src/server/products/import-actions.ts#applyProductImportAction?a planilha altera fichas de módulos"],
         },
         {
           key: "admin.produtos.modulos.precificar",
@@ -357,6 +361,7 @@ export const ADMIN = {
           // Novo: preço versionado por data de início; versão que já começou não muda (só uma nova a partir de hoje).
           rule: { role: "admin" },
           guards: ["src/server/products/actions.ts#addModulePriceAction", "src/server/products/actions.ts#cancelModulePriceAction"],
+          checkedIn: ["src/server/products/import-actions.ts#previewProductImportAction?a planilha cria versões de preço", "src/server/products/import-actions.ts#applyProductImportAction?a planilha cria versões de preço"],
           sensitive: true,
         },
         {
@@ -372,6 +377,20 @@ export const ADMIN = {
             "src/server/products/actions.ts#addPackageVersionAction",
             "src/server/products/actions.ts#cancelPackageVersionAction",
           ],
+          checkedIn: ["src/server/products/import-actions.ts#previewProductImportAction?a planilha cria ou altera pacotes", "src/server/products/import-actions.ts#applyProductImportAction?a planilha cria ou altera pacotes"],
+          sensitive: true,
+        },
+        {
+          key: "admin.produtos.importar",
+          label: "Baixar e importar a planilha de cadastro de produtos (produtos, equipamentos, implantação, módulos e pacotes)",
+          verb: "importar",
+          // Novo: prévia (o que será criado/alterado, de → para, erros e avisos) antes de gravar; cada registro ainda
+          // exige a chave da operação correspondente (checkedIn nas ações de produtos, módulos, pacotes, roteiros de
+          // implantação, itens de estoque e perfil fiscal) e é gravado pelo mesmo serviço da tela, com auditoria.
+          // O download (/api/produtos/modelo, em branco ou com o cadastro atual) só traz as partes cujas telas o perfil
+          // vê (estoque, roteiros, configuração fiscal, módulos e pacotes).
+          rule: { role: "admin" },
+          guards: ["src/server/products/import-actions.ts#previewProductImportAction", "src/server/products/import-actions.ts#applyProductImportAction", "src/app/api/produtos/modelo/route.ts#GET"],
           sensitive: true,
         },
       ],

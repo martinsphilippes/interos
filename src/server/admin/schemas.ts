@@ -6,6 +6,7 @@
  * scripts/seed/catalog.ts: outros módulos leem esses documentos via getSetting().
  */
 import { CERTIFICATE_HOLDER_TYPES, CERTIFICATE_MEDIA } from "@/domain/certificates";
+import { PRODUCT_CODE_MAX, normalizeProductCode } from "@/domain/products/code";
 import { z } from "zod";
 import { departmentOfTaskSlaKey } from "@/domain/sla-defaults";
 import { DEFAULT_GAMIFICATION, DEFAULT_SALES_PRIZES } from "@/server/performance/schemas";
@@ -151,7 +152,17 @@ const pct = (label: string) => z.number(`${label} inválida`).min(0, `${label} n
 
 export const BILLING_TYPES = ["recorrente", "unico", "ambos"] as const;
 
+/** Código do produto (opcional na tela): sem espaços, até 30 caracteres, gravado em maiúsculas. */
+const productCode = z
+  .string()
+  .trim()
+  .max(PRODUCT_CODE_MAX, `Código muito longo (máx. ${PRODUCT_CODE_MAX})`)
+  .regex(/^\S*$/, "O código não pode ter espaços")
+  .optional()
+  .transform((v) => (v ? normalizeProductCode(v) : undefined));
+
 export const productFieldsSchema = z.object({
+  code: productCode,
   name: z.string().trim().min(2, "Informe o nome do produto").max(120, "Nome muito longo (máx. 120)"),
   category: z.enum(PRODUCT_CATEGORIES, { message: "Categoria inválida" }),
   description: optionalText(500),

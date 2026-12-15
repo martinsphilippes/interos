@@ -830,6 +830,7 @@ export const OPERACAO = {
           verb: "editar",
           rule: { any: [{ manager: true }, { role: ["admin", "diretoria"] }, { department: "administrativo" }] },
           guards: ["src/server/stock/actions.ts#saveStockItemAction"],
+          checkedIn: ["src/server/products/import-actions.ts#previewProductImportAction?a planilha cadastra ou altera itens de estoque", "src/server/products/import-actions.ts#applyProductImportAction?a planilha cadastra ou altera itens de estoque"],
         },
         {
           key: "operacao.estoque.entrada.registrar",
