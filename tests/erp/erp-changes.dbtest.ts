@@ -145,9 +145,11 @@ describe("edição concorrente", () => {
   it("ao mesmo tempo: só um passa; o outro é recusado sem gravar alteração", async () => {
     const base = (await licenseOf(CLIENT_A))!.issuedVersion;
     const before = (await listClientChanges(CLIENT_A)).length;
+    // Qualquer um dos dois pode passar: nenhuma das duas unidades é pedida pelos testes seguintes (com 05.19 aqui, o
+    // teste da resposta perdida, que liga 05.19, falhava sempre que este envio ganhava a corrida).
     const results = await Promise.allSettled([
       submitLicenseChange({ clientId: CLIENT_A, draft: [{ code: "05.08", state: "active" }], baseVersion: base, reason: "Simultâneo 1", actor: ANA, canApprove: false }),
-      submitLicenseChange({ clientId: CLIENT_A, draft: [{ code: "05.19", state: "active" }], baseVersion: base, reason: "Simultâneo 2", actor: BRUNO, canApprove: false }),
+      submitLicenseChange({ clientId: CLIENT_A, draft: [{ code: "01.02", state: "active" }], baseVersion: base, reason: "Simultâneo 2", actor: BRUNO, canApprove: false }),
     ]);
     expect(results.filter((r) => r.status === "fulfilled")).toHaveLength(1);
     const rejected = results.find((r) => r.status === "rejected") as PromiseRejectedResult;
@@ -390,9 +392,9 @@ describe("exibição do desligado (fase A)", () => {
   it("revisão: unidade ligada só no ERP — qualquer envio a desligaria: aparece na revisão e pede aprovação", async () => {
     const a = erp.companies.get(COMPANY_A)!;
     const record = (await licenseOf(CLIENT_A))!;
-    const contracted = new Set(record.current!.items.filter((i) => i.state === "active").map((i) => i.code));
-    const spare = Object.entries(RUNTIME_KEYS).filter(([unit, key]) => !contracted.has(unit) && a.modules.get(key) !== "enabled");
-    const [[unit1, key1], [, key2]] = spare;
+    // Unidade livre = fora do contrato e desligada no ERP, sem encerramento em curso (desligada de novo, ela voltaria a
+    // encerrar, não a desligar).
+    const [[unit1, key1], [, key2]] = await spareUnits(CLIENT_A, COMPANY_A);
     const prev2 = a.modules.get(key2);
     a.modules.set(key1, "enabled"); // alguém ligou direto no ERP
     const display = { units: [{ code: "05.04", display: "locked" as const }] };

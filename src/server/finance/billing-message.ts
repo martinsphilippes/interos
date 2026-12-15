@@ -7,12 +7,16 @@ import "server-only";
  * (`opportunity.billingData.email`, só para e-mail) → contato principal → cadastro do cliente.
  * Variáveis dos textos da régua: {cliente} {contato} {valor} {vencimento} {parcela} {linhaDigitavel} {linkBoleto}
  * {linkPortal} — `{linkPortal}` (etapa 6B, D31) vira "Portal do cliente: <link>" com um link NOVO do portal (30 dias)
- * gerado no envio (`sendBillingMessage`); sem envio possível ou sem link, fica vazio.
+ * gerado no envio (`sendBillingMessage`); sem envio possível ou sem link, fica vazio. `{linkBoleto}` vira
+ * "Boleto (PDF): <link>": o PDF anexado ao boleto registrado à mão; no boleto emitido pelo INTEROS (Bradesco 2b-2d-2b),
+ * o PDF no portal do cliente, com um link novo do portal gerado no envio como o `{linkPortal}` (o mesmo link serve aos
+ * dois); senão o link de pagamento do provedor; sem nada disso, fica vazio.
  */
 import { getById, list } from "@/server/db";
 import { formatCurrency, formatDate } from "@/lib/format";
 import { COLLECTIONS, type Billing, type Client, type Contact, type Contract, type Opportunity } from "@/domain/types";
-import { portalLinkLine } from "@/domain/portal";
+import { PORTAL_BOLETO_REF_PATTERN, portalLinkLine } from "@/domain/portal";
+import { hasPrintableBoleto } from "@/domain/boleto-print";
 
 export const BILLING_TYPE_LABEL: Record<Billing["type"], string> = { setup: "Adesão", mensalidade: "Mensalidade", hardware: "Hardware", servico: "Serviço" };
 
@@ -69,25 +73,55 @@ export function buildBillingMessageContext(input: { billing: Billing; contract: 
   };
 }
 
-/** Linhas com os dados do boleto/PIX registrados (vazio quando não há boleto). */
-export function boletoLines(b: Pick<Billing, "boleto" | "pix" | "paymentUrl">): string[] {
+/** O que as linhas do boleto leem da cobrança. */
+type BoletoSource = Pick<Billing, "boleto" | "pix" | "paymentUrl"> & Partial<Pick<Billing, "status" | "provider" | "externalId" | "emissionProblems">>;
+
+/**
+ * Nosso número do boleto emitido pelo INTEROS cujo PDF vai às mensagens pelo portal do cliente (Bradesco 2b-2d-2b):
+ * a mesma regra do «Abrir boleto (PDF)» do portal — boleto do banco em aberto, fora do "a conferir" e sem PDF anexado
+ * (o anexado vence).
+ */
+export function generatedBoletoRef(b: BoletoSource): string | undefined {
+  const ref = b.boleto?.nossoNumero;
+  return !b.boleto?.pdfUrl && ref && PORTAL_BOLETO_REF_PATTERN.test(ref) && hasPrintableBoleto(b) ? ref : undefined;
+}
+
+/**
+ * Linha do link do boleto numa mensagem ("" sem link): o PDF anexado ao boleto; o PDF do boleto emitido pelo INTEROS,
+ * no portal (`generatedUrl`, gerado no envio); o link de pagamento do provedor.
+ */
+export function boletoLinkLine(b: BoletoSource, generatedUrl?: string | null): string {
+  if (b.boleto?.pdfUrl) return `Boleto (PDF): ${b.boleto.pdfUrl}\n`;
+  if (generatedUrl && generatedBoletoRef(b)) return `Boleto (PDF): ${generatedUrl}\n`;
+  if (b.paymentUrl) return `Link de pagamento: ${b.paymentUrl}\n`;
+  return "";
+}
+
+/**
+ * Linhas com os dados do boleto/PIX registrados (vazio quando não há boleto). `linkMarker`: no boleto emitido pelo
+ * INTEROS, a linha do PDF sai como `{linkBoleto}`, trocado no envio pelo link do portal (o texto vai à tela antes).
+ */
+export function boletoLines(b: BoletoSource, options: { linkMarker?: boolean } = {}): string[] {
   const lines: string[] = [];
   if (b.boleto?.linhaDigitavel) lines.push(`Linha digitável: ${b.boleto.linhaDigitavel}`);
-  if (b.boleto?.pdfUrl) lines.push(`Boleto (PDF): ${b.boleto.pdfUrl}`);
-  else if (b.paymentUrl) lines.push(`Link de pagamento: ${b.paymentUrl}`);
+  const link = options.linkMarker && generatedBoletoRef(b) ? "{linkBoleto}" : boletoLinkLine(b).trim();
+  if (link) lines.push(link);
   if (b.pix?.copiaECola) lines.push(`PIX copia e cola: ${b.pix.copiaECola}`);
   return lines;
 }
 
-export function hasBoletoData(b: Pick<Billing, "boleto" | "pix" | "paymentUrl">): boolean {
+export function hasBoletoData(b: BoletoSource): boolean {
   return boletoLines(b).length > 0;
 }
 
-/** Texto padrão da cobrança manual (o mesmo de antes; com `includeBoleto` acrescenta os dados registrados). */
+/**
+ * Texto padrão da cobrança manual (o mesmo de antes; com `includeBoleto` acrescenta os dados registrados e, no boleto
+ * emitido pelo INTEROS, o `{linkBoleto}` do PDF).
+ */
 export function defaultBillingMessage(ctx: Pick<BillingMessageContext, "billing" | "contactName" | "client">, options: { includeBoleto?: boolean; secondCopy?: boolean } = {}): string {
   const { billing } = ctx;
   const first = ctx.contactName !== ctx.client.tradeName ? `, ${ctx.contactName.split(" ")[0]}` : "";
-  const lines = boletoLines(billing);
+  const lines = boletoLines(billing, { linkMarker: true });
   if (options.includeBoleto && lines.length > 0) {
     return [
       `Olá${first}! ${options.secondCopy ? "Segue a 2ª via do boleto" : "Segue o boleto"} da Intercert: ${billingLabel(billing).toLowerCase()} de ${formatCurrency(billing.amount)} com vencimento em ${formatDate(billing.dueDate)}.`,
@@ -106,12 +140,10 @@ export function billingEmailSubject(ctx: Pick<BillingMessageContext, "billing" |
 export { fillPortalLink, portalLinkLine } from "@/domain/portal";
 
 /**
- * Substitui as variáveis do texto de um marco da régua. Placeholder desconhecido fica vazio. `{linkPortal}`: sem
- * `options.linkPortal` o marcador é PRESERVADO para `sendBillingMessage` gerar o link no envio (um link novo por
- * mensagem); com `linkPortal: ""` (tarefa/notificação interna) some; com uma URL vira "Portal do cliente: <url>".
+ * Valores das variáveis de mensagem para a cobrança (modelos do WhatsApp): sem rótulos, só o dado. `linkBoleto`: o
+ * link do PDF do boleto emitido pelo INTEROS, gerado no envio (o PDF anexado ao boleto vence).
  */
-/** Valores das variáveis de mensagem para a cobrança (modelos do WhatsApp): sem rótulos, só o dado. */
-export function billingTemplateValues(ctx: Pick<BillingMessageContext, "billing" | "client" | "contactName">): Record<string, string> {
+export function billingTemplateValues(ctx: Pick<BillingMessageContext, "billing" | "client" | "contactName">, options: { linkBoleto?: string } = {}): Record<string, string> {
   const b = ctx.billing;
   return {
     cliente: ctx.client.tradeName,
@@ -120,11 +152,18 @@ export function billingTemplateValues(ctx: Pick<BillingMessageContext, "billing"
     vencimento: formatDate(b.dueDate),
     parcela: billingLabel(b).toLowerCase(),
     linhaDigitavel: b.boleto?.linhaDigitavel ?? "",
-    linkBoleto: b.boleto?.pdfUrl ?? b.paymentUrl ?? "",
+    linkBoleto: b.boleto?.pdfUrl || (generatedBoletoRef(b) ? options.linkBoleto : undefined) || b.paymentUrl || "",
   };
 }
 
-export function renderBillingTemplate(template: string, ctx: Pick<BillingMessageContext, "billing" | "client" | "contactName">, options: { linkPortal?: string } = {}): string {
+/**
+ * Substitui as variáveis do texto de um marco da régua. Placeholder desconhecido fica vazio. `{linkPortal}`: sem
+ * `options.linkPortal` o marcador é PRESERVADO para `sendBillingMessage` gerar o link no envio (um link novo por
+ * mensagem); com `linkPortal: ""` (tarefa/notificação interna) some; com uma URL vira "Portal do cliente: <url>".
+ * `{linkBoleto}` do boleto emitido pelo INTEROS: a mesma regra com `options.linkBoleto` (o link do PDF no portal); nos
+ * outros boletos vira aqui mesmo a linha do PDF anexado ou do link de pagamento.
+ */
+export function renderBillingTemplate(template: string, ctx: Pick<BillingMessageContext, "billing" | "client" | "contactName">, options: { linkPortal?: string; linkBoleto?: string } = {}): string {
   const b = ctx.billing;
   const vars: Record<string, string> = {
     cliente: ctx.client.tradeName,
@@ -133,7 +172,8 @@ export function renderBillingTemplate(template: string, ctx: Pick<BillingMessage
     vencimento: formatDate(b.dueDate),
     parcela: billingLabel(b).toLowerCase(),
     linhaDigitavel: b.boleto?.linhaDigitavel ? `Linha digitável: ${b.boleto.linhaDigitavel}\n` : "",
-    linkBoleto: b.boleto?.pdfUrl ? `Boleto: ${b.boleto.pdfUrl}\n` : b.paymentUrl ? `Link de pagamento: ${b.paymentUrl}\n` : "",
+    // Boleto emitido pelo INTEROS (2b-2d-2b): preservado para o envio gerar o link do PDF no portal.
+    linkBoleto: options.linkBoleto === undefined && generatedBoletoRef(b) ? "{linkBoleto}" : boletoLinkLine(b, options.linkBoleto),
     // Portal do cliente (D31): preservado para o envio gerar o link, ou resolvido aqui quando informado.
     linkPortal: options.linkPortal === undefined ? "{linkPortal}" : portalLinkLine(options.linkPortal),
   };

@@ -1,0 +1,246 @@
+/**
+ * Módulo ligado no ERP → contrato e cobrança (etapa 2b da seção 22.1 de docs/central-de-produtos.md), no banco
+ * (npm run test:db) e contra o ERP simulado:
+ * - módulo cobrado: aditivo aplicado na hora (o cliente assina depois), item novo com a origem do módulo e o início para
+ *   as comissões, mensalidade em aberto refeita com o novo valor e implantação cobrada à parte, uma vez;
+ * - a assinatura registrada depois mantém o aditivo aplicado; a mesma alteração não gera outro aditivo;
+ * - licença inicial, cortesia e cliente sem contrato não mexem no contrato;
+ * - outro aditivo em andamento e módulo cobrado desligado viram tarefa do Financeiro.
+ *
+ * Isolamento: clientes, contratos, cobranças, aditivos, fichas comerciais, tarefas e eventos com prefixo próprio,
+ * apagados no fim.
+ */
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { docdb } from "@/server/docdb";
+import { create, getById, list } from "@/server/db";
+import { dateKey } from "@/lib/format";
+import { COLLECTIONS, type Billing, type Client, type Contract, type ContractAmendment, type Task } from "@/domain/types";
+import type { ErpChangeRequest, ErpLicenseRecord } from "@/domain/erp/types";
+import type { PriceVersion } from "@/domain/products/commercial";
+import { setErpFetch } from "@/server/erp/http";
+import { importErpCatalog, resetCatalogCache } from "@/server/erp/catalog-store";
+import { linkClientToErp } from "@/server/erp/links";
+import { getChange, submitLicenseChange } from "@/server/erp/changes";
+import { syncContractForErpChange } from "@/server/erp/contract-sync";
+import { applyAmendment, cancelAmendment, createAmendment, registerAmendmentSignature } from "@/server/finance/amendments";
+import { erpRefKey } from "@/domain/erp/contract-items";
+import { billingDocId } from "@/server/finance/billing";
+import { createFakeErp, type FakeErp } from "./fake-erp";
+
+const RUN = `ecs${Date.now().toString(36)}`;
+const CLIENT_D = `${RUN}_d`;
+const CLIENT_E = `${RUN}_e`;
+const CLIENTS = [CLIENT_D, CLIENT_E];
+const COMPANY_D = `${RUN}companyD`;
+const COMPANY_E = `${RUN}companyE`;
+const CONTRACT_D = `${RUN}_ctd`;
+const ERP_PRODUCT = `${RUN}_erp`;
+const ANA = { id: `${RUN}_ana`, name: "Ana Suporte" };
+const SIGNER = { name: "Carla Cliente", email: `carla.${RUN}@cliente-teste.com.br`, role: "Sócia" };
+// Fichas comerciais (id = código da unidade): cotações com implantação, notas de entrada sem; etiquetas sem ficha.
+const PRICED = { "05.06": { name: "Cotações (teste)", monthly: 49.9, setup: 120 }, "05.19": { name: "Notas de entrada (teste)", monthly: 30, setup: 0 } } as const;
+const BASE_UNITS = ["01.03", "01.04", "05.04", "07.01", "07.02"];
+const ENV_KEYS = ["ERP_INTERCERT_URL", "ERP_INTERCERT_AMBIENTE", "ERP_INTERCERT_TOKEN_LICENCAS", "ERP_INTERCERT_SEGREDO_ASSINATURA"] as const;
+const savedEnv: Record<string, string | undefined> = {};
+let erp: FakeErp;
+
+const TODAY = dateKey(new Date());
+const nextMonth = (() => {
+  const [y, m] = TODAY.split("-").map(Number);
+  return m === 12 ? `${y + 1}-01` : `${y}-${String(m + 1).padStart(2, "0")}`;
+})();
+const issued = async (clientId: string) => (await getById<ErpLicenseRecord>(COLLECTIONS.erpLicenses, `homologacao__${clientId}`))?.issuedVersion ?? 0;
+const amendmentsOf = (contractId: string) => list<ContractAmendment>(COLLECTIONS.contractAmendments, { where: [["contractId", "==", contractId]] });
+const financeTasks = async (clientId: string) => (await list<Task>(COLLECTIONS.tasks, { where: [["clientId", "==", clientId]] })).filter((t) => t.departmentId === "financeiro");
+const turnOn = async (clientId: string, code: string, reason: string) => submitLicenseChange({ clientId, draft: [{ code, state: "active" }], baseVersion: await issued(clientId), reason, actor: ANA, canApprove: false });
+
+function price(monthly: number, setup: number): PriceVersion {
+  return { version: 1, validFrom: "2026-01-01", validTo: null, model: "fixo", monthly, unitPrice: 0, includedQuantity: 0, unitLabel: null, tiers: [], setup, reason: "Tabela de teste", createdAt: "2026-01-01T12:00:00.000Z", createdBy: ANA } as PriceVersion;
+}
+
+beforeAll(async () => {
+  if (!process.env.DATABASE_URL) throw new Error("Defina DATABASE_URL (veja scripts/db-local.sh)");
+  for (const k of ENV_KEYS) savedEnv[k] = process.env[k];
+  process.env.ERP_INTERCERT_URL = "http://localhost:9";
+  process.env.ERP_INTERCERT_AMBIENTE = "homologacao";
+  process.env.ERP_INTERCERT_TOKEN_LICENCAS = "token-de-teste";
+  process.env.ERP_INTERCERT_SEGREDO_ASSINATURA = "segredo-de-teste-com-mais-de-32-caracteres!";
+  erp = createFakeErp();
+  setErpFetch(erp.fetch);
+  resetCatalogCache();
+  await importErpCatalog(null);
+  erp.addCompany(COMPANY_D, "Loja D", BASE_UNITS);
+  erp.addCompany(COMPANY_E, "Loja E", BASE_UNITS);
+  const sql = docdb.sql();
+  await sql`delete from interos.product_modules where id = any(${Object.keys(PRICED)})`;
+  for (const [code, p] of Object.entries(PRICED)) {
+    await create(COLLECTIONS.productModules, { code, name: p.name, summary: null, status: "a_venda", segments: [], requiresCommercial: [], notes: null, prices: [price(p.monthly, p.setup)], updatedBy: ANA } as never, code);
+  }
+  await create(COLLECTIONS.products, { name: `ERP Intercert ${RUN}`, category: "erp", active: true, setupPrice: 0, monthlyPrice: 0, hardwarePrice: 0, billingType: "recorrente", commission: { setupPct: 0, recurringPct: 0, hardwarePct: 0, recurringReleaseInstallment: 1 }, order: 99 } as never, ERP_PRODUCT);
+  for (const [id, name] of [
+    [CLIENT_D, "Loja D Teste"],
+    [CLIENT_E, "Loja E Teste"],
+  ]) {
+    await create<Client>(COLLECTIONS.clients, { legalName: name, tradeName: name, status: "ativo", address: {}, mrr: 0, tags: [] } as never, id);
+  }
+  await linkClientToErp({ clientId: CLIENT_D, environment: "homologacao", erpCompanyId: COMPANY_D, erpCompanyName: "Loja D", cnpj: null, erpKind: "varejo", method: "identificacao", actor: ANA });
+  await linkClientToErp({ clientId: CLIENT_E, environment: "homologacao", erpCompanyId: COMPANY_E, erpCompanyName: "Loja E", cnpj: null, erpKind: "varejo", method: "identificacao", actor: ANA });
+  // D: contrato liberado com o pacote do ERP (assinado pela cliente) e a mensalidade do mês que vem em aberto.
+  await create<Contract>(
+    COLLECTIONS.contracts,
+    {
+      clientId: CLIENT_D,
+      number: `CT-${RUN}`,
+      version: 1,
+      status: "liberado",
+      items: [{ productId: ERP_PRODUCT, productName: "ERP Intercert", quantity: 1, setupValue: 0, monthlyValue: 300, hardwareValue: 0, discountPct: 0, erp: { kind: "pacote", packageId: `${RUN}_pkg`, packageName: "Varejo", packageVersion: 1, units: BASE_UNITS, unitNames: BASE_UNITS } }],
+      setupTotal: 0,
+      monthlyTotal: 300,
+      hardwareTotal: 0,
+      billingDay: 10,
+      recurrence: "mensal",
+      termMonths: 12,
+      paymentMethod: "boleto",
+      signers: [{ ...SIGNER, status: "assinado" }],
+      financialStatus: "aprovado",
+      documentIds: [],
+    } as never,
+    CONTRACT_D,
+  );
+  await create<Billing>(COLLECTIONS.billing, { clientId: CLIENT_D, contractId: CONTRACT_D, type: "mensalidade", competence: nextMonth, installment: 2, amount: 300, dueDate: `${nextMonth}-10T12:00:00.000Z`, status: "aberta", method: "boleto" } as never, billingDocId(CONTRACT_D, "mensalidade", 2));
+});
+
+afterAll(async () => {
+  setErpFetch(null);
+  resetCatalogCache();
+  for (const k of ENV_KEYS) {
+    if (savedEnv[k] === undefined) delete process.env[k];
+    else process.env[k] = savedEnv[k];
+  }
+  const sql = docdb.sql();
+  await sql`delete from interos.notifications where data->>'entityId' in (select id from interos.tasks where data->>'clientId' = any(${CLIENTS}))`;
+  await sql`delete from interos.notifications where data->>'entityId' in (select id from interos.erp_change_requests where data->>'clientId' = any(${CLIENTS}))`;
+  await sql`delete from interos.tasks where data->>'clientId' = any(${CLIENTS})`;
+  await sql`delete from interos.contract_amendments where data->>'clientId' = any(${CLIENTS})`;
+  await sql`delete from interos.billing where data->>'clientId' = any(${CLIENTS})`;
+  await sql`delete from interos.documents where data->>'clientId' = any(${CLIENTS})`;
+  await sql`delete from interos.client_products where data->>'clientId' = any(${CLIENTS})`;
+  await sql`delete from interos.contracts where data->>'clientId' = any(${CLIENTS})`;
+  await sql`delete from interos.erp_change_requests where data->>'clientId' = any(${CLIENTS})`;
+  await sql`delete from interos.erp_licenses where data->>'clientId' = any(${CLIENTS})`;
+  await sql`delete from interos.erp_links where data->>'clientId' = any(${CLIENTS})`;
+  await sql`delete from interos.events where data->>'clientId' = any(${CLIENTS})`;
+  await sql`delete from interos.timeline_events where data->>'clientId' = any(${CLIENTS})`;
+  await sql`delete from interos.product_modules where id = any(${Object.keys(PRICED)})`;
+  await sql`delete from interos.products where id = ${ERP_PRODUCT}`;
+  await sql`delete from interos.clients where id = any(${CLIENTS})`;
+});
+
+describe("módulo cobrado ligado no ERP", () => {
+  it("a licença inicial não mexe no contrato (é o que a empresa já usava)", async () => {
+    const change = await turnOn(CLIENT_D, "05.02", "Primeira licença pelo INTEROS");
+    expect(change.status).toBe("aplicada");
+    expect(change.initial).toBe(true);
+    expect((await getChange(change.id))?.contractSync ?? null).toBeNull();
+    expect(await amendmentsOf(CONTRACT_D)).toHaveLength(0);
+  });
+
+  let changeId = "";
+  it("vira aditivo aplicado na hora: item do módulo, mensalidade refeita e implantação à parte", async () => {
+    const change = await turnOn(CLIENT_D, "05.06", "Cliente pediu cotações");
+    changeId = change.id;
+    expect(change.status).toBe("aplicada");
+    expect(change.contractSync).toMatchObject({ status: "aditivo", contractId: CONTRACT_D, amendmentNumber: `CT-${RUN}-A01`, monthly: 49.9, setup: 120 });
+
+    const [a] = await amendmentsOf(CONTRACT_D);
+    expect(a).toMatchObject({ status: "aplicado", source: "erp", erpChangeId: change.id, appliedBeforeSignature: true, requiresSignature: true, effectiveFrom: TODAY, kind: "itens" });
+    expect(a.documentHash).toMatch(/^sha256:/);
+    expect(a.signers?.map((s) => s.status)).toEqual(["pendente"]);
+
+    const contract = (await getById<Contract>(COLLECTIONS.contracts, CONTRACT_D))!;
+    expect(contract.version).toBe(2);
+    expect([contract.monthlyTotal, contract.setupTotal]).toEqual([349.9, 120]);
+    expect(contract.items).toHaveLength(2);
+    // O pacote continua com a sua origem e sem início por aditivo; o módulo entra com a origem e o início.
+    expect(contract.items[0].erp?.kind).toBe("pacote");
+    expect(contract.items[0].since).toBeUndefined();
+    expect(contract.items[1]).toMatchObject({ productId: ERP_PRODUCT, productName: `ERP Intercert ${RUN} — módulo Cotações (teste)`, quantity: 1, monthlyValue: 49.9, setupValue: 120, erp: { kind: "modulo", unit: "05.06", unitName: "Cotações (teste)", priceVersion: 1, changeId: change.id } });
+    expect(contract.items[1].since).toMatchObject({ amendmentId: a.id, installment: 2 });
+
+    const billings = await list<Billing>(COLLECTIONS.billing, { where: [["contractId", "==", CONTRACT_D]] });
+    expect(billings.find((b) => b.id === billingDocId(CONTRACT_D, "mensalidade", 2))?.status).toBe("cancelada");
+    expect(billings.filter((b) => b.type === "mensalidade" && b.status === "aberta").map((b) => [b.installment, b.amount])).toEqual([[2, 349.9]]);
+    expect(billings.filter((b) => b.type === "setup" && b.status === "aberta").map((b) => b.amount)).toEqual([120]);
+  });
+
+  it("a mesma alteração não gera outro aditivo", async () => {
+    expect(await syncContractForErpChange(changeId)).toBeNull();
+    expect(await amendmentsOf(CONTRACT_D)).toHaveLength(1);
+  });
+
+  it("a assinatura registrada depois mantém o aditivo aplicado", async () => {
+    const [a] = await amendmentsOf(CONTRACT_D);
+    const r = await registerAmendmentSignature({ amendmentId: a.id, email: SIGNER.email, signedAt: TODAY, description: "Termo assinado e devolvido por e-mail" }, ANA);
+    expect(r.allSigned).toBe(true);
+    expect(r.amendment.status).toBe("aplicado");
+    const saved = (await getById<ContractAmendment>(COLLECTIONS.contractAmendments, a.id))!;
+    expect(saved.status).toBe("aplicado");
+    expect(saved.signedAt).toBeTruthy();
+    await expect(registerAmendmentSignature({ amendmentId: a.id, email: SIGNER.email, signedAt: TODAY, description: "Registro repetido do termo" }, ANA)).rejects.toThrow("não espera assinatura");
+  });
+
+  it("item sem preço liga como cortesia: sem aditivo", async () => {
+    const change = await turnOn(CLIENT_D, "05.08", "Etiquetas como cortesia");
+    expect(change.contractSync).toMatchObject({ status: "sem_cobranca", message: "Nada a cobrar: 1 sem preço (cortesia)." });
+    expect(await amendmentsOf(CONTRACT_D)).toHaveLength(1);
+  });
+
+  it("com outro aditivo em andamento, fica com o Financeiro (tarefa com o valor)", async () => {
+    const draft = await createAmendment({ contractId: CONTRACT_D, effectiveFrom: TODAY, reason: "Troca do dia de vencimento", conditions: { billingDay: 15 } }, ANA);
+    const change = await turnOn(CLIENT_D, "05.19", "Notas de entrada");
+    expect(change.contractSync).toMatchObject({ status: "manual", amendmentId: null });
+    const tasks = await financeTasks(CLIENT_D);
+    const task = tasks.find((t) => t.title.startsWith("Incluir no contrato o módulo ligado no ERP"));
+    expect(task?.description).toContain(draft.number);
+    // formatCurrency separa «R$» do valor com espaço não separável
+    expect(task?.description).toMatch(/R\$\s30,00\/mês/);
+    expect(await amendmentsOf(CONTRACT_D)).toHaveLength(2);
+    await cancelAmendment(draft.id, "Teste: cancelar o rascunho", ANA);
+  });
+
+  it("aditivo do Financeiro depois: cada item mantém a sua origem do ERP e o módulo, o início por aditivo", async () => {
+    const before = (await getById<Contract>(COLLECTIONS.contracts, CONTRACT_D))!;
+    const since = before.items[1].since;
+    // Tela nova: as linhas levam a chave da origem (aqui fora de ordem) e o pacote sobe para R$ 320,00.
+    const rows = [...before.items].reverse().map((i) => ({ productId: i.productId, productName: i.productName, quantity: i.quantity, setupValue: i.setupValue, monthlyValue: i.erp?.kind === "pacote" ? 320 : i.monthlyValue, hardwareValue: i.hardwareValue, discountPct: i.discountPct, erpKey: erpRefKey(i.erp) }));
+    const a = await createAmendment({ contractId: CONTRACT_D, effectiveFrom: TODAY, reason: "Reajuste combinado do pacote", requiresSignature: false, items: rows }, ANA);
+    await applyAmendment(a.id, ANA);
+    const after = (await getById<Contract>(COLLECTIONS.contracts, CONTRACT_D))!;
+    const pkg = after.items.find((i) => i.erp?.kind === "pacote");
+    const mod = after.items.find((i) => i.erp?.kind === "modulo");
+    expect(pkg).toMatchObject({ monthlyValue: 320 });
+    expect(pkg?.since).toBeUndefined();
+    expect(mod).toMatchObject({ monthlyValue: 49.9, erp: { unit: "05.06" } });
+    expect(mod?.since).toEqual(since);
+  });
+
+  it("módulo cobrado à parte desligado no ERP: tarefa para o Financeiro tirar do contrato", async () => {
+    const change = await submitLicenseChange({ clientId: CLIENT_D, draft: [{ code: "05.06", state: "inactive" }], baseVersion: await issued(CLIENT_D), reason: "Cliente não usa mais cotações", actor: ANA, canApprove: true });
+    expect(change.status).toBe("aplicada");
+    expect(change.contractSync?.status).toBe("sem_cobranca");
+    const task = (await financeTasks(CLIENT_D)).find((t) => t.title.startsWith("Tirar do contrato o módulo desligado no ERP"));
+    expect(task?.description).toContain("05.06");
+    expect(task?.processId).toBe(CONTRACT_D);
+  });
+});
+
+describe("cliente sem contrato", () => {
+  it("liga sem cobrança e registra o motivo (sem tarefa)", async () => {
+    await turnOn(CLIENT_E, "05.02", "Primeira licença pelo INTEROS");
+    const change = await turnOn(CLIENT_E, "05.06", "Cotações para teste");
+    expect(change.contractSync).toMatchObject({ status: "sem_contrato", message: "Cliente sem contrato valendo: ligou sem cobrança." });
+    const stored = (await getById<ErpChangeRequest>(COLLECTIONS.erpChangeRequests, change.id))!;
+    expect(stored.contractSync?.status).toBe("sem_contrato");
+    expect(await financeTasks(CLIENT_E)).toHaveLength(0);
+  });
+});

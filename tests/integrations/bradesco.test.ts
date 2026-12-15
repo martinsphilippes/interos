@@ -24,7 +24,7 @@ import {
   type BankConnectionTest,
 } from "@/domain/banking";
 import type { BankCollectionSettings, BankIssueTest } from "@/domain/bradesco-cobranca";
-import { certificateFromText, generateSelfSignedCertificate, MAX_CERTIFICATE_BYTES, mtlsOptions, readCertificate } from "@/server/integrations/bradesco/certificate";
+import { certificateFromText, certificateSerialHex, generateSelfSignedCertificate, MAX_CERTIFICATE_BYTES, mtlsOptions, readCertificate } from "@/server/integrations/bradesco/certificate";
 import { BRADESCO_BASE_URL, BRADESCO_TOKEN_PATH, BradescoError, explainNetworkError, explainTokenError, requestBradescoToken, tokenStillValid } from "@/server/integrations/bradesco/client";
 import { makeCert, makeLegacyPfx, makePfx } from "./cert-fixtures";
 
@@ -129,7 +129,10 @@ describe("o que falta para ligar o Bradesco", () => {
     expect(item("homologacao")).toMatchObject({ status: "ok", detail: expect.stringContaining("dados de teste") });
     expect(item("producao").status).toBe("pendente");
     const contract: BankCollectionSettings = { beneficiaryDocument: "33416079000195", agency: "0386", account: "0041000", wallet: 9, species: 4, finePct: 2, interestMonthPct: 1, chargesFromDays: 1, writeOffDays: 0, updatedAt: "", updatedById: "", updatedByName: "" };
-    expect(item("producao", contract)).toMatchObject({ status: "ok", detail: "Agência 0386 · conta 0041000 · carteira 09." });
+    // Dados salvos antes da 2b-2d, sem a razão social e o endereço do beneficiário (saem no PDF do boleto): atenção.
+    expect(item("producao", contract)).toMatchObject({ status: "atencao", detail: expect.stringContaining("Falta a razão social e o endereço do beneficiário") });
+    const complete = { ...contract, beneficiaryName: "Empresa Teste Ltda", beneficiaryAddress: "Rua Exemplo, 100, Centro, Juazeiro do Norte/CE, CEP 63010-000" };
+    expect(item("producao", complete)).toMatchObject({ status: "ok", detail: "Empresa Teste Ltda · agência 0386 · conta 0041000 · carteira 09." });
   });
 
   it("emissão: boleto de teste registrado mostra o nosso número; recusado pede atenção com o motivo do banco", () => {
@@ -187,6 +190,20 @@ describe("regras do Bradesco para o certificado (manual mTLS v1.0.0)", () => {
     const at = der.indexOf(Buffer.from("INTERCERT COMERCIO"));
     expect(der[at - 2]).toBe(0x0c); // UTF8String
     expect([...der.subarray(at, at + 62)].every((b) => b < 0x80)).toBe(true);
+  });
+
+  it("número de série do certificado gerado: 16 bytes, positivo e sem zero à esquerda, inclusive quando o sorteio começa com 0x00", () => {
+    // Antes, o 1º byte sorteado 0x00 (1 vez em 256) gerava um certificado que o OpenSSL recusava ("illegal padding").
+    const worst = [Buffer.alloc(16, 0), Buffer.from("006d37e18842e332c2324bd92fd12399", "hex"), Buffer.from("80".padEnd(32, "0"), "hex"), Buffer.alloc(16, 0xff)];
+    for (const bytes of worst) {
+      const hex = certificateSerialHex(bytes);
+      expect(hex).toMatch(/^[0-7][0-9a-f]{31}$/);
+      expect(hex.startsWith("00")).toBe(false);
+      const g = generateSelfSignedCertificate({ commonName: companyCommonName("Intercert Tecnologia Ltda", "11222333000181"), organization: "Intercert Tecnologia Ltda", months: 12, now: NOW, serialBytes: bytes });
+      expect(new X509Certificate(g.cert).serialNumber.toLowerCase()).toBe(hex);
+      expect(() => readCertificate({ kind: "pem", cert: Buffer.from(g.cert), key: Buffer.from(g.key) }, NOW, "gerado")).not.toThrow();
+    }
+    expect(() => certificateSerialHex(Buffer.alloc(15))).toThrow();
   });
 
   it("certificado de homologação gerado pelo INTEROS: autoassinado, uso de cliente TLS, CN com CNPJ, aceito pelo leitor", () => {

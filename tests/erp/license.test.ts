@@ -6,7 +6,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { catalogDiff, indexCatalog, normalizeCatalog } from "@/domain/erp/catalog";
-import { buildSnapshot, deactivations, describeDisplayChange, displayDivergences, erpOnlyDisables, hasDisplayWork, isOnState, planDisplayChanges, planLicenseChanges, type ErpLicenseItem, type PlannedChange } from "@/domain/erp/license";
+import { buildSnapshot, contractItemsAt, contractStateAt, deactivations, describeDisplayChange, displayDivergences, erpOnlyDisables, hasDisplayWork, isOnAt, isOnState, planDisplayChanges, planLicenseChanges, snapshotHistoryEntry, type ErpLicenseItem, type PlannedChange } from "@/domain/erp/license";
 
 const index = indexCatalog(normalizeCatalog(JSON.parse(readFileSync(new URL("./fixtures/catalogo-v2-recorte.json", import.meta.url), "utf8"))));
 const NOW = new Date("2026-11-26T12:00:00.000Z");
@@ -87,6 +87,96 @@ describe("planLicenseChanges", () => {
       ["05.04", "sem_mudanca"],
     ]);
     expect(plan.changes.find((c) => c.code === "07.01")).toMatchObject({ to: "trial", until: FUTURE });
+  });
+});
+
+// Rodada final com o ERP (D = 13/12): desligamento agendado para 14/12 00:00 e teste até o fim de 14/12, em Brasília.
+// Depois da data, o Interos tratava o item como antes (botão ligado, contado como contratado, dependência ignorada).
+describe("datas do contrato que já chegaram", () => {
+  const offAt = "2026-12-14T03:00:00.000Z";
+  const trialUntil = "2026-12-15T02:59:59.000Z";
+  const dayBefore = new Date("2026-12-13T12:00:00.000Z");
+  const d1 = new Date("2026-12-14T08:35:00.000Z");
+  const d2 = new Date("2026-12-15T03:02:00.000Z");
+  const scheduledOff = (code: string): ErpLicenseItem => ({ code, state: "suspension_scheduled", effectiveAt: offAt });
+
+  it("a data que já chegou vale como o ERP aplica; antes dela, nada muda", () => {
+    expect(contractStateAt(scheduledOff("05.04"), dayBefore)).toBe("suspension_scheduled");
+    expect(contractStateAt(scheduledOff("05.04"), new Date(offAt))).toBe("inactive");
+    expect(contractStateAt(scheduledOff("05.04"), d1)).toBe("inactive");
+    expect(contractStateAt({ state: "activation_scheduled", effectiveAt: offAt }, dayBefore)).toBe("activation_scheduled");
+    expect(contractStateAt({ state: "activation_scheduled", effectiveAt: offAt }, d1)).toBe("active");
+    expect(contractStateAt({ state: "trial", until: trialUntil }, new Date(trialUntil))).toBe("trial");
+    expect(contractStateAt({ state: "trial", until: trialUntil }, d2)).toBe("expired");
+    expect(contractStateAt({ state: "trial", until: null }, d2)).toBe("trial");
+    expect(contractStateAt({ state: "active" }, d2)).toBe("active");
+    expect(contractStateAt(null, d2)).toBeNull();
+    expect([isOnAt(scheduledOff("05.04"), dayBefore), isOnAt(scheduledOff("05.04"), d1)]).toEqual([true, false]);
+    expect([isOnAt({ state: "trial", until: trialUntil }, d1), isOnAt({ state: "trial", until: trialUntil }, d2)]).toEqual([true, false]);
+  });
+
+  it("para a tela, o item que a data mudou perde a data de agendamento e guarda desde quando", () => {
+    const items = contractItemsAt([scheduledOff("07.01"), { code: "07.02", state: "trial", until: trialUntil }, { code: "01.04", state: "active" }], d2);
+    expect(items).toEqual([
+      { code: "07.01", state: "inactive", until: null, effectiveAt: null, since: offAt },
+      { code: "07.02", state: "expired", until: null, effectiveAt: null, since: trialUntil },
+      { code: "01.04", state: "active" },
+    ]);
+  });
+
+  it("religar depois do desligamento vencido: o antes é desligado e a mudança passa", () => {
+    const plan = planLicenseChanges(index, [...on("01.03", "01.04"), scheduledOff("05.04")], [{ code: "05.04", state: "active" }], d1);
+    expect(plan.errors).toEqual([]);
+    expect(plan.changes).toEqual([{ code: "05.04", from: "inactive", to: "active", until: null, effectiveAt: null, origin: "pedido" }]);
+    expect(plan.items.find((i) => i.code === "05.04")).toEqual({ code: "05.04", state: "active", until: null, effectiveAt: null });
+  });
+
+  it("ligar quem depende de unidade desligada na data inclui a dependência de novo (o ERP recusaria sem ela)", () => {
+    const plan = planLicenseChanges(index, [...on("01.03", "01.04"), scheduledOff("05.04")], [{ code: "05.02", state: "active" }], d1);
+    expect(plan.errors).toEqual([]);
+    expect(plan.changes.map((c) => [c.code, c.from, c.to, c.origin])).toEqual([
+      ["05.02", null, "active", "pedido"],
+      ["05.04", "inactive", "active", "dependencia"],
+    ]);
+  });
+
+  it("agendar a ativação do que já desligou na data é permitido; desligar de novo não é mudança nem desligamento", () => {
+    const current = [...on("01.03", "01.04"), scheduledOff("05.04")];
+    const scheduled = planLicenseChanges(index, current, [{ code: "05.04", state: "activation_scheduled", effectiveAt: "2026-12-20T03:00:00.000Z" }], d1);
+    expect(scheduled.errors).toEqual([]);
+    expect(scheduled.changes.map((c) => [c.code, c.from, c.to])).toEqual([["05.04", "inactive", "activation_scheduled"]]);
+    const off = planLicenseChanges(index, current, [{ code: "05.04", state: "inactive" }], d1);
+    expect([off.changes, off.warnings.map((w) => w.reason)]).toEqual([[], ["sem_mudanca"]]);
+    expect(deactivations(planLicenseChanges(index, current, [{ code: "05.04", state: "suspended" }], d1))).toEqual([]);
+  });
+
+  it("teste vencido: ligar é contratar, e o antes é expirado", () => {
+    const current = [...on("01.03"), { code: "01.04", state: "trial", until: trialUntil } as ErpLicenseItem];
+    expect(planLicenseChanges(index, current, [{ code: "01.04", state: "active" }], d1).changes.map((c) => [c.code, c.from, c.to])).toEqual([["01.04", "trial", "active"]]);
+    const plan = planLicenseChanges(index, current, [{ code: "01.04", state: "active" }], d2);
+    expect(plan.errors).toEqual([]);
+    expect(plan.changes.map((c) => [c.code, c.from, c.to])).toEqual([["01.04", "expired", "active"]]);
+  });
+
+  it("o lote que não toca o item com data vencida o leva como foi contratado (o ERP decide pelo instante e mantém a carência)", () => {
+    const current = [...on("01.03", "01.04"), scheduledOff("05.04"), { code: "07.02", state: "trial", until: trialUntil } as ErpLicenseItem];
+    const plan = planLicenseChanges(index, current, [{ code: "01.03", state: "inactive" }], d2);
+    expect(plan.errors).toEqual([]);
+    expect(plan.changes.map((c) => [c.code, c.from, c.to])).toEqual([["01.03", "active", "inactive"]]);
+    expect(plan.items.find((i) => i.code === "05.04")).toEqual(scheduledOff("05.04"));
+    expect(plan.items.find((i) => i.code === "07.02")).toEqual({ code: "07.02", state: "trial", until: trialUntil });
+  });
+
+  it("ligar quem exige uma unidade com o teste vencido contrata a unidade junto", () => {
+    const current = [...on("01.04"), { code: "07.02", state: "trial", until: trialUntil } as ErpLicenseItem];
+    const plan = planLicenseChanges(index, current, [{ code: "07.01", state: "active" }], d2);
+    expect(plan.errors).toEqual([]);
+    expect(plan.changes.map((c) => [c.code, c.from, c.to, c.origin])).toEqual([
+      ["07.01", null, "active", "pedido"],
+      ["07.02", "expired", "active", "dependencia"],
+    ]);
+    // antes do fim do teste, a unidade em teste já atende a dependência
+    expect(planLicenseChanges(index, current, [{ code: "07.01", state: "active" }], d1).changes.map((c) => c.code)).toEqual(["07.01"]);
   });
 });
 
@@ -274,5 +364,22 @@ describe("dependências \"basta um\" (requiredAnyOf do catálogo v2)", () => {
     const both = planLicenseChanges(anyIndex, on("01.03", "01.04", "05.04", "05.06", "05.08"), [{ code: "05.06", state: "inactive" }], NOW);
     expect(both.changes.find((c) => c.code === "05.08")).toBeUndefined();
     expect(both.items.find((i) => i.code === "05.08")?.state).toBe("active");
+  });
+});
+
+describe("snapshotHistoryEntry (histórico de licença do ERP)", () => {
+  it("confirma o envio pela linha do retrato, nunca pela transição automática da mesma versão", () => {
+    // Ordem do ERP: mais recente primeiro. A transição do D+1 repete a versão aplicada, sem evento nem recusados.
+    const history = [
+      { kind: "transition", licenseVersion: 2, status: "applied", source: "local", eventId: null, at: "2026-12-13T08:47:00Z" },
+      { kind: "snapshot", licenseVersion: 2, status: "applied", source: "interos", eventId: "chg_2", at: "2026-12-12T15:00:00Z", rejectedItems: [{ code: "07.09", message: "Depende de homologação" }] },
+      { licenseVersion: 1, status: "applied", eventId: "chg_1", at: "2026-12-12T14:00:00Z" },
+    ];
+    expect(snapshotHistoryEntry(history, 2)).toMatchObject({ kind: "snapshot", eventId: "chg_2", rejectedItems: [{ code: "07.09" }] });
+    // Linha sem kind (ERP anterior a 12/12) continua valendo.
+    expect(snapshotHistoryEntry(history, 1)).toMatchObject({ eventId: "chg_1" });
+    // Só a transição com a versão: o envio não está confirmado.
+    expect(snapshotHistoryEntry([history[0]], 2)).toBeNull();
+    expect(snapshotHistoryEntry(history, 3)).toBeNull();
   });
 });

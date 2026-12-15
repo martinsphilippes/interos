@@ -27,10 +27,20 @@ export const BOLETO_SPECIES: Record<number, string> = {
   19: "ND — Nota de Débito",
 };
 
+/** Tamanhos da razão social e do endereço do beneficiário (cabem numa linha do boleto). */
+export const BENEFICIARY_NAME_MAX = 100;
+export const BENEFICIARY_ADDRESS_MAX = 150;
+
 /** Dados do contrato de cobrança (por ambiente), guardados em `bank_integrations`. */
 export interface BankCollectionSettings {
   /** CNPJ (14) ou CPF (11) do beneficiário — o dono do contrato de cobrança. */
   beneficiaryDocument: string;
+  /**
+   * Razão social e endereço do beneficiário, impressos no PDF do boleto (2b-2d). Opcionais no tipo porque os dados
+   * salvos antes não têm; o formulário passou a exigi-los, e sem eles o PDF não sai.
+   */
+  beneficiaryName?: string;
+  beneficiaryAddress?: string;
   /** Agência com 4 dígitos, sem o dígito verificador. */
   agency: string;
   /** Conta de cobrança com até 7 dígitos, sem o dígito verificador. */

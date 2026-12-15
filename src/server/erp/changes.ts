@@ -24,6 +24,7 @@ import {
   hasDisplayWork,
   planDisplayChanges,
   planLicenseChanges,
+  snapshotHistoryEntry,
   type CurrentDisplay,
   type DisplayPlan,
   type ErpControlMode,
@@ -131,15 +132,30 @@ export function currentDisplay(record: Pick<ErpLicenseRecord, "current"> | null,
   return { display: fixed ?? erpDefault, fixed, displays: record?.current ? (record.current.displays ?? []) : erpUnits };
 }
 
-/** Lê o estado da empresa no ERP (licença v2 + runtime v1), em paralelo. Falha não interrompe: vira `error`. */
+async function settleRead<T>(request: Promise<{ data: T }>): Promise<{ data: T | null; error: ErpError | null }> {
+  try {
+    return { data: (await request).data, error: null };
+  } catch (e) {
+    return { data: null, error: e instanceof ErpError ? e : new ErpError({ api: "licencas", status: 0, code: "network", message: String((e as Error)?.message ?? e) }) };
+  }
+}
+
+/**
+ * Lê o estado da empresa no ERP: a licença v2 e, depois dela, o runtime v1. Falha não interrompe: vira `error`.
+ *
+ * Em sequência, de propósito. Cada leitura do INTEROS aplica no ERP o que venceu (fim de teste, desligamento agendado,
+ * vigência), sob uma trava por empresa; quem chega com a trava ocupada (`license_busy`, que o ERP não repassa) segue com
+ * o estado gravado. Em paralelo, na primeira leitura depois do instante devido, uma das duas voltaria com o estado de
+ * antes da transição: a aba mostraria uma divergência falsa (desligamento vencido com o runtime ainda ligado) ou ficaria
+ * sem o aviso da carência até recarregar. A licença vai primeiro e aplica a transição; o runtime lido em seguida já sai
+ * com o resultado. Se a licença nem chegou ao ERP (tempo esgotado ou rede), o runtime não é tentado: a tela não espera
+ * o dobro por um ERP fora do ar.
+ */
 export async function readErpState(erpCompanyId: string, timeoutMs?: number): Promise<ErpReading> {
-  const [status, runtime] = await Promise.allSettled([getLicenseStatus(erpCompanyId, { timeoutMs }), getRuntimeModules(erpCompanyId, { timeoutMs })]);
-  const error = [status, runtime].map((r) => (r.status === "rejected" ? r.reason : null)).find((e) => e) ?? null;
-  return {
-    status: status.status === "fulfilled" ? status.value.data : null,
-    runtime: runtime.status === "fulfilled" ? runtime.value.data : null,
-    error: error instanceof ErpError ? error : error ? new ErpError({ api: "licencas", status: 0, code: "network", message: String((error as Error)?.message ?? error) }) : null,
-  };
+  const status = await settleRead(getLicenseStatus(erpCompanyId, { timeoutMs }));
+  const unreachable = status.error !== null && status.error.status === 0 && (status.error.code === "timeout" || status.error.code === "network");
+  const runtime = unreachable ? { data: null, error: null } : await settleRead(getRuntimeModules(erpCompanyId, { timeoutMs }));
+  return { status: status.data, runtime: runtime.data, error: status.error ?? runtime.error };
 }
 
 function summarizeSimulation(index: ErpCatalogIndex, plan: ErpLicensePlanResult, requestId: string | null, at: string): ErpChangeSimulation {
@@ -245,7 +261,7 @@ async function context(clientId: string): Promise<Context> {
   const loaded = await getCurrentCatalog(config.environment);
   if (!loaded) throw new ErpChangeBlocked("O catálogo de módulos do ERP ainda não foi importado. Importe em Administração › Integrações.", "sem_catalogo");
   const record = await getLicenseRecord(link.id);
-  return { link, loaded: { record: loaded.record, catalog: loaded.catalog, index: loaded.index }, record };
+  return { link, loaded: { record: loaded.record, catalog: loaded.catalog, index: loaded.index, areasRead: loaded.areasRead }, record };
 }
 
 /** Revisa o lote: plano completo, simulação do ERP e se exige aprovação. Não grava nada. */
@@ -611,6 +627,16 @@ async function finish(id: string, data: ErpLicenseApplyResult, requestId: string
   const out = updated as ErpChangeRequest | null;
   if (!out) throw new ErpChangeBlocked("Alteração não encontrada.", "nao_encontrada");
   if (transitioned) await recordOutcome(out);
+  // Etapa 2b: módulo cobrado ligado → aditivo do contrato (uma vez por alteração; nunca derruba o resultado do ERP).
+  if (transitioned && out.status === "aplicada" && out.kind === "licenca" && !out.initial) {
+    try {
+      const { syncContractForErpChange } = await import("./contract-sync");
+      const contractSync = await syncContractForErpChange(out.id);
+      if (contractSync) return { ...out, contractSync };
+    } catch (error) {
+      console.error(`[erp] alteração ${out.id}: ajuste do contrato não rodou`, error);
+    }
+  }
   return out;
 }
 
@@ -794,7 +820,7 @@ export async function reconcileChange(change: ErpChangeRequest): Promise<boolean
   if (!change.erpCompanyId || !change.licenseVersion || (change.status !== "enviando" && change.status !== "falhou")) return false;
   try {
     const history = await getLicenseHistory(change.erpCompanyId);
-    const entry = history.find((h) => h.licenseVersion === change.licenseVersion);
+    const entry = snapshotHistoryEntry(history, change.licenseVersion);
     if (!entry || (entry.eventId && entry.eventId !== change.id)) return false;
     const status = String(entry.status ?? "");
     const mapped = status === "applied" ? "applied" : status === "rejected" ? "rejected" : status === "stale" ? "stale" : null;

@@ -205,6 +205,14 @@ describe("limite do contrato", () => {
     expect(event.description).toMatch(/não bloqueia/);
     expect((await tasksOf(CLIENT_B)).filter((t) => t.sourceEventId === `erp-limite:homologacao:${COMPANY_B}:fiscalDocumentsPerMonth:2026-11`)).toHaveLength(1);
   });
+
+  it("aviso à noite em São Paulo: dia e mês da tarefa são os locais, não os do instante em UTC", async () => {
+    // 30/11 às 22:30 em São Paulo = 01/12 à 01:30 UTC.
+    const raw = body("limit.reached", COMPANY_B, { kind: "branches", used: 2, limit: 2 }, "2026-12-01T01:30:00.000Z");
+    expect((await deliver(raw)).status).toBe(200);
+    const task = await getById<Task>(COLLECTIONS.tasks, erpTaskId(`erp-limite:homologacao:${COMPANY_B}:branches:2026-11`));
+    expect(task?.description).toContain("O ERP avisou em 30/11/2026");
+  });
 });
 
 describe("mudança automática de módulos", () => {
@@ -217,6 +225,18 @@ describe("mudança automática de módulos", () => {
     // A linha do histórico do cliente leva o "de → para" (como as alterações feitas pelo INTEROS).
     const [line] = await list<TimelineEvent>(COLLECTIONS.timelineEvents, { where: [["eventId", "==", event.id]] });
     expect(line?.changes).toEqual({ "vendas.pdv": { from: "ligado", to: "desligado" } });
+  });
+
+  it("só aviso (teste vencido na carência): changes vazio, a linha mostra o aviso da unidade", async () => {
+    const notice = "Teste vencido em 13/12/2026: carência até 20/12/2026.";
+    const raw = body("license.transition", COMPANY_A, { licenseVersion: 1, companyState: "active", companyNotice: null, changes: [], units: [{ code: "18.18", module: "financeiro.dre", on: true, state: "trial", notice }] });
+    expect((await deliver(raw)).status).toBe(200);
+    const eventId = (JSON.parse(raw) as { eventId: string }).eventId;
+    const [event] = (await clientEvents(CLIENT_A, "erp.license_transition")).filter((e) => e.payload?.erpEventId === eventId);
+    expect(event.description).toBe(`18.18: ${notice} · situação da empresa: ativa`);
+    expect(event.payload?.units).toEqual([{ code: "18.18", module: "financeiro.dre", on: true, state: "trial", notice }]);
+    expect(event.payload?.companyNotice).toBeNull();
+    expect((await recordOf(raw))?.outcome).toBe("Transição registrada no histórico do cliente: 1 aviso(s) de unidade.");
   });
 });
 

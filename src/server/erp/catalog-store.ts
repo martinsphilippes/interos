@@ -19,18 +19,32 @@ import { erpRequest } from "./http";
 export const CATALOG_PATH = "/api/interos/v2/catalog";
 /** Idade a partir da qual abrir a tela dispara uma conferência do catálogo em segundo plano. */
 export const CATALOG_REFRESH_MS = 6 * 60 * 60 * 1000;
+/**
+ * Versão gravada antes de o INTEROS ler a tabela de áreas: confere de novo depois deste intervalo, para a visão por área
+ * aparecer logo depois da atualização do INTEROS sem consultar o ERP a cada tela aberta.
+ */
+export const CATALOG_AREAS_RETRY_MS = 10 * 60 * 1000;
 const POINTER_TTL_MS = 60 * 1000;
 
 const pointerId = (environment: ErpEnvironment) => `${environment}__atual`;
 
 export function catalogHash(catalog: ErpCatalog): string {
-  return createHash("sha256").update(JSON.stringify(catalog.items)).digest("hex");
+  // Sem áreas, o mesmo hash de antes (versões já gravadas continuam com o mesmo id).
+  return createHash("sha256")
+    .update(JSON.stringify(catalog.items))
+    .update(catalog.areas ? JSON.stringify(catalog.areas) : "")
+    .digest("hex");
 }
 
 export interface LoadedCatalog {
   record: Omit<ErpCatalogRecord, "items">;
   catalog: ErpCatalog;
   index: ErpCatalogIndex;
+  /**
+   * false = versão gravada antes de o INTEROS ler a tabela de áreas (ainda não se sabe se o ERP a publica). Com o campo
+   * gravado, mesmo `null` (o ERP não publica a tabela), a conferência volta ao intervalo normal.
+   */
+  areasRead: boolean;
 }
 
 const byId = new Map<string, LoadedCatalog>();
@@ -54,9 +68,9 @@ async function loadRecord(id: string): Promise<LoadedCatalog | null> {
   if (cached) return cached;
   const record = await getById<ErpCatalogRecord>(COLLECTIONS.erpCatalogs, id);
   if (!record || record.kind !== "versao") return null;
-  const { items, ...meta } = record;
-  const catalog: ErpCatalog = { catalogVersion: record.catalogVersion, status: record.status, product: record.product, items };
-  const loaded: LoadedCatalog = { record: meta, catalog, index: indexCatalog(catalog) };
+  const { items, areas, ...meta } = record;
+  const catalog: ErpCatalog = { catalogVersion: record.catalogVersion, status: record.status, product: record.product, items, areas: areas ?? null };
+  const loaded: LoadedCatalog = { record: meta, catalog, index: indexCatalog(catalog), areasRead: areas !== undefined };
   byId.set(id, loaded);
   return loaded;
 }
@@ -107,6 +121,7 @@ export async function importErpCatalog(actor: UserRef | null): Promise<CatalogIm
   const hash = catalogHash(catalog);
   const id = `${environment}__${catalog.catalogVersion.replace(/[^A-Za-z0-9._-]/g, "_")}__${hash.slice(0, 16)}`;
   const pointer = await readPointer(environment, true);
+  await recordAreasRead(id, catalog);
 
   if (pointer?.currentId === id) {
     await update<ErpCatalogPointer>(COLLECTIONS.erpCatalogs, pointerId(environment), { checkedAt: now, lastError: null });
@@ -129,6 +144,7 @@ export async function importErpCatalog(actor: UserRef | null): Promise<CatalogIm
         status: catalog.status,
         product: catalog.product,
         items: catalog.items,
+        areas: catalog.areas ?? null,
         counts: {
           modules: catalog.items.filter((i) => i.level === "module").length,
           submodules: catalog.items.filter((i) => i.level === "submodule").length,
@@ -152,6 +168,18 @@ export async function importErpCatalog(actor: UserRef | null): Promise<CatalogIm
   return { status: "nova_versao", record: saved.record };
 }
 
+/**
+ * Mesmo id de uma versão gravada antes da tabela de áreas: o conteúdo é igual e o ERP continua sem publicar a tabela (com
+ * a tabela, o hash e o id seriam outros). Grava o campo (`null`) para a conferência voltar ao intervalo normal; sem isso,
+ * o INTEROS consultaria o ERP de 10 em 10 minutos.
+ */
+async function recordAreasRead(id: string, catalog: ErpCatalog): Promise<void> {
+  const existing = await loadRecord(id);
+  if (!existing || existing.areasRead) return;
+  await update<ErpCatalogRecord>(COLLECTIONS.erpCatalogs, id, { areas: catalog.areas ?? null });
+  byId.delete(id);
+}
+
 async function savePointerError(environment: ErpEnvironment, error: ErpError, at: string): Promise<void> {
   try {
     const lastError = { code: error.code, message: error.message, at, requestId: error.requestId };
@@ -164,8 +192,12 @@ async function savePointerError(environment: ErpEnvironment, error: ErpError, at
   }
 }
 
-/** O catálogo vigente precisa de conferência (nunca importado ou conferido há mais de 6 horas). */
-export function catalogNeedsRefresh(pointer: ErpCatalogPointer | null, now = Date.now()): boolean {
+/**
+ * O catálogo vigente precisa de conferência: nunca importado, conferido há mais de 6 horas, ou gravado antes da tabela de
+ * áreas (`missingAreas`, ver `LoadedCatalog.areasRead`) e conferido há mais de 10 minutos.
+ */
+export function catalogNeedsRefresh(pointer: ErpCatalogPointer | null, now = Date.now(), missingAreas = false): boolean {
   if (!pointer?.currentId) return true;
-  return now - Date.parse(pointer.checkedAt) > CATALOG_REFRESH_MS;
+  const age = now - Date.parse(pointer.checkedAt);
+  return age > CATALOG_REFRESH_MS || (missingAreas && age > CATALOG_AREAS_RETRY_MS);
 }

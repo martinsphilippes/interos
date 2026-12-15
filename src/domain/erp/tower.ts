@@ -7,6 +7,8 @@
  * Módulo puro: valores em centavos/milésimos/pontos-base como o ERP manda; a tela formata.
  */
 
+import { formatDate } from "@/lib/format";
+
 export type TowerBlockKey = "vendas" | "pdv" | "devolucoes" | "estoque" | "compras" | "financeiro" | "fiscal" | "comercioDigital";
 
 export interface TowerBlockDef {
@@ -166,6 +168,19 @@ function indicatorsOf(key: TowerBlockKey, block: unknown): { indicators: TowerIn
 }
 
 /**
+ * O instante mais recente, comparado pelo tempo e não pelo texto: o ERP manda datas em UTC ("…Z") ou com o fuso do
+ * retrato ("…-03:00"), e a ordem do texto erra entre os dois formatos.
+ */
+function latestInstant(values: readonly (string | null)[]): string | null {
+  let latest: string | null = null;
+  for (const value of values) {
+    if (!value || Number.isNaN(Date.parse(value))) continue;
+    if (latest === null || Date.parse(value) > Date.parse(latest)) latest = value;
+  }
+  return latest;
+}
+
+/**
  * Estado de cada bloco: primeiro o contrato (unidades ligadas, desligadas com data ou nunca contratadas), depois o dado
  * (bloco ausente ou leitura da Torre falhou = indisponível; contagens zeradas = sem movimento).
  */
@@ -174,7 +189,7 @@ export function towerBlocks(summary: Obj | null, units: ReadonlyMap<string, Towe
     const states = def.units.map((c) => units.get(c)).filter((s): s is TowerUnitState => Boolean(s));
     const on = states.some((s) => s.on);
     const everContracted = states.some((s) => s.contracted || s.offSince);
-    const offSince = on ? null : (states.map((s) => s.offSince).filter((d): d is string => Boolean(d)).sort().at(-1) ?? null);
+    const offSince = on ? null : latestInstant(states.map((s) => s.offSince));
     const historyReadable = states.some((s) => s.history !== "none");
     const block = summary ? summary[def.key] : undefined;
     const { indicators, movement, note } = indicatorsOf(def.key, block);
@@ -194,7 +209,7 @@ export function towerBlocks(summary: Obj | null, units: ReadonlyMap<string, Towe
       note:
         state === "desativado"
           ? historyReadable
-            ? `Desligado${offSince ? ` em ${offSince.slice(0, 10).split("-").reverse().join("/")}` : ""}: os números abaixo são consulta histórica; períodos anteriores à desativação continuam consultáveis.`
+            ? `Desligado${offSince ? ` em ${formatDate(offSince)}` : ""}: os números abaixo são consulta histórica; períodos anteriores à desativação continuam consultáveis.`
             : "Desligado sem consulta histórica pelo contrato."
           : state === "nao_contratado"
             ? "A empresa não contratou este módulo: a Torre não é usada para ele."

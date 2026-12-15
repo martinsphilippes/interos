@@ -77,12 +77,30 @@ export interface ErpCatalogItem {
   includedInParent: boolean | null;
 }
 
+/**
+ * Área do ERP (tabela oficial `translations.provisioningModules` do catálogo): o agrupamento que o ERP usa para abrir e
+ * fechar o menu da empresa. Sem nenhuma unidade da área contratada, a empresa não vê a área (o ERP responde «Acesso não
+ * permitido»).
+ */
+export interface ErpCatalogArea {
+  /** Chave do ERP (`pdv`, `fiscal`...). */
+  key: string;
+  /** Rótulo do ERP (ex.: "Fiscal (NF-e, NFC-e, NFS-e e arquivos fiscais)"). */
+  label: string;
+  /** Tipos de empresa em que a área existe (`retail`, `accounting`...); null = todos. */
+  kinds: string[] | null;
+  /** Unidades comerciais da área, em ordem de código. */
+  units: string[];
+}
+
 export interface ErpCatalog {
   catalogVersion: string;
   /** Situação declarada pelo ERP (ex.: "proposta — aguarda validação"). */
   status: string | null;
   product: { code: string; name: string } | null;
   items: ErpCatalogItem[];
+  /** Áreas do ERP na ordem do catálogo; null = catálogo sem a tabela (ERP antigo ou gravado antes do campo existir). */
+  areas?: ErpCatalogArea[] | null;
 }
 
 const asRecord = (v: unknown): Record<string, unknown> | null => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : null);
@@ -199,7 +217,28 @@ export function normalizeCatalog(raw: unknown): ErpCatalog {
     status: str(doc.status),
     product: product && str(product.code) ? { code: str(product.code) as string, name: str(product.name) ?? (str(product.code) as string) } : null,
     items,
+    areas: normalizeAreas(asRecord(doc.translations)?.provisioningModules, seen),
   };
+}
+
+/**
+ * Tabela de áreas do catálogo (`{ chave: { label, companyKinds, units } }`), na ordem em que o ERP a publica. Só ficam
+ * códigos que existem no catálogo; área sem unidade conhecida sai. Sem a tabela (ou vazia), null.
+ */
+function normalizeAreas(raw: unknown, knownCodes: ReadonlySet<string>): ErpCatalogArea[] | null {
+  const table = asRecord(raw);
+  if (!table) return null;
+  const areas: ErpCatalogArea[] = [];
+  for (const [key, value] of Object.entries(table)) {
+    const entry = asRecord(value);
+    const k = key.trim();
+    if (!entry || !k) continue;
+    const units = [...new Set(strList(entry.units))].filter((code) => knownCodes.has(code)).sort(compareCodes);
+    if (!units.length) continue;
+    const kinds = Array.isArray(entry.companyKinds) || Array.isArray(entry.kinds) ? strList(entry.companyKinds ?? entry.kinds) : null;
+    areas.push({ key: k, label: str(entry.label) ?? k, kinds: kinds && kinds.length ? kinds : null, units });
+  }
+  return areas.length ? areas : null;
 }
 
 /** Ordem natural dos códigos: "07" < "07.02" < "07.10" < "08". */
@@ -402,56 +441,6 @@ export function isUnitSellable(item: ErpCatalogItem): boolean {
  * contrato v2: só depois da homologação). O ERP recusa ativar o que não é vendável (`not_homologated`).
  */
 const SELLABLE_DEV_STATUS = new Set(["OP", "PARC", "FALHA"]);
-
-/**
- * Unidades vendáveis que mesmo assim não podem ser ligadas agora, porque dependem, direto ou em cadeia, de uma unidade
- * que o ERP ainda não libera. Ex.: 12.01 Loja virtual exige 04.01 Emissão de NF-e, que aguarda homologação externa.
- * Para cada uma, devolve as unidades não liberadas que a travam (as "raízes"), em ordem de código.
- * - Num grupo "basta um", a unidade só trava quando nenhuma alternativa pode ser ligada; as raízes são as de todas.
- * - Unidades não vendáveis ficam de fora do resultado (o catálogo já as marca como indisponíveis).
- * - Dependência em ciclo não trava ninguém.
- * Sem esta regra, a tela deixava marcar a unidade, incluía a dependência não liberada e só o servidor recusava, no fim.
- */
-export function blockedUnits(index: ErpCatalogIndex): Map<string, string[]> {
-  const memo = new Map<string, readonly string[] | null>();
-  const visiting = new Set<string>();
-  const rootsOf = (code: string): readonly string[] | null => {
-    const cached = memo.get(code);
-    if (cached !== undefined) return cached;
-    const item = index.byCode.get(code);
-    if (!item?.unit) return null;
-    if (!isUnitSellable(item)) {
-      memo.set(code, [code]);
-      return [code];
-    }
-    if (visiting.has(code)) return null;
-    visiting.add(code);
-    const roots = new Set<string>();
-    for (const dep of index.requiredUnitsOf(code)) for (const root of rootsOf(dep) ?? []) roots.add(root);
-    for (const group of index.requiredAnyUnitsOf(code)) {
-      const options = group.map(rootsOf);
-      if (options.some((o) => o === null)) continue;
-      for (const option of options) for (const root of option ?? []) roots.add(root);
-    }
-    visiting.delete(code);
-    const result = roots.size ? [...roots].sort(compareCodes) : null;
-    memo.set(code, result);
-    return result;
-  };
-  const out = new Map<string, string[]>();
-  for (const unit of index.units) {
-    if (!isUnitSellable(unit)) continue;
-    const roots = rootsOf(unit.code);
-    if (roots) out.set(unit.code, [...roots]);
-  }
-  return out;
-}
-
-/** Motivo, em uma frase, de uma unidade travada por `blockedUnits` (as raízes com código e nome). */
-export function blockedReason(roots: readonly string[], nameOf: (code: string) => string | undefined): string {
-  const names = roots.map((code) => `${code} ${nameOf(code) ?? ""}`.trim());
-  return names.length === 1 ? `Depende de ${names[0]}, ainda não liberada no ERP.` : `Depende de unidades ainda não liberadas no ERP: ${names.join(", ")}.`;
-}
 
 /**
  * Fechamento das dependências obrigatórias: as unidades pedidas mais todas as que elas exigem (em cadeia). Devolve as

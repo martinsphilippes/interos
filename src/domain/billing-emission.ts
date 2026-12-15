@@ -12,8 +12,10 @@
  * - Boleto a conferir (`emissionProblems`, 2b-2c-2d-2): registrado, mas com diferenças — não vai ao cliente até alguém
  *   «Conferir de novo» (passou → liberado) ou «Baixar no banco» (a cobrança espera «Emitir no banco», decisão D-c). Na
  *   cobrança cancelada ou paga no meio da emissão, o boleto fica "a baixar" até a baixa no banco.
+ * - Boleto baixado pelo banco (2b-2d-3): o prazo para pagar terminou (ou houve outra baixa) — o boleto sai da cobrança
+ *   em aberto, que espera um boleto novo (D-c), e fica no histórico `writtenOffBoletos`.
  */
-import type { Billing } from "./types";
+import type { Billing, BillingWrittenOffBoleto } from "./types";
 import { addDaysKey } from "./readjustment";
 
 /** Dias antes do vencimento em que o boleto vai ao banco (decisão do titular, 09/12/2026). */
@@ -95,7 +97,7 @@ export function emissionBlocker(b: EmissionView, opts: { today: string; dueKey: 
  * Situação da emissão no banco (para o badge). null = nada a acrescentar ao estado do boleto. "a_baixar": a cobrança
  * foi cancelada ou paga enquanto o boleto era registrado e ele continua vivo no banco (o cliente pode pagá-lo).
  */
-export type BankEmissionState = "agendada" | "emitindo" | "recusada" | "em_duvida" | "a_conferir" | "a_baixar";
+export type BankEmissionState = "agendada" | "emitindo" | "recusada" | "em_duvida" | "a_conferir" | "a_baixar" | "baixado_pelo_banco";
 
 export const BANK_EMISSION_LABELS: Record<BankEmissionState, string> = {
   agendada: "Boleto agendado",
@@ -104,14 +106,16 @@ export const BANK_EMISSION_LABELS: Record<BankEmissionState, string> = {
   em_duvida: "Emissão em dúvida",
   a_conferir: "Boleto a conferir",
   a_baixar: "Boleto a baixar",
+  baixado_pelo_banco: "Boleto baixado pelo banco",
 };
 
 export type BankEmissionView = Pick<Billing, "status"> &
-  Partial<Pick<Billing, "chargeStatus" | "boleto" | "pix" | "paymentUrl" | "externalId" | "emissionClaimedAt" | "emissionError" | "emissionUncertain" | "emissionProblems">>;
+  Partial<Pick<Billing, "chargeStatus" | "boleto" | "pix" | "paymentUrl" | "externalId" | "emissionClaimedAt" | "emissionError" | "emissionUncertain" | "emissionProblems" | "writtenOffBoletos">>;
 
 /**
  * Sem `nowMs` (tela: sem relógio na renderização), toda reserva conta como "emitindo" — reserva velha vira dúvida na
- * próxima tentativa ou na varredura horária.
+ * próxima tentativa ou na varredura horária. "baixado_pelo_banco": a cobrança em aberto ficou sem boleto porque o banco
+ * baixou o dela (2b-2d-3) e ainda não recebeu outro.
  */
 export function bankEmissionState(b: BankEmissionView, nowMs?: number): BankEmissionState | null {
   if (b.status === "paga" || b.status === "cancelada") return b.externalId && b.emissionProblems && b.emissionProblems.length > 0 ? "a_baixar" : null;
@@ -121,7 +125,27 @@ export function bankEmissionState(b: BankEmissionView, nowMs?: number): BankEmis
   if (b.emissionClaimedAt) return nowMs === undefined || claimIsFresh(b.emissionClaimedAt, nowMs) ? "emitindo" : "em_duvida";
   if (b.emissionError) return "recusada";
   if (b.chargeStatus === "emissao_agendada") return "agendada";
+  if (writtenOffBoleto(b)) return "baixado_pelo_banco";
   return null;
+}
+
+/**
+ * O boleto que o banco baixou, quando a cobrança ficou sem boleto por isso (2b-2d-3) — para o portal explicar a 2ª via
+ * e a tela do Financeiro mostrar o motivo. Com outro boleto na cobrança, undefined.
+ */
+export function writtenOffBoleto(b: Partial<Pick<Billing, "boleto" | "pix" | "paymentUrl" | "externalId" | "writtenOffBoletos">>): BillingWrittenOffBoleto | undefined {
+  if (billingHasBoleto(b)) return undefined;
+  return b.writtenOffBoletos?.at(-1);
+}
+
+/**
+ * A conciliação consulta o boleto da cobrança vencida para saber se o banco o baixou (2b-2d-3) enquanto a data-limite
+ * para pagamento não é conhecida ou depois que ela passou; antes do vencimento, a lista de pagos basta. Datas em
+ * AAAA-MM-DD.
+ */
+export function needsWriteOffCheck(input: { dueKey: string; paymentDeadline?: string }, today: string): boolean {
+  if (input.dueKey >= today) return false;
+  return !input.paymentDeadline || input.paymentDeadline < today;
 }
 
 /**

@@ -5,7 +5,7 @@
  * por empresa, e nenhum evento é varrido (o estado ao vivo fica na aba Módulos ERP do cliente). Módulo puro.
  */
 import type { ErpChangeRequest, ErpLicenseRecord, ErpLink } from "./types";
-import { isOnState } from "./license";
+import { isOnAt } from "./license";
 import { normalizeSearch } from "./catalog";
 
 /** Da mais urgente à normal (a primeira que se aplica vale para a etiqueta e o filtro). */
@@ -137,7 +137,8 @@ export function buildErpCompanyRows(input: ErpCompanyInputs): ErpCompanyRow[] {
       const client = input.clients.get(link.clientId);
       const record = input.licenses.get(link.id) ?? null;
       const current = record?.current ?? null;
-      const on = (current?.items ?? []).filter((i) => isOnState(i.state));
+      // as datas do contrato que já chegaram contam (desligamento agendado vencido não está mais ligado)
+      const on = (current?.items ?? []).filter((i) => isOnAt(i, input.now));
       const opens = (openByClient.get(link.clientId) ?? []).sort((a, b) => (OPEN_RANK[a.status] ?? 9) - (OPEN_RANK[b.status] ?? 9) || (a.requestedAt < b.requestedAt ? -1 : 1));
       const open = opens[0] ?? null;
       const refused = lastNotApplied.get(link.clientId) ?? null;

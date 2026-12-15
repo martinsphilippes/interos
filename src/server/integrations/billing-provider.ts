@@ -84,6 +84,10 @@ export interface ChargeDetail {
   providerStatus?: string;
   /** Multa e juros do boleto depois do vencimento: limitam o valor pago aceito (regra D-a). */
   charges?: LateCharges;
+  /** Data-limite para pagamento (`AAAA-MM-DD`): depois dela o provedor baixa o boleto (2b-2d-3). */
+  paymentDeadline?: string;
+  /** Data da baixa do boleto no provedor (`AAAA-MM-DD`), quando ele foi baixado. */
+  writtenOffAt?: string;
 }
 
 /**

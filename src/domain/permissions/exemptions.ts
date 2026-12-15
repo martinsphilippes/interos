@@ -81,6 +81,12 @@ export const EXEMPTIONS = [
     reason: "Portal do Cliente (público, sem login): o mesmo token de 256 bits da página; só leitura, sem registrar acesso; entrega só o PDF/XML de nota EMITIDA da própria cobrança do cliente dono do link, pela chave posicional da página. Inválido = mesma resposta genérica; no-store e noindex.",
   },
   {
+    target: "src/app/portal/[token]/boleto/[nossoNumero]/route.ts#GET",
+    kind: "api",
+    // Bradesco 2b-2d-2a: PDF do boleto emitido pelo INTEROS no Portal do Cliente.
+    reason: "Portal do Cliente (público, sem login): o mesmo token de 256 bits da página; só leitura, sem registrar acesso e sem falar com o banco; gera na hora o PDF só do boleto emitido pelo INTEROS de cobrança EM ABERTO do próprio cliente dono do link, pelo nosso número impresso no boleto (conferido de novo antes de desenhar). Inválido = mesma resposta genérica; boleto que não está mais disponível leva à página do portal; no-store, noindex e sem Referer.",
+  },
+  {
     target: "src/server/search/actions.ts#searchGlobal",
     kind: "action",
     // Hoje: requireUser (search/actions.ts:13); 'automacao' só role admin (l.16)
@@ -118,20 +124,19 @@ export const EXEMPTIONS = [
   {
     target: "src/app/api/cron/sweep/route.ts#GET",
     kind: "api",
-    // Hoje: Bearer CRON_SECRET → 401 (route.ts:17-27); comparação com '===' (l.19) → trocar por
-    // timingSafeEqual
+    // Bearer CRON_SECRET → 401, em tempo constante (cronAuthorized, src/server/auth/cron-secret.ts).
     reason: "Cron (ator de sistema). Guarda por token.",
   },
   {
     target: "src/app/api/cron/sweep/route.ts#POST",
     kind: "api",
-    // Hoje: Bearer CRON_SECRET (route.ts:17-27)
+    // Bearer CRON_SECRET (cronAuthorized)
     reason: "Idem GET (mesmo handler).",
   },
   {
     target: "src/app/api/cron/central/route.ts#GET",
     kind: "api",
-    // Bearer CRON_SECRET com timingSafeEqual (route.ts:authorized); chamado pelo pg_cron do Supabase a cada 5 min.
+    // Bearer CRON_SECRET em tempo constante (cronAuthorized); chamado pelo pg_cron do Supabase a cada 5 min.
     reason: "Agendador da Central de Atendimento (ator de sistema). Guarda por token.",
   },
   {

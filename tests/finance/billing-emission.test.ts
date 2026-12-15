@@ -1,6 +1,7 @@
 /**
  * Regras puras da emissão do boleto no banco (Bradesco 2b-2c): prazo de 20 dias, janela, reserva (uma emissão por
- * vez), o que impede emitir e a situação mostrada no badge.
+ * vez), o que impede emitir e a situação mostrada no badge; boleto baixado pelo banco (2b-2d-3): quando consultar e o
+ * histórico.
  */
 import { describe, expect, it } from "vitest";
 import {
@@ -17,8 +18,10 @@ import {
   emissionDateKey,
   manualEmissionNeedsCheck,
   messageKey,
+  needsWriteOffCheck,
   normalizeEmissionLeadDays,
   retryDue,
+  writtenOffBoleto,
   type EmissionView,
 } from "@/domain/billing-emission";
 
@@ -118,6 +121,36 @@ describe("situação no badge", () => {
     // Sem o nosso número (nada registrado) ou já baixado (sem a marca): nada a acrescentar.
     expect(bankEmissionState({ ...open({ status: "cancelada" }), emissionProblems: leftover.emissionProblems }, NOW)).toBeNull();
     expect(bankEmissionState(open({ status: "cancelada", externalId: "12345678901" }), NOW)).toBeNull();
+  });
+
+  it("baixado pelo banco (2b-2d-3): a cobrança em aberto ficou sem boleto porque o banco baixou o dela", () => {
+    const writtenOffBoletos = [
+      { provider: "bradesco", externalId: "00970021236", bankStatus: "BAIXADO CONFORME SEU PEDIDO", removedAt: "2026-11-01T09:00:00.000Z" },
+      { provider: "bradesco", externalId: "00970021300", bankStatus: "BAIXADO POR DECURSO DE PRAZO", paymentDeadline: "2026-12-05", removedAt: "2026-12-06T09:00:00.000Z" },
+    ];
+    const dropped = open({ status: "vencida", chargeStatus: "aguardando_emissao_manual", writtenOffBoletos } as Partial<EmissionView>);
+    expect(bankEmissionState(dropped, NOW)).toBe("baixado_pelo_banco");
+    // O mais recente explica a falta do boleto.
+    expect(writtenOffBoleto({ writtenOffBoletos })).toEqual(writtenOffBoletos[1]);
+    // Com outro boleto na cobrança (ou emitindo, recusado, agendado de novo), o que vale é a situação de agora.
+    expect(bankEmissionState({ ...dropped, externalId: "00970021400", chargeStatus: "pendente" }, NOW)).toBeNull();
+    expect(writtenOffBoleto({ writtenOffBoletos, boleto: { linhaDigitavel: "23790.00000 00000.000000 00000.000000 0 00000000000000" } })).toBeUndefined();
+    expect(bankEmissionState({ ...dropped, emissionClaimedAt: iso(NOW - 1000) }, NOW)).toBe("emitindo");
+    expect(bankEmissionState({ ...dropped, emissionError: "CEP inválido" }, NOW)).toBe("recusada");
+    expect(bankEmissionState({ ...dropped, chargeStatus: "emissao_agendada" }, NOW)).toBe("agendada");
+    // Paga ou cancelada depois: nada a acrescentar.
+    expect(bankEmissionState({ ...dropped, status: "paga" }, NOW)).toBeNull();
+    expect(bankEmissionState({ ...dropped, status: "cancelada" }, NOW)).toBeNull();
+  });
+
+  it("quando consultar o boleto vencido (2b-2d-3): sem a data-limite conhecida ou depois dela; antes do vencimento, nunca", () => {
+    const today = "2026-12-10";
+    expect(needsWriteOffCheck({ dueKey: "2026-12-10" }, today)).toBe(false);
+    expect(needsWriteOffCheck({ dueKey: "2026-12-20", paymentDeadline: "2026-12-01" }, today)).toBe(false);
+    expect(needsWriteOffCheck({ dueKey: "2026-12-09" }, today)).toBe(true);
+    expect(needsWriteOffCheck({ dueKey: "2026-12-01", paymentDeadline: "2026-12-30" }, today)).toBe(false);
+    expect(needsWriteOffCheck({ dueKey: "2026-12-01", paymentDeadline: "2026-12-10" }, today)).toBe(false);
+    expect(needsWriteOffCheck({ dueKey: "2026-12-01", paymentDeadline: "2026-12-09" }, today)).toBe(true);
   });
 
   it("boleto: qualquer dado do boleto/PIX ou id no provedor", () => {

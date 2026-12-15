@@ -1,13 +1,15 @@
 "use client";
 
 import * as React from "react";
-import { Ban, CircleDollarSign, FileText, FileWarning, FileX, Landmark, Link2, Mail, MessageCircle, MoreHorizontal, Phone, Receipt, RotateCcw, SearchCheck, Send, Undo2 } from "lucide-react";
+import { Ban, CircleDollarSign, FileDown, FileText, FileWarning, FileX, Landmark, Link2, Mail, MessageCircle, MoreHorizontal, Phone, Receipt, RotateCcw, SearchCheck, Send, Undo2 } from "lucide-react";
 import type { Billing } from "@/domain/types";
-import { BANK_EMISSION_LABELS, bankEmissionState, type BankEmissionState } from "@/domain/billing-emission";
+import { BANK_EMISSION_LABELS, bankEmissionState, writtenOffBoleto, type BankEmissionState } from "@/domain/billing-emission";
+import { hasPrintableBoleto } from "@/domain/boleto-print";
+import { templateUsesBoletoLink, templateUsesPortalLink } from "@/domain/portal";
 import { cancelBillingAction, checkBankPaymentAction, getBillingContactAction, registerBillingCallAction, registerBoletoAction, registerPaymentAction, reversePaymentAction, sendBillingMessageAction } from "@/server/finance/actions";
 import type { BillingChannelResult, BillingContactInfo } from "@/server/finance/service";
 import { BOLETO_FILTER_LABELS, boletoState, PAYMENT_METHOD_LABELS, PAYMENT_METHODS, type BoletoFilter } from "@/server/finance/schemas";
-import { dateKey, formatCurrency, formatDate, formatPhone } from "@/lib/format";
+import { dateKey, formatCurrency, formatDate, formatDateKey, formatPhone } from "@/lib/format";
 import { BILLING_TYPE_LABELS } from "@/components/clients/labels";
 import { mailtoHref } from "@/components/clients/contact-links";
 import { Badge } from "@/components/ui/badge";
@@ -27,8 +29,8 @@ import { useFinanceAccess } from "./finance-access";
 import { money, RESTRICTED_CODE } from "./values";
 import { BankEmissionDialog, type BankEmissionMode } from "./bank-emission-dialog";
 
-/** Campos da emissão no banco (2b-2c) que o badge e o menu usam. */
-type EmissionFields = "emissionClaimedAt" | "emissionError" | "emissionErrorAt" | "emissionUncertain" | "emissionUncertainAt" | "emissionProblems" | "emissionWarnings";
+/** Campos da emissão no banco (2b-2c) e do boleto baixado pelo banco (2b-2d-3) que o badge e o menu usam. */
+type EmissionFields = "emissionClaimedAt" | "emissionError" | "emissionErrorAt" | "emissionUncertain" | "emissionUncertainAt" | "emissionProblems" | "emissionWarnings" | "writtenOffBoletos";
 
 export type BillingLite = Pick<Billing, "id" | "type" | "installment" | "amount" | "dueDate" | "status"> &
   Partial<Pick<Billing, "boleto" | "pix" | "paymentUrl" | "externalId" | "provider" | "chargeStatus" | "paidAt" | "paidAmount" | EmissionFields>> & { clientName?: string };
@@ -38,7 +40,15 @@ export function billingLabel(b: Pick<Billing, "type" | "installment">): string {
 }
 
 const BOLETO_VARIANT: Record<BoletoFilter, "muted" | "info" | "success"> = { sem_boleto: "muted", emitido: "info", pago: "success" };
-const BANK_VARIANT: Record<BankEmissionState, "muted" | "info" | "warning" | "danger"> = { agendada: "muted", emitindo: "info", recusada: "warning", em_duvida: "danger", a_conferir: "warning", a_baixar: "danger" };
+const BANK_VARIANT: Record<BankEmissionState, "muted" | "info" | "warning" | "danger"> = {
+  agendada: "muted",
+  emitindo: "info",
+  recusada: "warning",
+  em_duvida: "danger",
+  a_conferir: "warning",
+  a_baixar: "danger",
+  baixado_pelo_banco: "warning",
+};
 const BANK_HINT: Record<BankEmissionState, string> = {
   agendada: "O INTEROS registra o boleto no banco automaticamente antes do vencimento",
   emitindo: "O boleto está sendo registrado no banco agora",
@@ -46,6 +56,8 @@ const BANK_HINT: Record<BankEmissionState, string> = {
   em_duvida: "Não se sabe se o boleto foi registrado: confira no Net Empresa (menu da cobrança)",
   a_conferir: "O banco registrou o boleto, mas há diferenças a conferir antes de enviar ao cliente: «Resolver boleto a conferir» (menu da cobrança)",
   a_baixar: "A cobrança foi cancelada ou paga enquanto o boleto era registrado: o cliente ainda pode pagá-lo — «Baixar boleto no banco» (menu da cobrança)",
+  baixado_pelo_banco:
+    "O banco baixou o boleto (o prazo para pagar terminou ou houve outra baixa) e ele saiu da cobrança: o cliente não pode mais pagá-lo e o portal mostra «Solicitar 2ª via». Registre um boleto novo ou combine o pagamento",
 };
 
 /**
@@ -60,7 +72,15 @@ export function BoletoBadge({ billing, size = "sm" }: { billing: Pick<Billing, "
   if (!access.billings.boletoView) return null;
   if (billing.status === "cancelada" && bank !== "a_baixar") return null;
   if (bank) {
-    const detail = bank === "recusada" || bank === "em_duvida" ? billing.emissionError : bank === "a_conferir" || bank === "a_baixar" ? billing.emissionProblems?.join(" · ") : undefined;
+    const off = bank === "baixado_pelo_banco" ? writtenOffBoleto(billing) : undefined;
+    const detail =
+      bank === "recusada" || bank === "em_duvida"
+        ? billing.emissionError
+        : bank === "a_conferir" || bank === "a_baixar"
+          ? billing.emissionProblems?.join(" · ")
+          : off
+            ? [`nosso número ${off.externalId}`, off.bankStatus, off.paymentDeadline ? `prazo para pagar até ${formatDateKey(off.paymentDeadline)}` : null].filter(Boolean).join(" · ")
+            : undefined;
     return (
       <Badge variant={BANK_VARIANT[bank]} size={size} title={detail ? `${BANK_HINT[bank]} · ${detail}` : BANK_HINT[bank]}>
         {BANK_EMISSION_LABELS[bank]}
@@ -229,7 +249,7 @@ function describeResults(results: BillingChannelResult[]): string {
   return results
     .map((r) => {
       const via = r.channel === "whatsapp" ? "WhatsApp" : "E-mail";
-      if (r.delivery === "enviada") return `${via} enviado`;
+      if (r.delivery === "enviada") return `${via} enviado${r.attachment ? " com o PDF do boleto" : ""}`;
       if (r.delivery === "manual") return `${via} registrado (envio manual)`;
       if (r.delivery === "falha") return `${via}: falha no envio (registrada)`;
       return `${via} não enviado (${r.error ?? "opt-out"})`;
@@ -286,7 +306,9 @@ export function BillingActions({
   const leftover = bank === "a_baixar" && canBankEmit && emittedAtBank;
   // Boleto emitido pelo INTEROS no banco vem de lá: «Registrar/Atualizar boleto» é só para o boleto de fora.
   const canManualBoleto = canBoleto && !emittedAtBank;
-  const anyOpenAction = canPay || can.collect || canManualBoleto || canSendBoleto || canBankEmit || (canBankCheck && emittedAtBank) || can.cancel;
+  // «Boleto em PDF» (2b-2d): o PDF do boleto do banco, gerado pelo INTEROS (mostra o valor: exige ver os valores).
+  const canBoletoPdf = can.boletoView && !hidden && hasPrintableBoleto(billing);
+  const anyOpenAction = canPay || can.collect || canManualBoleto || canSendBoleto || canBankEmit || (canBankCheck && emittedAtBank) || can.cancel || canBoletoPdf;
   if (!open && !paid && !leftover) return null;
   if ((open && !anyOpenAction) || (paid && !can.reverse && !leftover)) return null;
 
@@ -341,9 +363,12 @@ export function BillingActions({
     );
     if (ok) close();
   };
-  // {linkPortal} (D31): o link do portal é gerado no servidor, no envio — o texto do wa.me/mailto manual só existe
-  // depois da action. Abre-se a janela no clique (bloqueio de pop-up) e ela recebe o endereço devolvido.
-  const withPortal = text.includes("{linkPortal}");
+  // {linkPortal} (D31) e o {linkBoleto} (Bradesco 2b-2d-2b: no boleto emitido pelo INTEROS, o PDF no portal): os links
+  // são gerados no servidor, no envio — o texto do wa.me/mailto manual só existe depois da action. Abre-se a janela no
+  // clique (bloqueio de pop-up) e ela recebe o endereço devolvido.
+  const withPortal = templateUsesPortalLink(text);
+  const withBoletoLink = templateUsesBoletoLink(text);
+  const linksOnSend = withPortal || withBoletoLink;
   const sendWithPortal = async (ch: "whatsapp" | "email") => {
     const win = ch === "whatsapp" ? window.open("about:blank", "_blank") : null;
     let target: string | null = null;
@@ -391,7 +416,7 @@ export function BillingActions({
           <Icon /> Enviar por {label}
         </Button>
       );
-    if (withPortal)
+    if (linksOnSend)
       return (
         <Button key={ch} onClick={() => void sendWithPortal(ch)} loading={pending} disabled={loadingContact || !text.trim()} className="h-11 md:h-9">
           <Icon /> Abrir {ch === "whatsapp" ? "WhatsApp" : "e-mail"} e registrar
@@ -452,7 +477,7 @@ export function BillingActions({
                     </DropdownMenuItem>
                   </>
                 ) : null}
-                {canManualBoleto || canSendBoleto || canBankEmit ? <DropdownMenuSeparator /> : null}
+                {canManualBoleto || canSendBoleto || canBankEmit || canBoletoPdf ? <DropdownMenuSeparator /> : null}
                 {canBankEmit && toReview && emittedAtBank ? (
                   <DropdownMenuItem onSelect={() => openMode("conferir_boleto")}>
                     <FileWarning /> Resolver boleto a conferir
@@ -488,6 +513,13 @@ export function BillingActions({
                       <FileText /> 2ª via do boleto
                     </DropdownMenuItem>
                   </>
+                ) : null}
+                {canBoletoPdf ? (
+                  <DropdownMenuItem asChild>
+                    <a href={`/api/financeiro/cobrancas/${encodeURIComponent(billing.id)}/boleto`} target="_blank" rel="noopener noreferrer">
+                      <FileDown /> Boleto em PDF
+                    </a>
+                  </DropdownMenuItem>
                 ) : null}
                 {can.cancel ? (
                   <>
@@ -545,6 +577,12 @@ export function BillingActions({
                       <p>E-mail (complementar): {contact.optOut.email ? "cliente optou por não receber." : contact.emailConnected ? "conectado — enviado pelo INTEROS." : "não conectado · envio manual: o botão abre o seu e-mail com assunto e texto prontos e registra o envio."}</p>
                       {contact.emailWithWhatsapp && channel === "whatsapp" ? <p>Configuração de canais: ao cobrar por WhatsApp, o e-mail complementar vai junto.</p> : null}
                       {includeBoleto ? <p>Boleto registrado: {contact.boletoSummary ?? "—"}</p> : null}
+                      {includeBoleto && contact.boletoPdf ? (
+                        <p>
+                          PDF do boleto (emitido pelo INTEROS): vai pelo link {"{linkBoleto}"}
+                          {contact.emailConnected && !contact.optOut.email ? " e, no e-mail enviado pelo INTEROS, também anexo" : ""}.
+                        </p>
+                      ) : null}
                     </>
                   )}
                 </div>
@@ -573,6 +611,15 @@ export function BillingActions({
                   </Button>
                 )}
               </div>
+            ) : null}
+            {isMessage(mode) && contact && withBoletoLink ? (
+              <p className="text-xs text-muted" data-testid="boleto-placeholder-hint">
+                {!contact.boletoPdf
+                  ? "{linkBoleto} vira o link do boleto registrado (o PDF anexado a ele ou o link de pagamento), quando houver."
+                  : access.contracts.portalCreate
+                    ? "{linkBoleto} vira o link do boleto em PDF, gerado no envio: um link novo do portal do cliente, válido por 30 dias; o registro guarda o link mascarado."
+                    : "{linkBoleto} sai da mensagem: o link do boleto em PDF é um link do portal do cliente, e gerá-lo pede a permissão «Gerar e enviar link do portal do cliente». A linha digitável e o Pix continuam."}
+              </p>
             ) : null}
             {mode === "ligar" && contact?.telUrl ? (
               <Button asChild variant="outline" className="h-11 md:h-9">

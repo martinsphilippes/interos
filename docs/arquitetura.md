@@ -10,9 +10,21 @@
   (`id text`, `data jsonb`), que **não** é exposto pela Data API; RLS ligado com política só para `interos_app`.
   `src/server/docdb.ts` reproduz a API do Firestore Admin (doc/set/update/where/runTransaction/FieldValue), então os
   serviços não mudaram. Schema em `supabase/migrations/`.
+- Produção, banco (14/12/2026): a `DATABASE_URL` da Vercel usa `interos_app.<ref>` pelo pooler (porta 6543) desde a
+  publicação de 14/12, 17:36 (Brasília). Antes usava o `postgres`, cuja senha foi trocada em seguida. Consequências:
+  - o **Instant Rollback** só serve para publicações a partir de 14/12, 17:36: as anteriores têm a URL antiga e não
+    acessam o banco;
+  - o segredo `DATABASE_URL` do GitHub, usado só pelo fluxo "Preparar produção" (que apaga e recria o banco), ficou
+    com a senha antiga e não conecta, de propósito. O CI usa Postgres local e não depende dele;
+  - no Supabase, a migration base aparece em 7 partes (`interos_docstore_1_base` a `interos_docstore_8_auth_list`),
+    porque foi aplicada assim em 10/2026. As outras 20 casam com os arquivos pelo nome, e a versão registrada é a hora
+    da aplicação, não o prefixo do arquivo. Por isso a produção lista 27 migrations para 21 arquivos.
 - Login: Supabase Auth (e-mail/senha; Microsoft via provedor `azure`). O cliente do Supabase no navegador
   (`src/lib/supabase/client.ts`) é usado **só** para autenticar; nenhum dado é lido do navegador.
 - Datas: sempre strings ISO 8601 (`new Date().toISOString()`), nunca `Timestamp`. Ordenação lexicográfica funciona.
+  Para mostrar ou agrupar por dia ou mês, use `formatDate` e `dateKey` de `@/lib/format` (fuso de São Paulo). Nunca
+  recorte o texto, porque depois das 21h o dia em UTC já é o seguinte. Datas vindas de fora, como as do ERP, podem
+  chegar em UTC ou com fuso (`-03:00`): compare pelo tempo (`Date.parse`), não pelo texto.
 - Dinheiro: números em reais com centavos (ex.: `1234.5`). Formatação com `formatCurrency` de `@/lib/format`.
 - Sessão: cookie `interos_session` emitido pelo servidor (HMAC com `SESSION_COOKIE_SECRET`, 14 dias) depois que o
   Supabase Auth confirma a identidade em `/api/auth/session`. `requireUser()` em toda página/ação. Revogação:
@@ -149,7 +161,8 @@ export async function createTask(input: unknown): Promise<ActionResult<{ id: str
   evento `contract.cancelled`) é o único caminho de cancelamento, inclusive via churn.
 - **Financeiro**: cobranças (`buildBillingPlan`: forma de pagamento e adesão parcelada), `registerPayment` é o único
   caminho de recebimento, vencidas detectadas na leitura (`listBillingsSwept`) e pela varredura diária
-  `cobrancas_vencidas`; `contratos_alertas` cobra contratos parados (setting `financeiro_alertas`).
+  `cobrancas_vencidas`; `contratos_alertas` cobra contratos parados e aditivos que já valem sem a assinatura do
+  cliente (setting `financeiro_alertas`).
   Uma tarefa financeira por etapa do contrato: "Emitir contrato e cobrança" (no ganho) é concluída na assinatura,
   quando nasce "Gerar cobrança e liberar"; a liberação conclui o que restar.
 - **Liberação** (`releaseContract`) emite `financial.released` e cria o projeto de implantação com `saleSnapshot`
@@ -239,6 +252,16 @@ export async function createTask(input: unknown): Promise<ActionResult<{ id: str
   boleto (decisão D-c: sem nova emissão automática); na cancelada ou paga no meio da emissão ("a baixar") só a marca
   sai. `registerPayment` de origem automática apaga `emissionProblems` (o próprio boleto foi pago). `cancelBilling` e
   `registerBoleto` recusam durante uma emissão. Sem provedor conectado a varredura é ignorada e a ação recusa.
+- **PDF do boleto (Bradesco 2b-2d-1; regras puras em `src/domain/boleto-print.ts`, desenho em
+  `src/server/finance/boleto-pdf.ts`)**: `GET /api/financeiro/cobrancas/[id]/boleto` (seção
+  `financeiro.cobrancas.boleto.ver` + `financeiro.valores.ver` + `contractAccessById`; «Boleto em PDF» no menu da
+  cobrança só quando `hasPrintableBoleto`) desenha na hora, com pdfkit e qrcode, o boleto emitido pelo INTEROS no
+  banco: recibo do pagador com o QR Code do Pix e ficha de compensação com o código de barras ITF. Antes de desenhar
+  confere a linha digitável e o código de barras entre si e com o contrato de cobrança de agora
+  (`boletoRegistrationIssues`); não confere → 409 com o motivo. Nada é gravado. Razão social e endereço do
+  beneficiário vêm dos dados do contrato de cobrança (`collection.beneficiaryName/beneficiaryAddress`). O mesmo PDF
+  sai para o cliente pelo Portal do Cliente (2b-2d-2a, `portalBoletoPdf`; ver "Portal do Cliente") e nas mensagens de
+  cobrança: o link `{linkBoleto}` e o anexo do e-mail (2b-2d-2b; ver "Canais").
 - **Baixa (D21)**: `registerPayment` é o caminho ÚNICO e é transacional (status conferido dentro da transação:
   duas baixas concorrentes → só uma). Entrada ganha `source` (manual | provedor | conciliacao), `externalPaymentId`,
   `providerEventId`, `provider`. Deduplicação de evento externo na coleção `payment_events` (id `<provedor>_<eventId>`,
@@ -258,6 +281,13 @@ export async function createTask(input: unknown): Promise<ActionResult<{ id: str
   `financeiro.cobrancas.boleto.conferir`, capacidade `bankCheck` só com o provedor conectado): `checkBankPayment`
   consulta uma cobrança na hora e, se paga, aplica o mesmo `applyBankPayment` em nome de quem clicou; senão devolve a
   situação no banco sem mudar nada. `useFinanceAction.run` aceita o tom do aviso (sucesso, informação ou atenção).
+  Boleto baixado pelo banco (2b-2d-3, RN14): a varredura também consulta o boleto vencido enquanto a data-limite para
+  pagamento não é conhecida ou depois dela (`needsWriteOffCheck`; vencimento mais antigo primeiro); baixado →
+  `dropWrittenOffBoleto` (transação: o boleto sai da cobrança em aberto para `writtenOffBoletos`, `chargeStatus`
+  "aguardando_emissao_manual", evento `billing.updated` e aviso ao Financeiro uma vez) — sem boleto, mensagens, régua,
+  PDF e portal já não o levam; em aberto → `rememberPaymentDeadline` grava `boleto.paymentDeadline`. O «Conferir
+  pagamento» faz o mesmo na hora (tipo `boleto_baixado`). `byExternalId` inclui os nossos números do histórico: um
+  pagamento atrasado do boleto que saiu ainda acha a cobrança.
 - **Estorno (D22)**: `reversePayment({ billingId, reason })` (requireFinanceOperator, motivo obrigatório): cobrança
   paga volta a `aberta`/`vencida` pela data, `paidAt/paidAmount` limpos e guardados em `reversedPayments[]`, evento
   `payment.reversed` com `changes`. Handler (`src/server/commissions/reversal.ts`): comissão elegível/com título que
@@ -271,6 +301,11 @@ export async function createTask(input: unknown): Promise<ActionResult<{ id: str
   contato do contrato → e-mail de cobrança da venda → contato principal → cliente; setting `cobranca_canais`
   (principal WhatsApp, complementar e-mail, `enviarEmailJuntoAoWhatsapp`). Webhook do WhatsApp valida
   `X-Hub-Signature-256` (WHATSAPP_APP_SECRET) e processa `statuses` (entregue/lida/falha em `communications`).
+  `sendOrRecord` aceita `attachments` (só no e-mail que o INTEROS envia pelo provedor; o registro ganha a linha
+  "Anexo: <arquivos>"). Boleto emitido pelo INTEROS (Bradesco 2b-2d-2b): o `{linkBoleto}` é o PDF no portal
+  (`generatedBoletoRef`/`boletoLinkLine` em `billing-message.ts`; o link nasce no envio, como o `{linkPortal}` — ver
+  "Portal do Cliente") e o e-mail com o boleto («Enviar boleto», «2ª via» ou texto com `{linkBoleto}`) leva o PDF
+  anexo (`billingBoletoPdf`, gerado na hora); PDF que não sai não segura a mensagem (motivo no log).
 - **Régua (D24)**: setting `regua_cobranca` { ativa (padrão **false**), diasUteis, marcos [{ id, nome, offsetDias
   (negativo = antes, positivo = depois), canal, template, ativo }], pausarQuando }. Varredura `regua_cobranca`
   (`src/server/finance/regua.ts`, diária + preguiçosa em Cobranças/Contas a Receber): executa cada marco UMA vez por
@@ -559,8 +594,10 @@ export async function createTask(input: unknown): Promise<ActionResult<{ id: str
   assinatura). Item: produto do contrato, "<produto> — <pacote>", valores da versão e `ProposalItem.erp` (pacote,
   versão, unidades e nomes), que entra no snapshot/hash assinado; o PDF lista os módulos no item e o campo de modelo
   `contrato.modulos` traz a lista. As comissões acompanham a edição dos itens também no contrato só com o escritório, e
-  o pacote (que não se edita na tela) acompanha o item do mesmo produto em `updateContractItems`; a ficha do contrato
-  mostra o pacote e os módulos no item.
+  a origem do ERP (pacote ou módulo avulso, que não se edita na tela) volta ao item pela chave `erpKey` (tela antiga: na
+  ordem do mesmo produto) em `updateContractItems` e no aditivo (`reattachErpRefs`); a ficha do contrato mostra o pacote
+  e os módulos no item. Módulo avulso ligado no ERP entra por aditivo aplicado na hora, assinado depois
+  (`src/server/erp/contract-sync.ts`, etapa 2b-1 da seção 22.1 de `docs/central-de-produtos.md`).
 - **Portal** (`/portal-contador/vendas`, tela `contador.vendas`, submódulo `vendas`, que depende da Carteira): leitura por
   `officeSaleContracts` em `scope.ts` (contratos com `partnerOfficeId` do escritório, sem as vendas de certificado) e
   projeção em `src/server/accountant-portal/sales.ts` (etapa pela situação do contrato — em preparação, assinatura,
@@ -1039,8 +1076,20 @@ módulo e `script-imports.test.ts` (serviços usados pelo seed/scripts não pode
   tipo, parcela, competência, valor, vencimento, situação (aberta vencida = vencida, sem gravar) e pago em; linha
   digitável/PDF/link de pagamento/PIX **só quando existem** na cobrança. Nenhum id interno sai (chaves posicionais
   `c1`/`b1`). Sem boleto: botão "Solicitar 2ª via pelo WhatsApp" (wa.me do setting opcional
-  `cobranca_canais.whatsappCobranca`); sem número configurado, só um texto (nenhum botão sem ação). A página só lê com
+  `cobranca_canais.whatsappCobranca`); sem número configurado, só um texto (nenhum botão sem ação). Se o banco baixou o
+  boleto da cobrança (Bradesco 2b-2d-3, `writtenOffBoleto`), `boletoWrittenOff` leva a explicação ("O prazo para pagar
+  … terminou em dd/mm/aaaa" quando a data-limite já tinha passado na baixa; senão, "foi cancelado no banco"). A página só lê com
   `list/getById` (não usa `listBillingsSwept`, que grava vencidas).
+- **PDF do boleto emitido pelo INTEROS (Bradesco 2b-2d-2a)**: a cobrança em aberto/vencida com `hasPrintableBoleto` e
+  sem PDF anexado leva `boletoRef` = nosso número (11 dígitos, impresso no boleto — não é id interno) e a página mostra
+  «Abrir boleto (PDF)» para `portalBoletoPath(token, nossoNumero)` = `/portal/[token]/boleto/[nossoNumero]`. A rota
+  (`portalBoletoPdf`): formato do token e do nosso número → link usável (sem registrar acesso) → cliente existe → a
+  cobrança do cliente com aquele nosso número e boleto imprimível → `billingBoletoPdf` (import dinâmico: pdfkit fora da
+  página). Inválido → 404 genérico; o link vale e o boleto não (pago, cancelado, substituído, a conferir, baixado pelo
+  banco, de outro cliente) → 303 para a página do portal; PDF que não sai (contrato de cobrança incompleto, conferência, nosso número
+  repetido) → 503 com aviso ao cliente e o motivo só em `console.error`, sem o token. O nosso número (e não a chave
+  posicional `b1`, que muda quando outra cobrança é paga) deixa o link estável para as mensagens (2b-2d-2b). Isenção
+  justificada no catálogo (`EXEMPTIONS`).
 - **Ações internas** (`src/server/portal/actions.ts`): `createPortalLinkAction` e `sendPortalLinkAction`
   (`financeiro.contratos.portal.gerar`), `revokePortalLinkAction` (`financeiro.contratos.portal.revogar`); escopo:
   contrato informado → `assertContractAccess`; senão `assertClientContractsAccess` (o cliente precisa de ao menos um
@@ -1061,6 +1110,16 @@ módulo e `script-imports.test.ts` (serviços usados pelo seed/scripts não pode
   sem o link (como antes); nenhum canal entregou → o link é revogado pelo sistema. Comunicação (`recordText` em
   `sendOrRecord`), evento e tarefa gravam o texto com o link **mascarado** (`redactPortalUrl`); o wa.me/mailto com o
   link real só volta à tela que enviou. verify.ts (v) acusa token em claro em qualquer texto gravado.
+- **`{linkBoleto}` do boleto emitido pelo INTEROS (Bradesco 2b-2d-2b)**: o PDF do boleto no portal
+  (`portalBoletoUrl(<link do portal>, nosso número)` = `/portal/<token>/boleto/<nosso número>`), do MESMO link novo do
+  `{linkPortal}` (um link por envio; rótulo "Boleto · Mensalidade 3" no «Enviar boleto»). Regras: `generatedBoletoRef`
+  = `hasPrintableBoleto` sem PDF anexado ao boleto (o anexado vence; senão o link de pagamento); `boletoLines(…, {
+  linkMarker })` põe o marcador numa linha do texto padrão do «Enviar boleto»/«2ª via» (a tela troca para o fluxo do
+  link gerado no servidor, como no `{linkPortal}`); `renderBillingTemplate` o preserva para o envio (ou some, com
+  `linkBoleto: ""` — tarefa/notificação da régua); o modelo do WhatsApp com a variável `linkBoleto` recebe o link; o
+  mesmo `checkedIn` de `financeiro.contratos.portal.gerar` decide se o link é gerado. Marcador sozinho numa linha é
+  trocado sem deixar linha em branco (`fillBoletoLink`/`fillPortalLink`). O registro mascara o link do boleto com
+  marcador próprio, antes do link do portal (`redactPortalUrl`).
 - **URL absoluta**: `NEXT_PUBLIC_APP_URL` (configure em produção) → `VERCEL_PROJECT_PRODUCTION_URL` → cabeçalhos da
   requisição (ação, página, cron). Fora de requisição e sem env, nenhum link de mensagem é gerado.
 - **Eventos**: `portal.link_created` (`changes` status → ativo e validade), `portal.link_revoked` (`changes` ativo →
@@ -1459,8 +1518,13 @@ pelo motor único (`entityType: "conversa"`), as permissões pelo catálogo (`sr
   encerramento (o operador pode desmarcar). Só saem pelo provedor conectado e dentro da janela; nunca viram registro
   manual; cada tipo no máximo 1×/12 h por conversa.
 - **Agendador** (`scheduler.ts`, `/api/cron/central`, `CRON_SECRET`): pg_cron + pg_net do Supabase a cada 5 min
-  (`supabase/agendador-central.sql`, rodado uma vez no SQL Editor; o segredo fica no Vault como `interos_cron_secret`),
-  porque o plano atual da Vercel só agenda uma vez por dia. Passos independentes: menu sem resposta (10 min), transbordo,
+  (`supabase/agendador-central.sql`, rodado uma vez no SQL Editor com o domínio principal, `interos.com.br`), porque o
+  plano atual da Vercel só agenda uma vez por dia. A chave nasce no Vault (`interos_cron_secret`) e vai para a
+  `CRON_SECRET` da Vercel, que é «sensível» (não dá para ler depois de gravada); a variável só vale depois do Redeploy.
+  As duas rotas de agendador usam a mesma guarda (`cronAuthorized`, `src/server/auth/cron-secret.ts`): comparação em
+  tempo constante e chave aparada (espaço ou quebra de linha colados junto na Vercel não derrubam o agendador).
+  O primeiro uso não dispara mensagens antigas: as automáticas nascem desligadas e, no WhatsApp, só saem dentro da
+  janela de 24 h. Passos independentes: menu sem resposta (10 min), transbordo,
   distribuição, posição na fila, cliente sem resposta, limpeza de registros e sincronização de modelos.
 
 - **Histórico** (`history.ts`, `/comunicacao/historico`, tela `comunicacao.historico`): conversas encerradas no escopo
@@ -1587,8 +1651,10 @@ Camada comercial por cima do catálogo do ERP (fases 7 e 8 da Central de Produto
 `docs/central-de-produtos.md`, seção 16).
 
 - **Catálogo em uso.** `getCommercialCatalog()` usa o catálogo do ERP importado no ambiente configurado; sem a
-  integração ligada, usa o **catálogo de referência** embutido (`src/server/products/catalog-reference.json`, cópia
-  enxuta do catálogo v2 que o ERP publicou como proposta, só no servidor). A tela sempre diz qual está em uso. Os
+  integração ligada, usa o **catálogo de referência** embutido (`src/server/products/catalog-reference.json`, só no
+  servidor): cópia enxuta do catálogo v2 do ERP, na mesma versão e com o mesmo conteúdo comercial, sem rotas,
+  permissões e descrições. A cada versão nova do ERP, refazer com
+  `npx tsx scripts/catalog-reference.ts <catalogo-modulos-erp-v2.json do ERP>`. A tela sempre diz qual está em uso. Os
   códigos são os do ERP: fichas, preços e pacotes continuam valendo quando o catálogo oficial chegar; ficha com código
   que saiu do catálogo aparece como "fora do catálogo" para revisão.
 - **Coleções.** `product_modules` (id = código da unidade comercial; ficha + versões de preço embutidas) e

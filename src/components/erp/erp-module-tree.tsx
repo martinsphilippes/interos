@@ -3,8 +3,9 @@
 import * as React from "react";
 import { ChevronDown, ChevronRight, CircleAlert, Clock3, Info, Lock, MoreHorizontal, Puzzle, Sparkles } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { blockedReason, normalizeSearch } from "@/domain/erp/catalog";
-import { ERP_DISPLAY_LABELS, ERP_DISPLAY_SHORT, isOnState, type ErpDisplayMode, type ErpDraftChange } from "@/domain/erp/license";
+import { normalizeSearch } from "@/domain/erp/catalog";
+import { isOfferAvailable, unitOffer } from "@/domain/erp/areas";
+import { ERP_DISPLAY_LABELS, ERP_DISPLAY_SHORT, contractItemsAt, isOnState, type ErpDisplayMode, type ErpDraftChange, type ErpLicenseItemAt } from "@/domain/erp/license";
 import type { ErpLicenseItemState } from "@/domain/erp/types";
 import type { ErpCompanyView, ErpItemRow, ErpModuleRow } from "@/server/erp/company-view";
 import { Badge } from "@/components/ui/badge";
@@ -13,7 +14,8 @@ import { SearchInput } from "@/components/ui/search-input";
 import { Select } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
-import { ROLE_LABELS, TONE_BADGE, fmtDate } from "./erp-format";
+import { ROLE_LABELS, TONE_BADGE, fmtDate, plural } from "./erp-format";
+import { contractedOn, rowsOfferLookup } from "./erp-offer";
 
 export type ErpRowFilter =
   | "todos"
@@ -60,9 +62,15 @@ export interface ErpModuleTreeProps {
   onOpenItem: (code: string) => void;
 }
 
-/** Estado contratado vigente de uma unidade (último retrato confirmado, ou o que a empresa usa hoje). */
-function useContracted(view: ErpCompanyView) {
-  return React.useMemo(() => new Map(view.license.items.map((i) => [i.code, i])), [view.license.items]);
+/**
+ * Estado contratado vigente de cada unidade (último retrato confirmado, ou o que a empresa usa hoje), como vale no
+ * instante da leitura (`contractItemsAt`): a data que já chegou conta. Um desligamento agendado
+ * vencido aparece desligado, e o teste vencido aparece fora do contrato. O botão, as contagens, os filtros e o rascunho
+ * comparam com isto. Mesma leitura na aba inteira.
+ */
+export function useContracted(view: Pick<ErpCompanyView, "license">): ReadonlyMap<string, ErpLicenseItemAt> {
+  const { items, asOf } = view.license;
+  return React.useMemo(() => new Map(contractItemsAt(items, new Date(asOf)).map((i) => [i.code, i])), [items, asOf]);
 }
 
 export function ErpModuleTree({ view, canChange, locked, lockedReason, draft, onDraft, unitDisplays, onRequestDate, onOpenItem }: ErpModuleTreeProps) {
@@ -80,6 +88,8 @@ export function ErpModuleTree({ view, canChange, locked, lockedReason, draft, on
     return map;
   }, [view.items]);
   const byCode = React.useMemo(() => new Map(view.items.map((i) => [i.code, i])), [view.items]);
+  const offerLookup = React.useMemo(() => rowsOfferLookup(byCode), [byCode]);
+  const isContracted = React.useMemo(() => contractedOn(contracted), [contracted]);
   const query = normalizeSearch(search);
 
   const desiredState = React.useCallback((code: string): ErpLicenseItemState | null => draft.get(code)?.state ?? contracted.get(code)?.state ?? null, [draft, contracted]);
@@ -97,28 +107,25 @@ export function ErpModuleTree({ view, canChange, locked, lockedReason, draft, on
         case "desativados":
           return row.role === "unit" && (s?.primary === "desativado" || s?.primary === "suspenso" || s?.primary === "somente_leitura");
         case "disponiveis":
-          return row.role === "unit" && row.sellable && !row.blockedBy?.length && !isOnState(contracted.get(row.code)?.state ?? null);
+          // Dá para contratar agora: não conta o que depende de item que o ERP ainda não liberou.
+          return row.role === "unit" && !isContracted(row.code) && isOfferAvailable(unitOffer(row.code, offerLookup, isContracted));
         case "configuracao":
           return s?.primary === "aguardando_configuracao";
         case "agendados":
-          return s?.primary === "agendado" || s?.primary === "em_encerramento";
+          return s?.primary === "agendado" || s?.primary === "em_encerramento" || s?.primary === "em_carencia";
         case "processando":
           return s?.primary === "processando" || s?.primary === "aguardando_aprovacao";
         case "falhas":
           return s?.primary === "falha" || s?.primary === "divergente";
         case "indisponiveis":
-          return (
-            (row.role === "unit" && (!row.sellable || (Boolean(row.blockedBy?.length) && !isOnState(contracted.get(row.code)?.state ?? null)))) ||
-            row.role === "future" ||
-            row.role === "integration"
-          );
+          return (row.role === "unit" && !row.sellable) || row.role === "future" || row.role === "integration";
         case "plataforma":
           return row.role === "core";
         case "preparados":
           return draft.has(row.code) || Boolean(unitDisplays?.get(row.code)?.drafted);
       }
     },
-    [filter, contracted, draft, unitDisplays],
+    [filter, contracted, draft, unitDisplays, isContracted, offerLookup],
   );
 
   const visibleRows = React.useCallback(
@@ -182,10 +189,10 @@ export function ErpModuleTree({ view, canChange, locked, lockedReason, draft, on
                   <span className="min-w-0 flex-1">
                     <span className="block truncate text-sm font-semibold text-foreground">{module.name}</span>
                     <span className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted">
-                      <span>{s.submodules} submódulos</span>
+                      <span>{plural(s.submodules, "submódulo", "submódulos")}</span>
                       {s.units > 0 ? (
                         <span>
-                          <strong className="font-semibold text-foreground">{s.active}</strong>/{s.units} ativos · {s.contracted} contratados · {s.available} disponíveis
+                          <strong className="font-semibold text-foreground">{s.active}</strong>/{s.units} {s.units === 1 ? "ativo" : "ativos"} · {plural(s.contracted, "contratado", "contratados")} · {plural(s.available, "disponível", "disponíveis")}
                         </span>
                       ) : (
                         <span>{module.role === "module" && s.core > 0 ? "plataforma" : "sem unidade contratável"}</span>
@@ -224,7 +231,6 @@ export function ErpModuleTree({ view, canChange, locked, lockedReason, draft, on
                         key={row.code}
                         row={row}
                         owner={row.owner ? (byCode.get(row.owner) ?? null) : null}
-                        blockedText={row.blockedBy?.length ? blockedReason(row.blockedBy, (code) => byCode.get(code)?.name) : null}
                         desired={desiredState(row.code)}
                         drafted={draft.get(row.code) ?? null}
                         display={unitDisplays?.get(row.code) ?? null}
@@ -250,8 +256,6 @@ export function ErpModuleTree({ view, canChange, locked, lockedReason, draft, on
 interface RowProps {
   row: ErpItemRow;
   owner: ErpItemRow | null;
-  /** Unidade vendável travada por dependência ainda não liberada no ERP: o motivo, para mostrar escrito. */
-  blockedText: string | null;
   desired: ErpLicenseItemState | null;
   contractedState: ErpLicenseItemState | null;
   drafted: ErpDraftChange | null;
@@ -272,14 +276,12 @@ const DRAFT_LABELS: Partial<Record<ErpLicenseItemState, string>> = {
   read_only: "Somente leitura",
 };
 
-function ErpRow({ row, owner, blockedText, desired, contractedState, drafted, display, canChange, onDraft, onRequestDate, onOpenItem }: RowProps) {
+function ErpRow({ row, owner, desired, contractedState, drafted, display, canChange, onDraft, onRequestDate, onOpenItem }: RowProps) {
   const isUnit = row.role === "unit";
   const status = row.status;
   const on = isOnState(desired);
   const wasOn = isOnState(contractedState);
-  // Travada (ex.: Loja virtual exige a NF-e, ainda não liberada): não liga; se já estava ligada, pode desligar.
-  const blocked = Boolean(blockedText) && !wasOn;
-  const canToggle = isUnit && canChange && ((row.sellable && !blocked) || wasOn);
+  const canToggle = isUnit && canChange && (row.sellable || wasOn);
   const setOn = (checked: boolean) => {
     const target: ErpLicenseItemState = checked ? "active" : "inactive";
     // Voltar ao que já está contratado desfaz a alteração (religar um teste não o efetiva: isso é ação do menu).
@@ -308,7 +310,6 @@ function ErpRow({ row, owner, blockedText, desired, contractedState, drafted, di
             {status?.configuration && !status.configuration.ready ? <span className="text-warning-fg">Falta: {status.configuration.missing.join("; ")}</span> : null}
             {status?.operational.until ? <span>até {fmtDate(status.operational.until)}</span> : null}
             {status?.notice ? <span className="text-warning-fg">{status.notice}</span> : null}
-            {isUnit && blocked ? <span className="text-warning-fg">{blockedText}</span> : null}
           </div>
         </div>
       </div>
@@ -337,7 +338,7 @@ function ErpRow({ row, owner, blockedText, desired, contractedState, drafted, di
               disabled={!canToggle}
               size="sm"
               aria-label={`${on ? "Desligar" : "Ativar"} ${row.code} ${row.name}`}
-              title={!row.sellable && !wasOn ? "Ainda não pode ser contratado (o ERP marca como indisponível)" : blocked ? (blockedText ?? undefined) : undefined}
+              title={!row.sellable && !wasOn ? "Ainda não pode ser contratado (o ERP marca como indisponível)" : undefined}
             />
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
@@ -352,7 +353,7 @@ function ErpRow({ row, owner, blockedText, desired, contractedState, drafted, di
                 {canChange ? (
                   <>
                     <DropdownMenuSeparator />
-                    {row.sellable && !blocked && !wasOn ? (
+                    {row.sellable && !wasOn ? (
                       <>
                         <DropdownMenuItem onSelect={() => onRequestDate(row.code, "trial")}>
                           <Sparkles /> Liberar teste até…

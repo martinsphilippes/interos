@@ -5,9 +5,11 @@
  * essencial, sem vendedor, venda, comissão, observações internas, responsável ou ids), documento do contrato
  * assinado e cobranças (tipo, parcela, competência, valor, vencimento, situação, pago em) com linha digitável, PDF /
  * link de pagamento e PIX copia-e-cola SOMENTE quando existirem de fato na cobrança. Nenhum id interno sai daqui
- * (as cobranças levam uma chave posicional opaca).
+ * (as cobranças levam uma chave posicional opaca; o boleto emitido pelo INTEROS, o nosso número impresso nele).
  */
 import { dateKey } from "@/lib/format";
+import { hasPrintableBoleto } from "@/domain/boleto-print";
+import { writtenOffBoleto } from "@/domain/billing-emission";
 import type { Address, Billing, Client, Contract, ContractAmendment, ContractSignerEntry, Invoice } from "@/domain/types";
 import { buildContractSummary, type ContractSummaryData } from "@/components/finance/contract-summary";
 
@@ -35,7 +37,18 @@ export interface PortalBillingView {
   pdfUrl?: string;
   /** Link de pagamento do provedor (quando existe e não há PDF). */
   paymentUrl?: string;
+  /**
+   * Nosso número (11 dígitos, impresso no boleto) do boleto emitido pelo INTEROS no Bradesco, para o PDF gerado na
+   * hora pela rota do portal (`portalBoletoPath`). Só na cobrança em aberto/vencida, fora do "a conferir" e sem PDF
+   * anexado.
+   */
+  boletoRef?: string;
   pixCopiaECola?: string;
+  /**
+   * O banco baixou o boleto desta cobrança em aberto e ela ficou sem boleto (2b-2d-3): o portal explica por que pedir a
+   * 2ª via. `paymentDeadline` (AAAA-MM-DD) só quando o prazo para pagar já tinha terminado na baixa.
+   */
+  boletoWrittenOff?: { paymentDeadline?: string };
   /** Nota fiscal emitida da cobrança (PDF/XML baixados pela rota do portal com a mesma chave posicional). */
   invoice?: { label: string; hasPdf: boolean; hasXml: boolean };
 }
@@ -195,10 +208,18 @@ function invoiceView(b: Billing, invoices: Map<string, Invoice>): PortalBillingV
   return { label: `${inv.kind === "nfe" ? "NF-e" : "NFS-e"} nº ${inv.number}${inv.series ? `/${inv.series}` : ""}`, hasPdf: Boolean(inv.pdfFileId), hasXml: Boolean(inv.xmlFileId) };
 }
 
+/** Boleto baixado pelo banco (2b-2d-3), para a explicação da 2ª via: a data só quando o prazo para pagar já tinha terminado. */
+function writtenOffView(b: Billing): PortalBillingView["boletoWrittenOff"] {
+  const w = writtenOffBoleto(b);
+  if (!w) return undefined;
+  return w.paymentDeadline && w.paymentDeadline < dateKey(w.removedAt) ? { paymentDeadline: w.paymentDeadline } : {};
+}
+
 function billingView(b: Billing, status: PortalBillingStatus, contractNumber: string, key: string, invoices: Map<string, Invoice> = new Map()): PortalBillingView {
   const open = status !== "paga";
   const linha = open ? b.boleto?.linhaDigitavel?.trim() || undefined : undefined;
   const pdf = open ? b.boleto?.pdfUrl?.trim() || undefined : undefined;
+  const writtenOff = open ? writtenOffView(b) : undefined;
   return {
     key,
     contractNumber,
@@ -214,7 +235,9 @@ function billingView(b: Billing, status: PortalBillingStatus, contractNumber: st
     linhaDigitavel: linha,
     pdfUrl: pdf,
     paymentUrl: open && !pdf ? b.paymentUrl?.trim() || undefined : undefined,
+    boletoRef: open && !pdf && hasPrintableBoleto(b) ? b.boleto?.nossoNumero : undefined,
     pixCopiaECola: open ? b.pix?.copiaECola?.trim() || undefined : undefined,
+    ...(writtenOff ? { boletoWrittenOff: writtenOff } : {}),
     invoice: invoiceView(b, invoices),
   };
 }

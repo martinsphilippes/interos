@@ -126,6 +126,8 @@ export async function saveBradescoCollectionSettingsAction(input: CollectionSett
     await saveBradescoCollectionSettings(
       {
         beneficiaryDocument: text(input?.beneficiaryDocument, 30),
+        beneficiaryName: text(input?.beneficiaryName, 300),
+        beneficiaryAddress: text(input?.beneficiaryAddress, 400),
         agency: text(input?.agency, 10),
         account: text(input?.account, 15),
         wallet: Number(input?.wallet),

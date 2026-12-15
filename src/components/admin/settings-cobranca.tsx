@@ -170,7 +170,7 @@ export function SettingsRegua({ value, stored, preview }: { value: ReguaCobranca
                     />
                   </FormField>
                 ) : null}
-                <FormField label="Texto" htmlFor={`${m.key}-template`} required className="sm:col-span-2 lg:col-span-4" hint={`Variáveis: ${REGUA_TEMPLATE_VARS.join(" ")} ({linkPortal} gera um link novo do portal do cliente, válido por 30 dias, em cada envio por WhatsApp/e-mail; em tarefa/notificação fica vazio)`}>
+                <FormField label="Texto" htmlFor={`${m.key}-template`} required className="sm:col-span-2 lg:col-span-4" hint={`Variáveis: ${REGUA_TEMPLATE_VARS.join(" ")} ({linkPortal} gera um link novo do portal do cliente, válido por 30 dias, em cada envio por WhatsApp/e-mail; em tarefa/notificação fica vazio. No boleto emitido pelo INTEROS, {linkBoleto} é o PDF do boleto por esse mesmo link e o e-mail leva o PDF anexo)`}>
                   <Textarea id={`${m.key}-template`} value={m.template} onChange={(e) => setMarco(m.key, { template: e.target.value })} rows={3} />
                 </FormField>
               </div>

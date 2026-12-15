@@ -3,11 +3,13 @@
 import * as React from "react";
 import { useRouter } from "next/navigation";
 import { CheckCircle2, Copy } from "lucide-react";
-import { blockedReason, compareCodes } from "@/domain/erp/catalog";
+import { isOfferAvailable, offerBlockReason, unitOffer } from "@/domain/erp/areas";
+import { compareCodes } from "@/domain/erp/catalog";
 import { packageCustomizations } from "@/domain/erp/packages";
 import { isValidCnpj } from "@/domain/documents";
 import type { ErpCompanyView, ErpItemRow } from "@/server/erp/company-view";
 import { provisionErpCompanyAction, type ProvisionOutcome } from "@/server/erp/actions";
+import { rowsOfferLookup } from "./erp-offer";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -74,13 +76,16 @@ function missingAlternatives(finalCodes: readonly string[], byCode: ReadonlyMap<
   return out;
 }
 
-/** Por que uma unidade fica de fora agora: travada por dependência, não liberada no ERP ou fora do catálogo atual. */
-function skippedText(code: string, byCode: ReadonlyMap<string, ErpItemRow>, nameOf: (code: string) => string | undefined): string {
+/** "código nome: motivo" de uma unidade que fica de fora agora (motivo de `blockReasons`; fora do catálogo atual sem linha). */
+function unavailableText(code: string, byCode: ReadonlyMap<string, ErpItemRow>, reasons: ReadonlyMap<string, string>): string {
   const row = byCode.get(code);
   if (!row) return `${code}: não existe no catálogo atual do ERP.`;
-  if (row.blockedBy?.length) return `${code} ${row.name}: ${blockedReason(row.blockedBy, nameOf).replace(/^D/, "d")}`;
-  return `${code} ${row.name}: ainda não liberada no ERP.`;
+  const reason = reasons.get(code) ?? "Ainda não liberada no ERP.";
+  return `${code} ${row.name}: ${reason.charAt(0).toLowerCase()}${reason.slice(1)}`;
 }
+
+/** "1 unidade" / "2 unidades" no começo de uma frase com verbo concordando ("Fica"/"Ficam"). */
+const plural = (n: number, one: string, many: string) => (n === 1 ? one : many);
 
 export function ErpProvisionDialog({ open, onOpenChange, clientId, view, defaults }: { open: boolean; onOpenChange: (open: boolean) => void; clientId: string; view: ErpCompanyView; defaults: ProvisionDefaults }) {
   return open ? <ProvisionInner onOpenChange={onOpenChange} clientId={clientId} view={view} defaults={defaults} /> : null;
@@ -112,9 +117,24 @@ function ProvisionInner({ onOpenChange, clientId, view, defaults }: { onOpenChan
   const moduleName = React.useMemo(() => new Map(view.modules.map((m) => [m.code, m.name])), [view.modules]);
   const finalSet = React.useMemo(() => withDependencies(selected, byCode), [selected, byCode]);
   const missing = React.useMemo(() => missingAlternatives(finalSet.all, byCode), [finalSet, byCode]);
-  const nameOf = React.useCallback((code: string) => byCode.get(code)?.name, [byCode]);
+  /**
+   * Por que cada unidade não pode entrar numa empresa nova (nada ligado ainda). Mesma regra da aba Módulos ERP e da
+   * conferência no servidor (`unitOffer`): não liberada no ERP, ou dependente — direto ou em cadeia — de uma não liberada
+   * (ex.: 12.01 Loja virtual exige 04.01 Emissão de NF-e). Sem motivo = pode entrar.
+   */
+  const blockReasons = React.useMemo(() => {
+    const lookup = rowsOfferLookup(byCode);
+    const nameOf = (code: string) => byCode.get(code)?.name;
+    const out = new Map<string, string>();
+    for (const row of view.items) {
+      if (row.role !== "unit") continue;
+      const offer = unitOffer(row.code, lookup, () => false);
+      if (!isOfferAvailable(offer)) out.set(row.code, offerBlockReason(offer, lookup, nameOf) ?? "Ainda não pode ser ligada no ERP.");
+    }
+    return out;
+  }, [view.items, byCode]);
   /** Marcadas que o ERP não deixa ligar agora (seleção antiga, de antes de a unidade travar): precisam sair. */
-  const unavailable = React.useMemo(() => [...selected].filter((code) => { const row = byCode.get(code); return !row?.sellable || Boolean(row.blockedBy?.length); }).sort(compareCodes), [selected, byCode]);
+  const unavailable = React.useMemo(() => [...selected].filter((code) => !byCode.has(code) || blockReasons.has(code)).sort(compareCodes), [selected, byCode, blockReasons]);
   const custom = pkg ? packageCustomizations(pkg.units, [...selected]) : null;
 
   const cnpjOk = isValidCnpj(company.cnpj);
@@ -131,7 +151,7 @@ function ProvisionInner({ onOpenChange, clientId, view, defaults }: { onOpenChan
     setSelected((prev) => {
       const next = new Set(prev);
       // Unidade travada (depende de outra ainda não liberada no ERP) só pode sair, nunca entrar.
-      if (on && byCode.get(code)?.blockedBy?.length) return prev;
+      if (on && blockReasons.has(code)) return prev;
       if (on) next.add(code);
       else next.delete(code);
       return next;
@@ -282,10 +302,10 @@ function ProvisionInner({ onOpenChange, clientId, view, defaults }: { onOpenChan
               {pkg ? <p className="text-xs text-muted">{pkg.description}</p> : null}
               {pkg?.skipped.length ? (
                 <div className="text-xs text-muted">
-                  <p>Fica de fora deste ponto de partida por enquanto:</p>
+                  <p>{plural(pkg.skipped.length, "Fica de fora deste ponto de partida por enquanto:", "Ficam de fora deste ponto de partida por enquanto:")}</p>
                   <ul className="mt-0.5 list-disc pl-4">
                     {pkg.skipped.map((code) => (
-                      <li key={code}>{skippedText(code, byCode, nameOf)}</li>
+                      <li key={code}>{unavailableText(code, byCode, blockReasons)}</li>
                     ))}
                   </ul>
                 </div>
@@ -297,10 +317,10 @@ function ProvisionInner({ onOpenChange, clientId, view, defaults }: { onOpenChan
               ) : null}
               {unavailable.length ? (
                 <div role="alert" className="flex flex-col items-start gap-2 rounded-md bg-warning-soft px-3 py-2 text-xs text-warning-fg">
-                  <p>Estas unidades não podem ser ligadas agora:</p>
+                  <p>{plural(unavailable.length, "Esta unidade não pode ser ligada agora:", "Estas unidades não podem ser ligadas agora:")}</p>
                   <ul className="list-disc pl-4">
                     {unavailable.map((code) => (
-                      <li key={code}>{skippedText(code, byCode, nameOf)}</li>
+                      <li key={code}>{unavailableText(code, byCode, blockReasons)}</li>
                     ))}
                   </ul>
                   {/* Botão (e não só desmarcar): a não liberada nem aparece na lista, então não haveria onde desmarcar. */}
@@ -329,7 +349,7 @@ function ProvisionInner({ onOpenChange, clientId, view, defaults }: { onOpenChan
                       {units.map((u) => {
                         const viaDep = !selected.has(u.code) && finalSet.added.has(u.code);
                         // Travada: depende de unidade ainda não liberada no ERP. O motivo fica escrito (no iPad não há "passar o mouse").
-                        const reason = u.blockedBy?.length ? blockedReason(u.blockedBy, nameOf) : null;
+                        const reason = blockReasons.get(u.code) ?? null;
                         return (
                           <li key={u.code} className="text-sm">
                             <div className="flex items-center gap-2">

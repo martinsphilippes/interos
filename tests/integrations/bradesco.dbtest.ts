@@ -13,18 +13,37 @@
  *   teste da consulta, da lista e da baixa só em homologação (com certificado), mandando os exemplos exatos da
  *   Collection e guardando o resultado (com o diagnóstico da recusa) para o painel.
  *
+ * - parte 2b-2d-1: o PDF do boleto sai da cobrança gravada só com o contrato de cobrança de produção (com a razão social
+ *   e o endereço do beneficiário) e só se o boleto confere com a conta do contrato.
+ * - parte 2b-2d-2a: no Portal do Cliente, o PDF sai pelo nosso número só com o link válido e só do boleto em aberto do
+ *   próprio cliente, sem registrar acesso; o resto leva ao portal ou fica indisponível (motivo só no log, sem o token).
+ * - parte 2b-2d-2b: na mensagem de cobrança, o `{linkBoleto}` do boleto emitido pelo INTEROS vira o link do PDF no
+ *   portal (um link novo do portal, de mensagem) e o e-mail enviado pelo INTEROS leva o PDF anexo; o registro mascara o
+ *   link; PDF que não sai não segura a mensagem. Os provedores de e-mail e WhatsApp são substituídos: nada sai daqui.
+ *
  * Isolamento: os documentos `bradesco__homologacao`/`bradesco__producao` que existirem antes são guardados e voltam no
  * fim; BRADESCO_AMBIENTE é restaurada.
  */
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { closeDocdb } from "@/server/docdb";
-import { create, getById, remove } from "@/server/db";
-import { COLLECTIONS, type Billing, type Client, type Contract } from "@/domain/types";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { closeDocdb, docdb } from "@/server/docdb";
+import { create, getById, list, remove } from "@/server/db";
+import { COLLECTIONS, type Billing, type Client, type Communication, type Contract, type DomainEvent, type PortalLink } from "@/domain/types";
+import { PORTAL_BOLETO_URL_MASK } from "@/domain/portal";
 import type { BankIntegration } from "@/domain/banking";
-import { SANDBOX_SUCCESS_EXAMPLE, type BoletoRegistration, type BoletoRequest } from "@/domain/bradesco-cobranca";
+import { barcodeCheckDigit, boletoDueFactor, linhaDigitavelToBarcode, SANDBOX_SUCCESS_EXAMPLE, type BoletoRegistration, type BoletoRequest } from "@/domain/bradesco-cobranca";
 import { SANDBOX_TITLE_EXAMPLES, type TitleConsultation } from "@/domain/bradesco-titulos";
 import type { CobrancaDeps } from "@/server/integrations/bradesco/cobranca";
 import { makeCert, makePfx } from "./cert-fixtures";
+
+// Mensagens (2b-2d-2b): os provedores de e-mail e WhatsApp são substituídos — o teste vê o que iria, nada sai.
+type SentEmail = { to: string; subject: string; text: string; attachments?: { filename: string; content: Uint8Array }[] };
+type Sent = Promise<{ ok: true; externalId: string }>;
+const providers = vi.hoisted(() => ({
+  sendEmail: vi.fn<(input: SentEmail) => Sent>(async () => ({ ok: true, externalId: "re_teste" })),
+  sendWhatsappText: vi.fn<(to: string, text: string) => Sent>(async () => ({ ok: true, externalId: "wamid.texto" })),
+  sendWhatsappTemplate: vi.fn<(to: string, template: { name: string; language: string; params: string[] }) => Sent>(async () => ({ ok: true, externalId: "wamid.modelo" })),
+}));
+vi.mock("@/server/integrations/providers", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/server/integrations/providers")>()), ...providers }));
 
 const {
   bradescoCertificateMaterial,
@@ -40,6 +59,11 @@ const {
   testBradescoTitleApis,
 } = await import("@/server/integrations/bradesco/store");
 const { BradescoError } = await import("@/server/integrations/bradesco/client");
+const { billingBoletoPdf } = await import("@/server/finance/boleto-pdf");
+const { createPortalLink, portalBoletoPdf, revokePortalLink } = await import("@/server/portal/service");
+const { sendBillingMessage } = await import("@/server/finance/service");
+const { renderBillingTemplate } = await import("@/server/finance/billing-message");
+const { SYSTEM_ACTOR } = await import("@/server/finance/billing");
 const { cancelBradescoCharge, createBradescoCharge, getBradescoChargeDetail, listBradescoPayments, listBradescoProviderPayments } = await import("@/server/integrations/bradesco/charge");
 type TokenInput = Parameters<typeof testBradescoConnection>[2] extends ((input: infer I) => unknown) | undefined ? I : never;
 
@@ -49,6 +73,29 @@ const previous = new Map<string, BankIntegration | null>();
 const ENV_NAMES = ["BRADESCO_AMBIENTE", "BRADESCO_COBRANCA_CLIENT_ID", "BRADESCO_COBRANCA_CLIENT_SECRET", "BRADESCO_PIX_CLIENT_ID", "BRADESCO_PIX_CLIENT_SECRET"];
 const previousEnv = Object.fromEntries(ENV_NAMES.map((n) => [n, process.env[n]]));
 const holder = makeCert({ cn: "EMPRESA TESTE LTDA:11222333000181" });
+
+/** Módulo 10 dos campos da linha digitável. */
+const mod10 = (digits: string) => {
+  let sum = 0;
+  for (let i = digits.length - 1, w = 2; i >= 0; i--, w = w === 2 ? 1 : 2) {
+    const p = Number(digits[i]) * w;
+    sum += p > 9 ? p - 9 : p;
+  }
+  return (10 - (sum % 10)) % 10;
+};
+
+/** Boleto do Bradesco montado como o banco monta (código de barras e linha digitável) para a conta e o valor dados. */
+const boletoFor = (account: string, nossoNumero: string, dueDate: string, cents: number) => {
+  const free = `0386${"09"}${nossoNumero}${account}0`;
+  const tail = `${boletoDueFactor(dueDate)}${String(cents).padStart(10, "0")}${free}`;
+  const barcode = `2379${barcodeCheckDigit(`2379${tail}`)}${tail}`;
+  const f1 = `2379${free.slice(0, 5)}`;
+  const f2 = free.slice(5, 15);
+  const f3 = free.slice(15, 25);
+  const field = (f: string) => `${f.slice(0, 5)}.${f.slice(5)}${mod10(f)}`;
+  const linha = `${field(f1)} ${field(f2)} ${field(f3)} ${barcode[4]} ${barcode.slice(5, 19)}`;
+  return { barcode, linha };
+};
 
 beforeAll(async () => {
   for (const id of IDS) {
@@ -185,7 +232,19 @@ describe("Bradesco: certificado e chave Pix no banco", () => {
 });
 
 describe("Bradesco: contrato de cobrança e boleto de teste (parte 2b-1)", () => {
-  const CONTRACT = { beneficiaryDocument: "33.416.079/0001-95", agency: "386", account: "41000", wallet: 9, species: 4, finePct: 2, interestMonthPct: 1, chargesFromDays: 1, writeOffDays: 0 };
+  const CONTRACT = {
+    beneficiaryDocument: "33.416.079/0001-95",
+    beneficiaryName: " Empresa   Teste Ltda ",
+    beneficiaryAddress: "Rua Exemplo, 100, Centro, Juazeiro do Norte/CE, CEP 63010-000",
+    agency: "386",
+    account: "41000",
+    wallet: 9,
+    species: 4,
+    finePct: 2,
+    interestMonthPct: 1,
+    chargesFromDays: 1,
+    writeOffDays: 0,
+  };
   const REGISTRATION: BoletoRegistration = {
     nossoNumero: "46576895814",
     linhaDigitavel: "23793.86101 94657.689587 14004.100005 1 99270000005000",
@@ -258,6 +317,11 @@ describe("Bradesco: contrato de cobrança e boleto de teste (parte 2b-1)", () =>
 
     const bad: [Partial<typeof CONTRACT> & { emissionLeadDays?: number }, string][] = [
       [{ beneficiaryDocument: "33.416.079/0001-96" }, "CNPJ (ou CPF) do beneficiário inválido"],
+      // Razão social e endereço saem no PDF do boleto (2b-2d).
+      [{ beneficiaryName: "  " }, "Informe a razão social do beneficiário"],
+      [{ beneficiaryName: "x".repeat(101) }, "Razão social do beneficiário com até 100 caracteres"],
+      [{ beneficiaryAddress: "Centro" }, "Informe o endereço do beneficiário"],
+      [{ beneficiaryAddress: "x".repeat(151) }, "Endereço do beneficiário com até 150 caracteres"],
       [{ agency: "12345" }, "Agência com até 4 dígitos"],
       [{ account: "" }, "Conta de cobrança com até 7 dígitos"],
       [{ wallet: 0 }, "Carteira inválida"],
@@ -274,14 +338,26 @@ describe("Bradesco: contrato de cobrança e boleto de teste (parte 2b-1)", () =>
 
     const saved = await saveBradescoCollectionSettings(CONTRACT, ADMIN);
     // Sem o prazo informado, vale a decisão do titular (09/12/2026): registrar no banco 20 dias antes do vencimento.
-    expect(saved).toMatchObject({ beneficiaryDocument: "33416079000195", agency: "0386", account: "0041000", wallet: 9, species: 4, finePct: 2, interestMonthPct: 1, emissionLeadDays: 20, updatedById: ADMIN.id });
+    expect(saved).toMatchObject({
+      beneficiaryDocument: "33416079000195",
+      beneficiaryName: "Empresa Teste Ltda",
+      beneficiaryAddress: "Rua Exemplo, 100, Centro, Juazeiro do Norte/CE, CEP 63010-000",
+      agency: "0386",
+      account: "0041000",
+      wallet: 9,
+      species: 4,
+      finePct: 2,
+      interestMonthPct: 1,
+      emissionLeadDays: 20,
+      updatedById: ADMIN.id,
+    });
     expect((await saveBradescoCollectionSettings({ ...CONTRACT, emissionLeadDays: 25 }, ADMIN)).emissionLeadDays).toBe(25);
     await saveBradescoCollectionSettings(CONTRACT, ADMIN);
     const doc = await getById<BankIntegration>(COLLECTIONS.bankIntegrations, "bradesco__producao");
     expect(doc?.collection?.agency).toBe("0386");
     const summary = await getBradescoAdminSummary();
     expect(summary.collection?.account).toBe("0041000");
-    expect(summary.readiness.find((i) => i.key === "dados_cobranca")).toMatchObject({ status: "ok", detail: "Agência 0386 · conta 0041000 · carteira 09." });
+    expect(summary.readiness.find((i) => i.key === "dados_cobranca")).toMatchObject({ status: "ok", detail: "Empresa Teste Ltda · agência 0386 · conta 0041000 · carteira 09." });
   });
 });
 
@@ -460,5 +536,366 @@ describe("Bradesco: consulta, baixa e lista de pagos (parte 2b-2b, ainda sem lig
       writeOff: async () => ({ statusCode: 57, previousStatusCode: 1 }),
     });
     expect(paidWithoutData.results[1]).toMatchObject({ api: "consulta_paga", ok: true, message: "Situação PAGO · sem o valor e a data do pagamento · sem linha digitável · sem Pix copia e cola" });
+  });
+});
+
+describe("Bradesco: PDF do boleto da cobrança (parte 2b-2d-1)", () => {
+  const CONTRACT_ID = `bra${Date.now().toString(36)}_pdf`;
+  const CLIENT_ID = `bra${Date.now().toString(36)}_cli`;
+
+  const ok = boletoFor("0041000", "00970021236", "2026-12-20", 5000);
+  const billing = {
+    id: "bill_teste_pdf",
+    contractId: CONTRACT_ID,
+    clientId: CLIENT_ID,
+    type: "mensalidade",
+    competence: "2026-12",
+    installment: 1,
+    amount: 50,
+    dueDate: "2026-12-20T12:00:00.000Z",
+    status: "aberta",
+    provider: "bradesco",
+    externalId: "00970021236",
+    boleto: { nossoNumero: "00970021236", linhaDigitavel: ok.linha, codigoBarras: ok.barcode, emitidoEm: "2026-12-01T13:00:00.000Z", banco: "Bradesco" },
+  } as Billing;
+
+  beforeAll(async () => {
+    await create<Contract>(COLLECTIONS.contracts, { clientId: CLIENT_ID, number: "CT-2026-0043", version: 1, status: "assinado", items: [], setupTotal: 0, monthlyTotal: 50, hardwareTotal: 0, billingDay: 20, recurrence: "mensal", termMonths: 12, signers: [], documentIds: [], createdBy: ADMIN.id } as never, CONTRACT_ID);
+    await create<Client>(
+      COLLECTIONS.clients,
+      { legalName: "Cliente Teste Ltda", tradeName: "Cliente Teste", document: "11222333000181", address: { street: "Rua A", number: "10", district: "Centro", city: "Osasco", state: "SP", zip: "06010-000" } } as never,
+      CLIENT_ID,
+    );
+  });
+
+  afterAll(async () => {
+    await remove(COLLECTIONS.contracts, CONTRACT_ID).catch(() => undefined);
+    await remove(COLLECTIONS.clients, CLIENT_ID).catch(() => undefined);
+  });
+
+  it("o boleto montado para o teste é coerente (linha digitável ↔ código de barras)", () => {
+    expect(linhaDigitavelToBarcode(ok.linha)).toBe(ok.barcode);
+  });
+
+  it("só com o contrato de cobrança de produção; sai o PDF da cobrança gravada, com o seu número no nome do arquivo", async () => {
+    process.env.BRADESCO_AMBIENTE = "homologacao";
+    await expect(billingBoletoPdf(billing)).rejects.toThrow("Informe os dados do contrato de cobrança");
+
+    // Contrato de cobrança gravado na parte 2b-1: agência 0386, conta 0041000, carteira 9, com a razão social e o endereço.
+    process.env.BRADESCO_AMBIENTE = "producao";
+    const file = await billingBoletoPdf(billing);
+    expect(file.fileName).toBe("boleto-CT-2026-0043-M1.pdf");
+    expect(file.buffer.subarray(0, 5).toString("latin1")).toBe("%PDF-");
+  });
+
+  it("boleto de outra conta, cobrança paga ou boleto a conferir: sem PDF, com o motivo", async () => {
+    process.env.BRADESCO_AMBIENTE = "producao";
+    const other = boletoFor("0041001", "00970021236", "2026-12-20", 5000);
+    await expect(billingBoletoPdf({ ...billing, boleto: { ...billing.boleto, linhaDigitavel: other.linha, codigoBarras: other.barcode } })).rejects.toThrow("e não da conta do contrato de cobrança");
+    await expect(billingBoletoPdf({ ...billing, status: "paga" })).rejects.toThrow("A cobrança está paga");
+    await expect(billingBoletoPdf({ ...billing, emissionProblems: ["O valor no código de barras é diferente do pedido"] })).rejects.toThrow("O boleto está a conferir");
+  });
+});
+
+describe("Portal do Cliente: PDF do boleto pelo nosso número (parte 2b-2d-2a)", () => {
+  const RUN = `bra${Date.now().toString(36)}`;
+  const CLIENT_ID = `${RUN}_pcli`;
+  const OTHER_CLIENT_ID = `${RUN}_pcli2`;
+  const CONTRACT_ID = `${RUN}_pct`;
+  const NOSSO = "00970021301";
+  const ok = boletoFor("0041000", NOSSO, "2026-12-20", 5000);
+  const billingIds: string[] = [];
+  const linkIds: string[] = [];
+
+  const saveBilling = async (key: string, nossoNumero: string, over: Partial<Billing> = {}) => {
+    const id = `${RUN}_${key}`;
+    billingIds.push(id);
+    await create<Billing>(
+      COLLECTIONS.billing,
+      {
+        clientId: CLIENT_ID,
+        contractId: CONTRACT_ID,
+        type: "mensalidade",
+        competence: "2026-12",
+        installment: 1,
+        amount: 50,
+        dueDate: "2026-12-20T12:00:00.000Z",
+        status: "aberta",
+        provider: "bradesco",
+        externalId: nossoNumero,
+        boleto: { nossoNumero, linhaDigitavel: ok.linha, codigoBarras: ok.barcode, emitidoEm: "2026-12-01T13:00:00.000Z", banco: "Bradesco" },
+        ...over,
+      } as never,
+      id,
+    );
+  };
+  const link = async (clientId = CLIENT_ID) => {
+    const created = await createPortalLink({ clientId, label: "teste boleto" }, ADMIN, { emit: false });
+    linkIds.push(created.link.id);
+    return created;
+  };
+
+  beforeAll(async () => {
+    await create<Contract>(COLLECTIONS.contracts, { clientId: CLIENT_ID, number: "CT-2026-0044", version: 1, status: "assinado", items: [], setupTotal: 0, monthlyTotal: 50, hardwareTotal: 0, billingDay: 20, recurrence: "mensal", termMonths: 12, signers: [], documentIds: [], createdBy: ADMIN.id } as never, CONTRACT_ID);
+    const address = { street: "Rua A", number: "10", district: "Centro", city: "Osasco", state: "SP", zip: "06010-000" };
+    await create<Client>(COLLECTIONS.clients, { legalName: "Cliente Portal Ltda", tradeName: "Cliente Portal", document: "11222333000181", status: "ativo", address, mrr: 0, tags: [] } as never, CLIENT_ID);
+    await create<Client>(COLLECTIONS.clients, { legalName: "Outro Cliente Ltda", tradeName: "Outro Cliente", document: "11444777000161", status: "ativo", address, mrr: 0, tags: [] } as never, OTHER_CLIENT_ID);
+    await saveBilling("aberta", NOSSO);
+    await saveBilling("paga", "00970021302", { installment: 2, status: "paga", paidAt: "2026-12-05T12:00:00.000Z", paidAmount: 50 });
+    await saveBilling("conferir", "00970021303", { installment: 3, emissionProblems: ["O valor no código de barras é diferente do pedido"] });
+    await saveBilling("dup1", "00970021304", { installment: 4 });
+    await saveBilling("dup2", "00970021304", { installment: 5 });
+  });
+
+  afterAll(async () => {
+    for (const id of billingIds) await remove(COLLECTIONS.billing, id).catch(() => undefined);
+    for (const id of linkIds) await remove(COLLECTIONS.portalLinks, id).catch(() => undefined);
+    await remove(COLLECTIONS.contracts, CONTRACT_ID).catch(() => undefined);
+    await remove(COLLECTIONS.clients, CLIENT_ID).catch(() => undefined);
+    await remove(COLLECTIONS.clients, OTHER_CLIENT_ID).catch(() => undefined);
+  });
+
+  it("link válido: sai o PDF da cobrança em aberto do cliente, gerado na hora, sem registrar acesso", async () => {
+    process.env.BRADESCO_AMBIENTE = "producao";
+    const { token, link: created } = await link();
+    const result = await portalBoletoPdf(token, NOSSO);
+    expect(result?.kind).toBe("pdf");
+    if (result?.kind !== "pdf") return;
+    expect(result.fileName).toBe("boleto-CT-2026-0044-M1.pdf");
+    expect(result.buffer.subarray(0, 5).toString("latin1")).toBe("%PDF-");
+    const saved = await getById<PortalLink>(COLLECTIONS.portalLinks, created.id);
+    expect(saved?.accessCount).toBe(0);
+    expect(saved?.lastAccessAt).toBeUndefined();
+  });
+
+  it("link inexistente, expirado ou revogado e nosso número malformado: a mesma resposta (null)", async () => {
+    process.env.BRADESCO_AMBIENTE = "producao";
+    const { token, link: created } = await link();
+    expect(await portalBoletoPdf("token-invalido", NOSSO)).toBeNull();
+    expect(await portalBoletoPdf("A".repeat(43), NOSSO)).toBeNull();
+    for (const bad of ["123", `${NOSSO}0`, "0097002130a", ""]) expect(await portalBoletoPdf(token, bad), bad).toBeNull();
+    expect(await portalBoletoPdf(token, NOSSO, new Date(Date.parse(created.expiresAt) + 1000))).toBeNull();
+    await revokePortalLink(created.id, "teste", ADMIN, { emit: false });
+    expect(await portalBoletoPdf(token, NOSSO)).toBeNull();
+  });
+
+  it("boleto de outro cliente, cobrança paga, boleto a conferir ou substituído: o link vale e leva ao portal", async () => {
+    process.env.BRADESCO_AMBIENTE = "producao";
+    const other = await link(OTHER_CLIENT_ID);
+    expect(await portalBoletoPdf(other.token, NOSSO)).toEqual({ kind: "portal" });
+    const { token } = await link();
+    expect(await portalBoletoPdf(token, "00970021302")).toEqual({ kind: "portal" });
+    expect(await portalBoletoPdf(token, "00970021303")).toEqual({ kind: "portal" });
+    expect(await portalBoletoPdf(token, "00970029999")).toEqual({ kind: "portal" });
+  });
+
+  it("rota pública: PDF sem cache nem Referer; inválido = resposta genérica; boleto que não vale mais leva ao portal", async () => {
+    process.env.BRADESCO_AMBIENTE = "producao";
+    const { GET } = await import("@/app/portal/[token]/boleto/[nossoNumero]/route");
+    const { token } = await link();
+    const call = (t: string, nossoNumero: string) => GET(new Request(`https://interos.test/portal/${t}/boleto/${nossoNumero}`), { params: Promise.resolve({ token: t, nossoNumero }) });
+
+    const pdf = await call(token, NOSSO);
+    expect(pdf.status).toBe(200);
+    expect(pdf.headers.get("content-type")).toBe("application/pdf");
+    expect(pdf.headers.get("content-disposition")).toBe("inline; filename*=UTF-8''boleto-CT-2026-0044-M1.pdf");
+    expect(pdf.headers.get("cache-control")).toBe("private, no-store");
+    expect(pdf.headers.get("referrer-policy")).toBe("no-referrer");
+    expect(pdf.headers.get("x-robots-tag")).toBe("noindex");
+    expect(Buffer.from(await pdf.arrayBuffer()).subarray(0, 5).toString("latin1")).toBe("%PDF-");
+
+    const invalid = await call("A".repeat(43), NOSSO);
+    expect(invalid.status).toBe(404);
+    expect(await invalid.text()).toBe("Link inválido ou expirado");
+    expect(invalid.headers.get("cache-control")).toBe("private, no-store");
+
+    const paid = await call(token, "00970021302");
+    expect(paid.status).toBe(303);
+    expect(paid.headers.get("location")).toBe(`/portal/${token}`);
+    expect(paid.headers.get("referrer-policy")).toBe("no-referrer");
+
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      const unavailable = await call(token, "00970021304");
+      expect(unavailable.status).toBe(503);
+      expect(await unavailable.text()).toContain("Não foi possível abrir o boleto em PDF agora");
+    } finally {
+      errors.mockRestore();
+    }
+  });
+
+  it("sem o contrato de cobrança de produção ou com o nosso número repetido: indisponível, com o motivo só no log (sem o token)", async () => {
+    const { token } = await link();
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      process.env.BRADESCO_AMBIENTE = "homologacao";
+      expect(await portalBoletoPdf(token, NOSSO)).toEqual({ kind: "unavailable" });
+      process.env.BRADESCO_AMBIENTE = "producao";
+      expect(await portalBoletoPdf(token, "00970021304")).toEqual({ kind: "unavailable" });
+      const logged = errors.mock.calls.map((c) => c.join(" ")).join("\n");
+      expect(logged).toContain("Informe os dados do contrato de cobrança");
+      expect(logged).toContain("em 2 cobranças do mesmo cliente");
+      expect(logged).not.toContain(token);
+    } finally {
+      errors.mockRestore();
+      process.env.BRADESCO_AMBIENTE = "producao";
+    }
+  });
+});
+
+describe("Mensagens de cobrança: link do PDF do boleto e PDF anexo no e-mail (parte 2b-2d-2b)", () => {
+  const RUN = `bra${Date.now().toString(36)}m`;
+  const CLIENT_ID = `${RUN}_mcli`;
+  const CONTRACT_ID = `${RUN}_mct`;
+  const OPEN = `${RUN}_aberta`;
+  const CHECK = `${RUN}_conferir`;
+  const NOSSO = "00970021401";
+  const ok = boletoFor("0041000", NOSSO, "2026-12-30", 5000);
+  const FILE = "boleto-CT-2026-0045-M1.pdf";
+  const TOKEN_IN_TEXT = /\/portal\/[A-Za-z0-9_-]{43}/;
+  const LINK = new RegExp(`Boleto \\(PDF\\): (https://interos\\.test/portal/([A-Za-z0-9_-]{43})/boleto/${NOSSO})`);
+  const ENV = ["NEXT_PUBLIC_APP_URL", "VERCEL_PROJECT_PRODUCTION_URL", "RESEND_API_KEY", "EMAIL_FROM", "WHATSAPP_ACCESS_TOKEN", "WHATSAPP_PHONE_NUMBER_ID"];
+  const savedEnv = Object.fromEntries(ENV.map((n) => [n, process.env[n]]));
+  const lastEmail = () => providers.sendEmail.mock.calls.at(-1)![0];
+  const eventsOf = async (billingId: string) => ((await docdb.sql()`select data from interos.events where data->>'entityId' = ${billingId}`) as unknown as { data: DomainEvent }[]).map((r) => r.data);
+
+  beforeAll(async () => {
+    // Endereço do sistema para o link; e-mail "conectado" com o provedor substituído; WhatsApp sem conexão (envio manual).
+    process.env.NEXT_PUBLIC_APP_URL = "https://interos.test";
+    delete process.env.VERCEL_PROJECT_PRODUCTION_URL;
+    process.env.RESEND_API_KEY = "re_teste_sem_envio";
+    process.env.EMAIL_FROM = "Intercert <cobranca@interos.test>";
+    delete process.env.WHATSAPP_ACCESS_TOKEN;
+    delete process.env.WHATSAPP_PHONE_NUMBER_ID;
+    await create<Contract>(COLLECTIONS.contracts, { clientId: CLIENT_ID, number: "CT-2026-0045", version: 1, status: "assinado", items: [], setupTotal: 0, monthlyTotal: 50, hardwareTotal: 0, billingDay: 30, recurrence: "mensal", termMonths: 12, signers: [], documentIds: [], createdBy: ADMIN.id } as never, CONTRACT_ID);
+    const address = { street: "Rua A", number: "10", district: "Centro", city: "Osasco", state: "SP", zip: "06010-000" };
+    await create<Client>(COLLECTIONS.clients, { legalName: "Cliente Mensagem Ltda", tradeName: "Cliente Mensagem", document: "11222333000181", status: "ativo", address, email: "financeiro@cliente-mensagem.test", whatsapp: "11999990000", mrr: 0, tags: [] } as never, CLIENT_ID);
+    const boleto = { nossoNumero: NOSSO, linhaDigitavel: ok.linha, codigoBarras: ok.barcode, emitidoEm: "2026-12-10T13:00:00.000Z", banco: "Bradesco" };
+    const billing = { clientId: CLIENT_ID, contractId: CONTRACT_ID, type: "mensalidade", competence: "2026-12", installment: 1, amount: 50, dueDate: "2026-12-30T12:00:00.000Z", status: "aberta", provider: "bradesco", externalId: NOSSO, boleto };
+    await create<Billing>(COLLECTIONS.billing, billing as never, OPEN);
+    await create<Billing>(COLLECTIONS.billing, { ...billing, installment: 2, externalId: "00970021402", boleto: { ...boleto, nossoNumero: "00970021402" }, emissionProblems: ["O valor no código de barras é diferente do pedido"] } as never, CHECK);
+  });
+
+  beforeEach(() => {
+    process.env.BRADESCO_AMBIENTE = "producao";
+    providers.sendEmail.mockClear();
+    providers.sendWhatsappText.mockClear();
+    providers.sendWhatsappTemplate.mockClear();
+  });
+
+  afterAll(async () => {
+    const sql = docdb.sql();
+    await sql`delete from interos.communications where data->>'clientId' = ${CLIENT_ID}`;
+    await sql`delete from interos.events where data->>'clientId' = ${CLIENT_ID}`;
+    await sql`delete from interos.timeline_events where data->>'clientId' = ${CLIENT_ID}`;
+    await sql`delete from interos.portal_links where data->>'clientId' = ${CLIENT_ID}`;
+    await sql`delete from interos.billing where data->>'clientId' = ${CLIENT_ID}`;
+    await remove(COLLECTIONS.contracts, CONTRACT_ID).catch(() => undefined);
+    await remove(COLLECTIONS.clients, CLIENT_ID).catch(() => undefined);
+    for (const n of ENV) {
+      if (savedEnv[n] === undefined) delete process.env[n];
+      else process.env[n] = savedEnv[n];
+    }
+  });
+
+  it("«Enviar boleto» por WhatsApp e e-mail: o link do PDF no texto, o PDF anexo no e-mail e o registro com o link mascarado", async () => {
+    const out = await sendBillingMessage(OPEN, { channel: "ambos", includeBoleto: true }, ADMIN);
+
+    expect(providers.sendEmail).toHaveBeenCalledTimes(1);
+    const mail = lastEmail();
+    const found = mail.text.match(LINK);
+    expect(found, mail.text).not.toBeNull();
+    const [, url, token] = found!;
+    expect(mail.text).toContain(`Linha digitável: ${ok.linha}\nBoleto (PDF): ${url}\nQualquer dúvida`);
+    expect(mail.attachments?.map((a) => a.filename)).toEqual([FILE]);
+    expect(Buffer.from(mail.attachments![0].content).subarray(0, 5).toString("latin1")).toBe("%PDF-");
+
+    // WhatsApp sem conexão: o wa.me volta à tela com o link de verdade; o e-mail foi pelo INTEROS, com o anexo.
+    const wa = out.results.find((r) => r.channel === "whatsapp");
+    expect(wa?.delivery).toBe("manual");
+    expect(decodeURIComponent(wa?.url ?? "")).toContain(url);
+    expect(out.results.find((r) => r.channel === "email")).toMatchObject({ delivery: "enviada", attachment: FILE });
+
+    // O link abre o PDF pelo portal (o mesmo token) e é UM link novo do portal, de mensagem, ligado ao envio.
+    expect((await portalBoletoPdf(token, NOSSO))?.kind).toBe("pdf");
+    const link = await getById<PortalLink>(COLLECTIONS.portalLinks, out.portalLinkId!);
+    expect(link).toMatchObject({ clientId: CLIENT_ID, origin: "mensagem", label: "Boleto · Mensalidade 1" });
+    expect(link?.revokedAt).toBeUndefined();
+    expect(link?.communicationId).toBeTruthy();
+
+    // Registro sem o token: o link com o próprio marcador; o e-mail diz o que foi anexo.
+    expect(out.sentText).toContain(`Boleto (PDF): ${PORTAL_BOLETO_URL_MASK}`);
+    const comms = await list<Communication>(COLLECTIONS.communications, { where: [["entityId", "==", OPEN]] });
+    expect(comms.map((c) => c.channel).sort()).toEqual(["email", "whatsapp"]);
+    for (const c of comms) expect(c.body).not.toMatch(TOKEN_IN_TEXT);
+    expect(comms.find((c) => c.channel === "email")?.body).toContain(`Boleto (PDF): ${PORTAL_BOLETO_URL_MASK}\nQualquer dúvida, é só responder esta mensagem.\n\nAnexo: ${FILE}`);
+    expect(comms.find((c) => c.channel === "whatsapp")?.body).not.toContain("Anexo:");
+    const events = await eventsOf(OPEN);
+    expect(JSON.stringify(events)).not.toMatch(TOKEN_IN_TEXT);
+    const sentMail = events.find((e) => e.type === "email.sent");
+    expect(sentMail?.title).toBe("Boleto enviado por e-mail para Cliente Mensagem · PDF do boleto anexo");
+    expect(sentMail?.payload).toMatchObject({ attachments: [FILE], portalLinkId: out.portalLinkId });
+  });
+
+  it("régua com {linkBoleto}: o link vai; PDF que não sai não segura o e-mail (vai sem anexo, o motivo só no log, sem o token)", async () => {
+    const billing = (await getById<Billing>(COLLECTIONS.billing, OPEN))!;
+    const client = (await getById<Client>(COLLECTIONS.clients, CLIENT_ID))!;
+    const text = renderBillingTemplate("Olá, {contato}! A {parcela} vence em {vencimento}. {linhaDigitavel}{linkBoleto}Qualquer dúvida, é só responder.", { billing, client, contactName: client.tradeName });
+    expect(text).toContain(`Linha digitável: ${ok.linha}\n{linkBoleto}Qualquer dúvida`);
+
+    process.env.BRADESCO_AMBIENTE = "homologacao";
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      const out = await sendBillingMessage(OPEN, { channel: "email", text }, SYSTEM_ACTOR, { id: `${RUN}_regua_7`, whenNotConnected: "nao_enviada", originLabel: "régua · 7 dias antes", templateKey: "regua" });
+      expect(lastEmail().text).toMatch(LINK);
+      expect(lastEmail().text).toContain(`Linha digitável: ${ok.linha}\nBoleto (PDF): https://interos.test/portal/`);
+      expect(lastEmail().attachments).toBeUndefined();
+      expect(out.results).toHaveLength(1);
+      expect(out.results[0]).toMatchObject({ channel: "email", delivery: "enviada" });
+      expect(out.results[0].attachment).toBeUndefined();
+      expect((await getById<Communication>(COLLECTIONS.communications, `${RUN}_regua_7_email`))?.body).not.toContain("Anexo:");
+      expect((await getById<PortalLink>(COLLECTIONS.portalLinks, out.portalLinkId!))?.label).toBe("Régua · 7 dias antes · Mensalidade 1");
+      const logged = errors.mock.calls.map((c) => c.join(" ")).join("\n");
+      expect(logged).toContain(`PDF do boleto não anexado ao e-mail (cobrança ${OPEN})`);
+      expect(logged).toContain("Informe os dados do contrato de cobrança");
+      expect(logged).not.toMatch(TOKEN_IN_TEXT);
+    } finally {
+      errors.mockRestore();
+    }
+  });
+
+  it("modelo do WhatsApp com a variável linkBoleto: recebe o link do PDF; o registro do modelo mascara o link", async () => {
+    process.env.WHATSAPP_ACCESS_TOKEN = "teste-sem-envio";
+    process.env.WHATSAPP_PHONE_NUMBER_ID = "000000000000000";
+    try {
+      const model = { name: "cobranca_boleto", language: "pt_BR", body: "Olá, {{1}}! O boleto da {{2}}: {{3}}", variables: ["contato", "parcela", "linkBoleto"] };
+      await sendBillingMessage(OPEN, { channel: "whatsapp", text: "Olá! {linkBoleto}" }, SYSTEM_ACTOR, { id: `${RUN}_regua_modelo`, whenNotConnected: "nao_enviada", originLabel: "régua · no vencimento", templateKey: "regua", whatsappTemplate: model });
+      expect(providers.sendWhatsappTemplate).toHaveBeenCalledTimes(1);
+      const [, sentModel] = providers.sendWhatsappTemplate.mock.calls[0];
+      expect(sentModel.params[0]).toBe("Cliente");
+      expect(sentModel.params[2]).toMatch(new RegExp(`^https://interos\\.test/portal/[A-Za-z0-9_-]{43}/boleto/${NOSSO}$`));
+      expect((await getById<Communication>(COLLECTIONS.communications, `${RUN}_regua_modelo_whatsapp`))?.body).toBe(`Olá, Cliente! O boleto da mensalidade 1: ${PORTAL_BOLETO_URL_MASK}`);
+    } finally {
+      delete process.env.WHATSAPP_ACCESS_TOKEN;
+      delete process.env.WHATSAPP_PHONE_NUMBER_ID;
+    }
+  });
+
+  it("sem a permissão do link do portal o {linkBoleto} sai e o e-mail ainda leva o PDF; lembrete e boleto a conferir: nem link nem anexo", async () => {
+    const noLink = await sendBillingMessage(OPEN, { channel: "email", includeBoleto: true }, ADMIN, { portalLink: false });
+    expect(lastEmail().text).toContain(`Linha digitável: ${ok.linha}\nQualquer dúvida`);
+    expect(lastEmail().text).not.toMatch(/Boleto \(PDF\)|\{linkBoleto\}/);
+    expect(lastEmail().attachments?.map((a) => a.filename)).toEqual([FILE]);
+    expect(noLink.portalLinkId).toBeUndefined();
+
+    const reminder = await sendBillingMessage(OPEN, { channel: "email" }, ADMIN);
+    expect(lastEmail().text).toContain("Lembrete da Intercert");
+    expect(lastEmail().attachments).toBeUndefined();
+    expect(reminder.portalLinkId).toBeUndefined();
+
+    const toReview = await sendBillingMessage(CHECK, { channel: "email", includeBoleto: true }, ADMIN);
+    expect(lastEmail().text).not.toMatch(/Boleto \(PDF\)|\{linkBoleto\}/);
+    expect(lastEmail().attachments).toBeUndefined();
+    expect(toReview.portalLinkId).toBeUndefined();
   });
 });

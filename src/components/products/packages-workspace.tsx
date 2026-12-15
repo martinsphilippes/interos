@@ -191,7 +191,7 @@ function PackageEditor({ mode, view, units, modules, pkg, onClose }: { mode: "cr
                 <FormField label="Começar de um pacote de partida do ERP" htmlFor="pk-starter" hint="Opcional: preenche os módulos, o nome e o segmento.">
                   <Select id="pk-starter" value={starter} onChange={(e) => applyStarter(e.target.value)} options={[{ value: "", label: "Do zero" }, ...view.starters.map((s) => ({ value: s.key, label: `${s.name} (${s.units.length} módulos)` }))]} />
                 </FormField>
-                {starterInfo?.skipped.length ? <p className="text-xs text-muted">Ficaram de fora por não estarem à venda no ERP: {starterInfo.skipped.join(", ")}.</p> : null}
+                {starterInfo?.skipped.length ? <p className="text-xs text-muted">Ficaram de fora porque o ERP ainda não os libera, direto ou por dependerem de outro não liberado: {starterInfo.skipped.join(", ")}.</p> : null}
                 <div className="grid gap-4 sm:grid-cols-2">
                   <FormField label="Nome" htmlFor="pk-name" required>
                     <Input id="pk-name" value={name} onChange={(e) => setName(e.target.value)} minLength={2} maxLength={120} required />

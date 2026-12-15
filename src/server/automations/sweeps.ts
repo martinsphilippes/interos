@@ -462,7 +462,7 @@ async function contratosAlertas(now: Date): Promise<SweepOutcome> {
   const { contractAlerts } = await import("@/server/finance/alerts");
   const r = await contractAlerts(now);
   return {
-    summary: `${r.awaitingSignature} aguardando assinatura (${r.followupTasks} follow-up) · ${r.paidNotReleased} pago(s) sem liberação (${r.releaseTasks} tarefa(s)) · ${r.releasedNotStarted} liberado(s) sem início (${r.implementationNotices} aviso(s))`,
+    summary: `${r.awaitingSignature} aguardando assinatura (${r.followupTasks} follow-up) · ${r.amendmentsAwaitingSignature} aditivo(s) sem assinatura (${r.amendmentFollowupTasks} follow-up) · ${r.paidNotReleased} pago(s) sem liberação (${r.releaseTasks} tarefa(s)) · ${r.releasedNotStarted} liberado(s) sem início (${r.implementationNotices} aviso(s))`,
     data: { ...r },
   };
 }
@@ -482,6 +482,7 @@ async function conciliacaoBancaria(now: Date, ctx?: SweepContext): Promise<Sweep
     r.cancelledPaid ? `${r.cancelledPaid} de cobrança cancelada (aviso)` : null,
     r.paidElsewhere ? `${r.paidElsewhere} já paga(s) por outro caminho (aviso)` : null,
     r.unmatched ? `${r.unmatched} boleto(s) de fora do INTEROS` : null,
+    r.writtenOff ? `${r.writtenOff} boleto(s) baixado(s) pelo banco saíram da cobrança (aviso)` : null,
     r.leftForNextRun ? `${r.leftForNextRun} para a próxima rodada` : null,
     r.errors.length ? `${r.errors.length} erro(s)` : null,
   ];

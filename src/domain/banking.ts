@@ -293,8 +293,15 @@ export function bradescoReadiness(input: BradescoReadinessInput): ReadinessItem[
     input.environment === "homologacao"
       ? { key: "dados_cobranca", label: "Dados do contrato de cobrança", status: "ok", detail: "Em homologação o Bradesco usa os dados de teste dele. Ao ativar a produção, o painel pede a agência, a conta de cobrança e a carteira do contrato (o gerente informa)." }
       : input.collection
-        ? { key: "dados_cobranca", label: "Dados do contrato de cobrança", status: "ok", detail: `Agência ${input.collection.agency} · conta ${input.collection.account} · carteira ${String(input.collection.wallet).padStart(2, "0")}.` }
-        : { key: "dados_cobranca", label: "Dados do contrato de cobrança", status: "pendente", detail: "Informe o CNPJ do beneficiário, a agência, a conta de cobrança e a carteira (o gerente informa) e as regras do boleto." },
+        ? input.collection.beneficiaryName && input.collection.beneficiaryAddress
+          ? { key: "dados_cobranca", label: "Dados do contrato de cobrança", status: "ok", detail: `${input.collection.beneficiaryName} · agência ${input.collection.agency} · conta ${input.collection.account} · carteira ${String(input.collection.wallet).padStart(2, "0")}.` }
+          : {
+              key: "dados_cobranca",
+              label: "Dados do contrato de cobrança",
+              status: "atencao",
+              detail: `Agência ${input.collection.agency} · conta ${input.collection.account} · carteira ${String(input.collection.wallet).padStart(2, "0")}. Falta a razão social e o endereço do beneficiário, que saem no PDF do boleto: salve os dados da cobrança de novo com eles.`,
+            }
+        : { key: "dados_cobranca", label: "Dados do contrato de cobrança", status: "pendente", detail: "Informe o CNPJ, a razão social e o endereço do beneficiário, a agência, a conta de cobrança e a carteira (o gerente informa) e as regras do boleto." },
   );
   items.push(
     input.pixKey

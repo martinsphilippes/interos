@@ -106,6 +106,19 @@ preparar (seleção na tela, guardada na sessão)
 - **Estados independentes** por unidade: comercial (INTEROS), operacional (ERP: ativo, em encerramento, consulta
   histórica, inativo, aguardando configuração) e sincronização (sincronizado, processando, aguardando aprovação, falha,
   divergente). O rótulo principal mostra o mais importante para agir.
+- **Datas do contrato já alcançadas (12/12/2026):** o ERP aplica sozinho, no instante devido, o desligamento e a
+  ativação agendados e o fim do teste (na primeira leitura da empresa ou, no mais tardar, na rotina diária dele, às
+  05:47 de Brasília), sem retrato novo. A aba compara com o que o contrato manda **agora**: desligamento agendado
+  vencido e desligado no ERP = "Desativado"; ativação vencida e ligada = "Ativo"; teste vencido fica com o ERP
+  ("Em teste" com o aviso da carência, depois "Desativado" com "Teste encerrado sem contratação."), sem divergência.
+  Desligado no contrato com o ERP encerrando (pendências, até 15 dias) é "Em encerramento", não divergência. Continua
+  divergente o que o ERP não aplicou: ligado depois do desligamento vencido, desligado antes do fim do teste ou depois
+  da ativação vencida. Na homologação do ERP a rotina diária não roda (prévia da Vercel): vale só a primeira leitura.
+- **Leitura do ERP em sequência (12/12/2026):** a aba, a revisão, a aprovação e a Torre leem a licença v2 e, depois
+  dela, os módulos v1 (`readErpState`). Cada leitura aplica no ERP o que venceu, sob uma trava por empresa, e quem
+  encontra a trava ocupada segue com o estado gravado. Em paralelo, a primeira leitura depois do instante voltaria com
+  metade do estado anterior (divergência falsa ou aviso faltando até recarregar). Licença sem resposta (tempo esgotado
+  ou rede): os módulos não são tentados, e a tela não espera o dobro. Teste: `tests/erp/read-erp-state.test.ts` (3).
 - **Ambientes separados** (`homologacao` / `producao`): vínculos, catálogo e histórico nunca se misturam; a rotina só
   reenvia alterações do ambiente configurado.
 - **Integração inerte sem variáveis de ambiente:** nada é lido nem enviado; a aba explica o que falta.
@@ -134,6 +147,8 @@ preparar (seleção na tela, guardada na sessão)
 | 5. Torre de Controle | Contratadas, configuradas e ativas; blocos com "ativo", "sem movimento", "módulo desativado" (com a data) e "dados indisponíveis"; períodos anteriores à desativação consultáveis; uso e limites |
 | 6. Homologação ponta a ponta | Ver item 12 |
 | 7. Tirar e esconder por unidade (fase A, 27/11) | Padrão da empresa no topo da aba ("Quando desligado") e escolha por unidade no detalhe ("Quando desligada"): esconder, mostrar com cadeado ou mostrar com "contratar". Ver seção 18 |
+| 8. Visão por área (11/12) | A aba abre com um cartão por área do menu do ERP (ligados, para adicionar, ainda não liberados), painel com «Ligar» e barra de alterações preparadas; o catálogo completo e as configurações ficam em «avançado». Ver seção 22 |
+| 9. Histórico de licença no ERP (12/12) | Aba Módulos ERP › Histórico › **Ler no ERP** (permissão "ver histórico"): lê `GET …/license/history` sob demanda e confere com o que o INTEROS enviou. Cada versão casa pelo Event-Id (o id da alteração), com versão e situação (applied/rejected/stale = aplicada/recusada/conflito). Envio sem linha no ERP também aparece. Cada transição na data (`kind: "transition"`) casa com o aviso `license.transition` recebido: mesma versão, hora mais próxima, até 10 minutos. O resultado é "Tudo confere" ou "Pede atenção", e **Copiar lista** gera o texto em horário de Brasília para mandar ao ERP. O ERP não tem tela desse histórico e a credencial só existe no INTEROS: é a lista do passo 5 da rodada final. Ler também aplica no ERP o que venceu, como abrir a aba. Regra pura em `src/domain/erp/license-history.ts`; testes `tests/erp/license-history.test.ts` (4) e `license-history.dbtest.ts` (2) |
 
 ---
 
@@ -254,9 +269,61 @@ com as credenciais de homologação. Dados de teste: dois clientes "TESTE HML", 
 | Avisos | `license.applied` das duas empresas processados ("a alteração já estava concluída"); nenhum erro no navegador |
 
 Não repetidos nesta rodada (passaram na seção 12 e nos testes): dois usuários na mesma empresa, desligar com pendência e
-aprovação, falha de assinatura e teste com data. Para aprovar a homologação ainda faltam a conferência do histórico de
-licença junto com o time do ERP e a validação do catálogo v2 pelo titular. O mesmo resultado, visto do ERP:
+aprovação, falha de assinatura e teste com data. Para aprovar a homologação faltam esses quatro cenários com o ERP
+publicado (passo 4 da ordem combinada com o ERP) e a conferência do histórico de licença junto com o time do ERP (passo
+5). A validação do catálogo v2 pelo titular foi feita em 11/12 (seção 12.2). O mesmo resultado, visto do ERP:
 `docs/interos/pendencias-integracao.md`, §10, no repositório do ERP.
+
+### 12.2 Catálogo v2 validado: versão 2.0.0 (11/12/2026)
+
+O titular conferiu as 67 unidades comerciais e aprovou todas, sem ajustes. O ERP publicou o catálogo como `2.0.0` na
+homologação (prévia da branch de integração, 22:57 UTC) e na produção (PR #20 do ERP, 23:20 UTC). Mudaram só
+`catalogVersion` e `status`: os itens da 2.0.0, lidos como o INTEROS lê, têm o mesmo hash da `2.0.0-proposta`
+importada (`44f9c5c62d1d41c2`).
+
+- **Na importação** a versão nova vira um registro próprio e passa a valer, com a diferença vazia (o id do registro
+  leva a versão declarada, não só o conteúdo). Fichas, preços, pacotes e alterações já registradas não mudam; as
+  alterações antigas continuam citando o catálogo da época (`tests/erp/catalog-import.dbtest.ts`).
+- **Daqui em diante a versão fixa o conteúdo** (regra do ERP, com teste do lado dele). Se o ERP servir conteúdo novo na
+  mesma versão, o INTEROS grava outro registro com a diferença e a rotina avisa quem administra a integração, como em
+  qualquer mudança de catálogo.
+- **Onde entra:** desde 01/12 (seção 21) o único ambiente do INTEROS com banco é a produção, ligada ao ERP de produção;
+  o INTEROS não tem mais ambiente de homologação. A 2.0.0 entra pela produção, com "Conferir catálogo agora"
+  (Administração › Integrações › ERP Intercert) ou na primeira abertura da aba Módulos ERP depois de 6 horas da última
+  conferência (seção 14: o agendador de 5 minutos não está instalado). Em 12/12, 00:35 UTC, a produção ainda estava na
+  `2.0.0-proposta`: a última conferência foi em 11/12, 22:07 UTC, antes da publicação do ERP.
+- **Catálogo de referência embutido** (Gestão de Produtos sem a integração ligada, e o seed): era a cópia enxuta de uma
+  proposta anterior a 26/11, sem vendável, tipos de empresa, inclusão no pai e dependências "basta um". Foi refeito da
+  2.0.0 por `scripts/catalog-reference.ts`. Nada muda na tela (as mesmas 62 unidades vendáveis e os mesmos pacotes de
+  partida), mas a cópia passa a ter o conteúdo validado; `tests/products/catalog-reference.test.ts` barra cópia de
+  proposta ou incompleta.
+- **Rodada final** (passos 4 e 5 do ERP): feita numa instância própria do INTEROS, ligada à homologação do ERP sem
+  tocar na produção (seção 12.3).
+
+### 12.3 Rodada final com instância de homologação própria (12 a 14/12/2026)
+
+Decisão da seção 14: em vez de ligar a produção ao ERP de homologação, a rodada final usou uma instância própria do
+INTEROS, com banco e publicação separados.
+
+| Onde | O quê |
+| --- | --- |
+| Supabase | Projeto `interos-hml` (`ykbnpmtxqxrzsgymwfco`, `sa-east-1`, criado em 12/12), com as migrations do repositório, a organização e os usuários de teste. |
+| Vercel | Projeto `interos-hml`, com `ERP_INTERCERT_AMBIENTE=homologacao` e as variáveis do ERP de homologação só nele. A publicação ficou congelada contra a `main`: os commits da `main` mostram "Vercel – interos-hml" com falha (publicação bloqueada), o que é esperado. |
+| Catálogo | `2.0.0` importado em 12/12, 06:46 UTC, no registro `homologacao__2.0.0__5b7ca8490b12418b`. A produção tem o `producao__2.0.0__5b7ca8490b12418b` (12/12, 02:43 UTC): mesmo conteúdo e mesma versão nos dois ambientes. |
+
+Roteiro: dia D em 13/12, conferência D+1 em 14/12 e, com o relógio simulado do ERP, D+2 e D+9. No D+2 o 10.17 ficou
+"Em carência" com o aviso "Teste vencido em 13/12/2026: carência até 20/12/2026.". No D+9 ficou "Desativado" com o
+aviso "Teste encerrado sem contratação.". O histórico de licença deu "Tudo confere", com 6 de 6 versões e 3
+transições com aviso. O titular deu o aceite em 14/12/2026, às 16:29. A produção do INTEROS foi publicada antes
+(PR #110), e a do ERP em seguida (PR #22 do ERP).
+
+Depois do aceite a instância foi desmontada: publicação pausada na Vercel, segredos esvaziados e login do
+`interos_app` desligado no banco (`NOLOGIN`). O projeto do Supabase continua ativo e custa cerca de US$ 10 por mês.
+Em organização com plano pago ele não pode ser pausado, e apagar é definitivo. A recomendação é mantê-lo até a
+próxima rodada com o ERP (Acesso ao ERP) e apagá-lo depois dela. A decisão é do titular.
+
+Para religar: `alter role interos_app with login password '<nova>'` no SQL Editor do `interos-hml`; os segredos
+colados direto na Vercel por quem tem acesso a eles; e a publicação retomada.
 
 ---
 
@@ -305,12 +372,23 @@ licença junto com o time do ERP e a validação do catálogo v2 pelo titular. O
   em cascata quem perde a última alternativa. A escolha da alternativa é de quem pede. Na criação da empresa, o
   assistente não deixa continuar sem a alternativa e o servidor confere de novo ANTES de chamar o ERP (a empresa não
   fica criada lá sem a licença inicial).
-- O catálogo v2 ainda é "proposta" do ERP; preços e pacotes comerciais oficiais são da fase de Gestão de Produtos.
+- ~~O catálogo v2 ainda é "proposta" do ERP~~: validado pelo titular em 11/12/2026, versão `2.0.0` (seção 12.2).
+  Preços e pacotes comerciais são da Gestão de Produtos.
 - Teste, agendamento e encerramento valem na data: o ERP aplica sozinho na primeira requisição da empresa ou na
-  próxima leitura do INTEROS (correção 3 do ERP), sem esperar a rotina diária.
+  próxima leitura do INTEROS (correção 3 do ERP), sem esperar a rotina diária. A aba Módulos ERP compara com o que o
+  contrato manda na data da leitura (seção 5.2), sem apontar divergência no que o ERP aplicou sozinho.
 - O catálogo v2 do ERP unificado traz `companyKinds` por unidade; o INTEROS já lê o campo.
-- Pendências do ERP: validação do catálogo v2 pelo titular (sair de "proposta") e credenciais de produção, sem lista
-  de empresas (seção 13, passo 6).
+- ~~Pendências do ERP: validação do catálogo v2 pelo titular e credenciais de produção, sem lista de empresas~~:
+  resolvidas (catálogo `2.0.0` em 11/12, seção 12.2; credenciais de produção em uso desde 01/12, seção 21).
+- ~~**Homologação sem ambiente**~~: resolvido em 12/12/2026 com a instância `interos-hml` (seção 12.3), desmontada
+  depois do aceite e pronta para ser religada na próxima rodada.
+- **Agendador de 5 minutos não instalado** (conferido em 12/12/2026): o projeto do Supabase de produção não tem
+  `pg_cron` nem `pg_net`, nem o registro de execução do agendador (`central_agendador`), e a rotina diária da Vercel
+  (`/api/cron/sweep`) não roda o passo do ERP. Sem ele, o catálogo só é conferido ao abrir a aba Módulos ERP (depois de
+  6 horas) ou em "Conferir catálogo agora", e alteração com falha temporária não é reenviada sozinha (fica para "Tentar
+  de novo" ou "Reenviar pendentes"). Os passos da Central de Atendimento também não rodam. Instalar com
+  `supabase/agendador-central.sql`; a primeira execução roda todos os passos de uma vez (inclusive relatórios
+  agendados e mensagens automáticas da Central), então vale conferir antes o que está pendente.
 
 ---
 
@@ -360,16 +438,18 @@ quando e em que pacote, nem como evitar cobrar duas vezes um módulo que já vem
    pacote.
 5. Pacote nasce em definição e só vai à venda com versão vigente ou agendada.
 
-**Catálogo.** Enquanto a integração com o ERP não está ligada em produção, a Gestão de Produtos usa o **catálogo de
-referência** (a proposta 2.0.0 do ERP, embutida no INTEROS) e avisa isso na tela. Quando o catálogo oficial for
-importado, ele passa a valer automaticamente; fichas cujo código saiu do catálogo aparecem para revisão.
+**Catálogo.** Sem a integração com o ERP ligada, a Gestão de Produtos usa o **catálogo de referência** (cópia do
+catálogo 2.0.0 do ERP, embutida no INTEROS) e avisa isso na tela. Quando o catálogo do ERP é importado, ele passa a
+valer automaticamente; fichas cujo código saiu do catálogo aparecem para revisão.
 
 **Acessos.** Por padrão só administradores veem e alteram. Para a diretoria ou o comercial, libere em Administração ›
 Usuários › Perfis e acessos: "Módulos do ERP", "Pacotes" e "Simulador de preço" (ver) e, se for o caso, editar a
 ficha, criar versões de preço e editar pacotes (as duas últimas são sensíveis).
 
 **Próximo passo (fase 9).** Usar a simulação na proposta e no contrato (guardando a versão de preço e de pacote usada),
-para o aceite preparar a alteração de licença no ERP.
+para o aceite preparar a alteração de licença no ERP. Antes disso: pacotes e simulador conferem só as dependências
+obrigatórias e as comerciais. As "basta um" do ERP (ex.: 06.12 Comissões exige 06.01, 07.01 ou 12.01) não são
+apontadas, e a aba Módulos ERP barra o conjunto só na hora de ligar (conferido em 12/12/2026).
 
 **Primeiro uso no contrato (venda pelo Portal do Contador, `docs/portal-contador/03-especificacao.md`, seção 7.9).** O
 pacote ganhou a configuração "Venda pelo Portal do Contador" (ligada, produto do contrato da categoria ERP e desconto
@@ -390,8 +470,8 @@ novas tentativas. O INTEROS passou a recebê-los em `POST /api/webhooks/erp`:
 
 | Aviso do ERP | O que o INTEROS faz |
 | --- | --- |
-| `license.applied` / `license.rejected` | Se a alteração daquela versão ainda aguarda resposta (resposta perdida, queda), confere no histórico do ERP e conclui na hora, sem reenviar. Já concluída: só registra |
-| `license.transition` | Linha "Mudança automática de módulos no ERP" no histórico do cliente, com o "de → para" de cada módulo (ex.: "vendas.pdv: ligado → desligado · situação da empresa: suspensa") |
+| `license.applied` / `license.rejected` | Se a alteração daquela versão ainda aguarda resposta (resposta perdida, queda), confere no histórico do ERP e conclui na hora, sem reenviar. Já concluída: só registra. A conferência usa a linha do retrato daquela versão; as linhas de transição automática (`kind: "transition"`), que repetem a versão aplicada, nunca confirmam um envio |
+| `license.transition` | Linha "Mudança automática de módulos no ERP" no histórico do cliente, com o "de → para" de cada módulo que ligou ou desligou (ex.: "vendas.pdv: ligado → desligado · situação da empresa: suspensa"), o aviso de cada unidade (`units`) e o aviso da empresa (`companyNotice`). Desde 12/12 o ERP manda o aviso também quando nada liga nem desliga (teste vencido que entra na carência): a linha mostra o aviso, ex.: "18.18: Teste vencido em 13/12/2026: carência até 20/12/2026. · situação da empresa: ativa" |
 | `upsell.requested` | Linha "Pediram … no ERP" no histórico + tarefa de prioridade alta para o comercial do cliente (ou o CS; sem nenhum, fica em vendas sem responsável), prazo de 2 dias, avisada pela notificação de tarefa |
 | `limit.reached` | Linha "Limite de usuários atingido no ERP (5 de 5)" + tarefa de ampliação do contrato, **uma por mês e tipo** (o ERP avisa no máximo uma vez por dia). Documentos fiscais: só aviso, o ERP não bloqueia |
 | `sync.stale` | Só informativo. O ERP conta desde a última confirmação (retrato recebido ou consulta do INTEROS) e só manda este aviso com a consulta diária do retrato configurada, que o INTEROS não oferece; então ele não deve chegar. Se chegar, fica um registro por empresa, fora da lista de recentes |
@@ -417,11 +497,13 @@ novidade e os 20 avisos mais recentes com situação e resultado.
 **Ligar.** Ver passo 7 da seção 13. Sem o segredo, nada muda: a rotina de 5 minutos continua confirmando as alterações
 (pedidos de módulo e limites só chegam com os avisos ligados).
 
-**Testes.** 10 de unidade (envelope e dados de cada tipo, no formato que o ERP manda hoje) e 14 de banco pela mesma
+**Testes.** 12 de unidade (envelope e dados de cada tipo, no formato que o ERP manda hoje, inclusive a transição só
+com aviso do D+1, do D+2 e do D+9 da rodada final) e 17 de banco pela mesma
 função do webhook: assinatura (ausente, malformada, outro segredo, vencida, corpo alterado), corpo grande e inválido,
 tipo novo, empresa sem vínculo, pedido com tarefa e aviso ao comercial, entrega repetida e simultânea, limite uma vez
-por mês, cliente sem comercial, documentos fiscais, transição no formato do ERP, resposta perdida concluída pelo aviso
-sem reenvio, aviso de alteração já concluída, retomada depois de queda e aviso diário em um registro por empresa.
+por mês, cliente sem comercial, documentos fiscais, transição no formato do ERP, transição só com aviso, resposta
+perdida concluída pelo aviso sem reenvio, aviso de alteração já concluída, retomada depois de queda e aviso diário em
+um registro por empresa.
 
 **Pedidos ao time do ERP (atendidos em 27/11).** Os avisos estão configurados na homologação e chegam na hora (seção
 12.1). O `sync.stale` passou a contar desde a última confirmação, e as mudanças de `license.transition` trazem o código
@@ -743,35 +825,235 @@ Depois da importação do catálogo de produção, o pacote "Pacote Intercert 1"
 mostra "(fora do catálogo)" nos códigos que não existirem em produção. Ele só vai "À venda" com uma versão nova sem
 esses códigos.
 
-## 22. Unidades travadas por dependência (11/12/2026)
+---
 
-**Problema.** Na primeira criação de empresa real, o assistente "Criar empresa no ERP" deixou marcar 12.01 Loja
-virtual, 02.09 Substituição tributária e 02.14 Configuração IBS e CBS. As três dependem da emissão de nota (04.01
-NF-e ou 04.02 NFC-e), que o ERP de produção ainda não libera (aguarda homologação externa). O assistente incluía a
-04.01 como dependência sem avisar, e só o servidor recusava, na revisão (etapa 4). Os pontos de partida "Depósito de
-bebidas e distribuidora" e "E-commerce" já vinham com a Loja virtual e falhavam do mesmo jeito.
+## 22. Módulos ERP por área (etapa 1, 11/12/2026)
 
-**Regra.** `blockedUnits` (`src/domain/erp/catalog.ts`) marca como travada a unidade vendável que depende, direto ou
-em cadeia, de uma unidade não liberada:
-- num grupo "basta um", só trava quando nenhuma alternativa pode ser ligada;
-- devolve as unidades não liberadas que a travam, para a tela explicar;
-- `blockedReason` escreve o motivo ("Depende de 04.01 Emissão de NF-e, ainda não liberada no ERP.").
+Pedido do titular (11/12/2026): o cliente de teste Quantso via «Acesso não permitido» na área Fiscal do ERP. Para liberar
+no INTEROS era preciso achar a unidade certa no catálogo completo, e a aba não deixava claro o que estava contratado.
 
-No catálogo de produção de 11/12/2026, ficam travadas 02.09, 02.14, 12.01 e 12.09 Cupons promocionais, que exige a
-12.01.
+| Item | Como ficou |
+| --- | --- |
+| 1. Problema | A aba Módulos ERP mostrava o catálogo técnico (53 módulos, 62 unidades vendáveis), e não as áreas do menu que a empresa vê no ERP. Liberar o Fiscal exigia saber os códigos (22.02, 22.05...) e entender dependências. A contagem "disponíveis" incluía itens que não dava para ligar (ex.: 02.09, que precisa de NF-e ou NFC-e, ainda não liberadas pelo ERP) |
+| 2. Objetivo | Mostrar a empresa como o ERP mostra o menu: um cartão por área, com o que está ligado, o que dá para adicionar e o que o ERP ainda não liberou; ligar com um toque e enviar pela mesma revisão de sempre |
+| 3. Requisitos funcionais | Cartões na ordem: Cadastros básicos, áreas com algo contratado (na ordem do ERP), as demais e «Outros recursos» (itens fora das áreas do menu). Cada cartão: estado («Ligado», «Não contratado», «Nenhum ligado»), contagem («N ligados · N para adicionar · N ainda não liberados pelo ERP») e alterações preparadas. Ao tocar: painel com 4 grupos (Ligados; Pode ligar agora; Precisa de outro item antes; Ainda não liberado pelo ERP), botão grande «Ligar», «Desligar», «Desfazer» e «Detalhes». Barra fixa «N alterações preparadas» com «Descartar» e «Revisar e enviar». «Ver catálogo completo (avançado)» abre a lista antiga; «Quando desligado» e «Controle no ERP» foram para «Configurações avançadas» |
+| 4. Regras de negócio | A tabela de áreas é a do ERP (`translations.provisioningModules` do catálogo v2: chave, nome, tipos de empresa e unidades); o INTEROS não mantém tabela própria. «Pode ligar» segue a revisão do lote (`planLicenseChanges`): dependência obrigatória vendável entra junto («Liga junto: ...»); dependência obrigatória não vendável impede; grupo "basta um" sem opção ligada vira «Precisa de um destes» com «Ligar com ...»; se nenhuma opção do grupo é vendável, «que o ERP ainda não liberou». O filtro «Disponíveis para contratar» do catálogo completo e a contagem por módulo usam a mesma regra |
+| 5. Casos especiais | Área de outro tipo de empresa (ex.: Gestão contábil numa loja) só aparece se houver algo contratado; tipo de empresa desconhecido mostra tudo. Códigos da tabela fora do catálogo são ignorados e área sem unidade conhecida sai. Catálogo gravado antes desta versão: a aba mostra o catálogo completo com um aviso até a conferência seguinte (item 10). Emissão de NF-e, NFC-e e NFS-e (04.01, 04.02, 04.03) aparecem em «Ainda não liberado pelo ERP» (aguardando a homologação no ERP); Substituição tributária e IBS/CBS (02.09, 02.14) ficam em «Precisa de outro item antes» até o ERP liberar 04.01 ou 04.02. O INTEROS não liga nada disso antes do ERP |
+| 6. Fluxo do usuário | Ficha do cliente › Módulos ERP › cartão («+ Adicionar» ou «Ver e alterar») › «Ligar» › barra «1 alteração preparada» › «Revisar e enviar» › simulação do ERP, motivo e referência do contrato › «Confirmar e enviar ao ERP». O envio não mudou (seção 5.1) |
+| 7. Papéis e permissões | Nenhuma chave nova: ver com `operacao.clientes.erp.ver`; preparar e enviar com `operacao.clientes.erp.alterar`. Sem ela, o painel fica só consulta e o servidor continua recusando o envio |
+| 8. Estrutura de dados | Sem migration: a versão do catálogo em `erp_catalogs` ganhou o campo `areas` (lista ou `null` quando o ERP não publica a tabela). Versões antigas ficam sem o campo. O hash só muda quando há áreas, então as versões antigas mantêm o id |
+| 9. APIs e integrações | Nenhuma chamada nova: a mesma leitura `GET /api/interos/v2/catalog`. O ERP documenta a tabela no contrato v2 (`contrato-interos-erp-v2.md`). O repositório do ERP não foi alterado |
+| 10. Automações | Versão gravada sem o campo `areas`: a rotina de 5 minutos e a abertura da aba conferem o catálogo depois de 10 minutos (em vez de 6 horas). Se o ERP não publica a tabela, o campo fica `null` e a conferência volta às 6 horas. A versão nova que só acrescenta as áreas não avisa "catálogo mudou" (itens iguais) |
+| 11. Relatórios | Nenhum novo |
+| 12. Dashboards | Contagem por área nos cartões. [PROPOSTA] Torre de Controle agrupada por área |
+| 13. Indicadores | [PROPOSTA] Adoção por área (quantas empresas têm cada área), na fase 12 (seção 15) |
+| 14. Auditoria | Sem mudança: cada envio fica no histórico do cliente com autor, data, motivo, antes/depois e a referência da operação no ERP |
+| 15. Segurança | A tela só prepara; nada vai ao ERP sem revisão e confirmação. Sem rota nova; a conferência de permissão e de escopo no servidor é a mesma |
+| 16. Melhorias futuras | Etapa 2 (22.1). [PROPOSTA] Pedir ao ERP uma mensagem mais clara para área não contratada (hoje «Acesso não permitido») |
+
+Testes: `tests/erp/areas.test.ts` (tabela, regra de oferta, ordem e filtro dos cartões, contagens, hash e conferência) e
+`tests/erp/erp-catalog-areas.dbtest.ts` (versão antiga sem o campo, ERP sem a tabela e ERP passando a publicá-la).
+Conferência visual no iPad e no computador com o ERP simulado (cartões, painel Fiscal, «Ligar», barra e revisão, sem
+envio).
+
+### 22.1 Etapa 2: preço, contrato e cobrança ao ligar
+
+Pedido do titular (11/12/2026): ao ligar, a tela já mostra o preço e ajusta o contrato e a cobrança. O Fiscal continua
+adicional (há empresa que não quer nem o fiscal); os pacotes não mudam.
+
+O que já existia (conferido no código e, em produção, só por leitura em 11/12/2026):
+
+- Preço por unidade do ERP: Gestão de Produtos (`product_modules`, seção 16). Em produção, nenhuma unidade com preço.
+- Pacote: um («Pacote Intercert 1», em definição, R$ 150,00 por mês).
+- Contrato: itens por produto; o vínculo com o ERP só aceita pacote (`ContractErpRef`). Em produção, nenhum contrato.
+- Aditivo: exige assinatura por padrão, um aberto por contrato, e refaz as mensalidades futuras em aberto a partir da
+  data (`rebuildFutureBillings`), sem mexer em boleto pago.
+- Cobrança: mensalidade = total do contrato; sem valor proporcional; sem período de teste no financeiro.
+
+Decisões do titular (12/12/2026, respostas às perguntas de 11/12/2026):
+
+1. Assinatura: liga na hora, e o aditivo aparece para o cliente assinar.
+2. Início da cobrança: na próxima mensalidade, com o valor cheio (sem proporcional).
+3. Desligar: o valor sai da próxima mensalidade, sem devolução.
+4. Item sem preço: liga como cortesia, com motivo.
+5. Cliente sem contrato: liga sem cobrança, com o aviso «cliente sem contrato».
+
+Teste (padrão não contestado): sem cobrança durante o teste; no fim, o ERP desliga sozinho e o INTEROS cria tarefa para
+o vendedor.
+
+#### Etapa 2a (12/12/2026): o preço aparece ao ligar
+
+Só mostra; o contrato e a cobrança ainda não mudam sozinhos.
+
+| Onde | O que aparece |
+|------|---------------|
+| Cabeçalho da visão por área | Contrato que recebe o que for ligado (número, mensalidade e pacote) ou o aviso «Cliente sem contrato: o que for ligado agora fica sem cobrança». |
+| Painel da área («Pode ligar agora» e «Precisa de outro item antes») | Preço de cada item: «R$ 49,90/mês · implantação R$ 100,00», «Incluído no pacote X» ou «Sem preço cadastrado: liga como cortesia» (também «Preço sob consulta», «Preço em definição», «Sem preço vigente hoje», «Descontinuado»). Na linha «Liga junto», o preço das obrigatórias que entram junto. |
+| Rodapé do painel e barra de alterações | Soma do que foi preparado, com as obrigatórias que entram junto: «+R$ 49,90 por mês e implantação de R$ 100,00 · 1 sem preço (cortesia)». |
+| Revisão | Seção «Valores» do plano completo (pedido e dependências), mensalidade a mais, implantação (uma vez), o aviso de que o aditivo é feito quando o ERP confirmar (2b-1) e, para cortesia, o lembrete do motivo. «Referência do contrato» já vem com o número do contrato. |
+
+Regras (`src/domain/erp/pricing.ts`, servidor em `src/server/erp/commercial.ts`):
+
+- Preço avulso vigente hoje da Gestão de Produtos (`sellingPrice`): só ficha «À venda» com versão vigente. Por quantidade
+  ou por faixa, a mensalidade de 1 unidade.
+- O que está nas unidades do pacote do contrato (`erp.units`) aparece como incluído e não é somado.
+- Contrato que recebe: valendo (assinado, aguardando pagamento, pago, liberado ou pendência — as mesmas situações que
+  aceitam aditivo, `AMENDABLE_CONTRACT_STATUSES`), recorrente e que não seja venda simples; havendo mais de um, o que já
+  tem pacote do ERP e, depois, o mais novo.
+- Soma: o que liga agora, na data ou ao efetivar um teste; teste fica sem cobrança; desligar não entra (os itens do
+  contrato ainda não têm preço por unidade).
+- Permissões: preços só para quem tem «Visualizar valores» (`financeiro.valores.ver`); número do contrato só para quem vê
+  o contrato no Financeiro (tela e escopo); mensalidade do contrato exige também «Valores do contrato». Sem a permissão,
+  a tela fica sem preço nenhum (o servidor nem lê).
+- Falha ao ler preços não derruba a aba: ela só fica sem os preços.
+
+Testes: `tests/erp/pricing.test.ts` (regra, soma e obrigatórias que entram junto) e `tests/erp/commercial.test.ts`
+(permissões).
+
+#### Etapa 2b-1 (12/12/2026): módulo cobrado ligado vira aditivo
+
+Respostas do titular (12/12/2026) às dúvidas da 2b:
+
+1. Cliente que não assina o aditivo: o módulo continua ligado e cobrando; depois de 7 dias sem assinatura, o INTEROS cria
+   tarefa para o vendedor (2b-2).
+2. O aditivo começa com envio manual: o Financeiro envia ao cliente e registra a assinatura. A Clicksign para aditivos
+   fica para depois.
+3. Implantação: como hoje — cobrada uma vez, à parte, no próximo vencimento.
+
+Padrões informados sem objeção: o aditivo só nasce depois que o ERP confirma (alteração «aplicada»); com mais de um
+contrato, vale o mesmo da 2a (o que já tem pacote do ERP; depois, o mais novo).
+
+Como funciona (`src/domain/erp/contract-sync.ts` decide; `src/server/erp/contract-sync.ts` executa, chamado por `finish`
+em `src/server/erp/changes.ts`):
+
+- Quando: logo depois que o ERP aplica a alteração. Nunca na licença inicial (é o que a empresa já usava) nem em
+  alteração anterior a esta etapa. Uma vez por alteração: `contractSync` é reservado em transação antes de qualquer efeito.
+- O que entra: o que LIGA (de desligado ou em teste para ligado, ou «ligar na data») e tem preço avulso vigente. Já no
+  contrato, sem preço (cortesia) e em teste não entram.
+- Item: um por módulo, com o produto do ERP do contrato (o item do pacote; sem pacote, o primeiro item de um produto da
+  categoria ERP), 1 unidade, preço de tabela sem desconto, nome «<produto> — módulo <nome>» e a origem
+  `erp: { kind: "modulo", unit, unitName, priceVersion, changeId }`.
+- Aditivo: vigência hoje (ou a data de «ligar na data»), motivo com os módulos e o da alteração, autor = quem fez a
+  alteração (o aprovador, quando outra pessoa aprovou). Gerado para assinatura e aplicado na hora
+  (`appliedBeforeSignature`); a mensalidade em aberto ainda não vencida a partir da vigência é refeita com o novo valor e
+  a implantação vira cobrança avulsa no próximo vencimento (o mesmo `rebuildFutureBillings` dos aditivos). Contrato sem
+  signatários: aplicado sem assinatura.
+- Assinatura depois: o cartão «Aditivos» do contrato mostra «Aplicado» + «Aguardando assinatura» e o botão de registrar a
+  assinatura (evidência obrigatória). Com todas registradas, o aditivo continua «aplicado» e ganha a data da assinatura.
+- Comissões: o item do módulo ganha o início por aditivo (`since`), como item novo de qualquer aditivo.
+- Identidade do item: o pacote e cada módulo usam o mesmo produto, então o item é identificado pelo produto e pela origem
+  do ERP (`contractItemKey`). Isso também corrigiu o aditivo feito pelo Financeiro, que perdia a origem do pacote: a
+  edição de itens leva a chave da origem (`erpKey`); tela antiga, sem a chave, segue a ordem dos itens do mesmo produto.
+
+O que fica com o Financeiro (tarefa para o gestor do Financeiro, com os módulos, valores e o número do contrato):
+
+| Situação | Resultado na aba Módulos ERP |
+|----------|------------------------------|
+| Outro aditivo do contrato em andamento | «Com o Financeiro»: inclui o módulo depois dele |
+| Contrato sem item do ERP | «Com o Financeiro»: faz o aditivo escolhendo o produto |
+| Contrato ainda não assinado (aguardando contrato ou assinatura) | «Com o Financeiro»: inclui o módulo antes da assinatura |
+| Módulos cobrados que ligam em datas diferentes | «Com o Financeiro»: um aditivo por data |
+| Erro inesperado (o aditivo criado e não aplicado é cancelado; aplicado, fica e a tarefa pede conferir as cobranças) | «Ajuste com erro» |
+| Módulo cobrado à parte desligado no ERP | Tarefa para tirar do contrato (desligar sozinho é a 2c) |
+
+Sem cobrança: cliente sem contrato valendo («Sem contrato: ligou sem cobrança», sem tarefa — decisão 5) e alteração sem
+nada a cobrar («Nada a cobrar: 1 sem preço (cortesia)…»). A cortesia não entra no contrato (não gera aditivo para
+assinar um item de valor zero); o motivo fica na alteração.
+
+Permissões: o resultado aparece no histórico da aba Módulos ERP e no resultado do envio só com a situação e o texto (sem
+valores e sem número do contrato, que exigem o Financeiro); os valores ficam no contrato e na tarefa do Financeiro.
+
+Testes: `tests/erp/contract-items.test.ts` (identidade e origem dos itens), `tests/erp/contract-sync.test.ts` (decisão) e
+`tests/erp/contract-sync.dbtest.ts` (fluxo com o ERP simulado: aditivo aplicado, mensalidade refeita, implantação à
+parte, assinatura depois, sem repetir, licença inicial, cortesia, sem contrato, aditivo em andamento, desligado e
+aditivo do Financeiro que mantém as origens).
+
+- [DÚVIDA] Com o Bradesco ligado (2b-2c-3), refazer a mensalidade já registrada no banco baixa o boleto e registra outro
+  (regra de todos os aditivos). Confirmar se é o desejado para o módulo ligado no meio do mês.
+- [DÚVIDA] Módulo com implantação cobrada: avisar o gestor da Implantação? Hoje o aditivo só avisa quando entra produto
+  novo no contrato, e o módulo usa o produto do ERP que o contrato já tem.
+- [NÃO CONFERIDO] O preço é o da tabela no dia em que o ERP aplica (não o do dia da revisão); a diferença só aparece se a
+  tabela mudar entre a revisão e a aplicação.
+
+#### Etapa 2b-2 (12/12/2026): aditivo sem assinatura
+
+Resposta 1 do titular: o módulo segue ligado e cobrando; depois de 7 dias sem a assinatura do cliente, tarefa para o
+vendedor.
+
+- Varredura diária «Contratos parados» (`contratos_alertas`, `contractAlerts` em `src/server/finance/alerts.ts`): aditivo
+  que já vale e espera a assinatura (`appliedBeforeSignature`, sem `signedAt`), num contrato que segue valendo, há mais de
+  N dias desde o envio para assinatura vira a tarefa «Assinatura do aditivo: <cliente> (<número do aditivo>)» para o
+  vendedor (o do contrato; senão o dono da oportunidade; senão o dono comercial do cliente; senão o gestor de vendas),
+  com os signatários pendentes. Mesma prioridade e prazo do follow-up de contrato (alta, 8 horas).
+- Uma tarefa por aditivo: rodar de novo não repete, nem depois de concluída (título com o número do aditivo no processo
+  do contrato). Aditivo assinado, cancelado ou de contrato cancelado não gera tarefa.
+- Prazo: «Aditivo sem assinatura (dias)» em Configurações › Gate financeiro › Alertas de contratos parados
+  (`financeiro_alertas.diasAditivoSemAssinatura`, padrão 7, de 1 a 90). Configuração salva antes desta etapa usa o
+  padrão.
+- A tarefa do vendedor não leva valores (só o número do aditivo, as datas e quem falta assinar).
+- Ficha do cliente (Visão geral › Pendências): «Aditivo <número> — Já vale · aguardando a assinatura do cliente · N
+  assinatura(s) pendente(s)», com o link do contrato. Só com a seção Financeiro da ficha e só dos contratos no escopo do
+  usuário; o servidor manda só número, contrato, data e quantidade de assinaturas pendentes (o aditivo inteiro, com os
+  valores, não sai do servidor).
+
+Testes: `tests/finance/amendment-signature-alerts.dbtest.ts` (prazo, vendedor, sem repetir, assinado e cancelado de fora,
+ficha do cliente com e sem a seção Financeiro) e `tests/clients/overview-model.test.ts` (pendência na Visão geral).
+
+#### Etapa 2c [PROPOSTA]: desligar e teste
+
+- Desligar tira o valor da próxima mensalidade, sem devolução (aditivo de retirada).
+- Teste sem cobrança; no fim, o ERP desliga e o INTEROS cria tarefa para o vendedor.
+
+Pré-requisitos: preços das unidades em Administração › Produtos e contrato do cliente.
+
+## 23. Depois da homologação (14/12/2026)
+
+### 23.1 Melhorias do ERP compatíveis (PR #23 do ERP)
+
+O ERP passou a usar os nomes do catálogo 2.0.0 nos textos de impactos, avisos e recusas. Também passou a mandar o
+`nextTransitionAt` sempre em UTC com milissegundos e a esperar até 2 s por uma transição em andamento antes de responder
+uma leitura. Nada muda no INTEROS:
+
+- impactos são lidos pelas marcações (`blockers`, `obligations`, `policy`, `cascadedFrom`, `integrationsAffected`) e
+  recusas pelo código (`dependency_missing`, `kind_not_supported`), nunca pelo texto;
+- o `nextTransitionAt` só é exibido, no dia de São Paulo;
+- o tempo-limite das leituras é 25 s.
+
+O ERP publicou em 14/12, às 21:59 UTC. A primeira leitura do INTEROS depois disso (15/12, 00:05 UTC) voltou toda com
+200.
+
+### 23.2 Datas do ERP no dia de São Paulo (PR #111)
+
+O ERP manda instantes em UTC. Recortar o texto (`slice(0, 10)`) dava o dia seguinte para o que acontece depois das
+21h em Brasília. A correção, com `formatDate` e `dateKey` de `src/lib/format.ts`, cobre:
+
+- a Torre: "Desligado em …" e o período de "Ver os 30 dias antes de …". A desativação mais recente de um bloco passa
+  a ser escolhida pelo tempo, e não pela ordem do texto, porque UTC e o fuso do retrato se misturam;
+- as tarefas de pedido de módulo e de limite: "O ERP avisou em …";
+- o mês da tarefa de limite (`monthOf`), que evita repetir a tarefa no mesmo mês.
+
+Testes em `tests/erp/status-tower.test.ts`, `tests/erp/erp-events.test.ts` e `tests/erp/erp-events.dbtest.ts`. Os
+quatro testes novos falham sem a correção.
+
+## 24. Assistente de criação: unidade travada por dependência (15/12/2026)
+
+**Problema.** Na primeira criação de empresa real (11/12), o assistente "Criar empresa no ERP" deixou marcar 12.01 Loja
+virtual, 02.09 Substituição tributária e 02.14 Configuração IBS e CBS. As três dependem da emissão de nota (04.01 NF-e
+ou 04.02 NFC-e), que o ERP de produção ainda não libera. O assistente incluía a 04.01 como dependência sem avisar, e
+só o servidor recusava, na revisão. Os pontos de partida "Depósito de bebidas e distribuidora" e "E-commerce" já
+vinham com a Loja virtual (e a 12.09 Cupons promocionais, que a exige) e falhavam do mesmo jeito.
+
+**Regra.** A mesma da aba (`unitOffer`, `src/domain/erp/areas.ts`, seção 22), para uma empresa nova, sem nada ligado:
+- unidade não liberada no ERP, ou que depende de uma não liberada (direto, em cadeia ou num grupo "basta um" sem
+  alternativa liberada), não pode entrar;
+- `offerBlockReason` escreve o motivo: "Depende de 04.01 Emissão de NF-e, ainda não liberada no ERP." No "basta um",
+  com "ou" entre as alternativas.
 
 **Onde vale.**
-- **Pontos de partida:** `packageUnits` deixa de fora as unidades travadas. O assistente lista o que ficou de fora e
-  por quê.
-- **Etapa 2 do assistente:**
-  - a unidade travada aparece desmarcada e bloqueada, com o motivo escrito embaixo (no iPad não há "passar o mouse");
-  - uma seleção antiga com unidade travada ou não liberada não deixa seguir, e o botão "Tirar da seleção" a remove.
-- **Aba Módulos ERP:**
-  - a chave da unidade travada não liga, e o motivo aparece na linha e no detalhe;
-  - o filtro "Indisponíveis" a inclui, e "Disponíveis" não;
-  - unidade já ligada continua podendo ser desligada.
-- **Servidor:** a conferência no servidor (`planLicenseChanges`) continua igual, como última barreira antes de chamar
-  o ERP.
+- **Pontos de partida** (`packageUnits`): deixam de fora as travadas. O assistente lista o que ficou de fora e por quê;
+  a Gestão de Produtos também.
+- **Etapa 2 do assistente:** a unidade travada aparece bloqueada, com o motivo escrito embaixo (no iPad não há "passar
+  o mouse"). Uma seleção antiga com unidade travada não deixa seguir, e "Tirar da seleção" a remove.
+- **Servidor:** a conferência antes de chamar o ERP (`planLicenseChanges`) continua igual, como última barreira.
 
-Quando o ERP liberar a emissão de nota, o catálogo novo (importado pela rotina ou ao abrir a aba) destrava tudo
-sozinho, sem mudança no INTEROS.
+Quando o ERP liberar a emissão de nota, o catálogo novo destrava tudo sozinho.

@@ -6,9 +6,11 @@ import "server-only";
  * - `reconcileBankPayments` (varredura `conciliacao_bancaria`, diária): com a lista de pagos do provedor
  *   (`listPayments`), uma chamada traz os pagamentos desde a emissão do boleto em aberto mais antigo (no mínimo os
  *   últimos 7 dias, no máximo 60); o boleto em aberto emitido antes disso — ou todos, sem a lista ou quando ela falha —
- *   é consultado um a um (`getChargeDetail`).
+ *   é consultado um a um (`getChargeDetail`). Também é consultado o boleto vencido que o banco pode ter baixado
+ *   (2b-2d-3: sem a data-limite para pagamento conhecida ou com ela passada): baixado → sai da cobrança
+ *   (`dropWrittenOffBoleto`); em aberto → a data-limite fica guardada e ele só volta a ser consultado depois dela.
  * - `checkBankPayment` («Conferir pagamento», 2b-2c-2b): consulta na hora o boleto de uma cobrança e, se pago, dá a
- *   baixa pelo mesmo caminho.
+ *   baixa pelo mesmo caminho; boleto baixado pelo banco numa cobrança em aberto sai dela (2b-2d-3).
  * - `adoptBankBoletoAndCheck` («Achei o boleto no banco», 2b-2c-2d): liga à cobrança com a emissão em dúvida o boleto
  *   achado no Net Empresa e, se ele já foi pago, dá a baixa pelo mesmo caminho.
  * - `recheckBankBoletoAndCheck` («Conferir de novo», 2b-2c-2d-2): refaz a conferência do boleto a conferir e, se ele já
@@ -28,9 +30,10 @@ import { createIfAbsent, list } from "@/server/db";
 import { emitEvent } from "@/server/events";
 import { billingProviderConnected, getBillingProvider, type ChargeDetail, type ProviderPayment } from "@/server/integrations/billing-provider";
 import { decidePaidAmount, paymentsWindowStart, type LateCharges, type PaidAmountDecision } from "@/domain/bank-payment";
+import { needsWriteOffCheck } from "@/domain/billing-emission";
 import { COLLECTIONS, type Billing, type Contract, type PaymentEvent, type UserRef } from "@/domain/types";
 import { dateKey, formatCurrency, formatDate, formatDateKey } from "@/lib/format";
-import { adoptBankBoleto, notifyFinance, recheckBankBoleto } from "./bank-emission";
+import { adoptBankBoleto, dropWrittenOffBoleto, notifyFinance, recheckBankBoleto, rememberPaymentDeadline } from "./bank-emission";
 import { SYSTEM_ACTOR } from "./billing";
 import { billingLabel } from "./billing-message";
 import { PAYMENT_METHODS } from "./schemas";
@@ -161,8 +164,11 @@ function paymentFromDetail(b: Billing, detail: ChargeDetail): BankPaymentInput {
 }
 
 export interface BankCheckResult {
-  /** Desfecho da baixa (boleto pago) ou o que o banco disse: ainda não pago, baixado no banco, situação a verificar. */
-  kind: BankPaymentOutcome["kind"] | "nao_pago" | "baixado_no_banco" | "verificar";
+  /**
+   * Desfecho da baixa (boleto pago) ou o que o banco disse: ainda não pago, baixado no banco, situação a verificar.
+   * "boleto_baixado": o banco baixou o boleto da cobrança em aberto e ele saiu dela (2b-2d-3).
+   */
+  kind: BankPaymentOutcome["kind"] | "nao_pago" | "baixado_no_banco" | "boleto_baixado" | "verificar";
   /** Texto para quem clicou. */
   message: string;
   /** Baixada pelo valor da cobrança porque o valor do banco ficou fora da faixa do boleto (D-a): pede conferência. */
@@ -193,7 +199,8 @@ function checkMessage(outcome: BankPaymentOutcome): string {
 /**
  * «Conferir pagamento» (2b-2c-2b): consulta agora, no provedor de cobrança, o boleto de uma cobrança emitida nele; se
  * está pago, dá a baixa pelo mesmo caminho da conciliação diária (`applyBankPayment`: regras D-a e D-b, sem baixa em
- * dobro). Sem pagamento, nada muda na cobrança: só devolve o que o banco disse.
+ * dobro). Baixado pelo banco numa cobrança em aberto: o boleto sai da cobrança (`dropWrittenOffBoleto`, 2b-2d-3). Fora
+ * isso, nada muda na cobrança (só a data-limite para pagamento fica guardada): devolve o que o banco disse.
  */
 export async function checkBankPayment(billingId: string, actor: UserRef, now: Date = new Date()): Promise<BankCheckResult> {
   if (!billingProviderConnected()) throw new Error("O banco não está conectado ao INTEROS: confira o pagamento no Net Empresa");
@@ -208,11 +215,14 @@ export async function checkBankPayment(billingId: string, actor: UserRef, now: D
     const outcome = await applyBankPayment(b, paymentFromDetail(b, detail), { provider: provider.name, tolerance, now, actor });
     return { kind: outcome.kind, message: checkMessage(outcome), ...(outcome.kind === "baixada" && outcome.divergence ? { divergent: true } : {}), ...providerStatus };
   }
+  if (detail.status === "cancelado") {
+    const dropped = await dropWrittenOffBoleto(b.id, b.externalId, detail, actor, now);
+    if (dropped) return { kind: "boleto_baixado", message: dropped.message, ...providerStatus };
+    return { kind: "baixado_no_banco", message: `O boleto está baixado no banco${situation} e não recebe mais pagamento. Se o cliente pagou de outro jeito, use «Registrar pagamento».`, ...providerStatus };
+  }
+  if (detail.paymentDeadline) await rememberPaymentDeadline(b.id, b.externalId, detail.paymentDeadline, now);
   if (detail.status === "pendente" || detail.status === "vencido") {
     return { kind: "nao_pago", message: `O banco ainda não confirma o pagamento deste boleto${situation}. Se o cliente pagou há pouco, confira de novo amanhã.`, ...providerStatus };
-  }
-  if (detail.status === "cancelado") {
-    return { kind: "baixado_no_banco", message: `O boleto está baixado no banco${situation} e não recebe mais pagamento. Se o cliente pagou de outro jeito, use «Registrar pagamento».`, ...providerStatus };
   }
   return { kind: "verificar", message: `O banco informou uma situação que o INTEROS não sabe ler${situation}: confira o boleto no Net Empresa.`, ...providerStatus };
 }
@@ -327,6 +337,8 @@ export interface BankReconciliationResult {
   paidElsewhere: number;
   /** Boletos pagos que não são de cobranças do INTEROS (emitidos fora dele). */
   unmatched: number;
+  /** Boletos que o banco baixou (ex.: o prazo para pagar terminou) e saíram da cobrança em aberto (2b-2d-3). */
+  writtenOff: number;
   /** Consultas que ficaram para a próxima rodada (prazo da rodada). */
   leftForNextRun: number;
   errors: string[];
@@ -338,19 +350,24 @@ const message = (error: unknown) => (error instanceof Error ? error.message : St
 const emissionDay = (b: Billing) => dateKey(b.boleto?.emitidoEm ?? b.createdAt);
 
 /**
- * Conciliação diária (varredura `conciliacao_bancaria`): dá baixa nas cobranças pagas no provedor (ver o topo do
- * arquivo). Só as cobranças emitidas no provedor em uso (`provider` + `externalId`).
+ * Conciliação diária (varredura `conciliacao_bancaria`): dá baixa nas cobranças pagas no provedor e tira da cobrança o
+ * boleto que o banco baixou (ver o topo do arquivo). Só as cobranças emitidas no provedor em uso (`provider` +
+ * `externalId`); o pagamento de um boleto que já saiu da cobrança (`writtenOffBoletos`) ainda a acha.
  */
 export async function reconcileBankPayments(now: Date = new Date(), options: { deadline?: number } = {}): Promise<BankReconciliationResult> {
-  const result: BankReconciliationResult = { skipped: false, listed: 0, incomplete: false, checked: 0, paid: 0, divergent: 0, alreadyProcessed: 0, partial: 0, cancelledPaid: 0, paidElsewhere: 0, unmatched: 0, leftForNextRun: 0, errors: [] };
+  const result: BankReconciliationResult = { skipped: false, listed: 0, incomplete: false, checked: 0, paid: 0, divergent: 0, alreadyProcessed: 0, partial: 0, cancelledPaid: 0, paidElsewhere: 0, unmatched: 0, writtenOff: 0, leftForNextRun: 0, errors: [] };
   if (!billingProviderConnected()) return { ...result, skipped: true, reason: "provedor de cobrança não conectado" };
   const provider = getBillingProvider();
   const { toleranciaValor: tolerance } = await getPaymentSettings();
   const ctx = { provider: provider.name, tolerance, now };
   const today = dateKey(now);
-  const emitted = (await list<Billing>(COLLECTIONS.billing)).filter((b) => b.externalId && b.provider === provider.name);
+  const billings = await list<Billing>(COLLECTIONS.billing);
+  const emitted = billings.filter((b) => b.externalId && b.provider === provider.name);
   const open = emitted.filter((b) => b.status === "aberta" || b.status === "vencida");
-  const byExternalId = new Map(emitted.map((b) => [b.externalId!, b]));
+  const byExternalId = new Map<string, Billing>();
+  // O boleto baixado pelo banco saiu da cobrança (2b-2d-3), mas um pagamento dele que ainda apareça na lista a acha.
+  for (const b of billings) for (const w of b.writtenOffBoletos ?? []) if (w.provider === provider.name) byExternalId.set(w.externalId, b);
+  for (const b of emitted) byExternalId.set(b.externalId!, b);
   const done = new Set<string>();
 
   const tally = (outcome: BankPaymentOutcome) => {
@@ -392,8 +409,13 @@ export async function reconcileBankPayments(now: Date = new Date(), options: { d
     }
   }
 
-  // 2. Consulta uma a uma: sem a lista (ou se ela falhou), todas as em aberto; com ela, só as emitidas antes da janela.
-  const toConsult = open.filter((b) => !done.has(b.id) && (listedFrom === null || emissionDay(b) < listedFrom));
+  // 2. Consulta uma a uma: sem a lista (ou se ela falhou), todas as em aberto; com ela, as emitidas antes da janela e as
+  //    vencidas que o banco pode ter baixado (2b-2d-3). Vencimento mais antigo primeiro: o prazo da rodada deixa as mais
+  //    recentes para a próxima.
+  const mayBeWrittenOff = (b: Billing) => needsWriteOffCheck({ dueKey: dateKey(b.dueDate), paymentDeadline: b.boleto?.paymentDeadline }, today);
+  const toConsult = open
+    .filter((b) => !done.has(b.id) && (listedFrom === null || emissionDay(b) < listedFrom || mayBeWrittenOff(b)))
+    .sort((a, b) => a.dueDate.localeCompare(b.dueDate));
   for (const [i, b] of toConsult.entries()) {
     if (options.deadline !== undefined && Date.now() > options.deadline - DEADLINE_MARGIN_MS) {
       result.leftForNextRun = toConsult.length - i;
@@ -402,8 +424,10 @@ export async function reconcileBankPayments(now: Date = new Date(), options: { d
     result.checked += 1;
     try {
       const detail: ChargeDetail = provider.getChargeDetail ? await provider.getChargeDetail(b) : { status: await provider.getChargeStatus(b) };
-      if (detail.status !== "pago") continue;
-      tally(await applyBankPayment(b, paymentFromDetail(b, detail), ctx));
+      if (detail.status === "pago") tally(await applyBankPayment(b, paymentFromDetail(b, detail), ctx));
+      else if (detail.status === "cancelado") {
+        if (await dropWrittenOffBoleto(b.id, b.externalId!, detail, SYSTEM_ACTOR, now)) result.writtenOff += 1;
+      } else if (detail.paymentDeadline) await rememberPaymentDeadline(b.id, b.externalId!, detail.paymentDeadline, now);
     } catch (error) {
       result.errors.push(`${b.id}: ${message(error)}`);
     }

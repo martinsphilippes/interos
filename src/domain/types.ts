@@ -788,8 +788,11 @@ export interface ProposalItem {
   erp?: ContractErpRef;
 }
 
-/** O que foi vendido do ERP num item do contrato: o pacote, a versão de preço e as unidades comerciais (códigos NN.SS). */
-export interface ContractErpRef {
+/** O que foi vendido do ERP num item do contrato: um pacote ou um módulo avulso. */
+export type ContractErpRef = ContractErpPackageRef | ContractErpModuleRef;
+
+/** Pacote do ERP vendido: o pacote, a versão de preço e as unidades comerciais (códigos NN.SS). */
+export interface ContractErpPackageRef {
   kind: "pacote";
   packageId: string;
   packageName: string;
@@ -797,6 +800,21 @@ export interface ContractErpRef {
   units: string[];
   /** Nomes dos módulos na venda (mesma ordem de `units`): o que o cliente lê no documento. */
   unitNames: string[];
+}
+
+/**
+ * Módulo avulso do ERP, cobrado à parte (etapa 2b da seção 22.1 de docs/central-de-produtos.md): entra no contrato por
+ * aditivo quando é ligado na aba Módulos ERP e o ERP confirma. Um item por módulo, com o produto do ERP do contrato.
+ */
+export interface ContractErpModuleRef {
+  kind: "modulo";
+  /** Código da unidade comercial (NN.SS). */
+  unit: string;
+  unitName: string;
+  /** Versão do preço da ficha comercial usada (Gestão de Produtos). */
+  priceVersion: number | null;
+  /** Alteração do ERP que ligou o módulo. */
+  changeId: string;
 }
 
 export interface Proposal extends BaseEntity {
@@ -1142,9 +1160,16 @@ export interface ContractAmendment extends BaseEntity {
   cancelledAt?: string;
   cancelledBy?: string;
   cancelReason?: string;
-  /** Origem: página do contrato, renovação pelo CS, renovação automática ou reajuste anual (varredura). */
-  source?: "financeiro" | "renovacao_cs" | "renovacao_automatica" | "reajuste_automatico";
+  /** Origem: página do contrato, renovação pelo CS, renovação automática, reajuste anual (varredura) ou módulo ligado no ERP. */
+  source?: "financeiro" | "renovacao_cs" | "renovacao_automatica" | "reajuste_automatico" | "erp";
   renewalId?: string;
+  /**
+   * Aplicado na hora e assinado depois (módulo ligado no ERP, etapa 2b): o contrato e a cobrança já mudaram; o termo
+   * fica aguardando a assinatura do cliente (envio manual pelo Financeiro). Todos assinaram → `signedAt`.
+   */
+  appliedBeforeSignature?: boolean;
+  /** Alteração de módulos do ERP que originou o aditivo (`source: "erp"`). */
+  erpChangeId?: string;
   /** Reajuste da renovação: aplicado (percentual/índice) ou pendente (índice do período ainda não publicado). */
   readjustment?: ContractReadjustment;
   /** Reajuste anual aplicado por este aditivo e a data-base que ele cobre. */
@@ -1189,6 +1214,31 @@ export interface BillingBoleto {
   documentId?: string;
   emitidoEm?: string;
   banco?: string;
+  /**
+   * Data-limite para pagamento (AAAA-MM-DD) que o banco informa na consulta do boleto emitido pelo INTEROS: depois dela
+   * o banco baixa o boleto. A conciliação só volta a consultar o boleto vencido depois desta data (2b-2d-3).
+   */
+  paymentDeadline?: string;
+}
+
+/**
+ * Boleto que o banco baixou e saiu da cobrança em aberto (2b-2d-3): o prazo para pagar terminou ou houve outra baixa
+ * (pedido no Net Empresa, medida judicial, registro duplicado). Fica como histórico: a conciliação ainda acha a
+ * cobrança pelo nosso número e o portal explica ao cliente por que pedir a 2ª via.
+ */
+export interface BillingWrittenOffBoleto {
+  /** Provedor de cobrança que emitiu o boleto. */
+  provider: string;
+  /** Nosso número (o id do boleto no provedor). */
+  externalId: string;
+  /** Situação no banco quando saiu da cobrança (ex.: "BAIXADO POR DECURSO DE PRAZO"). */
+  bankStatus?: string;
+  /** Data da baixa no banco (AAAA-MM-DD), quando informada. */
+  writtenOffAt?: string;
+  /** Data-limite para pagamento (AAAA-MM-DD) que o banco informou. */
+  paymentDeadline?: string;
+  /** Quando o boleto saiu da cobrança (ISO). */
+  removedAt: string;
 }
 
 /** Pagamento estornado (a cobrança voltou a aberta/vencida). */
@@ -1248,6 +1298,8 @@ export interface Billing extends BaseEntity {
   emissionProblems?: string[];
   /** Avisos da emissão que não impedem o uso (ex.: boleto sem QR Code Pix). */
   emissionWarnings?: string[];
+  /** Boletos que o banco baixou e saíram da cobrança (2b-2d-3), do mais antigo ao mais recente. */
+  writtenOffBoletos?: BillingWrittenOffBoleto[];
   // Cancelamento (etapa 6B, D29) — opcionais: cobranças canceladas antes não têm.
   cancelledAt?: string;
   cancelledBy?: string;

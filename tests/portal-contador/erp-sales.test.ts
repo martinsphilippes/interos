@@ -6,7 +6,7 @@
 import { describe, expect, it } from "vitest";
 import { contractSnapshot } from "@/domain/contract-snapshot";
 import { CONTRACT_FIELDS, contractFieldValues } from "@/domain/contract-templates";
-import type { Contract, ContractStatus, ProposalItem } from "@/domain/types";
+import type { Contract, ContractErpPackageRef, ContractStatus, ProposalItem } from "@/domain/types";
 import { packagePartnerSaleSchema } from "@/server/products/schemas";
 import { effectiveSubmodules, SUBMODULE_BY_KEY } from "@/domain/partners/submodules";
 import { PARTNER_ROLES } from "@/domain/partners/types";
@@ -15,6 +15,7 @@ import { resolvePartnerPermissions } from "@/server/auth/permissions";
 import { SALE_STAGE_LABELS, saleStage } from "@/server/accountant-portal/sales";
 
 const plain: ProposalItem = { productId: "p_tef", productName: "TEF", quantity: 1, setupValue: 400, monthlyValue: 89, hardwareValue: 0, discountPct: 0 };
+const PACKAGE: ContractErpPackageRef = { kind: "pacote", packageId: "pkg_varejo", packageName: "Varejo Essencial", packageVersion: 2, units: ["01.01", "02.01"], unitNames: ["Frente de caixa", "Estoque"] };
 const erp: ProposalItem = {
   productId: "p_erp",
   productName: "ERP Intercert — Varejo Essencial",
@@ -23,7 +24,7 @@ const erp: ProposalItem = {
   monthlyValue: 300,
   hardwareValue: 0,
   discountPct: 10,
-  erp: { kind: "pacote", packageId: "pkg_varejo", packageName: "Varejo Essencial", packageVersion: 2, units: ["01.01", "02.01"], unitNames: ["Frente de caixa", "Estoque"] },
+  erp: PACKAGE,
 };
 const contract = (items: ProposalItem[]) =>
   ({ version: 1, items, setupTotal: 0, monthlyTotal: 0, hardwareTotal: 0, billingDay: 10, recurrence: "mensal", termMonths: 12, signers: [] }) as unknown as Contract;
@@ -36,7 +37,7 @@ describe("snapshot assinado", () => {
   it("item com pacote leva o pacote, a versão, as unidades e os nomes (cópia, não a mesma lista)", () => {
     const snap = contractSnapshot(contract([erp]));
     expect(snap.items[0].erp).toEqual(erp.erp);
-    expect(snap.items[0].erp!.units).not.toBe(erp.erp!.units);
+    expect((snap.items[0].erp as ContractErpPackageRef).units).not.toBe(PACKAGE.units);
   });
 });
 
@@ -44,7 +45,7 @@ describe("modelo do contrato", () => {
   it("o campo contrato.modulos existe e lista os módulos vendidos (sem repetir)", () => {
     expect(CONTRACT_FIELDS.some((f) => f.key === "contrato.modulos")).toBe(true);
     const values = contractFieldValues({
-      contract: contract([erp, { ...erp, erp: { ...erp.erp!, unitNames: ["Estoque", "Fiscal"] } }, plain]),
+      contract: contract([erp, { ...erp, erp: { ...PACKAGE, unitNames: ["Estoque", "Fiscal"] } }, plain]),
       client: { legalName: "Cliente Ltda", tradeName: "Cliente" },
       billingData: { address: {} },
       companyName: "Intercert",

@@ -114,7 +114,7 @@ function restricted(value: string | undefined): string | undefined {
  * Cobrança sem a seção "Boleto / PIX" (`financeiro.cobrancas.boleto.ver`): os dados do boleto/PIX não saem do
  * servidor; fica só o marcador de emissão (a interface esconde o badge e os diálogos de boleto).
  */
-export function stripBoleto<T extends Partial<Pick<Billing, "boleto" | "pix" | "paymentUrl" | "emissionError" | "emissionProblems" | "emissionWarnings">>>(b: T): T {
+export function stripBoleto<T extends Partial<Pick<Billing, "boleto" | "pix" | "paymentUrl" | "emissionError" | "emissionProblems" | "emissionWarnings" | "writtenOffBoletos">>>(b: T): T {
   return {
     ...b,
     boleto: b.boleto ? { nossoNumero: RESTRICTED_CODE } : undefined,
@@ -124,5 +124,7 @@ export function stripBoleto<T extends Partial<Pick<Billing, "boleto" | "pix" | "
     emissionError: b.emissionError ? RESTRICTED_CODE : undefined,
     emissionProblems: b.emissionProblems ? [RESTRICTED_CODE] : undefined,
     emissionWarnings: undefined,
+    // Boleto baixado pelo banco (2b-2d-3): fica só a marca, sem nosso número, situação e datas.
+    writtenOffBoletos: b.writtenOffBoletos?.map((w) => ({ provider: w.provider, externalId: RESTRICTED_CODE, removedAt: w.removedAt })),
   };
 }

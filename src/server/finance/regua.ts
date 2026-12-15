@@ -256,10 +256,11 @@ export async function runBillingReminders(now: Date = new Date()): Promise<Regua
       continue;
     }
     const ctx = buildBillingMessageContext({ billing: t.billing, contract: t.contract, client, contacts: contacts.filter((c) => c.clientId === client.id), opportunity: t.contract.opportunityId ? (opps.get(t.contract.opportunityId) ?? null) : null });
-    // {linkPortal}: WhatsApp/e-mail preservam o marcador (o envio gera um link novo, 30 dias); tarefa e notificação
-    // são internas (nada chega ao cliente) e ficam sem link.
+    // {linkPortal} e o {linkBoleto} do boleto emitido pelo INTEROS (o PDF no portal): WhatsApp/e-mail preservam o
+    // marcador (o envio gera um link novo, 30 dias, e o e-mail leva o PDF anexo); tarefa e notificação são internas
+    // (nada chega ao cliente) e ficam sem link do portal.
     const internalOnly = t.marco.canal === "tarefa" || t.marco.canal === "notificacao";
-    const text = renderBillingTemplate(t.marco.template, ctx, internalOnly ? { linkPortal: "" } : {});
+    const text = renderBillingTemplate(t.marco.template, ctx, internalOnly ? { linkPortal: "", linkBoleto: "" } : {});
     const assigneeId = t.contract.ownerId ?? financeManager?.id;
     const originLabel = `régua · ${t.marco.nome}`;
     try {

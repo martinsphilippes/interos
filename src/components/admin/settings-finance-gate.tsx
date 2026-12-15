@@ -66,17 +66,17 @@ export function SettingsFinanceGate({ value, stored }: { value: GateFinanceiroCo
 /** Alertas do circuito de contratos (varredura diária "contratos_alertas"). */
 export function SettingsFinanceAlerts({ value, stored }: { value: FinanceiroAlertasConfig; stored: boolean }) {
   const { pending, error, save } = useSaveSetting("financeiro_alertas");
-  const [form, setForm] = React.useState({ diasSemAssinatura: String(value.diasSemAssinatura), horasPagoSemLiberacao: String(value.horasPagoSemLiberacao), diasLiberadoSemInicio: String(value.diasLiberadoSemInicio), horizonteCobrancasMeses: String(value.horizonteCobrancasMeses ?? 3) });
+  const [form, setForm] = React.useState({ diasSemAssinatura: String(value.diasSemAssinatura), diasAditivoSemAssinatura: String(value.diasAditivoSemAssinatura ?? 7), horasPagoSemLiberacao: String(value.horasPagoSemLiberacao), diasLiberadoSemInicio: String(value.diasLiberadoSemInicio), horizonteCobrancasMeses: String(value.horizonteCobrancasMeses ?? 3) });
 
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
-    save({ diasSemAssinatura: Number(form.diasSemAssinatura), horasPagoSemLiberacao: Number(form.horasPagoSemLiberacao), diasLiberadoSemInicio: Number(form.diasLiberadoSemInicio), horizonteCobrancasMeses: Number(form.horizonteCobrancasMeses) }, "Alertas de contratos salvos");
+    save({ diasSemAssinatura: Number(form.diasSemAssinatura), diasAditivoSemAssinatura: Number(form.diasAditivoSemAssinatura), horasPagoSemLiberacao: Number(form.horasPagoSemLiberacao), diasLiberadoSemInicio: Number(form.diasLiberadoSemInicio), horizonteCobrancasMeses: Number(form.horizonteCobrancasMeses) }, "Alertas de contratos salvos");
   };
 
   return (
     <SettingsSection
       title="Alertas de contratos parados"
-      description="A varredura diária cria tarefa de follow-up ao vendedor, alerta o Financeiro e avisa a Implantação quando o contrato fica parado além destes prazos. Cada alerta é criado uma única vez por contrato."
+      description="A varredura diária cria tarefa de follow-up ao vendedor (contrato ou aditivo sem assinatura), alerta o Financeiro e avisa a Implantação quando o contrato fica parado além destes prazos. Cada alerta é criado uma única vez por contrato (e por aditivo)."
       stored={stored}
       pending={pending}
       error={error}
@@ -85,6 +85,9 @@ export function SettingsFinanceAlerts({ value, stored }: { value: FinanceiroAler
       <div className="grid gap-4 sm:grid-cols-3">
         <FormField label="Aguardando assinatura (dias)" htmlFor="fa-assinatura" required hint="Tarefa de follow-up para o vendedor">
           <Input id="fa-assinatura" type="number" inputMode="numeric" min={1} max={90} value={form.diasSemAssinatura} onChange={(e) => setForm((f) => ({ ...f, diasSemAssinatura: e.target.value }))} />
+        </FormField>
+        <FormField label="Aditivo sem assinatura (dias)" htmlFor="fa-aditivo" required hint="Aditivo que já vale (módulo ligado no ERP): tarefa de follow-up para o vendedor">
+          <Input id="fa-aditivo" type="number" inputMode="numeric" min={1} max={90} value={form.diasAditivoSemAssinatura} onChange={(e) => setForm((f) => ({ ...f, diasAditivoSemAssinatura: e.target.value }))} />
         </FormField>
         <FormField label="Pago sem liberação (horas)" htmlFor="fa-pago" required hint="Tarefa para o gestor financeiro">
           <Input id="fa-pago" type="number" inputMode="numeric" min={1} max={720} value={form.horasPagoSemLiberacao} onChange={(e) => setForm((f) => ({ ...f, horasPagoSemLiberacao: e.target.value }))} />

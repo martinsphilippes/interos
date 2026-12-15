@@ -445,7 +445,7 @@ Os 22 pontos de X2 (usuário parceiro ativo, gravado em `users`):
 - `stored_files` guarda em partes de 2 MB com SHA-256; dono só `"lead_consent" | "client_document"`
   (`src/domain/types.ts:1237`, conferido); `readChunk` e `streamFile` não conferem dono (do relatório).
 - Eventos: X12; o prefixo `portal.` já é do Portal do Cliente (F11). Agendadores: `/api/cron/sweep` diário (`vercel.json`)
-  e `/api/cron/central` a cada 5 min, por `pg_cron` configurado à mão (`supabase/agendador-central.sql:28-41`, conferido).
+  e `/api/cron/central` a cada 5 min, por `pg_cron` configurado à mão (`supabase/agendador-central.sql:43-57`, conferido).
 - `writeZip` monta em memória, sem ZIP64 (`src/server/finance/docx.ts:94`, conferido). Não há fila de jobs nem emissor
   de `report.exported` (conferido).
 

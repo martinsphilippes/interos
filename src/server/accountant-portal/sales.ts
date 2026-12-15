@@ -68,14 +68,15 @@ export async function getOfficeSales(scope: PortalScope): Promise<OfficeSales> {
   const records = await officeSaleContracts(scope);
   const rows: PortalSaleRow[] = records
     .map(({ contract: c, clientName }) => {
-      const erpItem = c.items.find((i) => i.erp);
+      const erpItem = c.items.find((i) => i.erp?.kind === "pacote");
+      const erpPackage = erpItem?.erp?.kind === "pacote" ? erpItem.erp : null;
       const stage = saleStage(c.status);
       return {
         id: c.id,
         number: c.number,
         clientName,
-        packageName: erpItem?.erp?.packageName ?? erpItem?.productName ?? c.items[0]?.productName ?? "Sistema",
-        modules: erpItem?.erp?.unitNames ?? [],
+        packageName: erpPackage?.packageName ?? erpItem?.productName ?? c.items[0]?.productName ?? "Sistema",
+        modules: erpPackage?.unitNames ?? [],
         monthly: c.monthlyTotal,
         setup: c.setupTotal,
         discountPct: erpItem?.discountPct ?? 0,

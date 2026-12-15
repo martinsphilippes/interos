@@ -211,6 +211,20 @@ export interface SelfSignedInput {
   /** Meses de validade (o Bradesco aceita de 2 meses a 3 anos). */
   months: number;
   now?: Date;
+  /** Só para os testes: os 16 bytes do número de série (padrão: aleatórios). */
+  serialBytes?: Buffer;
+}
+
+/**
+ * Número de série em hex: 16 bytes, positivo e sem zero à esquerda, ou seja, o INTEGER mínimo do DER, o único que o
+ * OpenSSL aceita. Antes o hex ganhava um "0" na frente: com o 1º byte aleatório 0x00 (1 vez em 256) o DER saía com zero
+ * sobrando e o certificado gerado ficava ilegível ("illegal padding").
+ */
+export function certificateSerialHex(bytes: Buffer = randomBytes(16)): string {
+  if (bytes.length !== 16) throw new Error("O número de série precisa de 16 bytes");
+  const serial = Buffer.from(bytes);
+  serial[0] = serial[0] & 0x7f || 0x01;
+  return serial.toString("hex");
 }
 
 /**
@@ -225,8 +239,7 @@ export function generateSelfSignedCertificate(input: SelfSignedInput): { cert: s
   const key = forge.pki.privateKeyFromPem(keyPem) as forge.pki.rsa.PrivateKey;
   const cert = forge.pki.createCertificate();
   cert.publicKey = forge.pki.setRsaPublicKey(key.n, key.e);
-  // Número de série positivo e aleatório (o primeiro byte abaixo de 0x80).
-  cert.serialNumber = `0${randomBytes(15).toString("hex")}`;
+  cert.serialNumber = certificateSerialHex(input.serialBytes);
   cert.validity.notBefore = new Date(now.getTime() - 5 * 60_000);
   const notAfter = new Date(now.getTime());
   notAfter.setUTCMonth(notAfter.getUTCMonth() + input.months);

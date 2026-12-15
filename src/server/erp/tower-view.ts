@@ -6,7 +6,7 @@ import "server-only";
 import type { TowerAdoption, TowerMeta } from "./api-torre";
 import { getTowerAdoption, getTowerSummary } from "./api-torre";
 import { towerBlocks, type TowerBlockView, type TowerUnitState, TOWER_BLOCKS } from "@/domain/erp/tower";
-import { isOnState } from "@/domain/erp/license";
+import { isOnAt, isOnState } from "@/domain/erp/license";
 import { getUsage } from "./api-licencas";
 import { getErpConfig } from "./config";
 import { ErpError, erpErrorSummary } from "./errors";
@@ -68,12 +68,14 @@ export async function getErpTowerView(clientId: string, periodInput?: { de?: str
   const units = new Map<string, TowerUnitState>();
   const runtimeByKey = new Map((reading?.runtime?.modules ?? []).map((m) => [m.module, m]));
   const contracted = new Map((record?.current?.items ?? []).map((i) => [i.code, i]));
+  const now = new Date();
   for (const code of unitCodes) {
     const item = loaded?.index.byCode.get(code);
     const runtime = item?.v1Key ? runtimeByKey.get(item.v1Key) : undefined;
     const lic = contracted.get(code);
     const runtimeOn = runtime ? runtime.state === "enabled" || runtime.state === "scheduled_off" || runtime.state === "draining" : null;
-    const on = runtimeOn ?? isOnState(lic?.state ?? null);
+    // sem leitura do ERP, vale o contrato no instante (a data que já chegou conta)
+    const on = runtimeOn ?? isOnAt(lic, now);
     const lastOff = history.find((c) => c.status === "aplicada" && c.plan.some((p) => p.code === code && !isOnState(p.to)));
     const offSince = !on ? (runtime?.state === "disabled" ? (runtime.since ?? null) : null) ?? lastOff?.result?.at ?? null : null;
     units.set(code, {

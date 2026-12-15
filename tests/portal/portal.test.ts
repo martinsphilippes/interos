@@ -1,22 +1,29 @@
 /**
  * Portal do Cliente (D31, etapa 6B): token/hash, validade, revogação, evento de acesso 1×/dia, `{linkPortal}` nas
- * mensagens e montagem do conteúdo SEM campos internos.
+ * mensagens e montagem do conteúdo SEM campos internos. Bradesco 2b-2d-2a/2b: o PDF do boleto emitido pelo INTEROS pelo
+ * nosso número e o `{linkBoleto}` das mensagens apontando para ele.
  */
 import { describe, expect, it } from "vitest";
 import {
   clampPortalDays,
+  fillBoletoLink,
   fillPortalLink,
   isPortalLinkId,
   isPortalLinkUsable,
   isPortalTokenFormat,
+  PORTAL_BOLETO_REF_PATTERN,
+  PORTAL_BOLETO_URL_MASK,
   PORTAL_DEFAULT_DAYS,
   PORTAL_MAX_DAYS,
   PORTAL_MESSAGE_DAYS,
   PORTAL_URL_MASK,
+  portalBoletoPath,
+  portalBoletoUrl,
   portalExpiresAt,
   portalLinkState,
   redactPortalUrl,
   shouldEmitPortalAccess,
+  templateUsesBoletoLink,
   templateUsesPortalLink,
 } from "@/domain/portal";
 import { generatePortalToken, hashPortalToken, portalLinkIdFor } from "@/server/portal/token";
@@ -125,6 +132,13 @@ describe("{linkPortal} nas mensagens", () => {
     expect(recorded).not.toMatch(/\/portal\/[A-Za-z0-9_-]{43}/);
     expect(recorded).toContain(PORTAL_URL_MASK);
     expect(redactPortalUrl("sem link", undefined)).toBe("sem link");
+  });
+
+  it("marcador sozinho na linha: a linha do link toma o lugar dele, sem linha em branco; sem link, a linha some", () => {
+    expect(fillPortalLink("Olá!\n{linkPortal}\nObrigado.", url)).toBe(`Olá!\nPortal do cliente: ${url}\nObrigado.`);
+    expect(fillPortalLink("Olá!\n{linkPortal}\nObrigado.", null)).toBe("Olá!\nObrigado.");
+    expect(fillPortalLink("{linkPortal}\nObrigado.", url)).toBe(`Portal do cliente: ${url}\nObrigado.`);
+    expect(fillPortalLink("Olá!\n{linkPortal}", url)).toBe(`Olá!\nPortal do cliente: ${url}`);
   });
 
   it("renderBillingTemplate preserva {linkPortal} para o envio e remove em tarefa/notificação", async () => {
@@ -272,5 +286,148 @@ describe("conteúdo do portal (sem campos internos)", () => {
     expect(JSON.stringify(c)).not.toMatch(/user_|VEN-|Comissão|difícil|opp_|doc_1|env_interno/);
     const summary = clientSafeSummary({ ...content.contracts[0].summary, sellerName: "Vendedor X", saleNumber: "VEN-1", commercialNotes: "nota", contactEmail: "x@intercert.com.br", opportunityId: "opp_1", id: "ctr_1" });
     expect(JSON.stringify(summary)).not.toMatch(/Vendedor X|VEN-1|nota|intercert\.com\.br|opp_1|ctr_1/);
+  });
+});
+
+describe("PDF do boleto emitido pelo INTEROS no portal (Bradesco 2b-2d-2a)", () => {
+  const boleto = { nossoNumero: "00970021236", linhaDigitavel: "23790.38609 97002.123603 00041.000003 1 00000000005000", codigoBarras: "23791000000000050003860997002123600410000", emitidoEm: "2026-09-20T13:00:00.000Z", banco: "Bradesco" };
+  const bradesco = (id: string, over: Partial<Billing> = {}) => billing(id, { provider: "bradesco", externalId: boleto.nossoNumero, boleto, ...over });
+  const content = buildPortalContent({
+    client,
+    contracts: [contract("ctr_0001")],
+    billings: [
+      bradesco("bill_bra_open"),
+      bradesco("bill_bra_overdue", { installment: 8, competence: "2026-09", dueDate: "2026-09-10T12:00:00.000Z", externalId: "00970021237", boleto: { ...boleto, nossoNumero: "00970021237" } }),
+      bradesco("bill_bra_paid", { installment: 7, competence: "2026-08", dueDate: "2026-08-10T12:00:00.000Z", status: "paga", paidAt: "2026-08-09T15:00:00.000Z", paidAmount: 300 }),
+      bradesco("bill_bra_check", { installment: 10, competence: "2026-11", dueDate: "2026-11-10T12:00:00.000Z", emissionProblems: ["O valor no código de barras é diferente do pedido"] }),
+      bradesco("bill_bra_pdf", { installment: 11, competence: "2026-12", dueDate: "2026-12-10T12:00:00.000Z", boleto: { ...boleto, pdfUrl: "https://banco/boleto.pdf" } }),
+      billing("bill_manual", { installment: 12, competence: "2027-01", dueDate: "2027-01-10T12:00:00.000Z", provider: "manual", externalId: "x", boleto }),
+    ],
+    today: TODAY,
+  });
+  const byInstallment = (n: number) => content.billings.find((b) => b.installment === n)!;
+
+  it("só na cobrança em aberto/vencida com o boleto do banco, fora do 'a conferir' e sem PDF anexado: pelo nosso número", () => {
+    expect(byInstallment(9).boletoRef).toBe("00970021236");
+    expect(byInstallment(8).status).toBe("vencida");
+    expect(byInstallment(8).boletoRef).toBe("00970021237");
+    expect(byInstallment(7).boletoRef).toBeUndefined();
+    expect(byInstallment(10).boletoRef).toBeUndefined();
+    expect(byInstallment(11).boletoRef).toBeUndefined();
+    expect(byInstallment(11).pdfUrl).toBe("https://banco/boleto.pdf");
+    expect(byInstallment(12).boletoRef).toBeUndefined();
+    // A linha digitável e o Pix continuam como antes (o PDF é um meio a mais).
+    expect(byInstallment(9).linhaDigitavel).toBe(boleto.linhaDigitavel);
+    expect(byInstallment(10).linhaDigitavel).toBe(boleto.linhaDigitavel);
+  });
+
+  it("caminho público: /portal/<token>/boleto/<nosso número>; a rota aceita só os 11 dígitos", () => {
+    const token = generatePortalToken();
+    expect(portalBoletoPath(token, "00970021236")).toBe(`/portal/${token}/boleto/00970021236`);
+    expect(PORTAL_BOLETO_REF_PATTERN.test("00970021236")).toBe(true);
+    for (const bad of ["", "0097002123", "009700212360", "0097002123a", "00970021236/", "../00970021"]) expect(PORTAL_BOLETO_REF_PATTERN.test(bad), bad).toBe(false);
+  });
+
+  it("boleto baixado pelo banco (2b-2d-3): sem meio de pagamento, com o motivo da 2ª via (e a data só quando o prazo terminou)", () => {
+    // Hoje (TODAY) é 01/10/2026: vencimento em 10/08, prazo para pagar até 31/08, baixa vista em 02/09.
+    const expired = { provider: "bradesco", externalId: "00970021300", bankStatus: "BAIXADO POR DECURSO DE PRAZO", paymentDeadline: "2026-08-31", removedAt: "2026-09-02T09:00:00.000Z" };
+    const requested = { provider: "bradesco", externalId: "00970021301", bankStatus: "BAIXADO CONFORME SEU PEDIDO", paymentDeadline: "2026-08-31", removedAt: "2026-08-20T09:00:00.000Z" };
+    const dropped = (id: string, installment: number, over: Partial<Billing>) =>
+      billing(id, { installment, competence: "2026-08", dueDate: "2026-08-10T12:00:00.000Z", chargeStatus: "aguardando_emissao_manual", ...over });
+    const c = buildPortalContent({
+      client,
+      contracts: [contract("ctr_0001")],
+      billings: [
+        dropped("bill_expired", 20, { writtenOffBoletos: [expired] }),
+        dropped("bill_requested", 21, { writtenOffBoletos: [requested] }),
+        // Boleto novo depois da baixa: o portal mostra o novo, sem o aviso.
+        dropped("bill_renewed", 22, { writtenOffBoletos: [expired], provider: "manual", boleto: { linhaDigitavel: boleto.linhaDigitavel } }),
+        dropped("bill_paid_after", 23, { writtenOffBoletos: [expired], status: "paga", paidAt: "2026-09-03T15:00:00.000Z", paidAmount: 300 }),
+      ],
+      today: TODAY,
+    });
+    const view = (n: number) => c.billings.find((b) => b.installment === n)!;
+    expect(view(20)).toMatchObject({ status: "vencida", boletoWrittenOff: { paymentDeadline: "2026-08-31" } });
+    for (const k of ["linhaDigitavel", "pdfUrl", "paymentUrl", "boletoRef", "pixCopiaECola"] as const) expect(view(20)[k]).toBeUndefined();
+    // Baixado antes da data-limite (outro motivo): sem a data.
+    expect(view(21).boletoWrittenOff).toEqual({});
+    expect(view(22).boletoWrittenOff).toBeUndefined();
+    expect(view(22).linhaDigitavel).toBe(boleto.linhaDigitavel);
+    expect(view(23).boletoWrittenOff).toBeUndefined();
+    // Nenhum dado interno do histórico (nosso número antigo, situação no banco) vai para o portal.
+    expect(JSON.stringify(c.billings)).not.toMatch(/00970021300|00970021301|BAIXADO/);
+  });
+});
+
+describe("{linkBoleto} do boleto emitido pelo INTEROS nas mensagens (Bradesco 2b-2d-2b)", () => {
+  const token = "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789-_abcde";
+  const portal = `https://interos.example/portal/${token}`;
+  const boleto = { nossoNumero: "00970021236", linhaDigitavel: "23790.38609 97002.123603 00041.000003 1 00000000005000", codigoBarras: "23791000000000050003860997002123600410000", emitidoEm: "2026-09-20T13:00:00.000Z", banco: "Bradesco" };
+  const interos = (over: Partial<Billing> = {}) => billing("bill_bra", { provider: "bradesco", externalId: boleto.nossoNumero, boleto, pix: { copiaECola: "00020101021226…6304ABCD" } as Billing["pix"], ...over });
+  const ctxOf = (b: Billing) => ({ billing: b, client: { tradeName: "Padaria Aurora" } as Client, contactName: "Ana Cliente" });
+
+  it("o link do PDF é o do portal (mesmo token) + /boleto/<nosso número>, o mesmo caminho da rota", () => {
+    expect(portalBoletoUrl(portal, "00970021236")).toBe(`https://interos.example${portalBoletoPath(token, "00970021236")}`);
+    expect(portalBoletoUrl(`${portal}/`, "00970021236")).toBe(`${portal}/boleto/00970021236`);
+    expect(templateUsesBoletoLink("Segue {linkBoleto}")).toBe(true);
+    expect(templateUsesBoletoLink("Segue o boleto")).toBe(false);
+    expect(templateUsesBoletoLink(undefined)).toBe(false);
+  });
+
+  it("o registro mascara o link do boleto com o próprio marcador e o do portal com o dele (o token nunca fica)", () => {
+    const text = `Boleto (PDF): ${portal}/boleto/00970021236\nPortal do cliente: ${portal}`;
+    const recorded = redactPortalUrl(text, portal);
+    expect(recorded).toBe(`Boleto (PDF): ${PORTAL_BOLETO_URL_MASK}\nPortal do cliente: ${PORTAL_URL_MASK}`);
+    expect(recorded).not.toContain(token);
+    expect(redactPortalUrl(`Abra ${portal}/boleto/00970021236.`, portal)).toBe(`Abra ${PORTAL_BOLETO_URL_MASK}.`);
+  });
+
+  it("só o boleto do banco em aberto, fora do 'a conferir' e sem PDF anexado gera o link (a mesma regra do portal)", async () => {
+    const { generatedBoletoRef } = await import("@/server/finance/billing-message");
+    expect(generatedBoletoRef(interos())).toBe("00970021236");
+    expect(generatedBoletoRef(interos({ status: "vencida" }))).toBe("00970021236");
+    expect(generatedBoletoRef(interos({ status: "paga" }))).toBeUndefined();
+    expect(generatedBoletoRef(interos({ status: "cancelada" }))).toBeUndefined();
+    expect(generatedBoletoRef(interos({ emissionProblems: ["O valor no código de barras é diferente do pedido"] }))).toBeUndefined();
+    expect(generatedBoletoRef(interos({ boleto: { ...boleto, pdfUrl: "https://banco/boleto.pdf" } }))).toBeUndefined();
+    expect(generatedBoletoRef(interos({ provider: "manual" }))).toBeUndefined();
+    expect(generatedBoletoRef(interos({ boleto: { ...boleto, nossoNumero: "123" } }))).toBeUndefined();
+  });
+
+  it("«Enviar boleto»: o texto padrão leva o {linkBoleto} numa linha (o resumo da tela não); o PDF anexado à mão segue como antes", async () => {
+    const { boletoLines, defaultBillingMessage } = await import("@/server/finance/billing-message");
+    const text = defaultBillingMessage(ctxOf(interos()), { includeBoleto: true });
+    expect(text).toContain(`Linha digitável: ${boleto.linhaDigitavel}\n{linkBoleto}\nPIX copia e cola:`);
+    expect(fillBoletoLink(text, `Boleto (PDF): ${portal}/boleto/00970021236\n`)).toContain(`Linha digitável: ${boleto.linhaDigitavel}\nBoleto (PDF): ${portal}/boleto/00970021236\nPIX copia e cola:`);
+    expect(fillBoletoLink(text, "")).toContain(`Linha digitável: ${boleto.linhaDigitavel}\nPIX copia e cola:`);
+    expect(boletoLines(interos()).join(" · ")).not.toContain("{linkBoleto}");
+    // O lembrete (sem o boleto) não muda.
+    expect(defaultBillingMessage(ctxOf(interos()))).not.toContain("{linkBoleto}");
+    // Boleto registrado à mão com o PDF anexado: o link é o do PDF, já no texto.
+    const manual = billing("bill_manual", { provider: "manual", externalId: "x", boleto: { ...boleto, pdfUrl: "https://banco/boleto.pdf" } });
+    expect(defaultBillingMessage(ctxOf(manual), { includeBoleto: true })).toContain("Boleto (PDF): https://banco/boleto.pdf");
+  });
+
+  it("régua: {linkBoleto} do boleto do INTEROS fica para o envio; em tarefa/notificação some; nos outros vira o link gravado", async () => {
+    const { renderBillingTemplate } = await import("@/server/finance/billing-message");
+    const template = "A {parcela} vence em {vencimento}. {linhaDigitavel}{linkBoleto}Qualquer dúvida, é só responder.";
+    const preserved = renderBillingTemplate(template, ctxOf(interos()));
+    expect(preserved).toBe(`A mensalidade 9 vence em 10/10/2026. Linha digitável: ${boleto.linhaDigitavel}\n{linkBoleto}Qualquer dúvida, é só responder.`);
+    expect(fillBoletoLink(preserved, `Boleto (PDF): ${portal}/boleto/00970021236\n`)).toBe(`A mensalidade 9 vence em 10/10/2026. Linha digitável: ${boleto.linhaDigitavel}\nBoleto (PDF): ${portal}/boleto/00970021236\nQualquer dúvida, é só responder.`);
+    expect(renderBillingTemplate(template, ctxOf(interos()), { linkPortal: "", linkBoleto: "" })).toBe(`A mensalidade 9 vence em 10/10/2026. Linha digitável: ${boleto.linhaDigitavel}\nQualquer dúvida, é só responder.`);
+    expect(renderBillingTemplate("{linkBoleto}", ctxOf(interos()), { linkBoleto: `${portal}/boleto/00970021236` })).toBe(`Boleto (PDF): ${portal}/boleto/00970021236`);
+    // Boleto pago, PDF anexado à mão e link de pagamento: resolvidos aqui, como antes (o rótulo do PDF é o da tela).
+    expect(renderBillingTemplate("{linkBoleto}", ctxOf(interos({ status: "paga" })))).toBe("");
+    expect(renderBillingTemplate("{linkBoleto}", ctxOf(billing("b2", { boleto: { ...boleto, pdfUrl: "https://banco/boleto.pdf" } })))).toBe("Boleto (PDF): https://banco/boleto.pdf");
+    expect(renderBillingTemplate("{linkBoleto}", ctxOf(billing("b3", { paymentUrl: "https://pagar.exemplo/abc" })))).toBe("Link de pagamento: https://pagar.exemplo/abc");
+  });
+
+  it("modelo do WhatsApp: a variável linkBoleto recebe o link gerado no envio (o PDF anexado vence; sem link, falta valor)", async () => {
+    const { billingTemplateValues } = await import("@/server/finance/billing-message");
+    const url = `${portal}/boleto/00970021236`;
+    expect(billingTemplateValues(ctxOf(interos()), { linkBoleto: url }).linkBoleto).toBe(url);
+    expect(billingTemplateValues(ctxOf(interos())).linkBoleto).toBe("");
+    expect(billingTemplateValues(ctxOf(interos({ status: "paga" })), { linkBoleto: url }).linkBoleto).toBe("");
+    expect(billingTemplateValues(ctxOf(billing("b2", { boleto: { ...boleto, pdfUrl: "https://banco/boleto.pdf" } })), { linkBoleto: url }).linkBoleto).toBe("https://banco/boleto.pdf");
   });
 });

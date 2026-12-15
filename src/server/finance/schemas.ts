@@ -120,6 +120,11 @@ export const contractItemSchema = z.object({
   monthlyValue: money("Mensalidade"),
   hardwareValue: money("Hardware"),
   discountPct: z.number("Desconto inválido").min(0, "Desconto não pode ser negativo").max(100, "Desconto máximo é 100%"),
+  /**
+   * Origem do ERP que o item já tinha (`pacote:<id>` ou `modulo:<código>`, de `erpRefKey`): o pacote e os módulos avulsos
+   * não se editam, só acompanham o item. null = item sem ERP; ausente = tela antiga (na ordem do mesmo produto).
+   */
+  erpKey: z.string().trim().max(120).nullable().optional(),
 });
 export type ContractItemInput = z.input<typeof contractItemSchema>;
 

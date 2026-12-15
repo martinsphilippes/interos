@@ -180,7 +180,8 @@ export function bradescoTitleRef(billing: BradescoBilling, collection: TitleRef[
 /**
  * Consulta → situação da cobrança no provedor. O pagamento só entra com a situação "pago", com o valor e a data que o
  * banco informar (sem eles, quem concilia decide: a lista de pagos traz os dois). O id do pagamento é o nosso número —
- * o mesmo da lista de pagos —, então a baixa pelos dois caminhos não se repete (`registerPayment`).
+ * o mesmo da lista de pagos —, então a baixa pelos dois caminhos não se repete (`registerPayment`). A data-limite para
+ * pagamento e, no boleto baixado, a data da baixa vão junto (2b-2d-3: o boleto baixado sai da cobrança).
  */
 export function chargeDetailFromConsultation(c: TitleConsultation): ChargeDetail {
   const paid = c.situation === "pago";
@@ -190,6 +191,8 @@ export function chargeDetailFromConsultation(c: TitleConsultation): ChargeDetail
     ...(paid ? { externalPaymentId: c.nossoNumero } : {}),
     ...(paid && c.paidCents ? { paidAmount: c.paidCents / 100 } : {}),
     ...(paid && c.paidAt ? { paidAt: c.paidAt } : {}),
+    ...(c.paymentDeadline ? { paymentDeadline: c.paymentDeadline } : {}),
+    ...(c.situation === "baixado" && c.writtenOffAt ? { writtenOffAt: c.writtenOffAt } : {}),
   };
 }
 
