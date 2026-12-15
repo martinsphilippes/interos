@@ -133,6 +133,11 @@ function ProvisionInner({ onOpenChange, clientId, view, defaults }: { onOpenChan
     }
     return out;
   }, [view.items, byCode]);
+  /** Alternativas de um "basta um" que podem ser marcadas (a travada não aparece como opção); sem nenhuma, todas. */
+  const liberated = (options: readonly string[]) => {
+    const usable = options.filter((code) => !blockReasons.has(code));
+    return usable.length ? usable : [...options];
+  };
   /** Marcadas que o ERP não deixa ligar agora (seleção antiga, de antes de a unidade travar): precisam sair. */
   const unavailable = React.useMemo(() => [...selected].filter((code) => !byCode.has(code) || blockReasons.has(code)).sort(compareCodes), [selected, byCode, blockReasons]);
   const custom = pkg ? packageCustomizations(pkg.units, [...selected]) : null;
@@ -333,7 +338,7 @@ function ProvisionInner({ onOpenChange, clientId, view, defaults }: { onOpenChan
                 <div role="alert" className="rounded-md bg-warning-soft px-3 py-2 text-xs text-warning-fg">
                   {missing.map((m) => (
                     <p key={`${m.code}-${m.options.join()}`}>
-                      {m.code} {byCode.get(m.code)?.name ?? ""} exige um destes: {orList(m.options.map((o) => `${o} ${byCode.get(o)?.name ?? ""}`.trim()))}. Marque um deles para continuar.
+                      {m.code} {byCode.get(m.code)?.name ?? ""} exige um destes: {orList(liberated(m.options).map((o) => `${o} ${byCode.get(o)?.name ?? ""}`.trim()))}. Marque um deles para continuar.
                     </p>
                   ))}
                 </div>
