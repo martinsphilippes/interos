@@ -330,9 +330,19 @@ Depois do aceite a instância foi desmontada: publicação pausada na Vercel, se
 - **ela tinha custo**: o projeto do Supabase custava cerca de US$ 10 por mês e não podia ser pausado (organização com
   plano pago). Além disso, a falha em todo commit da `main` acostumava a equipe a ignorar o vermelho.
 
-Os dois projetos `interos-hml`, o da Vercel e o do Supabase, foram apagados pelo titular. Do lado do ERP, falta revogar
-as credenciais de homologação emitidas para o INTEROS. Se a homologação do ERP ainda manda avisos para o `interos-hml`,
-também falta tirar esse endereço de lá.
+Os dois projetos `interos-hml`, o da Vercel e o do Supabase, foram apagados pelo titular.
+
+**Lado do ERP.** As credenciais de homologação emitidas para o INTEROS já estavam revogadas desde 14/12/2026, às
+16:38, nove minutos depois do aceite, com OK do titular. Na prévia do ERP foram esvaziadas as variáveis
+`INTEROS_CREDENCIAIS` (credenciais de provisionamento, Torre e licenças), `INTEROS_ASSINATURA_HML`,
+`INTEROS_OUTBOUND_SECRET` e `INTEROS_EVENTS_URL` (endereço dos avisos para o INTEROS). A credencial temporária de
+provisionamento (`INTEROS_CREDENCIAIS_EXTRA`) já estava vazia desde 13/12. A prévia foi publicada de novo depois
+disso, e o endereço da homologação do ERP já roda sem esses valores. A produção do ERP não foi alterada. Conferido em
+15/12 na Vercel do ERP, sem abrir nenhum valor.
+
+Fica um resíduo de risco baixo: a Vercel não altera publicações já feitas, e as publicações da prévia do ERP
+anteriores à troca continuam acessíveis, cada uma no seu próprio endereço, com os valores antigos. Apagá-las na Vercel
+do ERP encerra o assunto.
 
 **Para uma nova rodada com o ERP**, a instância precisa ser remontada, o que leva algumas horas:
 
@@ -400,8 +410,9 @@ não têm banco), em vez de remontar a cada vez.
 - ~~Pendências do ERP: validação do catálogo v2 pelo titular e credenciais de produção, sem lista de empresas~~:
   resolvidas (catálogo `2.0.0` em 11/12, seção 12.2; credenciais de produção em uso desde 01/12, seção 21).
 - ~~**Homologação sem ambiente**~~: resolvido em 12/12/2026 com a instância `interos-hml` (seção 12.3), apagada em
-  15/12/2026 depois do aceite. Uma nova rodada com o ERP exige remontar a instância (roteiro na seção 12.3). Falta o
-  ERP revogar as credenciais de homologação emitidas para o INTEROS.
+  15/12/2026 depois do aceite. Uma nova rodada com o ERP exige remontar a instância (roteiro na seção 12.3). O ERP
+  revogou as credenciais de homologação do INTEROS em 14/12/2026; se o titular quiser, falta só apagar as publicações
+  antigas da prévia do ERP, que guardam os valores antigos (seção 12.3).
 - **Agendador de 5 minutos não instalado** (conferido em 12/12/2026): o projeto do Supabase de produção não tem
   `pg_cron` nem `pg_net`, nem o registro de execução do agendador (`central_agendador`), e a rotina diária da Vercel
   (`/api/cron/sweep`) não roda o passo do ERP. Sem ele, o catálogo só é conferido ao abrir a aba Módulos ERP (depois de
