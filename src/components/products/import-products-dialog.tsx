@@ -1,7 +1,8 @@
 "use client";
 /**
- * Importação da planilha de cadastro de produtos (modelo 1.0): envio do .xlsx → prévia (o que será criado, alterado ou
- * fica igual, com o de → para de cada campo, erros e avisos por aba, linha e coluna) → gravação → relatório.
+ * Importação da planilha de cadastro de produtos (modelo 1.0): baixar o modelo (com o cadastro atual ou em branco) →
+ * envio do .xlsx → prévia (o que será criado, alterado ou fica igual, com o de → para de cada campo, erros e avisos por
+ * aba, linha e coluna) → gravação → relatório.
  * Nada é gravado antes da confirmação; a gravação recalcula tudo no servidor e recusa se o cadastro mudou desde a prévia.
  */
 import * as React from "react";
@@ -16,6 +17,7 @@ import { cn } from "@/lib/utils";
 import { formatNumber } from "@/lib/format";
 import { applyProductImportAction, previewProductImportAction } from "@/server/products/import-actions";
 import type { EntryKind, ImportIssue, ImportPreview, ImportReport, PreviewEntry, PreviewSection } from "@/server/products/import/types";
+import { DownloadProductTemplateStep } from "./download-product-template";
 
 /** Mesmo limite do servidor (src/server/products/import/workbook.ts). */
 const MAX_BYTES = 1_500_000;
@@ -118,7 +120,14 @@ export function ImportProductsDialog() {
             ) : preview ? (
               <PreviewView preview={preview} />
             ) : (
-              <FilePicker disabled={pending} pending={pending} fileName={file?.name} onFile={choose} />
+              <>
+                <Step n={1} title="Baixe o modelo">
+                  <DownloadProductTemplateStep />
+                </Step>
+                <Step n={2} title="Envie a planilha preenchida">
+                  <FilePicker disabled={pending} pending={pending} fileName={file?.name} onFile={choose} />
+                </Step>
+              </>
             )}
           </DialogBody>
           <DialogFooter>
@@ -146,8 +155,25 @@ export function ImportProductsDialog() {
 }
 
 // ---------------------------------------------------------------------------
-// Escolha do arquivo
+// Passos: baixar o modelo e escolher o arquivo
 // ---------------------------------------------------------------------------
+
+function Step({ n, title, children }: { n: number; title: string; children: React.ReactNode }) {
+  return (
+    <section className="flex gap-3">
+      <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-brand-soft text-xs font-semibold text-brand-fg" aria-hidden>
+        {n}
+      </span>
+      <div className="flex min-w-0 flex-1 flex-col gap-2">
+        <h3 className="text-sm font-semibold leading-6 text-foreground">
+          <span className="sr-only">Passo {n}: </span>
+          {title}
+        </h3>
+        {children}
+      </div>
+    </section>
+  );
+}
 
 function FilePicker({ disabled, pending, fileName, onFile }: { disabled: boolean; pending: boolean; fileName?: string; onFile: (file: File | undefined) => void }) {
   const input = React.useRef<HTMLInputElement>(null);
@@ -178,8 +204,8 @@ function FilePicker({ disabled, pending, fileName, onFile }: { disabled: boolean
             <Upload /> Escolher planilha (.xlsx)
           </Button>
           <p className="max-w-md text-xs text-muted">
-            Use o modelo de cadastro do INTEROS (versão 1.0), sem mover, renomear ou apagar abas e colunas. Até 1,5 MB. Registros que já existem são encontrados pelo código do produto, SKU do equipamento, código do módulo
-            ou nome do roteiro e do pacote: importar de novo atualiza, não duplica.
+            Use o modelo do passo 1 sem mover, renomear ou apagar abas e colunas (até 1,5 MB). Registros que já existem são encontrados pelo código do produto, SKU do equipamento, código do módulo ou nome do roteiro e
+            do pacote: importar de novo atualiza, não duplica. Apagar uma linha não apaga nada no INTEROS (para tirar um produto de uso, marque Ativo? = Não).
           </p>
         </>
       )}

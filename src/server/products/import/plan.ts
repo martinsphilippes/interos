@@ -313,17 +313,22 @@ function planTemplates(groups: Map<string, TemplateGroup>, productRows: ProductR
       }
     }
     if (tooMany) continue;
-    const phases: TemplatePhases = IMPLEMENTATION_PHASES.filter((k) => byPhase.has(k)).map((key, i) => {
-      const bucket = byPhase.get(key)!;
-      return { key, name: IMPLEMENTATION_PHASE_LABELS[key], order: i + 1, tasks: bucket.tasks, checklist: bucket.checklist };
+    const existing = p.state.templates.find((t) => normalizeLabel(t.name) === group.key);
+    // Fase vazia (sem tarefa nem checklist) do roteiro já cadastrado não cabe na planilha, que tem uma linha por item:
+    // continua no roteiro. Cada fase mantém o nome que tem no INTEROS.
+    const keptEmpty = new Set((existing?.phases ?? []).filter((ph) => !ph.tasks.length && !ph.checklist.length).map((ph) => ph.key));
+    const phases: TemplatePhases = IMPLEMENTATION_PHASES.filter((k) => byPhase.has(k) || keptEmpty.has(k)).map((key, i) => {
+      const bucket = byPhase.get(key);
+      const name = existing?.phases.find((ph) => ph.key === key)?.name || IMPLEMENTATION_PHASE_LABELS[key];
+      return { key, name, order: i + 1, tasks: bucket?.tasks ?? [], checklist: bucket?.checklist ?? [] };
     });
 
-    const existing = p.state.templates.find((t) => normalizeLabel(t.name) === group.key);
-    // Prazo total: o maior prazo de implantação dos produtos que usam o roteiro; sem ele, o atual; sem atual, a soma
-    // dos maiores prazos de cada fase.
+    // Prazo total: o roteiro já cadastrado mantém o seu (a planilha não tem essa coluna, e o prazo do projeto vem do
+    // prazo de implantação dos produtos). O novo usa o maior prazo de implantação dos produtos que o usam ou, sem ele,
+    // a soma dos maiores prazos de cada fase.
     const productDays = usedBy.map((r) => r.fields?.implementationDays ?? 0).filter((d) => d > 0);
     const fromPhases = phases.reduce((s, ph) => s + Math.max(0, ...ph.tasks.map((t) => t.dueInDays)), 0);
-    const totalDays = Math.min(365, Math.max(1, productDays.length ? Math.max(...productDays) : (existing?.totalDays ?? fromPhases)));
+    const totalDays = Math.min(365, Math.max(1, existing ? existing.totalDays : productDays.length ? Math.max(...productDays) : fromPhases));
     const parsed = templateSchema.safeParse({ name: group.name, productId: existing?.productId, totalDays, active: existing?.active ?? true, phases });
     if (!parsed.success) {
       p.error(sheet, { row: rowNumbers[0] }, `Roteiro "${group.name}": ${parsed.error.issues[0]?.message ?? "dados inválidos"}.`);
@@ -445,7 +450,7 @@ function planProducts(rows: ProductRow[], groups: Map<string, TemplateGroup>, p:
       put("Comissão paga na mensalidade nº", String(existing.commission.recurringReleaseInstallment), String(fields.commission.recurringReleaseInstallment));
       put("Comissão sobre o hardware", pct(existing.commission.hardwarePct), pct(fields.commission.hardwarePct));
       if (normalizeLabel(templateName ?? "") !== normalizeLabel(r.templateName ?? "")) put("Roteiro de implantação", templateName ?? "—", r.templateName ?? "—");
-      put("Prazo de implantação", existing.implementationDays === undefined ? "—" : plural(existing.implementationDays, "dia útil", "dias úteis"), fields.implementationDays === undefined ? "—" : plural(fields.implementationDays, "dia útil", "dias úteis"));
+      put("Prazo de implantação", typeof existing.implementationDays !== "number" ? "—" : plural(existing.implementationDays, "dia útil", "dias úteis"), fields.implementationDays === undefined ? "—" : plural(fields.implementationDays, "dia útil", "dias úteis"));
       put("Certificado digital", certificateText(existing.category === "certificado" ? existing.certificate : undefined), certificateText(fields.certificate));
       put("Venda pelo portal", partnerText(existing.partnerSale), partnerText(fields.partnerSale));
       put("Ativo", yesNo(existing.active), yesNo(fields.active));
@@ -613,20 +618,26 @@ function planItems(rows: EquipmentRow[], p: Planner): StockItemEntry[] {
     const { changes, put, putText } = collectChanges();
     if (existing) {
       put("Nome", existing.name, data.name);
-      put("SKU", existing.sku ?? "—", data.sku ?? "—");
-      put("Fabricante", existing.manufacturer ?? "—", data.manufacturer ?? "—");
-      put("Modelo", existing.model ?? "—", data.model ?? "—");
+      put("SKU", existing.sku || "—", data.sku || "—");
+      put("Fabricante", existing.manufacturer || "—", data.manufacturer || "—");
+      put("Modelo", existing.model || "—", data.model || "—");
       put("Unidade", existing.unit || "un", data.unit || "un");
       put("Controla nº de série", yesNo(existing.serialControlled), yesNo(data.serialControlled));
       put("Origem", STOCK_ORIGIN_LABELS[existing.origin], STOCK_ORIGIN_LABELS[data.origin]);
       put("Estoque mínimo", String(existing.minQuantity), String(data.minQuantity));
-      put("Local", existing.location ?? "—", data.location ?? "—");
+      put("Local", existing.location || "—", data.location || "—");
       putText("Observações", existing.notes, data.notes);
-      const nameOf = (id: string) => p.state.products.find((x) => x.id === id)?.name ?? existing?.products.find((l) => l.productId === id)?.productName ?? id;
-      const before = existing.products.map((l) => ({ name: l.productName || nameOf(l.productId), units: l.units }));
-      const after = [...keptLinks.map((l) => ({ name: nameOf(l.productId), units: l.units })), ...linkNames];
-      const key = (list: { name: string; units: number }[]) => list.map((l) => `${l.name}×${l.units}`).sort().join("|");
-      if (key(before) !== key(after)) changes.push({ field: "Produtos vinculados", from: linksText(before), to: linksText(after) });
+      // Vínculos comparados pelo produto (o id; o produto novo, pelo código) e pela quantidade: o nome guardado no
+      // vínculo pode estar desatualizado e não conta como mudança.
+      const linkKey = (list: { id: string; units: number }[]) => list.map((l) => `${l.id}×${l.units}`).sort().join("|");
+      const beforeKey = linkKey(existing.products.map((l) => ({ id: l.productId, units: l.units })));
+      const afterKey = linkKey([...keptLinks.map((l) => ({ id: l.productId, units: l.units })), ...links.map((l) => ({ id: l.productId ?? `novo:${l.productCode}`, units: l.units }))]);
+      if (beforeKey !== afterKey) {
+        const nameOf = (id: string) => p.state.products.find((x) => x.id === id)?.name ?? existing?.products.find((l) => l.productId === id)?.productName ?? id;
+        const before = existing.products.map((l) => ({ name: nameOf(l.productId), units: l.units }));
+        const after = [...keptLinks.map((l) => ({ name: nameOf(l.productId), units: l.units })), ...linkNames];
+        changes.push({ field: "Produtos vinculados", from: linksText(before), to: linksText(after) });
+      }
     }
     const kind: EntryKind = !existing ? "create" : changes.length ? "update" : "unchanged";
     if (kind !== "unchanged") p.checkPermission(sheet, { row: first.row }, "operacao.estoque.itens.editar", kind === "create" ? "cadastrar itens de estoque" : "alterar itens de estoque");

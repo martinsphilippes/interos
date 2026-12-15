@@ -382,13 +382,15 @@ export const ADMIN = {
         },
         {
           key: "admin.produtos.importar",
-          label: "Importar a planilha de cadastro de produtos (produtos, equipamentos, implantação, módulos e pacotes)",
+          label: "Baixar e importar a planilha de cadastro de produtos (produtos, equipamentos, implantação, módulos e pacotes)",
           verb: "importar",
           // Novo: prévia (o que será criado/alterado, de → para, erros e avisos) antes de gravar; cada registro ainda
           // exige a chave da operação correspondente (checkedIn nas ações de produtos, módulos, pacotes, roteiros de
           // implantação, itens de estoque e perfil fiscal) e é gravado pelo mesmo serviço da tela, com auditoria.
+          // O download (/api/produtos/modelo, em branco ou com o cadastro atual) só traz as partes cujas telas o perfil
+          // vê (estoque, roteiros, configuração fiscal, módulos e pacotes).
           rule: { role: "admin" },
-          guards: ["src/server/products/import-actions.ts#previewProductImportAction", "src/server/products/import-actions.ts#applyProductImportAction"],
+          guards: ["src/server/products/import-actions.ts#previewProductImportAction", "src/server/products/import-actions.ts#applyProductImportAction", "src/app/api/produtos/modelo/route.ts#GET"],
           sensitive: true,
         },
       ],

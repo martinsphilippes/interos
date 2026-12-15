@@ -19,6 +19,24 @@ export function productCodeProblem(code: string): string | null {
   return null;
 }
 
+/**
+ * Código sugerido a partir do nome (produtos criados antes do campo existir): sem acento, em maiúsculas, palavras
+ * ligadas por hífen e, se já estiver em uso, com um número no fim ("Certificado A1" → CERTIFICADO-A1, CERTIFICADO-A1-2).
+ */
+export function suggestProductCode(name: string, taken: ReadonlySet<string>): string {
+  const base =
+    name
+      .normalize("NFD")
+      .replace(/[̀-ͯ]/g, "")
+      .toUpperCase()
+      .replace(/[^A-Z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "") || "PRODUTO";
+  const cut = (value: string, max: number) => (value.length <= max ? value : value.slice(0, max).replace(/-+$/, ""));
+  let code = cut(base, PRODUCT_CODE_MAX);
+  for (let n = 2; taken.has(code); n++) code = `${cut(base, PRODUCT_CODE_MAX - String(n).length - 1)}-${n}`;
+  return code;
+}
+
 /** Mesmo nome de produto: sem diferença de caixa nem de espaços (a regra de unicidade do catálogo). */
 export function sameProductName(a: string, b: string): boolean {
   const key = (v: string) => v.trim().replace(/\s+/g, " ").toLowerCase();

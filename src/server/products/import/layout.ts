@@ -118,11 +118,15 @@ export const IMPLEMENTATION = {
   usedWhen: ["template", "phase", "kind", "description", "details", "due", "required", "role"],
 } as const satisfies TableLayout<string>;
 
+/**
+ * Uma linha por unidade comercial do catálogo do ERP em uso quando o modelo foi gerado (67 no catálogo 2.0.0): a última
+ * linha lida comporta catálogos maiores.
+ */
 export const MODULES = {
   sheet: SHEET.modules,
   headerRow: 2,
   firstRow: 7,
-  lastRow: 73,
+  lastRow: 306,
   columns: {
     code: c("A", "Código"),
     erpName: c("C", "Módulo (nome no ERP)"),
@@ -176,7 +180,8 @@ export const PACKAGES = {
   matrixHeaderRow: 22,
   matrixHeader: "Código",
   matrixFirstRow: 23,
-  matrixLastRow: 113,
+  /** A matriz tem uma linha por área e por unidade do catálogo em uso: a última linha lida comporta catálogos maiores. */
+  matrixLastRow: 422,
 } as const;
 
 export type PackageRowKey = keyof typeof PACKAGES.rows;

@@ -15,6 +15,7 @@ import { ModulesWorkspace } from "@/components/products/modules-workspace";
 import { PackagesWorkspace } from "@/components/products/packages-workspace";
 import { PriceSimulator } from "@/components/products/price-simulator";
 import { ImportProductsDialog } from "@/components/products/import-products-dialog";
+import { DownloadProductTemplateMenu } from "@/components/products/download-product-template";
 import type { ProductTab } from "@/components/products/model";
 
 export const metadata: Metadata = { title: "Produtos" };
@@ -54,7 +55,14 @@ export default async function ProdutosPage({ searchParams }: { searchParams: Sea
       title="Produtos"
       description={DESCRIPTIONS[tab]}
       breadcrumbs={[{ label: "Administração", href: "/admin" }, { label: "Produtos" }]}
-      actions={can(user, "admin.produtos.importar") ? <ImportProductsDialog /> : undefined}
+      actions={
+        can(user, "admin.produtos.importar") ? (
+          <>
+            <DownloadProductTemplateMenu />
+            <ImportProductsDialog />
+          </>
+        ) : undefined
+      }
     />
   );
 

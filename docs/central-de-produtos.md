@@ -1071,9 +1071,10 @@ data do vínculo foi recuada para antes dos avisos, que têm datas fixas.
 do ERP e pacotes) fora do sistema, numa planilha. Passar isso tela a tela é lento, e a cópia à mão erra preço, código e
 vínculo entre os registros.
 
-**O que foi feito.** O modelo de planilha 1.0 (gerado do catálogo do ERP 2.0.0) e o importador em Administração ›
-Produtos › **Importar planilha**:
+**O que foi feito.** O modelo de planilha 1.0 e o importador em Administração › Produtos › **Importar planilha**:
 
+0. **Baixar modelo** (cabeçalho da página e passo 1 da janela): o modelo gerado na hora, com o cadastro atual ou em
+   branco (seção 24.1).
 1. Escolher ou arrastar o .xlsx preenchido.
 2. **Prévia**, por aba: o que será criado, o que será alterado (de → para, campo a campo) e o que fica igual. Mostra os
    erros com aba, linha, coluna e campo, os avisos e as observações da equipe (colunas "Observações para o time do
@@ -1085,7 +1086,7 @@ Produtos › **Importar planilha**:
 | --- | --- | --- |
 | Produtos | Produto do catálogo (com o campo novo **Código**) e perfil fiscal | Pelo código. Produto sem código no INTEROS é encontrado pelo nome e recebe o código |
 | Equipamentos | Item de estoque e vínculo com o produto (unidades por produto vendido) | Pelo SKU. Item sem SKU no INTEROS é encontrado pelo nome e recebe o SKU |
-| Implantação | Roteiro de implantação: tarefas e checklist por fase. O prazo total é o maior prazo dos produtos que usam o roteiro | Pelo nome |
+| Implantação | Roteiro de implantação: tarefas e checklist por fase. Roteiro que já existe mantém o prazo total e as fases sem tarefa. Roteiro novo usa o maior prazo de implantação dos produtos que o usam; sem prazo nos produtos, a soma do maior prazo de cada fase (de 1 a 365 dias) | Pelo nome |
 | Módulos ERP | Ficha comercial e versão de preço | Pelo código da unidade comercial |
 | Pacotes ERP | Pacote, versão, situação e venda pelo Portal do Contador | Pelo nome, sem diferença de acento e maiúsculas |
 
@@ -1151,19 +1152,120 @@ implantação não têm evento por registro, como na tela deles.
 
 - `tests/products/import.test.ts`, 25 testes sem banco: células, conferência do zip, leitura real com ExcelJS,
   estrutura, produtos, roteiros, equipamentos, módulos, pacotes, permissões e impressão digital.
-- `tests/products/import.dbtest.ts`, 3 testes de banco:
+- `tests/products/import.dbtest.ts`, 4 testes de banco:
   - cadastro vazio: grava tudo com os vínculos e o resumo;
   - a mesma planilha de novo: nada muda;
-  - alteração: atualiza o produto e cria versão de preço futura. A versão no mesmo dia é recusada.
+  - alteração: atualiza o produto e cria versão de preço futura. A versão no mesmo dia é recusada;
+  - modelo baixado com o cadastro atual e importado de volta: os registros gravados não mudam (seção 24.1).
 
 **Limitações e próximos passos.**
 
-- O modelo é o arquivo 1.0 enviado à equipe. O próximo passo é um "Baixar modelo" gerado do catálogo em uso, com os
-  módulos e pacotes de partida atuais e os cadastros já existentes preenchidos. Isso evita modelo desatualizado e faz
-  da planilha também o caminho de atualização em massa.
 - Não há desfazer. A correção é uma nova importação ou o ajuste na tela, e o relatório e os eventos dizem o que foi
   gravado.
 - Os roteiros de implantação não têm auditoria por registro.
 - Duas pessoas gravando o mesmo arquivo no mesmo instante podem criar em dobro um produto novo. A unicidade do código é
   conferida como na tela, sem trava entre gravações. O botão fica travado durante a gravação, o que evita o clique
   duplo de uma mesma pessoa.
+
+### 24.1 Baixar modelo (15/12/2026)
+
+**Problema.** O modelo 1.0 era um arquivo enviado à equipe. Ele desatualiza quando o catálogo do ERP muda: a
+importação avisa e recusa os módulos que saíram do catálogo, e os módulos novos nem aparecem. Além disso, vem vazio,
+então não serve para revisar ou alterar em massa o que já está cadastrado.
+
+**O que foi feito.** O botão **Baixar modelo** no cabeçalho de Administração › Produtos, ao lado de Importar
+planilha, e no passo 1 da janela de importação. O arquivo é gerado na hora, do catálogo do ERP em uso, em duas
+versões:
+
+| Versão | Rota | Arquivo | Para quê |
+| --- | --- | --- | --- |
+| Com o cadastro atual | `GET /api/produtos/modelo` | `INTEROS_cadastro_produtos_AAAA-MM-DD.xlsx` | Revisar ou alterar em massa e importar de volta |
+| Em branco | `GET /api/produtos/modelo?modelo=vazio` | `INTEROS_modelo_cadastro_produtos.xlsx` | Cadastrar do zero ou enviar a quem não deve ver preços e cadastros |
+
+O gerador (`src/server/products/import/template*.ts`) usa o mesmo layout que o importador lê (`layout.ts`) e confere
+cada coluna e faixa de linhas antes de entregar. Se as duas pontas divergirem, a geração falha em vez de entregar um
+arquivo que não volta. O Leia-me diz de onde veio o arquivo (catálogo e data de geração), o que veio e os avisos.
+
+**Fluxo.**
+
+1. Baixar modelo → **Com o cadastro atual** ou **Em branco**. O botão mostra "Gerando planilha…" enquanto o servidor
+   monta o arquivo. Uma falha vira aviso na tela, sem salvar arquivo de erro.
+2. Abrir pela aba Leia-me: resumo do que veio, avisos e o quadro de situação de cada aba (Corrigir e Atenção).
+3. Alterar, acrescentar linhas e importar pela janela (passo 2). A prévia mostra só o que mudou.
+
+**Garantia da ida e volta.** Baixar com o cadastro atual e importar sem mexer não muda nada. As exceções são avisadas
+no Leia-me ("Avisos deste arquivo") e na nota da célula:
+
+- Produto sem código recebe um código sugerido a partir do nome (ERP Intersys → ERP-INTERSYS, sem repetir os já
+  usados). Na importação, ele é encontrado pelo nome e recebe o código, e a prévia mostra a mudança. Para usar outro
+  código, troque na planilha antes de importar.
+- Produto ligado a um roteiro que não existe mais vem com a coluna vazia. Importar desfaz o vínculo quebrado, e a
+  prévia mostra a mudança.
+- O que o perfil não vê não vem e, por não vir, não muda na importação:
+  - equipamentos, sem `operacao.estoque.ver`;
+  - roteiros, sem `implantacao.checklists.ver`;
+  - natureza fiscal, sem `financeiro.faturamento.configuracao.ver`;
+  - fichas de módulos, sem `admin.produtos.modulos.ver`;
+  - pacotes, sem `admin.produtos.pacotes.ver`.
+- O que não cabe no modelo fica como está:
+  - mais de 200 produtos (vêm os primeiros pela ordem do catálogo);
+  - mais de 600 linhas de roteiros ou 300 de equipamentos (cada roteiro e cada equipamento vem inteiro ou não vem);
+  - mais de 10 pacotes (vêm os à venda, depois os em rascunho, depois os descontinuados);
+  - preço por faixa com mais de 3 faixas ou sem a última faixa aberta (a ficha vem sem o preço);
+  - roteiro sem tarefa nem checklist e equipamento sem vínculo com produto da planilha.
+- Não vem a ficha de módulo que a planilha não consegue representar de forma válida: à venda sem o ERP vender, à venda
+  sem preço ou exigindo módulo fora do catálogo do ERP em uso.
+- Vem com "Usar este pacote?" = Não, com o motivo na nota, o pacote sem versão ativa, com módulo fora do catálogo ou
+  com composição inválida. Os pacotes de partida do ERP ainda não criados também vêm com Não.
+- Preço: vem a última versão não cancelada. Se ela é agendada, a data vem em "Preço vale a partir de". Se já vigora, a
+  data fica vazia, porque a importação compara o preço, não a data.
+
+**Ajustes no importador para a ida e volta.**
+
+- Roteiro que já existe mantém o prazo total e as fases sem tarefa. Antes, o prazo era recalculado e a fase vazia
+  sumia.
+- O vínculo do equipamento é comparado pelo produto e pelas unidades, não pelo nome guardado no vínculo. Renomear um
+  produto não faz os equipamentos dele parecerem alterados.
+- SKU, fabricante, modelo e local vazios no cadastro e na planilha contam como iguais.
+
+**Papéis e permissões.** Baixar exige a mesma chave de importar, `admin.produtos.importar` (sensível): quem importa
+precisa do arquivo, e o arquivo com o cadastro atual leva preços, comissões e dados fiscais. Cada parte além dos
+produtos depende também da permissão de ver a tela dela (lista acima). Se surgir quem precise só consultar a planilha,
+sem importar, o caminho é uma chave própria (por exemplo, `admin.produtos.exportar`).
+
+**Segurança.** A rota só lê. Sem sessão, responde 401; sem a permissão ou com a trava de sessão, 403. Nada é gravado,
+e a resposta vai com `Cache-Control: no-store`. A proteção das colunas automáticas não tem senha: evita edição
+acidental, não é controle de acesso.
+
+**Auditoria.** O download não gera evento, como a exportação de relatórios. Se for preciso saber quem levou a planilha
+com preços, o próximo passo é um evento `product_import.template_downloaded`.
+
+**Desempenho.** O arquivo tem cerca de 290 KB. Com os dados de demonstração (12 produtos, 8 roteiros e 1 pacote), leva
+cerca de 0,4 s para gerar. A rota tem `maxDuration` de 60 s.
+
+**Testes.**
+
+- `tests/products/template.test.ts`, 8 testes sem banco:
+  - ida e volta com um cadastro variado: fases fora de ordem e vazias, equipamento de dois produtos, os três modelos de
+    preço, versão agendada, faixas que não cabem, pacotes com versão agendada, cancelada e com módulo fora do catálogo;
+  - formato das células (percentual, NCM, data, segmentos e fases);
+  - Leia-me e avisos;
+  - uma alteração na planilha aparece sozinha na prévia;
+  - perfil sem permissão de ver as telas;
+  - roteiro apagado;
+  - modelo em branco;
+  - código sugerido.
+- `tests/products/import.dbtest.ts`: a ida e volta a partir do banco (seção 24).
+- Conferido no LibreOffice: nenhum erro nas 4.710 fórmulas, em branco e com dados.
+- Conferido no navegador:
+  - download das duas versões;
+  - "Gerando planilha…";
+  - falha sem salvar arquivo;
+  - tela de celular;
+  - prévia da ida e volta com os dados de demonstração: nenhum erro, só os códigos sugeridos.
+
+**Limitações.**
+
+- 200 produtos e 10 pacotes por arquivo. O que passar fica como está, com aviso.
+- Não há filtro (por categoria, por exemplo): vem todo o cadastro que o perfil vê.
+- O código sugerido é derivado do nome. Para outra convenção, troque na planilha antes de importar.

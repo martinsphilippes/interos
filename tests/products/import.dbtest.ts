@@ -1,7 +1,8 @@
 /**
  * Importação da planilha de cadastro de produtos no banco (npm run test:db): a planilha cria roteiro de implantação,
  * produtos (com perfil fiscal), equipamento vinculado, ficha e preço de módulo e um pacote à venda pelo portal; a mesma
- * planilha importada de novo não muda nada (idempotente); uma alteração vira atualização, com versão de preço nova.
+ * planilha importada de novo não muda nada (idempotente); uma alteração vira atualização, com versão de preço nova; e o
+ * modelo baixado com o cadastro atual (botão "Baixar modelo") volta sem mudar os registros gravados.
  *
  * Isolamento: códigos, nomes e SKU com o sufixo da execução; módulos 98.xx que não existem no catálogo (o mapa de
  * unidades é do próprio teste). Tudo o que foi criado é apagado no fim, junto com os eventos.
@@ -15,8 +16,11 @@ import { dateKey } from "@/lib/format";
 import { listCommercialModules, listProductPackages } from "@/server/products/service";
 import { EQUIPMENT, IMPLEMENTATION, MODULES } from "@/server/products/import/layout";
 import { buildImportPlan, planDigest, planHasErrors, type ImportState } from "@/server/products/import/plan";
-import { loadImportState } from "@/server/products/import/state";
+import { loadImportContext, loadImportState } from "@/server/products/import/state";
 import { applyImportPlan } from "@/server/products/import/apply";
+import { currentTemplateContent } from "@/server/products/import/export";
+import { buildProductTemplate } from "@/server/products/import/template";
+import { readImportWorkbook } from "@/server/products/import/workbook";
 import type { ImportPlan } from "@/server/products/import/types";
 import { Sheet } from "./import-fixtures";
 
@@ -170,5 +174,26 @@ describe("importação da planilha de cadastro de produtos", () => {
     ]);
 
     expect(kinds(planOf(filledSheet({ erpMonthly: 390, pdvMonthly: 59.9, pdvValidFrom: `${from.slice(8, 10)}/${from.slice(5, 7)}/${from.slice(0, 4)}` }), await state())).every((k) => k.startsWith("unchanged"))).toBe(true);
+  });
+
+  it("modelo baixado com o cadastro atual: importado de volta, os registros gravados não mudam", async () => {
+    // O cadastro como a rota GET /api/produtos/modelo o lê, só com os registros desta execução (o banco pode ter outros).
+    // Módulos e pacotes (98.xx) não estão no catálogo do ERP, que define as linhas da aba Módulos ERP: a ida e volta
+    // deles é coberta em template.test.ts, com o catálogo de referência.
+    const { state: loaded, catalog } = await loadImportContext();
+    const mine: ImportState = {
+      ...loaded,
+      products: loaded.products.filter((p) => p.code?.startsWith(`T${RUN}`)),
+      templates: loaded.templates.filter((t) => t.name === TEMPLATE),
+      stockItems: loaded.stockItems.filter((i) => i.sku === SKU),
+    };
+    const content = currentTemplateContent(mine, catalog, { equipment: true, implementation: true, fiscal: true, modules: false, packages: false }, "15/12/2026 10:00");
+    expect(content.products).toHaveLength(2);
+    expect(content.equipment).toHaveLength(1);
+
+    const data = await readImportWorkbook(await buildProductTemplate(content));
+    const plan = buildImportPlan(data, loaded, { fileName: `cadastro-baixado-${RUN}.xlsx`, fileHash: "b".repeat(64), can: () => true });
+    expect(errors(plan)).toEqual([]);
+    expect(kinds(plan)).toEqual([`unchanged ${TEMPLATE}`, `unchanged ${ERP} · ERP teste ${RUN}`, `unchanged ${HW} · Kit PDV teste ${RUN}`, `unchanged Impressora teste ${RUN}`]);
   });
 });
