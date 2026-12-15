@@ -5,7 +5,8 @@ import "server-only";
  * Substitui as três comparações parecidas que existiam (phoneKey do Marketing, samePhone do Suporte e
  * findMatchingClient) para as mensagens que chegam: a mesma regra de telefone (src/domain/phone.ts) vale para
  * contato, cliente e lead, e o lead passa a ser reconhecido. Cliente vence lead; contato vence o telefone geral do
- * cliente; cliente cancelado só entra se não houver outro.
+ * cliente; cliente cancelado só entra se não houver outro. Número de mais de um cliente (ex.: o contador de vários)
+ * não vincula sozinho: a conversa chega sem cliente e o atendente escolhe em «Quem é?».
  */
 import { getById, list } from "@/server/db";
 import { COLLECTIONS, type Client, type Contact, type Conversation, type ConversationChannel, type ConversationIdentity, type Lead } from "@/domain/types";
@@ -21,6 +22,8 @@ export interface ResolvedIdentity {
   name?: string;
   /** Dono natural do contato (responsável pelo lead). */
   ownerId?: string;
+  /** Número de mais de um cliente: quantos são (identity fica "desconhecido" até o atendente escolher). */
+  sharedClientCount?: number;
 }
 
 export interface IdentityCandidate {
@@ -60,22 +63,20 @@ function matches(channel: ConversationChannel, address: string, values: (string 
 /** Puro sobre o diretório (testável). */
 export function resolveIdentityIn(dir: Directory, channel: ConversationChannel, address: string): ResolvedIdentity {
   const clientById = new Map(dir.clients.map((c) => [c.id, c]));
-  const activeFirst = <T extends { clientId?: string; id: string }>(items: T[], clientOf: (x: T) => Client | undefined) =>
-    [...items].sort((a, b) => Number(clientOf(a)?.status === "cancelado") - Number(clientOf(b)?.status === "cancelado"));
-
-  const contacts = activeFirst(
-    dir.contacts.filter((c) => matches(channel, address, channel === "email" ? [c.email] : [c.whatsapp, c.phone])),
-    (c) => clientById.get(c.clientId),
-  ).sort((a, b) => Number(b.isPrimary) - Number(a.isPrimary));
-  const contact = contacts[0];
-  if (contact && clientById.has(contact.clientId)) {
-    return { identity: "cliente", clientId: contact.clientId, contactId: contact.id, name: contact.name };
+  const contacts = dir.contacts.filter((c) => clientById.has(c.clientId) && matches(channel, address, channel === "email" ? [c.email] : [c.whatsapp, c.phone]));
+  const clients = dir.clients.filter((c) => matches(channel, address, channel === "email" ? [c.email] : [c.whatsapp, c.phone]));
+  // Clientes com este número (num contato ou no próprio cadastro); cancelado só conta se não houver outro.
+  const owners = Array.from(new Set([...contacts.map((c) => c.clientId), ...clients.map((c) => c.id)]));
+  const active = owners.filter((id) => clientById.get(id)?.status !== "cancelado");
+  const candidates = active.length > 0 ? active : owners;
+  // Número de mais de um cliente: escolher um deles seria chute — a conversa chega sem cliente e o atendente escolhe.
+  if (candidates.length > 1) return { identity: "desconhecido", sharedClientCount: candidates.length };
+  const clientId = candidates[0];
+  if (clientId) {
+    const contact = contacts.filter((c) => c.clientId === clientId).sort((a, b) => Number(b.isPrimary) - Number(a.isPrimary))[0];
+    if (contact) return { identity: "cliente", clientId, contactId: contact.id, name: contact.name };
+    return { identity: "cliente", clientId, name: clientById.get(clientId)?.tradeName };
   }
-  const clients = activeFirst(
-    dir.clients.filter((c) => matches(channel, address, channel === "email" ? [c.email] : [c.whatsapp, c.phone])),
-    (c) => c,
-  );
-  if (clients[0]) return { identity: "cliente", clientId: clients[0].id, name: clients[0].tradeName };
 
   const leads = dir.leads
     .filter((l) => l.status !== "desqualificado" && !l.duplicateOfId && matches(channel, address, [channel === "email" ? l.email : l.phone]))
@@ -156,41 +157,51 @@ function withoutNine(value: string | undefined): boolean {
   return d.length === 10 && /^[6-9]/.test(d.slice(2));
 }
 
+/** Sugestões por nome parecido: completam a lista até este total. */
+const SUGGESTIONS = 6;
+
 /**
  * Sugestões para «Quem é este número?»: mesmo telefone/e-mail (inclusive sem o 9) e nome parecido com o do perfil.
  * Puro sobre o diretório.
  */
 export function identityCandidatesIn(dir: Directory, channel: ConversationChannel, address: string, displayName?: string): IdentityCandidate[] {
   const clientById = new Map(dir.clients.map((c) => [c.id, c]));
-  const out: IdentityCandidate[] = [];
+  const sameReason = channel === "email" ? "mesmo e-mail" : "mesmo telefone";
+  const exact: IdentityCandidate[] = [];
+  const similar: IdentityCandidate[] = [];
   for (const c of dir.contacts) {
     const values = channel === "email" ? [c.email] : [c.whatsapp, c.phone];
     const same = matches(channel, address, values);
     if (!same && !similarName(c.name, displayName)) continue;
     const client = clientById.get(c.clientId);
     if (!client) continue;
-    out.push({
+    (same ? exact : similar).push({
       kind: "contato",
       id: c.id,
       clientId: c.clientId,
       name: c.name,
       company: client.tradeName,
-      reason: same ? (channel === "email" ? "mesmo e-mail" : "mesmo telefone") : "nome parecido",
+      reason: same ? sameReason : "nome parecido",
       phoneWithoutNine: same && channel === "whatsapp" ? values.some((v) => samePhoneNumber(v, address) && withoutNine(v)) : undefined,
     });
   }
+  // Cliente cujo contato já apareceu pelo mesmo número não se repete: escolher o contato já vincula o cliente.
+  const viaContact = new Set(exact.map((x) => x.clientId));
   for (const c of dir.clients) {
-    if (!matches(channel, address, channel === "email" ? [c.email] : [c.whatsapp, c.phone])) continue;
-    out.push({ kind: "cliente", id: c.id, clientId: c.id, name: c.tradeName, reason: channel === "email" ? "mesmo e-mail" : "mesmo telefone" });
+    if (viaContact.has(c.id) || !matches(channel, address, channel === "email" ? [c.email] : [c.whatsapp, c.phone])) continue;
+    exact.push({ kind: "cliente", id: c.id, clientId: c.id, name: c.tradeName, reason: sameReason });
   }
   for (const l of dir.leads) {
     if (l.status === "desqualificado" || l.duplicateOfId) continue;
     const same = matches(channel, address, [channel === "email" ? l.email : l.phone]);
     if (!same && !similarName(l.name, displayName)) continue;
-    out.push({ kind: "lead", id: l.id, clientId: l.clientId, name: l.name, company: l.company, reason: same ? (channel === "email" ? "mesmo e-mail" : "mesmo telefone") : "nome parecido" });
+    (same ? exact : similar).push({ kind: "lead", id: l.id, clientId: l.clientId, name: l.name, company: l.company, reason: same ? sameReason : "nome parecido" });
   }
-  const rank = (c: IdentityCandidate) => (c.reason === "nome parecido" ? 1 : 0);
-  return out.sort((a, b) => rank(a) - rank(b)).slice(0, 6);
+  // Mesmo número: todos, em ordem de empresa e leads por último (o número pode ser de muitos clientes, ex.: o contador
+  // de vários); nome parecido só completa até SUGGESTIONS.
+  const label = (x: IdentityCandidate) => x.company ?? x.name;
+  exact.sort((a, b) => Number(a.kind === "lead") - Number(b.kind === "lead") || label(a).localeCompare(label(b), "pt-BR"));
+  return [...exact, ...similar.slice(0, Math.max(0, SUGGESTIONS - exact.length))];
 }
 
 export async function identityCandidates(channel: ConversationChannel, address: string, displayName?: string): Promise<IdentityCandidate[]> {

@@ -9,14 +9,14 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { closeDocdb, docdb } from "@/server/docdb";
 import { create, getById, list, update } from "@/server/db";
-import { COLLECTIONS, type ChannelEvent, type Communication, type Conversation, type ServiceQueue, type User } from "@/domain/types";
+import { COLLECTIONS, type ChannelEvent, type Client, type Communication, type Contact, type Conversation, type ServiceQueue, type User } from "@/domain/types";
 import { receiveInboundMessage } from "@/server/conversations/inbound";
 import { closeConversation, distributeWaiting, linkConversationIdentity, NOTE_TEMPLATE_KEY, redistributeConversation, registerConversationCall, releaseOperator, reopenConversation, sendConversationMessage, transferConversation } from "@/server/conversations/service";
 import { getTeamNow } from "@/server/conversations/supervision";
 import { saveUserCentral } from "@/server/conversations/queues";
 import { escalate, runManagerAlerts, touchMonitoring, whisper } from "@/server/conversations/supervision";
 import { ALERTS_SETTING, writeSetting } from "@/server/conversations/ops-settings";
-import { buildThread, getConversationDetail } from "@/server/conversations/queries";
+import { buildThread, getConversationDetail, nameOf } from "@/server/conversations/queries";
 import { applyCallResult, applyRecording, availableAgents, callId, getPabx, pabxHistory, recordIncomingCall, recordOutgoingCall, savePabx } from "@/server/telephony/service";
 import { needsCallback } from "@/domain/telephony";
 import { handleMonitoredDialResult, joinMonitorTwiml, monitorNoticeFor, supervisorLeft } from "@/server/telephony/monitor";
@@ -100,6 +100,51 @@ async function conv(id: string): Promise<Conversation> {
   if (!c) throw new Error("conversa sumiu");
   return c;
 }
+
+describe("número de mais de um cliente", () => {
+  // O contador de dois clientes: o mesmo telefone no contato de cada um.
+  const SHARED = `5589${String(Date.now() + 41).slice(-8)}`;
+  const clientIds = [`${RUN}_cli1`, `${RUN}_cli2`];
+  const contactIds = [`${RUN}_ctt1`, `${RUN}_ctt2`];
+
+  beforeAll(async () => {
+    for (const [i, id] of clientIds.entries()) {
+      await create<Client>(COLLECTIONS.clients, { legalName: `Empresa ${RUN} ${i + 1} LTDA`, tradeName: `Empresa ${RUN} ${i + 1}`, status: "ativo", address: {}, mrr: 0, tags: [] } as never, id);
+      await create<Contact>(COLLECTIONS.contacts, { clientId: id, name: "Contador Teste", role: "Contador", whatsapp: SHARED.slice(2), isPrimary: false } as never, contactIds[i]);
+    }
+  });
+
+  afterAll(async () => {
+    const sql = docdb.sql();
+    await sql`delete from interos.timeline_events where data->>'clientId' = any(${clientIds})`;
+    await sql`delete from interos.events where data->>'clientId' = any(${clientIds})`;
+    await sql`delete from interos.contacts where id = any(${contactIds})`;
+    await sql`delete from interos.clients where id = any(${clientIds})`;
+  });
+
+  it("chega sem cliente, dizendo de quantos é; o atendente escolhe e as mensagens vão para o cliente escolhido", async () => {
+    const r = await receiveInboundMessage({ channel: "whatsapp", from: SHARED, body: "Bom dia, é sobre a Empresa 2", externalId: `${RUN}_comp1`, displayName: "Contador Teste" });
+    conversationIds.add(r.conversationId!);
+    const c = await conv(r.conversationId!);
+    expect(c).toMatchObject({ identity: "desconhecido", sharedClientCount: 2 });
+    expect(c.clientId).toBeUndefined();
+    expect(nameOf(c, { clients: new Map(), contacts: new Map(), leads: new Map() }).subtitle).toMatch(/ · número de 2 clientes$/);
+    const [message] = await list<Communication>(COLLECTIONS.communications, { where: [["conversationId", "==", c.id]] });
+    expect(message.clientId).toBeUndefined();
+
+    const linked = await linkConversationIdentity(c.id, { kind: "contato", id: contactIds[1] }, OP);
+    expect(linked).toMatchObject({ identity: "cliente", clientId: clientIds[1], contactId: contactIds[1] });
+    const after = (await list<Communication>(COLLECTIONS.communications, { where: [["conversationId", "==", c.id]] })).filter((m) => m.channel === "whatsapp");
+    expect(after.length).toBeGreaterThan(0);
+    expect(after.every((m) => m.clientId === clientIds[1] && m.contactId === contactIds[1])).toBe(true);
+    // A próxima mensagem segue na mesma conversa, já com o cliente escolhido.
+    const next = await receiveInboundMessage({ channel: "whatsapp", from: SHARED, body: "Obrigado", externalId: `${RUN}_comp2` });
+    expect(next.conversationId).toBe(c.id);
+    expect((await conv(c.id)).clientId).toBe(clientIds[1]);
+    // Encerra: a conversa aberta contaria na carga da operadora nos testes seguintes.
+    await closeConversation(c.id, { reason: "resolvida", summary: "Teste do número compartilhado", ticket: "nenhum" }, OP);
+  });
+});
 
 describe("entrada de mensagens", () => {
   let first = "";

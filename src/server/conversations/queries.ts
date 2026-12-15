@@ -162,7 +162,9 @@ export function nameOf(c: Conversation, n: Pick<Names, "clients" | "contacts" | 
   // Instagram, Messenger, Telegram e chat: o endereço é um id do provedor (não se mostra).
   if (CHANNEL_INFO[c.channel].addressKind === "id") return { name: c.displayName || `Contato do ${CHANNEL_INFO[c.channel].label}`, subtitle: "Não identificado" };
   const address = c.channel === "whatsapp" ? displayPhone(c.address) : c.address;
-  return { name: c.displayName || address, subtitle: c.displayName ? `${address} · não identificado` : "Não identificado" };
+  // Número de mais de um cliente: diz por que não foi identificado (o atendente escolhe o cliente).
+  const why = c.sharedClientCount && c.sharedClientCount > 1 ? `${c.channel === "email" ? "e-mail" : "número"} de ${c.sharedClientCount} clientes` : "não identificado";
+  return { name: c.displayName || address, subtitle: c.displayName ? `${address} · ${why}` : why.charAt(0).toUpperCase() + why.slice(1) };
 }
 
 function toRow(c: Conversation, n: Names, now: number): ConversationRow {
