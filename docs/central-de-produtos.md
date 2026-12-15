@@ -308,7 +308,7 @@ INTEROS, com banco e publicação separados.
 | Onde | O quê |
 | --- | --- |
 | Supabase | Projeto `interos-hml` (`ykbnpmtxqxrzsgymwfco`, `sa-east-1`, criado em 12/12), com as migrations do repositório, a organização e os usuários de teste. |
-| Vercel | Projeto `interos-hml`, com `ERP_INTERCERT_AMBIENTE=homologacao` e as variáveis do ERP de homologação só nele. A publicação ficou congelada contra a `main`: os commits da `main` mostram "Vercel – interos-hml" com falha (publicação bloqueada), o que é esperado. |
+| Vercel | Projeto `interos-hml`, com `ERP_INTERCERT_AMBIENTE=homologacao` e as variáveis do ERP de homologação só nele. |
 | Catálogo | `2.0.0` importado em 12/12, 06:46 UTC, no registro `homologacao__2.0.0__5b7ca8490b12418b`. A produção tem o `producao__2.0.0__5b7ca8490b12418b` (12/12, 02:43 UTC): mesmo conteúdo e mesma versão nos dois ambientes. |
 
 Roteiro: dia D em 13/12, conferência D+1 em 14/12 e, com o relógio simulado do ERP, D+2 e D+9. No D+2 o 10.17 ficou
@@ -318,12 +318,31 @@ transições com aviso. O titular deu o aceite em 14/12/2026, às 16:29. A produ
 (PR #110), e a do ERP em seguida (PR #22 do ERP).
 
 Depois do aceite a instância foi desmontada: publicação pausada na Vercel, segredos esvaziados e login do
-`interos_app` desligado no banco (`NOLOGIN`). O projeto do Supabase continua ativo e custa cerca de US$ 10 por mês.
-Em organização com plano pago ele não pode ser pausado, e apagar é definitivo. A recomendação é mantê-lo até a
-próxima rodada com o ERP (Acesso ao ERP) e apagá-lo depois dela. A decisão é do titular.
+`interos_app` desligado no banco (`NOLOGIN`). Com a publicação pausada, cada commit da `main` passou a aparecer com
+"Vercel – interos-hml" em falha (publicação bloqueada).
 
-Para religar: `alter role interos_app with login password '<nova>'` no SQL Editor do `interos-hml`; os segredos
-colados direto na Vercel por quem tem acesso a eles; e a publicação retomada.
+**Exclusão (15/12/2026).** O titular decidiu apagar a instância. Antes, foi conferido que:
+
+- **ninguém usava a instância**: o endereço respondia `DEPLOYMENT_PAUSED`. O último login e a última gravação no
+  banco foram em 14/12, às 19:23 e 19:24 UTC, antes do aceite; depois disso, só rotinas internas do Supabase.
+- **nada dependia dela**: a produção usa o projeto `interos` no Supabase e na Vercel. O código, a CI e a configuração
+  não citam o `interos-hml`.
+- **ela tinha custo**: o projeto do Supabase custava cerca de US$ 10 por mês e não podia ser pausado (organização com
+  plano pago). Além disso, a falha em todo commit da `main` acostumava a equipe a ignorar o vermelho.
+
+Os dois projetos `interos-hml`, o da Vercel e o do Supabase, foram apagados pelo titular. Do lado do ERP, falta revogar
+as credenciais de homologação emitidas para o INTEROS. Se a homologação do ERP ainda manda avisos para o `interos-hml`,
+também falta tirar esse endereço de lá.
+
+**Para uma nova rodada com o ERP**, a instância precisa ser remontada, o que leva algumas horas:
+
+- projeto novo no Supabase, com as migrations do repositório, a organização e os usuários de teste;
+- projeto novo na Vercel, com `ERP_INTERCERT_AMBIENTE=homologacao` e as variáveis do ERP de homologação (ver
+  `.env.example`);
+- credenciais novas pedidas ao ERP.
+
+Se as rodadas ficarem frequentes, vale criar um ambiente de testes permanente ligado às prévias da Vercel (hoje elas
+não têm banco), em vez de remontar a cada vez.
 
 ---
 
@@ -380,8 +399,9 @@ colados direto na Vercel por quem tem acesso a eles; e a publicação retomada.
 - O catálogo v2 do ERP unificado traz `companyKinds` por unidade; o INTEROS já lê o campo.
 - ~~Pendências do ERP: validação do catálogo v2 pelo titular e credenciais de produção, sem lista de empresas~~:
   resolvidas (catálogo `2.0.0` em 11/12, seção 12.2; credenciais de produção em uso desde 01/12, seção 21).
-- ~~**Homologação sem ambiente**~~: resolvido em 12/12/2026 com a instância `interos-hml` (seção 12.3), desmontada
-  depois do aceite e pronta para ser religada na próxima rodada.
+- ~~**Homologação sem ambiente**~~: resolvido em 12/12/2026 com a instância `interos-hml` (seção 12.3), apagada em
+  15/12/2026 depois do aceite. Uma nova rodada com o ERP exige remontar a instância (roteiro na seção 12.3). Falta o
+  ERP revogar as credenciais de homologação emitidas para o INTEROS.
 - **Agendador de 5 minutos não instalado** (conferido em 12/12/2026): o projeto do Supabase de produção não tem
   `pg_cron` nem `pg_net`, nem o registro de execução do agendador (`central_agendador`), e a rotina diária da Vercel
   (`/api/cron/sweep`) não roda o passo do ERP. Sem ele, o catálogo só é conferido ao abrir a aba Módulos ERP (depois de
