@@ -98,6 +98,25 @@ export function isOfferAvailable(offer: ErpUnitOffer): boolean {
   return offer.kind === "pode_ligar" || (offer.kind === "precisa_antes" && !offer.blocked);
 }
 
+/**
+ * Por que a unidade não pode ser ligada agora, em uma frase; null quando pode (ou quando falta só escolher uma
+ * alternativa que pode ser ligada, o que a tela pede à parte). Cita só os grupos que travam — os sem nenhuma alternativa
+ * liberada no ERP —, com "ou" entre as alternativas de um grupo "basta um". Ex.: "Depende de 04.01 Emissão de NF-e ou
+ * 04.02 Emissão de NFC-e, ainda não liberadas no ERP."
+ */
+export function offerBlockReason(offer: ErpUnitOffer, lookup: ErpOfferLookup, nameOf: (code: string) => string | undefined): string | null {
+  if (offer.kind === "nao_liberado") return "Ainda não liberada no ERP.";
+  if (offer.kind !== "precisa_antes" || !offer.blocked) return null;
+  const label = (code: string) => `${code} ${nameOf(code) ?? ""}`.trim();
+  const groups = offer.missing.filter((group) => !group.some((code) => lookup(code)?.sellable === true));
+  const parts = groups.map((group) => {
+    const names = group.map(label);
+    return names.length > 1 ? `${names.slice(0, -1).join(", ")} ou ${names[names.length - 1]}` : names[0];
+  });
+  const count = groups.reduce((total, group) => total + group.length, 0);
+  return `Depende de ${parts.join(" e ")}, ainda não ${count > 1 ? "liberadas" : "liberada"} no ERP.`;
+}
+
 /** Consulta das unidades pelo índice do catálogo (servidor). */
 export function offerLookupFromIndex(index: ErpCatalogIndex): ErpOfferLookup {
   return (code) => {

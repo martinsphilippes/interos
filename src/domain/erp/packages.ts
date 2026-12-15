@@ -7,6 +7,7 @@
  * unidades vendáveis hoje. Ficam de fora por decisão do ERP: emissão de NF-e/NFC-e/NFS-e e Banco Intercert (aguardam
  * homologação da integração externa) e Canais (em desenvolvimento). Food Service (módulo 14) ainda não existe no ERP.
  */
+import { isOfferAvailable, offerLookupFromIndex, unitOffer } from "./areas";
 import { compareCodes, isUnitSellable, type ErpCatalogIndex } from "./catalog";
 
 export interface ErpPackage {
@@ -69,13 +70,21 @@ export function findPackage(key: string | null | undefined): ErpPackage | null {
   return ERP_PACKAGES.find((p) => p.key === key) ?? null;
 }
 
-/** Unidades do pacote que existem e são vendáveis no catálogo vigente (o resto é ignorado, com aviso na tela). */
+/**
+ * Unidades do pacote que existem, são vendáveis e podem ser ligadas numa empresa nova no catálogo vigente. O resto é
+ * ignorado, com aviso na tela: inclusive a unidade vendável que depende, direto ou em cadeia, de outra ainda não
+ * liberada no ERP (mesma regra da aba, `unitOffer`; ex.: 12.01 Loja virtual exige 04.01 Emissão de NF-e). Sem isso, o
+ * pacote levaria a dependência travada e a criação da empresa só seria recusada na revisão. Grupo "basta um" com
+ * alternativa liberada não tira a unidade: a escolha fica com quem cria a empresa.
+ */
 export function packageUnits(index: ErpCatalogIndex, pkg: ErpPackage): { units: string[]; skipped: string[] } {
+  const lookup = offerLookupFromIndex(index);
+  const nothingOn = () => false;
   const units: string[] = [];
   const skipped: string[] = [];
   for (const code of new Set(pkg.units)) {
     const item = index.byCode.get(code);
-    if (item && isUnitSellable(item)) units.push(code);
+    if (item && isUnitSellable(item) && isOfferAvailable(unitOffer(code, lookup, nothingOn))) units.push(code);
     else skipped.push(code);
   }
   return { units: units.sort(compareCodes), skipped: skipped.sort(compareCodes) };

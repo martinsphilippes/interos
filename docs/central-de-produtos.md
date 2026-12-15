@@ -1062,3 +1062,26 @@ diário mais recente. Pelo texto, "…09:30-03:00" (12:30 UTC) vinha antes de "�
 Testes: 4 de unidade em `tests/erp/erp-events.test.ts`, 2 de `latestInstant` em `tests/lib/format.test.ts` e 3 de
 banco em `tests/erp/erp-events.dbtest.ts`. Os 3 de banco falham sem a correção. Nos testes de banco que já existiam, a
 data do vínculo foi recuada para antes dos avisos, que têm datas fixas.
+
+## 24. Assistente de criação: unidade travada por dependência (15/12/2026)
+
+**Problema.** Na primeira criação de empresa real (11/12), o assistente "Criar empresa no ERP" deixou marcar 12.01 Loja
+virtual, 02.09 Substituição tributária e 02.14 Configuração IBS e CBS. As três dependem da emissão de nota (04.01 NF-e
+ou 04.02 NFC-e), que o ERP de produção ainda não libera. O assistente incluía a 04.01 como dependência sem avisar, e
+só o servidor recusava, na revisão. Os pontos de partida "Depósito de bebidas e distribuidora" e "E-commerce" já
+vinham com a Loja virtual (e a 12.09 Cupons promocionais, que a exige) e falhavam do mesmo jeito.
+
+**Regra.** A mesma da aba (`unitOffer`, `src/domain/erp/areas.ts`, seção 22), para uma empresa nova, sem nada ligado:
+- unidade não liberada no ERP, ou que depende de uma não liberada (direto, em cadeia ou num grupo "basta um" sem
+  alternativa liberada), não pode entrar;
+- `offerBlockReason` escreve o motivo: "Depende de 04.01 Emissão de NF-e, ainda não liberada no ERP." No "basta um",
+  com "ou" entre as alternativas.
+
+**Onde vale.**
+- **Pontos de partida** (`packageUnits`): deixam de fora as travadas. O assistente lista o que ficou de fora e por quê;
+  a Gestão de Produtos também.
+- **Etapa 2 do assistente:** a unidade travada aparece bloqueada, com o motivo escrito embaixo (no iPad não há "passar
+  o mouse"). Uma seleção antiga com unidade travada não deixa seguir, e "Tirar da seleção" a remove.
+- **Servidor:** a conferência antes de chamar o ERP (`planLicenseChanges`) continua igual, como última barreira.
+
+Quando o ERP liberar a emissão de nota, o catálogo novo destrava tudo sozinho.
