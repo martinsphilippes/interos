@@ -2599,6 +2599,11 @@ export interface Conversation extends BaseEntity {
   /** Nome que a pessoa usa no canal (perfil do WhatsApp), quando não identificada. */
   displayName?: string;
   identity: ConversationIdentity;
+  /**
+   * Telefone/e-mail de mais de um cliente (ex.: o contador de vários): quantos eram quando a conversa abriu. Ela chega
+   * sem cliente e o atendente escolhe em «Quem é?» (src/server/conversations/identity.ts).
+   */
+  sharedClientCount?: number;
   clientId?: string;
   contactId?: string;
   leadId?: string;

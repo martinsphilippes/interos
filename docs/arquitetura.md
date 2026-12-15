@@ -1489,7 +1489,9 @@ pelo motor único (`entityType: "conversa"`), as permissões pelo catálogo (`sr
   Status `nova → na_fila | em_atendimento ⇄ aguardando_cliente → encerrada`.
 - **Entrada** (`inbound.ts`, chamada pelo webhook do WhatsApp): (1) aviso repetido do provedor é ignorado — a
   comunicação tem id derivado do id da Meta; (2) identificação única (`identity.ts`: contato > cliente > lead >
-  desconhecido; o lead passa a ser reconhecido); (3) conversa encontrada ou aberta e distribuída; (4) chamado aberto
+  desconhecido; o lead passa a ser reconhecido; número de mais de um cliente — ex.: o contador de vários — não
+  vincula sozinho: a conversa chega sem cliente, com `sharedClientCount`, e o atendente escolhe em «Quem é?», que
+  lista todos por empresa, sem nada marcado); (3) conversa encontrada ou aberta e distribuída; (4) chamado aberto
   do cliente recebe a mensagem também (comportamento anterior); (5) registro técnico em `channel_events`.
 - **Filas** (`service_queues`, `queues.ts`): criadas na primeira leitura (Suporte N1/N2, Financeiro, Comercial,
   Atendimento geral = padrão) com os usuários ativos de cada departamento; depois o gestor edita em

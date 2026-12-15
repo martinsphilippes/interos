@@ -87,7 +87,7 @@ export function ConversationPanel({ detail, transferOptions, currentUserId, now,
             <ConversationCallButton detail={detail} />
             {caps.identify && c.identity === "desconhecido" ? (
               <Button size="sm" variant="outline" onClick={() => setDialog("identify")} className="min-h-[40px] md:min-h-8">
-                <UserPlus /> Quem é?
+                <UserPlus /> {c.sharedClientCount && c.sharedClientCount > 1 ? "Escolher cliente" : "Quem é?"}
               </Button>
             ) : null}
             {caps.transfer ? (

@@ -20,9 +20,13 @@ type Choice = { kind: IdentityCandidate["kind"]; id: string } | { kind: "novo_le
 
 const KIND_LABEL: Record<IdentityCandidate["kind"], string> = { contato: "contato", cliente: "cliente", lead: "lead" };
 
+/** Acima disto, a lista ganha um filtro por nome ou empresa. */
+const FILTER_FROM = 6;
+
 /**
  * «Quem é este número?»: sugestões pelo mesmo telefone/e-mail (inclusive o celular sem o 9) e pelo nome do perfil;
- * vincular a contato, cliente ou lead, criar lead novo ou deixar sem identificar.
+ * vincular a contato, cliente ou lead, criar lead novo ou deixar sem identificar. Número de mais de um cliente
+ * (ex.: o contador de vários): todos aparecem, por empresa, e nada vem marcado — o atendente escolhe.
  */
 export function IdentifyDialog({ detail, open, onOpenChange }: { detail: ConversationDetail; open: boolean; onOpenChange: (v: boolean) => void }) {
   const router = useRouter();
@@ -31,6 +35,7 @@ export function IdentifyDialog({ detail, open, onOpenChange }: { detail: Convers
   const [choice, setChoice] = React.useState<Choice | null>(null);
   const [name, setName] = React.useState(c.displayName ?? "");
   const [fixPhone, setFixPhone] = React.useState(true);
+  const [filter, setFilter] = React.useState("");
   const [pending, startTransition] = React.useTransition();
 
   React.useEffect(() => {
@@ -44,8 +49,10 @@ export function IdentifyDialog({ detail, open, onOpenChange }: { detail: Convers
         return;
       }
       setCandidates(r.data);
-      const first = r.data.find((x) => x.reason !== "nome parecido");
-      setChoice(first ? { kind: first.kind, id: first.id } : null);
+      setFilter("");
+      // Só vem marcado quando o número é de um cliente só: de vários, marcar o primeiro induziria ao erro.
+      const exact = r.data.filter((x) => x.reason !== "nome parecido");
+      setChoice(exact[0] && clientsOf(exact) <= 1 ? { kind: exact[0].kind, id: exact[0].id } : null);
     });
     return () => {
       alive = false;
@@ -53,6 +60,9 @@ export function IdentifyDialog({ detail, open, onOpenChange }: { detail: Convers
   }, [open, c.id]);
 
   const selected = choice && "id" in choice ? candidates?.find((x) => x.kind === choice.kind && x.id === choice.id) : undefined;
+  const shared = candidates ? clientsOf(candidates.filter((x) => x.reason !== "nome parecido")) : 0;
+  const term = normalize(filter);
+  const shown = candidates?.filter((x) => !term || normalize(`${x.name} ${x.company ?? ""}`).includes(term));
 
   const submit = () =>
     startTransition(async () => {
@@ -84,21 +94,42 @@ export function IdentifyDialog({ detail, open, onOpenChange }: { detail: Convers
             <p className="flex items-center gap-2 text-sm text-muted">
               <Spinner /> Procurando parecidos…
             </p>
+          ) : shared > 1 ? (
+            <p className="rounded-lg border border-warning/40 bg-warning-soft px-3 py-2 text-sm text-warning-fg">
+              Este {c.channel === "email" ? "e-mail" : "número"} está no cadastro de <strong>{shared} clientes</strong>. Escolha de qual deles é esta conversa.
+            </p>
           ) : candidates.length > 0 ? (
             <p className="text-sm text-muted">Encontramos parecidos:</p>
           ) : (
             <p className="text-sm text-muted">Nenhum cadastro com este {c.channel === "whatsapp" ? "telefone" : "e-mail"} ou nome.</p>
           )}
-          {candidates?.map((x) => (
+          {candidates && candidates.length > FILTER_FROM ? (
+            <Input aria-label="Filtrar por nome ou empresa" value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="Filtrar por nome ou empresa" />
+          ) : null}
+          {shown && term && shown.length === 0 ? <p className="text-sm text-muted">Nenhum com «{filter.trim()}».</p> : null}
+          {shown?.map((x) => (
             <label key={`${x.kind}_${x.id}`} className={cn("flex cursor-pointer items-start gap-3 rounded-lg border px-3 py-2 text-sm", isChosen(x.kind, x.id) ? "border-brand bg-brand-soft" : "border-border hover:bg-surface-hover")}>
               <input type="radio" name="identity" className="mt-1" checked={isChosen(x.kind, x.id)} onChange={() => setChoice({ kind: x.kind, id: x.id })} />
               <span className="min-w-0">
-                <span className="font-medium">{x.name}</span>
-                <span className="text-muted">
-                  {" "}
-                  · {KIND_LABEL[x.kind]}
-                  {x.company ? ` de ${x.company}` : ""}
-                </span>
+                {shared > 1 && x.company ? (
+                  // Número de vários clientes: a empresa é o que diferencia (o nome do contato costuma ser o mesmo).
+                  <>
+                    <span className="font-medium">{x.company}</span>
+                    <span className="text-muted">
+                      {" "}
+                      · {KIND_LABEL[x.kind]} {x.name}
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <span className="font-medium">{x.name}</span>
+                    <span className="text-muted">
+                      {" "}
+                      · {KIND_LABEL[x.kind]}
+                      {x.company ? ` de ${x.company}` : ""}
+                    </span>
+                  </>
+                )}
                 <span className="block text-xs text-muted">
                   {x.reason}
                   {x.phoneWithoutNine ? " (cadastrado sem o 9)" : ""}
@@ -136,4 +167,18 @@ export function IdentifyDialog({ detail, open, onOpenChange }: { detail: Convers
       </DialogContent>
     </Dialog>
   );
+}
+
+/** Quantos clientes diferentes há entre os candidatos (lead sem cliente não conta). */
+function clientsOf(list: IdentityCandidate[]): number {
+  return new Set(list.flatMap((x) => (x.clientId ? [x.clientId] : []))).size;
+}
+
+/** Comparação sem acento e sem maiúsculas (filtro da lista). */
+function normalize(value: string): string {
+  return value
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .trim();
 }

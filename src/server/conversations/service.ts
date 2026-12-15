@@ -118,6 +118,7 @@ export async function findOrOpenConversation(input: OpenConversationInput): Prom
       address: input.address,
       displayName: input.displayName,
       identity: input.identity.identity,
+      sharedClientCount: input.identity.sharedClientCount,
       clientId: input.identity.clientId,
       contactId: input.identity.contactId,
       leadId: input.identity.leadId,
