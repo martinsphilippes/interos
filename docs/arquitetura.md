@@ -1685,7 +1685,7 @@ Camada comercial por cima do catálogo do ERP (fases 7 e 8 da Central de Produto
 - **Auditoria.** Eventos `product_module.updated`, `product_price.created/cancelled`, `product_package.created/updated`
   e `product_package.version_created/version_cancelled`, com o antes e o depois em `payload.changes`.
 - **Importação da planilha de cadastro** (`src/server/products/import/*`, `import-actions.ts`, botão "Importar
-  planilha" na aba Produtos; regras de negócio em `docs/central-de-produtos.md`, seção 24). As etapas:
+  planilha" na aba Produtos; regras de negócio em `docs/central-de-produtos.md`, seção 25). As etapas:
   - `workbook.ts` confere o zip e lê só as abas e faixas do modelo, com valores simples (resultado da fórmula, texto do
     link).
   - `parse.ts` valida as células por posição, com o cabeçalho conferido (`layout.ts`, modelo 1.0).
@@ -1700,7 +1700,7 @@ Camada comercial por cima do catálogo do ERP (fases 7 e 8 da Central de Produto
   e nome) torna a reimportação o caminho de recuperação. Chave `admin.produtos.importar` (sensível); cada gravação
   exige também a chave da tela correspondente (`checkedIn` no catálogo). A página tem `maxDuration` de 300 s.
 - **Modelo da planilha** (botão "Baixar modelo"; rota `GET /api/produtos/modelo`, `?modelo=vazio` para o em branco;
-  regras em `docs/central-de-produtos.md`, seção 24.1):
+  regras em `docs/central-de-produtos.md`, seção 25.1):
   - `template.ts`, `template-sheets.ts` e `template-kit.ts` geram o .xlsx com ExcelJS a partir do `layout.ts` do
     importador. Antes de entregar, conferem cada coluna e faixa de linhas contra o layout: as duas pontas não divergem
     em silêncio.

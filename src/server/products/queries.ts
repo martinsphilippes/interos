@@ -21,7 +21,10 @@ export interface StarterPackageView {
   description: string;
   kind: string;
   units: string[];
-  /** Códigos do pacote de partida que não existem ou não são vendáveis no catálogo em uso. */
+  /**
+   * Códigos do pacote de partida que não existem, não são vendáveis ou ainda não podem ser ligados numa empresa nova no
+   * catálogo em uso (dependem de uma unidade que o ERP não liberou; `packageUnits`).
+   */
   skipped: string[];
 }
 

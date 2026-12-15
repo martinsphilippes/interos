@@ -3,11 +3,13 @@
 import * as React from "react";
 import { useRouter } from "next/navigation";
 import { CheckCircle2, Copy } from "lucide-react";
+import { isOfferAvailable, offerBlockReason, unitOffer } from "@/domain/erp/areas";
 import { compareCodes } from "@/domain/erp/catalog";
 import { packageCustomizations } from "@/domain/erp/packages";
 import { isValidCnpj } from "@/domain/documents";
 import type { ErpCompanyView, ErpItemRow } from "@/server/erp/company-view";
 import { provisionErpCompanyAction, type ProvisionOutcome } from "@/server/erp/actions";
+import { rowsOfferLookup } from "./erp-offer";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -74,6 +76,17 @@ function missingAlternatives(finalCodes: readonly string[], byCode: ReadonlyMap<
   return out;
 }
 
+/** "código nome: motivo" de uma unidade que fica de fora agora (motivo de `blockReasons`; fora do catálogo atual sem linha). */
+function unavailableText(code: string, byCode: ReadonlyMap<string, ErpItemRow>, reasons: ReadonlyMap<string, string>): string {
+  const row = byCode.get(code);
+  if (!row) return `${code}: não existe no catálogo atual do ERP.`;
+  const reason = reasons.get(code) ?? "Ainda não liberada no ERP.";
+  return `${code} ${row.name}: ${reason.charAt(0).toLowerCase()}${reason.slice(1)}`;
+}
+
+/** "1 unidade" / "2 unidades" no começo de uma frase com verbo concordando ("Fica"/"Ficam"). */
+const plural = (n: number, one: string, many: string) => (n === 1 ? one : many);
+
 export function ErpProvisionDialog({ open, onOpenChange, clientId, view, defaults }: { open: boolean; onOpenChange: (open: boolean) => void; clientId: string; view: ErpCompanyView; defaults: ProvisionDefaults }) {
   return open ? <ProvisionInner onOpenChange={onOpenChange} clientId={clientId} view={view} defaults={defaults} /> : null;
 }
@@ -104,12 +117,35 @@ function ProvisionInner({ onOpenChange, clientId, view, defaults }: { onOpenChan
   const moduleName = React.useMemo(() => new Map(view.modules.map((m) => [m.code, m.name])), [view.modules]);
   const finalSet = React.useMemo(() => withDependencies(selected, byCode), [selected, byCode]);
   const missing = React.useMemo(() => missingAlternatives(finalSet.all, byCode), [finalSet, byCode]);
+  /**
+   * Por que cada unidade não pode entrar numa empresa nova (nada ligado ainda). Mesma regra da aba Módulos ERP e da
+   * conferência no servidor (`unitOffer`): não liberada no ERP, ou dependente — direto ou em cadeia — de uma não liberada
+   * (ex.: 12.01 Loja virtual exige 04.01 Emissão de NF-e). Sem motivo = pode entrar.
+   */
+  const blockReasons = React.useMemo(() => {
+    const lookup = rowsOfferLookup(byCode);
+    const nameOf = (code: string) => byCode.get(code)?.name;
+    const out = new Map<string, string>();
+    for (const row of view.items) {
+      if (row.role !== "unit") continue;
+      const offer = unitOffer(row.code, lookup, () => false);
+      if (!isOfferAvailable(offer)) out.set(row.code, offerBlockReason(offer, lookup, nameOf) ?? "Ainda não pode ser ligada no ERP.");
+    }
+    return out;
+  }, [view.items, byCode]);
+  /** Alternativas de um "basta um" que podem ser marcadas (a travada não aparece como opção); sem nenhuma, todas. */
+  const liberated = (options: readonly string[]) => {
+    const usable = options.filter((code) => !blockReasons.has(code));
+    return usable.length ? usable : [...options];
+  };
+  /** Marcadas que o ERP não deixa ligar agora (seleção antiga, de antes de a unidade travar): precisam sair. */
+  const unavailable = React.useMemo(() => [...selected].filter((code) => !byCode.has(code) || blockReasons.has(code)).sort(compareCodes), [selected, byCode, blockReasons]);
   const custom = pkg ? packageCustomizations(pkg.units, [...selected]) : null;
 
   const cnpjOk = isValidCnpj(company.cnpj);
   const companyOk = company.razaoSocial.trim().length >= 2 && cnpjOk && (!company.email || /.+@.+\..+/.test(company.email)) && (!addr.uf || addr.uf.length === 2);
   const adminOk = admin.nome.trim().length >= 2 && /.+@.+\..+/.test(admin.email);
-  const canNext: Record<Step, boolean> = { empresa: companyOk, modulos: selected.size > 0 && missing.length === 0, admin: adminOk, revisao: reason.trim().length >= 3 && !sending };
+  const canNext: Record<Step, boolean> = { empresa: companyOk, modulos: selected.size > 0 && missing.length === 0 && unavailable.length === 0, admin: adminOk, revisao: reason.trim().length >= 3 && !sending };
 
   const choosePackage = (key: string) => {
     setPackageKey(key);
@@ -119,6 +155,8 @@ function ProvisionInner({ onOpenChange, clientId, view, defaults }: { onOpenChan
   const toggle = (code: string, on: boolean) =>
     setSelected((prev) => {
       const next = new Set(prev);
+      // Unidade travada (depende de outra ainda não liberada no ERP) só pode sair, nunca entrar.
+      if (on && blockReasons.has(code)) return prev;
       if (on) next.add(code);
       else next.delete(code);
       return next;
@@ -267,16 +305,40 @@ function ProvisionInner({ onOpenChange, clientId, view, defaults }: { onOpenChan
                 <Select id="erp-p-pacote" value={packageKey} onChange={(e) => choosePackage(e.target.value)} options={[...packages.map((p) => ({ value: p.key, label: p.name })), { value: "", label: "Nenhum (escolher do zero)" }]} />
               </FormField>
               {pkg ? <p className="text-xs text-muted">{pkg.description}</p> : null}
+              {pkg?.skipped.length ? (
+                <div className="text-xs text-muted">
+                  <p>{plural(pkg.skipped.length, "Fica de fora deste ponto de partida por enquanto:", "Ficam de fora deste ponto de partida por enquanto:")}</p>
+                  <ul className="mt-0.5 list-disc pl-4">
+                    {pkg.skipped.map((code) => (
+                      <li key={code}>{unavailableText(code, byCode, blockReasons)}</li>
+                    ))}
+                  </ul>
+                </div>
+              ) : null}
               {custom && (custom.added.length || custom.removed.length) ? (
                 <p className="text-xs">
                   Personalização desta empresa: <strong>+{custom.added.length}</strong> adicionada{custom.added.length === 1 ? "" : "s"}, <strong>−{custom.removed.length}</strong> retirada{custom.removed.length === 1 ? "" : "s"} em relação ao pacote.
                 </p>
               ) : null}
+              {unavailable.length ? (
+                <div role="alert" className="flex flex-col items-start gap-2 rounded-md bg-warning-soft px-3 py-2 text-xs text-warning-fg">
+                  <p>{plural(unavailable.length, "Esta unidade não pode ser ligada agora:", "Estas unidades não podem ser ligadas agora:")}</p>
+                  <ul className="list-disc pl-4">
+                    {unavailable.map((code) => (
+                      <li key={code}>{unavailableText(code, byCode, blockReasons)}</li>
+                    ))}
+                  </ul>
+                  {/* Botão (e não só desmarcar): a não liberada nem aparece na lista, então não haveria onde desmarcar. */}
+                  <Button size="sm" variant="outline" onClick={() => setSelected((prev) => new Set([...prev].filter((code) => !unavailable.includes(code))))}>
+                    Tirar da seleção
+                  </Button>
+                </div>
+              ) : null}
               {missing.length ? (
                 <div role="alert" className="rounded-md bg-warning-soft px-3 py-2 text-xs text-warning-fg">
                   {missing.map((m) => (
                     <p key={`${m.code}-${m.options.join()}`}>
-                      {m.code} {byCode.get(m.code)?.name ?? ""} exige um destes: {orList(m.options.map((o) => `${o} ${byCode.get(o)?.name ?? ""}`.trim()))}. Marque um deles para continuar.
+                      {m.code} {byCode.get(m.code)?.name ?? ""} exige um destes: {orList(liberated(m.options).map((o) => `${o} ${byCode.get(o)?.name ?? ""}`.trim()))}. Marque um deles para continuar.
                     </p>
                   ))}
                 </div>
@@ -291,14 +353,24 @@ function ProvisionInner({ onOpenChange, clientId, view, defaults }: { onOpenChan
                     <ul className="grid gap-1 sm:grid-cols-2">
                       {units.map((u) => {
                         const viaDep = !selected.has(u.code) && finalSet.added.has(u.code);
+                        // Travada: depende de unidade ainda não liberada no ERP. O motivo fica escrito (no iPad não há "passar o mouse").
+                        const reason = blockReasons.get(u.code) ?? null;
                         return (
-                          <li key={u.code} className="flex items-center gap-2 text-sm">
-                            <Checkbox checked={selected.has(u.code) || viaDep} disabled={viaDep} onCheckedChange={(v) => toggle(u.code, v === true)} label={`${u.code} ${u.name}`} />
-                            {viaDep ? (
-                              <Badge variant="info" size="sm">
-                                exigido por {finalSet.added.get(u.code)}
-                              </Badge>
-                            ) : null}
+                          <li key={u.code} className="text-sm">
+                            <div className="flex items-center gap-2">
+                              <Checkbox checked={selected.has(u.code) || viaDep} disabled={viaDep || (reason !== null && !selected.has(u.code))} onCheckedChange={(v) => toggle(u.code, v === true)} label={`${u.code} ${u.name}`} />
+                              {viaDep ? (
+                                <Badge variant="info" size="sm">
+                                  exigido por {finalSet.added.get(u.code)}
+                                </Badge>
+                              ) : null}
+                              {reason ? (
+                                <Badge variant="muted" size="sm">
+                                  aguarda o ERP
+                                </Badge>
+                              ) : null}
+                            </div>
+                            {reason ? <p className="ml-6 text-xs text-muted">{reason}</p> : null}
                           </li>
                         );
                       })}

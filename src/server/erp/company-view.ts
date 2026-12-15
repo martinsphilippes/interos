@@ -115,7 +115,8 @@ export interface ErpCompanyView {
   /** Criação da empresa no ERP pelo INTEROS (a mais recente), para acompanhar e retomar. */
   provisioning: ErpChangeRequest | null;
   history: ErpChangeRequest[] | null;
-  packages: { key: string; name: string; description: string; kind: string; units: string[] }[];
+  /** Pacotes de partida: `skipped` são as unidades do pacote que ficam de fora agora (não liberadas ou travadas por uma). */
+  packages: { key: string; name: string; description: string; kind: string; units: string[]; skipped: string[] }[];
 }
 
 function forScreen(change: ErpChangeRequest): ErpChangeRequest {
@@ -193,7 +194,7 @@ export async function getErpCompanyView(clientId: string, options: { withHistory
     lastError: pointer.lastError?.message ?? null,
     counts: { modules: catalogRecord.counts.modules, submodules: catalogRecord.counts.submodules, units: catalogRecord.counts.units, sellableUnits: catalogRecord.counts.sellableUnits },
   };
-  const packages = ERP_PACKAGES.map((p) => ({ key: p.key, name: p.name, description: p.description, kind: p.kind, units: packageUnits(index, p).units }));
+  const packages = ERP_PACKAGES.map((p) => ({ key: p.key, name: p.name, description: p.description, kind: p.kind, ...packageUnits(index, p) }));
 
   let record = link ? await getLicenseRecord(link.id) : null;
   const reading = link ? await readErpState(link.erpCompanyId, PAGE_READ_TIMEOUT_MS) : null;

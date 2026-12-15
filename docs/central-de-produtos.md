@@ -1063,9 +1063,30 @@ Testes: 4 de unidade em `tests/erp/erp-events.test.ts`, 2 de `latestInstant` em 
 banco em `tests/erp/erp-events.dbtest.ts`. Os 3 de banco falham sem a correção. Nos testes de banco que já existiam, a
 data do vínculo foi recuada para antes dos avisos, que têm datas fixas.
 
----
+## 24. Assistente de criação: unidade travada por dependência (15/12/2026)
 
-## 24. Planilha de cadastro de produtos (15/12/2026)
+**Problema.** Na primeira criação de empresa real (11/12), o assistente "Criar empresa no ERP" deixou marcar 12.01 Loja
+virtual, 02.09 Substituição tributária e 02.14 Configuração IBS e CBS. As três dependem da emissão de nota (04.01 NF-e
+ou 04.02 NFC-e), que o ERP de produção ainda não libera. O assistente incluía a 04.01 como dependência sem avisar, e
+só o servidor recusava, na revisão. Os pontos de partida "Depósito de bebidas e distribuidora" e "E-commerce" já
+vinham com a Loja virtual (e a 12.09 Cupons promocionais, que a exige) e falhavam do mesmo jeito.
+
+**Regra.** A mesma da aba (`unitOffer`, `src/domain/erp/areas.ts`, seção 22), para uma empresa nova, sem nada ligado:
+- unidade não liberada no ERP, ou que depende de uma não liberada (direto, em cadeia ou num grupo "basta um" sem
+  alternativa liberada), não pode entrar;
+- `offerBlockReason` escreve o motivo: "Depende de 04.01 Emissão de NF-e, ainda não liberada no ERP." No "basta um",
+  com "ou" entre as alternativas.
+
+**Onde vale.**
+- **Pontos de partida** (`packageUnits`): deixam de fora as travadas. O assistente lista o que ficou de fora e por quê;
+  a Gestão de Produtos também.
+- **Etapa 2 do assistente:** a unidade travada aparece bloqueada, com o motivo escrito embaixo (no iPad não há "passar
+  o mouse"). Uma seleção antiga com unidade travada não deixa seguir, e "Tirar da seleção" a remove.
+- **Servidor:** a conferência antes de chamar o ERP (`planLicenseChanges`) continua igual, como última barreira.
+
+Quando o ERP liberar a emissão de nota, o catálogo novo destrava tudo sozinho.
+
+## 25. Planilha de cadastro de produtos (15/12/2026)
 
 **Problema.** A equipe monta o cadastro (produtos, equipamentos, roteiros de implantação, fichas e preços dos módulos
 do ERP e pacotes) fora do sistema, numa planilha. Passar isso tela a tela é lento, e a cópia à mão erra preço, código e
@@ -1074,7 +1095,7 @@ vínculo entre os registros.
 **O que foi feito.** O modelo de planilha 1.0 e o importador em Administração › Produtos › **Importar planilha**:
 
 0. **Baixar modelo** (cabeçalho da página e passo 1 da janela): o modelo gerado na hora, com o cadastro atual ou em
-   branco (seção 24.1).
+   branco (seção 25.1).
 1. Escolher ou arrastar o .xlsx preenchido.
 2. **Prévia**, por aba: o que será criado, o que será alterado (de → para, campo a campo) e o que fica igual. Mostra os
    erros com aba, linha, coluna e campo, os avisos e as observações da equipe (colunas "Observações para o time do
@@ -1156,7 +1177,7 @@ implantação não têm evento por registro, como na tela deles.
   - cadastro vazio: grava tudo com os vínculos e o resumo;
   - a mesma planilha de novo: nada muda;
   - alteração: atualiza o produto e cria versão de preço futura. A versão no mesmo dia é recusada;
-  - modelo baixado com o cadastro atual e importado de volta: os registros gravados não mudam (seção 24.1).
+  - modelo baixado com o cadastro atual e importado de volta: os registros gravados não mudam (seção 25.1).
 
 **Limitações e próximos passos.**
 
@@ -1167,7 +1188,7 @@ implantação não têm evento por registro, como na tela deles.
   conferida como na tela, sem trava entre gravações. O botão fica travado durante a gravação, o que evita o clique
   duplo de uma mesma pessoa.
 
-### 24.1 Baixar modelo (15/12/2026)
+### 25.1 Baixar modelo (15/12/2026)
 
 **Problema.** O modelo 1.0 era um arquivo enviado à equipe. Ele desatualiza quando o catálogo do ERP muda: a
 importação avisa e recusa os módulos que saíram do catálogo, e os módulos novos nem aparecem. Além disso, vem vazio,
@@ -1255,7 +1276,7 @@ cerca de 0,4 s para gerar. A rota tem `maxDuration` de 60 s.
   - roteiro apagado;
   - modelo em branco;
   - código sugerido.
-- `tests/products/import.dbtest.ts`: a ida e volta a partir do banco (seção 24).
+- `tests/products/import.dbtest.ts`: a ida e volta a partir do banco (seção 25).
 - Conferido no LibreOffice: nenhum erro nas 4.710 fórmulas, em branco e com dados.
 - Conferido no navegador:
   - download das duas versões;
