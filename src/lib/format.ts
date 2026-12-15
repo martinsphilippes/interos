@@ -65,6 +65,20 @@ export function dateKey(value: string | Date | undefined | null): string {
   return `${z.getFullYear()}-${pad(z.getMonth() + 1)}-${pad(z.getDate())}`;
 }
 
+/**
+ * O instante mais recente, comparado pelo tempo e não pelo texto: datas de outro sistema misturam formatos (UTC com
+ * "Z", com ou sem milissegundos, ou com o fuso, "…-03:00"), e a ordem do texto erra entre eles. Ignora vazias e
+ * inválidas; devolve o texto original.
+ */
+export function latestInstant(values: readonly (string | null | undefined)[]): string | null {
+  let latest: string | null = null;
+  for (const value of values) {
+    if (!value || Number.isNaN(Date.parse(value))) continue;
+    if (latest === null || Date.parse(value) > Date.parse(latest)) latest = value;
+  }
+  return latest;
+}
+
 /** Formata uma chave AAAA-MM-DD (sem hora) sem conversão de fuso. */
 export function formatDateKey(key: string, pattern = "dd/MM/yyyy"): string {
   const [y, m, d] = key.split("-").map(Number);

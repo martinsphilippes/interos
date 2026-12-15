@@ -16,6 +16,9 @@ import "server-only";
  * - Tarefas com id fixo por chave (o mesmo pedido, ou o mesmo limite no mês, nunca vira duas tarefas).
  * - "ERP sem licença nova" chega todo dia para cada empresa sem mudança há mais de 3 dias (o INTEROS só envia quando
  *   algo muda): fica UM registro por empresa, atualizado, só informativo.
+ * - Aviso de antes do vínculo ativo (entrega atrasada de quando a empresa ainda não era deste cliente) fica registrado
+ *   como ignorado, sem histórico, tarefa nem resumo no vínculo; 5 minutos de folga para o relógio, como na assinatura.
+ * - Datas do ERP comparam pelo instante, não pelo texto (o formato pode variar: "Z", milissegundos, fuso).
  * - Respostas: 503 sem configuração ou em processamento · 413 corpo grande · 401 assinatura · 400 corpo inválido ·
  *   200 recebido (inclusive ignorado ou repetido: o ERP não reenvia) · 500 falha (o ERP repete até 12 vezes).
  */
@@ -24,7 +27,9 @@ import { COLLECTIONS, type BaseEntity, type Client, type Task, type User, type U
 import type { DepartmentKey } from "@/domain/constants";
 import { ERP_CHANGE_STATUS_LABELS, type ErpChangeRequest, type ErpEnvironment, type ErpLink } from "@/domain/erp/types";
 import {
+  atOrAfter,
   eventLicenseVersion,
+  isBeforeLink,
   limitOf,
   moduleRequestOf,
   monthOf,
@@ -39,7 +44,7 @@ import {
   type ErpInboundEvent,
   type ErpInboundStatus,
 } from "@/domain/erp/events";
-import { formatDate } from "@/lib/format";
+import { formatDate, formatDateTime } from "@/lib/format";
 import { col, getById, list, nowIso, ORG_ID, orgQuery, stripUndefined, txGetOwn, update } from "@/server/db";
 import { docdb, type Transaction } from "@/server/docdb";
 import { emitEvent } from "@/server/events";
@@ -202,7 +207,7 @@ async function recordStale(environment: ErpEnvironment, event: ErpInboundEvent, 
   const at = now.toISOString();
   const previous = await getById<ErpInboundRecord>(COLLECTIONS.erpEvents, id);
   // Nova tentativa atrasada de um aviso mais antigo não apaga o mais recente.
-  if (previous && previous.at > event.at) return { status: 200, body: { received: true, status: previous.status } };
+  if (previous && !atOrAfter(event.at, previous.at)) return { status: 200, body: { received: true, status: previous.status } };
   const record: Omit<ErpInboundRecord, "id"> = {
     organizationId: ORG_ID,
     createdAt: previous?.createdAt ?? at,
@@ -243,10 +248,10 @@ interface Outcome {
 async function noteOnLink(link: ErpLink, event: ErpInboundEvent, now: Date): Promise<void> {
   try {
     const patch: Partial<ErpLink> = {};
-    if (!link.lastEvent || event.at >= link.lastEvent.at) patch.lastEvent = { type: event.type, at: event.at, receivedAt: now.toISOString() };
+    if (!link.lastEvent || atOrAfter(event.at, link.lastEvent.at)) patch.lastEvent = { type: event.type, at: event.at, receivedAt: now.toISOString() };
     if (ERP_WARNING_EVENTS.includes(event.type)) {
-      if (!link.lastWarning || event.at >= link.lastWarning.at) patch.lastWarning = { type: event.type, at: event.at };
-    } else if (event.type === "license.applied" && link.lastWarning?.type === "license.rejected" && event.at >= link.lastWarning.at) {
+      if (!link.lastWarning || atOrAfter(event.at, link.lastWarning.at)) patch.lastWarning = { type: event.type, at: event.at };
+    } else if (event.type === "license.applied" && link.lastWarning?.type === "license.rejected" && atOrAfter(event.at, link.lastWarning.at)) {
       patch.lastWarning = null;
     }
     if (Object.keys(patch).length) await update<ErpLink>(COLLECTIONS.erpLinks, link.id, patch);
@@ -259,6 +264,11 @@ async function processEvent(environment: ErpEnvironment, event: ErpInboundEvent,
   if (!event.known) return { status: "ignorado", outcome: `Tipo "${event.type}" ainda não tratado pelo INTEROS.`, clientId: null };
   const link = await findLink(environment, event.erpCompanyId);
   if (!link) return { status: "ignorado", outcome: "Empresa do ERP sem vínculo ativo com um cliente do INTEROS.", clientId: null };
+  // Entrega atrasada de antes do vínculo: viraria pedido ou limite antigo na ficha (e no resumo) de quem não tinha a
+  // empresa. Fica só o registro, sem cliente.
+  if (isBeforeLink(event.at, link.linkedAt)) {
+    return { status: "ignorado", outcome: `Aviso de ${formatDateTime(event.at)}, anterior ao vínculo com o cliente (${formatDateTime(link.linkedAt)}): registrado sem efeito.`, clientId: null };
+  }
   await noteOnLink(link, event, now);
   const clientId = link.clientId;
   /** Linha no histórico do cliente uma vez só por evento (mesmo se o processamento for retomado). */

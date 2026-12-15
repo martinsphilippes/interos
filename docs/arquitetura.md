@@ -24,7 +24,9 @@
 - Datas: sempre strings ISO 8601 (`new Date().toISOString()`), nunca `Timestamp`. Ordenação lexicográfica funciona.
   Para mostrar ou agrupar por dia ou mês, use `formatDate` e `dateKey` de `@/lib/format` (fuso de São Paulo). Nunca
   recorte o texto, porque depois das 21h o dia em UTC já é o seguinte. Datas vindas de fora, como as do ERP, podem
-  chegar em UTC ou com fuso (`-03:00`): compare pelo tempo (`Date.parse`), não pelo texto.
+  chegar em UTC ou com fuso (`-03:00`): compare pelo tempo (`Date.parse`), não pelo texto. Para a mais recente de uma
+  lista, use `latestInstant` de `@/lib/format`; para a ordem de dois avisos do ERP, `atOrAfter` de
+  `@/domain/erp/events`.
 - Dinheiro: números em reais com centavos (ex.: `1234.5`). Formatação com `formatCurrency` de `@/lib/format`.
 - Sessão: cookie `interos_session` emitido pelo servidor (HMAC com `SESSION_COOKIE_SECRET`, 14 dias) depois que o
   Supabase Auth confirma a identidade em `/api/auth/session`. `requireUser()` em toda página/ação. Revogação:

@@ -1,9 +1,10 @@
 /**
  * Leitura dos eventos ERP → INTEROS (módulo puro): envelope válido e inválido, tipo novo aceito (registrado e ignorado),
  * e os dados de cada tipo no formato que o ERP manda hoje (transição com `{ module, action }`, limite com e sem bloqueio).
+ * Também o aviso de antes do vínculo (com a folga de relógio) e a comparação de datas pelo instante, não pelo texto.
  */
 import { describe, expect, it } from "vitest";
-import { companyStateLabel, eventLicenseVersion, limitOf, moduleRequestOf, monthOf, parseErpEvent, rejectedItemsOf, transitionChangeMap, transitionChangesOf, transitionCompanyNoticeOf, transitionDescription, transitionUnitsOf } from "@/domain/erp/events";
+import { atOrAfter, companyStateLabel, ERP_EVENT_CLOCK_SKEW_MS, eventLicenseVersion, isBeforeLink, limitOf, moduleRequestOf, monthOf, parseErpEvent, rejectedItemsOf, transitionChangeMap, transitionChangesOf, transitionCompanyNoticeOf, transitionDescription, transitionUnitsOf } from "@/domain/erp/events";
 
 const envelope = (over: Record<string, unknown> = {}) => ({ type: "license.applied", companyId: "emp_123", at: "2026-11-27T12:00:00.000Z", data: { licenseVersion: 3 }, eventId: "license.applied:emp_123:2026-11-27T12:00:00.000Z", ...over });
 
@@ -118,5 +119,35 @@ describe("dados de cada tipo", () => {
     expect(companyStateLabel("suspended")).toBe("suspensa");
     expect(companyStateLabel("novo_estado")).toBe("novo_estado");
     expect(companyStateLabel(null)).toBeNull();
+  });
+});
+
+describe("aviso de antes do vínculo", () => {
+  const linkedAt = "2026-12-10T12:00:00.000Z";
+
+  it("mais de 5 minutos antes do vínculo é anterior; dentro da folga de relógio, ou depois, é do vínculo", () => {
+    expect(ERP_EVENT_CLOCK_SKEW_MS).toBe(5 * 60_000);
+    expect(isBeforeLink("2026-12-10T11:00:00.000Z", linkedAt)).toBe(true);
+    expect(isBeforeLink("2026-12-10T11:54:59.999Z", linkedAt)).toBe(true);
+    expect(isBeforeLink("2026-12-10T11:55:00.000Z", linkedAt)).toBe(false);
+    expect(isBeforeLink("2026-12-10T12:00:01.000Z", linkedAt)).toBe(false);
+  });
+
+  it("compara pelo instante, não pelo texto: 09:30 em Brasília é 12:30 UTC, depois do vínculo", () => {
+    expect(isBeforeLink("2026-12-10T09:30:00-03:00", linkedAt)).toBe(false);
+    expect(isBeforeLink("2026-12-10T08:00:00-03:00", linkedAt)).toBe(true);
+  });
+
+  it("vínculo sem data válida: o aviso segue normalmente", () => {
+    expect(isBeforeLink("2026-12-10T11:00:00.000Z", "")).toBe(false);
+  });
+});
+
+describe("ordem das datas do ERP", () => {
+  it("pelo instante: com e sem milissegundos, UTC e fuso de Brasília", () => {
+    // pelo texto, "…00Z" viria depois de "…00.500Z" ("Z" > "."), e "09:30-03:00" antes de "12:00Z"
+    expect(atOrAfter("2026-12-10T12:00:00Z", "2026-12-10T12:00:00.500Z")).toBe(false);
+    expect(atOrAfter("2026-12-10T12:00:00Z", "2026-12-10T12:00:00.000Z")).toBe(true);
+    expect(atOrAfter("2026-12-10T09:30:00-03:00", "2026-12-10T12:00:00.000Z")).toBe(true);
   });
 });
