@@ -7,7 +7,7 @@
  * Módulo puro: valores em centavos/milésimos/pontos-base como o ERP manda; a tela formata.
  */
 
-import { formatDate } from "@/lib/format";
+import { formatDate, latestInstant } from "@/lib/format";
 
 export type TowerBlockKey = "vendas" | "pdv" | "devolucoes" | "estoque" | "compras" | "financeiro" | "fiscal" | "comercioDigital";
 
@@ -165,19 +165,6 @@ function indicatorsOf(key: TowerBlockKey, block: unknown): { indicators: TowerIn
       };
     }
   }
-}
-
-/**
- * O instante mais recente, comparado pelo tempo e não pelo texto: o ERP manda datas em UTC ("…Z") ou com o fuso do
- * retrato ("…-03:00"), e a ordem do texto erra entre os dois formatos.
- */
-function latestInstant(values: readonly (string | null)[]): string | null {
-  let latest: string | null = null;
-  for (const value of values) {
-    if (!value || Number.isNaN(Date.parse(value))) continue;
-    if (latest === null || Date.parse(value) > Date.parse(latest)) latest = value;
-  }
-  return latest;
 }
 
 /**

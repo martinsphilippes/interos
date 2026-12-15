@@ -486,7 +486,10 @@ novas tentativas. O INTEROS passou a recebê-los em `POST /api/webhooks/erp`:
    503 (o ERP tenta depois); interrompida há mais de 2 minutos é retomada sem repetir a linha do histórico.
 3. Tarefa com id fixo por chave (pedido, ou limite + mês): duas entregas ao mesmo tempo não criam duas tarefas.
 4. Empresa sem vínculo ativo no ambiente configurado: 200 e "ignorado".
-5. Respostas: 503 sem configuração ou em andamento · 413 corpo acima de 64 KB · 401 assinatura (com o motivo:
+5. Aviso de antes do vínculo ativo: 200 e "ignorado", sem cliente, linha no histórico, tarefa ou resumo no vínculo (seção
+   23.3). É entrega atrasada de quando a empresa ainda não era deste cliente. Folga de 5 minutos para a diferença de
+   relógio, a mesma da assinatura. As datas do ERP são comparadas pelo instante, não pelo texto.
+6. Respostas: 503 sem configuração ou em andamento · 413 corpo acima de 64 KB · 401 assinatura (com o motivo:
    `missing`, `malformed`, `expired`, `mismatch`) · 400 corpo inválido · 200 recebido · 500 falha inesperada (o ERP
    repete). 4xx faz o ERP desistir daquele aviso; 5xx faz repetir.
 
@@ -497,13 +500,15 @@ novidade e os 20 avisos mais recentes com situação e resultado.
 **Ligar.** Ver passo 7 da seção 13. Sem o segredo, nada muda: a rotina de 5 minutos continua confirmando as alterações
 (pedidos de módulo e limites só chegam com os avisos ligados).
 
-**Testes.** 12 de unidade (envelope e dados de cada tipo, no formato que o ERP manda hoje, inclusive a transição só
-com aviso do D+1, do D+2 e do D+9 da rodada final) e 17 de banco pela mesma
+**Testes.** 16 de unidade (envelope e dados de cada tipo, no formato que o ERP manda hoje, inclusive a transição só
+com aviso do D+1, do D+2 e do D+9 da rodada final; aviso de antes do vínculo, com a folga de relógio; ordem das datas
+pelo instante) e 21 de banco pela mesma
 função do webhook: assinatura (ausente, malformada, outro segredo, vencida, corpo alterado), corpo grande e inválido,
 tipo novo, empresa sem vínculo, pedido com tarefa e aviso ao comercial, entrega repetida e simultânea, limite uma vez
-por mês, cliente sem comercial, documentos fiscais, transição no formato do ERP, transição só com aviso, resposta
-perdida concluída pelo aviso sem reenvio, aviso de alteração já concluída, retomada depois de queda e aviso diário em
-um registro por empresa.
+por mês, cliente sem comercial, documentos fiscais, aviso à noite em São Paulo, transição no formato do ERP, transição
+só com aviso, resposta perdida concluída pelo aviso sem reenvio, aviso de alteração já concluída, retomada depois de
+queda, aviso diário em um registro por empresa, resumo no vínculo, aviso de antes do vínculo (fora e dentro da folga)
+e datas em formatos diferentes.
 
 **Pedidos ao time do ERP (atendidos em 27/11).** Os avisos estão configurados na homologação e chegam na hora (seção
 12.1). O `sync.stale` passou a contar desde a última confirmação, e as mudanças de `license.transition` trazem o código
@@ -1034,6 +1039,29 @@ O ERP manda instantes em UTC. Recortar o texto (`slice(0, 10)`) dava o dia segui
 
 Testes em `tests/erp/status-tower.test.ts`, `tests/erp/erp-events.test.ts` e `tests/erp/erp-events.dbtest.ts`. Os
 quatro testes novos falham sem a correção.
+
+### 23.3 Aviso do ERP de antes do vínculo (PR #113)
+
+Recomendação do ERP de 12/12, deixada fora da versão da rodada. Quando o INTEROS não responde, o ERP repete o aviso
+por horas (até 12 tentativas). Uma entrega atrasada de quando a empresa ainda não era deste cliente (antes de vincular,
+ou num vínculo anterior já encerrado) virava linha no histórico, tarefa comercial e "último aviso" em Empresas ERP de
+quem não tinha a empresa.
+
+Agora o aviso com data mais de 5 minutos anterior ao vínculo ativo fica registrado como "ignorado", sem cliente, com o
+resultado "Aviso de …, anterior ao vínculo com o cliente (…): registrado sem efeito." A folga de 5 minutos, a mesma da
+assinatura, cobre a diferença de relógio entre os dois sistemas e a criação pelo INTEROS, em que o vínculo é gravado
+segundos depois de o ERP criar a empresa. Um cliente desvinculado e vinculado de novo também deixa de receber as
+entregas atrasadas do vínculo anterior: ficam registradas, sem efeito. O aviso diário "ERP sem licença nova" não muda,
+porque já é só informativo.
+
+Na mesma mudança, as datas do ERP passaram a ser comparadas pelo instante, não pelo texto (regra de "Datas" em
+`docs/arquitetura.md`): o último evento e o último aviso guardados no vínculo, que Empresas ERP mostra, e o aviso
+diário mais recente. Pelo texto, "…09:30-03:00" (12:30 UTC) vinha antes de "…12:00Z", e "…12:00:00Z" depois de
+"…12:00:00.500Z". O `latestInstant` da Torre foi para `src/lib/format.ts`, para servir a outras telas.
+
+Testes: 4 de unidade em `tests/erp/erp-events.test.ts`, 2 de `latestInstant` em `tests/lib/format.test.ts` e 3 de
+banco em `tests/erp/erp-events.dbtest.ts`. Os 3 de banco falham sem a correção. Nos testes de banco que já existiam, a
+data do vínculo foi recuada para antes dos avisos, que têm datas fixas.
 
 ## 24. Assistente de criação: unidade travada por dependência (15/12/2026)
 

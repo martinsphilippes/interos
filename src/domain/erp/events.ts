@@ -67,7 +67,29 @@ export function parseErpEvent(raw: unknown): { ok: true; event: ErpInboundEvent 
   return { ok: true, event: { type, known: (ERP_EVENT_TYPES as readonly string[]).includes(type), erpCompanyId: companyId, at, eventId, data: isRecord(data) ? data : {} } };
 }
 
-const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
+/** `a` é do mesmo instante que `b` ou depois. Datas do ERP comparam pelo tempo, não pelo texto ("Z", milissegundos, fuso). */
+export function atOrAfter(a: string, b: string): boolean {
+  return Date.parse(a) >= Date.parse(b);
+}
+
+/**
+ * Folga para a diferença de relógio entre o ERP e o INTEROS, a mesma da assinatura (±5 min): na criação pelo INTEROS,
+ * o vínculo é gravado segundos depois de o ERP criar a empresa, e o primeiro aviso pode vir carimbado antes disso.
+ */
+export const ERP_EVENT_CLOCK_SKEW_MS = 5 * 60_000;
+
+/**
+ * Aviso de antes do vínculo ativo: entrega atrasada (o ERP repete por horas) de quando a empresa ainda não era deste
+ * cliente, antes de vincular ou num vínculo anterior, já encerrado. Vínculo sem data válida: o aviso segue normalmente.
+ */
+export function isBeforeLink(eventAt: string, linkedAt: string): boolean {
+  const at = Date.parse(eventAt);
+  const linked = Date.parse(linkedAt);
+  if (Number.isNaN(at) || Number.isNaN(linked)) return false;
+  return at < linked - ERP_EVENT_CLOCK_SKEW_MS;
+}
+
+const num =(v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
 const text = (v: unknown): string | null => (typeof v === "string" && v.trim() ? v.trim() : null);
 
 /** Versão da licença citada pelo evento (aplicada/recusada/transição). */
