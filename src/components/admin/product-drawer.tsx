@@ -43,6 +43,7 @@ export function ProductDrawer({ state, product, templates, onClose, readOnly = f
 }
 
 interface FormState {
+  code: string;
   name: string;
   category: ProductCategory;
   description: string;
@@ -69,6 +70,7 @@ interface FormState {
 
 function toForm(product: Product | null): FormState {
   return {
+    code: product?.code ?? "",
     name: product?.name ?? "",
     category: product?.category ?? "erp",
     description: product?.description ?? "",
@@ -112,6 +114,7 @@ function ProductForm({ product, templates, onClose, readOnly }: { product: Produ
     let input: CreateProductInput;
     try {
       input = {
+        code: form.code || undefined,
         name: form.name,
         category: form.category,
         description: form.description || undefined,
@@ -164,8 +167,11 @@ function ProductForm({ product, templates, onClose, readOnly }: { product: Produ
         <fieldset disabled={readOnly} className="contents">
         <section className="flex flex-col gap-4">
           <div className="grid gap-4 sm:grid-cols-2">
-            <FormField label="Nome" htmlFor="pd-name" required className="sm:col-span-2">
+            <FormField label="Nome" htmlFor="pd-name" required>
               <Input id="pd-name" autoFocus={!product} value={form.name} onChange={(e) => set("name", e.target.value)} required minLength={2} maxLength={120} placeholder="Ex.: ERP Intersys" />
+            </FormField>
+            <FormField label="Código" htmlFor="pd-code" hint="Curto, único e sem espaços. Liga a planilha de cadastro ao produto.">
+              <Input id="pd-code" value={form.code} onChange={(e) => set("code", e.target.value.replace(/\s/g, "").toUpperCase())} maxLength={30} placeholder="Ex.: ERP-WEB" className="uppercase" />
             </FormField>
             <FormField label="Categoria" htmlFor="pd-category" required>
               <Select id="pd-category" value={form.category} onChange={(e) => set("category", e.target.value as ProductCategory)}>

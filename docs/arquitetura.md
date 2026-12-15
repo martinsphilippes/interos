@@ -103,7 +103,10 @@ export async function createTask(input: unknown): Promise<ActionResult<{ id: str
 }
 ```
 - `ActionResult<T> = { ok: true; data: T } | { ok: false; error: string }` (em `src/domain/types.ts`).
-- Ações recebem objetos simples (não FormData) e são chamadas de Client Components com `useTransition`.
+- Ações recebem objetos simples (não FormData) e são chamadas de Client Components com `useTransition`. Exceção: as
+  que recebem arquivo (certificado do Bradesco, planilha de cadastro de produtos) usam FormData e conferem tamanho e
+  tipo no servidor; o corpo das Server Actions vai até 2 MB (`experimental.serverActions.bodySizeLimit` em
+  `next.config.ts`). Arquivo maior vai por rota de API em partes, como os documentos do cliente.
 - Toda mutação relevante emite um evento (`emitEvent`) — o evento alimenta timeline, notificações, SLA e KPIs.
   Não coloque regra de negócio dentro de componentes.
 
@@ -1681,6 +1684,21 @@ Camada comercial por cima do catálogo do ERP (fases 7 e 8 da Central de Produto
   simula).
 - **Auditoria.** Eventos `product_module.updated`, `product_price.created/cancelled`, `product_package.created/updated`
   e `product_package.version_created/version_cancelled`, com o antes e o depois em `payload.changes`.
+- **Importação da planilha de cadastro** (`src/server/products/import/*`, `import-actions.ts`, botão "Importar
+  planilha" na aba Produtos; regras de negócio em `docs/central-de-produtos.md`, seção 24). As etapas:
+  - `workbook.ts` confere o zip e lê só as abas e faixas do modelo, com valores simples (resultado da fórmula, texto do
+    link).
+  - `parse.ts` valida as células por posição, com o cabeçalho conferido (`layout.ts`, modelo 1.0).
+  - `plan.ts` compara com o cadastro (`state.ts`) e monta o plano por registro: criar, alterar com de → para, ou sem
+    mudança. Também confere as permissões de cada gravação e calcula a impressão digital (`planDigest`).
+  - `apply.ts` grava pelos mesmos serviços das telas: `createCatalogProduct`/`updateCatalogProduct`
+    (`src/server/admin/product-service.ts`), `saveProductFiscal`, `saveTemplate`, `saveStockItem` e os de
+    `src/server/products/service.ts`. Emite também o resumo `product_import.applied`.
+
+  Sem estado entre prévia e gravação: a gravação reenvia o arquivo e o servidor recalcula o plano. A gravação só
+  acontece se a impressão digital for igual à da prévia. Não há transação única: a idempotência (casa por código, SKU
+  e nome) torna a reimportação o caminho de recuperação. Chave `admin.produtos.importar` (sensível); cada gravação
+  exige também a chave da tela correspondente (`checkedIn` no catálogo). A página tem `maxDuration` de 300 s.
 
 ## Qualidade
 - `npm run lint && npm run typecheck && npm test && npm run check:access && npm run build` devem passar antes de considerar uma entrega pronta.

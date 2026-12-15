@@ -1062,3 +1062,108 @@ diário mais recente. Pelo texto, "…09:30-03:00" (12:30 UTC) vinha antes de "�
 Testes: 4 de unidade em `tests/erp/erp-events.test.ts`, 2 de `latestInstant` em `tests/lib/format.test.ts` e 3 de
 banco em `tests/erp/erp-events.dbtest.ts`. Os 3 de banco falham sem a correção. Nos testes de banco que já existiam, a
 data do vínculo foi recuada para antes dos avisos, que têm datas fixas.
+
+---
+
+## 24. Planilha de cadastro de produtos (15/12/2026)
+
+**Problema.** A equipe monta o cadastro (produtos, equipamentos, roteiros de implantação, fichas e preços dos módulos
+do ERP e pacotes) fora do sistema, numa planilha. Passar isso tela a tela é lento, e a cópia à mão erra preço, código e
+vínculo entre os registros.
+
+**O que foi feito.** O modelo de planilha 1.0 (gerado do catálogo do ERP 2.0.0) e o importador em Administração ›
+Produtos › **Importar planilha**:
+
+1. Escolher ou arrastar o .xlsx preenchido.
+2. **Prévia**, por aba: o que será criado, o que será alterado (de → para, campo a campo) e o que fica igual. Mostra os
+   erros com aba, linha, coluna e campo, os avisos e as observações da equipe (colunas "Observações para o time do
+   INTEROS").
+3. **Gravar N registros**, só com a prévia sem erros. O relatório final traz os criados, os alterados, os sem mudança e
+   as falhas.
+
+| Aba | O que grava | Como encontra o registro que já existe |
+| --- | --- | --- |
+| Produtos | Produto do catálogo (com o campo novo **Código**) e perfil fiscal | Pelo código. Produto sem código no INTEROS é encontrado pelo nome e recebe o código |
+| Equipamentos | Item de estoque e vínculo com o produto (unidades por produto vendido) | Pelo SKU. Item sem SKU no INTEROS é encontrado pelo nome e recebe o SKU |
+| Implantação | Roteiro de implantação: tarefas e checklist por fase. O prazo total é o maior prazo dos produtos que usam o roteiro | Pelo nome |
+| Módulos ERP | Ficha comercial e versão de preço | Pelo código da unidade comercial |
+| Pacotes ERP | Pacote, versão, situação e venda pelo Portal do Contador | Pelo nome, sem diferença de acento e maiúsculas |
+
+**Regras de negócio.**
+
+1. A planilha manda no que ela traz. O que vier preenchido substitui o valor atual, e campo opcional vazio fica vazio. A
+   prévia mostra cada de → para antes de gravar. Registro que não está na planilha não é tocado: a importação nunca
+   apaga nem desativa sozinha. Para desativar um produto, responda Não em "Ativo?".
+2. Preço igual ao vigente não cria versão. Preço diferente cria versão a partir da data em "Preço vale a partir de";
+   vazia, vale de hoje. As regras de versão são as da seção 16: nada no passado e nada no mesmo dia de uma versão que já
+   existe. Para corrigir um preço gravado hoje, cancele a versão de hoje na ficha do módulo ou do pacote e importe de
+   novo.
+3. Importar a mesma planilha de novo não muda nada. Uma gravação interrompida se completa importando o mesmo arquivo,
+   sem duplicar.
+4. Conflito é erro, nunca palpite. São erros:
+   - código ou nome repetido na planilha;
+   - nome igual ao de um produto do INTEROS com outro código;
+   - equipamento com outro SKU;
+   - produto, roteiro ou módulo que não existe;
+   - módulo fora do catálogo do ERP em uso;
+   - módulo à venda que o ERP ainda não vende, ou sem preço;
+   - pacote à venda sem versão;
+   - mudar "Controla nº de série?" de item com saldo ou reserva.
+5. As colunas F a K de Pacotes ERP vêm com os pacotes de partida e sem preço. Preencha a mensalidade ou responda Não em
+   "Usar este pacote?".
+
+**Prévia e gravação sem estado no servidor.** A prévia devolve uma impressão digital do plano: hash do arquivo, dia e
+o que será gravado. Na gravação, a tela reenvia o arquivo e o servidor lê tudo de novo e recalcula o plano com o
+cadastro do momento. Só grava se a impressão for a mesma da prévia. Se alguém alterou um registro ou o dia virou, a
+resposta é "gere a prévia de novo". Cada registro passa pelo mesmo serviço da tela correspondente, com as mesmas regras
+e a mesma auditoria. Não há transação única: uma falha entra no relatório e o resto segue. A ordem de gravação é
+roteiros, produtos, equipamentos, módulos e pacotes, para que cada registro encontre aquele de que depende.
+
+**Papéis e permissões.** O botão e as duas ações (prévia e gravação) exigem `admin.produtos.importar` (sensível; padrão:
+administrador). Cada gravação exige também a permissão da tela correspondente. Sem ela, a linha vira erro na prévia,
+com o nome da permissão que falta:
+
+- roteiros: `implantacao.checklists.criar` / `.editar`;
+- produtos: `admin.produtos.criar` / `.editar` / `.ativar`;
+- perfil fiscal: `financeiro.faturamento.configuracao.editar`;
+- equipamentos: `operacao.estoque.itens.editar`;
+- módulos: `admin.produtos.modulos.editar` (ficha) e `.precificar` (preço);
+- pacotes: `admin.produtos.pacotes.editar`.
+
+**Segurança.**
+
+- Só .xlsx de até 1,5 MB, conferido na tela e no servidor. O corpo das Server Actions passou de 1 MB para 2 MB.
+- O zip é conferido antes de abrir:
+  - recusa .xls antigo, arquivo com senha e zip64;
+  - aceita até 500 entradas e 40 MB descompactados;
+  - cada entrada é descompactada de verdade e o tamanho é conferido (protege contra arquivo-bomba com cabeçalho falso).
+- Só as abas e faixas de linhas do modelo são lidas.
+- Fórmula vale pelo resultado. Os cabeçalhos são conferidos: coluna movida ou renomeada vira erro que aponta a coluna,
+  em vez de gravar o dado no campo errado.
+- Os textos têm limite de tamanho, e a página tem tempo máximo de 300 s.
+
+**Auditoria.** Cada registro gera o evento da sua tela: `product.updated`, `fiscal.product_updated`,
+`stock.item_created`/`updated`, `product_module.updated`, `product_price.created` e `product_package.*`. A importação
+gera também o resumo `product_import.applied`, com arquivo, hash, autor, contagens por aba e falhas. Os roteiros de
+implantação não têm evento por registro, como na tela deles.
+
+**Testes.**
+
+- `tests/products/import.test.ts`, 25 testes sem banco: células, conferência do zip, leitura real com ExcelJS,
+  estrutura, produtos, roteiros, equipamentos, módulos, pacotes, permissões e impressão digital.
+- `tests/products/import.dbtest.ts`, 3 testes de banco:
+  - cadastro vazio: grava tudo com os vínculos e o resumo;
+  - a mesma planilha de novo: nada muda;
+  - alteração: atualiza o produto e cria versão de preço futura. A versão no mesmo dia é recusada.
+
+**Limitações e próximos passos.**
+
+- O modelo é o arquivo 1.0 enviado à equipe. O próximo passo é um "Baixar modelo" gerado do catálogo em uso, com os
+  módulos e pacotes de partida atuais e os cadastros já existentes preenchidos. Isso evita modelo desatualizado e faz
+  da planilha também o caminho de atualização em massa.
+- Não há desfazer. A correção é uma nova importação ou o ajuste na tela, e o relatório e os eventos dizem o que foi
+  gravado.
+- Os roteiros de implantação não têm auditoria por registro.
+- Duas pessoas gravando o mesmo arquivo no mesmo instante podem criar em dobro um produto novo. A unicidade do código é
+  conferida como na tela, sem trava entre gravações. O botão fica travado durante a gravação, o que evita o clique
+  duplo de uma mesma pessoa.

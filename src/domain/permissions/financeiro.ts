@@ -785,6 +785,7 @@ export const FINANCEIRO = {
           verb: "editar",
           rule: { any: [{ role: ["admin", "diretoria"] }, { managerOf: "financeiro" }] },
           guards: ["src/server/finance/invoice-actions.ts#saveFiscalSettingsAction", "src/server/finance/invoice-actions.ts#saveProductFiscalAction"],
+          checkedIn: ["src/server/products/import-actions.ts#previewProductImportAction?a planilha grava o perfil fiscal de produtos", "src/server/products/import-actions.ts#applyProductImportAction?a planilha grava o perfil fiscal de produtos"],
           sensitive: true,
         },
       ],

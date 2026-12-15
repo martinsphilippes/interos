@@ -9,7 +9,8 @@ import { z } from "zod";
 import { can, failAction, PermissionError, requirePermission } from "@/server/auth/session";
 import { BusinessError } from "@/server/auth/error-classes";
 import type { ActionResult, CurrentUser, UserRef } from "@/domain/types";
-import { FISCAL_REGIMES, INVOICE_RULES, PRODUCT_FISCAL_NATURES } from "@/domain/fiscal";
+import { FISCAL_REGIMES, INVOICE_RULES } from "@/domain/fiscal";
+import { productFiscalProfileSchema } from "./schemas";
 import { assertBillingAccess } from "./access";
 import {
   cancelInvoice,
@@ -227,27 +228,7 @@ export async function saveFiscalSettingsAction(input: unknown): Promise<ActionRe
   }
 }
 
-const productFiscalSchema = z.object({
-  productId: id("Produto"),
-  nature: z.enum(PRODUCT_FISCAL_NATURES, {
-    message: "Escolha a natureza do produto",
-  }),
-  serviceCode: optText(20),
-  issRate: optRate,
-  ncm: z
-    .string()
-    .trim()
-    .optional()
-    .transform((v) => v?.replace(/\D/g, "") || undefined)
-    .refine((v) => !v || /^\d{8}$/.test(v), "NCM deve ter 8 dígitos"),
-  cfop: z
-    .string()
-    .trim()
-    .optional()
-    .transform((v) => v?.replace(/\D/g, "") || undefined)
-    .refine((v) => !v || /^\d{4}$/.test(v), "CFOP deve ter 4 dígitos"),
-  invoiceDescription: optText(200),
-});
+const productFiscalSchema = productFiscalProfileSchema.extend({ productId: id("Produto") });
 
 export async function saveProductFiscalAction(input: unknown): Promise<ActionResult> {
   try {
