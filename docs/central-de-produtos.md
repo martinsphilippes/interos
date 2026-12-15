@@ -297,8 +297,33 @@ importada (`44f9c5c62d1d41c2`).
   2.0.0 por `scripts/catalog-reference.ts`. Nada muda na tela (as mesmas 62 unidades vendáveis e os mesmos pacotes de
   partida), mas a cópia passa a ter o conteúdo validado; `tests/products/catalog-reference.test.ts` barra cópia de
   proposta ou incompleta.
-- **Rodada final** (passos 4 e 5 do ERP): precisa de um INTEROS ligado à homologação do ERP sem tocar na produção, que
-  já tem empresa vinculada (decisão pendente, seção 14).
+- **Rodada final** (passos 4 e 5 do ERP): feita numa instância própria do INTEROS, ligada à homologação do ERP sem
+  tocar na produção (seção 12.3).
+
+### 12.3 Rodada final com instância de homologação própria (12 a 14/12/2026)
+
+Decisão da seção 14: em vez de ligar a produção ao ERP de homologação, a rodada final usou uma instância própria do
+INTEROS, com banco e publicação separados.
+
+| Onde | O quê |
+| --- | --- |
+| Supabase | Projeto `interos-hml` (`ykbnpmtxqxrzsgymwfco`, `sa-east-1`, criado em 12/12), com as migrations do repositório, a organização e os usuários de teste. |
+| Vercel | Projeto `interos-hml`, com `ERP_INTERCERT_AMBIENTE=homologacao` e as variáveis do ERP de homologação só nele. A publicação ficou congelada contra a `main`: os commits da `main` mostram "Vercel – interos-hml" com falha (publicação bloqueada), o que é esperado. |
+| Catálogo | `2.0.0` importado em 12/12, 06:46 UTC, no registro `homologacao__2.0.0__5b7ca8490b12418b`. A produção tem o `producao__2.0.0__5b7ca8490b12418b` (12/12, 02:43 UTC): mesmo conteúdo e mesma versão nos dois ambientes. |
+
+Roteiro: dia D em 13/12, conferência D+1 em 14/12 e, com o relógio simulado do ERP, D+2 e D+9. No D+2 o 10.17 ficou
+"Em carência" com o aviso "Teste vencido em 13/12/2026: carência até 20/12/2026.". No D+9 ficou "Desativado" com o
+aviso "Teste encerrado sem contratação.". O histórico de licença deu "Tudo confere", com 6 de 6 versões e 3
+transições com aviso. O titular deu o aceite em 14/12/2026, às 16:29. A produção do INTEROS foi publicada antes
+(PR #110), e a do ERP em seguida (PR #22 do ERP).
+
+Depois do aceite a instância foi desmontada: publicação pausada na Vercel, segredos esvaziados e login do
+`interos_app` desligado no banco (`NOLOGIN`). O projeto do Supabase continua ativo e custa cerca de US$ 10 por mês.
+Em organização com plano pago ele não pode ser pausado, e apagar é definitivo. A recomendação é mantê-lo até a
+próxima rodada com o ERP (Acesso ao ERP) e apagá-lo depois dela. A decisão é do titular.
+
+Para religar: `alter role interos_app with login password '<nova>'` no SQL Editor do `interos-hml`; os segredos
+colados direto na Vercel por quem tem acesso a eles; e a publicação retomada.
 
 ---
 
@@ -355,12 +380,8 @@ importada (`44f9c5c62d1d41c2`).
 - O catálogo v2 do ERP unificado traz `companyKinds` por unidade; o INTEROS já lê o campo.
 - ~~Pendências do ERP: validação do catálogo v2 pelo titular e credenciais de produção, sem lista de empresas~~:
   resolvidas (catálogo `2.0.0` em 11/12, seção 12.2; credenciais de produção em uso desde 01/12, seção 21).
-- **Homologação sem ambiente** (decisão pendente): desde 01/12 o INTEROS só tem a produção, ligada ao ERP de produção e
-  com empresa vinculada desde 11/12. A rodada final da homologação do ERP (os quatro cenários e a conferência do
-  histórico de licença, seção 12.1) precisa de um INTEROS ligado à homologação do ERP: um ambiente de homologação
-  próprio (outro projeto no Supabase, com as variáveis do ERP de homologação só nele) ou um build local, como em 26/11
-  (seção 12). Voltar a produção para a homologação do ERP, mesmo por algumas horas, não é opção: vínculos e alterações
-  são separados por ambiente, então a empresa vinculada ficaria sem o ERP enquanto durasse a troca.
+- ~~**Homologação sem ambiente**~~: resolvido em 12/12/2026 com a instância `interos-hml` (seção 12.3), desmontada
+  depois do aceite e pronta para ser religada na próxima rodada.
 - **Agendador de 5 minutos não instalado** (conferido em 12/12/2026): o projeto do Supabase de produção não tem
   `pg_cron` nem `pg_net`, nem o registro de execução do agendador (`central_agendador`), e a rotina diária da Vercel
   (`/api/cron/sweep`) não roda o passo do ERP. Sem ele, o catálogo só é conferido ao abrir a aba Módulos ERP (depois de
@@ -984,3 +1005,32 @@ ficha do cliente com e sem a seção Financeiro) e `tests/clients/overview-model
 - Teste sem cobrança; no fim, o ERP desliga e o INTEROS cria tarefa para o vendedor.
 
 Pré-requisitos: preços das unidades em Administração › Produtos e contrato do cliente.
+
+## 23. Depois da homologação (14/12/2026)
+
+### 23.1 Melhorias do ERP compatíveis (PR #23 do ERP)
+
+O ERP passou a usar os nomes do catálogo 2.0.0 nos textos de impactos, avisos e recusas. Também passou a mandar o
+`nextTransitionAt` sempre em UTC com milissegundos e a esperar até 2 s por uma transição em andamento antes de responder
+uma leitura. Nada muda no INTEROS:
+
+- impactos são lidos pelas marcações (`blockers`, `obligations`, `policy`, `cascadedFrom`, `integrationsAffected`) e
+  recusas pelo código (`dependency_missing`, `kind_not_supported`), nunca pelo texto;
+- o `nextTransitionAt` só é exibido, no dia de São Paulo;
+- o tempo-limite das leituras é 25 s.
+
+O ERP publicou em 14/12, às 21:59 UTC. A primeira leitura do INTEROS depois disso (15/12, 00:05 UTC) voltou toda com
+200.
+
+### 23.2 Datas do ERP no dia de São Paulo (PR #111)
+
+O ERP manda instantes em UTC. Recortar o texto (`slice(0, 10)`) dava o dia seguinte para o que acontece depois das
+21h em Brasília. A correção, com `formatDate` e `dateKey` de `src/lib/format.ts`, cobre:
+
+- a Torre: "Desligado em …" e o período de "Ver os 30 dias antes de …". A desativação mais recente de um bloco passa
+  a ser escolhida pelo tempo, e não pela ordem do texto, porque UTC e o fuso do retrato se misturam;
+- as tarefas de pedido de módulo e de limite: "O ERP avisou em …";
+- o mês da tarefa de limite (`monthOf`), que evita repetir a tarefa no mesmo mês.
+
+Testes em `tests/erp/status-tower.test.ts`, `tests/erp/erp-events.test.ts` e `tests/erp/erp-events.dbtest.ts`. Os
+quatro testes novos falham sem a correção.

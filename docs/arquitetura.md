@@ -10,9 +10,21 @@
   (`id text`, `data jsonb`), que **não** é exposto pela Data API; RLS ligado com política só para `interos_app`.
   `src/server/docdb.ts` reproduz a API do Firestore Admin (doc/set/update/where/runTransaction/FieldValue), então os
   serviços não mudaram. Schema em `supabase/migrations/`.
+- Produção, banco (14/12/2026): a `DATABASE_URL` da Vercel usa `interos_app.<ref>` pelo pooler (porta 6543) desde a
+  publicação de 14/12, 17:36 (Brasília). Antes usava o `postgres`, cuja senha foi trocada em seguida. Consequências:
+  - o **Instant Rollback** só serve para publicações a partir de 14/12, 17:36: as anteriores têm a URL antiga e não
+    acessam o banco;
+  - o segredo `DATABASE_URL` do GitHub, usado só pelo fluxo "Preparar produção" (que apaga e recria o banco), ficou
+    com a senha antiga e não conecta, de propósito. O CI usa Postgres local e não depende dele;
+  - no Supabase, a migration base aparece em 7 partes (`interos_docstore_1_base` a `interos_docstore_8_auth_list`),
+    porque foi aplicada assim em 10/2026. As outras 20 casam com os arquivos pelo nome, e a versão registrada é a hora
+    da aplicação, não o prefixo do arquivo. Por isso a produção lista 27 migrations para 21 arquivos.
 - Login: Supabase Auth (e-mail/senha; Microsoft via provedor `azure`). O cliente do Supabase no navegador
   (`src/lib/supabase/client.ts`) é usado **só** para autenticar; nenhum dado é lido do navegador.
 - Datas: sempre strings ISO 8601 (`new Date().toISOString()`), nunca `Timestamp`. Ordenação lexicográfica funciona.
+  Para mostrar ou agrupar por dia ou mês, use `formatDate` e `dateKey` de `@/lib/format` (fuso de São Paulo). Nunca
+  recorte o texto, porque depois das 21h o dia em UTC já é o seguinte. Datas vindas de fora, como as do ERP, podem
+  chegar em UTC ou com fuso (`-03:00`): compare pelo tempo (`Date.parse`), não pelo texto.
 - Dinheiro: números em reais com centavos (ex.: `1234.5`). Formatação com `formatCurrency` de `@/lib/format`.
 - Sessão: cookie `interos_session` emitido pelo servidor (HMAC com `SESSION_COOKIE_SECRET`, 14 dias) depois que o
   Supabase Auth confirma a identidade em `/api/auth/session`. `requireUser()` em toda página/ação. Revogação:
