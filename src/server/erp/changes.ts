@@ -12,7 +12,7 @@ import "server-only";
  */
 import { docdb, type Transaction } from "@/server/docdb";
 import { COLLECTIONS, type User, type UserRef } from "@/domain/types";
-import type { ErpChangeError, ErpChangeRequest, ErpChangeSimulation, ErpLicenseRecord, ErpLink, ErpOnlyOff } from "@/domain/erp/types";
+import type { ErpChangeError, ErpChangeRequest, ErpChangeSimulation, ErpLicenseRecord, ErpLink, ErpOnlyOff, ErpPackageOrigin } from "@/domain/erp/types";
 import {
   ERP_DISPLAY_MODES,
   ERP_ITEM_STATE_LABELS,
@@ -349,6 +349,11 @@ export interface SubmitInput {
    * segue (nem para quem pode aprovar): a pessoa revisa de novo. Ausente = sem conferência (chamadas internas).
    */
   reviewedErpOnlyOff?: readonly string[] | null;
+  /**
+   * Pacote comercial de onde a seleção partiu («Aplicar pacote»), já conferido no cadastro. Só referência: fica na
+   * alteração para o histórico; não vai ao ERP (o retrato é o mesmo) nem entra no ajuste do contrato.
+   */
+  packageOrigin?: ErpPackageOrigin | null;
 }
 
 /**
@@ -443,6 +448,7 @@ export async function submitLicenseChange(input: SubmitInput): Promise<ErpChange
       requestIds: [],
       catalogVersionId: review.catalogVersionId,
       cancelled: null,
+      ...(input.packageOrigin ? { packageOrigin: { id: input.packageOrigin.id, name: input.packageOrigin.name, version: input.packageOrigin.version } } : {}),
     };
     tx.set(changeRef(id), doc);
     const { id: _recordId, ...recordData } = record;

@@ -26,6 +26,11 @@ export interface ErpReviewDialogProps {
   /** Exibição preparada (padrão da empresa e por unidade). */
   display?: ErpDisplayDraft | null;
   controlMode: "legacy" | "shadow" | "enforced" | null;
+  /**
+   * Pacote comercial de onde a seleção partiu («Aplicar pacote»): o motivo já vem sugerido (a pessoa pode trocar) e a
+   * origem vai junto no envio, só como referência para o histórico.
+   */
+  packageOrigin?: { id: string; name: string; version: number } | null;
   /** Envio concluído (qualquer resultado do ERP): a tela limpa a seleção e recarrega. */
   onDone: (outcome: ChangeOutcome) => void;
   /** Outra pessoa alterou ou há alteração aberta: a tela recarrega e MANTÉM a seleção. */
@@ -39,11 +44,11 @@ export function ErpReviewDialog(props: ErpReviewDialogProps) {
   return props.open ? <ReviewDialogInner {...props} /> : null;
 }
 
-function ReviewDialogInner({ onOpenChange, clientId, draft, commercial = null, display = null, controlMode, onDone, onConflict }: ErpReviewDialogProps) {
+function ReviewDialogInner({ onOpenChange, clientId, draft, commercial = null, display = null, controlMode, packageOrigin = null, onDone, onConflict }: ErpReviewDialogProps) {
   const [review, setReview] = React.useState<ReviewSummary | null>(null);
   const [loading, setLoading] = React.useState(true);
   const [error, setError] = React.useState<string | null>(null);
-  const [reason, setReason] = React.useState("");
+  const [reason, setReason] = React.useState(packageOrigin ? `Pacote ${packageOrigin.name} (versão ${packageOrigin.version})` : "");
   // o contrato que recebe o que liga já vem preenchido (quem vê o contrato no Financeiro)
   const [contractRef, setContractRef] = React.useState(commercial?.contract?.number ?? "");
   const [confirmSet, setConfirmSet] = React.useState(false);
@@ -83,7 +88,17 @@ function ReviewDialogInner({ onOpenChange, clientId, draft, commercial = null, d
     if (!review) return;
     setSending(true);
     setError(null);
-    const res = await submitErpChangesAction({ clientId, draft, display, controlMode, baseVersion: review.baseVersion, reason, contractReference: contractRef || null, reviewedErpOnlyOff: review.erpOnlyOff.map((o) => o.module) }).catch(() => ({
+    const res = await submitErpChangesAction({
+      clientId,
+      draft,
+      display,
+      controlMode,
+      baseVersion: review.baseVersion,
+      reason,
+      contractReference: contractRef || null,
+      reviewedErpOnlyOff: review.erpOnlyOff.map((o) => o.module),
+      packageOrigin: packageOrigin ? { id: packageOrigin.id, version: packageOrigin.version } : null,
+    }).catch(() => ({
       ok: false as const,
       error: "A conexão caiu durante o envio. Recarregue a aba: se o ERP recebeu, a alteração aparece em andamento (o reenvio usa a mesma chave, sem duplicar).",
       code: undefined,
@@ -140,6 +155,11 @@ function ReviewDialogInner({ onOpenChange, clientId, draft, commercial = null, d
                 </ul>
               ) : null}
 
+              {packageOrigin ? (
+                <p className="text-sm">
+                  Seleção a partir do pacote <strong>{packageOrigin.name}</strong> (versão {packageOrigin.version}). Confira: você pode ter mudado algo depois de aplicar.
+                </p>
+              ) : null}
               <ChangeGroup title="Pedido" items={asked} />
               {deps.length ? <ChangeGroup title="Incluídos por dependência (exigidos pelo que vai ligar)" items={deps} tone="info" /> : null}
               {cascade.length ? <ChangeGroup title="Desligados em cascata (dependem do que vai desligar)" items={cascade} tone="warning" /> : null}

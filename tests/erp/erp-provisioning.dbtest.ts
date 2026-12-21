@@ -1,7 +1,8 @@
 /**
  * Criação de empresa no ERP pelo INTEROS (npm run test:db), contra o ERP simulado: a licença inicial passa pelo mesmo
  * plano das alterações, então uma seleção que esse plano recusaria ("basta um" sem nenhuma alternativa) para ANTES de
- * qualquer chamada ao ERP — a empresa não pode ficar criada lá sem a licença.
+ * qualquer chamada ao ERP — a empresa não pode ficar criada lá sem a licença. O pacote comercial usado na escolha dos
+ * módulos fica no registro da criação como referência; o ERP não o recebe.
  *
  * Isolamento: cliente e alterações com prefixo próprio, apagados no fim; o catálogo vigente volta ao recorte original.
  */
@@ -85,12 +86,18 @@ describe("criar empresa no ERP com dependência 'basta um'", () => {
     expect(await changesOfClient()).toEqual([]);
   });
 
-  it("com uma das alternativas: segue para a criação no ERP", async () => {
-    const result = await provisionCompany(input(["01.03", "01.04", "05.04", "05.08"]));
+  it("com uma das alternativas: segue para a criação no ERP (e guarda o pacote comercial usado na escolha)", async () => {
+    const commercialPackage = { id: `${RUN}_pacote`, name: `Varejo ${RUN}`, version: 2 };
+    const result = await provisionCompany({ ...input(["01.03", "01.04", "05.04", "05.08"]), commercialPackage });
     // O ERP simulado não tem a rota de criação (404): o que importa aqui é que o pedido chegou a ele.
-    expect(erp.calls.some((c) => c.method === "POST" && c.path === "/api/interos/v1/empresas")).toBe(true);
+    const post = erp.calls.find((c) => c.method === "POST" && c.path === "/api/interos/v1/empresas");
+    expect(post).toBeTruthy();
     expect(result.change.kind).toBe("provisionamento");
     expect(result.change.provisioning?.units).toEqual(["01.03", "01.04", "05.04", "05.08"]);
+    // Pacote comercial do cadastro: só referência do INTEROS, ao lado do pacote de partida (vazio aqui). O ERP não recebe.
+    expect(result.change.provisioning).toMatchObject({ packageKey: null, commercialPackage });
+    expect(JSON.stringify(post?.body)).not.toContain(commercialPackage.id);
+    expect(JSON.stringify(post?.body)).not.toContain(commercialPackage.name);
   });
 
   it("virada de ambiente: criação que sobrou do outro ambiente não é tentada de novo nem retomada", async () => {

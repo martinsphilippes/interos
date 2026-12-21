@@ -15,6 +15,7 @@ import {
   CommercialRuleError,
   describePrice,
   PACKAGE_STATUS_LABELS,
+  packageAddons,
   priceProblems,
   versionAt,
   type Actor,
@@ -24,7 +25,7 @@ import {
   type PriceVersion,
   type ProductPackage,
 } from "@/domain/products/commercial";
-import { packageUnitProblems, type QuoteUnit } from "@/domain/products/quote";
+import { packageAddonProblems, packageUnitProblems, type QuoteUnit } from "@/domain/products/quote";
 import { normalizeSearch } from "@/domain/erp/catalog";
 import { dateKey, formatCurrency, formatDateKey } from "@/lib/format";
 import { col, getById, list, newId, nowIso, ORG_ID, stripUndefined, txGetOwn } from "@/server/db";
@@ -265,9 +266,38 @@ function checkUnits(codes: readonly string[], units: ReadonlyMap<string, QuoteUn
   return warnings;
 }
 
+/** Adicionais sugeridos informados por quem grava: mesma conferência das unidades (erro bloqueia, aviso segue). */
+function checkAddons(addons: readonly string[], codes: readonly string[], units: ReadonlyMap<string, QuoteUnit>, modules: ReadonlyMap<string, CommercialModule>): string[] {
+  const { errors, warnings } = packageAddonProblems(addons, codes, units, modules);
+  if (errors.length) throw new BusinessError(errors.join(" "));
+  return warnings;
+}
+
+/**
+ * Adicionais que a versão nova herda da anterior quando quem grava não trata deles (planilha de produtos): os mesmos,
+ * menos o que entrou no pacote e o que deixou de ser unidade do catálogo em uso (cada saída vira aviso). A herança nunca
+ * bloqueia a gravação: a planilha não tem como corrigir um campo que ela não mostra.
+ */
+function inheritAddons(previous: PackageVersion | null, codes: readonly string[], units: ReadonlyMap<string, QuoteUnit>): { addons: string[]; warnings: string[] } {
+  const inPackage = new Set(codes);
+  const addons: string[] = [];
+  const warnings: string[] = [];
+  for (const code of sortedUnits(packageAddons(previous))) {
+    if (inPackage.has(code)) warnings.push(`${code} era adicional sugerido e agora está no pacote: saiu dos adicionais.`);
+    else if (!units.has(code)) warnings.push(`${code} era adicional sugerido e não é mais unidade comercial do catálogo do ERP: saiu dos adicionais.`);
+    else addons.push(code);
+  }
+  return { addons, warnings };
+}
+
+function addonsText(addons: readonly string[]): string {
+  return addons.length ? addons.join(", ") : "nenhum";
+}
+
 export async function createProductPackage(input: z.output<typeof createPackageSchema>, actor: ProductActor, units: ReadonlyMap<string, QuoteUnit>, modules: ReadonlyMap<string, CommercialModule>): Promise<{ id: string; warnings: string[] }> {
   const codes = sortedUnits(input.units);
-  const warnings = checkUnits(codes, units, modules);
+  const addons = sortedUnits(input.addons ?? []);
+  const warnings = [...checkUnits(codes, units, modules), ...checkAddons(addons, codes, units, modules)];
   await assertUniquePackageName(input.name, null);
   const today = todayKey();
   const now = nowIso();
@@ -275,7 +305,7 @@ export async function createProductPackage(input: z.output<typeof createPackageS
   let created: PackageDoc | null = null;
   await inTransaction(async (tx) => {
     if (await readPackage(tx, id)) throw new BusinessError("Tente de novo.");
-    const { versions } = appendVersion<PackageVersion>([], { units: codes, monthly: input.monthly, setup: input.setup, validFrom: input.validFrom, reason: input.reason, createdAt: now, createdBy: actorRef(actor) }, today);
+    const { versions } = appendVersion<PackageVersion>([], { units: codes, addons, monthly: input.monthly, setup: input.setup, validFrom: input.validFrom, reason: input.reason, createdAt: now, createdBy: actorRef(actor) }, today);
     const doc: PackageDoc = { id, organizationId: ORG_ID, name: input.name, segment: input.segment, description: input.description, status: "rascunho", basedOn: input.basedOn, versions, createdAt: now, updatedAt: now, updatedBy: actorRef(actor) };
     tx.set(packageRef(id), stripUndefined({ ...doc, id: undefined }));
     created = doc;
@@ -287,9 +317,9 @@ export async function createProductPackage(input: z.output<typeof createPackageS
     actor: actorRef(actor),
     entity: { type: "product_package", id },
     title: `Pacote criado: ${doc.name}`,
-    description: `${codes.length} módulos · ${brl(input.monthly)}/mês${input.setup > 0 ? ` · implantação ${brl(input.setup)}` : ""} a partir de ${formatDateKey(input.validFrom)}`,
+    description: `${codes.length} módulos${addons.length ? ` + ${addons.length} adicionais sugeridos` : ""} · ${brl(input.monthly)}/mês${input.setup > 0 ? ` · implantação ${brl(input.setup)}` : ""} a partir de ${formatDateKey(input.validFrom)}`,
     department: eventDepartment(actor),
-    payload: { packageId: id, units: codes, monthly: input.monthly, setup: input.setup, validFrom: input.validFrom, basedOn: input.basedOn, reason: input.reason },
+    payload: { packageId: id, units: codes, addons, monthly: input.monthly, setup: input.setup, validFrom: input.validFrom, basedOn: input.basedOn, reason: input.reason },
   });
   return { id, warnings };
 }
@@ -375,25 +405,34 @@ export async function updatePackagePartnerSale(input: z.output<typeof packagePar
 export async function addProductPackageVersion(input: z.output<typeof packageVersionSchema>, actor: ProductActor, units: ReadonlyMap<string, QuoteUnit>, modules: ReadonlyMap<string, CommercialModule>): Promise<{ version: number; warnings: string[] }> {
   const codes = sortedUnits(input.units);
   const warnings = checkUnits(codes, units, modules);
+  // Adicionais informados (tela): conferidos como as unidades. Ausentes (planilha): herdados da versão anterior.
+  const explicitAddons = input.addons === undefined ? null : sortedUnits(input.addons);
+  if (explicitAddons) warnings.push(...checkAddons(explicitAddons, codes, units, modules));
   const today = todayKey();
   const now = nowIso();
-  let result: { doc: PackageDoc; created: PackageVersion; previous: PackageVersion | null } | null = null;
+  let result: { doc: PackageDoc; created: PackageVersion; previous: PackageVersion | null; inheritWarnings: string[] } | null = null;
   await inTransaction(async (tx) => {
     const doc = await readPackage(tx, input.id);
     if (!doc) throw new BusinessError("Pacote não encontrado.");
     const previous = versionAt(doc.versions, input.validFrom);
-    const { versions, created } = appendVersion<PackageVersion>(doc.versions, { units: codes, monthly: input.monthly, setup: input.setup, validFrom: input.validFrom, reason: input.reason, createdAt: now, createdBy: actorRef(actor) }, today);
+    const inherited = explicitAddons ? null : inheritAddons(previous, codes, units);
+    const addons = explicitAddons ?? inherited?.addons ?? [];
+    const { versions, created } = appendVersion<PackageVersion>(doc.versions, { units: codes, addons, monthly: input.monthly, setup: input.setup, validFrom: input.validFrom, reason: input.reason, createdAt: now, createdBy: actorRef(actor) }, today);
     const next: PackageDoc = { ...doc, versions, updatedAt: now, updatedBy: actorRef(actor) };
     tx.set(packageRef(input.id), stripUndefined({ ...next, id: undefined }));
-    result = { doc: next, created, previous };
+    result = { doc: next, created, previous, inheritWarnings: inherited?.warnings ?? [] };
   });
-  const r = result as { doc: PackageDoc; created: PackageVersion; previous: PackageVersion | null } | null;
+  const r = result as { doc: PackageDoc; created: PackageVersion; previous: PackageVersion | null; inheritWarnings: string[] } | null;
   if (!r) throw new BusinessError("Não foi possível gravar a versão.");
+  warnings.push(...r.inheritWarnings);
+  const addons = packageAddons(r.created);
+  const prevAddons = packageAddons(r.previous);
   const prevUnits = new Set(r.previous?.units ?? []);
   const added = codes.filter((c) => !prevUnits.has(c));
   const removed = [...prevUnits].filter((c) => !codes.includes(c)).sort(compareCodes);
   const changes: Record<string, { from: string; to: string }> = {};
   if (added.length || removed.length) changes["Módulos"] = { from: `${prevUnits.size} módulos`, to: `${codes.length} módulos (${[added.length ? `+${added.join(", +")}` : "", removed.length ? `−${removed.join(", −")}` : ""].filter(Boolean).join("; ")})` };
+  if (!sameList(prevAddons, addons)) changes["Adicionais sugeridos"] = { from: addonsText(prevAddons), to: addonsText(addons) };
   if (!r.previous || r.previous.monthly !== r.created.monthly) changes["Mensalidade"] = { from: r.previous ? brl(r.previous.monthly) : "—", to: brl(r.created.monthly) };
   if (!r.previous || r.previous.setup !== r.created.setup) changes["Implantação"] = { from: r.previous ? brl(r.previous.setup) : "—", to: brl(r.created.setup) };
   changes["Início da vigência"] = { from: r.previous ? formatDateKey(r.previous.validFrom) : "—", to: formatDateKey(r.created.validFrom) };
@@ -402,9 +441,9 @@ export async function addProductPackageVersion(input: z.output<typeof packageVer
     actor: actorRef(actor),
     entity: { type: "product_package", id: r.doc.id },
     title: `Pacote ${r.doc.name}: versão ${r.created.version}`,
-    description: `${codes.length} módulos · ${brl(r.created.monthly)}/mês a partir de ${formatDateKey(r.created.validFrom)} · ${r.created.reason}`,
+    description: `${codes.length} módulos${addons.length ? ` + ${addons.length} adicionais sugeridos` : ""} · ${brl(r.created.monthly)}/mês a partir de ${formatDateKey(r.created.validFrom)} · ${r.created.reason}`,
     department: eventDepartment(actor),
-    payload: { packageId: r.doc.id, version: r.created.version, units: codes, monthly: r.created.monthly, setup: r.created.setup, validFrom: r.created.validFrom, reason: r.created.reason, changes },
+    payload: { packageId: r.doc.id, version: r.created.version, units: codes, addons, monthly: r.created.monthly, setup: r.created.setup, validFrom: r.created.validFrom, reason: r.created.reason, changes },
   });
   return { version: r.created.version, warnings };
 }

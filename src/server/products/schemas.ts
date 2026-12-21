@@ -77,6 +77,11 @@ const packageInfo = {
 
 const packageVersion = {
   units: z.array(unitCodeSchema).min(1, "Escolha pelo menos um módulo para o pacote.").max(300),
+  /**
+   * Adicionais sugeridos (unidades fora de `units`). Campo ausente = quem envia não trata de adicionais (planilha de
+   * produtos, tela antiga): a versão nova herda os da versão anterior. Lista vazia = sem adicionais.
+   */
+  addons: z.array(unitCodeSchema).max(300, "Adicionais demais.").optional(),
   monthly: money,
   setup: money.default(0),
   validFrom: dateKey,

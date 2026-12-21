@@ -2,7 +2,9 @@
  * Gestão de Produtos no banco (npm run test:db): ficha comercial (padrões, gravação sem mudança não registra, à venda só
  * se o ERP vende, dependências), versões de preço (a primeira cria a ficha, agendada fecha a anterior, cancelada devolve
  * a vigência, número nunca reaproveitado, duas ao mesmo tempo para a mesma data: uma vale) e pacotes (nome único sem
- * acento/caixa, unidades do catálogo, à venda com versão, nova versão com diferença registrada, cancelamento).
+ * acento/caixa, unidades do catálogo, à venda com versão, nova versão com diferença registrada, cancelamento) e os
+ * adicionais sugeridos do pacote (ordem de código, recusas, avisos, diferença registrada, herança quando quem grava não
+ * trata deles — a planilha —, e versão antiga, gravada sem o campo, que vale como lista vazia).
  *
  * Isolamento: códigos 98.xx que não existem no catálogo (o mapa de unidades é do próprio teste) e pacotes criados aqui,
  * apagados no fim junto com os eventos.
@@ -12,7 +14,7 @@ import { docdb } from "@/server/docdb";
 import { list } from "@/server/db";
 import { COLLECTIONS, type DomainEvent } from "@/domain/types";
 import type { QuoteUnit } from "@/domain/products/quote";
-import { versionAt } from "@/domain/products/commercial";
+import { packageAddons, versionAt } from "@/domain/products/commercial";
 import { dateKey } from "@/lib/format";
 import {
   addModulePrice,
@@ -177,5 +179,109 @@ describe("pacotes", () => {
     expect(await events(id, "product_package.version_cancelled")).toHaveLength(1);
     // À venda: a única versão ativa (a de hoje) não pode ser cancelada.
     await expect(cancelProductPackageVersion({ id, version: 1, reason: "Teste" }, actor)).rejects.toThrow(/única versão/);
+  });
+});
+
+describe("adicionais sugeridos do pacote", () => {
+  let id = "";
+  const modulesNow = async () => new Map((await listCommercialModules()).map((m) => [m.code, m]));
+  const versionsOf = async () => (await listProductPackages()).find((p) => p.id === id)!.versions;
+
+  it("grava em ordem de código e sem repetição; não homologado vira aviso; no pacote ou fora do catálogo é recusado", async () => {
+    const modules = await modulesNow();
+    const r = await createProductPackage({ name: `Com adicionais ${RUN}`, segment: "varejo", description: null, basedOn: null, units: [B], addons: [OFF, C, C], monthly: 80, setup: 0, validFrom: today, reason: "Lançamento" }, actor, units, modules);
+    id = r.id;
+    packageIds.push(id);
+    expect(r.warnings).toEqual([`Adicional ${OFF} Não homologado: o ERP ainda não vende (não homologado).`]);
+    const [v1] = await versionsOf();
+    expect(v1).toMatchObject({ version: 1, units: [B], addons: [C, OFF], monthly: 80 });
+    const [created] = await events(id, "product_package.created");
+    expect(created.description).toMatch(/^1 módulos \+ 2 adicionais sugeridos · /);
+    expect(created.payload).toMatchObject({ units: [B], addons: [C, OFF] });
+
+    const base = { segment: "varejo" as const, description: null, basedOn: null, monthly: 1, setup: 0, validFrom: today, reason: "Outro" };
+    await expect(createProductPackage({ ...base, name: `Repete ${RUN}`, units: [B], addons: [B] }, actor, units, modules)).rejects.toThrow(/98\.02 Caixa de teste já está no pacote: não pode ser também adicional/);
+    await expect(createProductPackage({ ...base, name: `Fora ${RUN}`, units: [B], addons: ["97.01"] }, actor, units, modules)).rejects.toThrow(/Adicional 97\.01 não é uma unidade comercial/);
+    // Adicional que exige algo fora do pacote e dos adicionais: aviso, como nas unidades do pacote.
+    const alone = await createProductPackage({ ...base, name: `Sozinho ${RUN}`, units: [C], addons: [A] }, actor, units, modules);
+    packageIds.push(alone.id);
+    expect(alone.warnings.join(" | ")).toMatch(/Adicional 98\.01 PDV de teste exige 98\.02 Caixa de teste, que não está no pacote nem nos adicionais/);
+  });
+
+  it("pacote sem adicionais: o campo fica vazio e nada muda no que já existia", async () => {
+    const modules = await modulesNow();
+    const r = await createProductPackage({ name: `Sem adicionais ${RUN}`, segment: "varejo", description: null, basedOn: null, units: [A, B], monthly: 70, setup: 0, validFrom: today, reason: "Lançamento" }, actor, units, modules);
+    packageIds.push(r.id);
+    expect(r.warnings).toEqual([]);
+    const pkg = (await listProductPackages()).find((p) => p.id === r.id)!;
+    expect(pkg.versions[0].addons).toEqual([]);
+    const [created] = await events(r.id, "product_package.created");
+    expect(created.description).toMatch(/^2 módulos · /);
+  });
+
+  it("versão nova pela tela (adicionais informados): troca a lista e registra a diferença", async () => {
+    const modules = await modulesNow();
+    const v2 = await addProductPackageVersion({ id, units: [B], addons: [C, A], monthly: 80, setup: 0, validFrom: day(3), reason: "Troca de adicionais" }, actor, units, modules);
+    expect(v2).toEqual({ version: 2, warnings: [] });
+    expect((await versionsOf()).map((v) => [v.version, v.units, packageAddons(v)])).toEqual([
+      [1, [B], [C, OFF]],
+      [2, [B], [A, C]],
+    ]);
+    const created = (await events(id, "product_package.version_created")).find((e) => e.payload?.version === 2)!;
+    expect(created.payload?.changes).toMatchObject({ "Adicionais sugeridos": { from: `${C}, ${OFF}`, to: `${A}, ${C}` } });
+    expect(created.payload?.changes).not.toHaveProperty("Módulos");
+    expect(created.payload).toMatchObject({ addons: [A, C] });
+    // Informado e inválido: recusa, e nada é gravado.
+    await expect(addProductPackageVersion({ id, units: [B, C], addons: [C], monthly: 90, setup: 0, validFrom: day(4), reason: "Errado" }, actor, units, modules)).rejects.toThrow(/já está no pacote/);
+    expect(await versionsOf()).toHaveLength(2);
+  });
+
+  it("versão nova sem o campo (planilha): herda da versão que valia, menos o que entrou no pacote, com aviso", async () => {
+    const modules = await modulesNow();
+    const v3 = await addProductPackageVersion({ id, units: [B, C], monthly: 95, setup: 0, validFrom: day(6), reason: "Loja entra no pacote" }, actor, units, modules);
+    expect(v3.version).toBe(3);
+    expect(v3.warnings).toEqual([`${C} era adicional sugerido e agora está no pacote: saiu dos adicionais.`]);
+    const versions = await versionsOf();
+    expect(versions.find((v) => v.version === 3)).toMatchObject({ units: [B, C], addons: [A] });
+    const created = (await events(id, "product_package.version_created")).find((e) => e.payload?.version === 3)!;
+    expect(created.payload?.changes).toMatchObject({
+      Módulos: { from: "1 módulos", to: `2 módulos (+${C})` },
+      "Adicionais sugeridos": { from: `${A}, ${C}`, to: A },
+    });
+    expect(created.description).toMatch(/^2 módulos \+ 1 adicionais sugeridos · /);
+
+    // Sem mudança nos adicionais: herda igual e não registra a linha «Adicionais sugeridos».
+    const v4 = await addProductPackageVersion({ id, units: [B, C], monthly: 99, setup: 0, validFrom: day(9), reason: "Reajuste" }, actor, units, modules);
+    expect(v4).toEqual({ version: 4, warnings: [] });
+    expect(packageAddons((await versionsOf()).find((v) => v.version === 4))).toEqual([A]);
+    const reajuste = (await events(id, "product_package.version_created")).find((e) => e.payload?.version === 4)!;
+    expect(reajuste.payload?.changes).not.toHaveProperty("Adicionais sugeridos");
+    expect(reajuste.payload?.changes).toMatchObject({ Mensalidade: { from: expect.stringContaining("95"), to: expect.stringContaining("99") } });
+  });
+
+  it("herança nunca bloqueia: adicional que deixou de ser unidade do catálogo sai, com aviso", async () => {
+    const modules = await modulesNow();
+    const withoutA = new Map([...units].filter(([code]) => code !== A));
+    const v5 = await addProductPackageVersion({ id, units: [B, C], monthly: 105, setup: 0, validFrom: day(12), reason: "Catálogo novo" }, actor, withoutA, modules);
+    expect(v5.version).toBe(5);
+    expect(v5.warnings).toEqual([`${A} era adicional sugerido e não é mais unidade comercial do catálogo do ERP: saiu dos adicionais.`]);
+    expect((await versionsOf()).find((v) => v.version === 5)?.addons).toEqual([]);
+  });
+
+  it("versão antiga, gravada antes de o campo existir: vale como lista vazia e a versão seguinte nasce sem adicionais", async () => {
+    const modules = await modulesNow();
+    await docdb.sql()`
+      update interos.product_packages
+         set data = jsonb_set(data, '{versions}', (select jsonb_agg(v - 'addons' order by (v->>'version')::int) from jsonb_array_elements(data->'versions') v))
+       where id = ${id}`;
+    const before = await versionsOf();
+    expect(before).toHaveLength(5);
+    expect(before.every((v) => v.addons === undefined)).toBe(true);
+    expect(before.map((v) => packageAddons(v))).toEqual([[], [], [], [], []]);
+    const v6 = await addProductPackageVersion({ id, units: [B, C], monthly: 110, setup: 0, validFrom: day(15), reason: "Reajuste" }, actor, units, modules);
+    expect(v6).toEqual({ version: 6, warnings: [] });
+    expect((await versionsOf()).find((v) => v.version === 6)?.addons).toEqual([]);
+    const created = (await events(id, "product_package.version_created")).find((e) => e.payload?.version === 6)!;
+    expect(created.payload?.changes).not.toHaveProperty("Adicionais sugeridos");
   });
 });

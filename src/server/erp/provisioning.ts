@@ -11,7 +11,7 @@ import "server-only";
  * - O link do convite aparece uma única vez para quem criou e nunca é gravado.
  */
 import { COLLECTIONS, type Client, type UserRef } from "@/domain/types";
-import type { ErpChangeRequest, ErpLink } from "@/domain/erp/types";
+import type { ErpChangeRequest, ErpLink, ErpPackageOrigin } from "@/domain/erp/types";
 import { isValidCnpj } from "@/domain/documents";
 import { findPackage } from "@/domain/erp/packages";
 import { create, getById, list, newId, nowIso, update } from "@/server/db";
@@ -30,6 +30,8 @@ export interface ProvisionInput {
   initialUnit?: CreateCompanyBody["unidadeInicial"];
   units: string[];
   packageKey?: string | null;
+  /** Pacote comercial do cadastro usado na escolha dos módulos, já conferido (só referência; o ERP não recebe). */
+  commercialPackage?: ErpPackageOrigin | null;
   admin: CreateCompanyBody["administrador"];
   entregaConvite: "interos" | "erp";
   contractReference?: string | null;
@@ -156,6 +158,7 @@ export async function provisionCompany(input: ProvisionInput): Promise<Provision
         modulos: body.modulos,
         units: input.units,
         packageKey: findPackage(input.packageKey)?.key ?? null,
+        ...(input.commercialPackage ? { commercialPackage: { id: input.commercialPackage.id, name: input.commercialPackage.name, version: input.commercialPackage.version } } : {}),
         adminEmail: body.administrador.email,
         entregaConvite: body.entregaConvite ?? "interos",
         implantacao: null,
@@ -255,6 +258,8 @@ async function runProvisioning(change: ErpChangeRequest, actor: UserRef): Promis
         actor,
         canApprove: true,
         startEmpty: true,
+        // A licença inicial leva a mesma origem da criação (o histórico mostra de que pacote a seleção partiu).
+        packageOrigin: change.provisioning.commercialPackage ?? null,
       });
       await update<ErpChangeRequest>(COLLECTIONS.erpChangeRequests, change.id, { licenseChangeId: licenseChange.id });
     } catch (error) {

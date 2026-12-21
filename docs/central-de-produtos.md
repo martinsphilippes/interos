@@ -1204,10 +1204,12 @@ implantação não têm evento por registro, como na tela deles.
 
 - `tests/products/import.test.ts`, 25 testes sem banco: células, conferência do zip, leitura real com ExcelJS,
   estrutura, produtos, roteiros, equipamentos, módulos, pacotes, permissões e impressão digital.
-- `tests/products/import.dbtest.ts`, 4 testes de banco:
+- `tests/products/import.dbtest.ts`, 5 testes de banco:
   - cadastro vazio: grava tudo com os vínculos e o resumo;
   - a mesma planilha de novo: nada muda;
   - alteração: atualiza o produto e cria versão de preço futura. A versão no mesmo dia é recusada;
+  - adicionais sugeridos do pacote: a planilha não os apaga, e a versão que ela cria herda os da versão que valia
+    (seção 26);
   - modelo baixado com o cadastro atual e importado de volta: os registros gravados não mudam (seção 25.1).
 
 **Limitações e próximos passos.**
@@ -1218,6 +1220,7 @@ implantação não têm evento por registro, como na tela deles.
 - Duas pessoas gravando o mesmo arquivo no mesmo instante podem criar em dobro um produto novo. A unicidade do código é
   conferida como na tela, sem trava entre gravações. O botão fica travado durante a gravação, o que evita o clique
   duplo de uma mesma pessoa.
+- A planilha não mostra nem altera os adicionais sugeridos do pacote (seção 26): eles são editados na tela de Pacotes.
 
 ### 25.1 Baixar modelo (15/12/2026)
 
@@ -1321,3 +1324,157 @@ cerca de 0,4 s para gerar. A rota tem `maxDuration` de 60 s.
 - 200 produtos e 10 pacotes por arquivo. O que passar fica como está, com aviso.
 - Não há filtro (por categoria, por exemplo): vem todo o cadastro que o perfil vê.
 - O código sugerido é derivado do nome. Para outra convenção, troque na planilha antes de importar.
+
+## 26. Aplicar pacote na aba Módulos ERP (19/12/2026)
+
+**Problema.** Liberar os módulos de um cliente era marcar um a um na aba Módulos ERP, de memória ou com uma lista ao
+lado. É lento e erra: fica faltando um módulo do pacote vendido, ou entra um que o cliente não contratou. O INTEROS já
+tinha o pacote em três lugares que não conversavam com a aba: os pontos de partida em código (`ERP_PACKAGES`), o
+pacote comercial do cadastro (Administração › Produtos › Pacotes) e o pacote vendido no contrato.
+
+**O que foi feito.** O botão **Aplicar pacote** na aba Módulos ERP. Ele liga de uma vez o que o pacote tem, oferece os
+adicionais e não envia nada: tudo termina no «Revisar e enviar» de sempre.
+
+**Fonte única.** O pacote comercial do cadastro. Não há definição nova de pacote nem coleção nova. Os pontos de partida
+em código continuam só como ponto de partida para criar um pacote (e como reserva na criação da empresa, abaixo).
+
+**Adicionais sugeridos.** A versão do pacote ganhou o campo opcional `addons` (`PackageVersion`,
+`src/domain/products/commercial.ts`): unidades do catálogo fora do pacote que combinam com ele.
+
+- Sem repetição, em ordem de código, e nunca uma unidade que já está no pacote. O código tem de ser unidade do catálogo
+  em uso; unidade que o ERP ainda não vende entra, com aviso (a mesma tolerância das unidades do pacote).
+- Versionado junto com a versão. Na tela, a versão nova parte dos adicionais da anterior. Quem grava sem tratar deles
+  (a planilha de produtos) herda os da versão que valia na data: sai o que entrou no pacote e o que deixou de ser
+  unidade do catálogo, cada saída com aviso. A herança nunca bloqueia a gravação.
+- Versão gravada antes de o campo existir vale como lista vazia (`packageAddons`).
+- O simulador de preço e a regra "sem cobrança dupla" não mudam: adicional não está no pacote, então é cobrado como
+  avulso (regra 6 em `src/domain/products/quote.ts`).
+- Editor: em Pacotes, a seção "Adicionais sugeridos" do formulário, com o mesmo seletor de módulos (sem os que já estão
+  no pacote). O cartão, o detalhe e o histórico de versões mostram os adicionais.
+
+**Pacotes aplicáveis a uma empresa** (`applicablePackages`): situação "à venda", com versão valendo hoje e do segmento
+compatível com o tipo da empresa (`segmentFitsCompany`, que usa o mapa que já existia, `catalogCompanyKind`: varejo →
+`retail`, escritório contábil → `accounting`, parceiro da rede → `certification`). Tipo desconhecido aceita todos.
+
+**O que aplicar um pacote faz** (`planPackageApplication`, `src/domain/erp/package-plan.ts`). A regra é pura e usa a
+regra de oferta da aba (`unitOffer`) e o planejador da revisão (`planLicenseChanges`); nada é decidido duas vezes.
+
+| Seção do painel | O que entra |
+| --- | --- |
+| Liga agora | Unidades do pacote desligadas, do tipo da empresa, que o ERP vende e cujas dependências podem ligar. As dependências obrigatórias desligadas entram junto, marcadas "dependência", com quem as exige |
+| Já ligados | Unidades do pacote já ligadas. Em teste ou com desligamento agendado, a data continua valendo e o painel avisa |
+| Aguardando o ERP | Código que não é unidade no catálogo em uso, unidade que o ERP ainda não vende ou que depende de uma não liberada, com o motivo |
+| Depende de você | O que o pacote não decide sozinho: unidade suspensa, em somente leitura ou com ativação já agendada (o pacote não desfaz nem antecipa, nem por dependência) e grupo "basta um" sem nenhuma alternativa ligada |
+| Não se aplica a esta empresa | Unidades de outro tipo de empresa |
+| Adicionais sugeridos | Os que podem ligar vêm como caixas desmarcadas. Os demais, com a situação: já ligado, liga com o pacote (uma unidade do pacote o exige), aguardando o ERP, não se aplica, depende de você |
+| Ligados fora do pacote | Ligadas que não são do pacote, nem adicionais, nem dependência exigida por eles. Continuam ligadas; cada uma tem a caixa "Desligar", desmarcada, com a cascata escrita |
+
+Aplicar duas vezes não muda nada: depois de aplicado, "Liga agora" fica vazio e o botão "Levar para a revisão" fica
+indisponível. Quando o ERP liberar o que estava aguardando, aplicar de novo liga só o que faltava.
+
+**Fluxo.**
+
+1. Aba Módulos ERP → **Aplicar pacote** (ao lado de Configurações avançadas).
+2. O painel lista os pacotes aplicáveis. Para quem vê valores, o pacote do contrato do cliente vem escolhido, com o
+   selo "Pacote do contrato". Com um pacote só, ele vem escolhido. Sem nenhum, o painel explica onde cadastrar; o link
+   para a tela de Pacotes só aparece para quem tem acesso a ela.
+3. A pessoa confere as seções, marca os adicionais que o cliente contratou e, se for o caso, o que desligar.
+4. **Levar para a revisão** preenche a seleção da aba (ligar = unidades do pacote + adicionais marcados; desligar = o
+   que foi marcado) e abre o «Revisar e enviar». O motivo já vem "Pacote <nome> (versão N)", e pode ser trocado.
+5. A revisão é a de sempre: simulação no ERP, dependências, cascata, aprovação quando há desligamento com pendência.
+
+**Seleção que já estava preparada** (`mergePackageDraft`). O pacote entra junto com o que a pessoa já tinha preparado na
+aba, e o painel avisa. Nas unidades do pacote vale o pacote: a que liga agora entra como contratada, mesmo que estivesse
+preparada como teste ou com data; a que já está ligada (ou a dependência ligada que ele exige) e estava preparada para
+desligar deixa de desligar. O resto da seleção não muda. Adicional já preparado para ligar e unidade fora do pacote já
+preparada para desligar aparecem como "já preparado", sem caixa.
+
+**Quando o botão fica indisponível.** Com alteração em andamento na empresa ou sem a leitura do ERP, com o motivo
+escrito ao lado. Sem vínculo com o ERP ou sem catálogo, a aba nem mostra a área de módulos, como antes.
+
+**Cobrança: só aviso, nenhuma regra mudou.** O ajuste do contrato continua sendo o da seção 22.1
+(`decideErpContractSync`, quando o ERP aplica a alteração). Para quem vê valores (`financeiro.valores.ver`), o painel
+mostra, em texto e sem valores (`packageBilling`):
+
+- contrato com este pacote: "Incluído no pacote do contrato". Se o contrato vendeu outra versão, o painel diz qual, e
+  lista o que a aplicação ligaria e a lista vendida não cobre;
+- contrato sem este pacote: "O contrato deste cliente não tem este pacote: o que tiver preço avulso vira aditivo e o que
+  não tiver liga como cortesia. Para cobrar a mensalidade do pacote, inclua o pacote no contrato.";
+- sem contrato: o aviso que a aba já usa ("Cliente sem contrato: o que for ligado agora fica sem cobrança.");
+- primeiro envio da empresa pelo INTEROS (licença inicial), com contrato: o painel lembra que nele o contrato não é
+  ajustado sozinho (seção 22.1) e pede para combinar com o Financeiro.
+
+Quem não vê valores recebe um aviso fixo ("A cobrança segue o contrato do cliente e as regras de sempre; os valores
+aparecem na revisão para quem tem acesso"), que não diz se o cliente tem contrato nem que pacote o contrato tem, e
+nenhum pacote vem escolhido ou marcado por causa do contrato. É a mesma regra do resto da aba, que só mostra o contrato
+e os preços com essa permissão (`getErpCommercialView`). Os valores continuam onde já apareciam (aba e revisão).
+
+**Origem no histórico.** A alteração guarda de qual pacote a seleção partiu (`ErpChangeRequest.packageOrigin`: id, nome
+e versão), sem coleção nova. A tela envia só o id e a versão; o nome vem do cadastro, no servidor
+(`resolvePackageOrigin`). Se o pacote não for encontrado, a alteração segue sem a origem. O histórico da aba mostra o
+selo "Pacote X aplicado" e a linha "Pacote" no detalhe. A origem é só referência: não vai ao ERP (o retrato é o mesmo)
+e não entra no ajuste do contrato. Ela vale enquanto a seleção tiver alguma unidade que o pacote pôs nela; se a pessoa
+desfizer todas, a seleção volta a ser "item a item".
+
+**Criar empresa no ERP.** O assistente passa a oferecer os pacotes comerciais do tipo escolhido, com a mesma regra. Os
+pontos de partida em código só aparecem quando não há pacote comercial à venda para aquele tipo, e o campo diz qual é o
+caso. Os adicionais do pacote aparecem desmarcados, abaixo da escolha. O registro da criação guarda o pacote usado
+(`provisioning.commercialPackage`) ao lado do `packageKey` de hoje, que fica vazio nesse caso, e a licença inicial leva
+a mesma origem. O corpo enviado ao ERP não muda.
+
+**Papéis e permissões.** Nenhuma rota, ação ou chave nova. O botão aparece para quem altera módulos
+(`operacao.clientes.erp.alterar`), a mesma permissão da seleção de hoje. Os planos são montados no servidor, junto com
+a leitura da aba (`getErpCompanyView`, só para quem altera módulos ou cria empresas), e a tela recebe de cada pacote
+nome, descrição, versão, unidades, adicionais e o plano. Nunca preço. A relação com o contrato só é calculada para quem
+tem `financeiro.valores.ver` (`withBilling`): para os demais os contratos do cliente nem são lidos e `billing` vai
+vazio. Editar os adicionais exige `admin.produtos.pacotes.editar`, como o resto do pacote.
+
+**Auditoria.** `product_package.created` e `product_package.version_created` levam `addons` e, na versão nova, a linha
+"Adicionais sugeridos" (de → para). A alteração de módulos gera os eventos de sempre, e a origem fica no documento da
+alteração.
+
+**Onde está no código.**
+
+| O quê | Onde |
+| --- | --- |
+| Regra (pacotes aplicáveis, plano, junção com a seleção, relação com o contrato) | `src/domain/erp/package-plan.ts` |
+| Campo e validação dos adicionais | `src/domain/products/commercial.ts`, `src/domain/products/quote.ts` (`packageAddonProblems`) |
+| Gravação e herança dos adicionais | `src/server/products/service.ts`, `src/server/products/schemas.ts` |
+| Planos na leitura da aba | `src/server/erp/company-view.ts` (`commercialPackages`) |
+| Origem conferida no servidor | `src/server/erp/package-origin.ts`, `src/server/erp/actions.ts` |
+| Painel, botão e seleção | `src/components/erp/erp-package-panel.tsx`, `erp-workspace.tsx`, `erp-draft-store.ts` |
+| Revisão e histórico | `src/components/erp/erp-review-dialog.tsx`, `erp-changes.tsx` |
+| Criar empresa no ERP | `src/components/erp/erp-provision-dialog.tsx`, `src/server/erp/provisioning.ts` |
+| Editor dos adicionais | `src/components/products/packages-workspace.tsx` |
+
+**Testes.**
+
+- `tests/erp/package-plan.test.ts`, 27 testes sem banco: segmento ↔ tipo; pacotes aplicáveis; liga só o que o ERP
+  vende; dependências entram marcadas; adicional só marcado; fora do pacote mantido, com a cascata; tipo diferente;
+  aplicar duas vezes; código que não é unidade; versão sem `addons`; suspensa, somente leitura e ativação agendada;
+  "basta um"; teste e desligamento agendado; junção com a seleção já preparada; relação com o contrato; o que vai para a
+  tela não leva preço; e, para quem não vê valores, nada sobre o contrato.
+- `tests/erp/tab-erp.test.ts` (+1): a aba só pede a relação com o contrato para quem tem `financeiro.valores.ver`.
+- `tests/products/commercial.test.ts` (+2): validação dos adicionais; adicional não muda a simulação nem a comparação.
+- `tests/products/products.dbtest.ts` (+6, banco): ordem e repetição, recusas e avisos, diferença registrada, herança
+  com aviso, herança que nunca bloqueia e versão antiga sem o campo.
+- `tests/products/import.dbtest.ts` (+1, banco): a planilha não apaga os adicionais e a versão que ela cria os herda.
+- `tests/erp/erp-changes.dbtest.ts` (+3, banco): a origem é conferida no cadastro (pacote ou versão inexistente ou
+  cancelada fica sem origem); a alteração guarda a origem e o corpo enviado ao ERP não a leva; e a visão da aba, com um
+  contrato que tem o pacote, só traz a relação com o contrato para quem vê valores.
+- `tests/erp/erp-provisioning.dbtest.ts` (o teste da criação): o registro guarda o pacote comercial e o ERP não o
+  recebe.
+
+**Limitações e decisões pendentes.**
+
+- A planilha de produtos não mostra nem altera os adicionais (seção 25). A versão criada por ela herda os da anterior.
+- O pacote não mexe em unidade já ligada com data (teste ou desligamento agendado), nem religa suspensa ou somente
+  leitura, nem antecipa ativação agendada: aparecem com o aviso, e a mudança é feita na aba.
+- Aplicar um pacote que o contrato não tem cobra cada unidade com preço como avulsa, não a mensalidade do pacote. Para
+  cobrar o pacote, ele precisa entrar no contrato (pelo Financeiro). O painel avisa; a regra de cobrança não mudou.
+- No primeiro envio da empresa pelo INTEROS o contrato não é ajustado sozinho (seção 22.1), com ou sem pacote.
+- A origem "pacote" é um rótulo de onde a seleção partiu, não a garantia de que tudo do pacote foi pedido: a pessoa
+  pode mudar a seleção antes de enviar. O que foi pedido está na própria alteração.
+- O pacote escolhido na criação da empresa não cria nem altera contrato: é só a pré-seleção dos módulos.
+- Não há "aplicar em lote" a várias empresas, nem aviso quando uma versão nova do pacote passa a ter módulos que as
+  empresas já atendidas não têm. São os próximos passos naturais.

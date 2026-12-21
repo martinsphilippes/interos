@@ -18,8 +18,9 @@ import {
   type PackageVersion,
   type PriceVersion,
   type ProductPackage,
+  packageAddons,
 } from "@/domain/products/commercial";
-import { comparePackage, extraInsidePackage, normalizeItems, packageUnitProblems, quote, type QuoteUnit } from "@/domain/products/quote";
+import { comparePackage, extraInsidePackage, normalizeItems, packageAddonProblems, packageUnitProblems, quote, type QuoteUnit } from "@/domain/products/quote";
 
 const actor = { id: "u1", name: "Ana" };
 const fmt = (v: number) => `R$ ${v.toFixed(2).replace(".", ",")}`;
@@ -197,5 +198,37 @@ describe("simulação sem cobrança dupla", () => {
     expect(warnings.join(" | ")).toMatch(/04\.01 Emissão de NF-e: o ERP ainda não vende/);
     expect(warnings.join(" | ")).toMatch(/07\.01 PDV exige 18\.01 Contas a receber/);
     expect(packageUnitProblems([], units, modules).errors).toEqual(["Escolha pelo menos um módulo para o pacote."]);
+  });
+
+  it("valida os adicionais sugeridos: fora do catálogo, repetido ou já no pacote bloqueia; não homologado avisa", () => {
+    const inPackage = ["07.01", "07.02", "18.01"];
+    // Nenhum adicional é válido (campo opcional).
+    expect(packageAddonProblems([], inPackage, units, modules)).toEqual({ errors: [], warnings: [] });
+    const ok = packageAddonProblems(["18.02", "04.01"], inPackage, units, modules);
+    expect(ok.errors).toEqual([]);
+    expect(ok.warnings).toEqual(["Adicional 04.01 Emissão de NF-e: o ERP ainda não vende (não homologado)."]);
+    const bad = packageAddonProblems(["07.02", "77.77", "18.02", "18.02"], inPackage, units, modules);
+    expect(bad.errors).toEqual(["Há adicionais repetidos.", "07.02 Caixa já está no pacote: não pode ser também adicional.", "Adicional 77.77 não é uma unidade comercial do catálogo do ERP."]);
+    // Dependência do adicional que não está no pacote nem nos adicionais: aviso (ela liga junto, cobrada como avulsa).
+    expect(packageAddonProblems(["07.01"], ["07.02"], units, modules).warnings).toEqual(["Adicional 07.01 PDV exige 18.01 Contas a receber, que não está no pacote nem nos adicionais."]);
+    expect(packageAddonProblems(["07.01", "18.01"], ["07.02"], units, modules).warnings).toEqual([]);
+    const disc = new Map(modules);
+    disc.set("18.02", { ...modules.get("18.02")!, status: "descontinuado" });
+    expect(packageAddonProblems(["18.02"], inPackage, units, disc).warnings).toEqual(["Adicional 18.02 Contas a pagar: descontinuado."]);
+  });
+
+  it("adicional não entra no pacote: a simulação e a comparação continuam só com as unidades (sem cobrança dupla)", () => {
+    const withAddons: ProductPackage = { ...pkg, versions: [{ ...pkgVersion, addons: ["18.02"] }] };
+    expect(packageAddons(withAddons.versions[0])).toEqual(["18.02"]);
+    // Versão gravada antes de o campo existir: nenhum adicional.
+    expect(packageAddons(pkgVersion)).toEqual([]);
+    expect(packageAddons(null)).toEqual([]);
+    const items = [{ code: "07.02", quantity: 1 }, { code: "18.02", quantity: 5 }];
+    const plain = quote({ date: "2026-11-26", units, modules, pkg, items });
+    const r = quote({ date: "2026-11-26", units, modules, pkg: withAddons, items });
+    // O adicional escolhido é cobrado como avulso (45), igual ao pacote sem o campo.
+    expect(r.lines.find((l) => l.code === "18.02")).toMatchObject({ status: "cobrado", monthly: 45 });
+    expect([r.monthly, r.setup]).toEqual([plain.monthly, plain.setup]);
+    expect(comparePackage(withAddons.versions[0], modules, "2026-11-26")).toEqual(comparePackage(pkgVersion, modules, "2026-11-26"));
   });
 });

@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { CheckCircle2, Copy } from "lucide-react";
 import { isOfferAvailable, offerBlockReason, unitOffer } from "@/domain/erp/areas";
 import { compareCodes } from "@/domain/erp/catalog";
+import { segmentFitsCompany, type PackageOption } from "@/domain/erp/package-plan";
 import { packageCustomizations } from "@/domain/erp/packages";
 import { isValidCnpj } from "@/domain/documents";
 import type { ErpCompanyView, ErpItemRow } from "@/server/erp/company-view";
@@ -87,6 +88,49 @@ function unavailableText(code: string, byCode: ReadonlyMap<string, ErpItemRow>, 
 /** "1 unidade" / "2 unidades" no começo de uma frase com verbo concordando ("Fica"/"Ficam"). */
 const plural = (n: number, one: string, many: string) => (n === 1 ? one : many);
 
+/** Ponto de partida da seleção de módulos: pacote comercial do cadastro ou, na falta dele, pacote de partida em código. */
+interface StartOption {
+  /** Valor do seletor: `c:<id>` (comercial) ou `s:<chave>` (de partida). */
+  value: string;
+  name: string;
+  label: string;
+  description: string | null;
+  /** Seleção inicial: o que o pacote liga numa empresa nova. */
+  units: string[];
+  /** Unidades do pacote que ficam de fora agora; `message` = o motivo já pronto (comercial) ou null (calculado na tela). */
+  skipped: { code: string; message: string | null }[];
+  /** Pacote comercial (com o plano e os adicionais); null = pacote de partida em código. */
+  commercial: PackageOption | null;
+  /** Chave do pacote de partida em código (`ERP_PACKAGES`); null = pacote comercial. */
+  starterKey: string | null;
+}
+
+/**
+ * Pontos de partida para o tipo de empresa. Vêm os pacotes comerciais do cadastro (Administração › Produtos › Pacotes: à
+ * venda, com versão valendo hoje, do segmento do tipo); só quando não há nenhum, os pacotes de partida em código.
+ * Do pacote comercial entra na seleção o que o plano liga numa empresa nova (`turnOn` do pacote) e o que só depende de
+ * escolher uma alternativa «basta um» (a tela pede a escolha, como já fazia); o que aguarda o ERP ou é de outro tipo
+ * fica de fora, com o motivo. As dependências entram pela regra de sempre da tela.
+ */
+function startOptions(view: ErpCompanyView, tipo: string): StartOption[] {
+  const commercial = view.commercialPackages.filter((pkg) => segmentFitsCompany(pkg.segment, tipo));
+  if (commercial.length) {
+    return commercial.map((pkg) => ({
+      value: `c:${pkg.id}`,
+      name: pkg.name,
+      label: `${pkg.name} (versão ${pkg.version})`,
+      description: pkg.description,
+      units: [...pkg.plan.turnOn.filter((t) => t.origin === "pacote").map((t) => t.code), ...pkg.plan.manual.filter((m) => m.reason === "falta_alternativa").map((m) => m.code)].sort(compareCodes),
+      skipped: [...pkg.plan.waitingErp.map((w) => ({ code: w.code, message: w.message })), ...pkg.plan.notApplicable.map((code) => ({ code, message: "Não se aplica a este tipo de empresa." }))].sort((a, b) => compareCodes(a.code, b.code)),
+      commercial: pkg,
+      starterKey: null,
+    }));
+  }
+  return view.packages
+    .filter((pkg) => pkg.kind === tipo)
+    .map((pkg) => ({ value: `s:${pkg.key}`, name: pkg.name, label: pkg.name, description: pkg.description, units: pkg.units, skipped: pkg.skipped.map((code) => ({ code, message: null })), commercial: null, starterKey: pkg.key }));
+}
+
 export function ErpProvisionDialog({ open, onOpenChange, clientId, view, defaults }: { open: boolean; onOpenChange: (open: boolean) => void; clientId: string; view: ErpCompanyView; defaults: ProvisionDefaults }) {
   return open ? <ProvisionInner onOpenChange={onOpenChange} clientId={clientId} view={view} defaults={defaults} /> : null;
 }
@@ -97,10 +141,10 @@ function ProvisionInner({ onOpenChange, clientId, view, defaults }: { onOpenChan
   const [tipo, setTipo] = React.useState<"varejo" | "escritorio_contabil">("varejo");
   const [company, setCompany] = React.useState({ ...defaults, inscricaoEstadual: "", inscricaoMunicipal: "", regime: "" });
   const [addr, setAddr] = React.useState(defaults.endereco);
-  const packages = view.packages.filter((p) => p.kind === tipo);
-  const [packageKey, setPackageKey] = React.useState<string>(packages[0]?.key ?? "");
-  const pkg = view.packages.find((p) => p.key === packageKey) ?? null;
-  const [selected, setSelected] = React.useState<Set<string>>(() => new Set(packages[0]?.units ?? []));
+  const options = React.useMemo(() => startOptions(view, tipo), [view, tipo]);
+  const [choice, setChoice] = React.useState<string>(() => startOptions(view, "varejo")[0]?.value ?? "");
+  const pkg = options.find((o) => o.value === choice) ?? null;
+  const [selected, setSelected] = React.useState<Set<string>>(() => new Set(startOptions(view, "varejo")[0]?.units ?? []));
   const [search, setSearch] = React.useState("");
   const [admin, setAdmin] = React.useState({ nome: "", email: "", telefone: "" });
   const [entrega, setEntrega] = React.useState<"interos" | "erp">("interos");
@@ -114,6 +158,8 @@ function ProvisionInner({ onOpenChange, clientId, view, defaults }: { onOpenChan
   // Só as unidades que o ERP vende para o tipo escolhido (catálogo v2: `companyKinds`; sem a informação, todas).
   const erpKind = tipo === "varejo" ? "retail" : "accounting";
   const sellable = React.useMemo(() => view.items.filter((i) => i.role === "unit" && i.sellable && (!i.kinds || i.kinds.includes(erpKind))), [view.items, erpKind]);
+  const sellableCodes = React.useMemo(() => new Set(sellable.map((i) => i.code)), [sellable]);
+  const hasCommercial = Boolean(options[0]?.commercial);
   const moduleName = React.useMemo(() => new Map(view.modules.map((m) => [m.code, m.name])), [view.modules]);
   const finalSet = React.useMemo(() => withDependencies(selected, byCode), [selected, byCode]);
   const missing = React.useMemo(() => missingAlternatives(finalSet.all, byCode), [finalSet, byCode]);
@@ -147,10 +193,16 @@ function ProvisionInner({ onOpenChange, clientId, view, defaults }: { onOpenChan
   const adminOk = admin.nome.trim().length >= 2 && /.+@.+\..+/.test(admin.email);
   const canNext: Record<Step, boolean> = { empresa: companyOk, modulos: selected.size > 0 && missing.length === 0 && unavailable.length === 0, admin: adminOk, revisao: reason.trim().length >= 3 && !sending };
 
-  const choosePackage = (key: string) => {
-    setPackageKey(key);
+  const choosePackage = (value: string) => {
+    setChoice(value);
     // "Nenhum (escolher do zero)" começa sem nada marcado; um pacote troca a seleção pela dele.
-    setSelected(new Set(view.packages.find((p) => p.key === key)?.units ?? []));
+    setSelected(new Set(options.find((o) => o.value === value)?.units ?? []));
+  };
+  /** "código nome: motivo" do que o pacote escolhido deixa de fora agora. */
+  const skippedText = (skip: { code: string; message: string | null }) => {
+    if (skip.message === null) return unavailableText(skip.code, byCode, blockReasons);
+    const name = byCode.get(skip.code)?.name;
+    return `${skip.code}${name ? ` ${name}` : ""}: ${skip.message.charAt(0).toLowerCase()}${skip.message.slice(1)}`;
   };
   const toggle = (code: string, on: boolean) =>
     setSelected((prev) => {
@@ -180,7 +232,9 @@ function ProvisionInner({ onOpenChange, clientId, view, defaults }: { onOpenChan
         endereco: addr.logradouro || addr.cep ? { cep: addr.cep || null, logradouro: addr.logradouro || null, numero: addr.numero || null, complemento: addr.complemento || null, bairro: addr.bairro || null, municipio: addr.municipio || null, uf: addr.uf || null } : null,
       },
       units: finalSet.all,
-      packageKey: packageKey || null,
+      packageKey: pkg?.starterKey ?? null,
+      // Pacote comercial do cadastro: só a referência (id e versão); o servidor confere no cadastro e guarda o nome.
+      commercialPackage: pkg?.commercial ? { id: pkg.commercial.id, version: pkg.commercial.version } : null,
       admin: { nome: admin.nome, email: admin.email, telefone: admin.telefone || null },
       entregaConvite: entrega,
       contractReference: contractRef || null,
@@ -244,8 +298,8 @@ function ProvisionInner({ onOpenChange, clientId, view, defaults }: { onOpenChan
                   onChange={(e) => {
                     const next = e.target.value as "varejo" | "escritorio_contabil";
                     setTipo(next);
-                    const first = view.packages.find((p) => p.kind === next);
-                    setPackageKey(first?.key ?? "");
+                    const first = startOptions(view, next)[0];
+                    setChoice(first?.value ?? "");
                     setSelected(new Set(first?.units ?? []));
                   }}
                   options={[
@@ -301,17 +355,53 @@ function ProvisionInner({ onOpenChange, clientId, view, defaults }: { onOpenChan
 
           {!outcome && step === "modulos" ? (
             <div className="flex flex-col gap-3">
-              <FormField label="Ponto de partida" htmlFor="erp-p-pacote" hint="O pacote só preenche a seleção inicial: o que você mudar vale só para esta empresa.">
-                <Select id="erp-p-pacote" value={packageKey} onChange={(e) => choosePackage(e.target.value)} options={[...packages.map((p) => ({ value: p.key, label: p.name })), { value: "", label: "Nenhum (escolher do zero)" }]} />
+              <FormField
+                label="Ponto de partida"
+                htmlFor="erp-p-pacote"
+                hint={`${hasCommercial ? "Pacotes do cadastro (Administração › Produtos › Pacotes)." : "Não há pacote comercial à venda para este tipo de empresa: estes são os pacotes de partida do sistema."} O pacote só preenche a seleção inicial: o que você mudar vale só para esta empresa.`}
+              >
+                <Select id="erp-p-pacote" value={choice} onChange={(e) => choosePackage(e.target.value)} options={[...options.map((o) => ({ value: o.value, label: o.label })), { value: "", label: "Nenhum (escolher do zero)" }]} />
               </FormField>
-              {pkg ? <p className="text-xs text-muted">{pkg.description}</p> : null}
+              {pkg?.description ? <p className="text-xs text-muted">{pkg.description}</p> : null}
               {pkg?.skipped.length ? (
                 <div className="text-xs text-muted">
                   <p>{plural(pkg.skipped.length, "Fica de fora deste ponto de partida por enquanto:", "Ficam de fora deste ponto de partida por enquanto:")}</p>
                   <ul className="mt-0.5 list-disc pl-4">
-                    {pkg.skipped.map((code) => (
-                      <li key={code}>{unavailableText(code, byCode, blockReasons)}</li>
+                    {pkg.skipped.map((skip) => (
+                      <li key={skip.code}>{skippedText(skip)}</li>
                     ))}
+                  </ul>
+                </div>
+              ) : null}
+              {pkg?.commercial?.plan.addons.length ? (
+                <div className="rounded-lg border border-border px-3 py-2">
+                  <p className="text-xs font-semibold uppercase tracking-wide text-muted">Adicionais sugeridos deste pacote ({pkg.commercial.plan.addons.length})</p>
+                  <p className="text-xs text-muted">Não fazem parte do pacote nem da mensalidade dele: marque só o que o cliente contratou.</p>
+                  <ul className="mt-1.5 grid gap-1 sm:grid-cols-2">
+                    {pkg.commercial.plan.addons.map((addon) => {
+                      const row = byCode.get(addon.code);
+                      const viaDep = !selected.has(addon.code) && finalSet.added.has(addon.code);
+                      // Pode ser marcado: unidade que o ERP vende para este tipo e que não está travada (a mesma regra da lista abaixo).
+                      const usable = sellableCodes.has(addon.code) && !blockReasons.has(addon.code);
+                      if (!usable && !selected.has(addon.code)) {
+                        return (
+                          <li key={addon.code} className="text-sm text-muted">
+                            {addon.code} {row?.name ?? ""}
+                            <span className="block text-xs">{addon.message ?? blockReasons.get(addon.code) ?? "Não se aplica a este tipo de empresa."}</span>
+                          </li>
+                        );
+                      }
+                      return (
+                        <li key={addon.code} className="flex items-center gap-2 text-sm">
+                          <Checkbox checked={selected.has(addon.code) || viaDep} disabled={viaDep} onCheckedChange={(v) => toggle(addon.code, v === true)} label={`${addon.code} ${row?.name ?? ""}`.trim()} />
+                          {viaDep ? (
+                            <Badge variant="info" size="sm">
+                              exigido por {finalSet.added.get(addon.code)}
+                            </Badge>
+                          ) : null}
+                        </li>
+                      );
+                    })}
                   </ul>
                 </div>
               ) : null}
@@ -418,7 +508,7 @@ function ProvisionInner({ onOpenChange, clientId, view, defaults }: { onOpenChan
                   {admin.nome} ({admin.email}) · convite {entrega === "interos" ? "mostrado aqui" : "enviado pelo ERP"}
                 </dd>
                 <dt className="text-muted">Pacote</dt>
-                <dd>{pkg ? `${pkg.name}${custom && (custom.added.length || custom.removed.length) ? ` (personalizado: +${custom.added.length} / −${custom.removed.length})` : ""}` : "Nenhum"}</dd>
+                <dd>{pkg ? `${pkg.label}${custom && (custom.added.length || custom.removed.length) ? ` (personalizado: +${custom.added.length} / −${custom.removed.length})` : ""}` : "Nenhum"}</dd>
               </dl>
               <section>
                 <h3 className="mb-1 text-xs font-semibold uppercase tracking-wide text-muted">Conjunto final enviado ao ERP ({finalSet.all.length} unidades)</h3>

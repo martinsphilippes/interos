@@ -18,6 +18,7 @@ import { getErpLicenseHistoryCheck, type ErpLicenseHistoryView } from "./license
 import { importErpCatalog } from "./catalog-store";
 import { testErpConnection, type ErpConnectionTest } from "./connection-test";
 import { getCurrentCatalog } from "./catalog-store";
+import { resolvePackageOrigin } from "./package-origin";
 
 type Result<T> = { ok: true; data: T } | { ok: false; error: string; code?: string };
 
@@ -46,6 +47,8 @@ function revalidateClient(clientId: string) {
 }
 
 const clientIdSchema = z.string().min(1).max(64);
+/** Pacote comercial de onde a seleção partiu (id e versão; o nome é lido do cadastro no servidor). */
+const packageOriginSchema = z.object({ id: z.string().min(1).max(64), version: z.number().int().min(1).max(100_000) }).nullish();
 const draftSchema = z
   .array(
     z.object({
@@ -179,10 +182,13 @@ export async function submitErpChangesAction(input: unknown): Promise<Result<Cha
         contractReference: z.string().trim().max(100).nullish(),
         // o que a revisão mostrou como "o ERP também vai desligar" (a confirmação confere de novo)
         reviewedErpOnlyOff: z.array(z.string().min(1).max(100)).max(500).nullish(),
+        // «Aplicar pacote»: só referência para o histórico (não muda o que é enviado nem o que é cobrado)
+        packageOrigin: packageOriginSchema,
       })
       .parse(input);
     await assertClient(user, data.clientId);
-    const change = await submitLicenseChange({ ...data, display: data.display ?? null, controlMode: data.controlMode ?? null, actor: actorOf(user), canApprove: can(user, "operacao.clientes.erp.aprovar") });
+    const packageOrigin = await resolvePackageOrigin(data.packageOrigin);
+    const change = await submitLicenseChange({ ...data, packageOrigin, display: data.display ?? null, controlMode: data.controlMode ?? null, actor: actorOf(user), canApprove: can(user, "operacao.clientes.erp.aprovar") });
     revalidateClient(data.clientId);
     return { ok: true, data: outcome(change) };
   } catch (error) {
@@ -313,6 +319,8 @@ export async function provisionErpCompanyAction(input: unknown): Promise<Result<
         initialUnit: z.object({ nome: z.string().trim().max(100).nullish(), codigo: z.string().trim().max(20).nullish() }).nullish(),
         units: z.array(z.string().regex(/^\d{2}\.\d{2}$/)).min(1).max(200),
         packageKey: z.string().max(60).nullish(),
+        // pacote comercial do cadastro usado na escolha dos módulos (só referência; o ERP não recebe)
+        commercialPackage: packageOriginSchema,
         admin: z.object({ nome: z.string().trim().min(2).max(120), email: z.string().trim().email().max(200), telefone: z.string().trim().max(20).nullish() }),
         entregaConvite: z.enum(["interos", "erp"]),
         contractReference: z.string().trim().max(100).nullish(),
@@ -327,6 +335,7 @@ export async function provisionErpCompanyAction(input: unknown): Promise<Result<
       initialUnit: data.initialUnit ?? null,
       units: data.units,
       packageKey: data.packageKey ?? null,
+      commercialPackage: await resolvePackageOrigin(data.commercialPackage),
       admin: data.admin,
       entregaConvite: data.entregaConvite,
       contractReference: data.contractReference ?? null,

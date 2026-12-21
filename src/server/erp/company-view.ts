@@ -12,6 +12,13 @@ import { ERP_COMMERCIAL_CLASS_LABELS, ERP_DEV_STATUS_LABELS, isUnitSellable, typ
 import { displayDivergences, type ErpDisplayMode, type ErpLicenseItem, type ErpUnitDisplay } from "@/domain/erp/license";
 import { moduleSummary, unitStatus, type ErpRuntimeModule, type ErpUnitStatus, type ModuleSummary } from "@/domain/erp/status";
 import { ERP_PACKAGES, packageUnits } from "@/domain/erp/packages";
+import { packageOptions, type PackageOption } from "@/domain/erp/package-plan";
+import { currentErpContract } from "@/domain/erp/pricing";
+import type { ProductPackage } from "@/domain/products/commercial";
+import { COLLECTIONS, type Contract } from "@/domain/types";
+import { dateKey } from "@/lib/format";
+import { list } from "@/server/db";
+import { listProductPackages } from "@/server/products/service";
 import { erpIntegrationState, getErpConfig, type ErpIntegrationState } from "./config";
 import { ErpError, erpErrorSummary } from "./errors";
 import { catalogNeedsRefresh, getCurrentCatalog, importErpCatalog } from "./catalog-store";
@@ -117,6 +124,11 @@ export interface ErpCompanyView {
   history: ErpChangeRequest[] | null;
   /** Pacotes de partida: `skipped` são as unidades do pacote que ficam de fora agora (não liberadas ou travadas por uma). */
   packages: { key: string; name: string; description: string; kind: string; units: string[]; skipped: string[] }[];
+  /**
+   * Pacotes comerciais do cadastro aplicáveis a esta empresa («Aplicar pacote» e «Criar empresa no ERP»), cada um com o
+   * plano pronto e a relação com o contrato. Sem preço. Vazio para quem não altera módulos nem cria empresas.
+   */
+  commercialPackages: PackageOption[];
 }
 
 function forScreen(change: ErpChangeRequest): ErpChangeRequest {
@@ -150,15 +162,19 @@ function blank(state: ErpCompanyView["state"], integration: ErpIntegrationState,
     provisioning: null,
     history: null,
     packages: [],
+    commercialPackages: [],
     ...extra,
   };
 }
 
 /**
- * Monta a visão. `withHistory` só com a permissão de auditoria. Nunca lança por causa do ERP: falhas viram estados
- * da tela (não configurado, sem catálogo, ERP sem resposta).
+ * Monta a visão. `withHistory` só com a permissão de auditoria; `withPackages` só para quem altera módulos ou cria
+ * empresas (os pacotes comerciais aplicáveis e o plano de cada um); `withBilling` só para quem vê valores
+ * (`financeiro.valores.ver`, a mesma regra de `getErpCommercialView`): sem ele os contratos do cliente nem são lidos e
+ * nenhum pacote leva a relação com o contrato. Nunca lança por causa do ERP: falhas viram estados da tela (não
+ * configurado, sem catálogo, ERP sem resposta).
  */
-export async function getErpCompanyView(clientId: string, options: { withHistory: boolean }): Promise<ErpCompanyView> {
+export async function getErpCompanyView(clientId: string, options: { withHistory: boolean; withPackages?: boolean; withBilling?: boolean }): Promise<ErpCompanyView> {
   const config = getErpConfig();
   const integration = erpIntegrationState(config);
   if (!config || !integration.apis.licencas.read) return blank("nao_configurado", integration);
@@ -176,10 +192,12 @@ export async function getErpCompanyView(clientId: string, options: { withHistory
   } else if (catalogNeedsRefresh(loaded.pointer, Date.now(), !loaded.areasRead)) {
     after(() => importErpCatalog(null).then(() => undefined, (error) => console.warn("[erp] conferência do catálogo em segundo plano falhou", error)));
   }
-  const [link, history, provisioningChange] = await Promise.all([
+  const [link, history, provisioningChange, productPackages, contracts] = await Promise.all([
     getErpLink(clientId, config.environment),
     options.withHistory ? listClientChanges(clientId) : Promise.resolve(null),
     latestProvisioning(clientId, config.environment),
+    options.withPackages ? listProductPackages() : Promise.resolve<ProductPackage[]>([]),
+    options.withPackages && options.withBilling ? list<Contract>(COLLECTIONS.contracts, { where: [["clientId", "==", clientId]] }) : Promise.resolve<Contract[]>([]),
   ]);
   const provisioning = provisioningChange ? forScreen(provisioningChange) : null;
   if (!loaded) return blank("sem_catalogo", integration, { catalogError, link, provisioning, history: history ? history.map(forScreen) : null });
@@ -290,6 +308,22 @@ export async function getErpCompanyView(clientId: string, options: { withHistory
     summary: moduleSummary(index, m.code, statusByUnit),
   }));
 
+  // Pacotes comerciais aplicáveis: mesmo contratado e mesmo instante do resto da tela. O tipo da empresa é o que o ERP
+  // informa ou, sem leitura, o do vínculo; sem vínculo (empresa ainda não criada), vêm os de todos os segmentos. A
+  // relação com o contrato (tem o pacote ou não, nunca valores) só vai para quem vê valores: para os demais, a tela não
+  // diz nem se o cliente tem contrato.
+  const commercialPackages = options.withPackages
+    ? packageOptions({
+        index,
+        packages: productPackages,
+        today: dateKey(readAt),
+        companyKind: link ? (reading?.runtime?.companyKind ?? link.erpKind ?? null) : null,
+        items: contracted,
+        now: readAt,
+        billing: options.withBilling ? { contractItems: currentErpContract(contracts)?.items ?? null } : null,
+      })
+    : [];
+
   // exibição: a registrada no INTEROS (ou, antes do primeiro retrato, a do ERP) e se o ERP de fato aplica a mesma
   const shownDisplay = currentDisplay(record, reading?.status ?? null);
   const displayCheck = displayDivergences(index, record?.current ?? null, reading?.status ?? null);
@@ -335,5 +369,6 @@ export async function getErpCompanyView(clientId: string, options: { withHistory
     items,
     areas: index.catalog.areas ?? null,
     packages,
+    commercialPackages,
   };
 }
