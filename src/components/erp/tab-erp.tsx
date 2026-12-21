@@ -1,8 +1,9 @@
 import { Suspense } from "react";
 import type { Client, CurrentUser } from "@/domain/types";
-import { can } from "@/server/auth/session";
+import { can, canSeeHref } from "@/server/auth/session";
 import { getErpCompanyView } from "@/server/erp/company-view";
 import { getErpCommercialView } from "@/server/erp/commercial";
+import { canSeeFinanceValues } from "@/server/finance/access";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ErpWorkspace, type ErpSubView, type ErpWorkspaceCaps } from "./erp-workspace";
 import type { ProvisionDefaults } from "./erp-provision-dialog";
@@ -24,6 +25,9 @@ export function TabErp({ user, client, initialView }: { user: CurrentUser; clien
 
 const SUB_VIEWS = new Set<ErpSubView>(["modulos", "torre", "historico"]);
 
+/** Onde os pacotes comerciais são cadastrados (o link só aparece para quem abre a aba Pacotes). */
+const PACKAGES_ADMIN_HREF = "/admin/produtos?aba=pacotes";
+
 async function ErpTabContent({ user, client, initialView }: { user: CurrentUser; client: Client; initialView?: string }) {
   if (!can(user, "operacao.clientes.erp.ver")) return null;
   const caps: ErpWorkspaceCaps = {
@@ -34,9 +38,12 @@ async function ErpTabContent({ user, client, initialView }: { user: CurrentUser;
     history: can(user, "operacao.clientes.erp-historico.ver"),
     tower: can(user, "operacao.clientes.erp-torre.ver"),
     importCatalog: can(user, "admin.integracoes.erp-catalogo"),
+    packagesAdminHref: canSeeHref(user, PACKAGES_ADMIN_HREF) ? PACKAGES_ADMIN_HREF : null,
   };
   const [view, commercial] = await Promise.all([
-    getErpCompanyView(client.id, { withHistory: caps.history }),
+    // Pacotes comerciais («Aplicar pacote» e «Criar empresa no ERP»): só para quem altera módulos ou cria empresas. A
+    // relação do pacote com o contrato do cliente, só para quem vê valores (a mesma regra dos preços, logo abaixo).
+    getErpCompanyView(client.id, { withHistory: caps.history, withPackages: caps.change || caps.provision, withBilling: canSeeFinanceValues(user) }),
     // Preço de ligar (só para quem vê valores). Falha na leitura não derruba a aba: ela só fica sem os preços.
     getErpCommercialView(user, client.id).catch((error) => {
       console.error("[erp] falha ao ler os preços dos módulos", error);

@@ -3,9 +3,10 @@
 import * as React from "react";
 import { useRouter } from "next/navigation";
 import { cn } from "@/lib/utils";
-import { AlertTriangle, ArrowLeft, ChevronDown, Copy, History, LayoutGrid, RefreshCw, TowerControl } from "lucide-react";
+import { AlertTriangle, ArrowLeft, ChevronDown, Copy, History, LayoutGrid, PackageCheck, RefreshCw, TowerControl } from "lucide-react";
 import { ERP_CONTROL_MODE_LABELS, ERP_DISPLAY_LABELS, ERP_DISPLAY_MODES, ERP_ITEM_STATE_LABELS, isOnState, type ErpControlMode, type ErpDisplayMode } from "@/domain/erp/license";
 import type { ErpLicenseItemState } from "@/domain/erp/types";
+import type { PackageDraftMerge, PackageOption } from "@/domain/erp/package-plan";
 import { erpPriceSummary, erpPriceSummaryText, type ErpCommercialView } from "@/domain/erp/pricing";
 import { formatCurrency } from "@/lib/format";
 import type { ErpCompanyView } from "@/server/erp/company-view";
@@ -20,12 +21,13 @@ import { FormField } from "@/components/ui/form-field";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { Select } from "@/components/ui/select";
 import { toast } from "@/components/ui/toast";
-import { useErpDisplayDraft, useErpDraft } from "./erp-draft-store";
+import { useErpDisplayDraft, useErpDraft, useErpDraftPackage } from "./erp-draft-store";
 import { endOfDayIso, fmtDate, fmtDateTime, plural, startOfDayIso } from "./erp-format";
 import { ErpModuleTree, useContracted, type DateActionKind } from "./erp-module-tree";
 import { ErpAreaView, ErpPendingBar } from "./erp-area-view";
 import { desiredOn, draftPriceChanges, rowsOfferLookup } from "./erp-offer";
 import { ErpReviewDialog } from "./erp-review-dialog";
+import { ErpPackagePanel } from "./erp-package-panel";
 import { ErpItemDrawer } from "./erp-item-drawer";
 import { ErpHistoryList, ErpOpenChangeCard, ErpProvisioningCard, type ErpChangeCaps } from "./erp-changes";
 import { ErpTowerPanel } from "./erp-tower-panel";
@@ -37,6 +39,8 @@ export interface ErpWorkspaceCaps extends ErpChangeCaps {
   history: boolean;
   tower: boolean;
   importCatalog: boolean;
+  /** Tela do cadastro de pacotes comerciais; null = a pessoa não tem acesso a ela (o «Aplicar pacote» só diz onde fica). */
+  packagesAdminHref: string | null;
 }
 
 export type ErpSubView = "modulos" | "torre" | "historico";
@@ -127,7 +131,10 @@ function Workspace({ clientId, clientName, view, commercial = null, caps, initia
   // o estado mostrado é confiável: licença registrada no INTEROS, ou a leitura do ERP respondeu (senão a lista pode vir
   // vazia só porque o ERP não respondeu, e a limpeza do rascunho apagaria o que foi preparado)
   const settled = !view.license.initial || Boolean(view.erp?.ok);
-  const { draft, list, set, clear } = useErpDraft(clientId, contracted, settled);
+  const { draft, list, set, setMany, clear } = useErpDraft(clientId, contracted, settled);
+  // «Aplicar pacote»: o pacote de onde a seleção partiu (motivo sugerido na revisão e origem gravada na alteração)
+  const draftPackage = useErpDraftPackage(clientId, draft);
+  const [packageOpen, setPackageOpen] = React.useState(false);
   const currentMode = (view.erp?.mode ?? null) as ErpControlMode | null;
   const [modeDraft, setModeDraft] = React.useState<ErpControlMode | null>(null);
   const pendingMode = modeDraft && modeDraft !== currentMode ? modeDraft : null;
@@ -164,6 +171,13 @@ function Workspace({ clientId, clientName, view, commercial = null, caps, initia
   // Com alteração aberta, a pessoa ainda pode preparar (a seleção fica guardada); só o envio espera.
   const canEdit = caps.change && !erpDown;
   const reviewBlockedReason = !caps.change ? "Seu perfil não envia alterações ao ERP." : locked ? sendBlockedReason : null;
+  // O pacote é aplicado sobre o contratado de agora e termina na revisão: com alteração em andamento (o contratado vai
+  // mudar e a revisão não abre) ou sem a leitura do ERP, o botão fica indisponível, com o motivo escrito.
+  const packageBlockedReason = view.openChange
+    ? "há uma alteração em andamento nesta empresa (acima). Fica disponível quando ela terminar."
+    : erpDown
+      ? "o ERP não respondeu agora. Fica disponível quando a leitura voltar."
+      : null;
   const nameOf = React.useCallback((code: string) => byCode.get(code)?.name ?? code, [byCode]);
   const pendingNames = [
     ...list.map((c) => `${DRAFT_VERBS[c.state] ?? "Alterar"} ${nameOf(c.code)}`),
@@ -180,6 +194,20 @@ function Workspace({ clientId, clientName, view, commercial = null, caps, initia
     clear();
     displayDraft.clear();
     setModeDraft(null);
+  };
+  /** «Levar para a revisão» do painel do pacote: preenche a seleção da aba e abre a revisão de sempre (nada é enviado). */
+  const applyPackage = (option: PackageOption, merge: PackageDraftMerge) => {
+    setMany(merge.changes);
+    draftPackage.set(merge.applied.length ? { id: option.id, name: option.name, version: option.version, codes: merge.applied } : null);
+    setPackageOpen(false);
+    // Só desfez o que estava preparado (o pacote já estava aplicado): não há o que revisar.
+    const left = new Set(list.map((d) => d.code));
+    for (const [code, change] of merge.changes) {
+      if (change) left.add(code);
+      else left.delete(code);
+    }
+    if (left.size || pendingMode || displayDraft.count) setReviewOpen(true);
+    else toast.info("Nada a enviar: o pacote já está aplicado e a seleção preparada foi desfeita.");
   };
 
   const counts = React.useMemo(() => {
@@ -312,11 +340,21 @@ function Workspace({ clientId, clientName, view, commercial = null, caps, initia
           ]}
         />
         {sub === "modulos" && caps.change ? (
-          <Button variant="ghost" size="sm" className="ml-auto" aria-expanded={advancedOpen} aria-controls="erp-avancado" onClick={() => setAdvancedOpen((v) => !v)}>
-            Configurações avançadas <ChevronDown className={cn("transition-transform", advancedOpen && "rotate-180")} aria-hidden />
-          </Button>
+          <div className="ml-auto flex flex-wrap items-center gap-2">
+            <Button variant="outline" size="sm" onClick={() => setPackageOpen(true)} disabled={Boolean(packageBlockedReason)} aria-describedby={packageBlockedReason ? "erp-pacote-motivo" : undefined}>
+              <PackageCheck aria-hidden /> Aplicar pacote
+            </Button>
+            <Button variant="ghost" size="sm" aria-expanded={advancedOpen} aria-controls="erp-avancado" onClick={() => setAdvancedOpen((v) => !v)}>
+              Configurações avançadas <ChevronDown className={cn("transition-transform", advancedOpen && "rotate-180")} aria-hidden />
+            </Button>
+          </div>
         ) : null}
       </div>
+      {sub === "modulos" && caps.change && packageBlockedReason ? (
+        <p id="erp-pacote-motivo" className="-mt-2 text-xs text-muted sm:text-right">
+          «Aplicar pacote» indisponível: {packageBlockedReason}
+        </p>
+      ) : null}
       {sub === "modulos" && caps.change && advancedOpen ? (
         <div id="erp-avancado" className="flex flex-wrap items-center gap-3 rounded-xl border border-border bg-surface px-4 py-3">
           <label className="flex items-center gap-2 text-xs text-muted" title="Como a empresa vê no ERP o que está desligado, quando a unidade não tem escolha própria">
@@ -450,12 +488,25 @@ function Workspace({ clientId, clientName, view, commercial = null, caps, initia
         commercial={commercial}
         display={displayDraft.payload}
         controlMode={pendingMode}
+        packageOrigin={draftPackage.origin}
         onDone={onDone}
         onConflict={(message) => {
           setConflict(message);
           router.refresh();
         }}
       />
+      {caps.change ? (
+        <ErpPackagePanel
+          open={packageOpen}
+          onOpenChange={setPackageOpen}
+          packages={view.commercialPackages}
+          byCode={byCode}
+          draft={list}
+          initialLicense={view.license.initial}
+          packagesAdminHref={caps.packagesAdminHref}
+          onApply={applyPackage}
+        />
+      ) : null}
       <ErpItemDrawer
         item={openItem ? (byCode.get(openItem) ?? null) : null}
         byCode={byCode}

@@ -24,6 +24,8 @@ export interface ErpChangeCaps {
 
 const stateLabel = (s: string | null) => (s ? ((ERP_ITEM_STATE_LABELS as Record<string, string>)[s] ?? s) : "Não contratado");
 const ORIGIN_LABEL: Record<string, string> = { pedido: "pedido", dependencia: "dependência", cascata: "cascata" };
+/** Pacote comercial de onde a seleção partiu («Aplicar pacote» ou a criação da empresa); null = montada item a item. */
+const packageOf = (change: ErpChangeRequest) => change.packageOrigin ?? change.provisioning?.commercialPackage ?? null;
 const RESULT_LABEL: Record<string, string> = { applied: "aplicada", duplicate: "já aplicada (repetição)", stale: "desatualizada (o ERP já tinha versão maior)", rejected: "recusada" };
 /** Alteração "enviando" há mais que isso: a resposta se perdeu, dá para tentar de novo (mesma chave). */
 const STUCK_MS = 3 * 60 * 1000;
@@ -79,6 +81,7 @@ export function ErpOpenChangeCard({ change, caps, nameOf }: { change: ErpChangeR
           <p className="mt-1 text-xs text-muted">
             Pedida por {change.requestedBy.name} em {fmtDateTime(change.requestedAt)} · motivo: {change.reason}
             {change.contractReference ? ` · contrato ${change.contractReference}` : ""}
+            {packageOf(change) ? ` · a partir do pacote ${packageOf(change)?.name} (versão ${packageOf(change)?.version})` : ""}
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -275,6 +278,7 @@ export function ErpHistoryList({ changes, nameOf }: { changes: ErpChangeRequest[
       {changes.map((c) => {
         const expanded = open === c.id;
         const Icon = c.status === "aplicada" ? CheckCircle2 : c.status === "recusada" || c.status === "conflito" || c.status === "cancelada" ? XCircle : Clock3;
+        const pkg = packageOf(c);
         return (
           <li key={c.id}>
             <button type="button" onClick={() => setOpen(expanded ? null : c.id)} aria-expanded={expanded} className="flex w-full items-start gap-3 px-4 py-3 text-left hover:bg-surface-hover">
@@ -296,6 +300,12 @@ export function ErpHistoryList({ changes, nameOf }: { changes: ErpChangeRequest[
                   <Badge variant={CHANGE_STATUS_BADGE[c.status]} size="sm">
                     {erpChangeStatusLabel(c)}
                   </Badge>
+                  {pkg ? (
+                    <Badge variant="brand" size="sm">
+                      Pacote {pkg.name}
+                      {c.status === "aplicada" && c.kind !== "provisionamento" ? " aplicado" : ""}
+                    </Badge>
+                  ) : null}
                   {c.licenseVersion ? <span className="text-xs font-normal text-muted">v{c.licenseVersion}</span> : null}
                 </span>
                 <span className="mt-0.5 block truncate text-xs text-muted">
@@ -309,6 +319,14 @@ export function ErpHistoryList({ changes, nameOf }: { changes: ErpChangeRequest[
                 <DisplayList change={c} nameOf={nameOf} />
                 {c.controlMode ? <p>Modo de controle no ERP → {c.controlMode}</p> : null}
                 <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1">
+                  {pkg ? (
+                    <>
+                      <dt className="text-muted">Pacote</dt>
+                      <dd>
+                        {pkg.name} (versão {pkg.version}): a seleção partiu dele. O que foi de fato pedido está na lista acima.
+                      </dd>
+                    </>
+                  ) : null}
                   {c.contractReference ? (
                     <>
                       <dt className="text-muted">Contrato</dt>

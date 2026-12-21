@@ -11,6 +11,7 @@ const listeners = new Set<() => void>();
 const memory = new Map<string, string>();
 const keyOf = (clientId: string) => `interos:erp-selecao:${clientId}`;
 const displayKeyOf = (clientId: string) => `interos:erp-exibicao:${clientId}`;
+const packageKeyOf = (clientId: string) => `interos:erp-pacote:${clientId}`;
 
 function read(clientId: string, key = keyOf(clientId)): string | null {
   try {
@@ -62,6 +63,9 @@ export interface ErpDraftState {
   draft: ReadonlyMap<string, ErpDraftChange>;
   list: ErpDraftChange[];
   set: (code: string, change: ErpDraftChange | null) => void;
+  /** Várias de uma vez (uma gravação só): `null` desfaz a alteração preparada da unidade. */
+  setMany: (changes: ReadonlyMap<string, ErpDraftChange | null>) => void;
+  /** Descarta a seleção (e o pacote de onde ela partiu). */
   clear: () => void;
 }
 
@@ -83,20 +87,89 @@ export function useErpDraft(clientId: string, contracted: ReadonlyMap<string, Er
     if (!raw || !settled) return;
     const all = parse(raw);
     const kept = all.filter((d) => !isNoopDraft(d, contracted.get(d.code)));
-    if (kept.length !== all.length) write(clientId, kept.length ? JSON.stringify(kept) : null);
+    if (kept.length !== all.length) {
+      write(clientId, kept.length ? JSON.stringify(kept) : null);
+      dropOrphanPackage(clientId, kept);
+    }
   }, [raw, contracted, clientId, settled]);
-  const set = React.useCallback(
-    (code: string, change: ErpDraftChange | null) => {
+  const setMany = React.useCallback(
+    (changes: ReadonlyMap<string, ErpDraftChange | null>) => {
       const next = new Map(parse(read(clientId)).map((d) => [d.code, d]));
-      if (change && !isNoopDraft(change, contracted.get(code))) next.set(code, change);
-      else next.delete(code);
+      for (const [code, change] of changes) {
+        if (change && !isNoopDraft(change, contracted.get(code))) next.set(code, change);
+        else next.delete(code);
+      }
       const items = [...next.values()].filter((d) => !isNoopDraft(d, contracted.get(d.code)));
       write(clientId, items.length ? JSON.stringify(items) : null);
+      dropOrphanPackage(clientId, items);
     },
     [clientId, contracted],
   );
-  const clear = React.useCallback(() => write(clientId, null), [clientId]);
-  return { draft, list, set, clear };
+  const set = React.useCallback((code: string, change: ErpDraftChange | null) => setMany(new Map([[code, change]])), [setMany]);
+  const clear = React.useCallback(() => {
+    write(clientId, null);
+    write(clientId, null, packageKeyOf(clientId));
+  }, [clientId]);
+  return { draft, list, set, setMany, clear };
+}
+
+// ─── Pacote de onde a seleção partiu («Aplicar pacote») ─────────────────────────────────────────────────────────────
+
+/**
+ * Pacote comercial aplicado à seleção preparada. Vira o motivo sugerido na revisão e a origem gravada na alteração
+ * (só referência: não muda o que é enviado). Fica na sessão do navegador, ao lado da seleção.
+ */
+export interface ErpDraftPackage {
+  id: string;
+  name: string;
+  version: number;
+  /** Unidades que o pacote pôs na seleção: sem nenhuma delas preparada, a seleção deixa de ser «do pacote». */
+  codes: string[];
+}
+
+function parsePackage(raw: string | null): ErpDraftPackage | null {
+  if (!raw) return null;
+  try {
+    const value = JSON.parse(raw) as Partial<ErpDraftPackage> | null;
+    if (!value || typeof value.id !== "string" || typeof value.name !== "string" || typeof value.version !== "number" || !Array.isArray(value.codes)) return null;
+    return { id: value.id, name: value.name, version: value.version, codes: value.codes.filter((c): c is string => typeof c === "string") };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Sem nenhuma unidade do pacote na seleção (a pessoa desfez uma a uma, ou outra pessoa já aplicou), a origem sai da
+ * sessão: não «ressuscita» numa escolha feita depois, item a item.
+ */
+function dropOrphanPackage(clientId: string, items: readonly ErpDraftChange[]) {
+  const key = packageKeyOf(clientId);
+  const origin = parsePackage(read(clientId, key));
+  if (!origin) return;
+  const kept = new Set(items.map((d) => d.code));
+  if (!origin.codes.some((code) => kept.has(code))) write(clientId, null, key);
+}
+
+export interface ErpDraftPackageState {
+  /** Pacote de onde a seleção atual partiu; null = seleção montada item a item (ou nada do pacote ficou nela). */
+  origin: ErpDraftPackage | null;
+  set: (origin: ErpDraftPackage | null) => void;
+}
+
+/** Origem «pacote» da seleção preparada. Só vale enquanto a seleção tiver ao menos uma unidade que o pacote pôs nela. */
+export function useErpDraftPackage(clientId: string, draft: ReadonlyMap<string, ErpDraftChange>): ErpDraftPackageState {
+  const key = packageKeyOf(clientId);
+  const raw = React.useSyncExternalStore(
+    subscribe,
+    () => read(clientId, key),
+    () => null,
+  );
+  const origin = React.useMemo(() => {
+    const stored = parsePackage(raw);
+    return stored && stored.codes.some((code) => draft.has(code)) ? stored : null;
+  }, [raw, draft]);
+  const set = React.useCallback((next: ErpDraftPackage | null) => write(clientId, next ? JSON.stringify(next) : null, key), [clientId, key]);
+  return { origin, set };
 }
 
 // ─── Exibição preparada (fase A): o padrão da empresa e a escolha por unidade (null = volta ao padrão) ────────────

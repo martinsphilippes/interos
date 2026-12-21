@@ -2,7 +2,8 @@
  * Importação da planilha de cadastro de produtos no banco (npm run test:db): a planilha cria roteiro de implantação,
  * produtos (com perfil fiscal), equipamento vinculado, ficha e preço de módulo e um pacote à venda pelo portal; a mesma
  * planilha importada de novo não muda nada (idempotente); uma alteração vira atualização, com versão de preço nova; e o
- * modelo baixado com o cadastro atual (botão "Baixar modelo") volta sem mudar os registros gravados.
+ * modelo baixado com o cadastro atual (botão "Baixar modelo") volta sem mudar os registros gravados. A planilha não
+ * mostra os adicionais sugeridos do pacote: não os apaga, e a versão que ela cria herda os da versão que valia.
  *
  * Isolamento: códigos, nomes e SKU com o sufixo da execução; módulos 98.xx que não existem no catálogo (o mapa de
  * unidades é do próprio teste). Tudo o que foi criado é apagado no fim, junto com os eventos.
@@ -13,7 +14,8 @@ import { list } from "@/server/db";
 import { COLLECTIONS, type DomainEvent, type ImplementationTemplate, type Product, type StockItem } from "@/domain/types";
 import type { QuoteUnit } from "@/domain/products/quote";
 import { dateKey } from "@/lib/format";
-import { listCommercialModules, listProductPackages } from "@/server/products/service";
+import { packageAddons } from "@/domain/products/commercial";
+import { addProductPackageVersion, listCommercialModules, listProductPackages } from "@/server/products/service";
 import { EQUIPMENT, IMPLEMENTATION, MODULES } from "@/server/products/import/layout";
 import { buildImportPlan, planDigest, planHasErrors, type ImportState } from "@/server/products/import/plan";
 import { loadImportContext, loadImportState } from "@/server/products/import/state";
@@ -32,17 +34,25 @@ const SKU = `T${RUN}-IMP`;
 const PACKAGE = `Pacote teste ${RUN}`;
 const PDV = "98.01";
 const CAIXA = "98.02";
+/** Só existe no mapa de unidades do teste (não ganha ficha nem linha na planilha): é o adicional sugerido do pacote. */
+const LOJA = "98.03";
 const MODULE_CODES = [PDV, CAIXA];
 const user = { id: `imp_${RUN}`, name: "Ana Produtos", departmentId: "administrativo" as const };
 const units = new Map<string, QuoteUnit>(
   [
     { code: PDV, name: "PDV de teste", requires: [CAIXA] },
     { code: CAIXA, name: "Caixa de teste", requires: [] },
+    { code: LOJA, name: "Loja de teste", requires: [] },
   ].map((u) => [u.code, { module: "98", moduleName: "Testes", sellable: true, ...u }]),
 );
 
 function day(offset: number): string {
   return dateKey(new Date(Date.now() + offset * 86_400_000));
+}
+
+/** A data como a equipe digita na planilha (dd/mm/aaaa). */
+function typed(key: string): string {
+  return `${key.slice(8, 10)}/${key.slice(5, 7)}/${key.slice(0, 4)}`;
 }
 
 /** Estado do banco com o catálogo de teste (os módulos 98.xx não existem no catálogo do ERP). */
@@ -58,7 +68,7 @@ const errors = (plan: ImportPlan) => plan.issues.filter((i) => i.severity === "e
 const kinds = (plan: ImportPlan) => [...plan.templates, ...plan.products, ...plan.items, ...plan.modules, ...plan.packages].map((e) => `${e.kind} ${e.label}`);
 
 /** A planilha preenchida pela equipe (as alterações da segunda rodada entram por `changes`). */
-function filledSheet(changes: { erpMonthly?: number; pdvMonthly?: number; pdvValidFrom?: string } = {}): Sheet {
+function filledSheet(changes: { erpMonthly?: number; pdvMonthly?: number; pdvValidFrom?: string; packageMonthly?: number; packageValidFrom?: string } = {}): Sheet {
   return new Sheet()
     .product(6, { code: ERP, name: `ERP teste ${RUN}`, description: "ERP completo para o varejo.", monthly: changes.erpMonthly ?? 350, template: TEMPLATE, implementationDays: 20, serviceCode: "1.05", issRate: 0.02 })
     .product(7, { code: HW, name: `Kit PDV teste ${RUN}`, category: "Outro", billing: "Único", setup: 0, monthly: 0, hardware: 2400, commissionSetup: 0, commissionMonthly: 0, commissionHardware: 0.03, nature: "Equipamento (hardware)", ncm: "8470.50.10", cfop: "5102" })
@@ -68,7 +78,7 @@ function filledSheet(changes: { erpMonthly?: number; pdvMonthly?: number; pdvVal
     .row(EQUIPMENT, 5, { product: HW, item: `Impressora teste ${RUN}`, sku: SKU.toLowerCase(), manufacturer: "Elgin", model: "i9", units: 1, serial: "Sim", origin: "Estoque próprio", min: 2 })
     .row(MODULES, 7, { code: PDV, name: "PDV", summary: "Frente de caixa com TEF.", status: "À venda", model: "Mensalidade fixa", monthly: changes.pdvMonthly ?? 49.9, setup: 100, ...(changes.pdvValidFrom ? { validFrom: changes.pdvValidFrom } : {}) })
     .row(MODULES, 8, { code: CAIXA, status: "Em definição", model: "Mensalidade fixa", monthly: 19.9 })
-    .pkg("F", { name: PACKAGE, segment: "Varejo", description: "PDV e caixa.", status: "À venda", monthly: 299, setup: 500, portal: "Sim", contract: ERP, discount: 0.1 }, [PDV, CAIXA]);
+    .pkg("F", { name: PACKAGE, segment: "Varejo", description: "PDV e caixa.", status: "À venda", monthly: changes.packageMonthly ?? 299, setup: 500, portal: "Sim", contract: ERP, discount: 0.1, ...(changes.packageValidFrom ? { validFrom: changes.packageValidFrom } : {}) }, [PDV, CAIXA]);
 }
 
 let planHash = "";
@@ -174,6 +184,36 @@ describe("importação da planilha de cadastro de produtos", () => {
     ]);
 
     expect(kinds(planOf(filledSheet({ erpMonthly: 390, pdvMonthly: 59.9, pdvValidFrom: `${from.slice(8, 10)}/${from.slice(5, 7)}/${from.slice(0, 4)}` }), await state())).every((k) => k.startsWith("unchanged"))).toBe(true);
+  });
+
+  it("adicionais sugeridos do pacote: a planilha não os mostra nem apaga, e a versão que ela cria herda os da versão que valia", async () => {
+    // As mesmas alterações da rodada anterior, para o resto da planilha não ter o que gravar.
+    const kept = { erpMonthly: 390, pdvMonthly: 59.9, pdvValidFrom: typed(day(30)) };
+    const pkg = (await listProductPackages()).find((p) => p.name === PACKAGE)!;
+    expect(pkg.versions.map((v) => [v.version, v.addons])).toEqual([[1, []]]);
+
+    // Pela tela de Pacotes: versão 2 com um adicional sugerido (mesmos módulos e preço).
+    const modules = new Map((await listCommercialModules()).map((m) => [m.code, m]));
+    await addProductPackageVersion({ id: pkg.id, units: [PDV, CAIXA], addons: [LOJA], monthly: 299, setup: 500, validFrom: day(10), reason: "Adicional sugerido" }, user, units, modules);
+
+    // A mesma planilha: módulos e preço iguais aos da última versão. Nada a gravar; o adicional continua lá.
+    const same = planOf(filledSheet(kept), await state());
+    expect(errors(same)).toEqual([]);
+    expect(kinds(same).every((k) => k.startsWith("unchanged"))).toBe(true);
+
+    // Mensalidade nova na planilha: a importação cria a versão 3 sem tratar de adicionais, e ela herda o da versão 2.
+    const current = await state();
+    const plan = planOf(filledSheet({ ...kept, packageMonthly: 319, packageValidFrom: typed(day(40)) }), current);
+    expect(errors(plan)).toEqual([]);
+    expect(kinds(plan).filter((k) => !k.startsWith("unchanged"))).toEqual([`update ${PACKAGE}`]);
+    const report = await applyImportPlan(plan, current, user, planDigest(plan));
+    expect(report).toMatchObject({ created: 0, updated: 1, unchanged: 6, failures: [] });
+    const after = (await listProductPackages()).find((p) => p.id === pkg.id)!;
+    expect(after.versions.map((v) => [v.version, v.units, v.monthly, v.validFrom, packageAddons(v)])).toEqual([
+      [1, [PDV, CAIXA], 299, current.today, []],
+      [2, [PDV, CAIXA], 299, day(10), [LOJA]],
+      [3, [PDV, CAIXA], 319, day(40), [LOJA]],
+    ]);
   });
 
   it("modelo baixado com o cadastro atual: importado de volta, os registros gravados não mudam", async () => {

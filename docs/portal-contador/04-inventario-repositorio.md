@@ -830,7 +830,7 @@ Regra 5 — usuário interno não opera o portal como contador; "ver como" é s�
 | V25 | `tests/docdb/schema.test.ts:27-31` | Toda coleção de `COLLECTIONS` tem migration (conferido) | Migration no mesmo PR da coleção |
 | V26 | `scripts/seed/verify.ts:50-60` | Cliente não cancelado com jornada; `mrr` = soma dos ativos (do relatório) | Cliente de carteira sem jornada precisa de regra própria |
 | V27 | `scripts/seed/verify.ts:214-220`, `:251-273`, `:306` | Todo documento com `organizationId`; `inicio` e `admin` ativos; mensagem "(a)-(w)" (do relatório) | Teste de banco limpa o que cria; invariantes novos do portal |
-| V28 | `tests/erp/erp-provisioning.dbtest.ts:88-94` | Depende do 404 de `POST /empresas` no ERP simulado (do relatório) | Se o dublê ganhar `/empresas`, a limpeza apaga `erp_links` e `erp_licenses` |
+| V28 | `tests/erp/erp-provisioning.dbtest.ts:89-101` | Depende do 404 de `POST /empresas` no ERP simulado (do relatório) | Se o dublê ganhar `/empresas`, a limpeza apaga `erp_links` e `erp_licenses` |
 | V29 | `tests/erp/http.test.ts:52-60`, `:137-142` | Formato de `apis`; resposta sem envelope vira `http_<status>` (do relatório) | Mudam com família nova ou resposta binária |
 | V30 | Typecheck de mapas exaustivos | `EVENT_TYPE_LABELS` (`src/domain/event-labels.ts:8`), `Record<PermissionOrigin,…>` (`access-admin.ts:51-59`, `access-model.ts:16`), `SOURCE_LABELS` (`src/server/marketing/service.ts:235-237`), `src/domain/commissions.ts:72`, `MODULE_ACCESS`, `Record<SweepKey,…>` (do relatório) | Rótulo para cada valor novo |
 | V31 | `tests/permissions/script-imports.test.ts:44-65` | Serviço usado pelo seed não alcança `next/navigation` (do relatório) | Serviços do portal chamados pelo seed sem `redirect` |

@@ -125,8 +125,19 @@ export interface PriceVersion extends VersionBase {
 export interface PackageVersion extends VersionBase {
   /** Unidades comerciais do catálogo incluídas (códigos NN.SS), sem repetição, em ordem de código. */
   units: string[];
+  /**
+   * Adicionais sugeridos: unidades do catálogo FORA de `units` que combinam com o pacote, sem repetição, em ordem de
+   * código. Não entram na mensalidade do pacote (são cobrados como avulsos) e o «Aplicar pacote» da aba Módulos ERP só os
+   * oferece, nunca liga sozinho. Versão gravada antes de o campo existir não o tem: leia com `packageAddons`.
+   */
+  addons?: string[];
   monthly: number;
   setup: number;
+}
+
+/** Adicionais sugeridos de uma versão do pacote (versão antiga, sem o campo = nenhum). */
+export function packageAddons(version: Pick<PackageVersion, "addons"> | null | undefined): string[] {
+  return version?.addons ?? [];
 }
 
 /** Ficha comercial de uma unidade comercial do catálogo (id do documento = código da unidade). */

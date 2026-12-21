@@ -7,7 +7,7 @@
  */
 import * as React from "react";
 import { useRouter } from "next/navigation";
-import { Ban, Boxes, Plus, Save } from "lucide-react";
+import { Ban, Boxes, Plus, Save, X } from "lucide-react";
 import { toast } from "@/components/ui/toast";
 import { Button } from "@/components/ui/button";
 import { DateInput } from "@/components/ui/date-input";
@@ -25,6 +25,7 @@ import {
   PACKAGE_STATUSES,
   PACKAGE_STATUS_LABELS,
   SUMMARY_MAX,
+  packageAddons,
   versionAt,
   versionState,
   type CommercialModule,
@@ -33,7 +34,7 @@ import {
   type PackageVersion,
   type ProductPackage,
 } from "@/domain/products/commercial";
-import { comparePackage, packageUnitProblems, type QuoteUnit } from "@/domain/products/quote";
+import { comparePackage, packageAddonProblems, packageUnitProblems, type QuoteUnit } from "@/domain/products/quote";
 import { addPackageVersionAction, cancelPackageVersionAction, createPackageAction, updatePackageAction, updatePackagePartnerSaleAction } from "@/server/products/actions";
 import type { ProductManagementView } from "@/server/products/queries";
 import { formatCurrency, formatDateKey, formatDateTime } from "@/lib/format";
@@ -54,6 +55,12 @@ function nextDay(key: string): string {
 function firstFreeDay(versions: readonly PackageVersion[], today: string): string {
   const last = versions.filter((v) => !v.cancelledAt).reduce((max, v) => (v.validFrom > max ? v.validFrom : max), "");
   return last && last >= today ? nextDay(last) : today;
+}
+
+/** « + 5 adicionais» depois da contagem de módulos (nada quando a versão não tem adicionais sugeridos). */
+function addonsLabel(version: PackageVersion): string {
+  const count = packageAddons(version).length;
+  return count ? ` + ${count} ${count === 1 ? "adicional" : "adicionais"}` : "";
 }
 
 export function PackagesWorkspace({ view, permissions }: { view: ProductManagementView; permissions: PackagePermissions }) {
@@ -97,7 +104,8 @@ export function PackagesWorkspace({ view, permissions }: { view: ProductManageme
                         <span className="text-sm font-normal text-muted">/mês</span>
                       </span>
                       <span className="text-xs text-muted">
-                        {current.units.length} módulos{current.setup > 0 ? ` · implantação ${formatCurrency(current.setup)}` : ""} · versão {current.version}
+                        {current.units.length} módulos{addonsLabel(current)}
+                        {current.setup > 0 ? ` · implantação ${formatCurrency(current.setup)}` : ""} · versão {current.version}
                       </span>
                       {cmp && cmp.savingPct !== null && cmp.unpriced.length === 0 ? (
                         <span className={cmp.savingMonthly >= 0 ? "text-xs text-success-fg" : "text-xs text-warning-fg"}>
@@ -136,6 +144,9 @@ function PackageEditor({ mode, view, units, modules, pkg, onClose }: { mode: "cr
   const [description, setDescription] = React.useState("");
   const [starter, setStarter] = React.useState("");
   const [selected, setSelected] = React.useState<Set<string>>(() => new Set(base?.units ?? []));
+  // Adicionais sugeridos: a versão nova parte dos da versão anterior (o que já está no pacote não é adicional).
+  const [addons, setAddons] = React.useState<Set<string>>(() => new Set(packageAddons(base).filter((code) => !(base?.units ?? []).includes(code))));
+  const [addonsOpen, setAddonsOpen] = React.useState(false);
   const [monthly, setMonthly] = React.useState(numberToInput(base?.monthly ?? 0));
   const [setup, setSetup] = React.useState(numberToInput(base?.setup ?? 0));
   const [validFrom, setValidFrom] = React.useState(pkg ? firstFreeDay(pkg.versions, view.today) : view.today);
@@ -143,7 +154,16 @@ function PackageEditor({ mode, view, units, modules, pkg, onClose }: { mode: "cr
   const [error, setError] = React.useState<string | null>(null);
 
   const codes = [...selected];
-  const { errors, warnings } = packageUnitProblems(codes, units, modules);
+  const addonCodes = [...addons].sort((a, b) => a.localeCompare(b));
+  const unitProblems = packageUnitProblems(codes, units, modules);
+  const addonProblems = packageAddonProblems(addonCodes, codes, units, modules);
+  const errors = [...unitProblems.errors, ...addonProblems.errors];
+  const warnings = [...unitProblems.warnings, ...addonProblems.warnings];
+  /** O que entra no pacote deixa de ser adicional (a mesma unidade não fica nos dois). */
+  const changeSelected = (next: Set<string>) => {
+    setSelected(next);
+    setAddons((prev) => (prev.size && [...prev].some((code) => next.has(code)) ? new Set([...prev].filter((code) => !next.has(code))) : prev));
+  };
   const monthlyValue = toNumber(monthly);
   const setupValue = toNumber(setup);
   const cmp = codes.length && monthlyValue !== null ? comparePackage({ units: codes, monthly: monthlyValue, setup: setupValue ?? 0 }, modules, view.today) : null;
@@ -153,7 +173,7 @@ function PackageEditor({ mode, view, units, modules, pkg, onClose }: { mode: "cr
     setStarter(key);
     const s = view.starters.find((x) => x.key === key);
     if (!s) return;
-    setSelected(new Set(s.units));
+    changeSelected(new Set(s.units));
     if (!name.trim()) setName(s.name);
     if (!description.trim()) setDescription(s.description);
     if (COMMERCIAL_SEGMENTS.includes(s.kind as CommercialSegment)) setSegment(s.kind as CommercialSegment);
@@ -164,7 +184,7 @@ function PackageEditor({ mode, view, units, modules, pkg, onClose }: { mode: "cr
     if (invalid) return;
     setError(null);
     startTransition(async () => {
-      const common = { units: codes, monthly: monthlyValue ?? 0, setup: setupValue ?? 0, validFrom, reason };
+      const common = { units: codes, addons: addonCodes, monthly: monthlyValue ?? 0, setup: setupValue ?? 0, validFrom, reason };
       const result = mode === "create" ? await createPackageAction({ name, segment, description: description || null, basedOn: starter || null, ...common }) : await addPackageVersionAction({ id: pkg?.id, ...common });
       if (!result.ok) {
         setError(result.error);
@@ -207,7 +227,35 @@ function PackageEditor({ mode, view, units, modules, pkg, onClose }: { mode: "cr
             ) : null}
             <div className="flex flex-col gap-1.5">
               <span className="text-sm font-medium">Módulos incluídos ({codes.length})</span>
-              <UnitPicker units={view.units} erpModules={view.erpModules} selected={selected} onChange={setSelected} idPrefix={`pk-${pkg?.id ?? "novo"}`} />
+              <UnitPicker units={view.units} erpModules={view.erpModules} selected={selected} onChange={changeSelected} idPrefix={`pk-${pkg?.id ?? "novo"}`} />
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-sm font-medium">Adicionais sugeridos ({addonCodes.length})</span>
+                <Button type="button" size="sm" variant="outline" onClick={() => setAddonsOpen((v) => !v)} aria-expanded={addonsOpen} aria-controls="pk-adicionais">
+                  {addonsOpen ? "Fechar a lista" : addonCodes.length ? "Alterar adicionais" : "Escolher adicionais"}
+                </Button>
+              </div>
+              <p className="text-xs text-muted">
+                Módulos fora do pacote que combinam com ele. Não entram na mensalidade do pacote (são cobrados como avulsos) e, no «Aplicar pacote» da ficha do cliente, aparecem desmarcados: quem aplica escolhe.
+              </p>
+              {addonCodes.length ? (
+                <ul className="flex flex-wrap gap-1.5" aria-label="Adicionais sugeridos escolhidos">
+                  {addonCodes.map((code) => (
+                    <li key={code} className="inline-flex items-center gap-1 rounded-md border border-border bg-surface-muted py-0.5 pl-2 pr-1 text-xs">
+                      <span className="tabular-nums text-muted">{code}</span> {units.get(code)?.name ?? "fora do catálogo"}
+                      <button type="button" className="rounded p-0.5 text-muted hover:bg-surface-hover hover:text-foreground" aria-label={`Tirar ${code} dos adicionais`} onClick={() => setAddons((prev) => new Set([...prev].filter((c) => c !== code)))}>
+                        <X className="size-3" aria-hidden />
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+              {addonsOpen ? (
+                <div id="pk-adicionais">
+                  <UnitPicker units={view.units.filter((u) => !selected.has(u.code))} erpModules={view.erpModules} selected={addons} onChange={setAddons} idPrefix={`pk-ad-${pkg?.id ?? "novo"}`} />
+                </div>
+              ) : null}
             </div>
             {errors.length || warnings.length ? (
               <ul className="flex flex-col gap-1 text-xs">
@@ -369,6 +417,20 @@ function PackageDrawerInner({ pkg, view, units, modules, canEdit }: { pkg: Produ
                   </li>
                 ))}
               </ul>
+              {packageAddons(current).length ? (
+                <>
+                  <p className="mt-3 font-medium">Adicionais sugeridos ({packageAddons(current).length})</p>
+                  <p className="text-xs text-muted">Fora do pacote e da mensalidade dele: o «Aplicar pacote» só os oferece, desmarcados.</p>
+                  <ul className="mt-2 grid gap-1 sm:grid-cols-2">
+                    {packageAddons(current).map((c) => (
+                      <li key={c} className="text-xs">
+                        <span className="tabular-nums text-muted">{c}</span> {modules.get(c)?.name ?? units.get(c)?.name ?? c}
+                        {!units.has(c) ? <span className="text-warning-fg"> (fora do catálogo)</span> : null}
+                      </li>
+                    ))}
+                  </ul>
+                </>
+              ) : null}
             </div>
           ) : (
             <p className="text-sm text-muted">Sem versão vigente hoje.</p>
@@ -398,7 +460,7 @@ function PackageDrawerInner({ pkg, view, units, modules, canEdit }: { pkg: Produ
                         {v.validTo ? ` → ${formatDateKey(v.validTo)}` : " → sem fim"}
                       </td>
                       <td className="px-3 py-2 align-top">
-                        {formatCurrency(v.monthly)}/mês · {v.units.length} módulos
+                        {formatCurrency(v.monthly)}/mês · {v.units.length} módulos{addonsLabel(v)}
                       </td>
                       <td className="px-3 py-2 align-top text-xs">
                         {v.reason}

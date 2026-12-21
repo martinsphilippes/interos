@@ -11,7 +11,7 @@ import type { ErpCompanyView, ErpItemRow } from "@/server/erp/company-view";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Drawer, DrawerBody, DrawerContent, DrawerDescription, DrawerFooter, DrawerHeader, DrawerTitle } from "@/components/ui/drawer";
-import { fmtDate, plural } from "./erp-format";
+import { fmtDate, NOT_RELEASED, plural } from "./erp-format";
 import { contractedOn, desiredOn, rowsOfferLookup } from "./erp-offer";
 
 /**
@@ -39,15 +39,6 @@ export interface ErpAreaViewProps {
   onOpenItem: (code: string) => void;
   onReview: () => void;
 }
-
-/** Por que o ERP ainda não liberou, em palavras simples (a situação técnica completa fica nos detalhes). */
-const NOT_RELEASED: Record<string, string> = {
-  EXT: "Aguardando a homologação no ERP.",
-  DEV: "Em desenvolvimento no ERP.",
-  PLAN: "Planejado no ERP.",
-  NAO: "Ainda não existe no ERP.",
-  DESC: "Descontinuado no ERP.",
-};
 
 export function ErpAreaView({ view, commercial, priceLine, contracted, draft, canChange, lockedReason, pending, reviewBlockedReason, onDraft, onOpenItem, onReview }: ErpAreaViewProps) {
   const byCode = React.useMemo(() => new Map(view.items.map((i) => [i.code, i])), [view.items]);

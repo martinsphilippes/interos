@@ -357,7 +357,9 @@ Parâmetros comuns: `de` e `ate` obrigatórios, `AAAA-MM-DD`, inclusivos, até 4
   grupo E, rotulo S, valorCentavos C } ], foraDoResultado [...], conferenciaDiferencaCentavos, itensSemClassificacao } }`;
   `posicaoAtual { dataReferencia, aReceber { emAberto, vencido, venceHoje, proximos7Dias }, aPagar { ..., aAutorizar },
   saldoContasCentavos, aging { aReceber, aPagar }, contas [...] }`. O DRE é gerencial por competência e só por grupo do
-  período inteiro (`operations.ts:276-291`); a posição é "agora", não segue `de` e `ate`.
+  período inteiro (`operations.ts:276-291`); a posição é "agora", não segue `de` e `ate`. Grupos de `foraDoResultado`:
+  compras_mercadorias, investimentos, adiantamentos_rede e financiamentos (este desde o PR #39 do ERP, 17/12/2026: os
+  empréstimos passam a esse grupo e os juros vão para despesas_financeiras).
 - **Erros**: os comuns; `409 modulo_nao_contratado` sem `financeiro` (`handlers.ts:92`).
 - **Evidência**: `.../torre/financeiro/route.ts:8` → `towerFinance` (`handlers.ts:91-94`) → `financeDetail`
   (`operations.ts:262-299`).
@@ -731,7 +733,8 @@ do contador é um só", apontando para `/contabil` (`docs/MODULE_CATALOG/catalog
   `subtotais { receitaLiquida, lucroBruto, resultadoOperacional, resultado: { rotulo S, valorCentavos C, meses [ ... ]? }
   }`; `foraDoResultado [ ...como grupos ]`; `conferenciaDiferencaCentavos C`; `itensSemClassificacao N`. Valores de
   `grupo`: os 11 da ficha de `financeiro` (`torre-indicadores.md:1119-1121`); fora do resultado: compras_mercadorias,
-  investimentos, adiantamentos_rede. `contas` só com `detalhe=contas` (`idCategoria` `null` nas linhas calculadas:
+  investimentos, adiantamentos_rede e financiamentos (ERP PR #39, 17/12/2026: os empréstimos passam a esse grupo; os
+  juros vão para despesas_financeiras). `contas` só com `detalhe=contas` (`idCategoria` `null` nas linhas calculadas:
   devoluções de vendas, custo das vendas e das devoluções, rede); `meses` só com `porMes=1`. Valores com sinal e
   rótulos com "(−)" e "(+)" (2.5).
 - **Erros**: os de 5.0; `409 modulo_nao_contratado` sem `financeiro`; `422 validacao` também em `detalhe` e `porMes`.

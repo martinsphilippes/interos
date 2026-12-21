@@ -11,6 +11,7 @@
  * 4. Unidade que o ERP não vende (não homologada) ou descontinuada não é cobrada: aparece como indisponível.
  * 5. Dependências (técnicas do catálogo e comerciais da ficha) que faltam no conjunto são apontadas, não incluídas
  *    sozinhas: quem vende decide.
+ * 6. Adicional sugerido do pacote (`addons` da versão) NÃO está no pacote: se entrar na venda, é avulso (regra 3).
  */
 import {
   COMMERCIAL_STATUS_LABELS,
@@ -257,6 +258,41 @@ export function packageUnitProblems(codes: readonly string[], units: ReadonlyMap
     if (!unit.sellable) warnings.push(`${code} ${unit.name}: o ERP ainda não vende (não homologado).`);
     if (modules.get(code)?.status === "descontinuado") warnings.push(`${code} ${unit.name}: descontinuado.`);
     for (const dep of unit.requires) if (!set.has(dep)) warnings.push(`${code} ${unit.name} exige ${dep} ${units.get(dep)?.name ?? ""}`.trim() + ", que não está no pacote.");
+  }
+  return { errors, warnings };
+}
+
+/**
+ * Problemas dos adicionais sugeridos de um pacote: erros (bloqueiam) e avisos. Mesma tolerância das unidades do pacote:
+ * o código tem de ser unidade comercial do catálogo; unidade que o ERP ainda não vende entra, com aviso. Adicional não
+ * pode estar no pacote (o que está no pacote já vem ligado e já está na mensalidade dele).
+ */
+export function packageAddonProblems(
+  addons: readonly string[],
+  packageUnits: readonly string[],
+  units: ReadonlyMap<string, QuoteUnit>,
+  modules: ReadonlyMap<string, CommercialModule>,
+): { errors: string[]; warnings: string[] } {
+  const errors: string[] = [];
+  const warnings: string[] = [];
+  const set = new Set(addons);
+  if (set.size !== addons.length) errors.push("Há adicionais repetidos.");
+  const inPackage = new Set(packageUnits);
+  for (const code of set) {
+    const unit = units.get(code);
+    if (inPackage.has(code)) {
+      errors.push(`${code}${unit ? ` ${unit.name}` : ""} já está no pacote: não pode ser também adicional.`);
+      continue;
+    }
+    if (!unit) {
+      errors.push(`Adicional ${code} não é uma unidade comercial do catálogo do ERP.`);
+      continue;
+    }
+    if (!unit.sellable) warnings.push(`Adicional ${code} ${unit.name}: o ERP ainda não vende (não homologado).`);
+    if (modules.get(code)?.status === "descontinuado") warnings.push(`Adicional ${code} ${unit.name}: descontinuado.`);
+    for (const dep of unit.requires) {
+      if (!inPackage.has(dep) && !set.has(dep)) warnings.push(`Adicional ${code} ${unit.name} exige ${dep} ${units.get(dep)?.name ?? ""}`.trim() + ", que não está no pacote nem nos adicionais.");
+    }
   }
   return { errors, warnings };
 }

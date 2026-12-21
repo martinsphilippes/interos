@@ -281,6 +281,18 @@ export interface ErpChangeRequest extends BaseEntity {
   requestBody?: Record<string, unknown> | null;
   /** Provisionamento: alteração de licença criada em seguida com as unidades escolhidas. */
   licenseChangeId?: string | null;
+  /**
+   * Pacote comercial de onde a seleção partiu («Aplicar pacote» da aba Módulos ERP). Só referência para o histórico:
+   * não vai ao ERP nem entra na regra de cobrança. Ausente nas alterações preparadas item a item.
+   */
+  packageOrigin?: ErpPackageOrigin | null;
+}
+
+/** Pacote comercial do cadastro (Administração › Produtos › Pacotes) na versão usada. */
+export interface ErpPackageOrigin {
+  id: string;
+  name: string;
+  version: number;
 }
 
 export interface ErpProvisioningRecord {
@@ -289,7 +301,10 @@ export interface ErpProvisioningRecord {
   cnpj: string;
   modulos: string[];
   units: string[];
+  /** Pacote de partida em código (`ERP_PACKAGES`) usado na escolha dos módulos; null = nenhum. */
   packageKey: string | null;
+  /** Pacote comercial do cadastro usado na escolha dos módulos (só referência); ausente = nenhum ou criação antiga. */
+  commercialPackage?: ErpPackageOrigin | null;
   adminEmail: string;
   entregaConvite: "interos" | "erp";
   /** Etapa da implantação devolvida pelo ERP. */

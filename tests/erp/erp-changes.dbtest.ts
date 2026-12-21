@@ -5,19 +5,24 @@
  * - desligamento com pendência exige aprovação de OUTRA pessoa; alteração aberta bloqueia a próxima; cancelamento;
  * - queda de rede e empresa ocupada: fica aguardando sincronização e a rotina reenvia com a MESMA chave e o MESMO corpo;
  * - resposta perdida (o ERP aplicou): reconciliação pelo histórico do ERP, sem reenviar;
- * - a segunda empresa fica isolada e o histórico guarda quem, quando, motivo, antes/depois e a referência no ERP.
+ * - a segunda empresa fica isolada e o histórico guarda quem, quando, motivo, antes/depois e a referência no ERP;
+ * - seleção montada pelo «Aplicar pacote»: a alteração guarda de qual pacote partiu, e o ERP continua recebendo só o retrato;
+ * - visão da aba: a relação do pacote com o contrato do cliente só vai para quem vê valores.
  *
  * Isolamento: clientes, vínculos, licenças, alterações, eventos e avisos com prefixo próprio, apagados no fim.
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { docdb } from "@/server/docdb";
 import { create, getById, list, update } from "@/server/db";
-import { COLLECTIONS, type Client, type DomainEvent } from "@/domain/types";
+import { COLLECTIONS, type Client, type Contract, type DomainEvent } from "@/domain/types";
 import type { ErpChangeRequest, ErpLicenseRecord } from "@/domain/erp/types";
+import type { PackageVersion, ProductPackage } from "@/domain/products/commercial";
 import { setErpFetch } from "@/server/erp/http";
 import { importErpCatalog, resetCatalogCache } from "@/server/erp/catalog-store";
 import { linkClientToErp } from "@/server/erp/links";
 import { ErpChangeBlocked, approveLicenseChange, cancelLicenseChange, getChange, listClientChanges, processPendingErpChanges, reconcileChange, reviewLicenseChange, sendLicenseChange, submitLicenseChange } from "@/server/erp/changes";
+import { resolvePackageOrigin } from "@/server/erp/package-origin";
+import { getErpCompanyView } from "@/server/erp/company-view";
 import { RUNTIME_KEYS, createFakeErp, type FakeErp } from "./fake-erp";
 
 const RUN = `erp${Date.now().toString(36)}`;
@@ -28,6 +33,8 @@ const CLIENTS = [CLIENT_A, CLIENT_B, CLIENT_C];
 const COMPANY_A = `${RUN}companyA`;
 const COMPANY_B = `${RUN}companyB`;
 const COMPANY_C = `${RUN}companyC`;
+const PACKAGE_ID = `${RUN}_pacote`;
+const CONTRACT_ID = `${RUN}_contrato`;
 const ANA = { id: `${RUN}_ana`, name: "Ana Comercial" };
 const BRUNO = { id: `${RUN}_bruno`, name: "Bruno Diretor" };
 const ENV_KEYS = ["ERP_INTERCERT_URL", "ERP_INTERCERT_AMBIENTE", "ERP_INTERCERT_TOKEN_LICENCAS", "ERP_INTERCERT_SEGREDO_ASSINATURA"] as const;
@@ -98,6 +105,8 @@ afterAll(async () => {
   await sql`delete from interos.erp_links where id like ${`__empresa__homologacao__${RUN}%`}`;
   await sql`delete from interos.events where data->>'clientId' = any(${CLIENTS})`;
   await sql`delete from interos.clients where id = any(${CLIENTS})`;
+  await sql`delete from interos.product_packages where id = ${PACKAGE_ID}`;
+  await sql`delete from interos.contracts where id = ${CONTRACT_ID}`;
 });
 
 describe("primeira licença", () => {
@@ -512,5 +521,68 @@ describe("isolamento e histórico", () => {
     expect(history.some((c) => c.status === "cancelada" && c.cancelled?.by.id === BRUNO.id)).toBe(true);
     const versions = applied.map((c) => c.licenseVersion as number).sort((a, b) => a - b);
     expect(new Set(versions).size).toBe(versions.length);
+  });
+});
+
+describe("origem em um pacote comercial («Aplicar pacote»)", () => {
+  it("a tela informa só o id e a versão: o nome vem do cadastro; pacote ou versão que não existe (ou cancelada) fica sem origem", async () => {
+    const at = new Date().toISOString();
+    const version = (n: number, extra: Partial<PackageVersion> = {}): PackageVersion => ({ version: n, units: ["01.04"], monthly: 100, setup: 0, validFrom: "2026-01-01", validTo: null, reason: "Teste", createdAt: at, createdBy: ANA, ...extra });
+    await create<ProductPackage & { organizationId: string }>(
+      COLLECTIONS.productPackages,
+      { name: `Varejo ${RUN}`, segment: "varejo", description: null, status: "a_venda", basedOn: null, versions: [version(1, { validTo: "2026-06-30" }), version(2, { validFrom: "2026-07-01", cancelledAt: at, cancelledBy: ANA, cancelReason: "Teste" }), version(3, { validFrom: "2026-07-01" })], updatedBy: ANA } as unknown as Parameters<typeof create<ProductPackage & { organizationId: string }>>[1],
+      PACKAGE_ID,
+    );
+    expect(await resolvePackageOrigin({ id: PACKAGE_ID, version: 3 })).toEqual({ id: PACKAGE_ID, name: `Varejo ${RUN}`, version: 3 });
+    expect(await resolvePackageOrigin({ id: PACKAGE_ID, version: 1 })).toEqual({ id: PACKAGE_ID, name: `Varejo ${RUN}`, version: 1 });
+    expect(await resolvePackageOrigin({ id: PACKAGE_ID, version: 2 })).toBeNull();
+    expect(await resolvePackageOrigin({ id: PACKAGE_ID, version: 9 })).toBeNull();
+    expect(await resolvePackageOrigin({ id: `${RUN}_nao_existe`, version: 1 })).toBeNull();
+    expect(await resolvePackageOrigin(null)).toBeNull();
+  });
+
+  it("a alteração guarda de qual pacote a seleção partiu; o ERP recebe só o retrato e o envio sem pacote não ganha o campo", async () => {
+    const record = (await licenseOf(CLIENT_C))!;
+    const origin = (await resolvePackageOrigin({ id: PACKAGE_ID, version: 3 }))!;
+    // A empresa C já tem pedido de compra (com fornecedores e produtos); o pacote liga a frente de caixa (e o caixa, que ela exige).
+    const change = await submitLicenseChange({ clientId: CLIENT_C, draft: [{ code: "07.01", state: "active" }], baseVersion: record.issuedVersion, reason: `Pacote ${origin.name} (versão 3)`, actor: ANA, canApprove: false, packageOrigin: origin });
+    expect(change.status).toBe("aplicada");
+    expect(change.packageOrigin).toEqual(origin);
+    expect((await getChange(change.id))?.packageOrigin).toEqual(origin);
+    expect((await listClientChanges(CLIENT_C)).find((c) => c.id === change.id)?.packageOrigin).toEqual(origin);
+    // O pacote é só referência do INTEROS: nada dele vai no corpo enviado ao ERP.
+    const puts = putsOf(change.id);
+    expect(puts).toHaveLength(1);
+    expect(JSON.stringify(puts[0].body)).not.toContain(origin.id);
+    expect(JSON.stringify(puts[0].body)).not.toContain(origin.name);
+    expect(change.after.map((i) => i.code).sort()).toEqual(["01.03", "01.04", "05.04", "07.01", "07.02"]);
+    expect(erp.companies.get(COMPANY_C)?.modules.get(RUNTIME_KEYS["07.01"])).toBe("enabled");
+
+    const plain = await submitLicenseChange({ clientId: CLIENT_C, draft: [{ code: "05.02", state: "active" }], baseVersion: change.licenseVersion as number, reason: "Cotações, sem pacote", actor: ANA, canApprove: false });
+    expect(plain.status).toBe("aplicada");
+    expect(plain).not.toHaveProperty("packageOrigin");
+    expect(await getChange(plain.id)).not.toHaveProperty("packageOrigin");
+  });
+
+  it("visão da aba: a relação do pacote com o contrato do cliente só vai para quem vê valores", async () => {
+    // O cliente C tem contrato valendo, e o contrato tem este pacote.
+    await create<Contract>(
+      COLLECTIONS.contracts,
+      { clientId: CLIENT_C, number: `CT-${RUN}`, status: "assinado", recurrence: "mensal", saleMode: "contrato", startDate: "2026-07-01", items: [{ description: "Pacote", erp: { kind: "pacote", packageId: PACKAGE_ID, packageName: `Varejo ${RUN}`, packageVersion: 3, units: ["01.04"], unitNames: ["Cadastro de produtos"] } }] } as unknown as Parameters<typeof create<Contract>>[1],
+      CONTRACT_ID,
+    );
+    const seen = await getErpCompanyView(CLIENT_C, { withHistory: false, withPackages: true, withBilling: true });
+    expect(seen.commercialPackages.find((p) => p.id === PACKAGE_ID)).toMatchObject({ name: `Varejo ${RUN}`, version: 3, billing: { relation: "no_contrato", contractVersion: 3 } });
+
+    // Quem altera módulos mas não vê valores: os mesmos pacotes e planos, sem nada sobre o contrato.
+    const hidden = await getErpCompanyView(CLIENT_C, { withHistory: false, withPackages: true, withBilling: false });
+    const mine = hidden.commercialPackages.find((p) => p.id === PACKAGE_ID);
+    expect(mine).toMatchObject({ name: `Varejo ${RUN}`, version: 3, billing: null });
+    expect(mine?.plan).toEqual(seen.commercialPackages.find((p) => p.id === PACKAGE_ID)?.plan);
+    expect(hidden.commercialPackages.every((p) => p.billing === null)).toBe(true);
+    expect(JSON.stringify(hidden.commercialPackages)).not.toMatch(/sem_contrato|no_contrato|fora_do_contrato|contractVersion|notInContract/);
+    // Padrão (opção ausente) = sem a relação; e quem não altera módulos nem cria empresas não recebe pacote nenhum.
+    expect((await getErpCompanyView(CLIENT_C, { withHistory: false, withPackages: true })).commercialPackages.every((p) => p.billing === null)).toBe(true);
+    expect((await getErpCompanyView(CLIENT_C, { withHistory: false })).commercialPackages).toEqual([]);
   });
 });

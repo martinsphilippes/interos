@@ -12,6 +12,15 @@ export type BadgeVariant = NonNullable<BadgeProps["variant"]>;
 /** "1 disponível", "2 disponíveis": número com a palavra no singular ou no plural. */
 export const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
+/** Por que o ERP ainda não liberou, em palavras simples (a situação técnica completa fica nos detalhes do item). */
+export const NOT_RELEASED: Record<string, string> = {
+  EXT: "Aguardando a homologação no ERP.",
+  DEV: "Em desenvolvimento no ERP.",
+  PLAN: "Planejado no ERP.",
+  NAO: "Ainda não existe no ERP.",
+  DESC: "Descontinuado no ERP.",
+};
+
 export const TONE_BADGE: Record<StatusTone, BadgeVariant> = {
   success: "success",
   info: "info",
