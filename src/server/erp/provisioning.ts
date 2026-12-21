@@ -18,6 +18,7 @@ import { create, getById, list, newId, nowIso, update } from "@/server/db";
 import { getErpConfig } from "./config";
 import { ErpError, erpErrorSummary } from "./errors";
 import { getErpLink, linkClientToErp } from "./links";
+import { syncErpProvisioningToClient } from "@/server/clients/data-suggestions";
 import { createCompany, getCompany, linkCompany, provisioningModulesFor, resumeImplementation, type CreateCompanyBody, type ErpConvite, type ErpEmpresa } from "./api-provisionamento";
 import { listLicenseCompanies } from "./api-licencas";
 import { ErpChangeBlocked, assertChangeEnvironment, submitLicenseChange } from "./changes";
@@ -242,6 +243,15 @@ async function runProvisioning(change: ErpChangeRequest, actor: UserRef): Promis
     provisioning: { ...(change.provisioning as NonNullable<ErpChangeRequest["provisioning"]>), implantacao, inviteShownAt: invite?.link ? nowIso() : null },
   };
   await update<ErpChangeRequest>(COLLECTIONS.erpChangeRequests, change.id, done);
+
+  // O que foi digitado na criação (administrador, e-mail, telefone, endereço) entra no cliente, sem sobrescrever:
+  // o contrato e a assinatura não pedem de novo. Melhor esforço (a empresa já está criada no ERP).
+  try {
+    const client = await loadClient(change.clientId);
+    await syncErpProvisioningToClient(client, body, actor);
+  } catch (error) {
+    console.error(`[erp] não completou o cadastro do cliente ${change.clientId} com os dados da criação`, error);
+  }
 
   // Licença detalhada (unidades escolhidas, contrato aplicado) pela API de licenças, quando configurada.
   let licenseChange: ErpChangeRequest | null = null;
