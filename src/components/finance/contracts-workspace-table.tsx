@@ -6,6 +6,8 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { ExternalLink, FileSignature, FileText, MessageCircle, MoreVertical, Phone, UserRound } from "lucide-react";
 import type { BillingState, WorkspaceRow } from "@/server/finance/workspace";
 import { formatDate } from "@/lib/format";
+import { BULK_LIMIT } from "@/domain/billing-emission";
+import { BulkCheckbox, BulkGenerationBar, useBulkSelection } from "./bulk-actions";
 import { useFinanceAccess } from "./finance-access";
 import { money } from "./values";
 import { cn } from "@/lib/utils";
@@ -25,6 +27,9 @@ const BILLING_STATE: Record<BillingState, { label: string; variant: "success" | 
   vencido: { label: "Vencido", variant: "danger" },
   sem_cobranca: { label: "Sem cobrança", variant: "muted" },
 };
+
+/** Assinado por todos e sem nenhuma cobrança: «Gerar cobranças» está liberado. */
+const readyToBill = (r: WorkspaceRow) => r.status !== "cancelado" && r.documentGenerated && r.signersTotal > 0 && r.signersSigned === r.signersTotal && r.billingState === "sem_cobranca";
 
 const PAGE_SIZES = [10, 20, 50];
 
@@ -123,7 +128,12 @@ function ContactActions({ row, className }: { row: WorkspaceRow; className?: str
 export function ContractsWorkspaceTable({ rows, selectedId }: { rows: WorkspaceRow[]; selectedId?: string }) {
   const router = useRouter();
   // Sem "Visualizar valores" os valores chegam zerados do servidor: mostra "Restrito".
-  const hidden = !useFinanceAccess().contractValues;
+  const access = useFinanceAccess();
+  const hidden = !access.contractValues;
+  // «Gerar cobranças» em lote: contratos assinados por todos e ainda sem cobrança.
+  const candidates = access.billings.generate ? rows.filter(readyToBill) : [];
+  const selection = useBulkSelection(candidates.map((r) => r.id));
+  const mark = (r: WorkspaceRow) => <BulkCheckbox selection={selection} id={r.id} label={`Marcar o contrato ${r.number} de ${r.clientName}`} />;
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const [pending, startTransition] = React.useTransition();
@@ -137,17 +147,29 @@ export function ContractsWorkspaceTable({ rows, selectedId }: { rows: WorkspaceR
     startTransition(() => router.replace(`${pathname}?${next.toString()}`, { scroll: false }));
   };
 
+  // Sempre montada, no mesmo lugar: a janela com o resultado do lote continua aberta mesmo quando a lista esvazia.
+  const bulkBar = (
+    <BulkGenerationBar visible={candidates.length > 0} selection={selection} quickIds={candidates.map((r) => r.id)} quickLabel={`Marcar todos os prontos (${Math.min(candidates.length, BULK_LIMIT)})`} />
+  );
+
   if (rows.length === 0) {
-    return <EmptyState icon={<FileSignature />} title="Nenhum contrato encontrado" description="Ajuste os filtros ou crie um novo contrato." />;
+    return (
+      <div>
+        {bulkBar}
+        <EmptyState icon={<FileSignature />} title="Nenhum contrato encontrado" description="Ajuste os filtros ou crie um novo contrato." />
+      </div>
+    );
   }
   const visible = paginate(rows, page, pageSize);
 
   return (
     <div aria-busy={pending || undefined}>
+      {bulkBar}
       <ul className="flex flex-col divide-y divide-border md:hidden">
         {visible.map((r) => (
-          <li key={r.id} className={cn("relative", r.id === selectedId && "bg-brand-soft/60")}>
-            <button type="button" onClick={() => select(r.id)} className="flex min-h-[44px] w-full flex-col gap-1.5 px-4 py-3 pr-24 text-left active:bg-surface-hover">
+          <li key={r.id} className={cn("relative", candidates.length > 0 && "flex items-start pl-3 pt-1.5", r.id === selectedId && "bg-brand-soft/60")}>
+            {candidates.length > 0 ? mark(r) : null}
+            <button type="button" onClick={() => select(r.id)} className="flex min-w-0 min-h-[44px] w-full flex-col gap-1.5 px-4 py-3 pr-24 text-left active:bg-surface-hover">
               <span className="truncate font-medium">{r.clientName}</span>
               <span className="text-xs text-muted">
                 {r.number} · {r.productName} · {money(r.amount, hidden)}
@@ -178,6 +200,11 @@ export function ContractsWorkspaceTable({ rows, selectedId }: { rows: WorkspaceR
         <Table stickyEnd wrapperClassName="@container" className="min-w-[680px]">
           <TableHeader>
             <TableRow>
+              {candidates.length > 0 ? (
+                <TableHead className="w-10">
+                  <span className="sr-only">Marcar para gerar cobranças em lote</span>
+                </TableHead>
+              ) : null}
               <TableHead>Contrato</TableHead>
               <TableHead>Cliente</TableHead>
               <TableHead className="hidden @6xl:table-cell">Produto principal</TableHead>
@@ -194,6 +221,11 @@ export function ContractsWorkspaceTable({ rows, selectedId }: { rows: WorkspaceR
           <TableBody>
             {visible.map((r) => (
               <TableRow key={r.id} clickable selected={r.id === selectedId} className="relative cursor-pointer" onClick={() => select(r.id)}>
+                {candidates.length > 0 ? (
+                  <TableCell className="w-10" onClick={(e) => e.stopPropagation()}>
+                    {mark(r)}
+                  </TableCell>
+                ) : null}
                 <TableCell className="max-w-[130px] font-medium">
                   <span className="whitespace-nowrap">
                     <button

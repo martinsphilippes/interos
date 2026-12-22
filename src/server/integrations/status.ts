@@ -38,6 +38,8 @@ interface CatalogEntry {
   whereToConfigure?: string;
   /** Estado que não dá para detectar pelo servidor (ex.: SSO no painel do Supabase). */
   undetectable?: string;
+  /** Complemento do motivo de "Conectado" (o que ainda é conferido fora das variáveis). */
+  connectedNote?: string;
 }
 
 const CATALOG: CatalogEntry[] = [
@@ -122,12 +124,23 @@ const CATALOG: CatalogEntry[] = [
   {
     key: "cobranca",
     name: "Cobrança (Bradesco: boleto e Pix)",
-    enables: "Boletos e Pix com QR Code emitidos pelo Bradesco a partir das cobranças do INTEROS e baixa automática dos pagamentos (consulta ao banco).",
-    // Adaptador em construção (docs/integracao-bradesco.md): certificado, chave Pix, token com mTLS e «Testar conexão»
-    // prontos; a emissão (Cobrança com QR Code) aguarda o manual da API. Até lá, "Verificar" e o modo manual seguem.
+    enables: "Boleto com QR Code Pix registrado no Bradesco a partir das cobranças do INTEROS (emissão automática antes do vencimento ou «Emitir no banco»), consulta, baixa no banco e baixa automática dos pagamentos pela conciliação diária.",
+    // 2b-2c-3 (docs/integracao-bradesco.md): o boleto com QR Code é emitido pelo INTEROS só em produção (RN1:
+    // homologação nunca emite boleto de cobrança real). O certificado de produção e os dados do contrato de cobrança
+    // ficam no banco de dados (não dá para ler aqui, síncrono): a emissão os confere antes de chamar o banco e o painel
+    // do Bradesco mostra o que falta. O Pix avulso (API Pix) continua sem adaptador.
     requirements: [
       { label: "Bradesco — Pix", vars: ["BRADESCO_AMBIENTE", "BRADESCO_PIX_CLIENT_ID", "BRADESCO_PIX_CLIENT_SECRET"], implemented: false },
-      { label: "Bradesco — Cobrança (boleto)", vars: ["BRADESCO_AMBIENTE", "BRADESCO_COBRANCA_CLIENT_ID", "BRADESCO_COBRANCA_CLIENT_SECRET"], implemented: false },
+      {
+        label: "Bradesco — Cobrança (boleto)",
+        vars: ["BRADESCO_AMBIENTE", "BRADESCO_COBRANCA_CLIENT_ID", "BRADESCO_COBRANCA_CLIENT_SECRET"],
+        implemented: true,
+        onlyWhen: {
+          name: "BRADESCO_AMBIENTE",
+          value: "producao",
+          reason: "Bradesco fora de produção (BRADESCO_AMBIENTE diferente de producao): em homologação o INTEROS não emite boleto das cobranças, só os testes do painel do Bradesco. O modo manual continua.",
+        },
+      },
     ],
     optional: [{ name: "BILLING_WEBHOOK_TOKEN", description: "Token exigido no header x-interos-token do webhook /api/webhooks/cobranca (avisos de pagamento, quando o banco puder enviá-los)." }],
     descriptions: {
@@ -139,7 +152,8 @@ const CATALOG: CatalogEntry[] = [
     },
     docsUrl: "https://github.com/martinsphilippes/interos/blob/main/docs/integracao-bradesco.md",
     fallback: "Cobranças controladas no INTEROS; boleto e Pix emitidos no banco e registrados à mão; pagamento baixado manualmente com comprovante.",
-    whereToConfigure: `${VERCEL_ENV} O certificado digital e a chave Pix são enviados no painel do Bradesco, mais abaixo nesta página.`,
+    connectedNote: "O certificado A1 de produção e os dados do contrato de cobrança são conferidos a cada emissão: sem eles, nada vai ao banco (veja o painel do Bradesco).",
+    whereToConfigure: `${VERCEL_ENV} O certificado digital A1 de produção, os dados do contrato de cobrança e a chave Pix vão no painel do Bradesco, mais abaixo nesta página (o item "Emissão do boleto pelas cobranças" diz o que falta).`,
   },
   {
     key: "mapas",
@@ -202,18 +216,35 @@ function hasEnv(name: string): boolean {
   return Boolean(process.env[name]?.trim());
 }
 
+/** Valor comparável (sem espaços nas pontas, sem acento, minúsculo): "Produção" vale "producao". */
+const normalized = (value: string | undefined) =>
+  (value ?? "")
+    .trim()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase();
+
+/** A condição `onlyWhen` da opção vale (sem condição, sempre). O valor da variável não sai daqui. */
+function conditionHolds(req: IntegrationRequirement): boolean {
+  return !req.onlyWhen || normalized(process.env[req.onlyWhen.name]) === normalized(req.onlyWhen.value);
+}
+
 function evaluate(entry: CatalogEntry): IntegrationStatus {
   const complete = entry.requirements.filter((r) => r.vars.every(hasEnv));
   const configured = complete.length > 0;
-  const implemented = complete.some((r) => r.implemented);
+  const usable = complete.filter((r) => r.implemented && conditionHolds(r));
+  const blockedByCondition = complete.filter((r) => r.implemented && !conditionHolds(r));
   let state: IntegrationState;
   let stateReason: string;
   if (entry.undetectable) {
     state = "verificar";
     stateReason = entry.undetectable;
-  } else if (configured && implemented) {
+  } else if (usable.length > 0) {
     state = "conectado";
-    stateReason = `Credenciais presentes (${complete.filter((r) => r.implemented).map((r) => r.label).join(", ")}).`;
+    stateReason = `Credenciais presentes (${usable.map((r) => r.label).join(", ")}).${entry.connectedNote ? ` ${entry.connectedNote}` : ""}`;
+  } else if (blockedByCondition.length > 0) {
+    state = "verificar";
+    stateReason = blockedByCondition.map((r) => r.onlyWhen!.reason).join(" ");
   } else if (configured) {
     state = "verificar";
     stateReason = `Credenciais presentes (${complete.map((r) => r.label).join(", ")}), mas o adaptador deste provedor ainda não foi implementado: o fallback manual continua em uso.`;

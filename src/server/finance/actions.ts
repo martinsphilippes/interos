@@ -67,6 +67,9 @@ import {
   adoptBankBoletoSchema,
   writeOffBankBoletoSchema,
   emitBillingAtBankSchema,
+  generateBillingsSchema,
+  bulkBillingsSchema,
+  bulkContractsSchema,
   releaseSchema,
   resolvePendencySchema,
   reversePaymentSchema,
@@ -83,6 +86,7 @@ import {
 } from "./schemas";
 import { assertAmendmentAccess, assertBillingAccess, assertContractAccess, assertOpportunityContractAccess, canSeeContractValues } from "./access";
 import { emitBillingAtBank, releaseBankEmission, writeOffBankBoleto, type EmissionOutcome, type WrittenOffBoleto } from "./bank-emission";
+import { previewBulkEmission, previewBulkGeneration, type BulkEmissionPreview, type BulkGenerationItem } from "./bulk";
 import { adoptBankBoletoAndCheck, checkBankPayment, recheckBankBoletoAndCheck, type AdoptBoletoResult, type BankCheckResult, type RecheckBoletoResult } from "./bank-payments";
 
 type Failure = { ok: false; error: string };
@@ -416,13 +420,36 @@ export async function cancelAmendmentAction(input: unknown): Promise<ActionResul
 export async function generateBillingsAction(input: unknown): Promise<ActionResult<{ count: number }>> {
   try {
     const user = await requirePermission("financeiro.cobrancas.gerar");
-    const { contractId } = contractIdSchema.parse(input);
+    const { contractId, batch } = generateBillingsSchema.parse(input);
     await assertContractAccess(user, contractId);
     const created = await generateBillings(contractId, actorOf(user));
-    revalidateFinance(created[0]?.clientId, contractId);
+    // Em lote, quem chama atualiza a tela uma vez só, no fim.
+    if (!batch) revalidateFinance(created[0]?.clientId, contractId);
     return { ok: true, data: { count: created.length } };
   } catch (error) {
     return fail(error, "Não foi possível gerar as cobranças");
+  }
+}
+
+/** Prévia de «Gerar cobranças» em lote: o que cada contrato marcado geraria, ou por que não gera. Não grava nada. */
+export async function previewBulkGenerationAction(input: unknown): Promise<ActionResult<BulkGenerationItem[]>> {
+  try {
+    const user = await requirePermission("financeiro.cobrancas.gerar");
+    const { contractIds } = bulkContractsSchema.parse(input);
+    return { ok: true, data: await previewBulkGeneration(user, contractIds) };
+  } catch (error) {
+    return fail(error, "Não foi possível conferir os contratos");
+  }
+}
+
+/** Prévia de «Emitir no banco» em lote: quais cobranças marcadas estão prontas e o que falta nas outras. Não chama o banco. */
+export async function previewBulkEmissionAction(input: unknown): Promise<ActionResult<BulkEmissionPreview>> {
+  try {
+    const user = await requirePermission("financeiro.cobrancas.boleto.emitir");
+    const { billingIds } = bulkBillingsSchema.parse(input);
+    return { ok: true, data: await previewBulkEmission(user, billingIds) };
+  } catch (error) {
+    return fail(error, "Não foi possível conferir as cobranças");
   }
 }
 
@@ -481,7 +508,8 @@ export async function emitBillingAtBankAction(input: unknown): Promise<ActionRes
     const billing = await assertBillingAccess(user, data.billingId);
     const out = await emitBillingAtBank(data.billingId, actorOf(user), { mode: "manual", confirmedNoBoleto: data.confirmed === true });
     if (out.kind === "bloqueado") return { ok: false, error: out.message };
-    revalidateFinance(billing.clientId, billing.contractId);
+    // Em lote, quem chama atualiza a tela uma vez só, no fim.
+    if (!data.batch) revalidateFinance(billing.clientId, billing.contractId);
     const details = out.kind === "emitido" ? out.warnings : out.kind === "a_conferir" ? out.problems : [];
     return { ok: true, data: { kind: out.kind, message: out.message, details } };
   } catch (error) {

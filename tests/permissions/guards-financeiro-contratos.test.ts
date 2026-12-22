@@ -85,8 +85,8 @@ describe("actions do Financeiro: a primeira chave exigida é a dona no catálogo
   const owners = new Map<string, string>();
   for (const s of SCREENS) for (const a of s.actions) for (const g of a.guards) if (g.startsWith(`${ACTIONS_FILE}#`)) owners.set(g.split("#")[1].split("?")[0], a.key);
 
-  it("todas as 41 funções exportadas têm dono e o exigem antes de qualquer leitura", () => {
-    expect(functions.length).toBe(41);
+  it("todas as 43 funções exportadas têm dono e o exigem antes de qualquer leitura", () => {
+    expect(functions.length).toBe(43);
     for (const fn of functions) {
       const first = fn.body.match(/requirePermission\("([^"]+)"\)/);
       expect(first?.[1], fn.name).toBe(owners.get(fn.name));
@@ -111,7 +111,8 @@ describe("actions do Financeiro: a primeira chave exigida é a dona no catálogo
     const unscoped = ["createManualContractAction"];
     for (const fn of functions) {
       if (unscoped.includes(fn.name)) continue;
-      expect(/assert(Contract|Amendment|Billing|OpportunityContract)Access\(user/.test(fn.body), fn.name).toBe(true);
+      // As prévias em lote conferem o escopo de todos os registros de uma vez (bulk.ts, testado abaixo).
+      expect(/assert(Contract|Amendment|Billing|OpportunityContract)Access\(user|previewBulk(Generation|Emission)\(user/.test(fn.body), fn.name).toBe(true);
     }
   });
 });
@@ -255,7 +256,7 @@ function seedStore() {
         contract("c_anapaula", { sellerId: "user_anapaula" }),
       ],
     ],
-    ["billing", [{ ...base, id: "b_igor", clientId: "cli_1", contractId: "c_igor", amount: 50, status: "aberta" }, { ...base, id: "b_vinicius", clientId: "cli_1", contractId: "c_vinicius", amount: 50, status: "aberta" }]],
+    ["billing", [{ ...base, id: "b_igor", clientId: "cli_1", contractId: "c_igor", amount: 50, dueDate: "2026-10-10T12:00:00.000Z", status: "aberta" }, { ...base, id: "b_vinicius", clientId: "cli_1", contractId: "c_vinicius", amount: 50, dueDate: "2026-10-10T12:00:00.000Z", status: "aberta" }]],
     ["contract_amendments", [{ ...base, id: "a_igor", contractId: "c_igor", clientId: "cli_1" }]],
   ]);
 }
@@ -324,6 +325,16 @@ describe("escopo de contratos e cobranças (donos: vendedor com fallback, respon
     const { resolveDataScope } = await import("@/server/auth/scope");
     const visible = await access.visibleContractIds(await resolveDataScope(cu, "financeiro.cobrancas"));
     expect(access.filterBillingsByContracts(store.data.get("billing") as unknown as Billing[], visible).map((b) => b.id)).toEqual(["b_vinicius"]);
+  });
+
+  it("prévias em lote: um registro fora do escopo recusa o pedido inteiro", async () => {
+    const { previewBulkEmission, previewBulkGeneration } = await import("@/server/finance/bulk");
+    const cu = meus("financeiro.contratos");
+    await expect(previewBulkEmission(cu, ["b_vinicius", "b_igor"])).rejects.toBeInstanceOf(PermissionError);
+    await expect(previewBulkEmission(cu, ["b_vinicius"])).resolves.toMatchObject({ items: [{ billingId: "b_vinicius" }] });
+    await expect(previewBulkGeneration(cu, ["c_vinicius", "c_igor"])).rejects.toBeInstanceOf(PermissionError);
+    const semTela = asCurrentUser(vinicius, { userOverride: { grants: { "financeiro.contratos.ver": false } } });
+    await expect(previewBulkGeneration(semTela, ["c_vinicius"])).rejects.toBeInstanceOf(PermissionError);
   });
 
   it("gerar contrato da venda: venda de outro vendedor fora do escopo → PermissionError", async () => {

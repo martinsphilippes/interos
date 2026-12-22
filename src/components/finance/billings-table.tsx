@@ -5,7 +5,7 @@ import Link from "next/link";
 import { Receipt } from "lucide-react";
 import type { BillingRow } from "@/server/finance/queries";
 import { paymentMethodLabel } from "@/server/finance/schemas";
-import { bankEmissionState } from "@/domain/billing-emission";
+import { bankEmissionState, bulkEmissionCandidate, BULK_LIMIT, DEFAULT_EMISSION_LEAD_DAYS } from "@/domain/billing-emission";
 import { formatCompetence, formatCurrency, formatDate } from "@/lib/format";
 import { ScreenLink, useCanSeeFn } from "@/components/auth/access-provider";
 import { hasBillingActions } from "./access-model";
@@ -17,6 +17,7 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { Pagination, paginate } from "@/components/ui/pagination";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { cn } from "@/lib/utils";
+import { BulkCheckbox, BulkEmissionBar, useBulkSelection } from "./bulk-actions";
 import { BillingActions, billingLabel, BoletoBadge, InvoiceBadge } from "./billing-actions";
 
 const PAGE_SIZE = 25;
@@ -29,7 +30,7 @@ function DueInfo({ row }: { row: BillingRow }) {
 }
 
 /** Lista de cobranças com paginação em memória e ações (pagamento, WhatsApp, ligação, cancelamento). */
-export function BillingsTable({ rows }: { rows: BillingRow[] }) {
+export function BillingsTable({ rows, leadDays = DEFAULT_EMISSION_LEAD_DAYS }: { rows: BillingRow[]; /** Dias antes do vencimento em que o boleto vai ao banco. */ leadDays?: number }) {
   // Capacidades do servidor: menu de ações (uma chave por ação) e valores ("Restrito" sem Visualizar valores).
   const access = useFinanceAccess();
   const canOperate = hasBillingActions(access);
@@ -42,14 +43,39 @@ export function BillingsTable({ rows }: { rows: BillingRow[] }) {
     setPage(1);
   }
   const visible = paginate(rows, page, PAGE_SIZE);
+  // «Emitir no banco» em lote: só com o banco conectado (capacidade do servidor) e nas cobranças que esperam boleto.
+  const canBulk = access.billings.bankEmit && access.billings.boletoView && !hidden;
+  const candidates = React.useMemo(() => (canBulk ? rows.filter((b) => bulkEmissionCandidate(b, b.daysToDue)) : []), [canBulk, rows]);
+  const selection = useBulkSelection(candidates.map((b) => b.id));
+  const inWindow = candidates.filter((b) => b.daysToDue > 0 && b.daysToDue <= leadDays);
+  const mark = (b: BillingRow) => <BulkCheckbox selection={selection} id={b.id} label={`Marcar ${billingLabel(b)} de ${b.clientName}, contrato ${b.contractNumber}`} />;
 
-  if (rows.length === 0) return <EmptyState icon={<Receipt />} title="Nenhuma cobrança encontrada" description="Ajuste os filtros. Cobranças são geradas na página do contrato após a assinatura." />;
+  // Sempre montada, no mesmo lugar: a janela com o resultado do lote continua aberta mesmo quando a lista esvazia.
+  const bulkBar = (
+    <BulkEmissionBar
+      visible={candidates.length > 0}
+      selection={selection}
+      quickIds={inWindow.map((b) => b.id)}
+      quickLabel={`Marcar as que vencem em até ${leadDays} dias (${Math.min(inWindow.length, BULK_LIMIT)})`}
+    />
+  );
+
+  if (rows.length === 0) {
+    return (
+      <div>
+        {bulkBar}
+        <EmptyState icon={<Receipt />} title="Nenhuma cobrança encontrada" description="Ajuste os filtros. Cobranças são geradas na página do contrato após a assinatura." />
+      </div>
+    );
+  }
 
   return (
     <div>
+      {bulkBar}
       <ul className="flex flex-col divide-y divide-border md:hidden">
         {visible.map((b) => (
           <li key={b.id} className={cn("flex items-start gap-3 px-4 py-3", b.status === "vencida" && "bg-danger-soft/40")}>
+            {candidates.length > 0 ? mark(b) : null}
             <div className="min-w-0 flex-1">
               {canSee(`/financeiro/contratos/${b.contractId}`) ? (
                 <Link href={`/financeiro/contratos/${b.contractId}`} className="block truncate font-medium hover:text-brand">
@@ -83,6 +109,11 @@ export function BillingsTable({ rows }: { rows: BillingRow[] }) {
         <Table stickyEnd={canOperate} wrapperClassName="@container" className="min-w-[600px]">
           <TableHeader>
             <TableRow>
+              {candidates.length > 0 ? (
+                <TableHead className="w-10">
+                  <span className="sr-only">Marcar para emitir em lote</span>
+                </TableHead>
+              ) : null}
               <TableHead>Cliente</TableHead>
               <TableHead className="hidden @5xl:table-cell">Contrato</TableHead>
               <TableHead className="hidden @3xl:table-cell">Cobrança</TableHead>
@@ -102,6 +133,7 @@ export function BillingsTable({ rows }: { rows: BillingRow[] }) {
               const overdue = b.status === "vencida";
               return (
                 <TableRow key={b.id} className={cn(overdue && "bg-danger-soft/40 hover:bg-danger-soft/60")}>
+                  {candidates.length > 0 ? <TableCell className="w-10">{mark(b)}</TableCell> : null}
                   <TableCell className="max-w-[240px] font-medium">
                     <span className="block truncate">
                       <ScreenLink href={`/clientes/${b.clientId}?aba=financeiro`} className="hover:text-brand" fallback={b.clientName}>

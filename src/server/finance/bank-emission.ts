@@ -78,6 +78,12 @@ export async function getEmissionLeadDays(): Promise<number> {
   }
 }
 
+/** O que impede o provedor conectado de ser chamado agora (`BillingProvider.blocker`); null = nada. */
+export async function providerBlocker(now: Date): Promise<string | null> {
+  const provider = getBillingProvider();
+  return provider.blocker ? provider.blocker(now) : null;
+}
+
 export type EmissionOutcome =
   /** Boleto registrado e conferido. */
   | { kind: "emitido"; billingId: string; message: string; warnings: string[] }
@@ -167,6 +173,10 @@ export async function emitBillingAtBank(billingId: string, actor: UserRef, optio
   const blocked = (message: string): EmissionOutcome => ({ kind: "bloqueado", billingId, message });
   if (!billingProviderConnected()) return blocked("Nenhum provedor de cobrança conectado: emita o boleto no banco e registre-o com «Registrar boleto»");
   const now = options.now ?? new Date();
+  // Falta algo para falar com o banco (no Bradesco: certificado de produção, dados do contrato de cobrança): recusa
+  // antes de reservar a cobrança e sem chamar o banco.
+  const notReady = await providerBlocker(now);
+  if (notReady) return blocked(notReady);
   const at = now.toISOString();
   const nowMs = now.getTime();
   const billing = await getById<Billing>(BILLING, billingId);
@@ -225,7 +235,7 @@ export async function emitBillingAtBank(billingId: string, actor: UserRef, optio
         actor,
         clientId: billing.clientId,
         entity: { type: "billing", id: billingId },
-        title: `O banco recusou o boleto: ${billingLabel(billing)}${contract ? ` do contrato ${contract.number}` : ""}`,
+        title: `O boleto não foi emitido: ${billingLabel(billing)}${contract ? ` do contrato ${contract.number}` : ""}`,
         description: `${message}${options.mode === "automatica" ? " · a emissão automática tenta de novo amanhã; corrigido o motivo, «Emitir no banco» tenta na hora" : ""}`,
         department: "financeiro",
         payload: { billingId, contractId: billing.contractId, emission: "recusado", mode: options.mode },
@@ -235,7 +245,7 @@ export async function emitBillingAtBank(billingId: string, actor: UserRef, optio
         await notifyFinance(billing, contract, { title: `Banco recusou o boleto: ${billingLabel(billing)}${contract ? ` · ${contract.number}` : ""}`, body: message, key: `emissao_recusa_${billingId}_${messageKey(message)}` });
       }
     }
-    return { kind: "recusado", billingId, message: `O banco recusou o boleto: ${message}` };
+    return { kind: "recusado", billingId, message: `O boleto não foi emitido: ${message}` };
   }
 
   // 3. Resultado (transação): relê a cobrança — cancelada ou paga no meio da emissão pede a baixa do boleto no banco.
@@ -333,6 +343,8 @@ export interface BankEmissionRunResult {
   inProgress: number;
   /** Ficaram para a próxima rodada (prazo da rodada). */
   leftForNextRun: number;
+  /** A emissão não rodou: falta algo para falar com o banco (ex.: o certificado de produção). */
+  notReady?: string;
   errors: string[];
 }
 
@@ -426,9 +438,18 @@ export async function runBankEmissions(now: Date = new Date(), options: { deadli
     candidates.push({ billing: b, dueKey });
   }
 
-  // 3. Emissão: mais urgentes primeiro, sem começar uma tentativa que não cabe no prazo da rodada.
+  // 3. Emissão: mais urgentes primeiro, sem começar uma tentativa que não cabe no prazo da rodada. Faltando algo para
+  //    falar com o banco (certificado, contrato de cobrança), nenhuma vai: ficam para a próxima rodada, com o motivo.
   candidates.sort((x, y) => x.dueKey.localeCompare(y.dueKey) || x.billing.id.localeCompare(y.billing.id));
   result.due = candidates.length;
+  if (candidates.length > 0) {
+    const notReady = await providerBlocker(now);
+    if (notReady) {
+      result.notReady = notReady;
+      result.leftForNextRun = candidates.length;
+      return result;
+    }
+  }
   const canStart = () => options.deadline === undefined || Date.now() <= options.deadline - LAST_START_BEFORE_DEADLINE_MS;
   result.leftForNextRun = await inPool(
     candidates,
