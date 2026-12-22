@@ -52,7 +52,7 @@ const BANK_VARIANT: Record<BankEmissionState, "muted" | "info" | "warning" | "da
 const BANK_HINT: Record<BankEmissionState, string> = {
   agendada: "O INTEROS registra o boleto no banco automaticamente antes do vencimento",
   emitindo: "O boleto está sendo registrado no banco agora",
-  recusada: "O banco recusou o boleto: veja o motivo em «Emitir no banco»",
+  recusada: "O boleto não foi emitido: veja o motivo em «Emitir no banco»",
   em_duvida: "Não se sabe se o boleto foi registrado: confira no Net Empresa (menu da cobrança)",
   a_conferir: "O banco registrou o boleto, mas há diferenças a conferir antes de enviar ao cliente: «Resolver boleto a conferir» (menu da cobrança)",
   a_baixar: "A cobrança foi cancelada ou paga enquanto o boleto era registrado: o cliente ainda pode pagá-lo — «Baixar boleto no banco» (menu da cobrança)",

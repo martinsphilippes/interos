@@ -1,8 +1,8 @@
 import "server-only";
 /**
- * Adaptador de cobrança do Bradesco (docs/integracao-bradesco.md, seção 6). AINDA NÃO ESTÁ LIGADO às cobranças: isso é
- * a parte 2b-2c (só em produção, uma vez por cobrança, sem boleto em dobro); até lá o catálogo mantém a cobrança como
- * não implementada.
+ * Adaptador de cobrança do Bradesco (docs/integracao-bradesco.md, seção 6). Ligado às cobranças pela 2b-2c-3: o
+ * `BillingProvider` do Bradesco (./provider.ts) usa estas funções — só em produção, uma vez por cobrança, sem boleto em
+ * dobro.
  *
  * Registro (2b-2a, `createBradescoCharge`): registra no banco o boleto com QR Code de uma cobrança e confere o que voltou.
  * - Só em produção: o sandbox responde só aos exemplos prontos e devolve dados mascarados.
@@ -52,7 +52,8 @@ import {
 } from "@/domain/bradesco-titulos";
 import type { LateCharges } from "@/domain/bank-payment";
 import { addDaysKey } from "@/domain/readjustment";
-import { ChargeUncertainError, type CancelChargeResult, type ChargeDetail, type ChargeResult, type FoundCharge, type ProviderPaymentList } from "@/server/integrations/billing-provider";
+import type { CancelChargeResult, ChargeDetail, ChargeResult, FoundCharge, ProviderPaymentList } from "@/server/integrations/billing-provider";
+import { ChargeUncertainError } from "@/server/integrations/charge-uncertain-error";
 import { BradescoError, BradescoUncertainError } from "./client";
 import { consultTitle, listPaidTitles, registerBoleto, writeOffTitle, type CobrancaDeps } from "./cobranca";
 import { bradescoCobrancaDeps, bradescoEnvironment, getBradescoIntegration } from "./store";

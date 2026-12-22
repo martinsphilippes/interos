@@ -5,27 +5,55 @@ automática e conciliação. Marcas: **[PROPOSTA]** decisão sugerida, ainda nã
 resposta do titular ou do banco; **[NÃO CONFERIDO]** informação de fonte secundária ou de memória, a confirmar na
 documentação oficial antes de virar código.
 
-**Situação (11/12/2026)**
+**Situação (21/12/2026)**
 
 | Parte | O quê | Situação |
 | --- | --- | --- |
 | 1 | Certificado digital no cofre, chave Pix e painel em Administração › Integrações (lista do que falta) | pronto (PR #73) |
 | 2a | Token com mTLS conforme o manual oficial, cache do token, «Testar conexão», regras do certificado do manual e certificado autoassinado gerado pelo INTEROS para a homologação | pronto (PRs #74–#78); conexão aceita pelo banco nas duas APIs |
 | 2b-1 | Cliente da API **Cobrança com QR Code**, «Emitir boleto de teste» em homologação (linha digitável, código de barras, copia e cola e QR Code no painel, com a conferência do INTEROS) e dados do contrato de cobrança (para a produção) | pronto (PRs #79–#83); boleto de teste **registrado** no sandbox em 07/12/2026 |
-| 2b-2a | Boleto de uma cobrança: pedido montado da cobrança e do cadastro do cliente ("seu número" = contrato + parcela), registro, conferência (inclusive a conta do contrato e o valor do Pix) e a dúvida tratada sem repetir às cegas (`src/server/integrations/bradesco/charge.ts`) — **ainda não ligado** às cobranças | pronto (PR #85) |
-| 2b-2b | Consulta do boleto (situação, valor e data do pagamento), lista de boletos pagos (conciliação) e baixa 57 (cancelamento, conferida pela consulta) no adaptador (`src/domain/bradesco-titulos.ts`, `charge.ts`) e «Testar consulta, lista e baixa» em homologação — **ainda não ligado** às cobranças | pronto (PR #86); no sandbox, em 10/12/2026, as consultas (em aberto, pago e baixado), a lista e a baixa responderam e foram lidas certo |
-| 2b-2c-1 | Emissão no banco pela cobrança já gravada: a cobrança nasce "emissão agendada" e o boleto vai ao banco **20 dias antes do vencimento** (decisão do titular em 09/12/2026; ajustável de 1 a 60), pela varredura `emissao_boletos` ou por «Emitir no banco»; uma emissão por vez, recusa que tenta de novo no dia seguinte, dúvida que trava até conferir no Net Empresa («Liberar nova emissão») e avisos ao Financeiro (`src/server/finance/bank-emission.ts`, RF10 e RN11) — **ainda não ligado**: o provedor de cobrança continua manual | pronto (PR #89) |
-| 2b-2c-2a | Baixa automática pela lista de pagos: uma chamada por dia, desde a emissão do boleto em aberto mais antigo (de 7 a 60 dias), e consulta um a um só do boleto mais antigo que isso; regra do valor pago (D-a) e da cobrança cancelada (D-b), decididas pelo titular em 10/12/2026; aviso de pagamento em dobro; pagamento que falhou no meio refeito (`src/server/finance/bank-payments.ts`, RN12) — **ainda não ligado**: o provedor de cobrança continua manual | pronto (PR #94) |
-| 2b-2c-2b | «Conferir pagamento no banco» no menu da cobrança: consulta o boleto na hora e, se pago, dá a baixa pelo mesmo caminho da baixa automática (D-a e D-b), em nome de quem conferiu; senão, mostra o que o banco respondeu (ação `financeiro.cobrancas.boleto.conferir`) — **ainda não ligado**: o provedor de cobrança continua manual | pronto (PR #95) |
-| 2b-2c-2c | Cancelamento que respeita o boleto pago: a cobrança cujo boleto o banco diz pago (ou com pagamento em processamento) não é cancelada; no cancelamento do contrato e no aditivo ela fica em aberto, com nota e aviso ao Financeiro, para a baixa pela conciliação — **ainda não ligado**: o provedor de cobrança continua manual | pronto (PR #96) |
-| 2b-2c-2d-1 | «Achei o boleto no banco» na cobrança com a emissão em dúvida: o Financeiro informa o nosso número achado no Net Empresa; o INTEROS consulta o boleto e só o liga à cobrança se o seu número, o valor, o vencimento e a conta conferirem (boleto já pago: baixa na hora, pelas regras D-a e D-b); daí em diante a conciliação diária cuida dele (`findCharge` do provedor, `adoptBankBoleto`) — **ainda não ligado**: o provedor de cobrança continua manual | pronto (PR #97) |
-| 2b-2c-2d-2 | Boleto "a conferir": «Resolver boleto a conferir» no menu da cobrança — «Conferir de novo» refaz no banco a conferência do achado (passou → os dados do boleto entram e ele fica liberado para envio; já pago → baixa na hora, D-a e D-b) e «Baixar no banco» pede a baixa 57 (a cobrança fica sem boleto, esperando «Emitir no banco»: decisão D-c do titular, 10/12/2026); a cobrança cancelada ou paga no meio da emissão ganha o selo "Boleto a baixar" e «Baixar boleto no banco»; «Enviar boleto» e «2ª via» ficam bloqueados enquanto o boleto está a conferir (`recheckBankBoleto`, `writeOffBankBoleto`) — **ainda não ligado**: o provedor de cobrança continua manual | pronto (PR #99) |
-| 2b-2c-3 | Ligar o Bradesco como provedor de cobrança só em produção (credencial, certificado e dados do contrato de cobrança) e o primeiro boleto real | depois da credencial de produção |
+| 2b-2a | Boleto de uma cobrança: pedido montado da cobrança e do cadastro do cliente ("seu número" = contrato + parcela), registro, conferência (inclusive a conta do contrato e o valor do Pix) e a dúvida tratada sem repetir às cegas (`src/server/integrations/bradesco/charge.ts`) — ligado às cobranças pela 2b-2c-3 (só em produção) | pronto (PR #85) |
+| 2b-2b | Consulta do boleto (situação, valor e data do pagamento), lista de boletos pagos (conciliação) e baixa 57 (cancelamento, conferida pela consulta) no adaptador (`src/domain/bradesco-titulos.ts`, `charge.ts`) e «Testar consulta, lista e baixa» em homologação — ligado às cobranças pela 2b-2c-3 (só em produção) | pronto (PR #86); no sandbox, em 10/12/2026, as consultas (em aberto, pago e baixado), a lista e a baixa responderam e foram lidas certo |
+| 2b-2c-1 | Emissão no banco pela cobrança já gravada: a cobrança nasce "emissão agendada" e o boleto vai ao banco **20 dias antes do vencimento** (decisão do titular em 09/12/2026; ajustável de 1 a 60), pela varredura `emissao_boletos` ou por «Emitir no banco»; uma emissão por vez, recusa que tenta de novo no dia seguinte, dúvida que trava até conferir no Net Empresa («Liberar nova emissão») e avisos ao Financeiro (`src/server/finance/bank-emission.ts`, RF10 e RN11) — ligado às cobranças pela 2b-2c-3 (só em produção) | pronto (PR #89) |
+| 2b-2c-2a | Baixa automática pela lista de pagos: uma chamada por dia, desde a emissão do boleto em aberto mais antigo (de 7 a 60 dias), e consulta um a um só do boleto mais antigo que isso; regra do valor pago (D-a) e da cobrança cancelada (D-b), decididas pelo titular em 10/12/2026; aviso de pagamento em dobro; pagamento que falhou no meio refeito (`src/server/finance/bank-payments.ts`, RN12) — ligado às cobranças pela 2b-2c-3 (só em produção) | pronto (PR #94) |
+| 2b-2c-2b | «Conferir pagamento no banco» no menu da cobrança: consulta o boleto na hora e, se pago, dá a baixa pelo mesmo caminho da baixa automática (D-a e D-b), em nome de quem conferiu; senão, mostra o que o banco respondeu (ação `financeiro.cobrancas.boleto.conferir`) — ligado às cobranças pela 2b-2c-3 (só em produção) | pronto (PR #95) |
+| 2b-2c-2c | Cancelamento que respeita o boleto pago: a cobrança cujo boleto o banco diz pago (ou com pagamento em processamento) não é cancelada; no cancelamento do contrato e no aditivo ela fica em aberto, com nota e aviso ao Financeiro, para a baixa pela conciliação — ligado às cobranças pela 2b-2c-3 (só em produção) | pronto (PR #96) |
+| 2b-2c-2d-1 | «Achei o boleto no banco» na cobrança com a emissão em dúvida: o Financeiro informa o nosso número achado no Net Empresa; o INTEROS consulta o boleto e só o liga à cobrança se o seu número, o valor, o vencimento e a conta conferirem (boleto já pago: baixa na hora, pelas regras D-a e D-b); daí em diante a conciliação diária cuida dele (`findCharge` do provedor, `adoptBankBoleto`) — ligado às cobranças pela 2b-2c-3 (só em produção) | pronto (PR #97) |
+| 2b-2c-2d-2 | Boleto "a conferir": «Resolver boleto a conferir» no menu da cobrança — «Conferir de novo» refaz no banco a conferência do achado (passou → os dados do boleto entram e ele fica liberado para envio; já pago → baixa na hora, D-a e D-b) e «Baixar no banco» pede a baixa 57 (a cobrança fica sem boleto, esperando «Emitir no banco»: decisão D-c do titular, 10/12/2026); a cobrança cancelada ou paga no meio da emissão ganha o selo "Boleto a baixar" e «Baixar boleto no banco»; «Enviar boleto» e «2ª via» ficam bloqueados enquanto o boleto está a conferir (`recheckBankBoleto`, `writeOffBankBoleto`) — ligado às cobranças pela 2b-2c-3 (só em produção) | pronto (PR #99) |
+| 2b-2c-3 | Bradesco ligado como provedor de cobrança (`BillingProvider`, `src/server/integrations/bradesco/provider.ts`), **só em produção**: conecta com `BRADESCO_AMBIENTE=producao` e a credencial da API de Cobrança na Vercel; antes de cada chamada ao banco confere o certificado A1 de produção no cofre e os dados do contrato de cobrança — faltando algo, recusa com a mensagem ("Falta o certificado de produção…", "Faltam os dados do contrato de cobrança…") sem chamar o banco, e o painel do Bradesco mostra o mesmo no item "Emissão do boleto pelas cobranças". Só boleto (Cobrança com QR Code): o Pix avulso fica fora; sem webhook (a baixa vem da conciliação diária). Ver "Como ligar em produção", abaixo | pronto no código; liga quando a produção for configurada (passo a passo abaixo); primeiro boleto real a fazer |
 | 2b-2d-1 | PDF do boleto da cobrança: «Boleto em PDF» no menu da cobrança gera na hora, sem chamar o banco, uma página A4 com o recibo do pagador (QR Code do Pix e copia e cola) e a ficha de compensação com o código de barras; antes de desenhar, confere a linha digitável e o código de barras gravados com o contrato de cobrança; a razão social e o endereço do beneficiário entram nos dados do contrato de cobrança (`src/domain/boleto-print.ts`, `src/server/finance/boleto-pdf.ts`, rota `/api/financeiro/cobrancas/[id]/boleto`, RN13) — só aparece na cobrança com boleto emitido pelo INTEROS no banco, ou seja, depois da 2b-2c-3 | pronto (PR #101) |
 | 2b-2d-2a | Portal do Cliente: «Abrir boleto (PDF)» na cobrança em aberto com boleto emitido pelo INTEROS — rota pública `/portal/[token]/boleto/[nossoNumero]`, protegida pelo token do link do portal, que gera o PDF na hora (RN13) sem registrar acesso; boleto que não vale mais (pago, cancelado, substituído) leva à página do portal (`portalBoletoPdf`) | pronto (PR #102) |
 | 2b-2d-2b | Mensagens: o `{linkBoleto}` do boleto emitido pelo INTEROS vira o link do PDF no Portal do Cliente (um link novo do portal por envio, o mesmo do `{linkPortal}`), no WhatsApp e no e-mail — «Enviar boleto» e «2ª via» já trazem o `{linkBoleto}` no texto, e a régua usa o que os marcos já tinham — e o e-mail enviado pelo INTEROS leva o PDF anexo (`sendBillingMessage`; `sendOrRecord` com `attachments`); o registro guarda o link mascarado | pronto (PR #103) |
-| 2b-2d-3 | Boleto baixado pelo banco: quando a consulta mostra baixado o boleto da cobrança em aberto (o prazo para pagar terminou — baixa por decurso de prazo — ou outra baixa), ele sai da cobrança, que fica esperando um boleto novo (como na D-c); o INTEROS para de enviá-lo (mensagens, régua e PDF) e o Portal do Cliente explica e mostra «Solicitar 2ª via» (decisão do titular em 11/12/2026). A conciliação diária consulta o boleto vencido enquanto a data-limite para pagamento não é conhecida ou depois dela; «Conferir pagamento» faz o mesmo na hora (`dropWrittenOffBoleto`, RN14) — **ainda não ligado**: o provedor de cobrança continua manual | pronto (PR #104) |
+| 2b-2d-3 | Boleto baixado pelo banco: quando a consulta mostra baixado o boleto da cobrança em aberto (o prazo para pagar terminou — baixa por decurso de prazo — ou outra baixa), ele sai da cobrança, que fica esperando um boleto novo (como na D-c); o INTEROS para de enviá-lo (mensagens, régua e PDF) e o Portal do Cliente explica e mostra «Solicitar 2ª via» (decisão do titular em 11/12/2026). A conciliação diária consulta o boleto vencido enquanto a data-limite para pagamento não é conhecida ou depois dela; «Conferir pagamento» faz o mesmo na hora (`dropWrittenOffBoleto`, RN14) — ligado às cobranças pela 2b-2c-3 (só em produção) | pronto (PR #104) |
 | 3 | Webhook do Bradesco (exige domínio próprio com certificado SSL OV/EV) e API Pix avulsa (cob/cobv), se ainda fizerem falta | a decidir |
+
+**Como ligar em produção (2b-2c-3)** — nenhum valor vai no código nem no chat; cada passo é feito pelo titular (admin):
+
+1. **Pré-requisitos no banco**: produto «Cobrança com QR Code» assinado em **Produção** no portal Bradesco Developers
+   (liberação em até 2 dias úteis), contrato de cobrança ativo com os indicadores 175 e 182, chave Pix vinculada pelo
+   gerente à negociação de cobrança (para o QR Code) e Net Empresa acessado ao menos uma vez.
+2. **Certificado A1 ICP-Brasil de produção** (e-CNPJ A1, de preferência dedicado à integração; razão social + CNPJ no
+   CN; validade entre 2 meses e 3 anos). Autoassinado não serve em produção. A parte pública (.cer) é a que se cadastra
+   no portal ao gerar a credencial de produção.
+3. **Vercel → projeto INTEROS → Settings → Environment Variables (Production)**: `BRADESCO_AMBIENTE` = `producao`,
+   `BRADESCO_COBRANCA_CLIENT_ID` e `BRADESCO_COBRANCA_CLIENT_SECRET` (da aplicação de produção da Cobrança com QR
+   Code). Recomendado antes de enviar o certificado: `INTEGRATIONS_SECRET_KEY` (chave do cofre). As variáveis do Pix
+   (`BRADESCO_PIX_*`) não são necessárias para o boleto. Depois de salvar, **novo deploy**.
+4. **Administração › Integrações › Bradesco (Produção)**: enviar o certificado A1 (.pfx e a senha) e salvar os **dados
+   do contrato de cobrança** (CNPJ, razão social e endereço do beneficiário, agência, conta de cobrança, carteira,
+   espécie, multa, juros, baixa automática e o prazo de emissão — padrão 20 dias antes do vencimento). Opcional: a
+   chave Pix, para conferência.
+5. **«Testar conexão»** no mesmo painel: o Bradesco tem de aceitar o certificado e a credencial da Cobrança. O item
+   "Emissão do boleto pelas cobranças" passa a "Ligada" e o card Cobrança em Integrações, a "Conectado".
+6. **Primeiro boleto**: em Financeiro › Cobranças, menu da cobrança → «Emitir no banco» → janela «Emitir boleto no
+   banco». Cobrança antiga "aguardando emissão manual" pede a confirmação de que não há boleto dela no Net Empresa (se
+   já houver, use «Registrar boleto» em vez de emitir). Conferir o boleto no Net Empresa e o PDF («Boleto em PDF») lido
+   pelo app de um banco, sem pagar, antes de enviar ao cliente. [PROPOSTA] o primeiro de valor baixo, para a própria
+   empresa, baixado em seguida («Baixar boleto no banco»/cancelar a cobrança), para confirmar o formato (seção 9).
+7. Daí em diante: a cobrança nova nasce "emissão agendada" e vai ao banco N dias antes do vencimento (varredura
+   `emissao_boletos`); a baixa dos pagamentos vem da conciliação diária (`conciliacao_bancaria`) ou de «Conferir
+   pagamento no banco». Para voltar ao modo manual, basta trocar `BRADESCO_AMBIENTE` (ou tirar a credencial) e fazer
+   novo deploy: os boletos já emitidos continuam válidos no banco.
 
 **Fontes e grau de confiança**
 
@@ -396,7 +424,21 @@ operação.
   pagar de novo" (selo "Boleto a baixar" desde a 2b-2c-2d-2).
 - **Cobranças antigas "aguardando emissão manual" (2b-2c-1)**: não entram na emissão automática (o boleto pode ter sido
   emitido à mão no Net Empresa sem registro no INTEROS); «Emitir no banco» emite com a confirmação de que não há
-  boleto. [PROPOSTA] agendar em lote as que ainda não venceram, ao ligar o Bradesco (2b-2c-3).
+  boleto. Desde a 2b-2c-3, com o Bradesco ligado em produção, o botão aparece nelas (a janela «Emitir boleto no banco»
+  pede a confirmação), uma a uma ou em lote (ver o item seguinte).
+- **Em lote (22/12/2026, aprovado pelo titular)**: a emissão do dia a dia continua com a rotina automática; o lote serve
+  para o que acumulou.
+  - **Contratos › «Gerar cobranças»**: marca os contratos assinados por todos e ainda sem cobrança; a janela mostra
+    quantas cobranças e o total de cada um antes de gerar.
+  - **Cobranças › «Emitir no banco»** (só com o Bradesco ligado): marca as cobranças que esperam boleto — o atalho marca
+    só as que vencem na janela de emissão. Antes de enviar, a janela mostra a quantidade, o total, as que ficam de fora
+    e por quê (cadastro do cliente incompleto, vencimento, boleto já existente) e avisa das que a rotina já emitiria
+    depois. As que estavam para emissão manual exigem confirmar que não há boleto no Net Empresa.
+  - A tela executa **uma por vez**, pelas mesmas actions do botão individual (mesmas travas contra boleto em dobro), e
+    mostra o resultado de cada uma. O lote para sozinho numa emissão em dúvida, na queda da conexão ou depois de 3
+    recusas seguidas; «Parar» termina a que está em andamento. Até 100 por lote. Nada é enviado ao cliente.
+  - Código: `src/server/finance/bulk.ts` (prévia, só leitura), `BillingProvider.chargeProblems`,
+    `src/components/finance/bulk-actions.tsx` e `bulk-run.ts`.
 - Boleto sem QR Code (o banco não devolveu o Pix copia e cola: chave Pix não vinculada ao contrato): vale pelo código
   de barras, com aviso ao Financeiro.
 - **Cancelar um boleto que o cliente já pagou (2b-2b e 2b-2c-2c)**: o banco recusa a baixa; o INTEROS consulta o
@@ -878,13 +920,25 @@ writtenOffBoletos?: {              // boletos que o banco baixou e saíram da co
   data-limite para pagamento não é conhecida ou depois que ela passou (vencimento mais antigo primeiro, até o prazo da
   rodada); baixado no banco, sai da cobrança, com aviso ao Financeiro; ainda em aberto, a data-limite fica guardada. O
   resumo em /admin/automacoes conta os boletos que saíram da cobrança.
-- **Para ligar (2b-2c-2 e 2b-2c-3)**: o `BillingProvider` do Bradesco usa `createBradescoCharge`,
-  `getBradescoChargeDetail`, `cancelBradescoCharge`, `listBradescoProviderPayments` (no `listPayments`) e
-  `findBradescoCharge` (no `findCharge`), e `emissionLeadDays()` lê `collection.emissionLeadDays`;
-  `cancelChargeAtProvider` já trata `alreadyPaid` (2b-2c-2c: não cancela a cobrança paga); a dúvida volta ao normal
-  pela conferência no Net Empresa: «Liberar nova emissão» se o boleto não existe (2b-2c-1) ou «Achei o boleto no
-  banco» se existe (2b-2c-2d-1); o boleto a conferir, por «Conferir de novo» (`findCharge` com o nosso número da
-  cobrança) ou «Baixar no banco» (`cancelCharge`) (2b-2c-2d-2).
+- **Ligado (2b-2c-3)**: o `BillingProvider` do Bradesco (`src/server/integrations/bradesco/provider.ts`) usa
+  `createBradescoCharge`, `getBradescoChargeDetail` (também no `getChargeStatus`), `cancelBradescoCharge`,
+  `listBradescoProviderPayments` (no `listPayments`) e `findBradescoCharge` (no `findCharge`); `emissionLeadDays()` lê
+  `collection.emissionLeadDays` de produção; `handleWebhook` devolve `handled: false` (o banco não manda aviso).
+  `getBillingProvider()` o devolve quando o catálogo (`src/server/integrations/status.ts`) marca a cobrança como
+  conectada: a opção "Bradesco — Cobrança (boleto)" é implementada e só vale com `BRADESCO_AMBIENTE=producao` (com
+  credenciais em homologação, o card fica "Verificar" com o motivo e o modo manual segue — RN1). Como essa leitura é
+  síncrona (só variáveis), o certificado e o contrato de cobrança, que estão no banco de dados, ficam no `blocker()` do
+  provedor (`bradescoBillingReadiness` → `bradescoBillingBlocker`, regra pura em `src/domain/banking.ts`): certificado
+  de produção que abre, vale hoje e não é autoassinado, e dados do contrato de cobrança. A emissão («Emitir no banco» e
+  a varredura `emissao_boletos`) e a conciliação conferem antes de chamar o banco: faltando algo, «Emitir no banco»
+  recusa com a mensagem (sem reservar a cobrança nem gravar recusa), a varredura não emite ("emissão parada: …" no
+  resumo, e as vencidas sem boleto continuam voltando ao manual) e a conciliação fica "ignorada: …". O `createCharge`
+  confere de novo, e as funções de `charge.ts` também recusam fora de produção ou sem o contrato. O cancelamento só
+  pede a baixa ao provedor da cobrança emitida por ele. `cancelChargeAtProvider` já trata `alreadyPaid` (2b-2c-2c);
+  a dúvida volta ao normal pela conferência no Net Empresa: «Liberar nova emissão» se o boleto não existe (2b-2c-1) ou
+  «Achei o boleto no banco» se existe (2b-2c-2d-1); o boleto a conferir, por «Conferir de novo» (`findCharge` com o
+  nosso número da cobrança) ou «Baixar no banco» (`cancelCharge`) (2b-2c-2d-2). Testes: `tests/integrations/bradesco-
+  provider.test.ts` e `tests/integrations/bradesco-provider.dbtest.ts`.
   [PROPOSTA] para o Pix, conferir também as cobranças Pix em aberto a cada 5 minutos pelo agendador do Supabase
   (o mesmo da Central de Atendimento) e na hora em que alguém abre a cobrança — o cliente que paga Pix espera
   confirmação rápida.
