@@ -10,7 +10,8 @@ import { z } from "zod";
 import { can, failAction, PermissionError, requirePermission } from "@/server/auth/session";
 import { canSeeClient } from "@/server/clients/access";
 import { getById } from "@/server/db";
-import { COLLECTIONS, type ActionResult, type Client, type CurrentUser, type UserRef } from "@/domain/types";
+import { COLLECTIONS, type ActionResult, type Address, type Client, type CurrentUser, type UserRef } from "@/domain/types";
+import { lookupCep, lookupCnpj } from "@/server/clients/data-suggestions";
 import type { BillingContactInfo } from "./service";
 import { applyAmendment, cancelAmendment, createAmendment, registerAmendmentSignature, sendAmendmentForSignature } from "./amendments";
 import {
@@ -175,6 +176,30 @@ export async function completeBillingDataAction(input: unknown): Promise<ActionR
     return { ok: true, data: result };
   } catch (error) {
     return fail(error, "Não foi possível salvar os dados de faturamento");
+  }
+}
+
+const lookupSchema = z.object({
+  contractId: z.string().trim().min(1, "Contrato inválido"),
+  /** Com CEP: endereço do CEP. Sem: dados públicos do CNPJ do cliente (endereço, e-mail, telefone, sócios). */
+  cep: z.string().trim().max(12).optional(),
+});
+
+/**
+ * Consulta pública (BrasilAPI) para preencher o faturamento sem digitar: CNPJ do cliente do contrato ou um CEP. Só
+ * leitura: devolve sugestões; nada é gravado até "Completar dados".
+ */
+export async function lookupClientDataAction(input: unknown): Promise<ActionResult<{ address?: Address; email?: string; phone?: string; partners: string[]; situation?: string; source: string }>> {
+  try {
+    const user = await requirePermission("financeiro.contratos.editar");
+    const data = lookupSchema.parse(input);
+    const contract = await assertContractAccess(user, data.contractId);
+    if (data.cep) return { ok: true, data: { address: await lookupCep(data.cep), partners: [], source: "Correios (CEP)" } };
+    const client = await getById<Client>(COLLECTIONS.clients, contract.clientId);
+    const result = await lookupCnpj(client?.document ?? "");
+    return { ok: true, data: { ...result, source: "Receita Federal (CNPJ)" } };
+  } catch (error) {
+    return fail(error, "Não foi possível consultar agora; preencha à mão");
   }
 }
 
