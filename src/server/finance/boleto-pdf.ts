@@ -12,6 +12,7 @@ import { getById } from "@/server/db";
 import { BusinessError } from "@/server/auth/error-classes";
 import { COLLECTIONS, type Billing, type Client, type Contract } from "@/domain/types";
 import { BOLETO_PIX_HINT, boletoPrintModel, ITF_HEIGHT_MM, ITF_NARROW_MM, itfWidths, type BoletoPrintModel } from "@/domain/boleto-print";
+import { breakLines, fitText, lineHeight, type MeasureText } from "@/domain/text-fit";
 import { bradescoEnvironment, getBradescoIntegration } from "@/server/integrations/bradesco/store";
 import { billingLabel } from "./billing-message";
 
@@ -23,7 +24,16 @@ const INK = "#000000";
 const MUTED = "#4B5563";
 const LABEL_SIZE = 5.6;
 const VALUE_SIZE = 8.6;
+/** Menor letra de um valor que não cabe na caixa; abaixo dela, reticências. */
+const MIN_VALUE_SIZE = 6.4;
 const ROW = 22;
+/** Dentro da caixa: margem dos lados, do topo até o valor (depois do rótulo) e embaixo. */
+const PAD_X = 3;
+const VALUE_TOP = 9;
+const PAD_BOTTOM = 1;
+/** Pix copia e cola: letra máxima e mínima para sair numa linha só. */
+const PIX_SIZE = 6.6;
+const MIN_PIX_SIZE = 4.6;
 /** Caixa do pagador na ficha: duas linhas (nome e endereço) e o sacador/avalista embaixo. */
 const PAYER_BOX = 42;
 
@@ -49,18 +59,55 @@ export async function boletoPrintData(billing: Billing): Promise<BoletoPrintMode
 
 type Doc = PDFKit.PDFDocument;
 
-/** Caixa de um campo: moldura, rótulo pequeno em cima e o valor (cortado com reticências se não couber). */
-function field(doc: Doc, x: number, y: number, w: number, h: number, label: string, value: string, opts: { bold?: boolean; align?: "left" | "right"; size?: number; lines?: number } = {}) {
+const fontName = (bold?: boolean) => (bold ? "Helvetica-Bold" : "Helvetica");
+
+/** Mede na fonte do PDF. */
+const measureIn = (doc: Doc, font: string): MeasureText => (text, size) => doc.font(font).fontSize(size).widthOfString(text);
+
+/**
+ * Uma linha solta, exatamente onde se pede. Sem `width`: com ele o pdfkit quebra a linha por conta própria (mesmo com
+ * `lineBreak: false`), e a sobra saía por cima do campo de baixo.
+ */
+function textLine(doc: Doc, text: string, x: number, y: number) {
+  doc.text(text, x, y, { lineBreak: false });
+}
+
+/** Altura de uma linha do recibo: cresce quando o valor comprido (o da esquerda) precisa de duas linhas. */
+function rowHeight(doc: Doc, value: string, width: number): number {
+  const measure = measureIn(doc, fontName());
+  const lines = breakLines(value, (line) => measure(line, VALUE_SIZE) <= width - PAD_X * 2);
+  return lines.length > 1 ? ROW + lineHeight(VALUE_SIZE) : ROW;
+}
+
+/** Caixa de um campo: moldura, rótulo pequeno em cima e o valor, sempre dentro dela (`fitText`). `reserve`: espaço livre embaixo. */
+function field(doc: Doc, x: number, y: number, w: number, h: number, label: string, value: string, opts: { bold?: boolean; align?: "left" | "right"; reserve?: number } = {}) {
   doc.lineWidth(LINE).strokeColor(INK).rect(x, y, w, h).stroke();
-  doc.font("Helvetica").fontSize(LABEL_SIZE).fillColor(MUTED).text(label, x + 3, y + 2, { width: w - 6, lineBreak: false, ellipsis: true });
+  doc.font("Helvetica").fontSize(LABEL_SIZE).fillColor(MUTED);
+  textLine(doc, label, x + PAD_X, y + 2);
   if (!value) return;
-  const size = opts.size ?? VALUE_SIZE;
-  const lines = opts.lines ?? 1;
-  doc
-    .font(opts.bold ? "Helvetica-Bold" : "Helvetica")
-    .fontSize(size)
-    .fillColor(INK)
-    .text(value, x + 3, y + 9, { width: w - 6, align: opts.align ?? "left", ellipsis: true, ...(lines > 1 ? { height: lines * (size + 1.5) } : { lineBreak: false }) });
+  const measure = measureIn(doc, fontName(opts.bold));
+  const box = { width: w - PAD_X * 2, height: h - VALUE_TOP - PAD_BOTTOM - (opts.reserve ?? 0), size: VALUE_SIZE, minSize: MIN_VALUE_SIZE };
+  const { size, lines } = fitText(value, box, measure);
+  lines.forEach((line, i) => {
+    const left = opts.align === "right" ? x + w - PAD_X - measure(line, size) : x + PAD_X;
+    doc.font(fontName(opts.bold)).fontSize(size).fillColor(INK);
+    textLine(doc, line, left, y + VALUE_TOP + i * lineHeight(size));
+  });
+}
+
+/**
+ * Pix copia e cola numa linha só, na largura da página: copiado do PDF em várias linhas, ele pode chegar ao aplicativo
+ * do banco com quebra no meio. Só o código comprido demais para a menor letra ocupa mais de uma linha.
+ */
+function pixCode(doc: Doc, code: string, x: number, y: number, width: number): number {
+  const measure = measureIn(doc, "Helvetica");
+  const size = Math.max(MIN_PIX_SIZE, Math.min(PIX_SIZE, width / measure(code, 1)));
+  const lines = measure(code, size) <= width + 0.01 ? [code] : breakLines(code, (line) => measure(line, size) <= width, "letra");
+  lines.forEach((line, i) => {
+    doc.font("Helvetica").fontSize(size).fillColor(INK);
+    textLine(doc, line, x, y + i * lineHeight(size));
+  });
+  return lines.length * lineHeight(size);
 }
 
 /** Cabeçalho de cada parte: banco, código de compensação e, à direita, o título ou a linha digitável. */
@@ -128,18 +175,21 @@ export function renderBoletoPdf(model: BoletoPrintModel): Promise<Buffer> {
     let y = MARGIN;
     bankHeader(doc, model, y, "Recibo do Pagador", true, 10);
     y += 24;
-    field(doc, x, y, main, ROW, "Beneficiário", beneficiary);
-    field(doc, x + main, y, side, ROW, "Agência / Código do beneficiário", model.agencyAccount);
-    field(doc, x + main + side, y, side, ROW, "Vencimento", model.dueDate, { bold: true, align: "right" });
-    y += ROW;
-    field(doc, x, y, main, ROW, "Endereço do beneficiário", model.beneficiary.address);
-    field(doc, x + main, y, side, ROW, "Nosso número", model.nossoNumero);
-    field(doc, x + main + side, y, side, ROW, "Valor do documento", model.amount, { bold: true, align: "right" });
-    y += ROW;
-    field(doc, x, y, main, ROW, "Pagador", payer);
-    field(doc, x + main, y, side, ROW, "Nº do documento", model.documentNumber);
-    field(doc, x + main + side, y, side, ROW, "Data do documento", model.documentDate);
-    y += ROW;
+    let h = rowHeight(doc, beneficiary, main);
+    field(doc, x, y, main, h, "Beneficiário", beneficiary);
+    field(doc, x + main, y, side, h, "Agência / Código do beneficiário", model.agencyAccount);
+    field(doc, x + main + side, y, side, h, "Vencimento", model.dueDate, { bold: true, align: "right" });
+    y += h;
+    h = rowHeight(doc, model.beneficiary.address, main);
+    field(doc, x, y, main, h, "Endereço do beneficiário", model.beneficiary.address);
+    field(doc, x + main, y, side, h, "Nosso número", model.nossoNumero);
+    field(doc, x + main + side, y, side, h, "Valor do documento", model.amount, { bold: true, align: "right" });
+    y += h;
+    h = rowHeight(doc, payer, main);
+    field(doc, x, y, main, h, "Pagador", payer);
+    field(doc, x + main, y, side, h, "Nº do documento", model.documentNumber);
+    field(doc, x + main + side, y, side, h, "Data do documento", model.documentDate);
+    y += h;
     field(doc, x, y, width, ROW, "Referente a", model.description);
     y += ROW;
     field(doc, x, y, width, ROW, "Linha digitável", model.linhaDigitavel, { bold: true });
@@ -153,9 +203,11 @@ export function renderBoletoPdf(model: BoletoPrintModel): Promise<Buffer> {
       const tw = width - qrSize - 10;
       doc.font("Helvetica-Bold").fontSize(10.5).fillColor(INK).text("Pague com Pix", tx, y + 8, { width: tw });
       doc.font("Helvetica").fontSize(8).fillColor(INK).text(BOLETO_PIX_HINT, tx, doc.y + 3, { width: tw });
-      doc.font("Helvetica").fontSize(LABEL_SIZE + 0.6).fillColor(MUTED).text("Pix copia e cola", tx, doc.y + 6, { width: tw });
-      doc.font("Courier").fontSize(6.6).fillColor(INK).text(model.pixCopiaECola, tx, doc.y + 2, { width: tw, lineBreak: true });
-      y += qrSize + 6;
+      y += qrSize;
+      doc.font("Helvetica").fontSize(LABEL_SIZE + 0.6).fillColor(MUTED);
+      textLine(doc, "Pix copia e cola", x, y);
+      y += lineHeight(LABEL_SIZE + 0.6) + 1;
+      y += pixCode(doc, model.pixCopiaECola, x, y, width) + 8;
     } else {
       doc.font("Helvetica").fontSize(8).fillColor(INK).text("Este boleto não tem QR Code Pix: pague pelo código de barras ou pela linha digitável.", x, y, { width });
       y += 18;
@@ -176,7 +228,7 @@ export function renderBoletoPdf(model: BoletoPrintModel): Promise<Buffer> {
     field(doc, x, f, left, ROW, "Local de pagamento", model.paymentPlace);
     field(doc, x + left, f, right, ROW, "Vencimento", model.dueDate, { bold: true, align: "right" });
     f += ROW;
-    field(doc, x, f, left, 26 + ROW, "Beneficiário", `${beneficiary}\n${model.beneficiary.address}`, { lines: 3 });
+    field(doc, x, f, left, 26 + ROW, "Beneficiário", `${beneficiary}\n${model.beneficiary.address}`);
     field(doc, x + left, f, right, ROW, "Agência / Código do beneficiário", model.agencyAccount, { align: "right" });
     field(doc, x + left, f + ROW, right, 26, "Nosso número", model.nossoNumero, { align: "right" });
     f += 26 + ROW;
@@ -215,10 +267,10 @@ export function renderBoletoPdf(model: BoletoPrintModel): Promise<Buffer> {
     field(doc, x + left, f, right, ROW, "(-) Desconto / Abatimento", "");
     f += ROW;
     const instructions = model.instructions.length > 0 ? model.instructions.join("\n") : "";
-    field(doc, x, f, left, ROW * 4, "Instruções (texto de responsabilidade do beneficiário)", instructions, { lines: 6 });
+    field(doc, x, f, left, ROW * 4, "Instruções (texto de responsabilidade do beneficiário)", instructions);
     ["(-) Outras deduções", "(+) Mora / Multa", "(+) Outros acréscimos", "(=) Valor cobrado"].forEach((label, i) => field(doc, x + left, f + ROW * i, right, ROW, label, ""));
     f += ROW * 4;
-    field(doc, x, f, width, PAYER_BOX, "Pagador", `${payer}\n${model.payer.address}`, { lines: 2 });
+    field(doc, x, f, width, PAYER_BOX, "Pagador", model.payer.address ? `${payer}\n${model.payer.address}` : payer, { reserve: 8 });
     doc.font("Helvetica").fontSize(LABEL_SIZE).fillColor(MUTED).text("Sacador / Avalista:", x + 3, f + PAYER_BOX - 8, { width: width - 6, lineBreak: false });
     f += PAYER_BOX;
     doc.font("Helvetica").fontSize(LABEL_SIZE + 0.4).fillColor(MUTED).text("Autenticação mecânica — Ficha de Compensação", x, f + 3, { width, align: "right", lineBreak: false });
