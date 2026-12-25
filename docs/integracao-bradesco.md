@@ -315,6 +315,11 @@ operação.
     "Sacador / Avalista" e o código de barras. [NÃO CONFERIDO] o modelo da FEBRABAN e o manual de layout do Bradesco: a
     ordem e os nomes seguem a ficha de compensação de uso geral; os valores conferem com o boleto do exemplo do manual
     (linha digitável, código de barras, nosso número 46576895814, agência 3861, conta 0041000, carteira 09);
+  - **texto sempre dentro da caixa** (`src/domain/text-fit.ts`): o valor que não cabe numa linha quebra na vírgula ou no
+    " · " (sem partir o nome da cidade ou o CNPJ), e a linha do recibo cresce para duas linhas; se ainda não couber, a
+    letra diminui até 6,4 pt e só então o texto é cortado com reticências. O Pix copia e cola sai numa linha só, na
+    largura da página, para ser copiado do PDF sem quebra no meio. O teste (`tests/finance/boleto-print.test.ts`) lê o
+    PDF e acusa texto que passa da borda ou fica por cima de outro;
   - **nosso número com dígito**: módulo 11, pesos de 2 a 7 da direita para a esquerda sobre a carteira (2 dígitos) e
     o nosso número (11); resto 0 → "0", resto 1 → "P", senão 11 − resto — conferido com os 4 pares de nosso número e
     dígito da Collection oficial (`tests/integrations/bradesco-titulos.test.ts`);
@@ -322,7 +327,10 @@ operação.
     13 mm de altura, 5 mm em branco antes da primeira barra e espaço livre depois da última — [NÃO CONFERIDO] as
     medidas no documento da FEBRABAN.
     Conferido no ambiente de desenvolvimento: um leitor de código de barras (zbar) leu do PDF impresso em 150, 200 e
-    300 dpi o código de barras e o QR Code do Pix, iguais aos gravados;
+    300 dpi o código de barras e o QR Code do Pix, iguais aos gravados. Conferido também com o primeiro boleto de
+    produção (25/12/2026): código de barras lido do PDF igual à linha digitável, com os dígitos, o vencimento, o valor,
+    a agência, a conta e a carteira certos; e a cobrança Pix do QR Code, lida no endereço do banco, ativa, com o mesmo
+    valor, vencimento, beneficiário e pagador;
   - **instruções**: multa, juros ("a partir de N dias após o vencimento" quando N > 1) e "Não receber após N dias do
     vencimento" vêm dos dados do contrato de cobrança **de agora** — a mesma convenção da conciliação (RN12). Se esses
     dados mudarem depois da emissão, o texto do PDF muda e o boleto registrado no banco não. [PROPOSTA] guardar as
