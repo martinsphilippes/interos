@@ -17,6 +17,9 @@ import { FocusModeButton, FocusModeScope, HideInFocus } from "@/components/layou
 
 export const metadata: Metadata = { title: "Central de Atendimento" };
 
+/** Enviar um anexo pelo WhatsApp (até 50 MB) roda numa server action desta página. */
+export const maxDuration = 300;
+
 type SearchParams = Promise<Record<string, string | string[] | undefined>>;
 const first = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v);
 

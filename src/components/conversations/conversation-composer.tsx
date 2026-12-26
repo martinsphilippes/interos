@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { useRouter } from "next/navigation";
-import { Copy, ExternalLink, FileText, Info, Lock, MessageCircle, Send, StickyNote, X } from "lucide-react";
+import { Copy, ExternalLink, FileText, Info, Lock, MessageCircle, Paperclip, Reply, Send, StickyNote, X } from "lucide-react";
 import { addConversationNoteAction, sendConversationMessageAction, sendConversationTemplateAction } from "@/server/conversations/actions";
 import { MESSAGE_VARIABLES, fillPlaceholders, type MessageVariableKey } from "@/domain/message-variables";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -11,22 +11,68 @@ import { Button } from "@/components/ui/button";
 import { StatusDot } from "@/components/ui/status-dot";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/toast";
+import { WHATSAPP_ATTACHMENT_ACCEPT, WHATSAPP_CAPTION_MAX, attachmentKind, attachmentMimeType, attachmentProblem } from "@/domain/whatsapp-media";
+import { formatBytes } from "@/domain/stored-files";
+import { TransferError, normalizePickedFile, sha256OfBlob, uploadInParts } from "@/components/files/stored-file-transfer";
 import { cn } from "@/lib/utils";
+import { AudioRecorder } from "./audio-recorder";
 import { CHANNEL_LABELS, manualHref } from "./model";
 import { ChannelGlyph } from "./channel-icon";
 
 type Mode = "cliente" | "nota";
+
+/** Mensagem que a próxima resposta vai citar (WhatsApp). */
+export interface ReplyTarget {
+  id: string;
+  conversationId: string;
+  authorName: string;
+  text: string;
+}
+
+const PASTED_EXT: Record<string, string> = { "image/png": "png", "image/jpeg": "jpg", "application/pdf": "pdf" };
 
 interface ManualNotice {
   href: string | null;
   text: string;
 }
 
+/** Arquivo escolhido, antes de enviar: miniatura da foto, áudio para ouvir, nome e tamanho; durante o envio, o progresso. */
+function AttachmentPreview({ file, audio, progress, disabled, onRemove }: { file: File; audio: boolean; progress: number | null; disabled: boolean; onRemove: () => void }) {
+  const [url, setUrl] = React.useState<string | null>(null);
+  React.useEffect(() => {
+    const next = URL.createObjectURL(file);
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- o endereço é criado e revogado junto com o arquivo
+    setUrl(next);
+    return () => URL.revokeObjectURL(next);
+  }, [file]);
+  return (
+    <div className="flex items-center gap-2.5 rounded-lg border border-border bg-surface px-2.5 py-2 text-xs">
+      {url && file.type.startsWith("image/") ? (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img src={url} alt="" className="size-12 shrink-0 rounded object-cover" />
+      ) : (
+        <Paperclip className="size-4 shrink-0 text-muted" aria-hidden />
+      )}
+      <div className="min-w-0 flex-1">
+        <p className="truncate font-medium">{file.name}</p>
+        <p className="text-muted" role="status">
+          {formatBytes(file.size)}
+          {progress !== null ? ` · enviando ${progress}%` : ""}
+        </p>
+        {url && audio ? <audio controls src={url} className="mt-1 h-9 w-full max-w-72" aria-label="Ouvir antes de enviar" /> : null}
+      </div>
+      <Button type="button" size="icon" variant="ghost" onClick={onRemove} disabled={disabled && progress === null} aria-label={progress !== null ? "Cancelar envio" : "Remover arquivo"} className="size-8">
+        <X />
+      </Button>
+    </div>
+  );
+}
+
 /**
  * Campo de resposta da conversa: «Responder ao cliente» ou «Nota interna (privada)». No WhatsApp, fora da janela de
  * 24 h e com o canal conectado, a Meta recusa texto livre: o envio vira «pelo WhatsApp do aparelho» (registro manual).
  */
-export function ConversationComposer({ detail, className }: { detail: ConversationDetail; className?: string }) {
+export function ConversationComposer({ detail, replyTo, onClearReply, className }: { detail: ConversationDetail; replyTo?: ReplyTarget | null; onClearReply?: () => void; className?: string }) {
   const router = useRouter();
   const { conversation, capabilities, window: win, channelConnected } = detail;
   const [mode, setMode] = React.useState<Mode>(capabilities.reply ? "cliente" : "nota");
@@ -35,6 +81,13 @@ export function ConversationComposer({ detail, className }: { detail: Conversati
   const [quickReplyId, setQuickReplyId] = React.useState<string | undefined>();
   const [templatesOpen, setTemplatesOpen] = React.useState(false);
   const [pending, startTransition] = React.useTransition();
+  const [attachment, setAttachment] = React.useState<File | null>(null);
+  const [progress, setProgress] = React.useState<number | null>(null);
+  const [recording, setRecording] = React.useState(false);
+  const fileInput = React.useRef<HTMLInputElement>(null);
+  const upload = React.useRef<AbortController | null>(null);
+  // Trocou de conversa ou saiu da tela: o envio do arquivo para (a mensagem só sai depois dele).
+  React.useEffect(() => () => upload.current?.abort(), []);
   const note = mode === "nota";
   // «/atalho»: sugestões enquanto o texto é só a barra e o começo do atalho.
   const slash = !note && /^\/[\w-]*$/.test(text) ? text.slice(1).toLowerCase() : null;
@@ -61,12 +114,44 @@ export function ConversationComposer({ detail, className }: { detail: Conversati
   const channelLabel = CHANNEL_LABELS[conversation.channel];
   /** Só dá para mandar pelo aparelho (WhatsApp conectado, janela fechada). */
   const onlyManual = conversation.channel === "whatsapp" && channelConnected && !win.open;
-  const canSend = text.trim().length > 0 && !pending && unresolved.length === 0;
+  /** Arquivo e citação só saem pela API: WhatsApp conectado e janela aberta. */
+  const rich = !note && detail.canAttach;
+  const file = rich ? attachment : null;
+  const quote = rich ? replyTo : null;
+  const audio = file ? attachmentKind(attachmentMimeType(file.name) ?? "") === "audio" : false;
+  const fileProblem = file && audio && text.trim() ? "O WhatsApp não aceita texto junto com áudio: envie um de cada vez" : file && text.trim().length > WHATSAPP_CAPTION_MAX ? `A legenda pode ter até ${WHATSAPP_CAPTION_MAX} caracteres` : null;
+  const canSend = (text.trim().length > 0 || Boolean(file)) && !pending && !recording && unresolved.length === 0 && !fileProblem;
+
+  const attach = (picked: File | null | undefined) => {
+    if (!picked) return;
+    const next = normalizePickedFile(picked, attachmentMimeType, (type) => PASTED_EXT[type] ?? null);
+    const problem = attachmentProblem(next);
+    if (problem) return void toast.error(problem);
+    setAttachment(next);
+  };
+
+  /** Sobe o arquivo em partes para o INTEROS e devolve o id (null = não subiu; o aviso já saiu). */
+  const uploadFile = async (f: File): Promise<string | null> => {
+    const controller = new AbortController();
+    upload.current = controller;
+    setProgress(0);
+    try {
+      const start = { name: f.name, size: f.size, sha256: await sha256OfBlob(f) };
+      const stored = await uploadInParts<{ id: string }>(`/api/conversas/${encodeURIComponent(conversation.id)}/anexos`, f, start, { signal: controller.signal, onProgress: (p) => setProgress(Math.round((p.done / p.total) * 100)) });
+      return stored.id;
+    } catch (error) {
+      if (!controller.signal.aborted) toast.error(error instanceof TransferError ? error.message : "Não foi possível enviar o arquivo");
+      return null;
+    } finally {
+      upload.current = null;
+      setProgress(null);
+    }
+  };
 
   const submit = (forceManual = false) =>
     startTransition(async () => {
       const body = text.trim();
-      if (!body) return;
+      if (!body && !file) return;
       if (note) {
         const r = await addConversationNoteAction({
           conversationId: conversation.id,
@@ -77,9 +162,13 @@ export function ConversationComposer({ detail, className }: { detail: Conversati
         setText("");
         return router.refresh();
       }
+      const attachmentId = file ? await uploadFile(file) : undefined;
+      if (attachmentId === null) return;
       const r = await sendConversationMessageAction({
         conversationId: conversation.id,
         body,
+        attachmentId,
+        replyToId: quote?.id,
         manual: forceManual || onlyManual,
         quickReplyId,
       });
@@ -95,6 +184,8 @@ export function ConversationComposer({ detail, className }: { detail: Conversati
         toast.success("Mensagem enviada");
       }
       setText("");
+      setAttachment(null);
+      onClearReply?.();
       setQuickReplyId(undefined);
       router.refresh();
     });
@@ -192,7 +283,26 @@ export function ConversationComposer({ detail, className }: { detail: Conversati
             ))}
           </ul>
         ) : null}
+        {quote ? (
+          <div className="flex items-start gap-2 rounded-lg border-l-2 border-brand bg-surface px-2.5 py-1.5 text-xs">
+            <Reply className="mt-0.5 size-3.5 shrink-0 text-muted" aria-hidden />
+            <p className="min-w-0 flex-1">
+              <span className="block font-medium">Respondendo a {quote.authorName}</span>
+              <span className="line-clamp-2 break-words text-muted">{quote.text}</span>
+            </p>
+            <Button type="button" size="icon" variant="ghost" onClick={onClearReply} disabled={pending} aria-label="Não citar a mensagem" className="size-8">
+              <X />
+            </Button>
+          </div>
+        ) : null}
+        {file ? <AttachmentPreview file={file} audio={audio} progress={progress} disabled={pending} onRemove={() => (progress !== null ? upload.current?.abort() : setAttachment(null))} /> : null}
         <Textarea
+          onPaste={(e) => {
+            const pasted = rich && !pending && !recording ? e.clipboardData.files[0] : undefined;
+            if (!pasted) return;
+            e.preventDefault();
+            attach(pasted);
+          }}
           aria-label={note ? "Texto da nota interna" : "Mensagem ao cliente"}
           value={text}
           onChange={(e) => {
@@ -200,7 +310,7 @@ export function ConversationComposer({ detail, className }: { detail: Conversati
             if (!e.target.value) setQuickReplyId(undefined);
           }}
           placeholder={
-            note ? "Só a equipe vê: diagnóstico, combinados, próximos passos…" : onlyManual ? "Fora da janela de 24 h: escreva e envie pelo WhatsApp do aparelho…" : `Mensagem por ${channelLabel}…`
+            note ? "Só a equipe vê: diagnóstico, combinados, próximos passos…" : onlyManual ? "Fora da janela de 24 h: escreva e envie pelo WhatsApp do aparelho…" : file ? (audio ? "Áudio vai sem texto" : "Legenda (opcional)…") : `Mensagem por ${channelLabel}…`
           }
           className="min-h-[52px] resize-none border-0 bg-transparent px-1.5 py-1.5 shadow-none focus-visible:ring-0"
           rows={2}
@@ -244,9 +354,30 @@ export function ConversationComposer({ detail, className }: { detail: Conversati
             {!note && detail.windowNote ? <span className="font-medium text-warning-fg"> · {detail.windowNote}</span> : null}
             {!note && !conversation.firstResponseAt ? <span className="font-medium text-warning-fg"> · primeira resposta (conta no SLA)</span> : null}
             {!note && detail.quickReplies.length > 0 && !text ? <span> · digite «/» para as respostas rápidas</span> : null}
+            {fileProblem ? <span className="font-medium text-danger-fg"> · {fileProblem}</span> : null}
             {unresolved.length ? <span className="font-medium text-danger-fg"> · complete: {unresolved.map((k) => `{${k}}`).join(", ")}</span> : null}
           </p>
           <div className="flex flex-wrap items-center justify-end gap-2">
+            {rich ? (
+              <div className="mr-auto flex items-center gap-1">
+                <input
+                  ref={fileInput}
+                  type="file"
+                  accept={WHATSAPP_ATTACHMENT_ACCEPT}
+                  className="hidden"
+                  aria-hidden
+                  tabIndex={-1}
+                  onChange={(e) => {
+                    attach(e.target.files?.[0]);
+                    e.target.value = "";
+                  }}
+                />
+                <Button type="button" size="icon" variant="ghost" onClick={() => fileInput.current?.click()} disabled={pending || recording} aria-label="Anexar arquivo" title="Anexar foto, áudio, vídeo ou documento" className="size-10 md:size-8">
+                  <Paperclip />
+                </Button>
+                <AudioRecorder disabled={pending || Boolean(file)} onReady={attach} onError={(m) => toast.error(m)} onBusy={setRecording} />
+              </div>
+            ) : null}
             {!note && conversation.channel === "whatsapp" && detail.templates.length > 0 ? (
               <Popover open={templatesOpen} onOpenChange={setTemplatesOpen}>
                 <PopoverTrigger asChild>

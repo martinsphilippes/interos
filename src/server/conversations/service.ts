@@ -25,6 +25,7 @@ import {
   COLLECTIONS,
   type Client,
   type Communication,
+  type CommunicationMedia,
   type Contact,
   type Conversation,
   type ConversationChannel,
@@ -39,6 +40,8 @@ import {
 import { contactKeyOf, nationalNumber, withNinthDigit } from "@/domain/phone";
 import type { ManualCallOutcome } from "@/domain/conversation-call";
 import { CHANNEL_INFO, CHANNEL_NAMES, metaReplyWindow } from "@/domain/channels";
+import { WHATSAPP_CAPTION_MAX, mediaLabel } from "@/domain/whatsapp-media";
+import type { OutboundWhatsappMedia } from "@/server/integrations/whatsapp-cloud";
 import { replySubject } from "@/domain/email-inbound";
 import { CLOSE_REASON_LABELS, isOpenConversation, pickAssignee, whatsappWindow, type QueueCandidate } from "@/domain/conversations";
 import { MESSAGE_VARIABLES, fillTemplate, placeholderCount, templateParams } from "@/domain/message-variables";
@@ -50,6 +53,9 @@ export const SYSTEM_ACTOR: UserRef = { id: "sistema", name: "Central de Atendime
 const CHANNEL_LABEL: Record<ConversationChannel, string> = CHANNEL_NAMES;
 /** Nota interna: comunicação do canal "interno" ligada só à conversa (sem cliente: não aparece em outras telas). */
 export const NOTE_TEMPLATE_KEY = "nota_interna";
+
+/** Aviso do próprio canal na linha do tempo (contato trocou de número…): não é mensagem do cliente. */
+export const CHANNEL_NOTICE_TEMPLATE_KEY = "aviso_canal";
 
 export function conversationHref(id: string): string {
   return `/comunicacao?conversa=${id}`;
@@ -370,6 +376,10 @@ export interface SendMessageInput {
   manual?: boolean;
   /** false = quem chamou já registra a resposta no chamado (resposta dada pela tela do chamado). */
   recordOnTicket?: boolean;
+  /** WhatsApp: arquivo já enviado ao INTEROS (rota de anexos da conversa); `body` vira a legenda. */
+  attachmentId?: string;
+  /** WhatsApp: mensagem desta conversa que a resposta cita (id da comunicação). */
+  replyToId?: string;
 }
 
 export interface SendMessageResult {
@@ -377,6 +387,13 @@ export interface SendMessageResult {
   delivery: "enviada" | "falha" | "manual" | "nao_enviada";
   manualUrl: string | null;
   error?: string;
+}
+
+/** Id da Meta da mensagem citada: tem de ser desta conversa e ter passado pelo provedor (registro manual não tem id). */
+async function quotedExternalId(c: Conversation, replyToId: string): Promise<string> {
+  const quoted = await getById<Communication>(COLLECTIONS.communications, replyToId);
+  if (c.channel !== "whatsapp" || quoted?.conversationId !== c.id || !quoted.externalId) throw new BusinessError("Não dá para citar esta mensagem");
+  return quoted.externalId;
 }
 
 /** Resposta ao cliente pela conversa (quem responde e ainda não é o responsável passa a ser). */
@@ -395,9 +412,15 @@ export async function sendConversationMessage(id: string, input: SendMessageInpu
     if (!w.open) throw new BusinessError(`Fora da janela do ${CHANNEL_NAMES[c.channel]}: a Meta só aceita resposta até 7 dias depois da última mensagem do cliente. Peça para a pessoa escrever de novo ou fale por outro canal.`);
     metaHumanAgentTag = w.humanAgentTag;
   }
+  const replyToExternalId = input.replyToId && !input.manual ? await quotedExternalId(c, input.replyToId) : undefined;
+  const attachment = input.attachmentId ? await prepareAttachment(c, input, actor) : undefined;
+  const body = attachment && !input.body.trim() ? mediaLabel(attachment.media) : input.body;
   // E-mail: «Re: <assunto>», encadeado na última mensagem do cliente e com a assinatura de quem responde.
-  const text = c.channel === "email" ? await withEmailSignature(input.body, actor.id) : input.body;
+  const text = c.channel === "email" ? await withEmailSignature(body, actor.id) : body;
   const sent = await sendOrRecord({
+    // Um arquivo sai uma vez só: repetir o pedido (clique duplo, rede) devolve o primeiro envio.
+    ...(attachment ? { id: `cmout_${input.attachmentId}`, whatsappMedia: attachment.outbound, extra: { media: attachment.media } } : {}),
+    replyToExternalId,
     channel: c.channel,
     to: c.address,
     subject: replySubject(c.subject),
@@ -414,15 +437,27 @@ export async function sendConversationMessage(id: string, input: SendMessageInpu
   if (sent.delivery === "falha" || sent.delivery === "nao_enviada") {
     return { communication: sent.communication, delivery: sent.delivery, manualUrl: sent.manualUrl, error: sent.error };
   }
-  await applyOutbound(c, input.body, actor);
+  if (!sent.created) return { communication: sent.communication, delivery: sent.delivery, manualUrl: sent.manualUrl };
+  await applyOutbound(c, body, actor);
   if (c.ticketId && input.recordOnTicket !== false) {
     try {
-      await recordConversationReplyOnTicket(c.ticketId, { channel: c.channel, body: input.body, authorId: actor.id, manual: sent.delivery === "manual" });
+      await recordConversationReplyOnTicket(c.ticketId, { channel: c.channel, body, authorId: actor.id, manual: sent.delivery === "manual" });
     } catch (error) {
       console.error("[conversas] falha ao registrar a resposta no chamado", error);
     }
   }
   return { communication: sent.communication, delivery: sent.delivery, manualUrl: sent.manualUrl };
+}
+
+/** Anexo do WhatsApp: legenda dentro das regras da Meta e o arquivo pronto para enviar. */
+async function prepareAttachment(c: Conversation, input: SendMessageInput, actor: UserRef): Promise<{ media: CommunicationMedia; outbound: OutboundWhatsappMedia }> {
+  if (c.channel !== "whatsapp" || !isConnected("whatsapp") || input.manual) throw new BusinessError("O anexo só sai pelo WhatsApp conectado e dentro da janela de 24 h");
+  const { loadAttachment } = await import("./media");
+  const { media, outbound } = await loadAttachment(c.id, input.attachmentId!, actor);
+  const caption = input.body.trim();
+  if (caption && media.kind === "audio") throw new BusinessError("O WhatsApp não aceita texto junto com áudio: mande o texto em outra mensagem");
+  if (caption.length > WHATSAPP_CAPTION_MAX) throw new BusinessError(`A legenda do arquivo pode ter até ${WHATSAPP_CAPTION_MAX} caracteres: mande o texto em outra mensagem`);
+  return { media, outbound: { ...outbound, ...(caption ? { caption } : {}) } };
 }
 
 /** Texto do e-mail com a assinatura do usuário (ficha do usuário › Atendimento na Central), se houver. */

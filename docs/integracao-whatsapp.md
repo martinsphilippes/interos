@@ -1,0 +1,162 @@
+# Integração com o WhatsApp (Meta Cloud API)
+
+Como o WhatsApp funciona no INTEROS e o passo a passo para ligá-lo na Meta. O roteiro e a tabela de erros vêm de uma
+ligação de verdade feita em outro sistema da casa: cada aviso marcado com **Aprendido** custou horas de diagnóstico lá.
+
+**Situação (26/12/2026):** código pronto e testado sem chamar a Meta. Falta ligar o número (abaixo) e fazer o teste real.
+
+## O que a integração faz
+
+| Recurso | Como funciona |
+| --- | --- |
+| Receber | Texto, foto, áudio, vídeo, documento, figurinha, localização, contato e resposta de botão. Tipo desconhecido vira um texto explicando o que chegou. Reação (emoji) é ignorada |
+| Arquivo recebido | A mensagem aparece na hora; o arquivo é baixado em seguida e guardado no banco do INTEROS. Se falhar, o agendador tenta de novo até a Meta apagá-lo (7 dias) |
+| Enviar | Texto, arquivo com legenda, áudio gravado na hora, resposta citando uma mensagem e modelo aprovado |
+| Limites de envio | Foto 5 MB, áudio e vídeo 16 MB, documento 50 MB. Áudio vai sem legenda |
+| Janela de 24 h | Fora dela só sai modelo aprovado; a Central avisa e oferece o modelo ou o aparelho |
+| Situação da entrega | Entregue, lida e falha atualizam a mensagem; a falha aparece em português nos registros técnicos |
+| Outro número da mesma conta | Fica de fora da Central e aparece nos registros técnicos como ignorado |
+
+Os arquivos das conversas usam até 2 GB dos 3 GB reservados à organização; o resto fica para os documentos do cliente e
+os comprovantes de consentimento. Eles não são apagados sozinhos.
+
+## Variáveis na Vercel
+
+Projeto INTEROS › Settings › Environment Variables, ambiente **Production**. Depois de mudar qualquer uma, faça um novo
+deploy: a variável só vale a partir dele. Nunca mande esses valores por chat, e-mail ou código.
+
+| Variável | Onde achar |
+| --- | --- |
+| `WHATSAPP_ACCESS_TOKEN` | Token do usuário do sistema (passo 4) |
+| `WHATSAPP_PHONE_NUMBER_ID` | WhatsApp › Configuração da API, no app. É o ID do número, não o telefone |
+| `WHATSAPP_BUSINESS_ACCOUNT_ID` | Mesma página: ID da conta do WhatsApp Business (WABA) |
+| `WHATSAPP_APP_SECRET` | Configurações do app › Básico, **do app que tem o webhook** |
+| `WHATSAPP_VERIFY_TOKEN` | Um texto longo inventado por vocês; o mesmo vai no app da Meta |
+| `CRON_SECRET` | Já usada pelo agendador da Central, que também refaz os downloads que falharam |
+
+## Passo a passo na Meta
+
+### 1. Conferir de quem é a conta
+
+No Gerenciador do WhatsApp, a conta (WABA) precisa ser do portfólio da própria empresa, em **reais** e com o cartão dela.
+Se o número já foi usado por outra plataforma, leia antes [Conta criada por um provedor](#conta-criada-por-um-provedor).
+
+### 2. Criar os apps
+
+Em `developers.facebook.com/apps`: app do tipo **Empresa**, ligado ao portfólio da empresa, com o produto **WhatsApp**.
+Crie **dois** desde já: um para **receber** e outro para **enviar**. Até a Meta aprovar o acesso avançado, um app só não
+faz as duas coisas (o motivo está no passo 5, e o papel de cada um em [Dois apps](#dois-apps)).
+
+A verificação da empresa no portfólio é pedida para o acesso avançado: comece por ela, porque depende da Meta.
+
+### 3. Apontar o webhook (app de recebimento)
+
+Com `WHATSAPP_VERIFY_TOKEN` e `WHATSAPP_APP_SECRET` já no ar, em WhatsApp › Configuração:
+
+1. URL de callback: `https://<domínio do INTEROS>/api/webhooks/whatsapp`.
+2. Token de verificação: o mesmo de `WHATSAPP_VERIFY_TOKEN`.
+3. Validar e assinar o campo **`messages`** (sem ele nada chega).
+4. Conferir se a conta do WhatsApp está assinada no app. O «Testar conexão» mostra qual app recebe.
+
+**Aprendido:** o botão «Testar» do painel da Meta manda um ID de número fictício. O INTEROS responde certo e registra
+como ignorado; isso não é defeito. O teste que vale é uma mensagem de outro celular.
+
+### 4. Gerar o token permanente (app de envio)
+
+Em Configurações do negócio › Usuários do sistema:
+
+1. Criar um usuário do sistema administrador.
+2. Atribuir a ele o app de envio e a conta do WhatsApp, os dois com controle total.
+3. Gerar o token **pelo app de envio**, com validade **Nunca** e as permissões `whatsapp_business_messaging` e `whatsapp_business_management`.
+
+O token da página de configuração da API vence em horas e serve só para teste.
+
+### 5. Publicar o app de recebimento e pedir o acesso avançado
+
+Duas regras da Meta se cruzam aqui:
+
+- só app **publicado** (modo Ativo) recebe mensagens de clientes de verdade;
+- app publicado só **envia** com **acesso avançado** a `whatsapp_business_messaging`, dado pela análise do app.
+
+Publique só o app de recebimento e peça nele o acesso avançado. O de envio fica em Desenvolvimento. Enquanto a Meta não aprova, use o arranjo a seguir.
+
+### Dois apps
+
+| App | Modo | Papel | O que vai para a Vercel |
+| --- | --- | --- | --- |
+| Recebimento | Publicado | Tem o webhook | `WHATSAPP_APP_SECRET` |
+| Envio | Desenvolvimento, **sem webhook** | Gera o token do usuário do sistema | `WHATSAPP_ACCESS_TOKEN` |
+
+Os dois apontam para a mesma conta e o mesmo número. O token do app de envio também baixa os arquivos recebidos. Quando o
+acesso avançado sair, gere o token pelo app de recebimento, troque `WHATSAPP_ACCESS_TOKEN` e aposente o outro.
+
+### 6. Registrar o número, se preciso
+
+Número novo ou migrado pode exigir registro na Cloud API com o PIN de duas etapas (erro 133010). Guarde o PIN no cofre
+de senhas da empresa. Um número ligado à Cloud API pode deixar de funcionar no aplicativo do celular: combine antes com
+quem o usa.
+
+### 7. Testar
+
+1. Canais e filas › WhatsApp › **Testar conexão**: confere token, permissões, número, conta e app assinado.
+2. Mande um «oi» de outro celular e veja se abre na Central.
+3. Responda pela Central com texto, foto e áudio.
+4. Mande uma foto e um áudio do celular e confira se abrem na conversa.
+5. Em Modelos do WhatsApp, sincronize e envie um modelo aprovado.
+
+**Aprendido:** a Meta não informa pela API se há acesso avançado nem quem paga a conta. O «Testar conexão» pode ficar
+todo verde e o envio falhar. Só a mensagem entregue confirma.
+
+## Conta criada por um provedor
+
+Conta aberta por um provedor (outra plataforma de atendimento) é cobrada na linha de crédito dele. **Aprendido:**
+
+- retirado o provedor, o app continua **recebendo**, mas o envio falha com o erro 200;
+- a saúde do número segue como disponível, o que engana o diagnóstico;
+- a moeda da conta não pode ser trocada, então pode não haver como pôr o cartão da empresa.
+
+Saída: criar uma conta da empresa, em reais e com o cartão dela, e **migrar o número** para ela. Depois da migração:
+
+1. O número ganha **outro ID**. Troque `WHATSAPP_PHONE_NUMBER_ID` e `WHATSAPP_BUSINESS_ACCOUNT_ID` juntos e faça o deploy
+   na hora: até lá, as mensagens caem nos registros técnicos como «outro número» e não entram na Central.
+2. Atribua a conta nova ao usuário do sistema e assine-a no app do webhook.
+3. Registre o número de novo com o PIN, se a Meta pedir.
+4. Confira os modelos aprovados na conta nova e sincronize.
+5. Peça ao provedor antigo para encerrar a linha de crédito.
+
+## Erros e o que fazer
+
+| Código | O que aconteceu | O que fazer |
+| --- | --- | --- |
+| 190 | Token inválido ou vencido; muitas vezes colado pela metade | Gerar outro e colar inteiro |
+| 200 | A conta não autoriza o app a enviar | Ver «Conta criada por um provedor» |
+| 131005 | App publicado sem acesso avançado | Ver «Dois apps» |
+| 10 / 100 | Token sem acesso, ou ID errado | Conferir a atribuição ao usuário do sistema e os IDs |
+| 131042 | Problema com o pagamento | Conferir o cartão no Gerenciador do WhatsApp |
+| 131047 | Fora da janela de 24 h | Enviar um modelo aprovado |
+| 131026 | O número não recebe | Conferir o telefone; o cliente pode ter bloqueado |
+| 131053 | Arquivo recusado | O conteúdo não confere com a extensão, ou passa do limite |
+| 133010 | Número sem registro | Registrar com o PIN |
+
+**Nada chega?** Na ordem: app publicado; campo `messages` assinado; conta assinada no app; `WHATSAPP_APP_SECRET` do app
+certo (senão, «Assinatura inválida» nos registros técnicos); ID do número atual (senão, «outro número»).
+
+**Chega e não sai?** Compare o token provisório do painel com o do usuário do sistema. Se só o do painel envia, o problema
+é o token ou a atribuição; se nenhum envia, é o app ou a conta.
+
+## Outras lições
+
+- O WhatsApp costuma informar celular brasileiro **sem o nono dígito**. O INTEROS reconhece os dois formatos.
+- Nome e idioma de um modelo não mudam depois de criados: para trocar, crie outro.
+- O WhatsApp só aceita áudio Ogg **mono**. O Chrome grava em outro formato, e o INTEROS converte antes de enviar.
+
+## Onde está no código
+
+| Parte | Arquivo |
+| --- | --- |
+| Webhook | `src/app/api/webhooks/whatsapp/route.ts`, `src/domain/whatsapp-inbound.ts` |
+| Chamadas à Meta | `src/server/integrations/whatsapp-cloud.ts` |
+| Erros em português | `src/domain/whatsapp-errors.ts` |
+| Arquivos das conversas | `src/server/conversations/media.ts`, `src/domain/whatsapp-media.ts` |
+| Áudio gravado | `src/components/conversations/audio-recording.ts`, `src/domain/recorded-audio.ts` |
+| Testar conexão | `src/server/conversations/whatsapp-setup.ts`, `src/domain/whatsapp-diagnostics.ts` |

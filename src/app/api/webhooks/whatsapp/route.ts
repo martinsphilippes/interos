@@ -1,9 +1,16 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
-import { NextResponse, type NextRequest } from "next/server";
+import { NextResponse, after, type NextRequest } from "next/server";
 import { revalidatePath } from "next/cache";
-import { receiveInboundMessage } from "@/server/conversations/inbound";
+import { receiveInboundMessage, recordChannelNotice } from "@/server/conversations/inbound";
+import { downloadReceivedMediaBatch } from "@/server/conversations/media";
 import { logChannelEvent } from "@/server/conversations/channel-events";
-import { applyWhatsappStatuses, type WhatsappStatusUpdate } from "@/server/integrations/communications";
+import { applyWhatsappStatuses } from "@/server/integrations/communications";
+import { whatsappEnv } from "@/server/integrations/whatsapp-cloud";
+import { parseWhatsappWebhook } from "@/domain/whatsapp-inbound";
+import { whatsappErrorText } from "@/domain/whatsapp-errors";
+
+/** O download dos arquivos recebidos roda depois da resposta, na mesma execução. */
+export const maxDuration = 300;
 
 /**
  * Webhook de entrada do WhatsApp (ver src/server/support/channels.ts e src/server/integrations/communications.ts).
@@ -20,6 +27,8 @@ import { applyWhatsappStatuses, type WhatsappStatusUpdate } from "@/server/integ
  *      Em produção, sem nenhuma das variáveis o webhook responde 503.
  *      Mensagens: entram na Central de Atendimento (src/server/conversations/inbound.ts) — conversa do contato, fila e
  *      responsável; com chamado aberto do cliente, também no chamado. Aviso repetido (mesmo id da Meta) é ignorado.
+ *      Fotos, áudios, vídeos e documentos: a mensagem entra na hora e o arquivo é baixado depois da resposta (media.ts).
+ *      Aviso de outro número da mesma conta (phone_number_id diferente do configurado) fica só nos registros técnicos.
  *      Statuses (sent/delivered/read/failed): atualizam `communications.status` pela id da mensagem (externalId).
  * Respostas: 200 { processed, results, statuses } · 400 JSON inválido · 401 assinatura/token inválido · 503 não configurado.
  */
@@ -40,82 +49,15 @@ function metaSignatureValid(rawBody: string, header: string | null, appSecret: s
 
 export async function GET(request: NextRequest) {
   const url = request.nextUrl;
-  const expected = process.env.WHATSAPP_VERIFY_TOKEN;
+  const expected = whatsappEnv().verifyToken;
   if (url.searchParams.get("hub.mode") === "subscribe" && expected && safeEqual(url.searchParams.get("hub.verify_token") ?? "", expected)) {
     return new NextResponse(url.searchParams.get("hub.challenge") ?? "", { status: 200 });
   }
   return NextResponse.json({ error: "Verificação inválida" }, { status: 403 });
 }
 
-interface IncomingItem {
-  from: string;
-  body: string;
-  externalId?: string;
-  displayName?: string;
-  at?: string;
-}
-
-type MetaPayload = {
-  from?: unknown;
-  body?: unknown;
-  id?: unknown;
-  entry?: { changes?: { value?: { contacts?: { wa_id?: string; profile?: { name?: string } }[]; messages?: { from?: string; id?: string; timestamp?: string; type?: string; text?: { body?: string } }[]; statuses?: { id?: string; status?: string; timestamp?: string; errors?: { code?: number; title?: string; message?: string }[] }[] } }[] }[];
-};
-
-const MEDIA_LABEL: Record<string, string> = { image: "Imagem", audio: "Áudio", video: "Vídeo", document: "Documento", sticker: "Figurinha", location: "Localização", contacts: "Contato" };
-
-function extractMessages(payload: unknown): IncomingItem[] {
-  const out: IncomingItem[] = [];
-  const p = payload as MetaPayload;
-  if (typeof p?.from === "string" && typeof p?.body === "string") out.push({ from: p.from, body: p.body, externalId: typeof p.id === "string" ? p.id : undefined });
-  for (const entry of p?.entry ?? []) {
-    for (const change of entry.changes ?? []) {
-      const names = new Map((change.value?.contacts ?? []).map((c) => [c.wa_id ?? "", c.profile?.name]));
-      for (const m of change.value?.messages ?? []) {
-        if (!m.from) continue;
-        const at = m.timestamp && /^\d+$/.test(m.timestamp) ? new Date(Number(m.timestamp) * 1000).toISOString() : undefined;
-        // Só texto nesta fase: mídia (foto, áudio, documento) entra como aviso para o operador pedir por outro meio.
-        const body = m.text?.body ?? (m.type ? `[${MEDIA_LABEL[m.type] ?? "Conteúdo"} recebido — ainda não exibido na Central]` : "");
-        if (body) out.push({ from: m.from, body, externalId: m.id, displayName: names.get(m.from) || undefined, at });
-      }
-    }
-  }
-  return out;
-}
-
-function extractStatuses(payload: unknown): WhatsappStatusUpdate[] {
-  const out: WhatsappStatusUpdate[] = [];
-  const p = payload as MetaPayload;
-  for (const entry of p?.entry ?? []) {
-    for (const change of entry.changes ?? []) {
-      for (const s of change.value?.statuses ?? []) {
-        if (s.id && s.status) out.push({ id: s.id, status: s.status, timestamp: s.timestamp, errors: s.errors });
-      }
-    }
-  }
-  return out;
-}
-
-/** Erros mais comuns da Meta em português (o registro técnico mostra isso ao administrador). */
-function whatsappErrorText(code: number | undefined, title: string | undefined): string {
-  switch (code) {
-    case 131047:
-      return "Recusado: fora da janela de 24 h (o cliente não escreveu nas últimas 24 h; só modelo aprovado).";
-    case 131026:
-      return "Recusado: o número não recebe mensagens (sem WhatsApp ou bloqueou).";
-    case 131049:
-      return "Recusado pela Meta para preservar a qualidade (muitas mensagens de marketing para este número).";
-    case 131056:
-      return "Recusado: muitas mensagens para o mesmo número em pouco tempo.";
-    case 132001:
-      return "Recusado: modelo inexistente ou não aprovado.";
-    default:
-      return `Falha informada pela Meta${code ? ` (${code})` : ""}${title ? `: ${title}` : ""}.`;
-  }
-}
-
 export async function POST(request: NextRequest) {
-  const appSecret = process.env.WHATSAPP_APP_SECRET;
+  const { appSecret, phoneNumberId } = whatsappEnv();
   const token = process.env.WHATSAPP_WEBHOOK_TOKEN;
   const rawBody = await request.text();
 
@@ -140,11 +82,28 @@ export async function POST(request: NextRequest) {
   } catch {
     return NextResponse.json({ error: "Corpo JSON inválido" }, { status: 400 });
   }
-  const messages = extractMessages(payload);
+  const { messages, statuses: updates, otherNumber } = parseWhatsappWebhook(payload, phoneNumberId);
+  for (const o of otherNumber) {
+    await logChannelEvent({
+      channel: "whatsapp",
+      kind: "mensagem_recebida",
+      result: "ignorado",
+      detail: `Aviso de outro número (ID ${o.phoneNumberId}), diferente do configurado: não entrou na Central. Se o número mudou de conta, atualize WHATSAPP_PHONE_NUMBER_ID. O botão «Testar» do painel da Meta usa um ID fictício e também cai aqui.`,
+    });
+  }
   const results = [];
+  const downloads: string[] = [];
   for (const m of messages) {
     try {
-      results.push(await receiveInboundMessage({ channel: "whatsapp", from: m.from, body: m.body, externalId: m.externalId, displayName: m.displayName, at: m.at }));
+      const item = { channel: "whatsapp" as const, from: m.from, body: m.body, externalId: m.externalId, at: m.at };
+      if (m.notice) {
+        await recordChannelNotice(item);
+        results.push({ notice: true });
+        continue;
+      }
+      const result = await receiveInboundMessage({ ...item, displayName: m.displayName, media: m.media, replyToExternalId: m.replyToExternalId });
+      results.push(result);
+      if (m.media && result.communicationId) downloads.push(result.communicationId);
     } catch (error) {
       console.error("[webhook:whatsapp] falha ao processar mensagem", error);
       await logChannelEvent({ channel: "whatsapp", kind: "mensagem_recebida", result: "falha", detail: "Falha ao processar a mensagem (detalhes no log do servidor).", externalId: m.externalId, contact: m.from });
@@ -152,13 +111,12 @@ export async function POST(request: NextRequest) {
     }
   }
   let statuses: Awaited<ReturnType<typeof applyWhatsappStatuses>> = { matched: 0, updated: 0, ignored: 0 };
-  const updates = extractStatuses(payload);
   if (updates.length > 0) {
     try {
       statuses = await applyWhatsappStatuses(updates);
       for (const u of updates.filter((x) => x.status === "failed")) {
         const e = u.errors?.[0];
-        await logChannelEvent({ channel: "whatsapp", kind: "envio", result: "falha", detail: whatsappErrorText(e?.code, e?.title ?? e?.message), externalId: u.id, providerCode: e?.code !== undefined ? String(e.code) : undefined });
+        await logChannelEvent({ channel: "whatsapp", kind: "envio", result: "falha", detail: whatsappErrorText(e && { code: e.code, message: e.message ?? e.title }), externalId: u.id, providerCode: e?.code !== undefined ? String(e.code) : undefined });
       }
     } catch (error) {
       console.error("[webhook:whatsapp] falha ao aplicar statuses", error);
@@ -172,6 +130,7 @@ export async function POST(request: NextRequest) {
   } catch (error) {
     console.error("[webhook:whatsapp] falha ao revalidar", error);
   }
+  if (downloads.length > 0) after(() => downloadReceivedMediaBatch(downloads));
   // A Meta reenvia em caso de erro HTTP: responde 200 mesmo quando uma mensagem individual falha.
   return NextResponse.json({ processed: messages.length, results, statuses: { received: updates.length, ...statuses } }, { status: 200 });
 }

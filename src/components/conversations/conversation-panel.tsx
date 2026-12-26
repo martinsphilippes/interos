@@ -14,10 +14,11 @@ import { Select } from "@/components/ui/select";
 import { SlaBadge } from "@/components/ui/sla-badge";
 import { toast } from "@/components/ui/toast";
 import { displayPhone } from "@/domain/phone";
+import { mediaLabel } from "@/domain/whatsapp-media";
 import { cn } from "@/lib/utils";
 import { CloseDialog } from "./close-dialog";
 import { ConversationCallButton } from "./call-button";
-import { ConversationComposer } from "./conversation-composer";
+import { ConversationComposer, type ReplyTarget } from "./conversation-composer";
 import { ConversationContext } from "./conversation-context";
 import { IdentifyDialog } from "./identify-dialog";
 import { CHANNEL_LABELS, toThreadItems } from "./model";
@@ -41,6 +42,7 @@ export function ConversationPanel({ detail, transferOptions, currentUserId, now,
   const { conversation: c, row, capabilities: caps } = detail;
   const [dialog, setDialog] = React.useState<null | "transfer" | "close" | "identify">(null);
   const [tab, setTab] = React.useState<"conversa" | "contexto">("conversa");
+  const [replyTo, setReplyTo] = React.useState<ReplyTarget | null>(null);
   const [pending, startTransition] = React.useTransition();
   const mine = c.assigneeId === currentUserId;
   const slaRemaining = row.sla ? new Date(row.sla.dueAt).getTime() - now : undefined;
@@ -162,9 +164,9 @@ export function ConversationPanel({ detail, transferOptions, currentUserId, now,
             {CHANNEL_LABELS[c.channel]} não está conectado: as respostas ficam como registro manual e você envia pelo aparelho.
           </p>
         ) : null}
-        <ConversationThread items={toThreadItems(detail.thread)} autoScroll className="min-h-0 flex-1 px-4 py-3" emptyText="Nenhuma mensagem ainda." aria-label="Mensagens" />
+        <ConversationThread items={toThreadItems(detail.thread)} autoScroll onReply={detail.canAttach ? (m) => setReplyTo({ id: m.id, conversationId: c.id, authorName: m.authorName, text: m.body || (m.media ? mediaLabel(m.media) : "") }) : undefined} className="min-h-0 flex-1 px-4 py-3" emptyText="Nenhuma mensagem ainda." aria-label="Mensagens" />
         <div className="border-t border-border p-3">
-          <ConversationComposer detail={detail} key={c.id} />
+          <ConversationComposer detail={detail} key={c.id} replyTo={replyTo?.conversationId === c.id ? replyTo : null} onClearReply={() => setReplyTo(null)} />
         </div>
       </div>
 

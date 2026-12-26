@@ -46,7 +46,7 @@ const CATALOG: CatalogEntry[] = [
   {
     key: "whatsapp",
     name: "WhatsApp Business (Meta Cloud API)",
-    enables: "Envio de mensagens de cobrança, respostas da Caixa de Entrada e do Suporte direto pelo INTEROS; recebimento via webhook.",
+    enables: "Mensagens, fotos, áudios e documentos na Central de Atendimento, cobrança e Suporte direto pelo INTEROS; recebimento via webhook. Passo a passo em Canais e filas › WhatsApp.",
     requirements: [{ label: "Meta Cloud API", vars: ["WHATSAPP_ACCESS_TOKEN", "WHATSAPP_PHONE_NUMBER_ID"], implemented: true }],
     optional: [
       { name: "WHATSAPP_VERIFY_TOKEN", description: "Token do handshake GET do webhook /api/webhooks/whatsapp." },
@@ -55,8 +55,8 @@ const CATALOG: CatalogEntry[] = [
       { name: "WHATSAPP_BUSINESS_ACCOUNT_ID", description: "ID da conta do WhatsApp Business: a Central lê e envia à análise os modelos aprovados (necessários fora da janela de 24 h)." },
     ],
     descriptions: {
-      WHATSAPP_ACCESS_TOKEN: "Token permanente do usuário do sistema no Meta Business (whatsapp_business_messaging).",
-      WHATSAPP_PHONE_NUMBER_ID: "ID do número de telefone no WhatsApp Manager.",
+      WHATSAPP_ACCESS_TOKEN: "Token permanente do usuário do sistema no Meta Business (whatsapp_business_messaging e whatsapp_business_management).",
+      WHATSAPP_PHONE_NUMBER_ID: "ID do número no app da Meta (não é o telefone). Muda se o número for migrado de conta.",
     },
     docsUrl: "https://developers.facebook.com/docs/whatsapp/cloud-api/get-started",
     fallback: "Link wa.me: abre o WhatsApp do usuário com o texto pronto e a conversa é registrada manualmente.",

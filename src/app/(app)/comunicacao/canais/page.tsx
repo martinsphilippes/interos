@@ -14,6 +14,8 @@ import { ChannelEventsLog } from "@/components/conversations/channel-events-log"
 import { CONVERSATION_CHANNELS, type ChannelEventResult, type ConversationChannel } from "@/domain/types";
 import { headers } from "next/headers";
 import { SiteChatAdmin, SocialConnect, TelegramConnect } from "@/components/conversations/channel-connect";
+import { WhatsappSetup } from "@/components/conversations/whatsapp-setup";
+import { getWhatsappSetup } from "@/server/conversations/whatsapp-setup";
 import type { SocialChannelState } from "@/components/conversations/channels-status";
 import { getSocialStatus, getTelegramStatus } from "@/server/conversations/channel-setup";
 import { getSiteChat } from "@/server/conversations/site-chat";
@@ -61,6 +63,7 @@ type SearchParams = Promise<Record<string, string | string[] | undefined>>;
 
 const TAB_LABEL: Record<CanaisTab, string> = {
   canais: "Canais",
+  whatsapp: "WhatsApp",
   filas: "Filas e distribuição",
   modelos: "Modelos do WhatsApp",
   respostas: "Respostas rápidas",
@@ -80,7 +83,7 @@ function first(v: string | string[] | undefined): string | undefined {
 }
 
 /**
- * Canais e filas (catálogo comunicacao.canais). Abas (?aba=): canais (estado real de cada canal), filas (operadores,
+ * Canais e filas (catálogo comunicacao.canais). Abas (?aba=): canais (estado real de cada canal), whatsapp (passo a passo da Meta e teste), filas (operadores,
  * distribuição, limite, SLA e transbordo), modelos (WhatsApp/Meta), respostas (rápidas), automaticas e registros
  * (técnicos, 30 dias). Cada aba é uma seção do catálogo; cada edição tem a sua chave (comunicacao.canais.<aba>.editar).
  */
@@ -89,6 +92,7 @@ export default async function ChannelsPage({ searchParams }: { searchParams: Sea
   const sp = await searchParams;
   const allowed: Record<CanaisTab, boolean> = {
     canais: can(user, "comunicacao.canais.canais.ver"),
+    whatsapp: can(user, "comunicacao.canais.whatsapp.ver"),
     filas: can(user, "comunicacao.canais.filas.ver"),
     modelos: can(user, "comunicacao.canais.modelos.ver"),
     respostas: can(user, "comunicacao.canais.respostas.ver"),
@@ -114,7 +118,7 @@ export default async function ChannelsPage({ searchParams }: { searchParams: Sea
       {!tab ? (
         <EmptyState title="Sem acesso às seções" description="Seu perfil não inclui o estado dos canais nem as filas." />
       ) : (
-        // 11 seções: no celular a faixa rola de lado (borda esmaecida); a partir do iPad as abas quebram linha e todas
+        // 12 seções: no celular a faixa rola de lado (borda esmaecida); a partir do iPad as abas quebram linha e todas
         // ficam à vista. A aba tocada fica marcada na hora, com "Carregando…" até a seção chegar do servidor.
         <LinkTabs label="Seções" active={tab} wrap tabs={visible.map((t) => ({ key: t, label: TAB_LABEL[t], href: `/comunicacao/canais?aba=${t}` }))}>
           {tab === "canais" ? (
@@ -127,6 +131,8 @@ export default async function ChannelsPage({ searchParams }: { searchParams: Sea
               emailInbound={process.env.RESEND_WEBHOOK_SECRET ? "resend" : process.env.EMAIL_INBOUND_TOKEN ? "token" : null}
               others={await otherChannels()}
             />
+          ) : tab === "whatsapp" ? (
+            <WhatsappSetup status={getWhatsappSetup()} canTest={can(user, "comunicacao.canais.whatsapp.testar")} base={await baseUrl()} />
           ) : tab === "social" ? (
             <SocialConnect status={await getSocialStatus()} canEdit={can(user, "comunicacao.canais.social.editar")} base={await baseUrl()} result={first(sp.meta) ? { kind: first(sp.meta)!, reason: first(sp.motivo) } : undefined} />
           ) : tab === "telegram" ? (

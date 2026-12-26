@@ -32,13 +32,15 @@ import {
   type SlaRule,
   type SupportTicket,
   type User,
+  type WhatsappMediaKind,
 } from "@/domain/types";
 import type { SlaState } from "@/domain/constants";
 import { displayPhone } from "@/domain/phone";
 import { callNumbers, callThreadText, type CallNumber } from "@/domain/conversation-call";
 import { CLOSE_REASON_LABELS, CONVERSATION_STATUS_LABELS, isOpenConversation, whatsappWindow, type WindowState } from "@/domain/conversations";
 import { listQueues, queuesOf } from "./queues";
-import { NOTE_TEMPLATE_KEY, conversationValues } from "./service";
+import { conversationMediaUrl, mediaLabel } from "@/domain/whatsapp-media";
+import { CHANNEL_NOTICE_TEMPLATE_KEY, NOTE_TEMPLATE_KEY, conversationValues } from "./service";
 import { templateUsage, usableTemplates, listTemplates } from "./templates";
 import { listQuickReplies, quickRepliesFor } from "./quick-replies";
 import { businessStatus, canAutoSend, getAutoMessages, type AutoMessagesConfig } from "./auto-messages";
@@ -257,9 +259,27 @@ export async function getCentralOverview(user: CurrentUser, filters: CentralFilt
 // Conversa aberta
 // ---------------------------------------------------------------------------
 
+/** Arquivo da mensagem, como a tela mostra. */
+export interface ThreadMedia {
+  kind: WhatsappMediaKind;
+  status: "pendente" | "pronta" | "falha";
+  name?: string;
+  size?: number;
+  mimeType?: string;
+  /** Rota do arquivo (só com o arquivo pronto). */
+  url?: string;
+  error?: string;
+}
+
+/** Mensagem citada (a que esta responde). */
+export interface ThreadQuote {
+  authorName?: string;
+  text: string;
+}
+
 /** Item da conversa (serializável; a tela converte em ThreadItem da ConversationThread). */
 export type ThreadEntry =
-  | { kind: "message"; id: string; at: string; direction: "entrada" | "saida"; authorName: string; authorRole?: string; body: string; channel: ConversationChannel; manual: boolean; delivered: boolean; statusLabel: string }
+  | { kind: "message"; id: string; at: string; direction: "entrada" | "saida"; authorName: string; authorRole?: string; body: string; channel: ConversationChannel; manual: boolean; delivered: boolean; statusLabel: string; media?: ThreadMedia; quote?: ThreadQuote; /** Dá para citar esta mensagem na resposta (WhatsApp, com id da Meta). */ quotable?: boolean }
   | { kind: "note"; id: string; at: string; authorName: string; body: string }
   | { kind: "system"; id: string; at: string; title: string; description?: string; /** Ligação (ícone de telefone). */ call?: boolean };
 
@@ -315,6 +335,8 @@ export interface ConversationDetail {
   window: WindowState;
   /** O canal da conversa está conectado ao provedor (senão, tudo é registro manual). */
   channelConnected: boolean;
+  /** Anexo, áudio e citação: só saem pela API (WhatsApp conectado, janela aberta e quem pode responder). */
+  canAttach: boolean;
   /** Aviso da janela de resposta (Instagram/Messenger: mais de 24 h ou fora dos 7 dias). */
   windowNote?: string;
   /** Mensagem automática de encerramento que sairia agora (ligada, canal conectado e janela aberta); null = nenhuma. */
@@ -332,9 +354,23 @@ function metaWindowNote(lastInboundAt: string | undefined, now: number): string 
   return undefined;
 }
 
+function threadMedia(conversationId: string, m: Communication): ThreadMedia {
+  const media = m.media!;
+  const ready = media.status === "pronta" && Boolean(media.fileId);
+  return { kind: media.kind, status: media.status, name: media.name, size: media.size, mimeType: media.mimeType, url: ready ? conversationMediaUrl(conversationId, m.id) : undefined, error: media.error };
+}
+
+/** Texto da citação. A mensagem citada pode ser de um atendimento anterior: aí só se sabe que houve citação. */
+function quoteOf(m: Communication | undefined, authors: Map<string, User>, ctx: { viewerId: string; customerName: string }): ThreadQuote {
+  if (!m) return { text: "Mensagem de um atendimento anterior" };
+  const author = m.userId ?? m.createdBy;
+  return { authorName: m.direction === "entrada" ? ctx.customerName : author === ctx.viewerId ? "Você" : author ? authors.get(author)?.name : undefined, text: (m.body ?? "").slice(0, 160) };
+}
+
 /** Linha do tempo da conversa: mensagens (WhatsApp/e-mail), notas internas e o encerramento. */
 export function buildThread(conversation: Conversation, messages: Communication[], authors: Map<string, User>, ctx: { viewerId: string; customerName: string; customerRole?: string }): ThreadEntry[] {
   const thread: ThreadEntry[] = [];
+  const byExternalId = new Map(messages.filter((m) => m.externalId).map((m) => [m.externalId!, m]));
   for (const m of messages.sort((a, b) => (a.createdAt < b.createdAt ? -1 : 1))) {
     const author = m.userId ?? m.createdBy;
     const authorName = author ? (authors.get(author)?.name ?? (author === "sistema" ? "Central de Atendimento" : "Equipe")) : "Equipe";
@@ -361,6 +397,11 @@ export function buildThread(conversation: Conversation, messages: Communication[
       thread.push({ kind: "system", id: m.id, at: m.createdAt, title, description, call: true });
       continue;
     }
+    // Aviso do próprio WhatsApp (contato trocou de número…): linha discreta, não é mensagem.
+    if (m.templateKey === CHANNEL_NOTICE_TEMPLATE_KEY) {
+      thread.push({ kind: "system", id: m.id, at: m.createdAt, title: "Aviso do WhatsApp", description: m.body });
+      continue;
+    }
     // Registros internos não são mensagens da conversa.
     if (m.channel === "interno") continue;
     thread.push({
@@ -370,7 +411,11 @@ export function buildThread(conversation: Conversation, messages: Communication[
       direction: m.direction,
       authorName: m.direction === "entrada" ? ctx.customerName : author === ctx.viewerId ? "Você" : authorName,
       authorRole: m.direction === "entrada" ? ctx.customerRole : undefined,
-      body: m.body ?? "",
+      // Arquivo sem legenda: a própria foto ou o nome do documento já dizem o que é.
+      body: m.media && m.body === mediaLabel(m.media) ? "" : (m.body ?? ""),
+      media: m.media ? threadMedia(conversation.id, m) : undefined,
+      quote: m.replyToExternalId ? quoteOf(byExternalId.get(m.replyToExternalId), authors, ctx) : undefined,
+      quotable: m.channel === "whatsapp" && Boolean(m.externalId) && m.status !== "falha",
       channel: m.channel,
       manual: m.status === "manual",
       delivered: m.status === "entregue" || m.status === "lida",
@@ -463,6 +508,7 @@ export async function getConversationDetail(user: CurrentUser, id: string): Prom
     thread,
     window: conversation.channel === "whatsapp" ? whatsappWindow(conversation.lastInboundAt, now) : { open: CHANNEL_INFO[conversation.channel].metaWindow ? metaReplyWindow(conversation.lastInboundAt, now).open : true },
     channelConnected: await channelConnected(conversation.channel),
+    canAttach: capabilities.reply && conversation.channel === "whatsapp" && isConnected("whatsapp") && whatsappWindow(conversation.lastInboundAt, now).open,
     windowNote: CHANNEL_INFO[conversation.channel].metaWindow ? metaWindowNote(conversation.lastInboundAt, now) : undefined,
     closingMessage: open && auto.encerramento.ativa && canAutoSend(conversation, now) ? auto.encerramento.texto : null,
     sla: slaView && sla ? { state: slaView.state, dueAt: slaView.dueAt, responseDueAt: sla.responseDueAt, respondedAt: sla.respondedAt } : undefined,
