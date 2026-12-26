@@ -36,10 +36,22 @@ deploy: a variável só vale a partir dele. Nunca mande esses valores por chat, 
 
 ## Passo a passo na Meta
 
+A aba **Canais e filas › WhatsApp** pergunta o caso do número e mostra só os passos dele:
+
+| Caso | O que muda |
+| --- | --- |
+| **Número novo na API** (ou usado só no aplicativo do celular) | Criar a conta da empresa e adicionar o número a ela |
+| **Já usado em outra plataforma** | Conferir de quem é a conta. Se for do provedor, criar a da empresa, migrar o número e trocar os IDs na hora |
+
+Os passos 2 a 5 e o teste são iguais nos dois casos.
+
 ### 1. Conferir de quem é a conta
 
 No Gerenciador do WhatsApp, a conta (WABA) precisa ser do portfólio da própria empresa, em **reais** e com o cartão dela.
-Se o número já foi usado por outra plataforma, leia antes [Conta criada por um provedor](#conta-criada-por-um-provedor).
+
+- **Número novo na API:** crie a conta e, depois do passo 5, adicione o número a ela.
+- **Já usado em outra plataforma:** se a conta já é da empresa, siga adiante. Se é do provedor, crie a da empresa, faça os
+  passos 2 a 5 com ela e só então migre o número: veja [Conta criada por um provedor](#conta-criada-por-um-provedor).
 
 ### 2. Criar os apps
 
@@ -115,7 +127,8 @@ Conta aberta por um provedor (outra plataforma de atendimento) é cobrada na lin
 - a saúde do número segue como disponível, o que engana o diagnóstico;
 - a moeda da conta não pode ser trocada, então pode não haver como pôr o cartão da empresa.
 
-Saída: criar uma conta da empresa, em reais e com o cartão dela, e **migrar o número** para ela. Depois da migração:
+Saída: criar uma conta da empresa, em reais e com o cartão dela, e **migrar o número** para ela. Antes de migrar, peça ao
+provedor para desligar a confirmação em duas etapas do número e combine o horário. Depois da migração:
 
 1. O número ganha **outro ID**. Troque `WHATSAPP_PHONE_NUMBER_ID` e `WHATSAPP_BUSINESS_ACCOUNT_ID` juntos e faça o deploy
    na hora: até lá, as mensagens caem nos registros técnicos como «outro número» e não entram na Central.

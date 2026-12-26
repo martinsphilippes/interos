@@ -32,17 +32,16 @@ function Code({ children }: { children: React.ReactNode }) {
   return <code className="rounded bg-surface-muted px-1 py-0.5 font-mono text-xs [overflow-wrap:anywhere]">{children}</code>;
 }
 
-const STEPS: { title: string; body: React.ReactNode }[] = [
-  {
-    title: "Confira de quem é a conta do WhatsApp",
-    body: "A conta (WABA) precisa ser da própria empresa, em reais e com o cartão dela. Conta criada por outro provedor recebe, mas não envia: migre o número para uma conta da empresa. A migração troca o ID do número.",
-  },
+type Step = { title: string; body: React.ReactNode };
+
+/** Iguais nos dois casos: apps, webhook, token e publicação. */
+const APP_STEPS: Step[] = [
   { title: "Crie dois apps na Meta: um recebe, o outro envia", body: "Em developers.facebook.com: os dois do tipo Empresa, ligados ao portfólio da empresa, com o produto WhatsApp e a mesma conta. Até a Meta aprovar o acesso avançado, um app só não faz as duas coisas." },
   {
     title: "No app que recebe, aponte o webhook",
     body: (
       <>
-        WhatsApp › Configuração: cole a URL acima e o mesmo texto de <Code>WHATSAPP_VERIFY_TOKEN</Code>, valide e assine o campo <Code>messages</Code>. Cadastre as variáveis na Vercel antes, senão a validação falha.
+        Antes, cadastre na Vercel <Code>WHATSAPP_VERIFY_TOKEN</Code> (um texto inventado por vocês) e <Code>WHATSAPP_APP_SECRET</Code> (deste app) e faça um novo deploy. Depois, em WhatsApp › Configuração, cole a URL acima e o mesmo texto, valide e assine o campo <Code>messages</Code>.
       </>
     ),
   },
@@ -62,14 +61,53 @@ const STEPS: { title: string; body: React.ReactNode }[] = [
       </>
     ),
   },
-  { title: "Cadastre as variáveis na Vercel e faça um novo deploy", body: "Em Production, sem espaços sobrando. Nunca mande esses valores por chat ou e-mail." },
-  { title: "Teste de verdade", body: "Use «Testar conexão», mande um «oi» de outro celular e responda pela Central. A Meta não informa pela API o acesso avançado nem a cobrança: só a mensagem entregue confirma." },
 ];
+
+const TEST_STEP: Step =
+  { title: "Teste de verdade", body: "Use «Testar conexão», mande um «oi» de outro celular e responda pela Central. A Meta não informa pela API o acesso avançado nem a cobrança: só a mensagem entregue confirma." };
+
+type NumberCase = "novo" | "provedor";
+
+/** O caminho na Meta muda conforme a origem do número (docs/integracao-whatsapp.md, passo 1). */
+const CASES: Record<NumberCase, { label: string; hint: string; steps: Step[] }> = {
+  novo: {
+    label: "Número novo na API",
+    hint: "Nunca foi ligado a uma plataforma de atendimento. Vale também para o número usado só no aplicativo do celular.",
+    steps: [
+      { title: "Crie a conta do WhatsApp da empresa", body: "No Gerenciador do WhatsApp, a conta (WABA) precisa ser do portfólio da própria empresa, em reais e com o cartão dela. A moeda não muda depois." },
+      ...APP_STEPS,
+      { title: "Adicione o número à conta", body: "Confirme pelo código que chega por SMS ou ligação e guarde o PIN de duas etapas no cofre de senhas. Se o número está em uso no aplicativo do celular, ele pode parar de funcionar lá: combine antes com quem o usa." },
+      { title: "Cadastre as outras variáveis na Vercel e faça um novo deploy", body: "O token e os IDs do número e da conta, em Production, sem espaços sobrando. Nunca mande esses valores por chat ou e-mail." },
+      TEST_STEP,
+    ],
+  },
+  provedor: {
+    label: "Já usado em outra plataforma",
+    hint: "O número está ou já esteve ligado a outro sistema de atendimento, que pode ter criado a conta do WhatsApp.",
+    steps: [
+      { title: "Veja de quem é a conta atual", body: "No Gerenciador do WhatsApp, confira o dono, a moeda e a forma de pagamento. Se a conta já é da empresa, em reais e com o cartão dela, pule a criação da conta e a migração do número. Se foi criada pelo provedor, siga todos os passos: essa conta recebe, mas não envia." },
+      { title: "Crie uma conta do WhatsApp da empresa", body: "No portfólio da empresa, em reais e com o cartão dela. A moeda da conta antiga não pode ser trocada." },
+      ...APP_STEPS,
+      { title: "Migre o número para a conta da empresa", body: "Combine o horário: o atendimento pela plataforma antiga para nessa hora. Peça antes ao provedor para desligar a confirmação em duas etapas do número. Depois da migração, a Meta pode pedir um novo registro com PIN." },
+      {
+        title: "Troque os IDs na Vercel na mesma hora",
+        body: (
+          <>
+            A migração dá outro ID ao número. Cadastre em Production o token, <Code>WHATSAPP_PHONE_NUMBER_ID</Code> e <Code>WHATSAPP_BUSINESS_ACCOUNT_ID</Code>, os dois da conta nova, e faça um novo deploy. Até lá, as mensagens dos clientes não entram na Central. Nunca mande esses valores por chat ou e-mail.
+          </>
+        ),
+      },
+      TEST_STEP,
+      { title: "Encerre com o provedor antigo", body: "Confira se os modelos aprovados estão na conta nova e sincronize em Modelos do WhatsApp. Depois, peça ao provedor para encerrar a linha de crédito da conta antiga." },
+    ],
+  },
+};
 
 /** Aba «WhatsApp» de Canais e filas: endereço do webhook, variáveis, teste de conexão e o passo a passo da Meta. */
 export function WhatsappSetup({ status, canTest, base }: { status: WhatsappSetupStatus; canTest: boolean; base: string }) {
   const [pending, startTransition] = React.useTransition();
   const [checks, setChecks] = React.useState<WhatsappCheck[] | null>(null);
+  const [numberCase, setNumberCase] = React.useState<NumberCase | null>(null);
   const webhook = `${base}/api/webhooks/whatsapp`;
   const test = () =>
     startTransition(async () => {
@@ -141,14 +179,30 @@ export function WhatsappSetup({ status, canTest, base }: { status: WhatsappSetup
       </Box>
 
       <Box title="Passo a passo na Meta">
-        <ol className="flex list-decimal flex-col gap-3 pl-5 text-[13px]">
-          {STEPS.map((s) => (
-            <li key={s.title}>
-              <p className="font-medium">{s.title}</p>
-              <p className="text-muted">{s.body}</p>
-            </li>
-          ))}
-        </ol>
+        <fieldset className="flex flex-col gap-2">
+          <legend className="mb-2 text-[13px] text-muted">Qual é o caso do número que vai atender?</legend>
+          <div className="grid gap-2 sm:grid-cols-2">
+            {(Object.keys(CASES) as NumberCase[]).map((key) => (
+              <label key={key} className="flex cursor-pointer items-start gap-2.5 rounded-lg border border-border p-3 text-[13px] hover:border-border-strong has-checked:border-ring has-checked:bg-surface-muted has-focus-visible:ring-2 has-focus-visible:ring-ring">
+                <input type="radio" name="whatsapp-number-case" className="mt-0.5 size-4 shrink-0 accent-[var(--color-ring)]" checked={numberCase === key} onChange={() => setNumberCase(key)} />
+                <span>
+                  <span className="block font-medium">{CASES[key].label}</span>
+                  <span className="text-muted">{CASES[key].hint}</span>
+                </span>
+              </label>
+            ))}
+          </div>
+        </fieldset>
+        {numberCase ? (
+          <ol className="flex list-decimal flex-col gap-3 pl-5 text-[13px]" aria-label={`Passos: ${CASES[numberCase].label}`}>
+            {CASES[numberCase].steps.map((s) => (
+              <li key={s.title}>
+                <p className="font-medium">{s.title}</p>
+                <p className="text-muted">{s.body}</p>
+              </li>
+            ))}
+          </ol>
+        ) : null}
         <div className="flex flex-wrap gap-3 text-[13px]">
           <a href="https://developers.facebook.com/apps" target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-info-fg hover:underline">
             Apps da Meta <ExternalLink className="size-3.5" aria-hidden />
