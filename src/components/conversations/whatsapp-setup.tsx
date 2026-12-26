@@ -37,9 +37,9 @@ const STEPS: { title: string; body: React.ReactNode }[] = [
     title: "Confira de quem é a conta do WhatsApp",
     body: "A conta (WABA) precisa ser da própria empresa, em reais e com o cartão dela. Conta criada por outro provedor recebe, mas não envia: migre o número para uma conta da empresa. A migração troca o ID do número.",
   },
-  { title: "Crie o app da Meta", body: "Em developers.facebook.com: app do tipo Empresa, ligado ao portfólio da empresa, com o produto WhatsApp." },
+  { title: "Crie dois apps na Meta: um recebe, o outro envia", body: "Em developers.facebook.com: os dois do tipo Empresa, ligados ao portfólio da empresa, com o produto WhatsApp e a mesma conta. Até a Meta aprovar o acesso avançado, um app só não faz as duas coisas." },
   {
-    title: "Aponte o webhook",
+    title: "No app que recebe, aponte o webhook",
     body: (
       <>
         WhatsApp › Configuração: cole a URL acima e o mesmo texto de <Code>WHATSAPP_VERIFY_TOKEN</Code>, valide e assine o campo <Code>messages</Code>. Cadastre as variáveis na Vercel antes, senão a validação falha.
@@ -47,18 +47,18 @@ const STEPS: { title: string; body: React.ReactNode }[] = [
     ),
   },
   {
-    title: "Gere o token permanente",
+    title: "Gere o token permanente pelo app que envia",
     body: (
       <>
-        Configurações do negócio › Usuários do sistema: dê acesso ao app e à conta do WhatsApp (controle total) e gere o token sem validade, com <Code>whatsapp_business_messaging</Code> e <Code>whatsapp_business_management</Code>.
+        Configurações do negócio › Usuários do sistema: dê acesso ao app de envio e à conta do WhatsApp (controle total) e gere o token sem validade, com <Code>whatsapp_business_messaging</Code> e <Code>whatsapp_business_management</Code>.
       </>
     ),
   },
   {
-    title: "Publique o app e peça o acesso avançado",
+    title: "Publique o app que recebe e peça o acesso avançado",
     body: (
       <>
-        Só app publicado recebe mensagens de clientes, e app publicado só envia com acesso avançado a <Code>whatsapp_business_messaging</Code> (análise da Meta). Enquanto ela não aprova, use dois apps: o publicado recebe (dele vem o App Secret) e outro, em desenvolvimento e sem webhook, gera o token de envio.
+        Só app publicado recebe mensagens de clientes, e app publicado só envia com acesso avançado a <Code>whatsapp_business_messaging</Code> (análise da Meta). Peça o acesso no app que recebe (dele vem o App Secret); o de envio fica em desenvolvimento, sem webhook. Aprovado, gere o token pelo app que recebe e aposente o outro.
       </>
     ),
   },

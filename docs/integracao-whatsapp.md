@@ -41,12 +41,15 @@ deploy: a variável só vale a partir dele. Nunca mande esses valores por chat, 
 No Gerenciador do WhatsApp, a conta (WABA) precisa ser do portfólio da própria empresa, em **reais** e com o cartão dela.
 Se o número já foi usado por outra plataforma, leia antes [Conta criada por um provedor](#conta-criada-por-um-provedor).
 
-### 2. Criar o app
+### 2. Criar os apps
 
 Em `developers.facebook.com/apps`: app do tipo **Empresa**, ligado ao portfólio da empresa, com o produto **WhatsApp**.
+Crie **dois** desde já: um para **receber** e outro para **enviar**. Até a Meta aprovar o acesso avançado, um app só não
+faz as duas coisas (o motivo está no passo 5, e o papel de cada um em [Dois apps](#dois-apps)).
+
 A verificação da empresa no portfólio é pedida para o acesso avançado: comece por ela, porque depende da Meta.
 
-### 3. Apontar o webhook
+### 3. Apontar o webhook (app de recebimento)
 
 Com `WHATSAPP_VERIFY_TOKEN` e `WHATSAPP_APP_SECRET` já no ar, em WhatsApp › Configuração:
 
@@ -58,24 +61,24 @@ Com `WHATSAPP_VERIFY_TOKEN` e `WHATSAPP_APP_SECRET` já no ar, em WhatsApp › C
 **Aprendido:** o botão «Testar» do painel da Meta manda um ID de número fictício. O INTEROS responde certo e registra
 como ignorado; isso não é defeito. O teste que vale é uma mensagem de outro celular.
 
-### 4. Gerar o token permanente
+### 4. Gerar o token permanente (app de envio)
 
 Em Configurações do negócio › Usuários do sistema:
 
 1. Criar um usuário do sistema administrador.
-2. Atribuir a ele o app e a conta do WhatsApp, os dois com controle total.
-3. Gerar o token com validade **Nunca** e as permissões `whatsapp_business_messaging` e `whatsapp_business_management`.
+2. Atribuir a ele o app de envio e a conta do WhatsApp, os dois com controle total.
+3. Gerar o token **pelo app de envio**, com validade **Nunca** e as permissões `whatsapp_business_messaging` e `whatsapp_business_management`.
 
 O token da página de configuração da API vence em horas e serve só para teste.
 
-### 5. Publicar o app e pedir o acesso avançado
+### 5. Publicar o app de recebimento e pedir o acesso avançado
 
 Duas regras da Meta se cruzam aqui:
 
 - só app **publicado** (modo Ativo) recebe mensagens de clientes de verdade;
 - app publicado só **envia** com **acesso avançado** a `whatsapp_business_messaging`, dado pela análise do app.
 
-Peça o acesso avançado assim que o app estiver pronto. Enquanto a Meta não aprova, use o arranjo a seguir.
+Publique só o app de recebimento e peça nele o acesso avançado. O de envio fica em Desenvolvimento. Enquanto a Meta não aprova, use o arranjo a seguir.
 
 ### Dois apps
 
