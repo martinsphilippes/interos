@@ -12,7 +12,9 @@ import "server-only";
 import { create, createIfAbsent, getById, list, nowIso, update } from "@/server/db";
 import { COLLECTIONS, type Client, type Communication, type UserRef } from "@/domain/types";
 import { mailtoHref, whatsappHref } from "@/components/clients/contact-links";
-import { sendEmail, sendWhatsappTemplate, sendWhatsappText, type EmailAttachment } from "./providers";
+import { whatsappErrorText } from "@/domain/whatsapp-errors";
+import { sendEmail, type EmailAttachment } from "./providers";
+import { sendWhatsappMedia, sendWhatsappTemplate, sendWhatsappText, type OutboundWhatsappMedia } from "./whatsapp-cloud";
 import { isConnected } from "./status";
 
 export type CommunicationInput = Omit<Communication, "id" | "organizationId" | "createdAt" | "updatedAt" | "status" | "provider"> & {
@@ -85,7 +87,7 @@ export interface SendOrRecordInput {
   /** Respeitar `Client.communicationOptOut` (padrão true). */
   respectOptOut?: boolean;
   /** Campos extras da comunicação (ex.: durationSeconds). */
-  extra?: Partial<Pick<Communication, "durationSeconds" | "recordingUrl">>;
+  extra?: Partial<Pick<Communication, "durationSeconds" | "recordingUrl" | "media">>;
   /** Conversa da Central de Atendimento (a mensagem aparece nela). */
   conversationId?: string;
   /**
@@ -98,6 +100,10 @@ export interface SendOrRecordInput {
    * Meta aceita). `text` deve ser o modelo já preenchido — é o que fica gravado e o que vai no wa.me sem conexão.
    */
   whatsappTemplate?: { name: string; language: string; params: string[] };
+  /** WhatsApp conectado: arquivo a enviar (`text` é o que fica gravado: a legenda ou o rótulo do arquivo). */
+  whatsappMedia?: OutboundWhatsappMedia;
+  /** WhatsApp: wamid da mensagem citada. */
+  replyToExternalId?: string;
   /** Instagram/Messenger entre 24 h e 7 dias da última mensagem do cliente: etiqueta de atendimento humano. */
   metaHumanAgentTag?: boolean;
   /** E-mail: Message-ID da mensagem do cliente que esta responde (o cliente de e-mail encadeia na mesma conversa). */
@@ -162,6 +168,7 @@ export async function sendOrRecord(input: SendOrRecordInput): Promise<SendOrReco
     createdBy: input.actor.id,
     conversationId: input.conversationId,
     address: input.to,
+    replyToExternalId: input.replyToExternalId,
     ...(input.extra ?? {}),
   };
 
@@ -214,7 +221,9 @@ export async function channelConnected(channel: SendChannel): Promise<boolean> {
 async function deliver(channel: SendChannel, to: string, input: SendOrRecordInput, subject: string): Promise<{ ok: true; externalId?: string } | { ok: false; error: string }> {
   switch (channel) {
     case "whatsapp":
-      return input.whatsappTemplate ? sendWhatsappTemplate(to, input.whatsappTemplate) : sendWhatsappText(to, input.text);
+      if (input.whatsappTemplate) return sendWhatsappTemplate(to, input.whatsappTemplate);
+      if (input.whatsappMedia) return sendWhatsappMedia(to, input.whatsappMedia, input.replyToExternalId);
+      return sendWhatsappText(to, input.text, input.replyToExternalId);
     case "email":
       return sendEmail({ to, subject, text: input.text, inReplyTo: input.inReplyTo, ...(input.attachments?.length ? { attachments: input.attachments } : {}) });
     case "instagram":
@@ -279,7 +288,7 @@ export async function applyWhatsappStatuses(updates: WhatsappStatusUpdate[]): Pr
     const at = u.timestamp && /^\d+$/.test(u.timestamp) ? new Date(Number(u.timestamp) * 1000).toISOString() : nowIso();
     for (const c of docs) {
       if ((STATUS_RANK[c.status] ?? 0) >= (STATUS_RANK[next] ?? 0) && c.status !== "falha") continue;
-      const error = next === "falha" ? (u.errors?.map((e) => e.message ?? e.title ?? String(e.code ?? "")).filter(Boolean).join("; ") || "Falha reportada pela Meta") : undefined;
+      const error = next === "falha" ? whatsappErrorText(u.errors?.[0] && { code: u.errors[0].code, message: u.errors[0].message ?? u.errors[0].title }) : undefined;
       await update<Communication>(COLLECTIONS.communications, c.id, { status: next, statusUpdatedAt: at, error });
       updated += 1;
     }

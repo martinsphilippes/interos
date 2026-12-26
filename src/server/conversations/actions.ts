@@ -115,7 +115,7 @@ export async function sendConversationMessageAction(input: unknown): Promise<Act
     const data = sendMessageSchema.parse(input);
     const c = await assertConversationAccess(user, data.conversationId);
     if (c.assigneeId && c.assigneeId !== user.id && !can(user, "comunicacao.central.distribuir")) throw new PermissionError("Esta conversa está com outra pessoa: peça a transferência");
-    const result = await sendConversationMessage(c.id, { body: data.body, manual: data.manual }, actor(user));
+    const result = await sendConversationMessage(c.id, { body: data.body, manual: data.manual, attachmentId: data.attachmentId, replyToId: data.replyToId }, actor(user));
     if (data.quickReplyId && (result.delivery === "enviada" || result.delivery === "manual")) await countQuickReplyUse(data.quickReplyId);
     revalidateCentral(c.clientId);
     if (result.delivery === "falha" || result.delivery === "nao_enviada") return { ok: false, error: result.error ?? "A mensagem não saiu" };

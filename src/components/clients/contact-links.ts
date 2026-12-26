@@ -3,10 +3,11 @@
  * e por Client Components (diálogo de contato, card de contatos).
  */
 
-/** Número em dígitos com DDI 55 (para tel: e wa.me). */
+/** Número em dígitos com DDI 55 (para tel:, wa.me e a API do WhatsApp). Com "+" na frente, o DDI já está no número. */
 export function toInternationalDigits(phone: string | undefined): string {
   const d = (phone ?? "").replace(/\D/g, "");
   if (!d) return "";
+  if (phone?.trim().startsWith("+")) return d;
   return d.length <= 11 ? `55${d}` : d;
 }
 

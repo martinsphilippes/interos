@@ -43,7 +43,8 @@ const providers = vi.hoisted(() => ({
   sendWhatsappText: vi.fn<(to: string, text: string) => Sent>(async () => ({ ok: true, externalId: "wamid.texto" })),
   sendWhatsappTemplate: vi.fn<(to: string, template: { name: string; language: string; params: string[] }) => Sent>(async () => ({ ok: true, externalId: "wamid.modelo" })),
 }));
-vi.mock("@/server/integrations/providers", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/server/integrations/providers")>()), ...providers }));
+vi.mock("@/server/integrations/providers", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/server/integrations/providers")>()), sendEmail: providers.sendEmail }));
+vi.mock("@/server/integrations/whatsapp-cloud", async (importOriginal) => ({ ...(await importOriginal<typeof import("@/server/integrations/whatsapp-cloud")>()), sendWhatsappText: providers.sendWhatsappText, sendWhatsappTemplate: providers.sendWhatsappTemplate }));
 
 const {
   bradescoCertificateMaterial,

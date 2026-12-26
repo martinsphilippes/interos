@@ -16,9 +16,10 @@ import { notify } from "@/server/notifications";
 import { isConnected } from "@/server/integrations/status";
 import { findOpenTicketForClient, receivedEventOf, recordInboundOnTicket } from "@/server/support/service";
 import { CHANNEL_NAMES } from "@/domain/channels";
-import { COLLECTIONS, type Communication, type Conversation, type ConversationChannel } from "@/domain/types";
+import { COLLECTIONS, type Communication, type CommunicationMedia, type Conversation, type ConversationChannel } from "@/domain/types";
 import { resolveIdentity } from "./identity";
-import { applyInbound, conversationHref, displayNameOf, findOrOpenConversation, routeNewConversation } from "./service";
+import { CHANNEL_NOTICE_TEMPLATE_KEY, applyInbound, conversationHref, displayNameOf, findOpenConversation, findOrOpenConversation, routeNewConversation } from "./service";
+import { contactKeyOf } from "@/domain/phone";
 import { logChannelEvent } from "./channel-events";
 import { inboundEmailBody } from "@/domain/email-inbound";
 import { businessStatus, canAutoSend, getAutoMessages, menuText, pickMenuOption, sendAutoMessage } from "./auto-messages";
@@ -37,6 +38,9 @@ export interface InboundMessage {
   /** E-mail: assunto (vira o assunto da conversa) e Message-ID (a resposta sai encadeada nele). */
   subject?: string;
   messageId?: string;
+  /** WhatsApp: arquivo da mensagem (nasce "pendente"; quem chamou manda baixar) e a mensagem citada. */
+  media?: CommunicationMedia;
+  replyToExternalId?: string;
   /** Chat do site: e-mail e telefone que o visitante informou (ajudam a reconhecer quem é). */
   hints?: { email?: string; phone?: string };
 }
@@ -103,6 +107,8 @@ export async function receiveInboundMessage(input: InboundMessage): Promise<Inbo
     provider: inboundProvider(input.channel),
     conversationId: conversation.id,
     address: input.from,
+    media: input.media,
+    replyToExternalId: input.replyToExternalId,
     createdAt: at,
   };
   let communication: Communication;
@@ -197,4 +203,19 @@ export async function receiveInboundMessage(input: InboundMessage): Promise<Inbo
     durationMs: Date.now() - started,
   });
   return { duplicate: false, conversationId: current.id, communicationId: communication.id, matched: ticket ? "chamado" : "conversa", opened: created };
+}
+
+/**
+ * Aviso do WhatsApp (o contato trocou de número, abriu a conversa sem escrever…): aparece na conversa aberta do contato,
+ * se houver, e nos registros técnicos. Não abre atendimento, não reabre a janela de 24 h e não chama ninguém.
+ */
+export async function recordChannelNotice(input: Pick<InboundMessage, "channel" | "from" | "body" | "externalId" | "at">): Promise<void> {
+  const key = contactKeyOf(input.channel, input.from);
+  const conversation = key ? await findOpenConversation(input.channel, key) : undefined;
+  if (conversation) {
+    const data = { channel: "interno" as const, direction: "entrada" as const, entityType: "conversation", entityId: conversation.id, body: input.body, templateKey: CHANNEL_NOTICE_TEMPLATE_KEY, status: "recebida" as const, provider: "meta" as const, conversationId: conversation.id, createdAt: input.at ?? nowIso() };
+    if (input.externalId) await createIfAbsent<Communication>(COLLECTIONS.communications, inboundCommunicationId(input.channel, input.externalId), data);
+    else await create<Communication>(COLLECTIONS.communications, data);
+  }
+  await logChannelEvent({ channel: input.channel, kind: "mensagem_recebida", result: "ignorado", detail: "Aviso do próprio canal (não é mensagem do cliente): não abre atendimento.", externalId: input.externalId, contact: input.from, conversationId: conversation?.id });
 }

@@ -101,7 +101,7 @@ export function ChannelsStatus({ whatsapp, email, voip, health, webhookSecured, 
           status={whatsapp}
           health={h("whatsapp")}
           webhook={webhookSecured ? "assinatura da Meta conferida em todo aviso" : "sem App Secret: a assinatura da Meta não é conferida"}
-          note="Só texto nesta fase: foto, áudio e documento chegam como aviso para o operador."
+          note="Fotos, áudios, vídeos e documentos chegam e saem pela conversa. Passo a passo da Meta e teste de conexão na aba WhatsApp."
         />
         <ChannelCard
           title="E-mail"
