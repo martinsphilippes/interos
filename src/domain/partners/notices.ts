@@ -6,7 +6,7 @@
 import type { PartnerNoticeKind } from "./types";
 
 /** Chave de tela exigida para receber o aviso: a pessoa só é avisada do que pode ver. */
-export const NOTICE_REQUIRED_KEY: Record<PartnerNoticeKind, "contador.licencas.ver" | "contador.clientes.ver" | "contador.comissoes.ver" | "contador.certificados.ver" | "contador.tarefas.ver"> = {
+export const NOTICE_REQUIRED_KEY: Record<PartnerNoticeKind, "contador.licencas.ver" | "contador.clientes.ver" | "contador.comissoes.ver" | "contador.certificados.ver" | "contador.tarefas.ver" | "contador.app.ver"> = {
   licenca_a_vencer: "contador.licencas.ver",
   pedido_aprovado: "contador.clientes.ver",
   pedido_recusado: "contador.clientes.ver",
@@ -17,6 +17,8 @@ export const NOTICE_REQUIRED_KEY: Record<PartnerNoticeKind, "contador.licencas.v
   certificado_cancelado: "contador.certificados.ver",
   certificado_a_vencer: "contador.certificados.ver",
   tarefas_do_dia: "contador.tarefas.ver",
+  app_documento: "contador.app.ver",
+  app_solicitacao: "contador.app.ver",
 };
 
 export const PARTNER_NOTICE_KIND_LABELS: Record<PartnerNoticeKind, string> = {
@@ -30,6 +32,8 @@ export const PARTNER_NOTICE_KIND_LABELS: Record<PartnerNoticeKind, string> = {
   certificado_cancelado: "Pedido de certificado cancelado",
   certificado_a_vencer: "Certificado a vencer",
   tarefas_do_dia: "Tarefas do dia",
+  app_documento: "Documento do cliente",
+  app_solicitacao: "Solicitação do cliente",
 };
 
 /**

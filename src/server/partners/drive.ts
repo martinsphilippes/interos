@@ -71,7 +71,7 @@ const findFiles = async (query: Query): Promise<DriveFile[]> => (await query.get
 export const emptyDrive = (officeId: string): OfficeDrive => ({ id: officeId, organizationId: ORG_ID, officeId, folders: [], usedBytes: 0, files: 0, createdAt: "", updatedAt: "" });
 
 /** Trava o espaço do escritório (existindo ou não). */
-async function lockDrive(tx: Transaction, officeId: string): Promise<OfficeDrive> {
+export async function lockDrive(tx: Transaction, officeId: string): Promise<OfficeDrive> {
   await tx.lockTimeout(LOCK_TIMEOUT_MS);
   const snap = await txGetOwn(tx, driveRef(officeId));
   return snap ? entityOf<OfficeDrive>(snap) : emptyDrive(officeId);
@@ -82,7 +82,7 @@ function writeDrive(tx: Transaction, drive: OfficeDrive, change: { bytes?: numbe
   tx.set(driveRef(id), stripUndefined({ ...data, createdAt: data.createdAt || at, updatedAt: at, usedBytes: Math.max(0, drive.usedBytes + (change.bytes ?? 0)), files: Math.max(0, drive.files + (change.files ?? 0)), folders: change.folders ?? drive.folders }));
 }
 
-const writeFile = (tx: Transaction, { id, ...data }: DriveFile, at: string) => tx.set(fileRef(id), stripUndefined({ ...data, updatedAt: at }));
+export const writeFile = (tx: Transaction, { id, ...data }: DriveFile, at: string) => tx.set(fileRef(id), stripUndefined({ ...data, updatedAt: at }));
 
 async function lockFile(tx: Transaction, officeId: string, id: string): Promise<DriveFile | null> {
   const snap = await txGetOwn(tx, fileRef(id));
@@ -90,7 +90,7 @@ async function lockFile(tx: Transaction, officeId: string, id: string): Promise<
 }
 
 /** Arquivos do escritório travados, na ordem pedida; o que não existe ou está fora do alcance vira null. */
-async function lockFiles(tx: Transaction, drive: OfficeDrive, ids: readonly string[], access: DriveAccess): Promise<(DriveFile | null)[]> {
+export async function lockFiles(tx: Transaction, drive: OfficeDrive, ids: readonly string[], access: DriveAccess): Promise<(DriveFile | null)[]> {
   const hidden = new Set(hiddenFolders(drive.folders, access.restricted));
   return (await tx.getAll(...ids.map(fileRef))).map((snap) => {
     const own = snap.exists && snap.get("organizationId") === ORG_ID && snap.get("officeId") === drive.officeId;
@@ -98,7 +98,7 @@ async function lockFiles(tx: Transaction, drive: OfficeDrive, ids: readonly stri
   });
 }
 
-function assertFolder(drive: OfficeDrive, folder: string, access: DriveAccess) {
+export function assertFolder(drive: Pick<OfficeDrive, "folders">, folder: string, access: DriveAccess) {
   const own = drive.folders.find((f) => f.id === folder);
   if (!isDepartment(folder) && (!own || (own.restricted && !access.restricted))) throw new BusinessError("Pasta não encontrada. Recarregue a página.");
 }
@@ -182,8 +182,13 @@ async function assertTrialRoom(size: number) {
   if ((await sumField(COLLECTIONS.partnerDrives, "usedBytes")) + size > DRIVE_TRIAL_TOTAL_BYTES) throw new BusinessError("O espaço de teste do DriveInter acabou. Fale com a Intercert.");
 }
 
-/** Abre o envio: reserva o espaço e o nome. */
-export async function startUpload(officeId: string, input: NewFileInput, actor: PartnerActor, access: DriveAccess, now: Date = new Date()): Promise<StartedUpload> {
+/** Envio do cliente pelo app: nasce visível para ele, ligado ao pedido que responde. */
+export interface ClientUpload {
+  askId?: string;
+}
+
+/** Abre o envio: reserva o espaço e o nome. `fromClient`: quem manda é o cliente, pelo app (decidido no servidor). */
+export async function startUpload(officeId: string, input: NewFileInput, actor: PartnerActor, access: DriveAccess, now: Date = new Date(), fromClient?: ClientUpload): Promise<StartedUpload> {
   const name = safeFileName(input.name, "");
   const problem = driveFileProblem({ name, size: input.size });
   if (problem) throw new BusinessError(problem);
@@ -210,7 +215,10 @@ export async function startUpload(officeId: string, input: NewFileInput, actor: 
     const drive = await lockDrive(tx, officeId);
     assertFolder(drive, input.folder, access);
     const place: DrivePlace = { clientId: input.clientId, folder: input.folder, competence: input.competence };
-    const same = (await txList<DriveFile>(tx, COLLECTIONS.partnerFiles, [["officeId", "==", officeId], ["sha256", "==", input.sha256]])).find((f) => f.status === "ativo" && samePlace(f, place) && (!input.taskId || !f.taskId || f.taskId === input.taskId));
+    // Para o cliente, só vale o que ele já vê: responder "já temos" sobre os demais entregaria o arquivo a quem só sabe o hash.
+    const same = (await txList<DriveFile>(tx, COLLECTIONS.partnerFiles, [["officeId", "==", officeId], ["sha256", "==", input.sha256]])).find(
+      (f) => f.status === "ativo" && samePlace(f, place) && (!input.taskId || !f.taskId || f.taskId === input.taskId) && (!fromClient || f.inApp),
+    );
     if (same) {
       if (input.taskId && !same.taskId) tx.update(fileRef(same.id), { taskId: input.taskId, updatedAt: at });
       return { id: same.id, chunkSize: same.chunkSize, chunkCount: 0 };
@@ -239,6 +247,7 @@ export async function startUpload(officeId: string, input: NewFileInput, actor: 
           parts: Array.from({ length: chunkCount }, () => ""),
           status: "enviando",
           taskId: input.taskId,
+          ...(fromClient ? { fromClient: true, inApp: true, app: { at, byName: actor.name }, askId: fromClient.askId } : {}),
           uploadedById: actor.id,
           uploadedByName: actor.name,
           sentMonth: monthOf(dateKey(now)),
@@ -472,6 +481,10 @@ export async function removeFolder(officeId: string, id: string, actor: PartnerA
     const statuses = inside.docs.map((d) => String(d.get("status")));
     const count = statuses.filter((s) => s === "ativo" || s === "enviando").length;
     if (count) throw new BusinessError(`A pasta tem ${count} arquivo(s). Mova ou exclua antes.`);
+    const asked = await Promise.all(
+      [orgQuery(COLLECTIONS.partnerAppAsks, [["officeId", "==", officeId], ["folder", "==", id], ["status", "==", "aberto"]]), orgQuery(COLLECTIONS.partnerAppAskRules, [["officeId", "==", officeId], ["folder", "==", id]])].map((q) => tx.getUnlocked(q.select("folder").limit(1))),
+    );
+    if (asked.some((r) => r.size)) throw new BusinessError("O AppInter pede documentos aos clientes para esta pasta. Mude ou exclua esses pedidos antes.");
     const trashed = folder.restricted ? statuses.filter((s) => s === "lixeira").length : 0;
     if (trashed) throw new BusinessError(`A pasta reservada ainda tem ${trashed} arquivo(s) na lixeira. Apague de vez ou restaure antes.`);
     writeDrive(tx, drive, { folders: drive.folders.filter((f) => f.id !== id) }, new Date().toISOString());

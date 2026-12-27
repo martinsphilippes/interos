@@ -630,6 +630,28 @@ async function documentosEscritorios(now: Date, ctx?: SweepContext): Promise<Swe
   };
 }
 
+// ---------------------------------------------------------------------------
+// Portal do Contador: pedidos e avisos do app dos clientes (AppInter, seção 8.5)
+// ---------------------------------------------------------------------------
+
+async function pedidosApp(now: Date, ctx?: SweepContext): Promise<SweepOutcome> {
+  const { sweepAppAsks } = await import("@/server/partners/client-app-asks");
+  const r = await sweepAppAsks(now, { deadline: officeDeadline(ctx) });
+  return {
+    summary: `${r.offices} escritório(s) · ${r.created} pedido(s) criado(s) · ${r.updated} atualizado(s) · ${r.removed} retirado(s)${r.failed ? ` · ${r.failed} com falha` : ""}${r.pending ? ` · ${r.pending} para a próxima rodada` : ""}`,
+    data: { ...r },
+  };
+}
+
+async function avisosApp(now: Date, ctx?: SweepContext): Promise<SweepOutcome> {
+  const { sweepAppDigests } = await import("@/server/partners/client-app-news");
+  const r = await sweepAppDigests(now, { deadline: officeDeadline(ctx) });
+  return {
+    summary: r.closed ? "Fim de semana ou feriado: os avisos vão no próximo dia útil" : `${r.pushed} aviso(s) no celular · ${r.emailed} e-mail(s) · ${r.offices} escritório(s)${r.failed ? ` · ${r.failed} com falha` : ""}${r.pending ? ` · ${r.pending} para a próxima rodada` : ""}`,
+    data: { ...r },
+  };
+}
+
 export const SWEEPS: Record<SweepKey, SweepFn> = {
   sla_alerts: slaAlerts,
   followup_vendas: followupVendas,
@@ -657,6 +679,8 @@ export const SWEEPS: Record<SweepKey, SweepFn> = {
   tarefas_escritorios: tarefasEscritorios,
   relatorios_escritorios: relatoriosEscritorios,
   documentos_escritorios: documentosEscritorios,
+  pedidos_app: pedidosApp,
+  avisos_app: avisosApp,
 };
 
 /** Campos antigos (dos módulos) que também contam como "última execução" da varredura. */

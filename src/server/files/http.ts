@@ -40,12 +40,19 @@ function escapeHtml(text: string): string {
   return text.replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[ch] ?? ch);
 }
 
+/** "clara": sem a marca INTEROS, para o app que o cliente do escritório vê (AppInter). */
+const ERROR_LOOKS = {
+  interos: { title: "INTEROS", body: "background:#0f172a;color:#e2e8f0", link: "#fb923c" },
+  clara: { title: "Documento", body: "background:#f8fafc;color:#0f172a", link: "#1d4ed8" },
+} as const;
+
 /** Página simples de erro (sem scripts) para quem abriu um arquivo por link: o que houve e o caminho de volta. */
-export function htmlErrorPage(status: number, message: string, back: { href: string; label: string } = { href: "/", label: "Voltar ao INTEROS" }): Response {
-  const body = `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>INTEROS</title></head>
-<body style="font-family:system-ui,sans-serif;background:#0f172a;color:#e2e8f0;padding:32px;line-height:1.5">
+export function htmlErrorPage(status: number, message: string, back: { href: string; label: string } = { href: "/", label: "Voltar ao INTEROS" }, look: keyof typeof ERROR_LOOKS = "interos"): Response {
+  const style = ERROR_LOOKS[look];
+  const body = `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${style.title}</title></head>
+<body style="font-family:system-ui,sans-serif;${style.body};padding:32px;line-height:1.5">
 <p style="font-size:16px;max-width:560px">${escapeHtml(message)}</p>
-<p><a href="${escapeHtml(back.href)}" style="color:#fb923c">${escapeHtml(back.label)}</a></p>
+<p><a href="${escapeHtml(back.href)}" style="color:${style.link}">${escapeHtml(back.label)}</a></p>
 </body></html>`;
   return new Response(body, {
     status,

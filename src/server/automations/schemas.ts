@@ -84,10 +84,16 @@ export const SWEEP_KEYS = [
   "tarefas_escritorios",
   "relatorios_escritorios",
   "documentos_escritorios",
+  "pedidos_app",
+  "avisos_app",
 ] as const;
 export type SweepKey = (typeof SWEEP_KEYS)[number];
 
-export const SWEEP_DEFINITIONS: Record<SweepKey, { label: string; description: string; schedule: RuleSchedule }> = {
+/**
+ * `ownTime`: tem horário próprio (outra entrada em vercel.json) e fica fora da rodada geral, mesmo a pedida pelo botão
+ * "Executar varreduras agora": é mensagem para gente de fora, que não pode chegar às 6h nem à noite.
+ */
+export const SWEEP_DEFINITIONS: Record<SweepKey, { label: string; description: string; schedule: RuleSchedule; ownTime?: true }> = {
   sla_alerts: { label: "Alertas de SLA", description: "Emite SLA em risco e SLA violado (uma única vez por instância) para chamados, tarefas, etapas de workflow, projetos e oportunidades.", schedule: "horaria" },
   followup_vendas: { label: "Follow-up de vendas", description: "Serviço de Vendas: tarefa de follow-up para próxima ação vencida e oportunidade parada.", schedule: "horaria" },
   oportunidades_paradas: { label: "Resumo de oportunidades paradas", description: "Resumo diário ao vendedor e ao gestor comercial de oportunidades paradas ou sem próxima ação.", schedule: "diaria" },
@@ -181,6 +187,17 @@ export const SWEEP_DEFINITIONS: Record<SweepKey, { label: string; description: s
     label: "Limpeza do DriveInter (Portal do Contador)",
     description: "Apaga de vez o que está na lixeira há 30 dias, descarta envios largados no meio há mais de 2 horas, termina exclusões que falharam e retira da tela os links vencidos há mais de 90 dias. Devolve o espaço ao escritório.",
     schedule: "diaria",
+  },
+  pedidos_app: {
+    label: "Pedidos aos clientes dos escritórios (AppInter)",
+    description: "Cria no app de cada cliente os documentos que o escritório pede todo mês, perto do prazo, só para quem tem alguém com acesso; retira o que a regra deixou de pedir e ninguém respondeu. Sem repetir e sem avisar: o aviso vai no resumo das 9h.",
+    schedule: "diaria",
+  },
+  avisos_app: {
+    label: "Resumo aos clientes dos escritórios (AppInter)",
+    description: "Às 9h de dia útil, manda a cada cliente dos escritórios que usa o app uma mensagem só com o que falta mandar e o que vence, no celular ou, sem avisos ligados, por e-mail. Só quando há algo novo a lembrar. Tem horário próprio: não entra em “Executar varreduras agora”.",
+    schedule: "diaria",
+    ownTime: true,
   },
 };
 

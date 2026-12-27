@@ -1,0 +1,220 @@
+"use server";
+/**
+ * AppInter (seção 8.5) — ações do cliente do escritório. O primeiro argumento é sempre o endereço do app, que diz qual
+ * cookie vale; quem é a pessoa e o que ela alcança saem do cookie, conferidos no banco (`requireAppAction`).
+ *
+ * Entrar (convite e código) é público por natureza: está nas isenções do catálogo.
+ */
+import { revalidatePath } from "next/cache";
+import { after } from "next/server";
+import { z } from "zod";
+import type { ActionResult } from "@/domain/types";
+import { CODE_MINUTES, appPath } from "@/domain/partners/client-app";
+import { MAX_TICKET_FILES, MAX_TICKET_TEXT, TICKET_KINDS } from "@/domain/partners/client-app-tickets";
+import { emailIdentity } from "@/domain/phone";
+import { clearAppSession, createAppSession, publicApp, requireAppAction, type AppContext } from "../auth/app-session";
+import { BusinessError, failAction } from "../auth/errors";
+import { acceptInvite, dropDevice, enterWithCode, saveDevice, sendLoginCode } from "../partners/client-app";
+import { answerAsk } from "../partners/client-app-asks";
+import { markPaid, markSeen } from "../partners/client-app-files";
+import { noticeTicket } from "../partners/client-app-news";
+import { changeTicket, openTicket, replyTicket, type TicketAuthor } from "../partners/client-app-tickets";
+import { askFor, openableFile, visibleTicket } from "./data";
+
+const TAG = "appinter";
+const text = (max: number) => z.string().trim().max(max);
+const idSchema = z.string().trim().min(1).max(300);
+const slugOf = (slug: unknown) => z.string().max(60).parse(slug);
+const authorOf = (ctx: AppContext): TicketAuthor => ({ side: "cliente", actor: { kind: "cliente", id: ctx.person.id, name: ctx.person.name }, access: { restricted: false } });
+const refresh = (slug: string) => revalidatePath(appPath(slug), "layout");
+const later = (what: string, run: () => Promise<unknown>) => after(() => run().catch((error) => console.error(`[${TAG}] ${what}`, error)));
+
+// ---------------------------------------------------------------------------
+// Entrar e sair
+// ---------------------------------------------------------------------------
+
+const OFF = "O aplicativo deste escritório não está disponível.";
+
+/** Entra pelo convite. Por botão, e não ao abrir o link: o WhatsApp abre o endereço para montar a prévia. */
+export async function enterByInviteAction(slug: unknown, token: unknown): Promise<ActionResult<null>> {
+  try {
+    const found = await publicApp(slugOf(slug));
+    if (!found) throw new BusinessError(OFF);
+    const person = await acceptInvite(found.app, z.string().max(200).parse(token));
+    if (!person) throw new BusinessError("Este convite venceu ou já foi usado. Peça um novo ao escritório.");
+    await createAppSession(found.app.id, found.office.id, person.id);
+    return { ok: true, data: null };
+  } catch (error) {
+    return failAction(error, "Não foi possível entrar", TAG);
+  }
+}
+
+/** Manda o código. A resposta é a mesma tenha o e-mail acesso ou não. */
+export async function requestCodeAction(slug: unknown, email: unknown): Promise<ActionResult<{ minutes: number }>> {
+  try {
+    const found = await publicApp(slugOf(slug));
+    if (!found) throw new BusinessError(OFF);
+    const address = emailIdentity(text(200).parse(email));
+    if (!address) throw new BusinessError("Confira o e-mail.");
+    // Depois da resposta: o tempo dela também não pode dizer se o e-mail existe.
+    later("o código de entrada não foi enviado", () => sendLoginCode(found.app, address, found.office.email));
+    return { ok: true, data: { minutes: CODE_MINUTES } };
+  } catch (error) {
+    return failAction(error, "Não foi possível mandar o código", TAG);
+  }
+}
+
+export async function enterByCodeAction(slug: unknown, email: unknown, code: unknown): Promise<ActionResult<null>> {
+  try {
+    const found = await publicApp(slugOf(slug));
+    if (!found) throw new BusinessError(OFF);
+    const person = await enterWithCode(found.app, text(200).parse(email), text(20).parse(code).replace(/\D/g, ""));
+    if (!person) throw new BusinessError("Código errado ou vencido. Confira ou peça outro.");
+    await createAppSession(found.app.id, found.office.id, person.id);
+    return { ok: true, data: null };
+  } catch (error) {
+    return failAction(error, "Não foi possível entrar", TAG);
+  }
+}
+
+/** Sai do app neste aparelho; na prévia do escritório, só da prévia. */
+export async function leaveAppAction(slug: unknown, only?: unknown): Promise<ActionResult<null>> {
+  try {
+    await clearAppSession(slugOf(slug), only === "previa" ? "previa" : undefined);
+    return { ok: true, data: null };
+  } catch (error) {
+    return failAction(error, "Não foi possível sair", TAG);
+  }
+}
+
+/** Renova o acesso de quem usa: o cookie só vence para quem ficou um ano sem abrir. */
+export async function renewAppSessionAction(slug: unknown): Promise<ActionResult<null>> {
+  try {
+    const ctx = await requireAppAction(slugOf(slug));
+    if (ctx.renew) await createAppSession(ctx.app.id, ctx.office.id, ctx.person.id);
+    return { ok: true, data: null };
+  } catch (error) {
+    return failAction(error, "Não foi possível renovar o acesso", TAG);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Documentos e pedidos
+// ---------------------------------------------------------------------------
+
+/** O cliente abriu a tela do documento: para o escritório, é a prova de entrega. */
+export async function seeDocumentAction(slug: unknown, id: unknown): Promise<ActionResult<null>> {
+  try {
+    const ctx = await requireAppAction(slugOf(slug));
+    const file = await openableFile(ctx, idSchema.parse(id));
+    if (file) await markSeen(file, ctx.person);
+    return { ok: true, data: null };
+  } catch (error) {
+    return failAction(error, "Não foi possível registrar a leitura", TAG);
+  }
+}
+
+export async function payDocumentAction(slug: unknown, id: unknown, paid: unknown): Promise<ActionResult<null>> {
+  try {
+    const ctx = await requireAppAction(slugOf(slug));
+    const file = await openableFile(ctx, idSchema.parse(id));
+    if (!file) throw new BusinessError("Este documento não está mais disponível.");
+    await markPaid(ctx.office.id, file.id, z.boolean().parse(paid), ctx.person);
+    refresh(ctx.app.id);
+    return { ok: true, data: null };
+  } catch (error) {
+    return failAction(error, "Não foi possível marcar a guia", TAG);
+  }
+}
+
+/** "Não tenho": o pedido sai da lista, com o motivo para o escritório. */
+export async function declineAskAction(slug: unknown, id: unknown, reason: unknown): Promise<ActionResult<null>> {
+  try {
+    const ctx = await requireAppAction(slugOf(slug));
+    const ask = await askFor(ctx, idSchema.parse(id));
+    if (!ask) throw new BusinessError("Este pedido não existe mais.");
+    await answerAsk(ctx.office.id, ask.id, { kind: "nao_tenho", reason: text(300).optional().parse(reason) }, authorOf(ctx).actor);
+    refresh(ctx.app.id);
+    return { ok: true, data: null };
+  } catch (error) {
+    return failAction(error, "Não foi possível responder o pedido", TAG);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Solicitações
+// ---------------------------------------------------------------------------
+
+const message = { text: text(MAX_TICKET_TEXT), fileIds: z.array(idSchema).max(MAX_TICKET_FILES) };
+const newTicketSchema = z.object({ clientId: idSchema, kind: z.enum(TICKET_KINDS), aboutFileId: idSchema.optional(), ...message });
+
+export async function openTicketAction(slug: unknown, input: unknown): Promise<ActionResult<{ id: string }>> {
+  try {
+    const ctx = await requireAppAction(slugOf(slug));
+    const data = newTicketSchema.parse(input);
+    if (!ctx.clientIds.has(data.clientId)) throw new BusinessError("Empresa não encontrada.");
+    const about = data.aboutFileId ? await openableFile(ctx, data.aboutFileId) : null;
+    // O documento de que se fala é da empresa escolhida: senão, a conversa mostraria um ao outro.
+    const aboutFile = about?.clientId === data.clientId ? { id: about.id, name: about.name } : undefined;
+    const ticket = await openTicket(ctx.office.id, { clientId: data.clientId, kind: data.kind, text: data.text, fileIds: data.fileIds, aboutFile }, authorOf(ctx));
+    later("o escritório não foi avisado da solicitação", () => noticeTicket(ctx.office.id, ticket));
+    refresh(ctx.app.id);
+    return { ok: true, data: { id: ticket.id } };
+  } catch (error) {
+    return failAction(error, "Não foi possível enviar a solicitação", TAG);
+  }
+}
+
+export async function replyTicketAction(slug: unknown, id: unknown, input: unknown): Promise<ActionResult<null>> {
+  try {
+    const ctx = await requireAppAction(slugOf(slug));
+    const found = await visibleTicket(ctx, idSchema.parse(id));
+    if (!found) throw new BusinessError("Solicitação não encontrada.");
+    const ticket = await replyTicket(ctx.office.id, found.id, z.object(message).parse(input), authorOf(ctx));
+    later("o escritório não foi avisado da resposta", () => noticeTicket(ctx.office.id, ticket));
+    refresh(ctx.app.id);
+    return { ok: true, data: null };
+  } catch (error) {
+    return failAction(error, "Não foi possível enviar a mensagem", TAG);
+  }
+}
+
+/** Concluir ("já resolvi") ou marcar como lida. */
+export async function changeTicketAction(slug: unknown, id: unknown, kind: unknown): Promise<ActionResult<null>> {
+  try {
+    const ctx = await requireAppAction(slugOf(slug));
+    const found = await visibleTicket(ctx, idSchema.parse(id));
+    if (!found) throw new BusinessError("Solicitação não encontrada.");
+    await changeTicket(ctx.office.id, found.id, { kind: z.enum(["concluir", "ler"]).parse(kind) }, authorOf(ctx));
+    refresh(ctx.app.id);
+    return { ok: true, data: null };
+  } catch (error) {
+    return failAction(error, "Não foi possível alterar a solicitação", TAG);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Avisos no aparelho
+// ---------------------------------------------------------------------------
+
+const deviceSchema = z.object({ endpoint: z.string().max(1000), p256dh: z.string().max(200), auth: z.string().max(100), key: z.string().max(200) });
+
+export async function saveDeviceAction(slug: unknown, device: unknown): Promise<ActionResult<null>> {
+  try {
+    const ctx = await requireAppAction(slugOf(slug));
+    await saveDevice(ctx.person.id, deviceSchema.parse(device));
+    return { ok: true, data: null };
+  } catch (error) {
+    return failAction(error, "Não foi possível ligar os avisos", TAG);
+  }
+}
+
+export async function dropDeviceAction(slug: unknown, endpoint: unknown): Promise<ActionResult<null>> {
+  try {
+    const ctx = await requireAppAction(slugOf(slug));
+    await dropDevice(ctx.person.id, z.string().max(1000).parse(endpoint));
+    return { ok: true, data: null };
+  } catch (error) {
+    return failAction(error, "Não foi possível desligar os avisos", TAG);
+  }
+}

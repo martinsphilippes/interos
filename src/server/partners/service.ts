@@ -48,9 +48,9 @@ import { emitEvent } from "../events";
 import { sendOrRecord, type SendOrRecordResult } from "../integrations/communications";
 import { resolvePortalBaseUrl } from "../portal/service";
 
-/** Quem age: a equipe Intercert (usuário interno) ou uma pessoa do portal (o responsável, na tela Equipe). */
+/** Quem age: a equipe Intercert, uma pessoa do escritório ou, no app do cliente (AppInter), uma pessoa do cliente dele. */
 export interface PartnerActor {
-  kind: "interno" | "parceiro";
+  kind: "interno" | "parceiro" | "cliente";
   id: string;
   name: string;
 }

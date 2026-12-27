@@ -42,10 +42,20 @@ export interface EmailMessage {
   text: string;
   /** Versão formatada; `text` continua obrigatório (leitores sem HTML e filtros de spam). */
   html?: string;
+  /** Nome que aparece como remetente, no lugar do de EMAIL_FROM (o endereço é sempre o de EMAIL_FROM). */
+  fromName?: string;
+  /** Para onde vai a resposta de quem recebe. */
+  replyTo?: string;
+}
+
+/** `Nome <endereço>` com outro nome e o mesmo endereço. */
+export function senderAs(from: string, name: string | undefined): string {
+  const clean = name?.replace(/["<>\\\r\n]/g, "").trim();
+  return clean ? `"${clean}" <${/<([^>]+)>\s*$/.exec(from)?.[1] ?? from.trim()}>` : from;
 }
 
 /** Remetente, destinatário e conteúdo no formato do Resend. */
-const emailBody = (from: string, m: EmailMessage) => ({ from, to: [m.to], subject: m.subject, text: m.text, ...(m.html ? { html: m.html } : {}) });
+const emailBody = (from: string, m: EmailMessage) => ({ from: senderAs(from, m.fromName), to: [m.to], subject: m.subject, text: m.text, ...(m.html ? { html: m.html } : {}), ...(m.replyTo ? { reply_to: m.replyTo } : {}) });
 
 const BATCH_SIZE = 100;
 const RETRY_AFTER_MS = 1_500;
@@ -95,7 +105,7 @@ export async function sendEmail(input: EmailMessage & { inReplyTo?: string; atta
   const from = process.env.EMAIL_FROM;
   if (!key || !from) return { ok: false, error: "E-mail não configurado" };
   // Respostas da Central: o cliente responde para a caixa de entrada (EMAIL_REPLY_TO) e o e-mail cai na mesma conversa.
-  const replyTo = input.internal ? undefined : process.env.EMAIL_REPLY_TO?.trim();
+  const replyTo = input.internal || input.replyTo ? undefined : process.env.EMAIL_REPLY_TO?.trim();
   const attachments = input.attachments?.map((a) => ({ filename: a.filename, content: Buffer.from(a.content).toString("base64") }));
   const headers = input.inReplyTo ? { "In-Reply-To": `<${input.inReplyTo}>`, References: `<${input.inReplyTo}>` } : undefined;
   try {

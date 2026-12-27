@@ -14,6 +14,7 @@
  * - nunca em navegador automatizado (`navigator.webdriver`: Playwright,
  *   Lighthouse), para o E2E e as auditorias não esperarem a animação;
  * - nunca para quem pede menos movimento (`prefers-reduced-motion`);
+ * - nunca no app do cliente do escritório (`/app/…`), que leva a marca do escritório;
  * - `?intro=always` força (ignora as regras acima e não marca o dia) e
  *   `?intro=off` não toca.
  *
@@ -94,6 +95,9 @@ export function introIrisPath(viewW: number, viewH: number, time: number): strin
   return `path(evenodd, "M0 0H${viewW}V${viewH}H0Z ${hole}Z")`;
 }
 
+/** Endereços sem abertura, nem com `?intro=always`. */
+export const INTRO_NEVER_PREFIX = "/app/";
+
 /** Atributo de fase em `<html>`. */
 export const INTRO_ATTR = "data-io-intro";
 
@@ -104,6 +108,7 @@ export const INTRO_ATTR = "data-io-intro";
  */
 export const INTRO_BOOT =
   "(function(){try{" +
+  `if(location.pathname.indexOf(${JSON.stringify(INTRO_NEVER_PREFIX)})===0)return;` +
   'var q=new URLSearchParams(location.search).get("intro");' +
   'if(q==="off")return;' +
   'if(q!=="always"){' +

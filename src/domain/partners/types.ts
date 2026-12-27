@@ -320,6 +320,8 @@ export const PARTNER_NOTICE_KINDS = [
   "certificado_cancelado",
   "certificado_a_vencer",
   "tarefas_do_dia",
+  "app_documento",
+  "app_solicitacao",
 ] as const;
 export type PartnerNoticeKind = (typeof PARTNER_NOTICE_KINDS)[number];
 

@@ -11,9 +11,10 @@ import { CLIENT_DOCUMENT_TYPES, isInlineClientDocumentType } from "../client-doc
 import { toInternationalDigits } from "../phone";
 import { fileExtension, formatBytes } from "../stored-files";
 import type { BaseEntity } from "../types";
-import { addDays, addMonths, isMonthKey, monthOf } from "./bank-calendar";
+import { addDays, addMonths, isDayKey, isMonthKey, monthOf } from "./bank-calendar";
 import { OFFICE_DEPARTMENTS, OFFICE_DEPARTMENT_LABELS, plain, type OfficeDepartment } from "./office-clients";
 import { MONTH_NAMES, brDate, competenceLabel, monthLabel } from "./office-tasks";
+import { parsePayCode } from "./pay-code";
 
 // ---------------------------------------------------------------------------
 // Dados
@@ -59,6 +60,22 @@ export interface DrivePlace {
   competence: string | null;
 }
 
+/** Como o arquivo aparece no app do cliente (AppInter, seção 8.5): vencimento da guia e o que o cliente fez com ela. */
+export interface AppPublication {
+  at: string;
+  byName: string;
+  /** Guia: dia do vencimento (aaaa-mm-dd), valor e o código para pagar (linha digitável ou Pix copia e cola). */
+  dueDate?: string;
+  amount?: number;
+  payCode?: string;
+  /** Primeira vez que alguém do cliente abriu. */
+  seenAt?: string;
+  seenByName?: string;
+  paidAt?: string;
+  paidByName?: string;
+}
+export type PaymentInfo = Pick<AppPublication, "dueDate" | "amount" | "payCode">;
+
 export interface DriveFile extends BaseEntity, DrivePlace {
   officeId: string;
   name: string;
@@ -78,6 +95,13 @@ export interface DriveFile extends BaseEntity, DrivePlace {
   status: DriveFileStatus;
   /** Tarefa do TaskInter em que foi anexado. */
   taskId?: string;
+  /** Está no app do cliente. Consulta por igualdade: ausente = não está. */
+  inApp?: true;
+  app?: AppPublication;
+  /** Chegou pelo app, mandado pelo cliente; em resposta a um pedido ou numa solicitação, quando for o caso. */
+  fromClient?: true;
+  askId?: string;
+  ticketId?: string;
   uploadedById: string;
   uploadedByName: string;
   completedAt?: string;
@@ -495,7 +519,18 @@ export type FileChange =
   /** Só o que vier muda. */
   | ({ kind: "mover" } & Partial<DrivePlace>)
   | { kind: "excluir" }
-  | { kind: "restaurar" };
+  | { kind: "restaurar" }
+  /** Põe no app do cliente (ou corrige o vencimento, o valor ou o código do que já está lá). */
+  | ({ kind: "publicar" } & PaymentInfo)
+  | { kind: "despublicar" };
+
+/** O que está errado nos dados de pagamento da guia (null = certo). */
+export function paymentProblem({ dueDate, amount, payCode }: PaymentInfo): string | null {
+  if (dueDate !== undefined && !isDayKey(dueDate)) return "Vencimento inválido.";
+  if (amount !== undefined && (!Number.isFinite(amount) || amount <= 0 || amount > 1e9)) return "Valor inválido.";
+  if ((amount !== undefined || payCode !== undefined) && !dueDate) return "Informe o vencimento da guia.";
+  return payCode === undefined || parsePayCode(payCode) ? null : "O código para pagar não confere. Copie de novo ou deixe em branco.";
+}
 
 export interface FileChangeContext {
   at: string;
@@ -530,13 +565,34 @@ export function changeFile(file: DriveFile, change: FileChange, ctx: FileChangeC
     const name = change.name;
     return name === file.name ? { error: "O nome é o mesmo." } : next({ name }, `Mudou o nome de "${file.name}" para "${name}"`);
   }
+  if (change.kind === "publicar") {
+    const published = publish(file, change, ctx);
+    if (!published) return { file };
+    return "error" in published ? published : next(published.patch, published.text);
+  }
+  if (change.kind === "despublicar") return file.inApp ? next(OUT_OF_APP, "Tirou do app do cliente") : { file };
   const place: DrivePlace = {
     clientId: change.clientId === undefined ? file.clientId : change.clientId,
     folder: change.folder ?? file.folder,
     competence: change.competence === undefined ? file.competence : change.competence,
   };
   if (samePlace(place, file)) return { file };
-  return next(place, `Moveu para ${placeLabel(place, ctx.folders, ctx.clientName)}`);
+  // Outro cliente não pode receber, no app, o que era deste.
+  const leaves = file.inApp && place.clientId !== file.clientId;
+  return next({ ...place, ...(leaves ? OUT_OF_APP : {}) }, `Moveu para ${placeLabel(place, ctx.folders, ctx.clientName)}${leaves ? " e tirou do app do cliente" : ""}`);
+}
+
+const OUT_OF_APP = { inApp: undefined, app: undefined } as const;
+
+function publish(file: DriveFile, info: PaymentInfo, ctx: Pick<FileChangeContext, "at" | "byName">): { patch: Partial<DriveFile>; text: string } | { error: string } | null {
+  if (!file.clientId) return { error: "Este arquivo é do escritório. Escolha o cliente antes de pôr no app." };
+  const problem = paymentProblem(info);
+  if (problem) return { error: problem };
+  const { dueDate, amount, payCode } = info;
+  if (!file.inApp || !file.app) return { patch: { inApp: true, app: { at: ctx.at, byName: ctx.byName, dueDate, amount, payCode } }, text: "Pôs no app do cliente" };
+  const { dueDate: d, amount: a, payCode: c } = file.app;
+  if (d === dueDate && a === amount && c === payCode) return null;
+  return { patch: { app: { ...file.app, dueDate, amount, payCode } }, text: "Corrigiu a guia no app do cliente" };
 }
 
 // ---------------------------------------------------------------------------

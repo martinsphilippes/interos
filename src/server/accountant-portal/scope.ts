@@ -52,7 +52,12 @@ export type OfficeOwnedCollection =
   | typeof COLLECTIONS.partnerReportSubscriptions
   | typeof COLLECTIONS.partnerFiles
   | typeof COLLECTIONS.partnerDrives
-  | typeof COLLECTIONS.partnerShares;
+  | typeof COLLECTIONS.partnerShares
+  | typeof COLLECTIONS.partnerApps
+  | typeof COLLECTIONS.partnerAppPeople
+  | typeof COLLECTIONS.partnerAppAsks
+  | typeof COLLECTIONS.partnerAppAskRules
+  | typeof COLLECTIONS.partnerAppTickets;
 
 type OfficeOwned = BaseEntity & { officeId: string };
 type Where = NonNullable<ListOptions["where"]>;
