@@ -34,6 +34,7 @@ export default async function MeusClientes({ searchParams }: { searchParams: Sea
   // Definir quem cuida de cada cliente é parte do TaskInter: só o responsável, com o módulo ligado.
   const canAssign = canPortal(ctx, "contador.tarefas.configurar");
   const showTasks = canPortal(ctx, "contador.tarefas.ver");
+  const showFiles = canPortal(ctx, "contador.documentos.ver");
   const scope = scopeOf(ctx);
   const [all, people] = await Promise.all([listOfficeClients(scope), canAssign ? listOfficePeople(scope, ["ativo"]) : []]);
   const tags = tagsInUse(all);
@@ -105,6 +106,7 @@ export default async function MeusClientes({ searchParams }: { searchParams: Sea
               rows={rows}
               tags={tags}
               showTasks={showTasks}
+              showFiles={showFiles}
               actions={{ save: canManage ? saveOfficeClientAction : undefined, setStatus: canManage ? setOfficeClientStatusAction : undefined, refer: canRefer ? referOfficeClientAction : undefined }}
             />
           ) : (

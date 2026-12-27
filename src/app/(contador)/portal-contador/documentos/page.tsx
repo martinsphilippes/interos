@@ -133,7 +133,7 @@ export default async function PortalContadorDocumentos({ searchParams }: { searc
           </div>
           {files.rows.length ? (
             <>
-              {files.capped || files.recent ? (
+              {files.capped || (files.recent && files.total < usage.files) ? (
                 <p className="mb-2 text-sm text-muted">
                   {files.capped ? `Mostrando os ${formatNumber(files.total)} mais recentes. ` : `Enviados nos últimos ${RECENT_MONTHS} meses. `}
                   Para os outros, escolha o cliente ou o mês, ou busque pelo nome.

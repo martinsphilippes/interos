@@ -1,4 +1,4 @@
-import { Boxes, Bot, CheckCircle2, CircleDashed, CreditCard, ExternalLink, KeyRound, Mail, MapPin, MessageCircle, PenLine, Phone, Settings2 } from "lucide-react";
+import { Boxes, Bot, CheckCircle2, CircleDashed, CreditCard, ExternalLink, HardDrive, KeyRound, Mail, MapPin, MessageCircle, PenLine, Phone, Settings2 } from "lucide-react";
 import type { IntegrationKey, IntegrationState, IntegrationStatus } from "@/server/integrations/types";
 import { INTEGRATION_CATEGORY_LABELS, INTEGRATION_STATE_LABELS } from "@/server/integrations/types";
 import { Badge } from "@/components/ui/badge";
@@ -17,6 +17,7 @@ const ICON: Record<IntegrationKey, React.ReactNode> = {
   sso: <KeyRound />,
   ia: <Bot />,
   erp: <Boxes />,
+  arquivos: <HardDrive />,
 };
 
 export const STATE_TONE: Record<IntegrationState, Tone> = { conectado: "success", nao_conectado: "neutral", verificar: "warning" };

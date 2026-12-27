@@ -37,6 +37,7 @@ import {
 } from "@/domain/partners/types";
 import { TEAM_STATUSES, inviteMessage, normalizeEmail, normalizeSubmoduleSelection, teamViolations, type TeamChange, type TeamMemberState } from "@/domain/partners/team";
 import { DEFAULT_LICENSE_WINDOW_DAYS, LICENSE_WINDOW_MAX_DAYS, LICENSE_WINDOW_MIN_DAYS } from "@/domain/partners/licenses";
+import { DRIVE_DEFAULT_QUOTA_GB, DRIVE_MAX_QUOTA_GB } from "@/domain/partners/office-drive";
 import { passwordProblem } from "@/domain/partners/password";
 import { FieldValue, autoId, docdb, type Transaction } from "../docdb";
 import { ORG_ID, col, create, getById, list, nowIso, txGetOwn, txList, update } from "../db";
@@ -122,6 +123,8 @@ export interface PartnerOfficeInput {
   salesRepId?: string;
   /** Licenças "a vencer": dias antes do fim da vigência (1 a 180; ausente = padrão 30). */
   licenseWindowDays?: number;
+  /** Espaço no DriveInter, em GB (ausente = padrão). */
+  driveQuotaGb?: number;
 }
 
 function cleanDocument(raw: string): string {
@@ -151,6 +154,7 @@ function officeFields(input: PartnerOfficeInput) {
     phone: opt(input.phone),
     salesRepId: opt(input.salesRepId),
     licenseWindowDays: licenseWindowField(input.licenseWindowDays),
+    driveQuotaGb: driveQuotaField(input.driveQuotaGb),
   };
 }
 
@@ -159,6 +163,12 @@ function licenseWindowField(value: number | undefined): number | undefined {
   if (!Number.isInteger(value) || value < LICENSE_WINDOW_MIN_DAYS || value > LICENSE_WINDOW_MAX_DAYS) {
     throw new BusinessError(`Janela de licenças a vencer: de ${LICENSE_WINDOW_MIN_DAYS} a ${LICENSE_WINDOW_MAX_DAYS} dias.`);
   }
+  return value;
+}
+
+function driveQuotaField(value: number | undefined): number | undefined {
+  if (value === undefined || value === DRIVE_DEFAULT_QUOTA_GB) return undefined;
+  if (!Number.isInteger(value) || value < 1 || value > DRIVE_MAX_QUOTA_GB) throw new BusinessError(`Espaço no DriveInter: de 1 a ${DRIVE_MAX_QUOTA_GB} GB.`);
   return value;
 }
 
@@ -196,6 +206,7 @@ const OFFICE_FIELD_LABELS: Record<keyof ReturnType<typeof officeFields>, string>
   phone: "Telefone",
   salesRepId: "Vendedor responsável",
   licenseWindowDays: "Janela de licenças a vencer",
+  driveQuotaGb: "Espaço no DriveInter",
 };
 
 export async function updatePartnerOffice(id: string, input: PartnerOfficeInput, actor: PartnerActor): Promise<void> {

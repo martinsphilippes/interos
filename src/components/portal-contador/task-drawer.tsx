@@ -16,6 +16,7 @@ import { FormField } from "@/components/ui/form-field";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
+import { TaskFiles, type TaskFilesAccess } from "./task-files";
 import { dueVariant } from "./task-views";
 import { useRun, type PortalAction } from "./use-run";
 
@@ -28,6 +29,8 @@ export interface TaskDrawerProps {
   change?: PortalAction<ChangeOutcome>;
   /** Passar também as próximas tarefas do departamento neste cliente (só o responsável do escritório). */
   setOwners?: PortalAction<{ changed: number }>;
+  /** Arquivos da tarefa, para quem usa o DriveInter. */
+  files?: TaskFilesAccess;
   onClose: () => void;
 }
 
@@ -39,7 +42,7 @@ export function TaskDrawer({ task, onClose, ...props }: TaskDrawerProps) {
   );
 }
 
-function TaskDetail({ officeId, today, task, people, change, setOwners, onClose }: Omit<TaskDrawerProps, "task"> & { task: TaskRow }) {
+function TaskDetail({ officeId, today, task, people, change, setOwners, files, onClose }: Omit<TaskDrawerProps, "task"> & { task: TaskRow }) {
   const [closing, setClosing] = React.useState<"concluir" | "dispensar">("concluir");
   const [closeNote, setCloseNote] = React.useState("");
   // Só o que a pessoa está mudando: o resto acompanha a tarefa quando os dados recarregam.
@@ -137,6 +140,8 @@ function TaskDetail({ officeId, today, task, people, change, setOwners, onClose 
             ) : null}
           </div>
         </section>
+
+        {files ? <TaskFiles officeId={officeId} task={task} {...files} /> : null}
 
         {change || task.note ? (
           <section className="flex flex-col gap-2">

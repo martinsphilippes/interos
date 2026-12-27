@@ -24,10 +24,8 @@ import { Select } from "@/components/ui/select";
 import { toast } from "@/components/ui/toast";
 import { ClientSelect } from "./client-select";
 import { ShareDialog, type ShareTarget } from "./drive-share";
-import { DRIVE_API, OWN_OPTION } from "./drive-upload";
+import { DRIVE_API, OWN_OPTION, fileHref } from "./drive-upload";
 import { useRun, type PortalAction } from "./use-run";
-
-const fileHref = (id: string, download = false) => `${DRIVE_API}/${encodeURIComponent(id)}${download ? "?download=1" : ""}`;
 
 /** Busca por nome do arquivo, cliente ou mês, na URL. */
 export function DriveSearch({ value }: { value: string }) {
@@ -281,7 +279,8 @@ const NO_MONTH = "sem";
 /** Um arquivo já vem com o lugar dele; vários, com "não mudar" em cada campo. */
 function MoveForm({ officeId, today, rows, clients, folders, change, onClose }: { officeId: string; today: string; rows: readonly DriveRow[]; clients: readonly DriveClientOption[]; folders: readonly FolderOption[]; change: PortalAction<FilesOutcome>; onClose: (changed: boolean) => void }) {
   const one = rows.length === 1 ? rows[0] : null;
-  const [place, setPlace] = React.useState({ client: one ? (one.clientId ?? OFFICE_OWN) : KEEP, folder: one?.folder ?? KEEP, competence: one ? (one.competence ?? NO_MONTH) : KEEP });
+  const [initial] = React.useState({ client: one ? (one.clientId ?? OFFICE_OWN) : KEEP, folder: one?.folder ?? KEEP, competence: one ? (one.competence ?? NO_MONTH) : KEEP });
+  const [place, setPlace] = React.useState(initial);
   const { error, pending, run } = useRun(change, () => undefined);
   const keep = one ? [] : [{ value: KEEP, label: "Não mudar" }];
   const { client, folder, competence } = place;
@@ -295,7 +294,8 @@ function MoveForm({ officeId, today, rows, clients, folders, change, onClose }: 
             ids: rows.map((r) => r.id),
             change: { kind: "mover", ...(client ? { clientId: client === OFFICE_OWN ? null : client } : {}), ...(folder ? { folder } : {}), ...(competence ? { competence: competence === NO_MONTH ? null : competence } : {}) },
           },
-          (r) => (r.refused.length ? `${r.changed} mudaram; ${r.refused.length} não: ${r.refused[0].reason}` : r.changed === 1 ? "Arquivo mudou de lugar" : `${r.changed} arquivos mudaram de lugar`),
+          (r) =>
+            r.refused.length ? `${r.changed} mudaram; ${r.refused.length} não: ${r.refused[0].reason}` : r.changed === 0 ? "Já estavam nesse lugar" : r.changed === 1 ? "Arquivo mudou de lugar" : `${r.changed} arquivos mudaram de lugar`,
           () => onClose(true),
         );
       }}
@@ -322,7 +322,7 @@ function MoveForm({ officeId, today, rows, clients, folders, change, onClose }: 
         <Button type="button" variant="outline" onClick={() => onClose(false)}>
           Cancelar
         </Button>
-        <Button type="submit" loading={pending} disabled={!client && !folder && !competence}>
+        <Button type="submit" loading={pending} disabled={client === initial.client && folder === initial.folder && competence === initial.competence}>
           Mudar
         </Button>
       </DialogFooter>

@@ -232,10 +232,12 @@ export async function listDriveShares(scope: PortalScope, home: DriveHome): Prom
     }));
 }
 
-/** Arquivos anexados a uma tarefa. */
-export async function taskFiles(scope: PortalScope, taskId: string): Promise<Pick<DriveRow, "id" | "name" | "mimeType" | "size" | "sentAt" | "sentBy">[]> {
+export type TaskFile = Pick<DriveRow, "id" | "name" | "size" | "sentAt" | "sentBy">;
+
+/** Arquivos anexados a uma tarefa, na ordem em que chegaram. */
+export async function taskFiles(scope: PortalScope, taskId: string): Promise<TaskFile[]> {
   const files = await listOwn<DriveFile>(COLLECTIONS.partnerFiles, scope, [["taskId", "==", taskId], ["status", "==", "ativo"], ...outside(await hiddenOf(scope))]);
-  return files.sort((a, b) => (a.completedAt ?? "").localeCompare(b.completedAt ?? "")).map((f) => ({ id: f.id, name: f.name, mimeType: f.mimeType, size: f.size, sentAt: f.completedAt ?? f.createdAt, sentBy: f.uploadedByName }));
+  return files.sort((a, b) => (a.completedAt ?? "").localeCompare(b.completedAt ?? "")).map((f) => ({ id: f.id, name: f.name, size: f.size, sentAt: f.completedAt ?? f.createdAt, sentBy: f.uploadedByName }));
 }
 
 /** Arquivos que esta pessoa pode abrir, na ordem pedida; os outros ficam de fora ("não encontrado"). */

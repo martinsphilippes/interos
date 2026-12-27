@@ -85,7 +85,7 @@ function ShareForm({ officeId, target, create, onClose }: { officeId: string; ta
         </DialogHeader>
         <DialogBody className="py-3">
           <FormField label="Mensagem" htmlFor="ds-message">
-            <Textarea id="ds-message" readOnly value={result.message} rows={8} onFocus={(e) => e.target.select()} />
+            <Textarea id="ds-message" readOnly value={result.message} rows={Math.min(14, result.message.split("\n").length + 2)} onFocus={(e) => e.target.select()} />
           </FormField>
           <div className="mt-3 flex flex-wrap gap-2">
             <Button size="sm" variant="outline" onClick={() => copy(result.message, "Mensagem copiada")}>

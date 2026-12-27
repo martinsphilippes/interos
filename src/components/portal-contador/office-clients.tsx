@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import Link from "next/link";
-import { ListChecks, Pencil, Plus, Power, Send, Tag } from "lucide-react";
+import { FolderOpen, ListChecks, Pencil, Plus, Power, Send, Tag } from "lucide-react";
 import { OFFICE_CLIENT_FIELDS, SUGGESTED_TAGS, TAX_REGIMES, TAX_REGIME_LABELS, hasTag, parseTags, type OfficeClientField } from "@/domain/partners/office-clients";
 import type { OfficeClientView } from "@/server/accountant-portal/office-clients";
 import { formatDate } from "@/lib/format";
@@ -56,7 +56,7 @@ export function ClientGroupsButton({ officeId, clients, tags, people, saveTag, s
 }
 
 /** Lista da base própria, paginada; editar, inativar e indicar conforme a função da pessoa. */
-export function OfficeClientsList({ officeId, rows, tags, showTasks, actions }: { officeId: string; rows: OfficeClientView[]; tags: readonly string[]; showTasks: boolean; actions: OfficeClientActions }) {
+export function OfficeClientsList({ officeId, rows, tags, showTasks, showFiles, actions }: { officeId: string; rows: OfficeClientView[]; tags: readonly string[]; showTasks: boolean; showFiles: boolean; actions: OfficeClientActions }) {
   const [page, setPage] = React.useState(1);
   const [editing, setEditing] = React.useState<OfficeClientView | null>(null);
   const [referring, setReferring] = React.useState<OfficeClientView | null>(null);
@@ -102,6 +102,13 @@ export function OfficeClientsList({ officeId, rows, tags, showTasks, actions }: 
                 <Button asChild size="sm" variant="outline">
                   <Link href={`/portal-contador/tarefas?quem=todos&cliente=${encodeURIComponent(c.id)}`} aria-label={`Tarefas de ${c.tradeName}`}>
                     <ListChecks /> Tarefas
+                  </Link>
+                </Button>
+              ) : null}
+              {showFiles ? (
+                <Button asChild size="sm" variant="outline">
+                  <Link href={`/portal-contador/documentos?cliente=${encodeURIComponent(c.id)}`} aria-label={`Documentos de ${c.tradeName}`}>
+                    <FolderOpen /> Documentos
                   </Link>
                 </Button>
               ) : null}

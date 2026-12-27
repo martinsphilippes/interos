@@ -20,6 +20,7 @@ import {
   type DriveFolder,
   type FolderOption,
 } from "@/domain/partners/office-drive";
+import { competenceLabel } from "@/domain/partners/office-tasks";
 import { formatBytes } from "@/domain/stored-files";
 import type { DriveClientOption } from "@/server/accountant-portal/drive";
 import type { ShareResult } from "@/server/accountant-portal/drive-actions";
@@ -34,6 +35,7 @@ import { ShareDialog, type ShareTarget } from "./drive-share";
 import type { PortalAction } from "./use-run";
 
 export const DRIVE_API = "/api/portal-contador/documentos";
+export const fileHref = (id: string, download = false) => `${DRIVE_API}/${encodeURIComponent(id)}${download ? "?download=1" : ""}`;
 export const OWN_OPTION = { id: OFFICE_OWN, name: OFFICE_OWN_LABEL };
 
 export interface SentFile {
@@ -318,7 +320,7 @@ function UploadDialog({ officeId, today, clients, folders, own, preset, share, f
                       </>
                     ) : (
                       <p className="col-span-2 text-sm text-muted md:col-span-4 md:text-right">
-                        {i.client === OFFICE_OWN ? OFFICE_OWN_LABEL : (names.get(i.client) ?? "Cliente")} · {folders.find((f) => f.key === i.folder)?.label}
+                        {[i.client === OFFICE_OWN ? OFFICE_OWN_LABEL : (names.get(i.client) ?? "Cliente"), folders.find((f) => f.key === i.folder)?.label, competenceLabel(i.competence)].filter(Boolean).join(" · ")}
                       </p>
                     )}
                   </li>

@@ -15,6 +15,7 @@ import { SearchInput } from "@/components/ui/search-input";
 import { toast } from "@/components/ui/toast";
 import { BulkDialog, type BulkKind } from "./task-dialogs";
 import { TaskDrawer } from "./task-drawer";
+import type { TaskFilesAccess } from "./task-files";
 import { dueVariant } from "./task-views";
 import type { PortalAction } from "./use-run";
 
@@ -43,13 +44,14 @@ export interface TaskListProps {
   people: readonly TaskPerson[];
   change?: PortalAction<ChangeOutcome>;
   setOwners?: PortalAction<{ changed: number }>;
+  files?: TaskFilesAccess;
 }
 
 /**
  * Lista de tarefas: um clique faz a próxima etapa (ou conclui), o nome abre os detalhes e a caixa marca várias para mudar
  * de uma vez.
  */
-export function TaskList({ officeId, today, rows, total, page, pageSize, people, change, setOwners }: TaskListProps) {
+export function TaskList({ officeId, today, rows, total, page, pageSize, people, change, setOwners, files }: TaskListProps) {
   const router = useRouter();
   const pathname = usePathname();
   const params = useSearchParams();
@@ -205,7 +207,7 @@ export function TaskList({ officeId, today, rows, total, page, pageSize, people,
           }}
         />
       ) : null}
-      <TaskDrawer officeId={officeId} today={today} task={rows.find((t) => t.id === openId) ?? null} people={people} change={change} setOwners={setOwners} onClose={() => setOpenId(null)} />
+      <TaskDrawer officeId={officeId} today={today} task={rows.find((t) => t.id === openId) ?? null} people={people} change={change} setOwners={setOwners} files={files} onClose={() => setOpenId(null)} />
     </>
   );
 }

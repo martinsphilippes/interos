@@ -5,6 +5,7 @@ import { canPortal, requirePortalScreen } from "@/server/auth/partner-session";
 import { scopeOf } from "@/server/accountant-portal/scope";
 import { TASKS_PAGE_SIZE, getTaskBoard } from "@/server/accountant-portal/tasks";
 import { changeTasksAction, createTaskAction, setClientOwnersAction } from "@/server/accountant-portal/task-actions";
+import { changeFilesAction, createShareAction } from "@/server/accountant-portal/drive-actions";
 import { addMonths, isDayKey, isMonthKey, monthOf } from "@/domain/partners/bank-calendar";
 import { OFFICE_DEPARTMENTS, OFFICE_DEPARTMENT_LABELS } from "@/domain/partners/office-clients";
 import { NO_ONE, TASK_SITUATIONS, TASK_SITUATION_LABELS, brDate, monthLabel, onTimePct, type TaskSituation } from "@/domain/partners/office-tasks";
@@ -232,6 +233,11 @@ export default async function PortalContadorTarefas({ searchParams }: { searchPa
               people={board.people}
               change={canWork ? changeTasksAction : undefined}
               setOwners={canConfigure ? setClientOwnersAction : undefined}
+              files={
+                canPortal(ctx, "contador.documentos.ver")
+                  ? { change: canPortal(ctx, "contador.documentos.organizar") ? changeFilesAction : undefined, share: canPortal(ctx, "contador.documentos.compartilhar") ? createShareAction : undefined }
+                  : undefined
+              }
             />
           ) : (
             <Card>

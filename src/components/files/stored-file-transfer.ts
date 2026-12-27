@@ -53,7 +53,7 @@ async function failure(response: Response): Promise<TransferError> {
   } catch {
     message = undefined;
   }
-  if (response.status === 401) return new TransferError("Sua sessão expirou. Entre novamente no INTEROS.");
+  if (response.status === 401) return new TransferError("Sua sessão expirou. Entre de novo.");
   const retryable = response.status >= 500 || response.status === 429 || response.status === 408;
   return new TransferError(message ?? `Falha na comunicação com o servidor (${response.status}).`, retryable);
 }

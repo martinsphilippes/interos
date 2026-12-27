@@ -617,6 +617,19 @@ async function relatoriosEscritorios(now: Date, ctx?: SweepContext): Promise<Swe
   };
 }
 
+// ---------------------------------------------------------------------------
+// Portal do Contador: limpeza do DriveInter (seção 8.4)
+// ---------------------------------------------------------------------------
+
+async function documentosEscritorios(now: Date, ctx?: SweepContext): Promise<SweepOutcome> {
+  const { sweepDrives } = await import("@/server/partners/drive");
+  const r = await sweepDrives(now, { deadline: officeDeadline(ctx) });
+  return {
+    summary: `${r.purged} arquivo(s) saiu(ram) da lixeira · ${r.abandoned} envio(s) largado(s) · ${r.shares} link(s) antigo(s)${r.failed ? ` · ${r.failed} com falha` : ""}${r.pending ? " · o resto fica para a próxima rodada" : ""}`,
+    data: { ...r },
+  };
+}
+
 export const SWEEPS: Record<SweepKey, SweepFn> = {
   sla_alerts: slaAlerts,
   followup_vendas: followupVendas,
@@ -643,6 +656,7 @@ export const SWEEPS: Record<SweepKey, SweepFn> = {
   avisos_portal: avisosPortal,
   tarefas_escritorios: tarefasEscritorios,
   relatorios_escritorios: relatoriosEscritorios,
+  documentos_escritorios: documentosEscritorios,
 };
 
 /** Campos antigos (dos módulos) que também contam como "última execução" da varredura. */

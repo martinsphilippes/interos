@@ -83,6 +83,7 @@ export const SWEEP_KEYS = [
   "avisos_portal",
   "tarefas_escritorios",
   "relatorios_escritorios",
+  "documentos_escritorios",
 ] as const;
 export type SweepKey = (typeof SWEEP_KEYS)[number];
 
@@ -174,6 +175,11 @@ export const SWEEP_DEFINITIONS: Record<SweepKey, { label: string; description: s
   relatorios_escritorios: {
     label: "Relatórios do Portal do Contador",
     description: "Envia por e-mail, a quem ligou no portal, o resumo do dia (dia útil), o da semana (primeiro dia útil da semana) e o fechamento do mês (primeiro dia útil do mês), cada pessoa com o que a função dela vê. Um envio por pessoa e período; o que falhou tenta de novo nos dias úteis seguintes. Roda depois das tarefas, para já contar as de hoje. Sem e-mail conectado, nada sai.",
+    schedule: "diaria",
+  },
+  documentos_escritorios: {
+    label: "Limpeza do DriveInter (Portal do Contador)",
+    description: "Apaga de vez o que está na lixeira há 30 dias, descarta envios largados no meio há mais de 2 horas, termina exclusões que falharam e retira da tela os links vencidos há mais de 90 dias. Devolve o espaço ao escritório.",
     schedule: "diaria",
   },
 };

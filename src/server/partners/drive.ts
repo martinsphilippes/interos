@@ -459,14 +459,21 @@ export async function saveFolder(officeId: string, input: { id?: string; name: s
   await auditDrive(officeId, actor, input.id ? "Escritório alterou uma pasta" : "Escritório criou uma pasta", { action: input.id ? "pasta_editar" : "pasta_criar" });
 }
 
-/** Exclui uma pasta vazia. Arquivo dela que esteja na lixeira volta em "Geral", se for restaurado. */
+/**
+ * Exclui uma pasta vazia. Arquivo dela que esteja na lixeira volta em "Geral", se for restaurado; o de pasta reservada
+ * segura a exclusão: sem a pasta, a equipe passaria a vê-lo.
+ */
 export async function removeFolder(officeId: string, id: string, actor: PartnerActor): Promise<void> {
   await docdb.runTransaction(async (tx) => {
     const drive = await lockDrive(tx, officeId);
-    if (!drive.folders.some((f) => f.id === id)) throw new BusinessError("Pasta não encontrada. Recarregue a página.");
+    const folder = drive.folders.find((f) => f.id === id);
+    if (!folder) throw new BusinessError("Pasta não encontrada. Recarregue a página.");
     const inside = await tx.getUnlocked(orgQuery(COLLECTIONS.partnerFiles, [["officeId", "==", officeId], ["folder", "==", id]]).select("status"));
-    const count = inside.docs.filter((d) => ["ativo", "enviando"].includes(String(d.get("status")))).length;
+    const statuses = inside.docs.map((d) => String(d.get("status")));
+    const count = statuses.filter((s) => s === "ativo" || s === "enviando").length;
     if (count) throw new BusinessError(`A pasta tem ${count} arquivo(s). Mova ou exclua antes.`);
+    const trashed = folder.restricted ? statuses.filter((s) => s === "lixeira").length : 0;
+    if (trashed) throw new BusinessError(`A pasta reservada ainda tem ${trashed} arquivo(s) na lixeira. Apague de vez ou restaure antes.`);
     writeDrive(tx, drive, { folders: drive.folders.filter((f) => f.id !== id) }, new Date().toISOString());
   });
   await auditDrive(officeId, actor, "Escritório excluiu uma pasta", { action: "pasta_excluir" });
