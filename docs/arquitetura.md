@@ -1346,18 +1346,31 @@ que segue abaixo); cada submódulo entra num PR próprio, na ordem de D13.
 Especificação em `docs/portal-contador/05-modulos-de-trabalho.md`, 8.5. É o app que cada escritório dá aos clientes dele, em
 `/app/<endereço>`, com a marca do escritório.
 - **Público próprio**: a pessoa fica em `partner_app_people` (id `ap_…`), nunca em `users` nem em `partner_users`, e não tem
-  login no Supabase Auth. Um acesso por escritório; `clientIds` são as empresas e `folders`, as pastas que ela vê.
+  login no Supabase Auth. Um acesso por escritório; `clientIds` são as empresas e `folders`, as pastas que ela vê (ausente =
+  todas, menos as reservadas).
+- **Pasta reservada**: `folders` sozinho não a abre; é preciso `reserved`, que só o responsável dá. A regra é uma só
+  (`seesFolder` e `openFolders` em `client-app.ts`) e recebe as reservadas do escritório (`reservedFolders`): sessão, avisos,
+  resumo do dia, pedidos que se repetem e telas do escritório passam por ela. Motivo: quem convida recebe o link, e com ele
+  entra como o cliente. Por isso `assertManages` não deixa quem não é responsável mexer no acesso de quem tem a marca, e dar
+  a marca recomeça o acesso (`restarted`: convite, código, aparelhos e sessões de antes deixam de valer), como faz a troca de
+  contato (`contactReplaced`).
+- **Gravações da pessoa**: a busca por contato lê sem travar, e quem vai ser gravado é relido travado (`lockPeople`): o
+  documento é regravado inteiro, e uma leitura velha devolveria o convite gasto. Ordem das travas: pessoa → app; solicitação
+  → pessoa → espaço do DriveInter → arquivos.
 - **Sessão** (`app-session-token.ts`, puro): cookie `interos_app`, com `Path=/app/<endereço>`, HMAC com rótulo próprio, 365
   dias e renovação pelo uso. A cada pedido o servidor confere no banco app, escritório, módulo, pessoa, corte de sessões e
-  empresas ativas: encerrar um acesso ou desligar o módulo vale no próximo toque. **Prévia** ("ver como o cliente"): outro
-  cookie, 30 minutos, presa ao vínculo de quem a abriu; `requireAppAction` e `requireAppRequest(…, "gravar")` a recusam, e
-  `ctx.hidden` esconde as pastas reservadas de quem não é responsável.
+  empresas ativas: encerrar um acesso ou desligar o módulo vale no próximo toque. `ctx.hidden` são as pastas reservadas que
+  não aparecem nesta sessão. **Prévia** ("ver como o cliente"): outro cookie, 30 minutos, presa ao vínculo de quem a abriu;
+  `requireAppAction` e `requireAppRequest(…, "gravar")` a recusam, e ela mostra o menor alcance entre o de quem a abriu e o
+  da pessoa escolhida.
 - **Entrada**: convite de uso único (7 dias) ou código por e-mail (10 minutos). O banco guarda só o hash, e o do código leva
   o segredo do servidor. Abrir o convite não o gasta, porque o WhatsApp visita o endereço. `requestCodeAction` responde
-  igual para quem tem e para quem não tem acesso.
+  igual para quem tem e para quem não tem acesso, e a recusa do código demora sempre o mesmo. Limites de código: por pessoa
+  (`codeSlots`) e por app (`ClientApp.codes`, `APP_CODES_PER_DAY`).
 - **Camada de dados**: `src/server/client-app/data.ts` é o único arquivo que lê o banco, sempre a partir do `AppContext`, e
-  devolve um resumo próprio, nunca o documento gravado. As gravações são dos serviços de `partners/`. O lint confere as
-  fronteiras; o `check:access`, as guardas.
+  devolve um resumo próprio, nunca o documento gravado. As pastas da pessoa entram na consulta (`seenBy`), e não depois dela:
+  filtrar uma página já limitada esconderia documento. Pelo mesmo motivo, "Para pagar" tem consulta própria. As gravações
+  são dos serviços de `partners/`. O lint confere as fronteiras; o `check:access`, as guardas.
 - **Documento no app** = o mesmo `partner_files`, com `inApp` (para o índice) e `app` (vencimento, valor, código, visto e
   pago). Quem muda isso é `changeFile` (`office-drive.ts`): na lixeira ou em outro cliente, sai do app. Vencimento, valor e
   código são lidos do PDF no navegador (`pay-code.ts` confere os dígitos; código errado seria imposto pago errado).
@@ -1365,15 +1378,20 @@ Especificação em `docs/portal-contador/05-modulos-de-trabalho.md`, 8.5. É o a
   app a que venceu (`replaces`), tudo na mesma transação.
 - **Envio do cliente**: rotas em `/app/<endereço>/arquivos` (e não em `/api`, porque é onde o cookie vale), sobre o mesmo
   envio em partes do DriveInter. O destino é decidido em `http.ts`, nunca pelo navegador. Arquivo repetido só é reconhecido
-  se já aparece para a pessoa: responder "já temos" entregaria o arquivo a quem só sabe o hash.
+  se foi a própria pessoa que o mandou: responder "já temos" entregaria o arquivo a quem só sabe o hash.
+- **Mandar de novo não duplica**: a tela gera um número por envio (`useSendId`), que vira o id da solicitação ou da mensagem
+  (`requestKey`, misturado ao da pessoa). O anexo guarda as conversas em que entrou (`ticketIds`): quem vê uma delas o abre.
 - **Pedidos** (`partner_app_asks`): os que se repetem têm id `<regra>__<documento>__<competência>`. `planAsks` compara o que
   as regras pedem com o que existe; `syncOfficeAsks` roda ao mudar regra, cliente ou acesso (`after`) e na varredura
   `pedidos_app`.
 - **Avisos** (`client-app-news.ts` decide quem; `client-app-notify.ts`, por onde): Web Push sem biblioteca nem serviço
   contratado (`src/server/integrations/web-push.ts`; a chave deriva de `SESSION_COOKIE_SECRET`, e trocar o segredo faz cada
-  aparelho se inscrever de novo) ou, sem ele, e-mail assinado com o nome do escritório. O resumo do dia é a varredura
-  `avisos_app`, de horário próprio (`ownTime`): só roda por `/api/cron/avisos-app` (12h UTC), nunca na rodada geral.
-- **Instalação**: manifesto, ícone e logo por escritório (`brand.tsx`), sem sessão, porque o celular os busca sem o cookie.
+  aparelho se inscrever de novo) ou, sem ele, e-mail assinado com o nome do escritório. O navegador tem uma inscrição só:
+  `saveDevice` tira o aparelho de quem o tinha no escritório, e sair do app o desliga. O resumo do dia é a varredura
+  `avisos_app`, de horário próprio (`ownTime`): só roda por `/api/cron/avisos-app` (12h UTC), nunca na rodada geral, e
+  reserva cada pessoa antes de escrever para ela (`claimDigests`).
+- **Instalação**: manifesto, ícone e logo por escritório (`brand.tsx`), sem sessão, porque o celular os busca sem o cookie. O
+  ícone é desenhado só no endereço da marca atual (`appIconPath`, com `brandVersion`), que a CDN guarda; outro leva a ele.
   `public/sw.js` abre a janela do app certo ao tocar no aviso. A abertura animada do INTEROS nunca toca em `/app`.
 - **Seed**: `scripts/seed/client-app.ts`, app `alfa-contabilidade`, com três pessoas, pedidos e solicitações. Para abrir o
   app na demonstração sem e-mail configurado: "Ver como o cliente", ou um convite novo (o endereço aparece na tela).

@@ -289,7 +289,7 @@ regra mudar; a data da conferência aparece na tela (`STARTERS_CHECKED_AT`).
      avisos do aparelho e a saída.
    - **Escritório** (`/portal-contador/app`): **Pedidos** do mês por situação, com pedir a vários de uma vez, cobrar pelo
      WhatsApp com a mensagem pronta, devolver com o motivo e dispensar; **Documentos** recebidos, ainda não vistos e guias
-     a pagar; **Solicitações** com quem cuida, resposta, anexo e "Criar tarefa"; **Quem usa**, com convite um a um ou em
+     a pagar; **Solicitações** com quem cuida, resposta, anexo e "Criar tarefa"; **Acessos**, com convite um a um ou em
      lote; **Ajustes** com a marca e os pedidos que se repetem (seis prontos).
    - **Ver como o cliente**: abre o app dele por 30 minutos, só para olhar.
    - **Nas outras telas**: pôr no app direto do DriveInter e da tarefa do TaskInter, com vencimento, valor e código lidos do
@@ -297,8 +297,17 @@ regra mudar; a data da conferência aparece na tela (`STARTERS_CHECKED_AT`).
 4. **Regras.**
    - Quem entra é uma pessoa (dono, financeiro, RH) de uma ou mais empresas, não a empresa. Dá para limitar as pastas: o RH
      vê funcionários e não vê a retirada dos sócios. A mesma pessoa em dois escritórios tem dois acessos independentes.
-   - Entra sem senha: convite de uso único, por 7 dias, ou código de 6 números no e-mail (10 minutos, 5 tentativas, um por
-     minuto e cinco por hora). O acesso dura um ano e se renova com o uso.
+   - **Pasta reservada do DriveInter só aparece para quem o responsável liberar, pessoa por pessoa**; "todas as pastas" não
+     a inclui. Quem convida recebe o link e poderia entrar com ele: por isso, liberar recomeça o acesso com um convite novo,
+     e dali em diante só o responsável edita, reconvida ou devolve aquele acesso (encerrar, qualquer um que convida pode). A
+     pasta que fica reservada depois some na hora para quem não foi liberado e volta se for reaberta.
+   - Entra sem senha: convite de uso único, por 7 dias, ou código de 6 números no e-mail (10 minutos, 5 tentativas; um por
+     minuto, cinco por hora e dez por dia, por pessoa; 300 por dia no app inteiro). O acesso dura um ano e se renova com o
+     uso.
+   - Trocar ou tirar o celular ou o e-mail de alguém recomeça o acesso: quem entrou pelo contato errado sai em todos os
+     aparelhos, e a tela já mostra o convite novo. Acrescentar o contato que faltava não tira ninguém.
+   - O contato que já é de alguém só recebe outra empresa se o primeiro nome e as pastas forem os mesmos; senão, a tela
+     recusa e diz de quem ele é.
    - **Nada vai para o app sozinho.** Arquivo só aparece quando alguém do escritório manda. Na lixeira ou em outro cliente,
      sai do app; em outra pasta, continua.
    - "Visto" é automático, ao abrir; "Já paguei" é do cliente. Corrigir a guia preserva o que ele já fez.
@@ -310,13 +319,17 @@ regra mudar; a data da conferência aparece na tela (`STARTERS_CHECKED_AT`).
    - **Um aviso só, por um caminho só**: no celular, para quem ligou os avisos; senão, por e-mail. O que alguém do
      escritório manda avisa na hora; o resto vai no resumo das 9h de dia útil, e só quando há motivo (pedido a dois dias do
      prazo, no dia e, atrasado, cada vez mais espaçado; guia, um dia útil antes e no dia). Do lado do escritório, só quem
-     cuida daquele departamento no cliente é avisado; sem dono, os responsáveis.
+     cuida daquele departamento no cliente é avisado; sem dono, os responsáveis. O aparelho avisa uma pessoa só: a última que
+     ligou os avisos nele; sair do app os desliga.
    - O endereço do app trava no primeiro convite, porque já está no celular dos clientes.
-5. **Casos especiais.** Convite usado, vencido ou aberto por robô de prévia (abrir não gasta: só o botão); e-mail trocado (o
-   convite e o código antigos param); o mesmo contato em várias empresas (um convite só); cliente inativado ou acesso
+5. **Casos especiais.** Convite usado, vencido ou aberto por robô de prévia (abrir não gasta: só o botão); o mesmo contato em
+   várias empresas (um convite só); convite em lote com cliente sem contato, com acesso já encerrado ou assunto do
+   responsável (fica de fora, e a tela diz qual e por quê); documento de pasta reservada anexado a uma conversa em que ninguém
+   a vê (recusado, com o que fazer); cliente inativado ou acesso
    encerrado (vale no próximo toque, some dos avisos e retira os pedidos que se repetem sem resposta; do inativado, o que
    ficou em aberto sai das listas e dos números do escritório e volta se ele for reativado); arquivo que o escritório já tem
-   e não mandou (o cliente envia o dele e não fica sabendo do outro); internet que cai no envio (retoma);
+   e não mandou (o cliente envia o dele e não fica sabendo do outro, nem pelo nome); internet que cai no envio do arquivo
+   (retoma) ou da mensagem (tocar de novo não duplica);
    guia vencida ("Pedir guia atualizada" já vem escrito, com o próximo dia útil; o PDF anexado à resposta é lido como guia,
    entra em "Para pagar" e a vencida sai do app junto, salvo se o cliente já a marcou como paga); cliente sem ninguém no app
    (a tela diz de quem é preciso cuidar por fora);
@@ -324,8 +337,8 @@ regra mudar; a data da conferência aparece na tela (`STARTERS_CHECKED_AT`).
 6. **Fluxo.** Ajustes (nome, cor e logo) → Convidar os clientes → no DriveInter ou na tarefa, "Pôr no app" → o cliente
    abre, paga e manda o que falta → Pedidos mostra quem ainda deve.
 7. **Papéis.** Responsável e operador pedem, publicam, atendem, convidam e veem como o cliente; só o responsável muda a
-   marca e os pedidos que se repetem e vê o que é de pasta reservada; quem só consulta acompanha, sem agir. O cliente alcança
-   as empresas e as pastas dele.
+   marca e os pedidos que se repetem, vê o que é de pasta reservada e diz quem do cliente a vê; quem só consulta acompanha, sem
+   agir e sem o celular do cliente. O cliente alcança as empresas e as pastas dele.
 8. **Banco.** `partner_apps`, `partner_app_logos`, `partner_app_people`, `partner_app_asks`, `partner_app_ask_rules` e
    `partner_app_tickets` (migration `20261227040000_portal_contador_app_do_cliente.sql`). O documento continua sendo o do
    DriveInter: a publicação é um campo dele.
@@ -338,13 +351,15 @@ regra mudar; a data da conferência aparece na tela (`STARTERS_CHECKED_AT`).
 12. **Dashboards.** Contadores em cada aba e o cartão na Visão geral, com a mesma leitura das telas.
 13. **Indicadores.** Clientes que usam o app sobre o total, pedidos atrasados, solicitações para responder, documentos não
     vistos, guias a pagar. Para a Intercert, em Administração › Parceiros: quantos clientes e pessoas usam, sem nomes.
-14. **Auditoria.** Quem publicou, viu, pagou, respondeu, dispensou e devolveu fica no próprio documento ou pedido. A
-    Intercert vê só `partner.app_changed`, com autor e quantidade.
+14. **Auditoria.** Quem publicou, viu, pagou, respondeu, dispensou e devolveu fica no próprio documento ou pedido. Dar,
+    editar, reconvidar, encerrar e devolver acesso geram evento com autor. A Intercert vê só `partner.app_changed`, com autor
+    e quantidade.
 15. **Segurança.** É um terceiro público, com cookie próprio e restrito ao endereço do app: as guardas da equipe e do portal
     não o aceitam, e as dele não aceitam as delas. A cada pedido o servidor confere escritório, módulo, pessoa e empresas.
-    Do convite e do código, o banco guarda só a impressão digital; a tela de código responde igual para quem tem e para quem
-    não tem acesso. O lugar do arquivo é decidido no servidor. A prévia do escritório não grava nada. O nome da pasta
-    reservada não chega ao app.
+    Do convite e do código, o banco guarda só a impressão digital; a tela de código responde igual, e no mesmo tempo, para
+    quem tem e para quem não tem acesso. O lugar do arquivo é decidido no servidor. A prévia do escritório não grava nada nem
+    mostra mais do que quem a abriu alcança. O nome da pasta reservada, e o do que está nela, não chegam a quem não a vê. Os
+    limites (códigos, arquivos do dia, solicitações abertas) são contados dentro da gravação: pedidos simultâneos não passam.
 16. **Melhorias futuras.** Comunicado para todos os clientes; assinatura de documento; pagamento dentro do app; "usar em
     outro aparelho" por QR code; aviso pelo WhatsApp (ConnectInter); domínio próprio do escritório; lojas (X8); notas, DRE e
     situação fiscal no Início, quando o ERP e o MonitorInter existirem.
