@@ -19,7 +19,7 @@ import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
-import { APP_PATH } from "./app-parts";
+import { appHref } from "./app-path";
 import { ClientPicker } from "./client-picker";
 import { useRun, type PortalAction } from "./use-run";
 
@@ -77,7 +77,7 @@ function NewAskForm({ officeId, today, clients, folders, clientId, create, onClo
             title="Nenhum cliente tem acesso ao app"
             description="O pedido aparece no app do cliente. Primeiro, dê acesso a quem vai mandar os documentos."
             action={
-              <Link href={`${APP_PATH}?aba=acessos`} className={buttonVariants()}>
+              <Link href={appHref("acessos")} className={buttonVariants()}>
                 Dar acesso
               </Link>
             }
@@ -143,7 +143,7 @@ function NewAskForm({ officeId, today, clients, folders, clientId, create, onClo
           {left ? (
             <p className="text-sm text-muted">
               {left === 1 ? "1 cliente ainda não tem acesso ao app e não aparece aqui." : `${left} clientes ainda não têm acesso ao app e não aparecem aqui.`}{" "}
-              <Link href={`${APP_PATH}?aba=acessos`} className="text-brand-fg hover:underline">
+              <Link href={appHref("acessos")} className="text-brand-fg hover:underline">
                 Dar acesso
               </Link>
             </p>

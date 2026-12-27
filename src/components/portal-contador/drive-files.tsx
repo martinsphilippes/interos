@@ -1,11 +1,12 @@
 "use client";
 
 import * as React from "react";
-import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { useRouter } from "next/navigation";
 import { CheckCircle2, Download, FolderInput, History, MoreVertical, Pencil, RotateCcw, Send, Smartphone, Trash2, Undo2 } from "lucide-react";
 import { DRIVE_TRASH_DAYS, OFFICE_OWN, competenceOptions, opensInBrowser, type FolderOption } from "@/domain/partners/office-drive";
 import { brDate } from "@/domain/partners/office-tasks";
 import { formatBytes } from "@/domain/stored-files";
+import type { AppDocRow } from "@/server/accountant-portal/client-app-docs";
 import type { DriveClientOption, DriveRow, FilesOutcome } from "@/server/accountant-portal/drive";
 import type { ShareResult } from "@/server/accountant-portal/drive-actions";
 import { formatDateTime } from "@/lib/format";
@@ -19,47 +20,15 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSepara
 import { FormError } from "@/components/ui/form-error";
 import { FormField } from "@/components/ui/form-field";
 import { Input } from "@/components/ui/input";
-import { Pagination } from "@/components/ui/pagination";
-import { SearchInput } from "@/components/ui/search-input";
 import { Select } from "@/components/ui/select";
 import { toast } from "@/components/ui/toast";
-import { DocBadges } from "./app-parts";
+import { AccessBadge, DocBadges, WhatsAppLink } from "./app-parts";
 import { PublishDialog, type AppFilesAccess } from "./app-publish";
 import { ClientSelect } from "./client-select";
 import { ShareDialog, type ShareTarget } from "./drive-share";
 import { DRIVE_API, OWN_OPTION, fileHref } from "./drive-file";
 import { BulkBar, MarkAll, useMarked } from "./marked";
 import { useRun, type PortalAction } from "./use-run";
-
-/** Busca por nome do arquivo, cliente ou mês, na URL. */
-export function DriveSearch({ value }: { value: string }) {
-  const router = useRouter();
-  const pathname = usePathname();
-  const params = useSearchParams();
-  const search = (q: string) => {
-    const next = new URLSearchParams(params.toString());
-    if (q.trim()) next.set("q", q.trim());
-    else next.delete("q");
-    next.delete("pagina");
-    router.replace(`${pathname}?${next}`, { scroll: false });
-  };
-  return <SearchInput value={value} onChange={search} debounceMs={350} placeholder="Buscar arquivo ou cliente" aria-label="Buscar arquivo ou cliente" maxLength={100} />;
-}
-
-/** Páginas na URL. */
-export function UrlPagination({ page, pageSize, total }: { page: number; pageSize: number; total: number }) {
-  const router = useRouter();
-  const pathname = usePathname();
-  const params = useSearchParams();
-  if (total <= pageSize) return null;
-  const goTo = (next: number) => {
-    const query = new URLSearchParams(params.toString());
-    if (next > 1) query.set("pagina", String(next));
-    else query.delete("pagina");
-    router.push(`${pathname}?${query}`);
-  };
-  return <Pagination page={page} pageSize={pageSize} total={total} onPageChange={goTo} className="mt-3" />;
-}
 
 /** O que mudou e o que não deu, num aviso só. */
 function tell(outcome: FilesOutcome, done: string, undo?: () => void) {
@@ -71,7 +40,8 @@ function tell(outcome: FilesOutcome, done: string, undo?: () => void) {
 export interface DriveFileListProps {
   officeId: string;
   today: string;
-  rows: readonly DriveRow[];
+  /** No AppInter, cada arquivo diz também se alguém do cliente usa o app e como avisar quem não abriu. */
+  rows: readonly (DriveRow & Partial<AppDocRow>)[];
   clients: readonly DriveClientOption[];
   folders: readonly FolderOption[];
   /** Sem elas (quem só consulta), a lista abre e baixa. */
@@ -90,7 +60,7 @@ export function DriveFileList({ officeId, today, rows, clients, folders, change,
   const [editing, setEditing] = React.useState<Editing | null>(null);
   const [target, setTarget] = React.useState<ShareTarget | null>(null);
   const [publishing, setPublishing] = React.useState<readonly DriveRow[] | null>(null);
-  const takeOut = useRun(app?.unpublish, marked.clear);
+  const takeOut = useRun(app?.unpublish, marked.clear, toast.error);
   const [busy, start] = React.useTransition();
   const { selected } = marked;
   /** Do cliente, mandado pelo escritório. O que o próprio cliente mandou já está lá por natureza. */
@@ -134,10 +104,20 @@ export function DriveFileList({ officeId, today, rows, clients, folders, change,
                     {r.fromClient ? "Enviado pelo cliente" : "No app"}
                   </Badge>
                   <DocBadges file={r} today={today} />
+                  {r.access ? <AccessBadge access={r.access} /> : null}
                 </p>
               ) : null}
+              {r.tell && r.access !== "sem" ? (
+                <WhatsAppLink href={r.tell} label={`Avisar no WhatsApp sobre ${r.name}`} className="mt-2 sm:hidden">
+                  Avisar
+                </WhatsAppLink>
+              ) : null}
             </div>
-            {share ? (
+            {r.tell && r.access !== "sem" ? (
+              <WhatsAppLink href={r.tell} label={`Avisar no WhatsApp sobre ${r.name}`} className="max-sm:hidden">
+                Avisar
+              </WhatsAppLink>
+            ) : share && (!r.access || r.access === "sem") ? (
               <Button size="sm" variant="outline" className="max-sm:hidden" onClick={() => send([r])} aria-label={`Mandar ${r.name} para o cliente`}>
                 <Send /> Mandar
               </Button>
@@ -165,7 +145,7 @@ export function DriveFileList({ officeId, today, rows, clients, folders, change,
                   </DropdownMenuItem>
                 ) : null}
                 {canPublish(r) && r.app ? (
-                  <DropdownMenuItem onSelect={() => takeOut.run({ officeId, ids: [r.id] }, "Saiu do app do cliente")}>
+                  <DropdownMenuItem onSelect={() => takeOut.run({ officeId, ids: [r.id] }, null, (outcome) => tell(outcome, "Saiu do app do cliente"))}>
                     <Undo2 /> Tirar do app
                   </DropdownMenuItem>
                 ) : null}

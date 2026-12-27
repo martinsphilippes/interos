@@ -31,7 +31,8 @@ import { Select } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/toast";
 import { cn } from "@/lib/utils";
-import { APP_PATH, StatusBadge } from "./app-parts";
+import { StatusBadge } from "./app-parts";
+import { appHref } from "./app-path";
 import { ClientSelect } from "./client-select";
 import { fileHref, pickedFile, sendDriveFile } from "./drive-file";
 import { useRun, type PortalAction } from "./use-run";
@@ -475,7 +476,7 @@ function NewClientTicketForm({ officeId, today, clients, clientId, open, attach,
           <DialogDescription>Nenhum cliente tem acesso ao app. Primeiro, dê acesso a quem vai receber a mensagem.</DialogDescription>
         </DialogHeader>
         <DialogFooter>
-          <Link href={`${APP_PATH}?aba=acessos`} className={buttonVariants()}>
+          <Link href={appHref("acessos")} className={buttonVariants()}>
             Dar acesso
           </Link>
         </DialogFooter>
@@ -494,7 +495,7 @@ function NewClientTicketForm({ officeId, today, clients, clientId, open, attach,
       if (!r.ok) return setError(r.error);
       toast.success("Mensagem enviada. O cliente foi avisado.");
       onClose();
-      router.push(`${APP_PATH}?aba=solicitacoes&situacao=aguardando`);
+      router.push(appHref("solicitacoes", { situacao: "aguardando" }));
     });
   };
   return (

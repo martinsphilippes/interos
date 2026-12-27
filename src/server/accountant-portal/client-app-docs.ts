@@ -4,7 +4,6 @@ import { addMonths, monthOf } from "@/domain/partners/bank-calendar";
 import { appPath } from "@/domain/partners/client-app";
 import { DOC_VIEWS, contactFor, documentMessage, inDocView, type ClientAccess, type DocView } from "@/domain/partners/client-app-office";
 import { whatsappMessageHref, type DriveFile } from "@/domain/partners/office-drive";
-import { resolvePortalBaseUrl } from "../portal/service";
 import type { AppHome } from "./client-app";
 import { driveRows, outside, type DriveRow } from "./drive";
 import { fieldsOwn, getManyOwn, type PortalScope } from "./scope";
@@ -48,22 +47,21 @@ export async function listAppDocs(scope: PortalScope, home: AppHome, query: { vi
     shown.slice((page - 1) * DOCS_PAGE_SIZE, page * DOCS_PAGE_SIZE).map((f) => f.id),
   );
   return {
-    rows: await docRows(home, files),
+    rows: docRows(home, files),
     total: shown.length,
     page,
     counts: Object.fromEntries(DOC_VIEWS.map((v) => [v, found.filter((f) => inDocView(f, v, home.today)).length])) as Record<DocView, number>,
   };
 }
 
-async function docRows(home: AppHome, files: readonly DriveFile[]): Promise<AppDocRow[]> {
-  const base = await resolvePortalBaseUrl();
+function docRows(home: AppHome, files: readonly DriveFile[]): AppDocRow[] {
   const access = new Map(home.clients.map((c) => [c.id, c.access]));
   const records = new Map(home.records.map((c) => [c.id, c]));
   return driveRows(files, home).map((row, i) => {
     const f = files[i];
     const to = contactFor(home.people, f, records.get(f.clientId ?? ""));
-    const waiting = !f.fromClient && !f.app?.seenAt && home.app && base;
-    const url = waiting ? `${base}${appPath(home.app!.slug, `/documentos/${f.id}`)}` : "";
+    const waiting = !f.fromClient && !f.app?.seenAt && home.app && home.base;
+    const url = waiting ? `${home.base}${appPath(home.app!.slug, `/documentos/${f.id}`)}` : "";
     return {
       ...row,
       access: access.get(f.clientId ?? "") ?? "sem",

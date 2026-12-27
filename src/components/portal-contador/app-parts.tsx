@@ -8,8 +8,6 @@ import { Badge, type BadgeProps } from "@/components/ui/badge";
 import { buttonVariants } from "@/components/ui/button-variants";
 import { cn } from "@/lib/utils";
 
-export const APP_PATH = "/portal-contador/app";
-
 const TONES: Record<AppStatus["tone"], BadgeProps["variant"]> = { bom: "success", espera: "warning", atrasado: "danger", neutro: "outline" };
 
 export function StatusBadge({ status }: { status: AppStatus }) {

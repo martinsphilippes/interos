@@ -6,6 +6,7 @@ import { accessByClient, type ClientAccess } from "@/domain/partners/client-app-
 import type { AppTicket } from "@/domain/partners/client-app-tickets";
 import { plain, type TaxRegime } from "@/domain/partners/office-clients";
 import type { PartnerOffice } from "@/domain/partners/types";
+import { resolvePortalBaseUrl } from "../portal/service";
 import { getDriveHome, outside, type DriveClientOption, type DriveHome } from "./drive";
 import { fieldsOwn, listOwn, type PortalScope } from "./scope";
 
@@ -35,6 +36,8 @@ export interface AppClientOption extends DriveClientOption {
 
 export interface AppHome extends DriveHome {
   app: AppBrand | null;
+  /** Endereço do sistema, sem a barra do fim; vazio = não configurado. */
+  base: string;
   /** Só servidor. */
   people: PersonRecord[];
   clients: AppClientOption[];
@@ -59,11 +62,12 @@ async function attentionOf(scope: PortalScope, hidden: readonly string[], today:
 
 /** O que toda aba do AppInter usa. */
 export async function getAppHome(scope: PortalScope, office: Pick<PartnerOffice, "driveQuotaGb">): Promise<AppHome> {
-  const [drive, [app], people] = await Promise.all([getDriveHome(scope, office), listOwn<ClientApp>(COLLECTIONS.partnerApps, scope), peopleBy(scope, "ativo")]);
+  const [drive, [app], people, base] = await Promise.all([getDriveHome(scope, office), listOwn<ClientApp>(COLLECTIONS.partnerApps, scope), peopleBy(scope, "ativo"), resolvePortalBaseUrl()]);
   const access = accessByClient(people);
   const regimes = new Map(drive.records.map((c) => [c.id, c.taxRegime]));
   return {
     ...drive,
+    base: base ?? "",
     app: app ? { slug: app.id, name: app.name, color: app.color, whatsapp: app.whatsapp, logoVersion: app.logoVersion, locked: Boolean(app.invitedAt) } : null,
     people,
     clients: drive.clients.map((c) => ({ ...c, access: access.get(c.id) ?? "sem", taxRegime: regimes.get(c.id) })),

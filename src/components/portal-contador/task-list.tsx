@@ -11,28 +11,12 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Pagination } from "@/components/ui/pagination";
-import { SearchInput } from "@/components/ui/search-input";
 import { toast } from "@/components/ui/toast";
 import { BulkDialog, type BulkKind } from "./task-dialogs";
 import { TaskDrawer } from "./task-drawer";
 import type { TaskFilesAccess } from "./task-files";
 import { dueVariant } from "./task-views";
 import type { PortalAction } from "./use-run";
-
-/** Busca por tarefa ou cliente, na URL. */
-export function TaskSearch({ value }: { value: string }) {
-  const router = useRouter();
-  const pathname = usePathname();
-  const params = useSearchParams();
-  const search = (q: string) => {
-    const next = new URLSearchParams(params.toString());
-    if (q.trim()) next.set("q", q.trim());
-    else next.delete("q");
-    next.delete("pagina");
-    router.replace(`${pathname}?${next}`, { scroll: false });
-  };
-  return <SearchInput value={value} onChange={search} debounceMs={350} placeholder="Buscar tarefa ou cliente" aria-label="Buscar tarefa ou cliente" maxLength={100} className="sm:w-64" />;
-}
 
 export interface TaskListProps {
   officeId: string;

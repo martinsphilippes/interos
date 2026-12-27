@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { CalendarDays, ChevronLeft, ChevronRight, Folder, FolderOpen, Search, Send, Trash2, Users } from "lucide-react";
+import { CalendarDays, Folder, FolderOpen, Search, Send, Trash2, Users } from "lucide-react";
 import { canPortal, requirePortalScreen } from "@/server/auth/partner-session";
 import { scopeOf } from "@/server/accountant-portal/scope";
 import { publishFilesAction, unpublishFilesAction } from "@/server/accountant-portal/client-app-actions";
@@ -9,7 +9,6 @@ import { DRIVE_PAGE_SIZE, RECENT_MONTHS, driveMonth, getDriveHome, listDriveFile
 import { changeFilesAction, createShareAction, purgeTrashAction, removeFolderAction, revokeShareAction, saveFolderAction } from "@/server/accountant-portal/drive-actions";
 import { addMonths, isMonthKey, monthOf } from "@/domain/partners/bank-calendar";
 import { OFFICE_OWN, OFFICE_OWN_LABEL, askDocumentsHref, competenceOptions, isDepartment, isDriveCompetence } from "@/domain/partners/office-drive";
-import { monthLabel } from "@/domain/partners/office-tasks";
 import { formatBytes } from "@/domain/stored-files";
 import { formatNumber } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -21,11 +20,13 @@ import { PageHeader } from "@/components/ui/page-header";
 import { Progress } from "@/components/ui/progress";
 import { UrlSelect } from "@/components/ui/url-select";
 import { UrlClientSelect } from "@/components/portal-contador/client-select";
-import { DriveFileList, DriveSearch, DriveTrashList, UrlPagination } from "@/components/portal-contador/drive-files";
+import { DriveFileList, DriveTrashList } from "@/components/portal-contador/drive-files";
 import { DriveFoldersButton } from "@/components/portal-contador/drive-folders";
 import { DriveMonth } from "@/components/portal-contador/drive-month";
 import { ShareList } from "@/components/portal-contador/drive-share";
 import { DriveUploadButton } from "@/components/portal-contador/drive-upload";
+import { MonthNav, ViewNav } from "@/components/portal-contador/page-nav";
+import { UrlPagination, UrlSearch } from "@/components/portal-contador/url-nav";
 
 export const metadata: Metadata = { title: "Documentos" };
 
@@ -107,26 +108,23 @@ export default async function PortalContadorDocumentos({ searchParams }: { searc
           </>
         }
       />
-      <nav aria-label="Visão" className="mb-4 inline-flex max-w-full items-center gap-0.5 overflow-x-auto rounded-lg border border-border bg-surface-muted p-0.5 [scrollbar-width:none]">
-        {views.map((v) => (
-          <Link
-            key={v}
-            // Cada visão tem o próprio mês: a lista mostra todos, e "Por cliente", o que fechou.
-            href={href({ visao: v === "arquivos" ? undefined : v, mes: undefined, ...(v === "arquivos" ? {} : { cliente: undefined, q: undefined }) })}
-            aria-current={view === v ? "page" : undefined}
-            className={cn("whitespace-nowrap rounded-md px-3 py-2.5 text-[13px] font-medium transition-colors md:py-1.5", view === v ? "bg-brand text-white" : "text-muted hover:bg-surface-hover hover:text-foreground")}
-          >
-            {VIEW_LABELS[v]}
-          </Link>
-        ))}
-      </nav>
+      <ViewNav
+        className="mb-4"
+        views={views.map((v) => ({
+          key: v,
+          label: VIEW_LABELS[v],
+          active: view === v,
+          // Cada visão tem o próprio mês: a lista mostra todos, e "Por cliente", o que fechou.
+          href: href({ visao: v === "arquivos" ? undefined : v, mes: undefined, ...(v === "arquivos" ? {} : { cliente: undefined, q: undefined }) }),
+        }))}
+      />
       {used >= NEARLY_FULL ? <div className="mb-4">{space}</div> : null}
 
       {files ? (
         <>
           <div role="group" aria-label="Filtros" className="mb-4 grid grid-cols-2 gap-2 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1.2fr)_minmax(0,1fr)_minmax(0,1fr)]">
             <div className="col-span-2 lg:col-span-1">
-              <DriveSearch value={q} />
+              <UrlSearch value={q} label="Buscar arquivo ou cliente" />
             </div>
             <div className="col-span-2 lg:col-span-1">
               <UrlClientSelect param="cliente" clear={["pagina"]} clients={home.clients} extra={[{ id: "", name: "Todos os clientes" }, { id: OFFICE_OWN, name: OFFICE_OWN_LABEL }]} value={clientId ?? ""} label="Cliente" placeholder="Todos os clientes" />
@@ -185,15 +183,7 @@ export default async function PortalContadorDocumentos({ searchParams }: { searc
       {months ? (
         <>
           <div className="mb-4 flex flex-wrap items-center gap-3">
-            <nav aria-label="Mês" className="flex items-center gap-1">
-              <Link href={href({ mes: addMonths(competence!, -1) })} className={buttonVariants({ variant: "outline", size: "icon" })} aria-label={`Mês anterior: ${monthLabel(addMonths(competence!, -1))}`}>
-                <ChevronLeft />
-              </Link>
-              <span className="min-w-40 text-center text-sm font-semibold text-foreground first-letter:uppercase">{monthLabel(competence!)}</span>
-              <Link href={href({ mes: addMonths(competence!, 1) })} className={buttonVariants({ variant: "outline", size: "icon" })} aria-label={`Próximo mês: ${monthLabel(addMonths(competence!, 1))}`}>
-                <ChevronRight />
-              </Link>
-            </nav>
+            <MonthNav month={competence!} hrefOf={(mes) => href({ mes })} />
             <div className="w-full sm:w-auto">{folderSelect}</div>
           </div>
           {months.length ? (

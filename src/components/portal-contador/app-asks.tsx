@@ -21,7 +21,9 @@ import { FormError } from "@/components/ui/form-error";
 import { FormField } from "@/components/ui/form-field";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import { APP_PATH, AccessBadge, StatusBadge, WhatsAppLink } from "./app-parts";
+import { toast } from "@/components/ui/toast";
+import { AccessBadge, StatusBadge, WhatsAppLink } from "./app-parts";
+import { appHref } from "./app-path";
 import { DRIVE_API, fileHref } from "./drive-file";
 import { BulkBar, MarkAll, useMarked } from "./marked";
 import { useRun, type PortalAction } from "./use-run";
@@ -55,7 +57,7 @@ export function AskList({ officeId, today, rows, opened, actions }: AskListProps
   const open = rows.filter(isOpen);
   const marked = useMarked(open);
   const { selected } = marked;
-  const received = useRun(actions?.change, marked.clear);
+  const received = useRun(actions?.change, marked.clear, toast.error);
   const close = () => {
     setOpenId(null);
     if (!params.has("pedido")) return;
@@ -100,7 +102,6 @@ export function AskList({ officeId, today, rows, opened, actions }: AskListProps
           </li>
         ))}
       </ul>
-      <FormError message={received.error} />
       <BulkBar label="Pedidos marcados" count={selected.length} onClear={marked.clear}>
         <Button size="sm" loading={received.pending} onClick={() => received.run({ officeId, ids: selected.map((a) => a.id), change: { kind: "receber_fora" } }, outcomeText("Recebido por fora do app", (n) => `${n} pedidos recebidos por fora do app`))}>
           <Check /> Recebi por fora
@@ -238,7 +239,7 @@ function AskDetail({ officeId, today, ask, actions, onClose }: { officeId: strin
             {open && ask.access !== "usa" ? (
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-surface-muted px-3 py-2 text-sm text-muted">
                 <span className="min-w-0 flex-1 basis-48">{ask.access === "sem" ? "Ninguém deste cliente tem acesso ao app: o pedido não será lido." : "O cliente foi convidado, mas ainda não entrou. Cobre pelo WhatsApp."}</span>
-                <Link href={`${APP_PATH}?aba=acessos&q=${encodeURIComponent(ask.clientName)}`} className={buttonVariants({ size: "sm", variant: "outline" })}>
+                <Link href={appHref("acessos", { q: ask.clientName })} className={buttonVariants({ size: "sm", variant: "outline" })}>
                   Ver acesso
                 </Link>
               </div>
@@ -312,7 +313,8 @@ function AskDetail({ officeId, today, ask, actions, onClose }: { officeId: strin
         )}
       </DrawerBody>
       {actions || ask.chase ? (
-        <DrawerFooter className="flex-wrap">
+        // Em aberto são até cinco botões, do mais usado ao menos: no celular, em duas colunas.
+        <DrawerFooter className={mode === "ver" && open ? "grid grid-cols-2 sm:flex sm:flex-row-reverse sm:flex-wrap sm:justify-start" : "flex-wrap"}>
           {mode !== "ver" ? (
             <>
               <Button type="button" variant="outline" disabled={pending} onClick={back}>
@@ -324,28 +326,28 @@ function AskDetail({ officeId, today, ask, actions, onClose }: { officeId: strin
             </>
           ) : open ? (
             <>
-              {actions && !ask.repeats && !ask.sent && !ask.answer ? (
-                <Button type="button" variant="ghost" disabled={pending} onClick={() => setDoomed(true)}>
-                  <Trash2 /> Excluir
-                </Button>
+              {ask.chase ? (
+                <WhatsAppLink href={ask.chase} size="md" primary className="max-sm:col-span-2">
+                  Cobrar no WhatsApp
+                </WhatsAppLink>
               ) : null}
               {actions ? (
                 <>
-                  <Button type="button" variant="ghost" disabled={pending} onClick={() => go("alterar")}>
-                    <Pencil /> Alterar
+                  <Button type="button" variant="outline" loading={pending} onClick={() => apply({ kind: "receber_fora" }, "Recebido por fora do app", onClose)}>
+                    <Check /> Recebi por fora
                   </Button>
                   <Button type="button" variant="outline" disabled={pending} onClick={() => go("dispensar")}>
                     <Ban /> Dispensar
                   </Button>
-                  <Button type="button" variant="outline" loading={pending} onClick={() => apply({ kind: "receber_fora" }, "Recebido por fora do app", onClose)}>
-                    <Check /> Recebi por fora
+                  <Button type="button" variant="ghost" disabled={pending} onClick={() => go("alterar")}>
+                    <Pencil /> Alterar
                   </Button>
+                  {!ask.repeats && !ask.sent && !ask.answer ? (
+                    <Button type="button" variant="ghost" disabled={pending} onClick={() => setDoomed(true)}>
+                      <Trash2 /> Excluir
+                    </Button>
+                  ) : null}
                 </>
-              ) : null}
-              {ask.chase ? (
-                <WhatsAppLink href={ask.chase} size="md" primary>
-                  Cobrar no WhatsApp
-                </WhatsAppLink>
               ) : null}
             </>
           ) : actions ? (

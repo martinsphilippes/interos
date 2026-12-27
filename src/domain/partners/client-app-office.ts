@@ -3,7 +3,7 @@
  * do WhatsApp, para alcançar quem ainda não entrou ou não abriu o que foi mandado. Puro.
  */
 import { dateKey } from "@/lib/format";
-import { isToPay, payDueText, paymentState, seesFolder, shortDay, type AppPerson } from "./client-app";
+import { isToPay, payDueText, paymentState, seesFolder, shortDay, type AppAccessState, type AppPerson } from "./client-app";
 import { askDueText, askName, askState, type AppAsk, type AskState } from "./client-app-asks";
 import { fileTitle } from "./client-app-digest";
 import { addDays, isBusinessDay } from "./bank-calendar";
@@ -99,6 +99,22 @@ export interface AppStatus {
   tone: "bom" | "espera" | "atrasado" | "neutro";
 }
 const dayOf = (at: string, today: string) => shortDay(dateKey(new Date(at)), today);
+
+/** Em que pé está o acesso de uma pessoa, com a data que importa. */
+export function personStatus(p: { state: AppAccessState; invitedAt?: string; lastAccessAt?: string; endedAt?: string }, today: string): AppStatus {
+  switch (p.state) {
+    case "usa":
+      return { text: p.lastAccessAt ? `Entrou em ${dayOf(p.lastAccessAt, today)}` : "Usa o app", tone: "bom" };
+    case "convidado":
+      return { text: p.invitedAt ? `Convite de ${dayOf(p.invitedAt, today)}` : "Convite enviado", tone: "neutro" };
+    case "convite_vencido":
+      return { text: "Convite vencido", tone: "espera" };
+    case "sem_convite":
+      return { text: "Falta convidar", tone: "espera" };
+    case "encerrado":
+      return { text: p.endedAt ? `Encerrado em ${dayOf(p.endedAt, today)}` : "Encerrado", tone: "neutro" };
+  }
+}
 
 // ---------------------------------------------------------------------------
 // Pedidos

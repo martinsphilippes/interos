@@ -7,7 +7,6 @@ import { ASK_GROUPS, askGroup, askMessage, contactFor, sortAsks, type AskGroup, 
 import { tagsInUse, type TaxRegime } from "@/domain/partners/office-clients";
 import { folderLabel, whatsappMessageHref, type DriveFile, type DriveLogEntry } from "@/domain/partners/office-drive";
 import { audienceOf, nextOccurrences } from "@/domain/partners/office-tasks";
-import { resolvePortalBaseUrl } from "../portal/service";
 import type { AppHome } from "./client-app";
 import { outside } from "./drive";
 import { getManyOwn, getOwn, listOwn, type PortalScope } from "./scope";
@@ -70,10 +69,7 @@ export interface AskPage {
 }
 
 async function rowsOf(scope: PortalScope, home: AppHome, asks: readonly AppAsk[]): Promise<AskRow[]> {
-  const [found, base] = await Promise.all([
-    getManyOwn<DriveFile>(COLLECTIONS.partnerFiles, scope, asks.flatMap((a) => a.fileIds)),
-    resolvePortalBaseUrl(),
-  ]);
+  const found = await getManyOwn<DriveFile>(COLLECTIONS.partnerFiles, scope, asks.flatMap((a) => a.fileIds));
   const files = new Map(found.filter((f) => f.status === "ativo" && !home.hidden.includes(f.folder)).map((f) => [f.id, f]));
   const clients = new Map(home.clients.map((c) => [c.id, c]));
   const records = new Map(home.records.map((c) => [c.id, c]));
@@ -101,7 +97,7 @@ async function rowsOf(scope: PortalScope, home: AppHome, asks: readonly AppAsk[]
       sent: a.fileIds.length,
       repeats: Boolean(a.ruleId),
       log: a.log,
-      chase: a.status === "aberto" && home.app && base ? whatsappMessageHref(to.phone, askMessage({ appName: home.app.name, personName: to.name, url: `${base}${appPath(home.app.slug, `/enviar/${a.id}`)}`, today: home.today }, a)) : undefined,
+      chase: a.status === "aberto" && home.app && home.base ? whatsappMessageHref(to.phone, askMessage({ appName: home.app.name, personName: to.name, url: `${home.base}${appPath(home.app.slug, `/enviar/${a.id}`)}`, today: home.today }, a)) : undefined,
     };
   });
 }

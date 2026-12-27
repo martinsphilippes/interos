@@ -19,6 +19,7 @@ import { FormField } from "@/components/ui/form-field";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
+import { toast } from "@/components/ui/toast";
 import { AudienceFields, DueFields, dueFor, enteringText, optionsOf } from "./rule-fields";
 import { useRun, type PortalAction } from "./use-run";
 
@@ -40,8 +41,8 @@ function syncText({ created, updated, removed }: AskSync): string {
 export function AskRules({ officeId, today, data, folders, actions }: { officeId: string; today: string; data: AskRuleSettings; folders: readonly FolderOption[]; actions: AskRuleActions }) {
   const [editing, setEditing] = React.useState<AskRuleView | "novo" | null>(null);
   const [doomed, setDoomed] = React.useState<AskRuleView | null>(null);
-  const toggle = useRun(actions.setActive, () => undefined);
-  const erase = useRun(actions.remove, () => undefined);
+  const toggle = useRun(actions.setActive, () => undefined, toast.error);
+  const erase = useRun(actions.remove, () => undefined, toast.error);
   return (
     <div className="flex flex-col gap-5">
       {data.starters.length ? <Starters key={data.starters.map((s) => s.key).join()} officeId={officeId} starters={data.starters} add={actions.addStarters} /> : null}
@@ -54,7 +55,6 @@ export function AskRules({ officeId, today, data, folders, actions }: { officeId
             <Plus /> Novo pedido
           </Button>
         </div>
-        <FormError message={toggle.error ?? erase.error} />
         {data.rules.length ? (
           <ul className="flex flex-col divide-y divide-border rounded-lg border border-border bg-surface">
             {data.rules.map((r) => (

@@ -18,7 +18,7 @@ import { FormError } from "@/components/ui/form-error";
 import { FormField } from "@/components/ui/form-field";
 import { Input } from "@/components/ui/input";
 import { toast } from "@/components/ui/toast";
-import { APP_PATH } from "./app-parts";
+import { appHref } from "./app-path";
 import { fileHref } from "./drive-file";
 import type { PortalAction } from "./use-run";
 
@@ -150,7 +150,7 @@ export function ReachNote({ reach, nameOf }: { reach: PublishResult["reach"]; na
     <p role="status" className="text-sm text-muted">
       {text}{" "}
       {reach.missing.length ? (
-        <Link href={`${APP_PATH}?aba=acessos`} className="text-brand-fg hover:underline">
+        <Link href={appHref("acessos")} className="text-brand-fg hover:underline">
           Dar acesso
         </Link>
       ) : null}
@@ -245,7 +245,7 @@ function PublishForm({ officeId, today, targets, publish, onClose }: { officeId:
         </DialogBody>
         <DialogFooter>
           {result.reach.missing.length ? (
-            <Link href={`${APP_PATH}?aba=acessos`} className={buttonVariants({ variant: "outline" })}>
+            <Link href={appHref("acessos")} className={buttonVariants({ variant: "outline" })}>
               Dar acesso
             </Link>
           ) : null}

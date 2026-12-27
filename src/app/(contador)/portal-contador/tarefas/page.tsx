@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { AlertTriangle, Ban, CalendarClock, CalendarDays, CheckCircle2, ChevronLeft, ChevronRight, ListChecks, ListTodo, Repeat, Search, UserRound, X } from "lucide-react";
+import { AlertTriangle, Ban, CalendarClock, CalendarDays, CheckCircle2, ListChecks, ListTodo, Repeat, Search, UserRound, X } from "lucide-react";
 import { canPortal, requirePortalScreen } from "@/server/auth/partner-session";
 import { scopeOf } from "@/server/accountant-portal/scope";
 import { TASKS_PAGE_SIZE, getTaskBoard } from "@/server/accountant-portal/tasks";
@@ -8,11 +8,10 @@ import { changeTasksAction, createTaskAction, setClientOwnersAction } from "@/se
 import { publishFilesAction } from "@/server/accountant-portal/client-app-actions";
 import { hasApp } from "@/server/accountant-portal/client-app";
 import { changeFilesAction, createShareAction } from "@/server/accountant-portal/drive-actions";
-import { addMonths, isDayKey, isMonthKey, monthOf } from "@/domain/partners/bank-calendar";
+import { isDayKey, isMonthKey, monthOf } from "@/domain/partners/bank-calendar";
 import { OFFICE_DEPARTMENTS, OFFICE_DEPARTMENT_LABELS } from "@/domain/partners/office-clients";
-import { NO_ONE, TASK_SITUATIONS, TASK_SITUATION_LABELS, brDate, monthLabel, onTimePct, type TaskSituation } from "@/domain/partners/office-tasks";
+import { NO_ONE, TASK_SITUATIONS, TASK_SITUATION_LABELS, brDate, onTimePct, type TaskSituation } from "@/domain/partners/office-tasks";
 import { dateKey, formatNumber } from "@/lib/format";
-import { cn } from "@/lib/utils";
 import { PageContainer } from "@/components/layout/page-container";
 import { PageHeader } from "@/components/ui/page-header";
 import { Button } from "@/components/ui/button";
@@ -23,9 +22,11 @@ import { StatCard } from "@/components/ui/stat-card";
 import { UrlSelect } from "@/components/ui/url-select";
 import type { Tone } from "@/components/ui/tone";
 import { FilterChips } from "@/components/portal-contador/filter-chips";
+import { MonthNav, ViewNav } from "@/components/portal-contador/page-nav";
 import { NewTaskButton } from "@/components/portal-contador/task-dialogs";
-import { TaskList, TaskSearch } from "@/components/portal-contador/task-list";
+import { TaskList } from "@/components/portal-contador/task-list";
 import { TaskCalendar, TeamBoard } from "@/components/portal-contador/task-views";
+import { UrlSearch } from "@/components/portal-contador/url-nav";
 
 export const metadata: Metadata = { title: "Tarefas" };
 
@@ -128,36 +129,15 @@ export default async function PortalContadorTarefas({ searchParams }: { searchPa
       ) : (
         <>
           <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-            <nav aria-label="Mês" className="flex items-center gap-1">
-              <Button asChild variant="outline" size="icon">
-                <Link href={href({ mes: addMonths(month, -1), dia: undefined })} aria-label={`Mês anterior: ${monthLabel(addMonths(month, -1))}`}>
-                  <ChevronLeft />
-                </Link>
-              </Button>
-              <span className="min-w-40 text-center text-sm font-semibold text-foreground first-letter:uppercase">{monthLabel(month)}</span>
-              <Button asChild variant="outline" size="icon">
-                <Link href={href({ mes: addMonths(month, 1), dia: undefined })} aria-label={`Próximo mês: ${monthLabel(addMonths(month, 1))}`}>
-                  <ChevronRight />
-                </Link>
-              </Button>
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+              <MonthNav month={month} hrefOf={(mes) => href({ mes: mes === thisMonth ? undefined : mes, dia: undefined })} />
               {month !== thisMonth ? (
-                <Link href={href({ mes: undefined, dia: undefined })} className="ml-2 text-sm text-brand-fg hover:underline">
+                <Link href={href({ mes: undefined, dia: undefined })} className="text-sm text-brand-fg hover:underline">
                   Voltar ao mês atual
                 </Link>
               ) : null}
-            </nav>
-            <nav aria-label="Visão" className="inline-flex items-center gap-0.5 rounded-lg border border-border bg-surface-muted p-0.5">
-              {views.map((v) => (
-                <Link
-                  key={v}
-                  href={href({ visao: v === "lista" ? undefined : v, dia: undefined })}
-                  aria-current={view === v ? "page" : undefined}
-                  className={cn("rounded-md px-3 py-1.5 text-[13px] font-medium transition-colors", view === v ? "bg-brand text-white" : "text-muted hover:bg-surface-hover hover:text-foreground")}
-                >
-                  {VIEW_LABELS[v]}
-                </Link>
-              ))}
-            </nav>
+            </div>
+            <ViewNav views={views.map((v) => ({ key: v, label: VIEW_LABELS[v], active: view === v, href: href({ visao: v === "lista" ? undefined : v, dia: undefined }) }))} />
           </div>
 
           {view !== "equipe" ? (
@@ -189,7 +169,7 @@ export default async function PortalContadorTarefas({ searchParams }: { searchPa
 
           <div role="group" aria-label="Filtros" className="mb-4 grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:items-center">
             <div className="col-span-2">
-              <TaskSearch value={q} />
+              <UrlSearch value={q} label="Buscar tarefa ou cliente" className="sm:w-64" />
             </div>
             {view !== "equipe" ? (
               <UrlSelect

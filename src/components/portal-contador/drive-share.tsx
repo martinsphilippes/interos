@@ -16,7 +16,7 @@ import { FormError } from "@/components/ui/form-error";
 import { FormField } from "@/components/ui/form-field";
 import { Select } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
-import { toast } from "@/components/ui/toast";
+import { copyText } from "./copy-text";
 import { useRun, type PortalAction } from "./use-run";
 
 /** Arquivos que vão num link. */
@@ -67,15 +67,6 @@ function ShareForm({ officeId, target, create, onClose }: { officeId: string; ta
       }
     });
   };
-  const copy = async (text: string, message: string) => {
-    try {
-      await navigator.clipboard.writeText(text);
-      toast.success(message);
-    } catch {
-      toast.error("O navegador não deixou copiar. Selecione o texto e copie.");
-    }
-  };
-
   if (result) {
     return (
       <>
@@ -88,10 +79,10 @@ function ShareForm({ officeId, target, create, onClose }: { officeId: string; ta
             <Textarea id="ds-message" readOnly value={result.message} rows={Math.min(14, result.message.split("\n").length + 2)} onFocus={(e) => e.target.select()} />
           </FormField>
           <div className="mt-3 flex flex-wrap gap-2">
-            <Button size="sm" variant="outline" onClick={() => copy(result.message, "Mensagem copiada")}>
+            <Button size="sm" variant="outline" onClick={() => void copyText(result.message, "Mensagem copiada")}>
               <Copy /> Copiar mensagem
             </Button>
-            <Button size="sm" variant="outline" onClick={() => copy(result.url, "Endereço copiado")}>
+            <Button size="sm" variant="outline" onClick={() => void copyText(result.url, "Endereço copiado")}>
               <Link2 /> Copiar só o endereço
             </Button>
             <Button asChild size="sm" variant="outline">
