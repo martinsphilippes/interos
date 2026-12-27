@@ -3,7 +3,8 @@
  * diz sempre com quem está a bola: com o escritório ou com o cliente. É o que o grupo de WhatsApp não faz. Puro.
  */
 import type { BaseEntity } from "../types";
-import { daysBetween } from "./bank-calendar";
+import { addBusinessDays, daysBetween } from "./bank-calendar";
+import { shortDay } from "./client-app";
 import type { OfficeDepartment } from "./office-clients";
 
 export const TICKET_KINDS = ["guia", "certidao", "funcionario", "nota", "empresa", "duvida"] as const;
@@ -88,6 +89,10 @@ export function subjectFrom(kind: TicketKind, text: string): string {
   const cut = sentence.slice(0, MAX_TICKET_SUBJECT - 1);
   return `${cut.slice(0, cut.lastIndexOf(" ") > 40 ? cut.lastIndexOf(" ") : undefined)}…`;
 }
+
+/** O que escreve quem pede de novo a guia vencida. Já vem completo, com a data: tocar em "Enviar" basta. */
+export const renewalText = (title: string, dueDate: string, today: string): string =>
+  `Guia atualizada: ${title}. Venceu em ${shortDay(dueDate, today)} e quero pagar em ${shortDay(addBusinessDays(today, 1), today)}.`;
 
 export function messageProblem(text: string, files: number): string | null {
   if (!text.trim() && !files) return "Escreva a mensagem.";

@@ -363,3 +363,5 @@ export function payDueText(due: string, today: string): string {
 /** Guia não paga continua entre as "para pagar" por este tempo; depois fica só em Documentos. */
 export const UNPAID_DAYS = 45;
 export const isToPay = (p: AppPublication | undefined, today: string): boolean => Boolean(p?.dueDate && !p.paidAt && p.dueDate >= addDays(today, -UNPAID_DAYS));
+/** Guia do escritório que continua no app sem pagar: é a que uma nova pode substituir. */
+export const isOpenGuide = (f: Pick<DriveFile, "status" | "inApp" | "fromClient" | "app">): boolean => f.status === "ativo" && Boolean(f.inApp && f.app?.dueDate && !f.app.paidAt) && !f.fromClient;

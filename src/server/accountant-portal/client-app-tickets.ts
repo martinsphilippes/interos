@@ -1,5 +1,6 @@
 /** Portal do Contador — AppInter: solicitações dos clientes, do lado do escritório (seção 8.5). */
 import { COLLECTIONS } from "@/domain/types";
+import { isOpenGuide } from "@/domain/partners/client-app";
 import { ticketView, ticketHolder, TICKET_VIEWS, type ClientAccess, type TicketView } from "@/domain/partners/client-app-office";
 import { sortTickets, type AppTicket, type TicketKind } from "@/domain/partners/client-app-tickets";
 import type { OfficeDepartment } from "@/domain/partners/office-clients";
@@ -91,7 +92,8 @@ export interface TicketDetail extends TicketRow {
   access: ClientAccess;
   /** Responsável escolhido nela; vazio = quem cuida do departamento no cliente. */
   assigneeId?: string;
-  about?: { id: string; name: string; available: boolean };
+  /** `guide`: é uma guia que continua no app sem pagar; a resposta pode trocá-la pela nova, guardada no mesmo lugar. */
+  about?: { id: string; name: string; available: boolean; guide?: { dueDate: string; folder: string; competence: string | null } };
   task?: { id: string; title: string; status: OfficeTaskStatus; dueMonth: string };
   closedAt?: string;
   closedByName?: string;
@@ -109,11 +111,12 @@ export async function getOfficeTicket(scope: PortalScope, home: AppHome, id: str
     activePeople(scope),
   ]);
   const usable = new Set(found.filter((f) => f.status === "ativo" && !home.hidden.includes(f.folder)).map((f) => f.id));
+  const guide = found.find((f) => f.id === t.aboutFileId && usable.has(f.id) && isOpenGuide(f));
   return {
     ...rowOf(home, new Set(people.map((p) => p.id)), t),
     access: home.clients.find((c) => c.id === t.clientId)?.access ?? "sem",
     assigneeId: t.assigneeId,
-    about: t.aboutFileId ? { id: t.aboutFileId, name: t.aboutFileName ?? "Documento", available: usable.has(t.aboutFileId) } : undefined,
+    about: t.aboutFileId ? { id: t.aboutFileId, name: t.aboutFileName ?? "Documento", available: usable.has(t.aboutFileId), guide: guide && { dueDate: guide.app!.dueDate!, folder: guide.folder, competence: guide.competence } } : undefined,
     task: task ? { id: task.id, title: task.title, status: task.status, dueMonth: task.dueMonth } : undefined,
     closedAt: t.closedAt,
     closedByName: t.closedByName,

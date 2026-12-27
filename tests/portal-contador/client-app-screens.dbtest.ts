@@ -683,6 +683,30 @@ describe("ações do escritório", () => {
     expect((await office.changeClientTicketAction({ officeId: w.id, id, change: { kind: "concluir" } })).ok).toBe(true);
     await settle();
   });
+
+  it("do pedido da guia atualizada à guia nova: o escritório vê qual trocar e o cliente fica só com a que vale", async () => {
+    const w = await world();
+    const joana = await member(w, { email: "joana@padaria.example", clientIds: [w.padaria] });
+    const antiga = await published(w, { name: "DAS 11-2026.pdf", competence: "2026-11" }, { dueDate: "2026-12-04", amount: 901.33 }, days(-10));
+    const ctx = await enter(w, joana);
+    const opened = await app.openTicketAction(w.slug, { clientId: w.padaria, kind: "guia", text: "Guia atualizada: DAS 11-2026.", fileIds: [], aboutFileId: antiga });
+    const id = opened.ok ? opened.data.id : "";
+    await settle();
+    signIn(w, w.bruno);
+    const about = async () => (await getOfficeTicket(scope(w, "operador"), await home(w, "operador"), id))?.about;
+    expect(await about()).toEqual({ id: antiga, name: "DAS 11-2026.pdf", available: true, guide: { dueDate: "2026-12-04", folder: "fiscal", competence: "2026-11" } });
+
+    const nova = await driveFile(w, { name: "DAS atualizado.pdf" });
+    const reply = { officeId: w.id, id, text: "Segue a guia nova.", fileIds: [nova], replaces: true, close: true };
+    expect(await office.replyClientTicketAction({ ...reply, guides: [{ id: nova, amount: 912.5 }] })).toEqual({ ok: false, error: "Informe o vencimento da guia." });
+    expect(await office.replyClientTicketAction({ ...reply, guides: [{ id: nova, dueDate: "2026-12-15", amount: 912.5 }] })).toEqual({ ok: true, data: null });
+    await settle();
+    expect((await getHome(ctx)).toPay).toMatchObject([{ id: nova, pay: { dueDate: "2026-12-15" } }]);
+    expect(await getDocument(ctx, antiga)).toBeNull();
+    // A conversa continua dizendo de que guia se falava, sem oferecer a troca de novo.
+    expect(await about()).toEqual({ id: antiga, name: "DAS 11-2026.pdf", available: true, guide: undefined });
+    expect(outside.mails.map((m) => m.subject)).toEqual(["Concluída: Guia atualizada: DAS 11-2026"]);
+  });
 });
 
 it("cada leitura do app só alcança a pessoa da sessão: pedidos de outra empresa não entram", async () => {

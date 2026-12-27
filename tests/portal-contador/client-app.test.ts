@@ -10,6 +10,7 @@ import {
   contactDraft,
   contrast,
   inviteMessage,
+  isOpenGuide,
   isToPay,
   logoProblem,
   payDueText,
@@ -37,7 +38,7 @@ import {
   type AppAsk,
   type AskRule,
 } from "@/domain/partners/client-app-asks";
-import { MAX_TICKET_MESSAGES, closeTicket, reopenTicket, sortTickets, subjectFrom, ticketState, withMessage, type AppTicket } from "@/domain/partners/client-app-tickets";
+import { MAX_TICKET_MESSAGES, closeTicket, renewalText, reopenTicket, sortTickets, subjectFrom, ticketState, withMessage, type AppTicket } from "@/domain/partners/client-app-tickets";
 import type { OfficeClient } from "@/domain/partners/office-clients";
 import { changeFile, paymentProblem, type DriveFile } from "@/domain/partners/office-drive";
 
@@ -205,6 +206,12 @@ describe("o que aparece no app", () => {
     expect([payDueText("2026-12-10", TODAY), payDueText("2026-12-11", TODAY), payDueText("2026-12-20", TODAY), payDueText("2026-12-09", TODAY), payDueText("2026-12-01", TODAY), payDueText("2027-09-30", TODAY)]).toEqual(["Vence hoje", "Vence amanhã", "Vence em 20/12", "Venceu ontem", "Venceu em 01/12", "Vence em 30/09/2027"]);
     expect(isToPay({ at: AT, byName: "", dueDate: "2026-11-20" }, TODAY)).toBe(true);
     expect(isToPay({ at: AT, byName: "", dueDate: "2026-10-01" }, TODAY)).toBe(false);
+    // Só dá para trocar por outra a guia do escritório que segue no app sem pagar, por mais velha que seja.
+    const app = { at: AT, byName: "Ana", dueDate: "2026-10-01" };
+    const guide: Parameters<typeof isOpenGuide>[0] = { status: "ativo", inApp: true, app };
+    const others: Partial<typeof guide>[] = [{ app: { ...app, paidAt: AT } }, { app: { ...app, dueDate: undefined } }, { inApp: undefined }, { status: "lixeira" }, { fromClient: true }];
+    expect(isOpenGuide(guide)).toBe(true);
+    for (const other of others) expect(isOpenGuide({ ...guide, ...other })).toBe(false);
   });
 });
 
@@ -373,6 +380,14 @@ describe("solicitações", () => {
     const long = subjectFrom("duvida", "palavra ".repeat(40));
     expect(long.length).toBeLessThanOrEqual(80);
     expect(long.endsWith("palavra…")).toBe(true);
+  });
+
+  it("pedir a guia atualizada já vem escrito, com o próximo dia útil", () => {
+    const text = renewalText("DAS 11.2026", "2026-12-21", "2026-12-23");
+    expect(text).toBe("Guia atualizada: DAS 11.2026. Venceu em 21/12 e quero pagar em 24/12.");
+    expect(subjectFrom("guia", text)).toBe("Guia atualizada: DAS 11.2026");
+    // Sexta: o próximo dia em que dá para pagar é a segunda.
+    expect(renewalText("DAS", "2026-12-17", "2026-12-18")).toContain("quero pagar em 21/12.");
   });
 
   it("quem espera há mais tempo vem primeiro", () => {

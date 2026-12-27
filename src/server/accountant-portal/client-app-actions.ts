@@ -194,9 +194,10 @@ export async function addStarterAsksAction(input: unknown): Promise<ActionResult
 // Documentos no app
 // ---------------------------------------------------------------------------
 
+const publishItem = z.object({ id, dueDate: day.optional(), amount: z.number().positive().max(1e9).optional(), payCode: text(600).optional() });
 const publishSchema = z.object({
   items: z
-    .array(z.object({ id, dueDate: day.optional(), amount: z.number().positive().max(1e9).optional(), payCode: text(600).optional() }))
+    .array(publishItem)
     .min(1, "Escolha ao menos um arquivo")
     .max(DRIVE_MAX_SELECTION, `Escolha no máximo ${DRIVE_MAX_SELECTION} arquivos por vez`),
 });
@@ -241,7 +242,7 @@ export async function unpublishFilesAction(input: unknown): Promise<ActionResult
 // Solicitações
 // ---------------------------------------------------------------------------
 
-const messageSchema = z.object({ text: text(MAX_TICKET_TEXT), fileIds: z.array(id).max(MAX_TICKET_FILES, `No máximo ${MAX_TICKET_FILES} arquivos por mensagem`).default([]) });
+const messageSchema = z.object({ text: text(MAX_TICKET_TEXT), fileIds: z.array(id).max(MAX_TICKET_FILES, `No máximo ${MAX_TICKET_FILES} arquivos por mensagem`).default([]), guides: z.array(publishItem).max(MAX_TICKET_FILES).optional() });
 
 /** O escritório começa a conversa. */
 export async function openClientTicketAction(input: unknown): Promise<ActionResult<{ id: string }>> {
@@ -258,12 +259,12 @@ export async function openClientTicketAction(input: unknown): Promise<ActionResu
   }
 }
 
-/** Responde ao cliente; com `close`, responde e conclui. */
+/** Responde ao cliente; com `close`, responde e conclui; com `replaces`, a guia nova toma o lugar da vencida no app. */
 export async function replyClientTicketAction(input: unknown): Promise<ActionResult<null>> {
   try {
     const { officeId } = officeOf.parse(input);
     const ctx = await requirePortalPermission("contador.app.atender", { officeId });
-    const data = messageSchema.extend({ id, close: z.boolean().optional() }).parse(input);
+    const data = messageSchema.extend({ id, close: z.boolean().optional(), replaces: z.boolean().optional() }).parse(input);
     const ticket = await replyTicket(ctx.office.id, data.id, data, authorOf(ctx));
     later("a resposta não foi avisada", async () => {
       await settleTicket(ctx.office.id, ticket.id);

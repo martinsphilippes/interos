@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { appPath } from "@/domain/partners/client-app";
-import { TICKET_KINDS, type TicketKind } from "@/domain/partners/client-app-tickets";
+import { TICKET_KINDS, renewalText, type TicketKind } from "@/domain/partners/client-app-tickets";
+import { dateKey } from "@/lib/format";
 import { requireAppPage } from "@/server/auth/app-session";
 import { getDocument } from "@/server/client-app/data";
 import { NewTicket } from "@/components/client-app/tickets";
@@ -26,7 +27,7 @@ export default async function AppNewTicketPage({ params, searchParams }: { param
           clients={ctx.clients.map((c) => ({ id: c.id, name: c.tradeName }))}
           kind={kind}
           about={doc ? { id: doc.id, name: doc.title, clientId: doc.clientId } : undefined}
-          text={late && doc ? `Preciso de uma nova via de ${doc.title}, que venceu em ${doc.pay!.dueDate.slice(8, 10)}/${doc.pay!.dueDate.slice(5, 7)}. Quero pagar em: ` : undefined}
+          text={late ? renewalText(doc!.title, doc!.pay!.dueDate, dateKey(new Date())) : undefined}
         />
       )}
     </>

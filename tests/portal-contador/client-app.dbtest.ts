@@ -608,6 +608,44 @@ describe("solicitações", () => {
     expect((await fileOf(alheio)).inApp).toBeUndefined();
   });
 
+  it("a guia nova na resposta entra em Para pagar no lugar da vencida; a paga continua", async () => {
+    const w = await world();
+    const joana = await member(w, { email: "joana@padaria.example", clientIds: [w.padaria] });
+    const late = async (name: string) => {
+      const id = await driveFile(w, { name });
+      await publishFiles(w.id, [{ id, dueDate: "2026-12-04", amount: 901.33 }], w.ana, FULL, days(-20));
+      const ticket = await openTicket(w.id, { clientId: w.padaria, kind: "guia", text: `Guia atualizada: ${name}`, fileIds: [], aboutFile: { id, name } }, client(joana), NOW);
+      return { id, ticketId: ticket.id };
+    };
+    const [vencida, paga, mantida] = [await late("DAS.pdf"), await late("DARF.pdf"), await late("FGTS.pdf")];
+    const info = { dueDate: "2026-12-18", amount: 40.42, payCode: "84890000000-2 40420162201-5 80605190429-2 58603411122-0" };
+
+    const nova = await driveFile(w, { name: "DAS novo.pdf" });
+    const refused = replyTicket(w.id, vencida.ticketId, { text: "", fileIds: [nova], guides: [{ id: nova, ...info, payCode: "123" }], replaces: true }, office(w.bruno), NOW);
+    await expect(refused).rejects.toThrow("não confere");
+    expect(await fileOf(vencida.id)).toMatchObject({ inApp: true });
+    // O cliente não tira do app o que é do escritório.
+    const foto = await driveFile(w, { name: "Comprovante.pdf", fromClient: true, inApp: true, uploadedById: joana.id, app: { at: NOW.toISOString(), byName: "Joana Prado" } });
+    await replyTicket(w.id, vencida.ticketId, { text: "E aí?", fileIds: [foto], guides: [{ id: foto, ...info }], replaces: true }, client(joana), NOW);
+    expect(await fileOf(vencida.id)).toMatchObject({ inApp: true });
+    expect((await fileOf(foto)).app?.dueDate).toBeUndefined();
+
+    await replyTicket(w.id, vencida.ticketId, { text: "Segue", fileIds: [nova], guides: [{ id: nova, ...info }], replaces: true, close: true }, office(w.bruno), minutes(1));
+    expect(await fileOf(nova)).toMatchObject({ inApp: true, ticketId: vencida.ticketId, app: { ...info, payCode: "848900000002404201622015806051904292586034111220", byName: "Bruno" } });
+    const out = await fileOf(vencida.id);
+    expect([out.status, out.inApp, out.app, out.log.at(-1)?.text]).toEqual(["ativo", undefined, undefined, "Tirou do app do cliente"]);
+
+    // Entre o escritório abrir a conversa e responder, o cliente marcou como paga: a prova do pagamento não some.
+    await markPaid(w.id, paga.id, true, joana, NOW);
+    const [outra, recibo] = [await driveFile(w, { name: "DARF novo.pdf" }), await driveFile(w, { name: "Como pagar.pdf" })];
+    await replyTicket(w.id, paga.ticketId, { text: "Segue", fileIds: [outra], guides: [{ id: outra, ...info }], replaces: true }, office(w.bruno), minutes(1));
+    expect(await fileOf(paga.id)).toMatchObject({ inApp: true, app: { paidByName: "Joana Prado" } });
+    // Sem pedir a troca, a antiga fica; e o anexo que não é guia entra só como documento.
+    await replyTicket(w.id, mantida.ticketId, { text: "Dá para pagar no banco.", fileIds: [recibo] }, office(w.bruno), minutes(1));
+    expect(await fileOf(mantida.id)).toMatchObject({ inApp: true });
+    expect((await fileOf(recibo)).app).toEqual({ at: minutes(1).toISOString(), byName: "Bruno" });
+  });
+
   it("trocar de departamento troca quem cuida; vira tarefa uma vez só", async () => {
     const w = await world();
     const joana = await member(w, { email: "joana@padaria.example", clientIds: [w.padaria] });

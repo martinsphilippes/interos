@@ -5,10 +5,11 @@ import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { CheckCheck, CircleUserRound, ListPlus, ListTodo, MessageCirclePlus, Paperclip, RotateCcw, SendHorizontal, X } from "lucide-react";
 import { addBusinessDays, monthOf } from "@/domain/partners/bank-calendar";
+import { payDueText } from "@/domain/partners/client-app";
 import { ticketStatus } from "@/domain/partners/client-app-office";
 import { MAX_TICKET_FILES, MAX_TICKET_SUBJECT, MAX_TICKET_TEXT, TICKET_KINDS, TICKET_KIND_DEFS, type TicketKind } from "@/domain/partners/client-app-tickets";
 import { OFFICE_DEPARTMENTS, OFFICE_DEPARTMENT_LABELS, type OfficeDepartment } from "@/domain/partners/office-clients";
-import { DRIVE_ACCEPT, driveFileProblem } from "@/domain/partners/office-drive";
+import { DRIVE_ACCEPT, driveFileProblem, type PaymentInfo } from "@/domain/partners/office-drive";
 import { TASK_STATUS_LABELS } from "@/domain/partners/office-tasks";
 import type { AppClientOption } from "@/server/accountant-portal/client-app";
 import type { TicketDetail, TicketRow } from "@/server/accountant-portal/client-app-tickets";
@@ -20,6 +21,7 @@ import { Avatar } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { buttonVariants } from "@/components/ui/button-variants";
+import { Checkbox } from "@/components/ui/checkbox";
 import { DateInput } from "@/components/ui/date-input";
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Drawer, DrawerBody, DrawerContent, DrawerDescription, DrawerFooter, DrawerHeader, DrawerTitle } from "@/components/ui/drawer";
@@ -33,8 +35,9 @@ import { toast } from "@/components/ui/toast";
 import { cn } from "@/lib/utils";
 import { StatusBadge, focusPanel } from "./app-parts";
 import { appHref } from "./app-path";
+import { GuideFields, NO_GUIDE, guideInfo, isReadable, readGuideDraft, readGuideDrafts, type GuideDraft } from "./app-publish";
 import { ClientSelect } from "./client-select";
-import { fileHref, pickedFile, sendDriveFile } from "./drive-file";
+import { fileHref, pickedFile, sendDriveFile, type FilePlace } from "./drive-file";
 import { useRun, type PortalAction } from "./use-run";
 
 export interface TicketActions {
@@ -142,41 +145,76 @@ export function TicketList({ officeId, today, rows, people, ticket, actions }: T
 // Anexos
 // ---------------------------------------------------------------------------
 
+/** Arquivo escolhido e, se for uma guia, o vencimento, o valor e o código dela. */
+interface Attachment {
+  file: File;
+  guide: GuideDraft;
+}
+interface SentAttachments {
+  fileIds: string[];
+  guides: ({ id: string } & PaymentInfo)[];
+}
+
 /** Anexos de uma mensagem: só vão para o DriveInter quando a mensagem é mandada, para nada ficar solto na pasta do cliente. */
-function useAttachments(officeId: string) {
-  const [files, setFiles] = React.useState<readonly File[]>([]);
+function useAttachments(officeId: string, today: string) {
+  const [items, setItems] = React.useState<readonly Attachment[]>([]);
+  const [asked, setAsked] = React.useState(false);
   const [problem, setProblem] = React.useState<string | null>(null);
   const [sending, setSending] = React.useState<string | null>(null);
   /** O que já subiu numa tentativa que falhou no meio não sobe de novo. */
   const stored = React.useRef(new Map<File, string>());
   useLeaveGuard(sending !== null);
+  const setGuide = (file: File, guide: GuideDraft) => setItems((list) => list.map((i) => (i.file === file ? { file, guide } : i)));
+  const wrong = asked ? items.filter((i) => "error" in guideInfo(i.guide)).length : 0;
   return {
-    files,
-    problem,
+    items,
+    /** Já tentou mandar: o que falta na guia aparece no campo. */
+    asked,
+    /** Para mostrar perto do botão de mandar: com vários anexos, a guia errada pode estar fora da tela. */
+    problem: problem ?? (wrong ? (wrong === 1 ? "Confira a guia." : `Confira ${wrong} guias.`) : null),
     sending,
+    reading: items.some((i) => i.guide.from === "lendo"),
+    hasGuide: items.some((i) => i.guide.on),
+    setGuide,
     add: (picked: readonly File[]) => {
       const list = picked.map(pickedFile);
       const bad = list.find((f) => driveFileProblem(f));
-      const room = MAX_TICKET_FILES - files.length;
-      setFiles((current) => [...current, ...list.filter((f) => !driveFileProblem(f)).slice(0, room)]);
+      const room = MAX_TICKET_FILES - items.length;
+      const fresh = list
+        .filter((f) => !driveFileProblem(f))
+        .slice(0, room)
+        .map((file): Attachment => ({ file, guide: isReadable({ mimeType: file.type, size: file.size }) ? { ...NO_GUIDE, from: "lendo" } : NO_GUIDE }));
+      setItems((current) => [...current, ...fresh]);
       setProblem(bad ? `${bad.name}: ${driveFileProblem(bad)}` : list.length > room ? `No máximo ${MAX_TICKET_FILES} arquivos por mensagem.` : null);
+      void readGuideDrafts(
+        fresh.filter((i) => i.guide.from),
+        (i) => readGuideDraft(() => i.file.arrayBuffer(), today),
+        (i, guide) => setGuide(i.file, guide),
+      );
     },
-    drop: (file: File) => setFiles((current) => current.filter((f) => f !== file)),
+    drop: (file: File) => setItems((current) => current.filter((i) => i.file !== file)),
     clear: () => {
-      setFiles([]);
+      setItems([]);
+      setAsked(false);
       setProblem(null);
       stored.current.clear();
     },
-    /** Guarda no DriveInter e devolve os ids; null = um deles falhou (o motivo fica em `problem`). */
-    send: async (place: { clientId: string; folder: string; competence: string }): Promise<string[] | null> => {
+    /** Guarda no DriveInter; null = falta acertar uma guia, ou um arquivo falhou (o motivo fica em `problem`). */
+    send: async (place: FilePlace): Promise<SentAttachments | null> => {
+      setAsked(true);
       setProblem(null);
+      const checked = items.map((i) => ({ file: i.file, guide: guideInfo(i.guide) }));
+      if (checked.some((c) => "error" in c.guide)) return null;
       try {
-        for (const file of files) {
+        for (const { file } of items) {
           if (stored.current.has(file)) continue;
           setSending(file.name);
           stored.current.set(file, (await sendDriveFile(officeId, file, place)).id);
         }
-        return files.map((f) => stored.current.get(f)!);
+        return {
+          fileIds: items.map((i) => stored.current.get(i.file)!),
+          guides: checked.flatMap(({ file, guide }) => ("info" in guide && guide.info.dueDate ? [{ id: stored.current.get(file)!, ...guide.info }] : [])),
+        };
       } catch (error) {
         setProblem(error instanceof TransferError ? error.message : "Não foi possível ler um dos arquivos. Ele pode ter sido movido ou alterado.");
         return null;
@@ -187,23 +225,34 @@ function useAttachments(officeId: string) {
   };
 }
 
-function Attachments({ box, disabled }: { box: ReturnType<typeof useAttachments>; disabled?: boolean }) {
+/** `kind` guia: o anexo que o sistema não reconheceu pode ser marcado como guia; nos outros assuntos, só os reconhecidos. */
+function Attachments({ box, kind, disabled }: { box: ReturnType<typeof useAttachments>; kind: TicketKind; disabled?: boolean }) {
   return (
     <div className="flex flex-col gap-2">
-      {box.files.length ? (
+      {box.items.length ? (
         <ul className="flex flex-wrap gap-1.5" aria-label="Anexos">
-          {box.files.map((f, i) => (
-            <li key={`${f.name}${i}`} className="inline-flex max-w-full items-center gap-1 rounded-full border border-border bg-surface-muted pl-3 text-sm text-foreground">
-              <span className="truncate">{f.name}</span>
-              <button type="button" className="flex size-9 shrink-0 items-center justify-center rounded-full text-muted hover:text-foreground md:size-7" disabled={disabled} onClick={() => box.drop(f)} aria-label={`Tirar ${f.name}`}>
-                <X className="size-4" />
-              </button>
-            </li>
-          ))}
+          {box.items.map(({ file, guide }, i) => {
+            const info = guideInfo(guide);
+            const asGuide = guide.on || Boolean(guide.from) || kind === "guia";
+            return (
+              <li key={`${file.name}${i}`} className={cn("flex min-w-0 max-w-full flex-col items-start gap-1.5", asGuide && "basis-full")}>
+                <span className="inline-flex max-w-full items-center gap-1 rounded-full border border-border bg-surface-muted pl-3 text-sm text-foreground">
+                  <span className="truncate">{file.name}</span>
+                  <button type="button" className="flex size-9 shrink-0 items-center justify-center rounded-full text-muted hover:text-foreground md:size-7" disabled={disabled} onClick={() => box.drop(file)} aria-label={`Tirar ${file.name}`}>
+                    <X className="size-4" />
+                  </button>
+                </span>
+                {asGuide ? (
+                  <div className="w-full">
+                    <GuideFields name={file.name} value={guide} disabled={disabled} error={box.asked && "error" in info ? info.error : undefined} onChange={(next) => box.setGuide(file, next)} />
+                  </div>
+                ) : null}
+              </li>
+            );
+          })}
         </ul>
       ) : null}
-      {box.files.length < MAX_TICKET_FILES ? <FileDropZone onFiles={box.add} disabled={disabled} label="Anexar" accept={DRIVE_ACCEPT} hint="Vai para a pasta do cliente e aparece no app dele." className="p-2" /> : null}
-      <FormError message={box.problem} />
+      {box.items.length < MAX_TICKET_FILES ? <FileDropZone onFiles={box.add} disabled={disabled} label="Anexar" accept={DRIVE_ACCEPT} hint={box.items.length ? null : "Vai para a pasta do cliente e aparece no app dele."} className="p-2" /> : null}
     </div>
   );
 }
@@ -216,12 +265,15 @@ function TicketThread({ officeId, today, ticket, people, actions, onClose }: { o
   const router = useRouter();
   const [text, setText] = React.useState("");
   const [tasking, setTasking] = React.useState(false);
-  const box = useAttachments(officeId);
+  const [replaces, setReplaces] = React.useState(true);
+  const box = useAttachments(officeId, today);
   const { error, setError, pending, run } = useRun(actions?.change, () => undefined);
   const [replying, start] = React.useTransition();
   const closed = ticket.view === "concluidas";
   const busy = pending || replying;
-  const writing = Boolean(text.trim() || box.files.length);
+  const writing = Boolean(text.trim() || box.items.length);
+  /** Guia de que o cliente falou, ainda no app: a do anexo pode ficar no lugar dela. */
+  const old = box.hasGuide ? ticket.about?.guide : undefined;
   const names = new Map(people.map((p) => [p.id, p.name]));
   const { id, unread } = ticket;
 
@@ -236,9 +288,9 @@ function TicketThread({ officeId, today, ticket, people, actions, onClose }: { o
     if (!actions || !writing) return;
     setError(null);
     start(async () => {
-      const fileIds = await box.send({ clientId: ticket.clientId, folder: ticket.department, competence: monthOf(today) });
-      if (!fileIds) return;
-      const r = await actions.reply({ officeId, id, text, fileIds, close });
+      const sent = await box.send({ clientId: ticket.clientId, folder: old?.folder ?? ticket.department, competence: old ? old.competence : monthOf(today) });
+      if (!sent) return;
+      const r = await actions.reply({ officeId, id, text, ...sent, close, replaces: Boolean(old && replaces) });
       if (!r.ok) return setError(r.error);
       setText("");
       box.clear();
@@ -313,9 +365,13 @@ function TicketThread({ officeId, today, ticket, people, actions, onClose }: { o
               send(false);
             }}
           >
-            <Textarea value={text} onChange={(e) => setText(e.target.value)} rows={3} maxLength={MAX_TICKET_TEXT} disabled={busy} aria-label="Resposta ao cliente" placeholder={closed ? "Escrever reabre a solicitação" : "Escreva a resposta"} />
-            {actions.attach ? <Attachments box={box} disabled={busy} /> : null}
-            <FormError message={error} />
+            {/* Com uma guia no anexo, o formulário passa da tela do celular: rolam os campos, e os botões ficam à vista. */}
+            <div className="-m-1 flex max-h-[42dvh] flex-col gap-2 overflow-y-auto p-1 sm:max-h-[60dvh]">
+              <Textarea value={text} onChange={(e) => setText(e.target.value)} rows={3} maxLength={MAX_TICKET_TEXT} disabled={busy} aria-label="Resposta ao cliente" placeholder={closed ? "Escrever reabre a solicitação" : "Escreva a resposta"} className="shrink-0" />
+              {actions.attach ? <Attachments box={box} kind={ticket.kind} disabled={busy} /> : null}
+              {old ? <Checkbox checked={replaces} disabled={busy} onCheckedChange={(on) => setReplaces(on === true)} label="Tirar a guia antiga do app" description={`${ticket.about!.name}, que ${payDueText(old.dueDate, today).toLowerCase()}. O cliente fica só com a nova.`} /> : null}
+            </div>
+            <FormError message={error ?? box.problem} />
             <div className="flex flex-wrap items-center justify-end gap-2">
               {box.sending ? (
                 <span role="status" className="mr-auto min-w-0 truncate text-sm text-muted">
@@ -327,7 +383,7 @@ function TicketThread({ officeId, today, ticket, people, actions, onClose }: { o
                   <RotateCcw /> Reabrir
                 </Button>
               ) : writing ? (
-                <Button type="button" variant="outline" disabled={busy} onClick={() => send(true)}>
+                <Button type="button" variant="outline" disabled={busy || box.reading} onClick={() => send(true)}>
                   <CheckCheck /> Responder e concluir
                 </Button>
               ) : (
@@ -335,7 +391,7 @@ function TicketThread({ officeId, today, ticket, people, actions, onClose }: { o
                   <CheckCheck /> Concluir
                 </Button>
               )}
-              <Button type="submit" loading={replying} disabled={!writing || pending}>
+              <Button type="submit" loading={replying} disabled={!writing || pending || box.reading}>
                 <SendHorizontal /> Responder
               </Button>
             </div>
@@ -352,7 +408,7 @@ function TicketThread({ officeId, today, ticket, people, actions, onClose }: { o
 }
 
 const FileLink = ({ id, name }: { id: string; name: string }) => (
-  <a href={fileHref(id)} target="_blank" rel="noreferrer" className="inline-flex max-w-full items-center gap-1.5 break-all font-medium text-brand-fg hover:underline">
+  <a href={fileHref(id)} target="_blank" rel="noreferrer" className="inline-flex max-w-full items-center gap-1.5 font-medium text-brand-fg [overflow-wrap:anywhere] hover:underline">
     <Paperclip className="size-3.5 shrink-0" aria-hidden /> {name}
   </a>
 );
@@ -466,7 +522,7 @@ function NewClientTicketForm({ officeId, today, clients, clientId, open, attach,
   const [asked, setAsked] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);
   const [pending, start] = React.useTransition();
-  const box = useAttachments(officeId);
+  const box = useAttachments(officeId, today);
   const set = (patch: Partial<typeof f>) => setF((x) => ({ ...x, ...patch }));
   if (!reachable.length)
     return (
@@ -487,11 +543,11 @@ function NewClientTicketForm({ officeId, today, clients, clientId, open, attach,
     setAsked(true);
     setError(null);
     if (!f.client) return setError("Escolha o cliente.");
-    if (!f.text.trim() && !box.files.length) return setError("Escreva a mensagem.");
+    if (!f.text.trim() && !box.items.length) return setError("Escreva a mensagem.");
     start(async () => {
-      const fileIds = await box.send({ clientId: f.client, folder: TICKET_KIND_DEFS[f.kind].department, competence: monthOf(today) });
-      if (!fileIds) return;
-      const r = await open({ officeId, clientId: f.client, kind: f.kind, subject: f.subject, text: f.text, fileIds });
+      const sent = await box.send({ clientId: f.client, folder: TICKET_KIND_DEFS[f.kind].department, competence: monthOf(today) });
+      if (!sent) return;
+      const r = await open({ officeId, clientId: f.client, kind: f.kind, subject: f.subject, text: f.text, ...sent });
       if (!r.ok) return setError(r.error);
       toast.success("Mensagem enviada. O cliente foi avisado.");
       onClose();
@@ -518,8 +574,8 @@ function NewClientTicketForm({ officeId, today, clients, clientId, open, attach,
           <Textarea id="nk-text" value={f.text} onChange={(e) => set({ text: e.target.value })} rows={4} maxLength={MAX_TICKET_TEXT} />
         </FormField>
         <div className="flex flex-col gap-2 sm:col-span-2">
-          {attach ? <Attachments box={box} disabled={pending} /> : null}
-          <FormError message={error} />
+          {attach ? <Attachments box={box} kind={f.kind} disabled={pending} /> : null}
+          <FormError message={error ?? box.problem} />
         </div>
       </DialogBody>
       <DialogFooter className="sm:items-center">
@@ -531,7 +587,7 @@ function NewClientTicketForm({ officeId, today, clients, clientId, open, attach,
         <Button type="button" variant="outline" onClick={onClose}>
           Cancelar
         </Button>
-        <Button type="submit" loading={pending}>
+        <Button type="submit" loading={pending} disabled={box.reading}>
           <SendHorizontal /> Enviar
         </Button>
       </DialogFooter>

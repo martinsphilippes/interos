@@ -4,6 +4,7 @@ import "server-only";
  * portal) ou que a pessoa vê a solicitação (no app).
  */
 import { COLLECTIONS } from "@/domain/types";
+import { isOpenGuide } from "@/domain/partners/client-app";
 import {
   MAX_OPEN_TICKETS,
   MAX_TICKET_SUBJECT,
@@ -26,6 +27,7 @@ import { BusinessError } from "../auth/error-classes";
 import { ORG_ID, col, getById, newId, orgQuery, stripUndefined, txGetOwn } from "../db";
 import { docdb, type Transaction } from "../docdb";
 import { lockDrive, lockFiles, writeFile, type DriveAccess } from "./drive";
+import type { PublishItem } from "./client-app-files";
 import { activeOfficePerson } from "./office-people";
 import type { PartnerActor } from "./service";
 import { createTask, type NewTaskInput } from "./tasks";
@@ -43,31 +45,50 @@ export interface TicketAuthor {
   access: DriveAccess;
 }
 
-export interface NewTicket {
+export interface MessageInput {
+  text: string;
+  fileIds: readonly string[];
+  /** Guias entre os anexos do escritório: o cliente as vê em "Para pagar", com vencimento, código e lembrete. */
+  guides?: readonly PublishItem[];
+  /** A guia de que se falava sai do app: a nova está nos anexos. */
+  replaces?: boolean;
+}
+
+export interface NewTicket extends Omit<MessageInput, "replaces"> {
   clientId: string;
   kind: TicketKind;
   /** Vazio: sai do texto. */
   subject?: string;
-  text: string;
-  fileIds: readonly string[];
   aboutFile?: Pick<DriveFile, "id" | "name">;
 }
 
 /** Os anexos da mensagem, conferidos e ligados à solicitação. O que o escritório anexa passa a aparecer no app. */
-async function attach(tx: Transaction, officeId: string, ticket: Pick<AppTicket, "id" | "clientId">, fileIds: readonly string[], author: TicketAuthor, now: Date): Promise<{ files: TicketMessage["files"]; write: () => void }> {
-  const ids = [...new Set(fileIds)];
+async function attach(tx: Transaction, officeId: string, ticket: Pick<AppTicket, "id" | "clientId" | "aboutFileId">, input: MessageInput, author: TicketAuthor, now: Date): Promise<{ files: TicketMessage["files"]; write: () => void }> {
+  const ids = [...new Set(input.fileIds)];
   if (!ids.length) return { files: undefined, write: () => undefined };
   const at = now.toISOString();
+  const byOffice = author.side === "escritorio";
+  const guides = new Map((byOffice ? (input.guides ?? []) : []).map(({ id, ...info }) => [id, info]));
+  const oldId = byOffice && input.replaces && ticket.aboutFileId && !ids.includes(ticket.aboutFileId) ? ticket.aboutFileId : null;
   const drive = await lockDrive(tx, officeId);
   const ctx = { at, today: dateKey(now), byName: author.actor.name, folders: drive.folders, clientName: () => "Cliente" };
-  const files = (await lockFiles(tx, drive, ids, author.side === "cliente" ? { restricted: true } : author.access)).map((f) => {
-    const own = f?.status === "ativo" && f.clientId === ticket.clientId && (author.side === "escritorio" || f.uploadedById === author.actor.id);
+  const locked = await lockFiles(tx, drive, oldId ? [...ids, oldId] : ids, byOffice ? author.access : { restricted: true });
+  const files = locked.slice(0, ids.length).map((f) => {
+    const own = f?.status === "ativo" && f.clientId === ticket.clientId && (byOffice || f.uploadedById === author.actor.id);
     if (!own) throw new BusinessError("Um dos anexos não está mais disponível. Anexe de novo.");
-    const shown = changeFile(f, { kind: "publicar", dueDate: f.app?.dueDate, amount: f.app?.amount, payCode: f.app?.payCode }, ctx);
+    const shown = changeFile(f, { kind: "publicar", ...(guides.get(f.id) ?? { dueDate: f.app?.dueDate, amount: f.app?.amount, payCode: f.app?.payCode }) }, ctx);
     if ("error" in shown) throw new BusinessError(shown.error);
     return { ...shown.file, ticketId: shown.file.ticketId ?? ticket.id };
   });
-  return { files: files.map((f) => ({ id: f.id, name: f.name })), write: () => files.forEach((f) => writeFile(tx, f, at)) };
+  const old = locked[ids.length];
+  const out = old && isOpenGuide(old) ? changeFile(old, { kind: "despublicar" }, ctx) : null;
+  return {
+    files: files.map((f) => ({ id: f.id, name: f.name })),
+    write: () => {
+      for (const f of files) writeFile(tx, f, at);
+      if (out && "file" in out) writeFile(tx, out.file, at);
+    },
+  };
 }
 
 const save = (tx: Transaction, { id, ...data }: AppTicket, at: string) => tx.set(ticketRef(id), stripUndefined({ ...data, updatedAt: at }));
@@ -109,7 +130,7 @@ export async function openTicket(officeId: string, input: NewTicket, author: Tic
       updatedAt: at,
       createdBy: author.actor.id,
     };
-    const { files, write } = await attach(tx, officeId, base, input.fileIds, author, now);
+    const { files, write } = await attach(tx, officeId, base, input, author, now);
     const r = withMessage(base, messageOf(author, input.text, files, at));
     if ("error" in r) throw new BusinessError(r.error);
     write();
@@ -126,11 +147,11 @@ async function lockTicket(tx: Transaction, officeId: string, id: string): Promis
 }
 
 /** Responde. Com `close`, responde e conclui. */
-export async function replyTicket(officeId: string, id: string, input: { text: string; fileIds: readonly string[]; close?: boolean }, author: TicketAuthor, now: Date = new Date()): Promise<AppTicket> {
+export async function replyTicket(officeId: string, id: string, input: MessageInput & { close?: boolean }, author: TicketAuthor, now: Date = new Date()): Promise<AppTicket> {
   const at = now.toISOString();
   return docdb.runTransaction(async (tx) => {
     const ticket = await lockTicket(tx, officeId, id);
-    const { files, write } = await attach(tx, officeId, ticket, input.fileIds, author, now);
+    const { files, write } = await attach(tx, officeId, ticket, input, author, now);
     const r = withMessage(ticket, messageOf(author, input.text, files, at), input.close);
     if ("error" in r) throw new BusinessError(r.error);
     // Quem responde primeiro passa a cuidar, se ninguém cuidava.

@@ -28,7 +28,7 @@ export interface NewTicketProps {
   /** Vindo de um documento ("pedir guia atualizada"). */
   about?: { id: string; name: string; clientId: string };
   kind?: TicketKind;
-  /** Texto de partida, quando o assunto já se sabe. */
+  /** Texto pronto, quando já se sabe o que a pessoa quer. */
   text?: string;
 }
 
@@ -106,7 +106,7 @@ export function NewTicket({ slug, clients, about, kind: first, text: draft = "" 
           O que você precisa?
         </Label>
         <p id={`${ids}h`} className="text-base text-muted">
-          {def.hint}
+          {draft ? "Já está pronto para enviar. Mude a data se for pagar em outro dia." : def.hint}
         </p>
         <Textarea id={`${ids}t`} aria-describedby={`${ids}h`} value={text} maxLength={MAX_TICKET_TEXT} onChange={(e) => setText(e.target.value)} disabled={pending} className="min-h-36 rounded-xl bg-surface text-base" />
       </div>

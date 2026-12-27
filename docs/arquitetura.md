@@ -1361,6 +1361,8 @@ Especificação em `docs/portal-contador/05-modulos-de-trabalho.md`, 8.5. É o a
 - **Documento no app** = o mesmo `partner_files`, com `inApp` (para o índice) e `app` (vencimento, valor, código, visto e
   pago). Quem muda isso é `changeFile` (`office-drive.ts`): na lixeira ou em outro cliente, sai do app. Vencimento, valor e
   código são lidos do PDF no navegador (`pay-code.ts` confere os dígitos; código errado seria imposto pago errado).
+  A resposta a uma solicitação usa o mesmo caminho: `replyTicket` publica o anexo com os dados da guia (`guides`) e tira do
+  app a que venceu (`replaces`), tudo na mesma transação.
 - **Envio do cliente**: rotas em `/app/<endereço>/arquivos` (e não em `/api`, porque é onde o cookie vale), sobre o mesmo
   envio em partes do DriveInter. O destino é decidido em `http.ts`, nunca pelo navegador. Arquivo repetido só é reconhecido
   se já aparece para a pessoa: responder "já temos" entregaria o arquivo a quem só sabe o hash.

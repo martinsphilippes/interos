@@ -311,7 +311,9 @@ regra mudar; a data da conferência aparece na tela (`STARTERS_CHECKED_AT`).
    convite e o código antigos param); o mesmo contato em várias empresas (um convite só); cliente inativado ou acesso
    encerrado (vale no próximo toque, some dos avisos e retira os pedidos que se repetem sem resposta); arquivo que o
    escritório já tem e não mandou (o cliente envia o dele e não fica sabendo do outro); internet que cai no envio (retoma);
-   guia vencida ("Pedir guia atualizada"); cliente sem ninguém no app (a tela diz de quem é preciso cuidar por fora);
+   guia vencida ("Pedir guia atualizada" já vem escrito, com o próximo dia útil; o PDF anexado à resposta é lido como guia,
+   entra em "Para pagar" e a vencida sai do app junto, salvo se o cliente já a marcou como paga); cliente sem ninguém no app
+   (a tela diz de quem é preciso cuidar por fora);
    sessão da equipe e do cliente no mesmo navegador (não se misturam).
 6. **Fluxo.** Ajustes (nome, cor e logo) → Convidar os clientes → no DriveInter ou na tarefa, "Pôr no app" → o cliente
    abre, paga e manda o que falta → Pedidos mostra quem ainda deve.
