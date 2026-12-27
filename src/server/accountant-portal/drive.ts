@@ -55,6 +55,8 @@ export interface DriveHome {
   own: DriveFolder[];
   /** Só servidor: pastas que esta pessoa não vê, para as consultas. */
   hidden: string[];
+  /** Só servidor: o cadastro dos clientes, para as telas que usam mais do que nome e documento. */
+  records: OfficeClient[];
   usage: DriveUsage;
 }
 
@@ -72,13 +74,15 @@ export async function getDriveHome(scope: PortalScope, office: Pick<PartnerOffic
     folders: folderOptions(own, restricted),
     own,
     hidden,
+    records: clients,
     usage: { usedBytes: drive?.usedBytes ?? 0, files: drive?.files ?? 0, quota: driveQuota(driveStorage(), office.driveQuotaGb) },
   };
 }
 
 type Where = NonNullable<Parameters<typeof listOwn>[2]>;
 
-const outside = (hidden: readonly string[]): Where => hidden.map((id) => ["folder", "!=", id]);
+/** Tira da consulta as pastas que a pessoa não vê. */
+export const outside = (hidden: readonly string[]): Where => hidden.map((id) => ["folder", "!=", id]);
 
 /** Pastas que esta pessoa não vê, para as leituras fora da tela do DriveInter. */
 async function hiddenOf(scope: PortalScope): Promise<string[]> {
@@ -102,7 +106,7 @@ export interface DriveRow extends DrivePlace {
   purgeOn?: string;
 }
 
-function rowsOf(files: readonly DriveFile[], home: Pick<DriveHome, "clients" | "own">): DriveRow[] {
+export function driveRows(files: readonly DriveFile[], home: Pick<DriveHome, "clients" | "own">): DriveRow[] {
   const names = new Map(home.clients.map((c) => [c.id, c.name]));
   return files.map((f) => {
     const clientName = f.clientId ? (names.get(f.clientId) ?? "Cliente") : OFFICE_OWN_LABEL;
@@ -157,7 +161,7 @@ async function pageOf(scope: PortalScope, home: DriveHome, queries: Where[], by:
   const ids = [...at.keys()].sort((a, b) => at.get(b)!.localeCompare(at.get(a)!) || a.localeCompare(b)).slice(0, MAX_LISTED);
   const current = Math.min(Math.max(1, Math.trunc(page)), Math.max(1, Math.ceil(ids.length / DRIVE_PAGE_SIZE)));
   const files = await getManyOwn<DriveFile>(COLLECTIONS.partnerFiles, scope, ids.slice((current - 1) * DRIVE_PAGE_SIZE, current * DRIVE_PAGE_SIZE));
-  return { rows: rowsOf(files, home), total: ids.length, page: current, capped: at.size > MAX_LISTED };
+  return { rows: driveRows(files, home), total: ids.length, page: current, capped: at.size > MAX_LISTED };
 }
 
 /** Arquivos com os filtros da tela, dos enviados por último aos primeiros. */

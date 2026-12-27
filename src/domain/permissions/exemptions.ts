@@ -157,6 +157,57 @@ export const EXEMPTIONS = [
     reason: "Idem GET (mesmo handler; o pg_net envia POST).",
   },
   {
+    target: "src/app/api/cron/avisos-app/route.ts#GET",
+    kind: "api",
+    // Bearer CRON_SECRET em tempo constante (cronAuthorized); cron diário da Vercel, às 9h.
+    reason: "Resumo do dia do AppInter para os clientes dos escritórios (ator de sistema). Guarda por token.",
+  },
+  {
+    target: "src/app/(cliente)/app/[office]/entrar/page.tsx",
+    kind: "page",
+    reason: "App do cliente do escritório: a entrada (pública por natureza). Mostra só o nome, a cor e a logo que o escritório escolheu; app inexistente ou desligado dá 404.",
+  },
+  {
+    target: "src/app/(cliente)/app/[office]/convite/[token]/page.tsx",
+    kind: "page",
+    reason: "App do cliente do escritório: abre o convite de uso único. Não confere nem gasta o convite (o robô que abre links o gastaria): isso é do botão, em enterByInviteAction.",
+  },
+  {
+    target: "src/app/(cliente)/app/[office]/icone/[tamanho]/route.ts#GET",
+    kind: "api",
+    reason: "App do cliente do escritório: o ícone para a tela do celular. Só a marca do escritório; o sistema do celular o busca sem o cookie.",
+  },
+  {
+    target: "src/app/(cliente)/app/[office]/logo/route.ts#GET",
+    kind: "api",
+    reason: "App do cliente do escritório: a logo, que também aparece antes de entrar. Só a marca do escritório.",
+  },
+  {
+    target: "src/app/(cliente)/app/[office]/manifesto/route.ts#GET",
+    kind: "api",
+    reason: "App do cliente do escritório: o manifesto de instalação (nome, cor e ícone). O navegador o busca sem o cookie.",
+  },
+  {
+    target: "src/server/client-app/actions.ts#enterByInviteAction",
+    kind: "action",
+    reason: "App do cliente do escritório: troca o convite de uso único (só o hash está no banco) pela sessão da pessoa.",
+  },
+  {
+    target: "src/server/client-app/actions.ts#requestCodeAction",
+    kind: "action",
+    reason: "App do cliente do escritório: manda o código de entrada ao e-mail, se ele tem acesso. A resposta é sempre a mesma: não revela quem tem.",
+  },
+  {
+    target: "src/server/client-app/actions.ts#enterByCodeAction",
+    kind: "action",
+    reason: "App do cliente do escritório: confere o código (10 minutos, 5 tentativas, hash com segredo do servidor) e cria a sessão da pessoa.",
+  },
+  {
+    target: "src/server/client-app/actions.ts#leaveAppAction",
+    kind: "action",
+    reason: "App do cliente do escritório: sair. Só apaga o cookie do próprio navegador; vale também com a sessão já vencida.",
+  },
+  {
     target: "src/app/api/csat/[ticketId]/route.ts#POST",
     kind: "api",
     // Hoje: isValidCsatToken → 403 (route.ts:22-24)

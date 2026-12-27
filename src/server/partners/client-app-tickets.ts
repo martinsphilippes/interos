@@ -20,6 +20,7 @@ import {
 } from "@/domain/partners/client-app-tickets";
 import type { OfficeClient, OfficeDepartment } from "@/domain/partners/office-clients";
 import { changeFile, type DriveFile } from "@/domain/partners/office-drive";
+import type { OfficeTask } from "@/domain/partners/office-tasks";
 import { dateKey } from "@/lib/format";
 import { BusinessError } from "../auth/error-classes";
 import { ORG_ID, col, getById, newId, orgQuery, stripUndefined, txGetOwn } from "../db";
@@ -27,6 +28,7 @@ import { docdb, type Transaction } from "../docdb";
 import { lockDrive, lockFiles, writeFile, type DriveAccess } from "./drive";
 import { activeOfficePerson } from "./office-people";
 import type { PartnerActor } from "./service";
+import { createTask, type NewTaskInput } from "./tasks";
 
 const ticketRef = (id: string) => col(COLLECTIONS.partnerAppTickets).doc(id);
 const entityOf = <T>(snap: { id: string; data(): unknown }): T => ({ ...(snap.data() as object), id: snap.id }) as T;
@@ -164,4 +166,14 @@ function patchOf(change: Extract<TicketChange, { kind: "atribuir" | "departament
   if (change.kind === "tarefa") return { taskId: change.taskId };
   // Trocar de departamento é trocar de dono: volta a valer quem cuida dele naquele cliente.
   return change.kind === "departamento" ? { department: change.department, assigneeId: undefined } : { assigneeId };
+}
+
+/** Leva a solicitação para o TaskInter: cria a tarefa e deixa a conversa apontando para ela. */
+export async function taskFromTicket(officeId: string, id: string, input: Pick<NewTaskInput, "title" | "department" | "dueDate" | "assigneeId" | "note">, actor: PartnerActor, now: Date = new Date()): Promise<OfficeTask> {
+  const ticket = await getById<AppTicket>(COLLECTIONS.partnerAppTickets, id);
+  if (ticket?.officeId !== officeId) throw new BusinessError(TICKET_NOT_FOUND);
+  if (ticket.taskId && (await getById<OfficeTask>(COLLECTIONS.partnerTasks, ticket.taskId))) throw new BusinessError("Esta solicitação já tem uma tarefa.");
+  const task = await createTask(officeId, { ...input, clientId: ticket.clientId, steps: [] }, actor, now);
+  await changeTicket(officeId, id, { kind: "tarefa", taskId: task.id }, { side: "escritorio", actor }, now);
+  return task;
 }

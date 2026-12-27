@@ -28,6 +28,11 @@ async function perClient<T>(ctx: AppContext, run: (clientId: string) => Promise<
   return out;
 }
 
+/** A pessoa vê a pasta, e quem abriu a prévia também. */
+const sees = (ctx: AppContext, folder: string): boolean => !ctx.hidden.has(folder) && seesFolder(ctx.person, folder);
+/** O arquivo de uma pasta que ela vê, ou que ela mesma mandou. */
+const seesDoc = (ctx: AppContext, f: Pick<DriveFile, "folder" | "uploadedById">): boolean => sees(ctx, f.folder) || (!ctx.hidden.has(f.folder) && f.uploadedById === ctx.person.id);
+
 const foldersOf = cache(async (officeId: string): Promise<DriveFolder[]> => (await getById<OfficeDrive>(COLLECTIONS.partnerDrives, officeId))?.folders ?? []);
 /** Nome da empresa, só para quem acompanha mais de uma. */
 const companyOf = (ctx: AppContext, clientId: string | null): string | undefined => (ctx.clients.length > 1 ? ctx.clients.find((c) => c.id === clientId)?.tradeName : undefined);
@@ -70,7 +75,7 @@ async function docsOf(ctx: AppContext, where: WhereClause[], limit: number, only
     },
     only,
   );
-  return rows.filter((f) => seesFolder(ctx.person, f.folder) || f.uploadedById === ctx.person.id).sort((a, b) => b.app!.at.localeCompare(a.app!.at) || a.id.localeCompare(b.id));
+  return rows.filter((f) => seesDoc(ctx, f)).sort((a, b) => b.app!.at.localeCompare(a.app!.at) || a.id.localeCompare(b.id));
 }
 
 function docView(ctx: AppContext, folders: readonly DriveFolder[], today: string, f: DriveFile): AppDoc {
@@ -134,8 +139,8 @@ export async function listDocuments(ctx: AppContext, query: DocsQuery): Promise<
 export async function openableFile(ctx: AppContext, id: string): Promise<DriveFile | null> {
   const f = await getById<DriveFile>(COLLECTIONS.partnerFiles, id);
   if (!f || f.officeId !== ctx.office.id || f.status !== "ativo" || !f.inApp || !f.clientId || !ctx.clientIds.has(f.clientId)) return null;
-  if (seesFolder(ctx.person, f.folder) || f.uploadedById === ctx.person.id) return f;
-  return f.ticketId && (await visibleTicket(ctx, f.ticketId)) ? f : null;
+  if (seesDoc(ctx, f)) return f;
+  return !ctx.hidden.has(f.folder) && f.ticketId && (await visibleTicket(ctx, f.ticketId)) ? f : null;
 }
 
 export interface AppDocPage extends AppDoc {
@@ -171,7 +176,7 @@ export interface AppAskRow {
   returned?: string;
 }
 
-const visibleAsk = (ctx: AppContext, a: AppAsk): boolean => a.officeId === ctx.office.id && ctx.clientIds.has(a.clientId) && seesFolder(ctx.person, a.folder);
+const visibleAsk = (ctx: AppContext, a: AppAsk): boolean => a.officeId === ctx.office.id && ctx.clientIds.has(a.clientId) && sees(ctx, a.folder);
 function askView(ctx: AppContext, a: AppAsk, today: string): AppAskRow {
   const state = askState(a, today);
   return { id: a.id, name: askName(a), note: a.note, company: companyOf(ctx, a.clientId), state, stateLabel: ASK_STATE_LABELS[state], dueText: askDueText(a.dueDate, today), returned: a.returned?.reason };
@@ -210,7 +215,7 @@ export async function getAsk(ctx: AppContext, id: string): Promise<AppAskPage | 
   const found = await getManyByIds<DriveFile>(COLLECTIONS.partnerFiles, ask.fileIds);
   const files = ask.fileIds.flatMap((fileId) => {
     const f = found.get(fileId);
-    return f?.status === "ativo" && f.inApp && f.clientId === ask.clientId ? [{ id: f.id, title: fileTitle(f.name), sentBy: f.uploadedById === ctx.person.id ? "Você" : f.uploadedByName, dayText: shortDay(dateKey(new Date(f.completedAt ?? f.createdAt)), today) }] : [];
+    return f?.status === "ativo" && f.inApp && f.clientId === ask.clientId && !ctx.hidden.has(f.folder) ? [{ id: f.id, title: fileTitle(f.name), sentBy: f.uploadedById === ctx.person.id ? "Você" : f.uploadedByName, dayText: shortDay(dateKey(new Date(f.completedAt ?? f.createdAt)), today) }] : [];
   });
   const closedText = ask.status === "dispensado" ? (ask.closedByClient ? `${ask.closedByName ?? "Alguém da empresa"} respondeu que não tem${ask.reason ? `: ${ask.reason}` : "."}` : "O escritório dispensou este pedido.") : ask.status === "recebido" && !ask.fileIds.length && !ask.answer ? "O escritório já recebeu." : undefined;
   return { ...askView(ctx, ask, today), open: ask.status === "aberto", fileName: askFileName(ask), answer: ask.answer, closedText, files };
@@ -250,7 +255,7 @@ export interface AppTicketRow {
 }
 
 const seesTicket = (ctx: AppContext, t: Pick<AppTicket, "officeId" | "clientId" | "personId" | "department">): boolean =>
-  t.officeId === ctx.office.id && ctx.clientIds.has(t.clientId) && (t.personId === ctx.person.id || seesFolder(ctx.person, t.department));
+  t.officeId === ctx.office.id && ctx.clientIds.has(t.clientId) && (t.personId === ctx.person.id || sees(ctx, t.department));
 export async function visibleTicket(ctx: AppContext, id: string): Promise<AppTicket | null> {
   const ticket = await getById<AppTicket>(COLLECTIONS.partnerAppTickets, id);
   return ticket && seesTicket(ctx, ticket) ? ticket : null;
@@ -294,7 +299,7 @@ export async function getTicket(ctx: AppContext, id: string): Promise<AppTicketP
   const files = await getManyByIds<DriveFile>(COLLECTIONS.partnerFiles, ids);
   const available = (fileId: string) => {
     const f = files.get(fileId);
-    return Boolean(f && f.status === "ativo" && f.inApp && f.clientId === t.clientId);
+    return Boolean(f && f.status === "ativo" && f.inApp && f.clientId === t.clientId && !ctx.hidden.has(f.folder));
   };
   return {
     id: t.id,

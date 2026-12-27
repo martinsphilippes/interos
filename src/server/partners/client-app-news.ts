@@ -49,21 +49,6 @@ const listed = (names: readonly string[]) => [...names.slice(0, MAX_NAMES), ...(
 // Para o cliente
 // ---------------------------------------------------------------------------
 
-/** Quem vai ver, antes de mandar: a tela do escritório diz de quem é preciso cuidar por fora. */
-export interface Reach {
-  people: number;
-  /** Clientes (ids) sem ninguém que já use o app e veja a pasta. */
-  missing: string[];
-}
-export function reachOf(people: readonly AppPerson[], items: readonly { clientId: string | null; folder: string }[]): Reach {
-  const using = people.filter((p) => p.firstAccessAt);
-  const sees = (p: AppPerson, i: { clientId: string | null; folder: string }) => Boolean(i.clientId && p.clientIds.includes(i.clientId) && seesFolder(p, i.folder));
-  return {
-    people: using.filter((p) => items.some((i) => sees(p, i))).length,
-    missing: [...new Set(items.filter((i) => i.clientId && !using.some((p) => sees(p, i))).map((i) => i.clientId!))],
-  };
-}
-
 /** Documentos que acabaram de entrar no app: uma mensagem por pessoa, com todos os dela. */
 export async function tellPublished(officeId: string, files: readonly DriveFile[], now: Date = new Date()): Promise<Told> {
   const clientIds = new Set(files.flatMap((f) => (f.clientId ? [f.clientId] : [])));

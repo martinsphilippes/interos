@@ -1,0 +1,126 @@
+/**
+ * AppInter (seção 8.5): o lado do escritório. Quem de cada cliente usa o app, os grupos das telas e as mensagens prontas
+ * do WhatsApp, para alcançar quem ainda não entrou ou não abriu o que foi mandado. Puro.
+ */
+import { payDueText, isToPay, seesFolder, type AppPerson } from "./client-app";
+import { askDueText, askName, askState, type AppAsk } from "./client-app-asks";
+import { fileTitle } from "./client-app-digest";
+import type { AppTicket } from "./client-app-tickets";
+import type { OfficeClient } from "./office-clients";
+import type { DriveFile } from "./office-drive";
+
+// ---------------------------------------------------------------------------
+// Quem usa
+// ---------------------------------------------------------------------------
+
+export type ClientAccess = "usa" | "convidado" | "sem";
+export const CLIENT_ACCESS_LABELS: Record<ClientAccess, string> = { usa: "Usa o app", convidado: "Convidado, ainda não entrou", sem: "Sem acesso" };
+
+/** Situação de cada cliente: a da pessoa mais adiantada. Fora do mapa, ninguém tem acesso. */
+export function accessByClient(people: readonly Pick<AppPerson, "clientIds" | "firstAccessAt">[]): Map<string, ClientAccess> {
+  const out = new Map<string, ClientAccess>();
+  for (const p of people) for (const id of p.clientIds) if (p.firstAccessAt || !out.has(id)) out.set(id, p.firstAccessAt ? "usa" : "convidado");
+  return out;
+}
+
+type Reader = Pick<AppPerson, "clientIds" | "folders" | "firstAccessAt">;
+/** Um assunto do app: de qual cliente e em que pasta. */
+interface Subject {
+  clientId: string | null;
+  folder: string;
+}
+const reads = (p: Reader, s: Subject): boolean => Boolean(s.clientId && p.clientIds.includes(s.clientId) && seesFolder(p, s.folder));
+
+/** Quem vai ver o que está sendo mandado: a tela diz de quem é preciso cuidar por fora. */
+export interface Reach {
+  people: number;
+  /** Clientes (ids) sem ninguém que já use o app e veja a pasta. */
+  missing: string[];
+}
+export function reachOf(people: readonly Reader[], items: readonly Subject[]): Reach {
+  const using = people.filter((p) => p.firstAccessAt);
+  return {
+    people: using.filter((p) => items.some((i) => reads(p, i))).length,
+    missing: [...new Set(items.filter((i) => i.clientId && !using.some((p) => reads(p, i))).map((i) => i.clientId!))],
+  };
+}
+
+/** Para quem escrever sobre um assunto: quem usa o app e o vê; depois, quem foi convidado; por fim, o contato do cadastro. */
+export function contactFor(people: readonly (Reader & Pick<AppPerson, "name" | "phone">)[], subject: Subject, client: Pick<OfficeClient, "contactName" | "phone"> | undefined): { name?: string; phone?: string } {
+  const able = people.filter((p) => p.phone && reads(p, subject));
+  const person = able.find((p) => p.firstAccessAt) ?? able[0];
+  return person ? { name: person.name, phone: person.phone } : { name: client?.contactName, phone: client?.phone };
+}
+
+// ---------------------------------------------------------------------------
+// Mensagens prontas
+// ---------------------------------------------------------------------------
+
+export interface MessageTo {
+  appName: string;
+  personName?: string;
+  /** Endereço que abre direto no assunto. */
+  url: string;
+  today: string;
+}
+const hello = ({ appName, personName }: MessageTo) => `Olá${personName ? `, ${personName.trim().split(/\s+/)[0]}` : ""}! Aqui é da ${appName}.`;
+const lower = (text: string) => text.charAt(0).toLowerCase() + text.slice(1);
+
+/** Cobrança de um pedido. */
+export function askMessage(to: MessageTo, ask: Pick<AppAsk, "title" | "competence" | "dueDate" | "note" | "returned">): string {
+  const about = ask.returned ? `Faltou algo em ${askName(ask)}: ${ask.returned.reason}` : `Precisamos de ${askName(ask)}, ${lower(askDueText(ask.dueDate, to.today))}.${ask.note ? `\n${ask.note}` : ""}`;
+  return [hello(to), "", about, "", "Toque para mandar:", to.url].join("\n");
+}
+
+/** Aviso de documento que o cliente ainda não abriu. */
+export function documentMessage(to: MessageTo, file: Pick<DriveFile, "name" | "app">): string {
+  const due = file.app?.dueDate && !file.app.paidAt ? `, ${lower(payDueText(file.app.dueDate, to.today))}` : "";
+  return [hello(to), "", `Seu documento está no aplicativo: ${fileTitle(file.name)}${due}.`, "", "Toque para abrir:", to.url].join("\n");
+}
+
+// ---------------------------------------------------------------------------
+// Pedidos
+// ---------------------------------------------------------------------------
+
+/** Situações da tela: o que vence hoje ainda está no prazo. */
+export const ASK_GROUPS = ["atrasado", "devolvido", "aberto", "recebido", "dispensado"] as const;
+export type AskGroup = (typeof ASK_GROUPS)[number];
+export const ASK_GROUP_LABELS: Record<AskGroup, string> = { atrasado: "Atrasados", devolvido: "Devolvidos", aberto: "No prazo", recebido: "Recebidos", dispensado: "Dispensados" };
+export function askGroup(a: Pick<AppAsk, "status" | "dueDate" | "returned">, today: string): AskGroup {
+  const state = askState(a, today);
+  return state === "hoje" ? "aberto" : state;
+}
+
+/** O que falta primeiro, do prazo mais antigo ao mais distante; depois o que chegou, do mais novo ao mais antigo. */
+export function sortAsks<T extends Pick<AppAsk, "id" | "status" | "dueDate" | "returned" | "closedAt">>(asks: readonly T[], today: string): T[] {
+  const order = new Map(asks.map((a) => [a.id, ASK_GROUPS.indexOf(askGroup(a, today))]));
+  return [...asks].sort((a, b) => order.get(a.id)! - order.get(b.id)! || (a.status === "aberto" ? a.dueDate.localeCompare(b.dueDate) : (b.closedAt ?? "").localeCompare(a.closedAt ?? "")) || a.id.localeCompare(b.id));
+}
+
+// ---------------------------------------------------------------------------
+// Documentos
+// ---------------------------------------------------------------------------
+
+export const DOC_VIEWS = ["recebidos", "nao-vistos", "a-pagar", "enviados"] as const;
+export type DocView = (typeof DOC_VIEWS)[number];
+export const DOC_VIEW_LABELS: Record<DocView, string> = { recebidos: "Recebidos dos clientes", "nao-vistos": "Ainda não vistos", "a-pagar": "Guias a pagar", enviados: "Tudo o que foi para o app" };
+
+export function inDocView(f: Pick<DriveFile, "fromClient" | "app">, view: DocView, today: string): boolean {
+  if (view === "recebidos") return Boolean(f.fromClient);
+  if (f.fromClient) return false;
+  return view === "enviados" || (view === "nao-vistos" ? !f.app?.seenAt : isToPay(f.app, today));
+}
+
+// ---------------------------------------------------------------------------
+// Solicitações
+// ---------------------------------------------------------------------------
+
+export const TICKET_VIEWS = ["responder", "aguardando", "concluidas"] as const;
+export type TicketView = (typeof TICKET_VIEWS)[number];
+export const TICKET_VIEW_LABELS: Record<TicketView, string> = { responder: "Para responder", aguardando: "Aguardando o cliente", concluidas: "Concluídas" };
+export const ticketView = (t: Pick<AppTicket, "status" | "waiting">): TicketView => (t.status === "concluida" ? "concluidas" : t.waiting === "escritorio" ? "responder" : "aguardando");
+
+/** Quem cuida: o responsável da solicitação; sem ele, o do departamento naquele cliente. Quem saiu do escritório não conta. */
+export function ticketHolder(t: Pick<AppTicket, "assigneeId" | "department">, owners: OfficeClient["owners"] | undefined, active: ReadonlySet<string>): string | undefined {
+  return [t.assigneeId, owners?.[t.department]].find((id): id is string => Boolean(id && active.has(id)));
+}
