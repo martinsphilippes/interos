@@ -293,7 +293,7 @@ function UploadDialog({ officeId, today, clients, folders, own, preset, share, a
             {stage === "enviar" ? <Progress value={(100 * items.reduce((sum, i) => sum + i.sent, 0)) / Math.max(1, totalBytes)} showValue aria-label="Andamento do envio" /> : null}
 
             {stage === "escolher" && app && items.length ? (
-              <Switch checked={inApp} onCheckedChange={setInApp} label="Mostrar no app do cliente" description="Quem usa o app é avisado. O vencimento e o código da guia são lidos do PDF." className="rounded-lg border border-border bg-surface-muted px-3 py-2.5" />
+              <Switch checked={inApp} onCheckedChange={setInApp} label="Mostrar no app do cliente" description="Quem usa o app é avisado. O vencimento e o código da guia são lidos do PDF." className="shrink-0 rounded-lg border border-border bg-surface-muted px-3 py-2.5" />
             ) : null}
             {stage === "pronto" ? told.map((reach, i) => <ReachNote key={i} reach={reach} nameOf={(id) => names.get(id) ?? "Um cliente"} />) : null}
             {stage === "pronto" && outOfApp ? (

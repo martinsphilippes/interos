@@ -44,7 +44,7 @@ export function MonthNav({ month, hrefOf }: { month: string; hrefOf: (month: str
       <Link href={hrefOf(before)} className={buttonVariants({ variant: "outline", size: "icon" })} aria-label={`Mês anterior: ${monthLabel(before)}`}>
         <ChevronLeft />
       </Link>
-      <span className="min-w-40 text-center text-sm font-semibold text-foreground first-letter:uppercase">{monthLabel(month)}</span>
+      <span className="min-w-32 text-center text-sm font-semibold text-foreground first-letter:uppercase">{monthLabel(month)}</span>
       <Link href={hrefOf(after)} className={buttonVariants({ variant: "outline", size: "icon" })} aria-label={`Próximo mês: ${monthLabel(after)}`}>
         <ChevronRight />
       </Link>

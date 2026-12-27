@@ -76,11 +76,8 @@ export const MAX_OPEN_TICKETS = 30;
 
 export type TicketState = "escritorio" | "cliente" | "concluida";
 export const ticketState = (t: Pick<AppTicket, "status" | "waiting">): TicketState => (t.status === "concluida" ? "concluida" : t.waiting);
-/** Os rótulos mudam com quem lê. */
-export const TICKET_STATE_LABELS: Record<TicketSide, Record<TicketState, string>> = {
-  cliente: { escritorio: "Com o escritório", cliente: "Aguardando você", concluida: "Concluída" },
-  escritorio: { escritorio: "Para responder", cliente: "Aguardando o cliente", concluida: "Concluída" },
-};
+/** Como o cliente lê; o escritório tem os seus (`ticketStatus`). */
+export const TICKET_STATE_LABELS: Record<TicketState, string> = { escritorio: "Com o escritório", cliente: "Aguardando você", concluida: "Concluída" };
 
 /** Assunto curto a partir do que a pessoa escreveu, quando ela não deu um. */
 export function subjectFrom(kind: TicketKind, text: string): string {

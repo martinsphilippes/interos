@@ -282,7 +282,7 @@ export const listTickets = cache(async (ctx: AppContext): Promise<AppTicketRow[]
   return sortTickets(
     rows.filter((t) => seesTicket(ctx, t)),
     "cliente",
-  ).map((t) => ({ id: t.id, subject: t.subject, kind: t.kind, company: companyOf(ctx, t.clientId), state: ticketState(t), stateLabel: TICKET_STATE_LABELS.cliente[ticketState(t)], unread: t.unread.cliente, dayText: dayText(t.lastMessageAt, today) }));
+  ).map((t) => ({ id: t.id, subject: t.subject, kind: t.kind, company: companyOf(ctx, t.clientId), state: ticketState(t), stateLabel: TICKET_STATE_LABELS[ticketState(t)], unread: t.unread.cliente, dayText: dayText(t.lastMessageAt, today) }));
 });
 
 export interface AppTicketPage extends AppTicketRow {
@@ -308,7 +308,7 @@ export async function getTicket(ctx: AppContext, id: string): Promise<AppTicketP
     kind: t.kind,
     company: companyOf(ctx, t.clientId),
     state: ticketState(t),
-    stateLabel: TICKET_STATE_LABELS.cliente[ticketState(t)],
+    stateLabel: TICKET_STATE_LABELS[ticketState(t)],
     unread: t.unread.cliente,
     dayText: dayText(t.lastMessageAt, today),
     about: t.aboutFileId && available(t.aboutFileId) ? { id: t.aboutFileId, name: fileTitle(t.aboutFileName ?? "Documento") } : undefined,

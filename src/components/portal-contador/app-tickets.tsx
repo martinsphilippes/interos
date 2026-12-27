@@ -31,7 +31,7 @@ import { Select } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/toast";
 import { cn } from "@/lib/utils";
-import { StatusBadge } from "./app-parts";
+import { StatusBadge, focusPanel } from "./app-parts";
 import { appHref } from "./app-path";
 import { ClientSelect } from "./client-select";
 import { fileHref, pickedFile, sendDriveFile } from "./drive-file";
@@ -120,7 +120,7 @@ export function TicketList({ officeId, today, rows, people, ticket, actions }: T
         </ul>
       ) : null}
       <Drawer open={Boolean(detail || opening) || gone} onOpenChange={(o) => !o && close()}>
-        <DrawerContent size="lg">
+        <DrawerContent size="lg" onOpenAutoFocus={focusPanel}>
           {detail ? (
             <TicketThread key={detail.id} officeId={officeId} today={today} ticket={detail} people={people} actions={actions} onClose={close} />
           ) : (

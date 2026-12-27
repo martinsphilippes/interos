@@ -2,7 +2,7 @@
 import { COLLECTIONS } from "@/domain/types";
 import { accessState, contactDraft, type AppAccessState, type AppPerson, type AppPersonDraft, type ClientApp } from "@/domain/partners/client-app";
 import type { AppAsk } from "@/domain/partners/client-app-asks";
-import { accessByClient, type ClientAccess } from "@/domain/partners/client-app-office";
+import { accessByClient, askGroup, type ClientAccess } from "@/domain/partners/client-app-office";
 import type { AppTicket } from "@/domain/partners/client-app-tickets";
 import { plain, type TaxRegime } from "@/domain/partners/office-clients";
 import type { PartnerOffice } from "@/domain/partners/types";
@@ -48,16 +48,16 @@ export interface AppHome extends DriveHome {
 export interface AppAttention {
   /** Solicitações para responder. */
   tickets: number;
-  /** Pedidos que passaram do prazo. */
+  /** Pedidos atrasados; o devolvido espera o cliente refazer e não entra. */
   late: number;
 }
 
 async function attentionOf(scope: PortalScope, hidden: readonly string[], today: string): Promise<AppAttention> {
   const [tickets, asks] = await Promise.all([
     fieldsOwn<AppTicket, "status">(COLLECTIONS.partnerAppTickets, scope, [["status", "==", "aberta"], ["waiting", "==", "escritorio"]], ["status"]),
-    fieldsOwn<AppAsk, "dueDate">(COLLECTIONS.partnerAppAsks, scope, [["status", "==", "aberto"], ...outside(hidden)], ["dueDate"]),
+    fieldsOwn<AppAsk, "status" | "dueDate" | "returned">(COLLECTIONS.partnerAppAsks, scope, [["status", "==", "aberto"], ...outside(hidden)], ["status", "dueDate", "returned"]),
   ]);
-  return { tickets: tickets.length, late: asks.filter((a) => a.dueDate < today).length };
+  return { tickets: tickets.length, late: asks.filter((a) => askGroup(a, today) === "atrasado").length };
 }
 
 /** O que toda aba do AppInter usa. */

@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 import { History } from "lucide-react";
 import { can, requireScreen } from "@/server/auth/session";
 import { getPartnerOfficeDetail, listClientOptionsForPortfolio, listSalesRepOptions } from "@/server/partners/admin-queries";
+import { appUsage } from "@/server/partners/client-app";
 import { driveUsage } from "@/server/partners/drive";
 import { resolvePortalBaseUrl } from "@/server/portal/service";
 import {
@@ -13,6 +14,7 @@ import {
   setPartnerMemberPasswordAction,
 } from "@/server/partners/admin-actions";
 import { PARTNER_MEMBERSHIP_STATUS_LABELS, PARTNER_OFFICE_STATUS_LABELS, PARTNER_ROLE_LABELS } from "@/domain/partners/types";
+import { appPath } from "@/domain/partners/client-app";
 import { effectiveSubmodules } from "@/domain/partners/submodules";
 import { licenseWindowOf } from "@/domain/partners/licenses";
 import { formatBytes } from "@/domain/stored-files";
@@ -61,11 +63,12 @@ export default async function PartnerOfficePage({ params }: { params: Params }) 
     decide: can(user, "admin.parceiros.solicitacoes.decidir"),
   };
   const pendingRequests = detail.requests.filter((r) => r.status === "pendente").length;
-  const [reps, clients, portalBase, drive] = await Promise.all([
+  const [reps, clients, portalBase, drive, app] = await Promise.all([
     perm.edit ? listSalesRepOptions() : Promise.resolve([]),
     perm.portfolio ? listClientOptionsForPortfolio() : Promise.resolve([]),
     perm.password ? resolvePortalBaseUrl() : Promise.resolve(null),
     submodules.has("documentos") ? driveUsage(office) : Promise.resolve(null),
+    submodules.has("app-cliente") ? appUsage(office.id) : Promise.resolve(null),
   ]);
   const hasResponsible = detail.team.some((m) => m.role === "responsavel");
   const activeLinks = detail.links.filter((l) => l.status === "ativo").length;
@@ -175,6 +178,10 @@ export default async function PartnerOfficePage({ params }: { params: Params }) 
                   {
                     label: "Espaço no DriveInter",
                     value: drive ? `${formatBytes(drive.usedBytes)} de ${formatBytes(drive.quota)} em ${drive.files} arquivo(s)${drive.storage === "banco" ? ". Espaço de teste: ligue o armazenamento em Administração › Integrações" : ""}` : null,
+                  },
+                  {
+                    label: "App dos clientes",
+                    value: app ? (app.slug ? `${appPath(app.slug)} · ${app.using} de ${app.people} ${app.people === 1 ? "pessoa convidada já entrou" : "pessoas convidadas já entraram"}` : "Ainda não criado pelo escritório") : null,
                   },
                   { label: "Situação", value: `${PARTNER_OFFICE_STATUS_LABELS[office.status]}${office.statusChangedAt ? ` desde ${formatDate(office.statusChangedAt)}` : ""}` },
                   { label: "Cadastrado em", value: formatDateTime(office.createdAt) },

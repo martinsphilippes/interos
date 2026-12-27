@@ -57,3 +57,9 @@ export async function openTab(address: () => Promise<string | null>, blocked: (u
   }
   if (!tab && url) blocked(url);
 }
+
+/** Gaveta de leitura: o foco fica nela, e não no primeiro botão, que apareceria destacado ao abrir por um aviso. */
+export function focusPanel(e: Event): void {
+  e.preventDefault();
+  (e.target as HTMLElement).focus();
+}

@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { MailCheck } from "lucide-react";
 import { canPortal, requirePortalScreen } from "@/server/auth/partner-session";
+import { getAppSummary } from "@/server/accountant-portal/client-app";
 import { getOfficeOverview } from "@/server/accountant-portal/overview";
 import { getOfficeLicenses } from "@/server/accountant-portal/licenses";
 import { getOfficeCommissions } from "@/server/accountant-portal/commissions";
@@ -21,6 +22,7 @@ import { PageHeader } from "@/components/ui/page-header";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { APP_PATH, appHref } from "@/components/portal-contador/app-path";
 
 export const metadata: Metadata = { title: "Visão geral" };
 
@@ -49,6 +51,9 @@ export default async function PortalContadorHome({ searchParams }: { searchParam
   // Mesmo recorte da tela Tarefas no mês corrente: quem executa vê as suas; os outros, as do escritório.
   const tasks = canPortal(ctx, "contador.tarefas.ver") ? await getTaskSummary(scopeOf(ctx)) : null;
   const ownTasks = ctx.role === "operador";
+  // Os mesmos números das abas. Sem o app criado, o cartão só interessa a quem pode criar.
+  const summary = canPortal(ctx, "contador.app.ver") ? await getAppSummary(scopeOf(ctx), ctx.office) : null;
+  const app = summary?.created || canPortal(ctx, "contador.app.ajustes.ver") ? summary : null;
   const inviteReports = canPortal(ctx, "contador.relatorios.receber") && (await shouldInviteToReports(ctx));
 
   return (
@@ -168,6 +173,41 @@ export default async function PortalContadorHome({ searchParams }: { searchParam
               </ul>
               <Button asChild variant="outline" className="self-start">
                 <Link href="/portal-contador/tarefas">Ver tarefas</Link>
+              </Button>
+            </CardContent>
+          </Card>
+        ) : null}
+
+        {app ? (
+          <Card className="lg:col-span-1">
+            <CardHeader>
+              <CardTitle>App dos clientes</CardTitle>
+              <CardDescription>{app.created ? "O que espera o escritório e quem já usa." : "Um aplicativo com a marca do escritório, para receber e mandar documentos."}</CardDescription>
+            </CardHeader>
+            <CardContent className="flex flex-col gap-4">
+              {app.created ? (
+                <ul className="grid grid-cols-2 gap-2 text-sm">
+                  {[
+                    { label: "Para responder", count: app.tickets, href: appHref("solicitacoes") },
+                    { label: "Pedidos atrasados", count: app.late, href: appHref("pedidos", { situacao: "atrasado" }) },
+                  ].map((x) => (
+                    <li key={x.label}>
+                      <Link href={x.href} className="flex h-full items-center justify-between gap-2 rounded-md border border-border px-3 py-2 hover:border-brand/50">
+                        <span className="text-muted">{x.label}</span>
+                        <span className={`font-semibold tabular-nums ${x.count ? "text-danger-fg" : "text-foreground"}`}>{formatNumber(x.count)}</span>
+                      </Link>
+                    </li>
+                  ))}
+                  <li className="col-span-2 flex items-center justify-between gap-2 rounded-md border border-border px-3 py-2">
+                    <span className="text-muted">Clientes que já usam</span>
+                    <span className="font-semibold text-foreground tabular-nums">
+                      {formatNumber(app.using)} de {formatNumber(app.clients)}
+                    </span>
+                  </li>
+                </ul>
+              ) : null}
+              <Button asChild variant="outline" className="self-start">
+                <Link href={APP_PATH}>{app.created ? "Ver o app dos clientes" : "Criar o app"}</Link>
               </Button>
             </CardContent>
           </Card>

@@ -6,7 +6,7 @@
  * dizendo o que faltou.
  */
 import type { BaseEntity } from "../types";
-import { addBusinessDays, addDays, addMonths, dayKeyOf, daysBetween, daysInMonth, isDayKey, isMonthKey, monthOf } from "./bank-calendar";
+import { addBusinessDays, addDays, addMonths, dayKeyOf, daysBetween, daysInMonth, isDayKey, monthOf } from "./bank-calendar";
 import { seesFolder, shortDay, type AppPerson } from "./client-app";
 import type { OfficeClient, TaxRegime } from "./office-clients";
 import { GENERAL_FOLDER, withLog, type DriveLogEntry, type DrivePlace } from "./office-drive";
@@ -345,16 +345,3 @@ export function askReminderDue(dueDate: string, since: string, today: string): b
 export function payReminderDue(dueDate: string, since: string, today: string): boolean {
   return today <= dueDate && [addBusinessDays(dueDate, -1), dueDate].some((day) => day > since && day <= today);
 }
-
-/** Clientes que mais demoram: quantos pedidos do mês já foram respondidos, por cliente. */
-export interface AskProgress {
-  total: number;
-  received: number;
-  late: number;
-}
-export function askProgress(asks: readonly Pick<AppAsk, "status" | "dueDate" | "returned">[], today: string): AskProgress {
-  const count = (test: (a: (typeof asks)[number]) => boolean) => asks.filter(test).length;
-  return { total: asks.length, received: count((a) => a.status !== "aberto"), late: count((a) => a.status === "aberto" && a.dueDate < today) };
-}
-
-export const isAskMonth = (v: string | undefined): v is string => Boolean(v && isMonthKey(v));

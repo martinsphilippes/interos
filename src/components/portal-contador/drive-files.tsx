@@ -107,13 +107,13 @@ export function DriveFileList({ officeId, today, rows, clients, folders, change,
                   {r.access ? <AccessBadge access={r.access} /> : null}
                 </p>
               ) : null}
-              {r.tell && r.access !== "sem" ? (
+              {app?.publish && r.tell && r.access !== "sem" ? (
                 <WhatsAppLink href={r.tell} label={`Avisar no WhatsApp sobre ${r.name}`} className="mt-2 sm:hidden">
                   Avisar
                 </WhatsAppLink>
               ) : null}
             </div>
-            {r.tell && r.access !== "sem" ? (
+            {app?.publish && r.tell && r.access !== "sem" ? (
               <WhatsAppLink href={r.tell} label={`Avisar no WhatsApp sobre ${r.name}`} className="max-sm:hidden">
                 Avisar
               </WhatsAppLink>

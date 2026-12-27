@@ -152,7 +152,7 @@ function Starters({ officeId, starters, add }: { officeId: string; starters: Ask
         </div>
         <FormError message={error} />
         <Button className="self-start" loading={pending} disabled={!chosen.size} onClick={() => run({ officeId, keys: [...chosen] }, (r) => `${r.rules === 1 ? "1 pedido passa a se repetir" : `${r.rules} pedidos passam a se repetir`}${syncText(r)}`)}>
-          {chosen.size === 1 ? "Adicionar 1 pedido" : `Adicionar ${chosen.size} pedidos`}
+          {chosen.size > 1 ? `Adicionar ${chosen.size} pedidos` : chosen.size ? "Adicionar 1 pedido" : "Adicionar"}
         </Button>
       </CardContent>
     </Card>

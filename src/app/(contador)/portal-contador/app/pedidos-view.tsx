@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { CheckCircle2, FileQuestion, Search, UserPlus } from "lucide-react";
+import { ArrowLeft, CheckCircle2, FileQuestion, Repeat, Search, UserPlus } from "lucide-react";
 import { canPortal } from "@/server/auth/partner-session";
 import { ASKS_PAGE_SIZE, getAskRow, getAskRules, listAsks } from "@/server/accountant-portal/client-app-asks";
 import { addStarterAsksAction, changeAsksAction, removeAskRuleAction, removeAsksAction, saveAskRuleAction, setAskRuleActiveAction } from "@/server/accountant-portal/client-app-actions";
@@ -15,7 +15,7 @@ import { AskRules } from "@/components/portal-contador/app-ask-rules";
 import { appHref } from "@/components/portal-contador/app-path";
 import { UrlClientSelect } from "@/components/portal-contador/client-select";
 import { FilterChips } from "@/components/portal-contador/filter-chips";
-import { MonthNav, ViewNav } from "@/components/portal-contador/page-nav";
+import { MonthNav } from "@/components/portal-contador/page-nav";
 import { UrlPagination } from "@/components/portal-contador/url-nav";
 import { clientOf, one, oneOf, pageOf, type ViewProps } from "./view";
 
@@ -25,18 +25,12 @@ export async function PedidosView({ ctx, scope, home, sp }: ViewProps) {
   const { today } = home;
   const canConfigure = canPortal(ctx, "contador.app.configurar");
   const repeating = canConfigure && one(sp.visao) === "repetem";
-  const views = canConfigure ? (
-    <ViewNav
-      views={[
-        { key: "mes", label: "Do mês", active: !repeating, href: appHref("pedidos") },
-        { key: "repetem", label: "Que se repetem", active: repeating, href: appHref("pedidos", { visao: "repetem" }) },
-      ]}
-    />
-  ) : null;
   if (repeating)
     return (
       <>
-        <div className="mb-4">{views}</div>
+        <Link href={appHref("pedidos")} className={buttonVariants({ variant: "outline", size: "sm", className: "mb-4" })}>
+          <ArrowLeft /> Pedidos do mês
+        </Link>
         <AskRules officeId={officeId} today={today} data={await getAskRules(scope, home)} folders={home.folders} actions={{ save: saveAskRuleAction, setActive: setAskRuleActiveAction, remove: removeAskRuleAction, addStarters: addStarterAsksAction }} />
       </>
     );
@@ -55,9 +49,13 @@ export async function PedidosView({ ctx, scope, home, sp }: ViewProps) {
 
   return (
     <>
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
         <MonthNav month={month} hrefOf={(mes) => href({ mes: mes === thisMonth ? undefined : mes })} />
-        {views}
+        {canConfigure ? (
+          <Link href={appHref("pedidos", { visao: "repetem" })} className={buttonVariants({ variant: "outline", size: "sm", className: "max-sm:[&_svg]:hidden" })}>
+            <Repeat /> Que se repetem
+          </Link>
+        ) : null}
       </div>
       {asks.any ? (
         <>

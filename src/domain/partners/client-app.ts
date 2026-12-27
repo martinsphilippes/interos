@@ -261,13 +261,6 @@ export function samePerson(a: Pick<AppPerson, "phone" | "email">, b: Pick<AppPer
 }
 
 export type AppAccessState = "sem_convite" | "convidado" | "convite_vencido" | "usa" | "encerrado";
-export const ACCESS_STATE_LABELS: Record<AppAccessState, string> = {
-  sem_convite: "Falta convidar",
-  convidado: "Convite enviado",
-  convite_vencido: "Convite vencido",
-  usa: "Usa o app",
-  encerrado: "Acesso encerrado",
-};
 export function accessState(p: Pick<AppPerson, "status" | "firstAccessAt" | "invite">, now: string): AppAccessState {
   if (p.status === "encerrado") return "encerrado";
   if (p.firstAccessAt) return "usa";

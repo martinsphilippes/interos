@@ -47,14 +47,14 @@ export function reachOf(people: readonly Reader[], items: readonly Subject[]): R
   };
 }
 
-/** "Avisamos 3 pessoas. Boa Praça ainda não usa o app." */
+/** "Avisamos 3 pessoas. Boa Praça ainda não tem quem veja isto no app.": falta alguém entrar, ou alguém que veja a pasta. */
 export function reachText({ people, missing }: Reach, nameOf: (clientId: string) => string): string {
   const told = people ? `Avisamos ${people === 1 ? "1 pessoa" : `${people} pessoas`}.` : "";
   if (!missing.length) return told;
   const names = missing.slice(0, 3).map(nameOf);
   const rest = missing.length - names.length;
   const who = rest ? `${names.join(", ")} e mais ${rest}` : names.join(", ").replace(/, ([^,]*)$/, " e $1");
-  return [told, `${who} ainda não ${missing.length === 1 ? "usa" : "usam"} o app.`].filter(Boolean).join(" ");
+  return [told, `${who} ainda não ${missing.length === 1 ? "tem" : "têm"} quem veja isto no app.`].filter(Boolean).join(" ");
 }
 
 /** Para quem escrever sobre um assunto: quem usa o app e o vê; depois, quem foi convidado; por fim, o contato do cadastro. */
@@ -104,7 +104,7 @@ const dayOf = (at: string, today: string) => shortDay(dateKey(new Date(at)), tod
 export function personStatus(p: { state: AppAccessState; invitedAt?: string; lastAccessAt?: string; endedAt?: string }, today: string): AppStatus {
   switch (p.state) {
     case "usa":
-      return { text: p.lastAccessAt ? `Entrou em ${dayOf(p.lastAccessAt, today)}` : "Usa o app", tone: "bom" };
+      return { text: p.lastAccessAt ? `Abriu em ${dayOf(p.lastAccessAt, today)}` : "Usa o app", tone: "bom" };
     case "convidado":
       return { text: p.invitedAt ? `Convite de ${dayOf(p.invitedAt, today)}` : "Convite enviado", tone: "neutro" };
     case "convite_vencido":

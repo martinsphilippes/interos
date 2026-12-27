@@ -2,10 +2,10 @@
 
 import * as React from "react";
 import Link from "next/link";
-import { FolderOpen, ListChecks, Pencil, Plus, Power, Send, Tag } from "lucide-react";
+import { FolderOpen, ListChecks, Pencil, Plus, Power, Send, Smartphone, Tag } from "lucide-react";
 import { OFFICE_CLIENT_FIELDS, SUGGESTED_TAGS, TAX_REGIMES, TAX_REGIME_LABELS, hasTag, parseTags, type OfficeClientField } from "@/domain/partners/office-clients";
 import type { OfficeClientView } from "@/server/accountant-portal/office-clients";
-import { formatDate } from "@/lib/format";
+import { formatDate, formatPhone } from "@/lib/format";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -15,6 +15,7 @@ import { Input } from "@/components/ui/input";
 import { Pagination, paginate } from "@/components/ui/pagination";
 import { Select } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
+import { appHref } from "./app-path";
 import { ClientGroupsDialog, type GroupPerson } from "./client-groups";
 import { useRun, type PortalAction } from "./use-run";
 
@@ -56,7 +57,7 @@ export function ClientGroupsButton({ officeId, clients, tags, people, saveTag, s
 }
 
 /** Lista da base própria, paginada; editar, inativar e indicar conforme a função da pessoa. */
-export function OfficeClientsList({ officeId, rows, tags, showTasks, showFiles, actions }: { officeId: string; rows: OfficeClientView[]; tags: readonly string[]; showTasks: boolean; showFiles: boolean; actions: OfficeClientActions }) {
+export function OfficeClientsList({ officeId, rows, tags, showTasks, showFiles, showApp, actions }: { officeId: string; rows: OfficeClientView[]; tags: readonly string[]; showTasks: boolean; showFiles: boolean; showApp: boolean; actions: OfficeClientActions }) {
   const [page, setPage] = React.useState(1);
   const [editing, setEditing] = React.useState<OfficeClientView | null>(null);
   const [referring, setReferring] = React.useState<OfficeClientView | null>(null);
@@ -95,7 +96,7 @@ export function OfficeClientsList({ officeId, rows, tags, showTasks, showFiles, 
               <p className="text-xs text-muted">
                 {[c.externalCode ? `Cód. ${c.externalCode}` : null, c.documentLabel, c.legalName !== c.tradeName ? c.legalName : null, c.city ? `${c.city}${c.state ? `/${c.state}` : ""}` : null].filter(Boolean).join(" · ")}
               </p>
-              {c.contactName || c.email || c.phone ? <p className="break-words text-xs text-muted">{[c.contactName, c.phone, c.email].filter(Boolean).join(" · ")}</p> : null}
+              {c.contactName || c.email || c.phone ? <p className="break-words text-xs text-muted">{[c.contactName, c.phone ? formatPhone(c.phone) : null, c.email].filter(Boolean).join(" · ")}</p> : null}
             </div>
             <div className="flex flex-wrap gap-2">
               {showTasks && c.status === "ativo" ? (
@@ -109,6 +110,13 @@ export function OfficeClientsList({ officeId, rows, tags, showTasks, showFiles, 
                 <Button asChild size="sm" variant="outline">
                   <Link href={`/portal-contador/documentos?cliente=${encodeURIComponent(c.id)}`} aria-label={`Documentos de ${c.tradeName}`}>
                     <FolderOpen /> Documentos
+                  </Link>
+                </Button>
+              ) : null}
+              {showApp && c.status === "ativo" ? (
+                <Button asChild size="sm" variant="outline">
+                  <Link href={appHref("acessos", { q: c.tradeName })} aria-label={`Acesso de ${c.tradeName} ao app`}>
+                    <Smartphone /> App
                   </Link>
                 </Button>
               ) : null}

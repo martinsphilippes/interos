@@ -22,7 +22,7 @@ import { FormField } from "@/components/ui/form-field";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/toast";
-import { AccessBadge, StatusBadge, WhatsAppLink } from "./app-parts";
+import { AccessBadge, StatusBadge, WhatsAppLink, focusPanel } from "./app-parts";
 import { appHref } from "./app-path";
 import { DRIVE_API, fileHref } from "./drive-file";
 import { BulkBar, MarkAll, useMarked } from "./marked";
@@ -92,7 +92,7 @@ export function AskList({ officeId, today, rows, opened, actions }: AskListProps
                   </Badge>
                 ) : null}
                 {isOpen(a) ? <AccessBadge access={a.access} /> : null}
-                {a.chase && (a.state === "atrasado" || a.state === "devolvido") ? (
+                {actions && a.chase && (a.state === "atrasado" || a.state === "devolvido") ? (
                   <WhatsAppLink href={a.chase} label={`Cobrar ${a.name} de ${a.clientName} no WhatsApp`} className="ml-1 max-md:ml-0">
                     Cobrar
                   </WhatsAppLink>
@@ -171,7 +171,7 @@ function DismissForm({ officeId, ids, change, onClose }: { officeId: string; ids
 function AskDrawer({ ask, onClose, ...props }: { officeId: string; today: string; ask?: AskRow; actions?: AskActions; onClose: () => void }) {
   return (
     <Drawer open={Boolean(ask)} onOpenChange={(o) => !o && onClose()}>
-      <DrawerContent>{ask ? <AskDetail key={ask.id} ask={ask} onClose={onClose} {...props} /> : null}</DrawerContent>
+      <DrawerContent onOpenAutoFocus={focusPanel}>{ask ? <AskDetail key={ask.id} ask={ask} onClose={onClose} {...props} /> : null}</DrawerContent>
     </Drawer>
   );
 }
@@ -188,6 +188,7 @@ function AskDetail({ officeId, today, ask, actions, onClose }: { officeId: strin
   const erase = useRun(actions?.remove, onClose);
   const open = isOpen(ask);
   const missing = ask.sent - ask.files.length;
+  const canEdit = actions && open && mode === "ver";
   const apply = (change: Record<string, unknown>, message: string, then?: () => void) => run({ officeId, ids: [ask.id], change }, message, then);
   const go = (next: Mode) => {
     setError(null);
@@ -244,9 +245,25 @@ function AskDetail({ officeId, today, ask, actions, onClose }: { officeId: strin
                 </Link>
               </div>
             ) : null}
-            {ask.note ? (
-              <Block title="O que foi pedido">
-                <p className="whitespace-pre-line text-sm text-foreground">{ask.note}</p>
+            {ask.note || canEdit ? (
+              <Block
+                title="O que foi pedido"
+                action={
+                  canEdit ? (
+                    <div className="-mr-2 flex">
+                      <Button type="button" size="sm" variant="ghost" disabled={pending} onClick={() => go("alterar")}>
+                        <Pencil /> Alterar
+                      </Button>
+                      {!ask.repeats && !ask.sent && !ask.answer ? (
+                        <Button type="button" size="sm" variant="ghost" disabled={pending} onClick={() => setDoomed(true)}>
+                          <Trash2 /> Excluir
+                        </Button>
+                      ) : null}
+                    </div>
+                  ) : null
+                }
+              >
+                <p className={`whitespace-pre-line text-sm ${ask.note ? "text-foreground" : "text-muted"}`}>{ask.note ?? "Só o nome, sem detalhe."}</p>
               </Block>
             ) : null}
             {ask.answer ? (
@@ -312,9 +329,9 @@ function AskDetail({ officeId, today, ask, actions, onClose }: { officeId: strin
           </>
         )}
       </DrawerBody>
-      {actions || ask.chase ? (
-        // Em aberto são até cinco botões, do mais usado ao menos: no celular, em duas colunas.
-        <DrawerFooter className={mode === "ver" && open ? "grid grid-cols-2 sm:flex sm:flex-row-reverse sm:flex-wrap sm:justify-start" : "flex-wrap"}>
+      {actions ? (
+        // Em aberto, do mais usado ao menos: no celular, cobrar ocupa a linha toda e os outros dois dividem a de baixo.
+        <DrawerFooter className={mode === "ver" && open ? "grid grid-cols-2 sm:flex sm:flex-row-reverse sm:justify-start" : undefined}>
           {mode !== "ver" ? (
             <>
               <Button type="button" variant="outline" disabled={pending} onClick={back}>
@@ -331,26 +348,14 @@ function AskDetail({ officeId, today, ask, actions, onClose }: { officeId: strin
                   Cobrar no WhatsApp
                 </WhatsAppLink>
               ) : null}
-              {actions ? (
-                <>
-                  <Button type="button" variant="outline" loading={pending} onClick={() => apply({ kind: "receber_fora" }, "Recebido por fora do app", onClose)}>
-                    <Check /> Recebi por fora
-                  </Button>
-                  <Button type="button" variant="outline" disabled={pending} onClick={() => go("dispensar")}>
-                    <Ban /> Dispensar
-                  </Button>
-                  <Button type="button" variant="ghost" disabled={pending} onClick={() => go("alterar")}>
-                    <Pencil /> Alterar
-                  </Button>
-                  {!ask.repeats && !ask.sent && !ask.answer ? (
-                    <Button type="button" variant="ghost" disabled={pending} onClick={() => setDoomed(true)}>
-                      <Trash2 /> Excluir
-                    </Button>
-                  ) : null}
-                </>
-              ) : null}
+              <Button type="button" variant="outline" loading={pending} onClick={() => apply({ kind: "receber_fora" }, "Recebido por fora do app", onClose)}>
+                <Check /> Recebi por fora
+              </Button>
+              <Button type="button" variant="outline" disabled={pending} onClick={() => go("dispensar")}>
+                <Ban /> Dispensar
+              </Button>
             </>
-          ) : actions ? (
+          ) : (
             <>
               {answered(ask) ? (
                 <Button type="button" variant="outline" disabled={pending} onClick={() => go("devolver")}>
@@ -365,7 +370,7 @@ function AskDetail({ officeId, today, ask, actions, onClose }: { officeId: strin
                 Fechar
               </Button>
             </>
-          ) : null}
+          )}
         </DrawerFooter>
       ) : null}
       <ConfirmDialog open={doomed} onOpenChange={setDoomed} title={`Excluir ${ask.name}?`} description="O pedido some do app do cliente. Não dá para desfazer." confirmLabel="Excluir" destructive onConfirm={() => erase.run({ officeId, ids: [ask.id] }, "Pedido excluído")} />

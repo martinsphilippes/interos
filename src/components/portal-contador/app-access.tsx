@@ -44,6 +44,8 @@ export interface AccessListProps {
   /** Sem elas (quem só consulta), a lista é de leitura. */
   actions?: AccessActions;
   preview?: PreviewAction;
+  /** O que aparece quando não há linhas. A lista continua montada: convidar o último que faltava a esvazia, e o link do convite só aparece uma vez. */
+  children: React.ReactNode;
 }
 
 const hasContact = (c: AppPersonDraft) => Boolean(c.phone || c.email);
@@ -53,7 +55,7 @@ const firstName = (name: string) => name.trim().split(/\s+/)[0];
 type Editing = { kind: "novo"; clientId: string; draft: AppPersonDraft } | { kind: "editar"; person: AccessPerson };
 
 /** Clientes e quem de cada um entra no app. Convidar é um toque quando o cadastro do cliente já tem o contato. */
-export function AccessList({ officeId, today, rows, clients, folders, actions, preview }: AccessListProps) {
+export function AccessList({ officeId, today, rows, clients, folders, actions, preview, children }: AccessListProps) {
   const open = rows.filter((r) => r.access === "sem");
   const marked = useMarked(open);
   const { selected } = marked;
@@ -86,7 +88,8 @@ export function AccessList({ officeId, today, rows, clients, folders, actions, p
   return (
     <>
       {actions ? <MarkAll marked={marked} total={open.length} label={`Marcar os ${open.length} sem acesso desta página`} /> : null}
-      <ul className="flex flex-col divide-y divide-border rounded-lg border border-border bg-surface">
+      {rows.length ? null : children}
+      <ul className="flex flex-col divide-y divide-border rounded-lg border border-border bg-surface empty:hidden">
         {rows.map((r) => (
           <li key={r.id} className="flex gap-3 p-3">
             {actions && open.length ? <Checkbox className="mt-0.5" checked={marked.has(r.id)} disabled={r.access !== "sem"} aria-label={`Marcar ${r.name}`} onCheckedChange={(on) => marked.toggle(r.id, on === true)} /> : null}
@@ -251,6 +254,8 @@ function InvitesReady({ result: { invites, noContact }, names, onClose }: { resu
   const left = invites.filter((i) => !i.emailed && !sent.has(i.personId)).length;
   const mark = (id: string) => setSent((s) => new Set(s).add(id));
   const list = (ids: readonly string[]) => ids.map((id) => names.get(id) ?? "Cliente").join(", ");
+  /** De quais empresas; o cliente pessoa física tem o mesmo nome de quem recebe. */
+  const companies = (i: Invited) => (i.clientIds.length === 1 && names.get(i.clientIds[0]) === i.personName ? "" : list(i.clientIds.slice(0, 2)) + (i.clientIds.length > 2 ? ` e mais ${i.clientIds.length - 2}` : ""));
   return (
     <>
       <DialogHeader>
@@ -272,7 +277,7 @@ function InvitesReady({ result: { invites, noContact }, names, onClose }: { resu
               <li key={i.personId} className="flex flex-col gap-2 p-3 sm:flex-row sm:items-center">
                 <div className="min-w-0 flex-1">
                   <p className="break-words font-medium text-foreground">{i.personName}</p>
-                  <p className="break-words text-sm text-muted">{[list(i.clientIds.slice(0, 2)) + (i.clientIds.length > 2 ? ` e mais ${i.clientIds.length - 2}` : ""), contactText(i)].filter(Boolean).join(" · ")}</p>
+                  <p className="break-words text-sm text-muted">{[companies(i), contactText(i)].filter(Boolean).join(" · ")}</p>
                   {i.emailed ? (
                     <Badge size="sm" variant="success" className="mt-1.5">
                       <MailCheck className="size-3" aria-hidden /> E-mail enviado

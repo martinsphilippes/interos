@@ -18,8 +18,8 @@ const NOTHING: Record<AccessView, string> = { sem: "Todos os clientes já têm a
 export async function AcessosView({ ctx, scope, home, sp }: ViewProps) {
   const active = home.clients.filter((c) => !c.inactive);
   const q = (one(sp.q) ?? "").slice(0, 100);
-  // Enquanto falta alguém, é por aí que se começa.
-  const view = oneOf(sp.situacao, ACCESS_VIEWS) ?? (active.some((c) => c.access === "sem") ? "sem" : "usa");
+  // Começa por quem falta convidar; depois, por quem ainda não entrou.
+  const view = oneOf(sp.situacao, ACCESS_VIEWS) ?? (["sem", "convidado"] as const).find((v) => active.some((c) => c.access === v)) ?? "usa";
   const access = await listAccess(scope, home, { view, q, page: pageOf(sp) });
   if (!active.length)
     return (
@@ -42,25 +42,20 @@ export async function AcessosView({ ctx, scope, home, sp }: ViewProps) {
       <div className="mb-4 sm:max-w-80">
         <UrlSearch value={q} label="Buscar cliente ou pessoa" />
       </div>
-      {access.rows.length ? (
-        <>
-          <AccessList
-            key={JSON.stringify([view, q, access.page])}
-            officeId={ctx.office.id}
-            today={home.today}
-            rows={access.rows}
-            clients={home.clients}
-            folders={home.folders}
-            actions={canPortal(ctx, "contador.app.convidar") ? { grant: grantAccessAction, inviteMany: inviteClientsAction, edit: editAccessAction, reinvite: reinviteAction, setActive: setAccessActiveAction } : undefined}
-            preview={canPortal(ctx, "contador.app.ver-como") ? previewAppAction : undefined}
-          />
-          <UrlPagination page={access.page} pageSize={ACCESS_PAGE_SIZE} total={access.total} />
-        </>
-      ) : (
+      <AccessList
+        officeId={ctx.office.id}
+        today={home.today}
+        rows={access.rows}
+        clients={home.clients}
+        folders={home.folders}
+        actions={canPortal(ctx, "contador.app.convidar") ? { grant: grantAccessAction, inviteMany: inviteClientsAction, edit: editAccessAction, reinvite: reinviteAction, setActive: setAccessActiveAction } : undefined}
+        preview={canPortal(ctx, "contador.app.ver-como") ? previewAppAction : undefined}
+      >
         <Card>
           <EmptyState icon={q ? <Search /> : view === "sem" ? <CheckCircle2 /> : <Users />} title={q ? `Nada encontrado para “${q}”` : NOTHING[view]} />
         </Card>
-      )}
+      </AccessList>
+      {access.rows.length ? <UrlPagination page={access.page} pageSize={ACCESS_PAGE_SIZE} total={access.total} /> : null}
     </>
   );
 }
