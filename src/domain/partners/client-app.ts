@@ -10,7 +10,7 @@ import { emailIdentity, phoneIdentity, samePhoneNumber } from "../phone";
 import type { BaseEntity } from "../types";
 import { addDays, daysBetween, monthOf } from "./bank-calendar";
 import type { OfficeClient, OfficeDepartment } from "./office-clients";
-import { GENERAL_FOLDER, isDepartment, placeGuesser, whatsappMessageHref, type AppPublication, type DriveFile, type DriveFolder, type DrivePlace } from "./office-drive";
+import { DRIVE_ACCEPT, GENERAL_FOLDER, isDepartment, placeGuesser, whatsappMessageHref, type AppPublication, type DriveFile, type DriveFolder, type DrivePlace } from "./office-drive";
 
 // ---------------------------------------------------------------------------
 // O app do escritório: endereço e marca
@@ -328,6 +328,10 @@ export function appFolderLabel(folder: string, own: readonly DriveFolder[]): str
 /** Arquivos que uma pessoa do cliente manda por dia, e o tamanho de cada um: foto, PDF e planilha cabem com folga. */
 export const APP_FILES_PER_DAY = 100;
 export const APP_FILE_MAX_BYTES = 30 * 1024 * 1024;
+/** Para o `accept` do seletor. Sem HEIC na lista, o iPhone entrega a foto em JPEG, que todo computador abre. */
+export const APP_ACCEPT = DRIVE_ACCEPT.split(",")
+  .filter((ext) => !/^\.hei[cf]$/.test(ext))
+  .join(",");
 
 /** Onde guardar o que o cliente mandou por conta própria: o que o nome do arquivo disser; na dúvida, Geral, no mês. */
 export function loosePlace({ name, clientId, own, person, today }: { name: string; clientId: string; own: readonly DriveFolder[]; person: Pick<AppPerson, "folders">; today: string }): DrivePlace {

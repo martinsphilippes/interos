@@ -10,7 +10,7 @@ import { cache } from "react";
 import { COLLECTIONS } from "@/domain/types";
 import { addDays } from "@/domain/partners/bank-calendar";
 import { appFolderLabel, isToPay, payDueText, paymentState, seesFolder, shortDay, type PaymentState } from "@/domain/partners/client-app";
-import { ASK_STATE_LABELS, askDueText, askName, askState, type AppAsk, type AskState } from "@/domain/partners/client-app-asks";
+import { ASK_STATE_LABELS, askDueText, askFileName, askName, askState, type AppAsk, type AskState } from "@/domain/partners/client-app-asks";
 import { fileTitle } from "@/domain/partners/client-app-digest";
 import { TICKET_STATE_LABELS, sortTickets, ticketState, type AppTicket, type TicketKind, type TicketState } from "@/domain/partners/client-app-tickets";
 import { wordsOf, type DriveFile, type DriveFolder, type OfficeDrive } from "@/domain/partners/office-drive";
@@ -139,6 +139,9 @@ export async function openableFile(ctx: AppContext, id: string): Promise<DriveFi
 }
 
 export interface AppDocPage extends AppDoc {
+  clientId: string;
+  /** Nome com a extensão, para salvar e compartilhar. */
+  fileName: string;
   size: number;
   mimeType: string;
   /** Mandado em resposta a um pedido. */
@@ -149,7 +152,7 @@ export async function getDocument(ctx: AppContext, id: string): Promise<AppDocPa
   const f = await openableFile(ctx, id);
   if (!f) return null;
   const ask = f.askId ? await getById<AppAsk>(COLLECTIONS.partnerAppAsks, f.askId) : null;
-  return { ...docView(ctx, await foldersOf(ctx.office.id), dateKey(new Date()), f), size: f.size, mimeType: f.mimeType, fromAsk: ask && ask.officeId === ctx.office.id ? askName(ask) : undefined };
+  return { ...docView(ctx, await foldersOf(ctx.office.id), dateKey(new Date()), f), clientId: f.clientId!, fileName: f.name, size: f.size, mimeType: f.mimeType, fromAsk: ask && ask.officeId === ctx.office.id ? askName(ask) : undefined };
 }
 
 // ---------------------------------------------------------------------------
@@ -191,7 +194,11 @@ export async function askFor(ctx: AppContext, id: string): Promise<AppAsk | null
 
 export interface AppAskPage extends AppAskRow {
   open: boolean;
-  /** Como fechou, quando não foi por arquivo. */
+  /** Nome que as fotos ganham ao subir. */
+  fileName: string;
+  /** O que a empresa respondeu por escrito. */
+  answer?: string;
+  /** Como fechou, quando não foi por resposta do cliente. */
   closedText?: string;
   files: { id: string; title: string; sentBy: string; dayText: string }[];
 }
@@ -205,8 +212,8 @@ export async function getAsk(ctx: AppContext, id: string): Promise<AppAskPage | 
     const f = found.get(fileId);
     return f?.status === "ativo" && f.inApp && f.clientId === ask.clientId ? [{ id: f.id, title: fileTitle(f.name), sentBy: f.uploadedById === ctx.person.id ? "Você" : f.uploadedByName, dayText: shortDay(dateKey(new Date(f.completedAt ?? f.createdAt)), today) }] : [];
   });
-  const closedText = ask.status === "dispensado" ? (ask.closedByClient ? `${ask.closedByName ?? "Alguém da empresa"} respondeu que não tem${ask.reason ? `: ${ask.reason}` : "."}` : "O escritório dispensou este pedido.") : ask.status === "recebido" && !ask.fileIds.length ? "O escritório já recebeu." : undefined;
-  return { ...askView(ctx, ask, today), open: ask.status === "aberto", closedText, files };
+  const closedText = ask.status === "dispensado" ? (ask.closedByClient ? `${ask.closedByName ?? "Alguém da empresa"} respondeu que não tem${ask.reason ? `: ${ask.reason}` : "."}` : "O escritório dispensou este pedido.") : ask.status === "recebido" && !ask.fileIds.length && !ask.answer ? "O escritório já recebeu." : undefined;
+  return { ...askView(ctx, ask, today), open: ask.status === "aberto", fileName: askFileName(ask), answer: ask.answer, closedText, files };
 }
 
 /** O que esta empresa mandou por último, por qualquer pessoa. */

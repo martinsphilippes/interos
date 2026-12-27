@@ -1,0 +1,52 @@
+import type { Metadata } from "next";
+import { Building2 } from "lucide-react";
+import { officeWhatsappHref } from "@/domain/partners/client-app";
+import { formatDocument } from "@/lib/format";
+import { requireAppPage } from "@/server/auth/app-session";
+import { pushKey, sendsEmail } from "@/server/client-app/channels";
+import { LeaveButton, WhatsappLink } from "@/components/client-app/enter";
+import { DeviceSettings } from "@/components/client-app/setup";
+import { Note, PageTitle, Panel, Section, dots } from "@/components/client-app/ui";
+
+export const metadata: Metadata = { title: "Conta" };
+
+export default async function AppAccountPage({ params }: { params: Promise<{ office: string }> }) {
+  const { office } = await params;
+  const ctx = await requireAppPage(office);
+  const whatsapp = officeWhatsappHref(ctx.app, `Olá! Sou da ${ctx.clients[0].tradeName}.`);
+  return (
+    <>
+      <PageTitle title="Conta" description={ctx.preview && !ctx.preview.personId ? undefined : dots(ctx.person.name, ctx.person.email ?? ctx.person.phone)} />
+      <Section title={ctx.clients.length > 1 ? "Empresas" : "Empresa"}>
+        <Panel>
+          <ul className="divide-y divide-border">
+            {ctx.clients.map((c) => (
+              <li key={c.id} className="flex items-center gap-3 px-4 py-3">
+                <Building2 className="size-6 shrink-0 text-muted" aria-hidden />
+                <span className="min-w-0">
+                  <span className="block break-words text-base font-medium text-foreground">{c.tradeName}</span>
+                  <span className="block text-sm text-muted">{formatDocument(c.document)}</span>
+                </span>
+              </li>
+            ))}
+          </ul>
+        </Panel>
+      </Section>
+      {whatsapp ? (
+        <Section title="Falar com o escritório">
+          <WhatsappLink href={whatsapp} label={`WhatsApp da ${ctx.app.name}`} />
+        </Section>
+      ) : null}
+      <Section title="Este aparelho">{ctx.preview ? <Note>Aqui o cliente instala o app na tela do celular e liga os avisos.</Note> : <DeviceSettings slug={office} pushKey={pushKey()} sendsEmail={sendsEmail() && Boolean(ctx.person.email)} />}</Section>
+      <Section title="Privacidade">
+        <Panel className="flex flex-col gap-2 p-4 text-base text-muted">
+          <p>
+            Quem cuida dos seus dados e documentos aqui é <strong className="text-foreground">{ctx.office.name}</strong>. Para corrigir ou apagar algo, fale com o escritório.
+          </p>
+          <p>Os arquivos ficam guardados pela Intercert, que fornece o aplicativo ao escritório.</p>
+        </Panel>
+      </Section>
+      <LeaveButton slug={office} disabled={Boolean(ctx.preview)} />
+    </>
+  );
+}

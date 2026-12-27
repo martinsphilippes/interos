@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import { appPath, appTheme, shortAppName } from "@/domain/partners/client-app";
 import { publicApp } from "@/server/auth/app-session";
+import { INSTALL_BOOT } from "@/components/client-app/install-boot";
 
 type Params = Promise<{ office: string }>;
 
@@ -39,6 +40,7 @@ export default async function OfficeAppLayout({ children, params }: { children: 
   return (
     <div className="client-app flex min-h-dvh flex-1 flex-col bg-canvas text-foreground">
       <style dangerouslySetInnerHTML={{ __html: colors }} />
+      <script dangerouslySetInnerHTML={{ __html: INSTALL_BOOT }} />
       {app ? children : <Unavailable />}
     </div>
   );

@@ -342,7 +342,7 @@ export async function removeAsks(officeId: string, ids: readonly string[], actor
 // ---------------------------------------------------------------------------
 
 /** Aplica a resposta do cliente ao pedido. Quem chama já conferiu que a pessoa vê este pedido. */
-export async function answerAsk(officeId: string, id: string, change: Extract<AskChange, { kind: "receber" | "nao_tenho" }>, actor: PartnerActor, now: Date = new Date()): Promise<AppAsk> {
+export async function answerAsk(officeId: string, id: string, change: Extract<AskChange, { kind: "receber" | "escrever" | "nao_tenho" }>, actor: PartnerActor, now: Date = new Date()): Promise<AppAsk> {
   return docdb.runTransaction(async (tx) => {
     const snap = await txGetOwn(tx, askRef(id));
     const ask = snap ? entityOf<AppAsk>(snap) : null;

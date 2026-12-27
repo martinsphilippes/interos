@@ -15,6 +15,7 @@ import { ERP_PACKAGES, packageUnits } from "../../src/domain/erp/packages";
 import { referenceCatalogIndex } from "../../src/server/products/catalog";
 import { dateKey } from "../../src/lib/format";
 import { PRODUCT_IDS } from "./catalog";
+import { seedClientApp } from "./client-app";
 import { daysAgo } from "./lib";
 import { seedOfficeDrive } from "./office-drive";
 import { seedOfficeTasks } from "./office-tasks";
@@ -54,7 +55,7 @@ export async function seedPartners(ctx: SeedContext): Promise<void> {
     status: "ativo",
     statusChangedAt: daysAgo(40),
     statusChangedBy: adminId,
-    submodules: ["escritorio", "meus-clientes", "tarefas", "documentos", "carteira", "licencas", "comissoes", "certificados", "vendas"],
+    submodules: ["escritorio", "meus-clientes", "tarefas", "documentos", "app-cliente", "carteira", "licencas", "comissoes", "certificados", "vendas"],
     salesRepId: rep?.id,
     email: "contato@alfacontabil.example",
     phone: "(88) 3521-0000",
@@ -162,6 +163,7 @@ export async function seedPartners(ctx: SeedContext): Promise<void> {
   });
   seedOfficeTasks(ctx, SEED_PARTNER_OFFICES.alfa, ownClients);
   await seedOfficeDrive(ctx, SEED_PARTNER_OFFICES.alfa, ownClients);
+  seedClientApp(ctx, SEED_PARTNER_OFFICES.alfa, ownClients);
 
   // Relatórios por e-mail (seção 8.3): Ana recebe o da semana e o do mês; Bruno, o do dia; Carla ainda não ligou nenhum.
   const reports: [person: string, kind: ReportKind][] = [["pu_demo_ana", "semana"], ["pu_demo_ana", "mes"], ["pu_demo_bruno", "dia"]];

@@ -29,6 +29,8 @@ export interface AppAsk extends BaseEntity, DrivePlace {
   month: string;
   status: AskStatus;
   fileIds: string[];
+  /** O que o cliente escreveu, em vez do arquivo ou junto com ele ("Vendi R$ 5.000", "Ninguém faltou"). */
+  answer?: string;
   /** Veio de um pedido mensal. */
   ruleId?: string;
   /** Alguém mudou este pedido à mão: a regra não mexe mais nele. */
@@ -48,6 +50,7 @@ export interface AppAsk extends BaseEntity, DrivePlace {
 export const MAX_ASK_TITLE = 80;
 export const MAX_ASK_NOTE = 500;
 export const MAX_ASK_FILES = 50;
+export const MAX_ASK_ANSWER = 1000;
 /** Pedidos avulsos criados de uma vez (um por cliente). */
 export const MAX_NEW_ASKS = 500;
 
@@ -87,9 +90,14 @@ export function askDueText(due: string, today: string): string {
 /** "Extrato bancário de 11/2026". */
 export const askName = (a: Pick<AppAsk, "title" | "competence">): string => (a.competence ? `${a.title} de ${competenceLabel(a.competence)}` : a.title);
 
+/** Nome das fotos mandadas em resposta: "IMG_2041" não diz nada a quem vai arquivar. */
+export const askFileName = (a: Pick<AppAsk, "title" | "competence">): string => `${a.title}${a.competence ? ` ${a.competence.slice(5)}-${a.competence.slice(0, 4)}` : ""}`.replace(/[\\/:*?"<>|]+/g, "-");
+
 export type AskChange =
   /** Chegou arquivo (do cliente pelo app, ou posto pelo escritório). */
   | { kind: "receber"; fileIds: readonly string[] }
+  /** O cliente respondeu por escrito: serve para o que não tem papel, como o faturamento do MEI e as faltas do mês. */
+  | { kind: "escrever"; text: string }
   /** O cliente mandou por outro caminho (WhatsApp, e-mail, papel). */
   | { kind: "receber_fora" }
   /** O cliente diz que não tem ("sem movimento no mês"). */
@@ -120,6 +128,14 @@ export function changeAsk(ask: AppAsk, change: AskChange, ctx: AskChangeContext)
       // Cada arquivo chega sozinho: só o primeiro entra no histórico (os outros aparecem na lista do pedido).
       return ask.status === "recebido" ? { ask: { ...ask, ...received } } : next({ ...received, ...closed }, "Mandou o que foi pedido");
     }
+    case "escrever": {
+      const text = change.text.trim();
+      if (!text) return { error: "Escreva a resposta." };
+      const answer = [ask.answer, text].filter(Boolean).join("\n\n");
+      if (answer.length > MAX_ASK_ANSWER) return { error: `A resposta passou de ${MAX_ASK_ANSWER} letras. Mande um arquivo.` };
+      const received: Partial<AppAsk> = { status: "recebido", answer, returned: undefined, reason: undefined, closedByClient: undefined };
+      return ask.status === "recebido" ? { ask: { ...ask, ...received } } : next({ ...received, ...closed }, "Respondeu por escrito");
+    }
     case "receber_fora":
       if (ask.status !== "aberto") return { error: "Este pedido já foi respondido." };
       return next({ status: "recebido", returned: undefined, reason: "Recebido por fora do app", ...closed }, "Marcou como recebido por fora do app");
@@ -136,7 +152,7 @@ export function changeAsk(ask: AppAsk, change: AskChange, ctx: AskChangeContext)
       return next({ ...open, returned: { at: ctx.at, byName: ctx.byName, reason } }, `Devolveu: ${reason}`);
     }
     case "reabrir":
-      if (ask.status === "aberto" || ask.fileIds.length) return { error: "Este pedido não pode ser reaberto. Se o arquivo veio errado, devolva dizendo o que faltou." };
+      if (ask.status === "aberto" || ask.fileIds.length || ask.answer) return { error: "Este pedido não pode ser reaberto. Se a resposta veio errada, devolva dizendo o que faltou." };
       return next(open, "Reabriu o pedido");
     case "alterar": {
       if (ask.status !== "aberto") return { error: "Só um pedido em aberto pode mudar." };

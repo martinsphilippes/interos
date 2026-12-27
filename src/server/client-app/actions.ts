@@ -10,6 +10,7 @@ import { after } from "next/server";
 import { z } from "zod";
 import type { ActionResult } from "@/domain/types";
 import { CODE_MINUTES, appPath } from "@/domain/partners/client-app";
+import { MAX_ASK_ANSWER } from "@/domain/partners/client-app-asks";
 import { MAX_TICKET_FILES, MAX_TICKET_TEXT, TICKET_KINDS } from "@/domain/partners/client-app-tickets";
 import { emailIdentity } from "@/domain/phone";
 import { clearAppSession, createAppSession, publicApp, requireAppAction, type AppContext } from "../auth/app-session";
@@ -17,7 +18,7 @@ import { BusinessError, failAction } from "../auth/errors";
 import { acceptInvite, dropDevice, enterWithCode, saveDevice, sendLoginCode } from "../partners/client-app";
 import { answerAsk } from "../partners/client-app-asks";
 import { markPaid, markSeen } from "../partners/client-app-files";
-import { noticeTicket } from "../partners/client-app-news";
+import { noticeAskAnswer, noticeTicket, settleTicket } from "../partners/client-app-news";
 import { changeTicket, openTicket, replyTicket, type TicketAuthor } from "../partners/client-app-tickets";
 import { askFor, openableFile, visibleTicket } from "./data";
 
@@ -127,13 +128,17 @@ export async function payDocumentAction(slug: unknown, id: unknown, paid: unknow
   }
 }
 
-/** "Não tenho": o pedido sai da lista, com o motivo para o escritório. */
-export async function declineAskAction(slug: unknown, id: unknown, reason: unknown): Promise<ActionResult<null>> {
+const answerSchema = z.discriminatedUnion("kind", [z.object({ kind: z.literal("escrever"), text: text(MAX_ASK_ANSWER) }), z.object({ kind: z.literal("nao_tenho"), reason: text(300).optional() })]);
+
+/** Responde sem arquivo: por escrito, ou "não tenho", que tira o pedido da lista e leva o motivo ao escritório. */
+export async function answerAskAction(slug: unknown, id: unknown, answer: unknown): Promise<ActionResult<null>> {
   try {
     const ctx = await requireAppAction(slugOf(slug));
     const ask = await askFor(ctx, idSchema.parse(id));
     if (!ask) throw new BusinessError("Este pedido não existe mais.");
-    await answerAsk(ctx.office.id, ask.id, { kind: "nao_tenho", reason: text(300).optional().parse(reason) }, authorOf(ctx).actor);
+    const change = answerSchema.parse(answer);
+    const answered = await answerAsk(ctx.office.id, ask.id, change, authorOf(ctx).actor);
+    later("o escritório não foi avisado da resposta", () => noticeAskAnswer(ctx.office.id, answered, change.kind === "escrever" ? change.text : `Não tem${change.reason ? `: ${change.reason}` : "."}`));
     refresh(ctx.app.id);
     return { ok: true, data: null };
   } catch (error) {
@@ -185,7 +190,10 @@ export async function changeTicketAction(slug: unknown, id: unknown, kind: unkno
     const ctx = await requireAppAction(slugOf(slug));
     const found = await visibleTicket(ctx, idSchema.parse(id));
     if (!found) throw new BusinessError("Solicitação não encontrada.");
-    await changeTicket(ctx.office.id, found.id, { kind: z.enum(["concluir", "ler"]).parse(kind) }, authorOf(ctx));
+    const change = z.enum(["concluir", "ler"]).parse(kind);
+    await changeTicket(ctx.office.id, found.id, { kind: change }, authorOf(ctx));
+    // Resolvida pelo cliente: o sino do escritório para de cobrar.
+    if (change === "concluir") later("o aviso da solicitação não foi encerrado", () => settleTicket(ctx.office.id, found.id));
     refresh(ctx.app.id);
     return { ok: true, data: null };
   } catch (error) {

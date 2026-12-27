@@ -25,6 +25,15 @@ const nextConfig: NextConfig = {
           { key: "X-Robots-Tag", value: "noindex, nofollow, noarchive" },
         ],
       },
+      // App do cliente do escritório (AppInter): nada indexado, e o convite no endereço não vai no Referer. As páginas já
+      // saem sem cache (são da pessoa); o ícone, a logo e o manifesto dizem o próprio.
+      {
+        source: "/app/:path*",
+        headers: [
+          { key: "X-Robots-Tag", value: "noindex, nofollow, noarchive" },
+          { key: "Referrer-Policy", value: "same-origin" },
+        ],
+      },
       // Públicos pelo token do endereço: nada em cache, nada indexado e o endereço não vai no Referer.
       ...["/portal/:path*", "/compartilhado/:path*"].map((source) => ({
         source,

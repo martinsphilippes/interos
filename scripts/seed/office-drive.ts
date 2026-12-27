@@ -7,9 +7,9 @@ import { createHash } from "node:crypto";
 import { crc32 } from "node:zlib";
 import PDFDocument from "pdfkit";
 import { COLLECTIONS } from "../../src/domain/types";
-import { addMonths, monthOf } from "../../src/domain/partners/bank-calendar";
+import { addDays, addMonths, monthOf } from "../../src/domain/partners/bank-calendar";
 import type { OfficeClient } from "../../src/domain/partners/office-clients";
-import { changeFile, driveMimeType, searchTerms, withLog, type DriveFile, type DriveFolder } from "../../src/domain/partners/office-drive";
+import { changeFile, driveMimeType, searchTerms, withLog, type DriveFile, type DriveFolder, type PaymentInfo } from "../../src/domain/partners/office-drive";
 import type { OfficeTask } from "../../src/domain/partners/office-tasks";
 import { sha256Tag } from "../../src/domain/stored-files";
 import { dateKey } from "../../src/lib/format";
@@ -43,9 +43,17 @@ interface SeedFile {
   by?: typeof ANA;
   days: number;
   content?: string;
+  /** Texto do PDF, quando não é só o nome do cliente. */
+  line?: string;
   taskId?: string;
   trashed?: boolean;
+  /** Está no app do cliente (AppInter, client-app.ts). */
+  app?: PaymentInfo & { seen?: string };
 }
+
+/** Guia de demonstração: um código de barras válido e um vencimento daqui a três dias. */
+const GUIDE = { dueDate: addDays(dateKey(new Date()), 3), amount: 40.42, payCode: "848900000002404201622015806051904292586034111220" };
+const GUIDE_TEXT = `Documento de Arrecadação do Simples Nacional\nData de Vencimento: ${GUIDE.dueDate.split("-").reverse().join("/")}\nValor Total do Documento: 40,42\n84890000000-2 40420162201-5 80605190429-2 58603411122-0`;
 
 export async function seedOfficeDrive({ store }: SeedContext, officeId: string, clients: readonly OfficeClient[]): Promise<void> {
   const month = addMonths(monthOf(dateKey(new Date())), -1);
@@ -53,12 +61,12 @@ export async function seedOfficeDrive({ store }: SeedContext, officeId: string, 
   const year = String(Number(month.slice(0, 4)) - 1);
   const das = store.all<OfficeTask>(COLLECTIONS.partnerTasks).find((t) => t.officeId === officeId && t.clientId === clients[0].id && t.competence === month && t.routineId?.endsWith("pgdas_d"));
   const files: SeedFile[] = [
-    { name: `DAS ${mm}.pdf`, client: 0, folder: "fiscal", competence: month, by: BRUNO, days: 5, taskId: das?.id },
-    { name: `Folha de pagamento ${mm}.pdf`, client: 0, folder: "pessoal", competence: month, by: BRUNO, days: 12 },
+    { name: `DAS ${mm}.pdf`, client: 0, folder: "fiscal", competence: month, by: BRUNO, days: 5, taskId: das?.id, line: GUIDE_TEXT, app: GUIDE },
+    { name: `Folha de pagamento ${mm}.pdf`, client: 0, folder: "pessoal", competence: month, by: BRUNO, days: 12, app: { seen: "Joana Lima" } },
     { name: `Extrato ${mm}.ofx`, client: 0, folder: "contabil", competence: month, by: BRUNO, days: 9, content: "OFXHEADER:100\nDATA:OFXSGML\nVERSION:102\n<OFX></OFX>\n" },
     { name: `Balancete ${mm}.pdf`, client: 1, folder: "contabil", competence: month, days: 3 },
-    { name: `Folha de pagamento ${mm}.pdf`, client: 1, folder: "pessoal", competence: month, by: BRUNO, days: 11 },
-    { name: "Contrato social.pdf", client: 2, folder: "societario", days: 30 },
+    { name: `Folha de pagamento ${mm}.pdf`, client: 1, folder: "pessoal", competence: month, by: BRUNO, days: 11, app: {} },
+    { name: "Contrato social.pdf", client: 2, folder: "societario", days: 30, app: {} },
     { name: `Recibo IRPF ${year}.pdf`, client: 3, folder: "fiscal", competence: year, days: 28 },
     { name: "Modelo de contrato de honorários.pdf", folder: FOLDERS[0].id, days: 33 },
     { name: `Retirada dos sócios ${mm}.pdf`, folder: FOLDERS[1].id, competence: month, days: 4 },
@@ -69,7 +77,7 @@ export async function seedOfficeDrive({ store }: SeedContext, officeId: string, 
     const client = f.client === undefined ? undefined : clients[f.client];
     const by = f.by ?? ANA;
     const at = daysAgo(f.days, 10, i);
-    const content = f.content ? Buffer.from(f.content) : await pdf(f.name.replace(/\.pdf$/, ""), client?.legalName ?? client?.tradeName ?? "Alfa Contabilidade");
+    const content = f.content ? Buffer.from(f.content) : await pdf(f.name.replace(/\.pdf$/, ""), [client?.legalName ?? client?.tradeName ?? "Alfa Contabilidade", f.line].filter(Boolean).join("\n"));
     const hash = createHash("sha256").update(content).digest("hex");
     const competence = f.competence ?? null;
     const sent: DriveFile = {
@@ -102,7 +110,10 @@ export async function seedOfficeDrive({ store }: SeedContext, officeId: string, 
     };
     const today = dateKey(new Date(daysAgo(1)));
     const moved = f.trashed ? changeFile(sent, { kind: "excluir" }, { at: daysAgo(1), today, byName: by.name, folders: FOLDERS, clientName: () => "" }) : null;
-    const { id, organizationId, ...data } = moved && "file" in moved ? moved.file : sent;
+    const { seen, ...payment } = f.app ?? {};
+    const shown = f.app ? changeFile(sent, { kind: "publicar", ...payment }, { at, today: dateKey(new Date(at)), byName: by.name, folders: FOLDERS, clientName: () => "" }) : null;
+    if (shown && "file" in shown && seen) shown.file = { ...shown.file, app: { ...shown.file.app!, seenAt: daysAgo(f.days - 1), seenByName: seen } };
+    const { id, organizationId, ...data } = moved && "file" in moved ? moved.file : shown && "file" in shown ? shown.file : sent;
     void organizationId;
     store.add(COLLECTIONS.partnerFiles, id, data);
     store.add(COLLECTIONS.partnerFileParts, `${id}__00000`, { fileId: id, contentBase64: content.toString("base64"), createdAt: at });

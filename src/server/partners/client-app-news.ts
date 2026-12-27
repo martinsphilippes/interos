@@ -155,6 +155,17 @@ export async function noticeTicket(officeId: string, ticket: AppTicket, now: Dat
 /** O escritório respondeu ou concluiu: o sino para de pedir. */
 export const settleTicket = (officeId: string, ticketId: string): Promise<void> => settleNotices(officeId, ticketNoticeKey(ticketId));
 
+/** O cliente respondeu um pedido sem mandar arquivo: por escrito, ou dizendo que não tem. */
+export async function noticeAskAnswer(officeId: string, ask: AppAsk, text: string, now: Date = new Date()): Promise<void> {
+  const found = await officeAndClient(officeId, ask.clientId);
+  if (!found) return;
+  await noticeDepartment(
+    found.office,
+    { kind: "app_documento", eventKey: `app_ask_${ask.id}`, title: `${found.client.tradeName} respondeu: ${askName(ask)}`, body: text.slice(0, 200), href: `/portal-contador/app?aba=pedidos&pedido=${encodeURIComponent(ask.id)}`, client: found.client, folder: ask.folder },
+    now,
+  );
+}
+
 /** O cliente mandou arquivos: um aviso por cliente, pasta e dia, sempre com o total. */
 export async function noticeClientFiles(officeId: string, clientId: string, folder: string, now: Date = new Date()): Promise<void> {
   const found = await officeAndClient(officeId, clientId);
