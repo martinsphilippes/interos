@@ -306,6 +306,15 @@ export const ASK_STARTERS: readonly AskStarter[] = [
   { key: "irpf", title: "Documentos do Imposto de Renda", note: "Informes de rendimentos e de bancos, recibos de saúde e de escola, e a compra ou venda de bens no ano.", folder: "fiscal", recurrence: "anual", due: { kind: "dia", day: 31, adjust: "antecipar", month: 3, yearsAfter: 1 }, regimes: ["pessoa_fisica"], audience: "Pessoas físicas" },
 ];
 
+/** O que se pede uma vez ou outra. Os que se repetem todo mês vêm das regras. */
+export const ASK_ONCE: readonly Pick<AskStarter, "title" | "note" | "folder">[] = [
+  { title: "Documentos do funcionário novo", note: "Carteira de trabalho, RG, CPF, comprovante de endereço, título de eleitor e, se tiver filhos, a certidão deles. Diga também o cargo, o salário e o dia em que começa.", folder: "pessoal" },
+  { title: "Atestado ou aviso do funcionário", note: "Foto do atestado, do pedido de demissão ou do aviso, com a data.", folder: "pessoal" },
+  { title: "Contrato social", note: "O contrato e a última alteração, com o registro da Junta Comercial.", folder: "societario" },
+  { title: "Documento e endereço dos sócios", note: "RG ou CNH e um comprovante de endereço dos últimos três meses, de cada sócio.", folder: "societario" },
+  { title: "Contrato de aluguel", note: "O contrato assinado do endereço da empresa.", folder: "societario" },
+];
+
 export const ruleFromStarter = (s: AskStarter): AskRuleInput => ({
   title: s.title,
   note: s.note,

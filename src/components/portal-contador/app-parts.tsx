@@ -2,7 +2,7 @@
 
 /** Peças que as telas do AppInter dividem entre si e com o DriveInter e o TaskInter. */
 import { MessageCircle } from "lucide-react";
-import { CLIENT_ACCESS_LABELS, docStatus, type ClientAccess, type DocStatus } from "@/domain/partners/client-app-office";
+import { CLIENT_ACCESS_LABELS, docStatus, type AppStatus, type ClientAccess } from "@/domain/partners/client-app-office";
 import type { DriveFile } from "@/domain/partners/office-drive";
 import { Badge, type BadgeProps } from "@/components/ui/badge";
 import { buttonVariants } from "@/components/ui/button-variants";
@@ -10,15 +10,19 @@ import { cn } from "@/lib/utils";
 
 export const APP_PATH = "/portal-contador/app";
 
-const TONES: Record<DocStatus["tone"], BadgeProps["variant"]> = { bom: "success", espera: "warning", atrasado: "danger", neutro: "outline" };
+const TONES: Record<AppStatus["tone"], BadgeProps["variant"]> = { bom: "success", espera: "warning", atrasado: "danger", neutro: "outline" };
+
+export function StatusBadge({ status }: { status: AppStatus }) {
+  return (
+    <Badge size="sm" variant={TONES[status.tone]}>
+      {status.text}
+    </Badge>
+  );
+}
 
 /** O que o cliente já fez com o documento: abriu, pagou. */
 export function DocBadges({ file, today }: { file: Pick<DriveFile, "fromClient" | "app">; today: string }) {
-  return docStatus(file, today).map((s) => (
-    <Badge key={s.text} size="sm" variant={TONES[s.tone]}>
-      {s.text}
-    </Badge>
-  ));
+  return docStatus(file, today).map((s) => <StatusBadge key={s.text} status={s} />);
 }
 
 /** Só aparece quando ninguém do cliente entrou no app ainda: o que for mandado por lá não será lido. */
@@ -31,9 +35,9 @@ export function AccessBadge({ access }: { access: ClientAccess }) {
 }
 
 /** Conversa do WhatsApp com a mensagem já escrita. */
-export function WhatsAppLink({ href, label, children, className, onOpen, primary }: { href: string; label?: string; children: React.ReactNode; className?: string; onOpen?: () => void; primary?: boolean }) {
+export function WhatsAppLink({ href, label, children, className, onOpen, size = "sm", primary }: { href: string; label?: string; children: React.ReactNode; className?: string; onOpen?: () => void; size?: "sm" | "md"; primary?: boolean }) {
   return (
-    <a href={href} target="_blank" rel="noopener noreferrer" aria-label={label} onClick={onOpen} className={cn(buttonVariants({ size: "sm", variant: primary ? "primary" : "outline" }), className)}>
+    <a href={href} target="_blank" rel="noopener noreferrer" aria-label={label} onClick={onOpen} className={cn(buttonVariants({ size, variant: primary ? "primary" : "outline" }), className)}>
       <MessageCircle /> {children}
     </a>
   );

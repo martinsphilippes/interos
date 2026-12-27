@@ -4,7 +4,7 @@ import { accessState, contactDraft, type AppAccessState, type AppPerson, type Ap
 import type { AppAsk } from "@/domain/partners/client-app-asks";
 import { accessByClient, type ClientAccess } from "@/domain/partners/client-app-office";
 import type { AppTicket } from "@/domain/partners/client-app-tickets";
-import { plain } from "@/domain/partners/office-clients";
+import { plain, type TaxRegime } from "@/domain/partners/office-clients";
 import type { PartnerOffice } from "@/domain/partners/types";
 import { getDriveHome, outside, type DriveClientOption, type DriveHome } from "./drive";
 import { fieldsOwn, listOwn, type PortalScope } from "./scope";
@@ -30,6 +30,7 @@ const peopleBy = (scope: PortalScope, status: AppPerson["status"]): Promise<Pers
 
 export interface AppClientOption extends DriveClientOption {
   access: ClientAccess;
+  taxRegime?: TaxRegime;
 }
 
 export interface AppHome extends DriveHome {
@@ -60,11 +61,12 @@ async function attentionOf(scope: PortalScope, hidden: readonly string[], today:
 export async function getAppHome(scope: PortalScope, office: Pick<PartnerOffice, "driveQuotaGb">): Promise<AppHome> {
   const [drive, [app], people] = await Promise.all([getDriveHome(scope, office), listOwn<ClientApp>(COLLECTIONS.partnerApps, scope), peopleBy(scope, "ativo")]);
   const access = accessByClient(people);
+  const regimes = new Map(drive.records.map((c) => [c.id, c.taxRegime]));
   return {
     ...drive,
     app: app ? { slug: app.id, name: app.name, color: app.color, whatsapp: app.whatsapp, logoVersion: app.logoVersion, locked: Boolean(app.invitedAt) } : null,
     people,
-    clients: drive.clients.map((c) => ({ ...c, access: access.get(c.id) ?? "sem" })),
+    clients: drive.clients.map((c) => ({ ...c, access: access.get(c.id) ?? "sem", taxRegime: regimes.get(c.id) })),
     attention: await attentionOf(scope, drive.hidden, drive.today),
   };
 }

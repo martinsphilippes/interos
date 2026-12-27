@@ -4,9 +4,10 @@
  */
 import { dateKey } from "@/lib/format";
 import { isToPay, payDueText, paymentState, seesFolder, shortDay, type AppPerson } from "./client-app";
-import { askDueText, askName, askState, type AppAsk } from "./client-app-asks";
+import { askDueText, askName, askState, type AppAsk, type AskState } from "./client-app-asks";
 import { fileTitle } from "./client-app-digest";
-import type { AppTicket } from "./client-app-tickets";
+import { addDays, isBusinessDay } from "./bank-calendar";
+import { waitingText, type AppTicket } from "./client-app-tickets";
 import type { OfficeClient } from "./office-clients";
 import type { DriveFile } from "./office-drive";
 
@@ -90,6 +91,16 @@ export function documentMessage(to: MessageTo, file: Pick<DriveFile, "name" | "a
 }
 
 // ---------------------------------------------------------------------------
+// Etiquetas
+// ---------------------------------------------------------------------------
+
+export interface AppStatus {
+  text: string;
+  tone: "bom" | "espera" | "atrasado" | "neutro";
+}
+const dayOf = (at: string, today: string) => shortDay(dateKey(new Date(at)), today);
+
+// ---------------------------------------------------------------------------
 // Pedidos
 // ---------------------------------------------------------------------------
 
@@ -100,6 +111,24 @@ export const ASK_GROUP_LABELS: Record<AskGroup, string> = { atrasado: "Atrasados
 export function askGroup(a: Pick<AppAsk, "status" | "dueDate" | "returned">, today: string): AskGroup {
   const state = askState(a, today);
   return state === "hoje" ? "aberto" : state;
+}
+
+/** Em que pé está o pedido, com a data que importa. */
+export function askStatus(a: Pick<AppAsk, "dueDate" | "closedAt" | "closedByClient"> & { state: AskState }, today: string): AppStatus {
+  switch (a.state) {
+    case "devolvido":
+      return { text: "Devolvido", tone: "espera" };
+    case "atrasado":
+      return { text: askDueText(a.dueDate, today), tone: "atrasado" };
+    case "hoje":
+      return { text: askDueText(a.dueDate, today), tone: "espera" };
+    case "aberto":
+      return { text: askDueText(a.dueDate, today), tone: "neutro" };
+    case "recebido":
+      return { text: a.closedAt ? `Recebido em ${dayOf(a.closedAt, today)}` : "Recebido", tone: "bom" };
+    case "dispensado":
+      return { text: a.closedByClient ? "O cliente disse que não tem" : "Dispensado", tone: "neutro" };
+  }
 }
 
 /** O que falta primeiro, do prazo mais antigo ao mais distante; depois o que chegou, do mais novo ao mais antigo. */
@@ -122,20 +151,15 @@ export function inDocView(f: Pick<DriveFile, "fromClient" | "app">, view: DocVie
   return view === "enviados" || (view === "nao-vistos" ? !f.app?.seenAt : isToPay(f.app, today));
 }
 
-export interface DocStatus {
-  text: string;
-  tone: "bom" | "espera" | "atrasado" | "neutro";
-}
 /** O que o cliente já fez com o documento: abriu? pagou? É a prova de entrega, e o que ainda falta ir atrás. */
-export function docStatus(f: Pick<DriveFile, "fromClient" | "app">, today: string): DocStatus[] {
+export function docStatus(f: Pick<DriveFile, "fromClient" | "app">, today: string): AppStatus[] {
   if (f.fromClient || !f.app) return [];
   const { dueDate, paidAt, seenAt } = f.app;
-  const dayOf = (at: string) => shortDay(dateKey(new Date(at)), today);
   const pay = paymentState(f.app, today);
-  if (paidAt) return [{ text: `Paga em ${dayOf(paidAt)}`, tone: "bom" }];
+  if (paidAt) return [{ text: `Paga em ${dayOf(paidAt, today)}`, tone: "bom" }];
   return [
     ...(dueDate ? [{ text: payDueText(dueDate, today), tone: pay === "vencida" ? "atrasado" : pay === "hoje" ? "espera" : "neutro" } as const] : []),
-    seenAt ? { text: `Visto em ${dayOf(seenAt)}`, tone: "bom" } : { text: "Não visto", tone: "espera" },
+    seenAt ? { text: `Visto em ${dayOf(seenAt, today)}`, tone: "bom" } : { text: "Não visto", tone: "espera" },
   ];
 }
 
@@ -147,6 +171,16 @@ export const TICKET_VIEWS = ["responder", "aguardando", "concluidas"] as const;
 export type TicketView = (typeof TICKET_VIEWS)[number];
 export const TICKET_VIEW_LABELS: Record<TicketView, string> = { responder: "Para responder", aguardando: "Aguardando o cliente", concluidas: "Concluídas" };
 export const ticketView = (t: Pick<AppTicket, "status" | "waiting">): TicketView => (t.status === "concluida" ? "concluidas" : t.waiting === "escritorio" ? "responder" : "aguardando");
+
+/** Há quanto tempo o cliente espera. A cor conta só dias úteis: o que chegou na sexta à noite não está atrasado no domingo. */
+export function ticketStatus(t: Pick<AppTicket, "lastMessageAt"> & { view: TicketView }, today: string): AppStatus {
+  if (t.view === "concluidas") return { text: "Concluída", tone: "bom" };
+  const day = dateKey(new Date(t.lastMessageAt));
+  if (t.view === "aguardando") return { text: `Respondida em ${shortDay(day, today)}`, tone: "neutro" };
+  let waited = 0;
+  for (let d = addDays(day, 1); d <= today && waited < 2; d = addDays(d, 1)) if (isBusinessDay(d)) waited++;
+  return { text: day >= today ? "Chegou hoje" : `Espera ${waitingText(day, today)}`, tone: waited >= 2 ? "atrasado" : waited ? "espera" : "neutro" };
+}
 
 /** Quem cuida: o responsável da solicitação; sem ele, o do departamento naquele cliente. Quem saiu do escritório não conta. */
 export function ticketHolder(t: Pick<AppTicket, "assigneeId" | "department">, owners: OfficeClient["owners"] | undefined, active: ReadonlySet<string>): string | undefined {

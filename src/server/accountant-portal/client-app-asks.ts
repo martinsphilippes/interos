@@ -25,6 +25,7 @@ export interface AskRow {
   /** Com o mês ("Extrato bancário de 11/2026"). */
   name: string;
   note?: string;
+  folder: string;
   folderLabel: string;
   dueDate: string;
   state: AskState;
@@ -86,6 +87,7 @@ async function rowsOf(scope: PortalScope, home: AppHome, asks: readonly AppAsk[]
       title: a.title,
       name: askName(a),
       note: a.note,
+      folder: a.folder,
       folderLabel: folderLabel(a.folder, home.own),
       dueDate: a.dueDate,
       state: askState(a, home.today),

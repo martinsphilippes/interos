@@ -329,7 +329,7 @@ export async function removeAsks(officeId: string, ids: readonly string[], actor
     const own = snaps.filter((s) => s.exists && s.get("officeId") === officeId && !hidden.includes(String(s.get("folder")))).map((s) => entityOf<AppAsk>(s));
     if (!own.length) throw new BusinessError(NOT_FOUND);
     if (own.some((a) => a.ruleId)) throw new BusinessError("Este pedido se repete. Dispense o deste mês ou mude o pedido em “Que se repetem”.");
-    if (own.some((a) => a.fileIds.length)) throw new BusinessError("O cliente já mandou arquivo neste pedido.");
+    if (own.some((a) => a.fileIds.length || a.answer)) throw new BusinessError("O cliente já respondeu este pedido.");
     for (const a of own) tx.delete(askRef(a.id));
     return own.length;
   });
