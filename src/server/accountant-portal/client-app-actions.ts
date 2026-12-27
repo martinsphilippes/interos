@@ -10,7 +10,7 @@ import { z } from "zod";
 import { COLLECTIONS, type ActionResult } from "@/domain/types";
 import { LOGO_MAX_CHARS, MAX_INVITES, MAX_PERSON_CLIENTS, appPath, type AppPerson } from "@/domain/partners/client-app";
 import { ASK_RECURRENCES, MAX_ASK_NOTE, MAX_ASK_TITLE, MAX_NEW_ASKS, type AskChange, type AskRuleInput } from "@/domain/partners/client-app-asks";
-import { reachOf, type Reach } from "@/domain/partners/client-app-office";
+import { INACTIVE_CLIENT, reachOf, type Reach } from "@/domain/partners/client-app-office";
 import { MAX_TICKET_FILES, MAX_TICKET_TEXT, TICKET_KINDS } from "@/domain/partners/client-app-tickets";
 import { MAX_OFFICE_CLIENTS, OFFICE_DEPARTMENTS, TAX_REGIMES, type OfficeClient } from "@/domain/partners/office-clients";
 import { DRIVE_MAX_SELECTION } from "@/domain/partners/office-drive";
@@ -414,7 +414,7 @@ export async function previewAppAction(input: unknown): Promise<ActionResult<{ u
       data.personId ? getOwn<AppPerson>(COLLECTIONS.partnerAppPeople, scope, data.personId) : null,
     ]);
     if (!app) throw new BusinessError(NO_APP);
-    if (client?.status !== "ativo") throw new BusinessError("Este cliente está inativo: o app não abre para ele.");
+    if (client?.status !== "ativo") throw new BusinessError(INACTIVE_CLIENT);
     if (data.personId && person?.status !== "ativo") throw new BusinessError("Esta pessoa não tem mais acesso. Recarregue a página.");
     await createAppPreview({ slug: app.id, officeId: ctx.office.id, clientId: client.id, personId: person?.id, by: ctx.user.id });
     return { ok: true, data: { url: appPath(app.id) } };

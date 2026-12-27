@@ -4,6 +4,7 @@ import "server-only";
  * do escritório publica, e é isso que avisa o cliente.
  */
 import { COLLECTIONS } from "@/domain/types";
+import { INACTIVE_CLIENT } from "@/domain/partners/client-app-office";
 import { changeFile, type DriveFile, type PaymentInfo } from "@/domain/partners/office-drive";
 import { dateKey } from "@/lib/format";
 import { BusinessError } from "../auth/error-classes";
@@ -21,7 +22,7 @@ export interface Published extends FilesOutcome {
 }
 
 /** O app não abre para o cliente inativado: o que fosse para lá ninguém leria. */
-async function inactiveClients(tx: Transaction, officeId: string): Promise<Set<string>> {
+export async function inactiveClients(tx: Transaction, officeId: string): Promise<Set<string>> {
   const { docs } = await tx.getUnlocked(orgQuery(COLLECTIONS.partnerOfficeClients, [["officeId", "==", officeId], ["status", "==", "inativo"]]).select("status"));
   return new Set(docs.map((d) => d.id));
 }
@@ -35,7 +36,7 @@ export async function publishFiles(officeId: string, items: readonly PublishItem
     const drive = await lockDrive(tx, officeId);
     const inactive = await inactiveClients(tx, officeId);
     const ctx = { at, today: dateKey(now), byName: actor.name, folders: drive.folders, clientName: () => "Cliente" };
-    const publish = (file: DriveFile) => (file.clientId && inactive.has(file.clientId) ? { error: "Este cliente está inativo: o app não abre para ele." } : changeFile(file, { kind: "publicar", ...infos.get(file.id) }, ctx));
+    const publish = (file: DriveFile) => (file.clientId && inactive.has(file.clientId) ? { error: INACTIVE_CLIENT } : changeFile(file, { kind: "publicar", ...infos.get(file.id) }, ctx));
     const out: Published = { changed: 0, refused: [], fresh: [] };
     const next: DriveFile[] = [];
     for (const file of await lockFiles(tx, drive, ids, access)) {

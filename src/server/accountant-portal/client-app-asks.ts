@@ -3,7 +3,7 @@ import { COLLECTIONS } from "@/domain/types";
 import { monthOf } from "@/domain/partners/bank-calendar";
 import { appPath } from "@/domain/partners/client-app";
 import { ASK_STARTERS, askName, askState, reachedClients, type AppAsk, type AskRule, type AskState } from "@/domain/partners/client-app-asks";
-import { ASK_GROUPS, askGroup, askMessage, contactFor, sortAsks, type AskGroup, type ClientAccess } from "@/domain/partners/client-app-office";
+import { ASK_GROUPS, askGroup, askMessage, contactFor, sortAsks, stillOpenFor, type AskGroup, type ClientAccess } from "@/domain/partners/client-app-office";
 import { tagsInUse, type TaxRegime } from "@/domain/partners/office-clients";
 import { folderLabel, whatsappMessageHref, type DriveFile, type DriveLogEntry } from "@/domain/partners/office-drive";
 import { audienceOf, nextOccurrences } from "@/domain/partners/office-tasks";
@@ -75,11 +75,12 @@ async function rowsOf(scope: PortalScope, home: AppHome, asks: readonly AppAsk[]
   const records = new Map(home.records.map((c) => [c.id, c]));
   return asks.map((a) => {
     const to = contactFor(home.people, a, records.get(a.clientId));
+    const access = clients.get(a.clientId)?.access ?? "sem";
     return {
       id: a.id,
       clientId: a.clientId,
       clientName: clients.get(a.clientId)?.name ?? "Cliente",
-      access: clients.get(a.clientId)?.access ?? "sem",
+      access,
       title: a.title,
       name: askName(a),
       note: a.note,
@@ -97,7 +98,7 @@ async function rowsOf(scope: PortalScope, home: AppHome, asks: readonly AppAsk[]
       sent: a.fileIds.length,
       repeats: Boolean(a.ruleId),
       log: a.log,
-      chase: a.status === "aberto" && home.app && home.base ? whatsappMessageHref(to.phone, askMessage({ appName: home.app.name, personName: to.name, url: `${home.base}${appPath(home.app.slug, `/enviar/${a.id}`)}`, today: home.today }, a)) : undefined,
+      chase: a.status === "aberto" && access !== "inativo" && home.app && home.base ? whatsappMessageHref(to.phone, askMessage({ appName: home.app.name, personName: to.name, url: `${home.base}${appPath(home.app.slug, `/enviar/${a.id}`)}`, today: home.today }, a)) : undefined,
     };
   });
 }
@@ -109,7 +110,8 @@ export async function listAsks(scope: PortalScope, home: AppHome, query: AskQuer
     listOwn<AppAsk>(COLLECTIONS.partnerAppAsks, scope, [["month", "==", query.month], ...outside(home.hidden)]),
     current ? listOwn<AppAsk>(COLLECTIONS.partnerAppAsks, scope, [["status", "==", "aberto"], ["month", "!=", query.month], ...outside(home.hidden)]) : [],
   ]);
-  const all = [...ofMonth, ...open.filter((a) => a.month < query.month)];
+  const live = stillOpenFor(home.clients, query.clientId);
+  const all = [...ofMonth, ...open.filter((a) => a.month < query.month)].filter((a) => a.status !== "aberto" || live(a.clientId));
   const filtered = all.filter((a) => (!query.clientId || a.clientId === query.clientId) && (!query.title || a.title === query.title));
   const shown = sortAsks(
     filtered.filter((a) => !query.group || askGroup(a, home.today) === query.group),

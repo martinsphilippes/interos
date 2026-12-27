@@ -1,7 +1,7 @@
 /** Portal do Contador — AppInter: solicitações dos clientes, do lado do escritório (seção 8.5). */
 import { COLLECTIONS } from "@/domain/types";
 import { isOpenGuide } from "@/domain/partners/client-app";
-import { ticketView, ticketHolder, TICKET_VIEWS, type ClientAccess, type TicketView } from "@/domain/partners/client-app-office";
+import { stillOpenFor, ticketView, ticketHolder, TICKET_VIEWS, type ClientAccess, type TicketView } from "@/domain/partners/client-app-office";
 import { sortTickets, type AppTicket, type TicketKind } from "@/domain/partners/client-app-tickets";
 import type { OfficeDepartment } from "@/domain/partners/office-clients";
 import type { DriveFile } from "@/domain/partners/office-drive";
@@ -74,7 +74,8 @@ export async function listOfficeTickets(scope: PortalScope, home: AppHome, query
     activePeople(scope),
   ]);
   const active = new Set(people.map((p) => p.id));
-  const all = sortTickets([...open, ...closed], "escritorio")
+  const live = stillOpenFor(home.clients, query.clientId);
+  const all = sortTickets([...open.filter((t) => live(t.clientId)), ...closed], "escritorio")
     .map((t) => rowOf(home, active, t))
     .filter((r) => !query.holderId || r.holderId === query.holderId);
   const shown = all.filter((r) => r.view === query.view);

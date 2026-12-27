@@ -309,8 +309,9 @@ regra mudar; a data da conferência aparece na tela (`STARTERS_CHECKED_AT`).
    - O endereço do app trava no primeiro convite, porque já está no celular dos clientes.
 5. **Casos especiais.** Convite usado, vencido ou aberto por robô de prévia (abrir não gasta: só o botão); e-mail trocado (o
    convite e o código antigos param); o mesmo contato em várias empresas (um convite só); cliente inativado ou acesso
-   encerrado (vale no próximo toque, some dos avisos e retira os pedidos que se repetem sem resposta); arquivo que o
-   escritório já tem e não mandou (o cliente envia o dele e não fica sabendo do outro); internet que cai no envio (retoma);
+   encerrado (vale no próximo toque, some dos avisos e retira os pedidos que se repetem sem resposta; do inativado, o que
+   ficou em aberto sai das listas e dos números do escritório e volta se ele for reativado); arquivo que o escritório já tem
+   e não mandou (o cliente envia o dele e não fica sabendo do outro); internet que cai no envio (retoma);
    guia vencida ("Pedir guia atualizada" já vem escrito, com o próximo dia útil; o PDF anexado à resposta é lido como guia,
    entra em "Para pagar" e a vencida sai do app junto, salvo se o cliente já a marcou como paga); cliente sem ninguém no app
    (a tela diz de quem é preciso cuidar por fora);

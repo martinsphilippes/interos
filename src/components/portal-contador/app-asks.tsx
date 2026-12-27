@@ -5,7 +5,7 @@ import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Ban, Check, Download, FileText, Pencil, RotateCcw, Trash2, Undo2 } from "lucide-react";
 import { MAX_ASK_NOTE, MAX_ASK_TITLE } from "@/domain/partners/client-app-asks";
-import { askStatus } from "@/domain/partners/client-app-office";
+import { INACTIVE_CLIENT, askStatus, type ClientAccess } from "@/domain/partners/client-app-office";
 import type { AskRow } from "@/server/accountant-portal/client-app-asks";
 import type { AskChangeResult } from "@/server/accountant-portal/client-app-actions";
 import { formatDateTime } from "@/lib/format";
@@ -33,6 +33,12 @@ export interface AskActions {
   remove: PortalAction<{ removed: number }>;
 }
 
+/** Por que o pedido em aberto pode não estar sendo lido. */
+const NOT_READING: Record<Exclude<ClientAccess, "usa">, string> = {
+  sem: "Ninguém deste cliente tem acesso ao app: o pedido não será lido.",
+  convidado: "O cliente foi convidado, mas ainda não entrou. Cobre pelo WhatsApp.",
+  inativo: INACTIVE_CLIENT,
+};
 const isOpen = (a: AskRow) => a.state !== "recebido" && a.state !== "dispensado";
 /** O cliente respondeu: devolver conta a ele o que faltou. O que o escritório fechou sozinho só reabre. */
 const answered = (a: AskRow) => Boolean(a.sent || a.answer || a.closedByClient);
@@ -239,10 +245,12 @@ function AskDetail({ officeId, today, ask, actions, onClose }: { officeId: strin
             ) : null}
             {open && ask.access !== "usa" ? (
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-surface-muted px-3 py-2 text-sm text-muted">
-                <span className="min-w-0 flex-1 basis-48">{ask.access === "sem" ? "Ninguém deste cliente tem acesso ao app: o pedido não será lido." : "O cliente foi convidado, mas ainda não entrou. Cobre pelo WhatsApp."}</span>
-                <Link href={appHref("acessos", { q: ask.clientName })} className={buttonVariants({ size: "sm", variant: "outline" })}>
-                  Ver acesso
-                </Link>
+                <span className="min-w-0 flex-1 basis-48">{NOT_READING[ask.access]}</span>
+                {ask.access === "inativo" ? null : (
+                  <Link href={appHref("acessos", { q: ask.clientName })} className={buttonVariants({ size: "sm", variant: "outline" })}>
+                    Ver acesso
+                  </Link>
+                )}
               </div>
             ) : null}
             {ask.note || canEdit ? (

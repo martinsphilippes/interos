@@ -2,7 +2,7 @@
 import { COLLECTIONS } from "@/domain/types";
 import { accessState, contactDraft, type AppAccessState, type AppPerson, type AppPersonDraft, type ClientApp } from "@/domain/partners/client-app";
 import type { AppAsk } from "@/domain/partners/client-app-asks";
-import { accessByClient, askGroup, type ClientAccess } from "@/domain/partners/client-app-office";
+import { accessByClient, askGroup, stillOpenFor, type ClientAccess } from "@/domain/partners/client-app-office";
 import type { AppTicket } from "@/domain/partners/client-app-tickets";
 import { plain, type TaxRegime } from "@/domain/partners/office-clients";
 import type { PartnerOffice } from "@/domain/partners/types";
@@ -52,12 +52,13 @@ export interface AppAttention {
   late: number;
 }
 
-async function attentionOf(scope: PortalScope, hidden: readonly string[], today: string): Promise<AppAttention> {
+async function attentionOf(scope: PortalScope, { hidden, today, clients }: DriveHome): Promise<AppAttention> {
   const [tickets, asks] = await Promise.all([
-    fieldsOwn<AppTicket, "status">(COLLECTIONS.partnerAppTickets, scope, [["status", "==", "aberta"], ["waiting", "==", "escritorio"]], ["status"]),
-    fieldsOwn<AppAsk, "status" | "dueDate" | "returned">(COLLECTIONS.partnerAppAsks, scope, [["status", "==", "aberto"], ...outside(hidden)], ["status", "dueDate", "returned"]),
+    fieldsOwn<AppTicket, "clientId">(COLLECTIONS.partnerAppTickets, scope, [["status", "==", "aberta"], ["waiting", "==", "escritorio"]], ["clientId"]),
+    fieldsOwn<AppAsk, "clientId" | "status" | "dueDate" | "returned">(COLLECTIONS.partnerAppAsks, scope, [["status", "==", "aberto"], ...outside(hidden)], ["clientId", "status", "dueDate", "returned"]),
   ]);
-  return { tickets: tickets.length, late: asks.filter((a) => askGroup(a, today) === "atrasado").length };
+  const open = stillOpenFor(clients);
+  return { tickets: tickets.filter((t) => open(t.clientId)).length, late: asks.filter((a) => open(a.clientId) && askGroup(a, today) === "atrasado").length };
 }
 
 /** O que toda aba do AppInter usa. */
@@ -70,8 +71,8 @@ export async function getAppHome(scope: PortalScope, office: Pick<PartnerOffice,
     base: base ?? "",
     app: app ? { slug: app.id, name: app.name, color: app.color, whatsapp: app.whatsapp, logoVersion: app.logoVersion, locked: Boolean(app.invitedAt) } : null,
     people,
-    clients: drive.clients.map((c) => ({ ...c, access: access.get(c.id) ?? "sem", taxRegime: regimes.get(c.id) })),
-    attention: await attentionOf(scope, drive.hidden, drive.today),
+    clients: drive.clients.map((c) => ({ ...c, access: c.inactive ? "inativo" : (access.get(c.id) ?? "sem"), taxRegime: regimes.get(c.id) })),
+    attention: await attentionOf(scope, drive),
   };
 }
 

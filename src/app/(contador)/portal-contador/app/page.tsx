@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { Smartphone } from "lucide-react";
 import { canPortal, requirePortalScreen } from "@/server/auth/partner-session";
+import { isReachable } from "@/domain/partners/client-app-office";
 import { scopeOf } from "@/server/accountant-portal/scope";
 import { getAppHome } from "@/server/accountant-portal/client-app";
 import { createAsksAction, openClientTicketAction, previewAppAction, publishFilesAction, unpublishFilesAction } from "@/server/accountant-portal/client-app-actions";
@@ -58,7 +59,7 @@ export default async function PortalContadorApp({ searchParams }: { searchParams
   const asked = oneOf(sp.aba, tabs);
   // Sem ninguém no app, começa por Acessos, com a aba no endereço: ao convidar os primeiros a tela se atualiza, e trocar de
   // aba ali fecharia a janela com os links dos convites, que só aparecem uma vez.
-  if (!asked && tabs.includes("acessos") && home.clients.every((c) => c.access === "sem")) redirect(appHref("acessos"));
+  if (!asked && tabs.includes("acessos") && !home.clients.some((c) => isReachable(c.access))) redirect(appHref("acessos"));
   const tab = asked ?? "pedidos";
   const alerts: Partial<Record<AppTab, number>> = { pedidos: home.attention.late, solicitacoes: home.attention.tickets };
   const View = VIEWS[tab];

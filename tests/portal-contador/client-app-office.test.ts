@@ -12,10 +12,12 @@ import {
   docStatus,
   documentMessage,
   inDocView,
+  isReachable,
   personStatus,
   reachOf,
   reachText,
   sortAsks,
+  stillOpenFor,
   ticketHolder,
   ticketStatus,
   ticketView,
@@ -42,6 +44,15 @@ describe("quem o escritório alcança", () => {
       { clientIds: ["c2"], firstAccessAt: undefined },
     ]);
     expect([access.get("c1"), access.get("c2"), access.get("c3")]).toEqual(["convidado", "usa", undefined]);
+  });
+
+  it("o que ficou em aberto com quem foi inativado não conta, a não ser que se escolha o cliente", () => {
+    const clients = [{ id: "c1" }, { id: "c2", inactive: true }];
+    const [all, chosen] = [stillOpenFor(clients), stillOpenFor(clients, "c2")];
+    // Arquivo do escritório não é de cliente nenhum.
+    expect(["c1", "c2", null].map(all)).toEqual([true, false, true]);
+    expect(["c1", "c2", null].map(chosen)).toEqual([true, true, true]);
+    expect((["usa", "convidado", "sem", "inativo", undefined] as const).map(isReachable)).toEqual([true, true, false, false, false]);
   });
 
   it("diz quantos foram avisados e de quem é preciso cuidar por fora", () => {

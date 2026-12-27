@@ -3,6 +3,7 @@
 import * as React from "react";
 import { Pause, Pencil, Play, Plus, Repeat, Trash2 } from "lucide-react";
 import { ASK_RECURRENCES, ASK_STARTERS, MAX_ASK_NOTE, MAX_ASK_TITLE, askRuleProblem, emptyAskRule, type AskRecurrence, type AskRuleInput } from "@/domain/partners/client-app-asks";
+import { isReachable } from "@/domain/partners/client-app-office";
 import type { FolderOption } from "@/domain/partners/office-drive";
 import { ROUTINE_RECURRENCE_LABELS, audienceLabel, audienceOf, brDate, competenceLabel, dueLabel, nextOccurrences } from "@/domain/partners/office-tasks";
 import type { AskRuleSettings, AskRuleView, AskSync } from "@/server/accountant-portal/client-app-asks";
@@ -170,7 +171,7 @@ function AskRuleForm({ officeId, today, rule, data, folders, save, onClose }: { 
   const set = (patch: Partial<AskRuleInput>) => setR((x) => ({ ...x, ...patch }));
   const problem = askRuleProblem(r);
   const entering = audienceOf(r.audience, data.clients);
-  const reached = entering.filter((c) => c.access !== "sem").length;
+  const reached = entering.filter((c) => isReachable(c.access)).length;
   const next = problem && !r.title.trim() ? [] : nextOccurrences({ recurrence: r.recurrence, due: r.due, goalDays: 0 }, today, 3);
   return (
     <form

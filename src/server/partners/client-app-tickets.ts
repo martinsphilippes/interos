@@ -5,6 +5,7 @@ import "server-only";
  */
 import { COLLECTIONS } from "@/domain/types";
 import { isOpenGuide } from "@/domain/partners/client-app";
+import { INACTIVE_CLIENT } from "@/domain/partners/client-app-office";
 import {
   MAX_OPEN_TICKETS,
   MAX_TICKET_SUBJECT,
@@ -27,7 +28,7 @@ import { BusinessError } from "../auth/error-classes";
 import { ORG_ID, col, getById, newId, orgQuery, stripUndefined, txGetOwn } from "../db";
 import { docdb, type Transaction } from "../docdb";
 import { lockDrive, lockFiles, writeFile, type DriveAccess } from "./drive";
-import type { PublishItem } from "./client-app-files";
+import { inactiveClients, type PublishItem } from "./client-app-files";
 import { activeOfficePerson } from "./office-people";
 import type { PartnerActor } from "./service";
 import { createTask, type NewTaskInput } from "./tasks";
@@ -151,6 +152,7 @@ export async function replyTicket(officeId: string, id: string, input: MessageIn
   const at = now.toISOString();
   return docdb.runTransaction(async (tx) => {
     const ticket = await lockTicket(tx, officeId, id);
+    if (author.side === "escritorio" && (await inactiveClients(tx, officeId)).has(ticket.clientId)) throw new BusinessError(INACTIVE_CLIENT);
     const { files, write } = await attach(tx, officeId, ticket, input, author, now);
     const r = withMessage(ticket, messageOf(author, input.text, files, at), input.close);
     if ("error" in r) throw new BusinessError(r.error);

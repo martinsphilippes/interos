@@ -5,7 +5,7 @@ import Link from "next/link";
 import { FileQuestion } from "lucide-react";
 import { addBusinessDays, addMonths, monthOf } from "@/domain/partners/bank-calendar";
 import { ASK_ONCE, ASK_STARTERS, MAX_ASK_NOTE, MAX_ASK_TITLE, askName, askProblem } from "@/domain/partners/client-app-asks";
-import { CLIENT_ACCESS_LABELS, reachText, type Reach } from "@/domain/partners/client-app-office";
+import { CLIENT_ACCESS_LABELS, isReachable, reachText, type Reach } from "@/domain/partners/client-app-office";
 import { GENERAL_FOLDER, competenceOptions, type FolderOption } from "@/domain/partners/office-drive";
 import type { AppClientOption } from "@/server/accountant-portal/client-app";
 import { Button } from "@/components/ui/button";
@@ -54,7 +54,7 @@ const DEFAULT_DAYS = 3;
 
 function NewAskForm({ officeId, today, clients, folders, clientId, create, onClose }: NewAskProps & { onClose: () => void }) {
   const active = React.useMemo(() => clients.filter((c) => !c.inactive), [clients]);
-  const reachable = React.useMemo(() => active.filter((c) => c.access !== "sem"), [active]);
+  const reachable = React.useMemo(() => active.filter((c) => isReachable(c.access)), [active]);
   const [f, setF] = React.useState({ title: "", note: "", folder: GENERAL_FOLDER as string, competence: "", dueDate: addBusinessDays(today, DEFAULT_DAYS) });
   const [chosen, setChosen] = React.useState<ReadonlySet<string>>(() => new Set(reachable.filter((c) => c.id === clientId).map((c) => c.id)));
   const [touched, setTouched] = React.useState(false);

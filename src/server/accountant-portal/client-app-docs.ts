@@ -2,7 +2,7 @@
 import { COLLECTIONS } from "@/domain/types";
 import { addMonths, monthOf } from "@/domain/partners/bank-calendar";
 import { appPath } from "@/domain/partners/client-app";
-import { DOC_VIEWS, contactFor, documentMessage, inDocView, type ClientAccess, type DocView } from "@/domain/partners/client-app-office";
+import { DOC_VIEWS, contactFor, documentMessage, inDocView, stillOpenFor, type ClientAccess, type DocView } from "@/domain/partners/client-app-office";
 import { whatsappMessageHref, type DriveFile } from "@/domain/partners/office-drive";
 import type { AppHome } from "./client-app";
 import { driveRows, outside, type DriveRow } from "./drive";
@@ -29,15 +29,17 @@ export interface DocsPage {
 
 export async function listAppDocs(scope: PortalScope, home: AppHome, query: { view: DocView; clientId?: string; page: number }): Promise<DocsPage> {
   const months = Array.from({ length: DOCS_MONTHS }, (_, i) => addMonths(monthOf(home.today), -i));
-  const found = await fieldsOwn<DriveFile, "app" | "fromClient" | "completedAt">(
+  const found = await fieldsOwn<DriveFile, "clientId" | "app" | "fromClient" | "completedAt">(
     COLLECTIONS.partnerFiles,
     scope,
     [["inApp", "==", true], ["status", "==", "ativo"], ...(query.clientId ? [["clientId", "==", query.clientId] as ["clientId", "==", string]] : [["sentMonth", "in", months] as ["sentMonth", "in", string[]]]), ...outside(home.hidden)],
-    ["app", "fromClient", "completedAt"],
+    ["clientId", "app", "fromClient", "completedAt"],
   );
+  const live = stillOpenFor(home.clients, query.clientId);
+  const inView = (f: (typeof found)[number], view: DocView) => inDocView(f, view, home.today) && (view === "recebidos" || view === "enviados" || live(f.clientId));
   const at = (f: (typeof found)[number]) => (f.fromClient ? f.completedAt : f.app?.at) ?? "";
   const shown = found
-    .filter((f) => inDocView(f, query.view, home.today))
+    .filter((f) => inView(f, query.view))
     // A guia que vence antes vem primeiro; nas outras visões, o mais novo.
     .sort((a, b) => (query.view === "a-pagar" ? (a.app?.dueDate ?? "").localeCompare(b.app?.dueDate ?? "") : at(b).localeCompare(at(a))) || a.id.localeCompare(b.id));
   const page = Math.min(Math.max(1, Math.trunc(query.page)), Math.max(1, Math.ceil(shown.length / DOCS_PAGE_SIZE)));
@@ -50,7 +52,7 @@ export async function listAppDocs(scope: PortalScope, home: AppHome, query: { vi
     rows: docRows(home, files),
     total: shown.length,
     page,
-    counts: Object.fromEntries(DOC_VIEWS.map((v) => [v, found.filter((f) => inDocView(f, v, home.today)).length])) as Record<DocView, number>,
+    counts: Object.fromEntries(DOC_VIEWS.map((v) => [v, found.filter((f) => inView(f, v)).length])) as Record<DocView, number>,
   };
 }
 
@@ -60,11 +62,12 @@ function docRows(home: AppHome, files: readonly DriveFile[]): AppDocRow[] {
   return driveRows(files, home).map((row, i) => {
     const f = files[i];
     const to = contactFor(home.people, f, records.get(f.clientId ?? ""));
-    const waiting = !f.fromClient && !f.app?.seenAt && home.app && home.base;
+    const reads = access.get(f.clientId ?? "") ?? "sem";
+    const waiting = !f.fromClient && !f.app?.seenAt && reads !== "inativo" && home.app && home.base;
     const url = waiting ? `${home.base}${appPath(home.app!.slug, `/documentos/${f.id}`)}` : "";
     return {
       ...row,
-      access: access.get(f.clientId ?? "") ?? "sem",
+      access: reads,
       tell: waiting ? whatsappMessageHref(to.phone, documentMessage({ appName: home.app!.name, personName: to.name, url, today: home.today }, f)) : undefined,
     };
   });

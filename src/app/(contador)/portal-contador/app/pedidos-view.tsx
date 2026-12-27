@@ -4,7 +4,7 @@ import { canPortal } from "@/server/auth/partner-session";
 import { ASKS_PAGE_SIZE, getAskRow, getAskRules, listAsks } from "@/server/accountant-portal/client-app-asks";
 import { addStarterAsksAction, changeAsksAction, removeAskRuleAction, removeAsksAction, saveAskRuleAction, setAskRuleActiveAction } from "@/server/accountant-portal/client-app-actions";
 import { isMonthKey, monthOf } from "@/domain/partners/bank-calendar";
-import { ASK_GROUPS, ASK_GROUP_LABELS } from "@/domain/partners/client-app-office";
+import { ASK_GROUPS, ASK_GROUP_LABELS, isReachable } from "@/domain/partners/client-app-office";
 import { monthLabel } from "@/domain/partners/office-tasks";
 import { buttonVariants } from "@/components/ui/button-variants";
 import { Card } from "@/components/ui/card";
@@ -45,7 +45,7 @@ export async function PedidosView({ ctx, scope, home, sp }: ViewProps) {
   const state = { mes: month === thisMonth ? undefined : month, cliente: clientId, titulo: title, situacao: group };
   const href = (patch: Partial<Record<keyof typeof state, string | undefined>>) => appHref("pedidos", { ...state, ...patch });
   const filtered = Boolean(clientId || title || group);
-  const nobody = home.clients.every((c) => c.access === "sem");
+  const nobody = !home.clients.some((c) => isReachable(c.access));
 
   return (
     <>

@@ -3,6 +3,7 @@
 import * as React from "react";
 import { useRouter } from "next/navigation";
 import { CheckCircle2, Download, FolderInput, History, MoreVertical, Pencil, RotateCcw, Send, Smartphone, Trash2, Undo2 } from "lucide-react";
+import { isReachable } from "@/domain/partners/client-app-office";
 import { DRIVE_TRASH_DAYS, OFFICE_OWN, competenceOptions, opensInBrowser, type FolderOption } from "@/domain/partners/office-drive";
 import { brDate } from "@/domain/partners/office-tasks";
 import { formatBytes } from "@/domain/stored-files";
@@ -108,17 +109,17 @@ export function DriveFileList({ officeId, today, rows, clients, folders, change,
                   {r.access ? <AccessBadge access={r.access} /> : null}
                 </p>
               ) : null}
-              {app?.publish && r.tell && r.access !== "sem" ? (
+              {app?.publish && r.tell && isReachable(r.access) ? (
                 <WhatsAppLink href={r.tell} label={`Avisar no WhatsApp sobre ${r.name}`} className="mt-2 sm:hidden">
                   Avisar
                 </WhatsAppLink>
               ) : null}
             </div>
-            {app?.publish && r.tell && r.access !== "sem" ? (
+            {app?.publish && r.tell && isReachable(r.access) ? (
               <WhatsAppLink href={r.tell} label={`Avisar no WhatsApp sobre ${r.name}`} className="max-sm:hidden">
                 Avisar
               </WhatsAppLink>
-            ) : share && (!r.access || r.access === "sem") ? (
+            ) : share && !isReachable(r.access) ? (
               <Button size="sm" variant="outline" className="max-sm:hidden" onClick={() => send([r])} aria-label={`Mandar ${r.name} para o cliente`}>
                 <Send /> Mandar
               </Button>

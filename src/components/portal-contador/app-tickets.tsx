@@ -6,7 +6,7 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { CheckCheck, CircleUserRound, ListPlus, ListTodo, MessageCirclePlus, Paperclip, RotateCcw, SendHorizontal, X } from "lucide-react";
 import { addBusinessDays, monthOf } from "@/domain/partners/bank-calendar";
 import { payDueText } from "@/domain/partners/client-app";
-import { ticketStatus } from "@/domain/partners/client-app-office";
+import { INACTIVE_CLIENT, isReachable, ticketStatus } from "@/domain/partners/client-app-office";
 import { MAX_TICKET_FILES, MAX_TICKET_SUBJECT, MAX_TICKET_TEXT, TICKET_KINDS, TICKET_KIND_DEFS, type TicketKind } from "@/domain/partners/client-app-tickets";
 import { OFFICE_DEPARTMENTS, OFFICE_DEPARTMENT_LABELS, type OfficeDepartment } from "@/domain/partners/office-clients";
 import { DRIVE_ACCEPT, driveFileProblem, type PaymentInfo } from "@/domain/partners/office-drive";
@@ -356,7 +356,16 @@ function TicketThread({ officeId, today, ticket, people, actions, onClose }: { o
           </p>
         ) : null}
       </DrawerBody>
-      {actions ? (
+      {actions && ticket.access === "inativo" ? (
+        <DrawerFooter className="sm:items-center">
+          <p className="text-sm text-muted sm:mr-auto">{INACTIVE_CLIENT}</p>
+          {closed ? null : (
+            <Button variant="outline" loading={pending} onClick={() => run({ officeId, id, change: { kind: "concluir" } }, "Solicitação concluída", onClose)}>
+              <CheckCheck /> Concluir
+            </Button>
+          )}
+        </DrawerFooter>
+      ) : actions ? (
         <DrawerFooter className="flex-col gap-3 sm:flex-col">
           <form
             className="flex flex-col gap-2"
@@ -517,7 +526,7 @@ export function NewClientTicketButton(props: NewClientTicketProps) {
 
 function NewClientTicketForm({ officeId, today, clients, clientId, open, attach, onClose }: NewClientTicketProps & { onClose: () => void }) {
   const router = useRouter();
-  const reachable = React.useMemo(() => clients.filter((c) => !c.inactive && c.access !== "sem"), [clients]);
+  const reachable = React.useMemo(() => clients.filter((c) => isReachable(c.access)), [clients]);
   const [f, setF] = React.useState({ client: reachable.some((c) => c.id === clientId) ? clientId! : "", kind: "duvida" as TicketKind, subject: "", text: "" });
   const [asked, setAsked] = React.useState(false);
   const [error, setError] = React.useState<string | null>(null);

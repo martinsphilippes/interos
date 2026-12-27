@@ -15,8 +15,20 @@ import type { DriveFile } from "./office-drive";
 // Quem usa
 // ---------------------------------------------------------------------------
 
-export type ClientAccess = "usa" | "convidado" | "sem";
-export const CLIENT_ACCESS_LABELS: Record<ClientAccess, string> = { usa: "Usa o app", convidado: "Convidado, ainda não entrou", sem: "Sem acesso" };
+/** "inativo": o app não abre para ele, tenha ou não quem o acompanhe. */
+export type ClientAccess = "usa" | "convidado" | "sem" | "inativo";
+export const CLIENT_ACCESS_LABELS: Record<ClientAccess, string> = { usa: "Usa o app", convidado: "Convidado, ainda não entrou", sem: "Sem acesso", inativo: "Cliente inativo" };
+export const INACTIVE_CLIENT = "Este cliente está inativo: o app não abre para ele.";
+/** Dá para falar com ele pelo app: alguém já entrou ou, pelo menos, foi convidado. */
+export const isReachable = (access: ClientAccess | undefined): boolean => access === "usa" || access === "convidado";
+/**
+ * O que ficou em aberto com quem foi inativado sai das listas e dos números, porque ninguém vai responder, e volta se ele
+ * for reativado. Escolhido no filtro, continua à vista: é como se confere o que ficou pendente.
+ */
+export function stillOpenFor(clients: readonly { id: string; inactive?: boolean }[], chosen?: string): (clientId: string | null) => boolean {
+  const gone = new Set(clients.filter((c) => c.inactive && c.id !== chosen).map((c) => c.id));
+  return (clientId) => !clientId || !gone.has(clientId);
+}
 
 /** Situação de cada cliente: a da pessoa mais adiantada. Fora do mapa, ninguém tem acesso. */
 export function accessByClient(people: readonly Pick<AppPerson, "clientIds" | "firstAccessAt">[]): Map<string, ClientAccess> {

@@ -47,6 +47,7 @@ import { grantAccess, setPersonActive } from "@/server/partners/client-app";
 import { changeAsks, createAsks, saveAskRule } from "@/server/partners/client-app-asks";
 import { publishFiles } from "@/server/partners/client-app-files";
 import { openTicket, replyTicket } from "@/server/partners/client-app-tickets";
+import { setOfficeClientStatus } from "@/server/partners/office-clients";
 import { FULL, NOW, TEAM, days, driveFile, fakeOutside, fileOf, member, minutes, outside, ownFolders, removeWorlds, restoreOutside, sentTo, tokenOf, world, type World } from "./client-app-world";
 
 beforeAll(() => void vi.useFakeTimers({ toFake: ["Date"], now: NOW }));
@@ -567,6 +568,43 @@ describe("telas do escritório", () => {
     expect((await listOfficeTickets(scope(w), h, { view: "aguardando", holderId: w.bruno.id, page: 1 })).total).toBe(0);
     expect(await getOfficeTicket(scope(w), h, guia.id)).toMatchObject({ access: "usa", messages: [{ fromOffice: false, text: "Guia nova" }] });
     expect(await getOfficeTicket(scope(other), await home(other), guia.id)).toBeNull();
+  });
+
+  it("o que ficou em aberto com cliente inativado sai das listas e dos números, e volta com ele", async () => {
+    const w = await world();
+    const joana = await member(w, { phone: "(88) 99911-2233", email: "joana@padaria.example", clientIds: [w.padaria, w.oficina] });
+    const mine = { side: "cliente" as const, actor: { kind: "cliente" as const, id: joana.id, name: joana.name }, access: TEAM };
+    const late = await ask(w, { title: "Contrato social", folder: "societario", competence: null, dueDate: "2026-12-04" }, days(-10));
+    const feito = await ask(w, { title: "Alvará", folder: "societario", competence: null }, days(-10));
+    await changeAsks(w.id, [feito.id], { kind: "receber_fora" }, w.ana, FULL, NOW);
+    const ticket = await openTicket(w.id, { clientId: w.padaria, kind: "guia", text: "Guia nova", fileIds: [] }, mine, NOW);
+    await published(w, { name: "DAS.pdf" }, { dueDate: "2026-12-18" });
+
+    const numbers = async (clientId?: string) => {
+      const h = await home(w);
+      const [asks, tickets, docs] = [
+        await listAsks(scope(w), h, { month: "2026-12", clientId, page: 1 }),
+        await listOfficeTickets(scope(w), h, { view: "responder", clientId, page: 1 }),
+        await listAppDocs(scope(w), h, { view: "enviados", clientId, page: 1 }),
+      ];
+      return { attention: h.attention, asks: [asks.counts.atrasado, asks.counts.recebido], tickets: tickets.total, docs: docs.counts, row: asks.rows.find((r) => r.id === late.id), tell: docs.rows[0]?.tell };
+    };
+    const everything = { attention: { tickets: 1, late: 1 }, asks: [1, 1], tickets: 1, docs: { recebidos: 0, "nao-vistos": 1, "a-pagar": 1, enviados: 1 } };
+    expect(await numbers()).toMatchObject({ ...everything, row: { access: "usa", chase: expect.any(String) }, tell: expect.any(String) });
+
+    await setOfficeClientStatus(w.id, w.padaria, "inativo", w.ana);
+    // Fica o histórico: o que chegou e o que foi mandado.
+    expect(await numbers()).toMatchObject({ attention: { tickets: 0, late: 0 }, asks: [0, 1], tickets: 0, docs: { "nao-vistos": 0, "a-pagar": 0, enviados: 1 }, row: undefined, tell: undefined });
+    // Escolhido no filtro, dá para ver o que ficou pendente, sem cobrar nem responder a quem não lê.
+    expect(await numbers(w.padaria)).toMatchObject({ ...everything, attention: { tickets: 0, late: 0 }, row: { access: "inativo", chase: undefined }, tell: undefined });
+    expect(await getOfficeTicket(scope(w), await home(w), ticket.id)).toMatchObject({ access: "inativo" });
+    signIn(w, w.ana);
+    expect(await office.replyClientTicketAction({ officeId: w.id, id: ticket.id, text: "Segue.", fileIds: [] })).toEqual({ ok: false, error: "Este cliente está inativo: o app não abre para ele." });
+
+    await setOfficeClientStatus(w.id, w.padaria, "ativo", w.ana);
+    expect(await numbers()).toMatchObject({ ...everything, row: { access: "usa" } });
+    expect((await office.replyClientTicketAction({ officeId: w.id, id: ticket.id, text: "Segue.", fileIds: [] })).ok).toBe(true);
+    await settle();
   });
 
   it("os que se repetem dizem a quantos clientes chegam", async () => {
