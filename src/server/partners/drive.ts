@@ -300,6 +300,8 @@ export interface FinishedUpload {
   name: string;
   /** Já estava guardado neste lugar antes deste envio. */
   repeated: boolean;
+  /** O que já estava também já aparece no app do cliente. */
+  inApp?: boolean;
 }
 
 /** Conclui o envio: lê de volta o que foi guardado e só publica se for exatamente o arquivo de quem enviou. */
@@ -307,7 +309,7 @@ export async function completeUpload(officeId: string, id: string, actor: Partne
   const found = await getById<DriveFile>(COLLECTIONS.partnerFiles, id);
   if (found?.officeId === officeId && found.status === "ativo") {
     const drive = await getById<OfficeDrive>(COLLECTIONS.partnerDrives, officeId);
-    if (!hiddenFolders(drive?.folders ?? [], access.restricted).includes(found.folder)) return { id, name: found.name, repeated: true };
+    if (!hiddenFolders(drive?.folders ?? [], access.restricted).includes(found.folder)) return { id, name: found.name, repeated: true, inApp: found.inApp };
   }
   const file = await openUpload(officeId, id, actor);
   if (file.status !== "enviando") throw new BusinessError(UPLOAD_CLOSED);

@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { Send, Trash2 } from "lucide-react";
+import { Send, Smartphone, Trash2 } from "lucide-react";
 import { DRIVE_ACCEPT, driveFileProblem, placeLabel } from "@/domain/partners/office-drive";
 import type { TaskRow } from "@/domain/partners/office-tasks";
 import { formatBytes } from "@/domain/stored-files";
@@ -15,14 +15,17 @@ import { Button } from "@/components/ui/button";
 import { FormError } from "@/components/ui/form-error";
 import { Progress } from "@/components/ui/progress";
 import { toast } from "@/components/ui/toast";
+import { DocBadges } from "./app-parts";
+import { PublishDialog, type AppFilesAccess } from "./app-publish";
 import { ShareDialog, type ShareTarget } from "./drive-share";
-import { DRIVE_API, fileHref, pickedFile, sendDriveFile } from "./drive-upload";
+import { DRIVE_API, fileHref, pickedFile, sendDriveFile } from "./drive-file";
 import type { PortalAction } from "./use-run";
 
 /** O que a pessoa pode no DriveInter; sem as ações, só vê e baixa. */
 export interface TaskFilesAccess {
   change?: PortalAction<FilesOutcome>;
   share?: PortalAction<ShareResult>;
+  publish?: AppFilesAccess["publish"];
 }
 
 async function listFiles(taskId: string): Promise<ActionResult<TaskFile[]>> {
@@ -37,11 +40,12 @@ async function listFiles(taskId: string): Promise<ActionResult<TaskFile[]>> {
  * Arquivos da tarefa, guardados no DriveInter. O lugar já se sabe (cliente, pasta do departamento e mês da tarefa):
  * anexar é escolher o arquivo e mais nada.
  */
-export function TaskFiles({ officeId, task, change, share }: { officeId: string; task: TaskRow } & TaskFilesAccess) {
+export function TaskFiles({ officeId, today, task, change, share, publish }: { officeId: string; today: string; task: TaskRow } & TaskFilesAccess) {
   const [files, setFiles] = React.useState<readonly TaskFile[] | null>(null);
   const [error, setError] = React.useState<string | null>(null);
   const [sending, setSending] = React.useState<{ name: string; percent: number } | null>(null);
   const [target, setTarget] = React.useState<ShareTarget | null>(null);
+  const [publishing, setPublishing] = React.useState<TaskFile | null>(null);
   /** Excluído agora: dá para desfazer aqui mesmo (com a gaveta aberta, o aviso do canto não recebe cliques). */
   const [trashed, setTrashed] = React.useState<TaskFile | null>(null);
   const [busy, start] = React.useTransition();
@@ -123,7 +127,17 @@ export function TaskFiles({ officeId, task, change, share }: { officeId: string;
                 <p className="text-xs text-muted">
                   {formatBytes(f.size)} · {f.sentBy}, {formatDateTime(f.sentAt)}
                 </p>
+                {publish && f.app ? (
+                  <button type="button" className="mt-1 flex flex-wrap gap-1.5 rounded-sm text-left" onClick={() => setPublishing(f)} aria-label={`Corrigir a guia ${f.name} no app do cliente`}>
+                    <DocBadges file={f} today={today} />
+                  </button>
+                ) : null}
               </div>
+              {publish && task.clientId && !f.app ? (
+                <Button size="sm" variant="outline" onClick={() => setPublishing(f)} aria-label={`Pôr ${f.name} no app do cliente`}>
+                  <Smartphone /> App
+                </Button>
+              ) : null}
               {share ? (
                 <Button size="sm" variant="outline" onClick={() => send([f])} aria-label={`Mandar ${f.name} para o cliente`}>
                   <Send /> Mandar
@@ -156,6 +170,18 @@ export function TaskFiles({ officeId, task, change, share }: { officeId: string;
       ) : null}
       <FormError message={error} />
       {share ? <ShareDialog officeId={officeId} target={target} create={share} onClose={() => setTarget(null)} /> : null}
+      {publish ? (
+        <PublishDialog
+          officeId={officeId}
+          today={today}
+          targets={publishing ? [{ ...publishing, clientId: task.clientId ?? null, clientName: task.clientName ?? "", suggestedDue: task.dueDate }] : null}
+          publish={publish}
+          onClose={(changed) => {
+            setPublishing(null);
+            if (changed) void listFiles(task.id).then(show);
+          }}
+        />
+      ) : null}
     </section>
   );
 }

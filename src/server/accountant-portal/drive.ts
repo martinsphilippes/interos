@@ -12,6 +12,7 @@ import {
   hiddenFolders,
   searchPlan,
   shareState,
+  type AppPublication,
   type ClientMonthRow,
   type DriveClient,
   type DriveFile,
@@ -29,8 +30,8 @@ import { dateKey } from "@/lib/format";
 import { driveStorage } from "../partners/drive-content";
 import { fieldsOwn, getManyOwn, getOwn, listOwn, type PortalScope } from "./scope";
 
-/** Resultado das ações em lote, para as telas do portal (que só importam desta pasta). */
-export type { FilesOutcome } from "../partners/drive";
+/** Resultados das ações e do envio, para as telas do portal (que só importam desta pasta). */
+export type { FilesOutcome, FinishedUpload } from "../partners/drive";
 
 /** Pastas reservadas são do responsável; para os outros, nem aparecem. */
 export const driveAccess = (scope: PortalScope) => ({ restricted: scope.role === "responsavel" });
@@ -100,6 +101,10 @@ export interface DriveRow extends DrivePlace {
   place: string;
   sentAt: string;
   sentBy: string;
+  /** Está no app do cliente: desde quando, os dados da guia e o que o cliente fez com ela. */
+  app?: AppPublication;
+  /** O próprio cliente mandou, pelo app. */
+  fromClient?: true;
   log: DriveLogEntry[];
   trashedByName?: string;
   /** Dia em que sai da lixeira para sempre. */
@@ -122,6 +127,8 @@ export function driveRows(files: readonly DriveFile[], home: Pick<DriveHome, "cl
       place: [clientName, folderLabel(f.folder, home.own), competenceLabel(f.competence ?? undefined)].filter(Boolean).join(" · "),
       sentAt: f.completedAt ?? f.createdAt,
       sentBy: f.uploadedByName,
+      app: f.inApp ? f.app : undefined,
+      fromClient: f.fromClient,
       log: f.log,
       trashedByName: f.trashedByName,
       purgeOn: f.purgeOn,
@@ -241,12 +248,12 @@ export async function listDriveShares(scope: PortalScope, home: DriveHome): Prom
     }));
 }
 
-export type TaskFile = Pick<DriveRow, "id" | "name" | "size" | "sentAt" | "sentBy">;
+export type TaskFile = Pick<DriveRow, "id" | "name" | "mimeType" | "size" | "sentAt" | "sentBy" | "app">;
 
 /** Arquivos anexados a uma tarefa, na ordem em que chegaram. */
 export async function taskFiles(scope: PortalScope, taskId: string): Promise<TaskFile[]> {
   const files = await listOwn<DriveFile>(COLLECTIONS.partnerFiles, scope, [["taskId", "==", taskId], ["status", "==", "ativo"], ...outside(await hiddenOf(scope))]);
-  return files.sort((a, b) => (a.completedAt ?? "").localeCompare(b.completedAt ?? "")).map((f) => ({ id: f.id, name: f.name, size: f.size, sentAt: f.completedAt ?? f.createdAt, sentBy: f.uploadedByName }));
+  return files.sort((a, b) => (a.completedAt ?? "").localeCompare(b.completedAt ?? "")).map((f) => ({ id: f.id, name: f.name, mimeType: f.mimeType, size: f.size, sentAt: f.completedAt ?? f.createdAt, sentBy: f.uploadedByName, app: f.inApp ? f.app : undefined }));
 }
 
 /** Arquivos que esta pessoa pode abrir, na ordem pedida; os outros ficam de fora ("não encontrado"). */

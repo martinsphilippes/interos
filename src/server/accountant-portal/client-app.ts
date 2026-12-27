@@ -69,6 +69,9 @@ export async function getAppHome(scope: PortalScope, office: Pick<PartnerOffice,
   };
 }
 
+/** Dá para pôr arquivos no app? O app precisa existir; quem pode é a permissão que decide. */
+export const hasApp = async (scope: PortalScope): Promise<boolean> => (await listOwn<ClientApp>(COLLECTIONS.partnerApps, scope)).length > 0;
+
 export interface AppSummary extends AppAttention {
   created: boolean;
   /** Clientes ativos em que alguém já usa o app. */
@@ -120,8 +123,9 @@ const personView = (p: PersonRecord, now: string): AccessPerson => ({
 });
 
 export interface AccessRow {
-  clientId: string;
-  clientName: string;
+  /** Do cliente. */
+  id: string;
+  name: string;
   document: string;
   access: ClientAccess;
   /** Do cadastro do cliente, para o primeiro convite já vir preenchido. */
@@ -157,8 +161,8 @@ export async function listAccess(scope: PortalScope, home: AppHome, query: { vie
   const page = Math.min(Math.max(1, Math.trunc(query.page)), Math.max(1, Math.ceil(found.length / ACCESS_PAGE_SIZE)));
   return {
     rows: found.slice((page - 1) * ACCESS_PAGE_SIZE, page * ACCESS_PAGE_SIZE).map((c) => ({
-      clientId: c.id,
-      clientName: c.name,
+      id: c.id,
+      name: c.name,
       document: c.document,
       access: c.access,
       contact: contactDraft(records.get(c.id)!),

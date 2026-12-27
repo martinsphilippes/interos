@@ -141,7 +141,7 @@ function TaskDetail({ officeId, today, task, people, change, setOwners, files, o
           </div>
         </section>
 
-        {files ? <TaskFiles officeId={officeId} task={task} {...files} /> : null}
+        {files ? <TaskFiles officeId={officeId} today={today} task={task} {...files} /> : null}
 
         {change || task.note ? (
           <section className="flex flex-col gap-2">

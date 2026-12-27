@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { Download, FolderInput, History, MoreVertical, Pencil, RotateCcw, Send, Trash2 } from "lucide-react";
+import { CheckCircle2, Download, FolderInput, History, MoreVertical, Pencil, RotateCcw, Send, Smartphone, Trash2, Undo2 } from "lucide-react";
 import { DRIVE_TRASH_DAYS, OFFICE_OWN, competenceOptions, opensInBrowser, type FolderOption } from "@/domain/partners/office-drive";
 import { brDate } from "@/domain/partners/office-tasks";
 import { formatBytes } from "@/domain/stored-files";
@@ -10,6 +10,7 @@ import type { DriveClientOption, DriveRow, FilesOutcome } from "@/server/account
 import type { ShareResult } from "@/server/accountant-portal/drive-actions";
 import { formatDateTime } from "@/lib/format";
 import { FileThumb } from "@/components/files/file-drop-zone";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
@@ -22,9 +23,12 @@ import { Pagination } from "@/components/ui/pagination";
 import { SearchInput } from "@/components/ui/search-input";
 import { Select } from "@/components/ui/select";
 import { toast } from "@/components/ui/toast";
+import { DocBadges } from "./app-parts";
+import { PublishDialog, type AppFilesAccess } from "./app-publish";
 import { ClientSelect } from "./client-select";
 import { ShareDialog, type ShareTarget } from "./drive-share";
-import { DRIVE_API, OWN_OPTION, fileHref } from "./drive-upload";
+import { DRIVE_API, OWN_OPTION, fileHref } from "./drive-file";
+import { BulkBar, MarkAll, useMarked } from "./marked";
 import { useRun, type PortalAction } from "./use-run";
 
 /** Busca por nome do arquivo, cliente ou mês, na URL. */
@@ -57,47 +61,6 @@ export function UrlPagination({ page, pageSize, total }: { page: number; pageSiz
   return <Pagination page={page} pageSize={pageSize} total={total} onPageChange={goTo} className="mt-3" />;
 }
 
-/** Caixas da lista: só vale o que ainda está na tela. */
-function useMarked(rows: readonly DriveRow[]) {
-  const [marked, setMarked] = React.useState<ReadonlySet<string>>(new Set());
-  const selected = rows.filter((r) => marked.has(r.id));
-  return {
-    selected,
-    has: (id: string) => marked.has(id),
-    clear: () => setMarked(new Set()),
-    all: (on: boolean) => setMarked(on ? new Set(rows.map((r) => r.id)) : new Set()),
-    toggle: (id: string, on: boolean) =>
-      setMarked((m) => {
-        const next = new Set(m);
-        next[on ? "add" : "delete"](id);
-        return next;
-      }),
-  };
-}
-
-function MarkAll({ marked, total }: { marked: ReturnType<typeof useMarked>; total: number }) {
-  if (total < 2) return null;
-  const n = marked.selected.length;
-  return (
-    <div className="mb-2 px-3">
-      <Checkbox checked={n === 0 ? false : n === total ? true : "indeterminate"} onCheckedChange={(on) => marked.all(on === true)} label={`Marcar os ${total} desta página`} />
-    </div>
-  );
-}
-
-function BulkBar({ count, onClear, children }: { count: number; onClear: () => void; children: React.ReactNode }) {
-  if (!count) return null;
-  return (
-    <div role="region" aria-label="Arquivos marcados" className="sticky bottom-3 z-20 mt-3 flex flex-wrap items-center gap-2 rounded-xl border border-border-strong bg-card-elevated p-3 shadow-drawer">
-      <span className="mr-auto text-sm font-medium text-foreground">{count === 1 ? "1 marcado" : `${count} marcados`}</span>
-      {children}
-      <Button size="sm" variant="ghost" onClick={onClear}>
-        Limpar
-      </Button>
-    </div>
-  );
-}
-
 /** O que mudou e o que não deu, num aviso só. */
 function tell(outcome: FilesOutcome, done: string, undo?: () => void) {
   const [first] = outcome.refused;
@@ -114,18 +77,25 @@ export interface DriveFileListProps {
   /** Sem elas (quem só consulta), a lista abre e baixa. */
   change?: PortalAction<FilesOutcome>;
   share?: PortalAction<ShareResult>;
+  /** AppInter ligado: mostra o que está no app do cliente e, com as ações, põe e tira. */
+  app?: Partial<AppFilesAccess>;
 }
 
 type Editing = { kind: "renomear" | "historico"; row: DriveRow } | { kind: "mover"; rows: readonly DriveRow[] };
 
 /** Arquivos da tela: o nome abre, o menu faz o resto, e a caixa marca vários. */
-export function DriveFileList({ officeId, today, rows, clients, folders, change, share }: DriveFileListProps) {
+export function DriveFileList({ officeId, today, rows, clients, folders, change, share, app }: DriveFileListProps) {
   const router = useRouter();
   const marked = useMarked(rows);
   const [editing, setEditing] = React.useState<Editing | null>(null);
   const [target, setTarget] = React.useState<ShareTarget | null>(null);
+  const [publishing, setPublishing] = React.useState<readonly DriveRow[] | null>(null);
+  const takeOut = useRun(app?.unpublish, marked.clear);
   const [busy, start] = React.useTransition();
   const { selected } = marked;
+  /** Do cliente, mandado pelo escritório. O que o próprio cliente mandou já está lá por natureza. */
+  const canPublish = (r: DriveRow) => Boolean(app?.publish && r.clientId && !r.fromClient);
+  const toPublish = selected.filter((r) => canPublish(r) && !r.app);
   const send = (list: readonly DriveRow[]) => setTarget({ ids: list.map((r) => r.id), names: list.map((r) => r.name), clients: list.map((r) => r.clientName) });
   const trash = (ids: readonly string[], back = false) => {
     if (!change) return;
@@ -158,6 +128,14 @@ export function DriveFileList({ officeId, today, rows, clients, folders, change,
               <p className="text-xs text-muted">
                 {formatBytes(r.size)} · {r.sentBy}, {formatDateTime(r.sentAt)}
               </p>
+              {app && (r.app || r.fromClient) ? (
+                <p className="mt-1.5 flex flex-wrap gap-1.5">
+                  <Badge size="sm" variant="brand">
+                    {r.fromClient ? "Enviado pelo cliente" : "No app"}
+                  </Badge>
+                  <DocBadges file={r} today={today} />
+                </p>
+              ) : null}
             </div>
             {share ? (
               <Button size="sm" variant="outline" className="max-sm:hidden" onClick={() => send([r])} aria-label={`Mandar ${r.name} para o cliente`}>
@@ -179,6 +157,16 @@ export function DriveFileList({ officeId, today, rows, clients, folders, change,
                 {share ? (
                   <DropdownMenuItem onSelect={() => send([r])}>
                     <Send /> Mandar para o cliente
+                  </DropdownMenuItem>
+                ) : null}
+                {canPublish(r) ? (
+                  <DropdownMenuItem onSelect={() => setPublishing([r])}>
+                    {r.app ? <CheckCircle2 /> : <Smartphone />} {r.app ? "Corrigir a guia no app" : "Pôr no app do cliente"}
+                  </DropdownMenuItem>
+                ) : null}
+                {canPublish(r) && r.app ? (
+                  <DropdownMenuItem onSelect={() => takeOut.run({ officeId, ids: [r.id] }, "Saiu do app do cliente")}>
+                    <Undo2 /> Tirar do app
                   </DropdownMenuItem>
                 ) : null}
                 {change ? (
@@ -207,10 +195,15 @@ export function DriveFileList({ officeId, today, rows, clients, folders, change,
           </li>
         ))}
       </ul>
-      <BulkBar count={selected.length} onClear={marked.clear}>
+      <BulkBar label="Arquivos marcados" count={selected.length} onClear={marked.clear}>
         {share ? (
           <Button size="sm" onClick={() => send(selected)}>
             <Send /> Mandar
+          </Button>
+        ) : null}
+        {toPublish.length ? (
+          <Button size="sm" variant="outline" onClick={() => setPublishing(toPublish)}>
+            <Smartphone /> Pôr no app
           </Button>
         ) : null}
         <Button asChild size="sm" variant="outline">
@@ -237,6 +230,18 @@ export function DriveFileList({ officeId, today, rows, clients, folders, change,
         </DialogContent>
       </Dialog>
       {share ? <ShareDialog officeId={officeId} target={target} create={share} onClose={() => setTarget(null)} /> : null}
+      {app?.publish ? (
+        <PublishDialog
+          officeId={officeId}
+          today={today}
+          targets={publishing}
+          publish={app.publish}
+          onClose={(changed) => {
+            setPublishing(null);
+            if (changed) marked.clear();
+          }}
+        />
+      ) : null}
     </>
   );
 }
@@ -395,7 +400,7 @@ export function DriveTrashList({ officeId, rows, change, purge }: { officeId: st
           </li>
         ))}
       </ul>
-      <BulkBar count={selected.length} onClear={marked.clear}>
+      <BulkBar label="Arquivos marcados" count={selected.length} onClear={marked.clear}>
         <Button size="sm" loading={restore.pending} onClick={() => back(selected.map((r) => r.id))}>
           <RotateCcw /> Restaurar
         </Button>

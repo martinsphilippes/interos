@@ -1,9 +1,9 @@
 /** Portal do Contador — AppInter: o que foi para o app e o que os clientes mandaram (seção 8.5). */
 import { COLLECTIONS } from "@/domain/types";
 import { addMonths, monthOf } from "@/domain/partners/bank-calendar";
-import { appPath, paymentState, type PaymentState } from "@/domain/partners/client-app";
+import { appPath } from "@/domain/partners/client-app";
 import { DOC_VIEWS, contactFor, documentMessage, inDocView, type ClientAccess, type DocView } from "@/domain/partners/client-app-office";
-import { whatsappMessageHref, type DriveFile, type PaymentInfo } from "@/domain/partners/office-drive";
+import { whatsappMessageHref, type DriveFile } from "@/domain/partners/office-drive";
 import { resolvePortalBaseUrl } from "../portal/service";
 import type { AppHome } from "./client-app";
 import { driveRows, outside, type DriveRow } from "./drive";
@@ -12,14 +12,6 @@ import { fieldsOwn, getManyOwn, type PortalScope } from "./scope";
 /** Um arquivo que está no app. */
 export interface AppDocRow extends DriveRow {
   access: ClientAccess;
-  fromClient: boolean;
-  /** Vencimento, valor e código da guia, como o cliente vê. */
-  info: PaymentInfo;
-  pay: PaymentState | null;
-  paidAt?: string;
-  paidByName?: string;
-  seenAt?: string;
-  seenByName?: string;
   /** Conversa do WhatsApp avisando que o documento está no app; só no que ninguém abriu. */
   tell?: string;
 }
@@ -71,17 +63,11 @@ async function docRows(home: AppHome, files: readonly DriveFile[]): Promise<AppD
     const f = files[i];
     const to = contactFor(home.people, f, records.get(f.clientId ?? ""));
     const waiting = !f.fromClient && !f.app?.seenAt && home.app && base;
+    const url = waiting ? `${base}${appPath(home.app!.slug, `/documentos/${f.id}`)}` : "";
     return {
       ...row,
       access: access.get(f.clientId ?? "") ?? "sem",
-      fromClient: Boolean(f.fromClient),
-      info: { dueDate: f.app?.dueDate, amount: f.app?.amount, payCode: f.app?.payCode },
-      pay: paymentState(f.app, home.today),
-      paidAt: f.app?.paidAt,
-      paidByName: f.app?.paidByName,
-      seenAt: f.app?.seenAt,
-      seenByName: f.app?.seenByName,
-      tell: waiting ? whatsappMessageHref(to.phone, documentMessage({ appName: home.app!.name, personName: to.name, url: `${base}${appPath(home.app!.slug, `/documentos/${f.id}`)}`, today: home.today }, f)) : undefined,
+      tell: waiting ? whatsappMessageHref(to.phone, documentMessage({ appName: home.app!.name, personName: to.name, url, today: home.today }, f)) : undefined,
     };
   });
 }

@@ -5,6 +5,8 @@ import { canPortal, requirePortalScreen } from "@/server/auth/partner-session";
 import { scopeOf } from "@/server/accountant-portal/scope";
 import { TASKS_PAGE_SIZE, getTaskBoard } from "@/server/accountant-portal/tasks";
 import { changeTasksAction, createTaskAction, setClientOwnersAction } from "@/server/accountant-portal/task-actions";
+import { publishFilesAction } from "@/server/accountant-portal/client-app-actions";
+import { hasApp } from "@/server/accountant-portal/client-app";
 import { changeFilesAction, createShareAction } from "@/server/accountant-portal/drive-actions";
 import { addMonths, isDayKey, isMonthKey, monthOf } from "@/domain/partners/bank-calendar";
 import { OFFICE_DEPARTMENTS, OFFICE_DEPARTMENT_LABELS } from "@/domain/partners/office-clients";
@@ -20,6 +22,7 @@ import { KpiStrip } from "@/components/ui/kpi-strip";
 import { StatCard } from "@/components/ui/stat-card";
 import { UrlSelect } from "@/components/ui/url-select";
 import type { Tone } from "@/components/ui/tone";
+import { FilterChips } from "@/components/portal-contador/filter-chips";
 import { NewTaskButton } from "@/components/portal-contador/task-dialogs";
 import { TaskList, TaskSearch } from "@/components/portal-contador/task-list";
 import { TaskCalendar, TeamBoard } from "@/components/portal-contador/task-views";
@@ -67,7 +70,11 @@ export default async function PortalContadorTarefas({ searchParams }: { searchPa
   const situation = oneOf(sp.situacao, TASK_SITUATIONS);
   const day = view === "calendario" && isDayKey(one(sp.dia) ?? "") && monthOf(one(sp.dia)!) === month ? one(sp.dia) : undefined;
 
-  const board = await getTaskBoard(scopeOf(ctx), { month, q, department, who: who === EVERYONE ? undefined : who, routineId, clientId, situation, day, page: Number(one(sp.pagina)) || 1 });
+  const scope = scopeOf(ctx);
+  const [board, publish] = await Promise.all([
+    getTaskBoard(scope, { month, q, department, who: who === EVERYONE ? undefined : who, routineId, clientId, situation, day, page: Number(one(sp.pagina)) || 1 }),
+    canPortal(ctx, "contador.app.publicar") ? hasApp(scope) : false,
+  ]);
 
   const state = { mes: month === thisMonth ? undefined : month, q: q || undefined, depto: department, quem: who === defaultWho ? undefined : who, rotina: routineId, cliente: clientId, situacao: situation, dia: day, visao: view === "lista" ? undefined : view };
   const href = (patch: Partial<Record<keyof typeof state, string | undefined>>) => {
@@ -155,19 +162,11 @@ export default async function PortalContadorTarefas({ searchParams }: { searchPa
 
           {view !== "equipe" ? (
             // No celular, uma faixa que rola de lado: a lista aparece sem passar por uma tela de cartões.
-            <nav aria-label="Situação das tarefas" className="mb-3 flex gap-2 overflow-x-auto pb-1 [scrollbar-width:none] sm:hidden">
-              {cards.map((s) => (
-                <Link
-                  key={s}
-                  href={href({ situacao: situation === s ? undefined : s })}
-                  aria-current={situation === s ? "true" : undefined}
-                  className={cn("inline-flex min-h-11 shrink-0 items-center gap-2 rounded-full border px-4 text-sm", situation === s ? "border-brand bg-brand-soft text-brand-fg" : "border-border bg-surface text-muted")}
-                >
-                  <b className={cn("tabular-nums", s === "atrasada" && board.stats[s] ? "text-danger-fg" : "text-foreground")}>{formatNumber(board.stats[s])}</b>
-                  {TASK_SITUATION_LABELS[s]}
-                </Link>
-              ))}
-            </nav>
+            <FilterChips
+              className="sm:hidden"
+              label="Situação das tarefas"
+              chips={cards.map((s) => ({ key: s, label: TASK_SITUATION_LABELS[s], count: board.stats[s], active: situation === s, alert: s === "atrasada", href: href({ situacao: situation === s ? undefined : s }) }))}
+            />
           ) : null}
           {view !== "equipe" ? (
             <KpiStrip columns={cards.length as 4 | 5} className="max-sm:hidden">
@@ -235,7 +234,7 @@ export default async function PortalContadorTarefas({ searchParams }: { searchPa
               setOwners={canConfigure ? setClientOwnersAction : undefined}
               files={
                 canPortal(ctx, "contador.documentos.ver")
-                  ? { change: canPortal(ctx, "contador.documentos.organizar") ? changeFilesAction : undefined, share: canPortal(ctx, "contador.documentos.compartilhar") ? createShareAction : undefined }
+                  ? { change: canPortal(ctx, "contador.documentos.organizar") ? changeFilesAction : undefined, share: canPortal(ctx, "contador.documentos.compartilhar") ? createShareAction : undefined, publish: publish ? publishFilesAction : undefined }
                   : undefined
               }
             />

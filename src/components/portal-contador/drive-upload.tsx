@@ -12,9 +12,7 @@ import {
   OFFICE_OWN,
   OFFICE_OWN_LABEL,
   competenceOptions,
-  driveExtensionFor,
   driveFileProblem,
-  driveMimeType,
   placeGuesser,
   type ClientEvidence,
   type DriveFolder,
@@ -22,36 +20,21 @@ import {
 } from "@/domain/partners/office-drive";
 import { competenceLabel } from "@/domain/partners/office-tasks";
 import { formatBytes } from "@/domain/stored-files";
-import type { DriveClientOption } from "@/server/accountant-portal/drive";
+import type { PublishResult } from "@/server/accountant-portal/client-app-actions";
+import type { DriveClientOption, FinishedUpload } from "@/server/accountant-portal/drive";
 import type { ShareResult } from "@/server/accountant-portal/drive-actions";
 import { FileDropZone, useLeaveGuard } from "@/components/files/file-drop-zone";
-import { TransferError, normalizePickedFile, sha256OfBlob, uploadInParts } from "@/components/files/stored-file-transfer";
+import { TransferError } from "@/components/files/stored-file-transfer";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Progress } from "@/components/ui/progress";
 import { Select } from "@/components/ui/select";
+import { Switch } from "@/components/ui/switch";
+import { GuideFields, NO_GUIDE, ReachNote, guideInfo, isReadable, readGuideDraft, readGuideDrafts, type AppFilesAccess, type GuideDraft } from "./app-publish";
 import { ClientSelect } from "./client-select";
+import { OWN_OPTION, pickedFile, sendDriveFile } from "./drive-file";
 import { ShareDialog, type ShareTarget } from "./drive-share";
 import type { PortalAction } from "./use-run";
-
-export const DRIVE_API = "/api/portal-contador/documentos";
-export const fileHref = (id: string, download = false) => `${DRIVE_API}/${encodeURIComponent(id)}${download ? "?download=1" : ""}`;
-export const OWN_OPTION = { id: OFFICE_OWN, name: OFFICE_OWN_LABEL };
-
-export interface SentFile {
-  id: string;
-  name: string;
-  /** Já estava guardado neste lugar. */
-  repeated: boolean;
-}
-
-/** Envia um arquivo para o lugar dele. */
-export async function sendDriveFile(officeId: string, file: File, place: { clientId: string | null; folder: string; competence: string | null; taskId?: string }, options: { onProgress?: (sent: number) => void; signal?: AbortSignal } = {}): Promise<SentFile> {
-  const sha256 = await sha256OfBlob(file);
-  return uploadInParts<SentFile>(DRIVE_API, file, { officeId, name: file.name, size: file.size, sha256, ...place }, { signal: options.signal, release: true, onProgress: ({ done }) => options.onProgress?.(done) });
-}
-
-export const pickedFile = (file: File): File => normalizePickedFile(file, driveMimeType, driveExtensionFor);
 
 type ItemStatus = "escolhendo" | "fila" | "enviando" | "guardado" | "repetido" | "erro";
 interface Item {
@@ -66,8 +49,12 @@ interface Item {
   status: ItemStatus;
   sent: number;
   error?: string;
-  saved?: SentFile;
+  saved?: FinishedUpload;
+  /** Para o app do cliente; ausente = o PDF ainda não foi lido. */
+  guide?: GuideDraft;
 }
+const readable = (i: Item) => isReadable({ mimeType: i.file.type, size: i.file.size });
+const guideOf = (i: Item): GuideDraft => i.guide ?? (readable(i) ? { ...NO_GUIDE, from: "lendo" } : NO_GUIDE);
 
 export interface DriveUploadProps {
   officeId: string;
@@ -78,6 +65,8 @@ export interface DriveUploadProps {
   /** Filtros da tela: valem para o que o nome do arquivo não disser. */
   preset: { client?: string; folder?: string; competence?: string };
   share?: PortalAction<ShareResult>;
+  /** Pôr no app do cliente ao enviar; `on`: já vem marcado. */
+  app?: AppFilesAccess & { on?: boolean };
 }
 
 /** Botão de enviar. Arquivos soltos em qualquer ponto da tela também abrem o envio. */
@@ -129,7 +118,7 @@ export function DriveUploadButton(props: DriveUploadProps) {
 /** Enviados ao mesmo tempo: mais que isto só divide a mesma internet. */
 const PARALLEL = 3;
 
-function UploadDialog({ officeId, today, clients, folders, own, preset, share, first, onClose }: DriveUploadProps & { first: readonly File[]; onClose: () => void }) {
+function UploadDialog({ officeId, today, clients, folders, own, preset, share, app, first, onClose }: DriveUploadProps & { first: readonly File[]; onClose: () => void }) {
   const router = useRouter();
   const active = React.useMemo(() => clients.filter((c) => !c.inactive), [clients]);
   const guess = React.useMemo(() => placeGuesser(active, own, today), [active, own, today]);
@@ -169,6 +158,10 @@ function UploadDialog({ officeId, today, clients, folders, own, preset, share, f
   const [stage, setStage] = React.useState<"escolher" | "enviar" | "pronto">("escolher");
   const [asked, setAsked] = React.useState(false);
   const [target, setTarget] = React.useState<ShareTarget | null>(null);
+  const [inApp, setInApp] = React.useState(Boolean(app?.on));
+  const [told, setTold] = React.useState<PublishResult["reach"][]>([]);
+  /** Guardados que não foram para o app, e por quê. */
+  const [outOfApp, setOutOfApp] = React.useState<{ items: readonly Item[]; reason: string } | null>(null);
   const abort = React.useRef<AbortController | null>(null);
   useLeaveGuard(stage === "enviar");
 
@@ -181,17 +174,53 @@ function UploadDialog({ officeId, today, clients, folders, own, preset, share, f
   const patch = (key: string, change: Partial<Item>) => setItems((list) => list.map((i) => (i.key === key ? { ...i, ...change } : i)));
   const setAll = (change: Partial<Item>, only: (i: Item) => boolean = () => true) => setItems((list) => list.map((i) => (only(i) ? { ...i, ...change } : i)));
 
+  const read = React.useRef(new Set<string>());
+  React.useEffect(() => {
+    if (!inApp) return;
+    const fresh = items.filter((i) => readable(i) && !read.current.has(i.key));
+    for (const i of fresh) read.current.add(i.key);
+    void readGuideDrafts(
+      fresh,
+      (i) => readGuideDraft(() => i.file.arrayBuffer(), today),
+      (i, guide) => setItems((list) => list.map((x) => (x.key === i.key ? { ...x, guide } : x))),
+    );
+  }, [inApp, items, today]);
+  const forApp = (i: Item) => inApp && i.client !== OFFICE_OWN;
+  const reading = items.some((i) => forApp(i) && guideOf(i).from === "lendo");
+  const guideError = (i: Item) => {
+    const g = forApp(i) ? guideInfo(guideOf(i)) : null;
+    return g && "error" in g ? g.error : undefined;
+  };
+  /** O que já estava no app fica como está: a guia pode ter sido corrigida à mão. */
+  const toApp = async (list: readonly Item[]) => {
+    const files = list.filter((i) => i.saved && !i.saved.inApp && forApp(i));
+    if (!app || !files.length) return;
+    const r = await app.publish({
+      officeId,
+      items: files.map((i) => {
+        const g = guideInfo(guideOf(i));
+        return { id: i.saved!.id, ...("info" in g ? g.info : {}) };
+      }),
+    });
+    if (!r.ok) return setOutOfApp({ items: files, reason: r.error });
+    const { reach, refused } = r.data;
+    setOutOfApp(refused.length ? { items: [], reason: refused.map((f) => `${f.name}: ${f.reason}`).join(" ") } : null);
+    setTold((t) => [...t, reach]);
+  };
+
   const missing = items.filter((i) => !i.client);
+  const wrong = items.filter(guideError).length;
   const totalBytes = items.reduce((sum, i) => sum + i.file.size, 0);
 
   const send = async (list: readonly Item[]) => {
     setAsked(true);
-    if (list.some((i) => !i.client)) return;
+    if (list.some((i) => !i.client || guideError(i))) return;
     const controller = new AbortController();
     abort.current = controller;
     setStage("enviar");
     setAll({ status: "fila", sent: 0, error: undefined }, (i) => list.some((l) => l.key === i.key));
     const queue = [...list];
+    const done: Item[] = [];
     const work = async () => {
       for (let item = queue.shift(); item; item = queue.shift()) {
         const { key, file, client, folder, competence } = item;
@@ -203,12 +232,14 @@ function UploadDialog({ officeId, today, clients, folders, own, preset, share, f
         try {
           const saved = await sendDriveFile(officeId, file, { clientId: client === OFFICE_OWN ? null : client, folder, competence: competence || null }, { signal: controller.signal, onProgress: (sent) => patch(key, { sent }) });
           patch(key, { status: saved.repeated ? "repetido" : "guardado", sent: file.size, saved });
+          done.push({ ...item, saved });
         } catch (error) {
           patch(key, { status: "erro", error: error instanceof TransferError ? error.message : "Não foi possível ler o arquivo. Ele pode ter sido movido ou alterado." });
         }
       }
     };
     await Promise.all(Array.from({ length: PARALLEL }, work));
+    await toApp(done);
     setStage("pronto");
     router.refresh();
   };
@@ -218,9 +249,10 @@ function UploadDialog({ officeId, today, clients, folders, own, preset, share, f
   };
   const failed = items.filter((i) => i.status === "erro");
   const names = new Map(clients.map((c) => [c.id, c.name]));
-  /** Um grupo por cliente, para mandar a cada um só o que é dele. */
-  const groups = new Map<string, SentFile[]>();
-  for (const { client, saved } of items) if (saved && client !== OFFICE_OWN) groups.set(client, [...(groups.get(client) ?? []), saved]);
+  const unreached = new Set(told.flatMap((r) => r.missing));
+  /** Um grupo por cliente, para mandar a cada um só o que é dele. Quem recebeu pelo app não precisa do link. */
+  const groups = new Map<string, FinishedUpload[]>();
+  for (const { client, saved } of items) if (saved && client !== OFFICE_OWN && (!inApp || unreached.has(client))) groups.set(client, [...(groups.get(client) ?? []), saved]);
   const count = (n: number, one: string, many: string) => (n ? `${n} ${n === 1 ? one : many}` : null);
 
   return (
@@ -260,10 +292,25 @@ function UploadDialog({ officeId, today, clients, folders, own, preset, share, f
             ) : null}
             {stage === "enviar" ? <Progress value={(100 * items.reduce((sum, i) => sum + i.sent, 0)) / Math.max(1, totalBytes)} showValue aria-label="Andamento do envio" /> : null}
 
+            {stage === "escolher" && app && items.length ? (
+              <Switch checked={inApp} onCheckedChange={setInApp} label="Mostrar no app do cliente" description="Quem usa o app é avisado. O vencimento e o código da guia são lidos do PDF." className="rounded-lg border border-border bg-surface-muted px-3 py-2.5" />
+            ) : null}
+            {stage === "pronto" ? told.map((reach, i) => <ReachNote key={i} reach={reach} nameOf={(id) => names.get(id) ?? "Um cliente"} />) : null}
+            {stage === "pronto" && outOfApp ? (
+              <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-danger/40 bg-danger-soft px-3 py-2 text-sm text-danger-fg">
+                <span className="min-w-0 break-words">Guardado, mas fora do app do cliente. {outOfApp.reason}</span>
+                {outOfApp.items.length ? (
+                  <Button size="sm" variant="outline" onClick={() => void toApp(outOfApp.items)}>
+                    <RotateCcw /> Tentar de novo
+                  </Button>
+                ) : null}
+              </div>
+            ) : null}
+
             {stage === "pronto" && share && groups.size ? (
               <section aria-labelledby="du-share" className="rounded-lg border border-border bg-surface">
                 <h3 id="du-share" className="border-b border-border px-3 py-2 text-sm font-semibold text-foreground">
-                  Mandar para o cliente
+                  {inApp ? "Quem não usa o app recebe por link" : "Mandar para o cliente"}
                 </h3>
                 <ul className="max-h-64 divide-y divide-border overflow-y-auto scrollbar-thin">
                   {[...groups].map(([client, sent]) => (
@@ -317,6 +364,11 @@ function UploadDialog({ officeId, today, clients, folders, own, preset, share, f
                         <Button size="icon" variant="ghost" className="max-md:absolute max-md:right-1 max-md:top-1 md:size-8" onClick={() => setItems((list) => list.filter((x) => x.key !== i.key))} aria-label={`Tirar ${i.file.name}`}>
                           <X />
                         </Button>
+                        {forApp(i) ? (
+                          <div className="col-span-full">
+                            <GuideFields name={i.file.name} value={guideOf(i)} onChange={(guide) => patch(i.key, { guide })} error={asked ? guideError(i) : undefined} />
+                          </div>
+                        ) : null}
                       </>
                     ) : (
                       <p className="col-span-2 text-sm text-muted md:col-span-4 md:text-right">
@@ -331,16 +383,16 @@ function UploadDialog({ officeId, today, clients, folders, own, preset, share, f
           <DialogFooter className="sm:items-center">
             {stage === "escolher" ? (
               <>
-                {asked && missing.length ? (
+                {asked && (missing.length || wrong) ? (
                   <p role="alert" className="flex items-center gap-1.5 text-sm text-danger-fg sm:mr-auto">
-                    <AlertTriangle className="size-4 shrink-0" aria-hidden /> Escolha o cliente de {missing.length === 1 ? "1 arquivo" : `${missing.length} arquivos`}.
+                    <AlertTriangle className="size-4 shrink-0" aria-hidden /> {missing.length ? `Escolha o cliente de ${missing.length === 1 ? "1 arquivo" : `${missing.length} arquivos`}.` : `Confira ${wrong === 1 ? "1 guia" : `${wrong} guias`}.`}
                   </p>
                 ) : null}
                 <Button variant="outline" onClick={onClose}>
                   Cancelar
                 </Button>
-                <Button disabled={!items.length} onClick={() => send(items)}>
-                  <Upload /> {items.length > 1 ? `Enviar ${items.length} arquivos` : "Enviar"}
+                <Button disabled={!items.length || reading} onClick={() => send(items)}>
+                  <Upload /> {reading ? "Lendo as guias…" : items.length > 1 ? `Enviar ${items.length} arquivos` : "Enviar"}
                 </Button>
               </>
             ) : stage === "enviar" ? (

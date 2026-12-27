@@ -2,7 +2,8 @@
  * AppInter (seção 8.5): o lado do escritório. Quem de cada cliente usa o app, os grupos das telas e as mensagens prontas
  * do WhatsApp, para alcançar quem ainda não entrou ou não abriu o que foi mandado. Puro.
  */
-import { payDueText, isToPay, seesFolder, type AppPerson } from "./client-app";
+import { dateKey } from "@/lib/format";
+import { isToPay, payDueText, paymentState, seesFolder, shortDay, type AppPerson } from "./client-app";
 import { askDueText, askName, askState, type AppAsk } from "./client-app-asks";
 import { fileTitle } from "./client-app-digest";
 import type { AppTicket } from "./client-app-tickets";
@@ -43,6 +44,16 @@ export function reachOf(people: readonly Reader[], items: readonly Subject[]): R
     people: using.filter((p) => items.some((i) => reads(p, i))).length,
     missing: [...new Set(items.filter((i) => i.clientId && !using.some((p) => reads(p, i))).map((i) => i.clientId!))],
   };
+}
+
+/** "Avisamos 3 pessoas. Boa Praça ainda não usa o app." */
+export function reachText({ people, missing }: Reach, nameOf: (clientId: string) => string): string {
+  const told = people ? `Avisamos ${people === 1 ? "1 pessoa" : `${people} pessoas`}.` : "";
+  if (!missing.length) return told;
+  const names = missing.slice(0, 3).map(nameOf);
+  const rest = missing.length - names.length;
+  const who = rest ? `${names.join(", ")} e mais ${rest}` : names.join(", ").replace(/, ([^,]*)$/, " e $1");
+  return [told, `${who} ainda não ${missing.length === 1 ? "usa" : "usam"} o app.`].filter(Boolean).join(" ");
 }
 
 /** Para quem escrever sobre um assunto: quem usa o app e o vê; depois, quem foi convidado; por fim, o contato do cadastro. */
@@ -109,6 +120,23 @@ export function inDocView(f: Pick<DriveFile, "fromClient" | "app">, view: DocVie
   if (view === "recebidos") return Boolean(f.fromClient);
   if (f.fromClient) return false;
   return view === "enviados" || (view === "nao-vistos" ? !f.app?.seenAt : isToPay(f.app, today));
+}
+
+export interface DocStatus {
+  text: string;
+  tone: "bom" | "espera" | "atrasado" | "neutro";
+}
+/** O que o cliente já fez com o documento: abriu? pagou? É a prova de entrega, e o que ainda falta ir atrás. */
+export function docStatus(f: Pick<DriveFile, "fromClient" | "app">, today: string): DocStatus[] {
+  if (f.fromClient || !f.app) return [];
+  const { dueDate, paidAt, seenAt } = f.app;
+  const dayOf = (at: string) => shortDay(dateKey(new Date(at)), today);
+  const pay = paymentState(f.app, today);
+  if (paidAt) return [{ text: `Paga em ${dayOf(paidAt)}`, tone: "bom" }];
+  return [
+    ...(dueDate ? [{ text: payDueText(dueDate, today), tone: pay === "vencida" ? "atrasado" : pay === "hoje" ? "espera" : "neutro" } as const] : []),
+    seenAt ? { text: `Visto em ${dayOf(seenAt)}`, tone: "bom" } : { text: "Não visto", tone: "espera" },
+  ];
 }
 
 // ---------------------------------------------------------------------------

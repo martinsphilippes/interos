@@ -588,7 +588,9 @@ function publish(file: DriveFile, info: PaymentInfo, ctx: Pick<FileChangeContext
   if (!file.clientId) return { error: "Este arquivo é do escritório. Escolha o cliente antes de pôr no app." };
   const problem = paymentProblem(info);
   if (problem) return { error: problem };
-  const { dueDate, amount, payCode } = info;
+  const { dueDate, amount } = info;
+  // Sem os espaços e pontos com que foi colado: é como o aplicativo do banco aceita.
+  const payCode = info.payCode ? parsePayCode(info.payCode)?.code : undefined;
   if (!file.inApp || !file.app) return { patch: { inApp: true, app: { at: ctx.at, byName: ctx.byName, dueDate, amount, payCode } }, text: "Pôs no app do cliente" };
   const { dueDate: d, amount: a, payCode: c } = file.app;
   if (d === dueDate && a === amount && c === payCode) return null;

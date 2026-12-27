@@ -2,10 +2,10 @@
 
 import * as React from "react";
 import { ArrowDown, ArrowUp, Plus, Trash2 } from "lucide-react";
-import { OFFICE_DEPARTMENTS, OFFICE_DEPARTMENT_LABELS, SUGGESTED_TAGS, TAX_REGIMES, TAX_REGIME_LABELS, parseTags, type OfficeDepartment } from "@/domain/partners/office-clients";
+import { OFFICE_DEPARTMENTS, OFFICE_DEPARTMENT_LABELS, type OfficeDepartment } from "@/domain/partners/office-clients";
 import {
+  AUDIENCE_MODES,
   MAX_STEPS,
-  MONTH_NAMES,
   ROUTINE_RECURRENCES,
   ROUTINE_RECURRENCE_LABELS,
   audienceOf,
@@ -13,9 +13,7 @@ import {
   competenceLabel,
   nextOccurrences,
   routineProblem,
-  type AudienceMode,
   type DueAdjust,
-  type DueKind,
   type OfficeRoutine,
   type RoutineDue,
   type RoutineInput,
@@ -24,14 +22,13 @@ import {
 } from "@/domain/partners/office-tasks";
 import type { RoutineClient, TaskPerson, TaskSync } from "@/server/accountant-portal/tasks";
 import { Button } from "@/components/ui/button";
-import { Checkbox } from "@/components/ui/checkbox";
 import { DrawerBody, DrawerDescription, DrawerFooter, DrawerHeader, DrawerTitle } from "@/components/ui/drawer";
 import { FormError } from "@/components/ui/form-error";
 import { FormField } from "@/components/ui/form-field";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
-import { ClientPicker } from "./client-picker";
+import { ADJUST_LABELS, AudienceFields, DueFields, dueFor, enteringText, numberOf, optionsOf } from "./rule-fields";
 import { useRun, type PortalAction } from "./use-run";
 
 const EMPTY: RoutineInput = {
@@ -43,19 +40,6 @@ const EMPTY: RoutineInput = {
   audience: { mode: "filtro", regimes: [], tags: [], clientIds: [] },
   steps: [],
 };
-
-const DUE_KIND_LABELS: Record<DueKind, string> = { dia: "Dia do mês", dia_util: "Dia útil", ultimo_dia_util: "Último dia útil" };
-const ADJUST_LABELS: Record<DueAdjust, string> = { postergar: "Passa para o próximo dia útil", antecipar: "Antecipa para o dia útil anterior", manter: "Fica no mesmo dia" };
-const MONTHS_AFTER = ["No próprio mês", "No mês seguinte", "No 2º mês seguinte", "No 3º mês seguinte"];
-const AUDIENCE_LABELS: Record<AudienceMode, string> = { filtro: "Clientes por regime e etiqueta", clientes: "Clientes que eu escolher", escritorio: "O próprio escritório (uma tarefa só)" };
-const options = <T extends string>(labels: Record<T, string>, keys: readonly T[] = Object.keys(labels) as T[]) => keys.map((value) => ({ value, label: labels[value] }));
-
-/** O prazo começa coerente quando a frequência muda. */
-function dueFor(recurrence: RoutineRecurrence, due: RoutineDue): RoutineDue {
-  if (recurrence === "sob_demanda") return { kind: "dia", day: 10, adjust: "postergar" };
-  if (recurrence === "anual") return { ...due, month: due.month ?? 3, yearsAfter: due.yearsAfter ?? 1, monthsAfter: undefined, day: due.day ?? 20 };
-  return { ...due, month: undefined, yearsAfter: undefined, monthsAfter: due.monthsAfter ?? 1, day: due.day ?? 20 };
-}
 
 /** "84 tarefas criadas, 3 atualizadas e 2 retiradas" (só o que houve). */
 export function syncText({ created, updated, removed }: TaskSync): string {
@@ -79,7 +63,6 @@ export function RoutineForm({ officeId, today, routine, clients, tags, people, s
   const problem = routineProblem(r);
   const entering = audienceOf(r.audience, clients);
   const next = problem ? [] : nextOccurrences(r, today, 3);
-  const number = (v: string) => (v === "" ? undefined : Number(v));
   const personOptions = (empty: string, current?: string) => [{ value: "", label: empty }, ...(current && !people.some((p) => p.id === current) ? [{ value: current, label: "Quem saiu do escritório" }] : []), ...people.map((p) => ({ value: p.id, label: p.name }))];
   const move = (i: number, by: -1 | 1) =>
     setSteps((steps) => {
@@ -87,7 +70,6 @@ export function RoutineForm({ officeId, today, routine, clients, tags, people, s
       [copy[i], copy[i + by]] = [copy[i + by], copy[i]];
       return copy;
     });
-  const toggle = <T extends string>(list: readonly T[], value: T, on: boolean) => (on ? [...list, value] : list.filter((v) => v !== value));
 
   return (
     <form
@@ -108,10 +90,10 @@ export function RoutineForm({ officeId, today, routine, clients, tags, people, s
             <Input id="rf-name" value={r.name} onChange={(e) => set({ name: e.target.value })} required minLength={3} maxLength={120} placeholder="Ex.: ISS de Juazeiro do Norte" />
           </FormField>
           <FormField label="Departamento" htmlFor="rf-department">
-            <Select id="rf-department" value={r.department} onChange={(e) => set({ department: e.target.value as OfficeDepartment })} options={options(OFFICE_DEPARTMENT_LABELS, OFFICE_DEPARTMENTS)} />
+            <Select id="rf-department" value={r.department} onChange={(e) => set({ department: e.target.value as OfficeDepartment })} options={optionsOf(OFFICE_DEPARTMENT_LABELS, OFFICE_DEPARTMENTS)} />
           </FormField>
           <FormField label="Quando acontece" htmlFor="rf-recurrence" hint={routine ? "Não muda depois de criada." : undefined}>
-            <Select id="rf-recurrence" value={r.recurrence} disabled={Boolean(routine)} onChange={(e) => set({ recurrence: e.target.value as RoutineRecurrence, due: dueFor(e.target.value as RoutineRecurrence, r.due) })} options={options(ROUTINE_RECURRENCE_LABELS, ROUTINE_RECURRENCES)} />
+            <Select id="rf-recurrence" value={r.recurrence} disabled={Boolean(routine)} onChange={(e) => set({ recurrence: e.target.value as RoutineRecurrence, due: dueFor(e.target.value as RoutineRecurrence, r.due) })} options={optionsOf(ROUTINE_RECURRENCE_LABELS, ROUTINE_RECURRENCES)} />
           </FormField>
         </section>
 
@@ -120,44 +102,17 @@ export function RoutineForm({ officeId, today, routine, clients, tags, people, s
           {onDemand ? (
             <div className="grid gap-4 sm:grid-cols-2">
               <FormField label="Terminar em quantos dias" htmlFor="rf-day" required>
-                <Input id="rf-day" type="number" min={0} max={365} value={r.due.day ?? ""} onChange={(e) => setDue({ day: number(e.target.value) })} required />
+                <Input id="rf-day" type="number" min={0} max={365} value={r.due.day ?? ""} onChange={(e) => setDue({ day: numberOf(e.target.value) })} required />
               </FormField>
               <FormField label="Se não for dia útil" htmlFor="rf-adjust">
-                <Select id="rf-adjust" value={r.due.adjust ?? "manter"} onChange={(e) => setDue({ adjust: e.target.value as DueAdjust })} options={options(ADJUST_LABELS)} />
+                <Select id="rf-adjust" value={r.due.adjust ?? "manter"} onChange={(e) => setDue({ adjust: e.target.value as DueAdjust })} options={optionsOf(ADJUST_LABELS)} />
               </FormField>
             </div>
           ) : (
             <div className="grid gap-4 sm:grid-cols-2">
-              <FormField label="Vence no" htmlFor="rf-kind">
-                <Select id="rf-kind" value={r.due.kind} onChange={(e) => setDue({ kind: e.target.value as DueKind, day: e.target.value === "dia_util" ? 5 : e.target.value === "dia" ? 20 : undefined })} options={options(DUE_KIND_LABELS)} />
-              </FormField>
-              {r.due.kind !== "ultimo_dia_util" ? (
-                <FormField label={r.due.kind === "dia" ? "Dia" : "Qual dia útil"} htmlFor="rf-day" required>
-                  <Input id="rf-day" type="number" min={1} max={r.due.kind === "dia" ? 31 : 22} value={r.due.day ?? ""} onChange={(e) => setDue({ day: number(e.target.value) })} required />
-                </FormField>
-              ) : null}
-              {r.recurrence === "anual" ? (
-                <>
-                  <FormField label="Mês" htmlFor="rf-month">
-                    <Select id="rf-month" value={String(r.due.month ?? 3)} onChange={(e) => setDue({ month: Number(e.target.value) })} options={MONTH_NAMES.map((m, i) => ({ value: String(i + 1), label: m }))} />
-                  </FormField>
-                  <FormField label="Refere-se" htmlFor="rf-years">
-                    <Select id="rf-years" value={String(r.due.yearsAfter ?? 0)} onChange={(e) => setDue({ yearsAfter: Number(e.target.value) })} options={[{ value: "1", label: "ao ano anterior" }, { value: "0", label: "ao próprio ano" }]} />
-                  </FormField>
-                </>
-              ) : (
-                <FormField label={r.recurrence === "trimestral" ? "Depois do fim do trimestre" : "Em relação ao mês de referência"} htmlFor="rf-after">
-                  <Select id="rf-after" value={String(r.due.monthsAfter ?? 0)} onChange={(e) => setDue({ monthsAfter: Number(e.target.value) })} options={MONTHS_AFTER.map((label, i) => ({ value: String(i), label }))} />
-                </FormField>
-              )}
-              {r.due.kind === "dia" ? (
-                <FormField label="Se não for dia útil" htmlFor="rf-adjust">
-                  <Select id="rf-adjust" value={r.due.adjust ?? "manter"} onChange={(e) => setDue({ adjust: e.target.value as DueAdjust })} options={options(ADJUST_LABELS)} />
-                </FormField>
-              ) : null}
-              {r.due.kind === "dia_util" ? <Checkbox className="sm:col-span-2" checked={Boolean(r.due.saturday)} onCheckedChange={(on) => setDue({ saturday: on === true })} label="Contar o sábado como dia útil" description="É a regra do 5º dia útil do salário." /> : null}
+              <DueFields recurrence={r.recurrence} due={r.due} onChange={setDue} />
               <FormField label="Meta interna" htmlFor="rf-goal" hint="Dias úteis antes do prazo. Zero: sem meta.">
-                <Input id="rf-goal" type="number" min={0} max={20} value={Number.isNaN(r.goalDays) ? "" : r.goalDays} onChange={(e) => set({ goalDays: number(e.target.value) ?? NaN })} />
+                <Input id="rf-goal" type="number" min={0} max={20} value={Number.isNaN(r.goalDays) ? "" : r.goalDays} onChange={(e) => set({ goalDays: numberOf(e.target.value) ?? NaN })} />
               </FormField>
             </div>
           )}
@@ -179,32 +134,10 @@ export function RoutineForm({ officeId, today, routine, clients, tags, people, s
         {onDemand ? null : (
           <section className="flex flex-col gap-4">
             <h3 className="text-sm font-semibold text-foreground">Quem entra</h3>
-            <Select aria-label="Quem entra" value={r.audience.mode} onChange={(e) => setAudience({ mode: e.target.value as AudienceMode })} options={options(AUDIENCE_LABELS)} />
-            {r.audience.mode === "filtro" ? (
-              <>
-                <fieldset>
-                  <legend className="mb-2 text-sm text-muted">Regimes</legend>
-                  <div className="grid gap-x-4 sm:grid-cols-2 md:gap-y-2">
-                    {TAX_REGIMES.map((x) => (
-                      <Checkbox key={x} checked={r.audience.regimes.includes(x)} onCheckedChange={(on) => setAudience({ regimes: toggle(r.audience.regimes, x, on === true) })} label={TAX_REGIME_LABELS[x]} />
-                    ))}
-                  </div>
-                </fieldset>
-                <fieldset>
-                  <legend className="mb-2 text-sm text-muted">Com uma destas etiquetas</legend>
-                  <div className="grid gap-x-4 sm:grid-cols-2 md:gap-y-2">
-                    {parseTags([...r.audience.tags, ...tags, ...SUGGESTED_TAGS].join(",")).map((t) => (
-                      <Checkbox key={t} checked={r.audience.tags.includes(t)} onCheckedChange={(on) => setAudience({ tags: toggle(r.audience.tags, t, on === true) })} label={t} />
-                    ))}
-                  </div>
-                </fieldset>
-                <p className="text-xs text-muted">Sem marcar nada, entram todos os clientes ativos.</p>
-              </>
-            ) : null}
-            {r.audience.mode === "clientes" ? <ClientPicker clients={clients} selected={new Set(r.audience.clientIds)} onChange={(ids) => setAudience({ clientIds: [...ids] })} /> : null}
+            <AudienceFields audience={r.audience} onChange={setAudience} clients={clients} tags={tags} modes={AUDIENCE_MODES} />
             {r.audience.mode !== "escritorio" ? (
               <p className="text-sm text-muted" aria-live="polite">
-                {entering.length === 0 ? "Nenhum cliente entra hoje." : `${entering.length === 1 ? "Entra 1 cliente" : `Entram ${entering.length} clientes`}: ${entering.slice(0, 5).map((c) => c.name).join(", ")}${entering.length > 5 ? "…" : "."}`}
+                {enteringText(entering)}
               </p>
             ) : null}
           </section>

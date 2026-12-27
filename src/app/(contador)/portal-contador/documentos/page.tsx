@@ -3,6 +3,8 @@ import Link from "next/link";
 import { CalendarDays, ChevronLeft, ChevronRight, Folder, FolderOpen, Search, Send, Trash2, Users } from "lucide-react";
 import { canPortal, requirePortalScreen } from "@/server/auth/partner-session";
 import { scopeOf } from "@/server/accountant-portal/scope";
+import { publishFilesAction, unpublishFilesAction } from "@/server/accountant-portal/client-app-actions";
+import { hasApp } from "@/server/accountant-portal/client-app";
 import { DRIVE_PAGE_SIZE, RECENT_MONTHS, driveMonth, getDriveHome, listDriveFiles, listDriveShares, listDriveTrash } from "@/server/accountant-portal/drive";
 import { changeFilesAction, createShareAction, purgeTrashAction, removeFolderAction, revokeShareAction, saveFolderAction } from "@/server/accountant-portal/drive-actions";
 import { addMonths, isMonthKey, monthOf } from "@/domain/partners/bank-calendar";
@@ -50,7 +52,8 @@ export default async function PortalContadorDocumentos({ searchParams }: { searc
   const view = views.find((v) => v === one(sp.visao)) ?? "arquivos";
   const page = Number(one(sp.pagina)) || 1;
   const scope = scopeOf(ctx);
-  const home = await getDriveHome(scope, ctx.office);
+  const [home, inApp] = await Promise.all([getDriveHome(scope, ctx.office), ctx.submodules.has("app-cliente") ? hasApp(scope) : false]);
+  const app = inApp && canPortal(ctx, "contador.app.publicar") ? { publish: publishFilesAction, unpublish: unpublishFilesAction } : undefined;
 
   // Só vale o que existe: pasta excluída ou reservada e cliente de outro escritório saem do filtro.
   const folder = home.folders.find((f) => f.key === one(sp.pasta))?.key;
@@ -100,7 +103,7 @@ export default async function PortalContadorDocumentos({ searchParams }: { searc
         actions={
           <>
             {canConfigure ? <DriveFoldersButton officeId={ctx.office.id} fixed={home.folders.filter((f) => isDepartment(f.key)).map((f) => f.label)} own={home.own} save={saveFolderAction} remove={removeFolderAction} /> : null}
-            {canOrganize ? <DriveUploadButton officeId={ctx.office.id} today={home.today} clients={home.clients} folders={home.folders} own={home.own} preset={{ client: clientId, folder, competence }} share={canShare ? createShareAction : undefined} /> : null}
+            {canOrganize ? <DriveUploadButton officeId={ctx.office.id} today={home.today} clients={home.clients} folders={home.folders} own={home.own} preset={{ client: clientId, folder, competence }} share={canShare ? createShareAction : undefined} app={app} /> : null}
           </>
         }
       />
@@ -148,6 +151,7 @@ export default async function PortalContadorDocumentos({ searchParams }: { searc
                 folders={home.folders}
                 change={canOrganize ? changeFilesAction : undefined}
                 share={canShare ? createShareAction : undefined}
+                app={inApp ? (app ?? {}) : undefined}
               />
               <UrlPagination page={files.page} pageSize={DRIVE_PAGE_SIZE} total={files.total} />
             </>
