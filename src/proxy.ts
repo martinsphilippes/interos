@@ -12,8 +12,9 @@ const PARTNER_SESSION_COOKIE = "interos_partner_session";
 // "/portal": Portal do Cliente (D31), público por token na URL (somente leitura; ver src/app/portal/[token]).
 // Não confunde com "/portal-contador": o casamento abaixo é por igualdade ou com a barra ("/portal/").
 // "/redefinir-senha": link do e-mail de definição de senha (Supabase Auth); "/login/microsoft": retorno do OAuth.
+// "/compartilhado": arquivos que um escritório do Portal do Contador mandou a um cliente, pelo token do endereço.
 // "/chat": chat do site (janela do visitante e script do site), públicos por natureza (ver src/app/chat).
-const PUBLIC_PATHS = ["/login", "/ativar-conta", "/redefinir-senha", "/privacidade", "/termos", "/offline", "/csat", "/portal", "/chat"];
+const PUBLIC_PATHS = ["/login", "/ativar-conta", "/redefinir-senha", "/privacidade", "/termos", "/offline", "/csat", "/portal", "/compartilhado", "/chat"];
 
 export function proxy(request: NextRequest) {
   const { pathname, search } = request.nextUrl;

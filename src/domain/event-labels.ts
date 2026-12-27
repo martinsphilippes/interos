@@ -259,6 +259,7 @@ export const EVENT_TYPE_LABELS: Record<EventType, string> = {
   "partner.office_clients_changed": "Escritório parceiro alterou a base própria de clientes",
   "partner.routines_changed": "Escritório parceiro alterou as rotinas do TaskInter",
   "partner.reports_changed": "Escritório parceiro alterou quem recebe os relatórios por e-mail",
+  "partner.documents_changed": "Escritório parceiro excluiu, compartilhou ou reorganizou arquivos do DriveInter",
 };
 
 const DOMAIN_LABELS: Record<string, string> = {

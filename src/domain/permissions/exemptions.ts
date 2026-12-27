@@ -87,6 +87,18 @@ export const EXEMPTIONS = [
     reason: "Portal do Cliente (público, sem login): o mesmo token de 256 bits da página; só leitura, sem registrar acesso e sem falar com o banco; gera na hora o PDF só do boleto emitido pelo INTEROS de cobrança EM ABERTO do próprio cliente dono do link, pelo nosso número impresso no boleto (conferido de novo antes de desenhar). Inválido = mesma resposta genérica; boleto que não está mais disponível leva à página do portal; no-store, noindex e sem Referer.",
   },
   {
+    target: "src/app/compartilhado/[token]/page.tsx",
+    kind: "page",
+    // Portal do Contador, DriveInter (seção 8.4)
+    reason: "Link que um escritório parceiro criou para o cliente dele baixar arquivos (público, sem login): token de 256 bits na URL (só o hash é gravado em partner_shares), com validade e cancelável; mostra o nome do escritório e só os arquivos escolhidos, enquanto o escritório está ativo e com o módulo. Inexistente, vencido e cancelado têm a mesma resposta; no-store, noindex e sem Referer. Rate limit na infraestrutura (Vercel).",
+  },
+  {
+    target: "src/app/compartilhado/[token]/[arquivo]/route.ts#GET",
+    kind: "api",
+    // Portal do Contador, DriveInter (seção 8.4)
+    reason: "Arquivo do link do escritório parceiro (público, sem login): o mesmo token e as mesmas condições da página, só para os arquivos do link; conta a abertura e para de responder depois de 500. Inválido = mesma resposta genérica.",
+  },
+  {
     target: "src/server/search/actions.ts#searchGlobal",
     kind: "action",
     // Hoje: requireUser (search/actions.ts:13); 'automacao' só role admin (l.16)

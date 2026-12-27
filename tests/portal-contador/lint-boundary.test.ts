@@ -34,7 +34,7 @@ describe("fronteira de imports do Portal do Contador", () => {
     for (const line of bad) expect(await restricted(page, `${line}\nexport const x = 1;\n`), line).toHaveLength(1);
   }, 60_000);
 
-  it("tela do portal: camada do portal, sessão do parceiro, ui/, auth/ e o contêiner de página passam", async () => {
+  it("tela do portal: camada do portal, sessão do parceiro, ui/, auth/, files/ e o contêiner de página passam", async () => {
     const page = "src/app/(contador)/portal-contador/sonda/page.tsx";
     const good = [
       `import { getOfficeOverview } from "@/server/accountant-portal/overview";`,
@@ -43,6 +43,7 @@ describe("fronteira de imports do Portal do Contador", () => {
       `import { LogoutButton } from "@/components/auth/logout-button";`,
       `import { PageContainer } from "@/components/layout/page-container";`,
       `import { PortalShell } from "@/components/portal-contador/portal-shell";`,
+      `import { FileDropZone } from "@/components/files/file-drop-zone";`,
       `import { formatDate } from "@/lib/format";`,
     ];
     for (const line of good) expect(await restricted(page, `${line}\nexport const x = 1;\n`), line).toEqual([]);

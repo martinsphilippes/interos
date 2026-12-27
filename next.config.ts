@@ -25,14 +25,15 @@ const nextConfig: NextConfig = {
           { key: "X-Robots-Tag", value: "noindex, nofollow, noarchive" },
         ],
       },
-      {
-        source: "/portal/:path*",
+      // Públicos pelo token do endereço: nada em cache, nada indexado e o endereço não vai no Referer.
+      ...["/portal/:path*", "/compartilhado/:path*"].map((source) => ({
+        source,
         headers: [
           { key: "Cache-Control", value: "no-store, max-age=0" },
           { key: "X-Robots-Tag", value: "noindex, nofollow, noarchive" },
           { key: "Referrer-Policy", value: "no-referrer" },
         ],
-      },
+      })),
     ];
   },
 };

@@ -202,6 +202,14 @@ export const COLLECTIONS = {
   partnerTasks: "partner_tasks",
   /** Portal do Contador: relatórios por e-mail de cada pessoa (id `<escritório>__<pessoa>__<relatório>`), com os últimos envios. */
   partnerReportSubscriptions: "partner_report_subscriptions",
+  /** Portal do Contador, DriveInter: arquivos do escritório (nome, lugar, situação e histórico). */
+  partnerFiles: "partner_files",
+  /** Portal do Contador, DriveInter: conteúdo em partes dos arquivos guardados no banco (id `<arquivo>__<parte>`). */
+  partnerFileParts: "partner_file_parts",
+  /** Portal do Contador, DriveInter: pastas próprias e espaço usado por escritório (id = escritório). */
+  partnerDrives: "partner_drives",
+  /** Portal do Contador, DriveInter: links para alguém de fora baixar arquivos (id = sha256 do token). */
+  partnerShares: "partner_shares",
   /** Certificados digitais (D1): pedidos vendidos em venda simples e a fila da certificação (emissão e validade). */
   certificateOrders: "certificate_orders",
   /** Integração bancária (docs/integracao-bradesco.md): certificado cifrado e chave Pix, um documento por banco e ambiente. */

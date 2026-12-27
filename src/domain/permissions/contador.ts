@@ -126,6 +126,63 @@ export const CONTADOR = {
       scope: null,
     },
     {
+      key: "contador.documentos",
+      module: "contador",
+      label: "Documentos",
+      description:
+        "DriveInter (seção 8.4): os arquivos do escritório por cliente, pasta e mês, com busca, download e a visão de quem ainda não tem documento no mês. As pastas reservadas só aparecem para o responsável.",
+      routes: ["/portal-contador/documentos"],
+      submodule: "documentos",
+      portalNav: { group: "trabalho", order: 3, icon: "FolderOpen", label: "DriveInter" },
+      rule: "all",
+      viewGuards: [
+        { guard: "src/app/api/portal-contador/documentos/[arquivo]/route.ts#GET", label: "Abrir ou baixar um arquivo" },
+        { guard: "src/app/api/portal-contador/documentos/zip/route.ts#GET", label: "Baixar vários arquivos num .zip" },
+        { guard: "src/app/api/portal-contador/documentos/route.ts#GET", label: "Arquivos anexados a uma tarefa do TaskInter" },
+      ],
+      sections: [
+        { key: "contador.documentos.links.ver", label: "Links criados para os clientes do escritório", rule: { partnerRole: ["responsavel", "operador"] } },
+        { key: "contador.documentos.lixeira.ver", label: "Lixeira", rule: { partnerRole: ["responsavel", "operador"] } },
+      ],
+      actions: [
+        {
+          key: "contador.documentos.organizar",
+          label: "Enviar, renomear, mover, excluir e restaurar arquivo",
+          verb: "organizar",
+          rule: { partnerRole: ["responsavel", "operador"] },
+          mutation: true,
+          guards: [
+            "src/server/accountant-portal/drive-actions.ts#changeFilesAction",
+            "src/app/api/portal-contador/documentos/route.ts#POST",
+            "src/app/api/portal-contador/documentos/[arquivo]/route.ts#PUT",
+            "src/app/api/portal-contador/documentos/[arquivo]/route.ts#POST",
+            "src/app/api/portal-contador/documentos/[arquivo]/route.ts#DELETE",
+          ],
+        },
+        {
+          key: "contador.documentos.compartilhar",
+          label: "Criar e cancelar link para o cliente do escritório baixar arquivos",
+          verb: "compartilhar",
+          rule: { partnerRole: ["responsavel", "operador"] },
+          mutation: true,
+          guards: ["src/server/accountant-portal/drive-actions.ts#createShareAction", "src/server/accountant-portal/drive-actions.ts#revokeShareAction"],
+        },
+        {
+          key: "contador.documentos.configurar",
+          label: "Criar, renomear e excluir pasta; apagar arquivos da lixeira de vez",
+          verb: "configurar",
+          rule: { partnerRole: "responsavel" },
+          mutation: true,
+          guards: [
+            "src/server/accountant-portal/drive-actions.ts#saveFolderAction",
+            "src/server/accountant-portal/drive-actions.ts#removeFolderAction",
+            "src/server/accountant-portal/drive-actions.ts#purgeTrashAction",
+          ],
+        },
+      ],
+      scope: null,
+    },
+    {
       key: "contador.relatorios",
       module: "contador",
       label: "Relatórios",
@@ -133,7 +190,7 @@ export const CONTADOR = {
         "Relatórios por e-mail (seção 8.3): o resumo do dia, o da semana e o fechamento do mês, com a prévia de como chegam, os últimos envios e quem recebe. Cada pessoa liga os próprios; o responsável define os de todos. O conteúdo segue as permissões de quem recebe (o operador recebe as próprias tarefas).",
       routes: ["/portal-contador/relatorios"],
       submodule: "escritorio",
-      portalNav: { group: "trabalho", order: 3, icon: "MailCheck" },
+      portalNav: { group: "trabalho", order: 4, icon: "MailCheck" },
       rule: "all",
       sections: [{ key: "contador.relatorios.equipe.ver", label: "Quem recebe no escritório, com os envios de todos", rule: { partnerRole: "responsavel" } }],
       actions: [

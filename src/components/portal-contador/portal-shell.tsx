@@ -22,6 +22,7 @@ import {
   Circle,
   FileSpreadsheet,
   FileText,
+  FolderOpen,
   HandCoins,
   KeyRound,
   LayoutDashboard,
@@ -70,6 +71,7 @@ const ICONS: Record<string, LucideIcon> = {
   ContactRound,
   ListChecks,
   MailCheck,
+  FolderOpen,
 };
 
 function PortalIcon({ name, className }: { name: string; className?: string }) {

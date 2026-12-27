@@ -20,8 +20,8 @@ const eslintConfig = defineConfig([
               message: "Portal do Contador: dados só por src/server/accountant-portal (escopo do escritório) e sessão só por src/server/auth/partner-session.",
             },
             {
-              regex: "^@/components/(?!ui/|auth/|portal-contador/|layout/(?:page-container|app-error-view|logo)$)",
-              message: "Portal do Contador: componentes internos (shell, busca, notificações, módulos) não entram no portal. Use ui/, auth/ ou portal-contador/.",
+              regex: "^@/components/(?!ui/|auth/|files/|portal-contador/|layout/(?:page-container|app-error-view|logo)$)",
+              message: "Portal do Contador: componentes internos (shell, busca, notificações, módulos) não entram no portal. Use ui/, auth/, files/ ou portal-contador/.",
             },
             {
               regex: "^(?:\\.\\./)+(?:.*/)?(?:server|components)/",
