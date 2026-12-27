@@ -131,6 +131,13 @@ export function useOutbox(slug: string, max = MAX_ITEMS): Outbox {
   return { items, photos: photos.length, join, setJoin, add, remove, clear, progress, send, cancel: () => abort.current?.abort() };
 }
 
+/** "2 fotos", "3 arquivos". */
+export const pickedText = ({ items, photos }: Pick<Outbox, "items" | "photos">): string => (items.length === 1 ? "" : `${items.length} ${photos === items.length ? "fotos" : "arquivos"}`);
+
+const SMALL = "min-h-11 px-3 text-[15px]";
+/** Com o dedo, dois botões grandes com o ícone em cima; no computador, um só, em linha. */
+const BIG = "min-h-14 px-3 pointer-coarse:min-h-24 pointer-coarse:flex-col pointer-coarse:[&_svg]:size-7";
+
 /** Escolher arquivos e tirar fotos, com a lista do que vai. `small`: anexos de uma conversa. */
 export function FilePicker({ box, small, label = "Escolher arquivos" }: { box: Outbox; small?: boolean; label?: string }) {
   const files = React.useRef<HTMLInputElement>(null);
@@ -186,15 +193,15 @@ export function FilePicker({ box, small, label = "Escolher arquivos" }: { box: O
         </div>
       ) : (
         <div className={cn("grid gap-2", small ? "grid-cols-2" : "pointer-coarse:grid-cols-2")}>
-          <button type="button" className={cn(appButton("outline", small ? "min-h-11 px-3 text-[15px]" : "min-h-14"), "hidden pointer-coarse:inline-flex")} onClick={() => camera.current?.click()}>
+          <button type="button" className={cn(appButton("outline", small ? SMALL : BIG), "hidden pointer-coarse:inline-flex")} onClick={() => camera.current?.click()}>
             <Camera /> {box.photos ? "Outra foto" : "Tirar foto"}
           </button>
-          <button type="button" className={appButton("outline", small ? "min-h-11 px-3 text-[15px]" : "min-h-14")} onClick={() => files.current?.click()}>
+          <button type="button" className={appButton("outline", small ? SMALL : BIG)} onClick={() => files.current?.click()}>
             {small ? <Paperclip /> : <FileUp />} {label}
           </button>
         </div>
       )}
-      {small ? null : <p className="text-center text-sm text-muted">Foto, PDF, planilha, XML ou extrato, com até {formatBytes(APP_FILE_MAX_BYTES)} cada.</p>}
+      {small ? null : <p className="text-balance text-center text-sm text-muted">Foto, PDF, planilha, XML ou extrato, com até {formatBytes(APP_FILE_MAX_BYTES)} cada.</p>}
     </div>
   );
 }

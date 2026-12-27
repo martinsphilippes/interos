@@ -3,7 +3,7 @@
 import * as React from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { CheckCircle2, PencilLine, SendHorizontal } from "lucide-react";
+import { CheckCircle2, FileX2, PencilLine, SendHorizontal } from "lucide-react";
 import { appPath } from "@/domain/partners/client-app";
 import { MAX_ASK_ANSWER } from "@/domain/partners/client-app-asks";
 import { answerAskAction } from "@/server/client-app/actions";
@@ -12,7 +12,7 @@ import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { attempt } from "./attempt";
-import { FilePicker, useOutbox } from "./outbox";
+import { FilePicker, pickedText, useOutbox } from "./outbox";
 import { Note, Panel, Problem, appButton, appField, appSelect } from "./ui";
 
 const filesText = (n: number) => (n === 1 ? "1 arquivo" : `${n} arquivos`);
@@ -90,17 +90,17 @@ export function AskReply({ slug, id, fileName, open, next }: AskReplyProps) {
           <FilePicker box={box} />
           {waiting && box.progress === null ? (
             <button type="button" className={appButton("primary", "min-h-14 text-lg")} onClick={() => void sendFiles()}>
-              <SendHorizontal /> Enviar {waiting === 1 ? "" : filesText(waiting)}
+              <SendHorizontal /> Enviar {pickedText(box)}
             </button>
           ) : null}
           {!waiting ? (
-            <div className="grid grid-cols-2 gap-2">
-              <button type="button" className={appButton("ghost")} onClick={() => setMode("escrever")}>
+            <div className="grid gap-2 sm:grid-cols-2">
+              <button type="button" className={appButton("outline")} onClick={() => setMode("escrever")}>
                 <PencilLine /> Responder por escrito
               </button>
               {open ? (
-                <button type="button" className={appButton("ghost")} onClick={() => setMode("nao_tenho")}>
-                  Não tenho
+                <button type="button" className={appButton("outline")} onClick={() => setMode("nao_tenho")}>
+                  <FileX2 /> Não tenho este documento
                 </button>
               ) : null}
             </div>
@@ -200,7 +200,7 @@ export function LooseSend({ slug, clients }: { slug: string; clients: { id: stri
           <Problem message={error} />
           {box.progress === null ? (
             <button type="button" className={appButton("primary", "min-h-14 text-lg")} onClick={() => void send()}>
-              <SendHorizontal /> Enviar {box.items.length === 1 ? "" : filesText(box.items.length)}
+              <SendHorizontal /> Enviar {pickedText(box)}
             </button>
           ) : null}
         </Panel>
@@ -210,4 +210,4 @@ export function LooseSend({ slug, clients }: { slug: string; clients: { id: stri
 }
 
 /** O que a pessoa escreveu vira o nome das fotos, sem o que o nome de um arquivo não aceita. */
-const fileNameOf = (text: string) => text.replace(/[\\/:*?"<>|\s]+/g, " ").trim();
+const fileNameOf = (text: string) => text.replace(/(?<=\d)\/(?=\d)/g, "-").replace(/[\\/:*?"<>|\s]+/g, " ").trim();

@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { Building2 } from "lucide-react";
 import { officeWhatsappHref } from "@/domain/partners/client-app";
-import { formatDocument } from "@/lib/format";
+import { formatAnyDocument } from "@/domain/partners/office-clients";
 import { requireAppPage } from "@/server/auth/app-session";
 import { pushKey, sendsEmail } from "@/server/client-app/channels";
 import { LeaveButton, WhatsappLink } from "@/components/client-app/enter";
@@ -25,7 +25,7 @@ export default async function AppAccountPage({ params }: { params: Promise<{ off
                 <Building2 className="size-6 shrink-0 text-muted" aria-hidden />
                 <span className="min-w-0">
                   <span className="block break-words text-base font-medium text-foreground">{c.tradeName}</span>
-                  <span className="block text-sm text-muted">{formatDocument(c.document)}</span>
+                  <span className="block text-sm text-muted">{formatAnyDocument(c.document)}</span>
                 </span>
               </li>
             ))}

@@ -46,12 +46,15 @@ export function AppErrorView({
   retry,
   inApp = true,
   home,
+  product = "O INTEROS",
 }: {
   error: Error & { digest?: string };
   reset: () => void;
   retry?: () => void;
   inApp?: boolean;
   home?: { href: string; label: string };
+  /** Nome no aviso de versão nova; no app do cliente do escritório, a marca é do escritório. */
+  product?: string;
 }) {
   const homeLink = home ?? (inApp ? { href: "/meu-dia", label: "Ir para Meu Dia" } : null);
   const newVersion = isNewVersionError(error);
@@ -78,7 +81,7 @@ export function AppErrorView({
             <EmptyState
               icon={<RefreshCw className="text-info" />}
               title="Nova versão publicada"
-              description={`O INTEROS foi atualizado enquanto esta tela estava aberta e o que você acabou de enviar não foi salvo. ${autoReload === false ? "Recarregue a página e repita a ação." : "A página vai recarregar em instantes; depois, repita a ação."}`}
+              description={`${product} foi atualizado enquanto esta tela estava aberta e o que você acabou de enviar não foi salvo. ${autoReload === false ? "Recarregue a página e repita a ação." : "A página vai recarregar em instantes; depois, repita a ação."}`}
               action={<Button onClick={reloadForNewVersion}>Recarregar agora</Button>}
             />
           </CardContent>

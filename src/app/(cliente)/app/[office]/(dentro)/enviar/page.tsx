@@ -21,7 +21,7 @@ export default async function AppSendPage({ params }: { params: Promise<{ office
         <Section title="O escritório pediu" count={asks.length}>
           <RowList>
             {asks.map((a) => (
-              <RowLink key={a.id} href={appPath(office, `/enviar/${encodeURIComponent(a.id)}`)} title={a.name} meta={dots(a.returned ? `Faltou: ${a.returned}` : null, a.company) || a.note} badge={<AskBadge ask={a} />} strong />
+              <RowLink key={a.id} href={appPath(office, `/enviar/${encodeURIComponent(a.id)}`)} title={a.name} meta={dots(a.company, a.returned && `“${a.returned}”`) || a.note} badge={<AskBadge ask={a} />} strong />
             ))}
           </RowList>
         </Section>

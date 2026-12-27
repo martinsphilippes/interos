@@ -63,11 +63,14 @@ export function RowLink({ href, icon, title, meta, badge, strong }: { href: stri
     <li>
       <Link href={href} className="flex min-h-16 items-center gap-3 px-4 py-3 transition-colors hover:bg-surface-muted active:bg-surface-hover">
         {icon ? <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-brand-soft text-brand-fg [&_svg]:size-5">{icon}</span> : null}
-        <span className="min-w-0 flex-1">
-          <span className={cn("block break-words text-base leading-snug text-foreground", strong ? "font-semibold" : "font-medium")}>{title}</span>
-          {meta ? <span className="mt-0.5 block text-sm text-muted">{meta}</span> : null}
+        {/* No celular a situação vai embaixo: ao lado, ela espreme o nome em quatro linhas. */}
+        <span className="flex min-w-0 flex-1 flex-col items-start gap-1.5 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
+          <span className="min-w-0 max-w-full">
+            <span className={cn("block break-words text-base leading-snug text-foreground", strong ? "font-semibold" : "font-medium")}>{title}</span>
+            {meta ? <span className="mt-0.5 line-clamp-2 text-sm text-muted">{meta}</span> : null}
+          </span>
+          {badge ? <span className="shrink-0">{badge}</span> : null}
         </span>
-        {badge ? <span className="shrink-0">{badge}</span> : null}
         <ChevronRight className="size-5 shrink-0 text-muted-light" aria-hidden />
       </Link>
     </li>

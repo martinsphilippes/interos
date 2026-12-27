@@ -97,10 +97,11 @@ export function AppShell({ slug, name, logo, counts, preview, renew, pushKey, ch
         <ul className="mx-auto grid max-w-md grid-cols-5">
           {tabs.map((t) => (
             <li key={t.rest}>
-              <Link href={t.href} aria-current={t.active ? "page" : undefined} className={cn("relative flex h-16 flex-col items-center justify-end gap-1 pb-2 text-xs font-medium", t.active ? "text-brand-fg" : "text-muted")}>
-                <span className={cn("relative flex items-center justify-center", t.main ? "absolute -top-4 size-14 rounded-full bg-brand text-white shadow-pop ring-4 ring-surface" : "size-7")}>
+              <Link href={t.href} aria-current={t.active ? "page" : undefined} className={cn("flex h-[4.5rem] flex-col items-center justify-end gap-1 pb-2 text-xs font-medium", t.active ? "text-brand-fg" : "text-muted")}>
+                {/* Destaque dentro da barra: saindo dela, cobria os botões da tela. */}
+                <span className={cn("relative flex items-center justify-center", t.main ? "h-10 w-14 rounded-2xl bg-brand text-white" : "h-8 w-7")}>
                   <t.icon className="size-6" aria-hidden />
-                  {t.count ? <Count n={countText(t.count)} className={cn("absolute", t.main ? "-right-1 -top-1" : "-right-3 -top-1")} /> : null}
+                  {t.count ? <Count n={countText(t.count)} className={cn("absolute", t.main ? "-right-2 -top-1.5" : "-right-3 -top-1")} /> : null}
                 </span>
                 {t.label}
               </Link>

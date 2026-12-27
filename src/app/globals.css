@@ -355,9 +355,6 @@
     --color-info: #2563eb;
     --color-info-soft: #e9f0fe;
     --color-info-fg: #1d4ed8;
-    --shadow-card: 0 1px 2px 0 rgb(15 23 42 / 0.06);
-    --shadow-pop: 0 16px 40px -12px rgb(15 23 42 / 0.35);
-    --shadow-brand: 0 1px 2px 0 rgb(15 23 42 / 0.12);
   }
   html:has(.client-app) body {
     font-size: 16px;
@@ -366,6 +363,13 @@
     background: var(--color-brand-soft-hover);
     color: var(--color-foreground);
   }
+}
+
+/* O Tailwind escreve a sombra na classe, e não como variável do tema: a do app se troca aqui, fora das camadas. */
+html:has(.client-app) {
+  & .shadow-card { --tw-shadow: 0 1px 2px 0 rgb(15 23 42 / 0.06); }
+  & .shadow-pop { --tw-shadow: 0 16px 40px -12px rgb(15 23 42 / 0.35); }
+  & .shadow-brand { --tw-shadow: 0 1px 2px 0 rgb(15 23 42 / 0.12); }
 }
 
 @utility scrollbar-thin {

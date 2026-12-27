@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { BellRing, Check, Download, Share, SquarePlus } from "lucide-react";
-import { install, isTouch, quiet, turnOffPush, turnOnPush, useInstallWay, usePushState, useQuiet, type InstallWay } from "./device";
+import { install, isIosApp, isTouch, quiet, turnOffPush, turnOnPush, useInstallWay, usePushState, useQuiet, type InstallWay } from "./device";
 import { Note, Panel, Problem, appButton } from "./ui";
 
 /** Passo a passo de quem não tem o botão de instalar. */
@@ -138,7 +138,9 @@ export function DeviceSettings({ slug, pushKey, sendsEmail }: { slug: string; pu
             <PushButton slug={slug} pushKey={pushKey} onProblem={setProblem} />
           </>
         ) : push === "bloqueado" ? (
-          <Note tone="warning">Os avisos estão bloqueados. Libere as notificações deste site nas configurações do navegador e volte aqui. {without}</Note>
+          <Note tone="warning">
+            Os avisos estão bloqueados. {isIosApp() ? "No iPhone, abra Ajustes › Notificações, escolha este aplicativo e permita." : "Libere as notificações deste site nas configurações do navegador e volte aqui."} {without}
+          </Note>
         ) : (
           <p className="text-base text-muted">{push === "instale" ? "No iPhone, os avisos funcionam depois de instalar o app na tela de início." : "Este navegador não recebe avisos."} {without}</p>
         )}

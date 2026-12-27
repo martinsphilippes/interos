@@ -36,7 +36,7 @@ export default async function AppHomePage({ params }: { params: Promise<{ office
         <Section title="Para enviar" count={asks.length} action={more(asks.length, `${home}/enviar`)}>
           <RowList>
             {asks.slice(0, SHOWN).map((a) => (
-              <RowLink key={a.id} href={`${home}/enviar/${encodeURIComponent(a.id)}`} title={a.name} meta={dots(a.returned ? `Faltou: ${a.returned}` : null, a.company)} badge={<AskBadge ask={a} />} strong />
+              <RowLink key={a.id} href={`${home}/enviar/${encodeURIComponent(a.id)}`} title={a.name} meta={dots(a.company, a.returned && `“${a.returned}”`)} badge={<AskBadge ask={a} />} strong />
             ))}
           </RowList>
         </Section>

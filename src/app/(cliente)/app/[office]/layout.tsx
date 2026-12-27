@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import { appPath, appTheme, shortAppName } from "@/domain/partners/client-app";
 import { publicApp } from "@/server/auth/app-session";
+import { appBaseUrl } from "@/server/client-app/channels";
 import { INSTALL_BOOT } from "@/components/client-app/install-boot";
 
 type Params = Promise<{ office: string }>;
@@ -8,13 +9,15 @@ type Params = Promise<{ office: string }>;
 /** Nome, ícone e manifesto do escritório: é o que o celular usa ao instalar e o que o WhatsApp mostra no convite. */
 export async function generateMetadata({ params }: { params: Params }): Promise<Metadata> {
   const { office } = await params;
-  const app = (await publicApp(office))?.app;
+  const [app, base] = await Promise.all([publicApp(office).then((found) => found?.app), appBaseUrl()]);
   const robots = { index: false, follow: false };
   if (!app) return { title: { absolute: "Aplicativo não disponível" }, robots, manifest: null, icons: null };
   const version = app.logoVersion ?? app.color.slice(1);
   const icon = (kind: string) => `${appPath(office, `/icone/${kind}`)}?v=${version}`;
   const description = `Guias, documentos e solicitações com ${app.name}.`;
   return {
+    // A imagem do convite no WhatsApp precisa do endereço completo.
+    metadataBase: base ? new URL(base) : undefined,
     title: { absolute: app.name, template: `%s · ${app.name}` },
     description,
     applicationName: app.name,

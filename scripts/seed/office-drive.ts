@@ -8,6 +8,7 @@ import { crc32 } from "node:zlib";
 import PDFDocument from "pdfkit";
 import { COLLECTIONS } from "../../src/domain/types";
 import { addDays, addMonths, monthOf } from "../../src/domain/partners/bank-calendar";
+import { ruleAskId } from "../../src/domain/partners/client-app-asks";
 import type { OfficeClient } from "../../src/domain/partners/office-clients";
 import { changeFile, driveMimeType, searchTerms, withLog, type DriveFile, type DriveFolder, type PaymentInfo } from "../../src/domain/partners/office-drive";
 import type { OfficeTask } from "../../src/domain/partners/office-tasks";
@@ -18,6 +19,9 @@ import type { SeedContext } from "./context";
 
 const ANA = { id: "pu_demo_ana", name: "Ana Ribeiro" };
 const BRUNO = { id: "pu_demo_bruno", name: "Bruno Teixeira" };
+/** Pessoa do cliente no app (client-app.ts). */
+const JOANA = { id: "ap_demo_joana", name: "Joana Lima" };
+export const SEED_EXTRACT_RULE = "partner_app_rule_alfa_extrato";
 const FOLDERS: DriveFolder[] = [
   { id: "drive_folder_contratos", name: "Contratos" },
   { id: "drive_folder_socios", name: "Sócios", restricted: true },
@@ -49,6 +53,8 @@ interface SeedFile {
   trashed?: boolean;
   /** Está no app do cliente (AppInter, client-app.ts). */
   app?: PaymentInfo & { seen?: string };
+  /** Mandado pelo cliente, pelo app, em resposta a este pedido. */
+  askId?: string;
 }
 
 /** Guia de demonstração: um código de barras válido e um vencimento daqui a três dias. */
@@ -63,7 +69,7 @@ export async function seedOfficeDrive({ store }: SeedContext, officeId: string, 
   const files: SeedFile[] = [
     { name: `DAS ${mm}.pdf`, client: 0, folder: "fiscal", competence: month, by: BRUNO, days: 5, taskId: das?.id, line: GUIDE_TEXT, app: GUIDE },
     { name: `Folha de pagamento ${mm}.pdf`, client: 0, folder: "pessoal", competence: month, by: BRUNO, days: 12, app: { seen: "Joana Lima" } },
-    { name: `Extrato ${mm}.ofx`, client: 0, folder: "contabil", competence: month, by: BRUNO, days: 9, content: "OFXHEADER:100\nDATA:OFXSGML\nVERSION:102\n<OFX></OFX>\n" },
+    { name: `Extrato ${mm}.ofx`, client: 0, folder: "contabil", competence: month, by: JOANA, days: 9, askId: ruleAskId(SEED_EXTRACT_RULE, clients[0].document, month), app: {}, content: "OFXHEADER:100\nDATA:OFXSGML\nVERSION:102\n<OFX></OFX>\n" },
     { name: `Balancete ${mm}.pdf`, client: 1, folder: "contabil", competence: month, days: 3 },
     { name: `Folha de pagamento ${mm}.pdf`, client: 1, folder: "pessoal", competence: month, by: BRUNO, days: 11, app: {} },
     { name: "Contrato social.pdf", client: 2, folder: "societario", days: 30, app: {} },
@@ -113,6 +119,7 @@ export async function seedOfficeDrive({ store }: SeedContext, officeId: string, 
     const { seen, ...payment } = f.app ?? {};
     const shown = f.app ? changeFile(sent, { kind: "publicar", ...payment }, { at, today: dateKey(new Date(at)), byName: by.name, folders: FOLDERS, clientName: () => "" }) : null;
     if (shown && "file" in shown && seen) shown.file = { ...shown.file, app: { ...shown.file.app!, seenAt: daysAgo(f.days - 1), seenByName: seen } };
+    if (shown && "file" in shown && f.askId) shown.file = { ...shown.file, log: sent.log, fromClient: true, askId: f.askId };
     const { id, organizationId, ...data } = moved && "file" in moved ? moved.file : shown && "file" in shown ? shown.file : sent;
     void organizationId;
     store.add(COLLECTIONS.partnerFiles, id, data);

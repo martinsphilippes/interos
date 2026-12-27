@@ -4,16 +4,20 @@
  * solicitações. Os documentos que estão no app vêm de office-drive.ts. Usa as mesmas regras do sistema.
  */
 import { COLLECTIONS } from "../../src/domain/types";
-import { ASK_STARTERS, changeAsk, planAsks, ruleFromStarter, type AppAsk, type AskRule } from "../../src/domain/partners/client-app-asks";
+import { addDays } from "../../src/domain/partners/bank-calendar";
+import { ASK_STARTERS, changeAsk, planAsks, ruleFromStarter, type AppAsk, type AskChange, type AskRule } from "../../src/domain/partners/client-app-asks";
 import { INVITE_DAYS, type AppPerson } from "../../src/domain/partners/client-app";
 import { TICKET_KIND_DEFS, withMessage, type AppTicket, type TicketMessage } from "../../src/domain/partners/client-app-tickets";
 import type { OfficeClient } from "../../src/domain/partners/office-clients";
+import type { DriveFile } from "../../src/domain/partners/office-drive";
 import { sha256Tag } from "../../src/domain/stored-files";
 import { dateKey } from "../../src/lib/format";
 import { daysAgo, daysFromNow } from "./lib";
+import { SEED_EXTRACT_RULE } from "./office-drive";
 import type { SeedContext } from "./context";
 
 const ANA = { id: "pu_demo_ana", name: "Ana Ribeiro" };
+const JOANA = "Joana Lima";
 const SLUG = "alfa-contabilidade";
 const RULES = ["extrato", "notas_entrada", "folha"];
 
@@ -23,7 +27,7 @@ export function seedClientApp({ store }: SeedContext, officeId: string, clients:
   store.add(COLLECTIONS.partnerApps, SLUG, { officeId, name: "Alfa Contabilidade", color: "#0f766e", whatsapp: "(88) 99999-0000", invitedAt: daysAgo(18), createdAt: daysAgo(20), createdBy: ANA.id });
 
   const people: AppPerson[] = [
-    { ...base, id: "ap_demo_joana", name: "Joana Lima", phone: "88999991111", email: "joana@boapraca.example", clientIds: [market.id, studio.id], status: "ativo", firstAccessAt: daysAgo(17), lastAccessAt: daysAgo(1) },
+    { ...base, id: "ap_demo_joana", name: JOANA, phone: "88999991111", email: "joana@boapraca.example", clientIds: [market.id, studio.id], status: "ativo", firstAccessAt: daysAgo(17), lastAccessAt: daysAgo(1) },
     { ...base, id: "ap_demo_rita", name: "Rita Souza", email: "rh@clinicavida.example", clientIds: [clinic.id], folders: ["pessoal"], status: "ativo", firstAccessAt: daysAgo(10), lastAccessAt: daysAgo(4) },
     // O convite é só o hash: este não abre em lugar nenhum. Para testar, convide de novo pela tela.
     { ...base, id: "ap_demo_paulo", name: "Paulo Reis", email: "paulo@clinicavida.example", clientIds: [clinic.id], status: "ativo", invite: { hash: sha256Tag("0".repeat(64)), at: daysAgo(2), expiresAt: daysFromNow(INVITE_DAYS - 2), byName: ANA.name } },
@@ -39,11 +43,32 @@ export function seedClientApp({ store }: SeedContext, officeId: string, clients:
     store.add(COLLECTIONS.partnerAppAskRules, id, rule);
   }
   const today = dateKey(new Date());
+  // O escritório começou há 35 dias: os pedidos nasceram um dia de cada vez, e os que venceram já têm resposta.
+  let asks: AppAsk[] = [];
+  for (let day = addDays(today, -35); day <= today; day = addDays(day, 1)) {
+    const at = `${day}T10:00:00.000Z`;
+    asks.push(...planAsks({ today: day, at, officeId, rules, clients, people, asks }).create.map((a): AppAsk => ({ ...a, organizationId: "", createdAt: at, updatedAt: at })));
+  }
+  const files = store.all<DriveFile>(COLLECTIONS.partnerFiles);
+  const reply = (ask: AppAsk): { by: string; change: AskChange } | null => {
+    const sent = files.filter((f) => f.askId === ask.id);
+    if (sent.length) return { by: JOANA, change: { kind: "receber", fileIds: sent.map((f) => f.id) } };
+    if (ask.dueDate >= today) return null;
+    if (ask.folder === "pessoal") return { by: ask.clientId === clinic.id ? "Rita Souza" : JOANA, change: { kind: "escrever", text: "Ninguém faltou. A Carla fez 6 horas extras no dia 14." } };
+    if (ask.clientId === market.id) return { by: ANA.name, change: { kind: "receber_fora" } };
+    // O Studio Norte não teve movimento no banco e ainda deve as notas.
+    return ask.clientId === studio.id && ask.ruleId === SEED_EXTRACT_RULE ? { by: JOANA, change: { kind: "nao_tenho", reason: "Conta sem movimento" } } : null;
+  };
+  asks = asks.map((ask) => {
+    const answer = reply(ask);
+    const day = answer?.change.kind === "receber" ? dateKey(new Date(files.find((f) => f.askId === ask.id)!.completedAt!)) : ask.dueDate;
+    const done = answer ? changeAsk(ask, answer.change, { at: `${day}T15:00:00.000Z`, today: day, byName: answer.by }) : null;
+    return done && "ask" in done ? done.ask : ask;
+  });
   const at = daysAgo(3);
-  const asks = planAsks({ today, at, officeId, rules, clients, people, asks: [] }).create.map((a): AppAsk => ({ ...a, organizationId: "", createdAt: at, updatedAt: at }));
   // Um pedido avulso, já devolvido uma vez: o caso em que o cliente precisa mandar de novo.
   const contract: AppAsk = { ...base, id: "partner_app_ask_alfa_contrato", clientId: market.id, title: "Contrato do aluguel", note: "O contrato assinado, com todas as páginas.", folder: "societario", competence: null, dueDate: today, month: today.slice(0, 7), status: "aberto", fileIds: [], log: [{ at, byName: ANA.name, text: "Pediu ao cliente" }] };
-  const answered = changeAsk(contract, { kind: "escrever", text: "O contrato está com a imobiliária, mando depois." }, { at: daysAgo(2), today: dateKey(new Date(daysAgo(2))), byName: "Joana Lima" });
+  const answered = changeAsk(contract, { kind: "escrever", text: "O contrato está com a imobiliária, mando depois." }, { at: daysAgo(2), today: dateKey(new Date(daysAgo(2))), byName: JOANA });
   const returned = "ask" in answered ? changeAsk(answered.ask, { kind: "devolver", reason: "Precisamos dele para o balanço. Consegue pedir uma cópia à imobiliária?" }, { at: daysAgo(1), today: dateKey(new Date(daysAgo(1))), byName: ANA.name }) : answered;
   for (const { id, organizationId, ...ask } of [...asks, "ask" in returned ? returned.ask : contract]) {
     void organizationId;
