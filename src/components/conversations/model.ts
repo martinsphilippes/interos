@@ -21,7 +21,7 @@ export const CENTRAL_TAB_ORDER: readonly CentralTab[] = ["minhas", "fila", "agua
 export const CHANNEL_LABELS: Record<ConversationChannel, string> = CHANNEL_NAMES;
 
 /** Abas da tela Canais e filas (?aba=). */
-export const CANAIS_TABS = ["canais", "filas", "modelos", "respostas", "automaticas", "social", "telegram", "chat", "pausas", "alertas", "registros"] as const;
+export const CANAIS_TABS = ["canais", "whatsapp", "filas", "modelos", "respostas", "automaticas", "social", "telegram", "chat", "pausas", "alertas", "registros"] as const;
 export type CanaisTab = (typeof CANAIS_TABS)[number];
 
 export function toThreadItems(entries: readonly ThreadEntry[]): ThreadItem[] {
@@ -40,6 +40,9 @@ export function toThreadItems(entries: readonly ThreadEntry[]): ThreadItem[] {
       channelLabel: CHANNEL_LABELS[e.channel],
       manual: e.manual,
       delivered: e.delivered,
+      media: e.media ? { ...e.media, downloadUrl: e.media.url ? `${e.media.url}?download=1` : undefined } : undefined,
+      quote: e.quote,
+      quotable: e.quotable,
     };
   });
 }

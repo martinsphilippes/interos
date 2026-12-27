@@ -93,6 +93,17 @@ export function emissionBlocker(b: EmissionView, opts: { today: string; dueKey: 
   return null;
 }
 
+/** Máximo de cobranças ou contratos numa ação em lote (acima disso, outro lote). */
+export const BULK_LIMIT = 100;
+
+/**
+ * A cobrança pode ser marcada para «Emitir no banco» em lote? Só pela situação dela (a tela não tem relógio:
+ * `daysToDue` vem do servidor); cadastro do cliente e contrato de cobrança são conferidos na prévia do lote.
+ */
+export function bulkEmissionCandidate(b: EmissionView, daysToDue: number): boolean {
+  return (b.status === "aberta" || b.status === "vencida") && emissionBlocker(b, { today: "1", dueKey: daysToDue < 0 ? "0" : "1", nowMs: 0, mode: "manual", confirmedNoBoleto: true }) === null;
+}
+
 /**
  * Situação da emissão no banco (para o badge). null = nada a acrescentar ao estado do boleto. "a_baixar": a cobrança
  * foi cancelada ou paga enquanto o boleto era registrado e ele continua vivo no banco (o cliente pode pagá-lo).

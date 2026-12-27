@@ -163,7 +163,7 @@ describe("emissão no banco (2b-2c)", () => {
       if (current.id === b.id) throw new Error("CEP do pagador inválido");
       throw new Error("cobrança de fora do teste");
     };
-    expect(await emitBillingAtBank(b.id, ACTOR, { mode: "automatica" })).toMatchObject({ kind: "recusado", message: "O banco recusou o boleto: CEP do pagador inválido" });
+    expect(await emitBillingAtBank(b.id, ACTOR, { mode: "automatica" })).toMatchObject({ kind: "recusado", message: "O boleto não foi emitido: CEP do pagador inválido" });
     let after = await load(b.id);
     expect(after).toMatchObject({ chargeStatus: "emissao_agendada", emissionError: "CEP do pagador inválido" });
     expect(after.emissionClaimedAt).toBeUndefined();

@@ -1,12 +1,22 @@
 import "server-only";
 /**
- * Interface de cobrança externa (Asaas, Iugu, banco...). Hoje só existe a implementação "manual": as cobranças
- * são controladas no INTEROS (coleção `billing`), o boleto/PIX é emitido fora (banco/ERP) e REGISTRADO à mão
- * (`registerBoleto`: linha digitável, nosso número, PDF) e o pagamento é registrado com comprovante
- * (`registerPayment`, origem "manual"). Nada é simulado: sem provedor conectado, `isConnected("cobranca")` é false,
- * o catálogo mostra "Não conectado" e todos os pontos de chamada abaixo ficam inertes.
+ * Interface de cobrança externa. Duas implementações:
+ * - "manual" (`manualBillingProvider`): as cobranças são controladas no INTEROS (coleção `billing`), o boleto/PIX é
+ *   emitido fora (banco/ERP) e REGISTRADO à mão (`registerBoleto`: linha digitável, nosso número, PDF) e o pagamento é
+ *   registrado com comprovante (`registerPayment`, origem "manual"). Nada é simulado: sem provedor conectado,
+ *   `isConnected("cobranca")` é false, o catálogo mostra "Não conectado" e todos os pontos de chamada ficam inertes.
+ * - "bradesco" (`bradescoBillingProvider`, ./bradesco/provider.ts — 2b-2c-3 de docs/integracao-bradesco.md): boleto
+ *   com QR Code registrado no Bradesco. Em uso só quando o catálogo (./status.ts) diz conectado: BRADESCO_AMBIENTE=
+ *   producao e a credencial da API de Cobrança na Vercel (homologação nunca emite boleto de cobrança real). O
+ *   certificado de produção e os dados do contrato de cobrança ficam no banco de dados: `blocker()` os confere antes
+ *   de qualquer chamada ao banco.
  *
- * CONTRATO DO ADAPTADOR REAL (a implementar quando o provedor for definido — ver docs/arquitetura.md):
+ * CONTRATO DO ADAPTADOR:
+ *   blocker?(now)                  → opcional: o que impede de falar com o provedor agora (null = nada). A emissão no
+ *                                    banco, a varredura `emissao_boletos` e a conciliação consultam antes de chamar o
+ *                                    provedor e, faltando algo, recusam/ignoram com a mensagem (nada sai do INTEROS).
+ *   chargeProblems?(items, now)    → opcional: o que falta em cada cobrança (cadastro do cliente, vencimento…), sem
+ *                                    chamar o provedor; usado na prévia de «Emitir no banco» em lote.
  *   createCharge(billing, client)  → POST no provedor; devolve { externalId, status, paymentUrl, boleto?, pix? }.
  *                                    Chamado SÓ pela emissão no banco (src/server/finance/bank-emission.ts), com a
  *                                    cobrança já gravada e reservada: a geração das cobranças não fala com o provedor
@@ -23,7 +33,8 @@ import "server-only";
  *                                    conciliação diária numa chamada só (src/server/finance/bank-payments.ts); sem
  *                                    ela, a conciliação consulta cobrança por cobrança.
  *   cancelCharge(billing)          → cancela no provedor; chamado por `cancelBilling`/`cancelContract` quando há
- *                                    externalId. Falha do provedor NÃO impede o cancelamento local (fica em nota).
+ *                                    externalId deste provedor. Falha do provedor NÃO impede o cancelamento local
+ *                                    (fica em nota).
  *   findCharge?(billing, id)       → opcional: procura no provedor a cobrança `id` (achada pelo Financeiro no
  *                                    provedor) e confere com a cobrança do INTEROS; resolve a emissão em dúvida
  *                                    («Achei o boleto no banco», src/server/finance/bank-emission.ts).
@@ -32,12 +43,15 @@ import "server-only";
  *                                    { externalId, eventId, status, paidAmount, paidAt }; a rota
  *                                    /api/webhooks/cobranca chama `applyWebhookPayments`, que dá baixa via
  *                                    `registerPayment(source: "provedor")` com deduplicação em `payment_events`.
- * Depois: marcar `implemented: true` no catálogo (./status.ts) e devolver o adaptador em `getBillingProvider()`.
+ *                                    O Bradesco não envia aviso: devolve handled:false (a baixa vem da conciliação).
+ * Novo provedor: implementar aqui, marcar `implemented: true` no catálogo (./status.ts) e devolvê-lo em
+ * `getBillingProvider()`.
  */
 import { getById } from "@/server/db";
 import type { LateCharges } from "@/domain/bank-payment";
 import { COLLECTIONS, type Billing, type BillingBoleto, type Client } from "@/domain/types";
 import { isConnected } from "./status";
+import { bradescoBillingProvider } from "./bradesco/provider";
 
 export type ChargeStatus = "aguardando_emissao_manual" | "pendente" | "pago" | "vencido" | "cancelado" | "desconhecido";
 
@@ -62,16 +76,8 @@ export interface ChargeResult {
   warnings?: string[];
 }
 
-/**
- * Não se sabe se a cobrança foi criada no provedor (a conexão caiu depois do envio, erro do provedor no meio): NÃO
- * emitir de novo, nem à mão, antes de conferir no provedor — outra tentativa pode cobrar o cliente em dobro.
- */
-export class ChargeUncertainError extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = "ChargeUncertainError";
-  }
-}
+/** Não se sabe se a cobrança foi criada no provedor: ver ./charge-uncertain-error.ts. */
+export { ChargeUncertainError } from "./charge-uncertain-error";
 
 /** Detalhe do pagamento no provedor (conciliação). */
 export interface ChargeDetail {
@@ -154,8 +160,19 @@ export interface CancelChargeResult {
   alreadyPaid?: boolean;
 }
 
+/** Cobrança a conferir antes de emitir (`BillingProvider.chargeProblems`). */
+export interface ChargePrecheck {
+  billing: Billing;
+  client: Client;
+  contractNumber: string;
+}
+
 export interface BillingProvider {
   readonly name: string;
+  /** O que impede de falar com o provedor agora (null = nada): conferido antes de qualquer chamada. */
+  blocker?(now?: Date): Promise<string | null>;
+  /** Opcional: por que o provedor recusaria cada cobrança (vazio = nada), sem chamá-lo — a prévia do lote. */
+  chargeProblems?(items: ChargePrecheck[], now?: Date): Promise<string[][]>;
   createCharge(billing: Billing, client: Client): Promise<ChargeResult>;
   /** Dias antes do vencimento em que o boleto vai ao provedor; sem ele, DEFAULT_EMISSION_LEAD_DAYS (20). */
   emissionLeadDays?(): Promise<number>;
@@ -195,12 +212,11 @@ export const manualBillingProvider: BillingProvider = {
 };
 
 /**
- * Provedor em uso. Nenhum adaptador real existe ainda, então `isConnected("cobranca")` é sempre false
- * (o catálogo marca a opção como não implementada) e o modo manual é devolvido.
+ * Provedor em uso: o Bradesco quando o catálogo diz conectado (produção + credencial da Cobrança; ver ./status.ts);
+ * senão, o modo manual — exatamente como antes de a integração existir.
  */
 export function getBillingProvider(): BillingProvider {
-  // Ponto de extensão: `if (isConnected("cobranca")) return asaasProvider;`
-  return manualBillingProvider;
+  return isConnected("cobranca") ? bradescoBillingProvider : manualBillingProvider;
 }
 
 /** true somente quando há adaptador implementado E credenciais: só então o INTEROS fala com o provedor. */

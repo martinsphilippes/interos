@@ -45,7 +45,7 @@ export function IntegrationCard({ integration: i }: { integration: IntegrationSt
         {i.envVars.length > 0 ? (
           <div>
             <p className="mb-1.5 text-xs font-medium text-foreground [overflow-wrap:anywhere]">
-              Variáveis de ambiente{i.requirements.length > 1 ? ` (${i.requirements.map((r) => `${r.label}: ${r.vars.join(" + ")}${r.implemented ? "" : " — adaptador pendente"}`).join(" ou ")})` : ""}
+              Variáveis de ambiente{i.requirements.length > 1 ? ` (${i.requirements.map((r) => `${r.label}: ${r.vars.join(" + ")}${r.implemented ? (r.onlyWhen ? ` — só com ${r.onlyWhen.name}=${r.onlyWhen.value}` : "") : " — adaptador pendente"}`).join(" ou ")})` : ""}
             </p>
             <ul className="flex flex-col gap-1.5">
               {i.envVars.map((v) => (

@@ -9,7 +9,7 @@ import "server-only";
  */
 import { createIfAbsent, getById, list, nowIso, update } from "@/server/db";
 import { BusinessError } from "@/server/auth/error-classes";
-import { createWhatsappTemplate, listWhatsappTemplates, type MetaTemplate } from "@/server/integrations/providers";
+import { createWhatsappTemplate, listWhatsappTemplates, type MetaTemplate } from "@/server/integrations/whatsapp-cloud";
 import { COLLECTIONS, type Communication, type MessageTemplate, type TemplateCategory, type TemplateContext, type TemplateStatus } from "@/domain/types";
 import { MESSAGE_VARIABLES, isMessageVariable, placeholderCount, placeholdersValid, templateNameOf, variablesFor } from "@/domain/message-variables";
 

@@ -31,6 +31,7 @@ export const COMUNICACAO = {
       },
       viewGuards: [
         { guard: "src/server/conversations/actions.ts#identityCandidatesAction", label: "Sugestões de «Quem é este número?»" },
+        { guard: "src/app/api/conversas/[id]/midia/[mensagem]/route.ts#GET", label: "Abrir ou baixar arquivo de uma conversa", recordCondition: "conversa no escopo da Central, do Histórico ou da Central de Comando" },
         { guard: "src/server/conversations/actions.ts#searchConversationTargetsAction", label: "Busca de cliente, contato ou lead para iniciar atendimento" },
       ],
       sections: [],
@@ -187,6 +188,7 @@ export const COMUNICACAO = {
       },
       sections: [
         { key: "comunicacao.canais.canais.ver", label: "Estado dos canais", rule: { manager: true }, tab: "canais" },
+        { key: "comunicacao.canais.whatsapp.ver", label: "Ligar o WhatsApp (passo a passo da Meta)", rule: { manager: true }, tab: "whatsapp" },
         { key: "comunicacao.canais.filas.ver", label: "Filas e distribuição", rule: { manager: true }, tab: "filas" },
         { key: "comunicacao.canais.modelos.ver", label: "Modelos do WhatsApp", rule: { manager: true }, tab: "modelos" },
         { key: "comunicacao.canais.respostas.ver", label: "Respostas rápidas", rule: { manager: true }, tab: "respostas" },
@@ -199,6 +201,13 @@ export const COMUNICACAO = {
         { key: "comunicacao.canais.chat.ver", label: "Chat do site", rule: { manager: true }, tab: "chat" },
       ],
       actions: [
+        {
+          key: "comunicacao.canais.whatsapp.testar",
+          label: "Testar a conexão do WhatsApp com a Meta (só leitura)",
+          verb: "testar",
+          rule: { manager: true },
+          guards: ["src/server/conversations/channel-setup-actions.ts#testWhatsappConnectionAction"],
+        },
         {
           key: "comunicacao.canais.filas.editar",
           label: "Criar e editar filas (e o atendimento de cada pessoa na ficha do usuário)",

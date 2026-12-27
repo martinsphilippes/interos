@@ -1357,14 +1357,14 @@ export interface Invoice extends BaseEntity {
 }
 
 /** Dono de um arquivo guardado em partes (cada dono tem as próprias rotas e regras de acesso). */
-export type StoredFileOwnerKind = "lead_consent" | "client_document";
+export type StoredFileOwnerKind = "lead_consent" | "client_document" | "conversation_media";
 /** enviando: partes chegando (descartado em 24 h se não concluir) · ativo: conferido · removido: conteúdo apagado. */
 export type StoredFileStatus = "enviando" | "ativo" | "removido";
 
 /** Arquivo guardado em partes (src/server/files/store.ts). */
 export interface StoredFile extends BaseEntity {
   ownerKind: StoredFileOwnerKind;
-  /** Lead (ownerKind "lead_consent") ou cliente (ownerKind "client_document"). */
+  /** Lead (ownerKind "lead_consent"), cliente ("client_document") ou conversa da Central ("conversation_media"). */
   ownerId: string;
   /** Nome seguro (safeFileName). */
   name: string;
@@ -2491,6 +2491,31 @@ export interface AutomationRun extends BaseEntity {
 // Comunicação (adaptadores) e configurações
 // ---------------------------------------------------------------------------
 
+export const WHATSAPP_MEDIA_KINDS = ["image", "audio", "video", "document", "sticker"] as const;
+export type WhatsappMediaKind = (typeof WHATSAPP_MEDIA_KINDS)[number];
+
+/**
+ * Arquivo de uma mensagem do WhatsApp. O conteúdo fica em stored_files (dono "conversation_media" = conversa). Recebido
+ * nasce "pendente" (só o id da Meta) e vira "pronta" quando o INTEROS baixa o arquivo; a Meta apaga em 7 dias.
+ */
+export interface CommunicationMedia {
+  kind: WhatsappMediaKind;
+  status: "pendente" | "pronta" | "falha";
+  /** Nome do arquivo (documento). */
+  name?: string;
+  mimeType?: string;
+  size?: number;
+  /** Id do arquivo na Meta (recebido). */
+  providerId?: string;
+  /** Arquivo guardado (stored_files). */
+  fileId?: string;
+  /** Por que o arquivo não foi baixado (mostrado ao operador). */
+  error?: string;
+  /** Tentativas de baixar e quando tentar de novo (também é a reserva de quem está baixando agora). */
+  attempts?: number;
+  nextAttemptAt?: string;
+}
+
 export interface Communication extends BaseEntity {
   clientId?: string;
   contactId?: string;
@@ -2519,6 +2544,10 @@ export interface Communication extends BaseEntity {
   conversationId?: string;
   /** Telefone ou e-mail do outro lado (de quem veio ou para quem foi), como o provedor informou. */
   address?: string;
+  /** Arquivo da mensagem do WhatsApp (foto, áudio, vídeo, documento, figurinha), recebido ou enviado. */
+  media?: CommunicationMedia;
+  /** WhatsApp: id (wamid) da mensagem que esta responde (citação). */
+  replyToExternalId?: string;
   // --- Ligações (channel "voip"; fase 3 da Central) ---
   /** Resultado da ligação. Registros antigos sem o campo: deduzido de durationSeconds (ver callStatusOf). */
   callStatus?: CallStatus;

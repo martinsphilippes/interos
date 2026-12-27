@@ -12,6 +12,7 @@ import { COLLECTIONS, type UserRef } from "@/domain/types";
 import {
   BANK_TOKEN_APIS,
   bankIntegrationId,
+  bradescoBillingBlocker,
   bradescoReadiness,
   certificateState,
   companyCommonName,
@@ -158,6 +159,23 @@ function openMaterial(doc: BankIntegration | null): CertificateMaterial | null {
     // Sem chave do cofre em produção (unseal lança) ou conteúdo inválido: tratado como "não abre".
     return null;
   }
+}
+
+/**
+ * O que impede o INTEROS de emitir agora o boleto das cobranças no Bradesco (null = nada; 2b-2c-3): produção, credencial
+ * da Cobrança, certificado de produção no cofre (abre, vale hoje, não autoassinado) e dados do contrato de cobrança de
+ * produção. Lê o cofre; não chama o banco.
+ */
+export async function bradescoBillingReadiness(now: Date = new Date()): Promise<string | null> {
+  const environment = bradescoEnvironment();
+  const doc = environment === "producao" ? await getBradescoIntegration("producao") : null;
+  return bradescoBillingBlocker({
+    environment,
+    missingCobranca: BRADESCO_ENV.cobranca.filter((n) => !hasEnv(n)),
+    ...(doc?.certificate ? { certificate: { info: doc.certificate, opens: Boolean(openMaterial(doc)) } } : {}),
+    ...(doc?.collection ? { collection: doc.collection } : {}),
+    now,
+  });
 }
 
 // ---------------------------------------------------------------------------

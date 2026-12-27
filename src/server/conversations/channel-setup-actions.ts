@@ -11,6 +11,8 @@ import { failAction, requirePermission } from "@/server/auth/session";
 import { BusinessError } from "@/server/auth/error-classes";
 import type { ActionResult, CurrentUser, UserRef } from "@/domain/types";
 import { metaAppConfigured, metaLoginUrl } from "@/server/integrations/meta-social";
+import type { WhatsappCheck } from "@/domain/whatsapp-diagnostics";
+import { testWhatsappConnection } from "./whatsapp-setup";
 import { META_STATE_COOKIE, chooseMetaPage, connectTelegram, disconnectMeta, disconnectTelegram } from "./channel-setup";
 
 const actor = (u: CurrentUser): UserRef => ({ id: u.id, name: u.name });
@@ -81,5 +83,15 @@ export async function disconnectTelegramAction(): Promise<ActionResult<{ ok: tru
     return { ok: true, data: { ok: true } };
   } catch (error) {
     return fail(error, "Não foi possível desconectar o Telegram");
+  }
+}
+
+/** «Testar conexão» do WhatsApp: consulta a Meta com as credenciais do servidor (só leitura). */
+export async function testWhatsappConnectionAction(): Promise<ActionResult<{ checks: WhatsappCheck[] }>> {
+  try {
+    await requirePermission("comunicacao.canais.whatsapp.testar");
+    return { ok: true, data: { checks: await testWhatsappConnection() } };
+  } catch (error) {
+    return fail(error, "Não foi possível testar a conexão");
   }
 }

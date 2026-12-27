@@ -4,8 +4,8 @@ import "server-only";
  * (src/server/integrations/status.ts: credencial no servidor + adaptador implementado).
  *
  * Com o canal conectado, o adapter do Suporte (`channels.ts`) envia de fato pelos provedores de
- * src/server/integrations/providers.ts (Meta Cloud API, Resend). Sem integração (situação padrão), respostas e
- * ligações são REGISTROS MANUAIS do que o atendente fez fora do sistema (wa.me, discador, cliente de e-mail).
+ * src/server/integrations (whatsapp-cloud.ts: Meta Cloud API; providers.ts: Resend). Sem integração (situação
+ * padrão), respostas e ligações são REGISTROS MANUAIS do que o atendente fez fora do sistema (wa.me, discador, cliente de e-mail).
  * VoIP não tem adaptador implementado: `voip` só fica true quando houver um.
  */
 import { getCommunicationChannelStatus } from "@/server/integrations/status";

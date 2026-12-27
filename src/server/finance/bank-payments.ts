@@ -358,6 +358,9 @@ export async function reconcileBankPayments(now: Date = new Date(), options: { d
   const result: BankReconciliationResult = { skipped: false, listed: 0, incomplete: false, checked: 0, paid: 0, divergent: 0, alreadyProcessed: 0, partial: 0, cancelledPaid: 0, paidElsewhere: 0, unmatched: 0, writtenOff: 0, leftForNextRun: 0, errors: [] };
   if (!billingProviderConnected()) return { ...result, skipped: true, reason: "provedor de cobrança não conectado" };
   const provider = getBillingProvider();
+  // Falta algo para falar com o banco (no Bradesco: certificado de produção, dados do contrato de cobrança).
+  const notReady = provider.blocker ? await provider.blocker(now) : null;
+  if (notReady) return { ...result, skipped: true, reason: notReady };
   const { toleranciaValor: tolerance } = await getPaymentSettings();
   const ctx = { provider: provider.name, tolerance, now };
   const today = dateKey(now);

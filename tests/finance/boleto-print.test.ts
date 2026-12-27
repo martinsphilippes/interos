@@ -1,8 +1,10 @@
 /**
  * PDF do boleto do Bradesco (parte 2b-2d-1; docs/integracao-bradesco.md): o dígito do nosso número, o código de
  * barras "2 de 5 intercalado", as instruções, o modelo do boleto — que só sai da cobrança em aberto com o boleto do
- * banco conferido de novo — e o PDF em si (uma página A4).
+ * banco conferido de novo — e o PDF em si (uma página A4, com cada texto dentro da sua caixa).
  */
+import { inflateSync } from "node:zlib";
+import PDFDocument from "pdfkit";
 import { describe, expect, it } from "vitest";
 import {
   boletoInstructions,
@@ -238,4 +240,91 @@ describe("PDF do boleto", () => {
     // O QR Code é desenhado em vetor: sem ele o arquivo fica menor.
     expect(noPix.length).toBeLessThan(withPix.length);
   });
+
+  /** Endereço que não cabe numa linha do recibo (saía por cima do pagador) e nomes bem compridos. */
+  const longAddress = { ...model, beneficiary: { ...model.beneficiary, name: "Empresa Teste de Serviços Administrativos Ltda", address: "AVENIDA PREFEITO EXEMPLO GOMES DE TESTE, 4900, BAIRRO SECO, JUAZEIRO DO NORTE/CE, CEP 63010-000" } };
+  const longNames = {
+    ...longAddress,
+    beneficiary: { ...longAddress.beneficiary, name: "EMPRESA DE NOME MUITO COMPRIDO COMERCIO E SERVICOS ADMINISTRATIVOS E DE TECNOLOGIA DO CARIRI LTDA EPP" },
+    payer: {
+      ...model.payer,
+      name: "COMERCIAL ATACADISTA E VAREJISTA DE ALIMENTOS E BEBIDAS IRMAOS EXEMPLO DE OLIVEIRA LTDA",
+      address: "Rua Coronel Exemplo Fernandes Coimbra de Albuquerque, 1439 · Loja 2, galeria, fundos · Conjunto Habitacional Nossa Senhora de Fátima · Juazeiro do Norte/CE · CEP 63040-000",
+    },
+  };
+
+  it("todo texto fica dentro da sua caixa, sem um campo por cima do outro", async () => {
+    for (const m of [model, longAddress, longNames]) {
+      const pdf = await renderBoletoPdf(m);
+      expect(pages(pdf)).toBe(1);
+      expect(layoutProblems(pdf)).toEqual([]);
+    }
+  });
+
+  it("o endereço quebra na vírgula, sem partir o nome da cidade, e o nome comprido sai inteiro", async () => {
+    const address = ["AVENIDA PREFEITO EXEMPLO GOMES DE TESTE, 4900, BAIRRO SECO,", "JUAZEIRO DO NORTE/CE, CEP 63010-000"];
+    const lines = readPdf(await renderBoletoPdf(longAddress)).texts.map((t) => t.text);
+    // Uma vez no recibo e outra na ficha de compensação.
+    for (const line of address) expect(lines.filter((l) => l === line)).toHaveLength(2);
+    const all = readPdf(await renderBoletoPdf(longNames)).texts.map((t) => t.text).join(" ");
+    expect(all).toContain(longNames.beneficiary.name);
+    expect(all).toContain(`${longNames.payer.name} · CPF/CNPJ ${longNames.payer.document}`);
+    expect(all).toContain(longNames.payer.address);
+  });
+
+  it("o Pix copia e cola sai inteiro numa linha só, para copiar do PDF sem quebra no meio", async () => {
+    const { texts } = readPdf(await renderBoletoPdf(model));
+    expect(texts.filter((t) => t.text === model.pixCopiaECola)).toHaveLength(1);
+  });
 });
+
+interface PdfText {
+  text: string;
+  left: number;
+  right: number;
+  top: number;
+  bottom: number;
+}
+
+/** Lê do PDF as caixas dos campos e os textos com o espaço que ocupam (pontos, a partir do alto da página). */
+function readPdf(pdf: Buffer): { boxes: { x: number; y: number; w: number; h: number }[]; texts: PdfText[] } {
+  const stream = [...pdf.toString("latin1").matchAll(/stream\r?\n([\s\S]*?)\r?\nendstream/g)]
+    .map((m) => {
+      try {
+        return inflateSync(Buffer.from(m[1], "latin1")).toString("latin1");
+      } catch {
+        return "";
+      }
+    })
+    .join("\n");
+  const boxes = [...stream.matchAll(/([\d.]+) ([\d.]+) ([\d.]+) ([\d.]+) re\nS\n/g)].map((m) => ({ x: Number(m[1]), y: Number(m[2]), w: Number(m[3]), h: Number(m[4]) }));
+  const ruler = new PDFDocument({ size: "A4" });
+  const texts = [...stream.matchAll(/1 0 0 1 ([\d.]+) ([\d.]+) Tm\n\/F(\d) ([\d.]+) Tf\n\[(.*?)\] TJ/g)].map((m) => {
+    const text = [...m[5].matchAll(/<([0-9a-f]+)>/g)].map((h) => Buffer.from(h[1], "hex").toString("latin1")).join("");
+    const [left, base, size] = [Number(m[1]), 841.89 - Number(m[2]), Number(m[4])];
+    // F2 é a negrito (o cabeçalho, desenhado primeiro, usa F2; a normal é a F1 do documento).
+    const width = ruler.font(m[3] === "2" ? "Helvetica-Bold" : "Helvetica").fontSize(size).widthOfString(text);
+    return { text, left, right: left + width, top: base - size * 0.72, bottom: base + size * 0.21 };
+  });
+  return { boxes, texts };
+}
+
+/** Textos que passam da borda da caixa onde começam ou que ficam por cima de outro texto. */
+function layoutProblems(pdf: Buffer): string[] {
+  const { boxes, texts } = readPdf(pdf);
+  expect(boxes.length).toBeGreaterThan(25);
+  expect(texts.length).toBeGreaterThan(50);
+  const slack = 0.05;
+  const out = texts.flatMap((t) => {
+    const box = boxes.find((b) => t.left >= b.x && t.left < b.x + b.w && t.top >= b.y && t.top < b.y + b.h);
+    if (!box) return [];
+    return t.right > box.x + box.w + slack || t.bottom > box.y + box.h + slack ? [`"${t.text}" passa da borda da caixa`] : [];
+  });
+  const over = texts.flatMap((a, i) =>
+    texts
+      .slice(i + 1)
+      .filter((b) => a.left < b.right - slack && b.left < a.right - slack && a.top < b.bottom - slack && b.top < a.bottom - slack)
+      .map((b) => `"${b.text}" fica por cima de "${a.text}"`),
+  );
+  return [...out, ...over];
+}

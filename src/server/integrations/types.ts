@@ -40,6 +40,11 @@ export interface IntegrationRequirement {
   vars: string[];
   /** O INTEROS tem código que usa esta opção. */
   implemented: boolean;
+  /**
+   * Só conecta com esta variável neste valor (sem acento e sem diferença de maiúsculas), ex.: BRADESCO_AMBIENTE=producao.
+   * Com as variáveis presentes e outro valor, a integração fica "Verificar" com `reason` e o fallback segue.
+   */
+  onlyWhen?: { name: string; value: string; reason: string };
 }
 
 export interface IntegrationEnvVar {

@@ -1410,15 +1410,22 @@ export async function sendSignatureReminder(contractId: string, email: string, a
 // Cobranças e pagamentos
 // ---------------------------------------------------------------------------
 
-export async function generateBillings(contractId: string, actor: UserRef): Promise<Billing[]> {
-  const contract = await loadContract(contractId);
-  if (contract.status === "cancelado") throw new Error("Contrato cancelado");
-  if (!isSignedContract(contract)) throw new Error("Gere as cobranças depois que todos assinarem o contrato");
-  const existing = (await list<Billing>(COLLECTIONS.billing, { where: [["contractId", "==", contract.id]] })).filter((b) => b.status !== "cancelada");
-  if (existing.length > 0) throw new Error("As cobranças deste contrato já foram geradas");
+/** O que «Gerar cobranças» criaria agora para o contrato, ou por que não dá (a mesma regra na prévia do lote e na geração). */
+export function planContractBillings(contract: Contract, billings: readonly Billing[]): { ok: true; firstDueDate: string; drafts: BillingDraft[] } | { ok: false; problem: string } {
+  if (contract.status === "cancelado") return { ok: false, problem: "Contrato cancelado" };
+  if (!isSignedContract(contract)) return { ok: false, problem: "Gere as cobranças depois que todos assinarem o contrato" };
+  if (billings.some((b) => b.status !== "cancelada")) return { ok: false, problem: "As cobranças deste contrato já foram geradas" };
   const firstDueDate = contract.firstDueDate ?? defaultFirstDueDate(contract.billingDay);
   const drafts = buildBillingPlan(contract, firstDueDate);
-  if (drafts.length === 0) throw new Error("O contrato não tem valores a cobrar");
+  if (drafts.length === 0) return { ok: false, problem: "O contrato não tem valores a cobrar" };
+  return { ok: true, firstDueDate, drafts };
+}
+
+export async function generateBillings(contractId: string, actor: UserRef): Promise<Billing[]> {
+  const contract = await loadContract(contractId);
+  const plan = planContractBillings(contract, await list<Billing>(COLLECTIONS.billing, { where: [["contractId", "==", contract.id]] }));
+  if (!plan.ok) throw new Error(plan.problem);
+  const { firstDueDate, drafts } = plan;
 
   const now = nowIso();
   // D20/2b-2c: a geração não fala com o provedor de cobrança. Com ele conectado, a cobrança nasce "emissao_agendada"
@@ -2043,8 +2050,11 @@ export async function recordKeptPaidBilling(billing: Billing, contract: Contract
  */
 export async function cancelChargeAtProvider(billing: Billing): Promise<ProviderCancelOutcome> {
   if (!billing.externalId || !billingProviderConnected()) return {};
+  const provider = getBillingProvider();
+  // Só a cobrança emitida por este provedor (o boleto registrado à mão não tem o que baixar aqui).
+  if (billing.provider && billing.provider !== provider.name) return {};
   try {
-    const r = await getBillingProvider().cancelCharge(billing);
+    const r = await provider.cancelCharge(billing);
     if (r.alreadyPaid) return { alreadyPaid: r.message ?? "o provedor diz que o cliente já pagou esta cobrança" };
     return { note: r.ok ? `cancelada também no provedor (${r.message ?? billing.provider ?? "provedor"})` : `falha ao cancelar no provedor: ${r.message ?? "sem detalhe"} — cancele manualmente no provedor` };
   } catch (error) {

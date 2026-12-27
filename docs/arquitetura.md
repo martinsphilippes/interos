@@ -1502,6 +1502,13 @@ pelo motor único (`entityType: "conversa"`), as permissões pelo catálogo (`sr
   para todos os operadores (ninguém deixa de ver).
 - **Janela de 24 h do WhatsApp**: fora dela a Meta recusa texto livre. Com o canal conectado e a janela fechada, o
   operador usa um **modelo aprovado** (botão «Enviar modelo» ou «Novo atendimento» com modelo) ou envia pelo aparelho.
+- **Arquivos do WhatsApp** (`media.ts`; guia da Meta em `docs/integracao-whatsapp.md`): `communications.media` nasce
+  `pendente`, o webhook responde e baixa o arquivo com `after()`; o que falhar volta no agendador (`media.status` é a
+  fila; `nextAttemptAt` é a reserva) até 7 dias. O conteúdo fica em `stored_files` (dono `conversation_media` = conversa,
+  teto próprio de 2 GB) e abre por `/api/conversas/<id>/midia/<mensagem>`, com a conversa no escopo da Central, do
+  Histórico ou da Central de Comando. Anexo sobe em partes por `/api/conversas/<id>/anexos` e a mensagem sai com id
+  `cmout_<arquivo>` (uma vez só). Citação: `replyToExternalId`. Aviso do próprio WhatsApp (troca de número): canal
+  `interno`, `templateKey: "aviso_canal"`, sem chamar ninguém. Outro número da conta: só registro técnico.
 - **Nota interna**: `communications` do canal `interno` com `templateKey: "nota_interna"`, ligada só à conversa
   (sem `clientId`: não aparece em outras telas). Transferência grava nota; o SLA continua de onde estava.
 - **Escopo** (`comunicacao.central`): "meus" = comigo + sem responsável nas minhas filas (e filas sem operador);
@@ -1514,7 +1521,7 @@ pelo motor único (`entityType: "conversa"`), as permissões pelo catálogo (`sr
   respostas rápidas (`{contato}`, `{operador}`…) e régua (`{valor}`, `{linkBoleto}`…). Variável sem valor bloqueia o
   envio — nunca sai «{contato}» para o cliente.
 - **Modelos do WhatsApp** (`message_templates`, `templates.ts`): id `tpl_<nome>_<idioma>`; sincronizados com a Meta
-  (Graph v20, `WHATSAPP_BUSINESS_ACCOUNT_ID`) a cada hora pelo agendador ou no botão; sem a conta configurada, ficam
+  (Graph v21, `WHATSAPP_BUSINESS_ACCOUNT_ID`) a cada hora pelo agendador ou no botão; sem a conta configurada, ficam
   como rascunho. Contexto `conversa` (Central) ou `cobranca` (régua: cada etapa de WhatsApp pode apontar um modelo;
   sem valor para alguma variável, a régua cai no texto livre).
 - **Respostas rápidas** (`quick_replies`, `quick-replies.ts`): «/atalho» no campo de mensagem; da empresa ou de uma

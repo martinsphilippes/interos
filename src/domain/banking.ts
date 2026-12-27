@@ -240,6 +240,43 @@ export interface BradescoReadinessInput {
 
 const VERCEL = "Vercel → projeto INTEROS → Settings → Environment Variables (depois, um novo deploy)";
 
+const BRADESCO_PANEL = "Administração › Integrações › Bradesco";
+
+export interface BradescoBillingInput {
+  environment: BankEnvironment | null;
+  /** Variáveis da credencial da API de Cobrança ausentes na Vercel (só os nomes). */
+  missingCobranca: string[];
+  /** Certificado do ambiente de produção (`bank_integrations` bradesco__producao). */
+  certificate?: { info: Pick<BankCertificateInfo, "validFrom" | "validTo" | "selfSigned">; opens: boolean };
+  /** Dados do contrato de cobrança de produção. */
+  collection?: BankCollectionSettings;
+  now: Date;
+}
+
+const dayBr = (iso: string) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}/${iso.slice(0, 4)}`;
+
+/**
+ * Por que o INTEROS NÃO pode emitir agora o boleto das cobranças no Bradesco (null = pode) — 2b-2c-3. Só em produção
+ * (RN1: homologação nunca emite boleto de cobrança real), com a credencial da Cobrança, o certificado de produção que
+ * abre, vale hoje e não é autoassinado, e os dados do contrato de cobrança de produção. Quem emite confere isto antes
+ * de chamar o banco: faltando algo, a emissão recusa com esta mensagem e nada sai do INTEROS.
+ */
+export function bradescoBillingBlocker(input: BradescoBillingInput): string | null {
+  if (input.environment !== "producao") {
+    return "O INTEROS só emite o boleto das cobranças com o Bradesco em produção (BRADESCO_AMBIENTE=producao): em homologação o banco responde só aos exemplos prontos";
+  }
+  if (input.missingCobranca.length > 0) return `Falta na Vercel a credencial da API de Cobrança: ${input.missingCobranca.join(", ")}`;
+  const cert = input.certificate;
+  if (!cert) return `Falta o certificado de produção: envie o certificado digital A1 da empresa (.pfx e a senha) em ${BRADESCO_PANEL}`;
+  if (!cert.opens) return `Falta o certificado de produção: o certificado gravado não abre mais (a chave do cofre mudou) — envie-o de novo em ${BRADESCO_PANEL}`;
+  const { state } = certificateState(cert.info, input.now);
+  if (state === "vencido") return `O certificado de produção venceu em ${dayBr(cert.info.validTo)}: envie o novo em ${BRADESCO_PANEL} e cadastre a parte pública dele no Bradesco`;
+  if (state === "ainda_nao_vale") return `O certificado de produção só começa a valer em ${dayBr(cert.info.validFrom)}`;
+  if (cert.info.selfSigned) return `O certificado de produção é autoassinado: em produção o Bradesco exige o certificado A1 emitido por uma autoridade certificadora ICP-Brasil (e-CNPJ A1) — envie-o em ${BRADESCO_PANEL}`;
+  if (!input.collection) return `Faltam os dados do contrato de cobrança: informe a agência, a conta de cobrança, a carteira e as regras do boleto em ${BRADESCO_PANEL} (produção)`;
+  return null;
+}
+
 /** Lista, na ordem em que se faz, do que está pronto e do que falta para emitir Pix e boleto pelo Bradesco. */
 export function bradescoReadiness(input: BradescoReadinessInput): ReadinessItem[] {
   const items: ReadinessItem[] = [];
@@ -308,16 +345,32 @@ export function bradescoReadiness(input: BradescoReadinessInput): ReadinessItem[
       ? { key: "chave_pix", label: "Chave Pix do QR Code", status: "ok", detail: `${PIX_KEY_TYPE_LABELS[input.pixKey.type]}: ${input.pixKey.value} (precisa estar vinculada pelo gerente à negociação de cobrança).` }
       : { key: "chave_pix", label: "Chave Pix do QR Code", status: "aguardando", detail: "O QR Code usa a chave Pix que o gerente vincular à negociação de cobrança. Informe-a aqui para conferência." },
   );
+  if (input.environment === "producao") {
+    // 2b-2c-3: em produção, a emissão pelas cobranças está ligada quando não falta nada (a mesma regra que a emissão usa).
+    const blocker = bradescoBillingBlocker({ environment: input.environment, missingCobranca: input.missingCobranca, certificate: input.certificate, collection: input.collection, now: input.now });
+    items.push(
+      blocker
+        ? { key: "emissao", label: "Emissão do boleto pelas cobranças", status: "pendente", detail: `Ainda não emite: ${blocker}. Até lá, os boletos continuam emitidos no banco e registrados à mão.` }
+        : {
+            key: "emissao",
+            label: "Emissão do boleto pelas cobranças",
+            status: "ok",
+            detail:
+              "Ligada: o INTEROS registra no Bradesco o boleto com QR Code de cada cobrança (antes do vencimento, pela emissão automática, ou na hora por «Emitir no banco»), consulta, concilia os pagamentos e baixa. Se ainda não fez, use «Testar conexão» antes do primeiro boleto.",
+          },
+    );
+    return items;
+  }
   const issue = input.lastIssueTest;
   items.push({
     key: "emissao",
     label: "Emissão do boleto com QR Code",
     status: issue && !issue.ok ? "atencao" : "aguardando",
     detail: issue?.ok
-      ? `Boleto de teste emitido em homologação (nosso número ${issue.registration?.nossoNumero ?? "—"}${issue.registration?.pixCopiaECola ? ", com QR Code" : ", sem QR Code"}). Próxima etapa: emitir nas cobranças dos contratos, com o PDF e a baixa automática.`
+      ? `Boleto de teste emitido em homologação (nosso número ${issue.registration?.nossoNumero ?? "—"}${issue.registration?.pixCopiaECola ? ", com QR Code" : ", sem QR Code"}). A emissão pelas cobranças liga em produção (BRADESCO_AMBIENTE=producao, certificado A1 de produção e dados do contrato de cobrança).`
       : issue
         ? `O último boleto de teste foi recusado: ${issue.message ?? "sem detalhe"}`
-        : "Use «Emitir boleto de teste» (homologação) para ver o banco registrar um boleto com QR Code. Até a próxima etapa, os boletos continuam emitidos no banco e registrados à mão.",
+        : "Use «Emitir boleto de teste» (homologação) para ver o banco registrar um boleto com QR Code. Em homologação o INTEROS não emite o boleto das cobranças: isso liga só em produção.",
   });
   return items;
 }

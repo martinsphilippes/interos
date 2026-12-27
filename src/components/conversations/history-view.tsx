@@ -10,6 +10,7 @@ import { CONVERSATION_CLOSE_REASONS } from "@/domain/types";
 import { CLOSE_REASON_LABELS } from "@/domain/conversations";
 import { HISTORY_PERIODS, formatDurationShort, highlightParts } from "@/domain/conversation-history";
 import { formatDateTime } from "@/lib/format";
+import { mediaLabel } from "@/domain/whatsapp-media";
 import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -265,6 +266,13 @@ export function HistoryView({ data, filters, preview, canExport }: { data: Histo
               {preview.thread.map((t) =>
                 t.kind === "message" ? (
                   <li key={t.id} className={cn("max-w-[88%] rounded-lg px-3 py-2", t.direction === "entrada" ? "self-start bg-surface" : "self-end bg-brand/15")}>
+                    {t.media?.url ? (
+                      <a href={t.media.url} target="_blank" rel="noreferrer" className="block break-words text-info-fg hover:underline">
+                        {mediaLabel(t.media)}
+                      </a>
+                    ) : t.media ? (
+                      <p className="break-words text-muted">{mediaLabel(t.media)} (arquivo indisponível)</p>
+                    ) : null}
                     <p className="whitespace-pre-line break-words">
                       <Highlight text={t.body} term={term} />
                     </p>

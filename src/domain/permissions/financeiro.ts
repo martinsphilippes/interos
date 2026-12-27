@@ -579,6 +579,7 @@ export const FINANCEIRO = {
           rule: { any: [{ manager: true }, { role: "financeiro" }, { department: "financeiro" }] },
           guards: [
             "src/server/finance/actions.ts#generateBillingsAction",
+            "src/server/finance/actions.ts#previewBulkGenerationAction",
             "src/server/finance/actions.ts#generateNextBillingsAction",
           ],
           sensitive: true,
@@ -604,6 +605,7 @@ export const FINANCEIRO = {
           rule: { any: [{ manager: true }, { role: "financeiro" }, { department: "financeiro" }] },
           guards: [
             "src/server/finance/actions.ts#emitBillingAtBankAction",
+            "src/server/finance/actions.ts#previewBulkEmissionAction",
             "src/server/finance/actions.ts#releaseBankEmissionAction",
             "src/server/finance/actions.ts#adoptBankBoletoAction",
             "src/server/finance/actions.ts#recheckBankBoletoAction",

@@ -3,12 +3,12 @@ import "server-only";
  * Utilitários HTTP dos arquivos guardados em partes (rotas de envio e download).
  */
 
-/** Lê o corpo binário até `limit` bytes; acima disso para de ler e devolve null (413 no chamador). */
-export async function readBodyLimited(request: Request, limit: number): Promise<Uint8Array | null> {
-  const declared = Number(request.headers.get("content-length"));
+/** Lê o corpo binário (de um pedido ou de uma resposta) até `limit` bytes; acima disso para de ler e devolve null. */
+export async function readBodyLimited(source: Pick<Request | Response, "headers" | "body">, limit: number): Promise<Uint8Array | null> {
+  const declared = Number(source.headers.get("content-length"));
   if (Number.isFinite(declared) && declared > limit) return null;
-  if (!request.body) return new Uint8Array(0);
-  const reader = request.body.getReader();
+  if (!source.body) return new Uint8Array(0);
+  const reader = source.body.getReader();
   const parts: Uint8Array[] = [];
   let total = 0;
   for (;;) {

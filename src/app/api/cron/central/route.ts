@@ -10,7 +10,8 @@ import { runCentralSweep } from "@/server/conversations/scheduler";
  * cronAuthorized (src/server/auth/cron-secret.ts). Sem CRON_SECRET, só aceita chamadas locais fora de produção.
  */
 export const dynamic = "force-dynamic";
-export const maxDuration = 60;
+/** Um arquivo grande do WhatsApp pode levar mais de 1 minuto para baixar e guardar. */
+export const maxDuration = 300;
 
 async function handle(request: NextRequest) {
   if (!cronAuthorized(request.headers)) return NextResponse.json({ ok: false, error: "Não autorizado" }, { status: 401 });

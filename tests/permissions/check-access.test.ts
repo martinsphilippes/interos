@@ -212,8 +212,8 @@ describe("repositório real", () => {
   // Planilha de cadastro de produtos: + 2 actions em Produtos (prévia e gravação da importação) e + 1 handler de API
   // (baixar o modelo em branco ou com o cadastro atual, /api/produtos/modelo).
   // Dados sugeridos no contrato: + 1 action em Contratos (consultar CNPJ/CEP na BrasilAPI para o faturamento).
-  it("inventário: 120 páginas (12 isentas; 12 do Portal do Contador), 424 funções 'use server' (4 isentas; 12 do portal), 45 handlers de API (24 isentos)", () => {
-    expect(report.totals).toMatchObject({ pages: 120, pagesExempt: 12, serverFunctions: 424, serverFunctionsExempt: 4, apiHandlers: 45, apiExempt: 24, portalPages: 12, portalServerFunctions: 12 });
+  it("inventário: 120 páginas (12 isentas; 12 do Portal do Contador), 427 funções 'use server' (4 isentas; 12 do portal), 49 handlers de API (24 isentos)", () => {
+    expect(report.totals).toMatchObject({ pages: 120, pagesExempt: 12, serverFunctions: 427, serverFunctionsExempt: 4, apiHandlers: 49, apiExempt: 24, portalPages: 12, portalServerFunctions: 12 });
   });
 
   it("categorias estruturais zeradas: toda página/função/rota tem dono, toda chave existe, todo guard aponta para função, nenhum público trocado", () => {

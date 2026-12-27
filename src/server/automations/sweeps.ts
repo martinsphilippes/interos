@@ -495,6 +495,7 @@ async function emissaoBoletos(now: Date, ctx?: SweepContext): Promise<SweepOutco
   const r = await runBankEmissions(now, { deadline: ctx?.deadline });
   if (r.skipped) return { summary: `ignorada: ${r.reason}`, data: { ...r } };
   const parts = [
+    r.notReady ? `emissão parada: ${r.notReady}` : null,
     `${r.due} na janela de ${r.leadDays} dia(s)`,
     `${r.emitted} emitido(s)`,
     r.toReview ? `${r.toReview} a conferir` : null,

@@ -6,6 +6,7 @@ import { resolveDataScope } from "@/server/auth/scope";
 import { runDueSweeps } from "@/server/automations/lazy";
 import { listBillings, parseBillingFilters } from "@/server/finance/queries";
 import { BILLING_STATUSES, BILLING_TYPES, BOLETO_FILTER_LABELS, BOLETO_FILTERS } from "@/server/finance/schemas";
+import { getEmissionLeadDays } from "@/server/finance/bank-emission";
 import { financeCapabilities } from "@/server/finance/access";
 import { stripBoleto } from "@/server/finance/redact";
 import { formatNumber } from "@/lib/format";
@@ -73,7 +74,7 @@ export default async function BillingsPage({ searchParams }: { searchParams: Sea
         />
 
         <Card className="overflow-hidden">
-          <BillingsTable rows={rows} />
+          <BillingsTable rows={rows} leadDays={caps.billings.bankEmit ? await getEmissionLeadDays() : undefined} />
         </Card>
       </PageContainer>
     </FinanceAccessProvider>

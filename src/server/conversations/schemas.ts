@@ -12,7 +12,17 @@ const body = (label: string) => z.string(`Escreva a ${label}`).trim().min(1, `Es
 
 export const conversationIdSchema = z.object({ conversationId: id("Conversa") });
 
-export const sendMessageSchema = z.object({ conversationId: id("Conversa"), body: body("mensagem"), manual: z.boolean().default(false), quickReplyId: optionalId });
+export const sendMessageSchema = z
+  .object({
+    conversationId: id("Conversa"),
+    body: z.string("Escreva a mensagem").trim().max(4000, "Mensagem muito longa"),
+    manual: z.boolean().default(false),
+    quickReplyId: optionalId,
+    /** WhatsApp: arquivo já enviado ao INTEROS e mensagem citada. */
+    attachmentId: optionalId,
+    replyToId: optionalId,
+  })
+  .refine((d) => d.body || d.attachmentId, { message: "Escreva a mensagem", path: ["body"] });
 
 export const noteSchema = z.object({ conversationId: id("Conversa"), body: body("nota") });
 

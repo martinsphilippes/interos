@@ -24,6 +24,7 @@ import {
   chunkCountFor,
   formatBytes,
   sha256Tag,
+  type ByteRange,
 } from "@/domain/stored-files";
 import { COLLECTIONS, type StoredFile, type StoredFileChunk, type StoredFileOwnerKind, type UserRef } from "@/domain/types";
 
@@ -122,6 +123,40 @@ export function streamFile(file: StoredFile): ReadableStream<Uint8Array> {
       }
     },
   });
+}
+
+/** Um trecho do arquivo como fluxo (Range): só as partes que o trecho toca são lidas. */
+export function streamFileRange(file: StoredFile, range: ByteRange): ReadableStream<Uint8Array> {
+  const last = Math.floor(range.end / file.chunkSize);
+  let index = Math.floor(range.start / file.chunkSize);
+  return new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      if (index > last) {
+        controller.close();
+        return;
+      }
+      try {
+        const base = index * file.chunkSize;
+        const chunk = await readChunk(file, index);
+        controller.enqueue(new Uint8Array(chunk.subarray(Math.max(0, range.start - base), range.end - base + 1)));
+        index += 1;
+      } catch (error) {
+        controller.error(error);
+      }
+    },
+  });
+}
+
+/** O arquivo inteiro na memória (ex.: para mandar a um provedor). Só para arquivos com limite de tamanho conferido. */
+export async function readFileBytes(file: StoredFile): Promise<Uint8Array<ArrayBuffer>> {
+  const out = new Uint8Array(file.size);
+  let offset = 0;
+  for (let index = 0; index < file.chunkCount; index++) {
+    const chunk = await readChunk(file, index);
+    out.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return out;
 }
 
 /** Espaço ocupado na organização: arquivos ativos + envios abertos (soma dos tamanhos, calculada no banco). */

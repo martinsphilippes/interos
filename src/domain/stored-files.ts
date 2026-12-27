@@ -107,3 +107,26 @@ export function formatBytes(bytes: number): string {
   if (bytes < 1024 * 1024 * 1024) return `${decimal(bytes / (1024 * 1024))} MB`;
   return `${decimal(bytes / (1024 * 1024 * 1024))} GB`;
 }
+
+/** Trecho pedido pelo navegador (cabeçalho Range). O Safari só toca áudio e vídeo de quem responde a ele. */
+export interface ByteRange {
+  start: number;
+  /** Último byte, inclusive. */
+  end: number;
+}
+
+/**
+ * Lê `bytes=INICIO-FIM`, `bytes=INICIO-` e `bytes=-ULTIMOS`. null = sem Range (ou com vários trechos: responde o
+ * arquivo inteiro, como a RFC 9110 permite); "invalido" = fora do arquivo (416).
+ */
+export function parseByteRange(header: string | null, size: number): ByteRange | null | "invalido" {
+  const m = /^bytes=(\d*)-(\d*)$/.exec(header?.trim() ?? "");
+  if (!m || (!m[1] && !m[2])) return null;
+  if (!m[1]) {
+    const last = Number(m[2]);
+    return last > 0 && size > 0 ? { start: Math.max(0, size - last), end: size - 1 } : "invalido";
+  }
+  const start = Number(m[1]);
+  const end = m[2] ? Math.min(Number(m[2]), size - 1) : size - 1;
+  return start < size && start <= end ? { start, end } : "invalido";
+}

@@ -1,5 +1,5 @@
 import { isValidCpf } from "@/domain/documents";
-import { billingHasBoleto } from "@/domain/billing-emission";
+import { billingHasBoleto, BULK_LIMIT } from "@/domain/billing-emission";
 import { PRODUCT_FISCAL_NATURES } from "@/domain/fiscal";
 import { z } from "zod";
 import type { Billing, Contract } from "@/domain/types";
@@ -108,6 +108,18 @@ const id = (label: string) => z.string().trim().min(1, `${label} inválido`);
 const money = (label: string) => z.number(`${label} inválido`).min(0, `${label} não pode ser negativo`).max(10_000_000, `${label} muito alto`);
 const dateKey = (label: string) => z.string().regex(/^\d{4}-\d{2}-\d{2}/, `${label} inválida`);
 const url = z.url("Informe um link válido (https://…)");
+
+/** Ids de uma ação em lote: sem repetição, de 1 a BULK_LIMIT. */
+const bulkIds = (what: string) =>
+  z
+    .array(id(what))
+    .min(1, "Marque ao menos um item")
+    .max(BULK_LIMIT, `No máximo ${BULK_LIMIT} por vez: divida em mais de um lote`)
+    .transform((ids) => Array.from(new Set(ids)));
+export const bulkContractsSchema = z.object({ contractIds: bulkIds("Contrato") });
+export const bulkBillingsSchema = z.object({ billingIds: bulkIds("Cobrança") });
+/** «Gerar cobranças»: `batch` = item de um lote (a tela atualiza uma vez só, no fim). */
+export const generateBillingsSchema = z.object({ contractId: id("Contrato"), batch: z.boolean().optional() });
 
 export const contractIdSchema = z.object({ contractId: id("Contrato") });
 export const billingIdSchema = z.object({ billingId: id("Cobrança") });
@@ -414,7 +426,7 @@ export function boletoState(b: Pick<Billing, "status" | "boleto" | "pix" | "paym
 }
 
 /** «Emitir no banco»: fora da emissão agendada (antiga "aguardando emissão manual"), exige `confirmed` (Net Empresa conferido). */
-export const emitBillingAtBankSchema = z.object({ billingId: id("Cobrança"), confirmed: z.boolean().optional() });
+export const emitBillingAtBankSchema = z.object({ billingId: id("Cobrança"), confirmed: z.boolean().optional(), batch: z.boolean().optional() });
 /** «Liberar nova emissão»: quem libera conferiu no Net Empresa que o boleto em dúvida NÃO existe. */
 export const releaseBankEmissionSchema = z.object({
   billingId: id("Cobrança"),
