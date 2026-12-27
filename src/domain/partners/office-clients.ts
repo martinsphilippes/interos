@@ -22,6 +22,23 @@ export const TAX_REGIME_LABELS: Record<TaxRegime, string> = {
   pessoa_fisica: "Pessoa física",
 };
 
+/** Departamentos do escritório: das rotinas e dos responsáveis por cliente (TaskInter, seção 8.2). */
+export const OFFICE_DEPARTMENTS = ["fiscal", "contabil", "pessoal", "societario", "financeiro", "outro"] as const;
+export type OfficeDepartment = (typeof OFFICE_DEPARTMENTS)[number];
+export const OFFICE_DEPARTMENT_LABELS: Record<OfficeDepartment, string> = {
+  fiscal: "Fiscal",
+  contabil: "Contábil",
+  pessoal: "Departamento pessoal",
+  societario: "Societário",
+  financeiro: "Financeiro",
+  outro: "Outro",
+};
+
+/** Etiquetas sugeridas antes de o escritório criar as dele (as rotinas prontas usam as duas primeiras). */
+export const SUGGESTED_TAGS = ["Tem folha", "Tem retenções", "Presta serviço", "Comércio"] as const;
+export const MAX_CLIENT_TAGS = 10;
+export const MAX_TAG_LENGTH = 30;
+
 export const OFFICE_CLIENT_STATUSES = ["ativo", "inativo"] as const;
 export type OfficeClientStatus = (typeof OFFICE_CLIENT_STATUSES)[number];
 
@@ -40,6 +57,10 @@ export interface OfficeClient extends BaseEntity {
   state?: string;
   /** Código do cliente no sistema contábil do escritório (Domínio, Alterdata…). */
   externalCode?: string;
+  /** Etiquetas livres do escritório ("Tem folha"): separam quem entra em cada rotina. */
+  tags?: string[];
+  /** Quem cuida do cliente em cada departamento (id da pessoa): recebe as tarefas das rotinas. */
+  owners?: Partial<Record<OfficeDepartment, string>>;
   status: OfficeClientStatus;
   source: "manual" | "importacao";
   /** Pedido de cadastro enviado à Intercert (indicação), quando houve. */
@@ -48,7 +69,7 @@ export interface OfficeClient extends BaseEntity {
   updatedBy?: string;
 }
 
-export const OFFICE_CLIENT_FIELDS = ["document", "tradeName", "legalName", "taxRegime", "contactName", "email", "phone", "city", "state", "externalCode"] as const;
+export const OFFICE_CLIENT_FIELDS = ["document", "tradeName", "legalName", "taxRegime", "contactName", "email", "phone", "city", "state", "externalCode", "tags"] as const;
 export type OfficeClientField = (typeof OFFICE_CLIENT_FIELDS)[number];
 /** Linha como a pessoa digitou ou a planilha trouxe: tudo texto. */
 export type OfficeClientDraft = Partial<Record<OfficeClientField, string>>;
@@ -65,9 +86,10 @@ export const OFFICE_CLIENT_FIELD_LABELS: Record<OfficeClientField, string> = {
   city: "Cidade",
   state: "UF",
   externalCode: "Código no sistema contábil",
+  tags: "Etiquetas",
 };
 
-const MAX_LENGTH: Record<OfficeClientField, number> = { document: 20, tradeName: 160, legalName: 200, taxRegime: 40, contactName: 120, email: 200, phone: 30, city: 80, state: 2, externalCode: 40 };
+const MAX_LENGTH: Record<OfficeClientField, number> = { document: 20, tradeName: 160, legalName: 200, taxRegime: 40, contactName: 120, email: 200, phone: 30, city: 80, state: 2, externalCode: 40, tags: 400 };
 
 /** Clientes por importação e por escritório (a tela lê a base inteira; acima disso, rever a paginação no servidor). */
 export const MAX_IMPORT_ROWS = 2000;
@@ -118,6 +140,25 @@ export function parseTaxRegime(raw: string): TaxRegime | undefined {
   return undefined;
 }
 
+/** Etiquetas digitadas (separadas por vírgula, ponto e vírgula ou barra vertical), sem repetir "Tem folha" e "tem folha". */
+export function parseTags(raw: string): string[] {
+  const seen = new Set<string>();
+  return raw.split(/[,;|\n]/).flatMap((part) => {
+    const tag = part.replace(/\s+/g, " ").trim();
+    const key = plain(tag);
+    if (!key || seen.has(key)) return [];
+    seen.add(key);
+    return [tag];
+  });
+}
+
+export const hasTag = (c: { tags?: readonly string[] }, tag: string): boolean => (c.tags ?? []).some((t) => plain(t) === plain(tag));
+
+/** Etiquetas em uso no escritório, em ordem alfabética. */
+export function tagsInUse(clients: readonly { tags?: readonly string[] }[]): string[] {
+  return parseTags(clients.flatMap((c) => c.tags ?? []).join(",")).sort((a, b) => a.localeCompare(b, "pt-BR"));
+}
+
 export interface OfficeClientCheck {
   data?: OfficeClientData;
   errors: Partial<Record<OfficeClientField, string>>;
@@ -144,9 +185,12 @@ export function checkOfficeClient(draft: OfficeClientDraft): OfficeClientCheck {
   const rawRegime = text("taxRegime");
   const taxRegime = rawRegime ? ((TAX_REGIMES as readonly string[]).includes(rawRegime) ? (rawRegime as TaxRegime) : parseTaxRegime(rawRegime)) : undefined;
   if (rawRegime && !taxRegime) errors.taxRegime = `Regime "${rawRegime}" não reconhecido`;
+  const tags = parseTags(text("tags") ?? "");
+  if (tags.length > MAX_CLIENT_TAGS) errors.tags = `No máximo ${MAX_CLIENT_TAGS} etiquetas por cliente`;
+  else if (tags.some((t) => t.length > MAX_TAG_LENGTH)) errors.tags = `Etiqueta com mais de ${MAX_TAG_LENGTH} letras`;
   const rest = { contactName: text("contactName"), phone: text("phone"), city: text("city"), externalCode: text("externalCode") };
   if (Object.keys(errors).length || !document || !tradeName) return { errors };
-  return { errors, data: { document, tradeName, legalName, taxRegime, email, state, ...rest } };
+  return { errors, data: { document, tradeName, legalName, taxRegime, email, state, ...rest, tags: tags.length ? tags : undefined } };
 }
 
 // ---------------------------------------------------------------------------
@@ -165,6 +209,7 @@ const HEADER_ALIASES: Record<OfficeClientField, readonly string[]> = {
   city: ["cidade", "municipio"],
   state: ["uf", "estado"],
   externalCode: ["codigonosistemacontabil", "codigo", "cod", "codigodaempresa", "codigodocliente", "codempresa"],
+  tags: ["etiquetas", "etiqueta", "tags", "marcadores"],
 };
 
 export interface SheetReading {
@@ -219,15 +264,21 @@ export function reviewImport(drafts: readonly OfficeClientDraft[], existing: Rea
   });
 }
 
-/** Busca por nome, razão social, documento, código ou cidade; filtros por situação e regime. */
-export function filterOfficeClients<T extends Pick<OfficeClient, "tradeName" | "legalName" | "document" | "externalCode" | "city" | "status" | "taxRegime">>(rows: readonly T[], f: { q?: string; status?: OfficeClientStatus; regime?: TaxRegime }): T[] {
+/** Filtro de regime: clientes em que falta informar o regime (não entram nas rotinas por regime). */
+export const NO_REGIME = "sem";
+
+/** Busca por nome, razão social, documento, código ou cidade; filtros por situação, regime e etiqueta. */
+export function filterOfficeClients<T extends Pick<OfficeClient, "tradeName" | "legalName" | "document" | "externalCode" | "city" | "status" | "taxRegime" | "tags">>(
+  rows: readonly T[],
+  f: { q?: string; status?: OfficeClientStatus; regime?: TaxRegime | typeof NO_REGIME; tag?: string },
+): T[] {
   const q = plain(f.q ?? "");
-  return rows.filter((r) => (!f.status || r.status === f.status) && (!f.regime || r.taxRegime === f.regime) && (!q || [r.tradeName, r.legalName, r.document, r.externalCode, r.city].some((v) => v && plain(v).includes(q))));
+  return rows.filter((r) => (!f.status || r.status === f.status) && (!f.regime || (f.regime === NO_REGIME ? !r.taxRegime : r.taxRegime === f.regime)) && (!f.tag || hasTag(r, f.tag)) && (!q || [r.tradeName, r.legalName, r.document, r.externalCode, r.city].some((v) => v && plain(v).includes(q))));
 }
 
 /** Modelo da planilha (CSV com ponto e vírgula e BOM: abre direto no Excel em português). */
 export function importTemplateCsv(): string {
   const header = OFFICE_CLIENT_FIELDS.map((f) => OFFICE_CLIENT_FIELD_LABELS[f]).join(";");
-  const example = ["11.222.333/0001-81", "Padaria Exemplo", "Padaria Exemplo Ltda", "Simples Nacional", "Maria Silva", "maria@exemplo.com.br", "(88) 99999-0000", "Juazeiro do Norte", "CE", "101"].join(";");
+  const example = ["11.222.333/0001-81", "Padaria Exemplo", "Padaria Exemplo Ltda", "Simples Nacional", "Maria Silva", "maria@exemplo.com.br", "(88) 99999-0000", "Juazeiro do Norte", "CE", "101", "Tem folha, Presta serviço"].join(";");
   return `\uFEFF${header}\r\n${example}\r\n`;
 }

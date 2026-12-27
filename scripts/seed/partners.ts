@@ -8,12 +8,13 @@
  */
 import { COLLECTIONS, type Billing, type Client } from "../../src/domain/types";
 import { clientLinkId, membershipId, type PartnerLinkCategory, type PartnerRole } from "../../src/domain/partners/types";
-import { officeClientId, type OfficeClientData } from "../../src/domain/partners/office-clients";
+import { officeClientId, type OfficeClient, type OfficeClientData } from "../../src/domain/partners/office-clients";
 import { ERP_PACKAGES, packageUnits } from "../../src/domain/erp/packages";
 import { referenceCatalogIndex } from "../../src/server/products/catalog";
 import { dateKey } from "../../src/lib/format";
 import { PRODUCT_IDS } from "./catalog";
 import { daysAgo } from "./lib";
+import { seedOfficeTasks } from "./office-tasks";
 import type { SeedContext } from "./context";
 
 export const SEED_PARTNER_OFFICES = { alfa: "partner_office_alfa", beta: "partner_office_beta" } as const;
@@ -50,7 +51,7 @@ export async function seedPartners(ctx: SeedContext): Promise<void> {
     status: "ativo",
     statusChangedAt: daysAgo(40),
     statusChangedBy: adminId,
-    submodules: ["escritorio", "meus-clientes", "carteira", "licencas", "comissoes", "certificados", "vendas"],
+    submodules: ["escritorio", "meus-clientes", "tarefas", "carteira", "licencas", "comissoes", "certificados", "vendas"],
     salesRepId: rep?.id,
     email: "contato@alfacontabil.example",
     phone: "(88) 3521-0000",
@@ -144,15 +145,19 @@ export async function seedPartners(ctx: SeedContext): Promise<void> {
   }
 
   // Clientes próprios do escritório Alfa (seção 8.1): a base de trabalho, fora do cadastro da Intercert.
-  const own: OfficeClientData[] = [
-    { document: "11444777000161", tradeName: "Mercadinho Boa Praça", legalName: "Boa Praça Alimentos Ltda", taxRegime: "simples", contactName: "Joana Lima", phone: "88999991111", city: "Crato", state: "CE", externalCode: "101" },
-    { document: "19131243000197", tradeName: "Clínica Vida", legalName: "Clínica Vida Serviços Médicos Ltda", taxRegime: "presumido", contactName: "Dr. Paulo Reis", email: "paulo@clinicavida.example", city: "Juazeiro do Norte", state: "CE", externalCode: "102" },
-    { document: "12ABC34501DE35", tradeName: "Studio Norte", taxRegime: "simples", contactName: "Bia Rocha", email: "bia@studionorte.example", city: "Barbalha", state: "CE", externalCode: "103" },
+  const own: (OfficeClientData & Pick<OfficeClient, "owners">)[] = [
+    { document: "11444777000161", tradeName: "Mercadinho Boa Praça", legalName: "Boa Praça Alimentos Ltda", taxRegime: "simples", contactName: "Joana Lima", phone: "88999991111", city: "Crato", state: "CE", externalCode: "101", tags: ["Tem folha", "Comércio"], owners: { fiscal: "pu_demo_bruno", pessoal: "pu_demo_bruno", contabil: "pu_demo_ana" } },
+    { document: "19131243000197", tradeName: "Clínica Vida", legalName: "Clínica Vida Serviços Médicos Ltda", taxRegime: "presumido", contactName: "Dr. Paulo Reis", email: "paulo@clinicavida.example", city: "Juazeiro do Norte", state: "CE", externalCode: "102", tags: ["Tem folha", "Tem retenções", "Presta serviço"], owners: { fiscal: "pu_demo_ana", contabil: "pu_demo_ana" } },
+    { document: "12ABC34501DE35", tradeName: "Studio Norte", taxRegime: "simples", contactName: "Bia Rocha", email: "bia@studionorte.example", city: "Barbalha", state: "CE", externalCode: "103", tags: ["Presta serviço"] },
     { document: "52998224725", tradeName: "José Almeida", taxRegime: "pessoa_fisica", phone: "88988882222", externalCode: "104" },
   ];
-  own.forEach((c, i) =>
-    store.add(COLLECTIONS.partnerOfficeClients, officeClientId(SEED_PARTNER_OFFICES.alfa, c.document), { ...c, officeId: SEED_PARTNER_OFFICES.alfa, status: "ativo", source: "importacao", createdAt: daysAgo(20 - i), createdBy: "pu_demo_ana" }),
-  );
+  const ownClients = own.map((c, i) => {
+    const id = officeClientId(SEED_PARTNER_OFFICES.alfa, c.document);
+    const doc = { ...c, officeId: SEED_PARTNER_OFFICES.alfa, status: "ativo" as const, source: "importacao" as const, createdAt: daysAgo(40 - i), createdBy: "pu_demo_ana" };
+    store.add(COLLECTIONS.partnerOfficeClients, id, doc);
+    return { ...doc, id, organizationId: "", updatedAt: doc.createdAt };
+  });
+  seedOfficeTasks(ctx, SEED_PARTNER_OFFICES.alfa, ownClients);
 
   // Pedidos à Intercert: um cadastro de cliente aguardando decisão e uma correção já aprovada.
   store.add(COLLECTIONS.partnerRequests, "partner_request_alfa_cadastro", {

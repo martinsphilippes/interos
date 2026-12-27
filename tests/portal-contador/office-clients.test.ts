@@ -80,9 +80,12 @@ describe("planilha", () => {
   });
 });
 
-it("busca sem acento e por documento com máscara", () => {
+it("busca sem acento e por documento com máscara; etiqueta e regime que falta", () => {
   const rows = [{ tradeName: "Padaria São José", document: CNPJ, status: "ativo" as const, taxRegime: "simples" as const }, { tradeName: "Zé", document: CPF, status: "inativo" as const }];
   expect(filterOfficeClients(rows, { q: "sao jose" })).toHaveLength(1);
   expect(filterOfficeClients(rows, { q: "529.982" })).toHaveLength(1);
   expect(filterOfficeClients(rows, { status: "ativo", regime: "mei" })).toHaveLength(0);
+  expect(filterOfficeClients(rows, { regime: "sem" })).toEqual([rows[1]]);
+  const tagged = { ...rows[0], tags: ["Tem folha"] };
+  expect(filterOfficeClients([...rows, tagged], { tag: "tem  FOLHA" })).toEqual([tagged]);
 });

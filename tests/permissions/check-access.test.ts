@@ -212,8 +212,10 @@ describe("repositório real", () => {
   // Planilha de cadastro de produtos: + 2 actions em Produtos (prévia e gravação da importação) e + 1 handler de API
   // (baixar o modelo em branco ou com o cadastro atual, /api/produtos/modelo).
   // Meus clientes do Portal do Contador: + 2 páginas e 5 actions (salvar, situação, ler planilha, importar, indicar).
-  it("inventário: 122 páginas (12 isentas; 14 do Portal do Contador), 431 funções 'use server' (4 isentas; 17 do portal), 49 handlers de API (24 isentos)", () => {
-    expect(report.totals).toMatchObject({ pages: 122, pagesExempt: 12, serverFunctions: 431, serverFunctionsExempt: 4, apiHandlers: 49, apiExempt: 24, portalPages: 14, portalServerFunctions: 17 });
+  // TaskInter do Portal do Contador: + 2 páginas (tarefas, rotinas) e 8 actions (criar e mudar tarefa; salvar, pausar,
+  // excluir e adicionar rotinas; responsáveis por cliente; etiquetar clientes).
+  it("inventário: 124 páginas (12 isentas; 16 do Portal do Contador), 439 funções 'use server' (4 isentas; 25 do portal), 49 handlers de API (24 isentos)", () => {
+    expect(report.totals).toMatchObject({ pages: 124, pagesExempt: 12, serverFunctions: 439, serverFunctionsExempt: 4, apiHandlers: 49, apiExempt: 24, portalPages: 16, portalServerFunctions: 25 });
   });
 
   it("categorias estruturais zeradas: toda página/função/rota tem dono, toda chave existe, todo guard aponta para função, nenhum público trocado", () => {

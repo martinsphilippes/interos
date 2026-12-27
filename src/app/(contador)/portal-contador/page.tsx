@@ -6,8 +6,10 @@ import { getOfficeLicenses } from "@/server/accountant-portal/licenses";
 import { getOfficeCommissions } from "@/server/accountant-portal/commissions";
 import { getOfficeCertificates } from "@/server/accountant-portal/certificates";
 import { getOfficeSales } from "@/server/accountant-portal/sales";
+import { getTaskSummary } from "@/server/accountant-portal/tasks";
 import { LICENSE_SITUATIONS, LICENSE_SITUATION_LABELS } from "@/domain/partners/licenses";
 import { CERTIFICATE_SITUATION_LABELS } from "@/domain/certificates";
+import { TASK_SITUATION_LABELS } from "@/domain/partners/office-tasks";
 import { scopeOf } from "@/server/accountant-portal/scope";
 import { BASE_SUBMODULE, PORTAL_SUBMODULES } from "@/domain/partners/submodules";
 import { PARTNER_LINK_CATEGORIES, PARTNER_LINK_CATEGORY_LABELS, PARTNER_OFFICE_STATUS_LABELS, PARTNER_ROLE_DESCRIPTIONS, PARTNER_ROLE_LABELS } from "@/domain/partners/types";
@@ -42,6 +44,9 @@ export default async function PortalContadorHome({ searchParams }: { searchParam
   const certificates = showCertificates ? await getOfficeCertificates(scopeOf(ctx)) : null;
   // Mesma leitura da tela Venda de sistemas.
   const sales = showSales ? await getOfficeSales(scopeOf(ctx)) : null;
+  // Mesmo recorte da tela Tarefas no mês corrente: quem executa vê as suas; os outros, as do escritório.
+  const tasks = canPortal(ctx, "contador.tarefas.ver") ? await getTaskSummary(scopeOf(ctx)) : null;
+  const ownTasks = ctx.role === "operador";
 
   return (
     <PageContainer>
@@ -125,6 +130,33 @@ export default async function PortalContadorHome({ searchParams }: { searchParam
             ) : null}
           </CardContent>
         </Card>
+
+        {tasks ? (
+          <Card className="lg:col-span-1">
+            <CardHeader>
+              <CardTitle>{ownTasks ? "Suas tarefas" : "Tarefas do escritório"}</CardTitle>
+              <CardDescription>Neste mês, mais o que está atrasado.</CardDescription>
+            </CardHeader>
+            <CardContent className="flex flex-col gap-4">
+              <ul className="grid grid-cols-2 gap-2 text-sm">
+                {(["atrasada", "hoje", "semana", "aberta"] as const).map((s) => {
+                  const count = (ownTasks ? tasks.mine : tasks.office)[s];
+                  return (
+                    <li key={s}>
+                      <Link href={`/portal-contador/tarefas?situacao=${s}`} className="flex items-center justify-between gap-2 rounded-md border border-border px-3 py-2 hover:border-brand/50">
+                        <span className="text-muted">{TASK_SITUATION_LABELS[s]}</span>
+                        <span className={`font-semibold tabular-nums ${s === "atrasada" && count ? "text-danger-fg" : "text-foreground"}`}>{formatNumber(count)}</span>
+                      </Link>
+                    </li>
+                  );
+                })}
+              </ul>
+              <Button asChild variant="outline" className="self-start">
+                <Link href="/portal-contador/tarefas">Ver tarefas</Link>
+              </Button>
+            </CardContent>
+          </Card>
+        ) : null}
 
         {showPortfolio ? (
           <Card className="lg:col-span-1">

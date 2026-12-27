@@ -196,6 +196,10 @@ export const COLLECTIONS = {
   partnerNotices: "partner_notices",
   /** Portal do Contador: clientes próprios do escritório (base de trabalho dele; a Intercert não a usa nem a vê). */
   partnerOfficeClients: "partner_office_clients",
+  /** Portal do Contador, TaskInter: rotinas do escritório (o que se repete e os modelos de processo). */
+  partnerRoutines: "partner_routines",
+  /** Portal do Contador, TaskInter: tarefas do escritório (id `<rotina>__<documento>__<competência>`; avulsa: aleatório). */
+  partnerTasks: "partner_tasks",
   /** Certificados digitais (D1): pedidos vendidos em venda simples e a fila da certificação (emissão e validade). */
   certificateOrders: "certificate_orders",
   /** Integração bancária (docs/integracao-bradesco.md): certificado cifrado e chave Pix, um documento por banco e ambiente. */

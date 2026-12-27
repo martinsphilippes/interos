@@ -81,6 +81,7 @@ export const SWEEP_KEYS = [
   "contas_a_pagar_vencidas",
   "arquivos_pendentes",
   "avisos_portal",
+  "tarefas_escritorios",
 ] as const;
 export type SweepKey = (typeof SWEEP_KEYS)[number];
 
@@ -162,6 +163,11 @@ export const SWEEP_DEFINITIONS: Record<SweepKey, { label: string; description: s
   avisos_portal: {
     label: "Avisos do Portal do Contador",
     description: "Licenças dos clientes da carteira que entraram em \"a vencer\" (janela de cada escritório) e certificados que vencem em até 30 dias (marcos de 30, 15 e 7 dias; sem os já renovados) viram aviso para as pessoas do escritório, uma vez por licença ou marco, e um e-mail de resumo ao escritório (D-A5; seção 7.8).",
+    schedule: "diaria",
+  },
+  tarefas_escritorios: {
+    label: "Tarefas do Portal do Contador (TaskInter)",
+    description: "Gera as tarefas das rotinas de cada escritório com o módulo ligado (sem repetir e sem criar tarefa já vencida), acompanha as mudanças de rotina, cliente e equipe e, em dia útil, avisa cada pessoa do que venceu e do que vence hoje (um aviso só, sempre com a situação do dia).",
     schedule: "diaria",
   },
 };

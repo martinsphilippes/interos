@@ -1,7 +1,8 @@
 import "server-only";
 /**
- * Portal do Contador — clientes próprios do escritório (seção 8.1): cadastrar, editar, inativar, importar e indicar à
- * Intercert. O escritório vem sempre da sessão do parceiro (quem chama confere a permissão).
+ * Portal do Contador — clientes próprios do escritório (seção 8.1): cadastrar, editar, inativar, importar, etiquetar,
+ * definir quem cuida de cada um e indicar à Intercert. O escritório vem sempre da sessão do parceiro (quem chama confere
+ * a permissão).
  *
  * Privacidade: a base é do escritório (controlador) e a Intercert só a guarda (operadora). Os eventos de auditoria,
  * que a equipe Intercert lê, levam só o escritório, quem fez e a quantidade — nunca nome ou documento de cliente. Só a
@@ -9,19 +10,25 @@ import "server-only";
  */
 import { COLLECTIONS } from "@/domain/types";
 import {
+  MAX_CLIENT_TAGS,
   MAX_IMPORT_ROWS,
   MAX_OFFICE_CLIENTS,
+  MAX_TAG_LENGTH,
   checkOfficeClient,
+  hasTag,
   officeClientId,
+  parseTags,
   reviewImport,
   type OfficeClient,
   type OfficeClientDraft,
   type OfficeClientStatus,
+  type OfficeDepartment,
 } from "@/domain/partners/office-clients";
-import { FieldValue } from "../docdb";
-import { ORG_ID, batchSet, col, createIfAbsent, getById, list, nowIso, update } from "../db";
+import { FieldValue, docdb } from "../docdb";
+import { ORG_ID, batchSet, col, createIfAbsent, getById, list, nowIso, orgQuery, stripUndefined, update } from "../db";
 import { BusinessError } from "../auth/error-classes";
 import { emitEvent } from "../events";
+import { activeOfficePerson } from "./office-people";
 import { createRegistrationRequest } from "./requests";
 import type { PartnerActor } from "./service";
 
@@ -102,7 +109,7 @@ export async function importOfficeClients(officeId: string, drafts: readonly Off
       writes.push({ collection: COLLECTIONS.partnerOfficeClients, id: officeClientId(officeId, data.document), data: { ...data, officeId, organizationId: ORG_ID, status: "ativo", source: "importacao", createdAt: now, updatedAt: now, createdBy: actor.id, updatedBy: actor.id } });
     } else {
       const current = existing.get(data.document)!;
-      const changes = Object.fromEntries(Object.entries(data).filter(([k, v]) => v !== undefined && v !== current[k as keyof OfficeClient]));
+      const changes = Object.fromEntries(Object.entries(data).filter(([k, v]) => v !== undefined && String(v) !== String(current[k as keyof OfficeClient] ?? "")));
       if (!Object.keys(changes).length) outcome.unchanged++;
       else {
         outcome.updated++;
@@ -123,4 +130,50 @@ export async function referOfficeClient(officeId: string, id: string, note: stri
   if (!c.contactName) throw new BusinessError("Antes de indicar, informe no cadastro o contato do cliente.");
   const request = await createRegistrationRequest(officeId, { tradeName: c.tradeName, legalName: c.legalName, document: c.document, contactName: c.contactName, email: c.email, phone: c.phone, city: c.city, state: c.state, note }, actor);
   await update<OfficeClient>(COLLECTIONS.partnerOfficeClients, id, { referralRequestId: request.id, referredAt: request.createdAt, updatedBy: actor.id });
+}
+
+// ---------------------------------------------------------------------------
+// Vários clientes de uma vez: etiqueta e responsável do departamento
+// ---------------------------------------------------------------------------
+
+export type ClientGroup = { kind: "etiqueta"; tag: string } | { kind: "responsavel"; department: OfficeDepartment; personId: string };
+
+function withTag(c: OfficeClient, tag: string, put: boolean): OfficeClient | null {
+  if (put === hasTag(c, tag)) return null;
+  const tags = put ? [...(c.tags ?? []), tag] : (c.tags ?? []).filter((t) => !hasTag({ tags: [t] }, tag));
+  if (tags.length > MAX_CLIENT_TAGS) throw new BusinessError(`${c.tradeName} já tem ${MAX_CLIENT_TAGS} etiquetas.`);
+  return { ...c, tags: tags.length ? tags : undefined };
+}
+
+function withOwner(c: OfficeClient, department: OfficeDepartment, personId: string, put: boolean): OfficeClient | null {
+  const { [department]: current, ...others } = c.owners ?? {};
+  // Só tira de quem é da pessoa: outro pode ter mudado o responsável enquanto a tela estava aberta.
+  if (put ? current === personId : current !== personId) return null;
+  const owners = put ? { ...others, [department]: personId } : others;
+  return { ...c, owners: Object.keys(owners).length ? owners : undefined };
+}
+
+/**
+ * Põe clientes num grupo e tira outros, sem tocar nos demais: duas pessoas mudando ao mesmo tempo não se atropelam.
+ * Devolve quantos mudaram.
+ */
+export async function changeClientGroup(officeId: string, group: ClientGroup, change: { add: readonly string[]; drop: readonly string[] }, actor: PartnerActor): Promise<number> {
+  const [tag] = group.kind === "etiqueta" ? parseTags(group.tag) : [""];
+  if (group.kind === "etiqueta" && (!tag || tag.length > MAX_TAG_LENGTH)) throw new BusinessError(`Informe a etiqueta, com até ${MAX_TAG_LENGTH} letras.`);
+  if (group.kind === "responsavel") await activeOfficePerson(officeId, group.personId);
+  const [add, drop] = [new Set(change.add), new Set(change.drop)];
+  const now = nowIso();
+  const count = await docdb.runTransaction(async (tx) => {
+    const snap = await tx.get(orgQuery(COLLECTIONS.partnerOfficeClients, [["officeId", "==", officeId]]));
+    const changed = snap.docs.flatMap((d) => {
+      const put = add.has(d.id);
+      if (put === drop.has(d.id)) return [];
+      const client = { ...(d.data() as unknown as OfficeClient), id: d.id };
+      return (group.kind === "etiqueta" ? withTag(client, tag, put) : withOwner(client, group.department, group.personId, put)) ?? [];
+    });
+    for (const { id, ...data } of changed) tx.set(col(COLLECTIONS.partnerOfficeClients).doc(id), stripUndefined({ ...data, updatedAt: now, updatedBy: actor.id }));
+    return changed.length;
+  });
+  if (count) await audit(officeId, actor, group.kind === "etiqueta" ? "Escritório etiquetou clientes próprios" : "Escritório definiu quem cuida de clientes próprios", { action: group.kind, count });
+  return count;
 }

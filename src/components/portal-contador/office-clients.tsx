@@ -1,10 +1,9 @@
 "use client";
 
 import * as React from "react";
-import { useRouter } from "next/navigation";
-import { Pencil, Plus, Power, Send } from "lucide-react";
-import type { ActionResult } from "@/domain/types";
-import { OFFICE_CLIENT_FIELDS, TAX_REGIMES, TAX_REGIME_LABELS, type OfficeClientField } from "@/domain/partners/office-clients";
+import Link from "next/link";
+import { ListChecks, Pencil, Plus, Power, Send, Tag } from "lucide-react";
+import { OFFICE_CLIENT_FIELDS, SUGGESTED_TAGS, TAX_REGIMES, TAX_REGIME_LABELS, hasTag, parseTags, type OfficeClientField } from "@/domain/partners/office-clients";
 import type { OfficeClientView } from "@/server/accountant-portal/office-clients";
 import { formatDate } from "@/lib/format";
 import { Badge } from "@/components/ui/badge";
@@ -16,9 +15,10 @@ import { Input } from "@/components/ui/input";
 import { Pagination, paginate } from "@/components/ui/pagination";
 import { Select } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
-import { toast } from "@/components/ui/toast";
+import { ClientGroupsDialog, type GroupPerson } from "./client-groups";
+import { useRun, type PortalAction } from "./use-run";
 
-type Action = (input: Record<string, unknown>) => Promise<ActionResult<null>>;
+type Action = PortalAction;
 export interface OfficeClientActions {
   save?: Action;
   setStatus?: Action;
@@ -27,25 +27,7 @@ export interface OfficeClientActions {
 
 const PAGE_SIZE = 25;
 
-function useRun(action: Action | undefined, done: () => void) {
-  const router = useRouter();
-  const [error, setError] = React.useState<string | null>(null);
-  const [pending, start] = React.useTransition();
-  const run = (payload: Record<string, unknown>, success: string) => {
-    if (!action) return;
-    setError(null);
-    start(async () => {
-      const result = await action(payload);
-      if (!result.ok) return setError(result.error);
-      toast.success(success);
-      done();
-      router.refresh();
-    });
-  };
-  return { error, pending, run };
-}
-
-export function NewOfficeClientButton({ officeId, save }: { officeId: string; save: Action }) {
+export function NewOfficeClientButton({ officeId, tags, save }: { officeId: string; tags: readonly string[]; save: Action }) {
   const [open, setOpen] = React.useState(false);
   return (
     <>
@@ -53,14 +35,28 @@ export function NewOfficeClientButton({ officeId, save }: { officeId: string; sa
         <Plus /> Novo cliente
       </Button>
       <Dialog open={open} onOpenChange={setOpen}>
-        <DialogContent size="lg">{open ? <ClientForm officeId={officeId} save={save} onClose={() => setOpen(false)} /> : null}</DialogContent>
+        <DialogContent size="lg">{open ? <ClientForm officeId={officeId} tags={tags} save={save} onClose={() => setOpen(false)} /> : null}</DialogContent>
       </Dialog>
     </>
   );
 }
 
+/** Etiqueta e responsável de vários clientes de uma vez (os ativos, sem depender do filtro da tela). */
+export function ClientGroupsButton({ officeId, clients, tags, people, saveTag, saveOwners }: { officeId: string; clients: OfficeClientView[]; tags: readonly string[]; people: readonly GroupPerson[]; saveTag?: PortalAction<{ changed: number }>; saveOwners?: PortalAction<{ changed: number }> }) {
+  const [open, setOpen] = React.useState(false);
+  const active = React.useMemo(() => clients.filter((c) => c.status === "ativo").map((c) => ({ id: c.id, name: c.tradeName, taxRegime: c.taxRegime, tags: c.tags, owners: c.owners })), [clients]);
+  return (
+    <>
+      <Button variant="outline" onClick={() => setOpen(true)}>
+        <Tag /> {saveOwners ? "Etiquetas e responsáveis" : "Etiquetas"}
+      </Button>
+      <ClientGroupsDialog open={open} onOpenChange={setOpen} officeId={officeId} clients={active} tags={tags} people={people} preset={{ kind: "etiqueta" }} saveTag={saveTag} saveOwners={saveOwners} />
+    </>
+  );
+}
+
 /** Lista da base própria, paginada; editar, inativar e indicar conforme a função da pessoa. */
-export function OfficeClientsList({ officeId, rows, actions }: { officeId: string; rows: OfficeClientView[]; actions: OfficeClientActions }) {
+export function OfficeClientsList({ officeId, rows, tags, showTasks, actions }: { officeId: string; rows: OfficeClientView[]; tags: readonly string[]; showTasks: boolean; actions: OfficeClientActions }) {
   const [page, setPage] = React.useState(1);
   const [editing, setEditing] = React.useState<OfficeClientView | null>(null);
   const [referring, setReferring] = React.useState<OfficeClientView | null>(null);
@@ -90,6 +86,11 @@ export function OfficeClientsList({ officeId, rows, actions }: { officeId: strin
                     Indicado em {formatDate(c.referredAt)}
                   </Badge>
                 ) : null}
+                {c.tags?.map((t) => (
+                  <Badge key={t} size="sm" variant="muted">
+                    {t}
+                  </Badge>
+                ))}
               </p>
               <p className="text-xs text-muted">
                 {[c.externalCode ? `Cód. ${c.externalCode}` : null, c.documentLabel, c.legalName !== c.tradeName ? c.legalName : null, c.city ? `${c.city}${c.state ? `/${c.state}` : ""}` : null].filter(Boolean).join(" · ")}
@@ -97,6 +98,13 @@ export function OfficeClientsList({ officeId, rows, actions }: { officeId: strin
               {c.contactName || c.email || c.phone ? <p className="break-words text-xs text-muted">{[c.contactName, c.phone, c.email].filter(Boolean).join(" · ")}</p> : null}
             </div>
             <div className="flex flex-wrap gap-2">
+              {showTasks && c.status === "ativo" ? (
+                <Button asChild size="sm" variant="outline">
+                  <Link href={`/portal-contador/tarefas?quem=todos&cliente=${encodeURIComponent(c.id)}`} aria-label={`Tarefas de ${c.tradeName}`}>
+                    <ListChecks /> Tarefas
+                  </Link>
+                </Button>
+              ) : null}
               {actions.refer && c.status === "ativo" && !c.referredAt ? (
                 <Button size="sm" variant="outline" onClick={() => setReferring(c)} aria-label={`Indicar ${c.tradeName} à Intercert`}>
                   <Send /> Indicar
@@ -119,7 +127,7 @@ export function OfficeClientsList({ officeId, rows, actions }: { officeId: strin
       {rows.length > PAGE_SIZE ? <Pagination page={current} pageSize={PAGE_SIZE} total={rows.length} onPageChange={setPage} className="mt-3" /> : null}
 
       <Dialog open={Boolean(editing)} onOpenChange={(o) => !o && setEditing(null)}>
-        <DialogContent size="lg">{editing && actions.save ? <ClientForm key={editing.id} officeId={officeId} client={editing} save={actions.save} onClose={() => setEditing(null)} /> : null}</DialogContent>
+        <DialogContent size="lg">{editing && actions.save ? <ClientForm key={editing.id} officeId={officeId} client={editing} tags={tags} save={actions.save} onClose={() => setEditing(null)} /> : null}</DialogContent>
       </Dialog>
       <Dialog open={Boolean(referring)} onOpenChange={(o) => !o && setReferring(null)}>
         <DialogContent>{referring && actions.refer ? <ReferForm officeId={officeId} client={referring} refer={actions.refer} onClose={() => setReferring(null)} /> : null}</DialogContent>
@@ -131,8 +139,11 @@ export function OfficeClientsList({ officeId, rows, actions }: { officeId: strin
   );
 }
 
-function ClientForm({ officeId, client, save, onClose }: { officeId: string; client?: OfficeClientView; save: Action; onClose: () => void }) {
-  const [f, setF] = React.useState<Record<OfficeClientField, string>>(() => Object.fromEntries(OFFICE_CLIENT_FIELDS.map((k) => [k, client?.[k] ?? ""])) as Record<OfficeClientField, string>);
+function ClientForm({ officeId, client, tags, save, onClose }: { officeId: string; client?: OfficeClientView; tags: readonly string[]; save: Action; onClose: () => void }) {
+  const [f, setF] = React.useState<Record<OfficeClientField, string>>(() => Object.fromEntries(OFFICE_CLIENT_FIELDS.map((k) => [k, k === "tags" ? (client?.tags ?? []).join(", ") : (client?.[k] ?? "")])) as Record<OfficeClientField, string>);
+  const chosen = { tags: parseTags(f.tags) };
+  const suggestions = parseTags([...tags, ...SUGGESTED_TAGS].join(",")).slice(0, 12);
+  const toggleTag = (tag: string) => setF((x) => ({ ...x, tags: (hasTag(chosen, tag) ? chosen.tags.filter((t) => !hasTag({ tags: [t] }, tag)) : [...chosen.tags, tag]).join(", ") }));
   const { error, pending, run } = useRun(save, onClose);
   const input = (k: OfficeClientField, props: React.ComponentProps<typeof Input> = {}) => <Input id={`oc-${k}`} value={f[k]} onChange={(e) => setF((x) => ({ ...x, [k]: e.target.value }))} {...props} />;
   return (
@@ -177,6 +188,22 @@ function ClientForm({ officeId, client, save, onClose }: { officeId: string; cli
         </FormField>
         <FormField label="UF" htmlFor="oc-state">
           {input("state", { maxLength: 2 })}
+        </FormField>
+        <FormField label="Etiquetas" htmlFor="oc-tags" hint="Separe por vírgula. Elas ajudam a filtrar e dizem quem entra em cada rotina." className="sm:col-span-2">
+          {input("tags", { maxLength: 400, placeholder: "Ex.: Tem folha, Presta serviço" })}
+          <div className="flex flex-wrap gap-1.5" role="group" aria-label="Etiquetas sugeridas">
+            {suggestions.map((t) => (
+              <button
+                key={t}
+                type="button"
+                aria-pressed={hasTag(chosen, t)}
+                onClick={() => toggleTag(t)}
+                className={`rounded-full border px-2.5 py-1 text-xs transition-colors ${hasTag(chosen, t) ? "border-brand bg-brand-soft text-brand-fg" : "border-border-strong text-muted hover:text-foreground"}`}
+              >
+                {t}
+              </button>
+            ))}
+          </div>
         </FormField>
         <div className="sm:col-span-2">
           <FormError message={error} />

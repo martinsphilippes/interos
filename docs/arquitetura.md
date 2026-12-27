@@ -1223,7 +1223,17 @@ que segue abaixo); cada submódulo entra num PR próprio, na ordem de D13.
   `<escritório>__<documento>`), separada de `clients` e do funil. Regras puras em `src/domain/partners/office-clients.ts`
   (as mesmas na revisão do navegador e na gravação), serviço em `src/server/partners/office-clients.ts`, leitura da
   planilha em `office-clients-sheet.ts`. "Indicar" cria o pedido de cadastro de sempre. O evento
-  `partner.office_clients_changed` leva só autor e quantidade. CNPJ alfanumérico: `isValidCnpjAny`.
+  `partner.office_clients_changed` leva só autor e quantidade. CNPJ alfanumérico: `isValidCnpjAny`. Etiquetas e o
+  responsável por departamento (`tags`, `owners`) mudam em lote por `changeClientGroup` (só a diferença, na transação).
+- **TaskInter** (`/portal-contador/tarefas` e `/tarefas/rotinas`, tela `contador.tarefas`, submódulo `tarefas`, desligado
+  por padrão, sobre Meus clientes; `05-modulos-de-trabalho.md`, 8.2): rotinas em `partner_routines` e tarefas em
+  `partner_tasks` (id `<rotina>__<documento>__<competência>`). Regras puras em `src/domain/partners/office-tasks.ts`: o
+  planejador `planTasks` compara o que as rotinas pedem com o que existe e nunca toca no que alguém mexeu; `changeTask`
+  aplica cada mudança. Dias úteis em `bank-calendar.ts` e rotinas prontas em `routine-starters.ts`. Serviço em
+  `src/server/partners/tasks.ts`: gerar trava o documento do escritório e as tarefas da janela (FOR UPDATE), em lotes de
+  5.000; o que foi adiado para fora da janela é procurado pela competência antes de criar. Roda ao salvar rotina, depois
+  da resposta (`after`) ao mudar cliente, e na varredura diária `tarefas_escritorios` (com o aviso do dia, um por pessoa).
+  Como a varredura roda fora do Next, `partners/tasks.ts` não pode depender de `next/navigation` (`script-imports.test.ts`).
 - **Carteira e regra 3**: `partner_client_links` com categorias autorizadas (quem autorizou e quando); só vínculo ATIVO
   e com a categoria vale no portal (`linkedClientIds`, `clientLinkFor`, `linkedClientSummaries` em `scope.ts`, que
   devolvem só nome e documento do cliente). Criar, mudar categorias (categoria nova exige quem autorizou), suspender,
@@ -1267,7 +1277,8 @@ que segue abaixo); cada submódulo entra num PR próprio, na ordem de D13.
   (situação, janela e resumo), `licenses.dbtest.ts` (licenças só da carteira do escritório, sem valores),
   `commissions.test.ts` (grupos, rótulos e quem vê), `commissions.dbtest.ts` (comissões só do escritório, sem dado
   interno), `notices.test.ts` e `notices.dbtest.ts` (quem recebe, idempotência, leitura só dos próprios avisos e os
-  três gatilhos); o motor tem `tests/commissions/` (regras puras e ponta a ponta no banco).
+  três gatilhos), `bank-calendar.test.ts`, `office-tasks.test.ts` e `office-tasks.dbtest.ts` (prazos, planejador,
+  gerações simultâneas, isolamento e aviso do dia do TaskInter); o motor tem `tests/commissions/` (regras puras e ponta a ponta no banco).
 - **Comissões do escritório** (seção 7.4; D4 e D-C4): calculadas pelo motor de comissões (seção "Motor de
   comissões" acima), pagas por título com o escritório como fornecedor. Tela `/portal-contador/comissoes` (tela
   `contador.comissoes`, submódulo `comissoes`, responsável e operador): `commissionRecords` em `scope.ts` lê só as

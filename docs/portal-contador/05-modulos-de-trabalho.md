@@ -19,9 +19,9 @@ Marcas: [CONFERIR] = informação de terceiro a confirmar antes de contratar ou 
 | Ordem | Módulo | O que é | Depende de fora | Situação |
 | --- | --- | --- | --- | --- |
 | 1 | Meus clientes + importação | Base do escritório, planilha com revisão, indicar | nada | entregue (8.1) |
-| 2 | TaskInter | Modelos de rotina, tarefas por competência, prazo e responsável | nada | em construção (8.2) |
+| 2 | TaskInter | Rotinas prontas, tarefas por competência, prazo, responsável e equipe | nada | entregue (8.2); nasce desligado |
 | 3 | DriveInter | Pastas por cliente, envio, lixeira, compartilhamento | política de cota e retenção | a especificar |
-| 4 | Relatórios por e-mail | Resumo semanal ou mensal do escritório | domínio de e-mail validado (Resend) | depois do TaskInter (usa os dados dele) |
+| 4 | Relatórios por e-mail | Resumo semanal ou mensal do escritório | domínio de e-mail validado (Resend) | próximo (usa os dados do TaskInter) |
 | 5 | AppInter | Portal do cliente final com a marca do escritório | começa como app web instalável; lojas exigem contas Apple e Google | depende de 3 |
 | 6 | ConnectInter | WhatsApp do escritório: filas, histórico, envio em lote | número oficial na Meta por escritório e custo por mensagem | decisão X3 |
 | 7 | XMLInter | Captura e organização de NF-e, NFS-e, CT-e | certificado A1 do cliente; autorização dele; para quem usa o ERP, rotas P2 a P4 | decisão X2 |
@@ -73,3 +73,75 @@ Marcas: [CONFERIR] = informação de terceiro a confirmar antes de contratar ou 
     arquivo-bomba; nada do navegador é confiado na gravação.
 16. **Melhorias futuras.** Preencher pelo CNPJ (BrasilAPI), exportar, ligar o cliente próprio ao da Carteira Intercert
     pelo documento, regime com vigência.
+
+## 8.2 TaskInter (submódulo `tarefas`)
+
+1. **Problema.** O escritório controla dezenas de obrigações por cliente em planilha ou na memória. Prazo perdido vira
+   multa, e ninguém sabe com quem está cada entrega nem quem está sobrecarregado.
+2. **Objetivo.** A agenda do mês se monta sozinha, com prazo certo e dono, e cada pessoa abre o portal sabendo o que
+   fazer hoje. Meta de adoção: do cadastro dos clientes às tarefas prontas em menos de cinco minutos.
+3. **Requisitos.**
+   - **Rotinas**: 26 prontas (fiscal, contábil, pessoal, financeiro e processos) ou criadas pelo escritório; frequência
+     mensal, trimestral, anual ou só quando iniciar; prazo por dia do mês, dia útil ou último dia útil, com ajuste
+     quando não há expediente; meta interna em dias úteis; quem entra (regime, etiqueta, clientes escolhidos ou o
+     próprio escritório); responsável e até 20 etapas, cada uma com dono próprio se preciso.
+   - **Tarefas**: lista, calendário e quadro da equipe do mês; busca e filtros na URL; um clique faz a próxima etapa ou
+     conclui, com "Desfazer"; detalhes com etapas, anotação, protocolo, prazo, responsável e histórico; avulsa ou
+     processo iniciado a partir de um modelo.
+   - **Em lote**: concluir, passar, mudar prazo e dispensar até 200 tarefas; etiquetar clientes e definir quem cuida de
+     cada um por departamento.
+4. **Regras.**
+   - Uma tarefa por rotina, cliente e competência (id `<rotina>__<documento>__<competência>`): gerar de novo não duplica.
+   - Nunca nasce tarefa já vencida. As mensais e trimestrais aparecem com um mês de antecedência; as anuais, com três.
+   - Tarefa em que ninguém mexeu acompanha a rotina, o cliente e a equipe; a que alguém começou, adiou, anotou ou
+     encerrou nunca muda sozinha. Responsável escolhido à mão não volta atrás.
+   - Quem recebe: o responsável do departamento no cadastro do cliente; sem ele, o da rotina; sem ele, "sem responsável".
+     Quem começa uma tarefa sem dono assume.
+   - A tarefa está com uma pessoa por vez: a da primeira etapa aberta. Filtro, quadro da equipe, Visão geral e aviso
+     usam a mesma regra e por isso mostram o mesmo número.
+   - Não se exclui tarefa: dispensa-se, com motivo. Pausar ou excluir a rotina retira só o que ninguém começou.
+   - Dia útil é o bancário (feriados nacionais, Carnaval, Sexta-feira Santa, Corpus Christi e 31/12); o 5º dia útil do
+     salário conta o sábado. Feriado estadual ou municipal não muda prazo federal e não entra.
+5. **Casos especiais.** Prazo do dia 31 que passa para o mês seguinte; prazo adiado para meses depois (a rotina não cria
+   outra por cima); pessoa que saiu do escritório (as tarefas dela ficam "sem responsável"); cliente inativado e
+   reativado; duas pessoas mudando a mesma tarefa ou a mesma etiqueta; conclusão no meio da geração; escritório suspenso
+   ou sem o módulo (nada é gerado); engano na escolha dos clientes (mais de 20 mil tarefas de uma vez é recusado).
+6. **Fluxo.** Rotinas → preparar os clientes (regime, folha, retenções, quem cuida) → adicionar as prontas → Tarefas →
+   fazer a próxima etapa → concluir.
+7. **Papéis.** Todos consultam as tarefas; responsável e operador executam; só o responsável vê a equipe e configura as
+   rotinas e os responsáveis. O operador abre nas próprias tarefas.
+8. **Banco.** `partner_routines` e `partner_tasks` (migration `20261227010000_portal_contador_tarefas.sql`); etiquetas e
+   responsáveis ficam no cliente (`partner_office_clients`: `tags`, `owners`).
+9. **APIs.** Nenhuma externa.
+10. **Automações.** Tarefas geradas ao salvar rotina, cliente, etiqueta ou responsável e na varredura diária
+    `tarefas_escritorios`, que também avisa cada pessoa, em dia útil, do que vence hoje e do que atrasou: um aviso só, com
+    a situação do dia, que some quando não há mais nada.
+11. **Relatórios.** O resumo periódico por e-mail é o módulo seguinte e usa estes dados.
+12. **Dashboards.** Cartões do mês, calendário, quadro da equipe e o cartão da Visão geral.
+13. **Indicadores.** Atrasadas, vencem hoje, próximos 7 dias, em aberto, concluídas e percentual no prazo, por pessoa e
+    no total.
+14. **Auditoria.** Cada tarefa guarda as 40 últimas mudanças, com autor e hora. A Intercert vê só
+    `partner.routines_changed` e `partner.office_clients_changed`, com autor e quantidade.
+15. **Segurança.** Escritório sempre da sessão; pessoa, cliente e rotina conferidos contra ele na gravação; tarefa de
+    outro escritório responde "não encontrada".
+16. **Melhorias futuras.** Anexo por etapa (DriveInter), conclusão automática pela situação fiscal (MonitorInter) ou pelo
+    documento recebido, feriado municipal para ISS, tempo gasto por tarefa e custo por cliente, modelo de rotinas por
+    segmento, enviar a guia ao cliente pelo ConnectInter.
+
+**O que ficou de fora de propósito.** PIS/Cofins (última competência: dezembro de 2026), ISS e ICMS (mudam por cidade e
+estado: o escritório cria a rotina com o prazo dele) e o prazo do IRPF 2027 como certo (a Receita publica em março).
+
+**Prazos das rotinas prontas, conferidos em 27/12/2026.** O texto da base legal aparece em cada tarefa. Rever quando a
+regra mudar; a data da conferência aparece na tela (`STARTERS_CHECKED_AT`).
+
+| Rotina | Prazo | Fonte |
+| --- | --- | --- |
+| PGDAS-D e DAS | dia 20 do mês seguinte, posterga | [Agenda do Simples](https://www8.receita.fazenda.gov.br/SimplesNacional/ConteudoApoio/agenda/agenda.aspx) |
+| Informações anuais (antiga Defis) | 31 de março | [Resolução CGSN 190/2026](https://www.gov.br/receitafederal/pt-br/assuntos/noticias/2026/agosto/cgsn-atualiza-regras-do-simples-nacional-para-adequacao-a-reforma-tributaria-do-consumo) |
+| EFD-Reinf | dia 15, posterga | [Receita Federal](https://www.gov.br/receitafederal/pt-br/assuntos/noticias/2023/outubro/receita-federal-simplifica-o-cumprimento-de-obrigacoes-acessorias-referentes-a-efd-reinf) |
+| DCTFWeb | último dia útil do mês seguinte | [Receita Federal](https://www.gov.br/receitafederal/pt-br/assuntos/noticias/2025/fevereiro/contribuintes-ganham-mais-tempo-para-entregar-a-dctfweb) |
+| CBS | último dia útil; transição de janeiro a outubro de 2027 | [Ato Conjunto RFB/CGIBS 15/2026](https://cgibs.gov.br/upload/arquivos/202612/16081724-ato-conjunto-rfb-cgibs-15-14-12-dou.pdf) |
+| eSocial (fechamento da folha) | dia 15, posterga | [Manual do eSocial S-1.3](https://www.gov.br/esocial/pt-br/documentacao-tecnica/manuais/mos-s-1-3-consolidada-ate-a-no-s-1-3-13-2026.pdf) |
+| FGTS Digital | dia 20, antecipa | [Ministério do Trabalho](https://www.gov.br/trabalho-e-emprego/pt-br/servicos/empregador/fgtsdigital/perguntas-frequentes) |
+| ECD | último dia útil de junho | [Receita Federal](https://www.gov.br/receitafederal/pt-br/acesso-a-informacao/perguntas-frequentes/sped/ecd/ecd/qual-e-o-prazo-para) |
+| ECF | último dia útil de julho | [Receita Federal](https://www.gov.br/receitafederal/pt-br/acesso-a-informacao/perguntas-frequentes/sped/ecf/ecf/qual-e-a-data-limite-regular) |

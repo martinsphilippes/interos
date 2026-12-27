@@ -3,7 +3,7 @@ import { COLLECTIONS } from "@/domain/types";
 import { formatAnyDocument, type OfficeClient } from "@/domain/partners/office-clients";
 import { listOwn, type PortalScope } from "./scope";
 
-export type OfficeClientView = Pick<OfficeClient, "id" | "document" | "tradeName" | "legalName" | "taxRegime" | "contactName" | "email" | "phone" | "city" | "state" | "externalCode" | "status" | "referredAt"> & { documentLabel: string };
+export type OfficeClientView = Pick<OfficeClient, "id" | "document" | "tradeName" | "legalName" | "taxRegime" | "contactName" | "email" | "phone" | "city" | "state" | "externalCode" | "tags" | "owners" | "status" | "referredAt"> & { documentLabel: string };
 
 export async function listOfficeClients(scope: PortalScope): Promise<OfficeClientView[]> {
   const rows = await listOwn<OfficeClient>(COLLECTIONS.partnerOfficeClients, scope);
@@ -21,6 +21,8 @@ export async function listOfficeClients(scope: PortalScope): Promise<OfficeClien
       city: c.city,
       state: c.state,
       externalCode: c.externalCode,
+      tags: c.tags,
+      owners: c.owners,
       status: c.status,
       referredAt: c.referredAt,
     }))

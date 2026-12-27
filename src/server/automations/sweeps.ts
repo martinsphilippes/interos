@@ -584,6 +584,19 @@ async function avisosPortal(now: Date): Promise<SweepOutcome> {
   };
 }
 
+// ---------------------------------------------------------------------------
+// Portal do Contador: tarefas do TaskInter (seção 8.2)
+// ---------------------------------------------------------------------------
+
+async function tarefasEscritorios(now: Date, ctx?: SweepContext): Promise<SweepOutcome> {
+  const { sweepOfficeTasks } = await import("@/server/partners/tasks");
+  const r = await sweepOfficeTasks(now, { deadline: ctx?.deadline });
+  return {
+    summary: `${r.offices} escritório(s) · ${r.created} tarefa(s) criada(s) · ${r.updated} atualizada(s) · ${r.removed} retirada(s) · ${r.notices} aviso(s)${r.failed ? ` · ${r.failed} com falha` : ""}${r.pending ? ` · ${r.pending} para a próxima rodada` : ""}`,
+    data: { ...r },
+  };
+}
+
 export const SWEEPS: Record<SweepKey, SweepFn> = {
   sla_alerts: slaAlerts,
   followup_vendas: followupVendas,
@@ -608,6 +621,7 @@ export const SWEEPS: Record<SweepKey, SweepFn> = {
   indices_reajuste: indicesReajuste,
   arquivos_pendentes: arquivosPendentes,
   avisos_portal: avisosPortal,
+  tarefas_escritorios: tarefasEscritorios,
 };
 
 /** Campos antigos (dos módulos) que também contam como "última execução" da varredura. */

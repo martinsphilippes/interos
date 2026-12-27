@@ -11,6 +11,7 @@
 export const PORTAL_SUBMODULE_KEYS = [
   "escritorio",
   "meus-clientes",
+  "tarefas",
   "carteira",
   "licencas",
   "comissoes",
@@ -61,6 +62,15 @@ export const PORTAL_SUBMODULES: readonly PortalSubmoduleDef[] = [
     icon: "ContactRound",
     dependsOn: ["escritorio"],
     defaultEnabled: true,
+    stage: "disponivel",
+  },
+  {
+    key: "tarefas",
+    label: "TaskInter",
+    description: "Tarefas e rotinas do escritório: prazos calculados, um responsável por etapa, calendário e quadro da equipe. Vendido à parte.",
+    icon: "ListChecks",
+    dependsOn: ["meus-clientes"],
+    defaultEnabled: false,
     stage: "disponivel",
   },
   {

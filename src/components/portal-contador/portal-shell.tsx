@@ -25,6 +25,7 @@ import {
   HandCoins,
   KeyRound,
   LayoutDashboard,
+  ListChecks,
   LogIn,
   LogOut,
   Menu,
@@ -66,6 +67,7 @@ const ICONS: Record<string, LucideIcon> = {
   LogIn,
   Building2,
   ContactRound,
+  ListChecks,
 };
 
 function PortalIcon({ name, className }: { name: string; className?: string }) {
