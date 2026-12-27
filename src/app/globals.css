@@ -355,6 +355,9 @@
     --color-info: #2563eb;
     --color-info-soft: #e9f0fe;
     --color-info-fg: #1d4ed8;
+    /* O que recebe o foco não para atrás do topo nem da barra de baixo, que são fixos. */
+    scroll-padding-block: 5rem calc(5.5rem + env(safe-area-inset-bottom));
+    @media (width >= 48rem) { scroll-padding-bottom: 1.5rem; }
   }
   html:has(.client-app) body {
     font-size: 16px;

@@ -1,6 +1,7 @@
 "use client";
 
 import * as React from "react";
+import Link from "next/link";
 import { Check, Copy, Eye, MailCheck, MoreVertical, Pencil, RotateCcw, Send, UserPlus, UserX, X } from "lucide-react";
 import { INVITE_DAYS, MAX_PERSON_CLIENTS, contactReplaced, type AppPersonDraft, type InviteHold } from "@/domain/partners/client-app";
 import { personStatus } from "@/domain/partners/client-app-office";
@@ -21,6 +22,7 @@ import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { toast } from "@/components/ui/toast";
 import { StatusBadge, WhatsAppLink } from "./app-parts";
+import { appHref } from "./app-path";
 import { usePreview, type PreviewAction } from "./app-preview";
 import { ClientSelect } from "./client-select";
 import { copyText } from "./copy-text";
@@ -261,7 +263,15 @@ export function AccessList({ officeId, today, rows, clients, folders, actions, p
 function HoldText({ hold }: { hold: InviteHold }) {
   if (hold.reason === "sem_contato") return "O cadastro não tem celular nem e-mail.";
   const who = <span className="text-foreground">{hold.name}</span>;
-  return hold.reason === "encerrado" ? <>O contato do cadastro é de {who}, que teve o acesso encerrado.</> : <>{who} já entra no app e vê pasta reservada: só o responsável inclui esta empresa no acesso dessa pessoa.</>;
+  if (hold.reason === "responsavel") return <>{who} já entra no app e vê pasta reservada: só o responsável inclui esta empresa no acesso dessa pessoa.</>;
+  return (
+    <>
+      O contato do cadastro é de {who}, que teve o acesso encerrado.{" "}
+      <Link href={appHref("acessos", { situacao: "encerrado", q: hold.name })} className="text-brand-fg hover:underline">
+        Ver o acesso encerrado
+      </Link>
+    </>
+  );
 }
 
 const LEFT_TEXT: Record<InviteHold["reason"], { title: string; todo: string }> = {
@@ -428,7 +438,8 @@ function PersonForm({ officeId, editing, clients, folders, actions, onClose }: {
         </section>
         {restarts ? (
           <p className="rounded-lg border border-warning/40 bg-warning-soft px-3 py-2 text-sm text-warning-fg sm:col-span-2" role="status">
-            {replaced ? "Com outro contato" : "Ao liberar pasta reservada"}, o acesso recomeça: {firstName(person!.name)} sai do app em todos os aparelhos e entra com um convite novo, que aparece aqui ao salvar.
+            {replaced ? "Com outro contato" : "Ao liberar pasta reservada"},{" "}
+            {person!.state === "usa" ? `o acesso recomeça: ${firstName(person!.name)} sai do app em todos os aparelhos e entra com um convite novo, que aparece aqui ao salvar.` : "o convite de antes deixa de valer. O novo aparece aqui ao salvar."}
           </p>
         ) : null}
         <div className="sm:col-span-2">
