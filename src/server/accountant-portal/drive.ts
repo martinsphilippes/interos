@@ -209,14 +209,19 @@ const MAX_SHARES = 300;
 export async function listDriveShares(scope: PortalScope, home: DriveHome): Promise<DriveShareRow[]> {
   const { restricted } = driveAccess(scope);
   const names = new Map(home.clients.map((c) => [c.id, c.name]));
-  const latest = await fieldsOwn<DriveShare, "createdAt">(COLLECTIONS.partnerShares, scope, [], ["createdAt"], { by: "createdAt", limit: MAX_SHARES });
+  const [latest, ...reserved] = await Promise.all([
+    fieldsOwn<DriveShare, "createdAt">(COLLECTIONS.partnerShares, scope, [], ["createdAt"], { by: "createdAt", limit: MAX_SHARES }),
+    // O arquivo pode ter ido para a pasta reservada (ou a pasta, virado reservada) depois do link.
+    ...home.hidden.map((folder) => fieldsOwn<DriveFile, "folder">(COLLECTIONS.partnerFiles, scope, [["folder", "==", folder]], ["folder"])),
+  ]);
+  const hidden = new Set(reserved.flat().map((f) => f.id));
   const shares = await getManyOwn<DriveShare>(
     COLLECTIONS.partnerShares,
     scope,
     latest.map((s) => s.id),
   );
   return shares
-    .filter((s) => restricted || !s.restricted)
+    .filter((s) => restricted || (!s.restricted && !s.fileIds.some((id) => hidden.has(id))))
     .map((s) => ({
       id: s.id,
       title: s.title,

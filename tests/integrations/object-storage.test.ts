@@ -157,6 +157,8 @@ describe("gravar, ler, apagar e listar", () => {
       expect(await check({ bucket: "outro" })).toEqual({ ok: false, message: expect.stringContaining("FILES_S3_BUCKET") });
       expect(await check({ endpoint: "http://127.0.0.1:1" })).toEqual({ ok: false, message: expect.stringContaining("FILES_S3_ENDPOINT") });
       expect(await check({ endpoint: "sem endereço" })).toEqual({ ok: false, message: expect.stringContaining("não é válido") });
+      forced = [402];
+      expect((await check()).message).toContain("limite de uso da conta");
       forced = [400];
       expect((await check()).message).toContain("400 (Forcado)");
     });

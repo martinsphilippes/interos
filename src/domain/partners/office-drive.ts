@@ -395,14 +395,20 @@ const FOLDER_WORDS: readonly [OfficeDepartment, readonly string[]][] = [
 const FOLDER_BY_EXTENSION: Readonly<Record<string, OfficeDepartment>> = { xml: "fiscal", ofx: "contabil", ret: "financeiro", rem: "financeiro" };
 
 /** Singular aproximado: "Certidões" e "Certidão" são a mesma pasta. */
-const singular = (word: string) => word.replace(/oes$/, "ao").replace(/s$/, "");
+const PLURALS: readonly [RegExp, string][] = [[/oes$/, "ao"], [/ais$/, "al"], [/eis$/, "el"], [/ns$/, "m"], [/(?<=[rz])es$/, ""], [/s$/, ""]];
+const singular = (word: string) => {
+  const rule = PLURALS.find(([ending]) => ending.test(word));
+  return rule ? word.replace(...rule) : word;
+};
+/** Palavras de uma pasta própria ou de um arquivo, comparáveis. "Contrato social" vale como uma só: não é "um contrato". */
+const folderWords = (v: string) => wordsOf(v).map(singular).join(" ").replace("contrato social", "contrato-social").split(" ");
 const phrase = (words: readonly string[]) => ` ${words.join(" ")} `;
 
 function folderIn(stem: string, extension: string, own: readonly DriveFolder[]): string | undefined {
   const words = wordsOf(stem);
   const text = phrase(words);
-  const singulars = new Set(words.map(singular));
-  const mine = own.filter((f) => wordsOf(f.name).every((w) => singulars.has(singular(w)))).sort((a, b) => b.name.length - a.name.length)[0];
+  const singulars = new Set(folderWords(stem));
+  const mine = own.filter((f) => folderWords(f.name).every((w) => singulars.has(w))).sort((a, b) => b.name.length - a.name.length)[0];
   if (mine) return mine.id;
   // "das" também é preposição ("Relatório das vendas"): só conta em maiúsculas ou abrindo o nome.
   const isDas = words[0] === "das" || /(?<![A-Z])DAS(?![A-Z])/.test(stem);

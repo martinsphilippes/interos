@@ -139,6 +139,15 @@ describe("lugar pelo nome do arquivo", () => {
   ])("pasta de %s", (name, expected) => {
     expect(guess(name).folder).toBe(expected);
   });
+  it("pasta própria vale no singular e no plural; contrato social não é um contrato qualquer", () => {
+    const folderOf = (folder: string, name: string) => placeGuesser([], [{ id: "minha", name: folder }], TODAY)(name).folder;
+    expect(folderOf("Contratos", "Contrato de aluguel.pdf")).toBe("minha");
+    expect(folderOf("Contratos", "Contrato social.pdf")).toBe("societario");
+    expect(folderOf("Contratos sociais", "Contrato social.pdf")).toBe("minha");
+    expect(folderOf("Imóveis", "Escritura do imóvel.pdf")).toBe("minha");
+    expect(folderOf("Notas fiscais", "nota fiscal 123.pdf")).toBe("minha");
+    expect(folderOf("Ordens", "ordem de serviço.pdf")).toBe("minha");
+  });
   it("aguenta um lote com a base cheia", () => {
     const many = Array.from({ length: 5000 }, (_, i): DriveClient => ({ id: `c${i}`, name: `Empresa Numero ${i}`, document: String(i).padStart(14, "9") }));
     const g = placeGuesser(many, [], TODAY);

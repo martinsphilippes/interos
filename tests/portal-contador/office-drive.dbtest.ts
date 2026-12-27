@@ -383,6 +383,13 @@ describe("link para o cliente", () => {
     expect((await listDriveShares(scope(A), await homeOf(A))).map((s) => s.id)).toContain(id);
     expect((await listDriveShares(scope(A, "operador"), await homeOf(A, "operador"))).map((s) => s.id)).not.toContain(id);
     await expect(revokeShare(A, id, BRUNO, TEAM)).rejects.toThrow("Link não encontrado");
+    // Também quando o arquivo só foi para a pasta reservada depois de mandado.
+    const later = await send("Vira reservado.pdf");
+    const link = hashPortalToken((await createShare(A, { fileIds: [later], days: 7 }, BRUNO, TEAM)).token);
+    const seen = async () => (await listDriveShares(scope(A, "operador"), await homeOf(A, "operador"))).some((s) => s.id === link);
+    expect(await seen()).toBe(true);
+    await changeFiles(A, [later], { kind: "mover", folder }, ANA, FULL);
+    expect(await seen()).toBe(false);
   });
 });
 
@@ -396,6 +403,11 @@ describe("armazenamento de arquivos e limpeza diária", () => {
     expect(await partsOf(id)).toBe(0);
     const { token } = await createShare(S3, { fileIds: [id], days: 7 }, ANA, FULL);
     expect((await contentOf(await openSharedFile(token, id, true))).equals(content)).toBe(true);
+    // Armazenamento desligado com arquivos lá: o motivo aparece antes de começar o download, e a abertura não conta.
+    vi.stubEnv("FILES_S3_BUCKET", "");
+    for (const which of [id, SHARE_ALL_FILES]) await expect(openSharedFile(token, which, true)).rejects.toThrow("está desligado");
+    vi.stubEnv("FILES_S3_BUCKET", "drive");
+    expect(await getById<DriveShare>(COLLECTIONS.partnerShares, hashPortalToken(token))).toMatchObject({ opens: 1 });
     expect(await driveUsage({ id: S3, driveQuotaGb: 5 })).toEqual({ usedBytes: content.length, files: 1, quota: 5 * 1024 ** 3, storage: "objetos" });
     // O que já estava no banco continua abrindo depois de ligar o armazenamento.
     const [old] = (await listDriveFiles(scope(A), await homeOf(A), { page: 1, q: "balancete" })).rows;

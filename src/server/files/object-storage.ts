@@ -170,6 +170,7 @@ function explain(error: unknown): string {
   if (!(error instanceof ObjectStorageError)) return "O endereço em FILES_S3_ENDPOINT não é válido.";
   if (error.code === "NoSuchBucket" || error.status === 404) return "O bucket não foi encontrado. Confira FILES_S3_BUCKET e FILES_S3_ENDPOINT.";
   if (error.status === 401 || error.status === 403) return "As chaves foram recusadas. Confira FILES_S3_ACCESS_KEY_ID, FILES_S3_SECRET_ACCESS_KEY e FILES_S3_REGION.";
+  if (error.status === 402) return "O provedor bloqueou o armazenamento por limite de uso da conta. No Supabase, confira o consumo e o limite de gastos (Spend Cap).";
   if (!error.status) return "O endereço não respondeu. Confira FILES_S3_ENDPOINT.";
   return `O armazenamento recusou o teste: ${error.detail}.`;
 }

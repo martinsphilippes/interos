@@ -92,15 +92,16 @@ export async function sharedFiles(token: string, now: Date = new Date()): Promis
 }
 
 /**
- * Um arquivo do link ou todos num .zip. null = o endereço não vale (mais). Conta a abertura; ver a página não conta: o
- * WhatsApp abre todo endereço para montar a prévia.
+ * Um arquivo do link ou todos num .zip. null = o endereço não vale (mais). Conta a abertura que deu certo; ver a
+ * página não conta: o WhatsApp abre todo endereço para montar a prévia.
  */
 export async function openSharedFile(token: string, fileId: string, download: boolean, now: Date = new Date()): Promise<Response | null> {
   const shared = await sharedFiles(token, now);
   if (!shared) return null;
   const files = fileId === SHARE_ALL_FILES ? shared.files : shared.files.filter((f) => f.id === fileId);
   if (!files.length || (fileId === SHARE_ALL_FILES && files.reduce((sum, f) => sum + f.size, 0) > DRIVE_ZIP_MAX_BYTES)) return null;
+  const response = await (fileId === SHARE_ALL_FILES ? zipResponse("documentos.zip", files, () => []) : fileResponse(files[0], download || !opensInBrowser(files[0].mimeType)));
   const at = now.toISOString();
   await shareRef(shared.id).update({ opens: FieldValue.increment(1), lastOpenAt: at, updatedAt: at });
-  return fileId === SHARE_ALL_FILES ? zipResponse("documentos.zip", files, () => []) : fileResponse(files[0], download || !opensInBrowser(files[0].mimeType));
+  return response;
 }

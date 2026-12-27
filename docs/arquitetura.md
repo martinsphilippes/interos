@@ -1242,6 +1242,17 @@ que segue abaixo); cada submódulo entra num PR próprio, na ordem de D13.
   `src/server/partners/reports.ts`: a varredura `relatorios_escritorios` reserva o envio na transação antes de chamar o
   provedor (`sendEmails`, em lote). Não passa pela Central: o relatório traz clientes do escritório. As varreduras do
   portal percorrem os escritórios por `eachOffice` (três por vez, até o prazo, sem que a falha de um pare os outros).
+- **DriveInter** (`/portal-contador/documentos`, tela `contador.documentos`, submódulo `documentos`, desligado por
+  padrão, sobre Meus clientes; `05-modulos-de-trabalho.md`, 8.4): um documento por arquivo em `partner_files` (cliente,
+  pasta e mês; a "pasta" é um rótulo, não uma árvore) e o espaço e as pastas do escritório em `partner_drives`, que é a
+  trava de tudo o que muda espaço, pastas ou nomes. Regras puras em `src/domain/partners/office-drive.ts` (inclusive
+  `placeGuesser`, que lê cliente, pasta e mês no nome do arquivo). O conteúdo sobe em partes (limite de 4,5 MB por pedido
+  na Vercel) e desce em stream, por `src/server/partners/drive.ts` e `drive-content.ts`; cada arquivo diz onde está:
+  `objetos` (`src/server/files/object-storage.ts`, protocolo S3 assinado sem SDK, variáveis `FILES_S3_*`) ou `banco`
+  (`partner_file_parts`, espaço de teste). Ligar o armazenamento não move os antigos. A rede fica fora das transações, e a
+  conclusão relê tudo e confere o SHA-256. Só o servidor fala com o armazenamento; o .zip é montado enquanto desce
+  (`src/server/files/zip.ts`). Links para o cliente em `partner_shares` (id = SHA-256 do token), na página pública
+  `/compartilhado/[token]`. Varredura diária `documentos_escritorios`. Anexos do TaskInter: `taskId` no arquivo.
 - **Carteira e regra 3**: `partner_client_links` com categorias autorizadas (quem autorizou e quando); só vínculo ATIVO
   e com a categoria vale no portal (`linkedClientIds`, `clientLinkFor`, `linkedClientSummaries` em `scope.ts`, que
   devolvem só nome e documento do cliente). Criar, mudar categorias (categoria nova exige quem autorizou), suspender,
@@ -1287,7 +1298,9 @@ que segue abaixo); cada submódulo entra num PR próprio, na ordem de D13.
   interno), `notices.test.ts` e `notices.dbtest.ts` (quem recebe, idempotência, leitura só dos próprios avisos e os
   três gatilhos), `bank-calendar.test.ts`, `office-tasks.test.ts` e `office-tasks.dbtest.ts` (prazos, planejador,
   gerações simultâneas, isolamento e aviso do dia do TaskInter), `office-reports.test.ts`, `office-reports.dbtest.ts` e
-  `each-office.test.ts` (quando sai, o que cada função lê, e-mail, envio em lote, um envio por período e novas tentativas); o motor tem `tests/commissions/` (regras puras e ponta a ponta no banco).
+  `each-office.test.ts` (quando sai, o que cada função lê, e-mail, envio em lote, um envio por período e novas tentativas),
+  `office-drive.test.ts` e `office-drive.dbtest.ts` (reconhecimento pelo nome, envio em partes, espaço e nomes simultâneos,
+  pasta reservada, lixeira, links e limpeza), com `tests/files/zip.test.ts` e `tests/integrations/object-storage.test.ts`; o motor tem `tests/commissions/` (regras puras e ponta a ponta no banco).
 - **Comissões do escritório** (seção 7.4; D4 e D-C4): calculadas pelo motor de comissões (seção "Motor de
   comissões" acima), pagas por título com o escritório como fornecedor. Tela `/portal-contador/comissoes` (tela
   `contador.comissoes`, submódulo `comissoes`, responsável e operador): `commissionRecords` em `scope.ts` lê só as

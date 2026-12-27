@@ -21,8 +21,8 @@ Marcas: [CONFERIR] = informação de terceiro a confirmar antes de contratar ou 
 | 1 | Meus clientes + importação | Base do escritório, planilha com revisão, indicar | nada | entregue (8.1) |
 | 2 | TaskInter | Rotinas prontas, tarefas por competência, prazo, responsável e equipe | nada | entregue (8.2); nasce desligado |
 | 3 | Relatórios por e-mail | Resumo do dia, da semana e fechamento do mês, conforme a função de cada pessoa | `RESEND_API_KEY` e `EMAIL_FROM` com domínio validado | entregue (8.3); ninguém recebe até ligar |
-| 4 | DriveInter | Pastas por cliente, envio, lixeira, compartilhamento | política de cota e retenção | próximo |
-| 5 | AppInter | Portal do cliente final com a marca do escritório | começa como app web instalável; lojas exigem contas Apple e Google | depende do DriveInter |
+| 4 | DriveInter | Arquivos por cliente, pasta e mês, de quem falta documento, link para o cliente, anexo na tarefa | armazenamento de arquivos (`FILES_S3_*`): sem ele, só espaço de teste | entregue (8.4); nasce desligado; decisão X7 |
+| 5 | AppInter | Portal do cliente final com a marca do escritório | começa como app web instalável; lojas exigem contas Apple e Google | próximo |
 | 6 | ConnectInter | WhatsApp do escritório: filas, histórico, envio em lote | número oficial na Meta por escritório e custo por mensagem | decisão X3 |
 | 7 | XMLInter | Captura e organização de NF-e, NFS-e, CT-e | certificado A1 do cliente; autorização dele; para quem usa o ERP, rotas P2 a P4 | decisão X2 |
 | 8 | MonitorInter | Situação fiscal, certidões, DAS, DCTFWeb, parcelamentos | contrato Serpro Integra Contador e procuração eletrônica do cliente | decisão X1 |
@@ -48,6 +48,15 @@ Marcas: [CONFERIR] = informação de terceiro a confirmar antes de contratar ou 
   simples (honorários recorrentes, receber, pagar, baixa), isolada das finanças da Intercert.
 - **X6 Preço.** Cada módulo é cobrado à parte ou entra em planos? A HubStrom cobra a partir de R$ 327 e R$ 957 por mês
   (site, 27/12/2026).
+- **X7 Onde guardar os arquivos do DriveInter.** **Recomendação:** Supabase Storage, num bucket privado só dele: já é
+  contratado, fica em São Paulo e fala o protocolo S3, então trocar de provedor depois é trocar cinco variáveis (e
+  copiar os arquivos). A conta é Pro: 100 GB incluídos, somados entre todos os projetos dela, e cerca de US$ 0,021 por GB
+  a mais ([preço](https://supabase.com/docs/guides/platform/manage-your-usage/storage-size)); 50 escritórios usando os
+  20 GB inteiros custariam perto de US$ 19 por mês. Dois cuidados: com o limite de gastos (Spend Cap) ligado, passar dos
+  100 GB **bloqueia** o envio e a abertura; e o
+  [backup do banco não inclui os arquivos](https://supabase.com/docs/guides/platform/backups). **Preciso:** criar o
+  bucket e a chave (passo a passo no `.env.example`), decidir a cópia de segurança e o espaço de cada plano. A HubStrom
+  oferece 128 GB e 512 GB nos planos dela ([site](https://hubstrom.com/planos), 27/12/2026).
 
 ## 8.1 Meus clientes e importação (submódulo `meus-clientes`)
 
@@ -124,8 +133,8 @@ Marcas: [CONFERIR] = informação de terceiro a confirmar antes de contratar ou 
     `partner.routines_changed` e `partner.office_clients_changed`, com autor e quantidade.
 15. **Segurança.** Escritório sempre da sessão; pessoa, cliente e rotina conferidos contra ele na gravação; tarefa de
     outro escritório responde "não encontrada".
-16. **Melhorias futuras.** Anexo por etapa (DriveInter), conclusão automática pela situação fiscal (MonitorInter) ou pelo
-    documento recebido, feriado municipal para ISS, tempo gasto por tarefa e custo por cliente, modelo de rotinas por
+16. **Melhorias futuras.** Anexo por etapa, conclusão automática pela situação fiscal (MonitorInter) ou pelo documento
+    recebido, feriado municipal para ISS, tempo gasto por tarefa e custo por cliente, modelo de rotinas por
     segmento, enviar a guia ao cliente pelo ConnectInter.
 
 **O que ficou de fora de propósito.** PIS/Cofins (última competência: dezembro de 2026), ISS e ICMS (mudam por cidade e
@@ -189,3 +198,68 @@ regra mudar; a data da conferência aparece na tela (`STARTERS_CHECKED_AT`).
 16. **Melhorias futuras.** Parar pelo próprio e-mail, sem entrar no portal; escolher o departamento; resumo por WhatsApp
     (ConnectInter); relatório para o cliente final (AppInter); comparação com o mês anterior; um lote para vários
     escritórios quando passarem de 600.
+
+## 8.4 DriveInter (submódulo `documentos`)
+
+1. **Problema.** Guia, folha, balancete e contrato ficam espalhados em e-mail, WhatsApp e computador. O cliente pede de
+   novo o que já recebeu, e no fechamento ninguém sabe de quem falta documento.
+2. **Objetivo.** Todo arquivo em um lugar só, achado em segundos, e a lista de quem ainda não mandou nada no mês. Meta de
+   adoção: guardar os 100 arquivos do dia sem criar pasta nem digitar nome.
+3. **Requisitos.**
+   - **Enviar**: até 100 arquivos por vez, arrastando, escolhendo ou colando um print. O sistema lê o nome e já propõe
+     cliente (CNPJ, CPF, nome ou código), pasta e mês; a pessoa confere, corrige vários de uma vez e envia. No fim, um
+     botão manda para cada cliente o que era dele.
+   - **Achar**: busca por palavras do nome e do cliente, filtros de cliente, pasta e mês na URL; abrir no navegador ou
+     baixar; vários de uma vez num .zip em pastas por cliente.
+   - **Por cliente**: quem tem e quem não tem arquivo no mês, por pasta, com o botão Pedir, que abre o WhatsApp com a
+     mensagem escrita.
+   - **Mandar ao cliente**: um link por 7, 30 ou 90 dias, sem senha, com a mensagem pronta para o WhatsApp; a tela mostra
+     se ele abriu, e o link pode ser cancelado.
+   - **Organizar**: renomear, mudar cliente, pasta ou mês, excluir e restaurar, um ou até 100 por vez; histórico de cada
+     arquivo.
+   - **Na tarefa do TaskInter**: anexar, abrir e mandar sem sair dela; o arquivo já nasce no cliente, na pasta e no mês
+     da tarefa.
+4. **Regras.**
+   - Um arquivo tem três marcas: cliente (ou "Do escritório"), pasta e mês (ou ano, ou nenhum). Não há pasta dentro de
+     pasta: as mesmas valem para todos os clientes, e por isso dá para dizer de quem falta.
+   - Pastas: seis fixas (Fiscal, Contábil, Pessoal, Societário, Financeiro e Geral) e até 30 do escritório. A reservada
+     só aparece para o responsável, em qualquer tela, busca, .zip ou link.
+   - O mesmo arquivo no mesmo lugar não é guardado duas vezes. Nome repetido ganha "(2)".
+   - A lixeira guarda por 30 dias e ocupa espaço; só o responsável apaga antes.
+   - Até 100 MB por arquivo e 300 MB por .zip. Programa, página da web e certificado digital (.pfx, .p12) são recusados.
+   - Espaço: 20 GB por escritório, ajustável de 1 a 2.000 em Administração › Parceiros. Sem o armazenamento ligado, 200 MB
+     por escritório e 1 GB na soma de todos, no banco.
+   - O endereço do link só aparece na hora de criar (o sistema guarda apenas a impressão digital dele). Ver a página não
+     conta como abertura, porque o WhatsApp a visita para montar a prévia. Depois de 500 aberturas o link para.
+5. **Casos especiais.** Internet que cai no meio (a parte é reenviada; envio largado some em 2 horas); arquivo que chega
+   diferente do original (não é publicado); dois envios com o mesmo nome ou disputando o último espaço; pasta excluída
+   com arquivo na lixeira (volta em Geral; a reservada segura a exclusão); arquivo excluído depois de mandado (sai do
+   link; restaurado, volta); módulo desligado ou escritório suspenso (os links param); armazenamento fora do ar ou
+   desligado (mensagem clara, e o que está no banco segue abrindo); cliente sem telefone (o WhatsApp abre para escolher
+   a conversa).
+6. **Fluxo.** Documentos → Enviar arquivos → conferir → Enviar → Mandar para o cliente. No fechamento: Por cliente →
+   Pedir a quem falta.
+7. **Papéis.** Todos consultam e baixam; responsável e operador enviam, organizam e mandam links; só o responsável cria
+   pasta, vê as reservadas e apaga de vez. A Intercert vê o espaço usado, nunca nome de arquivo ou de cliente.
+8. **Banco.** `partner_files`, `partner_file_parts`, `partner_drives` e `partner_shares` (migration
+   `20261227030000_portal_contador_documentos.sql`). A cota fica em `partner_offices.driveQuotaGb`. O conteúdo vai para o
+   armazenamento; sem ele, para `partner_file_parts`.
+9. **APIs.** Rotas próprias de envio em partes, download e .zip (`/api/portal-contador/documentos`) e a página pública
+   `/compartilhado/<token>`. Fora, só o armazenamento, no protocolo S3 (Supabase Storage, Cloudflare R2, AWS S3), com
+   **Testar conexão** em Administração › Integrações: grava, lê e apaga um arquivo e reprova bucket público.
+10. **Automações.** Reconhecimento pelo nome no envio. Varredura diária `documentos_escritorios`: esvazia o que venceu na
+    lixeira, descarta envios largados, termina exclusões que o provedor recusou e tira da tela os links vencidos há mais
+    de 90 dias.
+11. **Relatórios.** Nenhum ainda: "de quem falta documento" no e-mail da semana é a próxima melhoria.
+12. **Dashboards.** Por cliente: clientes com arquivo do mês, em número e barra; espaço usado no rodapé.
+13. **Indicadores.** Clientes com documento no mês, espaço usado, aberturas de cada link.
+14. **Auditoria.** Cada arquivo guarda as 30 últimas mudanças, com autor e hora. A Intercert vê só
+    `partner.documents_changed`, com autor e quantidade.
+15. **Segurança.** Escritório sempre da sessão; arquivo de outro escritório ou de pasta reservada responde "não
+    encontrado". O navegador nunca fala com o armazenamento: envio e download passam pelo servidor, que confere a
+    permissão a cada pedido e o conteúdo (SHA-256) antes de publicar. O tipo do arquivo é definido pelo sistema, e nada
+    do que é servido roda no navegador. O link é um segredo de 256 bits, sem cache nem indexação, e a resposta é a mesma
+    para vencido, cancelado e inventado.
+16. **Melhorias futuras.** "Pedir documentos" com o cliente enviando pelo celular (AppInter); envio em massa das guias
+    (ConnectInter); antivírus; confirmar parte do CNPJ antes de abrir o link; concluir a tarefa ao anexar o comprovante;
+    ler o conteúdo do PDF quando o nome não disser nada; retenção por tipo de documento.

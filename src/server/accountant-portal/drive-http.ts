@@ -77,15 +77,20 @@ export function driveError(request: Request, status: number, message: string): R
   return wantsHtml(request) ? htmlErrorPage(status, message, status === 401 ? { href: "/login", label: "Entrar" } : BACK) : refuse(message, status);
 }
 
+/** Falha ao entregar: com o motivo, quando ele é para a pessoa. */
+function deliveryFailed(request: Request, error: unknown, fallback: string): Response {
+  console.error(`[driveinter] ${fallback}`, error);
+  return isUserFacingError(error) ? driveError(request, 503, error.message) : driveError(request, 500, fallback);
+}
+
 /** Abre no navegador o que ele mostra (PDF, imagem, texto); o resto, e `?download=1`, baixa. */
 export async function sendDriveFile(ctx: PartnerContext, request: Request, fileId: string): Promise<Response> {
   try {
     const [file] = await openableFiles(scopeOf(ctx), [fileId], { trash: canPortal(ctx, "contador.documentos.lixeira.ver") });
     if (!file) return driveError(request, 404, "Arquivo não encontrado: ele pode ter sido excluído.");
-    return fileResponse(file, new URL(request.url).searchParams.get("download") === "1" || !opensInBrowser(file.mimeType));
+    return await fileResponse(file, new URL(request.url).searchParams.get("download") === "1" || !opensInBrowser(file.mimeType));
   } catch (error) {
-    console.error("[driveinter] não foi possível abrir o arquivo", error);
-    return driveError(request, 500, "Não foi possível abrir o arquivo. Tente de novo.");
+    return deliveryFailed(request, error, "Não foi possível abrir o arquivo. Tente de novo.");
   }
 }
 
@@ -99,9 +104,8 @@ export async function sendDriveZip(ctx: PartnerContext, request: Request): Promi
     if (files.length !== ids.length) return driveError(request, 404, "Um dos arquivos não está mais disponível. Recarregue a página.");
     const total = files.reduce((sum, f) => sum + f.size, 0);
     if (total > DRIVE_ZIP_MAX_BYTES) return driveError(request, 400, `Os arquivos somam ${formatBytes(total)}; o limite por download é ${formatBytes(DRIVE_ZIP_MAX_BYTES)}. Escolha menos arquivos.`);
-    return zipResponse(`documentos-${dateKey(new Date())}.zip`, files, await placeNames(scope, files));
+    return await zipResponse(`documentos-${dateKey(new Date())}.zip`, files, await placeNames(scope, files));
   } catch (error) {
-    console.error("[driveinter] não foi possível montar o .zip", error);
-    return driveError(request, 500, "Não foi possível montar o arquivo. Tente de novo.");
+    return deliveryFailed(request, error, "Não foi possível montar o arquivo. Tente de novo.");
   }
 }

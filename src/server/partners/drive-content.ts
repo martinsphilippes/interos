@@ -85,9 +85,21 @@ export async function removeContent(file: DriveFile): Promise<void> {
 // Respostas
 // ---------------------------------------------------------------------------
 
-function streamOf(source: AsyncGenerator<Uint8Array>): ReadableStream<Uint8Array> {
+/**
+ * Responde só depois de ler os `ahead` primeiros pedaços: se o conteúdo não abre, quem chamou ainda pode mostrar uma
+ * mensagem, em vez de um download cortado no começo.
+ */
+async function streamOf(source: AsyncGenerator<Uint8Array>, ahead: number): Promise<ReadableStream<Uint8Array>> {
+  const ready: Uint8Array[] = [];
+  for (let n = 0; n < ahead; n++) {
+    const { done, value } = await source.next();
+    if (done) break;
+    ready.push(value);
+  }
   return new ReadableStream<Uint8Array>({
     async pull(controller) {
+      const first = ready.shift();
+      if (first) return controller.enqueue(first);
       const { done, value } = await source.next();
       if (done) controller.close();
       else controller.enqueue(value);
@@ -99,10 +111,11 @@ function streamOf(source: AsyncGenerator<Uint8Array>): ReadableStream<Uint8Array
 }
 
 /** O arquivo, para abrir no navegador ou baixar. */
-export const fileResponse = (file: DriveFile, download: boolean, headers: Record<string, string> = {}): Response => new Response(streamOf(contentOf(file)), { headers: { ...storedFileHeaders(file, download), ...headers } });
+export const fileResponse = async (file: DriveFile, download: boolean): Promise<Response> => new Response(await streamOf(contentOf(file), 1), { headers: storedFileHeaders(file, download) });
 
 /** Vários arquivos num .zip. `folderOf` diz a pasta de cada um dentro dele ("" = na raiz). */
-export function zipResponse(name: string, files: readonly DriveFile[], folderOf: (file: DriveFile) => string[], headers: Record<string, string> = {}): Response {
+export async function zipResponse(name: string, files: readonly DriveFile[], folderOf: (file: DriveFile) => string[]): Promise<Response> {
+  if (files.some((f) => f.storage === "objetos")) objects();
   const taken = new Map<string, Set<string>>();
   const entries = files.map((file): ZipEntry => {
     // O Windows não abre pasta com ponto no fim ("Padaria Central Ltda."), e a barra criaria outra pasta.
@@ -113,5 +126,6 @@ export function zipResponse(name: string, files: readonly DriveFile[], folderOf:
     if (file.crc32 === undefined) throw new BusinessError("O envio de um dos arquivos ainda não terminou.");
     return { path: [...folder, unique].join("/"), size: file.size, crc32: file.crc32, modifiedAt: file.completedAt ?? file.createdAt, content: () => contentOf(file) };
   });
-  return new Response(streamOf(zipChunks(entries)), { headers: { ...storedFileHeaders({ name, mimeType: "application/zip", size: zipSize(entries) }, true), ...headers } });
+  // Dois pedaços: o cabeçalho do primeiro arquivo e o começo do conteúdo dele.
+  return new Response(await streamOf(zipChunks(entries), 2), { headers: storedFileHeaders({ name, mimeType: "application/zip", size: zipSize(entries) }, true) });
 }
