@@ -126,6 +126,38 @@ export const CONTADOR = {
       scope: null,
     },
     {
+      key: "contador.relatorios",
+      module: "contador",
+      label: "Relatórios",
+      description:
+        "Relatórios por e-mail (seção 8.3): o resumo do dia, o da semana e o fechamento do mês, com a prévia de como chegam, os últimos envios e quem recebe. Cada pessoa liga os próprios; o responsável define os de todos. O conteúdo segue as permissões de quem recebe (o operador recebe as próprias tarefas).",
+      routes: ["/portal-contador/relatorios"],
+      submodule: "escritorio",
+      portalNav: { group: "trabalho", order: 3, icon: "MailCheck" },
+      rule: "all",
+      sections: [{ key: "contador.relatorios.equipe.ver", label: "Quem recebe no escritório, com os envios de todos", rule: { partnerRole: "responsavel" } }],
+      actions: [
+        {
+          key: "contador.relatorios.receber",
+          label: "Ligar ou desligar os próprios relatórios e pedir um na hora",
+          verb: "receber",
+          // Só a preferência da própria pessoa e um e-mail para ela mesma: não muda dado do escritório.
+          rule: "all",
+          mutation: false,
+          guards: ["src/server/accountant-portal/report-actions.ts#setMyReportAction", "src/server/accountant-portal/report-actions.ts#sendMyReportAction"],
+        },
+        {
+          key: "contador.relatorios.configurar",
+          label: "Definir quem do escritório recebe cada relatório",
+          verb: "configurar",
+          rule: { partnerRole: "responsavel" },
+          mutation: true,
+          guards: ["src/server/accountant-portal/report-actions.ts#setPersonReportAction"],
+        },
+      ],
+      scope: null,
+    },
+    {
       key: "contador.clientes",
       module: "contador",
       label: "Clientes",

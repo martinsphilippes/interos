@@ -36,11 +36,61 @@ export interface EmailAttachment {
   content: Uint8Array;
 }
 
+export interface EmailMessage {
+  to: string;
+  subject: string;
+  text: string;
+  /** Versão formatada; `text` continua obrigatório (leitores sem HTML e filtros de spam). */
+  html?: string;
+}
+
+/** Remetente, destinatário e conteúdo no formato do Resend. */
+const emailBody = (from: string, m: EmailMessage) => ({ from, to: [m.to], subject: m.subject, text: m.text, ...(m.html ? { html: m.html } : {}) });
+
+const BATCH_SIZE = 100;
+const RETRY_AFTER_MS = 1_500;
+
+/**
+ * Vários e-mails sem anexo, até 100 por chamada (a cota do Resend é por chamada, não por e-mail). Devolve um resultado
+ * por mensagem, na mesma ordem. O lote é tudo ou nada: se o Resend recusar o conteúdo (um endereço inválido, por
+ * exemplo), envia um a um para os outros não ficarem sem o e-mail. Falha passageira tenta mais uma vez com a mesma chave
+ * de idempotência, sem risco de sair em dobro. São relatórios: vão sem o reply-to da Central (ver `internal` em
+ * `sendEmail`), e a resposta não leva o conteúdo citado para lá.
+ */
+export async function sendEmails(messages: readonly EmailMessage[]): Promise<ProviderResult[]> {
+  const key = process.env.RESEND_API_KEY;
+  const from = process.env.EMAIL_FROM;
+  if (!key || !from) return messages.map(() => ({ ok: false, error: "E-mail não configurado" }));
+  const out: ProviderResult[] = [];
+  for (let i = 0; i < messages.length; i += BATCH_SIZE) {
+    const part = messages.slice(i, i + BATCH_SIZE);
+    const headers = { authorization: `Bearer ${key}`, "idempotency-key": crypto.randomUUID() };
+    const body = part.map((m) => emailBody(from, m));
+    const attempt = () => post("https://api.resend.com/emails/batch", headers, body).catch(() => ({ status: 0, json: null }));
+    let { status, json } = await attempt();
+    if (status === 0 || status === 429 || status >= 500) {
+      await new Promise((resolve) => setTimeout(resolve, RETRY_AFTER_MS));
+      ({ status, json } = await attempt());
+    }
+    const ids = (json as { data?: { id?: string }[] } | null)?.data;
+    if (status >= 200 && status < 300 && Array.isArray(ids)) {
+      out.push(...part.map((_, n): ProviderResult => (ids[n]?.id ? { ok: true, externalId: ids[n].id } : { ok: false, error: "O provedor de e-mail não confirmou o envio" })));
+    } else if ((status === 400 || status === 422) && part.length > 1) {
+      for (const m of part) out.push(await sendEmail({ ...m, internal: true }));
+    } else {
+      const message = (json as { message?: string } | null)?.message;
+      console.error(`[email] Resend recusou um lote de ${part.length}: HTTP ${status} ${message ?? "sem detalhe"}`);
+      out.push(...part.map((): ProviderResult => ({ ok: false, error: message ?? (status ? `HTTP ${status}` : "Falha de rede ao chamar o provedor de e-mail") })));
+    }
+  }
+  return out;
+}
+
 /**
  * Envio pelo Resend. `internal`: e-mail para a equipe (relatórios) — sem o reply-to da Central, para a resposta não virar
  * conversa de cliente.
  */
-export async function sendEmail(input: { to: string; subject: string; text: string; inReplyTo?: string; attachments?: EmailAttachment[]; internal?: boolean }): Promise<ProviderResult> {
+export async function sendEmail(input: EmailMessage & { inReplyTo?: string; attachments?: EmailAttachment[]; internal?: boolean }): Promise<ProviderResult> {
   const key = process.env.RESEND_API_KEY;
   const from = process.env.EMAIL_FROM;
   if (!key || !from) return { ok: false, error: "E-mail não configurado" };
@@ -52,7 +102,7 @@ export async function sendEmail(input: { to: string; subject: string; text: stri
     const { status, json } = await post(
       "https://api.resend.com/emails",
       { authorization: `Bearer ${key}` },
-      { from, to: [input.to], subject: input.subject, text: input.text, ...(replyTo ? { reply_to: replyTo } : {}), ...(headers ? { headers } : {}), ...(attachments?.length ? { attachments } : {}) },
+      { ...emailBody(from, input), ...(replyTo ? { reply_to: replyTo } : {}), ...(headers ? { headers } : {}), ...(attachments?.length ? { attachments } : {}) },
     );
     const id = (json as { id?: string } | null)?.id;
     if (status >= 200 && status < 300 && id) return { ok: true, externalId: id };

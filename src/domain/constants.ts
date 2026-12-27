@@ -561,6 +561,7 @@ export const EVENT_TYPES = [
   "partner.request_rejected",
   "partner.office_clients_changed",
   "partner.routines_changed",
+  "partner.reports_changed",
 ] as const;
 export type EventType = (typeof EVENT_TYPES)[number];
 

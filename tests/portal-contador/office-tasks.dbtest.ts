@@ -207,6 +207,13 @@ describe("TaskInter no banco", () => {
     expect(await noticesOf(A)).toHaveLength(0);
   });
 
+  it("com vários escritórios ao mesmo tempo, o resumo soma os avisos de todos", async () => {
+    for (const id of [A, B]) await createTask(id, { title: "Atrasada", department: "outro", dueDate: "2027-01-14", steps: [], assigneeId: ANA }, ACTOR, NOW);
+    const { notices } = await sweepOfficeTasks(new Date("2027-01-15T12:00:00Z"), { officeIds: [A, B] });
+    expect(notices).toBeGreaterThanOrEqual(2);
+    expect(notices).toBe((await noticesOf(A)).length + (await noticesOf(B)).length);
+  });
+
   it("a varredura diária tem tempo próprio: roda mesmo se as do banco gastaram o prazo comum", async () => {
     const { data } = await SWEEPS.tarefas_escritorios(new Date("2027-01-19T12:00:00Z"), { deadline: Date.now() - 1 });
     expect(data).toMatchObject({ pending: 0, failed: 0 });

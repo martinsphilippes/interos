@@ -41,6 +41,7 @@ import { docdb, type Transaction } from "../docdb";
 import { ORG_ID, col, create, getById, list, newId, orgQuery, remove, stripUndefined, txGetOwn, txList, type WhereClause } from "../db";
 import { BusinessError } from "../auth/error-classes";
 import { emitEvent } from "../events";
+import { eachOffice, type OfficeRun } from "./each-office";
 import { noticeRecipients } from "./notices";
 import { activeOfficePerson } from "./office-people";
 import type { PartnerActor } from "./service";
@@ -344,38 +345,24 @@ export async function changeTasks(officeId: string, ids: readonly string[], chan
 // Varredura diária
 // ---------------------------------------------------------------------------
 
-export interface TaskSweepResult extends TaskSync {
-  offices: number;
+export interface TaskSweepResult extends TaskSync, OfficeRun {
   notices: number;
-  failed: number;
-  /** Escritórios que ficaram para a próxima rodada (o tempo acabou). */
-  pending: number;
 }
 
-/** Gera as tarefas e avisa as pessoas, escritório por escritório. A falha de um não para os outros. */
+/** Gera as tarefas e avisa as pessoas, escritório por escritório. */
 export async function sweepOfficeTasks(now: Date = new Date(), options: { deadline?: number; officeIds?: readonly string[] } = {}): Promise<TaskSweepResult> {
   const offices = (await list<PartnerOffice>(COLLECTIONS.partnerOffices, { where: [["status", "==", "ativo"]] })).filter((o) => moduleOn(o) && (!options.officeIds || options.officeIds.includes(o.id)));
-  // Começa cada dia por um escritório diferente: se o tempo acabar, não são sempre os mesmos que esperam.
-  const start = offices.length ? Math.floor(now.getTime() / 86_400_000) % offices.length : 0;
-  const out: TaskSweepResult = { offices: 0, notices: 0, failed: 0, pending: 0, ...NOTHING };
-  for (const office of [...offices.slice(start), ...offices.slice(0, start)]) {
-    if (options.deadline && Date.now() >= options.deadline) {
-      out.pending++;
-      continue;
-    }
-    try {
-      const r = await syncOfficeTasks(office.id, now);
-      out.created += r.created;
-      out.updated += r.updated;
-      out.removed += r.removed;
-      out.notices += await noticeDay(office, now);
-      out.offices++;
-    } catch (error) {
-      console.error(`[taskinter] tarefas do escritório ${office.id} falharam`, error);
-      out.failed++;
-    }
-  }
-  return out;
+  const total = { notices: 0, ...NOTHING };
+  const run = await eachOffice("taskinter", offices, now, options.deadline, async (office) => {
+    const r = await syncOfficeTasks(office.id, now);
+    const notices = await noticeDay(office, now);
+    // Somar só depois de esperar: outros escritórios somam ao mesmo tempo.
+    total.created += r.created;
+    total.updated += r.updated;
+    total.removed += r.removed;
+    total.notices += notices;
+  });
+  return { ...run, ...total };
 }
 
 /**

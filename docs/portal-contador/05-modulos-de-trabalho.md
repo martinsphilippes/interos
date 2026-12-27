@@ -20,9 +20,9 @@ Marcas: [CONFERIR] = informação de terceiro a confirmar antes de contratar ou 
 | --- | --- | --- | --- | --- |
 | 1 | Meus clientes + importação | Base do escritório, planilha com revisão, indicar | nada | entregue (8.1) |
 | 2 | TaskInter | Rotinas prontas, tarefas por competência, prazo, responsável e equipe | nada | entregue (8.2); nasce desligado |
-| 3 | DriveInter | Pastas por cliente, envio, lixeira, compartilhamento | política de cota e retenção | a especificar |
-| 4 | Relatórios por e-mail | Resumo semanal ou mensal do escritório | domínio de e-mail validado (Resend) | próximo (usa os dados do TaskInter) |
-| 5 | AppInter | Portal do cliente final com a marca do escritório | começa como app web instalável; lojas exigem contas Apple e Google | depende de 3 |
+| 3 | Relatórios por e-mail | Resumo do dia, da semana e fechamento do mês, conforme a função de cada pessoa | `RESEND_API_KEY` e `EMAIL_FROM` com domínio validado | entregue (8.3); ninguém recebe até ligar |
+| 4 | DriveInter | Pastas por cliente, envio, lixeira, compartilhamento | política de cota e retenção | próximo |
+| 5 | AppInter | Portal do cliente final com a marca do escritório | começa como app web instalável; lojas exigem contas Apple e Google | depende do DriveInter |
 | 6 | ConnectInter | WhatsApp do escritório: filas, histórico, envio em lote | número oficial na Meta por escritório e custo por mensagem | decisão X3 |
 | 7 | XMLInter | Captura e organização de NF-e, NFS-e, CT-e | certificado A1 do cliente; autorização dele; para quem usa o ERP, rotas P2 a P4 | decisão X2 |
 | 8 | MonitorInter | Situação fiscal, certidões, DAS, DCTFWeb, parcelamentos | contrato Serpro Integra Contador e procuração eletrônica do cliente | decisão X1 |
@@ -116,7 +116,7 @@ Marcas: [CONFERIR] = informação de terceiro a confirmar antes de contratar ou 
 10. **Automações.** Tarefas geradas ao salvar rotina, cliente, etiqueta ou responsável e na varredura diária
     `tarefas_escritorios`, que também avisa cada pessoa, em dia útil, do que vence hoje e do que atrasou: um aviso só, com
     a situação do dia, que some quando não há mais nada.
-11. **Relatórios.** O resumo periódico por e-mail é o módulo seguinte e usa estes dados.
+11. **Relatórios.** Os e-mails do dia, da semana e do mês (8.3) usam estes dados.
 12. **Dashboards.** Cartões do mês, calendário, quadro da equipe e o cartão da Visão geral.
 13. **Indicadores.** Atrasadas, vencem hoje, próximos 7 dias, em aberto, concluídas e pontualidade, por pessoa e no
     total. Pontualidade: concluídas no prazo sobre as concluídas e as atrasadas em aberto; quem deixa atrasar também cai.
@@ -145,3 +145,47 @@ regra mudar; a data da conferência aparece na tela (`STARTERS_CHECKED_AT`).
 | FGTS Digital | dia 20, antecipa | [Ministério do Trabalho](https://www.gov.br/trabalho-e-emprego/pt-br/servicos/empregador/fgtsdigital/perguntas-frequentes) |
 | ECD | último dia útil de junho | [Receita Federal](https://www.gov.br/receitafederal/pt-br/acesso-a-informacao/perguntas-frequentes/sped/ecd/ecd/qual-e-o-prazo-para) |
 | ECF | último dia útil de julho | [Receita Federal](https://www.gov.br/receitafederal/pt-br/acesso-a-informacao/perguntas-frequentes/sped/ecf/ecf/qual-e-a-data-limite-regular) |
+
+## 8.3 Relatórios por e-mail (base do portal)
+
+1. **Problema.** Quem coordena só descobre o atraso quando abre o portal, e quem executa começa o dia sem saber a
+   ordem. A HubStrom vende o relatório semanal no plano intermediário e o diário só no mais caro.
+2. **Objetivo.** A situação do escritório chega antes de a pessoa procurar, com o que ela pode fazer a respeito. Meta de
+   adoção: ligar em um clique; ler em menos de um minuto.
+3. **Requisitos.** Três relatórios, cada um com um interruptor: **do dia** (todo dia útil), **da semana** (primeiro dia
+   útil da semana) e **fechamento do mês** (primeiro dia útil do mês). Prévia do próprio e-mail na tela, com os dados de
+   agora; "Enviar para mim agora"; quem do escritório recebe cada um; últimos envios.
+4. **Regras.**
+   - Nasce desligado para todos: ninguém recebe e-mail que não pediu. Cada pessoa liga os próprios; o responsável liga e
+     desliga os de todos.
+   - O conteúdo segue as permissões da pessoa nas telas: o operador recebe só as próprias tarefas; a consulta, os
+     números do escritório sem a equipe e sem comissões; o responsável, tudo.
+   - **Do dia**: atrasadas e o que vence até a véspera do próximo envio (o de sexta cobre o fim de semana e o feriado).
+     **Da semana**: o mesmo até domingo, a pontualidade da semana passada, a carga de cada pessoa, certificados para
+     renovar, licenças que pedem atenção e comissões. **Do mês**: pontualidade, equipe, clientes e rotinas que mais
+     atrasaram no mês fechado, e o que segue atrasado.
+   - Sem nada a informar, o e-mail não sai. No dia do semanal, o do dia não vai: o da semana já traz tudo.
+   - A mesma obrigação de muitos clientes é uma linha ("DAS 11/2026, 118 clientes"). Listas têm 5 ou 10 linhas e um
+     link para a tela com o resto.
+   - Um envio por pessoa e período. O que falhou tenta de novo nos dias úteis seguintes, até três vezes: dois dias de
+     folga no da semana, quatro no do mês, nenhum no do dia.
+5. **Casos especiais.** Semana que começa em feriado (sai no primeiro dia útil dela); duas varreduras ao mesmo tempo;
+   servidor que cai no meio do envio (volta depois de uma hora); endereço recusado (os outros saem mesmo assim); pessoa
+   desligada, desativada ou só convidada; escritório suspenso; módulo desligado depois (o assunto some do e-mail); e-mail
+   da Intercert não ligado (as escolhas ficam salvas e a tela avisa).
+6. **Fluxo.** Visão geral, "Receber relatórios por e-mail" (some para quem já recebe) → ligar → conferir a prévia.
+7. **Papéis.** Todos ligam os próprios e pedem um na hora; só o responsável vê e muda os dos outros.
+8. **Banco.** `partner_report_subscriptions` (migration `20261227020000_portal_contador_relatorios.sql`), um documento
+   por escritório, pessoa e relatório, com os 12 últimos envios: só data e resultado.
+9. **APIs.** Resend, envio em lote (até 100 e-mails por chamada, com chave que impede repetição).
+10. **Automações.** Varredura diária `relatorios_escritorios`, às 6h, depois das tarefas, com tempo próprio.
+11. **Relatórios.** É o módulo. 12. **Dashboards.** A prévia usa a mesma leitura das telas: os números não divergem.
+13. **Indicadores.** Pontualidade, no prazo, com atraso, em aberto; envios, falhas e "nada a informar" por rodada, em
+    Automações.
+14. **Auditoria.** `partner.reports_changed` quando o responsável muda o de outra pessoa, com autor, relatório e situação.
+15. **Segurança.** O relatório traz clientes do escritório: vai só para o e-mail de quem tem vínculo ativo e não fica
+    gravado, nem na Central, que a equipe Intercert lê (a resposta ao e-mail também não vai para lá). A prévia abre
+    isolada, sem scripts; tudo o que o escritório digitou é escapado.
+16. **Melhorias futuras.** Parar pelo próprio e-mail, sem entrar no portal; escolher o departamento; resumo por WhatsApp
+    (ConnectInter); relatório para o cliente final (AppInter); comparação com o mês anterior; um lote para vários
+    escritórios quando passarem de 600.

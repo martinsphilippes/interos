@@ -24,6 +24,7 @@ import {
   type TaskSituation,
   type TaskStats,
 } from "@/domain/partners/office-tasks";
+import type { ReportPeriod } from "@/domain/partners/office-reports";
 import { ROUTINE_STARTERS } from "@/domain/partners/routine-starters";
 import { listOfficePeople, listOwn, type PortalScope } from "./scope";
 
@@ -46,7 +47,8 @@ export interface TaskModel {
   steps: string[];
 }
 
-const people = async (scope: PortalScope): Promise<TaskPerson[]> =>
+/** Pessoas com acesso ativo ao escritório, em ordem de nome. */
+export const activePeople = async (scope: PortalScope): Promise<TaskPerson[]> =>
   (await listOfficePeople(scope, ["ativo"])).map(({ person }) => ({ id: person.id, name: person.name })).sort((a, b) => a.name.localeCompare(b.name, "pt-BR"));
 const byName = <T extends { name: string }>(rows: T[]) => rows.sort((a, b) => a.name.localeCompare(b.name, "pt-BR"));
 
@@ -108,7 +110,7 @@ export async function getTaskBoard(scope: PortalScope, query: TaskBoardQuery, no
     monthTasks(scope, query.month, today),
     listOwn<OfficeClient>(COLLECTIONS.partnerOfficeClients, scope),
     listOwn<OfficeRoutine>(COLLECTIONS.partnerRoutines, scope),
-    people(scope),
+    activePeople(scope),
   ]);
   const inMonth = rowsOf(tasks, new Map(clients.map((c) => [c.id, c.tradeName])), new Set(team.map((p) => p.id)));
   const filtered = filterTasks(inMonth, query);
@@ -147,6 +149,27 @@ export async function getTaskSummary(scope: PortalScope, now: Date = new Date())
   return { office: taskStats(rows, today), mine: taskStats(filterTasks(rows, { who: me }), today) };
 }
 
+/** Meses de aaaa-mm-dd a aaaa-mm-dd. */
+function monthsBetween(from: string, to: string): string[] {
+  const out = [monthOf(from)];
+  while (out[out.length - 1] < monthOf(to)) out.push(addMonths(out[out.length - 1], 1));
+  return out;
+}
+
+/** Tarefas dos relatórios por e-mail: as abertas que vencem até o fim do período e as que venciam no período fechado. */
+export async function getReportTasks(scope: PortalScope, periods: readonly ReportPeriod[], team: readonly TaskPerson[]): Promise<TaskRow[]> {
+  const last = monthOf(periods.map((p) => p.ahead.to).sort().at(-1)!);
+  // As já geradas para os meses seguintes (até três) não saem do banco.
+  const later = [1, 2, 3].map((n): ["dueMonth", "!=", string] => ["dueMonth", "!=", addMonths(last, n)]);
+  const closed = [...new Set(periods.flatMap((p) => (p.back ? monthsBetween(p.back.from, p.back.to) : [])))];
+  const [open, past, clients] = await Promise.all([
+    listOwn<OfficeTask>(COLLECTIONS.partnerTasks, scope, [["open", "==", true], ...later]),
+    closed.length ? listOwn<OfficeTask>(COLLECTIONS.partnerTasks, scope, [["open", "==", false], ["dueMonth", "in", closed]]) : [],
+    listOwn<OfficeClient>(COLLECTIONS.partnerOfficeClients, scope),
+  ]);
+  return rowsOf([...open, ...past], new Map(clients.map((c) => [c.id, c.tradeName])), new Set(team.map((p) => p.id)));
+}
+
 /** Cliente nas telas de rotina: o que decide quem entra e quem recebe. */
 export interface RoutineClient extends TaskClient {
   status: OfficeClient["status"];
@@ -172,7 +195,7 @@ export interface RoutineSettings {
 
 export async function getRoutineSettings(scope: PortalScope, now: Date = new Date()): Promise<RoutineSettings> {
   const today = dateKey(now);
-  const [routines, clients, team] = await Promise.all([listOwn<OfficeRoutine>(COLLECTIONS.partnerRoutines, scope), listOwn<OfficeClient>(COLLECTIONS.partnerOfficeClients, scope), people(scope)]);
+  const [routines, clients, team] = await Promise.all([listOwn<OfficeRoutine>(COLLECTIONS.partnerRoutines, scope), listOwn<OfficeClient>(COLLECTIONS.partnerOfficeClients, scope), activePeople(scope)]);
   const have = new Set(routines.map((r) => r.starterKey));
   return {
     today,

@@ -26,5 +26,5 @@ Licenças entregue (`03`, seção 7.3), Comissões entregue (`03`, seção 7.4: 
 comissões") e Avisos do portal (`03`, seção 7.5, D-A5). Certificados (D1): no Interos (`03`, seção 7.6) e pelo
 portal, com a venda pelo escritório e a comissão dele (`03`, seção 7.7), e os avisos de emissão, cancelamento e
 validade (`03`, seção 7.8). Venda de módulos do ERP pelo escritório: `03`, seção 7.9. Decisões da segunda rodada de
-01/12/2026 em `03`, seção 4.1. Módulos de trabalho do contador (`05`): Meus clientes com importação (8.1) e TaskInter
-(8.2) entregues; os demais, com a ordem e o que trava cada um, na tabela do `05`.
+01/12/2026 em `03`, seção 4.1. Módulos de trabalho do contador (`05`): Meus clientes com importação (8.1), TaskInter
+(8.2) e Relatórios por e-mail (8.3) entregues; os demais, com a ordem e o que trava cada um, na tabela do `05`.

@@ -200,6 +200,8 @@ export const COLLECTIONS = {
   partnerRoutines: "partner_routines",
   /** Portal do Contador, TaskInter: tarefas do escritório (id `<rotina>__<documento>__<competência>`; avulsa: aleatório). */
   partnerTasks: "partner_tasks",
+  /** Portal do Contador: relatórios por e-mail de cada pessoa (id `<escritório>__<pessoa>__<relatório>`), com os últimos envios. */
+  partnerReportSubscriptions: "partner_report_subscriptions",
   /** Certificados digitais (D1): pedidos vendidos em venda simples e a fila da certificação (emissão e validade). */
   certificateOrders: "certificate_orders",
   /** Integração bancária (docs/integracao-bradesco.md): certificado cifrado e chave Pix, um documento por banco e ambiente. */

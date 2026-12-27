@@ -82,6 +82,7 @@ export const SWEEP_KEYS = [
   "arquivos_pendentes",
   "avisos_portal",
   "tarefas_escritorios",
+  "relatorios_escritorios",
 ] as const;
 export type SweepKey = (typeof SWEEP_KEYS)[number];
 
@@ -168,6 +169,11 @@ export const SWEEP_DEFINITIONS: Record<SweepKey, { label: string; description: s
   tarefas_escritorios: {
     label: "Tarefas do Portal do Contador (TaskInter)",
     description: "Gera as tarefas das rotinas de cada escritório com o módulo ligado (sem repetir e sem criar tarefa já vencida), acompanha as mudanças de rotina, cliente e equipe e, em dia útil, avisa cada pessoa do que venceu e do que vence hoje (um aviso só, sempre com a situação do dia).",
+    schedule: "diaria",
+  },
+  relatorios_escritorios: {
+    label: "Relatórios do Portal do Contador",
+    description: "Envia por e-mail, a quem ligou no portal, o resumo do dia (dia útil), o da semana (primeiro dia útil da semana) e o fechamento do mês (primeiro dia útil do mês), cada pessoa com o que a função dela vê. Um envio por pessoa e período; o que falhou tenta de novo nos dias úteis seguintes. Roda depois das tarefas, para já contar as de hoje. Sem e-mail conectado, nada sai.",
     schedule: "diaria",
   },
 };

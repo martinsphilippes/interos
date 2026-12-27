@@ -7,6 +7,8 @@
  * entra (a sessão de parceiro em produção exige login verificado, e só o convite da Intercert cria esse login).
  */
 import { COLLECTIONS, type Billing, type Client } from "../../src/domain/types";
+import { addDays } from "../../src/domain/partners/bank-calendar";
+import { nextSendDay, reportPeriod, reportSubscriptionId, type ReportKind } from "../../src/domain/partners/office-reports";
 import { clientLinkId, membershipId, type PartnerLinkCategory, type PartnerRole } from "../../src/domain/partners/types";
 import { officeClientId, type OfficeClient, type OfficeClientData } from "../../src/domain/partners/office-clients";
 import { ERP_PACKAGES, packageUnits } from "../../src/domain/erp/packages";
@@ -158,6 +160,24 @@ export async function seedPartners(ctx: SeedContext): Promise<void> {
     return { ...doc, id, organizationId: "", updatedAt: doc.createdAt };
   });
   seedOfficeTasks(ctx, SEED_PARTNER_OFFICES.alfa, ownClients);
+
+  // Relatórios por e-mail (seção 8.3): Ana recebe o da semana e o do mês; Bruno, o do dia; Carla ainda não ligou nenhum.
+  const reports: [person: string, kind: ReportKind][] = [["pu_demo_ana", "semana"], ["pu_demo_ana", "mes"], ["pu_demo_bruno", "dia"]];
+  for (const [partnerUserId, kind] of reports) {
+    // O último envio antes de hoje: a data em que o período teria saído.
+    const today = dateKey(new Date());
+    let sentOn = "";
+    for (let day = nextSendDay(kind, [], addDays(today, -62)); day < today; day = nextSendDay(kind, [{ kind, sends: [{ period: reportPeriod(kind, day).key, at: day, status: "enviado", attempts: 1 }] }], day)) sentOn = day;
+    store.add(COLLECTIONS.partnerReportSubscriptions, reportSubscriptionId(SEED_PARTNER_OFFICES.alfa, partnerUserId, kind), {
+      officeId: SEED_PARTNER_OFFICES.alfa,
+      partnerUserId,
+      kind,
+      active: true,
+      sends: [{ period: reportPeriod(kind, sentOn).key, at: `${sentOn}T09:01:00.000Z`, status: "enviado", attempts: 1 }],
+      createdAt: daysAgo(35),
+      updatedBy: partnerUserId,
+    });
+  }
 
   // Pedidos à Intercert: um cadastro de cliente aguardando decisão e uma correção já aprovada.
   store.add(COLLECTIONS.partnerRequests, "partner_request_alfa_cadastro", {

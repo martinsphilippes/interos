@@ -1,11 +1,13 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { MailCheck } from "lucide-react";
 import { canPortal, requirePortalScreen } from "@/server/auth/partner-session";
 import { getOfficeOverview } from "@/server/accountant-portal/overview";
 import { getOfficeLicenses } from "@/server/accountant-portal/licenses";
 import { getOfficeCommissions } from "@/server/accountant-portal/commissions";
 import { getOfficeCertificates } from "@/server/accountant-portal/certificates";
 import { getOfficeSales } from "@/server/accountant-portal/sales";
+import { shouldInviteToReports } from "@/server/accountant-portal/reports";
 import { getTaskSummary } from "@/server/accountant-portal/tasks";
 import { LICENSE_SITUATIONS, LICENSE_SITUATION_LABELS } from "@/domain/partners/licenses";
 import { CERTIFICATE_SITUATION_LABELS } from "@/domain/certificates";
@@ -47,10 +49,23 @@ export default async function PortalContadorHome({ searchParams }: { searchParam
   // Mesmo recorte da tela Tarefas no mês corrente: quem executa vê as suas; os outros, as do escritório.
   const tasks = canPortal(ctx, "contador.tarefas.ver") ? await getTaskSummary(scopeOf(ctx)) : null;
   const ownTasks = ctx.role === "operador";
+  const inviteReports = canPortal(ctx, "contador.relatorios.receber") && (await shouldInviteToReports(ctx));
 
   return (
     <PageContainer>
-      <PageHeader title="Visão geral" description={`Olá, ${ctx.user.name.split(" ")[0]}. Este é o portal do escritório ${ctx.office.name}.`} />
+      <PageHeader
+        title="Visão geral"
+        description={`Olá, ${ctx.user.name.split(" ")[0]}. Este é o portal do escritório ${ctx.office.name}.`}
+        actions={
+          inviteReports ? (
+            <Button asChild variant="outline">
+              <Link href="/portal-contador/relatorios">
+                <MailCheck /> Receber relatórios por e-mail
+              </Link>
+            </Button>
+          ) : undefined
+        }
+      />
 
       {denied ? (
         <div role="alert" className="mb-6 rounded-lg border border-warning bg-warning-soft px-4 py-3 text-sm text-warning-fg">

@@ -604,6 +604,19 @@ async function tarefasEscritorios(now: Date, ctx?: SweepContext): Promise<SweepO
   };
 }
 
+// ---------------------------------------------------------------------------
+// Portal do Contador: relatórios por e-mail (seção 8.3)
+// ---------------------------------------------------------------------------
+
+async function relatoriosEscritorios(now: Date, ctx?: SweepContext): Promise<SweepOutcome> {
+  const { sweepReports } = await import("@/server/partners/reports");
+  const r = await sweepReports(now, { deadline: officeDeadline(ctx) });
+  return {
+    summary: r.emailOff ? "E-mail não conectado: nenhum relatório enviado" : `${r.sent} relatório(s) enviado(s) em ${r.offices} escritório(s)${r.empty ? ` · ${r.empty} sem nada a informar` : ""}${r.refused ? ` · ${r.refused} não saiu(ram)` : ""}${r.failed ? ` · ${r.failed} escritório(s) com falha` : ""}${r.pending ? ` · ${r.pending} escritório(s) para a próxima rodada` : ""}`,
+    data: { ...r },
+  };
+}
+
 export const SWEEPS: Record<SweepKey, SweepFn> = {
   sla_alerts: slaAlerts,
   followup_vendas: followupVendas,
@@ -629,6 +642,7 @@ export const SWEEPS: Record<SweepKey, SweepFn> = {
   arquivos_pendentes: arquivosPendentes,
   avisos_portal: avisosPortal,
   tarefas_escritorios: tarefasEscritorios,
+  relatorios_escritorios: relatoriosEscritorios,
 };
 
 /** Campos antigos (dos módulos) que também contam como "última execução" da varredura. */
