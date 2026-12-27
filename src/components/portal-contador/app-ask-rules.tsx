@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { Pause, Pencil, Play, Plus, Repeat, Trash2 } from "lucide-react";
-import { ASK_RECURRENCES, ASK_STARTERS, MAX_ASK_NOTE, MAX_ASK_TITLE, askRuleProblem, emptyAskRule, type AskRecurrence, type AskRuleInput } from "@/domain/partners/client-app-asks";
+import { ASK_RECURRENCES, ASK_STARTERS, MAX_ASK_NOTE, MAX_ASK_TITLE, askRuleProblem, askShowsOn, emptyAskRule, type AskRecurrence, type AskRuleInput } from "@/domain/partners/client-app-asks";
 import { isReachable } from "@/domain/partners/client-app-office";
 import type { FolderOption } from "@/domain/partners/office-drive";
 import { ROUTINE_RECURRENCE_LABELS, audienceLabel, audienceOf, brDate, competenceLabel, dueLabel, nextOccurrences } from "@/domain/partners/office-tasks";
@@ -172,7 +172,7 @@ function AskRuleForm({ officeId, today, rule, data, folders, save, onClose }: { 
   const problem = askRuleProblem(r);
   const entering = audienceOf(r.audience, data.clients);
   const reached = entering.filter((c) => isReachable(c.access)).length;
-  const next = problem && !r.title.trim() ? [] : nextOccurrences({ recurrence: r.recurrence, due: r.due, goalDays: 0 }, today, 3);
+  const next = problem && !r.title.trim() ? [] : nextOccurrences({ recurrence: r.recurrence, due: r.due, goalDays: 0 }, today, 3).map((o) => ({ ...o, shows: askShowsOn(o, r.recurrence) }));
   return (
     <form
       className="flex min-h-0 flex-1 flex-col"
@@ -208,11 +208,11 @@ function AskRuleForm({ officeId, today, rule, data, folders, save, onClose }: { 
           </div>
           {next.length ? (
             <div className="rounded-lg border border-border bg-surface-muted px-3 py-2 text-sm" aria-live="polite">
-              <p className="font-medium text-foreground">Próximos prazos</p>
+              <p className="font-medium text-foreground">Próximos pedidos</p>
               <ul className="mt-1 text-muted">
                 {next.map((o) => (
                   <li key={o.competence}>
-                    {competenceLabel(o.competence)}: até <span className="text-foreground">{brDate(o.dueDate)}</span>
+                    {competenceLabel(o.competence)}: {rule?.active === false ? "" : `o cliente recebe ${o.shows > today ? `em ${brDate(o.shows)}` : "hoje"} e manda `}até <span className="text-foreground">{brDate(o.dueDate)}</span>
                   </li>
                 ))}
               </ul>

@@ -99,11 +99,12 @@ export function Note({ tone = "info", icon, children, className, role }: { tone?
 /** Erro de uma ação, junto do botão que falhou: o app não usa avisos que somem. */
 export const Problem = ({ message }: { message: string | null | undefined }) => (message ? <Note tone="danger" role="alert">{message}</Note> : null);
 
-export function Nothing({ icon, title, description, children }: { icon: React.ReactNode; title: string; description?: string; children?: React.ReactNode }) {
+/** `as="h1"`: quando é a tela inteira, e não um trecho vazio dela. */
+export function Nothing({ icon, title, description, as: Title = "p", children }: { icon: React.ReactNode; title: string; description?: string; as?: "p" | "h1"; children?: React.ReactNode }) {
   return (
     <Panel className="flex flex-col items-center gap-2 px-6 py-10 text-center">
       <span className="flex size-14 items-center justify-center rounded-full bg-brand-soft text-brand-fg [&_svg]:size-7">{icon}</span>
-      <p className="mt-1 text-lg font-semibold text-foreground">{title}</p>
+      <Title className="mt-1 text-lg font-semibold text-foreground">{title}</Title>
       {description ? <p className="max-w-sm text-base text-muted">{description}</p> : null}
       {children ? <div className="mt-3 flex flex-col gap-2">{children}</div> : null}
     </Panel>
