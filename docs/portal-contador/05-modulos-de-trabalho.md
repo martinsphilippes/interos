@@ -22,7 +22,7 @@ Marcas: [CONFERIR] = informação de terceiro a confirmar antes de contratar ou 
 | 2 | TaskInter | Rotinas prontas, tarefas por competência, prazo, responsável e equipe | nada | entregue (8.2); nasce desligado |
 | 3 | Relatórios por e-mail | Resumo do dia, da semana e fechamento do mês, conforme a função de cada pessoa | `RESEND_API_KEY` e `EMAIL_FROM` com domínio validado | entregue (8.3); ninguém recebe até ligar |
 | 4 | DriveInter | Arquivos por cliente, pasta e mês, de quem falta documento, link para o cliente, anexo na tarefa | armazenamento de arquivos (`FILES_S3_*`): sem ele, só espaço de teste | entregue (8.4); nasce desligado; decisão X7 |
-| 5 | AppInter | Portal do cliente final com a marca do escritório | começa como app web instalável; lojas exigem contas Apple e Google | próximo |
+| 5 | AppInter | App do cliente final com a marca do escritório: guias, pedidos de documento e solicitações | `RESEND_API_KEY` e `EMAIL_FROM` (código de entrada e avisos por e-mail); lojas Apple e Google exigem contas próprias | entregue (8.5); nasce desligado; decisão X8 |
 | 6 | ConnectInter | WhatsApp do escritório: filas, histórico, envio em lote | número oficial na Meta por escritório e custo por mensagem | decisão X3 |
 | 7 | XMLInter | Captura e organização de NF-e, NFS-e, CT-e | certificado A1 do cliente; autorização dele; para quem usa o ERP, rotas P2 a P4 | decisão X2 |
 | 8 | MonitorInter | Situação fiscal, certidões, DAS, DCTFWeb, parcelamentos | contrato Serpro Integra Contador e procuração eletrônica do cliente | decisão X1 |
@@ -57,6 +57,13 @@ Marcas: [CONFERIR] = informação de terceiro a confirmar antes de contratar ou 
   [backup do banco não inclui os arquivos](https://supabase.com/docs/guides/platform/backups). **Preciso:** criar o
   bucket e a chave (passo a passo no `.env.example`), decidir a cópia de segurança e o espaço de cada plano. A HubStrom
   oferece 128 GB e 512 GB nos planos dela ([site](https://hubstrom.com/planos), 27/12/2026).
+
+- **X8 AppInter nas lojas.** O app abre pelo link e se instala na tela do celular sem loja. Publicar na App Store e no
+  Google Play custa contas de desenvolvedor, revisão a cada versão e, com a marca de cada escritório, um app por
+  escritório. **Recomendação:** não publicar agora; medir quantos clientes instalam e, se fizer falta, publicar um app só,
+  "AppInter", que abre o do escritório. A HubStrom cobra R$ 300 por mês pela marca própria
+  ([site](https://hubstrom.com/planos), 27/12/2026); aqui ela já vem. **Preciso:** decidir se isso vira argumento de
+  venda ou cobrança.
 
 ## 8.1 Meus clientes e importação (submódulo `meus-clientes`)
 
@@ -260,6 +267,81 @@ regra mudar; a data da conferência aparece na tela (`STARTERS_CHECKED_AT`).
     permissão a cada pedido e o conteúdo (SHA-256) antes de publicar. O tipo do arquivo é definido pelo sistema, e nada
     do que é servido roda no navegador. O link é um segredo de 256 bits, sem cache nem indexação, e a resposta é a mesma
     para vencido, cancelado e inventado.
-16. **Melhorias futuras.** "Pedir documentos" com o cliente enviando pelo celular (AppInter); envio em massa das guias
-    (ConnectInter); antivírus; confirmar parte do CNPJ antes de abrir o link; concluir a tarefa ao anexar o comprovante;
+16. **Melhorias futuras.** Envio em massa das guias (ConnectInter); antivírus; confirmar parte do CNPJ antes de abrir o link; concluir a tarefa ao anexar o comprovante;
     ler o conteúdo do PDF quando o nome não disser nada; retenção por tipo de documento.
+
+## 8.5 AppInter (submódulo `app-cliente`)
+
+1. **Problema.** O cliente recebe guia, folha e cobrança de documento pelo WhatsApp, perde a mensagem e pede de novo. O
+   escritório cobra extrato e nota um a um, não sabe quem já mandou e não tem como provar que entregou a guia.
+2. **Objetivo.** Um app com o nome, a cor e a logo do escritório: o cliente vê o que pagar, manda o que falta e pergunta;
+   o escritório vê quem abriu, quem pagou e quem está devendo documento. Meta de adoção: do convite no WhatsApp à primeira
+   guia aberta em menos de um minuto, sem senha e sem loja de aplicativos.
+3. **Requisitos.**
+   - **Cliente** (`/app/<escritório>`): **Início** com o que pede atenção (documentos pedidos, guias por vencimento,
+     novidades e respostas); **Documentos** com busca, filtro e o código da guia pronto para copiar; **Enviar**, por foto,
+     PDF ou planilha, com várias fotos virando um PDF só; **Solicitações**, com a conversa e os anexos; **Conta**, com os
+     avisos do aparelho e a saída.
+   - **Escritório** (`/portal-contador/app`): **Pedidos** do mês por situação, com pedir a vários de uma vez, cobrar pelo
+     WhatsApp com a mensagem pronta, devolver com o motivo e dispensar; **Documentos** recebidos, ainda não vistos e guias
+     a pagar; **Solicitações** com quem cuida, resposta, anexo e "Criar tarefa"; **Quem usa**, com convite um a um ou em
+     lote; **Ajustes** com a marca e os pedidos que se repetem (seis prontos).
+   - **Ver como o cliente**: abre o app dele por 30 minutos, só para olhar.
+   - **Nas outras telas**: pôr no app direto do DriveInter e da tarefa do TaskInter, com vencimento, valor e código lidos do
+     próprio PDF; quem já usa o app, em Meus clientes; o que espera resposta, na Visão geral.
+4. **Regras.**
+   - Quem entra é uma pessoa (dono, financeiro, RH) de uma ou mais empresas, não a empresa. Dá para limitar as pastas: o RH
+     vê funcionários e não vê a retirada dos sócios. A mesma pessoa em dois escritórios tem dois acessos independentes.
+   - Entra sem senha: convite de uso único, por 7 dias, ou código de 6 números no e-mail (10 minutos, 5 tentativas, um por
+     minuto e cinco por hora). O acesso dura um ano e se renova com o uso.
+   - **Nada vai para o app sozinho.** Arquivo só aparece quando alguém do escritório manda. Na lixeira ou em outro cliente,
+     sai do app; em outra pasta, continua.
+   - "Visto" é automático, ao abrir; "Já paguei" é do cliente. Corrigir a guia preserva o que ele já fez.
+   - Pedido: em aberto, recebido ou dispensado. O primeiro arquivo ou resposta escrita o fecha; o escritório devolve com o
+     motivo. O que se repete aparece 10 dias antes do prazo (15 no trimestral, 45 no anual), nunca antes de o mês pedido
+     acabar, e só para quem tem alguém no app que veja a pasta.
+   - O arquivo que o cliente manda cai no lugar certo do DriveInter: o do pedido, o do assunto ou o que o nome disser; na
+     dúvida, em Geral. Até 30 MB por arquivo e 100 por dia, por pessoa.
+   - **Um aviso só, por um caminho só**: no celular, para quem ligou os avisos; senão, por e-mail. O que alguém do
+     escritório manda avisa na hora; o resto vai no resumo das 9h de dia útil, e só quando há motivo (pedido a dois dias do
+     prazo, no dia e, atrasado, cada vez mais espaçado; guia, um dia útil antes e no dia). Do lado do escritório, só quem
+     cuida daquele departamento no cliente é avisado; sem dono, os responsáveis.
+   - O endereço do app trava no primeiro convite, porque já está no celular dos clientes.
+5. **Casos especiais.** Convite usado, vencido ou aberto por robô de prévia (abrir não gasta: só o botão); e-mail trocado (o
+   convite e o código antigos param); o mesmo contato em várias empresas (um convite só); cliente inativado ou acesso
+   encerrado (vale no próximo toque, some dos avisos e retira os pedidos que se repetem sem resposta); arquivo que o
+   escritório já tem e não mandou (o cliente envia o dele e não fica sabendo do outro); internet que cai no envio (retoma);
+   guia vencida ("Pedir guia atualizada"); cliente sem ninguém no app (a tela diz de quem é preciso cuidar por fora);
+   sessão da equipe e do cliente no mesmo navegador (não se misturam).
+6. **Fluxo.** Ajustes (nome, cor e logo) → Convidar os clientes → no DriveInter ou na tarefa, "Pôr no app" → o cliente
+   abre, paga e manda o que falta → Pedidos mostra quem ainda deve.
+7. **Papéis.** Responsável e operador pedem, publicam, atendem, convidam e veem como o cliente; só o responsável muda a
+   marca e os pedidos que se repetem e vê o que é de pasta reservada; quem só consulta acompanha, sem agir. O cliente alcança
+   as empresas e as pastas dele.
+8. **Banco.** `partner_apps`, `partner_app_logos`, `partner_app_people`, `partner_app_asks`, `partner_app_ask_rules` e
+   `partner_app_tickets` (migration `20261227040000_portal_contador_app_do_cliente.sql`). O documento continua sendo o do
+   DriveInter: a publicação é um campo dele.
+9. **APIs.** Rotas próprias em `/app/<escritório>` (envio em partes, abrir e baixar, ícone, logo e manifesto). Fora: Resend
+   (código e avisos) e o serviço de avisos do navegador do aparelho (Web Push), com chave criada pelo próprio sistema.
+10. **Automações.** Pedidos que se repetem criados e retirados ao mudar regra, cliente ou acesso e na varredura diária
+    `pedidos_app`. Resumo do cliente na varredura `avisos_app`, com horário próprio (`/api/cron/avisos-app`, 9h de
+    Brasília). Vencimento, valor e código lidos da guia. Pasta e mês lidos do nome. Solicitação vira tarefa em um clique.
+11. **Relatórios.** Nenhum por e-mail ainda: "clientes que devem documento" no da semana é a próxima melhoria.
+12. **Dashboards.** Contadores em cada aba e o cartão na Visão geral, com a mesma leitura das telas.
+13. **Indicadores.** Clientes que usam o app sobre o total, pedidos atrasados, solicitações para responder, documentos não
+    vistos, guias a pagar. Para a Intercert, em Administração › Parceiros: quantos clientes e pessoas usam, sem nomes.
+14. **Auditoria.** Quem publicou, viu, pagou, respondeu, dispensou e devolveu fica no próprio documento ou pedido. A
+    Intercert vê só `partner.app_changed`, com autor e quantidade.
+15. **Segurança.** É um terceiro público, com cookie próprio e restrito ao endereço do app: as guardas da equipe e do portal
+    não o aceitam, e as dele não aceitam as delas. A cada pedido o servidor confere escritório, módulo, pessoa e empresas.
+    Do convite e do código, o banco guarda só a impressão digital; a tela de código responde igual para quem tem e para quem
+    não tem acesso. O lugar do arquivo é decidido no servidor. A prévia do escritório não grava nada. O nome da pasta
+    reservada não chega ao app.
+16. **Melhorias futuras.** Comunicado para todos os clientes; assinatura de documento; pagamento dentro do app; "usar em
+    outro aparelho" por QR code; aviso pelo WhatsApp (ConnectInter); domínio próprio do escritório; lojas (X8); notas, DRE e
+    situação fiscal no Início, quando o ERP e o MonitorInter existirem.
+
+**O que o celular permite.** O app se instala pelo navegador ("Adicionar à Tela de Início"). No iPhone, os avisos só chegam
+com ele instalado, a partir do iOS 16.4 ([WebKit](https://webkit.org/blog/13878/web-push-for-web-apps-on-ios-and-ipados/)),
+e a sessão acompanha a instalação desde o Safari 17.2 ([WebKit](https://webkit.org/blog/14787/)); antes disso, a pessoa entra
+de novo pelo código. Quem não liga os avisos recebe por e-mail.

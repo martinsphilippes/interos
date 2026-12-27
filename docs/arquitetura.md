@@ -68,6 +68,9 @@ src/app/(app)/...          rotas autenticadas (layout aplica requireUser e o App
 src/app/(contador)/portal-contador  Portal do Contador (público parceiro: requirePartner e shell próprio)
 src/server/auth/partner-session.ts  sessão e guardas do parceiro (requirePortalScreen/requirePortalPermission)
 src/server/accountant-portal/       única camada de dados do portal (escopo do escritório ativo)
+src/app/(cliente)/app/[office]      app do cliente do escritório (AppInter, terceiro público: requireAppPage e shell próprio)
+src/server/auth/app-session.ts      sessão e guardas do app do cliente (requireAppPage/requireAppAction/requireAppRequest)
+src/server/client-app/     camada do app do cliente; só data.ts lê o banco (o que a pessoa alcança)
 src/domain/partners/       tipos, submódulos, destinos por público e menu do portal (puro)
 scripts/seed.ts            dados demonstrativos (idempotente, IDs determinísticos)
 ```
@@ -1010,7 +1013,9 @@ dono no catálogo e chama `requirePermission` com a chave dona (ou `checkedIn`);
 catálogo; toda rota de tela tem página; todo guard aponta para função existente. Portal do Contador: página do grupo
 `(contador)` só em `/portal-contador` (e vice-versa), com `requirePortalScreen` (a isenta, com `requirePartner`); layout
 do grupo com `requirePartner`; função/API com dono no portal com `requirePortalPermission`/`requirePortalApiPermission`;
-e nenhuma chave do público errado em guarda nenhuma (categoria "audiência trocada").
+e nenhuma chave do público errado em guarda nenhuma (categoria "audiência trocada"). App do cliente do escritório: não
+tem catálogo (quem usa não tem função nem permissão a configurar); página do grupo `(cliente)` só em `/app`, com
+`requireAppPage`; rota do grupo com `requireAppRequest`; função de `src/server/client-app` com `requireAppAction`.
 
 ### Testes
 `npm test` (vitest, puros): catálogo, DSL, precedência, módulos (`inactiveModules`), invariantes, T0 de equivalência,
@@ -1253,6 +1258,10 @@ que segue abaixo); cada submódulo entra num PR próprio, na ordem de D13.
   conclusão relê tudo e confere o SHA-256. Só o servidor fala com o armazenamento; o .zip é montado enquanto desce
   (`src/server/files/zip.ts`). Links para o cliente em `partner_shares` (id = SHA-256 do token), na página pública
   `/compartilhado/[token]`. Varredura diária `documentos_escritorios`. Anexos do TaskInter: `taskId` no arquivo.
+- **AppInter, lado do escritório** (`/portal-contador/app`, tela `contador.app`, submódulo `app-cliente`, desligado por
+  padrão, sobre o DriveInter; `05-modulos-de-trabalho.md`, 8.5): pedidos, documentos no app, solicitações, quem usa e
+  ajustes. Leituras em `src/server/accountant-portal/client-app*.ts`; gravações em `src/server/partners/client-app*.ts`,
+  os mesmos serviços do app do cliente. O app em si é outro público: ver "App do cliente do escritório".
 - **Carteira e regra 3**: `partner_client_links` com categorias autorizadas (quem autorizou e quando); só vínculo ATIVO
   e com a categoria vale no portal (`linkedClientIds`, `clientLinkFor`, `linkedClientSummaries` em `scope.ts`, que
   devolvem só nome e documento do cliente). Criar, mudar categorias (categoria nova exige quem autorizou), suspender,
@@ -1300,7 +1309,9 @@ que segue abaixo); cada submódulo entra num PR próprio, na ordem de D13.
   gerações simultâneas, isolamento e aviso do dia do TaskInter), `office-reports.test.ts`, `office-reports.dbtest.ts` e
   `each-office.test.ts` (quando sai, o que cada função lê, e-mail, envio em lote, um envio por período e novas tentativas),
   `office-drive.test.ts` e `office-drive.dbtest.ts` (reconhecimento pelo nome, envio em partes, espaço e nomes simultâneos,
-  pasta reservada, lixeira, links e limpeza), com `tests/files/zip.test.ts` e `tests/integrations/object-storage.test.ts`; o motor tem `tests/commissions/` (regras puras e ponta a ponta no banco).
+  pasta reservada, lixeira, links e limpeza), `client-app.test.ts`, `client-app-office.test.ts`, `pay-code.test.ts` e
+  `web-push.test.ts` (regras do AppInter, código da guia e aviso cifrado), `client-app.dbtest.ts` (serviços e sessão) e
+  `client-app-screens.dbtest.ts` (rotas, ações e telas dos dois lados, por papel), com `tests/files/zip.test.ts` e `tests/integrations/object-storage.test.ts`; o motor tem `tests/commissions/` (regras puras e ponta a ponta no banco).
 - **Comissões do escritório** (seção 7.4; D4 e D-C4): calculadas pelo motor de comissões (seção "Motor de
   comissões" acima), pagas por título com o escritório como fornecedor. Tela `/portal-contador/comissoes` (tela
   `contador.comissoes`, submódulo `comissoes`, responsável e operador): `commissionRecords` em `scope.ts` lê só as
@@ -1330,6 +1341,40 @@ que segue abaixo); cada submódulo entra num PR próprio, na ordem de D13.
   (seção "Certificados digitais"). Bloco na Visão geral com a mesma leitura da tela.
 - **Pré-requisito de produção**: nenhum escritório real com o acesso rápido ligado em produção. Cumprido: o titular o
   desligou em 29/11/2026 (`NEXT_PUBLIC_DEMO_MODE=false`; `docs/portal-contador/03-especificacao.md`, seção 1.3).
+
+## App do cliente do escritório (AppInter, terceiro público, `src/app/(cliente)`, `src/server/auth/app-session.ts`, `src/server/client-app/*`)
+Especificação em `docs/portal-contador/05-modulos-de-trabalho.md`, 8.5. É o app que cada escritório dá aos clientes dele, em
+`/app/<endereço>`, com a marca do escritório.
+- **Público próprio**: a pessoa fica em `partner_app_people` (id `ap_…`), nunca em `users` nem em `partner_users`, e não tem
+  login no Supabase Auth. Um acesso por escritório; `clientIds` são as empresas e `folders`, as pastas que ela vê.
+- **Sessão** (`app-session-token.ts`, puro): cookie `interos_app`, com `Path=/app/<endereço>`, HMAC com rótulo próprio, 365
+  dias e renovação pelo uso. A cada pedido o servidor confere no banco app, escritório, módulo, pessoa, corte de sessões e
+  empresas ativas: encerrar um acesso ou desligar o módulo vale no próximo toque. **Prévia** ("ver como o cliente"): outro
+  cookie, 30 minutos, presa ao vínculo de quem a abriu; `requireAppAction` e `requireAppRequest(…, "gravar")` a recusam, e
+  `ctx.hidden` esconde as pastas reservadas de quem não é responsável.
+- **Entrada**: convite de uso único (7 dias) ou código por e-mail (10 minutos). O banco guarda só o hash, e o do código leva
+  o segredo do servidor. Abrir o convite não o gasta, porque o WhatsApp visita o endereço. `requestCodeAction` responde
+  igual para quem tem e para quem não tem acesso.
+- **Camada de dados**: `src/server/client-app/data.ts` é o único arquivo que lê o banco, sempre a partir do `AppContext`, e
+  devolve um resumo próprio, nunca o documento gravado. As gravações são dos serviços de `partners/`. O lint confere as
+  fronteiras; o `check:access`, as guardas.
+- **Documento no app** = o mesmo `partner_files`, com `inApp` (para o índice) e `app` (vencimento, valor, código, visto e
+  pago). Quem muda isso é `changeFile` (`office-drive.ts`): na lixeira ou em outro cliente, sai do app. Vencimento, valor e
+  código são lidos do PDF no navegador (`pay-code.ts` confere os dígitos; código errado seria imposto pago errado).
+- **Envio do cliente**: rotas em `/app/<endereço>/arquivos` (e não em `/api`, porque é onde o cookie vale), sobre o mesmo
+  envio em partes do DriveInter. O destino é decidido em `http.ts`, nunca pelo navegador. Arquivo repetido só é reconhecido
+  se já aparece para a pessoa: responder "já temos" entregaria o arquivo a quem só sabe o hash.
+- **Pedidos** (`partner_app_asks`): os que se repetem têm id `<regra>__<documento>__<competência>`. `planAsks` compara o que
+  as regras pedem com o que existe; `syncOfficeAsks` roda ao mudar regra, cliente ou acesso (`after`) e na varredura
+  `pedidos_app`.
+- **Avisos** (`client-app-news.ts` decide quem; `client-app-notify.ts`, por onde): Web Push sem biblioteca nem serviço
+  contratado (`src/server/integrations/web-push.ts`; a chave deriva de `SESSION_COOKIE_SECRET`, e trocar o segredo faz cada
+  aparelho se inscrever de novo) ou, sem ele, e-mail assinado com o nome do escritório. O resumo do dia é a varredura
+  `avisos_app`, de horário próprio (`ownTime`): só roda por `/api/cron/avisos-app` (12h UTC), nunca na rodada geral.
+- **Instalação**: manifesto, ícone e logo por escritório (`brand.tsx`), sem sessão, porque o celular os busca sem o cookie.
+  `public/sw.js` abre a janela do app certo ao tocar no aviso. A abertura animada do INTEROS nunca toca em `/app`.
+- **Seed**: `scripts/seed/client-app.ts`, app `alfa-contabilidade`, com três pessoas, pedidos e solicitações. Para abrir o
+  app na demonstração sem e-mail configurado: "Ver como o cliente", ou um convite novo (o endereço aparece na tela).
 
 ## Assinatura eletrônica (Clicksign, `src/server/finance/{contract-templates,contract-document,docx,signature-inbox,signature-clicksign,signature-webhook}.ts`, `/financeiro/assinaturas`)
 
