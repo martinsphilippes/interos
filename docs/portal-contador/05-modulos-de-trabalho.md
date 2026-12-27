@@ -43,7 +43,12 @@ Marcas: [CONFERIR] = informação de terceiro a confirmar antes de contratar ou 
   certificados ou contratar um provedor fiscal pronto.
 - **X3 ConnectInter.** A HubStrom espelha o número atual do escritório; a via oficial da Meta pode exigir migração do
   número. [CONFERIR] **Preciso:** decidir se só usamos a API oficial (recomendado) e quem paga as mensagens.
-- **X4 Assistente.** **Preciso:** créditos por escritório (quantos por mês, inclusos em qual plano, preço do excedente).
+- **X4 Assistente.** O Interos já fala com a IA da Anthropic. Estimativa por pergunta, no modelo em uso (US$ 2 por milhão de
+  tokens lidos e US$ 10 por milhão escritos, mais US$ 10 por mil buscas na internet,
+  [preço](https://platform.claude.com/docs/en/about-claude/pricing), 27/12/2026): US$ 0,03 sem busca (6 mil lidos, 1,5 mil
+  escritos) e US$ 0,09 com duas buscas (26 mil lidos). [CONFERIR] com perguntas reais. **Recomendação:** 100 perguntas por
+  mês inclusas por escritório (US$ 3 a US$ 9), ajustáveis em Administração, e parar no limite, sem cobrar excedente no
+  começo. **Preciso:** confirmar o número e em quais planos entra.
 - **X5 Financeiro do escritório.** Depender do ERP atrasa. **Recomendação:** rever D-F1 e construir no Interos uma versão
   simples (honorários recorrentes, receber, pagar, baixa), isolada das finanças da Intercert.
 - **X6 Preço.** Cada módulo é cobrado à parte ou entra em planos? A HubStrom cobra a partir de R$ 327 e R$ 957 por mês

@@ -212,7 +212,7 @@ function AskRuleForm({ officeId, today, rule, data, folders, save, onClose }: { 
               <ul className="mt-1 text-muted">
                 {next.map((o) => (
                   <li key={o.competence}>
-                    {competenceLabel(o.competence)}: {rule?.active === false ? "" : `o cliente recebe ${o.shows > today ? `em ${brDate(o.shows)}` : "hoje"} e manda `}até <span className="text-foreground">{brDate(o.dueDate)}</span>
+                    {competenceLabel(o.competence)}: {rule?.active === false ? "" : `aparece no app ${o.shows > today ? `em ${brDate(o.shows)}` : "hoje"}, `}prazo <span className="text-foreground">{brDate(o.dueDate)}</span>
                   </li>
                 ))}
               </ul>

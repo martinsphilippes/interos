@@ -277,7 +277,7 @@ function StatusForm({ officeId, client, routines, app, setStatus, onClose }: { o
     <>
       <DialogHeader>
         <DialogTitle>{next === "inativo" ? `Inativar ${client.tradeName}?` : `Reativar ${client.tradeName}?`}</DialogTitle>
-        <DialogDescription>{next === "inativo" ? `${stops}O cadastro continua guardado e você pode reativar quando quiser.` : `O cliente volta a aparecer como ativo${app ? ", e quem tinha acesso ao app volta a entrar" : ""}.`}</DialogDescription>
+        <DialogDescription>{next === "inativo" ? `${stops}${app ? "Pedidos e solicitações em aberto saem das listas. " : ""}O cadastro continua guardado e você pode reativar quando quiser.` : `O cliente volta a aparecer como ativo${app ? ", e quem tinha acesso ao app volta a entrar" : ""}.`}</DialogDescription>
       </DialogHeader>
       <DialogBody>
         <FormError message={error} />
