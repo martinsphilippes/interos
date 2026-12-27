@@ -27,7 +27,7 @@ export default async function AppSendPage({ params }: { params: Promise<{ office
         </Section>
       ) : (
         <Note tone="success" icon={<CheckCheck aria-hidden />}>
-          Você já mandou tudo o que o escritório pediu.
+          O escritório não está esperando nenhum documento seu.
         </Note>
       )}
       <Section title={asks.length ? "Outro documento" : "Mandar um documento"}>{ctx.preview ? <Note>Aqui o cliente tira foto ou escolhe arquivos para mandar por conta própria.</Note> : <LooseSend slug={office} clients={ctx.clients.map((c) => ({ id: c.id, name: c.tradeName }))} />}</Section>

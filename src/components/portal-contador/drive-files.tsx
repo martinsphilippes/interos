@@ -65,7 +65,8 @@ export function DriveFileList({ officeId, today, rows, clients, folders, change,
   const { selected } = marked;
   /** Do cliente, mandado pelo escritório. O que o próprio cliente mandou já está lá por natureza. */
   const canPublish = (r: DriveRow) => Boolean(app?.publish && r.clientId && !r.fromClient);
-  const toPublish = selected.filter((r) => canPublish(r) && !r.app);
+  /** Vão também os do escritório: a janela diz que ficam de fora. */
+  const toPublish = selected.some((r) => canPublish(r) && !r.app) ? selected.filter((r) => !r.fromClient && !r.app) : [];
   const send = (list: readonly DriveRow[]) => setTarget({ ids: list.map((r) => r.id), names: list.map((r) => r.name), clients: list.map((r) => r.clientName) });
   const trash = (ids: readonly string[], back = false) => {
     if (!change) return;

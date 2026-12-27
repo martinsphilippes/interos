@@ -26,11 +26,11 @@ export function appEmail(app: Pick<ClientApp, "name" | "color">, to: string, mai
   return { to, subject: mail.subject, text: toText(app, mail), html: toHtml(app, mail), fromName: app.name, replyTo };
 }
 
-const toText = (app: Pick<ClientApp, "name">, m: AppMail): string => [m.title, "", ...m.lines, ...(m.code ? ["", m.code] : []), ...(m.button ? ["", `${m.button.label}: ${m.button.url}`] : []), "", app.name, "", m.footer].join("\n");
+const toText = (app: Pick<ClientApp, "name">, m: AppMail): string => [m.title, m.lines.join("\n"), m.code, m.button && `${m.button.label}: ${m.button.url}`, app.name, m.footer].filter(Boolean).join("\n\n");
 
 function toHtml(app: Pick<ClientApp, "name" | "color">, m: AppMail): string {
   const theme = appTheme(app.color);
-  const lines = m.lines.map((l) => `<p style="margin:0 0 8px;font-size:16px;line-height:24px;color:${INK}">${esc(l) || "&nbsp;"}</p>`).join("");
+  const lines = m.lines.map((l) => `<p style="margin:0 0 8px;font-size:16px;line-height:24px;color:${INK}">${esc(l)}</p>`).join("");
   const code = m.code ? `<p style="margin:16px 0;font-size:34px;line-height:40px;font-weight:bold;letter-spacing:8px;color:${INK}">${esc(m.code)}</p>` : "";
   const button = m.button
     ? `<p style="margin:20px 0 8px"><a href="${esc(m.button.url)}" target="_blank" rel="noopener" style="display:inline-block;padding:14px 24px;border-radius:8px;background:${theme.action};color:#ffffff;font-size:16px;line-height:20px;font-weight:bold;text-decoration:none">${esc(m.button.label)}</a></p>`

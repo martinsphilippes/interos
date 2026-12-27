@@ -23,6 +23,7 @@ import { noticeRecipients } from "./notices";
 export interface PersonMessage {
   person: AppPerson;
   title: string;
+  /** Linha vazia fica de fora: nem todo aviso tem prazo, detalhe ou empresa a dizer. */
   lines: readonly string[];
   /** Tela do app que trata o assunto, a partir de `/app/<endereço>`. */
   path: string;
@@ -58,7 +59,7 @@ export async function tellPeople(app: ClientApp, office: Pick<PartnerOffice, "em
   const rest = messages.filter((m, i) => !pushed[i] && m.person.email);
   const sent =
     rest.length && isConnected("email")
-      ? await sendEmails(rest.map((m) => appEmail(app, m.person.email!, { subject: m.title, title: m.title, lines: m.lines, button: { label: m.button, url: `${base}${appPath(app.id, m.path)}` }, footer: FOOTER }, office.email)))
+      ? await sendEmails(rest.map((m) => appEmail(app, m.person.email!, { subject: m.title, title: m.title, lines: m.lines.filter(Boolean), button: { label: m.button, url: `${base}${appPath(app.id, m.path)}` }, footer: FOOTER }, office.email)))
       : [];
   return { pushed: pushed.filter(Boolean).length, emailed: sent.filter((r) => r.ok).length };
 }

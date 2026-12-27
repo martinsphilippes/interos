@@ -34,7 +34,8 @@ export function useScrollEdges<T extends HTMLElement>(ref: React.RefObject<T | n
       if (!active || el.scrollWidth <= el.clientWidth) return;
       const box = el.getBoundingClientRect();
       const item = active.getBoundingClientRect();
-      const margin = 24;
+      // A largura da borda esmaecida (2.5rem, em globals.css): com menos, o item ativo ficaria meio apagado.
+      const margin = 40;
       let delta = 0;
       if (item.left < box.left + margin) delta = item.left - box.left - margin;
       else if (item.right > box.right - margin) delta = item.right - box.right + margin;

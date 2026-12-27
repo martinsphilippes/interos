@@ -11,6 +11,7 @@ import type { ShareResult } from "@/server/accountant-portal/drive-actions";
 import { formatDateTime } from "@/lib/format";
 import { FileDropZone, useLeaveGuard } from "@/components/files/file-drop-zone";
 import { TransferError } from "@/components/files/stored-file-transfer";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { FormError } from "@/components/ui/form-error";
 import { Progress } from "@/components/ui/progress";
@@ -127,7 +128,11 @@ export function TaskFiles({ officeId, today, task, change, share, publish }: { o
                 <p className="text-xs text-muted">
                   {formatBytes(f.size)} · {f.sentBy}, {formatDateTime(f.sentAt)}
                 </p>
-                {publish && f.app ? (
+                {publish && f.fromClient ? (
+                  <Badge size="sm" variant="brand" className="mt-1">
+                    Enviado pelo cliente
+                  </Badge>
+                ) : publish && f.app ? (
                   <button type="button" className="mt-1 flex flex-wrap gap-1.5 rounded-sm text-left" onClick={() => setPublishing(f)} aria-label={`Corrigir a guia ${f.name} no app do cliente`}>
                     <DocBadges file={f} today={today} />
                   </button>
@@ -174,7 +179,7 @@ export function TaskFiles({ officeId, today, task, change, share, publish }: { o
         <PublishDialog
           officeId={officeId}
           today={today}
-          targets={publishing ? [{ ...publishing, clientId: task.clientId ?? null, clientName: task.clientName ?? "", suggestedDue: task.dueDate }] : null}
+          targets={publishing ? [{ ...publishing, clientId: task.clientId ?? null, clientName: task.clientName ?? "" }] : null}
           publish={publish}
           onClose={(changed) => {
             setPublishing(null);

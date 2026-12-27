@@ -506,6 +506,8 @@ describe("documentos no app", () => {
     expect(byTo.get("rita@clinica.example")!.subject).toBe("Documento novo: Holerite");
     expect(byTo.get("rita@clinica.example")!.text).toContain(`https://sistema.example/app/${w.slug}/documentos/${holerite}`);
     expect(byTo.get("rita@clinica.example")!.text).not.toContain("Clínica Vida");
+    // Sem prazo, valor ou empresa a dizer, a mensagem não fica com um buraco no meio.
+    expect(byTo.get("rita@clinica.example")!.text).toMatch(/^Documento novo: Holerite\n\nVer o documento: /);
 
     // Com aviso ligado no aparelho, vai para ele, e não por e-mail. O aparelho que cancelou é esquecido.
     const [alive, dead] = ["vivo", "morto"].map((x) => `https://fcm.googleapis.com/fcm/send/${w.id}-${x}`);

@@ -62,12 +62,12 @@ const READ_MAX_BYTES = 5 * 1024 * 1024;
 export const isReadable = (file: { mimeType: string; size: number }): boolean => file.mimeType === "application/pdf" && file.size <= READ_MAX_BYTES;
 
 /** Lê o PDF no próprio navegador atrás do código de pagamento. O que não é guia, ou não abre, volta sem nada. */
-export async function readGuideDraft(load: () => Promise<ArrayBuffer>, today: string, suggestedDue?: string): Promise<GuideDraft> {
+export async function readGuideDraft(load: () => Promise<ArrayBuffer>, today: string): Promise<GuideDraft> {
   try {
     const { pdfText } = await import("@/components/files/pdf");
     const read = readGuide(await pdfText(await load()), today);
     if (!read) return NO_GUIDE;
-    return read.payCode ? guideDraft({ ...read, dueDate: read.dueDate ?? suggestedDue }, "pdf") : { ...NO_GUIDE, from: "parcelas" };
+    return read.payCode ? guideDraft(read, "pdf") : { ...NO_GUIDE, from: "parcelas" };
   } catch {
     return NO_GUIDE;
   }
@@ -116,7 +116,7 @@ export function GuideFields({ name, value, onChange, disabled, error }: { name: 
       </FormField>
       <div className="col-span-full flex flex-wrap items-center justify-between gap-2 text-xs text-muted">
         <span className={error ? "text-danger-fg" : undefined} role={error ? "alert" : undefined}>
-          {error ?? (value.from === "pdf" ? "Lido do PDF. Confira antes de mandar." : "O cliente vê o vencimento, copia o código e recebe um lembrete.")}
+          {error ?? (value.from === "pdf" ? (value.dueDate ? "Lido do PDF. Confira antes de mandar." : "Não foi possível ler o vencimento no PDF. Informe.") : "O cliente vê o vencimento, copia o código e recebe um lembrete.")}
         </span>
         <Button type="button" size="sm" variant="ghost" disabled={disabled} onClick={() => onChange({ ...NO_GUIDE })}>
           Não é guia
@@ -138,8 +138,6 @@ export interface PublishTarget {
   clientId: string | null;
   clientName: string;
   app?: AppPublication;
-  /** Vencimento a sugerir quando a guia não traz o dela (o prazo da tarefa). */
-  suggestedDue?: string;
 }
 
 /** Quem foi avisado e quem ainda não usa o app: destes, alguém precisa cuidar por fora. */
@@ -158,7 +156,7 @@ export function ReachNote({ reach, nameOf }: { reach: PublishResult["reach"]; na
   );
 }
 
-/** Põe um ou vários arquivos no app do cliente; no que já está lá, corrige os dados da guia. */
+/** Põe um ou vários arquivos no app do cliente; no que já está lá, corrige os dados da guia. Pelo menos um é de cliente. */
 export function PublishDialog({ officeId, today, targets, publish, onClose }: { officeId: string; today: string; targets: readonly PublishTarget[] | null; publish: PortalAction<PublishResult>; onClose: (changed: boolean) => void }) {
   return (
     <Dialog open={Boolean(targets?.length)} onOpenChange={(o) => !o && onClose(false)}>
@@ -184,7 +182,7 @@ function PublishForm({ officeId, today, targets, publish, onClose }: { officeId:
     let open = true;
     void readGuideDrafts(
       toRead.current,
-      (f) => readGuideDraft(async () => (await fetch(fileHref(f.id))).arrayBuffer(), today, f.suggestedDue),
+      (f) => readGuideDraft(async () => (await fetch(fileHref(f.id))).arrayBuffer(), today),
       (f, draft) => open && setDrafts((d) => ({ ...d, [f.id]: draft })),
     );
     return () => {
@@ -211,18 +209,6 @@ function PublishForm({ officeId, today, targets, publish, onClose }: { officeId:
     });
   };
 
-  if (!files.length)
-    return (
-      <>
-        <DialogHeader>
-          <DialogTitle>Pôr no app do cliente</DialogTitle>
-          <DialogDescription>{own === 1 ? "Este arquivo é do escritório." : "Estes arquivos são do escritório."} Para o cliente ver, mude primeiro o cliente do arquivo.</DialogDescription>
-        </DialogHeader>
-        <DialogFooter>
-          <Button onClick={() => onClose(false)}>Fechar</Button>
-        </DialogFooter>
-      </>
-    );
   if (result) {
     const names = new Map(files.map((f) => [f.clientId!, f.clientName]));
     return (

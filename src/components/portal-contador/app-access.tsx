@@ -49,7 +49,10 @@ export interface AccessListProps {
 }
 
 const hasContact = (c: AppPersonDraft) => Boolean(c.phone || c.email);
-const contactText = (c: Pick<AppPersonDraft, "phone" | "email">) => [c.phone ? formatPhone(c.phone) : "", c.email ?? ""].filter(Boolean).join(" · ");
+/** Partes separadas por ponto; as vazias somem. */
+const dotted = (parts: readonly React.ReactNode[]) => parts.filter(Boolean).map((part, i) => <React.Fragment key={i}>{i ? " · " : null}{part}</React.Fragment>);
+/** O celular não se parte no fim da linha; o e-mail comprido, sim. */
+const contactOf = (c: Pick<AppPersonDraft, "phone" | "email">) => [c.phone ? <span className="whitespace-nowrap">{formatPhone(c.phone)}</span> : null, c.email];
 const firstName = (name: string) => name.trim().split(/\s+/)[0];
 
 type Editing = { kind: "novo"; clientId: string; draft: AppPersonDraft } | { kind: "editar"; person: AccessPerson };
@@ -102,7 +105,7 @@ export function AccessList({ officeId, today, rows, clients, folders, actions, p
                     <p className="mt-1 break-words text-sm text-muted">
                       {hasContact(r.contact) ? (
                         <>
-                          O convite vai para <span className="text-foreground">{r.contact.name}</span>, <span className="whitespace-nowrap">{contactText(r.contact)}</span>
+                          O convite vai para <span className="text-foreground">{r.contact.name}</span>, {dotted(contactOf(r.contact))}
                         </>
                       ) : (
                         "O cadastro não tem celular nem e-mail."
@@ -150,7 +153,7 @@ export function AccessList({ officeId, today, rows, clients, folders, actions, p
                         <div className="min-w-0 md:flex-1">
                           <p className="break-words text-sm font-medium text-foreground">{p.name}</p>
                           <p className="break-words text-sm text-muted">
-                            {[contactText(p), p.clientIds.length > 1 ? `${p.clientIds.length} empresas` : "", p.folders ? `Vê ${p.folders.length === 1 ? "1 pasta" : `${p.folders.length} pastas`}` : ""].filter(Boolean).join(" · ")}
+                            {dotted([...contactOf(p), p.clientIds.length > 1 && `${p.clientIds.length} empresas`, p.folders && `Vê ${p.folders.length === 1 ? "1 pasta" : `${p.folders.length} pastas`}`])}
                           </p>
                         </div>
                         <div className="flex flex-wrap items-center gap-2">
@@ -277,7 +280,7 @@ function InvitesReady({ result: { invites, noContact }, names, onClose }: { resu
               <li key={i.personId} className="flex flex-col gap-2 p-3 sm:flex-row sm:items-center">
                 <div className="min-w-0 flex-1">
                   <p className="break-words font-medium text-foreground">{i.personName}</p>
-                  <p className="break-words text-sm text-muted">{[companies(i), contactText(i)].filter(Boolean).join(" · ")}</p>
+                  <p className="break-words text-sm text-muted">{dotted([companies(i), ...contactOf(i)])}</p>
                   {i.emailed ? (
                     <Badge size="sm" variant="success" className="mt-1.5">
                       <MailCheck className="size-3" aria-hidden /> E-mail enviado

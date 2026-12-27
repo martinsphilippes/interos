@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { redirect } from "next/navigation";
 import { Smartphone } from "lucide-react";
 import { canPortal, requirePortalScreen } from "@/server/auth/partner-session";
 import { scopeOf } from "@/server/accountant-portal/scope";
@@ -54,8 +55,11 @@ export default async function PortalContadorApp({ searchParams }: { searchParams
     );
 
   const tabs = APP_TABS.filter((t) => (t !== "acessos" || canPortal(ctx, "contador.app.acessos.ver")) && (t !== "ajustes" || canConfigure));
-  const nobody = home.clients.every((c) => c.access === "sem");
-  const tab = oneOf(sp.aba, tabs) ?? (nobody && tabs.includes("acessos") ? "acessos" : "pedidos");
+  const asked = oneOf(sp.aba, tabs);
+  // Sem ninguém no app, começa por Acessos, com a aba no endereço: ao convidar os primeiros a tela se atualiza, e trocar de
+  // aba ali fecharia a janela com os links dos convites, que só aparecem uma vez.
+  if (!asked && tabs.includes("acessos") && home.clients.every((c) => c.access === "sem")) redirect(appHref("acessos"));
+  const tab = asked ?? "pedidos";
   const alerts: Partial<Record<AppTab, number>> = { pedidos: home.attention.late, solicitacoes: home.attention.tickets };
   const View = VIEWS[tab];
   const base = { officeId: ctx.office.id, today: home.today, clients: home.clients };

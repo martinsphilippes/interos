@@ -577,9 +577,10 @@ export function changeFile(file: DriveFile, change: FileChange, ctx: FileChangeC
     competence: change.competence === undefined ? file.competence : change.competence,
   };
   if (samePlace(place, file)) return { file };
-  // Outro cliente não pode receber, no app, o que era deste.
+  // Outro cliente não pode receber, no app, o que era deste. E o que o cliente mandou passa a ser um arquivo do escritório:
+  // o cliente novo não o enviou.
   const leaves = file.inApp && place.clientId !== file.clientId;
-  return next({ ...place, ...(leaves ? OUT_OF_APP : {}) }, `Moveu para ${placeLabel(place, ctx.folders, ctx.clientName)}${leaves ? " e tirou do app do cliente" : ""}`);
+  return next({ ...place, ...(leaves ? { ...OUT_OF_APP, fromClient: undefined } : {}) }, `Moveu para ${placeLabel(place, ctx.folders, ctx.clientName)}${leaves ? " e tirou do app do cliente" : ""}`);
 }
 
 const OUT_OF_APP = { inApp: undefined, app: undefined } as const;

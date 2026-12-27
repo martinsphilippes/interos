@@ -13,6 +13,7 @@ export const metadata: Metadata = { title: "Conta" };
 export default async function AppAccountPage({ params }: { params: Promise<{ office: string }> }) {
   const { office } = await params;
   const ctx = await requireAppPage(office);
+  const byEmail = sendsEmail() && Boolean(ctx.person.email);
   const whatsapp = officeWhatsappHref(ctx.app, `Olá! Sou da ${ctx.clients[0].tradeName}.`);
   return (
     <>
@@ -37,7 +38,7 @@ export default async function AppAccountPage({ params }: { params: Promise<{ off
           <WhatsappLink href={whatsapp} label={`WhatsApp da ${ctx.app.name}`} />
         </Section>
       ) : null}
-      <Section title="Este aparelho">{ctx.preview ? <Note>Aqui o cliente instala o app na tela do celular e liga os avisos.</Note> : <DeviceSettings slug={office} pushKey={pushKey()} sendsEmail={sendsEmail() && Boolean(ctx.person.email)} />}</Section>
+      <Section title="Este aparelho">{ctx.preview ? <Note>Aqui o cliente instala o app na tela do celular e liga os avisos.</Note> : <DeviceSettings slug={office} pushKey={pushKey()} sendsEmail={byEmail} />}</Section>
       <Section title="Privacidade">
         <Panel className="flex flex-col gap-2 p-4 text-base text-muted">
           <p>
@@ -46,7 +47,7 @@ export default async function AppAccountPage({ params }: { params: Promise<{ off
           <p>Os arquivos ficam guardados pela Intercert, que fornece o aplicativo ao escritório.</p>
         </Panel>
       </Section>
-      <LeaveButton slug={office} disabled={Boolean(ctx.preview)} />
+      <LeaveButton slug={office} disabled={Boolean(ctx.preview)} byEmail={byEmail} />
     </>
   );
 }

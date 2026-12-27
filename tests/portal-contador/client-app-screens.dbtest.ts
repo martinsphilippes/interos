@@ -25,6 +25,7 @@ vi.mock("next/server", async (original) => ({ ...(await original<typeof import("
 
 import { DELETE, GET, POST as FINISH, PUT } from "@/app/(cliente)/app/[office]/arquivos/[id]/route";
 import { POST as START } from "@/app/(cliente)/app/[office]/arquivos/route";
+import AppScreen from "@/app/(contador)/portal-contador/app/page";
 import { batchSet, getById, list, update } from "@/server/db";
 import { COLLECTIONS } from "@/domain/types";
 import { APP_FILES_PER_DAY, APP_FILE_MAX_BYTES, type AppPerson } from "@/domain/partners/client-app";
@@ -486,6 +487,20 @@ describe("telas do escritório", () => {
     const after = await listAccess(scope(w), await home(w), { view: "encerrado", page: 1 });
     expect(after.counts).toEqual({ sem: 2, convidado: 1, usa: 0, encerrado: 1 });
     expect(after.rows[0].people).toMatchObject([{ name: "Joana Prado", state: "encerrado", endedByName: "Ana" }]);
+  });
+
+  it("sem ninguém no app, abre em Acessos com a aba no endereço: convidar não troca de tela com os links à vista", async () => {
+    const w = await world();
+    const open = async (aba?: string) => Boolean(await AppScreen({ searchParams: Promise.resolve(aba ? { aba } : {}) }));
+    await signIn(w, w.ana);
+    await expect(open()).rejects.toThrow("REDIRECT /portal-contador/app?aba=acessos");
+    expect(await open("acessos")).toBe(true);
+    // Quem só consulta não vê Acessos: fica em Pedidos.
+    await signIn(w, w.carla);
+    expect(await open()).toBe(true);
+    await grantAccess(w.id, { name: "Dr. Caio", phone: "88 98888-0000", clientIds: [w.clinica] }, w.ana, NOW);
+    await signIn(w, w.ana);
+    expect(await open()).toBe(true);
   });
 
   it("os números das abas batem com as listas, e o resumo, com as abas", async () => {

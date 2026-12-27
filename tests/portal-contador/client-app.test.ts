@@ -180,6 +180,14 @@ describe("o que aparece no app", () => {
     expect(change(file, { kind: "despublicar" })).toBe(file);
   });
 
+  it("o que o cliente mandou na empresa errada passa a ser do escritório ao mudar de cliente", () => {
+    const received: DriveFile = { ...file, fromClient: true, inApp: true, app: { at: AT, byName: "Maria" } };
+    expect(change(received, { kind: "mover", folder: "pessoal" })).toMatchObject({ fromClient: true, inApp: true });
+    const moved = change(received, { kind: "mover", clientId: "c2" });
+    expect(moved).toMatchObject({ clientId: "c2", fromClient: undefined, inApp: undefined, uploadedByName: "Bruno" });
+    expect(change(moved, { kind: "publicar" })).toMatchObject({ inApp: true, fromClient: undefined, app: { byName: "Ana" } });
+  });
+
   it("arquivo do escritório e guia com dado errado não vão", () => {
     expect(changeFile({ ...file, clientId: null }, { kind: "publicar" }, ctx)).toHaveProperty("error");
     expect(paymentProblem({ dueDate: "2026-02-30" })).toBe("Vencimento inválido.");

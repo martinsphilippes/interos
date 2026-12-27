@@ -148,7 +148,7 @@ export function OfficeClientsList({ officeId, rows, tags, showTasks, showFiles, 
         <DialogContent>{referring && actions.refer ? <ReferForm officeId={officeId} client={referring} refer={actions.refer} onClose={() => setReferring(null)} /> : null}</DialogContent>
       </Dialog>
       <Dialog open={Boolean(toggling)} onOpenChange={(o) => !o && setToggling(null)}>
-        <DialogContent size="sm">{toggling && actions.setStatus ? <StatusForm officeId={officeId} client={toggling} setStatus={actions.setStatus} onClose={() => setToggling(null)} /> : null}</DialogContent>
+        <DialogContent size="sm">{toggling && actions.setStatus ? <StatusForm officeId={officeId} client={toggling} routines={showTasks} app={showApp} setStatus={actions.setStatus} onClose={() => setToggling(null)} /> : null}</DialogContent>
       </Dialog>
     </>
   );
@@ -268,14 +268,16 @@ function ReferForm({ officeId, client, refer, onClose }: { officeId: string; cli
   );
 }
 
-function StatusForm({ officeId, client, setStatus, onClose }: { officeId: string; client: OfficeClientView; setStatus: Action; onClose: () => void }) {
+/** Diz o que para de funcionar com o cliente inativo, conforme os módulos que a pessoa usa. */
+function StatusForm({ officeId, client, routines, app, setStatus, onClose }: { officeId: string; client: OfficeClientView; routines: boolean; app: boolean; setStatus: Action; onClose: () => void }) {
   const next = client.status === "ativo" ? "inativo" : "ativo";
+  const stops = routines && app ? "As rotinas param de criar tarefas e o app deixa de abrir para ele. " : routines ? "As rotinas param de criar tarefas para ele. " : app ? "O app deixa de abrir para ele. " : "";
   const { error, pending, run } = useRun(setStatus, onClose);
   return (
     <>
       <DialogHeader>
         <DialogTitle>{next === "inativo" ? `Inativar ${client.tradeName}?` : `Reativar ${client.tradeName}?`}</DialogTitle>
-        <DialogDescription>{next === "inativo" ? "O cadastro continua guardado e você pode reativar quando quiser." : "O cliente volta a aparecer como ativo."}</DialogDescription>
+        <DialogDescription>{next === "inativo" ? `${stops}O cadastro continua guardado e você pode reativar quando quiser.` : `O cliente volta a aparecer como ativo${app ? ", e quem tinha acesso ao app volta a entrar" : ""}.`}</DialogDescription>
       </DialogHeader>
       <DialogBody>
         <FormError message={error} />

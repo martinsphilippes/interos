@@ -8,7 +8,7 @@ import { enterByCodeAction, enterByInviteAction, leaveAppAction, requestCodeActi
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { attempt } from "./attempt";
-import { Problem, appButton, appField } from "./ui";
+import { Panel, Problem, appButton, appField } from "./ui";
 
 /** Carga completa: o endereço do início pode estar guardado como "vá para Entrar". */
 const goHome = (slug: string) => window.location.replace(appPath(slug));
@@ -169,20 +169,38 @@ export function CodeForm({ slug }: { slug: string }) {
   );
 }
 
-export function LeaveButton({ slug, disabled }: { slug: string; disabled?: boolean }) {
+/** Sair pede confirmação e diz como se volta: um toque sem querer trancaria do lado de fora quem não tem e-mail. */
+export function LeaveButton({ slug, disabled, byEmail }: { slug: string; disabled?: boolean; /** Dá para voltar pelo código do e-mail. */ byEmail: boolean }) {
+  const [asking, setAsking] = React.useState(false);
   const [pending, setPending] = React.useState(false);
+  if (!asking)
+    return (
+      <button type="button" className={appButton("outline")} disabled={disabled} onClick={() => setAsking(true)}>
+        <LogOut /> Sair do aplicativo neste aparelho
+      </button>
+    );
   return (
-    <button
-      type="button"
-      className={appButton("outline")}
-      disabled={disabled || pending}
-      onClick={async () => {
-        setPending(true);
-        await leaveAppAction(slug).catch(() => undefined);
-        window.location.replace(appPath(slug, "/entrar"));
-      }}
-    >
-      <LogOut /> {pending ? "Saindo…" : "Sair do aplicativo neste aparelho"}
-    </button>
+    <Panel className="flex flex-col gap-3 p-4">
+      <p role="status" className="text-base text-foreground">
+        {byEmail ? "Para entrar de novo, você recebe um código por e-mail." : "Para entrar de novo, você vai precisar de um convite novo do escritório."}
+      </p>
+      <div className="grid grid-cols-2 gap-2">
+        <button type="button" className={appButton("outline")} disabled={pending} autoFocus onClick={() => setAsking(false)}>
+          Ficar
+        </button>
+        <button
+          type="button"
+          className={appButton()}
+          disabled={pending}
+          onClick={async () => {
+            setPending(true);
+            await leaveAppAction(slug).catch(() => undefined);
+            window.location.replace(appPath(slug, "/entrar"));
+          }}
+        >
+          <LogOut /> {pending ? "Saindo…" : "Sair"}
+        </button>
+      </div>
+    </Panel>
   );
 }
