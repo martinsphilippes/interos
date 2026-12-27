@@ -17,6 +17,8 @@ export interface DriveFoldersProps {
   /** Pastas que já vêm prontas (os departamentos). */
   fixed: readonly string[];
   own: readonly DriveFolder[];
+  /** O escritório tem o app: mudar quem vê a pasta muda também o que os clientes veem. */
+  app?: boolean;
   save: PortalAction;
   remove: PortalAction;
 }
@@ -36,14 +38,20 @@ export function DriveFoldersButton(props: DriveFoldersProps) {
 }
 
 const EMPTY = { id: undefined as string | undefined, name: "", restricted: false };
+const IN_APP = {
+  reserving: "No app, os documentos desta pasta deixam de aparecer. Em Acessos, libere os clientes que precisam ver.",
+  opening: "No app, os documentos desta pasta que já foram publicados passam a aparecer para quem vê todas as pastas do cliente.",
+};
 
 /** As mesmas pastas valem para todos os clientes. */
-function FoldersForm({ officeId, fixed, own, save, remove, onClose }: DriveFoldersProps & { onClose: () => void }) {
+function FoldersForm({ officeId, fixed, own, app, save, remove, onClose }: DriveFoldersProps & { onClose: () => void }) {
   const [draft, setDraft] = React.useState(EMPTY);
   const [doomed, setDoomed] = React.useState<DriveFolder | null>(null);
   const saving = useRun(save, () => setDraft(EMPTY));
   const removing = useRun(remove, () => setDraft(EMPTY));
   const editing = draft.id !== undefined;
+  const before = own.find((f) => f.id === draft.id);
+  const change = app && before && Boolean(before.restricted) !== draft.restricted ? (draft.restricted ? "reserving" : "opening") : null;
   return (
     <>
       <DialogHeader>
@@ -81,6 +89,11 @@ function FoldersForm({ officeId, fixed, own, save, remove, onClose }: DriveFolde
               <Input id="fd-name" value={draft.name} onChange={(e) => setDraft((d) => ({ ...d, name: e.target.value }))} required minLength={2} maxLength={40} placeholder="Ex.: Contratos, Certidões, Sócios" />
             </FormField>
             <Switch checked={draft.restricted} onCheckedChange={(restricted) => setDraft((d) => ({ ...d, restricted }))} label="Só o responsável vê" description="Para o que o resto da equipe não precisa ver, como contratos dos sócios." />
+            {change ? (
+              <p className="rounded-lg border border-warning/40 bg-warning-soft px-3 py-2 text-sm text-warning-fg" role="status">
+                {IN_APP[change]}
+              </p>
+            ) : null}
             <div className="flex justify-end gap-2">
               {editing ? (
                 <Button type="button" size="sm" variant="ghost" onClick={() => setDraft(EMPTY)}>

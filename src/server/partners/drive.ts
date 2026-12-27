@@ -126,8 +126,11 @@ export async function auditDrive(officeId: string, actor: PartnerActor, title: s
 
 const placeKey = (p: DrivePlace) => [p.clientId ?? "", p.folder, p.competence ?? ""].join("|");
 
-/** Nomes em uso nos lugares destes arquivos (sem contar os próprios). Uma consulta por pasta e mês. */
-async function namesAround(tx: Transaction, officeId: string, files: readonly (DrivePlace & { id?: string })[]): Promise<Map<string, Set<string>>> {
+/**
+ * Nomes em uso nos lugares destes arquivos (sem contar os próprios). Uma consulta por pasta e mês. `inApp`: só os que o
+ * cliente vê; para ele, um "(2)" no nome contaria que o escritório guarda ali um arquivo igual.
+ */
+async function namesAround(tx: Transaction, officeId: string, files: readonly (DrivePlace & { id?: string })[], inApp = false): Promise<Map<string, Set<string>>> {
   const taken = new Map(files.map((f) => [placeKey(f), new Set<string>()]));
   const moving = new Set(files.map((f) => f.id));
   const groups = new Map<string, DrivePlace[]>();
@@ -139,6 +142,7 @@ async function namesAround(tx: Transaction, officeId: string, files: readonly (D
     const { folder, competence, clientId } = places[0];
     const where: WhereClause[] = [["officeId", "==", officeId], ["folder", "==", folder], ["competence", "==", competence]];
     if (places.every((p) => p.clientId === clientId)) where.push(["clientId", "==", clientId]);
+    if (inApp) where.push(["inApp", "==", true]);
     const found = await tx.getUnlocked(orgQuery(COLLECTIONS.partnerFiles, where).select("name", "status", "clientId"));
     for (const d of found.docs) {
       if (moving.has(d.id) || !["ativo", "enviando"].includes(String(d.get("status")))) continue;
@@ -185,6 +189,8 @@ async function assertTrialRoom(size: number) {
 /** Envio do cliente pelo app: nasce visível para ele, ligado ao pedido que responde. */
 export interface ClientUpload {
   askId?: string;
+  /** Arquivos que a pessoa pode mandar por dia. */
+  perDay: number;
 }
 
 /** Abre o envio: reserva o espaço e o nome. `fromClient`: quem manda é o cliente, pelo app (decidido no servidor). */
@@ -215,9 +221,10 @@ export async function startUpload(officeId: string, input: NewFileInput, actor: 
     const drive = await lockDrive(tx, officeId);
     assertFolder(drive, input.folder, access);
     const place: DrivePlace = { clientId: input.clientId, folder: input.folder, competence: input.competence };
-    // Para o cliente, só vale o que ele já vê: responder "já temos" sobre os demais entregaria o arquivo a quem só sabe o hash.
+    // Para o cliente, só vale o que ele mesmo mandou: responder "já temos" sobre os demais entregaria o arquivo a quem só
+    // sabe o hash, e o de outra pessoa não serviria de anexo.
     const same = (await txList<DriveFile>(tx, COLLECTIONS.partnerFiles, [["officeId", "==", officeId], ["sha256", "==", input.sha256]])).find(
-      (f) => f.status === "ativo" && samePlace(f, place) && (!input.taskId || !f.taskId || f.taskId === input.taskId) && (!fromClient || f.inApp),
+      (f) => f.status === "ativo" && samePlace(f, place) && (!input.taskId || !f.taskId || f.taskId === input.taskId) && (!fromClient || (f.inApp && f.uploadedById === actor.id)),
     );
     if (same) {
       if (input.taskId && !same.taskId) tx.update(fileRef(same.id), { taskId: input.taskId, updatedAt: at });
@@ -225,6 +232,12 @@ export async function startUpload(officeId: string, input: NewFileInput, actor: 
     }
     const open = await txList<DriveFile>(tx, COLLECTIONS.partnerFiles, [["uploadedById", "==", actor.id], ["status", "==", "enviando"]]);
     if (open.length >= MAX_OPEN_UPLOADS) throw new BusinessError(`Você já tem ${open.length} envios em andamento. Espere terminarem para mandar mais.`);
+    if (fromClient) {
+      const today = dateKey(now);
+      const { docs } = await tx.getUnlocked(orgQuery(COLLECTIONS.partnerFiles, [["uploadedById", "==", actor.id], ["sentMonth", "==", monthOf(today)]]).select("createdAt"));
+      const sent = docs.filter((d) => dateKey(new Date(String(d.get("createdAt")))) === today).length;
+      if (sent >= fromClient.perDay) throw new BusinessError(`Você já mandou ${sent} arquivos hoje. Continue amanhã ou fale com o escritório.`);
+    }
     const full = quotaProblem(drive.usedBytes, input.size, driveQuota(storage, office.driveQuotaGb));
     if (full) throw new BusinessError(full);
     const chunkSize = PART_BYTES[storage];
@@ -257,7 +270,7 @@ export async function startUpload(officeId: string, input: NewFileInput, actor: 
           createdBy: actor.id,
         },
       ],
-      await namesAround(tx, officeId, [place]),
+      await namesAround(tx, officeId, [place], Boolean(fromClient)),
     );
     writeFile(tx, file, at);
     writeDrive(tx, drive, { bytes: file.size, files: 1 }, at);

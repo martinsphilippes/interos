@@ -29,6 +29,8 @@ import { senderAs } from "@/server/integrations/providers";
 const base = { organizationId: "o", officeId: "e", createdAt: "2026-12-01T12:00:00.000Z", updatedAt: "2026-12-01T12:00:00.000Z" };
 /** Quinta-feira. */
 const TODAY = "2026-12-10";
+/** A pasta "f_socios" é reservada. */
+const RESERVED = new Set(["f_socios"]);
 const at = (day: string) => `${day}T12:00:00.000Z`;
 
 const person = (data: Partial<AppPerson> = {}): AppPerson => ({ ...base, id: "ap_1", name: "Joana Prado", clientIds: ["c1"], status: "ativo", firstAccessAt: at("2026-12-01"), ...data });
@@ -58,7 +60,7 @@ describe("quem o escritório alcança", () => {
   it("diz quantos foram avisados e de quem é preciso cuidar por fora", () => {
     const people = [person(), person({ id: "ap_2", clientIds: ["c1", "c2"], folders: ["pessoal"] }), person({ id: "ap_3", clientIds: ["c3"], firstAccessAt: undefined })];
     // c2 só tem quem veja funcionários; c3 ainda não entrou; arquivo do escritório não é de ninguém.
-    const reach = reachOf(people, [{ clientId: "c1", folder: "fiscal" }, { clientId: "c2", folder: "fiscal" }, { clientId: "c3", folder: "fiscal" }, { clientId: null, folder: "fiscal" }]);
+    const reach = reachOf({ people, reserved: RESERVED }, [{ clientId: "c1", folder: "fiscal" }, { clientId: "c2", folder: "fiscal" }, { clientId: "c3", folder: "fiscal" }, { clientId: null, folder: "fiscal" }]);
     expect(reach).toEqual({ people: 1, missing: ["c2", "c3"] });
     const name = (id: string) => ({ c1: "Padaria", c2: "Oficina", c3: "Clínica", c4: "Mercado" })[id]!;
     expect(reachText(reach, name)).toBe("Avisamos 1 pessoa. Oficina e Clínica ainda não têm quem veja isto no app.");
@@ -67,16 +69,28 @@ describe("quem o escritório alcança", () => {
     expect(reachText({ people: 0, missing: ["c1", "c2", "c3", "c4"] }, name)).toBe("Padaria, Oficina, Clínica e mais 1 ainda não têm quem veja isto no app.");
   });
 
+  it("quando é a pasta reservada que esconde, diz o que fazer; se a pessoa não segue a pasta ou não entrou, não", () => {
+    const socios = [{ clientId: "c1", folder: "f_socios" }];
+    const reach = (...people: AppPerson[]) => reachOf({ people, reserved: RESERVED }, socios);
+    expect(reach(person())).toEqual({ people: 0, missing: ["c1"], held: true });
+    expect(reachText(reach(person()), () => "Padaria")).toBe("Padaria ainda não tem quem veja isto no app. A pasta é reservada: escolha em Acessos quem a vê.");
+    expect(reach(person({ reserved: true }))).toEqual({ people: 1, missing: [] });
+    for (const p of [person({ folders: ["pessoal"] }), person({ firstAccessAt: undefined }), person({ clientIds: ["c2"] })]) expect(reach(p).held).toBeUndefined();
+  });
+
   it("escreve para quem usa e vê o assunto; depois, para o convidado; por fim, para o contato do cadastro", () => {
     const uses = person({ name: "Joana", phone: "88 99911-2233" });
     const invited = person({ id: "ap_2", name: "Rita", phone: "88 98888-0000", firstAccessAt: undefined, folders: ["pessoal"] });
     const noPhone = person({ id: "ap_3", name: "Sem celular" });
     const client = { contactName: "Seu José", phone: "88 97777-0000" };
-    const to = (people: AppPerson[], folder: string) => contactFor(people, { clientId: "c1", folder }, client).name;
+    const to = (people: AppPerson[], folder: string) => contactFor({ people, reserved: RESERVED }, { clientId: "c1", folder }, client).name;
     expect(to([noPhone, invited, uses], "pessoal")).toBe("Joana");
     expect(to([invited], "pessoal")).toBe("Rita");
     expect(to([invited, noPhone], "fiscal")).toBe("Seu José");
-    expect(contactFor([], { clientId: "c1", folder: "fiscal" }, undefined)).toEqual({ name: undefined, phone: undefined });
+    // De pasta reservada, só com quem o responsável liberou se fala do documento pelo nome.
+    expect(to([uses], "f_socios")).toBe("Seu José");
+    expect(to([{ ...uses, reserved: true }], "f_socios")).toBe("Joana");
+    expect(contactFor({ people: [], reserved: RESERVED }, { clientId: "c1", folder: "fiscal" }, undefined)).toEqual({ name: undefined, phone: undefined });
   });
 });
 
@@ -177,7 +191,7 @@ describe("listas do escritório", () => {
 });
 
 describe("resumo do dia", () => {
-  const input = (data: Partial<DigestInput> = {}): DigestInput => ({ person: person(), today: TODAY, since: "2026-12-09", clients: new Map([["c1", "Padaria"]]), asks: [], guides: [], ...data });
+  const input = (data: Partial<DigestInput> = {}): DigestInput => ({ person: person(), today: TODAY, since: "2026-12-09", clients: new Map([["c1", "Padaria"]]), reserved: RESERVED, asks: [], guides: [], ...data });
 
   it("sem nada novo a lembrar, nada sai", () => {
     expect(digestFor(input())).toBeNull();
@@ -211,6 +225,9 @@ describe("resumo do dia", () => {
     const rh = person({ folders: ["pessoal"] });
     expect(digestFor(input({ person: rh, asks: [ask({ dueDate: TODAY })], guides: [guide({}, { dueDate: TODAY })] }))).toBeNull();
     expect(digestFor(input({ asks: [ask({ clientId: "c9", dueDate: TODAY })] }))).toBeNull();
+    const closed = { asks: [ask({ folder: "f_socios", dueDate: TODAY })], guides: [guide({ folder: "f_socios" }, { dueDate: TODAY })] };
+    expect(digestFor(input(closed))).toBeNull();
+    expect(digestFor(input({ ...closed, person: person({ reserved: true }) }))?.lines).toHaveLength(2);
     const two = new Map([["c1", "Padaria"], ["c2", "Oficina"]]);
     expect(digestFor(input({ clients: two, asks: [ask({ clientId: "c2", dueDate: TODAY })] }))?.lines[0]).toMatch(/ · Oficina$/);
     const many = Array.from({ length: 9 }, (_, i) => ask({ id: `p${i}`, dueDate: TODAY }));

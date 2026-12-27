@@ -112,15 +112,18 @@ export async function getOfficeTicket(scope: PortalScope, home: AppHome, id: str
     activePeople(scope),
   ]);
   const usable = new Set(found.filter((f) => f.status === "ativo" && !home.hidden.includes(f.folder)).map((f) => f.id));
+  // O nome também conta o que é: "Retirada dos sócios.pdf".
+  const closed = new Set(found.filter((f) => home.hidden.includes(f.folder)).map((f) => f.id));
+  const nameOf = (fileId: string, name: string) => (closed.has(fileId) ? "Documento reservado" : name);
   const guide = found.find((f) => f.id === t.aboutFileId && usable.has(f.id) && isOpenGuide(f));
   return {
     ...rowOf(home, new Set(people.map((p) => p.id)), t),
     access: home.clients.find((c) => c.id === t.clientId)?.access ?? "sem",
     assigneeId: t.assigneeId,
-    about: t.aboutFileId ? { id: t.aboutFileId, name: t.aboutFileName ?? "Documento", available: usable.has(t.aboutFileId), guide: guide && { dueDate: guide.app!.dueDate!, folder: guide.folder, competence: guide.competence } } : undefined,
+    about: t.aboutFileId ? { id: t.aboutFileId, name: nameOf(t.aboutFileId, t.aboutFileName ?? "Documento"), available: usable.has(t.aboutFileId), guide: guide && { dueDate: guide.app!.dueDate!, folder: guide.folder, competence: guide.competence } } : undefined,
     task: task ? { id: task.id, title: task.title, status: task.status, dueMonth: task.dueMonth } : undefined,
     closedAt: t.closedAt,
     closedByName: t.closedByName,
-    messages: t.messages.map((m) => ({ id: m.id, fromOffice: m.side === "escritorio", byName: m.byName, at: m.at, text: m.text, files: (m.files ?? []).map((f) => ({ ...f, available: usable.has(f.id) })) })),
+    messages: t.messages.map((m) => ({ id: m.id, fromOffice: m.side === "escritorio", byName: m.byName, at: m.at, text: m.text, files: (m.files ?? []).map((f) => ({ id: f.id, name: nameOf(f.id, f.name), available: usable.has(f.id) })) })),
   };
 }

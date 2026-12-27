@@ -4,7 +4,7 @@ import "server-only";
  * o celular busca estes endereços sem a sessão. Só saem nome, cor e logo.
  */
 import { ImageResponse } from "next/og";
-import { appInitials, appPath, appTheme, shortAppName } from "@/domain/partners/client-app";
+import { appIconPath, appInitials, appPath, appTheme, brandVersion, shortAppName } from "@/domain/partners/client-app";
 import { publicApp } from "../auth/app-session";
 import { appLogo } from "../partners/client-app";
 
@@ -16,14 +16,16 @@ const ICONS: Record<string, { size: number; inset: string }> = {
   mascara: { size: 512, inset: "20%" },
 };
 const DAY = 86_400;
-/** O endereço muda a cada logo nova (`?v=`): pode ficar guardado. */
-const cached = (days: number) => ({ "cache-control": `public, max-age=${days * DAY}`, "x-content-type-options": "nosniff" });
+/** O endereço muda a cada logo nova (`?v=`): pode ficar guardado, no celular e no caminho até ele. */
+const cached = (days: number) => ({ "cache-control": `public, max-age=${days * DAY}, s-maxage=${days * DAY}`, "x-content-type-options": "nosniff" });
 const missing = () => new Response(null, { status: 404, headers: { "cache-control": "public, max-age=60" } });
 
-export async function appIcon(slug: string, kind: string): Promise<Response> {
-  const icon = ICONS[kind];
+/** `version`: a marca de que se pede o ícone. Desenhar custa: qualquer outra vai para o endereço certo, já guardado. */
+export async function appIcon(slug: string, kind: string, version: string | null): Promise<Response> {
+  const icon = Object.hasOwn(ICONS, kind) ? ICONS[kind] : null;
   const found = icon ? await publicApp(slug) : null;
-  if (!found) return missing();
+  if (!icon || !found) return missing();
+  if (version !== brandVersion(found.app)) return new Response(null, { status: 307, headers: { location: appIconPath(found.app, kind), "cache-control": "public, max-age=60" } });
   const { brand, onBrand } = appTheme(found.app.color);
   const logo = found.app.logoVersion ? await appLogo(slug) : null;
   const box = { width: "100%", height: "100%", display: "flex", alignItems: "center", justifyContent: "center" } as const;
@@ -51,8 +53,7 @@ export async function appManifest(slug: string): Promise<Response> {
   if (!found) return missing();
   const { app } = found;
   const home = appPath(slug);
-  const version = app.logoVersion ?? app.color.slice(1);
-  const icon = (kind: string, sizes: string, purpose?: string) => ({ src: `${home}/icone/${kind}?v=${version}`, sizes, type: "image/png", ...(purpose ? { purpose } : {}) });
+  const icon = (kind: string, sizes: string, purpose?: string) => ({ src: appIconPath(app, kind), sizes, type: "image/png", ...(purpose ? { purpose } : {}) });
   const manifest = {
     id: home,
     name: app.name,

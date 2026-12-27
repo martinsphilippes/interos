@@ -218,7 +218,7 @@ function PublishForm({ officeId, today, targets, publish, onClose }: { officeId:
           <DialogDescription>{reachText(result.reach, (id) => names.get(id) ?? "Um cliente")}</DialogDescription>
         </DialogHeader>
         <DialogBody className="flex flex-col gap-3 py-3 text-sm">
-          {result.reach.missing.length ? <p className="text-muted">O documento já está lá e aparece assim que a pessoa entrar. Até isso acontecer, mande o link pelo WhatsApp em “Mandar”.</p> : null}
+          {result.reach.missing.length && !result.reach.held ? <p className="text-muted">O documento já está lá e aparece assim que a pessoa entrar. Até isso acontecer, mande o link pelo WhatsApp em “Mandar”.</p> : null}
           {result.refused.length ? (
             <ul className="rounded-lg border border-danger/40 bg-danger-soft px-3 py-2 text-danger-fg">
               {result.refused.map((r, i) => (

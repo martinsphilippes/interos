@@ -41,7 +41,8 @@ export async function PedidosView({ ctx, scope, home, sp }: ViewProps) {
   const title = one(sp.titulo)?.slice(0, 200) || undefined;
   const group = oneOf(sp.situacao, ASK_GROUPS);
   const openedId = one(sp.pedido)?.slice(0, 300);
-  const [asks, opened] = await Promise.all([listAsks(scope, home, { month, clientId, title, group, page: pageOf(sp) }), openedId ? getAskRow(scope, home, openedId) : null]);
+  const canAct = canPortal(ctx, "contador.app.atender");
+  const [asks, opened] = await Promise.all([listAsks(scope, home, { month, clientId, title, group, page: pageOf(sp), chase: canAct }), openedId ? getAskRow(scope, home, openedId, canAct) : null]);
   const state = { mes: month === thisMonth ? undefined : month, cliente: clientId, titulo: title, situacao: group };
   const href = (patch: Partial<Record<keyof typeof state, string | undefined>>) => appHref("pedidos", { ...state, ...patch });
   const filtered = Boolean(clientId || title || group);
@@ -68,7 +69,7 @@ export async function PedidosView({ ctx, scope, home, sp }: ViewProps) {
       ) : null}
       {/* Mesmo sem pedidos na tela, o link de um aviso abre o dele. */}
       {asks.rows.length || opened ? (
-        <AskList key={JSON.stringify([state, asks.page, opened?.id])} officeId={officeId} today={today} rows={asks.rows} opened={opened ?? undefined} actions={canPortal(ctx, "contador.app.atender") ? { change: changeAsksAction, remove: removeAsksAction } : undefined} />
+        <AskList key={JSON.stringify([state, asks.page, opened?.id])} officeId={officeId} today={today} rows={asks.rows} opened={opened ?? undefined} actions={canAct ? { change: changeAsksAction, remove: removeAsksAction } : undefined} />
       ) : null}
       {asks.rows.length ? (
         <UrlPagination page={asks.page} pageSize={ASKS_PAGE_SIZE} total={asks.total} />

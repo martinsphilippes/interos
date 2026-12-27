@@ -24,8 +24,8 @@ const NOTHING: Record<DocView, { title: string; description?: string }> = {
 export async function DocumentosView({ ctx, scope, home, sp }: ViewProps) {
   const view = oneOf(sp.mostrar, DOC_VIEWS) ?? "recebidos";
   const clientId = clientOf({ home, sp });
-  const docs = await listAppDocs(scope, home, { view, clientId, page: pageOf(sp) });
   const canPublish = canPortal(ctx, "contador.app.publicar");
+  const docs = await listAppDocs(scope, home, { view, clientId, page: pageOf(sp), tell: canPublish });
   return (
     <>
       <FilterChips label="Documentos do app" chips={DOC_VIEWS.map((v) => ({ key: v, label: DOC_VIEW_LABELS[v], count: docs.counts[v], active: view === v, href: appHref("documentos", { mostrar: v, cliente: clientId }) }))} />

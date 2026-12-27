@@ -4,14 +4,18 @@ import * as React from "react";
 import { LogIn, LogOut, Mail, MessageCircle } from "lucide-react";
 import type { ActionResult } from "@/domain/types";
 import { CODE_WAIT_SECONDS, appPath } from "@/domain/partners/client-app";
-import { enterByCodeAction, enterByInviteAction, leaveAppAction, requestCodeAction } from "@/server/client-app/actions";
+import { enterByCodeAction, enterByInviteAction, requestCodeAction } from "@/server/client-app/actions";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { attempt } from "./attempt";
+import { handOverPush, leaveApp } from "./device";
 import { Panel, Problem, appButton, appField } from "./ui";
 
 /** Carga completa: o endereço do início pode estar guardado como "vá para Entrar". */
-const goHome = (slug: string) => window.location.replace(appPath(slug));
+const goHome = (slug: string) => {
+  handOverPush(slug);
+  window.location.replace(appPath(slug));
+};
 
 /** Botão do convite. É um toque, e não o abrir do link: o WhatsApp abre o endereço para montar a prévia. */
 export function InviteButton({ slug, token, email, whatsapp }: { slug: string; token: string; email: boolean; whatsapp: string | null }) {
@@ -173,6 +177,7 @@ export function CodeForm({ slug }: { slug: string }) {
 export function LeaveButton({ slug, disabled, byEmail }: { slug: string; disabled?: boolean; /** Dá para voltar pelo código do e-mail. */ byEmail: boolean }) {
   const [asking, setAsking] = React.useState(false);
   const [pending, setPending] = React.useState(false);
+  const [error, setError] = React.useState<string | null>(null);
   if (!asking)
     return (
       <button type="button" className={appButton("outline")} disabled={disabled} onClick={() => setAsking(true)}>
@@ -194,13 +199,16 @@ export function LeaveButton({ slug, disabled, byEmail }: { slug: string; disable
           disabled={pending}
           onClick={async () => {
             setPending(true);
-            await leaveAppAction(slug).catch(() => undefined);
-            window.location.replace(appPath(slug, "/entrar"));
+            const problem = await leaveApp(slug);
+            if (!problem) return window.location.replace(appPath(slug, "/entrar"));
+            setPending(false);
+            setError(problem);
           }}
         >
           <LogOut /> {pending ? "Saindo…" : "Sair"}
         </button>
       </div>
+      <Problem message={error} />
     </Panel>
   );
 }

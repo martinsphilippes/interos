@@ -7,7 +7,7 @@
  */
 import type { BaseEntity } from "../types";
 import { addBusinessDays, addDays, addMonths, dayKeyOf, daysBetween, daysInMonth, isDayKey, monthOf } from "./bank-calendar";
-import { seesFolder, shortDay, type AppPerson } from "./client-app";
+import { seesFolder, shortDay, type AppPerson, type FolderView } from "./client-app";
 import type { OfficeClient, TaxRegime } from "./office-clients";
 import { GENERAL_FOLDER, withLog, type DriveLogEntry, type DrivePlace } from "./office-drive";
 import { audienceOf, competenceEnd, competenceLabel, occurrenceIn, type RoutineAudience, type RoutineDue, type RoutineRecurrence } from "./office-tasks";
@@ -131,6 +131,8 @@ export function changeAsk(ask: AppAsk, change: AskChange, ctx: AskChangeContext)
     case "escrever": {
       const text = change.text.trim();
       if (!text) return { error: "Escreva a resposta." };
+      // A mesma resposta de novo (a internet caiu depois de mandar) não entra duas vezes.
+      if (ask.status === "recebido" && (ask.answer === text || ask.answer?.endsWith(`\n\n${text}`))) return { ask };
       const answer = [ask.answer, text].filter(Boolean).join("\n\n");
       if (answer.length > MAX_ASK_ANSWER) return { error: `A resposta passou de ${MAX_ASK_ANSWER} letras. Mande um arquivo.` };
       const received: Partial<AppAsk> = { status: "recebido", answer, returned: undefined, reason: undefined, closedByClient: undefined };
@@ -236,27 +238,29 @@ export interface AskPlanInput {
   rules: readonly AskRule[];
   clients: readonly OfficeClient[];
   /** Quem tem acesso ao app. Cliente sem ninguém que veja a pasta não recebe pedido: ninguém leria. */
-  people: readonly Pick<AppPerson, "clientIds" | "folders">[];
+  people: readonly (FolderView & Pick<AppPerson, "clientIds">)[];
+  /** Pastas reservadas do escritório: só as vê quem o responsável liberou. */
+  reserved: ReadonlySet<string>;
   /** Pedidos destas regras com prazo na janela (`askWindow`). */
   asks: readonly AppAsk[];
 }
 
 /** Clientes com alguém no app que vê esta pasta. */
-export function reachedClients(people: AskPlanInput["people"], folder: string): Set<string> {
-  return new Set(people.filter((p) => seesFolder(p, folder)).flatMap((p) => p.clientIds));
+export function reachedClients({ people, reserved }: Pick<AskPlanInput, "people" | "reserved">, folder: string): Set<string> {
+  return new Set(people.filter((p) => seesFolder(p, folder, reserved)).flatMap((p) => p.clientIds));
 }
 
 /**
  * Compara o que as regras pedem com o que existe. Prazo que já passou não vira pedido novo; pedido que alguém respondeu
  * ou mudou fica como está; o que a regra deixou de pedir (cliente saiu, regra pausada) sai, se ainda não venceu.
  */
-export function planAsks({ today, at, officeId, rules, clients, people, asks }: AskPlanInput): AskPlan {
+export function planAsks({ today, at, officeId, rules, clients, people, reserved, asks }: AskPlanInput): AskPlan {
   const existing = new Map(asks.map((a) => [a.id, a]));
   const wanted = new Set<string>();
   const plan: AskPlan = { create: [], update: [], remove: [] };
   for (const rule of rules) {
     if (!rule.active) continue;
-    const reached = reachedClients(people, rule.folder);
+    const reached = reachedClients({ people, reserved }, rule.folder);
     const audience = audienceOf(rule.audience, clients).filter((c) => reached.has(c.id));
     for (const month of askWindow(today)) {
       const o = occurrenceIn({ recurrence: rule.recurrence, due: rule.due, goalDays: 0 }, month);

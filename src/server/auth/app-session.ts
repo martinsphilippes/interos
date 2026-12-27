@@ -40,7 +40,10 @@ export interface AppContext extends PublicApp {
   clientIds: ReadonlySet<string>;
   /** Aberto por alguém do escritório ("ver como o cliente"): nada pode ser gravado. */
   preview?: AppPreview;
-  /** Pastas que não aparecem nesta abertura: na prévia de quem não é responsável, as reservadas continuam reservadas. */
+  /**
+   * Pastas reservadas que não aparecem nesta abertura: as de quem o responsável não liberou. Na prévia, as reservadas
+   * continuam reservadas para quem, no escritório, não é responsável.
+   */
   hidden: ReadonlySet<string>;
   /** O cookie está ficando velho: o app o renova. */
   renew: boolean;
@@ -75,9 +78,10 @@ export const getAppContext = cache(async (slug: string): Promise<AppContext | nu
   const session = preview ? null : openAppSession(store.get(APP_SESSION_COOKIE)?.value, slug);
   const stamp = preview ?? session;
   if (!stamp) return null;
-  const [appSnap, officeSnap, ...rest] = await docdb.getAll(
+  const [appSnap, officeSnap, driveSnap, ...rest] = await docdb.getAll(
     col(COLLECTIONS.partnerApps).doc(slug),
     col(COLLECTIONS.partnerOffices).doc(stamp.officeId),
+    col(COLLECTIONS.partnerDrives).doc(stamp.officeId),
     ...(stamp.personId ? [col(COLLECTIONS.partnerAppPeople).doc(stamp.personId)] : []),
     ...(preview ? [col(COLLECTIONS.partnerMemberships).doc(membershipId(preview.officeId, preview.by))] : []),
   );
@@ -94,12 +98,13 @@ export const getAppContext = cache(async (slug: string): Promise<AppContext | nu
     .filter((c) => c.officeId === stamp.officeId && c.status === "ativo")
     .sort((a, b) => a.tradeName.localeCompare(b.tradeName, "pt-BR"));
   if (!clients.length) return null;
-  const hidden = new Set(preview && opener?.role !== "responsavel" ? hiddenFolders((await getById<OfficeDrive>(COLLECTIONS.partnerDrives, stamp.officeId))?.folders ?? [], false) : []);
+  const seesReserved = preview ? opener?.role === "responsavel" && (!stored || stored.reserved === true) : stored?.reserved === true;
+  const hidden = new Set(hiddenFolders(own<OfficeDrive>(driveSnap)?.folders ?? [], seesReserved));
   const renew = Boolean(session) && Date.now() - stamp.iatMs > APP_RENEW_DAYS * 86_400_000;
   return { ...found, person, clients, clientIds: new Set(clients.map((c) => c.id)), preview: preview ?? undefined, hidden, renew };
 });
 
-/** Na prévia de um cliente, sem pessoa escolhida: vê tudo dele. */
+/** Na prévia de um cliente, sem pessoa escolhida: tudo dele que quem abriu alcança. */
 const viewer = (officeId: string, clientId: string): AppPerson => ({ id: "previa", organizationId: ORG_ID, officeId, name: "Cliente", clientIds: [clientId], status: "ativo", createdAt: "", updatedAt: "" });
 
 // ---------------------------------------------------------------------------

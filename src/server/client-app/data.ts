@@ -9,7 +9,7 @@ import "server-only";
 import { cache } from "react";
 import { COLLECTIONS } from "@/domain/types";
 import { addDays } from "@/domain/partners/bank-calendar";
-import { appFolderLabel, isToPay, payDueText, paymentState, seesFolder, shortDay, type PaymentState } from "@/domain/partners/client-app";
+import { UNPAID_DAYS, appFolderLabel, followsFolder, isToPay, payDueText, paymentState, shortDay, type PaymentState } from "@/domain/partners/client-app";
 import { ASK_STATE_LABELS, askDueText, askFileName, askName, askState, type AppAsk, type AskState } from "@/domain/partners/client-app-asks";
 import { fileTitle } from "@/domain/partners/client-app-digest";
 import { TICKET_STATE_LABELS, sortTickets, ticketState, type AppTicket, type TicketKind, type TicketState } from "@/domain/partners/client-app-tickets";
@@ -28,8 +28,8 @@ async function perClient<T>(ctx: AppContext, run: (clientId: string) => Promise<
   return out;
 }
 
-/** A pessoa vê a pasta, e quem abriu a prévia também. */
-const sees = (ctx: AppContext, folder: string): boolean => !ctx.hidden.has(folder) && seesFolder(ctx.person, folder);
+/** A pessoa acompanha a pasta, e ela não está reservada nesta abertura. */
+const sees = (ctx: AppContext, folder: string): boolean => !ctx.hidden.has(folder) && followsFolder(ctx.person, folder);
 /** O arquivo de uma pasta que ela vê, ou que ela mesma mandou. */
 const seesDoc = (ctx: AppContext, f: Pick<DriveFile, "folder" | "uploadedById">): boolean => sees(ctx, f.folder) || (!ctx.hidden.has(f.folder) && f.uploadedById === ctx.person.id);
 
@@ -61,21 +61,34 @@ export interface AppDoc {
 
 const LISTED: readonly (keyof DriveFile)[] = ["name", "folder", "competence", "clientId", "status", "inApp", "app", "fromClient", "uploadedById", "uploadedByName", "completedAt", "mimeType", "size"];
 
-async function docsOf(ctx: AppContext, where: WhereClause[], limit: number, only?: string): Promise<DriveFile[]> {
+/** O que `seesDoc` diz, na consulta: o limite conta só o que a pessoa vê. Quem não vê tudo tem também o que ela mandou. */
+function seenBy(ctx: AppContext): WhereClause[][] {
+  const open: WhereClause[] = [...ctx.hidden].map((folder) => ["folder", "!=", folder]);
+  if (!ctx.person.folders) return [open];
+  const folders = ctx.person.folders.filter((f) => !ctx.hidden.has(f));
+  return [...(folders.length ? [[["folder", "in", folders] as WhereClause]] : []), [...open, ["uploadedById", "==", ctx.person.id]]];
+}
+
+/** Os mais novos de cada empresa. `dueFrom`: só as guias que vencem desse dia em diante. */
+async function docsOf(ctx: AppContext, where: WhereClause[], limit: number, { only, dueFrom }: { only?: string; dueFrom?: string } = {}): Promise<DriveFile[]> {
   const rows = await perClient(
     ctx,
     async (clientId) => {
-      const query = orgQuery(COLLECTIONS.partnerFiles, [["clientId", "==", clientId], ["inApp", "==", true], ["status", "==", "ativo"], ...where]);
-      const { docs } = await query
-        .orderBy("app.at", "desc")
-        .limit(limit)
-        .select(...LISTED)
-        .get();
-      return docs.map((d) => ({ ...(d.data() as unknown as DriveFile), id: d.id }));
+      const pages = await Promise.all(
+        seenBy(ctx).map((seen) => {
+          const query = orgQuery(COLLECTIONS.partnerFiles, [["clientId", "==", clientId], ["inApp", "==", true], ["status", "==", "ativo"], ...seen, ...where]);
+          return (dueFrom ? query.where("app.dueDate", ">=", dueFrom) : query)
+            .orderBy("app.at", "desc")
+            .limit(limit)
+            .select(...LISTED)
+            .get();
+        }),
+      );
+      return pages.flatMap(({ docs }) => docs.map((d) => ({ ...(d.data() as unknown as DriveFile), id: d.id })));
     },
     only,
   );
-  return rows.filter((f) => seesDoc(ctx, f)).sort((a, b) => b.app!.at.localeCompare(a.app!.at) || a.id.localeCompare(b.id));
+  return [...new Map(rows.map((f) => [f.id, f])).values()].filter((f) => seesDoc(ctx, f)).sort((a, b) => b.app!.at.localeCompare(a.app!.at) || a.id.localeCompare(b.id));
 }
 
 function docView(ctx: AppContext, folders: readonly DriveFolder[], today: string, f: DriveFile): AppDoc {
@@ -128,7 +141,7 @@ export async function listDocuments(ctx: AppContext, query: DocsQuery): Promise<
   const size = DOCS_PAGE * Math.min(Math.max(1, Math.trunc(query.pages) || 1), MAX_PAGES);
   const where: WhereClause[] = query.folder ? [["folder", "==", query.folder]] : [];
   for (const word of [...new Set(wordsOf(query.q ?? "").map((w) => w.slice(0, 12)))].slice(0, 5)) where.push(["terms", "array-contains", word]);
-  const [own, found, recent] = await Promise.all([foldersOf(ctx.office.id), docsOf(ctx, where, size + 1, query.clientId), docsOf(ctx, [], 200, query.clientId)]);
+  const [own, found, recent] = await Promise.all([foldersOf(ctx.office.id), docsOf(ctx, where, size + 1, { only: query.clientId }), docsOf(ctx, [], 200, { only: query.clientId })]);
   // Só as pastas em que há algo para esta pessoa.
   const used = [...new Set(recent.map((f) => f.folder))];
   const folders = used.map((key) => ({ key, label: appFolderLabel(key, own) })).sort((a, b) => a.label.localeCompare(b.label, "pt-BR"));
@@ -140,7 +153,9 @@ export async function openableFile(ctx: AppContext, id: string): Promise<DriveFi
   const f = await getById<DriveFile>(COLLECTIONS.partnerFiles, id);
   if (!f || f.officeId !== ctx.office.id || f.status !== "ativo" || !f.inApp || !f.clientId || !ctx.clientIds.has(f.clientId)) return null;
   if (seesDoc(ctx, f)) return f;
-  return !ctx.hidden.has(f.folder) && f.ticketId && (await visibleTicket(ctx, f.ticketId)) ? f : null;
+  if (ctx.hidden.has(f.folder) || !f.ticketIds?.length) return null;
+  const tickets = await getManyByIds<AppTicket>(COLLECTIONS.partnerAppTickets, f.ticketIds);
+  return [...tickets.values()].some((t) => t.clientId === f.clientId && seesTicket(ctx, t)) ? f : null;
 }
 
 export interface AppDocPage extends AppDoc {
@@ -157,7 +172,7 @@ export async function getDocument(ctx: AppContext, id: string): Promise<AppDocPa
   const f = await openableFile(ctx, id);
   if (!f) return null;
   const ask = f.askId ? await getById<AppAsk>(COLLECTIONS.partnerAppAsks, f.askId) : null;
-  return { ...docView(ctx, await foldersOf(ctx.office.id), dateKey(new Date()), f), clientId: f.clientId!, fileName: f.name, size: f.size, mimeType: f.mimeType, fromAsk: ask && ask.officeId === ctx.office.id ? askName(ask) : undefined };
+  return { ...docView(ctx, await foldersOf(ctx.office.id), dateKey(new Date()), f), clientId: f.clientId!, fileName: f.name, size: f.size, mimeType: f.mimeType, fromAsk: ask && ask.officeId === ctx.office.id && ask.clientId === f.clientId ? askName(ask) : undefined };
 }
 
 // ---------------------------------------------------------------------------
@@ -215,7 +230,7 @@ export async function getAsk(ctx: AppContext, id: string): Promise<AppAskPage | 
   const found = await getManyByIds<DriveFile>(COLLECTIONS.partnerFiles, ask.fileIds);
   const files = ask.fileIds.flatMap((fileId) => {
     const f = found.get(fileId);
-    return f?.status === "ativo" && f.inApp && f.clientId === ask.clientId && !ctx.hidden.has(f.folder) ? [{ id: f.id, title: fileTitle(f.name), sentBy: f.uploadedById === ctx.person.id ? "Você" : f.uploadedByName, dayText: shortDay(dateKey(new Date(f.completedAt ?? f.createdAt)), today) }] : [];
+    return f?.status === "ativo" && f.inApp && f.clientId === ask.clientId && seesDoc(ctx, f) ? [{ id: f.id, title: fileTitle(f.name), sentBy: f.uploadedById === ctx.person.id ? "Você" : f.uploadedByName, dayText: shortDay(dateKey(new Date(f.completedAt ?? f.createdAt)), today) }] : [];
   });
   const closedText = ask.status === "dispensado" ? (ask.closedByClient ? `${ask.closedByName ?? "Alguém da empresa"} respondeu que não tem${ask.reason ? `: ${ask.reason}` : "."}` : "O escritório dispensou este pedido.") : ask.status === "recebido" && !ask.fileIds.length && !ask.answer ? "O escritório já recebeu." : undefined;
   return { ...askView(ctx, ask, today), open: ask.status === "aberto", fileName: askFileName(ask), answer: ask.answer, closedText, files };
@@ -225,12 +240,6 @@ export async function getAsk(ctx: AppContext, id: string): Promise<AppAskPage | 
 export async function lastSent(ctx: AppContext, limit = 10): Promise<AppDoc[]> {
   const [own, files] = await Promise.all([foldersOf(ctx.office.id), docsOf(ctx, [["fromClient", "==", true]], limit)]);
   return files.slice(0, limit).map((f) => docView(ctx, own, dateKey(new Date()), f));
-}
-
-/** Arquivos que a pessoa começou a mandar hoje (para o limite do dia). */
-export async function sentToday(ctx: AppContext, today: string): Promise<number> {
-  const { docs } = await orgQuery(COLLECTIONS.partnerFiles, [["uploadedById", "==", ctx.person.id], ["sentMonth", "==", today.slice(0, 7)]]).select("createdAt").get();
-  return docs.filter((d) => dateKey(new Date(String(d.get("createdAt")))) === today).length;
 }
 
 /** Só do próprio envio: quem não o abriu não o enxerga. */
@@ -297,10 +306,13 @@ export async function getTicket(ctx: AppContext, id: string): Promise<AppTicketP
   const today = dateKey(new Date());
   const ids = [...new Set([...t.messages.flatMap((m) => m.files?.map((f) => f.id) ?? []), ...(t.aboutFileId ? [t.aboutFileId] : [])])];
   const files = await getManyByIds<DriveFile>(COLLECTIONS.partnerFiles, ids);
-  const available = (fileId: string) => {
-    const f = files.get(fileId);
-    return Boolean(f && f.status === "ativo" && f.inApp && f.clientId === t.clientId && !ctx.hidden.has(f.folder));
+  // O que entrou na conversa se abre por ela, mesmo de uma pasta que a pessoa não acompanha; reservada, não: nem o nome.
+  const inside = (f: DriveFile | undefined) => Boolean(f && f.status === "ativo" && f.inApp && f.clientId === t.clientId && !ctx.hidden.has(f.folder));
+  const attached = ({ id, name }: { id: string; name: string }) => {
+    const f = files.get(id);
+    return { id, name: f && ctx.hidden.has(f.folder) ? "Documento" : name, available: inside(f) };
   };
+  const about = t.aboutFileId ? files.get(t.aboutFileId) : undefined;
   return {
     id: t.id,
     clientId: t.clientId,
@@ -311,8 +323,8 @@ export async function getTicket(ctx: AppContext, id: string): Promise<AppTicketP
     stateLabel: TICKET_STATE_LABELS[ticketState(t)],
     unread: t.unread.cliente,
     dayText: dayText(t.lastMessageAt, today),
-    about: t.aboutFileId && available(t.aboutFileId) ? { id: t.aboutFileId, name: fileTitle(t.aboutFileName ?? "Documento") } : undefined,
-    messages: t.messages.map((m) => ({ id: m.id, mine: m.byId === ctx.person.id, fromOffice: m.side === "escritorio", byName: m.byName, at: m.at, text: m.text, files: (m.files ?? []).map((f) => ({ ...f, available: available(f.id) })) })),
+    about: about && inside(about) && seesDoc(ctx, about) ? { id: about.id, name: fileTitle(t.aboutFileName ?? "Documento") } : undefined,
+    messages: t.messages.map((m) => ({ id: m.id, mine: m.byId === ctx.person.id, fromOffice: m.side === "escritorio", byName: m.byName, at: m.at, text: m.text, files: (m.files ?? []).map(attached) })),
   };
 }
 
@@ -332,9 +344,11 @@ const NEWS_DAYS = 30;
 
 export async function getHome(ctx: AppContext): Promise<AppHome> {
   const today = dateKey(new Date());
-  const [asks, tickets, own, files] = await Promise.all([openAsks(ctx), listTickets(ctx), foldersOf(ctx.office.id), docsOf(ctx, [], 100)]);
-  const toPay = files.filter((f) => isToPay(f.app, today)).sort((a, b) => a.app!.dueDate!.localeCompare(b.app!.dueDate!));
+  // As guias têm consulta própria: publicadas há semanas, não estariam entre os documentos mais novos.
+  const [asks, tickets, own, files, guides] = await Promise.all([openAsks(ctx), listTickets(ctx), foldersOf(ctx.office.id), docsOf(ctx, [], 100), docsOf(ctx, [], 200, { dueFrom: addDays(today, -UNPAID_DAYS) })]);
+  const toPay = guides.filter((f) => isToPay(f.app, today)).sort((a, b) => a.app!.dueDate!.localeCompare(b.app!.dueDate!));
+  const listed = new Set(toPay.map((f) => f.id));
   const since = addDays(today, -NEWS_DAYS);
-  const news = files.filter((f) => !toPay.includes(f) && !f.fromClient && !f.app!.seenAt && dateKey(new Date(f.app!.at)) >= since);
+  const news = files.filter((f) => !listed.has(f.id) && !f.fromClient && !f.app!.seenAt && dateKey(new Date(f.app!.at)) >= since);
   return { asks, toPay: toPay.map((f) => docView(ctx, own, today, f)), news: news.map((f) => docView(ctx, own, today, f)), tickets: tickets.filter((t) => t.unread || t.state === "cliente") };
 }

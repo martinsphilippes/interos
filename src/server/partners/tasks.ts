@@ -276,8 +276,8 @@ export interface NewTaskInput {
   routineId?: string;
 }
 
-/** Cria uma tarefa avulsa ou inicia um processo a partir do modelo. */
-export async function createTask(officeId: string, input: NewTaskInput, actor: PartnerActor, now: Date = new Date()): Promise<OfficeTask> {
+/** A tarefa avulsa ou o processo a partir do modelo, conferidos e prontos para gravar. */
+export async function draftTask(officeId: string, input: NewTaskInput, actor: PartnerActor, now: Date = new Date()): Promise<OfficeTask> {
   const title = input.title.trim();
   if (title.length < 3) throw new BusinessError("Diga o que precisa ser feito.");
   if (!isDayKey(input.dueDate)) throw new BusinessError("Informe o prazo.");
@@ -292,7 +292,10 @@ export async function createTask(officeId: string, input: NewTaskInput, actor: P
   if (input.routineId && (model?.officeId !== officeId || model.recurrence !== "sob_demanda")) throw new BusinessError("Modelo não encontrado.");
   const active = new Set(members.map((m) => m.partnerUserId));
   const fallback = [client?.owners?.[input.department], model?.assigneeId].find((id) => id && active.has(id));
-  return create<OfficeTask>(COLLECTIONS.partnerTasks, {
+  const at = now.toISOString();
+  return {
+    id: newId(COLLECTIONS.partnerTasks),
+    organizationId: ORG_ID,
     officeId,
     manual: true,
     routineId: model?.id,
@@ -307,9 +310,17 @@ export async function createTask(officeId: string, input: NewTaskInput, actor: P
     assigneeId: chosen?.id ?? fallback,
     steps: model ? stepsFrom(model.steps, active) : input.steps.map((s) => s.trim()).filter(Boolean).map((label, i) => ({ id: `e${i + 1}`, label })),
     note: input.note?.trim() || undefined,
-    log: [{ at: now.toISOString(), byName: actor.name, text: model ? "Iniciou o processo" : "Criou a tarefa" }],
+    log: [{ at, byName: actor.name, text: model ? "Iniciou o processo" : "Criou a tarefa" }],
+    createdAt: at,
+    updatedAt: at,
     createdBy: actor.id,
-  });
+  };
+}
+
+/** Cria uma tarefa avulsa ou inicia um processo a partir do modelo. */
+export async function createTask(officeId: string, input: NewTaskInput, actor: PartnerActor, now: Date = new Date()): Promise<OfficeTask> {
+  const { id, ...data } = await draftTask(officeId, input, actor, now);
+  return create<OfficeTask>(COLLECTIONS.partnerTasks, data, id);
 }
 
 export interface ChangeOutcome {

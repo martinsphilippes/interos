@@ -9,7 +9,7 @@ import { ASK_STARTERS, changeAsk, planAsks, ruleFromStarter, type AppAsk, type A
 import { INVITE_DAYS, type AppPerson } from "../../src/domain/partners/client-app";
 import { TICKET_KIND_DEFS, withMessage, type AppTicket, type TicketMessage } from "../../src/domain/partners/client-app-tickets";
 import type { OfficeClient } from "../../src/domain/partners/office-clients";
-import type { DriveFile } from "../../src/domain/partners/office-drive";
+import { reservedFolders, type DriveFile, type OfficeDrive } from "../../src/domain/partners/office-drive";
 import { sha256Tag } from "../../src/domain/stored-files";
 import { dateKey } from "../../src/lib/format";
 import { daysAgo, daysFromNow } from "./lib";
@@ -43,11 +43,12 @@ export function seedClientApp({ store }: SeedContext, officeId: string, clients:
     store.add(COLLECTIONS.partnerAppAskRules, id, rule);
   }
   const today = dateKey(new Date());
+  const reserved = reservedFolders(store.all<OfficeDrive>(COLLECTIONS.partnerDrives).find((d) => d.id === officeId)?.folders ?? []);
   // O escritório começou há 35 dias: os pedidos nasceram um dia de cada vez, e os que venceram já têm resposta.
   let asks: AppAsk[] = [];
   for (let day = addDays(today, -35); day <= today; day = addDays(day, 1)) {
     const at = `${day}T10:00:00.000Z`;
-    asks.push(...planAsks({ today: day, at, officeId, rules, clients, people, asks }).create.map((a): AppAsk => ({ ...a, organizationId: "", createdAt: at, updatedAt: at })));
+    asks.push(...planAsks({ today: day, at, officeId, rules, clients, people, reserved, asks }).create.map((a): AppAsk => ({ ...a, organizationId: "", createdAt: at, updatedAt: at })));
   }
   const files = store.all<DriveFile>(COLLECTIONS.partnerFiles);
   const reply = (ask: AppAsk): { by: string; change: AskChange } | null => {

@@ -3,7 +3,7 @@
  * do WhatsApp, para alcançar quem ainda não entrou ou não abriu o que foi mandado. Puro.
  */
 import { dateKey } from "@/lib/format";
-import { isToPay, payDueText, paymentState, seesFolder, shortDay, type AppAccessState, type AppPerson } from "./client-app";
+import { followsFolder, isToPay, payDueText, paymentState, seesFolder, shortDay, type AppAccessState, type AppPerson, type FolderView } from "./client-app";
 import { askDueText, askName, askState, type AppAsk, type AskState } from "./client-app-asks";
 import { fileTitle } from "./client-app-digest";
 import { addDays, isBusinessDay } from "./bank-calendar";
@@ -37,41 +37,50 @@ export function accessByClient(people: readonly Pick<AppPerson, "clientIds" | "f
   return out;
 }
 
-type Reader = Pick<AppPerson, "clientIds" | "folders" | "firstAccessAt">;
+type Reader = FolderView & Pick<AppPerson, "clientIds" | "firstAccessAt">;
+/** Quem tem acesso e as pastas reservadas do escritório: juntos, dizem quem vê o quê. */
+export interface Readers<P extends Reader = Reader> {
+  people: readonly P[];
+  reserved: ReadonlySet<string>;
+}
 /** Um assunto do app: de qual cliente e em que pasta. */
 interface Subject {
   clientId: string | null;
   folder: string;
 }
-const reads = (p: Reader, s: Subject): boolean => Boolean(s.clientId && p.clientIds.includes(s.clientId) && seesFolder(p, s.folder));
+const reads = (p: Reader, s: Subject, reserved: ReadonlySet<string>): boolean => Boolean(s.clientId && p.clientIds.includes(s.clientId) && seesFolder(p, s.folder, reserved));
 
 /** Quem vai ver o que está sendo mandado: a tela diz de quem é preciso cuidar por fora. */
 export interface Reach {
   people: number;
   /** Clientes (ids) sem ninguém que já use o app e veja a pasta. */
   missing: string[];
+  /** Em algum deles, quem usa o app só não vê porque a pasta é reservada: quem mandou é o responsável, e pode liberá-la. */
+  held?: true;
 }
-export function reachOf(people: readonly Reader[], items: readonly Subject[]): Reach {
+export function reachOf({ people, reserved }: Readers, items: readonly Subject[]): Reach {
   const using = people.filter((p) => p.firstAccessAt);
+  const unread = items.filter((i) => i.clientId && !using.some((p) => reads(p, i, reserved)));
   return {
-    people: using.filter((p) => items.some((i) => reads(p, i))).length,
-    missing: [...new Set(items.filter((i) => i.clientId && !using.some((p) => reads(p, i))).map((i) => i.clientId!))],
+    people: using.filter((p) => items.some((i) => reads(p, i, reserved))).length,
+    missing: [...new Set(unread.map((i) => i.clientId!))],
+    held: unread.some((i) => reserved.has(i.folder) && using.some((p) => p.clientIds.includes(i.clientId!) && followsFolder(p, i.folder))) || undefined,
   };
 }
 
 /** "Avisamos 3 pessoas. Boa Praça ainda não tem quem veja isto no app.": falta alguém entrar, ou alguém que veja a pasta. */
-export function reachText({ people, missing }: Reach, nameOf: (clientId: string) => string): string {
+export function reachText({ people, missing, held }: Reach, nameOf: (clientId: string) => string): string {
   const told = people ? `Avisamos ${people === 1 ? "1 pessoa" : `${people} pessoas`}.` : "";
   if (!missing.length) return told;
   const names = missing.slice(0, 3).map(nameOf);
   const rest = missing.length - names.length;
   const who = rest ? `${names.join(", ")} e mais ${rest}` : names.join(", ").replace(/, ([^,]*)$/, " e $1");
-  return [told, `${who} ainda não ${missing.length === 1 ? "tem" : "têm"} quem veja isto no app.`].filter(Boolean).join(" ");
+  return [told, `${who} ainda não ${missing.length === 1 ? "tem" : "têm"} quem veja isto no app.`, held && "A pasta é reservada: escolha em Acessos quem a vê."].filter(Boolean).join(" ");
 }
 
 /** Para quem escrever sobre um assunto: quem usa o app e o vê; depois, quem foi convidado; por fim, o contato do cadastro. */
-export function contactFor(people: readonly (Reader & Pick<AppPerson, "name" | "phone">)[], subject: Subject, client: Pick<OfficeClient, "contactName" | "phone"> | undefined): { name?: string; phone?: string } {
-  const able = people.filter((p) => p.phone && reads(p, subject));
+export function contactFor({ people, reserved }: Readers<Reader & Pick<AppPerson, "name" | "phone">>, subject: Subject, client: Pick<OfficeClient, "contactName" | "phone"> | undefined): { name?: string; phone?: string } {
+  const able = people.filter((p) => p.phone && reads(p, subject, reserved));
   const person = able.find((p) => p.firstAccessAt) ?? able[0];
   return person ? { name: person.name, phone: person.phone } : { name: client?.contactName, phone: client?.phone };
 }

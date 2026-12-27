@@ -310,7 +310,7 @@ function UploadDialog({ officeId, today, clients, folders, own, preset, share, a
             {stage === "pronto" && share && groups.size ? (
               <section aria-labelledby="du-share" className="rounded-lg border border-border bg-surface">
                 <h3 id="du-share" className="border-b border-border px-3 py-2 text-sm font-semibold text-foreground">
-                  {inApp ? "Quem não usa o app recebe por link" : "Mandar para o cliente"}
+                  {inApp ? "Quem não vê no app recebe por link" : "Mandar para o cliente"}
                 </h3>
                 <ul className="max-h-64 divide-y divide-border overflow-y-auto scrollbar-thin">
                   {[...groups].map(([client, sent]) => (

@@ -128,7 +128,7 @@ export function DeviceSettings({ slug, pushKey, sendsEmail }: { slug: string; pu
             <p className="flex items-center gap-2 text-base text-success-fg">
               <Check className="size-5" aria-hidden /> Ligados: guias, pedidos e respostas do escritório.
             </p>
-            <button type="button" className={appButton("outline")} onClick={() => void turnOffPush(slug)}>
+            <button type="button" className={appButton("outline")} onClick={async () => setProblem(await turnOffPush(slug))}>
               Desligar avisos
             </button>
           </>

@@ -25,10 +25,11 @@ vi.mock("next/server", async (original) => ({ ...(await original<typeof import("
 
 import { DELETE, GET, POST as FINISH, PUT } from "@/app/(cliente)/app/[office]/arquivos/[id]/route";
 import { POST as START } from "@/app/(cliente)/app/[office]/arquivos/route";
+import { GET as ICON } from "@/app/(cliente)/app/[office]/icone/[tamanho]/route";
 import AppScreen from "@/app/(contador)/portal-contador/app/page";
 import { batchSet, getById, list, update } from "@/server/db";
 import { COLLECTIONS } from "@/domain/types";
-import { APP_FILES_PER_DAY, APP_FILE_MAX_BYTES, type AppPerson } from "@/domain/partners/client-app";
+import { APP_FILES_PER_DAY, APP_FILE_MAX_BYTES, appIconPath, type AppPerson } from "@/domain/partners/client-app";
 import type { AppAsk } from "@/domain/partners/client-app-asks";
 import type { DriveFile } from "@/domain/partners/office-drive";
 import type { PartnerNotice, PartnerOffice, PartnerRole } from "@/domain/partners/types";
@@ -42,13 +43,15 @@ import { APP_PREVIEW_COOKIE } from "@/server/auth/app-session-token";
 import { createAppPreview, createAppSession, getAppContext, type AppContext } from "@/server/auth/app-session";
 import { PARTNER_SESSION_COOKIE, encodePartnerSession } from "@/server/auth/partner-session-token";
 import * as app from "@/server/client-app/actions";
+import { appLogoImage } from "@/server/client-app/brand";
 import { getAsk, getDocument, getHome, getTicket, lastSent, listDocuments, listTickets, openAsks } from "@/server/client-app/data";
-import { grantAccess, setPersonActive } from "@/server/partners/client-app";
+import { appOf, grantAccess, saveApp, saveDevice, setPersonActive } from "@/server/partners/client-app";
 import { changeAsks, createAsks, saveAskRule } from "@/server/partners/client-app-asks";
 import { publishFiles } from "@/server/partners/client-app-files";
 import { openTicket, replyTicket } from "@/server/partners/client-app-tickets";
+import { changeFiles, completeUpload, putPart, startUpload } from "@/server/partners/drive";
 import { setOfficeClientStatus } from "@/server/partners/office-clients";
-import { FULL, NOW, TEAM, days, driveFile, fakeOutside, fileOf, member, minutes, outside, ownFolders, removeWorlds, restoreOutside, sentTo, tokenOf, world, type World } from "./client-app-world";
+import { DEVICE, FULL, NOW, PNG, TEAM, days, driveFile, fakeOutside, fileOf, member, minutes, outside, ownFolders, removeWorlds, restoreOutside, sentTo, tokenOf, world, type World } from "./client-app-world";
 
 beforeAll(() => void vi.useFakeTimers({ toFake: ["Date"], now: NOW }));
 beforeEach(() => {
@@ -84,6 +87,18 @@ async function published(w: World, data: Partial<DriveFile>, info: { dueDate?: s
 }
 const ask = async (w: World, data: Partial<Parameters<typeof createAsks>[1]> = {}, now = NOW) =>
   (await createAsks(w.id, { title: "Extrato bancário", folder: "contabil", competence: "2026-11", dueDate: "2026-12-15", clientIds: [w.padaria], ...data }, w.ana, FULL, now))[0];
+let floods = 0;
+/** Muitos documentos já no app, um depois do outro, todos mais novos do que os que o teste cria. */
+const flood = (w: World, count: number, data: Partial<DriveFile>) => {
+  const key = `${w.id}_lote${++floods}`;
+  return batchSet(
+    Array.from({ length: count }, (_, i) => ({
+      collection: COLLECTIONS.partnerFiles,
+      id: `${key}_${i}`,
+      data: { organizationId: w.app.organizationId, officeId: w.id, clientId: w.padaria, name: `Documento ${i}.pdf`, folder: "fiscal", competence: "2026-11", status: "ativo", inApp: true, app: { at: minutes(-count + i).toISOString(), byName: "Ana" }, uploadedById: w.ana.id, uploadedByName: "Ana", createdAt: NOW.toISOString(), ...data },
+    })),
+  );
+};
 const askOf = async (id: string) => (await getById<AppAsk>(COLLECTIONS.partnerAppAsks, id))!;
 const noticesOf = (w: World) => list<PartnerNotice>(COLLECTIONS.partnerNotices, { where: [["officeId", "==", w.id]] });
 
@@ -155,20 +170,56 @@ describe("o que o cliente vê", () => {
     expect((await listDocuments(ctx, { pages: 1, clientId: w.padaria })).rows.map((d) => d.id)).toEqual([a]);
   });
 
-  it("o nome da pasta reservada não aparece, nem com um arquivo dela no app", async () => {
+  it("o que está em pasta reservada só aparece para quem o responsável liberou, e sem o nome da pasta", async () => {
     const w = await world();
     await ownFolders(w);
-    const joana = await member(w, { email: "joana@padaria.example", clientIds: [w.padaria] });
-    const id = await published(w, { name: "Pró-labore.pdf", folder: "f_socios" });
-    const ctx = await enter(w, joana);
-    expect(await getDocument(ctx, id)).toMatchObject({ folder: "Outros" });
-    expect(JSON.stringify(await listDocuments(ctx, { pages: 1 }))).not.toContain("Retirada");
-    // Na prévia de quem não é responsável, nem o arquivo.
-    const asBruno = await preview(w, w.padaria, w.bruno.id);
-    expect((await listDocuments(asBruno, { pages: 1 })).rows).toEqual([]);
-    expect(await getDocument(asBruno, id)).toBeNull();
-    expect((await open(w.slug, id)).status).toBe(404);
-    expect(await getDocument(await preview(w, w.padaria, w.ana.id), id)).not.toBeNull();
+    const rita = await member(w, { name: "Rita", email: "rita@padaria.example", clientIds: [w.padaria] });
+    const joana = await member(w, { email: "joana@padaria.example", reserved: true, clientIds: [w.padaria] });
+    const content = Buffer.from("recibo");
+    const { id } = await startUpload(w.id, { clientId: w.padaria, folder: "f_socios", competence: "2026-11", name: "Pró-labore.pdf", size: content.length, sha256: tagOf(content) }, w.ana, FULL);
+    await putPart(w.id, id, 0, content, w.ana);
+    await completeUpload(w.id, id, w.ana, FULL);
+    await publishFiles(w.id, [{ id, dueDate: "2026-12-15" }], w.ana, FULL, NOW);
+    const pedido = await ask(w, { title: "Recibo de retirada", folder: "f_socios" });
+    /** O arquivo e o pedido, por todos os caminhos que levam a eles. */
+    const reach = async (ctx: AppContext) => {
+      const [page, home] = [await listDocuments(ctx, { pages: 1 }), await getHome(ctx)];
+      expect(JSON.stringify([page, home])).not.toContain("Retirada dos sócios");
+      return [page.rows.length, page.folders.length, home.toPay.length, home.asks.length, Boolean(await getDocument(ctx, id)), (await open(w.slug, id)).status === 200, (await open(w.slug, id, "?download=1")).status === 200, Boolean(await getAsk(ctx, pedido.id))].map(Number);
+    };
+    const [nothing, all] = [Array(8).fill(0), Array(8).fill(1)];
+    expect(await reach(await enter(w, rita))).toEqual(nothing);
+    expect((await listDocuments((await getAppContext(w.slug))!, { pages: 1, folder: "f_socios" })).rows).toEqual([]);
+    const asJoana = await enter(w, joana);
+    expect(await reach(asJoana)).toEqual(all);
+    expect(await getDocument(asJoana, id)).toMatchObject({ folder: "Outros" });
+    // A prévia não mostra mais do que quem a abriu alcança, nem mais do que a pessoa vê.
+    expect(await reach(await preview(w, w.padaria, w.bruno.id))).toEqual(nothing);
+    expect(await reach(await preview(w, w.padaria, w.bruno.id, joana.id))).toEqual(nothing);
+    expect(await reach(await preview(w, w.padaria, w.ana.id))).toEqual(all);
+    expect(await reach(await preview(w, w.padaria, w.ana.id, joana.id))).toEqual(all);
+    expect(await reach(await preview(w, w.padaria, w.ana.id, rita.id))).toEqual(nothing);
+    await settle();
+  });
+
+  it("numa conversa ou num pedido, o nome do que está em pasta reservada também não aparece", async () => {
+    const w = await world();
+    await ownFolders(w);
+    const rita = await member(w, { name: "Rita", email: "rita@padaria.example", clientIds: [w.padaria] });
+    const pedido = await ask(w, { title: "Comprovantes", folder: "fiscal" });
+    const ctx = await enter(w, rita);
+    const sent = await send(w.slug, "Retirada de lucros.pdf", { askId: pedido.id });
+    const ticket = await openTicket(w.id, { clientId: w.padaria, kind: "duvida", text: "Está certo?", fileIds: [sent.data!.id], aboutFile: { id: sent.data!.id, name: "Retirada de lucros.pdf" } }, { side: "cliente", actor: { kind: "cliente", id: rita.id, name: rita.name }, access: TEAM }, NOW);
+    expect(await getAsk(ctx, pedido.id)).toMatchObject({ files: [{ title: "Retirada de lucros" }] });
+    expect(await getTicket(ctx, ticket.id)).toMatchObject({ about: { name: "Retirada de lucros" }, messages: [{ files: [{ name: "Retirada de lucros.pdf", available: true }] }] });
+    // O responsável guarda o arquivo na pasta reservada: some de tudo, para o cliente e para a equipe.
+    await changeFiles(w.id, [sent.data!.id], { kind: "mover", folder: "f_socios" }, w.ana, FULL);
+    expect(await getAsk(ctx, pedido.id)).toMatchObject({ files: [] });
+    expect(await getTicket(ctx, ticket.id)).toMatchObject({ about: undefined, messages: [{ files: [{ name: "Documento", available: false }] }] });
+    const asBruno = await getOfficeTicket(scope(w, "operador"), await home(w, "operador"), ticket.id);
+    expect(asBruno).toMatchObject({ about: { name: "Documento reservado", available: false }, messages: [{ files: [{ name: "Documento reservado", available: false }] }] });
+    expect(await getAskRow(scope(w, "operador"), await home(w, "operador"), pedido.id, true)).toMatchObject({ files: [], sent: 1 });
+    expect(await getOfficeTicket(scope(w), await home(w), ticket.id)).toMatchObject({ messages: [{ files: [{ name: "Retirada de lucros.pdf", available: true }] }] });
   });
 
   it("o início junta o que pede atenção: pedidos, guias por vencimento, novidades e respostas", async () => {
@@ -193,6 +244,43 @@ describe("o que o cliente vê", () => {
     expect(home.news.map((d) => d.id)).toEqual([novo]);
     expect(home.tickets.map((t) => [t.id, t.stateLabel, t.unread])).toEqual([[answered.id, "Aguardando você", true]]);
     expect((await listTickets(ctx)).map((t) => t.id)).toEqual([answered.id, waiting.id]);
+  });
+
+  it("a guia de semanas atrás continua em Para pagar, por mais documentos que tenham entrado depois", async () => {
+    const w = await world();
+    const joana = await member(w, { email: "joana@padaria.example", clientIds: [w.padaria] });
+    const guia = await published(w, { name: "IPTU.pdf" }, { dueDate: "2026-12-15" }, days(-40));
+    await flood(w, 120, { folder: "pessoal" });
+    const home = await getHome(await enter(w, joana));
+    expect(home.toPay.map((d) => d.id)).toEqual([guia]);
+    expect(home.news).toHaveLength(100);
+  });
+
+  it("quem só vê uma pasta acha o que é dela, mesmo com as outras cheias, e o que ela mesma mandou", async () => {
+    const w = await world();
+    const rita = await member(w, { name: "Rita", email: "rita@padaria.example", folders: ["pessoal"], clientIds: [w.padaria] });
+    const antigo = await published(w, { name: "Holerite.pdf", folder: "pessoal" }, {}, days(-90));
+    const mandado = await driveFile(w, { name: "Nota.pdf", folder: "fiscal", inApp: true, fromClient: true, uploadedById: rita.id, app: { at: days(-80).toISOString(), byName: "Rita" } });
+    await flood(w, 35, { folder: "fiscal" });
+    const ctx = await enter(w, rita);
+    const page = await listDocuments(ctx, { pages: 1 });
+    expect(page.rows.map((d) => d.id)).toEqual([mandado, antigo]);
+    expect(page).toMatchObject({ more: false, folders: [{ key: "pessoal" }, { key: "fiscal" }].map((f) => expect.objectContaining(f)) });
+    // Quem vê tudo tem a lista em páginas.
+    const joana = await member(w, { email: "joana@padaria.example", clientIds: [w.padaria] });
+    const all = await enter(w, joana);
+    expect(await listDocuments(all, { pages: 1 })).toMatchObject({ more: true, rows: { length: 30 } });
+    expect((await listDocuments(all, { pages: 2 })).rows.map((d) => d.id).slice(-2)).toEqual([mandado, antigo]);
+  });
+
+  it("o pedido de uma empresa não aparece no documento de outra", async () => {
+    const w = await world();
+    const joana = await member(w, { email: "joana@padaria.example", clientIds: [w.padaria, w.oficina] });
+    const pedido = await ask(w);
+    const [dela, alheio] = [await published(w, { askId: pedido.id }), await published(w, { askId: pedido.id, clientId: w.oficina })];
+    const ctx = await enter(w, joana);
+    expect((await getDocument(ctx, dela))?.fromAsk).toBe("Extrato bancário de 11/2026");
+    expect((await getDocument(ctx, alheio))?.fromAsk).toBeUndefined();
   });
 
   it("abrir marca como visto, para o escritório; na prévia, não. Baixar vem com o nome", async () => {
@@ -280,7 +368,7 @@ describe("mandar documentos", () => {
     expect(await noticesOf(w)).toEqual([]);
     const opened = await app.openTicketAction(w.slug, { clientId: w.padaria, kind: "funcionario", text: "Atestado da Marta", fileIds: [attached.data!.id] });
     expect(opened.ok).toBe(true);
-    expect(await fileOf(attached.data!.id)).toMatchObject({ folder: "pessoal", ticketId: opened.ok ? opened.data.id : "" });
+    expect(await fileOf(attached.data!.id)).toMatchObject({ folder: "pessoal", ticketIds: [opened.ok ? opened.data.id : ""] });
     await settle();
     // Ninguém cuida do pessoal da Padaria: toca para a responsável.
     expect((await noticesOf(w)).map((n) => [n.partnerUserId, n.kind])).toEqual([[w.ana.id, "app_solicitacao"]]);
@@ -324,6 +412,16 @@ describe("mandar documentos", () => {
     expect((await start(w.slug, "b.pdf", Buffer.from("b"), to)).ok).toBe(true);
   });
 
+  it("o limite do dia vale mesmo com vários arquivos chegando juntos", async () => {
+    const w = await world();
+    const joana = await member(w, { email: "joana@padaria.example", clientIds: [w.padaria] });
+    await enter(w, joana);
+    await flood(w, APP_FILES_PER_DAY - 1, { uploadedById: joana.id, fromClient: true, sentMonth: "2026-12", createdAt: NOW.toISOString() });
+    const results = await Promise.all(["a", "b", "c"].map((n) => start(w.slug, `${n}.pdf`, Buffer.from(n), { clientId: w.padaria })));
+    expect(results.filter((r) => r.ok)).toHaveLength(1);
+    expect(results.find((r) => !r.ok)?.error).toBe("Você já mandou 100 arquivos hoje. Continue amanhã ou fale com o escritório.");
+  });
+
   it("o mesmo arquivo de novo não duplica; e não revela que o escritório já o tem", async () => {
     const w = await world();
     const joana = await member(w, { email: "joana@padaria.example", clientIds: [w.padaria] });
@@ -340,15 +438,59 @@ describe("mandar documentos", () => {
     const own = await send(w.slug, "Extrato 10-2026.pdf", { clientId: w.padaria }, secret);
     expect(own.data).toMatchObject({ repeated: false });
     expect(own.data!.id).not.toBe(theirs);
+    // Nem o nome conta: um "(2)" diria que o escritório guarda ali um arquivo igual.
+    expect(own.data!.name).toBe("Extrato 10-2026.pdf");
+    expect((await send(w.slug, "Extrato 10-2026.pdf", { clientId: w.padaria }, Buffer.from("outro mês"))).data!.name).toBe("Extrato 10-2026 (2).pdf");
     // Nem adivinhando o endereço dele.
     expect(await finish(w.slug, theirs, { clientId: w.padaria })).toMatchObject({ ok: false, error: "Arquivo não encontrado. Mande de novo." });
+  });
+
+  it("duas pessoas mandam o mesmo arquivo: cada uma anexa o seu", async () => {
+    const w = await world();
+    const content = Buffer.from("contrato assinado");
+    const attach = async (person: AppPerson) => {
+      await enter(w, person);
+      const sent = await send(w.slug, "Contrato.pdf", { clientId: w.padaria, kind: "duvida" }, content);
+      const opened = await app.openTicketAction(w.slug, { clientId: w.padaria, kind: "duvida", text: "Vale este?", fileIds: [sent.data!.id] });
+      return { id: sent.data!.id, ok: opened.ok };
+    };
+    const joana = await attach(await member(w, { email: "joana@padaria.example", clientIds: [w.padaria] }));
+    // Paulo só acompanha o fiscal: não veria o arquivo de Joana, mas manda o dele.
+    const paulo = await attach(await member(w, { name: "Paulo", email: "paulo@padaria.example", folders: ["fiscal"], clientIds: [w.padaria] }));
+    expect([joana.ok, paulo.ok]).toEqual([true, true]);
+    expect(paulo.id).not.toBe(joana.id);
+    expect((await fileOf(paulo.id)).uploadedByName).toBe("Paulo");
+    await settle();
+  });
+
+  it("o mesmo documento do escritório em duas conversas abre nas duas", async () => {
+    const w = await world();
+    const office = { side: "escritorio" as const, actor: w.ana, access: FULL };
+    const [joana, rita] = [await member(w, { email: "joana@padaria.example", folders: ["fiscal"], clientIds: [w.padaria] }), await member(w, { name: "Rita", email: "rita@padaria.example", folders: ["pessoal"], clientIds: [w.padaria] })];
+    const id = await driveFile(w, { name: "Contrato social.pdf", folder: "societario" });
+    const about = async (person: AppPerson) => {
+      const ticket = await openTicket(w.id, { clientId: w.padaria, kind: "duvida", text: "Pode me mandar o contrato?", fileIds: [] }, { side: "cliente", actor: { kind: "cliente", id: person.id, name: person.name }, access: TEAM }, NOW);
+      await replyTicket(w.id, ticket.id, { text: "Segue.", fileIds: [id] }, office, NOW);
+      return ticket.id;
+    };
+    const tickets = [await about(joana), await about(rita)];
+    expect((await fileOf(id)).ticketIds).toEqual(tickets);
+    for (const [i, person] of [joana, rita].entries()) {
+      const ctx = await enter(w, person);
+      expect((await getTicket(ctx, tickets[i]))?.messages.at(-1)?.files).toEqual([{ id, name: "Contrato social.pdf", available: true }]);
+      expect(await getDocument(ctx, id), person.name).not.toBeNull();
+      expect((await listDocuments(ctx, { pages: 1 })).rows).toEqual([]);
+    }
+    // Quem não está em nenhuma das conversas, nem vê a pasta, não abre.
+    const paulo = await member(w, { name: "Paulo", email: "paulo@padaria.example", folders: ["fiscal"], clientIds: [w.padaria] });
+    expect(await getDocument(await enter(w, paulo), id)).toBeNull();
   });
 });
 
 describe("ações do cliente", () => {
   it("entra pelo convite ou pelo código; a resposta é a mesma para quem não tem acesso", async () => {
     const w = await world();
-    const invited = await grantAccess(w.id, { name: "Joana Prado", email: "joana@padaria.example", clientIds: [w.padaria] }, w.ana, NOW);
+    const invited = await grantAccess(w.id, { name: "Joana Prado", email: "joana@padaria.example", clientIds: [w.padaria] }, w.ana, FULL, NOW);
     expect(await app.enterByInviteAction(w.slug, tokenOf(invited.url))).toEqual({ ok: true, data: null });
     expect((await getAppContext(w.slug))?.person.name).toBe("Joana Prado");
     expect(await app.enterByInviteAction(w.slug, tokenOf(invited.url))).toMatchObject({ ok: false, error: expect.stringContaining("já foi usado") });
@@ -369,6 +511,60 @@ describe("ações do cliente", () => {
     expect((await getAppContext(w.slug))?.person.name).toBe("Joana Prado");
     await update<PartnerOffice>(COLLECTIONS.partnerOffices, w.id, { submodules: ["documentos"] });
     expect(await app.requestCodeAction(w.slug, "joana@padaria.example")).toEqual({ ok: false, error: "O aplicativo deste escritório não está disponível." });
+  });
+
+  it("o código errado demora o mesmo com e sem acesso: o tempo não conta quem é cliente", async () => {
+    const w = await world();
+    await member(w, { email: "joana@padaria.example", clientIds: [w.padaria] });
+    await app.requestCodeAction(w.slug, "joana@padaria.example");
+    await settle();
+    const code = outside.mails[0].text.match(/\b\d{6}\b/)![0];
+    const wrong = code === "111111" ? "222222" : "111111";
+    for (const email of ["joana@padaria.example", "ninguem@padaria.example"]) {
+      const started = performance.now();
+      expect(await app.enterByCodeAction(w.slug, email, wrong)).toEqual({ ok: false, error: "Código errado ou vencido. Confira ou peça outro." });
+      expect(performance.now() - started, email).toBeGreaterThan(490);
+    }
+    // Quem acerta não espera.
+    const started = performance.now();
+    expect((await app.enterByCodeAction(w.slug, "joana@padaria.example", code)).ok).toBe(true);
+    expect(performance.now() - started).toBeLessThan(490);
+  });
+
+  it("sair tira os avisos deste aparelho; sair da prévia, não", async () => {
+    const w = await world();
+    const joana = await member(w, { email: "joana@padaria.example", clientIds: [w.padaria] });
+    const endpoint = `https://fcm.googleapis.com/fcm/send/${w.id}`;
+    const devices = async () => (await getById<AppPerson>(COLLECTIONS.partnerAppPeople, joana.id))?.devices?.map((d) => d.endpoint);
+    await saveDevice(w.id, joana.id, { endpoint, ...DEVICE, key: "chave" });
+    await preview(w, w.padaria, w.ana.id, joana.id);
+    expect((await app.leaveAppAction(w.slug, "previa", endpoint)).ok).toBe(true);
+    await preview(w, w.padaria, w.ana.id, joana.id);
+    expect((await app.leaveAppAction(w.slug, undefined, endpoint)).ok).toBe(true);
+    // Sem sessão, o endereço sozinho não desliga os avisos de ninguém.
+    expect((await app.leaveAppAction(w.slug, undefined, endpoint)).ok).toBe(true);
+    expect(await devices()).toEqual([endpoint]);
+    await enter(w, joana);
+    expect((await app.leaveAppAction(w.slug, undefined, endpoint)).ok).toBe(true);
+    expect(await devices()).toEqual([]);
+    expect(await getAppContext(w.slug)).toBeNull();
+  });
+
+  it("tocar de novo em enviar, sem saber que já chegou, não abre outra solicitação nem repete a mensagem", async () => {
+    const w = await world();
+    const joana = await member(w, { email: "joana@padaria.example", clientIds: [w.padaria] });
+    const ctx = await enter(w, joana);
+    const twice = async <T,>(run: () => Promise<T>) => [await run(), await run()];
+    const [one, two] = await twice(() => app.openTicketAction(w.slug, { clientId: w.padaria, kind: "duvida", text: "Onde vejo o alvará?", fileIds: [], requestId: "a".repeat(32) }));
+    expect(one).toMatchObject({ ok: true });
+    expect(two).toEqual(one);
+    const id = one.ok ? one.data.id : "";
+    await twice(() => app.replyTicketAction(w.slug, id, { text: "É urgente", fileIds: [], requestId: "b".repeat(32) }));
+    // O mesmo texto, mandado depois por querer, é outra mensagem.
+    await app.replyTicketAction(w.slug, id, { text: "É urgente", fileIds: [], requestId: "c".repeat(32) });
+    expect((await getTicket(ctx, id))?.messages.map((m) => m.text)).toEqual(["Onde vejo o alvará?", "É urgente", "É urgente"]);
+    expect(await listTickets((await getAppContext(w.slug))!)).toHaveLength(1);
+    await settle();
   });
 
   it("responde pedido sem arquivo, paga e desfaz, e cada resposta chega ao escritório", async () => {
@@ -470,7 +666,7 @@ describe("telas do escritório", () => {
   it("quem de cada cliente usa o app, em que situação, com busca em todas", async () => {
     const w = await world();
     const joana = await member(w, { email: "joana@padaria.example", clientIds: [w.padaria] });
-    await grantAccess(w.id, { name: "Dr. Caio", phone: "88 98888-0000", clientIds: [w.clinica] }, w.ana, NOW);
+    await grantAccess(w.id, { name: "Dr. Caio", phone: "88 98888-0000", clientIds: [w.clinica] }, w.ana, FULL, NOW);
     const h = await home(w);
     expect(h.app).toMatchObject({ slug: w.slug, locked: true });
     expect(h.base).toBe("https://sistema.example");
@@ -484,10 +680,32 @@ describe("telas do escritório", () => {
     // A busca acha em qualquer situação, pelo cliente, documento ou pessoa.
     for (const q of ["clinica", "12.345.678", "caio"]) expect((await view("sem", q)).rows.map((r) => r.id), q).toEqual([w.clinica]);
 
-    await setPersonActive(w.id, joana.id, false, w.ana);
+    await setPersonActive(w.id, joana.id, false, w.ana, FULL);
     const after = await listAccess(scope(w), await home(w), { view: "encerrado", page: 1 });
     expect(after.counts).toEqual({ sem: 2, convidado: 1, usa: 0, encerrado: 1 });
     expect(after.rows[0].people).toMatchObject([{ name: "Joana Prado", state: "encerrado", endedByName: "Ana" }]);
+  });
+
+  it("Acessos: o que é reservado só o responsável vê; os outros sabem apenas que não mudam aquele acesso", async () => {
+    const w = await world();
+    await ownFolders(w);
+    await member(w, { email: "joana@padaria.example", folders: ["fiscal", "f_contratos", "f_socios"], clientIds: [w.padaria] });
+    await member(w, { name: "Rita", email: "rita@padaria.example", folders: ["pessoal"], clientIds: [w.padaria] });
+    const people = async (role: PartnerRole) => (await listAccess(scope(w, role), await home(w, role), { view: "usa", page: 1 })).rows[0].people.map(({ name, folders, reserved, locked }) => ({ name, folders, reserved, locked }));
+    const rita = { name: "Rita", folders: ["pessoal"], reserved: undefined, locked: undefined };
+    expect(await people("responsavel")).toEqual([{ name: "Joana Prado", folders: ["fiscal", "f_contratos", "f_socios"], reserved: true, locked: undefined }, rita]);
+    expect(await people("operador")).toEqual([{ name: "Joana Prado", folders: ["fiscal", "f_contratos"], reserved: undefined, locked: true }, rita]);
+  });
+
+  it("Acessos: a linha do cliente diz por que o contato do cadastro não é convidado em um toque", async () => {
+    const w = await world();
+    const holds = async (role: PartnerRole = "responsavel") => new Map((await listAccess(scope(w, role), await home(w, role), { view: "sem", page: 1 })).rows.map((r) => [r.id, r.hold]));
+    expect(await holds()).toEqual(new Map([[w.clinica, { reason: "sem_contato" }], [w.oficina, undefined], [w.padaria, undefined]]));
+    const joana = await member(w, { email: "joana@padaria.example", reserved: true, clientIds: [w.padaria] });
+    expect((await holds("operador")).get(w.oficina)).toEqual({ reason: "responsavel", name: "Joana Prado" });
+    expect((await holds()).get(w.oficina)).toBeUndefined();
+    await setPersonActive(w.id, joana.id, false, w.ana, FULL);
+    expect((await holds("operador")).get(w.padaria)).toEqual({ reason: "encerrado", name: "Joana Prado" });
   });
 
   it("sem ninguém no app, abre em Acessos com a aba no endereço: convidar não troca de tela com os links à vista", async () => {
@@ -499,7 +717,7 @@ describe("telas do escritório", () => {
     // Quem só consulta não vê Acessos: fica em Pedidos.
     await signIn(w, w.carla);
     expect(await open()).toBe(true);
-    await grantAccess(w.id, { name: "Dr. Caio", phone: "88 98888-0000", clientIds: [w.clinica] }, w.ana, NOW);
+    await grantAccess(w.id, { name: "Dr. Caio", phone: "88 98888-0000", clientIds: [w.clinica] }, w.ana, FULL, NOW);
     await signIn(w, w.ana);
     expect(await open()).toBe(true);
   });
@@ -518,7 +736,7 @@ describe("telas do escritório", () => {
 
     const h = await home(w);
     expect(h.attention).toEqual({ tickets: 1, late: 3 });
-    const page = (role: PartnerRole, query: object) => home(w, role).then((x) => listAsks(scope(w, role), x, { month: "2026-12", page: 1, ...query }));
+    const page = (role: PartnerRole, query: object) => home(w, role).then((x) => listAsks(scope(w, role), x, { month: "2026-12", page: 1, chase: true, ...query }));
     const all = await page("responsavel", {});
     expect(all.counts).toEqual({ atrasado: 3, devolvido: 1, aberto: 1, recebido: 0, dispensado: 0 });
     // O que ficou em aberto do mês passado aparece no atual, na frente.
@@ -527,13 +745,15 @@ describe("telas do escritório", () => {
     expect((await page("responsavel", { month: "2026-11" })).rows.map((r) => r.id)).toEqual([antigo.id]);
     expect((await page("responsavel", { title: "Extrato bancário" })).rows.map((r) => r.id)).toEqual([noPrazo.id]);
     expect(all.rows.find((r) => r.id === atrasado.id)?.chase).toContain(encodeURIComponent(`/app/${w.slug}/enviar/${atrasado.id}`));
+    // Quem só consulta não cobra: o endereço da conversa leva o celular do cliente.
+    expect(JSON.stringify(await page("consulta", { chase: false }))).not.toContain("wa.me");
 
     // Quem não é responsável não vê, nem conta, o que é de pasta reservada.
     const asBruno = await home(w, "operador");
     expect(asBruno.attention).toEqual({ tickets: 1, late: 2 });
     expect((await page("operador", {})).counts.atrasado).toBe(2);
-    expect(await getAskRow(scope(w, "operador"), asBruno, reservado.id)).toBeNull();
-    expect(await getAskRow(scope(w), h, reservado.id)).toMatchObject({ folderLabel: "Retirada dos sócios" });
+    expect(await getAskRow(scope(w, "operador"), asBruno, reservado.id, true)).toBeNull();
+    expect(await getAskRow(scope(w), h, reservado.id, true)).toMatchObject({ folderLabel: "Retirada dos sócios" });
     expect(await getAppSummary(scope(w), {})).toEqual({ tickets: 1, late: 3, created: true, using: 1, clients: 3 });
   });
 
@@ -544,7 +764,7 @@ describe("telas do escritório", () => {
     await enter(w, joana);
     await app.seeDocumentAction(w.slug, visto);
     const sent = await send(w.slug, "Extrato.pdf", { clientId: w.padaria });
-    const docs = async (view: Parameters<typeof listAppDocs>[2]["view"]) => listAppDocs(scope(w), await home(w), { view, page: 1 });
+    const docs = async (view: Parameters<typeof listAppDocs>[2]["view"], tell = true) => listAppDocs(scope(w), await home(w), { view, page: 1, tell });
     expect((await docs("recebidos")).rows.map((r) => r.id)).toEqual([sent.data!.id]);
     expect((await docs("recebidos")).counts).toEqual({ recebidos: 1, "nao-vistos": 1, "a-pagar": 1, enviados: 2 });
     const [unseen] = (await docs("nao-vistos")).rows;
@@ -552,6 +772,7 @@ describe("telas do escritório", () => {
     expect(decodeURIComponent(unseen.tell!)).toMatch(/^https:\/\/wa\.me\/5588999112233\?text=Olá, Joana!/);
     expect(decodeURIComponent(unseen.tell!)).toContain(`DAS, vence em 18/12.\n\nToque para abrir:\nhttps://sistema.example/app/${w.slug}/documentos/${guia}`);
     expect((await docs("enviados")).rows.find((r) => r.id === visto)?.tell).toBeUndefined();
+    expect((await docs("nao-vistos", false)).rows.map((r) => [r.id, r.tell])).toEqual([[guia, undefined]]);
   });
 
   it("solicitações: quem cuida, o que espera e a conversa; a de outro escritório não abre", async () => {
@@ -583,9 +804,9 @@ describe("telas do escritório", () => {
     const numbers = async (clientId?: string) => {
       const h = await home(w);
       const [asks, tickets, docs] = [
-        await listAsks(scope(w), h, { month: "2026-12", clientId, page: 1 }),
+        await listAsks(scope(w), h, { month: "2026-12", clientId, page: 1, chase: true }),
         await listOfficeTickets(scope(w), h, { view: "responder", clientId, page: 1 }),
-        await listAppDocs(scope(w), h, { view: "enviados", clientId, page: 1 }),
+        await listAppDocs(scope(w), h, { view: "enviados", clientId, page: 1, tell: true }),
       ];
       return { attention: h.attention, asks: [asks.counts.atrasado, asks.counts.recebido], tickets: tickets.total, docs: docs.counts, row: asks.rows.find((r) => r.id === late.id), tell: docs.rows[0]?.tell };
     };
@@ -671,6 +892,29 @@ describe("ações do escritório", () => {
     expect((await fileOf(guia)).inApp).toBeUndefined();
   });
 
+  it("de pasta reservada, publicar diz que ninguém lê enquanto o responsável não liberar alguém", async () => {
+    const w = await world();
+    await ownFolders(w);
+    const joana = await member(w, { email: "joana@padaria.example", clientIds: [w.padaria] });
+    const publish = async () => office.publishFilesAction({ officeId: w.id, items: [{ id: await driveFile(w, { name: "Pró-labore.pdf", folder: "f_socios" }) }] });
+    signIn(w, w.ana);
+    expect(await publish()).toMatchObject({ ok: true, data: { reach: { people: 0, missing: [w.padaria], held: true } } });
+    const person = { officeId: w.id, id: joana.id, name: "Joana Prado", email: "joana@padaria.example", folders: null, reserved: true, clientIds: [w.padaria] };
+    const renewed = await office.editAccessAction(person);
+    // Quem já usava recomeça: a tela mostra o convite novo.
+    expect(renewed).toMatchObject({ ok: true, data: { personId: joana.id, url: expect.stringContaining("/convite/") } });
+    expect((await app.enterByInviteAction(w.slug, tokenOf(renewed.ok ? renewed.data!.url : ""))).ok).toBe(true);
+    outside.mails = [];
+    expect(await publish()).toMatchObject({ ok: true, data: { reach: { people: 1, missing: [] } } });
+    await settle();
+    expect(sentTo()).toEqual(["joana@padaria.example"]);
+
+    signIn(w, w.bruno);
+    expect(await office.editAccessAction({ ...person, reserved: undefined })).toEqual({ ok: false, error: "Só o responsável pelo escritório muda o acesso de Joana Prado." });
+    expect(await office.reinviteAction({ officeId: w.id, id: joana.id })).toMatchObject({ ok: false });
+    await settle();
+  });
+
   it("dar ou encerrar acesso e inativar um cliente põem em dia os pedidos que se repetem", async () => {
     const w = await world();
     signIn(w, w.ana);
@@ -744,6 +988,29 @@ describe("ações do escritório", () => {
     // A conversa continua dizendo de que guia se falava, sem oferecer a troca de novo.
     expect(await about()).toEqual({ id: antiga, name: "DAS 11-2026.pdf", available: true, guide: undefined });
     expect(outside.mails.map((m) => m.subject)).toEqual(["Concluída: Guia atualizada: DAS 11-2026"]);
+  });
+});
+
+describe("ícone e logo, que qualquer um pode pedir", () => {
+  const icon = (slug: string, kind: string, query = "") => ICON(new Request(`${base}/${slug}/icone/${kind}${query}`), { params: Promise.resolve({ office: slug, tamanho: kind }) });
+
+  it("só desenha o da marca atual: outro endereço leva ao certo, e o que não existe não desenha nada", async () => {
+    const w = await world();
+    const right = appIconPath(w.app, "192");
+    for (const query of ["", "?v=qualquer", "?v="]) {
+      const r = await icon(w.slug, "192", query);
+      expect([r.status, r.headers.get("location")], query).toEqual([307, right]);
+    }
+    for (const [slug, kind] of [[w.slug, "constructor"], [w.slug, "9999"], [w.slug, "__proto__"], ["nao-existe", "192"]]) expect((await icon(slug, kind)).status, kind).toBe(404);
+    const drawn = await icon(w.slug, "192", new URL(right, base).search);
+    expect([drawn.status, drawn.headers.get("content-type"), drawn.headers.get("cache-control")]).toEqual([200, "image/png", "public, max-age=604800, s-maxage=604800"]);
+    expect(Buffer.from(await drawn.arrayBuffer()).subarray(1, 4).toString()).toBe("PNG");
+    // Com logo, o endereço muda; o antigo leva ao novo.
+    await saveApp(w.id, { name: "Alfa Contabilidade", slug: w.slug, color: "#7c3aed", logo: PNG }, w.ana, minutes(1));
+    const branded = appIconPath((await appOf(w.id))!, "192");
+    expect(branded).not.toBe(right);
+    expect((await icon(w.slug, "192", new URL(right, base).search)).headers.get("location")).toBe(branded);
+    expect((await appLogoImage(w.slug)).headers.get("cache-control")).toContain("s-maxage=2592000");
   });
 });
 

@@ -1,5 +1,5 @@
 import type { Metadata, Viewport } from "next";
-import { appPath, appTheme, shortAppName } from "@/domain/partners/client-app";
+import { appIconPath, appPath, appTheme, shortAppName } from "@/domain/partners/client-app";
 import { publicApp } from "@/server/auth/app-session";
 import { appBaseUrl } from "@/server/client-app/channels";
 import { INSTALL_BOOT } from "@/components/client-app/install-boot";
@@ -12,8 +12,7 @@ export async function generateMetadata({ params }: { params: Params }): Promise<
   const [app, base] = await Promise.all([publicApp(office).then((found) => found?.app), appBaseUrl()]);
   const robots = { index: false, follow: false };
   if (!app) return { title: { absolute: "Aplicativo não disponível" }, robots, manifest: null, icons: null };
-  const version = app.logoVersion ?? app.color.slice(1);
-  const icon = (kind: string) => `${appPath(office, `/icone/${kind}`)}?v=${version}`;
+  const icon = (kind: string) => appIconPath(app, kind);
   const description = `Guias, documentos e solicitações com ${app.name}.`;
   return {
     // A imagem do convite no WhatsApp precisa do endereço completo.

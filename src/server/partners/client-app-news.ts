@@ -9,12 +9,14 @@ import { addDays, isBusinessDay, monthOf } from "@/domain/partners/bank-calendar
 import { payDueText, seesFile, seesFolder, type AppPerson, type ClientApp } from "@/domain/partners/client-app";
 import { askDueText, askName, type AppAsk } from "@/domain/partners/client-app-asks";
 import { digestFor, fileTitle, guideDays } from "@/domain/partners/client-app-digest";
-import type { AppTicket } from "@/domain/partners/client-app-tickets";
+import type { Readers } from "@/domain/partners/client-app-office";
+import { ticketPeople, type AppTicket } from "@/domain/partners/client-app-tickets";
 import type { OfficeClient } from "@/domain/partners/office-clients";
-import type { DriveFile } from "@/domain/partners/office-drive";
+import { reservedFolders, type DriveFile, type OfficeDrive } from "@/domain/partners/office-drive";
 import type { PartnerOffice } from "@/domain/partners/types";
 import { dateKey, formatCurrency } from "@/lib/format";
-import { batchSet, getById, getManyByIds, list, orgQuery } from "../db";
+import { col, getById, getManyByIds, list, orgQuery } from "../db";
+import { docdb } from "../docdb";
 import { appOf } from "./client-app";
 import { appModuleOn } from "./client-app-asks";
 import { noticeDepartment, settleNotices, tellPeople, type PersonMessage, type Told } from "./client-app-notify";
@@ -29,6 +31,8 @@ interface Audience {
   office: PartnerOffice;
   /** Já entraram no app e acompanham alguma das empresas. */
   people: AppPerson[];
+  /** Pastas reservadas do escritório: o que está nelas só avisa quem o responsável liberou. */
+  reserved: ReadonlySet<string>;
   /** Das empresas do assunto, as que seguem ativas: para as outras, o app não abre. */
   live: (clientId: string | null) => boolean;
   /** Nome da empresa, só para quem acompanha mais de uma. */
@@ -38,12 +42,16 @@ interface Audience {
 async function audienceOf(officeId: string, clientIds: readonly (string | null)[]): Promise<Audience | null> {
   const ids = [...new Set(clientIds)].filter((id) => id !== null);
   if (!ids.length) return null;
-  const [app, office, people, clients] = await Promise.all([appOf(officeId), getById<PartnerOffice>(COLLECTIONS.partnerOffices, officeId), activePeople(officeId), getManyByIds<OfficeClient>(COLLECTIONS.partnerOfficeClients, ids)]);
+  const [app, office, { people, reserved }, clients] = await Promise.all([appOf(officeId), getById<PartnerOffice>(COLLECTIONS.partnerOffices, officeId), readersOf(officeId), getManyByIds<OfficeClient>(COLLECTIONS.partnerOfficeClients, ids)]);
   if (!app || !office || !appModuleOn(office)) return null;
   const live = (id: string | null) => Boolean(id && clients.get(id)?.status === "ativo");
-  return { app, office, live, people: people.filter((p) => p.firstAccessAt && ids.some((id) => live(id) && p.clientIds.includes(id))), company: (person, id) => (person.clientIds.length > 1 && id ? clients.get(id)?.tradeName : undefined) };
+  return { app, office, live, reserved, people: people.filter((p) => p.firstAccessAt && ids.some((id) => live(id) && p.clientIds.includes(id))), company: (person, id) => (person.clientIds.length > 1 && id ? clients.get(id)?.tradeName : undefined) };
 }
-export const activePeople = (officeId: string): Promise<AppPerson[]> => list<AppPerson>(COLLECTIONS.partnerAppPeople, { where: [["officeId", "==", officeId], ["status", "==", "ativo"]] });
+/** Quem tem acesso ao app do escritório e quais pastas dele são reservadas. */
+export async function readersOf(officeId: string): Promise<Readers<AppPerson>> {
+  const [people, drive] = await Promise.all([list<AppPerson>(COLLECTIONS.partnerAppPeople, { where: [["officeId", "==", officeId], ["status", "==", "ativo"]] }), getById<OfficeDrive>(COLLECTIONS.partnerDrives, officeId)]);
+  return { people, reserved: reservedFolders(drive?.folders ?? []) };
+}
 const joined = (parts: (string | undefined | false)[]) => parts.filter(Boolean).join(" · ");
 const listed = (names: readonly string[]) => [...names.slice(0, MAX_NAMES), ...(names.length > MAX_NAMES ? [`E mais ${names.length - MAX_NAMES}.`] : [])];
 
@@ -55,10 +63,10 @@ const listed = (names: readonly string[]) => [...names.slice(0, MAX_NAMES), ...(
 export async function tellPublished(officeId: string, files: readonly DriveFile[], now: Date = new Date()): Promise<Told> {
   const audience = await audienceOf(officeId, files.map((f) => f.clientId));
   if (!audience) return NOBODY;
-  const { live, company } = audience;
+  const { live, company, reserved } = audience;
   const today = dateKey(now);
   const messages = audience.people.flatMap((person): PersonMessage[] => {
-    const mine = files.filter((f) => live(f.clientId) && seesFile(person, new Set(person.clientIds), f));
+    const mine = files.filter((f) => live(f.clientId) && seesFile(person, new Set(person.clientIds), f, reserved));
     if (!mine.length) return [];
     if (mine.length > 1) return [{ person, title: `${mine.length} documentos novos`, lines: listed(mine.map((f) => joined([fileTitle(f.name), f.app?.dueDate && payDueText(f.app.dueDate, today), company(person, f.clientId)]))), path: "/documentos", button: "Ver documentos", tag: "documentos" }];
     const [f] = mine;
@@ -72,10 +80,10 @@ export async function tellPublished(officeId: string, files: readonly DriveFile[
 export async function tellAsks(officeId: string, asks: readonly AppAsk[], now: Date = new Date()): Promise<Told> {
   const audience = await audienceOf(officeId, asks.map((a) => a.clientId));
   if (!audience) return NOBODY;
-  const { live, company } = audience;
+  const { live, company, reserved } = audience;
   const today = dateKey(now);
   const messages = audience.people.flatMap((person): PersonMessage[] => {
-    const mine = asks.filter((a) => live(a.clientId) && person.clientIds.includes(a.clientId) && seesFolder(person, a.folder));
+    const mine = asks.filter((a) => live(a.clientId) && person.clientIds.includes(a.clientId) && seesFolder(person, a.folder, reserved));
     if (!mine.length) return [];
     const [a] = mine;
     if (mine.length === 1)
@@ -93,13 +101,6 @@ export async function tellAsks(officeId: string, asks: readonly AppAsk[], now: D
   });
   return tellPeople(audience.app, audience.office, messages);
 }
-
-/** Quem do cliente acompanha esta solicitação: quem abriu ou, se foi o escritório, quem vê o departamento. */
-export const ticketPeople = (people: readonly AppPerson[], ticket: Pick<AppTicket, "clientId" | "department" | "personId">): AppPerson[] => {
-  const own = people.filter((p) => p.clientIds.includes(ticket.clientId));
-  const opener = own.filter((p) => p.id === ticket.personId);
-  return opener.length ? opener : own.filter((p) => seesFolder(p, ticket.department));
-};
 
 /** Resposta do escritório, solicitação aberta por ele ou concluída. */
 export async function tellTicket(officeId: string, ticket: AppTicket): Promise<Told> {
@@ -157,9 +158,9 @@ export async function noticeClientFiles(officeId: string, clientId: string, fold
   const found = await officeAndClient(officeId, clientId);
   if (!found) return;
   const today = dateKey(now);
-  const { docs } = await orgQuery(COLLECTIONS.partnerFiles, [["officeId", "==", officeId], ["clientId", "==", clientId], ["fromClient", "==", true], ["status", "==", "ativo"], ["folder", "==", folder], ["sentMonth", "==", monthOf(today)]]).select("completedAt", "ticketId", "name").get();
+  const { docs } = await orgQuery(COLLECTIONS.partnerFiles, [["officeId", "==", officeId], ["clientId", "==", clientId], ["fromClient", "==", true], ["status", "==", "ativo"], ["folder", "==", folder], ["sentMonth", "==", monthOf(today)]]).select("completedAt", "ticketIds", "name").get();
   // O anexo de uma solicitação já avisa pela conversa.
-  const sent = docs.filter((d) => !d.get("ticketId") && d.get("completedAt") && dateKey(new Date(String(d.get("completedAt")))) === today);
+  const sent = docs.filter((d) => !d.get("ticketIds") && d.get("completedAt") && dateKey(new Date(String(d.get("completedAt")))) === today);
   if (!sent.length) return;
   await noticeDepartment(
     found.office,
@@ -192,6 +193,27 @@ async function guidesDue(today: string): Promise<Map<string, DriveFile[]>> {
   return byOffice;
 }
 
+/**
+ * Reserva o resumo de hoje de cada pessoa antes de escrever para ela: duas varreduras ao mesmo tempo não mandam em dobro.
+ * Quem já o teve hoje fica de fora. Devolve as pessoas como estavam, com a data do resumo anterior.
+ */
+async function claimDigests(people: readonly AppPerson[], now: Date): Promise<AppPerson[]> {
+  const today = dateKey(now);
+  const mine: AppPerson[] = [];
+  for (let i = 0; i < people.length; i += CLAIM_BATCH)
+    mine.push(
+      ...(await docdb.runTransaction(async (tx) => {
+        const snaps = await tx.getAll(...people.slice(i, i + CLAIM_BATCH).map((p) => col(COLLECTIONS.partnerAppPeople).doc(p.id)));
+        const found = snaps.flatMap((s) => (s.exists ? [{ ...(s.data() as unknown as AppPerson), id: s.id }] : [])).filter((p) => p.status === "ativo" && p.firstAccessAt && !(p.digestAt && dateKey(new Date(p.digestAt)) >= today));
+        for (const { id, ...data } of found) tx.set(col(COLLECTIONS.partnerAppPeople).doc(id), { ...data, digestAt: now.toISOString() });
+        return found;
+      })),
+    );
+  return mine;
+}
+/** Pessoas travadas por vez: a trava é curta, e o escritório grande vai em lotes. */
+const CLAIM_BATCH = 200;
+
 /** Manda a cada pessoa, numa mensagem só, o que falta mandar e o que vence. */
 export async function sweepAppDigests(now: Date = new Date(), options: { deadline?: number; officeIds?: readonly string[] } = {}): Promise<DigestSweepResult> {
   const today = dateKey(now);
@@ -200,21 +222,21 @@ export async function sweepAppDigests(now: Date = new Date(), options: { deadlin
   const guides = offices.length ? await guidesDue(today) : new Map<string, DriveFile[]>();
   const total: Told = { ...NOBODY };
   const run = await eachOffice("appinter", offices, now, options.deadline, async (office) => {
-    const [app, everyone] = await Promise.all([appOf(office.id), activePeople(office.id)]);
-    const people = everyone.filter((p) => p.firstAccessAt);
-    if (!app || !people.length) return false;
+    const [app, { people: everyone, reserved }] = await Promise.all([appOf(office.id), readersOf(office.id)]);
+    const using = everyone.filter((p) => p.firstAccessAt);
+    if (!app || !using.length) return false;
     const [asks, clients] = await Promise.all([
       list<AppAsk>(COLLECTIONS.partnerAppAsks, { where: [["officeId", "==", office.id], ["status", "==", "aberto"]] }),
-      getManyByIds<OfficeClient>(COLLECTIONS.partnerOfficeClients, [...new Set(people.flatMap((p) => p.clientIds))]),
+      getManyByIds<OfficeClient>(COLLECTIONS.partnerOfficeClients, [...new Set(using.flatMap((p) => p.clientIds))]),
     ]);
+    const people = await claimDigests(using, now);
     const messages = people.flatMap((person): PersonMessage[] => {
       const mine = new Map(person.clientIds.flatMap((id) => (clients.get(id)?.status === "ativo" ? [[id, clients.get(id)!.tradeName] as const] : [])));
       const since = person.digestAt ? dateKey(new Date(person.digestAt)) : addDays(today, -1);
-      const digest = digestFor({ person, today, since, clients: mine, asks, guides: guides.get(office.id) ?? [] });
+      const digest = digestFor({ person, today, since, clients: mine, reserved, asks, guides: guides.get(office.id) ?? [] });
       return digest ? [{ person, ...digest, path: "", button: "Abrir o aplicativo", tag: "resumo" }] : [];
     });
     const told = await tellPeople(app, office, messages);
-    await batchSet(people.map((p) => ({ collection: COLLECTIONS.partnerAppPeople, id: p.id, data: { digestAt: now.toISOString() }, merge: true })));
     total.pushed += told.pushed;
     total.emailed += told.emailed;
     return messages.length > 0;

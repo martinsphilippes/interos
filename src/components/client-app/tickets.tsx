@@ -12,7 +12,7 @@ import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
-import { attempt } from "./attempt";
+import { attempt, useSendId } from "./attempt";
 import { FilePicker, useOutbox } from "./outbox";
 import { Note, Panel, Problem, appButton, appSelect } from "./ui";
 
@@ -36,6 +36,7 @@ export interface NewTicketProps {
 export function NewTicket({ slug, clients, about, kind: first, text: draft = "" }: NewTicketProps) {
   const router = useRouter();
   const box = useOutbox(slug, MAX_TICKET_FILES);
+  const { idFor } = useSendId();
   const [kind, setKind] = React.useState<TicketKind | null>(first ?? null);
   const [clientId, setClientId] = React.useState(about?.clientId ?? (clients.length === 1 ? clients[0].id : ""));
   const [text, setText] = React.useState(draft);
@@ -66,7 +67,8 @@ export function NewTicket({ slug, clients, about, kind: first, text: draft = "" 
     if (!text.trim() && !box.items.length) return setError("Escreva o que você precisa.");
     setPending(true);
     const files = box.items.length ? await box.send({ clientId, kind }, `Anexo - ${def.label}`) : [];
-    const r = files ? await attempt(openTicketAction(slug, { clientId, kind, aboutFileId: about?.id, text, fileIds: files.map((f) => f.id) })) : null;
+    const ticket = { clientId, kind, aboutFileId: about?.id, text, fileIds: files?.map((f) => f.id) };
+    const r = files ? await attempt(openTicketAction(slug, { ...ticket, requestId: idFor(ticket) })) : null;
     if (r?.ok) return router.replace(appPath(slug, `/solicitacoes/${r.data.id}`));
     setPending(false);
     setError(r ? r.error : "Um dos anexos não foi enviado. Tente de novo ou tire o anexo.");
@@ -172,6 +174,7 @@ export function Messages({ slug, messages }: { slug: string; messages: readonly 
 export function TicketReply({ slug, id, unread, closed, readOnly }: { slug: string; id: string; unread: boolean; closed: boolean; readOnly: boolean }) {
   const router = useRouter();
   const box = useOutbox(slug, MAX_TICKET_FILES);
+  const { idFor, sent } = useSendId();
   const [text, setText] = React.useState("");
   const [error, setError] = React.useState<string | null>(null);
   const [pending, setPending] = React.useState<"enviar" | "concluir" | null>(null);
@@ -185,9 +188,11 @@ export function TicketReply({ slug, id, unread, closed, readOnly }: { slug: stri
     if (!text.trim() && !box.items.length) return setError("Escreva a mensagem.");
     setPending("enviar");
     const files = box.items.length ? await box.send({ ticketId: id }, "Anexo") : [];
-    const r = files ? await attempt(replyTicketAction(slug, id, { text, fileIds: files.map((f) => f.id) })) : null;
+    const message = { text, fileIds: files?.map((f) => f.id) };
+    const r = files ? await attempt(replyTicketAction(slug, id, { ...message, requestId: idFor(message) })) : null;
     setPending(null);
     if (!r?.ok) return setError(r ? r.error : "Um dos anexos não foi enviado. Tente de novo ou tire o anexo.");
+    sent();
     setText("");
     box.clear();
     router.refresh();

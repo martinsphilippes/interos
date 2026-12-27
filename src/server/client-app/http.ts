@@ -23,7 +23,7 @@ import { noticeClientFiles } from "../partners/client-app-news";
 import { DRIVE_MAX_PART_BYTES, cancelUpload, completeUpload, putPart, startUpload, type FinishedUpload, type StartedUpload } from "../partners/drive";
 import { fileResponse } from "../partners/drive-content";
 import type { PartnerActor } from "../partners/service";
-import { askFor, openableFile, ownFolders, ownUpload, sentToday, visibleTicket } from "./data";
+import { askFor, openableFile, ownFolders, ownUpload, visibleTicket } from "./data";
 
 type Refusal = { error: string; status: number };
 export const isRefusal = (v: AppContext | Refusal): v is Refusal => "error" in v;
@@ -80,10 +80,8 @@ export async function openAppUpload(ctx: AppContext, request: Request): Promise<
   return answer("Não foi possível começar o envio.", async (): Promise<StartedUpload> => {
     if (file.size > APP_FILE_MAX_BYTES) throw new BusinessError(`O arquivo tem ${formatBytes(file.size)}; o limite é ${formatBytes(APP_FILE_MAX_BYTES)}.`);
     const now = new Date();
-    const today = dateKey(now);
-    const [{ place, askId, chosen }, sent] = await Promise.all([destination(ctx, to, file.name, today), sentToday(ctx, today)]);
-    if (sent >= APP_FILES_PER_DAY) throw new BusinessError(`Você já mandou ${sent} arquivos hoje. Continue amanhã ou fale com o escritório.`);
-    return startUpload(ctx.office.id, { ...file, ...place }, actorOf(ctx), { restricted: chosen }, now, { askId });
+    const { place, askId, chosen } = await destination(ctx, to, file.name, dateKey(now));
+    return startUpload(ctx.office.id, { ...file, ...place }, actorOf(ctx), { restricted: chosen }, now, { askId, perDay: APP_FILES_PER_DAY });
   });
 }
 

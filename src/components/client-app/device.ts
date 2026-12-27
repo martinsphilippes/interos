@@ -4,7 +4,8 @@
  * na inscrição.
  */
 import * as React from "react";
-import { dropDeviceAction, saveDeviceAction } from "@/server/client-app/actions";
+import { dropDeviceAction, leaveAppAction, saveDeviceAction } from "@/server/client-app/actions";
+import { attempt } from "./attempt";
 
 /** Pedido de instalação do Chrome e do Edge, guardado pelo script do layout (install-boot.ts). */
 interface InstallPrompt extends Event {
@@ -57,6 +58,7 @@ export async function install(): Promise<boolean> {
 /** `instale`: no iPhone, os avisos só existem com o app na tela de início. */
 export type PushState = "ligado" | "desligado" | "bloqueado" | "instale" | "sem_suporte";
 
+/** Dia, chave e endereço com que os avisos deste aparelho foram guardados no servidor. */
 const stampKey = (slug: string) => `app:${slug}:avisos`;
 const CHANGED = "avisos-mudaram";
 const read = (key: string): string | null => {
@@ -131,11 +133,33 @@ export async function turnOnPush(slug: string, key: string): Promise<string | nu
   }
 }
 
-export async function turnOffPush(slug: string): Promise<void> {
-  const endpoint = read(stampKey(slug))?.split("|")[2];
+const endpointOf = (slug: string) => read(stampKey(slug))?.split("|")[2] || undefined;
+const forgetPush = (slug: string) => {
   write(stampKey(slug), null);
   window.dispatchEvent(new Event(CHANGED));
-  if (endpoint) await dropDeviceAction(slug, endpoint).catch(() => undefined);
+};
+
+/** Só ficam desligados quando o servidor confirma: antes disso, continuariam chegando. Devolve o que impediu. */
+export async function turnOffPush(slug: string): Promise<string | null> {
+  const endpoint = endpointOf(slug);
+  const r = endpoint ? await attempt(dropDeviceAction(slug, endpoint)) : null;
+  if (r && !r.ok) return r.error;
+  forgetPush(slug);
+  return null;
+}
+
+/** Sai do app, e os avisos param junto. Devolve o que impediu: dizer que saiu deixaria o acesso aberto no aparelho. */
+export async function leaveApp(slug: string): Promise<string | null> {
+  const r = await attempt(leaveAppAction(slug, undefined, endpointOf(slug)));
+  if (!r.ok) return r.error;
+  forgetPush(slug);
+  return null;
+}
+
+/** Quem acabou de entrar pode não ser quem ligou os avisos aqui: ao abrir o app, eles passam para quem entrou. */
+export function handOverPush(slug: string): void {
+  const stamp = read(stampKey(slug));
+  if (stamp) write(stampKey(slug), stamp.replace(/^[^|]*/, ""));
 }
 
 /** Ao abrir o app: mantém a inscrição de quem ligou os avisos (o navegador pode trocá-la sem avisar). */

@@ -101,7 +101,8 @@ export interface DriveFile extends BaseEntity, DrivePlace {
   /** Chegou pelo app, mandado pelo cliente; em resposta a um pedido ou numa solicitação, quando for o caso. */
   fromClient?: true;
   askId?: string;
-  ticketId?: string;
+  /** Solicitações em que foi anexado: quem vê uma delas o abre. */
+  ticketIds?: string[];
   uploadedById: string;
   uploadedByName: string;
   completedAt?: string;
@@ -247,6 +248,7 @@ export function folderOptions(own: readonly DriveFolder[], seesRestricted: boole
 export const isDepartment = (folder: string): folder is OfficeDepartment => (OFFICE_DEPARTMENTS as readonly string[]).includes(folder);
 export const folderLabel = (key: string, own: readonly DriveFolder[]): string => (isDepartment(key) ? DEPARTMENT_FOLDER_LABELS[key] : (own.find((f) => f.id === key)?.name ?? "Pasta excluída"));
 export const hiddenFolders = (own: readonly DriveFolder[], seesRestricted: boolean): string[] => (seesRestricted ? [] : own.filter((f) => f.restricted).map((f) => f.id));
+export const reservedFolders = (own: readonly DriveFolder[]): ReadonlySet<string> => new Set(hiddenFolders(own, false));
 
 /** Confere o nome de uma pasta nova ou renomeada; devolve o nome limpo. */
 export function checkFolderName(raw: string, own: readonly DriveFolder[], id?: string): { name: string } | { error: string } {
@@ -577,10 +579,10 @@ export function changeFile(file: DriveFile, change: FileChange, ctx: FileChangeC
     competence: change.competence === undefined ? file.competence : change.competence,
   };
   if (samePlace(place, file)) return { file };
-  // Outro cliente não pode receber, no app, o que era deste. E o que o cliente mandou passa a ser um arquivo do escritório:
-  // o cliente novo não o enviou.
-  const leaves = file.inApp && place.clientId !== file.clientId;
-  return next({ ...place, ...(leaves ? { ...OUT_OF_APP, fromClient: undefined } : {}) }, `Moveu para ${placeLabel(place, ctx.folders, ctx.clientName)}${leaves ? " e tirou do app do cliente" : ""}`);
+  // Nada do que era de um cliente chega ao outro: nem o lugar no app, nem o pedido ou a conversa em que o arquivo veio. O
+  // que o cliente mandou passa a ser um arquivo do escritório: o cliente novo não o enviou.
+  const leaves = place.clientId !== file.clientId ? { ...OUT_OF_APP, fromClient: undefined, askId: undefined, ticketIds: undefined } : {};
+  return next({ ...place, ...leaves }, `Moveu para ${placeLabel(place, ctx.folders, ctx.clientName)}${file.inApp && "inApp" in leaves ? " e tirou do app do cliente" : ""}`);
 }
 
 const OUT_OF_APP = { inApp: undefined, app: undefined } as const;

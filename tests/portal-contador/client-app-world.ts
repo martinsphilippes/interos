@@ -112,9 +112,9 @@ export async function world({ app = true, submodules = ["meus-clientes", "tarefa
 }
 
 export const tokenOf = (url: string) => url.split("/convite/")[1];
-/** Pessoa que já entrou no app. */
-export async function member(w: World, data: { name?: string; email?: string; phone?: string; folders?: string[] | null; clientIds: string[] }, now = NOW): Promise<AppPerson> {
-  const invited = await grantAccess(w.id, { name: "Joana Prado", folders: null, ...data }, w.ana, now);
+/** Pessoa que já entrou no app. `reserved`: vê também as pastas reservadas. */
+export async function member(w: World, data: { name?: string; email?: string; phone?: string; folders?: string[] | null; reserved?: boolean; clientIds: string[] }, now = NOW): Promise<AppPerson> {
+  const invited = await grantAccess(w.id, { name: "Joana Prado", folders: null, ...data }, w.ana, FULL, now);
   const person = await acceptInvite(w.app, tokenOf(invited.url), now);
   outside.mails = [];
   return person!;
@@ -133,6 +133,6 @@ export async function driveFile(w: World, data: Partial<DriveFile>): Promise<str
   return id;
 }
 export const fileOf = async (id: string) => (await getById<DriveFile>(COLLECTIONS.partnerFiles, id))!;
-/** Duas pastas próprias: uma reservada e uma aberta. */
+/** Duas pastas próprias: uma reservada (`f_socios`) e uma aberta (`f_contratos`). */
 export const ownFolders = (w: World) =>
   create<OfficeDrive>(COLLECTIONS.partnerDrives, { officeId: w.id, usedBytes: 0, files: 0, folders: [{ id: "f_socios", name: "Retirada dos sócios", restricted: true }, { id: "f_contratos", name: "Contratos" }] } as never, w.id);

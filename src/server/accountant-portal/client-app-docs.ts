@@ -11,7 +11,7 @@ import { fieldsOwn, getManyOwn, type PortalScope } from "./scope";
 /** Um arquivo que está no app. */
 export interface AppDocRow extends DriveRow {
   access: ClientAccess;
-  /** Conversa do WhatsApp avisando que o documento está no app; só no que ninguém abriu. */
+  /** Conversa do WhatsApp avisando que o documento está no app; só no que ninguém abriu, para quem publica. */
   tell?: string;
 }
 
@@ -27,7 +27,7 @@ export interface DocsPage {
   counts: Record<DocView, number>;
 }
 
-export async function listAppDocs(scope: PortalScope, home: AppHome, query: { view: DocView; clientId?: string; page: number }): Promise<DocsPage> {
+export async function listAppDocs(scope: PortalScope, home: AppHome, query: { view: DocView; clientId?: string; page: number; /** Quem publica recebe o aviso pronto: ele leva o celular do cliente. */ tell: boolean }): Promise<DocsPage> {
   const months = Array.from({ length: DOCS_MONTHS }, (_, i) => addMonths(monthOf(home.today), -i));
   const found = await fieldsOwn<DriveFile, "clientId" | "app" | "fromClient" | "completedAt">(
     COLLECTIONS.partnerFiles,
@@ -49,26 +49,23 @@ export async function listAppDocs(scope: PortalScope, home: AppHome, query: { vi
     shown.slice((page - 1) * DOCS_PAGE_SIZE, page * DOCS_PAGE_SIZE).map((f) => f.id),
   );
   return {
-    rows: docRows(home, files),
+    rows: docRows(home, files, query.tell),
     total: shown.length,
     page,
     counts: Object.fromEntries(DOC_VIEWS.map((v) => [v, found.filter((f) => inView(f, v)).length])) as Record<DocView, number>,
   };
 }
 
-function docRows(home: AppHome, files: readonly DriveFile[]): AppDocRow[] {
+function docRows(home: AppHome, files: readonly DriveFile[], tell: boolean): AppDocRow[] {
   const access = new Map(home.clients.map((c) => [c.id, c.access]));
   const records = new Map(home.records.map((c) => [c.id, c]));
   return driveRows(files, home).map((row, i) => {
     const f = files[i];
-    const to = contactFor(home.people, f, records.get(f.clientId ?? ""));
     const reads = access.get(f.clientId ?? "") ?? "sem";
-    const waiting = !f.fromClient && !f.app?.seenAt && reads !== "inativo" && home.app && home.base;
-    const url = waiting ? `${home.base}${appPath(home.app!.slug, `/documentos/${f.id}`)}` : "";
-    return {
-      ...row,
-      access: reads,
-      tell: waiting ? whatsappMessageHref(to.phone, documentMessage({ appName: home.app!.name, personName: to.name, url, today: home.today }, f)) : undefined,
-    };
+    const waiting = tell && !f.fromClient && !f.app?.seenAt && reads !== "inativo";
+    if (!waiting || !home.app || !home.base) return { ...row, access: reads };
+    const to = contactFor(home, f, records.get(f.clientId ?? ""));
+    const url = `${home.base}${appPath(home.app.slug, `/documentos/${f.id}`)}`;
+    return { ...row, access: reads, tell: whatsappMessageHref(to.phone, documentMessage({ appName: home.app.name, personName: to.name, url, today: home.today }, f)) };
   });
 }

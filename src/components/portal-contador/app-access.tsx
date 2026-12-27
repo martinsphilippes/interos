@@ -2,11 +2,12 @@
 
 import * as React from "react";
 import { Check, Copy, Eye, MailCheck, MoreVertical, Pencil, RotateCcw, Send, UserPlus, UserX, X } from "lucide-react";
-import { INVITE_DAYS, MAX_PERSON_CLIENTS, type AppPersonDraft } from "@/domain/partners/client-app";
+import { INVITE_DAYS, MAX_PERSON_CLIENTS, contactReplaced, type AppPersonDraft, type InviteHold } from "@/domain/partners/client-app";
 import { personStatus } from "@/domain/partners/client-app-office";
 import { formatAnyDocument } from "@/domain/partners/office-clients";
 import { whatsappMessageHref, type FolderOption } from "@/domain/partners/office-drive";
-import type { AccessPerson, AccessRow, AppClientOption, BulkInvite, Invited } from "@/server/accountant-portal/client-app";
+import { emailIdentity } from "@/domain/phone";
+import type { AccessPerson, AccessRow, AppClientOption, BulkInvite, Invited, LeftOut } from "@/server/accountant-portal/client-app";
 import { formatPhone } from "@/lib/format";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -30,7 +31,8 @@ export interface AccessActions {
   grant: PortalAction<Invited & { existing: boolean }>;
   /** Convida o contato do cadastro de cada cliente. */
   inviteMany: PortalAction<BulkInvite>;
-  edit: PortalAction;
+  /** Devolve um convite novo quando a mudança tira a pessoa do app. */
+  edit: PortalAction<Invited | null>;
   reinvite: PortalAction<Invited>;
   setActive: PortalAction;
 }
@@ -48,18 +50,19 @@ export interface AccessListProps {
   children: React.ReactNode;
 }
 
-const hasContact = (c: AppPersonDraft) => Boolean(c.phone || c.email);
 /** Partes separadas por ponto; as vazias somem. */
 const dotted = (parts: readonly React.ReactNode[]) => parts.filter(Boolean).map((part, i) => <React.Fragment key={i}>{i ? " · " : null}{part}</React.Fragment>);
 /** O celular não se parte no fim da linha; o e-mail comprido, sim. */
 const contactOf = (c: Pick<AppPersonDraft, "phone" | "email">) => [c.phone ? <span className="whitespace-nowrap">{formatPhone(c.phone)}</span> : null, c.email];
 const firstName = (name: string) => name.trim().split(/\s+/)[0];
+/** O que a pessoa vê, quando não é tudo. */
+const viewOf = (p: AccessPerson) => (p.folders ? (p.folders.length === 1 ? "Vê 1 pasta" : p.folders.length ? `Vê ${p.folders.length} pastas` : "Não vê nenhuma pasta") : p.reserved ? "Vê as pastas reservadas" : null);
 
 type Editing = { kind: "novo"; clientId: string; draft: AppPersonDraft } | { kind: "editar"; person: AccessPerson };
 
 /** Clientes e quem de cada um entra no app. Convidar é um toque quando o cadastro do cliente já tem o contato. */
 export function AccessList({ officeId, today, rows, clients, folders, actions, preview, children }: AccessListProps) {
-  const open = rows.filter((r) => r.access === "sem");
+  const open = rows.filter((r) => r.access === "sem" && !r.hold);
   const marked = useMarked(open);
   const { selected } = marked;
   const [editing, setEditing] = React.useState<Editing | null>(null);
@@ -71,7 +74,7 @@ export function AccessList({ officeId, today, rows, clients, folders, actions, p
     marked.clear();
   };
   const bulk = useRun(actions?.inviteMany, show, toast.error);
-  const again = useRun(actions?.reinvite, (i) => show({ invites: [i], noContact: [] }), toast.error);
+  const again = useRun(actions?.reinvite, (i) => show({ invites: [i], left: [] }), toast.error);
   const active = useRun(actions?.setActive, () => undefined, toast.error);
   const look = usePreview(officeId, preview);
   const pending = bulk.pending || again.pending || active.pending;
@@ -80,7 +83,9 @@ export function AccessList({ officeId, today, rows, clients, folders, actions, p
     setBusy(ids.length === 1 ? ids[0] : null);
     bulk.run({ officeId, clientIds: ids }, null);
   };
-  const start = (r: AccessRow) => (hasContact(r.contact) ? invite([r.id]) : setEditing({ kind: "novo", clientId: r.id, draft: r.contact }));
+  /** O contato do cadastro só vem preenchido quando é dele o acesso que falta. */
+  const fill = (r: AccessRow) => setEditing({ kind: "novo", clientId: r.id, draft: r.people.length || (r.hold && r.hold.reason !== "sem_contato") ? { name: "" } : r.contact });
+  const start = (r: AccessRow) => (r.hold ? fill(r) : invite([r.id]));
   const renew = (p: AccessPerson) => {
     setBusy(p.id);
     // Quem teve o acesso encerrado volta com um convite novo: os aparelhos antigos continuam fora.
@@ -90,12 +95,12 @@ export function AccessList({ officeId, today, rows, clients, folders, actions, p
 
   return (
     <>
-      {actions ? <MarkAll marked={marked} total={open.length} label={`Marcar os ${open.length} sem acesso desta página`} /> : null}
+      {actions ? <MarkAll marked={marked} total={open.length} label={`Marcar os ${open.length} que faltam convidar nesta página`} /> : null}
       {rows.length ? null : children}
       <ul className="flex flex-col divide-y divide-border rounded-lg border border-border bg-surface empty:hidden">
         {rows.map((r) => (
           <li key={r.id} className="flex gap-3 p-3">
-            {actions && open.length ? <Checkbox className="mt-0.5" checked={marked.has(r.id)} disabled={r.access !== "sem"} aria-label={`Marcar ${r.name}`} onCheckedChange={(on) => marked.toggle(r.id, on === true)} /> : null}
+            {actions && open.length ? <Checkbox className="mt-0.5" checked={marked.has(r.id)} disabled={!open.includes(r)} aria-label={`Marcar ${r.name}`} onCheckedChange={(on) => marked.toggle(r.id, on === true)} /> : null}
             <div className="flex min-w-0 flex-1 flex-col gap-2">
               <div className="flex items-start gap-2">
                 <div className="min-w-0 flex-1">
@@ -103,19 +108,19 @@ export function AccessList({ officeId, today, rows, clients, folders, actions, p
                   <p className="text-sm text-muted">{formatAnyDocument(r.document)}</p>
                   {r.people.length ? null : (
                     <p className="mt-1 break-words text-sm text-muted">
-                      {hasContact(r.contact) ? (
+                      {r.hold ? (
+                        <HoldText hold={r.hold} />
+                      ) : (
                         <>
                           O convite vai para <span className="text-foreground">{r.contact.name}</span>, {dotted(contactOf(r.contact))}
                         </>
-                      ) : (
-                        "O cadastro não tem celular nem e-mail."
                       )}
                     </p>
                   )}
                 </div>
                 {actions && r.access === "sem" && !r.people.length ? (
-                  <Button size="sm" className="max-sm:hidden" loading={busy === r.id && pending} disabled={pending} onClick={() => start(r)} aria-label={`Convidar ${r.name}`}>
-                    {hasContact(r.contact) ? <Send /> : <UserPlus />} {hasContact(r.contact) ? "Convidar" : "Dar acesso"}
+                  <Button size="sm" className="max-sm:hidden" loading={busy === r.id && pending} disabled={pending} onClick={() => start(r)} aria-label={`${r.hold ? "Dar acesso a alguém de" : "Convidar"} ${r.name}`}>
+                    {r.hold ? <UserPlus /> : <Send />} {r.hold ? "Dar acesso" : "Convidar"}
                   </Button>
                 ) : null}
                 {actions || preview ? (
@@ -127,7 +132,7 @@ export function AccessList({ officeId, today, rows, clients, folders, actions, p
                     </DropdownMenuTrigger>
                     <DropdownMenuContent align="end">
                       {actions ? (
-                        <DropdownMenuItem onSelect={() => setEditing({ kind: "novo", clientId: r.id, draft: r.people.length ? { name: "" } : r.contact })}>
+                        <DropdownMenuItem onSelect={() => fill(r)}>
                           <UserPlus /> {r.people.length ? "Dar acesso a mais alguém" : "Dar acesso a outra pessoa"}
                         </DropdownMenuItem>
                       ) : null}
@@ -141,8 +146,8 @@ export function AccessList({ officeId, today, rows, clients, folders, actions, p
                 ) : null}
               </div>
               {actions && r.access === "sem" && !r.people.length ? (
-                <Button className="self-start sm:hidden" loading={busy === r.id && pending} disabled={pending} onClick={() => start(r)} aria-label={`Convidar ${r.name}`}>
-                  {hasContact(r.contact) ? <Send /> : <UserPlus />} {hasContact(r.contact) ? "Convidar" : "Dar acesso"}
+                <Button className="self-start sm:hidden" loading={busy === r.id && pending} disabled={pending} onClick={() => start(r)} aria-label={`${r.hold ? "Dar acesso a alguém de" : "Convidar"} ${r.name}`}>
+                  {r.hold ? <UserPlus /> : <Send />} {r.hold ? "Dar acesso" : "Convidar"}
                 </Button>
               ) : null}
               {r.people.length ? (
@@ -153,12 +158,13 @@ export function AccessList({ officeId, today, rows, clients, folders, actions, p
                         <div className="min-w-0 md:flex-1">
                           <p className="break-words text-sm font-medium text-foreground">{p.name}</p>
                           <p className="break-words text-sm text-muted">
-                            {dotted([...contactOf(p), p.clientIds.length > 1 && `${p.clientIds.length} empresas`, p.folders && `Vê ${p.folders.length === 1 ? "1 pasta" : `${p.folders.length} pastas`}`])}
+                            {dotted([...contactOf(p), p.clientIds.length > 1 && `${p.clientIds.length} empresas`, viewOf(p)])}
                           </p>
+                          {actions && p.locked ? <p className="text-sm text-muted">Vê pasta reservada: só o responsável muda este acesso.</p> : null}
                         </div>
                         <div className="flex flex-wrap items-center gap-2">
                           <StatusBadge status={personStatus(p, today)} />
-                          {actions && p.state !== "usa" ? (
+                          {actions && p.state !== "usa" && !p.locked ? (
                             <Button size="sm" variant="outline" loading={busy === p.id && pending} disabled={pending} onClick={() => renew(p)} aria-label={`${p.state === "encerrado" ? "Devolver o acesso de" : "Convidar"} ${p.name}`}>
                               {p.state === "encerrado" ? <RotateCcw /> : <Send />} {p.state === "encerrado" ? "Devolver acesso" : p.state === "sem_convite" ? "Convidar" : "Convidar de novo"}
                             </Button>
@@ -173,12 +179,12 @@ export function AccessList({ officeId, today, rows, clients, folders, actions, p
                             </Button>
                           </DropdownMenuTrigger>
                           <DropdownMenuContent align="end">
-                            {actions ? (
+                            {actions && !p.locked ? (
                               <DropdownMenuItem onSelect={() => setEditing({ kind: "editar", person: p })}>
                                 <Pencil /> Mudar contato, empresas ou pastas
                               </DropdownMenuItem>
                             ) : null}
-                            {actions && p.state === "usa" ? (
+                            {actions && p.state === "usa" && !p.locked ? (
                               <DropdownMenuItem onSelect={() => renew(p)}>
                                 <Send /> Novo link para entrar
                               </DropdownMenuItem>
@@ -190,7 +196,7 @@ export function AccessList({ officeId, today, rows, clients, folders, actions, p
                             ) : null}
                             {actions ? (
                               <>
-                                <DropdownMenuSeparator />
+                                {p.locked && !preview ? null : <DropdownMenuSeparator />}
                                 <DropdownMenuItem destructive onSelect={() => setEnding(p)}>
                                   <UserX /> Encerrar acesso
                                 </DropdownMenuItem>
@@ -224,7 +230,7 @@ export function AccessList({ officeId, today, rows, clients, folders, actions, p
                 actions={actions}
                 onClose={(r) => {
                   setEditing(null);
-                  if (r) setInvited({ invites: [r], noContact: [] });
+                  if (r) setInvited({ invites: [r], left: [] });
                 }}
               />
             ) : null}
@@ -251,12 +257,27 @@ export function AccessList({ officeId, today, rows, clients, folders, actions, p
 // Convites prontos
 // ---------------------------------------------------------------------------
 
+/** Por que o contato do cadastro não é convidado sem alguém olhar. */
+function HoldText({ hold }: { hold: InviteHold }) {
+  if (hold.reason === "sem_contato") return "O cadastro não tem celular nem e-mail.";
+  const who = <span className="text-foreground">{hold.name}</span>;
+  return hold.reason === "encerrado" ? <>O contato do cadastro é de {who}, que teve o acesso encerrado.</> : <>{who} já entra no app e vê pasta reservada: só o responsável inclui esta empresa no acesso dessa pessoa.</>;
+}
+
+const LEFT_TEXT: Record<InviteHold["reason"], { title: string; todo: string }> = {
+  sem_contato: { title: "Sem celular nem e-mail no cadastro", todo: "Na lista, toque em “Dar acesso” para informar o contato." },
+  encerrado: { title: "O contato do cadastro teve o acesso encerrado", todo: "Dê acesso a outra pessoa. Se for engano, devolva o acesso em “Acessos encerrados”." },
+  responsavel: { title: "O contato já entra no app e vê pasta reservada", todo: "Só o responsável inclui estas empresas no acesso dessa pessoa." },
+};
+const LEFT_REASONS = Object.keys(LEFT_TEXT) as InviteHold["reason"][];
+
 /** O endereço de cada convite só existe nesta janela: daqui ele sai pelo WhatsApp, ou já foi por e-mail. */
-function InvitesReady({ result: { invites, noContact }, names, onClose }: { result: BulkInvite; names: ReadonlyMap<string, string>; onClose: () => void }) {
+function InvitesReady({ result: { invites, left }, names, onClose }: { result: BulkInvite; names: ReadonlyMap<string, string>; onClose: () => void }) {
   const [sent, setSent] = React.useState<ReadonlySet<string>>(new Set());
-  const left = invites.filter((i) => !i.emailed && !sent.has(i.personId)).length;
+  const unsent = invites.filter((i) => !i.emailed && !sent.has(i.personId)).length;
   const mark = (id: string) => setSent((s) => new Set(s).add(id));
   const list = (ids: readonly string[]) => ids.map((id) => names.get(id) ?? "Cliente").join(", ");
+  const kept = (l: LeftOut) => (names.get(l.clientId) ?? "Cliente") + (l.reason === "sem_contato" ? "" : ` (${l.name})`);
   /** De quais empresas; o cliente pessoa física tem o mesmo nome de quem recebe. */
   const companies = (i: Invited) => (i.clientIds.length === 1 && names.get(i.clientIds[0]) === i.personName ? "" : list(i.clientIds.slice(0, 2)) + (i.clientIds.length > 2 ? ` e mais ${i.clientIds.length - 2}` : ""));
   return (
@@ -268,8 +289,8 @@ function InvitesReady({ result: { invites, noContact }, names, onClose }: { resu
             ? invites.every((i) => i.emailed)
               ? "Já foi por e-mail. Pelo WhatsApp costuma ser lido mais rápido."
               : `Mande agora: por segurança, o link não aparece de novo. Ele vale por ${INVITE_DAYS} dias.`
-            : noContact.length
-              ? "Falta o contato no cadastro."
+            : left.length
+              ? "Quem ficou de fora, e por quê:"
               : "Alguém já tinha dado acesso a estes clientes."}
         </DialogDescription>
       </DialogHeader>
@@ -299,16 +320,18 @@ function InvitesReady({ result: { invites, noContact }, names, onClose }: { resu
             ))}
           </ul>
         ) : null}
-        {noContact.length ? (
-          <p className="rounded-lg border border-warning/40 bg-warning-soft px-3 py-2 text-sm text-warning-fg">
-            {noContact.length === 1 ? "Ficou de fora, sem celular nem e-mail no cadastro: " : `${noContact.length} ficaram de fora, sem celular nem e-mail no cadastro: `}
-            <span className="text-foreground">{list(noContact)}</span>. Na lista, toque em “Dar acesso” para informar o contato.
-          </p>
-        ) : null}
+        {LEFT_REASONS.map((reason) => {
+          const out = left.filter((l) => l.reason === reason);
+          return out.length ? (
+            <p key={reason} className="rounded-lg border border-warning/40 bg-warning-soft px-3 py-2 text-sm text-warning-fg">
+              {LEFT_TEXT[reason].title}: <span className="text-foreground">{out.map(kept).join(", ")}</span>. {LEFT_TEXT[reason].todo}
+            </p>
+          ) : null;
+        })}
       </DialogBody>
       <DialogFooter className="sm:items-center">
-        {left && invites.length > 1 ? <p className="text-sm text-muted sm:mr-auto">{left === 1 ? "Falta mandar 1." : `Faltam ${left}.`}</p> : null}
-        <Button variant={left ? "outline" : "primary"} onClick={onClose}>
+        {unsent && invites.length > 1 ? <p className="text-sm text-muted sm:mr-auto">{unsent === 1 ? "Falta mandar 1." : `Faltam ${unsent}.`}</p> : null}
+        <Button variant={unsent ? "outline" : "primary"} onClick={onClose}>
           Fechar
         </Button>
       </DialogFooter>
@@ -326,17 +349,21 @@ function PersonForm({ officeId, editing, clients, folders, actions, onClose }: {
   const [f, setF] = React.useState({ name: from.name, phone: from.phone ? formatPhone(from.phone) : "", email: from.email ?? "" });
   const [clientIds, setClientIds] = React.useState<readonly string[]>(editing.kind === "novo" ? [editing.clientId] : editing.person.clientIds);
   const [all, setAll] = React.useState(!person?.folders);
-  const [chosen, setChosen] = React.useState<ReadonlySet<string>>(new Set(person?.folders ?? []));
+  const [reserved, setReserved] = React.useState(Boolean(person?.reserved));
+  const [chosen, setChosen] = React.useState<ReadonlySet<string>>(new Set(folders.filter((x) => person?.folders?.includes(x.key)).map((x) => x.key)));
   const set = (patch: Partial<typeof f>) => setF((x) => ({ ...x, ...patch }));
   const grant = useRun(actions.grant, (r) => onClose(r));
-  const edit = useRun(actions.edit, () => onClose());
+  const edit = useRun(actions.edit, (r) => onClose(r ?? undefined));
   const byId = new Map(clients.map((c) => [c.id, c]));
   const others = clients.filter((c) => !c.inactive && !clientIds.includes(c.id));
-  /** Pasta que esta pessoa vê e quem edita não: continua como está. */
-  const hidden = [...chosen].filter((k) => !folders.some((x) => x.key === k)).length;
+  /** Só chegam aqui para o responsável, que é quem as libera. */
+  const closed = folders.filter((x) => x.restricted);
+  const opens = all ? reserved : closed.some((x) => chosen.has(x.key));
+  const replaced = person ? contactReplaced({ phone: person.phone, email: person.email }, { phone: f.phone.trim() || undefined, email: emailIdentity(f.email) || undefined }) : false;
+  const restarts = Boolean(person) && (replaced || (opens && !person!.reserved));
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
-    const payload = { officeId, ...f, clientIds, folders: all ? null : [...chosen] };
+    const payload = { officeId, ...f, clientIds, folders: all ? null : [...chosen], reserved: all && closed.length > 0 && reserved };
     if (person) edit.run({ ...payload, id: person.id }, "Acesso alterado");
     else grant.run(payload, (r) => (r.existing ? `${r.personName} já tinha acesso: agora vê também esta empresa.` : null));
   };
@@ -378,7 +405,9 @@ function PersonForm({ officeId, editing, clients, folders, actions, onClose }: {
         </section>
         <section className="flex flex-col gap-3 rounded-lg border border-border p-3 sm:col-span-2" aria-label="O que a pessoa vê">
           <Switch label="Vê todas as pastas" description="Desligue para quem cuida de uma parte só, como o RH." checked={all} onCheckedChange={setAll} />
-          {all ? null : (
+          {all ? (
+            closed.length ? <Switch label="Vê também as pastas reservadas" description={`${closed.map((x) => x.label).join(", ")}. No escritório, só o responsável vê.`} checked={reserved} onCheckedChange={setReserved} /> : null
+          ) : (
             <div className="grid gap-x-4 gap-y-1 sm:grid-cols-2 sm:gap-y-2.5">
               {folders.map((x) => (
                 <Checkbox
@@ -394,10 +423,14 @@ function PersonForm({ officeId, editing, clients, folders, actions, onClose }: {
                   }
                 />
               ))}
-              {hidden ? <p className="text-xs text-muted sm:col-span-2">{hidden === 1 ? "Mais 1 pasta reservada continua como está." : `Mais ${hidden} pastas reservadas continuam como estão.`}</p> : null}
             </div>
           )}
         </section>
+        {restarts ? (
+          <p className="rounded-lg border border-warning/40 bg-warning-soft px-3 py-2 text-sm text-warning-fg sm:col-span-2" role="status">
+            {replaced ? "Com outro contato" : "Ao liberar pasta reservada"}, o acesso recomeça: {firstName(person!.name)} sai do app em todos os aparelhos e entra com um convite novo, que aparece aqui ao salvar.
+          </p>
+        ) : null}
         <div className="sm:col-span-2">
           <FormError message={grant.error ?? edit.error} />
         </div>
@@ -407,7 +440,7 @@ function PersonForm({ officeId, editing, clients, folders, actions, onClose }: {
           Cancelar
         </Button>
         <Button type="submit" loading={grant.pending || edit.pending}>
-          {person ? "Salvar" : "Criar o convite"}
+          {restarts ? "Salvar e criar o convite" : person ? "Salvar" : "Criar o convite"}
         </Button>
       </DialogFooter>
     </form>

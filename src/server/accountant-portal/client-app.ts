@@ -1,17 +1,18 @@
 /** Portal do Contador — AppInter: o app do escritório, quem usa e o que pede atenção (seção 8.5). */
 import { COLLECTIONS } from "@/domain/types";
-import { accessState, contactDraft, type AppAccessState, type AppPerson, type AppPersonDraft, type ClientApp } from "@/domain/partners/client-app";
+import { accessState, contactDraft, inviteHold, openFolders, type AppAccessState, type AppPerson, type AppPersonDraft, type ClientApp, type InviteHold } from "@/domain/partners/client-app";
 import type { AppAsk } from "@/domain/partners/client-app-asks";
 import { accessByClient, askGroup, stillOpenFor, type ClientAccess } from "@/domain/partners/client-app-office";
 import type { AppTicket } from "@/domain/partners/client-app-tickets";
 import { plain, type TaxRegime } from "@/domain/partners/office-clients";
+import { isDepartment, reservedFolders } from "@/domain/partners/office-drive";
 import type { PartnerOffice } from "@/domain/partners/types";
 import { resolvePortalBaseUrl } from "../portal/service";
-import { getDriveHome, outside, type DriveClientOption, type DriveHome } from "./drive";
+import { driveAccess, getDriveHome, outside, type DriveClientOption, type DriveHome } from "./drive";
 import { fieldsOwn, listOwn, type PortalScope } from "./scope";
 
 /** Resultados das ações, para as telas do portal (que só importam desta pasta). */
-export type { BulkInvite, Invited } from "../partners/client-app";
+export type { BulkInvite, Invited, LeftOut } from "../partners/client-app";
 
 /** O que a tela mostra do app; a logo sai do endereço público dele. */
 export interface AppBrand {
@@ -25,8 +26,8 @@ export interface AppBrand {
 }
 
 /** Só servidor: leva o código do convite. O que vai para a tela é `AccessPerson`. */
-export type PersonRecord = Pick<AppPerson, "id" | "name" | "phone" | "email" | "clientIds" | "folders" | "status" | "firstAccessAt" | "lastAccessAt" | "invite" | "endedAt" | "endedByName">;
-const PERSON_FIELDS = ["name", "phone", "email", "clientIds", "folders", "status", "firstAccessAt", "lastAccessAt", "invite", "endedAt", "endedByName"] as const;
+export type PersonRecord = Pick<AppPerson, "id" | "name" | "phone" | "email" | "clientIds" | "folders" | "reserved" | "status" | "firstAccessAt" | "lastAccessAt" | "invite" | "endedAt" | "endedByName">;
+const PERSON_FIELDS = ["name", "phone", "email", "clientIds", "folders", "reserved", "status", "firstAccessAt", "lastAccessAt", "invite", "endedAt", "endedByName"] as const;
 const peopleBy = (scope: PortalScope, status: AppPerson["status"]): Promise<PersonRecord[]> => fieldsOwn<AppPerson, (typeof PERSON_FIELDS)[number]>(COLLECTIONS.partnerAppPeople, scope, [["status", "==", status]], PERSON_FIELDS);
 
 export interface AppClientOption extends DriveClientOption {
@@ -40,6 +41,8 @@ export interface AppHome extends DriveHome {
   base: string;
   /** Só servidor. */
   people: PersonRecord[];
+  /** Só servidor: pastas reservadas que quem está olhando alcança. O cliente só as vê se o responsável liberou. */
+  reserved: ReadonlySet<string>;
   clients: AppClientOption[];
   attention: AppAttention;
 }
@@ -71,6 +74,7 @@ export async function getAppHome(scope: PortalScope, office: Pick<PartnerOffice,
     base: base ?? "",
     app: app ? { slug: app.id, name: app.name, color: app.color, whatsapp: app.whatsapp, logoVersion: app.logoVersion, locked: Boolean(app.invitedAt) } : null,
     people,
+    reserved: reservedFolders(drive.own),
     clients: drive.clients.map((c) => ({ ...c, access: c.inactive ? "inativo" : (access.get(c.id) ?? "sem"), taxRegime: regimes.get(c.id) })),
     attention: await attentionOf(scope, drive),
   };
@@ -107,21 +111,27 @@ export interface AccessPerson {
   phone?: string;
   email?: string;
   state: AppAccessState;
-  /** Pastas que ela vê; ausente = todas. */
+  /** Pastas que ela vê, das que quem está olhando alcança; ausente = todas. */
   folders?: string[];
+  /** Vê também as pastas reservadas (só o responsável fica sabendo). */
+  reserved?: true;
+  /** Só o responsável pelo escritório muda este acesso. */
+  locked?: true;
   clientIds: string[];
   invitedAt?: string;
   lastAccessAt?: string;
   endedAt?: string;
   endedByName?: string;
 }
-const personView = (p: PersonRecord, now: string): AccessPerson => ({
+const personView = (p: PersonRecord, now: string, { own, reserved }: AppHome, isOwner: boolean): AccessPerson => ({
   id: p.id,
   name: p.name,
   phone: p.phone,
   email: p.email,
   state: accessState(p, now),
-  folders: p.folders,
+  folders: openFolders(p, reserved)?.filter((f) => isDepartment(f) || own.some((o) => o.id === f)),
+  reserved: isOwner ? p.reserved : undefined,
+  locked: isOwner ? undefined : p.reserved,
   clientIds: p.clientIds,
   invitedAt: p.invite?.at,
   lastAccessAt: p.lastAccessAt,
@@ -137,6 +147,8 @@ export interface AccessRow {
   access: ClientAccess;
   /** Do cadastro do cliente, para o primeiro convite já vir preenchido. */
   contact: AppPersonDraft;
+  /** Por que o contato do cadastro não é convidado em um toque. */
+  hold?: InviteHold;
   people: AccessPerson[];
 }
 
@@ -152,6 +164,7 @@ export const ACCESS_PAGE_SIZE = 50;
 /** Os clientes ativos e quem de cada um entra no app. */
 export async function listAccess(scope: PortalScope, home: AppHome, query: { view: AccessView; q?: string; page: number }): Promise<AccessPage> {
   const now = new Date().toISOString();
+  const isOwner = driveAccess(scope).restricted;
   const ended = await peopleBy(scope, "encerrado");
   const people = query.view === "encerrado" ? ended : home.people;
   const records = new Map(home.records.map((c) => [c.id, c]));
@@ -167,14 +180,18 @@ export async function listAccess(scope: PortalScope, home: AppHome, query: { vie
   const found = active.filter((c) => (text ? matches(c) : inView(c, query.view)));
   const page = Math.min(Math.max(1, Math.trunc(query.page)), Math.max(1, Math.ceil(found.length / ACCESS_PAGE_SIZE)));
   return {
-    rows: found.slice((page - 1) * ACCESS_PAGE_SIZE, page * ACCESS_PAGE_SIZE).map((c) => ({
-      id: c.id,
-      name: c.name,
-      document: c.document,
-      access: c.access,
-      contact: contactDraft(records.get(c.id)!),
-      people: (byClient.get(c.id) ?? []).map((p) => personView(p, now)).sort((a, b) => a.name.localeCompare(b.name, "pt-BR")),
-    })),
+    rows: found.slice((page - 1) * ACCESS_PAGE_SIZE, page * ACCESS_PAGE_SIZE).map((c) => {
+      const contact = contactDraft(records.get(c.id)!);
+      return {
+        id: c.id,
+        name: c.name,
+        document: c.document,
+        access: c.access,
+        contact,
+        hold: c.access === "sem" ? (inviteHold(contact, { active: home.people, ended }, isOwner) ?? undefined) : undefined,
+        people: (byClient.get(c.id) ?? []).map((p) => personView(p, now, home, isOwner)).sort((a, b) => a.name.localeCompare(b.name, "pt-BR")),
+      };
+    }),
     total: found.length,
     page,
     counts: Object.fromEntries(ACCESS_VIEWS.map((v) => [v, active.filter((c) => inView(c, v)).length])) as Record<AccessView, number>,

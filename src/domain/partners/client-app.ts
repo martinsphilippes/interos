@@ -9,8 +9,8 @@
 import { emailIdentity, phoneIdentity, samePhoneNumber } from "../phone";
 import type { BaseEntity } from "../types";
 import { addDays, daysBetween, monthOf } from "./bank-calendar";
-import type { OfficeClient, OfficeDepartment } from "./office-clients";
-import { DRIVE_ACCEPT, GENERAL_FOLDER, isDepartment, placeGuesser, whatsappMessageHref, type AppPublication, type DriveFile, type DriveFolder, type DrivePlace } from "./office-drive";
+import { plain, type OfficeClient, type OfficeDepartment } from "./office-clients";
+import { DRIVE_ACCEPT, GENERAL_FOLDER, isDepartment, placeGuesser, reservedFolders, whatsappMessageHref, type AppPublication, type DriveFile, type DriveFolder, type DrivePlace } from "./office-drive";
 
 // ---------------------------------------------------------------------------
 // O app do escritório: endereço e marca
@@ -29,6 +29,8 @@ export interface ClientApp extends BaseEntity {
   whatsapp?: string;
   /** Primeiro convite: daí em diante o endereço não muda, porque já está no celular dos clientes. */
   invitedAt?: string;
+  /** Códigos de entrada mandados no dia, por todos: é o que limita quem fica pedindo código com o e-mail dos outros. */
+  codes?: { day: string; count: number };
   updatedBy?: string;
 }
 
@@ -60,6 +62,11 @@ export function appInitials(name: string): string {
   const words = name.split(/[^\p{L}\p{N}]+/u).filter((w) => w && !/^(?:e|de|da|do|das|dos)$/i.test(w));
   return (words.length > 1 ? `${words[0][0]}${words[1][0]}` : (words[0] ?? "A").slice(0, 1)).toUpperCase();
 }
+
+/** Muda quando o ícone muda: a logo ou, sem ela, a cor e as letras. */
+export const brandVersion = (app: Pick<ClientApp, "name" | "color" | "logoVersion">): string => app.logoVersion ?? `${app.color.slice(1)}${appInitials(app.name)}`;
+/** Endereço do ícone. Leva a versão da marca: o celular guarda cada um por muito tempo. */
+export const appIconPath = (app: Pick<ClientApp, "id" | "name" | "color" | "logoVersion">, kind: string): string => `${appPath(app.id, `/icone/${kind}`)}?v=${encodeURIComponent(brandVersion(app))}`;
 
 const SLUG_SHAPE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const SLUG_MIN = 3;
@@ -200,14 +207,19 @@ export interface AppPerson extends BaseEntity {
   email?: string;
   /** Empresas que a pessoa acompanha (`OfficeClient.id`). */
   clientIds: string[];
-  /** Pastas que ela vê; ausente = todas. Serve para o RH não ver a retirada dos sócios. */
+  /** Pastas que ela acompanha; ausente = todas. Serve para o RH não ver a contabilidade. */
   folders?: string[];
+  /**
+   * Vê também as pastas reservadas do escritório. Só o responsável liga, e só ele muda este acesso: quem convida recebe o
+   * link, e com o link se entra como a pessoa.
+   */
+  reserved?: true;
   status: AppPersonStatus;
   endedAt?: string;
   endedByName?: string;
   /** Convite em aberto (uso único): só o hash do token. */
   invite?: { hash: string; expiresAt: string; at: string; byName: string };
-  /** Código de entrada enviado por e-mail: só o hash. `sent` = envios da última hora. */
+  /** Código de entrada enviado por e-mail: só o hash. `sent` = envios das últimas 24 horas. */
   code?: { hash: string; expiresAt: string; attempts: number; sent: string[] };
   firstAccessAt?: string;
   lastAccessAt?: string;
@@ -230,6 +242,9 @@ export const CODE_MINUTES = 10;
 export const CODE_ATTEMPTS = 5;
 export const CODE_WAIT_SECONDS = 60;
 export const CODES_PER_HOUR = 5;
+export const CODES_PER_DAY = 10;
+/** De todas as pessoas do app juntas. */
+export const APP_CODES_PER_DAY = 300;
 
 export interface AppPersonDraft {
   name: string;
@@ -237,11 +252,16 @@ export interface AppPersonDraft {
   email?: string;
   /** null = todas. */
   folders?: readonly string[] | null;
+  /** Com todas as pastas: também as reservadas. Numa lista, é a reservada escolhida que diz. */
+  reserved?: boolean;
 }
-export type AppPersonData = Pick<AppPerson, "name" | "phone" | "email" | "folders">;
+export type AppPersonData = Pick<AppPerson, "name" | "phone" | "email" | "folders" | "reserved">;
 
-/** Confere quem vai ter acesso: um celular com DDD ou um e-mail, para o convite chegar e a pessoa poder voltar. */
-export function checkPerson(draft: AppPersonDraft): { data: AppPersonData } | { error: string } {
+/**
+ * Confere quem vai ter acesso: um celular com DDD ou um e-mail, para o convite chegar e a pessoa poder voltar. `own` = as
+ * pastas do escritório que quem está dando o acesso alcança.
+ */
+export function checkPerson(draft: AppPersonDraft, own: readonly DriveFolder[]): { data: AppPersonData } | { error: string } {
   const name = draft.name.replace(/\s+/g, " ").trim();
   if (name.length < 2 || name.length > 120) return { error: "Informe o nome da pessoa." };
   const phone = draft.phone?.trim() || undefined;
@@ -250,14 +270,30 @@ export function checkPerson(draft: AppPersonDraft): { data: AppPersonData } | { 
   const email = emailIdentity(typed) || undefined;
   if (typed && !email) return { error: "E-mail inválido." };
   if (!phone && !email) return { error: "Informe o celular ou o e-mail." };
-  if (draft.folders && !draft.folders.length) return { error: "Escolha ao menos uma pasta, ou deixe a pessoa ver tudo." };
-  return { data: { name, phone, email, folders: draft.folders ? [...new Set(draft.folders)] : undefined } };
+  const folders = draft.folders ? [...new Set(draft.folders)] : undefined;
+  if (folders && !folders.length) return { error: "Escolha ao menos uma pasta, ou deixe a pessoa ver tudo." };
+  if (folders?.some((f) => !isDepartment(f) && !own.some((o) => o.id === f))) return { error: "Pasta não encontrada. Recarregue a página." };
+  const closed = reservedFolders(own);
+  return { data: { name, phone, email, folders, reserved: (folders ? folders.some((f) => closed.has(f)) : draft.reserved) || undefined } };
 }
 
 /** É a mesma pessoa que já tem acesso? O e-mail identifica; sem ele dos dois lados, o celular. */
 export function samePerson(a: Pick<AppPerson, "phone" | "email">, b: Pick<AppPerson, "phone" | "email">): boolean {
   if (a.email && b.email) return a.email === b.email;
   return samePhoneNumber(a.phone, b.phone);
+}
+
+/** O contato foi trocado ou tirado? Acrescentar o que faltava não conta: o de antes continua sendo da pessoa. */
+export const contactReplaced = (before: Pick<AppPerson, "phone" | "email">, after: Pick<AppPerson, "phone" | "email">): boolean =>
+  Boolean(before.email && before.email !== after.email) || Boolean(before.phone && !samePhoneNumber(before.phone, after.phone));
+
+const firstName = (name: string) => name.trim().split(/\s+/)[0];
+
+/** O acesso novo é o mesmo que a pessoa já tem, só com outra empresa? Mesmo primeiro nome e mesmas pastas (as que ela vê). */
+export function sameAccess(a: Pick<AppPerson, "name" | "folders" | "reserved">, b: Pick<AppPerson, "name" | "folders" | "reserved">): "sim" | "nome" | "pastas" {
+  if (plain(firstName(a.name)) !== plain(firstName(b.name))) return "nome";
+  const view = (p: typeof a) => [p.reserved ? "reservadas" : "", ...(p.folders ? [...p.folders].sort() : ["todas"])].join("|");
+  return view(a) === view(b) ? "sim" : "pastas";
 }
 
 export type AppAccessState = "sem_convite" | "convidado" | "convite_vencido" | "usa" | "encerrado";
@@ -267,8 +303,6 @@ export function accessState(p: Pick<AppPerson, "status" | "firstAccessAt" | "inv
   if (!p.invite) return "sem_convite";
   return p.invite.expiresAt > now ? "convidado" : "convite_vencido";
 }
-
-const firstName = (name: string) => name.trim().split(/\s+/)[0];
 
 /** Convite para o WhatsApp ou o e-mail. */
 export function inviteMessage({ appName, personName, url }: { appName: string; personName: string; url: string }): string {
@@ -287,10 +321,11 @@ export function inviteMessage({ appName, personName, url }: { appName: string; p
 /** Conversa do escritório, já com o motivo escrito. */
 export const officeWhatsappHref = (app: Pick<ClientApp, "whatsapp">, text: string): string | null => (app.whatsapp ? whatsappMessageHref(app.whatsapp, text) : null);
 
-/** Envios da última hora, se ainda cabe mandar outro código; null = espere (a tela não diz: revelaria quem tem acesso). */
+/** Envios do último dia, se ainda cabe mandar outro código; null = espere (a tela não diz: revelaria quem tem acesso). */
 export function codeSlots(sent: readonly string[], nowMs: number): string[] | null {
-  const recent = sent.filter((s) => nowMs - Date.parse(s) < 3_600_000);
-  return recent.length < CODES_PER_HOUR && recent.every((s) => nowMs - Date.parse(s) >= CODE_WAIT_SECONDS * 1000) ? recent : null;
+  const within = (seconds: number) => sent.filter((s) => nowMs - Date.parse(s) < seconds * 1000);
+  const day = within(86_400);
+  return day.length < CODES_PER_DAY && within(3600).length < CODES_PER_HOUR && !within(CODE_WAIT_SECONDS).length ? day : null;
 }
 
 /** Do contato no cadastro do cliente, os dados do primeiro convite. */
@@ -299,15 +334,41 @@ export function contactDraft(c: Pick<OfficeClient, "tradeName" | "contactName" |
   return { name: c.contactName?.trim() || c.tradeName, phone, email: emailIdentity(c.email) || undefined };
 }
 
+type Known = Pick<AppPerson, "name" | "phone" | "email" | "reserved">;
+/** Por que o contato do cadastro fica fora do convite de vários de uma vez. */
+export type InviteHold = { reason: "sem_contato" } | { reason: "encerrado" | "responsavel"; name: string };
+/**
+ * O contato do cadastro pode ser convidado sem ninguém olhar? Quem teve o acesso encerrado pode ter saído da empresa, e o
+ * cadastro continuar com o nome dele; quem vê pasta reservada é assunto do responsável (`seesReserved`).
+ */
+export function inviteHold(contact: Pick<AppPersonDraft, "phone" | "email">, people: { active: readonly Known[]; ended: readonly Known[] }, seesReserved: boolean): InviteHold | null {
+  if (!contact.phone && !contact.email) return { reason: "sem_contato" };
+  const known = people.active.find((p) => samePerson(p, contact));
+  if (known) return known.reserved && !seesReserved ? { reason: "responsavel", name: known.name } : null;
+  const gone = people.ended.find((p) => samePerson(p, contact));
+  return gone ? { reason: "encerrado", name: gone.name } : null;
+}
+
 // ---------------------------------------------------------------------------
 // O que cada pessoa vê
 // ---------------------------------------------------------------------------
 
-export const seesFolder = (p: Pick<AppPerson, "folders">, folder: string): boolean => !p.folders || p.folders.includes(folder);
+/** O que decide quais pastas uma pessoa vê. */
+export type FolderView = Pick<AppPerson, "folders" | "reserved">;
+/** A pessoa acompanha esta pasta (ou departamento)? Não basta para mostrar um arquivo: a pasta pode ser reservada. */
+export const followsFolder = (p: Pick<AppPerson, "folders">, folder: string): boolean => !p.folders || p.folders.includes(folder);
+/** A pessoa vê esta pasta? `reserved` = as reservadas do escritório (`reservedFolders`): "todas as pastas" não as inclui. */
+export const seesFolder = (p: FolderView, folder: string, reserved: ReadonlySet<string>): boolean => followsFolder(p, folder) && (!reserved.has(folder) || p.reserved === true);
+
+/**
+ * As pastas da lista que a pessoa vê de fato; undefined = todas. A que ficou reservada depois continua na lista, à espera
+ * de o responsável a liberar ou reabrir.
+ */
+export const openFolders = (p: FolderView, reserved: ReadonlySet<string>): string[] | undefined => (p.reserved ? p.folders : p.folders?.filter((f) => !reserved.has(f)));
 
 /** O arquivo aparece no app para esta pessoa? `clientIds` = empresas dela que seguem ativas no escritório. */
-export const seesFile = (p: Pick<AppPerson, "folders">, clientIds: ReadonlySet<string>, f: Pick<DriveFile, "status" | "inApp" | "clientId" | "folder">): boolean =>
-  f.status === "ativo" && f.inApp === true && f.clientId !== null && clientIds.has(f.clientId) && seesFolder(p, f.folder);
+export const seesFile = (p: FolderView, clientIds: ReadonlySet<string>, f: Pick<DriveFile, "status" | "inApp" | "clientId" | "folder">, reserved: ReadonlySet<string>): boolean =>
+  f.status === "ativo" && f.inApp === true && f.clientId !== null && clientIds.has(f.clientId) && seesFolder(p, f.folder, reserved);
 
 /** As pastas do escritório, com as palavras de quem não é contador. */
 const APP_FOLDER_LABELS: Record<OfficeDepartment, string> = { fiscal: "Impostos e notas", pessoal: "Funcionários", contabil: "Contabilidade", societario: "Empresa", financeiro: "Financeiro", outro: "Geral" };
@@ -332,7 +393,7 @@ export function loosePlace({ name, clientId, own, person, today }: { name: strin
   const guess = placeGuesser([], open, today)(name);
   const exists = (f: string | undefined): f is string => f !== undefined && (isDepartment(f) || open.some((o) => o.id === f));
   // Numa pasta que a pessoa não vê, o arquivo sumiria da tela dela.
-  const folder = [guess.folder, GENERAL_FOLDER, ...(person.folders ?? [])].find((f) => exists(f) && seesFolder(person, f)) ?? GENERAL_FOLDER;
+  const folder = [guess.folder, GENERAL_FOLDER, ...(person.folders ?? [])].find((f) => exists(f) && followsFolder(person, f)) ?? GENERAL_FOLDER;
   // Contrato social e alvará não são de um mês.
   return { clientId, folder, competence: guess.competence ?? (folder === "societario" ? null : monthOf(today)) };
 }

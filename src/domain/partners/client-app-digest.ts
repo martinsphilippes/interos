@@ -18,6 +18,8 @@ export interface DigestInput {
   since: string;
   /** Empresas da pessoa que seguem ativas, com o nome. */
   clients: ReadonlyMap<string, string>;
+  /** Pastas reservadas do escritório. */
+  reserved: ReadonlySet<string>;
   asks: readonly AppAsk[];
   guides: readonly DriveFile[];
 }
@@ -37,10 +39,10 @@ export function guideDays(today: string): string[] {
 }
 
 /** null = nada de novo a lembrar. Havendo um motivo, a mensagem traz tudo o que está em aberto, e não só ele. */
-export function digestFor({ person, today, since, clients, asks, guides }: DigestInput): Digest | null {
+export function digestFor({ person, today, since, clients, reserved, asks, guides }: DigestInput): Digest | null {
   const ids = new Set(clients.keys());
-  const mine = asks.filter((a) => a.status === "aberto" && ids.has(a.clientId) && seesFolder(person, a.folder)).sort((a, b) => a.dueDate.localeCompare(b.dueDate));
-  const toPay = guides.filter((f) => seesFile(person, ids, f) && f.app?.dueDate && !f.app.paidAt && guideDays(today).includes(f.app.dueDate)).sort((a, b) => a.app!.dueDate!.localeCompare(b.app!.dueDate!));
+  const mine = asks.filter((a) => a.status === "aberto" && ids.has(a.clientId) && seesFolder(person, a.folder, reserved)).sort((a, b) => a.dueDate.localeCompare(b.dueDate));
+  const toPay = guides.filter((f) => seesFile(person, ids, f, reserved) && f.app?.dueDate && !f.app.paidAt && guideDays(today).includes(f.app.dueDate)).sort((a, b) => a.app!.dueDate!.localeCompare(b.app!.dueDate!));
   const seenAt = person.digestAt ?? person.firstAccessAt ?? "";
   // O que alguém do escritório pediu ou publicou hoje já avisou na hora; o que a regra criou é novidade aqui.
   const before = (at: string) => dateKey(new Date(at)) < today;

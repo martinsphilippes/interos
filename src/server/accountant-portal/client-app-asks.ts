@@ -40,7 +40,7 @@ export interface AskRow {
   /** Criado por uma regra. */
   repeats: boolean;
   log: DriveLogEntry[];
-  /** Conversa do WhatsApp já com a cobrança escrita; só no pedido em aberto. */
+  /** Conversa do WhatsApp já com a cobrança escrita; só no pedido em aberto, para quem atende. */
   chase?: string;
 }
 
@@ -54,6 +54,8 @@ export interface AskQuery {
   title?: string;
   group?: AskGroup;
   page: number;
+  /** Quem atende recebe a cobrança pronta: ela leva o celular do cliente. */
+  chase: boolean;
 }
 
 export interface AskPage {
@@ -68,13 +70,13 @@ export interface AskPage {
   any: boolean;
 }
 
-async function rowsOf(scope: PortalScope, home: AppHome, asks: readonly AppAsk[]): Promise<AskRow[]> {
+async function rowsOf(scope: PortalScope, home: AppHome, asks: readonly AppAsk[], chase: boolean): Promise<AskRow[]> {
   const found = await getManyOwn<DriveFile>(COLLECTIONS.partnerFiles, scope, asks.flatMap((a) => a.fileIds));
   const files = new Map(found.filter((f) => f.status === "ativo" && !home.hidden.includes(f.folder)).map((f) => [f.id, f]));
   const clients = new Map(home.clients.map((c) => [c.id, c]));
   const records = new Map(home.records.map((c) => [c.id, c]));
   return asks.map((a) => {
-    const to = contactFor(home.people, a, records.get(a.clientId));
+    const to = chase ? contactFor(home, a, records.get(a.clientId)) : null;
     const access = clients.get(a.clientId)?.access ?? "sem";
     return {
       id: a.id,
@@ -94,11 +96,14 @@ async function rowsOf(scope: PortalScope, home: AppHome, asks: readonly AppAsk[]
       closedByClient: a.closedByClient,
       closedAt: a.closedAt,
       closedByName: a.closedByName,
-      files: a.fileIds.flatMap((id) => (files.has(id) ? [{ id, name: files.get(id)!.name }] : [])),
+      files: a.fileIds.flatMap((id) => {
+        const f = files.get(id);
+        return f?.clientId === a.clientId ? [{ id, name: f.name }] : [];
+      }),
       sent: a.fileIds.length,
       repeats: Boolean(a.ruleId),
       log: a.log,
-      chase: a.status === "aberto" && access !== "inativo" && home.app && home.base ? whatsappMessageHref(to.phone, askMessage({ appName: home.app.name, personName: to.name, url: `${home.base}${appPath(home.app.slug, `/enviar/${a.id}`)}`, today: home.today }, a)) : undefined,
+      chase: to && a.status === "aberto" && access !== "inativo" && home.app && home.base ? whatsappMessageHref(to.phone, askMessage({ appName: home.app.name, personName: to.name, url: `${home.base}${appPath(home.app.slug, `/enviar/${a.id}`)}`, today: home.today }, a)) : undefined,
     };
   });
 }
@@ -119,7 +124,7 @@ export async function listAsks(scope: PortalScope, home: AppHome, query: AskQuer
   );
   const page = Math.min(Math.max(1, Math.trunc(query.page)), Math.max(1, Math.ceil(shown.length / ASKS_PAGE_SIZE)));
   return {
-    rows: await rowsOf(scope, home, shown.slice((page - 1) * ASKS_PAGE_SIZE, page * ASKS_PAGE_SIZE)),
+    rows: await rowsOf(scope, home, shown.slice((page - 1) * ASKS_PAGE_SIZE, page * ASKS_PAGE_SIZE), query.chase),
     total: shown.length,
     page,
     counts: Object.fromEntries(ASK_GROUPS.map((g) => [g, filtered.filter((a) => askGroup(a, home.today) === g).length])) as Record<AskGroup, number>,
@@ -129,9 +134,9 @@ export async function listAsks(scope: PortalScope, home: AppHome, query: AskQuer
 }
 
 /** Um pedido só, para o link do aviso: ele pode não estar na página nem no mês abertos. */
-export async function getAskRow(scope: PortalScope, home: AppHome, id: string): Promise<AskRow | null> {
+export async function getAskRow(scope: PortalScope, home: AppHome, id: string, chase: boolean): Promise<AskRow | null> {
   const ask = await getOwn<AppAsk>(COLLECTIONS.partnerAppAsks, scope, id);
-  return ask && !home.hidden.includes(ask.folder) ? (await rowsOf(scope, home, [ask]))[0] : null;
+  return ask && !home.hidden.includes(ask.folder) ? (await rowsOf(scope, home, [ask], chase))[0] : null;
 }
 
 // ---------------------------------------------------------------------------
@@ -174,7 +179,7 @@ export async function getAskRules(scope: PortalScope, home: AppHome): Promise<As
     rules: rules
       .map((r) => {
         const inside = audienceOf(r.audience, active);
-        const reached = reachedClients(home.people, r.folder);
+        const reached = reachedClients(home, r.folder);
         return { ...r, folderLabel: folderLabel(r.folder, home.own), clientCount: inside.length, reached: inside.filter((c) => reached.has(c.id)).length, next: nextOccurrences({ recurrence: r.recurrence, due: r.due, goalDays: 0 }, home.today, 1)[0]?.dueDate };
       })
       .sort((a, b) => a.title.localeCompare(b.title, "pt-BR")),

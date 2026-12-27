@@ -28,7 +28,7 @@ import {
   type AskRuleInput,
 } from "@/domain/partners/client-app-asks";
 import type { OfficeClient } from "@/domain/partners/office-clients";
-import { DRIVE_MAX_SELECTION, hiddenFolders, isDriveCompetence, type OfficeDrive } from "@/domain/partners/office-drive";
+import { DRIVE_MAX_SELECTION, hiddenFolders, isDriveCompetence, reservedFolders, type OfficeDrive } from "@/domain/partners/office-drive";
 import { effectiveSubmodules } from "@/domain/partners/submodules";
 import type { PartnerOffice } from "@/domain/partners/types";
 import { dateKey } from "@/lib/format";
@@ -63,6 +63,7 @@ interface AskState {
   rules: AskRule[];
   clients: OfficeClient[];
   people: AppPerson[];
+  reserved: ReadonlySet<string>;
 }
 
 /** Trava o escritório (primeira leitura da transação) e lê o que o planejador usa. */
@@ -73,7 +74,8 @@ async function lockState(tx: Transaction, officeId: string): Promise<AskState> {
   const rules = await txList<AskRule>(tx, COLLECTIONS.partnerAppAskRules, own);
   const clients = await txList<OfficeClient>(tx, COLLECTIONS.partnerOfficeClients, [...own, ["status", "==", "ativo"]]);
   const people = await txList<AppPerson>(tx, COLLECTIONS.partnerAppPeople, [...own, ["status", "==", "ativo"]]);
-  return { office: entityOf<PartnerOffice>(snap), rules, clients, people };
+  const [drive] = await txList<OfficeDrive>(tx, COLLECTIONS.partnerDrives, own);
+  return { office: entityOf<PartnerOffice>(snap), rules, clients, people, reserved: reservedFolders(drive?.folders ?? []) };
 }
 
 async function planFor(tx: Transaction, state: AskState, rules: AskRule[], now: Date, where: WhereClause[] = []): Promise<AskPlan> {
@@ -81,7 +83,7 @@ async function planFor(tx: Transaction, state: AskState, rules: AskRule[], now: 
   const own: WhereClause[] = [["officeId", "==", state.office.id], ...where];
   const snap = await tx.get(orgQuery(COLLECTIONS.partnerAppAsks, [...own, ["month", "in", askWindow(today)]]));
   const asks = snap.docs.map((d) => entityOf<AppAsk>(d)).filter((a) => a.ruleId);
-  const plan = planAsks({ today, at: now.toISOString(), officeId: state.office.id, rules, clients: state.clients, people: state.people, asks });
+  const plan = planAsks({ today, at: now.toISOString(), officeId: state.office.id, rules, clients: state.clients, people: state.people, reserved: state.reserved, asks });
   if (!plan.create.length) return plan;
   // O pedido cujo prazo alguém levou para fora da janela não veio na leitura acima, mas existe: não nasce outro por cima.
   const competences = [...new Set(plan.create.map((a) => a.competence))];

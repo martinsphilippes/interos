@@ -5,7 +5,7 @@ import "server-only";
  * que chega a todos não é de ninguém.
  */
 import { COLLECTIONS, type BaseEntity } from "@/domain/types";
-import { appPath, type AppPerson, type ClientApp } from "@/domain/partners/client-app";
+import { appIconPath, appPath, type AppPerson, type ClientApp } from "@/domain/partners/client-app";
 import { isDepartment } from "@/domain/partners/office-drive";
 import type { OfficeClient } from "@/domain/partners/office-clients";
 import { noticeId } from "@/domain/partners/notices";
@@ -48,7 +48,7 @@ export async function tellPeople(app: ClientApp, office: Pick<PartnerOffice, "em
   const key = pushPublicKey();
   const push = async ({ person, title, lines, path, tag }: PersonMessage): Promise<boolean> => {
     const devices = (person.devices ?? []).filter((d) => d.key === key);
-    const message = { title, body: lines.filter(Boolean).join("\n"), url: appPath(app.id, path), icon: appPath(app.id, "/icone/192"), tag };
+    const message = { title, body: lines.filter(Boolean).join("\n"), url: appPath(app.id, path), icon: appIconPath(app, "192"), tag };
     const results = await Promise.all(devices.map((d) => sendPush(d, message, base)));
     const gone = devices.filter((_, i) => results[i] === "sumiu").map((d) => d.endpoint);
     if (gone.length) await forgetDevices(person.id, gone);

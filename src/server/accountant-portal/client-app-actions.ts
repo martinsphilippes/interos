@@ -21,7 +21,7 @@ import { requirePortalPermission, type PartnerContext } from "../auth/partner-se
 import { NO_APP, appOf, editPerson, grantAccess, inviteClients, reinvite, saveApp, setPersonActive, type BulkInvite, type Invited } from "../partners/client-app";
 import { addStarterAsks, changeAsks, createAsks, removeAskRule, removeAsks, saveAskRule, setAskRuleActive, syncOfficeAsks, type AskOutcome, type AskSync } from "../partners/client-app-asks";
 import { publishFiles } from "../partners/client-app-files";
-import { activePeople, settleTicket, tellAsks, tellPublished, tellTicket } from "../partners/client-app-news";
+import { readersOf, settleTicket, tellAsks, tellPublished, tellTicket } from "../partners/client-app-news";
 import { changeTicket, openTicket, replyTicket, taskFromTicket, type TicketAuthor, type TicketChange } from "../partners/client-app-tickets";
 import { changeFiles, type FilesOutcome } from "../partners/drive";
 import type { PartnerActor } from "../partners/service";
@@ -69,7 +69,7 @@ export async function createAsksAction(input: unknown): Promise<ActionResult<{ c
     const { officeId } = officeOf.parse(input);
     const ctx = await requirePortalPermission("contador.app.atender", { officeId });
     const asks = await createAsks(ctx.office.id, askSchema.parse(input), actorOf(ctx), accessOf(ctx));
-    const reach = reachOf(await activePeople(ctx.office.id), asks);
+    const reach = reachOf(await readersOf(ctx.office.id), asks);
     later("o pedido não foi avisado", () => tellAsks(ctx.office.id, asks));
     refresh();
     return { ok: true, data: { created: asks.length, reach } };
@@ -216,7 +216,7 @@ export async function publishFilesAction(input: unknown): Promise<ActionResult<P
     const ctx = await requirePortalPermission("contador.app.publicar", { officeId });
     if (!(await appOf(ctx.office.id))) throw new BusinessError(NO_APP);
     const { fresh, changed, refused } = await publishFiles(ctx.office.id, publishSchema.parse(input).items, actorOf(ctx), accessOf(ctx));
-    const reach = reachOf(fresh.length ? await activePeople(ctx.office.id) : [], fresh);
+    const reach = reachOf(await readersOf(ctx.office.id), fresh);
     if (fresh.length) later("o documento não foi avisado", () => tellPublished(ctx.office.id, fresh));
     refresh("/portal-contador/documentos");
     return { ok: true, data: { changed, refused, reach, fresh: fresh.length } };
@@ -328,6 +328,7 @@ const personSchema = z.object({
   phone: text(40).optional(),
   email: text(200).optional(),
   folders: z.array(id).max(60).nullable(),
+  reserved: z.boolean().optional(),
   clientIds: z.array(id).min(1, "Escolha ao menos um cliente").max(MAX_PERSON_CLIENTS, `Uma pessoa pode acompanhar até ${MAX_PERSON_CLIENTS} clientes`),
 });
 
@@ -336,7 +337,7 @@ export async function grantAccessAction(input: unknown): Promise<ActionResult<In
   try {
     const { officeId } = officeOf.parse(input);
     const ctx = await requirePortalPermission("contador.app.convidar", { officeId });
-    const invited = await grantAccess(ctx.office.id, personSchema.parse(input), actorOf(ctx));
+    const invited = await grantAccess(ctx.office.id, personSchema.parse(input), actorOf(ctx), accessOf(ctx));
     syncAsksAfter(ctx);
     refresh();
     return { ok: true, data: invited };
@@ -351,7 +352,7 @@ export async function inviteClientsAction(input: unknown): Promise<ActionResult<
     const { officeId } = officeOf.parse(input);
     const ctx = await requirePortalPermission("contador.app.convidar", { officeId });
     const { clientIds } = z.object({ clientIds: z.array(id).min(1, "Escolha ao menos um cliente").max(MAX_INVITES, `Convide até ${MAX_INVITES} clientes por vez`) }).parse(input);
-    const result = await inviteClients(ctx.office.id, clientIds, actorOf(ctx));
+    const result = await inviteClients(ctx.office.id, clientIds, actorOf(ctx), accessOf(ctx));
     if (result.invites.length) syncAsksAfter(ctx);
     refresh();
     return { ok: true, data: result };
@@ -360,14 +361,15 @@ export async function inviteClientsAction(input: unknown): Promise<ActionResult<
   }
 }
 
-export async function editAccessAction(input: unknown): Promise<ActionResult<null>> {
+/** Muda o acesso de alguém. Quando a mudança tira a pessoa do app (contato trocado, por exemplo), devolve o convite novo. */
+export async function editAccessAction(input: unknown): Promise<ActionResult<Invited | null>> {
   try {
     const { officeId } = officeOf.parse(input);
     const ctx = await requirePortalPermission("contador.app.convidar", { officeId });
-    await editPerson(ctx.office.id, personSchema.extend({ id }).parse(input), actorOf(ctx));
+    const renewed = await editPerson(ctx.office.id, personSchema.extend({ id }).parse(input), actorOf(ctx), accessOf(ctx));
     syncAsksAfter(ctx);
     refresh();
-    return { ok: true, data: null };
+    return { ok: true, data: renewed };
   } catch (error) {
     return failAction(error, "Não foi possível mudar o acesso", "portal-contador");
   }
@@ -378,7 +380,7 @@ export async function reinviteAction(input: unknown): Promise<ActionResult<Invit
   try {
     const { officeId } = officeOf.parse(input);
     const ctx = await requirePortalPermission("contador.app.convidar", { officeId });
-    const invited = await reinvite(ctx.office.id, z.object({ id }).parse(input).id, actorOf(ctx));
+    const invited = await reinvite(ctx.office.id, z.object({ id }).parse(input).id, actorOf(ctx), accessOf(ctx));
     refresh();
     return { ok: true, data: invited };
   } catch (error) {
@@ -392,7 +394,7 @@ export async function setAccessActiveAction(input: unknown): Promise<ActionResul
     const { officeId } = officeOf.parse(input);
     const ctx = await requirePortalPermission("contador.app.convidar", { officeId });
     const data = z.object({ id, active: z.boolean() }).parse(input);
-    await setPersonActive(ctx.office.id, data.id, data.active, actorOf(ctx));
+    await setPersonActive(ctx.office.id, data.id, data.active, actorOf(ctx), accessOf(ctx));
     syncAsksAfter(ctx);
     refresh();
     return { ok: true, data: null };

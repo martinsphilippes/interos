@@ -4,7 +4,7 @@
  */
 import type { BaseEntity } from "../types";
 import { addBusinessDays, daysBetween } from "./bank-calendar";
-import { shortDay } from "./client-app";
+import { followsFolder, shortDay, type AppPerson } from "./client-app";
 import type { OfficeDepartment } from "./office-clients";
 
 export const TICKET_KINDS = ["guia", "certidao", "funcionario", "nota", "empresa", "duvida"] as const;
@@ -74,6 +74,13 @@ export const MAX_TICKET_FILES = 10;
 export const MAX_TICKET_SUBJECT = 80;
 /** Solicitações abertas por pessoa: acima disso é engano ou abuso. */
 export const MAX_OPEN_TICKETS = 30;
+
+/** Quem do cliente acompanha esta solicitação: quem abriu ou, se foi o escritório, quem vê o departamento. */
+export const ticketPeople = <P extends Pick<AppPerson, "id" | "clientIds" | "folders">>(people: readonly P[], ticket: Pick<AppTicket, "clientId" | "department" | "personId">): P[] => {
+  const own = people.filter((p) => p.clientIds.includes(ticket.clientId));
+  const opener = own.filter((p) => p.id === ticket.personId);
+  return opener.length ? opener : own.filter((p) => followsFolder(p, ticket.department));
+};
 
 export type TicketState = "escritorio" | "cliente" | "concluida";
 export const ticketState = (t: Pick<AppTicket, "status" | "waiting">): TicketState => (t.status === "concluida" ? "concluida" : t.waiting);

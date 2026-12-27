@@ -103,7 +103,7 @@ export default async function PortalContadorDocumentos({ searchParams }: { searc
         description={`Os arquivos do escritório ${ctx.office.name}, por cliente, pasta e mês.`}
         actions={
           <>
-            {canConfigure ? <DriveFoldersButton officeId={ctx.office.id} fixed={home.folders.filter((f) => isDepartment(f.key)).map((f) => f.label)} own={home.own} save={saveFolderAction} remove={removeFolderAction} /> : null}
+            {canConfigure ? <DriveFoldersButton officeId={ctx.office.id} fixed={home.folders.filter((f) => isDepartment(f.key)).map((f) => f.label)} own={home.own} app={inApp} save={saveFolderAction} remove={removeFolderAction} /> : null}
             {canOrganize ? <DriveUploadButton officeId={ctx.office.id} today={home.today} clients={home.clients} folders={home.folders} own={home.own} preset={{ client: clientId, folder, competence }} share={canShare ? createShareAction : undefined} app={app} /> : null}
           </>
         }
