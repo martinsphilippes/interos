@@ -4,6 +4,7 @@
  * - o parceiro numa rota interna volta ao portal (ele não tem sessão interna);
  * - /login com sessão de um público leva ao início dele; `sessao=expirada` apaga os dois cookies (sem laço);
  * - /portal (Portal do Cliente, público por token) continua público e não se confunde com /portal-contador;
+ * - /app (app do cliente do escritório) tem sessão e tela de entrada próprias;
  * - o nome do cookie do parceiro no proxy é o mesmo do servidor (o proxy não importa código de servidor).
  */
 import { describe, expect, it } from "vitest";
@@ -58,6 +59,14 @@ describe("proxy por público", () => {
     expect(target(run("/portal/token-do-cliente", [PARTNER_SESSION_COOKIE]))).toBeNull();
     // Prefixo parecido não é o portal: é rota interna comum (sem sessão, login).
     expect(target(run("/portal-contadorx"))).toBe(`/login?next=${encodeURIComponent("/portal-contadorx")}`);
+  });
+
+  it("app do cliente do escritório (/app) tem entrada própria: não passa pelo login, com ou sem outra sessão", () => {
+    for (const cookies of [[], [SESSION_COOKIE], [PARTNER_SESSION_COOKIE]]) {
+      expect(target(run("/app/alfa-contabilidade/documentos?q=das", cookies)), cookies.join()).toBeNull();
+      expect(target(run("/app/alfa-contabilidade/entrar", cookies)), cookies.join()).toBeNull();
+    }
+    expect(target(run("/aplicativos"))).toBe(`/login?next=${encodeURIComponent("/aplicativos")}`);
   });
 
   it("sem sessão nenhuma, rota interna vai ao login como sempre", () => {

@@ -2,7 +2,8 @@
  * Portal do Contador — fronteira de imports (eslint.config.mjs), conferida com o próprio ESLint do projeto:
  * - telas, componentes e APIs do portal não importam banco, guardas internas, nem componentes internos (shell, busca,
  *   notificações); só a camada de dados do portal e a sessão do parceiro;
- * - na camada de dados do portal, só scope.ts fala com o banco (filtro por escritório em toda consulta).
+ * - na camada de dados do portal, só scope.ts fala com o banco (filtro por escritório em toda consulta);
+ * - o app do cliente do escritório (AppInter) tem a própria fronteira, com a mesma forma: nem banco, nem portal, nem equipe.
  */
 import path from "node:path";
 import { ESLint } from "eslint";
@@ -57,6 +58,36 @@ describe("fronteira de imports do Portal do Contador", () => {
     const code = `import { getById } from "../db";\nimport { docdb } from "@/server/docdb";\nexport const x = [getById, docdb];\n`;
     expect(await restricted("src/server/accountant-portal/sonda.ts", code)).toHaveLength(2);
     expect(await restricted("src/server/accountant-portal/scope.ts", code)).toEqual([]);
+  }, 60_000);
+
+  it("app do cliente: nem banco, nem portal, nem equipe; só a camada e a sessão dele", async () => {
+    const page = "src/app/(cliente)/app/[office]/(dentro)/sonda/page.tsx";
+    const bad = [
+      `import { list } from "@/server/db";`,
+      `import { requirePortalScreen } from "@/server/auth/partner-session";`,
+      `import { requireScreen } from "@/server/auth/session";`,
+      `import { getAppHome } from "@/server/accountant-portal/client-app";`,
+      `import { publishFiles } from "@/server/partners/client-app-files";`,
+      `import { PortalShell } from "@/components/portal-contador/portal-shell";`,
+      `import { AppShell } from "@/components/layout/app-shell";`,
+      `import { list } from "../../../../../../server/db";`,
+    ];
+    for (const line of bad) expect(await restricted(page, `${line}\nexport const x = 1;\n`), line).toHaveLength(1);
+    const good = [
+      `import { getHome } from "@/server/client-app/data";`,
+      `import { requireAppPage } from "@/server/auth/app-session";`,
+      `import { Button } from "@/components/ui/button";`,
+      `import { openPdf } from "@/components/files/pdf";`,
+      `import { formatDate } from "@/lib/format";`,
+    ];
+    for (const line of good) expect(await restricted(page, `${line}\nexport const x = 1;\n`), line).toEqual([]);
+    expect(await restricted("src/components/client-app/sonda.tsx", `import { list } from "@/server/db";\nexport const x = 1;\n`)).toHaveLength(1);
+  }, 60_000);
+
+  it("camada de dados do app do cliente: só data.ts lê o banco", async () => {
+    const code = `import { getById } from "../db";\nimport { docdb } from "@/server/docdb";\nexport const x = [getById, docdb];\n`;
+    expect(await restricted("src/server/client-app/sonda.ts", code)).toHaveLength(2);
+    expect(await restricted("src/server/client-app/data.ts", code)).toEqual([]);
   }, 60_000);
 
   it("fora do portal nada muda (a regra não vaza para o app interno)", async () => {
