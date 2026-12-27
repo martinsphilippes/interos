@@ -82,8 +82,8 @@ export function TeamBoard({ rows, hrefOf }: { rows: readonly { person: TaskPerso
             <th scope="col" className="px-3 py-2.5 text-left font-medium">
               Pessoa
             </th>
-            {["Atrasadas", "Vencem hoje", "Próximos 7 dias", "Em aberto", "Concluídas", "No prazo"].map((h) => (
-              <th key={h} scope="col" className="px-3 py-2.5 text-right font-medium">
+            {["Atrasadas", "Vencem hoje", "Próximos 7 dias", "Em aberto", "Concluídas", "Pontualidade"].map((h) => (
+              <th key={h} scope="col" title={h === "Pontualidade" ? "Concluídas no prazo, sobre as concluídas e as atrasadas" : undefined} className="px-3 py-2.5 text-right font-medium">
                 {h}
               </th>
             ))}

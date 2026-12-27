@@ -118,8 +118,8 @@ Marcas: [CONFERIR] = informação de terceiro a confirmar antes de contratar ou 
     a situação do dia, que some quando não há mais nada.
 11. **Relatórios.** O resumo periódico por e-mail é o módulo seguinte e usa estes dados.
 12. **Dashboards.** Cartões do mês, calendário, quadro da equipe e o cartão da Visão geral.
-13. **Indicadores.** Atrasadas, vencem hoje, próximos 7 dias, em aberto, concluídas e percentual no prazo, por pessoa e
-    no total.
+13. **Indicadores.** Atrasadas, vencem hoje, próximos 7 dias, em aberto, concluídas e pontualidade, por pessoa e no
+    total. Pontualidade: concluídas no prazo sobre as concluídas e as atrasadas em aberto; quem deixa atrasar também cai.
 14. **Auditoria.** Cada tarefa guarda as 40 últimas mudanças, com autor e hora. A Intercert vê só
     `partner.routines_changed` e `partner.office_clients_changed`, com autor e quantidade.
 15. **Segurança.** Escritório sempre da sessão; pessoa, cliente e rotina conferidos contra ele na gravação; tarefa de

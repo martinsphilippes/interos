@@ -598,8 +598,14 @@ export function taskStats(tasks: readonly Timed[], today: string): TaskStats {
   return s;
 }
 
-/** Percentual das concluídas que ficaram no prazo; null sem nenhuma concluída. */
-export const onTimePct = (s: Pick<TaskStats, "concluida" | "onTime">): number | null => (s.concluida ? Math.round((s.onTime / s.concluida) * 100) : null);
+/**
+ * Pontualidade: concluídas no prazo sobre as concluídas e as atrasadas em aberto (deixar atrasar também conta). Arredonda
+ * para baixo: 100% só sem nenhum atraso. Nada concluído nem atrasado: null.
+ */
+export function onTimePct(s: Pick<TaskStats, "concluida" | "atrasada" | "onTime">): number | null {
+  const total = s.concluida + s.atrasada;
+  return total ? Math.floor((s.onTime / total) * 100) : null;
+}
 
 /** Quadro da equipe: abertas de quem está com elas; encerradas do responsável. A última linha é "sem responsável". */
 export function teamStats<P extends { id: string; name: string }>(tasks: readonly TaskRow[], people: readonly P[], today: string): { person: P | null; stats: TaskStats }[] {

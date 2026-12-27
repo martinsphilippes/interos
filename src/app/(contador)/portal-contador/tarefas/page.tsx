@@ -179,7 +179,7 @@ export default async function PortalContadorTarefas({ searchParams }: { searchPa
                   icon={CARDS[s].icon}
                   tone={CARDS[s].tone}
                   valueTone={(s === "atrasada" || s === "hoje") && board.stats[s] > 0}
-                  hint={s === "concluida" && pct !== null ? `${pct}% no prazo` : undefined}
+                  hint={s === "concluida" && pct !== null ? `Pontualidade: ${pct}%` : undefined}
                   href={href({ situacao: situation === s ? undefined : s })}
                   className={situation === s ? "border-brand" : undefined}
                 />

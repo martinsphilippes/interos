@@ -588,9 +588,16 @@ async function avisosPortal(now: Date): Promise<SweepOutcome> {
 // Portal do Contador: tarefas do TaskInter (seção 8.2)
 // ---------------------------------------------------------------------------
 
+/**
+ * Tempo próprio de cada varredura do Portal do Contador: as do banco rodam antes e podem gastar todo o prazo comum. A
+ * rota tem 300 s, o que comporta.
+ */
+const OFFICE_SWEEP_MS = 60_000;
+const officeDeadline = (ctx?: SweepContext) => (ctx?.deadline === undefined ? undefined : Math.max(ctx.deadline, Date.now() + OFFICE_SWEEP_MS));
+
 async function tarefasEscritorios(now: Date, ctx?: SweepContext): Promise<SweepOutcome> {
   const { sweepOfficeTasks } = await import("@/server/partners/tasks");
-  const r = await sweepOfficeTasks(now, { deadline: ctx?.deadline });
+  const r = await sweepOfficeTasks(now, { deadline: officeDeadline(ctx) });
   return {
     summary: `${r.offices} escritório(s) · ${r.created} tarefa(s) criada(s) · ${r.updated} atualizada(s) · ${r.removed} retirada(s) · ${r.notices} aviso(s)${r.failed ? ` · ${r.failed} com falha` : ""}${r.pending ? ` · ${r.pending} para a próxima rodada` : ""}`,
     data: { ...r },

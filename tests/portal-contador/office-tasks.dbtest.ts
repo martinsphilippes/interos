@@ -10,6 +10,7 @@ import { officeClientId, type OfficeClient } from "@/domain/partners/office-clie
 import type { OfficeRoutine, OfficeTask, RoutineInput } from "@/domain/partners/office-tasks";
 import { membershipId, type PartnerNotice, type PartnerOffice, type PartnerRole } from "@/domain/partners/types";
 import { getRoutineSettings, getTaskBoard, getTaskSummary } from "@/server/accountant-portal/tasks";
+import { SWEEPS } from "@/server/automations/sweeps";
 import { changeClientGroup, setOfficeClientStatus } from "@/server/partners/office-clients";
 import { addStarterRoutines, changeTasks, createTask, removeRoutine, saveRoutine, setRoutineActive, sweepOfficeTasks, syncOfficeTasks } from "@/server/partners/tasks";
 
@@ -204,6 +205,12 @@ describe("TaskInter no banco", () => {
     await changeTasks(A, open, { kind: "dispensar", reason: "Fim do teste" }, ACTOR, NOW);
     await sweepOfficeTasks(new Date("2027-01-19T12:00:00Z"), { officeIds: [A] });
     expect(await noticesOf(A)).toHaveLength(0);
+  });
+
+  it("a varredura diária tem tempo próprio: roda mesmo se as do banco gastaram o prazo comum", async () => {
+    const { data } = await SWEEPS.tarefas_escritorios(new Date("2027-01-19T12:00:00Z"), { deadline: Date.now() - 1 });
+    expect(data).toMatchObject({ pending: 0, failed: 0 });
+    expect(data.offices).toBeGreaterThanOrEqual(2);
   });
 
   it("a auditoria que a Intercert lê não traz cliente nem rotina", async () => {

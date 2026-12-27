@@ -225,7 +225,13 @@ describe("tela", () => {
     expect(ids(sortTasks(rows))).toEqual(["atrasada", "hoje", "vira-o-mes", "longe", "feita-tarde", "feita"]);
     const s = taskStats(rows, TODAY);
     expect(s).toEqual({ atrasada: 1, hoje: 1, semana: 1, aberta: 4, concluida: 2, dispensada: 0, onTime: 1 });
-    expect([onTimePct(s), onTimePct({ concluida: 0, onTime: 0 })]).toEqual([50, null]);
+  });
+  it("pontualidade conta a atrasada em aberto e só dá 100% sem nenhum atraso", () => {
+    expect(onTimePct(taskStats(rows, TODAY))).toBe(33);
+    expect(onTimePct({ concluida: 1, atrasada: 9, onTime: 1 })).toBe(10);
+    expect(onTimePct({ concluida: 200, atrasada: 0, onTime: 199 })).toBe(99);
+    expect(onTimePct({ concluida: 0, atrasada: 2, onTime: 0 })).toBe(0);
+    expect(onTimePct({ concluida: 0, atrasada: 0, onTime: 0 })).toBeNull();
   });
   it("equipe: aberta conta para quem está com ela; sem responsável fica no fim", () => {
     const team = teamStats(rows, [{ id: "ana", name: "Ana" }, { id: "bia", name: "Bia" }], TODAY);
