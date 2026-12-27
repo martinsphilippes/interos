@@ -27,21 +27,23 @@ const MAX_NAMES = 5;
 interface Audience {
   app: ClientApp;
   office: PartnerOffice;
+  /** Já entraram no app e acompanham alguma das empresas. */
   people: AppPerson[];
+  /** Das empresas do assunto, as que seguem ativas: para as outras, o app não abre. */
+  live: (clientId: string | null) => boolean;
+  /** Nome da empresa, só para quem acompanha mais de uma. */
+  company: (person: AppPerson, clientId: string | null) => string | undefined;
 }
 
-/** O app, o escritório e as pessoas que já entraram nele e acompanham algum destes clientes. */
-async function audienceOf(officeId: string, clientIds: ReadonlySet<string>): Promise<Audience | null> {
-  const [app, office, people] = await Promise.all([appOf(officeId), getById<PartnerOffice>(COLLECTIONS.partnerOffices, officeId), activePeople(officeId)]);
-  return app && office && appModuleOn(office) ? { app, office, people: people.filter((p) => p.firstAccessAt && p.clientIds.some((id) => clientIds.has(id))) } : null;
+async function audienceOf(officeId: string, clientIds: readonly (string | null)[]): Promise<Audience | null> {
+  const ids = [...new Set(clientIds)].filter((id) => id !== null);
+  if (!ids.length) return null;
+  const [app, office, people, clients] = await Promise.all([appOf(officeId), getById<PartnerOffice>(COLLECTIONS.partnerOffices, officeId), activePeople(officeId), getManyByIds<OfficeClient>(COLLECTIONS.partnerOfficeClients, ids)]);
+  if (!app || !office || !appModuleOn(office)) return null;
+  const live = (id: string | null) => Boolean(id && clients.get(id)?.status === "ativo");
+  return { app, office, live, people: people.filter((p) => p.firstAccessAt && ids.some((id) => live(id) && p.clientIds.includes(id))), company: (person, id) => (person.clientIds.length > 1 && id ? clients.get(id)?.tradeName : undefined) };
 }
 export const activePeople = (officeId: string): Promise<AppPerson[]> => list<AppPerson>(COLLECTIONS.partnerAppPeople, { where: [["officeId", "==", officeId], ["status", "==", "ativo"]] });
-
-/** Nome da empresa, só para quem acompanha mais de uma. */
-async function companies(ids: Iterable<string>): Promise<(person: AppPerson, clientId: string | null) => string | undefined> {
-  const names = await getManyByIds<OfficeClient>(COLLECTIONS.partnerOfficeClients, [...new Set(ids)]);
-  return (person, clientId) => (person.clientIds.length > 1 && clientId ? names.get(clientId)?.tradeName : undefined);
-}
 const joined = (parts: (string | undefined | false)[]) => parts.filter(Boolean).join(" · ");
 const listed = (names: readonly string[]) => [...names.slice(0, MAX_NAMES), ...(names.length > MAX_NAMES ? [`E mais ${names.length - MAX_NAMES}.`] : [])];
 
@@ -51,12 +53,12 @@ const listed = (names: readonly string[]) => [...names.slice(0, MAX_NAMES), ...(
 
 /** Documentos que acabaram de entrar no app: uma mensagem por pessoa, com todos os dela. */
 export async function tellPublished(officeId: string, files: readonly DriveFile[], now: Date = new Date()): Promise<Told> {
-  const clientIds = new Set(files.flatMap((f) => (f.clientId ? [f.clientId] : [])));
-  const audience = clientIds.size ? await audienceOf(officeId, clientIds) : null;
+  const audience = await audienceOf(officeId, files.map((f) => f.clientId));
   if (!audience) return NOBODY;
-  const [today, company] = [dateKey(now), await companies(clientIds)];
+  const { live, company } = audience;
+  const today = dateKey(now);
   const messages = audience.people.flatMap((person): PersonMessage[] => {
-    const mine = files.filter((f) => seesFile(person, new Set(person.clientIds), f));
+    const mine = files.filter((f) => live(f.clientId) && seesFile(person, new Set(person.clientIds), f));
     if (!mine.length) return [];
     if (mine.length > 1) return [{ person, title: `${mine.length} documentos novos`, lines: listed(mine.map((f) => joined([fileTitle(f.name), f.app?.dueDate && payDueText(f.app.dueDate, today), company(person, f.clientId)]))), path: "/documentos", button: "Ver documentos", tag: "documentos" }];
     const [f] = mine;
@@ -68,12 +70,12 @@ export async function tellPublished(officeId: string, files: readonly DriveFile[
 
 /** Pedidos feitos agora ou devolvidos com o que faltou. */
 export async function tellAsks(officeId: string, asks: readonly AppAsk[], now: Date = new Date()): Promise<Told> {
-  const clientIds = new Set(asks.map((a) => a.clientId));
-  const audience = asks.length ? await audienceOf(officeId, clientIds) : null;
+  const audience = await audienceOf(officeId, asks.map((a) => a.clientId));
   if (!audience) return NOBODY;
-  const [today, company] = [dateKey(now), await companies(clientIds)];
+  const { live, company } = audience;
+  const today = dateKey(now);
   const messages = audience.people.flatMap((person): PersonMessage[] => {
-    const mine = asks.filter((a) => person.clientIds.includes(a.clientId) && seesFolder(person, a.folder));
+    const mine = asks.filter((a) => live(a.clientId) && person.clientIds.includes(a.clientId) && seesFolder(person, a.folder));
     if (!mine.length) return [];
     const [a] = mine;
     if (mine.length === 1)
@@ -101,13 +103,12 @@ export const ticketPeople = (people: readonly AppPerson[], ticket: Pick<AppTicke
 
 /** Resposta do escritório, solicitação aberta por ele ou concluída. */
 export async function tellTicket(officeId: string, ticket: AppTicket): Promise<Told> {
-  const audience = await audienceOf(officeId, new Set([ticket.clientId]));
+  const audience = await audienceOf(officeId, [ticket.clientId]);
   if (!audience) return NOBODY;
   const last = ticket.messages[ticket.messages.length - 1];
   const answered = last?.side === "escritorio" && last.at === ticket.lastMessageAt && (ticket.status === "aberta" || ticket.closedAt === last.at);
   const title = ticket.status === "concluida" ? `Concluída: ${ticket.subject}` : ticket.messages.length > 1 ? `Resposta: ${ticket.subject}` : ticket.subject;
-  const company = await companies([ticket.clientId]);
-  const lines = (person: AppPerson) => [answered ? clip(last.text || `Mandou ${last.files?.length ?? 0} arquivo(s).`) : "O escritório concluiu sua solicitação.", company(person, ticket.clientId) ?? ""];
+  const lines = (person: AppPerson) => [answered ? clip(last.text || `Mandou ${last.files?.length ?? 0} arquivo(s).`) : "O escritório concluiu sua solicitação.", audience.company(person, ticket.clientId) ?? ""];
   return tellPeople(
     audience.app,
     audience.office,

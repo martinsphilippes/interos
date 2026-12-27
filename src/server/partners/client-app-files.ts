@@ -3,10 +3,12 @@ import "server-only";
  * Portal do Contador — AppInter (seção 8.5): os arquivos do DriveInter no app do cliente. Nada aparece lá sozinho: alguém
  * do escritório publica, e é isso que avisa o cliente.
  */
+import { COLLECTIONS } from "@/domain/types";
 import { changeFile, type DriveFile, type PaymentInfo } from "@/domain/partners/office-drive";
 import { dateKey } from "@/lib/format";
 import { BusinessError } from "../auth/error-classes";
-import { docdb } from "../docdb";
+import { orgQuery } from "../db";
+import { docdb, type Transaction } from "../docdb";
 import { assertSelection, lockDrive, lockFiles, writeFile, type DriveAccess, type FilesOutcome } from "./drive";
 import type { PartnerActor } from "./service";
 
@@ -18,6 +20,12 @@ export interface Published extends FilesOutcome {
   fresh: DriveFile[];
 }
 
+/** O app não abre para o cliente inativado: o que fosse para lá ninguém leria. */
+async function inactiveClients(tx: Transaction, officeId: string): Promise<Set<string>> {
+  const { docs } = await tx.getUnlocked(orgQuery(COLLECTIONS.partnerOfficeClients, [["officeId", "==", officeId], ["status", "==", "inativo"]]).select("status"));
+  return new Set(docs.map((d) => d.id));
+}
+
 /** Põe os arquivos no app, cada guia com o vencimento dela, ou corrige os que já estão lá. */
 export async function publishFiles(officeId: string, items: readonly PublishItem[], actor: PartnerActor, access: DriveAccess, now: Date = new Date()): Promise<Published> {
   const infos = new Map(items.map(({ id, ...info }) => [id, info]));
@@ -25,11 +33,13 @@ export async function publishFiles(officeId: string, items: readonly PublishItem
   const at = now.toISOString();
   return docdb.runTransaction(async (tx) => {
     const drive = await lockDrive(tx, officeId);
+    const inactive = await inactiveClients(tx, officeId);
     const ctx = { at, today: dateKey(now), byName: actor.name, folders: drive.folders, clientName: () => "Cliente" };
+    const publish = (file: DriveFile) => (file.clientId && inactive.has(file.clientId) ? { error: "Este cliente está inativo: o app não abre para ele." } : changeFile(file, { kind: "publicar", ...infos.get(file.id) }, ctx));
     const out: Published = { changed: 0, refused: [], fresh: [] };
     const next: DriveFile[] = [];
     for (const file of await lockFiles(tx, drive, ids, access)) {
-      const r = file ? changeFile(file, { kind: "publicar", ...infos.get(file.id) }, ctx) : { error: "Arquivo não encontrado. Recarregue a página." };
+      const r = file ? publish(file) : { error: "Arquivo não encontrado. Recarregue a página." };
       if ("error" in r) {
         if (ids.length === 1) throw new BusinessError(r.error);
         out.refused.push({ name: file?.name ?? "Arquivo", reason: r.error });
