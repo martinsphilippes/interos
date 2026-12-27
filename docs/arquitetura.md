@@ -1218,6 +1218,12 @@ que segue abaixo); cada submódulo entra num PR próprio, na ordem de D13.
   escritórios ativos). `switchOfficeAction` reemite o cookie para o escolhido com a mesma hora de sessão e o mesmo
   "lembrar meu acesso" (a troca não renova a sessão), grava o último escritório e o evento `partner.office_switched`;
   a página recarrega inteira.
+- **Meus clientes** (`/portal-contador/meus-clientes`, tela `contador.meus-clientes`, submódulo próprio;
+  `docs/portal-contador/05-modulos-de-trabalho.md`, 8.1): base do escritório em `partner_office_clients` (id
+  `<escritório>__<documento>`), separada de `clients` e do funil. Regras puras em `src/domain/partners/office-clients.ts`
+  (as mesmas na revisão do navegador e na gravação), serviço em `src/server/partners/office-clients.ts`, leitura da
+  planilha em `office-clients-sheet.ts`. "Indicar" cria o pedido de cadastro de sempre. O evento
+  `partner.office_clients_changed` leva só autor e quantidade. CNPJ alfanumérico: `isValidCnpjAny`.
 - **Carteira e regra 3**: `partner_client_links` com categorias autorizadas (quem autorizou e quando); só vínculo ATIVO
   e com a categoria vale no portal (`linkedClientIds`, `clientLinkFor`, `linkedClientSummaries` em `scope.ts`, que
   devolvem só nome e documento do cliente). Criar, mudar categorias (categoria nova exige quem autorizou), suspender,

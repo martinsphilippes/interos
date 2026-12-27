@@ -15,6 +15,7 @@ import {
   Bell,
   Briefcase,
   Building2,
+  ContactRound,
   Check,
   ChevronDown,
   ChevronsUpDown,
@@ -64,6 +65,7 @@ const ICONS: Record<string, LucideIcon> = {
   Sparkles,
   LogIn,
   Building2,
+  ContactRound,
 };
 
 function PortalIcon({ name, className }: { name: string; className?: string }) {

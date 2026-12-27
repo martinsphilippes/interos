@@ -45,7 +45,8 @@ export type OfficeOwnedCollection =
   | typeof COLLECTIONS.partnerRequests
   | typeof COLLECTIONS.commissions
   | typeof COLLECTIONS.partnerNotices
-  | typeof COLLECTIONS.certificateOrders;
+  | typeof COLLECTIONS.certificateOrders
+  | typeof COLLECTIONS.partnerOfficeClients;
 
 type OfficeOwned = BaseEntity & { officeId: string };
 type Where = NonNullable<ListOptions["where"]>;

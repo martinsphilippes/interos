@@ -10,6 +10,7 @@
 
 export const PORTAL_SUBMODULE_KEYS = [
   "escritorio",
+  "meus-clientes",
   "carteira",
   "licencas",
   "comissoes",
@@ -50,6 +51,15 @@ export const PORTAL_SUBMODULES: readonly PortalSubmoduleDef[] = [
     description: "Visão geral, perfil e equipe do escritório. Sempre ligado.",
     icon: "Building2",
     dependsOn: [],
+    defaultEnabled: true,
+    stage: "disponivel",
+  },
+  {
+    key: "meus-clientes",
+    label: "Meus clientes",
+    description: "Base própria de clientes do escritório, com importação por planilha. É a base dos módulos de trabalho; a Intercert não a vê.",
+    icon: "ContactRound",
+    dependsOn: ["escritorio"],
     defaultEnabled: true,
     stage: "disponivel",
   },
@@ -196,10 +206,11 @@ export function defaultSubmodules(): PortalSubmoduleKey[] {
 }
 
 /** Grupos do menu do portal, na ordem. */
-export const PORTAL_NAV_GROUPS = ["escritorio", "certificados", "notas", "configuracoes"] as const;
+export const PORTAL_NAV_GROUPS = ["trabalho", "escritorio", "certificados", "notas", "configuracoes"] as const;
 export type PortalNavGroup = (typeof PORTAL_NAV_GROUPS)[number];
 
 export const PORTAL_NAV_GROUP_LABELS: Record<PortalNavGroup, string> = {
+  trabalho: "Trabalho",
   escritorio: "Meu escritório",
   certificados: "Certificado digital",
   notas: "Notas",

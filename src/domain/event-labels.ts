@@ -256,6 +256,7 @@ export const EVENT_TYPE_LABELS: Record<EventType, string> = {
   "partner.request_created": "Escritório parceiro enviou cadastro ou correção de cliente",
   "partner.request_approved": "Cadastro ou correção do escritório parceiro aprovado",
   "partner.request_rejected": "Cadastro ou correção do escritório parceiro recusado",
+  "partner.office_clients_changed": "Escritório parceiro alterou a base própria de clientes",
 };
 
 const DOMAIN_LABELS: Record<string, string> = {

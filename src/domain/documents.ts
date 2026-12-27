@@ -26,3 +26,20 @@ export function isValidCnpj(value: string): boolean {
   };
   return digit(12) === Number(d[12]) && digit(13) === Number(d[13]);
 }
+
+/**
+ * CNPJ válido no formato numérico ou alfanumérico (Receita, desde julho/2026): 12 posições com letras ou números + 2
+ * dígitos verificadores, módulo 11 com o valor de cada posição = código ASCII − 48. No numérico dá o mesmo resultado de
+ * `isValidCnpj`. Aceita com ou sem máscara e letras minúsculas.
+ */
+export function isValidCnpjAny(value: string): boolean {
+  const d = value.toUpperCase().replace(/[^0-9A-Z]/g, "");
+  if (!/^[0-9A-Z]{12}\d{2}$/.test(d) || /^(\d)\1{13}$/.test(d)) return false;
+  const digit = (len: number) => {
+    let sum = 0;
+    for (let i = 0; i < len; i++) sum += (d.charCodeAt(i) - 48) * (((len - 1 - i) % 8) + 2);
+    const rest = sum % 11;
+    return rest < 2 ? 0 : 11 - rest;
+  };
+  return digit(12) === Number(d[12]) && digit(13) === Number(d[13]);
+}

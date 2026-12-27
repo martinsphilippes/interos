@@ -127,7 +127,7 @@ describe("escritório", () => {
     await expect(service.createPartnerOffice({ name: "Errado", document: "11.111.111/1111-11" }, ADMIN)).rejects.toThrow("CNPJ inválido");
     const office = await newOffice("Alfa Teste", 1);
     expect(office.status).toBe("implantacao");
-    expect(office.submodules).toEqual(["escritorio", "carteira", "licencas"]);
+    expect(office.submodules).toEqual(["escritorio", "meus-clientes", "carteira", "licencas"]);
     await expect(service.createPartnerOffice({ name: "Outro", document: office.document }, ADMIN)).rejects.toThrow("Já existe um escritório parceiro");
     expect((await eventsOf(office.id)).map((e) => e.type)).toContain("partner.office_created");
   });

@@ -194,6 +194,8 @@ export const COLLECTIONS = {
   partnerRequests: "partner_requests",
   /** Portal do Contador: avisos para cada pessoa do escritório (D-A5), com o evento de origem e a leitura. */
   partnerNotices: "partner_notices",
+  /** Portal do Contador: clientes próprios do escritório (base de trabalho dele; a Intercert não a usa nem a vê). */
+  partnerOfficeClients: "partner_office_clients",
   /** Certificados digitais (D1): pedidos vendidos em venda simples e a fila da certificação (emissão e validade). */
   certificateOrders: "certificate_orders",
   /** Integração bancária (docs/integracao-bradesco.md): certificado cifrado e chave Pix, um documento por banco e ambiente. */

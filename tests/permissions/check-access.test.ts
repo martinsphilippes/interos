@@ -211,8 +211,9 @@ describe("repositório real", () => {
   // Bradesco (parte 2b-2d-1): + 1 handler de API (o PDF do boleto da cobrança, /api/financeiro/cobrancas/[id]/boleto).
   // Planilha de cadastro de produtos: + 2 actions em Produtos (prévia e gravação da importação) e + 1 handler de API
   // (baixar o modelo em branco ou com o cadastro atual, /api/produtos/modelo).
-  it("inventário: 120 páginas (12 isentas; 12 do Portal do Contador), 426 funções 'use server' (4 isentas; 12 do portal), 49 handlers de API (24 isentos)", () => {
-    expect(report.totals).toMatchObject({ pages: 120, pagesExempt: 12, serverFunctions: 426, serverFunctionsExempt: 4, apiHandlers: 49, apiExempt: 24, portalPages: 12, portalServerFunctions: 12 });
+  // Meus clientes do Portal do Contador: + 2 páginas e 5 actions (salvar, situação, ler planilha, importar, indicar).
+  it("inventário: 122 páginas (12 isentas; 14 do Portal do Contador), 431 funções 'use server' (4 isentas; 17 do portal), 49 handlers de API (24 isentos)", () => {
+    expect(report.totals).toMatchObject({ pages: 122, pagesExempt: 12, serverFunctions: 431, serverFunctionsExempt: 4, apiHandlers: 49, apiExempt: 24, portalPages: 14, portalServerFunctions: 17 });
   });
 
   it("categorias estruturais zeradas: toda página/função/rota tem dono, toda chave existe, todo guard aponta para função, nenhum público trocado", () => {
