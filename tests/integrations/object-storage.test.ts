@@ -2,7 +2,7 @@
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { ObjectStorageError, canonicalQuery, createObjectStorage, objectStorageConfig, signRequest } from "@/server/files/object-storage";
+import { ObjectStorageError, canonicalQuery, checkObjectStorage, createObjectStorage, objectStorageConfig, signRequest } from "@/server/files/object-storage";
 
 /** Credenciais públicas de exemplo da documentação da AWS (não são de ninguém). */
 const EXAMPLE = { region: "us-east-1", accessKeyId: "AKIAIOSFODNN7EXAMPLE", secretAccessKey: "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY" };
@@ -37,6 +37,8 @@ describe("gravar, ler, apagar e listar", () => {
   /** Respostas forçadas para as próximas chamadas (testa as novas tentativas). */
   let forced: number[] = [];
   let calls: string[] = [];
+  /** Bucket público: abre sem credencial. */
+  let open = false;
   let server: Server;
   let base = "";
 
@@ -59,6 +61,8 @@ describe("gravar, ler, apagar e listar", () => {
         { method: req.method ?? "", path: url.pathname, query: Object.fromEntries(url.searchParams), headers: { host: String(req.headers.host), "x-amz-content-sha256": hash, "x-amz-date": date }, payloadHash: hash, timestamp: date },
         EXAMPLE,
       );
+      if (open && !req.headers.authorization) return void res.writeHead(200).end(objects.get(decodeURIComponent(url.pathname.replace("/s3/arquivos/", ""))));
+      if (!url.pathname.startsWith("/s3/arquivos")) return void res.writeHead(404).end("<Error><Code>NoSuchBucket</Code></Error>");
       if (req.headers.authorization !== expected) return void res.writeHead(403).end("<Error><Code>SignatureDoesNotMatch</Code></Error>");
       const key = decodeURIComponent(url.pathname.replace(/^\/s3\/arquivos\/?/, ""));
       if (req.method === "PUT") {
@@ -85,6 +89,8 @@ describe("gravar, ler, apagar e listar", () => {
     vi.restoreAllMocks();
     forced = [];
     calls = [];
+    open = false;
+    objects.clear();
   });
   const storage = () => createObjectStorage({ ...EXAMPLE, endpoint: base, bucket: "arquivos" }, { retryWaitMs: 1 });
 
@@ -101,7 +107,6 @@ describe("gravar, ler, apagar e listar", () => {
     for (const k of ["a/1", "a/2", "a/3&4", "a/5", "a/6", "b/1"]) await storage().put(k, new Uint8Array([1]));
     expect(await storage().list("a/")).toEqual(["a/1", "a/2", "a/3&4", "a/5", "a/6"]);
     expect(await storage().list("z/")).toEqual([]);
-    objects.clear();
   });
   it("tenta de novo quando o servidor falha, até três vezes", async () => {
     forced = [503, 429];
@@ -128,5 +133,32 @@ describe("gravar, ler, apagar e listar", () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     const off = createObjectStorage({ ...EXAMPLE, endpoint: "http://127.0.0.1:1", bucket: "arquivos" }, { retryWaitMs: 1, timeoutMs: 500 });
     await expect(off.get("x")).rejects.toBeInstanceOf(ObjectStorageError);
+  });
+
+  describe("testar conexão", () => {
+    const check = (config: Partial<Parameters<typeof checkObjectStorage>[0]> = {}) => checkObjectStorage({ ...EXAMPLE, endpoint: base, bucket: "arquivos", ...config }, { retryWaitMs: 1, timeoutMs: 1000 });
+
+    it("grava, lê, lista e apaga um arquivo de teste, e não deixa nada para trás", async () => {
+      expect(await check()).toEqual({ ok: true, message: expect.stringContaining("O bucket é privado") });
+      expect(calls.map((c) => c.split(" ")[0])).toEqual(["PUT", "GET", "GET", "GET", "DELETE"]);
+      expect(objects.size).toBe(0);
+    });
+    it("bucket público não passa, e o arquivo de teste sai mesmo assim", async () => {
+      open = true;
+      expect(await check()).toEqual({ ok: false, message: expect.stringContaining("bucket está público") });
+      expect(objects.size).toBe(0);
+    });
+    it("diz qual variável conferir, sem mostrar o valor", async () => {
+      vi.spyOn(console, "error").mockImplementation(() => undefined);
+      const secretAccessKey = "chave-errada";
+      const wrongKey = await check({ secretAccessKey });
+      expect(wrongKey).toEqual({ ok: false, message: expect.stringContaining("FILES_S3_SECRET_ACCESS_KEY") });
+      expect(wrongKey.message).not.toContain(secretAccessKey);
+      expect(await check({ bucket: "outro" })).toEqual({ ok: false, message: expect.stringContaining("FILES_S3_BUCKET") });
+      expect(await check({ endpoint: "http://127.0.0.1:1" })).toEqual({ ok: false, message: expect.stringContaining("FILES_S3_ENDPOINT") });
+      expect(await check({ endpoint: "sem endereço" })).toEqual({ ok: false, message: expect.stringContaining("não é válido") });
+      forced = [400];
+      expect((await check()).message).toContain("400 (Forcado)");
+    });
   });
 });

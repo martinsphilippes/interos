@@ -42,17 +42,20 @@ export function TaskFiles({ officeId, task, change, share }: { officeId: string;
   const [error, setError] = React.useState<string | null>(null);
   const [sending, setSending] = React.useState<{ name: string; percent: number } | null>(null);
   const [target, setTarget] = React.useState<ShareTarget | null>(null);
+  /** Excluído agora: dá para desfazer aqui mesmo (com a gaveta aberta, o aviso do canto não recebe cliques). */
+  const [trashed, setTrashed] = React.useState<TaskFile | null>(null);
   const [busy, start] = React.useTransition();
+  const shown = React.useRef(true);
   useLeaveGuard(sending !== null);
 
   const show = (result: ActionResult<TaskFile[]>) => (result.ok ? setFiles(result.data) : setError(result.error));
   React.useEffect(() => {
-    let current = true;
+    shown.current = true;
     void listFiles(task.id).then((result) => {
-      if (current) show(result);
+      if (shown.current) show(result);
     });
     return () => {
-      current = false;
+      shown.current = false;
     };
   }, [task.id]);
 
@@ -76,19 +79,21 @@ export function TaskFiles({ officeId, task, change, share }: { officeId: string;
       }
     }
     setSending(null);
-    // A gaveta pode ter sido fechada no meio: o envio continua, e o aviso conta.
-    if (sent) toast.success(sent === 1 ? "Arquivo anexado à tarefa" : `${sent} arquivos anexados à tarefa`);
-    if (problems.length) {
-      setError(problems.join("\n"));
-      toast.error(problems.length === 1 ? problems[0] : `${problems.length} arquivos não foram anexados`);
+    // Com a gaveta fechada no meio, o envio continua e quem conta o resultado é o aviso.
+    if (!shown.current) {
+      if (sent) toast.success(sent === 1 ? "Arquivo anexado à tarefa" : `${sent} arquivos anexados à tarefa`);
+      if (problems.length) toast.error(problems.length === 1 ? problems[0] : `${problems.length} arquivos não foram anexados`);
+      return;
     }
+    if (problems.length) setError(problems.join("\n"));
     if (sent) show(await listFiles(task.id));
   };
-  const trash = (file: TaskFile, back = false) =>
+  const move = (file: TaskFile, kind: "excluir" | "restaurar") =>
     start(async () => {
-      const result = await change!({ officeId, ids: [file.id], change: { kind: back ? "restaurar" : "excluir" } });
-      if (!result.ok) return void toast.error(result.error);
-      toast.success(back ? "Restaurado" : "Na lixeira", back ? undefined : { action: { label: "Desfazer", onClick: () => trash(file, true) } });
+      setError(null);
+      const result = await change!({ officeId, ids: [file.id], change: { kind } });
+      if (!result.ok) return void setError(result.error);
+      setTrashed(kind === "excluir" ? file : null);
       show(await listFiles(task.id));
     });
   const send = (list: readonly TaskFile[]) => setTarget({ ids: list.map((f) => f.id), names: list.map((f) => f.name), clients: [task.clientName ?? ""] });
@@ -125,13 +130,21 @@ export function TaskFiles({ officeId, task, change, share }: { officeId: string;
                 </Button>
               ) : null}
               {change ? (
-                <Button size="icon" variant="ghost" disabled={busy} onClick={() => trash(f)} aria-label={`Excluir ${f.name}`}>
+                <Button size="icon" variant="ghost" disabled={busy} onClick={() => move(f, "excluir")} aria-label={`Excluir ${f.name}`}>
                   <Trash2 />
                 </Button>
               ) : null}
             </li>
           ))}
         </ul>
+      ) : null}
+      {trashed ? (
+        <div role="status" className="flex items-center justify-between gap-2 rounded-lg bg-surface-muted py-1.5 pl-3 pr-2 text-sm text-muted">
+          <span className="min-w-0 break-words">{trashed.name} foi para a lixeira.</span>
+          <Button size="sm" variant="outline" disabled={busy} onClick={() => move(trashed, "restaurar")}>
+            Desfazer
+          </Button>
+        </div>
       ) : null}
       {sending ? (
         <div role="status" className="flex flex-col gap-1 text-sm text-muted">

@@ -1059,6 +1059,14 @@ export const ADMIN = {
             "src/server/integrations/bradesco/actions.ts#testBradescoTitleApisAction",
           ],
         },
+        {
+          key: "admin.integracoes.arquivos-testar",
+          label: "Armazenamento de arquivos: testar a conexão (grava, lê e apaga um arquivo de teste e confere que o bucket é privado)",
+          verb: "arquivos-testar",
+          // Novo (27/12/2026, DriveInter): prova as variáveis FILES_S3_* antes do primeiro documento de um escritório.
+          rule: { role: "admin" },
+          guards: ["src/server/files/actions.ts#testFileStorageAction"],
+        },
       ],
       scope: null,
     },

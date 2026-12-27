@@ -290,7 +290,7 @@ function UploadDialog({ officeId, today, clients, folders, own, preset, share, f
                   disabled={!missing.length}
                   onChange={(client) => setAll({ client }, (i) => !i.client)}
                   label="Cliente dos que faltam"
-                  placeholder={missing.length ? `Cliente dos ${missing.length} que faltam` : "Todos com cliente"}
+                  placeholder={missing.length ? (missing.length === 1 ? "Cliente do que falta" : `Cliente dos ${missing.length} que faltam`) : "Todos com cliente"}
                 />
                 <Select value="" onChange={(e) => e.target.value && setAll({ folder: e.target.value })} aria-label="Pasta de todos" options={[{ value: "", label: "Pasta de todos" }, ...folders.map((f) => ({ value: f.key, label: f.label }))]} />
                 <Select value="" onChange={(e) => e.target.value && setAll({ competence: e.target.value === NO_MONTH ? "" : e.target.value })} aria-label="Mês de todos" options={[{ value: "", label: "Mês de todos" }, { value: NO_MONTH, label: "Sem mês" }, ...months.slice(1)]} />

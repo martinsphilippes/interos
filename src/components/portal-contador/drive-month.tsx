@@ -7,18 +7,16 @@ import { Badge } from "@/components/ui/badge";
 import { buttonVariants } from "@/components/ui/button-variants";
 
 /** Arquivos do mês por cliente e pasta. Sem estado: só links, para a lista já filtrada e para o WhatsApp do cliente. */
-export function DriveMonth({ rows, folders, folder, hrefOf, askHref }: { rows: readonly ClientMonthRow[]; folders: readonly FolderOption[]; folder?: string; hrefOf: (clientId: string, folder?: string) => string; /** Conversa com o pedido escrito; null sem telefone. */ askHref?: (clientId: string) => string | null }) {
+export function DriveMonth({ rows, folders, folder, hrefOf, askHref }: { rows: readonly ClientMonthRow[]; folders: readonly FolderOption[]; folder?: string; hrefOf: (clientId: string, folder?: string) => string; /** Conversa com o pedido escrito; ausente para quem não fala com os clientes. */ askHref?: (clientId: string) => string }) {
   // Só as pastas em uso no mês viram coluna.
   const columns = folders.filter((f) => (folder ? f.key === folder : rows.some((r) => r.counts[f.key])));
   const missing = (r: ClientMonthRow) => (folder ? !r.counts[folder] : r.total === 0);
-  const ask = (r: ClientMonthRow) => {
-    const href = missing(r) ? askHref?.(r.id) : null;
-    return href ? (
-      <a href={href} target="_blank" rel="noopener noreferrer" className={buttonVariants({ size: "sm", variant: "outline" })} aria-label={`Pedir os documentos a ${r.name} pelo WhatsApp`}>
+  const ask = (r: ClientMonthRow) =>
+    askHref && missing(r) ? (
+      <a href={askHref(r.id)} target="_blank" rel="noopener noreferrer" className={buttonVariants({ size: "sm", variant: "outline" })} aria-label={`Pedir os documentos a ${r.name} pelo WhatsApp`}>
         <MessageCircle /> Pedir
       </a>
     ) : null;
-  };
   return (
     <>
       <ul className="flex flex-col divide-y divide-border rounded-lg border border-border bg-surface md:hidden">

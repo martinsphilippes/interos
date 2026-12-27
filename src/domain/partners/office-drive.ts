@@ -561,14 +561,18 @@ export function shareMessage({ officeName, names, url, expiresOn }: { officeName
   return [names.length === 1 ? "Olá! Segue o documento:" : "Olá! Seguem os documentos:", ...shown, "", `Abra aqui (até ${brDate(expiresOn)}):`, url, "", officeName].join("\n");
 }
 
-/** Conversa do WhatsApp com a mensagem escrita. Sem telefone, ele pergunta para quem mandar. */
-export const whatsappMessageHref = (phone: string | undefined, text: string): string => `https://wa.me/${toInternationalDigits(phone)}?text=${encodeURIComponent(text)}`;
-
-/** Conversa pedindo os documentos do mês ao cliente (null = cliente sem telefone). */
-export function askDocumentsHref(phone: string | undefined, officeName: string, month: string): string | null {
-  if (!toInternationalDigits(phone)) return null;
-  return whatsappMessageHref(phone, `Olá! Aqui é do escritório ${officeName}. Ainda não recebemos os documentos de ${monthLabel(month)}. Pode mandar por aqui?`);
+/** Número que o WhatsApp reconhece: com DDD ou, escrito com "+", com o código do país. "" = não dá para ir direto à conversa. */
+function whatsappNumber(phone: string | undefined): string {
+  const digits = toInternationalDigits(phone);
+  return digits.length >= 12 || phone?.trim().startsWith("+") ? digits : "";
 }
+
+/** Conversa do WhatsApp com a mensagem escrita. Sem um número válido, ele pergunta para quem mandar. */
+export const whatsappMessageHref = (phone: string | undefined, text: string): string => `https://wa.me/${whatsappNumber(phone)}?text=${encodeURIComponent(text)}`;
+
+/** Conversa pedindo os documentos do mês ao cliente. */
+export const askDocumentsHref = (phone: string | undefined, officeName: string, month: string): string =>
+  whatsappMessageHref(phone, `Olá! Aqui é do escritório ${officeName}. Ainda não recebemos os documentos de ${monthLabel(month)}. Pode mandar por aqui?`);
 
 // ---------------------------------------------------------------------------
 // Por cliente no mês

@@ -214,8 +214,8 @@ describe("repositório real", () => {
   // Meus clientes do Portal do Contador: + 2 páginas e 5 actions (salvar, situação, ler planilha, importar, indicar).
   // TaskInter do Portal do Contador: + 2 páginas (tarefas, rotinas) e 8 actions (criar e mudar tarefa; salvar, pausar,
   // excluir e adicionar rotinas; responsáveis por cliente; etiquetar clientes).
-  it("inventário: 125 páginas (12 isentas; 17 do Portal do Contador), 442 funções 'use server' (4 isentas; 28 do portal), 49 handlers de API (24 isentos)", () => {
-    expect(report.totals).toMatchObject({ pages: 125, pagesExempt: 12, serverFunctions: 442, serverFunctionsExempt: 4, apiHandlers: 49, apiExempt: 24, portalPages: 17, portalServerFunctions: 28 });
+  it("inventário: 127 páginas (13 isentas; 18 do Portal do Contador), 449 funções 'use server' (4 isentas; 34 do portal), 56 handlers de API (24 isentos)", () => {
+    expect(report.totals).toMatchObject({ pages: 127, pagesExempt: 13, serverFunctions: 449, serverFunctionsExempt: 4, apiHandlers: 56, apiExempt: 24, portalPages: 18, portalServerFunctions: 34 });
   });
 
   it("categorias estruturais zeradas: toda página/função/rota tem dono, toda chave existe, todo guard aponta para função, nenhum público trocado", () => {

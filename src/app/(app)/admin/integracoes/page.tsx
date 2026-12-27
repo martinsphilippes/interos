@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { CheckCircle2, CircleDashed, PlugZap, TriangleAlert } from "lucide-react";
-import { requireScreen } from "@/server/auth/session";
+import { can, requireScreen } from "@/server/auth/session";
 import { getIntegrationStatus } from "@/server/integrations/status";
 import { formatNumber } from "@/lib/format";
 import { PageContainer } from "@/components/layout/page-container";
@@ -8,6 +8,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { KpiStrip } from "@/components/ui/kpi-strip";
 import { PageHeader } from "@/components/ui/page-header";
 import { StatCard } from "@/components/ui/stat-card";
+import { FileStorageTest } from "@/components/integrations/file-storage-test";
 import { IntegrationCard } from "@/components/integrations/integration-card";
 import { ErpAdminPanel } from "@/components/erp/erp-admin-panel";
 import { BradescoPanel } from "@/components/integrations/bradesco-panel";
@@ -55,7 +56,7 @@ export default async function IntegrationsPage() {
       <ul className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
         {integrations.map((i) => (
           <li key={i.key}>
-            <IntegrationCard integration={i} />
+            <IntegrationCard integration={i}>{i.key === "arquivos" && i.state === "conectado" && can(user, "admin.integracoes.arquivos-testar") ? <FileStorageTest /> : null}</IntegrationCard>
           </li>
         ))}
       </ul>

@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   DRIVE_TRIAL_OFFICE_BYTES,
   SHARE_MAX_OPENS,
+  askDocumentsHref,
   changeFile,
   checkFolderName,
   clientMonth,
@@ -20,6 +21,7 @@ import {
   searchTerms,
   shareMessage,
   shareState,
+  whatsappMessageHref,
   type DriveClient,
   type DriveFile,
   type DriveFolder,
@@ -250,6 +252,15 @@ describe("links", () => {
     expect(text).toContain("até 27/01/2027");
     expect(text).toContain("https://x/y");
     expect(shareMessage({ officeName: "E", names: Array.from({ length: 12 }, (_, i) => `a${i}`), url: "u", expiresOn: TODAY })).toContain("e mais 2");
+  });
+  it("abre a conversa do WhatsApp com a mensagem escrita; sem telefone, ele pergunta para quem", () => {
+    expect(whatsappMessageHref("(88) 99999-0000", "Olá & até")).toBe("https://wa.me/5588999990000?text=Ol%C3%A1%20%26%20at%C3%A9");
+    for (const phone of [undefined, " - ", "3221-0000"]) expect(whatsappMessageHref(phone, "x")).toBe("https://wa.me/?text=x");
+  });
+  it("pede ao cliente os documentos do mês", () => {
+    const href = askDocumentsHref("+1 415 555 0123", "Contabilidade Exemplo", "2026-11");
+    expect(href).toMatch(/^https:\/\/wa\.me\/14155550123\?text=/);
+    expect(decodeURIComponent(href)).toContain("escritório Contabilidade Exemplo. Ainda não recebemos os documentos de novembro de 2026");
   });
 });
 
