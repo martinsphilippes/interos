@@ -275,8 +275,9 @@ describe("repositório real", () => {
   // Financeiro do escritório: + 4 páginas (movimento, honorários, resultado, ajustes), 9 actions e 1 handler de API (a
   // planilha) no portal; + 1 action em Equipe (liberar o financeiro a uma pessoa); + 1 página pública, isenta (a cobrança
   // por link); + 2 páginas e 1 função no app do cliente (as contas com o escritório).
-  it("inventário: 147 páginas (16 isentas; 23 do Portal do Contador; 14 do app do cliente), 493 funções 'use server' (8 isentas; 64 do portal; 14 do app), 58 handlers de API (25 isentos) e 8 rotas do app", () => {
-    expect(report.totals).toMatchObject({ pages: 147, pagesExempt: 16, serverFunctions: 493, serverFunctionsExempt: 8, apiHandlers: 58, apiExempt: 25, portalPages: 23, portalServerFunctions: 64, portalApiHandlers: 8, clientPages: 14, clientServerFunctions: 14, clientHandlers: 8 });
+  // Dados sugeridos no contrato: + 1 action em Contratos (consultar CNPJ/CEP na BrasilAPI para o faturamento).
+  it("inventário: 147 páginas (16 isentas; 23 do Portal do Contador; 14 do app do cliente), 494 funções 'use server' (8 isentas; 64 do portal; 14 do app), 58 handlers de API (25 isentos) e 8 rotas do app", () => {
+    expect(report.totals).toMatchObject({ pages: 147, pagesExempt: 16, serverFunctions: 494, serverFunctionsExempt: 8, apiHandlers: 58, apiExempt: 25, portalPages: 23, portalServerFunctions: 64, portalApiHandlers: 8, clientPages: 14, clientServerFunctions: 14, clientHandlers: 8 });
   });
 
   it("categorias estruturais zeradas: toda página/função/rota tem dono, toda chave existe, todo guard aponta para função, nenhum público trocado", () => {
