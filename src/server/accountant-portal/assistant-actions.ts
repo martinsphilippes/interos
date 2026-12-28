@@ -37,7 +37,7 @@ export async function removeChatAction(input: unknown): Promise<ActionResult<nul
     const { officeId } = officeOf.parse(input);
     const ctx = await requirePortalPermission("contador.assistente.perguntar", { officeId });
     await removeChat(ctx.office.id, chatOf.parse(input).chatId, { shared: ctx.role === "responsavel" }, actorOf(ctx));
-    revalidatePath(PATH);
+    // Sem `revalidatePath`: a tela mostraria "não encontrada" por um instante, antes de sair da conversa e se atualizar.
     return { ok: true, data: null };
   } catch (error) {
     return failAction(error, "Não foi possível excluir a conversa", "portal-contador");

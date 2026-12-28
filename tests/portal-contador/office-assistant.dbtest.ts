@@ -310,7 +310,7 @@ describe("a rota", () => {
   };
   const linesOf = async (r: Response) => (await r.text()).trim().split("\n").map((l) => JSON.parse(l) as AssistantLine);
 
-  it("responde em linhas, na ordem, e termina com a pergunta gravada e o que resta do mês", async () => {
+  it("responde em linhas, na ordem, e termina com a pergunta gravada", async () => {
     const ctx = await ctxOf(A);
     api.reply(good());
     const r = await post(ctx, { officeId: A, code: code(), question: "Qual é o Fator R? Fale com ana@x.test" });
@@ -319,7 +319,7 @@ describe("a rota", () => {
     expect(lines[0]).toMatchObject({ kind: "inicio", question: "Qual é o Fator R? Fale com [e-mail omitido]" });
     expect(lines[1]).toEqual({ kind: "busca", query: "fator r" });
     expect(lines.flatMap((l) => (l.kind === "texto" ? [l.text] : [])).join("")).toBe("É a folha dividida pela receita.[^1]");
-    expect(lines.at(-1)).toMatchObject({ kind: "fim", turn: { status: "pronta", sources: [PLANALTO] }, quota: { used: (await usageOf(A, (await assistantMonth()).month))!.used } });
+    expect(lines.at(-1)).toMatchObject({ kind: "fim", turn: { status: "pronta", sources: [PLANALTO] } });
   });
 
   it("quem fecha a tela não perde a resposta: o servidor termina e grava", async () => {

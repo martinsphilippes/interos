@@ -378,7 +378,11 @@ export interface TurnView {
   /** Já contou à Intercert o que faltou. */
   told?: boolean;
   at: string;
+  /** Resposta de tempos atrás: regra e prazo podem ter mudado. */
+  old?: boolean;
 }
+
+const OLD_ANSWER_DAYS = 60;
 
 export function turnView(turn: AssistantTurn, now: Date): TurnView {
   const stuck = isStuck(turn, now);
@@ -394,12 +398,9 @@ export function turnView(turn: AssistantTurn, now: Date): TurnView {
     helpful: turn.helpful,
     told: turn.feedback ? true : undefined,
     at: turn.createdAt,
+    old: now.getTime() - Date.parse(turn.createdAt) > OLD_ANSWER_DAYS * 86_400_000 || undefined,
   };
 }
-
-/** Regra e prazo mudam: depois destes dias, a resposta guardada pede outra conferida. */
-const OLD_ANSWER_DAYS = 60;
-export const isOldAnswer = (at: string, now: Date): boolean => now.getTime() - Date.parse(at) > OLD_ANSWER_DAYS * 86_400_000;
 
 /** Um pedaço da resposta, ou o que está sendo pesquisado. */
 export type AnswerPiece = { kind: "texto"; text: string } | { kind: "busca"; query: string };
@@ -410,7 +411,7 @@ export type AssistantLine =
   | AnswerPiece
   /** Nada de novo: só segura a conexão enquanto a IA pensa. */
   | { kind: "espera" }
-  | { kind: "fim"; turn: TurnView; quota: AssistantQuota };
+  | { kind: "fim"; turn: TurnView };
 
 // ---------------------------------------------------------------------------
 // Para começar

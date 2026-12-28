@@ -51,14 +51,14 @@ export async function askAssistant(ctx: PartnerContext, request: Request): Promi
   }
 }
 
-async function reply(ctx: PartnerContext, { turn, quota, context }: QuestionStart, content: QuestionContent | undefined, send: (line: AssistantLine) => void): Promise<void> {
+async function reply(ctx: PartnerContext, { turn, context }: QuestionStart, content: QuestionContent | undefined, send: (line: AssistantLine) => void): Promise<void> {
   send({ kind: "inicio", chatId: turn.chatId, question: turn.question });
   // Envio repetido: devolve como a pergunta está agora. Se ainda responde, a tela espera e confere.
-  if (!context) return send({ kind: "fim", turn: turnView(turn, new Date()), quota });
+  if (!context) return send({ kind: "fim", turn: turnView(turn, new Date()) });
   const beat = setInterval(() => send({ kind: "espera" }), BEAT_MS);
   try {
     const settled = await answerTurn(ctx.office, turn, context, content, send);
-    if (settled.turn) send({ kind: "fim", turn: turnView(settled.turn, new Date()), quota: settled.quota });
+    if (settled.turn) send({ kind: "fim", turn: turnView(settled.turn, new Date()) });
   } finally {
     clearInterval(beat);
   }
