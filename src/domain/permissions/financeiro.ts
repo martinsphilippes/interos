@@ -211,6 +211,7 @@ export const FINANCEIRO = {
             "src/server/finance/actions.ts#updateContractItemsAction",
             "src/server/finance/actions.ts#updateContractConditionsAction",
             "src/server/finance/actions.ts#completeBillingDataAction",
+            "src/server/finance/actions.ts#lookupClientDataAction",
           ],
         },
         {
