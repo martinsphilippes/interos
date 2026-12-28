@@ -19,10 +19,16 @@ export type Block =
   | { type: "heading"; level: number; children: Inline[] }
   | { type: "p"; children: Inline[] }
   | { type: "list"; ordered: boolean; start: number; items: Block[][] }
+  /** A linha traz só as colunas que ela tem: completar com vazio faria a tabela larga crescer ao quadrado. */
   | { type: "table"; head: Inline[][]; rows: Inline[][][] }
   | { type: "quote"; blocks: Block[] }
   | { type: "code"; text: string }
   | { type: "hr" };
+
+export interface MarkdownOptions {
+  /** A barra invertida tira o efeito da marca seguinte ("5 \* 3"), como a IA escreve. Sem isto, "\\servidor\.dados" fica inteiro. */
+  escapes?: boolean;
+}
 
 const FENCE = /^\s*(```|~~~)/;
 const HEADING = /^\s*(#{1,6})(?=\s)/;
@@ -48,10 +54,11 @@ const cellsOf = (line: string): string[] =>
     .split(/(?<!\\)\|/)
     .map((c) => c.trim().replace(/\\\|/g, "|"));
 
-export const parseMarkdown = (source: string): Block[] => parseLines(source.replace(/\r\n?/g, "\n").replace(/\t/g, "    ").split("\n"));
+export const parseMarkdown = (source: string, options: MarkdownOptions = {}): Block[] => parseLines(source.replace(/\r\n?/g, "\n").replace(/\t/g, "    ").split("\n"), options, 0);
 
-function parseLines(lines: readonly string[], depth = 0): Block[] {
-  if (depth > MAX_DEPTH) return [{ type: "p", children: parseInline(lines.join("\n").trim()) }];
+function parseLines(lines: readonly string[], options: MarkdownOptions, depth: number): Block[] {
+  const inline = (text: string) => parseInline(text, options);
+  if (depth > MAX_DEPTH) return [{ type: "p", children: inline(lines.join("\n").trim()) }];
   const blocks: Block[] = [];
   let i = 0;
   while (i < lines.length) {
@@ -67,7 +74,7 @@ function parseLines(lines: readonly string[], depth = 0): Block[] {
       blocks.push({ type: "code", text: lines.slice(i + 1, end).join("\n") });
       i = end + 1;
     } else if (heading) {
-      blocks.push({ type: "heading", level: heading[1].length, children: parseInline(line.slice(heading[0].length).trim().replace(/(?:^|\s)#+$/, "").trimEnd()) });
+      blocks.push({ type: "heading", level: heading[1].length, children: inline(line.slice(heading[0].length).trim().replace(/(?:^|\s)#+$/, "").trimEnd()) });
       i++;
     } else if (HR.test(line)) {
       blocks.push({ type: "hr" });
@@ -75,27 +82,23 @@ function parseLines(lines: readonly string[], depth = 0): Block[] {
     } else if (QUOTE.test(line)) {
       let end = i;
       while (end < lines.length && QUOTE.test(lines[end])) end++;
-      blocks.push({ type: "quote", blocks: parseLines(lines.slice(i, end).map((l) => l.replace(QUOTE, "")), depth + 1) });
+      blocks.push({ type: "quote", blocks: parseLines(lines.slice(i, end).map((l) => l.replace(QUOTE, "")), options, depth + 1) });
       i = end;
     } else if (opensTable(lines, i)) {
-      const head = cellsOf(line);
+      const head = cellsOf(line).map(inline);
       let end = i + 2;
       while (end < lines.length && lines[end].includes("|")) end++;
-      // Linha com colunas a mais ou a menos: segue o cabeçalho.
-      const rows = lines.slice(i + 2, end).map((l) => {
-        const cells = cellsOf(l);
-        return head.map((_, c) => parseInline(cells[c] ?? ""));
-      });
-      blocks.push({ type: "table", head: head.map(parseInline), rows });
+      // Coluna a mais que o cabeçalho fica de fora.
+      blocks.push({ type: "table", head, rows: lines.slice(i + 2, end).map((l) => cellsOf(l).slice(0, head.length).map(inline)) });
       i = end;
     } else if (ITEM.test(line)) {
-      const list = parseList(lines, i, depth + 1);
+      const list = parseList(lines, i, options, depth + 1);
       blocks.push(list.block);
       i = list.end;
     } else {
       let end = i + 1;
       while (end < lines.length && lines[end].trim() && !opensBlock(lines, end)) end++;
-      blocks.push({ type: "p", children: parseInline(lines.slice(i, end).map((l) => l.trim()).join("\n")) });
+      blocks.push({ type: "p", children: inline(lines.slice(i, end).map((l) => l.trim()).join("\n")) });
       i = end;
     }
   }
@@ -103,7 +106,7 @@ function parseLines(lines: readonly string[], depth = 0): Block[] {
 }
 
 /** Do primeiro item até o fim da lista. O que está recuado além do marcador é do item, inclusive outra lista. */
-function parseList(lines: readonly string[], from: number, depth: number): { block: Block; end: number } {
+function parseList(lines: readonly string[], from: number, options: MarkdownOptions, depth: number): { block: Block; end: number } {
   const [, lead, marker] = ITEM.exec(lines[from])!;
   const [indent, ordered] = [lead.length, isOrdered(marker)];
   const items: Block[][] = [];
@@ -122,34 +125,31 @@ function parseList(lines: readonly string[], from: number, depth: number): { blo
     // O recuo do conteúdo é o da linha menos recuada: quem escreve usa 2, 3 ou 4 espaços.
     const inner = content.slice(1).filter((l) => l.trim());
     const cut = Math.min(...inner.map(indentOf));
-    items.push(parseLines([content[0], ...content.slice(1).map((l) => l.slice(cut))], depth));
+    items.push(parseLines([content[0], ...content.slice(1).map((l) => l.slice(cut))], options, depth));
     // As linhas em branco do fim não são do item.
     i = end;
   }
   return { block: { type: "list", ordered, start: ordered ? Number.parseInt(marker, 10) : 1, items }, end: i };
 }
 
-/** Na ordem: escape, `código`, [^1], link ou imagem, endereço solto, **negrito**, *itálico*, _itálico_, quebra. */
-const INLINE = new RegExp(
-  [
-    /\\([\\`*_{}[\]()#+\-.!|$~>])/,
-    /`([^`\n]+)`/,
-    /\[\^(\d+)\]/,
-    // Imagem nunca é carregada: fica como link.
-    /!?\[([^\]\n]{1,300})\]\(([^()\s]+)(?:\s+"[^"\n]*")?\)/,
-    /(https?:\/\/[^\s<>()[\]*`|]*[^\s<>()[\]*`|.,;:!?])/,
-    /\*\*(?=\S)((?:[^*]|\*(?!\*))+?)(?<=\S)\*\*/,
-    // Só na borda de palavra: "5*3 e 4*2" é conta, "NOME_DO_CAMPO" é nome.
-    /(?<![\w*])\*(?=[^\s*])([^*\n]+)(?<=\S)\*(?![\w*])/,
-    /(?<!\w)_(?=[^\s_])([^_\n]+)(?<=\S)_(?!\w)/,
-    /<br\s*\/?>|\n/,
-  ]
-    .map((r) => r.source)
-    .join("|"),
-  "gi",
-);
+/** Na ordem: `código`, [^1], link ou imagem, endereço solto, **negrito**, *itálico*, _itálico_, quebra; o escape, no fim. */
+const MARKS = [
+  /`([^`\n]+)`/,
+  /\[\^(\d+)\]/,
+  // Imagem nunca é carregada: fica como link. O endereço pode ter parênteses: ".../Fator_(R)".
+  /!?\[([^\]\n]{1,300})\]\(((?:[^()\s]|\([^()\s]*\))+)(?:\s+"[^"\n]*")?\)/,
+  /(https?:\/\/[^\s<>()[\]*`|]*[^\s<>()[\]*`|.,;:!?])/,
+  /\*\*(?=\S)((?:[^*]|\*(?!\*))+?)(?<=\S)\*\*/,
+  // Só na borda de palavra: "5*3 e 4*2" é conta, "NOME_DO_CAMPO" é nome.
+  /(?<![\w*])\*(?=[^\s*])([^*\n]+)(?<=\S)\*(?![\w*])/,
+  /(?<!\w)_(?=[^\s_])([^_\n]+)(?<=\S)_(?!\w)/,
+  /<br\s*\/?>|\n/,
+];
+const anyOf = (marks: readonly RegExp[]) => new RegExp(marks.map((r) => r.source).join("|"), "gi");
+const INLINE = anyOf(MARKS);
+const WITH_ESCAPES = anyOf([...MARKS, /\\([\\`*_{}[\]()#+\-.!|$~>])/]);
 
-export function parseInline(text: string): Inline[] {
+export function parseInline(text: string, options: MarkdownOptions = {}): Inline[] {
   const out: Inline[] = [];
   const add = (piece: string) => {
     const last = out.length - 1;
@@ -157,25 +157,27 @@ export function parseInline(text: string): Inline[] {
     else if (piece) out.push(piece);
   };
   let at = 0;
-  for (const m of text.matchAll(INLINE)) {
+  for (const m of text.matchAll(options.escapes ? WITH_ESCAPES : INLINE)) {
     add(text.slice(at, m.index));
     at = m.index + m[0].length;
-    const [, escaped, code, note, label, url, address, strong, em, em2] = m;
+    const [, code, note, label, url, address, strong, em, em2, escaped] = m;
     if (escaped) add(escaped);
     else if (code) out.push({ type: "code", text: code });
     else if (note) out.push({ type: "note", n: Number(note) });
-    else if (url) out.push({ type: "link", url, children: parseInline(label) });
+    else if (url) out.push({ type: "link", url, children: parseInline(label, options) });
     else if (address) out.push({ type: "link", url: address, children: [address] });
-    else if (strong) out.push({ type: "strong", children: parseInline(strong) });
-    else if (em ?? em2) out.push({ type: "em", children: parseInline(em ?? em2) });
+    else if (strong) out.push({ type: "strong", children: parseInline(strong, options) });
+    else if (em ?? em2) out.push({ type: "em", children: parseInline(em ?? em2, options) });
     else out.push({ type: "br" });
   }
   add(text.slice(at));
   return out;
 }
 
+const linkText = (url: string, label: string): string => (label === url ? url : `${label} (${url})`);
+
 /** O texto corrido, sem as marcas: para copiar e colar em e-mail ou WhatsApp. `linkOf`: como escrever um link. */
-export function markdownText(source: string, linkOf: (url: string, label: string) => string = (url, label) => (label === url ? url : `${label} (${url})`)): string {
+export function markdownText(source: string, { linkOf = linkText, ...options }: MarkdownOptions & { linkOf?: (url: string, label: string) => string } = {}): string {
   const inline = (nodes: readonly Inline[]): string =>
     nodes
       .map((n) => {
@@ -207,5 +209,5 @@ export function markdownText(source: string, linkOf: (url: string, label: string
       })
       .filter(Boolean)
       .join(gap);
-  return lines(parseMarkdown(source), "\n\n");
+  return lines(parseMarkdown(source, options), "\n\n");
 }

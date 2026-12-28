@@ -3,7 +3,7 @@
  * oficial ao lado. Aqui fica o que não depende da IA: quanto cada pergunta conta no mês, o que sai daqui para ela (sem
  * dado pessoal) e como a resposta vira texto com as fontes numeradas. Puro.
  */
-import { isValidCpf } from "../documents";
+import { clip, storable } from "@/lib/text";
 import { fileExtension, formatBytes } from "../stored-files";
 import type { BaseEntity } from "../types";
 import { SUGGESTED_TAGS, TAX_REGIME_LABELS, type OfficeClient } from "./office-clients";
@@ -82,6 +82,8 @@ export interface AssistantUsage extends BaseEntity {
   costMicros: number;
   helpful: number;
   unhelpful: number;
+  /** Avisos de limite já dados ("100_perto"): cada um sai uma vez. */
+  told?: string[];
 }
 
 export const assistantUsageId = (officeId: string, month: string) => `${officeId}__${month}`;
@@ -130,7 +132,7 @@ export function assistantQuota(used: number, limit: number, month: string): Assi
 }
 
 /** Quanto a pergunta conta. O mesmo arquivo, de novo na mesma conversa, já foi contado. */
-export const questionWeight = (file: Pick<AssistantFile, "sha256"> | undefined, turns: readonly Pick<AssistantTurn, "file" | "status">[]): number =>
+export const questionWeight = (file: Pick<AssistantFile, "sha256"> | undefined, turns: readonly { status: AssistantTurnStatus; file?: Pick<AssistantFile, "sha256"> }[]): number =>
   file && !turns.some((t) => t.status === "pronta" && t.file?.sha256 === file.sha256) ? ASSISTANT_FILE_WEIGHT : 1;
 
 /** Por que a pergunta não cabe no mês; null = cabe. */
@@ -158,28 +160,6 @@ export const isStuck = (turn: Pick<AssistantTurn, "status" | "createdAt">, now: 
 // ---------------------------------------------------------------------------
 // O que sai daqui para a IA
 // ---------------------------------------------------------------------------
-
-const PERSONAL: readonly { label: string; pattern: RegExp; accept?: (match: string) => boolean }[] = [
-  // Só começa no início da palavra: sem isso, um arquivo com um texto enorme sem espaço prenderia o servidor por minutos.
-  { label: "e-mail", pattern: /(?<![\w.+-])[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g },
-  { label: "CPF", pattern: /(?<![\d.])\d{3}\.?\d{3}\.?\d{3}-?\d{2}(?!\d)/g, accept: isValidCpf },
-  { label: "PIS", pattern: /(?<![\d.])\d{3}\.\d{5}\.\d{2}-\d(?!\d)/g },
-  // Com DDD: "(81) 3333-4444", "81 99999-8888", "+55 81 99999-8888", ou o celular só com os números.
-  { label: "telefone", pattern: /(?<![\d./-])(?:\+?55[ .-]?)?(?:\(\d{2}\) ?\d{4,5}[- ]?\d{4}|[1-9]\d[ -]\d{4,5}-\d{4}|[1-9][1-9]9\d{8})(?![\d./-])/g },
-];
-
-/** Troca CPF, PIS, e-mail e telefone por "[CPF omitido]": a IA não precisa deles para responder. */
-export function hidePersonalData(text: string): { text: string; hidden: string[] } {
-  const hidden = new Set<string>();
-  let out = text;
-  for (const { label, pattern, accept } of PERSONAL)
-    out = out.replace(pattern, (match) => {
-      if (accept && !accept(match)) return match;
-      hidden.add(label);
-      return `[${label} omitido]`;
-    });
-  return { text: out, hidden: [...hidden] };
-}
 
 /** O que a IA fica sabendo do cliente: o bastante para acertar a regra, nada que diga quem é. */
 export function clientFacts(client: Pick<OfficeClient, "document" | "taxRegime" | "city" | "state" | "tags">): string {
@@ -220,7 +200,7 @@ export function chatHistory(turns: readonly Pick<AssistantTurn, "status" | "ques
 export function chatTitle(question: string): string {
   const line = question.trim().split("\n", 1)[0].replace(/\s+/g, " ").trim();
   if (line.length <= ASSISTANT_MAX_TITLE) return line || "Conversa";
-  const cut = line.slice(0, ASSISTANT_MAX_TITLE - 1);
+  const cut = clip(line, ASSISTANT_MAX_TITLE - 1);
   const space = cut.lastIndexOf(" ");
   return `${(space > 40 ? cut.slice(0, space) : cut).replace(/[\s,;:.-]+$/, "")}…`;
 }
@@ -231,14 +211,14 @@ export function chatTitle(question: string): string {
 
 /** Um pedido só: a hospedagem aceita até ~4,5 MB. */
 export const ASSISTANT_FILE_MAX_BYTES = 4 * 1024 * 1024;
-/** A planilha é compactada: aberta, fica muitas vezes maior. O mesmo limite da importação de clientes. */
+/** A planilha do Excel é compactada: aberta, fica muitas vezes maior. O mesmo limite da importação de clientes. */
 export const ASSISTANT_SHEET_MAX_BYTES = 1_500_000;
 /** Texto de planilha, XML e TXT que cabe numa pergunta (perto de 40 mil "tokens"). */
 export const ASSISTANT_FILE_MAX_TEXT = 120_000;
 
 export type AssistantFileKind = "pdf" | "imagem" | "planilha" | "texto";
 
-const FILE_KINDS: Record<string, AssistantFileKind> = { pdf: "pdf", png: "imagem", jpg: "imagem", jpeg: "imagem", webp: "imagem", xlsx: "planilha", csv: "texto", txt: "texto", xml: "texto" };
+const FILE_KINDS: Record<string, AssistantFileKind> = { pdf: "pdf", png: "imagem", jpg: "imagem", jpeg: "imagem", webp: "imagem", xlsx: "planilha", csv: "planilha", txt: "texto", xml: "texto" };
 export const ASSISTANT_FILE_ACCEPT = Object.keys(FILE_KINDS).map((e) => `.${e}`).join(",");
 
 export const assistantFileKind = (name: string): AssistantFileKind | null => FILE_KINDS[fileExtension(name)] ?? null;
@@ -248,7 +228,7 @@ export function assistantFileProblem(file: { name: string; size: number }): stri
   const kind = assistantFileKind(file.name);
   if (!kind) return "Este tipo de arquivo não serve. Envie PDF, imagem, XML, planilha (.xlsx ou .csv) ou texto.";
   if (!file.size) return "O arquivo está vazio.";
-  if (kind === "planilha" && file.size > ASSISTANT_SHEET_MAX_BYTES) return `A planilha passa de ${formatBytes(ASSISTANT_SHEET_MAX_BYTES)}, o limite por pergunta. Envie só a aba da dúvida.`;
+  if (kind === "planilha" && file.size > ASSISTANT_SHEET_MAX_BYTES) return `A planilha passa de ${formatBytes(ASSISTANT_SHEET_MAX_BYTES)}, o limite por pergunta. Envie só a parte da dúvida.`;
   if (file.size > ASSISTANT_FILE_MAX_BYTES) return `O arquivo passa de ${formatBytes(ASSISTANT_FILE_MAX_BYTES)}, o limite por pergunta. Envie só as páginas da dúvida.`;
   return null;
 }
@@ -288,11 +268,12 @@ export function sourceHost(url: string): string {
 
 /**
  * Monta a resposta conforme ela chega. Cada trecho apoiado numa fonte ganha o número dela no fim ("[^1]"), antes do
- * espaço ou da quebra de linha: por isso o branco do fim de cada pedaço espera o próximo.
+ * espaço ou da quebra de linha: por isso o branco do fim de cada pedaço espera o próximo. A marca é só daqui: a que a IA
+ * escreve por conta própria apontaria para uma fonte que não é a dela.
  */
 export class AnswerBuilder {
   private text = "";
-  private blank = "";
+  private held = "";
   private cited = new Set<number>();
   readonly sources: AssistantSource[] = [];
 
@@ -302,9 +283,10 @@ export class AnswerBuilder {
   }
 
   add(delta: string): string {
-    const all = this.blank + delta;
-    const body = all.trimEnd();
-    this.blank = all.slice(body.length);
+    const all = (this.held + delta).replace(/\[\^+/g, "[");
+    // O "[" do fim também espera: o "^" pode vir no próximo pedaço.
+    const body = (all.endsWith("[") ? all.slice(0, -1) : all).trimEnd();
+    this.held = all.slice(body.length);
     return this.emit(body);
   }
 
@@ -312,7 +294,7 @@ export class AnswerBuilder {
     const url = safeUrl(raw.url);
     if (!url) return;
     let at = this.sources.findIndex((s) => s.url === url);
-    if (at < 0) at = this.sources.push({ url, title: raw.title?.trim() || sourceHost(url) }) - 1;
+    if (at < 0) at = this.sources.push({ url, title: storable(raw.title ?? "").trim() || sourceHost(url) }) - 1;
     this.cited.add(at + 1);
   }
 
@@ -324,7 +306,7 @@ export class AnswerBuilder {
   }
 
   get answer(): string {
-    return this.text.trim();
+    return storable(this.text).trim();
   }
 }
 
@@ -376,7 +358,8 @@ export const costLabel = (micros: number): string => dollars.format(micros / 1_0
 export interface TurnView {
   id: string;
   question: string;
-  fileName?: string;
+  /** Com a impressão digital: o navegador sabe se o arquivo escolhido já foi contado. */
+  file?: Pick<AssistantFile, "name" | "sha256">;
   status: AssistantTurnStatus;
   answer?: string;
   sources: AssistantSource[];
@@ -398,7 +381,7 @@ export function turnView(turn: AssistantTurn, now: Date): TurnView {
   return {
     id: turn.id,
     question: turn.question,
-    fileName: turn.file?.name,
+    file: turn.file && { name: turn.file.name, sha256: turn.file.sha256 },
     status: stuck ? "falhou" : turn.status,
     answer: turn.answer,
     sources: turn.sources ?? [],

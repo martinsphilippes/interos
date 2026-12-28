@@ -133,7 +133,7 @@ describe("a tela", () => {
     const w = await busy();
     signIn(w, "ana");
     const first = await screen();
-    for (const text of ["Qual é a dúvida?", 'aria-label="Pergunta"', ASSISTANT_EXAMPLES[0].question, "Férias vencidas", "Retenção do INSS", "0 de 100", "CPF, PIS, e-mail e telefone saem da pergunta"]) expect(first).toContain(text);
+    for (const text of ["Qual é a dúvida?", 'aria-label="Pergunta"', ASSISTANT_EXAMPLES[0].question, "Férias vencidas", "Retenção do INSS", "0 de 100", "CPF, PIS, e-mail e telefone saem da pergunta antes de ela ir para a IA; nomes, não."]) expect(first).toContain(text);
     expect(first).not.toContain("Multa da DCTFWeb");
     signIn(w, "carla");
     const reading = await screen();

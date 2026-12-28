@@ -8,7 +8,7 @@ import * as React from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { ChevronLeft, MessageSquareOff, MessagesSquare, Plus } from "lucide-react";
-import { ASSISTANT_EXAMPLES, ASSISTANT_FILE_WEIGHT, ASSISTANT_MAX_CHAT_QUESTIONS, chatTitle, isChatFull, quotaProblem } from "@/domain/partners/office-assistant";
+import { ASSISTANT_EXAMPLES, ASSISTANT_MAX_CHAT_QUESTIONS, chatTitle, isChatFull, questionWeight, quotaProblem } from "@/domain/partners/office-assistant";
 import type { AssistantHome } from "@/server/accountant-portal/assistant";
 import { cn } from "@/lib/utils";
 import { buttonVariants } from "@/components/ui/button-variants";
@@ -37,8 +37,9 @@ export interface AssistantProps {
 }
 
 const finePointer = () => window.matchMedia("(pointer: fine)").matches;
-const shownOf = (l: LiveQuestion): ShownTurn => l.turn ?? { id: l.id, question: l.question, fileName: l.fileName, status: "respondendo", answer: l.answer, sources: [], search: l.search, at: "" };
-const draftOf = (stored: Draft, chatId: string | undefined): Draft => (stored.chatId === chatId ? stored : { chatId, text: "", clientId: "" });
+const shownOf = (l: LiveQuestion): ShownTurn => l.turn ?? { id: l.id, question: l.question, file: l.file, status: "respondendo", answer: l.answer, sources: [], search: l.search, at: "" };
+const EMPTY: Draft = { text: "", clientId: "" };
+const isExample = (text: string) => ASSISTANT_EXAMPLES.some((e) => e.question === text);
 
 export function Assistant({ officeId, home, pageSize, q, actions, canRemoveShared }: AssistantProps) {
   const router = useRouter();
@@ -56,22 +57,43 @@ export function Assistant({ officeId, home, pageSize, q, actions, canRemoveShare
     openNow.current = openId;
   }, [openId]);
 
-  const [stored, setStored] = React.useState<Draft>({ text: "", clientId: "" });
-  const draft = draftOf(stored, openId);
-  const change = (patch: Partial<Draft>) => setStored((d) => ({ ...draftOf(d, openId), ...patch }));
+  /** Um rascunho por conversa; "" = a nova. */
+  const [drafts, setDrafts] = React.useState<Readonly<Record<string, Draft>>>({});
+  const changeIn = (key: string, patch: Partial<Draft> | ((d: Draft) => Partial<Draft>)) =>
+    setDrafts((all) => {
+      const d = all[key] ?? EMPTY;
+      return { ...all, [key]: { ...d, ...(typeof patch === "function" ? patch(d) : patch) } };
+    });
+  const key = openId ?? "";
+  const draft = drafts[key] ?? EMPTY;
+  // Presa à conversa de agora: a foto que fica pronta depois volta para o campo em que foi escolhida.
+  const change = (patch: Partial<Draft> | ((d: Draft) => Partial<Draft>)) => changeIn(key, patch);
   const field = React.useRef<HTMLTextAreaElement>(null);
+  /** Põe um texto no campo; o que a pessoa já tinha escrito volta com um toque. */
+  const fill = (text: string, notice?: string) => {
+    const { text: before, notice: noticeBefore } = draft;
+    change({ text, notice, error: undefined });
+    field.current?.focus();
+    if (before.trim() && before !== text && !isExample(before)) toast("O texto que estava no campo foi trocado", { action: { label: "Desfazer", onClick: () => change({ text: before, notice: noticeBefore }) } });
+  };
 
-  const { live, error, setError, ask } = useAssistant(officeId, {
+  const { live, ask } = useAssistant(officeId, {
     received: (sent, chatId) => {
-      setStored((d) => (d.chatId === sent.chatId ? { ...d, chatId, text: "" } : d));
+      // O arquivo continua anexado; na conversa nova, o rascunho vai junto com ela.
+      setDrafts(({ [sent.chatId ?? ""]: d = EMPTY, ...others }) => ({ ...others, [chatId]: { ...d, clientId: "", text: d.text === sent.text ? "" : d.text } }));
       if (sent.chatId || openNow.current) return;
       const next = new URLSearchParams(window.location.search);
       next.set("conversa", chatId);
       window.history.replaceState(null, "", `${PATH}?${next}`);
     },
-    finished: (sent, chatId, turn) => {
-      if (turn.status === "pronta") setStored((d) => (d.chatId === chatId && d.file === sent.file ? { ...d, counted: true } : d));
-      if (openNow.current !== chatId) toast.success("A resposta está pronta na outra conversa");
+    refused: (sent, message) => {
+      changeIn(sent.chatId ?? "", { error: message });
+      if (openNow.current !== sent.chatId) toast.error("A pergunta da outra conversa não foi enviada: continua no campo dela");
+    },
+    finished: (_, chatId, turn) => {
+      if (openNow.current === chatId) return;
+      if (turn.status === "pronta") toast.success("A resposta está pronta na outra conversa");
+      else toast.error("A pergunta da outra conversa ficou sem resposta");
     },
   });
 
@@ -105,12 +127,8 @@ export function Assistant({ officeId, home, pageSize, q, actions, canRemoveShare
   const mine = chat?.mine ?? true;
   const full = isChatFull(turns);
   const blocked = !home.on ? "O assistente ainda não está ligado neste ambiente. Avise a Intercert." : full ? `Esta conversa chegou a ${ASSISTANT_MAX_CHAT_QUESTIONS} perguntas. Em outra, a resposta sai mais rápida e melhor.` : quotaProblem(quota, 1);
-  const problem = quotaProblem(quota, draft.file && !draft.counted ? ASSISTANT_FILE_WEIGHT : 1);
-  const again = (turn: ShownTurn) => {
-    change({ text: turn.question });
-    setError(turn.fileName && !draft.file ? `Anexe ${turn.fileName} de novo: o arquivo não fica guardado.` : null);
-    field.current?.focus();
-  };
+  const weight = questionWeight(draft.file && { sha256: draft.file.sha256 ?? "" }, turns);
+  const problem = quotaProblem(quota, weight);
   const newChat = (label: string) => (
     <Link href={hrefOf()} scroll={false} className={buttonVariants({ size: "sm", variant: "outline" })}>
       <Plus /> {label}
@@ -137,7 +155,17 @@ export function Assistant({ officeId, home, pageSize, q, actions, canRemoveShare
                     <h2 className="line-clamp-1 text-base font-semibold text-foreground [overflow-wrap:anywhere]">{chat?.title ?? chatTitle(last?.question ?? "")}</h2>
                     {chat ? <p className="text-sm text-muted">{[chat.mine ? null : `De ${chat.ownerName}`, chat.mine && chat.shared ? "Compartilhada com o escritório" : null, chat.clientName && `Sobre ${chat.clientName}`].filter(Boolean).join(" · ")}</p> : null}
                   </div>
-                  {chat && actions && (chat.mine || canRemoveShared) ? <ChatMenu officeId={officeId} chat={chat} change={actions.change} remove={actions.remove} onRemoved={() => router.replace(hrefOf(), { scroll: false })} /> : null}
+                  {chat && actions && (chat.mine || canRemoveShared) ? (
+                    <ChatMenu
+                      key={chat.id}
+                      officeId={officeId}
+                      chat={chat}
+                      change={actions.change}
+                      remove={actions.remove}
+                      // Quem já abriu outra conversa fica nela.
+                      onRemoved={() => openNow.current === chat.id && router.replace(hrefOf(), { scroll: false })}
+                    />
+                  ) : null}
                 </div>
               </header>
             ) : actions ? (
@@ -155,7 +183,7 @@ export function Assistant({ officeId, home, pageSize, q, actions, canRemoveShare
                 officeId={officeId}
                 turn={t}
                 rate={mine ? actions?.rate : undefined}
-                again={mine && actions && t === last && t.status === "falhou" && !blocked ? () => again(t) : undefined}
+                again={mine && actions && t === last && t.status === "falhou" && !blocked ? () => fill(t.question, t.file && !draft.file ? `Anexe ${t.file.name} de novo: o arquivo não fica guardado.` : undefined) : undefined}
                 className={t === last && justAsked ? "min-h-[calc(100dvh-16rem)]" : undefined}
               />
             ))}
@@ -170,18 +198,19 @@ export function Assistant({ officeId, home, pageSize, q, actions, canRemoveShare
             ) : (
               <div className={cn("flex flex-col gap-2", started && "sticky bottom-0 z-10 -mb-4 mt-auto bg-canvas pb-[max(1rem,env(safe-area-inset-bottom))] pt-2 md:-mb-6 md:pb-6")}>
                 {answering && !onTop ? <p className="text-sm text-muted">A resposta da outra conversa ainda está saindo. Dá para escrever; o envio volta quando ela terminar.</p> : null}
-                {quota.state === "perto" && !problem && !error ? <p className="text-sm text-warning-fg">{quota.left === 1 ? "Resta 1 pergunta" : `Restam ${quota.left} perguntas`} do escritório neste mês.</p> : null}
+                {quota.state === "perto" && !problem && !draft.error ? <p className="text-sm text-warning-fg">{quota.left === 1 ? "Resta 1 pergunta" : `Restam ${quota.left} perguntas`} do escritório neste mês.</p> : null}
                 <Composer
                   ref={field}
                   draft={draft}
                   change={change}
+                  weight={weight}
                   clients={started ? undefined : home.clients}
-                  lostFile={draft.file ? undefined : last?.status === "pronta" ? last.fileName : undefined}
+                  lostFile={!draft.file && last?.status === "pronta" ? last.file?.name : undefined}
                   sending={onTop !== null && !onTop.received}
                   busy={answering || waiting}
                   problem={problem}
-                  error={error}
                   onSend={() => {
+                    change({ notice: undefined, error: undefined });
                     // No computador, pronto para a próxima; no celular, o teclado sai da frente da resposta.
                     if (finePointer()) field.current?.focus({ preventScroll: true });
                     else field.current?.blur();
@@ -198,10 +227,7 @@ export function Assistant({ officeId, home, pageSize, q, actions, canRemoveShare
                     <button
                       type="button"
                       className="flex h-full w-full flex-col gap-1 rounded-lg border border-border bg-surface p-3 text-left transition-colors hover:border-border-strong hover:bg-surface-hover"
-                      onClick={() => {
-                        change({ text: e.question });
-                        field.current?.focus();
-                      }}
+                      onClick={() => fill(e.question, draft.notice)}
                     >
                       <span className="text-xs font-semibold text-brand-fg">{e.subject}</span>
                       <span className="text-sm text-foreground">{e.question}</span>

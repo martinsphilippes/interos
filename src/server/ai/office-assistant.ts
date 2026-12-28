@@ -40,19 +40,25 @@ export interface AskInput {
   userTag: string;
 }
 
+/** O que a API cobrou, com resposta ou sem. */
+export interface AnswerSpent {
+  searches: number;
+  costMicros: number;
+}
+
 export interface AnswerDone {
   answer: string;
   sources: AssistantSource[];
   /** Parou no limite de tamanho. */
   cut: boolean;
-  usage: AnswerUsage;
-  costMicros: number;
+  spent: AnswerSpent;
 }
 
 export class AssistantError extends Error {
   constructor(
     readonly reason: AssistantFailure,
     cause?: unknown,
+    readonly spent: AnswerSpent = { searches: 0, costMicros: 0 },
   ) {
     super(`Assistente: ${reason}`, { cause });
     this.name = "AssistantError";
@@ -134,13 +140,31 @@ const messagesOf = ({ question, facts, history, file }: AskInput): MessageParam[
 ];
 
 const BUSY = new Set<unknown>(["rate_limit_error", "overloaded_error"]);
-function failureOf(error: unknown, file: boolean): AssistantFailure {
+/** O que a API diz quando o problema é o arquivo (com senha, corrompido, com páginas demais). Texto ela lê sempre. */
+const ABOUT_FILE = { pdf: /pdf|document/i, imagem: /image/i, texto: null } as const;
+
+function failureOf(error: unknown, file: QuestionContent["kind"] | undefined): AssistantFailure {
   if (error instanceof Anthropic.APIUserAbortError) return "interrompida";
+  if (!(error instanceof Anthropic.APIError)) return "fora_do_ar";
+  // O teto de gasto do mês chega com o mesmo tipo da API cheia, mas esperar um minuto não resolve.
+  if (error.errorCode?.includes("spend_limit")) return "fora_do_ar";
   // Pelo tipo, não pela classe: no meio da resposta o aviso chega sem o número do erro.
-  if (error instanceof Anthropic.APIError && BUSY.has(error.type)) return "ocupado";
-  // Com arquivo, o pedido recusado quase sempre é ele: com senha, corrompido ou grande demais.
-  if (file && (error instanceof Anthropic.BadRequestError || error instanceof Anthropic.ContentTooLargeError)) return "arquivo";
+  if (BUSY.has(error.type)) return "ocupado";
+  if (file && error instanceof Anthropic.ContentTooLargeError) return "arquivo_grande";
+  // Pedido recusado por outro motivo é defeito nosso: mandar a pessoa trocar de arquivo não ajudaria.
+  if (file && error instanceof Anthropic.BadRequestError && ABOUT_FILE[file]?.test(error.message)) return "arquivo";
   return "fora_do_ar";
+}
+
+/** Soma o que foi cobrado. A tentativa que um filtro parou no meio também é: só `iterations` traz todas. */
+function addUsage(total: AnswerUsage, usage: Anthropic.Beta.BetaUsage, searches: number): void {
+  for (const u of usage.iterations?.length ? usage.iterations : [usage]) {
+    total.input += u.input_tokens;
+    total.output += u.output_tokens;
+    total.cacheRead += u.cache_read_input_tokens ?? 0;
+    total.cacheWrite += u.cache_creation_input_tokens ?? 0;
+  }
+  total.searches += searches;
 }
 
 /** O que está sendo pesquisado; a entrada da ferramenta chega em pedaços de JSON. */
@@ -161,10 +185,14 @@ export async function* answerQuestion(input: AskInput): AsyncGenerator<AnswerPie
   const signal = AbortSignal.timeout(DEADLINE_MS);
   const built = new AnswerBuilder();
   const usage: AnswerUsage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, searches: 0 };
+  const spent = (): AnswerSpent => ({ searches: usage.searches, costMicros: answerCostMicros(model, usage) });
   let stop: Anthropic.Beta.BetaStopReason | null = null;
+  /** O pedido em andamento e as pesquisas dele: se a resposta cai no meio, é o que se sabe do que foi cobrado. */
+  let open: { stream: { readonly currentMessage: Anthropic.Beta.BetaMessage | undefined }; searches: number } | null = null;
   try {
     if (input.file?.kind === "pdf") {
-      const { input_tokens } = await client.beta.messages.countTokens({ model, system, messages }, { signal });
+      // Só o arquivo: a conversa comprida não pode recusar, na quinta pergunta, o PDF que coube na primeira.
+      const { input_tokens } = await client.beta.messages.countTokens({ model, messages: [{ role: "user", content: [fileBlock(input.file)] }] }, { signal });
       if (input_tokens > MAX_FILE_TOKENS) throw new AssistantError("arquivo_grande");
     }
     for (let pauses = 0; ; pauses++) {
@@ -183,10 +211,13 @@ export async function* answerQuestion(input: AskInput): AsyncGenerator<AnswerPie
         },
         { signal },
       );
+      open = { stream, searches: 0 };
       let json: string | null = null;
       for await (const event of stream) {
-        if (event.type === "content_block_start") json = event.content_block.type === "server_tool_use" ? "" : null;
-        else if (event.type === "content_block_delta") {
+        if (event.type === "content_block_start") {
+          json = event.content_block.type === "server_tool_use" ? "" : null;
+          if (json !== null) open.searches++;
+        } else if (event.type === "content_block_delta") {
           const { delta } = event;
           if (delta.type === "text_delta") {
             const text = built.add(delta.text);
@@ -202,23 +233,22 @@ export async function* answerQuestion(input: AskInput): AsyncGenerator<AnswerPie
         }
       }
       const message = await stream.finalMessage();
-      const u = message.usage;
-      usage.input += u.input_tokens;
-      usage.output += u.output_tokens;
-      usage.cacheRead += u.cache_read_input_tokens ?? 0;
-      usage.cacheWrite += u.cache_creation_input_tokens ?? 0;
-      usage.searches += u.server_tool_use?.web_search_requests ?? 0;
+      open = null;
+      addUsage(usage, message.usage, message.usage.server_tool_use?.web_search_requests ?? 0);
       stop = message.stop_reason;
       if (stop !== "pause_turn" || pauses >= MAX_PAUSES) break;
       messages.push({ role: "assistant", content: message.content });
     }
   } catch (error) {
     if (error instanceof AssistantError) throw error;
+    // O que a IA escreveu até cair não chega a ser informado: entram a leitura e as pesquisas.
+    const partial = open?.stream.currentMessage;
+    if (open && partial) addUsage(usage, partial.usage, open.searches);
     // Já havia texto na tela: o que parou foi a resposta, não o serviço.
-    throw new AssistantError(built.answer ? "interrompida" : failureOf(error, Boolean(input.file)), error);
+    throw new AssistantError(built.answer ? "interrompida" : failureOf(error, input.file?.kind), error, spent());
   }
-  if (stop === "refusal") throw new AssistantError("recusada");
+  if (stop === "refusal") throw new AssistantError("recusada", undefined, spent());
   const { answer, sources } = built;
-  if (!answer) throw new AssistantError("interrompida", `sem texto (${stop})`);
-  return { answer, sources, cut: stop !== "end_turn" && stop !== "stop_sequence", usage, costMicros: answerCostMicros(model, usage) };
+  if (!answer) throw new AssistantError("interrompida", `sem texto (${stop})`, spent());
+  return { answer, sources, cut: stop !== "end_turn" && stop !== "stop_sequence", spent: spent() };
 }

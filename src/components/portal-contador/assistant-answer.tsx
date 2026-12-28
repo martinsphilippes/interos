@@ -38,9 +38,9 @@ export const Exchange = React.memo(function Exchange({ officeId, turn, rate, aga
   return (
     <article ref={ref} className={cn("flex scroll-mt-20 flex-col gap-4", className)}>
       <div className="ml-auto max-w-[90%] rounded-2xl rounded-br-md bg-surface-hover px-4 py-2.5 text-[15px] text-foreground md:max-w-[75%]">
-        {turn.fileName ? (
+        {turn.file ? (
           <p className="mb-1 flex items-center gap-1.5 text-sm text-muted">
-            <Paperclip className="size-3.5 shrink-0" aria-hidden /> <span className="truncate">{turn.fileName}</span>
+            <Paperclip className="size-3.5 shrink-0" aria-hidden /> <span className="truncate">{turn.file.name}</span>
           </p>
         ) : null}
         <p className="whitespace-pre-wrap [overflow-wrap:anywhere]">{turn.question}</p>
@@ -66,7 +66,7 @@ function Answer({ officeId, turn, rate }: Pick<ExchangeProps, "officeId" | "turn
   const noteOf = (n: number) => (sources[n - 1] ? { href: sources[n - 1].url, title: sources[n - 1].title } : null);
   return (
     <div className="flex flex-col gap-4">
-      {answer ? <Markdown source={answer} linkOf={officialUrl} noteOf={noteOf} /> : null}
+      {answer ? <Markdown source={answer} escapes linkOf={officialUrl} noteOf={noteOf} /> : null}
       {turn.status === "respondendo" ? (
         <div className="flex flex-col gap-1">
           <Spinner size="sm" label={turn.search ? `Pesquisando: ${turn.search}` : answer ? "Escrevendo…" : "Pensando…"} />
@@ -107,7 +107,7 @@ function Sources({ sources }: Pick<TurnView, "sources">) {
 /** A resposta como se cola num e-mail ou no WhatsApp, com os endereços das fontes. */
 const plainAnswer = ({ answer = "", sources }: TurnView): string =>
   [
-    markdownText(answer, (url, label) => (officialUrl(url) && label !== url ? `${label} (${url})` : label)),
+    markdownText(answer, { escapes: true, linkOf: (url, label) => (officialUrl(url) && label !== url ? `${label} (${url})` : label) }),
     sources.length ? `Fontes:\n${sources.map((s, i) => `${i + 1}. ${s.title}: ${s.url}`).join("\n")}` : "",
   ]
     .filter(Boolean)

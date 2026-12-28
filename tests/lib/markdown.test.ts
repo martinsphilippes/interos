@@ -8,7 +8,7 @@ import { Markdown, type MarkdownProps } from "@/components/ui/markdown";
 
 const html = (source: string, props: Partial<MarkdownProps> = {}) =>
   renderToStaticMarkup(createElement(Markdown, { source, ...props }))
-    .replace(/ (class|target|rel|scope|aria-label)="[^"]*"/g, "")
+    .replace(/ (class|target|rel|scope|aria-label|colSpan)="[^"]*"/g, "")
     .replace(/^<div>|<\/div>$/g, "");
 
 describe("blocos", () => {
@@ -34,6 +34,16 @@ describe("blocos", () => {
     expect(html("| A | B |\ntexto")).toBe("<p>| A | B |<br/>texto</p>");
   });
 
+  it("tabela larga de linhas curtas: o que falta é uma célula só, em vez de uma por coluna", () => {
+    const [wide, long] = [2_000, 5_000];
+    const [table] = parseMarkdown(`${"a|".repeat(wide)}\n${"-|".repeat(wide)}\n${"1|2|\n".repeat(long)}`);
+    expect(table).toMatchObject({ type: "table", head: { length: wide }, rows: { length: long } });
+    expect(table.type === "table" && new Set(table.rows.map((r) => r.length))).toEqual(new Set([2]));
+    const drawn = renderToStaticMarkup(createElement(Markdown, { source: "a|b|c|d\n-|-|-|-\n1|2" }));
+    expect(drawn.match(/<td/g)).toHaveLength(3);
+    expect(drawn).toContain('<td colSpan="2"></td>');
+  });
+
   it("aguenta o texto pela metade, como ele chega", () => {
     const whole = "## Conta\n\n1. **Folha** ÷ receita\n   - 28%\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n```\nx\n```\nVeja [a lei](https://www.planalto.gov.br/x).[^1]";
     for (let i = 0; i <= whole.length; i++) expect(() => html(whole.slice(0, i))).not.toThrow();
@@ -46,7 +56,7 @@ describe("blocos", () => {
 
   it("o texto feito para travar não trava nem derruba a tela", () => {
     const started = performance.now();
-    for (const piece of ["[", "[a](", "*", "**a", "_", "`", "|", "| a ", "> ", "- ", "1. ", "#", "\\", "[^", "*a _b ", "https://x.y/", "  - a\n", "| a |\n", "> - "]) expect(() => html(piece.repeat(40_000 / piece.length)), piece).not.toThrow();
+    for (const piece of ["[", "[a](", "*", "**a", "_", "`", "|", "| a ", "> ", "- ", "1. ", "#", "\\", "[^", "*a _b ", "https://x.y/", "  - a\n", "| a |\n", "> - "]) for (const escapes of [false, true]) expect(() => html(piece.repeat(40_000 / piece.length), { escapes }), piece).not.toThrow();
     // A marca no começo, um vazio enorme e, no fim, o que não combina.
     for (const open of ["# ", "- ", "a|\n-", "---", "a|\n|"]) expect(() => html(`${open}${" ".repeat(40_000)}\u2028x|`), open).not.toThrow();
     expect(performance.now() - started).toBeLessThan(10_000);
@@ -60,15 +70,26 @@ describe("blocos", () => {
 
 describe("na linha", () => {
   it("negrito, itálico, código, escape e quebra; conta e nome de campo não viram itálico", () => {
-    expect(html("**a *b* c** _d_ `**e**` \\*f\\* g<br>h")).toBe("<p><strong>a <em>b</em> c</strong> <em>d</em> <code>**e**</code> *f* g<br/>h</p>");
+    expect(html("**a *b* c** _d_ `**e**` g<br>h")).toBe("<p><strong>a <em>b</em> c</strong> <em>d</em> <code>**e**</code> g<br/>h</p>");
     for (const same of ["5*3 e 4*2", "NOME_DO_CAMPO e OUTRO_NOME_AQUI", "2 * 3 * 4", "** solto", "a ** b ** c", "R$ 1.000,00 (*)"]) expect(parseInline(same), same).toEqual([same]);
+  });
+
+  it("a barra invertida só é escape para quem pede: no artigo do Suporte, o caminho do Windows fica inteiro", () => {
+    const [path, sum] = ["Abra \\\\servidor\\.dados\\(2026)\\#notas", "5 \\* 3 \\* 2 e \\[x\\], **a \\_b\\_**, `\\*`"];
+    expect(html(path)).toBe(`<p>${path}</p>`);
+    expect(markdownText(path)).toBe(path);
+    expect(html(sum, { escapes: true })).toBe("<p>5 * 3 * 2 e [x], <strong>a _b_</strong>, <code>\\*</code></p>");
+    expect(markdownText(sum, { escapes: true })).toBe("5 * 3 * 2 e [x], a _b_, \\*");
+    // Também dentro de lista, tabela, título e citação.
+    expect(html("- a \\* b\n\n| \\_a |\n|---|\n| \\_b |\n\n# \\_c\n> \\_d", { escapes: true })).toBe("<ul><li>a * b</li></ul><div><table><thead><tr><th>_a</th></tr></thead><tbody><tr><td>_b</td></tr></tbody></table></div><h2>_c</h2><blockquote><p>_d</p></blockquote>");
   });
 
   it("link só com endereço seguro, imagem nunca é carregada e HTML vira texto", () => {
     expect(html("[a](https://x.com/y) [b](javascript:alert(1)) [c](/interno) [d](//fora) ![foto](https://x.com/a.png)")).toBe(
-      '<p><a href="https://x.com/y">a</a> [b](javascript:alert(1)) <a href="/interno">c</a> <span>d</span> <a href="https://x.com/a.png">foto</a></p>',
+      '<p><a href="https://x.com/y">a</a> <span>b</span> <a href="/interno">c</a> <span>d</span> <a href="https://x.com/a.png">foto</a></p>',
     );
-    expect(html("[b](javascript:alert`1`) <img src=x onerror=alert(1)>")).toBe("<p><span>b</span> &lt;img src=x onerror=alert(1)&gt;</p>");
+    expect(html("[b](javascript:alert`1`) [c](javascript:alert(1)) <img src=x onerror=alert(1)>")).toBe("<p><span>b</span> <span>c</span> &lt;img src=x onerror=alert(1)&gt;</p>");
+    expect(html('[a](https://x.com/Fator_(R)) [b](https://x.com/(y)/z "título"). [c](https://x.com/(y)')).toBe('<p><a href="https://x.com/Fator_(R)">a</a> <a href="https://x.com/(y)/z">b</a>. [c](<a href="https://x.com/">https://x.com/</a>(y)</p>');
     expect(html("Veja https://www.gov.br/receita. Fim (https://x.com/a)")).toBe('<p>Veja <a href="https://www.gov.br/receita">https://www.gov.br/receita</a>. Fim (<a href="https://x.com/a">https://x.com/a</a>)</p>');
   });
 

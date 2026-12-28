@@ -1283,9 +1283,10 @@ que segue abaixo); cada submódulo entra num PR próprio, na ordem de D13.
   padrão; `05-modulos-de-trabalho.md`, 8.7): conversas em `partner_ai_chats`, perguntas em `partner_ai_turns` (id
   `<escritório>__<código do navegador>`: reenviar não pergunta de novo) e o mês em `partner_ai_usage` (id
   `<escritório>__<AAAA-MM>`), que é a trava do limite. Regras puras em `src/domain/partners/office-assistant.ts` (cota,
-  `hidePersonalData`, `chatHistory` e `AnswerBuilder`, que numera as fontes). Serviço em `src/server/partners/assistant.ts`:
-  `startQuestion` reserva o lugar no mês, e `settle` fecha a pergunta uma vez só, com a resposta ou com a devolução; as
-  travas vão sempre na ordem uso do mês, conversa, pergunta. A rede fica fora das transações. A conversa com o modelo está em
+  `chatHistory` e `AnswerBuilder`, que numera as fontes) e em `src/domain/personal-data.ts` (`hidePersonalData` e, por título
+  de coluna, `hidePersonalCells`). Serviço em `src/server/partners/assistant.ts`: `startQuestion` reserva o lugar no mês, e
+  `settle` fecha a pergunta uma vez só, com a resposta ou com a devolução; as travas vão sempre na ordem uso do mês,
+  conversa, pergunta. A rede fica fora das transações. A conversa com o modelo está em
   `src/server/ai/office-assistant.ts` (SDK oficial; a única ferramenta é a pesquisa em `OFFICIAL_DOMAINS`). A rota
   (`src/server/accountant-portal/assistant-http.ts`) recebe um formulário, com o arquivo, e responde em linhas JSON;
   `after` segura a função até gravar, mesmo com a tela fechada. O texto da resposta vira árvore em `src/lib/markdown.ts`, sem

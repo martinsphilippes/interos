@@ -1,5 +1,5 @@
 import * as React from "react";
-import { parseMarkdown, type Block, type Inline } from "@/lib/markdown";
+import { parseMarkdown, type Block, type Inline, type MarkdownOptions } from "@/lib/markdown";
 import { cn } from "@/lib/utils";
 
 /** Links só com http(s), mailto ou caminho interno (/...). */
@@ -7,7 +7,7 @@ export function safeHref(url: string): string | null {
   return /^https?:\/\//i.test(url) || /^mailto:/i.test(url) || (url.startsWith("/") && !url.startsWith("//")) ? url : null;
 }
 
-export interface MarkdownProps {
+export interface MarkdownProps extends MarkdownOptions {
   source: string;
   className?: string;
   /** Endereço que vira link; null = fica só o texto. Padrão: `safeHref`. */
@@ -17,8 +17,8 @@ export interface MarkdownProps {
 }
 
 /** Texto em markdown (`src/lib/markdown.ts`), sem HTML cru e sem carregar imagem. */
-export function Markdown({ source, className, linkOf = safeHref, noteOf }: MarkdownProps) {
-  const blocks = React.useMemo(() => parseMarkdown(source), [source]);
+export function Markdown({ source, className, escapes, linkOf = safeHref, noteOf }: MarkdownProps) {
+  const blocks = React.useMemo(() => parseMarkdown(source, { escapes }), [source, escapes]);
   const draw = { linkOf, noteOf };
   return <div className={cn("flex flex-col gap-3 text-[15px] leading-relaxed text-foreground [overflow-wrap:anywhere]", className)}>{drawBlocks(blocks, draw)}</div>;
 }
@@ -74,6 +74,7 @@ function BlockView({ block: b, draw }: { block: Block; draw: Draw }) {
                       {drawInline(cell, draw)}
                     </td>
                   ))}
+                  {row.length < b.head.length ? <td colSpan={b.head.length - row.length} /> : null}
                 </tr>
               ))}
             </tbody>

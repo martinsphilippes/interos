@@ -6,6 +6,7 @@
  * desce em partes de 2 MB; o servidor confere o tamanho e o SHA-256 ao concluir o envio e o navegador confere de novo
  * ao remontar o arquivo para abrir ou baixar.
  */
+import { clip } from "@/lib/text";
 
 /** Tamanho de cada parte (bytes). Cada arquivo grava o próprio `chunkSize`: mudar aqui só vale para arquivos novos. */
 export const STORED_FILE_CHUNK_BYTES = 2 * 1024 * 1024;
@@ -83,7 +84,7 @@ export function safeFileName(raw: string, fallback = "arquivo"): string {
   if (clean.length <= 120) return clean;
   const ext = fileExtension(clean);
   const suffix = ext && ext.length <= 8 ? `.${ext}` : "";
-  return `${clean.slice(0, 120 - suffix.length).trimEnd()}${suffix}`;
+  return `${clip(clean, 120 - suffix.length).trimEnd()}${suffix}`;
 }
 
 /**

@@ -16,7 +16,14 @@ export interface Question {
   /** Cliente de quem se fala: só na conversa nova. */
   clientId?: string;
   text: string;
-  file?: File;
+  file?: PickedFile;
+}
+
+/** O arquivo escolhido, já pronto para ir. */
+export interface PickedFile {
+  data: File;
+  /** Impressão digital, a mesma que o servidor calcula. Ausente = o navegador não calcula nesta conexão. */
+  sha256?: string;
 }
 
 /** A pergunta feita agora, por cima do que o servidor já trouxe. */
@@ -28,7 +35,7 @@ export interface LiveQuestion {
   /** Recebida: a resposta sai, mesmo que a tela feche. */
   received: boolean;
   question: string;
-  fileName?: string;
+  file?: TurnView["file"];
   answer: string;
   /** O que está sendo pesquisado. */
   search?: string;
@@ -47,6 +54,8 @@ const refusal = async (response: Response): Promise<string> => {
 
 export interface AssistantEvents {
   received: (question: Question, chatId: string) => void;
+  /** Não foi recebida: a pergunta continua no campo da conversa dela. */
+  refused: (question: Question, message: string) => void;
   finished: (question: Question, chatId: string, turn: TurnView) => void;
 }
 
@@ -54,28 +63,26 @@ export function useAssistant(officeId: string, on: AssistantEvents) {
   const router = useRouter();
   const sendId = useSendId();
   const [live, setLive] = React.useState<LiveQuestion | null>(null);
-  const [error, setError] = React.useState<string | null>(null);
   const reading = React.useRef<AbortController>(null);
   // Sair da tela só para de ler: o servidor termina a resposta e grava.
   React.useEffect(() => () => reading.current?.abort(), []);
 
   const ask = async (q: Question) => {
-    const code = sendId.idFor([officeId, q.chatId, q.clientId, q.text, q.file && [q.file.name, q.file.size, q.file.lastModified]]);
+    const code = sendId.idFor([officeId, q.chatId, q.clientId, q.text, q.file && [q.file.data.name, q.file.data.size, q.file.data.lastModified]]);
     const abort = new AbortController();
     reading.current = abort;
     const change = (next: (l: LiveQuestion) => Partial<LiveQuestion>) => setLive((l) => l && { ...l, ...next(l) });
     const refuse = (message: string) => {
       setLive(null);
-      setError(message);
+      on.refused(q, message);
     };
     let chatId: string | undefined;
     let turn: TurnView | undefined;
-    setError(null);
-    setLive({ id: assistantTurnId(officeId, code), chatId: q.chatId, received: false, question: q.text.trim(), fileName: q.file?.name, answer: "" });
+    setLive({ id: assistantTurnId(officeId, code), chatId: q.chatId, received: false, question: q.text.trim(), file: q.file && { name: q.file.data.name, sha256: q.file.sha256 ?? "" }, answer: "" });
     try {
       const form = new FormData();
       form.set("dados", JSON.stringify({ officeId, code, chatId: q.chatId, clientId: q.clientId, question: q.text }));
-      if (q.file) form.set("arquivo", q.file);
+      if (q.file) form.set("arquivo", q.file.data);
       const response = await fetch("/api/portal-contador/assistente", { method: "POST", body: form, signal: abort.signal });
       if (!response.ok || !response.body) return refuse(await refusal(response));
       for await (const line of readJsonLines<AssistantLine>(response.body)) {
@@ -107,5 +114,5 @@ export function useAssistant(officeId: string, on: AssistantEvents) {
     router.refresh();
   };
 
-  return { live, error, setError, ask };
+  return { live, ask };
 }

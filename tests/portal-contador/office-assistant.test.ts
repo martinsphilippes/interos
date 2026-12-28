@@ -1,4 +1,4 @@
-/** Assistente de IA: cota do mês, o que é escondido antes de sair daqui, histórico, fontes numeradas e o que a tela recebe. Puro. */
+/** Assistente de IA: cota do mês, o que vai do cliente e do histórico, fontes numeradas e o que a tela recebe. Puro. */
 import { describe, expect, it } from "vitest";
 import {
   ASSISTANT_EXAMPLES,
@@ -19,7 +19,6 @@ import {
   chatTitle,
   clientFacts,
   costLabel,
-  hidePersonalData,
   isChatFull,
   isStuck,
   officialUrl,
@@ -79,6 +78,8 @@ describe("perguntas do mês", () => {
     expect(questionWeight(file, [{ status: "pronta", file }])).toBe(1);
     expect(questionWeight(file, [{ status: "falhou", file }])).toBe(3);
     expect(questionWeight(file, [{ status: "pronta", file: { ...file, sha256: "bb" } }])).toBe(3);
+    // Sem a impressão digital (o navegador não calculou), a tela diz o maior: quem conta é o servidor.
+    expect(questionWeight({ sha256: "" }, [{ status: "pronta", file }, { status: "respondendo", file: { sha256: "" } }])).toBe(3);
   });
 
   it("resposta parada há mais de cinco minutos não chega mais", () => {
@@ -90,41 +91,6 @@ describe("perguntas do mês", () => {
 });
 
 describe("o que sai daqui para a IA", () => {
-  it.each([
-    ["O CPF 529.982.247-25 é do sócio", "O CPF [CPF omitido] é do sócio", ["CPF"]],
-    ["cpf 52998224725.", "cpf [CPF omitido].", ["CPF"]],
-    ["PIS 120.12345.67-8", "PIS [PIS omitido]", ["PIS"]],
-    ["fale com joana.lima+rh@mercado.com.br hoje", "fale com [e-mail omitido] hoje", ["e-mail"]],
-    ["Tel (81) 3333-4444", "Tel [telefone omitido]", ["telefone"]],
-    ["zap 81 99999-8888", "zap [telefone omitido]", ["telefone"]],
-    ["zap +55 81 99999-8888", "zap [telefone omitido]", ["telefone"]],
-    ["zap 81999998888", "zap [telefone omitido]", ["telefone"]],
-  ])("esconde dado pessoal: %s", (text, expected, hidden) => {
-    expect(hidePersonalData(text)).toEqual({ text: expected, hidden });
-  });
-
-  it.each([
-    "CNPJ 11.222.333/0001-81",
-    "CNPJ 11222333000181",
-    "Chave 35261211222333000181550010000012341000012345",
-    "Lei Complementar 214/2025, art. 41, § 2º",
-    "IN RFB 2.121/2022 e Lei 10.406/2002",
-    "faturou R$ 1.234.567,89 em 12/2026",
-    "de 01/01/2026 a 31/12/2026",
-    "período 2026-12-01 a 2026-12-31",
-    "NCM 8471.30.12, CFOP 6.108, CNAE 4711-3/02",
-    "código 123.456.789-00",
-  ])("não mexe no que é da dúvida: %s", (text) => {
-    expect(hidePersonalData(text)).toEqual({ text, hidden: [] });
-  });
-
-  it("um texto de 4 MB sem espaço nem quebra não prende o servidor", () => {
-    const size = 4 * 1024 * 1024;
-    const started = performance.now();
-    for (const piece of ["a", "a.", "a@", "a@b.", "1", "(81) ", "55 ", "123.", "123.456.789-"]) expect(hidePersonalData(piece.repeat(size / piece.length)).hidden, piece).toEqual(piece === "a@b." ? ["e-mail"] : []);
-    expect(performance.now() - started).toBeLessThan(10_000);
-  }, 60_000);
-
   it("do cliente vai a regra, nunca quem é", () => {
     const client = { document: "11222333000181", taxRegime: "simples" as const, city: "Recife", state: "PE", tags: ["Tem folha", "Amiga da Dona Rita"] };
     expect(clientFacts(client)).toBe("Simples Nacional, em Recife/PE. Tem folha.");
@@ -161,13 +127,15 @@ describe("título da conversa", () => {
     expect(long).toBe("Como calcular o Fator R e em que situação a empresa de serviços passa do Anexo…");
     expect(long.length).toBeLessThanOrEqual(ASSISTANT_MAX_TITLE);
     expect(chatTitle("x".repeat(200))).toHaveLength(ASSISTANT_MAX_TITLE);
+    // O emoji que cairia bem no corte sai inteiro: a metade dele derrubaria a gravação.
+    expect(chatTitle(`${"x".repeat(ASSISTANT_MAX_TITLE - 2)}👍👍`)).toBe(`${"x".repeat(ASSISTANT_MAX_TITLE - 2)}…`);
     expect(chatTitle("\n")).toBe("Conversa");
   });
 });
 
 describe("arquivo da pergunta", () => {
   it("reconhece pelo nome e recusa com o motivo", () => {
-    expect(["a.PDF", "nota.xml", "b.xlsx", "c.csv", "d.jpeg", "e.zip", "sem"].map(assistantFileKind)).toEqual(["pdf", "texto", "planilha", "texto", "imagem", null, null]);
+    expect(["a.PDF", "nota.xml", "b.xlsx", "c.csv", "d.jpeg", "e.zip", "sem"].map(assistantFileKind)).toEqual(["pdf", "texto", "planilha", "planilha", "imagem", null, null]);
     expect(assistantFileProblem({ name: "nota.xml", size: 1000 })).toBeNull();
     expect(assistantFileProblem({ name: "e.zip", size: 1000 })).toContain("tipo de arquivo não serve");
     expect(assistantFileProblem({ name: "a.pdf", size: 0 })).toBe("O arquivo está vazio.");
@@ -195,6 +163,24 @@ describe("a resposta, conforme chega", () => {
       { url, title: "LC 123" },
       { url: "https://www.gov.br/receitafederal/x", title: "gov.br" },
     ]);
+  });
+
+  it("a marca que a IA escreve por conta própria não vira número de fonte, nem partida em dois pedaços", () => {
+    const b = new AnswerBuilder();
+    const out = [b.add("A regra[^1] vale"), b.add(" [")];
+    out.push(b.add("^2], veja [^^3] e [a lei](https://www.gov.br/x)"));
+    b.cite({ url, title: "LC 123" });
+    out.push(b.endBlock(), b.add(" Fim ["));
+    expect(b.answer).toBe("A regra[1] vale [2], veja [3] e [a lei](https://www.gov.br/x)[^1] Fim");
+    expect(out.join("")).toBe(b.answer);
+  });
+
+  it("o que o banco recusaria não chega à resposta nem ao título da fonte", () => {
+    const b = new AnswerBuilder();
+    b.add("Certo\u0000 \ud83d. 👍");
+    b.cite({ url, title: "LC\u0000 123" });
+    b.endBlock();
+    expect(b).toMatchObject({ answer: "Certo . 👍[^1]", sources: [{ title: "LC 123" }] });
   });
 
   it("endereço que não é de internet não vira fonte", () => {
@@ -248,7 +234,7 @@ describe("o que a tela recebe", () => {
 
   it("só o que ela mostra: nem quem perguntou, nem o peso, nem o que a pessoa contou à Intercert", () => {
     const file = { name: "a.pdf", size: 1, sha256: "f" };
-    expect(turnView(turn({ answer: "R", file, helpful: false, feedback: "Faltou o artigo" }), now)).toEqual({ id: "t", question: "?", fileName: "a.pdf", status: "pronta", answer: "R", sources: [], helpful: false, told: true, at });
+    expect(turnView(turn({ answer: "R", file, helpful: false, feedback: "Faltou o artigo" }), now)).toEqual({ id: "t", question: "?", file: { name: "a.pdf", sha256: "f" }, status: "pronta", answer: "R", sources: [], helpful: false, told: true, at });
   });
 
   it("a falha vem com a frase; a que ficou presa aparece como interrompida, antes de a varredura passar", () => {

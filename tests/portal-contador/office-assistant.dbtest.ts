@@ -85,7 +85,7 @@ describe("perguntar", () => {
     const start = await startQuestion(office, q({ question: "  Fator R do 529.982.247-25?  ", clientId: PADARIA }), ana, NOW);
     expect(start.quota).toMatchObject({ used: 1, limit: 100, left: 99, state: "ok" });
     expect(start.turn).toMatchObject({ question: "Fator R do [CPF omitido]?", status: "respondendo", weight: 1, month: "2026-12", ownerId: ANA });
-    expect(start.context).toEqual({ history: [], facts: "Simples Nacional, em Recife/PE.", crossed: false });
+    expect(start.context).toEqual({ history: [], facts: "Simples Nacional, em Recife/PE." });
     expect(await usageOf(A)).toMatchObject({ used: 1, tries: 1, answers: 0, byPerson: { [ANA]: 1 } });
 
     api.reply(good());
@@ -119,6 +119,21 @@ describe("perguntar", () => {
     await expect(startQuestion(office, q({ question: "a".repeat(4001) }), ana, NOW)).rejects.toThrow(/passou de 4.000 letras/);
     await expect(startQuestion(office, q({ clientId: OUTRA }), ana, NOW)).rejects.toThrow(/Cliente não encontrado/);
     expect(await usageOf(A)).toEqual(before);
+  });
+
+  it("emoji cortado no meio e caractere nulo, que o banco recusa, não derrubam a pergunta, o nome nem o comentário", async () => {
+    const office = await officeOf(A);
+    const name = "x".repeat(78);
+    const start = await startQuestion(office, q({ question: `${name}👍 e o resto\u0000 \ud83d` }), bruno, new Date("2027-08-10T12:00:00Z"));
+    expect(start.turn.question).toBe(`${name}👍 e o resto`);
+    expect(await chatOf(start.turn.chatId)).toMatchObject({ title: `${name}…` });
+    api.reply(good("Certo\u0000 👍"));
+    expect((await answerTurn(office, start.turn, start.context!, undefined, () => undefined)).turn).toMatchObject({ status: "pronta", answer: "Certo 👍[^1]" });
+    await changeChat(A, start.turn.chatId, { kind: "nome", title: `\u0000${"y".repeat(79)}👍` }, bruno);
+    expect(await chatOf(start.turn.chatId)).toMatchObject({ title: "y".repeat(79) });
+    await rateAnswer(office, start.turn.id, { helpful: false, feedback: `${"z".repeat(499)}👍` }, bruno);
+    expect(await turnOf(start.turn.id)).toMatchObject({ feedback: "z".repeat(499) });
+    await rateAnswer(office, start.turn.id, { helpful: true }, bruno);
   });
 
   it("o mesmo envio, repetido pelo navegador, não pergunta nem conta de novo", async () => {
@@ -183,6 +198,13 @@ describe("limite do mês", () => {
     expect(JSON.stringify(vi.mocked(console.error).mock.calls)).not.toContain("Vai falhar");
   });
 
+  it("a falha não conta como pergunta, mas o que a IA cobrou por ela entra na conta do escritório", async () => {
+    const before = (await usageOf(A))!;
+    api.reply(fakeAnswer([fakeSearch("x"), fakeText("Bem")], { stop: "refusal", usage: { input_tokens: 1000, output_tokens: 100, searches: 1 } }));
+    expect((await ask(A, { question: "Vai ser recusada" })).turn).toMatchObject({ status: "falhou", failure: "recusada" });
+    expect(await usageOf(A)).toMatchObject({ used: before.used, answers: before.answers, searches: before.searches + 1, costMicros: before.costMicros + 13_000 });
+  });
+
   it("quem só provoca falha é pausado: três tentativas por pergunta do limite", async () => {
     const [office, dani] = [{ ...(await officeOf(A)), assistantQuestions: 2 }, person(DANI, "Dani")];
     const month = new Date("2027-03-10T12:00:00Z");
@@ -202,9 +224,58 @@ describe("limite do mês", () => {
     // A resposta atrasada não troca o que já foi fechado, mas o custo dela entra.
     const cost = (await usageOf(A))!.costMicros;
     api.reply(good());
-    expect((await answerTurn(office, turn, { history: [], crossed: false }, undefined, () => undefined)).turn).toMatchObject({ status: "falhou" });
+    expect((await answerTurn(office, turn, { history: [] }, undefined, () => undefined)).turn).toMatchObject({ status: "falhou" });
     expect(await usageOf(A)).toMatchObject({ used, costMicros: cost + 13_000 });
     await failQuestion(office, next.turn, "interrompida", later(6));
+  });
+
+  it("a presa de uma pessoa não segura o escritório: a tela já desconta, e a pergunta de outra ocupa o lugar", async () => {
+    const office = { ...(await officeOf(A)), assistantQuestions: 3 };
+    const [may, after] = [new Date("2027-05-10T12:00:00Z"), new Date("2027-05-10T12:06:00Z")];
+    const { turn } = await startQuestion(office, q({ file: PDF }), ana, may);
+    await expect(startQuestion(office, q(), bruno, may)).rejects.toThrow(/acabaram/);
+    expect((await assistantUsage(office, may)).quota).toMatchObject({ used: 3, state: "esgotado" });
+    expect(await assistantUsage(office, after)).toMatchObject({ quota: { used: 0, left: 3 }, usage: { used: 0, byPerson: { [ANA]: 0 } } });
+    // Só na leitura: quem abre a tela não muda nada.
+    expect(await usageOf(A, "2027-05")).toMatchObject({ used: 3 });
+    const next = await startQuestion(office, q(), bruno, after);
+    expect(next.quota).toMatchObject({ used: 1, left: 2 });
+    expect(await turnOf(turn.id)).toMatchObject({ status: "falhou", failure: "interrompida" });
+    expect(await usageOf(A, "2027-05")).toMatchObject({ used: 1, byPerson: { [ANA]: 0, [BRUNO]: 1 } });
+    await failQuestion(office, next.turn, "interrompida", after);
+  });
+
+  it("excluir a conversa com uma pergunta presa devolve o lugar dela no mês", async () => {
+    const june = new Date("2027-06-10T12:00:00Z");
+    const { turn } = await startQuestion(await officeOf(A), q(), bruno, june);
+    await expect(removeChat(A, turn.chatId, { shared: false }, bruno, june)).rejects.toThrow(/ainda está respondendo/);
+    expect(await usageOf(A, "2027-06")).toMatchObject({ used: 1 });
+    await removeChat(A, turn.chatId, { shared: false }, bruno, new Date("2027-06-10T12:06:00Z"));
+    expect(await chatOf(turn.chatId)).toBeNull();
+    expect(await usageOf(A, "2027-06")).toMatchObject({ used: 0, byPerson: { [BRUNO]: 0 } });
+  });
+
+  it("o aviso dos 80% sai mesmo quando falha justo a pergunta que passou deles, e uma vez só", async () => {
+    const office = { ...(await officeOf(A)), assistantQuestions: 5 };
+    const july = new Date("2027-07-10T12:00:00Z");
+    const start = (actor = ana) => startQuestion(office, q(), actor, july);
+    const answer = async ({ turn, context }: Awaited<ReturnType<typeof start>>) => {
+      api.reply(good());
+      return (await answerTurn(office, turn, context!, undefined, () => undefined)).tell;
+    };
+    const titles = async () => (await noticesOf(A)).map((n) => n.title).filter((t) => t.includes("julho"));
+    expect([await answer(await start()), await answer(await start()), await answer(await start())]).toEqual([false, false, false]);
+    const [fourth, fifth] = [await start(ana), await start(bruno)];
+    await failQuestion(office, fourth.turn, "ocupado", july);
+    expect(await titles()).toEqual([]);
+    expect(await answer(fifth)).toBe(true);
+    expect(await titles()).toEqual(["Assistente de IA: 4 das 5 perguntas de julho já foram"]);
+    // A quinta falha e volta; a avaliação da quarta não avisa de novo.
+    await failQuestion(office, (await start()).turn, "ocupado", july);
+    expect(await usageOf(A, "2027-07")).toMatchObject({ used: 4, told: ["5_perto"] });
+    await rateAnswer(office, fifth.turn.id, { helpful: true }, bruno, july);
+    expect(await usageOf(A, "2027-07")).toMatchObject({ told: ["5_perto"], helpful: 1 });
+    expect(await titles()).toHaveLength(1);
   });
 
   it("avisa o responsável aos 80% e no fim, uma vez cada, e no fim também o vendedor", async () => {
@@ -284,9 +355,10 @@ describe("conversas", () => {
   it("o que a pessoa escreveu vem com a resposta e as fontes, e não some atrás das avaliações sem texto", async () => {
     const rated = (data: Partial<AssistantTurn>) =>
       create<AssistantTurn>(COLLECTIONS.partnerAiTurns, { officeId: D, chatId: `${D}_conversa`, ownerId: ANA, question: "P", status: "pronta", weight: 1, month: "2026-12", answer: "R[^1]", sources: [PLANALTO], helpful: false, ...data });
-    const told = await rated({ feedback: "Faltou o prazo" });
+    // A resposta pode citar o que a IA leu num PDF, que vai inteiro para ela.
+    const told = await rated({ feedback: "Faltou o prazo", question: "E o de 529.982.247-25?", answer: "Joana, CPF 529.982.247-25[^1]" });
     for (let i = 0; i < 25; i++) await rated({ helpful: i % 2 === 0 });
-    expect(await assistantComments(D)).toEqual([{ id: told.id, question: "P", answer: "R[^1]", sources: [PLANALTO], feedback: "Faltou o prazo", at: told.updatedAt }]);
+    expect(await assistantComments(D)).toEqual([{ id: told.id, question: "E o de [CPF omitido]?", answer: "Joana, CPF [CPF omitido][^1]", sources: [PLANALTO], feedback: "Faltou o prazo", at: told.updatedAt }]);
   });
 
   it("não exclui no meio da resposta; excluir não devolve pergunta, e o responsável tira do ar a compartilhada", async () => {
@@ -361,7 +433,7 @@ describe("a rota", () => {
     const ctx = await ctxOf(A);
     api.reply(good());
     const lines = await linesOf(await post(ctx, { officeId: A, code: code(), question: "O que há de errado?" }, new File(["Nome;CPF\nJosé;529.982.247-25"], "Folha da Joana.csv")));
-    expect(lines.at(-1)).toMatchObject({ kind: "fim", turn: { status: "pronta", fileName: "Folha da Joana.csv" } });
+    expect(lines.at(-1)).toMatchObject({ kind: "fim", turn: { status: "pronta", file: { name: "Folha da Joana.csv", sha256: expect.stringMatching(/^[0-9a-f]{64}$/) } } });
     const sent = JSON.stringify(api.requests[0].body);
     expect(sent).toContain("[CPF omitido]");
     expect(sent).not.toContain("Joana");

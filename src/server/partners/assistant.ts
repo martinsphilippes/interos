@@ -13,6 +13,8 @@ import "server-only";
 import { createHash } from "node:crypto";
 import { COLLECTIONS, type BaseEntity, type CollectionName } from "@/domain/types";
 import { dateKey } from "@/lib/format";
+import { clip, storable } from "@/lib/text";
+import { hidePersonalData } from "@/domain/personal-data";
 import { monthOf } from "@/domain/partners/bank-calendar";
 import {
   ASSISTANT_KEEP_DAYS_AFTER_LEAVING,
@@ -29,7 +31,6 @@ import {
   chatHistory,
   chatTitle,
   clientFacts,
-  hidePersonalData,
   isChatFull,
   isStuck,
   questionWeight,
@@ -47,7 +48,7 @@ import {
 } from "@/domain/partners/office-assistant";
 import type { OfficeClient } from "@/domain/partners/office-clients";
 import type { PartnerMembership, PartnerOffice } from "@/domain/partners/types";
-import { AssistantError, answerQuestion, type AnswerDone, type QuestionContent } from "../ai/office-assistant";
+import { AssistantError, answerQuestion, type AnswerDone, type AnswerSpent, type QuestionContent } from "../ai/office-assistant";
 import { BusinessError } from "../auth/error-classes";
 import { ORG_ID, col, getById, list, newId, orgQuery, stripUndefined, txGetOwn, txList } from "../db";
 import { docdb, type DocumentReference, type Transaction } from "../docdb";
@@ -64,6 +65,8 @@ const entityOf = <T>(snap: { id: string; data(): unknown }): T => ({ ...(snap.da
 const save = <T extends BaseEntity>(tx: Transaction, name: CollectionName, { id, ...data }: T) => tx.set(col(name).doc(id), stripUndefined(data));
 
 type Office = Pick<PartnerOffice, "id" | "name" | "assistantQuestions" | "salesRepId">;
+/** O que basta para mexer no uso do mês. */
+type Limited = Pick<Office, "id" | "assistantQuestions">;
 
 // ---------------------------------------------------------------------------
 // O uso do mês
@@ -84,10 +87,17 @@ const spend = (usage: AssistantUsage, person: string, weight: number): Pick<Assi
 
 const quotaOf = (office: Pick<Office, "assistantQuestions">, used: number, month: string) => assistantQuota(used, assistantLimit(office.assistantQuestions), month);
 
-export async function assistantUsage(office: Pick<Office, "id" | "assistantQuestions">, now: Date = new Date()): Promise<{ usage: AssistantUsage | null; quota: AssistantQuota }> {
+export async function assistantUsage(office: Limited, now: Date = new Date()): Promise<{ usage: AssistantUsage | null; quota: AssistantQuota }> {
   const month = monthOf(dateKey(now));
-  const usage = await getById<AssistantUsage>(USAGE, assistantUsageId(office.id, month));
+  const [stored, answering] = await Promise.all([getById<AssistantUsage>(USAGE, assistantUsageId(office.id, month)), answeringOf(office.id)]);
+  // A presa já não vale: a tela não espera a próxima pergunta devolver o lugar dela.
+  const usage = stored && answering.filter((t) => t.month === month && isStuck(t, now)).reduce((u, t) => ({ ...u, ...spend(u, t.ownerId, -t.weight) }), stored);
   return { usage, quota: quotaOf(office, usage?.used ?? 0, month) };
+}
+
+/** A que ficou presa (o servidor parou no meio) devolve o lugar dela no mês, seja de quem for. */
+async function releaseStuck(office: Limited, now: Date): Promise<void> {
+  for (const t of await answeringOf(office.id)) if (isStuck(t, now)) await failQuestion(office, t, "interrompida", now);
 }
 
 /** Passou de 80% ou acabou: avisa o responsável e, no fim, o vendedor da Intercert. Falha daqui não derruba a resposta. */
@@ -134,8 +144,6 @@ export interface QuestionStart {
 export interface QuestionContext {
   history: HistoryMessage[];
   facts?: string;
-  /** Com esta pergunta o mês passou de 80% ou acabou: hora de avisar, se ela for respondida. */
-  crossed: boolean;
 }
 
 async function factsOf(officeId: string, clientId: string): Promise<string | undefined> {
@@ -145,15 +153,16 @@ async function factsOf(officeId: string, clientId: string): Promise<string | und
 
 /** Confere o limite, reserva o lugar da pergunta no mês e a grava. Uma resposta por vez para cada pessoa. */
 export async function startQuestion(office: Office, input: QuestionInput, actor: PartnerActor, now: Date = new Date()): Promise<QuestionStart> {
-  const question = hidePersonalData(input.question.trim()).text;
-  if (!question) throw new BusinessError("Escreva a pergunta.");
-  if (question.length > ASSISTANT_MAX_QUESTION) throw new BusinessError(`A pergunta passou de ${ASSISTANT_MAX_QUESTION.toLocaleString("pt-BR")} letras. Resuma ou mande o texto como arquivo.`);
+  const written = storable(input.question).trim();
+  if (!written) throw new BusinessError("Escreva a pergunta.");
+  // Antes da troca: "[telefone omitido]" é mais comprido que o telefone, e quem escreveu não teria como saber.
+  if (written.length > ASSISTANT_MAX_QUESTION) throw new BusinessError(`A pergunta passou de ${ASSISTANT_MAX_QUESTION.toLocaleString("pt-BR")} letras. Resuma ou mande o texto como arquivo.`);
+  const question = hidePersonalData(written);
   const [officeId, at, month] = [office.id, now.toISOString(), monthOf(dateKey(now))];
   const clientId = input.chatId ? (await getById<AssistantChat>(CHATS, input.chatId))?.clientId : input.clientId;
   const facts = clientId ? await factsOf(officeId, clientId) : undefined;
   if (input.clientId && !input.chatId && !facts) throw new BusinessError("Cliente não encontrado. Recarregue a página.");
-  // A que ficou presa (o servidor parou no meio) devolve o lugar dela antes de conferir o limite.
-  for (const t of await answeringOf(officeId, actor.id)) if (isStuck(t, now)) await failQuestion(office, t, "interrompida", now);
+  await releaseStuck(office, now);
 
   const [turnId, chatId] = [assistantTurnId(officeId, input.code), input.chatId ?? newId(CHATS)];
   return docdb.runTransaction(async (tx): Promise<QuestionStart> => {
@@ -184,8 +193,7 @@ export async function startQuestion(office: Office, input: QuestionInput, actor:
     save(tx, USAGE, { ...usage, ...spend(usage, actor.id, weight), tries: usage.tries + 1, updatedAt: at });
     // A que falhou não diz nada a quem lê a conversa depois: a pergunta nova fica no lugar dela.
     for (const t of turns) if (t.status === "falhou") tx.delete(col(TURNS).doc(t.id));
-    const quota = quotaOf(office, usage.used + weight, month);
-    return { turn, quota, context: { history: chatHistory(answered), facts, crossed: quota.state !== before.state } };
+    return { turn, quota: quotaOf(office, usage.used + weight, month), context: { history: chatHistory(answered), facts } };
   });
 }
 
@@ -197,8 +205,10 @@ export async function turnsOf(chat: Pick<AssistantChat, "id" | "officeId">, tx?:
   return (tx ? await txList<AssistantTurn>(tx, TURNS, where) : await list<AssistantTurn>(TURNS, { where })).sort(byDate);
 }
 
-function answeringOf(officeId: string, ownerId: string, tx?: Transaction): Promise<AssistantTurn[]> {
-  const where = [["officeId", "==", officeId], ["ownerId", "==", ownerId], ["status", "==", "respondendo"]] satisfies [string, "==", string][];
+/** Perguntas esperando resposta: do escritório ou de uma pessoa. */
+function answeringOf(officeId: string, ownerId?: string, tx?: Transaction): Promise<AssistantTurn[]> {
+  const where: [string, "==", string][] = [["officeId", "==", officeId], ["status", "==", "respondendo"]];
+  if (ownerId) where.push(["ownerId", "==", ownerId]);
   return tx ? txList<AssistantTurn>(tx, TURNS, where) : list<AssistantTurn>(TURNS, { where });
 }
 
@@ -210,10 +220,12 @@ export interface Settled {
   /** Ausente = a conversa foi apagada antes de a resposta chegar. */
   turn?: AssistantTurn;
   quota: AssistantQuota;
+  /** Passou de 80% ou acabou, e ninguém avisou ainda: quem recebe isto avisa. */
+  tell: boolean;
 }
 
 /** Fecha a pergunta uma vez só: quem chega depois não muda a resposta nem devolve o lugar de novo. */
-function settle(office: Pick<Office, "id" | "assistantQuestions">, turn: Pick<AssistantTurn, "id" | "month">, now: Date, close: (usage: AssistantUsage, open: AssistantTurn | null) => { usage?: Partial<AssistantUsage>; turn?: Partial<AssistantTurn> }): Promise<Settled> {
+function settle(office: Limited, turn: Pick<AssistantTurn, "id" | "month">, now: Date, close: (usage: AssistantUsage, open: AssistantTurn | null) => { usage?: Partial<AssistantUsage>; turn?: Partial<AssistantTurn> }): Promise<Settled> {
   const at = now.toISOString();
   return docdb.runTransaction(async (tx) => {
     const usage = await lockUsage(tx, office.id, turn.month, at);
@@ -222,39 +234,49 @@ function settle(office: Pick<Office, "id" | "assistantQuestions">, turn: Pick<As
     const change = close(usage, stored?.status === "respondendo" ? stored : null);
     const spent = { ...usage, ...change.usage, updatedAt: at };
     const closed = stored && change.turn ? { ...stored, ...change.turn, updatedAt: at } : stored;
-    if (change.usage) save(tx, USAGE, spent);
+    // Pelo estado do mês, não por qual pergunta passou do limite: ela pode falhar, e a de outra pessoa dar certo.
+    const quota = quotaOf(office, spent.used, turn.month);
+    const notice = `${quota.limit}_${quota.state}`;
+    const tell = change.turn?.status === "pronta" && quota.state !== "ok" && !usage.told?.includes(notice);
+    if (change.usage) save(tx, USAGE, tell ? { ...spent, told: [...(usage.told ?? []), notice] } : spent);
     if (closed && closed !== stored) save(tx, TURNS, closed);
-    return { turn: closed, quota: quotaOf(office, spent.used, turn.month) };
+    return { turn: closed, quota, tell };
   });
 }
+
+const charge = (usage: AssistantUsage, spent: AnswerSpent) => ({ searches: usage.searches + spent.searches, costMicros: usage.costMicros + spent.costMicros });
 
 /** O custo entra sempre: a IA já cobrou, mesmo que a conversa tenha sumido no meio. */
 const finishQuestion = (office: Office, turn: AssistantTurn, done: AnswerDone, now: Date) =>
   settle(office, turn, now, (usage, open) => ({
-    usage: { answers: usage.answers + (open ? 1 : 0), searches: usage.searches + done.usage.searches, costMicros: usage.costMicros + done.costMicros },
+    usage: { ...charge(usage, done.spent), answers: usage.answers + (open ? 1 : 0) },
     turn: open ? { status: "pronta", answer: done.answer, sources: done.sources, cut: done.cut || undefined } : undefined,
   }));
 
-export const failQuestion = (office: Pick<Office, "id" | "assistantQuestions">, turn: AssistantTurn, failure: AssistantFailure, now: Date = new Date()) =>
-  settle(office, turn, now, (usage, open) => (open ? { usage: spend(usage, open.ownerId, -open.weight), turn: { status: "falhou", failure } } : {}));
+/** A que falha devolve o lugar no mês, mas o que ela já custou entra na conta. */
+export const failQuestion = (office: Limited, turn: AssistantTurn, failure: AssistantFailure, now: Date = new Date(), spent: AnswerSpent = { searches: 0, costMicros: 0 }) =>
+  settle(office, turn, now, (usage, open) => ({
+    usage: open || spent.costMicros ? { ...charge(usage, spent), ...(open && spend(usage, open.ownerId, -open.weight)) } : undefined,
+    turn: open ? { status: "falhou", failure } : undefined,
+  }));
 
 /** Código de quem pergunta para a IA: separa o abuso de uma pessoa do uso das outras, sem dizer quem é. */
 const userTag = (turn: Pick<AssistantTurn, "officeId" | "ownerId">) => createHash("sha256").update(`${turn.officeId}:${turn.ownerId}`).digest("hex").slice(0, 32);
 
 /** Pergunta à IA e grava a resposta, ou o motivo de não haver uma. `emit` recebe os pedaços conforme chegam. */
-export async function answerTurn(office: Office, turn: AssistantTurn, { history, facts, crossed }: QuestionContext, file: QuestionContent | undefined, emit: (piece: AnswerPiece) => void): Promise<Settled> {
+export async function answerTurn(office: Office, turn: AssistantTurn, { history, facts }: QuestionContext, file: QuestionContent | undefined, emit: (piece: AnswerPiece) => void): Promise<Settled> {
   try {
     const answering = answerQuestion({ question: turn.question, history, facts, file, now: new Date(turn.createdAt), userTag: userTag(turn) });
     let step = await answering.next();
     for (; !step.done; step = await answering.next()) emit(step.value);
     const settled = await finishQuestion(office, turn, step.value, new Date());
-    if (crossed) await tellQuota(office, settled.quota, turn.month);
+    if (settled.tell) await tellQuota(office, settled.quota, turn.month);
     return settled;
   } catch (error) {
     const reason = error instanceof AssistantError ? error.reason : "interrompida";
     // Sem a pergunta: o registro do servidor não é lugar de conteúdo do escritório.
     console.error(`[assistente] pergunta ${turn.id} sem resposta (${reason})`, error instanceof AssistantError ? error.cause : error);
-    return failQuestion(office, turn, reason);
+    return failQuestion(office, turn, reason, new Date(), error instanceof AssistantError ? error.spent : undefined);
   }
 }
 
@@ -273,11 +295,11 @@ async function lockChat(tx: Transaction, officeId: string, chatId: string, actor
 export type ChatChange = { kind: "nome"; title: string } | { kind: "compartilhar"; shared: boolean };
 
 export async function changeChat(officeId: string, chatId: string, change: ChatChange, actor: PartnerActor, now: Date = new Date()): Promise<void> {
-  const title = change.kind === "nome" ? hidePersonalData(change.title.replace(/\s+/g, " ").trim()).text : "";
+  const title = change.kind === "nome" ? clip(hidePersonalData(storable(change.title).replace(/\s+/g, " ").trim()), ASSISTANT_MAX_TITLE) : "";
   if (change.kind === "nome" && !title) throw new BusinessError("Escreva o nome da conversa.");
   await docdb.runTransaction(async (tx) => {
     const chat = await lockChat(tx, officeId, chatId, actor);
-    save(tx, CHATS, { ...chat, ...(change.kind === "nome" ? { title: title.slice(0, ASSISTANT_MAX_TITLE) } : { shared: change.shared }), updatedAt: now.toISOString() });
+    save(tx, CHATS, { ...chat, ...(change.kind === "nome" ? { title } : { shared: change.shared }), updatedAt: now.toISOString() });
   });
 }
 
@@ -286,10 +308,12 @@ export async function changeChat(officeId: string, chatId: string, change: ChatC
  * apaga as compartilhadas pelos outros, até por quem já saiu.
  */
 export async function removeChat(officeId: string, chatId: string, access: { shared: boolean }, actor: PartnerActor, now: Date = new Date()): Promise<void> {
+  // Apagada com uma pergunta presa, o lugar dela no mês não voltaria mais.
+  await releaseStuck({ id: officeId }, now);
   await docdb.runTransaction(async (tx) => {
     const chat = await lockChat(tx, officeId, chatId, actor, access.shared);
     const turns = await turnsOf(chat, tx);
-    if (turns.some((t) => t.status === "respondendo" && !isStuck(t, now))) throw new BusinessError("O assistente ainda está respondendo nesta conversa. Espere terminar para excluir.");
+    if (turns.some((t) => t.status === "respondendo")) throw new BusinessError("O assistente ainda está respondendo nesta conversa. Espere terminar para excluir.");
     deleteChat(tx, chat, turns);
   });
 }
@@ -300,10 +324,10 @@ function deleteChat(tx: { delete(ref: DocumentReference): unknown }, chat: Pick<
 }
 
 /** "Ajudou?", só de quem perguntou. Com `feedback`, a pergunta e a resposta vão para a Intercert melhorar o assistente. */
-export async function rateAnswer(office: Pick<Office, "id" | "assistantQuestions">, turnId: string, rating: { helpful: boolean; feedback?: string }, actor: PartnerActor, now: Date = new Date()): Promise<void> {
+export async function rateAnswer(office: Limited, turnId: string, rating: { helpful: boolean; feedback?: string }, actor: PartnerActor, now: Date = new Date()): Promise<void> {
   const known = await getById<AssistantTurn>(TURNS, turnId);
   if (known?.officeId !== office.id || known.ownerId !== actor.id || known.status !== "pronta") throw new BusinessError(NOT_FOUND);
-  const feedback = rating.helpful ? undefined : hidePersonalData(rating.feedback?.trim().slice(0, ASSISTANT_MAX_FEEDBACK) ?? "").text || undefined;
+  const feedback = rating.helpful ? undefined : hidePersonalData(clip(rating.feedback?.trim() ?? "", ASSISTANT_MAX_FEEDBACK)) || undefined;
   const at = now.toISOString();
   await docdb.runTransaction(async (tx) => {
     const usage = await lockUsage(tx, office.id, known.month, at);
@@ -320,7 +344,7 @@ export async function rateAnswer(office: Pick<Office, "id" | "assistantQuestions
 // Para a Intercert (Administração › Parceiros)
 // ---------------------------------------------------------------------------
 
-/** O que a pessoa contou que faltou: a pergunta e a resposta vêm junto, porque ela mandou. */
+/** O que a pessoa contou que faltou: a pergunta e a resposta vêm junto, porque ela mandou. Sem CPF, PIS, e-mail e telefone, que a IA pode ter lido num PDF. */
 export interface AssistantComment {
   id: string;
   question: string;
@@ -334,7 +358,7 @@ const MAX_COMMENTS = 20;
 
 export async function assistantComments(officeId: string): Promise<AssistantComment[]> {
   const { docs } = await orgQuery(TURNS, [["officeId", "==", officeId], ["feedback", "!=", ""]]).orderBy("updatedAt", "desc").limit(MAX_COMMENTS).get();
-  return docs.map((d) => entityOf<AssistantTurn>(d)).map((t) => ({ id: t.id, question: t.question, answer: t.answer ?? "", sources: t.sources ?? [], feedback: t.feedback!, at: t.updatedAt }));
+  return docs.map((d) => entityOf<AssistantTurn>(d)).map((t) => ({ id: t.id, question: hidePersonalData(t.question), answer: hidePersonalData(t.answer ?? ""), sources: t.sources ?? [], feedback: t.feedback!, at: t.updatedAt }));
 }
 
 export interface AssistantMonth {

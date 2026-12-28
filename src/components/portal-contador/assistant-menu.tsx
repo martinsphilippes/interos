@@ -63,7 +63,7 @@ export function ChatMenu({ officeId, chat, change, remove, onRemoved }: ChatMenu
       <ConfirmDialog
         open={removing}
         onOpenChange={setRemoving}
-        title="Excluir esta conversa?"
+        title={`Excluir a conversa “${chat.title}”?`}
         description={`As perguntas e as respostas são apagadas${chat.shared ? " para o escritório inteiro" : ""}, e não dá para recuperar. O que já contou no mês continua contado.`}
         confirmLabel="Excluir"
         destructive

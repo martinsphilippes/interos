@@ -30,15 +30,16 @@ async function ask(input: Partial<AskInput> = {}): Promise<{ pieces: AnswerPiece
     pieces.push(step.value);
   }
 }
-const failure = async (input: Partial<AskInput> = {}) => {
+const failed = async (input: Partial<AskInput> = {}): Promise<AssistantError> => {
   try {
     await ask(input);
   } catch (error) {
     expect(error).toBeInstanceOf(AssistantError);
-    return (error as AssistantError).reason;
+    return error as AssistantError;
   }
   throw new Error("devia ter falhado");
 };
+const failure = async (input: Partial<AskInput> = {}) => (await failed(input)).reason;
 
 describe("a resposta", () => {
   it("entrega aos pedaços e, no fim, inteira, com as fontes numeradas e o custo", async () => {
@@ -55,8 +56,7 @@ describe("a resposta", () => {
       answer: "Vou conferir. É a folha dividida pela receita. Com 28% ou mais, vale o Anexo III.[^1][^2]",
       sources: [PLANALTO, RECEITA],
       cut: false,
-      usage: { input: 9000, output: 600, cacheRead: 1000, cacheWrite: 500, searches: 1 },
-      costMicros: 18_000 + 6_000 + 100 + 1_250 + 10_000,
+      spent: { searches: 1, costMicros: 18_000 + 6_000 + 100 + 1_250 + 10_000 },
     });
   });
 
@@ -75,7 +75,7 @@ describe("a resposta", () => {
   it("a API pausa uma resposta longa: continua de onde parou e soma o consumo", async () => {
     api.reply(fakeAnswer([fakeSearch("prazo"), fakeResults(RECEITA)], { stop: "pause_turn", usage: { searches: 1 } }), fakeAnswer([fakeText("Até o dia 20.", RECEITA)], { usage: { searches: 1 } }));
     const { done } = await ask();
-    expect(done).toMatchObject({ answer: "Até o dia 20.[^1]", usage: { input: 2000, output: 400, searches: 2 } });
+    expect(done).toMatchObject({ answer: "Até o dia 20.[^1]", spent: { searches: 2, costMicros: 2 * (2_000 + 2_000 + 10_000) } });
     const messages = api.requests[1].body.messages as { role: string }[];
     expect(messages.map((m) => m.role)).toEqual(["user", "assistant"]);
   });
@@ -110,6 +110,8 @@ describe("o que sai daqui", () => {
     api.reply({ tokens: 5000 }, fakeAnswer([fakeText("É uma guia.")]));
     await ask({ history: [{ role: "user", text: "Oi" }, { role: "assistant", text: "Olá" }], file: { kind: "pdf", base64: "JVBERi0=" } });
     expect(api.requests[0].path).toMatch(/count_tokens/);
+    // Mede só o arquivo: a conversa comprida não recusa, na quinta pergunta, o PDF que coube na primeira.
+    expect(api.requests[0].body).toEqual({ model: "claude-sonnet-5-6", messages: [{ role: "user", content: [expect.objectContaining({ type: "document" })] }] });
     const messages = api.requests[1].body.messages as { role: string; content: unknown }[];
     expect(messages).toEqual([
       { role: "user", content: [{ type: "document", source: { type: "base64", media_type: "application/pdf", data: "JVBERi0=" }, cache_control: { type: "ephemeral" } }] },
@@ -144,6 +146,7 @@ describe("falhas", () => {
     ["sem saldo", { status: 402, error: "billing_error" }, "fora_do_ar"],
     ["erro da API", { status: 500, error: "api_error" }, "fora_do_ar"],
     ["pedido recusado sem arquivo", { status: 400, error: "invalid_request_error" }, "fora_do_ar"],
+    ["teto de gasto do mês, com o tipo da API cheia", { status: 429, error: "rate_limit_error", code: "enforced_spend_limit_reached" }, "fora_do_ar"],
   ] as const)("%s", async (_, reply, reason) => {
     // A biblioteca tenta de novo duas vezes quando vale a pena.
     api.reply(reply, reply, reply);
@@ -180,10 +183,42 @@ describe("falhas", () => {
   });
 
   it("PDF com conteúdo demais é recusado antes de custar; com senha ou corrompido, o problema é o arquivo", async () => {
-    api.reply({ tokens: 80_001 }, { status: 400, error: "invalid_request_error" });
+    api.reply({ tokens: 80_001 }, { status: 400, error: "invalid_request_error", message: "messages.0.content.0.pdf.source.base64.data: The PDF specified is password protected." });
     expect(await failure({ file: { kind: "pdf", base64: "JVBERi0=" } })).toBe("arquivo_grande");
     expect(await failure({ file: { kind: "pdf", base64: "JVBERi0=" } })).toBe("arquivo");
     expect(api.requests.map((r) => /count_tokens/.test(r.path))).toEqual([true, true]);
+  });
+
+  it("só culpa o arquivo quando a API fala dele: outro pedido recusado é defeito daqui", async () => {
+    const refused = (message: string) => ({ status: 400, error: "invalid_request_error", message });
+    const [image, text] = [{ kind: "imagem", mediaType: "image/png", base64: "iVBO" } as const, { kind: "texto", text: "a" } as const];
+    api.reply(refused("messages.0.content.0.image.source.base64: Could not process image"), refused("fallbacks: unknown field"), refused("the document is invalid"), { status: 413, error: "request_too_large" });
+    expect([await failure({ file: image }), await failure({ file: image }), await failure({ file: text }), await failure({ file: text })]).toEqual(["arquivo", "fora_do_ar", "fora_do_ar", "arquivo_grande"]);
+  });
+});
+
+describe("o que a falha já custou", () => {
+  it("recusa, resposta vazia e queda no meio levam o gasto; a pergunta que nem saiu, zero", async () => {
+    const usage = { input_tokens: 3000, output_tokens: 100, searches: 1 };
+    api.reply(fakeAnswer([fakeText("Bem")], { stop: "refusal", usage }), fakeAnswer([fakeThinking()], { stop: "max_tokens", usage }));
+    const whole = { searches: 1, costMicros: 6_000 + 1_000 + 10_000 };
+    expect([(await failed()).spent, (await failed()).spent]).toEqual([whole, whole]);
+    // Caiu no meio: a API não chega a dizer quanto escreveu. Entram a leitura e as pesquisas vistas.
+    api.reply(fakeAnswer([fakeSearch("a"), fakeSearch("b"), fakeText("Começo")], { corta: true, usage }));
+    expect((await failed()).spent).toEqual({ searches: 2, costMicros: 6_000 + 10 + 20_000 });
+    api.reply(...Array.from({ length: 3 }, () => ({ status: 529, error: "overloaded_error" })));
+    expect((await failed()).spent).toEqual({ searches: 0, costMicros: 0 });
+  });
+
+  it("caiu depois de uma pausa: a primeira parte também entra", async () => {
+    api.reply(fakeAnswer([fakeSearch("a"), fakeResults(RECEITA)], { stop: "pause_turn", usage: { searches: 1 } }), ...Array.from({ length: 3 }, () => ({ status: 500, error: "api_error" })));
+    expect(await failed()).toMatchObject({ reason: "fora_do_ar", spent: { searches: 1, costMicros: 2_000 + 2_000 + 10_000 } });
+  });
+
+  it("o filtro parou a primeira tentativa e a reserva respondeu: as duas são cobradas", async () => {
+    const attempt = (type: string, output_tokens: number) => ({ type, model: "claude-sonnet-5-6", input_tokens: 1000, output_tokens, cache_read_input_tokens: 0, cache_creation_input_tokens: 0, cache_creation: null });
+    api.reply(fakeAnswer([fakeText("Certo.")], { usage: { input_tokens: 1000, output_tokens: 200, iterations: [attempt("message", 50), attempt("fallback_message", 200)] } }));
+    expect((await ask()).done.spent).toEqual({ searches: 0, costMicros: 2 * 2_000 + 500 + 2_000 });
   });
 });
 

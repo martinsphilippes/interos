@@ -13,8 +13,8 @@ export interface FakeRequest {
   body: Json;
 }
 
-/** `corta`: a conexão cai depois do que já saiu. */
-export type FakeReply = { events: Json[]; pauseMs?: number; corta?: boolean } | { status: number; error: string; headers?: Record<string, string> } | { tokens: number };
+/** `corta`: a conexão cai depois do que já saiu. `code`: o motivo que a API detalha dentro do tipo do erro. */
+export type FakeReply = { events: Json[]; pauseMs?: number; corta?: boolean } | { status: number; error: string; message?: string; code?: string; headers?: Record<string, string> } | { tokens: number };
 
 export interface FakeSource {
   url: string;
@@ -46,11 +46,13 @@ export interface FakeUsage {
   cache_read_input_tokens?: number;
   cache_creation_input_tokens?: number;
   searches?: number;
+  /** Uma por tentativa, quando um filtro parou a primeira e a API passou para o modelo de reserva. */
+  iterations?: Json[];
 }
 
 /** Uma resposta inteira. */
 export function fakeAnswer(blocks: FakeBlock[], { stop = "end_turn", usage = {}, pauseMs, corta }: { stop?: string; usage?: FakeUsage; pauseMs?: number; corta?: boolean } = {}): FakeReply {
-  const { searches = 0, output_tokens = 200, ...input } = usage;
+  const { searches = 0, output_tokens = 200, iterations, ...input } = usage;
   const counts = { input_tokens: 1000, cache_read_input_tokens: 0, cache_creation_input_tokens: 0, ...input };
   return {
     pauseMs,
@@ -61,7 +63,7 @@ export function fakeAnswer(blocks: FakeBlock[], { stop = "end_turn", usage = {},
       ...(corta
         ? []
         : [
-            { type: "message_delta", delta: { stop_reason: stop, stop_sequence: null }, usage: { ...counts, output_tokens, server_tool_use: { web_search_requests: searches, web_fetch_requests: 0 } } },
+            { type: "message_delta", delta: { stop_reason: stop, stop_sequence: null }, usage: { ...counts, output_tokens, iterations, server_tool_use: { web_search_requests: searches, web_fetch_requests: 0 } } },
             { type: "message_stop" },
           ]),
     ],
@@ -91,7 +93,7 @@ export async function startFakeAnthropic(port = 0, fallback?: (request: FakeRequ
       const reply = queue.shift() ?? fallback?.(request) ?? { status: 500, error: "api_error" };
       if ("tokens" in reply) return res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ input_tokens: reply.tokens }));
       if ("status" in reply)
-        return res.writeHead(reply.status, { "content-type": "application/json", "retry-after-ms": "1", ...reply.headers }).end(JSON.stringify({ type: "error", error: { type: reply.error, message: "falha combinada" } }));
+        return res.writeHead(reply.status, { "content-type": "application/json", "retry-after-ms": "1", ...reply.headers }).end(JSON.stringify({ type: "error", error: { type: reply.error, message: reply.message ?? "falha combinada", details: reply.code && { error_code: reply.code } } }));
       res.writeHead(200, { "content-type": "text/event-stream" });
       for (const event of reply.events) {
         res.write(`event: ${event.type as string}\ndata: ${JSON.stringify(event)}\n\n`);

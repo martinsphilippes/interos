@@ -13,7 +13,7 @@ export function AssistantComments({ comments }: { comments: readonly AssistantCo
           <p className="text-sm text-muted [overflow-wrap:anywhere]">Pergunta: {c.question}</p>
           <details className="text-sm">
             <summary className="w-fit cursor-pointer py-1 text-brand-fg hover:underline">Ver a resposta</summary>
-            <Markdown source={c.answer} linkOf={officialUrl} noteOf={(n) => (c.sources[n - 1] ? { href: c.sources[n - 1].url, title: c.sources[n - 1].title } : null)} className="mt-1 rounded-lg bg-surface-muted p-3 text-sm" />
+            <Markdown source={c.answer} escapes linkOf={officialUrl} noteOf={(n) => (c.sources[n - 1] ? { href: c.sources[n - 1].url, title: c.sources[n - 1].title } : null)} className="mt-1 rounded-lg bg-surface-muted p-3 text-sm" />
           </details>
           <p className="text-xs text-muted">{formatDate(c.at)}</p>
         </li>

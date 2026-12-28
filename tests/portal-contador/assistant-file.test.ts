@@ -25,6 +25,17 @@ describe("arquivo da pergunta", () => {
     expect(a.file.sha256).not.toBe(c.file.sha256);
   });
 
+  it("o CSV é lido como planilha: o título da coluna diz o que é o CPF sem o zero, e a célula com ponto e vírgula vai entre aspas", async () => {
+    expect(await textOf("folha.csv", 'Nome,CPF,Fone,Salário\n"Silva; Lia",1234567890,33334444,"1.234,50"\nRita,529.982.247-25,,900\n')).toBe('Nome;CPF;Fone;Salário\n"Silva; Lia";[CPF omitido];[telefone omitido];1.234,50\nRita;[CPF omitido];;900');
+  });
+
+  it("o limite é do que a pessoa mandou: a troca do dado pessoal, que deixa o texto maior, não recusa o arquivo", async () => {
+    const lines = Array.from({ length: ASSISTANT_FILE_MAX_TEXT / 12 - 1 }, () => "52998224725").join("\n");
+    const text = await textOf("cpfs.txt", lines);
+    expect(text.length).toBeGreaterThan(ASSISTANT_FILE_MAX_TEXT);
+    expect(text).not.toMatch(/\d/);
+  });
+
   it("texto, XML e CSV perdem o dado pessoal; o CSV do Excel antigo mantém os acentos", async () => {
     expect(await textOf("folha.csv", Buffer.from("Nome;CPF\nJosé;529.982.247-25", "latin1"))).toBe("Nome;CPF\nJosé;[CPF omitido]");
     expect(await textOf("nota.xml", '\ufeff<?xml version="1.0"?><emit><CNPJ>11222333000181</CNPJ><email>ana@x.test</email></emit>')).toBe('<?xml version="1.0"?><emit><CNPJ>11222333000181</CNPJ><email>[e-mail omitido]</email></emit>');
@@ -52,6 +63,17 @@ describe("arquivo da pergunta", () => {
     expect(await textOf("razao.xlsx", formatted)).toBe("Aba: Razão\nConta;Valor");
   });
 
+  it("planilha pequena com um texto enorme repetido é recusada antes de encher a memória", async () => {
+    const book = new ExcelJS.Workbook();
+    const sheet = book.addWorksheet("A");
+    const text = "x".repeat(30_000);
+    for (let r = 1; r <= 5_000; r++) sheet.addRow(Array.from({ length: 20 }, () => text));
+    const data = Buffer.from(await book.xlsx.writeBuffer({ useSharedStrings: true } as never));
+    expect(data.length).toBeLessThan(ASSISTANT_SHEET_MAX_BYTES);
+    // Três bilhões de letras, se alguém juntasse.
+    await expect(read("bomba.xlsx", data)).rejects.toThrow(/conteúdo demais/);
+  }, 60_000);
+
   it("recusa com o motivo o que não dá para ler", async () => {
     for (const [name, data, reason] of [
       ["programa.exe", "MZ", /tipo de arquivo não serve/],
@@ -59,6 +81,8 @@ describe("arquivo da pergunta", () => {
       ["falso.pdf", "isto não é PDF", /corrompido/],
       ["foto.jpg", "ftypheic", /corrompido/],
       ["nota.xml", "<a>\0</a>", /corrompido/],
+      ["folha.csv", "a;b\n\0;1", /corrompido/],
+      ["vazia.csv", ";;\n;\n", /não tem texto/],
       ["planilha.xlsx", "PK", /planilha/],
       ["enorme.xlsx", "x".repeat(ASSISTANT_SHEET_MAX_BYTES + 1), /A planilha passa de 1,4 MB/],
       ["brancos.txt", " \n\t ", /não tem texto/],
