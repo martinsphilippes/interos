@@ -20,6 +20,14 @@ function decodeText(data: Buffer): string {
   }
 }
 
+/** A célula como a pessoa a digitaria. O número com decimais leva vírgula: 397.556 com ponto seria lido como milhar. */
+function cellText(v: ReturnType<typeof plainValue>): string {
+  if (v === null) return "";
+  if (v instanceof Date) return v.toISOString().slice(0, 10);
+  // 15 algarismos, como o Excel: sem o resto da conta (0.1 + 0.2).
+  return typeof v === "number" && !Number.isInteger(v) ? String(Number(v.toPrecision(15))).replace(".", ",") : String(v);
+}
+
 async function tablesOf(name: string, data: Buffer): Promise<string[][][]> {
   if (/\.(csv|txt)$/i.test(name)) return [parseCsv(decodeText(data)).slice(0, MAX_ROWS + 1)];
   assertSafeXlsx(data, "a planilha");
@@ -36,10 +44,7 @@ async function tablesOf(name: string, data: Buffer): Promise<string[][][]> {
       for (let r = 1; r <= Math.min(sheet.rowCount, MAX_ROWS + 1); r++) {
         const row = sheet.getRow(r);
         const cells: string[] = [];
-        for (let c = 1; c <= Math.min(sheet.columnCount, MAX_COLS); c++) {
-          const v = plainValue(row.getCell(c).value);
-          cells.push(v === null ? "" : v instanceof Date ? v.toISOString().slice(0, 10) : String(v));
-        }
+        for (let c = 1; c <= Math.min(sheet.columnCount, MAX_COLS); c++) cells.push(cellText(plainValue(row.getCell(c).value)));
         rows.push(cells);
       }
       return rows;

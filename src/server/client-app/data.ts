@@ -299,6 +299,8 @@ export const listTickets = cache(async (ctx: AppContext): Promise<AppTicketRow[]
 export interface AppTicketPage extends AppTicketRow {
   clientId: string;
   about?: { id: string; name: string };
+  /** A conta do comprovante, para quem vê as contas com o escritório. */
+  bill?: { id: string; title: string };
   messages: { id: string; mine: boolean; fromOffice: boolean; byName: string; at: string; text: string; files: { id: string; name: string; available: boolean }[] }[];
 }
 
@@ -307,7 +309,7 @@ export async function getTicket(ctx: AppContext, id: string): Promise<AppTicketP
   if (!t) return null;
   const today = dateKey(new Date());
   const ids = [...new Set([...t.messages.flatMap((m) => m.files?.map((f) => f.id) ?? []), ...(t.aboutFileId ? [t.aboutFileId] : [])])];
-  const files = await getManyByIds<DriveFile>(COLLECTIONS.partnerFiles, ids);
+  const [files, bill] = await Promise.all([getManyByIds<DriveFile>(COLLECTIONS.partnerFiles, ids), t.billId ? getBill(ctx, t.billId) : null]);
   // O que entrou na conversa se abre por ela, mesmo de uma pasta que a pessoa não acompanha; reservada, não: nem o nome.
   const inside = (f: DriveFile | undefined) => Boolean(f && f.status === "ativo" && f.inApp && f.clientId === t.clientId && !ctx.hidden.has(f.folder));
   const attached = ({ id, name }: { id: string; name: string }) => {
@@ -326,6 +328,7 @@ export async function getTicket(ctx: AppContext, id: string): Promise<AppTicketP
     unread: t.unread.cliente,
     dayText: dayText(t.lastMessageAt, today),
     about: about && inside(about) && seesDoc(ctx, about) ? { id: about.id, name: fileTitle(t.aboutFileName ?? "Documento") } : undefined,
+    bill: bill?.clientId === t.clientId ? { id: bill.id, title: bill.title } : undefined,
     messages: t.messages.map((m) => ({ id: m.id, mine: m.byId === ctx.person.id, fromOffice: m.side === "escritorio", byName: m.byName, at: m.at, text: m.text, files: (m.files ?? []).map(attached) })),
   };
 }

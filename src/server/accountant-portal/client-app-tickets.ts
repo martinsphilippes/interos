@@ -1,10 +1,12 @@
 /** Portal do Contador — AppInter: solicitações dos clientes, do lado do escritório (seção 8.5). */
 import { COLLECTIONS } from "@/domain/types";
+import { monthOf } from "@/domain/partners/bank-calendar";
 import { isOpenGuide } from "@/domain/partners/client-app";
 import { stillOpenFor, ticketView, ticketHolder, TICKET_VIEWS, type ClientAccess, type TicketView } from "@/domain/partners/client-app-office";
 import { sortTickets, type AppTicket, type TicketKind } from "@/domain/partners/client-app-tickets";
 import type { OfficeDepartment } from "@/domain/partners/office-clients";
 import type { DriveFile } from "@/domain/partners/office-drive";
+import { entryText, entryTitle, isLate, isTold, type FinanceEntry } from "@/domain/partners/office-finance";
 import type { OfficeTask, OfficeTaskStatus } from "@/domain/partners/office-tasks";
 import type { AppHome } from "./client-app";
 import { fieldsOwn, getManyOwn, getOwn, type PortalScope } from "./scope";
@@ -96,19 +98,38 @@ export interface TicketDetail extends TicketRow {
   /** `guide`: é uma guia que continua no app sem pagar; a resposta pode trocá-la pela nova, guardada no mesmo lugar. */
   about?: { id: string; name: string; available: boolean; guide?: { dueDate: string; folder: string; competence: string | null } };
   task?: { id: string; title: string; status: OfficeTaskStatus; dueMonth: string };
+  /** A conta do comprovante: só para quem vê o financeiro. */
+  bill?: TicketBill;
   closedAt?: string;
   closedByName?: string;
   messages: { id: string; fromOffice: boolean; byName: string; at: string; text: string; files: { id: string; name: string; available: boolean }[] }[];
 }
 
-/** A conversa inteira. null = não existe (ou é de outro escritório). */
-export async function getOfficeTicket(scope: PortalScope, home: AppHome, id: string): Promise<TicketDetail | null> {
+export interface TicketBill {
+  title: string;
+  amount: number;
+  /** "Pagamento avisado. Confira no extrato.", "Vence em 3 dias", "Recebido em 09/01/2027". */
+  stateText: string;
+  /** Filtro do Movimento em que ela aparece: situação e mês. */
+  situation: "avisado" | "vencido" | "aberto" | "pago" | "cancelado";
+  month: string;
+}
+function billOf(e: FinanceEntry, today: string): TicketBill {
+  const situation = !e.open ? (e.status === "pago" ? "pago" : "cancelado") : isTold(e) ? "avisado" : isLate(e, today) ? "vencido" : "aberto";
+  // O atrasado e o avisado, de qualquer mês, ficam à vista no mês corrente.
+  const month = situation === "avisado" || situation === "vencido" ? monthOf(today) : (e.paidMonth ?? e.dueMonth);
+  return { title: entryTitle(e), amount: e.paidAmount ?? e.amount, stateText: situation === "avisado" ? "Pagamento avisado. Confira no extrato." : entryText(e, today), situation, month };
+}
+
+/** A conversa inteira. null = não existe (ou é de outro escritório). `finance`: quem lê vê o financeiro do escritório. */
+export async function getOfficeTicket(scope: PortalScope, home: AppHome, id: string, finance = false): Promise<TicketDetail | null> {
   const t = await getOwn<AppTicket>(COLLECTIONS.partnerAppTickets, scope, id);
   if (!t) return null;
   const ids = [...new Set([...t.messages.flatMap((m) => m.files?.map((f) => f.id) ?? []), ...(t.aboutFileId ? [t.aboutFileId] : [])])];
-  const [found, task, people] = await Promise.all([
+  const [found, task, bill, people] = await Promise.all([
     getManyOwn<DriveFile>(COLLECTIONS.partnerFiles, scope, ids),
     t.taskId && scope.submodules.has("tarefas") ? getOwn<OfficeTask>(COLLECTIONS.partnerTasks, scope, t.taskId) : null,
+    t.billId && finance ? getOwn<FinanceEntry>(COLLECTIONS.partnerFinanceEntries, scope, t.billId) : null,
     activePeople(scope),
   ]);
   const usable = new Set(found.filter((f) => f.status === "ativo" && !home.hidden.includes(f.folder)).map((f) => f.id));
@@ -122,6 +143,7 @@ export async function getOfficeTicket(scope: PortalScope, home: AppHome, id: str
     assigneeId: t.assigneeId,
     about: t.aboutFileId ? { id: t.aboutFileId, name: nameOf(t.aboutFileId, t.aboutFileName ?? "Documento"), available: usable.has(t.aboutFileId), guide: guide && { dueDate: guide.app!.dueDate!, folder: guide.folder, competence: guide.competence } } : undefined,
     task: task ? { id: task.id, title: task.title, status: task.status, dueMonth: task.dueMonth } : undefined,
+    bill: bill ? billOf(bill, home.today) : undefined,
     closedAt: t.closedAt,
     closedByName: t.closedByName,
     messages: t.messages.map((m) => ({ id: m.id, fromOffice: m.side === "escritorio", byName: m.byName, at: m.at, text: m.text, files: (m.files ?? []).map((f) => ({ id: f.id, name: nameOf(f.id, f.name), available: usable.has(f.id) })) })),

@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { FileText } from "lucide-react";
+import { FileText, Wallet } from "lucide-react";
 import { appPath } from "@/domain/partners/client-app";
 import { TICKET_KIND_DEFS } from "@/domain/partners/client-app-tickets";
 import { requireAppPage } from "@/server/auth/app-session";
@@ -27,6 +27,11 @@ export default async function AppTicketPage({ params }: { params: Promise<{ offi
         {ticket.about ? (
           <Link href={appPath(office, `/documentos/${ticket.about.id}`)} className="inline-flex min-h-11 items-center gap-2 self-start text-base font-medium text-brand-fg">
             <FileText className="size-5" aria-hidden /> {ticket.about.name}
+          </Link>
+        ) : null}
+        {ticket.bill ? (
+          <Link href={appPath(office, `/pagamentos/${ticket.bill.id}`)} className="inline-flex min-h-11 items-center gap-2 self-start text-base font-medium text-brand-fg">
+            <Wallet className="size-5" aria-hidden /> {ticket.bill.title}
           </Link>
         ) : null}
       </div>

@@ -4,9 +4,10 @@
  * aviso do dia só para quem cuida do financeiro e o isolamento entre escritórios.
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { addMonths, monthOf } from "@/domain/partners/bank-calendar";
 import { create, getById, list, update } from "@/server/db";
 import { closeDocdb, docdb } from "@/server/docdb";
-import { COLLECTIONS, type DomainEvent } from "@/domain/types";
+import { COLLECTIONS, type Communication, type DomainEvent } from "@/domain/types";
 import { officeClientId, type OfficeClient } from "@/domain/partners/office-clients";
 import type { ChargeLink } from "@/domain/partners/office-charges";
 import { feeRuleId } from "@/domain/partners/office-fees";
@@ -56,6 +57,7 @@ afterAll(async () => {
   const like = `${RUN}%`;
   for (const table of ["partner_finance_entries", "partner_finance_rules", "partner_finance_settings", "partner_finance_links", "partner_notices", "partner_office_clients", "partner_memberships"]) await sql.unsafe(`delete from interos.${table} where data->>'officeId' like $1`, [like]);
   await sql`delete from interos.partner_users where id like ${`pu_${RUN}%`}`;
+  await sql`delete from interos.communications where data->>'entityId' like ${like}`;
   await sql`delete from interos.events where data->'payload'->>'officeId' like ${like}`;
   await sql`delete from interos.partner_offices where id like ${like}`;
   await closeDocdb();
@@ -115,19 +117,21 @@ describe("lançamentos e repetição", () => {
     expect(april.note).toBeUndefined();
   });
 
-  it("mudar de um previsto em diante não grava o previsto, e trocar o texto não alcança a dívida antiga", async () => {
+  it("mudar de um previsto em diante não grava o previsto, e o que vem antes dele fica como era", async () => {
     const now = day("2027-03-20");
     const april = await entry(slot("2027-04"));
     const before = (await entriesOf(A)).length;
     await changeFollowing(A, slot("2027-06"), { kind: "editar", fields: { ...fieldsOf(april), description: "Coworking", dueDate: "2027-06-05", amount: 1800, note: undefined } }, ACTOR, now);
     expect(await entriesOf(A)).toHaveLength(before);
-    expect(await entry(slot("2027-04"))).toMatchObject({ description: "Aluguel da sala nova", amount: 3000, touched: true });
+    expect(await entry(april.id)).toEqual(april);
     expect((await rulesOf(A))[0].terms.map((t) => [t.from, t.amount])).toEqual([["2026-12-01", 2500], ["2027-03-01", 3000], ["2027-06-01", 1800]]);
   });
 
   it("cancelar este e os próximos encerra a repetição; o que alguém anotou é cancelado com registro, o resto sai", async () => {
     const now = day("2027-05-03");
     expect(await syncOfficeFinance(A, now)).toMatchObject({ created: 2 });
+    // Maio nasceu depois de junho mudar de nome e de valor: continua com o que valia nele.
+    expect((await Promise.all(["2027-05", "2027-06"].map((key) => entry(slot(key))))).map((e) => [e.description, e.amount])).toEqual([["Aluguel da sala nova", 3000], ["Coworking", 1800]]);
     await changeEntries(A, [slot("2027-06")], { kind: "editar", fields: { ...fieldsOf(await entry(slot("2027-06"))), note: "Conferir multa" } }, ACTOR, now);
     expect(await changeFollowing(A, slot("2027-05"), { kind: "cancelar", reason: "Mudança" }, ACTOR, now)).toEqual({ created: 0, updated: 0, removed: 0 });
     expect(await entry(slot("2027-05"))).toMatchObject({ status: "cancelado", cancelReason: "Mudança" });
@@ -189,7 +193,7 @@ describe("honorários", () => {
   it("definir a carteira cria os vencimentos desde o mês escolhido, uma conta por cliente", async () => {
     // Um mundo à parte do aluguel dos testes acima, que já andou até agosto.
     await docdb.sql()`delete from interos.partner_finance_settings where id = ${A}`;
-    expect(await saveFees(A, "2026-12", [{ clientId: PADARIA, amount: 500, day: 10 }, { clientId: OFICINA, amount: 350.5 }, { clientId: MARIA, amount: 0 }], ACTOR, NOW)).toEqual({ clients: 2, created: 4, updated: 0, removed: 0 });
+    expect(await saveFees(A, "2026-12", [{ clientId: PADARIA, amount: 500, day: 10 }, { clientId: OFICINA, amount: 350.5 }, { clientId: MARIA, amount: 0 }], ACTOR, NOW)).toEqual({ clients: 2, created: 4, updated: 0, removed: 0, kept: 0 });
     expect(await fees(PADARIA)).toEqual([["Honorários de 11/2026", "2026-12-10", 500, "aberto"], ["Honorários de 12/2026", "2027-01-10", 500, "aberto"]]);
     // Repetir a mesma tabela não grava nada.
     expect(await saveFees(A, "2026-12", [{ clientId: PADARIA, amount: 500, day: 10 }], ACTOR, NOW)).toMatchObject({ clients: 0, updated: 0 });
@@ -198,9 +202,9 @@ describe("honorários", () => {
     expect(JSON.stringify(events)).not.toMatch(/Padaria|Oficina|500|350/);
   });
 
-  it("reajuste vale do mês em diante: o vencido fica, o que alguém combinou à parte também", async () => {
+  it("reajuste vale do mês em diante: o de antes fica, e o que alguém combinou à parte também, com aviso", async () => {
     await changeEntries(A, [`${feeRuleId(OFICINA)}__2027-01`], { kind: "editar", fields: { ...fieldsOf(await entry(`${feeRuleId(OFICINA)}__2027-01`)), amount: 300 } }, ACTOR, NOW);
-    expect(await saveFees(A, "2027-01", [{ clientId: PADARIA, amount: 550 }, { clientId: OFICINA, amount: 400 }], ACTOR, NOW)).toEqual({ clients: 2, created: 0, updated: 1, removed: 0 });
+    expect(await saveFees(A, "2027-01", [{ clientId: PADARIA, amount: 550 }, { clientId: OFICINA, amount: 400 }], ACTOR, NOW)).toEqual({ clients: 2, created: 0, updated: 1, removed: 0, kept: 1 });
     expect(await fees(PADARIA)).toEqual([["Honorários de 11/2026", "2026-12-10", 500, "aberto"], ["Honorários de 12/2026", "2027-01-10", 550, "aberto"]]);
     expect((await fees(OFICINA)).map((f) => f[2])).toEqual([350.5, 300]);
   });
@@ -245,6 +249,10 @@ describe("chave Pix, cobrança e aviso do cliente", () => {
     const notices = (await noticesOf(A)).filter((n) => n.kind === "pix_alterado");
     expect(notices.map((n) => n.partnerUserId).sort()).toEqual([ANA, EVA].sort());
     expect(JSON.stringify(notices)).not.toContain("45678912");
+    // O golpe comum troca também o e-mail do escritório: o aviso vai a cada pessoa que responde por ele.
+    const mails = (await list<Communication>(COLLECTIONS.communications, { where: [["entityId", "==", A]] })).filter((c) => c.channel === "email");
+    expect(mails.map((c) => c.address).sort()).toEqual([ANA, EVA].map((p) => `${p}@x.test`).sort());
+    expect(JSON.stringify(mails)).not.toContain("45678912");
     await expect(savePix(A, { ...PIX, key: "123" }, ACTOR, NOW)).rejects.toThrow(/CNPJ/);
     const events = await list<DomainEvent>(COLLECTIONS.events, { where: [["type", "==", "partner.finance_changed"], ["entityId", "==", A]] });
     expect(JSON.stringify(events)).not.toMatch(/45678912|Santos/);
@@ -350,5 +358,155 @@ describe("quem cuida do financeiro", () => {
     await changeEntries(A, (await entriesOf(A, [["open", "==", true]])).map((e) => e.id), { kind: "cancelar" }, ACTOR, NOW);
     await sweep(day("2026-12-29"));
     expect(await mine()).toEqual([]);
+  });
+});
+
+describe("o que já aconteceu fica como está quando a repetição muda", () => {
+  const ROOM: NewEntryInput = { kind: "receber", description: "Sala alugada", category: "outras_receitas", amount: 1000, dueDate: "2026-12-10", repeat: { frequency: "mensal" } };
+  let made = 0;
+  /** Um escritório para cada caso, com a Padaria e a Oficina. */
+  async function scene() {
+    const id = `${RUN}_c${++made}`;
+    await create<PartnerOffice>(COLLECTIONS.partnerOffices, { name: "Alfa", document: "45678912000155", kind: "contabil", status: "ativo", submodules: ["meus-clientes", "financeiro-escritorio"] }, id);
+    const [padaria, oficina] = [CNPJ, CNPJ2].map((d) => officeClientId(id, d));
+    for (const [client, document, tradeName] of [[padaria, CNPJ, "Padaria Sol"], [oficina, CNPJ2, "Oficina Lua"]]) await create<OfficeClient>(COLLECTIONS.partnerOfficeClients, { officeId: id, document, tradeName, status: "ativo", source: "manual", phone: "11987654321" }, client);
+    return {
+      id,
+      padaria,
+      oficina,
+      fee: (key: string, client = padaria) => `${feeRuleId(client)}__${key}`,
+      /** A geração de cada mês, até o fim. */
+      run: async (from: string, to: string) => {
+        for (let month = monthOf(from); month <= monthOf(to); month = addMonths(month, 1)) await syncOfficeFinance(id, day(month === monthOf(from) ? from : `${month}-02`));
+      },
+      fees: async (client = padaria) => (await entriesOf(id, [["ruleId", "==", feeRuleId(client)]])).map((e) => [e.dueDate, e.amount]),
+    };
+  }
+  const change = (id: string, e: FinanceEntry, over: Partial<ReturnType<typeof fieldsOf>>, now: string) => changeFollowing(id, e.id, { kind: "editar", fields: { ...fieldsOf(e), ...over } }, ACTOR, day(now));
+
+  it("13º recebido não some nem é cobrado de novo quando o mês dele muda, no mesmo ano ou para o seguinte", async () => {
+    // No último, a mudança vale desde o próprio mês em que ele foi pago.
+    for (const [month, savedOn, from] of [["2026-11", "2026-12-05", "2026-12"], ["2026-11", "2026-12-05", "2027-01"], ["2026-03", "2026-06-15", "2026-07"], ["2026-03", "2026-04-15", "2026-03"]]) {
+      const { id, padaria, fee, run, fees } = await scene();
+      await saveFees(id, month, [{ clientId: padaria, amount: 500, day: 10, thirteenth: Number(month.slice(5)) }], ACTOR, day(`${month}-01`));
+      await changeEntries(id, [fee("2026-13")], { kind: "baixar", on: `${month}-10` }, ACTOR, day(`${month}-10`));
+      const paid = await entry(fee("2026-13"));
+      expect(paid, month).toMatchObject({ status: "pago", dueDate: `${month}-10`, paidAmount: 500 });
+      await run(`${month}-11`, savedOn);
+      await saveFees(id, from, [{ clientId: padaria, thirteenth: 12 }], ACTOR, day(savedOn));
+      await run(addMonths(monthOf(savedOn), 1), "2027-11");
+      expect(await entry(fee("2026-13")), from).toEqual(paid);
+      expect(await entry(fee("2027-13")), from).toMatchObject({ status: "aberto", dueDate: "2027-12-10", description: "13º honorário de 2027" });
+      expect((await fees()).filter(([due]) => due === "2026-12-10"), from).toHaveLength(1);
+    }
+  });
+
+  it("13º combinado para o ano que vem não é cobrado neste, e o que sai em janeiro ainda deve o de dezembro", async () => {
+    const { id, padaria, oficina, fee, run, fees } = await scene();
+    await savePix(id, { kind: "cnpj", key: "45678912000155", name: "Alfa", city: "Fortaleza" }, ACTOR, day("2026-11-20"));
+    await saveFees(id, "2026-12", [{ clientId: padaria, amount: 500, day: 10 }, { clientId: oficina, amount: 800, day: 20, thirteenth: 12 }], ACTOR, day("2026-11-20"));
+    expect(await saveFees(id, "2027-01", [{ clientId: padaria, amount: 550, thirteenth: 12 }, { clientId: oficina, thirteenth: null }], ACTOR, day("2026-12-05"))).toEqual({ clients: 2, created: 2, updated: 0, removed: 0, kept: 0 });
+    await run("2026-12-06", "2026-12-06");
+    expect([await fees(), await fees(oficina)]).toEqual([[["2026-12-10", 500], ["2027-01-10", 550]], [["2026-12-20", 800], ["2026-12-20", 800], ["2027-01-20", 800]]]);
+    const { message } = await chargeClient({ id, name: "Alfa" }, padaria, ACTOR, "https://x.test", day("2026-12-16"));
+    expect(message).not.toMatch(/13º/);
+    expect((await openCharge(tokenOf(message), day("2026-12-16")))!.now.map((b) => b.amount)).toEqual([500]);
+    await run("2027-01-02", "2027-12-02");
+    expect([await entry(fee("2026-13")), (await entry(fee("2027-13"))).amount, await entry(fee("2027-13", oficina))]).toEqual([null, 550, null]);
+  });
+
+  it("desfazer a baixa devolve a conta a quem devia, mesmo que a repetição já seja de outro cliente", async () => {
+    const { id, padaria, oficina, run } = await scene();
+    await createEntries(id, { ...ROOM, clientId: padaria }, ACTOR, day("2026-12-01"));
+    const [dec, jan] = await entriesOf(id);
+    await changeEntries(id, [dec.id], { kind: "baixar", on: "2026-12-10" }, ACTOR, day("2026-12-10"));
+    await change(id, jan, { clientId: oficina, description: "Sala alugada à Oficina", amount: 1200 }, "2026-12-15");
+    await changeEntries(id, [dec.id], { kind: "reabrir" }, ACTOR, day("2026-12-28"));
+    await run("2026-12-29", "2027-02-02");
+    expect(await entry(dec.id)).toMatchObject({ status: "aberto", clientId: padaria, description: "Sala alugada", amount: 1000, dueDate: "2026-12-10" });
+    expect((await entriesOf(id)).slice(1).map((e) => [e.clientId, e.description, e.amount])).toEqual(Array(3).fill([oficina, "Sala alugada à Oficina", 1200]));
+  });
+
+  it("o que alguém reabriu a geração não desfaz: nem o que a repetição já não pede, nem o valor que mudou", async () => {
+    for (const kind of ["conta", "honorario"] as const) {
+      const { id, padaria, fee, run } = await scene();
+      if (kind === "conta") await createEntries(id, ROOM, ACTOR, day("2026-12-01"));
+      else await saveFees(id, "2026-12", [{ clientId: padaria, amount: 500, day: 10 }], ACTOR, day("2026-12-01"));
+      const [dec, jan] = await entriesOf(id);
+      await changeFollowing(id, jan.id, { kind: "cancelar", reason: "Entrega da sala" }, ACTOR, day("2026-12-15"));
+      await changeEntries(id, [jan.id], { kind: "reabrir" }, ACTOR, day("2026-12-16"));
+      await run("2026-12-17", "2027-02-02");
+      expect(await entry(jan.id), kind).toMatchObject({ status: "aberto", amount: jan.amount });
+      expect(await entriesOf(id), kind).toHaveLength(2);
+      if (kind === "conta") continue;
+      // Pagou 300 de 500; dos 200 que faltavam, 50 foram perdoados. Desfazer a baixa cobra 450, e não 500 de novo.
+      await changeEntries(id, [dec.id], { kind: "baixar", on: "2027-02-02", amount: 300, rest: "aberto" }, ACTOR, day("2027-02-02"));
+      const rest = await entry((await entry(fee("2026-12"))).restId!);
+      await changeEntries(id, [rest.id], { kind: "editar", fields: { ...fieldsOf(rest), amount: 150 } }, ACTOR, day("2027-02-03"));
+      await changeEntries(id, [dec.id], { kind: "reabrir" }, ACTOR, day("2027-02-04"));
+      await run("2027-02-05", "2027-03-02");
+      expect(await entry(dec.id)).toMatchObject({ status: "aberto", amount: 450 });
+    }
+  });
+
+  it("de um mês previsto em diante: os meses antes dele seguem como eram, mesmo os que ainda vão nascer", async () => {
+    const { id, padaria, oficina, run } = await scene();
+    await createEntries(id, { ...ROOM, clientId: padaria }, ACTOR, day("2026-12-01"));
+    const [dec] = await entriesOf(id);
+    const june = { ...dec, id: `${dec.ruleId}__2027-06`, dueDate: "2027-06-10" };
+    await change(id, june, { clientId: oficina, description: "Sala alugada à Oficina" }, "2026-12-15");
+    await run("2027-01-02", "2027-06-02");
+    const shown = (await entriesOf(id)).map((e) => [monthOf(e.dueDate), e.clientId === padaria ? "Padaria" : "Oficina", e.description]);
+    expect(shown).toEqual([...["2026-12", "2027-01", "2027-02", "2027-03", "2027-04", "2027-05"].map((m) => [m, "Padaria", "Sala alugada"]), ...["2027-06", "2027-07"].map((m) => [m, "Oficina", "Sala alugada à Oficina"])]);
+    // A Oficina saiu: sai o que ainda ia vencer dela, e a dívida da Padaria fica.
+    await setOfficeClientStatus(id, oficina, "inativo", ACTOR);
+    expect(await syncOfficeFinance(id, day("2027-06-03"), [oficina])).toEqual({ created: 0, updated: 0, removed: 2 });
+    expect((await entriesOf(id)).map((e) => e.clientId)).toEqual(Array(6).fill(padaria));
+  });
+
+  it("mudar só o dia, a forma ou o texto não apaga o reajuste já marcado", async () => {
+    const { id, padaria, oficina, fee, run, fees } = await scene();
+    await saveFees(id, "2026-12", [{ clientId: padaria, amount: 500, day: 10 }, { clientId: oficina, amount: 700, day: 10 }], ACTOR, day("2026-12-01"));
+    await saveFees(id, "2027-03", [{ clientId: padaria, amount: 600 }, { clientId: oficina, amount: 800 }], ACTOR, day("2026-12-02"));
+    await saveFees(id, "2027-01", [{ clientId: padaria, day: 15 }], ACTOR, day("2026-12-03"));
+    await change(id, await entry(fee("2027-01", oficina)), { method: "boleto" }, "2026-12-03");
+    await run("2027-01-04", "2027-02-02");
+    expect(await fees()).toEqual([["2026-12-10", 500], ["2027-01-15", 500], ["2027-02-15", 500], ["2027-03-15", 600]]);
+    expect((await entriesOf(id, [["ruleId", "==", feeRuleId(oficina)]])).map((e) => [e.amount, e.method])).toEqual([[700, undefined], [700, "boleto"], [700, "boleto"], [800, "boleto"]]);
+    // Também na conta que não é honorário, com o reajuste marcado a partir da previsão.
+    await createEntries(id, { ...RENT, dueDate: "2027-02-10" }, ACTOR, day("2027-02-03"));
+    const [feb, mar] = await entriesOf(id, [["category", "==", "aluguel"]]);
+    await change(id, { ...mar, id: `${feb.ruleId}__2027-04`, dueDate: "2027-04-10" }, { amount: 2700 }, "2027-02-04");
+    await change(id, mar, { description: "Aluguel da sala 12" }, "2027-02-05");
+    await run("2027-03-02", "2027-04-02");
+    expect((await entriesOf(id, [["category", "==", "aluguel"]])).map((e) => [e.description, e.amount])).toEqual([["Aluguel", 2500], ["Aluguel da sala 12", 2500], ["Aluguel da sala 12", 2700], ["Aluguel da sala 12", 2700]]);
+  });
+
+  it("reajuste no mês corrente não muda o que o cliente já recebeu para pagar, nem põe em atraso quem está em dia", async () => {
+    const { id, padaria, oficina, fee, run, fees } = await scene();
+    const now = "2026-12-08";
+    await savePix(id, { kind: "cnpj", key: "45678912000155", name: "Alfa", city: "Fortaleza" }, ACTOR, day("2026-12-01"));
+    await saveFees(id, "2026-12", [{ clientId: padaria, amount: 500, day: 4 }, { clientId: oficina, amount: 800, day: 10 }], ACTOR, day("2026-12-01"));
+    const { message } = await chargeClient({ id, name: "Alfa" }, padaria, ACTOR, "https://x.test", day(now));
+    expect(await saveFees(id, "2026-12", [{ clientId: padaria, amount: 550 }, { clientId: oficina, day: 5 }], ACTOR, day(now))).toEqual({ clients: 2, created: 0, updated: 1, removed: 0, kept: 2 });
+    await run("2026-12-09", "2027-01-02");
+    // A mensagem levou a atrasada e a que ainda ia vencer: as duas ficam com o valor que o cliente viu.
+    const seen = (await openCharge(tokenOf(message), day(now)))!;
+    expect([seen.now, seen.later].map((bills) => bills.map((b) => b.amount))).toEqual([[500], [500]]);
+    expect(await fees()).toEqual([["2026-12-04", 500], ["2027-01-04", 500], ["2027-02-04", 550]]);
+    expect(await fees(oficina)).toEqual([["2026-12-10", 800], ["2027-01-05", 800], ["2027-02-05", 800]]);
+    expect((await entry(fee("2026-12", oficina))).touched).toBeUndefined();
+  });
+
+  it("conta lançada no cliente errado: ao trocar, o aviso e a cobrança do outro não vão junto", async () => {
+    const { id, padaria, oficina } = await scene();
+    await createEntries(id, one({ dueDate: "2026-12-10", clientId: padaria }), ACTOR, day("2026-12-01"));
+    const [e] = await entriesOf(id);
+    await chargeClient({ id, name: "Alfa" }, padaria, ACTOR, "https://x.test", day("2026-12-10"));
+    await tellPayment(id, [padaria], [e.id], true, { id: "ap_x", name: "Joana" }, day("2026-12-10"));
+    await changeEntries(id, [e.id], { kind: "editar", fields: { ...fieldsOf(e), clientId: oficina } }, ACTOR, day("2026-12-11"));
+    const moved = await entry(e.id);
+    expect([moved.clientId, moved.told, moved.charged]).toEqual([oficina, undefined, undefined]);
+    await expect(chargeClient({ id, name: "Alfa" }, oficina, ACTOR, "https://x.test", day("2026-12-15"))).resolves.toMatchObject({ message: expect.stringContaining("900,00") });
   });
 });

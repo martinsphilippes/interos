@@ -53,7 +53,7 @@ import { hasApp } from "./client-app";
 import { fieldsOwn, getManyOwn, getOwn, inflation12m, listOwn, sumsOwn, type PortalScope } from "./scope";
 
 /** Resultados das ações, para as telas do portal (que só importam desta pasta). */
-export type { EntryOutcome, EntrySync } from "../partners/finance";
+export type { EntryOutcome, EntrySync, FeeSync } from "../partners/finance";
 
 const { partnerFinanceSettings: SETTINGS, partnerFinanceRules: RULES, partnerFinanceEntries: ENTRIES, partnerOfficeClients: CLIENTS } = COLLECTIONS;
 type Where = NonNullable<Parameters<typeof listOwn>[2]>;
@@ -76,6 +76,9 @@ const monthsBetween = (from: string, to: string): string[] => {
   while (out[out.length - 1] < to) out.push(addMonths(out[out.length - 1], 1));
   return out;
 };
+/** O 13º já lançado nos anos destes meses: é um por ano, e pode estar em outro mês se o dele mudou. */
+const thirteenths = async (scope: PortalScope, months: readonly string[]): Promise<string[]> =>
+  (await fieldsOwn<FinanceEntry, "competence">(ENTRIES, scope, [["competence", "in", [...new Set(months.map((m) => m.slice(0, 4)))]]], ["competence"])).map((e) => e.id);
 
 /**
  * O que entra na lista e nas contas do mês: o que vence nele, o que foi pago nele e, do mês corrente em diante, tudo o que
@@ -86,16 +89,17 @@ async function loadMonth(scope: PortalScope, settings: Pick<FinanceSettings, "th
   const forecast = forecastFrom(today, settings.through);
   // Muito à frente o caixa não é previsto: bastam as repetições do próprio mês.
   const begin = month <= addMonths(monthOf(today), FORECAST_MONTHS) ? forecast : [forecast, `${month}-01`].sort()[1];
-  const ahead = begin <= lastDayOf(month);
-  const [due, paid, open, slots, rules] = await Promise.all([
+  const ahead = begin <= lastDayOf(month) ? monthsBetween(monthOf(begin), month) : null;
+  const [due, paid, open, slots, yearly, rules] = await Promise.all([
     read([["dueMonth", "==", month]]),
     read([["paidMonth", "==", month]]),
     month >= monthOf(today) ? read([["open", "==", true]]) : [],
-    ahead ? read([["slotMonth", "in", monthsBetween(monthOf(begin), month)]]) : [],
+    ahead ? read([["slotMonth", "in", ahead]]) : [],
+    ahead ? thirteenths(scope, ahead) : [],
     ahead ? listOwn<FinanceRule>(RULES, scope) : [],
   ]);
   const saved = new Map<string, Listed>([...due, ...paid, ...open, ...slots].map((e) => [e.id, e]));
-  const projected = new Map(projectedEntries({ rules, activeClients, feeCompetence: settings.feeCompetence, known: new Set(saved.keys()) }, begin, lastDayOf(month)).map((e) => [e.id, e]));
+  const projected = new Map(projectedEntries({ rules, activeClients, feeCompetence: settings.feeCompetence, known: new Set([...saved.keys(), ...yearly]) }, begin, lastDayOf(month)).map((e) => [e.id, e]));
   return { entries: [...saved.values(), ...projected.values()], projected };
 }
 
@@ -259,7 +263,7 @@ export interface FeeBoard {
   today: string;
   rows: FeeRow[];
   totals: FeeTotals;
-  /** A partir de que mês a tela sugere mudar. */
+  /** A partir de que mês a tela sugere mudar: o primeiro em que nenhum honorário venceu ainda. */
   startMonth: string;
   /** IPCA dos últimos 12 meses, para sugerir o reajuste. */
   inflation: { pct: number; month: string } | null;
@@ -269,13 +273,14 @@ export async function getFeeBoard(scope: PortalScope, now: Date = new Date()): P
   const today = dateKey(now);
   const [settings, clients, rules, open, inflation] = await Promise.all([
     settingsOf(scope, today),
-    fieldsOwn<OfficeClient, "tradeName" | "document" | "phone" | "status">(CLIENTS, scope, [["status", "==", "ativo"]], ["tradeName", "document", "phone", "status"]),
+    fieldsOwn<OfficeClient, "tradeName" | "document" | "phone" | "status">(CLIENTS, scope, [], ["tradeName", "document", "phone", "status"]),
     listOwn<FinanceRule>(RULES, scope, [["fee", "==", true]]),
     fieldsOwn<FinanceEntry, "kind" | "clientId" | "amount" | "open" | "status" | "dueDate" | "charged" | "told">(ENTRIES, scope, [["open", "==", true], ["kind", "==", "receber"]], ["kind", "clientId", "amount", "open", "status", "dueDate", "charged", "told"]),
     inflation12m(),
   ]);
   const rows = feeRows(clients, rules, open, { today, feeDay: settings.feeDay }).sort((a, b) => a.name.localeCompare(b.name, "pt-BR"));
-  return { today, rows, totals: feeTotals(rows), startMonth: feeStartMonth(today, settings.feeDay), inflation, hasPix: Boolean(settings.pix) };
+  const days = rows.filter((r) => r.amount > 0).map((r) => r.day);
+  return { today, rows, totals: feeTotals(rows), startMonth: feeStartMonth(today, days.length ? Math.min(...days) : settings.feeDay), inflation, hasPix: Boolean(settings.pix) };
 }
 
 /** Clientes ativos, para achar o de cada linha da planilha de honorários. */
@@ -316,12 +321,14 @@ async function forecastOf(scope: PortalScope, months: readonly string[], today: 
   const last = months[months.length - 1];
   const begin = [forecastFrom(today, settings.through), `${months[0]}-01`].sort()[1];
   if (begin > lastDayOf(last)) return [];
-  const [rules, clients, slots] = await Promise.all([
+  const ahead = monthsBetween(monthOf(begin), last);
+  const [rules, clients, slots, yearly] = await Promise.all([
     listOwn<FinanceRule>(RULES, scope),
     fieldsOwn<OfficeClient, "status">(CLIENTS, scope, [["status", "==", "ativo"]], ["status"]),
-    fieldsOwn<FinanceEntry, "slotMonth">(ENTRIES, scope, [["slotMonth", "in", monthsBetween(monthOf(begin), last)]], ["slotMonth"]),
+    fieldsOwn<FinanceEntry, "slotMonth">(ENTRIES, scope, [["slotMonth", "in", ahead]], ["slotMonth"]),
+    thirteenths(scope, ahead),
   ]);
-  return projectedEntries({ rules, activeClients: new Set(clients.map((c) => c.id)), feeCompetence: settings.feeCompetence, known: new Set(slots.map((e) => e.id)) }, begin, lastDayOf(last));
+  return projectedEntries({ rules, activeClients: new Set(clients.map((c) => c.id)), feeCompetence: settings.feeCompetence, known: new Set([...slots.map((e) => e.id), ...yearly]) }, begin, lastDayOf(last));
 }
 
 // ---------------------------------------------------------------------------

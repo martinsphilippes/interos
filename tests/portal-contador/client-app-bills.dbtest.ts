@@ -28,12 +28,13 @@ vi.mock("next/server", async (original) => ({ ...(await original<typeof import("
 
 import BillScreen from "@/app/(cliente)/app/[office]/(dentro)/pagamentos/[id]/page";
 import BillsScreen from "@/app/(cliente)/app/[office]/(dentro)/pagamentos/page";
+import TicketScreen from "@/app/(cliente)/app/[office]/(dentro)/solicitacoes/[id]/page";
 import NewTicketScreen from "@/app/(cliente)/app/[office]/(dentro)/solicitacoes/nova/page";
 import ChargeScreen, { generateMetadata } from "@/app/cobranca/[token]/page";
 import { getById, list, update } from "@/server/db";
 import { COLLECTIONS } from "@/domain/types";
 import type { AppPerson } from "@/domain/partners/client-app";
-import type { AppTicket } from "@/domain/partners/client-app-tickets";
+import { RECEIPT_TEXT, type AppTicket } from "@/domain/partners/client-app-tickets";
 import type { FinanceEntry, NewEntryInput } from "@/domain/partners/office-finance";
 import { parsePayCode } from "@/domain/partners/pay-code";
 import type { PartnerOffice } from "@/domain/partners/types";
@@ -174,21 +175,35 @@ describe("contas no app do cliente", () => {
     await enter(w, await joana(w));
     const screen = (conta: string) => html(NewTicketScreen({ params: Promise.resolve({ office: w.slug }), searchParams: Promise.resolve({ tipo: "pagamento", conta, sobre: undefined }) }));
     const page = await screen(w.bills.atrasada);
-    for (const text of ["Mandar o comprovante", "Abertura de filial · Padaria Central", "Comprovante de pagamento: Abertura de filial, R$ 900,40.", "Anexar"]) expect(page, text).toContain(text);
+    for (const text of ["Mandar o comprovante", "Abertura de filial · Padaria Central", `>${RECEIPT_TEXT}</textarea>`, "Anexar"]) expect(page, text).toContain(text);
     expect(page).not.toMatch(/Oficina|O que você precisa/);
     // Conta de outra empresa: a tela abre em branco, como qualquer solicitação.
     const blank = await screen(w.bills.clinica);
     expect(blank).toContain("Nova solicitação");
     expect(blank).not.toMatch(/clínica|123/);
-    const send = (billId: string) => openTicketAction(w.slug, { clientId: w.padaria, kind: "pagamento", billId, text: `Comprovante: ${billId}`, fileIds: [] });
-    expect((await send(w.bills.atrasada)).ok).toBe(true);
-    expect(await list<AppTicket>(COLLECTIONS.partnerAppTickets, { where: [["officeId", "==", w.id]] })).toMatchObject([{ department: "financeiro", clientId: w.padaria }]);
+    const send = async (billId: string) => {
+      const sent = await openTicketAction(w.slug, { clientId: w.padaria, kind: "pagamento", billId, text: RECEIPT_TEXT, fileIds: [] });
+      if (!sent.ok) throw new Error(sent.error);
+      return (await getById<AppTicket>(COLLECTIONS.partnerAppTickets, sent.data.id))!;
+    };
+    const ticket = await send(w.bills.atrasada);
+    // Quem cuida das solicitações nem sempre vê o financeiro: a conta vai à parte, e nem o assunto diz qual é ou quanto.
+    expect(ticket).toMatchObject({ department: "financeiro", clientId: w.padaria, subject: "Comprovante de pagamento", billId: w.bills.atrasada });
+    expect(JSON.stringify([ticket.subject, ticket.messages])).not.toMatch(/filial|900/);
     expect((await entry(w.bills.atrasada)).told).toMatchObject({ byName: "Joana Prado" });
-    // Já com baixa, de outra empresa da pessoa ou de quem não é dela: a conversa abre, e a conta não muda.
-    for (const id of [w.bills.paga, w.bills.oficina, w.bills.clinica, "nao-existe"]) {
-      expect((await send(id)).ok, id).toBe(true);
+    const thread = () => html(TicketScreen({ params: Promise.resolve({ office: w.slug, id: ticket.id }) }));
+    expect(await thread()).toMatch(new RegExp(`/pagamentos/${w.bills.atrasada}"[^>]*>.*Abertura de filial`));
+    // Já com baixa: a conversa leva a conta, que não muda.
+    expect((await send(w.bills.paga)).billId).toBe(w.bills.paga);
+    expect((await entry(w.bills.paga)).told).toBeUndefined();
+    // De outra empresa da pessoa ou de quem não é dela: a conversa abre sem conta nenhuma.
+    for (const id of [w.bills.oficina, w.bills.clinica, "nao-existe"]) {
+      expect((await send(id)).billId, id).toBeUndefined();
       expect((await getById<FinanceEntry>(COLLECTIONS.partnerFinanceEntries, id))?.told, id).toBeUndefined();
     }
+    // Quem deixa de ver as contas continua com a conversa, sem a conta.
+    await saveFinancePreferences(w.id, { feeCompetence: "anterior", feeDay: 10, inApp: false }, w.ana, NOW);
+    expect(await thread()).not.toMatch(/filial/);
   });
 
   it("sem a pasta Financeiro, com as contas fora do app ou sem o módulo, nada aparece nem se avisa", async () => {

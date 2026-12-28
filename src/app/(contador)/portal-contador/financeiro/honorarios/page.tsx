@@ -23,6 +23,7 @@ export default async function PortalContadorHonorarios() {
   const ctx = await requirePortalScreen("contador.financeiro");
   const { rows, totals, today, startMonth, inflation, hasPix } = await getFeeBoard(scopeOf(ctx));
   const canClients = canPortal(ctx, "contador.meus-clientes.ver");
+  const active = rows.filter((r) => !r.inactive).length;
   return (
     <PageContainer>
       <PageHeader title="Honorários" description="Quanto cada cliente paga ao escritório por mês. A conta de cada mês entra sozinha no Movimento." />
@@ -30,7 +31,7 @@ export default async function PortalContadorHonorarios() {
       {rows.length ? (
         <>
           <KpiStrip columns={3}>
-            <StatCard compact label="Honorários por mês" value={formatCurrency(totals.monthly)} icon={<HandCoins />} tone="success" hint={`${formatNumber(totals.clients)} de ${rows.length === 1 ? "1 cliente" : `${formatNumber(rows.length)} clientes`}`} />
+            <StatCard compact label="Honorários por mês" value={formatCurrency(totals.monthly)} icon={<HandCoins />} tone="success" hint={`${formatNumber(totals.clients)} de ${active === 1 ? "1 cliente" : `${formatNumber(active)} clientes`}`} />
             <StatCard compact label="Honorário médio" value={formatCurrency(totals.average)} icon={<Scale />} tone="info" />
             <StatCard
               compact

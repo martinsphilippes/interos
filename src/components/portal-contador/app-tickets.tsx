@@ -3,7 +3,7 @@
 import * as React from "react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { CheckCheck, CircleUserRound, ListPlus, ListTodo, MessageCirclePlus, Paperclip, RotateCcw, SendHorizontal, X } from "lucide-react";
+import { CheckCheck, CircleUserRound, ListPlus, ListTodo, MessageCirclePlus, Paperclip, RotateCcw, SendHorizontal, Wallet, X } from "lucide-react";
 import { addBusinessDays, monthOf } from "@/domain/partners/bank-calendar";
 import { payDueText } from "@/domain/partners/client-app";
 import { INACTIVE_CLIENT, isReachable, ticketStatus } from "@/domain/partners/client-app-office";
@@ -14,7 +14,7 @@ import { TASK_STATUS_LABELS } from "@/domain/partners/office-tasks";
 import type { AppClientOption } from "@/server/accountant-portal/client-app";
 import type { TicketDetail, TicketRow } from "@/server/accountant-portal/client-app-tickets";
 import type { TaskPerson } from "@/server/accountant-portal/tasks";
-import { formatDateTime } from "@/lib/format";
+import { formatCurrency, formatDateTime } from "@/lib/format";
 import { FileDropZone, useLeaveGuard } from "@/components/files/file-drop-zone";
 import { TransferError } from "@/components/files/stored-file-transfer";
 import { Avatar } from "@/components/ui/avatar";
@@ -38,6 +38,7 @@ import { appHref } from "./app-path";
 import { GuideFields, NO_GUIDE, guideInfo, isReadable, readGuideDraft, readGuideDrafts, type GuideDraft } from "./app-publish";
 import { ClientSelect } from "./client-select";
 import { fileHref, pickedFile, sendDriveFile, type FilePlace } from "./drive-file";
+import { FINANCE_PATH } from "./finance-views";
 import { useRun, type PortalAction } from "./use-run";
 
 export interface TicketActions {
@@ -333,6 +334,17 @@ function TicketThread({ officeId, today, ticket, people, actions, onClose }: { o
             <p className="text-sm text-muted sm:col-span-2">
               Sobre: {ticket.about.available ? <FileLink id={ticket.about.id} name={ticket.about.name} /> : `${ticket.about.name} (não está mais disponível)`}
             </p>
+          ) : null}
+          {ticket.bill ? (
+            <Link href={`${FINANCE_PATH}?situacao=${ticket.bill.situation}&mes=${ticket.bill.month}&cliente=${encodeURIComponent(ticket.clientId)}`} className="flex min-h-11 items-center gap-2 rounded-lg border border-border px-3 py-2 text-sm hover:border-border-strong sm:col-span-2">
+              <Wallet className="size-4 shrink-0 text-muted" aria-hidden />
+              <span className="min-w-0 flex-1">
+                <span className="block text-foreground">
+                  {ticket.bill.title}, <b className="tabular-nums">{formatCurrency(ticket.bill.amount)}</b>
+                </span>
+                <span className="block text-xs text-muted">{ticket.bill.stateText}</span>
+              </span>
+            </Link>
           ) : null}
           {ticket.task ? (
             <Link href={`/portal-contador/tarefas?cliente=${encodeURIComponent(ticket.clientId)}&mes=${ticket.task.dueMonth}&quem=todos`} className="flex min-h-11 items-center gap-2 rounded-lg border border-border px-3 py-2 text-sm text-foreground hover:border-border-strong sm:col-span-2">

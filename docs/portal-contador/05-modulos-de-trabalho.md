@@ -383,24 +383,32 @@ de novo pelo código. Quem não liga os avisos recebe por e-mail.
      Planilha do que está na tela.
    - **Honorários** (`/honorarios`): valor, dia e 13º de todos os clientes numa grade só; reajuste em %, com o IPCA de 12
      meses como sugestão e arredondamento; importação da planilha que o escritório já usa, com revisão; quem está sem
-     reajuste há um ano e quem deve, com o botão certo ao lado: **Cobrar** ou, para quem já avisou que pagou, **Conferir**.
+     reajuste há um ano e quem deve, mesmo que já tenha saído da carteira, com o botão certo ao lado: **Cobrar** ou, para
+     quem já avisou que pagou, **Conferir**.
    - **Resultado** (`/resultado`): receitas, despesas, lucro e margem de 12 meses, por mês e por categoria, pelo que entrou e
      saiu ou pelo vencimento, com a previsão dos próximos 12.
    - **Cobrar**: mensagem do WhatsApp já escrita, com o que passou do prazo e um link sem senha para a página de pagamento
      (`/cobranca/<código>`): valor, Pix copia e cola e QR Code.
    - **No app do cliente** (AppInter): Pagamentos, com o que cada empresa dele deve, o Pix, "Já paguei" e o envio do
-     comprovante, que chega como solicitação ao financeiro do escritório e já vale como aviso de pagamento.
+     comprovante, que chega como solicitação ao financeiro do escritório e já vale como aviso de pagamento. A mensagem não
+     diz de que conta é nem quanto: isso só aparece, na conversa, a quem vê o financeiro.
    - **Ajustes** (`/ajustes`): chave Pix, com um Pix de um centavo para conferir quem recebe; saldo; mês a que o honorário se
      refere e dia do vencimento; mostrar ou não as contas no app.
 4. **Regras.**
    - **Previsto e realizado são separados.** O previsto é o valor, no vencimento; o realizado, o que entrou ou saiu, no dia da
      baixa. O saldo só soma o realizado. Aporte, empréstimo e distribuição de lucros mexem no caixa, não no lucro.
    - Só entra aqui o dinheiro do escritório: nada de cliente, nem a comissão da Intercert, que tem tela própria.
-   - O que se repete é gravado até o fim do mês seguinte; dali em diante é previsão, calculada na hora e com as mesmas ações.
-     O que alguém mudou, cobrou ou anotou não muda nem some sozinho.
-   - Alterar pergunta "só este" ou "este e os próximos". Reajuste vale de um mês em diante e não toca no que já foi pago nem
-     no que já venceu.
-   - Um honorário por cliente. Inativar o cliente para os próximos; o que já venceu continua devido.
+   - O que se repete é gravado até o fim do mês seguinte; dali em diante é previsão, calculada na hora e com as mesmas
+     ações. O que alguém mudou, cobrou ou anotou não muda nem some sozinho, nem o que foi reaberto depois que a repetição
+     mudou.
+   - **Tudo o que muda numa repetição tem data.** Alterar pergunta "só este" ou "este e os próximos", e valor, dia, 13º,
+     texto e cliente valem de um mês em diante: o que veio antes fica como era, mesmo que a baixa seja desfeita depois.
+     Mudar uma coisa não desmarca outra: trocar o dia não apaga o reajuste já marcado.
+   - Reajuste não toca no que já foi pago, nem no que o cliente já recebeu para pagar. A tela sugere o primeiro mês em que
+     nenhum honorário venceu; escolher um anterior muda também o que está em aberto desde ele, com aviso antes e a conta
+     do que ficou de fora depois. O vencimento nunca volta para o passado: ninguém fica em atraso por uma mudança de dia.
+   - Um honorário por cliente e um 13º por ano, mesmo que o mês dele mude. Inativar o cliente para os próximos; o que já
+     venceu continua devido e à vista.
    - Não há exclusão: cancela-se, com motivo, e o lançamento guarda quem fez o quê.
    - Baixa a menos pergunta se o que falta continua em aberto ou não é devido.
    - Vencimento em fim de semana ou feriado vale até o dia útil seguinte: na tela, na mensagem, no link e no app.
@@ -408,13 +416,15 @@ de novo pelo código. Quem não liga os avisos recebe por e-mail.
    - **"Já paguei" não dá baixa.** A conta sai da cobrança e vai para "Pagamento avisado" até alguém conferir no banco; se o
      dinheiro não está lá, "Não achei" devolve a conta ao cliente, dizendo por quê.
    - O Pix vai direto do cliente para a chave do escritório. A Intercert não recebe, não segura e não confirma pagamento.
-5. **Casos especiais.** Dia 31 em mês curto; centavo que sobra nas parcelas (vai na última); conta que já vinha se repetindo
-   (até 12 meses para trás); módulo religado meses depois (retoma do mês passado, sem despejar o atraso todo); baixa em parte
-   desfeita (o restante volta para dentro); duas pessoas ou a varredura ao mesmo tempo (uma mudança por vez em cada
-   escritório); número que serve de CPF e de celular na chave Pix (a tela pergunta); escritório sem chave Pix (a mensagem sai
-   sem link, e a tela avisa); cliente sem telefone (o WhatsApp abre para escolher a conversa); cliente que abre a mensagem um
-   mês depois (o link mostra a situação do dia); duas empresas da mesma pessoa no app (cada uma paga a sua); link vencido, de
-   escritório suspenso ou inventado (a mesma resposta, sem dizer qual).
+5. **Casos especiais.** Dia 31 em mês curto; centavo que sobra nas parcelas (vai na última); conta que já vinha se
+   repetindo (até 12 meses para trás); módulo religado meses depois (retoma do mês passado, sem despejar o atraso todo);
+   baixa em parte desfeita (o restante volta para dentro, com o valor que tiver); conta lançada no cliente errado (o "já
+   paguei" e a cobrança não vão para o outro); valor calculado por fórmula no Excel (entra arredondado em centavos); duas
+   pessoas ou a varredura ao mesmo tempo (uma mudança por vez em cada escritório); número que serve de CPF e de celular na
+   chave Pix (a tela pergunta); escritório sem chave Pix (a mensagem sai sem link, e a tela avisa); cliente sem telefone
+   (o WhatsApp abre para escolher a conversa); cliente que abre a mensagem um mês depois (o link mostra a situação do
+   dia); duas empresas da mesma pessoa no app (cada uma paga a sua); link vencido, de escritório suspenso ou inventado (a
+   mesma resposta, sem dizer qual).
 6. **Fluxo.** Ajustes (chave Pix e saldo) → Honorários, na grade ou pela planilha → todo mês os lançamentos aparecem sozinhos
    → baixa em lote pelo extrato → Cobrar quem atrasou → Resultado.
 7. **Papéis.** O responsável faz tudo. O operador não vê o módulo, a menos que o responsável o libere, pessoa por pessoa, em
@@ -435,7 +445,8 @@ de novo pelo código. Quem não liga os avisos recebe por e-mail.
     um ano, lucro, margem e saldo previsto.
 14. **Auditoria.** Cada lançamento guarda as 40 últimas mudanças, com autor e hora. A Intercert vê só
     `partner.finance_changed` (honorários, saldo, ajustes e chave Pix), com autor e quantidade. Trocar ou retirar a chave
-    avisa todos os responsáveis, no sino e por e-mail.
+    avisa cada responsável, no sino e no próprio e-mail, além do e-mail do escritório: quem tomasse conta de um dos
+    endereços não esconderia a troca dos outros.
 15. **Segurança.** O escritório vem sempre da sessão, e toda leitura leva o filtro dele. O link é um segredo de 256 bits, vale
     60 dias e só mostra: não grava nada, não é indexado nem guardado em cache, e a prévia do WhatsApp não leva cliente nem
     valor. Dele, o banco guarda só a impressão digital. A observação interna e o histórico nunca saem para o cliente. A chave

@@ -22,6 +22,7 @@ import SettingsScreen from "@/app/(contador)/portal-contador/financeiro/ajustes/
 import { GET as SHEET } from "@/app/api/portal-contador/financeiro/route";
 import type { ActionResult } from "@/domain/types";
 import { addMonths } from "@/domain/partners/bank-calendar";
+import { feeAt } from "@/domain/partners/office-fees";
 import { resultPeriods } from "@/domain/partners/office-finance";
 import type { PartnerRole } from "@/domain/partners/types";
 import { getFeeBoard, getFinanceBoard, getFinanceConfig, getFinanceResult, getFinanceSummary, listFinanceEntries, type FinanceQuery } from "@/server/accountant-portal/finance";
@@ -173,9 +174,43 @@ describe("resumo, honorários, resultado e ajustes", () => {
   it("honorários: carteira ativa, valor de cada mês, atraso e o mês sugerido", async () => {
     const w = await busy();
     const b = await getFeeBoard(scope(w), NOW);
-    expect(b.rows.map((r) => [r.name, r.amount, r.day, r.thirteenth, r.late.total])).toEqual([["Clínica Vida", 0, 10, undefined, 0], ["Oficina Boa Vista", 350.5, 20, 12, 0], ["Padaria Central", 500, 5, undefined, 500]]);
+    expect(b.rows.map((r) => [r.name, r.amount, r.day, feeAt(r, "2026-12").thirteenth, r.late.total])).toEqual([["Clínica Vida", 0, 10, undefined, 0], ["Oficina Boa Vista", 350.5, 20, 12, 0], ["Padaria Central", 500, 5, undefined, 500]]);
     expect(b.totals).toEqual({ monthly: 850.5, clients: 2, average: 425.25, late: { clients: 1, total: 500 } });
-    expect(b).toMatchObject({ startMonth: "2027-01", hasPix: false });
+    expect(b.hasPix).toBe(false);
+    // A Padaria vence no dia 5: depois dele, mudar dezembro mexeria no que ela já deve.
+    const start = async (now: string) => (await getFeeBoard(scope(w), new Date(`${now}T12:00:00Z`))).startMonth;
+    expect([await start("2026-12-04"), await start("2026-12-07")]).toEqual(["2026-12", "2027-01"]);
+  });
+
+  it("13º já recebido: mudar o mês dele não o traz de volta na previsão nem no resultado do ano", async () => {
+    const w = await world({ app: false, submodules: SUBMODULES.slice(1) });
+    const jan = new Date("2027-01-12T12:00:00Z");
+    vi.setSystemTime(jan);
+    signIn(w, w.ana);
+    const save = (data: object) => ok(actions.saveFeesAction({ officeId: w.id, from: "2027-01", changes: [{ clientId: w.padaria, ...data }] }));
+    await save({ amount: 500, day: 10, thirteenth: 1 });
+    const paid = (await board(w, { month: "2027-01", q: "13º" }, jan)).rows;
+    await ok(actions.changeEntriesAction({ officeId: w.id, ids: paid.map((r) => r.id), change: { kind: "baixar", on: "2027-01-12" } }));
+    await save({ thirteenth: 11 });
+    expect((await board(w, { month: "2027-11" }, jan)).rows.map((r) => r.description)).toEqual(["Honorários de 10/2027"]);
+    expect((await board(w, { month: "2028-11" }, jan)).rows.map((r) => r.description)).toEqual(["Honorários de 10/2028", "13º honorário de 2028"]);
+    const { summary } = await getFinanceResult(scope(w), resultPeriods("2027-01-12")[1], "vencimento", jan);
+    expect([paid.length, summary.income]).toEqual([1, 12 * 500 + 500]);
+  });
+
+  it("honorários: quem saiu devendo continua à vista até pagar, com o mesmo atraso das outras telas", async () => {
+    const w = await busy();
+    await setOfficeClientStatus(w.id, w.padaria, "inativo", w.ana);
+    const b = await getFeeBoard(scope(w), NOW);
+    expect(b.rows.map((r) => [r.name, r.inactive, r.amount, r.late.total])).toEqual([["Clínica Vida", undefined, 0, 0], ["Oficina Boa Vista", undefined, 350.5, 0], ["Padaria Central", true, 0, 500]]);
+    expect(b.totals).toEqual({ monthly: 350.5, clients: 1, average: 350.5, late: { clients: 1, total: 500 } });
+    // Só a Oficina ainda paga honorário, no dia 20.
+    expect(b.startMonth).toBe("2026-12");
+    expect((await getFinanceSummary(scope(w), NOW)).owing).toEqual(b.totals.late);
+    const late = await board(w, { situation: "vencido" });
+    expect([late.total, late.sums.receber]).toEqual([1, 500]);
+    await ok(actions.changeEntriesAction({ officeId: w.id, ids: [late.rows[0].id], change: { kind: "baixar", on: TODAY } }));
+    expect((await getFeeBoard(scope(w), NOW)).rows.map((r) => r.name)).toEqual(["Clínica Vida", "Oficina Boa Vista"]);
   });
 
   it("a planilha de honorários acha o cliente pelo documento e só preenche: não grava", async () => {
