@@ -231,6 +231,8 @@ export function chatTitle(question: string): string {
 
 /** Um pedido só: a hospedagem aceita até ~4,5 MB. */
 export const ASSISTANT_FILE_MAX_BYTES = 4 * 1024 * 1024;
+/** A planilha é compactada: aberta, fica muitas vezes maior. O mesmo limite da importação de clientes. */
+export const ASSISTANT_SHEET_MAX_BYTES = 1_500_000;
 /** Texto de planilha, XML e TXT que cabe numa pergunta (perto de 40 mil "tokens"). */
 export const ASSISTANT_FILE_MAX_TEXT = 120_000;
 
@@ -243,8 +245,10 @@ export const assistantFileKind = (name: string): AssistantFileKind | null => FIL
 
 /** Por que o arquivo não serve; null = serve. */
 export function assistantFileProblem(file: { name: string; size: number }): string | null {
-  if (!assistantFileKind(file.name)) return "Este tipo de arquivo não serve. Envie PDF, imagem, XML, planilha (.xlsx ou .csv) ou texto.";
+  const kind = assistantFileKind(file.name);
+  if (!kind) return "Este tipo de arquivo não serve. Envie PDF, imagem, XML, planilha (.xlsx ou .csv) ou texto.";
   if (!file.size) return "O arquivo está vazio.";
+  if (kind === "planilha" && file.size > ASSISTANT_SHEET_MAX_BYTES) return `A planilha passa de ${formatBytes(ASSISTANT_SHEET_MAX_BYTES)}, o limite por pergunta. Envie só a aba da dúvida.`;
   if (file.size > ASSISTANT_FILE_MAX_BYTES) return `O arquivo passa de ${formatBytes(ASSISTANT_FILE_MAX_BYTES)}, o limite por pergunta. Envie só as páginas da dúvida.`;
   return null;
 }

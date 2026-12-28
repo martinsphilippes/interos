@@ -15,13 +15,14 @@ function imageType(data: Buffer): "image/png" | "image/jpeg" | "image/webp" | nu
   return starts(data, "RIFF") && starts(data, "WEBP", 8) ? "image/webp" : null;
 }
 
+const tooMuch = () => new BusinessError("O arquivo tem conteúdo demais para uma pergunta. Mande só as linhas da dúvida.");
 const broken = () => new BusinessError("O arquivo está corrompido ou não é do tipo que o nome diz. Abra e salve de novo, ou mande em PDF.");
 
 function textContent(raw: string): QuestionContent {
   // Planilha, XML e texto costumam trazer CPF, e-mail e telefone que não mudam a resposta.
   const { text } = hidePersonalData(raw.trim());
   if (!text) throw new BusinessError("O arquivo não tem texto para ler.");
-  if (text.length > ASSISTANT_FILE_MAX_TEXT) throw new BusinessError("O arquivo tem conteúdo demais para uma pergunta. Mande só as linhas da dúvida.");
+  if (text.length > ASSISTANT_FILE_MAX_TEXT) throw tooMuch();
   return { kind: "texto", text };
 }
 
@@ -44,6 +45,8 @@ async function contentOf(name: string, data: Buffer): Promise<QuestionContent> {
     }
     case "planilha": {
       const sheets = await sheetsOf(name, data);
+      // Ler só um pedaço daria uma conta errada, sem ninguém saber por quê.
+      if (sheets.some((s) => s.cut)) throw tooMuch();
       return textContent(sheets.map((s) => [`Aba: ${s.title}`, ...s.rows.map((r) => r.join(";").replace(/;+$/, "")).filter(Boolean)].join("\n")).join("\n\n"));
     }
     default:

@@ -28,9 +28,20 @@ function cellText(v: ReturnType<typeof plainValue>): string {
   return typeof v === "number" && !Number.isInteger(v) ? String(Number(v.toPrecision(15))).replace(".", ",") : String(v);
 }
 
-/** Abas visíveis, com o nome (o .csv é uma só, sem nome). */
-export async function sheetsOf(name: string, data: Buffer): Promise<{ title: string; rows: string[][] }[]> {
-  if (/\.(csv|txt)$/i.test(name)) return [{ title: "", rows: parseCsv(decodeText(data)).slice(0, MAX_ROWS + 1) }];
+export interface SheetText {
+  /** O .csv é uma aba só, sem nome. */
+  title: string;
+  rows: string[][];
+  /** Tem conteúdo além do que foi lido. */
+  cut: boolean;
+}
+
+/** Abas visíveis, com o nome. */
+export async function sheetsOf(name: string, data: Buffer): Promise<SheetText[]> {
+  if (/\.(csv|txt)$/i.test(name)) {
+    const rows = parseCsv(decodeText(data));
+    return [{ title: "", rows: rows.slice(0, MAX_ROWS + 1), cut: rows.length > MAX_ROWS + 1 }];
+  }
   assertSafeXlsx(data, "a planilha");
   const book = new ExcelJS.Workbook();
   try {
@@ -48,7 +59,13 @@ export async function sheetsOf(name: string, data: Buffer): Promise<{ title: str
         for (let c = 1; c <= Math.min(sheet.columnCount, MAX_COLS); c++) cells.push(cellText(plainValue(row.getCell(c).value)));
         rows.push(cells);
       }
-      return { title: sheet.name, rows };
+      let cut = false;
+      // Só o que tem valor: linha formatada até o fim da planilha não é conteúdo.
+      sheet.eachRow((row, r) => {
+        cut ||= r > MAX_ROWS + 1;
+        if (row.cellCount > MAX_COLS) row.eachCell((_, c) => void (cut ||= c > MAX_COLS));
+      });
+      return { title: sheet.name, rows, cut };
     });
 }
 

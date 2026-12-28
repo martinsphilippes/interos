@@ -1,7 +1,7 @@
 /** Assistente de IA: o arquivo da pergunta é reconhecido pelo conteúdo, perde o dado pessoal e sai com o motivo quando não serve. */
 import ExcelJS from "exceljs";
 import { describe, expect, it } from "vitest";
-import { ASSISTANT_FILE_MAX_TEXT } from "@/domain/partners/office-assistant";
+import { ASSISTANT_FILE_MAX_TEXT, ASSISTANT_SHEET_MAX_BYTES } from "@/domain/partners/office-assistant";
 import { readQuestionFile } from "@/server/partners/assistant-file";
 
 const read = (name: string, data: string | Buffer) => readQuestionFile(name, typeof data === "string" ? Buffer.from(data) : data);
@@ -39,6 +39,19 @@ describe("arquivo da pergunta", () => {
     expect(await textOf("balancete.xlsx", data)).toBe("Aba: Resumo\nConta;Valor\nCaixa;1234,5\n\nAba: Sócios\nJoana;[CPF omitido]");
   });
 
+  it("planilha com mais linhas ou colunas do que cabe é recusada, em vez de lida pela metade; formatação vazia não conta", async () => {
+    const sheet = async (fill: (s: ExcelJS.Worksheet) => void) => {
+      const book = new ExcelJS.Workbook();
+      const s = book.addWorksheet("Razão");
+      s.addRow(["Conta", "Valor"]);
+      fill(s);
+      return Buffer.from(await book.xlsx.writeBuffer());
+    };
+    for (const fill of [(s: ExcelJS.Worksheet) => void (s.getCell("A9000").value = 1), (s: ExcelJS.Worksheet) => void (s.getCell("DA1").value = 1)]) await expect(read("razao.xlsx", await sheet(fill))).rejects.toThrow(/conteúdo demais/);
+    const formatted = await sheet((s) => void (s.getCell("DA9000").font = { bold: true }));
+    expect(await textOf("razao.xlsx", formatted)).toBe("Aba: Razão\nConta;Valor");
+  });
+
   it("recusa com o motivo o que não dá para ler", async () => {
     for (const [name, data, reason] of [
       ["programa.exe", "MZ", /tipo de arquivo não serve/],
@@ -47,6 +60,7 @@ describe("arquivo da pergunta", () => {
       ["foto.jpg", "ftypheic", /corrompido/],
       ["nota.xml", "<a>\0</a>", /corrompido/],
       ["planilha.xlsx", "PK", /planilha/],
+      ["enorme.xlsx", "x".repeat(ASSISTANT_SHEET_MAX_BYTES + 1), /A planilha passa de 1,4 MB/],
       ["brancos.txt", " \n\t ", /não tem texto/],
       ["razao.txt", "a".repeat(ASSISTANT_FILE_MAX_TEXT + 1), /conteúdo demais/],
     ] as const)
