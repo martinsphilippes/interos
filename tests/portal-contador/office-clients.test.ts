@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 import ExcelJS from "exceljs";
 import { isValidCnpj, isValidCnpjAny } from "@/domain/documents";
-import { checkOfficeClient, filterOfficeClients, formatAnyDocument, importTemplateCsv, normalizeDocument, parseTaxRegime, readClientTable, reviewImport } from "@/domain/partners/office-clients";
+import { MAX_IMPORT_ROWS, checkOfficeClient, filterOfficeClients, formatAnyDocument, importTemplateCsv, normalizeDocument, parseTaxRegime, readClientTable, reviewImport } from "@/domain/partners/office-clients";
 import { parseCsv } from "@/lib/csv";
 import { readClientsFile } from "@/server/partners/office-clients-sheet";
 
@@ -73,6 +73,17 @@ describe("planilha", () => {
     const csv = await readClientsFile("c.csv", Buffer.from(`Razão Social;CNPJ\r\nPadaria São José;${CNPJ}\r\n`, "latin1"));
     expect(csv.rows[0].draft.legalName).toBe("Padaria São José");
   });
+  it("a planilha no limite de clientes, com sessenta colunas, é lida em segundos", async () => {
+    const book = new ExcelJS.Workbook();
+    const sheet = book.addWorksheet("Clientes");
+    const others = Array.from({ length: 58 }, (_, c) => `Coluna ${c}`);
+    sheet.addRow(["CNPJ", "Nome fantasia", ...others]);
+    for (let r = 0; r < MAX_IMPORT_ROWS; r++) sheet.addRow([CNPJ, `Cliente ${r}`, ...others]);
+    const data = Buffer.from(await book.xlsx.writeBuffer());
+    const started = performance.now();
+    expect((await readClientsFile("c.xlsx", data)).rows).toHaveLength(MAX_IMPORT_ROWS);
+    expect(performance.now() - started).toBeLessThan(5_000);
+  }, 60_000);
   it("recusa formato errado e arquivo sem as colunas, com orientação", async () => {
     await expect(readClientsFile("c.xls", Buffer.from("x"))).rejects.toThrow(/xlsx/);
     await expect(readClientsFile("c.xlsx", Buffer.from("não é zip, é só um texto qualquer"))).rejects.toThrow(/planilha de clientes/);
