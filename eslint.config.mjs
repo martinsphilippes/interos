@@ -20,8 +20,8 @@ const eslintConfig = defineConfig([
               message: "Portal do Contador: dados só por src/server/accountant-portal (escopo do escritório) e sessão só por src/server/auth/partner-session.",
             },
             {
-              regex: "^@/components/(?!ui/|auth/|portal-contador/|layout/(?:page-container|app-error-view|logo)$)",
-              message: "Portal do Contador: componentes internos (shell, busca, notificações, módulos) não entram no portal. Use ui/, auth/ ou portal-contador/.",
+              regex: "^@/components/(?!ui/|auth/|files/|portal-contador/|layout/(?:page-container|app-error-view|logo)$)",
+              message: "Portal do Contador: componentes internos (shell, busca, notificações, módulos) não entram no portal. Use ui/, auth/, files/ ou portal-contador/.",
             },
             {
               regex: "^(?:\\.\\./)+(?:.*/)?(?:server|components)/",
@@ -45,6 +45,50 @@ const eslintConfig = defineConfig([
             {
               regex: "^(?:@/server/|\\.\\./)(?:db|docdb)$",
               message: "Portal do Contador: leia e grave pelo escopo do escritório (src/server/accountant-portal/scope.ts), nunca pelo banco direto.",
+            },
+          ],
+        },
+      ],
+    },
+  },
+  // AppInter (público "cliente do escritório"): a mesma fronteira, com a camada e a sessão dele. Nada do portal nem da
+  // equipe entra aqui.
+  {
+    files: ["src/app/(cliente)/**/*.{ts,tsx}", "src/components/client-app/**/*.{ts,tsx}"],
+    rules: {
+      "no-restricted-imports": [
+        "error",
+        {
+          patterns: [
+            {
+              regex: "^@/server/(?!client-app/|auth/app-session$)",
+              message: "App do cliente: dados só por src/server/client-app (o que a pessoa alcança) e sessão só por src/server/auth/app-session.",
+            },
+            {
+              regex: "^@/components/(?!ui/|files/|client-app/|layout/app-error-view$)",
+              message: "App do cliente: componentes da equipe e do portal não entram no app. Use ui/, files/ ou client-app/.",
+            },
+            {
+              regex: "^(?:\\.\\./)+(?:.*/)?(?:server|components)/",
+              message: "App do cliente: importe pelo alias @/ (as fronteiras são conferidas por ele).",
+            },
+          ],
+        },
+      ],
+    },
+  },
+  // No app do cliente, só data.ts lê o banco (filtro por pessoa em toda consulta); gravações são dos serviços de partners/.
+  {
+    files: ["src/server/client-app/**/*.{ts,tsx}"],
+    ignores: ["src/server/client-app/data.ts"],
+    rules: {
+      "no-restricted-imports": [
+        "error",
+        {
+          patterns: [
+            {
+              regex: "^(?:@/server/|\\.\\./)(?:db|docdb)$",
+              message: "App do cliente: leia por src/server/client-app/data.ts (o que a pessoa alcança), nunca pelo banco direto.",
             },
           ],
         },

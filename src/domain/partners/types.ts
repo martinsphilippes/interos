@@ -124,6 +124,8 @@ export interface PartnerOffice extends BaseEntity {
   phone?: string;
   /** Licenças: dias antes do fim da vigência em que a licença conta como "a vencer" (padrão 30; D-L1). */
   licenseWindowDays?: number;
+  /** DriveInter: espaço contratado, em GB (padrão DRIVE_DEFAULT_QUOTA_GB). */
+  driveQuotaGb?: number;
   /** Fornecedor em Contas a Pagar (credor dos títulos de comissão do escritório, D4); criado na primeira comissão elegível. */
   supplierId?: string;
   updatedBy?: string;
@@ -317,6 +319,9 @@ export const PARTNER_NOTICE_KINDS = [
   "certificado_emitido",
   "certificado_cancelado",
   "certificado_a_vencer",
+  "tarefas_do_dia",
+  "app_documento",
+  "app_solicitacao",
 ] as const;
 export type PartnerNoticeKind = (typeof PARTNER_NOTICE_KINDS)[number];
 

@@ -81,10 +81,19 @@ export const SWEEP_KEYS = [
   "contas_a_pagar_vencidas",
   "arquivos_pendentes",
   "avisos_portal",
+  "tarefas_escritorios",
+  "relatorios_escritorios",
+  "documentos_escritorios",
+  "pedidos_app",
+  "avisos_app",
 ] as const;
 export type SweepKey = (typeof SWEEP_KEYS)[number];
 
-export const SWEEP_DEFINITIONS: Record<SweepKey, { label: string; description: string; schedule: RuleSchedule }> = {
+/**
+ * `ownTime`: tem horário próprio (outra entrada em vercel.json) e fica fora da rodada geral, mesmo a pedida pelo botão
+ * "Executar varreduras agora": é mensagem para gente de fora, que não pode chegar às 6h nem à noite.
+ */
+export const SWEEP_DEFINITIONS: Record<SweepKey, { label: string; description: string; schedule: RuleSchedule; ownTime?: true }> = {
   sla_alerts: { label: "Alertas de SLA", description: "Emite SLA em risco e SLA violado (uma única vez por instância) para chamados, tarefas, etapas de workflow, projetos e oportunidades.", schedule: "horaria" },
   followup_vendas: { label: "Follow-up de vendas", description: "Serviço de Vendas: tarefa de follow-up para próxima ação vencida e oportunidade parada.", schedule: "horaria" },
   oportunidades_paradas: { label: "Resumo de oportunidades paradas", description: "Resumo diário ao vendedor e ao gestor comercial de oportunidades paradas ou sem próxima ação.", schedule: "diaria" },
@@ -163,6 +172,32 @@ export const SWEEP_DEFINITIONS: Record<SweepKey, { label: string; description: s
     label: "Avisos do Portal do Contador",
     description: "Licenças dos clientes da carteira que entraram em \"a vencer\" (janela de cada escritório) e certificados que vencem em até 30 dias (marcos de 30, 15 e 7 dias; sem os já renovados) viram aviso para as pessoas do escritório, uma vez por licença ou marco, e um e-mail de resumo ao escritório (D-A5; seção 7.8).",
     schedule: "diaria",
+  },
+  tarefas_escritorios: {
+    label: "Tarefas do Portal do Contador (TaskInter)",
+    description: "Gera as tarefas das rotinas de cada escritório com o módulo ligado (sem repetir e sem criar tarefa já vencida), acompanha as mudanças de rotina, cliente e equipe e, em dia útil, avisa cada pessoa do que venceu e do que vence hoje (um aviso só, sempre com a situação do dia).",
+    schedule: "diaria",
+  },
+  relatorios_escritorios: {
+    label: "Relatórios do Portal do Contador",
+    description: "Envia por e-mail, a quem ligou no portal, o resumo do dia (dia útil), o da semana (primeiro dia útil da semana) e o fechamento do mês (primeiro dia útil do mês), cada pessoa com o que a função dela vê. Um envio por pessoa e período; o que falhou tenta de novo nos dias úteis seguintes. Roda depois das tarefas, para já contar as de hoje. Sem e-mail conectado, nada sai.",
+    schedule: "diaria",
+  },
+  documentos_escritorios: {
+    label: "Limpeza do DriveInter (Portal do Contador)",
+    description: "Apaga de vez o que está na lixeira há 30 dias, descarta envios largados no meio há mais de 2 horas, termina exclusões que falharam e retira da tela os links vencidos há mais de 90 dias. Devolve o espaço ao escritório.",
+    schedule: "diaria",
+  },
+  pedidos_app: {
+    label: "Pedidos aos clientes dos escritórios (AppInter)",
+    description: "Cria no app de cada cliente os documentos que o escritório pede todo mês, perto do prazo, só para quem tem alguém com acesso; retira o que a regra deixou de pedir e ninguém respondeu. Sem repetir e sem avisar: o aviso vai no resumo das 9h.",
+    schedule: "diaria",
+  },
+  avisos_app: {
+    label: "Resumo aos clientes dos escritórios (AppInter)",
+    description: "Às 9h de dia útil, manda a cada cliente dos escritórios que usa o app uma mensagem só com o que falta mandar e o que vence, no celular ou, sem avisos ligados, por e-mail. Só quando há algo novo a lembrar. Tem horário próprio: não entra em “Executar varreduras agora”.",
+    schedule: "diaria",
+    ownTime: true,
   },
 };
 

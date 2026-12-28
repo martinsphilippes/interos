@@ -256,6 +256,11 @@ export const EVENT_TYPE_LABELS: Record<EventType, string> = {
   "partner.request_created": "Escritório parceiro enviou cadastro ou correção de cliente",
   "partner.request_approved": "Cadastro ou correção do escritório parceiro aprovado",
   "partner.request_rejected": "Cadastro ou correção do escritório parceiro recusado",
+  "partner.office_clients_changed": "Escritório parceiro alterou a base própria de clientes",
+  "partner.routines_changed": "Escritório parceiro alterou as rotinas do TaskInter",
+  "partner.reports_changed": "Escritório parceiro alterou quem recebe os relatórios por e-mail",
+  "partner.documents_changed": "Escritório parceiro excluiu, compartilhou ou reorganizou arquivos do DriveInter",
+  "partner.app_changed": "Escritório parceiro alterou o app dos clientes (AppInter)",
 };
 
 const DOMAIN_LABELS: Record<string, string> = {

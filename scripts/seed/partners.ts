@@ -7,12 +7,18 @@
  * entra (a sessão de parceiro em produção exige login verificado, e só o convite da Intercert cria esse login).
  */
 import { COLLECTIONS, type Billing, type Client } from "../../src/domain/types";
+import { addDays } from "../../src/domain/partners/bank-calendar";
+import { nextSendDay, reportPeriod, reportSubscriptionId, type ReportKind } from "../../src/domain/partners/office-reports";
 import { clientLinkId, membershipId, type PartnerLinkCategory, type PartnerRole } from "../../src/domain/partners/types";
+import { officeClientId, type OfficeClient, type OfficeClientData } from "../../src/domain/partners/office-clients";
 import { ERP_PACKAGES, packageUnits } from "../../src/domain/erp/packages";
 import { referenceCatalogIndex } from "../../src/server/products/catalog";
 import { dateKey } from "../../src/lib/format";
 import { PRODUCT_IDS } from "./catalog";
+import { seedClientApp } from "./client-app";
 import { daysAgo } from "./lib";
+import { seedOfficeDrive } from "./office-drive";
+import { seedOfficeTasks } from "./office-tasks";
 import type { SeedContext } from "./context";
 
 export const SEED_PARTNER_OFFICES = { alfa: "partner_office_alfa", beta: "partner_office_beta" } as const;
@@ -49,7 +55,7 @@ export async function seedPartners(ctx: SeedContext): Promise<void> {
     status: "ativo",
     statusChangedAt: daysAgo(40),
     statusChangedBy: adminId,
-    submodules: ["escritorio", "carteira", "licencas", "comissoes", "certificados", "vendas"],
+    submodules: ["escritorio", "meus-clientes", "tarefas", "documentos", "app-cliente", "carteira", "licencas", "comissoes", "certificados", "vendas"],
     salesRepId: rep?.id,
     email: "contato@alfacontabil.example",
     phone: "(88) 3521-0000",
@@ -139,6 +145,41 @@ export async function seedPartners(ctx: SeedContext): Promise<void> {
       ...(l.status === "encerrado" ? { endedAt: daysAgo(3), endedBy: adminId, endReason: "Cliente trocou de contador" } : {}),
       createdAt: daysAgo(l.days),
       createdBy: adminId,
+    });
+  }
+
+  // Clientes próprios do escritório Alfa (seção 8.1): a base de trabalho, fora do cadastro da Intercert.
+  const own: (OfficeClientData & Pick<OfficeClient, "owners">)[] = [
+    { document: "11444777000161", tradeName: "Mercadinho Boa Praça", legalName: "Boa Praça Alimentos Ltda", taxRegime: "simples", contactName: "Joana Lima", phone: "88999991111", city: "Crato", state: "CE", externalCode: "101", tags: ["Tem folha", "Comércio"], owners: { fiscal: "pu_demo_bruno", pessoal: "pu_demo_bruno", contabil: "pu_demo_ana" } },
+    { document: "19131243000197", tradeName: "Clínica Vida", legalName: "Clínica Vida Serviços Médicos Ltda", taxRegime: "presumido", contactName: "Dr. Paulo Reis", email: "paulo@clinicavida.example", city: "Juazeiro do Norte", state: "CE", externalCode: "102", tags: ["Tem folha", "Tem retenções", "Presta serviço"], owners: { fiscal: "pu_demo_ana", contabil: "pu_demo_ana" } },
+    { document: "12ABC34501DE35", tradeName: "Studio Norte", taxRegime: "simples", contactName: "Bia Rocha", email: "bia@studionorte.example", city: "Barbalha", state: "CE", externalCode: "103", tags: ["Presta serviço"] },
+    { document: "52998224725", tradeName: "José Almeida", taxRegime: "pessoa_fisica", phone: "88988882222", externalCode: "104" },
+  ];
+  const ownClients = own.map((c, i) => {
+    const id = officeClientId(SEED_PARTNER_OFFICES.alfa, c.document);
+    const doc = { ...c, officeId: SEED_PARTNER_OFFICES.alfa, status: "ativo" as const, source: "importacao" as const, createdAt: daysAgo(40 - i), createdBy: "pu_demo_ana" };
+    store.add(COLLECTIONS.partnerOfficeClients, id, doc);
+    return { ...doc, id, organizationId: "", updatedAt: doc.createdAt };
+  });
+  seedOfficeTasks(ctx, SEED_PARTNER_OFFICES.alfa, ownClients);
+  await seedOfficeDrive(ctx, SEED_PARTNER_OFFICES.alfa, ownClients);
+  seedClientApp(ctx, SEED_PARTNER_OFFICES.alfa, ownClients);
+
+  // Relatórios por e-mail (seção 8.3): Ana recebe o da semana e o do mês; Bruno, o do dia; Carla ainda não ligou nenhum.
+  const reports: [person: string, kind: ReportKind][] = [["pu_demo_ana", "semana"], ["pu_demo_ana", "mes"], ["pu_demo_bruno", "dia"]];
+  for (const [partnerUserId, kind] of reports) {
+    // O último envio antes de hoje: a data em que o período teria saído.
+    const today = dateKey(new Date());
+    let sentOn = "";
+    for (let day = nextSendDay(kind, [], addDays(today, -62)); day < today; day = nextSendDay(kind, [{ kind, sends: [{ period: reportPeriod(kind, day).key, at: day, status: "enviado", attempts: 1 }] }], day)) sentOn = day;
+    store.add(COLLECTIONS.partnerReportSubscriptions, reportSubscriptionId(SEED_PARTNER_OFFICES.alfa, partnerUserId, kind), {
+      officeId: SEED_PARTNER_OFFICES.alfa,
+      partnerUserId,
+      kind,
+      active: true,
+      sends: [{ period: reportPeriod(kind, sentOn).key, at: `${sentOn}T09:01:00.000Z`, status: "enviado", attempts: 1 }],
+      createdAt: daysAgo(35),
+      updatedBy: partnerUserId,
     });
   }
 

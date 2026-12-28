@@ -24,7 +24,7 @@ import {
 import { linkAllows } from "@/domain/partners/links";
 import type { PortalSubmoduleKey } from "@/domain/partners/submodules";
 import type { PartnerContext } from "../auth/partner-session";
-import { getById, getManyByIds, list, nowIso, update, type ListOptions } from "../db";
+import { getById, getManyByIds, list, nowIso, orgQuery, update, type ListOptions } from "../db";
 
 /** Escopo de dados da requisição do parceiro. Nunca vem do navegador. */
 export interface PortalScope {
@@ -45,7 +45,19 @@ export type OfficeOwnedCollection =
   | typeof COLLECTIONS.partnerRequests
   | typeof COLLECTIONS.commissions
   | typeof COLLECTIONS.partnerNotices
-  | typeof COLLECTIONS.certificateOrders;
+  | typeof COLLECTIONS.certificateOrders
+  | typeof COLLECTIONS.partnerOfficeClients
+  | typeof COLLECTIONS.partnerRoutines
+  | typeof COLLECTIONS.partnerTasks
+  | typeof COLLECTIONS.partnerReportSubscriptions
+  | typeof COLLECTIONS.partnerFiles
+  | typeof COLLECTIONS.partnerDrives
+  | typeof COLLECTIONS.partnerShares
+  | typeof COLLECTIONS.partnerApps
+  | typeof COLLECTIONS.partnerAppPeople
+  | typeof COLLECTIONS.partnerAppAsks
+  | typeof COLLECTIONS.partnerAppAskRules
+  | typeof COLLECTIONS.partnerAppTickets;
 
 type OfficeOwned = BaseEntity & { officeId: string };
 type Where = NonNullable<ListOptions["where"]>;
@@ -60,6 +72,25 @@ export async function listOwn<T extends OfficeOwned>(name: OfficeOwnedCollection
 export async function getOwn<T extends OfficeOwned>(name: OfficeOwnedCollection, scope: PortalScope, id: string): Promise<T | null> {
   const doc = await getById<T>(name, id);
   return doc && doc.officeId === scope.officeId ? doc : null;
+}
+
+/** Registros do escritório pelos ids, na ordem pedida; os de outro escritório (ou inexistentes) ficam de fora. */
+export async function getManyOwn<T extends OfficeOwned>(name: OfficeOwnedCollection, scope: PortalScope, ids: readonly string[]): Promise<T[]> {
+  const found = await getManyByIds<T>(name, [...ids]);
+  return ids.map((id) => found.get(id)).filter((row): row is T => row?.officeId === scope.officeId);
+}
+
+/** Alguns campos dos registros do escritório: para o que é muito e só entra em contas ou na ordem da lista. */
+export async function fieldsOwn<T extends OfficeOwned, K extends Extract<keyof T, string>>(
+  name: OfficeOwnedCollection,
+  scope: PortalScope,
+  where: Where,
+  fields: readonly K[],
+  latest?: { by: K; limit: number },
+): Promise<(Pick<T, K> & { id: string })[]> {
+  const query = orgQuery(name, [["officeId", "==", scope.officeId], ...where]).select(...fields);
+  const { docs } = await (latest ? query.orderBy(latest.by, "desc").limit(latest.limit) : query).get();
+  return docs.map((d) => ({ ...(d.data() as Pick<T, K>), id: d.id }));
 }
 
 // ---------------------------------------------------------------------------

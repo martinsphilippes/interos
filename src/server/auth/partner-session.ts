@@ -54,7 +54,7 @@ export interface PartnerContext {
 const UNAVAILABLE = "Sistema temporariamente indisponível. Tente novamente em alguns minutos.";
 /** Sem sessão válida do parceiro: o proxy apaga os cookies e o login abre (sem laço). */
 const PARTNER_LOGIN_REDIRECT = "/login?sessao=expirada";
-const OFFICE_CHANGED = "O escritório ativo mudou em outra aba. Recarregue a página antes de continuar.";
+export const OFFICE_CHANGED = "O escritório ativo mudou em outra aba. Recarregue a página antes de continuar.";
 
 function ownDoc<T>(snap: DocumentSnapshot): T | null {
   const data = snap.data();

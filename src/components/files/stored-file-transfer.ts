@@ -53,7 +53,7 @@ async function failure(response: Response): Promise<TransferError> {
   } catch {
     message = undefined;
   }
-  if (response.status === 401) return new TransferError("Sua sessão expirou. Entre novamente no INTEROS.");
+  if (response.status === 401) return new TransferError("Sua sessão expirou. Entre de novo.");
   const retryable = response.status >= 500 || response.status === 429 || response.status === 408;
   return new TransferError(message ?? `Falha na comunicação com o servidor (${response.status}).`, retryable);
 }
@@ -200,26 +200,32 @@ export interface UploadOptions {
 }
 
 /**
- * Envia um arquivo em partes para a rota `base` do dono: abre o envio (POST `base` com `start`) → partes de 2 MB
+ * Envia um arquivo em partes para a rota `base` do dono: abre o envio (POST `base` com `start`) → partes
  * (PUT `base/<id>?parte=N`, cada uma com até 3 tentativas e tempo-limite) → conclui (POST `base/<id>` com `complete`;
- * o servidor confere tamanho e SHA-256). Devolve o que a conclusão responder.
+ * o servidor confere tamanho e SHA-256). Devolve o que a conclusão responder. Com `release`, um envio que falhou ou foi
+ * cancelado é avisado ao servidor (DELETE `base/<id>`), que devolve o espaço na hora.
  */
-export async function uploadInParts<T>(base: string, file: Blob, start: Record<string, unknown>, options: UploadOptions & { complete?: Record<string, unknown> } = {}): Promise<T> {
-  const { onProgress, signal, complete } = options;
+export async function uploadInParts<T>(base: string, file: Blob, start: Record<string, unknown>, options: UploadOptions & { complete?: Record<string, unknown>; release?: boolean } = {}): Promise<T> {
+  const { onProgress, signal, complete, release } = options;
   const started = await withRetry(
     () => request(base, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(start) }, (r) => readJson<{ id: string; chunkSize: number; chunkCount: number }>(r), signal),
     signal,
   );
   onProgress?.({ done: 0, total: file.size });
   const target = `${base}/${encodeURIComponent(started.id)}`;
-  for (let index = 0; index < started.chunkCount; index++) {
-    const end = Math.min(file.size, (index + 1) * started.chunkSize);
-    const part = file.slice(index * started.chunkSize, end);
-    await withRetry(() => request(`${target}?parte=${index}`, { method: "PUT", headers: { "content-type": "application/octet-stream" }, body: part }, (r) => readJson(r), signal), signal);
-    onProgress?.({ done: end, total: file.size });
+  try {
+    for (let index = 0; index < started.chunkCount; index++) {
+      const end = Math.min(file.size, (index + 1) * started.chunkSize);
+      const part = file.slice(index * started.chunkSize, end);
+      await withRetry(() => request(`${target}?parte=${index}`, { method: "PUT", headers: { "content-type": "application/octet-stream" }, body: part }, (r) => readJson(r), signal), signal);
+      onProgress?.({ done: end, total: file.size });
+    }
+    const finish: RequestInit = complete ? { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(complete) } : { method: "POST" };
+    return await withRetry(() => request(target, finish, (r) => readJson<T>(r), signal), signal);
+  } catch (error) {
+    if (release) void fetch(target, { method: "DELETE", keepalive: true }).catch(() => undefined);
+    throw error;
   }
-  const finish: RequestInit = complete ? { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(complete) } : { method: "POST" };
-  return withRetry(() => request(target, finish, (r) => readJson<T>(r), signal), signal);
 }
 
 // ---------------------------------------------------------------------------

@@ -338,20 +338,20 @@ export class Query<T extends DocumentData = DocumentData> {
     protected readonly filters: readonly Filter[] = [],
     protected readonly order: readonly { path: string[]; dir: OrderByDirection }[] = [],
     protected readonly max?: number,
+    protected readonly fields?: readonly string[],
   ) {}
   where(field: string, op: WhereFilterOp, value: unknown): Query<T> {
-    return new Query<T>(this.collectionName, [...this.filters, { path: splitPath(field), op, value }], this.order, this.max);
+    return new Query<T>(this.collectionName, [...this.filters, { path: splitPath(field), op, value }], this.order, this.max, this.fields);
   }
   orderBy(field: string, dir: OrderByDirection = "asc"): Query<T> {
-    return new Query<T>(this.collectionName, this.filters, [...this.order, { path: splitPath(field), dir }], this.max);
+    return new Query<T>(this.collectionName, this.filters, [...this.order, { path: splitPath(field), dir }], this.max, this.fields);
   }
   limit(n: number): Query<T> {
-    return new Query<T>(this.collectionName, this.filters, this.order, n);
+    return new Query<T>(this.collectionName, this.filters, this.order, n, this.fields);
   }
-  /** Projeção: o documento volta inteiro (o custo de transferência no Postgres é baixo para o volume do INTEROS). */
+  /** Projeção: só estes campos voltam do banco (de um caminho "a.b" volta o mapa "a" inteiro). */
   select(...fields: string[]): Query<T> {
-    void fields;
-    return this;
+    return new Query<T>(this.collectionName, this.filters, this.order, this.max, [...new Set(fields.map((f) => splitPath(f)[0]))]);
   }
   async get(): Promise<QuerySnapshot<T>> {
     return runQuery(sql(), this, false);
@@ -373,7 +373,8 @@ export class Query<T extends DocumentData = DocumentData> {
     const where: string[] = [];
     for (const f of this.filters) where.push(filterSql(f, p));
     for (const o of this.order) where.push(`data #> ${p(o.path, "::text[]")} is not null`);
-    let text = `select id, data from ${table(this.collectionName)}`;
+    const data = this.fields ? `(select coalesce(jsonb_object_agg(f, data -> f), '{}'::jsonb) from unnest(${p(this.fields, "::text[]")}) f where data ? f) as data` : "data";
+    let text = `select id, ${data} from ${table(this.collectionName)}`;
     if (where.length > 0) text += ` where ${where.join(" and ")}`;
     // Ordem total e estável: os campos pedidos e, por fim, o id (como o Firestore, que desempata pelo nome do documento).
     const orderBy = this.order.map((o) => `data #> ${p(o.path, "::text[]")} ${o.dir === "desc" ? "desc" : "asc"}`);

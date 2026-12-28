@@ -20,10 +20,14 @@ export interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElemen
 export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
   ({ className, variant, size, asChild = false, loading = false, disabled, children, type, ...props }, ref) => {
     const Comp = asChild ? Slot : "button";
+    const kind = asChild ? undefined : (type ?? "button");
     return (
+      // A chave refaz o elemento quando o tipo muda. Sem ela, o botão que troca a tela para um formulário vira o "Salvar"
+      // no meio do próprio clique, e o navegador envia o formulário sem ninguém ter confirmado.
       <Comp
+        key={kind}
         ref={ref}
-        type={asChild ? undefined : (type ?? "button")}
+        type={kind}
         className={cn(buttonVariants({ variant, size }), className)}
         disabled={disabled || loading}
         aria-busy={loading || undefined}

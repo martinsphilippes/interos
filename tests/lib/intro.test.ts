@@ -133,6 +133,17 @@ describe("abertura do INTEROS: quando cobrir a tela", () => {
     );
   });
 
+  it("app do cliente de um escritório: a marca é a do escritório, então nunca toca, nem forçada", () => {
+    expect(boot({ pathname: "/app/alfa-contabilidade" })).toEqual({
+      attr: null,
+      day: undefined,
+    });
+    expect(
+      boot({ pathname: "/app/alfa/documentos", search: "?intro=always" }).attr,
+    ).toBeNull();
+    expect(boot({ pathname: "/aplicativos" }).attr).toBe("pending");
+  });
+
   it("?intro=off nunca toca", () => {
     expect(boot({ search: "?intro=off" }).attr).toBeNull();
   });

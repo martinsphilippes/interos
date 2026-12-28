@@ -12,7 +12,11 @@
  *  6. Portal do Contador (público parceiro, módulo `contador`): páginas do grupo `(contador)` ficam em /portal-contador
  *     e chamam requirePortalScreen; funções e APIs com dono no portal chamam requirePortalPermission /
  *     requirePortalApiPermission; layouts do grupo exigem a sessão do parceiro (requirePartner); guardas internas nunca
- *     recebem chave do portal e as do portal nunca recebem chave interna ("audiência trocada").
+ *     recebem chave do portal e as do portal nunca recebem chave interna ("audiência trocada");
+ *  7. AppInter (público "cliente do escritório"): não há catálogo, porque quem usa não tem função nem permissão a
+ *     configurar; só o que ela alcança. Páginas do grupo `(cliente)` ficam em /app e chamam requireAppPage; rotas do
+ *     grupo chamam requireAppRequest; funções "use server" de src/server/client-app chamam requireAppAction (ou são
+ *     isentas: entrada, marca). As guardas dos três públicos não se misturam.
  *
  * Puro em relação ao runtime da aplicação: lê arquivos e o catálogo; não abre banco nem servidor.
  */
@@ -20,6 +24,7 @@ import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import ts from "typescript";
 import { EXEMPTIONS, NODE_BY_KEY, PORTAL_MODULE_KEY, SCREENS, SCREEN_BY_KEY, SETTING_PERMISSION, type ScreenDef } from "@/domain/permissions";
+import { isAppPath } from "@/domain/partners/client-app";
 import { isPortalPath } from "@/domain/partners/redirects";
 
 export type FindingKind =
@@ -60,22 +65,26 @@ export interface AccessReport {
     portalPages: number;
     portalServerFunctions: number;
     portalApiHandlers: number;
+    /** AppInter: páginas, funções "use server" e rotas do app do cliente do escritório (inclusive as isentas). */
+    clientPages: number;
+    clientServerFunctions: number;
+    clientHandlers: number;
   };
 }
 
 /** Rótulos das categorias (ordem de impressão). */
 export const FINDING_LABELS: Record<FindingKind, string> = {
-  "pagina-sem-guarda": "Páginas sem requireScreen/requireScreenAny (no portal: requirePortalScreen/requirePartner)",
+  "pagina-sem-guarda": "Páginas sem requireScreen/requireScreenAny (no portal: requirePortalScreen/requirePartner; no app: requireAppPage)",
   "pagina-sem-tela": "Páginas sem tela no catálogo (nem isenção)",
   "pagina-tela-divergente": "Páginas que exigem uma tela diferente da dona da rota",
   "funcao-sem-dono": 'Funções "use server" sem dono no catálogo (nem isenção)',
-  "funcao-sem-guarda": 'Funções "use server" sem requirePermission (no portal: requirePortalPermission)',
+  "funcao-sem-guarda": 'Funções "use server" sem requirePermission (no portal: requirePortalPermission; no app: requireAppAction)',
   "funcao-chave-divergente": 'Funções "use server" que exigem chave fora do dono no catálogo',
-  "api-sem-guarda": "Handlers de API sem requireApiPermission/requirePortalApiPermission (nem isenção)",
+  "api-sem-guarda": "Handlers de API sem requireApiPermission/requirePortalApiPermission/requireAppRequest (nem isenção)",
   "chave-inexistente": "Chaves usadas no código que não existem no catálogo",
   "tela-sem-pagina": "Rotas de tela do catálogo sem página",
   "guard-sem-funcao": "Guards do catálogo que apontam para função inexistente",
-  "audiencia-trocada": "Guardas ou chaves do público errado (interno × Portal do Contador)",
+  "audiencia-trocada": "Guardas ou chaves do público errado (interno × Portal do Contador × app do cliente)",
   "layout-sem-guarda": "Layouts do Portal do Contador sem requirePartner",
 };
 
@@ -89,6 +98,13 @@ const PORTAL_API_GUARDS = new Set(["requirePortalApiPermission"]);
 /** Sessão de parceiro sem tela específica: o mínimo de layouts e páginas isentas do grupo `(contador)`. */
 const PARTNER_SESSION_GUARDS = new Set(["requirePartner", ...PORTAL_PAGE_GUARDS]);
 const PORTAL_GROUP = "src/app/(contador)/";
+/** Guardas do app do cliente do escritório (`src/server/auth/app-session.ts`). */
+const CLIENT_PAGE_GUARD = "requireAppPage";
+const CLIENT_ACTION_GUARD = "requireAppAction";
+const CLIENT_REQUEST_GUARD = "requireAppRequest";
+const CLIENT_GUARDS = new Set([CLIENT_PAGE_GUARD, CLIENT_ACTION_GUARD, CLIENT_REQUEST_GUARD]);
+const CLIENT_GROUP = "src/app/(cliente)/";
+const CLIENT_SERVER = "src/server/client-app/";
 /** Funções de autorização do público parceiro: só aceitam chaves do portal. */
 const PORTAL_KEY_FUNCTIONS = new Set([...PORTAL_PAGE_GUARDS, ...PORTAL_ACTION_GUARDS, ...PORTAL_API_GUARDS, "canPortal"]);
 /** Funções de autorização do público interno: nunca aceitam chave do portal (rótulos e conversões são neutros). */
@@ -111,6 +127,8 @@ const KEY_FUNCTIONS = new Set([
   "nodeViewKey",
   "screenViewKey",
 ]);
+/** Guardas dos outros dois públicos, que o app do cliente nunca chama. */
+const STAFF_AND_PARTNER_GUARDS = new Set([...PAGE_GUARDS, ...ACTION_GUARDS, ...API_GUARDS, ...PORTAL_ACTION_GUARDS, ...PORTAL_API_GUARDS, ...PARTNER_SESSION_GUARDS]);
 const HTTP_METHODS = new Set(["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"]);
 const KEY_SHAPE = /^[a-z0-9]+(?:-[a-z0-9]+)*(?:\.[a-z0-9]+(?:-[a-z0-9]+)*)+$/;
 
@@ -330,6 +348,9 @@ export function analyzeAccess(root: string): AccessReport {
     portalPages: 0,
     portalServerFunctions: 0,
     portalApiHandlers: 0,
+    clientPages: 0,
+    clientServerFunctions: 0,
+    clientHandlers: 0,
   };
 
   /** Funções existentes por arquivo (para conferir os guards do catálogo). */
@@ -358,6 +379,25 @@ export function analyzeAccess(root: string): AccessReport {
       }
     }
 
+    // (7) as guardas do app do cliente só valem no app, e no app só valem elas.
+    const clientFile = file.rel.startsWith(CLIENT_GROUP) || file.rel.startsWith(CLIENT_SERVER);
+    if (clientFile || sf.text.includes("requireApp")) {
+      const crossed = [...calledNames(sf)].filter((name) => (clientFile ? STAFF_AND_PARTNER_GUARDS : CLIENT_GUARDS).has(name));
+      if (crossed.length) add("audiencia-trocada", file.rel, `${clientFile ? "app do cliente" : "fora do app do cliente"} chama ${crossed.join(", ")}`);
+    }
+
+    // (7) rotas do app do cliente (arquivos, ícone, manifesto): ficam sob /app, onde o cookie dele vale.
+    if (file.rel.startsWith(CLIENT_GROUP) && /(^|\/)route\.tsx?$/.test(file.rel)) {
+      for (const [name, fn] of fns) {
+        if (!fn.exported || !HTTP_METHODS.has(name)) continue;
+        totals.clientHandlers += 1;
+        const target = `${file.rel}#${name}`;
+        if (exempt.get(target) === "api") continue;
+        if (!reachesGuard(name, fns, new Set([CLIENT_REQUEST_GUARD]))) add("api-sem-guarda", target, `→ ${CLIENT_REQUEST_GUARD}()`);
+      }
+      continue;
+    }
+
     // (6) layouts do Portal do Contador: o shell do portal só monta com a sessão do parceiro.
     if (file.rel.startsWith(PORTAL_GROUP) && /(^|\/)layout\.tsx$/.test(file.rel)) {
       const called = calledNames(sf);
@@ -377,10 +417,20 @@ export function analyzeAccess(root: string): AccessReport {
       if (portalPage !== isPortalPath(route)) {
         add("audiencia-trocada", file.rel, portalPage ? `rota ${route} fora de /portal-contador` : `rota ${route} do portal fora do grupo (contador)`);
       }
+      // (7) idem para o app do cliente: o proxy deixa /app passar, então toda página de lá precisa ser do grupo.
+      const clientPage = file.rel.startsWith(CLIENT_GROUP);
+      if (clientPage) totals.clientPages += 1;
+      if (clientPage !== isAppPath(route)) {
+        add("audiencia-trocada", file.rel, clientPage ? `rota ${route} fora de /app` : `rota ${route} do app do cliente fora do grupo (cliente)`);
+      }
       if (exempt.get(file.rel) === "page") {
         totals.pagesExempt += 1;
         // Isenta de tela, nunca da sessão: página isenta do portal ainda exige o parceiro.
         if (portalPage && ![...PARTNER_SESSION_GUARDS].some((g) => called.has(g))) add("pagina-sem-guarda", file.rel, `rota ${route} → requirePartner()`);
+        continue;
+      }
+      if (clientPage) {
+        if (!called.has(CLIENT_PAGE_GUARD)) add("pagina-sem-guarda", file.rel, `rota ${route} → ${CLIENT_PAGE_GUARD}()`);
         continue;
       }
       const { nodes, accepted } = pageOwners(route);
@@ -437,6 +487,12 @@ export function analyzeAccess(root: string): AccessReport {
       const target = `${file.rel}#${name}`;
       if (exempt.get(target) === "action") {
         totals.serverFunctionsExempt += 1;
+        if (clientFile) totals.clientServerFunctions += 1;
+        continue;
+      }
+      if (clientFile) {
+        totals.clientServerFunctions += 1;
+        if (!reachesGuard(name, fns, new Set([CLIENT_ACTION_GUARD]))) add("funcao-sem-guarda", target, `→ ${CLIENT_ACTION_GUARD}()`);
         continue;
       }
       const owner = owners.get(target);
@@ -508,6 +564,7 @@ export function formatReport(report: AccessReport): string {
   lines.push(`Páginas: ${totals.pages} (${totals.pagesExempt} isentas) · funções "use server": ${totals.serverFunctions} (${totals.serverFunctionsExempt} isentas) · handlers de API: ${totals.apiHandlers} (${totals.apiExempt} isentos)`);
   lines.push(`Chaves literais conferidas: ${totals.keyLiterals} · chaves montadas dinamicamente (template): ${totals.dynamicKeys}`);
   lines.push(`Portal do Contador: ${totals.portalPages} páginas · ${totals.portalServerFunctions} funções "use server" · ${totals.portalApiHandlers} handlers de API`);
+  lines.push(`App do cliente do escritório: ${totals.clientPages} páginas · ${totals.clientServerFunctions} funções "use server" · ${totals.clientHandlers} rotas`);
   if (totals.futurePending.length) lines.push(`Funções previstas no catálogo (futureGuards) ainda não criadas: ${totals.futurePending.join(", ")}`);
   lines.push("");
   lines.push("Resumo:");

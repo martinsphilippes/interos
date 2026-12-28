@@ -169,6 +169,20 @@ describe("db.ts sobre o docdb", () => {
     expect(gt.docs.map((d) => d.id)).toEqual([id("o1")]);
   });
 
+  it("select traz só os campos pedidos, com filtro, ordem e limite por campos que não voltam", async () => {
+    const parentId = id("sel");
+    await create<Doc>(C, { parentId, body: "b", n: 2, tags: ["x"] }, id("sel1"));
+    await create<Doc>(C, { parentId, body: "a", n: 1 }, id("sel2"));
+    await docdb.collection(C).doc(id("sel3")).set({ parentId, organizationId: ORG_ID, n: 3, body: null, deep: { a: 1, b: null } });
+    const query = docdb.collection(C).where("parentId", "==", parentId).orderBy("n", "desc");
+    expect((await query.select("body", "tags").get()).docs.map((d) => [d.id, d.data()])).toEqual([
+      [id("sel3"), { body: null }],
+      [id("sel1"), { body: "b", tags: ["x"] }],
+      [id("sel2"), { body: "a" }],
+    ]);
+    expect((await docdb.collection(C).select("deep.b").where("parentId", "==", parentId).orderBy("n", "desc").limit(1).get()).docs[0].data()).toEqual({ deep: { a: 1, b: null } });
+  });
+
   it("createIfAbsent é atômico sob concorrência: um cria, os outros recebem o documento gravado", async () => {
     const results = await Promise.all(Array.from({ length: 10 }, (_, i) => createIfAbsent<Doc>(C, id("once"), { parentId: "x", body: `v${i}`, authorId: "u" })));
     expect(results.filter((r) => r.created)).toHaveLength(1);

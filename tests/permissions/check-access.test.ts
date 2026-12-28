@@ -166,6 +166,61 @@ export async function updateTask() { await requirePermission("contador.perfil.ve
   });
 });
 
+describe("analisador — app do cliente do escritório (árvore sintética)", () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "check-access-app-"));
+  afterAll(() => rmSync(root, { recursive: true, force: true }));
+  const write = (file: string, content: string) => {
+    const full = path.join(root, file);
+    mkdirSync(path.dirname(full), { recursive: true });
+    writeFileSync(full, content);
+  };
+  const APP = "src/app/(cliente)/app/[office]";
+  // Certo: página, rota e função com a guarda do app; a entrada é isenta.
+  write(`${APP}/(dentro)/page.tsx`, `import { requireAppPage } from "@/server/auth/app-session";
+export default async function Page() { await requireAppPage("x"); return null; }`);
+  write(`${APP}/entrar/page.tsx`, `export default async function Page() { return null; }`);
+  write(`${APP}/arquivos/route.ts`, `import { requireAppRequest } from "@/server/auth/app-session";
+const guard = () => requireAppRequest("x", "gravar");
+export async function POST() { await guard(); return new Response(null); }
+export async function PUT() { return new Response(null); }`);
+  write(
+    "src/server/client-app/actions.ts",
+    `"use server";
+import { requireAppAction } from "@/server/auth/app-session";
+export async function leaveAppAction() {}
+export async function seeDocumentAction() { await requireAppAction("x"); }
+export async function novaAction() {}`,
+  );
+  // Errado: sem guarda; guarda de outro público; página do grupo fora de /app; /app fora do grupo.
+  write(`${APP}/(dentro)/sem-guarda/page.tsx`, `export default async function Page() { return null; }`);
+  write(`${APP}/(dentro)/trocada/page.tsx`, `import { requirePortalScreen } from "@/server/auth/partner-session";
+export default async function Page() { await requirePortalScreen("contador.app"); return null; }`);
+  write("src/app/(cliente)/fora/page.tsx", `import { requireAppPage } from "@/server/auth/app-session";
+export default async function Page() { await requireAppPage("x"); return null; }`);
+  write("src/app/app/solta/page.tsx", `export default async function Page() { return null; }`);
+  write("src/server/tasks/outra.ts", `import { requireAppAction } from "@/server/auth/app-session";
+export async function run() { await requireAppAction("x"); }`);
+
+  const report = analyzeAccess(root);
+  const targets = (kind: FindingKind) => report.findings.filter((f) => f.kind === kind).map((f) => f.target);
+
+  it("página, rota (inclusive por helper) e função com a guarda do app passam; a entrada é isenta", () => {
+    const all = report.findings.map((f) => f.target);
+    for (const ok of [`${APP}/(dentro)/page.tsx`, `${APP}/entrar/page.tsx`, `${APP}/arquivos/route.ts#POST`, "src/server/client-app/actions.ts#leaveAppAction", "src/server/client-app/actions.ts#seeDocumentAction"]) expect(all).not.toContain(ok);
+    expect(report.totals).toMatchObject({ clientPages: 5, clientServerFunctions: 3, clientHandlers: 2 });
+  });
+
+  it("sem a guarda do app, são acusadas", () => {
+    expect(targets("pagina-sem-guarda")).toEqual([`${APP}/(dentro)/sem-guarda/page.tsx`, `${APP}/(dentro)/trocada/page.tsx`, "src/app/app/solta/page.tsx"]);
+    expect(targets("api-sem-guarda")).toEqual([`${APP}/arquivos/route.ts#PUT`]);
+    expect(targets("funcao-sem-guarda")).toEqual(["src/server/client-app/actions.ts#novaAction"]);
+  });
+
+  it("guarda de outro público, página fora do lugar e guarda do app na equipe são acusadas", () => {
+    expect(targets("audiencia-trocada")).toEqual([`${APP}/(dentro)/trocada/page.tsx`, "src/app/(cliente)/fora/page.tsx", "src/app/app/solta/page.tsx", "src/server/tasks/outra.ts"]);
+  });
+});
+
 describe("repositório real", () => {
   const report = analyzeAccess(path.resolve(__dirname, "../.."));
   const count = (kind: FindingKind) => report.findings.filter((f) => f.kind === kind).length;
@@ -211,9 +266,15 @@ describe("repositório real", () => {
   // Bradesco (parte 2b-2d-1): + 1 handler de API (o PDF do boleto da cobrança, /api/financeiro/cobrancas/[id]/boleto).
   // Planilha de cadastro de produtos: + 2 actions em Produtos (prévia e gravação da importação) e + 1 handler de API
   // (baixar o modelo em branco ou com o cadastro atual, /api/produtos/modelo).
+  // Meus clientes do Portal do Contador: + 2 páginas e 5 actions (salvar, situação, ler planilha, importar, indicar).
+  // TaskInter do Portal do Contador: + 2 páginas (tarefas, rotinas) e 8 actions (criar e mudar tarefa; salvar, pausar,
+  // excluir e adicionar rotinas; responsáveis por cliente; etiquetar clientes).
+  // AppInter, lado do escritório: + 1 página (App dos clientes) e 20 actions (pedidos, documentos, solicitações, acesso,
+  // prévia, marca e regras). App do cliente (público próprio): + 12 páginas (2 isentas: entrar e convite), 13 funções
+  // (4 isentas: entrar e sair), 8 rotas sob /app e 1 rota de cron (isenta: o resumo das 9h).
   // Dados sugeridos no contrato: + 1 action em Contratos (consultar CNPJ/CEP na BrasilAPI para o faturamento).
-  it("inventário: 120 páginas (12 isentas; 12 do Portal do Contador), 427 funções 'use server' (4 isentas; 12 do portal), 49 handlers de API (24 isentos)", () => {
-    expect(report.totals).toMatchObject({ pages: 120, pagesExempt: 12, serverFunctions: 427, serverFunctionsExempt: 4, apiHandlers: 49, apiExempt: 24, portalPages: 12, portalServerFunctions: 12 });
+  it("inventário: 140 páginas (15 isentas; 19 do Portal do Contador; 12 do app do cliente), 483 funções 'use server' (8 isentas; 54 do portal; 13 do app), 57 handlers de API (25 isentos) e 8 rotas do app", () => {
+    expect(report.totals).toMatchObject({ pages: 140, pagesExempt: 15, serverFunctions: 483, serverFunctionsExempt: 8, apiHandlers: 57, apiExempt: 25, portalPages: 19, portalServerFunctions: 54, portalApiHandlers: 7, clientPages: 12, clientServerFunctions: 13, clientHandlers: 8 });
   });
 
   it("categorias estruturais zeradas: toda página/função/rota tem dono, toda chave existe, todo guard aponta para função, nenhum público trocado", () => {

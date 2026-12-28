@@ -114,7 +114,7 @@ export async function getSweepStatus(): Promise<SweepStatusItem[]> {
 
 /**
  * Roda as varreduras vencidas (ou todas, com force) e as regras agendadas de varredura de registros.
- * `only` restringe a chaves de varredura e/ou IDs de regra.
+ * `only` restringe a chaves de varredura e/ou IDs de regra. As de horário próprio só rodam pelo nome.
  */
 export async function runSweeps(options: { only?: string[]; force?: boolean } = {}): Promise<SweepReport> {
   const force = options.force === true;
@@ -128,8 +128,8 @@ export async function runSweeps(options: { only?: string[]; force?: boolean } = 
   const items: SweepReportItem[] = [];
 
   for (const key of SWEEP_KEYS) {
-    if (only && !only.has(key)) continue;
     const def = SWEEP_DEFINITIONS[key];
+    if (only ? !only.has(key) : def.ownTime) continue;
     const { schedule, ruleIds } = effectiveSchedule(key, rules);
     const last = lastRunOf(key, state);
     if (!force && last && now.getTime() - new Date(last).getTime() < dueInterval(schedule)) {

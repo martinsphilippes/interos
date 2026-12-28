@@ -87,6 +87,18 @@ export const EXEMPTIONS = [
     reason: "Portal do Cliente (público, sem login): o mesmo token de 256 bits da página; só leitura, sem registrar acesso e sem falar com o banco; gera na hora o PDF só do boleto emitido pelo INTEROS de cobrança EM ABERTO do próprio cliente dono do link, pelo nosso número impresso no boleto (conferido de novo antes de desenhar). Inválido = mesma resposta genérica; boleto que não está mais disponível leva à página do portal; no-store, noindex e sem Referer.",
   },
   {
+    target: "src/app/compartilhado/[token]/page.tsx",
+    kind: "page",
+    // Portal do Contador, DriveInter (seção 8.4)
+    reason: "Link que um escritório parceiro criou para o cliente dele baixar arquivos (público, sem login): token de 256 bits na URL (só o hash é gravado em partner_shares), com validade e cancelável; mostra o nome do escritório e só os arquivos escolhidos, enquanto o escritório está ativo e com o módulo. Inexistente, vencido e cancelado têm a mesma resposta; no-store, noindex e sem Referer. Rate limit na infraestrutura (Vercel).",
+  },
+  {
+    target: "src/app/compartilhado/[token]/[arquivo]/route.ts#GET",
+    kind: "api",
+    // Portal do Contador, DriveInter (seção 8.4)
+    reason: "Arquivo do link do escritório parceiro (público, sem login): o mesmo token e as mesmas condições da página, só para os arquivos do link; conta a abertura e para de responder depois de 500. Inválido = mesma resposta genérica.",
+  },
+  {
     target: "src/server/search/actions.ts#searchGlobal",
     kind: "action",
     // Hoje: requireUser (search/actions.ts:13); 'automacao' só role admin (l.16)
@@ -143,6 +155,57 @@ export const EXEMPTIONS = [
     target: "src/app/api/cron/central/route.ts#POST",
     kind: "api",
     reason: "Idem GET (mesmo handler; o pg_net envia POST).",
+  },
+  {
+    target: "src/app/api/cron/avisos-app/route.ts#GET",
+    kind: "api",
+    // Bearer CRON_SECRET em tempo constante (cronAuthorized); cron diário da Vercel, às 9h.
+    reason: "Resumo do dia do AppInter para os clientes dos escritórios (ator de sistema). Guarda por token.",
+  },
+  {
+    target: "src/app/(cliente)/app/[office]/entrar/page.tsx",
+    kind: "page",
+    reason: "App do cliente do escritório: a entrada (pública por natureza). Mostra só o nome, a cor e a logo que o escritório escolheu; app inexistente ou desligado dá 404.",
+  },
+  {
+    target: "src/app/(cliente)/app/[office]/convite/[token]/page.tsx",
+    kind: "page",
+    reason: "App do cliente do escritório: abre o convite de uso único. Não confere nem gasta o convite (o robô que abre links o gastaria): isso é do botão, em enterByInviteAction.",
+  },
+  {
+    target: "src/app/(cliente)/app/[office]/icone/[tamanho]/route.ts#GET",
+    kind: "api",
+    reason: "App do cliente do escritório: o ícone para a tela do celular. Só a marca do escritório; o sistema do celular o busca sem o cookie.",
+  },
+  {
+    target: "src/app/(cliente)/app/[office]/logo/route.ts#GET",
+    kind: "api",
+    reason: "App do cliente do escritório: a logo, que também aparece antes de entrar. Só a marca do escritório.",
+  },
+  {
+    target: "src/app/(cliente)/app/[office]/manifesto/route.ts#GET",
+    kind: "api",
+    reason: "App do cliente do escritório: o manifesto de instalação (nome, cor e ícone). O navegador o busca sem o cookie.",
+  },
+  {
+    target: "src/server/client-app/actions.ts#enterByInviteAction",
+    kind: "action",
+    reason: "App do cliente do escritório: troca o convite de uso único (só o hash está no banco) pela sessão da pessoa.",
+  },
+  {
+    target: "src/server/client-app/actions.ts#requestCodeAction",
+    kind: "action",
+    reason: "App do cliente do escritório: manda o código de entrada ao e-mail, se ele tem acesso. A resposta é sempre a mesma: não revela quem tem.",
+  },
+  {
+    target: "src/server/client-app/actions.ts#enterByCodeAction",
+    kind: "action",
+    reason: "App do cliente do escritório: confere o código (10 minutos, 5 tentativas, hash com segredo do servidor) e cria a sessão da pessoa.",
+  },
+  {
+    target: "src/server/client-app/actions.ts#leaveAppAction",
+    kind: "action",
+    reason: "App do cliente do escritório: sair. Só apaga o cookie do próprio navegador; vale também com a sessão já vencida.",
   },
   {
     target: "src/app/api/csat/[ticketId]/route.ts#POST",

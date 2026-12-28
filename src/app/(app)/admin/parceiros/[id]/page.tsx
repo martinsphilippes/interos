@@ -3,6 +3,8 @@ import { notFound } from "next/navigation";
 import { History } from "lucide-react";
 import { can, requireScreen } from "@/server/auth/session";
 import { getPartnerOfficeDetail, listClientOptionsForPortfolio, listSalesRepOptions } from "@/server/partners/admin-queries";
+import { appUsage } from "@/server/partners/client-app";
+import { driveUsage } from "@/server/partners/drive";
 import { resolvePortalBaseUrl } from "@/server/portal/service";
 import {
   changePartnerMemberRoleAction,
@@ -12,8 +14,10 @@ import {
   setPartnerMemberPasswordAction,
 } from "@/server/partners/admin-actions";
 import { PARTNER_MEMBERSHIP_STATUS_LABELS, PARTNER_OFFICE_STATUS_LABELS, PARTNER_ROLE_LABELS } from "@/domain/partners/types";
+import { appPath } from "@/domain/partners/client-app";
 import { effectiveSubmodules } from "@/domain/partners/submodules";
 import { licenseWindowOf } from "@/domain/partners/licenses";
+import { formatBytes } from "@/domain/stored-files";
 import { formatDate, formatDateTime, formatDocument, formatPhone } from "@/lib/format";
 import { PageContainer } from "@/components/layout/page-container";
 import { PageHeader } from "@/components/ui/page-header";
@@ -47,6 +51,7 @@ export default async function PartnerOfficePage({ params }: { params: Params }) 
   const detail = await getPartnerOfficeDetail(id);
   if (!detail) notFound();
   const { office } = detail;
+  const submodules = effectiveSubmodules(office.submodules);
   const perm = {
     edit: can(user, "admin.parceiros.editar"),
     submodules: can(user, "admin.parceiros.submodulos.editar"),
@@ -58,10 +63,12 @@ export default async function PartnerOfficePage({ params }: { params: Params }) 
     decide: can(user, "admin.parceiros.solicitacoes.decidir"),
   };
   const pendingRequests = detail.requests.filter((r) => r.status === "pendente").length;
-  const [reps, clients, portalBase] = await Promise.all([
+  const [reps, clients, portalBase, drive, app] = await Promise.all([
     perm.edit ? listSalesRepOptions() : Promise.resolve([]),
     perm.portfolio ? listClientOptionsForPortfolio() : Promise.resolve([]),
     perm.password ? resolvePortalBaseUrl() : Promise.resolve(null),
+    submodules.has("documentos") ? driveUsage(office) : Promise.resolve(null),
+    submodules.has("app-cliente") ? appUsage(office.id) : Promise.resolve(null),
   ]);
   const hasResponsible = detail.team.some((m) => m.role === "responsavel");
   const activeLinks = detail.links.filter((l) => l.status === "ativo").length;
@@ -91,6 +98,7 @@ export default async function PartnerOfficePage({ params }: { params: Params }) 
                   phone: office.phone ?? "",
                   salesRepId: office.salesRepId ?? "",
                   licenseWindowDays: office.licenseWindowDays ? String(office.licenseWindowDays) : "",
+                  driveQuotaGb: office.driveQuotaGb ? String(office.driveQuotaGb) : "",
                 }}
               />
             </div>
@@ -153,7 +161,7 @@ export default async function PartnerOfficePage({ params }: { params: Params }) 
           <RequestsReviewer officeId={office.id} requests={detail.requests} canDecide={perm.decide} />
         </TabsContent>
         <TabsContent value="submodulos">
-          <SubmodulesEditor officeId={office.id} current={[...effectiveSubmodules(office.submodules)]} canEdit={perm.submodules} />
+          <SubmodulesEditor officeId={office.id} current={[...submodules]} canEdit={perm.submodules} />
         </TabsContent>
         <TabsContent value="dados">
           <Card>
@@ -167,6 +175,14 @@ export default async function PartnerOfficePage({ params }: { params: Params }) 
                   { label: "Telefone", value: office.phone ? <span className={phoneFormatted ? "whitespace-nowrap" : undefined}>{formatPhone(office.phone)}</span> : null },
                   { label: "Vendedor", value: detail.salesRepName },
                   { label: "Licenças a vencer", value: `${licenseWindowOf(office.licenseWindowDays)} dias antes do fim da vigência` },
+                  {
+                    label: "Espaço no DriveInter",
+                    value: drive ? `${formatBytes(drive.usedBytes)} de ${formatBytes(drive.quota)} em ${drive.files} arquivo(s)${drive.storage === "banco" ? ". Espaço de teste: ligue o armazenamento em Administração › Integrações" : ""}` : null,
+                  },
+                  {
+                    label: "App dos clientes",
+                    value: app ? (app.slug ? `${appPath(app.slug)} · ${app.using} de ${app.people} ${app.people === 1 ? "pessoa convidada já entrou" : "pessoas convidadas já entraram"}` : "Ainda não criado pelo escritório") : null,
+                  },
                   { label: "Situação", value: `${PARTNER_OFFICE_STATUS_LABELS[office.status]}${office.statusChangedAt ? ` desde ${formatDate(office.statusChangedAt)}` : ""}` },
                   { label: "Cadastrado em", value: formatDateTime(office.createdAt) },
                 ]}

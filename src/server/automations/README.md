@@ -46,6 +46,9 @@ Formas de execução:
    buscado) e `reajustes_contratos` tem orçamento de 25 s, limitado a 45 s do início da execução (`runSweeps` passa o
    prazo às varreduras): o que sobrar fica para o dia seguinte, dentro da folga, e o resumo mostra quantos. O painel
    mostra a próxima execução com a mesma folga.
+   Varredura com horário próprio (`ownTime` em `schemas.ts`) tem a sua entrada no `vercel.json` e fica fora da rodada
+   geral, mesmo a pedida pelo botão. Hoje é só `avisos_app` (o resumo do dia para os clientes dos escritórios, AppInter):
+   `GET /api/cron/avisos-app`, `0 12 * * *` (09:00 em Brasília, porque às 6h acordaria o cliente), com o mesmo segredo.
 2. **Botão "Executar varreduras agora"** em `/admin/automacoes` (força todas ou uma a uma).
 3. **De forma preguiçosa ao abrir as telas**, como os módulos já fazem: Central de Vendas (follow-up, 1x/h),
    `/cs/saude` e `/cs/renovacoes` (1x/dia), Central de Suporte (SLA de chamados, a cada 10 min). As

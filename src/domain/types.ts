@@ -194,6 +194,34 @@ export const COLLECTIONS = {
   partnerRequests: "partner_requests",
   /** Portal do Contador: avisos para cada pessoa do escritório (D-A5), com o evento de origem e a leitura. */
   partnerNotices: "partner_notices",
+  /** Portal do Contador: clientes próprios do escritório (base de trabalho dele; a Intercert não a usa nem a vê). */
+  partnerOfficeClients: "partner_office_clients",
+  /** Portal do Contador, TaskInter: rotinas do escritório (o que se repete e os modelos de processo). */
+  partnerRoutines: "partner_routines",
+  /** Portal do Contador, TaskInter: tarefas do escritório (id `<rotina>__<documento>__<competência>`; avulsa: aleatório). */
+  partnerTasks: "partner_tasks",
+  /** Portal do Contador: relatórios por e-mail de cada pessoa (id `<escritório>__<pessoa>__<relatório>`), com os últimos envios. */
+  partnerReportSubscriptions: "partner_report_subscriptions",
+  /** Portal do Contador, DriveInter: arquivos do escritório (nome, lugar, situação e histórico). */
+  partnerFiles: "partner_files",
+  /** Portal do Contador, DriveInter: conteúdo em partes dos arquivos guardados no banco (id `<arquivo>__<parte>`). */
+  partnerFileParts: "partner_file_parts",
+  /** Portal do Contador, DriveInter: pastas próprias e espaço usado por escritório (id = escritório). */
+  partnerDrives: "partner_drives",
+  /** Portal do Contador, DriveInter: links para alguém de fora baixar arquivos (id = sha256 do token). */
+  partnerShares: "partner_shares",
+  /** Portal do Contador, AppInter: o app de cada escritório para os clientes dele (id = endereço do app). */
+  partnerApps: "partner_apps",
+  /** Portal do Contador, AppInter: logo do app (id = endereço); fora de `partner_apps`, que é lida a cada acesso. */
+  partnerAppLogos: "partner_app_logos",
+  /** Portal do Contador, AppInter: pessoas dos clientes do escritório com acesso ao app (id `ap_…`). */
+  partnerAppPeople: "partner_app_people",
+  /** Portal do Contador, AppInter: documentos pedidos aos clientes (id `<regra>__<documento>__<competência>`; avulso: aleatório). */
+  partnerAppAsks: "partner_app_asks",
+  /** Portal do Contador, AppInter: pedidos de documento que se repetem. */
+  partnerAppAskRules: "partner_app_ask_rules",
+  /** Portal do Contador, AppInter: solicitações dos clientes ao escritório, com a conversa. */
+  partnerAppTickets: "partner_app_tickets",
   /** Certificados digitais (D1): pedidos vendidos em venda simples e a fila da certificação (emissão e validade). */
   certificateOrders: "certificate_orders",
   /** Integração bancária (docs/integracao-bradesco.md): certificado cifrado e chave Pix, um documento por banco e ambiente. */

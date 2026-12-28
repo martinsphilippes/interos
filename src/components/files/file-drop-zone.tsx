@@ -132,7 +132,7 @@ export function FileDropZone({ onFiles, disabled, label, hint, accept, className
         </Button>
         <span className="hidden text-xs text-muted sm:inline">ou arraste os arquivos para cá · cole um print (Ctrl+V)</span>
       </div>
-      <p className="text-xs text-muted">{hint}</p>
+      {hint ? <p className="text-xs text-muted">{hint}</p> : null}
       <input
         ref={input}
         id={inputId}

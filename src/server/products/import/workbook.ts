@@ -22,7 +22,6 @@ const ZIP_END = 0x06054b50;
 /** Assinatura dos arquivos OLE: .xls antigo ou .xlsx protegido por senha (criptografado). */
 const OLE_SIGNATURE = Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]);
 
-const NOT_XLSX = "O arquivo não é uma planilha do Excel (.xlsx). Envie o modelo de cadastro de produtos salvo em .xlsx.";
 const DAMAGED = "A planilha está corrompida ou incompleta. Abra no Excel, salve de novo em .xlsx e envie outra vez.";
 
 function endOfCentralDirectory(buf: Buffer): number {
@@ -35,7 +34,8 @@ function endOfCentralDirectory(buf: Buffer): number {
  * Confere a estrutura do zip sem confiar no que ele declara: descompacta cada parte com teto de tamanho (o tamanho
  * declarado) e confere o resultado. Recusa zip64, partes criptografadas e métodos de compressão desconhecidos.
  */
-export function assertSafeXlsx(buf: Buffer): void {
+export function assertSafeXlsx(buf: Buffer, what = "o modelo de cadastro de produtos"): void {
+  const NOT_XLSX = `O arquivo não é uma planilha do Excel (.xlsx). Envie ${what} em .xlsx.`;
   if (buf.length > MAX_IMPORT_FILE_BYTES) throw new BusinessError(`Arquivo grande demais (${(buf.length / 1_000_000).toFixed(1).replace(".", ",")} MB; o máximo é 1,5 MB). Apague imagens e abas extras e tente de novo.`);
   if (buf.length >= 8 && buf.subarray(0, 8).equals(OLE_SIGNATURE)) {
     throw new BusinessError("A planilha está protegida por senha ou no formato antigo (.xls). Salve sem senha, em .xlsx, e envie de novo.");
@@ -64,7 +64,7 @@ export function assertSafeXlsx(buf: Buffer): void {
     if (compressedSize === 0xffffffff || size === 0xffffffff || localOffset === 0xffffffff) throw new BusinessError(NOT_XLSX);
     if (flags & 0x1) throw new BusinessError("A planilha está protegida por senha. Salve sem senha e envie de novo.");
     total += size;
-    if (total > MAX_UNCOMPRESSED_BYTES) throw new BusinessError("O conteúdo da planilha é grande demais para o modelo de cadastro. Use o modelo de cadastro de produtos, sem abas ou imagens extras.");
+    if (total > MAX_UNCOMPRESSED_BYTES) throw new BusinessError(`O conteúdo da planilha é grande demais. Envie ${what}, sem abas ou imagens extras.`);
 
     if (localOffset + 30 > buf.length || buf.readUInt32LE(localOffset) !== ZIP_LOCAL) throw new BusinessError(DAMAGED);
     const start = localOffset + 30 + buf.readUInt16LE(localOffset + 26) + buf.readUInt16LE(localOffset + 28);

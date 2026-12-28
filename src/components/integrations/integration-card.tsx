@@ -1,4 +1,4 @@
-import { Boxes, Bot, CheckCircle2, CircleDashed, CreditCard, ExternalLink, KeyRound, Mail, MapPin, MessageCircle, PenLine, Phone, Settings2 } from "lucide-react";
+import { Boxes, Bot, CheckCircle2, CircleDashed, CreditCard, ExternalLink, HardDrive, KeyRound, Mail, MapPin, MessageCircle, PenLine, Phone, Settings2 } from "lucide-react";
 import type { IntegrationKey, IntegrationState, IntegrationStatus } from "@/server/integrations/types";
 import { INTEGRATION_CATEGORY_LABELS, INTEGRATION_STATE_LABELS } from "@/server/integrations/types";
 import { Badge } from "@/components/ui/badge";
@@ -17,13 +17,14 @@ const ICON: Record<IntegrationKey, React.ReactNode> = {
   sso: <KeyRound />,
   ia: <Bot />,
   erp: <Boxes />,
+  arquivos: <HardDrive />,
 };
 
 export const STATE_TONE: Record<IntegrationState, Tone> = { conectado: "success", nao_conectado: "neutral", verificar: "warning" };
 const STATE_BADGE: Record<IntegrationState, "success" | "muted" | "warning"> = { conectado: "success", nao_conectado: "muted", verificar: "warning" };
 
-/** Card de uma integração: estado real, o que habilita, variáveis (só nomes), fallback e onde configurar. */
-export function IntegrationCard({ integration: i }: { integration: IntegrationStatus }) {
+/** Card de uma integração: estado real, o que habilita, variáveis (só nomes), fallback e onde configurar. `children` = ações. */
+export function IntegrationCard({ integration: i, children }: { integration: IntegrationStatus; children?: React.ReactNode }) {
   return (
     <Card className={cn("flex h-full flex-col", i.state === "conectado" && "border-success/30")}>
       <CardContent className="flex flex-1 flex-col gap-4 p-5">
@@ -66,6 +67,8 @@ export function IntegrationCard({ integration: i }: { integration: IntegrationSt
           <p className="text-xs font-medium text-foreground">{i.state === "conectado" ? "Fallback (se o provedor falhar)" : "Fallback em uso"}</p>
           <p className="text-xs text-muted">{i.fallback}</p>
         </div>
+
+        {children}
 
         <div className="mt-auto flex flex-col gap-2 border-t border-border pt-3">
           <p className="flex items-start gap-1.5 text-xs text-muted">

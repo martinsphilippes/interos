@@ -10,6 +10,10 @@
 
 export const PORTAL_SUBMODULE_KEYS = [
   "escritorio",
+  "meus-clientes",
+  "tarefas",
+  "documentos",
+  "app-cliente",
   "carteira",
   "licencas",
   "comissoes",
@@ -51,6 +55,42 @@ export const PORTAL_SUBMODULES: readonly PortalSubmoduleDef[] = [
     icon: "Building2",
     dependsOn: [],
     defaultEnabled: true,
+    stage: "disponivel",
+  },
+  {
+    key: "meus-clientes",
+    label: "Meus clientes",
+    description: "Base própria de clientes do escritório, com importação por planilha. É a base dos módulos de trabalho; a Intercert não a vê.",
+    icon: "ContactRound",
+    dependsOn: ["escritorio"],
+    defaultEnabled: true,
+    stage: "disponivel",
+  },
+  {
+    key: "tarefas",
+    label: "TaskInter",
+    description: "Tarefas e rotinas do escritório: prazos calculados, um responsável por etapa, calendário e quadro da equipe. Vendido à parte.",
+    icon: "ListChecks",
+    dependsOn: ["meus-clientes"],
+    defaultEnabled: false,
+    stage: "disponivel",
+  },
+  {
+    key: "documentos",
+    label: "DriveInter",
+    description: "Arquivos do escritório por cliente, pasta e mês: reconhece o lugar pelo nome, mostra de quem falta documento e manda o link ao cliente. Vendido à parte.",
+    icon: "FolderOpen",
+    dependsOn: ["meus-clientes"],
+    defaultEnabled: false,
+    stage: "disponivel",
+  },
+  {
+    key: "app-cliente",
+    label: "AppInter",
+    description: "App do cliente final com a marca do escritório: ele recebe guias e documentos, manda o que foi pedido e abre solicitações, sem senha. Vendido à parte.",
+    icon: "Smartphone",
+    dependsOn: ["documentos"],
+    defaultEnabled: false,
     stage: "disponivel",
   },
   {
@@ -196,10 +236,11 @@ export function defaultSubmodules(): PortalSubmoduleKey[] {
 }
 
 /** Grupos do menu do portal, na ordem. */
-export const PORTAL_NAV_GROUPS = ["escritorio", "certificados", "notas", "configuracoes"] as const;
+export const PORTAL_NAV_GROUPS = ["trabalho", "escritorio", "certificados", "notas", "configuracoes"] as const;
 export type PortalNavGroup = (typeof PORTAL_NAV_GROUPS)[number];
 
 export const PORTAL_NAV_GROUP_LABELS: Record<PortalNavGroup, string> = {
+  trabalho: "Trabalho",
   escritorio: "Meu escritório",
   certificados: "Certificado digital",
   notas: "Notas",

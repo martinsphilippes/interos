@@ -68,6 +68,9 @@ src/app/(app)/...          rotas autenticadas (layout aplica requireUser e o App
 src/app/(contador)/portal-contador  Portal do Contador (público parceiro: requirePartner e shell próprio)
 src/server/auth/partner-session.ts  sessão e guardas do parceiro (requirePortalScreen/requirePortalPermission)
 src/server/accountant-portal/       única camada de dados do portal (escopo do escritório ativo)
+src/app/(cliente)/app/[office]      app do cliente do escritório (AppInter, terceiro público: requireAppPage e shell próprio)
+src/server/auth/app-session.ts      sessão e guardas do app do cliente (requireAppPage/requireAppAction/requireAppRequest)
+src/server/client-app/     camada do app do cliente; só data.ts lê o banco (o que a pessoa alcança)
 src/domain/partners/       tipos, submódulos, destinos por público e menu do portal (puro)
 scripts/seed.ts            dados demonstrativos (idempotente, IDs determinísticos)
 ```
@@ -1010,7 +1013,9 @@ dono no catálogo e chama `requirePermission` com a chave dona (ou `checkedIn`);
 catálogo; toda rota de tela tem página; todo guard aponta para função existente. Portal do Contador: página do grupo
 `(contador)` só em `/portal-contador` (e vice-versa), com `requirePortalScreen` (a isenta, com `requirePartner`); layout
 do grupo com `requirePartner`; função/API com dono no portal com `requirePortalPermission`/`requirePortalApiPermission`;
-e nenhuma chave do público errado em guarda nenhuma (categoria "audiência trocada").
+e nenhuma chave do público errado em guarda nenhuma (categoria "audiência trocada"). App do cliente do escritório: não
+tem catálogo (quem usa não tem função nem permissão a configurar); página do grupo `(cliente)` só em `/app`, com
+`requireAppPage`; rota do grupo com `requireAppRequest`; função de `src/server/client-app` com `requireAppAction`.
 
 ### Testes
 `npm test` (vitest, puros): catálogo, DSL, precedência, módulos (`inactiveModules`), invariantes, T0 de equivalência,
@@ -1218,6 +1223,45 @@ que segue abaixo); cada submódulo entra num PR próprio, na ordem de D13.
   escritórios ativos). `switchOfficeAction` reemite o cookie para o escolhido com a mesma hora de sessão e o mesmo
   "lembrar meu acesso" (a troca não renova a sessão), grava o último escritório e o evento `partner.office_switched`;
   a página recarrega inteira.
+- **Meus clientes** (`/portal-contador/meus-clientes`, tela `contador.meus-clientes`, submódulo próprio;
+  `docs/portal-contador/05-modulos-de-trabalho.md`, 8.1): base do escritório em `partner_office_clients` (id
+  `<escritório>__<documento>`), separada de `clients` e do funil. Regras puras em `src/domain/partners/office-clients.ts`
+  (as mesmas na revisão do navegador e na gravação), serviço em `src/server/partners/office-clients.ts`, leitura da
+  planilha em `office-clients-sheet.ts`. "Indicar" cria o pedido de cadastro de sempre. O evento
+  `partner.office_clients_changed` leva só autor e quantidade. CNPJ alfanumérico: `isValidCnpjAny`. Etiquetas e o
+  responsável por departamento (`tags`, `owners`) mudam em lote por `changeClientGroup` (só a diferença, na transação).
+- **TaskInter** (`/portal-contador/tarefas` e `/tarefas/rotinas`, tela `contador.tarefas`, submódulo `tarefas`, desligado
+  por padrão, sobre Meus clientes; `05-modulos-de-trabalho.md`, 8.2): rotinas em `partner_routines` e tarefas em
+  `partner_tasks` (id `<rotina>__<documento>__<competência>`). Regras puras em `src/domain/partners/office-tasks.ts`: o
+  planejador `planTasks` compara o que as rotinas pedem com o que existe e nunca toca no que alguém mexeu; `changeTask`
+  aplica cada mudança. Dias úteis em `bank-calendar.ts` e rotinas prontas em `routine-starters.ts`. Serviço em
+  `src/server/partners/tasks.ts`: gerar trava o documento do escritório e as tarefas da janela (FOR UPDATE), em lotes de
+  5.000; o que foi adiado para fora da janela é procurado pela competência antes de criar. Roda ao salvar rotina, depois
+  da resposta (`after`) ao mudar cliente, e na varredura diária `tarefas_escritorios` (com o aviso do dia, um por pessoa).
+  Como a varredura roda fora do Next, `partners/tasks.ts` não pode depender de `next/navigation` (`script-imports.test.ts`).
+- **Relatórios por e-mail** (`/portal-contador/relatorios`, tela `contador.relatorios`, na base do portal;
+  `05-modulos-de-trabalho.md`, 8.3): assinaturas em `partner_report_subscriptions` (id `<escritório>__<pessoa>__<relatório>`),
+  com data e resultado dos últimos envios, nunca o conteúdo. Regras puras em `src/domain/partners/office-reports.ts`
+  (quando sai e `buildReport`, que monta o que cada pessoa lê), dados em `src/server/accountant-portal/reports.ts` (as
+  leituras das telas, para os números não divergirem), HTML e texto em `src/server/partners/report-email.ts` e o envio em
+  `src/server/partners/reports.ts`: a varredura `relatorios_escritorios` reserva o envio na transação antes de chamar o
+  provedor (`sendEmails`, em lote). Não passa pela Central: o relatório traz clientes do escritório. As varreduras do
+  portal percorrem os escritórios por `eachOffice` (três por vez, até o prazo, sem que a falha de um pare os outros).
+- **DriveInter** (`/portal-contador/documentos`, tela `contador.documentos`, submódulo `documentos`, desligado por
+  padrão, sobre Meus clientes; `05-modulos-de-trabalho.md`, 8.4): um documento por arquivo em `partner_files` (cliente,
+  pasta e mês; a "pasta" é um rótulo, não uma árvore) e o espaço e as pastas do escritório em `partner_drives`, que é a
+  trava de tudo o que muda espaço, pastas ou nomes. Regras puras em `src/domain/partners/office-drive.ts` (inclusive
+  `placeGuesser`, que lê cliente, pasta e mês no nome do arquivo). O conteúdo sobe em partes (limite de 4,5 MB por pedido
+  na Vercel) e desce em stream, por `src/server/partners/drive.ts` e `drive-content.ts`; cada arquivo diz onde está:
+  `objetos` (`src/server/files/object-storage.ts`, protocolo S3 assinado sem SDK, variáveis `FILES_S3_*`) ou `banco`
+  (`partner_file_parts`, espaço de teste). Ligar o armazenamento não move os antigos. A rede fica fora das transações, e a
+  conclusão relê tudo e confere o SHA-256. Só o servidor fala com o armazenamento; o .zip é montado enquanto desce
+  (`src/server/files/zip.ts`). Links para o cliente em `partner_shares` (id = SHA-256 do token), na página pública
+  `/compartilhado/[token]`. Varredura diária `documentos_escritorios`. Anexos do TaskInter: `taskId` no arquivo.
+- **AppInter, lado do escritório** (`/portal-contador/app`, tela `contador.app`, submódulo `app-cliente`, desligado por
+  padrão, sobre o DriveInter; `05-modulos-de-trabalho.md`, 8.5): pedidos, documentos no app, solicitações, quem usa e
+  ajustes. Leituras em `src/server/accountant-portal/client-app*.ts`; gravações em `src/server/partners/client-app*.ts`,
+  os mesmos serviços do app do cliente. O app em si é outro público: ver "App do cliente do escritório".
 - **Carteira e regra 3**: `partner_client_links` com categorias autorizadas (quem autorizou e quando); só vínculo ATIVO
   e com a categoria vale no portal (`linkedClientIds`, `clientLinkFor`, `linkedClientSummaries` em `scope.ts`, que
   devolvem só nome e documento do cliente). Criar, mudar categorias (categoria nova exige quem autorizou), suspender,
@@ -1261,7 +1305,13 @@ que segue abaixo); cada submódulo entra num PR próprio, na ordem de D13.
   (situação, janela e resumo), `licenses.dbtest.ts` (licenças só da carteira do escritório, sem valores),
   `commissions.test.ts` (grupos, rótulos e quem vê), `commissions.dbtest.ts` (comissões só do escritório, sem dado
   interno), `notices.test.ts` e `notices.dbtest.ts` (quem recebe, idempotência, leitura só dos próprios avisos e os
-  três gatilhos); o motor tem `tests/commissions/` (regras puras e ponta a ponta no banco).
+  três gatilhos), `bank-calendar.test.ts`, `office-tasks.test.ts` e `office-tasks.dbtest.ts` (prazos, planejador,
+  gerações simultâneas, isolamento e aviso do dia do TaskInter), `office-reports.test.ts`, `office-reports.dbtest.ts` e
+  `each-office.test.ts` (quando sai, o que cada função lê, e-mail, envio em lote, um envio por período e novas tentativas),
+  `office-drive.test.ts` e `office-drive.dbtest.ts` (reconhecimento pelo nome, envio em partes, espaço e nomes simultâneos,
+  pasta reservada, lixeira, links e limpeza), `client-app.test.ts`, `client-app-office.test.ts`, `pay-code.test.ts` e
+  `web-push.test.ts` (regras do AppInter, código da guia e aviso cifrado), `client-app.dbtest.ts` (serviços e sessão) e
+  `client-app-screens.dbtest.ts` (rotas, ações e telas dos dois lados, por papel), com `tests/files/zip.test.ts` e `tests/integrations/object-storage.test.ts`; o motor tem `tests/commissions/` (regras puras e ponta a ponta no banco).
 - **Comissões do escritório** (seção 7.4; D4 e D-C4): calculadas pelo motor de comissões (seção "Motor de
   comissões" acima), pagas por título com o escritório como fornecedor. Tela `/portal-contador/comissoes` (tela
   `contador.comissoes`, submódulo `comissoes`, responsável e operador): `commissionRecords` em `scope.ts` lê só as
@@ -1291,6 +1341,60 @@ que segue abaixo); cada submódulo entra num PR próprio, na ordem de D13.
   (seção "Certificados digitais"). Bloco na Visão geral com a mesma leitura da tela.
 - **Pré-requisito de produção**: nenhum escritório real com o acesso rápido ligado em produção. Cumprido: o titular o
   desligou em 29/11/2026 (`NEXT_PUBLIC_DEMO_MODE=false`; `docs/portal-contador/03-especificacao.md`, seção 1.3).
+
+## App do cliente do escritório (AppInter, terceiro público, `src/app/(cliente)`, `src/server/auth/app-session.ts`, `src/server/client-app/*`)
+Especificação em `docs/portal-contador/05-modulos-de-trabalho.md`, 8.5. É o app que cada escritório dá aos clientes dele, em
+`/app/<endereço>`, com a marca do escritório.
+- **Público próprio**: a pessoa fica em `partner_app_people` (id `ap_…`), nunca em `users` nem em `partner_users`, e não tem
+  login no Supabase Auth. Um acesso por escritório; `clientIds` são as empresas e `folders`, as pastas que ela vê (ausente =
+  todas, menos as reservadas).
+- **Pasta reservada**: `folders` sozinho não a abre; é preciso `reserved`, que só o responsável dá. A regra é uma só
+  (`seesFolder` e `openFolders` em `client-app.ts`) e recebe as reservadas do escritório (`reservedFolders`): sessão, avisos,
+  resumo do dia, pedidos que se repetem e telas do escritório passam por ela. Motivo: quem convida recebe o link, e com ele
+  entra como o cliente. Por isso `assertManages` não deixa quem não é responsável mexer no acesso de quem tem a marca, e dar
+  a marca recomeça o acesso (`restarted`: convite, código, aparelhos e sessões de antes deixam de valer), como faz a troca de
+  contato (`contactReplaced`).
+- **Gravações da pessoa**: a busca por contato lê sem travar, e quem vai ser gravado é relido travado (`lockPeople`): o
+  documento é regravado inteiro, e uma leitura velha devolveria o convite gasto. Ordem das travas: pessoa → app; solicitação
+  → pessoa → espaço do DriveInter → arquivos.
+- **Sessão** (`app-session-token.ts`, puro): cookie `interos_app`, com `Path=/app/<endereço>`, HMAC com rótulo próprio, 365
+  dias e renovação pelo uso. A cada pedido o servidor confere no banco app, escritório, módulo, pessoa, corte de sessões e
+  empresas ativas: encerrar um acesso ou desligar o módulo vale no próximo toque. `ctx.hidden` são as pastas reservadas que
+  não aparecem nesta sessão. **Prévia** ("ver como o cliente"): outro cookie, 30 minutos, presa ao vínculo de quem a abriu;
+  `requireAppAction` e `requireAppRequest(…, "gravar")` a recusam, e ela mostra o menor alcance entre o de quem a abriu e o
+  da pessoa escolhida.
+- **Entrada**: convite de uso único (7 dias) ou código por e-mail (10 minutos). O banco guarda só o hash, e o do código leva
+  o segredo do servidor. Abrir o convite não o gasta, porque o WhatsApp visita o endereço. `requestCodeAction` responde
+  igual para quem tem e para quem não tem acesso, e a recusa do código demora sempre o mesmo. Limites de código: por pessoa
+  (`codeSlots`) e por app (`ClientApp.codes`, `APP_CODES_PER_DAY`).
+- **Camada de dados**: `src/server/client-app/data.ts` é o único arquivo que lê o banco, sempre a partir do `AppContext`, e
+  devolve um resumo próprio, nunca o documento gravado. As pastas da pessoa entram na consulta (`seenBy`), e não depois dela:
+  filtrar uma página já limitada esconderia documento. Pelo mesmo motivo, "Para pagar" tem consulta própria. As gravações
+  são dos serviços de `partners/`. O lint confere as fronteiras; o `check:access`, as guardas.
+- **Documento no app** = o mesmo `partner_files`, com `inApp` (para o índice) e `app` (vencimento, valor, código, visto e
+  pago). Quem muda isso é `changeFile` (`office-drive.ts`): na lixeira ou em outro cliente, sai do app. Vencimento, valor e
+  código são lidos do PDF no navegador (`pay-code.ts` confere os dígitos; código errado seria imposto pago errado).
+  A resposta a uma solicitação usa o mesmo caminho: `replyTicket` publica o anexo com os dados da guia (`guides`) e tira do
+  app a que venceu (`replaces`), tudo na mesma transação.
+- **Envio do cliente**: rotas em `/app/<endereço>/arquivos` (e não em `/api`, porque é onde o cookie vale), sobre o mesmo
+  envio em partes do DriveInter. O destino é decidido em `http.ts`, nunca pelo navegador. Arquivo repetido só é reconhecido
+  se foi a própria pessoa que o mandou: responder "já temos" entregaria o arquivo a quem só sabe o hash.
+- **Mandar de novo não duplica**: a tela gera um número por envio (`useSendId`), que vira o id da solicitação ou da mensagem
+  (`requestKey`, misturado ao da pessoa). O anexo guarda as conversas em que entrou (`ticketIds`): quem vê uma delas o abre.
+- **Pedidos** (`partner_app_asks`): os que se repetem têm id `<regra>__<documento>__<competência>`. `planAsks` compara o que
+  as regras pedem com o que existe; `syncOfficeAsks` roda ao mudar regra, cliente ou acesso (`after`) e na varredura
+  `pedidos_app`.
+- **Avisos** (`client-app-news.ts` decide quem; `client-app-notify.ts`, por onde): Web Push sem biblioteca nem serviço
+  contratado (`src/server/integrations/web-push.ts`; a chave deriva de `SESSION_COOKIE_SECRET`, e trocar o segredo faz cada
+  aparelho se inscrever de novo) ou, sem ele, e-mail assinado com o nome do escritório. O navegador tem uma inscrição só:
+  `saveDevice` tira o aparelho de quem o tinha no escritório, e sair do app o desliga. O resumo do dia é a varredura
+  `avisos_app`, de horário próprio (`ownTime`): só roda por `/api/cron/avisos-app` (12h UTC), nunca na rodada geral, e
+  reserva cada pessoa antes de escrever para ela (`claimDigests`).
+- **Instalação**: manifesto, ícone e logo por escritório (`brand.tsx`), sem sessão, porque o celular os busca sem o cookie. O
+  ícone é desenhado só no endereço da marca atual (`appIconPath`, com `brandVersion`), que a CDN guarda; outro leva a ele.
+  `public/sw.js` abre a janela do app certo ao tocar no aviso. A abertura animada do INTEROS nunca toca em `/app`.
+- **Seed**: `scripts/seed/client-app.ts`, app `alfa-contabilidade`, com três pessoas, pedidos e solicitações. Para abrir o
+  app na demonstração sem e-mail configurado: "Ver como o cliente", ou um convite novo (o endereço aparece na tela).
 
 ## Assinatura eletrônica (Clicksign, `src/server/finance/{contract-templates,contract-document,docx,signature-inbox,signature-clicksign,signature-webhook}.ts`, `/financeiro/assinaturas`)
 

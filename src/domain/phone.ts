@@ -20,6 +20,14 @@ export function nationalNumber(value: string | undefined | null): string {
   return d;
 }
 
+/** Número em dígitos com DDI 55 (para tel:, wa.me e a API do WhatsApp). Com "+" na frente, o DDI já está no número. */
+export function toInternationalDigits(phone: string | undefined): string {
+  const d = digitsOnly(phone);
+  if (!d) return "";
+  if (phone?.trim().startsWith("+")) return d;
+  return d.length <= 11 ? `55${d}` : d;
+}
+
 /**
  * Chave canônica do telefone: DDD + 8 últimos dígitos ("8898112040"). Números sem DDD (8 ou 9 dígitos) ficam só com
  * os 8 últimos. Vazio quando não há dígitos suficientes para identificar alguém (menos de 8).

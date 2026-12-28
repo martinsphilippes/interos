@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { Pencil, Plus } from "lucide-react";
 import { createPartnerOfficeAction, updatePartnerOfficeAction } from "@/server/partners/admin-actions";
 import type { Option } from "@/server/partners/admin-queries";
+import { DRIVE_DEFAULT_QUOTA_GB, DRIVE_MAX_QUOTA_GB } from "@/domain/partners/office-drive";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { FormError } from "@/components/ui/form-error";
@@ -22,9 +23,12 @@ export interface PartnerOfficeValues {
   salesRepId: string;
   /** Licenças "a vencer": dias (texto do campo; vazio = padrão). */
   licenseWindowDays: string;
+  /** Espaço no DriveInter, em GB (texto do campo; vazio = padrão). */
+  driveQuotaGb: string;
 }
 
-const EMPTY: PartnerOfficeValues = { name: "", legalName: "", document: "", email: "", phone: "", salesRepId: "", licenseWindowDays: "" };
+const EMPTY: PartnerOfficeValues = { name: "", legalName: "", document: "", email: "", phone: "", salesRepId: "", licenseWindowDays: "", driveQuotaGb: "" };
+const numberOf = (v: string) => (v.trim() ? Number(v) : undefined);
 
 /** Máscara de CNPJ enquanto digita (o servidor confere os dígitos verificadores). */
 function maskCnpj(value: string): string {
@@ -63,8 +67,16 @@ function OfficeForm({ officeId, initial, reps, onClose }: { officeId?: string; i
   const submit = (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
-    const windowDays = form.licenseWindowDays.trim() ? Number(form.licenseWindowDays) : undefined;
-    const payload = { name: form.name, legalName: form.legalName || undefined, document: form.document, email: form.email, phone: form.phone || undefined, salesRepId: form.salesRepId || undefined, licenseWindowDays: windowDays };
+    const payload = {
+      name: form.name,
+      legalName: form.legalName || undefined,
+      document: form.document,
+      email: form.email,
+      phone: form.phone || undefined,
+      salesRepId: form.salesRepId || undefined,
+      licenseWindowDays: numberOf(form.licenseWindowDays),
+      driveQuotaGb: numberOf(form.driveQuotaGb),
+    };
     startTransition(async () => {
       if (officeId) {
         const result = await updatePartnerOfficeAction({ id: officeId, ...payload });
@@ -111,6 +123,9 @@ function OfficeForm({ officeId, initial, reps, onClose }: { officeId?: string; i
         </FormField>
         <FormField label="Licenças a vencer (dias)" htmlFor="po-window" hint="Dias antes do fim da vigência em que a licença aparece como a vencer. Vazio = 30.">
           <Input id="po-window" type="number" min={1} max={180} step={1} value={form.licenseWindowDays} onChange={(e) => set("licenseWindowDays", e.target.value)} placeholder="30" />
+        </FormField>
+        <FormField label="Espaço no DriveInter (GB)" htmlFor="po-drive" hint={`Quanto o escritório pode guardar de documentos. Vazio = ${DRIVE_DEFAULT_QUOTA_GB}.`}>
+          <Input id="po-drive" type="number" min={1} max={DRIVE_MAX_QUOTA_GB} step={1} value={form.driveQuotaGb} onChange={(e) => set("driveQuotaGb", e.target.value)} placeholder={String(DRIVE_DEFAULT_QUOTA_GB)} />
         </FormField>
         <div className="sm:col-span-2">
           <FormError message={error} />

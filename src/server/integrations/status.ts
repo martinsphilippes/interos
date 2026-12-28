@@ -210,6 +210,22 @@ const CATALOG: CatalogEntry[] = [
     docsUrl: "https://github.com/martinsphilippes/interos/blob/main/docs/central-de-produtos.md",
     fallback: "Sem a integração, a aba Módulos ERP explica o que falta e nada é enviado ao ERP: os módulos continuam sendo geridos no próprio ERP.",
   },
+  {
+    key: "arquivos",
+    name: "Armazenamento de arquivos (Supabase Storage ou outro S3)",
+    enables: "Espaço de verdade para o DriveInter, os documentos dos escritórios no Portal do Contador. O espaço de cada escritório se ajusta em Administração › Parceiros.",
+    requirements: [{ label: "S3", vars: ["FILES_S3_ENDPOINT", "FILES_S3_REGION", "FILES_S3_BUCKET", "FILES_S3_ACCESS_KEY_ID", "FILES_S3_SECRET_ACCESS_KEY"], implemented: true }],
+    connectedNote: "O backup do banco não inclui estes arquivos: combine a cópia de segurança com o provedor.",
+    descriptions: {
+      FILES_S3_ENDPOINT: "No Supabase: https://<ref do projeto>.storage.supabase.co/storage/v1/s3.",
+      FILES_S3_REGION: "Região do projeto, como aparece na mesma tela (ex.: sa-east-1).",
+      FILES_S3_BUCKET: "Bucket só do DriveInter, privado.",
+      FILES_S3_ACCESS_KEY_ID: "Chave de acesso S3 (no Supabase: Storage › S3 › Access keys).",
+      FILES_S3_SECRET_ACCESS_KEY: "Segredo da chave. Dá acesso a todos os buckets do projeto: fica só no servidor.",
+    },
+    docsUrl: "https://supabase.com/docs/guides/storage/s3/authentication",
+    fallback: "Os arquivos ficam no banco de dados, com espaço de teste: 200 MB por escritório e 1 GB na soma de todos.",
+  },
 ];
 
 function hasEnv(name: string): boolean {

@@ -127,7 +127,7 @@ describe("escritório", () => {
     await expect(service.createPartnerOffice({ name: "Errado", document: "11.111.111/1111-11" }, ADMIN)).rejects.toThrow("CNPJ inválido");
     const office = await newOffice("Alfa Teste", 1);
     expect(office.status).toBe("implantacao");
-    expect(office.submodules).toEqual(["escritorio", "carteira", "licencas"]);
+    expect(office.submodules).toEqual(["escritorio", "meus-clientes", "carteira", "licencas"]);
     await expect(service.createPartnerOffice({ name: "Outro", document: office.document }, ADMIN)).rejects.toThrow("Já existe um escritório parceiro");
     expect((await eventsOf(office.id)).map((e) => e.type)).toContain("partner.office_created");
   });
@@ -160,6 +160,17 @@ describe("escritório", () => {
     // Voltar ao padrão apaga o campo (o resto do sistema lê o padrão).
     await service.updatePartnerOffice(office.id, { ...base, licenseWindowDays: 30 }, ADMIN);
     expect((await getById<PartnerOffice>(COLLECTIONS.partnerOffices, office.id))?.licenseWindowDays).toBeUndefined();
+  });
+
+  it("DriveInter: espaço do escritório de 1 a 2000 GB; 20 é o padrão e não fica gravado", async () => {
+    const office = await newOffice("Épsilon Teste", 26);
+    const base = { name: office.name, document: office.document };
+    for (const driveQuotaGb of [0, 1.5, 2001]) await expect(service.updatePartnerOffice(office.id, { ...base, driveQuotaGb }, ADMIN)).rejects.toThrow("de 1 a 2000 GB");
+    await service.updatePartnerOffice(office.id, { ...base, driveQuotaGb: 100 }, ADMIN);
+    expect((await getById<PartnerOffice>(COLLECTIONS.partnerOffices, office.id))?.driveQuotaGb).toBe(100);
+    expect((await eventsOf(office.id)).find((e) => e.type === "partner.office_updated")?.description).toContain("Espaço no DriveInter");
+    await service.updatePartnerOffice(office.id, { ...base, driveQuotaGb: 20 }, ADMIN);
+    expect((await getById<PartnerOffice>(COLLECTIONS.partnerOffices, office.id))?.driveQuotaGb).toBeUndefined();
   });
 });
 
