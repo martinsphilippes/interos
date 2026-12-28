@@ -80,11 +80,20 @@ function requireOpen(c: Conversation): void {
 // Abertura
 // ---------------------------------------------------------------------------
 
+/** Conversas do contato no canal, abertas e encerradas. */
+async function conversationsOf(channel: ConversationChannel, contactKey: string): Promise<Conversation[]> {
+  const all = await list<Conversation>(COLLECTIONS.conversations, { where: [["contactKey", "==", contactKey]] });
+  return all.filter((c) => c.channel === channel);
+}
+
+function latestOpen(conversations: readonly Conversation[]): Conversation | undefined {
+  return conversations.filter(isOpenConversation).sort((a, b) => (a.openedAt < b.openedAt ? 1 : -1))[0];
+}
+
 /** Conversa aberta do contato no canal (a mais recente), se houver. */
 export async function findOpenConversation(channel: ConversationChannel, contactKey: string): Promise<Conversation | undefined> {
   if (!contactKey) return undefined;
-  const all = await list<Conversation>(COLLECTIONS.conversations, { where: [["contactKey", "==", contactKey]] });
-  return all.filter((c) => c.channel === channel && isOpenConversation(c)).sort((a, b) => (a.openedAt < b.openedAt ? 1 : -1))[0];
+  return latestOpen(await conversationsOf(channel, contactKey));
 }
 
 function conversationIdFor(channel: ConversationChannel, contactKey: string, n: number): string {
@@ -108,12 +117,14 @@ export interface OpenConversationInput {
 export async function findOrOpenConversation(input: OpenConversationInput): Promise<{ conversation: Conversation; created: boolean }> {
   const contactKey = contactKeyOf(input.channel, input.address);
   if (!contactKey) throw new BusinessError(input.channel === "email" ? "E-mail inválido" : "Telefone inválido");
-  const existing = await findOpenConversation(input.channel, contactKey);
+  // Uma leitura só para achar a aberta e contar as anteriores. Em duas, a mensagem que chegasse no meio abria a dela, e
+  // esta contava uma a mais, pegava o id seguinte e abria outra.
+  const known = await conversationsOf(input.channel, contactKey);
+  const existing = latestOpen(known);
   if (existing) return { conversation: existing, created: false };
 
-  const previous = (await list<Conversation>(COLLECTIONS.conversations, { where: [["contactKey", "==", contactKey]] })).filter((c) => c.channel === input.channel);
   const at = input.at ?? nowIso();
-  let n = previous.length + 1;
+  let n = known.length + 1;
   for (let attempt = 0; attempt < 5; attempt++, n++) {
     const id = conversationIdFor(input.channel, contactKey, n);
     const { created, doc } = await createIfAbsent<Conversation>(COLLECTIONS.conversations, id, {

@@ -272,8 +272,9 @@ describe("repositório real", () => {
   // AppInter, lado do escritório: + 1 página (App dos clientes) e 20 actions (pedidos, documentos, solicitações, acesso,
   // prévia, marca e regras). App do cliente (público próprio): + 12 páginas (2 isentas: entrar e convite), 13 funções
   // (4 isentas: entrar e sair), 8 rotas sob /app e 1 rota de cron (isenta: o resumo das 9h).
-  it("inventário: 140 páginas (15 isentas; 19 do Portal do Contador; 12 do app do cliente), 482 funções 'use server' (8 isentas; 54 do portal; 13 do app), 57 handlers de API (25 isentos) e 8 rotas do app", () => {
-    expect(report.totals).toMatchObject({ pages: 140, pagesExempt: 15, serverFunctions: 482, serverFunctionsExempt: 8, apiHandlers: 57, apiExempt: 25, portalPages: 19, portalServerFunctions: 54, portalApiHandlers: 7, clientPages: 12, clientServerFunctions: 13, clientHandlers: 8 });
+  // Dados sugeridos no contrato: + 1 action em Contratos (consultar CNPJ/CEP na BrasilAPI para o faturamento).
+  it("inventário: 140 páginas (15 isentas; 19 do Portal do Contador; 12 do app do cliente), 483 funções 'use server' (8 isentas; 54 do portal; 13 do app), 57 handlers de API (25 isentos) e 8 rotas do app", () => {
+    expect(report.totals).toMatchObject({ pages: 140, pagesExempt: 15, serverFunctions: 483, serverFunctionsExempt: 8, apiHandlers: 57, apiExempt: 25, portalPages: 19, portalServerFunctions: 54, portalApiHandlers: 7, clientPages: 12, clientServerFunctions: 13, clientHandlers: 8 });
   });
 
   it("categorias estruturais zeradas: toda página/função/rota tem dono, toda chave existe, todo guard aponta para função, nenhum público trocado", () => {

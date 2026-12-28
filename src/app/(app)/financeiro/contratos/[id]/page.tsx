@@ -6,6 +6,7 @@ import { BadgeCheck, Building2, FileText, GitBranch, History } from "lucide-reac
 import { ACCESS_DENIED_REDIRECT, can, getCurrentUser, requireScreen } from "@/server/auth/session";
 import { list } from "@/server/db";
 import { canSeeClient } from "@/server/clients/access";
+import { getClientDataSuggestions } from "@/server/clients/data-suggestions";
 import { COLLECTIONS, type Contact, type User } from "@/domain/types";
 import { getContract, redactContractDetail } from "@/server/finance/queries";
 import { FINANCIAL_STATUS_LABELS, FINANCIAL_STATUS_VARIANT } from "@/server/finance/schemas";
@@ -98,6 +99,8 @@ export default async function ContractPage({ params }: { params: Params }) {
   const readiness = sections.signatureView && !closed && detail.editable ? ((await documentReadiness(raw.contract)) ?? undefined) : undefined;
   // Quem pode ser escolhido como signatário: contatos do cliente e equipe ativa (só para quem edita signatários).
   const signerOptions = sections.signatureView && sections.signersEdit && !closed ? await loadSignerOptions(client.id) : undefined;
+  // O que o INTEROS já sabe do cliente (contatos, signatários, criação da empresa no ERP): sugerido, não pedido de novo.
+  const suggestions = sections.edit && !closed ? await getClientDataSuggestions(client, raw.contract) : undefined;
   // A opção "cadastrar novo contato" só aparece quando a action vai aceitar: chave de contatos E cliente no escopo.
   const canCreateContact = signerOptions ? can(user, "operacao.clientes.contatos.editar") && (await canSeeClient(user, client)) : false;
   // Avisos sobre quem assina (nome de teste, equipe assinando pelo cliente): calculados aqui para quem edita E para
@@ -289,6 +292,7 @@ export default async function ContractPage({ params }: { params: Params }) {
               <SignatureCard contract={contract} sentAt={detail.sentAt} reminders={detail.reminders} editable={detail.editable} clientName={client.tradeName} clientId={client.id} signerOptions={signerOptions} signerWarnings={signersWarnings} canCreateContact={canCreateContact} integrations={getIntegrationFlags()} documentInfo={documentInfo} readiness={readiness} canEditTemplates={can(user, "financeiro.assinaturas.modelos.editar")}
                 canEditBilling={sections.edit && !closed}
                 canEditSignatureSettings={can(user, "financeiro.assinaturas.configuracao.editar")}
+                contactSuggestion={suggestions?.contact}
               />
             ) : null}
             {stockRows.length ? <ContractStockCard rows={stockRows} /> : null}
@@ -300,6 +304,7 @@ export default async function ContractPage({ params }: { params: Params }) {
               data={detail.billingData}
               canEdit={sections.edit && !closed}
               fromOpportunity={Boolean(raw.opportunity?.billingData)}
+              suggestions={suggestions}
             />
             {sections.documentsView ? <DocumentsCard contractId={contract.id} documents={detail.documents} users={users} /> : null}
             {sections.cancel && !closed ? <CancelContractCard contractId={contract.id} number={contract.number} openBillings={billings.filter((b) => b.status === "aberta" || b.status === "vencida").length} /> : null}

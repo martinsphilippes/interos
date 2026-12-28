@@ -28,6 +28,7 @@ import { useFinanceAccess } from "./finance-access";
 import { SignatureDocumentOptions, type DocumentReadiness, type SignatureDocumentInfo } from "./signature-document-options";
 import { CONTRACT_SECTION_IDS } from "./contract-sections";
 import { goToSection } from "@/lib/go-to-section";
+import type { SuggestedValue } from "@/domain/client-suggestions";
 
 const NEW_SIGNER_SECTION_ID = "novo-signatario";
 
@@ -57,6 +58,8 @@ export interface SignatureCardProps {
   canEditBilling?: boolean;
   /** Pode alterar quem assina pela Intercert (financeiro.assinaturas.configuracao.editar). */
   canEditSignatureSettings?: boolean;
+  /** Contato sugerido quando o cliente ainda não tem contatos (ex.: administrador informado na criação da empresa no ERP). */
+  contactSuggestion?: SuggestedValue<{ name: string; email?: string; phone?: string; role?: string }>;
 }
 
 const SIGNER_VARIANT = { pendente: "warning", assinado: "success", recusado: "danger" } as const;
@@ -65,7 +68,7 @@ const SIGNER_VARIANT = { pendente: "warning", assinado: "success", recusado: "da
  * Signatários (adicionar/remover) e assinatura. Sem provedor de assinatura conectado: "Gerar documento para
  * assinatura" (hash do conteúdo), envio pelo e-mail do usuário (mailto) e assinatura registrada com evidência.
  */
-export function SignatureCard({ contract, sentAt, reminders, editable, clientName, clientId, signerOptions, signerWarnings = [], canCreateContact, integrations, documentInfo, readiness, canEditTemplates = false, canEditBilling = false, canEditSignatureSettings = false }: SignatureCardProps) {
+export function SignatureCard({ contract, sentAt, reminders, editable, clientName, clientId, signerOptions, signerWarnings = [], canCreateContact, integrations, documentInfo, readiness, canEditTemplates = false, canEditBilling = false, canEditSignatureSettings = false, contactSuggestion }: SignatureCardProps) {
   const id = React.useId();
   // Capacidades do servidor (assinatura: editar signatários, enviar/lembrar, registrar assinatura; documento: ver).
   const { contracts: can } = useFinanceAccess();
@@ -74,7 +77,9 @@ export function SignatureCard({ contract, sentAt, reminders, editable, clientNam
   // Quem assina: escolhido entre contatos do cliente / equipe, ou um contato novo cadastrado na hora.
   const [choice, setChoice] = React.useState("");
   const [role, setRole] = React.useState(DEFAULT_CLIENT_SIGNER_ROLE);
-  const [newContact, setNewContact] = React.useState({ name: "", email: "", position: "", phone: "", document: "" });
+  // Já vem com o que o INTEROS sabe (editável): ninguém digita de novo o que foi informado em outra tela.
+  const blankContact = React.useCallback(() => ({ name: contactSuggestion?.value.name ?? "", email: contactSuggestion?.value.email ?? "", position: contactSuggestion?.value.role ?? "", phone: contactSuggestion?.value.phone ?? "", document: "" }), [contactSuggestion]);
+  const [newContact, setNewContact] = React.useState(blankContact);
   const [removing, setRemoving] = React.useState<{ email: string; name: string } | null>(null);
   const [editing, setEditing] = React.useState<ContractSignerEntry | null>(null);
   const [confirmSend, setConfirmSend] = React.useState(false);
@@ -137,7 +142,7 @@ export function SignatureCard({ contract, sentAt, reminders, editable, clientNam
   const resetAdd = () => {
     setChoice("");
     setRole(DEFAULT_CLIENT_SIGNER_ROLE);
-    setNewContact({ name: "", email: "", position: "", phone: "", document: "" });
+    setNewContact(blankContact());
     setAdding(false);
   };
 
@@ -340,6 +345,11 @@ export function SignatureCard({ contract, sentAt, reminders, editable, clientNam
 
               {creating ? (
                 <>
+                  {contactSuggestion && (newContact.name || newContact.email) ? (
+                    <p className="rounded-md bg-info-soft px-3 py-2 text-xs text-info-fg" data-testid="contact-suggestion">
+                      Preenchido com o {contactSuggestion.source}. Confira e complete antes de cadastrar.
+                    </p>
+                  ) : null}
                   <FormField label="Nome completo" htmlFor={`${id}-n`} required error={newContactProblem ?? undefined} hint={providerConnected ? "A Clicksign exige nome e sobrenome, sem números." : undefined}>
                     <Input id={`${id}-n`} value={newContact.name} onChange={(e) => setNewContact({ ...newContact, name: e.target.value })} className="h-11 md:h-9" autoFocus />
                   </FormField>
