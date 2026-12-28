@@ -41,10 +41,12 @@ async function tablesOf(name: string, data: Buffer): Promise<string[][][]> {
     .filter((w) => w.state === "visible")
     .map((sheet) => {
       const rows: string[][] = [];
-      for (let r = 1; r <= Math.min(sheet.rowCount, MAX_ROWS + 1); r++) {
+      // A biblioteca reconta a planilha inteira a cada `columnCount`: dentro do laço, 5.000 linhas levavam um minuto.
+      const [height, width] = [Math.min(sheet.rowCount, MAX_ROWS + 1), Math.min(sheet.columnCount, MAX_COLS)];
+      for (let r = 1; r <= height; r++) {
         const row = sheet.getRow(r);
         const cells: string[] = [];
-        for (let c = 1; c <= Math.min(sheet.columnCount, MAX_COLS); c++) cells.push(cellText(plainValue(row.getCell(c).value)));
+        for (let c = 1; c <= width; c++) cells.push(cellText(plainValue(row.getCell(c).value)));
         rows.push(cells);
       }
       return rows;
