@@ -4,10 +4,14 @@ import "server-only";
  * context.ts) que sempre funciona; `runWithLlm` é o ponto de extensão que, com ANTHROPIC_API_KEY,
  * pede à IA sugestões complementares a partir do mesmo contexto. As sugestões da IA nunca substituem
  * as das regras: são somadas (marcadas com source "ia").
+ *
+ * Só quando alguém pede: cada chamada é cobrada e leva dados internos, então abrir a tela não chama a IA. CPF, PIS,
+ * e-mail e telefone que estiverem no texto (a descrição de um chamado, por exemplo) são trocados antes de sair.
  */
 import { dateKey, formatCurrency, formatDate } from "@/lib/format";
 import { emitEvent } from "@/server/events";
 import { OPPORTUNITY_STAGE_LABELS } from "@/components/sales/model";
+import { hidePersonalData } from "@/domain/personal-data";
 import type { Opportunity } from "@/domain/types";
 import {
   buildCommercialContext,
@@ -170,7 +174,8 @@ export async function runWithLlm(kind: AgentKind, context: AgentContext, existin
     `Fatos (JSON): ${JSON.stringify(context.facts).slice(0, 12_000)}`,
     `Sugestões já geradas: ${existing.map((s) => `- ${s.title}`).join("\n") || "nenhuma"}`,
   ].join("\n\n");
-  const response = await completeWithLlm({ system: SYSTEM_PROMPT, prompt, maxTokens: 2000 });
+  // Folga no limite: o raciocínio do modelo também conta, e resposta cortada é cobrada e não serve.
+  const response = await completeWithLlm({ system: SYSTEM_PROMPT, prompt: hidePersonalData(prompt), maxTokens: 8000 });
   if (!response) return null;
   try {
     const json = response.text.slice(response.text.indexOf("{"), response.text.lastIndexOf("}") + 1);
@@ -221,14 +226,14 @@ async function build(kind: AgentKind, subjectId: string) {
   }
 }
 
-/** Monta o contexto, aplica as regras e (se configurada) complementa com a IA. */
+/** Monta o contexto e aplica as regras. Com `useLlm`, complementa com a IA, se houver chave. */
 export async function runAgent(kind: AgentKind, subjectId: string, options: { useLlm?: boolean; actor?: { id: string; name: string } } = {}): Promise<AgentRun | null> {
   const built = await build(kind, subjectId);
   if (!built) return null;
   const suggestions = [...built.rules];
   let usedLlm = false;
   let model: string | undefined;
-  if (options.useLlm !== false) {
+  if (options.useLlm) {
     const llm = await runWithLlm(kind, built.context, suggestions);
     if (llm) {
       usedLlm = true;
@@ -248,5 +253,5 @@ export async function runAgent(kind: AgentKind, subjectId: string, options: { us
     }
   }
   suggestions.sort((a, b) => PRIORITY_RANK[a.priority] - PRIORITY_RANK[b.priority]);
-  return { kind, subject: built.subject, context: built.context, suggestions, generatedAt: new Date().toISOString(), usedLlm, model };
+  return { kind, subject: built.subject, context: built.context, suggestions, generatedAt: new Date().toISOString(), usedLlm, llmAvailable: isLlmAvailable(), model };
 }

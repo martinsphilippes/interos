@@ -178,15 +178,15 @@ const CATALOG: CatalogEntry[] = [
   {
     key: "ia",
     name: "IA (Anthropic Claude)",
-    enables: "Assistente de IA do Portal do Contador e sugestões dos agentes de automação.",
+    enables: "Assistente de IA do Portal do Contador e o botão «Pedir mais à IA» nas sugestões das telas internas.",
     requirements: [{ label: "Anthropic", vars: ["ANTHROPIC_API_KEY"], implemented: true }],
     optional: [
       { name: "INTEROS_ASSISTANT_MODEL", description: "Modelo do Assistente de IA: claude-sonnet-5-6 (padrão) ou claude-opus-5-6, que custa o dobro." },
-      { name: "INTEROS_AI_MODEL", description: "Modelo das sugestões dos agentes (padrão claude-sonnet-5)." },
+      { name: "INTEROS_AI_MODEL", description: "Modelo das sugestões das telas internas (padrão claude-sonnet-5)." },
     ],
-    descriptions: { ANTHROPIC_API_KEY: "Chave da API da Anthropic. Cada pergunta é cobrada: defina também um limite de gasto por mês no painel da Anthropic." },
+    descriptions: { ANTHROPIC_API_KEY: "Chave da API da Anthropic. Cada pergunta e cada pedido são cobrados: defina também um limite de gasto por mês no painel da Anthropic." },
     docsUrl: "https://docs.anthropic.com/en/api/messages",
-    fallback: "O assistente avisa que está desligado, e as sugestões dos agentes saem só das regras.",
+    fallback: "O assistente avisa que está desligado, e as sugestões das telas internas saem só das regras.",
   },
   {
     key: "erp",

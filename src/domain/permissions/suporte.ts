@@ -142,6 +142,10 @@ export const SUPORTE = {
               guard: "src/server/automations/actions.ts#getAgentSuggestions?kind=suporte",
               label: "Gerar sugestões do assistente de suporte",
             },
+            {
+              guard: "src/app/api/sugestoes/route.ts#POST?kind=suporte",
+              label: "Pedir mais sugestões à IA",
+            },
           ],
         },
       ],

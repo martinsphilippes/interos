@@ -46,6 +46,10 @@ export const CS = {
               guard: "src/server/automations/actions.ts#getAgentSuggestions?kind=cs",
               label: "Gerar sugestões do assistente de CS",
             },
+            {
+              guard: "src/app/api/sugestoes/route.ts#POST?kind=cs",
+              label: "Pedir mais sugestões à IA",
+            },
           ],
         },
       ],

@@ -71,6 +71,11 @@ export const VENDAS = {
               label: "Gerar sugestões do assistente comercial",
               recordCondition: "subjectId === user.id OU escopo efetivo de vendas.central maior que 'meus' (≡ isManager no padrão)",
             },
+            {
+              guard: "src/app/api/sugestoes/route.ts#POST?kind=comercial",
+              label: "Pedir mais sugestões à IA",
+              recordCondition: "subjectId === user.id OU escopo efetivo de vendas.central maior que 'meus' (≡ isManager no padrão)",
+            },
           ],
         },
       ],

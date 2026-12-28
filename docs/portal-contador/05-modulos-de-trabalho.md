@@ -525,8 +525,8 @@ de novo pelo código. Quem não liga os avisos recebe por e-mail.
    escritório, sem conteúdo), na migration `20261228010000_portal_contador_assistente.sql`. O limite fica em
    `partner_offices.assistantQuestions`.
 9. **APIs.** A da Anthropic, pelo SDK oficial e só no servidor, com a pesquisa na internet que ela oferece. `ANTHROPIC_API_KEY`
-   liga; `INTEROS_ASSISTANT_MODEL` troca o modelo, e o maior custa o dobro. A mesma chave liga as sugestões dos agentes de
-   automação. Rota própria: `/api/portal-contador/assistente`.
+   liga; `INTEROS_ASSISTANT_MODEL` troca o modelo, e o maior custa o dobro. A mesma chave faz aparecer o botão "Pedir mais à
+   IA" nas sugestões das telas internas, que só chamam a IA no clique. Rota própria: `/api/portal-contador/assistente`.
 10. **Automações.** Aviso no sino do responsável aos 80% e no fim das perguntas do mês; no fim, também ao vendedor da Intercert,
     que é a hora de oferecer mais. Varredura diária `assistente_escritorios`: devolve o lugar das perguntas que ficaram sem
     resposta e apaga as conversas particulares de quem saiu.
