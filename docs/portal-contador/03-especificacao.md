@@ -254,7 +254,7 @@ As jornadas internas não mudam de comportamento.
 | `acesso-delegado` | Acessar como cliente | ação em Clientes Notas | `notas` | desligado; exige permissão interna explícita | ERP (P6) | D9; aceite do ERP |
 | `certificados` | Certificado digital | Painel, Certificados (abas Validades, Bird ID, Vendas, Agendamentos), Vender certificado | `carteira` | desligado | ERP, pela API de certificados que ainda não existe | D1 |
 | `financeiro-escritorio` | Financeiro do escritório | Financeiro do escritório | `meus-clientes` | desligado | coleções próprias do escritório; nunca os dados da Intercert | nenhum: entregue (`05`, 8.6) |
-| `assistente` | Assistente de IA | Assistente | `escritorio` (filtro por cliente usa `carteira`) | desligado | provedor de IA já integrado + razão de créditos novo | D11 |
+| `assistente` | Assistente de IA | Assistente | `escritorio` (o cliente da pergunta usa `meus-clientes`) | desligado | API da Anthropic e coleções próprias do escritório | nenhum: entregue (`05`, 8.7) |
 | — | Chave PIX | Chave PIX | — | **indisponível** ("Em breve"), não é interruptor | — | D10 |
 
 Dependência é explícita: não se liga submódulo sem os de que ele depende; desligar um deles avisa quais caem junto.
@@ -450,7 +450,9 @@ chamada e estorno em falha, crédito por evento confirmado uma vez só; anexos n
 própria; conversa por escritório e por cliente vinculado; habilidades cadastradas pela equipe interna, como no mock
 (que tem tela interna de skills com custo de 1 a 10 créditos e prompt de sistema). **Preciso:** quem paga os créditos;
 se 1, 3, +50 e +200 valem;
-cota grátis mensal; modelo.
+cota grátis mensal; modelo. **Revista em 28/12/2026** (`05`, 8.7): a Intercert paga; 100 perguntas por mês em cada escritório,
+ajustáveis, no lugar dos créditos, sem bônus nem excedente; um assistente só, sem habilidades; a conversa é da pessoa, que
+pode compartilhar; o arquivo não é guardado.
 
 **D12. Extrator Windows.** Nada no Interos nem no ERP. **Recomendo:** esconder a opção até existir componente oficial
 que exporte metadados sem tocar na chave privada; oferecer modelo e CSV. **Preciso:** se existe esse componente.
@@ -465,7 +467,7 @@ que exporte metadados sem tocar na chave privada; oferecer modelo e CSV. **Preci
 6. Notas: dados dos clientes, conforme o ERP publicar as rotas.
 7. Financeiro do escritório (entregue em 28/12/2026: `05`, 8.6).
 8. Certificado digital, quando houver API (D1).
-9. Assistente de IA (D11).
+9. Assistente de IA (entregue em 28/12/2026: `05`, 8.7).
 10. Acesso delegado (P6) e Chave PIX (D10).
 
 ~~**Preciso:** sua ordem.~~ **Decidido (01/12/2026):** a ordem recomendada acima.
@@ -688,7 +690,7 @@ já mostra:
 | Notas: dados | ZIP de XML gerado em segundo plano, com aviso | período padrão no mês corrente | período longo demais | nota rejeitada do cliente | auditoria de XML (rejeições, CFOP e CST incoerentes) |
 | Certificado digital | renovação que cria a solicitação ligada à anterior | renovar da própria lista | venda repetida; valor abaixo do mínimo | vencimento em 30, 15 e 7 dias; cliente sem contato | prioridade de quem renovar primeiro |
 | Financeiro do escritório | recorrência e parcelas, com o centavo que sobra na última | baixa no próprio lançamento | repetição e parcelas em conflito | contas a vencer | categorização de lançamentos |
-| Assistente de IA | crédito por evento confirmado | sugestões por habilidade | saldo insuficiente bloqueia antes do envio, com o custo à vista | saldo baixo | é o próprio submódulo |
+| Assistente de IA | devolução do lugar quando a pergunta falha | perguntas de exemplo; cliente da conversa | o que não cabe no mês é dito antes do envio | 80% e fim das perguntas do mês | é o próprio submódulo |
 
 ### 7.1 Carteira — fase consulta (submódulo `carteira`)
 

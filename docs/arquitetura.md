@@ -1279,6 +1279,18 @@ que segue abaixo); cada submódulo entra num PR próprio, na ordem de D13.
   contas no app do cliente mostram a mesma coisa (`chargeView`): só receita em aberto daquele cliente, a até 35 dias do
   vencimento. O aviso "Já paguei" entra por `tellPayment` e não dá baixa. O BR Code é montado em `pixCode`, com o CRC de
   `pay-code.ts`; o QR Code, em `src/lib/qr.ts`.
+- **Assistente de IA** (`/portal-contador/assistente`, tela `contador.assistente`, submódulo `assistente`, desligado por
+  padrão; `05-modulos-de-trabalho.md`, 8.7): conversas em `partner_ai_chats`, perguntas em `partner_ai_turns` (id
+  `<escritório>__<código do navegador>`: reenviar não pergunta de novo) e o mês em `partner_ai_usage` (id
+  `<escritório>__<AAAA-MM>`), que é a trava do limite. Regras puras em `src/domain/partners/office-assistant.ts` (cota,
+  `hidePersonalData`, `chatHistory` e `AnswerBuilder`, que numera as fontes). Serviço em `src/server/partners/assistant.ts`:
+  `startQuestion` reserva o lugar no mês, e `settle` fecha a pergunta uma vez só, com a resposta ou com a devolução; as
+  travas vão sempre na ordem uso do mês, conversa, pergunta. A rede fica fora das transações. A conversa com o modelo está em
+  `src/server/ai/office-assistant.ts` (SDK oficial; a única ferramenta é a pesquisa em `OFFICIAL_DOMAINS`). A rota
+  (`src/server/accountant-portal/assistant-http.ts`) recebe um formulário, com o arquivo, e responde em linhas JSON;
+  `after` segura a função até gravar, mesmo com a tela fechada. O texto da resposta vira árvore em `src/lib/markdown.ts`, sem
+  HTML e com o trabalho limitado, e é desenhado por `components/ui/markdown.tsx`, o mesmo da base de conhecimento. Varredura
+  diária `assistente_escritorios`.
 - **Carteira e regra 3**: `partner_client_links` com categorias autorizadas (quem autorizou e quando); só vínculo ATIVO
   e com a categoria vale no portal (`linkedClientIds`, `clientLinkFor`, `linkedClientSummaries` em `scope.ts`, que
   devolvem só nome e documento do cliente). Criar, mudar categorias (categoria nova exige quem autorizou), suspender,
@@ -1313,7 +1325,8 @@ que segue abaixo); cada submódulo entra num PR próprio, na ordem de D13.
 - **Seed e acesso rápido**: `scripts/seed/partners.ts` cria dois escritórios ativos, pessoas nas três funções (uma em
   dois escritórios, outra só convidada) e carteiras com vínculo ativo, suspenso e encerrado, sem login no Supabase Auth.
   `scripts/seed/office-finance.ts` põe o Financeiro do escritório Alfa em uso (honorários, contas, chave Pix inventada, um
-  cliente em atraso e um pagamento avisado).
+  cliente em atraso e um pagamento avisado). `scripts/seed/office-assistant.ts` traz conversas prontas do Assistente de IA,
+  sem chamar a IA.
   Fora de produção, os cards "Portal do Contador" do acesso rápido entram como essas pessoas (`demoPartnerSignInAction`,
   cookie `demo`); em produção nem aparecem, e o cookie `demo` de parceiro nunca vale.
 - **Testes**: `tests/portal-contador/` — isolamento derivado do catálogo (regras 1, 4 e 5, integridade, destinos por
@@ -1334,7 +1347,10 @@ que segue abaixo); cada submódulo entra num PR próprio, na ordem de D13.
   `tests/integrations/object-storage.test.ts`, `office-finance.test.ts`, `office-fees.test.ts` e `office-charges.test.ts`
   (repetição, honorários, Pix e cobrança), `office-finance.dbtest.ts` (geração e baixas simultâneas, isolamento, avisos),
   `finance-screens.dbtest.ts` (telas, ações e planilha, por papel) e `client-app-bills.dbtest.ts` (o que o cliente vê no link
-  e no app); o motor tem `tests/commissions/` (regras puras e ponta a ponta no banco).
+  e no app), `office-assistant.test.ts`, `office-assistant-ai.test.ts` e `assistant-file.test.ts` (cota, dado pessoal, conversa
+  com a IA simulada de `fake-anthropic.ts` e leitura do arquivo), `office-assistant.dbtest.ts` (limite com perguntas
+  simultâneas, falhas e varredura) e `assistant-screens.dbtest.ts` (tela, ações e rota, por papel), com
+  `tests/lib/markdown.test.ts`; o motor tem `tests/commissions/` (regras puras e ponta a ponta no banco).
 - **Comissões do escritório** (seção 7.4; D4 e D-C4): calculadas pelo motor de comissões (seção "Motor de
   comissões" acima), pagas por título com o escritório como fornecedor. Tela `/portal-contador/comissoes` (tela
   `contador.comissoes`, submódulo `comissoes`, responsável e operador): `commissionRecords` em `scope.ts` lê só as
