@@ -310,7 +310,7 @@ export const CONTADOR = {
       label: "Assistente de IA",
       description:
         "Assistente de IA (seção 8.7): perguntas fiscais, contábeis e de departamento pessoal, com a resposta apoiada em fonte oficial. A conversa é de quem perguntou, até a pessoa compartilhar com o escritório. Tem limite de perguntas por mês.",
-      routes: ["/portal-contador/assistente", "/portal-contador/assistente/[id]"],
+      routes: ["/portal-contador/assistente"],
       submodule: "assistente",
       portalNav: { group: "trabalho", order: 6, icon: "Sparkles" },
       rule: "all",

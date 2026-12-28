@@ -150,6 +150,9 @@ export function quotaNotice(quota: AssistantQuota, month: string): { title: stri
   };
 }
 
+/** A conversa chegou ao limite: a próxima pergunta é em outra. */
+export const isChatFull = (turns: readonly Pick<AssistantTurn, "status">[]): boolean => turns.filter((t) => t.status === "pronta").length >= ASSISTANT_MAX_CHAT_QUESTIONS;
+
 export const isStuck = (turn: Pick<AssistantTurn, "status" | "createdAt">, now: Date): boolean => turn.status === "respondendo" && now.getTime() - Date.parse(turn.createdAt) > ASSISTANT_STUCK_MS;
 
 // ---------------------------------------------------------------------------
@@ -260,6 +263,13 @@ export function safeUrl(raw: string): string | null {
   } catch {
     return null;
   }
+}
+
+/** Só endereço de site oficial vira link no texto da resposta: o resto a IA pode ter lembrado errado. null = fica o texto. */
+export function officialUrl(raw: string): string | null {
+  const url = safeUrl(raw);
+  const host = url && new URL(url).hostname;
+  return host && OFFICIAL_DOMAINS.some((d) => host === d || host.endsWith(`.${d}`)) ? url : null;
 }
 
 /** "planalto.gov.br": o que a pessoa reconhece antes de abrir. */
@@ -386,6 +396,10 @@ export function turnView(turn: AssistantTurn, now: Date): TurnView {
     at: turn.createdAt,
   };
 }
+
+/** Regra e prazo mudam: depois destes dias, a resposta guardada pede outra conferida. */
+const OLD_ANSWER_DAYS = 60;
+export const isOldAnswer = (at: string, now: Date): boolean => now.getTime() - Date.parse(at) > OLD_ANSWER_DAYS * 86_400_000;
 
 /** Um pedaço da resposta, ou o que está sendo pesquisado. */
 export type AnswerPiece = { kind: "texto"; text: string } | { kind: "busca"; query: string };

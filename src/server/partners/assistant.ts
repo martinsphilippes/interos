@@ -30,6 +30,7 @@ import {
   chatTitle,
   clientFacts,
   hidePersonalData,
+  isChatFull,
   isStuck,
   questionWeight,
   quotaNotice,
@@ -169,7 +170,7 @@ export async function startQuestion(office: Office, input: QuestionInput, actor:
     const turns = chat ? await turnsOf(chat, tx) : [];
     if ((await answeringOf(officeId, actor.id, tx)).length) throw new BusinessError("O assistente ainda está respondendo à sua pergunta anterior. Espere terminar.");
     const answered = turns.filter((t) => t.status === "pronta");
-    if (answered.length >= ASSISTANT_MAX_CHAT_QUESTIONS) throw new BusinessError(`Esta conversa chegou a ${ASSISTANT_MAX_CHAT_QUESTIONS} perguntas. Comece outra: a resposta sai mais rápida e melhor.`);
+    if (isChatFull(turns)) throw new BusinessError(`Esta conversa chegou a ${ASSISTANT_MAX_CHAT_QUESTIONS} perguntas. Comece outra: a resposta sai mais rápida e melhor.`);
     const weight = questionWeight(input.file, answered);
     const full = quotaProblem(before, weight);
     if (full) throw new BusinessError(full);
