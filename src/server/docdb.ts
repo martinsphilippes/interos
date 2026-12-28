@@ -363,6 +363,10 @@ export class Query<T extends DocumentData = DocumentData> {
   async sum(field: string): Promise<number> {
     return runSum(sql(), this, field);
   }
+  /** A mesma soma, uma por combinação de valores dos campos de `by` (null = documento sem o campo). */
+  async sumBy<K extends string>(field: string, by: readonly K[]): Promise<GroupSum<K>[]> {
+    return runSumBy(sql(), this, field, by);
+  }
   /** Partes da consulta para o executor (uso interno). */
   toSql(lock: boolean): { text: string; params: unknown[] } {
     const params: unknown[] = [];
@@ -481,14 +485,20 @@ async function readMany(run: Runner, refs: DocumentReference[], lock: boolean): 
   return refs.map((ref) => new DocumentSnapshot(ref, found.get(ref.path)));
 }
 
-/** Soma de um campo numérico dos documentos da consulta, calculada no banco (sem trazer os documentos). */
-async function runSum(run: Runner, query: Query, field: string): Promise<number> {
+export type GroupSum<K extends string> = Record<K, string | null> & { total: number };
+
+/** Somas de um campo numérico dos documentos da consulta, por grupo, calculadas no banco (sem trazer os documentos). */
+async function runSumBy<K extends string>(run: Runner, query: Query, field: string, by: readonly K[]): Promise<GroupSum<K>[]> {
   const { text, params } = query.toSql(false);
-  params.push(splitPath(field));
-  const pathParam = `$${params.length}`;
-  const rows = await run.unsafe<{ total: string }[]>(`select coalesce(sum((q.data #>> ${pathParam}::text[])::numeric), 0)::text as total from (${text}) q`, params as never[]);
-  return Number(rows[0]?.total ?? 0);
+  const at = (path: string) => `q.data #>> $${params.push(splitPath(path))}::text[]`;
+  const columns = [...by.map((k, i) => `${at(k)} as k${i}`), `coalesce(sum((${at(field)})::numeric), 0)::text as total`];
+  const groups = by.length ? ` group by ${by.map((_, i) => i + 1).join(", ")}` : "";
+  const rows = await run.unsafe<Record<string, string | null>[]>(`select ${columns.join(", ")} from (${text}) q${groups}`, params as never[]);
+  return rows.map((r) => ({ ...Object.fromEntries(by.map((k, i) => [k, r[`k${i}`]])), total: Number(r.total) }) as GroupSum<K>);
 }
+
+/** Soma de um campo numérico dos documentos da consulta. */
+const runSum = async (run: Runner, query: Query, field: string): Promise<number> => (await runSumBy(run, query, field, []))[0]?.total ?? 0;
 
 async function runQuery<T extends DocumentData>(run: Runner, query: Query<T>, lock: boolean): Promise<QuerySnapshot<T>> {
   const { text, params } = query.toSql(lock);

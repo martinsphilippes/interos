@@ -9,7 +9,7 @@ import { emailIdentity, nationalNumber } from "../phone";
 import type { BaseEntity } from "../types";
 import { addDays } from "./bank-calendar";
 import { formatAnyDocument, normalizeDocument } from "./office-clients";
-import { entryTitle, isLate, sumAmounts, type FinanceEntry, type OfficePix } from "./office-finance";
+import { entryTitle, isLate, isTold, sumAmounts, type FinanceEntry, type OfficePix } from "./office-finance";
 import { brDate } from "./office-tasks";
 import { crc16 } from "./pay-code";
 
@@ -134,20 +134,22 @@ export interface ChargeLine {
   amount: number;
   dueDate: string;
   late: boolean;
-  /** Pix copia e cola; ausente = o escritório não cadastrou a chave. */
+  /** Pix copia e cola; ausente = o escritório não cadastrou a chave ou o cliente já avisou que pagou. */
   pix?: string;
   /** O cliente avisou que pagou ("avisado"), ou o escritório conferiu e não achou ("negado"). */
   told?: "avisado" | "negado";
 }
 export interface ChargeView {
   lines: ChargeLine[];
+  /** O que falta pagar, sem o que o cliente avisou que pagou: quem paga o total não paga de novo o que está em conferência. */
   total: number;
-  /** Pix do total, quando há mais de uma conta. */
+  /** Pix do total, quando há mais de uma conta a pagar. */
   pix?: string;
 }
 /** As contas do cliente com o Pix de cada uma e o do total. */
 export function chargeView(items: readonly Owed[], clientName: string, pix: OfficePix | undefined, today: string): ChargeView {
-  const total = sumAmounts(items.map((e) => e.amount));
+  const due = items.filter((e) => !isTold(e));
+  const total = sumAmounts(due.map((e) => e.amount));
   return {
     lines: items.map((e) => ({
       id: e.id,
@@ -155,11 +157,11 @@ export function chargeView(items: readonly Owed[], clientName: string, pix: Offi
       amount: e.amount,
       dueDate: e.dueDate,
       late: isLate(e, today),
-      pix: pix && pixCode(pix, { amount: e.amount, text: entryTitle(e), tag: `${tagOf(e)}${clientName}` }),
-      told: e.told ? (e.told.denied ? "negado" : "avisado") : undefined,
+      pix: pix && !isTold(e) ? pixCode(pix, { amount: e.amount, text: entryTitle(e), tag: `${tagOf(e)}${clientName}` }) : undefined,
+      told: isTold(e) ? "avisado" : e.told ? "negado" : undefined,
     })),
     total,
-    pix: pix && items.length > 1 ? pixCode(pix, { amount: total, text: `${items.length} contas em aberto`, tag: `TOTAL${clientName}` }) : undefined,
+    pix: pix && due.length > 1 ? pixCode(pix, { amount: total, text: `${due.length} contas em aberto`, tag: `TOTAL${clientName}` }) : undefined,
   };
 }
 
@@ -191,20 +193,21 @@ export interface ChargeMessageInput {
   url?: string;
   today: string;
 }
-/** Mensagem pronta do WhatsApp. */
+/** Mensagem pronta do WhatsApp: o que venceu e, à parte, o que ainda vai vencer. */
 export function chargeMessage({ officeName, contactName, items, url, today }: ChargeMessageInput): string {
   const first = contactName?.trim().split(/\s+/)[0];
-  const rest = items.length - MESSAGE_LINES;
-  const lines = items.slice(0, MESSAGE_LINES).map((e) => `• ${lineText(e, today)}`);
-  if (rest > 0) lines.push(`• e mais ${rest}`);
-  const late = items.some((e) => isLate(e, today));
+  const late = items.filter((e) => isLate(e, today));
+  const next = items.filter((e) => !isLate(e, today));
+  const block = (title: string, list: readonly Owed[]) => {
+    const rest = list.length - MESSAGE_LINES;
+    return list.length ? ["", title, ...list.slice(0, MESSAGE_LINES).map((e) => `• ${lineText(e, today)}`), ...(rest > 0 ? [`• e mais ${rest}`] : [])] : [];
+  };
   return [
     `Olá${first ? `, ${first}` : ""}! Aqui é do escritório ${officeName}.`,
-    "",
-    late ? "Ainda não identificamos este pagamento:" : items.length > 1 ? "Estas são as próximas contas:" : "Esta é a próxima conta:",
-    ...lines,
-    ...(items.length > 1 ? [`Total: ${formatCurrency(sumAmounts(items.map((e) => e.amount)))}`] : []),
+    ...block(late.length > 1 ? "Ainda não identificamos estes pagamentos:" : "Ainda não identificamos este pagamento:", late),
+    ...block(late.length ? "Ainda vai vencer:" : next.length > 1 ? "Estas são as próximas contas:" : "Esta é a próxima conta:", next),
+    ...(items.length > 1 ? [...(late.length && next.length ? [""] : []), `Total: ${formatCurrency(sumAmounts(items.map((e) => e.amount)))}`] : []),
     ...(url ? ["", "Para pagar com Pix:", url] : []),
-    ...(late ? ["", "Se já pagou, mande o comprovante por aqui, por favor."] : []),
+    ...(late.length ? ["", "Se já pagou, mande o comprovante por aqui, por favor."] : []),
   ].join("\n");
 }

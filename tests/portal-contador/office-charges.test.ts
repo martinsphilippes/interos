@@ -105,11 +105,18 @@ describe("o que o cliente vê", () => {
     expect(items.map((e) => e.id)).toEqual(["e1", "jan"]);
   });
   it("Pix de cada conta e do total", () => {
-    const view = chargeView([items[0], { ...items[1], told: { at: "", byName: "" } }], "Padaria", pix, TODAY);
-    expect(view.lines.map((l) => [l.id, l.late, l.told, parsePayCode(l.pix!, TODAY)?.amount])).toEqual([["e1", true, undefined, 500], ["jan", false, "avisado", 500]]);
+    const view = chargeView([items[0], { ...items[1], told: { at: "", byName: "", denied: true } }], "Padaria", pix, TODAY);
+    expect(view.lines.map((l) => [l.id, l.late, l.told, parsePayCode(l.pix!, TODAY)?.amount])).toEqual([["e1", true, undefined, 500], ["jan", false, "negado", 500]]);
     expect([view.total, parsePayCode(view.pix!, TODAY)?.amount]).toEqual([1000, 1000]);
     expect(chargeView(items.slice(0, 1), "Padaria", pix, TODAY).pix).toBeUndefined();
     expect(chargeView(items, "Padaria", undefined, TODAY).lines[0].pix).toBeUndefined();
+  });
+  it("o que ele avisou que pagou aparece, mas não entra no total nem leva Pix: não paga duas vezes", () => {
+    const view = chargeView([items[0], { ...items[1], told: { at: "", byName: "" } }, item({ id: "b", amount: 30 })], "Padaria", pix, TODAY);
+    expect(view.lines.map((l) => [l.id, l.told, Boolean(l.pix)])).toEqual([["e1", undefined, true], ["jan", "avisado", false], ["b", undefined, true]]);
+    expect([view.total, parsePayCode(view.pix!, TODAY)?.amount]).toEqual([530, 530]);
+    const all = chargeView([{ ...items[0], told: { at: "", byName: "" } }], "Padaria", pix, TODAY);
+    expect([all.total, all.pix, all.lines.length]).toEqual([0, undefined, 1]);
   });
 });
 
@@ -118,6 +125,12 @@ describe("mensagem", () => {
   it("atrasada: diz o que falta, como pagar e pede o comprovante", () => {
     expect(text([item()])).toBe(
       ["Olá, Maria! Aqui é do escritório São João.", "", "Ainda não identificamos este pagamento:", "• Honorários de 11/2026: R$ 500,00, venceu em 10/12/2026", "", "Para pagar com Pix:", "https://x/cobranca/t", "", "Se já pagou, mande o comprovante por aqui, por favor."].join("\n"),
+    );
+  });
+  it("atrasadas e a que ainda vai vencer: não cobra como atrasado o que está em dia", () => {
+    const three = [item({ description: "Honorários de 10/2026", dueDate: "2026-11-10" }), item(), item({ description: "Honorários de 12/2026", dueDate: "2027-01-10" })];
+    expect(text(three, { url: undefined })).toBe(
+      ["Olá, Maria! Aqui é do escritório São João.", "", "Ainda não identificamos estes pagamentos:", "• Honorários de 10/2026: R$ 500,00, venceu em 10/11/2026", "• Honorários de 11/2026: R$ 500,00, venceu em 10/12/2026", "", "Ainda vai vencer:", "• Honorários de 12/2026: R$ 500,00, vence em 10/01/2027", "", "Total: R$ 1.500,00", "", "Se já pagou, mande o comprovante por aqui, por favor."].join("\n"),
     );
   });
   it("em dia, várias contas e sem Pix cadastrado", () => {

@@ -62,6 +62,40 @@ export const categoryLabel = (key: FinanceCategory): string => CATEGORY.get(key)
 export const isOutside = (key: FinanceCategory): boolean => CATEGORY.get(key)?.outside === true;
 export const categoriesOf = (kind: EntryKind): FinanceCategoryDef[] => FINANCE_CATEGORIES.filter((c) => c.kind === kind);
 
+/** Começos de palavra que dizem a categoria. Na dúvida entre duas, vale a primeira da lista. */
+const CATEGORY_WORDS: readonly (readonly [FinanceCategory, readonly string[]])[] = [
+  ["honorarios", ["honorari"]],
+  ["comissoes", ["comiss", "indicac"]],
+  ["reembolsos", ["reembols", "ressarc"]],
+  ["aportes", ["aporte"]],
+  ["emprestimos", ["emprestimo", "financiament"]],
+  ["servicos", ["abertura", "alteracao", "encerramento", "irpf", "declarac", "regulariz", "consultori", "parcelament", "certida", "servic"]],
+  ["pro_labore", ["labore", "prolabore"]],
+  ["lucros", ["lucro", "dividend"]],
+  ["amortizacoes", ["emprestimo", "financiament", "consorcio"]],
+  ["pessoal", ["salari", "folha", "ferias", "rescis", "fgts", "inss", "vale", "beneficio", "estagi", "decimo"]],
+  ["aluguel", ["alugue", "condomini", "iptu"]],
+  ["contas", ["luz", "energia", "agua", "internet", "telefon", "celular"]],
+  ["sistemas", ["sistema", "software", "licenc", "assinatura", "hospedagem", "certificado"]],
+  ["impostos", ["impost", "das", "darf", "iss", "irpj", "csll", "pis", "cofins", "simples", "taxa", "crc", "anuidade", "alvara"]],
+  ["terceiros", ["limpeza", "faxina", "advogad", "consultori", "motoboy", "manutenc", "conserto", "servic"]],
+  ["material", ["material", "papel", "toner", "impressora", "computador", "notebook", "moveis", "cadeira"]],
+  ["marketing", ["marketing", "anuncio", "propaganda", "trafego", "brinde", "site"]],
+  ["bancos", ["tarifa", "juros", "iof", "banco", "bancari"]],
+];
+/** Categoria sugerida pela descrição; undefined = nada reconhecido. */
+export function guessCategory(kind: EntryKind, description: string): FinanceCategory | undefined {
+  const words = description
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    // "DAS" é a guia; "das" no meio da frase é preposição.
+    .replace(/(\S\s+)das\b/g, "$1")
+    .toLowerCase()
+    .split(/[^a-z]+/);
+  // Sigla e palavra curta só valem inteiras: "das" não é o começo de "dashboard".
+  return CATEGORY_WORDS.find(([key, stems]) => CATEGORY.get(key)!.kind === kind && stems.some((s) => words.some((w) => (s.length > 4 ? w.startsWith(s) : w === s))))?.[0];
+}
+
 export const PAYMENT_METHODS = ["pix", "boleto", "transferencia", "debito", "cartao", "dinheiro", "outro"] as const;
 export type PaymentMethod = (typeof PAYMENT_METHODS)[number];
 export const PAYMENT_METHOD_LABELS: Record<PaymentMethod, string> = {
@@ -296,6 +330,12 @@ export function resumeFrom(today: string, through: string): string {
   return from < today ? from : today;
 }
 
+/** Primeiro dia que a geração ainda não gravou: dali em diante a tela mostra a previsão das repetições. */
+export function forecastFrom(today: string, through: string): string {
+  const resume = resumeFrom(today, through);
+  return resume > through ? resume : addDays(through, 1);
+}
+
 /** Texto e competência do honorário. */
 function feeTexts(key: string, mode: FeeCompetence): Pick<FinanceEntry, "competence" | "description"> {
   if (is13th(key)) return { competence: key.slice(0, 4), description: `13º honorário de ${key.slice(0, 4)}` };
@@ -385,14 +425,12 @@ export function planEntries({ today, rules, activeClients, entries, through, sin
 export interface ProjectionInput {
   rules: readonly FinanceRule[];
   activeClients: ReadonlySet<string>;
-  through: string;
   feeCompetence: FeeCompetence;
   /** Já gravados do período (o que alguém adiantou): não se repetem. */
   known: ReadonlySet<string>;
 }
-/** Previsão do que ainda não foi gravado, entre duas datas. */
-export function projectedEntries({ rules, activeClients, through, feeCompetence, known }: ProjectionInput, from: string, to: string): FinanceEntryData[] {
-  const begin = from > through ? from : addDays(through, 1);
+/** Previsão das repetições entre duas datas. O começo vem de `forecastFrom`: antes dele, tudo já foi gravado. */
+export function projectedEntries({ rules, activeClients, feeCompetence, known }: ProjectionInput, begin: string, to: string): FinanceEntryData[] {
   if (begin > to) return [];
   return rules.flatMap((rule) => (runs(rule, activeClients) ? occurrencesOf(rule, begin, to).flatMap((occ) => (known.has(entryId(rule.id, occ.key)) ? [] : [draftEntry(rule, occ, feeCompetence)])) : []));
 }
@@ -640,7 +678,7 @@ export function changeEntry(entry: FinanceEntry, change: EntryChange, ctx: Entry
       if (!entry.open || entry.kind !== "receber") return { error: "Esta cobrança já foi encerrada." };
       return change.paid ? next({ told: { at: ctx.at, byName: ctx.by.name } }, "Avisou pelo app que pagou") : next({ told: undefined }, "Avisou pelo app que ainda não pagou");
     case "negar_aviso":
-      if (!entry.open || !entry.told || entry.told.denied) return { error: "Não há aviso de pagamento para conferir." };
+      if (!entry.open || !entry.told || !isTold(entry)) return { error: "Não há aviso de pagamento para conferir." };
       return next({ told: { ...entry.told, denied: true } }, "Conferiu e não achou o pagamento");
   }
 }
@@ -654,6 +692,8 @@ type Timed = Pick<FinanceEntry, "open" | "status" | "dueDate" | "told">;
 /** Até quando dá para pagar sem atraso: vencimento em fim de semana ou feriado vale até o dia útil seguinte. */
 export const payableUntil = (dueDate: string): string => toBusinessDay(dueDate, "postergar");
 export const isLate = (e: Timed, today: string): boolean => e.open && payableUntil(e.dueDate) < today;
+/** O cliente disse que pagou, e ninguém conferiu ainda. */
+export const isTold = (e: Pick<FinanceEntry, "told">): boolean => Boolean(e.told && !e.told.denied);
 
 export const ENTRY_SITUATIONS = ["vencido", "hoje", "semana", "avisado", "aberto", "pago", "cancelado"] as const;
 export type EntrySituation = (typeof ENTRY_SITUATIONS)[number];
@@ -671,8 +711,7 @@ export function inEntrySituation(e: Timed, situation: EntrySituation, today: str
   if (situation === "pago" || situation === "cancelado") return e.status === situation;
   if (!e.open) return false;
   if (situation === "aberto") return true;
-  // O cliente disse que pagou, e ninguém conferiu ainda.
-  if (situation === "avisado") return Boolean(e.told && !e.told.denied);
+  if (situation === "avisado") return isTold(e);
   if (isLate(e, today)) return situation === "vencido";
   return situation === "hoje" ? e.dueDate <= today : situation === "semana" && e.dueDate > today && e.dueDate <= addDays(today, 7);
 }
@@ -697,9 +736,15 @@ export interface EntryRow extends FinanceEntryData {
   projected?: boolean;
 }
 
+const MONTHS_AROUND = 120;
+/** Mês que a tela abre: até dez anos para cada lado, como as datas dos lançamentos. */
+export const isFinanceMonth = (month: string, today: string): boolean => isMonthKey(month) && month >= addMonths(monthOf(today), -MONTHS_AROUND) && month <= addMonths(monthOf(today), MONTHS_AROUND);
+/** Até quantos meses à frente se prevê o caixa: depois disso o número não quer dizer nada. */
+export const FORECAST_MONTHS = 24;
+
 /**
- * O que a tela do mês mostra. Sem situação: o que vence nele e, no mês corrente, também o atrasado de antes e o que vence
- * nos próximos dias, mesmo no mês seguinte. "Pagos" é pelo dia da baixa: a lista bate com o que entrou e saiu.
+ * O que a tela do mês mostra. Sem situação: o que vence nele e, no mês corrente, também o atrasado de antes. "Pagos" é
+ * pelo dia da baixa: a lista bate com o que entrou e saiu.
  */
 export function inMonthView(e: Timed & Pick<FinanceEntry, "dueMonth" | "paidMonth">, month: string, today: string, situation?: EntrySituation): boolean {
   if (situation === "pago") return e.status === "pago" && e.paidMonth === month;
@@ -716,7 +761,8 @@ export interface EntryFilters {
   category?: FinanceCategory;
   clientId?: string;
 }
-export function filterEntries<T extends EntryRow>(rows: readonly T[], f: EntryFilters): T[] {
+type Listed = Pick<EntryRow, "id" | "kind" | "description" | "category" | "clientId" | "clientName" | "document" | "amount" | "paidAmount" | "open" | "dueDate" | "paidOn">;
+export function filterEntries<T extends Listed>(rows: readonly T[], f: EntryFilters): T[] {
   const q = plain(f.q ?? "");
   // Quem busca "500" ou "1.250,00" procura pelo valor.
   const digits = (f.q ?? "").replace(/\D/g, "");
@@ -730,8 +776,8 @@ export function filterEntries<T extends EntryRow>(rows: readonly T[], f: EntryFi
 }
 
 /** Em aberto primeiro, do vencimento mais antigo ao mais novo; depois os pagos, do mais recente ao mais antigo. */
-export function sortEntries<T extends EntryRow>(rows: readonly T[]): T[] {
-  const text = (a: EntryRow, b: EntryRow) => (a.clientName ?? a.description).localeCompare(b.clientName ?? b.description, "pt-BR") || a.id.localeCompare(b.id);
+export function sortEntries<T extends Listed>(rows: readonly T[]): T[] {
+  const text = (a: Listed, b: Listed) => (a.clientName ?? a.description).localeCompare(b.clientName ?? b.description, "pt-BR") || a.id.localeCompare(b.id);
   return [...rows].sort((a, b) => {
     if (a.open !== b.open) return a.open ? -1 : 1;
     return a.open ? a.dueDate.localeCompare(b.dueDate) || text(a, b) : (b.paidOn ?? b.dueDate).localeCompare(a.paidOn ?? a.dueDate) || text(a, b);
@@ -744,7 +790,18 @@ export function sortEntries<T extends EntryRow>(rows: readonly T[]): T[] {
 
 type Summed = Pick<FinanceEntry, "kind" | "category" | "amount" | "status" | "open" | "dueMonth" | "paidMonth" | "paidAmount">;
 /** O valor que conta: o que de fato entrou ou saiu ou, em aberto, o previsto. */
-const worth = (e: Summed): number => (e.status === "pago" ? (e.paidAmount ?? e.amount) : e.amount);
+const worth = (e: Pick<Summed, "status" | "amount" | "paidAmount">): number => (e.status === "pago" ? (e.paidAmount ?? e.amount) : e.amount);
+
+/** Quanto a lista soma de receitas e de despesas. */
+export const listSums = (rows: readonly Pick<Summed, "kind" | "status" | "amount" | "paidAmount">[]): Record<EntryKind, number> => ({
+  receber: sumAmounts(rows.filter((e) => e.kind === "receber").map(worth)),
+  pagar: sumAmounts(rows.filter((e) => e.kind === "pagar").map(worth)),
+});
+/** "Receitas R$ 500,00 · Despesas R$ 200,00"; só o que houver. */
+export const sumsText = (sums: Record<EntryKind, number>): string =>
+  ENTRY_KINDS.filter((k) => sums[k])
+    .map((k) => `${ENTRY_KIND_LABELS[k]}s ${formatCurrency(sums[k])}`)
+    .join(" · ");
 
 export interface KindTotal {
   /** Pago mais em aberto. */
@@ -780,6 +837,10 @@ export function monthTotals(entries: Iterable<Summed>, month: string): MonthTota
   };
 }
 
+/** Saldo de hoje: o de abertura mais o que entrou, menos o que saiu, do dia dela em diante. */
+export const balanceOf = (opening: Pick<FinanceSettings["opening"], "amount">, moved: Iterable<{ kind: string | null; total: number }>): number =>
+  sumAmounts([opening.amount, ...[...moved].map((m) => (m.kind === "receber" ? m.total : -m.total))]);
+
 /** Saldo no fim de um dia, se tudo o que está em aberto até lá for recebido e pago. */
 export function expectedBalance(balance: number, open: Iterable<Pick<FinanceEntry, "open" | "kind" | "amount" | "dueDate">>, until: string): number {
   let total = cents(balance);
@@ -813,6 +874,26 @@ export function financeCalendar(entries: readonly (Summed & Pick<FinanceEntry, "
 /** Pelo dia em que o dinheiro entrou ou saiu, ou pelo vencimento, que inclui o que ainda falta. */
 export const RESULT_BASES = ["caixa", "vencimento"] as const;
 export type ResultBasis = (typeof RESULT_BASES)[number];
+export const RESULT_BASIS_LABELS: Record<ResultBasis, string> = { caixa: "O que entrou e saiu", vencimento: "O que venceu e vai vencer" };
+
+export interface ResultPeriod {
+  key: string;
+  label: string;
+  /** Doze meses, em ordem. */
+  months: string[];
+  /** Só há previsão: o caixa ainda não aconteceu. */
+  forecast?: boolean;
+}
+/** Os últimos e os próximos 12 meses, o ano corrente e os dois anteriores. */
+export function resultPeriods(today: string): ResultPeriod[] {
+  const [month, year] = [monthOf(today), Number(today.slice(0, 4))];
+  const from = (first: string) => Array.from({ length: 12 }, (_, i) => addMonths(first, i));
+  return [
+    { key: "ultimos", label: "Últimos 12 meses", months: from(addMonths(month, -11)) },
+    { key: "proximos", label: "Próximos 12 meses", months: from(month), forecast: true },
+    ...[year, year - 1, year - 2].map((y) => ({ key: String(y), label: `Ano de ${y}`, months: from(`${y}-01`) })),
+  ];
+}
 
 export interface ResultMonth {
   month: string;
@@ -861,6 +942,34 @@ export function resultByCategory(entries: Iterable<Summed>, months: readonly str
 }
 
 // ---------------------------------------------------------------------------
+// Planilha
+// ---------------------------------------------------------------------------
+
+const moneyCell = (v: number | undefined) => (v === undefined ? "" : v.toFixed(2).replace(".", ","));
+type SheetEntry = Pick<EntryRow, "kind" | "description" | "installment" | "category" | "clientName" | "competence" | "dueDate" | "amount" | "paidOn" | "paidAmount" | "method" | "document" | "note" | "status" | "open" | "told">;
+/** Os lançamentos como tabela, para abrir no Excel. */
+export function entriesTable(rows: readonly SheetEntry[], today: string): string[][] {
+  return [
+    ["Tipo", "Descrição", "Cliente", "Categoria", "Referente a", "Vencimento", "Valor", "Situação", "Data da baixa", "Valor da baixa", "Forma", "Nº do documento", "Observações"],
+    ...rows.map((e) => [
+      ENTRY_KIND_LABELS[e.kind],
+      entryTitle(e),
+      e.clientName ?? "",
+      categoryLabel(e.category),
+      e.competence ? (e.competence.length === 7 ? competenceLabel(e.competence) : e.competence) : "",
+      brDate(e.dueDate),
+      moneyCell(e.amount),
+      e.status === "aberto" ? (isLate(e, today) ? "Atrasado" : "Em aberto") : e.status === "pago" ? paidWord(e.kind) : "Cancelado",
+      e.paidOn ? brDate(e.paidOn) : "",
+      moneyCell(e.paidAmount),
+      e.method ? PAYMENT_METHOD_LABELS[e.method] : "",
+      e.document ?? "",
+      e.note ?? "",
+    ]),
+  ];
+}
+
+// ---------------------------------------------------------------------------
 // Ajustes do escritório
 // ---------------------------------------------------------------------------
 
@@ -868,7 +977,12 @@ export function resultByCategory(entries: Iterable<Summed>, months: readonly str
 export interface FinanceSettings extends BaseEntity {
   officeId: string;
   /** Saldo no começo do dia `date`: dali em diante, o caixa é ele mais o que entrou e saiu. */
-  opening: { date: string; amount: number };
+  opening: {
+    date: string;
+    amount: number;
+    /** Alguém informou; ausente = ainda é o zero inicial. */
+    informed?: boolean;
+  };
   feeCompetence: FeeCompetence;
   /** Dia de vencimento sugerido para os honorários. */
   feeDay: number;

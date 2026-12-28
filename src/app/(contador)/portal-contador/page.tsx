@@ -3,6 +3,7 @@ import Link from "next/link";
 import { MailCheck } from "lucide-react";
 import { canPortal, requirePortalScreen } from "@/server/auth/partner-session";
 import { getAppSummary } from "@/server/accountant-portal/client-app";
+import { getFinanceSummary } from "@/server/accountant-portal/finance";
 import { getOfficeOverview } from "@/server/accountant-portal/overview";
 import { getOfficeLicenses } from "@/server/accountant-portal/licenses";
 import { getOfficeCommissions } from "@/server/accountant-portal/commissions";
@@ -23,6 +24,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { APP_PATH, appHref } from "@/components/portal-contador/app-path";
+import { FINANCE_PATH } from "@/components/portal-contador/finance-views";
 
 export const metadata: Metadata = { title: "Visão geral" };
 
@@ -51,6 +53,8 @@ export default async function PortalContadorHome({ searchParams }: { searchParam
   // Mesmo recorte da tela Tarefas no mês corrente: quem executa vê as suas; os outros, as do escritório.
   const tasks = canPortal(ctx, "contador.tarefas.ver") ? await getTaskSummary(scopeOf(ctx)) : null;
   const ownTasks = ctx.role === "operador";
+  // Os mesmos números do Movimento no mês corrente.
+  const finance = canPortal(ctx, "contador.financeiro.ver") ? await getFinanceSummary(scopeOf(ctx)) : null;
   // Os mesmos números das abas. Sem o app criado, o cartão só interessa a quem pode criar.
   const summary = canPortal(ctx, "contador.app.ver") ? await getAppSummary(scopeOf(ctx), ctx.office) : null;
   const app = summary?.created || canPortal(ctx, "contador.app.ajustes.ver") ? summary : null;
@@ -173,6 +177,36 @@ export default async function PortalContadorHome({ searchParams }: { searchParam
               </ul>
               <Button asChild variant="outline" className="self-start">
                 <Link href="/portal-contador/tarefas">Ver tarefas</Link>
+              </Button>
+            </CardContent>
+          </Card>
+        ) : null}
+
+        {finance ? (
+          <Card className="lg:col-span-1">
+            <CardHeader>
+              <CardTitle>Financeiro do escritório</CardTitle>
+              <CardDescription>O caixa de hoje e o que pede atenção.</CardDescription>
+            </CardHeader>
+            <CardContent className="flex flex-col gap-4">
+              <p className={`text-3xl font-semibold ${finance.balance < 0 ? "text-danger-fg" : "text-foreground"}`}>{formatCurrency(finance.balance)}</p>
+              <ul className="grid grid-cols-2 gap-2 text-sm">
+                {[
+                  { label: "Pagar hoje", count: finance.dueToday, href: `${FINANCE_PATH}?tipo=pagar&situacao=hoje` },
+                  { label: "Contas vencidas", count: finance.lateBills, href: `${FINANCE_PATH}?tipo=pagar&situacao=vencido`, alert: true },
+                  { label: "Clientes em atraso", count: finance.owing.clients, href: `${FINANCE_PATH}/honorarios?ver=atraso`, alert: true },
+                  { label: "Pagamentos avisados", count: finance.told, href: `${FINANCE_PATH}?situacao=avisado` },
+                ].map((x) => (
+                  <li key={x.label}>
+                    <Link href={x.href} className="flex h-full items-center justify-between gap-2 rounded-md border border-border px-3 py-2 hover:border-brand/50">
+                      <span className="text-muted">{x.label}</span>
+                      <span className={`font-semibold tabular-nums ${x.alert && x.count ? "text-danger-fg" : "text-foreground"}`}>{formatNumber(x.count)}</span>
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+              <Button asChild variant="outline" className="self-start">
+                <Link href={FINANCE_PATH}>Ver o financeiro</Link>
               </Button>
             </CardContent>
           </Card>

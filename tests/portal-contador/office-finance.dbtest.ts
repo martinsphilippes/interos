@@ -178,7 +178,7 @@ describe("lançamentos e repetição", () => {
   it("o saldo acertado já conta o que foi lançado hoje; o que entra depois soma", async () => {
     await setBalance(B, 10_000.5, ACTOR, NOW);
     // Hoje entraram 33,33 (parcela) e 900 (serviço): estão dentro do saldo informado.
-    expect((await settingsOf(B)).opening).toEqual({ date: "2026-12-28", amount: 9067.17 });
+    expect((await settingsOf(B)).opening).toEqual({ date: "2026-12-28", amount: 9067.17, informed: true });
     await expect(setBalance(B, NaN, ACTOR, NOW)).rejects.toThrow(/saldo/);
   });
 });
@@ -291,6 +291,16 @@ describe("chave Pix, cobrança e aviso do cliente", () => {
     const joana = { id: "ap_joana", name: "Joana" };
     await tellPayment(A, [OFICINA, MARIA], mine.id, true, joana, NOW);
     expect(await entry(mine.id)).toMatchObject({ open: true, told: { byName: "Joana" } });
+    // Quem avisou não é cobrado de novo por esta conta até alguém conferir; as outras seguem.
+    const charge = () => chargeClient({ id: A, name: "Alfa" }, OFICINA, ACTOR, "https://x.test", NOW);
+    await expect(charge()).rejects.toThrow(/avisou que já pagou/);
+    const [other] = await entriesOf(A, [["clientId", "==", OFICINA], ["status", "==", "pago"]] as never);
+    await changeEntries(A, [other.id], { kind: "reabrir" }, ACTOR, NOW);
+    const { message } = await charge();
+    expect([message.includes("350,50"), message.includes("300,00")]).toEqual([true, false]);
+    const shown = (await openCharge(tokenOf(message), NOW))!;
+    expect([shown.total, shown.lines.map((l) => [l.told, Boolean(l.pix)])]).toEqual([350.5, [[undefined, true], ["avisado", false]]]);
+    await changeEntries(A, [other.id], { kind: "baixar", on: "2026-12-28" }, ACTOR, NOW);
     await expect(tellPayment(A, [MARIA], mine.id, true, joana, NOW)).rejects.toThrow(/não está mais em aberto/);
     await expect(tellPayment(B, [OFICINA], mine.id, true, joana, NOW)).rejects.toThrow(/não está mais em aberto/);
     await saveFinancePreferences(A, { feeCompetence: "atual", feeDay: 5, inApp: false }, ACTOR, NOW);

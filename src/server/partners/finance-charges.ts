@@ -11,7 +11,7 @@ import { dateKey } from "@/lib/format";
 import { addDays } from "@/domain/partners/bank-calendar";
 import { CHARGE_LINK_DAYS, chargeItems, chargeMessage, chargePath, chargeView, pixKeyText, type ChargeLink, type ChargeView } from "@/domain/partners/office-charges";
 import type { OfficeClient } from "@/domain/partners/office-clients";
-import { changeEntry, type FinanceEntry, type FinanceSettings } from "@/domain/partners/office-finance";
+import { changeEntry, isTold, type FinanceEntry, type FinanceSettings } from "@/domain/partners/office-finance";
 import type { PartnerOffice } from "@/domain/partners/types";
 import { ORG_ID, col, getById, list, orgQuery } from "../db";
 import { docdb } from "../docdb";
@@ -30,13 +30,17 @@ export interface Charge {
   withPix: boolean;
 }
 
-/** Prepara a cobrança de tudo o que o cliente deve agora e anota em cada conta. `baseUrl`: null = sem endereço, sem link. */
+/**
+ * Prepara a cobrança de tudo o que o cliente deve agora e anota em cada conta. O que ele já avisou que pagou fica de fora
+ * até alguém conferir. `baseUrl`: null = sem endereço, sem link.
+ */
 export async function chargeClient(office: Pick<PartnerOffice, "id" | "name">, clientId: string, actor: PartnerActor, baseUrl: string | null, now: Date = new Date()): Promise<Charge> {
   const client = await financeClient(office.id, clientId);
   const token = generatePortalToken();
   return inFinance(office.id, actor, now, async (w) => {
-    const items = chargeItems(await entriesWhere(w, ["clientId", "==", clientId], ["open", "==", true]), clientId, w.today);
-    if (!items.length) throw new BusinessError("Este cliente não tem conta em aberto para cobrar agora.");
+    const owed = chargeItems(await entriesWhere(w, ["clientId", "==", clientId], ["open", "==", true]), clientId, w.today);
+    const items = owed.filter((e) => !isTold(e));
+    if (!items.length) throw new BusinessError(owed.length ? "O cliente avisou que já pagou. Confira no extrato e dê baixa ou, se não achar, marque “Não achei” na conta." : "Este cliente não tem conta em aberto para cobrar agora.");
     const withPix = Boolean(w.settings.pix && baseUrl);
     for (const e of items) {
       const result = changeEntry(e, { kind: "cobrar" }, contextOf(w));

@@ -1,6 +1,7 @@
 /**
- * Cenário dos testes de banco do AppInter (seção 8.5): um escritório com três pessoas, três clientes e o app criado, e o
- * mundo lá fora (e-mail e avisos no aparelho) de mentira. Cada teste cria o seu; tudo é apagado no fim.
+ * Cenário dos testes de banco do AppInter (seção 8.5) e das telas do Financeiro (8.6): um escritório com três pessoas,
+ * três clientes e o app criado, e o mundo lá fora (e-mail e avisos no aparelho) de mentira. Cada teste cria o seu; tudo é
+ * apagado no fim.
  */
 import { vi } from "vitest";
 import { create, getById } from "@/server/db";
@@ -65,9 +66,9 @@ export async function removeWorlds() {
   const sql = docdb.sql();
   const like = `${RUN}%`;
   await sql`delete from interos.partner_file_parts where data->>'fileId' in (select id from interos.partner_files where data->>'officeId' like ${like})`;
-  for (const table of ["partner_files", "partner_office_clients", "partner_tasks", "partner_memberships", "partner_notices", "partner_apps", "partner_app_logos", "partner_app_people", "partner_app_asks", "partner_app_ask_rules", "partner_app_tickets"])
+  for (const table of ["partner_files", "partner_office_clients", "partner_tasks", "partner_memberships", "partner_notices", "partner_apps", "partner_app_logos", "partner_app_people", "partner_app_asks", "partner_app_ask_rules", "partner_app_tickets", "partner_finance_entries", "partner_finance_rules", "partner_finance_links"])
     await sql`delete from ${sql(`interos.${table}`)} where data->>'officeId' like ${like}`;
-  for (const table of ["partner_drives", "partner_offices"]) await sql`delete from ${sql(`interos.${table}`)} where id like ${like}`;
+  for (const table of ["partner_drives", "partner_finance_settings", "partner_offices"]) await sql`delete from ${sql(`interos.${table}`)} where id like ${like}`;
   await sql`delete from interos.partner_users where id like ${`pu_${like}`}`;
   await sql`delete from interos.events where data->>'entityId' like ${like}`;
   await closeDocdb();

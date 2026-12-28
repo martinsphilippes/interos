@@ -2,19 +2,25 @@
 import { describe, expect, it } from "vitest";
 import {
   amountProblem,
+  balanceOf,
   categoriesOf,
   changeEntry,
   changesIdentity,
   defaultFinanceSettings,
   draftEntry,
   endBefore,
+  entriesTable,
   entryText,
   expectedBalance,
   filterEntries,
   financeCalendar,
+  forecastFrom,
+  guessCategory,
   inMonthView,
   installmentsOf,
+  isFinanceMonth,
   isLate,
+  listSums,
   monthTotals,
   newEntryProblem,
   occurrenceOf,
@@ -24,6 +30,7 @@ import {
   projectedEntries,
   resultByCategory,
   resultByMonth,
+  resultPeriods,
   resumeFrom,
   reviseRule,
   ruleLabel,
@@ -205,9 +212,18 @@ describe("geração", () => {
     expect(plan({ rules: [fee()], entries: saved(fee()), feeCompetence: "atual" }).update.map((e) => e.description)).toEqual(["Honorários de 12/2026", "Honorários de 01/2027"]);
   });
   it("o que vem depois é previsão, sem repetir o que alguém já adiantou", () => {
-    const p = { rules: [rule(), fee(), fee({ id: "hon__c2", clientId: "c2" })], activeClients: new Set(["c1"]), through: "2027-01-31", feeCompetence: "anterior" as const, known: new Set(["r1__2027-02"]) };
-    expect(projectedEntries(p, "2027-01-01", "2027-03-31").map((e) => e.id)).toEqual(["r1__2027-03", "hon__c1__2027-02", "hon__c1__2027-03"]);
-    expect(projectedEntries(p, "2026-12-01", "2027-01-31")).toEqual([]);
+    const p = { rules: [rule(), fee(), fee({ id: "hon__c2", clientId: "c2" })], activeClients: new Set(["c1"]), feeCompetence: "anterior" as const, known: new Set(["r1__2027-02"]) };
+    const begin = forecastFrom(TODAY, "2027-01-31");
+    expect(begin).toBe("2027-02-01");
+    expect(projectedEntries(p, begin, "2027-03-31").map((e) => e.id)).toEqual(["r1__2027-03", "hon__c1__2027-02", "hon__c1__2027-03"]);
+    expect(projectedEntries(p, begin, "2027-01-31")).toEqual([]);
+  });
+  it("antes de a geração rodar, a previsão começa de onde ela vai retomar: nem mais, nem menos", () => {
+    // Coberto até novembro e a rotina de dezembro não rodou: o que venceu em dezembro já aparece.
+    expect(forecastFrom(TODAY, "2026-11-30")).toBe("2026-12-01");
+    // Módulo religado um ano depois: só do mês passado em diante, como a geração fará.
+    expect(forecastFrom(TODAY, "2025-12-31")).toBe("2026-11-01");
+    expect(forecastFrom(TODAY, "2025-12-31")).toBe(resumeFrom(TODAY, "2025-12-31"));
   });
 });
 
@@ -485,5 +501,46 @@ describe("totais", () => {
   });
   it("lançamento novo de uma repetição nasce em aberto", () => {
     expect(draftEntry(rule({ method: "boleto" }), { key: "2027-01", dueDate: "2027-01-10", amount: 1 }, "atual")).toMatchObject({ id: "r1__2027-01", method: "boleto", status: "aberto", log: [] });
+  });
+});
+
+describe("telas", () => {
+  it("a descrição sugere a categoria do tipo certo; sem palavra conhecida, nenhuma", () => {
+    const guess = (kind: "receber" | "pagar", texts: string[]) => texts.map((t) => guessCategory(kind, t));
+    expect(guess("pagar", ["Aluguel da sala", "Conta de LUZ", "DAS de novembro", "das 11/2026", "Salário da recepção", "Licença do sistema fiscal", "Tarifa bancária", "Pró-labore"])).toEqual(["aluguel", "contas", "impostos", "impostos", "pessoal", "sistemas", "bancos", "pro_labore"]);
+    expect(guess("receber", ["Abertura de empresa", "Honorários de dezembro", "Empréstimo do banco"])).toEqual(["servicos", "honorarios", "emprestimos"]);
+    // "das" no meio da frase é preposição, e "luz" não é o começo de "Luzia".
+    expect(guess("pagar", ["Compra das cadeiras", "Lista das canetas", "Reforma com Luzia", ""])).toEqual(["material", undefined, undefined, undefined]);
+    expect(guess("pagar", ["Empréstimo do banco"])).toEqual(["amortizacoes"]);
+  });
+  it("soma da lista e saldo: vale o que entrou de verdade; em aberto, o previsto", () => {
+    const rows = [entry({ status: "pago", open: false, paidAmount: 90, paidOn: TODAY }), entry({ amount: 10.1 }), entry({ kind: "pagar", amount: 0.2 }), entry({ kind: "pagar", amount: 0.1 })];
+    expect(listSums(rows)).toEqual({ receber: 100.1, pagar: 0.3 });
+    expect(balanceOf({ amount: 1000 }, [{ kind: "receber", total: 0.1 }, { kind: "receber", total: 0.2 }, { kind: "pagar", total: 500 }])).toBe(500.3);
+  });
+  it("meses que a tela abre e períodos do resultado", () => {
+    expect(["2026-12", "2016-12", "2036-12", "2016-11", "2037-01", "2026-13", ""].map((m) => isFinanceMonth(m, TODAY))).toEqual([true, true, true, false, false, false, false]);
+    const periods = resultPeriods(TODAY);
+    expect(periods.map((p) => [p.key, p.months[0], p.months[11], p.months.length])).toEqual([
+      ["ultimos", "2026-01", "2026-12", 12],
+      ["proximos", "2026-12", "2027-11", 12],
+      ["2026", "2026-01", "2026-12", 12],
+      ["2025", "2025-01", "2025-12", 12],
+      ["2024", "2024-01", "2024-12", 12],
+    ]);
+  });
+  it("planilha: uma linha por lançamento, com valores em reais e a situação do dia", () => {
+    const [head, ...rows] = entriesTable(
+      [
+        { ...entry({ description: "Mesa", kind: "pagar", category: "material", amount: 1234.5, dueDate: "2026-12-20", installment: { group: "g", n: 2, of: 3 }, document: "NF 10", note: "Loja" }), clientName: undefined },
+        { ...entry({ status: "pago", open: false, competence: "2026-11", paidOn: "2026-12-21", paidAmount: 90, method: "pix" }), clientName: "Padaria" },
+        { ...entry({ status: "cancelado", open: false }) },
+      ],
+      TODAY,
+    );
+    expect(rows.every((r) => r.length === head.length)).toBe(true);
+    expect(rows[0]).toEqual(["Despesa", "Mesa (2/3)", "", "Material e equipamentos", "", "20/12/2026", "1234,50", "Atrasado", "", "", "", "NF 10", "Loja"]);
+    expect(rows[1]).toEqual(["Receita", "Abertura de empresa", "Padaria", "Serviços avulsos", "11/2026", "30/12/2026", "100,00", "Recebido", "21/12/2026", "90,00", "Pix", "", ""]);
+    expect(rows[2][7]).toBe("Cancelado");
   });
 });

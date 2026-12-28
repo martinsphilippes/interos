@@ -29,6 +29,9 @@ export const MAX_FEE_CHANGES = MAX_OFFICE_CLIENTS;
 /** A mudança pode valer desde o mês passado (o honorário que ficou para trás) até um ano à frente. */
 export const feeMonths = (today: string): string[] => Array.from({ length: 14 }, (_, i) => addMonths(monthOf(today), i - 1));
 
+/** O mês que a tela sugere: o corrente, enquanto o vencimento dele não chegou; depois, o seguinte. */
+export const feeStartMonth = (today: string, feeDay: number): string => (Number(today.slice(8)) < feeDay ? monthOf(today) : addMonths(monthOf(today), 1));
+
 const isMonthNumber = (v: number, max: number) => Number.isInteger(v) && v >= 1 && v <= max;
 
 export function feeProblem(c: FeeChange): string | null {
@@ -113,6 +116,8 @@ export interface FeeRow {
   /** Valor e dia do mês da tela; zero = sem honorário. */
   amount: number;
   day: number;
+  /** As condições que valem do mês passado em diante, para mostrar o honorário de qualquer mês da tela. */
+  terms: RuleTerm[];
   /** Próxima mudança já marcada. */
   next?: { from: string; amount: number; day: number };
   thirteenth?: number;
@@ -122,6 +127,12 @@ export interface FeeRow {
   late: { count: number; total: number };
   charged?: FinanceEntry["charged"];
 }
+
+/** A condição que vale no mês e as que vêm depois. */
+const termsSince = (terms: readonly RuleTerm[], month: string): RuleTerm[] => {
+  const now = termAt(terms, lastDayOf(month));
+  return terms.filter((t) => t === now || monthOf(t.from) > month);
+};
 
 export function feeRows(
   clients: readonly Pick<OfficeClient, "id" | "tradeName" | "document" | "phone" | "status">[],
@@ -146,6 +157,7 @@ export function feeRows(
         phone: c.phone,
         amount: term?.amount ?? 0,
         day: term?.day ?? next?.day ?? feeDay,
+        terms: termsSince(rule?.terms ?? [], addMonths(month, -1)),
         next: next ? { from: monthOf(next.from), amount: next.amount, day: next.day ?? feeDay } : undefined,
         thirteenth: rule?.thirteenth,
         since: feeSince(rule?.terms ?? [], month),
@@ -153,6 +165,58 @@ export function feeRows(
         charged: debt?.charged,
       };
     });
+}
+
+/** Valor e dia do honorário a partir de um mês; valor zero = sem honorário. */
+export function feeAt(row: Pick<FeeRow, "terms" | "day">, month: string): { amount: number; day: number } {
+  const term = termAt(row.terms, lastDayOf(month));
+  return { amount: term?.amount ?? 0, day: term?.day ?? row.day };
+}
+
+/** Os campos da linha como estão escritos; ausente = ninguém mexeu. */
+export interface FeeDraft {
+  /** Vazio = sem honorário. */
+  amount?: string;
+  day?: string;
+  /** Mês do 13º (1 a 12); vazio = não cobra. */
+  thirteenth?: string;
+}
+/** O que o texto da linha muda a partir do mês; null = nada. Valor que não se entende vem como NaN, e `feeProblem` avisa. */
+export function draftChange(row: FeeRow, draft: FeeDraft, from: string): FeeChange | null {
+  const now = feeAt(row, from);
+  const change: FeeChange = { clientId: row.clientId };
+  const amount = draft.amount === undefined ? now.amount : draft.amount.trim() ? parseMoneyInput(draft.amount) : 0;
+  const day = draft.day === undefined ? now.day : Number(draft.day.trim() || NaN);
+  const thirteenth = draft.thirteenth === undefined ? (row.thirteenth ?? null) : draft.thirteenth ? Number(draft.thirteenth) : null;
+  // Dia e 13º de quem não tem honorário não são mudança.
+  const charged = Boolean(amount || now.amount || row.next?.amount);
+  if (amount !== now.amount) change.amount = amount;
+  if (charged && day !== now.day) change.day = day;
+  if (charged && thirteenth !== (row.thirteenth ?? null)) change.thirteenth = thirteenth;
+  return Object.keys(change).length > 1 ? change : null;
+}
+
+export interface FeeSweep {
+  /** Reajuste em %, para mais ou para menos. */
+  percent?: number;
+  rounding: FeeRounding;
+  day?: number;
+  thirteenth?: number | null;
+  /** Deixa de fora quem teve o valor mudado há menos de um ano. */
+  skipRecent: boolean;
+}
+/** A mesma mudança em vários honorários, a partir do mês. Quem não tem honorário fica de fora. */
+export function sweepFees(rows: readonly FeeRow[], from: string, sweep: FeeSweep): FeeChange[] {
+  return rows.flatMap((row): FeeChange[] => {
+    const { amount } = feeAt(row, from);
+    if (!amount) return [];
+    const recent = sweep.skipRecent && (Boolean(row.next && row.next.from <= from) || monthsUnchanged(row.since, from) < STALE_FEE_MONTHS);
+    const change: FeeChange = { clientId: row.clientId };
+    if (sweep.percent && !recent) change.amount = adjustedFee(amount, sweep.percent, sweep.rounding);
+    if (sweep.day) change.day = sweep.day;
+    if (sweep.thirteenth !== undefined) change.thirteenth = sweep.thirteenth;
+    return Object.keys(change).length > 1 ? [change] : [];
+  });
 }
 
 export const FEE_VIEWS = ["com", "sem", "atraso", "sem_reajuste"] as const;
@@ -299,9 +363,13 @@ export function matchFees(rows: readonly FeeSheetRow[], clients: readonly Pick<O
   });
 }
 
-/** Modelo da planilha, já com os clientes do escritório: é só preencher o valor. */
-export function feeTemplateRows(rows: readonly Pick<FeeRow, "document" | "name" | "amount" | "day">[]): string[][] {
-  return [["CPF ou CNPJ", "Nome", "Honorário", "Dia do vencimento"], ...rows.map((r) => [r.document, r.name, r.amount ? r.amount.toFixed(2).replace(".", ",") : "", String(r.day)])];
+/** Modelo da planilha, já com os clientes e o que vale no mês escolhido: mandar de volta sem mexer não muda nada. */
+export function feeTemplateRows(rows: readonly Pick<FeeRow, "document" | "name" | "terms" | "day">[], month: string): string[][] {
+  const line = (r: (typeof rows)[number]) => {
+    const { amount, day } = feeAt(r, month);
+    return [r.document, r.name, amount ? amount.toFixed(2).replace(".", ",") : "", String(day)];
+  };
+  return [["CPF ou CNPJ", "Nome", "Honorário", "Dia do vencimento"], ...rows.map(line)];
 }
 
 export const isFeeMonth = (month: string, today: string): boolean => isMonthKey(month) && feeMonths(today).includes(month);

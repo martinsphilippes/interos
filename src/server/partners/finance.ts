@@ -29,6 +29,7 @@ import {
   endBefore,
   entryTitle,
   inEntrySituation,
+  isTold,
   installmentsOf,
   isMonthly,
   isUntouched,
@@ -412,7 +413,7 @@ export async function setBalance(officeId: string, balance: number, actor: Partn
   if (!Number.isFinite(balance) || Math.abs(balance) > MAX_AMOUNT) throw new BusinessError("Informe o saldo.");
   await inFinance(officeId, actor, now, async (w) => {
     const moved = (kind: EntryKind) => w.tx.sum(orgQuery(ENTRIES, own(w, ["kind", "==", kind])).where("paidOn", ">=", w.today), "paidAmount");
-    w.settings = { ...w.settings, opening: { date: w.today, amount: sumAmounts([balance, -(await moved("receber")), await moved("pagar")]) } };
+    w.settings = { ...w.settings, opening: { date: w.today, amount: sumAmounts([balance, -(await moved("receber")), await moved("pagar")]), informed: true } };
   });
   await audit(officeId, actor, "Escritório acertou o saldo do caixa", { action: "saldo" });
 }
@@ -468,7 +469,7 @@ async function noticeDay(office: PartnerOffice, now: Date): Promise<number> {
   const [recipients, open] = await Promise.all([noticeRecipients(office, "financeiro_do_dia"), list<FinanceEntry>(ENTRIES, { where: [["officeId", "==", office.id], ["open", "==", true]] })]);
   const bills = open.filter((e) => e.kind === "pagar");
   const [due, late] = [bills.filter((e) => inEntrySituation(e, "hoje", today)).length, bills.filter((e) => inEntrySituation(e, "vencido", today)).length];
-  const [owing, told] = [owedByClient(open, today).size, open.filter((e) => e.told && !e.told.denied).length];
+  const [owing, told] = [owedByClient(open, today).size, open.filter(isTold).length];
   const parts = [
     due && `${due} ${due === 1 ? "conta vence" : "contas vencem"} hoje`,
     late && `${late} ${late === 1 ? "conta atrasada" : "contas atrasadas"}`,

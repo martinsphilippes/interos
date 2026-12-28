@@ -75,7 +75,7 @@ describe("planilha", () => {
   });
   it("recusa formato errado e arquivo sem as colunas, com orientação", async () => {
     await expect(readClientsFile("c.xls", Buffer.from("x"))).rejects.toThrow(/xlsx/);
-    await expect(readClientsFile("c.xlsx", Buffer.from("não é zip, é só um texto qualquer"))).rejects.toThrow(/planilha de clientes/);
+    await expect(readClientsFile("c.xlsx", Buffer.from("não é zip, é só um texto qualquer"))).rejects.toThrow(/planilha do Excel/);
     await expect(readClientsFile("c.csv", Buffer.from("a;b\n1;2"))).rejects.toThrow(/CPF ou CNPJ/);
   });
 });

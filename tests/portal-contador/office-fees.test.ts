@@ -3,10 +3,13 @@ import { describe, expect, it } from "vitest";
 import {
   adjustedFee,
   applyFee,
+  draftChange,
+  feeAt,
   feeMonths,
   feeProblem,
   feeRows,
   feeSince,
+  feeStartMonth,
   feeTemplateRows,
   feeTotals,
   filterFees,
@@ -17,6 +20,7 @@ import {
   owedByClient,
   readFeeTable,
   sameFee,
+  sweepFees,
   type FeeChange,
   type FeeRow,
 } from "@/domain/partners/office-fees";
@@ -66,6 +70,9 @@ describe("mudança do honorário", () => {
     expect([{ amount: 0 }, { amount: 10.5 }, { day: 31 }, { thirteenth: null }, { thirteenth: 1 }].map((c) => feeProblem(change(c)))).toEqual(Array(5).fill(null));
     expect([{ amount: -1 }, { amount: NaN }, { amount: 1.005 }, { day: 0 }, { day: 32 }, { day: 1.5 }, { thirteenth: 13 }].map((c) => feeProblem(change(c)) !== null)).toEqual(Array(7).fill(true));
   });
+  it("a tela sugere o mês corrente até o dia do vencimento; depois, o seguinte", () => {
+    expect([feeStartMonth("2026-12-09", 10), feeStartMonth("2026-12-10", 10), feeStartMonth(TODAY, 31), feeStartMonth(TODAY, 5)]).toEqual(["2026-12", "2027-01", "2026-12", "2027-01"]);
+  });
   it("vale do mês passado até um ano à frente", () => {
     const months = feeMonths(TODAY);
     expect([months[0], months[1], months.at(-1), months.length]).toEqual(["2026-11", "2026-12", "2027-12", 14]);
@@ -109,6 +116,38 @@ describe("tela", () => {
     expect(byId.b).toMatchObject({ amount: 0, day: 10, next: { from: "2027-02", amount: 300, day: 10 }, since: undefined, late: { count: 0, total: 0 } });
     // Venceu no sábado: até segunda não está em atraso.
     expect(byId.c).toMatchObject({ amount: 0, late: { count: 0 } });
+  });
+  it("o honorário de cada mês da tela, com o que já está marcado para depois", () => {
+    const at = (id: string, month: string) => feeAt(byId[id], month);
+    expect([at("a", "2026-11"), at("a", "2027-12")]).toEqual([{ amount: 500, day: 5 }, { amount: 500, day: 5 }]);
+    expect([at("b", "2027-01"), at("b", "2027-02")]).toEqual([{ amount: 0, day: 10 }, { amount: 300, day: 10 }]);
+    // Só o que a tela alcança vai para o navegador: do mês passado em diante.
+    const terms = [{ from: "2024-01-01", amount: 300, day: 5 }, { from: "2025-01-01", amount: 400, day: 5 }, { from: "2026-12-01", amount: 500, day: 5 }];
+    const many = feeRows([client("a")], [{ ...rules[0], terms }], [], { today: TODAY, feeDay: 10 });
+    expect(many[0].terms.map((t) => t.amount)).toEqual([400, 500]);
+    expect(feeAt(many[0], "2026-11").amount).toBe(400);
+  });
+  it("o que está escrito vira mudança só quando é diferente do que vale no mês", () => {
+    expect(draftChange(byId.a, {}, "2027-01")).toBeNull();
+    expect(draftChange(byId.a, { amount: "500,00", day: "5", thirteenth: "12" }, "2027-01")).toBeNull();
+    expect(draftChange(byId.a, { amount: "550", day: "8", thirteenth: "" }, "2027-01")).toEqual({ clientId: "a", amount: 550, day: 8, thirteenth: null });
+    // Apagar o valor encerra.
+    expect(draftChange(byId.a, { amount: " " }, "2027-01")).toEqual({ clientId: "a", amount: 0 });
+    // Já marcado para fevereiro: igual em fevereiro, diferente em janeiro.
+    expect(draftChange(byId.b, { amount: "300" }, "2027-02")).toBeNull();
+    expect(draftChange(byId.b, { amount: "300" }, "2027-01")).toEqual({ clientId: "b", amount: 300 });
+    // Sem honorário, dia e 13º sozinhos não são nada.
+    expect(draftChange(byId.c, { day: "20", thirteenth: "12" }, "2027-01")).toBeNull();
+    for (const bad of [{ amount: "abc" }, { day: "" }, { day: "32" }, { amount: "0,001" }]) expect(feeProblem(draftChange(byId.a, bad, "2027-01")!)).toBeTruthy();
+  });
+  it("mudança em vários: reajuste, dia e 13º, só de quem tem honorário e sem repetir reajuste recente", () => {
+    const base = { rounding: "real" as const, skipRecent: true };
+    expect(sweepFees(rows, "2027-01", { ...base, percent: 4.62 })).toEqual([{ clientId: "a", amount: 523 }]);
+    // Em fevereiro começa o de "b": é valor novo, fica como está.
+    expect(sweepFees(rows, "2027-02", { ...base, percent: 10 })).toEqual([{ clientId: "a", amount: 550 }]);
+    expect(sweepFees(rows, "2027-02", { ...base, skipRecent: false, percent: 10 })).toEqual([{ clientId: "a", amount: 550 }, { clientId: "b", amount: 330 }]);
+    expect(sweepFees(rows, "2027-02", { ...base, day: 20, thirteenth: null })).toEqual([{ clientId: "a", day: 20, thirteenth: null }, { clientId: "b", day: 20, thirteenth: null }]);
+    expect(sweepFees(rows, "2027-02", base)).toEqual([]);
   });
   it("filtros e totais", () => {
     const month = "2026-12";
@@ -164,10 +203,16 @@ describe("planilha", () => {
     ]);
   });
   it("o modelo que sai volta igual", () => {
-    const rows = [{ document: "11222333000181", name: "Padaria", amount: 1500.5, day: 5 }, { document: "52998224725", name: "Mercado", amount: 0, day: 10 }];
-    expect(matchFees(readFeeTable(feeTemplateRows(rows))!, clients)).toEqual([
+    const rows = [
+      { document: "11222333000181", name: "Padaria", day: 5, terms: [{ from: "2026-06-01", amount: 1500.5, day: 5 }, { from: "2027-01-01", amount: 1600, day: 7 }] },
+      { document: "52998224725", name: "Mercado", day: 10, terms: [] },
+    ];
+    const back = (month: string) => matchFees(readFeeTable(feeTemplateRows(rows, month))!, clients);
+    expect(back("2026-12")).toEqual([
       { line: 2, label: "Padaria", clientId: "a", amount: 1500.5, day: 5 },
       { line: 3, label: "Mercado", clientId: "b", problem: "Sem valor." },
     ]);
+    // O reajuste que começa em janeiro não se perde quando a planilha vale de janeiro em diante.
+    expect(back("2027-01")[0]).toMatchObject({ amount: 1600, day: 7 });
   });
 });
