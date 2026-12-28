@@ -1,8 +1,10 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { Building2, Briefcase, Inbox, MailQuestion, Users } from "lucide-react";
+import { Building2, Briefcase, Inbox, MailQuestion, Sparkles, Users } from "lucide-react";
 import { can, requireScreen } from "@/server/auth/session";
 import { listPartnerOfficesForAdmin, listSalesRepOptions } from "@/server/partners/admin-queries";
+import { assistantMonth } from "@/server/partners/assistant";
+import { costLabel } from "@/domain/partners/office-assistant";
 import { PARTNER_OFFICE_STATUS_LABELS } from "@/domain/partners/types";
 import { SUBMODULE_BY_KEY } from "@/domain/partners/submodules";
 import { formatDocument, formatNumber } from "@/lib/format";
@@ -27,8 +29,9 @@ const STATUS_VARIANT = { ativo: "success", implantacao: "info", suspenso: "warni
 export default async function PartnersPage() {
   const user = await requireScreen("admin.parceiros");
   const canCreate = can(user, "admin.parceiros.criar");
-  const [overview, reps] = await Promise.all([listPartnerOfficesForAdmin(), canCreate ? listSalesRepOptions() : Promise.resolve([])]);
+  const [overview, reps, assistant] = await Promise.all([listPartnerOfficesForAdmin(), canCreate ? listSalesRepOptions() : Promise.resolve([]), assistantMonth()]);
   const { rows, totals } = overview;
+  const withAssistant = assistant.used > 0 || rows.some((r) => r.submodules.includes("assistente"));
 
   return (
     <PageContainer size="full">
@@ -38,12 +41,13 @@ export default async function PartnersPage() {
         breadcrumbs={[{ label: "Administração", href: "/admin" }, { label: "Parceiros" }]}
         actions={canCreate ? <PartnerOfficeDialog reps={reps} /> : null}
       />
-      <KpiStrip columns={5} mobileColumns={2}>
+      <KpiStrip columns={withAssistant ? 6 : 5} mobileColumns={2}>
         <StatCard label="Escritórios ativos" value={formatNumber(totals.activeOffices)} icon={<Building2 />} tone="info" compact />
         <StatCard label="Pessoas ativas" value={formatNumber(totals.activePeople)} icon={<Users />} tone="neutral" hint="Em escritórios ativos" compact />
         <StatCard label="Convites pendentes" value={formatNumber(totals.pendingInvites)} icon={<MailQuestion />} tone="warning" hint="Ainda não entraram pela primeira vez" compact />
         <StatCard label="Clientes vinculados" value={formatNumber(totals.activeClients)} icon={<Briefcase />} tone="neutral" hint="Vínculos ativos em escritórios ativos" compact />
         <StatCard label="Pedidos dos escritórios" value={formatNumber(totals.pendingRequests)} icon={<Inbox />} tone={totals.pendingRequests ? "warning" : "neutral"} hint="Cadastros e correções aguardando decisão" compact />
+        {withAssistant ? <StatCard label="Perguntas à IA no mês" value={formatNumber(assistant.used)} icon={<Sparkles />} tone="neutral" hint={`Custo estimado de ${costLabel(assistant.costMicros)}`} compact /> : null}
       </KpiStrip>
       {rows.length === 0 ? (
         <Card>

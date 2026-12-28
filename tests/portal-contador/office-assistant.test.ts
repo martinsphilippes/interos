@@ -45,7 +45,7 @@ describe("perguntas do mês", () => {
     const at = (used: number) => assistantQuota(used, 100, "2026-12");
     expect(quotaProblem(at(99), 1)).toBeNull();
     expect(quotaProblem(at(97), 3)).toBeNull();
-    expect(quotaProblem(at(100), 1)).toBe("As 100 perguntas deste mês acabaram. Elas voltam em 01/01.");
+    expect(quotaProblem(at(100), 1)).toBe("As 100 perguntas deste mês acabaram. Elas voltam em 01/01. Se o escritório precisa de mais, fale com a Intercert.");
     expect(quotaProblem(at(98), 3)).toContain("conta por 3, e restam 2 neste mês");
     expect(quotaProblem(at(99), 3)).toContain("resta 1 neste mês");
   });

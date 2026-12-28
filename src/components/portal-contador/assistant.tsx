@@ -8,7 +8,7 @@ import * as React from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { ChevronLeft, MessageSquareOff, MessagesSquare, Plus } from "lucide-react";
-import { ASSISTANT_EXAMPLES, ASSISTANT_MAX_CHAT_QUESTIONS, chatTitle, isChatFull, quotaProblem } from "@/domain/partners/office-assistant";
+import { ASSISTANT_EXAMPLES, ASSISTANT_FILE_WEIGHT, ASSISTANT_MAX_CHAT_QUESTIONS, chatTitle, isChatFull, quotaProblem } from "@/domain/partners/office-assistant";
 import type { AssistantHome } from "@/server/accountant-portal/assistant";
 import { cn } from "@/lib/utils";
 import { buttonVariants } from "@/components/ui/button-variants";
@@ -36,6 +36,7 @@ export interface AssistantProps {
   canRemoveShared: boolean;
 }
 
+const finePointer = () => window.matchMedia("(pointer: fine)").matches;
 const shownOf = (l: LiveQuestion): ShownTurn => l.turn ?? { id: l.id, question: l.question, fileName: l.fileName, status: "respondendo", answer: l.answer, sources: [], search: l.search, at: "" };
 const draftOf = (stored: Draft, chatId: string | undefined): Draft => (stored.chatId === chatId ? stored : { chatId, text: "", clientId: "" });
 
@@ -97,13 +98,14 @@ export function Assistant({ officeId, home, pageSize, q, actions, canRemoveShare
     else window.scrollTo({ top: 0 });
   }, [openId, lastId, justAsked, many]);
   React.useEffect(() => {
-    if (!openId && window.matchMedia("(pointer: fine)").matches) field.current?.focus({ preventScroll: true });
+    if (!openId && finePointer()) field.current?.focus({ preventScroll: true });
   }, [openId]);
 
   const started = openId !== undefined || turns.length > 0;
   const mine = chat?.mine ?? true;
   const full = isChatFull(turns);
   const blocked = !home.on ? "O assistente ainda não está ligado neste ambiente. Avise a Intercert." : full ? `Esta conversa chegou a ${ASSISTANT_MAX_CHAT_QUESTIONS} perguntas. Em outra, a resposta sai mais rápida e melhor.` : quotaProblem(quota, 1);
+  const problem = quotaProblem(quota, draft.file && !draft.counted ? ASSISTANT_FILE_WEIGHT : 1);
   const again = (turn: ShownTurn) => {
     change({ text: turn.question });
     setError(turn.fileName && !draft.file ? `Anexe ${turn.fileName} de novo: o arquivo não fica guardado.` : null);
@@ -117,13 +119,13 @@ export function Assistant({ officeId, home, pageSize, q, actions, canRemoveShare
 
   return (
     <div className="grid gap-x-8 gap-y-6 lg:grid-cols-[18rem_minmax(0,1fr)]">
-      <section aria-label="Conversa" className={cn("flex min-w-0 flex-col gap-6 lg:col-start-2 lg:row-start-1", started && "min-h-[calc(100dvh-9rem)] md:min-h-[calc(100dvh-10rem)]")}>
+      <section aria-label="Conversa" className={cn("flex min-w-0 flex-col gap-6 lg:col-start-2 lg:row-start-1", started ? "min-h-[calc(100dvh-9rem)] md:min-h-[calc(100dvh-10rem)]" : actions ? null : "max-lg:hidden")}>
         {chat === null ? (
           <EmptyState icon={<MessageSquareOff />} title="Conversa não encontrada" description="Ela foi excluída ou deixou de ser compartilhada com o escritório." action={newChat(actions ? "Nova conversa" : "Outras conversas")} />
         ) : (
           <>
             {started ? (
-              <header className="flex flex-col gap-1">
+              <header className="flex flex-col gap-1 lg:pt-1">
                 <div className="flex items-center justify-between gap-2 lg:hidden">
                   <Link href={hrefOf()} scroll={false} className="-ml-1 inline-flex min-h-11 items-center gap-1 text-sm text-brand-fg hover:underline">
                     <ChevronLeft className="size-4" aria-hidden /> Conversas
@@ -132,19 +134,19 @@ export function Assistant({ officeId, home, pageSize, q, actions, canRemoveShare
                 </div>
                 <div className="flex items-start gap-2">
                   <div className="min-w-0 flex-1">
-                    <h2 className="text-lg font-semibold text-foreground [overflow-wrap:anywhere]">{chat?.title ?? chatTitle(last?.question ?? "")}</h2>
+                    <h2 className="line-clamp-1 text-base font-semibold text-foreground [overflow-wrap:anywhere]">{chat?.title ?? chatTitle(last?.question ?? "")}</h2>
                     {chat ? <p className="text-sm text-muted">{[chat.mine ? null : `De ${chat.ownerName}`, chat.mine && chat.shared ? "Compartilhada com o escritório" : null, chat.clientName && `Sobre ${chat.clientName}`].filter(Boolean).join(" · ")}</p> : null}
                   </div>
                   {chat && actions && (chat.mine || canRemoveShared) ? <ChatMenu officeId={officeId} chat={chat} change={actions.change} remove={actions.remove} onRemoved={() => router.replace(hrefOf(), { scroll: false })} /> : null}
                 </div>
               </header>
             ) : actions ? (
-              <div>
+              <div className="lg:pt-1">
                 <h2 className="text-lg font-semibold text-foreground">Qual é a dúvida?</h2>
                 <p className="mt-1 max-w-2xl text-sm text-muted">Fiscal, contábil, folha ou abertura de empresa. A resposta vem com a fonte oficial: lei, Receita, eSocial, estado ou prefeitura.</p>
               </div>
             ) : (
-              <EmptyState icon={<MessagesSquare />} title="Conversas do escritório" description="Quem pergunta é o responsável e os operadores. Abra na lista uma conversa que eles compartilharam." />
+              <EmptyState icon={<MessagesSquare />} title="Conversas do escritório" description="Abra ao lado uma conversa que o responsável ou um operador compartilhou." />
             )}
             {turns.map((t) => (
               <Exchange
@@ -158,17 +160,17 @@ export function Assistant({ officeId, home, pageSize, q, actions, canRemoveShare
               />
             ))}
             <p role="status" className="sr-only">
-              {onTop?.turn ? "Resposta pronta" : ""}
+              {live?.turn && live.chatId === openId ? (live.turn.status === "pronta" ? "Resposta pronta" : live.turn.failure) : ""}
             </p>
             {!actions || !mine ? null : blocked ? (
-              <div className="mt-auto flex flex-wrap items-center gap-3 rounded-lg border border-border bg-surface p-4 text-sm text-foreground">
+              <div className={cn("flex flex-wrap items-center gap-3 rounded-lg border border-border bg-surface p-4 text-sm text-foreground", started && "mt-auto")}>
                 <p className="min-w-0 flex-[1_1_16rem]">{blocked}</p>
                 {full ? newChat("Nova conversa") : null}
               </div>
             ) : (
-              <div className={cn("flex flex-col gap-2", started && "sticky bottom-0 z-10 -mb-4 mt-auto bg-background pb-4 pt-2 md:-mb-6 md:pb-6")}>
+              <div className={cn("flex flex-col gap-2", started && "sticky bottom-0 z-10 -mb-4 mt-auto bg-canvas pb-[max(1rem,env(safe-area-inset-bottom))] pt-2 md:-mb-6 md:pb-6")}>
                 {answering && !onTop ? <p className="text-sm text-muted">A resposta da outra conversa ainda está saindo. Dá para escrever; o envio volta quando ela terminar.</p> : null}
-                {quota.state === "perto" ? <p className="text-sm text-warning-fg">{quota.left === 1 ? "Resta 1 pergunta" : `Restam ${quota.left} perguntas`} do escritório neste mês.</p> : null}
+                {quota.state === "perto" && !problem && !error ? <p className="text-sm text-warning-fg">{quota.left === 1 ? "Resta 1 pergunta" : `Restam ${quota.left} perguntas`} do escritório neste mês.</p> : null}
                 <Composer
                   ref={field}
                   draft={draft}
@@ -177,26 +179,32 @@ export function Assistant({ officeId, home, pageSize, q, actions, canRemoveShare
                   lostFile={draft.file ? undefined : last?.status === "pronta" ? last.fileName : undefined}
                   sending={onTop !== null && !onTop.received}
                   busy={answering || waiting}
+                  problem={problem}
                   error={error}
-                  onSend={() => void ask({ chatId: openId, clientId: (!openId && draft.clientId) || undefined, text: draft.text, file: draft.file })}
+                  onSend={() => {
+                    // No computador, pronto para a próxima; no celular, o teclado sai da frente da resposta.
+                    if (finePointer()) field.current?.focus({ preventScroll: true });
+                    else field.current?.blur();
+                    void ask({ chatId: openId, clientId: (!openId && draft.clientId) || undefined, text: draft.text, file: draft.file });
+                  }}
                 />
               </div>
             )}
             {started || !actions || blocked ? null : (
               // Quem já tem conversa conhece o caminho: no celular, a lista dela vem primeiro.
-              <ul aria-label="Exemplos" className={cn("grid gap-2 sm:grid-cols-2", home.chats.some((c) => c.mine) && "max-lg:hidden")}>
+              <ul aria-label="Exemplos" className={cn("grid gap-2 sm:grid-cols-2", (q || home.chats.some((c) => c.mine)) && "max-lg:hidden")}>
                 {ASSISTANT_EXAMPLES.map((e) => (
                   <li key={e.subject}>
                     <button
                       type="button"
-                      className="h-full w-full rounded-lg border border-border bg-surface p-3 text-left transition-colors hover:border-border-strong hover:bg-surface-hover"
+                      className="flex h-full w-full flex-col gap-1 rounded-lg border border-border bg-surface p-3 text-left transition-colors hover:border-border-strong hover:bg-surface-hover"
                       onClick={() => {
                         change({ text: e.question });
                         field.current?.focus();
                       }}
                     >
-                      <span className="block text-xs font-semibold text-brand-fg">{e.subject}</span>
-                      <span className="mt-1 block text-sm text-foreground">{e.question}</span>
+                      <span className="text-xs font-semibold text-brand-fg">{e.subject}</span>
+                      <span className="text-sm text-foreground">{e.question}</span>
                     </button>
                   </li>
                 ))}
@@ -205,8 +213,8 @@ export function Assistant({ officeId, home, pageSize, q, actions, canRemoveShare
           </>
         )}
       </section>
-      <aside className={cn("flex min-w-0 flex-col gap-4 lg:sticky lg:top-20 lg:col-start-1 lg:row-start-1 lg:max-h-[calc(100dvh-6rem)] lg:self-start", started && "max-lg:hidden")}>
-        <ChatList chats={home.chats} total={home.total} page={home.page} pageSize={pageSize} q={q} openId={openId} hrefOf={hrefOf} canStart={started && actions !== undefined} />
+      <aside className={cn("flex min-w-0 flex-col gap-4 lg:sticky lg:top-20 lg:col-start-1 lg:row-start-1 lg:max-h-[calc(100dvh-10rem)] lg:self-start", started && "max-lg:hidden")}>
+        <ChatList chats={home.chats} total={home.total} page={home.page} pageSize={pageSize} q={q} openId={openId} hrefOf={hrefOf} canStart={started && actions !== undefined} readOnly={!actions} />
         <QuotaCard quota={quota} people={home.people} />
       </aside>
     </div>

@@ -1,8 +1,8 @@
 "use client";
 
 /** Ao lado da conversa: as outras conversas e quanto resta do mês. */
-import Link from "next/link";
-import { MessagesSquare, Plus, Users } from "lucide-react";
+import Link, { useLinkStatus } from "next/link";
+import { LoaderCircle, MessagesSquare, Plus, Users } from "lucide-react";
 import { ASSISTANT_FILE_WEIGHT, type AssistantQuota } from "@/domain/partners/office-assistant";
 import { brDate } from "@/domain/partners/office-tasks";
 import type { AssistantHome } from "@/server/accountant-portal/assistant";
@@ -20,11 +20,13 @@ export interface ChatListProps extends Pick<AssistantHome, "chats" | "total" | "
   q: string;
   openId?: string;
   hrefOf: (chatId?: string) => string;
-  /** Mostra "Nova conversa". */
+  /** Mostra "Nova". */
   canStart: boolean;
+  /** Só lê o que os outros compartilharam. */
+  readOnly: boolean;
 }
 
-export function ChatList({ chats, total, page, pageSize, q, openId, hrefOf, canStart }: ChatListProps) {
+export function ChatList({ chats, total, page, pageSize, q, openId, hrefOf, canStart, readOnly }: ChatListProps) {
   return (
     <nav aria-label="Conversas" className="flex min-h-0 flex-col gap-2">
       <div className="flex min-h-9 items-center justify-between gap-2">
@@ -50,20 +52,27 @@ export function ChatList({ chats, total, page, pageSize, q, openId, hrefOf, canS
                 <span className="flex items-center gap-1.5 text-xs text-muted">
                   {c.shared ? <Users className="size-3.5 shrink-0" role="img" aria-label="Compartilhada com o escritório" /> : null}
                   <span className="truncate">{[c.mine ? null : c.ownerName, c.clientName].filter(Boolean).join(" · ")}</span>
-                  <RelativeTime value={c.lastAt} className="ml-auto shrink-0" />
+                  <When at={c.lastAt} />
                 </span>
               </Link>
             </li>
           ))}
         </ul>
       ) : (
-        <p className="flex items-center gap-2 py-2 text-sm text-muted">
-          <MessagesSquare className="size-4 shrink-0" aria-hidden /> {q ? "Nenhuma conversa com essa busca." : "As conversas ficam guardadas aqui."}
+        <p className="flex gap-2 py-2 text-sm text-muted">
+          <MessagesSquare className="mt-0.5 size-4 shrink-0" aria-hidden />
+          {q ? "Nenhuma conversa com essa busca." : readOnly ? "Quem pergunta é o responsável e os operadores. O que eles compartilharem aparece aqui." : "As conversas ficam guardadas aqui."}
         </p>
       )}
       <UrlPagination page={page} pageSize={pageSize} total={total} scroll={false} />
     </nav>
   );
+}
+
+/** Dentro do link: enquanto a conversa não chega, a data vira o sinal de que ela está abrindo. */
+function When({ at }: { at: string }) {
+  const { pending } = useLinkStatus();
+  return pending ? <LoaderCircle className="ml-auto size-4 shrink-0 animate-spin" aria-hidden /> : <RelativeTime value={at} className="ml-auto shrink-0" />;
 }
 
 const TONES = { ok: "brand", perto: "warning", esgotado: "danger" } as const;
@@ -84,7 +93,7 @@ export function QuotaCard({ quota, people }: { quota: AssistantQuota } & Pick<As
       {people?.length ? (
         <Popover>
           <PopoverTrigger asChild>
-            <Button variant="link" size="sm" className="self-start">
+            <Button variant="link" size="sm" className="self-start px-0">
               Quem usou
             </Button>
           </PopoverTrigger>

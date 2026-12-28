@@ -77,7 +77,7 @@ export async function getAssistant(scope: PortalScope, office: Pick<PartnerOffic
   const found = [...new Map([...mine, ...shared].map((c) => [c.id, rowOf(c)])).values()]
     .filter((c) => !q || [c.title, c.clientName, c.mine ? undefined : c.ownerName].some((text) => text && plain(text).includes(q)))
     .sort((a, b) => b.lastAt.localeCompare(a.lastAt));
-  const page = Math.min(query.page, Math.max(1, Math.ceil(found.length / CHATS_PAGE_SIZE)));
+  const page = Math.min(Math.max(1, Math.trunc(query.page)), Math.max(1, Math.ceil(found.length / CHATS_PAGE_SIZE)));
   const names = new Map(team?.map(({ person }) => [person.id, person.name]));
   return {
     on: assistantOn(),

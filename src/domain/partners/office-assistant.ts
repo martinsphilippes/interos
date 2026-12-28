@@ -136,7 +136,7 @@ export const questionWeight = (file: Pick<AssistantFile, "sha256"> | undefined, 
 /** Por que a pergunta não cabe no mês; null = cabe. */
 export function quotaProblem(quota: AssistantQuota, weight: number): string | null {
   if (quota.left >= weight) return null;
-  if (!quota.left) return `As ${quota.limit} perguntas deste mês acabaram. Elas voltam em ${dayMonth(quota.renewsOn)}.`;
+  if (!quota.left) return `As ${quota.limit} perguntas deste mês acabaram. Elas voltam em ${dayMonth(quota.renewsOn)}. Se o escritório precisa de mais, fale com a Intercert.`;
   return `Pergunta com arquivo conta por ${weight}, e ${quota.left === 1 ? "resta 1" : `restam ${quota.left}`} neste mês. Pergunte sem o arquivo ou espere até ${dayMonth(quota.renewsOn)}.`;
 }
 
@@ -359,6 +359,10 @@ export function answerCostMicros(model: AssistantModel, u: AnswerUsage): number 
   const p = PRICES[model];
   return Math.round(u.input * p.input + u.output * p.output + u.cacheRead * p.cacheRead + u.cacheWrite * p.cacheWrite + u.searches * MICROS_PER_SEARCH);
 }
+
+const dollars = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "USD" });
+/** "US$ 0,17". */
+export const costLabel = (micros: number): string => dollars.format(micros / 1_000_000);
 
 // ---------------------------------------------------------------------------
 // O que a tela recebe

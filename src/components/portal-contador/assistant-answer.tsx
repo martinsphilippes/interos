@@ -148,17 +148,23 @@ function Toolbar({ officeId, turn, rate }: Pick<ExchangeProps, "officeId" | "tur
         ) : null}
         <span className="ml-1 text-xs text-muted">{formatDateTime(turn.at)}</span>
       </div>
-      {rate && helpful === false ? turn.told ? <p className="text-sm text-muted">O que faltou já foi enviado à Intercert.</p> : <Missing officeId={officeId} turnId={turn.id} rate={rate} /> : null}
+      {rate && helpful === false ? turn.told ? <p className="text-sm text-muted">O que faltou já foi enviado à Intercert.</p> : <Missing officeId={officeId} turnId={turn.id} rate={rate} justOpened={choice === false} /> : null}
     </>
   );
 }
 
-function Missing({ officeId, turnId, rate }: { officeId: string; turnId: string; rate: PortalAction }) {
+function Missing({ officeId, turnId, rate, justOpened }: { officeId: string; turnId: string; rate: PortalAction; justOpened: boolean }) {
   const [text, setText] = React.useState("");
   const { error, pending, run } = useRun(rate, () => undefined);
   const id = React.useId();
+  const form = React.useRef<HTMLFormElement>(null);
+  // Abre embaixo da resposta, onde o campo da pergunta cobriria.
+  React.useEffect(() => {
+    if (justOpened) form.current?.scrollIntoView({ block: "center" });
+  }, [justOpened]);
   return (
     <form
+      ref={form}
       className="flex max-w-xl flex-col gap-2"
       onSubmit={(e) => {
         e.preventDefault();

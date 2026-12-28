@@ -3,6 +3,7 @@ import { notFound } from "next/navigation";
 import { History } from "lucide-react";
 import { can, requireScreen } from "@/server/auth/session";
 import { getPartnerOfficeDetail, listClientOptionsForPortfolio, listSalesRepOptions } from "@/server/partners/admin-queries";
+import { assistantComments, assistantUsage } from "@/server/partners/assistant";
 import { appUsage } from "@/server/partners/client-app";
 import { driveUsage } from "@/server/partners/drive";
 import { resolvePortalBaseUrl } from "@/server/portal/service";
@@ -15,18 +16,20 @@ import {
 } from "@/server/partners/admin-actions";
 import { PARTNER_EXTRAS, PARTNER_MEMBERSHIP_STATUS_LABELS, PARTNER_OFFICE_STATUS_LABELS, PARTNER_ROLE_LABELS } from "@/domain/partners/types";
 import { appPath } from "@/domain/partners/client-app";
+import { costLabel } from "@/domain/partners/office-assistant";
 import { effectiveSubmodules } from "@/domain/partners/submodules";
 import { licenseWindowOf } from "@/domain/partners/licenses";
 import { formatBytes } from "@/domain/stored-files";
-import { formatDate, formatDateTime, formatDocument, formatPhone } from "@/lib/format";
+import { formatDate, formatDateTime, formatDocument, formatNumber, formatPhone } from "@/lib/format";
 import { PageContainer } from "@/components/layout/page-container";
 import { PageHeader } from "@/components/ui/page-header";
 import { Badge } from "@/components/ui/badge";
-import { Card, CardContent } from "@/components/ui/card";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { DataList } from "@/components/ui/data-list";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { TeamManager } from "@/components/portal-contador/team-manager";
+import { AssistantComments } from "@/components/partners-admin/assistant-comments";
 import { PartnerOfficeDialog } from "@/components/partners-admin/partner-office-dialog";
 import { OfficeStatusControl } from "@/components/partners-admin/office-status-control";
 import { SubmodulesEditor } from "@/components/partners-admin/submodules-editor";
@@ -63,12 +66,14 @@ export default async function PartnerOfficePage({ params }: { params: Params }) 
     decide: can(user, "admin.parceiros.solicitacoes.decidir"),
   };
   const pendingRequests = detail.requests.filter((r) => r.status === "pendente").length;
-  const [reps, clients, portalBase, drive, app] = await Promise.all([
+  const [reps, clients, portalBase, drive, app, assistant, comments] = await Promise.all([
     perm.edit ? listSalesRepOptions() : Promise.resolve([]),
     perm.portfolio ? listClientOptionsForPortfolio() : Promise.resolve([]),
     perm.password ? resolvePortalBaseUrl() : Promise.resolve(null),
     submodules.has("documentos") ? driveUsage(office) : Promise.resolve(null),
     submodules.has("app-cliente") ? appUsage(office.id) : Promise.resolve(null),
+    submodules.has("assistente") ? assistantUsage(office) : Promise.resolve(null),
+    assistantComments(office.id),
   ]);
   const hasResponsible = detail.team.some((m) => m.role === "responsavel");
   const activeLinks = detail.links.filter((l) => l.status === "ativo").length;
@@ -185,12 +190,35 @@ export default async function PartnerOfficePage({ params }: { params: Params }) 
                     label: "App dos clientes",
                     value: app ? (app.slug ? `${appPath(app.slug)} · ${app.using} de ${app.people} ${app.people === 1 ? "pessoa convidada já entrou" : "pessoas convidadas já entraram"}` : "Ainda não criado pelo escritório") : null,
                   },
+                  {
+                    label: "Assistente de IA",
+                    value: assistant
+                      ? [
+                          `${formatNumber(assistant.quota.used)} de ${formatNumber(assistant.quota.limit)} perguntas neste mês`,
+                          assistant.usage && `custo estimado ${costLabel(assistant.usage.costMicros)}`,
+                          assistant.usage && (assistant.usage.helpful || assistant.usage.unhelpful) ? `respostas avaliadas: ${formatNumber(assistant.usage.helpful)} ajudaram, ${formatNumber(assistant.usage.unhelpful)} não` : null,
+                        ]
+                          .filter(Boolean)
+                          .join(" · ")
+                      : null,
+                  },
                   { label: "Situação", value: `${PARTNER_OFFICE_STATUS_LABELS[office.status]}${office.statusChangedAt ? ` desde ${formatDate(office.statusChangedAt)}` : ""}` },
                   { label: "Cadastrado em", value: formatDateTime(office.createdAt) },
                 ]}
               />
             </CardContent>
           </Card>
+          {comments.length ? (
+            <Card className="mt-4">
+              <CardHeader>
+                <CardTitle>O que faltou nas respostas do Assistente de IA</CardTitle>
+                <CardDescription>Só o que as pessoas do escritório escolheram enviar à Intercert.</CardDescription>
+              </CardHeader>
+              <CardContent>
+                <AssistantComments comments={comments} />
+              </CardContent>
+            </Card>
+          ) : null}
         </TabsContent>
         <TabsContent value="historico">
           <Card>

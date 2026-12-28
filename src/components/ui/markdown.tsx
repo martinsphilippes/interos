@@ -89,10 +89,13 @@ function BlockView({ block: b, draw }: { block: Block; draw: Draw }) {
   }
 }
 
+/** "R$ 280.000", "nº 123" e "§ 5º" não quebram no meio da linha. */
+const glue = (text: string) => text.replace(/(R\$|nº|art\.|§) (?=\d)/g, "$1\u00A0");
+
 const drawInline = (nodes: readonly Inline[], draw: Draw): React.ReactNode => nodes.map((n, i) => <InlineView key={i} node={n} draw={draw} />);
 
 function InlineView({ node: n, draw }: { node: Inline; draw: Draw }) {
-  if (typeof n === "string") return n;
+  if (typeof n === "string") return glue(n);
   switch (n.type) {
     case "br":
       return <br />;

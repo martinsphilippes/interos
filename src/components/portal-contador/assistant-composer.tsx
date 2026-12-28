@@ -34,6 +34,8 @@ export interface ComposerProps {
   sending: boolean;
   /** Uma resposta por vez: dá para escrever a próxima, não para enviar. */
   busy: boolean;
+  /** Por que não cabe no mês: some quando a pessoa tira o arquivo. */
+  problem: string | null;
   error: string | null;
   onSend: () => void;
   ref?: React.Ref<HTMLTextAreaElement>;
@@ -43,7 +45,7 @@ export interface ComposerProps {
 const PHOTO_SIDE = 2000;
 const extensionFor = (type: string) => ({ "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp", "application/pdf": "pdf" })[type] ?? null;
 
-export function Composer({ draft, change, clients, lostFile, sending, busy, error, onSend, ref }: ComposerProps) {
+export function Composer({ draft, change, clients, lostFile, sending, busy, problem, error, onSend, ref }: ComposerProps) {
   const { text, file, counted, clientId } = draft;
   const [fileProblem, setFileProblem] = React.useState<string | null>(null);
   const pick = async ([first, ...more]: File[]) => {
@@ -55,7 +57,7 @@ export function Composer({ draft, change, clients, lostFile, sending, busy, erro
   const { over, open, zone, input } = useFileDrop({ onFiles: (files) => void pick(files), accept: ASSISTANT_FILE_ACCEPT, single: true });
   const length = text.trim().length;
   const tooLong = length > ASSISTANT_MAX_QUESTION ? `A pergunta tem ${formatNumber(length)} letras, e o limite é ${formatNumber(ASSISTANT_MAX_QUESTION)}. Resuma ou mande o texto como arquivo.` : null;
-  const ready = length > 0 && !tooLong && !busy && !sending;
+  const ready = length > 0 && !tooLong && !problem && !busy && !sending;
   const kind = file && assistantFileKind(file.name);
 
   return (
@@ -68,7 +70,7 @@ export function Composer({ draft, change, clients, lostFile, sending, busy, erro
         onSend();
       }}
     >
-      <FormError message={tooLong ?? fileProblem ?? error} />
+      <FormError message={tooLong ?? problem ?? fileProblem ?? error} />
       <div className={cn("rounded-xl border border-border-strong bg-surface-muted transition-colors focus-within:border-brand focus-within:ring-2 focus-within:ring-brand/25", over && "border-brand bg-brand-soft/40")} {...zone}>
         {file ? (
           <div className="flex items-center gap-2 border-b border-border py-1 pl-4 pr-1 text-sm">
@@ -78,8 +80,9 @@ export function Composer({ draft, change, clients, lostFile, sending, busy, erro
                 {file.name} <span className="text-muted">· {formatBytes(file.size)}</span>
               </span>
               <span className="block text-xs text-muted">
-                {kind === "pdf" || kind === "imagem" ? "Vai inteiro para a IA, com o que houver nele." : "Vai para a IA sem CPF, PIS, e-mail e telefone."} Não fica guardado.{" "}
-                {counted ? "Continua valendo nas próximas perguntas, sem contar de novo." : `Conta por ${ASSISTANT_FILE_WEIGHT} perguntas.`}
+                {counted
+                  ? "Continua valendo nas próximas perguntas, sem contar de novo."
+                  : `${kind === "pdf" || kind === "imagem" ? "Vai inteiro para a IA, com o que houver nele." : "Vai para a IA sem CPF, PIS, e-mail e telefone."} Não fica guardado. Conta por ${ASSISTANT_FILE_WEIGHT} perguntas.`}
               </span>
             </p>
             <Button type="button" variant="ghost" size="icon" className="size-11 md:size-9" aria-label={`Tirar ${file.name}`} onClick={() => change({ file: undefined, counted: false })}>

@@ -40,6 +40,7 @@ import {
   type AssistantFailure,
   type AssistantFile,
   type AssistantQuota,
+  type AssistantSource,
   type AssistantTurn,
   type AssistantUsage,
   type HistoryMessage,
@@ -324,6 +325,7 @@ export interface AssistantComment {
   id: string;
   question: string;
   answer: string;
+  sources: AssistantSource[];
   feedback: string;
   at: string;
 }
@@ -331,11 +333,8 @@ export interface AssistantComment {
 const MAX_COMMENTS = 20;
 
 export async function assistantComments(officeId: string): Promise<AssistantComment[]> {
-  const { docs } = await orgQuery(TURNS, [["officeId", "==", officeId], ["helpful", "==", false]]).orderBy("updatedAt", "desc").limit(MAX_COMMENTS).get();
-  return docs
-    .map((d) => entityOf<AssistantTurn>(d))
-    .filter((t) => t.feedback && t.answer)
-    .map((t) => ({ id: t.id, question: t.question, answer: t.answer!, feedback: t.feedback!, at: t.updatedAt }));
+  const { docs } = await orgQuery(TURNS, [["officeId", "==", officeId], ["feedback", "!=", ""]]).orderBy("updatedAt", "desc").limit(MAX_COMMENTS).get();
+  return docs.map((d) => entityOf<AssistantTurn>(d)).map((t) => ({ id: t.id, question: t.question, answer: t.answer ?? "", sources: t.sources ?? [], feedback: t.feedback!, at: t.updatedAt }));
 }
 
 export interface AssistantMonth {
