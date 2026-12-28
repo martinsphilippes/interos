@@ -12,7 +12,7 @@ const MAX_ROWS = MAX_OFFICE_CLIENTS + 200;
 const MAX_COLS = 60;
 
 /** CSV salvo pelo Excel em português costuma vir em Windows-1252: tenta UTF-8 e cai para ele se houver byte inválido. */
-function decodeText(data: Buffer): string {
+export function decodeText(data: Buffer): string {
   try {
     return new TextDecoder("utf-8", { fatal: true }).decode(data);
   } catch {
@@ -20,8 +20,9 @@ function decodeText(data: Buffer): string {
   }
 }
 
-async function tablesOf(name: string, data: Buffer): Promise<string[][][]> {
-  if (/\.(csv|txt)$/i.test(name)) return [parseCsv(decodeText(data)).slice(0, MAX_ROWS + 1)];
+/** Abas visíveis, com o nome (o .csv é uma só, sem nome). */
+export async function sheetsOf(name: string, data: Buffer): Promise<{ title: string; rows: string[][] }[]> {
+  if (/\.(csv|txt)$/i.test(name)) return [{ title: "", rows: parseCsv(decodeText(data)).slice(0, MAX_ROWS + 1) }];
   assertSafeXlsx(data, "a planilha");
   const book = new ExcelJS.Workbook();
   try {
@@ -42,7 +43,7 @@ async function tablesOf(name: string, data: Buffer): Promise<string[][][]> {
         }
         rows.push(cells);
       }
-      return rows;
+      return { title: sheet.name, rows };
     });
 }
 
@@ -51,8 +52,8 @@ export async function readSheet<T>(name: string, data: Buffer, read: (table: str
   if (!data.length) throw new BusinessError("O arquivo está vazio.");
   if (data.length > MAX_IMPORT_FILE_BYTES) throw new BusinessError("Arquivo grande demais (máximo 1,5 MB).");
   if (!/\.(xlsx|csv|txt)$/i.test(name)) throw new BusinessError("Envie um arquivo .xlsx ou .csv. Se for .xls, abra no Excel e salve como .xlsx.");
-  for (const table of await tablesOf(name, data)) {
-    const reading = read(table);
+  for (const { rows } of await sheetsOf(name, data)) {
+    const reading = read(rows);
     if (reading) return reading;
   }
   return null;

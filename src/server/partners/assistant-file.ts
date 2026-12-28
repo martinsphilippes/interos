@@ -1,0 +1,53 @@
+import "server-only";
+/** Portal do Contador — Assistente de IA (seção 8.7): o arquivo da pergunta, conferido e pronto para a IA. Não é guardado. */
+import { createHash } from "node:crypto";
+import { ASSISTANT_FILE_MAX_TEXT, assistantFileKind, assistantFileProblem, hidePersonalData, type AssistantFile } from "@/domain/partners/office-assistant";
+import { safeFileName } from "@/domain/stored-files";
+import type { QuestionContent } from "../ai/office-assistant";
+import { BusinessError } from "../auth/error-classes";
+import { decodeText, sheetsOf } from "./office-clients-sheet";
+
+const starts = (data: Buffer, text: string, at = 0) => data.subarray(at, at + text.length).toString("latin1") === text;
+/** Pelo conteúdo, não pelo nome: a IA recusa imagem anunciada com o tipo errado. */
+function imageType(data: Buffer): "image/png" | "image/jpeg" | "image/webp" | null {
+  if (starts(data, "\x89PNG")) return "image/png";
+  if (starts(data, "\xff\xd8\xff")) return "image/jpeg";
+  return starts(data, "RIFF") && starts(data, "WEBP", 8) ? "image/webp" : null;
+}
+
+const broken = () => new BusinessError("O arquivo está corrompido ou não é do tipo que o nome diz. Abra e salve de novo, ou mande em PDF.");
+
+function textContent(raw: string): QuestionContent {
+  // Planilha, XML e texto costumam trazer CPF, e-mail e telefone que não mudam a resposta.
+  const { text } = hidePersonalData(raw.trim());
+  if (!text) throw new BusinessError("O arquivo não tem texto para ler.");
+  if (text.length > ASSISTANT_FILE_MAX_TEXT) throw new BusinessError("O arquivo tem conteúdo demais para uma pergunta. Mande só as linhas da dúvida.");
+  return { kind: "texto", text };
+}
+
+export async function readQuestionFile(rawName: string, data: Buffer): Promise<{ file: AssistantFile; content: QuestionContent }> {
+  const name = safeFileName(rawName);
+  const problem = assistantFileProblem({ name, size: data.length });
+  if (problem) throw new BusinessError(problem);
+  return { file: { name, size: data.length, sha256: createHash("sha256").update(data).digest("hex") }, content: await contentOf(name, data) };
+}
+
+async function contentOf(name: string, data: Buffer): Promise<QuestionContent> {
+  switch (assistantFileKind(name)) {
+    case "pdf":
+      if (!data.subarray(0, 1024).includes("%PDF-")) throw broken();
+      return { kind: "pdf", base64: data.toString("base64") };
+    case "imagem": {
+      const mediaType = imageType(data);
+      if (!mediaType) throw broken();
+      return { kind: "imagem", mediaType, base64: data.toString("base64") };
+    }
+    case "planilha": {
+      const sheets = await sheetsOf(name, data);
+      return textContent(sheets.map((s) => [`Aba: ${s.title}`, ...s.rows.map((r) => r.join(";").replace(/;+$/, "")).filter(Boolean)].join("\n")).join("\n\n"));
+    }
+    default:
+      if (data.includes(0)) throw broken();
+      return textContent(decodeText(data));
+  }
+}

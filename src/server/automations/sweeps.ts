@@ -666,6 +666,19 @@ async function financeiroEscritorios(now: Date, ctx?: SweepContext): Promise<Swe
   };
 }
 
+// ---------------------------------------------------------------------------
+// Portal do Contador: Assistente de IA (seção 8.7)
+// ---------------------------------------------------------------------------
+
+async function assistenteEscritorios(now: Date, ctx?: SweepContext): Promise<SweepOutcome> {
+  const { sweepAssistant } = await import("@/server/partners/assistant");
+  const r = await sweepAssistant(now, { deadline: officeDeadline(ctx) });
+  return {
+    summary: `${r.stuck} pergunta(s) sem resposta devolvida(s) · ${r.removed} conversa(s) de quem saiu apagada(s)${r.pending ? " · o resto fica para a próxima rodada" : ""}`,
+    data: { ...r },
+  };
+}
+
 export const SWEEPS: Record<SweepKey, SweepFn> = {
   sla_alerts: slaAlerts,
   followup_vendas: followupVendas,
@@ -696,6 +709,7 @@ export const SWEEPS: Record<SweepKey, SweepFn> = {
   pedidos_app: pedidosApp,
   avisos_app: avisosApp,
   financeiro_escritorios: financeiroEscritorios,
+  assistente_escritorios: assistenteEscritorios,
 };
 
 /** Campos antigos (dos módulos) que também contam como "última execução" da varredura. */

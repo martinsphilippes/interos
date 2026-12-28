@@ -230,6 +230,12 @@ export const COLLECTIONS = {
   partnerFinanceEntries: "partner_finance_entries",
   /** Portal do Contador, Financeiro do escritório: links de pagamento mandados aos clientes (id = sha256 do token). */
   partnerFinanceLinks: "partner_finance_links",
+  /** Portal do Contador, Assistente de IA: conversas (de quem perguntou, até compartilhar com o escritório). */
+  partnerAiChats: "partner_ai_chats",
+  /** Portal do Contador, Assistente de IA: perguntas e respostas (id `<escritório>__<código do navegador>`). */
+  partnerAiTurns: "partner_ai_turns",
+  /** Portal do Contador, Assistente de IA: uso e custo do mês (id `<escritório>__<AAAA-MM>`), sem conteúdo. Trava do limite. */
+  partnerAiUsage: "partner_ai_usage",
   /** Certificados digitais (D1): pedidos vendidos em venda simples e a fila da certificação (emissão e validade). */
   certificateOrders: "certificate_orders",
   /** Integração bancária (docs/integracao-bradesco.md): certificado cifrado e chave Pix, um documento por banco e ambiente. */

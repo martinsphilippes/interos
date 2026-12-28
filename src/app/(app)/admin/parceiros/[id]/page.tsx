@@ -99,6 +99,7 @@ export default async function PartnerOfficePage({ params }: { params: Params }) 
                   salesRepId: office.salesRepId ?? "",
                   licenseWindowDays: office.licenseWindowDays ? String(office.licenseWindowDays) : "",
                   driveQuotaGb: office.driveQuotaGb ? String(office.driveQuotaGb) : "",
+                  assistantQuestions: office.assistantQuestions ? String(office.assistantQuestions) : "",
                 }}
               />
             </div>
