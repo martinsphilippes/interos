@@ -40,6 +40,7 @@ import {
 } from "@/domain/partners/types";
 import { TEAM_STATUSES, inviteMessage, normalizeEmail, normalizeSubmoduleSelection, teamViolations, type TeamChange, type TeamMemberState } from "@/domain/partners/team";
 import { DEFAULT_LICENSE_WINDOW_DAYS, LICENSE_WINDOW_MAX_DAYS, LICENSE_WINDOW_MIN_DAYS } from "@/domain/partners/licenses";
+import { ASSISTANT_MAX_MONTHLY_QUESTIONS, ASSISTANT_MONTHLY_QUESTIONS } from "@/domain/partners/office-assistant";
 import { DRIVE_DEFAULT_QUOTA_GB, DRIVE_MAX_QUOTA_GB } from "@/domain/partners/office-drive";
 import { passwordProblem } from "@/domain/partners/password";
 import { FieldValue, autoId, docdb, type Transaction } from "../docdb";
@@ -128,6 +129,8 @@ export interface PartnerOfficeInput {
   licenseWindowDays?: number;
   /** Espaço no DriveInter, em GB (ausente = padrão). */
   driveQuotaGb?: number;
+  /** Assistente de IA: perguntas por mês (ausente = padrão). */
+  assistantQuestions?: number;
 }
 
 function cleanDocument(raw: string): string {
@@ -158,6 +161,7 @@ function officeFields(input: PartnerOfficeInput) {
     salesRepId: opt(input.salesRepId),
     licenseWindowDays: licenseWindowField(input.licenseWindowDays),
     driveQuotaGb: driveQuotaField(input.driveQuotaGb),
+    assistantQuestions: assistantQuestionsField(input.assistantQuestions),
   };
 }
 
@@ -172,6 +176,12 @@ function licenseWindowField(value: number | undefined): number | undefined {
 function driveQuotaField(value: number | undefined): number | undefined {
   if (value === undefined || value === DRIVE_DEFAULT_QUOTA_GB) return undefined;
   if (!Number.isInteger(value) || value < 1 || value > DRIVE_MAX_QUOTA_GB) throw new BusinessError(`Espaço no DriveInter: de 1 a ${DRIVE_MAX_QUOTA_GB} GB.`);
+  return value;
+}
+
+function assistantQuestionsField(value: number | undefined): number | undefined {
+  if (value === undefined || value === ASSISTANT_MONTHLY_QUESTIONS) return undefined;
+  if (!Number.isInteger(value) || value < 1 || value > ASSISTANT_MAX_MONTHLY_QUESTIONS) throw new BusinessError(`Perguntas ao Assistente de IA: de 1 a ${ASSISTANT_MAX_MONTHLY_QUESTIONS} por mês.`);
   return value;
 }
 
@@ -210,6 +220,7 @@ const OFFICE_FIELD_LABELS: Record<keyof ReturnType<typeof officeFields>, string>
   salesRepId: "Vendedor responsável",
   licenseWindowDays: "Janela de licenças a vencer",
   driveQuotaGb: "Espaço no DriveInter",
+  assistantQuestions: "Perguntas por mês ao Assistente de IA",
 };
 
 export async function updatePartnerOffice(id: string, input: PartnerOfficeInput, actor: PartnerActor): Promise<void> {

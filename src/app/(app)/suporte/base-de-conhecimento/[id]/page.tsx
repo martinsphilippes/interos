@@ -15,7 +15,7 @@ import { PageHeader } from "@/components/ui/page-header";
 import { ArticleEditor } from "@/components/support/article-editor";
 import { ArticleFeedback } from "@/components/support/article-feedback";
 import { articleTags } from "@/components/support/format";
-import { Markdown } from "@/components/support/markdown";
+import { Markdown } from "@/components/ui/markdown";
 
 type Params = Promise<{ id: string }>;
 

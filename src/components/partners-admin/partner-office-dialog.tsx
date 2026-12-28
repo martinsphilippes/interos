@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { Pencil, Plus } from "lucide-react";
 import { createPartnerOfficeAction, updatePartnerOfficeAction } from "@/server/partners/admin-actions";
 import type { Option } from "@/server/partners/admin-queries";
+import { ASSISTANT_MAX_MONTHLY_QUESTIONS, ASSISTANT_MONTHLY_QUESTIONS } from "@/domain/partners/office-assistant";
 import { DRIVE_DEFAULT_QUOTA_GB, DRIVE_MAX_QUOTA_GB } from "@/domain/partners/office-drive";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -25,9 +26,11 @@ export interface PartnerOfficeValues {
   licenseWindowDays: string;
   /** Espaço no DriveInter, em GB (texto do campo; vazio = padrão). */
   driveQuotaGb: string;
+  /** Perguntas por mês ao Assistente de IA (texto do campo; vazio = padrão). */
+  assistantQuestions: string;
 }
 
-const EMPTY: PartnerOfficeValues = { name: "", legalName: "", document: "", email: "", phone: "", salesRepId: "", licenseWindowDays: "", driveQuotaGb: "" };
+const EMPTY: PartnerOfficeValues = { name: "", legalName: "", document: "", email: "", phone: "", salesRepId: "", licenseWindowDays: "", driveQuotaGb: "", assistantQuestions: "" };
 const numberOf = (v: string) => (v.trim() ? Number(v) : undefined);
 
 /** Máscara de CNPJ enquanto digita (o servidor confere os dígitos verificadores). */
@@ -76,6 +79,7 @@ function OfficeForm({ officeId, initial, reps, onClose }: { officeId?: string; i
       salesRepId: form.salesRepId || undefined,
       licenseWindowDays: numberOf(form.licenseWindowDays),
       driveQuotaGb: numberOf(form.driveQuotaGb),
+      assistantQuestions: numberOf(form.assistantQuestions),
     };
     startTransition(async () => {
       if (officeId) {
@@ -126,6 +130,9 @@ function OfficeForm({ officeId, initial, reps, onClose }: { officeId?: string; i
         </FormField>
         <FormField label="Espaço no DriveInter (GB)" htmlFor="po-drive" hint={`Quanto o escritório pode guardar de documentos. Vazio = ${DRIVE_DEFAULT_QUOTA_GB}.`}>
           <Input id="po-drive" type="number" min={1} max={DRIVE_MAX_QUOTA_GB} step={1} value={form.driveQuotaGb} onChange={(e) => set("driveQuotaGb", e.target.value)} placeholder={String(DRIVE_DEFAULT_QUOTA_GB)} />
+        </FormField>
+        <FormField label="Perguntas por mês ao Assistente de IA" htmlFor="po-assistant" hint={`Pergunta com arquivo conta por 3. Vazio = ${ASSISTANT_MONTHLY_QUESTIONS}.`}>
+          <Input id="po-assistant" type="number" min={1} max={ASSISTANT_MAX_MONTHLY_QUESTIONS} step={1} value={form.assistantQuestions} onChange={(e) => set("assistantQuestions", e.target.value)} placeholder={String(ASSISTANT_MONTHLY_QUESTIONS)} />
         </FormField>
         <div className="sm:col-span-2">
           <FormError message={error} />

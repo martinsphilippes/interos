@@ -180,12 +180,12 @@ export const PORTAL_SUBMODULES: readonly PortalSubmoduleDef[] = [
   {
     key: "assistente",
     label: "Assistente de IA",
-    description: "Perguntas fiscais, contábeis e de DP, com créditos.",
+    description: "Dúvidas fiscais, contábeis e de departamento pessoal respondidas na hora, com o link da fonte oficial. Tem limite de perguntas por mês, ajustável na ficha do escritório.",
     icon: "Sparkles",
     dependsOn: ["escritorio"],
     defaultEnabled: false,
-    stage: "em-construcao",
-    externalDependency: "Regras de créditos (decisão D11).",
+    stage: "disponivel",
+    externalDependency: "Chave da API da Anthropic na Vercel (ANTHROPIC_API_KEY).",
   },
 ];
 

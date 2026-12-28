@@ -68,21 +68,20 @@ export function useLeaveGuard(active: boolean): void {
   }, [active]);
 }
 
-export interface FileDropZoneProps {
+export interface FileDropOptions {
   onFiles: (files: File[]) => void;
   disabled?: boolean;
-  /** Texto do botão. */
-  label: string;
-  /** Linha de ajuda (o que enviar e o limite). */
-  hint: React.ReactNode;
   /** `accept` do seletor de arquivos. */
   accept: string;
-  className?: string;
-  children?: React.ReactNode;
+  /** Um arquivo por vez. */
+  single?: boolean;
 }
 
-/** Área de anexar: botão (vários arquivos), arrastar e soltar e colar print quando o foco está aqui. */
-export function FileDropZone({ onFiles, disabled, label, hint, accept, className, children }: FileDropZoneProps) {
+/**
+ * Receber arquivos numa área de qualquer desenho: `zone` vai no elemento que recebe (arrastar e colar), `input` dentro
+ * dele, `open` no botão que abre o seletor. `over`: há um arquivo sendo arrastado por cima.
+ */
+export function useFileDrop({ onFiles, disabled, accept, single }: FileDropOptions) {
   const input = React.useRef<HTMLInputElement>(null);
   const [over, setOver] = React.useState(false);
   const inputId = React.useId();
@@ -101,43 +100,39 @@ export function FileDropZone({ onFiles, disabled, label, hint, accept, className
     };
   }, []);
 
-  return (
-    <div
-      className={cn("flex flex-col gap-2 rounded-lg border border-dashed border-border-strong p-3 transition-colors", over && "border-brand bg-brand-soft/40", disabled && "opacity-60", className)}
-      onDragOver={(e) => {
+  return {
+    over,
+    inputId,
+    open: () => input.current?.click(),
+    zone: {
+      onDragOver: (e: React.DragEvent) => {
         if (disabled || !e.dataTransfer.types.includes("Files")) return;
         e.preventDefault();
         setOver(true);
-      }}
-      onDragLeave={() => setOver(false)}
-      onDrop={(e) => {
+      },
+      onDragLeave: () => setOver(false),
+      onDrop: (e: React.DragEvent) => {
         setOver(false);
         if (disabled) return;
         const files = Array.from(e.dataTransfer.files ?? []);
         if (!files.length) return;
         e.preventDefault();
         onFiles(files);
-      }}
-      onPaste={(e) => {
+      },
+      onPaste: (e: React.ClipboardEvent) => {
         if (disabled) return;
         const files = filesFromPaste(e);
         if (!files.length) return;
         e.preventDefault();
         onFiles(files);
-      }}
-    >
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-        <Button type="button" size="sm" variant="outline" disabled={disabled} onClick={() => input.current?.click()} aria-controls={inputId}>
-          <Paperclip /> {label}
-        </Button>
-        <span className="hidden text-xs text-muted sm:inline">ou arraste os arquivos para cá · cole um print (Ctrl+V)</span>
-      </div>
-      {hint ? <p className="text-xs text-muted">{hint}</p> : null}
+      },
+    },
+    input: (
       <input
         ref={input}
         id={inputId}
         type="file"
-        multiple
+        multiple={!single}
         accept={accept}
         className="sr-only"
         tabIndex={-1}
@@ -148,6 +143,32 @@ export function FileDropZone({ onFiles, disabled, label, hint, accept, className
           if (files.length) onFiles(files);
         }}
       />
+    ),
+  };
+}
+
+export interface FileDropZoneProps extends Omit<FileDropOptions, "single"> {
+  /** Texto do botão. */
+  label: string;
+  /** Linha de ajuda (o que enviar e o limite). */
+  hint: React.ReactNode;
+  className?: string;
+  children?: React.ReactNode;
+}
+
+/** Área de anexar: botão (vários arquivos), arrastar e soltar e colar print quando o foco está aqui. */
+export function FileDropZone({ label, hint, className, children, ...options }: FileDropZoneProps) {
+  const { over, inputId, open, zone, input } = useFileDrop(options);
+  return (
+    <div className={cn("flex flex-col gap-2 rounded-lg border border-dashed border-border-strong p-3 transition-colors", over && "border-brand bg-brand-soft/40", options.disabled && "opacity-60", className)} {...zone}>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+        <Button type="button" size="sm" variant="outline" disabled={options.disabled} onClick={open} aria-controls={inputId}>
+          <Paperclip /> {label}
+        </Button>
+        <span className="hidden text-xs text-muted sm:inline">ou arraste os arquivos para cá · cole um print (Ctrl+V)</span>
+      </div>
+      {hint ? <p className="text-xs text-muted">{hint}</p> : null}
+      {input}
       {children}
     </div>
   );

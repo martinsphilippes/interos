@@ -28,7 +28,7 @@ Marcas: [CONFERIR] = informação de terceiro a confirmar antes de contratar ou 
 | 8 | XMLInter | Captura e organização de NF-e, NFS-e, CT-e | certificado A1 do cliente; autorização dele; para quem usa o ERP, rotas P2 a P4 | decisão X2 |
 | 9 | MonitorInter | Situação fiscal, certidões, DAS, DCTFWeb, parcelamentos | contrato Serpro Integra Contador e procuração eletrônica do cliente | decisão X1 |
 | 10 | Notas, XML e DRE dos clientes | Dados do ERP Intercert | rotas novas do ERP (P1 a P4, P8) e aceite do cliente (D3) | aguarda o ERP |
-| 11 | Assistente de IA | Perguntas fiscais, contábeis e de DP | regra de créditos (D11) | decisão X4 |
+| 11 | Assistente de IA | Dúvidas fiscais, contábeis e de DP, com o link da fonte oficial | `ANTHROPIC_API_KEY`, cobrada pelo uso | entregue (8.7); nasce desligado; decisão X4 |
 | 12 | Acessar como cliente | Sessão curta e auditada no ERP | sessão delegada no ERP (P6) | aguarda o ERP |
 
 ## Decisões que travam
@@ -36,23 +36,34 @@ Marcas: [CONFERIR] = informação de terceiro a confirmar antes de contratar ou 
 - **X1 MonitorInter.** A via oficial é a API Integra Contador, do Serpro: paga por consulta, exige certificado da
   contratante e procuração eletrônica do contribuinte no e-CAC. [CONFERIR] preço, serviços cobertos e prazo. O FGTS
   Digital não tem API pública equivalente conhecida. [CONFERIR] Robô com senha ou certificado do cliente é frágil e
-  arriscado: não recomendado. **Preciso:** autorização para contratar e quem assina.
-- **X2 XMLInter.** NF-e e CT-e destinados ao cliente vêm da distribuição de documentos da SEFAZ com o certificado A1
-  dele; NFS-e, do ambiente nacional. Guardar certificado A1 de terceiros exige cofre (já temos o cifrado do Bradesco) e
-  responsabilidade contratual. NFC-e e NF-e de saída variam por estado. [CONFERIR] **Preciso:** aceitar a guarda dos
-  certificados ou contratar um provedor fiscal pronto.
+  arriscado: não recomendado. **Decidido (28/12/2026):** essa via. **Preciso:** quem assina pela Intercert.
+- **X2 XMLInter.** A ideia de partir de um provedor fiscal pronto não fecha a conta. Ele cobra por documento
+  ([Focus NFe](https://focusnfe.com.br/precos/): R$ 572 por mês com 4.000 documentos e R$ 0,125 em cada um a mais,
+  28/12/2026). Um escritório com 100 clientes de 60 documentos por mês gastaria de R$ 500 a R$ 800, mais do que o plano de
+  entrada da HubStrom. Direto do governo não há custo por documento, e parte dele dispensa o certificado do cliente:
+
+  | Documento | De onde vem | Certificado |
+  | --- | --- | --- |
+  | NFS-e nacional, prestada e tomada | ambiente nacional, com procuração eletrônica do cliente ([perguntas frequentes](https://www.gov.br/nfse/pt-br/perguntas-frequentes)) [CONFERIR] com uma chamada real | do escritório |
+  | NF-e e CT-e emitidos pelo cliente | distribuição nacional, com o CNPJ do escritório na tag autXML da nota ([como funciona](https://qive.com.br/blog/autxml-consultar-nfe-terceiros)) | do escritório |
+  | NF-e e CT-e recebidos pelo cliente | distribuição nacional | A1 do cliente, ou provedor pago |
+  | NFC-e | varia por estado | arquivo do sistema de vendas |
+
+  **Recomendação:** três fases. 1: arrastar XML ou ZIP, organizar por cliente e mês, apontar numeração faltando e nota
+  cancelada, exportar (sem depender de ninguém). 2: captura com o certificado do escritório. 3: as recebidas, opcionais por
+  cliente e cobradas à parte. **Preciso:** o aceite das três fases.
 - **X3 ConnectInter.** A HubStrom espelha o número atual do escritório; a via oficial da Meta pode exigir migração do
-  número. [CONFERIR] **Preciso:** decidir se só usamos a API oficial (recomendado) e quem paga as mensagens.
-- **X4 Assistente.** O Interos já fala com a IA da Anthropic. Estimativa por pergunta, no modelo em uso (US$ 2 por milhão de
-  tokens lidos e US$ 10 por milhão escritos, mais US$ 10 por mil buscas na internet,
-  [preço](https://platform.claude.com/docs/en/about-claude/pricing), 27/12/2026): US$ 0,03 sem busca (6 mil lidos, 1,5 mil
-  escritos) e US$ 0,09 com duas buscas (26 mil lidos). [CONFERIR] com perguntas reais. **Recomendação:** 100 perguntas por
-  mês inclusas por escritório (US$ 3 a US$ 9), ajustáveis em Administração, e parar no limite, sem cobrar excedente no
-  começo. **Preciso:** confirmar o número e em quais planos entra.
+  número. [CONFERIR] **Decidido (28/12/2026):** só a API oficial, e o escritório paga as mensagens à Meta.
+- **X4 Assistente.** **Decidido (28/12/2026):** 100 perguntas por mês em cada escritório, ajustáveis na ficha dele, e parar no
+  limite, sem cobrar excedente (8.7). Estimativa por pergunta, no modelo em uso (US$ 2 por milhão de tokens lidos e US$ 10
+  por milhão escritos, mais US$ 10 por mil buscas na internet,
+  [preço](https://platform.claude.com/docs/en/about-claude/pricing), 28/12/2026): US$ 0,03 sem busca e US$ 0,09 com duas, ou
+  de US$ 3 a US$ 9 por mês com as 100. [CONFERIR] com perguntas reais: até aqui, só com uma IA simulada nos testes.
+  **Preciso:** a chave da API, com limite de gasto por mês no painel da Anthropic, e em quais planos entra.
 - **X5 Financeiro do escritório.** Depender do ERP atrasava. **Decidido (28/12/2026):** versão simples no Interos, isolada
   das finanças da Intercert (8.6). Revê D-F1. Se um dia o ERP contábil fizer o mesmo papel, os lançamentos saem em planilha.
-- **X6 Preço.** Cada módulo é cobrado à parte ou entra em planos? A HubStrom cobra a partir de R$ 327 e R$ 957 por mês
-  (site, 27/12/2026).
+- **X6 Preço.** **Decidido (28/12/2026):** planos, e não módulo a módulo. A HubStrom cobra a partir de R$ 327 e R$ 957 por
+  mês (site, 27/12/2026). **Preciso:** quais módulos em cada plano e o preço deles.
 - **X7 Onde guardar os arquivos do DriveInter.** **Recomendação:** Supabase Storage, num bucket privado só dele: já é
   contratado, fica em São Paulo e fala o protocolo S3, então trocar de provedor depois é trocar cinco variáveis (e
   copiar os arquivos). A conta é Pro: 100 GB incluídos, somados entre todos os projetos dela, e cerca de US$ 0,021 por GB
@@ -65,7 +76,7 @@ Marcas: [CONFERIR] = informação de terceiro a confirmar antes de contratar ou 
 
 - **X8 AppInter nas lojas.** O app abre pelo link e se instala na tela do celular sem loja. Publicar na App Store e no
   Google Play custa contas de desenvolvedor, revisão a cada versão e, com a marca de cada escritório, um app por
-  escritório. **Recomendação:** não publicar agora; medir quantos clientes instalam e, se fizer falta, publicar um app só,
+  escritório. **Decidido (28/12/2026):** não publicar agora; medir quantos clientes instalam e, se fizer falta, publicar um app só,
   "AppInter", que abre o do escritório. A HubStrom cobra R$ 300 por mês pela marca própria
   ([site](https://hubstrom.com/planos), 27/12/2026); aqui ela já vem. **Preciso:** decidir se isso vira argumento de
   venda ou cobrança.
@@ -455,3 +466,80 @@ de novo pelo código. Quem não liga os avisos recebe por e-mail.
     contrato com banco ou provedor; multa e juros; categorias próprias; várias contas bancárias; rentabilidade por cliente,
     com o tempo do TaskInter; nota de serviço do honorário (XMLInter); recibo; régua de cobrança pelo WhatsApp (ConnectInter);
     "Já paguei" pelo próprio link; comissão da Intercert lançada como receita.
+
+## 8.7 Assistente de IA (submódulo `assistente`)
+
+1. **Problema.** A dúvida do dia (Fator R, DIFAL, prazo da rescisão) vira busca na internet e pergunta em grupo de mensagens:
+   demora, vem sem fonte e, às vezes, já não vale.
+2. **Objetivo.** Resposta em português em cerca de um minuto, com o link da fonte oficial ao lado e gasto previsível para a
+   Intercert. Meta: oito em cada dez respostas avaliadas como úteis.
+3. **Requisitos.**
+   - **Perguntar** (`/portal-contador/assistente`): até 4.000 letras, com exemplos para começar. A resposta aparece enquanto é
+     escrita, e a tela diz o que está sendo pesquisado. As fontes vêm numeradas no texto e listadas embaixo. Copiar leva a
+     resposta limpa, com os endereços.
+   - **Arquivo**: um por pergunta, PDF, foto, XML, planilha ou texto, até 4 MB (planilha .xlsx ou .csv, 1,4 MB; PDF, perto de
+     30 páginas). Continua valendo nas perguntas seguintes da conversa, sem contar de novo.
+   - **Rascunho por conversa**: o que está sendo escrito fica no campo da conversa em que foi escrito, mesmo com a pessoa indo
+     e voltando entre elas. Usar um exemplo por cima de um texto oferece desfazer.
+   - **Cliente**, na conversa nova: a resposta considera o regime, a cidade e as etiquetas dele.
+   - **Conversas**: as próprias e as que alguém compartilhou com o escritório, com busca, nome e exclusão. Até 20 perguntas em
+     cada uma.
+   - **A resposta ajudou?** Se não, a pessoa pode dizer o que faltou, e a Intercert lê a pergunta e a resposta junto.
+   - **Perguntas do mês**: quanto foi usado, de quanto e quando volta; para o responsável, quanto cada pessoa usou.
+   - **Administração › Parceiros**: na ficha, o limite do escritório (de 1 a 5.000 por mês; em branco, 100), o uso, o custo
+     estimado em dólar, as avaliações e o que as pessoas disseram que faltou; na lista, o total do mês.
+4. **Regras.**
+   - Cada pergunta conta uma; com arquivo, três. Ela reserva o lugar antes de ir e o devolve se falhar. Reenviar a mesma
+     pergunta não conta duas vezes.
+   - No limite, para: nada é cobrado a mais. Volta a zero no dia 1º.
+   - A falha não conta para o escritório, mas pode custar à Intercert: o que a IA cobrou por ela entra no custo estimado. Com o
+     triplo do limite em tentativas no mês, o assistente pausa; aumentar o limite do escritório libera.
+   - Uma resposta por vez para cada pessoa.
+   - A pesquisa só alcança sites oficiais (`gov.br`, `jus.br`, `leg.br`, `mp.br`, `cfc.org.br` e `cpc.org.br`), até três por
+     pergunta, e no texto só endereço deles vira link. Resposta sem fonte avisa; a de mais de 60 dias pede para perguntar de
+     novo.
+   - CPF, PIS, e-mail e telefone saem da pergunta, do nome da conversa, do comentário e do arquivo de texto, XML ou planilha
+     antes de irem para a IA ou para o banco. São reconhecidos pelo formato, pelo rótulo ("CPF:", `<cpfTrab>`) e pelo título
+     da coluna, mesmo sem pontos ou sem o zero da frente. Nome de gente, RG e CTPS não saem: a tela avisa dos nomes. PDF e
+     foto vão inteiros, e a tela diz isso antes do envio; por isso a resposta também passa por essa limpeza antes de a
+     Intercert ler.
+   - Do cliente vão só o regime, a cidade, o estado e as etiquetas que o sistema sugere: nunca o nome nem o documento.
+   - O arquivo não é guardado: ficam o nome, o tamanho e a impressão digital, para não contar de novo.
+   - A conversa é de quem perguntou, até a pessoa compartilhar. A particular de quem saiu do escritório é apagada depois de
+     30 dias; a compartilhada fica.
+   - O assistente só escreve e pesquisa: não lê nem muda nada no sistema.
+5. **Casos especiais.** Fechar a tela no meio (o servidor termina e guarda); conexão que cai (a tela confere a conversa até a
+   resposta chegar); servidor que para no meio (depois de cinco minutos a pergunta volta para a conta do mês, para todo o
+   escritório, e a tela já a desconta); perguntas ao mesmo tempo no fim do mês (o limite nunca passa); pergunta feita na
+   virada do mês (conta e volta no mês dela); limite aumentado no meio do mês (avisa de novo no novo fim); falha justo na
+   pergunta que passou dos 80% (o aviso sai na próxima que der certo, uma vez só); arquivo com senha, corrompido ou grande
+   demais (diz por quê, sem contar); planilha maior do que cabe (é recusada, em vez de lida pela metade); ordem escondida num
+   arquivo ou numa página (o assistente não tem o que executar); limite de gasto da Anthropic atingido, serviço fora do ar ou
+   sem chave (diz, sem contar).
+6. **Fluxo.** Perguntar → ler a resposta e abrir a fonte → perguntar mais na mesma conversa, copiar ou compartilhar → dizer se
+   ajudou.
+7. **Papéis.** O responsável e os operadores perguntam. O responsável vê quanto cada pessoa usou, não o que perguntou, e também
+   exclui o que os outros compartilharam. A consulta lê as compartilhadas. A Intercert vê quantidade e custo; conteúdo, só o
+   que a pessoa enviou em "O que faltou?".
+8. **Banco.** `partner_ai_chats` (conversas), `partner_ai_turns` (perguntas e respostas) e `partner_ai_usage` (o mês de cada
+   escritório, sem conteúdo), na migration `20261228010000_portal_contador_assistente.sql`. O limite fica em
+   `partner_offices.assistantQuestions`.
+9. **APIs.** A da Anthropic, pelo SDK oficial e só no servidor, com a pesquisa na internet que ela oferece. `ANTHROPIC_API_KEY`
+   liga; `INTEROS_ASSISTANT_MODEL` troca o modelo, e o maior custa o dobro. A mesma chave liga as sugestões dos agentes de
+   automação. Rota própria: `/api/portal-contador/assistente`.
+10. **Automações.** Aviso no sino do responsável aos 80% e no fim das perguntas do mês; no fim, também ao vendedor da Intercert,
+    que é a hora de oferecer mais. Varredura diária `assistente_escritorios`: devolve o lugar das perguntas que ficaram sem
+    resposta e apaga as conversas particulares de quem saiu.
+11. **Relatórios.** Nenhum por e-mail: o uso e o custo ficam em Administração › Parceiros.
+12. **Dashboards.** Medidor do mês na própria tela; perguntas e custo do mês de todos os escritórios na lista de parceiros.
+13. **Indicadores.** Perguntas, custo e buscas por escritório e por mês; respostas que ajudaram e que não ajudaram.
+14. **Auditoria.** `partner.assistant_limit` quando as perguntas do mês acabam, com o limite e sem conteúdo. O registro do
+    servidor leva o código da pergunta e o motivo da falha, nunca o texto.
+15. **Segurança.** O escritório vem sempre da sessão, e a conversa particular de outra pessoa responde "não encontrada". A chave
+    da API não sai do servidor, e a IA recebe um código no lugar de quem pergunta. O texto da resposta é lido sem HTML. A
+    pergunta e o arquivo vão para a Anthropic, nos Estados Unidos, que não treina com eles sem permissão
+    ([retenção](https://platform.claude.com/docs/en/build-with-claude/zero-data-retention)). [CONFERIR] cláusula de
+    suboperador e de transferência internacional no contrato do parceiro.
+16. **Melhorias futuras.** Perguntar sobre um arquivo do DriveInter sem baixar; transformar a resposta em tarefa do TaskInter ou
+    em mensagem para o cliente; respostas aprovadas pelo escritório, que valem antes da busca; aviso quando muda uma regra já
+    consultada; limite por pessoa; pacote extra de perguntas; consultar o que está no sistema, sempre sem gravar.

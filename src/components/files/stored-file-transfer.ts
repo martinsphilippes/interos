@@ -151,22 +151,43 @@ async function decodeSmall(file: Blob): Promise<ImageBitmap> {
   }
 }
 
+/** A imagem num quadro de até `maxSide` pixels no lado maior. PNG transparente ganha fundo branco: o JPEG não tem transparência. */
+function paint(bitmap: ImageBitmap, maxSide: number): HTMLCanvasElement | null {
+  const scale = Math.min(1, maxSide / Math.max(bitmap.width, bitmap.height, 1));
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+  canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return null;
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  return canvas;
+}
+
+/** Foto grande em JPEG de até `maxSide` pixels no lado maior; a que já é leve, ou que o navegador não abre, volta como veio. */
+export async function shrinkPhoto(file: File, maxSide: number, lightBytes = 1_000_000): Promise<File> {
+  if (!isThumbnailableImage(file.type) || typeof createImageBitmap !== "function") return file;
+  try {
+    const bitmap = await createImageBitmap(file);
+    const light = file.size <= lightBytes && Math.max(bitmap.width, bitmap.height) <= maxSide;
+    const canvas = light ? null : paint(bitmap, maxSide);
+    bitmap.close();
+    const blob = canvas && (await new Promise<Blob | null>((done) => canvas.toBlob(done, "image/jpeg", 0.85)));
+    return blob && blob.size < file.size ? new File([blob], `${file.name.replace(/\.[^.]+$/, "")}.jpg`, { type: blob.type, lastModified: file.lastModified }) : file;
+  } catch {
+    return file;
+  }
+}
+
 /** Miniatura JPEG (até 320 px) das imagens, só para a lista. Sem miniatura quando o navegador não consegue gerar. */
 async function makeThumbnail(file: Blob, mimeType: string, maxChars: number): Promise<string | undefined> {
   if (!isThumbnailableImage(mimeType) || typeof createImageBitmap !== "function" || typeof document === "undefined") return undefined;
   try {
     const bitmap = await decodeSmall(file);
-    const scale = Math.min(1, 320 / Math.max(bitmap.width, bitmap.height, 1));
-    const canvas = document.createElement("canvas");
-    canvas.width = Math.max(1, Math.round(bitmap.width * scale));
-    canvas.height = Math.max(1, Math.round(bitmap.height * scale));
-    const ctx = canvas.getContext("2d");
-    if (!ctx) return undefined;
-    // PNG transparente: fundo branco (o JPEG não tem transparência).
-    ctx.fillStyle = "#ffffff";
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-    ctx.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    const canvas = paint(bitmap, 320);
     bitmap.close();
+    if (!canvas) return undefined;
     for (const quality of [0.75, 0.55, 0.4]) {
       const url = canvas.toDataURL("image/jpeg", quality);
       if (url.length <= maxChars) return url;

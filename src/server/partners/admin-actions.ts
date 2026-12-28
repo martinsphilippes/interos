@@ -7,6 +7,7 @@
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import type { ActionResult, CurrentUser } from "@/domain/types";
+import { ASSISTANT_MAX_MONTHLY_QUESTIONS } from "@/domain/partners/office-assistant";
 import { DRIVE_MAX_QUOTA_GB } from "@/domain/partners/office-drive";
 import { PARTNER_LINK_CATEGORIES, PARTNER_OFFICE_STATUSES, PARTNER_ROLES } from "@/domain/partners/types";
 import { failAction, requirePermission } from "../auth/session";
@@ -46,6 +47,7 @@ const officeSchema = z.object({
   salesRepId: optionalText(128),
   licenseWindowDays: z.number().int("Janela em dias inteiros").min(1).max(180).optional(),
   driveQuotaGb: z.number().int("Espaço em GB inteiros").min(1).max(DRIVE_MAX_QUOTA_GB).optional(),
+  assistantQuestions: z.number().int("Perguntas em número inteiro").min(1).max(ASSISTANT_MAX_MONTHLY_QUESTIONS).optional(),
 });
 
 export async function createPartnerOfficeAction(input: unknown): Promise<ActionResult<{ id: string }>> {

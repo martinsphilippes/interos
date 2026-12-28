@@ -20,7 +20,8 @@ export function UrlSearch({ value, label, className }: { value: string; label: s
   return <SearchInput value={value} onChange={search} debounceMs={350} placeholder={label} aria-label={label} maxLength={100} className={className} />;
 }
 
-export function UrlPagination({ page, pageSize, total }: { page: number; pageSize: number; total: number }) {
+/** `scroll={false}`: a lista é só uma parte da tela, e o resto não pode sair do lugar. */
+export function UrlPagination({ page, pageSize, total, scroll }: { page: number; pageSize: number; total: number; scroll?: boolean }) {
   const router = useRouter();
   const pathname = usePathname();
   const params = useSearchParams();
@@ -29,7 +30,7 @@ export function UrlPagination({ page, pageSize, total }: { page: number; pageSiz
     const query = new URLSearchParams(params.toString());
     if (next > 1) query.set("pagina", String(next));
     else query.delete("pagina");
-    router.push(`${pathname}?${query}`);
+    router.push(`${pathname}?${query}`, { scroll });
   };
   return <Pagination page={page} pageSize={pageSize} total={total} onPageChange={goTo} className="mt-3" />;
 }

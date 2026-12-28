@@ -172,6 +172,18 @@ describe("escritório", () => {
     await service.updatePartnerOffice(office.id, { ...base, driveQuotaGb: 20 }, ADMIN);
     expect((await getById<PartnerOffice>(COLLECTIONS.partnerOffices, office.id))?.driveQuotaGb).toBeUndefined();
   });
+
+  it("Assistente de IA: de 1 a 5000 perguntas por mês; 100 é o padrão e não fica gravado", async () => {
+    const office = await newOffice("Zeta Teste", 27);
+    const base = { name: office.name, document: office.document };
+    const stored = async () => (await getById<PartnerOffice>(COLLECTIONS.partnerOffices, office.id))?.assistantQuestions;
+    for (const assistantQuestions of [0, 1.5, 5001]) await expect(service.updatePartnerOffice(office.id, { ...base, assistantQuestions }, ADMIN)).rejects.toThrow("de 1 a 5000 por mês");
+    await service.updatePartnerOffice(office.id, { ...base, assistantQuestions: 300 }, ADMIN);
+    expect(await stored()).toBe(300);
+    expect((await eventsOf(office.id)).find((e) => e.type === "partner.office_updated")?.description).toContain("Perguntas por mês ao Assistente de IA");
+    await service.updatePartnerOffice(office.id, { ...base, assistantQuestions: 100 }, ADMIN);
+    expect(await stored()).toBeUndefined();
+  });
 });
 
 describe("convite, aceite e equipe", () => {

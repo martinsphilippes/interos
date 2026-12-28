@@ -13,7 +13,7 @@ const MAX_COLS = 60;
 const EMPTY_ROW: string[] = [];
 
 /** CSV salvo pelo Excel em português costuma vir em Windows-1252: tenta UTF-8 e cai para ele se houver byte inválido. */
-function decodeText(data: Buffer): string {
+export function decodeText(data: Buffer): string {
   try {
     return new TextDecoder("utf-8", { fatal: true }).decode(data);
   } catch {
@@ -29,8 +29,20 @@ function cellText(v: ReturnType<typeof plainValue>): string {
   return typeof v === "number" && !Number.isInteger(v) ? String(Number(v.toPrecision(15))).replace(".", ",") : String(v);
 }
 
-async function tablesOf(name: string, data: Buffer): Promise<string[][][]> {
-  if (/\.(csv|txt)$/i.test(name)) return [parseCsv(decodeText(data)).slice(0, MAX_ROWS + 1)];
+export interface SheetText {
+  /** O .csv é uma aba só, sem nome. */
+  title: string;
+  rows: string[][];
+  /** Tem conteúdo além do que foi lido. */
+  cut: boolean;
+}
+
+/** Abas visíveis, com o nome. */
+export async function sheetsOf(name: string, data: Buffer): Promise<SheetText[]> {
+  if (/\.(csv|txt)$/i.test(name)) {
+    const rows = parseCsv(decodeText(data));
+    return [{ title: "", rows: rows.slice(0, MAX_ROWS + 1), cut: rows.length > MAX_ROWS + 1 }];
+  }
   assertSafeXlsx(data, "a planilha");
   const book = new ExcelJS.Workbook();
   try {
@@ -42,13 +54,14 @@ async function tablesOf(name: string, data: Buffer): Promise<string[][][]> {
     .filter((w) => w.state === "visible")
     .map((sheet) => {
       const rows: string[][] = [];
+      let cut = false;
       // Só as células que existem. Pedir as outras faz a biblioteca criar uma a uma: a planilha quase vazia, com um valor
       // lá no fim de cada aba, enchia a memória do servidor.
       sheet.eachRow((row, r) => {
-        if (r > MAX_ROWS + 1) return;
+        if (r > MAX_ROWS + 1) return void (cut = true);
         const cells: string[] = [];
         row.eachCell((cell, c) => {
-          if (c > MAX_COLS) return;
+          if (c > MAX_COLS) return void (cut = true);
           while (cells.length < c - 1) cells.push("");
           cells.push(cellText(plainValue(cell.value)));
         });
@@ -56,7 +69,7 @@ async function tablesOf(name: string, data: Buffer): Promise<string[][][]> {
         while (rows.length < r - 1) rows.push(EMPTY_ROW);
         rows.push(cells);
       });
-      return rows;
+      return { title: sheet.name, rows, cut };
     });
 }
 
@@ -65,8 +78,8 @@ export async function readSheet<T>(name: string, data: Buffer, read: (table: str
   if (!data.length) throw new BusinessError("O arquivo está vazio.");
   if (data.length > MAX_IMPORT_FILE_BYTES) throw new BusinessError("Arquivo grande demais (máximo 1,5 MB).");
   if (!/\.(xlsx|csv|txt)$/i.test(name)) throw new BusinessError("Envie um arquivo .xlsx ou .csv. Se for .xls, abra no Excel e salve como .xlsx.");
-  for (const table of await tablesOf(name, data)) {
-    const reading = read(table);
+  for (const { rows } of await sheetsOf(name, data)) {
+    const reading = read(rows);
     if (reading) return reading;
   }
   return null;

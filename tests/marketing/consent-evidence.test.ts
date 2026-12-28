@@ -59,6 +59,8 @@ describe("arquivos em partes", () => {
     const long = `${"x".repeat(200)}.jpeg`;
     expect(safeFileName(long)).toHaveLength(120);
     expect(safeFileName(long).endsWith(".jpeg")).toBe(true);
+    // O emoji que cairia no corte sai inteiro: o banco recusa a metade dele.
+    expect(safeFileName(`${"x".repeat(115)}👍👍.pdf`)).toBe(`${"x".repeat(115)}.pdf`);
   });
 
   it("extensão e tamanho legível", () => {

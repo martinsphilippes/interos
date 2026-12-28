@@ -29,7 +29,7 @@ tem, com arquivo:linha) e `03-especificacao.md` (chaves, rotas e submódulos).
 | Licenças | `/accountant/licenses` | `/portal-contador/licencas` | `licencas` | `client_products` + `contracts` dos clientes vinculados com a categoria licenças | entregue (`03`, seção 7.3): cartões que abrem a lista filtrada, barras por sistema e lista; janela por escritório (padrão 30) |
 | Minhas comissões | `/accountant/commissions` | `/portal-contador/comissoes` | `comissoes` | motor de comissões do Interos com beneficiário escritório; aba Certificação depende de D1 | entregue (seção 7.4 do `03`): cartões por situação, filtro de competência na URL e lista; certificação espera D1 |
 | Meus planos | `/accountant/plans` | `/portal-contador/notas/planos` | `notas` | `product_packages` + política comercial do escritório (nova) | decisão D9, D-N1 |
-| Assistente de IA | `/accountant/ai-assistant` | `/portal-contador/assistente` | `assistente` | provedor de IA do Interos + conversas e créditos novos | decisão D11 |
+| Assistente de IA | `/accountant/ai-assistant` | `/portal-contador/assistente` | `assistente` | API da Anthropic + `partner_ai_*`, coleções próprias do escritório | entregue (`05`, 8.7), com fonte oficial, que o mock não tem, e perguntas por mês no lugar dos créditos |
 | Dashboard de certificados | `/accountant/certificates/dashboard` | cartões de `/portal-contador/certificados` | `certificados` | Interos (`certificate_orders`, seções 7.6 e 7.7 do `03`) | entregue: cartões por situação (em andamento, válidos, vencem em 30 dias, vencidos, cancelados) que filtram a lista na URL |
 | Certificados digitais (validades, Bird ID, vendas, agendamentos) | `/accountant` | `/portal-contador/certificados` | `certificados` | Interos (`certificate_orders`, seções 7.6 e 7.7 do `03`) | entregue: pedidos vendidos pelo escritório e os da carteira com a categoria certificados, validade, agendamento e protocolo; Bird ID fora (D1) |
 | Vender certificado (modal) | `/accountant` | ação em `/portal-contador/certificados` | `certificados` | Interos (venda simples com aceite na compra, seções 7.6 e 7.7 do `03`) | entregue: cliente da carteira ou novo (entra na carteira), desconto até o máximo do produto, recusa neutra fora da carteira, renovar |
@@ -90,10 +90,10 @@ tem, com arquivo:linha) e `03-especificacao.md` (chaves, rotas e submódulos).
 | Comissões: pagamento ao escritório | Interos (contas a pagar; fornecedor só em título manual) | complementar | Interos + D4 | título com o escritório como fornecedor; baixa manual |
 | Meus planos: lista de planos liberados | Interos (`product_packages`, preço de tabela) | complementar | D9, D-N1 | liberação por escritório, custo por cliente e mínimo são dados novos |
 | Meus planos: preço, custo, margem | nenhum | implementar | D-N1 | o mock mostra duas noções de margem |
-| Assistente: transporte até o provedor | Interos (`src/server/ai/provider.ts`) | complementar | Interos | multi-turno, anexos e uso de tokens são novos |
-| Assistente: conversas, habilidades, assuntos | nenhum | implementar | mock + D11 | o mock mistura assunto e habilidade |
-| Assistente: créditos (saldo, custo, crédito por evento) | nenhum | implementar | D11 | razão transacional, reserva e estorno |
-| Assistente: anexos | Interos (`stored_files`) | complementar | D11 | dono novo e cota própria |
+| Assistente: transporte até o provedor | Interos (`src/server/ai/provider.ts`) | entregue (`05`, 8.7) | Interos | SDK oficial em `src/server/ai/client.ts`; a chamada dos agentes não mudou |
+| Assistente: conversas, habilidades, assuntos | nenhum | entregue, sem habilidades | D11 revista | um assistente só; a conversa pode dizer de que cliente se fala |
+| Assistente: créditos (saldo, custo, crédito por evento) | nenhum | trocado por perguntas do mês | D11 revista | reserva antes e devolução na falha; sem bônus nem excedente |
+| Assistente: anexos | Interos (`stored_files`) | entregue, sem guardar o arquivo | D11 revista | um por pergunta; conta por três |
 
 ### 2.3 Certificado digital
 

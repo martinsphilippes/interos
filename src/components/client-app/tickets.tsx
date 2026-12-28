@@ -11,8 +11,9 @@ import { changeTicketAction, openTicketAction, replyTicketAction } from "@/serve
 import { Label } from "@/components/ui/label";
 import { Select } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
+import { useSendId } from "@/lib/use-send-id";
 import { cn } from "@/lib/utils";
-import { attempt, useSendId } from "./attempt";
+import { attempt } from "./attempt";
 import { FilePicker, useOutbox } from "./outbox";
 import { Note, Panel, Problem, appButton, appSelect } from "./ui";
 

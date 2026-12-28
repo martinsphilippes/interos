@@ -131,6 +131,8 @@ export interface PartnerOffice extends BaseEntity {
   licenseWindowDays?: number;
   /** DriveInter: espaço contratado, em GB (padrão DRIVE_DEFAULT_QUOTA_GB). */
   driveQuotaGb?: number;
+  /** Assistente de IA: perguntas por mês (padrão ASSISTANT_MONTHLY_QUESTIONS). */
+  assistantQuestions?: number;
   /** Fornecedor em Contas a Pagar (credor dos títulos de comissão do escritório, D4); criado na primeira comissão elegível. */
   supplierId?: string;
   updatedBy?: string;
@@ -331,6 +333,7 @@ export const PARTNER_NOTICE_KINDS = [
   "app_solicitacao",
   "financeiro_do_dia",
   "pix_alterado",
+  "assistente_limite",
 ] as const;
 export type PartnerNoticeKind = (typeof PARTNER_NOTICE_KINDS)[number];
 

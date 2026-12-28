@@ -305,6 +305,34 @@ export const CONTADOR = {
       scope: null,
     },
     {
+      key: "contador.assistente",
+      module: "contador",
+      label: "Assistente de IA",
+      description:
+        "Assistente de IA (seção 8.7): perguntas fiscais, contábeis e de departamento pessoal, com a resposta apoiada em fonte oficial. A conversa é de quem perguntou, até a pessoa compartilhar com o escritório. Tem limite de perguntas por mês.",
+      routes: ["/portal-contador/assistente"],
+      submodule: "assistente",
+      portalNav: { group: "trabalho", order: 6, icon: "Sparkles" },
+      rule: "all",
+      sections: [{ key: "contador.assistente.uso.ver", label: "Quanto cada pessoa usou no mês e o aviso do limite", rule: { partnerRole: "responsavel" } }],
+      actions: [
+        {
+          key: "contador.assistente.perguntar",
+          label: "Perguntar, avaliar a resposta e cuidar das próprias conversas",
+          verb: "perguntar",
+          rule: { partnerRole: ["responsavel", "operador"] },
+          mutation: true,
+          guards: [
+            "src/app/api/portal-contador/assistente/route.ts#POST",
+            "src/server/accountant-portal/assistant-actions.ts#changeChatAction",
+            "src/server/accountant-portal/assistant-actions.ts#removeChatAction",
+            "src/server/accountant-portal/assistant-actions.ts#rateAnswerAction",
+          ],
+        },
+      ],
+      scope: null,
+    },
+    {
       key: "contador.financeiro",
       module: "contador",
       label: "Financeiro",
