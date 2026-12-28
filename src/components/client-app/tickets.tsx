@@ -3,7 +3,7 @@
 import * as React from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { BadgeCheck, Building2, CheckCheck, FileText, MessageCircleQuestion, Paperclip, Receipt, SendHorizontal, Users } from "lucide-react";
+import { BadgeCheck, Building2, CheckCheck, FileText, MessageCircleQuestion, Paperclip, Receipt, SendHorizontal, Users, Wallet } from "lucide-react";
 import { appPath } from "@/domain/partners/client-app";
 import { MAX_TICKET_FILES, MAX_TICKET_TEXT, TICKET_KINDS, TICKET_KIND_DEFS, type TicketKind, type TicketKindDef } from "@/domain/partners/client-app-tickets";
 import { formatDateTime } from "@/lib/format";
@@ -16,7 +16,7 @@ import { attempt, useSendId } from "./attempt";
 import { FilePicker, useOutbox } from "./outbox";
 import { Note, Panel, Problem, appButton, appSelect } from "./ui";
 
-const ICONS: Record<TicketKindDef["icon"], React.ComponentType<{ className?: string }>> = { Receipt, BadgeCheck, Users, FileText, Building2, MessageCircleQuestion };
+const ICONS: Record<TicketKindDef["icon"], React.ComponentType<{ className?: string }>> = { Receipt, BadgeCheck, Users, FileText, Building2, Wallet, MessageCircleQuestion };
 export function KindIcon({ kind, className }: { kind: TicketKind; className?: string }) {
   const Icon = ICONS[TICKET_KIND_DEFS[kind].icon];
   return <Icon className={className} />;
@@ -28,18 +28,21 @@ export interface NewTicketProps {
   /** Vindo de um documento ("pedir guia atualizada"). */
   about?: { id: string; name: string; clientId: string };
   kind?: TicketKind;
-  /** Texto pronto, quando já se sabe o que a pessoa quer. */
-  text?: string;
+  /** Texto pronto, quando já se sabe o que a pessoa quer, e o que falta fazer. */
+  draft?: { text: string; hint: string };
+  /** Comprovante de uma conta com o escritório: sem o anexo não há o que mandar, e mandar já avisa que pagou. */
+  receipt?: { billId: string; clientId: string; text: string };
 }
 
 /** Nova solicitação: o assunto primeiro, porque é ele que diz o que escrever e quem do escritório recebe. */
-export function NewTicket({ slug, clients, about, kind: first, text: draft = "" }: NewTicketProps) {
+export function NewTicket({ slug, clients, about, kind: first, draft, receipt }: NewTicketProps) {
   const router = useRouter();
+  const fixed = about?.clientId ?? receipt?.clientId;
   const box = useOutbox(slug, MAX_TICKET_FILES);
   const { idFor } = useSendId();
   const [kind, setKind] = React.useState<TicketKind | null>(first ?? null);
-  const [clientId, setClientId] = React.useState(about?.clientId ?? (clients.length === 1 ? clients[0].id : ""));
-  const [text, setText] = React.useState(draft);
+  const [clientId, setClientId] = React.useState(fixed ?? (clients.length === 1 ? clients[0].id : ""));
+  const [text, setText] = React.useState(receipt?.text ?? draft?.text ?? "");
   const [error, setError] = React.useState<string | null>(null);
   const [pending, setPending] = React.useState(false);
   const ids = React.useId();
@@ -64,10 +67,11 @@ export function NewTicket({ slug, clients, about, kind: first, text: draft = "" 
   const send = async () => {
     setError(null);
     if (!clientId) return setError("Escolha de qual empresa é a solicitação.");
+    if (receipt && !box.items.length) return setError("Falta o comprovante: tire uma foto ou anexe o arquivo.");
     if (!text.trim() && !box.items.length) return setError("Escreva o que você precisa.");
     setPending(true);
     const files = box.items.length ? await box.send({ clientId, kind }, `Anexo - ${def.label}`) : [];
-    const ticket = { clientId, kind, aboutFileId: about?.id, text, fileIds: files?.map((f) => f.id) };
+    const ticket = { clientId, kind, aboutFileId: about?.id, billId: receipt?.billId, text, fileIds: files?.map((f) => f.id) };
     const r = files ? await attempt(openTicketAction(slug, { ...ticket, requestId: idFor(ticket) })) : null;
     if (r?.ok) return router.replace(appPath(slug, `/solicitacoes/${r.data.id}`));
     setPending(false);
@@ -81,21 +85,23 @@ export function NewTicket({ slug, clients, about, kind: first, text: draft = "" 
         void send();
       }}
     >
-      <Panel className="flex items-center gap-3 p-3">
-        <span className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-brand-soft text-brand-fg">
-          <KindIcon kind={kind} className="size-6" />
-        </span>
-        <span className="min-w-0 flex-1 text-base font-semibold text-foreground">
-          {def.label}
-          {about ? <span className="block truncate text-sm font-normal text-muted">Sobre: {about.name}</span> : null}
-        </span>
-        {about ? null : (
-          <button type="button" className="min-h-11 shrink-0 px-2 text-base font-medium text-brand-fg" disabled={pending} onClick={() => setKind(null)}>
-            Trocar
-          </button>
-        )}
-      </Panel>
-      {clients.length > 1 && !about ? (
+      {receipt ? null : (
+        <Panel className="flex items-center gap-3 p-3">
+          <span className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-brand-soft text-brand-fg">
+            <KindIcon kind={kind} className="size-6" />
+          </span>
+          <span className="min-w-0 flex-1 text-base font-semibold text-foreground">
+            {def.label}
+            {about ? <span className="block truncate text-sm font-normal text-muted">Sobre: {about.name}</span> : null}
+          </span>
+          {fixed ? null : (
+            <button type="button" className="min-h-11 shrink-0 px-2 text-base font-medium text-brand-fg" disabled={pending} onClick={() => setKind(null)}>
+              Trocar
+            </button>
+          )}
+        </Panel>
+      )}
+      {clients.length > 1 && !fixed ? (
         <div className="flex flex-col gap-1.5">
           <Label htmlFor={`${ids}e`} className="text-base">
             De qual empresa?
@@ -103,16 +109,19 @@ export function NewTicket({ slug, clients, about, kind: first, text: draft = "" 
           <Select id={`${ids}e`} className={appSelect} value={clientId} onChange={(e) => setClientId(e.target.value)} placeholder="Escolha" options={clients.map((c) => ({ value: c.id, label: c.name }))} disabled={pending} />
         </div>
       ) : null}
+      {receipt ? <FilePicker box={box} label="Anexar" /> : null}
       <div className="flex flex-col gap-1.5">
         <Label htmlFor={`${ids}t`} className="text-base">
-          O que você precisa?
+          {receipt ? "Mensagem" : "O que você precisa?"}
         </Label>
-        <p id={`${ids}h`} className="text-base text-muted">
-          {draft ? "Já está pronto para enviar. Mude a data se for pagar em outro dia." : def.hint}
-        </p>
-        <Textarea id={`${ids}t`} aria-describedby={`${ids}h`} value={text} maxLength={MAX_TICKET_TEXT} onChange={(e) => setText(e.target.value)} disabled={pending} className="min-h-36 rounded-xl bg-surface text-base" />
+        {receipt ? null : (
+          <p id={`${ids}h`} className="text-base text-muted">
+            {draft?.hint ?? def.hint}
+          </p>
+        )}
+        <Textarea id={`${ids}t`} aria-describedby={receipt ? undefined : `${ids}h`} value={text} maxLength={MAX_TICKET_TEXT} onChange={(e) => setText(e.target.value)} disabled={pending} className={cn("rounded-xl bg-surface text-base", receipt ? "min-h-20" : "min-h-36")} />
       </div>
-      <FilePicker box={box} small label="Anexar" />
+      {receipt ? null : <FilePicker box={box} small label="Anexar" />}
       <Problem message={error} />
       <button type="submit" className={appButton("primary", "min-h-14 text-lg")} disabled={pending}>
         <SendHorizontal /> {pending ? "Enviando…" : "Enviar ao escritório"}

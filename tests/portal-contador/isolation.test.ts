@@ -26,7 +26,7 @@ import {
   type ScreenDef,
 } from "@/domain/permissions";
 import { MOBILE_NAV, NAVIGATION, QUICK_ACTIONS } from "@/domain/navigation";
-import { PARTNER_ROLES } from "@/domain/partners/types";
+import { PARTNER_EXTRAS, PARTNER_ROLES, type PartnerExtra, type PartnerRole } from "@/domain/partners/types";
 import { BASE_SUBMODULE, PORTAL_SUBMODULES, PORTAL_SUBMODULE_KEYS, defaultSubmodules, dependentsOf, effectiveSubmodules } from "@/domain/partners/submodules";
 import { INTERNAL_HOME, PORTAL_DENIED_REDIRECT, PORTAL_HOME, isPortalPath, safeNextFor } from "@/domain/partners/redirects";
 import { derivePortalNavigation } from "@/domain/partners/navigation";
@@ -40,10 +40,10 @@ const INTERNAL_SCREENS = (SCREENS as readonly ScreenDef[]).filter((s) => s.modul
 const ALL_SUBMODULES = [...PORTAL_SUBMODULE_KEYS];
 
 describe("regra 1 — a pessoa do portal nunca recebe nada interno (derivado do catálogo)", () => {
-  it("as três funções, com todos os submódulos: toda chave interna negada pelo público", () => {
+  it("as três funções, com todos os submódulos e tudo o que se libera a um operador: toda chave interna negada pelo público", () => {
     expect(INTERNAL_NODES.length).toBeGreaterThan(500);
     for (const role of PARTNER_ROLES) {
-      const perms = resolvePartnerPermissions({ id: "pu_teste", role, submodules: effectiveSubmodules(ALL_SUBMODULES) });
+      const perms = resolvePartnerPermissions({ id: "pu_teste", role, extras: [...PARTNER_EXTRAS], submodules: effectiveSubmodules(ALL_SUBMODULES) });
       const leaked = INTERNAL_NODES.filter((n) => perms.has(n.key));
       expect(leaked.map((n) => n.key), role).toEqual([]);
       const wrongOrigin = INTERNAL_NODES.filter((n) => perms.origin[n.key] !== "publico");
@@ -184,10 +184,10 @@ describe("regra 4 — submódulos por escritório", () => {
   });
 });
 
-/** A regra usa só o que vale para o parceiro ("all" e a função do escritório, combinados)? */
+/** A regra usa só o que vale para o parceiro ("all", a função do escritório e o liberado a um operador, combinados)? */
 function portalOnlyRule(rule: AccessRule): boolean {
   if (rule === "all") return true;
-  if ("partnerRole" in rule) return true;
+  if ("partnerRole" in rule || "partnerExtra" in rule) return true;
   if ("any" in rule) return rule.any.every(portalOnlyRule);
   if ("all" in rule) return rule.all.every(portalOnlyRule);
   return false;
@@ -204,11 +204,23 @@ describe("integridade do catálogo do portal", () => {
     expect(isPortalPath("/portal-contador/perfil?x=1")).toBe(true);
   });
 
-  it("regras do portal só com 'all' e a função do escritório (nada de papel, departamento ou liderança interna)", () => {
+  it("regras do portal só com 'all', a função do escritório e o liberado a um operador (nada de papel, departamento ou liderança interna)", () => {
     for (const n of PORTAL_NODES) expect(portalOnlyRule(n.rule), `${n.key} ${JSON.stringify(n.rule)}`).toBe(true);
     // E a regra da função nunca vale para pessoa interna.
     const internal = resolvePermissions({ id: "user_admin", role: "admin", departmentId: "diretoria" });
     expect(PORTAL_NODES.some((n) => internal.has(n.key))).toBe(false);
+  });
+
+  it("o liberado a um operador vale só para operador, e nunca abre o que é só do responsável", () => {
+    const keys = (role: PartnerRole, extras?: PartnerExtra[]) => PORTAL_NODES.filter((n) => resolvePartnerPermissions({ role, extras, submodules: ALL_SUBMODULES }).has(n.key)).map((n) => n.key);
+    const gained = keys("operador", ["financeiro"]).filter((k) => !keys("operador").includes(k));
+    expect(gained).toEqual(["contador.financeiro.ver", "contador.financeiro.lancar", "contador.financeiro.honorarios", "contador.financeiro.ajustar", "contador.financeiro.exportar"]);
+    // Gravado por engano em quem não é operador, não muda nada.
+    expect(keys("consulta", ["financeiro"])).toEqual(keys("consulta"));
+    expect(keys("responsavel", ["financeiro"])).toEqual(keys("responsavel"));
+    expect(keys("operador", ["outra-coisa" as PartnerExtra])).toEqual(keys("operador"));
+    // Módulo desligado: a liberação não abre a tela.
+    expect(resolvePartnerPermissions({ role: "operador", extras: ["financeiro"], submodules: effectiveSubmodules(["meus-clientes"]) }).has("contador.financeiro.ver")).toBe(false);
   });
 
   it("toda ação do portal declara se grava; a consulta nunca recebe ação que grava", () => {

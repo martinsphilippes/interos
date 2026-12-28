@@ -35,7 +35,7 @@ const nextConfig: NextConfig = {
         ],
       },
       // Públicos pelo token do endereço: nada em cache, nada indexado e o endereço não vai no Referer.
-      ...["/portal/:path*", "/compartilhado/:path*"].map((source) => ({
+      ...["/portal/:path*", "/compartilhado/:path*", "/cobranca/:path*"].map((source) => ({
         source,
         headers: [
           { key: "Cache-Control", value: "no-store, max-age=0" },

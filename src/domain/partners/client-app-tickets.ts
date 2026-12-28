@@ -7,7 +7,7 @@ import { addBusinessDays, daysBetween } from "./bank-calendar";
 import { followsFolder, shortDay, type AppPerson } from "./client-app";
 import type { OfficeDepartment } from "./office-clients";
 
-export const TICKET_KINDS = ["guia", "certidao", "funcionario", "nota", "empresa", "duvida"] as const;
+export const TICKET_KINDS = ["guia", "certidao", "funcionario", "nota", "empresa", "pagamento", "duvida"] as const;
 export type TicketKind = (typeof TICKET_KINDS)[number];
 
 export interface TicketKindDef {
@@ -16,7 +16,7 @@ export interface TicketKindDef {
   department: OfficeDepartment;
   /** O que escrever para resolver na primeira mensagem, sem vai e volta. */
   hint: string;
-  icon: "Receipt" | "BadgeCheck" | "Users" | "FileText" | "Building2" | "MessageCircleQuestion";
+  icon: "Receipt" | "BadgeCheck" | "Users" | "FileText" | "Building2" | "Wallet" | "MessageCircleQuestion";
 }
 
 export const TICKET_KIND_DEFS: Record<TicketKind, TicketKindDef> = {
@@ -25,6 +25,7 @@ export const TICKET_KIND_DEFS: Record<TicketKind, TicketKindDef> = {
   funcionario: { label: "Funcionário", department: "pessoal", hint: "O que aconteceu (admissão, férias, atestado, demissão), com o nome da pessoa e a data.", icon: "Users" },
   nota: { label: "Nota fiscal", department: "fiscal", hint: "Para quem é a nota, o que foi vendido ou feito e o valor.", icon: "FileText" },
   empresa: { label: "Mudança na empresa", department: "societario", hint: "O que vai mudar: endereço, atividade, sócio, nome ou capital.", icon: "Building2" },
+  pagamento: { label: "Pagamento ao escritório", department: "financeiro", hint: "Diga qual conta e o dia em que pagou. Se tiver o comprovante, anexe.", icon: "Wallet" },
   duvida: { label: "Outro assunto", department: "outro", hint: "Escreva sua dúvida ou o que você precisa.", icon: "MessageCircleQuestion" },
 };
 
@@ -62,6 +63,8 @@ export interface AppTicket extends BaseEntity {
   /** Documento do app de que a solicitação trata ("pedir guia atualizada"). */
   aboutFileId?: string;
   aboutFileName?: string;
+  /** Conta com o escritório de que o comprovante trata. Só quem cuida do financeiro vê qual é e quanto. */
+  billId?: string;
   /** Tarefa do TaskInter criada a partir dela. */
   taskId?: string;
   closedAt?: string;
@@ -100,6 +103,9 @@ export function subjectFrom(kind: TicketKind, text: string): string {
 /** O que escreve quem pede de novo a guia vencida. Já vem completo, com a data: tocar em "Enviar" basta. */
 export const renewalText = (title: string, dueDate: string, today: string): string =>
   `Guia atualizada: ${title}. Venceu em ${shortDay(dueDate, today)} e quero pagar em ${shortDay(addBusinessDays(today, 1), today)}.`;
+
+/** O que escreve quem manda o comprovante de uma conta com o escritório. A conta vai à parte (`billId`): a mensagem é lida por gente que não vê o financeiro. */
+export const RECEIPT_TEXT = "Comprovante de pagamento.";
 
 export function messageProblem(text: string, files: number): string | null {
   if (!text.trim() && !files) return "Escreva a mensagem.";

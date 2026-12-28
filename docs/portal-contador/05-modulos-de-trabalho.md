@@ -23,12 +23,12 @@ Marcas: [CONFERIR] = informação de terceiro a confirmar antes de contratar ou 
 | 3 | Relatórios por e-mail | Resumo do dia, da semana e fechamento do mês, conforme a função de cada pessoa | `RESEND_API_KEY` e `EMAIL_FROM` com domínio validado | entregue (8.3); ninguém recebe até ligar |
 | 4 | DriveInter | Arquivos por cliente, pasta e mês, de quem falta documento, link para o cliente, anexo na tarefa | armazenamento de arquivos (`FILES_S3_*`): sem ele, só espaço de teste | entregue (8.4); nasce desligado; decisão X7 |
 | 5 | AppInter | App do cliente final com a marca do escritório: guias, pedidos de documento e solicitações | `RESEND_API_KEY` e `EMAIL_FROM` (código de entrada e avisos por e-mail); lojas Apple e Google exigem contas próprias | entregue (8.5); nasce desligado; decisão X8 |
-| 6 | ConnectInter | WhatsApp do escritório: filas, histórico, envio em lote | número oficial na Meta por escritório e custo por mensagem | decisão X3 |
-| 7 | XMLInter | Captura e organização de NF-e, NFS-e, CT-e | certificado A1 do cliente; autorização dele; para quem usa o ERP, rotas P2 a P4 | decisão X2 |
-| 8 | MonitorInter | Situação fiscal, certidões, DAS, DCTFWeb, parcelamentos | contrato Serpro Integra Contador e procuração eletrônica do cliente | decisão X1 |
-| 9 | Notas, XML e DRE dos clientes | Dados do ERP Intercert | rotas novas do ERP (P1 a P4, P8) e aceite do cliente (D3) | aguarda o ERP |
-| 10 | Assistente de IA | Perguntas fiscais, contábeis e de DP | regra de créditos (D11) | decisão X4 |
-| 11 | Financeiro do escritório | Honorários, receitas e despesas do escritório | D-F1 manda reaproveitar o ERP: escritório como empresa do ERP e rotas | decisão X5 |
+| 6 | Financeiro do escritório | Honorários, receitas, despesas, cobrança com Pix e resultado do próprio escritório | nada | entregue (8.6); nasce desligado; decisão X5 |
+| 7 | ConnectInter | WhatsApp do escritório: filas, histórico, envio em lote | número oficial na Meta por escritório e custo por mensagem | decisão X3 |
+| 8 | XMLInter | Captura e organização de NF-e, NFS-e, CT-e | certificado A1 do cliente; autorização dele; para quem usa o ERP, rotas P2 a P4 | decisão X2 |
+| 9 | MonitorInter | Situação fiscal, certidões, DAS, DCTFWeb, parcelamentos | contrato Serpro Integra Contador e procuração eletrônica do cliente | decisão X1 |
+| 10 | Notas, XML e DRE dos clientes | Dados do ERP Intercert | rotas novas do ERP (P1 a P4, P8) e aceite do cliente (D3) | aguarda o ERP |
+| 11 | Assistente de IA | Perguntas fiscais, contábeis e de DP | regra de créditos (D11) | decisão X4 |
 | 12 | Acessar como cliente | Sessão curta e auditada no ERP | sessão delegada no ERP (P6) | aguarda o ERP |
 
 ## Decisões que travam
@@ -49,8 +49,8 @@ Marcas: [CONFERIR] = informação de terceiro a confirmar antes de contratar ou 
   escritos) e US$ 0,09 com duas buscas (26 mil lidos). [CONFERIR] com perguntas reais. **Recomendação:** 100 perguntas por
   mês inclusas por escritório (US$ 3 a US$ 9), ajustáveis em Administração, e parar no limite, sem cobrar excedente no
   começo. **Preciso:** confirmar o número e em quais planos entra.
-- **X5 Financeiro do escritório.** Depender do ERP atrasa. **Recomendação:** rever D-F1 e construir no Interos uma versão
-  simples (honorários recorrentes, receber, pagar, baixa), isolada das finanças da Intercert.
+- **X5 Financeiro do escritório.** Depender do ERP atrasava. **Decidido (28/12/2026):** versão simples no Interos, isolada
+  das finanças da Intercert (8.6). Revê D-F1. Se um dia o ERP contábil fizer o mesmo papel, os lançamentos saem em planilha.
 - **X6 Preço.** Cada módulo é cobrado à parte ou entra em planos? A HubStrom cobra a partir de R$ 327 e R$ 957 por mês
   (site, 27/12/2026).
 - **X7 Onde guardar os arquivos do DriveInter.** **Recomendação:** Supabase Storage, num bucket privado só dele: já é
@@ -180,11 +180,12 @@ regra mudar; a data da conferência aparece na tela (`STARTERS_CHECKED_AT`).
    - Nasce desligado para todos: ninguém recebe e-mail que não pediu. Cada pessoa liga os próprios; o responsável liga e
      desliga os de todos.
    - O conteúdo segue as permissões da pessoa nas telas: o operador recebe só as próprias tarefas; a consulta, os
-     números do escritório sem a equipe e sem comissões; o responsável, tudo.
+     números do escritório sem a equipe, sem comissões e sem o financeiro; o responsável, tudo.
    - **Do dia**: atrasadas e o que vence até a véspera do próximo envio (o de sexta cobre o fim de semana e o feriado).
      **Da semana**: o mesmo até domingo, a pontualidade da semana passada, a carga de cada pessoa, certificados para
-     renovar, licenças que pedem atenção e comissões. **Do mês**: pontualidade, equipe, clientes e rotinas que mais
-     atrasaram no mês fechado, e o que segue atrasado.
+     renovar, licenças que pedem atenção, comissões e, para quem vê o financeiro (8.6), as contas a pagar e os clientes em
+     atraso. **Do mês**: pontualidade, equipe, clientes e rotinas que mais atrasaram no mês fechado, o que segue atrasado e,
+     do financeiro, receitas, despesas, lucro e clientes em atraso.
    - Sem nada a informar, o e-mail não sai. No dia do semanal, o do dia não vai: o da semana já traz tudo.
    - A mesma obrigação de muitos clientes é uma linha ("DAS 11/2026, 118 clientes"). Listas têm 5 ou 10 linhas e um
      link para a tela com o resto.
@@ -283,10 +284,10 @@ regra mudar; a data da conferência aparece na tela (`STARTERS_CHECKED_AT`).
    o escritório vê quem abriu, quem pagou e quem está devendo documento. Meta de adoção: do convite no WhatsApp à primeira
    guia aberta em menos de um minuto, sem senha e sem loja de aplicativos.
 3. **Requisitos.**
-   - **Cliente** (`/app/<escritório>`): **Início** com o que pede atenção (documentos pedidos, guias por vencimento,
-     novidades e respostas); **Documentos** com busca, filtro e o código da guia pronto para copiar; **Enviar**, por foto,
-     PDF ou planilha, com várias fotos virando um PDF só; **Solicitações**, com a conversa e os anexos; **Conta**, com os
-     avisos do aparelho e a saída.
+   - **Cliente** (`/app/<escritório>`): **Início** com o que pede atenção (documentos pedidos, guias e contas por
+     vencimento, novidades e respostas); **Documentos** com busca, filtro e o código da guia pronto para copiar;
+     **Pagamentos ao escritório**, se ele usa o Financeiro (8.6); **Enviar**, por foto, PDF ou planilha, com várias fotos
+     virando um PDF só; **Solicitações**, com a conversa e os anexos; **Conta**, com os avisos do aparelho e a saída.
    - **Escritório** (`/portal-contador/app`): **Pedidos** do mês por situação, com pedir a vários de uma vez, cobrar pelo
      WhatsApp com a mensagem pronta, devolver com o motivo e dispensar; **Documentos** recebidos, ainda não vistos e guias
      a pagar; **Solicitações** com quem cuida, resposta, anexo e "Criar tarefa"; **Acessos**, com convite um a um ou em
@@ -318,9 +319,9 @@ regra mudar; a data da conferência aparece na tela (`STARTERS_CHECKED_AT`).
      dúvida, em Geral. Até 30 MB por arquivo e 100 por dia, por pessoa.
    - **Um aviso só, por um caminho só**: no celular, para quem ligou os avisos; senão, por e-mail. O que alguém do
      escritório manda avisa na hora; o resto vai no resumo das 9h de dia útil, e só quando há motivo (pedido a dois dias do
-     prazo, no dia e, atrasado, cada vez mais espaçado; guia, um dia útil antes e no dia). Do lado do escritório, só quem
-     cuida daquele departamento no cliente é avisado; sem dono, os responsáveis. O aparelho avisa uma pessoa só: a última que
-     ligou os avisos nele; sair do app os desliga.
+     prazo, no dia e, atrasado, cada vez mais espaçado; guia ou conta com o escritório, um dia útil antes e no dia). Do lado
+     do escritório, só quem cuida daquele departamento no cliente é avisado; sem dono, os responsáveis. O aparelho avisa uma
+     pessoa só: a última que ligou os avisos nele; sair do app os desliga.
    - O endereço do app trava no primeiro convite, porque já está no celular dos clientes.
 5. **Casos especiais.** Convite usado, vencido ou aberto por robô de prévia (abrir não gasta: só o botão); o mesmo contato em
    várias empresas (um convite só); convite em lote com cliente sem contato, com acesso já encerrado ou assunto do
@@ -368,3 +369,89 @@ regra mudar; a data da conferência aparece na tela (`STARTERS_CHECKED_AT`).
 com ele instalado, a partir do iOS 16.4 ([WebKit](https://webkit.org/blog/13878/web-push-for-web-apps-on-ios-and-ipados/)),
 e a sessão acompanha a instalação desde o Safari 17.2 ([WebKit](https://webkit.org/blog/14787/)); antes disso, a pessoa entra
 de novo pelo código. Quem não liga os avisos recebe por e-mail.
+
+## 8.6 Financeiro do escritório (submódulo `financeiro-escritorio`)
+
+1. **Problema.** O contador cuida do dinheiro dos clientes e controla o próprio em planilha: não sabe de pronto quem deve,
+   esquece o reajuste do ano e cobra um a um, procurando valor e chave Pix na conversa.
+2. **Objetivo.** Honorário que se lança sozinho, cobrança pronta em um toque e o lucro do mês sem planilha. Meta de adoção:
+   definir os honorários da carteira inteira em menos de cinco minutos.
+3. **Requisitos.**
+   - **Movimento** (`/portal-contador/financeiro`): receitas e despesas do mês, em lista ou calendário, com situação, busca
+     (também por valor), filtros na URL, totais do mês, saldo de hoje e o previsto para o fim do mês. Lança conta única,
+     parcelada (2 a 60) ou que se repete, já com a baixa se foi paga. Baixa cheia ou em parte, uma ou até 200 por vez.
+     Planilha do que está na tela.
+   - **Honorários** (`/honorarios`): valor, dia e 13º de todos os clientes numa grade só; reajuste em %, com o IPCA de 12
+     meses como sugestão e arredondamento; importação da planilha que o escritório já usa, com revisão; quem está sem
+     reajuste há um ano e quem deve, mesmo que já tenha saído da carteira, com o botão certo ao lado: **Cobrar** ou, para
+     quem já avisou que pagou, **Conferir**.
+   - **Resultado** (`/resultado`): receitas, despesas, lucro e margem de 12 meses, por mês e por categoria, pelo que entrou e
+     saiu ou pelo vencimento, com a previsão dos próximos 12.
+   - **Cobrar**: mensagem do WhatsApp já escrita, com o que passou do prazo e um link sem senha para a página de pagamento
+     (`/cobranca/<código>`): valor, Pix copia e cola e QR Code.
+   - **No app do cliente** (AppInter): Pagamentos, com o que cada empresa dele deve, o Pix, "Já paguei" e o envio do
+     comprovante, que chega como solicitação ao financeiro do escritório e já vale como aviso de pagamento. A mensagem não
+     diz de que conta é nem quanto: isso só aparece, na conversa, a quem vê o financeiro.
+   - **Ajustes** (`/ajustes`): chave Pix, com um Pix de um centavo para conferir quem recebe; saldo; mês a que o honorário se
+     refere e dia do vencimento; mostrar ou não as contas no app.
+4. **Regras.**
+   - **Previsto e realizado são separados.** O previsto é o valor, no vencimento; o realizado, o que entrou ou saiu, no dia da
+     baixa. O saldo só soma o realizado. Aporte, empréstimo e distribuição de lucros mexem no caixa, não no lucro.
+   - Só entra aqui o dinheiro do escritório: nada de cliente, nem a comissão da Intercert, que tem tela própria.
+   - O que se repete é gravado até o fim do mês seguinte; dali em diante é previsão, calculada na hora e com as mesmas
+     ações. O que alguém mudou, cobrou ou anotou não muda nem some sozinho, nem o que foi reaberto depois que a repetição
+     mudou.
+   - **Tudo o que muda numa repetição tem data.** Alterar pergunta "só este" ou "este e os próximos", e valor, dia, 13º,
+     texto e cliente valem de um mês em diante: o que veio antes fica como era, mesmo que a baixa seja desfeita depois.
+     Mudar uma coisa não desmarca outra: trocar o dia não apaga o reajuste já marcado.
+   - Reajuste não toca no que já foi pago, nem no que o cliente já recebeu para pagar. A tela sugere o primeiro mês em que
+     nenhum honorário venceu; escolher um anterior muda também o que está em aberto desde ele, com aviso antes e a conta
+     do que ficou de fora depois. O vencimento nunca volta para o passado: ninguém fica em atraso por uma mudança de dia.
+   - Um honorário por cliente e um 13º por ano, mesmo que o mês dele mude. Inativar o cliente para os próximos; o que já
+     venceu continua devido e à vista.
+   - Não há exclusão: cancela-se, com motivo, e o lançamento guarda quem fez o quê.
+   - Baixa a menos pergunta se o que falta continua em aberto ou não é devido.
+   - Vencimento em fim de semana ou feriado vale até o dia útil seguinte: na tela, na mensagem, no link e no app.
+   - **O total cobrado é só o que passou do prazo.** O que ainda vai vencer (até 35 dias à frente) aparece à parte.
+   - **"Já paguei" não dá baixa.** A conta sai da cobrança e vai para "Pagamento avisado" até alguém conferir no banco; se o
+     dinheiro não está lá, "Não achei" devolve a conta ao cliente, dizendo por quê.
+   - O Pix vai direto do cliente para a chave do escritório. A Intercert não recebe, não segura e não confirma pagamento.
+5. **Casos especiais.** Dia 31 em mês curto; centavo que sobra nas parcelas (vai na última); conta que já vinha se
+   repetindo (até 12 meses para trás); módulo religado meses depois (retoma do mês passado, sem despejar o atraso todo);
+   baixa em parte desfeita (o restante volta para dentro, com o valor que tiver); conta lançada no cliente errado (o "já
+   paguei" e a cobrança não vão para o outro); valor calculado por fórmula no Excel (entra arredondado em centavos); duas
+   pessoas ou a varredura ao mesmo tempo (uma mudança por vez em cada escritório); número que serve de CPF e de celular na
+   chave Pix (a tela pergunta); escritório sem chave Pix (a mensagem sai sem link, e a tela avisa); cliente sem telefone
+   (o WhatsApp abre para escolher a conversa); cliente que abre a mensagem um mês depois (o link mostra a situação do
+   dia); duas empresas da mesma pessoa no app (cada uma paga a sua); link vencido, de escritório suspenso ou inventado (a
+   mesma resposta, sem dizer qual).
+6. **Fluxo.** Ajustes (chave Pix e saldo) → Honorários, na grade ou pela planilha → todo mês os lançamentos aparecem sozinhos
+   → baixa em lote pelo extrato → Cobrar quem atrasou → Resultado.
+7. **Papéis.** O responsável faz tudo. O operador não vê o módulo, a menos que o responsável o libere, pessoa por pessoa, em
+   Equipe; liberado, faz tudo, menos mudar a chave Pix. A consulta nunca vê. O cliente alcança só o que as empresas dele
+   devem, e só quem, do lado dele, vê a pasta Financeiro. Na prévia do app, vale o que quem abriu vê no escritório.
+8. **Banco.** `partner_finance_settings`, `partner_finance_rules`, `partner_finance_entries` e `partner_finance_links`
+   (migration `20261228000000_portal_contador_financeiro.sql`). A liberação por pessoa fica em `partner_memberships.extras`.
+9. **APIs.** Nada de fora. O código do Pix é montado aqui (BR Code estático do Banco Central). Rotas próprias: a planilha
+   (`/api/portal-contador/financeiro`) e a página pública `/cobranca/<código>`.
+10. **Automações.** Varredura diária `financeiro_escritorios`: lança honorários e contas que se repetem, avisa no sino quem
+    cuida do financeiro (o que vence hoje, o que atrasou, pagamentos a conferir, clientes em atraso) e apaga links vencidos.
+    A categoria é sugerida pela descrição. O resumo das 9h do app lembra a conta um dia útil antes e no dia; atraso não gera
+    lembrete sozinho, porque a baixa é manual e cobraria quem já pagou.
+11. **Relatórios.** Nos e-mails da 8.3, só para quem vê o financeiro: contas a pagar e clientes em atraso no da semana;
+    receitas, despesas e lucro do mês fechado e clientes em atraso no do mês.
+12. **Dashboards.** Cartão na Visão geral, totais e calendário no Movimento, gráfico no Resultado, todos com a mesma leitura.
+13. **Indicadores.** Honorários do mês e média por cliente, inadimplência em clientes e em valor, honorários sem reajuste há
+    um ano, lucro, margem e saldo previsto.
+14. **Auditoria.** Cada lançamento guarda as 40 últimas mudanças, com autor e hora. A Intercert vê só
+    `partner.finance_changed` (honorários, saldo, ajustes e chave Pix), com autor e quantidade. Trocar ou retirar a chave
+    avisa cada responsável, no sino e no próprio e-mail, além do e-mail do escritório: quem tomasse conta de um dos
+    endereços não esconderia a troca dos outros.
+15. **Segurança.** O escritório vem sempre da sessão, e toda leitura leva o filtro dele. O link é um segredo de 256 bits, vale
+    60 dias e só mostra: não grava nada, não é indexado nem guardado em cache, e a prévia do WhatsApp não leva cliente nem
+    valor. Dele, o banco guarda só a impressão digital. A observação interna e o histórico nunca saem para o cliente. A chave
+    Pix é do responsável, e só dele: é para onde o dinheiro vai.
+16. **Melhorias futuras.** Importar o extrato (OFX) e dar baixa sozinho; boleto ou Pix com confirmação automática, que exige
+    contrato com banco ou provedor; multa e juros; categorias próprias; várias contas bancárias; rentabilidade por cliente,
+    com o tempo do TaskInter; nota de serviço do honorário (XMLInter); recibo; régua de cobrança pelo WhatsApp (ConnectInter);
+    "Já paguei" pelo próprio link; comissão da Intercert lançada como receita.

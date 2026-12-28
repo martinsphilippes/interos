@@ -222,6 +222,14 @@ export const COLLECTIONS = {
   partnerAppAskRules: "partner_app_ask_rules",
   /** Portal do Contador, AppInter: solicitações dos clientes ao escritório, com a conversa. */
   partnerAppTickets: "partner_app_tickets",
+  /** Portal do Contador, Financeiro do escritório: ajustes, chave Pix e saldo de abertura (id = escritório). Trava das mudanças. */
+  partnerFinanceSettings: "partner_finance_settings",
+  /** Portal do Contador, Financeiro do escritório: o que se repete e o honorário de cada cliente (id `hon__<cliente>`). */
+  partnerFinanceRules: "partner_finance_rules",
+  /** Portal do Contador, Financeiro do escritório: contas a receber e a pagar (id `<repetição>__<mês ou dia>`; avulsa: aleatório). */
+  partnerFinanceEntries: "partner_finance_entries",
+  /** Portal do Contador, Financeiro do escritório: links de pagamento mandados aos clientes (id = sha256 do token). */
+  partnerFinanceLinks: "partner_finance_links",
   /** Certificados digitais (D1): pedidos vendidos em venda simples e a fila da certificação (emissão e validade). */
   certificateOrders: "certificate_orders",
   /** Integração bancária (docs/integracao-bradesco.md): certificado cifrado e chave Pix, um documento por banco e ambiente. */

@@ -7,7 +7,7 @@
  * (eslint.config.mjs) recusa `db`/`docdb` no resto de src/server/accountant-portal e qualquer `@/server/*` fora daqui
  * e da sessão do parceiro nas telas e componentes do portal.
  */
-import type { BaseEntity, Client, ClientProduct, Commission, Contact, Contract, Payable, Product } from "@/domain/types";
+import type { BaseEntity, Client, ClientProduct, Commission, Contact, Contract, Payable, Product, ReadjustmentIndex } from "@/domain/types";
 import type { CertificateOrder } from "@/domain/certificates";
 import { COLLECTIONS } from "@/domain/types";
 import {
@@ -23,8 +23,10 @@ import {
 } from "@/domain/partners/types";
 import { linkAllows } from "@/domain/partners/links";
 import type { PortalSubmoduleKey } from "@/domain/partners/submodules";
+import { summarizeIndex } from "@/domain/readjustment";
 import type { PartnerContext } from "../auth/partner-session";
 import { getById, getManyByIds, list, nowIso, orgQuery, update, type ListOptions } from "../db";
+import type { GroupSum } from "../docdb";
 
 /** Escopo de dados da requisição do parceiro. Nunca vem do navegador. */
 export interface PortalScope {
@@ -57,7 +59,10 @@ export type OfficeOwnedCollection =
   | typeof COLLECTIONS.partnerAppPeople
   | typeof COLLECTIONS.partnerAppAsks
   | typeof COLLECTIONS.partnerAppAskRules
-  | typeof COLLECTIONS.partnerAppTickets;
+  | typeof COLLECTIONS.partnerAppTickets
+  | typeof COLLECTIONS.partnerFinanceSettings
+  | typeof COLLECTIONS.partnerFinanceRules
+  | typeof COLLECTIONS.partnerFinanceEntries;
 
 type OfficeOwned = BaseEntity & { officeId: string };
 type Where = NonNullable<ListOptions["where"]>;
@@ -91,6 +96,19 @@ export async function fieldsOwn<T extends OfficeOwned, K extends Extract<keyof T
   const query = orgQuery(name, [["officeId", "==", scope.officeId], ...where]).select(...fields);
   const { docs } = await (latest ? query.orderBy(latest.by, "desc").limit(latest.limit) : query).get();
   return docs.map((d) => ({ ...(d.data() as Pick<T, K>), id: d.id }));
+}
+
+/** Somas feitas no banco, uma por combinação dos campos de `by`: para contas sobre muitos registros. */
+export function sumsOwn<K extends string>(name: OfficeOwnedCollection, scope: PortalScope, where: Where, field: string, by: readonly K[], since?: { field: string; from: string }): Promise<GroupSum<K>[]> {
+  const query = orgQuery(name, [["officeId", "==", scope.officeId], ...where]);
+  return (since ? query.where(since.field, ">=", since.from) : query).sumBy(field, by);
+}
+
+/** IPCA acumulado em 12 meses, do cadastro de índices da Intercert: é público, e serve de referência para o reajuste. */
+export async function inflation12m(): Promise<{ pct: number; month: string } | null> {
+  const index = await getById<ReadjustmentIndex>(COLLECTIONS.readjustmentIndices, "ipca");
+  const total = index && summarizeIndex(index.values ?? {}).accumulated12m;
+  return total ? { pct: total.pct, month: total.to } : null;
 }
 
 // ---------------------------------------------------------------------------

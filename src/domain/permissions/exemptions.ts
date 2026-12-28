@@ -99,6 +99,12 @@ export const EXEMPTIONS = [
     reason: "Arquivo do link do escritório parceiro (público, sem login): o mesmo token e as mesmas condições da página, só para os arquivos do link; conta a abertura e para de responder depois de 500. Inválido = mesma resposta genérica.",
   },
   {
+    target: "src/app/cobranca/[token]/page.tsx",
+    kind: "page",
+    // Portal do Contador, Financeiro do escritório (seção 8.6)
+    reason: "Link de pagamento que um escritório parceiro mandou a um cliente dele (público, sem login): token de 256 bits na URL (só o hash é gravado em partner_finance_links), com validade de 60 dias; somente leitura, com o nome do escritório e as contas em aberto daquele cliente (título, valor e vencimento) com o Pix da chave do escritório. Observações, histórico e outros clientes não saem. Inexistente, vencido ou de escritório inativo ou sem o módulo têm a mesma resposta; no-store, noindex e sem Referer. Rate limit na infraestrutura (Vercel).",
+  },
+  {
     target: "src/server/search/actions.ts#searchGlobal",
     kind: "action",
     // Hoje: requireUser (search/actions.ts:13); 'automacao' só role admin (l.16)

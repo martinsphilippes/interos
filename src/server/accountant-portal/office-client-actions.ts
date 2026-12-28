@@ -11,6 +11,7 @@ import { MAX_IMPORT_ROWS, MAX_OFFICE_CLIENTS, OFFICE_CLIENT_STATUSES, type Sheet
 import { BusinessError, failAction } from "../auth/errors";
 import { requirePortalPermission, type PartnerContext } from "../auth/partner-session";
 import { syncOfficeAsks } from "../partners/client-app-asks";
+import { syncOfficeFinance } from "../partners/finance";
 import { changeClientGroup, createOfficeClient, importOfficeClients, referOfficeClient, setOfficeClientStatus, updateOfficeClient, type ImportOutcome } from "../partners/office-clients";
 import { readClientsFile } from "../partners/office-clients-sheet";
 import type { PartnerActor } from "../partners/service";
@@ -31,14 +32,15 @@ function refresh() {
 }
 
 /**
- * O cadastro decide quem entra em cada rotina do TaskInter e em cada pedido que se repete do AppInter: depois de
- * responder, põe os dois em dia. Se falhar, a varredura diária corrige.
+ * O cadastro decide quem entra em cada rotina do TaskInter, em cada pedido que se repete do AppInter e o que se repete no
+ * financeiro: depois de responder, põe todos em dia. Se falhar, a varredura diária corrige.
  */
 function syncAfter(ctx: PartnerContext, clientIds?: string[]) {
   const officeId = ctx.office.id;
   const run = (what: string, sync: () => Promise<unknown>) => after(() => sync().then(() => undefined, (error) => console.error(`[portal-contador] ${what} não acompanharam o cadastro de clientes`, error)));
   if (ctx.submodules.has("tarefas")) run("tarefas", () => syncOfficeTasks(officeId, new Date(), clientIds));
   if (ctx.submodules.has("app-cliente")) run("pedidos do app", () => syncOfficeAsks(officeId));
+  if (ctx.submodules.has("financeiro-escritorio")) run("lançamentos do financeiro", () => syncOfficeFinance(officeId, new Date(), clientIds));
 }
 
 export async function saveOfficeClientAction(input: unknown): Promise<ActionResult<null>> {

@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { appHref } from "@/components/portal-contador/app-path";
 import { appFolderLabel, appInitials, loosePlace, shortAppName, type AppPerson } from "@/domain/partners/client-app";
 import { askFileName, type AppAsk } from "@/domain/partners/client-app-asks";
-import { digestFor, guideDays, type DigestInput } from "@/domain/partners/client-app-digest";
+import { digestFor, dueDays, type DigestBill, type DigestInput } from "@/domain/partners/client-app-digest";
 import {
   accessByClient,
   askMessage,
@@ -191,7 +191,7 @@ describe("listas do escritório", () => {
 });
 
 describe("resumo do dia", () => {
-  const input = (data: Partial<DigestInput> = {}): DigestInput => ({ person: person(), today: TODAY, since: "2026-12-09", clients: new Map([["c1", "Padaria"]]), reserved: RESERVED, asks: [], guides: [], ...data });
+  const input = (data: Partial<DigestInput> = {}): DigestInput => ({ person: person(), today: TODAY, since: "2026-12-09", clients: new Map([["c1", "Padaria"]]), reserved: RESERVED, asks: [], guides: [], bills: [], ...data });
 
   it("sem nada novo a lembrar, nada sai", () => {
     expect(digestFor(input())).toBeNull();
@@ -234,9 +234,22 @@ describe("resumo do dia", () => {
     expect(digestFor(input({ asks: many }))?.lines.slice(-2)).toEqual([expect.stringContaining("Mandar:"), "E mais 3."]);
   });
 
+  it("conta com o escritório entra como a guia: um dia útil antes e no dia; avisada, atrasada ou de quem não vê o financeiro, não", () => {
+    const bill = (data: Partial<DigestBill> = {}): DigestBill => ({ clientId: "c1", description: "Honorários de 12/2026", amount: 500, dueDate: TODAY, ...data });
+    const digest = digestFor(input({ bills: [bill()] }));
+    expect(digest?.title).toBe("Honorários de 12/2026: vence hoje");
+    expect(digest?.lines.map((l) => l.replace(/\u00a0/g, " "))).toEqual(["Pagar: Honorários de 12/2026 · Vence hoje · R$ 500,00"]);
+    expect(digestFor(input({ bills: [bill()], guides: [guide({}, { dueDate: TODAY })] }))?.title).toBe("2 contas para pagar");
+    expect(digestFor(input({ bills: [bill({ installment: { group: "g", n: 2, of: 3 }, description: "Abertura" })] }))?.lines[0]).toContain("Abertura (2/3)");
+    const denied = { at: "", byName: "" };
+    expect(digestFor(input({ bills: [bill({ told: { ...denied, denied: true } })] }))).not.toBeNull();
+    for (const [why, data] of [["avisada", { told: denied }], ["atrasada", { dueDate: "2026-12-09" }], ["de outra empresa", { clientId: "c9" }], ["daqui a dias", { dueDate: "2026-12-20" }]] as const) expect(digestFor(input({ bills: [bill(data)] })), why).toBeNull();
+    expect(digestFor(input({ person: person({ folders: ["pessoal", "fiscal"] }), bills: [bill()] }))).toBeNull();
+  });
+
   it("na sexta, a guia que vence no fim de semana ou na segunda já entra", () => {
-    expect(guideDays("2026-12-11")).toEqual(["2026-12-11", "2026-12-12", "2026-12-13", "2026-12-14"]);
-    expect(guideDays(TODAY)).toEqual([TODAY, "2026-12-11"]);
+    expect(dueDays("2026-12-11")).toEqual(["2026-12-11", "2026-12-12", "2026-12-13", "2026-12-14"]);
+    expect(dueDays(TODAY)).toEqual([TODAY, "2026-12-11"]);
   });
 });
 

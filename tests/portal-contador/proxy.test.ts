@@ -61,6 +61,11 @@ describe("proxy por público", () => {
     expect(target(run("/portal-contadorx"))).toBe(`/login?next=${encodeURIComponent("/portal-contadorx")}`);
   });
 
+  it("links que o escritório manda ao cliente (arquivos e cobrança) abrem sem login, com ou sem sessão", () => {
+    for (const path of ["/compartilhado/token", "/cobranca/token"]) for (const cookies of [[], [SESSION_COOKIE], [PARTNER_SESSION_COOKIE]]) expect(target(run(path, cookies)), path).toBeNull();
+    expect(target(run("/cobrancas"))).toBe(`/login?next=${encodeURIComponent("/cobrancas")}`);
+  });
+
   it("app do cliente do escritório (/app) tem entrada própria: não passa pelo login, com ou sem outra sessão", () => {
     for (const cookies of [[], [SESSION_COOKIE], [PARTNER_SESSION_COOKIE]]) {
       expect(target(run("/app/alfa-contabilidade/documentos?q=das", cookies)), cookies.join()).toBeNull();

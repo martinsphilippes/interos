@@ -1,12 +1,13 @@
 import type { Metadata } from "next";
-import { Building2 } from "lucide-react";
-import { officeWhatsappHref } from "@/domain/partners/client-app";
+import { Building2, Wallet } from "lucide-react";
+import { appPath, officeWhatsappHref } from "@/domain/partners/client-app";
 import { formatAnyDocument } from "@/domain/partners/office-clients";
 import { requireAppPage } from "@/server/auth/app-session";
 import { pushKey, sendsEmail } from "@/server/client-app/channels";
+import { getBills } from "@/server/client-app/data";
 import { LeaveButton, WhatsappLink } from "@/components/client-app/enter";
 import { DeviceSettings } from "@/components/client-app/setup";
-import { Note, PageTitle, Panel, Section, dots } from "@/components/client-app/ui";
+import { Note, PageTitle, Panel, RowLink, RowList, Section, dots } from "@/components/client-app/ui";
 
 export const metadata: Metadata = { title: "Conta" };
 
@@ -15,6 +16,8 @@ export default async function AppAccountPage({ params }: { params: Promise<{ off
   const ctx = await requireAppPage(office);
   const byEmail = sendsEmail() && Boolean(ctx.person.email);
   const whatsapp = officeWhatsappHref(ctx.app, `Olá! Sou da ${ctx.clients[0].tradeName}.`);
+  const companies = (await getBills(ctx))?.companies ?? [];
+  const toPay = companies.reduce((sum, c) => sum + c.now.length + c.later.length, 0);
   return (
     <>
       <PageTitle title="Conta" description={ctx.preview && !ctx.preview.personId ? undefined : dots(ctx.person.name, ctx.person.email ?? ctx.person.phone)} />
@@ -33,6 +36,11 @@ export default async function AppAccountPage({ params }: { params: Promise<{ off
           </ul>
         </Panel>
       </Section>
+      {companies.length ? (
+        <RowList>
+          <RowLink href={appPath(office, "/pagamentos")} icon={<Wallet />} title="Pagamentos ao escritório" meta={toPay ? `${toPay} em aberto` : "Nada para pagar agora"} />
+        </RowList>
+      ) : null}
       {whatsapp ? (
         <Section title="Falar com o escritório">
           <WhatsappLink href={whatsapp} label={`WhatsApp da ${ctx.app.name}`} />

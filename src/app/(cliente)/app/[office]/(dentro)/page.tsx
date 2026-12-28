@@ -27,7 +27,7 @@ export default async function AppHomePage({ params }: { params: Promise<{ office
         <Section title="Para pagar" count={toPay.length}>
           <RowList>
             {toPay.map((d) => (
-              <RowLink key={d.id} href={`${home}/documentos/${d.id}`} title={d.title} meta={dots(d.pay?.amount ? formatCurrency(d.pay.amount) : null, d.company)} badge={<PayBadge pay={d.pay!} />} strong />
+              <RowLink key={d.path} href={`${home}${d.path}`} title={d.title} meta={dots(d.amount ? formatCurrency(d.amount) : null, d.company)} badge={<PayBadge pay={d} />} strong />
             ))}
           </RowList>
         </Section>

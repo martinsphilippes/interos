@@ -8,12 +8,14 @@ import "server-only";
  */
 import { cache } from "react";
 import { COLLECTIONS } from "@/domain/types";
-import { addDays } from "@/domain/partners/bank-calendar";
+import { addDays, addMonths, monthOf } from "@/domain/partners/bank-calendar";
 import { UNPAID_DAYS, appFolderLabel, followsFolder, isToPay, payDueText, paymentState, shortDay, type PaymentState } from "@/domain/partners/client-app";
 import { ASK_STATE_LABELS, askDueText, askFileName, askName, askState, type AppAsk, type AskState } from "@/domain/partners/client-app-asks";
 import { fileTitle } from "@/domain/partners/client-app-digest";
 import { TICKET_STATE_LABELS, sortTickets, ticketState, type AppTicket, type TicketKind, type TicketState } from "@/domain/partners/client-app-tickets";
+import { billOf, chargeItems, chargeView, payeeOf, type Bill, type BillState, type ChargePayee, type ChargeView } from "@/domain/partners/office-charges";
 import { wordsOf, type DriveFile, type DriveFolder, type OfficeDrive } from "@/domain/partners/office-drive";
+import type { FinanceEntry, FinanceSettings } from "@/domain/partners/office-finance";
 import { competenceLabel } from "@/domain/partners/office-tasks";
 import { dateKey } from "@/lib/format";
 import type { AppContext } from "../auth/app-session";
@@ -297,6 +299,8 @@ export const listTickets = cache(async (ctx: AppContext): Promise<AppTicketRow[]
 export interface AppTicketPage extends AppTicketRow {
   clientId: string;
   about?: { id: string; name: string };
+  /** A conta do comprovante, para quem vê as contas com o escritório. */
+  bill?: { id: string; title: string };
   messages: { id: string; mine: boolean; fromOffice: boolean; byName: string; at: string; text: string; files: { id: string; name: string; available: boolean }[] }[];
 }
 
@@ -305,7 +309,7 @@ export async function getTicket(ctx: AppContext, id: string): Promise<AppTicketP
   if (!t) return null;
   const today = dateKey(new Date());
   const ids = [...new Set([...t.messages.flatMap((m) => m.files?.map((f) => f.id) ?? []), ...(t.aboutFileId ? [t.aboutFileId] : [])])];
-  const files = await getManyByIds<DriveFile>(COLLECTIONS.partnerFiles, ids);
+  const [files, bill] = await Promise.all([getManyByIds<DriveFile>(COLLECTIONS.partnerFiles, ids), t.billId ? getBill(ctx, t.billId) : null]);
   // O que entrou na conversa se abre por ela, mesmo de uma pasta que a pessoa não acompanha; reservada, não: nem o nome.
   const inside = (f: DriveFile | undefined) => Boolean(f && f.status === "ativo" && f.inApp && f.clientId === t.clientId && !ctx.hidden.has(f.folder));
   const attached = ({ id, name }: { id: string; name: string }) => {
@@ -324,31 +328,127 @@ export async function getTicket(ctx: AppContext, id: string): Promise<AppTicketP
     unread: t.unread.cliente,
     dayText: dayText(t.lastMessageAt, today),
     about: about && inside(about) && seesDoc(ctx, about) ? { id: about.id, name: fileTitle(t.aboutFileName ?? "Documento") } : undefined,
+    bill: bill?.clientId === t.clientId ? { id: bill.id, title: bill.title } : undefined,
     messages: t.messages.map((m) => ({ id: m.id, mine: m.byId === ctx.person.id, fromOffice: m.side === "escritorio", byName: m.byName, at: m.at, text: m.text, files: (m.files ?? []).map(attached) })),
   };
+}
+
+// ---------------------------------------------------------------------------
+// Contas com o escritório (seção 8.6)
+// ---------------------------------------------------------------------------
+
+/** O escritório cobra pelo app, e a pessoa acompanha o financeiro da empresa. */
+export const seesBills = (ctx: AppContext): boolean => ctx.bills && sees(ctx, "financeiro");
+
+/** Nada além disto sai do lançamento: a observação e o histórico são do escritório. */
+const BILL_FIELDS = ["officeId", "kind", "clientId", "description", "category", "competence", "installment", "amount", "dueDate", "status", "open", "told", "paidOn", "paidAmount"] as const;
+type BillEntry = Pick<FinanceEntry, "id" | (typeof BILL_FIELDS)[number]>;
+const PAID_MONTHS = 12;
+
+/** Os ajustes do financeiro; null = esta pessoa não vê as contas aqui. */
+const billSettings = cache(async (ctx: AppContext): Promise<FinanceSettings | null> => {
+  const settings = seesBills(ctx) ? await getById<FinanceSettings>(COLLECTIONS.partnerFinanceSettings, ctx.office.id) : null;
+  return settings?.inApp ? settings : null;
+});
+async function billEntries(ctx: AppContext, where: WhereClause[]): Promise<BillEntry[]> {
+  const { docs } = await orgQuery(COLLECTIONS.partnerFinanceEntries, [["officeId", "==", ctx.office.id], ["clientId", "in", [...ctx.clientIds]], ["kind", "==", "receber"], ...where]).select(...BILL_FIELDS).get();
+  return docs.map((d) => ({ ...(d.data() as unknown as BillEntry), id: d.id }));
+}
+
+export interface AppCompanyBills extends ChargeView {
+  id: string;
+  name: string;
+  /** Pagas nos últimos doze meses, da mais nova à mais antiga. */
+  paid: Bill[];
+}
+export interface AppBills {
+  /** Só as empresas com alguma conta, primeiro as que têm atraso. Cada uma paga a sua. */
+  companies: AppCompanyBills[];
+  /** Ausente = o escritório não cadastrou a chave Pix. */
+  payee?: ChargePayee;
+}
+
+const urgency = ({ now: [first] }: AppCompanyBills): number => (first?.state === "vencida" ? 0 : first ? 1 : 2);
+
+/** As contas das empresas desta pessoa com o escritório; null = ela não as vê aqui. */
+export async function getBills(ctx: AppContext): Promise<AppBills | null> {
+  const settings = await billSettings(ctx);
+  if (!settings) return null;
+  const today = dateKey(new Date());
+  const months = Array.from({ length: PAID_MONTHS }, (_, i) => addMonths(monthOf(today), -i));
+  const [open, paid] = await Promise.all([billEntries(ctx, [["open", "==", true]]), billEntries(ctx, [["status", "==", "pago"], ["paidMonth", "in", months]])]);
+  const companies = ctx.clients.map(({ id, tradeName }): AppCompanyBills => {
+    const about = { clientName: tradeName, pix: settings.pix, today };
+    const done = paid.filter((e) => e.clientId === id).sort((a, b) => b.paidOn!.localeCompare(a.paidOn!) || b.dueDate.localeCompare(a.dueDate));
+    return { id, name: tradeName, ...chargeView(chargeItems(open, id, today), about), paid: done.map((e) => billOf(e, about)) };
+  });
+  return { companies: companies.filter((c) => c.now.length || c.checking.length || c.paid.length).sort((a, b) => urgency(a) - urgency(b)), payee: payeeOf(settings.pix) };
+}
+
+export interface AppBillPage extends Bill {
+  clientId: string;
+  company?: string;
+  payee?: ChargePayee;
+}
+export async function getBill(ctx: AppContext, id: string): Promise<AppBillPage | null> {
+  const settings = await billSettings(ctx);
+  const e = settings ? await getById<FinanceEntry>(COLLECTIONS.partnerFinanceEntries, id) : null;
+  const client = ctx.clients.find((c) => c.id === e?.clientId);
+  if (!settings || !e || !client || e.officeId !== ctx.office.id || e.kind !== "receber") return null;
+  const today = dateKey(new Date());
+  // A que vence daqui a meses ainda não aparece: o escritório pode mudá-la até lá.
+  if (e.status !== "pago" && !chargeItems([e], client.id, today).length) return null;
+  return { ...billOf(e, { clientName: client.tradeName, pix: settings.pix, today }), clientId: client.id, company: companyOf(ctx, client.id), payee: payeeOf(settings.pix) };
 }
 
 // ---------------------------------------------------------------------------
 // Início
 // ---------------------------------------------------------------------------
 
+/** Guia ou conta com o escritório, no que pede pagamento. */
+export interface AppDue {
+  id: string;
+  /** Tela que abre, a partir do endereço do app. */
+  path: string;
+  title: string;
+  company?: string;
+  amount?: number;
+  dueDate: string;
+  state: PaymentState | BillState;
+  dueText: string;
+}
+
 export interface AppHome {
   asks: AppAskRow[];
-  toPay: AppDoc[];
+  toPay: AppDue[];
   /** Não abertos nos últimos 30 dias, fora os que já estão em "para pagar". */
   news: AppDoc[];
   tickets: AppTicketRow[];
 }
 
 const NEWS_DAYS = 30;
+/** Antes disto a conta com o escritório fica só em Pagamentos: com o honorário do mês que vem na lista, nunca haveria "Tudo em dia". */
+const BILL_SOON_DAYS = 7;
+
+/** As contas atrasadas e as que vencem nestes dias. */
+async function billsDue(ctx: AppContext, today: string): Promise<AppDue[]> {
+  const settings = await billSettings(ctx);
+  const open = settings ? await billEntries(ctx, [["open", "==", true]]) : [];
+  return ctx.clients.flatMap(({ id, tradeName }) => {
+    const { now, later } = chargeView(chargeItems(open, id, today), { clientName: tradeName, today });
+    return [...now, ...later].filter((b) => b.dueDate <= addDays(today, BILL_SOON_DAYS)).map((b) => ({ id: b.id, path: `/pagamentos/${b.id}`, title: b.title, company: companyOf(ctx, id), amount: b.amount, dueDate: b.dueDate, state: b.state, dueText: b.stateText }));
+  });
+}
+const guideDue = ({ id, title, company, pay }: AppDoc): AppDue => ({ id, path: `/documentos/${id}`, title, company, amount: pay!.amount, dueDate: pay!.dueDate, state: pay!.state, dueText: pay!.dueText });
 
 export async function getHome(ctx: AppContext): Promise<AppHome> {
   const today = dateKey(new Date());
   // As guias têm consulta própria: publicadas há semanas, não estariam entre os documentos mais novos.
-  const [asks, tickets, own, files, guides] = await Promise.all([openAsks(ctx), listTickets(ctx), foldersOf(ctx.office.id), docsOf(ctx, [], 100), docsOf(ctx, [], 200, { dueFrom: addDays(today, -UNPAID_DAYS) })]);
-  const toPay = guides.filter((f) => isToPay(f.app, today)).sort((a, b) => a.app!.dueDate!.localeCompare(b.app!.dueDate!));
-  const listed = new Set(toPay.map((f) => f.id));
+  const [asks, tickets, own, files, guides, bills] = await Promise.all([openAsks(ctx), listTickets(ctx), foldersOf(ctx.office.id), docsOf(ctx, [], 100), docsOf(ctx, [], 200, { dueFrom: addDays(today, -UNPAID_DAYS) }), billsDue(ctx, today)]);
+  const unpaid = guides.filter((f) => isToPay(f.app, today)).map((f) => guideDue(docView(ctx, own, today, f)));
+  const toPay = [...unpaid, ...bills].sort((a, b) => a.dueDate.localeCompare(b.dueDate) || a.title.localeCompare(b.title, "pt-BR"));
+  const listed = new Set(unpaid.map((d) => d.id));
   const since = addDays(today, -NEWS_DAYS);
   const news = files.filter((f) => !listed.has(f.id) && !f.fromClient && !f.app!.seenAt && dateKey(new Date(f.app!.at)) >= since);
-  return { asks, toPay: toPay.map((f) => docView(ctx, own, today, f)), news: news.map((f) => docView(ctx, own, today, f)), tickets: tickets.filter((t) => t.unread || t.state === "cliente") };
+  return { asks, toPay, news: news.map((f) => docView(ctx, own, today, f)), tickets: tickets.filter((t) => t.unread || t.state === "cliente") };
 }

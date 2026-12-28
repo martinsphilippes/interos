@@ -20,6 +20,8 @@ import { formatDocument } from "@/lib/format";
 import { SUBMODULE_BY_KEY, defaultSubmodules, effectiveSubmodules, type PortalSubmoduleKey } from "@/domain/partners/submodules";
 import {
   CLIENT_CONSENT_CATEGORIES,
+  PARTNER_EXTRAS,
+  PARTNER_EXTRA_LABELS,
   PARTNER_LINK_CATEGORY_LABELS,
   PARTNER_OFFICE_STATUS_LABELS,
   PARTNER_ROLE_LABELS,
@@ -27,6 +29,7 @@ import {
   clientLinkId,
   membershipId,
   type PartnerClientLink,
+  type PartnerExtra,
   type PartnerLinkCategory,
   type PartnerLinkGrant,
   type PartnerMembership,
@@ -401,6 +404,7 @@ export async function invitePartnerMember(input: InviteInput, actor: PartnerActo
     if (current) {
       tx.update(ref, {
         role: input.role,
+        extras: FieldValue.delete(),
         status: "convidado",
         invitedAt: now,
         invitedBy: actor.id,
@@ -616,7 +620,7 @@ export async function changePartnerMemberRole(officeId: string, partnerUserId: s
     if (!current || !TEAM_STATUSES.includes(current.status)) throw new BusinessError("Pessoa não encontrada na equipe deste escritório.");
     if (current.role === role) return null;
     assertTeam(office, members, { kind: "funcao", partnerUserId, role }, actor);
-    tx.update(membershipRef(current.id), { role, updatedAt: nowIso() });
+    tx.update(membershipRef(current.id), { role, extras: FieldValue.delete(), updatedAt: nowIso() });
     return { office, from: current.role };
   });
   if (!result) return;
@@ -627,6 +631,32 @@ export async function changePartnerMemberRole(officeId: string, partnerUserId: s
     office: result.office,
     title: `${person?.name ?? "Pessoa"}: ${PARTNER_ROLE_LABELS[result.from]} → ${PARTNER_ROLE_LABELS[role]}`,
     payload: { partnerUserId, changes: { role: { from: result.from, to: role } } },
+  });
+}
+
+/** Libera ou tira de um operador algo que a função não dá (o financeiro do escritório). Vale na próxima requisição dele. */
+export async function setPartnerMemberExtra(officeId: string, partnerUserId: string, extra: PartnerExtra, on: boolean, actor: PartnerActor): Promise<void> {
+  const office = await docdb.runTransaction(async (tx) => {
+    const { office, members } = await lockOffice(tx, officeId);
+    const current = members.find((m) => m.partnerUserId === partnerUserId);
+    if (!current || !TEAM_STATUSES.includes(current.status)) throw new BusinessError("Pessoa não encontrada na equipe deste escritório.");
+    if (current.role !== "operador") throw new BusinessError("Só dá para liberar isso a um operador.");
+    const now = new Set(current.extras);
+    if (now.has(extra) === on) return null;
+    if (on) now.add(extra);
+    else now.delete(extra);
+    const extras = PARTNER_EXTRAS.filter((e) => now.has(e));
+    tx.update(membershipRef(current.id), { extras: extras.length ? extras : FieldValue.delete(), updatedAt: nowIso() });
+    return office;
+  });
+  if (!office) return;
+  const person = await getById<PartnerUser>(COLLECTIONS.partnerUsers, partnerUserId);
+  await audit({
+    type: "partner.membership_changed",
+    actor,
+    office,
+    title: `${person?.name ?? "Pessoa"}: ${PARTNER_EXTRA_LABELS[extra]} ${on ? "liberado" : "retirado"}`,
+    payload: { partnerUserId, changes: { [`extra_${extra}`]: { from: !on, to: on } } },
   });
 }
 

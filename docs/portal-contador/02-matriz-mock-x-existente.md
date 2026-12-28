@@ -44,7 +44,7 @@ tem, com arquivo:linha) e `03-especificacao.md` (chaves, rotas e submódulos).
 | Dashboard Financeiro | `/accountant/notas/financial` | `/portal-contador/notas/painel` | `notas` | cobranças, margens e comissões do Interos, recortadas pelo escritório | decisão D10 |
 | DRE dos Clientes | `/accountant/notas/financial/dre` | `/portal-contador/notas/dre` | `notas-dados` | ERP Torre financeiro (DRE por grupo hoje) | função cliente nova; ERP P8 para conta e mês; D-N7 |
 | Financeiro dos Clientes | `/accountant/notas/financial/clients` | `/portal-contador/notas/financeiro-clientes` | `notas-dados` | ERP Torre financeiro (posição e aging hoje) | ERP P1 |
-| Financeiro do Escritório | `/accountant/notas/financial/office` | `/portal-contador/financeiro` | `financeiro-escritorio` | coleção própria do escritório (nova) | decisão D-F1, D-F2 |
+| Financeiro do Escritório | `/accountant/notas/financial/office` | `/portal-contador/financeiro` (e `/honorarios`, `/resultado`, `/ajustes`) | `financeiro-escritorio` | `partner_finance_*`, coleções próprias do escritório | entregue (`05`, 8.6), com honorários, cobrança com Pix e resultado, que o mock não tem |
 | Minha Chave PIX | `/accountant/notas/financial/pix` (oculta no menu) | `/portal-contador/pix` | — | — | indisponível (D10) |
 | Download XMLs | `/accountant/notas/reports/xml` | `/portal-contador/notas/xml` | `notas-dados` | ERP (pacote mensal existe só como tela e serviço) | ERP P3, P4; D-N8 |
 | Configurar senha | `/accountant/notas/settings/password` | `/portal-contador/perfil` (card Segurança: troca pelo link do e-mail) | `escritorio` | Supabase Auth (senha do próprio portal) | entregue |
@@ -145,12 +145,12 @@ tem, com arquivo:linha) e `03-especificacao.md` (chaves, rotas e submódulos).
 
 | Função | Onde existe | Decisão | Regra vem de | Observação |
 | --- | --- | --- | --- | --- |
-| Lançamento de receita e despesa | Interos (só despesa, em contas a pagar) | complementar | Interos + D-F1 | coleção própria do escritório; nunca os dados da Intercert |
-| Parcelas 2 a 60 | Interos (2 a 48, valor total dividido) | complementar | Interos + D-F2 | |
-| Oito frequências de repetição | Interos (mensal e anual) | complementar | spec §2 | |
-| Baixa inicial e baixa posterior | Interos (contas a pagar) | complementar | Interos | |
-| Calendário de vencimentos | Interos (`TaskCalendar`, de tarefas) | complementar | mock | |
-| Previsto x realizado | Interos (contas a pagar) | complementar | spec §2 | |
+| Lançamento de receita e despesa | Interos (só despesa, em contas a pagar) | entregue (`05`, 8.6) | D-F1 revista | coleções próprias do escritório; nunca os dados da Intercert |
+| Parcelas 2 a 60 | Interos (2 a 48, valor total dividido) | entregue | D-F2 | pelo valor total ou pelo de cada parcela |
+| Oito frequências de repetição | Interos (mensal e anual) | entregue | spec §2 | muda "só este" ou "este e os próximos" |
+| Baixa inicial e baixa posterior | Interos (contas a pagar) | entregue | Interos | também em parte e em lote |
+| Calendário de vencimentos | Interos (`TaskCalendar`, de tarefas) | entregue | mock | o dia filtra a lista |
+| Previsto x realizado | Interos (contas a pagar) | entregue | spec §2 | saldo só com o realizado; previsão à parte |
 
 ---
 

@@ -4,7 +4,7 @@ import * as React from "react";
 import { useRouter } from "next/navigation";
 import { Copy, KeyRound, Mail, Plus, RefreshCw, RotateCw, UserMinus, Users } from "lucide-react";
 import type { ActionResult } from "@/domain/types";
-import { PARTNER_MEMBERSHIP_STATUS_LABELS, PARTNER_ROLES, PARTNER_ROLE_DESCRIPTIONS, PARTNER_ROLE_LABELS, type PartnerRole } from "@/domain/partners/types";
+import { PARTNER_EXTRA_LABELS, PARTNER_MEMBERSHIP_STATUS_LABELS, PARTNER_ROLES, PARTNER_ROLE_DESCRIPTIONS, PARTNER_ROLE_LABELS, type PartnerExtra, type PartnerRole } from "@/domain/partners/types";
 import type { TeamMemberView } from "@/domain/partners/team";
 import { PASSWORD_MIN_LENGTH, generateProvisionalPassword, passwordProblem, provisionalPasswordMessage } from "@/domain/partners/password";
 import { formatDate, formatDateTime } from "@/lib/format";
@@ -18,6 +18,7 @@ import { FormError } from "@/components/ui/form-error";
 import { FormField } from "@/components/ui/form-field";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
+import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/toast";
 
@@ -35,6 +36,8 @@ export interface TeamActions {
   resend: (input: { officeId: string; partnerUserId: string }) => Promise<ActionResult<Delivery>>;
   changeRole: (input: { officeId: string; partnerUserId: string; role: PartnerRole }) => Promise<ActionResult<null>>;
   end: (input: { officeId: string; partnerUserId: string; reason?: string }) => Promise<ActionResult<null>>;
+  /** Só no portal: libera a um operador algo além da função. É do responsável, e a Intercert não faz por ele. */
+  setExtra?: (input: { officeId: string; partnerUserId: string; extra: PartnerExtra; on: boolean }) => Promise<ActionResult<null>>;
   /** Só na Administração › Parceiros: senha provisória para o primeiro acesso sem e-mail. */
   setPassword?: (input: { officeId: string; partnerUserId: string; password: string }) => Promise<ActionResult<null>>;
 }
@@ -45,6 +48,8 @@ export interface TeamManagerProps {
   /** Quem está vendo (no portal): a própria linha não tem ações (ninguém muda a própria função nem se desliga). */
   selfId?: string;
   can: { invite: boolean; edit: boolean; end: boolean; password?: boolean };
+  /** O que o responsável pode liberar a um operador, conforme os módulos do escritório. */
+  extras?: readonly PartnerExtra[];
   actions: TeamActions;
   audience: "interno" | "parceiro";
   /** Função sugerida no convite (o primeiro login de um escritório é o responsável). */
@@ -70,7 +75,7 @@ function deliveryToast(result: Delivery, sentText: string) {
   toast.warning("Convite registrado, mas o e-mail não saiu. Tente reenviar mais tarde.");
 }
 
-export function TeamManager({ officeId, members, selfId, can, actions, audience, defaultRole = "operador", passwordContext }: TeamManagerProps) {
+export function TeamManager({ officeId, members, selfId, can, extras = [], actions, audience, defaultRole = "operador", passwordContext }: TeamManagerProps) {
   const router = useRouter();
   const [inviteOpen, setInviteOpen] = React.useState(false);
   const [ending, setEnding] = React.useState<TeamMemberView | null>(null);
@@ -97,6 +102,8 @@ export function TeamManager({ officeId, members, selfId, can, actions, audience,
 
   const changeRole = (m: TeamMemberView, role: PartnerRole) =>
     run(`role:${m.partnerUserId}`, () => actions.changeRole({ officeId, partnerUserId: m.partnerUserId, role }), () => toast.success(`${m.name} agora é ${PARTNER_ROLE_LABELS[role]}.`));
+  const setExtra = (m: TeamMemberView, extra: PartnerExtra, on: boolean) =>
+    run(`${extra}:${m.partnerUserId}`, () => actions.setExtra!({ officeId, partnerUserId: m.partnerUserId, extra, on }), () => toast.success(on ? `${m.name} já pode usar: ${PARTNER_EXTRA_LABELS[extra]}.` : `${m.name} não vê mais: ${PARTNER_EXTRA_LABELS[extra]}.`));
   const resend = (m: TeamMemberView) =>
     run(`resend:${m.partnerUserId}`, () => actions.resend({ officeId, partnerUserId: m.partnerUserId }), (data) => deliveryToast(data, `Convite reenviado para ${m.email}.`));
 
@@ -147,6 +154,20 @@ export function TeamManager({ officeId, members, selfId, can, actions, audience,
                         <RotateCw /> Reenviar convite
                       </Button>
                     ) : null}
+                    {m.role === "operador"
+                      ? extras.map((x) =>
+                          can.edit && editable && actions.setExtra ? (
+                            <label key={x} className="mt-2 flex min-h-[44px] w-fit cursor-pointer items-center gap-2 text-sm text-foreground md:min-h-0">
+                              <Switch size="sm" checked={m.extras?.includes(x) ?? false} disabled={busy !== null} onCheckedChange={(on) => void setExtra(m, x, on)} aria-label={`${PARTNER_EXTRA_LABELS[x]}: acesso de ${m.name}`} />
+                              {PARTNER_EXTRA_LABELS[x]}
+                            </label>
+                          ) : m.extras?.includes(x) ? (
+                            <Badge key={x} size="sm" variant="muted" className="mt-2">
+                              {PARTNER_EXTRA_LABELS[x]}
+                            </Badge>
+                          ) : null,
+                        )
+                      : null}
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
                     {can.edit && editable ? (

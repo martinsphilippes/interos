@@ -1,7 +1,18 @@
 /**
- * Leitura simples de CSV colado ou lido de arquivo (sem dependências). Aceita separador vírgula,
- * ponto e vírgula ou tab (detectado pela linha de cabeçalho) e campos entre aspas.
+ * CSV sem dependências. A leitura aceita separador vírgula, ponto e vírgula ou tab (detectado pela linha de cabeçalho) e
+ * campos entre aspas; a escrita sai como o Excel em português abre: BOM, ponto e vírgula e quebra de linha do Windows.
  */
+
+/** O Excel executaria como fórmula o texto que começa assim: o apóstrofo o mantém como texto. Número fica como está. */
+const isFormula = (cell: string) => /^[=+\-@\t\r]/.test(cell) && !/^-?\d+(,\d+)?$/.test(cell);
+
+export function toCsv(rows: readonly (readonly string[])[]): string {
+  const text = (cell: string) => {
+    const safe = isFormula(cell) ? `'${cell}` : cell;
+    return /[";\n\r]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
+  };
+  return `\uFEFF${rows.map((r) => r.map(text).join(";")).join("\r\n")}\r\n`;
+}
 
 function detectDelimiter(headerLine: string): string {
   const counts = [";", ",", "\t"].map((d) => ({ d, n: headerLine.split(d).length }));

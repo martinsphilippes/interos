@@ -5,6 +5,7 @@
 import { COLLECTIONS } from "@/domain/types";
 import { dateKey } from "@/lib/format";
 import type { EffectivePermissions } from "@/domain/permissions";
+import { monthOf } from "@/domain/partners/bank-calendar";
 import {
   REPORT_KINDS,
   buildReport,
@@ -27,6 +28,7 @@ import { reportEmail } from "../partners/report-email";
 import { resolvePortalBaseUrl } from "../portal/service";
 import { getOfficeCertificates } from "./certificates";
 import { getOfficeCommissions } from "./commissions";
+import { getReportFinance } from "./finance";
 import { getOfficeLicenses } from "./licenses";
 import { listOfficePeople, listOwn, scopeOf, type PortalScope } from "./scope";
 import { activePeople, getReportTasks } from "./tasks";
@@ -40,6 +42,7 @@ export function reportReader(partnerUserId: string, role: PartnerRole, permissio
     certificates: permissions.has("contador.certificados.ver"),
     licenses: permissions.has("contador.licencas.ver"),
     commissions: permissions.has("contador.comissoes.ver"),
+    finance: permissions.has("contador.financeiro.ver"),
   };
 }
 
@@ -49,14 +52,16 @@ export async function loadReportData(scope: PortalScope, office: Pick<PartnerOff
   const periods = kinds.map((k) => reportPeriod(k, today));
   // O do dia só fala de tarefas.
   const full = kinds.some((k) => k !== "dia");
+  const closed = kinds.includes("mes") ? monthOf(reportPeriod("mes", today).back!.from) : undefined;
   const team = await activePeople(scope);
-  const [tasks, certificates, licenses, commissions] = await Promise.all([
+  const [tasks, certificates, licenses, commissions, finance] = await Promise.all([
     readers.some((r) => r.tasks) ? getReportTasks(scope, periods, team) : [],
     full && readers.some((r) => r.certificates) ? getOfficeCertificates(scope, now).then((c) => c.rows) : [],
     full && readers.some((r) => r.licenses) ? getOfficeLicenses(scope, office.licenseWindowDays, now).then((l) => l.rows) : [],
     full && readers.some((r) => r.commissions) ? getOfficeCommissions(scope).then((c) => c.rows.map((r) => ({ group: r.group, amount: r.amount, paidOn: r.paidAt ? dateKey(r.paidAt) : undefined }))) : [],
+    full && readers.some((r) => r.finance) ? getReportFinance(scope, closed, now) : undefined,
   ]);
-  return { officeName: office.name, people: new Map(team.map((p) => [p.id, p.name])), tasks, certificates, licenses, commissions };
+  return { officeName: office.name, people: new Map(team.map((p) => [p.id, p.name])), tasks, certificates, licenses, commissions, finance };
 }
 
 /** Relatório da própria pessoa com os dados de agora; null quando não há nada a informar. */
@@ -97,7 +102,12 @@ export interface ReportsPage {
 
 const MAX_HISTORY = 15;
 
-const GETS: Record<PartnerRole, string> = { responsavel: "o escritório inteiro", operador: "as próprias tarefas", consulta: "o escritório, sem a equipe" };
+/** O que chega para cada função, com e sem o financeiro do escritório. */
+const GETS: Record<PartnerRole, { base: string; finance?: string; noFinance?: string }> = {
+  responsavel: { base: "o escritório inteiro" },
+  operador: { base: "as próprias tarefas", finance: " e o financeiro" },
+  consulta: { base: "o escritório, sem a equipe", noFinance: " nem o financeiro" },
+};
 
 /** Tela Relatórios: quem recebe o quê, a prévia do relatório escolhido e os últimos envios. */
 export async function getReportsPage(ctx: PartnerContext, kind: ReportKind, options: { all: boolean }, now: Date = new Date()): Promise<ReportsPage> {
@@ -110,13 +120,14 @@ export async function getReportsPage(ctx: PartnerContext, kind: ReportKind, opti
     resolvePortalBaseUrl(),
   ]);
   const views = people
-    .map(({ membership: { role }, person }): ReportPersonView => {
+    .map(({ membership: { role, extras }, person }): ReportPersonView => {
       const on = new Set(subscriptions.filter((s) => s.active && s.partnerUserId === person.id).map((s) => s.kind));
-      const reader = reportReader(person.id, role, resolvePartnerPermissions({ id: person.id, role, submodules: ctx.submodules }));
+      const reader = reportReader(person.id, role, resolvePartnerPermissions({ id: person.id, role, extras, submodules: ctx.submodules }));
+      const gets = GETS[role];
       return {
         id: person.id,
         name: person.name,
-        gets: reader.tasks ? `${PARTNER_ROLE_LABELS[role]}: ${GETS[role]}` : PARTNER_ROLE_LABELS[role],
+        gets: reader.tasks ? `${PARTNER_ROLE_LABELS[role]}: ${gets.base}${(reader.finance ? gets.finance : ctx.submodules.has("financeiro-escritorio") && gets.noFinance) || ""}` : PARTNER_ROLE_LABELS[role],
         on: REPORT_KINDS.filter((k) => on.has(k)),
         available: REPORT_KINDS.filter((k) => reportHasSource(k, reader)),
       };

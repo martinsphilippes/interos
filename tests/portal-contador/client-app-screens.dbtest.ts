@@ -27,11 +27,15 @@ import { DELETE, GET, POST as FINISH, PUT } from "@/app/(cliente)/app/[office]/a
 import { POST as START } from "@/app/(cliente)/app/[office]/arquivos/route";
 import { GET as ICON } from "@/app/(cliente)/app/[office]/icone/[tamanho]/route";
 import AppScreen from "@/app/(contador)/portal-contador/app/page";
+import { SolicitacoesView } from "@/app/(contador)/portal-contador/app/solicitacoes-view";
 import { batchSet, getById, list, update } from "@/server/db";
 import { COLLECTIONS } from "@/domain/types";
 import { APP_FILES_PER_DAY, APP_FILE_MAX_BYTES, appIconPath, type AppPerson } from "@/domain/partners/client-app";
 import type { AppAsk } from "@/domain/partners/client-app-asks";
+import { RECEIPT_TEXT } from "@/domain/partners/client-app-tickets";
+import type { OfficeClient } from "@/domain/partners/office-clients";
 import type { DriveFile } from "@/domain/partners/office-drive";
+import type { FinanceEntry } from "@/domain/partners/office-finance";
 import type { PartnerNotice, PartnerOffice, PartnerRole } from "@/domain/partners/types";
 import * as office from "@/server/accountant-portal/client-app-actions";
 import { getAppHome, getAppSummary, listAccess } from "@/server/accountant-portal/client-app";
@@ -39,8 +43,10 @@ import { getAskRow, getAskRules, listAsks } from "@/server/accountant-portal/cli
 import { listAppDocs } from "@/server/accountant-portal/client-app-docs";
 import { getOfficeTicket, listOfficeTickets } from "@/server/accountant-portal/client-app-tickets";
 import { setOfficeClientStatusAction } from "@/server/accountant-portal/office-client-actions";
+import { scopeOf } from "@/server/accountant-portal/scope";
 import { APP_PREVIEW_COOKIE } from "@/server/auth/app-session-token";
 import { createAppPreview, createAppSession, getAppContext, type AppContext } from "@/server/auth/app-session";
+import { requirePartner } from "@/server/auth/partner-session";
 import { PARTNER_SESSION_COOKIE, encodePartnerSession } from "@/server/auth/partner-session-token";
 import * as app from "@/server/client-app/actions";
 import { appLogoImage } from "@/server/client-app/brand";
@@ -50,6 +56,7 @@ import { changeAsks, createAsks, saveAskRule } from "@/server/partners/client-ap
 import { publishFiles } from "@/server/partners/client-app-files";
 import { openTicket, replyTicket } from "@/server/partners/client-app-tickets";
 import { changeFiles, completeUpload, putPart, startUpload } from "@/server/partners/drive";
+import { changeEntries, createEntries } from "@/server/partners/finance";
 import { setOfficeClientStatus } from "@/server/partners/office-clients";
 import { DEVICE, FULL, NOW, PNG, TEAM, days, driveFile, fakeOutside, fileOf, member, minutes, outside, ownFolders, removeWorlds, restoreOutside, sentTo, tokenOf, world, type World } from "./client-app-world";
 
@@ -240,7 +247,7 @@ describe("o que o cliente vê", () => {
     const ctx = await enter(w, joana);
     const home = await getHome(ctx);
     expect(home.asks.map((a) => a.id)).toEqual([pedido.id]);
-    expect(home.toPay.map((d) => [d.id, d.pay!.dueText])).toEqual([[vencida, "Venceu em 04/12"], [hoje, "Vence hoje"], [amanha, "Vence amanhã"]]);
+    expect(home.toPay.map((d) => [d.id, d.dueText])).toEqual([[vencida, "Venceu em 04/12"], [hoje, "Vence hoje"], [amanha, "Vence amanhã"]]);
     expect(home.news.map((d) => d.id)).toEqual([novo]);
     expect(home.tickets.map((t) => [t.id, t.stateLabel, t.unread])).toEqual([[answered.id, "Aguardando você", true]]);
     expect((await listTickets(ctx)).map((t) => t.id)).toEqual([answered.id, waiting.id]);
@@ -791,6 +798,36 @@ describe("telas do escritório", () => {
     expect(await getOfficeTicket(scope(other), await home(other), guia.id)).toBeNull();
   });
 
+  it("comprovante de pagamento: só quem vê o financeiro sabe de que conta é e quanto", async () => {
+    const w = await world({ submodules: ["meus-clientes", "tarefas", "documentos", "app-cliente", "financeiro-escritorio"] });
+    // Bruno cuida do departamento financeiro da Padaria, sem a liberação do financeiro do escritório.
+    await update<OfficeClient>(COLLECTIONS.partnerOfficeClients, w.padaria, { owners: { financeiro: w.bruno.id } });
+    await createEntries(w.id, { kind: "receber", description: "Abertura de filial", category: "servicos", amount: 1234.56, dueDate: "2026-11-20", clientId: w.padaria }, w.ana, NOW);
+    const [bill] = await list<FinanceEntry>(COLLECTIONS.partnerFinanceEntries, { where: [["officeId", "==", w.id]] });
+    await enter(w, await member(w, { email: "joana@padaria.example", clientIds: [w.padaria] }));
+    const opened = await app.openTicketAction(w.slug, { clientId: w.padaria, kind: "pagamento", billId: bill.id, text: RECEIPT_TEXT, fileIds: [] });
+    const id = opened.ok ? opened.data.id : "";
+    await settle();
+    const nothing = /filial|1234[.,]56|1\.234/;
+    expect(JSON.stringify([await noticesOf(w), outside.mails])).not.toMatch(nothing);
+    const screenOf = async (who: World["ana"]) => {
+      signIn(w, who);
+      const ctx = await requirePartner();
+      // A gaveta só existe no navegador: aqui, tudo o que a tela entrega a ele.
+      return JSON.stringify(await SolicitacoesView({ ctx, scope: scopeOf(ctx), home: await getAppHome(scopeOf(ctx), ctx.office), sp: { id } }));
+    };
+    expect(await screenOf(w.ana)).toMatch(/"bill":{"title":"Abertura de filial","amount":1234.56,"stateText":"Pagamento avisado. Confira no extrato.","situation":"avisado","month":"2026-12"}/);
+    for (const who of [w.bruno, w.carla]) {
+      const sent = await screenOf(who);
+      expect(sent, who.name).toContain(RECEIPT_TEXT);
+      expect(sent, who.name).not.toMatch(nothing);
+    }
+    expect(await getOfficeTicket(scope(w), await home(w), id)).toMatchObject({ bill: undefined });
+    // A situação acompanha a conta.
+    await changeEntries(w.id, [bill.id], { kind: "baixar", on: "2026-12-10" }, w.ana, NOW);
+    expect((await getOfficeTicket(scope(w), await home(w), id, true))?.bill).toEqual({ title: "Abertura de filial", amount: 1234.56, stateText: "Recebido em 10/12/2026", situation: "pago", month: "2026-12" });
+  });
+
   it("o que ficou em aberto com cliente inativado sai das listas e dos números, e volta com ele", async () => {
     const w = await world();
     const joana = await member(w, { phone: "(88) 99911-2233", email: "joana@padaria.example", clientIds: [w.padaria, w.oficina] });
@@ -983,7 +1020,7 @@ describe("ações do escritório", () => {
     expect(await office.replyClientTicketAction({ ...reply, guides: [{ id: nova, amount: 912.5 }] })).toEqual({ ok: false, error: "Informe o vencimento da guia." });
     expect(await office.replyClientTicketAction({ ...reply, guides: [{ id: nova, dueDate: "2026-12-15", amount: 912.5 }] })).toEqual({ ok: true, data: null });
     await settle();
-    expect((await getHome(ctx)).toPay).toMatchObject([{ id: nova, pay: { dueDate: "2026-12-15" } }]);
+    expect((await getHome(ctx)).toPay).toMatchObject([{ id: nova, dueDate: "2026-12-15" }]);
     expect(await getDocument(ctx, antiga)).toBeNull();
     // A conversa continua dizendo de que guia se falava, sem oferecer a troca de novo.
     expect(await about()).toEqual({ id: antiga, name: "DAS 11-2026.pdf", available: true, guide: undefined });

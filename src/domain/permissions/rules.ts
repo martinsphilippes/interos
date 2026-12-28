@@ -4,7 +4,7 @@
  * quickAction.rule, checkedIn) são aplicadas pelo resolvedor sobre esta mesma função.
  */
 import { DEPARTMENT_LABELS, ROLE_KEYS, ROLE_LABELS, type DepartmentKey, type RoleKey } from "../constants";
-import { PARTNER_ROLES, PARTNER_ROLE_LABELS, type PartnerRole } from "../partners/types";
+import { PARTNER_EXTRAS, PARTNER_EXTRA_LABELS, PARTNER_ROLES, PARTNER_ROLE_LABELS, type PartnerExtra, type PartnerRole } from "../partners/types";
 import { NODE_BY_KEY } from "./catalog";
 import type { AccessRule } from "./types";
 
@@ -25,6 +25,8 @@ export interface RuleSubject {
   readonly audience?: "interno" | "parceiro";
   /** Função da pessoa no escritório ativo (só público parceiro). */
   readonly partnerRole?: PartnerRole;
+  /** O que o responsável liberou à pessoa além da função (só público parceiro). */
+  readonly partnerExtras?: readonly PartnerExtra[];
 }
 
 export interface RuleContext {
@@ -58,6 +60,8 @@ export function evaluateRule(rule: AccessRule, subject: RuleSubject, ctx: RuleCo
   if ("any" in rule) return rule.any.some((r) => evaluateRule(r, subject, ctx));
   if ("all" in rule) return rule.all.every((r) => evaluateRule(r, subject, ctx));
   if ("partnerRole" in rule) return subject.audience === "parceiro" && subject.partnerRole !== undefined && asList(rule.partnerRole).includes(subject.partnerRole);
+  // A liberação é só do operador: a consulta não ganha acesso por ela, e o responsável não depende dela.
+  if ("partnerExtra" in rule) return subject.audience === "parceiro" && subject.partnerRole === "operador" && (subject.partnerExtras ?? []).includes(rule.partnerExtra);
   // Regras do público interno nunca valem para o parceiro (falha fechada mesmo se alguém as usar numa tela do portal).
   if (subject.audience === "parceiro" && ("role" in rule || "department" in rule || "manager" in rule || "director" in rule || "managerOf" in rule)) return false;
   if ("role" in rule) return asList(rule.role).includes(subject.role);
@@ -93,6 +97,8 @@ export function isValidRule(rule: unknown): rule is AccessRule {
       return typeof value === "string" && NODE_BY_KEY.has(value);
     case "partnerRole":
       return asList(value as string).length > 0 && asList(value as string).every((r) => (PARTNER_ROLES as readonly string[]).includes(r));
+    case "partnerExtra":
+      return (PARTNER_EXTRAS as readonly unknown[]).includes(value);
     default:
       return false;
   }
@@ -144,6 +150,7 @@ function describeInner(rule: AccessRule, nested: boolean): string {
     const labels = asList(rule.partnerRole).map((r) => PARTNER_ROLE_LABELS[r]);
     return `${labels.length > 1 ? "funções" : "função"} ${joinPt(labels)} do escritório`;
   }
+  if ("partnerExtra" in rule) return `operador com acesso a «${PARTNER_EXTRA_LABELS[rule.partnerExtra]}»`;
   if ("managerOf" in rule) return `gestores de ${DEPARTMENT_LABELS[rule.managerOf]} (gestor, diretoria ou administrador com papel ou departamento ${DEPARTMENT_LABELS[rule.managerOf]})`;
   if ("can" in rule) {
     const node = NODE_BY_KEY.get(rule.can);

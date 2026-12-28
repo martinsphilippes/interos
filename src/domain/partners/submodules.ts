@@ -171,11 +171,11 @@ export const PORTAL_SUBMODULES: readonly PortalSubmoduleDef[] = [
   {
     key: "financeiro-escritorio",
     label: "Financeiro do escritório",
-    description: "Receitas e despesas do próprio escritório, separadas dos dados dos clientes.",
+    description: "Contas a receber e a pagar do próprio escritório: honorários de cada cliente, cobrança com Pix, saldo e resultado do mês. Vendido à parte.",
     icon: "Wallet",
-    dependsOn: ["escritorio"],
+    dependsOn: ["meus-clientes"],
     defaultEnabled: false,
-    stage: "em-construcao",
+    stage: "disponivel",
   },
   {
     key: "assistente",

@@ -190,7 +190,7 @@ export async function getPartnerOfficeDetail(id: string): Promise<PartnerOfficeD
   ]);
   const view = (m: PartnerMembership): TeamMemberView => {
     const p = people.get(m.partnerUserId);
-    return { partnerUserId: m.partnerUserId, name: p?.name ?? "(pessoa removida)", email: p?.email ?? "", role: m.role, status: m.status, invitedAt: m.invitedAt, activatedAt: m.activatedAt, lastLoginAt: p?.lastLoginAt };
+    return { partnerUserId: m.partnerUserId, name: p?.name ?? "(pessoa removida)", email: p?.email ?? "", role: m.role, extras: m.extras, status: m.status, invitedAt: m.invitedAt, activatedAt: m.activatedAt, lastLoginAt: p?.lastLoginAt };
   };
   const current = memberships.filter((m) => TEAM_STATUSES.includes(m.status));
   const former = memberships.filter((m) => !TEAM_STATUSES.includes(m.status));

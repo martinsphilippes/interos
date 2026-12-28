@@ -6,19 +6,23 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { create, getById, list, update } from "@/server/db";
 import { closeDocdb, docdb } from "@/server/docdb";
 import { COLLECTIONS, type Communication, type DomainEvent } from "@/domain/types";
+import { officeClientId, type OfficeClient } from "@/domain/partners/office-clients";
+import type { FinanceEntry, NewEntryInput } from "@/domain/partners/office-finance";
 import { reportSubscriptionId, type ReportKind, type ReportSubscription } from "@/domain/partners/office-reports";
 import { membershipId, type PartnerMembership, type PartnerOffice, type PartnerRole, type PartnerUser } from "@/domain/partners/types";
 import { effectiveSubmodules } from "@/domain/partners/submodules";
 import { resolvePartnerPermissions } from "@/server/auth/permissions";
 import type { PartnerContext } from "@/server/auth/partner-session";
 import { getReportsPage, shouldInviteToReports } from "@/server/accountant-portal/reports";
+import { changeEntries, createEntries } from "@/server/partners/finance";
 import { sendReportToMe, setReportSubscription, sweepReports } from "@/server/partners/reports";
+import { setPartnerMemberExtra } from "@/server/partners/service";
 import { createTask } from "@/server/partners/tasks";
 
 const RUN = `rp${Date.now().toString(36)}`;
-const [A, B, SUSP, NEW] = ["a", "b", "s", "n"].map((x) => `${RUN}_${x}`);
+const [A, B, SUSP, NEW, FIN] = ["a", "b", "s", "n", "f"].map((x) => `${RUN}_${x}`);
 const [ANA, BRUNO, CARLA, DAVI] = ["ana", "bruno", "carla", "davi"].map((x) => `pu_${RUN}_${x}`);
-const OFFICES = [A, B, SUSP, NEW];
+const OFFICES = [A, B, SUSP, NEW, FIN];
 const ACTOR = { kind: "parceiro" as const, id: ANA, name: "Ana" };
 /** Terça, quarta e quinta-feira úteis; a semana começou na segunda, 11/01. */
 const at = (day: string) => new Date(`${day}T09:00:00Z`);
@@ -37,16 +41,16 @@ const to = (person: string) => inbox.filter((m) => m.to[0] === `${person}@x.test
 async function session(officeId: string, person: string): Promise<PartnerContext> {
   const [office, user, membership] = await Promise.all([getById<PartnerOffice>(COLLECTIONS.partnerOffices, officeId), getById<PartnerUser>(COLLECTIONS.partnerUsers, person), getById<PartnerMembership>(COLLECTIONS.partnerMemberships, membershipId(officeId, person))]);
   const submodules = effectiveSubmodules(office!.submodules);
-  const role = membership!.role;
-  return { office: office!, user: user!, membership: membership!, role, submodules, permissions: resolvePartnerPermissions({ id: person, role, submodules }), via: "auth", issuedAtMs: 0, remember: false };
+  const { role, extras } = membership!;
+  return { office: office!, user: user!, membership: membership!, role, submodules, permissions: resolvePartnerPermissions({ id: person, role, extras, submodules }), via: "auth", issuedAtMs: 0, remember: false };
 }
 
 beforeAll(async () => {
-  for (const [id, status, submodules] of [[A, "ativo", ["meus-clientes", "tarefas"]], [B, "ativo", ["meus-clientes", "tarefas"]], [SUSP, "suspenso", ["meus-clientes", "tarefas"]], [NEW, "ativo", ["meus-clientes", "tarefas"]]] as const) {
+  for (const [id, status, submodules] of [[A, "ativo", ["meus-clientes", "tarefas"]], [B, "ativo", ["meus-clientes", "tarefas"]], [SUSP, "suspenso", ["meus-clientes", "tarefas"]], [NEW, "ativo", ["meus-clientes", "tarefas"]], [FIN, "ativo", ["meus-clientes", "financeiro-escritorio"]]] as const) {
     await create<PartnerOffice>(COLLECTIONS.partnerOffices, { name: `Escritório ${id}`, document: "45678912000155", kind: "contabil", status, submodules: [...submodules] }, id);
   }
   for (const [id, name] of [[ANA, "Ana Souza"], [BRUNO, "Bruno Dias"], [CARLA, "Carla Luz"], [DAVI, "Davi Reis"]]) await create(COLLECTIONS.partnerUsers, { name, email: `${id}@x.test`, active: true } as never, id);
-  const members: [string, string, PartnerRole, string][] = [[A, ANA, "responsavel", "ativo"], [A, BRUNO, "operador", "ativo"], [A, CARLA, "consulta", "ativo"], [A, DAVI, "operador", "convidado"], [B, ANA, "responsavel", "ativo"], [SUSP, ANA, "responsavel", "ativo"], [NEW, ANA, "responsavel", "ativo"]];
+  const members: [string, string, PartnerRole, string][] = [[A, ANA, "responsavel", "ativo"], [A, BRUNO, "operador", "ativo"], [A, CARLA, "consulta", "ativo"], [A, DAVI, "operador", "convidado"], [B, ANA, "responsavel", "ativo"], [SUSP, ANA, "responsavel", "ativo"], [NEW, ANA, "responsavel", "ativo"], [FIN, ANA, "responsavel", "ativo"], [FIN, BRUNO, "operador", "ativo"], [FIN, CARLA, "consulta", "ativo"]];
   for (const [officeId, partnerUserId, role, status] of members) await create(COLLECTIONS.partnerMemberships, { officeId, partnerUserId, role, status, invitedAt: "2026-01-01T00:00:00Z", invitedBy: "user_admin", invitedByKind: "interno" } as never, membershipId(officeId, partnerUserId));
   const task = (officeId: string, title: string, dueDate: string, assigneeId?: string) => createTask(officeId, { title, department: "fiscal", dueDate, assigneeId, steps: [] }, ACTOR, at("2027-01-04"));
   await task(A, "Tarefa da Ana", "2027-01-12", ANA);
@@ -82,7 +86,8 @@ afterEach(async () => {
 afterAll(async () => {
   const sql = docdb.sql();
   const like = `${RUN}%`;
-  await sql`delete from interos.partner_tasks where data->>'officeId' like ${like}`;
+  for (const table of ["partner_tasks", "partner_finance_entries", "partner_finance_rules", "partner_office_clients", "partner_notices"]) await sql.unsafe(`delete from interos.${table} where data->>'officeId' like $1`, [like]);
+  await sql`delete from interos.partner_finance_settings where id like ${like}`;
   await sql`delete from interos.partner_memberships where data->>'officeId' like ${like}`;
   await sql`delete from interos.partner_users where id like ${`pu_${RUN}%`}`;
   await sql`delete from interos.events where data->'payload'->>'officeId' like ${like}`;
@@ -176,6 +181,41 @@ describe("relatórios por e-mail no banco", () => {
     expect(await sweep(TUE, { deadline: Date.now() - 1 })).toMatchObject({ sent: 0, pending: 1 });
     expect((await sub(A, ANA, "dia"))?.sends).toEqual([]);
     expect((await sweep(TUE)).sent).toBe(1);
+  });
+
+  it("o financeiro do escritório vai só a quem o vê: as contas da semana, quem está devendo e o mês fechado", async () => {
+    const client = officeClientId(FIN, "11222333000181");
+    await create<OfficeClient>(COLLECTIONS.partnerOfficeClients, { officeId: FIN, document: "11222333000181", tradeName: "Padaria Sol", status: "ativo", source: "manual" }, client);
+    const day = at("2027-01-04");
+    const add = (over: Partial<NewEntryInput>) => createEntries(FIN, { kind: "pagar", description: "Aluguel", category: "aluguel", amount: 1500, dueDate: "2027-01-15", ...over }, ACTOR, day);
+    await add({});
+    await add({ description: "Internet", category: "contas", amount: 99.9, dueDate: "2027-01-06" });
+    await add({ description: "Fora da semana", dueDate: "2027-01-18" });
+    await add({ kind: "receber", description: "Honorários de novembro", category: "honorarios", amount: 350.5, dueDate: "2026-12-10", clientId: client });
+    await add({ kind: "receber", description: "Abertura", category: "servicos", amount: 800, dueDate: "2026-12-20", clientId: client, paidOn: "2026-12-21" });
+    await add({ kind: "receber", description: "Aporte", category: "aportes", amount: 5000, dueDate: "2026-12-20", paidOn: "2026-12-20" });
+    for (const person of [ANA, BRUNO, CARLA]) await turnOn(FIN, person, "semana", "mes");
+
+    expect(await sweep(day)).toMatchObject({ sent: 2, empty: 4, failed: 0 });
+    const [week, month] = ["Resumo da semana", "Fechamento de dezembro"].map((s) => to(ANA).find((m) => m.subject.startsWith(s))!.text.replace(/\u00a0/g, " "));
+    expect(week).toMatch(/CONTAS DO ESCRITÓRIO A PAGAR\n- Internet · R\$ 99,90 · vence 06\/01\/2027\n[\s\S]*CLIENTES EM ATRASO\n- Padaria Sol · Venceu 10\/12\/2026 · R\$ 350,50/);
+    // O aporte dos sócios não é receita.
+    expect(month).toMatch(/O QUE ENTROU E SAIU EM DEZEMBRO\n- Receitas · R\$ 800,00\n- Despesas · R\$ 0,00\n- Lucro · R\$ 800,00/);
+    expect(week + month).not.toMatch(/Fora da semana|Aporte/);
+    expect(inbox.map((m) => m.to[0])).toEqual([`${ANA}@x.test`, `${ANA}@x.test`]);
+
+    // Liberado o financeiro, o operador passa a receber. Paga a conta, ela sai.
+    await setPartnerMemberExtra(FIN, BRUNO, "financeiro", true, ACTOR);
+    const bills = await list<FinanceEntry>(COLLECTIONS.partnerFinanceEntries, { where: [["officeId", "==", FIN], ["kind", "==", "pagar"]] });
+    await changeEntries(FIN, bills.map((b) => b.id), { kind: "baixar", on: "2027-01-05" }, ACTOR, at("2027-01-05"));
+    inbox.length = 0;
+    expect(await sweep(at("2027-01-11"))).toMatchObject({ sent: 2 });
+    expect(inbox.map((m) => m.to[0]).sort()).toEqual([`${ANA}@x.test`, `${BRUNO}@x.test`].sort());
+    expect(to(BRUNO)[0].text).toContain("Padaria Sol");
+    expect(to(BRUNO)[0].text).not.toMatch(/A PAGAR|Internet/);
+
+    const gets = async (person: string) => (await getReportsPage(await session(FIN, person), "semana", { all: false }, day)).me;
+    expect((await Promise.all([ANA, BRUNO, CARLA].map(gets))).map((p) => p.available)).toEqual([["semana", "mes"], ["semana", "mes"], []]);
   });
 
   it("a tela mostra a cada um o que é dele; mudar o de outra pessoa fica na auditoria", async () => {

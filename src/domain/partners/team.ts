@@ -10,7 +10,7 @@
  * no link: a pessoa define a senha pelo e-mail do Supabase em /ativar-conta) e a normalização de e-mail.
  */
 import { BASE_SUBMODULE, PORTAL_SUBMODULE_KEYS, SUBMODULE_BY_KEY, isPortalSubmoduleKey, type PortalSubmoduleKey } from "./submodules";
-import { PARTNER_ROLES, PARTNER_ROLE_LABELS, type PartnerMembershipStatus, type PartnerOfficeStatus, type PartnerRole } from "./types";
+import { PARTNER_ROLES, PARTNER_ROLE_LABELS, type PartnerExtra, type PartnerMembershipStatus, type PartnerOfficeStatus, type PartnerRole } from "./types";
 
 /** Vínculos que contam como equipe do escritório (dão ou darão acesso). */
 export const TEAM_STATUSES: readonly PartnerMembershipStatus[] = ["ativo", "convidado"];
@@ -109,6 +109,8 @@ export interface TeamMemberView {
   name: string;
   email: string;
   role: PartnerRole;
+  /** O que o responsável liberou além da função. */
+  extras?: PartnerExtra[];
   status: PartnerMembershipStatus;
   invitedAt: string;
   activatedAt?: string;
