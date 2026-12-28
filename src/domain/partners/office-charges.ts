@@ -8,8 +8,9 @@ import { PIX_KEY_TYPES, PIX_KEY_TYPE_LABELS, type PixKeyType } from "../banking"
 import { emailIdentity, nationalNumber } from "../phone";
 import type { BaseEntity } from "../types";
 import { addDays } from "./bank-calendar";
+import { payDueText, shortDay, type PaymentState } from "./client-app";
 import { formatAnyDocument, normalizeDocument } from "./office-clients";
-import { entryTitle, isLate, isTold, sumAmounts, type FinanceEntry, type OfficePix } from "./office-finance";
+import { entryTitle, isLate, isTold, payableUntil, sumAmounts, type FinanceEntry, type OfficePix } from "./office-finance";
 import { brDate } from "./office-tasks";
 import { crc16 } from "./pay-code";
 
@@ -51,11 +52,19 @@ export const pixKeyOptions = (raw: string): Pick<OfficePix, "kind" | "key">[] =>
     return key ? [{ kind, key }] : [];
   });
 
+/** Para onde o cliente paga: ele confere o nome no aplicativo do banco. */
+export interface ChargePayee {
+  name: string;
+  /** A chave como se lê. */
+  key: string;
+}
 /** A chave como se lê. */
 export function pixKeyText({ kind, key }: Pick<OfficePix, "kind" | "key">): string {
   if (kind === "cnpj" || kind === "cpf") return formatAnyDocument(key);
   return kind === "telefone" ? key.replace(/^\+55(\d{2})(\d{5})(\d{4})$/, "($1) $2-$3") : key;
 }
+
+export const payeeOf = (pix: OfficePix | undefined): ChargePayee | undefined => pix && { name: pix.name, key: pixKeyText(pix) };
 
 export const MAX_PIX_NAME = 25;
 export const MAX_PIX_CITY = 15;
@@ -123,45 +132,75 @@ type Owed = Pick<FinanceEntry, "id" | "kind" | "open" | "status" | "clientId" | 
 export const chargeItems = <T extends Owed>(entries: readonly T[], clientId: string, today: string): T[] =>
   entries.filter((e) => e.kind === "receber" && e.open && e.clientId === clientId && e.dueDate <= addDays(today, CHARGE_AHEAD_DAYS)).sort((a, b) => a.dueDate.localeCompare(b.dueDate) || a.id.localeCompare(b.id));
 
+/** Situação de uma conta para quem paga; "conferindo" = ele avisou que pagou, e o escritório ainda não conferiu. */
+export type BillState = PaymentState | "conferindo";
+
+/** Uma conta com o escritório como o cliente a vê, no link e no app. */
+export interface Bill {
+  id: string;
+  title: string;
+  /** Em aberto, o que falta pagar; paga, o que foi pago. */
+  amount: number;
+  dueDate: string;
+  state: BillState;
+  /** "Vence hoje", "Venceu em 10/12", "Em conferência", "Paga em 12/12". */
+  stateText: string;
+  /** O escritório conferiu o aviso de pagamento e não achou. */
+  denied?: boolean;
+  /** Pix copia e cola; ausente = não há o que pagar, ou o escritório não cadastrou a chave. */
+  pix?: string;
+}
+
+export interface BillContext {
+  clientName: string;
+  pix?: OfficePix;
+  today: string;
+}
+
 const tagOf = (e: Pick<Owed, "category" | "competence" | "dueDate">) => {
   const when = e.competence ?? e.dueDate.slice(0, 7);
   return `${e.category === "honorarios" ? "HON" : "COB"}${when.length === 7 ? `${when.slice(5)}${when.slice(0, 4)}` : when}`;
 };
 
-export interface ChargeLine {
-  id: string;
-  title: string;
-  amount: number;
-  dueDate: string;
-  late: boolean;
-  /** Pix copia e cola; ausente = o escritório não cadastrou a chave ou o cliente já avisou que pagou. */
-  pix?: string;
-  /** O cliente avisou que pagou ("avisado"), ou o escritório conferiu e não achou ("negado"). */
-  told?: "avisado" | "negado";
-}
-export interface ChargeView {
-  lines: ChargeLine[];
-  /** O que falta pagar, sem o que o cliente avisou que pagou: quem paga o total não paga de novo o que está em conferência. */
-  total: number;
-  /** Pix do total, quando há mais de uma conta a pagar. */
-  pix?: string;
-}
-/** As contas do cliente com o Pix de cada uma e o do total. */
-export function chargeView(items: readonly Owed[], clientName: string, pix: OfficePix | undefined, today: string): ChargeView {
-  const due = items.filter((e) => !isTold(e));
-  const total = sumAmounts(due.map((e) => e.amount));
+/** Até quando pagar em dia: vencimento em fim de semana ou feriado vale até o dia útil seguinte. */
+const payBy = (e: Owed, today: string): string => (e.dueDate < today && !isLate(e, today) ? payableUntil(e.dueDate) : e.dueDate);
+
+export function billOf(e: Owed & Pick<FinanceEntry, "paidOn" | "paidAmount">, { clientName, pix, today }: BillContext): Bill {
+  const bill = { id: e.id, title: entryTitle(e), amount: e.amount, dueDate: e.dueDate };
+  if (e.status === "pago") return { ...bill, amount: e.paidAmount ?? e.amount, state: "paga", stateText: `Paga em ${shortDay(e.paidOn ?? e.dueDate, today)}` };
+  if (isTold(e)) return { ...bill, state: "conferindo", stateText: "Em conferência" };
+  const due = payBy(e, today);
   return {
-    lines: items.map((e) => ({
-      id: e.id,
-      title: entryTitle(e),
-      amount: e.amount,
-      dueDate: e.dueDate,
-      late: isLate(e, today),
-      pix: pix && !isTold(e) ? pixCode(pix, { amount: e.amount, text: entryTitle(e), tag: `${tagOf(e)}${clientName}` }) : undefined,
-      told: isTold(e) ? "avisado" : e.told ? "negado" : undefined,
-    })),
-    total,
-    pix: pix && due.length > 1 ? pixCode(pix, { amount: total, text: `${due.length} contas em aberto`, tag: `TOTAL${clientName}` }) : undefined,
+    ...bill,
+    state: isLate(e, today) ? "vencida" : due === today ? "hoje" : "a_vencer",
+    stateText: payDueText(due, today),
+    denied: e.told?.denied,
+    pix: pix && pixCode(pix, { amount: e.amount, text: bill.title, tag: `${tagOf(e)}${clientName}` }),
+  };
+}
+
+/** As contas em aberto de um cliente, do mais antigo ao mais novo em cada grupo. */
+export interface ChargeView {
+  /** O que pagar agora: as atrasadas ou, sem nenhuma, as próximas. */
+  now: Bill[];
+  /** Havendo atrasadas, as que ainda vão vencer: não entram no total. */
+  later: Bill[];
+  /** O cliente avisou que pagou: fora do total, para ninguém pagar duas vezes. */
+  checking: Bill[];
+  /** Para pagar de uma vez, quando `now` tem mais de uma. */
+  all?: { ids: string[]; amount: number; pix?: string };
+}
+export function chargeView(items: readonly Owed[], ctx: BillContext): ChargeView {
+  const bills = items.map((e) => billOf(e, ctx));
+  const late = bills.filter((b) => b.state === "vencida");
+  const next = bills.filter((b) => b.state === "hoje" || b.state === "a_vencer");
+  const now = late.length ? late : next;
+  const amount = sumAmounts(now.map((b) => b.amount));
+  return {
+    now,
+    later: late.length ? next : [],
+    checking: bills.filter((b) => b.state === "conferindo"),
+    all: now.length > 1 ? { ids: now.map((b) => b.id), amount, pix: ctx.pix && pixCode(ctx.pix, { amount, text: `${now.length} contas em aberto`, tag: `TOTAL${ctx.clientName}` }) } : undefined,
   };
 }
 
@@ -182,8 +221,10 @@ export const CHARGE_LINK_DAYS = 60;
 export const chargePath = (token: string): string => `/cobranca/${token}`;
 
 const MESSAGE_LINES = 6;
-const lineText = (e: Pick<Owed, "description" | "installment" | "amount" | "dueDate">, today: string) =>
-  `${entryTitle(e)}: ${formatCurrency(e.amount)}, ${e.dueDate === today ? "vence hoje" : `${e.dueDate < today ? "venceu" : "vence"} em ${brDate(e.dueDate)}`}`;
+const lineText = (e: Owed, today: string) => {
+  const due = payBy(e, today);
+  return `${entryTitle(e)}: ${formatCurrency(e.amount)}, ${due === today ? "vence hoje" : `${due < today ? "venceu" : "vence"} em ${brDate(due)}`}`;
+};
 
 export interface ChargeMessageInput {
   officeName: string;
@@ -198,15 +239,16 @@ export function chargeMessage({ officeName, contactName, items, url, today }: Ch
   const first = contactName?.trim().split(/\s+/)[0];
   const late = items.filter((e) => isLate(e, today));
   const next = items.filter((e) => !isLate(e, today));
-  const block = (title: string, list: readonly Owed[]) => {
+  const block = (title: string, list: readonly Owed[], withTotal: boolean) => {
     const rest = list.length - MESSAGE_LINES;
-    return list.length ? ["", title, ...list.slice(0, MESSAGE_LINES).map((e) => `• ${lineText(e, today)}`), ...(rest > 0 ? [`• e mais ${rest}`] : [])] : [];
+    if (!list.length) return [];
+    return ["", title, ...list.slice(0, MESSAGE_LINES).map((e) => `• ${lineText(e, today)}`), ...(rest > 0 ? [`• e mais ${rest}`] : []), ...(withTotal && list.length > 1 ? [`Total: ${formatCurrency(sumAmounts(list.map((e) => e.amount)))}`] : [])];
   };
   return [
     `Olá${first ? `, ${first}` : ""}! Aqui é do escritório ${officeName}.`,
-    ...block(late.length > 1 ? "Ainda não identificamos estes pagamentos:" : "Ainda não identificamos este pagamento:", late),
-    ...block(late.length ? "Ainda vai vencer:" : next.length > 1 ? "Estas são as próximas contas:" : "Esta é a próxima conta:", next),
-    ...(items.length > 1 ? [...(late.length && next.length ? [""] : []), `Total: ${formatCurrency(sumAmounts(items.map((e) => e.amount)))}`] : []),
+    ...block(late.length > 1 ? "Ainda não identificamos estes pagamentos:" : "Ainda não identificamos este pagamento:", late, true),
+    // O que ainda vai vencer não se soma ao atrasado: o cliente deve hoje só o que passou do prazo.
+    ...block(late.length ? "Ainda vai vencer:" : next.length > 1 ? "Estas são as próximas contas:" : "Esta é a próxima conta:", next, !late.length),
     ...(url ? ["", "Para pagar com Pix:", url] : []),
     ...(late.length ? ["", "Se já pagou, mande o comprovante por aqui, por favor."] : []),
   ].join("\n");

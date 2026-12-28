@@ -9,7 +9,8 @@ import "server-only";
 import { COLLECTIONS } from "@/domain/types";
 import { dateKey } from "@/lib/format";
 import { addDays } from "@/domain/partners/bank-calendar";
-import { CHARGE_LINK_DAYS, chargeItems, chargeMessage, chargePath, chargeView, pixKeyText, type ChargeLink, type ChargeView } from "@/domain/partners/office-charges";
+import { CHARGE_LINK_DAYS, chargeItems, chargeMessage, chargePath, chargeView, payeeOf, type ChargeLink, type ChargePayee, type ChargeView } from "@/domain/partners/office-charges";
+import type { ClientApp } from "@/domain/partners/client-app";
 import type { OfficeClient } from "@/domain/partners/office-clients";
 import { changeEntry, isTold, type FinanceEntry, type FinanceSettings } from "@/domain/partners/office-finance";
 import type { PartnerOffice } from "@/domain/partners/types";
@@ -17,6 +18,8 @@ import { ORG_ID, col, getById, list, orgQuery } from "../db";
 import { docdb } from "../docdb";
 import { BusinessError } from "../auth/error-classes";
 import { generatePortalToken, hashPortalToken, portalLinkIdFor } from "../portal/token";
+import { appOf } from "./client-app";
+import { appModuleOn } from "./client-app-asks";
 import { contextOf, entriesWhere, financeClient, financeOn, inFinance, saveEntry } from "./finance";
 import type { PartnerActor } from "./service";
 
@@ -55,19 +58,14 @@ export async function chargeClient(office: Pick<PartnerOffice, "id" | "name">, c
   });
 }
 
-/** Para onde o cliente paga: ele confere o nome no aplicativo do banco. */
-export interface ChargePayee {
-  name: string;
-  key: string;
-}
 export interface OpenCharge extends ChargeView {
   officeName: string;
   clientName: string;
   /** Ausente = o escritório tirou a chave Pix. */
   payee?: ChargePayee;
+  /** O app do escritório, se há: a página usa a cor, a logo e o WhatsApp dele. */
+  app?: ClientApp;
 }
-
-export const payeeOf = (settings: Pick<FinanceSettings, "pix"> | null): ChargePayee | undefined => settings?.pix && { name: settings.pix.name, key: pixKeyText(settings.pix) };
 
 /** O que o endereço mostra, na situação de agora. Inexistente, vencido ou de escritório sem o módulo: null, sem dizer qual. */
 export async function openCharge(token: string, now: Date = new Date()): Promise<OpenCharge | null> {
@@ -82,17 +80,22 @@ export async function openCharge(token: string, now: Date = new Date()): Promise
     list<FinanceEntry>(COLLECTIONS.partnerFinanceEntries, { where: [["officeId", "==", link.officeId], ["clientId", "==", link.clientId], ["open", "==", true]] }),
   ]);
   if (!office || !financeOn(office) || client?.officeId !== office.id) return null;
-  return { officeName: office.name, clientName: client.tradeName, payee: payeeOf(settings), ...chargeView(chargeItems(open, client.id, today), client.tradeName, settings?.pix, today) };
+  const app = appModuleOn(office) ? await appOf(office.id) : null;
+  return { officeName: office.name, clientName: client.tradeName, payee: payeeOf(settings?.pix), app: app ?? undefined, ...chargeView(chargeItems(open, client.id, today), { clientName: client.tradeName, pix: settings?.pix, today }) };
 }
 
-/** O cliente, pelo app, avisa que pagou uma conta ou desfaz o aviso. `clientIds`: as empresas dele. */
-export async function tellPayment(officeId: string, clientIds: readonly string[], entryId: string, paid: boolean, by: { id: string; name: string }, now: Date = new Date()): Promise<void> {
+/** O cliente, pelo app, avisa que pagou uma ou mais contas, ou desfaz o aviso. `clientIds`: as empresas dele. */
+export async function tellPayment(officeId: string, clientIds: readonly string[], entryIds: readonly string[], paid: boolean, by: { id: string; name: string }, now: Date = new Date()): Promise<void> {
   await inFinance(officeId, { kind: "cliente", ...by }, now, async (w) => {
-    const [entry] = w.settings.inApp ? (await entriesWhere(w, ["clientId", "in", [...clientIds]], ["open", "==", true])).filter((e) => e.id === entryId) : [];
-    if (!entry) throw new BusinessError("Esta conta não está mais em aberto. Atualize a página.");
-    const result = changeEntry(entry, { kind: "avisar", paid }, contextOf(w));
-    if ("error" in result) throw new BusinessError(result.error);
-    saveEntry(w, result.entry);
+    const open = w.settings.inApp ? await entriesWhere(w, ["clientId", "in", [...clientIds]], ["open", "==", true]) : [];
+    // A que o escritório acabou de baixar não impede o aviso das outras.
+    const mine = open.filter((e) => entryIds.includes(e.id));
+    if (!mine.length) throw new BusinessError("Esta conta não está mais em aberto. Atualize a página.");
+    for (const entry of mine) {
+      const result = changeEntry(entry, { kind: "avisar", paid }, contextOf(w));
+      if ("error" in result) throw new BusinessError(result.error);
+      saveEntry(w, result.entry);
+    }
   });
 }
 

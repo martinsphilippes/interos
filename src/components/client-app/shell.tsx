@@ -61,7 +61,8 @@ export function AppShell({ slug, name, logo, counts, preview, renew, pushKey, ch
 
   const tabs = TABS.map((t) => {
     const href = `${home}${t.rest}`;
-    const active = t.rest ? pathname === href || pathname.startsWith(`${href}/`) : pathname === href;
+    // Pagamentos se abre pelo Início.
+    const active = t.rest ? pathname === href || pathname.startsWith(`${href}/`) : pathname === href || pathname.startsWith(`${home}/pagamentos`);
     const count = t.rest === MAIN ? counts.asks : t.rest === "/solicitacoes" ? counts.tickets : 0;
     return { ...t, href, active, count, main: t.rest === MAIN };
   });

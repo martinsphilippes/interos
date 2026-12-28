@@ -1,10 +1,10 @@
 import { Badge } from "@/components/ui/badge";
-import type { AppAskRow, AppDoc, AppTicketRow } from "@/server/client-app/data";
+import type { AppAskRow, AppDue, AppTicketRow } from "@/server/client-app/data";
 
 const SIZE = "h-7 px-2.5 text-[13px]";
 
-export function PayBadge({ pay }: { pay: NonNullable<AppDoc["pay"]> }) {
-  const tone = { paga: "success", vencida: "danger", hoje: "warning", a_vencer: "default" } as const;
+export function PayBadge({ pay }: { pay: Pick<AppDue, "state" | "dueText"> }) {
+  const tone = { paga: "success", vencida: "danger", hoje: "warning", a_vencer: "default", conferindo: "muted" } as const;
   return (
     <Badge variant={tone[pay.state]} className={SIZE}>
       {pay.dueText}

@@ -260,14 +260,14 @@ describe("chave Pix, cobrança e aviso do cliente", () => {
     expect(JSON.stringify(links)).not.toContain(token);
 
     const open = (await openCharge(token, NOW))!;
-    expect(open).toMatchObject({ officeName: `Escritório ${A}`, clientName: "Oficina Lua", total: 650.5, payee: { name: "Acao Contabil Ltda", key: "45.678.912/0001-55" } });
-    expect(open.lines.map((l) => [l.amount, l.late, l.pix?.startsWith("000201")])).toEqual([[350.5, true, true], [300, false, true]]);
-    expect(open.pix).toContain("5406650.50");
+    expect(open).toMatchObject({ officeName: `Escritório ${A}`, clientName: "Oficina Lua", payee: { name: "Acao Contabil Ltda", key: "45.678.912/0001-55" }, all: undefined, checking: [] });
+    expect([open.now, open.later].map(([b]) => [b.amount, b.state])).toEqual([[350.5, "vencida"], [300, "a_vencer"]]);
+    expect(open.now[0].pix).toContain("5406350.50");
     const [late] = await entriesOf(A, [["clientId", "==", OFICINA]]);
     expect(late.charged).toMatchObject({ byName: "Ana", times: 1 });
 
     await changeEntries(A, [late.id], { kind: "baixar", on: "2026-12-28" }, ACTOR, NOW);
-    expect((await openCharge(token, NOW))!.lines).toHaveLength(1);
+    expect(await openCharge(token, NOW)).toMatchObject({ now: [{ amount: 300 }], later: [] });
     expect(await openCharge(token, day("2027-02-26"))).not.toBeNull();
     for (const [t, at] of [[token, day("2027-02-27")], ["x".repeat(43), NOW], ["curto", NOW]] as const) expect(await openCharge(t, at)).toBeNull();
     await update<PartnerOffice>(COLLECTIONS.partnerOffices, A, { submodules: ["meus-clientes"] });
@@ -289,7 +289,7 @@ describe("chave Pix, cobrança e aviso do cliente", () => {
   it("o cliente avisa que pagou só o que é dele, e isso não dá baixa", async () => {
     const [mine] = await entriesOf(A, [["clientId", "==", OFICINA], ["open", "==", true]] as never);
     const joana = { id: "ap_joana", name: "Joana" };
-    await tellPayment(A, [OFICINA, MARIA], mine.id, true, joana, NOW);
+    await tellPayment(A, [OFICINA, MARIA], [mine.id], true, joana, NOW);
     expect(await entry(mine.id)).toMatchObject({ open: true, told: { byName: "Joana" } });
     // Quem avisou não é cobrado de novo por esta conta até alguém conferir; as outras seguem.
     const charge = () => chargeClient({ id: A, name: "Alfa" }, OFICINA, ACTOR, "https://x.test", NOW);
@@ -299,12 +299,15 @@ describe("chave Pix, cobrança e aviso do cliente", () => {
     const { message } = await charge();
     expect([message.includes("350,50"), message.includes("300,00")]).toEqual([true, false]);
     const shown = (await openCharge(tokenOf(message), NOW))!;
-    expect([shown.total, shown.lines.map((l) => [l.told, Boolean(l.pix)])]).toEqual([350.5, [[undefined, true], ["avisado", false]]]);
+    expect([shown.now, shown.checking].map((list) => list.map((b) => [b.amount, Boolean(b.pix)]))).toEqual([[[350.5, true]], [[300, false]]]);
     await changeEntries(A, [other.id], { kind: "baixar", on: "2026-12-28" }, ACTOR, NOW);
-    await expect(tellPayment(A, [MARIA], mine.id, true, joana, NOW)).rejects.toThrow(/não está mais em aberto/);
-    await expect(tellPayment(B, [OFICINA], mine.id, true, joana, NOW)).rejects.toThrow(/não está mais em aberto/);
+    // Avisar das duas depois de o escritório baixar uma vale para a que segue aberta.
+    await tellPayment(A, [OFICINA], [mine.id, other.id], true, joana, NOW);
+    expect([(await entry(other.id)).told, (await entry(mine.id)).told?.byName]).toEqual([undefined, "Joana"]);
+    await expect(tellPayment(A, [MARIA], [mine.id], true, joana, NOW)).rejects.toThrow(/não está mais em aberto/);
+    await expect(tellPayment(B, [OFICINA], [mine.id], true, joana, NOW)).rejects.toThrow(/não está mais em aberto/);
     await saveFinancePreferences(A, { feeCompetence: "atual", feeDay: 5, inApp: false }, ACTOR, NOW);
-    await expect(tellPayment(A, [OFICINA], mine.id, false, joana, NOW)).rejects.toThrow(/não está mais em aberto/);
+    await expect(tellPayment(A, [OFICINA], [mine.id], false, joana, NOW)).rejects.toThrow(/não está mais em aberto/);
     await changeEntries(A, [mine.id], { kind: "negar_aviso" }, ACTOR, NOW);
     expect((await entry(mine.id)).told).toMatchObject({ denied: true });
   });

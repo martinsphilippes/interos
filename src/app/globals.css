@@ -325,8 +325,8 @@
 
 /*
  * App do cliente do escritório (AppInter): claro, com a cor do escritório e letra maior. Os mesmos tokens com outros
- * valores, na página inteira: as janelas são montadas fora do app. A cor da marca vem do layout do app
- * (src/app/(cliente)/app/[office]/layout.tsx).
+ * valores, na página inteira: as janelas são montadas fora do app. A cor da marca vem de `AppColors`
+ * (src/components/client-app/colors.tsx). A página de cobrança (src/app/cobranca) usa o mesmo tema.
  */
 @layer base {
   html:has(.client-app) {

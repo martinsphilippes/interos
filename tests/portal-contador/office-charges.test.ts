@@ -1,6 +1,6 @@
 /** Cobrança: chave Pix, código copia e cola, o que o cliente vê e a mensagem (src/domain/partners/office-charges.ts). Puro. */
 import { describe, expect, it } from "vitest";
-import { chargeItems, chargeMessage, chargeView, normalizePixKey, pixCode, pixKeyOptions, pixKeyText, pixProblem } from "@/domain/partners/office-charges";
+import { billOf, chargeItems, chargeMessage, chargeView, normalizePixKey, pixCode, pixKeyOptions, pixKeyText, pixProblem, type BillContext } from "@/domain/partners/office-charges";
 import type { FinanceEntry, OfficePix } from "@/domain/partners/office-finance";
 import { crc16, parsePayCode } from "@/domain/partners/pay-code";
 
@@ -104,19 +104,35 @@ describe("o que o cliente vê", () => {
   it("só o que ele deve e vence logo, do mais antigo ao mais novo", () => {
     expect(items.map((e) => e.id)).toEqual(["e1", "jan"]);
   });
-  it("Pix de cada conta e do total", () => {
-    const view = chargeView([items[0], { ...items[1], told: { at: "", byName: "", denied: true } }], "Padaria", pix, TODAY);
-    expect(view.lines.map((l) => [l.id, l.late, l.told, parsePayCode(l.pix!, TODAY)?.amount])).toEqual([["e1", true, undefined, 500], ["jan", false, "negado", 500]]);
-    expect([view.total, parsePayCode(view.pix!, TODAY)?.amount]).toEqual([1000, 1000]);
-    expect(chargeView(items.slice(0, 1), "Padaria", pix, TODAY).pix).toBeUndefined();
-    expect(chargeView(items, "Padaria", undefined, TODAY).lines[0].pix).toBeUndefined();
+  const view = (list: FinanceEntry[], over: Partial<BillContext> = {}) => chargeView(list, { clientName: "Padaria", pix, today: TODAY, ...over });
+  const told = { at: "", byName: "" };
+  it("o atrasado vem primeiro e sozinho no total; o que ainda vai vencer fica à parte", () => {
+    const { now, later, all } = view([items[0], item({ id: "b", amount: 30.1 }), { ...items[1], told: { ...told, denied: true } }]);
+    expect(now.map((b) => [b.id, b.state, b.stateText, parsePayCode(b.pix!, TODAY)?.amount])).toEqual([["e1", "vencida", "Venceu em 10/12", 500], ["b", "vencida", "Venceu em 10/12", 30.1]]);
+    expect(later.map((b) => [b.id, b.state, b.stateText, b.denied])).toEqual([["jan", "a_vencer", "Vence em 10/01", true]]);
+    expect([all!.ids, all!.amount, parsePayCode(all!.pix!, TODAY)?.amount]).toEqual([["e1", "b"], 530.1, 530.1]);
+  });
+  it("em dia, as próximas é que se pagam; com uma conta só, não há total; sem chave, não há Pix", () => {
+    const next = view([item({ id: "a", dueDate: TODAY }), items[1]]);
+    expect([next.now.map((b) => b.stateText), next.later, next.all?.amount]).toEqual([["Vence hoje", "Vence em 10/01"], [], 1000]);
+    expect(view(items).all).toBeUndefined();
+    const noKey = view([items[0], item({ id: "b" })], { pix: undefined });
+    expect([noKey.now[0].pix, noKey.all]).toEqual([undefined, { ids: ["e1", "b"], amount: 1000, pix: undefined }]);
   });
   it("o que ele avisou que pagou aparece, mas não entra no total nem leva Pix: não paga duas vezes", () => {
-    const view = chargeView([items[0], { ...items[1], told: { at: "", byName: "" } }, item({ id: "b", amount: 30 })], "Padaria", pix, TODAY);
-    expect(view.lines.map((l) => [l.id, l.told, Boolean(l.pix)])).toEqual([["e1", undefined, true], ["jan", "avisado", false], ["b", undefined, true]]);
-    expect([view.total, parsePayCode(view.pix!, TODAY)?.amount]).toEqual([530, 530]);
-    const all = chargeView([{ ...items[0], told: { at: "", byName: "" } }], "Padaria", pix, TODAY);
-    expect([all.total, all.pix, all.lines.length]).toEqual([0, undefined, 1]);
+    const { now, checking, all } = view([items[0], item({ id: "avisada", told }), item({ id: "b", amount: 30 })]);
+    expect([now.map((b) => b.id), all?.amount]).toEqual([["e1", "b"], 530]);
+    expect(checking).toEqual([{ id: "avisada", title: "Honorários de 11/2026", amount: 500, dueDate: "2026-12-10", state: "conferindo", stateText: "Em conferência" }]);
+    expect(view([{ ...items[0], told }])).toMatchObject({ now: [], later: [], all: undefined, checking: [{ id: "e1" }] });
+  });
+  it("vencimento no fim de semana ainda não é atraso: vale até o dia útil seguinte, no link e na mensagem", () => {
+    const saturday = item({ dueDate: "2026-12-26" });
+    for (const [today, state, text] of [["2026-12-25", "a_vencer", "Vence amanhã"], ["2026-12-27", "a_vencer", "Vence amanhã"], ["2026-12-28", "hoje", "Vence hoje"], ["2026-12-29", "vencida", "Venceu em 26/12"]])
+      expect(view([saturday], { today }).now.map((b) => [b.state, b.stateText]), today).toEqual([[state, text]]);
+    expect(chargeMessage({ officeName: "São João", items: [saturday], today: "2026-12-28" })).toContain("vence hoje");
+  });
+  it("paga mostra o que foi pago e o dia", () => {
+    expect(billOf(item({ status: "pago", open: false, paidOn: "2026-12-12", paidAmount: 510 }), { clientName: "Padaria", pix, today: TODAY })).toEqual({ id: "e1", title: "Honorários de 11/2026", amount: 510, dueDate: "2026-12-10", state: "paga", stateText: "Paga em 12/12" });
   });
 });
 
@@ -130,7 +146,7 @@ describe("mensagem", () => {
   it("atrasadas e a que ainda vai vencer: não cobra como atrasado o que está em dia", () => {
     const three = [item({ description: "Honorários de 10/2026", dueDate: "2026-11-10" }), item(), item({ description: "Honorários de 12/2026", dueDate: "2027-01-10" })];
     expect(text(three, { url: undefined })).toBe(
-      ["Olá, Maria! Aqui é do escritório São João.", "", "Ainda não identificamos estes pagamentos:", "• Honorários de 10/2026: R$ 500,00, venceu em 10/11/2026", "• Honorários de 11/2026: R$ 500,00, venceu em 10/12/2026", "", "Ainda vai vencer:", "• Honorários de 12/2026: R$ 500,00, vence em 10/01/2027", "", "Total: R$ 1.500,00", "", "Se já pagou, mande o comprovante por aqui, por favor."].join("\n"),
+      ["Olá, Maria! Aqui é do escritório São João.", "", "Ainda não identificamos estes pagamentos:", "• Honorários de 10/2026: R$ 500,00, venceu em 10/11/2026", "• Honorários de 11/2026: R$ 500,00, venceu em 10/12/2026", "Total: R$ 1.000,00", "", "Ainda vai vencer:", "• Honorários de 12/2026: R$ 500,00, vence em 10/01/2027", "", "Se já pagou, mande o comprovante por aqui, por favor."].join("\n"),
     );
   });
   it("em dia, várias contas e sem Pix cadastrado", () => {
@@ -140,7 +156,7 @@ describe("mensagem", () => {
   it("parcela diz qual é, na mensagem, na página e no Pix", () => {
     const part = item({ description: "Abertura de empresa", installment: { group: "g", n: 2, of: 3 } });
     expect(text([part])).toContain("• Abertura de empresa (2/3): R$ 500,00");
-    const [line] = chargeView([part], "Padaria", pix, TODAY).lines;
+    const [line] = chargeView([part], { clientName: "Padaria", pix, today: TODAY }).now;
     expect([line.title, fields(fields(line.pix!)["26"])["02"]]).toEqual(["Abertura de empresa (2/3)", "Abertura de empresa 2/3"]);
   });
   it("muitas contas: resume e soma todas", () => {

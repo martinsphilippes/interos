@@ -48,6 +48,7 @@ import {
   type ResultPeriod,
   type ResultSummary,
 } from "@/domain/partners/office-finance";
+import type { ReportFinance } from "@/domain/partners/office-reports";
 import { hasApp } from "./client-app";
 import { fieldsOwn, getManyOwn, getOwn, inflation12m, listOwn, sumsOwn, type PortalScope } from "./scope";
 
@@ -231,6 +232,22 @@ export async function getFinanceSummary(scope: PortalScope, now: Date = new Date
     lateBills: bills.filter((e) => inEntrySituation(e, "vencido", today)).length,
     owing: { clients: debts.length, total: balanceOf({ amount: 0 }, debts.map((d) => ({ kind: "receber", total: d.total }))) },
     told: open.filter((e) => inEntrySituation(e, "avisado", today)).length,
+  };
+}
+
+/** O que os relatórios por e-mail dizem do financeiro (seção 8.3). `month`: o mês fechado, para o que entrou e saiu nele. */
+export async function getReportFinance(scope: PortalScope, month: string | undefined, now: Date): Promise<ReportFinance> {
+  const today = dateKey(now);
+  const [open, result] = await Promise.all([
+    fieldsOwn<FinanceEntry, "kind" | "clientId" | "description" | "installment" | "amount" | "open" | "status" | "dueDate" | "charged" | "told">(ENTRIES, scope, [["open", "==", true]], ["kind", "clientId", "description", "installment", "amount", "open", "status", "dueDate", "charged", "told"]),
+    month ? getFinanceResult(scope, { key: month, label: "", months: [month] }, "caixa", now) : null,
+  ]);
+  const debts = owedByClient(open, today);
+  const names = new Map((await getManyOwn<OfficeClient>(CLIENTS, scope, [...debts.keys()])).map((c) => [c.id, c.tradeName]));
+  return {
+    bills: open.filter((e) => e.kind === "pagar"),
+    owing: [...debts].map(([id, { count, total, oldest }]) => ({ clientName: names.get(id) ?? "Cliente", count, total, oldest })),
+    closed: result?.months[0],
   };
 }
 

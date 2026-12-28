@@ -23,6 +23,7 @@ import { COLLECTIONS } from "@/domain/types";
 import { ORG_ID, col, getById, getManyByIds } from "../db";
 import { docdb, type DocumentSnapshot } from "../docdb";
 import { BusinessError } from "./errors";
+import { resolvePartnerPermissions } from "./permissions";
 import { APP_PREVIEW_COOKIE, APP_PREVIEW_MINUTES, APP_RENEW_DAYS, APP_SESSION_COOKIE, APP_SESSION_DAYS, openAppPreview, openAppSession, sealAppPreview, sealAppSession, type AppPreview } from "./app-session-token";
 
 /** O app de um escritório, como qualquer pessoa pode ver: marca e contato. */
@@ -45,6 +46,8 @@ export interface AppContext extends PublicApp {
    * continuam reservadas para quem, no escritório, não é responsável.
    */
   hidden: ReadonlySet<string>;
+  /** O escritório cobra pelo app (seção 8.6). Na prévia, só para quem, no escritório, vê o financeiro. */
+  bills: boolean;
   /** O cookie está ficando velho: o app o renova. */
   renew: boolean;
 }
@@ -100,8 +103,9 @@ export const getAppContext = cache(async (slug: string): Promise<AppContext | nu
   if (!clients.length) return null;
   const seesReserved = preview ? opener?.role === "responsavel" && (!stored || stored.reserved === true) : stored?.reserved === true;
   const hidden = new Set(hiddenFolders(own<OfficeDrive>(driveSnap)?.folders ?? [], seesReserved));
+  const bills = found.submodules.has("financeiro-escritorio") && (!opener || resolvePartnerPermissions({ id: opener.partnerUserId, role: opener.role, extras: opener.extras, submodules: found.submodules }).has("contador.financeiro.ver"));
   const renew = Boolean(session) && Date.now() - stamp.iatMs > APP_RENEW_DAYS * 86_400_000;
-  return { ...found, person, clients, clientIds: new Set(clients.map((c) => c.id)), preview: preview ?? undefined, hidden, renew };
+  return { ...found, person, clients, clientIds: new Set(clients.map((c) => c.id)), preview: preview ?? undefined, hidden, bills, renew };
 });
 
 /** Na prévia de um cliente, sem pessoa escolhida: tudo dele que quem abriu alcança. */

@@ -9,6 +9,7 @@ import type { BaseEntity } from "../types";
 import type { CertificateSituation } from "../certificates";
 import type { PortalCommissionGroup } from "./commissions";
 import type { LicenseSituation } from "./licenses";
+import { entryTitle, isLate, payableUntil, type FinanceEntry, type ResultMonth } from "./office-finance";
 import { MONTH_NAMES, NO_ONE, brDate, competenceLabel, inSituation, monthLabel, onTimePct, taskStats, type TaskRow } from "./office-tasks";
 import { addBusinessDays, addDays, addMonths, daysBetween, isBusinessDay, monthOf, toBusinessDay, weekdayOf } from "./bank-calendar";
 
@@ -190,6 +191,16 @@ export interface ReportData {
   certificates: readonly { clientName: string; productName: string; situation: CertificateSituation; validUntil?: string; daysToEnd?: number; renewedBy?: string }[];
   licenses: readonly { clientName: string; system: string; situation: LicenseSituation; endDateKey?: string; autoRenew: boolean }[];
   commissions: readonly { group: PortalCommissionGroup; amount: number; paidOn?: string }[];
+  finance?: ReportFinance;
+}
+/** O caixa do escritório (seção 8.6). */
+export interface ReportFinance {
+  /** Contas do escritório em aberto. */
+  bills: readonly Pick<FinanceEntry, "description" | "installment" | "amount" | "dueDate" | "open" | "status" | "told">[];
+  /** Clientes em atraso. */
+  owing: readonly { clientName: string; count: number; total: number; oldest: string }[];
+  /** O que entrou e saiu no mês fechado; só no fechamento. */
+  closed?: Omit<ResultMonth, "month">;
 }
 
 /** Quem lê: o que a função da pessoa permite ver. */
@@ -201,12 +212,14 @@ export interface ReportReader {
   certificates: boolean;
   licenses: boolean;
   commissions: boolean;
+  finance: boolean;
 }
 
 /** O relatório tem de onde tirar conteúdo para a pessoa: o do dia só fala de tarefas; os outros, do que ela vê. */
-export const reportHasSource = (kind: ReportKind, reader: ReportReader): boolean => Boolean(reader.tasks) || (kind !== "dia" && (reader.certificates || reader.licenses || reader.commissions));
+export const reportHasSource = (kind: ReportKind, reader: ReportReader): boolean => Boolean(reader.tasks) || (kind !== "dia" && (reader.certificates || reader.licenses || reader.commissions || reader.finance));
 
 const TASKS = "/portal-contador/tarefas";
+const FINANCE = "/portal-contador/financeiro";
 const MAX_LINES = 10;
 const MAX_SHORT = 5;
 /** Certificado vencido há mais tempo que isto deixa de ser lembrado. */
@@ -367,13 +380,41 @@ function commissionLines(kind: ReportKind, back: DayRange, data: ReportData): Re
   ];
 }
 
+function financeSections(kind: ReportKind, { day, ahead, back }: ReportPeriod, { bills, owing, closed }: ReportFinance): ReportSection[] {
+  const billLines = bills
+    .filter((b) => b.dueDate <= ahead.to)
+    .sort((a, b) => a.dueDate.localeCompare(b.dueDate) || byText(a.description, b.description))
+    .map((b): ReportLine => {
+      const late = isLate(b, day);
+      // Venceu no fim de semana ou feriado: ainda dá para pagar em dia.
+      const until = !late && b.dueDate < day ? payableUntil(b.dueDate) : b.dueDate;
+      return { title: entryTitle(b), detail: formatCurrency(b.amount), end: `${late ? "venceu" : "vence"} ${brDate(until)}`, tone: late ? "ruim" : undefined };
+    });
+  const owingLines = [...owing]
+    .sort((a, b) => b.total - a.total || byText(a.clientName, b.clientName))
+    .map((o): ReportLine => ({ title: o.clientName, detail: o.count === 1 ? `Venceu ${brDate(o.oldest)}` : `${formatNumber(o.count)} contas, desde ${brDate(o.oldest)}`, end: formatCurrency(o.total), tone: "ruim" }));
+  const resultLines: ReportLine[] =
+    closed?.income || closed?.expense
+      ? [
+          { title: "Receitas", end: formatCurrency(closed.income) },
+          { title: "Despesas", end: formatCurrency(closed.expense) },
+          { title: closed.profit < 0 ? "Prejuízo" : "Lucro", end: formatCurrency(closed.profit), tone: closed.profit < 0 ? "ruim" : "bom" },
+        ]
+      : [];
+  return [
+    ...(kind === "mes" ? section(`O que entrou e saiu em ${MONTH_NAMES[Number(back!.from.slice(5, 7)) - 1]}`, resultLines, MAX_SHORT, "Ver o resultado", `${FINANCE}/resultado`) : section("Contas do escritório a pagar", billLines, MAX_LINES, "Ver as despesas", `${FINANCE}?tipo=pagar`)),
+    ...section("Clientes em atraso", owingLines, MAX_SHORT, "Ver e cobrar", `${FINANCE}?tipo=receber&situacao=vencido`),
+  ];
+}
+
 /** Monta o relatório de uma pessoa; null quando não há nada a dizer. */
 export function buildReport(kind: ReportKind, today: string, data: ReportData, reader: ReportReader): OfficeReport | null {
   const period = reportPeriod(kind, today);
   const tasks = taskPart(kind, period, data, reader);
-  // O do dia é só do dia: certificados, licenças e comissões já têm aviso próprio e entram no da semana e no do mês.
+  // O do dia é só das tarefas: o resto já tem aviso próprio no portal e entra no da semana e no do mês.
   const extra = period.back
     ? [
+        ...(reader.finance && data.finance ? financeSections(kind, period, data.finance) : []),
         ...(reader.certificates ? section("Certificados para renovar", certificateLines(data), MAX_SHORT, "Renovar no portal", "/portal-contador/certificados?situacao=a_vencer") : []),
         ...(reader.licenses ? section("Licenças que pedem atenção", licenseLines(data), MAX_SHORT, "Ver as licenças", "/portal-contador/licencas") : []),
         ...(reader.commissions ? section("Comissões do escritório", commissionLines(kind, period.back, data), MAX_SHORT, "Ver as comissões", "/portal-contador/comissoes") : []),

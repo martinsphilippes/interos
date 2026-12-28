@@ -240,7 +240,7 @@ describe("o que o cliente vê", () => {
     const ctx = await enter(w, joana);
     const home = await getHome(ctx);
     expect(home.asks.map((a) => a.id)).toEqual([pedido.id]);
-    expect(home.toPay.map((d) => [d.id, d.pay!.dueText])).toEqual([[vencida, "Venceu em 04/12"], [hoje, "Vence hoje"], [amanha, "Vence amanhã"]]);
+    expect(home.toPay.map((d) => [d.id, d.dueText])).toEqual([[vencida, "Venceu em 04/12"], [hoje, "Vence hoje"], [amanha, "Vence amanhã"]]);
     expect(home.news.map((d) => d.id)).toEqual([novo]);
     expect(home.tickets.map((t) => [t.id, t.stateLabel, t.unread])).toEqual([[answered.id, "Aguardando você", true]]);
     expect((await listTickets(ctx)).map((t) => t.id)).toEqual([answered.id, waiting.id]);
@@ -983,7 +983,7 @@ describe("ações do escritório", () => {
     expect(await office.replyClientTicketAction({ ...reply, guides: [{ id: nova, amount: 912.5 }] })).toEqual({ ok: false, error: "Informe o vencimento da guia." });
     expect(await office.replyClientTicketAction({ ...reply, guides: [{ id: nova, dueDate: "2026-12-15", amount: 912.5 }] })).toEqual({ ok: true, data: null });
     await settle();
-    expect((await getHome(ctx)).toPay).toMatchObject([{ id: nova, pay: { dueDate: "2026-12-15" } }]);
+    expect((await getHome(ctx)).toPay).toMatchObject([{ id: nova, dueDate: "2026-12-15" }]);
     expect(await getDocument(ctx, antiga)).toBeNull();
     // A conversa continua dizendo de que guia se falava, sem oferecer a troca de novo.
     expect(await about()).toEqual({ id: antiga, name: "DAS 11-2026.pdf", available: true, guide: undefined });

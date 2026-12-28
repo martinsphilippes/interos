@@ -11,6 +11,7 @@ import {
   sendStatusAt,
   withSend,
   type ReportData,
+  type ReportFinance,
   type ReportKind,
   type ReportReader,
   type ReportSend,
@@ -31,9 +32,9 @@ const task = (dueDate: string, over: Partial<TaskRow> = {}): TaskRow => {
 };
 const done = (dueDate: string, closedOn: string, over: Partial<TaskRow> = {}) => task(dueDate, { status: "concluida", closedOn, ...over });
 const data = (over: Partial<ReportData> = {}): ReportData => ({ officeName: "Contábil Alfa", people: new Map([["ana", "Ana Souza"], ["bia", "Bia Lima"]]), tasks: [], certificates: [], licenses: [], commissions: [], ...over });
-const boss: ReportReader = { id: "ana", tasks: "escritorio", team: true, certificates: true, licenses: true, commissions: true };
-const operator: ReportReader = { ...boss, id: "bia", tasks: "proprias", team: false };
-const viewer: ReportReader = { ...boss, id: "caio", team: false };
+const boss: ReportReader = { id: "ana", tasks: "escritorio", team: true, certificates: true, licenses: true, commissions: true, finance: true };
+const operator: ReportReader = { ...boss, id: "bia", tasks: "proprias", team: false, finance: false };
+const viewer: ReportReader = { ...boss, id: "caio", team: false, finance: false };
 const report = (kind: ReportKind, d: ReportData, reader = boss, today = MONDAY) => buildReport(kind, today, d, reader);
 const titles = (r: ReturnType<typeof report>) => r?.sections.map((s) => s.title);
 const lines = (r: ReturnType<typeof report>, title: string) => r?.sections.find((s) => s.title === title)?.lines;
@@ -217,6 +218,45 @@ describe("o que diz", () => {
     expect(report("mes", data({ tasks: [done("2026-12-20", "2026-12-18")] }), operator, today)).toMatchObject({ subject: "Dezembro de 2026: 100% no prazo · Contábil Alfa", sections: [] });
   });
 
+  describe("financeiro do escritório", () => {
+    const bill = (dueDate: string, over: Partial<ReportFinance["bills"][number]> = {}) => ({ description: "Aluguel", amount: 1500, dueDate, open: true, status: "aberto" as const, ...over });
+    const finance = (over: Partial<ReportFinance> = {}) => data({ finance: { bills: [], owing: [], ...over } });
+    const shown = (r: ReturnType<typeof report>, title: string) => lines(r, title)?.map((l) => [l.title, l.detail, l.end, l.tone].map((v) => v?.replace(/\s/g, " ")));
+
+    it("na semana: as contas a pagar até domingo, com as atrasadas primeiro, e quem está devendo", () => {
+      const r = report("semana", finance({
+        // Sábado, 26: ainda dá para pagar em dia nesta segunda.
+        bills: [bill("2027-01-03", { description: "Internet", amount: 99.9 }), bill("2026-12-26"), bill("2026-12-10", { description: "Notebook", installment: { group: "g", n: 2, of: 5 } }), bill("2027-01-04")],
+        owing: [{ clientName: "Loja B", count: 1, total: 350.5, oldest: "2026-12-10" }, { clientName: "Loja A", count: 3, total: 1500, oldest: "2026-10-12" }],
+      }));
+      expect(r?.subject).toBe("Resumo da semana · Contábil Alfa");
+      expect(titles(r)).toEqual(["Contas do escritório a pagar", "Clientes em atraso"]);
+      expect(shown(r, "Contas do escritório a pagar")).toEqual([
+        ["Notebook (2/5)", "R$ 1.500,00", "venceu 10/12/2026", "ruim"],
+        ["Aluguel", "R$ 1.500,00", "vence 28/12/2026", undefined],
+        ["Internet", "R$ 99,90", "vence 03/01/2027", undefined],
+      ]);
+      expect(shown(r, "Clientes em atraso")).toEqual([["Loja A", "3 contas, desde 12/10/2026", "R$ 1.500,00", "ruim"], ["Loja B", "Venceu 10/12/2026", "R$ 350,50", "ruim"]]);
+      expect(r?.sections.map((s) => s.link.href)).toEqual(["/portal-contador/financeiro?tipo=pagar", "/portal-contador/financeiro?tipo=receber&situacao=vencido"]);
+    });
+
+    it("no mês: o que entrou e saiu no fechado; mês sem movimento não aparece", () => {
+      const r = report("mes", finance({ bills: [bill("2027-01-05")], closed: { income: 8000, expense: 9500.4, profit: -1500.4 } }), boss, "2027-01-04");
+      expect(titles(r)).toEqual(["O que entrou e saiu em dezembro"]);
+      expect(shown(r, "O que entrou e saiu em dezembro")).toEqual([["Receitas", undefined, "R$ 8.000,00", undefined], ["Despesas", undefined, "R$ 9.500,40", undefined], ["Prejuízo", undefined, "-R$ 1.500,40", "ruim"]]);
+      expect(report("mes", finance({ closed: { income: 0, expense: 0, profit: 0 } }), boss, "2027-01-04")).toBeNull();
+    });
+
+    it("só para quem vê o financeiro, e nunca no do dia", () => {
+      const d = finance({ bills: [bill(MONDAY)], owing: [{ clientName: "Loja A", count: 1, total: 10, oldest: "2026-12-10" }] });
+      for (const reader of [operator, viewer]) expect(report("semana", d, reader)).toBeNull();
+      expect(titles(report("semana", d, { ...operator, finance: true }))).toEqual(["Contas do escritório a pagar", "Clientes em atraso"]);
+      expect(report("dia", d)).toBeNull();
+      const only: ReportReader = { id: "ana", tasks: null, team: false, certificates: false, licenses: false, commissions: false, finance: true };
+      expect((["dia", "semana", "mes"] as const).map((k) => reportHasSource(k, only))).toEqual([false, true, true]);
+    });
+  });
+
   it("lista longa é cortada e diz quantas ficaram de fora", () => {
     const r = report("dia", data({ tasks: Array.from({ length: 13 }, (_, i) => task("2026-12-20", { clientName: `Loja ${i}` })) }));
     expect(r?.sections[0]).toMatchObject({ more: 3, link: { href: "/portal-contador/tarefas?situacao=atrasada" } });
@@ -226,7 +266,7 @@ describe("o que diz", () => {
   it("sem o TaskInter, o do dia não tem de onde tirar conteúdo", () => {
     const noTasks: ReportReader = { ...boss, tasks: null, team: false };
     expect((["dia", "semana", "mes"] as const).map((k) => reportHasSource(k, noTasks))).toEqual([false, true, true]);
-    const only: ReportReader = { ...noTasks, licenses: false, commissions: false };
+    const only: ReportReader = { ...noTasks, licenses: false, commissions: false, finance: false };
     expect(titles(report("semana", data({ tasks: [task(MONDAY)], certificates: [{ clientName: "Loja A", productName: "e-CNPJ A1", situation: "a_vencer", validUntil: "2027-01-05" }], commissions: [{ group: "a_receber", amount: 10 }] }), only))).toEqual(["Certificados para renovar"]);
     expect(reportHasSource("semana", { ...only, certificates: false })).toBe(false);
   });

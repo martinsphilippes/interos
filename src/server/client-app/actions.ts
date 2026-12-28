@@ -17,10 +17,11 @@ import { clearAppSession, createAppSession, getAppContext, publicApp, requireApp
 import { BusinessError, failAction } from "../auth/errors";
 import { acceptInvite, dropDevice, enterWithCode, saveDevice, sendLoginCode } from "../partners/client-app";
 import { answerAsk } from "../partners/client-app-asks";
+import { tellPayment } from "../partners/finance-charges";
 import { markPaid, markSeen } from "../partners/client-app-files";
 import { noticeAskAnswer, noticeTicket, settleTicket } from "../partners/client-app-news";
 import { changeTicket, openTicket, replyTicket, type TicketAuthor } from "../partners/client-app-tickets";
-import { askFor, openableFile, visibleTicket } from "./data";
+import { askFor, openableFile, seesBills, visibleTicket } from "./data";
 
 const TAG = "appinter";
 const text = (max: number) => z.string().trim().max(max);
@@ -139,6 +140,19 @@ export async function payDocumentAction(slug: unknown, id: unknown, paid: unknow
     return { ok: true, data: null };
   } catch (error) {
     return failAction(error, "Não foi possível marcar a guia", TAG);
+  }
+}
+
+/** "Já paguei" nas contas com o escritório (seção 8.6). Só avisa: quem dá baixa é o escritório, depois de conferir. */
+export async function payBillsAction(slug: unknown, ids: unknown, paid: unknown): Promise<ActionResult<null>> {
+  try {
+    const ctx = await requireAppAction(slugOf(slug));
+    if (!seesBills(ctx)) throw new BusinessError("Esta conta não está mais disponível.");
+    await tellPayment(ctx.office.id, [...ctx.clientIds], z.array(idSchema).min(1).max(100).parse(ids), z.boolean().parse(paid), ctx.person);
+    refresh(ctx.app.id);
+    return { ok: true, data: null };
+  } catch (error) {
+    return failAction(error, "Não foi possível avisar o escritório", TAG);
   }
 }
 

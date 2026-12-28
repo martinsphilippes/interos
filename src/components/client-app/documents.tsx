@@ -3,9 +3,8 @@
 import * as React from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { AlertTriangle, Check, Copy, Download, RotateCcw, Search, Share2, X } from "lucide-react";
+import { AlertTriangle, Check, Download, RotateCcw, Search, Share2, X } from "lucide-react";
 import { appPath } from "@/domain/partners/client-app";
-import { parsePayCode } from "@/domain/partners/pay-code";
 import { formatCurrency } from "@/lib/format";
 import { payDocumentAction, seeDocumentAction } from "@/server/client-app/actions";
 import type { AppDoc } from "@/server/client-app/data";
@@ -14,6 +13,7 @@ import { ScrollRow } from "@/components/ui/scroll-row";
 import { Select } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
 import { attempt } from "./attempt";
+import { CopyCode } from "./copy-code";
 import { isIosApp } from "./device";
 import { loadFile } from "./file-cache";
 import { Note, Panel, Problem, appButton, appField, appSelect } from "./ui";
@@ -90,33 +90,6 @@ export function DocsFilter({ clients, folders, value }: DocsFilterProps) {
 // ---------------------------------------------------------------------------
 // Guia
 // ---------------------------------------------------------------------------
-
-/** Copia o código e diz onde colar: é o passo em que mais gente trava. */
-export function CopyCode({ code, className }: { code: string; className?: string }) {
-  const [state, setState] = React.useState<"" | "copiado" | "manual">("");
-  const pix = parsePayCode(code)?.kind === "pix";
-  const copy = async () => {
-    try {
-      await navigator.clipboard.writeText(code);
-      setState("copiado");
-    } catch {
-      setState("manual");
-    }
-  };
-  return (
-    <div className={cn("flex flex-col gap-2", className)}>
-      <button type="button" className={appButton("primary", "min-h-14 text-lg")} onClick={() => void copy()}>
-        {state === "copiado" ? <Check /> : <Copy />} {state === "copiado" ? "Copiado" : pix ? "Copiar Pix" : "Copiar código de barras"}
-      </button>
-      {state === "copiado" ? (
-        <p className="text-center text-base text-success-fg" role="status">
-          Agora abra o aplicativo do seu banco e cole em {pix ? "“Pix Copia e Cola”" : "“Pagar conta”"}.
-        </p>
-      ) : null}
-      {state === "manual" ? <textarea readOnly value={code} onFocus={(e) => e.target.select()} aria-label="Código para pagar" className="min-h-20 rounded-xl border border-border-strong bg-surface-muted p-3 font-mono text-sm" /> : null}
-    </div>
-  );
-}
 
 export interface PayBoxProps {
   slug: string;

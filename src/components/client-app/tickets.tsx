@@ -3,7 +3,7 @@
 import * as React from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { BadgeCheck, Building2, CheckCheck, FileText, MessageCircleQuestion, Paperclip, Receipt, SendHorizontal, Users } from "lucide-react";
+import { BadgeCheck, Building2, CheckCheck, FileText, MessageCircleQuestion, Paperclip, Receipt, SendHorizontal, Users, Wallet } from "lucide-react";
 import { appPath } from "@/domain/partners/client-app";
 import { MAX_TICKET_FILES, MAX_TICKET_TEXT, TICKET_KINDS, TICKET_KIND_DEFS, type TicketKind, type TicketKindDef } from "@/domain/partners/client-app-tickets";
 import { formatDateTime } from "@/lib/format";
@@ -16,7 +16,7 @@ import { attempt, useSendId } from "./attempt";
 import { FilePicker, useOutbox } from "./outbox";
 import { Note, Panel, Problem, appButton, appSelect } from "./ui";
 
-const ICONS: Record<TicketKindDef["icon"], React.ComponentType<{ className?: string }>> = { Receipt, BadgeCheck, Users, FileText, Building2, MessageCircleQuestion };
+const ICONS: Record<TicketKindDef["icon"], React.ComponentType<{ className?: string }>> = { Receipt, BadgeCheck, Users, FileText, Building2, Wallet, MessageCircleQuestion };
 export function KindIcon({ kind, className }: { kind: TicketKind; className?: string }) {
   const Icon = ICONS[TICKET_KIND_DEFS[kind].icon];
   return <Icon className={className} />;
@@ -28,18 +28,20 @@ export interface NewTicketProps {
   /** Vindo de um documento ("pedir guia atualizada"). */
   about?: { id: string; name: string; clientId: string };
   kind?: TicketKind;
-  /** Texto pronto, quando já se sabe o que a pessoa quer. */
-  text?: string;
+  /** Empresa de que se trata, quando já se sabe. */
+  clientId?: string;
+  /** Texto pronto, quando já se sabe o que a pessoa quer, e o que falta fazer. */
+  draft?: { text: string; hint: string };
 }
 
 /** Nova solicitação: o assunto primeiro, porque é ele que diz o que escrever e quem do escritório recebe. */
-export function NewTicket({ slug, clients, about, kind: first, text: draft = "" }: NewTicketProps) {
+export function NewTicket({ slug, clients, about, kind: first, clientId: fixed = about?.clientId, draft }: NewTicketProps) {
   const router = useRouter();
   const box = useOutbox(slug, MAX_TICKET_FILES);
   const { idFor } = useSendId();
   const [kind, setKind] = React.useState<TicketKind | null>(first ?? null);
-  const [clientId, setClientId] = React.useState(about?.clientId ?? (clients.length === 1 ? clients[0].id : ""));
-  const [text, setText] = React.useState(draft);
+  const [clientId, setClientId] = React.useState(fixed ?? (clients.length === 1 ? clients[0].id : ""));
+  const [text, setText] = React.useState(draft?.text ?? "");
   const [error, setError] = React.useState<string | null>(null);
   const [pending, setPending] = React.useState(false);
   const ids = React.useId();
@@ -89,13 +91,13 @@ export function NewTicket({ slug, clients, about, kind: first, text: draft = "" 
           {def.label}
           {about ? <span className="block truncate text-sm font-normal text-muted">Sobre: {about.name}</span> : null}
         </span>
-        {about ? null : (
+        {fixed ? null : (
           <button type="button" className="min-h-11 shrink-0 px-2 text-base font-medium text-brand-fg" disabled={pending} onClick={() => setKind(null)}>
             Trocar
           </button>
         )}
       </Panel>
-      {clients.length > 1 && !about ? (
+      {clients.length > 1 && !fixed ? (
         <div className="flex flex-col gap-1.5">
           <Label htmlFor={`${ids}e`} className="text-base">
             De qual empresa?
@@ -108,7 +110,7 @@ export function NewTicket({ slug, clients, about, kind: first, text: draft = "" 
           O que você precisa?
         </Label>
         <p id={`${ids}h`} className="text-base text-muted">
-          {draft ? "Já está pronto para enviar. Mude a data se for pagar em outro dia." : def.hint}
+          {draft?.hint ?? def.hint}
         </p>
         <Textarea id={`${ids}t`} aria-describedby={`${ids}h`} value={text} maxLength={MAX_TICKET_TEXT} onChange={(e) => setText(e.target.value)} disabled={pending} className="min-h-36 rounded-xl bg-surface text-base" />
       </div>

@@ -8,11 +8,12 @@ import { COLLECTIONS } from "@/domain/types";
 import { addDays, isBusinessDay, monthOf } from "@/domain/partners/bank-calendar";
 import { payDueText, seesFile, seesFolder, type AppPerson, type ClientApp } from "@/domain/partners/client-app";
 import { askDueText, askName, type AppAsk } from "@/domain/partners/client-app-asks";
-import { digestFor, fileTitle, guideDays } from "@/domain/partners/client-app-digest";
+import { digestFor, dueDays, fileTitle } from "@/domain/partners/client-app-digest";
 import type { Readers } from "@/domain/partners/client-app-office";
 import { ticketPeople, type AppTicket } from "@/domain/partners/client-app-tickets";
 import type { OfficeClient } from "@/domain/partners/office-clients";
 import { reservedFolders, type DriveFile, type OfficeDrive } from "@/domain/partners/office-drive";
+import type { FinanceEntry, FinanceSettings } from "@/domain/partners/office-finance";
 import type { PartnerOffice } from "@/domain/partners/types";
 import { dateKey, formatCurrency } from "@/lib/format";
 import { col, getById, getManyByIds, list, orgQuery } from "../db";
@@ -22,6 +23,7 @@ import { appModuleOn } from "./client-app-asks";
 import { noticeDepartment, settleNotices, tellPeople, type PersonMessage, type Told } from "./client-app-notify";
 import { ticketNoticeKey } from "./client-app-tickets";
 import { eachOffice, type OfficeRun } from "./each-office";
+import { financeOn } from "./finance";
 
 const NOBODY: Told = { pushed: 0, emailed: 0 };
 const MAX_NAMES = 5;
@@ -188,9 +190,16 @@ export interface DigestSweepResult extends OfficeRun, Told {
 
 async function guidesDue(today: string): Promise<Map<string, DriveFile[]>> {
   const byOffice = new Map<string, DriveFile[]>();
-  for (const day of guideDays(today))
+  for (const day of dueDays(today))
     for (const f of await list<DriveFile>(COLLECTIONS.partnerFiles, { where: [["app.dueDate", "==", day], ["inApp", "==", true], ["status", "==", "ativo"]] })) byOffice.set(f.officeId, [...(byOffice.get(f.officeId) ?? []), f]);
   return byOffice;
+}
+
+/** Contas dos clientes com o escritório que vencem por estes dias, se ele as mostra no app (seção 8.6). */
+async function billsDue(office: PartnerOffice, today: string): Promise<FinanceEntry[]> {
+  const settings = financeOn(office) ? await getById<FinanceSettings>(COLLECTIONS.partnerFinanceSettings, office.id) : null;
+  if (!settings?.inApp) return [];
+  return list<FinanceEntry>(COLLECTIONS.partnerFinanceEntries, { where: [["officeId", "==", office.id], ["open", "==", true], ["kind", "==", "receber"], ["dueDate", "in", dueDays(today)]] });
 }
 
 /**
@@ -225,15 +234,16 @@ export async function sweepAppDigests(now: Date = new Date(), options: { deadlin
     const [app, { people: everyone, reserved }] = await Promise.all([appOf(office.id), readersOf(office.id)]);
     const using = everyone.filter((p) => p.firstAccessAt);
     if (!app || !using.length) return false;
-    const [asks, clients] = await Promise.all([
+    const [asks, clients, bills] = await Promise.all([
       list<AppAsk>(COLLECTIONS.partnerAppAsks, { where: [["officeId", "==", office.id], ["status", "==", "aberto"]] }),
       getManyByIds<OfficeClient>(COLLECTIONS.partnerOfficeClients, [...new Set(using.flatMap((p) => p.clientIds))]),
+      billsDue(office, today),
     ]);
     const people = await claimDigests(using, now);
     const messages = people.flatMap((person): PersonMessage[] => {
       const mine = new Map(person.clientIds.flatMap((id) => (clients.get(id)?.status === "ativo" ? [[id, clients.get(id)!.tradeName] as const] : [])));
       const since = person.digestAt ? dateKey(new Date(person.digestAt)) : addDays(today, -1);
-      const digest = digestFor({ person, today, since, clients: mine, reserved, asks, guides: guides.get(office.id) ?? [] });
+      const digest = digestFor({ person, today, since, clients: mine, reserved, asks, guides: guides.get(office.id) ?? [], bills });
       return digest ? [{ person, ...digest, path: "", button: "Abrir o aplicativo", tag: "resumo" }] : [];
     });
     const told = await tellPeople(app, office, messages);
