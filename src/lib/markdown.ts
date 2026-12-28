@@ -2,6 +2,9 @@
  * Leitor de markdown sem dependências: texto -> árvore. Títulos, listas (com nível dentro de nível), tabelas, citações,
  * código, linha divisória, **negrito**, *itálico*, `código`, [links](https://...), endereços soltos e marcas de fonte
  * ("[^1]"). HTML não existe aqui: vira texto. Quem desenha é `components/ui/markdown`.
+ *
+ * O texto pode ter sido feito para travar a tela (um arquivo pode mandar a IA escrever qualquer coisa): nenhuma expressão
+ * volta atrás mais do que uma vez no mesmo trecho, e o nível dentro de nível tem fim.
  */
 
 export type Inline =
@@ -22,16 +25,19 @@ export type Block =
   | { type: "hr" };
 
 const FENCE = /^\s*(```|~~~)/;
-const HEADING = /^\s*(#{1,6})\s+(.*?)\s*#*$/;
+const HEADING = /^\s*(#{1,6})(?=\s)/;
 const HR = /^\s*([-*_])(?:\s*\1){2,}\s*$/;
 const QUOTE = /^\s*>\s?/;
-const ITEM = /^(\s*)([-*+]|\d{1,9}[.)])(\s+)(.*)$/;
-const TABLE_RULE = /^\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?\s*$/;
+const ITEM = /^(\s*)([-*+]|\d{1,9}[.)])\s+([^]*)$/;
+/** Sem os espaços. */
+const TABLE_RULE = /^\|?:?-+:?(?:\|:?-+:?)*\|?$/;
+/** Lista ou citação dentro de outra: daqui para baixo, é texto. */
+const MAX_DEPTH = 8;
 
 const indentOf = (line: string) => line.length - line.trimStart().length;
 const isOrdered = (marker: string) => marker.length > 1;
 /** A linha abre uma tabela: tem colunas, e a de baixo é a régua ("|---|---|"). */
-const opensTable = (lines: readonly string[], i: number) => lines[i].includes("|") && lines[i + 1]?.includes("|") === true && TABLE_RULE.test(lines[i + 1]);
+const opensTable = (lines: readonly string[], i: number) => lines[i].includes("|") && lines[i + 1]?.includes("|") === true && TABLE_RULE.test(lines[i + 1].replace(/\s+/g, ""));
 const opensBlock = (lines: readonly string[], i: number) => [FENCE, HEADING, HR, QUOTE, ITEM].some((r) => r.test(lines[i])) || opensTable(lines, i);
 
 /** Colunas da linha; "\\|" é uma barra de verdade. */
@@ -44,7 +50,8 @@ const cellsOf = (line: string): string[] =>
 
 export const parseMarkdown = (source: string): Block[] => parseLines(source.replace(/\r\n?/g, "\n").replace(/\t/g, "    ").split("\n"));
 
-function parseLines(lines: readonly string[]): Block[] {
+function parseLines(lines: readonly string[], depth = 0): Block[] {
+  if (depth > MAX_DEPTH) return [{ type: "p", children: parseInline(lines.join("\n").trim()) }];
   const blocks: Block[] = [];
   let i = 0;
   while (i < lines.length) {
@@ -60,7 +67,7 @@ function parseLines(lines: readonly string[]): Block[] {
       blocks.push({ type: "code", text: lines.slice(i + 1, end).join("\n") });
       i = end + 1;
     } else if (heading) {
-      blocks.push({ type: "heading", level: heading[1].length, children: parseInline(heading[2]) });
+      blocks.push({ type: "heading", level: heading[1].length, children: parseInline(line.slice(heading[0].length).trim().replace(/(?:^|\s)#+$/, "").trimEnd()) });
       i++;
     } else if (HR.test(line)) {
       blocks.push({ type: "hr" });
@@ -68,7 +75,7 @@ function parseLines(lines: readonly string[]): Block[] {
     } else if (QUOTE.test(line)) {
       let end = i;
       while (end < lines.length && QUOTE.test(lines[end])) end++;
-      blocks.push({ type: "quote", blocks: parseLines(lines.slice(i, end).map((l) => l.replace(QUOTE, ""))) });
+      blocks.push({ type: "quote", blocks: parseLines(lines.slice(i, end).map((l) => l.replace(QUOTE, "")), depth + 1) });
       i = end;
     } else if (opensTable(lines, i)) {
       const head = cellsOf(line);
@@ -82,7 +89,7 @@ function parseLines(lines: readonly string[]): Block[] {
       blocks.push({ type: "table", head: head.map(parseInline), rows });
       i = end;
     } else if (ITEM.test(line)) {
-      const list = parseList(lines, i);
+      const list = parseList(lines, i, depth + 1);
       blocks.push(list.block);
       i = list.end;
     } else {
@@ -96,7 +103,7 @@ function parseLines(lines: readonly string[]): Block[] {
 }
 
 /** Do primeiro item até o fim da lista. O que está recuado além do marcador é do item, inclusive outra lista. */
-function parseList(lines: readonly string[], from: number): { block: Block; end: number } {
+function parseList(lines: readonly string[], from: number, depth: number): { block: Block; end: number } {
   const [, lead, marker] = ITEM.exec(lines[from])!;
   const [indent, ordered] = [lead.length, isOrdered(marker)];
   const items: Block[][] = [];
@@ -105,7 +112,7 @@ function parseList(lines: readonly string[], from: number): { block: Block; end:
     const item = ITEM.exec(lines[i]);
     // Até um espaço de diferença ainda é o mesmo nível.
     if (!item || HR.test(lines[i]) || isOrdered(item[2]) !== ordered || Math.abs(item[1].length - indent) > 1) break;
-    const content = [item[4]];
+    const content = [item[3]];
     let end = i + 1;
     for (; end < lines.length; end++) {
       if (!lines[end].trim()) content.push("");
@@ -115,7 +122,7 @@ function parseList(lines: readonly string[], from: number): { block: Block; end:
     // O recuo do conteúdo é o da linha menos recuada: quem escreve usa 2, 3 ou 4 espaços.
     const inner = content.slice(1).filter((l) => l.trim());
     const cut = Math.min(...inner.map(indentOf));
-    items.push(parseLines([content[0], ...content.slice(1).map((l) => l.slice(cut))]));
+    items.push(parseLines([content[0], ...content.slice(1).map((l) => l.slice(cut))], depth));
     // As linhas em branco do fim não são do item.
     i = end;
   }
@@ -129,7 +136,7 @@ const INLINE = new RegExp(
     /`([^`\n]+)`/,
     /\[\^(\d+)\]/,
     // Imagem nunca é carregada: fica como link.
-    /!?\[([^\]\n]+)\]\(([^()\s]+)(?:\s+"[^"\n]*")?\)/,
+    /!?\[([^\]\n]{1,300})\]\(([^()\s]+)(?:\s+"[^"\n]*")?\)/,
     /(https?:\/\/[^\s<>()[\]*`|]*[^\s<>()[\]*`|.,;:!?])/,
     /\*\*(?=\S)((?:[^*]|\*(?!\*))+?)(?<=\S)\*\*/,
     // Só na borda de palavra: "5*3 e 4*2" é conta, "NOME_DO_CAMPO" é nome.

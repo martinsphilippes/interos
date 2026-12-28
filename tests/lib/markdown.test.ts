@@ -38,6 +38,24 @@ describe("blocos", () => {
     const whole = "## Conta\n\n1. **Folha** ÷ receita\n   - 28%\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n```\nx\n```\nVeja [a lei](https://www.planalto.gov.br/x).[^1]";
     for (let i = 0; i <= whole.length; i++) expect(() => html(whole.slice(0, i))).not.toThrow();
   });
+
+  it("título: sem os sustenidos do fim, e vazio enquanto o texto não chega", () => {
+    expect(html("## Conta ##\n# C#\n### ")).toBe("<h3>Conta</h3><h2>C#</h2><h4></h4>");
+    expect(html("#sem espaço")).toBe("<p>#sem espaço</p>");
+  });
+
+  it("o texto feito para travar não trava nem derruba a tela", () => {
+    const started = performance.now();
+    for (const piece of ["[", "[a](", "*", "**a", "_", "`", "|", "| a ", "> ", "- ", "1. ", "#", "\\", "[^", "*a _b ", "https://x.y/", "  - a\n", "| a |\n", "> - "]) expect(() => html(piece.repeat(40_000 / piece.length)), piece).not.toThrow();
+    // A marca no começo, um vazio enorme e, no fim, o que não combina.
+    for (const open of ["# ", "- ", "a|\n-", "---", "a|\n|"]) expect(() => html(`${open}${" ".repeat(40_000)}\u2028x|`), open).not.toThrow();
+    expect(performance.now() - started).toBeLessThan(10_000);
+  }, 60_000);
+
+  it("citação dentro de citação, sem fim, vira texto a partir de um nível", () => {
+    expect(html("> > a")).toBe("<blockquote><blockquote><p>a</p></blockquote></blockquote>");
+    expect(html(`${"> ".repeat(12)}a`).match(/<blockquote>/g)).toHaveLength(9);
+  });
 });
 
 describe("na linha", () => {

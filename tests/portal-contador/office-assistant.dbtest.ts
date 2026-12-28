@@ -281,6 +281,14 @@ describe("conversas", () => {
     expect(await usageOf(A)).toMatchObject({ helpful: 1, unhelpful: 0 });
   });
 
+  it("o que a pessoa escreveu vem com a resposta e as fontes, e não some atrás das avaliações sem texto", async () => {
+    const rated = (data: Partial<AssistantTurn>) =>
+      create<AssistantTurn>(COLLECTIONS.partnerAiTurns, { officeId: D, chatId: `${D}_conversa`, ownerId: ANA, question: "P", status: "pronta", weight: 1, month: "2026-12", answer: "R[^1]", sources: [PLANALTO], helpful: false, ...data });
+    const told = await rated({ feedback: "Faltou o prazo" });
+    for (let i = 0; i < 25; i++) await rated({ helpful: i % 2 === 0 });
+    expect(await assistantComments(D)).toEqual([{ id: told.id, question: "P", answer: "R[^1]", sources: [PLANALTO], feedback: "Faltou o prazo", at: told.updatedAt }]);
+  });
+
   it("não exclui no meio da resposta; excluir não devolve pergunta, e o responsável tira do ar a compartilhada", async () => {
     const office = await officeOf(A);
     const { turn } = await startQuestion(office, q({ chatId }), bruno, later(32));

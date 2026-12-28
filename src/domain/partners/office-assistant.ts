@@ -160,7 +160,8 @@ export const isStuck = (turn: Pick<AssistantTurn, "status" | "createdAt">, now: 
 // ---------------------------------------------------------------------------
 
 const PERSONAL: readonly { label: string; pattern: RegExp; accept?: (match: string) => boolean }[] = [
-  { label: "e-mail", pattern: /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g },
+  // Só começa no início da palavra: sem isso, um arquivo com um texto enorme sem espaço prenderia o servidor por minutos.
+  { label: "e-mail", pattern: /(?<![\w.+-])[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g },
   { label: "CPF", pattern: /(?<![\d.])\d{3}\.?\d{3}\.?\d{3}-?\d{2}(?!\d)/g, accept: isValidCpf },
   { label: "PIS", pattern: /(?<![\d.])\d{3}\.\d{5}\.\d{2}-\d(?!\d)/g },
   // Com DDD: "(81) 3333-4444", "81 99999-8888", "+55 81 99999-8888", ou o celular só com os números.

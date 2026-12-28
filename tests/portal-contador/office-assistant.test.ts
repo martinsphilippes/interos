@@ -1,9 +1,11 @@
-/** Assistente de IA: cota do mês, o que é escondido antes de sair daqui, histórico e fontes numeradas. Puro. */
+/** Assistente de IA: cota do mês, o que é escondido antes de sair daqui, histórico, fontes numeradas e o que a tela recebe. Puro. */
 import { describe, expect, it } from "vitest";
 import {
   ASSISTANT_EXAMPLES,
   ASSISTANT_FAILURES,
   ASSISTANT_FILE_MAX_BYTES,
+  ASSISTANT_HISTORY_MAX_TEXT,
+  ASSISTANT_MAX_CHAT_QUESTIONS,
   ASSISTANT_MAX_QUESTION,
   ASSISTANT_MAX_TITLE,
   AnswerBuilder,
@@ -16,12 +18,18 @@ import {
   chatHistory,
   chatTitle,
   clientFacts,
+  costLabel,
   hidePersonalData,
+  isChatFull,
   isStuck,
+  officialUrl,
   questionWeight,
+  quotaNotice,
   quotaProblem,
   safeUrl,
   sourceHost,
+  turnView,
+  type AssistantTurn,
 } from "@/domain/partners/office-assistant";
 
 describe("perguntas do mês", () => {
@@ -48,6 +56,20 @@ describe("perguntas do mês", () => {
     expect(quotaProblem(at(100), 1)).toBe("As 100 perguntas deste mês acabaram. Elas voltam em 01/01. Se o escritório precisa de mais, fale com a Intercert.");
     expect(quotaProblem(at(98), 3)).toContain("conta por 3, e restam 2 neste mês");
     expect(quotaProblem(at(99), 3)).toContain("resta 1 neste mês");
+  });
+
+  it("avisa o responsável só quando passou de 80% ou acabou", () => {
+    const notice = (used: number) => quotaNotice(assistantQuota(used, 100, "2026-12"), "2026-12");
+    const body = "Elas voltam em 01/01. Se o escritório precisa de mais, fale com a Intercert.";
+    expect(notice(79)).toBeNull();
+    expect(notice(80)).toEqual({ title: "Assistente de IA: 80 das 100 perguntas de dezembro já foram", body });
+    expect(notice(100)).toEqual({ title: "Assistente de IA: as 100 perguntas de dezembro acabaram", body });
+  });
+
+  it("a conversa enche com 20 respostas; a que falhou não ocupa lugar", () => {
+    const turns = (n: number, status: AssistantTurn["status"]) => Array.from({ length: n }, () => ({ status }));
+    expect(isChatFull([...turns(ASSISTANT_MAX_CHAT_QUESTIONS - 1, "pronta"), ...turns(5, "falhou")])).toBe(false);
+    expect(isChatFull(turns(ASSISTANT_MAX_CHAT_QUESTIONS, "pronta"))).toBe(true);
   });
 
   it("arquivo conta por três uma vez só na conversa, e só se a resposta veio", () => {
@@ -96,6 +118,13 @@ describe("o que sai daqui para a IA", () => {
     expect(hidePersonalData(text)).toEqual({ text, hidden: [] });
   });
 
+  it("um texto de 4 MB sem espaço nem quebra não prende o servidor", () => {
+    const size = 4 * 1024 * 1024;
+    const started = performance.now();
+    for (const piece of ["a", "a.", "a@", "a@b.", "1", "(81) ", "55 ", "123.", "123.456.789-"]) expect(hidePersonalData(piece.repeat(size / piece.length)).hidden, piece).toEqual(piece === "a@b." ? ["e-mail"] : []);
+    expect(performance.now() - started).toBeLessThan(10_000);
+  }, 60_000);
+
   it("do cliente vai a regra, nunca quem é", () => {
     const client = { document: "11222333000181", taxRegime: "simples" as const, city: "Recife", state: "PE", tags: ["Tem folha", "Amiga da Dona Rita"] };
     expect(clientFacts(client)).toBe("Simples Nacional, em Recife/PE. Tem folha.");
@@ -116,6 +145,12 @@ describe("o que sai daqui para a IA", () => {
       { role: "user", text: "[Pergunta feita com um arquivo]\nO que é isto?" },
       { role: "assistant", text: "Uma guia." },
     ]);
+  });
+
+  it("a conversa comprida leva só as mais recentes, sem pular nenhuma no meio", () => {
+    const turn = (question: string, size: number) => ({ status: "pronta" as const, question, answer: "x".repeat(size) });
+    const kept = chatHistory([turn("1", 10), turn("2", ASSISTANT_HISTORY_MAX_TEXT), turn("3", 100), turn("4", 100)]);
+    expect(kept.flatMap((m) => (m.role === "user" ? [m.text] : []))).toEqual(["3", "4"]);
   });
 });
 
@@ -172,6 +207,11 @@ describe("a resposta, conforme chega", () => {
     expect(safeUrl("ftp://x")).toBeNull();
   });
 
+  it("no texto, só endereço de site oficial vira link", () => {
+    for (const good of [url, "http://gov.br", "https://portal.cfc.org.br/a", "https://www.tst.jus.br/x?y=1"]) expect(officialUrl(good), good).not.toBeNull();
+    for (const bad of ["https://gov.br.golpe.com", "https://meugov.br", "https://planalto.gov.br@golpe.com/x", "https://golpe.com/?u=https://gov.br", "javascript:alert(1)", "gov.br"]) expect(officialUrl(bad), bad).toBeNull();
+  });
+
   it("mostra de quem é a fonte", () => {
     expect(sourceHost(url)).toBe("planalto.gov.br");
     expect(sourceHost("https://www8.receita.fazenda.gov.br/a")).toBe("receita.fazenda.gov.br");
@@ -187,6 +227,10 @@ describe("custo, falhas e exemplos", () => {
     expect(answerCostMicros("claude-sonnet-5-6", { input: 0, output: 0, cacheRead: 1000, cacheWrite: 1000, searches: 0 })).toBe(2600);
   });
 
+  it("mostra o custo em dólar, com centavos", () => {
+    expect([0, 27_000, 1_234_560_000].map((m) => costLabel(m).replace(/\u00a0/g, " "))).toEqual(["US$ 0,00", "US$ 0,03", "US$ 1.234,56"]);
+  });
+
   it("toda falha diz que a pergunta não contou", () => {
     for (const text of Object.values(ASSISTANT_FAILURES)) expect(text).toMatch(/não contou/);
   });
@@ -194,5 +238,27 @@ describe("custo, falhas e exemplos", () => {
   it("domínios no formato que a busca aceita e exemplos que cabem no campo", () => {
     for (const d of OFFICIAL_DOMAINS) expect(d).toMatch(/^[a-z0-9-]+(\.[a-z0-9-]+)+$/);
     for (const e of ASSISTANT_EXAMPLES) expect(e.question.length).toBeLessThan(ASSISTANT_MAX_QUESTION);
+  });
+});
+
+describe("o que a tela recebe", () => {
+  const now = new Date("2026-12-28T12:00:00Z");
+  const at = "2026-12-28T11:59:00Z";
+  const turn = (data: Partial<AssistantTurn> = {}): AssistantTurn => ({ id: "t", organizationId: "org", createdAt: at, updatedAt: at, officeId: "e", chatId: "c", ownerId: "p", question: "?", status: "pronta", weight: 3, month: "2026-12", ...data });
+
+  it("só o que ela mostra: nem quem perguntou, nem o peso, nem o que a pessoa contou à Intercert", () => {
+    const file = { name: "a.pdf", size: 1, sha256: "f" };
+    expect(turnView(turn({ answer: "R", file, helpful: false, feedback: "Faltou o artigo" }), now)).toEqual({ id: "t", question: "?", fileName: "a.pdf", status: "pronta", answer: "R", sources: [], helpful: false, told: true, at });
+  });
+
+  it("a falha vem com a frase; a que ficou presa aparece como interrompida, antes de a varredura passar", () => {
+    expect(turnView(turn({ status: "falhou", failure: "recusada" }), now)).toMatchObject({ status: "falhou", failure: ASSISTANT_FAILURES.recusada });
+    expect(turnView(turn({ status: "respondendo" }), now)).toMatchObject({ status: "respondendo", failure: undefined });
+    expect(turnView(turn({ status: "respondendo", createdAt: "2026-12-28T11:50:00Z" }), now)).toMatchObject({ status: "falhou", failure: ASSISTANT_FAILURES.interrompida });
+  });
+
+  it("resposta de mais de 60 dias pede para conferir de novo", () => {
+    expect(turnView(turn({ createdAt: "2026-10-30T12:00:00Z" }), now).old).toBeUndefined();
+    expect(turnView(turn({ createdAt: "2026-10-28T12:00:00Z" }), now).old).toBe(true);
   });
 });
