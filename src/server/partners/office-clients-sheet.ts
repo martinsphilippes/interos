@@ -10,6 +10,7 @@ const NO_HEADER = 'A planilha não tem as colunas esperadas. A primeira linha pr
 /** Linhas e colunas lidas de cada aba (folga para títulos e linhas em branco). */
 const MAX_ROWS = MAX_OFFICE_CLIENTS + 200;
 const MAX_COLS = 60;
+const EMPTY_ROW: string[] = [];
 
 /** CSV salvo pelo Excel em português costuma vir em Windows-1252: tenta UTF-8 e cai para ele se houver byte inválido. */
 function decodeText(data: Buffer): string {
@@ -41,14 +42,20 @@ async function tablesOf(name: string, data: Buffer): Promise<string[][][]> {
     .filter((w) => w.state === "visible")
     .map((sheet) => {
       const rows: string[][] = [];
-      // A biblioteca reconta a planilha inteira a cada `columnCount`: dentro do laço, 5.000 linhas levavam um minuto.
-      const [height, width] = [Math.min(sheet.rowCount, MAX_ROWS + 1), Math.min(sheet.columnCount, MAX_COLS)];
-      for (let r = 1; r <= height; r++) {
-        const row = sheet.getRow(r);
+      // Só as células que existem. Pedir as outras faz a biblioteca criar uma a uma: a planilha quase vazia, com um valor
+      // lá no fim de cada aba, enchia a memória do servidor.
+      sheet.eachRow((row, r) => {
+        if (r > MAX_ROWS + 1) return;
         const cells: string[] = [];
-        for (let c = 1; c <= width; c++) cells.push(cellText(plainValue(row.getCell(c).value)));
+        row.eachCell((cell, c) => {
+          if (c > MAX_COLS) return;
+          while (cells.length < c - 1) cells.push("");
+          cells.push(cellText(plainValue(cell.value)));
+        });
+        // A linha vazia ocupa o lugar dela: a revisão da importação diz o número da linha.
+        while (rows.length < r - 1) rows.push(EMPTY_ROW);
         rows.push(cells);
-      }
+      });
       return rows;
     });
 }
