@@ -158,7 +158,7 @@ export async function readFeesFileAction(form: FormData): Promise<ActionResult<F
     const file = form.get("arquivo");
     if (!file || typeof file === "string" || !file.size) throw new BusinessError("Escolha a planilha (.xlsx ou .csv).");
     const rows = await readSheet(file.name, Buffer.from(await file.arrayBuffer()), readFeeTable);
-    if (!rows) throw new BusinessError('Não achei as colunas na planilha. Ela precisa ter "CPF ou CNPJ" (ou "Nome") e "Honorário". Baixe o modelo se preferir.');
+    if (!rows) throw new BusinessError('A planilha não tem as colunas esperadas. A primeira linha precisa ter "CPF ou CNPJ" (ou "Nome") e "Honorário". Baixe o modelo se preferir.');
     if (!rows.length) throw new BusinessError("A planilha tem o cabeçalho, mas nenhum cliente.");
     return { ok: true, data: matchFees(rows, await feeSheetClients(scopeOf(ctx))) };
   } catch (error) {

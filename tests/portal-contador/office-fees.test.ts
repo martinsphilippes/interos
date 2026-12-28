@@ -103,7 +103,7 @@ describe("tela", () => {
   const clients = [client("a", { tradeName: "Padaria São João", phone: "88999990000" }), client("b"), client("c"), client("d", { status: "inativo" })];
   const open = [
     due("a", "2026-11-05", 500, { charged: { at: "2026-12-01", byName: "Ana", times: 1 } }),
-    due("a", "2026-12-07", 80.5, { charged: { at: "2026-12-10", byName: "Bia", times: 2 } }),
+    due("a", "2026-12-07", 80.5, { charged: { at: "2026-12-10", byName: "Bia", times: 2 }, told: { at: "2026-12-11", byName: "Joana" } }),
     due("a", "2027-01-05", 500),
     due("c", "2026-12-26", 200),
     due("b", "2026-10-01", 50, { kind: "pagar" }),
@@ -112,8 +112,8 @@ describe("tela", () => {
   const byId = Object.fromEntries(rows.map((r) => [r.clientId, r])) as Record<string, FeeRow>;
   it("uma linha por cliente ativo, com o valor do mês, a próxima mudança e o atraso", () => {
     expect(rows.map((r) => r.clientId)).toEqual(["a", "b", "c"]);
-    expect(byId.a).toMatchObject({ amount: 500, day: 5, thirteenth: 12, since: "2025-10", next: undefined, late: { count: 2, total: 580.5 }, charged: { byName: "Bia" } });
-    expect(byId.b).toMatchObject({ amount: 0, day: 10, next: { from: "2027-02", amount: 300, day: 10 }, since: undefined, late: { count: 0, total: 0 } });
+    expect(byId.a).toMatchObject({ amount: 500, day: 5, thirteenth: 12, since: "2025-10", next: undefined, late: { count: 2, total: 580.5, told: 1 }, charged: { byName: "Bia" } });
+    expect(byId.b).toMatchObject({ amount: 0, day: 10, next: { from: "2027-02", amount: 300, day: 10 }, since: undefined, late: { count: 0, total: 0, told: 0 } });
     // Venceu no sábado: até segunda não está em atraso.
     expect(byId.c).toMatchObject({ amount: 0, late: { count: 0 } });
   });
@@ -158,8 +158,9 @@ describe("tela", () => {
     expect(feeTotals(rows)).toEqual({ monthly: 500, clients: 1, average: 500, late: { clients: 1, total: 580.5 } });
     expect(feeTotals([])).toMatchObject({ monthly: 0, average: 0 });
   });
-  it("dívida por cliente: quantidade, total, a mais antiga e a última cobrança", () => {
-    expect(owedByClient(open, TODAY)).toEqual(new Map([["a", { count: 2, total: 580.5, oldest: "2026-11-05", charged: { at: "2026-12-10", byName: "Bia", times: 2 } }]]));
+  it("dívida por cliente: quantidade, total, a mais antiga, o que ele avisou que pagou e a última cobrança", () => {
+    expect(owedByClient([due("a", "2026-12-01", 1, { told: { at: "", byName: "", denied: true } })], TODAY).get("a")?.told).toBe(0);
+    expect(owedByClient(open, TODAY)).toEqual(new Map([["a", { count: 2, total: 580.5, oldest: "2026-11-05", told: 1, charged: { at: "2026-12-10", byName: "Bia", times: 2 } }]]));
   });
 });
 

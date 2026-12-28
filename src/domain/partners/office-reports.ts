@@ -197,8 +197,8 @@ export interface ReportData {
 export interface ReportFinance {
   /** Contas do escritório em aberto. */
   bills: readonly Pick<FinanceEntry, "description" | "installment" | "amount" | "dueDate" | "open" | "status" | "told">[];
-  /** Clientes em atraso. */
-  owing: readonly { clientName: string; count: number; total: number; oldest: string }[];
+  /** Clientes em atraso; `told`: destas contas, as que eles avisaram que pagaram. */
+  owing: readonly { clientName: string; count: number; total: number; oldest: string; told: number }[];
   /** O que entrou e saiu no mês fechado; só no fechamento. */
   closed?: Omit<ResultMonth, "month">;
 }
@@ -392,7 +392,10 @@ function financeSections(kind: ReportKind, { day, ahead, back }: ReportPeriod, {
     });
   const owingLines = [...owing]
     .sort((a, b) => b.total - a.total || byText(a.clientName, b.clientName))
-    .map((o): ReportLine => ({ title: o.clientName, detail: o.count === 1 ? `Venceu ${brDate(o.oldest)}` : `${formatNumber(o.count)} contas, desde ${brDate(o.oldest)}`, end: formatCurrency(o.total), tone: "ruim" }));
+    .map((o): ReportLine => {
+      const checking = o.told === o.count;
+      return { title: o.clientName, detail: checking ? "Avisou que pagou: falta conferir" : o.count === 1 ? `Venceu ${brDate(o.oldest)}` : `${formatNumber(o.count)} contas, desde ${brDate(o.oldest)}`, end: formatCurrency(o.total), tone: checking ? undefined : "ruim" };
+    });
   const resultLines: ReportLine[] =
     closed?.income || closed?.expense
       ? [

@@ -359,11 +359,13 @@ export interface AppCompanyBills extends ChargeView {
   paid: Bill[];
 }
 export interface AppBills {
-  /** Só as empresas com alguma conta. Cada uma paga a sua. */
+  /** Só as empresas com alguma conta, primeiro as que têm atraso. Cada uma paga a sua. */
   companies: AppCompanyBills[];
   /** Ausente = o escritório não cadastrou a chave Pix. */
   payee?: ChargePayee;
 }
+
+const urgency = ({ now: [first] }: AppCompanyBills): number => (first?.state === "vencida" ? 0 : first ? 1 : 2);
 
 /** As contas das empresas desta pessoa com o escritório; null = ela não as vê aqui. */
 export async function getBills(ctx: AppContext): Promise<AppBills | null> {
@@ -377,7 +379,7 @@ export async function getBills(ctx: AppContext): Promise<AppBills | null> {
     const done = paid.filter((e) => e.clientId === id).sort((a, b) => b.paidOn!.localeCompare(a.paidOn!) || b.dueDate.localeCompare(a.dueDate));
     return { id, name: tradeName, ...chargeView(chargeItems(open, id, today), about), paid: done.map((e) => billOf(e, about)) };
   });
-  return { companies: companies.filter((c) => c.now.length || c.checking.length || c.paid.length), payee: payeeOf(settings.pix) };
+  return { companies: companies.filter((c) => c.now.length || c.checking.length || c.paid.length).sort((a, b) => urgency(a) - urgency(b)), payee: payeeOf(settings.pix) };
 }
 
 export interface AppBillPage extends Bill {

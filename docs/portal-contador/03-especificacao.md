@@ -121,7 +121,8 @@ sozinho); sem nenhum, encerra a sessão com aviso.
 4. daí em diante, a precedência atual (exceção do usuário, perfil, regra padrão, hierarquia).
 
 A DSL ganha a regra `{ partnerRole: ... }` (responsável, operador, consulta). Um teste de integridade garante que nó do
-portal só usa `"all"`, `partnerRole` e combinações delas, e que nó interno nunca usa `partnerRole`. O módulo
+portal só usa `"all"`, `partnerRole`, `partnerExtra` (o liberado a um operador, desde 28/12/2026) e combinações delas, e
+que nó interno nunca usa as do parceiro. O módulo
 `contador` não é desativável por organização e não aparece nas abas "Perfis e acessos" e "Módulos da empresa" de
 `/admin/usuarios`: sem isso ele viraria um interruptor que derruba o portal de todos os escritórios e apareceria na
 árvore de todo papel interno.
@@ -252,7 +253,7 @@ As jornadas internas não mudam de comportamento.
 | `notas-dados` | Notas: dados dos clientes | Notas fiscais, Download de XMLs, DRE dos clientes, Financeiro dos clientes | `carteira` | desligado | porta do Notas (adaptador do ERP) | D9; rotas novas do ERP (P1–P4, P8) |
 | `acesso-delegado` | Acessar como cliente | ação em Clientes Notas | `notas` | desligado; exige permissão interna explícita | ERP (P6) | D9; aceite do ERP |
 | `certificados` | Certificado digital | Painel, Certificados (abas Validades, Bird ID, Vendas, Agendamentos), Vender certificado | `carteira` | desligado | ERP, pela API de certificados que ainda não existe | D1 |
-| `financeiro-escritorio` | Financeiro do escritório | Financeiro do escritório | `escritorio` | desligado | coleção própria do escritório (regras e componentes de contas a pagar; nunca os dados da Intercert) | decisão de construir (D-F1) |
+| `financeiro-escritorio` | Financeiro do escritório | Financeiro do escritório | `meus-clientes` | desligado | coleções próprias do escritório; nunca os dados da Intercert | nenhum: entregue (`05`, 8.6) |
 | `assistente` | Assistente de IA | Assistente | `escritorio` (filtro por cliente usa `carteira`) | desligado | provedor de IA já integrado + razão de créditos novo | D11 |
 | — | Chave PIX | Chave PIX | — | **indisponível** ("Em breve"), não é interruptor | — | D10 |
 
@@ -322,7 +323,7 @@ Funções do vínculo pessoa ↔ escritório, padrão [PROPOSTA]:
 | Vender plano ou certificado | sim | sim | não |
 | Renovar certificado | sim | sim | não |
 | Exportar (XML, CSV, PDF) | sim | sim | não por padrão (ajustável) |
-| Operar o financeiro do escritório | sim | não por padrão (ajustável) | não |
+| Operar o financeiro do escritório | sim | não, até o responsável liberar aquela pessoa em Equipe; a chave Pix, nunca | não |
 | Administrar módulos do cliente | sim | não por padrão (ajustável) | não |
 | Acessar como cliente | só com o submódulo ligado e permissão interna explícita | idem | não |
 | Convidar, mudar a função e desligar logins do escritório | sim (decidido em D-A1) | não | não |
@@ -462,7 +463,7 @@ que exporte metadados sem tocar na chave privada; oferecer modelo e CSV. **Preci
 4. Comissões (aba Clientes e licenças).
 5. Notas: venda e gestão (Meus planos, Clientes Notas, Vendas de planos, Painel financeiro), com cobrança manual.
 6. Notas: dados dos clientes, conforme o ERP publicar as rotas.
-7. Financeiro do escritório, se D-F1 for "construir".
+7. Financeiro do escritório (entregue em 28/12/2026: `05`, 8.6).
 8. Certificado digital, quando houver API (D1).
 9. Assistente de IA (D11).
 10. Acesso delegado (P6) e Chave PIX (D10).
@@ -476,7 +477,7 @@ que exporte metadados sem tocar na chave privada; oferecer modelo e CSV. **Preci
 | D4 | Comissão pela indicação de clientes ao ERP e pela venda de certificados; tudo configurável no Interos; o escritório acompanha as comissões do escritório inteiro | Seção 7.4; certificados esperam D1 |
 | D9, D-N1 a D-N3 | Regras do Notas configuráveis no sistema, nada fixo (margem, teste, até quando o acesso vale) | Cadastro de regras no submódulo Notas |
 | Notas: dados | Sem depender do ERP: integrações próprias, bem feitas, para não esperar rotas novas | A especificação do submódulo avalia as fontes (API da Torre que já existe; direto na fonte onde faltar) [PROPOSTA a detalhar] |
-| D-F1 | Reaproveitar o financeiro do ERP | Financeiro do escritório pelo ERP |
+| D-F1 | ~~Reaproveitar o financeiro do ERP~~ Revista em 28/12/2026: versão simples no Interos, sem esperar o ERP | `05`, 8.6 |
 | D-A5 | Licença a vencer e pedidos aprovados ou recusados avisam o contador; aviso para cada pessoa e para o escritório | Notificações do portal |
 | D-C4 | Licença ativa = quando o ERP aplica a licença | Gatilho "licença aplicada pelo ERP" (seção 7.4) |
 | D1 | Explicação pedida (resposta na própria D1) | Aguardando: o sistema oficial dos certificados é o ERP ou o Interos? |
@@ -503,7 +504,8 @@ Fundação e acesso
   pode convidar outro responsável, para o escritório não depender de uma pessoa só (invariante P1).
 - **D-A2** ~~As três funções são fixas ou ajustáveis por pessoa?~~ **Decidido (01/12/2026):** fixas (o sistema define
   o que cada função faz, igual em todos os escritórios); ajuste por pessoa entra depois, se fizer falta. No código:
-  perfil e exceção de papel interno não se aplicam ao parceiro, e a função consulta nunca recebe ação que grava.
+  perfil e exceção de papel interno não se aplicam ao parceiro, e a função consulta nunca recebe ação que grava. O
+  primeiro ajuste por pessoa veio em 28/12/2026: o responsável libera o Financeiro a um operador (`05`, 8.6).
 - **D-A3** Uma pessoa que é funcionária da Intercert e contadora existe? (no desenho B, precisa de dois logins com
   e-mails diferentes)
 - **D-A4** ~~O login com Microsoft vale para o contador?~~ Respondida pela arquitetura: o provedor Microsoft só pode
@@ -554,9 +556,11 @@ Notas
 Financeiro do escritório
 
 - **D-F1** ~~Construir no Interos, reaproveitar o financeiro do ERP (exige o escritório como empresa do ERP e rotas
-  novas) ou deixar fora?~~ **Decidido (01/12/2026):** reaproveitar o financeiro do ERP.
+  novas) ou deixar fora?~~ ~~**Decidido (01/12/2026):** reaproveitar o financeiro do ERP.~~ **Revista (28/12/2026):**
+  construir no Interos (`05`, 8.6).
 - **D-F2** Com parcelas, o valor é o total (dividido, como em contas a pagar) ou o de cada parcela? Repetição e
-  parcelas convivem?
+  parcelas convivem? **Como ficou (28/12/2026):** a pessoa escolhe entre o total e o de cada parcela; repetir e parcelar
+  não se misturam [PROPOSTA].
 
 ---
 
@@ -665,7 +669,7 @@ por login verificado; escritórios e clientes reais só depois da virada que des
 
 ### 6.16 Melhorias futuras
 Segundo fator (D8); "ver como parceiro" somente leitura; notificações do portal; busca do portal recortada por
-escritório; aplicativo próprio no celular (D5); escritório como empresa do ERP para o financeiro do escritório (D-F1).
+escritório; aplicativo próprio no celular (D5).
 
 ---
 

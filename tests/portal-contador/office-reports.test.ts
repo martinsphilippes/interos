@@ -227,7 +227,7 @@ describe("o que diz", () => {
       const r = report("semana", finance({
         // Sábado, 26: ainda dá para pagar em dia nesta segunda.
         bills: [bill("2027-01-03", { description: "Internet", amount: 99.9 }), bill("2026-12-26"), bill("2026-12-10", { description: "Notebook", installment: { group: "g", n: 2, of: 5 } }), bill("2027-01-04")],
-        owing: [{ clientName: "Loja B", count: 1, total: 350.5, oldest: "2026-12-10" }, { clientName: "Loja A", count: 3, total: 1500, oldest: "2026-10-12" }],
+        owing: [{ clientName: "Loja B", count: 1, total: 350.5, oldest: "2026-12-10", told: 0 }, { clientName: "Loja A", count: 3, total: 1500, oldest: "2026-10-12", told: 1 }, { clientName: "Loja C", count: 1, total: 20, oldest: "2026-12-10", told: 1 }],
       }));
       expect(r?.subject).toBe("Resumo da semana · Contábil Alfa");
       expect(titles(r)).toEqual(["Contas do escritório a pagar", "Clientes em atraso"]);
@@ -236,7 +236,7 @@ describe("o que diz", () => {
         ["Aluguel", "R$ 1.500,00", "vence 28/12/2026", undefined],
         ["Internet", "R$ 99,90", "vence 03/01/2027", undefined],
       ]);
-      expect(shown(r, "Clientes em atraso")).toEqual([["Loja A", "3 contas, desde 12/10/2026", "R$ 1.500,00", "ruim"], ["Loja B", "Venceu 10/12/2026", "R$ 350,50", "ruim"]]);
+      expect(shown(r, "Clientes em atraso")).toEqual([["Loja A", "3 contas, desde 12/10/2026", "R$ 1.500,00", "ruim"], ["Loja B", "Venceu 10/12/2026", "R$ 350,50", "ruim"], ["Loja C", "Avisou que pagou: falta conferir", "R$ 20,00", undefined]]);
       expect(r?.sections.map((s) => s.link.href)).toEqual(["/portal-contador/financeiro?tipo=pagar", "/portal-contador/financeiro?tipo=receber&situacao=vencido"]);
     });
 
@@ -248,7 +248,7 @@ describe("o que diz", () => {
     });
 
     it("só para quem vê o financeiro, e nunca no do dia", () => {
-      const d = finance({ bills: [bill(MONDAY)], owing: [{ clientName: "Loja A", count: 1, total: 10, oldest: "2026-12-10" }] });
+      const d = finance({ bills: [bill(MONDAY)], owing: [{ clientName: "Loja A", count: 1, total: 10, oldest: "2026-12-10", told: 0 }] });
       for (const reader of [operator, viewer]) expect(report("semana", d, reader)).toBeNull();
       expect(titles(report("semana", d, { ...operator, finance: true }))).toEqual(["Contas do escritório a pagar", "Clientes em atraso"]);
       expect(report("dia", d)).toBeNull();

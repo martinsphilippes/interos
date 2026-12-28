@@ -3,7 +3,7 @@
  * pagamento que vai no link e a mensagem do WhatsApp. O dinheiro vai direto do cliente para a chave do escritório: não
  * passa pela Intercert, e quem confirma o recebimento é o escritório. Puro.
  */
-import { formatCurrency } from "@/lib/format";
+import { dateKey, formatCurrency } from "@/lib/format";
 import { PIX_KEY_TYPES, PIX_KEY_TYPE_LABELS, type PixKeyType } from "../banking";
 import { emailIdentity, nationalNumber } from "../phone";
 import type { BaseEntity } from "../types";
@@ -143,7 +143,7 @@ export interface Bill {
   amount: number;
   dueDate: string;
   state: BillState;
-  /** "Vence hoje", "Venceu em 10/12", "Em conferência", "Paga em 12/12". */
+  /** "Vence hoje", "Venceu em 10/12", "Pagamento avisado em 11/12", "Paga em 12/12". */
   stateText: string;
   /** O escritório conferiu o aviso de pagamento e não achou. */
   denied?: boolean;
@@ -168,7 +168,7 @@ const payBy = (e: Owed, today: string): string => (e.dueDate < today && !isLate(
 export function billOf(e: Owed & Pick<FinanceEntry, "paidOn" | "paidAmount">, { clientName, pix, today }: BillContext): Bill {
   const bill = { id: e.id, title: entryTitle(e), amount: e.amount, dueDate: e.dueDate };
   if (e.status === "pago") return { ...bill, amount: e.paidAmount ?? e.amount, state: "paga", stateText: `Paga em ${shortDay(e.paidOn ?? e.dueDate, today)}` };
-  if (isTold(e)) return { ...bill, state: "conferindo", stateText: "Em conferência" };
+  if (e.told && isTold(e)) return { ...bill, state: "conferindo", stateText: `Pagamento avisado em ${shortDay(dateKey(e.told.at), today)}` };
   const due = payBy(e, today);
   return {
     ...bill,

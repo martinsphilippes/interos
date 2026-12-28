@@ -67,7 +67,7 @@ export function BillBox({ slug, bill, pix, receiptHref, readOnly }: BillBoxProps
           </p>
           {amount}
         </div>
-        <p className="text-base text-muted">O escritório foi avisado e vai conferir no extrato. Mandar o comprovante ajuda.</p>
+        <p className="text-base text-muted">O escritório vai conferir no extrato. O comprovante ajuda.</p>
         {receipt}
         <Problem message={error} />
         <button type="button" className={appButton("ghost")} disabled={pending || readOnly} onClick={() => void tell(false)}>

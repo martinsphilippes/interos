@@ -5,8 +5,9 @@
  * a lista; nada vale antes de salvar.
  */
 import * as React from "react";
+import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { Download, FileSpreadsheet, Percent, Search } from "lucide-react";
+import { Download, FileSpreadsheet, Percent, Search, SearchCheck } from "lucide-react";
 import type { ActionResult } from "@/domain/types";
 import {
   FEE_ROUNDINGS,
@@ -39,7 +40,7 @@ import type { EntrySync } from "@/server/accountant-portal/finance";
 import { toCsv } from "@/lib/csv";
 import { formatCurrency, formatDateTime, formatNumber } from "@/lib/format";
 import { cn } from "@/lib/utils";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -51,6 +52,7 @@ import { Pagination, paginate } from "@/components/ui/pagination";
 import { SearchInput } from "@/components/ui/search-input";
 import { Select } from "@/components/ui/select";
 import { ChargeButton, type ChargeAction } from "./finance-charge";
+import { FINANCE_PATH } from "./finance-views";
 import { MoneyInput, moneyText, parseSigned } from "./money-input";
 import { useRun, type PortalAction } from "./use-run";
 
@@ -305,9 +307,15 @@ function FeeTable({ officeId, rows, from, thisMonth, drafts, changes, write, cha
                 <div className="flex flex-wrap items-center justify-between gap-2 max-md:col-span-2 md:justify-end">
                   <span className="text-sm md:text-right">
                     <b className="tabular-nums text-danger-fg">{formatCurrency(r.late.total)}</b>
-                    <span className="block text-xs text-muted">{r.charged ? `Cobrado em ${formatDateTime(r.charged.at).slice(0, 10)}` : r.late.count === 1 ? "1 conta" : `${r.late.count} contas`}</span>
+                    <span className="block text-xs text-muted">{lateNote(r)}</span>
                   </span>
-                  {charge ? <ChargeButton officeId={officeId} clientId={r.clientId} clientName={r.name} charge={charge} size="sm" /> : null}
+                  {r.late.told === r.late.count ? (
+                    <Link href={`${FINANCE_PATH}?situacao=avisado&cliente=${encodeURIComponent(r.clientId)}`} className={buttonVariants({ size: "sm", variant: "outline" })} aria-label={`Conferir o pagamento de ${r.name}`}>
+                      <SearchCheck /> Conferir
+                    </Link>
+                  ) : charge ? (
+                    <ChargeButton officeId={officeId} clientId={r.clientId} clientName={r.name} charge={charge} size="sm" />
+                  ) : null}
                 </div>
               ) : null}
             </li>
@@ -316,6 +324,13 @@ function FeeTable({ officeId, rows, from, thisMonth, drafts, changes, write, cha
       </ul>
     </div>
   );
+}
+
+/** O que saber antes de cobrar: se o cliente já avisou que pagou e quando foi a última cobrança. */
+function lateNote({ late, charged }: FeeRow): string {
+  if (late.told === late.count) return "Avisou que pagou";
+  const note = charged ? `Cobrado em ${formatDateTime(charged.at).slice(0, 10)}` : late.count === 1 ? "1 conta" : `${late.count} contas`;
+  return late.told ? `${note}, ${late.told} a conferir` : note;
 }
 
 /** O que ajuda a decidir: o que muda depois ou há quanto tempo o valor é o mesmo. */

@@ -8,7 +8,7 @@ import { parseMoneyInput } from "../stock";
 import type { BaseEntity } from "../types";
 import { addMonths, isDayKey, isMonthKey, monthOf } from "./bank-calendar";
 import { MAX_OFFICE_CLIENTS, normalizeDocument, plain, type OfficeClient } from "./office-clients";
-import { amountProblem, isLate, lastDayOf, sumAmounts, termAt, withTerm, type FinanceEntry, type FinanceRule, type RuleTerm } from "./office-finance";
+import { amountProblem, isLate, isTold, lastDayOf, sumAmounts, termAt, withTerm, type FinanceEntry, type FinanceRule, type RuleTerm } from "./office-finance";
 
 export type FinanceRuleData = Omit<FinanceRule, keyof BaseEntity> & { id: string };
 
@@ -124,7 +124,7 @@ export interface FeeRow {
   /** Desde que mês vale o valor de hoje. */
   since?: string;
   /** Tudo o que o cliente deve e já passou do prazo, honorário ou não. */
-  late: { count: number; total: number };
+  late: Pick<ClientDebt, "count" | "total" | "told">;
   charged?: FinanceEntry["charged"];
 }
 
@@ -137,7 +137,7 @@ const termsSince = (terms: readonly RuleTerm[], month: string): RuleTerm[] => {
 export function feeRows(
   clients: readonly Pick<OfficeClient, "id" | "tradeName" | "document" | "phone" | "status">[],
   rules: readonly FinanceRule[],
-  open: readonly Pick<FinanceEntry, "clientId" | "kind" | "amount" | "open" | "status" | "dueDate" | "charged">[],
+  open: readonly OpenEntry[],
   { today, feeDay }: { today: string; feeDay: number },
 ): FeeRow[] {
   const month = monthOf(today);
@@ -161,7 +161,7 @@ export function feeRows(
         next: next ? { from: monthOf(next.from), amount: next.amount, day: next.day ?? feeDay } : undefined,
         thirteenth: rule?.thirteenth,
         since: feeSince(rule?.terms ?? [], month),
-        late: { count: debt?.count ?? 0, total: debt?.total ?? 0 },
+        late: { count: debt?.count ?? 0, total: debt?.total ?? 0, told: debt?.told ?? 0 },
         charged: debt?.charged,
       };
     });
@@ -249,22 +249,27 @@ export function feeTotals(rows: readonly FeeRow[]): FeeTotals {
   return { monthly, clients: paying.length, average: paying.length ? Math.round((monthly * 100) / paying.length) / 100 : 0, late: { clients: owing.length, total: sumAmounts(owing.map((r) => r.late.total)) } };
 }
 
+type OpenEntry = Pick<FinanceEntry, "clientId" | "kind" | "amount" | "open" | "status" | "dueDate" | "charged" | "told">;
+
 export interface ClientDebt {
   count: number;
   total: number;
   oldest: string;
+  /** Destas, as que o cliente avisou que pagou: é conferir no extrato, e não cobrar. */
+  told: number;
   /** A cobrança mais recente entre as contas em atraso. */
   charged?: FinanceEntry["charged"];
 }
 /** O que cada cliente deve e já passou do prazo. */
-export function owedByClient(entries: Iterable<Pick<FinanceEntry, "clientId" | "kind" | "amount" | "open" | "status" | "dueDate" | "charged">>, today: string): Map<string, ClientDebt> {
+export function owedByClient(entries: Iterable<OpenEntry>, today: string): Map<string, ClientDebt> {
   const out = new Map<string, ClientDebt>();
   for (const e of entries) {
     if (!e.clientId || e.kind !== "receber" || !isLate(e, today)) continue;
     const d = out.get(e.clientId);
-    if (!d) out.set(e.clientId, { count: 1, total: e.amount, oldest: e.dueDate, charged: e.charged });
+    if (!d) out.set(e.clientId, { count: 1, total: e.amount, oldest: e.dueDate, told: isTold(e) ? 1 : 0, charged: e.charged });
     else {
       d.count++;
+      if (isTold(e)) d.told++;
       d.total = sumAmounts([d.total, e.amount]);
       if (e.dueDate < d.oldest) d.oldest = e.dueDate;
       if (e.charged && (!d.charged || e.charged.at > d.charged.at)) d.charged = e.charged;

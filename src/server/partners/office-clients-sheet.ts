@@ -6,7 +6,7 @@ import { MAX_IMPORT_ROWS, MAX_OFFICE_CLIENTS, readClientTable, type SheetReading
 import { BusinessError } from "../auth/error-classes";
 import { MAX_IMPORT_FILE_BYTES, assertSafeXlsx, plainValue } from "../products/import/workbook";
 
-const NO_HEADER = 'Não achei as colunas na planilha. A primeira linha precisa ter "CPF ou CNPJ" e "Nome" (ou "Razão social"). Baixe o modelo se preferir.';
+const NO_HEADER = 'A planilha não tem as colunas esperadas. A primeira linha precisa ter "CPF ou CNPJ" e "Nome" (ou "Razão social"). Baixe o modelo se preferir.';
 /** Linhas e colunas lidas de cada aba (folga para títulos e linhas em branco). */
 const MAX_ROWS = MAX_OFFICE_CLIENTS + 200;
 const MAX_COLS = 60;

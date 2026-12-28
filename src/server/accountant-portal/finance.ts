@@ -246,7 +246,7 @@ export async function getReportFinance(scope: PortalScope, month: string | undef
   const names = new Map((await getManyOwn<OfficeClient>(CLIENTS, scope, [...debts.keys()])).map((c) => [c.id, c.tradeName]));
   return {
     bills: open.filter((e) => e.kind === "pagar"),
-    owing: [...debts].map(([id, { count, total, oldest }]) => ({ clientName: names.get(id) ?? "Cliente", count, total, oldest })),
+    owing: [...debts].map(([id, { count, total, oldest, told }]) => ({ clientName: names.get(id) ?? "Cliente", count, total, oldest, told })),
     closed: result?.months[0],
   };
 }
@@ -271,7 +271,7 @@ export async function getFeeBoard(scope: PortalScope, now: Date = new Date()): P
     settingsOf(scope, today),
     fieldsOwn<OfficeClient, "tradeName" | "document" | "phone" | "status">(CLIENTS, scope, [["status", "==", "ativo"]], ["tradeName", "document", "phone", "status"]),
     listOwn<FinanceRule>(RULES, scope, [["fee", "==", true]]),
-    fieldsOwn<FinanceEntry, "kind" | "clientId" | "amount" | "open" | "status" | "dueDate" | "charged">(ENTRIES, scope, [["open", "==", true], ["kind", "==", "receber"]], ["kind", "clientId", "amount", "open", "status", "dueDate", "charged"]),
+    fieldsOwn<FinanceEntry, "kind" | "clientId" | "amount" | "open" | "status" | "dueDate" | "charged" | "told">(ENTRIES, scope, [["open", "==", true], ["kind", "==", "receber"]], ["kind", "clientId", "amount", "open", "status", "dueDate", "charged", "told"]),
     inflation12m(),
   ]);
   const rows = feeRows(clients, rules, open, { today, feeDay: settings.feeDay }).sort((a, b) => a.name.localeCompare(b.name, "pt-BR"));

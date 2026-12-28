@@ -180,7 +180,7 @@ export async function answerAskAction(slug: unknown, id: unknown, answer: unknow
 
 /** `requestId`: gerado na tela; mandar de novo o que já chegou não cria outra. */
 const message = { text: text(MAX_TICKET_TEXT), fileIds: z.array(idSchema).max(MAX_TICKET_FILES), requestId: z.string().regex(/^[0-9a-f]{32}$/).optional() };
-const newTicketSchema = z.object({ clientId: idSchema, kind: z.enum(TICKET_KINDS), aboutFileId: idSchema.optional(), ...message });
+const newTicketSchema = z.object({ clientId: idSchema, kind: z.enum(TICKET_KINDS), aboutFileId: idSchema.optional(), billId: idSchema.optional(), ...message });
 
 export async function openTicketAction(slug: unknown, input: unknown): Promise<ActionResult<{ id: string }>> {
   try {
@@ -192,6 +192,11 @@ export async function openTicketAction(slug: unknown, input: unknown): Promise<A
     const aboutFile = about?.clientId === data.clientId ? { id: about.id, name: about.name } : undefined;
     const ticket = await openTicket(ctx.office.id, { clientId: data.clientId, kind: data.kind, text: data.text, fileIds: data.fileIds, requestId: data.requestId, aboutFile }, authorOf(ctx));
     later("o escritório não foi avisado da solicitação", () => noticeTicket(ctx.office.id, ticket));
+    // Quem manda o comprovante está dizendo que pagou. A conta que já teve baixa não impede a conversa.
+    if (data.billId && seesBills(ctx))
+      await tellPayment(ctx.office.id, [data.clientId], [data.billId], true, ctx.person).catch((error) => {
+        if (!(error instanceof BusinessError)) throw error;
+      });
     refresh(ctx.app.id);
     return { ok: true, data: { id: ticket.id } };
   } catch (error) {

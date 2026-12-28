@@ -1,6 +1,6 @@
 import * as React from "react";
 import Link from "next/link";
-import { ChevronLeft, ChevronRight } from "lucide-react";
+import { ChevronDown, ChevronLeft, ChevronRight } from "lucide-react";
 import { buttonVariants, type ButtonVariantProps } from "@/components/ui/button-variants";
 import { cn } from "@/lib/utils";
 
@@ -50,6 +50,21 @@ export function Section({ title, count, action, children }: { title: string; cou
       </div>
       {children}
     </section>
+  );
+}
+
+/** Parte que abre ao toque: o que é só consulta não empurra para baixo o que pede atenção. */
+export function Fold({ title, count, open, children }: { title: string; count: number; open?: boolean; children: React.ReactNode }) {
+  return (
+    <details open={open} className="group">
+      <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-3 [&::-webkit-details-marker]:hidden">
+        <h2 className="text-lg font-semibold text-foreground">
+          {title} <span className="ml-1 text-base font-normal text-muted">{count}</span>
+        </h2>
+        <ChevronDown className="size-5 shrink-0 text-muted transition-transform group-open:rotate-180" aria-hidden />
+      </summary>
+      <div className="mt-1.5">{children}</div>
+    </details>
   );
 }
 

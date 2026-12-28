@@ -379,9 +379,12 @@ describe("mudanças", () => {
     expect(run(once, { kind: "cobrar" }).entry.charged).toEqual({ at: ctx.at, byName: "Ana", times: 2 });
     const { entry: told } = run(entry(), { kind: "avisar", paid: true });
     expect([told.told, told.open]).toEqual([{ at: ctx.at, byName: "Ana" }, true]);
+    // Avisar de novo, ao mandar o comprovante, não muda nada.
+    expect(run(told, { kind: "avisar", paid: true }).entry).toBe(told);
     expect(run(told, { kind: "avisar", paid: false }).entry.told).toBeUndefined();
     const { entry: denied } = run(told, { kind: "negar_aviso" });
     expect(denied.told).toMatchObject({ denied: true });
+    expect(run(denied, { kind: "avisar", paid: true }).entry.told).toEqual({ at: ctx.at, byName: "Ana" });
     expect(refusal(denied, { kind: "negar_aviso" })).toContain("Não há aviso");
     expect(run(told, { kind: "baixar", on: TODAY }).entry.told).toBeUndefined();
     for (const e of [entry({ kind: "pagar", category: "contas" }), paid(TODAY)]) for (const kind of ["cobrar", "avisar"] as const) expect(refusal(e, kind === "cobrar" ? { kind } : { kind, paid: true })).not.toBeNull();

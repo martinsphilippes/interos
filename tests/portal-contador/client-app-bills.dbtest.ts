@@ -103,15 +103,15 @@ const html = async (page: Promise<React.ReactNode>) => renderToStaticMarkup(awai
 const appPage = (w: World, id?: string) => (id ? html(BillScreen({ params: Promise.resolve({ office: w.slug, id }) })) : html(BillsScreen({ params: Promise.resolve({ office: w.slug }) })));
 
 describe("contas no app do cliente", () => {
-  it("cada empresa com as suas: o atrasado à parte, as pagas no fim, e nada do que é só do escritório", async () => {
+  it("cada empresa com as suas, primeiro a que tem atraso; as pagas no fim, e nada do que é só do escritório", async () => {
     const w = await billed();
     const ctx = await enter(w, await joana(w));
     const { companies, payee } = (await getBills(ctx))!;
     expect(payee).toEqual({ name: "Alfa Contabil Ltda", key: "45.678.912/0001-55" });
     const shown = companies.map((c) => [c.name, [c.now, c.later, c.checking, c.paid].map((list) => list.map((b) => [b.title, b.stateText, b.amount, amountOf(b.pix)]))]);
     expect(shown).toEqual([
-      ["Oficina Boa Vista", [[["Alteração contratual", "Vence em 30/12", 300, 300]], [], [], []]],
       ["Padaria Central", [[["Abertura de filial", "Venceu em 01/12", 900.4, 900.4]], [["Honorários de novembro", "Vence em 15/12", 500, 500]], [], [["Certidão", "Paga em 05/12", 80, undefined]]]],
+      ["Oficina Boa Vista", [[["Alteração contratual", "Vence em 30/12", 300, 300]], [], [], []]],
     ]);
     expect(JSON.stringify(companies)).not.toMatch(/Combinado|clínica|junta|engano|Imposto/);
 
@@ -155,7 +155,7 @@ describe("contas no app do cliente", () => {
     for (const id of both) expect(await entry(id)).toMatchObject({ open: true, status: "aberto", told: { byName: "Joana Prado" } });
     expect((await entry(w.bills.clinica)).told).toBeUndefined();
     const padaria = (await getBills(ctx))!.companies.find((c) => c.id === w.padaria)!;
-    expect([padaria.now, padaria.later, padaria.checking.map((b) => b.stateText)]).toEqual([[], [], ["Em conferência", "Em conferência"]]);
+    expect([padaria.now, padaria.later, padaria.checking.map((b) => b.stateText)]).toEqual([[], [], ["Pagamento avisado em 10/12", "Pagamento avisado em 10/12"]]);
     expect((await getHome(ctx)).toPay).toEqual([]);
     expect(await appPage(w, w.bills.logo)).toContain("Ainda não paguei");
 
@@ -169,19 +169,26 @@ describe("contas no app do cliente", () => {
     for (const ids of [[], "texto", null, Array.from({ length: 101 }, () => "x")]) expect((await payBillsAction(w.slug, ids, true)).ok).toBe(false);
   });
 
-  it("o comprovante vai por uma solicitação já escrita, da empresa certa, para quem cuida do financeiro", async () => {
+  it("o comprovante vai por uma solicitação já escrita, da empresa certa, para quem cuida do financeiro, e já avisa que pagou", async () => {
     const w = await billed();
     await enter(w, await joana(w));
     const screen = (conta: string) => html(NewTicketScreen({ params: Promise.resolve({ office: w.slug }), searchParams: Promise.resolve({ tipo: "pagamento", conta, sobre: undefined }) }));
     const page = await screen(w.bills.atrasada);
-    for (const text of ["Mandar o comprovante", "Comprovante de pagamento: Abertura de filial, R$ 900,40.", "Anexe a foto ou o PDF"]) expect(page, text).toContain(text);
-    expect(page).not.toContain("Oficina");
+    for (const text of ["Mandar o comprovante", "Abertura de filial · Padaria Central", "Comprovante de pagamento: Abertura de filial, R$ 900,40.", "Anexar"]) expect(page, text).toContain(text);
+    expect(page).not.toMatch(/Oficina|O que você precisa/);
     // Conta de outra empresa: a tela abre em branco, como qualquer solicitação.
     const blank = await screen(w.bills.clinica);
     expect(blank).toContain("Nova solicitação");
     expect(blank).not.toMatch(/clínica|123/);
-    expect((await openTicketAction(w.slug, { clientId: w.padaria, kind: "pagamento", text: "Comprovante em anexo.", fileIds: [] })).ok).toBe(true);
+    const send = (billId: string) => openTicketAction(w.slug, { clientId: w.padaria, kind: "pagamento", billId, text: `Comprovante: ${billId}`, fileIds: [] });
+    expect((await send(w.bills.atrasada)).ok).toBe(true);
     expect(await list<AppTicket>(COLLECTIONS.partnerAppTickets, { where: [["officeId", "==", w.id]] })).toMatchObject([{ department: "financeiro", clientId: w.padaria }]);
+    expect((await entry(w.bills.atrasada)).told).toMatchObject({ byName: "Joana Prado" });
+    // Já com baixa, de outra empresa da pessoa ou de quem não é dela: a conversa abre, e a conta não muda.
+    for (const id of [w.bills.paga, w.bills.oficina, w.bills.clinica, "nao-existe"]) {
+      expect((await send(id)).ok, id).toBe(true);
+      expect((await getById<FinanceEntry>(COLLECTIONS.partnerFinanceEntries, id))?.told, id).toBeUndefined();
+    }
   });
 
   it("sem a pasta Financeiro, com as contas fora do app ou sem o módulo, nada aparece nem se avisa", async () => {

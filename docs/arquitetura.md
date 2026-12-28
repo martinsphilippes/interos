@@ -69,6 +69,7 @@ src/app/(contador)/portal-contador  Portal do Contador (público parceiro: requi
 src/server/auth/partner-session.ts  sessão e guardas do parceiro (requirePortalScreen/requirePortalPermission)
 src/server/accountant-portal/       única camada de dados do portal (escopo do escritório ativo)
 src/app/(cliente)/app/[office]      app do cliente do escritório (AppInter, terceiro público: requireAppPage e shell próprio)
+src/app/{compartilhado,cobranca}/[token]  páginas públicas do escritório: documentos e cobrança por link, só leitura
 src/server/auth/app-session.ts      sessão e guardas do app do cliente (requireAppPage/requireAppAction/requireAppRequest)
 src/server/client-app/     camada do app do cliente; só data.ts lê o banco (o que a pessoa alcança)
 src/domain/partners/       tipos, submódulos, destinos por público e menu do portal (puro)
@@ -1143,7 +1144,8 @@ Desenho, decisões e plano em `docs/portal-contador/` (`03-especificacao.md`). F
 que segue abaixo); cada submódulo entra num PR próprio, na ordem de D13.
 - **Público próprio (desenho B)**: a pessoa do portal fica em `partner_users` (id `pu_…`, que é também o `interos_uid`
   do login no Supabase Auth), nunca em `users`. Vínculo pessoa ↔ escritório em `partner_memberships` (id
-  `<officeId>__<partnerUserId>`, função fixa `responsavel | operador | consulta` — D-A2 —, situação), escritório em
+  `<officeId>__<partnerUserId>`, função fixa `responsavel | operador | consulta` — D-A2 —, situação e `extras`, o que o
+  responsável libera àquela pessoa, regra `{ partnerExtra }` no catálogo), escritório em
   `partner_offices` (situação, submódulos contratados), carteira em `partner_client_links` (id `<officeId>__<clientId>`,
   categorias autorizadas). Tipos e regras puras em `src/domain/partners/*`; migration
   `20261201000000_portal_contador.sql`.
@@ -1161,7 +1163,7 @@ que segue abaixo); cada submódulo entra num PR próprio, na ordem de D13.
 - **Proxy**: `/portal-contador` só com o cookie do parceiro (sem ele, login com `next`); o parceiro numa rota interna
   volta ao portal; `/login?sessao=expirada` apaga os dois cookies. `/portal` (Portal do Cliente) segue público.
 - **Autorização**: módulo `contador` no catálogo (`src/domain/permissions/contador.ts`, `deactivatable: false`): telas
-  com `submodule` e `portalNav`, regras só com `"all"` e `{ partnerRole }`, toda ação com `mutation`. No resolvedor,
+  com `submodule` e `portalNav`, regras só com `"all"`, `{ partnerRole }` e `{ partnerExtra }`, toda ação com `mutation`. No resolvedor,
   antes de qualquer regra: passo de público (nó do outro público = negado, origem `publico`: nem o admin interno tem
   chave `contador.*`, nem o parceiro chave interna); submódulo desligado (origem `submodulo-inativo`); função consulta
   em ação que grava (origem `funcao`). Perfil e exceção não se aplicam ao parceiro, e a administração de acessos interna
@@ -1262,6 +1264,21 @@ que segue abaixo); cada submódulo entra num PR próprio, na ordem de D13.
   padrão, sobre o DriveInter; `05-modulos-de-trabalho.md`, 8.5): pedidos, documentos no app, solicitações, quem usa e
   ajustes. Leituras em `src/server/accountant-portal/client-app*.ts`; gravações em `src/server/partners/client-app*.ts`,
   os mesmos serviços do app do cliente. O app em si é outro público: ver "App do cliente do escritório".
+- **Financeiro do escritório** (`/portal-contador/financeiro`, `/honorarios`, `/resultado` e `/ajustes`, tela
+  `contador.financeiro`, submódulo `financeiro-escritorio`, desligado por padrão; `05-modulos-de-trabalho.md`, 8.6): nada a
+  ver com as finanças da Intercert. Lançamentos em `partner_finance_entries`, repetições e honorários em
+  `partner_finance_rules` (honorário: `hon__<cliente>`), ajustes em `partner_finance_settings` e links de cobrança em
+  `partner_finance_links` (id = SHA-256 do token). Regras puras em `src/domain/partners/office-finance.ts` (o planejador
+  `planEntries` e `changeEntry`, que aplica cada mudança), `office-fees.ts` e `office-charges.ts` (Pix, o que o cliente vê e
+  a mensagem). Serviço em `src/server/partners/finance.ts`: **toda mudança passa por `inFinance`, que trava o documento de
+  ajustes do escritório**; é uma por vez em cada um, e repetir não duplica. O lançamento de repetição tem id
+  `<repetição>__<mês ou dia>` e só é gravado até o fim do mês seguinte (`plannedUntil`); dali em diante a tela o calcula com o
+  mesmo id (`projectedEntries`), e mexer nele o grava. Dinheiro é somado em centavos (`sumAmounts`), nunca com decimais. O
+  saldo parte do informado e soma as baixas no banco (`sumBy`). Varredura diária `financeiro_escritorios`.
+- **Cobrança do escritório** (`src/server/partners/finance-charges.ts`): a página pública `/cobranca/[token]`, só leitura, e as
+  contas no app do cliente mostram a mesma coisa (`chargeView`): só receita em aberto daquele cliente, a até 35 dias do
+  vencimento. O aviso "Já paguei" entra por `tellPayment` e não dá baixa. O BR Code é montado em `pixCode`, com o CRC de
+  `pay-code.ts`; o QR Code, em `src/lib/qr.ts`.
 - **Carteira e regra 3**: `partner_client_links` com categorias autorizadas (quem autorizou e quando); só vínculo ATIVO
   e com a categoria vale no portal (`linkedClientIds`, `clientLinkFor`, `linkedClientSummaries` em `scope.ts`, que
   devolvem só nome e documento do cliente). Criar, mudar categorias (categoria nova exige quem autorizou), suspender,
@@ -1295,6 +1312,8 @@ que segue abaixo); cada submódulo entra num PR próprio, na ordem de D13.
   ficha.
 - **Seed e acesso rápido**: `scripts/seed/partners.ts` cria dois escritórios ativos, pessoas nas três funções (uma em
   dois escritórios, outra só convidada) e carteiras com vínculo ativo, suspenso e encerrado, sem login no Supabase Auth.
+  `scripts/seed/office-finance.ts` põe o Financeiro do escritório Alfa em uso (honorários, contas, chave Pix inventada, um
+  cliente em atraso e um pagamento avisado).
   Fora de produção, os cards "Portal do Contador" do acesso rápido entram como essas pessoas (`demoPartnerSignInAction`,
   cookie `demo`); em produção nem aparecem, e o cookie `demo` de parceiro nunca vale.
 - **Testes**: `tests/portal-contador/` — isolamento derivado do catálogo (regras 1, 4 e 5, integridade, destinos por
@@ -1311,7 +1330,11 @@ que segue abaixo); cada submódulo entra num PR próprio, na ordem de D13.
   `office-drive.test.ts` e `office-drive.dbtest.ts` (reconhecimento pelo nome, envio em partes, espaço e nomes simultâneos,
   pasta reservada, lixeira, links e limpeza), `client-app.test.ts`, `client-app-office.test.ts`, `pay-code.test.ts` e
   `web-push.test.ts` (regras do AppInter, código da guia e aviso cifrado), `client-app.dbtest.ts` (serviços e sessão) e
-  `client-app-screens.dbtest.ts` (rotas, ações e telas dos dois lados, por papel), com `tests/files/zip.test.ts` e `tests/integrations/object-storage.test.ts`; o motor tem `tests/commissions/` (regras puras e ponta a ponta no banco).
+  `client-app-screens.dbtest.ts` (rotas, ações e telas dos dois lados, por papel), com `tests/files/zip.test.ts` e
+  `tests/integrations/object-storage.test.ts`, `office-finance.test.ts`, `office-fees.test.ts` e `office-charges.test.ts`
+  (repetição, honorários, Pix e cobrança), `office-finance.dbtest.ts` (geração e baixas simultâneas, isolamento, avisos),
+  `finance-screens.dbtest.ts` (telas, ações e planilha, por papel) e `client-app-bills.dbtest.ts` (o que o cliente vê no link
+  e no app); o motor tem `tests/commissions/` (regras puras e ponta a ponta no banco).
 - **Comissões do escritório** (seção 7.4; D4 e D-C4): calculadas pelo motor de comissões (seção "Motor de
   comissões" acima), pagas por título com o escritório como fornecedor. Tela `/portal-contador/comissoes` (tela
   `contador.comissoes`, submódulo `comissoes`, responsável e operador): `commissionRecords` em `scope.ts` lê só as
@@ -1381,6 +1404,9 @@ Especificação em `docs/portal-contador/05-modulos-de-trabalho.md`, 8.5. É o a
   se foi a própria pessoa que o mandou: responder "já temos" entregaria o arquivo a quem só sabe o hash.
 - **Mandar de novo não duplica**: a tela gera um número por envio (`useSendId`), que vira o id da solicitação ou da mensagem
   (`requestKey`, misturado ao da pessoa). O anexo guarda as conversas em que entrou (`ticketIds`): quem vê uma delas o abre.
+- **Contas com o escritório** (`/pagamentos`, seção 8.6): `ctx.bills` diz se o escritório cobra pelo app e, na prévia, se quem
+  abriu vê o financeiro dele; `seesBills` exige ainda a pasta Financeiro, a mesma das guias. `BILL_FIELDS` lista o que sai do
+  lançamento: a observação e o histórico, não. Uma conta alheia, cancelada ou distante responde "não encontrado".
 - **Pedidos** (`partner_app_asks`): os que se repetem têm id `<regra>__<documento>__<competência>`. `planAsks` compara o que
   as regras pedem com o que existe; `syncOfficeAsks` roda ao mudar regra, cliente ou acesso (`after`) e na varredura
   `pedidos_app`.

@@ -105,7 +105,7 @@ describe("o que o cliente vê", () => {
     expect(items.map((e) => e.id)).toEqual(["e1", "jan"]);
   });
   const view = (list: FinanceEntry[], over: Partial<BillContext> = {}) => chargeView(list, { clientName: "Padaria", pix, today: TODAY, ...over });
-  const told = { at: "", byName: "" };
+  const told = { at: "2026-12-12T13:00:00.000Z", byName: "Joana" };
   it("o atrasado vem primeiro e sozinho no total; o que ainda vai vencer fica à parte", () => {
     const { now, later, all } = view([items[0], item({ id: "b", amount: 30.1 }), { ...items[1], told: { ...told, denied: true } }]);
     expect(now.map((b) => [b.id, b.state, b.stateText, parsePayCode(b.pix!, TODAY)?.amount])).toEqual([["e1", "vencida", "Venceu em 10/12", 500], ["b", "vencida", "Venceu em 10/12", 30.1]]);
@@ -122,7 +122,7 @@ describe("o que o cliente vê", () => {
   it("o que ele avisou que pagou aparece, mas não entra no total nem leva Pix: não paga duas vezes", () => {
     const { now, checking, all } = view([items[0], item({ id: "avisada", told }), item({ id: "b", amount: 30 })]);
     expect([now.map((b) => b.id), all?.amount]).toEqual([["e1", "b"], 530]);
-    expect(checking).toEqual([{ id: "avisada", title: "Honorários de 11/2026", amount: 500, dueDate: "2026-12-10", state: "conferindo", stateText: "Em conferência" }]);
+    expect(checking).toEqual([{ id: "avisada", title: "Honorários de 11/2026", amount: 500, dueDate: "2026-12-10", state: "conferindo", stateText: "Pagamento avisado em 12/12" }]);
     expect(view([{ ...items[0], told }])).toMatchObject({ now: [], later: [], all: undefined, checking: [{ id: "e1" }] });
   });
   it("vencimento no fim de semana ainda não é atraso: vale até o dia útil seguinte, no link e na mensagem", () => {

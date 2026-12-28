@@ -676,6 +676,8 @@ export function changeEntry(entry: FinanceEntry, change: EntryChange, ctx: Entry
       return next({ charged: { at: ctx.at, byName: ctx.by.name, times: (entry.charged?.times ?? 0) + 1 } }, "Mandou a cobrança");
     case "avisar":
       if (!entry.open || entry.kind !== "receber") return { error: "Esta cobrança já foi encerrada." };
+      // Quem já avisou e depois manda o comprovante não avisa de novo.
+      if (change.paid && isTold(entry)) return { entry };
       return change.paid ? next({ told: { at: ctx.at, byName: ctx.by.name } }, "Avisou pelo app que pagou") : next({ told: undefined }, "Avisou pelo app que ainda não pagou");
     case "negar_aviso":
       if (!entry.open || !entry.told || !isTold(entry)) return { error: "Não há aviso de pagamento para conferir." };

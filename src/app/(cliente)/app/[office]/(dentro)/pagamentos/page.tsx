@@ -9,7 +9,7 @@ import { requireAppPage } from "@/server/auth/app-session";
 import { getBills } from "@/server/client-app/data";
 import { PayBadge } from "@/components/client-app/badges";
 import { PayAllBox } from "@/components/client-app/bills";
-import { Nothing, PageTitle, RowLink, RowList, Section } from "@/components/client-app/ui";
+import { Fold, Nothing, PageTitle, RowLink, RowList, Section } from "@/components/client-app/ui";
 
 export const metadata: Metadata = { title: "Pagamentos ao escritório" };
 
@@ -45,7 +45,11 @@ export default async function AppBillsPage({ params }: { params: Promise<{ offic
               ) : null}
               {later.length ? <Section title="Ainda vai vencer">{rows(later)}</Section> : null}
               {checking.length ? <Section title="Em conferência">{rows(checking)}</Section> : null}
-              {paid.length ? <Section title="Pagas nos últimos 12 meses">{rows(paid, true)}</Section> : null}
+              {paid.length ? (
+                <Fold title="Pagas nos últimos 12 meses" count={paid.length} open={companies.length === 1}>
+                  {rows(paid, true)}
+                </Fold>
+              ) : null}
             </div>
           );
         }),
