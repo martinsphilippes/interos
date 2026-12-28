@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { appPath } from "@/domain/partners/client-app";
-import { TICKET_KINDS, receiptText, renewalText, type TicketKind } from "@/domain/partners/client-app-tickets";
+import { RECEIPT_TEXT, TICKET_KINDS, renewalText, type TicketKind } from "@/domain/partners/client-app-tickets";
 import { dateKey } from "@/lib/format";
 import { requireAppPage } from "@/server/auth/app-session";
 import { getBill, getDocument } from "@/server/client-app/data";
@@ -20,7 +20,7 @@ export default async function AppNewTicketPage({ params, searchParams }: { param
   const late = doc?.pay?.state === "vencida";
   const back = doc ? { href: `/documentos/${doc.id}`, label: "Documento" } : bill ? { href: `/pagamentos/${bill.id}`, label: "Pagamento" } : { href: "/solicitacoes", label: "Solicitações" };
   const draft = late ? { text: renewalText(doc!.title, doc!.pay!.dueDate, dateKey(new Date())), hint: "Já está pronto para enviar. Mude a data se for pagar em outro dia." } : undefined;
-  const receipt = bill ? { billId: bill.id, clientId: bill.clientId, text: receiptText(bill.title, bill.amount) } : undefined;
+  const receipt = bill ? { billId: bill.id, clientId: bill.clientId, text: RECEIPT_TEXT } : undefined;
   return (
     <>
       <PageTitle back={{ href: appPath(office, back.href), label: back.label }} title={late ? "Pedir guia atualizada" : bill ? "Mandar o comprovante" : "Nova solicitação"} description={bill ? dots(bill.title, bill.company) : kind ? undefined : "Sobre o que é?"} />

@@ -5,7 +5,7 @@
  */
 import { dateKey, formatCurrency } from "@/lib/format";
 import { PIX_KEY_TYPES, PIX_KEY_TYPE_LABELS, type PixKeyType } from "../banking";
-import { emailIdentity, nationalNumber } from "../phone";
+import { nationalNumber } from "../phone";
 import type { BaseEntity } from "../types";
 import { addDays } from "./bank-calendar";
 import { payDueText, shortDay, type PaymentState } from "./client-app";
@@ -21,6 +21,9 @@ import { crc16 } from "./pay-code";
 /** Celular com um DDD que existe: um CPF digitado no lugar quase nunca passa. */
 const MOBILE = /^(1[1-9]|2[12478]|3[1-578]|4[1-9]|5[1345]|6[1-9]|7[134579]|8[1-9]|9[1-9])9\d{8}$/;
 
+/** O Pix só registra e-mail sem acento e com o domínio completo: aspas, vírgula ou ponto que veio junto não passam. */
+const EMAIL_KEY = /^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z0-9]([a-z0-9-]*[a-z0-9])?$/;
+
 /** A chave como o Pix a registra; null = não é uma chave desse tipo. */
 export function normalizePixKey(kind: PixKeyType, raw: string): string | null {
   const text = raw.trim();
@@ -31,8 +34,8 @@ export function normalizePixKey(kind: PixKeyType, raw: string): string | null {
       return document?.length === (kind === "cnpj" ? 14 : 11) ? document : null;
     }
     case "email": {
-      const email = emailIdentity(text);
-      return email && email.length <= 77 ? email : null;
+      const email = text.toLowerCase();
+      return email.length <= 77 && EMAIL_KEY.test(email) ? email : null;
     }
     case "telefone": {
       const number = nationalNumber(text);

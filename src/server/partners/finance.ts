@@ -11,35 +11,39 @@ import "server-only";
  */
 import { COLLECTIONS, type BaseEntity, type CollectionName } from "@/domain/types";
 import { dateKey } from "@/lib/format";
-import { addMonths, isBusinessDay, isDayKey, monthOf } from "@/domain/partners/bank-calendar";
+import { addMonths, isBusinessDay, monthOf } from "@/domain/partners/bank-calendar";
 import { normalizePixKey, pixCity, pixName, pixProblem, type PixInput } from "@/domain/partners/office-charges";
 import type { OfficeClient } from "@/domain/partners/office-clients";
 import { MAX_FEE_CHANGES, applyFee, feeProblem, feeRuleId, isFeeMonth, owedByClient, sameFee, type FeeChange } from "@/domain/partners/office-fees";
 import {
+  EMPTY_PLAN,
   FEE_COMPETENCES,
   MAX_AMOUNT,
   MAX_BULK_ENTRIES,
   MAX_RULES,
   beginOf,
   changeEntry,
-  changesIdentity,
   dateProblem,
   defaultFinanceSettings,
   draftEntry,
   endBefore,
   entryTitle,
+  followsRule,
   inEntrySituation,
+  is13th,
   isTold,
   installmentsOf,
   isMonthly,
   isUntouched,
   newEntryProblem,
   occurrenceOf,
+  occurrenceRuns,
   occurrencesOf,
   planEntries,
   plannedUntil,
   resumeFrom,
   reviseRule,
+  slotOf,
   splitEntryId,
   sumAmounts,
   type EntryChange,
@@ -153,8 +157,14 @@ async function plannedEntries(w: FinanceWork, rules: readonly FinanceRule[], sin
   return [...new Map([...open, ...slots].map((e) => [e.id, e])).values()];
 }
 
-const planFor = (w: FinanceWork, rules: readonly FinanceRule[], clients: ReadonlySet<string>, entries: readonly FinanceEntry[], since?: ReadonlyMap<string, string>): EntryPlan =>
-  planEntries({ today: w.today, rules, activeClients: clients, entries, through: w.settings.through, since, feeCompetence: w.settings.feeCompetence });
+async function planFor(w: FinanceWork, rules: readonly FinanceRule[], clients: ReadonlySet<string>, entries: readonly FinanceEntry[], since?: ReadonlyMap<string, string>): Promise<EntryPlan> {
+  const planWith = (all: readonly FinanceEntry[]) => planEntries({ today: w.today, rules, activeClients: clients, entries: all, through: w.settings.through, since, feeCompetence: w.settings.feeCompetence });
+  const plan = planWith(entries);
+  // O 13º é um por ano, mas o mês dele muda: o deste ano pode já estar pago num mês que `entries` não traz.
+  const yearly = plan.create.filter((e) => is13th(splitEntryId(e.id)!.key)).map((e) => e.id);
+  const settled = yearly.length ? await byIds<FinanceEntry>(w, ENTRIES, yearly) : new Map<string, FinanceEntry>();
+  return settled.size ? planWith([...entries, ...settled.values()]) : plan;
+}
 
 function writePlan(w: FinanceWork, plan: EntryPlan): EntrySync {
   for (const e of [...plan.create, ...plan.update]) saveEntry(w, e);
@@ -170,8 +180,9 @@ export async function syncOfficeFinance(officeId: string, now: Date = new Date()
   if (!(await getById<FinanceSettings>(SETTINGS, officeId))) return null;
   return inFinance(officeId, SYSTEM, now, async (w) => {
     const some = clientIds && new Set(clientIds);
-    const rules = (await txList<FinanceRule>(w.tx, RULES, own(w))).filter((r) => !some || (r.clientId && some.has(r.clientId)));
-    const plan = rules.length ? planFor(w, rules, await activeClients(w), await plannedEntries(w, rules)) : { create: [], update: [], remove: [] };
+    // O cliente de uma repetição pode ter mudado no caminho: vale o de qualquer época dela.
+    const rules = (await txList<FinanceRule>(w.tx, RULES, own(w))).filter((r) => !some || [r, ...r.terms.flatMap((t) => t.as ?? [])].some(({ clientId }) => clientId && some.has(clientId)));
+    const plan = rules.length ? await planFor(w, rules, await activeClients(w), await plannedEntries(w, rules)) : EMPTY_PLAN;
     const through = plannedUntil(w.today);
     if (!some && w.settings.through < through) w.settings = { ...w.settings, through };
     return writePlan(w, plan);
@@ -206,7 +217,7 @@ export async function createEntries(officeId: string, input: NewEntryInput, acto
       if ((await txList<FinanceRule>(w.tx, RULES, own(w))).filter((r) => !r.fee && (!r.until || r.until >= w.today)).length >= MAX_RULES) throw new BusinessError(`O escritório pode ter até ${MAX_RULES} contas que se repetem. Encerre as que não usa.`);
       const from = isMonthly(repeat.frequency) ? `${monthOf(dueDate)}-01` : dueDate;
       const rule: FinanceRule = { ...shared, id: newId(RULES), organizationId: ORG_ID, createdAt: w.at, updatedAt: w.at, frequency: repeat.frequency, start: dueDate, until: repeat.until || undefined, terms: [{ from, amount }] };
-      const plan = planFor(w, [rule], new Set(client ? [client.id] : []), [], new Map([[rule.id, dueDate]]));
+      const plan = await planFor(w, [rule], new Set(client ? [client.id] : []), [], new Map([[rule.id, dueDate]]));
       // O primeiro é gravado mesmo que só vença daqui a meses: leva a observação e o documento digitados.
       const first = settled({ ...draftEntry(rule, occurrencesOf(rule, dueDate, dueDate)[0], w.settings.feeCompetence), ...extra, log });
       const entries = [first, ...plan.create.filter((e) => e.id !== first.id)];
@@ -236,12 +247,6 @@ export async function createEntries(officeId: string, input: NewEntryInput, acto
   });
 }
 
-/** Dia da repetição que ele ocupa, mesmo que o vencimento tenha mudado. */
-const slotOf = (e: FinanceEntry): string => {
-  const key = splitEntryId(e.id)?.key ?? "";
-  return isDayKey(key) ? key : `${e.slotMonth}-01`;
-};
-
 interface Found {
   entry: FinanceEntry;
   /** false = previsto da repetição, que ainda não foi gravado. */
@@ -261,9 +266,9 @@ async function findEntries(w: FinanceWork, ids: readonly string[]): Promise<Map<
   const clients = await activeClients(w);
   for (const { id, ruleId, key } of missing) {
     const rule = rules.get(ruleId);
-    const occ = rule && (!rule.clientId || clients.has(rule.clientId)) ? occurrenceOf(rule, key) : undefined;
+    const occ = rule && occurrenceOf(rule, key);
     // Até onde a geração já passou, o que não está gravado foi retirado: não volta por aqui.
-    if (rule && occ && occ.dueDate > w.settings.through && !dateProblem(occ.dueDate, w.today)) {
+    if (rule && occ && occurrenceRuns(rule, occ, clients) && occ.dueDate > w.settings.through && !dateProblem(occ.dueDate, w.today)) {
       found.set(id, { entry: { ...draftEntry(rule, occ, w.settings.feeCompetence), organizationId: ORG_ID, createdAt: w.at, updatedAt: w.at }, saved: false, rule });
     }
   }
@@ -283,7 +288,12 @@ export async function changeEntries(officeId: string, ids: readonly string[], ch
   if (change.kind === "editar" && change.fields.clientId) await financeClient(officeId, change.fields.clientId);
   return inFinance(officeId, actor, now, async (w) => {
     const found = await findEntries(w, unique);
-    const rests = change.kind === "reabrir" ? await byIds<FinanceEntry>(w, ENTRIES, [...found.values()].flatMap(({ entry }) => entry.restId ?? [])) : new Map<string, FinanceEntry>();
+    const [reopening, all] = [change.kind === "reabrir", [...found.values()].map((f) => f.entry)];
+    const rests = reopening ? await byIds<FinanceEntry>(w, ENTRIES, all.flatMap((e) => e.restId ?? [])) : new Map<string, FinanceEntry>();
+    const rules = reopening ? await byIds<FinanceRule>(w, RULES, [...new Set(all.flatMap((e) => e.ruleId ?? []))]) : new Map<string, FinanceRule>();
+    const today = { today: w.today, activeClients: rules.size ? await activeClients(w) : new Set<string>(), feeCompetence: w.settings.feeCompetence };
+    /** Reaberto diferente do que a repetição pede hoje (ela mudou ou acabou, ou o restante mudou): fica como está. */
+    const settle = (e: FinanceEntry): FinanceEntry => (reopening && e.ruleId && !e.touched && !followsRule(e, rules.get(e.ruleId), today) ? { ...e, touched: true } : e);
     const outcome: EntryOutcome = { changed: 0, refused: [] };
     for (const id of unique) {
       const entry = found.get(id)?.entry;
@@ -295,7 +305,7 @@ export async function changeEntries(officeId: string, ids: readonly string[], ch
       }
       outcome.changed++;
       // Salvar sem mudar nada não grava, e o previsto continua previsto.
-      if (result.entry !== entry) saveEntry(w, result.entry);
+      if (result.entry !== entry) saveEntry(w, settle(result.entry));
       if (result.rest) saveEntry(w, { createdBy: actor.id, ...result.rest });
       if (result.dropRest) w.tx.delete(col(ENTRIES).doc(result.dropRest));
     }
@@ -331,7 +341,7 @@ export async function changeFollowing(officeId: string, id: string, change: Foll
     const at = splitEntryId(id);
     const rule = found.rule ?? (at && at.ruleId === entry.ruleId ? (await byIds<FinanceRule>(w, RULES, [at.ruleId])).get(at.ruleId) : undefined);
     if (!rule || !at) throw new BusinessError("Este lançamento não se repete.");
-    const next = change.kind === "cancelar" ? endBefore(rule, at.key) : reviseRule(rule, at.key, change.fields, change.until);
+    const next = change.kind === "cancelar" ? endBefore(rule, at.key) : reviseRule(rule, at.key, change.fields, change.until, entry.touched ? undefined : entry.dueDate);
     if ("error" in next) throw new BusinessError(next.error);
     const begin = beginOf(at.key);
     const since = new Map([[rule.id, begin]]);
@@ -342,14 +352,12 @@ export async function changeFollowing(officeId: string, id: string, change: Foll
       // Volta a acompanhar a repetição, agora com os dados novos. O previsto só é gravado se levar algo que é só dele.
       const self = { ...apply(entry), touched: undefined };
       if (saved || self.note || self.document) extra.push(self);
-      // Texto, categoria, cliente ou forma valem daqui para a frente: a dívida de um cliente não passa a outro.
-      if (changesIdentity(rule, next)) extra.push(...others.filter((e) => e.open && !e.touched && slotOf(e) < begin).map((e) => ({ ...e, touched: true })));
     } else {
       // Os que alguém mudou, cobrou ou anotou não somem sozinhos: são cancelados, com registro.
       extra.push(...[...(saved ? [entry] : []), ...others.filter((e) => e.open && !isUntouched(e) && slotOf(e) >= begin)].map(apply));
     }
     const changed = new Map(extra.map((e) => [e.id, e]));
-    const plan = planFor(w, [next], await activeClients(w), [...others.filter((e) => !changed.has(e.id)), ...extra], since);
+    const plan = await planFor(w, [next], await activeClients(w), [...others.filter((e) => !changed.has(e.id)), ...extra], since);
     saveRule(w, next);
     for (const e of extra) saveEntry(w, e);
     return writePlan(w, plan);
@@ -360,8 +368,14 @@ export async function changeFollowing(officeId: string, id: string, change: Foll
 // Honorários
 // ---------------------------------------------------------------------------
 
+export interface FeeSync extends EntrySync {
+  clients: number;
+  /** Contas em aberto que ficaram como estavam: alguém já as cobrou, mudou ou anotou. */
+  kept: number;
+}
+
 /** Define, reajusta ou encerra os honorários de um ou de todos os clientes, a partir de um mês. */
-export async function saveFees(officeId: string, from: string, changes: readonly FeeChange[], actor: PartnerActor, now: Date = new Date()): Promise<EntrySync & { clients: number }> {
+export async function saveFees(officeId: string, from: string, changes: readonly FeeChange[], actor: PartnerActor, now: Date = new Date()): Promise<FeeSync> {
   if (!isFeeMonth(from, dateKey(now))) throw new BusinessError("Escolha a partir de que mês o honorário vale.");
   if (!changes.length) throw new BusinessError("Nenhum honorário mudou.");
   if (changes.length > MAX_FEE_CHANGES || new Set(changes.map((c) => c.clientId)).size !== changes.length) throw new BusinessError("Há clientes repetidos ou demais. Recarregue a página.");
@@ -376,11 +390,11 @@ export async function saveFees(officeId: string, from: string, changes: readonly
       const next = applyFee(before, c, from, { officeId, feeDay: w.settings.feeDay });
       return !next || (before && sameFee(next, before)) ? [] : [{ organizationId: ORG_ID, createdAt: w.at, updatedAt: w.at, ...before, ...next }];
     });
-    if (!rules.length) return { clients: 0, created: 0, updated: 0, removed: 0 };
+    if (!rules.length) return { clients: 0, created: 0, updated: 0, removed: 0, kept: 0 };
     const since = new Map(rules.map((r) => [r.id, `${from}-01`]));
-    const plan = planFor(w, rules, clients, await plannedEntries(w, rules, since), since);
+    const plan = await planFor(w, rules, clients, await plannedEntries(w, rules, since), since);
     for (const r of rules) saveRule(w, r);
-    return { clients: rules.length, ...writePlan(w, plan) };
+    return { clients: rules.length, ...writePlan(w, plan), kept: plan.kept };
   });
   if (result.clients) await audit(officeId, actor, `Escritório definiu honorários de ${result.clients} cliente(s)`, { action: "honorarios", ...result });
   return result;
@@ -402,7 +416,7 @@ export async function saveFinancePreferences(officeId: string, input: FinancePre
     if (before.feeCompetence === feeCompetence) return true;
     // O mês a que o honorário se refere muda no que está em aberto; o pago fica com o texto que tinha.
     const fees = await txList<FinanceRule>(w.tx, RULES, own(w, ["fee", "==", true]));
-    if (fees.length) writePlan(w, planFor(w, fees, await activeClients(w), await plannedEntries(w, fees)));
+    if (fees.length) writePlan(w, await planFor(w, fees, await activeClients(w), await plannedEntries(w, fees)));
     return true;
   });
   if (changed) await audit(officeId, actor, "Escritório mudou os ajustes do financeiro", { action: "ajustes" });
@@ -434,7 +448,7 @@ export async function savePix(officeId: string, input: PixInput | null, actor: P
   await audit(officeId, actor, `Escritório ${what}`, { action: "pix", removed: !clean });
   if (!keyChanged) return;
   const body = `${actor.name} ${what}. Se isso não foi combinado, confira agora em Financeiro, Ajustes.`;
-  await noticeOffice({ officeId, kind: "pix_alterado", title: "A chave Pix do escritório mudou", body, href: "/portal-contador/financeiro/ajustes", eventKey: `pix_${officeId}_${now.getTime()}`, email: { subject: "A chave Pix do escritório mudou", text: body } });
+  await noticeOffice({ officeId, kind: "pix_alterado", title: "A chave Pix do escritório mudou", body, href: "/portal-contador/financeiro/ajustes", eventKey: `pix_${officeId}_${now.getTime()}`, email: { subject: "A chave Pix do escritório mudou", text: body, people: true } });
 }
 
 // ---------------------------------------------------------------------------

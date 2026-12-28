@@ -21,7 +21,7 @@ import { tellPayment } from "../partners/finance-charges";
 import { markPaid, markSeen } from "../partners/client-app-files";
 import { noticeAskAnswer, noticeTicket, settleTicket } from "../partners/client-app-news";
 import { changeTicket, openTicket, replyTicket, type TicketAuthor } from "../partners/client-app-tickets";
-import { askFor, openableFile, seesBills, visibleTicket } from "./data";
+import { askFor, getBill, openableFile, seesBills, visibleTicket } from "./data";
 
 const TAG = "appinter";
 const text = (max: number) => z.string().trim().max(max);
@@ -190,11 +190,13 @@ export async function openTicketAction(slug: unknown, input: unknown): Promise<A
     const about = data.aboutFileId ? await openableFile(ctx, data.aboutFileId) : null;
     // O documento de que se fala é da empresa escolhida: senão, a conversa mostraria um ao outro.
     const aboutFile = about?.clientId === data.clientId ? { id: about.id, name: about.name } : undefined;
-    const ticket = await openTicket(ctx.office.id, { clientId: data.clientId, kind: data.kind, text: data.text, fileIds: data.fileIds, requestId: data.requestId, aboutFile }, authorOf(ctx));
+    const bill = data.billId ? await getBill(ctx, data.billId) : null;
+    const billId = bill?.clientId === data.clientId ? bill.id : undefined;
+    const ticket = await openTicket(ctx.office.id, { clientId: data.clientId, kind: data.kind, text: data.text, fileIds: data.fileIds, requestId: data.requestId, aboutFile, billId }, authorOf(ctx));
     later("o escritório não foi avisado da solicitação", () => noticeTicket(ctx.office.id, ticket));
     // Quem manda o comprovante está dizendo que pagou. A conta que já teve baixa não impede a conversa.
-    if (data.billId && seesBills(ctx))
-      await tellPayment(ctx.office.id, [data.clientId], [data.billId], true, ctx.person).catch((error) => {
+    if (billId)
+      await tellPayment(ctx.office.id, [data.clientId], [billId], true, ctx.person).catch((error) => {
         if (!(error instanceof BusinessError)) throw error;
       });
     refresh(ctx.app.id);

@@ -36,7 +36,7 @@ import {
 import { formatAnyDocument } from "@/domain/partners/office-clients";
 import { sumAmounts } from "@/domain/partners/office-finance";
 import { MONTH_NAMES, competenceLabel, monthLabel } from "@/domain/partners/office-tasks";
-import type { EntrySync } from "@/server/accountant-portal/finance";
+import type { FeeSync } from "@/server/accountant-portal/finance";
 import { toCsv } from "@/lib/csv";
 import { formatCurrency, formatDateTime, formatNumber } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -57,7 +57,7 @@ import { MoneyInput, moneyText, parseSigned } from "./money-input";
 import { useRun, type PortalAction } from "./use-run";
 
 export interface FeeActions {
-  save: PortalAction<EntrySync & { clients: number }>;
+  save: PortalAction<FeeSync>;
   read: (form: FormData) => Promise<ActionResult<FeeMatch[]>>;
 }
 export interface FeeGridProps {
@@ -91,6 +91,7 @@ export function FeeGrid({ officeId, today, rows, startMonth, inflation, actions,
   const [dialog, setDialog] = React.useState<"reajuste" | "planilha" | null>(null);
   const thisMonth = today.slice(0, 7);
   const { error, setError, pending, run } = useRun(actions?.save, () => setDrafts(new Map()));
+  const active = React.useMemo(() => rows.filter((r) => !r.inactive), [rows]);
 
   const changes = React.useMemo(() => {
     const byId = new Map(rows.map((r) => [r.clientId, r]));
@@ -135,10 +136,10 @@ export function FeeGrid({ officeId, today, rows, startMonth, inflation, actions,
     setDialog(null);
     show("mudancas");
   };
-  const save = () => run({ officeId, from, changes: [...changes.values()] }, ({ clients }) => (clients === 1 ? "Honorário salvo" : `${formatNumber(clients)} honorários salvos`));
+  const save = () => run({ officeId, from, changes: [...changes.values()] }, savedText);
 
   const views: View[] = ["todos", ...FEE_VIEWS, ...(dirty ? (["mudancas"] as const) : [])];
-  const countOf = (v: View) => (v === "todos" ? rows.length : v === "mudancas" ? changes.size : rows.filter((r) => inFeeView(r, v, thisMonth)).length);
+  const countOf = (v: View) => (v === "todos" ? active.length : v === "mudancas" ? changes.size : rows.filter((r) => inFeeView(r, v, thisMonth)).length);
 
   return (
     <>
@@ -204,6 +205,7 @@ export function FeeGrid({ officeId, today, rows, startMonth, inflation, actions,
             <p className={error || wrong ? "text-danger-fg" : "text-muted"} role={error ? "alert" : undefined}>
               {error ?? (wrong ? `Confira ${wrong === 1 ? "o valor marcado" : `os ${wrong} valores marcados`} em vermelho.` : `De ${formatCurrency(monthly.before)} para ${formatCurrency(monthly.after)} por mês.`)}
             </p>
+            {from <= thisMonth ? <p className="text-muted">Muda também o que está em aberto desde {monthLabel(from)}, menos o que já foi cobrado.</p> : null}
           </div>
           <Button
             variant="ghost"
@@ -223,12 +225,18 @@ export function FeeGrid({ officeId, today, rows, startMonth, inflation, actions,
 
       <Dialog open={dialog !== null} onOpenChange={(o) => !o && setDialog(null)}>
         <DialogContent>
-          {dialog === "reajuste" ? <SweepForm rows={rows} shown={shown} from={from} today={today} setFrom={setFrom} inflation={inflation} onFill={fill} onClose={() => setDialog(null)} /> : null}
-          {dialog === "planilha" && actions ? <SheetForm officeId={officeId} rows={rows} from={from} read={actions.read} onFill={fill} onClose={() => setDialog(null)} /> : null}
+          {dialog === "reajuste" ? <SweepForm rows={active} shown={shown.filter((r) => !r.inactive)} from={from} today={today} setFrom={setFrom} inflation={inflation} onFill={fill} onClose={() => setDialog(null)} /> : null}
+          {dialog === "planilha" && actions ? <SheetForm officeId={officeId} rows={active} from={from} read={actions.read} onFill={fill} onClose={() => setDialog(null)} /> : null}
         </DialogContent>
       </Dialog>
     </>
   );
+}
+
+function savedText({ clients, kept }: FeeSync): string {
+  const saved = clients === 1 ? "Honorário salvo" : `${formatNumber(clients)} honorários salvos`;
+  if (!kept) return saved;
+  return `${saved}. ${kept === 1 ? "1 conta em aberto ficou como estava" : `${formatNumber(kept)} contas em aberto ficaram como estavam`}: alguém já cobrou, mudou ou anotou.`;
 }
 
 const COLUMNS = "md:grid-cols-[minmax(0,1fr)_9rem_4.5rem_9.5rem_15.5rem]";
@@ -279,30 +287,36 @@ function FeeTable({ officeId, rows, from, thisMonth, drafts, changes, write, cha
                 <p className="break-words font-medium text-foreground">{r.name}</p>
                 <p className="text-xs text-muted">{[formatAnyDocument(r.document), feeNote(r, from, thisMonth)].filter(Boolean).join(" · ")}</p>
               </div>
-              <div>
-                <span className={CAPTION}>Honorário por mês</span>
-                {write ? (
-                  <MoneyInput data-cell="amount" value={amount} onValue={(v) => write(r.clientId, { amount: v })} onKeyDown={move} placeholder="Sem honorário" invalid={bad} aria-label={`Honorário de ${r.name}`} />
-                ) : (
-                  <span className="tabular-nums text-foreground">{now.amount ? formatCurrency(now.amount) : "—"}</span>
-                )}
-              </div>
-              <div>
-                <span className={CAPTION}>Dia</span>
-                {write ? (
-                  <Input data-cell="day" inputMode="numeric" maxLength={2} value={draft.day ?? String(now.day)} onChange={(e) => write(r.clientId, { day: e.target.value.replace(/\D/g, "") })} onKeyDown={move} invalid={bad} aria-label={`Dia do vencimento de ${r.name}`} />
-                ) : (
-                  <span className="tabular-nums text-foreground">{now.day}</span>
-                )}
-              </div>
-              <div className="max-md:col-span-2">
-                <span className={CAPTION}>13º honorário</span>
-                {write ? (
-                  <Select value={draft.thirteenth ?? (r.thirteenth ? String(r.thirteenth) : "")} onChange={(e) => write(r.clientId, { thirteenth: e.target.value })} options={monthOptions} aria-label={`13º honorário de ${r.name}`} />
-                ) : (
-                  <span className="text-foreground">{r.thirteenth ? monthOptions[r.thirteenth].label : "Não"}</span>
-                )}
-              </div>
+              {r.inactive ? (
+                <span className="hidden md:col-span-3 md:block" />
+              ) : (
+                <>
+                  <div>
+                    <span className={CAPTION}>Honorário por mês</span>
+                    {write ? (
+                      <MoneyInput data-cell="amount" value={amount} onValue={(v) => write(r.clientId, { amount: v })} onKeyDown={move} placeholder="Sem honorário" invalid={bad} aria-label={`Honorário de ${r.name}`} />
+                    ) : (
+                      <span className="tabular-nums text-foreground">{now.amount ? formatCurrency(now.amount) : "—"}</span>
+                    )}
+                  </div>
+                  <div>
+                    <span className={CAPTION}>Dia</span>
+                    {write ? (
+                      <Input data-cell="day" inputMode="numeric" maxLength={2} value={draft.day ?? String(now.day)} onChange={(e) => write(r.clientId, { day: e.target.value.replace(/\D/g, "") })} onKeyDown={move} invalid={bad} aria-label={`Dia do vencimento de ${r.name}`} />
+                    ) : (
+                      <span className="tabular-nums text-foreground">{now.day}</span>
+                    )}
+                  </div>
+                  <div className="max-md:col-span-2">
+                    <span className={CAPTION}>13º honorário</span>
+                    {write ? (
+                      <Select value={draft.thirteenth ?? (now.thirteenth ? String(now.thirteenth) : "")} onChange={(e) => write(r.clientId, { thirteenth: e.target.value })} options={monthOptions} aria-label={`13º honorário de ${r.name}`} />
+                    ) : (
+                      <span className="text-foreground">{now.thirteenth ? monthOptions[now.thirteenth].label : "Não"}</span>
+                    )}
+                  </div>
+                </>
+              )}
               {r.late.count ? (
                 <div className="flex flex-wrap items-center justify-between gap-2 max-md:col-span-2 md:justify-end">
                   <span className="text-sm md:text-right">
@@ -335,8 +349,13 @@ function lateNote({ late, charged }: FeeRow): string {
 
 /** O que ajuda a decidir: o que muda depois ou há quanto tempo o valor é o mesmo. */
 function feeNote(r: FeeRow, from: string, thisMonth: string): string {
-  if (r.next && r.next.from > from) return `${r.next.amount ? formatCurrency(r.next.amount) : "Encerra"} a partir de ${competenceLabel(r.next.from)}`;
-  if (r.next) return r.amount ? `Hoje ${formatCurrency(r.amount)}` : "Começa depois";
+  if (r.inactive) return "Cliente inativo";
+  const { next } = r;
+  if (next && next.from <= from && next.amount !== r.amount) return r.amount ? `Hoje ${formatCurrency(r.amount)}` : "Começa depois";
+  if (next && next.from > from) {
+    const what = next.amount !== r.amount ? (next.amount ? formatCurrency(next.amount) : "Encerra") : next.day !== r.day ? `Dia ${next.day}` : next.thirteenth ? `13º em ${MONTH_NAMES[next.thirteenth - 1]}` : "Sem 13º";
+    return `${what} a partir de ${competenceLabel(next.from)}`;
+  }
   const months = monthsUnchanged(r.since, thisMonth);
   return months >= STALE_FEE_MONTHS ? `Mesmo valor desde ${competenceLabel(r.since)}` : "";
 }

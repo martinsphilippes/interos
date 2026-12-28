@@ -67,6 +67,8 @@ export interface NewTicket extends Omit<MessageInput, "replaces"> {
   /** Vazio: sai do texto. */
   subject?: string;
   aboutFile?: Pick<DriveFile, "id" | "name">;
+  /** Conta com o escritório; quem chama confere que é deste cliente. */
+  billId?: string;
 }
 
 /** O documento de pasta reservada só vai para a conversa se alguém nela o abre; senão, o cliente receberia o que não vê. */
@@ -148,6 +150,7 @@ export async function openTicket(officeId: string, input: NewTicket, author: Tic
       lastMessageAt: at,
       aboutFileId: input.aboutFile?.id,
       aboutFileName: input.aboutFile?.name,
+      billId: input.billId,
       createdAt: at,
       updatedAt: at,
       createdBy: author.actor.id,

@@ -4,7 +4,8 @@ import ExcelJS from "exceljs";
 import { isValidCnpj, isValidCnpjAny } from "@/domain/documents";
 import { checkOfficeClient, filterOfficeClients, formatAnyDocument, importTemplateCsv, normalizeDocument, parseTaxRegime, readClientTable, reviewImport } from "@/domain/partners/office-clients";
 import { parseCsv } from "@/lib/csv";
-import { readClientsFile } from "@/server/partners/office-clients-sheet";
+import { matchFees, readFeeTable } from "@/domain/partners/office-fees";
+import { readClientsFile, readSheet } from "@/server/partners/office-clients-sheet";
 
 const CNPJ = "11222333000181";
 const CPF = "52998224725";
@@ -72,6 +73,17 @@ describe("planilha", () => {
     expect(x.rows[0].draft).toEqual({ document: "360305000104", tradeName: "Banco" });
     const csv = await readClientsFile("c.csv", Buffer.from(`Razão Social;CNPJ\r\nPadaria São José;${CNPJ}\r\n`, "latin1"));
     expect(csv.rows[0].draft.legalName).toBe("Padaria São José");
+  });
+  it("honorário calculado por fórmula no Excel: 380 × 1,0462 é 397,56, e não 397.556", async () => {
+    const book = new ExcelJS.Workbook();
+    const s = book.addWorksheet("Honorários");
+    s.addRow(["CNPJ", "Atual", "Reajuste", "Honorário"]);
+    // 1,005 × 100 dá 100,49999999999999: quinze algarismos, como o Excel mostra.
+    for (const [document, base, times] of [[CNPJ, 380, 1.0462], [CPF, 1.005, 100], ["191", 1200, 1]] as const) s.addRow([document, base, times, { formula: "B2*C2", result: base * times }]);
+    const rows = (await readSheet("honorarios.xlsx", Buffer.from(await book.xlsx.writeBuffer()), readFeeTable))!;
+    expect(rows.map((r) => r.amount)).toEqual(["397,556", "100,5", "1200"]);
+    const clients = [CNPJ, CPF].map((document) => ({ id: document, document, tradeName: "", legalName: "", status: "ativo" as const }));
+    expect(matchFees(rows, clients).map((m) => m.amount)).toEqual([397.56, 100.5, undefined]);
   });
   it("recusa formato errado e arquivo sem as colunas, com orientação", async () => {
     await expect(readClientsFile("c.xls", Buffer.from("x"))).rejects.toThrow(/xlsx/);

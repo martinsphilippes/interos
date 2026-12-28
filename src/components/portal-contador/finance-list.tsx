@@ -380,7 +380,7 @@ function EntryDetail({ officeId, today, entry, clients, actions, onClose }: { of
                 ) : null}
               </EntryFieldsGrid>
             </div>
-            {next ? <p className="text-sm text-muted">Os que alguém já mudou à mão, deu baixa ou cancelou ficam como estão. {repeats?.monthly ? "" : "Para trocar o dia da semana, encerre esta repetição e crie outra."}</p> : null}
+            {next ? <p className="text-sm text-muted">Os que alguém já mudou à mão, cobrou, deu baixa ou cancelou ficam como estão. {repeats?.monthly ? "" : "Para trocar o dia da semana, encerre esta repetição e crie outra."}</p> : null}
           </>
         ) : null}
         {mode === "cancelar" ? (

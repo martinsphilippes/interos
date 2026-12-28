@@ -1,11 +1,12 @@
 /** Financeiro do escritório: repetição, geração, mudanças, situação e totais (src/domain/partners/office-finance.ts). Puro. */
 import { describe, expect, it } from "vitest";
 import {
+  EMPTY_PLAN,
   amountProblem,
   balanceOf,
   categoriesOf,
   changeEntry,
-  changesIdentity,
+  changeTerms,
   defaultFinanceSettings,
   draftEntry,
   endBefore,
@@ -14,10 +15,12 @@ import {
   expectedBalance,
   filterEntries,
   financeCalendar,
+  followsRule,
   forecastFrom,
   guessCategory,
   inMonthView,
   installmentsOf,
+  is13th,
   isFinanceMonth,
   isLate,
   listSums,
@@ -37,7 +40,6 @@ import {
   sortEntries,
   splitEntryId,
   sumAmounts,
-  withTerm,
   type EntryChange,
   type EntryFields,
   type EntryPlanInput,
@@ -45,6 +47,7 @@ import {
   type FinanceEntry,
   type FinanceRule,
   type NewEntryInput,
+  type RuleTerm,
 } from "@/domain/partners/office-finance";
 
 const base = { organizationId: "org", createdAt: "", updatedAt: "" };
@@ -58,11 +61,12 @@ const rule = (over: Partial<FinanceRule> = {}): FinanceRule => ({
   category: "aluguel",
   frequency: "mensal",
   start: "2026-12-10",
-  terms: [{ from: "2026-12-10", amount: 2500 }],
+  terms: [{ from: "2026-12-01", amount: 2500 }],
   ...over,
 });
 const fee = (over: Partial<FinanceRule> = {}): FinanceRule =>
   rule({ id: "hon__c1", kind: "receber", description: "Honorários", category: "honorarios", clientId: "c1", fee: true, start: "2026-12-01", terms: [{ from: "2026-12-01", amount: 500, day: 10 }], ...over });
+const fee13 = (month: number) => fee({ terms: [{ from: "2026-12-01", amount: 500, day: 10, thirteenth: month }] });
 const entry = (over: Partial<FinanceEntry> = {}): FinanceEntry => {
   const e: FinanceEntry = { ...base, id: "e1", officeId: "A", kind: "receber", description: "Abertura de empresa", category: "servicos", amount: 100, dueDate: "2026-12-30", dueMonth: "", status: "aberto", open: true, log: [], ...over };
   return { ...e, dueMonth: e.dueDate.slice(0, 7), open: e.status === "aberto", paidMonth: e.paidOn?.slice(0, 7) };
@@ -118,11 +122,25 @@ describe("repetição", () => {
     ]);
   });
   it("13º honorário vence com o do mês", () => {
-    const r = fee({ thirteenth: 12 });
+    const r = fee13(12);
     expect(occurrencesOf(r, "2026-12-01", "2027-01-31").map((o) => o.key)).toEqual(["2026-12", "2026-13", "2027-01"]);
     expect(occurrenceOf(r, "2026-13")).toEqual({ key: "2026-13", dueDate: "2026-12-10", amount: 500 });
     expect(occurrenceOf(fee(), "2026-13")).toBeUndefined();
     expect(occurrenceOf(r, "2025-13")).toBeUndefined();
+  });
+  it("13º tem data de início, como o valor, e é um por ano", () => {
+    const term = (from: string, thirteenth?: number): RuleTerm => ({ from, amount: 500, day: 10, thirteenth });
+    const due = (...terms: RuleTerm[]) => occurrencesOf(fee({ start: terms[0].from, terms }), "2026-01-01", "2028-12-31").flatMap((o) => (is13th(o.key) ? [`${o.key} em ${o.dueDate}`] : []));
+    // Posto a partir de janeiro: o de dezembro deste ano não é cobrado.
+    expect(due(term("2026-06-01"), term("2027-01-01", 12))).toEqual(["2027-13 em 2027-12-10", "2028-13 em 2028-12-10"]);
+    // Tirado a partir de janeiro: o de dezembro deste ano continua.
+    expect(due(term("2026-06-01", 12), term("2027-01-01"))).toEqual(["2026-13 em 2026-12-10"]);
+    // Cobrado em julho, passa para dezembro a partir de agosto: o deste ano já foi.
+    const moved = [term("2026-06-01", 7), term("2026-08-01", 12)];
+    expect(due(...moved)).toEqual(["2026-13 em 2026-07-10", "2027-13 em 2027-12-10", "2028-13 em 2028-12-10"]);
+    expect(occurrenceOf(fee({ start: "2026-06-01", terms: moved }), "2026-13")?.dueDate).toBe("2026-07-10");
+    // Sem honorário no mês dele, não há 13º.
+    expect(due(term("2026-06-01", 12), { ...term("2026-12-01", 12), amount: 0 }, term("2027-02-01", 12))).toEqual(["2027-13 em 2027-12-10", "2028-13 em 2028-12-10"]);
   });
   it("acha a ocorrência de uma chave só se a repetição a pede", () => {
     expect(occurrenceOf(rule(), "2027-01")?.dueDate).toBe("2027-01-10");
@@ -138,11 +156,20 @@ describe("repetição", () => {
     expect(splitEntryId("r1__2026-12-28")).toEqual({ ruleId: "r1", key: "2026-12-28" });
     expect(["hon__A__123", "__2027-01", "abc", "r1__2027-14", "r1__2027-02-30"].map(splitEntryId)).toEqual([null, null, null, null, null]);
   });
-  it("condição nova vale dali em diante e não se repete", () => {
-    const terms = [{ from: "2026-12-01", amount: 500, day: 10 }, { from: "2027-06-01", amount: 700, day: 10 }];
-    expect(withTerm(terms, { from: "2027-02-01", amount: 550, day: 10 })).toEqual([terms[0], { from: "2027-02-01", amount: 550, day: 10 }]);
-    expect(withTerm(terms, { from: "2027-02-01", amount: 500, day: 10 })).toEqual([terms[0]]);
-    expect(withTerm(terms, { from: "2026-12-01", amount: 1, day: 2 })).toEqual([{ from: "2026-12-01", amount: 1, day: 2 }]);
+  it("o que muda vale dali em diante, no lugar do que estava marcado; o que não muda fica como estava", () => {
+    const r = rule({ terms: [{ from: "2026-12-01", amount: 500, day: 10 }, { from: "2027-06-01", amount: 700, day: 10 }] });
+    // Só o dia, só o 13º, só o cliente: o reajuste marcado para junho continua.
+    expect(changeTerms(r, "2027-02-01", { day: 5 })).toEqual([r.terms[0], { from: "2027-02-01", amount: 500, day: 5 }, { from: "2027-06-01", amount: 700, day: 5 }]);
+    expect(changeTerms(r, "2027-06-01", { thirteenth: 12 })).toEqual([r.terms[0], { from: "2027-06-01", amount: 700, day: 10, thirteenth: 12 }]);
+    expect(changeTerms(r, "2027-02-01", { as: { clientId: "c2" } }).map((t) => [t.from, t.amount, t.as])).toEqual([
+      ["2026-12-01", 500, undefined],
+      ["2027-02-01", 500, { description: "Aluguel", category: "aluguel", clientId: "c2" }],
+      ["2027-06-01", 700, { description: "Aluguel", category: "aluguel", clientId: "c2" }],
+    ]);
+    expect(changeTerms(r, "2027-02-01", { amount: 550 })).toEqual([r.terms[0], { from: "2027-02-01", amount: 550, day: 10 }]);
+    // Condição igual à de antes não se repete.
+    expect(changeTerms(r, "2027-02-01", { amount: 500 })).toEqual([r.terms[0]]);
+    expect(changeTerms(r, "2026-12-01", { amount: 1, day: 2 })).toEqual([{ from: "2026-12-01", amount: 1, day: 2 }]);
   });
   it("descreve a repetição", () => {
     expect(ruleLabel(rule(), TODAY)).toBe("Todo mês, dia 10");
@@ -158,7 +185,7 @@ describe("geração", () => {
     const created = plan({ since: new Map([["r1", "2026-12-10"]]) }).create;
     expect(created.map((e) => e.id)).toEqual(["r1__2026-12", "r1__2027-01"]);
     expect(created[1]).toMatchObject({ officeId: "A", ruleId: "r1", kind: "pagar", description: "Aluguel", category: "aluguel", amount: 2500, dueDate: "2027-01-10", dueMonth: "2027-01", slotMonth: "2027-01", status: "aberto", open: true });
-    expect(plan({ entries: saved(rule()) })).toEqual({ create: [], update: [], remove: [] });
+    expect(plan({ entries: saved(rule()) })).toEqual(EMPTY_PLAN);
   });
   it("sem mudança, não cria o que ficou para trás; com ela, cria desde a data", () => {
     expect(plan().create.map((e) => e.id)).toEqual(["r1__2027-01"]);
@@ -174,7 +201,7 @@ describe("geração", () => {
   });
   it("o que está em aberto acompanha a condição da data dele", () => {
     const entries = saved(rule());
-    const changed = rule({ description: "Aluguel da sala 2", terms: [{ from: "2026-12-10", amount: 2500 }, { from: "2027-01-01", amount: 2700, day: 5 }] });
+    const changed = rule({ description: "Aluguel da sala 2", terms: [{ from: "2026-12-01", amount: 2500 }, { from: "2027-01-01", amount: 2700, day: 5 }] });
     expect(plan({ rules: [changed], entries }).update.map((e) => [e.id, e.description, e.amount, e.dueDate])).toEqual([
       ["r1__2026-12", "Aluguel da sala 2", 2500, "2026-12-10"],
       ["r1__2027-01", "Aluguel da sala 2", 2700, "2027-01-05"],
@@ -182,10 +209,41 @@ describe("geração", () => {
   });
   it("pago, cancelado e alterado à mão não mudam nem voltam", () => {
     const [a, b] = saved(rule());
-    const changed = rule({ terms: [{ from: "2026-12-10", amount: 9999 }] });
+    const changed = rule({ terms: [{ from: "2026-12-01", amount: 9999 }] });
     for (const over of [{ status: "pago" as const, open: false }, { status: "cancelado" as const, open: false }, { touched: true }]) {
-      expect(plan({ rules: [changed], entries: [{ ...a, ...over }, { ...b, ...over }] })).toEqual({ create: [], update: [], remove: [] });
+      expect(plan({ rules: [changed], entries: [{ ...a, ...over }, { ...b, ...over }] })).toEqual(EMPTY_PLAN);
     }
+  });
+  it("o que o cliente já recebeu com valor não muda, e quem mudou a repetição fica sabendo", () => {
+    const [dec, jan] = saved(fee());
+    const raised = { rules: [fee({ terms: [{ from: "2026-12-01", amount: 550, day: 10 }] })], since: new Map([["hon__c1", "2026-12-01"]]) };
+    for (const mark of [{ charged: { at: "", byName: "Ana", times: 1 } }, { told: { at: "", byName: "Joana" } }, { touched: true }]) {
+      const r = plan({ ...raised, entries: [{ ...dec, ...mark }, jan] });
+      expect([r.update.map((e) => [e.id, e.amount]), r.kept], JSON.stringify(mark)).toEqual([[[jan.id, 550]], 1]);
+    }
+    // Uma observação não impede o reajuste. O que a mudança não alcança, ou já estava igual, não conta.
+    expect(plan({ ...raised, entries: [{ ...dec, note: "Ligar antes" }, jan] })).toMatchObject({ update: [{ note: "Ligar antes", amount: 550 }, {}], kept: 0 });
+    expect(plan({ ...raised, since: new Map([["hon__c1", "2027-01-01"]]), entries: [{ ...dec, touched: true }, jan] }).kept).toBe(0);
+    expect(plan({ ...raised, entries: [{ ...dec, touched: true, amount: 550 }, jan] }).kept).toBe(0);
+    // Encerrado de dezembro em diante, com o de dezembro já cobrado.
+    expect(plan({ ...raised, rules: [fee({ terms: [{ from: "2026-12-01", amount: 0, day: 10 }] })], entries: [{ ...dec, charged: { at: "", byName: "Ana", times: 1 } }, jan] })).toMatchObject({ remove: [jan.id], kept: 1 });
+  });
+  it("trocar o dia para um que já passou não faz a conta do mês virar atrasada", () => {
+    const entries = saved(fee());
+    const change = (day: number, amount = 500) => ({ today: "2026-12-08", rules: [fee({ terms: [{ from: "2026-12-01", amount, day }] })], entries, since: new Map([["hon__c1", "2026-12-01"]]) });
+    expect(plan(change(5)).update.map((e) => e.dueDate)).toEqual(["2027-01-05"]);
+    expect(plan(change(5, 600)).update.map((e) => [e.dueDate, e.amount])).toEqual([["2026-12-10", 600], ["2027-01-05", 600]]);
+    expect(plan(change(9)).update.map((e) => e.dueDate)).toEqual(["2026-12-09", "2027-01-09"]);
+    // A varredura dos dias seguintes também não mexe nela.
+    const after = [entries[0], { ...entries[1], dueDate: "2027-01-05", dueMonth: "2027-01" }];
+    expect(plan({ ...change(5), today: "2026-12-09", since: undefined, entries: after })).toEqual(EMPTY_PLAN);
+    // Já vencida, pode ir para a frente.
+    expect(plan({ ...change(20), today: "2026-12-15" }).update.map((e) => e.dueDate)).toEqual(["2026-12-20", "2027-01-20"]);
+  });
+  it("o 13º em aberto acompanha a troca do mês", () => {
+    const created = plan({ rules: [fee13(1)] }).create.map((e): FinanceEntry => ({ ...base, ...e }));
+    const [moved] = plan({ rules: [fee13(2)], entries: created }).update;
+    expect(moved).toMatchObject({ id: "hon__c1__2027-13", dueDate: "2027-02-10", dueMonth: "2027-02", slotMonth: "2027-02" });
   });
   it("encerrada: retira o que ainda vai vencer e ninguém tocou; o vencido fica", () => {
     const entries = saved(rule());
@@ -202,11 +260,11 @@ describe("geração", () => {
     const entries = saved(fee());
     expect(entries.map((e) => e.id)).toEqual(["hon__c1__2026-12", "hon__c1__2027-01"]);
     const off = plan({ rules: [fee()], entries, activeClients: new Set() });
-    expect(off).toEqual({ create: [], update: [], remove: ["hon__c1__2027-01"] });
+    expect(off).toEqual({ ...EMPTY_PLAN, remove: ["hon__c1__2027-01"] });
     expect(plan({ rules: [fee()], entries: entries.slice(0, 1) }).create.map((e) => e.id)).toEqual(["hon__c1__2027-01"]);
   });
   it("honorário tem texto e competência próprios, conforme o ajuste", () => {
-    const texts = (mode: "anterior" | "atual") => plan({ rules: [fee({ thirteenth: 1 })], feeCompetence: mode }).create.map((e) => [e.description, e.competence]);
+    const texts = (mode: "anterior" | "atual") => plan({ rules: [fee13(1)], feeCompetence: mode }).create.map((e) => [e.description, e.competence]);
     expect(texts("anterior")).toEqual([["Honorários de 12/2026", "2026-12"], ["13º honorário de 2027", "2027"]]);
     expect(texts("atual")).toEqual([["Honorários de 01/2027", "2027-01"], ["13º honorário de 2027", "2027"]]);
     expect(plan({ rules: [fee()], entries: saved(fee()), feeCompetence: "atual" }).update.map((e) => e.description)).toEqual(["Honorários de 12/2026", "Honorários de 01/2027"]);
@@ -236,24 +294,48 @@ describe("este e os próximos", () => {
   };
   it("valor e dia mudam da ocorrência em diante", () => {
     const r = revised(reviseRule(rule(), "2027-01", fields(jan, { amount: 2700, dueDate: "2027-01-05" })));
-    expect(r.terms).toEqual([{ from: "2026-12-10", amount: 2500 }, { from: "2027-01-01", amount: 2700, day: 5 }]);
+    expect(r.terms).toEqual([{ from: "2026-12-01", amount: 2500 }, { from: "2027-01-01", amount: 2700, day: 5 }]);
     expect(dates(r, "2026-12-01", "2027-02-28")).toEqual(["2026-12-10", "2027-01-05", "2027-02-05"]);
-    expect(changesIdentity(rule(), r)).toBe(false);
   });
   it("mudar só o valor num mês curto não troca o dia 31", () => {
     const r = rule({ start: "2026-12-31" });
     const next = revised(reviseRule(r, "2027-02", { ...fields(dec), amount: 9, dueDate: "2027-02-28" }));
     expect(dates(next, "2027-02-01", "2027-03-31")).toEqual(["2027-02-28", "2027-03-31"]);
   });
-  it("texto, categoria e cliente: avisa que os de antes ficam como estavam", () => {
-    const r = revised(reviseRule(rule(), "2027-01", fields(jan, { category: "outras_despesas", clientId: "c2" })));
-    expect([r.category, r.clientId, changesIdentity(rule(), r)]).toEqual(["outras_despesas", "c2", true]);
+  it("texto, categoria e cliente mudam dali em diante; os meses antes dele, gravados ou não, ficam como eram", () => {
+    const r = revised(reviseRule(rule({ clientId: "c1" }), "2027-03", fields(jan, { dueDate: "2027-03-10", category: "outras_despesas", clientId: "c2" })));
+    expect([r.category, r.clientId]).toEqual(["aluguel", "c1"]);
+    const born = plan({ rules: [r], today: "2027-03-01", since: new Map([["r1", "2027-01-01"]]), activeClients: new Set(["c1", "c2"]) }).create;
+    expect(born.map((e) => [e.dueMonth, e.category, e.clientId])).toEqual([["2027-01", "aluguel", "c1"], ["2027-02", "aluguel", "c1"], ["2027-03", "outras_despesas", "c2"], ["2027-04", "outras_despesas", "c2"]]);
+    // Cada um para quando o cliente dele fica inativo.
+    const only = (id: string) => plan({ rules: [r], today: "2027-03-01", since: new Map([["r1", "2027-01-01"]]), activeClients: new Set([id]) }).create.map((e) => e.dueMonth);
+    expect([only("c1"), only("c2")]).toEqual([["2027-01", "2027-02"], ["2027-03", "2027-04"]]);
+  });
+  it("mudar a forma ou o texto não apaga o reajuste já marcado", () => {
+    const r = rule({ terms: [{ from: "2026-12-01", amount: 2500 }, { from: "2027-03-01", amount: 2700 }] });
+    for (const over of [{ method: "pix" as const }, { description: "Aluguel da sala 12" }, { dueDate: "2027-01-15" }]) {
+      const next = revised(reviseRule(r, "2027-01", fields(jan, over)));
+      expect(occurrencesOf(next, "2026-12-01", "2027-04-30").map((o) => o.amount), JSON.stringify(over)).toEqual([2500, 2500, 2500, 2700, 2700]);
+    }
+  });
+  it("repetir o vencimento que a conta tinha não é pedir outro dia", () => {
+    // O dia passou a ser 5, e a conta de dezembro ficou no dia 10 porque o 5 já tinha passado.
+    const r = rule({ terms: [{ from: "2026-12-01", amount: 2500, day: 5 }] });
+    const asked = fields(dec, { amount: 2600 });
+    expect(revised(reviseRule(r, "2026-12", asked, undefined, "2026-12-10")).terms).toEqual([{ from: "2026-12-01", amount: 2600, day: 5 }]);
+    expect(revised(reviseRule(r, "2026-12", asked)).terms).toEqual([{ from: "2026-12-01", amount: 2600, day: 10 }]);
   });
   it("repetição por semana: valor sim, dia não", () => {
     const weekly = rule({ frequency: "semanal" });
     const f = { ...fields(dec), dueDate: "2026-12-17" };
-    expect(revised(reviseRule(weekly, "2026-12-17", { ...f, amount: 10 })).terms).toEqual([{ from: "2026-12-10", amount: 2500 }, { from: "2026-12-17", amount: 10 }]);
+    expect(revised(reviseRule(weekly, "2026-12-17", { ...f, amount: 10 })).terms).toEqual([{ from: "2026-12-01", amount: 2500 }, { from: "2026-12-17", amount: 10 }]);
     expect(reviseRule(weekly, "2026-12-17", { ...f, dueDate: "2026-12-18" })).toEqual({ error: expect.stringContaining("encerre esta e crie outra") });
+  });
+  it("a conta da semana que cai no dia 13 não é 13º honorário", () => {
+    const weekly = rule({ frequency: "semanal", start: "2027-01-06", terms: [{ from: "2027-01-06", amount: 150 }] });
+    expect(["2027-01-13", "2026-13"].map(is13th)).toEqual([false, true]);
+    expect(revised(reviseRule(weekly, "2027-01-13", fields(dec, { amount: 180, dueDate: "2027-01-13" }))).terms.at(-1)).toEqual({ from: "2027-01-13", amount: 180 });
+    expect(revised(endBefore(weekly, "2027-01-13")).until).toBe("2027-01-12");
   });
   it("muda, tira e confere o fim", () => {
     expect(revised(reviseRule(rule({ until: "2027-06-10" }), "2027-01", fields(jan))).until).toBe("2027-06-10");
@@ -263,7 +345,7 @@ describe("este e os próximos", () => {
   it("recusa outro mês, o 13º, e trocar o cliente do honorário", () => {
     expect(reviseRule(rule(), "2027-01", fields(jan, { dueDate: "2027-02-01" }))).toEqual({ error: expect.stringContaining("mesmo mês") });
     const [f] = saved(fee());
-    expect(reviseRule(fee({ thirteenth: 12 }), "2026-13", fields(f))).toEqual({ error: expect.stringContaining("13º") });
+    expect(reviseRule(fee13(12), "2026-13", fields(f))).toEqual({ error: expect.stringContaining("13º") });
     expect(reviseRule(fee(), "2026-12", fields(f, { clientId: "c2" }))).toEqual({ error: expect.stringContaining("não mudam") });
     expect(revised(reviseRule(fee(), "2026-12", fields(f, { description: "Outro nome", amount: 700 })))).toMatchObject({ description: "Honorários", terms: [{ from: "2026-12-01", amount: 700, day: 10 }] });
     expect(reviseRule(rule({ until: "2026-12-31" }), "2027-01", fields(jan))).toEqual({ error: expect.stringContaining("não chega") });
@@ -273,7 +355,26 @@ describe("este e os próximos", () => {
     expect(dates(revised(endBefore(rule({ frequency: "semanal" }), "2026-12-24")), "2026-01-01", "2028-01-01")).toEqual(["2026-12-10", "2026-12-17"]);
     const ended = revised(endBefore(fee(), "2027-01"));
     expect([ended.until, ended.terms]).toEqual([undefined, [{ from: "2026-12-01", amount: 500, day: 10 }, { from: "2027-01-01", amount: 0, day: 10 }]]);
-    expect(endBefore(fee({ thirteenth: 12 }), "2026-13")).toEqual({ error: expect.stringContaining("13º") });
+    expect(endBefore(fee13(12), "2026-13")).toEqual({ error: expect.stringContaining("13º") });
+  });
+});
+
+describe("conta reaberta", () => {
+  it("só acompanha a repetição se ela ainda a daria do jeito que está", () => {
+    const r = rule({ clientId: "c1" });
+    const [dec, jan] = saved(r);
+    const now = { today: TODAY, activeClients: new Set(["c1", "c2"]), feeCompetence: "anterior" as const };
+    expect(followsRule(jan, r, now)).toBe(true);
+    // A baixa pode ter trocado a forma: não é mudança da conta.
+    expect(followsRule({ ...jan, method: "pix" }, r, now)).toBe(true);
+    // A repetição passou a outro cliente depois dela: a de dezembro continua sendo de quem era.
+    const passed = { ...r, terms: changeTerms(r, "2027-01-01", { as: { clientId: "c2" } }) };
+    expect([followsRule(dec, passed, now), followsRule(jan, passed, now)]).toEqual([true, false]);
+    // Acabou, sumiu, o valor é outro ou o cliente saiu: fica como está.
+    expect(followsRule(jan, endBefore(r, "2027-01") as FinanceRule, now)).toBe(false);
+    expect(followsRule(jan, undefined, now)).toBe(false);
+    expect(followsRule({ ...jan, amount: 450 }, r, now)).toBe(false);
+    expect(followsRule(jan, r, { ...now, activeClients: new Set() })).toBe(false);
   });
 });
 
@@ -368,6 +469,12 @@ describe("mudanças", () => {
     const same = entry();
     expect(edit({}, same)).toBe(same);
     expect(edit({ note: "" }, entry({ note: "x" })).note).toBeUndefined();
+  });
+  it("trocar o cliente leva embora o aviso de pagamento e a cobrança, que eram do outro", () => {
+    const e = entry({ clientId: "c1", told: { at: ctx.at, byName: "Joana" }, charged: { at: ctx.at, byName: "Ana", times: 2 } });
+    const { entry: moved } = run(e, { kind: "editar", fields: fields(e, { clientId: "c2" }) });
+    expect([moved.clientId, moved.told, moved.charged]).toEqual(["c2", undefined, undefined]);
+    expect(run(e, { kind: "editar", fields: fields(e, { amount: 90 }) }).entry).toMatchObject({ clientId: "c1", told: e.told, charged: e.charged });
   });
   it("encerrado: corrige o texto, não o valor nem o vencimento", () => {
     const e = paid(TODAY);

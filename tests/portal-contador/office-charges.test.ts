@@ -53,6 +53,11 @@ describe("chave Pix", () => {
     expect(pixProblem({ ...pix, city: "" })).toBe("Informe a cidade.");
     expect(pixProblem(pix)).toBeNull();
   });
+  it("e-mail com acento, espaço, aspas ou domínio pela metade não é chave: o pagamento não chegaria", () => {
+    const key = (raw: string) => normalizePixKey("email", raw);
+    expect(["joão@alfa.com.br", "pix @alfa.com.br", "pix@alfa", "“pix@alfa.com.br”", "pix@alfa.com.br;outro@x.com", "pix@alfa.com.br.", "pix@-alfa.com.br", "pix@alfa..br", `${"a".repeat(69)}@b.com.br`].map(key)).toEqual(Array(9).fill(null));
+    expect(["Financeiro+Pix@Alfa.com.br", "a@b.co", "fin_1.pix@minha-conta.net.br"].map(key)).toEqual(["financeiro+pix@alfa.com.br", "a@b.co", "fin_1.pix@minha-conta.net.br"]);
+  });
   it("reconhece o tipo sozinho; só pergunta quando o número serve como CPF e como celular", () => {
     const kinds = (raw: string) => pixKeyOptions(raw).map((o) => o.kind);
     expect([kinds("11.222.333/0001-81"), kinds("529.982.247-25"), kinds("a@b.com"), kinds("(88) 99999-0000"), kinds("123e4567-e89b-12d3-a456-426655440000"), kinds("abc")]).toEqual([["cnpj"], ["cpf"], ["email"], ["telefone"], ["aleatoria"], []]);

@@ -49,6 +49,10 @@ export function fakeOutside() {
       outside.mails.push(...batch);
       return Response.json({ data: batch.map((_, i) => ({ id: `m${i}` })) });
     }
+    if (url === "https://api.resend.com/emails") {
+      outside.mails.push(JSON.parse(String(init.body)) as Mail);
+      return Response.json({ id: "m0" });
+    }
     if (url.startsWith("https://fcm.googleapis.com/")) {
       outside.pushes.push(url);
       return new Response(null, { status: outside.gone.has(url) ? 410 : 201 });

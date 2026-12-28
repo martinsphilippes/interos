@@ -2,7 +2,6 @@
  * AppInter (seção 8.5): solicitações do cliente ao escritório. Cada uma tem assunto, departamento e conversa própria, e
  * diz sempre com quem está a bola: com o escritório ou com o cliente. É o que o grupo de WhatsApp não faz. Puro.
  */
-import { formatCurrency } from "@/lib/format";
 import type { BaseEntity } from "../types";
 import { addBusinessDays, daysBetween } from "./bank-calendar";
 import { followsFolder, shortDay, type AppPerson } from "./client-app";
@@ -64,6 +63,8 @@ export interface AppTicket extends BaseEntity {
   /** Documento do app de que a solicitação trata ("pedir guia atualizada"). */
   aboutFileId?: string;
   aboutFileName?: string;
+  /** Conta com o escritório de que o comprovante trata. Só quem cuida do financeiro vê qual é e quanto. */
+  billId?: string;
   /** Tarefa do TaskInter criada a partir dela. */
   taskId?: string;
   closedAt?: string;
@@ -103,8 +104,8 @@ export function subjectFrom(kind: TicketKind, text: string): string {
 export const renewalText = (title: string, dueDate: string, today: string): string =>
   `Guia atualizada: ${title}. Venceu em ${shortDay(dueDate, today)} e quero pagar em ${shortDay(addBusinessDays(today, 1), today)}.`;
 
-/** O que escreve quem manda o comprovante de uma conta com o escritório. */
-export const receiptText = (title: string, amount: number): string => `Comprovante de pagamento: ${title}, ${formatCurrency(amount)}.`;
+/** O que escreve quem manda o comprovante de uma conta com o escritório. A conta vai à parte (`billId`): a mensagem é lida por gente que não vê o financeiro. */
+export const RECEIPT_TEXT = "Comprovante de pagamento.";
 
 export function messageProblem(text: string, files: number): string | null {
   if (!text.trim() && !files) return "Escreva a mensagem.";

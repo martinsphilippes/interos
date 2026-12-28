@@ -4,10 +4,10 @@
  *
  * - Lançamento: uma conta a receber ou a pagar. O previsto é `amount`, no vencimento; o realizado é `paidAmount`, no dia
  *   da baixa. Saldo só soma o realizado.
- * - Repetição (`FinanceRule`): o que volta de tempos em tempos e o honorário de cada cliente. As condições (valor e dia)
- *   têm data de início: reajustar não muda o que já venceu.
+ * - Repetição (`FinanceRule`): o que volta de tempos em tempos e o honorário de cada cliente. Tudo o que muda nela (valor,
+ *   dia, 13º, texto, cliente) tem data de início: vale daí em diante, e o que veio antes fica como era.
  * - O planejador (`planEntries`) compara o que as repetições pedem com o que existe e devolve o que criar, atualizar ou
- *   retirar. Lançamento pago, cancelado ou alterado à mão nunca muda sozinho.
+ *   retirar. Lançamento pago, cancelado, cobrado ou alterado à mão nunca muda sozinho.
  */
 import { formatCurrency } from "@/lib/format";
 import type { PixKeyType } from "../banking";
@@ -125,22 +125,33 @@ const MONTH_STEP: Record<Frequency, number> = { diaria: 0, semanal: 0, quinzenal
 /** Conta por mês (o dia do vencimento é fixo) ou por dias corridos. */
 export const isMonthly = (f: Frequency): boolean => !DAY_STEP[f];
 
-/** Valor e dia que valem a partir de uma data. Valor zero = nada a cobrar daí em diante. */
+/** Texto, categoria, cliente e forma de pagamento de uma repetição. */
+export interface RuleIdentity {
+  description: string;
+  category: FinanceCategory;
+  clientId?: string;
+  method?: PaymentMethod;
+}
+const IDENTITY = ["description", "category", "clientId", "method"] as const;
+const identityOf = ({ description, category, clientId, method }: RuleIdentity): RuleIdentity => ({ description, category, clientId, method });
+
+/** O que vale a partir de uma data. Valor zero = nada a cobrar daí em diante. */
 export interface RuleTerm {
   /** Nas mensais ou mais longas, o primeiro dia do mês. */
   from: string;
   amount: number;
   /** Dia do vencimento (só mensal ou mais longa); ausente = o do primeiro. */
   day?: number;
+  /** Honorário: mês (1 a 12) em que vence também o 13º. */
+  thirteenth?: number;
+  /** Texto, categoria, cliente e forma, se mudaram: sempre os quatro. Ausente = os do começo da repetição. */
+  as?: RuleIdentity;
 }
 
-export interface FinanceRule extends BaseEntity {
+/** Texto, categoria, cliente e forma são os do começo; o que mudou depois está em `terms`. */
+export interface FinanceRule extends BaseEntity, RuleIdentity {
   officeId: string;
   kind: EntryKind;
-  description: string;
-  category: FinanceCategory;
-  clientId?: string;
-  method?: PaymentMethod;
   frequency: Frequency;
   /** Primeiro vencimento. */
   start: string;
@@ -150,8 +161,6 @@ export interface FinanceRule extends BaseEntity {
   terms: RuleTerm[];
   /** Honorário mensal do cliente: um por cliente, com id próprio (office-fees.ts). */
   fee?: boolean;
-  /** Honorário: mês (1 a 12) em que vence também o 13º. */
-  thirteenth?: number;
   updatedBy?: string;
 }
 
@@ -260,14 +269,26 @@ export interface RuleOccurrence {
   key: string;
   dueDate: string;
   amount: number;
+  /** Texto, categoria, cliente e forma dela; ausente = os da repetição. */
+  as?: RuleIdentity;
 }
-export type RuleSchedule = Pick<FinanceRule, "frequency" | "start" | "until" | "terms" | "thirteenth">;
+export type RuleSchedule = Pick<FinanceRule, "frequency" | "start" | "until" | "terms">;
 
 /** Condição que vale numa data (a última que já começou). */
 export function termAt(terms: readonly RuleTerm[], date: string): RuleTerm | undefined {
   let found: RuleTerm | undefined;
   for (const t of terms) if (t.from <= date) found = t;
   return found;
+}
+
+/** Mês em que vence o 13º do ano: o primeiro que o pede. Trocar o mês depois dele não faz nascer outro no mesmo ano. */
+function thirteenthMonth(rule: RuleSchedule, year: string): string | undefined {
+  for (let n = 1; n <= 12; n++) {
+    const month = `${year}-${String(n).padStart(2, "0")}`;
+    const term = month < monthOf(rule.start) ? undefined : termAt(rule.terms, lastDayOf(month));
+    if (term?.amount && term.thirteenth === n) return month;
+  }
+  return undefined;
 }
 
 /** O que a repetição faz vencer entre duas datas (inclusive). */
@@ -278,8 +299,8 @@ export function occurrencesOf(rule: RuleSchedule, from: string, to: string): Rul
   if (step) {
     const skip = Math.max(0, Math.ceil(daysBetween(rule.start, from) / step));
     for (let date = addDays(rule.start, skip * step); date <= last; date = addDays(date, step)) {
-      const amount = termAt(rule.terms, date)?.amount;
-      if (amount) out.push({ key: date, dueDate: date, amount });
+      const term = termAt(rule.terms, date);
+      if (term?.amount) out.push({ key: date, dueDate: date, amount: term.amount, as: term.as });
     }
     return out;
   }
@@ -292,8 +313,10 @@ export function occurrencesOf(rule: RuleSchedule, from: string, to: string): Rul
     if (!term?.amount) continue;
     const dueDate = dayIn(month, term.day ?? dayNumber(rule.start));
     if (dueDate < from || dueDate > last) continue;
-    out.push({ key: month, dueDate, amount: term.amount });
-    if (rule.thirteenth === Number(month.slice(5, 7))) out.push({ key: `${month.slice(0, 4)}-13`, dueDate, amount: term.amount });
+    const occ = { dueDate, amount: term.amount, as: term.as };
+    out.push({ key: month, ...occ });
+    const year = month.slice(0, 4);
+    if (term.thirteenth === Number(month.slice(5, 7)) && thirteenthMonth(rule, year) === month) out.push({ key: `${year}-13`, ...occ });
   }
   return out;
 }
@@ -301,8 +324,8 @@ export function occurrencesOf(rule: RuleSchedule, from: string, to: string): Rul
 /** A ocorrência de uma chave, se a repetição ainda a pede. */
 export function occurrenceOf(rule: RuleSchedule, key: string): RuleOccurrence | undefined {
   if (isDayKey(key)) return isMonthly(rule.frequency) ? undefined : occurrencesOf(rule, key, key)[0];
-  const month = /^\d{4}-13$/.test(key) ? `${key.slice(0, 4)}-${String(rule.thirteenth ?? 0).padStart(2, "0")}` : key;
-  return isMonthKey(month) ? occurrencesOf(rule, `${month}-01`, lastDayOf(month)).find((o) => o.key === key) : undefined;
+  const month = is13th(key) ? thirteenthMonth(rule, key.slice(0, 4)) : key;
+  return month && isMonthKey(month) ? occurrencesOf(rule, `${month}-01`, lastDayOf(month)).find((o) => o.key === key) : undefined;
 }
 
 export const entryId = (ruleId: string, key: string): string => `${ruleId}__${key}`;
@@ -312,6 +335,15 @@ export function splitEntryId(id: string): { ruleId: string; key: string } | null
   const key = id.slice(at + 2);
   return at > 0 && (isDayKey(key) || /^\d{4}-(0[1-9]|1[0-3])$/.test(key)) ? { ruleId: id.slice(0, at), key } : null;
 }
+/** 13º honorário do ano. "2027-01-13" é o dia 13 de uma conta diária. */
+export const is13th = (key: string): boolean => /^\d{4}-13$/.test(key);
+/** Primeiro dia a que a mudança de uma ocorrência em diante se aplica. */
+export const beginOf = (key: string): string => (isDayKey(key) ? key : `${key}-01`);
+/** Dia da repetição que o lançamento ocupa, mesmo que o vencimento tenha mudado. */
+export const slotOf = (e: Pick<FinanceEntry, "id" | "slotMonth">): string => {
+  const key = splitEntryId(e.id)?.key ?? "";
+  return isDayKey(key) ? key : `${e.slotMonth}-01`;
+};
 
 /**
  * Gravados: até o fim do mês que vem. Dali em diante os lançamentos são previsão calculada na hora (`projectedEntries`),
@@ -345,16 +377,20 @@ function feeTexts(key: string, mode: FeeCompetence): Pick<FinanceEntry, "compete
 
 type EntryShape = Pick<FinanceEntry, "kind" | "category" | "clientId" | "method" | "amount" | "dueDate" | "dueMonth" | "competence" | "description">;
 /** O que o lançamento herda da repetição. */
-const shapeOf = (rule: FinanceRule, occ: RuleOccurrence, mode: FeeCompetence): EntryShape => ({
-  kind: rule.kind,
-  category: rule.category,
-  clientId: rule.clientId,
-  method: rule.method,
-  amount: occ.amount,
-  dueDate: occ.dueDate,
-  dueMonth: monthOf(occ.dueDate),
-  ...(rule.fee ? feeTexts(occ.key, mode) : { competence: undefined, description: rule.description }),
-});
+function shapeOf(rule: FinanceRule, occ: RuleOccurrence, mode: FeeCompetence): EntryShape {
+  const { description, category, clientId, method } = occ.as ?? rule;
+  return { kind: rule.kind, category, clientId, method, amount: occ.amount, dueDate: occ.dueDate, dueMonth: monthOf(occ.dueDate), ...(rule.fee ? feeTexts(occ.key, mode) : { competence: undefined, description }) };
+}
+/** Como fica o lançamento que acompanha a repetição. O vencimento não volta para o passado: a conta do dia 10 não vira atrasada porque o dia passou a ser 5. */
+const followed = (e: FinanceEntry, rule: FinanceRule, occ: RuleOccurrence, today: string, mode: FeeCompetence): EntryShape =>
+  shapeOf(rule, occ.dueDate < today && occ.dueDate < e.dueDate ? { ...occ, dueDate: e.dueDate } : occ, mode);
+const differs = (e: FinanceEntry, shape: EntryShape): boolean => (Object.keys(shape) as (keyof EntryShape)[]).some((k) => shape[k] !== e[k]);
+
+/** O cliente da ocorrência está ativo, ou ela não tem cliente. */
+export function occurrenceRuns(rule: FinanceRule, occ: RuleOccurrence, activeClients: ReadonlySet<string>): boolean {
+  const { clientId } = occ.as ?? rule;
+  return !clientId || activeClients.has(clientId);
+}
 
 /** Lançamento novo de uma repetição. */
 export const draftEntry = (rule: FinanceRule, occ: RuleOccurrence, mode: FeeCompetence): FinanceEntryData => ({
@@ -376,50 +412,67 @@ export interface EntryPlan {
   /** Já com a mudança aplicada. */
   update: FinanceEntry[];
   remove: string[];
+  /** Quantos a mudança de agora (`since`) alcançaria, e ficam como estão: alguém já mudou, cobrou ou anotou. */
+  kept: number;
 }
-export interface EntryPlanInput {
+export const EMPTY_PLAN: EntryPlan = { create: [], update: [], remove: [], kept: 0 };
+/** O que decide, hoje, se a repetição pede ou não um lançamento. */
+interface PlanContext {
   today: string;
-  rules: readonly FinanceRule[];
   activeClients: ReadonlySet<string>;
+  feeCompetence: FeeCompetence;
+}
+export interface EntryPlanInput extends PlanContext {
+  rules: readonly FinanceRule[];
   /** Das repetições dadas: todos os em aberto e, de qualquer situação, os previstos (`slotMonth`) para o período. */
   entries: readonly FinanceEntry[];
   /** Último dia que a geração do escritório já cobriu. */
   through: string;
   /** Repetição mudada agora: desde quando a mudança vale. Cria e retira a partir daí, mesmo o que já venceu. */
   since?: ReadonlyMap<string, string>;
-  feeCompetence: FeeCompetence;
 }
-
-const runs = (rule: FinanceRule, activeClients: ReadonlySet<string>) => !rule.clientId || activeClients.has(rule.clientId);
 
 /**
  * - falta → criar, inclusive o que venceu enquanto a geração não rodou;
- * - em aberto e ninguém mudou → acompanhar a repetição (valor, dia, texto), pelas condições da data dele;
+ * - em aberto e ninguém mexeu → acompanhar a repetição (valor, dia, texto, cliente), pelo que ela diz da data dele;
  * - em aberto, ninguém tocou e a repetição não pede mais (encerrada, cliente inativo) → retirar o que ainda vai vencer. O
  *   que já venceu fica: é dívida;
- * - pago, cancelado ou alterado à mão → nunca muda.
+ * - pago, cancelado, alterado à mão, cobrado ou avisado como pago (o cliente tem o valor na mão) → nunca muda.
  */
 export function planEntries({ today, rules, activeClients, entries, through, since, feeCompetence }: EntryPlanInput): EntryPlan {
-  const plan: EntryPlan = { create: [], update: [], remove: [] };
+  const plan: EntryPlan = { create: [], update: [], remove: [], kept: 0 };
   const known = new Set(entries.map((e) => e.id));
   const byId = new Map(rules.map((r) => [r.id, r]));
   const [resume, end] = [resumeFrom(today, through), plannedUntil(today)];
   for (const rule of rules) {
-    if (!runs(rule, activeClients)) continue;
-    for (const occ of occurrencesOf(rule, since?.get(rule.id) ?? resume, end)) if (!known.has(entryId(rule.id, occ.key))) plan.create.push(draftEntry(rule, occ, feeCompetence));
+    for (const occ of occurrencesOf(rule, since?.get(rule.id) ?? resume, end)) if (!known.has(entryId(rule.id, occ.key)) && occurrenceRuns(rule, occ, activeClients)) plan.create.push(draftEntry(rule, occ, feeCompetence));
   }
   for (const e of entries) {
     const rule = e.ruleId ? byId.get(e.ruleId) : undefined;
     if (!rule || !e.open) continue;
-    const occ = runs(rule, activeClients) ? occurrenceOf(rule, e.id.slice(rule.id.length + 2)) : undefined;
-    if (!occ) {
-      if (isUntouched(e) && e.dueDate >= (since?.get(rule.id) ?? today)) plan.remove.push(e.id);
-    } else if (!e.touched) {
-      const shape = shapeOf(rule, occ, feeCompetence);
-      if ((Object.keys(shape) as (keyof EntryShape)[]).some((k) => shape[k] !== e[k])) plan.update.push({ ...e, ...shape });
+    const begin = since?.get(rule.id);
+    const reached = begin !== undefined && slotOf(e) >= begin;
+    const occ = occurrenceOf(rule, e.id.slice(rule.id.length + 2));
+    if (!occ || !occurrenceRuns(rule, occ, activeClients)) {
+      if (isUntouched(e)) {
+        if (begin === undefined ? e.dueDate >= today : reached) plan.remove.push(e.id);
+      } else if (reached) plan.kept++;
+      continue;
     }
+    const shape = followed(e, rule, occ, today, feeCompetence);
+    if (!differs(e, shape)) continue;
+    // O 13º pode mudar de mês, e o lugar dele vai junto.
+    if (!e.touched && !e.charged && !e.told) plan.update.push({ ...e, ...shape, slotMonth: monthOf(shape.dueDate) });
+    else if (reached) plan.kept++;
   }
   return plan;
+}
+
+/** A repetição daria o lançamento do jeito que ele está? A forma não conta: a baixa pode tê-la mudado. */
+export function followsRule(e: FinanceEntry, rule: FinanceRule | undefined, { today, activeClients, feeCompetence }: PlanContext): boolean {
+  const key = splitEntryId(e.id)?.key;
+  const occ = rule && key ? occurrenceOf(rule, key) : undefined;
+  return Boolean(rule && occ && occurrenceRuns(rule, occ, activeClients)) && !differs(e, { ...followed(e, rule!, occ!, today, feeCompetence), method: e.method });
 }
 
 export interface ProjectionInput {
@@ -432,50 +485,64 @@ export interface ProjectionInput {
 /** Previsão das repetições entre duas datas. O começo vem de `forecastFrom`: antes dele, tudo já foi gravado. */
 export function projectedEntries({ rules, activeClients, feeCompetence, known }: ProjectionInput, begin: string, to: string): FinanceEntryData[] {
   if (begin > to) return [];
-  return rules.flatMap((rule) => (runs(rule, activeClients) ? occurrencesOf(rule, begin, to).flatMap((occ) => (known.has(entryId(rule.id, occ.key)) ? [] : [draftEntry(rule, occ, feeCompetence)])) : []));
+  return rules.flatMap((rule) =>
+    occurrencesOf(rule, begin, to)
+      .filter((occ) => !known.has(entryId(rule.id, occ.key)) && occurrenceRuns(rule, occ, activeClients))
+      .map((occ) => draftEntry(rule, occ, feeCompetence)),
+  );
 }
 
+/** O que muda numa repetição; o que não vem fica como está. */
+export interface TermPatch {
+  amount?: number;
+  day?: number;
+  /** Presente sem valor = não cobra mais o 13º. */
+  thirteenth?: number;
+  as?: Partial<RuleIdentity>;
+}
 /**
- * Nova condição a partir de uma data: vale daí em diante, no lugar das que começariam depois. Igual à anterior, não cria
- * outra.
+ * Muda a repetição de uma data em diante, campo a campo. O que vem vale daí para a frente, no lugar do que estava marcado
+ * para depois; o que não vem fica como estava: trocar só o dia não apaga o reajuste já marcado. `first`: o que vale quando
+ * ainda não havia nada nessa data.
  */
-export function withTerm(terms: readonly RuleTerm[], term: RuleTerm): RuleTerm[] {
-  const before = terms.filter((t) => t.from < term.from);
-  const last = before[before.length - 1];
-  return last && last.amount === term.amount && last.day === term.day ? before : [...before, term];
+export function changeTerms(rule: RuleIdentity & Pick<FinanceRule, "terms">, from: string, { as, ...patch }: TermPatch, first: Partial<RuleTerm> = {}): RuleTerm[] {
+  const change = (t: RuleTerm): RuleTerm => ({ ...t, ...patch, ...(as && Object.keys(as).length ? { as: { ...identityOf(t.as ?? rule), ...as } } : {}) });
+  const same = (a: RuleTerm, b: RuleTerm) => a.amount === b.amount && a.day === b.day && a.thirteenth === b.thirteenth && IDENTITY.every((k) => (a.as ?? rule)[k] === (b.as ?? rule)[k]);
+  const now = termAt(rule.terms, from) ?? { amount: 0, ...first };
+  const terms = [...rule.terms.filter((t) => t.from < from), change({ ...now, from }), ...rule.terms.filter((t) => t.from > from).map(change)];
+  return terms.filter((t, i) => !i || !same(t, terms[i - 1]));
 }
 
-/** Primeiro dia a que a mudança de uma ocorrência em diante se aplica. */
-export const beginOf = (key: string): string => (isDayKey(key) ? key : `${key}-01`);
-export const is13th = (key: string): boolean => key.endsWith("-13");
 const FOLLOWS_FEE = { error: "O 13º acompanha o honorário do mês. Mude só este, ou o honorário." };
 
 /** Encerra a repetição antes de uma ocorrência. O honorário não encerra: fica sem valor, e pode voltar. */
 export function endBefore(rule: FinanceRule, key: string): FinanceRule | { error: string } {
   if (is13th(key)) return FOLLOWS_FEE;
-  if (!rule.fee) return { ...rule, until: addDays(beginOf(key), -1) };
-  return { ...rule, terms: withTerm(rule.terms, { from: beginOf(key), amount: 0, day: termAt(rule.terms, beginOf(key))?.day }) };
+  return rule.fee ? { ...rule, terms: changeTerms(rule, beginOf(key), { amount: 0 }) } : { ...rule, until: addDays(beginOf(key), -1) };
 }
 
-/** Texto, categoria, cliente ou forma mudaram: o que já estava em aberto antes da mudança fica como estava. */
-export const changesIdentity = (a: FinanceRule, b: FinanceRule): boolean => (["description", "category", "clientId", "method"] as const).some((k) => a[k] !== b[k]);
-
-/** A repetição com os dados mudados de uma ocorrência em diante. `until`: null = sem fim; ausente = como está. */
-export function reviseRule(rule: FinanceRule, key: string, f: Omit<EntryFields, "document" | "note">, until?: string | null): FinanceRule | { error: string } {
+/**
+ * A repetição com os dados mudados de uma ocorrência em diante. `until`: null = sem fim; ausente = como está. `shown`: o
+ * vencimento que o lançamento tinha, se ninguém o mudou à mão; repetir a mesma data não é pedir outro dia.
+ */
+export function reviseRule(rule: FinanceRule, key: string, f: Omit<EntryFields, "document" | "note">, until?: string | null, shown?: string): FinanceRule | { error: string } {
   if (is13th(key)) return FOLLOWS_FEE;
   const occ = occurrenceOf(rule, key);
   if (!occ) return { error: "A repetição não chega mais até este lançamento. Mude só este." };
-  const next: FinanceRule = { ...rule, description: f.description.trim(), category: f.category, clientId: f.clientId || undefined, method: f.method, until: until === undefined ? rule.until : (until ?? undefined) };
-  if (rule.fee && (next.category !== rule.category || next.clientId !== rule.clientId)) return { error: "No honorário, a categoria e o cliente não mudam para os próximos. Mude só este." };
-  if (rule.fee) next.description = rule.description;
-  if (next.until && next.until < f.dueDate) return { error: "A repetição deve terminar depois deste vencimento." };
-  const moved = f.dueDate !== occ.dueDate;
+  const now = identityOf(occ.as ?? rule);
+  const asked: RuleIdentity = { description: rule.fee ? now.description : f.description.trim(), category: f.category, clientId: f.clientId || undefined, method: f.method };
+  if (rule.fee && (asked.category !== now.category || asked.clientId !== now.clientId)) return { error: "No honorário, a categoria e o cliente não mudam para os próximos. Mude só este." };
+  const end = until === undefined ? rule.until : (until ?? undefined);
+  if (end && end < f.dueDate) return { error: "A repetição deve terminar depois deste vencimento." };
+  const moved = f.dueDate !== occ.dueDate && f.dueDate !== shown;
   if (moved && !isMonthly(rule.frequency)) return { error: "Para mudar o dia de uma repetição por semana ou por dia, encerre esta e crie outra." };
   if (moved && monthOf(f.dueDate) !== key) return { error: "Para mudar este e os próximos, escolha um dia do mesmo mês." };
-  const from = beginOf(key);
-  const day = moved ? dayNumber(f.dueDate) : termAt(rule.terms, isMonthly(rule.frequency) ? lastDayOf(key) : key)?.day;
-  next.terms = withTerm(rule.terms, { from, amount: f.amount, ...(day ? { day } : {}) });
-  return next;
+  const patch: TermPatch = {
+    ...(f.amount === occ.amount ? {} : { amount: f.amount }),
+    ...(moved ? { day: dayNumber(f.dueDate) } : {}),
+    as: Object.fromEntries(IDENTITY.filter((k) => asked[k] !== now[k]).map((k) => [k, asked[k]])),
+  };
+  return { ...rule, until: end, terms: changeTerms(rule, beginOf(key), patch) };
 }
 
 /** "Todo mês, dia 10", "Toda semana desde 04/01/2027". */
@@ -669,7 +736,9 @@ export function changeEntry(entry: FinanceEntry, change: EntryChange, ctx: Entry
         changed.includes("amount") && `valor de ${formatCurrency(entry.amount)} para ${formatCurrency(clean.amount)}`,
         changed.includes("dueDate") && `vencimento de ${brDate(entry.dueDate)} para ${brDate(clean.dueDate)}`,
       ].filter(Boolean);
-      return next({ ...clean, touched: entry.touched || changed.length > 0 || undefined }, parts.length ? `Mudou ${parts.join(" e ")}` : "Alterou os dados");
+      // Outro cliente: o "já paguei" e a cobrança eram do anterior.
+      const other = changed.includes("clientId") ? { told: undefined, charged: undefined } : {};
+      return next({ ...clean, ...other, touched: entry.touched || changed.length > 0 || undefined }, parts.length ? `Mudou ${parts.join(" e ")}` : "Alterou os dados");
     }
     case "cobrar":
       if (!entry.open || entry.kind !== "receber") return { error: "Só dá para cobrar o que está em aberto." };

@@ -25,7 +25,7 @@ export async function SolicitacoesView({ ctx, scope, home, sp }: ViewProps) {
   const clientId = clientOf({ home, sp });
   const holderId = one(sp.quem)?.slice(0, 200) || undefined;
   const id = one(sp.id)?.slice(0, 300);
-  const [tickets, ticket] = await Promise.all([listOfficeTickets(scope, home, { view, clientId, holderId, page: pageOf(sp) }), id ? getOfficeTicket(scope, home, id) : undefined]);
+  const [tickets, ticket] = await Promise.all([listOfficeTickets(scope, home, { view, clientId, holderId, page: pageOf(sp) }), id ? getOfficeTicket(scope, home, id, canPortal(ctx, "contador.financeiro.ver")) : undefined]);
   const canAct = canPortal(ctx, "contador.app.atender");
   const mine = tickets.people.filter((p) => p.id === ctx.user.id);
   return (

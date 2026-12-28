@@ -24,7 +24,7 @@ import {
 import { whatsappMessageHref } from "@/domain/partners/office-drive";
 import { BusinessError, failAction } from "../auth/errors";
 import { requirePortalPermission, type PartnerContext } from "../auth/partner-session";
-import { changeEntries, changeFollowing, createEntries, saveFees, saveFinancePreferences, savePix, setBalance, type EntryOutcome, type EntrySync } from "../partners/finance";
+import { changeEntries, changeFollowing, createEntries, saveFees, saveFinancePreferences, savePix, setBalance, type EntryOutcome, type EntrySync, type FeeSync } from "../partners/finance";
 import { chargeClient } from "../partners/finance-charges";
 import { readSheet } from "../partners/office-clients-sheet";
 import type { PartnerActor } from "../partners/service";
@@ -138,7 +138,7 @@ export async function chargeClientAction(input: unknown): Promise<ActionResult<C
 const feeChange = z.object({ clientId: id, amount: money.optional(), day: z.number().int().optional(), thirteenth: z.number().int().nullable().optional() });
 
 /** Define, reajusta ou encerra honorários a partir de um mês. */
-export async function saveFeesAction(input: unknown): Promise<ActionResult<EntrySync & { clients: number }>> {
+export async function saveFeesAction(input: unknown): Promise<ActionResult<FeeSync>> {
   try {
     const { officeId } = officeOf.parse(input);
     const ctx = await requirePortalPermission("contador.financeiro.honorarios", { officeId });
