@@ -84,6 +84,21 @@ describe("planilha", () => {
     expect((await readClientsFile("c.xlsx", data)).rows).toHaveLength(MAX_IMPORT_ROWS);
     expect(performance.now() - started).toBeLessThan(5_000);
   }, 60_000);
+  it("abas quase vazias, com um valor lá no fim, não enchem a memória; o número da linha continua certo", async () => {
+    const book = new ExcelJS.Workbook();
+    for (let i = 1; i <= 40; i++) {
+      const sheet = book.addWorksheet(`Aba ${i}`);
+      sheet.getCell("A1").value = "x";
+      sheet.getCell("BH2201").value = "x";
+    }
+    const clients = book.addWorksheet("Clientes");
+    clients.getRow(3).values = ["CNPJ", undefined, "Nome fantasia"];
+    clients.getRow(2000).values = [CNPJ, undefined, "Padaria"];
+    const data = Buffer.from(await book.xlsx.writeBuffer());
+    const before = process.memoryUsage().heapUsed;
+    expect((await readClientsFile("c.xlsx", data)).rows).toEqual([{ line: 2000, draft: { document: CNPJ, tradeName: "Padaria" } }]);
+    expect(process.memoryUsage().heapUsed - before).toBeLessThan(200_000_000);
+  }, 60_000);
   it("recusa formato errado e arquivo sem as colunas, com orientação", async () => {
     await expect(readClientsFile("c.xls", Buffer.from("x"))).rejects.toThrow(/xlsx/);
     await expect(readClientsFile("c.xlsx", Buffer.from("não é zip, é só um texto qualquer"))).rejects.toThrow(/planilha de clientes/);
