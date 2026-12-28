@@ -51,7 +51,7 @@ export function Assistant({ officeId, home, pageSize, q, actions, canRemoveShare
     else next.delete("conversa");
     return next.size ? `${PATH}?${next}` : PATH;
   };
-  /** A conversa aberta agora, para quem responde depois: a pessoa pode ter mudado de conversa no meio. */
+  /** A conversa aberta, ou a escolhida que ainda está chegando, para o que termina depois: a pessoa pode ter mudado no meio. */
   const openNow = React.useRef(openId);
   React.useEffect(() => {
     openNow.current = openId;
@@ -162,8 +162,8 @@ export function Assistant({ officeId, home, pageSize, q, actions, canRemoveShare
                       chat={chat}
                       change={actions.change}
                       remove={actions.remove}
-                      // Quem já abriu outra conversa fica nela.
-                      onRemoved={() => openNow.current === chat.id && router.replace(hrefOf(), { scroll: false })}
+                      answering={answering && onTop !== null}
+                      leave={() => router.replace(hrefOf(), { scroll: false })}
                     />
                   ) : null}
                 </div>
@@ -240,7 +240,7 @@ export function Assistant({ officeId, home, pageSize, q, actions, canRemoveShare
         )}
       </section>
       <aside className={cn("flex min-w-0 flex-col gap-4 lg:sticky lg:top-20 lg:col-start-1 lg:row-start-1 lg:max-h-[calc(100dvh-10rem)] lg:self-start", started && "max-lg:hidden")}>
-        <ChatList chats={home.chats} total={home.total} page={home.page} pageSize={pageSize} q={q} openId={openId} hrefOf={hrefOf} canStart={started && actions !== undefined} readOnly={!actions} />
+        <ChatList chats={home.chats} total={home.total} page={home.page} pageSize={pageSize} q={q} openId={openId} hrefOf={hrefOf} onOpen={(id) => (openNow.current = id)} canStart={started && actions !== undefined} readOnly={!actions} />
         <QuotaCard quota={quota} people={home.people} />
       </aside>
     </div>

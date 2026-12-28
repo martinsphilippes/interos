@@ -20,13 +20,15 @@ export interface ChatListProps extends Pick<AssistantHome, "chats" | "total" | "
   q: string;
   openId?: string;
   hrefOf: (chatId?: string) => string;
+  /** Escolhida, e ainda chegando. */
+  onOpen: (chatId: string) => void;
   /** Mostra "Nova". */
   canStart: boolean;
   /** Só lê o que os outros compartilharam. */
   readOnly: boolean;
 }
 
-export function ChatList({ chats, total, page, pageSize, q, openId, hrefOf, canStart, readOnly }: ChatListProps) {
+export function ChatList({ chats, total, page, pageSize, q, openId, hrefOf, onOpen, canStart, readOnly }: ChatListProps) {
   return (
     <nav aria-label="Conversas" className="flex min-h-0 flex-col gap-2">
       <div className="flex min-h-9 items-center justify-between gap-2">
@@ -45,6 +47,7 @@ export function ChatList({ chats, total, page, pageSize, q, openId, hrefOf, canS
               <Link
                 href={hrefOf(c.id)}
                 scroll={false}
+                onNavigate={() => onOpen(c.id)}
                 aria-current={c.id === openId ? "page" : undefined}
                 className={cn("flex flex-col gap-0.5 rounded-lg px-3 py-2 transition-colors", c.id === openId ? "bg-brand-soft" : "hover:bg-surface-hover")}
               >

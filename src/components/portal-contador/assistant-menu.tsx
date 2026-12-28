@@ -20,14 +20,17 @@ export interface ChatMenuProps {
   chat: Pick<ChatRow, "id" | "title" | "mine" | "shared">;
   change: PortalAction;
   remove: PortalAction;
-  onRemoved: () => void;
+  /** A resposta está saindo: ainda não dá para excluir. */
+  answering: boolean;
+  /** Sai da conversa. */
+  leave: () => void;
 }
 
-export function ChatMenu({ officeId, chat, change, remove, onRemoved }: ChatMenuProps) {
+export function ChatMenu({ officeId, chat, change, remove, answering, leave }: ChatMenuProps) {
   const [renaming, setRenaming] = React.useState(false);
   const [removing, setRemoving] = React.useState(false);
   const share = useRun(change, () => undefined, toast.error);
-  const removal = useRun(remove, onRemoved, toast.error);
+  const removal = useRun(remove, () => undefined, toast.error);
   return (
     <>
       <DropdownMenu>
@@ -52,7 +55,7 @@ export function ChatMenu({ officeId, chat, change, remove, onRemoved }: ChatMenu
               <DropdownMenuSeparator />
             </>
           ) : null}
-          <DropdownMenuItem destructive onSelect={() => setRemoving(true)}>
+          <DropdownMenuItem destructive disabled={answering} onSelect={() => setRemoving(true)}>
             <Trash2 /> Excluir
           </DropdownMenuItem>
         </DropdownMenuContent>
@@ -67,7 +70,11 @@ export function ChatMenu({ officeId, chat, change, remove, onRemoved }: ChatMenu
         description={`As perguntas e as respostas são apagadas${chat.shared ? " para o escritório inteiro" : ""}, e não dá para recuperar. O que já contou no mês continua contado.`}
         confirmLabel="Excluir"
         destructive
-        onConfirm={() => removal.run({ officeId, chatId: chat.id }, "Conversa excluída")}
+        onConfirm={() => {
+          // Sai antes de excluir: se a pessoa escolher outra conversa enquanto isso, é para ela que vai.
+          leave();
+          removal.run({ officeId, chatId: chat.id }, "Conversa excluída");
+        }}
       />
     </>
   );
