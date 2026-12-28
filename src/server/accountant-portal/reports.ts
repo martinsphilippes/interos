@@ -110,9 +110,9 @@ export async function getReportsPage(ctx: PartnerContext, kind: ReportKind, opti
     resolvePortalBaseUrl(),
   ]);
   const views = people
-    .map(({ membership: { role }, person }): ReportPersonView => {
+    .map(({ membership: { role, extras }, person }): ReportPersonView => {
       const on = new Set(subscriptions.filter((s) => s.active && s.partnerUserId === person.id).map((s) => s.kind));
-      const reader = reportReader(person.id, role, resolvePartnerPermissions({ id: person.id, role, submodules: ctx.submodules }));
+      const reader = reportReader(person.id, role, resolvePartnerPermissions({ id: person.id, role, extras, submodules: ctx.submodules }));
       return {
         id: person.id,
         name: person.name,

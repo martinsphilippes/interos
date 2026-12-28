@@ -13,7 +13,7 @@ import {
   resendPartnerInviteAction,
   setPartnerMemberPasswordAction,
 } from "@/server/partners/admin-actions";
-import { PARTNER_MEMBERSHIP_STATUS_LABELS, PARTNER_OFFICE_STATUS_LABELS, PARTNER_ROLE_LABELS } from "@/domain/partners/types";
+import { PARTNER_EXTRAS, PARTNER_MEMBERSHIP_STATUS_LABELS, PARTNER_OFFICE_STATUS_LABELS, PARTNER_ROLE_LABELS } from "@/domain/partners/types";
 import { appPath } from "@/domain/partners/client-app";
 import { effectiveSubmodules } from "@/domain/partners/submodules";
 import { licenseWindowOf } from "@/domain/partners/licenses";
@@ -128,6 +128,7 @@ export default async function PartnerOfficePage({ params }: { params: Params }) 
             officeId={office.id}
             members={detail.team}
             can={{ invite: perm.invite && office.status !== "encerrado", edit: perm.role, end: perm.end, password: perm.password && office.status !== "encerrado" }}
+            extras={PARTNER_EXTRAS}
             audience="interno"
             defaultRole={hasResponsible ? "operador" : "responsavel"}
             actions={{

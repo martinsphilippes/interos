@@ -16,8 +16,15 @@ describe("quem recebe cada aviso", () => {
   it("todo tipo tem rótulo e exige a chave da tela do assunto", () => {
     for (const kind of PARTNER_NOTICE_KINDS) {
       expect(PARTNER_NOTICE_KIND_LABELS[kind], kind).toBeTruthy();
-      expect(NOTICE_REQUIRED_KEY[kind], kind).toMatch(/^contador\.(licencas|clientes|comissoes|certificados|tarefas|app)\.ver$/);
+      expect(NOTICE_REQUIRED_KEY[kind], kind).toMatch(/^contador\.((licencas|clientes|comissoes|certificados|tarefas|app|financeiro)\.ver|financeiro\.pix)$/);
     }
+  });
+
+  it("financeiro do escritório: o responsável e o operador liberado; a troca da chave Pix, só o responsável", () => {
+    const submodules = effectiveSubmodules(["meus-clientes", "financeiro-escritorio"]);
+    const who = (key: string) => PARTNER_ROLES.flatMap((role) => ([undefined, ["financeiro"]] as const).flatMap((extras) => (resolvePartnerPermissions({ role, extras, submodules }).has(key as PermissionKey) ? [`${role}${extras ? "+" : ""}`] : [])));
+    expect(who(NOTICE_REQUIRED_KEY.financeiro_do_dia)).toEqual(["responsavel", "responsavel+", "operador+"]);
+    expect(who(NOTICE_REQUIRED_KEY.pix_alterado)).toEqual(["responsavel", "responsavel+"]);
   });
 
   it("licença e pedido: as três funções; comissão: responsável e operador (consulta não)", () => {

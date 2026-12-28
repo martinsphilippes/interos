@@ -118,7 +118,7 @@ async function sendOfficeReports(office: PartnerOffice, subscriptions: readonly 
   const wanted = members.flatMap((m) => {
     const person = people.get(m.partnerUserId);
     if (!person?.active) return [];
-    const reader = reportReader(person.id, m.role, resolvePartnerPermissions({ id: person.id, role: m.role, submodules }));
+    const reader = reportReader(person.id, m.role, resolvePartnerPermissions({ id: person.id, role: m.role, extras: m.extras, submodules }));
     return reportsToSend(subscriptions.filter((s) => s.partnerUserId === person.id), today, now).map((s) => ({ id: s.id, kind: s.kind, period: reportPeriod(s.kind, today).key, to: person.email, reader }));
   });
   if (!wanted.length) return out;

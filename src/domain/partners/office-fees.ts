@@ -1,0 +1,307 @@
+/**
+ * Portal do Contador — honorários dos clientes do escritório (seção 8.6). Puro.
+ *
+ * O honorário é uma repetição mensal, uma por cliente, com o histórico de valores e dias: reajustar ou encerrar vale de
+ * um mês em diante e não mexe no que já venceu. Encerrado = valor zero; voltar a cobrar é só pôr um valor de novo.
+ */
+import { parseMoneyInput } from "../stock";
+import type { BaseEntity } from "../types";
+import { addMonths, isDayKey, isMonthKey, monthOf } from "./bank-calendar";
+import { MAX_OFFICE_CLIENTS, normalizeDocument, plain, type OfficeClient } from "./office-clients";
+import { amountProblem, isLate, lastDayOf, sumAmounts, termAt, withTerm, type FinanceEntry, type FinanceRule, type RuleTerm } from "./office-finance";
+
+export type FinanceRuleData = Omit<FinanceRule, keyof BaseEntity> & { id: string };
+
+export const feeRuleId = (clientId: string): string => `hon__${clientId}`;
+
+/** O que muda no honorário de um cliente; o que não vem fica como está. */
+export interface FeeChange {
+  clientId: string;
+  /** Zero = sem honorário daí em diante. */
+  amount?: number;
+  day?: number;
+  /** Mês (1 a 12) em que vence também o 13º; null = não cobra. */
+  thirteenth?: number | null;
+}
+
+/** O reajuste muda a carteira inteira de uma vez. */
+export const MAX_FEE_CHANGES = MAX_OFFICE_CLIENTS;
+/** A mudança pode valer desde o mês passado (o honorário que ficou para trás) até um ano à frente. */
+export const feeMonths = (today: string): string[] => Array.from({ length: 14 }, (_, i) => addMonths(monthOf(today), i - 1));
+
+const isMonthNumber = (v: number, max: number) => Number.isInteger(v) && v >= 1 && v <= max;
+
+export function feeProblem(c: FeeChange): string | null {
+  if (c.amount !== undefined && c.amount !== 0) {
+    const problem = amountProblem(c.amount);
+    if (problem) return problem;
+  }
+  if (c.day !== undefined && !isMonthNumber(c.day, 31)) return "O dia do vencimento vai de 1 a 31.";
+  if (c.thirteenth !== undefined && c.thirteenth !== null && !isMonthNumber(c.thirteenth, 12)) return "Escolha o mês do 13º honorário.";
+  return null;
+}
+
+/** O honorário depois da mudança, que vale a partir de um mês (aaaa-mm). null = não há o que gravar. */
+export function applyFee(current: FinanceRule | undefined, change: FeeChange, from: string, base: { officeId: string; feeDay: number }): FinanceRuleData | null {
+  const start = `${from}-01`;
+  const now = termAt(current?.terms ?? [], lastDayOf(from));
+  const term: RuleTerm = { from: start, amount: change.amount ?? now?.amount ?? 0, day: change.day ?? now?.day ?? base.feeDay };
+  if (!current && !term.amount) return null;
+  const terms = change.amount === undefined && change.day === undefined ? (current?.terms ?? []) : withTerm(current?.terms ?? [], term);
+  return {
+    id: feeRuleId(change.clientId),
+    officeId: base.officeId,
+    kind: "receber",
+    description: "Honorários",
+    category: "honorarios",
+    clientId: change.clientId,
+    method: current?.method,
+    frequency: "mensal",
+    start: current && current.start < start ? current.start : start,
+    terms,
+    fee: true,
+    thirteenth: change.thirteenth === undefined ? current?.thirteenth : (change.thirteenth ?? undefined),
+  };
+}
+
+/** Nada muda de um para o outro. Campo a campo: o banco não guarda a ordem deles. */
+export const sameFee = (a: Pick<FinanceRule, "start" | "terms" | "thirteenth">, b: Pick<FinanceRule, "start" | "terms" | "thirteenth">): boolean =>
+  a.start === b.start && a.thirteenth === b.thirteenth && a.terms.length === b.terms.length && a.terms.every((t, i) => t.from === b.terms[i].from && t.amount === b.terms[i].amount && t.day === b.terms[i].day);
+
+// ---------------------------------------------------------------------------
+// Reajuste
+// ---------------------------------------------------------------------------
+
+export const FEE_ROUNDINGS = ["centavo", "real", "cinco"] as const;
+export type FeeRounding = (typeof FEE_ROUNDINGS)[number];
+export const FEE_ROUNDING_LABELS: Record<FeeRounding, string> = { centavo: "Manter os centavos", real: "Arredondar para reais inteiros", cinco: "Arredondar de 5 em 5 reais" };
+const ROUND_TO: Record<FeeRounding, number> = { centavo: 1, real: 100, cinco: 500 };
+export const MIN_ADJUST = -50;
+export const MAX_ADJUST = 100;
+
+export function adjustedFee(amount: number, percent: number, rounding: FeeRounding): number {
+  const unit = ROUND_TO[rounding];
+  // Percentual com até 4 casas: a conta em inteiros não perde o meio centavo.
+  const raw = (Math.round(amount * 100) * (1_000_000 + Math.round(percent * 10_000))) / 1_000_000;
+  return Math.max(unit, Math.round(raw / unit) * unit) / 100;
+}
+
+/** Desde que mês vale o valor do mês dado; undefined = sem honorário nele. */
+export function feeSince(terms: readonly RuleTerm[], month: string): string | undefined {
+  const begun = terms.filter((t) => monthOf(t.from) <= month);
+  let i = begun.length - 1;
+  if (!begun[i]?.amount) return undefined;
+  while (i > 0 && begun[i - 1].amount === begun[i].amount) i--;
+  return monthOf(begun[i].from);
+}
+
+const monthIndex = (m: string) => Number(m.slice(0, 4)) * 12 + Number(m.slice(5, 7));
+/** Meses com o mesmo valor. */
+export const monthsUnchanged = (since: string | undefined, month: string): number => (since ? Math.max(0, monthIndex(month) - monthIndex(since)) : 0);
+/** Honorário sem reajuste há um ano ou mais. */
+export const STALE_FEE_MONTHS = 12;
+
+// ---------------------------------------------------------------------------
+// Tela
+// ---------------------------------------------------------------------------
+
+export interface FeeRow {
+  clientId: string;
+  name: string;
+  document: string;
+  phone?: string;
+  /** Valor e dia do mês da tela; zero = sem honorário. */
+  amount: number;
+  day: number;
+  /** Próxima mudança já marcada. */
+  next?: { from: string; amount: number; day: number };
+  thirteenth?: number;
+  /** Desde que mês vale o valor de hoje. */
+  since?: string;
+  /** Tudo o que o cliente deve e já passou do prazo, honorário ou não. */
+  late: { count: number; total: number };
+  charged?: FinanceEntry["charged"];
+}
+
+export function feeRows(
+  clients: readonly Pick<OfficeClient, "id" | "tradeName" | "document" | "phone" | "status">[],
+  rules: readonly FinanceRule[],
+  open: readonly Pick<FinanceEntry, "clientId" | "kind" | "amount" | "open" | "status" | "dueDate" | "charged">[],
+  { today, feeDay }: { today: string; feeDay: number },
+): FeeRow[] {
+  const month = monthOf(today);
+  const ruleOf = new Map(rules.filter((r) => r.fee).map((r) => [r.clientId, r]));
+  const debts = owedByClient(open, today);
+  return clients
+    .filter((c) => c.status === "ativo")
+    .map((c) => {
+      const rule = ruleOf.get(c.id);
+      const term = termAt(rule?.terms ?? [], lastDayOf(month));
+      const next = rule?.terms.find((t) => monthOf(t.from) > month);
+      const debt = debts.get(c.id);
+      return {
+        clientId: c.id,
+        name: c.tradeName,
+        document: c.document,
+        phone: c.phone,
+        amount: term?.amount ?? 0,
+        day: term?.day ?? next?.day ?? feeDay,
+        next: next ? { from: monthOf(next.from), amount: next.amount, day: next.day ?? feeDay } : undefined,
+        thirteenth: rule?.thirteenth,
+        since: feeSince(rule?.terms ?? [], month),
+        late: { count: debt?.count ?? 0, total: debt?.total ?? 0 },
+        charged: debt?.charged,
+      };
+    });
+}
+
+export const FEE_VIEWS = ["com", "sem", "atraso", "sem_reajuste"] as const;
+export type FeeView = (typeof FEE_VIEWS)[number];
+export const FEE_VIEW_LABELS: Record<FeeView, string> = { com: "Com honorário", sem: "Sem honorário", atraso: "Com atraso", sem_reajuste: "Sem reajuste há 1 ano" };
+
+export function inFeeView(row: FeeRow, view: FeeView, month: string): boolean {
+  if (view === "atraso") return row.late.count > 0;
+  if (view === "sem_reajuste") return monthsUnchanged(row.since, month) >= STALE_FEE_MONTHS && !row.next;
+  // O que já está marcado para começar conta como quem tem.
+  return (row.amount > 0 || Boolean(row.next?.amount)) === (view === "com");
+}
+
+export function filterFees(rows: readonly FeeRow[], f: { q?: string; view?: FeeView }, month: string): FeeRow[] {
+  const q = plain(f.q ?? "");
+  return rows.filter((r) => (!f.view || inFeeView(r, f.view, month)) && (!q || plain(r.name).includes(q) || plain(r.document).includes(q)));
+}
+
+export interface FeeTotals {
+  /** Soma dos honorários do mês. */
+  monthly: number;
+  clients: number;
+  average: number;
+  late: { clients: number; total: number };
+}
+export function feeTotals(rows: readonly FeeRow[]): FeeTotals {
+  const paying = rows.filter((r) => r.amount > 0);
+  const monthly = sumAmounts(paying.map((r) => r.amount));
+  const owing = rows.filter((r) => r.late.count);
+  return { monthly, clients: paying.length, average: paying.length ? Math.round((monthly * 100) / paying.length) / 100 : 0, late: { clients: owing.length, total: sumAmounts(owing.map((r) => r.late.total)) } };
+}
+
+export interface ClientDebt {
+  count: number;
+  total: number;
+  oldest: string;
+  /** A cobrança mais recente entre as contas em atraso. */
+  charged?: FinanceEntry["charged"];
+}
+/** O que cada cliente deve e já passou do prazo. */
+export function owedByClient(entries: Iterable<Pick<FinanceEntry, "clientId" | "kind" | "amount" | "open" | "status" | "dueDate" | "charged">>, today: string): Map<string, ClientDebt> {
+  const out = new Map<string, ClientDebt>();
+  for (const e of entries) {
+    if (!e.clientId || e.kind !== "receber" || !isLate(e, today)) continue;
+    const d = out.get(e.clientId);
+    if (!d) out.set(e.clientId, { count: 1, total: e.amount, oldest: e.dueDate, charged: e.charged });
+    else {
+      d.count++;
+      d.total = sumAmounts([d.total, e.amount]);
+      if (e.dueDate < d.oldest) d.oldest = e.dueDate;
+      if (e.charged && (!d.charged || e.charged.at > d.charged.at)) d.charged = e.charged;
+    }
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------------------
+// Planilha
+// ---------------------------------------------------------------------------
+
+type FeeColumn = "document" | "code" | "name" | "legalName" | "amount" | "day";
+/** Nomes de coluna aceitos, já sem acento e pontuação. */
+const HEADERS: Record<FeeColumn, readonly string[]> = {
+  document: ["cpfoucnpj", "cpfcnpj", "cnpjcpf", "cnpj", "cpf", "documento", "inscricaofederal"],
+  code: ["codigo", "cod", "codigodaempresa", "codigodocliente", "codempresa", "codigonosistemacontabil"],
+  name: ["nome", "nomefantasia", "fantasia", "cliente", "apelido", "nomedocliente"],
+  legalName: ["razaosocial", "razao", "empresa", "nomeempresarial", "nomedaempresa"],
+  amount: ["honorario", "honorarios", "valor", "valordohonorario", "valordoshonorarios", "valorhonorario", "valorhonorarios", "mensalidade", "valormensal", "valordamensalidade", "honorariomensal", "honorariosmensais"],
+  day: ["dia", "diadovencimento", "diavencimento", "diadevencimento", "vencimento", "venc"],
+};
+
+export interface FeeSheetRow {
+  line: number;
+  document?: string;
+  code?: string;
+  name?: string;
+  amount?: string;
+  day?: string;
+}
+
+/** Lê a tabela (o cabeçalho está entre as 15 primeiras linhas). null = não há uma coluna de valor e uma do cliente. */
+export function readFeeTable(table: readonly (readonly string[])[]): FeeSheetRow[] | null {
+  const columnOf = (header: string) => {
+    const h = plain(header);
+    return h ? (Object.keys(HEADERS) as FeeColumn[]).find((c) => HEADERS[c].includes(h)) : undefined;
+  };
+  const head = table.slice(0, 15).findIndex((r) => {
+    const found = r.map(columnOf);
+    return found.includes("amount") && found.some((c) => c === "document" || c === "code" || c === "name" || c === "legalName");
+  });
+  if (head < 0) return null;
+  const columns = new Map<FeeColumn, number>();
+  table[head].forEach((h, i) => {
+    const c = columnOf(h);
+    if (c && !columns.has(c)) columns.set(c, i);
+  });
+  return table.slice(head + 1).flatMap((r, i) => {
+    const cell = (c: FeeColumn) => (columns.has(c) ? (r[columns.get(c)!] ?? "").trim() || undefined : undefined);
+    const row = { line: head + i + 2, document: cell("document"), code: cell("code"), name: cell("name") ?? cell("legalName"), amount: cell("amount"), day: cell("day") };
+    // Linha de total no fim da planilha: valor sem cliente.
+    return row.document || row.code || row.name ? [row] : [];
+  });
+}
+
+export interface FeeMatch {
+  line: number;
+  /** Como o cliente está escrito na planilha. */
+  label: string;
+  clientId?: string;
+  amount?: number;
+  day?: number;
+  /** Por que a linha não entra. */
+  problem?: string;
+}
+
+/** Dia do vencimento: "10", "10/01/2027" ou "2027-01-10". */
+function dayOf(raw: string): number | null {
+  const day = isDayKey(raw.slice(0, 10)) ? Number(raw.slice(8, 10)) : Number(/^(\d{1,2})(?:\/\d{1,2}(?:\/\d{2,4})?)?$/.exec(raw)?.[1] ?? NaN);
+  return isMonthNumber(day, 31) ? day : null;
+}
+
+/** Acha o cliente de cada linha pelo documento, pelo código ou pelo nome, nesta ordem. */
+export function matchFees(rows: readonly FeeSheetRow[], clients: readonly Pick<OfficeClient, "id" | "document" | "externalCode" | "tradeName" | "legalName" | "status">[]): FeeMatch[] {
+  const active = clients.filter((c) => c.status === "ativo");
+  const only = (found: typeof active) => (found.length === 1 ? found[0] : undefined);
+  const seen = new Set<string>();
+  return rows.map((r) => {
+    const match: FeeMatch = { line: r.line, label: r.name ?? r.document ?? `Código ${r.code}` };
+    const document = normalizeDocument(r.document);
+    const byDocument = document ? active.find((c) => c.document === document) : undefined;
+    const byCode = r.code ? only(active.filter((c) => c.externalCode && plain(c.externalCode) === plain(r.code!))) : undefined;
+    const byName = r.name ? only(active.filter((c) => [c.tradeName, c.legalName].some((n) => n && plain(n) === plain(r.name!)))) : undefined;
+    // Documento preenchido manda: o nome parecido de outro cliente não serve.
+    const client = r.document ? byDocument : (byCode ?? byName);
+    if (!client) return { ...match, problem: r.document && !document ? "CPF ou CNPJ inválido." : "Não está em Meus clientes." };
+    if (seen.has(client.id)) return { ...match, clientId: client.id, problem: "Cliente repetido na planilha: vale a primeira linha." };
+    const amount = r.amount ? parseMoneyInput(r.amount) : NaN;
+    if (!r.amount) return { ...match, clientId: client.id, problem: "Sem valor." };
+    if (amount !== 0 && amountProblem(amount)) return { ...match, clientId: client.id, problem: `Valor “${r.amount}” não reconhecido.` };
+    const day = r.day ? dayOf(r.day) : undefined;
+    if (day === null) return { ...match, clientId: client.id, problem: `Dia “${r.day}” não reconhecido.` };
+    seen.add(client.id);
+    return { ...match, clientId: client.id, amount, day };
+  });
+}
+
+/** Modelo da planilha, já com os clientes do escritório: é só preencher o valor. */
+export function feeTemplateRows(rows: readonly Pick<FeeRow, "document" | "name" | "amount" | "day">[]): string[][] {
+  return [["CPF ou CNPJ", "Nome", "Honorário", "Dia do vencimento"], ...rows.map((r) => [r.document, r.name, r.amount ? r.amount.toFixed(2).replace(".", ",") : "", String(r.day)])];
+}
+
+export const isFeeMonth = (month: string, today: string): boolean => isMonthKey(month) && feeMonths(today).includes(month);

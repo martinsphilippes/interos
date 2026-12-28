@@ -7,10 +7,10 @@
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import type { ActionResult } from "@/domain/types";
-import { PARTNER_ROLES } from "@/domain/partners/types";
+import { PARTNER_EXTRAS, PARTNER_ROLES } from "@/domain/partners/types";
 import { failAction } from "../auth/errors";
 import { requirePortalPermission, type PartnerContext } from "../auth/partner-session";
-import { changePartnerMemberRole, endPartnerMembership, invitePartnerMember, resendPartnerInvite, type PartnerActor } from "../partners/service";
+import { changePartnerMemberRole, endPartnerMembership, invitePartnerMember, resendPartnerInvite, setPartnerMemberExtra, type PartnerActor } from "../partners/service";
 
 const TEAM_PATH = "/portal-contador/equipe";
 const officeOf = z.object({ officeId: z.string().trim().min(1).max(200) }).passthrough();
@@ -65,6 +65,20 @@ export async function changePortalMemberRoleAction(input: unknown): Promise<Acti
     return { ok: true, data: null };
   } catch (error) {
     return failAction(error, "Não foi possível mudar a função", "portal-contador");
+  }
+}
+
+/** Liberar o financeiro do escritório a um operador é do responsável: a Intercert não faz por ele. */
+export async function setPortalMemberExtraAction(input: unknown): Promise<ActionResult<null>> {
+  try {
+    const { officeId } = officeOf.parse(input);
+    const ctx = await requirePortalPermission("contador.equipe.editar", { officeId });
+    const data = memberSchema.extend({ extra: z.enum(PARTNER_EXTRAS), on: z.boolean() }).parse(input);
+    await setPartnerMemberExtra(ctx.office.id, data.partnerUserId, data.extra, data.on, actorOf(ctx));
+    revalidatePath(TEAM_PATH);
+    return { ok: true, data: null };
+  } catch (error) {
+    return failAction(error, "Não foi possível mudar o acesso", "portal-contador");
   }
 }
 

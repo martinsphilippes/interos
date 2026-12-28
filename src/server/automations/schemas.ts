@@ -86,6 +86,7 @@ export const SWEEP_KEYS = [
   "documentos_escritorios",
   "pedidos_app",
   "avisos_app",
+  "financeiro_escritorios",
 ] as const;
 export type SweepKey = (typeof SWEEP_KEYS)[number];
 
@@ -198,6 +199,11 @@ export const SWEEP_DEFINITIONS: Record<SweepKey, { label: string; description: s
     description: "Às 9h de dia útil, manda a cada cliente dos escritórios que usa o app uma mensagem só com o que falta mandar e o que vence, no celular ou, sem avisos ligados, por e-mail. Só quando há algo novo a lembrar. Tem horário próprio: não entra em “Executar varreduras agora”.",
     schedule: "diaria",
     ownTime: true,
+  },
+  financeiro_escritorios: {
+    label: "Financeiro dos escritórios (Portal do Contador)",
+    description: "Lança os honorários e as contas que se repetem até o fim do mês seguinte, sem repetir nem mudar o que alguém alterou, avisa no sino quem cuida do financeiro sobre o que vence e o que atrasou, e apaga os links de cobrança vencidos.",
+    schedule: "diaria",
   },
 };
 

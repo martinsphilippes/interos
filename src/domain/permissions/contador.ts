@@ -3,13 +3,17 @@
  *
  * Só o público parceiro enxerga este módulo: o resolvedor nega todo nó `contador.*` ao público interno e todo nó
  * interno ao parceiro (passo de público, src/server/auth/permissions.ts). As telas declaram o submódulo dono
- * (ativação comercial por escritório) e o item do menu do portal (`portalNav`). As regras usam só "all" e
- * `partnerRole` (funções fixas: responsável, operador, consulta); toda ação declara `mutation`.
+ * (ativação comercial por escritório) e o item do menu do portal (`portalNav`). As regras usam só "all", `partnerRole`
+ * (funções fixas: responsável, operador, consulta) e `partnerExtra` (o liberado a um operador); toda ação declara
+ * `mutation`.
  *
  * Páginas: `requirePortalScreen`. Server Actions: `requirePortalPermission`. Rotas de API: `requirePortalApiPermission`
  * (src/server/auth/partner-session.ts). Desenho em docs/portal-contador/03-especificacao.md.
  */
-import type { ModuleDef } from "./types";
+import type { AccessRule, ModuleDef } from "./types";
+
+/** O financeiro do escritório: o responsável e o operador a quem ele liberar. */
+const FINANCE = { any: [{ partnerRole: "responsavel" }, { partnerExtra: "financeiro" }] } as const satisfies AccessRule;
 
 export const CONTADOR = {
   key: "contador",
@@ -301,6 +305,67 @@ export const CONTADOR = {
       scope: null,
     },
     {
+      key: "contador.financeiro",
+      module: "contador",
+      label: "Financeiro",
+      description:
+        "Financeiro do escritório (seção 8.6): receitas, despesas e caixa do próprio escritório, os honorários de cada cliente, a cobrança com Pix e o resultado. Só o responsável e o operador a quem ele liberar, na Equipe. Não mostra comissão nem dado financeiro dos clientes.",
+      routes: ["/portal-contador/financeiro", "/portal-contador/financeiro/honorarios", "/portal-contador/financeiro/resultado", "/portal-contador/financeiro/ajustes"],
+      submodule: "financeiro-escritorio",
+      portalNav: { group: "escritorio", order: 2, icon: "Wallet" },
+      rule: FINANCE,
+      sections: [],
+      actions: [
+        {
+          key: "contador.financeiro.lancar",
+          label: "Lançar, alterar, dar baixa, cancelar e cobrar",
+          verb: "lancar",
+          rule: FINANCE,
+          mutation: true,
+          guards: [
+            "src/server/accountant-portal/finance-actions.ts#createEntryAction",
+            "src/server/accountant-portal/finance-actions.ts#changeEntriesAction",
+            "src/server/accountant-portal/finance-actions.ts#changeFollowingAction",
+            "src/server/accountant-portal/finance-actions.ts#chargeClientAction",
+          ],
+        },
+        {
+          key: "contador.financeiro.honorarios",
+          label: "Definir, reajustar e encerrar honorários, na tela ou por planilha",
+          verb: "honorarios",
+          rule: FINANCE,
+          mutation: true,
+          guards: ["src/server/accountant-portal/finance-actions.ts#saveFeesAction", "src/server/accountant-portal/finance-actions.ts#readFeesFileAction"],
+        },
+        {
+          key: "contador.financeiro.ajustar",
+          label: "Acertar o saldo do caixa e mudar os ajustes",
+          verb: "ajustar",
+          rule: FINANCE,
+          mutation: true,
+          guards: ["src/server/accountant-portal/finance-actions.ts#setBalanceAction", "src/server/accountant-portal/finance-actions.ts#savePreferencesAction"],
+        },
+        {
+          key: "contador.financeiro.pix",
+          label: "Cadastrar, mudar e retirar a chave Pix que recebe dos clientes",
+          verb: "pix",
+          // É para onde vai o dinheiro: não se libera a mais ninguém.
+          rule: { partnerRole: "responsavel" },
+          mutation: true,
+          guards: ["src/server/accountant-portal/finance-actions.ts#savePixAction"],
+        },
+        {
+          key: "contador.financeiro.exportar",
+          label: "Baixar os lançamentos em planilha",
+          verb: "exportar",
+          rule: FINANCE,
+          mutation: false,
+          guards: ["src/app/api/portal-contador/financeiro/route.ts#GET"],
+        },
+      ],
+      scope: null,
+    },
+    {
       key: "contador.clientes",
       module: "contador",
       label: "Clientes",
@@ -308,7 +373,7 @@ export const CONTADOR = {
         "Carteira do escritório: os clientes com vínculo ativo, cada um só nas categorias autorizadas, com quem autorizou e quando; o escritório cadastra cliente (fica aguardando a Intercert) e pede correção de cadastro.",
       routes: ["/portal-contador/clientes", "/portal-contador/clientes/[id]"],
       submodule: "carteira",
-      portalNav: { group: "escritorio", order: 3, icon: "Briefcase", label: "Carteira Intercert" },
+      portalNav: { group: "escritorio", order: 4, icon: "Briefcase", label: "Carteira Intercert" },
       rule: "all",
       sections: [],
       actions: [
@@ -341,7 +406,7 @@ export const CONTADOR = {
         "Licenças dos clientes da carteira (categoria licenças): os produtos contratados no Interos, por sistema (produto do catálogo), ativas, a vencer (janela do escritório, padrão 30 dias), vencidas e suspensas, pela vigência do contrato (D-L1). Sem valores.",
       routes: ["/portal-contador/licencas"],
       submodule: "licencas",
-      portalNav: { group: "escritorio", order: 4, icon: "KeyRound" },
+      portalNav: { group: "escritorio", order: 5, icon: "KeyRound" },
       rule: "all",
       sections: [],
       actions: [],
@@ -355,7 +420,7 @@ export const CONTADOR = {
         "Comissões do escritório inteiro pelas indicações que viraram venda (D4): previstas, a receber e pagas, com cliente, sistema, parcela, competência, valor e datas. Sem base de cálculo, regra, contrato ou vendedor. Responsável e operador; consulta não vê valores do escritório.",
       routes: ["/portal-contador/comissoes"],
       submodule: "comissoes",
-      portalNav: { group: "escritorio", order: 5, icon: "HandCoins" },
+      portalNav: { group: "escritorio", order: 6, icon: "HandCoins" },
       rule: { partnerRole: ["responsavel", "operador"] },
       sections: [],
       actions: [],
@@ -369,7 +434,7 @@ export const CONTADOR = {
         "Avisos da pessoa no escritório ativo (D-A5): licença a vencer, pedido aprovado ou recusado, comissão liberada, paga ou estornada e certificado emitido, cancelado ou a vencer (30, 15 e 7 dias) — cada um só para quem pode ver o assunto. Também no sino do cabeçalho.",
       routes: ["/portal-contador/avisos"],
       submodule: "escritorio",
-      portalNav: { group: "escritorio", order: 6, icon: "Bell" },
+      portalNav: { group: "escritorio", order: 7, icon: "Bell" },
       rule: "all",
       sections: [],
       actions: [
@@ -416,7 +481,7 @@ export const CONTADOR = {
         "Venda de pacotes do ERP Intercert pelo escritório (seção 7.9; D9): os contratos que o escritório vendeu, com a situação (em preparação, aguardando a assinatura do cliente, aguardando o pagamento, em implantação, cancelado) e o valor; vender um pacote à venda para um cliente da carteira ou novo, com desconto até o máximo do pacote. Fora do funil do comercial; comissão do escritório.",
       routes: ["/portal-contador/vendas"],
       submodule: "vendas",
-      portalNav: { group: "escritorio", order: 7, icon: "ShoppingCart" },
+      portalNav: { group: "escritorio", order: 8, icon: "ShoppingCart" },
       rule: "all",
       sections: [],
       actions: [
@@ -436,10 +501,10 @@ export const CONTADOR = {
       module: "contador",
       label: "Equipe",
       description:
-        "Pessoas com acesso ao escritório, com função e situação. O responsável convida os demais logins, muda a função, reenvia o convite e desliga (decisão D-A1); operador e consulta só veem a lista.",
+        "Pessoas com acesso ao escritório, com função e situação. O responsável convida os demais logins, muda a função, libera o financeiro a um operador, reenvia o convite e desliga (decisão D-A1); operador e consulta só veem a lista.",
       routes: ["/portal-contador/equipe"],
       submodule: "escritorio",
-      portalNav: { group: "escritorio", order: 2, icon: "Users" },
+      portalNav: { group: "escritorio", order: 3, icon: "Users" },
       rule: "all",
       sections: [],
       actions: [
@@ -453,11 +518,11 @@ export const CONTADOR = {
         },
         {
           key: "contador.equipe.editar",
-          label: "Mudar a função de uma pessoa do escritório",
+          label: "Mudar a função de uma pessoa do escritório e liberar o financeiro a um operador",
           verb: "editar",
           rule: { partnerRole: "responsavel" },
           mutation: true,
-          guards: ["src/server/accountant-portal/team-actions.ts#changePortalMemberRoleAction"],
+          guards: ["src/server/accountant-portal/team-actions.ts#changePortalMemberRoleAction", "src/server/accountant-portal/team-actions.ts#setPortalMemberExtraAction"],
         },
         {
           key: "contador.equipe.desligar",

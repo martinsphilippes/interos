@@ -44,7 +44,7 @@ import {
   type ActionDef,
   type PortalPermissionKey,
 } from "@/domain/permissions";
-import type { PartnerRole } from "@/domain/partners/types";
+import type { PartnerExtra, PartnerRole } from "@/domain/partners/types";
 import { DEPARTMENT_KEYS, type DepartmentKey, type RoleKey } from "@/domain/constants";
 import { compileRoute, findRoute, hrefTab, sortRoutes, type RoutePattern } from "@/domain/permissions/href";
 
@@ -70,8 +70,8 @@ export interface ResolveOptions {
    * `contador`; o interno nunca o enxerga (origem "publico").
    */
   audience?: "interno" | "parceiro";
-  /** Só público parceiro: função no escritório ativo e submódulos que valem para ele (já com as dependências). */
-  partner?: { role: PartnerRole; submodules: readonly string[] };
+  /** Só público parceiro: função no escritório ativo, o liberado à pessoa e os submódulos que valem (já com as dependências). */
+  partner?: { role: PartnerRole; extras?: readonly PartnerExtra[]; submodules: readonly string[] };
 }
 
 export interface PermissionSubjectInput {
@@ -214,7 +214,7 @@ export function resolvePermissions(user: PermissionSubjectInput, options: Resolv
   const audience: "interno" | "parceiro" = options.audience === "parceiro" ? "parceiro" : "interno";
   const partnerRole = audience === "parceiro" ? options.partner?.role : undefined;
   const enabledSubmodules = new Set(audience === "parceiro" ? (options.partner?.submodules ?? []) : []);
-  const subject = { ...deriveSubject({ id: user.id, role: user.role, departmentId: asDepartment(user.departmentId), managedDepartments: user.managedDepartments }), audience, partnerRole };
+  const subject = { ...deriveSubject({ id: user.id, role: user.role, departmentId: asDepartment(user.departmentId), managedDepartments: user.managedDepartments }), audience, partnerRole, partnerExtras: audience === "parceiro" ? options.partner?.extras : undefined };
   const active = normalizeActiveModules(options.organization?.activeModules);
   // Portal do Contador: funções fixas (decisão D-A2) — perfil e exceção de papel interno não se aplicam ao parceiro.
   const exception = sanitizeAdjustments(audience === "parceiro" ? null : options.userOverride);
@@ -349,10 +349,11 @@ function isMutation(key: string): boolean {
 /**
  * Permissões efetivas de uma pessoa do Portal do Contador no escritório ativo (puro). O papel interno passado ao
  * núcleo não importa: o passo de público nega todo nó interno antes de qualquer regra, e as regras do portal só usam
- * "all" e `partnerRole` (garantido pelo teste de integridade do catálogo). "colaborador" é o papel de menor alcance.
+ * "all", `partnerRole` e `partnerExtra` (garantido pelo teste de integridade do catálogo). "colaborador" é o papel de
+ * menor alcance. `extras`: o que o responsável liberou à pessoa (`PartnerMembership.extras`).
  */
-export function resolvePartnerPermissions(input: { id?: string; role: PartnerRole; submodules: Iterable<string> }): EffectivePermissions {
-  return resolvePermissions({ id: input.id, role: "colaborador" }, { audience: "parceiro", partner: { role: input.role, submodules: [...input.submodules] } });
+export function resolvePartnerPermissions(input: { id?: string; role: PartnerRole; extras?: readonly PartnerExtra[]; submodules: Iterable<string> }): EffectivePermissions {
+  return resolvePermissions({ id: input.id, role: "colaborador" }, { audience: "parceiro", partner: { role: input.role, extras: input.extras, submodules: [...input.submodules] } });
 }
 
 /** Permissão do Portal do Contador: lê só as permissões anexadas (nunca cai na matriz padrão de um papel interno). */

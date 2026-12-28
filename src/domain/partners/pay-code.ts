@@ -67,7 +67,7 @@ function arrecadacao(line: string): PayCode | null {
 }
 
 /** CRC-16/CCITT-FALSE, o do BR Code. */
-function crc16(text: string): string {
+export function crc16(text: string): string {
   let crc = 0xffff;
   for (const byte of new TextEncoder().encode(text)) {
     crc ^= byte << 8;

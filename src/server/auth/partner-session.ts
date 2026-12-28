@@ -110,7 +110,7 @@ export const getCurrentPartner = cache(async (): Promise<PartnerContext | null> 
   if (!membership || membership.status !== "ativo" || membership.officeId !== session.oid || membership.partnerUserId !== session.uid) return null;
   if (!office || office.status !== "ativo") return null;
   const submodules = effectiveSubmodules(office.submodules);
-  const permissions = resolvePartnerPermissions({ id: user.id, role: membership.role, submodules });
+  const permissions = resolvePartnerPermissions({ id: user.id, role: membership.role, extras: membership.extras, submodules });
   return { user, office, membership, role: membership.role, submodules, permissions, via: session.via, issuedAtMs: session.iatMs, remember: session.rem !== false };
 });
 

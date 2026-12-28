@@ -3,7 +3,7 @@
  * Módulo puro (sem imports de servidor): usado pelo servidor, pelos testes e, no futuro, pela UI de perfis.
  */
 import type { DepartmentKey, RoleKey } from "../constants";
-import type { PartnerRole } from "../partners/types";
+import type { PartnerExtra, PartnerRole } from "../partners/types";
 import type { PortalNavGroup, PortalSubmoduleKey } from "../partners/submodules";
 
 /** Módulos do sistema (as mesmas chaves de MODULE_ACCESS). */
@@ -31,7 +31,8 @@ export type ScopeKind = (typeof SCOPE_KINDS)[number];
  * - managerOf: isManager ∧ (papel ou departamento = d) — a semântica de isFinanceManager, NÃO departments.managerId;
  * - can: a permissão EFETIVA de outra chave (acompanha ajustes de perfil; o grafo de `can` é acíclico).
  * - partnerRole: função da pessoa no escritório parceiro (só nas telas do Portal do Contador; o público interno nunca
- *   passa, e as regras internas nunca valem para o parceiro).
+ *   passa, e as regras internas nunca valem para o parceiro);
+ * - partnerExtra: o que o responsável do escritório liberou a este operador.
  */
 export type AccessRule =
   | "all"
@@ -43,7 +44,8 @@ export type AccessRule =
   | { readonly director: true }
   | { readonly managerOf: DepartmentKey }
   | { readonly can: string }
-  | { readonly partnerRole: PartnerRole | readonly PartnerRole[] };
+  | { readonly partnerRole: PartnerRole | readonly PartnerRole[] }
+  | { readonly partnerExtra: PartnerExtra };
 
 /** Parâmetros de "equipe"/"departamento" de uma tela (A23: cada tela mantém a semântica atual do seu módulo). */
 export interface TeamVariant {

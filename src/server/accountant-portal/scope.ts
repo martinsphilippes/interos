@@ -57,7 +57,10 @@ export type OfficeOwnedCollection =
   | typeof COLLECTIONS.partnerAppPeople
   | typeof COLLECTIONS.partnerAppAsks
   | typeof COLLECTIONS.partnerAppAskRules
-  | typeof COLLECTIONS.partnerAppTickets;
+  | typeof COLLECTIONS.partnerAppTickets
+  | typeof COLLECTIONS.partnerFinanceSettings
+  | typeof COLLECTIONS.partnerFinanceRules
+  | typeof COLLECTIONS.partnerFinanceEntries;
 
 type OfficeOwned = BaseEntity & { officeId: string };
 type Where = NonNullable<ListOptions["where"]>;

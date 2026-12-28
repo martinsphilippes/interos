@@ -20,13 +20,18 @@ export const PARTNER_ROLE_LABELS: Record<PartnerRole, string> = {
 
 export const PARTNER_ROLE_DESCRIPTIONS: Record<PartnerRole, string> = {
   responsavel: "Tudo o que o escritório contratou, inclusive convidar e desligar pessoas.",
-  operador: "O dia a dia: clientes, vendas, renovações e exportações. Não gere a equipe nem o financeiro do escritório.",
+  operador: "O dia a dia: clientes, vendas, renovações e exportações. Não gere a equipe; vê o financeiro do escritório só se o responsável liberar.",
   consulta: "Só consulta: não cadastra, não vende, não altera nada.",
 };
 
 export function isPartnerRole(value: unknown): value is PartnerRole {
   return typeof value === "string" && (PARTNER_ROLES as readonly string[]).includes(value);
 }
+
+/** O que o responsável pode liberar a um operador além da função. */
+export const PARTNER_EXTRAS = ["financeiro"] as const;
+export type PartnerExtra = (typeof PARTNER_EXTRAS)[number];
+export const PARTNER_EXTRA_LABELS: Record<PartnerExtra, string> = { financeiro: "Financeiro do escritório" };
 
 /** Situação do escritório: só "ativo" dá acesso ao portal. */
 export const PARTNER_OFFICE_STATUSES = ["implantacao", "ativo", "suspenso", "encerrado"] as const;
@@ -160,6 +165,8 @@ export interface PartnerMembership extends BaseEntity {
   officeId: string;
   partnerUserId: string;
   role: PartnerRole;
+  /** Liberado a esta pessoa além da função. Só vale enquanto é operador: mudar a função ou convidar de novo limpa. */
+  extras?: PartnerExtra[];
   status: PartnerMembershipStatus;
   invitedAt: string;
   invitedBy: string;
@@ -322,6 +329,8 @@ export const PARTNER_NOTICE_KINDS = [
   "tarefas_do_dia",
   "app_documento",
   "app_solicitacao",
+  "financeiro_do_dia",
+  "pix_alterado",
 ] as const;
 export type PartnerNoticeKind = (typeof PARTNER_NOTICE_KINDS)[number];
 

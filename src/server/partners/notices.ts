@@ -1,8 +1,8 @@
 import "server-only";
 /**
  * Avisos do Portal do Contador (docs/portal-contador/03-especificacao.md, seção 7.5; decisão D-A5): o aviso vai para
- * cada pessoa do escritório que pode ver o assunto (vínculo ativo; a chave da tela que trata o assunto, pela função e
- * pelos submódulos do escritório) e para o escritório, por e-mail ao endereço do cadastro.
+ * cada pessoa do escritório que pode ver o assunto (vínculo ativo; a chave da tela que trata o assunto, pela função, pelo
+ * que foi liberado à pessoa e pelos submódulos do escritório) e para o escritório, por e-mail ao endereço do cadastro.
  *
  * Idempotente por evento: o aviso tem id determinístico por evento e pessoa (createIfAbsent) e o e-mail, por evento
  * (`sendOrRecord` com id) — repetir o evento, o handler ou a varredura não duplica nada. Escritório que não está ativo
@@ -50,7 +50,7 @@ export async function noticeRecipients(office: PartnerOffice, kind: PartnerNotic
   const members = await list<PartnerMembership>(COLLECTIONS.partnerMemberships, { where: [["officeId", "==", office.id], ["status", "==", "ativo"]] });
   const submodules = effectiveSubmodules(office.submodules);
   const key = NOTICE_REQUIRED_KEY[kind] as PermissionKey;
-  return members.filter((m) => m.officeId === office.id && m.status === "ativo" && resolvePartnerPermissions({ role: m.role, submodules }).has(key));
+  return members.filter((m) => m.officeId === office.id && m.status === "ativo" && resolvePartnerPermissions({ role: m.role, extras: m.extras, submodules }).has(key));
 }
 
 /** Avisa o escritório: um aviso por pessoa que pode ver o assunto e, havendo, um e-mail ao endereço do escritório. */

@@ -652,6 +652,20 @@ async function avisosApp(now: Date, ctx?: SweepContext): Promise<SweepOutcome> {
   };
 }
 
+// ---------------------------------------------------------------------------
+// Portal do Contador: financeiro do escritório (seção 8.6)
+// ---------------------------------------------------------------------------
+
+async function financeiroEscritorios(now: Date, ctx?: SweepContext): Promise<SweepOutcome> {
+  const [{ sweepOfficeFinance }, { sweepChargeLinks }] = await Promise.all([import("@/server/partners/finance"), import("@/server/partners/finance-charges")]);
+  const r = await sweepOfficeFinance(now, { deadline: officeDeadline(ctx) });
+  const links = await sweepChargeLinks(now);
+  return {
+    summary: `${r.offices} escritório(s) · ${r.created} lançamento(s) criado(s) · ${r.updated} atualizado(s) · ${r.removed} retirado(s) · ${r.notices} aviso(s) · ${links} link(s) vencido(s)${r.failed ? ` · ${r.failed} com falha` : ""}${r.pending ? ` · ${r.pending} para a próxima rodada` : ""}`,
+    data: { ...r, links },
+  };
+}
+
 export const SWEEPS: Record<SweepKey, SweepFn> = {
   sla_alerts: slaAlerts,
   followup_vendas: followupVendas,
@@ -681,6 +695,7 @@ export const SWEEPS: Record<SweepKey, SweepFn> = {
   documentos_escritorios: documentosEscritorios,
   pedidos_app: pedidosApp,
   avisos_app: avisosApp,
+  financeiro_escritorios: financeiroEscritorios,
 };
 
 /** Campos antigos (dos módulos) que também contam como "última execução" da varredura. */
