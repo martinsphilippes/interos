@@ -4,7 +4,7 @@
  */
 import { clip } from "../../lib/text";
 import { safeFolderName } from "../stored-files";
-import { XML_TAXES } from "./fiscal-xml";
+import { XML_TAXES } from "./fiscal-keys";
 import { formatAnyDocument, type OfficeClient } from "./office-clients";
 import { cancelledOn, eventFileId, linksOf, xmlMonthId, type XmlContent, type XmlMonth, type XmlNote, type XmlSide, type XmlState } from "./office-xml";
 import type { XmlMove } from "./xml-import";

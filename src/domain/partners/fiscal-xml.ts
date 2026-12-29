@@ -7,17 +7,8 @@
  */
 import { SaxesParser } from "saxes";
 import { isDayKey } from "./bank-calendar";
+import { MODEL_KINDS, keyInfo, serieOf, serviceNoteId, type XmlKind, type XmlPurpose, type XmlTax } from "./fiscal-keys";
 import { clip } from "../../lib/text";
-import { isValidCnpjAny, isValidCpf } from "../documents";
-
-export const XML_KINDS = ["nfe", "nfce", "nfse", "cte", "nf3e", "nfcom", "nfag", "nfgas", "inutilizacao"] as const;
-export type XmlKind = (typeof XML_KINDS)[number];
-
-export const XML_TAXES = ["icms", "st", "ipi", "pis", "cofins", "iss", "ibs", "cbs", "is", "issRet", "irrf", "csll", "inss", "pisRet", "cofinsRet"] as const;
-export type XmlTax = (typeof XML_TAXES)[number];
-
-export const XML_PURPOSES = ["complementar", "ajuste", "devolucao", "credito", "debito", "substituicao"] as const;
-export type XmlPurpose = (typeof XML_PURPOSES)[number];
 
 export type XmlStatus = "autorizada" | "cancelada" | "denegada" | "sem-autorizacao";
 
@@ -294,8 +285,6 @@ const wholeNumber = (raw: string | undefined): number => {
   const n = Number((raw ?? "").replace(/\D/g, "").slice(-15));
   return Number.isSafeInteger(n) ? n : 0;
 };
-/** Só letras e números: entra na identidade da série. */
-const serieOf = (raw: string | undefined): string => (raw ?? "").replace(/[^0-9A-Za-z]/g, "").replace(/^0+(?=.)/, "").slice(0, 10) || "0";
 
 /** Documentos distintos, sem quem já aparece como emitente ou destinatário. */
 function othersOf(parties: readonly (XmlParty | undefined)[], main: readonly (XmlParty | undefined)[]): XmlParty[] {
@@ -306,84 +295,6 @@ function othersOf(parties: readonly (XmlParty | undefined)[], main: readonly (Xm
     return [p];
   });
 }
-
-// ---------------------------------------------------------------------------
-// Chaves de acesso
-// ---------------------------------------------------------------------------
-
-/** Dígito da chave: módulo 11 da direita para a esquerda, pesos de 2 a 9; a letra do CNPJ novo vale o código dela menos 48. */
-export function accessKeyDigit(body: string): string {
-  let sum = 0;
-  for (let i = 0; i < body.length; i++) sum += (body.charCodeAt(body.length - 1 - i) - 48) * ((i % 8) + 2);
-  const rest = sum % 11;
-  return String(rest < 2 ? 0 : 11 - rest);
-}
-
-const MODEL_KINDS: Record<string, XmlKind> = { "55": "nfe", "65": "nfce", "57": "cte", "67": "cte", "66": "nf3e", "62": "nfcom", "75": "nfag", "76": "nfgas" };
-
-export interface KeyInfo {
-  kind: XmlKind;
-  /** Identidade da nota no escritório. */
-  id: string;
-  key: string;
-  model?: string;
-  serie?: string;
-  number: number;
-  month: string;
-  issuer: string;
-}
-
-/** Documento escrito em 14 posições: CPF vem com zeros à esquerda. */
-const docOfKey = (raw: string): string => (raw.startsWith("000") && isValidCpf(raw.slice(3)) && !isValidCnpjAny(raw) ? raw.slice(3) : raw);
-
-/** O que a chave de acesso já diz (44 posições; 50 na nota de serviço nacional). null = não é uma chave de documento lido aqui. */
-export function keyInfo(raw: string): KeyInfo | null {
-  const key = raw.toUpperCase().replace(/[^0-9A-Z]/g, "");
-  if (/^\d{6}[0-9A-Z]{12}\d{26}$/.test(key)) {
-    const kind = MODEL_KINDS[key.slice(20, 22)];
-    const month = `20${key.slice(2, 4)}-${key.slice(4, 6)}`;
-    if (!kind || !isDayKey(`${month}-01`)) return null;
-    // Com letra no CNPJ, o dígito não recusa a chave: a regra é nova e errar aqui deixaria a nota de fora.
-    if (/^\d+$/.test(key) && accessKeyDigit(key.slice(0, 43)) !== key[43]) return null;
-    return { kind, id: key, key, model: key.slice(20, 22), serie: serieOf(key.slice(22, 25)), number: Number(key.slice(25, 34)), month, issuer: docOfKey(key.slice(6, 20)) };
-  }
-  if (/^\d{9}[0-9A-Z]{12}\d{29}$/.test(key)) {
-    const aamm = key.slice(36, 40);
-    if (!isDayKey(`20${aamm.slice(0, 2)}-${aamm.slice(2)}-01`)) return null;
-    const issuer = docOfKey(key.slice(9, 23));
-    const number = Number(key.slice(23, 36));
-    return { kind: "nfse", id: serviceNoteId(issuer, number, aamm), key, number, month: `20${aamm.slice(0, 2)}-${aamm.slice(2)}`, issuer };
-  }
-  return null;
-}
-
-/** Onde a nota desta chave pode estar: na identidade dela ou, se outra nota já a ocupa, na própria chave. */
-export const keyDocIds = ({ id, key }: Pick<KeyInfo, "id" | "key">): string[] => [...new Set([id, key])];
-
-const KEY_GROUPS = 11;
-
-/**
- * Chaves de acesso num texto colado (relação da Sefaz, coluna de planilha, livro fiscal), sem repetir: inteiras, com a
- * pontuação do CNPJ ou em grupos de 4, como no DANFE.
- */
-export function keysIn(text: string): KeyInfo[] {
-  const found = new Map<string, KeyInfo>();
-  const add = (raw: string): boolean => {
-    const info = keyInfo(raw.replace(/^(NF3e|NFCom|NFSe?|NFe|CTe)(?=\d)/i, ""));
-    if (info) found.set(info.key, info);
-    return info !== null;
-  };
-  const words = text.split(/[\s;,|"']+/).filter(Boolean);
-  for (let i = 0; i < words.length; i++) {
-    if (add(words[i])) continue;
-    const group = words.slice(i, i + KEY_GROUPS);
-    if (group.length === KEY_GROUPS && group.every((word) => word.length === 4) && add(group.join(""))) i += KEY_GROUPS - 1;
-  }
-  return [...found.values()];
-}
-
-/** A mesma nota sai no formato da prefeitura e no nacional: prestador, número e mês dizem que é uma só. */
-const serviceNoteId = (issuer: string, number: number, aamm: string) => `nfse-${issuer}-${number}-${aamm}`;
 
 // ---------------------------------------------------------------------------
 // Notas da Sefaz: NF-e, NFC-e, CT-e e contas de consumo

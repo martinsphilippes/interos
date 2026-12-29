@@ -7,7 +7,8 @@
  */
 import type { BaseEntity } from "../types";
 import { clip } from "../../lib/text";
-import { XML_KINDS, keyInfo, type XmlDoc, type XmlEventDoc, type XmlKind, type XmlNoteDoc, type XmlParty, type XmlPurpose, type XmlStatus, type XmlTax, type XmlVoidDoc } from "./fiscal-xml";
+import { XML_KINDS, keyInfo, type XmlKind, type XmlPurpose, type XmlTax } from "./fiscal-keys";
+import type { XmlDoc, XmlEventDoc, XmlNoteDoc, XmlParty, XmlStatus, XmlVoidDoc } from "./fiscal-xml";
 import { wordsOf } from "./office-drive";
 import { addNumbers, isSharedSerie, joinRanges, formatRanges, parseRanges, seriesStatus, setNumbers, withoutRanges, type XmlSeries } from "./xml-series";
 

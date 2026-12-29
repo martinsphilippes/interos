@@ -333,7 +333,7 @@ export async function undoImport(officeId: string, moveId: string, actor: Partne
     }),
   );
   if (turn.done) await auditXml(officeId, actor, `Escritório desfez uma importação do XMLInter (${count(total, "nota", "notas")})`, { action: "desfazer", notes: total });
-  return { done: turn.done, notes: total };
+  return turn;
 }
 
 // ---------------------------------------------------------------------------

@@ -1,13 +1,11 @@
 /** Leitor de XML fiscal do XMLInter (src/domain/partners/fiscal-xml.ts). Puro, com notas inventadas. */
 import { describe, expect, it } from "vitest";
+import { accessKeyDigit, keyInfo, keysIn } from "../../src/domain/partners/fiscal-keys";
 import {
   XmlProblem,
-  accessKeyDigit,
   centsOf,
   dayOf,
   decodeXml,
-  keyInfo,
-  keysIn,
   readFiscalXml,
   readXmlDetails,
   type XmlEventDoc,

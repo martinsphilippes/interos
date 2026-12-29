@@ -2,7 +2,7 @@
  * Notas fiscais inventadas, para a demonstração e para os testes do XMLInter. Têm a forma das de verdade (chave com o dígito
  * certo, assinatura e autorização de enfeite), mas nenhum valor fiscal.
  */
-import { accessKeyDigit } from "../../src/domain/partners/fiscal-xml";
+import { accessKeyDigit } from "../../src/domain/partners/fiscal-keys";
 
 export interface SampleParty {
   doc: string;

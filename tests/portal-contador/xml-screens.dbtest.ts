@@ -1,12 +1,14 @@
 /**
- * XMLInter no banco (seção 8.8), pelas portas de entrada: as leituras das telas, as ações e as rotas. O que cada visão diz
- * bate com as outras; quem só consulta não muda nada; o que é de outro escritório não existe.
+ * XMLInter no banco (seção 8.8), pelas portas de entrada: as telas e as suas leituras, as ações e as rotas. O que cada
+ * visão diz bate com as outras; quem só consulta não muda nada; o que é de outro escritório não existe.
  */
 import { deflateRawSync } from "node:zlib";
 import ExcelJS from "exceljs";
+import { renderToStaticMarkup } from "react-dom/server";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 const jar = new Map<string, string>();
+let address = new URLSearchParams();
 const background: Promise<unknown>[] = [];
 vi.mock("next/headers", () => ({ cookies: vi.fn(async () => ({ get: (name: string) => (jar.has(name) ? { value: jar.get(name)! } : undefined), set: () => undefined })) }));
 vi.mock("next/navigation", () => ({
@@ -14,20 +16,25 @@ vi.mock("next/navigation", () => ({
     throw new Error(`REDIRECT ${url}`);
   },
   unstable_rethrow: () => undefined,
+  useRouter: () => ({ refresh: () => undefined, replace: () => undefined, push: () => undefined }),
+  usePathname: () => "/portal-contador/xml",
+  useSearchParams: () => address,
 }));
 vi.mock("next/cache", () => ({ revalidatePath: () => undefined }));
 vi.mock("next/server", async (original) => ({ ...(await original<typeof import("next/server")>()), after: (run: () => Promise<unknown>) => void background.push(run()) }));
 
+import HomeScreen from "@/app/(contador)/portal-contador/page";
+import XmlScreen from "@/app/(contador)/portal-contador/xml/page";
 import { POST } from "@/app/api/portal-contador/xml/route";
 import { GET as NOTE } from "@/app/api/portal-contador/xml/[nota]/route";
 import { GET as EXPORT } from "@/app/api/portal-contador/xml/exportar/[id]/route";
 import { GET as SHEET } from "@/app/api/portal-contador/xml/planilha/route";
 import { COLLECTIONS, type ActionResult } from "@/domain/types";
 import { xmlNoteId, type XmlNote } from "@/domain/partners/office-xml";
-import type { PartnerRole } from "@/domain/partners/types";
+import type { PartnerOffice, PartnerRole } from "@/domain/partners/types";
 import { packXmls, type XmlImport } from "@/domain/partners/xml-import";
 import { readZip } from "@/lib/zip-read";
-import { create, getById, list, update } from "@/server/db";
+import { create, getById, list, remove, update } from "@/server/db";
 import { docdb } from "@/server/docdb";
 import { importOfficeClientsAction, saveOfficeClientAction } from "@/server/accountant-portal/office-client-actions";
 import { getXmlHome, getXmlMonth, getXmlMoves, getXmlNotes, getXmlNumbers, getXmlOrphans, getXmlSummary, xmlListQuery, type XmlExportRow, type XmlImportRow } from "@/server/accountant-portal/xml";
@@ -39,6 +46,7 @@ import { CNPJ, CNPJ2, NOW, fakeOutside, removeWorlds, restoreOutside, world, typ
 beforeAll(() => void vi.useFakeTimers({ toFake: ["Date"], now: NOW }));
 beforeEach(() => {
   jar.clear();
+  address = new URLSearchParams();
   vi.setSystemTime(NOW);
   fakeOutside();
 });
@@ -118,6 +126,120 @@ async function busy(): Promise<World & { move: XmlImportRow }> {
   ]);
   return { ...w, move };
 }
+
+describe("as telas", () => {
+  type Query = Record<string, string>;
+  const VIEWS = ["clientes", "numeros", "notas", "sem-cliente", "chaves", "historico"];
+  const screen = async (query: Query = {}, Screen: (props: { searchParams: Promise<Query> }) => Promise<React.ReactNode> = XmlScreen) => {
+    address = new URLSearchParams(query);
+    return renderToStaticMarkup(await Screen({ searchParams: Promise.resolve(query) }))
+      .replace(/\u00a0|&nbsp;/g, " ")
+      .replaceAll("&amp;", "&");
+  };
+  /** Só o que se lê, sem as marcas. */
+  const textOf = (html: string) => html.replace(/<(script|style|svg)[\s\S]*?<\/\1>/g, "").replace(/<[^>]+>/g, "|").replace(/[|\s]*\|[|\s]*/g, "|");
+  const hrefs = (html: string) => [...html.matchAll(/href="([^"]+)"/g)].map((m) => m[1]);
+  /** O que a pessoa pode fazer: o nome de cada botão, menos o filtro de cliente. */
+  const buttons = (html: string) => [...html.matchAll(/<button[^>]*?(?:aria-label="([^"]*)")?[^>]*>([\s\S]*?)<\/button>/g)].map((m) => m[0].match(/^<button[^>]*aria-label="([^"]*)"/)?.[1] ?? textOf(m[2]).replaceAll("|", " ").trim()).filter((name) => name && !name.startsWith("Cliente:"));
+
+  it("cada função vê os botões do que pode fazer, e só eles", async () => {
+    const w = await busy();
+    await ok(actions.startXmlExportAction({ officeId: w.id, clientIds: null, months: ["2026-11"], layout: "pastas", onlyNew: false }));
+    const seen: Record<string, Record<string, string>> = {};
+    for (const who of ["ana", "bruno", "carla"] as const) {
+      signIn(w, who);
+      seen[who] = {};
+      for (const visao of VIEWS) seen[who][visao] = await screen({ visao });
+    }
+    const { ana, bruno, carla } = seen;
+    expect(buttons(ana.clientes)).toEqual(["Importar uma pasta", "Importar XML", "Exportar todos", "Marcar Clínica Vida", "Clínica Vida não teve movimento", "Marcar Padaria Central", "Marcar Oficina Boa Vista"]);
+    expect(textOf(ana.clientes)).toContain("|Marcar os 3 desta página|");
+    expect(buttons(ana.numeros)).toEqual(["Importar uma pasta", "Importar XML", "Dispensar 3 a 4"]);
+    expect(buttons(ana.historico)).toEqual(["Importar uma pasta", "Importar XML", "Desfazer"]);
+    expect(buttons(ana["sem-cliente"])).toContain("Excluir as notas de Transportes Cariri");
+    // Operador: tudo, menos excluir e desfazer.
+    for (const view of ["clientes", "numeros", "chaves"]) expect(buttons(bruno[view]), view).toEqual(buttons(ana[view]));
+    expect(buttons(bruno["sem-cliente"])).toContain("Cadastrar Transportes Cariri");
+    for (const view of VIEWS) expect(buttons(bruno[view]).join(), view).not.toMatch(/Excluir|Desfazer/);
+    expect(bruno.notas).toContain("/api/portal-contador/xml/planilha");
+    // Consulta: abre as notas e confere chaves.
+    const reading = Object.fromEntries(VIEWS.map((view) => [view, buttons(carla[view]).filter((b) => !b.startsWith("NF"))]));
+    expect(reading).toEqual({ clientes: [], numeros: [], notas: [], "sem-cliente": [], chaves: ["Conferir"], historico: [] });
+    for (const view of VIEWS) expect(hrefs(carla[view]).join(), view).not.toMatch(/wa\.me|\/xml\/planilha|\/xml\/exportar/);
+    expect(textOf(carla["sem-cliente"])).toContain("Peça ao responsável");
+    expect(textOf(carla.numeros)).not.toContain("toque no número");
+  });
+
+  it("os números das abas, da lista e da Visão geral são os mesmos, e os links levam a eles", async () => {
+    await busy();
+    const html = await screen();
+    expect(html).toContain('aria-current="page"');
+    expect(textOf(html)).toContain("|Números que faltam|2|Notas|Sem cliente|2|Conferir chaves|");
+    expect(textOf(html)).toContain("|2 de 3|clientes com notas ou sem movimento|67%|");
+    expect(textOf(html)).toContain("|1|Sem notas|0|Mudou depois de exportar|1|Com pendência|1|Pronto para exportar|0|Exportado|0|Sem movimento|");
+    // Mês e filtros seguem nos links; o mês que fechou não precisa ir na URL.
+    const filtered = hrefs(await screen({ mes: "2026-12", situacao: "pronto", q: "pad" }));
+    expect(filtered).toContain("/portal-contador/xml?situacao=pronto&q=pad");
+    expect(filtered).toContain("/portal-contador/xml?mes=2027-01&situacao=pronto&q=pad");
+    expect(filtered).toContain("/portal-contador/xml?mes=2026-12&q=pad");
+
+    const home = await screen({}, HomeScreen);
+    expect(textOf(home)).toContain("|Notas em XML|Dos clientes do escritório, em novembro de 2026.|Sem notas|1|Com pendência|1|Pronto para exportar|1|Mudou depois de exportar|0|");
+    expect(hrefs(home)).toEqual(expect.arrayContaining(["/portal-contador/xml", "/portal-contador/xml?situacao=pendente"]));
+    const pending = textOf(await screen({ situacao: "pendente" }));
+    expect(pending).toContain("Padaria Central");
+    expect(pending).not.toContain("Oficina Boa Vista");
+    expect(pending).toContain("Exportar 1 cliente");
+  });
+
+  it("a lista de notas diz o total, o valor e a situação, e guarda os filtros na planilha", async () => {
+    const w = await busy();
+    const html = await screen({ visao: "notas", cliente: w.padaria, lado: "saida" });
+    const text = textOf(html);
+    expect(text).toContain("|4 notas|, somando R$ 206,00 sem as canceladas|");
+    expect(text).toMatch(/NF-e 6\|12\/11\/2026 · série 1\|R\$ 106,00\|Padaria Central Ltda\|Moinho Dourado\|Saída\|Sem autorização/);
+    expect(text).toMatch(/NF-e 2\|[^|]+\|R\$ 102,00\|Padaria Central Ltda\|Oficina Boa Vista\|Saída\|Cancelada/);
+    expect(hrefs(html)).toContain(`/api/portal-contador/xml/planilha?cliente=${w.padaria}&lado=saida&mes=2026-11`);
+    expect(textOf(await screen({ visao: "notas", q: "cariri" }))).toContain("|2 notas|");
+    const none = await screen({ visao: "notas", tipo: "cte" });
+    expect(textOf(none)).toContain("Nenhuma nota com esses filtros");
+    expect(hrefs(none)).toContain("/portal-contador/xml?visao=notas&mes=todos&tipo=cte");
+  });
+
+  it("o começo: sem clientes, sem notas e com o espaço no fim", async () => {
+    const w = await office();
+    const empty = textOf(await screen());
+    expect(empty).toContain("Solte aqui os XML");
+    expect(empty).toContain("|3|Sem notas|");
+    for (const [visao, message] of [["numeros", "Ainda sem notas para conferir"], ["notas", "Nenhuma nota guardada"], ["sem-cliente", "Toda nota tem cliente"], ["historico", "Nada por aqui ainda"]]) expect(textOf(await screen({ visao })), visao).toContain(message);
+    signIn(w, "carla");
+    expect(textOf(await screen())).not.toContain("Solte aqui");
+    expect(textOf(await screen({ visao: "notas" }))).toContain("Quando a equipe importar");
+
+    signIn(w, "ana");
+    await importAll(w, [1, 2, 3, 4].map((n) => nfeXml(sale(n))));
+    await update<PartnerOffice>(COLLECTIONS.partnerOffices, w.id, { xmlNotes: 5 });
+    expect(textOf(await screen())).toContain("O limite de notas guardadas está acabando: 4 de 5.");
+    await update<PartnerOffice>(COLLECTIONS.partnerOffices, w.id, { xmlNotes: 4 });
+    expect(textOf(await screen({ visao: "chaves" }))).toContain("O limite de notas guardadas acabou: 4 de 4.");
+
+    for (const id of [w.padaria, w.oficina, w.clinica]) await remove(COLLECTIONS.partnerOfficeClients, id);
+    expect(textOf(await screen())).toContain("Comece pelos clientes");
+  });
+
+  it("o que mudou depois de exportado aparece no topo, com o caminho", async () => {
+    const w = await busy();
+    const { id } = await ok(actions.startXmlExportAction({ officeId: w.id, clientIds: null, months: ["2026-11"], layout: "pastas", onlyNew: false }));
+    await (await exported(id)).arrayBuffer();
+    await importAll(w, [nfeXml(sale(3))]);
+    const html = await screen({ mes: "2026-12" });
+    expect(textOf(html)).toContain("|Chegaram notas de meses já exportados:|novembro de 2026|(1 cliente)|.|");
+    expect(hrefs(html)).toContain("/portal-contador/xml?mes=2026-11&situacao=mudou");
+    const history = textOf(await screen({ visao: "historico" }));
+    expect(history).toMatch(/\|Exportação\|Ana, 10\/12\/2026[^|]*\|5\|notas de novembro de 2026: /);
+    expect(history).toContain("Baixar de novo");
+  });
+});
 
 describe("importar pela tela", () => {
   it("recebe o lote, encerra com o resumo e conta uma vez o que veio repetido", async () => {

@@ -75,6 +75,9 @@ export function importKind(name: string): "xml" | "zip" | "fechado" | "outro" {
   return ["rar", "7z", "tar", "gz", "tgz"].includes(extension) ? "fechado" : "outro";
 }
 
+/** Por que um arquivo "fechado" não entra. */
+export const closedReason = (name: string): string => `Arquivo .${fileExtension(name)} não abre aqui. Descompacte e arraste a pasta.`;
+
 // ---------------------------------------------------------------------------
 // Histórico
 // ---------------------------------------------------------------------------

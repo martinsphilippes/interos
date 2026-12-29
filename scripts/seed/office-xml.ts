@@ -8,7 +8,7 @@ import { addMonths, monthOf } from "../../src/domain/partners/bank-calendar";
 import type { OfficeClient } from "../../src/domain/partners/office-clients";
 import { EMPTY_TALLY, notesIn, storedBytes, withExport, xmlMonthId, type XmlMark } from "../../src/domain/partners/office-xml";
 import { exportCards, type XmlExport } from "../../src/domain/partners/xml-export";
-import { withBlock, type XmlImport, type XmlProblemFile } from "../../src/domain/partners/xml-import";
+import { closedReason, withBlock, type XmlImport, type XmlProblemFile } from "../../src/domain/partners/xml-import";
 import { dateKey } from "../../src/lib/format";
 import type { SeedContext } from "./context";
 import { accessKey, cteXml, eventXml, nationalServiceEventXml, nationalServiceXml, nfeXml, serviceKey, type SampleNote, type SampleParty } from "./fiscal-samples";
@@ -92,7 +92,7 @@ export function seedOfficeXml({ store }: SeedContext, officeId: string, clients:
       // Do mês já exportado: chegou depois.
       nfeXml({ issuer: DAIRY, recipient: MARKET, number: 5655, on: day(before, 27), total: 734.2, item: "Manteiga da terra", taxes: { vICMS: 88.1 } }),
     ],
-    { skipped: 2, problems: [{ file: "notas-antigas.rar", reason: "Arquivo .rar: abra e mande os XML, ou um .zip." }] },
+    { skipped: 2, problems: [{ file: "notas-antigas.rar", reason: closedReason("notas-antigas.rar") }] },
   );
 
   const mark = (days: number, by: typeof ANA): XmlMark => ({ at: daysAgo(days, 11), byName: by.name });

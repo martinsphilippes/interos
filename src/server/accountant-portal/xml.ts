@@ -1,7 +1,8 @@
 /** Portal do Contador — XMLInter: leitura das notas do escritório ativo (seção 8.8). */
 import { COLLECTIONS } from "@/domain/types";
 import { addMonths, isMonthKey, monthOf } from "@/domain/partners/bank-calendar";
-import { XML_KINDS, decodeXml, keyDocIds, keyInfo, readXmlDetails, type KeyInfo, type XmlDetails } from "@/domain/partners/fiscal-xml";
+import { XML_KINDS, keyDocIds, keyInfo, type KeyInfo } from "@/domain/partners/fiscal-keys";
+import { decodeXml, readXmlDetails, type XmlDetails } from "@/domain/partners/fiscal-xml";
 import type { OfficeClient } from "@/domain/partners/office-clients";
 import { whatsappMessageHref } from "@/domain/partners/office-drive";
 import {

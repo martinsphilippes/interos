@@ -3,10 +3,11 @@
  * pedem ao cliente o que falta. Puro.
  */
 import { clip } from "../../lib/text";
-import type { XmlKind, XmlPurpose, XmlTax } from "./fiscal-xml";
+import type { XmlKind, XmlPurpose, XmlTax } from "./fiscal-keys";
 import { formatAnyDocument } from "./office-clients";
 import { monthLabel } from "./office-tasks";
-import type { MonthSituation, XmlNote, XmlPending, XmlSide, XmlState } from "./office-xml";
+import type { MonthSituation, XmlNote, XmlPending, XmlSide, XmlState, XmlTally } from "./office-xml";
+import type { XmlLayout } from "./xml-export";
 import { countNumbers, joinRanges, type NumberRange, type XmlGap, type XmlSeries } from "./xml-series";
 
 export const XML_KIND_LABELS: Record<XmlKind, string> = {
@@ -79,6 +80,8 @@ export const MONTH_SITUATION_LABELS: Record<MonthSituation, string> = {
   "sem-movimento": "Sem movimento",
 };
 
+export const XML_LAYOUT_LABELS: Record<XmlLayout, string> = { pastas: "Pastas por cliente e mês", unica: "Tudo numa pasta só", planilha: "Só a planilha" };
+
 const capitalize = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 const plural = (n: number, one: string, many: string) => `${n.toLocaleString("pt-BR")} ${n === 1 ? one : many}`;
 
@@ -92,6 +95,16 @@ export const pendingLabel = (p: XmlPending): string =>
   ]
     .filter(Boolean)
     .join(" · ");
+
+/** O que uma importação trouxe, uma parte por linha. Notas novas primeiro; o que foi zero não aparece. */
+export const tallyFacts = (t: XmlTally): { n: number; label: string; hint?: string }[] =>
+  [
+    { n: t.added, label: t.added === 1 ? "nota nova" : "notas novas" },
+    { n: t.completed, label: t.completed === 1 ? "completada" : "completadas", hint: "já estavam aqui, mas sem o XML ou sem a autorização" },
+    { n: t.events, label: t.events === 1 ? "evento" : "eventos", hint: "cancelamentos, cartas de correção e manifestações" },
+    { n: t.voids, label: t.voids === 1 ? "inutilização" : "inutilizações" },
+    { n: t.repeated, label: t.repeated === 1 ? "repetida" : "repetidas", hint: "já estavam aqui" },
+  ].filter((fact) => fact.n);
 
 /** "NF-e série 1", "NFS-e de 2026" */
 export function seriesLabel({ model, serie }: Pick<XmlSeries, "model" | "serie">): string {

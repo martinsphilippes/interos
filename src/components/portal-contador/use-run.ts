@@ -30,3 +30,19 @@ export function useRun<T>(action: PortalAction<T> | undefined, done: (data: T) =
   };
   return { error, setError, pending, run };
 }
+
+/** Ação que vai em partes: repete até o servidor terminar e soma as notas. O resto é o que a primeira parte respondeu. */
+export const inTurns =
+  <T extends { done: boolean; notes: number }>(action: PortalAction<T>): PortalAction<T> =>
+  async (input) => {
+    const first = await action(input);
+    if (!first.ok) return first;
+    const data = { ...first.data };
+    while (!data.done) {
+      const next = await action(input);
+      if (!next.ok) return next;
+      data.done = next.data.done;
+      data.notes += next.data.notes;
+    }
+    return { ok: true, data };
+  };

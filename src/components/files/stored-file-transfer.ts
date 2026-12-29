@@ -27,6 +27,7 @@ export interface TransferProgress {
 }
 
 const ATTEMPTS = 3;
+export const CONNECTION_LOST = "Falha de conexão com o servidor. Verifique a internet e tente de novo.";
 /** Sem resposta neste tempo (incluindo receber o corpo), a requisição é dada como parada e tentada de novo. */
 const REQUEST_TIMEOUT_MS = 120_000;
 const CANCELLED = "Envio cancelado.";
@@ -45,7 +46,8 @@ function wait(ms: number, signal?: AbortSignal): Promise<void> {
   });
 }
 
-async function failure(response: Response): Promise<TransferError> {
+/** O motivo que o servidor deu, e se vale tentar de novo. */
+export async function failure(response: Response): Promise<TransferError> {
   let message: string | undefined;
   try {
     const body = (await response.json()) as { error?: string };
@@ -60,37 +62,42 @@ async function failure(response: Response): Promise<TransferError> {
 
 /**
  * Uma requisição com tempo-limite (resposta e corpo): conexão parada vira erro que vale repetir; cancelar pelo usuário
- * (`signal`) não repete nesta rodada, mas pode ser reenviado depois.
+ * (`signal`) não repete nesta rodada, mas pode ser reenviado depois. Quem lê aos poucos chama `alive` a cada pedaço, e o
+ * tempo volta a contar.
  */
-async function request<T>(url: string, init: RequestInit, read: (response: Response) => Promise<T>, signal?: AbortSignal): Promise<T> {
+export async function request<T>(url: string, init: RequestInit, read: (response: Response, alive: () => void) => Promise<T>, signal?: AbortSignal): Promise<T> {
   if (signal?.aborted) throw new TransferError(CANCELLED, true);
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
   const onAbort = () => controller.abort();
+  let timer = setTimeout(onAbort, REQUEST_TIMEOUT_MS);
+  const alive = () => {
+    clearTimeout(timer);
+    timer = setTimeout(onAbort, REQUEST_TIMEOUT_MS);
+  };
   signal?.addEventListener("abort", onAbort);
   try {
     const response = await fetch(url, { ...init, signal: controller.signal });
     if (!response.ok) throw await failure(response);
-    return await read(response);
+    return await read(response, alive);
   } catch (error) {
     if (error instanceof TransferError) throw error;
     if (signal?.aborted) throw new TransferError(CANCELLED, true);
     if (controller.signal.aborted) throw new TransferError("A conexão parou de responder. Verifique a internet e tente de novo.", true);
-    throw new TransferError("Falha de conexão com o servidor. Verifique a internet e tente de novo.", true);
+    throw new TransferError(CONNECTION_LOST, true);
   } finally {
     clearTimeout(timer);
     signal?.removeEventListener("abort", onAbort);
   }
 }
 
-async function readJson<T>(response: Response): Promise<T> {
+export async function readJson<T>(response: Response): Promise<T> {
   const body = (await response.json()) as { ok?: boolean; data?: T; error?: string };
   if (!body.ok) throw new TransferError(body.error ?? "O servidor recusou a operação.");
   return body.data as T;
 }
 
 /** Repete em falhas que valem nova tentativa (1 s, 2 s); cancelado pelo usuário ou regra de negócio param na hora. */
-async function withRetry<T>(run: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+export async function withRetry<T>(run: () => Promise<T>, signal?: AbortSignal): Promise<T> {
   let last: unknown;
   for (let attempt = 1; attempt <= ATTEMPTS; attempt++) {
     try {
@@ -103,7 +110,7 @@ async function withRetry<T>(run: () => Promise<T>, signal?: AbortSignal): Promis
     }
   }
   if (last instanceof TransferError) throw last;
-  throw new TransferError("Falha de conexão com o servidor. Verifique a internet e tente de novo.", true);
+  throw new TransferError(CONNECTION_LOST, true);
 }
 
 // ---------------------------------------------------------------------------
@@ -266,6 +273,29 @@ export async function fetchPartsBlob(fileUrl: string, file: { mimeType: string; 
   const blob = new Blob(parts, { type: file.mimeType });
   if (blob.size !== file.size || (await sha256OfBlob(blob)) !== file.sha256) throw new TransferError("O arquivo recebido não confere com o original (SHA-256). Tente de novo.");
   return blob;
+}
+
+/** Baixa um arquivo montado na hora pelo servidor, com andamento. `name`: o que ele deu ao arquivo. */
+export function fetchFile(url: string, { onProgress, signal }: UploadOptions = {}): Promise<{ blob: Blob; name: string | null }> {
+  return request(
+    url,
+    {},
+    async (response, alive) => {
+      const total = Number(response.headers.get("content-length")) || 0;
+      const parts: Uint8Array<ArrayBuffer>[] = [];
+      let done = 0;
+      const reader = response.body!.getReader();
+      for (let chunk = await reader.read(); !chunk.done; chunk = await reader.read()) {
+        alive();
+        parts.push(chunk.value);
+        done += chunk.value.byteLength;
+        onProgress?.({ done, total });
+      }
+      const name = /filename\*=UTF-8''([^;]+)/i.exec(response.headers.get("content-disposition") ?? "")?.[1];
+      return { blob: new Blob(parts, { type: response.headers.get("content-type") ?? "" }), name: name ? decodeURIComponent(name) : null };
+    },
+    signal,
+  );
 }
 
 /** Baixa um arquivo já remontado com o nome original. */

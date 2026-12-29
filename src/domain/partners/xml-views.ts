@@ -3,7 +3,7 @@
  * de quem não é cliente e a busca. Puro.
  */
 import { isValidCnpjAny, isValidCpf } from "../documents";
-import { keyDocIds, keysIn, type XmlKind } from "./fiscal-xml";
+import { keyDocIds, keysIn, type XmlKind } from "./fiscal-keys";
 import { wordsOf } from "./office-drive";
 import {
   MONTH_SITUATIONS,

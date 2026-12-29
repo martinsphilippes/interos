@@ -1,6 +1,6 @@
 /** XMLInter: o que cada tela mostra (src/domain/partners/xml-views.ts). Puro. */
 import { describe, expect, it } from "vitest";
-import { keysIn } from "../../src/domain/partners/fiscal-xml";
+import { keysIn } from "../../src/domain/partners/fiscal-keys";
 import { xmlMonthId, type XmlMonth, type XmlNote } from "../../src/domain/partners/office-xml";
 import type { XmlSeries } from "../../src/domain/partners/xml-series";
 import { countGaps, filterWhere, findClients, hasWords, missingByClient, missingNumbers, monthRows, noteQueries, numberRows, orphanGroups, passes, type XmlClient, type XmlFilters } from "../../src/domain/partners/xml-views";
