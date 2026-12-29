@@ -36,7 +36,8 @@ export function DocsFilter({ clients, folders, value }: DocsFilterProps) {
   const timer = React.useRef<number | undefined>(undefined);
   const go = (patch: Partial<DocsFilterProps["value"]>) => {
     const params = new URLSearchParams(Object.entries({ ...value, q, ...patch }).filter((e): e is [string, string] => Boolean(e[1]?.trim())));
-    start(() => router.replace(params.size ? `${pathname}?${params}` : pathname, { scroll: false }));
+    const query = params.toString();
+    start(() => router.replace(query ? `${pathname}?${query}` : pathname, { scroll: false }));
   };
   const chip = (active: boolean) => cn("inline-flex min-h-11 shrink-0 items-center rounded-full border px-4 text-base font-medium", active ? "border-brand bg-brand text-white" : "border-border-strong bg-surface text-foreground");
   return (
