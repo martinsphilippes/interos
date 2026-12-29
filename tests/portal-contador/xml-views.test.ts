@@ -4,7 +4,7 @@ import { keysIn } from "../../src/domain/partners/fiscal-keys";
 import { xmlMonthId, type XmlMonth, type XmlNote } from "../../src/domain/partners/office-xml";
 import type { XmlSeries } from "../../src/domain/partners/xml-series";
 import { countGaps, filterWhere, findClients, hasWords, missingByClient, missingNumbers, monthRows, noteQueries, numberRows, orphanGroups, passes, type XmlClient, type XmlFilters } from "../../src/domain/partners/xml-views";
-import { accessKey, nfeXml, serviceKey, type SampleNote } from "../../scripts/seed/fiscal-samples";
+import { accessKey, cteXml, eventXml, nfeXml, serviceKey, voidXml, type SampleNote } from "../../scripts/seed/fiscal-samples";
 import { MemoryXmlBook } from "../../scripts/seed/xml-book";
 
 const OFFICE = "office_x";
@@ -33,6 +33,18 @@ describe("por cliente", () => {
     expect(rows[1]).toMatchObject({ out: { n: 2, v: 20000 }, in: { n: 0 }, pending: { numbers: 1, unauthorized: 1 }, exportable: true });
     expect(rows[2]).toMatchObject({ in: { n: 1, v: 10000 } });
     expect(rows[0].exportable).toBe(false);
+  });
+
+  it("diz de quem não chegou nenhum XML de nota: evento solto, inutilização e nota em que ele só participa não contam", () => {
+    const silent = (...sources: string[]) => Object.fromEntries(monthRows(CLIENTS, book(...sources).cards).map((r) => [r.name, r.silent]));
+    expect(silent()).toEqual({ "Padaria Sol": true, "Mercado São José": true, "Clínica Vida": true });
+    expect(silent(sale(1, { recipient: CLINIC, answer: null }))).toEqual({ "Padaria Sol": true, "Mercado São José": false, "Clínica Vida": false });
+    const event = eventXml({ key: accessKey({ issuer: MARKET, number: 1, on: "2026-11-12" }), author: MARKET, on: "2026-11-13", code: "110110" });
+    expect(silent(event)["Mercado São José"]).toBe(true);
+    expect(silent(event, sale(2))["Mercado São José"]).toBe(false);
+    expect(silent(voidXml({ issuer: MARKET, from: 4, to: 5, on: "2026-11-20" }))["Mercado São José"]).toBe(true);
+    const freight = cteXml({ issuer: { doc: "12345678000195", name: "Transportadora" }, number: 1, on: "2026-11-12", total: 90, sender: MARKET, receiver: CLINIC, payer: 3 });
+    expect(silent(freight)).toEqual({ "Padaria Sol": true, "Mercado São José": true, "Clínica Vida": false });
   });
 
   it("mostra o inativo só se ele tem nota no mês", () => {
@@ -107,15 +119,33 @@ describe("sem cliente", () => {
     const [shop, ...rest] = Array.from({ length: 8 }, (_, i) => party(i + 1));
     const groups = orphanGroups([note(rest[0], shop), note(rest[1], shop, "2026-10"), note(shop, rest[2]), note(rest[3], rest[4]), note(rest[3], rest[5])]);
     expect(groups).toEqual([
-      { document: shop.doc, name: "Empresa 1", notes: 3, issued: 1, months: ["2026-10", "2026-11"], others: [] },
-      { document: rest[3].doc, name: "Empresa 5", notes: 2, issued: 2, months: ["2026-11"], others: [{ document: rest[4].doc, name: "Empresa 6", notes: 1 }, { document: rest[5].doc, name: "Empresa 7", notes: 1 }] },
+      { document: shop.doc, name: "Empresa 1", notes: 3, issued: 1, months: ["2026-10", "2026-11"], others: [], elsewhere: [] },
+      { document: rest[3].doc, name: "Empresa 5", notes: 2, issued: 2, months: ["2026-11"], others: [{ document: rest[4].doc, name: "Empresa 6", notes: 1 }, { document: rest[5].doc, name: "Empresa 7", notes: 1 }], elsewhere: [] },
     ]);
   });
 
   it("no empate fica com quem emitiu, e oferece os outros da mesma nota", () => {
     expect(orphanGroups([note(party(1), party(2), "2026-11", [party(3)])])).toEqual([
-      { ...{ document: party(1).doc, name: "Empresa 1", notes: 1, issued: 1, months: ["2026-11"] }, others: [party(2), party(3)].map(({ doc, name }) => ({ document: doc, name, notes: 1 })) },
+      { ...{ document: party(1).doc, name: "Empresa 1", notes: 1, issued: 1, months: ["2026-11"] }, others: [party(2), party(3)].map(({ doc, name }) => ({ document: doc, name, notes: 1 })), elsewhere: [] },
     ]);
+  });
+
+  it("diz em que linhas ficaram as outras notas de cada um: excluir as dele leva todas", () => {
+    const [shop, big, small, last] = [1, 2, 3, 4].map((n) => party(n));
+    const branch = { doc: small.doc.replace("0001", "0002"), name: "Filial" };
+    const groups = orphanGroups([
+      // Quatro da loja, três da maior e, da menor, só uma para ela: as outras três aparecem em cima.
+      ...[small, party(12), party(13)].map((p) => note(big, p)),
+      ...[small, branch, party(10), party(11)].map((p) => note(shop, p)),
+      note(small, last),
+    ]);
+    expect(groups.map((g) => [g.name, g.notes, g.elsewhere])).toEqual([
+      ["Empresa 1", 4, []],
+      ["Empresa 2", 3, []],
+      ["Empresa 3", 1, [{ document: shop.doc, name: "Empresa 1", notes: 2 }, { document: big.doc, name: "Empresa 2", notes: 1 }]],
+    ]);
+    // A soma de cada linha é o que a exclusão leva: todas as notas em que ele aparece.
+    expect(groups.reduce((sum, g) => sum + g.notes, 0)).toBe(8);
   });
 
   it("junta matriz e filiais no estabelecimento que mais aparece", () => {

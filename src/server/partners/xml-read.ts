@@ -8,8 +8,7 @@ import { crc32, deflateRawSync, inflateRawSync } from "node:zlib";
 import { formatBytes } from "@/domain/stored-files";
 import { XmlProblem, decodeXml, readFiscalXml, type XmlDoc } from "@/domain/partners/fiscal-xml";
 import type { IncomingXml } from "@/domain/partners/office-xml";
-import { XML_MAX_BYTES, type PackedXml, type XmlRefusedFile } from "@/domain/partners/xml-import";
-import { clip } from "@/lib/text";
+import { XML_MAX_BYTES, shortPath, type PackedXml, type XmlRefusedFile } from "@/domain/partners/xml-import";
 
 export interface ReadXmlFile {
   items: IncomingXml[];
@@ -45,7 +44,7 @@ export function readXml(file: string, content: Uint8Array): ReadXmlFile {
 
 /** Um arquivo do lote, como o navegador o mandou (deflate cru). */
 export function openPackedXml({ name, data }: PackedXml): ReadXmlFile {
-  const file = clip(name, 200) || "arquivo.xml";
+  const file = shortPath(name) || "arquivo.xml";
   let content: Uint8Array;
   try {
     content = inflateRawSync(data, { maxOutputLength: XML_MAX_BYTES });

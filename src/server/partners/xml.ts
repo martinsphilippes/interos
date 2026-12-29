@@ -58,7 +58,7 @@ import {
   type XmlProblemFile,
   type XmlRefusedFile,
 } from "@/domain/partners/xml-import";
-import type { XmlSeries } from "@/domain/partners/xml-series";
+import { formatRanges, joinRanges, type NumberRange, type XmlSeries } from "@/domain/partners/xml-series";
 import { formatBytes } from "@/domain/stored-files";
 import { keyedQueue } from "@/lib/keyed-queue";
 import { clip } from "@/lib/text";
@@ -257,6 +257,7 @@ async function inTurns(step: () => Promise<{ done: boolean; notes: number }>): P
 // ---------------------------------------------------------------------------
 
 const IMPORT_CODE = /^[A-Za-z0-9-]{8,40}$/;
+const INVALID = "Importação inválida. Recarregue a página.";
 const CLOSED = "Esta importação já foi encerrada. Comece outra.";
 
 const newMove = ({ officeId, at }: Pick<OpenBook, "officeId" | "at">, code: string, actor: PartnerActor) => ({ id: xmlMoveId(officeId, code), organizationId: ORG_ID, officeId, byId: actor.id, byName: actor.name, createdAt: at, updatedAt: at });
@@ -265,10 +266,12 @@ async function readMove<T extends XmlImport | XmlExport>(book: OpenBook, id: str
   return (await readOwn<T>(book, COLLECTIONS.partnerXmlMoves, [id])).get(id);
 }
 
+const newImport = (book: OpenBook, code: string, actor: PartnerActor): XmlImport => ({ ...newMove(book, code, actor), type: "importacao", status: "andamento", files: 0, tally: EMPTY_TALLY, clients: {}, months: {}, refused: 0, problems: [], formats: [], skipped: 0, blocks: {} });
+
 /** A importação em andamento desta pessoa. O primeiro lote que chega a abre. */
 async function openImport(book: OpenBook, code: string, actor: PartnerActor): Promise<XmlImport> {
   const move = await readMove<XmlImport>(book, xmlMoveId(book.officeId, code));
-  if (!move) return { ...newMove(book, code, actor), type: "importacao", status: "andamento", files: 0, tally: EMPTY_TALLY, clients: {}, months: {}, refused: 0, problems: [], formats: [], skipped: 0, blocks: {} };
+  if (!move) return newImport(book, code, actor);
   if (move.type !== "importacao" || move.status !== "andamento" || move.byId !== actor.id) throw new BusinessError(CLOSED);
   return move;
 }
@@ -283,7 +286,7 @@ export interface XmlBatch {
 
 /** Um lote de arquivos, em blocos: cada bloco entra inteiro ou não entra. */
 export async function storeXmls(office: XmlOffice, { code, batch, files }: XmlBatch, actor: PartnerActor, clock = now): Promise<void> {
-  if (!IMPORT_CODE.test(code) || !Number.isInteger(batch) || batch < 0 || batch > 100_000) throw new BusinessError("Importação inválida. Recarregue a página.");
+  if (!IMPORT_CODE.test(code) || !Number.isInteger(batch) || batch < 0 || batch > 100_000) throw new BusinessError(INVALID);
   if (!files.length || files.length > XML_BATCH_FILES) throw new BusinessError(`Mande de 1 a ${XML_BATCH_FILES} arquivos por lote.`);
   const items: IncomingXml[] = [];
   const refused: XmlRefusedFile[] = [];
@@ -316,11 +319,13 @@ export async function storeXmls(office: XmlOffice, { code, batch, files }: XmlBa
   }
 }
 
-/** O que o navegador nem mandou: `skipped` não era XML; `refused` não abriu, com os primeiros em `problems`. */
+/** O que só o navegador sabe: `skipped` não era XML; `refused` não abriu, com os primeiros em `problems`. */
 export interface XmlLeftOut {
   skipped: number;
   refused: number;
   problems: readonly XmlProblemFile[];
+  /** Parou antes do fim: arquivos que deviam ter chegado. */
+  expected?: number;
 }
 
 const auditImport = (officeId: string, actor: PartnerActor, { status, files, tally, refused, formats }: XmlImport): Promise<void> =>
@@ -328,16 +333,28 @@ const auditImport = (officeId: string, actor: PartnerActor, { status, files, tal
 
 /** Encerra a importação. Encerrar de novo devolve o mesmo resultado. */
 export async function finishImport(officeId: string, code: string, left: XmlLeftOut, actor: PartnerActor, clock = now): Promise<XmlImport> {
+  if (!IMPORT_CODE.test(code)) throw new BusinessError(INVALID);
   const { move, first } = await inBook(officeId, clock, async (book) => {
-    const current = await readMove<XmlImport>(book, xmlMoveId(officeId, code));
-    if (current?.type !== "importacao" || current.byId !== actor.id) throw new BusinessError("Importação não encontrada.");
+    const found = await readMove<XmlImport>(book, xmlMoveId(officeId, code));
+    if (found && (found.type !== "importacao" || found.byId !== actor.id)) throw new BusinessError("Importação não encontrada.");
+    // Nenhum lote chegou, mas um pode estar a caminho: encerrada mesmo assim, ele é recusado.
+    const current = found ?? newImport(book, code, actor);
     if (current.status !== "andamento") return { move: current, first: false };
     const problems = left.problems.map(({ file, reason }) => ({ file: clip(file, 200), reason: clip(reason, 200) }));
-    const done: XmlImport = { ...current, status: "concluida", finishedAt: book.at, skipped: left.skipped, refused: current.refused + Math.max(left.refused, problems.length), problems: [...current.problems, ...problems].slice(0, MAX_PROBLEMS), blocks: {} };
+    const done: XmlImport = {
+      ...current,
+      status: "concluida",
+      finishedAt: book.at,
+      skipped: left.skipped,
+      unsent: Math.max(0, (left.expected ?? 0) - current.files) || undefined,
+      refused: current.refused + Math.max(left.refused, problems.length),
+      problems: [...current.problems, ...problems].slice(0, MAX_PROBLEMS),
+      blocks: {},
+    };
     put(book, COLLECTIONS.partnerXmlMoves, done);
     return { move: done, first: true };
   });
-  if (first) await auditImport(officeId, actor, move);
+  if (first && move.files) await auditImport(officeId, actor, move);
   return move;
 }
 
@@ -370,7 +387,8 @@ export async function undoImport(officeId: string, moveId: string, actor: Partne
       const changes = found.map((before): XmlChange => ({ before, after: withoutImport(before, code) }));
       await saveNotes(book, changes);
       const done = found.length < BLOCK;
-      const notes = changes.filter((c) => !c.after).length;
+      // A mesma conta de quando elas entraram: inutilização e evento sem a nota não são notas.
+      const notes = changes.filter(({ before, after }) => !after && before!.xml && before!.kind !== "inutilizacao").length;
       put(book, COLLECTIONS.partnerXmlMoves, { ...move, status: done ? "desfeita" : "desfazendo", undone: { at: book.at, byName: actor.name, notes: (move.undone?.notes ?? 0) + notes } });
       return { done, notes };
     }),
@@ -484,19 +502,20 @@ async function changeExcuses(officeId: string, seriesId: string, clock: () => Da
 }
 
 /** Números que não serão cobrados: o cliente disse que não usou, ou a nota não é de interesse. */
-export async function excuseNumbers(officeId: string, input: { seriesId: string; from: number; to: number; reason: string }, actor: PartnerActor, clock = now): Promise<void> {
+export async function excuseNumbers(officeId: string, input: { seriesId: string; ranges: readonly NumberRange[]; reason: string }, actor: PartnerActor, clock = now): Promise<void> {
   const reason = clip(input.reason.trim(), 200);
   if (!reason) throw new BusinessError("Diga por que estes números não precisam ser cobrados.");
-  if (![input.from, input.to].every((n) => Number.isSafeInteger(n) && n > 0) || input.from > input.to) throw new BusinessError("Números inválidos.");
+  if (!input.ranges.length || input.ranges.some(([from, to]) => ![from, to].every((n) => Number.isSafeInteger(n) && n > 0) || from > to)) throw new BusinessError("Números inválidos.");
+  const numbers = formatRanges(joinRanges(input.ranges));
   await changeExcuses(officeId, input.seriesId, clock, ({ excused }, at) => {
     if (excused.length >= MAX_EXCUSES) throw new BusinessError(`Esta série já tem ${MAX_EXCUSES} dispensas.`);
-    return [...excused.filter((e) => e.from !== input.from || e.to !== input.to), { from: input.from, to: input.to, reason, at, byName: actor.name }];
+    return [...excused.filter((e) => e.numbers !== numbers), { numbers, reason, at, byName: actor.name }];
   });
 }
 
 /** Volta a cobrar os números de uma dispensa. */
-export const restoreNumbers = (officeId: string, { seriesId, from, to }: { seriesId: string; from: number; to: number }, clock = now): Promise<void> =>
-  changeExcuses(officeId, seriesId, clock, ({ excused }) => excused.filter((e) => e.from !== from || e.to !== to));
+export const restoreNumbers = (officeId: string, { seriesId, numbers }: { seriesId: string; numbers: string }, clock = now): Promise<void> =>
+  changeExcuses(officeId, seriesId, clock, ({ excused }) => excused.filter((e) => e.numbers !== numbers));
 
 // ---------------------------------------------------------------------------
 // Exportar

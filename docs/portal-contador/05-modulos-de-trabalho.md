@@ -555,25 +555,29 @@ Fase 1 da decisão X2: o que o cliente manda, sem captura automática e sem cust
    menos de cinco minutos.
 3. **Requisitos.**
    - **Importar** (`/portal-contador/xml`): arrastar XML, .zip (com .zip dentro) ou a pasta inteira, de vários clientes
-     misturados. Começa ao soltar: o sistema lê cada nota e acha o cliente, o mês, o tipo e o lado (emitida ou recebida). No
-     fim, diz quantas entraram, quantas já estavam e o que foi recusado, com o motivo. A importação errada se desfaz inteira.
+     misturados. Começa ao soltar, e continua quando se troca de tela no portal: o sistema lê cada nota e acha o cliente, o
+     mês, o tipo e o lado (emitida ou recebida). No fim, diz quantas entraram, quantas já estavam, o que foi recusado e por
+     quê, e quantos arquivos não chegaram, se parou antes. A importação errada se desfaz inteira, mesmo em andamento.
    - **O que ele lê**: NF-e, NFC-e, CT-e (também o de outros serviços e o simplificado), NFS-e do padrão nacional, do padrão
      ABRASF das prefeituras e da Prefeitura de São Paulo, contas de energia (NF3e), de comunicação (NFCom), de água (NFAg) e
      de gás (NFGas); cancelamento, carta de correção, manifestação do destinatário e inutilização de números.
    - **Por cliente**: no mês que fechou, quem tem e quem não tem nota, com quantidade e valor das saídas e das entradas, o que
      está pendente e o que já foi exportado. Ao lado, a ação certa: **Pedir**, que abre o WhatsApp com a mensagem escrita (o
      mês inteiro ou só os números que faltam) e guarda quem pediu e quando, ou **Sem movimento**.
-   - **Números que faltam**: por estabelecimento, tipo e série. Dá para dispensar um número ou uma faixa, com o motivo, e
-     voltar atrás.
+   - **Números que faltam**: por estabelecimento, tipo e série. Dá para dispensar um número, uma faixa ou todos os do mês, com
+     o motivo, e voltar atrás com um clique.
    - **Notas**: lista com busca (número, chave, nome, CNPJ ou valor) e filtros de cliente, mês, lado, tipo e situação na URL; em
      cada nota, os valores, os impostos, os itens, os eventos e o XML para baixar. **Planilha** leva o que está filtrado.
-   - **Conferir chaves**: colar a relação de chaves da Sefaz ou do livro fiscal e ver quais não estão aqui.
+   - **Conferir chaves**: colar a relação de chaves da Sefaz ou do livro fiscal e ver quais não estão aqui. As que não dá para
+     conferir (número trocado ou faltando, cupom SAT, chave que o Excel cortou) ficam à mostra e contadas uma a uma.
    - **Exportar**: um .zip em pastas por cliente, mês, lado e tipo, ou tudo numa pasta só, sempre com a planilha das notas e
      dos impostos; ou só a planilha. De um, de vários ou de todos os clientes; tudo ou só o que chegou depois da última
-     exportação. Canceladas, denegadas, sem autorização e eventos vão em pastas à parte, para ninguém lançar por engano.
+     exportação. Canceladas, denegadas, sem autorização e eventos vão em pastas à parte, para ninguém lançar por engano. Na
+     planilha, a soma da coluna Valor é a mesma da tela: o que não conta fica em outra coluna, sem os impostos.
    - **Sem cliente**: notas de quem não está em Meus clientes, reunidas por CNPJ, com **Cadastrar** (um ou vários de uma vez): as
      notas dele se ligam sozinhas, também quando o cadastro é feito em Meus clientes ou por planilha. O que não é do
-     escritório se exclui por CNPJ, com as filiais.
+     escritório se exclui por CNPJ, com as filiais: a pergunta diz quantas notas saem, contando as que aparecem em outras
+     linhas.
    - **Histórico**: cada importação e exportação, com quem fez, quando, quanto e o que foi recusado. A importação se desfaz; a
      exportação se baixa de novo.
 4. **Regras.**
@@ -583,22 +587,37 @@ Fase 1 da decisão X2: o que o cliente manda, sem captura automática e sem cust
    - O cliente é achado pelo CNPJ ou CPF. A filial sem cadastro próprio vai para o cliente com a mesma raiz de CNPJ; se houver
      mais de um, para a matriz (/0001). No CT-e, recebe quem paga o frete; os demais participantes veem a nota, sem somar.
    - O mês é o da emissão; na NFS-e, o da competência.
-   - O valor soma só o que foi autorizado e não foi cancelado. XML sem a autorização da Sefaz fica apontado e fora da soma.
-     Nota de teste (homologação) e evento rejeitado são recusados.
+   - O valor soma só o que foi autorizado e não foi cancelado nem substituído. XML sem a autorização da Sefaz fica apontado e
+     fora da soma. Nota de teste (homologação) e evento rejeitado são recusados.
+   - **Substituída**: a nota nova cita a antiga, e a antiga deixa de contar, em qualquer ordem de chegada. Enquanto ela não
+     chega, aparece como "falta o XML". A prefeitura só diz o número: vale a mais recente com ele, antes da que substitui.
+   - **Recusada**: compra que o destinatário declarou não reconhecer, ou serviço que o tomador rejeitou, não soma nas entradas
+     dele. Vale a última palavra, pela data. Para quem vendeu, nada muda.
+   - Na nota de serviço, o desconto incondicionado fica fora do valor (não é receita: LC 123, art. 3º, § 1º), e o que foi
+     retido (ISS, PIS, COFINS, CSLL, IRRF e INSS) aparece à parte dos tributos do prestador.
    - O evento vale mesmo se chegar antes da nota: ela aparece como "falta o XML" até ser importada.
    - **Numeração**: do último número dos meses anteriores ao último do mês. Cancelada, denegada e inutilizada contam como
      presentes. O buraco entre dois meses seguidos conta no segundo; se há um mês sem nota no meio, é dele, porque os números
      provam que houve venda. Salto grande não cobra ninguém, só avisa: mais de 50 números e mais que o triplo das notas do
      mês, vezes os meses de distância; na NFS-e, que a prefeitura pode numerar por todos, mais de 10 e mais que as notas do
      mês. Com buracos demais, a tela diz que a numeração é espalhada. A série avulsa da Sefaz (890 a 919) não é conferida.
+     A NFS-e do Sistema Nacional tem sequência própria, que não recomeça com o ano. A da prefeitura recomeça em janeiro; onde
+     não recomeça, o que falta entre dezembro e janeiro não aparece.
+   - **Dispensar todos** os do mês não leva o salto grande: ele tem o botão dele.
+   - **Pedir**: quem não mandou nenhuma nota recebe o pedido do mês inteiro; quem mandou, só o que falta. A mensagem começa
+     pelos meses mais recentes e para em 12 meses ou perto de 3 mil letras, porque viaja num link.
    - O XML guardado é o que entrou, byte a byte. Arquivo com várias notas vira um XML por nota.
-   - Exportar marca o mês, só depois de o arquivo descer inteiro. Nota que chega ou é cancelada depois aparece como "mudou
-     depois de exportar", e um aviso no topo leva a esses meses, mesmo os antigos.
-   - Até 10 MB por XML, 20 mil notas por exportação e 100 mil guardadas por escritório, ajustáveis de mil a 5 milhões em
-     Administração › Parceiros. O conteúdo fica no banco, comprimido: medido com 20 mil notas, 4 KB por nota, ou 8 KB com os
+   - Exportar marca o mês, só depois de o arquivo descer inteiro (um arquivo pequeno, cancelado quando a rede já o tinha levado,
+     conta como entregue). Nota que chega, muda ou é excluída depois aparece como "mudou depois de exportar", e um aviso no
+     topo leva a esses meses, mesmo os antigos.
+   - Até 10 MB por XML, 20 mil notas e 65.535 arquivos por exportação e 100 mil notas guardadas por escritório, ajustáveis de
+     mil a 5 milhões em Administração › Parceiros. O espaço acompanha, com 6 KB por nota do limite: poucas notas enormes não
+     gastam o que é de todos. O conteúdo fica no banco, comprimido: medido com 20 mil notas, 4 KB por nota, ou 8 KB com os
      índices. A soma de todos os escritórios para em 1 GB; antes disso, o conteúdo muda para o armazenamento do DriveInter.
-5. **Casos especiais.** Internet que cai no meio (a tela espera e continua de onde parou, sem contar duas vezes; quem desiste
-   fica com o que já entrou); o mesmo .zip duas vezes (nada se repete); nota importada antes sem autorização (a autorizada a
+5. **Casos especiais.** Internet que cai no meio (a tela espera, tenta de novo sozinha a cada 30 segundos e continua de onde
+   parou, sem contar duas vezes; quem desiste fica com o que já entrou, e o lote que se atrasou não entra mais); aba fechada
+   no meio (o que chegou fica, e o histórico diz que ela parou); o mesmo .zip duas vezes (nada se repete); pasta que passou
+   por um Mac (os arquivos "._" ficam de fora); nota importada antes sem autorização (a autorizada a
    substitui); nota da matriz para a própria filial (a do outro lado não vira emitida); cliente cadastrado depois das notas;
    filial que ganha cadastro próprio (as notas dela mudam de cliente); produtor rural que emite com CPF; CNPJ com letras; .zip
    com senha, .rar e .7z (a tela diz para descompactar e arrastar a pasta); arquivo que não é nota ou formato ainda não lido
@@ -613,17 +632,19 @@ Fase 1 da decisão X2: o que o cliente manda, sem captura automática e sem cust
    `partner_xml_months` (o mês de cada cliente, já somado), `partner_xml_series` (os números de cada série),
    `partner_xml_moves` (importações e exportações) e `partner_xml_boxes` (o uso do escritório), na migration
    `20261229000000_portal_contador_xml.sql`. O limite fica em `partner_offices.xmlNotes`.
-9. **APIs.** Nada de fora. Rotas próprias em `/api/portal-contador/xml`: importar em lotes, baixar um XML e exportar. O .zip é
-   aberto no navegador, que manda só os XML, ainda comprimidos.
+9. **APIs.** Nada de fora. Rotas próprias em `/api/portal-contador/xml`: importar em lotes, encerrar a importação, baixar um
+   XML, exportar e baixar a planilha. O .zip é aberto no navegador, que manda só os XML, ainda comprimidos.
 10. **Automações.** Cliente, mês, tipo e lado reconhecidos na leitura; ligação das notas ao cadastrar o cliente; números que
-    faltam recalculados a cada importação; "sem movimento" que se desfaz quando chega uma nota; aviso de nota nova em mês já
-    exportado.
+    faltam recalculados a cada importação; "sem movimento" que se desfaz quando chega uma nota; aviso de mudança em mês já
+    exportado. Uma varredura diária (`notas_escritorios`) refaz a ligação que falhou e encerra a importação parada há mais de
+    um dia.
 11. **Relatórios.** A planilha das notas (.xlsx), com os impostos destacados, para quem exporta.
 12. **Dashboards.** Por cliente: quantos já têm nota ou estão sem movimento, em número e barra, e a contagem de cada situação.
     Na Visão geral, um cartão do mês que fechou: sem notas, com pendência, prontos e os que mudaram depois de exportados.
 13. **Indicadores.** Clientes com nota no mês, números faltando, notas sem autorização, notas guardadas.
 14. **Auditoria.** O histórico do módulo guarda quem importou, exportou e desfez. A Intercert vê só `partner.xml_changed`, com
-    autor e quantidades, e o nome dos formatos que ainda não são lidos, para saber o que construir.
+    autor e quantidades (ao desfazer, a cada etapa), e o nome dos formatos que ainda não são lidos, sem número nenhum, para
+    saber o que construir.
 15. **Segurança.** O escritório vem sempre da sessão, e nota de outro escritório responde "não encontrada". O arquivo é lido com
     limite de tamanho já aberto, sem DTD nem entidades externas, e nunca é mostrado como página: só os campos lidos aparecem, e
     o XML sai sempre como anexo. O servidor confere tudo de novo: o navegador só separa os arquivos.

@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { addNumbers, countNumbers, formatRanges, isSharedSerie, joinRanges, parseRanges, seriesReport, seriesStatus, setNumbers, withoutRanges, type NumberRange, type XmlExcuse } from "../../src/domain/partners/xml-series";
 
 const report = (months: Record<string, string>, extra: { model?: string; voided?: string; excused?: [number, number][] } = {}) =>
-  seriesReport({ model: extra.model ?? "55", months, voided: extra.voided ?? "", excused: (extra.excused ?? []).map(([from, to]): XmlExcuse => ({ from, to, reason: "", at: "", byName: "" })) });
+  seriesReport({ model: extra.model ?? "55", months, voided: extra.voided ?? "", excused: (extra.excused ?? []).map(([from, to]): XmlExcuse => ({ numbers: `${from}-${to}`, reason: "", at: "", byName: "" })) });
 
 describe("faixas", () => {
   it("lê, junta e escreve", () => {

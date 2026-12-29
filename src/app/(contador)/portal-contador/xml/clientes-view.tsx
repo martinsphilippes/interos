@@ -39,6 +39,7 @@ export async function ClientesView({ ctx, scope, home, sp }: ViewProps) {
   const start = canPortal(ctx, "contador.xml.exportar") ? startXmlExportAction : undefined;
   const months = monthOptions(home, month);
   const changed = home.changed.filter((c) => c.month !== month);
+  const more = changed.length - MAX_CHANGED;
   const filtered = Boolean(q || situation);
 
   if (!home.clients.length)
@@ -65,7 +66,7 @@ export async function ClientesView({ ctx, scope, home, sp }: ViewProps) {
         <p className="mb-4 flex gap-2 rounded-lg border border-warning/40 bg-warning-soft px-3 py-2 text-sm text-warning-fg">
           <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden />
           <span>
-            Chegaram notas de meses já exportados:{" "}
+            Mudaram as notas de meses já exportados:{" "}
             {changed.slice(0, MAX_CHANGED).map((c, i) => (
               <span key={c.month}>
                 {i ? ", " : ""}
@@ -75,7 +76,7 @@ export async function ClientesView({ ctx, scope, home, sp }: ViewProps) {
                 ({c.n === 1 ? "1 cliente" : `${formatNumber(c.n)} clientes`})
               </span>
             ))}
-            {changed.length > MAX_CHANGED ? ` e mais ${changed.length - MAX_CHANGED} meses` : ""}.
+            {more > 0 ? ` e mais ${more === 1 ? "1 mês" : `${more} meses`}` : ""}.
           </span>
         </p>
       ) : null}

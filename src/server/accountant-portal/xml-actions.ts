@@ -1,6 +1,6 @@
 "use server";
 /**
- * Portal do Contador — ações do XMLInter (seção 8.8). O envio dos XML e os downloads são rotas
+ * Portal do Contador — ações do XMLInter (seção 8.8). A importação e os downloads são rotas
  * (src/app/api/portal-contador/xml): o conteúdo não cabe numa Server Action.
  */
 import { revalidatePath } from "next/cache";
@@ -9,21 +9,20 @@ import type { ActionResult } from "@/domain/types";
 import type { XmlDetails } from "@/domain/partners/fiscal-xml";
 import { MAX_IMPORT_ROWS, MAX_OFFICE_CLIENTS } from "@/domain/partners/office-clients";
 import { XML_LAYOUTS } from "@/domain/partners/xml-export";
-import { MAX_PROBLEMS } from "@/domain/partners/xml-import";
+import { MAX_HOLES } from "@/domain/partners/xml-series";
 import { BusinessError, failAction } from "../auth/errors";
 import { requirePortalPermission } from "../auth/partner-session";
 import { importOfficeClients } from "../partners/office-clients";
-import { XML_MAX_SELECTION, excuseNumbers, finishImport, markAsked, relinkXmls, removeOrphans, removeXmls, restoreNumbers, setNoMovement, startExport, undoImport } from "../partners/xml";
+import { XML_MAX_SELECTION, excuseNumbers, markAsked, relinkXmls, removeOrphans, removeXmls, restoreNumbers, setNoMovement, startExport, undoImport } from "../partners/xml";
 import { syncAfter } from "./client-sync";
 import { actorOf } from "./http";
 import { scopeOf } from "./scope";
-import { checkXmlKeys, clientsWithNotes, getXmlImportRow, readXmlNote, type XmlImportRow, type XmlKeysCheck } from "./xml";
+import { checkXmlKeys, clientsWithNotes, readXmlNote, type XmlKeysCheck } from "./xml";
 
 const id = z.string().trim().min(1).max(300);
 const officeOf = z.object({ officeId: id }).passthrough();
 const clientIds = z.array(id).min(1, "Escolha ao menos um cliente").max(MAX_OFFICE_CLIENTS);
 const month = z.string().max(10);
-const total = z.number().int().min(0).max(10_000_000);
 
 function refresh() {
   revalidatePath("/portal-contador/xml");
@@ -31,22 +30,8 @@ function refresh() {
 }
 
 // ---------------------------------------------------------------------------
-// Importar
+// Notas
 // ---------------------------------------------------------------------------
-
-/** Encerra a importação depois do último lote e devolve o resumo dela. */
-export async function finishXmlImportAction(input: unknown): Promise<ActionResult<XmlImportRow>> {
-  try {
-    const { officeId } = officeOf.parse(input);
-    const ctx = await requirePortalPermission("contador.xml.importar", { officeId });
-    const { code, ...left } = z.object({ code: id, skipped: total, refused: total, problems: z.array(z.object({ file: z.string().max(500), reason: z.string().max(500) })).max(MAX_PROBLEMS) }).parse(input);
-    const move = await finishImport(ctx.office.id, code, left, actorOf(ctx));
-    refresh();
-    return { ok: true, data: await getXmlImportRow(scopeOf(ctx), move) };
-  } catch (error) {
-    return failAction(error, "Não foi possível encerrar a importação", "portal-contador");
-  }
-}
 
 export interface XmlTurn {
   /** Falso: ainda há notas, e a tela chama de novo. */
@@ -66,10 +51,6 @@ export async function undoXmlImportAction(input: unknown): Promise<ActionResult<
     return failAction(error, "Não foi possível desfazer a importação", "portal-contador");
   }
 }
-
-// ---------------------------------------------------------------------------
-// Notas
-// ---------------------------------------------------------------------------
 
 /** O que só está no XML: produtos, serviço e observações. */
 export async function readXmlNoteAction(input: unknown): Promise<ActionResult<XmlDetails>> {
@@ -139,13 +120,13 @@ export async function setXmlNoMovementAction(input: unknown): Promise<ActionResu
   }
 }
 
-const rangeSchema = z.object({ seriesId: id, from: z.number().int().positive(), to: z.number().int().positive() });
+const noteNumber = z.number().int().positive();
 
 export async function excuseXmlNumbersAction(input: unknown): Promise<ActionResult<null>> {
   try {
     const { officeId } = officeOf.parse(input);
     const ctx = await requirePortalPermission("contador.xml.conferir", { officeId });
-    const data = rangeSchema.extend({ reason: z.string().max(500) }).parse(input);
+    const data = z.object({ seriesId: id, ranges: z.array(z.tuple([noteNumber, noteNumber])).min(1).max(MAX_HOLES), reason: z.string().max(500) }).parse(input);
     await excuseNumbers(ctx.office.id, data, actorOf(ctx));
     refresh();
     return { ok: true, data: null };
@@ -158,7 +139,7 @@ export async function restoreXmlNumbersAction(input: unknown): Promise<ActionRes
   try {
     const { officeId } = officeOf.parse(input);
     const ctx = await requirePortalPermission("contador.xml.conferir", { officeId });
-    await restoreNumbers(ctx.office.id, rangeSchema.parse(input));
+    await restoreNumbers(ctx.office.id, z.object({ seriesId: id, numbers: z.string().min(1).max(10_000) }).parse(input));
     refresh();
     return { ok: true, data: null };
   } catch (error) {

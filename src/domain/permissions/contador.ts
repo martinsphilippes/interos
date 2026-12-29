@@ -296,7 +296,7 @@ export const CONTADOR = {
           verb: "importar",
           rule: { partnerRole: ["responsavel", "operador"] },
           mutation: true,
-          guards: ["src/app/api/portal-contador/xml/route.ts#POST", "src/server/accountant-portal/xml-actions.ts#finishXmlImportAction"],
+          guards: ["src/app/api/portal-contador/xml/route.ts#POST", "src/app/api/portal-contador/xml/route.ts#PUT"],
         },
         {
           key: "contador.xml.conferir",

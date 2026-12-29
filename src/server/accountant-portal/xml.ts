@@ -32,7 +32,7 @@ import type { PartnerOffice } from "@/domain/partners/types";
 import { XML_EXPORT_MAX, exportFiles, sortRows, type XmlExport, type XmlRow } from "@/domain/partners/xml-export";
 import type { XmlImport } from "@/domain/partners/xml-import";
 import type { XmlSeries } from "@/domain/partners/xml-series";
-import { askMissingText, askMonthText, type MissingInMonth } from "@/domain/partners/xml-texts";
+import { askMissingText, askMonthText, monthsToAsk, type MissingInMonth } from "@/domain/partners/xml-texts";
 import {
   countGaps,
   filterWhere,
@@ -69,8 +69,6 @@ const MAX_ORPHANS = 5_000;
 const MAX_MOVES = 200;
 /** Clientes citados em cada linha do histórico. */
 const MAX_NAMED = 10;
-/** Meses por mensagem: ela precisa caber numa conversa. */
-const MAX_ASKED_MONTHS = 12;
 
 // ---------------------------------------------------------------------------
 // O que toda visão usa
@@ -144,10 +142,11 @@ export interface XmlMonthView extends Paged<XmlMonthRow & { /** Conversa no What
 
 const countSituations = (rows: readonly XmlMonthRow[]) => Object.fromEntries(MONTH_SITUATIONS.map((s) => [s, rows.filter((r) => r.situation === s).length])) as Record<MonthSituation, number>;
 
-/** Pede o mês inteiro a quem não tem nota; aos outros, só o que falta. */
+/** Pede o mês inteiro a quem não mandou nenhuma nota; aos outros, só o que falta. */
 async function monthAsks(scope: PortalScope, officeName: string, month: string, rows: readonly XmlMonthRow[]): Promise<Map<string, string>> {
+  const open = rows.filter((r) => !r.inactive && !r.noMovement);
   let missing = new Map<string, MissingInMonth>();
-  if (rows.some((r) => r.exportable && pendingTotal(r.pending))) {
+  if (open.some((r) => !r.silent && pendingTotal(r.pending))) {
     const [series, notes] = await Promise.all([
       listOwn<XmlSeries>(COLLECTIONS.partnerXmlSeries, scope, [["gapMonths", "array-contains", month]]),
       fieldsOwn<XmlNote, "kind" | "model" | "serie" | "number" | "issuer" | "state" | "links">(COLLECTIONS.partnerXmls, scope, [["month", "==", month], ["pending", "==", true]], ["kind", "model", "serie", "number", "issuer", "state", "links"]),
@@ -155,10 +154,10 @@ async function monthAsks(scope: PortalScope, officeName: string, month: string, 
     missing = missingByClient(month, series, notes);
   }
   return new Map(
-    rows.flatMap((r): [string, string][] => {
+    open.flatMap((r): [string, string][] => {
       const own = missing.get(r.id);
-      if (r.inactive || r.noMovement || (r.exportable && !own)) return [];
-      const text = own ? askMissingText({ officeName, clientName: r.name, document: r.document, missing: [own] }) : askMonthText({ officeName, clientName: r.name, month });
+      if (!r.silent && !own) return [];
+      const text = r.silent ? askMonthText({ officeName, clientName: r.name, month }) : askMissingText({ officeName, clientName: r.name, document: r.document, missing: [own!] });
       return [[r.id, whatsappMessageHref(r.phone, text)]];
     }),
   );
@@ -218,7 +217,7 @@ export async function getXmlNumbers(scope: PortalScope, home: XmlHome, query: { 
   // Primeiro quem tem número a cobrar; depois, quem só tem salto ou numeração espalhada.
   const owes = (row: XmlNumbersRow) => row.series.some((s) => s.months.length);
   const shown = pageOf([...rows.filter(owes), ...rows.filter((r) => !owes(r))], query.page, XML_PAGE_SIZE);
-  const missing = new Map(shown.rows.map((row) => [row.client.id, missingNumbers(row).slice(-MAX_ASKED_MONTHS)]));
+  const missing = new Map(shown.rows.map((row) => [row.client.id, monthsToAsk(missingNumbers(row), row.client.document)]));
   const cards = await getManyOwn<XmlMonth>(COLLECTIONS.partnerXmlMonths, scope, [...missing].flatMap(([id, list]) => list.map((m) => xmlMonthId(id, m.month))));
   return {
     ...shown,
@@ -384,12 +383,15 @@ export interface XmlOrphansView {
   notes: number;
   /** Lidas para reunir: as mais recentes. */
   read: number;
+  /** Nestas, há mais que os grupos mostrados. */
+  more: boolean;
 }
 
 export async function getXmlOrphans(scope: PortalScope, home: Pick<XmlHome, "orphans">): Promise<XmlOrphansView> {
-  if (!home.orphans) return { groups: [], notes: 0, read: 0 };
+  if (!home.orphans) return { groups: [], notes: 0, read: 0, more: false };
   const notes = await fieldsOwn<XmlNote, "issuer" | "recipient" | "others" | "month">(COLLECTIONS.partnerXmls, scope, [["orphan", "==", true]], ["issuer", "recipient", "others", "month"], { by: "month", limit: MAX_ORPHANS });
-  return { groups: orphanGroups(notes), notes: home.orphans, read: notes.length };
+  const groups = orphanGroups(notes);
+  return { groups, notes: home.orphans, read: notes.length, more: groups.reduce((sum, g) => sum + g.notes, 0) < notes.length };
 }
 
 // ---------------------------------------------------------------------------
@@ -440,7 +442,7 @@ export async function checkXmlKeys(scope: PortalScope, raw: readonly string[]): 
 // Histórico
 // ---------------------------------------------------------------------------
 
-export interface XmlImportRow extends Pick<XmlImport, "id" | "type" | "byName" | "files" | "tally" | "refused" | "problems" | "skipped" | "undone"> {
+export interface XmlImportRow extends Pick<XmlImport, "id" | "type" | "byName" | "files" | "unsent" | "tally" | "refused" | "problems" | "skipped" | "undone"> {
   at: string;
   /** interrompida: a aba foi fechada no meio. O que entrou vale. */
   status: XmlImport["status"];
@@ -466,10 +468,10 @@ export type XmlMoveRow = XmlImportRow | XmlExportRow;
 const STALLED_MS = 10 * 60_000;
 
 function importRow(move: XmlImport, clients: readonly XmlClient[]): XmlImportRow {
-  const { id, type, byName, files, tally, refused, problems, skipped, undone, createdAt } = move;
+  const { id, type, byName, files, unsent, tally, refused, problems, skipped, undone, createdAt } = move;
   const names = namesOf(clients);
   return {
-    ...{ id, type, byName, files, tally, refused, problems, skipped, undone },
+    ...{ id, type, byName, files, unsent, tally, refused, problems, skipped, undone },
     at: createdAt,
     status: move.status === "andamento" && Date.now() - Date.parse(move.updatedAt) > STALLED_MS ? "interrompida" : move.status,
     months: latestFirst(new Map(Object.entries(move.months))),

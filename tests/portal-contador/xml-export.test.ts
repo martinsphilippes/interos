@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { EMPTY_TALLY, sideSum, xmlMonthId, xmlNoteId, type XmlMonth, type XmlSide } from "../../src/domain/partners/office-xml";
 import { XML_LAYOUTS, exportCards, exportFileCount, exportFiles, exportFilter, exportName, exportRows, sheetColumns, type XmlExportCard, type XmlRow } from "../../src/domain/partners/xml-export";
 import { XML_BATCH_FILES, importKind, packXmls, unpackXmls, withBlock, type XmlImport } from "../../src/domain/partners/xml-import";
-import { askMissingText, askMonthText, pendingLabel, type PendingNote } from "../../src/domain/partners/xml-texts";
+import { askMissingText, askMonthText, monthsToAsk, pendingLabel, type PendingNote } from "../../src/domain/partners/xml-texts";
 import { accessKey, cityServicesXml, cteXml, eventXml, nationalServiceXml, nfeXml, voidXml, type SampleNote } from "../../scripts/seed/fiscal-samples";
 import { MemoryXmlBook } from "../../scripts/seed/xml-book";
 
@@ -65,7 +65,31 @@ describe("histórico", () => {
 
 describe("mensagens", () => {
   const gap = (from: number, to = from) => ({ from, to, month: "2026-11" });
+  const seriesOf = (serie: number, gaps = [gap(5)]) => ({ model: "55", serie: String(serie), issuer: MARKET.doc, gaps });
   const ask = (missing: Parameters<typeof askMissingText>[0]["missing"]) => askMissingText({ officeName: "Alfa", clientName: "Mercado", document: MARKET.doc, missing });
+
+  it("param em quinze linhas por mês, e dizem quantas séries ficaram de fora", () => {
+    const linesWith = (n: number) => ask([{ month: "2026-11", series: Array.from({ length: n }, (_, i) => seriesOf(i + 1)), notes: [] }]).split("\n").filter((line) => line.startsWith("•"));
+    expect(linesWith(15).at(-1)).toBe("• NF-e série 15: 5");
+    expect(linesWith(16).slice(-2)).toEqual(["• NF-e série 15: 5", "• e outra série"]);
+    expect(linesWith(18).slice(-2)).toEqual(["• NF-e série 15: 5", "• e outras 3 séries"]);
+  });
+
+  it("levam no máximo doze meses e um tamanho que cabe no link, os mais recentes", () => {
+    const month = (i: number) => `20${24 + Math.floor(i / 12)}-${String((i % 12) + 1).padStart(2, "0")}`;
+    const missing = (n: number, series = 1, gaps = 1) => Array.from({ length: n }, (_, i) => ({ month: month(i), series: Array.from({ length: series }, (_, s) => seriesOf(s + 1, Array.from({ length: gaps }, (_, g) => gap(1_000_000 + g * 10, 1_000_005 + g * 10)))), notes: [] }));
+    const months = (m: Parameters<typeof monthsToAsk>[0]) => monthsToAsk(m, MARKET.doc).map((x) => x.month);
+    expect(months([])).toEqual([]);
+    expect(months(missing(3))).toEqual(["2024-01", "2024-02", "2024-03"]);
+    expect(months(missing(30))).toEqual(missing(30).slice(-12).map((m) => m.month));
+    // Dez séries com doze faixas cada: pouco mais de 2.500 letras num mês, e dois já passam.
+    const long = missing(6, 10, 12);
+    expect(months(long)).toEqual(["2024-06"]);
+    expect(months(missing(6, 4, 12)).length).toBeGreaterThan(1);
+    // Um mês sozinho vai, mesmo passando.
+    expect(months(missing(1, 15, 12))).toEqual(["2024-01"]);
+    for (const list of [missing(30), long, missing(6, 4, 12), missing(12, 2, 12)]) expect(ask(monthsToAsk(list, MARKET.doc)).length).toBeLessThan(3_400);
+  });
 
   it("pedem o mês inteiro", () => {
     expect(askMonthText({ officeName: "Alfa", clientName: "Mercado", month: "2026-11" })).toContain("Para fechar novembro de 2026, precisamos dos XML das notas de Mercado");

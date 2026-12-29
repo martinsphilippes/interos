@@ -2,7 +2,6 @@
 
 /** XMLInter: notas em que ninguém é cliente do escritório (seção 8.8), reunidas em quem mais aparece nelas. */
 import * as React from "react";
-import { useRouter } from "next/navigation";
 import { Trash2, UserPlus } from "lucide-react";
 import { formatAnyDocument } from "@/domain/partners/office-clients";
 import { competenceLabel } from "@/domain/partners/office-tasks";
@@ -34,37 +33,51 @@ function registered({ created, notes }: XmlRegistration): string | null {
   return notes ? `Já era cliente: agora com mais ${notesOf(notes)}` : null;
 }
 
+/** Linhas citadas pelo nome ao excluir. */
+const MAX_LINES = 3;
+
+/** Excluir as notas de alguém leva também as que estão em linhas de outros: a pergunta diz quantas e quais. */
+function removalText({ notes, elsewhere }: XmlOrphanGroup, partial: boolean): string {
+  const away = elsewhere.reduce((sum, line) => sum + line.notes, 0);
+  const total = notes + away;
+  const more = elsewhere.length - MAX_LINES;
+  const lines = `${elsewhere.slice(0, MAX_LINES).map(nameOf).join(", ")}${more > 0 ? ` e mais ${formatNumber(more)}` : ""}`;
+  const where = away ? `: ${formatNumber(notes)} desta linha e ${formatNumber(away)} que ${away === 1 ? "aparece" : "aparecem"} em ${lines}` : "";
+  return `${total === 1 ? "Sai" : "Saem"}${partial ? " ao menos" : ""} ${notesOf(total)}${where}. Para trazer de volta, é preciso importar os XML de novo.`;
+}
+
 export interface XmlOrphanListProps {
   officeId: string;
   groups: readonly XmlOrphanGroup[];
+  /** Nem todas as notas sem cliente estão nestas linhas. */
+  partial: boolean;
   /** Para quem cadastra clientes. */
   register?: PortalAction<XmlRegistration>;
   /** Só para o responsável. */
   remove?: PortalAction<XmlTurn>;
 }
 
-export function XmlOrphanList({ officeId, groups, register, remove }: XmlOrphanListProps) {
-  const router = useRouter();
+export function XmlOrphanList({ officeId, groups, partial, register, remove }: XmlOrphanListProps) {
   const rows = groups.map((g) => ({ ...g, id: g.document }));
   const marked = useMarked(rows);
   /** Quem é o cliente, quando a nota tem mais de um candidato. */
   const [picks, setPicks] = React.useState<Readonly<Record<string, string>>>({});
-  const [removing, setRemoving] = React.useState<XmlOrphanGroup | null>(null);
+  const [doomed, setDoomed] = React.useState<XmlOrphanGroup | null>(null);
+  const [asking, setAsking] = React.useState(false);
   const done = ({ failed }: XmlRegistration) => {
     if (failed) toast.error(failed === 1 ? "1 ficou de fora: o CNPJ ou CPF não é válido" : `${formatNumber(failed)} ficaram de fora: o CNPJ ou CPF não é válido`);
     marked.clear();
   };
   const adding = useRun(register && inTurns(register), done, toast.error);
+  const removing = useRun(remove && inTurns(remove), () => undefined, toast.error);
   const chosen = (g: XmlOrphanGroup): XmlOrphanParty => g.others.find((o) => o.document === picks[g.document]) ?? g;
   const add = (list: readonly XmlOrphanGroup[]) => {
     const clients = list.map(chosen).map((p) => ({ document: p.document, name: nameOf(p) }));
     adding.run({ officeId, clients }, registered);
   };
-  const confirm = async () => {
-    const result = await inTurns(remove!)({ officeId, document: removing!.document });
-    if (!result.ok) return void toast.error(result.error);
-    toast.success(result.data.notes === 1 ? "1 nota excluída" : `${notesOf(result.data.notes)} excluídas`);
-    router.refresh();
+  const ask = (g: XmlOrphanGroup) => {
+    setDoomed(g);
+    setAsking(true);
   };
   return (
     <>
@@ -91,7 +104,7 @@ export function XmlOrphanList({ officeId, groups, register, remove }: XmlOrphanL
               {register || remove ? (
                 <div className="flex gap-2">
                   {remove ? (
-                    <Button size="sm" variant="ghost" onClick={() => setRemoving(g)} aria-label={`Excluir as notas de ${nameOf(g)}`}>
+                    <Button size="sm" variant="ghost" disabled={removing.pending} loading={removing.pending && doomed?.document === g.document} onClick={() => ask(g)} aria-label={`Excluir as notas de ${nameOf(g)}`}>
                       <Trash2 /> Excluir
                     </Button>
                   ) : null}
@@ -111,21 +124,17 @@ export function XmlOrphanList({ officeId, groups, register, remove }: XmlOrphanL
           <UserPlus /> Cadastrar {formatNumber(marked.selected.length)}
         </Button>
       </BulkBar>
-      <RemoveDialog group={removing} onClose={() => setRemoving(null)} onConfirm={confirm} />
+      {doomed ? (
+        <ConfirmDialog
+          open={asking}
+          onOpenChange={setAsking}
+          destructive
+          title={`Excluir as notas de ${nameOf(doomed)}?`}
+          description={removalText(doomed, partial)}
+          confirmLabel="Excluir"
+          onConfirm={() => removing.run({ officeId, document: doomed.document }, ({ notes }) => (notes === 1 ? "1 nota excluída" : `${notesOf(notes)} excluídas`))}
+        />
+      ) : null}
     </>
-  );
-}
-
-function RemoveDialog({ group, onClose, onConfirm }: { group: XmlOrphanGroup | null; onClose: () => void; onConfirm: () => Promise<void> }) {
-  return (
-    <ConfirmDialog
-      open={Boolean(group)}
-      onOpenChange={(open) => !open && onClose()}
-      destructive
-      title={group ? `Excluir as notas de ${nameOf(group)}?` : ""}
-      description="Saem todas as notas sem cliente em que ele ou uma filial dele aparece. Para trazer de volta, é preciso importar os XML de novo."
-      confirmLabel="Excluir"
-      onConfirm={onConfirm}
-    />
   );
 }

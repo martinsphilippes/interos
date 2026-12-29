@@ -1319,11 +1319,20 @@ que segue abaixo); cada submódulo entra num PR próprio, na ordem de D13.
   e o que cada mudança faz nos cartões), `xml-series.ts` (o que falta), `xml-export.ts` (pastas e planilha), `xml-texts.ts` e
   `xml-views.ts`. No navegador, `components/portal-contador/xml-send.ts` abre os .zip (`src/lib/zip-read.ts`, sem biblioteca) e
   manda só os XML, em lotes: até 200 arquivos, 3,5 MB comprimidos e 16 MB abertos, três ao mesmo tempo. Reenviar um lote não
-  duplica: cada nota tem um id só, e o lote já recebido é reconhecido pelo número. O servidor não confia no que o navegador
-  leu: abre com limite de tamanho (`xml-read.ts`), sem DTD nem entidades externas, e grava em blocos de 300
-  (`src/server/partners/xml.ts`). O que pode demorar (desfazer, ligar notas ao cliente novo, excluir por CNPJ) devolve `done`, e
-  a tela repete (`inTurns`). O .zip da exportação é montado enquanto desce (`xml-content.ts`), e só depois de entregue inteiro
-  o mês conta como exportado. Cadastrar cliente em qualquer tela liga as notas dele (`client-sync.ts`).
+  duplica: cada nota tem um id só, e o lote já recebido é reconhecido pelo número. Quem conduz a importação é `xml-run.ts`,
+  fora do React: ela continua quando a página muda, com a janela no `ShellSlot` da casca do portal. Encerrar também é uma rota
+  (`PUT`), que o navegador repete até o resumo voltar e que fecha a porta para lote atrasado. O servidor não confia no que o
+  navegador leu: abre com limite de tamanho (`xml-read.ts`), sem DTD nem entidades externas, e grava em blocos de 300
+  (`src/server/partners/xml.ts`). Quem espera a vez no mesmo escritório fica numa fila do processo (`src/lib/keyed-queue.ts`),
+  sem segurar conexão do banco; entre processos, vale a trava, com 10 s de limite (503, e o navegador tenta de novo). O que
+  pode demorar (desfazer, ligar notas ao cliente novo, excluir por CNPJ) devolve `done`, e a tela repete (`inTurns`). A
+  exportação conta as notas fora da trava, o .zip é montado enquanto desce (`xml-content.ts`), e só depois de entregue inteiro
+  o mês conta como exportado. Cadastrar cliente em qualquer tela liga as notas dele (`client-sync.ts`). Varredura diária
+  `notas_escritorios`.
+- **Ações nas telas do portal** (`components/portal-contador/use-run.ts`): `useRun` chama a server action fora da transição
+  (dentro dela, o Next seguraria a troca de página até a resposta) e só o `router.refresh()` vai numa. `callAction` troca o
+  pedido que não chegou ao servidor por um aviso de conexão, e deixa passar o desvio para o login e a troca de versão, que a
+  tela de erro trata (`useRaise`). Em botão novo, usar um dos dois, e não a ação direto.
 - **Carteira e regra 3**: `partner_client_links` com categorias autorizadas (quem autorizou e quando); só vínculo ATIVO
   e com a categoria vale no portal (`linkedClientIds`, `clientLinkFor`, `linkedClientSummaries` em `scope.ts`, que
   devolvem só nome e documento do cliente). Criar, mudar categorias (categoria nova exige quem autorizou), suspender,

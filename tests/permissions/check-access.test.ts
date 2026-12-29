@@ -277,11 +277,11 @@ describe("repositório real", () => {
   // por link); + 2 páginas e 1 função no app do cliente (as contas com o escritório).
   // Assistente de IA: + 1 página, 3 actions (nome e compartilhar, excluir, avaliar) e 1 handler de API (a pergunta) no portal.
   // Dados sugeridos no contrato: + 1 action em Contratos (consultar CNPJ/CEP na BrasilAPI para o faturamento).
-  // XMLInter: + 1 página, 12 actions (encerrar e desfazer a importação, abrir e excluir notas, conferir chaves, pedido, sem
-  // movimento, dispensar e voltar a cobrar números, cadastrar e excluir sem cliente, exportar) e 4 handlers de API (receber os
-  // XML, baixar um, a planilha e o arquivo da exportação) no portal.
-  it("inventário: 149 páginas (16 isentas; 25 do Portal do Contador; 14 do app do cliente), 510 funções 'use server' (8 isentas; 79 do portal; 14 do app), 64 handlers de API (25 isentos) e 8 rotas do app", () => {
-    expect(report.totals).toMatchObject({ pages: 149, pagesExempt: 16, serverFunctions: 510, serverFunctionsExempt: 8, apiHandlers: 64, apiExempt: 25, portalPages: 25, portalServerFunctions: 79, portalApiHandlers: 13, clientPages: 14, clientServerFunctions: 14, clientHandlers: 8 });
+  // XMLInter: + 1 página, 11 actions (desfazer a importação, abrir e excluir notas, conferir chaves, pedido, sem movimento,
+  // dispensar e voltar a cobrar números, cadastrar e excluir sem cliente, exportar) e 5 handlers de API (receber os XML,
+  // encerrar a importação, baixar um, a planilha e o arquivo da exportação) no portal.
+  it("inventário: 149 páginas (16 isentas; 25 do Portal do Contador; 14 do app do cliente), 509 funções 'use server' (8 isentas; 78 do portal; 14 do app), 65 handlers de API (25 isentos) e 8 rotas do app", () => {
+    expect(report.totals).toMatchObject({ pages: 149, pagesExempt: 16, serverFunctions: 509, serverFunctionsExempt: 8, apiHandlers: 65, apiExempt: 25, portalPages: 25, portalServerFunctions: 78, portalApiHandlers: 14, clientPages: 14, clientServerFunctions: 14, clientHandlers: 8 });
   });
 
   it("categorias estruturais zeradas: toda página/função/rota tem dono, toda chave existe, todo guard aponta para função, nenhum público trocado", () => {

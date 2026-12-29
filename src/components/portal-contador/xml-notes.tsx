@@ -2,7 +2,6 @@
 
 /** XMLInter: as notas da tela e a gaveta de cada uma (seção 8.8). Produtos e observações são lidos do XML ao abrir. */
 import * as React from "react";
-import { useRouter } from "next/navigation";
 import { AlertTriangle, ArrowRight, Copy, Download, Trash2 } from "lucide-react";
 import { XML_TAXES } from "@/domain/partners/fiscal-keys";
 import type { XmlDetails, XmlParty } from "@/domain/partners/fiscal-xml";
@@ -13,7 +12,6 @@ import { XML_KIND_LABELS, XML_PURPOSE_LABELS, XML_REFUSAL_HINTS, XML_SIDE_NAMES,
 import type { XmlNoteRow } from "@/server/accountant-portal/xml";
 import { formatCurrency, formatNumber } from "@/lib/format";
 import { cn } from "@/lib/utils";
-import { CONNECTION_LOST } from "@/components/files/stored-file-transfer";
 import { Badge, type BadgeProps } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { buttonVariants } from "@/components/ui/button-variants";
@@ -26,7 +24,7 @@ import { toast } from "@/components/ui/toast";
 import { focusPanel } from "./app-parts";
 import { copyText } from "./copy-text";
 import { BulkBar, MarkAll, useMarked } from "./marked";
-import type { PortalAction } from "./use-run";
+import { callAction, useRaise, useRun, type PortalAction } from "./use-run";
 import { xmlFileHref } from "./xml-path";
 
 const STATE_VARIANTS: Record<XmlState, BadgeProps["variant"]> = { autorizada: "success", cancelada: "muted", substituida: "muted", denegada: "muted", "sem-autorizacao": "danger", divergente: "warning", "sem-xml": "danger", inutilizada: "muted" };
@@ -58,33 +56,39 @@ interface Opened {
 
 function useOpened(officeId: string, read: XmlNoteListProps["read"]) {
   const [opened, setOpened] = React.useState<Opened | null>(null);
-  const last = React.useRef("");
+  const raise = useRaise();
   const open = async (note: XmlNoteRow) => {
-    last.current = note.id;
     setOpened({ note });
     if (!note.hasXml) return;
-    const result = await read({ officeId, id: note.id }).catch(() => ({ ok: false as const, error: CONNECTION_LOST }));
-    if (last.current === note.id) setOpened((o) => o && { ...o, ...(result.ok ? { details: result.data } : { error: result.error }) });
+    const result = await callAction(() => read({ officeId, id: note.id })).catch(raise);
+    // A gaveta pode já ser de outra nota.
+    if (result) setOpened((o) => (o?.note.id === note.id ? { note, ...(result.ok ? { details: result.data } : { error: result.error }) } : o));
   };
-  const close = () => {
-    last.current = "";
-    setOpened(null);
-  };
+  /** Com `ids`, só se a nota aberta for uma delas. */
+  const close = (ids?: readonly string[]) => setOpened((o) => (o && ids && !ids.includes(o.note.id) ? o : null));
   return { opened, open, close };
 }
 
 export function XmlNoteList({ officeId, rows, clientId, read, remove }: XmlNoteListProps) {
-  const router = useRouter();
   const marked = useMarked(rows);
   const { opened, open, close } = useOpened(officeId, read);
-  const [removing, setRemoving] = React.useState<readonly XmlNoteRow[]>([]);
-  const confirm = async () => {
-    const result = await remove!({ officeId, ids: removing.map((n) => n.id) });
-    if (!result.ok) return void toast.error(result.error);
-    toast.success(result.data.notes === 1 ? "Nota excluída" : `${formatNumber(result.data.notes)} notas excluídas`);
-    marked.clear();
-    close();
-    router.refresh();
+  const [doomed, setDoomed] = React.useState<readonly XmlNoteRow[]>([]);
+  const [asking, setAsking] = React.useState(false);
+  const erasing = useRun(remove, () => undefined, toast.error);
+  const ask = (notes: readonly XmlNoteRow[]) => {
+    setDoomed(notes);
+    setAsking(true);
+  };
+  const erase = () => {
+    const ids = doomed.map((n) => n.id);
+    erasing.run(
+      { officeId, ids },
+      ({ notes }) => (notes === 1 ? "Nota excluída" : `${formatNumber(notes)} notas excluídas`),
+      () => {
+        marked.clear();
+        close(ids);
+      },
+    );
   };
   return (
     <>
@@ -142,26 +146,26 @@ export function XmlNoteList({ officeId, rows, clientId, read, remove }: XmlNoteL
       </ul>
       {remove ? (
         <BulkBar label="Notas marcadas" count={marked.selected.length} onClear={marked.clear}>
-          <Button size="sm" variant="destructive" onClick={() => setRemoving(marked.selected)}>
+          <Button size="sm" variant="destructive" loading={erasing.pending} onClick={() => ask(marked.selected)}>
             <Trash2 /> Excluir
           </Button>
         </BulkBar>
       ) : null}
       <Drawer open={Boolean(opened)} onOpenChange={(o) => !o && close()}>
-        <DrawerContent onOpenAutoFocus={focusPanel}>{opened ? <NoteDetail {...opened} onRemove={remove ? () => setRemoving([opened.note]) : undefined} /> : null}</DrawerContent>
+        <DrawerContent onOpenAutoFocus={focusPanel}>{opened ? <NoteDetail {...opened} removing={erasing.pending} onRemove={remove ? () => ask([opened.note]) : undefined} /> : null}</DrawerContent>
       </Drawer>
       <ConfirmDialog
-        open={removing.length > 0}
-        onOpenChange={(o) => !o && setRemoving([])}
+        open={asking}
+        onOpenChange={setAsking}
         destructive
-        title={removing.length === 1 ? `Excluir a ${titleOf(removing[0])}?` : `Excluir ${formatNumber(removing.length)} notas?`}
+        title={doomed.length === 1 ? `Excluir a ${titleOf(doomed[0])}?` : `Excluir ${formatNumber(doomed.length)} notas?`}
         description={
-          removing.length === 1
+          doomed.length === 1
             ? "Ela sai também das somas e da numeração do mês. Para trazer de volta, é preciso importar o XML de novo."
             : "Elas saem também das somas e da numeração do mês. Para trazer de volta, é preciso importar os XML de novo."
         }
         confirmLabel="Excluir"
-        onConfirm={confirm}
+        onConfirm={erase}
       />
     </>
   );
@@ -179,7 +183,7 @@ function Party({ label, party, note }: { label: string; party: XmlParty; note: X
   );
 }
 
-function NoteDetail({ note: n, details, error, onRemove }: Opened & { onRemove?: () => void }) {
+function NoteDetail({ note: n, details, error, removing, onRemove }: Opened & { removing: boolean; onRemove?: () => void }) {
   const hints = [XML_STATE_HINTS[n.state], ...n.refusedBy.map((who) => XML_REFUSAL_HINTS[who])].filter(Boolean);
   const taxes = XML_TAXES.flatMap((tax) => (n.taxes?.[tax] ? [{ tax, value: n.taxes[tax]! }] : []));
   const facts = [
@@ -302,7 +306,7 @@ function NoteDetail({ note: n, details, error, onRemove }: Opened & { onRemove?:
       {onRemove || n.hasXml ? (
         <DrawerFooter>
           {onRemove ? (
-            <Button variant="ghost" className="sm:mr-auto" onClick={onRemove}>
+            <Button variant="ghost" className="sm:mr-auto" loading={removing} onClick={onRemove}>
               <Trash2 /> Excluir
             </Button>
           ) : null}

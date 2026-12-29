@@ -14,7 +14,7 @@ import { officeClientId, type OfficeClient } from "@/domain/partners/office-clie
 import { monthSituation, xmlMonthId, xmlNoteId, type XmlBox, type XmlFile, type XmlMonth, type XmlNote } from "@/domain/partners/office-xml";
 import type { XmlExport } from "@/domain/partners/xml-export";
 import { XML_BATCH_FILES, XML_MAX_BYTES, XML_TOTAL_BYTES, type PackedXml, type XmlImport } from "@/domain/partners/xml-import";
-import type { XmlSeries } from "@/domain/partners/xml-series";
+import { seriesReport, type XmlSeries } from "@/domain/partners/xml-series";
 import { inflate, readZip } from "@/lib/zip-read";
 import { XmlBusyError, excuseNumbers, finishExport, finishImport, markAsked, relinkXmls, removeOrphans, removeXmls, restoreNumbers, setNoMovement, startExport, storeXmls, sweepXml, undoImport, xmlMoveId, xmlUsage, type XmlExportRequest } from "@/server/partners/xml";
 import { exportResponse, readXmlContent } from "@/server/partners/xml-content";
@@ -162,6 +162,30 @@ describe("importar", () => {
     expect(JSON.stringify(events[0])).not.toMatch(/11222333|Mercado|nota-1/);
   });
 
+  it("encerrar fecha a porta mesmo sem nenhum lote, e diz quantos arquivos não chegaram", async () => {
+    // Nenhuma resposta voltou, e o navegador não sabe se algo chegou.
+    const lost = newCode();
+    const left = { skipped: 1, refused: 2, problems: [{ file: "a.rar", reason: "Não abre." }], expected: 900 };
+    const row = await finishImport(officeId, lost, left, ana, clock);
+    expect(row).toMatchObject({ status: "concluida", files: 0, unsent: 900, skipped: 1, refused: 2, byName: "Ana", tally: { read: 0 } });
+    expect(await finishImport(officeId, lost, { ...left, expected: 5 }, ana, clock)).toEqual(row);
+    await expect(send(lost, [nfeXml(sale(1))])).rejects.toThrow("já foi encerrada");
+    expect(await notesOf()).toHaveLength(0);
+    // Quem para no meio: chegaram dois dos cinco. O que chegou fica.
+    const half = newCode();
+    await send(half, [nfeXml(sale(1)), nfeXml(sale(2))]);
+    expect(await finishImport(officeId, half, { skipped: 0, refused: 0, problems: [], expected: 5 }, ana, clock)).toMatchObject({ files: 2, unsent: 3, tally: { added: 2 } });
+    // Sem parar, ou com tudo aqui, não há o que dizer.
+    expect((await importAll([nfeXml(sale(3))])).unsent).toBeUndefined();
+    const whole = newCode();
+    await send(whole, [nfeXml(sale(4))]);
+    expect((await finishImport(officeId, whole, { skipped: 0, refused: 0, problems: [], expected: 1 }, ana, clock)).unsent).toBeUndefined();
+    // Só o que trouxe algo vai para a auditoria.
+    expect((await auditOf()).map((e) => e.payload.files)).toEqual([2, 1, 1]);
+    await expect(finishImport(officeId, "x", left, ana, clock)).rejects.toThrow("Importação inválida");
+    await expect(finishImport(officeId, half, left, bruno, clock)).rejects.toThrow("não encontrada");
+  });
+
   it("divide o arquivo com muitas notas em blocos e retoma de onde parou", async () => {
     const city = cityServicesXml(Array.from({ length: 700 }, (_, i) => ({ issuer: CLINIC, recipient: MARKET, number: i + 1, on: "2026-11-05", total: 10 })));
     const code = newCode();
@@ -258,7 +282,6 @@ describe("importar", () => {
   it("recusa importação inválida e o banco cheio", async () => {
     await expect(send("curto", [nfeXml(sale(1))])).rejects.toThrow("inválida");
     await expect(send(newCode(), [])).rejects.toThrow("de 1 a 200");
-    await expect(finish("importacao-que-nao-existe")).rejects.toThrow("não encontrada");
     const full = `${RUN}cheio`;
     await create<XmlBox>(COLLECTIONS.partnerXmlBoxes, { officeId: full, notes: 1, orphans: 0, bytes: XML_TOTAL_BYTES + 1, at: "2026-12-01T00:00:00.000Z" }, full);
     await expect(send(newCode(), [nfeXml(sale(1))])).rejects.toThrow("espaço do XMLInter acabou");
@@ -283,6 +306,27 @@ describe("desfazer e excluir", () => {
     expect(await getById<XmlImport>(COLLECTIONS.partnerXmlMoves, second.id)).toMatchObject({ status: "desfeita", undone: { byName: "Bruno", notes: 2 }, tally: { added: 2 } });
     await expect(undoImport(officeId, second.id, ana, clock)).rejects.toThrow("já foi desfeita");
     await expect(undoImport(officeId, xmlMoveId(officeId, "nenhuma-aqui"), ana, clock)).rejects.toThrow("não encontrada");
+  });
+
+  it("desfazer conta as mesmas notas que a importação contou: inutilização e evento solto não são notas", async () => {
+    // O cancelamento veio antes da nota, e o da 9 veio sem ela.
+    const move = await importAll([
+      eventXml({ key: accessKey(sale(2)), author: MARKET, on: "2026-11-13" }),
+      eventXml({ key: accessKey(sale(9)), author: MARKET, on: "2026-11-13" }),
+      nfeXml(sale(1)),
+      nfeXml(sale(2)),
+      voidXml({ issuer: MARKET, from: 4, to: 4, on: "2026-11-20" }),
+    ]);
+    expect(move.tally).toEqual({ read: 5, added: 2, completed: 0, repeated: 0, events: 2, voids: 1, orphans: 0 });
+    expect(await notesOf()).toHaveLength(4);
+    expect(await undoImport(officeId, move.id, ana, clock)).toEqual({ done: true, notes: 2 });
+    expect(await notesOf()).toHaveLength(0);
+    // Já a que estava aqui só com o evento é completada, e fica.
+    await importAll([eventXml({ key: accessKey(sale(9)), author: MARKET, on: "2026-11-13" })]);
+    const second = await importAll([nfeXml(sale(9))]);
+    expect(second.tally).toMatchObject({ added: 0, completed: 1 });
+    expect(await undoImport(officeId, second.id, ana, clock)).toEqual({ done: true, notes: 0 });
+    expect((await noteOf(sale(9)))!.state).toBe("cancelada");
   });
 
   it("desfazer uma importação que ainda está chegando fecha a porta", async () => {
@@ -435,17 +479,34 @@ describe("conferir", () => {
   it("dispensar um número tira a cobrança, e voltar atrás a devolve", async () => {
     await importAll([1, 5, 9].map((n) => nfeXml(sale(n))));
     expect((await cardOf(MARKET)).missing).toBe(6);
-    await excuseNumbers(officeId, { seriesId: seriesOf(), from: 2, to: 4, reason: " Não usou " }, bruno, clock);
+    await excuseNumbers(officeId, { seriesId: seriesOf(), ranges: [[2, 4]], reason: " Não usou " }, bruno, clock);
     expect((await cardOf(MARKET)).missing).toBe(3);
-    expect(await getById<XmlSeries>(COLLECTIONS.partnerXmlSeries, seriesOf())).toMatchObject({ excused: [{ from: 2, to: 4, reason: "Não usou", byName: "Bruno" }], gaps: { "2026-11": 3 }, gapMonths: ["2026-11"] });
+    expect(await getById<XmlSeries>(COLLECTIONS.partnerXmlSeries, seriesOf())).toMatchObject({ excused: [{ numbers: "2-4", reason: "Não usou", byName: "Bruno" }], gaps: { "2026-11": 3 }, gapMonths: ["2026-11"] });
     // A nota que chega depois não derruba a dispensa das outras.
     await importAll([nfeXml(sale(3))]);
     expect((await cardOf(MARKET)).missing).toBe(3);
-    await restoreNumbers(officeId, { seriesId: seriesOf(), from: 2, to: 4 }, clock);
+    await restoreNumbers(officeId, { seriesId: seriesOf(), numbers: "2-4" }, clock);
     expect((await cardOf(MARKET)).missing).toBe(5);
-    await expect(excuseNumbers(officeId, { seriesId: seriesOf(), from: 2, to: 4, reason: " " }, ana, clock)).rejects.toThrow("Diga por que");
-    await expect(excuseNumbers(officeId, { seriesId: seriesOf(), from: 4, to: 2, reason: "x" }, ana, clock)).rejects.toThrow("inválidos");
-    await expect(excuseNumbers(officeId, { seriesId: `${RUN}outro__x`, from: 1, to: 1, reason: "x" }, ana, clock)).rejects.toThrow("não encontrada");
+    await expect(excuseNumbers(officeId, { seriesId: seriesOf(), ranges: [[2, 4]], reason: " " }, ana, clock)).rejects.toThrow("Diga por que");
+    for (const ranges of [[], [[4, 2]], [[0, 2]], [[1, 1.5]], [[2, 4], [9, 8]]] as [number, number][][]) await expect(excuseNumbers(officeId, { seriesId: seriesOf(), ranges, reason: "x" }, ana, clock)).rejects.toThrow("inválidos");
+    await expect(excuseNumbers(officeId, { seriesId: `${RUN}outro__x`, ranges: [[1, 1]], reason: "x" }, ana, clock)).rejects.toThrow("não encontrada");
+  });
+
+  it("dispensar várias faixas de uma vez não leva o que há entre elas, e uma volta só desfaz", async () => {
+    await importAll([7, 10, 1200, 1204, 1207].map((n) => nfeXml(sale(n))));
+    const report = async () => seriesReport((await getById<XmlSeries>(COLLECTIONS.partnerXmlSeries, seriesOf()))!);
+    expect(await report()).toMatchObject({ gaps: [{ from: 8, to: 9 }, { from: 1201, to: 1203 }, { from: 1205, to: 1206 }], jumps: [{ from: 11, to: 1199 }] });
+    // Fora de ordem e encostadas, viram o mesmo registro.
+    await excuseNumbers(officeId, { seriesId: seriesOf(), ranges: [[1205, 1206], [8, 8], [9, 9]], reason: "Não usou" }, ana, clock);
+    await excuseNumbers(officeId, { seriesId: seriesOf(), ranges: [[8, 9], [1205, 1206]], reason: "Foi inutilizado" }, bruno, clock);
+    expect(await report()).toMatchObject({ gaps: [{ from: 1201, to: 1203 }], jumps: [{ from: 11, to: 1199 }] });
+    expect((await getById<XmlSeries>(COLLECTIONS.partnerXmlSeries, seriesOf()))!.excused).toMatchObject([{ numbers: "8-9,1205-1206", reason: "Foi inutilizado", byName: "Bruno" }]);
+    expect((await cardOf(MARKET)).missing).toBe(3);
+    // Voltar a cobrar é uma dispensa por vez: a outra continua.
+    await excuseNumbers(officeId, { seriesId: seriesOf(), ranges: [[1201, 1203]], reason: "Não usou" }, ana, clock);
+    expect((await cardOf(MARKET)).missing).toBe(0);
+    await restoreNumbers(officeId, { seriesId: seriesOf(), numbers: "8-9,1205-1206" }, clock);
+    expect((await cardOf(MARKET)).missing).toBe(4);
   });
 });
 
@@ -494,6 +555,16 @@ describe("exportar", () => {
     expect(await cardOf(MARKET)).toMatchObject({ exportedAt: move.at, exportedByName: "Ana" });
     expect(monthSituation(await cardOf(CLINIC))).toBe("exportado");
     expect(await getById<XmlExport>(COLLECTIONS.partnerXmlMoves, move.id)).toHaveProperty("finishedAt");
+  });
+
+  it("o código de uma exportação não serve para importar, encerrar nem desfazer", async () => {
+    await importAll([nfeXml(sale(1))]);
+    const move = await open();
+    const code = move.id.slice(officeId.length + 2);
+    await expect(send(code, [nfeXml(sale(2))])).rejects.toThrow("já foi encerrada");
+    await expect(finish(code)).rejects.toThrow("não encontrada");
+    await expect(undoImport(officeId, move.id, ana, clock)).rejects.toThrow("não encontrada");
+    expect(await getById<XmlExport>(COLLECTIONS.partnerXmlMoves, move.id)).toEqual(move);
   });
 
   it("depois, leva só o que chegou ou mudou", async () => {

@@ -56,7 +56,7 @@ export async function NotasView({ ctx, scope, home, sp }: ViewProps) {
                 {view.capped && q ? "Mais de " : ""}
                 {view.total === 1 ? "1 nota" : `${formatNumber(view.total)} notas`}
               </b>
-              {side && !(view.capped && q) ? `, somando ${formatCurrency(view.value / 100)} sem as canceladas` : ""}
+              {side && !(view.capped && q) ? `, somando ${formatCurrency(view.value / 100)} sem as canceladas e as substituídas` : ""}
               {view.total > view.listed || view.capped ? `. A lista mostra as ${formatNumber(view.listed)} mais recentes: use os filtros para as outras.` : ""}
             </p>
             {canPortal(ctx, "contador.xml.exportar") ? (

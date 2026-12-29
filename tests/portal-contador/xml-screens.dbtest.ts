@@ -25,14 +25,16 @@ vi.mock("next/server", async (original) => ({ ...(await original<typeof import("
 
 import HomeScreen from "@/app/(contador)/portal-contador/page";
 import XmlScreen from "@/app/(contador)/portal-contador/xml/page";
-import { POST } from "@/app/api/portal-contador/xml/route";
+import { POST, PUT } from "@/app/api/portal-contador/xml/route";
 import { GET as NOTE } from "@/app/api/portal-contador/xml/[nota]/route";
 import { GET as EXPORT } from "@/app/api/portal-contador/xml/exportar/[id]/route";
 import { GET as SHEET } from "@/app/api/portal-contador/xml/planilha/route";
 import { COLLECTIONS, type ActionResult } from "@/domain/types";
 import { xmlNoteId, type XmlBox, type XmlNote } from "@/domain/partners/office-xml";
+import type { OfficeClient } from "@/domain/partners/office-clients";
 import type { PartnerOffice, PartnerRole } from "@/domain/partners/types";
 import { packXmls, type XmlImport } from "@/domain/partners/xml-import";
+import { MAX_HOLES } from "@/domain/partners/xml-series";
 import { readZip } from "@/lib/zip-read";
 import { create, getById, list, remove, update } from "@/server/db";
 import { docdb } from "@/server/docdb";
@@ -89,11 +91,14 @@ const API = "https://sistema.example/api/portal-contador/xml";
 let codes = 0;
 const send = (w: World, sources: readonly string[], { code = `teste-${++codes}-abc`, batch = 0 as number | string, officeId = w.id } = {}) =>
   POST(new Request(`${API}?escritorio=${officeId}&importacao=${code}&lote=${batch}`, { method: "POST", body: packXmls(sources.map((xml, i) => ({ name: `nota-${i + 1}.xml`, data: deflateRawSync(xml) }))) }));
-async function importAll(w: World, sources: readonly string[], left = { skipped: 0, refused: 0, problems: [] as { file: string; reason: string }[] }): Promise<XmlImportRow> {
+const NOTHING_LEFT = { skipped: 0, refused: 0, problems: [] as { file: string; reason: string }[] };
+const close = (w: World, code: string, left: unknown = NOTHING_LEFT, officeId = w.id) => PUT(new Request(`${API}?escritorio=${officeId}&importacao=${code}`, { method: "PUT", body: typeof left === "string" ? left : JSON.stringify(left) }));
+const finish = (w: World, code: string, left?: unknown) => ok<XmlImportRow>(close(w, code, left).then((r) => r.json()));
+async function importAll(w: World, sources: readonly string[]): Promise<XmlImportRow> {
   const code = `teste-${++codes}-abc`;
   const response = await send(w, sources, { code });
   expect(await response.json()).toEqual({ ok: true, data: null });
-  return ok(actions.finishXmlImportAction({ officeId: w.id, code, ...left }));
+  return finish(w, code);
 }
 const noteId = (w: World, note: SampleNote) => xmlNoteId(w.id, accessKey(note));
 const home = (w: World) => getXmlHome(scope(w), {});
@@ -196,7 +201,7 @@ describe("as telas", () => {
     const w = await busy();
     const html = await screen({ visao: "notas", cliente: w.padaria, lado: "saida" });
     const text = textOf(html);
-    expect(text).toContain("|4 notas|, somando R$ 206,00 sem as canceladas|");
+    expect(text).toContain("|4 notas|, somando R$ 206,00 sem as canceladas e as substituídas|");
     expect(text).toMatch(/NF-e 6\|12\/11\/2026 · série 1\|R\$ 106,00\|Padaria Central Ltda\|Moinho Dourado\|Saída\|Sem autorização/);
     expect(text).toMatch(/NF-e 2\|[^|]+\|R\$ 102,00\|Padaria Central Ltda\|Oficina Boa Vista\|Saída\|Cancelada/);
     expect(hrefs(html)).toContain(`/api/portal-contador/xml/planilha?cliente=${w.padaria}&lado=saida&mes=2026-11`);
@@ -239,7 +244,7 @@ describe("as telas", () => {
     await (await exported(id)).arrayBuffer();
     await importAll(w, [nfeXml(sale(3))]);
     const html = await screen({ mes: "2026-12" });
-    expect(textOf(html)).toContain("|Chegaram notas de meses já exportados:|novembro de 2026|(1 cliente)|.|");
+    expect(textOf(html)).toContain("|Mudaram as notas de meses já exportados:|novembro de 2026|(1 cliente)|.|");
     expect(hrefs(html)).toContain("/portal-contador/xml?mes=2026-11&situacao=mudou");
     const history = textOf(await screen({ visao: "historico" }));
     expect(history).toMatch(/\|Exportação\|Ana, 10\/12\/2026[^|]*\|5\|notas de novembro de 2026: /);
@@ -254,7 +259,10 @@ describe("importar pela tela", () => {
     const sources = [nfeXml(sale(1)), nfeXml(sale(2, { recipient: GARAGE })), "<nada/>"];
     expect((await send(w, sources, { code })).status).toBe(200);
     expect((await send(w, sources, { code })).status).toBe(200);
-    const row = await ok(actions.finishXmlImportAction({ officeId: w.id, code, skipped: 2, refused: 1, problems: [{ file: "fotos.rar", reason: "Abra o .rar e mande os XML." }] }));
+    const left = { skipped: 2, refused: 1, problems: [{ file: "fotos.rar", reason: "Abra o .rar e mande os XML." }] };
+    const row = await finish(w, code, left);
+    // A resposta pode não ter voltado: encerrar de novo devolve o mesmo.
+    expect(await finish(w, code, left)).toEqual(row);
     expect(row).toMatchObject({ type: "importacao", byName: "Ana", status: "concluida", files: 3, skipped: 2, refused: 2, tally: { read: 2, added: 2, repeated: 0 }, months: [{ month: "2026-11", n: 2 }], clientCount: 2 });
     expect(row.clients).toEqual([{ id: w.padaria, name: "Padaria Central", n: 2 }, { id: w.oficina, name: "Oficina Boa Vista", n: 1 }]);
     expect(row.problems.map((p) => p.file)).toEqual(["nota-3.xml", "fotos.rar"]);
@@ -270,7 +278,10 @@ describe("importar pela tela", () => {
     expect((await send(w, [nfeXml(sale(1))], { batch: "x" })).status).toBe(400);
     expect((await POST(new Request(`${API}?escritorio=${w.id}&importacao=importacao-9&lote=0`, { method: "POST", body: new Uint8Array(4_000_001) }))).status).toBe(413);
     await send(w, [nfeXml(sale(1))], { code: "importacao-9" });
-    await ok(actions.finishXmlImportAction({ officeId: w.id, code: "importacao-9", skipped: 0, refused: 0, problems: [] }));
+    expect((await close(w, "importacao-9", NOTHING_LEFT, other.id)).status).toBe(409);
+    for (const broken of ["{", {}, { ...NOTHING_LEFT, skipped: -1 }, { ...NOTHING_LEFT, problems: Array.from({ length: 201 }, () => ({ file: "a", reason: "b" })) }]) expect((await close(w, "importacao-9", broken)).status).toBe(400);
+    expect((await close(w, "x")).status).toBe(400);
+    await finish(w, "importacao-9");
     const late = await send(w, [nfeXml(sale(2))], { code: "importacao-9", batch: 1 });
     expect([late.status, (await late.json()).error]).toEqual([400, expect.stringContaining("encerrada")]);
     expect((await home(w)).usage).toMatchObject({ notes: 1, limit: 100_000, maxBytes: 100_000 * 6 * 1024 });
@@ -308,6 +319,29 @@ describe("por cliente", () => {
     expect(garage.ask).toBeUndefined();
     await ok(actions.markXmlAskedAction({ officeId: w.id, clientId: w.padaria, months: ["2026-11"] }));
     expect((await month(w)).rows[1].asked).toMatchObject({ byName: "Ana" });
+  });
+
+  it("pede o mês inteiro a quem não mandou nota nenhuma, mesmo que haja número faltando ou evento solto; ao inativo e ao sem movimento, nada", async () => {
+    const w = await office();
+    await importAll(w, [
+      // Só uma carta de correção, sem a nota; e a 2 em outubro e a 5 em dezembro: as que faltam são de novembro.
+      eventXml({ key: accessKey(sale(9)), author: BAKERY, on: "2026-11-13", code: "110110" }),
+      nfeXml(sale(2, { issuer: GARAGE, on: "2026-10-05" })),
+      nfeXml(sale(5, { issuer: GARAGE, on: "2026-12-02" })),
+    ]);
+    const ask = async (id: string) => (await month(w)).rows.find((r) => r.id === id);
+    expect(await ask(w.padaria)).toMatchObject({ situation: "pendente", silent: true, pending: { missingXml: 1 } });
+    expect(await ask(w.oficina)).toMatchObject({ situation: "pendente", silent: true, pending: { numbers: 2 } });
+    expect(messageOf((await ask(w.padaria))!.ask)).toContain("precisamos dos XML das notas de Padaria Central nesse mês");
+    expect(messageOf((await ask(w.oficina))!.ask)).toContain("precisamos dos XML das notas de Oficina Boa Vista nesse mês");
+    // Chegou a primeira nota: agora é só o que falta. O pedido da outra não muda por isso.
+    await importAll(w, [nfeXml(sale(6))]);
+    expect(messageOf((await ask(w.padaria))!.ask)).toContain("• NF-e série 1: 9");
+    expect(messageOf((await ask(w.oficina))!.ask)).toContain("precisamos dos XML das notas de Oficina Boa Vista nesse mês");
+    await ok(actions.setXmlNoMovementAction({ officeId: w.id, clientIds: [w.clinica], month: "2026-11", on: true }));
+    expect((await ask(w.clinica))!.ask).toBeUndefined();
+    await update<OfficeClient>(COLLECTIONS.partnerOfficeClients, w.padaria, { status: "inativo" });
+    expect(await ask(w.padaria)).toMatchObject({ inactive: true, ask: undefined });
   });
 
   it("filtra pela situação e procura pelo nome ou CNPJ", async () => {
@@ -348,14 +382,16 @@ describe("números que faltam", () => {
     await ok(actions.markXmlAskedAction({ officeId: w.id, clientId: w.padaria, months: view.rows[1].askMonths }));
 
     const [{ series }] = (await numbers(w, { clientId: w.padaria })).rows;
-    await ok(actions.excuseXmlNumbersAction({ officeId: w.id, seriesId: series[0].id, from: 3, to: 4, reason: "Não usou" }));
+    const many = Array.from({ length: MAX_HOLES + 1 }, (_, i) => [i + 1, i + 1]);
+    expect(await refused(actions.excuseXmlNumbersAction({ officeId: w.id, seriesId: series[0].id, ranges: many, reason: "Não usou" }))).not.toBe("aceitou");
+    await ok(actions.excuseXmlNumbersAction({ officeId: w.id, seriesId: series[0].id, ranges: [[3, 4]], reason: "Não usou" }));
     const december = await numbers(w, { month: "2026-12" });
     expect(december.rows).toMatchObject([{ client: { id: w.padaria }, askMonths: ["2026-12"], asked: { byName: "Ana" } }]);
     expect((await numbers(w, { month: "2026-11" })).rows.map((r) => r.client.id)).toEqual([w.oficina]);
     const [own] = (await numbers(w, { clientId: w.padaria, month: "2026-11" })).rows;
-    expect(own.series[0]).toMatchObject({ months: [], excused: [{ from: 3, to: 4, reason: "Não usou", byName: "Ana" }] });
+    expect(own.series[0]).toMatchObject({ months: [], excused: [{ numbers: "3-4", reason: "Não usou", byName: "Ana" }] });
     expect(own.ask).toBeUndefined();
-    await ok(actions.restoreXmlNumbersAction({ officeId: w.id, seriesId: series[0].id, from: 3, to: 4 }));
+    await ok(actions.restoreXmlNumbersAction({ officeId: w.id, seriesId: series[0].id, numbers: "3-4" }));
     expect((await numbers(w)).numbers).toBe(5);
   });
 
@@ -447,16 +483,17 @@ describe("notas", () => {
     expect(await (await download(noteId(w, cancelled))).text()).toContain("Sua sessão expirou");
   });
 
+  const sheet = async (query: string) => SHEET(new Request(`${API}/planilha?${query}`, { headers: { accept: "text/html" } }));
+  const rowsOf = async (response: Response) => {
+    const book = new ExcelJS.Workbook();
+    await book.xlsx.load(await response.arrayBuffer());
+    const rows: unknown[][] = [];
+    book.worksheets[0].eachRow((row) => rows.push((row.values as unknown[]).slice(1)));
+    return rows;
+  };
+
   it("leva a lista para a planilha, com uma linha para cada cliente da nota", async () => {
     const w = await busy();
-    const sheet = async (query: string) => SHEET(new Request(`${API}/planilha?${query}`, { headers: { accept: "text/html" } }));
-    const rowsOf = async (response: Response) => {
-      const book = new ExcelJS.Workbook();
-      await book.xlsx.load(await response.arrayBuffer());
-      const rows: unknown[][] = [];
-      book.worksheets[0].eachRow((row) => rows.push((row.values as unknown[]).slice(1)));
-      return rows;
-    };
     const all = await sheet("");
     expect(all.headers.get("content-disposition")).toContain("notas-2026-11.xlsx");
     // Seis notas; a cancelada e o serviço são entre dois clientes.
@@ -470,6 +507,15 @@ describe("notas", () => {
     const none = await sheet("q=nada");
     expect([none.status, await none.text()]).toEqual([400, expect.stringContaining("Nenhuma nota com estes filtros")]);
   });
+
+  it("o serviço comprado de quem é de fora do país, sem CNPJ, vale na lista, na busca, no mês e na planilha", async () => {
+    const w = await office();
+    await importAll(w, [nationalServiceXml({ issuer: BAKERY, provider: { name: "Cloud Services Inc" }, recipient: BAKERY, number: 8, on: "2026-11-20", total: 500 })]);
+    expect((await notes(w, { q: "cloud" })).rows).toMatchObject([{ number: 8, issuer: { name: "Cloud Services Inc" }, clients: [{ id: w.padaria, side: "entrada" }] }]);
+    expect((await month(w)).rows.find((r) => r.id === w.padaria)).toMatchObject({ situation: "pronto", in: { n: 1, v: 50000 }, out: { n: 0 } });
+    const [header, row] = await rowsOf(await sheet("q=cloud"));
+    expect([row[header.indexOf("Emitente")], row[header.indexOf("CNPJ/CPF do emitente")], row[header.indexOf("Valor")]]).toEqual(["Cloud Services Inc", undefined, 500]);
+  });
 });
 
 describe("sem cliente", () => {
@@ -482,7 +528,7 @@ describe("sem cliente", () => {
     expect(await ok(register())).toEqual({ created: 0, failed: 1, done: true, notes: 0 });
     const h = await home(w);
     expect([h.orphans, h.clients.map((c) => c.name)]).toEqual([0, ["Clínica Vida", "Oficina Boa Vista", "Padaria Central", "Transportes Cariri"]]);
-    expect(await getXmlOrphans(scope(w), h)).toEqual({ groups: [], notes: 0, read: 0 });
+    expect(await getXmlOrphans(scope(w), h)).toEqual({ groups: [], notes: 0, read: 0, more: false });
     expect((await month(w, { q: "transp" })).rows).toMatchObject([{ out: { n: 1, v: 10100 } }]);
   });
 
@@ -496,6 +542,17 @@ describe("sem cliente", () => {
     await Promise.all(background.splice(0));
     expect((await home(w)).orphans).toBe(0);
     expect((await notes(w, { cliente: `${w.id}__${MILL.doc}`, mes: "todos" })).total).toBe(7);
+  });
+
+  it("mostra os cem que mais aparecem, diz que há outros, e eles vêm quando estes se resolvem", async () => {
+    const w = await office();
+    const from = (i: number) => ({ issuer: { doc: `${20_000_000 + i}000100`, name: `Empresa ${i}` }, recipient: undefined });
+    await importAll(w, [...Array.from({ length: 101 }, (_, i) => nfeXml(sale(1, from(i)))), nfeXml(sale(2, from(100)))]);
+    const { groups, ...view } = await getXmlOrphans(scope(w), await home(w));
+    expect([groups.length, groups[0].name, view]).toEqual([100, "Empresa 100", { notes: 102, read: 102, more: true }]);
+    await ok(actions.removeXmlOrphansAction({ officeId: w.id, document: groups[0].document }));
+    const rest = await getXmlOrphans(scope(w), await home(w));
+    expect([rest.groups.length, rest.notes, rest.more]).toEqual([100, 100, false]);
   });
 
   it("exclui as notas de quem não é cliente", async () => {
@@ -577,11 +634,10 @@ describe("quem pode", () => {
     return [
       ["ler", actions.readXmlNoteAction({ officeId, id: noteId(w, sale(1)) })],
       ["chaves", actions.checkXmlKeysAction({ officeId, keys: [accessKey(sale(1))] })],
-      ["encerrar", actions.finishXmlImportAction({ officeId, code: "importacao-x", skipped: 0, refused: 0, problems: [] })],
       ["pedir", actions.markXmlAskedAction({ officeId, clientId: w.padaria, months: ["2026-11"] })],
       ["sem movimento", actions.setXmlNoMovementAction({ officeId, clientIds: [w.clinica], month: "2026-11", on: true })],
-      ["dispensar", actions.excuseXmlNumbersAction({ officeId, seriesId: "s", from: 1, to: 1, reason: "x" })],
-      ["voltar", actions.restoreXmlNumbersAction({ officeId, seriesId: "s", from: 1, to: 1 })],
+      ["dispensar", actions.excuseXmlNumbersAction({ officeId, seriesId: "s", ranges: [[1, 1]], reason: "x" })],
+      ["voltar", actions.restoreXmlNumbersAction({ officeId, seriesId: "s", numbers: "1" })],
       ["cadastrar", actions.registerXmlClientsAction({ officeId, clients: [{ document: MILL.doc, name: "Moinho" }] })],
       ["exportar", actions.startXmlExportAction({ officeId, clientIds: null, months: ["2026-11"], layout: "pastas", onlyNew: false })],
       ["excluir", actions.removeXmlNotesAction({ officeId, ids: ["x"] })],
@@ -599,8 +655,8 @@ describe("quem pode", () => {
 
   it("consulta só vê; operador faz tudo menos excluir; responsável faz tudo", async () => {
     const w = await busy();
-    expect(await deniedTo(w, "carla")).toEqual(["encerrar", "pedir", "sem movimento", "dispensar", "voltar", "cadastrar", "exportar", "excluir", "desfazer", "excluir sem cliente"]);
-    expect([(await send(w, [nfeXml(sale(3))])).status, (await exported(w.move.id)).status, (await SHEET(new Request(`${API}/planilha`))).status, (await download(noteId(w, sale(1)))).status]).toEqual([403, 403, 403, 200]);
+    expect(await deniedTo(w, "carla")).toEqual(["pedir", "sem movimento", "dispensar", "voltar", "cadastrar", "exportar", "excluir", "desfazer", "excluir sem cliente"]);
+    expect([(await send(w, [nfeXml(sale(3))])).status, (await close(w, "importacao-x")).status, (await exported(w.move.id)).status, (await SHEET(new Request(`${API}/planilha`))).status, (await download(noteId(w, sale(1)))).status]).toEqual([403, 403, 403, 403, 200]);
     expect(await deniedTo(w, "bruno")).toEqual(["excluir", "desfazer", "excluir sem cliente"]);
     expect(await deniedTo(w, "ana")).toEqual([]);
   });
@@ -614,7 +670,7 @@ describe("quem pode", () => {
 
     const other = await office();
     const [{ series }] = (await numbers(w, { clientId: w.padaria })).rows;
-    expect(await refused(actions.excuseXmlNumbersAction({ officeId: other.id, seriesId: series[0].id, from: 3, to: 4, reason: "x" }))).toContain("não encontrada");
+    expect(await refused(actions.excuseXmlNumbersAction({ officeId: other.id, seriesId: series[0].id, ranges: [[3, 4]], reason: "x" }))).toContain("não encontrada");
     expect(await refused(actions.undoXmlImportAction({ officeId: other.id, id: w.move.id }))).toContain("não encontrada");
     expect(await ok(actions.removeXmlNotesAction({ officeId: other.id, ids: [noteId(w, sale(1))] }))).toEqual({ notes: 0 });
     expect(await ok(actions.setXmlNoMovementAction({ officeId: other.id, clientIds: [w.clinica], month: "2026-11", on: true }))).toEqual({ changed: 0 });

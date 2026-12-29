@@ -2,9 +2,9 @@
  * XMLInter (seção 8.8): junta no navegador os XML do que foi solto ou escolhido (arquivos, pastas, .zip e .zip dentro de
  * .zip) e os manda em lotes. Quem lê e confere as notas é o servidor.
  */
-import { XML_BATCH_BYTES, XML_BATCH_FILES, XML_BATCH_OPEN_BYTES, XML_MAX_BYTES, closedReason, importKind, type PackedXml, type XmlProblemFile } from "@/domain/partners/xml-import";
+import { XML_BATCH_BYTES, XML_BATCH_FILES, XML_BATCH_OPEN_BYTES, XML_MAX_BYTES, closedReason, importKind, shortPath, type PackedXml, type XmlProblemFile } from "@/domain/partners/xml-import";
 import { formatBytes } from "@/domain/stored-files";
-import { ZipProblem, deflate, inflate, readZip } from "@/lib/zip-read";
+import { ZipProblem, deflate, inflate, isMacExtra, readZip } from "@/lib/zip-read";
 import { CONNECTION_LOST, TransferError } from "@/components/files/stored-file-transfer";
 
 /** Arquivo solto ou escolhido, com a pasta em que estava. */
@@ -13,32 +13,43 @@ export interface PickedFile {
   open: () => Promise<Blob>;
 }
 
+/** O que ficou de fora antes de chegar ao servidor. */
+export interface XmlLeftOut {
+  /** Não são XML. */
+  skipped: number;
+  refused: number;
+  problems: XmlProblemFile[];
+}
+
+const refuse = (left: XmlLeftOut, file: string, reason: string, count = 1) => {
+  left.refused += count;
+  left.problems.push({ file: shortPath(file), reason });
+};
+
+/** Lista o que foi escolhido, com as pastas. A que não abrir vai para `left`, e as outras seguem. */
+export type PickFiles = (left: XmlLeftOut, signal: AbortSignal) => Promise<PickedFile[]>;
+
 export const pickedFrom = (files: Iterable<File>): PickedFile[] => Array.from(files, (file) => ({ path: file.webkitRelativePath || file.name, open: async () => file }));
 
 /** Tudo o que foi solto, com as pastas. Elas só podem ser pedidas durante o evento: chamar sem esperar nada antes. */
-export function dropped(data: DataTransfer): () => Promise<PickedFile[]> {
+export function dropped(data: DataTransfer): PickFiles {
   const files = Array.from(data.files);
   const entries = Array.from(data.items).flatMap((item) => item.webkitGetAsEntry?.() ?? []);
-  return async () => {
+  return async (left, signal) => {
     if (!entries.length) return pickedFrom(files);
     const found: PickedFile[] = [];
-    for (const entry of entries) await walk(entry, found);
+    const walk = async (entry: FileSystemEntry): Promise<void> => {
+      if (signal.aborted) return;
+      const path = entry.fullPath.replace(/^\//, "");
+      if (entry.isFile) return void found.push({ path, open: () => new Promise((resolve, reject) => (entry as FileSystemFileEntry).file(resolve, reject)) });
+      const reader = (entry as FileSystemDirectoryEntry).createReader();
+      // Vêm aos poucos (100 no Chrome), até a lista vazia.
+      const next = () => new Promise<FileSystemEntry[]>((resolve, reject) => reader.readEntries(resolve, reject)).catch(() => refuse(left, path, "Não foi possível ler esta pasta até o fim. Ela pode ter sido movida ou alterada."));
+      for (let some = await next(); some?.length; some = await next()) for (const inner of some) await walk(inner);
+    };
+    for (const entry of entries) await walk(entry);
     return found;
   };
-}
-
-async function walk(entry: FileSystemEntry, found: PickedFile[]): Promise<void> {
-  if (entry.isFile) {
-    found.push({ path: entry.fullPath.replace(/^\//, ""), open: () => new Promise((resolve, reject) => (entry as FileSystemFileEntry).file(resolve, reject)) });
-    return;
-  }
-  const reader = (entry as FileSystemDirectoryEntry).createReader();
-  // Vêm aos poucos (100 no Chrome), até a lista vazia.
-  for (;;) {
-    const some = await new Promise<FileSystemEntry[]>((resolve, reject) => reader.readEntries(resolve, reject));
-    if (!some.length) return;
-    for (const inner of some) await walk(inner, found);
-  }
 }
 
 // ---------------------------------------------------------------------------
@@ -53,31 +64,24 @@ export interface XmlSource {
   deflated: () => Promise<Uint8Array<ArrayBuffer>>;
 }
 
-/** O que ficou de fora antes de chegar ao servidor. */
-export interface XmlLeftOut {
-  /** Não são XML. */
-  skipped: number;
-  refused: number;
-  problems: XmlProblemFile[];
-}
-
 const MAX_ZIP_DEPTH = 3;
 /** Um .zip dentro de outro é aberto na memória. */
 const MAX_INNER_ZIP_BYTES = 500 * 1024 * 1024;
 
-const refuse = (left: XmlLeftOut, file: string, reason: string, count = 1) => {
-  left.refused += count;
-  left.problems.push({ file, reason });
-};
 const reasonOf = (error: unknown): string => (error instanceof ZipProblem ? error.message : "Não foi possível ler o arquivo. Ele pode ter sido movido ou alterado.");
 
+export interface CollectOptions {
+  onFound?: (xmls: number) => void;
+  signal?: AbortSignal;
+}
+
 /** Acha os XML, abrindo os .zip. Os conteúdos ainda não são lidos: uma pasta com 1 GB é listada em segundos. */
-export async function collectXmls(picked: readonly PickedFile[], left: XmlLeftOut, onFound: (xmls: number) => void = () => undefined): Promise<XmlSource[]> {
+export async function collectXmls(picked: readonly PickedFile[], left: XmlLeftOut, { onFound, signal }: CollectOptions = {}): Promise<XmlSource[]> {
   const sources: XmlSource[] = [];
   const add = (name: string, size: number, deflated: XmlSource["deflated"]) => {
     if (size > XML_MAX_BYTES) return refuse(left, name, `Passa de ${formatBytes(XML_MAX_BYTES)}.`);
-    sources.push({ name, size, deflated });
-    if (sources.length % XML_BATCH_FILES === 0) onFound(sources.length);
+    sources.push({ name: shortPath(name), size, deflated });
+    if (sources.length % XML_BATCH_FILES === 0) onFound?.(sources.length);
   };
   const leave = (name: string, kind: "fechado" | "outro") => {
     if (kind === "fechado") refuse(left, name, closedReason(name));
@@ -100,6 +104,7 @@ export async function collectXmls(picked: readonly PickedFile[], left: XmlLeftOu
     // Um .zip com senha tem todos os arquivos trancados: um aviso só.
     for (const [reason, names] of closed) refuse(left, names.length === 1 ? `${path}/${names[0]}` : `${path} (${names.length.toLocaleString("pt-BR")} arquivos)`, reason, names.length);
     for (const item of items) {
+      if (signal?.aborted) return;
       const name = `${path}/${item.name}`;
       const kind = importKind(item.name);
       if (kind === "xml") add(name, item.size, item.deflated);
@@ -109,6 +114,8 @@ export async function collectXmls(picked: readonly PickedFile[], left: XmlLeftOu
     }
   };
   for (const { path, open } of picked) {
+    if (signal?.aborted) break;
+    if (isMacExtra(path)) continue;
     const kind = importKind(path);
     if (kind === "zip") await attempt(path, async () => openZip(path, await open(), 1));
     else if (kind !== "xml") leave(path, kind);
@@ -118,7 +125,7 @@ export async function collectXmls(picked: readonly PickedFile[], left: XmlLeftOu
         add(path, file.size, () => deflate(file));
       });
   }
-  onFound(sources.length);
+  onFound?.(sources.length);
   return sources;
 }
 
@@ -126,7 +133,7 @@ export async function collectXmls(picked: readonly PickedFile[], left: XmlLeftOu
 // Mandar
 // ---------------------------------------------------------------------------
 
-interface XmlBatch {
+export interface XmlBatch {
   index: number;
   files: PackedXml[];
 }
@@ -167,39 +174,74 @@ export interface SendOptions {
   /** Falha com `TransferError`; o mesmo lote pode ser mandado de novo. */
   send: (batch: XmlBatch) => Promise<unknown>;
   onProgress: (files: number) => void;
-  /** A conexão caiu: espera a pessoa dizer se continua (true) ou encerra. */
-  onLost: (message: string) => Promise<boolean>;
-  signal: AbortSignal;
+  /**
+   * Um lote não passa: `reply(true)` tenta de novo, `reply(false)` encerra. É uma pergunta só, mesmo que os lotes caiam
+   * juntos, e fica sem efeito quando outro lote passa: a conexão voltou, e todos continuam sozinhos.
+   */
+  ask: (message: string, reply: (again: boolean) => void) => void;
+  /** Interromper corta também os lotes que estão a caminho. */
+  abort: AbortController;
 }
 
-/** Manda tudo. Devolve quantos arquivos chegaram e, se parou antes do fim, por quê ("" = a pessoa quis). */
-export async function sendXmls(sources: readonly XmlSource[], left: XmlLeftOut, { send, onProgress, onLost, signal }: SendOptions): Promise<{ sent: number; stopped?: string }> {
+export interface XmlSent {
+  /** Arquivos que o servidor confirmou, e os que ele não confirmou porque parou antes. */
+  sent: number;
+  missing: number;
+  /** Algum lote saiu daqui: mesmo sem confirmação, pode ter chegado. */
+  tried: boolean;
+  /** Por que parou antes do fim; "" = a pessoa quis. */
+  stopped?: string;
+}
+
+/** Manda tudo, ou até a pessoa parar ou o servidor recusar de vez. */
+export async function sendXmls(sources: readonly XmlSource[], left: XmlLeftOut, { send, onProgress, ask, abort }: SendOptions): Promise<XmlSent> {
   const batches = batchesOf(sources, left);
+  const early = left.refused;
   let sent = 0;
-  let stopped: string | undefined;
-  let asking: Promise<boolean> | null = null;
-  const work = async () => {
-    while (stopped === undefined) {
+  let tried = false;
+  let refusal = "";
+  /** Quantas vezes se decidiu continuar: a falha de quem já estava a caminho não faz a pergunta voltar. */
+  let round = 0;
+  let question: { answer: Promise<boolean>; reply: (again: boolean) => void } | null = null;
+  const lost = (message: string): Promise<boolean> => {
+    if (question) return question.answer;
+    let resolve!: (again: boolean) => void;
+    const answer = new Promise<boolean>((done) => (resolve = done));
+    const reply = (again: boolean) => {
+      if (question?.reply !== reply) return;
+      question = null;
+      round += Number(again);
+      resolve(again);
+    };
+    question = { answer, reply };
+    ask(message, reply);
+    return answer;
+  };
+  abort.signal.addEventListener("abort", () => question?.reply(false));
+  /** Falso: parou com um lote por mandar. */
+  const work = async (): Promise<boolean> => {
+    for (;;) {
       const { value: batch } = await batches.next();
-      if (!batch) return;
-      while (stopped === undefined) {
+      if (!batch) return true;
+      for (let delivered = false; !delivered; ) {
+        if (abort.signal.aborted) return false;
+        const since = round;
+        tried = true;
         try {
           await send(batch);
-          onProgress((sent += batch.files.length));
-          break;
+          delivered = true;
         } catch (error) {
-          const [message, retryable] = error instanceof TransferError ? [error.message, error.retryable] : [CONNECTION_LOST, true];
-          if (signal.aborted) stopped ??= "";
-          else if (!retryable) stopped ??= message;
-          else {
-            // Uma pergunta só, mesmo que os lotes caiam juntos.
-            asking ??= onLost(message).finally(() => (asking = null));
-            if (!(await asking)) stopped ??= "";
-          }
+          if (abort.signal.aborted) return false;
+          const { message, retryable } = error instanceof TransferError ? error : new TransferError(CONNECTION_LOST, true);
+          if (retryable && (since < round || (await lost(message)))) continue;
+          if (!retryable) refusal ||= message;
+          abort.abort();
         }
       }
+      onProgress((sent += batch.files.length));
+      question?.reply(true);
     }
   };
-  await Promise.all(Array.from({ length: PARALLEL }, work));
-  return { sent, stopped };
+  const stopped = (await Promise.all(Array.from({ length: PARALLEL }, work))).includes(false);
+  return { sent, missing: stopped ? sources.length - sent - (left.refused - early) : 0, tried, stopped: stopped ? refusal : undefined };
 }

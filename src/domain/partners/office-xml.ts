@@ -426,13 +426,15 @@ export function mergeXmls(incoming: readonly IncomingXml[], notes: ReadonlyMap<s
     const docId = doc.type === "nota" && doc.kind === "nfse" && same && isAnother(doc, same) ? twinId(doc) : doc.id;
     const current = read(docId);
     if (current?.xml && (doc.type === "inutilizacao" || !isBetter(doc, current))) return repeat(docId, current);
+    // O evento dela pode ter chegado antes, nesta mesma importação: ela é nova do mesmo jeito.
+    const fresh = !current || (!current.xml && current.imports.every((id) => id === importId));
     const id = xmlNoteId(officeId, docId);
     const fields = doc.type === "nota" ? noteFields(doc) : voidFields(doc);
     const saved = save(docId, { ...fields, key: fields.key ?? current?.key }, current, { xml: keep(id, id, item) });
     if (doc.type === "inutilizacao") tally.voids++;
-    else if (current) tally.completed++;
-    else tally.added++;
-    if (saved.orphan && !current) tally.orphans++;
+    else if (fresh) tally.added++;
+    else tally.completed++;
+    if (saved.orphan && fresh) tally.orphans++;
   };
 
   /** Sem `item`, o evento foi deduzido de outra nota: não tem XML nem entra na conta. */
@@ -713,6 +715,9 @@ export const sideSum = (card: Pick<XmlMonth, "totals"> | undefined, side: XmlSid
 
 /** Notas do cliente no mês, fora as em que ele só participa. */
 export const notesIn = (card: Pick<XmlMonth, "totals"> | undefined): number => sumCard(card, (p) => p.side !== "outra" && p.kind !== "inutilizacao").n;
+
+/** Destas, as que têm o XML: do resto, só o evento chegou. */
+export const receivedIn = (card: Pick<XmlMonth, "totals"> | undefined): number => notesIn(card) - sumCard(card, (p) => p.side !== "outra" && p.state === "sem-xml").n;
 
 export interface XmlPending {
   /** Números que faltam. */

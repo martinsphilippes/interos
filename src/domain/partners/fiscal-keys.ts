@@ -71,27 +71,69 @@ export function keyInfo(raw: string): KeyInfo | null {
 /** Onde a nota desta chave pode estar: na identidade dela ou, se outra nota já a ocupa, na própria chave. */
 export const keyDocIds = ({ id, key }: Pick<KeyInfo, "id" | "key">): string[] => [...new Set([id, key])];
 
+/** Os 44 números em grupos de 4, como no DANFE. */
 const KEY_GROUPS = 11;
+/** Palavra maior que isto não é chave, nem com pontuação, prefixo e extensão. */
+const MAX_KEY_WORD = 100;
+
+/** Inteira no começo da palavra, ou do tamanho de uma chave até a primeira pontuação. */
+const LEADING_KEY = /^(?:\d{9}[0-9a-z]{12}\d{29}|\d{6}[0-9a-z]{12}\d{26})(?!\d)|^[0-9a-z]{43,51}(?![0-9a-z])/i;
+
+/** A palavra sem o que as relações e os nomes de arquivo põem em volta da chave: "NFe", "Chave:", "-procNFe.xml". */
+function bareKey(word: string): string {
+  if (word.length > MAX_KEY_WORD) return "";
+  const rest = word.replace(/^(NF3e|\D+)(?=\d)/i, "");
+  return (LEADING_KEY.exec(rest)?.[0] ?? rest.replace(/[^0-9a-z]/gi, "")).toUpperCase();
+}
+
+/** O tamanho de uma chave, com um número a mais ou a menos, e quase só números (o CNPJ novo tem até 12 letras). O boleto tem 47 ou 48. */
+const looksLikeKey = (text: string): boolean => /^(.{43,45}|.{49,51})$/.test(text) && text.replace(/\D/g, "").length >= 32;
+/** Coluna de número no Excel: ele corta a chave em 15 algarismos e mostra "3,52611E+43". */
+const isCut = (word: string): boolean => /^[\d.,]{1,20}E\+4[39]$/i.test(word);
+const isGroup = (word = ""): boolean => /^(?=[a-z]*\d)[0-9a-z]{3,5}$/i.test(word);
 
 /**
- * Chaves de acesso num texto colado (relação da Sefaz, coluna de planilha, livro fiscal), sem repetir: inteiras, com a
- * pontuação do CNPJ ou em grupos de 4, como no DANFE.
+ * Chaves de acesso num texto colado (relação da Sefaz, coluna de planilha, livro fiscal, nomes de arquivo), sem repetir:
+ * inteiras, com a pontuação do CNPJ ou em grupos de 4. `unread`: o que tem cara de chave e não é uma que se leia aqui
+ * (número trocado, faltando ou cortado, ou documento de outro tipo), como estava no texto. As que o Excel cortou ficam
+ * iguais, mas cada uma é uma nota: essas se repetem.
  */
-export function keysIn(text: string): KeyInfo[] {
-  const found = new Map<string, KeyInfo>();
+export function readKeys(text: string): { keys: KeyInfo[]; unread: string[] } {
+  const keys = new Map<string, KeyInfo>();
+  const unread: string[] = [];
+  const seen = new Set<string>();
   const add = (raw: string): boolean => {
-    const info = keyInfo(raw.replace(/^(NF3e|NFCom|NFSe?|NFe|CTe)(?=\d)/i, ""));
-    if (info) found.set(info.key, info);
+    const info = keyInfo(raw);
+    if (info) keys.set(info.key, info);
     return info !== null;
   };
-  const words = text.split(/[\s;,|"']+/).filter(Boolean);
+  const doubt = (text: string) => {
+    if (!seen.has(text) || isCut(text)) unread.push(text);
+    seen.add(text);
+  };
+  // A vírgula separa colunas, menos a de "3,52611E+43".
+  const words = text.split(/[\s;|"']+|,(?!\d{1,15}E\+4)/i).filter(Boolean);
   for (let i = 0; i < words.length; i++) {
-    if (add(words[i])) continue;
+    const bare = bareKey(words[i]);
+    if (add(bare)) continue;
+    if (looksLikeKey(bare) || isCut(words[i])) {
+      doubt(words[i]);
+      continue;
+    }
     const group = words.slice(i, i + KEY_GROUPS);
-    if (group.length === KEY_GROUPS && group.every((word) => word.length === 4) && add(group.join(""))) i += KEY_GROUPS - 1;
+    if (group.length < KEY_GROUPS) continue;
+    const exact = group.filter((word) => word.length === 4).length;
+    if (exact === KEY_GROUPS && add(group.join(""))) i += KEY_GROUPS - 1;
+    // Com mais palavras curtas em volta, são colunas de um relatório, e não uma chave digitada errado.
+    else if (exact >= KEY_GROUPS - 1 && group.every(isGroup) && !isGroup(words[i - 1]) && !isGroup(words[i + KEY_GROUPS])) {
+      doubt(group.join(" "));
+      i += KEY_GROUPS - 1;
+    }
   }
-  return [...found.values()];
+  return { keys: [...keys.values()], unread };
 }
+
+export const keysIn = (text: string): KeyInfo[] => readKeys(text).keys;
 
 /** A mesma nota sai no formato da prefeitura e no nacional: prestador, número e mês dizem que é uma só. */
 export const serviceNoteId = (issuer: string, number: number, aamm: string) => `nfse-${issuer}-${number}-${aamm}`;

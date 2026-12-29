@@ -6,6 +6,7 @@
  * confere tudo é o servidor.
  */
 import type { BaseEntity } from "../types";
+import { storable } from "../../lib/text";
 import { fileExtension } from "../stored-files";
 import { linksOf, type XmlMerge, type XmlTally } from "./office-xml";
 
@@ -25,6 +26,10 @@ export const XML_NOTES_MAX = 5_000_000;
 export const XML_NOTE_BYTES = 6 * 1024;
 /** Conteúdo comprimido somado de todos os escritórios: ele fica no banco, que é de todos. */
 export const XML_TOTAL_BYTES = 1024 * MB;
+
+const MAX_PATH = 200;
+/** Caminho comprido perde o começo: quem diz qual é o arquivo é o fim. */
+export const shortPath = (path: string): string => storable(path.length > MAX_PATH ? `…${path.slice(1 - MAX_PATH)}` : path);
 
 /** Um XML comprimido (deflate cru), com o nome que a pessoa reconhece. */
 export interface PackedXml {
@@ -64,7 +69,7 @@ export function unpackXmls(body: Uint8Array): PackedXml[] | null {
   for (const entry of index as unknown[]) {
     const [name, size] = Array.isArray(entry) ? (entry as unknown[]) : [];
     if (typeof name !== "string" || typeof size !== "number" || !Number.isInteger(size) || size < 0 || at + size > body.length) return null;
-    files.push({ name: name.slice(0, 300), data: body.subarray(at, at + size) });
+    files.push({ name, data: body.subarray(at, at + size) });
     at += size;
   }
   return at === body.length ? files : null;
@@ -121,6 +126,8 @@ export interface XmlImport extends XmlMove {
   formats: string[];
   /** Arquivos que não são XML, contados pelo navegador. */
   skipped: number;
+  /** Arquivos que a pessoa escolheu e não chegaram, porque a importação parou antes do fim. */
+  unsent?: number;
   /** Blocos já gravados de cada lote: o lote reenviado continua de onde parou. */
   blocks: Record<string, number>;
   undone?: { at: string; byName: string; notes: number };

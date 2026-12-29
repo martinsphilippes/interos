@@ -3,7 +3,7 @@ import { AlertTriangle } from "lucide-react";
 import { canPortal, requirePortalScreen } from "@/server/auth/partner-session";
 import { scopeOf } from "@/server/accountant-portal/scope";
 import { getXmlHome } from "@/server/accountant-portal/xml";
-import { finishXmlImportAction, undoXmlImportAction } from "@/server/accountant-portal/xml-actions";
+import { undoXmlImportAction } from "@/server/accountant-portal/xml-actions";
 import { formatBytes } from "@/domain/stored-files";
 import { formatNumber } from "@/lib/format";
 import { PageContainer } from "@/components/layout/page-container";
@@ -47,7 +47,7 @@ export default async function PortalContadorXml({ searchParams }: { searchParams
       <PageHeader
         title="Notas em XML"
         description="As notas de cada cliente, mês a mês: o que chegou, o que falta e o que já foi para o sistema contábil."
-        actions={canPortal(ctx, "contador.xml.importar") ? <XmlImportButton officeId={ctx.office.id} finish={finishXmlImportAction} undo={canPortal(ctx, "contador.xml.excluir") ? undoXmlImportAction : undefined} /> : null}
+        actions={canPortal(ctx, "contador.xml.importar") ? <XmlImportButton officeId={ctx.office.id} undo={canPortal(ctx, "contador.xml.excluir") ? undoXmlImportAction : undefined} /> : null}
       />
       <ViewNav className="mb-4" label="Notas em XML" views={XML_VIEWS.map((v) => ({ key: v, label: VIEW_LABELS[v], active: view === v, count: counts[v], href: xmlHref(v) }))} />
       {used >= NEARLY_FULL ? (

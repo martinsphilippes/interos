@@ -2,16 +2,17 @@
  * Portal do Contador — XMLInter: recebe os lotes da importação e entrega os arquivos (seção 8.8). As rotas
  * (src/app/api/portal-contador/xml) só conferem a permissão e chamam daqui.
  */
-import { unpackXmls } from "@/domain/partners/xml-import";
+import { z } from "zod";
+import { MAX_PROBLEMS, unpackXmls } from "@/domain/partners/xml-import";
 import { isUserFacingError } from "../auth/errors";
 import { OFFICE_CHANGED, type PartnerContext } from "../auth/partner-session";
 import { readBodyLimited, storedFileHeaders } from "../files/http";
-import { XmlBusyError, finishExport, storeXmls } from "../partners/xml";
+import { XmlBusyError, finishExport, finishImport, storeXmls } from "../partners/xml";
 import { exportResponse, readXmlContent } from "../partners/xml-content";
 import { XLSX_TYPE } from "../partners/xml-sheet";
 import { actorOf, answer, deliveryFailed, fileError, refuse } from "./http";
 import { scopeOf } from "./scope";
-import { findXmlFile, getXmlExport, getXmlSheet } from "./xml";
+import { findXmlFile, getXmlExport, getXmlImportRow, getXmlSheet } from "./xml";
 
 const TAG = "xmlinter";
 const BACK = { href: "/portal-contador/xml", label: "Voltar ao XMLInter" };
@@ -21,6 +22,9 @@ const MAX_BODY_BYTES = 4_000_000;
 export const xmlError = (request: Request, status: number, message: string): Response => fileError(request, status, message, BACK);
 
 const attachment = (content: Buffer, name: string, mimeType: string): Response => new Response(new Uint8Array(content), { headers: storedFileHeaders({ name, mimeType, size: content.byteLength }, true) });
+
+/** 503: outra pessoa do escritório está gravando, e o navegador tenta de novo. */
+const statusOf = (error: Error) => (error instanceof XmlBusyError ? 503 : 400);
 
 /** Um lote da importação (`?escritorio=&importacao=&lote=`). O navegador repete o que falhar: o mesmo lote não conta duas vezes. */
 export async function receiveXmls(ctx: PartnerContext, request: Request): Promise<Response> {
@@ -35,8 +39,25 @@ export async function receiveXmls(ctx: PartnerContext, request: Request): Promis
     TAG,
     "Não foi possível guardar estes XML.",
     () => storeXmls(ctx.office, { code: params.get("importacao") ?? "", batch: Number(batch), files }, actorOf(ctx)),
-    (error) => (error instanceof XmlBusyError ? 503 : 400),
+    statusOf,
   );
+}
+
+const total = z.number().int().min(0).max(10_000_000);
+const leftSchema = z.object({
+  skipped: total,
+  refused: total,
+  problems: z.array(z.object({ file: z.string().max(500), reason: z.string().max(500) })).max(MAX_PROBLEMS),
+  expected: total.optional(),
+});
+
+/** Encerra a importação (`?escritorio=&importacao=`) e devolve o resumo dela. O navegador repete se a resposta não voltar. */
+export async function closeXmlImport(ctx: PartnerContext, request: Request): Promise<Response> {
+  const params = new URL(request.url).searchParams;
+  if (params.get("escritorio") !== ctx.office.id) return refuse(OFFICE_CHANGED, 409);
+  const left = leftSchema.safeParse(await request.json().catch(() => null));
+  if (!left.success) return refuse("O resumo da importação chegou incompleto.");
+  return answer(TAG, "Não foi possível encerrar a importação.", async () => getXmlImportRow(scopeOf(ctx), await finishImport(ctx.office.id, params.get("importacao") ?? "", left.data, actorOf(ctx))), statusOf);
 }
 
 /** Um XML, como entrou: o da nota ou, com `?evento=`, o de um evento dela. */

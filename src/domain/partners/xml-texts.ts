@@ -156,9 +156,10 @@ export interface MissingInMonth {
 const MAX_RANGES = 12;
 const MAX_LINES = 15;
 
-const rangesText = (ranges: readonly NumberRange[]): string => {
+/** "8 a 9, 1205 a 1206, e mais 40" */
+export const rangesText = (ranges: readonly NumberRange[]): string => {
   const rest = countNumbers(ranges.slice(MAX_RANGES));
-  return [...ranges.slice(0, MAX_RANGES).map(([from, to]) => rangeLabel({ from, to })), ...(rest ? [`e mais ${rest}`] : [])].join(", ");
+  return [...ranges.slice(0, MAX_RANGES).map(([from, to]) => rangeLabel({ from, to })), ...(rest ? [`e mais ${rest.toLocaleString("pt-BR")}`] : [])].join(", ");
 };
 
 /** O que pedir de cada nota que não serve. */
@@ -176,14 +177,33 @@ function missingLines({ series, notes }: MissingInMonth, document: string): stri
     ...series.map(({ gaps, ...s }) => `• ${seriesLabel(s)}${s.issuer === document ? "" : ` (${formatAnyDocument(s.issuer)})`}: ${rangesText(gaps.map((g) => [g.from, g.to]))}`),
     ...[...groups].map(([label, numbers]) => `• ${label}: ${rangesText(joinRanges(numbers.map((n) => [n, n])))}`),
   ];
-  return lines.length > MAX_LINES ? [...lines.slice(0, MAX_LINES), `• e outras ${lines.length - MAX_LINES} séries`] : lines;
+  const rest = lines.length - MAX_LINES;
+  return rest > 0 ? [...lines.slice(0, MAX_LINES), rest === 1 ? "• e outra série" : `• e outras ${rest} séries`] : lines;
+}
+
+const monthLines = (missing: MissingInMonth, document: string): string[] => ["", capitalize(monthLabel(missing.month)), ...missingLines(missing, document)];
+
+/** Meses pedidos numa mensagem, e o tamanho a partir do qual os mais antigos ficam para outra: o texto viaja num link, que não pode ser enorme. */
+const MAX_ASKED_MONTHS = 12;
+const MAX_ASKED_TEXT = 3_000;
+
+/** Os meses que cabem numa mensagem, começando pelos mais recentes. `missing` em ordem. */
+export function monthsToAsk(missing: readonly MissingInMonth[], document: string): MissingInMonth[] {
+  const chosen: MissingInMonth[] = [];
+  let size = 0;
+  for (const month of missing.slice(-MAX_ASKED_MONTHS).reverse()) {
+    size += monthLines(month, document).join("\n").length;
+    if (chosen.length && size > MAX_ASKED_TEXT) break;
+    chosen.unshift(month);
+  }
+  return chosen;
 }
 
 /** Pede só o que falta, mês a mês. `document`: o do cliente; a série de outra filial leva o CNPJ dela. */
 export function askMissingText({ officeName, clientName, document, missing }: { officeName: string; clientName: string; document: string; missing: readonly MissingInMonth[] }): string {
   return [
     `${greeting(officeName)} Nas notas de ${clientName}, faltam:`,
-    ...missing.flatMap((m) => ["", `${capitalize(monthLabel(m.month))}`, ...missingLines(m, document)]),
+    ...missing.flatMap((m) => monthLines(m, document)),
     "",
     "Pode mandar os XML? Se algum número foi inutilizado ou não chegou a ser usado, é só avisar.",
   ].join("\n");

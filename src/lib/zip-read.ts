@@ -140,6 +140,9 @@ function zip64Of(extra: Uint8Array, values: { size: number; packed: number; offs
   return out;
 }
 
+/** O que o macOS acrescenta: num .zip, e na pasta de quem o descompactou. */
+export const isMacExtra = (path: string): boolean => /(^|\/)(__MACOSX\/|\._)/.test(path);
+
 const REASONS = {
   password: "Está com senha. Descompacte e arraste a pasta.",
   method: "Foi compactado num formato que o navegador não abre. Descompacte e arraste a pasta.",
@@ -170,7 +173,7 @@ export async function readZip(file: Blob): Promise<ZipListing> {
       offset: view.getUint32(at + 42, true),
     });
     at += 46 + nameLength + extraLength + commentLength;
-    if (name.endsWith("/") || /(^|\/)(__MACOSX\/|\._)/.test(name)) continue;
+    if (name.endsWith("/") || isMacExtra(name)) continue;
     if (flags & 1) refused.push({ name, reason: REASONS.password });
     else if (method !== 0 && method !== 8) refused.push({ name, reason: REASONS.method });
     else {

@@ -12,6 +12,7 @@ import {
   linksOf,
   monthSituation,
   pendingOf,
+  receivedIn,
   sideSum,
   xmlSearchTerms,
   type MonthSituation,
@@ -59,6 +60,8 @@ export interface XmlMonthRow extends XmlClient, Pick<XmlMonth, "exportedAt" | "e
   pending: XmlPending;
   /** Tem o que exportar. */
   exportable: boolean;
+  /** Não chegou nenhum XML de nota dele: pede-se o mês inteiro. */
+  silent: boolean;
 }
 
 /** Os clientes ativos, e os inativos que têm nota no mês. Primeiro quem pede ação; na mesma situação, por nome. */
@@ -70,7 +73,7 @@ export function monthRows(clients: readonly XmlClient[], cards: readonly XmlMont
       const exportable = Object.keys(card?.totals ?? {}).length > 0;
       if (client.inactive && !exportable) return [];
       const { exportedAt, exportedByName, noMovement, asked } = card ?? {};
-      return [{ ...client, exportedAt, exportedByName, noMovement, asked, situation: monthSituation(card), out: sideSum(card, "saida"), in: sideSum(card, "entrada"), pending: pendingOf(card), exportable }];
+      return [{ ...client, exportedAt, exportedByName, noMovement, asked, situation: monthSituation(card), out: sideSum(card, "saida"), in: sideSum(card, "entrada"), pending: pendingOf(card), exportable, silent: !receivedIn(card) }];
     })
     .sort((a, b) => MONTH_SITUATIONS.indexOf(a.situation) - MONTH_SITUATIONS.indexOf(b.situation) || byName(a, b));
 }
@@ -162,6 +165,8 @@ export interface XmlOrphanGroup extends XmlOrphanParty {
   months: string[];
   /** Quem mais pode ser o cliente: aparece em boa parte das mesmas notas. */
   others: XmlOrphanParty[];
+  /** Notas em que ele também aparece, mas que ficaram em linhas de cima: excluir as dele leva estas junto. */
+  elsewhere: XmlOrphanParty[];
 }
 
 type OrphanNote = Pick<XmlNote, "issuer" | "recipient" | "others" | "month">;
@@ -172,8 +177,8 @@ function partiesOf({ issuer, recipient, others = [] }: OrphanNote) {
   return list.filter((p, i) => list.findIndex((o) => o.family === p.family) === i);
 }
 
-/** Grupos por vez: cadastrados estes, os próximos aparecem. */
-const MAX_ORPHAN_GROUPS = 100;
+/** Grupos por vez: resolvidos estes, os próximos aparecem. */
+export const MAX_ORPHAN_GROUPS = 100;
 const MAX_ORPHAN_OTHERS = 4;
 
 /** Junta as notas em quem mais aparece; no empate, quem emitiu. Depois, o mesmo com as que sobraram. */
@@ -202,17 +207,19 @@ export function orphanGroups(notes: readonly OrphanNote[]): XmlOrphanGroup[] {
     const [document, { name }] = [...docs].sort((a, b) => b[1].n - a[1].n || a[0].localeCompare(b[0]))[0];
     return { document, name, notes: total };
   };
-  const taken = new Set<number>();
+  /** A linha em que cada nota ficou. */
+  const lineOf = new Map<number, XmlOrphanGroup>();
   const groups: XmlOrphanGroup[] = [];
   while (groups.length < MAX_ORPHAN_GROUPS) {
     let top = { family: "", notes: 0, issued: 0, at: [] as number[] };
     for (const f of families.values()) if (f.notes > top.notes || (f.notes === top.notes && f.issued > top.issued)) top = f;
     if (!top.notes) break;
     const { family, issued } = top;
-    const mine = top.at.filter((i) => !taken.has(i));
+    const mine = top.at.filter((i) => !lineOf.has(i));
+    const away = new Map<XmlOrphanGroup, number>();
+    for (const line of top.at.flatMap((i) => lineOf.get(i) ?? [])) away.set(line, (away.get(line) ?? 0) + 1);
     const shared = new Map<string, number>();
     for (const i of mine) {
-      taken.add(i);
       for (const p of parties[i]) {
         const f = families.get(p.family)!;
         f.notes--;
@@ -221,7 +228,15 @@ export function orphanGroups(notes: readonly OrphanNote[]): XmlOrphanGroup[] {
       }
     }
     const others = [...shared].filter(([, n]) => n * 2 >= mine.length).sort((a, b) => b[1] - a[1]);
-    groups.push({ ...partyOf(family, mine), issued, months: [...new Set(mine.map((i) => notes[i].month))].sort(), others: others.slice(0, MAX_ORPHAN_OTHERS).map(([other]) => partyOf(other, mine)) });
+    const group: XmlOrphanGroup = {
+      ...partyOf(family, mine),
+      issued,
+      months: [...new Set(mine.map((i) => notes[i].month))].sort(),
+      others: others.slice(0, MAX_ORPHAN_OTHERS).map(([other]) => partyOf(other, mine)),
+      elsewhere: [...away].map(([{ document, name }, n]) => ({ document, name, notes: n })).sort((a, b) => b.notes - a.notes),
+    };
+    for (const i of mine) lineOf.set(i, group);
+    groups.push(group);
   }
   return groups;
 }

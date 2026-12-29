@@ -612,6 +612,7 @@ type ServiceNote = Omit<XmlNoteDoc, "type" | "kind" | "id" | "cfops" | "others" 
  */
 function serviceNote({ cancelled, others, ...note }: ServiceNote, id?: string): XmlDoc | XmlRefusal {
   if (!id && !note.issuer.doc) return { reason: "A nota de serviço não diz o CNPJ do prestador." };
+  if (![note.issuer, note.recipient, ...(others ?? [])].some((p) => p?.doc)) return { reason: "A nota de serviço não diz o CNPJ nem o CPF de ninguém." };
   if (!note.number) return { reason: "A nota de serviço está sem número." };
   return {
     type: "nota",

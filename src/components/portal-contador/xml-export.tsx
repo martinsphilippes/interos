@@ -19,7 +19,7 @@ import { Progress } from "@/components/ui/progress";
 import { Select } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { toast } from "@/components/ui/toast";
-import type { PortalAction } from "./use-run";
+import { callAction, useRaise, type PortalAction } from "./use-run";
 import { xmlExportHref } from "./xml-path";
 
 export type StartExport = PortalAction<{ id: string; notes: number }>;
@@ -71,6 +71,7 @@ export function XmlExportDialog({ target, onClose, ...props }: XmlExportProps & 
 
 function ExportForm({ officeId, months, start, target, onBusy, onClose }: XmlExportProps & { target: XmlExportTarget; onBusy: (busy: boolean) => void; onClose: (done: boolean) => void }) {
   const router = useRouter();
+  const raise = useRaise();
   const [from, setFrom] = React.useState(target.month);
   const [to, setTo] = React.useState(target.month);
   const [layout, setLayout] = React.useState<XmlLayout>("pastas");
@@ -103,7 +104,8 @@ function ExportForm({ officeId, months, start, target, onBusy, onClose }: XmlExp
     let opened = ready;
     if (!opened) {
       move("montando");
-      const result = await start({ officeId, clientIds: target.clientIds, months: chosen, layout, onlyNew }).catch(() => ({ ok: false as const, error: CONNECTION_LOST }));
+      const result = await callAction(() => start({ officeId, clientIds: target.clientIds, months: chosen, layout, onlyNew })).catch(raise);
+      if (!result) return;
       if (!result.ok) {
         setError(result.error);
         return move("escolher");

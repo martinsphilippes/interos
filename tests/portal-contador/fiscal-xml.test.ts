@@ -1,6 +1,6 @@
 /** Leitor de XML fiscal do XMLInter (src/domain/partners/fiscal-xml.ts). Puro, com notas inventadas. */
 import { describe, expect, it } from "vitest";
-import { accessKeyDigit, keyInfo, keysIn } from "../../src/domain/partners/fiscal-keys";
+import { accessKeyDigit, keyInfo, keysIn, readKeys } from "../../src/domain/partners/fiscal-keys";
 import {
   XmlProblem,
   centsOf,
@@ -309,6 +309,11 @@ describe("notas de serviço", () => {
     expect(note(nationalServiceXml({ ...SERVICE, provider: CARRIER, recipient: CLINIC })).issuer).toEqual(CARRIER);
   });
 
+  it("recusa a nota que não diz de quem é: ela nunca chegaria a um cliente", () => {
+    expect(reasons(nationalServiceXml({ ...SERVICE, provider: { name: "Cloud Services Inc" }, recipient: undefined }))).toEqual(["A nota de serviço não diz o CNPJ nem o CPF de ninguém."]);
+    expect(reasons(cityServicesXml([{ ...SERVICE, issuer: { doc: "", name: "Prestador" } }]))).toEqual(["A nota de serviço não diz o CNPJ do prestador."]);
+  });
+
   it("tira do total o desconto incondicionado", () => {
     expect(note(nationalServiceXml({ ...SERVICE, discount: 50 }))).toMatchObject({ total: 45000, discount: 5000 });
     expect(note(cityServicesXml([{ ...SERVICE, discount: 50 }]))).toMatchObject({ total: 45000, discount: 5000 });
@@ -471,6 +476,55 @@ describe("chaves e valores", () => {
     const text = `Nota\tChave\r\n1\t${a}\r\nNFe${b};120,00\nNOTA 3526 ${c.replace(/(\d{4})/g, "$1 ")}fim ${masked}\n"${service}" ${a}\n${a.slice(0, 43)}\n12345678901234567890123456789012345678901234`;
     expect(keysIn(text).map((k) => k.key)).toEqual([a, b, c, d, service]);
     expect(keysIn("")).toEqual([]);
+    // Nomes de arquivo e relações que grudam o nome do campo na chave.
+    expect(keysIn(`${a}-procNFe.xml NFe${b}procNFe.xml Chave:${c} NF3e${d}_1.xml NFS${service}`).map((k) => k.key)).toEqual([a, b, c, d, service]);
+    expect(readKeys(text).unread).toEqual([a.slice(0, 43), "12345678901234567890123456789012345678901234"]);
+  });
+
+  describe("o que tem cara de chave e não é uma", () => {
+    const [a, b] = [1, 2].map((number) => accessKey({ ...SALE, number }));
+    const service = serviceKey({ issuer: CLINIC, number: 45, on: "2026-11-02" });
+    const wrong = a.slice(0, 43) + ((Number(a[43]) + 1) % 10);
+    const inFours = (key: string) => key.replace(/(\d{4})(?=\d)/g, "$1 ");
+    const unread = (text: string) => readKeys(text).unread;
+
+    it("fica à mostra: número trocado, faltando ou sobrando, e documento de outro tipo", () => {
+      const coupon = accessKey({ ...SALE, model: 59 });
+      const lines = [wrong, b.slice(1), `${b}0`, service.slice(0, 49), `${service}0`, coupon, `NFe${b.slice(0, 43)}-procNFe.xml`, `${b.slice(0, 2)}-${b.slice(2, 43)}`];
+      expect(readKeys(`${a}\n${lines.join("\n")}\n${wrong}`)).toMatchObject({ keys: [{ key: a }], unread: lines });
+      expect(unread(`Chave ${inFours(wrong)} valor`)).toEqual([inFours(wrong)]);
+      expect(unread(inFours(a).replace(" ", " 1"))).toHaveLength(1);
+      expect(unread(inFours(a).replace(/ (\d)/, " "))).toHaveLength(1);
+      expect(unread(inFours(a))).toEqual([]);
+    });
+
+    it("conta uma por uma as que o Excel cortou, que ficam todas iguais", () => {
+      expect(unread("1;3,52611E+43;100\r\n2;3,52611E+43;90\r\n3;3.52611E+49;1")).toEqual(["3,52611E+43", "3,52611E+43", "3.52611E+49"]);
+      expect(unread(`${a},3,52611E+43,120,00`)).toEqual(["3,52611E+43"]);
+    });
+
+    it("não se confunde com boleto, documento, valor nem coluna de relatório", () => {
+      const report = Array.from({ length: 30 }, (_, i) => `${1000 + i} 2026 5102 1200 0018 0021 6000 7001 1101 3300 4400 5500 6600`).join("\n");
+      for (const text of [
+        "00190000090281234567890123456789112340000012345",
+        "001900000902812345678901234567891123400000123456",
+        "00190.00009 02812.345678 90123.456789 1 12340000012345",
+        "11.222.333/0001-81 1.234,56 12/11/2026 (88) 99911-2233 1,5E+10",
+        "Notadeservicotomadodeempresasemcadastronomunicipio",
+        "1000 2026 5102 1200 018 021 6000 7001 1101 3300 4400",
+        report,
+        "x".repeat(200_000),
+        "1".repeat(200_000),
+      ])
+        expect(unread(text)).toEqual([]);
+    });
+
+    it("lê um texto enorme sem travar", () => {
+      const start = performance.now();
+      expect(readKeys(Array.from({ length: 20_000 }, (_, i) => `${i} ${accessKey({ ...SALE, number: i + 1 })} 3,52611E+43 ${inFours(wrong)} 120,00`).join("\n")).keys).toHaveLength(20_000);
+      for (const hard of ["1,", "a1", "1234 ", "NF", ".,E+4"]) readKeys(hard.repeat(200_000));
+      expect(performance.now() - start).toBeLessThan(6_000);
+    });
   });
 
   it("lê valores e datas nos dois jeitos de escrever", () => {

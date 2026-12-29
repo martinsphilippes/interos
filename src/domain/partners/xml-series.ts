@@ -10,10 +10,10 @@ import { addMonths } from "./bank-calendar";
 /** Faixa de números, com as duas pontas. */
 export type NumberRange = readonly [from: number, to: number];
 
-/** Número que não precisa ser cobrado, com o motivo. */
+/** Números que não precisam ser cobrados, com o motivo. */
 export interface XmlExcuse {
-  from: number;
-  to: number;
+  /** "8-9,1205-1206" */
+  numbers: string;
   reason: string;
   at: string;
   byName: string;
@@ -138,7 +138,7 @@ const JUMP_TIMES = 3;
 /** Na nota de serviço, a numeração pode ser da prefeitura inteira: só vale cobrar o que é pouco perto do que existe. */
 const SERVICE_JUMP_MIN = 10;
 /** Buracos ou saltos demais no mesmo mês: a numeração não é sequencial. */
-const MAX_HOLES = 200;
+export const MAX_HOLES = 200;
 const MAX_JUMPS = 3;
 /** Notas com mais de um ano entre elas não dizem nada sobre o meio. */
 const MAX_DISTANCE = 12;
@@ -157,7 +157,7 @@ export function seriesReport({ model, months, voided, excused }: Pick<XmlSeries,
   known.sort((a, b) => a.from - b.from || a.to - b.to || a.month.localeCompare(b.month));
   // Do mês espalhado só se sabe que passou do limite: a faixa dele, do primeiro ao último, não é quantidade de notas.
   const counts = new Map(Object.entries(months).map(([month, text]) => [month, text.startsWith(SCATTERED) ? MAX_MONTH_RANGES + 1 : countNumbers(parseRanges(text))]));
-  const settled = joinRanges([...parseRanges(voided), ...excused.map((e): NumberRange => [e.from, e.to])]);
+  const settled = joinRanges([voided, ...excused.map((e) => e.numbers)].flatMap(parseRanges));
   const gaps: XmlGap[] = [];
   const jumps: XmlGap[] = [];
   let last = known[0];

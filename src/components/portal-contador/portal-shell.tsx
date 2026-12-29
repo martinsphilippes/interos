@@ -51,6 +51,7 @@ import type { PortalNavSection } from "@/domain/partners/navigation";
 import type { OfficeOption } from "@/server/accountant-portal/offices";
 import type { PortalNoticeView } from "@/server/accountant-portal/notices";
 import { NoticeBell, type MarkNoticesRead } from "./notices";
+import { ShellSlot } from "./shell-slot";
 
 const PORTAL_HOME = "/portal-contador";
 
@@ -323,6 +324,7 @@ export function PortalShell({ officeId, officeName, userName, userEmail, roleLab
           {children}
         </main>
       </div>
+      <ShellSlot />
     </div>
   );
 }

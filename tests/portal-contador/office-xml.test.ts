@@ -60,6 +60,17 @@ describe("importar", () => {
     expect(noteOf(b, sale(1))!.orphan).toBeUndefined();
   });
 
+  it("a nota conta como nova mesmo que o evento dela tenha chegado antes na mesma importação; noutra, ela completa", () => {
+    const cancel = eventXml({ key: accessKey(sale(1)), author: MARKET, on: "2026-11-13" });
+    expect(book(MARKET).import([cancel, nfeXml(sale(1))], "a", at(1)).tally).toMatchObject({ read: 2, events: 1, added: 1, completed: 0, orphans: 0 });
+    expect(book().import([cancel, nfeXml(sale(1))], "a", at(1)).tally).toMatchObject({ added: 1, orphans: 1 });
+    for (const client of [[MARKET], []]) {
+      const b = book(...client);
+      b.import([cancel], "a", at(1));
+      expect(b.import([nfeXml(sale(1))], "b", at(2)).tally).toMatchObject({ added: 0, completed: 1, orphans: 0 });
+    }
+  });
+
   it("repetir o mesmo arquivo não muda nada no mês", () => {
     const b = book(MARKET);
     const files = [nfeXml(sale(1)), nfeXml(sale(2))];

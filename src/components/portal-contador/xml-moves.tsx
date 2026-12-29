@@ -3,7 +3,6 @@
 /** XMLInter: o que entrou e o que saiu (seção 8.8), e as peças que o resumo da importação também usa. */
 import * as React from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { Download, PackageOpen, Undo2, Upload } from "lucide-react";
 import { monthLabel } from "@/domain/partners/office-tasks";
 import type { XmlTally } from "@/domain/partners/office-xml";
@@ -16,7 +15,7 @@ import { Button } from "@/components/ui/button";
 import { buttonVariants } from "@/components/ui/button-variants";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { toast } from "@/components/ui/toast";
-import { inTurns, type PortalAction } from "./use-run";
+import { inTurns, useRun, type PortalAction } from "./use-run";
 import { xmlExportHref, xmlHref } from "./xml-path";
 
 /** "120 notas novas · 5 eventos · 8 repetidas" */
@@ -51,22 +50,17 @@ export function ProblemList({ refused, problems, open }: { refused: number; prob
   );
 }
 
-export function UndoImportButton({ officeId, row, undo, onDone, className }: { officeId: string; row: Pick<XmlImportRow, "id" | "tally">; undo: PortalAction<XmlTurn>; onDone?: () => void; className?: string }) {
-  const router = useRouter();
+export function UndoImportButton({ officeId, row, undo, onDone, className }: { officeId: string; row: Pick<XmlImportRow, "id" | "status" | "tally">; undo: PortalAction<XmlTurn>; onDone?: () => void; className?: string }) {
   const [open, setOpen] = React.useState(false);
+  const { pending, run } = useRun(inTurns(undo), () => onDone?.(), toast.error);
   const { added } = row.tally;
-  const confirm = async () => {
-    const result = await inTurns(undo)({ officeId, id: row.id });
-    if (!result.ok) return void toast.error(result.error);
-    const { notes } = result.data;
+  const undone = ({ notes }: XmlTurn): string => {
     const left = notes ? (notes === 1 ? "saiu 1 nota" : `saíram ${formatNumber(notes)} notas`) : added ? "as notas ficaram, porque vieram também em outra importação" : "";
-    toast.success(`Importação desfeita${left ? `: ${left}` : ""}`);
-    onDone?.();
-    router.refresh();
+    return `Importação desfeita${left ? `: ${left}` : ""}`;
   };
   return (
     <>
-      <Button variant="ghost" size="sm" className={className} onClick={() => setOpen(true)}>
+      <Button variant="ghost" size="sm" className={className} loading={pending} onClick={() => setOpen(true)}>
         <Undo2 /> Desfazer
       </Button>
       <ConfirmDialog
@@ -74,23 +68,29 @@ export function UndoImportButton({ officeId, row, undo, onDone, className }: { o
         onOpenChange={setOpen}
         destructive
         title="Desfazer a importação?"
-        description={`${added ? `Sai o que só veio nela: ${added === 1 ? "1 nota" : `até ${formatNumber(added)} notas`}. ` : ""}O que ela completou em notas que já estavam aqui continua valendo.`}
+        description={`${row.status === "andamento" ? "Ela ainda está em andamento, e o que falta chegar não entra mais. " : ""}${added ? `Sai o que só veio nela: ${added === 1 ? "1 nota" : `até ${formatNumber(added)} notas`}. ` : ""}O que ela completou em notas que já estavam aqui continua valendo.`}
         confirmLabel="Desfazer"
-        onConfirm={confirm}
+        onConfirm={() => run({ officeId, id: row.id }, undone)}
       />
     </>
   );
 }
 
+const AGAIN = "Para o resto, importe de novo: nada entra duas vezes.";
+
 const STATUS_NOTES: Partial<Record<XmlImportRow["status"], string>> = {
   andamento: "Em andamento.",
-  interrompida: "A página foi fechada no meio. O que já tinha chegado entrou; para o resto, importe de novo: nada entra duas vezes.",
+  interrompida: `A página foi fechada no meio, e o que já tinha chegado entrou. ${AGAIN}`,
   desfazendo: "Parou no meio de desfazer. Desfaça de novo para terminar.",
 };
+
+const noteOf = ({ status, unsent }: XmlImportRow): string | undefined =>
+  STATUS_NOTES[status] ?? (unsent ? `Parou antes do fim: ${unsent === 1 ? "1 arquivo não chegou" : `${formatNumber(unsent)} arquivos não chegaram`}. ${AGAIN}` : undefined);
 
 function ImportMove({ row, officeId, undo }: { row: XmlImportRow; officeId: string; undo?: PortalAction<XmlTurn> }) {
   const { status, undone } = row;
   const gone = status === "desfeita";
+  const note = noteOf(row);
   const more = row.clientCount - row.clients.length;
   return (
     <>
@@ -103,7 +103,7 @@ function ImportMove({ row, officeId, undo }: { row: XmlImportRow; officeId: stri
         </p>
       ) : (
         <>
-          {STATUS_NOTES[status] ? <p className="text-warning-fg">{STATUS_NOTES[status]}</p> : null}
+          {note ? <p className="text-warning-fg">{note}</p> : null}
           {row.months.length ? (
             <p className="text-muted">
               {row.months.map((m, i) => (
@@ -121,7 +121,7 @@ function ImportMove({ row, officeId, undo }: { row: XmlImportRow; officeId: stri
         </>
       )}
       <ProblemList refused={row.refused} problems={row.problems} />
-      {undo && row.tally.read && !gone && status !== "andamento" ? <UndoImportButton officeId={officeId} row={row} undo={undo} className="-ml-3 self-start" /> : null}
+      {undo && row.tally.read && !gone ? <UndoImportButton officeId={officeId} row={row} undo={undo} className="-ml-3 self-start" /> : null}
     </>
   );
 }
