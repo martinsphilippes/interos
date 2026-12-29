@@ -21,16 +21,17 @@ export function UrlSearch({ value, label, className }: { value: string; label: s
 }
 
 /** `scroll={false}`: a lista é só uma parte da tela, e o resto não pode sair do lugar. */
-export function UrlPagination({ page, pageSize, total, scroll }: { page: number; pageSize: number; total: number; scroll?: boolean }) {
+export function UrlPagination({ page, pageSize, total, scroll, className = "mt-3" }: { page: number; pageSize: number; total: number; scroll?: boolean; className?: string }) {
   const router = useRouter();
   const pathname = usePathname();
   const params = useSearchParams();
+  const [pending, startTransition] = React.useTransition();
   if (total <= pageSize) return null;
   const goTo = (next: number) => {
     const query = new URLSearchParams(params.toString());
     if (next > 1) query.set("pagina", String(next));
     else query.delete("pagina");
-    router.push(`${pathname}?${query}`, { scroll });
+    startTransition(() => router.push(`${pathname}?${query}`, { scroll }));
   };
-  return <Pagination page={page} pageSize={pageSize} total={total} onPageChange={goTo} className="mt-3" />;
+  return <Pagination page={page} pageSize={pageSize} total={total} onPageChange={goTo} busy={pending} className={className} />;
 }

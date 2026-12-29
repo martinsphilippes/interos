@@ -2,8 +2,8 @@
 
 import Link from "next/link";
 import { ExternalLink } from "lucide-react";
-import type { HealthDetail } from "@/server/cs/queries";
-import { formatCurrency, formatDateTime } from "@/lib/format";
+import type { HealthDetail, HealthPeriod } from "@/server/cs/queries";
+import { formatCurrency, formatDate, formatDateTime } from "@/lib/format";
 import { Button } from "@/components/ui/button";
 import { Drawer, DrawerBody, DrawerContent, DrawerDescription, DrawerFooter, DrawerHeader, DrawerTitle } from "@/components/ui/drawer";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -16,6 +16,8 @@ import { CheckpointDialog } from "./checkpoint-dialog";
 import { useCsUrl } from "./use-cs";
 import { RelativeTime } from "@/components/ui/relative-time";
 import { ALL_CS_CAPABILITIES, ALL_CS_LINKS, type CsCapabilities, type CsLinks } from "./access-model";
+
+const periodText = ({ from, to }: HealthPeriod) => (formatDate(from) === formatDate(to) ? formatDateTime(to) : `${formatDate(from)} a ${formatDate(to)}`);
 
 /** Drill-down do health score (?cliente=<id>): fatores, explicação textual e histórico. Ações pelas capacidades. */
 export function HealthDrawer({ detail, limiares, capabilities = ALL_CS_CAPABILITIES, links = ALL_CS_LINKS }: { detail: HealthDetail | null; limiares: { saudavel: number; atencao: number }; capabilities?: CsCapabilities; links?: CsLinks }) {
@@ -66,12 +68,12 @@ export function HealthDrawer({ detail, limiares, capabilities = ALL_CS_CAPABILIT
                     <FactorBars factors={latest.factors} />
                   </section>
                   <section>
-                    <SectionTitle title="Histórico do score" description={`Últimos ${detail.history.length} cálculo(s) · linhas: saudável (${limiares.saudavel}) e atenção (${limiares.atencao})`} as="h3" />
+                    <SectionTitle title="Histórico do score" description={`Mudanças da nota · linhas: saudável (${limiares.saudavel}) e atenção (${limiares.atencao})`} as="h3" />
                     <ScoreHistoryChart history={detail.history} limiares={limiares} />
                     <ul className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted">
                       {[...detail.history].reverse().slice(0, 5).map((h) => (
-                        <li key={h.computedAt} className="tabular-nums">
-                          {formatDateTime(h.computedAt)} · {h.score}
+                        <li key={h.from} className="tabular-nums">
+                          {periodText(h)} · {h.score}
                         </li>
                       ))}
                     </ul>

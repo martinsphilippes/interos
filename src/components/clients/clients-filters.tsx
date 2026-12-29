@@ -10,6 +10,7 @@ import { SearchInput } from "@/components/ui/search-input";
 import { Select } from "@/components/ui/select";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
+import { formatNumber } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { HEALTH_LABELS, JOURNEY_STAGE_LABELS } from "./client-badges";
 
@@ -37,6 +38,7 @@ export function ClientsFilters({ filters, facets, total, className }: ClientsFil
 
   const setParams = (patch: Record<string, string | undefined>) => {
     const params = new URLSearchParams(searchParams.toString());
+    params.delete("pagina");
     for (const [key, value] of Object.entries(patch)) {
       if (value) params.set(key, value);
       else params.delete(key);
@@ -159,7 +161,7 @@ export function ClientsFilters({ filters, facets, total, className }: ClientsFil
 
       <div className="flex items-center gap-3 text-xs text-muted">
         <span className="tabular-nums" aria-live="polite">
-          {pending ? <Spinner size="sm" label="Atualizando…" /> : `${total} cliente${total === 1 ? "" : "s"}${activeCount > 0 ? " encontrados" : ""}`}
+          {pending ? <Spinner size="sm" label="Atualizando…" /> : `${formatNumber(total)} cliente${total === 1 ? "" : "s"}${activeCount > 0 ? ` encontrado${total === 1 ? "" : "s"}` : ""}`}
         </span>
         {activeCount > 0 ? (
           <Button variant="link" size="sm" className="h-auto text-xs" onClick={() => startTransition(() => router.replace(pathname, { scroll: false }))}>

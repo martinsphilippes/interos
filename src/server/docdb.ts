@@ -367,6 +367,14 @@ export class Query<T extends DocumentData = DocumentData> {
   async sumBy<K extends string>(field: string, by: readonly K[]): Promise<GroupSum<K>[]> {
     return runSumBy(sql(), this, field, by);
   }
+  /**
+   * Os `perValue` documentos de maior `order` (o mais recente, se for data) de cada valor de `field`, numa consulta só:
+   * o banco acha os de cada valor pelo índice e só eles voltam. Ex.: os dois últimos cálculos de saúde de cada cliente
+   * da página, sem trazer o histórico. `field` e `order` são campos do primeiro nível.
+   */
+  async latestBy(field: string, values: readonly string[], order: string, perValue: number): Promise<QuerySnapshot<T>> {
+    return runLatestBy(sql(), this, { field, values, order, perValue });
+  }
   /** Partes da consulta para o executor (uso interno). */
   toSql(lock: boolean): { text: string; params: unknown[] } {
     const params: unknown[] = [];
@@ -500,10 +508,27 @@ async function runSumBy<K extends string>(run: Runner, query: Query, field: stri
 /** Soma de um campo numérico dos documentos da consulta. */
 const runSum = async (run: Runner, query: Query, field: string): Promise<number> => (await runSumBy(run, query, field, []))[0]?.total ?? 0;
 
+const snapshotOf = <T extends DocumentData>(query: Query<T>, rows: Row[]): QuerySnapshot<T> =>
+  new QuerySnapshot<T>(rows.map((row) => new QueryDocumentSnapshot<T>(new DocumentReference<T>(query.collectionName, row.id), row.data as T)));
+
 async function runQuery<T extends DocumentData>(run: Runner, query: Query<T>, lock: boolean): Promise<QuerySnapshot<T>> {
   const { text, params } = query.toSql(lock);
-  const rows = await run.unsafe<Row[]>(text, params as never[]);
-  return new QuerySnapshot<T>(rows.map((row) => new QueryDocumentSnapshot<T>(new DocumentReference<T>(query.collectionName, row.id), row.data as T)));
+  return snapshotOf(query, await run.unsafe<Row[]>(text, params as never[]));
+}
+
+async function runLatestBy<T extends DocumentData>(run: Runner, query: Query<T>, by: { field: string; values: readonly string[]; order: string; perValue: number }): Promise<QuerySnapshot<T>> {
+  if (by.values.length === 0) return snapshotOf(query, []);
+  const { text, params } = query.toSql(false);
+  const p = (value: unknown, cast: string) => `$${params.push(value)}::${cast}`;
+  const rows = await run.unsafe<Row[]>(
+    `select l.id, l.data from unnest(${p([...new Set(by.values)], "text[]")}) with ordinality v(value, n)
+     cross join lateral (
+       select q.id, q.data from (${text}) q where q.data @> jsonb_build_object(${p(by.field, "text")}, v.value)
+       order by q.data -> ${p(by.order, "text")} desc nulls last, q.id limit ${p(Math.max(0, Math.floor(by.perValue)), "int")}
+     ) l order by v.n`,
+    params as never[],
+  );
+  return snapshotOf(query, rows);
 }
 
 async function writeSet(run: Runner, ref: DocumentReference, data: DocumentData, options?: { merge?: boolean }): Promise<void> {

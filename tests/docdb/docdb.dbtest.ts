@@ -6,7 +6,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import postgres from "postgres";
 import { closeDocdb, docdb, FieldValue } from "@/server/docdb";
-import { create, createIfAbsent, getById, getManyByIds, isAlreadyExists, list, nextNumber, ORG_ID, sumField, txList, txSumField, update } from "@/server/db";
+import { create, createIfAbsent, getById, getManyByIds, isAlreadyExists, list, listLatest, nextNumber, ORG_ID, sumField, txList, txSumField, update } from "@/server/db";
 import { authAdmin } from "@/server/auth/auth-admin";
 import type { BaseEntity } from "@/domain/types";
 
@@ -181,6 +181,20 @@ describe("db.ts sobre o docdb", () => {
       [id("sel2"), { body: "a" }],
     ]);
     expect((await docdb.collection(C).select("deep.b").where("parentId", "==", parentId).orderBy("n", "desc").limit(1).get()).docs[0].data()).toEqual({ deep: { a: 1, b: null } });
+  });
+
+  it("listLatest traz só os mais recentes de cada valor, na ordem pedida; outra organização e valor sem documento ficam fora", async () => {
+    const parents = [id("lb"), id("la"), `${id("lc")}'"\\{}`];
+    for (const [i, parentId] of parents.entries()) for (const n of [2, 3, 1]) await create<Doc>(C, { parentId, body: "x", n }, id(`lt${i}${n}`));
+    await docdb.collection(C).doc(id("lt-outra")).set({ parentId: parents[0], organizationId: "outra", n: 99 });
+    await docdb.collection(C).doc(id("lt-sem")).set({ parentId: parents[0], organizationId: ORG_ID });
+    const latest = await listLatest<Doc>(C, "parentId", [...parents, parents[1], id("ninguem")], "n", 2);
+    expect([...latest].map(([value, docs]) => [value, docs.map((d) => d.n)])).toEqual(parents.map((p) => [p, [3, 2]]));
+    // Sem o campo da ordem: por último.
+    expect((await listLatest<Doc>(C, "parentId", [parents[0]], "n", 9)).get(parents[0])?.map((d) => d.n)).toEqual([3, 2, 1, undefined]);
+    expect((await listLatest<Doc>(C, "parentId", parents, "n")).get(parents[2])).toMatchObject([{ id: id("lt23"), n: 3 }]);
+    expect((await listLatest<Doc>(C, "parentId", [], "n")).size).toBe(0);
+    expect((await docdb.collection(C).where("n", "<", 3).latestBy("parentId", parents, "n", 1)).docs.map((d) => d.get("n"))).toEqual([2, 2, 2]);
   });
 
   it("createIfAbsent é atômico sob concorrência: um cria, os outros recebem o documento gravado", async () => {

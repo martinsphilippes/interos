@@ -10,10 +10,10 @@ import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { FormField } from "@/components/ui/form-field";
-import { Pagination } from "@/components/ui/pagination";
 import { SearchInput } from "@/components/ui/search-input";
 import { Select } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
+import { UrlPagination } from "@/components/ui/url-nav";
 import { HealthIndicator } from "./cs-bits";
 import { useCsAction, useCsUrl } from "./use-cs";
 
@@ -173,9 +173,7 @@ export function UpsellMatrixView({ data, canGenerate = true, clientLink = true }
           </tbody>
         </table>
       </div>
-      {data.total > data.pageSize ? (
-        <Pagination className="px-4 py-3" page={data.page} pageSize={data.pageSize} total={data.total} onPageChange={(page) => navigate({ pagina: page > 1 ? String(page) : null })} />
-      ) : null}
+      <UrlPagination page={data.page} pageSize={data.pageSize} total={data.total} scroll={false} className="px-4 py-3" />
 
       <Dialog open={Boolean(selected)} onOpenChange={(o) => !pending && !o && setSelected(null)}>
         <DialogContent size="sm">

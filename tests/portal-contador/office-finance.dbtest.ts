@@ -197,9 +197,12 @@ describe("honorários", () => {
     expect(await fees(PADARIA)).toEqual([["Honorários de 11/2026", "2026-12-10", 500, "aberto"], ["Honorários de 12/2026", "2027-01-10", 500, "aberto"]]);
     // Repetir a mesma tabela não grava nada.
     expect(await saveFees(A, "2026-12", [{ clientId: PADARIA, amount: 500, day: 10 }], ACTOR, NOW)).toMatchObject({ clients: 0, updated: 0 });
+    // A auditoria não traz cliente nem valor. Comparação exata: procurar "350" no evento inteiro achava, por acaso, a
+    // hora da gravação (".350Z").
     const events = await list<DomainEvent>(COLLECTIONS.events, { where: [["type", "==", "partner.finance_changed"], ["entityId", "==", A]] });
-    expect(events).toHaveLength(1);
-    expect(JSON.stringify(events)).not.toMatch(/Padaria|Oficina|500|350/);
+    expect(events.map((e) => [e.title, e.description, e.payload])).toEqual([
+      ["Escritório definiu honorários de 2 cliente(s)", undefined, { officeId: A, actorKind: "parceiro", action: "honorarios", clients: 2, created: 4, updated: 0, removed: 0, kept: 0 }],
+    ]);
   });
 
   it("reajuste vale do mês em diante: o de antes fica, e o que alguém combinou à parte também, com aviso", async () => {

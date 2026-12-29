@@ -4,31 +4,9 @@
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { asCurrentUser, ALL_USERS, SEED_USERS } from "../permissions/fixtures";
+import { store } from "../stubs/memory-db";
 
-const store = vi.hoisted(() => ({ data: new Map<string, Record<string, unknown>[]>() }));
-
-vi.mock("@/server/db", () => {
-  const rows = (name: string) => store.data.get(name) ?? [];
-  const fail = async () => {
-    throw new Error("escrita não esperada");
-  };
-  return {
-    ORG_ID: "intercert",
-    nowIso: () => "2026-12-29T12:00:00.000Z",
-    list: async (name: string) => rows(name),
-    getById: async (name: string, id: string) => rows(name).find((r) => r.id === id) ?? null,
-    getManyByIds: async (name: string, ids: string[]) => new Map(rows(name).filter((r) => ids.includes(r.id as string)).map((r) => [r.id as string, r])),
-    create: fail,
-    update: fail,
-    remove: fail,
-    batchSet: fail,
-    col: () => ({}),
-    newId: () => "novo",
-    stripUndefined: <T>(v: T) => v,
-    counterId: () => "c",
-    clearCollection: fail,
-  };
-});
+vi.mock("@/server/db", async () => (await import("../stubs/memory-db")).memoryDb);
 
 const { getUpsellMatrix } = await import("@/server/cs/queries");
 

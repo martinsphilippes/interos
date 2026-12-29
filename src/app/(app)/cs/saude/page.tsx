@@ -1,13 +1,14 @@
 import type { Metadata } from "next";
+import { after } from "next/server";
 import Link from "next/link";
 import { ArrowDownRight, ArrowUpRight, HeartPulse, Settings } from "lucide-react";
 import { can, requireScreen } from "@/server/auth/session";
 import { csCapabilities, csLinks } from "@/server/cs/access";
-import { getHealthDetail, getHealthOverview } from "@/server/cs/queries";
+import { getHealthDetail, getHealthOverview, type HealthRow } from "@/server/cs/queries";
 import { runDueSweeps } from "@/server/automations/lazy";
 import { HEALTH_FACTORS, HEALTH_LEVEL_LABELS } from "@/server/cs/schemas";
 import { HEALTH_LEVELS, type HealthLevel } from "@/domain/constants";
-import { formatCurrency, formatPercent, formatRelative } from "@/lib/format";
+import { formatCurrency, formatNumber, formatPercent, formatRelative } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { PageContainer } from "@/components/layout/page-container";
 import { Button } from "@/components/ui/button";
@@ -15,6 +16,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { EmptyState } from "@/components/ui/empty-state";
 import { PageHeader } from "@/components/ui/page-header";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { UrlPagination, UrlSearch } from "@/components/ui/url-nav";
 import { HealthIndicator, LevelBadge, OwnerCell } from "@/components/cs/cs-bits";
 import { HealthDrawer } from "@/components/cs/health-drawer";
 import { RecalculateAllButton } from "@/components/cs/health-actions";
@@ -26,6 +28,8 @@ type SearchParams = Promise<Record<string, string | string[] | undefined>>;
 const LEVEL_BG: Record<HealthLevel, string> = { saudavel: "bg-success", atencao: "bg-warning", risco: "bg-danger" };
 const LEVEL_TEXT: Record<HealthLevel, string> = { saudavel: "text-success-fg", atencao: "text-warning-fg", risco: "text-danger-fg" };
 
+const factorsText = (r: HealthRow) => (!r.computedAt ? "Sem cálculo" : r.weakest.length > 0 ? r.weakest.map((f) => `${f.label} (${f.value})`).join(" · ") : "Todos os fatores saudáveis");
+
 /**
  * Health Score: distribuição por nível, pesos configurados, tabela e drill-down por cliente. Tela cs.saude; lista
  * e detalhe (?cliente=) respeitam o escopo efetivo; recálculos seguem as capacidades do usuário.
@@ -35,13 +39,14 @@ export default async function HealthPage({ searchParams }: { searchParams: Searc
   const caps = csCapabilities(user);
   const links = csLinks(user);
   const params = await searchParams;
-  // Recálculo automático da carteira pela varredura central (padrão: 1x por dia; ajustável em /admin/automacoes).
-  await runDueSweeps(["saude_clientes"]);
+  // Recálculo automático da carteira pela varredura central (padrão: 1x por dia; ajustável em /admin/automacoes),
+  // depois da resposta: quem abre a tela não espera o recálculo de todos.
+  after(() => runDueSweeps(["saude_clientes"]));
   const clientParam = typeof params.cliente === "string" ? params.cliente : undefined;
   const [data, detail] = await Promise.all([getHealthOverview(user, params), clientParam ? getHealthDetail(clientParam, user) : Promise.resolve(null)]);
   const total = HEALTH_LEVELS.reduce((s, l) => s + data.distribution[l].count, 0);
   const weightTotal = HEALTH_FACTORS.reduce((s, f) => s + Math.max(0, data.config.pesos[f.key] ?? 0), 0);
-  const levelParam = typeof params.nivel === "string" ? params.nivel : "";
+  const levelParam = data.filters.level;
   const link = (patch: Record<string, string>) => {
     const next = new URLSearchParams();
     for (const [k, v] of Object.entries(params)) if (typeof v === "string") next.set(k, v);
@@ -73,7 +78,7 @@ export default async function HealthPage({ searchParams }: { searchParams: Searc
           <CardHeader>
             <CardTitle>Distribuição por nível</CardTitle>
             <CardDescription>
-              {total} cliente(s) com score{data.unscored > 0 ? ` · ${data.unscored} sem cálculo` : ""} · clique para filtrar
+              {formatNumber(total)} cliente(s) com score{data.unscored > 0 ? ` · ${formatNumber(data.unscored)} sem cálculo` : ""} · clique para filtrar
             </CardDescription>
           </CardHeader>
           <CardContent className="pt-0">
@@ -90,12 +95,12 @@ export default async function HealthPage({ searchParams }: { searchParams: Searc
               {HEALTH_LEVELS.map((l) => (
                 <Link
                   key={l}
-                  href={link({ nivel: levelParam === l ? "" : l })}
+                  href={link({ nivel: levelParam === l ? "" : l, pagina: "" })}
                   aria-current={levelParam === l ? "true" : undefined}
                   className={cn("min-w-0 rounded-lg border border-border p-2.5 transition-colors hover:border-border-strong hover:bg-surface-muted sm:p-3", levelParam === l && "border-brand bg-brand-soft/40")}
                 >
                   <p className="label-caps">{HEALTH_LEVEL_LABELS[l]}</p>
-                  <p className={cn("mt-1 text-2xl font-semibold tabular-nums", LEVEL_TEXT[l])}>{data.distribution[l].count}</p>
+                  <p className={cn("mt-1 text-2xl font-semibold tabular-nums", LEVEL_TEXT[l])}>{formatNumber(data.distribution[l].count)}</p>
                   <p className="text-xs tabular-nums text-muted">{total > 0 ? formatPercent(data.distribution[l].count / total) : "—"}</p>
                   <p className="text-xs tabular-nums text-muted">
                     {formatCurrency(data.distribution[l].mrr, true)}
@@ -139,9 +144,10 @@ export default async function HealthPage({ searchParams }: { searchParams: Searc
         </Card>
       </div>
 
+      <UrlSearch value={data.filters.q ?? ""} label="Buscar cliente" className="mb-3 md:w-72" />
       {data.rows.length === 0 ? (
         <Card>
-          <EmptyState icon={<HeartPulse />} title="Nenhum cliente neste filtro" description="Troque o nível ou a carteira selecionada." />
+          <EmptyState icon={<HeartPulse />} title="Nenhum cliente neste filtro" description="Confira a busca ou troque o nível ou a carteira selecionada." />
         </Card>
       ) : (
         <>
@@ -186,7 +192,7 @@ export default async function HealthPage({ searchParams }: { searchParams: Searc
                       <TableCell>
                         <LevelBadge level={r.level} />
                       </TableCell>
-                      <TableCell className="min-w-[11rem] text-sm text-muted">{r.weakest.length > 0 ? r.weakest.map((f) => `${f.label} (${f.value})`).join(" · ") : "Todos os fatores saudáveis"}</TableCell>
+                      <TableCell className="min-w-[11rem] text-sm text-muted">{factorsText(r)}</TableCell>
                       <TableCell className="whitespace-nowrap text-right tabular-nums">{formatCurrency(r.mrr)}</TableCell>
                       <TableCell className="hidden whitespace-nowrap text-sm text-muted xl:table-cell">{r.computedAt ? formatRelative(r.computedAt) : "—"}</TableCell>
                     </TableRow>
@@ -203,7 +209,7 @@ export default async function HealthPage({ searchParams }: { searchParams: Searc
                     <p className="font-medium">{r.tradeName}</p>
                     <HealthIndicator score={r.score} level={r.level} showLabel />
                   </div>
-                  <p className="mt-1 text-sm text-muted">{r.weakest.length > 0 ? r.weakest.map((f) => `${f.label} (${f.value})`).join(" · ") : "Todos os fatores saudáveis"}</p>
+                  <p className="mt-1 text-sm text-muted">{factorsText(r)}</p>
                   <p className="mt-1 text-xs text-muted">
                     {formatCurrency(r.mrr)}/mês · {r.owner?.name ?? "sem responsável"}
                   </p>
@@ -211,6 +217,7 @@ export default async function HealthPage({ searchParams }: { searchParams: Searc
               </li>
             ))}
           </ul>
+          <UrlPagination page={data.page} pageSize={data.pageSize} total={data.total} />
         </>
       )}
 

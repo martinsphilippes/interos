@@ -311,8 +311,12 @@ describe("página do link de cobrança", () => {
     const w = await billed();
     const token = await link(w);
     const good = await generateMetadata(params(token));
-    expect(good).toMatchObject({ title: { absolute: `Pagamento a Escritório ${w.id}` }, robots: { index: false }, referrer: "no-referrer" });
-    expect(JSON.stringify(good)).not.toMatch(/Padaria|900|500/);
+    expect(good).toEqual({
+      title: { absolute: `Pagamento a Escritório ${w.id}` },
+      description: "Toque para ver a conta e pagar com Pix.",
+      robots: { index: false, follow: false, nocache: true, googleBot: { index: false, follow: false } },
+      referrer: "no-referrer",
+    });
     vi.setSystemTime(days(61));
     const wrong = [token, "x".repeat(43), "curto"];
     const pages = await Promise.all(wrong.map((t) => html(ChargeScreen(params(t)))));

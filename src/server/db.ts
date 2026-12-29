@@ -112,6 +112,22 @@ export async function list<T extends BaseEntity>(name: CollectionName, options: 
 }
 
 /**
+ * Os `perValue` documentos mais recentes (maior `order`) de cada valor de `field`, numa consulta só e sem ler o
+ * histórico inteiro. Ex.: os dois últimos cálculos de saúde de cada cliente. Valor sem documento fica fora do mapa.
+ */
+export async function listLatest<T extends BaseEntity>(name: CollectionName, field: string, values: string[], order: string, perValue = 1): Promise<Map<string, T[]>> {
+  const snap = await orgQuery(name).latestBy(field, values, order, perValue);
+  const out = new Map<string, T[]>();
+  for (const d of snap.docs) {
+    const value = d.get(field) as string;
+    const docs = out.get(value) ?? [];
+    docs.push(toEntity<T>(d.id, d.data())!);
+    out.set(value, docs);
+  }
+  return out;
+}
+
+/**
  * Soma de um campo numérico nos documentos da organização que atendem aos filtros de igualdade (como em list()),
  * calculada no banco sem trazer os documentos. Ex.: espaço ocupado pelos arquivos guardados em partes.
  */

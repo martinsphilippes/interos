@@ -10,7 +10,7 @@ import { appHref } from "@/components/portal-contador/app-path";
 import { TicketList } from "@/components/portal-contador/app-tickets";
 import { UrlClientSelect } from "@/components/portal-contador/client-select";
 import { FilterChips } from "@/components/portal-contador/filter-chips";
-import { UrlPagination } from "@/components/portal-contador/url-nav";
+import { UrlPagination } from "@/components/ui/url-nav";
 import { clientOf, one, oneOf, pageOf, type ViewProps } from "./view";
 
 const NOTHING: Record<TicketView, { title: string; description?: string }> = {

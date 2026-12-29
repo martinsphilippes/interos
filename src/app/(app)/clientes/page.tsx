@@ -11,6 +11,7 @@ import { PageHeader } from "@/components/ui/page-header";
 import { StatCard } from "@/components/ui/stat-card";
 import { KpiStrip } from "@/components/ui/kpi-strip";
 import { Button } from "@/components/ui/button";
+import { UrlPagination } from "@/components/ui/url-nav";
 import { ClientsFilters } from "@/components/clients/clients-filters";
 import { ClientsTable } from "@/components/clients/clients-table";
 
@@ -23,7 +24,7 @@ export default async function ClientesPage({ searchParams }: { searchParams: Sea
   const filters = parseClientFilters(await searchParams);
   // Escopo da tela (padrão: empresa para todos); o CEO/CTO pode restringir a meus/equipe/departamento.
   const scope = await clientScope(user);
-  const { items, total, stats, facets } = await listClients(filters, scope);
+  const { rows, total, page, pageSize, stats, facets } = await listClients(filters, scope);
   const canCreate = can(user, "operacao.clientes.criar");
   const filtered = Boolean(filters.q || filters.status || filters.stage || filters.ownerSalesId || filters.ownerCsId || filters.health || filters.segment || filters.city);
 
@@ -55,7 +56,8 @@ export default async function ClientesPage({ searchParams }: { searchParams: Sea
         <Suspense fallback={null}>
           <ClientsFilters filters={filters} facets={facets} total={total} />
         </Suspense>
-        <ClientsTable items={items} filtered={filtered} />
+        <ClientsTable items={rows} filtered={filtered} />
+        <UrlPagination page={page} pageSize={pageSize} total={total} className="" />
       </div>
     </PageContainer>
   );

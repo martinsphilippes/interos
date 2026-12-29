@@ -1652,6 +1652,8 @@ export interface HealthScore extends BaseEntity {
   /** Explicação do cálculo, para drill-down. */
   factors: { key: string; label: string; weight: number; value: number; contribution: number; note?: string }[];
   computedAt: string;
+  /** Primeiro cálculo com esta nota e este nível: os seguintes, enquanto o resultado se repete, atualizam o registro. */
+  since?: string;
 }
 
 export interface SuccessPlan extends BaseEntity {

@@ -14,6 +14,7 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { KpiStrip } from "@/components/ui/kpi-strip";
 import { PageHeader } from "@/components/ui/page-header";
 import { StatCard } from "@/components/ui/stat-card";
+import { UrlPagination, UrlSearch } from "@/components/ui/url-nav";
 import { CheckpointDialog } from "@/components/cs/checkpoint-dialog";
 import { HealthIndicator, LevelBadge, OwnerCell, decimalComma } from "@/components/cs/cs-bits";
 import { EscalateDialog } from "@/components/cs/escalate-dialog";
@@ -115,9 +116,7 @@ export default async function RisksPage({ searchParams }: { searchParams: Search
   const caps = csCapabilities(user);
   const links = csLinks(user);
   const data = await listRisks(user, await searchParams);
-  const { totals } = data;
-  const risk = data.rows.filter((r) => r.healthLevel === "risco");
-  const attention = data.rows.filter((r) => r.healthLevel === "atencao");
+  const { totals, filters } = data;
 
   return (
     <PageContainer>
@@ -146,22 +145,27 @@ export default async function RisksPage({ searchParams }: { searchParams: Search
         <StatCard label="Financeiro vencido" value={formatCurrency(totals.overdueAmount)} icon={<Receipt />} tone={totals.overdueAmount > 0 ? "danger" : "success"} href={links.receivables ? "/financeiro/contas-a-receber" : undefined} compact />
       </KpiStrip>
 
+      {totals.risk + totals.attention > 0 ? <UrlSearch value={filters.q ?? ""} label="Buscar cliente" className="mb-4 md:w-72" /> : null}
       {data.rows.length === 0 ? (
         <Card>
-          <EmptyState icon={<HeartPulse />} title="Nenhum cliente em risco ou atenção" description="A carteira selecionada está saudável." />
+          {filters.q ? (
+            <EmptyState icon={<HeartPulse />} title="Nenhum cliente encontrado" description="Confira o nome: a busca procura só entre os clientes em risco ou atenção." />
+          ) : (
+            <EmptyState icon={<HeartPulse />} title="Nenhum cliente em risco ou atenção" description="A carteira selecionada está saudável." />
+          )}
         </Card>
       ) : (
         <div className="flex flex-col gap-8">
           {[
-            { title: "Em risco", rows: risk },
-            { title: "Em atenção", rows: attention },
+            { title: "Em risco", total: data.found.risk, rows: data.rows.filter((r) => r.healthLevel === "risco") },
+            { title: "Em atenção", total: data.found.attention, rows: data.rows.filter((r) => r.healthLevel === "atencao") },
           ]
             .filter((g) => g.rows.length > 0)
             .map((g) => (
               <section key={g.title}>
                 <h2 className="mb-3 flex items-center gap-2 text-base font-semibold">
                   {g.title}
-                  <span className="rounded-full bg-surface-hover px-2 py-0.5 text-xs font-medium tabular-nums text-muted">{g.rows.length}</span>
+                  <span className="rounded-full bg-surface-hover px-2 py-0.5 text-xs font-medium tabular-nums text-muted">{formatNumber(g.total)}</span>
                 </h2>
                 <ul className="grid gap-3 xl:grid-cols-2">
                   {g.rows.map((r) => (
@@ -174,6 +178,7 @@ export default async function RisksPage({ searchParams }: { searchParams: Search
             ))}
         </div>
       )}
+      <UrlPagination page={data.page} pageSize={data.pageSize} total={data.total} />
     </PageContainer>
   );
 }

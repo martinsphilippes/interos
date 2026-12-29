@@ -16,7 +16,7 @@ import { appHref } from "@/components/portal-contador/app-path";
 import { UrlClientSelect } from "@/components/portal-contador/client-select";
 import { FilterChips } from "@/components/portal-contador/filter-chips";
 import { MonthNav } from "@/components/portal-contador/page-nav";
-import { UrlPagination } from "@/components/portal-contador/url-nav";
+import { UrlPagination } from "@/components/ui/url-nav";
 import { clientOf, one, oneOf, pageOf, type ViewProps } from "./view";
 
 /** O que os clientes têm de mandar: o que falta e o que já chegou, no mês do prazo. */
