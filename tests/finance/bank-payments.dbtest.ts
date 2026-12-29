@@ -1306,6 +1306,9 @@ describe("conferência rápida a cada 5 minutos (2b-2c-2e)", () => {
     expect(fake.consulted).toHaveLength(1);
     expect(r).toMatchObject({ checked: 1, leftForNextRun: 1 });
     expect(r.errors).toEqual([expect.stringContaining("Não foi possível falar com o Bradesco")]);
+    // Banco fora do ar: nenhum dos dois conta como consultado (a reserva da conciliação continua valendo hoje).
+    expect((await load(first.id)).boleto?.checkedAt).toBeUndefined();
+    expect((await load(second.id)).boleto?.checkedAt).toBeUndefined();
   });
 
   it("boleto baixado pelo banco sai da cobrança em aberto (2b-2d-3), como na conciliação diária", async () => {

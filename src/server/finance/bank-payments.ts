@@ -670,7 +670,8 @@ export function watchSummary(r: BankWatchResult): string {
  * (os que vencem perto de hoje a cada rodada; os demais a cada 15 minutos; no máximo 25 por rodada) e, pago, dá a baixa pelo
  * caminho único da conciliação (`applyBankPayment`: regras D-a e D-b, sem baixa em dobro); baixado pelo banco, o boleto
  * sai da cobrança (`dropWrittenOffBoleto`); em aberto, só a data-limite para pagamento fica guardada (quando muda).
- * A conciliação diária (`reconcileBankPayments`, com a lista de pagos) continua: ela pega o que esta rodada não alcançou.
+ * A conciliação (`reconcileBankPayments`, de hora em hora, com a lista de pagos) continua: ela pega o que esta rodada
+ * não alcançou.
  */
 export async function watchBankPayments(now: Date = new Date(), options: { budgetMs?: number; max?: number } = {}): Promise<BankWatchResult> {
   const result: BankWatchResult = { skipped: false, open: 0, checked: 0, paid: 0, divergent: 0, alreadyProcessed: 0, partial: 0, cancelledPaid: 0, paidElsewhere: 0, writtenOff: 0, leftForNextRun: 0, errors: [] };
@@ -716,10 +717,11 @@ export async function watchBankPayments(now: Date = new Date(), options: { budge
         if (detail.status !== "cancelado") await rememberBankCheck(b, detail.paymentDeadline, now);
       } catch (error) {
         result.errors.push(`${b.id}: ${message(error)}`);
-        // A consulta que falha também conta como feita: o boleto volta à fila no próprio intervalo, sem passar na frente.
-        await rememberBankCheck(b, undefined, now).catch(() => undefined);
-        // Banco fora do ar, rede, certificado ou credencial: as outras consultas falhariam igual — para a rodada.
+        // Banco fora do ar, rede, certificado ou credencial: as outras consultas falhariam igual — para a rodada, sem
+        // marcar o boleto como consultado (a consulta de reserva da conciliação continua valendo para ele hoje).
         if (isSystemicBankError(error)) break;
+        // Recusa só deste boleto: conta como consultado e volta à fila no próprio intervalo, sem passar na frente.
+        await rememberBankCheck(b, undefined, now).catch(() => undefined);
       }
     }
   }
