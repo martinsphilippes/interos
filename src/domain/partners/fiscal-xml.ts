@@ -357,6 +357,9 @@ export function keyInfo(raw: string): KeyInfo | null {
   return null;
 }
 
+/** Onde a nota desta chave pode estar: na identidade dela ou, se outra nota já a ocupa, na própria chave. */
+export const keyDocIds = ({ id, key }: Pick<KeyInfo, "id" | "key">): string[] => [...new Set([id, key])];
+
 const KEY_GROUPS = 11;
 
 /**

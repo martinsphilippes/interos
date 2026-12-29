@@ -1,6 +1,6 @@
 /** Numeração das notas: faixas e números que faltam (src/domain/partners/xml-series.ts). Puro. */
 import { describe, expect, it } from "vitest";
-import { addNumbers, countNumbers, formatRanges, gapCounts, isSharedSerie, joinRanges, parseRanges, seriesReport, setNumbers, withoutRanges, type NumberRange, type XmlExcuse } from "../../src/domain/partners/xml-series";
+import { addNumbers, countNumbers, formatRanges, isSharedSerie, joinRanges, parseRanges, seriesReport, seriesStatus, setNumbers, withoutRanges, type NumberRange, type XmlExcuse } from "../../src/domain/partners/xml-series";
 
 const report = (months: Record<string, string>, extra: { model?: string; voided?: string; excused?: [number, number][] } = {}) =>
   seriesReport({ model: extra.model ?? "55", months, voided: extra.voided ?? "", excused: (extra.excused ?? []).map(([from, to]): XmlExcuse => ({ from, to, reason: "", at: "", byName: "" })) });
@@ -73,7 +73,13 @@ describe("números que faltam", () => {
 
   it("inutilizado e dispensado não faltam", () => {
     expect(report({ "2026-11": "1-50,60-70" }, { voided: "51-55", excused: [[57, 59]] }).gaps).toEqual([{ from: 56, to: 56, month: "2026-11" }]);
-    expect(gapCounts({ model: "55", months: { "2026-11": "1-50,60-70" }, voided: "51-55", excused: [] })).toEqual({ "2026-11": 4 });
+  });
+
+  it("grava quanto falta em cada mês e marca a série que pede um olhar", () => {
+    const status = (months: Record<string, string>, voided = "") => seriesStatus({ model: "55", months, voided, excused: [] });
+    expect(status({ "2026-11": "1-50,60-70", "2026-12": "71,74" }, "51-55")).toEqual({ gaps: { "2026-11": 4, "2026-12": 2 }, gapMonths: ["2026-11", "2026-12"], odd: undefined });
+    expect(status({ "2026-11": "1-20,1001-1010" })).toEqual({ gaps: {}, gapMonths: [], odd: true });
+    expect(status({ "2026-11": "~1-90000" }).odd).toBe(true);
   });
 
   it("número de um mês no meio dos números de outro não vira falta", () => {

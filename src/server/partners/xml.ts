@@ -17,6 +17,7 @@ import {
   applyDeltas,
   clientDirectory,
   contentIds,
+  familyOf,
   mergeXmls,
   noteIdsOf,
   notesIn,
@@ -60,7 +61,7 @@ import type { XmlSeries } from "@/domain/partners/xml-series";
 import { clip } from "@/lib/text";
 import { BusinessError } from "../auth/error-classes";
 import { ORG_ID, col, newId, orgQuery, sumField, type WhereClause } from "../db";
-import { docdb, type Query, type Transaction } from "../docdb";
+import { docdb, type Query, type QuerySnapshot, type Transaction } from "../docdb";
 import { emitEvent } from "../events";
 import type { PartnerActor } from "./service";
 import { openPackedXml } from "./xml-read";
@@ -77,6 +78,13 @@ export const XML_MAX_SELECTION = 200;
 const MAX_EXCUSES = 500;
 
 export const xmlLimit = (office: Pick<PartnerOffice, "xmlNotes">): number => office.xmlNotes ?? XML_NOTES_DEFAULT;
+
+/** O que o escritório guarda, e quanto do espaço de todos já foi usado: para a Administração. */
+export async function xmlUsage(office: XmlOffice): Promise<{ notes: number; bytes: number; limit: number; shared: number }> {
+  const [box, total] = await Promise.all([refOf(COLLECTIONS.partnerXmlBoxes, office.id).get(), sumField(COLLECTIONS.partnerXmlBoxes, "bytes")]);
+  return { notes: Number(box.get("notes") ?? 0), bytes: Number(box.get("bytes") ?? 0), limit: xmlLimit(office), shared: total / XML_TOTAL_BYTES };
+}
+
 export const xmlMoveId = (officeId: string, code: string): string => `${officeId}__${code}`;
 
 // ---------------------------------------------------------------------------
@@ -101,16 +109,28 @@ function put<T extends Owned>({ tx, at }: OpenBook, name: CollectionName, { id, 
   tx.set(refOf(name, id), { ...data, organizationId: ORG_ID, updatedAt: at });
 }
 
+/** Outra pessoa está mudando as notas do escritório: repetir em instantes resolve. */
+export class XmlBusyError extends BusinessError {
+  constructor() {
+    super("As notas do escritório estão sendo importadas agora. Tente de novo em alguns segundos.");
+  }
+}
+/** O Postgres desistiu de esperar a trava. */
+const LOCK_NOT_AVAILABLE = "55P03";
+
 async function inBook<T>(officeId: string, clock: () => Date, run: (book: OpenBook) => Promise<T>): Promise<T> {
-  return docdb.runTransaction(async (tx) => {
+  const attempt = docdb.runTransaction(async (tx) => {
     await tx.lockTimeout(LOCK_TIMEOUT_MS);
     const snap = await tx.get(refOf(COLLECTIONS.partnerXmlBoxes, officeId));
     const last = snap.exists ? entityOf<XmlBox>(snap) : null;
     const at = new Date(Math.max(clock().getTime(), last ? Date.parse(last.at) + 1 : 0)).toISOString();
-    const book: OpenBook = { tx, officeId, at, box: { ...(last ?? { id: officeId, organizationId: ORG_ID, officeId, notes: 0, bytes: 0, createdAt: at, updatedAt: at }), at } };
+    const book: OpenBook = { tx, officeId, at, box: { ...(last ?? { id: officeId, organizationId: ORG_ID, officeId, notes: 0, orphans: 0, bytes: 0, createdAt: at, updatedAt: at }), at } };
     const result = await run(book);
     put(book, COLLECTIONS.partnerXmlBoxes, book.box);
     return result;
+  });
+  return attempt.catch((error: unknown) => {
+    throw (error as { code?: unknown } | null)?.code === LOCK_NOT_AVAILABLE ? new XmlBusyError() : error;
   });
 }
 
@@ -127,10 +147,9 @@ async function findNotes({ tx, officeId }: OpenBook, where: WhereClause[], limit
 }
 
 /** Clientes do escritório, inclusive os inativos: a nota continua sendo deles. */
-async function directoryOf({ tx, officeId }: OpenBook): Promise<XmlDirectory> {
-  const { docs } = await tx.getUnlocked(orgQuery(COLLECTIONS.partnerOfficeClients, [["officeId", "==", officeId]]).select("document"));
-  return clientDirectory(docs.map((d) => ({ id: d.id, document: String(d.get("document")) })));
-}
+const clientsQuery = (officeId: string): Query => orgQuery(COLLECTIONS.partnerOfficeClients, [["officeId", "==", officeId]]).select("document");
+const directoryFrom = ({ docs }: QuerySnapshot): XmlDirectory => clientDirectory(docs.map((d) => ({ id: d.id, document: String(d.get("document")) })));
+const directoryOf = async ({ tx, officeId }: OpenBook): Promise<XmlDirectory> => directoryFrom(await tx.getUnlocked(clientsQuery(officeId)));
 
 /** Números das notas que ficam, nos meses de séries que perderam alguma. */
 async function numbersLeft({ tx, officeId }: OpenBook, changes: readonly XmlChange[]): Promise<Map<string, number[]>> {
@@ -148,6 +167,16 @@ async function numbersLeft({ tx, officeId }: OpenBook, changes: readonly XmlChan
     }
   }
   return left;
+}
+
+/** Os cartões destes clientes nestes meses; o que ainda não existe vem vazio. Só de quem é cliente do escritório. */
+async function openCards(book: OpenBook, clientIds: readonly string[], months: readonly string[]): Promise<XmlMonth[]> {
+  if (!months.length || !months.every(isMonthKey)) throw new BusinessError("Mês inválido.");
+  const { officeId, at } = book;
+  const clients = await readOwn<OfficeClient>(book, COLLECTIONS.partnerOfficeClients, [...new Set(clientIds)]);
+  const places = [...clients.keys()].flatMap((clientId) => [...new Set(months)].map((month) => ({ id: xmlMonthId(clientId, month), clientId, month })));
+  const known = await readOwn<XmlMonth>(book, COLLECTIONS.partnerXmlMonths, places.map((p) => p.id));
+  return places.map((place) => known.get(place.id) ?? { ...place, organizationId: ORG_ID, officeId, totals: {}, missing: 0, createdAt: at, updatedAt: at });
 }
 
 async function saveCards(book: OpenBook, deltas: MonthDeltas): Promise<XmlMonth[]> {
@@ -173,6 +202,7 @@ async function saveNotes(book: OpenBook, changes: readonly XmlChange[], files: X
   for (const card of cards) put(book, COLLECTIONS.partnerXmlMonths, card);
   for (const { before, after } of changes) {
     box.notes += Number(Boolean(after)) - Number(Boolean(before));
+    box.orphans += Number(Boolean(after?.orphan)) - Number(Boolean(before?.orphan));
     box.bytes += (after ? storedBytes(after) : 0) - (before ? storedBytes(before) : 0);
   }
 }
@@ -255,14 +285,21 @@ export async function storeXmls(office: XmlOffice, { code, batch, files }: XmlBa
   }
 }
 
-/** Encerra a importação. `left`: o que o navegador nem mandou. Encerrar de novo devolve o mesmo resultado. */
-export async function finishImport(officeId: string, code: string, left: { skipped: number; problems: readonly XmlProblemFile[] }, actor: PartnerActor, clock = now): Promise<XmlImport> {
+/** O que o navegador nem mandou: `skipped` não era XML; `refused` não abriu, com os primeiros em `problems`. */
+export interface XmlLeftOut {
+  skipped: number;
+  refused: number;
+  problems: readonly XmlProblemFile[];
+}
+
+/** Encerra a importação. Encerrar de novo devolve o mesmo resultado. */
+export async function finishImport(officeId: string, code: string, left: XmlLeftOut, actor: PartnerActor, clock = now): Promise<XmlImport> {
   const { move, first } = await inBook(officeId, clock, async (book) => {
     const current = await readMove<XmlImport>(book, xmlMoveId(officeId, code));
     if (current?.type !== "importacao" || current.byId !== actor.id) throw new BusinessError("Importação não encontrada.");
     if (current.status !== "andamento") return { move: current, first: false };
     const problems = left.problems.map(({ file, reason }) => ({ file: clip(file, 200), reason: clip(reason, 200) }));
-    const done: XmlImport = { ...current, status: "concluida", finishedAt: book.at, skipped: left.skipped, refused: current.refused + problems.length, problems: [...current.problems, ...problems].slice(0, MAX_PROBLEMS), blocks: {} };
+    const done: XmlImport = { ...current, status: "concluida", finishedAt: book.at, skipped: left.skipped, refused: current.refused + Math.max(left.refused, problems.length), problems: [...current.problems, ...problems].slice(0, MAX_PROBLEMS), blocks: {} };
     put(book, COLLECTIONS.partnerXmlMoves, done);
     return { move: done, first: true };
   });
@@ -315,11 +352,11 @@ export async function removeXmls(officeId: string, ids: readonly string[], actor
   return notes;
 }
 
-/** Exclui as notas sem cliente em que este CNPJ ou CPF aparece. */
+/** Exclui as notas sem cliente em que este CNPJ ou CPF, ou uma filial dele, aparece. */
 export async function removeOrphans(officeId: string, document: string, actor: PartnerActor, clock = now): Promise<{ done: boolean; notes: number }> {
   const turn = await inTurns(() =>
     inBook(officeId, clock, async (book) => {
-      const found = await findNotes(book, [["orphan", "==", true], ["docs", "array-contains", document]], BLOCK);
+      const found = await findNotes(book, [["orphan", "==", true], ["docs", "array-contains", familyOf(document)]], BLOCK);
       await saveNotes(book, found.map((before) => ({ before })));
       return { done: found.length < BLOCK, notes: found.length };
     }),
@@ -333,30 +370,38 @@ const SEARCH_DOCS = 60;
 
 /**
  * Liga as notas já guardadas aos clientes que acabaram de entrar. A filial que ganha cadastro próprio leva as notas que
- * estavam na matriz. Quem importa ao mesmo tempo já enxerga o cliente novo.
+ * estavam na matriz. Quem importa ao mesmo tempo já enxerga o cliente novo. Com muitas notas leva mais de uma chamada:
+ * repetida com os mesmos documentos, continua de onde parou.
  */
-export async function relinkXmls(officeId: string, documents: readonly string[], clock = now): Promise<number> {
+export async function relinkXmls(officeId: string, documents: readonly string[], clock = now): Promise<{ done: boolean; notes: number }> {
   const box = await refOf(COLLECTIONS.partnerXmlBoxes, officeId).get();
-  if (!box.exists || !Number(box.get("notes"))) return 0;
+  if (!documents.length || !box.exists || !Number(box.get("notes"))) return { done: true, notes: 0 };
+  const known = directoryFrom(await clientsQuery(officeId).get());
   // Pela raiz do CNPJ, que toda nota dele tem.
-  const roots = [...new Set(documents.map((d) => (d.length === 14 ? d.slice(0, 8) : d)))];
-  let linked = 0;
+  const roots = [...new Set(documents.map(familyOf))];
+  const waiting = new Set<string>();
   for (let i = 0; i < roots.length; i += SEARCH_DOCS) {
-    const { docs } = await orgQuery(COLLECTIONS.partnerXmls, [["officeId", "==", officeId], ["docs", "array-contains-any", roots.slice(i, i + SEARCH_DOCS)]]).select("month").get();
-    for (let j = 0; j < docs.length; j += BLOCK) {
-      linked += await inBook(officeId, clock, async (book) => {
-        const notes = await readOwn<XmlNote>(book, COLLECTIONS.partnerXmls, docs.slice(j, j + BLOCK).map((d) => d.id));
-        const find = await directoryOf(book);
-        const changes = [...notes.values()].flatMap((before): XmlChange[] => {
-          const after = relinked(before, find, book.at);
-          return after ? [{ before, after }] : [];
-        });
-        if (changes.length) await saveNotes(book, changes);
-        return changes.length;
-      });
-    }
+    const query = orgQuery(COLLECTIONS.partnerXmls, [["officeId", "==", officeId], ["docs", "array-contains-any", roots.slice(i, i + SEARCH_DOCS)]]);
+    const { docs } = await query.select("issuer", "recipient", "others", "entry", "links", "issuerClientId").get();
+    for (const d of docs) if (relinked(entityOf<XmlNote>(d), known, "")) waiting.add(d.id);
   }
-  return linked;
+  const ids = [...waiting];
+  if (!ids.length) return { done: true, notes: 0 };
+  return inTurns(() =>
+    inBook(officeId, clock, async (book) => {
+      const notes = await readOwn<XmlNote>(book, COLLECTIONS.partnerXmls, ids.slice(0, BLOCK));
+      const find = await directoryOf(book);
+      const changes = [...notes.values()].flatMap((before): XmlChange[] => {
+        const after = relinked(before, find, book.at);
+        return after ? [{ before, after }] : [];
+      });
+      if (changes.length) await saveNotes(book, changes);
+      return changes.length;
+    }).then((notes) => {
+      ids.splice(0, BLOCK);
+      return { done: !ids.length, notes };
+    }),
+  );
 }
 
 // ---------------------------------------------------------------------------
@@ -365,19 +410,17 @@ export async function relinkXmls(officeId: string, documents: readonly string[],
 
 /** Marca (ou desmarca) que os clientes não tiveram notas no mês. Quem tem nota fica de fora. Devolve quantos mudaram. */
 export async function setNoMovement(officeId: string, clientIds: readonly string[], month: string, on: boolean, actor: PartnerActor, clock = now): Promise<number> {
-  if (!isMonthKey(month)) throw new BusinessError("Mês inválido.");
   return inBook(officeId, clock, async (book) => {
-    const clients = await readOwn<OfficeClient>(book, COLLECTIONS.partnerOfficeClients, [...new Set(clientIds)]);
-    const cards = await readOwn<XmlMonth>(book, COLLECTIONS.partnerXmlMonths, [...clients.keys()].map((id) => xmlMonthId(id, month)));
-    let changed = 0;
-    for (const clientId of clients.keys()) {
-      const id = xmlMonthId(clientId, month);
-      const card: XmlMonth = cards.get(id) ?? { id, organizationId: ORG_ID, officeId, clientId, month, totals: {}, missing: 0, createdAt: book.at, updatedAt: book.at };
-      if (on === Boolean(card.noMovement) || (on && notesIn(card))) continue;
-      put(book, COLLECTIONS.partnerXmlMonths, { ...card, noMovement: on ? { at: book.at, byName: actor.name } : undefined });
-      changed++;
-    }
-    return changed;
+    const cards = (await openCards(book, clientIds, [month])).filter((card) => on !== Boolean(card.noMovement) && !(on && notesIn(card)));
+    for (const card of cards) put(book, COLLECTIONS.partnerXmlMonths, { ...card, noMovement: on ? { at: book.at, byName: actor.name } : undefined });
+    return cards.length;
+  });
+}
+
+/** Registra que o escritório pediu ao cliente o que falta nestes meses, para ninguém pedir de novo sem querer. */
+export async function markAsked(officeId: string, clientId: string, months: readonly string[], actor: PartnerActor, clock = now): Promise<void> {
+  await inBook(officeId, clock, async (book) => {
+    for (const card of await openCards(book, [clientId], months)) put(book, COLLECTIONS.partnerXmlMonths, { ...card, asked: { at: book.at, byName: actor.name } });
   });
 }
 
@@ -457,6 +500,8 @@ export async function startExport(officeId: string, { clientIds, months, layout,
       const { docs } = await book.tx.getUnlocked(query.select("links", "month", "createdAt", "touchedAt"));
       for (const d of docs) if (linksIn(entityOf<XmlNote>(d)).length) found.add(d.id);
     }
+    // O cartão mudou, mas nenhuma nota: só houve exclusão, e quem já exportou precisa refazer o mês.
+    if (!found.size && onlyNew && cards.length) throw new BusinessError("Desde a última exportação, só houve notas excluídas. Exporte tudo para refazer o mês.");
     if (!found.size) throw new BusinessError(onlyNew ? "Nada mudou desde a última exportação." : "Nenhuma nota para exportar.");
     if (found.size > XML_EXPORT_MAX) throw tooMany(count(found.size, "nota", "notas"));
     const move: XmlExport = { ...newMove(book, newId(COLLECTIONS.partnerXmlMoves), actor), type: "exportacao", layout, onlyNew, at: book.at, cards, notes: found.size };

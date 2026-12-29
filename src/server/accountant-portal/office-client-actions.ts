@@ -4,18 +4,15 @@
  * recusa quando o escritório ativo mudou em outra aba.
  */
 import { revalidatePath } from "next/cache";
-import { after } from "next/server";
 import { z } from "zod";
 import type { ActionResult } from "@/domain/types";
-import { MAX_IMPORT_ROWS, MAX_OFFICE_CLIENTS, OFFICE_CLIENT_STATUSES, type SheetReading } from "@/domain/partners/office-clients";
+import { MAX_IMPORT_ROWS, MAX_OFFICE_CLIENTS, OFFICE_CLIENT_STATUSES, normalizeDocument, type SheetReading } from "@/domain/partners/office-clients";
 import { BusinessError, failAction } from "../auth/errors";
 import { requirePortalPermission, type PartnerContext } from "../auth/partner-session";
-import { syncOfficeAsks } from "../partners/client-app-asks";
-import { syncOfficeFinance } from "../partners/finance";
 import { changeClientGroup, createOfficeClient, importOfficeClients, referOfficeClient, setOfficeClientStatus, updateOfficeClient, type ImportOutcome } from "../partners/office-clients";
 import { readClientsFile } from "../partners/office-clients-sheet";
 import type { PartnerActor } from "../partners/service";
-import { syncOfficeTasks } from "../partners/tasks";
+import { relinkAfter, syncAfter } from "./client-sync";
 import { listOfficeClients } from "./office-clients";
 import { scopeOf } from "./scope";
 
@@ -31,18 +28,6 @@ function refresh() {
   revalidatePath("/portal-contador");
 }
 
-/**
- * O cadastro decide quem entra em cada rotina do TaskInter, em cada pedido que se repete do AppInter e o que se repete no
- * financeiro: depois de responder, põe todos em dia. Se falhar, a varredura diária corrige.
- */
-function syncAfter(ctx: PartnerContext, clientIds?: string[]) {
-  const officeId = ctx.office.id;
-  const run = (what: string, sync: () => Promise<unknown>) => after(() => sync().then(() => undefined, (error) => console.error(`[portal-contador] ${what} não acompanharam o cadastro de clientes`, error)));
-  if (ctx.submodules.has("tarefas")) run("tarefas", () => syncOfficeTasks(officeId, new Date(), clientIds));
-  if (ctx.submodules.has("app-cliente")) run("pedidos do app", () => syncOfficeAsks(officeId));
-  if (ctx.submodules.has("financeiro-escritorio")) run("lançamentos do financeiro", () => syncOfficeFinance(officeId, new Date(), clientIds));
-}
-
 export async function saveOfficeClientAction(input: unknown): Promise<ActionResult<null>> {
   try {
     const { officeId } = officeOf.parse(input);
@@ -50,9 +35,14 @@ export async function saveOfficeClientAction(input: unknown): Promise<ActionResu
     const { id } = idOf.partial().parse(input);
     const draft = draftSchema.parse(input);
     const actor = actorOf(ctx);
-    const clientId = id ?? (await createOfficeClient(ctx.office.id, draft, actor)).id;
-    if (id) await updateOfficeClient(ctx.office.id, id, draft, actor);
-    syncAfter(ctx, [clientId]);
+    if (id) {
+      await updateOfficeClient(ctx.office.id, id, draft, actor);
+      syncAfter(ctx, [id]);
+    } else {
+      const client = await createOfficeClient(ctx.office.id, draft, actor);
+      syncAfter(ctx, [client.id]);
+      relinkAfter(ctx, [client.document]);
+    }
     refresh();
     return { ok: true, data: null };
   } catch (error) {
@@ -118,6 +108,7 @@ export async function importOfficeClientsAction(input: unknown): Promise<ActionR
     const data = z.object({ rows: z.array(draftSchema).min(1, "Nenhum cliente para importar").max(MAX_IMPORT_ROWS), updateExisting: z.boolean() }).parse(input);
     const outcome = await importOfficeClients(ctx.office.id, data.rows, { updateExisting: data.updateExisting }, actorOf(ctx));
     if (outcome.created + outcome.updated) syncAfter(ctx);
+    if (outcome.created) relinkAfter(ctx, data.rows.flatMap((row) => normalizeDocument(row.document) ?? []));
     refresh();
     return { ok: true, data: outcome };
   } catch (error) {

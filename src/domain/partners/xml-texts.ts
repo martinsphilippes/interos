@@ -2,11 +2,12 @@
  * Portal do Contador — XMLInter (seção 8.8): os nomes que aparecem na tela, na planilha e nas pastas, e as mensagens que
  * pedem ao cliente o que falta. Puro.
  */
+import { clip } from "../../lib/text";
 import type { XmlKind, XmlPurpose, XmlTax } from "./fiscal-xml";
 import { formatAnyDocument } from "./office-clients";
 import { monthLabel } from "./office-tasks";
-import type { MonthSituation, XmlPending, XmlSide, XmlState } from "./office-xml";
-import type { XmlGap, XmlSeries } from "./xml-series";
+import type { MonthSituation, XmlNote, XmlPending, XmlSide, XmlState } from "./office-xml";
+import { countNumbers, joinRanges, type NumberRange, type XmlGap, type XmlSeries } from "./xml-series";
 
 export const XML_KIND_LABELS: Record<XmlKind, string> = {
   nfe: "NF-e",
@@ -78,6 +79,7 @@ export const MONTH_SITUATION_LABELS: Record<MonthSituation, string> = {
   "sem-movimento": "Sem movimento",
 };
 
+const capitalize = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 const plural = (n: number, one: string, many: string) => `${n.toLocaleString("pt-BR")} ${n === 1 ? one : many}`;
 
 /** "3 números faltando · 2 sem autorização" */
@@ -113,15 +115,49 @@ export const askMonthText = ({ officeName, clientName, month }: { officeName: st
     "Pode mandar por aqui, em um .zip ou soltos? Se não houve nenhuma nota, é só avisar.",
   ].join("\n");
 
-/** Faixas citadas de cada série; o resto vira "e mais N". A mensagem precisa caber na conversa. */
-const MAX_RANGES = 12;
+/** Nota que está aqui, mas não serve: veio só o evento, ou o XML sem a autorização. */
+export type PendingNote = Pick<XmlNote, "kind" | "model" | "serie" | "number" | "issuer" | "state">;
 
-/** Pede só os números que faltam. `document`: o do cliente; a série de outra filial leva o CNPJ dela. */
-export function askNumbersText({ officeName, clientName, document, month, series }: { officeName: string; clientName: string; document: string; month: string; series: readonly (Pick<XmlSeries, "model" | "serie" | "issuer"> & { gaps: readonly XmlGap[] })[] }): string {
-  const lines = series.map(({ gaps, ...s }) => {
-    const rest = gaps.slice(MAX_RANGES).reduce((sum, g) => sum + g.to - g.from + 1, 0);
-    const numbers = [...gaps.slice(0, MAX_RANGES).map(rangeLabel), ...(rest ? [`e mais ${rest}`] : [])].join(", ");
-    return `• ${seriesLabel(s)}${s.issuer === document ? "" : ` (${formatAnyDocument(s.issuer)})`}: ${numbers}`;
-  });
-  return [`${greeting(officeName)} Nas notas de ${clientName} de ${monthLabel(month)}, faltam estes números:`, ...lines, "", "Pode mandar os XML? Se algum foi inutilizado ou não chegou a ser usado, é só avisar."].join("\n");
+/** O que falta de um cliente num mês. */
+export interface MissingInMonth {
+  month: string;
+  series: readonly (Pick<XmlSeries, "model" | "serie" | "issuer"> & { gaps: readonly XmlGap[] })[];
+  notes: readonly PendingNote[];
+}
+
+/** Faixas citadas em cada linha; o resto vira "e mais N". A mensagem precisa caber na conversa. */
+const MAX_RANGES = 12;
+const MAX_LINES = 15;
+
+const rangesText = (ranges: readonly NumberRange[]): string => {
+  const rest = countNumbers(ranges.slice(MAX_RANGES));
+  return [...ranges.slice(0, MAX_RANGES).map(([from, to]) => rangeLabel({ from, to })), ...(rest ? [`e mais ${rest}`] : [])].join(", ");
+};
+
+/** O que pedir de cada nota que não serve. */
+const PENDING_ASKS: Partial<Record<XmlState, string>> = { "sem-autorizacao": ", com a autorização da Sefaz", divergente: ", o XML original" };
+
+function missingLines({ series, notes }: MissingInMonth, document: string): string[] {
+  const owner = ({ doc, name }: XmlNote["issuer"]) => (!doc || doc === document ? "" : ` de ${name ? clip(name, 40) : formatAnyDocument(doc)}`);
+  const groups = new Map<string, number[]>();
+  for (const note of notes) {
+    const serie = note.serie && note.kind !== "nfse" ? ` série ${note.serie}` : "";
+    const label = `${XML_KIND_LABELS[note.kind]}${serie}${owner(note.issuer)}${PENDING_ASKS[note.state] ?? ""}`;
+    groups.set(label, [...(groups.get(label) ?? []), note.number]);
+  }
+  const lines = [
+    ...series.map(({ gaps, ...s }) => `• ${seriesLabel(s)}${s.issuer === document ? "" : ` (${formatAnyDocument(s.issuer)})`}: ${rangesText(gaps.map((g) => [g.from, g.to]))}`),
+    ...[...groups].map(([label, numbers]) => `• ${label}: ${rangesText(joinRanges(numbers.map((n) => [n, n])))}`),
+  ];
+  return lines.length > MAX_LINES ? [...lines.slice(0, MAX_LINES), `• e outras ${lines.length - MAX_LINES} séries`] : lines;
+}
+
+/** Pede só o que falta, mês a mês. `document`: o do cliente; a série de outra filial leva o CNPJ dela. */
+export function askMissingText({ officeName, clientName, document, missing }: { officeName: string; clientName: string; document: string; missing: readonly MissingInMonth[] }): string {
+  return [
+    `${greeting(officeName)} Nas notas de ${clientName}, faltam:`,
+    ...missing.flatMap((m) => ["", `${capitalize(monthLabel(m.month))}`, ...missingLines(m, document)]),
+    "",
+    "Pode mandar os XML? Se algum número foi inutilizado ou não chegou a ser usado, é só avisar.",
+  ].join("\n");
 }

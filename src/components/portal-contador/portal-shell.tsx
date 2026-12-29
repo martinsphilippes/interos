@@ -31,6 +31,7 @@ import {
   LogOut,
   MailCheck,
   Menu,
+  ReceiptText,
   ShoppingCart,
   Smartphone,
   Sparkles,
@@ -74,6 +75,7 @@ const ICONS: Record<string, LucideIcon> = {
   MailCheck,
   FolderOpen,
   Smartphone,
+  ReceiptText,
 };
 
 function PortalIcon({ name, className }: { name: string; className?: string }) {

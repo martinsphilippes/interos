@@ -5,7 +5,7 @@
  */
 import { deflateRawSync } from "node:zlib";
 import ExcelJS from "exceljs";
-import { afterAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { create, getById, list } from "@/server/db";
 import { closeDocdb, docdb } from "@/server/docdb";
 import { COLLECTIONS, type DomainEvent } from "@/domain/types";
@@ -15,7 +15,7 @@ import type { XmlExport } from "@/domain/partners/xml-export";
 import { XML_BATCH_FILES, XML_MAX_BYTES, XML_TOTAL_BYTES, type PackedXml, type XmlImport } from "@/domain/partners/xml-import";
 import type { XmlSeries } from "@/domain/partners/xml-series";
 import { inflate, readZip } from "@/lib/zip-read";
-import { excuseNumbers, finishExport, finishImport, relinkXmls, removeOrphans, removeXmls, restoreNumbers, setNoMovement, startExport, storeXmls, undoImport, xmlMoveId, type XmlExportRequest } from "@/server/partners/xml";
+import { XmlBusyError, excuseNumbers, finishExport, finishImport, markAsked, relinkXmls, removeOrphans, removeXmls, restoreNumbers, setNoMovement, startExport, storeXmls, undoImport, xmlMoveId, xmlUsage, type XmlExportRequest } from "@/server/partners/xml";
 import { exportResponse, readXmlContent } from "@/server/partners/xml-content";
 import { accessKey, cityServicesXml, eventXml, nfeXml, voidXml, type SampleNote } from "../../scripts/seed/fiscal-samples";
 import { MemoryXmlBook } from "../../scripts/seed/xml-book";
@@ -41,7 +41,7 @@ const addClient = (party: { doc: string; name: string }, office = officeId) =>
 const sale = (number: number, extra: Partial<SampleNote> = {}): SampleNote => ({ issuer: MARKET, recipient: CLINIC, number, on: "2026-11-12", total: 100 + number, ...extra });
 const packed = (sources: readonly (string | Uint8Array)[], name = "nota"): PackedXml[] => sources.map((source, i) => ({ name: `${name}-${i + 1}.xml`, data: deflateRawSync(source) }));
 const send = (code: string, sources: readonly string[], batch = 0, actor = ana, limit?: number) => storeXmls(office(limit), { code, batch, files: packed(sources) }, actor, clock);
-const finish = (code: string, actor = ana) => finishImport(officeId, code, { skipped: 0, problems: [] }, actor, clock);
+const finish = (code: string, actor = ana) => finishImport(officeId, code, { skipped: 0, refused: 0, problems: [] }, actor, clock);
 let codes = 0;
 const newCode = () => `importacao-${++codes}`;
 async function importAll(sources: readonly string[], actor = ana): Promise<XmlImport> {
@@ -76,7 +76,7 @@ async function expectSame(book: MemoryXmlBook) {
   expect(plain(numbered(await rowsOf<XmlSeries>(COLLECTIONS.partnerXmlSeries)))).toEqual(plain(numbered([...book.series.values()])));
   const files = await rowsOf<XmlFile>(COLLECTIONS.partnerXmlFiles);
   expect(files.map(({ id, noteId, data }) => ({ id, noteId, data })).sort((a, b) => a.id.localeCompare(b.id))).toEqual([...book.files.values()].sort((a, b) => a.id.localeCompare(b.id)));
-  expect(await boxOf()).toMatchObject({ notes: notes.length, bytes: files.reduce((sum, f) => sum + Buffer.from(f.data, "base64").length, 0) });
+  expect(await boxOf()).toMatchObject({ notes: notes.length, orphans: notes.filter((n) => n.orphan).length, bytes: files.reduce((sum, f) => sum + Buffer.from(f.data, "base64").length, 0) });
 }
 const memory = (...parties: { doc: string }[]) => new MemoryXmlBook(officeId, parties.map((p) => ({ id: clientId(p), document: p.doc })));
 
@@ -158,6 +158,14 @@ describe("importar", () => {
     expect(await boxOf()).toMatchObject({ notes: 0, bytes: 0 });
   });
 
+  it("quem espera demais pela vez recebe uma explicação, e pode repetir", async () => {
+    vi.spyOn(docdb, "runTransaction").mockRejectedValueOnce(Object.assign(new Error("canceling statement due to lock timeout"), { code: "55P03" }));
+    const code = newCode();
+    await expect(send(code, [nfeXml(sale(1))])).rejects.toThrow(XmlBusyError);
+    await send(code, [nfeXml(sale(1))]);
+    expect(await notesOf()).toHaveLength(1);
+  });
+
   it("diz por que recusou cada arquivo, sem parar os outros", async () => {
     const code = newCode();
     const files: PackedXml[] = [
@@ -166,8 +174,8 @@ describe("importar", () => {
       { name: "enorme.xml", data: deflateRawSync(Buffer.alloc(XML_MAX_BYTES + 1, 32)) },
     ];
     await storeXmls(office(), { code, batch: 0, files }, ana, clock);
-    const done = await finishImport(officeId, code, { skipped: 3, problems: [{ file: "notas.rar", reason: "Descompacte." }] }, ana, clock);
-    expect(done).toMatchObject({ files: 5, skipped: 3, refused: 5, tally: { added: 1 } });
+    const done = await finishImport(officeId, code, { skipped: 3, refused: 9, problems: [{ file: "notas.rar", reason: "Descompacte." }] }, ana, clock);
+    expect(done).toMatchObject({ files: 5, skipped: 3, refused: 4 + 9, tally: { added: 1 } });
     expect(done.problems.map((p) => p.file)).toEqual(["Pasta/São José-1.xml", "Pasta/São José-2.xml", "cortado.xml", "enorme.xml", "notas.rar"]);
     expect(done.problems.slice(1, 4).map((p) => p.reason)).toEqual([expect.stringContaining("homologação"), "O arquivo chegou corrompido.", "Passa de 10 MB."]);
   });
@@ -177,8 +185,11 @@ describe("importar", () => {
     await expect(send(newCode(), [])).rejects.toThrow("de 1 a 200");
     await expect(finish("importacao-que-nao-existe")).rejects.toThrow("não encontrada");
     const full = `${RUN}cheio`;
-    await create<XmlBox>(COLLECTIONS.partnerXmlBoxes, { officeId: full, notes: 1, bytes: XML_TOTAL_BYTES + 1, at: "2026-12-01T00:00:00.000Z" }, full);
+    await create<XmlBox>(COLLECTIONS.partnerXmlBoxes, { officeId: full, notes: 1, orphans: 0, bytes: XML_TOTAL_BYTES + 1, at: "2026-12-01T00:00:00.000Z" }, full);
     await expect(send(newCode(), [nfeXml(sale(1))])).rejects.toThrow("espaço do XMLInter acabou");
+    expect(await xmlUsage({ id: full, xmlNotes: 5000 })).toMatchObject({ notes: 1, bytes: XML_TOTAL_BYTES + 1, limit: 5000 });
+    expect((await xmlUsage({ id: `${RUN}novo` })).shared).toBeGreaterThan(1);
+    expect(await xmlUsage({ id: `${RUN}novo` })).toMatchObject({ notes: 0, bytes: 0, limit: 100_000 });
     await docdb.sql()`delete from interos.partner_xml_boxes where id = ${full}`;
   });
 });
@@ -225,18 +236,29 @@ describe("clientes", () => {
   it("o cliente cadastrado depois leva as notas dele, dos dois lados", async () => {
     const sources = [nfeXml(sale(1, { issuer: CARRIER, recipient: MARKET })), nfeXml(sale(2, { issuer: CARRIER, recipient: BRANCH })), nfeXml(sale(4, { issuer: CARRIER, recipient: undefined })), nfeXml(sale(1, { recipient: CARRIER }))];
     expect((await importAll(sources)).tally).toMatchObject({ added: 4, orphans: 1 });
-    expect(await relinkXmls(officeId, [CARRIER.doc], clock)).toBe(0);
+    expect(await relinkXmls(officeId, [CARRIER.doc], clock)).toEqual({ done: true, notes: 0 });
     await addClient(CARRIER);
-    expect(await relinkXmls(officeId, [CARRIER.doc], clock)).toBe(4);
+    expect(await relinkXmls(officeId, [CARRIER.doc, MARKET.doc], clock)).toEqual({ done: true, notes: 4 });
+    expect(await relinkXmls(officeId, [CARRIER.doc], clock)).toEqual({ done: true, notes: 0 });
     const book = memory(MARKET, CLINIC, CARRIER);
     book.import(sources, "x", "2026-12-01T10:00:00.000Z");
     await expectSame(book);
     expect(await cardOf(CARRIER)).toMatchObject({ missing: 1, totals: { "saida.nfe.autorizada": { n: 3 }, "entrada.nfe.autorizada": { n: 1 } } });
     // A filial que ganha cadastro próprio leva as dela.
     await addClient(BRANCH);
-    expect(await relinkXmls(officeId, [BRANCH.doc], clock)).toBe(1);
+    expect(await relinkXmls(officeId, [BRANCH.doc], clock)).toEqual({ done: true, notes: 1 });
     expect((await cardOf(BRANCH)).totals).toEqual({ "entrada.nfe.autorizada": { n: 1, v: 10200 } });
     expect((await cardOf(MARKET)).totals).toMatchObject({ "entrada.nfe.autorizada": { n: 1, v: 10100 } });
+  });
+
+  it("liga em blocos quando são muitas, e não faz nada em quem não tem notas", async () => {
+    expect(await relinkXmls(officeId, [CARRIER.doc], clock)).toEqual({ done: true, notes: 0 });
+    await importAll(Array.from({ length: 310 }, (_, i) => nfeXml(sale(i + 1, { issuer: CARRIER, recipient: undefined }))));
+    expect(await boxOf()).toMatchObject({ notes: 310, orphans: 310 });
+    await addClient(CARRIER);
+    expect(await relinkXmls(officeId, [CARRIER.doc], clock)).toEqual({ done: true, notes: 310 });
+    expect(await boxOf()).toMatchObject({ notes: 310, orphans: 0 });
+    expect(await cardOf(CARRIER)).toMatchObject({ missing: 0, totals: { "saida.nfe.autorizada": { n: 310 } } });
   });
 
   it("exclui as notas de quem não é cliente, sem tocar nas outras", async () => {
@@ -259,6 +281,23 @@ describe("conferir", () => {
     expect(await setNoMovement(officeId, [clientId(CLINIC)], "2026-10", false, ana, clock)).toBe(1);
     expect(monthSituation(await cardOf(CLINIC, "2026-10"))).toBe("sem-notas");
     await expect(setNoMovement(officeId, [clientId(CLINIC)], "2026-13", true, ana, clock)).rejects.toThrow("Mês inválido");
+  });
+
+  it("o pedido feito ao cliente fica no mês, com quem pediu, e não muda a situação", async () => {
+    await importAll([nfeXml(sale(1, { recipient: undefined })), nfeXml(sale(3, { recipient: undefined }))]);
+    await markAsked(officeId, clientId(CLINIC), ["2026-11"], bruno, clock);
+    await markAsked(officeId, clientId(MARKET), ["2026-11", "2026-10", "2026-11"], ana, clock);
+    expect(await cardOf(CLINIC)).toMatchObject({ totals: {}, asked: { byName: "Bruno" } });
+    expect(monthSituation(await cardOf(CLINIC))).toBe("sem-notas");
+    expect(await cardOf(MARKET)).toMatchObject({ missing: 1, asked: { byName: "Ana" }, totals: { "saida.nfe.autorizada": { n: 2 } } });
+    expect(await cardOf(MARKET, "2026-10")).toMatchObject({ asked: { byName: "Ana" } });
+    // Continua lá quando chega a nota.
+    await importAll([nfeXml(sale(2, { recipient: undefined }))]);
+    expect(await cardOf(MARKET)).toMatchObject({ missing: 0, asked: { byName: "Ana" } });
+    const before = (await rowsOf(COLLECTIONS.partnerXmlMonths)).length;
+    await markAsked(officeId, clientId(CARRIER), ["2026-11"], ana, clock);
+    expect(await rowsOf(COLLECTIONS.partnerXmlMonths)).toHaveLength(before);
+    await expect(markAsked(officeId, clientId(MARKET), [], ana, clock)).rejects.toThrow("Mês inválido");
   });
 
   it("dispensar um número tira a cobrança, e voltar atrás a devolve", async () => {
@@ -335,6 +374,16 @@ describe("exportar", () => {
     expect(again.notes).toBe(2);
     const files = await unzip((await download(again)).bytes);
     expect([...files.keys()].sort()).toEqual([`${accessKey(sale(3))}-nfe.xml`, `Canceladas/${accessKey(sale(2))}-nfe.xml`, `Eventos/${accessKey(sale(2))}-evento-110111-1.xml`, "Notas.xlsx"].sort());
+    expect(monthSituation(await cardOf(MARKET))).toBe("exportado");
+  });
+
+  it("quando só houve exclusão, diz para exportar o mês todo de novo", async () => {
+    await importAll([nfeXml(sale(1)), nfeXml(sale(2))]);
+    await download(await open());
+    await removeXmls(officeId, [(await noteOf(sale(2)))!.id], ana, clock);
+    expect(monthSituation(await cardOf(MARKET))).toBe("mudou");
+    await expect(open({ onlyNew: true })).rejects.toThrow("só houve notas excluídas");
+    await download(await open());
     expect(monthSituation(await cardOf(MARKET))).toBe("exportado");
   });
 

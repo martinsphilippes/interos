@@ -36,6 +36,8 @@ export interface XmlSeries extends BaseEntity {
   gaps: Record<string, number>;
   /** Os meses de `gaps`: é por eles que a tela procura. */
   gapMonths: string[];
+  /** Tem salto grande ou numeração espalhada: ninguém é cobrado por isso, mas o contador precisa ver. */
+  odd?: true;
 }
 
 /** Série das notas avulsas, emitidas no site do Fisco: é ele quem numera, e vários contribuintes dividem a sequência. */
@@ -179,9 +181,10 @@ export function seriesReport({ model, months, voided, excused }: Pick<XmlSeries,
   return { gaps: gaps.filter(clear), jumps: jumps.filter(clear), scattered: [...scattered].sort() };
 }
 
-/** Quantos números faltam em cada mês. */
-export function gapCounts(series: Pick<XmlSeries, "model" | "months" | "voided" | "excused">): Record<string, number> {
-  const out: Record<string, number> = {};
-  for (const gap of seriesReport(series).gaps) out[gap.month] = (out[gap.month] ?? 0) + gap.to - gap.from + 1;
-  return out;
+/** O que fica gravado do relatório: a tela acha a série sem ler todas. */
+export function seriesStatus(series: Pick<XmlSeries, "model" | "months" | "voided" | "excused">): Pick<XmlSeries, "gaps" | "gapMonths" | "odd"> {
+  const report = seriesReport(series);
+  const gaps: Record<string, number> = {};
+  for (const gap of report.gaps) gaps[gap.month] = (gaps[gap.month] ?? 0) + gap.to - gap.from + 1;
+  return { gaps, gapMonths: Object.keys(gaps).sort(), odd: report.jumps.length + report.scattered.length > 0 || undefined };
 }

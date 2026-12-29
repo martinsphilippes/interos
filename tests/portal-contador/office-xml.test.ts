@@ -342,6 +342,18 @@ describe("mês do cliente", () => {
     b.import([nfeXml(sale(1))], "a", at(1));
     expect(b.months.get(id)!.noMovement).toBeUndefined();
   });
+
+  it("exportado e depois esvaziado, recomeça; se sobra nota, continua mudado", () => {
+    const b = book(MARKET);
+    b.import([nfeXml(sale(1)), nfeXml(sale(2))], "a", at(1));
+    const id = xmlMonthId(clientOf(MARKET).id, "2026-11");
+    b.months.set(id, { ...b.months.get(id)!, exportedAt: at(2), exportedByName: "Ana" });
+    b.apply([{ before: noteOf(b, sale(2)) }], at(3));
+    expect(b.months.get(id)).toMatchObject({ exportedAt: at(2), changed: true });
+    b.apply([{ before: noteOf(b, sale(1)) }], at(4));
+    expect(b.months.get(id)).toMatchObject({ totals: {}, exportedAt: undefined, exportedByName: undefined, changed: undefined });
+    expect(monthSituation(b.months.get(id))).toBe("sem-notas");
+  });
 });
 
 describe("busca", () => {

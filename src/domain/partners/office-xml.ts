@@ -9,7 +9,7 @@ import type { BaseEntity } from "../types";
 import { clip } from "../../lib/text";
 import { XML_KINDS, keyInfo, type XmlDoc, type XmlEventDoc, type XmlKind, type XmlNoteDoc, type XmlParty, type XmlPurpose, type XmlStatus, type XmlTax, type XmlVoidDoc } from "./fiscal-xml";
 import { wordsOf } from "./office-drive";
-import { addNumbers, gapCounts, isSharedSerie, joinRanges, formatRanges, parseRanges, setNumbers, withoutRanges, type XmlSeries } from "./xml-series";
+import { addNumbers, isSharedSerie, joinRanges, formatRanges, parseRanges, seriesStatus, setNumbers, withoutRanges, type XmlSeries } from "./xml-series";
 
 // ---------------------------------------------------------------------------
 // Dados
@@ -25,6 +25,7 @@ export type XmlState = (typeof XML_STATES)[number];
 const PENDING_STATES: ReadonlySet<XmlState> = new Set(["sem-autorizacao", "divergente", "sem-xml"]);
 /** Entra na soma: foi autorizada e não foi cancelada. */
 const VALID_STATES: ReadonlySet<XmlState> = new Set(["autorizada", "divergente"]);
+export const isValidState = (state: XmlState): boolean => VALID_STATES.has(state);
 
 /**
  * O que a nota é para o cliente. saida: ele emitiu · entrada: comprou, tomou o serviço, pagou o frete ou emitiu a própria
@@ -69,6 +70,8 @@ export interface XmlNote extends BaseEntity {
   /** Ausente enquanto só o evento chegou. */
   issuedOn?: string;
   month: string;
+  /** Ordem das listas: o dia da emissão ou, enquanto só o evento chegou, o primeiro do mês. */
+  day: string;
   issuer: XmlParty;
   recipient?: XmlParty;
   others?: XmlParty[];
@@ -111,6 +114,12 @@ export interface XmlSum {
   v: number;
 }
 
+/** Quem marcou, e quando. */
+export interface XmlMark {
+  at: string;
+  byName: string;
+}
+
 /** O mês de um cliente, já somado. Id = `<cliente>__<aaaa-mm>`. */
 export interface XmlMonth extends BaseEntity {
   officeId: string;
@@ -121,7 +130,9 @@ export interface XmlMonth extends BaseEntity {
   /** Números que faltam nas séries dele. */
   missing: number;
   /** Alguém confirmou que o cliente não teve notas. Some quando chega uma. */
-  noMovement?: { at: string; byName: string };
+  noMovement?: XmlMark;
+  /** Quando o escritório pediu ao cliente o que falta. */
+  asked?: XmlMark;
   /** Última mudança nas notas. */
   touchedAt?: string;
   exportedAt?: string;
@@ -134,6 +145,8 @@ export interface XmlMonth extends BaseEntity {
 export interface XmlBox extends BaseEntity {
   officeId: string;
   notes: number;
+  /** Notas em que ninguém é cliente. */
+  orphans: number;
   /** Conteúdo comprimido. */
   bytes: number;
   /** Instante da última mudança: a próxima é sempre depois, mesmo com o relógio de outro servidor atrasado. */
@@ -169,7 +182,8 @@ export function stateOf(note: Pick<XmlNote, "kind" | "xml" | "status" | "mismatc
 
 export const cancelledOn = (note: Pick<XmlNote, "events" | "cancelledAt">): string | undefined => (note.events.find((e) => e.cancels)?.at ?? note.cancelledAt)?.slice(0, 10);
 
-const rootOf = (doc: string): string | undefined => (doc.length === 14 ? doc.slice(0, 8) : undefined);
+/** O que matriz e filiais têm em comum: a raiz do CNPJ. O CPF é só dele. */
+export const familyOf = (document: string): string => (document.length === 14 ? document.slice(0, 8) : document);
 
 /** Cliente do escritório por CNPJ ou CPF. */
 export type XmlDirectory = (doc: string | undefined) => string | undefined;
@@ -181,13 +195,10 @@ export type XmlDirectory = (doc: string | undefined) => string | undefined;
 export function clientDirectory(clients: readonly { id: string; document: string }[]): XmlDirectory {
   const exact = new Map(clients.map((c) => [c.document, c.id]));
   const family = new Map<string, { id: string; document: string }[]>();
-  for (const client of clients) {
-    const root = rootOf(client.document);
-    if (root) family.set(root, [...(family.get(root) ?? []), client]);
-  }
+  for (const client of clients) family.set(familyOf(client.document), [...(family.get(familyOf(client.document)) ?? []), client]);
   return (doc) => {
     if (!doc) return undefined;
-    const same = family.get(rootOf(doc) ?? "") ?? [];
+    const same = family.get(familyOf(doc)) ?? [];
     return exact.get(doc) ?? (same.length === 1 ? same[0] : same.find((c) => c.document.slice(8, 12) === "0001"))?.id;
   };
 }
@@ -310,7 +321,8 @@ export function mergeXmls(incoming: readonly IncomingXml[], notes: ReadonlyMap<s
     const id = xmlNoteId(officeId, docId);
     const base = { id, organizationId: "", createdAt: now, updatedAt: now, officeId, events: [], links: [], state: "sem-xml" as const, imports: [] };
     const { createdAt, events, imports, issuerClientId } = current ?? { ...base, issuerClientId: undefined };
-    const note = settled({ ...base, ...fields, createdAt, events, issuerClientId, imports: importsOf({ imports }), touchedAt: now, ...changes }, find);
+    const day = fields.issuedOn ?? `${fields.month}-01`;
+    const note = settled({ ...base, ...fields, day, createdAt, events, issuerClientId, imports: importsOf({ imports }), touchedAt: now, ...changes }, find);
     after.set(id, note);
     return note;
   };
@@ -360,10 +372,10 @@ export function mergeXmls(incoming: readonly IncomingXml[], notes: ReadonlyMap<s
   return { changes: [...after.values()].map((note) => ({ before: notes.get(note.id), after: note })), files: [...files.values()], tally };
 }
 
-const docsOf = (parties: readonly (XmlParty | undefined)[]): string[] => [...new Set(parties.flatMap((p) => (p?.doc ? [p.doc, rootOf(p.doc) ?? p.doc] : [])))];
+const docsOf = (parties: readonly (XmlParty | undefined)[]): string[] => [...new Set(parties.flatMap((p) => (p?.doc ? [p.doc, familyOf(p.doc)] : [])))];
 
 /** O que vem do documento; o resto é do escritório. */
-type NoteFields = Omit<XmlNote, keyof BaseEntity | "officeId" | "events" | "links" | "imports" | "state" | "touchedAt" | "xml">;
+type NoteFields = Omit<XmlNote, keyof BaseEntity | "officeId" | "day" | "events" | "links" | "imports" | "state" | "touchedAt" | "xml">;
 
 function noteFields(doc: XmlNoteDoc): NoteFields {
   const { kind, key, model, serie, number, issuedOn, month, issuer, recipient, others, entry, purpose, nature, cfops, total, taxes, protocol, status, mismatch, cancelledAt } = doc;
@@ -495,11 +507,11 @@ export function shrunkMonths(changes: readonly XmlChange[]): { seriesId: string;
 
 /** Recalcula o que falta na série e leva a diferença aos cartões. */
 export function settleSeries(before: XmlSeries | undefined, after: XmlSeries, deltas: MonthDeltas): XmlSeries {
-  const gaps = gapCounts(after);
-  for (const [series, sign] of [[before, -1], [{ ...after, gaps }, 1]] as const) {
+  const next = { ...after, ...seriesStatus(after) };
+  for (const [series, sign] of [[before, -1], [next, 1]] as const) {
     for (const [month, n] of Object.entries(series?.gaps ?? {})) deltaOf(deltas, series!.clientId, month).missing += sign * n;
   }
-  return { ...after, gaps, gapMonths: Object.keys(gaps).sort() };
+  return next;
 }
 
 export interface BookChanges {
@@ -561,7 +573,9 @@ export function applyDeltas(deltas: MonthDeltas, months: ReadonlyMap<string, Xml
     }
     const missing = Math.max(0, card.missing + delta.missing);
     if (!delta.touched && missing === card.missing) return [];
-    return [{ ...card, totals, missing, touchedAt: delta.touched ? now : card.touchedAt, changed: (delta.touched && card.exportedAt ? true : card.changed) || undefined, noMovement: notesIn({ totals }) ? undefined : card.noMovement }];
+    const next: XmlMonth = { ...card, totals, missing, touchedAt: delta.touched ? now : card.touchedAt, changed: (delta.touched && card.exportedAt ? true : card.changed) || undefined, noMovement: notesIn({ totals }) ? undefined : card.noMovement };
+    // Ficou sem nota nenhuma (importação desfeita): o que foi exportado não vale mais, e o mês recomeça.
+    return [Object.keys(totals).length ? next : { ...next, exportedAt: undefined, exportedByName: undefined, changed: undefined }];
   });
 }
 
@@ -580,7 +594,7 @@ export function sumCard(card: Pick<XmlMonth, "totals"> | undefined, accepts: (pa
 }
 
 /** Notas que valem de um lado: autorizadas e não canceladas. */
-export const sideSum = (card: Pick<XmlMonth, "totals"> | undefined, side: XmlSide): XmlSum => sumCard(card, (p) => p.side === side && VALID_STATES.has(p.state));
+export const sideSum = (card: Pick<XmlMonth, "totals"> | undefined, side: XmlSide): XmlSum => sumCard(card, (p) => p.side === side && isValidState(p.state));
 
 /** Notas do cliente no mês, fora as em que ele só participa. */
 export const notesIn = (card: Pick<XmlMonth, "totals"> | undefined): number => sumCard(card, (p) => p.side !== "outra" && p.kind !== "inutilizacao").n;

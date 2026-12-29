@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { EMPTY_TALLY, xmlNoteId, type XmlMonth } from "../../src/domain/partners/office-xml";
 import { exportCards, exportFiles, exportName, exportRows, sheetColumns, type XmlExportCard } from "../../src/domain/partners/xml-export";
 import { XML_BATCH_FILES, importKind, packXmls, unpackXmls, withBlock, type XmlImport } from "../../src/domain/partners/xml-import";
-import { askMonthText, askNumbersText, pendingLabel } from "../../src/domain/partners/xml-texts";
+import { askMissingText, askMonthText, pendingLabel, type PendingNote } from "../../src/domain/partners/xml-texts";
 import { accessKey, cityServicesXml, eventXml, nfeXml, voidXml, type SampleNote } from "../../scripts/seed/fiscal-samples";
 import { MemoryXmlBook } from "../../scripts/seed/xml-book";
 
@@ -64,21 +64,58 @@ describe("histórico", () => {
 });
 
 describe("mensagens", () => {
-  it("pedem o mês inteiro ou só os números que faltam", () => {
+  const gap = (from: number, to = from) => ({ from, to, month: "2026-11" });
+  const ask = (missing: Parameters<typeof askMissingText>[0]["missing"]) => askMissingText({ officeName: "Alfa", clientName: "Mercado", document: MARKET.doc, missing });
+
+  it("pedem o mês inteiro", () => {
     expect(askMonthText({ officeName: "Alfa", clientName: "Mercado", month: "2026-11" })).toContain("Para fechar novembro de 2026, precisamos dos XML das notas de Mercado");
-    const gap = (from: number, to: number) => ({ from, to, month: "2026-11" });
-    const text = askNumbersText({
-      officeName: "Alfa",
-      clientName: "Mercado",
-      document: MARKET.doc,
-      month: "2026-11",
-      series: [
-        { model: "55", serie: "1", issuer: MARKET.doc, gaps: [gap(101, 104), gap(110, 110)] },
-        { model: "65", serie: "2", issuer: "11222333000262", gaps: Array.from({ length: 14 }, (_, i) => gap(i * 10, i * 10 + 1)) },
-        { model: "nfse", serie: "2026", issuer: MARKET.doc, gaps: [gap(7, 7)] },
-      ],
-    });
-    expect(text.split("\n").slice(1, 4)).toEqual(["• NF-e série 1: 101 a 104, 110", expect.stringMatching(/^• NFC-e série 2 \(11\.222\.333\/0002-62\): 0 a 1, .*, 110 a 111, e mais 4$/), "• NFS-e de 2026: 7"]);
+  });
+
+  it("pedem só o que falta: os números de cada série e as notas que vieram sem servir", () => {
+    const note = (number: number, state: PendingNote["state"], extra: Partial<PendingNote> = {}): PendingNote => ({ kind: "nfe", model: "55", serie: "1", number, issuer: { doc: MARKET.doc }, state, ...extra });
+    const text = ask([
+      {
+        month: "2026-11",
+        series: [
+          { model: "55", serie: "1", issuer: MARKET.doc, gaps: [gap(101, 104), gap(110)] },
+          { model: "65", serie: "2", issuer: "11222333000262", gaps: Array.from({ length: 14 }, (_, i) => gap(i * 10, i * 10 + 1)) },
+          { model: "nfse", serie: "2026", issuer: MARKET.doc, gaps: [gap(7)] },
+        ],
+        notes: [
+          note(202, "sem-autorizacao"),
+          note(201, "sem-autorizacao"),
+          note(300, "divergente"),
+          note(88, "sem-xml", { serie: "3", issuer: { doc: CLINIC.doc, name: "Clínica Vida" } }),
+          note(89, "sem-xml", { serie: "3", issuer: { doc: CLINIC.doc } }),
+          note(9, "sem-xml", { kind: "nfse", model: undefined, serie: "A", issuer: { doc: CLINIC.doc, name: "Clínica Vida" } }),
+        ],
+      },
+      { month: "2026-10", series: [{ model: "57", serie: "0", issuer: MARKET.doc, gaps: [gap(5)] }], notes: [] },
+    ]);
+    expect(text.split("\n")).toEqual([
+      "Olá! Aqui é do escritório Alfa. Nas notas de Mercado, faltam:",
+      "",
+      "Novembro de 2026",
+      "• NF-e série 1: 101 a 104, 110",
+      expect.stringMatching(/^• NFC-e série 2 \(11\.222\.333\/0002-62\): 0 a 1, .*, 110 a 111, e mais 4$/),
+      "• NFS-e de 2026: 7",
+      "• NF-e série 1, com a autorização da Sefaz: 201 a 202",
+      "• NF-e série 1, o XML original: 300",
+      "• NF-e série 3 de Clínica Vida: 88",
+      "• NF-e série 3 de 11.444.777/0001-61: 89",
+      "• NFS-e de Clínica Vida: 9",
+      "",
+      "Outubro de 2026",
+      "• CT-e série 0: 5",
+      "",
+      "Pode mandar os XML? Se algum número foi inutilizado ou não chegou a ser usado, é só avisar.",
+    ]);
+  });
+
+  it("cabem na conversa mesmo com muitas séries", () => {
+    const text = ask([{ month: "2026-11", series: Array.from({ length: 40 }, (_, i) => ({ model: "65", serie: `${i}`, issuer: MARKET.doc, gaps: [gap(1)] })), notes: [] }]);
+    expect(text).toContain("• e outras 25 séries");
+    expect(text.split("\n").filter((line) => line.startsWith("•"))).toHaveLength(16);
   });
 
   it("resumem a pendência", () => {
