@@ -229,8 +229,12 @@ describe("Consulta, lista de pagos e baixa: respostas", () => {
     const noData = { status: 412, mensagem: "Falha ao atender a requisição.", causa: "CBTT0021 - NÃO HÁ DADOS PARA ESTA PESQUISA" };
     expect(isEmptyPaidList(noData)).toBe(true);
     expect(parsePaidTitlesPage(noData)).toEqual({ titles: [], page: 0, more: false });
-    expect(isEmptyPaidList({ mensagem: "Falha ao atender a requisição.", listaErros: [{ codigoErro: "CBTT0021", descricaoErro: "NÃO HÁ DADOS PARA ESTA PESQUISA" }] })).toBe(true);
-    expect(isEmptyPaidList("CBTT0021 - NAO HA DADOS PARA ESTA PESQUISA")).toBe(true);
+    expect(isEmptyPaidList({ mensagem: "Falha ao atender a requisição.", listaErros: [{ codigoErro: "CBTT0021", descricaoErro: "NÃO HÁ DADOS PARA ESTA PESQUISA" }] }, 412)).toBe(true);
+    expect(isEmptyPaidList("CBTT0021 - NAO HA DADOS PARA ESTA PESQUISA", 412)).toBe(true);
+    // Só com 412: com outro status (ou sem status), o CBTT0021 continua erro.
+    expect(isEmptyPaidList({ causa: "CBTT0021 - NÃO HÁ DADOS PARA ESTA PESQUISA" }, 400)).toBe(false);
+    expect(isEmptyPaidList("CBTT0021 - NAO HA DADOS PARA ESTA PESQUISA")).toBe(false);
+    expect(() => parsePaidTitlesPage({ status: 400, causa: "CBTT0021 - NÃO HÁ DADOS PARA ESTA PESQUISA" })).toThrow("O Bradesco recusou a lista de pagos (400)");
     expect(isEmptyPaidList({ status: 400, causa: "CBTT0558 - DATA INICIAL MAIOR QUE DATA FINAL" })).toBe(false);
     expect(() => parsePaidTitlesPage({ status: 400, causa: "CBTT0558 - DATA INICIAL MAIOR QUE DATA FINAL" })).toThrow("O Bradesco recusou a lista de pagos (400): CBTT0558 - DATA INICIAL MAIOR QUE DATA FINAL");
     // Título sem nosso número não entra.

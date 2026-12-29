@@ -78,12 +78,6 @@ export async function runCentralSweep(now: Date = new Date()): Promise<CentralSw
 
   await step(report, "distribuição", async () => `${await distributeWaiting()} conversa(s) atribuída(s)`);
 
-  // Financeiro: conferência rápida dos pagamentos no banco (o Pix do boleto aparece na consulta em até 20 minutos; a
-  // conciliação completa é diária). Inerte sem o banco conectado.
-  await step(report, "pagamentos no banco", async () => {
-    const { watchBankPayments, watchSummary } = await import("@/server/finance/bank-payments");
-    return watchSummary(await watchBankPayments(now));
-  });
 
   await step(report, "posição na fila", async () => {
     if (!auto.aguardandoFila.ativa) return "desligada";
@@ -163,6 +157,14 @@ export async function runCentralSweep(now: Date = new Date()): Promise<CentralSw
   await step(report, "ERP Intercert", async () => {
     const { runErpSweep } = await import("@/server/erp/sweep");
     return runErpSweep(now);
+  });
+
+  // Financeiro: conferência rápida dos pagamentos no banco (o Pix do boleto aparece na consulta em até 20 minutos; a
+  // conciliação completa é diária). Depois dos passos do atendimento: banco lento não atrasa a fila nem os avisos ao
+  // cliente. Inerte sem o banco conectado.
+  await step(report, "pagamentos no banco", async () => {
+    const { watchBankPayments, watchSummary } = await import("@/server/finance/bank-payments");
+    return watchSummary(await watchBankPayments(now));
   });
 
   await step(report, "registro da execução", async () => {

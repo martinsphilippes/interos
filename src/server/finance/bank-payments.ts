@@ -185,10 +185,11 @@ const notified = (alerted: boolean) => (alerted ? "o Financeiro foi avisado" : "
 
 /**
  * Quando o banco ainda não confirma: o Pix do boleto aparece na consulta em até 20 minutos e o código de barras no dia
- * útil seguinte (manual do Bradesco); a conferência rápida (`watchBankPayments`) consulta de novo sozinha.
+ * útil seguinte (manual do Bradesco); a conferência rápida (`watchBankPayments`) consulta de novo sozinha — a cada 5
+ * minutos perto do vencimento, a cada 15 nos demais.
  */
 export const NOT_YET_PAID_HINT =
-  "Pagamento por Pix aparece no banco em até 20 minutos; pelo código de barras, no dia útil seguinte. O INTEROS confere sozinho a cada 5 minutos e dá a baixa assim que o banco confirmar.";
+  "Pagamento por Pix aparece no banco em até 20 minutos; pelo código de barras, no dia útil seguinte. O INTEROS confere sozinho a cada 5 a 15 minutos e dá a baixa assim que o banco confirmar.";
 
 function checkMessage(outcome: BankPaymentOutcome): string {
   switch (outcome.kind) {
@@ -357,6 +358,16 @@ export interface BankReconciliationResult {
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
+/**
+ * Falha que vale para todas as consultas (rede, banco fora do ar, TLS, certificado, credencial, configuração): a rodada
+ * da conferência rápida para na primeira. A recusa de um título só (resposta do banco) não para.
+ */
+const SYSTEMIC_BANK_ERRORS = new Set(["rede", "tls_servidor", "certificado", "credenciais", "acesso", "configuracao"]);
+function isSystemicBankError(error: unknown): boolean {
+  const code = error && typeof error === "object" ? (error as { code?: unknown }).code : undefined;
+  return typeof code === "string" && SYSTEMIC_BANK_ERRORS.has(code);
+}
+
 /** Contagem dos desfechos da baixa (conciliação diária e conferência rápida). */
 type OutcomeTally = Pick<BankReconciliationResult, "paid" | "divergent" | "alreadyProcessed" | "partial" | "cancelledPaid" | "paidElsewhere">;
 
@@ -500,7 +511,7 @@ export interface BankWatchResult extends OutcomeTally {
   checked: number;
   /** Boletos que o banco baixou e saíram da cobrança em aberto (2b-2d-3). */
   writtenOff: number;
-  /** Escolhidos para esta rodada, mas que ficaram para a próxima (prazo da rodada). */
+  /** No prazo de consulta, mas ficaram para a próxima rodada (limite de vagas ou de tempo, ou a rodada parou). */
   leftForNextRun: number;
   errors: string[];
 }
@@ -546,7 +557,7 @@ export async function watchBankPayments(now: Date = new Date(), options: { budge
   const open = candidates.filter((b) => b.externalId && b.provider === provider.name && (b.status === "aberta" || b.status === "vencida"));
   result.open = open.length;
   const state = await readPaymentWatchState();
-  const picks = pickPaymentChecks(
+  const pick = pickPaymentChecks(
     open.map((b) => ({ id: b.id, dueKey: dateKey(b.dueDate) })),
     state.checkedAt,
     now,
@@ -554,41 +565,35 @@ export async function watchBankPayments(now: Date = new Date(), options: { budge
     options.max !== undefined ? { ...PAYMENT_WATCH, max: options.max } : PAYMENT_WATCH,
   );
 
-  // Só fica no mapa quem ainda tem boleto em aberto.
+  // Só fica no mapa quem ainda tem boleto em aberto (a cobrança paga ou sem boleto sai na rodada seguinte).
   const checkedAt: Record<string, string> = {};
   for (const b of open) if (state.checkedAt[b.id]) checkedAt[b.id] = state.checkedAt[b.id];
 
-  if (picks.length > 0) {
+  if (pick.ids.length > 0) {
     const byId = new Map(open.map((b) => [b.id, b]));
     const { toleranciaValor: tolerance } = await getPaymentSettings();
     const ctx = { provider: provider.name, tolerance, now };
-    for (const [i, id] of picks.entries()) {
-      if (Date.now() - started > budget) {
-        result.leftForNextRun = picks.length - i;
-        break;
-      }
+    for (const id of pick.ids) {
+      if (Date.now() - started > budget) break;
       const b = byId.get(id)!;
       result.checked += 1;
-      // Marca mesmo quando a consulta falha: o banco fora do ar não é consultado de novo a cada boleto da rodada.
+      // A consulta que falha também conta como feita: o boleto volta à fila no próprio intervalo, sem passar na frente.
       checkedAt[id] = now.toISOString();
       try {
         const detail: ChargeDetail = provider.getChargeDetail ? await provider.getChargeDetail(b) : { status: await provider.getChargeStatus(b) };
-        if (detail.status === "pago") {
-          const outcome = await applyBankPayment(b, paymentFromDetail(b, detail), ctx);
-          tallyOutcome(result, outcome);
-          // Só o pagamento parcial deixa a cobrança em aberto: as outras saem do mapa já nesta rodada.
-          if (outcome.kind !== "parcial") delete checkedAt[id];
-        } else if (detail.status === "cancelado") {
-          if (await dropWrittenOffBoleto(b.id, b.externalId!, detail, SYSTEM_ACTOR, now)) {
-            result.writtenOff += 1;
-            delete checkedAt[id];
-          }
+        if (detail.status === "pago") tallyOutcome(result, await applyBankPayment(b, paymentFromDetail(b, detail), ctx));
+        else if (detail.status === "cancelado") {
+          if (await dropWrittenOffBoleto(b.id, b.externalId!, detail, SYSTEM_ACTOR, now)) result.writtenOff += 1;
         } else if (detail.paymentDeadline) await rememberPaymentDeadline(b.id, b.externalId!, detail.paymentDeadline, now);
       } catch (error) {
         result.errors.push(`${b.id}: ${message(error)}`);
+        // Banco fora do ar, rede, certificado ou credencial: as outras consultas falhariam igual — para a rodada.
+        if (isSystemicBankError(error)) break;
       }
     }
   }
+  // Os que estavam no prazo de consulta e não couberam nesta rodada (limite de vagas ou de tempo).
+  result.leftForNextRun = Math.max(0, pick.due - result.checked);
   if (result.errors.length) console.error(`[financeiro] conferência rápida dos pagamentos: ${result.errors.length} erro(s)`, result.errors.slice(0, 5));
   await writePaymentWatchState({ checkedAt, lastRunAt: now.toISOString(), lastSummary: watchSummary(result) });
   return result;

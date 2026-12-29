@@ -94,7 +94,8 @@ export function paymentsWindowStart(today: string, oldestOpenEmission?: string):
  * - os demais boletos em aberto: a cada `warmEveryMs` (15 minutos) — o cliente também paga logo que recebe o boleto,
  *   muito antes do vencimento (o primeiro Pix pago, em 29/12/2026, veio 12 dias antes);
  * - `slackMs`: folga para a rodada seguinte não pular o boleto por segundos de diferença no relógio;
- * - no máximo `max` consultas por rodada: o resto fica para a próxima, e quem espera há mais tempo passa na frente.
+ * - no máximo `max` consultas por rodada (os perto do vencimento primeiro, mas os demais ficam com pelo menos
+ *   `warmShare` das vagas): o resto fica para a próxima, e quem espera há mais tempo passa na frente.
  */
 export interface PaymentWatchOptions {
   max: number;
@@ -103,6 +104,8 @@ export interface PaymentWatchOptions {
   hotBeforeDays: number;
   hotAfterDays: number;
   slackMs: number;
+  /** Fração mínima das vagas da rodada para os boletos longe do vencimento, quando há algum esperando. */
+  warmShare: number;
 }
 
 export const PAYMENT_WATCH: PaymentWatchOptions = {
@@ -112,6 +115,7 @@ export const PAYMENT_WATCH: PaymentWatchOptions = {
   hotBeforeDays: 7,
   hotAfterDays: 10,
   slackMs: 60_000,
+  warmShare: 0.2,
 };
 
 /** Um boleto em aberto para a conferência rápida: a cobrança e o vencimento (`AAAA-MM-DD`). */
@@ -125,24 +129,40 @@ export function isNearDue(dueKey: string, today: string, opts: Pick<PaymentWatch
   return dueKey >= addDaysKey(today, -opts.hotAfterDays) && dueKey <= addDaysKey(today, opts.hotBeforeDays);
 }
 
+/** Escolha de uma rodada: os boletos a consultar agora (em ordem) e quantos estavam vencidos para consulta. */
+export interface PaymentWatchPick {
+  /** Ids das cobranças a consultar, em ordem (os perto do vencimento primeiro). */
+  ids: string[];
+  /** Quantos estavam no prazo de consulta (os que passaram de `ids.length` ficam para a próxima rodada). */
+  due: number;
+}
+
 /**
- * Os boletos a consultar nesta rodada (ids das cobranças, em ordem): os que nunca foram consultados e os que passaram do
- * próprio intervalo desde a última consulta (`lastChecked`, ISO). Ordem: nunca consultados primeiro; depois quem está
- * há mais tempo além do intervalo; empate pelo vencimento mais próximo. No máximo `opts.max`.
+ * Os boletos a consultar nesta rodada: os que nunca foram consultados e os que passaram do próprio intervalo desde a
+ * última consulta (`lastChecked`, ISO). Em cada grupo — perto do vencimento e os demais — vai primeiro quem nunca foi
+ * consultado e depois quem está há mais tempo além do intervalo; empate pelo vencimento mais antigo.
+ * Divisão das vagas (`opts.max`): os perto do vencimento têm a preferência, mas os demais ficam com pelo menos
+ * `opts.warmShare` das vagas quando há algum esperando — um lote grande de boletos recém-emitidos (20 dias antes do
+ * vencimento) não tira a vez dos que vencem agora, e um vencimento cheio não deixa os demais sem consulta.
  */
-export function pickPaymentChecks(items: PaymentWatchItem[], lastChecked: Record<string, string | undefined>, now: Date, today: string, opts: PaymentWatchOptions = PAYMENT_WATCH): string[] {
+export function pickPaymentChecks(items: PaymentWatchItem[], lastChecked: Record<string, string | undefined>, now: Date, today: string, opts: PaymentWatchOptions = PAYMENT_WATCH): PaymentWatchPick {
   const t = now.getTime();
-  const due: { id: string; dueKey: string; late: number }[] = [];
+  type Due = { id: string; dueKey: string; late: number };
+  const hot: Due[] = [];
+  const warm: Due[] = [];
   for (const item of items) {
-    const interval = isNearDue(item.dueKey, today, opts) ? opts.hotEveryMs : opts.warmEveryMs;
+    const near = isNearDue(item.dueKey, today, opts);
+    const interval = near ? opts.hotEveryMs : opts.warmEveryMs;
     const last = lastChecked[item.id] ? new Date(lastChecked[item.id]!).getTime() : NaN;
-    if (Number.isNaN(last)) {
-      due.push({ ...item, late: Number.POSITIVE_INFINITY });
-      continue;
-    }
-    const late = t - last - interval;
-    if (late >= -opts.slackMs) due.push({ ...item, late });
+    const late = Number.isNaN(last) ? Number.POSITIVE_INFINITY : t - last - interval;
+    if (late >= -opts.slackMs) (near ? hot : warm).push({ ...item, late });
   }
-  due.sort((a, b) => (b.late !== a.late ? (b.late > a.late ? 1 : -1) : a.dueKey !== b.dueKey ? a.dueKey.localeCompare(b.dueKey) : a.id.localeCompare(b.id)));
-  return due.slice(0, Math.max(0, opts.max)).map((d) => d.id);
+  const order = (a: Due, b: Due) => (b.late !== a.late ? (b.late > a.late ? 1 : -1) : a.dueKey !== b.dueKey ? a.dueKey.localeCompare(b.dueKey) : a.id.localeCompare(b.id));
+  hot.sort(order);
+  warm.sort(order);
+  const max = Math.max(0, opts.max);
+  const warmReserved = Math.min(warm.length, Math.ceil(max * opts.warmShare));
+  const hotTaken = Math.min(hot.length, max - warmReserved);
+  const warmTaken = Math.min(warm.length, max - hotTaken);
+  return { ids: [...hot.slice(0, hotTaken), ...warm.slice(0, warmTaken)].map((d) => d.id), due: hot.length + warm.length };
 }

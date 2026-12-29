@@ -34,8 +34,9 @@ const fake = vi.hoisted(() => ({
   withFind: true,
   found: new Map<string, FoundCharge>(),
   searched: [] as string[],
-  /** Cobranças cuja consulta falha (banco fora do ar). */
+  /** Cobranças cuja consulta falha: recusa só daquele boleto, ou o banco inteiro fora do ar (`systemic`). */
   failing: new Set<string>(),
+  systemic: false,
 }));
 
 vi.mock("@/server/integrations/billing-provider", async (importOriginal) => {
@@ -50,7 +51,7 @@ vi.mock("@/server/integrations/billing-provider", async (importOriginal) => {
     },
     async getChargeDetail(b: Billing): Promise<ChargeDetail> {
       fake.consulted.push(b.id);
-      if (fake.failing.has(b.id)) throw new Error("o banco não respondeu a consulta");
+      if (fake.failing.has(b.id)) throw fake.systemic ? Object.assign(new Error("Não foi possível falar com o Bradesco (ETIMEDOUT)"), { code: "rede" }) : new Error("o banco não respondeu a consulta");
       return fake.details.get(b.id) ?? { status: "pendente" };
     },
     async cancelCharge(b: Billing): Promise<CancelChargeResult> {
@@ -163,6 +164,7 @@ beforeEach(() => {
   fake.found.clear();
   fake.searched = [];
   fake.failing.clear();
+  fake.systemic = false;
 });
 
 afterAll(async () => {
@@ -1047,10 +1049,14 @@ describe("conferência rápida a cada 5 minutos (2b-2c-2e)", () => {
     expect(r).toMatchObject({ skipped: false, paid: 1, errors: [] });
     expect(watchSummary(r)).toMatch(/^\d+ de \d+ boleto\(s\) em aberto consultado\(s\) · 1 baixada\(s\)/);
     expect(await load(b.id)).toMatchObject({ status: "paga", paidAmount: 150, paidAt: dueIso(TODAY), paymentSource: "conciliacao", externalPaymentId: b.externalId, chargeStatus: "pago" });
-    // Paga, sai do mapa da conferência; a lista de pagos do dia seguinte não baixa de novo.
     const state = await readPaymentWatchState();
-    expect(state.checkedAt[b.id]).toBeUndefined();
     expect(state.lastSummary).toBe(watchSummary(r));
+    // Paga, sai do mapa da conferência na rodada seguinte (que não a consulta mais); a lista de pagos do dia seguinte
+    // não baixa de novo.
+    fake.consulted = [];
+    await watchBankPayments(new Date(Date.now() + 30 * 60_000), ALL);
+    expect(fake.consulted).not.toContain(b.id);
+    expect((await readPaymentWatchState()).checkedAt[b.id]).toBeUndefined();
     fake.list = listOf(paid(b, 150, TODAY));
     expect(await reconcileBankPayments(new Date())).toMatchObject({ paid: 0, alreadyProcessed: 1 });
     expect(await paymentEvents(b.id)).toHaveLength(1);
@@ -1085,10 +1091,16 @@ describe("conferência rápida a cada 5 minutos (2b-2c-2e)", () => {
     // Põe em dia todas as cobranças em aberto (as dos outros testes também).
     await watchBankPayments(t0, ALL);
     const fresh = await billing({}, { dueInDays: 2 });
+    const fresh2 = await billing({}, { dueInDays: 2 });
     fake.consulted = [];
     const r = await watchBankPayments(at(t0, 1), { max: 1 });
     expect(fake.consulted).toEqual([fresh.id]);
-    expect(r).toMatchObject({ checked: 1 });
+    // O que estava no prazo e não coube fica para a próxima rodada (e aparece no resumo).
+    expect(r).toMatchObject({ checked: 1, leftForNextRun: 1 });
+    expect(watchSummary(r)).toContain("1 para a próxima rodada");
+    fake.consulted = [];
+    await watchBankPayments(at(t0, 2), { max: 1 });
+    expect(fake.consulted).toEqual([fresh2.id]);
   });
 
   it("consulta que falha não derruba a rodada: conta o erro e segue com as outras", async () => {
@@ -1102,6 +1114,21 @@ describe("conferência rápida a cada 5 minutos (2b-2c-2e)", () => {
     expect(await load(broken.id)).toMatchObject({ status: "aberta" });
     // Marcada como consultada: não volta a cada boleto da mesma rodada nem na rodada seguinte, antes do intervalo.
     expect((await readPaymentWatchState()).checkedAt[broken.id]).toBeDefined();
+  });
+
+  it("banco fora do ar (rede, certificado, credencial): a rodada para na primeira falha e o resto fica para a próxima", async () => {
+    const t0 = at(new Date(), 500);
+    await watchBankPayments(t0, ALL);
+    const first = await billing({}, { dueInDays: 1 });
+    const second = await billing({}, { dueInDays: 1 });
+    fake.failing.add(first.id);
+    fake.failing.add(second.id);
+    fake.systemic = true;
+    fake.consulted = [];
+    const r = await watchBankPayments(at(t0, 1), ALL);
+    expect(fake.consulted).toHaveLength(1);
+    expect(r).toMatchObject({ checked: 1, leftForNextRun: 1 });
+    expect(r.errors).toEqual([expect.stringContaining("Não foi possível falar com o Bradesco")]);
   });
 
   it("boleto baixado pelo banco sai da cobrança em aberto (2b-2d-3), como na conciliação diária", async () => {
