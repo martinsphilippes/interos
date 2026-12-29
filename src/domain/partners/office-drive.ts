@@ -37,10 +37,11 @@ export interface OfficeDrive extends BaseEntity {
 }
 
 /**
- * enviando: partes chegando · ativo: conferido · lixeira: some das telas e pode voltar · apagando: o conteúdo está
- * sendo apagado (o registro sai junto; o que parar no meio, a limpeza diária termina).
+ * enviando: partes chegando · ativo: conferido · conversa: arquivo de uma conversa do ConnectInter, que só aparece nela
+ * até alguém guardá-lo aqui · lixeira: some das telas e pode voltar · apagando: o conteúdo está sendo apagado (o registro
+ * sai junto; o que parar no meio, a limpeza diária termina).
  */
-export type DriveFileStatus = "enviando" | "ativo" | "lixeira" | "apagando";
+export type DriveFileStatus = "enviando" | "ativo" | "conversa" | "lixeira" | "apagando";
 /** Onde está o conteúdo: no banco ou no armazenamento de arquivos. */
 export type DriveStorage = "banco" | "objetos";
 
@@ -103,6 +104,8 @@ export interface DriveFile extends BaseEntity, DrivePlace {
   askId?: string;
   /** Solicitações em que foi anexado: quem vê uma delas o abre. */
   ticketIds?: string[];
+  /** Foi ao cliente pelo WhatsApp (ConnectInter, seção 8.9): a última vez. Se a mensagem falha, a marca sai. */
+  wa?: { at: string; byName: string; messageId: string };
   uploadedById: string;
   uploadedByName: string;
   completedAt?: string;

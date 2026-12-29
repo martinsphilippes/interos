@@ -1,0 +1,120 @@
+/** Modelos de mensagem do ConnectInter (src/domain/partners/office-chat-templates.ts) e textos das recusas. Puro. */
+import { describe, expect, it } from "vitest";
+import { placeholdersValid } from "../../src/domain/message-variables";
+import { refusalText } from "../../src/domain/partners/office-chat-errors";
+import {
+  AUTO_FIELDS,
+  STANDARD_TEMPLATES,
+  TEMPLATE_TEXT_MAX,
+  checkTemplate,
+  currentStandard,
+  parseTemplateText,
+  standardTemplate,
+  templateCategoryOf,
+  templateExamples,
+  templateReading,
+  templateStatusOf,
+  templateText,
+  templateValues,
+  unknownFields,
+  usableTemplate,
+  type ChatTemplate,
+} from "../../src/domain/partners/office-chat-templates";
+
+describe("escrever um modelo", () => {
+  it("troca as chaves por números, reconhece os campos do portal e repete o número do campo repetido", () => {
+    expect(parseTemplateText("Olá, {contato}! A {empresa} tem {assunto do mês} pendente. {Contato}, responda aqui.")).toEqual({
+      body: "Olá, {{1}}! A {{2}} tem {{3}} pendente. {{1}}, responda aqui.",
+      fields: [{ key: "contato", label: "Contato" }, { key: "cliente", label: "Cliente" }, { key: "livre", label: "Assunto do mês" }],
+    });
+    expect(parseTemplateText("Seu prazo é {mês}, e o {MES} acaba.")).toMatchObject({ body: "Seu prazo é {{1}}, e o {{1}} acaba.", fields: [{ key: "mes" }] });
+    expect(parseTemplateText("Sem campo nenhum.")).toEqual({ body: "Sem campo nenhum.", fields: [] });
+    expect(parseTemplateText("Oi\r\n\r\n\r\n\r\ntudo bem?")).toMatchObject({ body: "Oi\n\ntudo bem?" });
+  });
+
+  it("diz antes o que a Meta recusaria", () => {
+    const error = (text: string) => (parseTemplateText(text) as { error?: string }).error;
+    expect(error(" ")).toBe("Escreva a mensagem.");
+    expect(error("{cliente}, bom dia")).toContain("começar nem terminar");
+    expect(error("Bom dia, {cliente}!")).toContain("começar nem terminar");
+    expect(error("Olá {contato} {cliente} tudo bem")).toContain("Dois campos juntos");
+    expect(error("Olá { } tudo bem")).toContain("campo sem nome");
+    expect(error("Olá {cliente tudo bem")).toContain("não fechada");
+    expect(error("Olá {{1}} tudo bem")).toContain("não fechada");
+    expect(error("a".repeat(TEMPLATE_TEXT_MAX + 1))).toContain("1024");
+    expect(error(`Oi ${Array.from({ length: 9 }, (_, i) => `x {campo ${i}}`).join(" ")} fim`)).toContain("No máximo 8");
+    expect(error("Prazo de {cliente}: {assunto}. Até logo")).toBeUndefined();
+  });
+
+  it("confere o nome", () => {
+    expect(checkTemplate({ title: "  Cobrar   documentos ", text: "Oi, tudo bem?" })).toMatchObject({ title: "Cobrar documentos" });
+    expect(checkTemplate({ title: "ab", text: "Oi, tudo bem?" })).toHaveProperty("error");
+    expect(checkTemplate({ title: "a".repeat(41), text: "Oi, tudo bem?" })).toHaveProperty("error");
+  });
+});
+
+describe("os quatro de todo escritório", () => {
+  it("seguem as regras da Meta, com o nome do escritório e amostras inventadas em todos os campos", () => {
+    for (const kind of STANDARD_TEMPLATES) {
+      const t = standardTemplate(kind, "Silva & Souza {Contábil}");
+      expect(t.body).toContain("escritório Silva & Souza Contábil");
+      expect(placeholdersValid(t.body)).toBe(true);
+      expect(t.examples).toHaveLength(t.fields.length);
+      expect(t.examples.every((e) => e.trim().length >= 3)).toBe(true);
+    }
+    expect(standardTemplate("pedido", "Silva").examples).toEqual(["novembro de 2026", "Mercado São José", "extrato do banco e notas de compra"]);
+    expect(standardTemplate("retomar", "Silva").examples).toEqual(["Ana", "a certidão que você pediu"]);
+  });
+
+  it("vale o aprovado; dois aprovados, o mais novo; nenhum, o mais novo mostra a situação", () => {
+    const t = (id: string, status: ChatTemplate["status"], createdAt: string, standard: ChatTemplate["standard"] = "documento") => ({ id, status, createdAt, standard });
+    expect(currentStandard([t("a", "aprovado", "1"), t("b", "analise", "2")], "documento")?.id).toBe("a");
+    expect(currentStandard([t("a", "aprovado", "1"), t("b", "aprovado", "2")], "documento")?.id).toBe("b");
+    expect(currentStandard([t("a", "recusado", "1"), t("b", "analise", "2")], "documento")?.id).toBe("b");
+    expect(currentStandard([t("a", "desligado", "1")], "documento")).toBeUndefined();
+    expect(currentStandard([t("a", "aprovado", "1", "aviso")], "documento")).toBeUndefined();
+  });
+});
+
+describe("usar um modelo", () => {
+  const { body, fields } = standardTemplate("documento", "Silva");
+
+  it("preenche com o que o portal sabe; o digitado vale por cima, numa linha só", () => {
+    const { values, missing } = templateValues(fields, { cliente: "Mercado São José", documento: "DAS de novembro\n de  2026" });
+    expect(missing).toEqual([]);
+    expect(templateText({ body }, values)).toBe("Olá! Aqui é do escritório Silva. Segue um documento de Mercado São José: DAS de novembro de 2026.\n\nSe tiver dúvida, responda por aqui.");
+    expect(templateValues(fields, { cliente: "Mercado São José", documento: "x" }, ["Mercado Filial"]).values[0]).toBe("Mercado Filial");
+    expect(templateValues(fields, { cliente: "Mercado São José" }).missing).toEqual(["Documento"]);
+    expect(templateValues([{ key: "livre", label: "Assunto" }], AUTO_FIELDS.cliente as object).missing).toEqual(["Assunto"]);
+  });
+
+  it("mostra os campos pelo nome, e pergunta os de modelo criado fora do portal", () => {
+    expect(templateReading({ body, fields })).toContain("Segue um documento de {Cliente}: {Documento}.");
+    expect(unknownFields("Oi {{1}}, sobre {{2}}")).toEqual([{ key: "livre", label: "Campo 1" }, { key: "livre", label: "Campo 2" }]);
+    expect(templateExamples([{ key: "livre", label: "Assunto" }, { key: "atendente", label: "Atendente" }])).toEqual(["assunto", "Ana"]);
+  });
+
+  it("só o aprovado sai, e o que leva arquivo só com arquivo", () => {
+    const t = { status: "aprovado", category: "utilidade", header: "documento" } as const;
+    expect(usableTemplate(t, true)).toBe(true);
+    expect(usableTemplate(t, false)).toBe(false);
+    expect(usableTemplate({ ...t, header: undefined }, false)).toBe(true);
+    expect(usableTemplate({ ...t, header: "outro" }, false)).toBe(false);
+    expect(usableTemplate({ ...t, status: "pausado" }, true)).toBe(false);
+    expect(usableTemplate({ ...t, category: "outra", header: undefined }, false)).toBe(false);
+  });
+
+  it("entende a situação e a categoria da Meta", () => {
+    expect(["APPROVED", "PENDING", "REJECTED", "PAUSED", "DISABLED", "FLAGGED", undefined].map(templateStatusOf)).toEqual(["aprovado", "analise", "recusado", "pausado", "desligado", null, null]);
+    expect(["UTILITY", "MARKETING", "AUTHENTICATION", undefined].map(templateCategoryOf)).toEqual(["utilidade", "divulgacao", "outra", "outra"]);
+  });
+});
+
+describe("recusas do WhatsApp", () => {
+  it("diz o que fazer; a desconhecida leva o texto e o código da Meta", () => {
+    expect(refusalText(131026)).toBe("Este número não recebe WhatsApp, ou bloqueou o escritório.");
+    expect(refusalText(190)).toContain("ligar o número de novo");
+    expect(refusalText(999, "Algo deu errado.")).toBe("O WhatsApp recusou a mensagem: Algo deu errado (código 999).");
+    expect(refusalText(undefined)).toBe("O WhatsApp recusou a mensagem.");
+  });
+});

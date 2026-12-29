@@ -208,7 +208,7 @@ describe("limite diário e horário", () => {
 
 describe("recusas da Meta", () => {
   it("conta para a fila, ritmo espera, cliente é só dele", () => {
-    expect([190, 131042, 131031, 132001, 132015, 200, 133010, 368].map(refusalKind)).toEqual(Array(8).fill("conta"));
+    expect([190, 131037, 131042, 131031, 131064, 132001, 132015, 200, 133010, 368].map(refusalKind)).toEqual(Array(10).fill("conta"));
     expect([4, 80007, 130429, 131056, 2, 131016, 131057, 133004].map(refusalKind)).toEqual(Array(8).fill("ritmo"));
     expect([131026, 131047, 131049, 130472, 132012, undefined].map(refusalKind)).toEqual(Array(6).fill("cliente"));
   });
