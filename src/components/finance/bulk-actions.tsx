@@ -3,7 +3,7 @@
 import * as React from "react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { Landmark, Receipt, Square } from "lucide-react";
+import { Landmark, MessageCircle, Receipt, Square } from "lucide-react";
 import type { ActionResult } from "@/domain/types";
 import { BULK_LIMIT } from "@/domain/billing-emission";
 import type { BulkEmissionItem, BulkEmissionPreview, BulkGenerationItem } from "@/server/finance/bulk";
@@ -12,12 +12,13 @@ import type { BoletoEmissionFilter } from "@/server/finance/schemas";
 import { formatDate, formatDateKey, formatNumber } from "@/lib/format";
 import { keepScreenAwake } from "@/lib/keep-awake";
 import { cn } from "@/lib/utils";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { toast } from "@/components/ui/toast";
 import { quickPickLabel, splitLeftOut, type EmissionPick } from "./bulk-pick";
 import { runBulk, type BulkResult, type BulkTone } from "./bulk-run";
+import { useFinanceAccess } from "./finance-access";
 import type { LeftOut } from "./left-out";
 import { money } from "./values";
 
@@ -52,7 +53,7 @@ export function useBulkSelection(candidateIds: string[], leftOut?: LeftOut): Bul
       if (!marked.has(id) && ids.length >= BULK_LIMIT) return void toast.warning(`No máximo ${BULK_LIMIT} por vez`);
       const next = new Set(ids);
       if (next.delete(id)) {
-        if (quick.has(id)) leftOut?.add(id);
+        if (quick.has(id)) leftOut?.add([id]);
       } else {
         next.add(id);
         leftOut?.remove([id]);
@@ -207,6 +208,7 @@ function BulkDialog({
   icon,
   extra,
   notReady,
+  after,
 }: {
   title: string;
   description: string;
@@ -220,6 +222,8 @@ function BulkDialog({
   icon: React.ReactNode;
   extra?: React.ReactNode;
   notReady?: string;
+  /** Próximo passo, no fim da execução. */
+  after?: React.ReactNode;
 }) {
   const { state, results, note, stopping } = runner;
   const byId = new Map(results.map((r) => [r.id, r]));
@@ -270,7 +274,9 @@ function BulkDialog({
               {state === "fim" ? "Fechar" : "Voltar"}
             </Button>
           )}
-          {state === "fim" ? null : (
+          {state === "fim" ? (
+            after
+          ) : (
             <Button onClick={onRun} loading={state === "rodando"} disabled={!canRun} className="h-11 md:h-9">
               {icon} {runLabel}
             </Button>
@@ -453,6 +459,7 @@ export function BulkEmissionBar({ pick, selection, leftOut, leadDays }: { pick: 
 
 function BulkEmissionDialog({ preview, onEnd, onClose }: { preview: BulkEmissionPreview; onEnd: () => void; onClose: () => void }) {
   const runner = useBulkRunner(onEnd);
+  const { boletoSendBulk } = useFinanceAccess().billings;
   const [checked, setChecked] = React.useState(false);
   const ready = preview.items.filter((i) => !i.problem);
   const toCheck = ready.filter((i) => i.needsCheck);
@@ -497,9 +504,16 @@ function BulkEmissionDialog({ preview, onEnd, onClose }: { preview: BulkEmission
       runLabel={`Emitir ${ready.length} boleto(s)`}
       icon={<Landmark />}
       notReady={preview.notReady}
+      after={
+        boletoSendBulk && runner.results.some((r) => r.tone !== "erro") ? (
+          <Link href="/financeiro/cobrancas/enviar" className={buttonVariants({ className: "h-11 md:h-9" })}>
+            <MessageCircle /> Enviar aos clientes
+          </Link>
+        ) : null
+      }
       extra={
         <>
-          <p className="text-xs text-muted">O INTEROS registra um boleto por vez no banco. Nada é enviado ao cliente: o envio continua por «Enviar boleto» ou pela régua.</p>
+          <p className="text-xs text-muted">O INTEROS registra um boleto por vez no banco. Nada é enviado ao cliente agora{boletoSendBulk ? ": isso é feito depois, em «Enviar boletos»" : ""}.</p>
           {toCheck.length > 0 && !preview.notReady ? (
             <Checkbox
               checked={checked}

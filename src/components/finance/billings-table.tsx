@@ -71,7 +71,7 @@ export function BillingsTable({ rows, leadDays = DEFAULT_EMISSION_LEAD_DAYS }: {
   // «Emitir no banco» em lote: só com o banco conectado (capacidade do servidor) e nas cobranças que esperam boleto.
   const canBulk = access.billings.bankEmit && access.billings.boletoView && !hidden;
   const pick = React.useMemo(() => pickForEmission(canBulk ? rows : [], leadDays), [canBulk, rows, leadDays]);
-  const leftOut = useLeftOut();
+  const leftOut = useLeftOut("emissao");
   const selection = useBulkSelection(pick.selectable, leftOut);
   const canMark = pick.selectable.length > 0;
   const mark = (b: BillingRow) => <BulkCheckbox selection={selection} id={b.id} label={`Marcar ${billingLabel(b)} de ${b.clientName}, contrato ${b.contractNumber}`} />;

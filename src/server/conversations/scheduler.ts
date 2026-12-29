@@ -12,6 +12,7 @@ import "server-only";
  * 7. Sincronização dos modelos do WhatsApp com a Meta (a cada hora).
  * 8. Alertas do gerente (fila cheia, SLA em risco, cliente sem resposta, pausa longa), quando ligados.
  * 9. Arquivos do WhatsApp que não puderam ser baixados na hora (até a Meta apagá-los, em 7 dias).
+ * 10. Boletos na fila de envio em lote pela Meta (tela «Enviar boletos»).
  * No fim, grava a hora da execução (a tela «Ativação dos canais» mostra se o agendador está rodando).
  */
 import { col, create, list, nowIso, ORG_ID, update } from "@/server/db";
@@ -26,6 +27,8 @@ import { patchFields } from "./store";
 const MENU_TIMEOUT_MS = 10 * 60_000;
 /** Tempo para começar novos downloads (a rota do agendador tem 5 minutos no total). */
 const MEDIA_BUDGET_MS = 20_000;
+/** Tempo para começar novos envios de boletos: o que sobra sai na próxima execução. */
+const BOLETO_BUDGET_MS = 100_000;
 export const STATE_SETTING = "central_agendador";
 
 export interface CentralSweepReport {
@@ -154,6 +157,11 @@ export async function runCentralSweep(now: Date = new Date()): Promise<CentralSw
   await step(report, "ERP Intercert", async () => {
     const { runErpSweep } = await import("@/server/erp/sweep");
     return runErpSweep(now);
+  });
+
+  await step(report, "boletos pelo WhatsApp", async () => {
+    const { runBoletoQueue } = await import("@/server/finance/boleto-send");
+    return runBoletoQueue(BOLETO_BUDGET_MS, now);
   });
 
   await step(report, "registro da execução", async () => {

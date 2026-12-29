@@ -9,11 +9,9 @@ import { chargeCheckProblems, emissionBlocker, emissionDateKey, manualEmissionNe
 import { COLLECTIONS, type Billing, type Client, type Contract, type CurrentUser } from "@/domain/types";
 import { dateKey } from "@/lib/format";
 import { PermissionError } from "@/server/auth/error-classes";
-import { can } from "@/server/auth/permissions";
-import { resolveDataScope } from "@/server/auth/scope";
 import { getManyByIds, list } from "@/server/db";
 import { billingProviderConnected, getBillingProvider } from "@/server/integrations/billing-provider";
-import { canSeeContractValues, canSeeFinanceValues, filterContractsByScope, OUT_OF_SCOPE_MESSAGE, type ContractScopeScreen } from "./access";
+import { assertContractsAccess, canSeeContractValues, canSeeFinanceValues } from "./access";
 import { getEmissionLeadDays, providerBlocker } from "./bank-emission";
 import { billingLabel } from "./billing-message";
 import { round2, todayKey } from "./billing";
@@ -56,16 +54,9 @@ export interface BulkEmissionPreview {
 
 const nameOf = (client: Client | undefined, id: string) => client?.tradeName || client?.legalName || id;
 
-/** Os contratos têm de estar todos no escopo da tela; um fora dele recusa o pedido inteiro. */
-async function assertAllInScope(user: CurrentUser, contracts: Contract[], screen: ContractScopeScreen): Promise<void> {
-  if (!can(user, `${screen}.ver`)) throw new PermissionError(OUT_OF_SCOPE_MESSAGE, `${screen}.ver`);
-  const visible = await filterContractsByScope(contracts, await resolveDataScope(user, screen));
-  if (visible.length !== contracts.length) throw new PermissionError(OUT_OF_SCOPE_MESSAGE, `${screen}.ver`);
-}
-
 export async function previewBulkGeneration(user: CurrentUser, contractIds: string[]): Promise<BulkGenerationItem[]> {
   const contracts = await getManyByIds<Contract>(COLLECTIONS.contracts, contractIds);
-  await assertAllInScope(user, [...contracts.values()], "financeiro.contratos");
+  await assertContractsAccess(user, [...contracts.values()], "financeiro.contratos");
   const [clients, billings] = await Promise.all([
     getManyByIds<Client>(COLLECTIONS.clients, [...contracts.values()].map((c) => c.clientId)),
     Promise.all(contractIds.map((id) => list<Billing>(COLLECTIONS.billing, { where: [["contractId", "==", id]] }))),
@@ -96,7 +87,7 @@ export async function previewBulkEmission(user: CurrentUser, billingIds: string[
     getManyByIds<Contract>(COLLECTIONS.contracts, found.map((b) => b.contractId)),
     getManyByIds<Client>(COLLECTIONS.clients, found.map((b) => b.clientId)),
   ]);
-  await assertAllInScope(user, [...contracts.values()], "financeiro.cobrancas");
+  await assertContractsAccess(user, [...contracts.values()], "financeiro.cobrancas");
 
   const notReady = billingProviderConnected() ? await providerBlocker(now) : "Nenhum banco conectado para emitir boletos";
   const checkable = found.flatMap((billing) => {

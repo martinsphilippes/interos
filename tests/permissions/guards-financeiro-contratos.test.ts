@@ -127,9 +127,9 @@ describe("capacidades padrão ≡ comportamento anterior", () => {
       const { view, signatureView, amendmentsView, readjustView, pendenciesView, documentsView, historyView, releaseWithPendency, ...contractOps } = caps.contracts;
       const { view: billingView, boletoView, ...billingOps } = caps.billings;
       for (const [k, v] of Object.entries({ ...contractOps, ...billingOps })) {
-        // bankEmit (emitir no banco, 2b-2c-1) e bankCheck (conferir pagamento, 2b-2c-2b) são ações novas e dependem do
-        // provedor: testes próprios abaixo.
-        if (k !== "bankEmit" && k !== "bankCheck") expect(v, `${label(u)} ${k}`).toBe(operates(u));
+        // bankEmit (emitir no banco, 2b-2c-1), bankCheck (conferir pagamento, 2b-2c-2b) e boletoSendBulk (enviar os
+        // boletos em lote) são ações novas e dependem do provedor: testes próprios abaixo.
+        if (k !== "bankEmit" && k !== "bankCheck" && k !== "boletoSendBulk") expect(v, `${label(u)} ${k}`).toBe(operates(u));
       }
       // Liberar com pendência: antes, isManager (com o botão só para quem opera).
       expect(releaseWithPendency, label(u)).toBe(operates(u) && isManager(u));
@@ -146,6 +146,21 @@ describe("capacidades padrão ≡ comportamento anterior", () => {
           const caps = access.financeCapabilities(asCurrentUser(u));
           expect(caps.billings.bankEmit, `${label(u)} conectado=${connected}`).toBe(connected && operates(u));
           expect(caps.billings.bankEmit, label(u)).toBe(connected && caps.billings.boletoCreate);
+        }
+      }
+    } finally {
+      provider.connected = false;
+    }
+  });
+
+  it("enviar os boletos em lote: só com o provedor de cobrança conectado; aí, por padrão, quem opera (como enviar um)", () => {
+    try {
+      for (const connected of [false, true]) {
+        provider.connected = connected;
+        for (const u of ALL_USERS) {
+          const caps = access.financeCapabilities(asCurrentUser(u));
+          expect(caps.billings.boletoSendBulk, `${label(u)} conectado=${connected}`).toBe(connected && operates(u));
+          expect(caps.billings.boletoSendBulk, label(u)).toBe(connected && caps.billings.boletoSend);
         }
       }
     } finally {

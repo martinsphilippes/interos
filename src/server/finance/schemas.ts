@@ -118,6 +118,20 @@ const bulkIds = (what: string) =>
     .transform((ids) => Array.from(new Set(ids)));
 export const bulkContractsSchema = z.object({ contractIds: bulkIds("Contrato") });
 export const bulkBillingsSchema = z.object({ billingIds: bulkIds("Cobrança") });
+/** Envio dos boletos pelo WhatsApp: cabe a base inteira (quem envia é a fila, no servidor). */
+const boletoSendIds = z
+  .array(id("Cobrança"))
+  .min(1, "Marque ao menos um boleto")
+  .max(5000, "Muitos boletos de uma vez: divida em partes")
+  .transform((ids) => Array.from(new Set(ids)));
+export const queueBoletoSendsSchema = z.object({ billingIds: boletoSendIds });
+/** Sem ids: a fila inteira. */
+export const returnBoletoSendsSchema = z.object({ billingIds: boletoSendIds.optional() });
+export const boletoQueuePausedSchema = z.object({ paused: z.boolean() });
+/** Um passo da via do computador (ver `stepDeviceSends`). */
+const deviceStepIds = z.array(id("Cobrança")).max(50).optional();
+export const deviceSendStepSchema = z.object({ sent: deviceStepIds, opened: deviceStepIds, later: deviceStepIds, wrong: deviceStepIds, release: deviceStepIds, prepare: z.array(id("Cobrança")).max(10).optional() });
+export const boletoTestSchema = z.object({ phone: z.string().trim().min(1, "Digite o celular com DDD").max(30, "Celular inválido") });
 /** «Gerar cobranças»: `batch` = item de um lote (a tela atualiza uma vez só, no fim). */
 export const generateBillingsSchema = z.object({ contractId: id("Contrato"), batch: z.boolean().optional() });
 

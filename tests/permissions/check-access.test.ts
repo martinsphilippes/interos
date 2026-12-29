@@ -277,8 +277,8 @@ describe("repositório real", () => {
   // por link); + 2 páginas e 1 função no app do cliente (as contas com o escritório).
   // Assistente de IA: + 1 página, 3 actions (nome e compartilhar, excluir, avaliar) e 1 handler de API (a pergunta) no portal.
   // Dados sugeridos no contrato: + 1 action em Contratos (consultar CNPJ/CEP na BrasilAPI para o faturamento).
-  it("inventário: 151 páginas (16 isentas; 24 do Portal do Contador; 14 do app do cliente), 498 funções 'use server' (8 isentas; 67 do portal; 14 do app), 60 handlers de API (25 isentos) e 8 rotas do app", () => {
-    expect(report.totals).toMatchObject({ pages: 151, pagesExempt: 16, serverFunctions: 498, serverFunctionsExempt: 8, apiHandlers: 60, apiExempt: 25, portalPages: 24, portalServerFunctions: 67, portalApiHandlers: 9, clientPages: 14, clientServerFunctions: 14, clientHandlers: 8 });
+  it("inventário: 152 páginas (16 isentas; 24 do Portal do Contador; 14 do app do cliente), 505 funções 'use server' (8 isentas; 67 do portal; 14 do app), 60 handlers de API (25 isentos) e 8 rotas do app", () => {
+    expect(report.totals).toMatchObject({ pages: 152, pagesExempt: 16, serverFunctions: 505, serverFunctionsExempt: 8, apiHandlers: 60, apiExempt: 25, portalPages: 24, portalServerFunctions: 67, portalApiHandlers: 9, clientPages: 14, clientServerFunctions: 14, clientHandlers: 8 });
   });
 
   it("categorias estruturais zeradas: toda página/função/rota tem dono, toda chave existe, todo guard aponta para função, nenhum público trocado", () => {

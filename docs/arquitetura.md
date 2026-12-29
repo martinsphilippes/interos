@@ -288,6 +288,27 @@ export async function createTask(input: unknown): Promise<ActionResult<{ id: str
   beneficiário vêm dos dados do contrato de cobrança (`collection.beneficiaryName/beneficiaryAddress`). O mesmo PDF
   sai para o cliente pelo Portal do Cliente (2b-2d-2a, `portalBoletoPdf`; ver "Portal do Cliente") e nas mensagens de
   cobrança: o link `{linkBoleto}` e o anexo do e-mail (2b-2d-2b; ver "Canais").
+- **Enviar boletos em lote (`/financeiro/cobrancas/enviar`, chave `financeiro.cobrancas.boleto.enviar-em-lote`; regras
+  puras em `src/domain/boleto-send.ts`, motor em `src/server/finance/boleto-send.ts`)**: duas vias sobre a mesma lista de
+  boletos em aberto emitidos pelo INTEROS. A situação fica na cobrança (`Billing.boletoSend`: via, status, tentativa,
+  celular, quem mandou e `ref`, o nosso número: boleto trocado pode ir de novo) e só muda em transação, então as vias
+  andam juntas sem repetir cliente. Antes de qualquer mensagem, `boletoSendBlock` + a conferência do PDF
+  (`boletoPrintModel`): paga, cancelada, vencida, sem celular, sem consentimento ou boleto que não confere ficam em «Não dá
+  para enviar», com o motivo. Quem recebe é o cliente (`src/domain/billing-recipient.ts`): contato «Contador» nunca entra.
+  - *Pela Meta*: `queueBoletoSends` põe na fila; `runBoletoQueue` roda depois da resposta (200 s) e na varredura da
+    Central a cada 5 minutos (100 s), das 8h às 20h, 4 por vez, uma rodada só (`lease` no setting `envio_boletos`). Cada
+    boleto é reservado antes de ir, e a comunicação nasce com o id reservado: rodada interrompida não repete. Limite diário
+    da conta lido da Meta (250 números novos em 24 h até saber), com folga de 4%. A recusa diz o que fazer
+    (`refusalKind`): da conta para a fila, devolve a mensagem e avisa; de ritmo ou de rede antes de a mensagem ir, espera a
+    próxima rodada; do cliente vira falha. Sem resposta depois de mandar, a falha é marcada como incerta. Cinco falhas
+    seguidas param a fila. Os avisos da Meta (entregue, lida, recusada) chegam por `syncBoletoSends`.
+  - *Pelo WhatsApp do computador*: `stepDeviceSends` separa as próximas conversas (texto pronto e link do PDF no portal) e
+    guarda o que a pessoa fez. O navegador só abre outro programa depois de um clique, então é um clique por conversa; o
+    envio é da pessoa e o INTEROS nunca aperta enviar (os termos do WhatsApp proíbem automatizar). A lógica da tela está em
+    `src/components/finance/device-run.ts`: prepara três à frente, e o que não chegou ao servidor fica no navegador
+    (`outbox`) para não haver envio em dobro. O link separado e não enviado é revogado.
+  - Os modelos da Meta (`boleto_pdf_botao_vN`, com o botão que copia o código, e `boleto_pdf_codigo_vN`, com o código no
+    texto) são criados pela tela; recusado, sai uma versão nova, porque a Meta não deixa reaproveitar o nome.
 - **Baixa (D21)**: `registerPayment` é o caminho ÚNICO e é transacional (status conferido dentro da transação:
   duas baixas concorrentes → só uma). Entrada ganha `source` (manual | provedor | conciliacao), `externalPaymentId`,
   `providerEventId`, `provider`. Deduplicação de evento externo na coleção `payment_events` (id `<provedor>_<eventId>`,
@@ -1694,7 +1715,7 @@ pelo motor único (`entityType: "conversa"`), as permissões pelo catálogo (`sr
   respostas rápidas (`{contato}`, `{operador}`…) e régua (`{valor}`, `{linkBoleto}`…). Variável sem valor bloqueia o
   envio — nunca sai «{contato}» para o cliente.
 - **Modelos do WhatsApp** (`message_templates`, `templates.ts`): id `tpl_<nome>_<idioma>`; sincronizados com a Meta
-  (Graph v21, `WHATSAPP_BUSINESS_ACCOUNT_ID`) a cada hora pelo agendador ou no botão; sem a conta configurada, ficam
+  (Graph, `WHATSAPP_BUSINESS_ACCOUNT_ID`) a cada hora pelo agendador ou no botão; sem a conta configurada, ficam
   como rascunho. Contexto `conversa` (Central) ou `cobranca` (régua: cada etapa de WhatsApp pode apontar um modelo;
   sem valor para alguma variável, a régua cai no texto livre).
 - **Respostas rápidas** (`quick_replies`, `quick-replies.ts`): «/atalho» no campo de mensagem; da empresa ou de uma

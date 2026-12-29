@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { after } from "next/server";
-import { AlertTriangle, CheckCircle2, Clock, Receipt } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Clock, MessageCircle, Receipt } from "lucide-react";
 import { requireScreen } from "@/server/auth/session";
 import { resolveDataScope } from "@/server/auth/scope";
 import { runDueSweeps } from "@/server/automations/lazy";
@@ -11,6 +12,7 @@ import { financeCapabilities } from "@/server/finance/access";
 import { stripBoleto } from "@/server/finance/redact";
 import { formatNumber } from "@/lib/format";
 import { PageContainer } from "@/components/layout/page-container";
+import { buttonVariants } from "@/components/ui/button-variants";
 import { Card } from "@/components/ui/card";
 import { KpiStrip } from "@/components/ui/kpi-strip";
 import { PageHeader } from "@/components/ui/page-header";
@@ -55,7 +57,18 @@ export default async function BillingsPage({ searchParams }: { searchParams: Sea
   return (
     <FinanceAccessProvider value={caps}>
       <PageContainer>
-        <PageHeader title="Cobranças" description={`${formatNumber(totals.count)} cobrança(s) no filtro · vencidas são marcadas automaticamente`} breadcrumbs={[{ label: "Financeiro", href: "/financeiro" }, { label: "Cobranças" }]} />
+        <PageHeader
+          title="Cobranças"
+          description={`${formatNumber(totals.count)} cobrança(s) no filtro · vencidas são marcadas automaticamente`}
+          breadcrumbs={[{ label: "Financeiro", href: "/financeiro" }, { label: "Cobranças" }]}
+          actions={
+            caps.billings.boletoSendBulk ? (
+              <Link href="/financeiro/cobrancas/enviar" className={buttonVariants({ variant: "outline", className: "h-11 md:h-9 pointer-coarse:h-11" })}>
+                <MessageCircle /> Enviar boletos
+              </Link>
+            ) : undefined
+          }
+        />
 
         <KpiStrip columns={4}>
           <StatCard label="Total (sem canceladas)" value={money(totals.amount, hidden)} icon={<Receipt />} compact />

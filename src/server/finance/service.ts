@@ -74,6 +74,7 @@ import { billingProviderConnected, getBillingProvider } from "@/server/integrati
 import { initialChargeStatus, notifyFinance } from "./bank-emission";
 import { claimIsFresh, EMISSION_IN_PROGRESS } from "@/domain/billing-emission";
 import { telHref, whatsappHref } from "@/components/clients/contact-links";
+import { markBoletoSent } from "./boleto-send";
 import { billingEmailSubject, billingLabel, billingTemplateValues, boletoLines, boletoLinkLine, defaultBillingMessage, generatedBoletoRef, hasBoletoData, loadBillingMessageContext } from "./billing-message";
 import { fillTemplate, placeholderCount, templateParams } from "@/domain/message-variables";
 import { fillBoletoLink, fillPortalLink, portalBoletoUrl, templateUsesBoletoLink, templateUsesPortalLink } from "@/domain/portal";
@@ -2287,6 +2288,12 @@ export async function sendBillingMessage(
       department: "financeiro",
       payload: { billingId: billing.id, contractId: contract.id, to, channel, communicationId: sent.communication.id, manual, delivered, delivery: sent.delivery, includeBoleto, secondCopy: Boolean(input.secondCopy), optedOut: sent.optedOut, templateKey: options.templateKey ?? "cobranca", marco: options.originLabel ?? null, ...(portal ? { portalLinkId: portal.linkId } : {}), ...(attached ? { attachments: [attached] } : {}) },
     });
+  }
+  // O boleto foi mesmo na mensagem do WhatsApp (link do PDF ou linha digitável): o envio em lote não manda de novo.
+  const whatsapp = results.find((r) => r.channel === "whatsapp" && r.created && (r.delivered || r.manual));
+  const whatsappText = template?.text ?? body;
+  if (whatsapp && boletoRef && [boletoUrl, billing.boleto?.linhaDigitavel].some((part) => part && whatsappText.includes(part))) {
+    await markBoletoSent(billing, { via: whatsapp.manual ? "aparelho" : "meta", to: whatsapp.to, communicationId: whatsapp.communicationId, actor });
   }
   if (portal) {
     const reached = results.filter((r) => r.created && (r.delivery === "enviada" || r.delivery === "manual"));

@@ -1,0 +1,163 @@
+"use client";
+
+import * as React from "react";
+import { ExternalLink, MessageCircle, Square } from "lucide-react";
+import type { BoletoSendRow } from "@/server/finance/boleto-send";
+import { deviceSendLinks } from "@/domain/boleto-send";
+import { formatCurrency, formatDate, formatNumber } from "@/lib/format";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Progress } from "@/components/ui/progress";
+import { SegmentedControl } from "@/components/ui/segmented-control";
+import { Notice, openConversation, SampleDialog, type DeviceTarget } from "./boleto-send-parts";
+import type { DeviceOutcome, DeviceRun, DeviceRunState } from "./device-run";
+
+const TARGETS: { value: DeviceTarget; label: string }[] = [
+  { value: "app", label: "Aplicativo do WhatsApp" },
+  { value: "web", label: "WhatsApp Web" },
+];
+
+/** Via 2: abre cada conversa no WhatsApp do computador com a mensagem escrita; quem envia é a pessoa. */
+export function DeviceSendCard({
+  run,
+  state,
+  chosen,
+  sample,
+  target,
+  onTarget,
+}: {
+  run: DeviceRun;
+  state: DeviceRunState;
+  /** Os que a pessoa deixou marcados para enviar. */
+  chosen: BoletoSendRow[];
+  sample?: string;
+  target: DeviceTarget;
+  onTarget: (target: DeviceTarget) => void;
+}) {
+  const [testing, setTesting] = React.useState(false);
+  return (
+    <Card className="flex flex-col">
+      <CardHeader>
+        <CardTitle>Pelo WhatsApp do computador</CardTitle>
+        <CardDescription>O INTEROS abre a conversa de cada cliente com a mensagem escrita. Você só aperta enviar.</CardDescription>
+      </CardHeader>
+      <CardContent className="flex flex-1 flex-col gap-3 pt-0">
+        {state.active ? (
+          <RunningPanel run={run} state={state} target={target} />
+        ) : (
+          <>
+            {state.error ? <Notice tone="danger">{state.error}</Notice> : null}
+            {state.total > 0 ? <RunSummary state={state} onClose={run.close} /> : null}
+            <SegmentedControl aria-label="Onde o WhatsApp está aberto" options={TARGETS} value={target} onChange={onTarget} className="self-start" />
+            <p className="text-sm text-muted">
+              {target === "app"
+                ? "Na primeira conversa, o navegador pergunta se pode abrir o WhatsApp: marque «Sempre permitir»."
+                : "Cada conversa abre numa aba nova e demora um pouco mais. Se tiver o aplicativo instalado, ele é mais rápido."}{" "}
+              Envie em partes ao longo do dia: muita mensagem igual em pouco tempo pode fazer o WhatsApp bloquear o seu número.
+            </p>
+            <div className="mt-auto flex flex-wrap gap-2 max-sm:*:flex-1">
+              <Button className="h-11 md:h-9" disabled={chosen.length === 0 || !sample} onClick={() => run.start(chosen.map((r) => r.id))}>
+                <MessageCircle /> Começar: {formatNumber(chosen.length)} conversa{chosen.length === 1 ? "" : "s"}
+              </Button>
+              {sample ? (
+                <Button variant="ghost" className="h-11 md:h-9" aria-label="Fazer um teste pelo WhatsApp do computador" onClick={() => setTesting(true)}>
+                  Fazer um teste
+                </Button>
+              ) : null}
+            </div>
+          </>
+        )}
+      </CardContent>
+      {testing && sample ? (
+        <SampleDialog
+          title="Mensagem pelo computador"
+          text={sample}
+          note="No envio de verdade vai também o link do boleto em PDF."
+          test={{ label: "Abrir no WhatsApp", onTest: (phone) => openConversation(deviceSendLinks(phone, sample), target) }}
+          onClose={() => setTesting(false)}
+        />
+      ) : null}
+    </Card>
+  );
+}
+
+const count = (n: number, one: string, many: string) => (n > 0 ? `${formatNumber(n)} ${n === 1 ? one : many}` : null);
+
+const results = (s: DeviceRunState) =>
+  [count(s.sent, "enviada", "enviadas"), count(s.later, "não enviada", "não enviadas"), count(s.wrong, "com número errado", "com número errado"), count(s.refused.length, "ficou de fora", "ficaram de fora")].filter(Boolean).join(" · ");
+
+function RunSummary({ state, onClose }: { state: DeviceRunState; onClose: () => void }) {
+  return (
+    <Notice className="flex flex-wrap items-center justify-between gap-2">
+      <span>
+        <span className="font-medium">Rodada encerrada.</span> {results(state) || "Nenhuma conversa foi enviada"}
+        {state.refused[0] ? <span className="block text-xs text-muted">De fora: {state.refused[0].text}</span> : null}
+      </span>
+      <Button variant="outline" size="sm" className="h-11 md:h-8" onClick={onClose}>
+        Fechar
+      </Button>
+    </Notice>
+  );
+}
+
+/**
+ * A conversa aberta e o botão que confirma e já abre a próxima. O foco fica nele: no computador, a sequência é Enter
+ * (envia no WhatsApp), Alt+Tab e Enter (confirma e abre a próxima). Por isso ele nunca fica desabilitado: um botão
+ * desabilitado perde o foco.
+ */
+function RunningPanel({ run, state, target }: { run: DeviceRun; state: DeviceRunState; target: DeviceTarget }) {
+  const main = React.useRef<HTMLButtonElement>(null);
+  React.useEffect(() => main.current?.focus(), []);
+  const { current, next } = state;
+  const shown = current ?? next;
+  const done = state.sent + state.later + state.wrong + state.refused.length;
+  const answer = (outcome: DeviceOutcome) => {
+    run.settle(outcome);
+    main.current?.focus();
+  };
+  const label = current ? (next ? "Enviei, abrir a próxima" : state.left > 0 ? "Enviei" : "Enviei, terminar") : next ? "Abrir a conversa" : "Preparando a próxima…";
+  return (
+    <>
+      <div className="flex flex-col gap-1.5">
+        <p className="text-sm">
+          <span className="font-medium tabular-nums">
+            {formatNumber(Math.min(done + 1, state.total))} de {formatNumber(state.total)}
+          </span>
+          {results(state) ? <span className="text-muted"> · {results(state)}</span> : null}
+        </p>
+        <Progress value={(100 * done) / Math.max(1, state.total)} size="sm" aria-label="Conversas desta rodada" />
+      </div>
+      {state.error ? <Notice tone="warning">{state.error}</Notice> : null}
+      <div className="min-h-[5.5rem] rounded-lg border border-border bg-surface-muted px-3.5 py-3" aria-live="polite">
+        <p className="text-xs text-muted">{current ? "Aberta no WhatsApp: confira o nome e aperte enviar" : next ? "Próxima" : "Um instante"}</p>
+        {shown ? (
+          <>
+            <p className="mt-0.5 truncate font-semibold">{shown.client}</p>
+            <p className="text-sm text-muted">{[shown.contact, shown.phone, formatCurrency(shown.amount), `vence ${formatDate(shown.dueDate)}`].filter(Boolean).join(" · ")}</p>
+          </>
+        ) : null}
+      </div>
+      <Button ref={main} size="lg" className="w-full" onClick={run.advance} aria-disabled={!shown}>
+        {current ? null : <MessageCircle />} {label}
+      </Button>
+      <div className="flex flex-wrap items-center gap-2 max-sm:*:flex-1">
+        {current ? (
+          <>
+            <Button variant="outline" size="sm" className="h-11 md:h-8" onClick={() => answer("later")}>
+              Não enviei
+            </Button>
+            <Button variant="outline" size="sm" className="h-11 md:h-8" onClick={() => answer("wrong")}>
+              Número errado
+            </Button>
+            <Button variant="ghost" size="sm" className="h-11 md:h-8" onClick={run.reopen}>
+              <ExternalLink /> {target === "web" ? "Abrir de novo a aba" : "Abrir de novo"}
+            </Button>
+          </>
+        ) : null}
+        <Button variant="ghost" size="sm" className="ml-auto h-11 md:h-8" onClick={run.stop}>
+          <Square /> Parar
+        </Button>
+      </div>
+    </>
+  );
+}
