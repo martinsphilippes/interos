@@ -1295,6 +1295,21 @@ que segue abaixo); cada submódulo entra num PR próprio, na ordem de D13.
   `after` segura a função até gravar, mesmo com a tela fechada. O texto da resposta vira árvore em `src/lib/markdown.ts`, sem
   HTML e com o trabalho limitado, e é desenhado por `components/ui/markdown.tsx`, o mesmo da base de conhecimento. Varredura
   diária `assistente_escritorios`.
+- **XMLInter** (`/portal-contador/xml`, tela `contador.xml`, submódulo `xml`, desligado por padrão, sobre Meus clientes;
+  `05-modulos-de-trabalho.md`, 8.8): as notas em `partner_xmls` (id `<escritório>__<chave>`), o XML comprimido em
+  `partner_xml_files`, o mês de cada cliente já somado em `partner_xml_months`, os números de cada série em
+  `partner_xml_series`, importações e exportações em `partner_xml_moves` e o uso do escritório em `partner_xml_boxes`, que é
+  **a trava de toda mudança**: `inBook` a pega primeiro, e o resto da transação lê sem travar. As telas leem os cartões do mês
+  e as séries, nunca somam as notas. Regras puras em `src/domain/partners`: `fiscal-xml.ts` (o leitor, que só roda no
+  servidor), `fiscal-keys.ts` (tipos e chaves de acesso, que a tela também usa), `office-xml.ts` (de quem é a nota, `mergeXmls`
+  e o que cada mudança faz nos cartões), `xml-series.ts` (o que falta), `xml-export.ts` (pastas e planilha), `xml-texts.ts` e
+  `xml-views.ts`. No navegador, `components/portal-contador/xml-send.ts` abre os .zip (`src/lib/zip-read.ts`, sem biblioteca) e
+  manda só os XML, em lotes: até 200 arquivos, 3,5 MB comprimidos e 16 MB abertos, três ao mesmo tempo. Reenviar um lote não
+  duplica: cada nota tem um id só, e o lote já recebido é reconhecido pelo número. O servidor não confia no que o navegador
+  leu: abre com limite de tamanho (`xml-read.ts`), sem DTD nem entidades externas, e grava em blocos de 300
+  (`src/server/partners/xml.ts`). O que pode demorar (desfazer, ligar notas ao cliente novo, excluir por CNPJ) devolve `done`, e
+  a tela repete (`inTurns`). O .zip da exportação é montado enquanto desce (`xml-content.ts`), e só depois de entregue inteiro
+  o mês conta como exportado. Cadastrar cliente em qualquer tela liga as notas dele (`client-sync.ts`).
 - **Carteira e regra 3**: `partner_client_links` com categorias autorizadas (quem autorizou e quando); só vínculo ATIVO
   e com a categoria vale no portal (`linkedClientIds`, `clientLinkFor`, `linkedClientSummaries` em `scope.ts`, que
   devolvem só nome e documento do cliente). Criar, mudar categorias (categoria nova exige quem autorizou), suspender,
@@ -1330,7 +1345,8 @@ que segue abaixo); cada submódulo entra num PR próprio, na ordem de D13.
   dois escritórios, outra só convidada) e carteiras com vínculo ativo, suspenso e encerrado, sem login no Supabase Auth.
   `scripts/seed/office-finance.ts` põe o Financeiro do escritório Alfa em uso (honorários, contas, chave Pix inventada, um
   cliente em atraso e um pagamento avisado). `scripts/seed/office-assistant.ts` traz conversas prontas do Assistente de IA,
-  sem chamar a IA.
+  sem chamar a IA. `scripts/seed/office-xml.ts` traz as notas de dois meses do XMLInter, um cliente em cada situação, pelas
+  mesmas regras da importação (`xml-book.ts`); os XML inventados vêm de `fiscal-samples.ts`, que os testes também usam.
   Fora de produção, os cards "Portal do Contador" do acesso rápido entram como essas pessoas (`demoPartnerSignInAction`,
   cookie `demo`); em produção nem aparecem, e o cookie `demo` de parceiro nunca vale.
 - **Testes**: `tests/portal-contador/` — isolamento derivado do catálogo (regras 1, 4 e 5, integridade, destinos por
