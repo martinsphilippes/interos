@@ -1,15 +1,18 @@
 import "server-only";
 /**
- * Arquivo .zip gerado enquanto é baixado, sem compressão (PDF e imagem já são comprimidos): a memória usada é a de uma
- * parte por vez, e o tamanho total é conhecido antes de começar (o navegador mostra o progresso).
+ * Arquivo .zip gerado enquanto é baixado: a memória usada é a de uma parte por vez, e o tamanho total é conhecido antes de
+ * começar (o navegador mostra o progresso). Nada é comprimido aqui: PDF e imagem já são, e o XML é guardado comprimido.
  *
- * Formato ZIP básico (APPNOTE 6.3.x da PKWARE), com nomes em UTF-8. Sem ZIP64: até 4 GB e 65 mil arquivos, muito acima
- * do que o DriveInter deixa baixar de uma vez.
+ * Formato ZIP básico (APPNOTE 6.3.x da PKWARE), com nomes em UTF-8. Sem ZIP64: até 4 GB e 65 mil arquivos, acima do que o
+ * DriveInter e o XMLInter deixam baixar de uma vez.
  */
 export interface ZipEntry {
   /** Caminho dentro do .zip, com "/" entre as pastas. */
   path: string;
+  /** Tamanho aberto. */
   size: number;
+  /** Tamanho comprimido, quando `content` já entrega assim (deflate cru). */
+  deflated?: number;
   crc32: number;
   modifiedAt: string;
   content: () => AsyncIterable<Uint8Array>;
@@ -24,7 +27,10 @@ const UTF8_FLAG = 0x0800;
 
 const encoder = new TextEncoder();
 
-export const zipSize = (entries: readonly Pick<ZipEntry, "path" | "size">[]): number => entries.reduce((sum, e) => sum + LOCAL_HEADER + CENTRAL_HEADER + 2 * encoder.encode(e.path).length + e.size, END_RECORD);
+const storedSize = (entry: Pick<ZipEntry, "size" | "deflated">): number => entry.deflated ?? entry.size;
+
+export const zipSize = (entries: readonly Pick<ZipEntry, "path" | "size" | "deflated">[]): number =>
+  entries.reduce((sum, e) => sum + LOCAL_HEADER + CENTRAL_HEADER + 2 * encoder.encode(e.path).length + storedSize(e), END_RECORD);
 
 /** Data e hora do formato MS-DOS, no horário de Brasília (o .zip não guarda fuso). */
 function dosDateTime(iso: string): { date: number; time: number } {
@@ -39,11 +45,11 @@ function commonFields(entry: ZipEntry, nameLength: number): Buffer {
   const b = Buffer.alloc(26);
   b.writeUInt16LE(VERSION, 0);
   b.writeUInt16LE(UTF8_FLAG, 2);
-  b.writeUInt16LE(0, 4); // sem compressão
+  b.writeUInt16LE(entry.deflated === undefined ? 0 : 8, 4);
   b.writeUInt16LE(time, 6);
   b.writeUInt16LE(date, 8);
   b.writeUInt32LE(entry.crc32 >>> 0, 10);
-  b.writeUInt32LE(entry.size, 14);
+  b.writeUInt32LE(storedSize(entry), 14);
   b.writeUInt32LE(entry.size, 18);
   b.writeUInt16LE(nameLength, 22);
   return b;
@@ -66,14 +72,14 @@ export async function* zipChunks(entries: readonly ZipEntry[]): AsyncGenerator<U
     tail.writeUInt32LE(offset, 10);
     // O índice repete os campos até o tamanho do nome e do extra; depois vêm comentário, disco, atributos e a posição.
     index.push(Buffer.concat([head, common, tail, name]));
-    offset += LOCAL_HEADER + name.length + entry.size;
+    offset += LOCAL_HEADER + name.length + storedSize(entry);
 
     let sent = 0;
     for await (const chunk of entry.content()) {
       sent += chunk.byteLength;
       yield chunk;
     }
-    if (sent !== entry.size) throw new Error(`"${entry.path}" mudou de tamanho durante o download`);
+    if (sent !== storedSize(entry)) throw new Error(`"${entry.path}" mudou de tamanho durante o download`);
   }
   const central = Buffer.concat(index);
   const end = Buffer.alloc(END_RECORD);

@@ -14,9 +14,9 @@ import {
   seriesOf,
   type IncomingXml,
   type XmlChange,
+  type XmlMerge,
   type XmlMonth,
   type XmlNote,
-  type XmlTally,
 } from "../../src/domain/partners/office-xml";
 import type { XmlSeries } from "../../src/domain/partners/xml-series";
 
@@ -42,12 +42,11 @@ export class MemoryXmlBook {
     public clients: { id: string; document: string }[],
   ) {}
 
-  import(sources: readonly string[], importId: string, now: string): XmlTally {
-    const incoming = sources.flatMap(incomingXml);
-    const { changes, files, tally } = mergeXmls(incoming, this.notes, clientDirectory(this.clients), { officeId: this.officeId, importId, now });
-    for (const file of files) this.files.set(file.id, file);
-    this.apply(changes, now);
-    return tally;
+  import(sources: readonly string[], importId: string, now: string): XmlMerge {
+    const merge = mergeXmls(sources.flatMap(incomingXml), this.notes, clientDirectory(this.clients), { officeId: this.officeId, importId, now });
+    for (const file of merge.files) this.files.set(file.id, file);
+    this.apply(merge.changes, now);
+    return merge;
   }
 
   apply(changes: readonly XmlChange[], now: string): void {

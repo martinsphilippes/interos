@@ -7,6 +7,7 @@ import {
   dayOf,
   decodeXml,
   keyInfo,
+  keysIn,
   readFiscalXml,
   readXmlDetails,
   type XmlEventDoc,
@@ -348,6 +349,15 @@ describe("chaves e valores", () => {
     expect(keyInfo(key.slice(0, 43) + ((Number(key[43]) + 1) % 10))).toBeNull();
     expect(keyInfo("123")).toBeNull();
     expect(keyInfo(accessKey({ ...SALE, model: 58 }))).toBeNull();
+  });
+
+  it("acha as chaves num texto colado, em qualquer jeito de escrever", () => {
+    const [a, b, c, d] = [1, 2, 3, 4].map((number) => accessKey({ ...SALE, number }));
+    const service = serviceKey({ issuer: CLINIC, number: 45, on: "2026-11-02" });
+    const masked = `${d.slice(0, 2)}-${d.slice(2, 6)}-${d.slice(6, 8)}.${d.slice(8, 11)}.${d.slice(11, 14)}/${d.slice(14, 18)}-${d.slice(18, 20)}-${d.slice(20)}`;
+    const text = `Nota\tChave\r\n1\t${a}\r\nNFe${b};120,00\nNOTA 3526 ${c.replace(/(\d{4})/g, "$1 ")}fim ${masked}\n"${service}" ${a}\n${a.slice(0, 43)}\n12345678901234567890123456789012345678901234`;
+    expect(keysIn(text).map((k) => k.key)).toEqual([a, b, c, d, service]);
+    expect(keysIn("")).toEqual([]);
   });
 
   it("lê valores e datas nos dois jeitos de escrever", () => {

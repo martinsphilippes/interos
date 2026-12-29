@@ -50,7 +50,7 @@ const noteOf = (b: MemoryXmlBook, sample: SampleNote) => b.notes.get(xmlNoteId(O
 describe("importar", () => {
   it("guarda a nota uma vez e soma nos dois clientes, cada um do seu lado", () => {
     const b = book(MARKET, CLINIC);
-    expect(b.import([nfeXml(sale(1)), nfeXml(sale(2, { total: 50.5 }))], "a", at(1))).toEqual({ read: 2, added: 2, completed: 0, repeated: 0, events: 0, voids: 0, orphans: 0 });
+    expect(b.import([nfeXml(sale(1)), nfeXml(sale(2, { total: 50.5 }))], "a", at(1)).tally).toEqual({ read: 2, added: 2, completed: 0, repeated: 0, events: 0, voids: 0, orphans: 0 });
     expect(b.notes.size).toBe(2);
     expect(sideSum(card(b, MARKET, "2026-11"), "saida")).toEqual({ n: 2, v: 15050 });
     expect(sideSum(card(b, CLINIC, "2026-11"), "entrada")).toEqual({ n: 2, v: 15050 });
@@ -63,7 +63,7 @@ describe("importar", () => {
     const files = [nfeXml(sale(1)), nfeXml(sale(2))];
     b.import(files, "a", at(1));
     const before = structuredClone(card(b, MARKET, "2026-11"));
-    expect(b.import([...files, files[0]], "b", at(2))).toMatchObject({ read: 3, added: 0, repeated: 3 });
+    expect(b.import([...files, files[0]], "b", at(2)).tally).toMatchObject({ read: 3, added: 0, repeated: 3 });
     expect(card(b, MARKET, "2026-11")).toEqual(before);
     expect(noteOf(b, sale(1))).toMatchObject({ imports: ["a", "b"], touchedAt: at(1) });
   });
@@ -73,10 +73,10 @@ describe("importar", () => {
     b.import([nfeXml(sale(1, { answer: null }))], "a", at(1));
     expect(pendingOf(card(b, MARKET, "2026-11"))).toEqual({ numbers: 0, unauthorized: 1, missingXml: 0, divergent: 0 });
     expect(sideSum(card(b, MARKET, "2026-11"), "saida").n).toBe(0);
-    expect(b.import([nfeXml(sale(1))], "b", at(2))).toMatchObject({ added: 0, completed: 1 });
+    expect(b.import([nfeXml(sale(1))], "b", at(2)).tally).toMatchObject({ added: 0, completed: 1 });
     expect(noteOf(b, sale(1))).toMatchObject({ state: "autorizada", createdAt: at(1), touchedAt: at(2) });
     expect(card(b, MARKET, "2026-11")!.totals).toEqual({ "saida.nfe.autorizada": { n: 1, v: 10000 } });
-    expect(b.import([nfeXml(sale(1, { answer: null }))], "c", at(3))).toMatchObject({ completed: 0, repeated: 1 });
+    expect(b.import([nfeXml(sale(1, { answer: null }))], "c", at(3)).tally).toMatchObject({ completed: 0, repeated: 1 });
     expect(noteOf(b, sale(1))!.state).toBe("autorizada");
   });
 
@@ -94,7 +94,7 @@ describe("importar", () => {
     const cancel = eventXml({ key: accessKey(sale(1)), author: MARKET, on: "2026-11-13" });
     const after = book(MARKET);
     after.import([nfeXml(sale(1))], "a", at(1));
-    expect(after.import([cancel], "b", at(2))).toMatchObject({ read: 1, events: 1, added: 0 });
+    expect(after.import([cancel], "b", at(2)).tally).toMatchObject({ read: 1, events: 1, added: 0 });
     const before = book(MARKET);
     before.import([cancel], "a", at(1));
     expect(noteOf(before, sale(1))).toMatchObject({ state: "cancelada", month: "2026-11", number: 1, issuer: { doc: MARKET.doc } });
@@ -113,7 +113,7 @@ describe("importar", () => {
     b.import([letter], "a", at(1));
     expect(noteOf(b, sale(7))).toMatchObject({ state: "sem-xml", pending: true });
     expect(pendingOf(card(b, MARKET, "2026-11")).missingXml).toBe(1);
-    expect(b.import([letter], "b", at(2))).toMatchObject({ events: 0, repeated: 1 });
+    expect(b.import([letter], "b", at(2)).tally).toMatchObject({ events: 0, repeated: 1 });
     expect(noteOf(b, sale(7))!.events).toHaveLength(1);
     b.import([nfeXml(sale(7))], "c", at(3));
     expect(noteOf(b, sale(7))).toMatchObject({ state: "autorizada", events: [{ label: "Carta de correção" }] });
@@ -140,7 +140,7 @@ describe("notas de serviço", () => {
   it("a mesma nota no formato da prefeitura e no nacional é uma só", () => {
     const b = book(CLINIC);
     b.import([cityServicesXml([service(45), service(46)])], "a", at(1));
-    expect(b.import([nationalServiceXml(service(45))], "b", at(2))).toMatchObject({ added: 0, repeated: 1 });
+    expect(b.import([nationalServiceXml(service(45))], "b", at(2)).tally).toMatchObject({ added: 0, repeated: 1 });
     expect(sideSum(card(b, CLINIC, "2026-10"), "saida")).toEqual({ n: 2, v: 100000 });
   });
 
@@ -186,8 +186,8 @@ describe("notas de serviço", () => {
   it("outra nota com o mesmo prestador, número e mês não se perde", () => {
     const b = book(CLINIC);
     const other = service(45, { total: 80 });
-    expect(b.import([cityServicesXml([service(45), other])], "a", at(1))).toMatchObject({ added: 2 });
-    expect(b.import([cityServicesXml([other]), cityServicesXml([service(45)])], "b", at(2))).toMatchObject({ added: 0, repeated: 2 });
+    expect(b.import([cityServicesXml([service(45), other])], "a", at(1)).tally).toMatchObject({ added: 2 });
+    expect(b.import([cityServicesXml([other]), cityServicesXml([service(45)])], "b", at(2)).tally).toMatchObject({ added: 0, repeated: 2 });
     expect(sideSum(card(b, CLINIC, "2026-10"), "saida")).toEqual({ n: 2, v: 58000 });
   });
 });
@@ -228,7 +228,7 @@ describe("cliente da nota", () => {
 
   it("sem cliente, fica à parte e se liga quando ele é cadastrado", () => {
     const b = book(MARKET);
-    expect(b.import([nfeXml(sale(1, { issuer: SUPPLIER })), nfeXml(sale(2))], "a", at(1)).orphans).toBe(1);
+    expect(b.import([nfeXml(sale(1, { issuer: SUPPLIER })), nfeXml(sale(2))], "a", at(1)).tally.orphans).toBe(1);
     const orphan = noteOf(b, sale(1, { issuer: SUPPLIER }))!;
     expect(orphan).toMatchObject({ orphan: true, links: [], docs: [SUPPLIER.doc, "45997418", CLINIC.doc, "11444777"] });
     b.clients.push(clientOf(CLINIC));

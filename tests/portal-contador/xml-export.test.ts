@@ -1,0 +1,186 @@
+/** XMLInter: lotes de envio, histórico, mensagens e exportação (src/domain/partners/xml-*.ts). Puro. */
+import { describe, expect, it } from "vitest";
+import { EMPTY_TALLY, xmlNoteId, type XmlMonth } from "../../src/domain/partners/office-xml";
+import { exportCards, exportFiles, exportName, exportRows, sheetColumns, type XmlExportCard } from "../../src/domain/partners/xml-export";
+import { XML_BATCH_FILES, importKind, packXmls, unpackXmls, withBlock, type XmlImport } from "../../src/domain/partners/xml-import";
+import { askMonthText, askNumbersText, pendingLabel } from "../../src/domain/partners/xml-texts";
+import { accessKey, cityServicesXml, eventXml, nfeXml, voidXml, type SampleNote } from "../../scripts/seed/fiscal-samples";
+import { MemoryXmlBook } from "../../scripts/seed/xml-book";
+
+const OFFICE = "office_x";
+const MARKET = { doc: "11222333000181", name: "Mercado São José" };
+const CLINIC = { doc: "11444777000161", name: "Clínica Vida" };
+const idOf = (party: { doc: string }) => `${OFFICE}__${party.doc}`;
+const CLIENTS = new Map([
+  [idOf(MARKET), { id: idOf(MARKET), tradeName: "Mercado São José Ltda.", document: MARKET.doc }],
+  [idOf(CLINIC), { id: idOf(CLINIC), tradeName: "Clínica Vida/Matriz", document: CLINIC.doc }],
+]);
+const at = (minute: number) => `2026-12-01T10:${String(minute).padStart(2, "0")}:00.000Z`;
+const sale = (number: number, extra: Partial<SampleNote> = {}): SampleNote => ({ issuer: MARKET, recipient: CLINIC, number, on: "2026-11-12", total: 1234.56, ...extra });
+const world = () => new MemoryXmlBook(OFFICE, [...CLIENTS.values()]);
+const cards = (...list: [party: { doc: string }, since?: string][]): XmlExportCard[] => list.map(([party, since]) => ({ clientId: idOf(party), month: "2026-11", ...(since ? { since } : {}) }));
+
+describe("lotes", () => {
+  it("chegam como saíram, com acento no nome", () => {
+    const files = [
+      { name: "São José/nota.xml", data: new Uint8Array([1, 2, 3]) },
+      { name: "vazio.xml", data: new Uint8Array() },
+      { name: "b.xml", data: new Uint8Array([9]) },
+    ];
+    expect(unpackXmls(packXmls(files))!.map((f) => ({ name: f.name, data: new Uint8Array(f.data) }))).toEqual(files);
+    expect(unpackXmls(packXmls([]))).toEqual([]);
+  });
+
+  it("recusa o lote cortado, com sobra ou com índice inventado", () => {
+    const good = packXmls([{ name: "a.xml", data: new Uint8Array([1, 2, 3]) }]);
+    const withIndex = (index: unknown, extra = 3) => {
+      const text = new TextEncoder().encode(JSON.stringify(index));
+      const out = new Uint8Array(4 + text.length + extra);
+      new DataView(out.buffer).setUint32(0, text.length, true);
+      out.set(text, 4);
+      return out;
+    };
+    expect(unpackXmls(withIndex([["a", 3]]))).toHaveLength(1);
+    const many = Array.from({ length: XML_BATCH_FILES + 1 }, () => ["a", 0]);
+    for (const bad of [good.subarray(0, 2), good.subarray(0, good.length - 1), new Uint8Array([...good, 0]), withIndex({}), withIndex([["a", -1], ["b", 4]]), withIndex([["a", 1.5]]), withIndex([[1, 3]]), withIndex(["a"]), withIndex(many, 0)]) expect(unpackXmls(bad)).toBeNull();
+  });
+
+  it("separa o que é nota, o que precisa ser aberto antes e o que só veio junto", () => {
+    expect(["NOTA.XML", "pasta/lote.zip", "x.rar", "x.7z", "danfe.pdf", ".xml", "sem"].map(importKind)).toEqual(["xml", "zip", "fechado", "fechado", "outro", "outro", "outro"]);
+  });
+});
+
+describe("histórico", () => {
+  it("soma os blocos e guarda até onde cada lote foi", () => {
+    const start: XmlImport = { id: "m", organizationId: "", createdAt: "", updatedAt: "", officeId: OFFICE, type: "importacao", byId: "u", byName: "Ana", status: "andamento", files: 0, tally: EMPTY_TALLY, clients: {}, months: {}, refused: 0, problems: [], formats: [], skipped: 0, blocks: {} };
+    const b = world();
+    const { changes, tally } = b.import([nfeXml(sale(1)), nfeXml(sale(2, { recipient: undefined })), voidXml({ issuer: MARKET, from: 3, to: 5, on: "2026-11-20" })], "m", at(1));
+    const refused = [{ file: "x.xml", reason: "Não é nota", format: "BPe" }];
+    const one = withBlock(start, { changes, tally, batch: 4, index: 0, files: 4, refused });
+    expect(one).toMatchObject({ files: 4, tally: { read: 3, added: 2, voids: 1 }, clients: { [idOf(MARKET)]: 2, [idOf(CLINIC)]: 1 }, months: { "2026-11": 2 }, refused: 1, problems: [{ file: "x.xml", reason: "Não é nota" }], formats: ["BPe"], blocks: { "4": 1 } });
+    const again = b.import([nfeXml(sale(1))], "m2", at(2));
+    expect(withBlock(one, { ...again, batch: 4, index: 1, files: 0, refused })).toMatchObject({ files: 4, tally: { read: 4, added: 2, repeated: 1 }, clients: { [idOf(MARKET)]: 2 }, refused: 2, formats: ["BPe"], blocks: { "4": 2 } });
+  });
+});
+
+describe("mensagens", () => {
+  it("pedem o mês inteiro ou só os números que faltam", () => {
+    expect(askMonthText({ officeName: "Alfa", clientName: "Mercado", month: "2026-11" })).toContain("Para fechar novembro de 2026, precisamos dos XML das notas de Mercado");
+    const gap = (from: number, to: number) => ({ from, to, month: "2026-11" });
+    const text = askNumbersText({
+      officeName: "Alfa",
+      clientName: "Mercado",
+      document: MARKET.doc,
+      month: "2026-11",
+      series: [
+        { model: "55", serie: "1", issuer: MARKET.doc, gaps: [gap(101, 104), gap(110, 110)] },
+        { model: "65", serie: "2", issuer: "11222333000262", gaps: Array.from({ length: 14 }, (_, i) => gap(i * 10, i * 10 + 1)) },
+        { model: "nfse", serie: "2026", issuer: MARKET.doc, gaps: [gap(7, 7)] },
+      ],
+    });
+    expect(text.split("\n").slice(1, 4)).toEqual(["• NF-e série 1: 101 a 104, 110", expect.stringMatching(/^• NFC-e série 2 \(11\.222\.333\/0002-62\): 0 a 1, .*, 110 a 111, e mais 4$/), "• NFS-e de 2026: 7"]);
+  });
+
+  it("resumem a pendência", () => {
+    expect(pendingLabel({ numbers: 1, unauthorized: 2, missingXml: 0, divergent: 1 })).toBe("1 número faltando · 2 sem autorização · 1 XML alterado");
+    expect(pendingLabel({ numbers: 0, unauthorized: 0, missingXml: 0, divergent: 0 })).toBe("");
+  });
+});
+
+describe("exportar", () => {
+  const filled = () => {
+    const b = world();
+    b.import(
+      [
+        nfeXml(sale(2)),
+        nfeXml(sale(1)),
+        eventXml({ key: accessKey(sale(1)), author: MARKET, on: "2026-11-13" }),
+        nfeXml(sale(3, { answer: null, recipient: undefined })),
+        eventXml({ key: accessKey(sale(9)), author: MARKET, on: "2026-11-14", code: "110110" }),
+        voidXml({ issuer: MARKET, from: 4, to: 8, on: "2026-11-20" }),
+        cityServicesXml([{ issuer: CLINIC, recipient: MARKET, number: 7, on: "2026-11-05", total: 300 }]),
+      ],
+      "a",
+      at(1),
+    );
+    return b;
+  };
+  const key = (n: number) => accessKey(sale(n));
+
+  it("separa por cliente, mês, lado e tipo, e põe à parte o que não vale", () => {
+    const rows = exportRows([...filled().notes.values()], cards([MARKET], [CLINIC]), CLIENTS, at(1));
+    const market = "Mercado São José Ltda. 11222333000181/2026-11";
+    const clinic = "Clínica Vida-Matriz 11444777000161/2026-11";
+    expect(exportFiles(rows, "pastas").map((f) => f.path)).toEqual([
+      `${clinic}/Saídas/NFS-e/nfse-11444777000161-7-2611.xml`,
+      `${clinic}/Entradas/NF-e/Canceladas/${key(1)}-nfe.xml`,
+      `${clinic}/Entradas/NF-e/Eventos/${key(1)}-evento-110111-1.xml`,
+      `${clinic}/Entradas/NF-e/${key(2)}-nfe.xml`,
+      `${market}/Saídas/NF-e/Eventos/${key(9)}-evento-110110-1.xml`,
+      `${market}/Entradas/NFS-e/nfse-11444777000161-7-2611.xml`,
+      `${market}/Saídas/NF-e/Canceladas/${key(1)}-nfe.xml`,
+      `${market}/Saídas/NF-e/Eventos/${key(1)}-evento-110111-1.xml`,
+      `${market}/Saídas/NF-e/${key(2)}-nfe.xml`,
+      `${market}/Saídas/NF-e/Sem autorização/${key(3)}-nfe.xml`,
+      `${market}/Inutilizações/inut-11222333000181-55-1-26-4-8.xml`,
+    ]);
+  });
+
+  it("numa pasta só, cada nota sai uma vez", () => {
+    const rows = exportRows([...filled().notes.values()], cards([MARKET], [CLINIC]), CLIENTS, at(1));
+    const paths = exportFiles(rows, "unica").map((f) => f.path);
+    expect(paths).toHaveLength(7);
+    expect(new Set(paths).size).toBe(7);
+    expect(paths).toContain(`${key(2)}-nfe.xml`);
+    expect(paths).toContain("Inutilizações/inut-11222333000181-55-1-26-4-8.xml");
+  });
+
+  it("leva só o que mudou desde a última vez, e nada do que mudou durante", () => {
+    const b = filled();
+    b.import([nfeXml(sale(10))], "b", at(5));
+    b.import([eventXml({ key: key(2), author: MARKET, on: "2026-11-30" })], "c", at(7));
+    b.import([nfeXml(sale(11))], "d", at(9));
+    const numbers = (list: XmlExportCard[], until: string) => exportRows([...b.notes.values()], list, CLIENTS, until).map((r) => r.note.number);
+    expect(numbers(cards([MARKET, at(1)]), at(8))).toEqual([2, 10]);
+    expect(numbers(cards([MARKET, at(8)]), at(9))).toEqual([11]);
+  });
+
+  it("escolhe os meses que mudaram", () => {
+    const month = (extra: Partial<XmlMonth>): XmlMonth => ({ id: "x", organizationId: "", createdAt: "", updatedAt: "", officeId: OFFICE, clientId: "c", month: "2026-11", totals: {}, missing: 0, ...extra });
+    const list = [month({ touchedAt: at(1) }), month({ clientId: "d", touchedAt: at(1), exportedAt: at(2) }), month({ clientId: "e", touchedAt: at(3), exportedAt: at(2) })];
+    expect(exportCards(list, true)).toEqual([{ clientId: "c", month: "2026-11" }, { clientId: "e", month: "2026-11", since: at(2) }]);
+    expect(exportCards(list, false).map((c) => [c.clientId, c.since])).toEqual([["c", undefined], ["d", undefined], ["e", undefined]]);
+  });
+
+  it("dá nome ao arquivo pelo mês e, se for um só, pelo cliente", () => {
+    expect(exportName(cards([MARKET]), CLIENTS)).toBe("xml-2026-11-mercado-sao-jose-ltda");
+    expect(exportName(cards([MARKET], [CLINIC]), CLIENTS)).toBe("xml-2026-11");
+    expect(exportName([...cards([MARKET]), { clientId: idOf(MARKET), month: "2026-09" }], CLIENTS)).toBe("xml-2026-09-a-2026-11-mercado-sao-jose-ltda");
+  });
+
+  it("monta a planilha, sem as colunas que ficariam vazias", () => {
+    const b = world();
+    b.import([nfeXml(sale(1, { taxes: { vICMS: 222.22 } })), eventXml({ key: key(1), author: MARKET, on: "2026-11-13" })], "a", at(1));
+    const rows = exportRows([...b.notes.values()], cards([MARKET]), CLIENTS, at(1));
+    const columns = sheetColumns(rows);
+    expect(Object.fromEntries(columns.map((c) => [c.header, c.value(rows[0])]))).toMatchObject({
+      Cliente: "Mercado São José Ltda.",
+      "CNPJ/CPF do cliente": "11.222.333/0001-81",
+      Lado: "Saída",
+      Mês: "11/2026",
+      Tipo: "NF-e",
+      Número: 1,
+      Emissão: "2026-11-12",
+      Situação: "Cancelada",
+      Destinatário: "Clínica Vida",
+      Valor: 1234.56,
+      ICMS: 222.22,
+      "Cancelada em": "2026-11-13",
+      "Chave de acesso": key(1),
+    });
+    const headers = columns.map((c) => c.header);
+    expect(headers).not.toContain("IPI");
+    expect(headers).not.toContain("Até o número");
+    expect(sheetColumns([{ note: b.notes.get(xmlNoteId(OFFICE, key(1)))! }]).map((c) => c.header)).not.toContain("Cliente");
+  });
+});

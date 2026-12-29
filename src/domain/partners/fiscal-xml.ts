@@ -356,6 +356,28 @@ export function keyInfo(raw: string): KeyInfo | null {
   return null;
 }
 
+const KEY_GROUPS = 11;
+
+/**
+ * Chaves de acesso num texto colado (relação da Sefaz, coluna de planilha, livro fiscal), sem repetir: inteiras, com a
+ * pontuação do CNPJ ou em grupos de 4, como no DANFE.
+ */
+export function keysIn(text: string): KeyInfo[] {
+  const found = new Map<string, KeyInfo>();
+  const add = (raw: string): boolean => {
+    const info = keyInfo(raw.replace(/^(NF3e|NFCom|NFSe?|NFe|CTe)(?=\d)/i, ""));
+    if (info) found.set(info.key, info);
+    return info !== null;
+  };
+  const words = text.split(/[\s;,|"']+/).filter(Boolean);
+  for (let i = 0; i < words.length; i++) {
+    if (add(words[i])) continue;
+    const group = words.slice(i, i + KEY_GROUPS);
+    if (group.length === KEY_GROUPS && group.every((word) => word.length === 4) && add(group.join(""))) i += KEY_GROUPS - 1;
+  }
+  return [...found.values()];
+}
+
 /** A mesma nota sai no formato da prefeitura e no nacional: prestador, número e mês dizem que é uma só. */
 const serviceNoteId = (issuer: string, number: number, aamm: string) => `nfse-${issuer}-${number}-${aamm}`;
 

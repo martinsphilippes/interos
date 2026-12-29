@@ -6,7 +6,7 @@ import "server-only";
  * O conteúdo só passa por aqui; quem chama já conferiu quem pode ver o arquivo.
  */
 import { COLLECTIONS } from "@/domain/types";
-import { chunkBytesAt, safeFileName } from "@/domain/stored-files";
+import { chunkBytesAt, safeFolderName } from "@/domain/stored-files";
 import type { DriveFile, DriveFilePart, DriveStorage } from "@/domain/partners/office-drive";
 import { freeName } from "@/domain/partners/office-drive";
 import { BusinessError } from "../auth/error-classes";
@@ -118,8 +118,7 @@ export async function zipResponse(name: string, files: readonly DriveFile[], fol
   if (files.some((f) => f.storage === "objetos")) objects();
   const taken = new Map<string, Set<string>>();
   const entries = files.map((file): ZipEntry => {
-    // O Windows não abre pasta com ponto no fim ("Padaria Central Ltda."), e a barra criaria outra pasta.
-    const folder = folderOf(file).map((part) => safeFileName(part.replace(/[\\/]/g, "-").replace(/[.\s]+$/, ""), "Pasta"));
+    const folder = folderOf(file).map(safeFolderName);
     const inFolder = taken.get(folder.join("/")) ?? new Set<string>();
     const unique = freeName(file.name, inFolder);
     taken.set(folder.join("/"), inFolder.add(unique.toLowerCase()));

@@ -75,6 +75,8 @@ export interface XmlNote extends BaseEntity {
   /** Como está no XML; `state` é a de agora. */
   status?: XmlStatus;
   mismatch?: true;
+  /** Dia do cancelamento, quando ele vem na própria nota (prefeituras). */
+  cancelledAt?: string;
   state: XmlState;
   pending?: true;
   xml?: XmlContent;
@@ -144,6 +146,8 @@ export function stateOf(note: Pick<XmlNote, "kind" | "xml" | "status" | "mismatc
   if (note.status === "autorizada") return note.mismatch ? "divergente" : "autorizada";
   return note.status ?? "sem-xml";
 }
+
+export const cancelledOn = (note: Pick<XmlNote, "events" | "cancelledAt">): string | undefined => (note.events.find((e) => e.cancels)?.at ?? note.cancelledAt)?.slice(0, 10);
 
 const rootOf = (doc: string): string | undefined => (doc.length === 14 ? doc.slice(0, 8) : undefined);
 
@@ -344,9 +348,9 @@ const docsOf = (parties: readonly (XmlParty | undefined)[]): string[] => [...new
 type NoteFields = Omit<XmlNote, keyof BaseEntity | "officeId" | "events" | "links" | "imports" | "state" | "touchedAt" | "xml">;
 
 function noteFields(doc: XmlNoteDoc): NoteFields {
-  const { kind, key, model, serie, number, issuedOn, month, issuer, recipient, others, entry, purpose, nature, cfops, total, taxes, protocol, status, mismatch } = doc;
+  const { kind, key, model, serie, number, issuedOn, month, issuer, recipient, others, entry, purpose, nature, cfops, total, taxes, protocol, status, mismatch, cancelledAt } = doc;
   return {
-    ...{ kind, key, model, serie, number, issuedOn, month, issuer, recipient, entry, purpose, nature, total, protocol, status, mismatch },
+    ...{ kind, key, model, serie, number, issuedOn, month, issuer, recipient, entry, purpose, nature, total, protocol, status, mismatch, cancelledAt },
     others: others.length ? others : undefined,
     cfops: cfops.length ? cfops : undefined,
     taxes: Object.keys(taxes).length ? taxes : undefined,
