@@ -558,9 +558,9 @@ export async function releaseBankEmissionAction(input: unknown): Promise<ActionR
 }
 
 /**
- * «Voltar para a emissão automática»: a cobrança "aguardando emissão manual" (sem boleto, vencimento de hoje em diante)
- * volta para a emissão automática no banco, depois de conferir no Net Empresa que não há boleto dela. `batch`: em lote,
- * quem chama atualiza a tela uma vez só, no fim.
+ * «Voltar para a emissão automática»: a cobrança "aguardando emissão manual" (sem boleto, vencendo depois de amanhã; a
+ * regra completa é `scheduleBlocker`) volta para a emissão automática no banco, depois de conferir no Net Empresa que não
+ * há boleto dela. `batch`: em lote, quem chama atualiza a tela uma vez só, no fim.
  */
 export async function scheduleBankEmissionAction(input: unknown): Promise<ActionResult<{ emitFrom: string }>> {
   try {

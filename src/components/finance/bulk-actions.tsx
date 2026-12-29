@@ -357,9 +357,9 @@ export function BulkEmissionBar({ visible, selection, quickIds, quickLabel }: { 
 }
 
 /**
- * «Voltar para a emissão automática» em lote: as cobranças "aguardando emissão manual" (sem boleto, vencimento de hoje
- * em diante) voltam para a rotina, que registra cada boleto no banco N dias antes do vencimento. Nada vai ao banco
- * agora; exige conferir no Net Empresa que não há boleto delas.
+ * «Voltar para a emissão automática» em lote: as cobranças "aguardando emissão manual" (sem boleto, sem recusa ou baixa
+ * do banco, vencendo depois de amanhã — a regra é `scheduleBlocker`) voltam para a rotina, que registra cada boleto no
+ * banco N dias antes do vencimento. Nada vai ao banco agora; exige conferir no Net Empresa que não há boleto delas.
  */
 function BulkScheduleDialog({ preview, onClose }: { preview: BulkEmissionPreview; onClose: () => void }) {
   const runner = useBulkRunner();
