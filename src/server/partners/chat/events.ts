@@ -5,7 +5,7 @@ import "server-only";
  */
 import { COLLECTIONS } from "@/domain/types";
 import {
-  DEFAULT_CLOSED_TEXT,
+  DEFAULT_HOURS,
   DEFAULT_MENU_DEPARTMENTS,
   DEFAULT_MENU_TEXT,
   afterHistory,
@@ -13,6 +13,7 @@ import {
   afterOutbound,
   autoReplyFor,
   clientsOf,
+  closedTextOf,
   contactKeys,
   menuChoice,
   menuOptions,
@@ -169,7 +170,7 @@ async function receive(to: Arrivals, contact: ContactRef, m: ReadMessage): Promi
 function autoReply(chat: Chat, cause: string, auto: AutoReply, settings: ChatSettings | null, at: string): AutoReplyOut {
   const id = stableId("auto", cause);
   const base = { at, from: "escritorio" as const, kind: "texto" as const, auto, state: "enviando" as const };
-  if (auto === "fechado") return { chat, message: newMessage(chat, id, { ...base, text: settings?.closedText || DEFAULT_CLOSED_TEXT }, at) };
+  if (auto === "fechado") return { chat, message: newMessage(chat, id, { ...base, text: settings?.closedText || closedTextOf(settings?.hours ?? DEFAULT_HOURS) }, at) };
   const body = settings?.menuText || DEFAULT_MENU_TEXT;
   const options = menuOptions(settings?.menuDepartments?.length ? settings.menuDepartments : DEFAULT_MENU_DEPARTMENTS);
   return { chat, message: newMessage(chat, id, { ...base, text: [body, "", ...options.map((o) => `• ${o.title}`)].join("\n") }, at), menu: { body, options } };

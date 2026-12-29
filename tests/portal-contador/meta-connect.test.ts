@@ -4,7 +4,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { chatApp, chatOn } from "@/server/integrations/chat-app";
-import { accountNumbers, accountOf, answersChallenge, exchangeCode, numberHealth, readGrant, registerNumber, requestSync, subscribeAccount, unsubscribeAccount } from "@/server/integrations/meta-connect";
+import { accountNumbers, accountOf, answersChallenge, authorizeUrl, exchangeCode, numberHealth, readGrant, registerNumber, requestSync, subscribeAccount, unsubscribeAccount } from "@/server/integrations/meta-connect";
 import { seal } from "@/server/integrations/vault";
 
 const ENV = { CONNECTINTER_META_APP_ID: " 9001 ", CONNECTINTER_META_APP_SECRET: "segredo", CONNECTINTER_META_CONFIG_ID: "77", CONNECTINTER_META_VERIFY_TOKEN: "senha" };
@@ -53,29 +53,38 @@ describe("o aplicativo", () => {
 });
 
 describe("a chave do escritório", () => {
-  it("vem do código da janela, sem cabeçalho de autorização", async () => {
+  const BACK = "https://interos.com.br/portal-contador/conversas/ajustes";
+
+  it("a página da Meta recebe o que o escritório vai autorizar, e nunca o segredo", () => {
+    const url = new URL(authorizeUrl(APP, BACK, "sorteado"));
+    expect(`${url.origin}${url.pathname}`).toMatch(/^https:\/\/www\.facebook\.com\/v\d+\.0\/dialog\/oauth$/);
+    expect(Object.fromEntries(url.searchParams)).toEqual({ client_id: "9001", config_id: "77", redirect_uri: BACK, state: "sorteado", response_type: "code", override_default_response_type: "true", extras: '{"version":"v5","features":[]}' });
+    expect(url.href).not.toMatch(/segredo|senha/);
+  });
+
+  it("vem do código da volta, com o endereço da ida e sem cabeçalho de autorização", async () => {
     meta({ access_token: "chave", token_type: "bearer" });
-    expect(await exchangeCode(APP, "a b&c")).toEqual({ ok: true, token: "chave" });
-    expect(calls).toEqual([{ url: "/oauth/access_token?client_id=9001&client_secret=segredo&code=a+b%26c", method: "GET", auth: null, body: undefined }]);
+    expect(await exchangeCode(APP, "a b&c", BACK)).toEqual({ ok: true, token: "chave" });
+    expect(calls).toEqual([{ url: `/oauth/access_token?client_id=9001&client_secret=segredo&redirect_uri=${encodeURIComponent(BACK)}&code=a+b%26c`, method: "GET", auth: null, body: undefined }]);
   });
 
   it("código vencido, resposta vazia e queda de rede", async () => {
     meta(refusal(100, "This authorization code has expired."), 400);
-    expect(await exchangeCode(APP, "x")).toEqual({ ok: false, code: 100, error: "A Meta não deixou ligar o número: This authorization code has expired (código 100). Tente de novo e, se continuar, avise a Intercert." });
+    expect(await exchangeCode(APP, "x", BACK)).toEqual({ ok: false, code: 100, lost: false, error: "A Meta não deixou ligar o número: This authorization code has expired (código 100). Tente de novo e, se continuar, avise a Intercert." });
     meta({});
-    expect(await exchangeCode(APP, "x")).toMatchObject({ ok: false });
+    expect(await exchangeCode(APP, "x", BACK)).toMatchObject({ ok: false });
     meta(silence);
-    expect(await exchangeCode(APP, "x")).toEqual({ ok: false, code: undefined, error: "O WhatsApp não respondeu. Tente de novo em alguns minutos." });
+    expect(await exchangeCode(APP, "x", BACK)).toEqual({ ok: false, code: undefined, lost: false, error: "O WhatsApp não respondeu. Tente de novo em alguns minutos." });
   });
 
   it("diz quais contas alcança e até quando vale", async () => {
     meta({ data: { expires_at: 1_800_000_000, granular_scopes: [{ scope: "whatsapp_business_management", target_ids: ["2", "1"] }, { scope: "whatsapp_business_messaging", target_ids: ["2"] }, { scope: "business_management", target_ids: ["9"] }] } });
-    expect(await readGrant(APP, "chave&")).toEqual({ accounts: ["2", "1"], expiresAt: new Date(1_800_000_000_000).toISOString() });
+    expect(await readGrant(APP, "chave&")).toEqual({ ok: true, accounts: ["2", "1"], expiresAt: new Date(1_800_000_000_000).toISOString() });
     expect(calls[0]).toMatchObject({ url: "/debug_token?input_token=chave%26", auth: "Bearer 9001|segredo" });
     meta({ data: { expires_at: 0 } });
-    expect(await readGrant(APP, "chave")).toEqual({ accounts: [] });
+    expect(await readGrant(APP, "chave")).toEqual({ ok: true, accounts: [] });
     meta(refusal(190), 400);
-    expect(await readGrant(APP, "chave")).toEqual({ accounts: [] });
+    expect(await readGrant(APP, "chave")).toMatchObject({ ok: false, lost: true });
   });
 });
 
@@ -118,7 +127,7 @@ describe("os números da conta", () => {
     meta(refusal(133005), 400);
     expect(await registerNumber("chave", "555", "1")).toEqual({ ok: false, wrongPin: true, error: "O código não confere. É o da confirmação em duas etapas deste número." });
     meta(refusal(133016), 400);
-    expect(await registerNumber("chave", "555", "1")).toEqual({ ok: false, code: 133016, error: "O número foi ligado e desligado muitas vezes. A Meta só libera daqui a três dias." });
+    expect(await registerNumber("chave", "555", "1")).toEqual({ ok: false, code: 133016, lost: false, error: "O número foi ligado e desligado muitas vezes. A Meta só libera daqui a três dias." });
     meta(refusal(2593109), 400);
     expect(await requestSync("chave", "555", "history")).toBe(false);
   });

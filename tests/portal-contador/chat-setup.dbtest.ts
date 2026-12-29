@@ -1,12 +1,12 @@
 /**
- * ConnectInter (seção 8.9) no banco: ligar e desligar números, os modelos da conta e os ajustes do escritório. A janela da
+ * ConnectInter (seção 8.9) no banco: ligar e desligar números, os modelos da conta e os ajustes do escritório. A página da
  * Meta fica de fora: daqui em diante é o código que ela devolve.
  */
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("next/server", async (original) => ({ ...(await original<typeof import("next/server")>()), after: (run: () => Promise<unknown>) => void background.push(run()) }));
 import { getById, list, update } from "@/server/db";
 import { COLLECTIONS } from "@/domain/types";
-import { DEFAULT_CLOSED_TEXT, DEFAULT_HOURS, MAX_QUICK_REPLIES, type ChatChannel, type ChatSettings } from "@/domain/partners/office-chat";
+import { DEFAULT_HOURS, MAX_QUICK_REPLIES, closedTextOf, type ChatChannel, type ChatSettings } from "@/domain/partners/office-chat";
 import type { ChatTemplate } from "@/domain/partners/office-chat-templates";
 import { checkChannel, findNumbers, labelChannel, turnOff, turnOn } from "@/server/partners/chat/channels";
 import { removeQuickReply, saveQuickReply, saveSettings } from "@/server/partners/chat/settings";
@@ -30,14 +30,15 @@ const fresh = () => String(++numbers);
 const onPhone = (id = fresh()) => ({ id, display_phone_number: "+55 88 99999-0001", verified_name: "Alfa Contabilidade", is_on_biz_app: true });
 /** Número novo, ainda sem registro. */
 const brandNew = (id = fresh()) => ({ id, display_phone_number: "+55 88 3511-1111", verified_name: "Alfa Contabilidade", platform_type: "NOT_APPLICABLE", status: "PENDING" });
-/** O que a janela da Meta deixa pronto: a chave do escritório e os números da conta. */
+/** O que a autorização deixa pronto: a chave do escritório e os números da conta. */
 function account(found: object[], { wabaId = fresh(), expires = 0 } = {}) {
   metaSays("oauth/access_token", { json: { access_token: "chave-nova" } });
   metaSays("debug_token", { json: { data: { expires_at: expires, granular_scopes: [{ scope: "whatsapp_business_management", target_ids: [wabaId] }, { scope: "email" }] } } });
   metaSays(`${wabaId}/phone_numbers`, { json: { data: found } });
   return wabaId;
 }
-const find = (w: World, accounts: string[] = []) => findNumbers(w.id, { code: "codigo-da-janela", accounts }, w.ana);
+const BACK = "https://interos.com.br/portal-contador/conversas/ajustes";
+const find = (w: World) => findNumbers(w.id, { code: "codigo-da-volta", redirectUri: BACK }, w.ana);
 async function link(w: World, number: { id: string }, options = { history: true }) {
   account([number]);
   const [found] = await find(w);
@@ -49,12 +50,10 @@ describe("ligar", () => {
     const w = await office();
     const number = onPhone();
     const wabaId = account([number]);
-    // O que o navegador diz é só candidato: "abc" não é conta, e a outra não abre com esta chave.
-    metaSays("99999/phone_numbers", refusal(100));
-    const found = await find(w, ["abc", "99999"]);
+    const found = await find(w);
     expect(found).toMatchObject([{ id: `${w.id}__${number.id}`, status: "desligado", phone: "5588999990001", name: "Alfa Contabilidade", onApp: true, wabaId }]);
-    expect([found[0].tokenSealed?.includes("chave-nova"), unseal(found[0].tokenSealed)]).toEqual([false, "chave-nova"]);
-    expect(Object.fromEntries(callsTo("oauth/access_token")[0].query)).toEqual({ client_id: "9001", client_secret: "segredo-do-app", code: "codigo-da-janela" });
+    expect([found[0].tokenSealed?.includes("chave-nova"), unseal(found[0].tokenSealed), found[0].connectedAt]).toEqual([false, "chave-nova", undefined]);
+    expect(Object.fromEntries(callsTo("oauth/access_token")[0].query)).toEqual({ client_id: "9001", client_secret: "segredo-do-app", redirect_uri: BACK, code: "codigo-da-volta" });
 
     expect(await turnOn(w.id, found[0].id, { history: true }, w.ana)).toEqual({ state: "ligado" });
     const on = await channelOf(found[0].id);
@@ -90,9 +89,9 @@ describe("ligar", () => {
     const off = await channelOf(id);
     expect([off.status, off.tokenSealed, off.pinSealed, off.health]).toEqual(["desligado", undefined, undefined, undefined]);
     expect(callsTo("/subscribed_apps").map((c) => c.method)).toEqual(["POST", "DELETE"]);
-    // Desligar de novo não faz nada, e ligar pede a janela da Meta.
+    // Desligar de novo não faz nada, e ligar pede outra autorização.
     expect(await turnOff(w.id, id, w.ana)).toEqual({});
-    await expect(turnOn(w.id, id, { history: true }, w.ana)).rejects.toThrow("Clique em Ligar WhatsApp para autorizar de novo");
+    expect(await turnOn(w.id, id, { history: true }, w.ana)).toEqual({ state: "autorizar", message: "O acesso a este número não vale mais. Autorize de novo na Meta." });
     expect((await auditsOf(w)).map((e) => e.payload.action).sort()).toEqual(["desligar", "ligar"]);
   });
 
@@ -118,6 +117,28 @@ describe("ligar", () => {
     await turnOn(w.id, id, { history: false }, w.ana);
     const [first, second] = callsTo("/register").map((c) => c.body.pin);
     expect(second).toBe(first);
+  });
+
+  it("a chave que não vale mais e o número que saiu da conta pedem outra autorização, e nada muda", async () => {
+    const w = await office();
+    const number = onPhone();
+    const wabaId = account([number]);
+    const [{ id }] = await find(w);
+    const again = () => turnOn(w.id, id, { history: false }, w.ana);
+    metaSays(`${wabaId}/phone_numbers`, refusal(190), true);
+    expect(await again()).toMatchObject({ state: "autorizar", message: expect.stringContaining("não vale mais") });
+    // Conta que a chave não alcança mais: a Meta responde que ela não existe.
+    metaSays(`${wabaId}/phone_numbers`, { status: 400, json: { error: { code: 100, error_subcode: 33, message: "Unsupported get request." } } }, true);
+    expect(await again()).toMatchObject({ state: "autorizar" });
+    metaSays("/subscribed_apps", refusal(200), true);
+    expect(await again()).toMatchObject({ state: "autorizar" });
+    metaSays(`${wabaId}/phone_numbers`, { json: { data: [onPhone()] } }, true);
+    expect(await again()).toMatchObject({ state: "autorizar", message: expect.stringContaining("saiu da conta") });
+    // Queda de rede não: a chave pode estar boa.
+    metaSays(`${wabaId}/phone_numbers`, "sem resposta", true);
+    await expect(again()).rejects.toThrow("O WhatsApp não respondeu");
+    expect((await channelOf(id)).status).toBe("desligado");
+    expect(await again()).toEqual({ state: "ligado" });
   });
 
   it("respeita quantos números o escritório pode ter, mesmo com dois cliques juntos", async () => {
@@ -159,7 +180,9 @@ describe("ligar", () => {
     metaSays("oauth/access_token", { status: 400, json: { error: { code: 100, message: "This authorization code has been used." } } });
     await expect(find(w)).rejects.toThrow("A Meta não deixou ligar o número: This authorization code has been used (código 100). Tente de novo e, se continuar, avise a Intercert.");
     account([]);
-    await expect(find(w)).rejects.toThrow("A Meta não informou nenhum número nesta conta");
+    await expect(find(w)).rejects.toThrow("A Meta não informou nenhum número de WhatsApp");
+    metaSays("debug_token", "sem resposta");
+    await expect(find(w)).rejects.toThrow("O WhatsApp não respondeu");
     vi.stubEnv("CONNECTINTER_META_APP_ID", "");
     await expect(find(w)).rejects.toThrow("O ConnectInter ainda não foi configurado");
     expect(await channels(w)).toEqual([]);
@@ -174,6 +197,21 @@ describe("desligar", () => {
     expect(callsTo("/subscribed_apps")).toEqual([]);
     expect(await turnOff(w.id, second.id, w.ana)).toEqual({ pin: undefined });
     expect(callsTo("/subscribed_apps").map((c) => c.method)).toEqual(["DELETE"]);
+  });
+
+  it("tirar da lista um número que só foi achado não mexe nos outros da conta", async () => {
+    const w = await office();
+    account([onPhone(), onPhone()]);
+    const [first, second] = await find(w);
+    expect(await turnOff(w.id, first.id, w.ana)).toEqual({});
+    expect([(await channelOf(first.id)).tokenSealed, unseal((await channelOf(second.id)).tokenSealed)]).toEqual([undefined, "chave-nova"]);
+    expect(await auditsOf(w)).toEqual([]);
+    // Já o último ligado leva a chave de todos.
+    expect(await turnOn(w.id, second.id, { history: false }, w.ana)).toEqual({ state: "ligado" });
+    await find(w);
+    expect(unseal((await channelOf(first.id)).tokenSealed)).toBe("chave-nova");
+    await turnOff(w.id, second.id, w.ana);
+    expect((await channels(w)).map((c) => c.tokenSealed)).toEqual([undefined, undefined]);
   });
 
   it("apelido do número", async () => {
@@ -278,10 +316,10 @@ describe("modelos", () => {
 describe("ajustes", () => {
   const saved = async (w: ChatWorld) => (await getById<ChatSettings>(COLLECTIONS.partnerChatSettings, w.id))!;
 
-  it("confere horário, avisos e menu, e não guarda o texto de fábrica", async () => {
+  it("confere horário, avisos e menu, e não guarda o texto automático", async () => {
     const w = await chatWorld();
     const days = DEFAULT_HOURS.map((d, i) => (i === 6 ? { from: "08:00", to: "12:00" } : d));
-    await saveSettings(w.id, { hours: days, closedOn: true, closedText: `  ${DEFAULT_CLOSED_TEXT}  `, menuOn: true, menuText: "Oi! Escolha:", menuDepartments: ["fiscal", "pessoal", "fiscal"], warnMinutes: 30, showRead: true });
+    await saveSettings(w.id, { hours: days, closedOn: true, closedText: `  ${closedTextOf(days)}  `, menuOn: true, menuText: "Oi! Escolha:", menuDepartments: ["fiscal", "pessoal", "fiscal"], warnMinutes: 30, showRead: true });
     expect(await saved(w)).toMatchObject({ officeId: w.id, hours: days, closedOn: true, menuText: "Oi! Escolha:", menuDepartments: ["fiscal", "pessoal"], warnMinutes: 30, showRead: true });
     expect((await saved(w)).closedText).toBeUndefined();
     for (const [change, message] of [

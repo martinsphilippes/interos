@@ -5,7 +5,7 @@ import "server-only";
  * sozinha.
  */
 import { COLLECTIONS } from "@/domain/types";
-import { CHAT_NOTE_MAX, CHAT_TEXT_MAX, canSeeChat, chatTextProblem, signed, windowUntil, type Chat, type ChatChannel, type ChatFile, type ChatMessage, type ChatMessageKind, type ChatSettings, type ContactRef } from "@/domain/partners/office-chat";
+import { CHAT_NOTE_MAX, CHAT_TEXT_MAX, canSeeChat, chatTextProblem, signed, signsByDefault, windowUntil, type Chat, type ChatChannel, type ChatFile, type ChatMessage, type ChatMessageKind, type ChatSettings, type ContactRef } from "@/domain/partners/office-chat";
 import { templateText, usableTemplate, type ChatTemplate } from "@/domain/partners/office-chat-templates";
 import { ONLY_PDF } from "@/domain/partners/office-chat-batch";
 import { hiddenFolders, type DriveFile, type OfficeDrive } from "@/domain/partners/office-drive";
@@ -126,7 +126,7 @@ function assertText(text: string, max: number, tooLong?: string) {
 async function signs(officeId: string, settings: ChatSettings | null): Promise<boolean> {
   if (settings?.sign !== undefined) return settings.sign;
   const members = await list<PartnerMembership>(COLLECTIONS.partnerMemberships, { where: [["officeId", "==", officeId], ["status", "==", "ativo"]] });
-  return members.filter((m) => m.role !== "consulta").length > 1;
+  return signsByDefault(members.filter((m) => m.role !== "consulta").length);
 }
 
 /** Entrega à Meta uma mensagem já gravada. `text`: como o cliente lê, com a assinatura se houver. */

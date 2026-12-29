@@ -3,7 +3,6 @@ import "server-only";
 import { COLLECTIONS } from "@/domain/types";
 import {
   AUTO_TEXT_MAX,
-  DEFAULT_CLOSED_TEXT,
   DEFAULT_HOURS,
   DEFAULT_MENU_DEPARTMENTS,
   DEFAULT_MENU_TEXT,
@@ -11,6 +10,7 @@ import {
   WARN_MINUTES,
   checkHours,
   checkQuickReply,
+  closedTextOf,
   type ChatSettings,
   type QuickReply,
 } from "@/domain/partners/office-chat";
@@ -31,7 +31,7 @@ const changeSettings = (officeId: string, change: (current: Partial<ChatSettings
 
 export type SettingsChange = Partial<Pick<ChatSettings, "sign" | "showRead" | "hours" | "closedOn" | "closedText" | "menuOn" | "menuText" | "menuDepartments" | "warnMinutes">>;
 
-/** Texto igual ao de fábrica não é guardado: se ele melhorar um dia, o escritório que não mexeu ganha junto. */
+/** Texto igual ao automático não é guardado: o do horário acompanha a mudança do horário. */
 function autoText(typed: string | undefined, standard: string): string | undefined {
   const text = typed?.replace(/\r\n?/g, "\n").trim();
   if (text && text.length > AUTO_TEXT_MAX) throw new BusinessError(`A mensagem automática pode ter até ${AUTO_TEXT_MAX} letras.`);
@@ -50,7 +50,7 @@ export async function saveSettings(officeId: string, change: SettingsChange, now
         ...current,
         ...change,
         ...(hours ? { hours } : {}),
-        ...("closedText" in change ? { closedText: autoText(change.closedText, DEFAULT_CLOSED_TEXT) } : {}),
+        ...("closedText" in change ? { closedText: autoText(change.closedText, closedTextOf(hours ?? current.hours ?? DEFAULT_HOURS)) } : {}),
         ...("menuText" in change ? { menuText: autoText(change.menuText, DEFAULT_MENU_TEXT) } : {}),
         ...(departments ? { menuDepartments: departments } : {}),
       };

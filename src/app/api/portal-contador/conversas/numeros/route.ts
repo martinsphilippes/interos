@@ -4,7 +4,7 @@ import { connectNumber, searchNumbers } from "@/server/accountant-portal/chat-ht
 /** São várias conversas seguidas com a Meta: conta, avisos, registro e contatos. */
 export const maxDuration = 120;
 
-/** Os números da conta que o escritório acabou de autorizar na janela da Meta. */
+/** Os números da conta que o escritório acabou de autorizar na página da Meta. */
 export async function POST(request: Request) {
   const ctx = await requirePortalApiPermission("contador.conversas.configurar");
   return ctx instanceof Response ? ctx : searchNumbers(ctx, request);

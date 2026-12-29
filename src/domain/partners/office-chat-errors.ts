@@ -58,7 +58,7 @@ export const NO_ANSWER = "O WhatsApp não respondeu. Tente de novo em alguns min
 /** Recusas só de quem está ligando um número. */
 const CONNECTING: Record<number, string> = {
   133005: "O código não confere. É o da confirmação em duas etapas deste número.",
-  133006: "O número ainda precisa ser verificado na Meta. Clique em Ligar WhatsApp e confirme o código que chega por SMS.",
+  133006: "O número ainda precisa ser verificado na Meta. Clique em Ligar um número e confirme o código que chega por SMS.",
   133008: "Muitas tentativas com o código errado. Tente de novo mais tarde.",
   133009: "Muitas tentativas seguidas. Espere alguns minutos e tente de novo.",
   133015: "O número acabou de ser desligado de outro lugar. Espere alguns minutos e tente de novo.",

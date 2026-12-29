@@ -24,6 +24,8 @@ import {
   matchesChat,
   menuChoice,
   menuOptions,
+  closedTextOf,
+  hoursText,
   openMinutes,
   ownerOf,
   phoneBook,
@@ -421,6 +423,24 @@ describe("horário e automáticas", () => {
     expect(menuChoice(undefined)).toBeNull();
     // Os títulos cabem no botão da lista do WhatsApp (24 letras).
     expect(menuOptions(["fiscal", "contabil", "pessoal", "societario", "financeiro", "outro"]).every((o) => o.title.length <= 24)).toBe(true);
+  });
+});
+
+describe("o horário por extenso", () => {
+  const day = (from: string, to: string) => ({ from, to });
+  it("junta os dias seguidos com o mesmo horário e começa na segunda", () => {
+    expect(hoursText(DEFAULT_HOURS)).toBe("de segunda a sexta, das 8h às 18h");
+    expect(hoursText(DEFAULT_HOURS.map((d, i) => (i === 6 ? day("08:00", "12:30") : d)))).toBe("de segunda a sexta, das 8h às 18h, e no sábado, das 8h às 12h30");
+    const [a, b] = [day("08:00", "18:00"), day("08:00", "17:00")];
+    expect(hoursText([day("09:05", "12:00"), a, a, null, a, b, null])).toBe("de segunda a terça, das 8h às 18h; na quinta, das 8h às 18h; na sexta, das 8h às 17h; e no domingo, das 9h05 às 12h");
+    // Domingo aberto depois do sábado, com o mesmo horário, é a mesma sequência.
+    expect(hoursText([a, null, null, null, null, a, a])).toBe("de sexta a domingo, das 8h às 18h");
+    expect(hoursText([a, a, a, a, a, a, a])).toBe("de segunda a domingo, das 8h às 18h");
+  });
+
+  it("o aviso automático diz o horário dos ajustes", () => {
+    expect(closedTextOf(DEFAULT_HOURS)).toBe("Olá! Recebemos sua mensagem. Nosso atendimento é de segunda a sexta, das 8h às 18h. Assim que voltarmos, respondemos por aqui.");
+    expect(closedTextOf(DEFAULT_HOURS.map(() => null))).toBe("Olá! Recebemos sua mensagem. Assim que voltarmos, respondemos por aqui.");
   });
 });
 

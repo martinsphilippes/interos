@@ -40,7 +40,7 @@ export interface ChatChannel extends BaseEntity {
   statusReason?: string;
   /** Continua no aplicativo WhatsApp Business do celular. */
   onApp?: boolean;
-  /** Cifrados; nunca saem do servidor. Desligado e com a chave: foi achado na conta, e dá para ligar sem a janela da Meta. */
+  /** Cifrados; nunca saem do servidor. Desligado e com a chave: dá para ligar sem passar pela página da Meta. */
   tokenSealed?: string;
   pinSealed?: string;
   /** Até quando a chave vale. Ausente = não vence, que é como o aplicativo da Meta deve estar configurado. */
@@ -56,8 +56,9 @@ export interface ChatChannel extends BaseEntity {
   checkedAt?: string;
   /** Muda a cada novidade nas conversas dele: a tela aberta pergunta por isto antes de ler o resto. */
   pulse?: string;
-  connectedAt: string;
-  connectedByName: string;
+  /** Quando foi ligado e por quem. Ausentes: achado na conta da Meta, e nunca ligado. */
+  connectedAt?: string;
+  connectedByName?: string;
 }
 
 export interface ChannelHealth {
@@ -207,6 +208,7 @@ export interface ChatSettings extends BaseEntity {
   quickReplies?: QuickReply[];
   /** Domingo (0) a sábado (6). */
   hours?: DayHours[];
+  /** Ausentes: vale o automático (`closedTextOf`, `DEFAULT_MENU_TEXT`). */
   closedText?: string;
   closedOn?: boolean;
   menuOn?: boolean;
@@ -235,6 +237,8 @@ export interface ChatUsage extends BaseEntity {
 /** Números que o escritório pode ligar; a Intercert ajusta em cada um. */
 export const CHAT_NUMBERS_DEFAULT = 1;
 export const CHAT_NUMBERS_MAX = 5;
+/** Apelido de um número. */
+export const CHANNEL_LABEL_MAX = 30;
 /** Limite da Meta para o texto de uma mensagem. */
 export const CHAT_TEXT_MAX = 4096;
 export const CHAT_NOTE_MAX = 2000;
@@ -556,6 +560,8 @@ export const MESSAGE_STATE_LABELS: Record<ChatMessageState, string> = { enviando
 // Escrever
 // ---------------------------------------------------------------------------
 
+/** Sem escolha do escritório, assina quando mais de uma pessoa atende. */
+export const signsByDefault = (attendants: number): boolean => attendants > 1;
 /** "*Ana:*" na primeira linha: com um número para todos, o cliente sabe com quem está falando. */
 export const signed = (text: string, byName: string): string => {
   const first = byName.trim().split(/\s+/)[0];
@@ -585,11 +591,34 @@ export function checkQuickReply(title: string, text: string): { title: string; t
 export const WEEK_DAYS = ["Domingo", "Segunda", "Terça", "Quarta", "Quinta", "Sexta", "Sábado"] as const;
 const WORK_DAY: DayHours = { from: "08:00", to: "18:00" };
 export const DEFAULT_HOURS: DayHours[] = [null, WORK_DAY, WORK_DAY, WORK_DAY, WORK_DAY, WORK_DAY, null];
-export const DEFAULT_CLOSED_TEXT = "Olá! Recebemos sua mensagem. Nosso atendimento é de segunda a sexta, das 8h às 18h. Assim que voltarmos, respondemos por aqui.";
 export const DEFAULT_MENU_TEXT = "Olá! Com qual setor você quer falar? Escolha abaixo e já pode escrever o que precisa.";
 export const DEFAULT_MENU_DEPARTMENTS: OfficeDepartment[] = ["fiscal", "contabil", "pessoal", "societario", "financeiro"];
 
 const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+const DAY_NAMES = WEEK_DAYS.map((d) => d.toLowerCase());
+const hourText = (time: string) => `${Number(time.slice(0, 2))}h${time.slice(3).replace(/^00$/, "")}`;
+
+/** "de segunda a sexta, das 8h às 18h, e no sábado, das 8h às 12h30". */
+export function hoursText(hours: readonly DayHours[]): string {
+  const spans: { first: number; last: number; from: string; to: string }[] = [];
+  for (const i of [1, 2, 3, 4, 5, 6, 0]) {
+    const day = hours[i];
+    if (!day) continue;
+    const before = spans.at(-1);
+    if (before && (before.last + 1) % 7 === i && before.from === day.from && before.to === day.to) before.last = i;
+    else spans.push({ first: i, last: i, ...day });
+  }
+  const parts = spans.map(({ first, last, from, to }) => {
+    const days = first === last ? `${first % 6 ? "na" : "no"} ${DAY_NAMES[first]}` : `de ${DAY_NAMES[first]} a ${DAY_NAMES[last]}`;
+    return `${days}, das ${hourText(from)} às ${hourText(to)}`;
+  });
+  return parts.length < 3 ? parts.join(", e ") : `${parts.slice(0, -1).join("; ")}; e ${parts.at(-1)}`;
+}
+
+/** O aviso de fora do horário de quem não escreveu o próprio: diz o horário que está nos ajustes. */
+export const closedTextOf = (hours: readonly DayHours[]): string =>
+  ["Olá! Recebemos sua mensagem.", hours.some(Boolean) ? `Nosso atendimento é ${hoursText(hours)}.` : "", "Assim que voltarmos, respondemos por aqui."].filter(Boolean).join(" ");
 
 /** Dia a dia conferido; null = algum horário não faz sentido. */
 export function checkHours(days: readonly DayHours[]): DayHours[] | null {

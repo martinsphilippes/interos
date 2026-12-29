@@ -353,6 +353,7 @@ export const CONTADOR = {
           guards: [
             "src/app/api/portal-contador/conversas/numeros/route.ts#POST",
             "src/app/api/portal-contador/conversas/numeros/route.ts#PUT",
+            "src/server/accountant-portal/chat-actions.ts#startNumberAction",
             "src/server/accountant-portal/chat-actions.ts#turnOffNumberAction",
             "src/server/accountant-portal/chat-actions.ts#labelNumberAction",
             "src/server/accountant-portal/chat-actions.ts#saveChatSettingsAction",

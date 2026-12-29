@@ -121,11 +121,13 @@ export const channelOption = (c: ChatChannel): ChannelOption => ({
   onApp: c.onApp || undefined,
 });
 
-/** Números do escritório, os ligados primeiro. */
-export async function officeNumbers(scope: PortalScope): Promise<ChatChannel[]> {
+/** Todo número que o escritório ligou ou achou na conta da Meta, os ligados primeiro. */
+export async function knownNumbers(scope: PortalScope): Promise<ChatChannel[]> {
   const rank: Record<ChannelStatus, number> = { ativo: 0, caiu: 1, desligado: 2 };
   return (await listOwn<ChatChannel>(COLLECTIONS.partnerChatChannels, scope)).sort((a, b) => rank[a.status] - rank[b.status] || channelLabel(a).localeCompare(channelLabel(b), "pt-BR"));
 }
+/** Números do escritório. O que só foi achado na conta, e ninguém ligou, só interessa aos ajustes. */
+export const officeNumbers = async (scope: PortalScope): Promise<ChatChannel[]> => (await knownNumbers(scope)).filter((c) => c.connectedAt);
 
 /** Muda a cada novidade em qualquer número do escritório. Lida antes dos dados: uma novidade no meio só repete a leitura. */
 export async function chatPulse(scope: PortalScope): Promise<string> {

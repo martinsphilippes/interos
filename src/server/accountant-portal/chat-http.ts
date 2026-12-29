@@ -27,6 +27,7 @@ import { mediaResponse } from "../partners/drive-content";
 import { XLSX_TYPE } from "../partners/xml-sheet";
 import { chatMessages, chatNews, findChat, findChatFile, getChat, ownMessage, whoOf } from "./chat";
 import { batchSheetRows, getBatch } from "./chat-batches";
+import { finishAuthorization } from "./chat-connect";
 import { chatDriveFiles } from "./chat-drive";
 import { channelView } from "./chat-settings";
 import { actorOf, answer, deliveryFailed, fileError, refuse } from "./http";
@@ -258,10 +259,14 @@ export async function sendBatchSheet(ctx: PartnerContext, request: Request, batc
 // Números
 // ---------------------------------------------------------------------------
 
-/** Com o código que a janela da Meta devolveu, acha os números da conta. Nenhum é ligado ainda. */
+/** Com o código que a página da Meta devolveu, acha os números da conta. Nenhum é ligado ainda. */
 export async function searchNumbers(ctx: PartnerContext, request: Request): Promise<Response> {
-  const body = await bodyOf(ctx, request, z.object({ officeId: id, code: z.string().min(10).max(4000), accounts: z.array(z.string().max(40)).max(20).default([]) }), "A janela da Meta não devolveu o código. Abra de novo e vá até o fim.");
-  return "response" in body ? body.response : answer(TAG, "Não foi possível ler os números da conta.", async () => (await findNumbers(ctx.office.id, body.data, actorOf(ctx))).map(channelView));
+  const body = await bodyOf(ctx, request, z.object({ officeId: id, code: z.string().min(10).max(4000), state: z.string().min(1).max(200) }), "A Meta não devolveu a autorização. Clique em Ligar um número e tente de novo.");
+  if ("response" in body) return body.response;
+  return answer(TAG, "Não foi possível ler os números da conta.", async () => {
+    const authorization = await finishAuthorization(ctx.office.id, body.data);
+    return (await findNumbers(ctx.office.id, authorization, actorOf(ctx))).map(channelView);
+  });
 }
 
 export async function connectNumber(ctx: PartnerContext, request: Request): Promise<Response> {

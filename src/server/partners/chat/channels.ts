@@ -1,11 +1,11 @@
 import "server-only";
 /**
  * Portal do Contador — ConnectInter (seção 8.9): ligar, desligar e acompanhar os números do escritório. O responsável
- * autoriza na janela da Meta, e a chave da conta fica cifrada aqui até ele desligar. Um número ligado é de um escritório só.
+ * autoriza na página da Meta, e a chave da conta fica cifrada aqui até ele desligar. Um número ligado é de um escritório só.
  */
 import { randomInt } from "node:crypto";
 import { COLLECTIONS } from "@/domain/types";
-import { CHAT_NUMBERS_DEFAULT, channelId, channelLabel, type ChatChannel } from "@/domain/partners/office-chat";
+import { CHANNEL_LABEL_MAX, CHAT_NUMBERS_DEFAULT, channelId, channelLabel, type ChatChannel } from "@/domain/partners/office-chat";
 import type { ChatEvent } from "@/domain/partners/office-chat-webhook";
 import type { PartnerOffice } from "@/domain/partners/types";
 import { BusinessError } from "../../auth/error-classes";
@@ -31,8 +31,9 @@ import type { PartnerActor } from "../service";
 import { channelRef, entityOf } from "./store";
 
 export const CHANNEL_NOT_FOUND = "Número não encontrado. Recarregue a página.";
+export const NOT_CONFIGURED = "O ConnectInter ainda não foi configurado. Fale com a Intercert.";
 const SETTINGS = "/portal-contador/conversas/ajustes";
-/** Contas que o responsável pode ter marcado na janela da Meta. */
+/** Contas que o responsável pode ter marcado na página da Meta. */
 const MAX_ACCOUNTS = 10;
 
 export async function auditChat(officeId: string, actor: PartnerActor, title: string, payload: Record<string, unknown>): Promise<void> {
@@ -63,36 +64,38 @@ async function lockChannel(tx: Transaction, id: string): Promise<ChatChannel | n
 // Ligar
 // ---------------------------------------------------------------------------
 
-export interface MetaWindow {
+/** O que a página da Meta devolve. */
+export interface Authorization {
   /** Vale uma vez, por poucos minutos. */
   code: string;
-  /** Contas que a janela disse ter ligado. São só candidatas: quem prova o acesso é a leitura com a chave. */
-  accounts: readonly string[];
+  /** O endereço de volta, igual ao da ida: a Meta confere. */
+  redirectUri: string;
 }
 
 /** Os números que a autorização alcança, guardados e ainda desligados. Os que já estavam ligados ganham a chave nova. */
-export async function findNumbers(officeId: string, input: MetaWindow, actor: PartnerActor, now: Date = new Date()): Promise<ChatChannel[]> {
+export async function findNumbers(officeId: string, { code, redirectUri }: Authorization, actor: PartnerActor, now: Date = new Date()): Promise<ChatChannel[]> {
   const app = chatApp();
-  if (!app) throw new BusinessError("O ConnectInter ainda não foi configurado. Fale com a Intercert.");
-  const grant = await exchangeCode(app, input.code);
+  if (!app) throw new BusinessError(NOT_CONFIGURED);
+  const key = await exchangeCode(app, code, redirectUri);
+  if (!key.ok) throw new BusinessError(key.error);
+  const grant = await readGrant(app, key.token);
   if (!grant.ok) throw new BusinessError(grant.error);
-  const { accounts, expiresAt } = await readGrant(app, grant.token);
+  const { accounts, expiresAt } = grant;
   if (expiresAt) console.warn(`[connectinter] a chave de um escritório vence em ${expiresAt}: a configuração do Login do Facebook para Empresas deveria emitir chaves sem validade`);
-  const candidates = [...new Set([...input.accounts.filter((a) => /^\d{5,30}$/.test(a)), ...accounts])].slice(0, MAX_ACCOUNTS);
-  const read = await Promise.all(candidates.map((account) => accountNumbers(grant.token, account)));
+  const read = await Promise.all(accounts.slice(0, MAX_ACCOUNTS).map((account) => accountNumbers(key.token, account)));
   const found = read.flatMap((r) => (r.ok ? r.numbers : []));
   if (!found.length) {
     const refused = read.find((r) => !r.ok);
-    throw new BusinessError(refused && !refused.ok ? refused.error : "A Meta não informou nenhum número nesta conta. Abra a janela de novo e vá até o fim.");
+    throw new BusinessError(refused && !refused.ok ? refused.error : "A Meta não informou nenhum número de WhatsApp. Clique em Ligar um número e, na página dela, vá até o fim.");
   }
-  return saveFound(officeId, found, { tokenSealed: seal(grant.token), accessUntil: expiresAt }, actor, now.toISOString());
+  return saveFound(officeId, found, { tokenSealed: seal(key.token), accessUntil: expiresAt }, actor, now.toISOString());
 }
 
 const saveFound = (officeId: string, found: readonly FoundNumber[], key: Pick<ChatChannel, "tokenSealed" | "accessUntil">, actor: PartnerActor, at: string): Promise<ChatChannel[]> =>
   docdb.runTransaction(async (tx) => {
     const snaps = await tx.getAll(...found.map((n) => channelRef(channelId(officeId, n.id))));
     const channels = found.map((n, i): ChatChannel => {
-      const fresh = { id: channelId(officeId, n.id), organizationId: ORG_ID, officeId, numberId: n.id, status: "desligado" as const, statusAt: at, connectedAt: at, connectedByName: actor.name, createdAt: at, updatedAt: at, createdBy: actor.id };
+      const fresh = { id: channelId(officeId, n.id), organizationId: ORG_ID, officeId, numberId: n.id, status: "desligado" as const, statusAt: at, createdAt: at, updatedAt: at, createdBy: actor.id };
       return { ...(snaps[i].exists ? entityOf<ChatChannel>(snaps[i]) : fresh), ...key, wabaId: n.wabaId, phone: n.phone, name: n.name, onApp: n.onApp || undefined, needsPin: undefined };
     });
     for (const c of channels) writeChannel(tx, c, at);
@@ -119,26 +122,36 @@ export interface TurnOnOptions {
   /** Código da confirmação em duas etapas, quando o número já tinha um. */
   pin?: string;
 }
-/** codigo: o número já tem confirmação em duas etapas, e só o escritório sabe o código. */
-export type TurnOnResult = { state: "ligado" } | { state: "codigo"; message: string };
+/**
+ * codigo: o número já tem confirmação em duas etapas, e só o escritório sabe o código · autorizar: a chave não vale mais,
+ * e o responsável precisa passar pela página da Meta outra vez.
+ */
+export type TurnOnResult = { state: "ligado" } | { state: "codigo" | "autorizar"; message: string };
+
+const EXPIRED: TurnOnResult = { state: "autorizar", message: "O acesso a este número não vale mais. Autorize de novo na Meta." };
+/** O que a Meta recusou ao ligar: o que se resolve autorizando de novo não é erro, é o próximo passo. */
+function notYet(refusal: { error: string; lost: boolean }): TurnOnResult {
+  if (refusal.lost) return EXPIRED;
+  throw new BusinessError(refusal.error);
+}
 
 const newPin = () => String(randomInt(0, 1_000_000)).padStart(6, "0");
 
-/** Liga um número já achado. Pode ser repetido até dar certo, sem abrir a janela da Meta outra vez. */
+/** Liga um número já achado. Pode ser repetido até dar certo, sem passar pela página da Meta outra vez. */
 export async function turnOn(officeId: string, id: string, options: TurnOnOptions, actor: PartnerActor, now: Date = new Date()): Promise<TurnOnResult> {
   const [office, channel] = await Promise.all([getById<PartnerOffice>(COLLECTIONS.partnerOffices, officeId), ownChannel(officeId, id)]);
   if (!office) throw new BusinessError(CHANNEL_NOT_FOUND);
   if (channel.status === "ativo") return { state: "ligado" };
-  const token = unseal(channel.tokenSealed);
-  if (!token) throw new BusinessError("O acesso a este número já foi retirado. Clique em Ligar WhatsApp para autorizar de novo.");
   await docdb.runTransaction((tx) => holdSlot(tx, office, channel));
+  const token = unseal(channel.tokenSealed);
+  if (!token) return EXPIRED;
 
   const account = await accountNumbers(token, channel.wabaId);
-  if (!account.ok) throw new BusinessError(account.error);
+  if (!account.ok) return notYet(account);
   const number = account.numbers.find((n) => n.id === channel.numberId);
-  if (!number) throw new BusinessError("Este número não está mais na conta do escritório na Meta.");
+  if (!number) return { state: "autorizar", message: "Este número saiu da conta autorizada. Autorize de novo na Meta, na conta em que ele está." };
   const subscribed = await subscribeAccount(token, channel.wabaId);
-  if (!subscribed.ok) throw new BusinessError(subscribed.error);
+  if (!subscribed.ok) return notYet(subscribed);
 
   let pin: string | undefined;
   if (!number.registered) {
@@ -150,7 +163,7 @@ export async function turnOn(officeId: string, id: string, options: TurnOnOption
       await channelRef(id).update({ needsPin: true, pinSealed: FieldValue.delete() });
       return { state: "codigo", message: options.pin ? registered.error : "Este número já tem a confirmação em duas etapas. Digite o código de seis números que você criou." };
     }
-    if (!registered.ok) throw new BusinessError(registered.error);
+    if (!registered.ok) return notYet(registered);
   }
 
   const at = now.toISOString();
@@ -189,8 +202,8 @@ export async function turnOn(officeId: string, id: string, options: TurnOnOption
 // ---------------------------------------------------------------------------
 
 /**
- * Desliga o número e esquece a chave da conta. As conversas ficam. `pin`: o número que foi registrado por aqui leva o
- * código que a Meta pede para usá-lo em outro lugar.
+ * Desliga o número e esquece a chave da conta. As conversas ficam. O que só foi achado na conta sai da lista. `pin`: o
+ * número que foi registrado por aqui leva o código que a Meta pede para usá-lo em outro lugar.
  */
 export async function turnOff(officeId: string, id: string, actor: PartnerActor, now: Date = new Date()): Promise<{ pin?: string }> {
   const at = now.toISOString();
@@ -202,8 +215,8 @@ export async function turnOff(officeId: string, id: string, actor: PartnerActor,
     const last = !account.some((c) => c.status !== "desligado");
     const off = (c: ChatChannel): ChatChannel => ({ ...c, tokenSealed: undefined, accessUntil: undefined, pinSealed: undefined, needsPin: undefined });
     writeChannel(tx, { ...off(channel), status: "desligado", statusAt: at, statusReason: undefined, health: undefined, checkedAt: undefined, contactSync: undefined, historySync: undefined, historyProgress: undefined }, at);
-    // Era o último da conta: a chave guardada nos que só foram achados também sai.
-    if (last) for (const c of account) if (c.officeId === officeId && c.tokenSealed) writeChannel(tx, off(c), at);
+    // Era o último ligado da conta: a chave guardada nos que só foram achados também sai.
+    if (last && channel.status !== "desligado") for (const c of account) if (c.officeId === officeId && c.tokenSealed) writeChannel(tx, off(c), at);
     return { channel, last };
   });
   if (!done) return {};
@@ -214,7 +227,6 @@ export async function turnOff(officeId: string, id: string, actor: PartnerActor,
   return { pin: unseal(done.channel.pinSealed) ?? undefined };
 }
 
-export const CHANNEL_LABEL_MAX = 30;
 export async function labelChannel(officeId: string, id: string, label: string): Promise<void> {
   const clean = label.replace(/\s+/g, " ").trim();
   if (clean.length > CHANNEL_LABEL_MAX) throw new BusinessError(`O nome pode ter até ${CHANNEL_LABEL_MAX} letras.`);

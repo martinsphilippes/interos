@@ -1,7 +1,7 @@
 import "server-only";
 /**
  * ConnectInter (seção 8.9): ligar o WhatsApp de um escritório ao aplicativo da Intercert na Meta (`chat-app.ts`). O
- * responsável autoriza na janela da Meta, e o escritório ganha a própria chave: a conta, a forma de pagamento e os modelos
+ * responsável autoriza na página da Meta, e o escritório ganha a própria chave: a conta, a forma de pagamento e os modelos
  * continuam sendo dele. Nada aqui lança por causa da Meta: a recusa volta com o texto.
  */
 import { timingSafeEqual } from "node:crypto";
@@ -11,6 +11,7 @@ import { parseMessagingLimit } from "@/domain/boleto-send";
 import { digitsOnly } from "@/domain/phone";
 import type { MetaReply } from "@/domain/whatsapp-diagnostics";
 import { chatApp, type ChatApp } from "./chat-app";
+import { GRAPH_VERSION } from "./meta-graph";
 import { GRAPH, metaCall, noAnswer, type WhatsappAccount } from "./whatsapp-cloud";
 import { unseal } from "./vault";
 
@@ -34,11 +35,20 @@ export function accountOf(channel: Pick<ChatChannel, "tokenSealed" | "numberId" 
   };
 }
 
-type Outcome<T = object> = ({ ok: true } & T) | { ok: false; error: string; code?: number };
+/** A chave não vale mais, ou não alcança o que se pediu: só autorizando de novo. */
+const lostAccess = ({ error }: MetaReply<unknown>): boolean => [0, 3, 10, 190, 200].includes(error?.code ?? -1) || (error?.code === 100 && error.error_subcode === 33);
 
-function refused(reply: MetaReply<unknown>, action: string): { ok: false; error: string; code?: number } {
+interface Refusal {
+  ok: false;
+  error: string;
+  code?: number;
+  lost: boolean;
+}
+type Outcome<T = object> = ({ ok: true } & T) | Refusal;
+
+function refused(reply: MetaReply<unknown>, action: string): Refusal {
   if (reply.error || reply.status) console.error(`[connectinter] ${action}: HTTP ${reply.status} ${reply.error?.code ?? ""} ${reply.error?.message ?? ""}`);
-  return { ok: false, error: noAnswer(reply) ? NO_ANSWER : connectText(reply.error?.code, detailOf(reply)), code: reply.error?.code };
+  return { ok: false, error: noAnswer(reply) ? NO_ANSWER : connectText(reply.error?.code, detailOf(reply)), code: reply.error?.code, lost: lostAccess(reply) };
 }
 
 const at = (id: string, path = "") => `${GRAPH}/${encodeURIComponent(id)}${path}`;
@@ -47,20 +57,39 @@ const at = (id: string, path = "") => `${GRAPH}/${encodeURIComponent(id)}${path}
 // Ligar
 // ---------------------------------------------------------------------------
 
-/** O código que a janela da Meta devolve vale uma vez, por poucos minutos, e vira a chave do escritório. */
-export async function exchangeCode(app: ChatApp, code: string): Promise<Outcome<{ token: string }>> {
-  const query = new URLSearchParams({ client_id: app.appId, client_secret: app.appSecret, code });
+/**
+ * A página da Meta em que o responsável autoriza. É ida e volta, sem o script dela no portal: funciona no celular e com
+ * janelas bloqueadas, e a versão 5 já mantém no aplicativo o número que está nele. A `redirectUri` precisa estar cadastrada
+ * no aplicativo da Meta.
+ */
+export function authorizeUrl(app: ChatApp, redirectUri: string, state: string): string {
+  const query = new URLSearchParams({
+    client_id: app.appId,
+    config_id: app.configId,
+    redirect_uri: redirectUri,
+    state,
+    response_type: "code",
+    override_default_response_type: "true",
+    extras: JSON.stringify({ version: "v5", features: [] }),
+  });
+  return `https://www.facebook.com/${GRAPH_VERSION}/dialog/oauth?${query}`;
+}
+
+/** O código que a Meta devolve vale uma vez, por poucos minutos, e vira a chave do escritório. A `redirectUri` é a da ida. */
+export async function exchangeCode(app: ChatApp, code: string, redirectUri: string): Promise<Outcome<{ token: string }>> {
+  const query = new URLSearchParams({ client_id: app.appId, client_secret: app.appSecret, redirect_uri: redirectUri, code });
   const reply = await metaCall<{ access_token?: string }>(`${GRAPH}/oauth/access_token?${query}`, "");
   return reply.ok && reply.data?.access_token ? { ok: true, token: reply.data.access_token } : refused(reply, "troca do código");
 }
 
 /** Contas do WhatsApp que a chave alcança, a mais nova primeiro, e até quando a chave vale. */
-export async function readGrant(app: ChatApp, token: string): Promise<{ accounts: string[]; expiresAt?: string }> {
+export async function readGrant(app: ChatApp, token: string): Promise<Outcome<{ accounts: string[]; expiresAt?: string }>> {
   const reply = await metaCall<{ data?: { expires_at?: number; granular_scopes?: { scope?: string; target_ids?: string[] }[] } }>(`${GRAPH}/debug_token?input_token=${encodeURIComponent(token)}`, `${app.appId}|${app.appSecret}`);
+  if (!reply.ok) return refused(reply, "leitura da autorização");
   const data = reply.data?.data;
   const scopes = (data?.granular_scopes ?? []).filter((s) => s.scope === "whatsapp_business_management" || s.scope === "whatsapp_business_messaging");
   const expires = Number(data?.expires_at) || 0;
-  return { accounts: [...new Set(scopes.flatMap((s) => s.target_ids ?? []))], ...(expires > 0 ? { expiresAt: new Date(expires * 1000).toISOString() } : {}) };
+  return { ok: true, accounts: [...new Set(scopes.flatMap((s) => s.target_ids ?? []))], ...(expires > 0 ? { expiresAt: new Date(expires * 1000).toISOString() } : {}) };
 }
 
 export interface FoundNumber {
@@ -85,7 +114,7 @@ interface NumberReply {
   status?: string;
 }
 
-/** Números de uma conta. É a leitura com a chave do escritório que prova o acesso: o que o navegador diz não basta. */
+/** Números de uma conta. */
 export async function accountNumbers(token: string, wabaId: string): Promise<Outcome<{ numbers: FoundNumber[] }>> {
   const reply = await metaCall<{ data?: NumberReply[] }>(at(wabaId, `/phone_numbers?fields=${NUMBER_FIELDS}&limit=100`), token);
   if (!reply.ok) return refused(reply, "leitura dos números");
@@ -144,14 +173,12 @@ export type HealthCheck =
   /** `lost`: a chave não vale mais ou perdeu o acesso. Sem ela, nada entra nem sai. */
   | { ok: false; error: string; lost: boolean };
 
-const LOST = new Set([0, 3, 10, 190, 200]);
-
 export async function numberHealth(account: WhatsappAccount, now: Date): Promise<HealthCheck> {
   const { token, phoneNumberId } = account;
   if (!token || !phoneNumberId) return { ok: false, error: refusalText(190), lost: true };
   const reply = await metaCall<HealthReply>(at(phoneNumberId, `?fields=${NUMBER_FIELDS},quality_rating,whatsapp_business_manager_messaging_limit,health_status`), token);
   const n = reply.data;
-  if (!reply.ok || !n) return { ok: false, error: noAnswer(reply) ? NO_ANSWER : refusalText(reply.error?.code, detailOf(reply)), lost: LOST.has(reply.error?.code ?? -1) };
+  if (!reply.ok || !n) return { ok: false, error: noAnswer(reply) ? NO_ANSWER : refusalText(reply.error?.code, detailOf(reply)), lost: lostAccess(reply) };
   const problems = (n.health_status?.entities ?? []).flatMap((e) => (e.errors ?? []).map((x) => healthText(x.error_code, x.error_description)));
   const limit = n.whatsapp_business_manager_messaging_limit ? parseMessagingLimit(n.whatsapp_business_manager_messaging_limit) : undefined;
   const quality = QUALITY[n.quality_rating ?? ""];

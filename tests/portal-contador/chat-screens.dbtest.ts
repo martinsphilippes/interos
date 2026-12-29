@@ -7,7 +7,15 @@ import ExcelJS from "exceljs";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const jar = new Map<string, string>();
-vi.mock("next/headers", () => ({ cookies: vi.fn(async () => ({ get: (name: string) => (jar.has(name) ? { value: jar.get(name)! } : undefined), set: () => undefined })) }));
+vi.mock("next/headers", () => ({
+  cookies: vi.fn(async () => ({
+    get: (name: string) => (jar.has(name) ? { value: jar.get(name)! } : undefined),
+    // Com um objeto só: o cookie da ida à Meta. A renovação da sessão passa o nome separado, e aqui não interessa.
+    set: (cookie: string | { name: string; value: string }) => (typeof cookie === "string" ? undefined : void jar.set(cookie.name, cookie.value)),
+    delete: ({ name }: { name: string }) => void jar.delete(name),
+  })),
+  headers: vi.fn(async () => new Headers({ host: "interos.com.br" })),
+}));
 vi.mock("next/navigation", () => ({
   redirect: (url: string) => {
     throw new Error(`REDIRECT ${url}`);
@@ -33,7 +41,7 @@ import { CHAT_MESSAGES_PAGE, usageId, type Chat, type ChatChannel, type ChatMess
 import type { ChatBatchItem } from "@/domain/partners/office-chat-batch";
 import type { DriveFile } from "@/domain/partners/office-drive";
 import type { OfficeTask } from "@/domain/partners/office-tasks";
-import type { PartnerRole } from "@/domain/partners/types";
+import type { PartnerMembership, PartnerRole } from "@/domain/partners/types";
 import * as actions from "@/server/accountant-portal/chat-actions";
 import { getChatHome, getChatSummary, type ChatNews, type MessagePage, type MessageView, type OpenChat } from "@/server/accountant-portal/chat";
 import { getBatchSetup, getBatchStart, listBatches, type BatchDetail, type BatchSetup } from "@/server/accountant-portal/chat-batches";
@@ -307,7 +315,7 @@ describe("responder", () => {
       expect((await r).status).toBe(403);
     const base = { officeId: w.id, id, chatId: id, channelId: w.channel.id };
     const all: ActionResult<unknown>[] = await Promise.all(Object.values(actions).map((action) => (action as (input: unknown) => Promise<ActionResult<unknown>>)(base)));
-    expect(all).toHaveLength(18);
+    expect(all).toHaveLength(19);
     expect(new Set(all.map((r) => (r.ok ? "aceitou" : r.error)))).toEqual(new Set([ACCESS_DENIED_MESSAGE]));
     expect(sentMessages()).toEqual([]);
   });
@@ -625,23 +633,54 @@ describe("envio em lote", () => {
 });
 
 describe("números, modelos e ajustes", () => {
+  it("a ida à Meta e a volta: só no navegador e no escritório em que começou, e uma vez só", async () => {
+    const [w, other] = [await office("ana"), await chatWorld()];
+    const start = async () => new URL((await ok(actions.startNumberAction({ officeId: w.id }))).url).searchParams;
+    const query = await start();
+    expect(query.get("redirect_uri")).toBe("https://interos.com.br/portal-contador/conversas/ajustes");
+    const state = query.get("state")!;
+    expect(state.length).toBeGreaterThan(30);
+    const cookies = [...jar];
+    const back = (w: World, state: string) => reply(FIND(post(w, { code: "codigo-da-volta-da-meta", state })));
+    const EXPIRED = "A autorização venceu, ou começou em outro navegador ou escritório. Clique em Ligar um número e tente de novo.";
+    expect(await back(w, "inventado")).toMatchObject({ status: 400, error: EXPIRED });
+    signIn(other, "ana");
+    expect(await back(other, state)).toMatchObject({ status: 400, error: EXPIRED });
+    expect(meta.calls).toEqual([]);
+    // A volta certa é gasta mesmo quando a Meta recusa o código.
+    signIn(w, "ana");
+    metaSays("oauth/access_token", refusal(100));
+    expect((await back(w, state)).error).toContain("A Meta não deixou ligar o número");
+    expect(await back(w, state)).toMatchObject({ status: 400, error: EXPIRED });
+    // Quem não é responsável nem começa.
+    jar.clear();
+    signIn(w, "bruno");
+    expect(await refused(actions.startNumberAction({ officeId: w.id }))).toBe(ACCESS_DENIED_MESSAGE);
+    cookies.forEach(([name, value]) => name.includes("connectinter") && jar.set(name, value));
+    expect((await back(w, state)).status).toBe(403);
+  });
+
   it("acha os números da conta e liga um", async () => {
     const w = await office("ana");
     await ok(actions.turnOffNumberAction({ officeId: w.id, id: w.channel.id }));
+    const state = new URL((await ok(actions.startNumberAction({ officeId: w.id }))).url).searchParams.get("state")!;
     metaSays("oauth/access_token", { json: { access_token: "chave-nova-do-escritorio" } });
     metaSays("debug_token", { json: { data: { is_valid: true, app_id: "9001", scopes: ["whatsapp_business_management", "whatsapp_business_messaging"], granular_scopes: [{ scope: "whatsapp_business_management", target_ids: ["8001"] }] } } });
     metaSays("8001/phone_numbers", { json: { data: [{ id: "70012345", display_phone_number: "+55 88 3511-0009", verified_name: "Alfa", is_on_biz_app: true }] } });
-    const found = await reply<ChannelView[]>(FIND(post(w, { code: "codigo-da-janela-da-meta", accounts: ["8001"] })));
+    const found = await reply<ChannelView[]>(FIND(post(w, { code: "codigo-da-volta-da-meta", state })));
     expect(found).toMatchObject({ status: 200, data: [{ status: "desligado", authorized: true, onApp: true, phone: "(88) 3511-0009" }] });
     expect(JSON.stringify(found)).not.toContain("chave-nova");
     const id = found.data[0].id;
+    // Achado e ainda não ligado: aparece nos ajustes, e em mais lugar nenhum.
+    expect((await getSettingsHome(scope(w, "ana"), 1)).channels.map((c) => [c.phone, c.connectedAt === undefined])).toEqual([["(88) 3511-0000", false], ["(88) 3511-0009", true]]);
+    expect((await getChatHome(scope(w))).channels.map((c) => c.phone)).toEqual(["(88) 3511-0000"]);
     expect(await reply(CONNECT(post(w, { id, history: true }, "PUT")))).toMatchObject({ status: 200, data: { state: "ligado" } });
     expect(await getById<ChatChannel>(COLLECTIONS.partnerChatChannels, id)).toMatchObject({ status: "ativo", historySync: "pedida" });
     expect((await reply(CONNECT(post(w, { id, pin: "12" }, "PUT")))).error).toBe("O código tem seis números.");
     expect((await reply(FIND(post(w, { code: "" })))).status).toBe(400);
     await ok(actions.labelNumberAction({ officeId: w.id, id, label: "Recepção" }));
     const home = await getSettingsHome(scope(w, "ana"), 2);
-    expect(home).toMatchObject({ limit: 2, meta: { appId: "9001", configId: "77" } });
+    expect(home.limit).toBe(2);
     expect(home.channels.map((c) => [c.label, c.status])).toEqual([["Recepção", "ativo"], ["(88) 3511-0000", "desligado"]]);
   });
 
@@ -653,6 +692,19 @@ describe("números, modelos e ajustes", () => {
     expect(use).toHaveLength(6);
     expect(use[0]).toMatchObject({ month, received: 12, sent: 30, reais: expect.closeTo(0.35), waits: { "15min": 4, "1h": 0 } });
     expect(use[1]).toMatchObject({ received: 0, reais: 0, billed: {} });
+  });
+
+  it("a assinatura aparece como vale: sem escolha, ligada quando mais de uma pessoa atende", async () => {
+    const w = await office("ana");
+    const sign = async () => (await getSettingsHome(scope(w, "ana"), 1)).settings.sign;
+    expect(await sign()).toBe(true);
+    const memberships = await list<PartnerMembership>(COLLECTIONS.partnerMemberships, { where: [["officeId", "==", w.id]] });
+    await update(COLLECTIONS.partnerMemberships, memberships.find((m) => m.partnerUserId === w.bruno.id)!.id, { status: "desligado" } as never);
+    expect(await sign()).toBe(false);
+    // Mudar outra coisa não escolhe por ele.
+    await ok(actions.saveChatSettingsAction({ officeId: w.id, settings: { showRead: true } }));
+    await update(COLLECTIONS.partnerMemberships, memberships.find((m) => m.partnerUserId === w.bruno.id)!.id, { status: "ativo" } as never);
+    expect(await sign()).toBe(true);
   });
 
   it("ajustes e respostas prontas chegam às conversas", async () => {

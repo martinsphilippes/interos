@@ -7,7 +7,7 @@ import { createHash } from "node:crypto";
 import { crc32 } from "node:zlib";
 import { COLLECTIONS } from "../../src/domain/types";
 import { addMonths, monthOf } from "../../src/domain/partners/bank-calendar";
-import { DEFAULT_CLOSED_TEXT, DEFAULT_HOURS, channelId, contactKeys, previewOf, usageId, type Chat, type ChatChannel, type ChatMessage, type ChatSettings, type ChatUsage } from "../../src/domain/partners/office-chat";
+import { DEFAULT_HOURS, channelId, contactKeys, previewOf, usageId, type Chat, type ChatChannel, type ChatMessage, type ChatSettings, type ChatUsage } from "../../src/domain/partners/office-chat";
 import { documentTitle, type ChatBatch, type ChatBatchItem } from "../../src/domain/partners/office-chat-batch";
 import { STANDARD_DEFS, STANDARD_TEMPLATES, standardTemplate, templateText, type ChatTemplate } from "../../src/domain/partners/office-chat-templates";
 import type { OfficeClient } from "../../src/domain/partners/office-clients";
@@ -120,7 +120,6 @@ export async function seedOfficeChat({ store }: SeedContext, officeId: string, o
     id: officeId,
     hours: DEFAULT_HOURS,
     closedOn: true,
-    closedText: DEFAULT_CLOSED_TEXT,
     quickReplies: [
       { id: "qr_demo_1", title: "Admissão", text: "Para a admissão, mande por aqui: CPF, data de nascimento, endereço com CEP, função, salário e o dia em que começa." },
       { id: "qr_demo_2", title: "Prazo das guias", text: "As guias do mês saem até o dia 15. Se precisar antes, é só avisar." },

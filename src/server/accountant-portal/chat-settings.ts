@@ -5,15 +5,14 @@
 import { COLLECTIONS } from "@/domain/types";
 import { addMonths, monthOf } from "@/domain/partners/bank-calendar";
 import {
-  DEFAULT_CLOSED_TEXT,
   DEFAULT_HOURS,
   DEFAULT_MENU_DEPARTMENTS,
-  DEFAULT_MENU_TEXT,
   WAIT_BUCKETS,
   WARN_MINUTES_DEFAULT,
   channelLabel,
   chatName,
   phoneText,
+  signsByDefault,
   usageCost,
   type Chat,
   type ChannelHealth,
@@ -29,10 +28,8 @@ import {
 import type { ChatTemplate, ChatTemplateCategory, ChatTemplateStatus, StandardTemplate, TemplateField } from "@/domain/partners/office-chat-templates";
 import type { OfficeDepartment } from "@/domain/partners/office-clients";
 import { dateKey } from "@/lib/format";
-import { chatApp } from "../integrations/chat-app";
-import { GRAPH_VERSION } from "../integrations/meta-graph";
-import { officeNumbers } from "./chat";
-import { fieldsOwn, getOwn, listOwn, type PortalScope } from "./scope";
+import { knownNumbers, officeNumbers } from "./chat";
+import { fieldsOwn, getOwn, listOfficePeople, listOwn, type PortalScope } from "./scope";
 
 // ---------------------------------------------------------------------------
 // Números
@@ -51,15 +48,16 @@ export interface ChannelView {
   reason?: string;
   /** Continua no celular, pelo aplicativo WhatsApp Business. */
   onApp?: boolean;
-  /** Dá para ligar sem abrir a janela da Meta outra vez. */
+  /** Dá para ligar sem passar pela página da Meta outra vez. */
   authorized: boolean;
   /** Pede o código da confirmação em duas etapas. */
   needsPin?: boolean;
   contacts?: SyncState;
   history?: { state: SyncState; progress: number };
   health?: ChannelHealth;
-  connectedByName: string;
-  connectedAt: string;
+  /** Quem ligou e quando. Ausentes: só foi achado na conta, e nunca ligado. */
+  connectedByName?: string;
+  connectedAt?: string;
 }
 
 export const channelView = (c: ChatChannel): ChannelView => ({
@@ -112,24 +110,25 @@ const USE_MONTHS = 6;
 // ---------------------------------------------------------------------------
 
 export interface ChatSettingsView {
+  /** O que vale agora: enquanto o escritório não escolhe, depende de quantas pessoas atendem. */
   sign: boolean;
   showRead: boolean;
   hours: DayHours[];
   closedOn: boolean;
-  closedText: string;
+  /** Os textos que o escritório escreveu; ausentes, vale o automático. */
+  closedText?: string;
   menuOn: boolean;
-  menuText: string;
+  menuText?: string;
   menuDepartments: OfficeDepartment[];
   warnMinutes: number;
 }
 
 export interface SettingsHome {
-  /** O que a janela da Meta precisa: identificadores públicos, nunca o segredo. */
-  meta: { appId: string; configId: string; version: string } | null;
-  /** Quantos números o escritório pode ligar. */
+  /** Quantos números o escritório pode ter ligados. */
   limit: number;
+  /** Os do escritório, e os só achados na conta da Meta que ainda dá para ligar. */
   channels: ChannelView[];
-  /** Uso de cada número, do mês corrente para trás. */
+  /** Uso de cada número que já foi ligado, do mês corrente para trás. */
   use: Record<string, MonthUse[]>;
   quickReplies: QuickReply[];
   settings: ChatSettingsView;
@@ -140,28 +139,27 @@ export interface SettingsHome {
 export async function getSettingsHome(scope: PortalScope, limit: number): Promise<SettingsHome> {
   const month = monthOf(dateKey(new Date()));
   const months = Array.from({ length: USE_MONTHS }, (_, i) => addMonths(month, -i));
-  const [channels, usage, settings, personal] = await Promise.all([
-    officeNumbers(scope),
+  const [known, usage, settings, team, personal] = await Promise.all([
+    knownNumbers(scope),
     listOwn<ChatUsage>(COLLECTIONS.partnerChatUsage, scope, [["month", "in", months]]),
     getOwn<ChatSettings>(COLLECTIONS.partnerChatSettings, scope, scope.officeId),
+    listOfficePeople(scope, ["ativo"]),
     fieldsOwn<Chat, "phone" | "username" | "name" | "savedName" | "profileName">(COLLECTIONS.partnerChats, scope, [["personal", "==", true]], ["phone", "username", "name", "savedName", "profileName"]),
   ]);
-  const app = chatApp();
   const used = new Map(usage.map((u) => [`${u.channelId}|${u.month}`, u]));
   return {
-    meta: app && { appId: app.appId, configId: app.configId, version: GRAPH_VERSION },
     limit,
-    channels: channels.map(channelView),
-    use: Object.fromEntries(channels.map((c) => [c.id, months.map((m) => monthUse(m, used.get(`${c.id}|${m}`)))])),
+    channels: known.filter((c) => c.connectedAt || c.tokenSealed).map(channelView),
+    use: Object.fromEntries(known.filter((c) => c.connectedAt).map((c) => [c.id, months.map((m) => monthUse(m, used.get(`${c.id}|${m}`)))])),
     quickReplies: settings?.quickReplies ?? [],
     settings: {
-      sign: Boolean(settings?.sign),
+      sign: settings?.sign ?? signsByDefault(team.filter((p) => p.membership.role !== "consulta").length),
       showRead: Boolean(settings?.showRead),
       hours: settings?.hours ?? DEFAULT_HOURS,
       closedOn: Boolean(settings?.closedOn),
-      closedText: settings?.closedText ?? DEFAULT_CLOSED_TEXT,
+      closedText: settings?.closedText,
       menuOn: Boolean(settings?.menuOn),
-      menuText: settings?.menuText ?? DEFAULT_MENU_TEXT,
+      menuText: settings?.menuText,
       menuDepartments: settings?.menuDepartments ?? DEFAULT_MENU_DEPARTMENTS,
       warnMinutes: settings?.warnMinutes ?? WARN_MINUTES_DEFAULT,
     },

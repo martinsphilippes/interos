@@ -7,7 +7,7 @@
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import type { ActionResult } from "@/domain/types";
-import { AUTO_TEXT_MAX, CHAT_NAME_MAX, CHAT_NOTE_MAX, QUICK_REPLY_TEXT_MAX, QUICK_REPLY_TITLE_MAX, phoneToWrite, type QuickReply } from "@/domain/partners/office-chat";
+import { AUTO_TEXT_MAX, CHANNEL_LABEL_MAX, CHAT_NAME_MAX, CHAT_NOTE_MAX, QUICK_REPLY_TEXT_MAX, QUICK_REPLY_TITLE_MAX, phoneToWrite, type QuickReply } from "@/domain/partners/office-chat";
 import { BATCH_MAX } from "@/domain/partners/office-chat-batch";
 import { TEMPLATE_TEXT_MAX, TEMPLATE_TITLE_MAX, type ChatTemplateStatus } from "@/domain/partners/office-chat-templates";
 import { OFFICE_DEPARTMENTS } from "@/domain/partners/office-clients";
@@ -15,12 +15,13 @@ import type { PortalPermissionKey } from "@/domain/permissions";
 import { ACCESS_DENIED_MESSAGE, BusinessError, PermissionError, failAction } from "../auth/errors";
 import { canPortal, requirePortalPermission, type PartnerContext } from "../auth/partner-session";
 import { cancelBatch, reviewBatch, type BatchAsk, type BatchReview } from "../partners/chat/batches";
-import { CHANNEL_LABEL_MAX, labelChannel, readyChannel, turnOff } from "../partners/chat/channels";
+import { labelChannel, readyChannel, turnOff } from "../partners/chat/channels";
 import { changeChat, deleteChat, keepFile, makePersonal, revealOriginal, taskFromChat, undoPersonal, type ChatChange } from "../partners/chat/organize";
 import { openChat, writeNote } from "../partners/chat/send";
 import { removeQuickReply, saveQuickReply, saveSettings, type SettingsChange } from "../partners/chat/settings";
 import { createStandards, createTemplate, syncTemplates } from "../partners/chat/templates";
 import { deletedFile, ownMessage, whoOf, type ChatFileView, type MessageView } from "./chat";
+import { startAuthorization } from "./chat-connect";
 import { actorOf } from "./http";
 import { scopeOf } from "./scope";
 
@@ -252,6 +253,17 @@ export async function syncChatTemplatesAction(input: unknown): Promise<ActionRes
 // ---------------------------------------------------------------------------
 // Ajustes
 // ---------------------------------------------------------------------------
+
+/** Começa a ligar um número: devolve o endereço da página da Meta em que o responsável autoriza. */
+export async function startNumberAction(input: unknown): Promise<ActionResult<{ url: string }>> {
+  try {
+    const { officeId } = officeOf.parse(input);
+    const ctx = await requirePortalPermission("contador.conversas.configurar", { officeId });
+    return { ok: true, data: { url: await startAuthorization(ctx.office.id) } };
+  } catch (error) {
+    return failAction(error, "Não foi possível abrir a página da Meta", "portal-contador");
+  }
+}
 
 /** Desliga o número. As conversas ficam. Devolve o código que a Meta pede para usá-lo em outro lugar, se foi criado aqui. */
 export async function turnOffNumberAction(input: unknown): Promise<ActionResult<{ pin?: string }>> {
