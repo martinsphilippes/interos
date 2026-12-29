@@ -40,9 +40,9 @@ import {
   type PortalLinkState,
 } from "@/domain/portal";
 import { hasPrintableBoleto } from "@/domain/boleto-print";
-import { COLLECTIONS, type Billing, type Client, type Contact, type Contract, type ContractAmendment, type DomainEvent, type Invoice, type InvoiceFile, type Opportunity, type Organization, type PortalLink, type User, type UserRef } from "@/domain/types";
+import { COLLECTIONS, type Billing, type Client, type Contact, type Contract, type Invoice, type InvoiceFile, type Organization, type PortalLink, type User, type UserRef } from "@/domain/types";
 import { generatePortalToken, hashPortalToken, portalLinkIdFor } from "./token";
-import { buildPortalContent, isContractVisibleInPortal, orderPortalBillings, type PortalContent } from "./content";
+import { buildPortalContent, orderPortalBillings, type PortalContent } from "./content";
 
 /** Quem "age" no acesso público (não é usuário do sistema). */
 export const PORTAL_VISITOR: UserRef = { id: "cliente", name: "Cliente (portal)" };
@@ -398,33 +398,12 @@ async function registerAccess(token: string, now: Date): Promise<{ link: PortalL
 async function readPortalContent(link: PortalLink, now: Date): Promise<PortalContent | null> {
   const client = await getById<Client>(COLLECTIONS.clients, link.clientId);
   if (!client) return null;
-  const [contracts, billings, amendments, invoices] = await Promise.all([
+  const [contracts, billings, invoices] = await Promise.all([
     list<Contract>(COLLECTIONS.contracts, { where: [["clientId", "==", client.id]] }),
     list<Billing>(COLLECTIONS.billing, { where: [["clientId", "==", client.id]] }),
-    list<ContractAmendment>(COLLECTIONS.contractAmendments, { where: [["clientId", "==", client.id]] }),
     list<Invoice>(COLLECTIONS.invoices, { where: [["clientId", "==", client.id]] }),
   ]);
-  const today = dateKey(now);
-  const visible = contracts.filter((c) => isContractVisibleInPortal(c, today));
-  const opportunities = await getManyByIds<Opportunity>(COLLECTIONS.opportunities, visible.map((c) => c.opportunityId ?? ""));
-  const { mergedBillingData } = await import("@/server/finance/service");
-  const billingDataByContract: Record<string, { legalName?: string; document?: string; email?: string; address: NonNullable<Client["address"]> }> = {};
-  const sentAtByContract: Record<string, string | undefined> = {};
-  await Promise.all(
-    visible.map(async (c) => {
-      const merged = mergedBillingData(client, c.opportunityId ? (opportunities.get(c.opportunityId) ?? null) : null);
-      billingDataByContract[c.id] = { legalName: merged.legalName, document: merged.document, email: merged.email, address: merged.address };
-      if (c.signatureEnvelopeId) {
-        const events = await list<DomainEvent>(COLLECTIONS.events, { where: [["entityId", "==", c.id]] });
-        sentAtByContract[c.id] = events
-          .filter((e) => e.type === "contract.sent_for_signature")
-          .map((e) => e.occurredAt)
-          .sort()
-          .pop();
-      }
-    }),
-  );
-  return buildPortalContent({ client, contracts, billings, amendments, billingDataByContract, sentAtByContract, today, invoices });
+  return buildPortalContent({ client, contracts, billings, today: dateKey(now), invoices });
 }
 
 /**
