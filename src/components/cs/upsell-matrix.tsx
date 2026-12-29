@@ -10,9 +10,12 @@ import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { FormField } from "@/components/ui/form-field";
+import { Pagination } from "@/components/ui/pagination";
+import { SearchInput } from "@/components/ui/search-input";
+import { Select } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { HealthIndicator } from "./cs-bits";
-import { useCsAction } from "./use-cs";
+import { useCsAction, useCsUrl } from "./use-cs";
 
 const LEGEND = [
   { icon: <Check className="size-3.5 text-success" />, label: "Contratado" },
@@ -63,19 +66,43 @@ const stickyShadow = "group-data-[scrolled]/matrix:shadow-[12px_0_12px_-10px_rgb
  *
  * Os nomes dos produtos aparecem inteiros (quebram entre palavras, em até duas ou três linhas); quando a tela não
  * comporta todas as colunas, a matriz rola de lado com o cliente fixo à esquerda e a borda direita esmaecida.
+ *
+ * O servidor manda uma página de clientes por vez; a busca e o filtro de produto (uma coluna só) ficam na URL.
  */
-export function UpsellMatrixView({ data, canGenerate = true, clientLink = true }: { data: Pick<Matrix, "products" | "rows">; canGenerate?: boolean; clientLink?: boolean }) {
+export function UpsellMatrixView({ data, canGenerate = true, clientLink = true }: { data: Pick<Matrix, "products" | "rows" | "catalog" | "filters" | "page" | "pageSize" | "total">; canGenerate?: boolean; clientLink?: boolean }) {
   const { pending, run } = useCsAction();
-  const [selected, setSelected] = React.useState<{ clientId: string; tradeName: string; productId: string; productName: string; monthly: number; setup: number } | null>(null);
+  const { navigate } = useCsUrl();
+  const [selected, setSelected] = React.useState<{ clientId: string; tradeName: string; productId: string; productName: string; monthly: number; setup: number; missingPrice: boolean } | null>(null);
   const [need, setNeed] = React.useState("");
   const id = React.useId();
   const scroller = React.useRef<HTMLDivElement>(null);
   useMatrixEdges(scroller, data.rows.length > 0);
 
-  if (data.rows.length === 0) return <p className="p-6 text-center text-sm text-muted">Nenhum cliente na carteira selecionada.</p>;
+  const filters = (
+    <div className="flex flex-col gap-2 px-4 pt-3 sm:flex-row">
+      <SearchInput size="sm" value={data.filters.q ?? ""} onChange={(q) => navigate({ q, pagina: null }, { replace: true })} debounceMs={400} placeholder="Buscar cliente…" aria-label="Buscar cliente" className="sm:w-56" />
+      <Select
+        aria-label="Produto"
+        size="sm"
+        className="sm:w-72"
+        value={data.filters.productId ?? ""}
+        onChange={(e) => navigate({ produto: e.target.value, pagina: null })}
+        options={[{ value: "", label: "Produto: todos" }, ...data.catalog.map((p) => ({ value: p.id, label: p.name }))]}
+      />
+    </div>
+  );
+
+  if (data.rows.length === 0)
+    return (
+      <>
+        {data.filters.q ? filters : null}
+        <p className="p-6 text-center text-sm text-muted">{data.filters.q ? "Nenhum cliente encontrado." : "Nenhum cliente na carteira selecionada."}</p>
+      </>
+    );
 
   return (
     <>
+      {filters}
       <div className="flex flex-wrap gap-x-4 gap-y-1 px-4 pt-3 text-xs text-muted">
         {(canGenerate ? LEGEND : LEGEND_READ_ONLY).map((l) => (
           <span key={l.label} className="inline-flex items-center gap-1">
@@ -133,7 +160,7 @@ export function UpsellMatrixView({ data, canGenerate = true, clientLink = true }
                           className={cn("mx-auto inline-flex size-9 items-center justify-center rounded-md text-muted-light transition-colors hover:bg-brand-soft hover:text-brand-fg md:size-7")}
                           aria-label={`Gerar oportunidade de ${p.name} para ${r.tradeName}`}
                           title={`Gerar oportunidade de ${p.name}`}
-                          onClick={() => setSelected({ clientId: r.clientId, tradeName: r.tradeName, productId: p.id, productName: p.name, monthly: p.monthlyPrice, setup: p.setupPrice })}
+                          onClick={() => setSelected({ clientId: r.clientId, tradeName: r.tradeName, productId: p.id, productName: p.name, monthly: p.monthlyPrice, setup: p.setupPrice, missingPrice: p.missingPrice })}
                         >
                           <Plus className="size-4" />
                         </button>
@@ -146,6 +173,9 @@ export function UpsellMatrixView({ data, canGenerate = true, clientLink = true }
           </tbody>
         </table>
       </div>
+      {data.total > data.pageSize ? (
+        <Pagination className="px-4 py-3" page={data.page} pageSize={data.pageSize} total={data.total} onPageChange={(page) => navigate({ pagina: page > 1 ? String(page) : null })} />
+      ) : null}
 
       <Dialog open={Boolean(selected)} onOpenChange={(o) => !pending && !o && setSelected(null)}>
         <DialogContent size="sm">
@@ -164,7 +194,7 @@ export function UpsellMatrixView({ data, canGenerate = true, clientLink = true }
               <DialogHeader>
                 <DialogTitle>Gerar oportunidade</DialogTitle>
                 <DialogDescription>
-                  {selected.productName} para {selected.tradeName} · tabela {formatCurrency(selected.monthly)}/mês{selected.setup > 0 ? ` + adesão ${formatCurrency(selected.setup)}` : ""}. O vendedor responsável é notificado.
+                  {selected.productName} para {selected.tradeName} · {selected.missingPrice ? "sem preço no cadastro" : `tabela ${formatCurrency(selected.monthly)}/mês`}{selected.setup > 0 ? ` + adesão ${formatCurrency(selected.setup)}` : ""}. O vendedor responsável é notificado.
                 </DialogDescription>
               </DialogHeader>
               <DialogBody>

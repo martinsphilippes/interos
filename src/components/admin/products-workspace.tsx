@@ -19,6 +19,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { toast } from "@/components/ui/toast";
 import { cn } from "@/lib/utils";
 import { BILLING_TYPE_LABELS, normalizeText } from "./admin-model";
+import { MissingPricesCard } from "./missing-prices-card";
 import { ProductDrawer, type ProductDrawerState } from "./product-drawer";
 import { useAdminUrl } from "./use-admin-url";
 
@@ -39,7 +40,17 @@ function implementationText(p: ProductRow): string {
   return p.implementationDays !== undefined ? `${p.implementationDays} dias (sem template)` : "sem template";
 }
 
-/** Catálogo de produtos: filtros na URL, tabela/cards, reordenação, ativar/desativar e drawer de edição. */
+/** Mensalidade na lista: "Sem preço" no lugar de R$ 0,00 quando o produto está à venda e deveria ter uma. */
+function MonthlyPrice({ product }: { product: ProductRow }) {
+  if (!product.missingPrice) return formatCurrency(product.monthlyPrice);
+  return (
+    <Badge variant="warning" size="sm">
+      Sem preço
+    </Badge>
+  );
+}
+
+/** Catálogo de produtos: aviso "Sem preço", filtros na URL, tabela/cards, reordenação, ativar/desativar e drawer de edição. */
 export function ProductsWorkspace({ products, templates, permissions = { create: true, edit: true, toggle: true } }: ProductsWorkspaceProps) {
   const router = useRouter();
   const { searchParams, setLocal } = useAdminUrl();
@@ -49,12 +60,15 @@ export function ProductsWorkspace({ products, templates, permissions = { create:
   const category = searchParams.get("categoria") ?? "";
   const active = searchParams.get("ativo") ?? "";
 
+  const missing = React.useMemo(() => products.filter((p) => p.missingPrice), [products]);
+
   const items = React.useMemo(() => {
     const term = normalizeText(q);
     return products.filter((p) => {
       if (category && p.category !== category) return false;
       if (active === "1" && !p.active) return false;
       if (active === "0" && p.active) return false;
+      if (active === "sem-preco" && !p.missingPrice) return false;
       if (term && !normalizeText(`${p.code ?? ""} ${p.name} ${p.description ?? ""} ${PRODUCT_CATEGORY_LABELS[p.category]}`).includes(term)) return false;
       return true;
     });
@@ -81,6 +95,7 @@ export function ProductsWorkspace({ products, templates, permissions = { create:
 
   return (
     <div className="flex flex-col gap-3">
+      {permissions.edit && missing.length > 0 ? <MissingPricesCard products={missing} onOpen={(id) => setDrawer({ mode: "edit", id })} /> : null}
       {/*
         iPad em pé: busca numa linha, filtros e "Novo produto" na de baixo; a partir do iPad deitado, tudo numa linha só
         (a busca encolhe até 10rem). Com largura em % a busca ocupava o espaço dos filtros, que ficavam empilhados.
@@ -100,6 +115,7 @@ export function ProductsWorkspace({ products, templates, permissions = { create:
             <option value="">Ativos e inativos</option>
             <option value="1">Só ativos</option>
             <option value="0">Só inativos</option>
+            {missing.length > 0 || active === "sem-preco" ? <option value="sem-preco">Sem preço ({missing.length})</option> : null}
           </Select>
           {filtered ? (
             <Button variant="link" size="sm" className="h-auto text-xs" onClick={() => setLocal({ q: null, categoria: null, ativo: null })}>
@@ -213,7 +229,9 @@ export function ProductsWorkspace({ products, templates, permissions = { create:
                       </Badge>
                     </TableCell>
                     <TableCell className="hidden whitespace-nowrap text-right tabular-nums lg:table-cell">{formatCurrency(p.setupPrice)}</TableCell>
-                    <TableCell className="whitespace-nowrap text-right tabular-nums">{formatCurrency(p.monthlyPrice)}</TableCell>
+                    <TableCell className="whitespace-nowrap text-right tabular-nums">
+                      <MonthlyPrice product={p} />
+                    </TableCell>
                     <TableCell className="hidden whitespace-nowrap text-right tabular-nums xl:table-cell">{formatCurrency(p.hardwarePrice)}</TableCell>
                     <TableCell className="hidden whitespace-nowrap 2xl:table-cell">{BILLING_TYPE_LABELS[p.billingType]}</TableCell>
                     <TableCell className="hidden whitespace-nowrap tabular-nums text-muted xl:table-cell">
@@ -263,7 +281,7 @@ export function ProductsWorkspace({ products, templates, permissions = { create:
                       </Badge>
                     </div>
                     <p className="mt-1 text-xs text-muted tabular-nums">
-                      Setup {formatCurrency(p.setupPrice)} · Mensal {formatCurrency(p.monthlyPrice)} · HW {formatCurrency(p.hardwarePrice)}
+                      Setup {formatCurrency(p.setupPrice)} · Mensal <MonthlyPrice product={p} /> · HW {formatCurrency(p.hardwarePrice)}
                     </p>
                     <p className="text-xs text-muted">
                       {BILLING_TYPE_LABELS[p.billingType]} · comissão {pct(p.commission.setupPct)} / {pct(p.commission.recurringPct)} / {pct(p.commission.hardwarePct)}

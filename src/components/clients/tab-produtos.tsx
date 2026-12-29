@@ -1,6 +1,7 @@
 import { Package, TrendingUp } from "lucide-react";
 import type { Client360 } from "@/server/clients/queries";
 import { PRODUCT_CATEGORY_LABELS } from "@/domain/constants";
+import { isMissingPrice } from "@/domain/products/price";
 import { formatCurrency, formatDate } from "@/lib/format";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -105,7 +106,7 @@ export function TabProdutos({ data, canCreateOpportunity = true }: { data: Clien
                       </div>
                       <div>
                         <dt className="text-muted">Mensal</dt>
-                        <dd className="font-medium tabular-nums">{formatCurrency(p.monthlyPrice)}</dd>
+                        {isMissingPrice(p) ? <dd className="font-medium text-warning-fg">Sem preço</dd> : <dd className="font-medium tabular-nums">{formatCurrency(p.monthlyPrice)}</dd>}
                       </div>
                       <div>
                         <dt className="text-muted">Hardware</dt>

@@ -199,6 +199,16 @@ export type CreateProductInput = z.input<typeof createProductSchema>;
 export const updateProductSchema = productFieldsSchema.extend({ id: idSchema });
 export type UpdateProductInput = z.input<typeof updateProductSchema>;
 
+/** Preços digitados no aviso "Sem preço" da tela de Produtos: só adesão e mensalidade, de um ou mais produtos. */
+export const setProductPricesSchema = z.object({
+  items: z
+    .array(z.object({ id: idSchema, setupPrice: money("Valor de adesão"), monthlyPrice: money("Valor mensal").refine((v) => v > 0, "Digite a mensalidade") }))
+    .min(1, "Digite pelo menos um preço")
+    .max(200, "No máximo 200 produtos por vez")
+    .refine((items) => new Set(items.map((i) => i.id)).size === items.length, "Produto repetido na lista"),
+});
+export type SetProductPricesInput = z.input<typeof setProductPricesSchema>;
+
 export const moveProductSchema = z.object({ id: idSchema, direction: z.enum(["up", "down"], { message: "Direção inválida" }) });
 export const setProductActiveSchema = z.object({ id: idSchema, active: z.boolean() });
 

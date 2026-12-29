@@ -53,7 +53,9 @@ export default async function UpsellPage({ searchParams }: { searchParams: Searc
       <Card className="mb-8 overflow-hidden">
         <CardHeader className="pb-0">
           <CardTitle>Matriz da carteira</CardTitle>
-          <CardDescription>{data.rows.length} cliente(s) × {data.products.length} produto(s) ativos no catálogo.</CardDescription>
+          <CardDescription>
+            {formatNumber(data.clients)} cliente(s) × {formatNumber(data.catalog.length)} produto(s) ativos no catálogo.
+          </CardDescription>
         </CardHeader>
         <UpsellMatrixView data={data} canGenerate={caps.upsell} clientLink={links.client} />
       </Card>

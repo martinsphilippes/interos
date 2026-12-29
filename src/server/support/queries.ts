@@ -28,6 +28,7 @@ import {
   type KnowledgeArticle,
 } from "@/domain/types";
 import type { SlaState } from "@/domain/constants";
+import { isMissingPrice } from "@/domain/products/price";
 import { csatPath, getSupportTeam, isOpenTicket, type SlaInstanceExtra, type SupportTicketExtra, type TicketInteractionExtra } from "./service";
 import { TICKET_PRIORITIES, type TicketPriority } from "./schemas";
 import { can } from "@/server/auth/permissions";
@@ -456,7 +457,7 @@ export interface TicketDetail {
   reopenedFrom: { id: string; number: string } | null;
   reopenedAs: { id: string; number: string; status: SupportTicket["status"] }[];
   /** Produtos ativos do catálogo que o cliente ainda não tem (para gerar oportunidade). */
-  availableProducts: { id: string; name: string; category: Product["category"]; monthlyPrice: number; setupPrice: number }[];
+  availableProducts: { id: string; name: string; category: Product["category"]; monthlyPrice: number; setupPrice: number; missingPrice: boolean }[];
   catalog: { id: string; name: string }[];
   team: SupportUser[];
   /** Link público de avaliação (só com suporte.chamados.csat.ver e chamado resolvido/fechado). */
@@ -576,7 +577,7 @@ export async function getTicket(id: string, user?: CurrentUser, options: GetTick
     csat: csatList[0] ?? null,
     reopenedFrom: reopenedFromTicket ? { id: reopenedFromTicket.id, number: reopenedFromTicket.number } : null,
     reopenedAs: clientTickets.filter((t) => t.reopenedFromId === ticket.id).map((t) => ({ id: t.id, number: t.number, status: t.status })),
-    availableProducts: activeCatalog.filter((p) => !ownedIds.has(p.id)).map((p) => ({ id: p.id, name: p.name, category: p.category, monthlyPrice: p.monthlyPrice, setupPrice: p.setupPrice })),
+    availableProducts: activeCatalog.filter((p) => !ownedIds.has(p.id)).map((p) => ({ id: p.id, name: p.name, category: p.category, monthlyPrice: p.monthlyPrice, setupPrice: p.setupPrice, missingPrice: isMissingPrice(p) })),
     catalog: activeCatalog.map((p) => ({ id: p.id, name: p.name })),
     team: team.map(toUser),
     csatLink: resolvedOrClosed && user && can(user, "suporte.chamados.csat.ver") ? csatPath(ticket.id) : undefined,

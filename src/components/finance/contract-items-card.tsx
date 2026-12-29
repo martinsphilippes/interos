@@ -5,6 +5,7 @@ import { Package, Pencil, Plus, Trash2 } from "lucide-react";
 import type { ProposalItem } from "@/domain/types";
 import type { ProductOption } from "@/server/finance/queries";
 import { erpRefKey, erpRefLabel } from "@/domain/erp/contract-items";
+import { MISSING_PRICE_HINT, productOptionLabel } from "@/domain/products/price";
 import { updateContractItemsAction } from "@/server/finance/actions";
 import { formatCurrency, formatNumber } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -118,6 +119,8 @@ export function ContractItemsEditor({ rows, onChange, products, items = [], edit
       onChange={(e) => patch(index, { [name]: e.target.value })}
     />
   );
+  // Item adicionado de um produto sem preço de tabela, ainda sem valor digitado.
+  const needsPrice = (item: ProposalItem) => editing && !(item.monthlyValue > 0) && products.some((p) => p.id === item.productId && p.missingPrice);
   const discountTotal = hidden ? RESTRICTED_LABEL : totals.discountTotal > 0 ? `-${formatCurrency(totals.discountTotal)}` : "—";
   // Classes escritas por extenso (o Tailwind precisa encontrá-las): edição troca para a tabela em 48rem, leitura em 32rem.
   const cardsClass = editing ? "@3xl:hidden" : "@lg:hidden";
@@ -163,6 +166,7 @@ export function ContractItemsEditor({ rows, onChange, products, items = [], edit
                         <ValueLine label="Hardware" value={money(net.hardwareTotal, hidden)} />
                       </dl>
                     )}
+                    {needsPrice(item) ? <p className="mt-1.5 text-xs text-warning-fg">{MISSING_PRICE_HINT}</p> : null}
                     {item.discountPct ? (
                       <p className="mt-1.5 text-xs text-muted tabular-nums">
                         {editing
@@ -205,6 +209,7 @@ export function ContractItemsEditor({ rows, onChange, products, items = [], edit
                       <TableCell className="font-medium">
                         {item.productName}
                         {item.erp ? <span className="block text-xs font-normal text-muted">{erpRefLabel(item.erp)}</span> : null}
+                        {needsPrice(item) ? <span className="block text-xs font-normal text-warning-fg">{MISSING_PRICE_HINT}</span> : null}
                         {item.discountPct ? <span className="block text-xs font-normal text-muted @2xl:hidden">desconto {formatNumber(item.discountPct)}%</span> : null}
                       </TableCell>
                       {editing ? (
@@ -255,7 +260,7 @@ export function ContractItemsEditor({ rows, onChange, products, items = [], edit
             <option value="">Adicionar produto…</option>
             {products.map((p) => (
               <option key={p.id} value={p.id}>
-                {p.name}
+                {productOptionLabel(p)}
               </option>
             ))}
           </Select>

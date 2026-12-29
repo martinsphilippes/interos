@@ -149,6 +149,9 @@ export async function createTask(input: unknown): Promise<ActionResult<{ id: str
 - Textos da interface em português do Brasil. Identificadores em inglês.
 - Estados obrigatórios em toda lista/tela: vazio, carregando (loading.tsx), erro.
 - Sem números fixos "de enfeite": todo indicador vem do banco.
+- Tela que cresce com a carteira manda uma página por vez, com os filtros e a página na URL; os indicadores seguem
+  contando tudo no servidor. Caso medido (29/12/2026): a matriz cliente × produto (`/cs/upsell`) com 1.110 clientes e
+  144 produtos tinha 113 MB e derrubava o navegador; com 25 clientes por página (`pagina`, `q`, `produto`), abre.
 - Troca de versão com a aba aberta (a Vercel Hobby não tem Skew Protection): uma Server Action da versão anterior
   recebe 404 e o Next lança `UnrecognizedActionError`; `AppErrorView` (`src/components/layout/app-error-view.tsx`,
   usada por `src/app/(app)/error.tsx` para as páginas e por `src/app/error.tsx` para o próprio shell: presença,

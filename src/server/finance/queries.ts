@@ -31,6 +31,7 @@ import {
   type WorkflowStep,
 } from "@/domain/types";
 import { AGING_BUCKETS, agingBucket, allSigned, daysBetween, evaluateReleaseGate, isContractExpired, listBillingsSwept, pendingRecurringInstallments, requiredPaymentBilling, todayKey, type AgingBucketKey } from "./billing";
+import { isMissingPrice } from "@/domain/products/price";
 import { getFinanceAlertSettings } from "./alerts";
 import { getGateSettings, mergedBillingData } from "./service";
 import { buildContractSummary, redactContractSummary, type ContractSummaryData } from "@/components/finance/contract-summary";
@@ -353,6 +354,8 @@ export interface ProductOption {
   setupPrice: number;
   monthlyPrice: number;
   hardwarePrice: number;
+  /** À venda com mensalidade zerada: quem vende precisa digitar o valor. */
+  missingPrice: boolean;
 }
 
 export interface ContractDetail {
@@ -536,7 +539,7 @@ export const getContract = cache(async (id: string): Promise<ContractDetail | nu
     products: catalog
       .filter((p) => p.active)
       .sort((a, b) => a.order - b.order)
-      .map((p) => ({ id: p.id, name: p.name, setupPrice: p.setupPrice, monthlyPrice: p.monthlyPrice, hardwarePrice: p.hardwarePrice })),
+      .map((p) => ({ id: p.id, name: p.name, setupPrice: p.setupPrice, monthlyPrice: p.monthlyPrice, hardwarePrice: p.hardwarePrice, missingPrice: isMissingPrice(p) })),
     editable: contract.status !== "liberado" && contract.status !== "cancelado" && !signedByAll,
     expired: isContractExpired(contract),
     pendingRecurring: contract.status === "liberado" || contract.status === "pago" ? pendingRecurringInstallments(contract, billings, { horizonMonths: alertSettings.horizonteCobrancasMeses }).length : 0,

@@ -19,6 +19,7 @@ import {
 } from "@/server/support/actions";
 import { ROOT_CAUSES, ROOT_CAUSE_LABELS, TICKET_QUEUES, TICKET_QUEUE_LABELS, type RootCause, type TicketQueue } from "@/server/support/schemas";
 import { PRODUCT_CATEGORY_LABELS } from "@/domain/constants";
+import { productOptionLabel } from "@/domain/products/price";
 import { formatCurrency, formatDateTime } from "@/lib/format";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -430,14 +431,14 @@ export function OpportunityDialog({ open, onOpenChange, detail }: { open: boolea
                   <Select id={`${id}-product`} value={productId} onChange={(e) => setProductId(e.target.value)} required>
                     {products.map((p) => (
                       <option key={p.id} value={p.id}>
-                        {p.name} · {PRODUCT_CATEGORY_LABELS[p.category]}
+                        {productOptionLabel(p)} · {PRODUCT_CATEGORY_LABELS[p.category]}
                       </option>
                     ))}
                   </Select>
                 </FormField>
                 {product ? (
                   <p className="text-xs text-muted">
-                    Referência de preço: {product.monthlyPrice > 0 ? `${formatCurrency(product.monthlyPrice)}/mês` : "sem mensalidade"}
+                    Referência de preço: {product.missingPrice ? "sem preço no cadastro" : product.monthlyPrice > 0 ? `${formatCurrency(product.monthlyPrice)}/mês` : "sem mensalidade"}
                     {product.setupPrice > 0 ? ` · adesão ${formatCurrency(product.setupPrice)}` : ""}
                   </p>
                 ) : null}

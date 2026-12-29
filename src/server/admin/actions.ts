@@ -41,7 +41,7 @@ import {
 } from "@/server/auth/invariants";
 import { resolvePermissions } from "@/server/auth/permissions";
 import { loadAccessState, roleProfileDocId, userOverrideDocId, type LoadedAccessState } from "./access";
-import { createCatalogProduct, emitProductAudit, updateCatalogProduct } from "./product-service";
+import { createCatalogProduct, emitProductAudit, setCatalogProductPrices, updateCatalogProduct } from "./product-service";
 import { countOpenTasksForUser } from "./queries";
 import { isActiveUser, replaceUserChecked } from "./user-store";
 import {
@@ -56,6 +56,7 @@ import {
   SETTING_DESCRIPTIONS,
   SETTING_SCHEMAS,
   setProductActiveSchema,
+  setProductPricesSchema,
   setUserActiveSchema,
   slaRuleIdSchema,
   slaRuleSchema,
@@ -813,6 +814,19 @@ export async function updateProduct(input: unknown): Promise<ActionResult<{ id: 
     return { ok: true, data: { id } };
   } catch (error) {
     return fail(error, "Não foi possível salvar o produto");
+  }
+}
+
+/** Preços digitados no aviso "Sem preço" (adesão e mensalidade de um ou mais produtos). */
+export async function setProductPrices(input: unknown): Promise<ActionResult<{ saved: number }>> {
+  try {
+    const user = await requirePermission("admin.produtos.editar");
+    const { items } = setProductPricesSchema.parse(input);
+    await setCatalogProductPrices(items, actor(user));
+    revalidateProducts();
+    return { ok: true, data: { saved: items.length } };
+  } catch (error) {
+    return fail(error, "Não foi possível salvar os preços");
   }
 }
 

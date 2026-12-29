@@ -9,6 +9,7 @@ import type { TemplateOption } from "@/server/admin/queries";
 import type { CreateProductInput } from "@/server/admin/schemas";
 import { BILLING_TYPES } from "@/server/admin/schemas";
 import { createProduct, updateProduct } from "@/server/admin/actions";
+import { isMissingPrice } from "@/domain/products/price";
 import { Button } from "@/components/ui/button";
 import { Drawer, DrawerBody, DrawerContent, DrawerDescription, DrawerFooter, DrawerHeader, DrawerTitle } from "@/components/ui/drawer";
 import { FormField } from "@/components/ui/form-field";
@@ -155,6 +156,7 @@ function ProductForm({ product, templates, onClose, readOnly }: { product: Produ
   };
 
   const selectedTemplate = templates.find((t) => t.id === form.implementationTemplateId);
+  const missingPrice = isMissingPrice({ active: form.active, billingType: form.billingType, monthlyPrice: parseNumber(form.monthlyPrice) });
 
   return (
     <form onSubmit={submit} className="flex min-h-0 flex-1 flex-col">
@@ -203,7 +205,7 @@ function ProductForm({ product, templates, onClose, readOnly }: { product: Produ
             <FormField label="Setup / adesão" htmlFor="pd-setup" required>
               <Input id="pd-setup" type="number" inputMode="decimal" min={0} step="0.01" value={form.setupPrice} onChange={(e) => set("setupPrice", e.target.value)} required className="tabular-nums" />
             </FormField>
-            <FormField label="Mensalidade" htmlFor="pd-monthly" required>
+            <FormField label="Mensalidade" htmlFor="pd-monthly" required hint={missingPrice ? "Sem preço: digite a mensalidade ou troque o tipo de cobrança para Único." : undefined}>
               <Input id="pd-monthly" type="number" inputMode="decimal" min={0} step="0.01" value={form.monthlyPrice} onChange={(e) => set("monthlyPrice", e.target.value)} required className="tabular-nums" />
             </FormField>
             <FormField label="Hardware" htmlFor="pd-hardware" required>
