@@ -85,13 +85,17 @@ function errorOf(reply: MetaReply<unknown>, action: string, account?: WhatsappAc
   return reply.error || reply.status ? whatsappErrorText(reply.error, reply.status) : NETWORK_ERROR;
 }
 
+/** Sem a chave da conta não há o que pedir à Meta: para o escritório, é o mesmo que o acesso ter vencido. */
+const noKey = ({ explain }: WhatsappAccount): { ok: false; error: string; code?: number } =>
+  explain ? { ok: false, error: explain({ ok: false, error: { code: 190 } }), code: 190 } : { ok: false, error: "WhatsApp não configurado" };
+
 // ---------------------------------------------------------------------------
 // Envio
 // ---------------------------------------------------------------------------
 
 async function sendMessage(to: WhatsappRecipient, message: Record<string, unknown>, replyTo: string | undefined, { account, ref }: WhatsappSender): Promise<ProviderResult> {
   const { token, phoneNumberId } = account;
-  if (!token || !phoneNumberId) return { ok: false, error: "WhatsApp não configurado" };
+  if (!token || !phoneNumberId) return noKey(account);
   const target = typeof to === "string" ? { to: toInternationalDigits(to) } : { recipient: to.userId };
   if (!Object.values(target)[0]) return { ok: false, error: "Telefone do destinatário ausente" };
   const reply = await metaCall<{ messages?: { id?: string }[] }>(`${GRAPH}/${encodeURIComponent(phoneNumberId)}/messages`, token, {
@@ -105,7 +109,7 @@ async function sendMessage(to: WhatsappRecipient, message: Record<string, unknow
 /** Sobe um arquivo para mandar pelo id: assim o arquivo do cliente nunca precisa de um link público no INTEROS. */
 async function uploadMedia(account: WhatsappAccount, file: { bytes: Uint8Array<ArrayBuffer>; mimeType: string; filename: string }): Promise<{ ok: true; id: string } | { ok: false; error: string; code?: number; retryable?: boolean }> {
   const { token, phoneNumberId } = account;
-  if (!token || !phoneNumberId) return { ok: false, error: "WhatsApp não configurado" };
+  if (!token || !phoneNumberId) return noKey(account);
   const form = new FormData();
   form.set("messaging_product", "whatsapp");
   form.set("type", file.mimeType);
@@ -190,7 +194,7 @@ export type MediaDownload =
 /** Baixa um arquivo recebido: o id vira um endereço temporário (5 min), que também exige o token. */
 export async function downloadWhatsappMedia(mediaId: string, maxBytes: number, tooBig: string, account: WhatsappAccount = whatsappEnv()): Promise<MediaDownload> {
   const { token } = account;
-  if (!token) return { ok: false, error: "WhatsApp não configurado" };
+  if (!token) return noKey(account);
   const info = await metaCall<{ url?: string; mime_type?: string; file_size?: number }>(`${GRAPH}/${encodeURIComponent(mediaId)}`, token);
   if (!info.ok || !info.data?.url) return { ok: false, error: errorOf(info, "arquivo recebido indisponível", account) };
   if (Number(info.data.file_size) > maxBytes) return { ok: false, error: tooBig, permanent: true };

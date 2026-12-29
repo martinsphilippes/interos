@@ -4,7 +4,7 @@ import "server-only";
  * deixa uma linha na própria conversa, com o nome de quem mexeu. Excluir e marcar como particular apagam de verdade.
  */
 import { COLLECTIONS } from "@/domain/types";
-import { asPersonal, canSeeChat, canSeeMessage, chatName, linkClient, type Chat, type ChatChannel, type ChatMessage } from "@/domain/partners/office-chat";
+import { CHAT_NAME_MAX, asPersonal, canSeeChat, canSeeMessage, chatName, linkClient, type Chat, type ChatChannel, type ChatMessage } from "@/domain/partners/office-chat";
 import { OFFICE_DEPARTMENT_LABELS, type OfficeClient, type OfficeDepartment } from "@/domain/partners/office-clients";
 import type { DriveFile, DrivePlace } from "@/domain/partners/office-drive";
 import type { OfficeTask } from "@/domain/partners/office-tasks";
@@ -19,7 +19,6 @@ import { draftTask, type NewTaskInput } from "../tasks";
 import { auditChat } from "./channels";
 import { CHAT_NOT_FOUND, chatRef, chatSettings, holdChat, keeperOf, lockChat, lockMessage, logInChat, officeAttendants, officeBook, touch, withMessage, writeChat, writeMessage, type ChatWho } from "./store";
 
-export const CHAT_NAME_MAX = 80;
 const MESSAGE_NOT_FOUND = "Mensagem não encontrada. Recarregue a página.";
 const ONLY_RESPONSIBLE = "Só o responsável pelo escritório pode fazer isso.";
 

@@ -308,6 +308,7 @@ export const CONTADOR = {
           guards: [
             "src/app/api/portal-contador/conversas/[conversa]/route.ts#POST",
             "src/app/api/portal-contador/conversas/[conversa]/route.ts#PATCH",
+            "src/app/api/portal-contador/conversas/[conversa]/documentos/route.ts#GET",
             "src/app/api/portal-contador/conversas/anexos/route.ts#POST",
             "src/app/api/portal-contador/conversas/anexos/[arquivo]/route.ts#PUT",
             "src/app/api/portal-contador/conversas/anexos/[arquivo]/route.ts#DELETE",

@@ -13,8 +13,8 @@ import { FIELD_MAX } from "@/domain/partners/office-chat-templates";
 import { OFFICE_DEPARTMENTS } from "@/domain/partners/office-clients";
 import { dateKey } from "@/lib/format";
 import { isInlineMedia } from "@/domain/whatsapp-media";
-import { BusinessError } from "../auth/errors";
-import { OFFICE_CHANGED, type PartnerContext } from "../auth/partner-session";
+import { ACCESS_DENIED_MESSAGE, BusinessError } from "../auth/errors";
+import { OFFICE_CHANGED, canPortal, type PartnerContext } from "../auth/partner-session";
 import { readBodyLimited, storedFileHeaders } from "../files/http";
 import { batchSheet } from "../partners/chat/batch-sheet";
 import { BATCH_NOT_FOUND, createBatch, resumeBatch, retryFailed, runBatches } from "../partners/chat/batches";
@@ -27,6 +27,7 @@ import { mediaResponse } from "../partners/drive-content";
 import { XLSX_TYPE } from "../partners/xml-sheet";
 import { chatMessages, chatNews, findChat, findChatFile, getChat, ownMessage, whoOf } from "./chat";
 import { batchSheetRows, getBatch } from "./chat-batches";
+import { chatDriveFiles } from "./chat-drive";
 import { channelView } from "./chat-settings";
 import { actorOf, answer, deliveryFailed, fileError, refuse } from "./http";
 import { scopeOf } from "./scope";
@@ -142,6 +143,23 @@ export async function receiveAttachmentPart(ctx: PartnerContext, request: Reques
 }
 
 export const cancelAttachment = (ctx: PartnerContext, fileId: string): Promise<Response> => answer(TAG, "Não foi possível cancelar o envio.", () => cancelUpload(ctx.office.id, fileId, actorOf(ctx)));
+
+/** Arquivos do DriveInter para escolher: os dos clientes da conversa ou, com `?todos=1`, os de todos. */
+export async function sendDriveChoice(ctx: PartnerContext, request: Request, chatId: string): Promise<Response> {
+  if (!canPortal(ctx, "contador.documentos.ver")) return refuse(ACCESS_DENIED_MESSAGE, 403);
+  const query = queryOf(ctx, request, z.object({ busca: z.string().max(100).optional(), todos: z.string().optional() }));
+  if ("response" in query) return query.response;
+  return answer(
+    TAG,
+    "Não foi possível carregar os arquivos.",
+    async () => {
+      const found = await chatDriveFiles(scopeOf(ctx), ctx.office, chatId, { q: query.data.busca, everyone: query.data.todos === "1" });
+      if (!found) throw new BusinessError(CHAT_NOT_FOUND);
+      return found;
+    },
+    () => 404,
+  );
+}
 
 /** O arquivo de uma mensagem. Só imagem, áudio, vídeo e PDF abrem no navegador; o resto, e `?download=1`, baixa. */
 export async function sendChatFile(ctx: PartnerContext, request: Request, messageId: string): Promise<Response> {

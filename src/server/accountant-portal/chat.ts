@@ -107,6 +107,8 @@ export interface ChannelOption {
   reason?: string;
   /** Conversas do celular que ainda estão chegando. */
   history?: { state: SyncState; progress: number };
+  /** Continua no aplicativo do celular: dá para escrever por lá. */
+  onApp?: true;
 }
 
 export const channelOption = (c: ChatChannel): ChannelOption => ({
@@ -116,6 +118,7 @@ export const channelOption = (c: ChatChannel): ChannelOption => ({
   status: c.status,
   reason: c.status === "caiu" ? c.statusReason : undefined,
   history: c.historySync && c.historySync !== "pronta" ? { state: c.historySync, progress: c.historyProgress ?? 0 } : undefined,
+  onApp: c.onApp || undefined,
 });
 
 /** Números do escritório, os ligados primeiro. */
@@ -187,6 +190,8 @@ const linkedOf = (chat: Pick<Chat, "phone" | "linked" | "unlinked">, dir: ChatDi
       return c ? [{ id, name: c.tradeName }] : [];
     }),
   );
+export const linkedClients = async (scope: PortalScope, chat: Chat): Promise<ChatPerson[]> => linkedOf(chat, await chatDirectory(scope));
+
 /** Quem cuida, se ainda atende. */
 const keeperIn = (chat: Pick<Chat, "assigneeId">, dir: ChatDirectory): string | undefined => (chat.assigneeId && dir.people.has(chat.assigneeId) ? chat.assigneeId : undefined);
 
@@ -213,7 +218,7 @@ export interface ChatQuery {
   view: ChatView;
   /** A busca olha todas as conversas, também as que não cabem nas abas. */
   q?: string;
-  department?: OfficeDepartment;
+  department?: OfficeDepartment | "";
   channelId?: string;
   /** Quantas linhas a tela já mostra. */
   limit?: number;

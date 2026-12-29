@@ -17,6 +17,7 @@ import { dateKey } from "../../src/lib/format";
 import { PRODUCT_IDS } from "./catalog";
 import { seedClientApp } from "./client-app";
 import { daysAgo } from "./lib";
+import { seedOfficeChat } from "./office-chat";
 import { seedOfficeDrive } from "./office-drive";
 import { seedOfficeAssistant } from "./office-assistant";
 import { seedOfficeFinance } from "./office-finance";
@@ -58,7 +59,7 @@ export async function seedPartners(ctx: SeedContext): Promise<void> {
     status: "ativo",
     statusChangedAt: daysAgo(40),
     statusChangedBy: adminId,
-    submodules: ["escritorio", "meus-clientes", "tarefas", "documentos", "xml", "app-cliente", "financeiro-escritorio", "assistente", "carteira", "licencas", "comissoes", "certificados", "vendas"],
+    submodules: ["escritorio", "meus-clientes", "tarefas", "documentos", "xml", "conversas", "app-cliente", "financeiro-escritorio", "assistente", "carteira", "licencas", "comissoes", "certificados", "vendas"],
     salesRepId: rep?.id,
     email: "contato@alfacontabil.example",
     phone: "(88) 3521-0000",
@@ -170,6 +171,7 @@ export async function seedPartners(ctx: SeedContext): Promise<void> {
   seedOfficeFinance(ctx, SEED_PARTNER_OFFICES.alfa, ownClients);
   seedOfficeAssistant(ctx, SEED_PARTNER_OFFICES.alfa, ownClients);
   seedOfficeXml(ctx, SEED_PARTNER_OFFICES.alfa, ownClients);
+  await seedOfficeChat(ctx, SEED_PARTNER_OFFICES.alfa, "Alfa Contabilidade", ownClients);
 
   // Relatórios por e-mail (seção 8.3): Ana recebe o da semana e o do mês; Bruno, o do dia; Carla ainda não ligou nenhum.
   const reports: [person: string, kind: ReportKind][] = [["pu_demo_ana", "semana"], ["pu_demo_ana", "mes"], ["pu_demo_bruno", "dia"]];

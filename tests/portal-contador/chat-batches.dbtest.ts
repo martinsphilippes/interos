@@ -455,7 +455,7 @@ describe("cancelar", () => {
   it("de outro escritório, o envio não existe", async () => {
     const [{ w }, other] = [await talking(1), await chatWorld()];
     const id = await send(w);
-    for (const act of [cancelBatch(other.id, id, other.ana), resumeBatch(other.id, id), retryFailed(other.id, id)]) await expect(act).rejects.toThrow("Envio não encontrado");
+    for (const act of [() => cancelBatch(other.id, id, other.ana), () => resumeBatch(other.id, id), () => retryFailed(other.id, id)]) await expect(act()).rejects.toThrow("Envio não encontrado");
   });
 });
 

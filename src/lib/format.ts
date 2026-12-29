@@ -122,9 +122,9 @@ export function formatRelative(value: string | Date | undefined | null): string 
 }
 
 export function initials(name: string | undefined | null): string {
-  if (!name) return "?";
-  const parts = name.trim().split(/\s+/);
-  return ((parts[0]?.[0] ?? "") + (parts.length > 1 ? parts[parts.length - 1][0] : "")).toUpperCase();
+  // Parênteses e emoji não são inicial de ninguém: "Roberto (sócio)" é RS, "Joana 🌻" é J.
+  const letters = (name ?? "").split(/\s+/).flatMap((word) => word.match(/[\p{L}\p{N}]/u)?.[0] ?? []);
+  return ((letters[0] ?? "?") + (letters.length > 1 ? letters[letters.length - 1] : "")).toUpperCase();
 }
 
 export function formatDocument(value: string | undefined | null): string {

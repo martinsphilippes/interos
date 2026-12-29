@@ -19,6 +19,7 @@ vi.mock("next/server", async (original) => ({ ...(await original<typeof import("
 
 import { GET as NEWS } from "@/app/api/portal-contador/conversas/route";
 import { GET as OPEN, PATCH as READ, POST as SEND } from "@/app/api/portal-contador/conversas/[conversa]/route";
+import { GET as DRIVE } from "@/app/api/portal-contador/conversas/[conversa]/documentos/route";
 import { POST as ATTACH } from "@/app/api/portal-contador/conversas/anexos/route";
 import { DELETE as DROP, PUT as PART } from "@/app/api/portal-contador/conversas/anexos/[arquivo]/route";
 import { GET as MEDIA } from "@/app/api/portal-contador/conversas/midia/[mensagem]/route";
@@ -36,6 +37,7 @@ import type { PartnerRole } from "@/domain/partners/types";
 import * as actions from "@/server/accountant-portal/chat-actions";
 import { getChatHome, getChatSummary, type ChatNews, type MessagePage, type MessageView, type OpenChat } from "@/server/accountant-portal/chat";
 import { getBatchHome, listBatches, type BatchDetail } from "@/server/accountant-portal/chat-batches";
+import type { ChatDriveFiles } from "@/server/accountant-portal/chat-drive";
 import { getSettingsHome, getTemplateAccounts, type ChannelView } from "@/server/accountant-portal/chat-settings";
 import type { PortalScope } from "@/server/accountant-portal/scope";
 import { ACCESS_DENIED_MESSAGE } from "@/server/auth/errors";
@@ -376,6 +378,44 @@ describe("arquivos", () => {
     expect([page.status, await page.text()]).toEqual([404, expect.stringContaining("Voltar às conversas")]);
     jar.clear();
     expect(await (await media(w, m.id, {}, { accept: "text/html" })).text()).toContain("sessão expirou");
+  });
+
+  describe("do DriveInter", () => {
+    const pick = (w: World, chat: Pick<Chat, "id">, query: Record<string, string> = {}) => reply<ChatDriveFiles>(DRIVE(get(w, `/${chat.id}/documentos`, query), at({ conversa: chat.id })));
+    const found = async (...args: Parameters<typeof pick>) => (await pick(...args)).data.files.map((f) => `${f.name} (${f.clientName})`).sort();
+
+    it("traz os dos clientes de quem a pessoa fala; os dos outros, só quando se pede", async () => {
+      const w = await office();
+      await ownFolders(w);
+      const month = `${new Date().toISOString().slice(0, 7)}`;
+      const add = (data: Partial<DriveFile>) => driveFile(w, { competence: month, completedAt: ago(10), sentMonth: month, ...data });
+      await add({ name: "DAS.pdf" });
+      await add({ name: "Folha.pdf", clientId: w.oficina, folder: "pessoal" });
+      await add({ name: "Laudo.pdf", clientId: w.clinica });
+      await add({ name: "Tabela de honorários.pdf", clientId: null, folder: "f_contratos" });
+      await add({ name: "Retirada.pdf", folder: "f_socios" });
+      await add({ name: "Apagado.pdf", status: "lixeira" });
+      // Joana responde pela Padaria e pela Oficina, pelo telefone do cadastro.
+      const joana = await makeChat(w, { phone: JOANA });
+      expect(await found(w, joana)).toEqual(["DAS.pdf (Padaria Central)", "Folha.pdf (Oficina Boa Vista)"]);
+      expect(await found(w, joana, { todos: "1" })).toEqual(["DAS.pdf (Padaria Central)", "Folha.pdf (Oficina Boa Vista)", "Laudo.pdf (Clínica Vida)", "Tabela de honorários.pdf (Do escritório)"]);
+      expect(await found(w, joana, { busca: "folha" })).toEqual(["Folha.pdf (Oficina Boa Vista)"]);
+      expect(await found(w, joana, { busca: "laudo" })).toEqual([]);
+      // Quem não é de nenhum cliente escolhe entre todos.
+      expect(await found(w, await makeChat(w))).toHaveLength(4);
+      signIn(w, "ana");
+      expect(await found(w, joana)).toContain("Retirada.pdf (Padaria Central)");
+    });
+
+    it("só para quem atende, e numa conversa que a pessoa vê", async () => {
+      const w = await office("carla");
+      const chat = await makeChat(w);
+      const reserved = await makeChat(w, { reserved: true });
+      expect((await pick(w, chat)).status).toBe(403);
+      signIn(w, "bruno");
+      expect((await pick(w, reserved)).status).toBe(404);
+      expect((await pick(await chatWorld(), chat)).status).toBe(409);
+    });
   });
 
   it("guardar no DriveInter e criar tarefa, a partir da mensagem", async () => {

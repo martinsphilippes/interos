@@ -238,6 +238,8 @@ export const CHAT_NUMBERS_MAX = 5;
 /** Limite da Meta para o texto de uma mensagem. */
 export const CHAT_TEXT_MAX = 4096;
 export const CHAT_NOTE_MAX = 2000;
+/** Nome que o escritório dá ao contato. */
+export const CHAT_NAME_MAX = 80;
 export const CHAT_PAGE = 40;
 export const CHAT_MESSAGES_PAGE = 50;
 /** Conversas lidas para montar as abas: as mais recentes. As outras aparecem pela busca. */

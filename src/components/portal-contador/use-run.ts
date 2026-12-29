@@ -37,9 +37,9 @@ export function useRaise(): (thrown: unknown) => void {
 /**
  * Executa uma ação do portal: sucesso avisa (sem texto, não), chama `done` (ou o `then` daquela execução) e recarrega os
  * dados da página. O erro fica em `error`, para um formulário mostrar; numa lista, onde ele poderia ficar fora da vista,
- * passe `fail` (`toast.error`).
+ * passe `fail` (`toast.error`). Uma tela que busca os próprios dados passa `reload`, no lugar de recarregar a página.
  */
-export function useRun<T>(action: PortalAction<T> | undefined, done: (data: T) => void, fail?: (message: string) => void) {
+export function useRun<T>(action: PortalAction<T> | undefined, done: (data: T) => void, fail?: (message: string) => void, reload?: () => Promise<void>) {
   const router = useRouter();
   const raise = useRaise();
   const [error, setError] = React.useState<string | null>(null);
@@ -52,7 +52,7 @@ export function useRun<T>(action: PortalAction<T> | undefined, done: (data: T) =
       const message = typeof success === "function" ? success(result.data) : success;
       if (message) toast.success(message);
       then(result.data);
-      start(() => router.refresh());
+      start(() => reload?.() ?? router.refresh());
     };
     setError(null);
     // Fora da transição: esperar a ação dentro dela seguraria também a troca de página.

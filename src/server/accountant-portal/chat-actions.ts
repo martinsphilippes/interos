@@ -7,7 +7,7 @@
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import type { ActionResult } from "@/domain/types";
-import { AUTO_TEXT_MAX, CHAT_NOTE_MAX, QUICK_REPLY_TEXT_MAX, QUICK_REPLY_TITLE_MAX, phoneToWrite, type QuickReply } from "@/domain/partners/office-chat";
+import { AUTO_TEXT_MAX, CHAT_NAME_MAX, CHAT_NOTE_MAX, QUICK_REPLY_TEXT_MAX, QUICK_REPLY_TITLE_MAX, phoneToWrite, type QuickReply } from "@/domain/partners/office-chat";
 import { BATCH_MAX } from "@/domain/partners/office-chat-batch";
 import { TEMPLATE_TEXT_MAX, TEMPLATE_TITLE_MAX, type ChatTemplateStatus } from "@/domain/partners/office-chat-templates";
 import { MAX_OFFICE_CLIENTS, OFFICE_DEPARTMENTS, TAX_REGIMES } from "@/domain/partners/office-clients";
@@ -16,7 +16,7 @@ import { ACCESS_DENIED_MESSAGE, BusinessError, PermissionError, failAction } fro
 import { canPortal, requirePortalPermission, type PartnerContext } from "../auth/partner-session";
 import { cancelBatch, reviewBatch, type BatchAsk, type BatchReview } from "../partners/chat/batches";
 import { CHANNEL_LABEL_MAX, labelChannel, readyChannel, turnOff } from "../partners/chat/channels";
-import { CHAT_NAME_MAX, changeChat, deleteChat, keepFile, makePersonal, revealOriginal, taskFromChat, undoPersonal, type ChatChange } from "../partners/chat/organize";
+import { changeChat, deleteChat, keepFile, makePersonal, revealOriginal, taskFromChat, undoPersonal, type ChatChange } from "../partners/chat/organize";
 import { openChat, writeNote } from "../partners/chat/send";
 import { removeQuickReply, saveQuickReply, saveSettings, type SettingsChange } from "../partners/chat/settings";
 import { createStandards, createTemplate, syncTemplates } from "../partners/chat/templates";
