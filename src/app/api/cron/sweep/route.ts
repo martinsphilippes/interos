@@ -2,7 +2,8 @@ import type { NextRequest } from "next/server";
 import { runCron } from "@/server/automations/cron";
 
 /**
- * Varreduras agendadas do INTEROS (Vercel Cron: ver vercel.json, 1x por dia no plano Hobby).
+ * Varreduras agendadas do INTEROS (Vercel Cron: ver vercel.json, 1x por dia, às 6h de Brasília). As do banco (conciliação,
+ * cobranças vencidas e emissão de boletos) rodam também de hora em hora em /api/cron/banco.
  *
  * Autenticação: header "authorization: Bearer <CRON_SECRET>" (a Vercel envia automaticamente quando
  * a env CRON_SECRET existe), conferido em tempo constante por cronAuthorized (src/server/auth/cron-secret.ts).

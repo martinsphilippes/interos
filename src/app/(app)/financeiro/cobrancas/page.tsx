@@ -4,7 +4,7 @@ import { after } from "next/server";
 import { AlertTriangle, CheckCircle2, Clock, MessageCircle, Receipt } from "lucide-react";
 import { requireScreen } from "@/server/auth/session";
 import { resolveDataScope } from "@/server/auth/scope";
-import { runDueSweeps } from "@/server/automations/lazy";
+import { BANK_BUDGET_MS, BANK_SWEEPS, runDueSweeps } from "@/server/automations/lazy";
 import { listBillings, parseBillingFilters } from "@/server/finance/queries";
 import { BILLING_STATUSES, BILLING_TYPES, BOLETO_EMISSION_FILTERS, BOLETO_FILTER_LABELS, BOLETO_FILTERS } from "@/server/finance/schemas";
 import { getEmissionLeadDays } from "@/server/finance/bank-emission";
@@ -25,10 +25,7 @@ import { money } from "@/components/finance/values";
 
 export const metadata: Metadata = { title: "Cobranças" };
 
-/**
- * A emissão de boletos no banco roda depois da resposta (after), dentro deste prazo: a rodada para de começar emissões
- * 20 s depois do início, e a que já começou precisa terminar (ver src/server/finance/bank-emission.ts).
- */
+/** As varreduras do banco rodam depois da resposta (after), dentro deste prazo (ver `BANK_BUDGET_MS`). */
 export const maxDuration = 300;
 
 type SearchParams = Promise<Record<string, string | string[] | undefined>>;
@@ -43,10 +40,8 @@ export default async function BillingsPage({ searchParams }: { searchParams: Sea
   const user = await requireScreen("financeiro.cobrancas");
   const caps = financeCapabilities(user);
   const hidden = !caps.values;
-  // Varreduras preguiçosas do Financeiro (só rodam quando vencidas pela frequência): régua e conciliação.
-  await runDueSweeps(["regua_cobranca", "conciliacao_bancaria"]);
-  // Emissão de boletos no banco: depois da resposta (não atrasa a tela), só quando vencida pela frequência (1 h).
-  after(() => runDueSweeps(["emissao_boletos"]));
+  // Varreduras preguiçosas do Financeiro, só as vencidas pela frequência e depois da resposta: a tela não espera o banco.
+  after(() => runDueSweeps([...BANK_SWEEPS, "regua_cobranca"], { budgetMs: BANK_BUDGET_MS }));
   const filters = parseBillingFilters(await searchParams);
   // O que falta para o banco aceitar cada boleto: só com o banco conectado e para quem emite.
   const bankChecks = caps.billings.bankEmit && caps.billings.boletoView;

@@ -2028,7 +2028,7 @@ export const paidAtProviderRefusal = (detail: string) => `A cobrança não foi c
  * operação (`key`), com o que conferir.
  */
 export async function recordKeptPaidBilling(billing: Billing, contract: Contract, input: { why: string; detail: string; decide: string; key: string }, actor: UserRef): Promise<void> {
-  const message = `${input.why}, mas o banco diz que ${input.detail}. A cobrança não foi cancelada: a baixa sai pela conciliação diária ou por «Conferir pagamento no banco». ${input.decide}`;
+  const message = `${input.why}, mas o banco diz que ${input.detail}. A cobrança não foi cancelada: a baixa sai pela conciliação automática ou por «Conferir pagamento no banco». ${input.decide}`;
   const where = `${billingLabel(billing)} · ${contract.number}`;
   await emitEvent({
     type: "note.added",
@@ -2738,8 +2738,12 @@ export async function onContractSigned(event: DomainEvent): Promise<void> {
   }
 }
 
-/** payment.overdue → avisa o financeiro (responsável e gestor) e o vendedor do cliente. */
+/**
+ * payment.overdue → avisa o financeiro (responsável e gestor) e o vendedor do cliente. Com muitas vencidas de uma vez
+ * (`groupedNotice`), o aviso é um só, da varredura `cobrancas_vencidas` (src/server/finance/alerts.ts).
+ */
 export async function onPaymentOverdue(event: DomainEvent): Promise<void> {
+  if (event.payload.groupedNotice === true) return;
   const billingId = event.entityType === "billing" && event.entityId ? event.entityId : String(event.payload.billingId ?? "");
   const billing = billingId ? await getById<Billing>(COLLECTIONS.billing, billingId) : null;
   if (!billing) return;

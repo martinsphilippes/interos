@@ -31,8 +31,8 @@ import "server-only";
  *                                    conciliação usa o valor da cobrança e a data de hoje) e a multa e os juros do
  *                                    boleto (a faixa de valor aceito, src/domain/bank-payment.ts).
  *   listPayments?(range)           → opcional: as cobranças do provedor pagas num período de pagamento, para a
- *                                    conciliação diária numa chamada só (src/server/finance/bank-payments.ts); sem
- *                                    ela, a conciliação consulta cobrança por cobrança.
+ *                                    conciliação (src/server/finance/bank-payments.ts), que a lê em fatias de até 10
+ *                                    dias; sem ela, a conciliação consulta cobrança por cobrança.
  *   cancelCharge(billing)          → cancela no provedor; chamado por `cancelBilling`/`cancelContract` quando há
  *                                    externalId deste provedor. Falha do provedor NÃO impede o cancelamento local
  *                                    (fica em nota).

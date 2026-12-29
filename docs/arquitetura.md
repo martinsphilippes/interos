@@ -157,7 +157,7 @@ export async function createTask(input: unknown): Promise<ActionResult<{ id: str
   primeira página. Usam: `/clientes`, `/cs`, `/cs/riscos`, `/cs/saude`, `/cs/upsell` e as listas do Portal do Contador.
   Caso medido (29/12/2026): a matriz cliente × produto (`/cs/upsell`) com 1.110 clientes e 144 produtos tinha 113 MB e
   derrubava o navegador; com 25 clientes por página, abre.
-- Troca de versão com a aba aberta (a Vercel Hobby não tem Skew Protection): uma Server Action da versão anterior
+- Troca de versão com a aba aberta (sem depender da Skew Protection da Vercel): uma Server Action da versão anterior
   recebe 404 e o Next lança `UnrecognizedActionError`; `AppErrorView` (`src/components/layout/app-error-view.tsx`,
   usada por `src/app/(app)/error.tsx` para as páginas e por `src/app/error.tsx` para o próprio shell: presença,
   softphone, notificações, e as páginas públicas, sem o atalho "Ir para Meu Dia") reconhece (`isNewVersionError`, `src/lib/version.ts`), explica que o envio não foi salvo e
@@ -186,9 +186,12 @@ export async function createTask(input: unknown): Promise<ActionResult<{ id: str
   e comissões. Status não mudaram (`aguardando_contrato → … → liberado | cancelado`); `cancelContract` (com motivo,
   evento `contract.cancelled`) é o único caminho de cancelamento, inclusive via churn.
 - **Financeiro**: cobranças (`buildBillingPlan`: forma de pagamento e adesão parcelada), `registerPayment` é o único
-  caminho de recebimento, vencidas detectadas na leitura (`listBillingsSwept`) e pela varredura diária
-  `cobrancas_vencidas`; `contratos_alertas` cobra contratos parados e aditivos que já valem sem a assinatura do
-  cliente (setting `financeiro_alertas`).
+  caminho de recebimento, vencidas detectadas na leitura (`listBillingsSwept`: até 5 são gravadas na hora; com mais, a
+  tela só mostra e a varredura grava) e pela varredura `cobrancas_vencidas`, de hora em hora no horário comercial
+  (`markOverdue`: em lotes, com o evento `payment.overdue` por cobrança e, acima de 5, um aviso só por pessoa; a de
+  boleto do banco espera o dia em que o pagamento feito no vencimento aparece: `isUnpaid`);
+  `contratos_alertas` cobra contratos parados e aditivos que já valem sem a assinatura do cliente (setting
+  `financeiro_alertas`).
   Uma tarefa financeira por etapa do contrato: "Emitir contrato e cobrança" (no ganho) é concluída na assinatura,
   quando nasce "Gerar cobrança e liberar"; a liberação conclui o que restar.
 - **Liberação** (`releaseContract`) emite `financial.released` e cria o projeto de implantação com `saleSnapshot`
@@ -264,8 +267,8 @@ export async function createTask(input: unknown): Promise<ActionResult<{ id: str
   homologação. A emissão (Cobrança com QR Code, partes 2b-1 a 2b-2c) está em `docs/integracao-bradesco.md`.
 - **Emissão no banco (Bradesco 2b-2c-1; `src/server/finance/bank-emission.ts`, regras puras em
   `src/domain/billing-emission.ts`)**: o boleto vai ao banco N dias antes do vencimento (padrão 20, de 1 a 60, nos
-  dados da cobrança do Bradesco) pela varredura `emissao_boletos` (horária: cron diário e, depois da resposta, ao abrir
-  Cobranças ou Contas a receber) ou por «Emitir no banco» (`financeiro.cobrancas.boleto.emitir`). Reserva
+  dados da cobrança do Bradesco) pela varredura `emissao_boletos` (horária: `/api/cron/banco` e, depois da resposta, ao
+  abrir Cobranças ou Contas a receber) ou por «Emitir no banco» (`financeiro.cobrancas.boleto.emitir`). Reserva
   `emissionClaimedAt` numa transação antes da chamada (fora da transação); o resultado é gravado numa segunda
   transação que relê a cobrança. Recusa → `emissionError` (a varredura tenta de novo no dia seguinte); sem resposta
   conclusiva ou reserva com mais de 5 minutos → `emissionUncertain` ("Emissão em dúvida", nada é reenviado até
@@ -319,9 +322,12 @@ export async function createTask(input: unknown): Promise<ActionResult<{ id: str
   Reserva cuja tentativa terminou em erro, ou parou no meio (sem resultado há mais de 10 minutos), é refeita
   (`paymentEventRetryable`); a transação impede a baixa em dobro. Varredura `conciliacao_bancaria`
   (`src/server/finance/bank-payments.ts`, regras puras em `src/domain/bank-payment.ts`): só age com provedor
-  conectado; com `listPayments`, uma chamada traz os pagos desde a emissão do boleto em aberto mais antigo (de 7 a 60
-  dias) e só os emitidos antes disso são consultados um a um (`getChargeDetail`/`getChargeStatus`); sem a lista, ou
-  quando ela falha, todos os abertos com `externalId`, até o prazo da rodada. Valor pago fora da faixa que o boleto
+  conectado, de hora em hora no horário comercial (`/api/cron/banco`); com `listPayments`, lê os pagos até ontem em
+  fatias de até 10 dias, de onde a última rodada parou (setting `conciliacao_banco`, `bank-payments-state.ts`; sem a
+  marca, desde a emissão do boleto em aberto mais antigo, de 7 a 60 dias), e só os emitidos antes disso são consultados
+  um a um (`getChargeDetail`/`getChargeStatus`); sem a lista, ou quando ela falha, todos os abertos com `externalId`,
+  4 ao mesmo tempo, cada um uma vez por dia (`boleto.checkedAt`), até o prazo da rodada. O motivo da falha fica no
+  resumo e, com 24 h, vira um aviso ao gestor do Financeiro e aos administradores. Valor pago fora da faixa que o boleto
   aceita → baixa pelo valor da cobrança com aviso; cobrança cancelada ou já paga por outro caminho → só aviso, uma vez
   (decisões de 10/12/2026, RN12 em `docs/integracao-bradesco.md`). Sem provedor fica "ignorada: provedor de cobrança
   não conectado" em /admin/automacoes. «Conferir pagamento no banco» (`checkBankPaymentAction`, chave
@@ -392,7 +398,8 @@ export async function createTask(input: unknown): Promise<ActionResult<{ id: str
 - **Cobrança recorrente (D24b)**: `extendBillingPlan`/`generateNextBillings(contractId, actor, { months?, horizonMonths? })`
   idempotentes por id determinístico (`createBillingWithDeterministicId`); contrato de prazo fixo completa
   `termInstallments`; contrato com `autoRenew` ou sem prazo tem horizonte rolante (setting
-  `financeiro_alertas.horizonteCobrancasMeses`, padrão 3) pela varredura diária `cobrancas_recorrentes`. Botão
+  `financeiro_alertas.horizonteCobrancasMeses`, padrão 3) pela varredura diária `cobrancas_recorrentes`, que respeita o
+  prazo da rodada e, no dia seguinte, continua dos contratos que faltaram. Botão
   "Gerar próximas cobranças (N)" no card de cobranças (`pendingRecurringInstallments`). "Vencido" é estado DERIVADO
   (`isContractExpired`: liberado com `endDate` < hoje): fora do MRR/contratos ativos (overview, workspace,
   recorrência, resumo do cliente, KPI `contractEndOfMrr`) e badge nas listas/página — nada gravado no banco.
@@ -1726,10 +1733,10 @@ pelo motor único (`entityType: "conversa"`), as permissões pelo catálogo (`sr
   encerramento (o operador pode desmarcar). Só saem pelo provedor conectado e dentro da janela; nunca viram registro
   manual; cada tipo no máximo 1×/12 h por conversa.
 - **Agendador** (`scheduler.ts`, `/api/cron/central`, `CRON_SECRET`): pg_cron + pg_net do Supabase a cada 5 min
-  (`supabase/agendador-central.sql`, rodado uma vez no SQL Editor com o domínio principal, `interos.com.br`), porque o
-  plano atual da Vercel só agenda uma vez por dia. A chave nasce no Vault (`interos_cron_secret`) e vai para a
+  (`supabase/agendador-central.sql`, rodado uma vez no SQL Editor com o domínio principal, `interos.com.br`), instalado
+  quando o plano da Vercel só agendava uma vez por dia. A chave nasce no Vault (`interos_cron_secret`) e vai para a
   `CRON_SECRET` da Vercel, que é «sensível» (não dá para ler depois de gravada); a variável só vale depois do Redeploy.
-  As duas rotas de agendador usam a mesma guarda (`cronAuthorized`, `src/server/auth/cron-secret.ts`): comparação em
+  As rotas de agendador usam a mesma guarda (`cronAuthorized`, `src/server/auth/cron-secret.ts`): comparação em
   tempo constante e chave aparada (espaço ou quebra de linha colados junto na Vercel não derrubam o agendador).
   O primeiro uso não dispara mensagens antigas: as automáticas nascem desligadas e, no WhatsApp, só saem dentro da
   janela de 24 h. Passos independentes: menu sem resposta (10 min), transbordo,

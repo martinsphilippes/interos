@@ -66,7 +66,7 @@ export default async function AdminAutomacoesPage() {
       <section className="mb-8">
         <SectionTitle
           title="Varreduras agendadas"
-          description="Rodam pelo cron diário (/api/cron/sweep), pelo botão acima e, de forma preguiçosa, quando as telas dos módulos são abertas. Cada uma respeita a própria frequência."
+          description="Rodam pelo cron diário (/api/cron/sweep) — as do banco, de hora em hora no horário comercial (/api/cron/banco) —, pelo botão acima e, de forma preguiçosa, quando as telas dos módulos são abertas. Cada uma respeita a própria frequência."
         />
         <SweepsPanel sweeps={sweeps} />
       </section>

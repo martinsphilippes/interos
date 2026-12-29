@@ -618,7 +618,7 @@ export const FINANCEIRO = {
           label: "Conferir o pagamento do boleto no banco (e dar a baixa quando o banco confirma)",
           verb: "conferir",
           // Bradesco 2b-2c-2b: «Conferir pagamento» consulta o boleto na hora (só com o provedor de cobrança conectado)
-          // e, se pago, dá a baixa pelo mesmo caminho da conciliação diária (regras D-a e D-b).
+          // e, se pago, dá a baixa pelo mesmo caminho da conciliação automática (regras D-a e D-b).
           rule: { any: [{ manager: true }, { role: "financeiro" }, { department: "financeiro" }] },
           guards: ["src/server/finance/actions.ts#checkBankPaymentAction"],
           sensitive: true,

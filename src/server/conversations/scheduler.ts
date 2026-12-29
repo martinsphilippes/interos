@@ -1,7 +1,7 @@
 import "server-only";
 /**
- * Agendador da Central (rota /api/cron/central, chamada a cada 5 minutos pelo pg_cron do Supabase — o plano atual da
- * Vercel só agenda uma vez por dia). Cada passo é independente: a falha de um não impede os outros.
+ * Agendador da Central (rota /api/cron/central, chamada a cada 5 minutos pelo pg_cron do Supabase, instalado quando o
+ * plano da Vercel só agendava uma vez por dia). Cada passo é independente: a falha de um não impede os outros.
  *
  * 1. Menu sem resposta há 10 min → vai para a fila padrão.
  * 2. Transbordo: na fila há mais que o tempo da fila → fila de transbordo (com nota).

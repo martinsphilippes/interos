@@ -1274,6 +1274,8 @@ export interface BillingBoleto {
    * o banco baixa o boleto. A conciliação só volta a consultar o boleto vencido depois desta data (2b-2d-3).
    */
   paymentDeadline?: string;
+  /** Última consulta deste boleto no banco: a conciliação consulta cada um no máximo uma vez por dia. */
+  checkedAt?: string;
 }
 
 /**

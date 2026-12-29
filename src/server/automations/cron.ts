@@ -4,7 +4,7 @@ import { cronAuthorized } from "../auth/cron-secret";
 import { runSweeps } from "./scheduler";
 
 /** Resposta das rotas do Vercel Cron: confere o segredo, roda as varreduras e devolve o relatório. */
-export async function runCron(request: Request, options: { force?: boolean; only?: string[] }): Promise<NextResponse> {
+export async function runCron(request: Request, options: { force?: boolean; only?: string[]; budgetMs?: number }): Promise<NextResponse> {
   if (!cronAuthorized(request.headers)) return NextResponse.json({ ok: false, error: "Não autorizado" }, { status: 401 });
   try {
     const report = await runSweeps(options);

@@ -15,11 +15,13 @@
  * Boleto baixado pelo banco (2b-2d-3): a conciliação consulta o boleto vencido (data-limite desconhecida ou passada) e,
  * baixado no banco, ele sai da cobrança em aberto (histórico, evento, selo); ainda em aberto, a data-limite fica
  * guardada; o pagamento atrasado do boleto que saiu ainda acha a cobrança; «Conferir pagamento» faz o mesmo na hora.
+ * Marca do que já foi lido (settings/conciliacao_banco): fatias de até 10 dias, avanço só depois da fatia completa e
+ * sem erro, motivo da falha guardado e mostrado no resumo da rotina, consulta um a um uma vez por dia, aviso das 24 h.
  *
  * Isolamento: provedor com nome próprio ("fakepay"), nossos números e registros com prefixo próprio, apagados no fim.
  */
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Billing, Client, Contract } from "@/domain/types";
+import type { Billing, Client, Contract, Department, Notification, Settings, User } from "@/domain/types";
 import type { CancelChargeResult, ChargeDetail, ChargeResult, FoundCharge, ProviderPaymentList } from "@/server/integrations/billing-provider";
 
 const fake = vi.hoisted(() => ({
@@ -27,6 +29,9 @@ const fake = vi.hoisted(() => ({
   withList: true,
   list: null as null | ((range: { from: string; to: string }) => ProviderPaymentList),
   details: new Map<string, ChargeDetail>(),
+  /** Consultas que o banco não responde. */
+  silent: null as null | ((id: string) => boolean),
+  blocker: null as string | null,
   consulted: [] as string[],
   ranges: [] as { from: string; to: string }[],
   cancels: new Map<string, CancelChargeResult>(),
@@ -48,8 +53,10 @@ vi.mock("@/server/integrations/billing-provider", async (importOriginal) => {
     },
     async getChargeDetail(b: Billing): Promise<ChargeDetail> {
       fake.consulted.push(b.id);
+      if (fake.silent?.(b.id)) throw new Error("o banco não respondeu a consulta");
       return fake.details.get(b.id) ?? { status: "pendente" };
     },
+    blocker: async () => fake.blocker,
     async cancelCharge(b: Billing): Promise<CancelChargeResult> {
       fake.cancelled.push(b.id);
       return fake.cancels.get(b.id) ?? { ok: true, message: "boleto baixado no banco de mentira" };
@@ -90,6 +97,7 @@ const { EMISSION_IN_PROGRESS, bankEmissionState, emissionBlocker, writtenOffBole
 const { cancelBilling, cancelContract, paymentEventDocId, registerPayment } = await import("@/server/finance/service");
 const { rebuildFutureBillings } = await import("@/server/finance/amendments");
 const { SYSTEM_ACTOR, dueIso, todayKey } = await import("@/server/finance/billing");
+const { SWEEPS } = await import("@/server/automations/sweeps");
 
 const RUN = `bp${Date.now().toString(36)}`;
 const ACTOR_ID = `${RUN}_fin`;
@@ -135,6 +143,10 @@ const notes = async (billingId: string) =>
   ((await docdb.sql()`select data from interos.events where data->>'entityId' = ${billingId} and data->>'type' = 'note.added'`) as unknown as { data: { title: string; description: string; payload: Record<string, unknown> } }[]).map(
     (r) => ({ ...r.data, description: r.data.description.replace(/\s/g, " ") }),
   );
+/** O que a conciliação guarda de uma rodada para a outra. */
+const STATE_ID = "setting_conciliacao_banco";
+const savedState = async () => (await getById<Settings>(COLLECTIONS.settings, STATE_ID))?.value;
+const forgetState = async () => void (await docdb.sql()`delete from interos.settings where id = ${STATE_ID}`);
 const paymentEvents = async (billingId: string) => (await docdb.sql()`select id, data from interos.payment_events where data->>'billingId' = ${billingId}`) as unknown as { id: string; data: { result?: string } }[];
 
 beforeAll(async () => {
@@ -147,11 +159,14 @@ beforeAll(async () => {
   );
 });
 
-beforeEach(() => {
+beforeEach(async () => {
+  await forgetState();
   fake.connected = true;
   fake.withList = true;
   fake.list = listOf();
   fake.details.clear();
+  fake.silent = null;
+  fake.blocker = null;
   fake.consulted = [];
   fake.ranges = [];
   fake.cancels.clear();
@@ -163,7 +178,10 @@ beforeEach(() => {
 
 afterAll(async () => {
   const sql = docdb.sql();
-  await sql`delete from interos.notifications where data->>'entityId' like ${`${RUN}%`}`;
+  await forgetState();
+  await sql`delete from interos.departments where id like ${`${RUN}%`}`;
+  await sql`delete from interos.users where id like ${`${RUN}%`}`;
+  await sql`delete from interos.notifications where data->>'entityId' like ${`${RUN}%`} or data->>'userId' like ${`${RUN}%`}`;
   await sql`delete from interos.payment_events where data->>'billingId' like ${`${RUN}%`}`;
   await sql`delete from interos.events where data->>'clientId' = ${CLIENT_ID}`;
   await sql`delete from interos.billing where data->>'clientId' = ${CLIENT_ID}`;
@@ -183,7 +201,7 @@ describe("baixa automática pela lista de pagos (2b-2c-2)", () => {
     const b = await billing();
     fake.list = listOf(paid(b, 150));
     const r = await reconcileBankPayments(new Date());
-    expect(r.range).toEqual({ from: day(-7), to: TODAY });
+    expect(r.range).toEqual({ from: day(-7), to: day(-1) });
     expect(r).toMatchObject({ skipped: false, listed: 1, incomplete: false, paid: 1, divergent: 0, unmatched: 0, errors: [] });
     expect(await load(b.id)).toMatchObject({ status: "paga", paidAmount: 150, paidAt: dueIso(day(-1)), paymentSource: "conciliacao", externalPaymentId: b.externalId, chargeStatus: "pago" });
 
@@ -263,13 +281,13 @@ describe("baixa automática pela lista de pagos (2b-2c-2)", () => {
   it("janela: desde a emissão do boleto em aberto mais antigo; o emitido antes de 60 dias é consultado um a um", async () => {
     const recent = await billing({}, { emittedDaysAgo: 30 });
     const r = await reconcileBankPayments(new Date());
-    expect(r.range).toEqual({ from: day(-30), to: TODAY });
+    expect(r.range).toEqual({ from: day(-30), to: day(-1) });
     expect(fake.consulted.filter((id) => id.startsWith(RUN))).toEqual([]);
 
     const old = await billing({}, { emittedDaysAgo: 90, dueInDays: -70 });
     fake.details.set(old.id, { status: "pago", externalPaymentId: old.externalId, paidAmount: 150, paidAt: day(-65), charges: CHARGES });
     const r2 = await reconcileBankPayments(new Date());
-    expect(r2.range).toEqual({ from: day(-60), to: TODAY });
+    expect(r2.range).toEqual({ from: day(-60), to: day(-1) });
     expect(fake.consulted.filter((id) => id.startsWith(RUN))).toEqual([old.id]);
     expect(await load(old.id)).toMatchObject({ status: "paga", paidAmount: 150, paidAt: dueIso(day(-65)), paymentSource: "conciliacao" });
 
@@ -325,6 +343,170 @@ describe("baixa automática pela lista de pagos (2b-2c-2)", () => {
     expect(await load(b.id)).toMatchObject({ status: "paga", paidAmount: 150 });
     const [event] = await paymentEvents(b.id);
     expect(event.data.result).toBe("processado");
+  });
+});
+
+describe("marca do que já foi lido, reserva um a um e aviso das 24 h", () => {
+  const FIN = `${RUN}_gestor`;
+  const ADMIN = `${RUN}_admin`;
+  const RECENT = { from: day(-7), to: day(-1) };
+  const mine = () => fake.consulted.filter((id) => id.startsWith(RUN));
+  const setCheckedAt = (b: Billing, at: string) => docdb.sql()`update interos.billing set data = jsonb_set(data, '{boleto,checkedAt}', to_jsonb(${at}::text)) where id = ${b.id}`;
+  const noticesOf = async (userId: string) => ((await docdb.sql()`select data from interos.notifications where data->>'userId' = ${userId}`) as unknown as { data: Notification }[]).map((r) => r.data);
+
+  beforeAll(async () => {
+    const user = (id: string, role: string, active = true) => create<User>(COLLECTIONS.users, { name: id, email: `${id}@teste.com.br`, role, departmentId: "financeiro", active } as never, id);
+    await Promise.all([user(FIN, "gestor"), user(ADMIN, "admin"), user(`${RUN}_desligado`, "admin", false)]);
+    await create<Department>(COLLECTIONS.departments, { key: "financeiro", name: "Financeiro", managerId: FIN, order: 1 }, `${RUN}_dep`);
+  });
+
+  beforeEach(async () => {
+    // Só as cobranças de cada teste ficam em aberto.
+    await docdb.sql()`update interos.billing set data = jsonb_set(data, '{status}', '"cancelada"') where data->>'provider' = 'fakepay' and data->>'status' in ('aberta', 'vencida')`;
+  });
+
+  it("lê em fatias de até 10 dias, desde o boleto em aberto mais antigo; a rodada seguinte só relê os últimos 7 dias", async () => {
+    await billing({}, { emittedDaysAgo: 30 });
+    expect(await reconcileBankPayments(new Date())).toMatchObject({ incomplete: false, checked: 0, errors: [] });
+    expect(fake.ranges).toEqual([RECENT, { from: day(-17), to: day(-8) }, { from: day(-27), to: day(-18) }, { from: day(-30), to: day(-28) }]);
+    // Lista vazia é resposta: a marca avança e nenhum boleto é consultado um a um.
+    expect(await savedState()).toEqual({ provider: "fakepay", since: day(-30), until: day(-1), failingSince: null, lastError: null });
+    expect(mine()).toEqual([]);
+
+    fake.ranges = [];
+    await reconcileBankPayments(new Date());
+    expect(fake.ranges).toEqual([RECENT]);
+    expect(await savedState()).toMatchObject({ since: day(-30), until: day(-1) });
+  });
+
+  it("dias sem rodar: continua de onde parou, sem deixar buraco; a marca de outro provedor não vale", async () => {
+    await billing({}, { emittedDaysAgo: 40 });
+    const save = (value: object) => create<Settings>(COLLECTIONS.settings, { key: "conciliacao_banco", value: { failingSince: null, lastError: null, ...value } }, STATE_ID);
+    await save({ provider: "fakepay", since: day(-40), until: day(-15) });
+    expect((await reconcileBankPayments(new Date())).range).toEqual({ from: day(-21), to: day(-1) });
+    expect(fake.ranges).toEqual([{ from: day(-21), to: day(-12) }, { from: day(-11), to: day(-2) }, { from: day(-1), to: day(-1) }]);
+    expect(await savedState()).toMatchObject({ since: day(-40), until: day(-1) });
+
+    await forgetState();
+    await save({ provider: "outro-banco", since: day(-40), until: day(-1) });
+    expect((await reconcileBankPayments(new Date())).range).toEqual({ from: day(-40), to: day(-1) });
+    expect(await savedState()).toMatchObject({ provider: "fakepay", since: day(-40) });
+  });
+
+  it("uma fatia falha: o que veio antes vale e a marca para ali; a rodada seguinte continua do que faltou", async () => {
+    const b = await billing({}, { emittedDaysAgo: 30 });
+    fake.list = (range) => {
+      if (range.from === day(-17)) throw new Error("tempo esgotado no banco");
+      return { payments: range.to === day(-1) ? [paid(b, 150)] : [], complete: true, charges: CHARGES };
+    };
+    await billing({}, { emittedDaysAgo: 30 });
+    expect(await reconcileBankPayments(new Date())).toMatchObject({ paid: 1, incomplete: true, listError: "tempo esgotado no banco" });
+    expect(await savedState()).toMatchObject({ since: day(-7), until: day(-1), lastError: "tempo esgotado no banco" });
+
+    fake.list = listOf();
+    fake.ranges = [];
+    expect(await reconcileBankPayments(new Date())).toMatchObject({ incomplete: false, errors: [] });
+    expect(fake.ranges[1]).toEqual({ from: day(-17), to: day(-8) });
+    expect(await savedState()).toMatchObject({ since: day(-30), until: day(-1), failingSince: null, lastError: null });
+  });
+
+  it("fatia que o banco não entrega inteira volta dividida ao meio, sem repetir o que já veio; um dia só incompleto é erro", async () => {
+    const b = await billing();
+    fake.list = (range) => ({ payments: range.to === day(-1) ? [paid(b, 150)] : [], complete: range.from !== RECENT.from || range.to !== RECENT.to, charges: CHARGES });
+    expect(await reconcileBankPayments(new Date())).toMatchObject({ listed: 1, paid: 1, incomplete: false, errors: [] });
+    expect(fake.ranges).toEqual([RECENT, { from: day(-7), to: day(-4) }, { from: day(-3), to: day(-1) }]);
+    expect(await savedState()).toMatchObject({ since: day(-7), until: day(-1) });
+
+    await forgetState();
+    fake.list = () => ({ payments: [], complete: false, charges: CHARGES });
+    expect((await reconcileBankPayments(new Date())).listError).toBe(`o dia ${day(-7).split("-").reverse().join("/")} tem mais pagamentos do que a lista do banco entrega`);
+    expect(await savedState()).toMatchObject({ since: null, until: null });
+  });
+
+  it("a baixa que falha segura a marca: a rodada seguinte relê e dá a baixa", async () => {
+    const b = await billing({ amount: 0 }); // valor zero: a baixa recusa
+    fake.list = listOf(paid(b));
+    const r = await reconcileBankPayments(new Date());
+    expect(r).toMatchObject({ paid: 0, incomplete: false });
+    expect(r.errors).toEqual([expect.stringContaining(b.id)]);
+    expect(await savedState()).toMatchObject({ since: null, until: null, lastError: expect.stringMatching(/^um pagamento informado pelo banco não pôde ser baixado/) });
+
+    await docdb.sql()`update interos.billing set data = jsonb_set(data, '{amount}', '150') where id = ${b.id}`;
+    expect(await reconcileBankPayments(new Date())).toMatchObject({ paid: 1, errors: [] });
+    expect(await savedState()).toMatchObject({ since: day(-7), until: day(-1), failingSince: null });
+  });
+
+  it("lista que falha: o motivo aparece no resumo da rotina; consulta um a um, há mais tempo sem conferir primeiro, uma vez por dia", async () => {
+    const yesterday = await billing();
+    const never = await billing();
+    const older = await billing();
+    await setCheckedAt(yesterday, `${day(-1)}T15:00:00.000Z`);
+    await setCheckedAt(older, `${day(-3)}T15:00:00.000Z`);
+    fake.list = null;
+    const now = new Date();
+    const { summary } = await SWEEPS.conciliacao_bancaria(now, {});
+    expect(summary).toContain("lista do banco falhou: o banco não respondeu a lista");
+    expect(mine()).toEqual([never.id, older.id, yesterday.id]);
+    expect((await load(never.id)).boleto?.checkedAt).toBe(now.toISOString());
+    expect((await load(never.id)).updatedAt).toBe(never.updatedAt); // conferir não mexe na data da cobrança
+    expect(await savedState()).toMatchObject({ failingSince: now.toISOString(), lastError: "o banco não respondeu a lista" });
+
+    // Na mesma data, só o que ainda não foi conferido.
+    fake.consulted = [];
+    const later = await billing();
+    await reconcileBankPayments(new Date());
+    expect(mine()).toEqual([later.id]);
+
+    fake.list = listOf();
+    await reconcileBankPayments(new Date());
+    expect(await savedState()).toMatchObject({ failingSince: null, lastError: null });
+  });
+
+  it("banco fora do ar: desiste depois de 8 consultas sem resposta e tenta todas de novo na rodada seguinte; um boleto mudo sozinho espera até amanhã", async () => {
+    const all: Billing[] = [];
+    for (let i = 0; i < 12; i++) all.push(await billing());
+    fake.list = null;
+    fake.silent = () => true;
+    expect(await reconcileBankPayments(new Date())).toMatchObject({ checked: 8, leftForNextRun: 4 });
+    expect((await load(all[0].id)).boleto?.checkedAt).toBeUndefined();
+
+    fake.consulted = [];
+    fake.silent = (id) => id === all[0].id;
+    expect(await reconcileBankPayments(new Date())).toMatchObject({ checked: 12, leftForNextRun: 0 });
+    expect(mine()[0]).toBe(all[0].id);
+    expect((await load(all[0].id)).boleto?.checkedAt).toBeDefined();
+    fake.consulted = [];
+    await reconcileBankPayments(new Date());
+    expect(mine()).toEqual([]);
+  });
+
+  it("falha há menos de 24 h não avisa; com 24 h, um aviso ao gestor do Financeiro e aos administradores, uma vez por falha", async () => {
+    await billing();
+    fake.list = null;
+    const at = (hours: number) => new Date(Date.now() + hours * 3_600_000);
+    await reconcileBankPayments(at(0));
+    await reconcileBankPayments(at(23));
+    expect([...(await noticesOf(FIN)), ...(await noticesOf(ADMIN))]).toEqual([]);
+
+    await reconcileBankPayments(at(25));
+    await reconcileBankPayments(at(26));
+    for (const id of [FIN, ADMIN]) {
+      const [notice, ...others] = await noticesOf(id);
+      expect(others).toEqual([]);
+      expect(notice).toMatchObject({ kind: "critica", title: "A baixa automática dos boletos falha há mais de 24 horas", href: "/financeiro/cobrancas" });
+      expect(notice.body).toContain("Motivo: o banco não respondeu a lista. Enquanto isso, o INTEROS consulta os boletos em aberto um a um");
+    }
+    expect(await noticesOf(`${RUN}_desligado`)).toEqual([]);
+
+    // Voltou e falhou de novo: é outra falha. Sem poder falar com o banco (certificado), o aviso diz que nada é conferido.
+    fake.list = listOf();
+    await reconcileBankPayments(at(27));
+    fake.blocker = "Falta o certificado de produção";
+    expect(await reconcileBankPayments(at(30))).toMatchObject({ skipped: true, reason: "Falta o certificado de produção" });
+    await reconcileBankPayments(at(55));
+    const bodies = (await noticesOf(FIN)).map((n) => n.body);
+    expect(bodies).toHaveLength(2);
+    expect(bodies.some((body) => body?.includes("Motivo: Falta o certificado de produção. Enquanto isso, nenhum pagamento é conferido"))).toBe(true);
   });
 });
 
@@ -413,7 +595,7 @@ describe("cancelamento que respeita o boleto pago (2b-2c-2c)", () => {
       body: plain(r.data.body),
     }));
   const paidAtBank = (b: Billing): CancelChargeResult => ({ ok: false, alreadyPaid: true, message: `o cliente já pagou este boleto no Bradesco (R$ 150,00 em 09/12/2026), nosso número ${b.externalId}` });
-  const KEPT_TAIL = "A cobrança não foi cancelada: a baixa sai pela conciliação diária ou por «Conferir pagamento no banco».";
+  const KEPT_TAIL = "A cobrança não foi cancelada: a baixa sai pela conciliação automática ou por «Conferir pagamento no banco».";
 
   let ctSeq = 0;
   async function ownContract(patch: Partial<Contract> = {}): Promise<Contract> {
@@ -565,7 +747,7 @@ describe("«Achei o boleto no banco» (2b-2c-2d)", () => {
     expect(await eventsOf(b.id, "billing.updated")).toEqual([
       expect.objectContaining({ actorId: USER.id, title: `Boleto achado no banco ligado à cobrança: Mensalidade ${b.installment} do contrato CT-${RUN}`, payload: expect.objectContaining({ emission: "ligado", provider: "fakepay", externalId: n }) }),
     ]);
-    // Daqui em diante a conciliação diária cuida dele (o boleto registrado à mão, com «Registrar boleto», não).
+    // Daqui em diante a conciliação automática cuida dele (o boleto registrado à mão, com «Registrar boleto», não).
     fake.list = listOf(paid(after, 150));
     await reconcileBankPayments(new Date());
     expect(await load(b.id)).toMatchObject({ status: "paga", paidAmount: 150, paymentSource: "conciliacao", chargeStatus: "pago" });
@@ -651,7 +833,7 @@ describe("«Achei o boleto no banco» (2b-2c-2d)", () => {
     const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
     try {
       const r = await adoptBankBoletoAndCheck(b.id, n, USER);
-      expect(plain(r)).toEqual({ kind: "ligado", message: `${linked(n)} O banco mostra o boleto pago, mas a baixa não saiu agora: use «Conferir pagamento no banco» ou aguarde a conciliação diária.`, warnings: [] });
+      expect(plain(r)).toEqual({ kind: "ligado", message: `${linked(n)} O banco mostra o boleto pago, mas a baixa não saiu agora: use «Conferir pagamento no banco» ou aguarde a conciliação automática.`, warnings: [] });
       expect(logged).toHaveBeenCalledWith("[financeiro] baixa do boleto ligado", b.id, expect.any(Error));
     } finally {
       logged.mockRestore();
@@ -752,7 +934,7 @@ describe("Boleto a conferir: «Conferir de novo» e «Baixar no banco» (2b-2c-2
     try {
       expect(plain(await recheckBankBoletoAndCheck(b.id, USER))).toEqual({
         kind: "liberado",
-        message: `Boleto conferido de novo no banco (nosso número ${b.externalId}). O banco mostra o boleto pago, mas a baixa não saiu agora: use «Conferir pagamento no banco» ou aguarde a conciliação diária.`,
+        message: `Boleto conferido de novo no banco (nosso número ${b.externalId}). O banco mostra o boleto pago, mas a baixa não saiu agora: use «Conferir pagamento no banco» ou aguarde a conciliação automática.`,
         details: [],
       });
       expect(logged).toHaveBeenCalledWith("[financeiro] baixa do boleto conferido de novo", b.id, expect.any(Error));
@@ -867,7 +1049,7 @@ describe("Boleto a conferir: «Conferir de novo» e «Baixar no banco» (2b-2c-2
       kind: "ja_pago",
       reopened: false,
       attention: true,
-      message: `O boleto (nosso número ${byHand.externalId}) não precisa de baixa: o cliente já pagou este boleto no Bradesco, nosso número ${byHand.externalId}. A cobrança continua paga; a conciliação diária trata o pagamento e avisa o Financeiro.`,
+      message: `O boleto (nosso número ${byHand.externalId}) não precisa de baixa: o cliente já pagou este boleto no Bradesco, nosso número ${byHand.externalId}. A cobrança continua paga; a conciliação automática trata o pagamento e avisa o Financeiro.`,
     });
     expect((await load(byHand.id)).emissionProblems).toBeUndefined();
     fake.list = listOf(paid(byHand, 150));

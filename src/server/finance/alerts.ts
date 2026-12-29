@@ -2,9 +2,9 @@ import "server-only";
 /**
  * Varreduras do circuito de receita (D8), chamadas pelo motor de automações (src/server/automations/sweeps.ts):
  *
- * - `sweepAllOpenBillings`: roda `sweepOverdue` em TODAS as cobranças em aberto (antes, as vencidas só eram
- *   detectadas quando alguém abria uma tela do Financeiro). A troca de status é transacional e emite
- *   payment.overdue uma única vez por cobrança.
+ * - `sweepAllOpenBillings`: marca como vencidas TODAS as cobranças em aberto que passaram do vencimento (antes, as
+ *   vencidas só eram detectadas quando alguém abria uma tela do Financeiro) e emite payment.overdue uma única vez por
+ *   cobrança (`markOverdue`). A de boleto do banco espera a confirmação dos pagamentos do vencimento (`isUnpaid`). Quando são muitas, os envolvidos recebem um aviso só, com a quantidade e o total.
  * - `contractAlerts`: contratos parados, com prazos do setting "financeiro_alertas":
  *   1. aguardando assinatura há mais de N dias → tarefa de follow-up para o vendedor;
  *   1b. aditivo que já vale e espera a assinatura do cliente (módulo ligado no ERP, etapa 2b) há mais de N dias
@@ -15,16 +15,18 @@ import "server-only";
  *   Tudo idempotente: tarefa por processo (contrato) + título (o do aditivo leva o número dele); aviso uma única vez
  *   por projeto.
  */
-import { getManyByIds, list } from "@/server/db";
+import { getManyByIds, list, listLatest, orgQuery } from "@/server/db";
 import { notify } from "@/server/notifications";
 import { createTaskInternal } from "@/server/tasks/service";
 import { getDepartmentManager } from "@/server/workflow/service";
 import { getSetting } from "@/server/admin/queries";
 import { SETTING_DEFAULTS, type FinanceiroAlertasConfig } from "@/server/admin/schemas";
-import { dateKey, formatDate, formatDateKey, formatDateTime } from "@/lib/format";
+import { dateKey, formatCurrency, formatDate, formatDateKey, formatDateTime, formatNumber } from "@/lib/format";
+import { inPoolBy } from "@/lib/pool";
 import { COLLECTIONS, type Billing, type Client, type Contract, type ContractAmendment, type DomainEvent, type ImplementationProject, type Notification, type Opportunity, type Task, type User } from "@/domain/types";
 import { AMENDABLE_CONTRACT_STATUSES, amendmentAwaitsLateSignature } from "@/domain/contract-snapshot";
-import { SYSTEM_ACTOR, sweepOverdue } from "./billing";
+import { notifyFinanceGroup } from "./bank-emission";
+import { dueIso, isUnpaid, markOverdue, ONE_BY_ONE_MAX, round2, SYSTEM_ACTOR, todayKey } from "./billing";
 
 const DAY_MS = 86_400_000;
 const HOUR_MS = 3_600_000;
@@ -39,11 +41,49 @@ export async function getFinanceAlertSettings(): Promise<FinanceiroAlertasConfig
 // cobrancas_vencidas
 // ---------------------------------------------------------------------------
 
-export async function sweepAllOpenBillings(): Promise<{ open: number; flipped: number }> {
-  const open = await list<Billing>(COLLECTIONS.billing, { where: [["status", "==", "aberta"]] });
-  const swept = await sweepOverdue(open);
-  const flipped = swept.filter((b) => b.status === "vencida").length;
-  return { open: open.length, flipped };
+export interface OverdueSweepResult {
+  /** Marcadas como vencidas nesta rodada. */
+  flipped: number;
+  /** Ficaram para a próxima rodada (prazo). */
+  left: number;
+  errors: string[];
+}
+
+/** Um aviso por pessoa com as cobranças dela: gestor do Financeiro, responsável pelo contrato e vendedor do cliente. */
+async function notifyOverdueGroup(marked: Billing[]): Promise<void> {
+  const [contracts, clients] = await Promise.all([
+    getManyByIds<Contract>(COLLECTIONS.contracts, marked.map((b) => b.contractId)),
+    getManyByIds<Client>(COLLECTIONS.clients, marked.map((b) => b.clientId)),
+  ]);
+  await notifyFinanceGroup(marked, (b) => [contracts.get(b.contractId)?.ownerId, clients.get(b.clientId)?.ownerSalesId], (own) => {
+    const total = formatCurrency(round2(own.reduce((sum, b) => sum + b.amount, 0)));
+    const days = own.map((b) => dateKey(b.dueDate)).sort();
+    const due = days[0] === days.at(-1) ? `vencimento em ${formatDateKey(days[0])}` : `vencimento de ${formatDateKey(days[0])} a ${formatDateKey(days.at(-1)!)}`;
+    return {
+      title: own.length === 1 ? "1 cobrança venceu sem pagamento" : `${formatNumber(own.length)} cobranças venceram sem pagamento`,
+      body: `Total de ${total}, com ${due}. A lista está em Cobranças, no filtro Vencida.`,
+      href: "/financeiro/cobrancas?status=vencida",
+    };
+  });
+}
+
+export async function sweepAllOpenBillings(options: { deadline?: number } = {}): Promise<OverdueSweepResult> {
+  const today = todayKey();
+  // Só as que podem ter vencido: o vencimento fica ao meio-dia UTC, e `isUnpaid` confere o dia no fuso da operação.
+  const snap = await orgQuery(COLLECTIONS.billing, [["status", "==", "aberta"]]).where("dueDate", "<", dueIso(today)).get();
+  const due = snap.docs
+    .map((d) => ({ ...(d.data() as Omit<Billing, "id">), id: d.id }) as Billing)
+    .filter((b) => isUnpaid(b, today))
+    .sort((a, b) => a.dueDate.localeCompare(b.dueDate) || a.id.localeCompare(b.id));
+  const marked: Billing[] = [];
+  const errors: string[] = [];
+  let left = 0;
+  try {
+    left = await markOverdue(due, { deadline: options.deadline, onMarked: (batch) => marked.push(...batch), onError: (b, error) => errors.push(`${b.id}: ${error instanceof Error ? error.message : String(error)}`) });
+  } finally {
+    if (due.length > ONE_BY_ONE_MAX && marked.length > 0) await notifyOverdueGroup(marked);
+  }
+  return { flipped: marked.length, left, errors };
 }
 
 // ---------------------------------------------------------------------------
@@ -56,37 +96,53 @@ export interface RecurringBillingsResult {
   extended: number;
   created: number;
   horizonMonths: number;
+  /** Contratos com mensalidade a gerar que ficaram para a próxima rodada (prazo). */
+  left: number;
   errors: string[];
 }
+
+/** Contratos estendidos ao mesmo tempo (os do mesmo cliente, um depois do outro). */
+const RECURRING_CONCURRENCY = 4;
 
 /**
  * Contratos liberados/pagos com renovação automática ou prazo indeterminado sem mensalidade gerada para os próximos
  * N meses (`financeiro_alertas.horizonteCobrancasMeses`) recebem as parcelas que faltam via `generateNextBillings`
  * (ids determinísticos: rodar duas vezes não duplica). Contratos de prazo fixo não entram: o plano inteiro já foi
- * gerado na assinatura e a renovação (aditivo) é quem estende.
+ * gerado na assinatura e a renovação (aditivo) é quem estende. Os contratos cujas cobranças acabam antes vão primeiro;
+ * o que não couber no prazo fica para a próxima rodada, que recomeça do que falta.
  */
-export async function ensureRecurringBillings(now: Date = new Date()): Promise<RecurringBillingsResult> {
+export async function ensureRecurringBillings(now: Date = new Date(), options: { deadline?: number } = {}): Promise<RecurringBillingsResult> {
   const settings = await getFinanceAlertSettings();
   const { generateNextBillings } = await import("./service");
   const { hasRollingBilling, isContractExpired, pendingRecurringInstallments } = await import("./billing");
   const today = dateKey(now);
   const contracts = (await list<Contract>(COLLECTIONS.contracts)).filter((c) => (c.status === "liberado" || c.status === "pago") && c.recurrence !== "unico" && c.monthlyTotal > 0 && hasRollingBilling(c) && !isContractExpired(c, today));
-  const result: RecurringBillingsResult = { contracts: contracts.length, extended: 0, created: 0, horizonMonths: settings.horizonteCobrancasMeses, errors: [] };
+  const horizonMonths = settings.horizonteCobrancasMeses;
+  const result: RecurringBillingsResult = { contracts: contracts.length, extended: 0, created: 0, horizonMonths, left: 0, errors: [] };
   if (contracts.length === 0) return result;
-  const billings = await list<Billing>(COLLECTIONS.billing, { where: [["contractId", "in", contracts.map((c) => c.id)]] });
-  for (const c of contracts) {
-    const own = billings.filter((b) => b.contractId === c.id);
-    if (pendingRecurringInstallments(c, own, { horizonMonths: settings.horizonteCobrancasMeses, today }).length === 0) continue;
-    try {
-      const r = await generateNextBillings(c.id, SYSTEM_ACTOR, { horizonMonths: settings.horizonteCobrancasMeses, source: "horizonte", reason: `Horizonte de ${settings.horizonteCobrancasMeses} mês(es) da cobrança recorrente` });
-      if (r.created.length > 0) {
-        result.extended += 1;
-        result.created += r.created.length;
+  // Só a última mensalidade de cada contrato (a maior parcela não cancelada) diz o que falta gerar.
+  const last = await listLatest<Billing>(COLLECTIONS.billing, "contractId", contracts.map((c) => c.id), "installment", 1, [["type", "==", "mensalidade"], ["status", "!=", "cancelada"]]);
+  const lastDue = (c: Contract) => last.get(c.id)?.[0]?.dueDate ?? "";
+  const pending = contracts
+    .filter((c) => pendingRecurringInstallments(c, last.get(c.id) ?? [], { horizonMonths, today }).length > 0)
+    .sort((a, b) => lastDue(a).localeCompare(lastDue(b)) || a.id.localeCompare(b.id));
+  result.left = await inPoolBy(
+    pending,
+    RECURRING_CONCURRENCY,
+    (c) => c.clientId,
+    async (c) => {
+      try {
+        const r = await generateNextBillings(c.id, SYSTEM_ACTOR, { horizonMonths, source: "horizonte", reason: `Horizonte de ${horizonMonths} mês(es) da cobrança recorrente` });
+        if (r.created.length > 0) {
+          result.extended += 1;
+          result.created += r.created.length;
+        }
+      } catch (error) {
+        result.errors.push(`${c.number}: ${error instanceof Error ? error.message : String(error)}`);
       }
-    } catch (error) {
-      result.errors.push(`${c.number}: ${error instanceof Error ? error.message : String(error)}`);
-    }
-  }
+    },
+    () => options.deadline === undefined || Date.now() < options.deadline,
+  );
   return result;
 }
 

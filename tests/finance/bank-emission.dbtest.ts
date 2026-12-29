@@ -3,7 +3,8 @@
  * provedor de cobrança de mentira (nada sai para a rede): reserva (uma emissão por vez), boleto em dobro impossível
  * com duas emissões simultâneas, recusa (tenta de novo no dia seguinte), dúvida (trava até conferir; «Registrar
  * boleto» ou «Liberar nova emissão» destravam), reserva velha, janela de 20 dias, vencida sem boleto, cobrança
- * cancelada no meio da emissão, e nada disso sem provedor conectado.
+ * cancelada no meio da emissão, e nada disso sem provedor conectado. Muitas recusas (ou vencidas sem boleto) na mesma
+ * rodada viram um aviso só.
  *
  * Isolamento: cliente, contrato, cobranças, eventos e avisos com prefixo próprio, apagados no fim. A varredura olha o
  * banco inteiro; as conferências olham só as cobranças deste teste (o provedor de mentira recusa as de fora).
@@ -107,10 +108,10 @@ beforeEach(() => {
 
 afterAll(async () => {
   const sql = docdb.sql();
-  await sql`delete from interos.notifications where data->>'entityId' like ${`${RUN}%`}`;
+  await sql`delete from interos.notifications where data->>'entityId' like ${`${RUN}%`} or data->>'userId' like ${`${RUN}%`}`;
   await sql`delete from interos.events where data->>'clientId' = ${CLIENT_ID}`;
   await sql`delete from interos.billing where data->>'clientId' = ${CLIENT_ID}`;
-  await sql`delete from interos.contracts where id = ${CONTRACT_ID}`;
+  await sql`delete from interos.contracts where data->>'clientId' = ${CLIENT_ID}`;
   await sql`delete from interos.clients where id = ${CLIENT_ID}`;
 });
 
@@ -297,5 +298,74 @@ describe("emissão no banco (2b-2c)", () => {
     expect(await runBankEmissions(new Date())).toMatchObject({ skipped: true, reason: "provedor de cobrança não conectado" });
     expect(await emitBillingAtBank(b.id, ACTOR, { mode: "manual" })).toMatchObject({ kind: "bloqueado" });
     expect(callsFor(b.id)).toBe(0);
+  });
+});
+
+describe("muitos avisos na mesma rodada viram um só", () => {
+  const OWNER = `${RUN}_dono`;
+  const CONTRACT = `${RUN}_ct2`;
+  const several = async (n: number, dueInDays?: number) => {
+    const ids: string[] = [];
+    for (let i = 0; i < n; i++) ids.push((await billing({ contractId: CONTRACT }, dueInDays)).id);
+    return ids;
+  };
+  const notices = async () => ((await docdb.sql()`select data from interos.notifications where data->>'userId' = ${OWNER}`) as unknown as { data: { title: string; body: string; href: string } }[]).map((r) => ({ ...r.data, body: r.data.body.replace(/\s/g, " ") }));
+  const notesOf = async (ids: string[]) => Number(((await docdb.sql()`select count(*)::int n from interos.events where data->>'entityId' = any(${ids}) and data->>'type' = 'note.added'`) as unknown as { n: number }[])[0].n);
+
+  beforeAll(async () => {
+    await create<Contract>(
+      COLLECTIONS.contracts,
+      { clientId: CLIENT_ID, number: `CT2-${RUN}`, version: 1, status: "liberado", items: [], setupTotal: 0, monthlyTotal: 290, hardwareTotal: 0, billingDay: 10, recurrence: "mensal", termMonths: 12, signers: [], financialStatus: "aprovado", documentIds: [], ownerId: OWNER, createdBy: ACTOR.id } as never,
+      CONTRACT,
+    );
+  });
+
+  beforeEach(async () => {
+    // Só as cobranças de cada teste vão ao banco.
+    await docdb.sql()`update interos.billing set data = jsonb_set(data, '{status}', '"cancelada"') where data->>'clientId' = ${CLIENT_ID}`;
+    await docdb.sql()`delete from interos.notifications where data->>'userId' = ${OWNER}`;
+  });
+
+  it("recusas: até 5, um aviso por cobrança; acima disso, um só com a quantidade, o total e os motivos", async () => {
+    fake.impl = async () => Promise.reject(new Error("CEP do pagador inválido"));
+    const few = await several(5);
+    expect(await runBankEmissions(new Date())).toMatchObject({ refused: 5 });
+    expect(await notices()).toHaveLength(5);
+    for (const n of await notices()) expect(n).toMatchObject({ title: expect.stringMatching(/^Banco recusou o boleto: Mensalidade \d+ · CT2-/), body: "CEP do pagador inválido" });
+    expect(await notesOf(few)).toBe(5);
+
+    await docdb.sql()`delete from interos.notifications where data->>'userId' = ${OWNER}`;
+    const many = await several(7);
+    fake.impl = async (b) => Promise.reject(new Error(b.id === many[0] ? "CNPJ do pagador inválido" : "CEP do pagador inválido"));
+    expect(await runBankEmissions(new Date())).toMatchObject({ refused: 7 });
+    expect(await notices()).toEqual([
+      expect.objectContaining({
+        title: "7 boletos recusados pelo banco",
+        body: "Total de R$ 2.030,00. CEP do pagador inválido (6) · CNPJ do pagador inválido (1). A emissão automática tenta de novo amanhã; corrigido o motivo, «Emitir no banco» tenta na hora. A lista está em Cobranças.",
+        href: "/financeiro/cobrancas?boleto=recusado",
+      }),
+    ]);
+    // O histórico de cada cobrança continua, uma nota por recusa.
+    expect(await notesOf(many)).toBe(7);
+  });
+
+  it("vencidas sem boleto: até 5, um aviso por cobrança; acima disso, um só", async () => {
+    await several(5, -1);
+    expect(await runBankEmissions(new Date())).toMatchObject({ expired: 5 });
+    expect((await notices()).map((n) => n.title.replace(/\d+ ·.*/, "N"))).toEqual(Array(5).fill("Venceu sem boleto: Mensalidade N"));
+
+    await docdb.sql()`delete from interos.notifications where data->>'userId' = ${OWNER}`;
+    const many = await several(8, -2);
+    expect(await runBankEmissions(new Date())).toMatchObject({ expired: 8, errors: [] });
+    const [notice, ...others] = await notices();
+    expect(others).toEqual([]);
+    expect(notice).toMatchObject({ title: "8 cobranças venceram sem boleto", href: "/financeiro/cobrancas?status=vencida&boleto=sem_boleto" });
+    expect(notice.body).toContain("Total de R$ 2.320,00, sem o boleto registrado no banco.");
+    expect(await notesOf(many)).toBe(8);
+    for (const id of many) expect((await load(id)).chargeStatus).toBe("aguardando_emissao_manual");
+    // Prazo vencido: nada é marcado, e a rodada seguinte faz.
+    const [late] = await several(1, -1);
+    expect(await runBankEmissions(new Date(), { deadline: Date.now() })).toMatchObject({ expired: 0 });
+    expect((await load(late)).chargeStatus).toBe("emissao_agendada");
   });
 });

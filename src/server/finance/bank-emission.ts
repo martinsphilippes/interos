@@ -10,7 +10,8 @@ import "server-only";
  *   dúvida (não se sabe se registrou) trava a cobrança até alguém conferir no Net Empresa.
  * - `runBankEmissions` (varredura `emissao_boletos`): reservas velhas viram dúvida; cobranças "emissao_agendada" que
  *   entraram na janela (vencimento − N dias) vão ao banco, as mais urgentes primeiro, até o prazo da rodada; as que
- *   venceram sem boleto voltam para "aguardando emissão manual".
+ *   venceram sem boleto voltam para "aguardando emissão manual". Muitas recusas (ou muitas vencidas sem boleto) na
+ *   mesma rodada viram um aviso só por pessoa, com a quantidade e o total.
  * - `releaseBankEmission`: depois de conferir no Net Empresa que o boleto NÃO existe, libera nova emissão.
  * - `adoptBankBoleto` (2b-2c-2d): o boleto EXISTE — o Financeiro informa o nosso número achado no Net Empresa e o
  *   INTEROS consulta e confere no banco antes de ligá-lo à cobrança.
@@ -19,11 +20,11 @@ import "server-only";
  *   nova emissão automática (decisão do titular em 10/12/2026, D-c).
  * - Boleto baixado pelo banco (2b-2d-3): `dropWrittenOffBoleto` tira da cobrança em aberto o boleto que a consulta
  *   mostra baixado (o prazo para pagar terminou, ou outra baixa) — o INTEROS para de enviá-lo e o portal mostra
- *   «Solicitar 2ª via» (decisão do titular em 11/12/2026); `rememberPaymentDeadline` guarda a data-limite para
- *   pagamento que a consulta informa.
+ *   «Solicitar 2ª via» (decisão do titular em 11/12/2026); `rememberBankCheck` guarda a data da consulta e a
+ *   data-limite para pagamento que ela informa.
  */
 import { docdb, FieldValue } from "@/server/docdb";
-import { col, getById, list, ORG_ID, txGetOwn } from "@/server/db";
+import { col, getById, list, ORG_ID, txGetOwn, updateMany, type WhereClause } from "@/server/db";
 import { emitEvent } from "@/server/events";
 import { notify } from "@/server/notifications";
 import { getDepartmentManager } from "@/server/workflow/service";
@@ -42,20 +43,23 @@ import {
   type EmissionMode,
 } from "@/domain/billing-emission";
 import { COLLECTIONS, type Billing, type BillingChargeStatus, type BillingWrittenOffBoleto, type Client, type Contract, type UserRef } from "@/domain/types";
-import { dateKey, formatCurrency, formatDate, formatDateKey } from "@/lib/format";
+import { dateKey, formatCurrency, formatDate, formatDateKey, formatNumber } from "@/lib/format";
+import { inPool } from "@/lib/pool";
 import { billingLabel } from "./billing-message";
-import { SYSTEM_ACTOR } from "./billing";
+import { ONE_BY_ONE_MAX, round2, SYSTEM_ACTOR } from "./billing";
 
 const BILLING = COLLECTIONS.billing;
 /**
- * A rodada recebe o prazo (`deadline`: 45 s depois do início das varreduras). Uma emissão leva ~35 s no pior caso comum
- * (token 15 s + registro 20 s; uma recusa de acesso refaz o pedido e pode passar disso), então a última começa 25 s
- * antes do prazo. A rota do cron e as telas do Financeiro que rodam a varredura têm 300 s: a emissão que começou
- * termina — cortada no meio, viraria dúvida.
+ * A rodada recebe o prazo (`deadline`: 45 s depois do início das varreduras; 240 s na rota do banco e nas telas). Uma
+ * emissão leva ~35 s no pior caso comum (token 15 s + registro 20 s; uma recusa de acesso refaz o pedido e pode passar
+ * disso), então a última começa 25 s antes do prazo. As rotas do cron e as telas do Financeiro que rodam a varredura têm
+ * 300 s: a emissão que começou termina — cortada no meio, viraria dúvida.
  */
 const LAST_START_BEFORE_DEADLINE_MS = 25_000;
-/** Emissões simultâneas na varredura (gentil com o banco; ~60 por rodada diária no tempo do cron). */
+/** Emissões simultâneas na varredura (gentil com o banco). */
 const SWEEP_CONCURRENCY = 3;
+/** Vencidas sem boleto tratadas ao mesmo tempo (só banco de dados). */
+const EXPIRE_CONCURRENCY = 4;
 /** Campos da tentativa que somem quando o banco responde (com sucesso ou com os dados a conferir). */
 const ATTEMPT_FIELDS = ["emissionClaimedAt", "emissionError", "emissionErrorAt", "emissionUncertain", "emissionUncertainAt"] as const;
 
@@ -148,6 +152,52 @@ export async function notifyFinance(billing: Billing, contract: Contract | null,
   await notify({ userIds, kind: input.kind ?? "atencao", title: input.title, body: input.body, href: `/financeiro/cobrancas?cliente=${billing.clientId}`, entity: { type: "billing", id: billing.id }, key: input.key });
 }
 
+/** Um aviso por pessoa com o que é dela: o gestor do Financeiro recebe de tudo; os demais (`othersOf`), só do seu. */
+export async function notifyFinanceGroup<T>(items: readonly T[], othersOf: (item: T) => (string | undefined)[], notice: (own: T[]) => { title: string; body: string; href: string }): Promise<void> {
+  const manager = await getDepartmentManager("financeiro");
+  const byUser = new Map<string, T[]>();
+  for (const item of items) {
+    for (const id of new Set([manager?.id, ...othersOf(item)])) {
+      if (!id) continue;
+      const own = byUser.get(id);
+      if (own) own.push(item);
+      else byUser.set(id, [item]);
+    }
+  }
+  for (const [userId, own] of byUser) await notify({ userIds: [userId], kind: "atencao", ...notice(own) });
+}
+
+/** Aviso de uma cobrança que a varredura junta para mandar no fim da rodada. */
+interface BillingNotice {
+  billing: Billing;
+  contract: Contract | null;
+  title: string;
+  body: string;
+  key: string;
+  /** Motivo do banco (recusa). */
+  reason?: string;
+}
+
+/** Poucos avisos vão um a um; acima de `ONE_BY_ONE_MAX`, um por pessoa, com a quantidade e o total. */
+async function sendNotices(notices: BillingNotice[], group: (own: BillingNotice[], total: string) => { title: string; body: string; href: string }): Promise<void> {
+  if (notices.length <= ONE_BY_ONE_MAX) {
+    for (const n of notices) await notifyFinance(n.billing, n.contract, { title: n.title, body: n.body, key: n.key });
+    return;
+  }
+  await notifyFinanceGroup(notices, (n) => [n.contract?.ownerId], (own) => group(own, formatCurrency(round2(own.reduce((sum, n) => sum + n.billing.amount, 0)))));
+}
+
+/** "motivo A (30) · motivo B (7)": os três motivos mais frequentes. */
+function topReasons(notices: BillingNotice[]): string {
+  const count = new Map<string, number>();
+  for (const n of notices) if (n.reason) count.set(n.reason, (count.get(n.reason) ?? 0) + 1);
+  return [...count]
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 3)
+    .map(([reason, n]) => `${reason.slice(0, 200)} (${n})`)
+    .join(" · ");
+}
+
 async function recordDoubt(billing: Billing, contract: Contract | null, message: string, actor: UserRef): Promise<void> {
   await emitEvent({
     type: "note.added",
@@ -167,9 +217,10 @@ async function recordDoubt(billing: Billing, contract: Contract | null, message:
  * Registra no banco o boleto da cobrança. `automatica` (varredura): só cobranças "emissao_agendada"; `manual` (botão
  * «Emitir no banco»): também as antigas "aguardando emissão manual", com `confirmedNoBoleto` (conferiu no Net Empresa
  * que não há boleto). Nunca lança pelo resultado do banco: devolve o desfecho (erro de banco de dados propaga — a
- * reserva fica e vira dúvida depois de 5 minutos, nunca boleto em dobro).
+ * reserva fica e vira dúvida depois de 5 minutos, nunca boleto em dobro). Com `onRefusal`, o aviso da recusa automática
+ * não sai daqui: quem chamou junta os da rodada.
  */
-export async function emitBillingAtBank(billingId: string, actor: UserRef, options: { mode: EmissionMode; now?: Date; confirmedNoBoleto?: boolean }): Promise<EmissionOutcome> {
+export async function emitBillingAtBank(billingId: string, actor: UserRef, options: { mode: EmissionMode; now?: Date; confirmedNoBoleto?: boolean; onRefusal?: (notice: BillingNotice) => void }): Promise<EmissionOutcome> {
   const blocked = (message: string): EmissionOutcome => ({ kind: "bloqueado", billingId, message });
   if (!billingProviderConnected()) return blocked("Nenhum provedor de cobrança conectado: emita o boleto no banco e registre-o com «Registrar boleto»");
   const now = options.now ?? new Date();
@@ -242,7 +293,9 @@ export async function emitBillingAtBank(billingId: string, actor: UserRef, optio
         timeline: false,
       });
       if (options.mode === "automatica") {
-        await notifyFinance(billing, contract, { title: `Banco recusou o boleto: ${billingLabel(billing)}${contract ? ` · ${contract.number}` : ""}`, body: message, key: `emissao_recusa_${billingId}_${messageKey(message)}` });
+        const notice: BillingNotice = { billing, contract, title: `Banco recusou o boleto: ${billingLabel(billing)}${contract ? ` · ${contract.number}` : ""}`, body: message, key: `emissao_recusa_${billingId}_${messageKey(message)}`, reason: message };
+        if (options.onRefusal) options.onRefusal(notice);
+        else await notifyFinance(billing, contract, notice);
       }
     }
     return { kind: "recusado", billingId, message: `O boleto não foi emitido: ${message}` };
@@ -348,19 +401,6 @@ export interface BankEmissionRunResult {
   errors: string[];
 }
 
-/** Roda `fn` em até `size` itens ao mesmo tempo, enquanto `canStart()`; devolve quantos não começaram. */
-async function inPool<T>(items: readonly T[], size: number, fn: (item: T) => Promise<void>, canStart: () => boolean): Promise<number> {
-  let next = 0;
-  const worker = async () => {
-    while (next < items.length && canStart()) {
-      const item = items[next++];
-      await fn(item);
-    }
-  };
-  await Promise.all(Array.from({ length: Math.min(size, items.length) }, worker));
-  return items.length - next;
-}
-
 export async function runBankEmissions(now: Date = new Date(), options: { deadline?: number } = {}): Promise<BankEmissionRunResult> {
   const result: BankEmissionRunResult = { skipped: false, leadDays: DEFAULT_EMISSION_LEAD_DAYS, scheduled: 0, due: 0, emitted: 0, toReview: 0, refused: 0, uncertain: 0, waitingRetry: 0, expired: 0, staleClaims: 0, inProgress: 0, leftForNextRun: 0, errors: [] };
   if (!billingProviderConnected()) return { ...result, skipped: true, reason: "provedor de cobrança não conectado" };
@@ -388,6 +428,7 @@ export async function runBankEmissions(now: Date = new Date(), options: { deadli
 
   // 2. Agendadas: janela, vencidas sem boleto, recusas de hoje.
   const candidates: { billing: Billing; dueKey: string }[] = [];
+  const pastDue: Billing[] = [];
   for (const b of await list<Billing>(BILLING, { where: [["chargeStatus", "==", "emissao_agendada"]] })) {
     if (b.status !== "aberta" && b.status !== "vencida") continue;
     if (billingHasBoleto(b)) continue;
@@ -401,30 +442,7 @@ export async function runBankEmissions(now: Date = new Date(), options: { deadli
     }
     const dueKey = dateKey(b.dueDate);
     if (dueKey < today) {
-      try {
-        const expired = await patchInTx(b.id, (current) =>
-          current.chargeStatus === "emissao_agendada" && !current.emissionClaimedAt && !billingHasBoleto(current) ? { patch: { chargeStatus: "aguardando_emissao_manual", updatedAt: at }, result: true } : { patch: null, result: false },
-        );
-        if (expired) {
-          result.expired += 1;
-          const contract = await getById<Contract>(COLLECTIONS.contracts, b.contractId);
-          const body = `A cobrança venceu em ${formatDate(b.dueDate)} sem o boleto registrado no banco${b.emissionError ? ` (última recusa do banco: ${b.emissionError})` : ""}. Combine o pagamento com o cliente; se emitir um boleto à mão no Net Empresa, registre-o com «Registrar boleto».`;
-          await emitEvent({
-            type: "note.added",
-            actor: SYSTEM_ACTOR,
-            clientId: b.clientId,
-            entity: { type: "billing", id: b.id },
-            title: `Venceu sem boleto no banco: ${billingLabel(b)}${contract ? ` do contrato ${contract.number}` : ""}`,
-            description: body,
-            department: "financeiro",
-            payload: { billingId: b.id, contractId: b.contractId, emission: "vencida_sem_boleto" },
-            timeline: false,
-          });
-          await notifyFinance(b, contract, { title: `Venceu sem boleto: ${billingLabel(b)}${contract ? ` · ${contract.number}` : ""}`, body, key: `emissao_vencida_${b.id}` });
-        }
-      } catch (error) {
-        result.errors.push(`${b.id}: ${errorText(error)}`);
-      }
+      pastDue.push(b);
       continue;
     }
     if (emissionDateKey(dueKey, result.leadDays) > today) {
@@ -437,6 +455,45 @@ export async function runBankEmissions(now: Date = new Date(), options: { deadli
     }
     candidates.push({ billing: b, dueKey });
   }
+
+  const expired: BillingNotice[] = [];
+  await inPool(
+    pastDue,
+    EXPIRE_CONCURRENCY,
+    async (b) => {
+      try {
+        const marked = await patchInTx(b.id, (current) =>
+          current.chargeStatus === "emissao_agendada" && !current.emissionClaimedAt && !billingHasBoleto(current) ? { patch: { chargeStatus: "aguardando_emissao_manual", updatedAt: at }, result: true } : { patch: null, result: false },
+        );
+        if (!marked) return;
+        result.expired += 1;
+        const contract = await getById<Contract>(COLLECTIONS.contracts, b.contractId);
+        const body = `A cobrança venceu em ${formatDate(b.dueDate)} sem o boleto registrado no banco${b.emissionError ? ` (última recusa do banco: ${b.emissionError})` : ""}. Combine o pagamento com o cliente; se emitir um boleto à mão no Net Empresa, registre-o com «Registrar boleto».`;
+        expired.push({ billing: b, contract, title: `Venceu sem boleto: ${billingLabel(b)}${contract ? ` · ${contract.number}` : ""}`, body, key: `emissao_vencida_${b.id}` });
+        await emitEvent({
+          type: "note.added",
+          actor: SYSTEM_ACTOR,
+          clientId: b.clientId,
+          entity: { type: "billing", id: b.id },
+          title: `Venceu sem boleto no banco: ${billingLabel(b)}${contract ? ` do contrato ${contract.number}` : ""}`,
+          description: body,
+          department: "financeiro",
+          payload: { billingId: b.id, contractId: b.contractId, emission: "vencida_sem_boleto" },
+          timeline: false,
+        });
+      } catch (error) {
+        result.errors.push(`${b.id}: ${errorText(error)}`);
+      }
+    },
+    () => options.deadline === undefined || Date.now() < options.deadline,
+  );
+  // O aviso que falha não segura a emissão das outras.
+  const send = (...args: Parameters<typeof sendNotices>) => sendNotices(...args).catch((error: unknown) => void result.errors.push(`aviso: ${errorText(error)}`));
+  await send(expired, (own, total) => ({
+    title: `${formatNumber(own.length)} ${own.length === 1 ? "cobrança venceu" : "cobranças venceram"} sem boleto`,
+    body: `Total de ${total}, sem o boleto registrado no banco. Combine o pagamento com os clientes; se emitir um boleto à mão no Net Empresa, registre-o com «Registrar boleto». A lista está em Cobranças, nos filtros Vencida e Sem boleto.`,
+    href: "/financeiro/cobrancas?status=vencida&boleto=sem_boleto",
+  }));
 
   // 3. Emissão: mais urgentes primeiro, sem começar uma tentativa que não cabe no prazo da rodada. Faltando algo para
   //    falar com o banco (certificado, contrato de cobrança), nenhuma vai: ficam para a próxima rodada, com o motivo.
@@ -451,12 +508,13 @@ export async function runBankEmissions(now: Date = new Date(), options: { deadli
     }
   }
   const canStart = () => options.deadline === undefined || Date.now() <= options.deadline - LAST_START_BEFORE_DEADLINE_MS;
+  const refusals: BillingNotice[] = [];
   result.leftForNextRun = await inPool(
     candidates,
     SWEEP_CONCURRENCY,
     async ({ billing }) => {
       try {
-        const out = await emitBillingAtBank(billing.id, SYSTEM_ACTOR, { mode: "automatica" });
+        const out = await emitBillingAtBank(billing.id, SYSTEM_ACTOR, { mode: "automatica", onRefusal: (notice) => refusals.push(notice) });
         if (out.kind === "emitido") result.emitted += 1;
         else if (out.kind === "a_conferir") result.toReview += 1;
         else if (out.kind === "recusado") result.refused += 1;
@@ -468,6 +526,11 @@ export async function runBankEmissions(now: Date = new Date(), options: { deadli
     },
     canStart,
   );
+  await send(refusals, (own, total) => ({
+    title: `${formatNumber(own.length)} ${own.length === 1 ? "boleto recusado" : "boletos recusados"} pelo banco`,
+    body: `Total de ${total}. ${topReasons(own)}. A emissão automática tenta de novo amanhã; corrigido o motivo, «Emitir no banco» tenta na hora. A lista está em Cobranças.`,
+    href: "/financeiro/cobrancas?boleto=recusado",
+  }));
   return result;
 }
 
@@ -708,7 +771,7 @@ export interface WrittenOffBoleto {
   billing: Billing;
   /**
    * "baixado": o banco baixou o boleto (ou ele já estava baixado). "ja_pago": a cobrança está cancelada ou paga e o
-   * boleto já foi pago — não há o que baixar; a conciliação diária trata o pagamento (D-b ou pagamento em dobro).
+   * boleto já foi pago — não há o que baixar; a conciliação automática trata o pagamento (D-b ou pagamento em dobro).
    */
   kind: "baixado" | "ja_pago";
   /** Nosso número do boleto. */
@@ -729,7 +792,7 @@ export interface WrittenOffBoleto {
  * emite outro sozinho (decisão do titular em 10/12/2026, D-c). Na cancelada ou paga só as diferenças somem (o nosso
  * número fica: a conciliação acha a cobrança por ele). Boleto já pago (ou com pagamento em processamento): na cobrança
  * em aberto, recusa e aponta «Conferir de novo», que dá a baixa; na cancelada ou paga não há o que baixar — as
- * diferenças somem e a conciliação diária trata o pagamento (D-b ou aviso de pagamento em dobro).
+ * diferenças somem e a conciliação automática trata o pagamento (D-b ou aviso de pagamento em dobro).
  */
 export async function writeOffBankBoleto(billingId: string, actor: UserRef, now: Date = new Date()): Promise<WrittenOffBoleto> {
   if (!billingProviderConnected()) throw new Error("O banco não está conectado ao INTEROS: peça a baixa do boleto no Net Empresa");
@@ -762,7 +825,7 @@ export async function writeOffBankBoleto(billingId: string, actor: UserRef, now:
   // Com o vencimento passado o banco não registra boleto novo: «Emitir no banco» não serve mais.
   const overdue = reopened && dateKey(before.dueDate) < dateKey(now);
   const message = paidAlready
-    ? `O boleto (nosso número ${externalId}) não precisa de baixa: ${bankSays}. A cobrança continua ${before.status}; a conciliação diária trata o pagamento e avisa o Financeiro.`
+    ? `O boleto (nosso número ${externalId}) não precisa de baixa: ${bankSays}. A cobrança continua ${before.status}; a conciliação automática trata o pagamento e avisa o Financeiro.`
     : `Boleto baixado no banco (nosso número ${externalId}): o cliente não pode mais pagá-lo. ${
         !reopened
           ? `A cobrança continua ${before.status}.`
@@ -792,18 +855,18 @@ export async function writeOffBankBoleto(billingId: string, actor: UserRef, now:
 // Boleto baixado pelo banco (2b-2d-3): o prazo para pagar terminou
 // ---------------------------------------------------------------------------
 
+/** A cobrança ainda tem o boleto do banco (condição para gravar nele sem recriar o que saiu da cobrança). */
+export const HAS_BANK_BOLETO: WhereClause = ["boleto.nossoNumero", "!=", ""];
+
 /**
- * Guarda no boleto da cobrança a data-limite para pagamento que a consulta do banco informou: a conciliação só volta a
- * consultar o boleto vencido depois dela. Só no mesmo boleto (nosso número); a mesma data não grava de novo. true =
- * gravou.
+ * Guarda no boleto da cobrança que ele foi consultado no banco agora (a conciliação consulta cada um no máximo uma vez
+ * por dia) e a data-limite para pagamento que a consulta informou (o boleto vencido só volta a ser consultado depois
+ * dela). Só no mesmo boleto (nosso número), sem reler nem travar a cobrança.
  */
-export async function rememberPaymentDeadline(billingId: string, externalId: string, deadline: string, now: Date = new Date()): Promise<boolean> {
+export async function rememberBankCheck(b: Pick<Billing, "id" | "externalId" | "boleto">, paymentDeadline: string | undefined, now: Date = new Date()): Promise<void> {
   const at = now.toISOString();
-  const saved = await patchInTx<boolean>(billingId, (current) => {
-    if (current.externalId !== externalId || !current.boleto || current.boleto.paymentDeadline === deadline) return { patch: null, result: false };
-    return { patch: { boleto: { ...current.boleto, paymentDeadline: deadline }, updatedAt: at }, result: true };
-  });
-  return saved === true;
+  const news = paymentDeadline && paymentDeadline !== b.boleto?.paymentDeadline ? { "boleto.paymentDeadline": paymentDeadline, updatedAt: at } : {};
+  await updateMany(BILLING, [b.id], [["externalId", "==", b.externalId], HAS_BANK_BOLETO], { "boleto.checkedAt": at, ...news });
 }
 
 export interface DroppedBoleto {

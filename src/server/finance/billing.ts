@@ -1,14 +1,15 @@
 import "server-only";
 /**
  * Regras de cobrança: plano de parcelas de um contrato, critérios do gate de liberação, aging de
- * contas a receber e a detecção automática de vencidas (feita na leitura, sem cron).
+ * contas a receber e a marcação das vencidas (na leitura, quando são poucas, e na varredura `cobrancas_vencidas`).
  */
-import { docdb } from "@/server/docdb";
-import { col, getManyByIds, list, nowIso, type ListOptions } from "@/server/db";
+import { getManyByIds, list, nowIso, updateMany, type ListOptions } from "@/server/db";
 import { emitEvent } from "@/server/events";
 import { dateKey, formatCurrency, formatDate } from "@/lib/format";
+import { inPoolBy } from "@/lib/pool";
 import { COLLECTIONS, type Billing, type Client, type Contract, type UserRef } from "@/domain/types";
 import { splitInstallments } from "@/domain/sale-closing";
+import { unpaidSince } from "@/domain/bank-payment";
 import type { FinanceGateSettings, ReleaseCheck, ReleaseGate } from "./schemas";
 
 export const SYSTEM_ACTOR: UserRef = { id: "system", name: "INTEROS (automação)" };
@@ -249,8 +250,18 @@ export function deriveContractStatus(contract: Contract, billings: Billing[], se
 }
 
 // ---------------------------------------------------------------------------
-// Vencidas: detecção na leitura
+// Vencidas
 // ---------------------------------------------------------------------------
+
+/**
+ * Até quantas cobranças da mesma rodada são avisadas uma a uma; acima disso (o vencimento do mês), um aviso só, com a
+ * quantidade e o total. Vale para vencidas, recusas do banco e vencidas sem boleto.
+ */
+export const ONE_BY_ONE_MAX = 5;
+/** Lote da troca de status: o prazo é conferido entre um lote e outro, e todo lote trocado emite os seus eventos. */
+const OVERDUE_BATCH = 25;
+/** Eventos ao mesmo tempo (cada um calcula a saúde do cliente e roda as automações). */
+const OVERDUE_CONCURRENCY = 4;
 
 /** Cobrança em aberto com vencimento anterior a hoje (fuso da operação). */
 export function isPastDue(billing: Pick<Billing, "status" | "dueDate">, today = todayKey()): boolean {
@@ -258,41 +269,59 @@ export function isPastDue(billing: Pick<Billing, "status" | "dueDate">, today = 
 }
 
 /**
- * Marca como vencidas as cobranças em aberto já vencidas e emite `payment.overdue` uma única vez por
- * cobrança (a troca de status é transacional: leituras concorrentes não duplicam o evento).
- * Devolve a lista com os status atualizados.
+ * Vencida que já pode ser marcada e avisada. A de boleto do banco espera o dia em que o pagamento feito no vencimento
+ * aparece (`unpaidSince`); até lá, só as telas a mostram vencida.
+ */
+export function isUnpaid(billing: Pick<Billing, "status" | "dueDate" | "externalId">, today = todayKey()): boolean {
+  return isPastDue(billing, today) && (!billing.externalId || unpaidSince(dateKey(billing.dueDate)) <= today);
+}
+
+/**
+ * Marca como vencidas as cobranças em aberto `due` e emite `payment.overdue` uma única vez por cobrança: a troca do lote
+ * confere o status de cada uma travada, então duas rodadas ao mesmo tempo não duplicam o evento. Com mais de
+ * `ONE_BY_ONE_MAX`, os eventos saem com `groupedNotice` (sem o aviso individual, ver `onPaymentOverdue`) e quem chama
+ * manda o aviso agrupado do que passou por `onMarked`. Devolve quantas ficaram para depois do prazo.
+ */
+export async function markOverdue(due: Billing[], options: { deadline?: number; onMarked?: (marked: Billing[]) => void; onError?: (billing: Billing, error: unknown) => void } = {}): Promise<number> {
+  const grouped = due.length > ONE_BY_ONE_MAX;
+  for (let i = 0; i < due.length; i += OVERDUE_BATCH) {
+    if (options.deadline !== undefined && Date.now() >= options.deadline) return due.length - i;
+    const batch = due.slice(i, i + OVERDUE_BATCH);
+    const changed = new Set(await updateMany(COLLECTIONS.billing, batch.map((b) => b.id), [["status", "==", "aberta"]], { status: "vencida", updatedAt: nowIso() }));
+    const marked = batch.filter((b) => changed.has(b.id));
+    options.onMarked?.(marked);
+    const clients = await getManyByIds<Client>(COLLECTIONS.clients, marked.map((b) => b.clientId));
+    await inPoolBy(marked, OVERDUE_CONCURRENCY, (b) => b.clientId, async (b) => {
+      try {
+        await emitEvent({
+          type: "payment.overdue",
+          actor: SYSTEM_ACTOR,
+          clientId: b.clientId,
+          entity: { type: "billing", id: b.id },
+          title: `Cobrança vencida: ${TYPE_LABEL[b.type]}${b.installment ? ` ${b.installment}` : ""} de ${formatCurrency(b.amount)}`,
+          description: `${clients.get(b.clientId)?.tradeName ?? "Cliente"} · vencimento ${formatDate(b.dueDate)}`,
+          department: "financeiro",
+          payload: { billingId: b.id, contractId: b.contractId, clientId: b.clientId, type: b.type, installment: b.installment ?? null, amount: b.amount, dueDate: b.dueDate, ...(grouped ? { groupedNotice: true } : {}) },
+        });
+      } catch (error) {
+        if (!options.onError) throw error;
+        options.onError(b, error);
+      }
+    });
+  }
+  return 0;
+}
+
+/**
+ * Devolve a lista com as cobranças que já passaram do vencimento como vencidas. Poucas, são gravadas na hora; muitas
+ * (acima de `ONE_BY_ONE_MAX`), só na leitura: a tela não espera centenas de gravações, que são da varredura.
  */
 export async function sweepOverdue(billings: Billing[]): Promise<Billing[]> {
   const today = todayKey();
   const due = billings.filter((b) => isPastDue(b, today));
   if (due.length === 0) return billings;
-  const flipped = new Set<string>();
-  for (const b of due) {
-    const ref = col(COLLECTIONS.billing).doc(b.id);
-    const changed = await docdb.runTransaction(async (tx) => {
-      const snap = await tx.get(ref);
-      if (snap.get("status") !== "aberta") return false;
-      tx.update(ref, { status: "vencida", updatedAt: nowIso() });
-      return true;
-    });
-    if (changed) flipped.add(b.id);
-  }
-  if (flipped.size > 0) {
-    const clients = await getManyByIds<Client>(COLLECTIONS.clients, due.map((b) => b.clientId));
-    for (const b of due.filter((x) => flipped.has(x.id))) {
-      const client = clients.get(b.clientId);
-      await emitEvent({
-        type: "payment.overdue",
-        actor: SYSTEM_ACTOR,
-        clientId: b.clientId,
-        entity: { type: "billing", id: b.id },
-        title: `Cobrança vencida: ${TYPE_LABEL[b.type]}${b.installment ? ` ${b.installment}` : ""} de ${formatCurrency(b.amount)}`,
-        description: `${client?.tradeName ?? "Cliente"} · vencimento ${formatDate(b.dueDate)}`,
-        department: "financeiro",
-        payload: { billingId: b.id, contractId: b.contractId, clientId: b.clientId, type: b.type, installment: b.installment ?? null, amount: b.amount, dueDate: b.dueDate },
-      });
-    }
-  }
+  const unpaid = due.filter((b) => isUnpaid(b, today));
+  if (unpaid.length <= ONE_BY_ONE_MAX) await markOverdue(unpaid);
   return billings.map((b) => (isPastDue(b, today) ? { ...b, status: "vencida" as const } : b));
 }
 

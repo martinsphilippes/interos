@@ -130,6 +130,7 @@ afterAll(async () => {
   await sql`delete from interos.billing where data->>'clientId' like ${`${CLIENT_ID}%`}`;
   await sql`delete from interos.contracts where data->>'clientId' like ${`${CLIENT_ID}%`}`;
   await sql`delete from interos.clients where id like ${`${CLIENT_ID}%`}`;
+  await sql`delete from interos.settings where id = 'setting_conciliacao_banco'`; // a conciliação guarda a falha
   for (const id of IDS) {
     await remove(COLLECTIONS.bankIntegrations, id).catch(() => undefined);
     const doc = previous.get(id);
