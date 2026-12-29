@@ -432,6 +432,12 @@ export const releaseBankEmissionSchema = z.object({
   billingId: id("Cobrança"),
   confirmed: z.literal(true, { message: "Confirme que conferiu no Net Empresa e o boleto não existe" }),
 });
+/** «Voltar para a emissão automática»: quem pede conferiu no Net Empresa que não há boleto da cobrança. */
+export const scheduleBankEmissionSchema = z.object({
+  billingId: id("Cobrança"),
+  confirmed: z.literal(true, { message: "Confirme que conferiu no Net Empresa e não há boleto desta cobrança" }),
+  batch: z.boolean().optional(),
+});
 /** «Achei o boleto no banco»: o nosso número do boleto em dúvida achado no Net Empresa (o provedor confere os dígitos). */
 export const adoptBankBoletoSchema = z.object({
   billingId: id("Cobrança"),

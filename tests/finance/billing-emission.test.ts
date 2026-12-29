@@ -21,8 +21,10 @@ import {
   needsWriteOffCheck,
   normalizeEmissionLeadDays,
   retryDue,
+  scheduleBlocker,
   writtenOffBoleto,
   type EmissionView,
+  type ScheduleView,
 } from "@/domain/billing-emission";
 
 const NOW = Date.parse("2026-12-10T12:00:00.000Z");
@@ -175,5 +177,45 @@ describe("nova tentativa depois de recusa", () => {
     expect(messageKey("CEP inválido")).toBe(messageKey("CEP inválido"));
     expect(messageKey("CEP inválido")).not.toBe(messageKey("CPF inválido"));
     expect(messageKey("x")).toMatch(/^[0-9a-z]+$/);
+  });
+});
+
+describe("voltar para a emissão automática (cobrança aguardando emissão manual)", () => {
+  const manual = (patch: Partial<EmissionView> = {}) => open({ chargeStatus: "aguardando_emissao_manual", ...patch });
+  const ok = { today: "2026-12-29", dueKey: "2027-01-05", confirmedNoBoleto: true };
+
+  it("pode: em aberto, sem boleto, vence depois de amanhã e conferido no Net Empresa", () => {
+    expect(scheduleBlocker(manual(), ok)).toBeNull();
+    expect(scheduleBlocker(manual(), { ...ok, dueKey: "2026-12-31" })).toBeNull();
+    // Cobrança antiga sem situação no provedor também volta.
+    expect(scheduleBlocker(manual({ chargeStatus: undefined }), ok)).toBeNull();
+  });
+
+  it("exige conferir no Net Empresa que não há boleto", () => {
+    expect(scheduleBlocker(manual(), { ...ok, confirmedNoBoleto: false })).toBe(EMISSION_NEEDS_CHECK);
+  });
+
+  it("recusa o que não está aguardando boleto ou não pode ir ao banco", () => {
+    expect(scheduleBlocker(open(), ok)).toBe("Esta cobrança já está na emissão automática");
+    expect(scheduleBlocker(manual({ chargeStatus: "pendente" }), ok)).toBe("Esta cobrança não está aguardando boleto");
+    expect(scheduleBlocker(manual({ status: "paga" }), ok)).toBe("Cobrança paga: não precisa de boleto");
+    expect(scheduleBlocker(manual({ status: "cancelada" }), ok)).toBe("Cobrança cancelada: não recebe boleto");
+    expect(scheduleBlocker(manual({ boleto: { linhaDigitavel: "23790" } as EmissionView["boleto"] }), ok)).toBe("Esta cobrança já tem boleto");
+    expect(scheduleBlocker(manual({ emissionUncertain: true }), ok)).toBe(EMISSION_UNCERTAIN);
+    expect(scheduleBlocker(manual({ emissionClaimedAt: iso(NOW) }), ok)).toBe(EMISSION_IN_PROGRESS);
+    expect(scheduleBlocker(manual({ amount: 0 }), ok)).toBe("Cobrança sem valor: não há boleto a emitir");
+  });
+
+  it("vencimento hoje ou amanhã não volta: o banco só registra boleto que vence depois do dia da emissão", () => {
+    expect(scheduleBlocker(manual(), { ...ok, dueKey: "2026-12-28" })).toBe("O vencimento é hoje ou já passou: o banco não registra boleto para vencer no mesmo dia");
+    expect(scheduleBlocker(manual(), { ...ok, dueKey: "2026-12-29" })).toBe("O vencimento é hoje ou já passou: o banco não registra boleto para vencer no mesmo dia");
+    expect(scheduleBlocker(manual(), { ...ok, dueKey: "2026-12-30" })).toMatch(/^Vence amanhã: use «Emitir no banco» agora/);
+  });
+
+  it("recusa ou baixa pelo banco pedem «Emitir no banco», não a rotina", () => {
+    const refused: ScheduleView = { ...manual(), emissionError: "CPF inválido" };
+    expect(scheduleBlocker(refused, ok)).toBe("O banco recusou a última emissão: corrija o motivo e use «Emitir no banco»");
+    const writtenOff: ScheduleView = { ...manual(), writtenOffBoletos: [{ provider: "bradesco", externalId: "00970021236", removedAt: "2026-12-20T12:00:00.000Z" }] };
+    expect(scheduleBlocker(writtenOff, ok)).toBe("O banco baixou o boleto desta cobrança: combine com o cliente e use «Emitir no banco»");
   });
 });
