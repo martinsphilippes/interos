@@ -72,7 +72,7 @@ describe("cobertura do trilho B (verificador de acesso) — Customer Success", (
     expect(report.findings.filter((f) => SCOPE_PATHS.test(f.target))).toEqual([]);
   });
 
-  it("as 8 páginas exigem a tela dona da rota (sem requireUser + canAccessModule)", () => {
+  it("as 9 páginas exigem a tela dona da rota (sem requireUser + canAccessModule)", () => {
     const pages: [string, string][] = [
       ["page.tsx", "cs.carteira"],
       ["saude/page.tsx", "cs.saude"],
@@ -82,6 +82,7 @@ describe("cobertura do trilho B (verificador de acesso) — Customer Success", (
       ["riscos/page.tsx", "cs.riscos"],
       ["upsell/page.tsx", "cs.upsell"],
       ["churn/page.tsx", "cs.churn"],
+      ["ponto/page.tsx", "cs.ponto"],
     ];
     expect(CS_SCREENS.length).toBe(pages.length);
     for (const [file, screen] of pages) {
