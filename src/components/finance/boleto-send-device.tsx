@@ -5,6 +5,7 @@ import { ExternalLink, MessageCircle, Square } from "lucide-react";
 import type { BoletoSendRow } from "@/server/finance/boleto-send";
 import { deviceSendLinks } from "@/domain/boleto-send";
 import { formatCurrency, formatDate, formatNumber } from "@/lib/format";
+import { isIosSafari } from "@/lib/ios";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Progress } from "@/components/ui/progress";
@@ -17,7 +18,9 @@ const TARGETS: { value: DeviceTarget; label: string }[] = [
   { value: "web", label: "WhatsApp Web" },
 ];
 
-/** Via 2: abre cada conversa no WhatsApp do computador com a mensagem escrita; quem envia é a pessoa. */
+const neverChanges = () => () => {};
+
+/** Via 2: abre cada conversa no WhatsApp do aparelho com a mensagem escrita; quem envia é a pessoa. */
 export function DeviceSendCard({
   run,
   state,
@@ -35,11 +38,12 @@ export function DeviceSendCard({
   onTarget: (target: DeviceTarget) => void;
 }) {
   const [testing, setTesting] = React.useState(false);
+  const ios = React.useSyncExternalStore(neverChanges, isIosSafari, () => false);
   return (
     <Card className="flex flex-col">
       <CardHeader>
-        <CardTitle>Pelo WhatsApp do computador</CardTitle>
-        <CardDescription>O INTEROS abre a conversa de cada cliente com a mensagem escrita. Você só aperta enviar.</CardDescription>
+        <CardTitle>Pelo WhatsApp deste aparelho</CardTitle>
+        <CardDescription>O INTEROS abre a conversa de cada cliente com a mensagem escrita. Você só aperta enviar. Vale no computador, no iPad e no celular.</CardDescription>
       </CardHeader>
       <CardContent className="flex flex-1 flex-col gap-3 pt-0">
         {state.active ? (
@@ -50,9 +54,11 @@ export function DeviceSendCard({
             {state.total > 0 ? <RunSummary state={state} onClose={run.close} /> : null}
             <SegmentedControl aria-label="Onde o WhatsApp está aberto" options={TARGETS} value={target} onChange={onTarget} className="self-start" />
             <p className="text-sm text-muted">
-              {target === "app"
-                ? "Na primeira conversa, o navegador pergunta se pode abrir o WhatsApp: marque «Sempre permitir»."
-                : "Cada conversa abre numa aba nova e demora um pouco mais. Se tiver o aplicativo instalado, ele é mais rápido."}{" "}
+              {target === "web"
+                ? "Cada conversa abre numa aba nova e demora um pouco mais. Se tiver o aplicativo instalado, ele é mais rápido."
+                : ios
+                  ? "Cada conversa abre direto no aplicativo. No iPad, deixe o Safari e o WhatsApp lado a lado na tela: são dois toques por cliente."
+                  : "Na primeira conversa, o navegador pergunta se pode abrir o WhatsApp: marque «Sempre permitir»."}{" "}
               Envie em partes ao longo do dia: muita mensagem igual em pouco tempo pode fazer o WhatsApp bloquear o seu número.
             </p>
             <div className="mt-auto flex flex-wrap gap-2 max-sm:*:flex-1">
@@ -60,7 +66,7 @@ export function DeviceSendCard({
                 <MessageCircle /> Começar: {formatNumber(chosen.length)} conversa{chosen.length === 1 ? "" : "s"}
               </Button>
               {sample ? (
-                <Button variant="ghost" className="h-11 md:h-9" aria-label="Fazer um teste pelo WhatsApp do computador" onClick={() => setTesting(true)}>
+                <Button variant="ghost" className="h-11 md:h-9" aria-label="Fazer um teste pelo WhatsApp deste aparelho" onClick={() => setTesting(true)}>
                   Fazer um teste
                 </Button>
               ) : null}
@@ -70,9 +76,9 @@ export function DeviceSendCard({
       </CardContent>
       {testing && sample ? (
         <SampleDialog
-          title="Mensagem pelo computador"
+          title="Mensagem pelo aplicativo"
           text={sample}
-          note="No envio de verdade vai também o link do boleto em PDF."
+          note="No envio de verdade vão também o link do boleto em PDF e o do portal do cliente."
           test={{ label: "Abrir no WhatsApp", onTest: (phone) => openConversation(deviceSendLinks(phone, sample), target) }}
           onClose={() => setTesting(false)}
         />
@@ -101,7 +107,7 @@ function RunSummary({ state, onClose }: { state: DeviceRunState; onClose: () => 
 }
 
 /**
- * A conversa aberta e o botão que confirma e já abre a próxima. O foco fica nele: no computador, a sequência é Enter
+ * A conversa aberta e o botão que confirma e já abre a próxima. O foco fica nele: com teclado, a sequência é Enter
  * (envia no WhatsApp), Alt+Tab e Enter (confirma e abre a próxima). Por isso ele nunca fica desabilitado: um botão
  * desabilitado perde o foco.
  */

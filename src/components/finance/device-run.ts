@@ -1,5 +1,5 @@
 /**
- * Rodada pelo WhatsApp do computador (tela «Enviar boletos»): uma conversa aberta por vez e as próximas já preparadas
+ * Rodada pelo WhatsApp do aparelho (tela «Enviar boletos»): uma conversa aberta por vez e as próximas já preparadas
  * no servidor, para o clique abrir na hora. Sem React e sem navegador (testável): quem chama passa o passo do servidor,
  * como abrir a conversa e onde guardar o que ainda não foi avisado.
  *

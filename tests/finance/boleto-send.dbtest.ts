@@ -4,7 +4,7 @@
  * - pela Meta: fila → envio com o PDF, o texto e o código; duas rodadas ao mesmo tempo sem repetir; limite do dia,
  *   horário e pausa; recusa da conta para a fila e devolve a mensagem; ritmo espera; cinco falhas seguidas param; avisos
  *   da Meta; rodada interrompida; cobrança paga, cancelada ou vencida enquanto esperava;
- * - pelo computador: separar, abrir, confirmar, pular, número errado, parar, e uma pessoa de cada vez;
+ * - pelo aplicativo do aparelho: separar, abrir, confirmar, pular, número errado, parar, e uma pessoa de cada vez;
  * - o «Enviar boleto» de uma cobrança marca o envio; os modelos na Meta; a lista da tela.
  *
  * O relógio fica em 2031: as mensagens de outros testes não contam no limite de 24 h. Tudo com prefixo próprio, apagado
@@ -14,6 +14,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import type { Billing, BillingBoletoSend, Client, Communication, Contact, Contract, CurrentUser, MessageTemplate, Notification, PortalLink, Settings } from "@/domain/types";
 import type { OutboundWhatsappTemplate } from "@/server/integrations/whatsapp-cloud";
 import type { ProviderResult } from "@/server/integrations/providers";
+import { pixCrc16 } from "@/domain/bradesco-cobranca";
 import { bradescoBoleto } from "../integrations/boleto-fixture";
 
 const meta = vi.hoisted(() => ({
@@ -44,7 +45,7 @@ const { applyWhatsappStatuses } = await import("@/server/integrations/communicat
 const { sendBillingMessage } = await import("@/server/finance/service");
 const { SYSTEM_ACTOR } = await import("@/server/finance/billing");
 const { BOLETO_TEMPLATE_KINDS, boletoTemplateBody } = await import("@/domain/boleto-send");
-const { PORTAL_BOLETO_URL_MASK } = await import("@/domain/portal");
+const { PORTAL_BOLETO_URL_MASK, PORTAL_URL_MASK } = await import("@/domain/portal");
 const {
   createBoletoTemplates,
   listBoletoSends,
@@ -408,17 +409,19 @@ describe("pela Meta", () => {
   });
 });
 
-describe("pelo WhatsApp do computador", () => {
+describe("pelo WhatsApp do aparelho", () => {
   const prepare = (user: CurrentUser, ...cases: Case[]) => stepDeviceSends(user, { prepare: ids(cases) });
   const linkOf = async (c: Case) => getById<PortalLink>(COLLECTIONS.portalLinks, (await sendOf(c))!.linkId!);
 
-  it("separar, abrir e confirmar: o texto com o PDF na conversa e o registro com o link mascarado", async () => {
-    const c = await boleto();
+  it("separar, abrir e confirmar: o texto com o PDF, o Pix e o portal na conversa e o registro com os links mascarados", async () => {
+    const pix = ((body: string) => body + pixCrc16(body))("00020126180014BR.GOV.BCB.PIX6304");
+    const c = await boleto({ pix: { copiaECola: pix } });
     const { ready, refused } = await prepare(ANA, c);
     expect(refused).toEqual([]);
     expect(ready[0]).toMatchObject({ id: c.id, contact: expect.stringMatching(/^Dono/), app: expect.stringContaining(`whatsapp://send?phone=${c.phone}&text=`) });
     const text = new URL(ready[0].web).searchParams.get("text")!;
-    expect(text).toMatch(/Boleto em PDF: https:\/\/interos\.test\/portal\/[A-Za-z0-9_-]{43}\/boleto\/\d{11}/);
+    const [, portal] = /Boleto em PDF: (https:\/\/interos\.test\/portal\/[A-Za-z0-9_-]{43})\/boleto\/\d{11}\n/.exec(text)!;
+    expect(text.split("\n")).toEqual(expect.arrayContaining([pix, expect.stringMatching(new RegExp(`portal do cliente: ${portal}$`))]));
     expect(await sendOf(c)).toMatchObject({ via: "aparelho", status: "aberta", by: ANA.id });
     const link = await linkOf(c);
 
@@ -429,7 +432,7 @@ describe("pelo WhatsApp do computador", () => {
     const [message, ...rest] = await messagesTo(c);
     expect(rest).toEqual([]);
     expect(message).toMatchObject({ status: "manual", provider: "manual", templateKey: "boleto_lote", address: c.phone });
-    expect(message.body).toContain(PORTAL_BOLETO_URL_MASK);
+    for (const mask of [PORTAL_BOLETO_URL_MASK, PORTAL_URL_MASK]) expect(message.body).toContain(mask);
     expect(message.body).not.toContain("interos.test/portal/");
     expect((await getById<PortalLink>(COLLECTIONS.portalLinks, link!.id))).toMatchObject({ communicationId: message.id });
     expect(meta.send).not.toHaveBeenCalled();
@@ -441,7 +444,7 @@ describe("pelo WhatsApp do computador", () => {
   it("uma pessoa de cada vez, e nunca junto com a Meta", async () => {
     const [a, b] = await boletos(2);
     await prepare(ANA, a);
-    expect((await prepare(BIA, a)).refused).toEqual([{ id: a.id, text: "Já está aberta no computador por Ana Teste" }]);
+    expect((await prepare(BIA, a)).refused).toEqual([{ id: a.id, text: "Já está aberta no WhatsApp por Ana Teste" }]);
     expect((await queueBoletoSends(BIA, [a.id])).refused).toHaveLength(1);
     await queueBoletoSends(BIA, [b.id]);
     expect((await prepare(ANA, b)).refused).toEqual([{ id: b.id, text: "Já está na fila de envio pela Meta" }]);

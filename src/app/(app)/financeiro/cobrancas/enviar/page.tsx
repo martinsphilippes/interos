@@ -13,7 +13,7 @@ export const metadata: Metadata = { title: "Enviar boletos" };
 export const maxDuration = 300;
 
 /**
- * Envio dos boletos pelo WhatsApp em lote, por duas vias: pela Meta (fila, sozinho) e pelo WhatsApp do computador (abre
+ * Envio dos boletos pelo WhatsApp em lote, por duas vias: pela Meta (fila, sozinho) e pelo WhatsApp do aparelho (abre
  * cada conversa pronta e a pessoa envia). Mesma tela do catálogo de Cobranças, com a chave própria
  * financeiro.cobrancas.boleto.enviar-em-lote e "Visualizar valores" (a mensagem leva o valor e o código do boleto).
  */

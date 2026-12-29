@@ -123,14 +123,14 @@ todo verde e o envio falhar. Só a mensagem entregue confirma.
 
 Em **Cobranças › Enviar boletos**, com duas vias. As duas usam a mesma lista e nenhum cliente recebe duas vezes.
 
-| | Pela Meta | Pelo WhatsApp do computador |
+| | Pela Meta | Pelo WhatsApp deste aparelho (computador, iPad ou celular) |
 | --- | --- | --- |
-| Quem envia | O INTEROS, sozinho, das 8h às 20h | A pessoa: um clique abre a conversa pronta, e ela aperta enviar |
-| O que vai | O PDF, o texto e o botão que copia o código | O texto com o código e o link do PDF |
-| Precisa de | Número ligado (acima) e mensagem aprovada pela Meta | WhatsApp aberto no computador |
+| Quem envia | O INTEROS, sozinho, das 8h às 20h | A pessoa: um toque abre a conversa pronta, e ela aperta enviar |
+| O que vai | O PDF, o texto e o botão que copia o código | O texto com o código, o Pix copia e cola, o link do PDF e o do portal do cliente |
+| Precisa de | Número ligado (acima) e mensagem aprovada pela Meta | WhatsApp aberto no aparelho |
 | Limite | Conta nova: 250 clientes por dia; depois da verificação da empresa, 2.000 | O bom senso: muita mensagem igual em pouco tempo pode bloquear o número |
 
-**São dois números diferentes.** O número ligado direto na API sai do aplicativo, então o que fica aberto no computador
+**São dois números diferentes.** O número ligado direto na API sai do aplicativo, então o que a pessoa usa no aparelho
 não pode ser o mesmo.
 
 1. Na tela, clique em **Criar a mensagem na Meta**. Vão duas versões para análise: com o botão que copia o código e, de
@@ -139,8 +139,9 @@ não pode ser o mesmo.
 3. Envie para os 10 primeiros e confira em «Enviados». Depois mande o resto: o que passar do limite do dia sai nos dias
    seguintes, sozinho.
 
-O WhatsApp não deixa automatizar o envio pelo aplicativo comum: por isso a via do computador para em cada conversa. A
-resposta do cliente à mensagem da Meta cai na Central, com o boleto enviado aparecendo na conversa.
+O WhatsApp não deixa automatizar o envio pelo aplicativo comum: por isso a via do aparelho para em cada conversa. No iPad,
+com o Safari e o WhatsApp lado a lado, são dois toques por cliente. A resposta do cliente à mensagem da Meta cai na
+Central, com o boleto enviado aparecendo na conversa.
 
 A versão da Graph API fica em `src/server/integrations/meta-graph.ts`. Cada versão vale cerca de dois anos.
 

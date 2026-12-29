@@ -34,7 +34,7 @@ const PAGE_SIZE = 50;
 const REFRESH_MS = 15_000;
 const REFRESH_WAITING_MS = 60_000;
 
-/** O que a rodada do computador ainda não contou ao servidor: vale para o navegador inteiro. */
+/** O que a rodada do aparelho ainda não contou ao servidor: vale para o navegador inteiro. */
 const outbox = createBrowserStore("interos.boletos.a-avisar", "local");
 const targetStore = createBrowserStore("interos.boletos.whatsapp", "local");
 const targetOf = (value: string): DeviceTarget => (value === "web" ? "web" : "app");
@@ -98,7 +98,7 @@ export function BoletoSendView({ rows: serverRows, meta, samples, canEditTemplat
       {toConfirm > 0 && group !== "confirmar" ? (
         <Notice tone="warning" className="flex flex-wrap items-center justify-between gap-2">
           <span>
-            {toConfirm === 1 ? "Uma conversa foi aberta" : `${formatNumber(toConfirm)} conversas foram abertas`} no computador e falta dizer se a mensagem foi enviada.
+            {toConfirm === 1 ? "Uma conversa foi aberta" : `${formatNumber(toConfirm)} conversas foram abertas`} no WhatsApp e falta dizer se a mensagem foi enviada.
           </span>
           <Button variant="outline" size="sm" className="h-11 md:h-8" onClick={() => setGroup("confirmar")}>
             Responder
@@ -162,14 +162,14 @@ const EMPTY_GROUP: Record<SendGroup, string> = {
 
 const STATUS_VARIANT: Record<BoletoSendStatus, BadgeProps["variant"]> = { na_fila: "info", enviando: "info", aberta: "warning", enviada: "success", entregue: "success", lida: "success", falha: "danger" };
 
-/** Situação de um boleto que a rodada do computador mudou agora: a do servidor ainda é a de antes. */
+/** Situação de um boleto que a rodada do aparelho mudou agora: a do servidor ainda é a de antes. */
 const markedStatus: Partial<Record<SendGroup, BoletoSendStatus>> = { confirmar: "aberta", enviado: "enviada", falha: "falha" };
 
 function RowStatus({ row }: { row: BoletoSendRow }) {
   if (row.group === "impedido") return <span className="text-sm text-warning-fg">{row.note}</span>;
   const status = row.status ?? markedStatus[row.group];
   if (!status) return null;
-  const how = row.group === "fila" ? null : row.via === "meta" ? "pela Meta" : row.via === "aparelho" ? "pelo computador" : null;
+  const how = row.group === "fila" ? null : row.via === "meta" ? "pela Meta" : row.via === "aparelho" ? "pelo aplicativo" : null;
   const who = row.byName ? `por ${row.byName}` : null;
   const detail = [how, who, row.at ? formatDateTime(row.at) : null].filter(Boolean).join(" · ");
   return (

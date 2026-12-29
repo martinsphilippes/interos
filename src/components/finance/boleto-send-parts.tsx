@@ -2,8 +2,9 @@
 
 /** Peças que as duas vias da tela «Enviar boletos» usam. */
 import * as React from "react";
-import type { DeviceConversation } from "@/server/finance/boleto-send";
+import type { DeviceSendLinks } from "@/domain/boleto-send";
 import { mobileDigits } from "@/domain/phone";
+import { isIosSafari } from "@/lib/ios";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -92,7 +93,7 @@ export type DeviceTarget = "app" | "web";
  * Abre a conversa com o texto escrito: no aplicativo instalado (esta página continua aberta) ou no WhatsApp Web, numa
  * aba nova. Só funciona dentro do clique da pessoa: o navegador não deixa uma página abrir outro programa sozinha.
  */
-export function openConversation(links: Pick<DeviceConversation, "app" | "web">, target: DeviceTarget) {
+export function openConversation(links: DeviceSendLinks, target: DeviceTarget) {
   if (target === "web") window.open(links.web, "_blank", "noopener,noreferrer");
-  else window.location.assign(links.app);
+  else window.location.assign(isIosSafari() ? links.ios : links.app);
 }

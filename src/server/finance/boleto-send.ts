@@ -7,7 +7,7 @@ import "server-only";
  * - Pela Meta: `queueBoletoSends` põe na fila e `runBoletoQueue` envia — logo depois da resposta da tela e a cada 5
  *   minutos no agendador da Central — até acabar o tempo da rodada, o limite diário da conta ou o horário (8h às 20h).
  *   O que sobra continua sozinho depois. Problema da conta (cartão, token, modelo, bloqueio) para a fila e avisa.
- * - Pelo WhatsApp do computador: `stepDeviceSends` separa as próximas conversas, com o texto e o link do PDF prontos, e
+ * - Pelo WhatsApp do aparelho: `stepDeviceSends` separa as próximas conversas, com o texto e o link do PDF prontos, e
  *   guarda o que a pessoa diz que enviou. O INTEROS nunca aperta enviar por ela.
  * - `syncBoletoSends`: os avisos da Meta (entregue, lida, falhou) chegam à cobrança pelo webhook.
  */
@@ -57,12 +57,13 @@ import {
   SENDING_STALE_MS,
   type Beneficiary,
   type BoletoTemplateKind,
+  type DeviceSendLinks,
   type SendBlock,
   type SendGroup,
 } from "@/domain/boleto-send";
 import { fillTemplate } from "@/domain/message-variables";
 import { displayPhone, mobileDigits, toInternationalDigits } from "@/domain/phone";
-import { PORTAL_BOLETO_URL_MASK, portalBoletoUrl } from "@/domain/portal";
+import { PORTAL_BOLETO_URL_MASK, PORTAL_URL_MASK, portalBoletoUrl } from "@/domain/portal";
 import {
   COLLECTIONS,
   type Billing,
@@ -568,19 +569,16 @@ export async function syncBoletoSends(changes: CommunicationStatusChange[]): Pro
 }
 
 // ---------------------------------------------------------------------------
-// Via 2: pelo WhatsApp do computador
+// Via 2: pelo WhatsApp do aparelho (computador, iPad ou celular)
 // ---------------------------------------------------------------------------
 
-export interface DeviceConversation {
+export interface DeviceConversation extends DeviceSendLinks {
   id: string;
   client: string;
   contact: string;
   phone: string;
   amount: number;
   dueDate: string;
-  /** Endereços que abrem a conversa com o texto escrito: no aplicativo instalado e no WhatsApp Web. */
-  app: string;
-  web: string;
   /** Quando foi separada: depois de alguns minutos sem abrir, ela volta para a lista. */
   at: string;
 }
@@ -607,6 +605,9 @@ export interface DeviceStepResult {
   refused: { id: string; text: string }[];
 }
 
+/** Quem lê o histórico não abre o portal do cliente por ele. */
+const MASKED_LINKS = { pdf: PORTAL_BOLETO_URL_MASK, portal: PORTAL_URL_MASK };
+
 const isOpenOnDevice = (send: BillingBoletoSend | undefined): send is BillingBoletoSend => send?.via === "aparelho" && send.status === "aberta";
 
 /** O link que foi separado e não chegou a ninguém deixa de valer. */
@@ -614,7 +615,7 @@ async function discardLink(linkId: string | undefined): Promise<void> {
   if (linkId) await revokePortalLink(linkId, "Mensagem não enviada: o link não chegou ao cliente", SYSTEM_ACTOR, { emit: false }).catch((error) => console.error("[boletos] revogar link não enviado", error));
 }
 
-/** Tira a conversa do computador sem a mensagem ter ido (undefined em `next` não mexe): o link do PDF dela deixa de valer. */
+/** Tira a conversa do aparelho sem a mensagem ter ido (undefined em `next` não mexe): o link dela deixa de valer. */
 async function dropDeviceSend(billingId: string, next: (send: BillingBoletoSend) => BillingBoletoSend | null | undefined): Promise<void> {
   let linkId: string | undefined;
   const dropped = await changeSend(billingId, ({ boletoSend: send }) => {
@@ -625,7 +626,7 @@ async function dropDeviceSend(billingId: string, next: (send: BillingBoletoSend)
   if (dropped) await discardLink(linkId);
 }
 
-/** Um passo da via do computador: guarda o que a pessoa fez com as conversas e separa as próximas. */
+/** Um passo da via do aparelho: guarda o que a pessoa fez com as conversas e separa as próximas. */
 export async function stepDeviceSends(user: CurrentUser, step: DeviceStep, now: Date = new Date()): Promise<DeviceStepResult> {
   const actor = actorOf(user);
   const { sent = [], opened = [], later = [], wrong = [], release = [], prepare = [] } = step;
@@ -670,7 +671,7 @@ async function prepareDeviceSend(ctx: SendContext, beneficiary: Beneficiary, act
   await discardLink(unusedLinkId);
   const link = await createMessagePortalLink({ clientId: client.id, contractId: b.contractId, label: `Boleto · ${billingLabel(b)}` }, actor);
   if (link) await changeSend(b.id, ({ boletoSend: send }) => (isOpenOnDevice(send) && send.at === at ? { ...send, linkId: link.linkId } : undefined));
-  const text = deviceBoletoText(b, client, beneficiary, link ? portalBoletoUrl(link.url, ref) : null);
+  const text = deviceBoletoText(b, client, beneficiary, link ? { pdf: portalBoletoUrl(link.url, ref), portal: link.url } : null);
   return { id: b.id, client: clientName(client), contact: mobile.name, phone: displayPhone(mobile.to), amount: b.amount, dueDate: b.dueDate, ...deviceSendLinks(mobile.to, text), at };
 }
 
@@ -684,12 +685,11 @@ async function confirmDeviceSend(ctx: SendContext, beneficiary: Beneficiary, act
     return { ...current, status: "enviada", at, communicationId };
   });
   if (!confirmed || !send || !client) return;
-  // O registro leva o texto com o link mascarado: quem lê o histórico não abre o portal do cliente por ele.
   const { communication } = await sendOrRecord({
     id: communicationId,
     channel: "whatsapp",
     to: send.to,
-    text: deviceBoletoText(b, client, beneficiary, send.linkId ? PORTAL_BOLETO_URL_MASK : null),
+    text: deviceBoletoText(b, client, beneficiary, send.linkId ? MASKED_LINKS : null),
     clientId: client.id,
     contactId: ctx.mobile?.to === send.to ? ctx.mobile?.contact?.id : undefined,
     templateKey: "boleto_lote",
@@ -822,7 +822,7 @@ export interface BoletoSendRow {
   /** Motivo da falha ou do que impede. */
   note?: string;
   uncertain?: boolean;
-  /** Pelo computador: a conversa chegou a abrir no WhatsApp. */
+  /** Pelo aparelho: a conversa chegou a abrir no WhatsApp. */
   opened?: boolean;
 }
 
@@ -908,7 +908,7 @@ function templateState(templates: MessageTemplate[]): MetaSendStatus["template"]
   return { state: "recusada", kind: boletoTemplateOf(refused.name)?.kind, name: refused.name, reason: refused.rejectedReason };
 }
 
-/** A mensagem de cada via com dados inventados (na do computador, sem o link do PDF); null: falta o beneficiário. */
+/** A mensagem de cada via com dados inventados (na do aparelho, sem os links); null: falta o beneficiário. */
 export async function sampleBoletoTexts(): Promise<{ meta: string; device: string } | null> {
   const [beneficiary, templates] = await Promise.all([boletoBeneficiary(), listTemplates()]);
   if (!beneficiary) return null;
@@ -919,7 +919,7 @@ export async function sampleBoletoTexts(): Promise<{ meta: string; device: strin
   };
 }
 
-/** O texto que cada via manda para esta cobrança (com o link do PDF mascarado). */
+/** O texto que cada via manda para esta cobrança (com os links mascarados). */
 export async function previewBoletoSend(user: CurrentUser, billingId: string): Promise<{ client: string; contact?: string; phone?: string; meta: string; device: string }> {
   const [[ctx], beneficiary, templates] = await Promise.all([contextsFor(user, [billingId], new Date()), requireBeneficiary(), listTemplates()]);
   if (!ctx?.client || !ctx.contract) throw new BusinessError("Cobrança não encontrada");
@@ -929,6 +929,6 @@ export async function previewBoletoSend(user: CurrentUser, billingId: string): P
     contact: ctx.mobile?.name,
     phone: displayPhone(ctx.mobile?.to) || undefined,
     meta: fillTemplate(boletoTemplateBody(kind, beneficiary), boletoTemplateParams(kind, ctx.billing, ctx.client)),
-    device: deviceBoletoText(ctx.billing, ctx.client, beneficiary, PORTAL_BOLETO_URL_MASK),
+    device: deviceBoletoText(ctx.billing, ctx.client, beneficiary, MASKED_LINKS),
   };
 }

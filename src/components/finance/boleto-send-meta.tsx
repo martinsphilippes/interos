@@ -27,7 +27,7 @@ function missingStep(meta: MetaSendStatus): { text: React.ReactNode; action?: "c
       setup: true,
       text: (
         <>
-          Falta ligar um número de WhatsApp na Meta. <strong className="font-semibold text-foreground">Use um número diferente do que fica aberto no computador</strong>: o número ligado na Meta sai do aplicativo.
+          Falta ligar um número de WhatsApp na Meta. <strong className="font-semibold text-foreground">Use um número diferente do que você usa no aplicativo</strong>: o número ligado na Meta sai do aplicativo.
         </>
       ),
     };
