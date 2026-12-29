@@ -128,7 +128,7 @@ export const queueBoletoSendsSchema = z.object({ billingIds: boletoSendIds });
 /** Sem ids: a fila inteira. */
 export const returnBoletoSendsSchema = z.object({ billingIds: boletoSendIds.optional() });
 export const boletoQueuePausedSchema = z.object({ paused: z.boolean() });
-/** Um passo da via do computador (ver `stepDeviceSends`). */
+/** Um passo da via do aparelho (ver `stepDeviceSends`). */
 const deviceStepIds = z.array(id("Cobrança")).max(50).optional();
 export const deviceSendStepSchema = z.object({ sent: deviceStepIds, opened: deviceStepIds, later: deviceStepIds, wrong: deviceStepIds, release: deviceStepIds, prepare: z.array(id("Cobrança")).max(10).optional() });
 export const boletoTestSchema = z.object({ phone: z.string().trim().min(1, "Digite o celular com DDD").max(30, "Celular inválido") });

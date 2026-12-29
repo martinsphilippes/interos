@@ -86,7 +86,7 @@ export async function setBoletoQueuePausedAction(input: unknown): Promise<Action
   }
 }
 
-/** Via do computador: guarda o que a pessoa fez com as conversas e separa as próximas. A tela atualiza no fim. */
+/** Via do aparelho: guarda o que a pessoa fez com as conversas e separa as próximas. A tela atualiza no fim. */
 export async function stepDeviceSendsAction(input: unknown): Promise<ActionResult<DeviceStepResult>> {
   try {
     const user = await requirePermission("financeiro.cobrancas.boleto.enviar-em-lote");

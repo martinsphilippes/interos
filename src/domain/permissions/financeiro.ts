@@ -638,7 +638,7 @@ export const FINANCEIRO = {
         },
         {
           key: "financeiro.cobrancas.boleto.enviar-em-lote",
-          label: "Enviar os boletos em lote pelo WhatsApp (pela Meta e pelo computador)",
+          label: "Enviar os boletos em lote pelo WhatsApp (pela Meta e pelo WhatsApp do aparelho)",
           verb: "enviar",
           // Tela «Enviar boletos». A tela e as actions pedem também "Visualizar valores": a mensagem leva o valor.
           rule: { any: [{ manager: true }, { role: "financeiro" }, { department: "financeiro" }] },

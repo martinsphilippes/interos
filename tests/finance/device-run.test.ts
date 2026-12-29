@@ -1,5 +1,5 @@
 /**
- * Rodada pelo WhatsApp do computador (tela «Enviar boletos»; src/components/finance/device-run.ts): a próxima conversa
+ * Rodada pelo WhatsApp do aparelho (tela «Enviar boletos»; src/components/finance/device-run.ts): a próxima conversa
  * já pronta, uma resposta por conversa e nada perdido quando a rede cai ou a página fecha.
  */
 import { describe, expect, it } from "vitest";
@@ -7,7 +7,7 @@ import type { ActionResult } from "@/domain/types";
 import type { DeviceConversation, DeviceStep, DeviceStepResult } from "@/server/finance/boleto-send";
 import { AHEAD, createDeviceRun, DOUBLE_TAP_MS, READY_STALE_MS } from "@/components/finance/device-run";
 
-const conversation = (id: string): DeviceConversation => ({ id, client: id.toUpperCase(), contact: "Dono", phone: "", amount: 1, dueDate: "", app: `whatsapp://${id}`, web: "", at: "" });
+const conversation = (id: string): DeviceConversation => ({ id, client: id.toUpperCase(), contact: "Dono", phone: "", amount: 1, dueDate: "", app: `whatsapp://${id}`, ios: "", web: "", at: "" });
 
 function setup(options: { refuse?: string[]; saved?: string } = {}) {
   let clock = 1_000_000;
@@ -60,7 +60,7 @@ function setup(options: { refuse?: string[]; saved?: string } = {}) {
   };
 }
 
-describe("rodada pelo WhatsApp do computador", () => {
+describe("rodada pelo WhatsApp do aparelho", () => {
   it("abre na hora, avisa o que foi enviado e mantém as próximas prontas até o fim", async () => {
     const t = setup();
     t.run.start(["a", "b", "c", "d", "e"]);

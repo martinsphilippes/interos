@@ -4,7 +4,7 @@
  * Duas vias, a mesma situação gravada na cobrança (`Billing.boletoSend`), para o mesmo boleto nunca sair duas vezes:
  * - "meta": o INTEROS envia pela API oficial, com o PDF e o botão que copia o código. Só modelo aprovado, dentro do
  *   limite diário da conta e em horário de gente acordada;
- * - "aparelho": abre a conversa no WhatsApp do computador com o texto pronto e a pessoa aperta enviar. O INTEROS nunca
+ * - "aparelho": abre a conversa no WhatsApp do aparelho com o texto pronto e a pessoa aperta enviar. O INTEROS nunca
  *   aperta por ela: os termos do WhatsApp proíbem envio automático fora da API oficial.
  */
 import { formatCurrency, formatDate, toZonedDate } from "@/lib/format";
@@ -17,13 +17,13 @@ import type { Billing, BillingBoletoSend, BoletoSendStatus, Client, Contract, Me
 
 /** "Enviando" há mais que isso: a execução morreu no meio. */
 export const SENDING_STALE_MS = 10 * 60_000;
-/** Conversa separada para o computador e nunca aberta: volta para a lista. */
+/** Conversa separada num aparelho e nunca aberta: volta para a lista. */
 export const PREPARED_STALE_MS = 15 * 60_000;
 
 export const BOLETO_SEND_LABELS: Record<BoletoSendStatus, string> = {
   na_fila: "Na fila",
   enviando: "Enviando",
-  aberta: "Aberta no computador",
+  aberta: "Aberta no WhatsApp",
   enviada: "Enviado",
   entregue: "Entregue",
   lida: "Lido",
@@ -49,7 +49,7 @@ export function currentSend(b: Pick<Billing, "boletoSend" | "boleto">): BillingB
   return send && send.ref === b.boleto?.nossoNumero ? send : undefined;
 }
 
-/** A conversa foi separada para o computador, ninguém abriu e já passou da hora: pode ser separada de novo. */
+/** A conversa foi separada num aparelho, ninguém abriu e já passou da hora: pode ser separada de novo. */
 export function preparedStale(send: Pick<BillingBoletoSend, "status" | "openedAt" | "at">, nowMs: number): boolean {
   return send.status === "aberta" && !send.openedAt && nowMs - Date.parse(send.at) > PREPARED_STALE_MS;
 }
@@ -62,7 +62,7 @@ export function sendInProgressOrDone(send: BillingBoletoSend | undefined, nowMs:
     case "enviando":
       return "Já está na fila de envio pela Meta";
     case "aberta":
-      return `Já está aberta no computador${send.byName ? ` por ${send.byName}` : ""}`;
+      return `Já está aberta no WhatsApp${send.byName ? ` por ${send.byName}` : ""}`;
     default:
       return "O boleto já foi enviado";
   }
@@ -106,7 +106,7 @@ export function boletoSendBlock(input: SendCheckInput): SendBlock | null {
 
 /**
  * Onde a cobrança aparece na tela «Enviar boletos»: "enviar" (falta mandar), "fila" (pela Meta), "confirmar" (aberta no
- * computador e ninguém disse se enviou), "enviado", "falha" (dá para tentar de novo) e "impedido" (o que falta).
+ * aparelho e ninguém disse se enviou), "enviado", "falha" (dá para tentar de novo) e "impedido" (o que falta).
  */
 export type SendGroup = "enviar" | "fila" | "confirmar" | "enviado" | "falha" | "impedido";
 
@@ -177,10 +177,20 @@ const HELLO = "Olá! Aqui é a Intercert.";
 const checkLine = (b: Beneficiary) => `Confira antes de pagar: o beneficiário é ${b.name}, CNPJ ${b.document}.`;
 const BYE = "Dúvidas? Responda esta mensagem.";
 
-type SendBilling = Pick<Billing, "type" | "competence" | "amount" | "dueDate" | "boleto">;
+type SendBilling = Pick<Billing, "type" | "competence" | "amount" | "dueDate" | "boleto" | "pix">;
 
-/** Texto da via do computador: o código sozinho na linha dele (dá para copiar com um toque longo) e o PDF por link. */
-export function deviceBoletoText(b: SendBilling, client: Pick<Client, "legalName" | "tradeName">, beneficiary: Beneficiary, pdfUrl: string | null): string {
+/** Os links que vão na mensagem: o PDF do boleto e o portal do cliente, onde cada código tem o botão de copiar. */
+export interface BoletoLinks {
+  pdf: string;
+  portal: string;
+}
+
+/**
+ * Texto da via do aparelho: tudo para pagar numa mensagem só, porque por ali não dá para mandar o PDF junto. Cada código
+ * vai sozinho na linha dele.
+ */
+export function deviceBoletoText(b: SendBilling, client: Pick<Client, "legalName" | "tradeName">, beneficiary: Beneficiary, links: BoletoLinks | null): string {
+  const pix = b.pix?.copiaECola?.trim();
   return [
     HELLO,
     "",
@@ -188,10 +198,12 @@ export function deviceBoletoText(b: SendBilling, client: Pick<Client, "legalName
     "",
     `Valor: ${formatCurrency(b.amount)}`,
     `Vencimento: ${formatDate(b.dueDate)}`,
-    ...(pdfUrl ? ["", `Boleto em PDF: ${pdfUrl}`] : []),
+    ...(links ? ["", `Boleto em PDF: ${links.pdf}`] : []),
     "",
-    "Para pagar pelo celular, copie o código abaixo e cole no aplicativo do seu banco:",
+    "Código do boleto:",
     b.boleto?.linhaDigitavel?.trim() ?? "",
+    ...(pix ? ["", "Pix copia e cola:", pix] : []),
+    ...(links ? ["", `Para copiar com um toque, abra o portal do cliente: ${links.portal}`] : []),
     "",
     checkLine(beneficiary),
     "",
@@ -200,12 +212,20 @@ export function deviceBoletoText(b: SendBilling, client: Pick<Client, "legalName
 }
 
 /**
- * Conversa já com o número e o texto. "app": o WhatsApp instalado no computador (não abre aba nova); "web": o WhatsApp
- * Web (uma aba nova por conversa). O texto só fica escrito: quem envia é a pessoa.
+ * Conversa já com o número e o texto. "app": o WhatsApp instalado (não abre aba nova); "ios": o endereço que o Safari do
+ * iPhone e do iPad entrega direto ao aplicativo (com o de "app", ele pergunta a cada conversa se pode abrir); "web": o
+ * WhatsApp Web (uma aba nova por conversa). O texto só fica escrito: quem envia é a pessoa.
  */
-export function deviceSendLinks(to: string, text: string): { app: string; web: string } {
-  const query = `phone=${to.replace(/\D/g, "")}&text=${encodeURIComponent(text)}`;
-  return { app: `whatsapp://send?${query}`, web: `https://web.whatsapp.com/send?${query}` };
+export interface DeviceSendLinks {
+  app: string;
+  ios: string;
+  web: string;
+}
+
+export function deviceSendLinks(to: string, text: string): DeviceSendLinks {
+  const phone = to.replace(/\D/g, "");
+  const message = `text=${encodeURIComponent(text)}`;
+  return { app: `whatsapp://send?phone=${phone}&${message}`, ios: `https://wa.me/${phone}?${message}`, web: `https://web.whatsapp.com/send?phone=${phone}&${message}` };
 }
 
 // ---------------------------------------------------------------------------
@@ -287,7 +307,7 @@ export function boletoTemplateParams(kind: BoletoTemplateKind, b: SendBilling, c
 export const SAMPLE_BOLETO_LINE = "03399026944140000002628346101018898510000008848";
 
 /** Dados inventados da amostra que vai à análise da Meta e da mensagem de teste: nenhum cliente de verdade. */
-export const SAMPLE_BILLING: SendBilling = { type: "mensalidade", competence: "2027-01", amount: 150, dueDate: "2027-01-05T12:00:00.000Z", boleto: { linhaDigitavel: "03399.02694 41400.000026 28346.101018 8 98510000008848" } };
+export const SAMPLE_BILLING: SendBilling = { type: "mensalidade", competence: "2027-01", amount: 150, dueDate: "2027-01-05T12:00:00.000Z", boleto: { linhaDigitavel: "03399.02694 41400.000026 28346.101018 8 98510000008848" }, pix: { copiaECola: "00020101021226780014BR.GOV.BCB.PIX2556exemplo.invalid/boleto-de-exemplo/nao-pagar5204000053039865406150.005802BR6304ABCD" } };
 export const SAMPLE_CLIENT = { legalName: "CLIENTE DE EXEMPLO LTDA", tradeName: "Cliente de exemplo" };
 
 // ---------------------------------------------------------------------------

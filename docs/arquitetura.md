@@ -305,9 +305,11 @@ export async function createTask(input: unknown): Promise<ActionResult<{ id: str
     (`refusalKind`): da conta para a fila, devolve a mensagem e avisa; de ritmo ou de rede antes de a mensagem ir, espera a
     próxima rodada; do cliente vira falha. Sem resposta depois de mandar, a falha é marcada como incerta. Cinco falhas
     seguidas param a fila. Os avisos da Meta (entregue, lida, recusada) chegam por `syncBoletoSends`.
-  - *Pelo WhatsApp do computador*: `stepDeviceSends` separa as próximas conversas (texto pronto e link do PDF no portal) e
-    guarda o que a pessoa fez. O navegador só abre outro programa depois de um clique, então é um clique por conversa; o
-    envio é da pessoa e o INTEROS nunca aperta enviar (os termos do WhatsApp proíbem automatizar). A lógica da tela está em
+  - *Pelo WhatsApp do aparelho*: `stepDeviceSends` separa as próximas conversas (texto pronto, com o Pix e os links do PDF e
+    do portal) e guarda o que a pessoa fez. O navegador só abre outro programa depois de um clique, então é um clique por
+    conversa; o envio é da pessoa e o INTEROS nunca aperta enviar (os termos do WhatsApp proíbem automatizar). No Safari do
+    iPhone e do iPad a conversa abre por `wa.me`, que ele entrega direto ao aplicativo; com `whatsapp://`, ele perguntaria
+    a cada conversa. O endereço tem folga para o limite do Windows (cerca de 2 mil letras). A lógica da tela está em
     `src/components/finance/device-run.ts`: prepara três à frente, e o que não chegou ao servidor fica no navegador
     (`outbox`) para não haver envio em dobro. O link separado e não enviado é revogado.
   - Os modelos da Meta (`boleto_pdf_botao_vN`, com o botão que copia o código, e `boleto_pdf_codigo_vN`, com o código no

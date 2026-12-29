@@ -1374,7 +1374,7 @@ export interface Billing extends BaseEntity {
 
 /**
  * Envio do boleto pelo WhatsApp: "na_fila" (espera a vez pela Meta) → "enviando" → "enviada" → "entregue" → "lida";
- * "aberta" (conversa separada ou aberta no WhatsApp do computador, falta a pessoa confirmar) → "enviada"; "falha".
+ * "aberta" (conversa separada ou aberta no WhatsApp do aparelho, falta a pessoa confirmar) → "enviada"; "falha".
  */
 export type BoletoSendStatus = "na_fila" | "enviando" | "aberta" | "enviada" | "entregue" | "lida" | "falha";
 
@@ -1394,7 +1394,7 @@ export interface BillingBoletoSend {
   /** Tentativas: cada uma tem a sua comunicação. */
   attempt: number;
   communicationId?: string;
-  /** Pelo computador: link do portal que foi na mensagem e a hora em que a conversa foi aberta. */
+  /** Pelo aparelho: link do portal que foi na mensagem e a hora em que a conversa foi aberta. */
   linkId?: string;
   openedAt?: string;
   error?: string;
