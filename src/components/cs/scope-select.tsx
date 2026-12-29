@@ -15,7 +15,7 @@ export function ScopeSelect({ owners, value, className, restricted }: { owners: 
       size="sm"
       className={className ?? "w-full sm:w-56"}
       value={value}
-      onChange={(e) => navigate({ responsavel: e.target.value })}
+      onChange={(e) => navigate({ responsavel: e.target.value, pagina: null })}
       options={[{ value: "todos", label: restricted ? "Toda a sua carteira" : "Toda a equipe" }, ...owners.map((o) => ({ value: o.id, label: `Carteira de ${o.name}` }))]}
     />
   );
