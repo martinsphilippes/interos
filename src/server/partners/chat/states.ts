@@ -6,6 +6,7 @@ import "server-only";
  */
 import { COLLECTIONS } from "@/domain/types";
 import {
+  DEFAULT_HOURS,
   advances,
   afterFailure,
   afterOutbound,
@@ -60,7 +61,7 @@ function withNews(m: ChatMessage, news: StateNews): ChatMessage {
 
 /** Em quanto tempo quem esperava foi respondido, contando só o horário de atendimento. */
 export function waitOf(chat: Pick<Chat, "waitingSince">, at: string, settings: Pick<ChatSettings, "hours"> | null): WaitBucket | undefined {
-  return chat.waitingSince && chat.waitingSince < at ? waitBucket(openMinutes(settings?.hours, new Date(chat.waitingSince), new Date(at))) : undefined;
+  return chat.waitingSince && chat.waitingSince < at ? waitBucket(openMinutes(settings?.hours ?? DEFAULT_HOURS, new Date(chat.waitingSince), new Date(at))) : undefined;
 }
 
 /** O que muda na conversa quando a mensagem vai ou volta. As automáticas não são resposta de ninguém. */

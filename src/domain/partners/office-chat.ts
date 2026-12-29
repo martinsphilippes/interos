@@ -52,6 +52,8 @@ export interface ChatChannel extends BaseEntity {
   /** Quanto do histórico já chegou (0 a 100). */
   historyProgress?: number;
   health?: ChannelHealth;
+  /** Última vez que se perguntou à Meta como ele está, com ou sem resposta. */
+  checkedAt?: string;
   /** Muda a cada novidade nas conversas dele: a tela aberta pergunta por isto antes de ler o resto. */
   pulse?: string;
   connectedAt: string;
@@ -104,6 +106,8 @@ export interface Chat extends BaseEntity {
   assigneeId?: string;
   /** Desde quando o cliente espera (a primeira mensagem sem resposta). Ausente = ninguém espera. */
   waitingSince?: string;
+  /** Espera de que alguém já foi avisado no sino: igual a `waitingSince`, não avisa outra vez. */
+  warnedFor?: string;
   unread?: number;
   /** Última mensagem do cliente: abre a janela de 24 horas. */
   lastInboundAt?: string;

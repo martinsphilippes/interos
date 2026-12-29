@@ -36,6 +36,8 @@ const MAX_TRIES = 10;
 const KEEP_FAILED_MS = 7 * 86_400_000;
 /** O aviso sobre uma mensagem pode chegar antes dela: vale uma segunda tentativa. */
 const EARLY_MS = 2 * 60_000;
+/** De um número caído chegam muitos avisos juntos: a Meta é consultada uma vez a cada tanto. */
+const RECHECK_MS = 10 * 60_000;
 const noticeRef = (id: string) => col(COLLECTIONS.partnerChatInbox).doc(id);
 
 /** Guarda as mudanças de um aviso. Devolve as que esta execução deve tratar: a repetida já está com outra. */
@@ -116,8 +118,8 @@ async function forNumber(numberId: string, events: readonly ChatEvent[], now: Da
   for (const event of events) settled = (await applyEvent(to, event)) && settled;
   if (follow.orphans.length) await discardChatFiles(channel.officeId, follow.orphans);
   for (const reply of follow.replies) await sendReply(channel, reply);
-  // Voltou a chegar mensagem: o número voltou sem ninguém ligar de novo.
-  if (channel.status === "caiu") await checkChannel(channel.id, now, { back: true });
+  // Voltou a chegar mensagem: o número pode ter voltado sem ninguém ligar de novo.
+  if (channel.status === "caiu" && now.getTime() - Date.parse(channel.checkedAt ?? channel.statusAt) > RECHECK_MS) await checkChannel(channel.id, now);
   return { settled, follow: follow.files };
 }
 

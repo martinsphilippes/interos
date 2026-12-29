@@ -1,10 +1,8 @@
 import "server-only";
 /**
- * ConnectInter (seção 8.9): ligar o WhatsApp de um escritório ao aplicativo da Intercert na Meta
- * (docs/integracao-connectinter.md). O responsável autoriza na janela da Meta, e o escritório ganha a própria chave: a
- * conta, a forma de pagamento e os modelos continuam sendo dele.
- *
- * É outro aplicativo, separado do da Central. Nada aqui lança por causa da Meta: a recusa volta com o texto.
+ * ConnectInter (seção 8.9): ligar o WhatsApp de um escritório ao aplicativo da Intercert na Meta (`chat-app.ts`). O
+ * responsável autoriza na janela da Meta, e o escritório ganha a própria chave: a conta, a forma de pagamento e os modelos
+ * continuam sendo dele. Nada aqui lança por causa da Meta: a recusa volta com o texto.
  */
 import { timingSafeEqual } from "node:crypto";
 import { NO_ANSWER, WRONG_PIN, connectText, healthText, refusalText } from "@/domain/partners/office-chat-errors";
@@ -12,24 +10,9 @@ import type { ChannelHealth, ChatChannel } from "@/domain/partners/office-chat";
 import { parseMessagingLimit } from "@/domain/boleto-send";
 import { digitsOnly } from "@/domain/phone";
 import type { MetaReply } from "@/domain/whatsapp-diagnostics";
+import { chatApp, type ChatApp } from "./chat-app";
 import { GRAPH, metaCall, noAnswer, type WhatsappAccount } from "./whatsapp-cloud";
 import { unseal } from "./vault";
-
-export interface ChatApp {
-  appId: string;
-  appSecret: string;
-  /** Configuração do Login do Facebook para Empresas: o que a janela pede ao escritório. */
-  configId: string;
-  verifyToken: string;
-}
-
-/** As quatro variáveis, aparadas; null = falta alguma, e o módulo não aparece para ninguém. */
-export function chatApp(env: Record<string, string | undefined> = process.env): ChatApp | null {
-  const read = (name: string) => env[`CONNECTINTER_META_${name}`]?.trim() ?? "";
-  const app = { appId: read("APP_ID"), appSecret: read("APP_SECRET"), configId: read("CONFIG_ID"), verifyToken: read("VERIFY_TOKEN") };
-  return Object.values(app).every(Boolean) ? app : null;
-}
-export const chatOn = (): boolean => chatApp() !== null;
 
 /** A Meta confere o endereço dos avisos com a senha combinada, e espera o desafio de volta. null = não é ela. */
 export function answersChallenge(app: ChatApp | null, query: URLSearchParams): string | null {

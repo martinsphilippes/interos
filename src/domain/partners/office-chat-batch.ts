@@ -6,7 +6,7 @@
  */
 import { dateKey, toZonedDate } from "@/lib/format";
 import { clip } from "@/lib/text";
-import { SEND_HOURS, daysToSend, dailyRoom, refusalKind } from "../boleto-send";
+import { SEND_HOURS, daysToSend, dailyRoom, inSendHours, refusalKind } from "../boleto-send";
 import { fileExtension, formatBytes } from "../stored-files";
 import type { BaseEntity } from "../types";
 import { CONVERSATION_MEDIA_MAX_BYTES, attachmentKind, attachmentMimeType } from "../whatsapp-media";
@@ -364,6 +364,9 @@ export function lineProblem(contact: Pick<BatchContact, "open">, fileName: strin
   if (!hasTemplate) return NO_TEMPLATE;
   return fileName && fileExtension(fileName) !== "pdf" ? ONLY_PDF : null;
 }
+
+/** Dia útil, das 8h às 20h: hora em que ninguém estranha receber uma guia. */
+export const goodTime = (now: Date): boolean => isBusinessDay(dateKey(now)) && inSendHours(now);
 
 /** Oito da manhã do próximo dia útil (ou de hoje, se ainda não chegou). */
 export function nextMorning(now: Date): Date {

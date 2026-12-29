@@ -450,8 +450,11 @@ describe("avisos sobre a conta", () => {
     await account(w, removed);
     expect(await channelNow(w)).toMatchObject({ status: "caiu", statusReason: "O WhatsApp Business do celular ficou muitos dias sem ser aberto." });
     expect((await notices(w)).map((n) => [n.partnerUserId, n.kind])).toEqual([[w.ana.id, "whatsapp_caiu"]]);
-    // O que chega enquanto a gente acha que caiu é sinal de que voltou.
+    // O que chega enquanto a gente acha que caiu é sinal de que voltou. A Meta só é consultada de dez em dez minutos.
     await receive(w, { id: "ee1" });
+    expect(await channelNow(w)).toMatchObject({ status: "caiu" });
+    await update(COLLECTIONS.partnerChatChannels, w.channel.id, { statusAt: new Date(Date.now() - 11 * 60_000).toISOString() } as never);
+    await receive(w, { id: "ee2" });
     expect(await channelNow(w)).toMatchObject({ status: "ativo", health: { sends: "sim" } });
     expect((await channelNow(w)).statusReason).toBeUndefined();
   });

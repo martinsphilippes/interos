@@ -5,7 +5,7 @@ import "server-only";
  * de uma pessoa na ordem. Nada é mandado duas vezes: cada linha é reservada antes de falar com a Meta.
  */
 import { COLLECTIONS } from "@/domain/types";
-import { DEFAULT_DAILY_LIMIT, MAX_FAILURES_IN_A_ROW, dailyRoom, inSendHours, refusalKind } from "@/domain/boleto-send";
+import { DEFAULT_DAILY_LIMIT, MAX_FAILURES_IN_A_ROW, dailyRoom, refusalKind } from "@/domain/boleto-send";
 import type { AppPerson } from "@/domain/partners/client-app";
 import { CHAT_TEXT_MAX, phoneBook, phoneKey, phoneToWrite, usageId, windowUntil, type Chat, type ChatChannel, type ChatMessage, type ChatUsage } from "@/domain/partners/office-chat";
 import {
@@ -18,6 +18,7 @@ import {
   contactFinder,
   draftDocuments,
   draftNotice,
+  goodTime,
   joinNames,
   lineProblem,
   nextMorning,
@@ -146,7 +147,7 @@ export interface BatchReview extends BatchDraft {
   usedToday: number;
   /** Arquivos da pasta que já foram pelo WhatsApp. */
   already: number;
-  /** Fora do horário comercial: quando sai, se a pessoa preferir esperar. */
+  /** De noite, no fim de semana ou em feriado: quando sai, se a pessoa preferir esperar. */
   morning?: string;
 }
 
@@ -160,7 +161,7 @@ export async function reviewBatch(officeId: string, ask: BatchAsk, who: Sender, 
     limit: limitOf(channel),
     usedToday: used.size,
     already: 0,
-    ...(inSendHours(now) ? {} : { morning: nextMorning(now).toISOString() }),
+    ...(goodTime(now) ? {} : { morning: nextMorning(now).toISOString() }),
   };
   if (ask.kind === "aviso") return { ...draftNotice(audienceOf(ask.audience, source), source.contactsOf), ...about };
   const [{ files, already }, queued] = await Promise.all([filesFor(officeId, ask.from, who.access), queuedQuery(officeId).get()]);
@@ -172,7 +173,9 @@ export async function reviewBatch(officeId: string, ask: BatchAsk, who: Sender, 
 
 function audienceOf({ regime, tag, clientIds }: BatchAudience, { clients }: Source): OfficeClient[] {
   const chosen = clientIds && new Set(clientIds);
-  return [...clients.values()].filter((c) => c.status === "ativo" && (!regime || c.taxRegime === regime) && (!tag || c.tags?.includes(tag)) && (!chosen || chosen.has(c.id)));
+  return [...clients.values()]
+    .filter((c) => c.status === "ativo" && (!regime || c.taxRegime === regime) && (!tag || c.tags?.includes(tag)) && (!chosen || chosen.has(c.id)))
+    .sort((a, b) => a.tradeName.localeCompare(b.tradeName, "pt-BR"));
 }
 
 /** Os arquivos escolhidos, ou os da pasta e do mês que ainda não foram, até o máximo de um envio. */
@@ -452,9 +455,11 @@ async function runOne(batch: ChatBatch, deadline: number): Promise<Pick<Run, "se
   }
   // Pedido sem modelo segue sem ele, mesmo que tenha sido aprovado depois: o texto conferido na revisão é o que vale.
   if (!batch.templateId) model = { ...model, id: undefined };
-  const run: Run = { batch, channel, model, deadline, limit: limitOf(channel), used: await reachedToday(channel, new Date()), pausedUntil: 0, failures: 0, sent: 0, failed: 0, held: 0 };
+  const run: Run = { batch, channel, model, deadline, limit: limitOf(channel), used: new Map(), pausedUntil: 0, failures: 0, sent: 0, failed: 0, held: 0 };
   for (let after = -1; !over(run); ) {
-    const block = await list<ChatBatchItem>(COLLECTIONS.partnerChatBatchItems, { where: [["batchId", "==", batch.id], ["state", "==", "fila"]] });
+    // O limite do dia é da conta: outro envio pode estar gastando dele ao mesmo tempo.
+    const [block, reached] = await Promise.all([list<ChatBatchItem>(COLLECTIONS.partnerChatBatchItems, { where: [["batchId", "==", batch.id], ["state", "==", "fila"]] }), reachedToday(channel, new Date())]);
+    for (const [person, at] of reached) run.used.set(person, at);
     const next = block.filter((i) => i.order > after).sort((a, b) => a.order - b.order).slice(0, BLOCK);
     if (!next.length) break;
     after = next[next.length - 1].order;

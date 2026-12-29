@@ -3,17 +3,20 @@
  * Meta de mentira. Os avisos entram pela rota de verdade, assinados: o teste que usa `notify` troca o `after` de
  * `next/server` por um que guarda em `background`.
  */
-import { createHmac } from "node:crypto";
+import { createHash, createHmac } from "node:crypto";
 import { vi } from "vitest";
 import { NextRequest } from "next/server";
 import { POST } from "@/app/api/webhooks/connectinter/route";
 import { create, getById, list } from "@/server/db";
-import { COLLECTIONS } from "@/domain/types";
+import { COLLECTIONS, type DomainEvent } from "@/domain/types";
 import { byTime, channelId, type Chat, type ChatChannel, type ChatMessage, type ChatSettings, type ChatUsage } from "@/domain/partners/office-chat";
 import type { ChatTemplate } from "@/domain/partners/office-chat-templates";
+import type { DriveFile } from "@/domain/partners/office-drive";
+import type { PartnerNotice } from "@/domain/partners/types";
 import { stableId } from "@/server/partners/chat/store";
+import { partDoc, partRef } from "@/server/partners/drive-content";
 import { seal } from "@/server/integrations/vault";
-import { NOW, RUN, fakeOutside, world, type World } from "./client-app-world";
+import { FULL, NOW, RUN, TEAM, driveFile, fakeOutside, world, type World } from "./client-app-world";
 
 /** O que a rota deixou para depois da resposta. */
 export const background: Promise<unknown>[] = [];
@@ -107,6 +110,9 @@ export async function chatWorld(options: Parameters<typeof world>[0] = {}): Prom
   const channel = await linkNumber(w);
   return { ...w, channel, numberId: channel.numberId, wabaId: channel.wabaId };
 }
+/** Quem age: a Ana é a responsável; o Bruno, da equipe. */
+export const ana = (w: World) => ({ actor: w.ana, responsible: true, access: FULL });
+export const bruno = (w: World) => ({ actor: w.bruno, responsible: false, access: TEAM });
 export const settings = (w: World, data: Partial<ChatSettings>) => create<ChatSettings>(COLLECTIONS.partnerChatSettings, { officeId: w.id, ...data } as never, w.id);
 
 export const chatsOf = async (w: World) => (await list<Chat>(COLLECTIONS.partnerChats, { where: [["officeId", "==", w.id]] })).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
@@ -114,6 +120,9 @@ export const chatWith = async (w: World, phone: string) => (await chatsOf(w)).fi
 export const messagesOf = async (chat: Pick<Chat, "id">) => (await list<ChatMessage>(COLLECTIONS.partnerChatMessages, { where: [["chatId", "==", chat.id]] })).sort(byTime);
 export const channelNow = async (w: ChatWorld) => (await getById<ChatChannel>(COLLECTIONS.partnerChatChannels, w.channel.id))!;
 export const usageOf = async (w: World) => (await list<ChatUsage>(COLLECTIONS.partnerChatUsage, { where: [["officeId", "==", w.id]] }))[0];
+export const noticesOf = async (w: World, kind: PartnerNotice["kind"]) => (await list<PartnerNotice>(COLLECTIONS.partnerNotices, { where: [["officeId", "==", w.id]] })).filter((n) => n.kind === kind).sort((a, b) => a.partnerUserId.localeCompare(b.partnerUserId));
+/** O que a auditoria guardou do ConnectInter deste escritório. */
+export const auditsOf = async (w: World) => (await list<DomainEvent>(COLLECTIONS.events, { where: [["entityId", "==", w.id]] })).filter((e) => e.type === "partner.chat_changed");
 /** Um id do WhatsApp que não se repete entre rodadas. */
 export const wamid = (name: string) => `wamid.${RUN}.${name}`;
 
@@ -135,6 +144,15 @@ export async function makeTemplate(w: ChatWorld, data: Partial<ChatTemplate> = {
     id,
   );
   return (await getById<ChatTemplate>(COLLECTIONS.partnerChatTemplates, id))!;
+}
+
+export const hashOf = (bytes: Uint8Array) => `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
+/** Arquivo do DriveInter com conteúdo de verdade. */
+export async function stored(w: World, data: Partial<DriveFile> = {}): Promise<string> {
+  const bytes = new Uint8Array(500).fill(7);
+  const id = await driveFile(w, { size: bytes.byteLength, chunkSize: 1000, sha256: hashOf(bytes), parts: [hashOf(bytes).slice(7)], ...data });
+  await partRef(id, 0).set(partDoc(id, bytes));
+  return id;
 }
 
 // ---------------------------------------------------------------------------

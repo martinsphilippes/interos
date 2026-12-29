@@ -1,5 +1,6 @@
 import { NextResponse, after, type NextRequest } from "next/server";
-import { answersChallenge, chatApp } from "@/server/integrations/meta-connect";
+import { chatApp } from "@/server/integrations/chat-app";
+import { answersChallenge } from "@/server/integrations/meta-connect";
 import { metaSignatureValid } from "@/server/integrations/meta-social";
 import { handleNotices, storeNotice } from "@/server/partners/chat/inbox";
 

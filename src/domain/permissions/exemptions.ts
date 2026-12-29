@@ -163,6 +163,17 @@ export const EXEMPTIONS = [
     reason: "Idem GET (mesmo handler; o pg_net envia POST).",
   },
   {
+    target: "src/app/api/cron/conversas/route.ts#GET",
+    kind: "api",
+    // Bearer CRON_SECRET em tempo constante (cronAuthorized); cron da Vercel, a cada 5 min.
+    reason: "Rotina do ConnectInter: avisos do WhatsApp que ficaram para trás, envios em lote, arquivos e números (ator de sistema). Guarda por token.",
+  },
+  {
+    target: "src/app/api/cron/conversas/route.ts#POST",
+    kind: "api",
+    reason: "Idem GET (mesmo handler; agendadores que enviam POST).",
+  },
+  {
     target: "src/app/api/cron/avisos-app/route.ts#GET",
     kind: "api",
     // Bearer CRON_SECRET em tempo constante (cronAuthorized); cron diário da Vercel, às 9h.
@@ -303,6 +314,17 @@ export const EXEMPTIONS = [
     // X-ERP-Signature (HMAC-SHA256 de `${t}.${corpo}` com ERP_INTERCERT_SEGREDO_EVENTOS, ±5 min, tempo constante) → 401;
     // sem segredo → 503. Cada eventId é processado uma vez só (registro reservado em transação).
     reason: "ERP Intercert: avisos de licença, mudança automática de módulos, pedido de módulo e limite do contrato (ator do sistema). Guarda por assinatura.",
+  },
+  {
+    target: "src/app/api/webhooks/connectinter/route.ts#GET",
+    kind: "api",
+    reason: "ConnectInter (Meta): verificação do endereço dos avisos (hub.verify_token = CONNECTINTER_META_VERIFY_TOKEN, comparação em tempo constante). Sem dados.",
+  },
+  {
+    target: "src/app/api/webhooks/connectinter/route.ts#POST",
+    kind: "api",
+    // X-Hub-Signature-256 (HMAC-SHA256 do corpo com o App Secret) → 401; sem as variáveis do módulo, 503.
+    reason: "ConnectInter (Meta): mensagens e avisos dos números dos escritórios. Guarda por assinatura.",
   },
   {
     target: "src/app/api/webhooks/meta/route.ts#GET",

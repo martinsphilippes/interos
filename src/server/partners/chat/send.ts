@@ -79,10 +79,10 @@ export async function sendMessage(officeId: string, input: SendInput, who: ChatW
   else if (out.text && !out.template) assertText(text, WHATSAPP_CAPTION_MAX, "Com arquivo, o texto pode ter até 1.024 letras. Mande o resto em outra mensagem.");
 
   const at = now.toISOString();
-  const message = await docdb.runTransaction(async (tx) => {
+  const { message, mine } = await docdb.runTransaction(async (tx) => {
     const current = await holdChat(tx, officeId, chat.id, who);
     const again = await tx.get(messageRef(id));
-    if (again.exists) return entityOf<ChatMessage>(again);
+    if (again.exists) return { message: entityOf<ChatMessage>(again), mine: false };
     const old = out.replaces && (await lockMessage(tx, current, out.replaces.id));
     if (out.replaces && old?.state !== out.replaces.state) throw new BusinessError("Esta mensagem já mudou de situação. Recarregue a página.");
     const upload = out.file && out.fresh ? await lockChatUpload(tx, out.file, at) : null;
@@ -109,10 +109,10 @@ export async function sendMessage(officeId: string, input: SendInput, who: ChatW
     if (old?.state === "falhou") tx.delete(messageRef(old.id));
     writeMessage(tx, created, at);
     touch(tx, current.channelId);
-    return created;
+    return { message: created, mine: true };
   });
   // Outro pedido com o mesmo clique já gravou, e está mandando.
-  if (message.createdAt !== at || message.state !== "enviando") return message;
+  if (!mine) return message;
   const result = await deliver(channel, chat, message, text, out);
   return (await applyState(message.id, newsOf(result, new Date()))) ?? message;
 }

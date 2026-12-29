@@ -32,6 +32,7 @@ import { refusalText } from "@/domain/partners/office-chat-errors";
 import type { ChatEvent, ReadMessage } from "@/domain/partners/office-chat-webhook";
 import { ORG_ID, getById, newId, orgQuery } from "../../db";
 import { docdb, type Transaction } from "../../docdb";
+import { refusedLater } from "./batches";
 import { applyState, waitOf } from "./states";
 import {
   WHATSAPP_ACTOR,
@@ -229,7 +230,8 @@ async function news(to: Arrivals, e: Of<"situacao">): Promise<boolean> {
   const own = e.ref ? await getById<ChatMessage>(COLLECTIONS.partnerChatMessages, e.ref) : null;
   const m = own?.channelId === to.channel.id ? own : await byWamid(to.channel.id, e.wamid);
   if (!m) return Boolean(e.ref);
-  await applyState(m.id, { state: e.state, at: e.at, wamid: e.wamid, billing: e.billing, ...(e.state === "falhou" ? { code: e.code, error: refusalText(e.code, e.detail) } : {}) });
+  const after = await applyState(m.id, { state: e.state, at: e.at, wamid: e.wamid, billing: e.billing, ...(e.state === "falhou" ? { code: e.code, error: refusalText(e.code, e.detail) } : {}) });
+  if (after && m.state !== "falhou") await refusedLater(after);
   return true;
 }
 

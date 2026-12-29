@@ -31,6 +31,7 @@ import {
   LogOut,
   MailCheck,
   Menu,
+  MessagesSquare,
   ReceiptText,
   ShoppingCart,
   Smartphone,
@@ -76,6 +77,7 @@ const ICONS: Record<string, LucideIcon> = {
   MailCheck,
   FolderOpen,
   Smartphone,
+  MessagesSquare,
   ReceiptText,
 };
 

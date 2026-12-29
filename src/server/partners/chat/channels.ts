@@ -12,10 +12,10 @@ import { BusinessError } from "../../auth/error-classes";
 import { ORG_ID, getById, list, newId, orgQuery, stripUndefined } from "../../db";
 import { FieldValue, docdb, type Transaction } from "../../docdb";
 import { emitEvent } from "../../events";
+import { chatApp } from "../../integrations/chat-app";
 import {
   accountNumbers,
   accountOf,
-  chatApp,
   exchangeCode,
   numberHealth,
   readGrant,
@@ -189,7 +189,7 @@ export async function turnOn(officeId: string, id: string, options: TurnOnOption
 // ---------------------------------------------------------------------------
 
 /**
- * Desliga o número e esquece a chave da conta. As conversas ficam. `pin`: número que não está em nenhum celular leva o
+ * Desliga o número e esquece a chave da conta. As conversas ficam. `pin`: o número que foi registrado por aqui leva o
  * código que a Meta pede para usá-lo em outro lugar.
  */
 export async function turnOff(officeId: string, id: string, actor: PartnerActor, now: Date = new Date()): Promise<{ pin?: string }> {
@@ -201,7 +201,7 @@ export async function turnOff(officeId: string, id: string, actor: PartnerActor,
     const account = (await tx.getUnlocked(orgQuery(COLLECTIONS.partnerChatChannels, [["wabaId", "==", channel.wabaId]]))).docs.map((d) => entityOf<ChatChannel>(d)).filter((c) => c.id !== id);
     const last = !account.some((c) => c.status !== "desligado");
     const off = (c: ChatChannel): ChatChannel => ({ ...c, tokenSealed: undefined, accessUntil: undefined, pinSealed: undefined, needsPin: undefined });
-    writeChannel(tx, { ...off(channel), status: "desligado", statusAt: at, statusReason: undefined, health: undefined, contactSync: undefined, historySync: undefined, historyProgress: undefined }, at);
+    writeChannel(tx, { ...off(channel), status: "desligado", statusAt: at, statusReason: undefined, health: undefined, checkedAt: undefined, contactSync: undefined, historySync: undefined, historyProgress: undefined }, at);
     // Era o último da conta: a chave guardada nos que só foram achados também sai.
     if (last) for (const c of account) if (c.officeId === officeId && c.tokenSealed) writeChannel(tx, off(c), at);
     return { channel, last };
@@ -211,7 +211,7 @@ export async function turnOff(officeId: string, id: string, actor: PartnerActor,
   if (token && done.last) await unsubscribeAccount(token, done.channel.wabaId);
   if (done.channel.status === "desligado") return {};
   await auditChat(officeId, actor, "Escritório desligou um número no ConnectInter", { action: "desligar" });
-  return { pin: done.channel.onApp ? undefined : (unseal(done.channel.pinSealed) ?? undefined) };
+  return { pin: unseal(done.channel.pinSealed) ?? undefined };
 }
 
 export const CHANNEL_LABEL_MAX = 30;
@@ -229,10 +229,11 @@ export async function labelChannel(officeId: string, id: string, label: string):
 // Como está
 // ---------------------------------------------------------------------------
 
-/** Pergunta à Meta como está o número. `back`: há sinal de que ele voltou (chegou mensagem, ou a Meta avisou). */
-export async function checkChannel(id: string, now: Date = new Date(), { back = false } = {}): Promise<void> {
+/** Pergunta à Meta como está o número. O que tinha caído volta sozinho, se a Meta diz que ele já pode mandar. */
+export async function checkChannel(id: string, now: Date = new Date()): Promise<void> {
   const channel = await getById<ChatChannel>(COLLECTIONS.partnerChatChannels, id);
   if (!channel || channel.status === "desligado") return;
+  await channelRef(id).update({ checkedAt: now.toISOString() });
   const check = await numberHealth(accountOf(channel), now);
   if (!check.ok) {
     if (check.lost) await dropChannel(id, check.error, now);
@@ -242,7 +243,7 @@ export async function checkChannel(id: string, now: Date = new Date(), { back = 
   await docdb.runTransaction(async (tx) => {
     const current = await lockChannel(tx, id);
     if (!current || current.status === "desligado") return;
-    const returned = back && current.status === "caiu" ? { status: "ativo" as const, statusAt: at, statusReason: undefined } : {};
+    const returned = current.status === "caiu" && check.health.sends !== "nao" ? { status: "ativo" as const, statusAt: at, statusReason: undefined } : {};
     writeChannel(tx, { ...current, ...returned, health: check.health, name: check.name ?? current.name, phone: check.phone ?? current.phone, onApp: check.onApp || undefined }, at);
   });
 }
@@ -277,6 +278,6 @@ export async function accountChanged(e: Extract<ChatEvent, { type: "conta" }>, n
   const channels = await list<ChatChannel>(COLLECTIONS.partnerChatChannels, { where: [["wabaId", "==", e.wabaId], ["status", "!=", "desligado"]] });
   for (const c of channels) {
     if (e.state === "caiu") await dropChannel(c.id, e.reason ?? "A Meta desligou o número.", now);
-    else await checkChannel(c.id, now, { back: e.state === "voltou" });
+    else await checkChannel(c.id, now);
   }
 }
