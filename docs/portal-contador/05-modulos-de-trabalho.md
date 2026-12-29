@@ -589,8 +589,8 @@ Fase 1 da decisão X2: o que o cliente manda, sem captura automática e sem cust
    - O mês é o da emissão; na NFS-e, o da competência.
    - O valor soma só o que foi autorizado e não foi cancelado nem substituído. XML sem a autorização da Sefaz fica apontado e
      fora da soma. Nota de teste (homologação) e evento rejeitado são recusados.
-   - **Substituída**: a nota nova cita a antiga, e a antiga deixa de contar, em qualquer ordem de chegada. Enquanto ela não
-     chega, aparece como "falta o XML". A prefeitura só diz o número: vale a mais recente com ele, antes da que substitui.
+   - **Substituída**: a nota nova cita a antiga, e a antiga deixa de contar, em qualquer ordem de chegada. A prefeitura só diz
+     o número dela: vale a mais recente com ele, antes da que substitui.
    - **Recusada**: compra que o destinatário declarou não reconhecer, ou serviço que o tomador rejeitou, não soma nas entradas
      dele. Vale a última palavra, pela data. Para quem vendeu, nada muda.
    - Na nota de serviço, o desconto incondicionado fica fora do valor (não é receita: LC 123, art. 3º, § 1º), e o que foi
@@ -604,8 +604,8 @@ Fase 1 da decisão X2: o que o cliente manda, sem captura automática e sem cust
      A NFS-e do Sistema Nacional tem sequência própria, que não recomeça com o ano. A da prefeitura recomeça em janeiro; onde
      não recomeça, o que falta entre dezembro e janeiro não aparece.
    - **Dispensar todos** os do mês não leva o salto grande: ele tem o botão dele.
-   - **Pedir**: quem não mandou nenhuma nota recebe o pedido do mês inteiro; quem mandou, só o que falta. A mensagem começa
-     pelos meses mais recentes e para em 12 meses ou perto de 3 mil letras, porque viaja num link.
+   - **Pedir**: quem não mandou nenhuma nota recebe o pedido do mês inteiro; quem mandou, só o que falta. A mensagem leva os
+     meses mais recentes, até 12 ou perto de 3 mil letras, porque viaja num link.
    - O XML guardado é o que entrou, byte a byte. Arquivo com várias notas vira um XML por nota.
    - Exportar marca o mês, só depois de o arquivo descer inteiro (um arquivo pequeno, cancelado quando a rede já o tinha levado,
      conta como entregue). Nota que chega, muda ou é excluída depois aparece como "mudou depois de exportar", e um aviso no

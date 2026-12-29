@@ -106,8 +106,8 @@ export function XmlMonthList({ officeId, months, month, rows, start, markAsked, 
         </div>
         <ul className="divide-y divide-border">
           {rows.map((r) => (
-            <li key={r.id} className="flex gap-3 p-3">
-              {canMark ? <Checkbox className="mt-0.5" checked={marked.has(r.id)} aria-label={`Marcar ${r.name}`} onCheckedChange={(on) => marked.toggle(r.id, on === true)} /> : null}
+            <li key={r.id} className="flex gap-3 p-3 @4xl:items-center">
+              {canMark ? <Checkbox className="mt-0.5 @4xl:mt-0" checked={marked.has(r.id)} aria-label={`Marcar ${r.name}`} onCheckedChange={(on) => marked.toggle(r.id, on === true)} /> : null}
               <div className={cn("min-w-0 flex-1", columns)}>
                 <Link href={xmlHref("notas", { cliente: r.id, mes: month })} className="min-w-0 break-words font-medium text-foreground hover:text-brand-fg hover:underline">
                   {r.name}
