@@ -23,6 +23,7 @@ import {
 } from "lucide-react";
 import type { TicketDetail } from "@/server/support/queries";
 import { assumeTicketAction, closeTicketAction, resumeTicketAction } from "@/server/support/actions";
+import { articleDraftFromTicket } from "@/server/support/knowledge-search";
 import { TICKET_QUEUE_LABELS, type TicketQueue } from "@/server/support/schemas";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -31,7 +32,7 @@ import { Dialog, DialogBody, DialogContent, DialogDescription, DialogHeader, Dia
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { toast } from "@/components/ui/toast";
 import { cn } from "@/lib/utils";
-import { ArticleEditor, articleDraftFromTicket } from "./article-editor";
+import { ArticleEditor } from "./article-editor";
 import { ConversationThread } from "./conversation-thread";
 import { LiveSlaBadge } from "./sla-live";
 import { OpportunityDialog, ReopenDialog, ResolveDialog, TransferDialog, WaitingDialog } from "./ticket-actions";
@@ -314,7 +315,7 @@ export function WorkspaceTicket({ detail, channels, currentUserId, capabilities:
           categories={articleCategories}
           modules={articleModules}
           sourceTicketId={ticket.id}
-          initial={articleDraftFromTicket(detail)}
+          initial={articleDraftFromTicket(ticket)}
         />
       ) : null}
     </section>

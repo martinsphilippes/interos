@@ -74,7 +74,7 @@ export default async function AdminAutomacoesPage() {
 
       {showExecutive || showCommercial ? (
       <section>
-        <SectionTitle title="Assistente" description="Demonstração do ponto de extensão de IA: sugestões por regras determinísticas, complementadas pela IA quando ANTHROPIC_API_KEY está configurada." />
+        <SectionTitle title="Assistente" description="Sugestões tiradas das regras. Com a chave da IA configurada, um botão pede sugestões a mais, e só então a IA é chamada." />
         <div className="grid gap-3 lg:grid-cols-2">
           {showExecutive ? <AgentSuggestions kind="executivo" subjectId={period} title="Sugestões para a diretoria" /> : null}
           {showCommercial ? <AgentSuggestions kind="comercial" subjectId={user.id} title="Sua carteira comercial" /> : null}

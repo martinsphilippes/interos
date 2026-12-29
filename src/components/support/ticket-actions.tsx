@@ -4,6 +4,7 @@ import * as React from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { BookPlus, CheckCircle2, ExternalLink, Hand, Lock, PauseCircle, PlayCircle, RotateCcw, Star, TrendingUp, UserRoundCog } from "lucide-react";
+import { articleDraftFromTicket } from "@/server/support/knowledge-search";
 import type { TicketDetail } from "@/server/support/queries";
 import type { ResolveResult } from "@/server/support/service";
 import {
@@ -34,7 +35,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/toast";
 import { useCanSee } from "@/components/auth/access-provider";
 import { ALL_SUPPORT_CAPABILITIES, type SupportCapabilities } from "./access-model";
-import { ArticleEditor, articleDraftFromTicket } from "./article-editor";
+import { ArticleEditor } from "./article-editor";
 import { LiveSlaBadge, responseDueLabel, useMinuteClock } from "./sla-live";
 import { TicketStatusBadge } from "./ticket-badges";
 import { contactTarget, mailtoHref, whatsappTextHref } from "./workspace-model";
@@ -152,7 +153,7 @@ export function TicketActions({ detail, currentUserId, capabilities = ALL_SUPPOR
               categories={articleCategories}
               modules={articleModules}
               sourceTicketId={ticket.id}
-              initial={articleDraftFromTicket(detail)}
+              initial={articleDraftFromTicket(ticket)}
               trigger={
                 <Button variant="outline" className="min-h-[44px] md:min-h-9">
                   <BookPlus /> Criar artigo a partir deste chamado

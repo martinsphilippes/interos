@@ -1,18 +1,20 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useState, useTransition } from "react";
+import { useCallback, useEffect, useRef, useState, useTransition } from "react";
 import { ArrowRight, Lightbulb, RefreshCw, Sparkles } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { SkeletonRows } from "@/components/ui/skeleton";
+import { toast } from "@/components/ui/toast";
 import { cn } from "@/lib/utils";
 import { getAgentSuggestions } from "@/server/automations/actions";
 import { AGENT_LABELS, type AgentKind, type AgentRun, type SuggestionPriority } from "@/server/ai/types";
 
 const PRIORITY_VARIANT: Record<SuggestionPriority, "danger" | "warning" | "muted"> = { alta: "danger", media: "warning", baixa: "muted" };
 const PRIORITY_LABEL: Record<SuggestionPriority, string> = { alta: "Alta", media: "Média", baixa: "Baixa" };
+const NO_ANSWER = "A IA não respondeu agora. Tente de novo em alguns minutos.";
 
 export interface AgentSuggestionsProps {
   kind: AgentKind;
@@ -27,14 +29,16 @@ export interface AgentSuggestionsProps {
 }
 
 /**
- * Card "Sugestões do assistente": regras determinísticas do agente e, quando a IA está configurada
- * (ANTHROPIC_API_KEY), sugestões complementares marcadas como "IA". Pode ser montado em qualquer tela.
+ * Card "Sugestões do assistente": abre com as das regras, que são de graça. Quando a IA está configurada
+ * (ANTHROPIC_API_KEY), um botão pede sugestões a mais, marcadas como "IA". Pode ser montado em qualquer tela.
  */
 export function AgentSuggestions({ kind, subjectId, title = "Sugestões do assistente", initial, limit = 5, className }: AgentSuggestionsProps) {
   const [run, setRun] = useState<AgentRun | null>(initial ?? null);
   const [error, setError] = useState<string | null>(null);
   const [expanded, setExpanded] = useState(false);
   const [pending, startTransition] = useTransition();
+  const [asking, setAsking] = useState(false);
+  const asked = useRef<AbortController | null>(null);
 
   const load = useCallback(() => {
     startTransition(async () => {
@@ -49,6 +53,27 @@ export function AgentSuggestions({ kind, subjectId, title = "Sugestões do assis
   useEffect(() => {
     if (!initial) load();
   }, [initial, load]);
+
+  // Outro registro na mesma tela (o mês do cockpit, por exemplo): a resposta atrasada da IA não entra no lugar dele.
+  useEffect(() => () => asked.current?.abort(), [kind, subjectId]);
+
+  const askAi = async () => {
+    const { signal } = (asked.current = new AbortController());
+    setAsking(true);
+    try {
+      const response = await fetch("/api/sugestoes", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ kind, subjectId }), signal });
+      const result = (await response.json()) as { ok: true; data: AgentRun } | { ok: false; error: string };
+      if (!result.ok) return void toast.error(result.error);
+      setRun(result.data);
+      if (!result.data.usedLlm) toast.error(NO_ANSWER);
+      else if (result.data.suggestions.some((s) => s.source === "ia")) setExpanded(true);
+      else toast.info("A IA não achou nada a mais por agora.");
+    } catch {
+      if (!signal.aborted) toast.error(NO_ANSWER);
+    } finally {
+      setAsking(false);
+    }
+  };
 
   const suggestions = run?.suggestions ?? [];
   const visible = expanded ? suggestions : suggestions.slice(0, limit);
@@ -67,7 +92,7 @@ export function AgentSuggestions({ kind, subjectId, title = "Sugestões do assis
             {run?.usedLlm ? " · com IA" : ""}
           </CardDescription>
         </div>
-        <Button variant="ghost" size="icon" className="size-11 shrink-0 md:size-9" onClick={load} disabled={pending} aria-label="Atualizar sugestões" title="Atualizar sugestões">
+        <Button variant="ghost" size="icon" className="size-11 shrink-0 md:size-9" onClick={load} disabled={pending || asking} aria-label="Atualizar sugestões" title="Atualizar sugestões">
           <RefreshCw className={cn(pending && "animate-spin")} />
         </Button>
       </CardHeader>
@@ -122,6 +147,15 @@ export function AgentSuggestions({ kind, subjectId, title = "Sugestões do assis
           <Button variant="link" size="sm" className="mt-2" onClick={() => setExpanded((v) => !v)}>
             {expanded ? "Ver menos" : `Ver todas (${suggestions.length})`}
           </Button>
+        ) : null}
+        {run?.llmAvailable && !run.usedLlm && !error ? (
+          <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1">
+            <Button variant="outline" size="sm" className="min-h-11 md:min-h-9" onClick={askAi} loading={asking} disabled={asking || pending}>
+              {asking ? null : <Sparkles />}
+              Pedir mais à IA
+            </Button>
+            <p className="text-xs text-muted">Manda o resumo desta tela, com nomes e valores, para a Anthropic. Cada pedido é cobrado.</p>
+          </div>
         ) : null}
       </CardContent>
     </Card>

@@ -3,7 +3,8 @@
  * Módulo puro (sem dependências de servidor): usado pelas queries, pelo serviço e pela lista de artigos no navegador,
  * para que a ordem dos resultados seja a mesma na tela e nas sugestões/IA.
  */
-import type { KnowledgeArticle } from "@/domain/types";
+import type { KnowledgeArticle, SupportTicket } from "@/domain/types";
+import { clip } from "@/lib/text";
 
 /** @deprecated Os campos module/problem/keywords/helpful/notHelpful/sourceTicketId estão em `KnowledgeArticle`. */
 export type KnowledgeArticleExtra = KnowledgeArticle;
@@ -142,4 +143,39 @@ export function rankArticles<T extends SearchableArticle>(items: T[], query: str
     .filter((x): x is T & { score: number } => x !== null && x.score > 0 && x.score >= (options.minScore ?? 1))
     .sort((a, b) => b.score - a.score);
   return options.limit ? ranked.slice(0, options.limit) : ranked;
+}
+
+/** Campos do editor de artigos. */
+export interface ArticleDraft {
+  id?: string;
+  title: string;
+  productId?: string;
+  module?: string;
+  category?: string;
+  problem?: string;
+  keywords: string[];
+  body: string;
+  tags: string[];
+  published: boolean;
+}
+
+/**
+ * Rascunho de artigo a partir de um chamado: problema = assunto + relato do cliente, produto e categoria do
+ * chamado, solução aplicada no corpo e palavras-chave tiradas do assunto. Mora aqui, e não no editor ("use client"),
+ * porque a página ?chamado=<id> monta o rascunho no servidor.
+ */
+export function articleDraftFromTicket(ticket: Pick<SupportTicket, "subject" | "description" | "productId" | "category" | "solution">): Partial<ArticleDraft> {
+  const subject = ticket.subject.replace(/^\[Reaberto\]\s*/, "");
+  const keywords = [ticket.category?.toLowerCase(), ...searchTerms(subject)].filter((k): k is string => Boolean(k)).slice(0, 8);
+  return {
+    title: subject,
+    productId: ticket.productId,
+    category: ticket.category,
+    module: ticket.category,
+    problem: ticket.description.trim().length > 0 ? clip(`${subject}. ${ticket.description}`, 1000) : subject,
+    keywords: Array.from(new Set(keywords)),
+    body: `## Solução\n\n${ticket.solution ?? "Descreva aqui o passo a passo que resolveu o chamado."}\n`,
+    tags: [ticket.category?.toLowerCase()].filter((t): t is string => Boolean(t)),
+    published: false,
+  };
 }

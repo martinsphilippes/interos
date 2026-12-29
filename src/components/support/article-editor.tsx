@@ -3,9 +3,8 @@
 import * as React from "react";
 import { useRouter } from "next/navigation";
 import { Eye, Save } from "lucide-react";
-import type { TicketDetail } from "@/server/support/queries";
 import { saveArticleAction } from "@/server/support/actions";
-import { searchTerms } from "@/server/support/knowledge-search";
+import type { ArticleDraft } from "@/server/support/knowledge-search";
 import { Button } from "@/components/ui/button";
 import { Drawer, DrawerBody, DrawerContent, DrawerDescription, DrawerFooter, DrawerHeader, DrawerTitle, DrawerTrigger } from "@/components/ui/drawer";
 import { FormField } from "@/components/ui/form-field";
@@ -15,19 +14,6 @@ import { Select } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/toast";
-
-export interface ArticleDraft {
-  id?: string;
-  title: string;
-  productId?: string;
-  module?: string;
-  category?: string;
-  problem?: string;
-  keywords: string[];
-  body: string;
-  tags: string[];
-  published: boolean;
-}
 
 export interface ArticleEditorProps {
   products: { id: string; name: string }[];
@@ -52,27 +38,6 @@ const splitList = (value: string) =>
     .split(",")
     .map((t) => t.trim())
     .filter(Boolean);
-
-/**
- * Rascunho de artigo a partir de um chamado: problema = assunto + relato do cliente, produto e categoria do
- * chamado, solução aplicada no corpo e palavras-chave tiradas do assunto.
- */
-export function articleDraftFromTicket(detail: Pick<TicketDetail, "ticket" | "row">): Partial<ArticleDraft> {
-  const { ticket } = detail;
-  const subject = ticket.subject.replace(/^\[Reaberto\]\s*/, "");
-  const keywords = [ticket.category?.toLowerCase(), ...searchTerms(subject)].filter((k): k is string => Boolean(k)).slice(0, 8);
-  return {
-    title: subject,
-    productId: ticket.productId,
-    category: ticket.category,
-    module: ticket.category,
-    problem: ticket.description.trim().length > 0 ? `${subject}. ${ticket.description}`.slice(0, 1000) : subject,
-    keywords: Array.from(new Set(keywords)),
-    body: `## Solução\n\n${ticket.solution ?? "Descreva aqui o passo a passo que resolveu o chamado."}\n`,
-    tags: [ticket.category?.toLowerCase()].filter((t): t is string => Boolean(t)),
-    published: false,
-  };
-}
 
 /** Criação/edição de artigo da base (produto, módulo, categoria, problema, palavras-chave; markdown com pré-visualização). */
 export function ArticleEditor({ products, categories = [], modules = [], initial, sourceTicketId, trigger, open: controlledOpen, onOpenChange, defaultOpen = false }: ArticleEditorProps) {

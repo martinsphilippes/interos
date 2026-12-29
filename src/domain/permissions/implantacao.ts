@@ -105,6 +105,10 @@ export const IMPLANTACAO = {
               guard: "src/server/automations/actions.ts#getAgentSuggestions?kind=implantacao",
               label: "Gerar sugestões do assistente de implantação",
             },
+            {
+              guard: "src/app/api/sugestoes/route.ts#POST?kind=implantacao",
+              label: "Pedir mais sugestões à IA",
+            },
           ],
         },
       ],

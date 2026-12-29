@@ -111,6 +111,10 @@ export const GESTAO = {
               guard: "src/server/automations/actions.ts#getAgentSuggestions?kind=executivo",
               label: "Gerar sugestões do assistente executivo",
             },
+            {
+              guard: "src/app/api/sugestoes/route.ts#POST?kind=executivo",
+              label: "Pedir mais sugestões à IA",
+            },
           ],
         },
       ],

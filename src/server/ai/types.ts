@@ -1,7 +1,7 @@
 /**
  * Pontos de extensão de IA do INTEROS. O sistema funciona sem IA: cada agente tem uma versão
- * determinística por regras (agents.ts); quando há ANTHROPIC_API_KEY, `runWithLlm` complementa as
- * sugestões com a API Messages (provider.ts). Tipos sem dependências de servidor.
+ * determinística por regras (agents.ts); quando há ANTHROPIC_API_KEY e alguém pede, `runWithLlm`
+ * complementa as sugestões com a API Messages (provider.ts). Tipos sem dependências de servidor.
  */
 
 export const AGENT_KINDS = ["comercial", "implantacao", "suporte", "cs", "executivo"] as const;
@@ -50,5 +50,7 @@ export interface AgentRun {
   generatedAt: string;
   /** true quando a IA foi consultada com sucesso. */
   usedLlm: boolean;
+  /** Há chave da IA: a tela oferece o botão que pede sugestões a mais. */
+  llmAvailable: boolean;
   model?: string;
 }

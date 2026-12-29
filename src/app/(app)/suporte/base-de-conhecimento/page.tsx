@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { BookOpen, Eye, Layers, Plus, ThumbsUp } from "lucide-react";
 import { can, requireScreen } from "@/server/auth/session";
+import { articleDraftFromTicket } from "@/server/support/knowledge-search";
 import { getTicket, listArticles } from "@/server/support/queries";
 import { formatNumber, formatPercent } from "@/lib/format";
 import { PageContainer } from "@/components/layout/page-container";
@@ -8,7 +9,7 @@ import { Button } from "@/components/ui/button";
 import { KpiStrip } from "@/components/ui/kpi-strip";
 import { PageHeader } from "@/components/ui/page-header";
 import { StatCard } from "@/components/ui/stat-card";
-import { ArticleEditor, articleDraftFromTicket } from "@/components/support/article-editor";
+import { ArticleEditor } from "@/components/support/article-editor";
 import { ArticlesList } from "@/components/support/articles-list";
 
 export const metadata: Metadata = { title: "Base de Conhecimento" };
@@ -50,7 +51,7 @@ export default async function KnowledgeBasePage({ searchParams }: { searchParams
                 categories={categories}
                 modules={modules}
                 sourceTicketId={source.ticket.id}
-                initial={articleDraftFromTicket(source)}
+                initial={articleDraftFromTicket(source.ticket)}
                 defaultOpen
                 trigger={
                   <Button className="min-h-[44px] md:min-h-0">

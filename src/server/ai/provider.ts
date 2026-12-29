@@ -9,7 +9,8 @@ import "server-only";
 const API_URL = "https://api.anthropic.com/v1/messages";
 const API_VERSION = "2023-06-01";
 const DEFAULT_MODEL = "claude-sonnet-5";
-const TIMEOUT_MS = 30_000;
+/** Quem pediu está esperando, mas desistir cedo perde uma resposta que já foi cobrada. */
+const TIMEOUT_MS = 60_000;
 
 export function isLlmAvailable(): boolean {
   return Boolean(process.env.ANTHROPIC_API_KEY);
