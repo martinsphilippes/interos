@@ -93,6 +93,20 @@ export function emissionBlocker(b: EmissionView, opts: { today: string; dueKey: 
   return null;
 }
 
+/**
+ * O que impede o banco de registrar o boleto de uma cobrança, separado por onde se corrige: na própria cobrança
+ * (vencimento, valor…) ou no cadastro do cliente (só o NOME dos campos que faltam, nunca o conteúdo).
+ */
+export interface ChargeCheck {
+  billing: string[];
+  clientMissing: string[];
+}
+
+/** As mesmas faltas em frases, para a prévia do lote e a recusa da emissão (vazio = nada impede). */
+export function chargeCheckProblems(check: ChargeCheck): string[] {
+  return check.clientMissing.length > 0 ? [...check.billing, `Cadastro do cliente incompleto para o boleto: falta ${check.clientMissing.join(", ")}`] : check.billing;
+}
+
 /** Máximo de cobranças ou contratos numa ação em lote (acima disso, outro lote). */
 export const BULK_LIMIT = 100;
 

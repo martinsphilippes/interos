@@ -7,7 +7,9 @@
  *   o banco; a varredura não emite (com o motivo) e a conciliação é ignorada com o motivo; o painel mostra o que falta;
  * - produção com o certificado e sem o contrato de cobrança: recusa ("Faltam os dados do contrato de cobrança");
  * - com tudo: a cobrança antiga "aguardando emissão manual" é emitida por «Emitir no banco» (com a confirmação de que
- *   não há boleto no Net Empresa) e a cobrança nova nasce agendada.
+ *   não há boleto no Net Empresa) e a cobrança nova nasce agendada;
+ * - lista de Cobranças: o que falta no cadastro de cada cliente (só o nome dos campos), filtros «Falta dado do cliente»
+ *   e «Recusado pelo banco» e a ordem por nome quando o vencimento é o mesmo.
  *
  * Isolamento: os documentos `bradesco__homologacao`/`bradesco__producao` que existirem antes são guardados e voltam no
  * fim; as variáveis do Bradesco são restauradas; cliente, contrato, cobranças, eventos e avisos com prefixo próprio.
@@ -15,7 +17,7 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { BankIntegration } from "@/domain/banking";
 import type { Billing, Client, Contract } from "@/domain/types";
-import type { ChargeResult } from "@/server/integrations/billing-provider";
+import type { BillingProvider, ChargeResult } from "@/server/integrations/billing-provider";
 import { asCurrentUser, SEED_USERS } from "../permissions/fixtures";
 import { makeCert, makePfx } from "./cert-fixtures";
 
@@ -63,6 +65,7 @@ const { emitBillingAtBank, initialChargeStatus, runBankEmissions } = await impor
 const { reconcileBankPayments } = await import("@/server/finance/bank-payments");
 const { dueIso, todayKey } = await import("@/server/finance/billing");
 const { previewBulkEmission, previewBulkGeneration } = await import("@/server/finance/bulk");
+const { listBillings } = await import("@/server/finance/queries");
 const { generateBillings } = await import("@/server/finance/service");
 const ADMIN = asCurrentUser(SEED_USERS.find((u) => u.role === "admin")!);
 
@@ -123,10 +126,10 @@ beforeAll(async () => {
 afterAll(async () => {
   const sql = docdb.sql();
   await sql`delete from interos.notifications where data->>'entityId' like ${`${RUN}%`}`;
-  await sql`delete from interos.events where data->>'clientId' = ${CLIENT_ID}`;
-  await sql`delete from interos.billing where data->>'clientId' = ${CLIENT_ID}`;
-  await sql`delete from interos.contracts where data->>'clientId' = ${CLIENT_ID}`;
-  await sql`delete from interos.clients where id = ${CLIENT_ID}`;
+  await sql`delete from interos.events where data->>'clientId' like ${`${CLIENT_ID}%`}`;
+  await sql`delete from interos.billing where data->>'clientId' like ${`${CLIENT_ID}%`}`;
+  await sql`delete from interos.contracts where data->>'clientId' like ${`${CLIENT_ID}%`}`;
+  await sql`delete from interos.clients where id like ${`${CLIENT_ID}%`}`;
   for (const id of IDS) {
     await remove(COLLECTIONS.bankIntegrations, id).catch(() => undefined);
     const doc = previous.get(id);
@@ -247,6 +250,48 @@ describe("Bradesco ligado como provedor de cobrança (2b-2c-3)", () => {
     expect(by.get("nao_existe")!.problem).toBe("Cobrança não encontrada");
     expect(fake.charges).toEqual(before);
     expect((await load(near.id)).emissionClaimedAt).toBeUndefined();
+  });
+
+  it("lista de Cobranças: aponta o que falta no cadastro, filtra e ordena por nome, numa conferência só e sem chamar o banco", async () => {
+    const before = [...fake.charges];
+    const address = { street: "Rua Exemplo", number: "100", district: "Centro", city: "Salvador", state: "BA", zip: "40231060" };
+    const due = addDaysKey(TODAY, 12);
+    // Mesmo vencimento para todos: a ordem sai do nome do cliente (acento e maiúscula não contam).
+    const make = async (suffix: string, name: string, patch: Partial<Billing> = {}, over: Partial<Client> = {}) => {
+      const clientId = `${CLIENT_ID}_${suffix}`;
+      await create<Client>(COLLECTIONS.clients, { legalName: `${name} LTDA`, tradeName: `${name} ${RUN}`, document: "35176948000187", status: "ativo", email: `${suffix}@quantso-teste.com.br`, mrr: 0, tags: [], address, ...over } as never, clientId);
+      const b = await billing({ clientId, contractId: CONTRACT_ID, chargeStatus: "aguardando_emissao_manual", dueDate: dueIso(due), ...patch }, 12);
+      return b.id;
+    };
+    const zebra = await make("z", "Zebra");
+    const agua = await make("a", "Água", {}, { address: { ...address, street: "", zip: "123" } });
+    const abacaxi = await make("b", "abacaxi", { emissionError: "O Bradesco recusou (400): CEP inválido" });
+    const paid = await make("p", "Paga", { status: "paga", paidAt: dueIso(TODAY) });
+    const mine = (rows: { id: string }[]) => rows.map((r) => r.id).filter((id) => [zebra, agua, abacaxi, paid].includes(id));
+
+    const check = vi.spyOn(getBillingProvider() as Required<BillingProvider>, "chargeProblems");
+    const all = await listBillings({}, { bankChecks: true });
+    expect(check).toHaveBeenCalledTimes(1);
+    expect(check.mock.calls[0][0].map((i) => i.billing.id)).not.toContain(paid);
+    expect(mine(all.rows)).toEqual([abacaxi, agua, zebra, paid]);
+    expect(all.rows.find((r) => r.id === agua)!.bankCheck).toEqual({ billing: [], clientMissing: ["logradouro", "CEP com 8 dígitos"] });
+    for (const id of [zebra, abacaxi, paid]) expect(all.rows.find((r) => r.id === id)!.bankCheck, id).toBeUndefined();
+
+    const incomplete = await listBillings({ boleto: "falta_dado" }, { bankChecks: true });
+    expect(mine(incomplete.rows)).toEqual([agua]);
+    expect(incomplete.rows.every((r) => r.bankCheck!.clientMissing.length > 0)).toBe(true);
+    expect(incomplete.totals.count).toBe(incomplete.rows.length);
+    expect(mine((await listBillings({ boleto: "recusado" }, { bankChecks: true })).rows)).toEqual([abacaxi]);
+
+    // Quem não emite boletos: nada é conferido, nada aparece e os dois filtros não valem.
+    check.mockClear();
+    const plain = await listBillings({ boleto: "falta_dado" });
+    expect(check).not.toHaveBeenCalled();
+    expect(mine(plain.rows)).toEqual([abacaxi, agua, zebra, paid]);
+    expect(plain.rows.some((r) => r.bankCheck)).toBe(false);
+    check.mockRestore();
+    expect(fake.charges).toEqual(before);
+    expect(fake.network).toBe(0);
   });
 
   it("lote «Gerar cobranças»: a prévia mostra o que a geração cria de verdade; depois de gerado, recusa", async () => {

@@ -9,6 +9,7 @@ import { canSeeContractValues, contractAccessById } from "@/server/finance/acces
 import { redactAmendment } from "@/server/finance/redact";
 import { contractDocumentData } from "@/server/finance/contract-document";
 import { contractAtSnapshot } from "@/domain/contract-snapshot";
+import { isPriorContract } from "@/domain/contract-term";
 import { COLLECTIONS, type Organization } from "@/domain/types";
 import { formatDateTime } from "@/lib/format";
 import { Button } from "@/components/ui/button";
@@ -56,6 +57,7 @@ const PRINT_CSS = `
  * `?versao=N` renderiza o snapshot da versão N (somente leitura); `?aditivo=<id>` renderiza o termo aditivo (D25).
  * Acesso (catálogo): seção financeiro.contratos.documentos.ver (rota própria) + escopo do contrato; versão anterior
  * exige o Histórico e termo aditivo exige Aditivos; sem os valores do contrato, "Restrito" (o hash usa os dados reais).
+ * Contrato anterior ao INTEROS só tem termo aditivo: o documento do modelo não é o que o cliente assinou.
  */
 export default async function ContractDocumentPage({ params, searchParams }: { params: Params; searchParams: SearchParams }) {
   const user = await requireScreen("financeiro.contratos.documentos.ver");
@@ -80,6 +82,8 @@ export default async function ContractDocumentPage({ params, searchParams }: { p
       </Shell>
     );
   }
+
+  if (isPriorContract(detail.contract)) redirect(`/financeiro/contratos/${detail.contract.id}`);
 
   const requested = versionParam ? Number(versionParam) : undefined;
   const entry = requested && requested !== detail.contract.version ? detail.contract.previousVersions?.find((v) => v.version === requested) : undefined;

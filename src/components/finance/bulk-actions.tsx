@@ -1,19 +1,24 @@
 "use client";
 
 import * as React from "react";
-import { useRouter } from "next/navigation";
+import Link from "next/link";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Landmark, Receipt, Square } from "lucide-react";
 import type { ActionResult } from "@/domain/types";
 import { BULK_LIMIT } from "@/domain/billing-emission";
 import type { BulkEmissionItem, BulkEmissionPreview, BulkGenerationItem } from "@/server/finance/bulk";
 import { emitBillingAtBankAction, generateBillingsAction, previewBulkEmissionAction, previewBulkGenerationAction } from "@/server/finance/actions";
-import { formatDate, formatDateKey } from "@/lib/format";
+import type { BoletoEmissionFilter } from "@/server/finance/schemas";
+import { formatDate, formatDateKey, formatNumber } from "@/lib/format";
+import { keepScreenAwake } from "@/lib/keep-awake";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { toast } from "@/components/ui/toast";
+import { quickPickLabel, splitLeftOut, type EmissionPick } from "./bulk-pick";
 import { runBulk, type BulkResult, type BulkTone } from "./bulk-run";
+import type { LeftOut } from "./left-out";
 import { money } from "./values";
 
 // ---------------------------------------------------------------------------
@@ -26,12 +31,17 @@ export interface BulkSelection {
   has: (id: string) => boolean;
   allowed: (id: string) => boolean;
   toggle: (id: string) => void;
+  /** Troca a marcação inteira (botão rápido; vazio = limpar). */
   set: (ids: string[]) => void;
 }
 
-/** Itens marcados da lista. O que deixou de poder entrar no lote (já emitido, já gerado, fora do filtro) sai sozinho. */
-export function useBulkSelection(candidateIds: string[]): BulkSelection {
+/**
+ * Itens marcados da lista. O que deixou de poder entrar no lote (já emitido, já gerado, fora do filtro) sai sozinho.
+ * `leftOut`: o que a pessoa desmarca depois do botão rápido fica de fora das próximas rodadas, até ela marcar de novo.
+ */
+export function useBulkSelection(candidateIds: string[], leftOut?: LeftOut): BulkSelection {
   const [marked, setMarked] = React.useState<ReadonlySet<string>>(new Set());
+  const [quick, setQuick] = React.useState<ReadonlySet<string>>(new Set());
   const allowed = new Set(candidateIds);
   const ids = candidateIds.filter((id) => marked.has(id));
   return {
@@ -41,10 +51,19 @@ export function useBulkSelection(candidateIds: string[]): BulkSelection {
     toggle: (id) => {
       if (!marked.has(id) && ids.length >= BULK_LIMIT) return void toast.warning(`No máximo ${BULK_LIMIT} por vez`);
       const next = new Set(ids);
-      if (!next.delete(id)) next.add(id);
+      if (next.delete(id)) {
+        if (quick.has(id)) leftOut?.add(id);
+      } else {
+        next.add(id);
+        leftOut?.remove([id]);
+      }
       setMarked(next);
     },
-    set: (next) => setMarked(new Set(next.slice(0, BULK_LIMIT))),
+    set: (next) => {
+      const round = new Set(next.slice(0, BULK_LIMIT));
+      setMarked(round);
+      setQuick(round);
+    },
   };
 }
 
@@ -59,48 +78,72 @@ export function BulkCheckbox({ selection, id, label }: { selection: BulkSelectio
   );
 }
 
-function BulkBar({ visible, selection, quickIds, quickLabel, hint, children }: { visible: boolean; selection: BulkSelection; quickIds: string[]; quickLabel: string; hint: string; children: React.ReactNode }) {
+interface BulkBarProps {
+  visible: boolean;
+  selection: BulkSelection;
+  quickIds: string[];
+  quickLabel: string;
+  /** A lista está recarregando depois de um lote: o botão rápido espera as linhas novas. */
+  refreshing: boolean;
+  /** Texto sem nada marcado. */
+  hint: React.ReactNode;
+  /** Texto com itens marcados (padrão: «N marcado(s)»). */
+  marked?: string;
+  children?: React.ReactNode;
+}
+
+function BulkBar({ visible, selection, quickIds, quickLabel, refreshing, hint, marked, children }: BulkBarProps) {
   const n = selection.ids.length;
   if (!visible) return null;
   return (
     <div className="flex flex-col gap-2 border-b border-border bg-surface-muted px-4 py-2.5 text-sm sm:flex-row sm:items-center sm:justify-between">
-      <span className={n > 0 ? "font-medium" : "text-muted"} aria-live="polite">
-        {n > 0 ? `${n} marcado(s)` : hint}
-      </span>
-      <span className="flex flex-wrap items-center gap-2">
+      <div className={cn("min-w-0", n > 0 ? "font-medium" : "text-muted")} aria-live="polite">
+        {n > 0 ? (marked ?? `${n} marcado(s)`) : hint}
+      </div>
+      <div className="flex shrink-0 flex-wrap items-center gap-2 empty:hidden max-sm:*:flex-1">
         {n > 0 ? (
           <Button variant="ghost" size="sm" className="h-11 md:h-8" onClick={() => selection.set([])}>
             Limpar
           </Button>
         ) : quickIds.length > 0 ? (
-          <Button variant="outline" size="sm" className="h-11 md:h-8" onClick={() => selection.set(quickIds)}>
+          <Button variant="outline" size="sm" className="h-11 md:h-8" onClick={() => selection.set(quickIds)} loading={refreshing}>
             {quickLabel}
           </Button>
         ) : null}
         {children}
-      </span>
+      </div>
     </div>
   );
+}
+
+/** Recarrega a lista no fim do lote, sem fechar a janela do resultado. */
+function useListRefresh() {
+  const router = useRouter();
+  const [refreshing, startTransition] = React.useTransition();
+  return { refreshing, refresh: () => startTransition(() => router.refresh()) };
 }
 
 // ---------------------------------------------------------------------------
 // Execução (uma por vez, com progresso e «Parar»)
 // ---------------------------------------------------------------------------
 
-function useBulkRunner() {
-  const router = useRouter();
+function useBulkRunner(onEnd: () => void) {
   const [results, setResults] = React.useState<BulkResult[]>([]);
   const [state, setState] = React.useState<"pronto" | "rodando" | "fim">("pronto");
   const [note, setNote] = React.useState<string | null>(null);
   const [stopping, setStopping] = React.useState(false);
   const stop = React.useRef(false);
 
-  // Fechar ou recarregar a página no meio deixa o resto do lote sem fazer: o navegador pergunta antes.
+  // Fechar ou recarregar a página no meio deixa o resto do lote sem fazer: o navegador pergunta antes, e a tela não apaga.
   React.useEffect(() => {
     if (state !== "rodando") return;
     const warn = (e: BeforeUnloadEvent) => e.preventDefault();
     window.addEventListener("beforeunload", warn);
-    return () => window.removeEventListener("beforeunload", warn);
+    const letSleep = keepScreenAwake();
+    return () => {
+      window.removeEventListener("beforeunload", warn);
+      letSleep();
+    };
   }, [state]);
 
   const start = async (ids: string[], one: (id: string) => Promise<Omit<BulkResult, "id">>) => {
@@ -109,7 +152,7 @@ function useBulkRunner() {
     const r = await runBulk(ids, one, { stopped: () => stop.current, onResult: (res) => setResults((prev) => [...prev, res]) });
     setNote(r.note);
     setState("fim");
-    router.refresh();
+    onEnd();
   };
   return {
     results,
@@ -260,9 +303,10 @@ function PreviewButton<T>({ ids, action, onPreview, children }: { ids: string[];
 
 export function BulkGenerationBar({ visible, selection, quickIds, quickLabel }: { visible: boolean; selection: BulkSelection; quickIds: string[]; quickLabel: string }) {
   const [preview, setPreview] = React.useState<BulkGenerationItem[] | null>(null);
+  const { refreshing, refresh } = useListRefresh();
   return (
     <>
-      <BulkBar visible={visible} selection={selection} quickIds={quickIds} quickLabel={quickLabel} hint={`${quickIds.length} contrato(s) assinado(s) sem cobrança`}>
+      <BulkBar visible={visible} selection={selection} quickIds={quickIds} quickLabel={quickLabel} refreshing={refreshing} hint={`${quickIds.length} contrato(s) assinado(s) sem cobrança`}>
         <PreviewButton ids={selection.ids} action={() => previewBulkGenerationAction({ contractIds: selection.ids })} onPreview={setPreview}>
           <Receipt /> Gerar cobranças
         </PreviewButton>
@@ -270,6 +314,7 @@ export function BulkGenerationBar({ visible, selection, quickIds, quickLabel }: 
       {preview ? (
         <BulkGenerationDialog
           items={preview}
+          onEnd={refresh}
           onClose={() => {
             setPreview(null);
             selection.set([]);
@@ -280,8 +325,8 @@ export function BulkGenerationBar({ visible, selection, quickIds, quickLabel }: 
   );
 }
 
-function BulkGenerationDialog({ items, onClose }: { items: BulkGenerationItem[]; onClose: () => void }) {
-  const runner = useBulkRunner();
+function BulkGenerationDialog({ items, onEnd, onClose }: { items: BulkGenerationItem[]; onEnd: () => void; onClose: () => void }) {
+  const runner = useBulkRunner(onEnd);
   const ready = items.filter((i) => !i.problem);
   const total = ready.every((i) => i.total !== undefined) ? ready.reduce((s, i) => s + (i.total ?? 0), 0) : undefined;
   const line = (i: BulkGenerationItem): Line => ({
@@ -319,18 +364,83 @@ function BulkGenerationDialog({ items, onClose }: { items: BulkGenerationItem[];
 // Emitir no banco (tela Cobranças)
 // ---------------------------------------------------------------------------
 
-export function BulkEmissionBar({ visible, selection, quickIds, quickLabel }: { visible: boolean; selection: BulkSelection; quickIds: string[]; quickLabel: string }) {
+/** Atalho da barra para as cobranças travadas: mesma tela e mesmos filtros, mudando só o «Boleto». */
+function BoletoFilterLink({ value, children }: { value: BoletoEmissionFilter; children: React.ReactNode }) {
+  const pathname = usePathname();
+  const params = new URLSearchParams(useSearchParams().toString());
+  if (params.get("boleto") === value) return <span>{children}</span>;
+  params.set("boleto", value);
+  return (
+    <Link href={`${pathname}?${params}`} scroll={false} className="inline-flex min-h-11 items-center font-medium text-warning-fg underline underline-offset-2 md:min-h-8">
+      {children}
+    </Link>
+  );
+}
+
+/**
+ * Barra de «Emitir no banco» da tela Cobranças. O botão rápido marca só as prontas, até o limite do lote: as de cadastro
+ * incompleto e as que o banco já recusou travariam cada rodada nos mesmos clientes, e por isso têm o próprio atalho. As
+ * que a pessoa desmarcou também não voltam sozinhas.
+ */
+export function BulkEmissionBar({ pick, selection, leftOut, leadDays }: { pick: EmissionPick; selection: BulkSelection; leftOut: LeftOut; leadDays: number }) {
   const [preview, setPreview] = React.useState<BulkEmissionPreview | null>(null);
+  const { refreshing, refresh } = useListRefresh();
+  const { selectable, refused, incompleteClients } = pick;
+  const { ids: ready, out } = splitLeftOut(pick.ready, leftOut.has);
+  const retry = splitLeftOut(refused.filter(selection.allowed), leftOut.has).ids;
+  const quick = ready.length > 0 ? { ids: ready, label: quickPickLabel("Marcar", "pronta", ready.length) } : { ids: retry, label: quickPickLabel("Tentar de novo", "recusada", retry.length) };
+  const marked = selection.ids.length;
+  const left = ready.filter((id) => !selection.has(id)).length;
+  const outNote = out.length > 0 ? `${formatNumber(out.length)} desmarcada${out.length === 1 ? " por você fica" : "s por você ficam"} de fora` : null;
   return (
     <>
-      <BulkBar visible={visible} selection={selection} quickIds={quickIds} quickLabel={quickLabel} hint="Marque as cobranças para emitir os boletos de uma vez">
-        <PreviewButton ids={selection.ids} action={() => previewBulkEmissionAction({ billingIds: selection.ids })} onPreview={setPreview}>
-          <Landmark /> Emitir no banco
-        </PreviewButton>
+      <BulkBar
+        visible={selectable.length > 0 || incompleteClients > 0}
+        selection={selection}
+        quickIds={quick.ids}
+        quickLabel={quick.label}
+        refreshing={refreshing}
+        marked={[`${marked} marcada${marked === 1 ? "" : "s"}`, left > 0 ? `${formatNumber(left)} pronta${left === 1 ? " fica" : "s ficam"} para a próxima rodada` : null, outNote].filter(Boolean).join(" · ")}
+        hint={
+          <div className="flex flex-col md:flex-row md:flex-wrap md:items-center md:gap-x-4">
+            {ready.length > 0 ? (
+              <span>
+                {formatNumber(ready.length)} pronta{ready.length === 1 ? "" : "s"} para emitir (vence{ready.length === 1 ? "" : "m"} em até {leadDays} dias)
+              </span>
+            ) : selectable.length > 0 && retry.length === 0 && !outNote ? (
+              <span>Marque as cobranças para emitir os boletos de uma vez</span>
+            ) : null}
+            {outNote ? (
+              <span className="flex flex-wrap items-center gap-x-1.5">
+                {outNote}
+                <button type="button" onClick={() => leftOut.remove(out)} className="inline-flex min-h-11 items-center font-medium text-foreground underline underline-offset-2 md:min-h-8">
+                  Incluir de novo
+                </button>
+              </span>
+            ) : null}
+            {refused.length > 0 ? (
+              <BoletoFilterLink value="recusado">
+                {formatNumber(refused.length)} recusada{refused.length === 1 ? "" : "s"} pelo banco
+              </BoletoFilterLink>
+            ) : null}
+            {incompleteClients > 0 ? (
+              <BoletoFilterLink value="falta_dado">
+                {formatNumber(incompleteClients)} cliente{incompleteClients === 1 ? "" : "s"} com cadastro incompleto
+              </BoletoFilterLink>
+            ) : null}
+          </div>
+        }
+      >
+        {selectable.length > 0 ? (
+          <PreviewButton ids={selection.ids} action={() => previewBulkEmissionAction({ billingIds: selection.ids })} onPreview={setPreview}>
+            <Landmark /> Emitir no banco
+          </PreviewButton>
+        ) : null}
       </BulkBar>
       {preview ? (
         <BulkEmissionDialog
           preview={preview}
+          onEnd={refresh}
           onClose={() => {
             setPreview(null);
             selection.set([]);
@@ -341,8 +451,8 @@ export function BulkEmissionBar({ visible, selection, quickIds, quickLabel }: { 
   );
 }
 
-function BulkEmissionDialog({ preview, onClose }: { preview: BulkEmissionPreview; onClose: () => void }) {
-  const runner = useBulkRunner();
+function BulkEmissionDialog({ preview, onEnd, onClose }: { preview: BulkEmissionPreview; onEnd: () => void; onClose: () => void }) {
+  const runner = useBulkRunner(onEnd);
   const [checked, setChecked] = React.useState(false);
   const ready = preview.items.filter((i) => !i.problem);
   const toCheck = ready.filter((i) => i.needsCheck);

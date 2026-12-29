@@ -13,6 +13,7 @@ import {
   barcodeCheckDigit,
   boletoDueFactor,
   boletoPayerFromClient,
+  boletoPayerMissingFields,
   boletoRegistrationIssues,
   boletoRequestFromBilling,
   boletoSeuNumero,
@@ -140,6 +141,12 @@ describe("Boleto de uma cobrança: pagador, seu número e pedido", () => {
     expect(boletoPayerFromClient({ legalName: "", tradeName: "", document: "11222333000181" })).toMatchObject({ ok: false, missing: expect.arrayContaining(["razão social"]) });
   });
 
+  it("os mesmos campos, pela chave do cadastro: a ficha do cliente abre neles", () => {
+    expect(boletoPayerMissingFields(CLIENT)).toEqual([]);
+    expect(boletoPayerMissingFields({ ...CLIENT, address: { ...CLIENT.address, street: " " } })).toEqual(["street"]);
+    expect(boletoPayerMissingFields({ legalName: "Cliente X", document: "123" })).toEqual(["document", "street", "district", "city", "state", "zip"]);
+  });
+
   it("seu número: contrato + tipo (Mensalidade, Adesão, Hardware, Serviço) e parcela, no máximo 25 caracteres", () => {
     expect(boletoSeuNumero("CT-2026-0001", { type: "mensalidade", installment: 3 })).toBe("CT-2026-0001-M3");
     expect(boletoSeuNumero("CT-2026-0001", { type: "setup", installment: 1 })).toBe("CT-2026-0001-A1");
@@ -215,6 +222,12 @@ describe("Boleto de uma cobrança: pagador, seu número e pedido", () => {
     expect(problems({ billing: { ...billing, dueDate: "2029-12-10" } })).toEqual(["O vencimento (10/12/2029) passa de 3 anos, o limite do boleto com QR Code"]);
     expect(problems({ settings: { ...SETTINGS, beneficiaryDocument: "11222333000182" } })).toEqual(["O CNPJ do beneficiário nos dados do contrato de cobrança é inválido"]);
     expect(problems({ client: { ...CLIENT, address: { ...CLIENT.address, district: "", zip: "" } } })).toEqual(["Cadastro do cliente incompleto para o boleto: falta bairro, CEP com 8 dígitos"]);
+  });
+
+  it("separa o que se corrige na cobrança do que falta no cadastro do cliente (a lista de cobranças leva ao lugar certo)", () => {
+    const r = build({ billing: { ...BILLING, dueDate: "2026-12-09" }, client: { ...CLIENT, address: { ...CLIENT.address, street: "" } } });
+    expect(r).toMatchObject({ ok: false, check: { billing: [expect.stringContaining("precisa ser depois de hoje")], clientMissing: ["logradouro"] } });
+    expect(!r.ok && r.problems).toEqual([expect.stringContaining("precisa ser depois de hoje"), "Cadastro do cliente incompleto para o boleto: falta logradouro"]);
   });
 });
 

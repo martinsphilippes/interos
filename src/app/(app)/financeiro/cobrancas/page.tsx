@@ -5,7 +5,7 @@ import { requireScreen } from "@/server/auth/session";
 import { resolveDataScope } from "@/server/auth/scope";
 import { runDueSweeps } from "@/server/automations/lazy";
 import { listBillings, parseBillingFilters } from "@/server/finance/queries";
-import { BILLING_STATUSES, BILLING_TYPES, BOLETO_FILTER_LABELS, BOLETO_FILTERS } from "@/server/finance/schemas";
+import { BILLING_STATUSES, BILLING_TYPES, BOLETO_EMISSION_FILTERS, BOLETO_FILTER_LABELS, BOLETO_FILTERS } from "@/server/finance/schemas";
 import { getEmissionLeadDays } from "@/server/finance/bank-emission";
 import { financeCapabilities } from "@/server/finance/access";
 import { stripBoleto } from "@/server/finance/redact";
@@ -46,7 +46,9 @@ export default async function BillingsPage({ searchParams }: { searchParams: Sea
   // Emissão de boletos no banco: depois da resposta (não atrasa a tela), só quando vencida pela frequência (1 h).
   after(() => runDueSweeps(["emissao_boletos"]));
   const filters = parseBillingFilters(await searchParams);
-  const result = await listBillings(filters, { scope: await resolveDataScope(user, "financeiro.cobrancas"), hideValues: hidden });
+  // O que falta para o banco aceitar cada boleto: só com o banco conectado e para quem emite.
+  const bankChecks = caps.billings.bankEmit && caps.billings.boletoView;
+  const result = await listBillings(filters, { scope: await resolveDataScope(user, "financeiro.cobrancas"), hideValues: hidden, bankChecks });
   const { totals, facets } = result;
   const rows = caps.billings.boletoView ? result.rows : result.rows.map(stripBoleto);
 
@@ -67,7 +69,7 @@ export default async function BillingsPage({ searchParams }: { searchParams: Sea
           fields={[
             { param: "status", label: "Status", allLabel: "Todos os status", options: BILLING_STATUSES.map((s) => ({ value: s, label: BILLING_STATUS_LABELS[s] })) },
             { param: "tipo", label: "Tipo", allLabel: "Todos os tipos", options: BILLING_TYPES.map((t) => ({ value: t, label: BILLING_TYPE_LABELS[t] })) },
-            ...(caps.billings.boletoView ? [{ param: "boleto", label: "Boleto", allLabel: "Boleto: todos", options: BOLETO_FILTERS.map((b) => ({ value: b, label: BOLETO_FILTER_LABELS[b] })) }] : []),
+            ...(caps.billings.boletoView ? [{ param: "boleto", label: "Boleto", allLabel: "Boleto: todos", options: [...BOLETO_FILTERS, ...(bankChecks ? BOLETO_EMISSION_FILTERS : [])].map((b) => ({ value: b, label: BOLETO_FILTER_LABELS[b] })) }] : []),
             { param: "competencia", label: "Competência", allLabel: "Todas as competências", options: facets.competences },
             { param: "cliente", label: "Cliente", allLabel: "Todos os clientes", options: facets.clients },
           ]}

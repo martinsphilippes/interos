@@ -1048,9 +1048,17 @@ export interface Contract extends BaseEntity {
   billingDay: number;
   firstDueDate?: string;
   recurrence: "mensal" | "anual" | "unico";
+  /** Prazo em meses; 0 = sem prazo final (vale até ser cancelado: sem `endDate`, sem renovação, cobrança mês a mês). */
   termMonths: number;
   startDate?: string;
   endDate?: string;
+  /**
+   * "anterior": assinado fora do INTEROS e trazido do sistema antigo já liberado — sem signatários nem documento gerado
+   * aqui (as telas não mostram o documento do modelo, que não é o assinado). Ausente = nasceu no INTEROS.
+   */
+  origin?: "anterior";
+  /** Números do contrato no sistema antigo (só no `origin` "anterior"; mais de um quando foram juntados). */
+  legacyContractIds?: string[];
   signers: ContractSignerEntry[];
   signatureProvider?: string;
   signatureEnvelopeId?: string;

@@ -5,7 +5,7 @@ import "server-only";
  * actions do botão individual (`generateBillingsAction`, `emitBillingAtBankAction`), que revalidam tudo: a prévia pode
  * envelhecer sem risco de boleto em dobro.
  */
-import { emissionBlocker, emissionDateKey, manualEmissionNeedsCheck } from "@/domain/billing-emission";
+import { chargeCheckProblems, emissionBlocker, emissionDateKey, manualEmissionNeedsCheck } from "@/domain/billing-emission";
 import { COLLECTIONS, type Billing, type Client, type Contract, type CurrentUser } from "@/domain/types";
 import { dateKey } from "@/lib/format";
 import { PermissionError } from "@/server/auth/error-classes";
@@ -105,8 +105,8 @@ export async function previewBulkEmission(user: CurrentUser, billingIds: string[
     return client && contract ? [{ billing, client, contractNumber: contract.number }] : [];
   });
   const provider = getBillingProvider();
-  const problems = !notReady && provider.chargeProblems ? await provider.chargeProblems(checkable, now) : [];
-  const problemsOf = new Map(checkable.map((c, i) => [c.billing.id, problems[i] ?? []]));
+  const checks = !notReady && provider.chargeProblems ? await provider.chargeProblems(checkable, now) : [];
+  const problemsOf = new Map(checks.map((check, i) => [checkable[i].billing.id, chargeCheckProblems(check)]));
   const leadDays = await getEmissionLeadDays();
   const today = dateKey(now);
 

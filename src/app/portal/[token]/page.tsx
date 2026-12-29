@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { CalendarClock, Download, ExternalLink, FileSignature, FileText, LinkIcon, MessageCircle, Receipt, ShieldCheck } from "lucide-react";
 import { loadPortalForToken, type PortalPageData } from "@/server/portal/service";
 import type { PortalBillingView, PortalContractView } from "@/server/portal/content";
+import { validityLabel } from "@/domain/contract-term";
 import { PORTAL_INVALID_MESSAGE, portalBoletoPath } from "@/domain/portal";
 import { formatCompetence, formatCurrency, formatDate, formatDateKey } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -185,7 +186,7 @@ function ContractBlock({ contract: c, companyName }: { contract: PortalContractV
         rows="client"
         showDocumentLink={false}
         title={`Contrato ${c.number}`}
-        description={`Versão ${c.version}${c.startDate ? ` · vigência ${formatDate(c.startDate)} a ${formatDate(c.endDate)}` : ""}`}
+        description={`Versão ${c.version}${c.startDate ? ` · vigência ${validityLabel(c.startDate, c.endDate)}` : ""}`}
       />
       {c.document ? (
         <details className="group rounded-xl border border-border bg-surface" data-testid="portal-contract-document">
@@ -218,7 +219,7 @@ function ContractBlock({ contract: c, companyName }: { contract: PortalContractV
           <Badge variant={CONTRACT_STATUS_VARIANT[c.status]} size="sm" className="mr-2">
             {CONTRACT_STATUS_LABELS[c.status]}
           </Badge>
-          O documento assinado aparece aqui assim que todas as assinaturas forem concluídas.
+          {c.summary.prior ? "Contrato assinado antes deste portal. Para receber uma cópia, fale com o Financeiro da Intercert." : "O documento assinado aparece aqui assim que todas as assinaturas forem concluídas."}
         </p>
       )}
     </article>

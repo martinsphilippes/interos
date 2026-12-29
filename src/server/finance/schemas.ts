@@ -414,10 +414,19 @@ export type SendBillingMessageInput = z.input<typeof sendBillingMessageSchema>;
 
 export const reversePaymentSchema = z.object({ billingId: id("Cobrança"), reason: z.string().trim().min(5, "Descreva o motivo do estorno (mín. 5 caracteres)").max(500, "Motivo muito longo") });
 
-/** Filtro "Boleto" das listas de cobranças. */
+/** Situação do boleto da cobrança (badge e filtro "Boleto"). */
 export const BOLETO_FILTERS = ["sem_boleto", "emitido", "pago"] as const;
 export type BoletoFilter = (typeof BOLETO_FILTERS)[number];
-export const BOLETO_FILTER_LABELS: Record<BoletoFilter, string> = { sem_boleto: "Sem boleto", emitido: "Boleto emitido", pago: "Boleto pago" };
+/** O que trava a emissão no banco: opções do filtro "Boleto" só com o banco conectado e para quem emite. */
+export const BOLETO_EMISSION_FILTERS = ["falta_dado", "recusado"] as const;
+export type BoletoEmissionFilter = (typeof BOLETO_EMISSION_FILTERS)[number];
+export const BOLETO_FILTER_LABELS: Record<BoletoFilter | BoletoEmissionFilter, string> = {
+  sem_boleto: "Sem boleto",
+  emitido: "Boleto emitido",
+  pago: "Boleto pago",
+  falta_dado: "Falta dado do cliente",
+  recusado: "Recusado pelo banco",
+};
 
 /** Situação do boleto de uma cobrança para badge/filtro: sem boleto · emitido · pago. */
 export function boletoState(b: Pick<Billing, "status" | "boleto" | "pix" | "paymentUrl" | "externalId">): BoletoFilter {

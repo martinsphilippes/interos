@@ -4,6 +4,7 @@
  */
 import type { Client360, UserSummary } from "@/server/clients/queries";
 import type { Client, ClientProduct, Contract } from "@/domain/types";
+import { termLabel } from "@/domain/contract-term";
 import { dateKey } from "@/lib/format";
 import { buildContractSummary, redactContractSummary, type ContractSummaryData } from "@/components/finance/contract-summary";
 import { CONTRACT_STATUS_LABELS } from "./labels";
@@ -201,7 +202,7 @@ export function buildUpcoming(data: Client360, now: Date = new Date()): Upcoming
   }
   for (const c of data.contracts) {
     if (!c.endDate || c.status === "cancelado" || renewalContracts.has(c.id) || dateKey(c.endDate) < today) continue;
-    out.push({ id: `contrato:${c.id}`, kind: "contrato", title: `Fim de vigência · ${c.number}`, detail: `${c.termMonths} meses`, date: c.endDate, amount: c.monthlyTotal, href: `/financeiro/contratos/${c.id}` });
+    out.push({ id: `contrato:${c.id}`, kind: "contrato", title: `Fim de vigência · ${c.number}`, detail: termLabel(c.termMonths), date: c.endDate, amount: c.monthlyTotal, href: `/financeiro/contratos/${c.id}` });
   }
   return out.sort((a, b) => dateKey(a.date).localeCompare(dateKey(b.date)));
 }

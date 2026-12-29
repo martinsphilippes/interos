@@ -18,6 +18,7 @@ import { cn } from "@/lib/utils";
 import { contractDocumentPath, contractEmailHref } from "./contract-links";
 import { ContractSummaryCard } from "./contract-summary-card";
 import { ManualSignatureButton } from "./manual-signature-dialog";
+import { PriorContractNote } from "./prior-contract-note";
 import { useFinanceAction } from "./use-finance-action";
 import { useFinanceAccess } from "./finance-access";
 import { money, RESTRICTED_HINT } from "./values";
@@ -51,6 +52,8 @@ export function ContractSidePanel({ panel, integrations }: { panel: ContractPane
   const allSigned = panel.documentGenerated && total > 0 && signed === total;
   const signatureManual = integrations.assinatura !== "conectado" || panel.signatureProvider === "manual";
   const closed = panel.status === "liberado" || panel.status === "cancelado";
+  // O documento daqui é o do modelo do INTEROS: no contrato anterior ele não é o que o cliente assinou.
+  const showDocument = access.contracts.documentsView && !panel.prior;
   const mailHref = contractEmailHref({
     number: panel.number,
     version: panel.version,
@@ -105,7 +108,8 @@ export function ContractSidePanel({ panel, integrations }: { panel: ContractPane
             </p>
           ) : null}
 
-          {access.contracts.signatureView ? (
+          {panel.prior ? <PriorContractNote clientId={panel.clientId} legacyNumbers={panel.prior.legacyNumbers} className="px-3" /> : null}
+          {access.contracts.signatureView && !panel.prior ? (
             <div className="flex flex-col gap-2">
               <div className="flex items-center justify-between gap-2 text-sm">
                 <span className="font-medium">{signatureManual ? "Assinatura" : "Assinatura digital"}</span>
@@ -150,8 +154,8 @@ export function ContractSidePanel({ panel, integrations }: { panel: ContractPane
             </p>
           ) : null}
 
-          <div className="grid grid-cols-2 gap-2">
-            {access.contracts.documentsView ? (
+          <div className={cn("grid gap-2", showDocument && "grid-cols-2")}>
+            {showDocument ? (
               <Button asChild variant="outline" className="h-11 md:h-9">
                 <Link href={contractDocumentPath(panel.id)}>
                   <FileText /> Ver contrato
@@ -186,7 +190,7 @@ export function ContractSidePanel({ panel, integrations }: { panel: ContractPane
             </p>
           ) : null}
           <Link href={`/financeiro/contratos/${panel.id}`} className="inline-flex items-center gap-1 self-end text-sm font-medium text-brand-fg hover:underline">
-            Cobranças, itens e liberação <ChevronRight className="size-4" />
+            Cobranças, itens e {panel.prior ? "aditivos" : "liberação"} <ChevronRight className="size-4" />
           </Link>
         </CardContent>
       </Card>

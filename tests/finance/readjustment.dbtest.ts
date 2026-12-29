@@ -564,13 +564,14 @@ describe("revisão 3: ordem das datas-base, regra incluída depois", () => {
 
   it("tarefa de data-base coberta por aditivo em andamento fica; a de outra data-base (aditivo sem reajuste aberto) é cancelada", async () => {
     // Renovação na data-base aguardando assinatura: a data-base dela ainda não foi decidida de fato.
+    const signers: Contract["signers"] = [{ name: "Maria Cliente", email: "maria@acme-teste.com.br", role: "Contratante", status: "assinado" }];
     const { start: s0, anniversary: end } = baseFrom(20);
-    const c = await contract("z", { termMonths: 12, startDate: iso(s0), endDate: iso(end), readjustment: { type: "percentual", percent: 5 } });
+    const c = await contract("z", { signers, termMonths: 12, startDate: iso(s0), endDate: iso(end), readjustment: { type: "percentual", percent: 5 } });
     await createAmendment({ contractId: c.id, effectiveFrom: end, reason: "Renovação com assinatura", requiresSignature: true, renewal: { months: 12 } }, ACTOR, { source: "renovacao_cs" });
     const held = await createTaskInternal({ title: `Reajuste não aplicado: ACME ${RUN} (data-base ${end.split("-").reverse().join("/")})`, clientId: CLIENT_ID, departmentId: "financeiro", priority: "alta", processType: "contract", processId: c.id, origin: "automacao" }, ACTOR);
     // Aditivo de condições aberto (sem reajuste) não segura a tarefa de uma data-base que ficou para trás.
     const { start: s1 } = baseFrom(-3);
-    const d = await contract("z2", { startDate: iso(s1), endDate: iso(addMonthsClamped(s1, 36)), readjustment: { type: "percentual", percent: 5 } });
+    const d = await contract("z2", { signers, startDate: iso(s1), endDate: iso(addMonthsClamped(s1, 36)), readjustment: { type: "percentual", percent: 5 } });
     await createAmendment({ contractId: d.id, effectiveFrom: TODAY, reason: "Muda o vencimento", requiresSignature: true, conditions: { billingDay: 20 } }, ACTOR);
     const stale = await createTaskInternal({ title: `Reajuste não aplicado: ACME ${RUN} (data-base 10/01/2020)`, clientId: CLIENT_ID, departmentId: "financeiro", priority: "alta", processType: "contract", processId: d.id, origin: "automacao" }, ACTOR);
     await runContractReadjustments(NOW);

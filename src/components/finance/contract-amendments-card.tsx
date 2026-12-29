@@ -22,6 +22,7 @@ import { ReasonDialog } from "@/components/commissions/commission-ui";
 import { ContractItemsEditor, fromEdit, toEdit, type EditRow } from "./contract-items-card";
 import { ConditionsFields, conditionsFormFromContract, conditionsPayload, type ConditionsContract, type ConditionsForm } from "./contract-conditions-card";
 import type { ReadjustmentIndexOption } from "@/domain/readjustment";
+import { hasNoFixedTerm } from "@/domain/contract-term";
 import { ManualSignatureButton } from "./manual-signature-dialog";
 import { NO_FINANCE_CAPABILITIES } from "./access-model";
 import { useFinanceAccess } from "./finance-access";
@@ -77,7 +78,11 @@ export function ContractAmendmentsCard({ contract, amendments, products, closed,
             <FileDiff className="size-4 text-muted" /> Aditivos
           </CardTitle>
           <CardDescription>
-            {amendable ? "Alterações de itens, condições, reajuste e renovação depois da assinatura entram por aditivo no mesmo contrato: antes/depois, assinatura do cliente (quando exigida), comissões e cobranças futuras recalculadas." : "Antes da assinatura, itens e condições são alterados diretamente no contrato."}
+            {!amendable
+              ? "Antes da assinatura, itens e condições são alterados diretamente no contrato."
+              : contract.signers.length === 0
+                ? "Mudança de preço, itens ou condições entra por aditivo: o INTEROS guarda o antes e o depois e refaz as cobranças em aberto. Vale sem assinatura aqui, porque o contrato não tem signatários no INTEROS."
+                : "Alterações de itens, condições, reajuste e renovação depois da assinatura entram por aditivo no mesmo contrato: antes/depois, assinatura do cliente (quando exigida), comissões e cobranças futuras recalculadas."}
           </CardDescription>
         </div>
         {can.amendmentCreate && amendable ? (
@@ -88,7 +93,7 @@ export function ContractAmendmentsCard({ contract, amendments, products, closed,
       </CardHeader>
       <CardContent className="pt-0">
         {amendments.length === 0 ? (
-          <EmptyState size="sm" icon={<FileDiff />} title="Nenhum aditivo" description={amendable ? "Crie um aditivo para alterar itens, condições ou renovar o contrato." : "Aditivos aparecem depois da assinatura do contrato."} />
+          <EmptyState size="sm" icon={<FileDiff />} title="Nenhum aditivo" description={amendable ? `Crie um aditivo para ${hasNoFixedTerm(contract) ? "mudar preço, itens ou condições" : "alterar itens, condições ou renovar o contrato"}.` : "Aditivos aparecem depois da assinatura do contrato."} />
         ) : (
           <ul className="flex flex-col divide-y divide-border">
             {amendments.map((a) => {
@@ -208,7 +213,9 @@ function CreateAmendmentDialog({ contract, products, indices, onClose }: { contr
   const [form, setForm] = React.useState<ConditionsForm>(() => conditionsFormFromContract(contract));
   const [effectiveFrom, setEffectiveFrom] = React.useState(() => dateKey(new Date()));
   const [reason, setReason] = React.useState("");
-  const [requiresSignature, setRequiresSignature] = React.useState(true);
+  // Sem signatários no contrato não há quem assine o termo (contrato anterior ao INTEROS): aplica direto.
+  const hasSigners = contract.signers.length > 0;
+  const [requiresSignature, setRequiresSignature] = React.useState(hasSigners);
   const items: ProposalItem[] = rows.map(fromEdit);
   const withItems = scope === "itens" || scope === "ambos";
   const withConditions = scope === "condicoes" || scope === "ambos";
@@ -261,14 +268,14 @@ function CreateAmendmentDialog({ contract, products, indices, onClose }: { contr
           {withConditions ? (
             <section>
               <h4 className="mb-2 text-sm font-semibold">Condições depois do aditivo</h4>
-              <ConditionsFields id={`${id}-c`} form={form} onChange={setForm} hasPaymentMethod={Boolean(contract.paymentMethod)} indices={indices} currentIndex={contract.readjustment?.index} />
+              <ConditionsFields id={`${id}-c`} form={form} onChange={setForm} hasPaymentMethod={Boolean(contract.paymentMethod)} noFixedTerm={hasNoFixedTerm(contract)} indices={indices} currentIndex={contract.readjustment?.index} />
             </section>
           ) : null}
           <div className="grid gap-4 sm:grid-cols-2">
             <FormField label="Vigência do aditivo" htmlFor={`${id}-ef`} required hint="Mensalidades em aberto a partir desta competência são refeitas com os novos valores">
               <DateInput id={`${id}-ef`} value={effectiveFrom} onChange={(e) => setEffectiveFrom(e.target.value)} className="h-11 md:h-9" />
             </FormField>
-            <Switch label="Exige assinatura do cliente" description={requiresSignature ? "Termo aditivo gerado para assinatura; aplicado depois que todos assinarem." : "Só para ajuste interno: o Financeiro aplica direto."} checked={requiresSignature} onCheckedChange={setRequiresSignature} className="w-full rounded-lg border border-border px-3 py-2" />
+            <Switch label="Exige assinatura do cliente" description={!hasSigners ? "O contrato não tem signatários no INTEROS: o aditivo vale assim que o Financeiro aplicar. Se o cliente assinou um termo, anexe em Documentos." : requiresSignature ? "Termo aditivo gerado para assinatura; aplicado depois que todos assinarem." : "Só para ajuste interno: o Financeiro aplica direto."} checked={requiresSignature} onCheckedChange={setRequiresSignature} disabled={!hasSigners} className="w-full rounded-lg border border-border px-3 py-2" />
           </div>
           <FormField label="Motivo" htmlFor={`${id}-r`} required hint="Mínimo de 5 caracteres; entra no termo e na auditoria">
             <Textarea id={`${id}-r`} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Ex.: inclusão do módulo de TEF a pedido do cliente" />

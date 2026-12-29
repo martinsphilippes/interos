@@ -236,6 +236,15 @@ describe("conteúdo do portal (sem campos internos)", () => {
     expect(isContractVisibleInPortal({ status: "liberado", endDate: "2026-09-30T12:00:00.000Z" }, TODAY)).toBe(false);
   });
 
+  it("contrato anterior ao INTEROS: vigente, sem documento, marcado para a tela explicar a cópia", () => {
+    const prior = contract("ctr_0006", { status: "liberado", signatureEnvelopeId: undefined, signers: [], termMonths: 0, endDate: undefined, origin: "anterior", legacyContractIds: ["44"], commercialNotes: "nº 44 no sistema antigo" });
+    const view = buildPortalContent({ client, contracts: [prior], billings: [], amendments: [], today: TODAY });
+    expect(view.contracts).toHaveLength(1);
+    expect(view.contracts[0]).toMatchObject({ number: "CT-2026-0006", signed: false, document: null, summary: { prior: true, termMonths: 0 } });
+    expect(view.contracts[0].endDate).toBeUndefined();
+    expect(JSON.stringify(view)).not.toContain("sistema antigo");
+  });
+
   it("nenhum campo interno: vendedor, venda, comissão/observações, responsável, pendência, ids, e-mails de usuários, evidências", () => {
     for (const leak of ["user_seller", "VEN-2026-0007", "Comissão negociada", "Cliente difícil", "user_karem", "Pendência interna", "opp_secreta", "prod_interno", "cta_x_1", "env_interno_123", "hercules@intercert.com.br", "ana@aurora.com", "evidencia", "doc_1", "ctr_000", "bill_", "client_a", "ext_provedor_1", "NN-INTERNO", "doc_interno", "doc_comprovante", "duplicada", "margem baixa", "cta_ctr_0001_1"]) {
       expect(json, leak).not.toContain(leak);

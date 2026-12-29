@@ -150,6 +150,7 @@ export function clientSafeSummary(summary: ContractSummaryData): ContractSummary
     overdueCount: summary.overdueCount,
     startDate: summary.startDate,
     endDate: summary.endDate,
+    prior: summary.prior,
   };
 }
 

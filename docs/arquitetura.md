@@ -358,7 +358,16 @@ export async function createTask(input: unknown): Promise<ActionResult<{ id: str
   mensalidades pagas antes do item existir. Documento: `?versao=N` (snapshot histórico, faixa "somente leitura"),
   `?aditivo=<id>` (termo com condições anteriores × novas, assinaturas e hash); seção "Aditivos aplicados" no
   contrato consolidado. Eventos `contract.amendment_created|sent|signed|applied|cancelled`. `createManualContract`
-  não é mais o caminho para alterar contrato vigente.
+  não é mais o caminho para alterar contrato vigente. A mensalidade que esperava alguém emitir o boleto
+  (`aguardando_emissao_manual`) é recriada ainda à espera, mesmo com o banco conectado: o boleto dela pode já existir.
+- **Contrato sem prazo final e contrato anterior ao INTEROS (29/12/2026, `src/domain/contract-term.ts`)**: `termMonths` 0
+  = vale até ser cancelado (sem `endDate` nem renovação, mensalidades no horizonte rolante). As telas dizem «Sem prazo
+  final», «desde <data>» e renovação «não se aplica»; o valor do 1º ano conta 12 meses. No aditivo de condições o prazo
+  fica travado: trocar 0 por N meses deixaria o contrato sem fim de vigência nem renovação.
+  `origin: "anterior"` = assinado fora do INTEROS e trazido já liberado, sem signatários (`legacyContractIds` = números
+  no sistema antigo). Uma nota ocupa o lugar das etapas, da assinatura e da liberação; o documento do modelo não é
+  mostrado nem baixado (não é o que o cliente assinou), nem no portal. Preço, itens e condições mudam por **aditivo sem
+  assinatura**: sem signatários esse é o padrão, e `requiresSignature: true` é recusado ao criar.
 - **Cobrança recorrente (D24b)**: `extendBillingPlan`/`generateNextBillings(contractId, actor, { months?, horizonMonths? })`
   idempotentes por id determinístico (`createBillingWithDeterministicId`); contrato de prazo fixo completa
   `termInstallments`; contrato com `autoRenew` ou sem prazo tem horizonte rolante (setting

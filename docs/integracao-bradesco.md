@@ -438,15 +438,33 @@ operação.
   para o que acumulou.
   - **Contratos › «Gerar cobranças»**: marca os contratos assinados por todos e ainda sem cobrança; a janela mostra
     quantas cobranças e o total de cada um antes de gerar.
-  - **Cobranças › «Emitir no banco»** (só com o Bradesco ligado): marca as cobranças que esperam boleto — o atalho marca
-    só as que vencem na janela de emissão. Antes de enviar, a janela mostra a quantidade, o total, as que ficam de fora
-    e por quê (cadastro do cliente incompleto, vencimento, boleto já existente) e avisa das que a rotina já emitiria
-    depois. As que estavam para emissão manual exigem confirmar que não há boleto no Net Empresa.
+  - **Cobranças › «Emitir no banco»** (só com o Bradesco ligado): marca as cobranças que esperam boleto. Antes de enviar,
+    a janela mostra a quantidade, o total, as que ficam de fora e por quê (cadastro do cliente incompleto, vencimento,
+    boleto já existente) e avisa das que a rotina já emitiria depois. As que estavam para emissão manual exigem
+    confirmar que não há boleto no Net Empresa.
+  - **Prontas e travadas (29/12/2026)**: a lista faz a mesma conferência da prévia, para quem emite boletos, e o atalho
+    marca só as **prontas**: cadastro completo, vencimento na janela de emissão e sem recusa anterior do banco
+    («Marcar 100 prontas (de 497)»). Depois de cada rodada a lista recarrega e o mesmo toque marca as próximas. Antes,
+    ele marcava as primeiras da lista e cada rodada voltava aos mesmos clientes de cadastro incompleto. O que travou
+    aparece na barra, com atalho para a lista filtrada (filtro «Boleto»):
+    - «Falta dado do cliente»: não pode ser marcada; a linha diz o que falta («Falta: logradouro»), só o nome dos
+      campos. O toque abre a ficha do cliente já neles (`/clientes/<id>?editar=boleto`, para quem edita clientes), e
+      salvar volta à lista;
+    - «Recusado pelo banco»: pode ser marcada à mão, mas fica fora do atalho enquanto houver prontas; sem elas, o botão
+      vira «Tentar de novo».
+    No mesmo vencimento, a ordem é pelo nome do cliente.
+  - **Quem fica de fora (29/12/2026)**: desmarcar uma cobrança que o atalho marcou a tira também das próximas rodadas,
+    até fechar a aba ou tocar em «Incluir de novo» (a barra diz quantas estão de fora e a linha, «Fora das rodadas»).
+    Serve para o cliente que não deve receber boleto agora (CNPJ baixado, conversa em andamento). Não é uma trava: a
+    cobrança pode ser marcada à mão e a rotina automática não olha essa lista.
+  - Durante o lote, a tela pede ao aparelho para não apagar (`src/lib/keep-awake.ts`): no iPad e no celular, tela
+    apagada pausa a página e derruba o lote no meio.
   - A tela executa **uma por vez**, pelas mesmas actions do botão individual (mesmas travas contra boleto em dobro), e
     mostra o resultado de cada uma. O lote para sozinho numa emissão em dúvida, na queda da conexão ou depois de 3
     recusas seguidas; «Parar» termina a que está em andamento. Até 100 por lote. Nada é enviado ao cliente.
-  - Código: `src/server/finance/bulk.ts` (prévia, só leitura), `BillingProvider.chargeProblems`,
-    `src/components/finance/bulk-actions.tsx` e `bulk-run.ts`.
+  - Código: `src/server/finance/bulk.ts` (prévia, só leitura), `BillingProvider.chargeProblems` (uma chamada para a lista
+    toda, sem falar com o banco), `listBillings` com `bankChecks`, `src/components/finance/bulk-pick.ts` (quem entra),
+    `left-out.ts` (quem ficou de fora nesta aba), `bulk-actions.tsx` e `bulk-run.ts`; os campos que faltam vêm de `boletoPayerMissingFields`.
 - Boleto sem QR Code (o banco não devolveu o Pix copia e cola: chave Pix não vinculada ao contrato): vale pelo código
   de barras, com aviso ao Financeiro.
 - **Cancelar um boleto que o cliente já pagou (2b-2b e 2b-2c-2c)**: o banco recusa a baixa; o INTEROS consulta o
