@@ -133,6 +133,8 @@ export interface PartnerOffice extends BaseEntity {
   driveQuotaGb?: number;
   /** Assistente de IA: perguntas por mês (padrão ASSISTANT_MONTHLY_QUESTIONS). */
   assistantQuestions?: number;
+  /** XMLInter: notas guardadas (padrão XML_NOTES_DEFAULT). */
+  xmlNotes?: number;
   /** Fornecedor em Contas a Pagar (credor dos títulos de comissão do escritório, D4); criado na primeira comissão elegível. */
   supplierId?: string;
   updatedBy?: string;

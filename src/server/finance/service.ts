@@ -74,6 +74,7 @@ import { billingProviderConnected, getBillingProvider } from "@/server/integrati
 import { initialChargeStatus, notifyFinance } from "./bank-emission";
 import { claimIsFresh, EMISSION_IN_PROGRESS } from "@/domain/billing-emission";
 import { telHref, whatsappHref } from "@/components/clients/contact-links";
+import { markBoletoSent } from "./boleto-send";
 import { billingEmailSubject, billingLabel, billingTemplateValues, boletoLines, boletoLinkLine, defaultBillingMessage, generatedBoletoRef, hasBoletoData, loadBillingMessageContext } from "./billing-message";
 import { fillTemplate, placeholderCount, templateParams } from "@/domain/message-variables";
 import { fillBoletoLink, fillPortalLink, portalBoletoUrl, templateUsesBoletoLink, templateUsesPortalLink } from "@/domain/portal";
@@ -2027,7 +2028,7 @@ export const paidAtProviderRefusal = (detail: string) => `A cobrança não foi c
  * operação (`key`), com o que conferir.
  */
 export async function recordKeptPaidBilling(billing: Billing, contract: Contract, input: { why: string; detail: string; decide: string; key: string }, actor: UserRef): Promise<void> {
-  const message = `${input.why}, mas o banco diz que ${input.detail}. A cobrança não foi cancelada: a baixa sai pela conciliação diária ou por «Conferir pagamento no banco». ${input.decide}`;
+  const message = `${input.why}, mas o banco diz que ${input.detail}. A cobrança não foi cancelada: a baixa sai pela conciliação automática ou por «Conferir pagamento no banco». ${input.decide}`;
   const where = `${billingLabel(billing)} · ${contract.number}`;
   await emitEvent({
     type: "note.added",
@@ -2287,6 +2288,12 @@ export async function sendBillingMessage(
       department: "financeiro",
       payload: { billingId: billing.id, contractId: contract.id, to, channel, communicationId: sent.communication.id, manual, delivered, delivery: sent.delivery, includeBoleto, secondCopy: Boolean(input.secondCopy), optedOut: sent.optedOut, templateKey: options.templateKey ?? "cobranca", marco: options.originLabel ?? null, ...(portal ? { portalLinkId: portal.linkId } : {}), ...(attached ? { attachments: [attached] } : {}) },
     });
+  }
+  // O boleto foi mesmo na mensagem do WhatsApp (link do PDF ou linha digitável): o envio em lote não manda de novo.
+  const whatsapp = results.find((r) => r.channel === "whatsapp" && r.created && (r.delivered || r.manual));
+  const whatsappText = template?.text ?? body;
+  if (whatsapp && boletoRef && [boletoUrl, billing.boleto?.linhaDigitavel].some((part) => part && whatsappText.includes(part))) {
+    await markBoletoSent(billing, { via: whatsapp.manual ? "aparelho" : "meta", to: whatsapp.to, communicationId: whatsapp.communicationId, actor });
   }
   if (portal) {
     const reached = results.filter((r) => r.created && (r.delivery === "enviada" || r.delivery === "manual"));
@@ -2731,8 +2738,12 @@ export async function onContractSigned(event: DomainEvent): Promise<void> {
   }
 }
 
-/** payment.overdue → avisa o financeiro (responsável e gestor) e o vendedor do cliente. */
+/**
+ * payment.overdue → avisa o financeiro (responsável e gestor) e o vendedor do cliente. Com muitas vencidas de uma vez
+ * (`groupedNotice`), o aviso é um só, da varredura `cobrancas_vencidas` (src/server/finance/alerts.ts).
+ */
 export async function onPaymentOverdue(event: DomainEvent): Promise<void> {
+  if (event.payload.groupedNotice === true) return;
   const billingId = event.entityType === "billing" && event.entityId ? event.entityId : String(event.payload.billingId ?? "");
   const billing = billingId ? await getById<Billing>(COLLECTIONS.billing, billingId) : null;
   if (!billing) return;

@@ -12,7 +12,7 @@ import "server-only";
  *
  * Cada operação é a função já testada de ./charge.ts (que também recusa fora de produção ou sem o contrato de
  * cobrança). O Bradesco não envia aviso de pagamento ao INTEROS: a baixa vem da conferência rápida a cada 5 minutos
- * (`getChargeDetail`, src/server/finance/bank-payments.ts) e da conciliação diária (`listPayments`).
+ * (`getChargeDetail`, src/server/finance/bank-payments.ts) e da conciliação automática (`listPayments`).
  */
 import { boletoRequestFromBilling } from "@/domain/bradesco-cobranca";
 import { dateKey } from "@/lib/format";
@@ -27,11 +27,11 @@ export const bradescoBillingProvider: BillingProvider = {
   blocker: (now) => bradescoBillingReadiness(now),
   async chargeProblems(items, now = new Date()) {
     const settings = (await getBradescoIntegration("producao"))?.collection;
-    if (!settings) return items.map(() => []); // sem o contrato de cobrança, `blocker` já para tudo
+    if (!settings) return items.map(() => ({ billing: [], clientMissing: [] })); // sem o contrato de cobrança, `blocker` já para tudo
     const issueDate = dateKey(now);
     return items.map(({ billing, client, contractNumber }) => {
       const r = boletoRequestFromBilling({ billing: { ...billing, dueDate: dateKey(billing.dueDate) }, client, contractNumber, settings, issueDate });
-      return r.ok ? [] : r.problems;
+      return r.ok ? { billing: [], clientMissing: [] } : r.check;
     });
   },
   async createCharge(billing, client) {
@@ -56,7 +56,7 @@ export const bradescoBillingProvider: BillingProvider = {
     return {
       handled: false,
       billingIds: [],
-      message: "O Bradesco não envia avisos de pagamento ao INTEROS: a baixa vem da conferência rápida a cada 5 minutos (agendador da Central), da conciliação diária (varredura conciliacao_bancaria) e de «Conferir pagamento no banco».",
+      message: "O Bradesco não envia avisos de pagamento ao INTEROS: a baixa vem da conferência rápida a cada 5 minutos (agendador da Central), da conciliação automática (varredura conciliacao_bancaria) e de «Conferir pagamento no banco».",
       payments: [],
     };
   },

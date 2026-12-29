@@ -546,7 +546,7 @@ export const FINANCEIRO = {
       module: "financeiro",
       label: "Cobranças",
       description: "Cobranças com filtros e totais; operações de cobrança (gerar, boleto, cobrar, baixar, estornar, cancelar), usadas também na página do contrato e em Contas a Receber.",
-      routes: ["/financeiro/cobrancas"],
+      routes: ["/financeiro/cobrancas", "/financeiro/cobrancas/enviar"],
       // Hoje: src/app/(app)/financeiro/cobrancas/page.tsx:23-24 (M financeiro); ações com canOperateFinance
       // :53
       rule: "all",
@@ -620,7 +620,7 @@ export const FINANCEIRO = {
           label: "Conferir o pagamento do boleto no banco (e dar a baixa quando o banco confirma)",
           verb: "conferir",
           // Bradesco 2b-2c-2b: «Conferir pagamento» consulta o boleto na hora (só com o provedor de cobrança conectado)
-          // e, se pago, dá a baixa pelo mesmo caminho da conciliação diária (regras D-a e D-b).
+          // e, se pago, dá a baixa pelo mesmo caminho da conciliação automática (regras D-a e D-b).
           rule: { any: [{ manager: true }, { role: "financeiro" }, { department: "financeiro" }] },
           guards: ["src/server/finance/actions.ts#checkBankPaymentAction"],
           sensitive: true,
@@ -634,6 +634,22 @@ export const FINANCEIRO = {
           rule: { any: [{ manager: true }, { role: "financeiro" }, { department: "financeiro" }] },
           guards: [],
           checkedIn: ["src/server/finance/actions.ts#sendBillingMessageAction?includeBoleto || secondCopy"],
+          sensitive: true,
+        },
+        {
+          key: "financeiro.cobrancas.boleto.enviar-em-lote",
+          label: "Enviar os boletos em lote pelo WhatsApp (pela Meta e pelo WhatsApp do aparelho)",
+          verb: "enviar",
+          // Tela «Enviar boletos». A tela e as actions pedem também "Visualizar valores": a mensagem leva o valor.
+          rule: { any: [{ manager: true }, { role: "financeiro" }, { department: "financeiro" }] },
+          guards: [
+            "src/server/finance/boleto-send-actions.ts#queueBoletoSendsAction",
+            "src/server/finance/boleto-send-actions.ts#returnBoletoSendsAction",
+            "src/server/finance/boleto-send-actions.ts#setBoletoQueuePausedAction",
+            "src/server/finance/boleto-send-actions.ts#stepDeviceSendsAction",
+            "src/server/finance/boleto-send-actions.ts#previewBoletoSendAction",
+            "src/server/finance/boleto-send-actions.ts#sendBoletoTestAction",
+          ],
           sensitive: true,
         },
         {

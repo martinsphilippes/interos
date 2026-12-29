@@ -23,6 +23,8 @@ export const Checkbox = React.forwardRef<React.ComponentRef<typeof CheckboxPrimi
           "hover:border-brand focus-visible:ring-2 focus-visible:ring-brand/25 disabled:cursor-not-allowed disabled:opacity-50",
           "data-[state=checked]:border-brand data-[state=checked]:bg-brand data-[state=checked]:text-white",
           "data-[state=indeterminate]:border-brand data-[state=indeterminate]:bg-brand data-[state=indeterminate]:text-white",
+          // Sem texto ao lado, a caixa tem 16 px: no toque, a área em volta também marca.
+          !label && "relative pointer-coarse:after:absolute pointer-coarse:after:-inset-3",
           !label && className,
         )}
         {...props}

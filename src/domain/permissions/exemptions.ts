@@ -169,6 +169,12 @@ export const EXEMPTIONS = [
     reason: "Resumo do dia do AppInter para os clientes dos escritórios (ator de sistema). Guarda por token.",
   },
   {
+    target: "src/app/api/cron/banco/route.ts#GET",
+    kind: "api",
+    // Bearer CRON_SECRET em tempo constante (cronAuthorized); cron da Vercel de hora em hora, no horário comercial.
+    reason: "Conciliação bancária, cobranças vencidas e emissão de boletos (ator de sistema). Guarda por token.",
+  },
+  {
     target: "src/app/(cliente)/app/[office]/entrar/page.tsx",
     kind: "page",
     reason: "App do cliente do escritório: a entrada (pública por natureza). Mostra só o nome, a cor e a logo que o escritório escolheu; app inexistente ou desligado dá 404.",

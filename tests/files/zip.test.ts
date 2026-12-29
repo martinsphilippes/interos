@@ -2,8 +2,9 @@
  * Arquivo .zip gerado enquanto é baixado (src/server/files/zip.ts), relido por um leitor próprio do teste a partir do
  * índice, como os programas fazem: posições, tamanhos, CRC, nomes em UTF-8 e data.
  */
-import { crc32 } from "node:zlib";
+import { crc32, deflateRawSync, inflateRawSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
+import { readZip } from "@/lib/zip-read";
 import { zipChunks, zipSize, type ZipEntry } from "@/server/files/zip";
 
 const entry = (path: string, parts: readonly string[], modifiedAt = "2026-12-28T02:30:10.000Z"): ZipEntry => {
@@ -56,6 +57,19 @@ describe("arquivo .zip", () => {
       { path: "Do escritório/Geral/vazio.txt", text: "", date: "2026-12-27 23:30" },
       { path: "nota.xml", text: "<a/>", date: "2027-01-02 12:00" },
     ]);
+  });
+  it("entrega como está o conteúdo que já vem comprimido", async () => {
+    const text = "<nfeProc/>".repeat(100);
+    const deflated = deflateRawSync(text, { level: 9 });
+    const entries: ZipEntry[] = [
+      { ...entry("nota.xml", [text]), deflated: deflated.length, async *content() { yield deflated; } },
+      entry("depois.txt", ["fim"]),
+    ];
+    const zip = await build(entries);
+    expect(zip.length).toBe(zipSize(entries));
+    const { items } = await readZip(new Blob([new Uint8Array(zip)]));
+    expect(items.map((i) => [i.name, i.size])).toEqual([["nota.xml", 1000], ["depois.txt", 3]]);
+    expect(inflateRawSync(await items[0].deflated()).toString()).toBe(text);
   });
   it("sem arquivos, é um .zip vazio válido", async () => {
     const zip = await build([]);

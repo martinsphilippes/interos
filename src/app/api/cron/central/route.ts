@@ -4,7 +4,7 @@ import { runCentralSweep } from "@/server/conversations/scheduler";
 
 /**
  * Agendador da Central de Atendimento (ver src/server/conversations/scheduler.ts). Chamado a cada 5 minutos pelo
- * pg_cron do Supabase (supabase/agendador-central.sql), porque o plano atual da Vercel só agenda uma vez por dia.
+ * pg_cron do Supabase (supabase/agendador-central.sql), instalado quando o plano da Vercel só agendava uma vez por dia.
  *
  * Autenticação: header "authorization: Bearer <CRON_SECRET>" (o mesmo segredo do /api/cron/sweep), conferido por
  * cronAuthorized (src/server/auth/cron-secret.ts). Sem CRON_SECRET, só aceita chamadas locais fora de produção.

@@ -9,10 +9,10 @@ import "server-only";
  * `computeHealthFromInput` é puro (sem I/O). `computeHealthScore(clientId)` carrega os dados de um
  * cliente; `loadAllHealthInputs()` carrega a base inteira de uma vez (recálculo em lote sem N+1).
  */
-import { getById, list } from "@/server/db";
+import { getById, list, orgQuery } from "@/server/db";
 import { getSetting } from "@/server/admin/queries";
 import { computeSlaState } from "@/server/sla";
-import { isPastDue } from "@/server/finance/billing";
+import { isUnpaid } from "@/server/finance/billing";
 import { dateKey, formatCurrency, formatDecimal } from "@/lib/format";
 import { COLLECTIONS, type Billing, type Client, type CsAccount, type CsatResponse, type HealthScore, type SlaInstance, type SupportTicket } from "@/domain/types";
 import type { HealthLevel } from "@/domain/constants";
@@ -77,9 +77,9 @@ export function isOpenTicket(t: Pick<SupportTicket, "status">): boolean {
   return OPEN_TICKET.has(t.status);
 }
 
-/** Cobranças vencidas (status gravado ou vencimento passado ainda em aberto). */
+/** Cobranças vencidas: status gravado ou, antes da varredura, o vencimento passado sem pagamento (`isUnpaid`). */
 export function overdueBillings(billings: Billing[], today = dateKey(new Date())): Billing[] {
-  return billings.filter((b) => b.status === "vencida" || isPastDue(b, today));
+  return billings.filter((b) => b.status === "vencida" || isUnpaid(b, today));
 }
 
 /** Média de CSAT (0–10) das respostas a partir de `sinceIso`; null sem respostas. */
@@ -206,8 +206,10 @@ export function isPortfolioClient(c: Pick<Client, "status" | "currentStage">): b
   return c.status === "ativo" || (c.status === "em_implantacao" && c.currentStage === "cs");
 }
 
-function averageTickets(tickets: SupportTicket[], clients: Client[], now: Date): number {
-  const since = new Date(now.getTime() - HEALTH_WINDOW_DAYS * DAY_MS).toISOString();
+const windowStart = (now: Date) => new Date(now.getTime() - HEALTH_WINDOW_DAYS * DAY_MS).toISOString();
+
+function averageTickets(tickets: Pick<SupportTicket, "openedAt" | "clientId">[], clients: Pick<Client, "id" | "status" | "currentStage">[], now: Date): number {
+  const since = windowStart(now);
   const base = clients.filter(isPortfolioClient);
   if (base.length === 0) return 0;
   const ids = new Set(base.map((c) => c.id));
@@ -218,27 +220,42 @@ function latestAccount(accounts: CsAccount[]): CsAccount | null {
   return [...accounts].sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1))[0] ?? null;
 }
 
-/** Dados de um cliente para o cálculo (a média da base exige a lista de chamados e clientes). */
+/**
+ * Média de chamados da carteira no período, só com os campos da conta. Roda a cada pagamento e cobrança vencida: sem
+ * chamado no período a média é zero e a carteira inteira nem é lida.
+ */
+async function loadAverageTickets(now: Date): Promise<number> {
+  const recent = await orgQuery(COLLECTIONS.supportTickets).where("openedAt", ">=", windowStart(now)).select("openedAt", "clientId").get();
+  if (recent.empty) return 0;
+  const clients = await orgQuery(COLLECTIONS.clients).select("status", "currentStage").get();
+  return averageTickets(
+    recent.docs.map((d) => d.data() as Pick<SupportTicket, "openedAt" | "clientId">),
+    clients.docs.map((d) => ({ ...(d.data() as Pick<Client, "status" | "currentStage">), id: d.id })),
+    now,
+  );
+}
+
+/** Dados de um cliente para o cálculo (com a média de chamados da base). */
 export async function loadHealthInput(clientId: string, now: Date = new Date()): Promise<HealthInput | null> {
   const client = await getById<Client>(COLLECTIONS.clients, clientId);
   if (!client) return null;
   const byClient = { where: [["clientId", "==", clientId]] as [string, "==", unknown][] };
-  const [accounts, allTickets, slas, csat, billings, clients] = await Promise.all([
+  const [accounts, tickets, slas, csat, billings, baseAvgTickets] = await Promise.all([
     list<CsAccount>(COLLECTIONS.csAccounts, byClient),
-    list<SupportTicket>(COLLECTIONS.supportTickets),
+    list<SupportTicket>(COLLECTIONS.supportTickets, byClient),
     list<SlaInstance>(COLLECTIONS.slaInstances, byClient),
     list<CsatResponse>(COLLECTIONS.csatResponses, byClient),
     list<Billing>(COLLECTIONS.billing, byClient),
-    list<Client>(COLLECTIONS.clients),
+    loadAverageTickets(now),
   ]);
   return {
     client,
     account: latestAccount(accounts),
-    tickets: allTickets.filter((t) => t.clientId === clientId),
+    tickets,
     slas: slas.filter((s) => s.entityType === "chamado"),
     csat,
     billings,
-    baseAvgTickets: averageTickets(allTickets, clients, now),
+    baseAvgTickets,
   };
 }
 

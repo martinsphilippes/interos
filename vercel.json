@@ -3,6 +3,7 @@
   "regions": ["gru1"],
   "crons": [
     { "path": "/api/cron/sweep", "schedule": "0 9 * * *" },
+    { "path": "/api/cron/banco", "schedule": "30 8-21 * * *" },
     { "path": "/api/cron/avisos-app", "schedule": "0 12 * * *" }
   ]
 }

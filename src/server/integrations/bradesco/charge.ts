@@ -18,7 +18,7 @@ import "server-only";
  * - consulta (`getBradescoChargeDetail`): situação no banco e, quando pago, valor e data do pagamento;
  * - baixa (`cancelBradescoCharge`, código 57): o banco impede o pagamento na hora; recusa ou falta de resposta é
  *   conferida pela consulta (já pago → não cancelar; já baixado → ok);
- * - lista de pagos (`listBradescoPayments`): os boletos pagos num período, para a conciliação diária;
+ * - lista de pagos (`listBradescoPayments`): os boletos pagos num período, para a conciliação automática;
  *   `listBradescoProviderPayments` entrega no formato do `BillingProvider.listPayments` (2b-2c-2).
  * Emissão em dúvida (2b-2c-2d): o boleto achado no Net Empresa é consultado pelo nosso número informado e conferido
  * com a cobrança (`findBradescoTitleForBilling`) antes de ser ligado a ela.

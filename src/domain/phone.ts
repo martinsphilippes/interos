@@ -110,3 +110,12 @@ export function withNinthDigit(value: string | undefined | null): string {
   if (d.length === 10 && /^[6-9]$/.test(d[2])) return displayPhone(`${d.slice(0, 2)}9${d.slice(2)}`);
   return displayPhone(value);
 }
+
+/**
+ * Celular brasileiro pronto para o WhatsApp: DDI 55 + DDD + 9 dígitos ("5588998112040"), ganhando o 9 quando o cadastro
+ * está no formato antigo. "" quando não é celular (fixo, incompleto, de fora do Brasil).
+ */
+export function mobileDigits(value: string | undefined | null): string {
+  const d = nationalNumber(withNinthDigit(value));
+  return /^[1-9]{2}9\d{8}$/.test(d) ? `55${d}` : "";
+}

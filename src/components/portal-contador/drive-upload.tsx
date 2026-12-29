@@ -23,7 +23,7 @@ import { formatBytes } from "@/domain/stored-files";
 import type { PublishResult } from "@/server/accountant-portal/client-app-actions";
 import type { DriveClientOption, FinishedUpload } from "@/server/accountant-portal/drive";
 import type { ShareResult } from "@/server/accountant-portal/drive-actions";
-import { FileDropZone, useLeaveGuard } from "@/components/files/file-drop-zone";
+import { DropHint, FileDropZone, useLeaveGuard, useWindowDrop } from "@/components/files/file-drop-zone";
 import { TransferError } from "@/components/files/stored-file-transfer";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -72,44 +72,16 @@ export interface DriveUploadProps {
 /** Botão de enviar. Arquivos soltos em qualquer ponto da tela também abrem o envio. */
 export function DriveUploadButton(props: DriveUploadProps) {
   const [picked, setPicked] = React.useState<File[] | null>(null);
-  const [over, setOver] = React.useState(false);
-  const open = picked !== null;
-  React.useEffect(() => {
-    if (open) return;
-    const hasFiles = (e: DragEvent) => e.dataTransfer?.types.includes("Files");
-    const drag = (e: DragEvent) => {
-      if (!hasFiles(e)) return;
-      e.preventDefault();
-      setOver(true);
-    };
-    // Sair da janela não tem elemento de destino; passar de um elemento a outro tem.
-    const leave = (e: DragEvent) => !e.relatedTarget && setOver(false);
-    const drop = (e: DragEvent) => {
-      if (!hasFiles(e)) return;
-      e.preventDefault();
-      setOver(false);
-      const files = Array.from(e.dataTransfer?.files ?? []);
-      if (files.length) setPicked(files);
-    };
-    window.addEventListener("dragover", drag);
-    window.addEventListener("dragleave", leave);
-    window.addEventListener("drop", drop);
-    return () => {
-      window.removeEventListener("dragover", drag);
-      window.removeEventListener("dragleave", leave);
-      window.removeEventListener("drop", drop);
-    };
-  }, [open]);
+  const over = useWindowDrop(picked === null, (data) => {
+    const files = Array.from(data.files);
+    if (files.length) setPicked(files);
+  });
   return (
     <>
       <Button onClick={() => setPicked([])}>
         <Upload /> Enviar arquivos
       </Button>
-      {over && !open ? (
-        <div className="pointer-events-none fixed inset-3 z-50 flex items-center justify-center rounded-2xl border-2 border-dashed border-brand bg-overlay" aria-hidden>
-          <p className="rounded-xl bg-card-elevated px-6 py-4 text-lg font-semibold text-foreground shadow-pop">Solte para enviar ao DriveInter</p>
-        </div>
-      ) : null}
+      {over ? <DropHint>Solte para enviar ao DriveInter</DropHint> : null}
       {picked ? <UploadDialog {...props} first={picked} onClose={() => setPicked(null)} /> : null}
     </>
   );

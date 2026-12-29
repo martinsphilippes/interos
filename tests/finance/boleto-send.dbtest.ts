@@ -1,0 +1,543 @@
+/**
+ * Envio dos boletos pelo WhatsApp em lote (npm run test:db; src/server/finance/boleto-send.ts), com a Meta e o PDF
+ * substituídos: nada sai para a rede.
+ * - pela Meta: fila → envio com o PDF, o texto e o código; duas rodadas ao mesmo tempo sem repetir; limite do dia,
+ *   horário e pausa; recusa da conta para a fila e devolve a mensagem; ritmo espera; cinco falhas seguidas param; avisos
+ *   da Meta; rodada interrompida; cobrança paga, cancelada ou vencida enquanto esperava;
+ * - pelo aplicativo do aparelho: separar, abrir, confirmar, pular, número errado, parar, e uma pessoa de cada vez;
+ * - o «Enviar boleto» de uma cobrança marca o envio; os modelos na Meta; a lista da tela.
+ *
+ * O relógio fica em 2031: as mensagens de outros testes não contam no limite de 24 h. Tudo com prefixo próprio, apagado
+ * no fim; o estado da fila (setting) que existir antes volta no fim.
+ */
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Billing, BillingBoletoSend, Client, Communication, Contact, Contract, CurrentUser, MessageTemplate, Notification, PortalLink, Settings } from "@/domain/types";
+import type { OutboundWhatsappTemplate } from "@/server/integrations/whatsapp-cloud";
+import type { ProviderResult } from "@/server/integrations/providers";
+import { pixCrc16 } from "@/domain/bradesco-cobranca";
+import { bradescoBoleto } from "../integrations/boleto-fixture";
+
+const meta = vi.hoisted(() => ({
+  send: vi.fn<(to: string, template: OutboundWhatsappTemplate) => Promise<ProviderResult>>(),
+  limit: vi.fn<() => Promise<{ ok: true; tier: string } | { ok: false; error: string }>>(),
+  sample: vi.fn(async () => ({ ok: true as const, handle: "4::x" })),
+  create: vi.fn(async (input: { name: string }) => ({ ok: true as const, id: `meta_${input.name}`, status: "PENDING" })),
+}));
+/** Conta do contrato de cobrança: os boletos dos testes saem dela. */
+const ACCOUNT = vi.hoisted(() => ({ agency: "0386", account: "0041000" }));
+vi.mock("@/server/integrations/whatsapp-cloud", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/server/integrations/whatsapp-cloud")>()),
+  sendWhatsappTemplate: meta.send,
+  whatsappMessagingLimit: meta.limit,
+  uploadTemplateSample: meta.sample,
+  createWhatsappTemplate: meta.create,
+}));
+vi.mock("@/server/finance/boleto-pdf", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/server/finance/boleto-pdf")>()),
+  billingBoletoPdf: async (b: Billing) => ({ buffer: Buffer.from(`pdf ${b.id}`), fileName: `boleto-${b.id}.pdf` }),
+  productionCollection: async () => ({ beneficiaryName: "EMPRESA TESTE LTDA", beneficiaryDocument: "11222333000181", beneficiaryAddress: "Rua de Teste, 1", ...ACCOUNT, wallet: 9, species: 2, finePct: 0, interestMonthPct: 0, chargesFromDays: 1, writeOffDays: 0 }),
+}));
+
+const { create, getById, list, update } = await import("@/server/db");
+const { closeDocdb, docdb } = await import("@/server/docdb");
+const { COLLECTIONS } = await import("@/domain/types");
+const { applyWhatsappStatuses } = await import("@/server/integrations/communications");
+const { sendBillingMessage } = await import("@/server/finance/service");
+const { SYSTEM_ACTOR } = await import("@/server/finance/billing");
+const { BOLETO_TEMPLATE_KINDS, boletoTemplateBody } = await import("@/domain/boleto-send");
+const { PORTAL_BOLETO_URL_MASK, PORTAL_URL_MASK } = await import("@/domain/portal");
+const {
+  createBoletoTemplates,
+  listBoletoSends,
+  metaSendStatus,
+  pauseBoletoQueue,
+  previewBoletoSend,
+  queueBoletoSends,
+  resumeBoletoQueue,
+  returnBoletoSends,
+  runBoletoQueue,
+  sendBoletoTest,
+  stepDeviceSends,
+  syncBoletoSends,
+} = await import("@/server/finance/boleto-send");
+
+const RUN = `bs${process.pid.toString(36)}${process.hrtime.bigint().toString(36).slice(-5)}`;
+const ANA = { id: `${RUN}_ana`, name: "Ana Teste", role: "admin", isAdmin: true, isManager: true, departmentId: "financeiro" } as unknown as CurrentUser;
+const BIA = { ...ANA, id: `${RUN}_bia`, name: "Bia Teste" } as CurrentUser;
+const QUEUE_DOC = "setting_envio_boletos";
+const ENV = { WHATSAPP_ACCESS_TOKEN: "teste-sem-envio", WHATSAPP_PHONE_NUMBER_ID: "000000000000000", WHATSAPP_BUSINESS_ACCOUNT_ID: "777", NEXT_PUBLIC_APP_URL: "https://interos.test" };
+const BENEFICIARY = { name: "EMPRESA TESTE LTDA", document: "11.222.333/0001-81" };
+const sql = () => docdb.sql();
+
+let day = 0;
+/** Cada teste começa num dia novo (12h de Brasília): o limite de 24 h de um não pesa no outro. */
+function nextDay(time = "15:00:00") {
+  day += 2;
+  const date = new Date(Date.UTC(2031, 0, 1 + day));
+  vi.setSystemTime(`${date.toISOString().slice(0, 10)}T${time}.000Z`);
+}
+const inDays = (n: number) => new Date(Date.now() + n * 86_400_000).toISOString();
+
+let seq = 0;
+interface Case {
+  id: string;
+  clientId: string;
+  phone: string;
+}
+/** Cliente com celular, contrato e boleto do INTEROS em aberto. */
+async function boleto(patch: Partial<Billing> = {}, contact: Partial<Contact> | null = {}): Promise<Case> {
+  seq += 1;
+  const n = String(seq).padStart(4, "0");
+  const [clientId, contractId, id] = ["cli", "ct", "b"].map((p) => `${RUN}_${p}${n}`);
+  const phone = `55889${String(80_000_000 + seq)}`;
+  const nossoNumero = `6363${String(1_000_000 + seq)}`;
+  const { amount = 100 + seq, dueDate = inDays(5) } = patch;
+  const printed = bradescoBoleto({ ...ACCOUNT, nossoNumero, dueDate: dueDate.slice(0, 10), cents: Math.round(amount * 100) });
+  await create<Client>(COLLECTIONS.clients, { legalName: `CLIENTE ${n} LTDA`, tradeName: `Cliente ${n}`, status: "ativo", mrr: 0, tags: [] } as never, clientId);
+  await create<Contract>(COLLECTIONS.contracts, { clientId, number: `CT-${n}`, version: 1, status: "liberado", items: [], setupTotal: 0, monthlyTotal: 100, hardwareTotal: 0, billingDay: 5, recurrence: "mensal", termMonths: 0, signers: [], financialStatus: "aprovado", documentIds: [], createdBy: ANA.id } as never, contractId);
+  if (contact) await create<Contact>(COLLECTIONS.contacts, { clientId, name: `Dono ${n}`, role: "Responsável", whatsapp: phone, isPrimary: false, ...contact } as never, `${RUN}_p${n}`);
+  await create<Billing>(
+    COLLECTIONS.billing,
+    { clientId, contractId, type: "mensalidade", competence: "2031-02", installment: 1, amount, dueDate, status: "aberta", provider: "bradesco", externalId: nossoNumero, boleto: { nossoNumero, ...printed, banco: "Bradesco" }, ...patch } as never,
+    id,
+  );
+  return { id, clientId, phone };
+}
+const boletos = async (n: number) => {
+  const out: Case[] = [];
+  for (let i = 0; i < n; i++) out.push(await boleto());
+  return out;
+};
+const load = async (id: string) => (await getById<Billing>(COLLECTIONS.billing, id))!;
+const sendOf = async (c: Case) => (await load(c.id)).boletoSend;
+const statusOf = async (cases: Case[]) => Promise.all(cases.map(async (c) => (await sendOf(c))?.status));
+const messagesTo = (c: Case) => list<Communication>(COLLECTIONS.communications, { where: [["entityId", "==", c.id]] });
+const noticesOf = async (userId: string) => (await list<Notification>(COLLECTIONS.notifications, { where: [["userId", "==", userId]] })).map((n) => n.title);
+const queueValue = async () => ((await getById<Settings>(COLLECTIONS.settings, QUEUE_DOC))?.value ?? {}) as { paused?: { reason: string; error?: boolean } | null; lease?: unknown };
+const ids = (cases: Case[]) => cases.map((c) => c.id);
+let wamid = 0;
+
+let savedQueue: Settings | null = null;
+beforeAll(async () => {
+  if (!process.env.DATABASE_URL) throw new Error("Defina DATABASE_URL (veja scripts/db-local.sh)");
+  vi.useFakeTimers({ toFake: ["Date"] });
+  nextDay();
+  for (const [name, value] of Object.entries(ENV)) vi.stubEnv(name, value);
+  savedQueue = await getById<Settings>(COLLECTIONS.settings, QUEUE_DOC);
+  for (const kind of BOLETO_TEMPLATE_KINDS) {
+    await create<MessageTemplate>(COLLECTIONS.messageTemplates, { name: `boleto_pdf_${kind}_v1`, language: "pt_BR", category: "utilidade", status: kind === "botao" ? "aprovado" : "em_analise", body: boletoTemplateBody(kind, BENEFICIARY), header: "document", variables: [], context: "cobranca" } as never, `${RUN}_${kind}`);
+  }
+});
+
+beforeEach(async () => {
+  nextDay();
+  await sql()`delete from interos.settings where id = ${QUEUE_DOC}`;
+  await sql()`update interos.billing set data = data - 'boletoSend' where id like ${`${RUN}%`} and data->'boletoSend'->>'status' in ('na_fila', 'enviando')`;
+  meta.limit.mockReset().mockResolvedValue({ ok: true, tier: "TIER_2K" });
+  meta.send.mockReset().mockImplementation(async () => ({ ok: true, externalId: `wamid.${RUN}.${++wamid}` }));
+});
+afterEach(() => vi.restoreAllMocks());
+
+afterAll(async () => {
+  const like = `${RUN}%`;
+  for (const table of ["communications", "events", "timeline_events", "portal_links", "contacts"]) await sql()`delete from interos.${sql()(table)} where data->>'clientId' like ${like}`;
+  await sql()`delete from interos.events where data->'actor'->>'id' like ${like}`;
+  await sql()`delete from interos.communications where data->>'createdBy' like ${like}`;
+  await sql()`delete from interos.notifications where data->>'userId' like ${like}`;
+  for (const table of ["billing", "contracts", "clients", "message_templates"]) await sql()`delete from interos.${sql()(table)} where id like ${like}`;
+  await sql()`delete from interos.message_templates where data->>'metaId' like 'meta_boleto_pdf_%'`;
+  await sql()`delete from interos.settings where id = ${QUEUE_DOC}`;
+  if (savedQueue) await create<Settings>(COLLECTIONS.settings, { key: savedQueue.key, value: savedQueue.value, description: savedQueue.description } as never, QUEUE_DOC);
+  vi.unstubAllEnvs();
+  vi.useRealTimers();
+  await closeDocdb();
+});
+
+describe("pela Meta", () => {
+  it("da fila ao cliente: PDF, texto e código do botão; registro, histórico e aviso do fim", async () => {
+    const [a, b] = await boletos(2);
+    expect(await queueBoletoSends(ANA, [a.id, b.id])).toEqual({ queued: 2, refused: [] });
+    expect(await sendOf(a)).toMatchObject({ via: "meta", status: "na_fila", by: ANA.id, byName: "Ana Teste", attempt: 0 });
+    expect(await runBoletoQueue(60_000)).toBe("2 enviado(s)");
+
+    expect(meta.send).toHaveBeenCalledTimes(2);
+    const [to, template] = meta.send.mock.calls.find(([phone]) => phone === a.phone)!;
+    expect(to).toBe(a.phone);
+    expect(template).toMatchObject({ name: "boleto_pdf_botao_v1", language: "pt_BR", document: { filename: `boleto-${a.id}.pdf` }, boletoLine: (await load(a.id)).boleto!.linhaDigitavel!.replace(/\D/g, "") });
+    expect(Buffer.from(template.document!.bytes).toString()).toBe(`pdf ${a.id}`);
+    expect(template.params[0]).toBe("mensalidade de fevereiro/2031");
+    expect(template.params[1]).toMatch(/^CLIENTE \d{4} LTDA$/);
+
+    const send = (await sendOf(a))!;
+    expect(send).toMatchObject({ status: "enviada", to: a.phone, attempt: 1 });
+    const [message, ...rest] = await messagesTo(a);
+    expect(rest).toEqual([]);
+    expect(message).toMatchObject({ id: send.communicationId, status: "enviada", provider: "meta", templateKey: "modelo:boleto_pdf_botao_v1", clientId: a.clientId, contactId: a.id.replace("_b", "_p") });
+    expect(message.body).toContain("O boleto da mensalidade de fevereiro/2031 de CLIENTE");
+    expect(message.body).toContain(`Anexo: boleto-${a.id}.pdf`);
+    const events = (await sql()`select data->>'title' as title, data->'payload'->>'batch' as batch from interos.events where data->>'clientId' = ${a.clientId}`) as unknown as { title: string; batch: string }[];
+    expect(events).toEqual([{ title: expect.stringMatching(/^Boleto enviado por WhatsApp para Dono \d{4} \(Mensalidade 1 do contrato CT-\d{4}\)$/), batch: "true" }]);
+    expect(await noticesOf(ANA.id)).toContain("Envio dos boletos terminado");
+    expect((await queueValue()).lease).toBeNull();
+  });
+
+  it("não repete: já enviado, já na fila, sem celular, só o contador, paga e vencida ficam de fora com o motivo", async () => {
+    const [sent, waiting] = await boletos(2);
+    await queueBoletoSends(ANA, [sent.id]);
+    await runBoletoQueue(60_000);
+    await queueBoletoSends(ANA, [waiting.id]);
+    const landline = await boleto({}, { whatsapp: undefined, phone: "(88) 3511-0000" });
+    const accountant = await boleto({}, { role: "Contador" });
+    const paid = await boleto({ status: "paga" });
+    const overdue = await boleto({ dueDate: inDays(-1) });
+    const noBoleto = await boleto({ boleto: undefined });
+    const r = await queueBoletoSends(BIA, ids([sent, waiting, landline, accountant, paid, overdue, noBoleto]));
+    expect(r.queued).toBe(0);
+    expect(new Map(r.refused.map((x) => [x.id, x.text]))).toEqual(
+      new Map([
+        [sent.id, "O boleto já foi enviado"],
+        [waiting.id, "Já está na fila de envio pela Meta"],
+        [landline.id, "Sem celular do cliente no cadastro"],
+        [accountant.id, "Sem celular do cliente no cadastro"],
+        [paid.id, "Já foi paga"],
+        [overdue.id, "Venceu antes do envio: cobre pela tela Cobranças"],
+        [noBoleto.id, "Sem boleto pronto para enviar"],
+      ]),
+    );
+  });
+
+  it("boleto trocado pode ser enviado de novo", async () => {
+    const c = await boleto();
+    await queueBoletoSends(ANA, [c.id]);
+    await runBoletoQueue(60_000);
+    const b = await load(c.id);
+    const nossoNumero = `9${b.externalId!.slice(1)}`;
+    await update<Billing>(COLLECTIONS.billing, c.id, { externalId: nossoNumero, boleto: { ...b.boleto!, nossoNumero, ...bradescoBoleto({ ...ACCOUNT, nossoNumero, dueDate: b.dueDate.slice(0, 10), cents: b.amount * 100 }) } });
+    expect(await queueBoletoSends(ANA, [c.id])).toMatchObject({ queued: 1 });
+  });
+
+  it("boleto que não confere com a cobrança (valor mudou, outra conta) não sai por nenhuma das vias", async () => {
+    const changed = await boleto();
+    await update<Billing>(COLLECTIONS.billing, changed.id, { amount: 999 });
+    const otherAccount = await boleto();
+    const b = await load(otherAccount.id);
+    await update<Billing>(COLLECTIONS.billing, otherAccount.id, { boleto: { ...b.boleto!, ...bradescoBoleto({ ...ACCOUNT, account: "0041001", nossoNumero: b.externalId!, dueDate: b.dueDate.slice(0, 10), cents: b.amount * 100 }) } });
+    const texts = [expect.stringContaining("O valor no código de barras"), expect.stringContaining("conta 41001, e não da conta do contrato de cobrança")];
+    expect((await queueBoletoSends(ANA, [changed.id, otherAccount.id])).refused.map((r) => r.text)).toEqual(texts);
+    expect((await stepDeviceSends(ANA, { prepare: [changed.id, otherAccount.id] })).refused.map((r) => r.text)).toEqual(texts);
+    const rows = new Map((await listBoletoSends(ANA)).map((r) => [r.id, r]));
+    expect(ids([changed, otherAccount]).map((id) => [rows.get(id)?.group, rows.get(id)?.note])).toEqual(texts.map((t) => ["impedido", t]));
+  });
+
+  it("duas rodadas ao mesmo tempo: uma envia, a outra espera, e ninguém recebe duas vezes", async () => {
+    const cases = await boletos(8);
+    await queueBoletoSends(ANA, ids(cases));
+    const notes = await Promise.all([runBoletoQueue(60_000), runBoletoQueue(60_000), runBoletoQueue(60_000)]);
+    expect(notes.filter((n) => n === "8 enviado(s)")).toHaveLength(1);
+    expect(meta.send.mock.calls.map(([to]) => to).sort()).toEqual(cases.map((c) => c.phone).sort());
+  });
+
+  it("duas pessoas pondo os mesmos boletos na fila: cada um entra uma vez", async () => {
+    const cases = await boletos(4);
+    const r = await Promise.all([queueBoletoSends(ANA, ids(cases)), queueBoletoSends(BIA, ids(cases))]);
+    expect(r[0].queued + r[1].queued).toBe(4);
+    await runBoletoQueue(60_000);
+    expect(meta.send).toHaveBeenCalledTimes(4);
+  });
+
+  it("limite do dia: manda o que cabe e continua no dia seguinte; o mesmo número não conta duas vezes", async () => {
+    meta.limit.mockResolvedValue({ ok: true, tier: "TIER_3" }); // com a folga, cabem 2 clientes por dia
+    const [a, b, c] = await boletos(3);
+    const again = await boleto({ dueDate: inDays(6) }, { whatsapp: a.phone });
+    await queueBoletoSends(ANA, ids([a, b, c, again]));
+    expect(await runBoletoQueue(60_000)).toBe("3 enviado(s) · Limite diário da Meta atingido: continua quando abrir espaço");
+    expect((await statusOf([a, b, c, again])).sort()).toEqual(["enviada", "enviada", "enviada", "na_fila"]);
+    expect(await statusOf([again])).toEqual([(await statusOf([a]))[0]]);
+    expect(await metaSendStatus()).toMatchObject({ limit: 3, limitKnown: true, used: 2 });
+    expect(await runBoletoQueue(60_000)).toContain("Limite diário");
+    vi.setSystemTime(Date.now() + 24 * 3600_000 + 60_000);
+    expect(await runBoletoQueue(60_000)).toBe("1 enviado(s)");
+  });
+
+  it("fora do horário, pausada ou sem tempo de rodada: nada sai; continuando, sai", async () => {
+    const [c] = await boletos(1);
+    await queueBoletoSends(ANA, [c.id]);
+    const noon = Date.now();
+    vi.setSystemTime(noon + 9 * 3600_000);
+    expect(await runBoletoQueue(60_000)).toBe("1 na fila · Fora do horário de envio (8h às 20h)");
+    vi.setSystemTime(noon);
+    await pauseBoletoQueue({ id: BIA.id, name: BIA.name });
+    expect(await runBoletoQueue(60_000)).toBe("1 na fila · Pausado");
+    expect(await metaSendStatus()).toMatchObject({ paused: { reason: "Pausado", byName: "Bia Teste" }, hold: "Pausado" });
+    await resumeBoletoQueue();
+    expect(await runBoletoQueue(0)).toBe("0 enviado(s)");
+    expect(meta.send).not.toHaveBeenCalled();
+    expect(await runBoletoQueue(60_000)).toBe("1 enviado(s)");
+  });
+
+  it("problema da conta: para tudo, devolve a mensagem à fila e avisa; resolvido, continua sem perder ninguém", async () => {
+    const cases = await boletos(12);
+    await queueBoletoSends(ANA, ids(cases));
+    meta.send.mockResolvedValue({ ok: false, error: "Problema com o pagamento da conta", code: 131042 });
+    expect(await runBoletoQueue(60_000)).toBe("0 enviado(s) · Problema com o pagamento da conta");
+    expect(meta.send.mock.calls.length).toBeLessThanOrEqual(4);
+    expect(new Set(await statusOf(cases))).toEqual(new Set(["na_fila"]));
+    expect((await queueValue()).paused).toMatchObject({ reason: "Problema com o pagamento da conta", error: true });
+    expect(await noticesOf(ANA.id)).toContain("O envio dos boletos parou");
+
+    meta.send.mockReset().mockImplementation(async () => ({ ok: true, externalId: `wamid.${RUN}.${++wamid}` }));
+    await resumeBoletoQueue();
+    expect(await runBoletoQueue(60_000)).toBe("12 enviado(s)");
+  });
+
+  it("rápido demais: espera a próxima rodada, e desiste depois de cinco vezes", async () => {
+    const [c] = await boletos(1);
+    await queueBoletoSends(ANA, [c.id]);
+    meta.send.mockResolvedValue({ ok: false, error: "Devagar", code: 130429 });
+    for (let i = 1; i < 5; i++) {
+      expect(await runBoletoQueue(60_000)).toBe("0 enviado(s) · Devagar");
+      expect(await sendOf(c)).toMatchObject({ status: "na_fila", attempt: i });
+    }
+    expect((await queueValue()).paused ?? null).toBeNull();
+    expect(await runBoletoQueue(60_000)).toBe("0 enviado(s) · 1 falha(s)");
+    expect(await sendOf(c)).toMatchObject({ status: "falha", error: "Devagar", attempt: 5 });
+    // «Tentar de novo»: volta para «a enviar».
+    expect(await returnBoletoSends(BIA, [c.id])).toBe(1);
+    expect(await sendOf(c)).toBeUndefined();
+  });
+
+  it("a rede caiu antes de a mensagem ir: volta para a fila sem parar nada, e a próxima rodada manda", async () => {
+    const cases = await boletos(8);
+    await queueBoletoSends(ANA, ids(cases));
+    meta.send.mockResolvedValue({ ok: false, error: "Falha de rede", retryable: true });
+    expect(await runBoletoQueue(60_000)).toBe("0 enviado(s) · Falha de rede");
+    expect(meta.send.mock.calls.length).toBeLessThanOrEqual(4);
+    expect(new Set(await statusOf(cases))).toEqual(new Set(["na_fila"]));
+    expect((await queueValue()).paused ?? null).toBeNull();
+    meta.send.mockReset().mockImplementation(async () => ({ ok: true, externalId: `wamid.${RUN}.${++wamid}` }));
+    expect(await runBoletoQueue(60_000)).toBe("8 enviado(s)");
+  });
+
+  it("muitas mensagens para um número só segura ele; os outros seguem", async () => {
+    const [slow, ok] = await boletos(2);
+    meta.send.mockImplementation(async (to) => (to === slow.phone ? { ok: false, error: "Devagar com este", code: 131056 } : { ok: true, externalId: `wamid.${RUN}.${++wamid}` }));
+    await queueBoletoSends(ANA, ids([slow, ok]));
+    await runBoletoQueue(60_000);
+    expect(await statusOf([slow, ok])).toEqual(["na_fila", "enviada"]);
+  });
+
+  it("cinco falhas seguidas param a fila; o resto continua esperando", async () => {
+    const cases = await boletos(14);
+    await queueBoletoSends(ANA, ids(cases));
+    meta.send.mockResolvedValue({ ok: false, error: "Número sem WhatsApp", code: 131026 });
+    await runBoletoQueue(60_000);
+    const statuses = await statusOf(cases);
+    const failed = statuses.filter((s) => s === "falha").length;
+    expect(failed).toBeGreaterThanOrEqual(5);
+    expect(failed).toBeLessThanOrEqual(8);
+    expect(statuses.filter((s) => s === "na_fila")).toHaveLength(14 - failed);
+    expect((await queueValue()).paused?.reason).toBe("5 envios falharam seguidos. O último: Número sem WhatsApp");
+  });
+
+  it("sem resposta da Meta: falha marcada como incerta, para ninguém mandar de novo sem olhar", async () => {
+    const [c] = await boletos(1);
+    await queueBoletoSends(ANA, [c.id]);
+    meta.send.mockResolvedValue({ ok: false, error: "Falha de rede ao chamar a Meta", unanswered: true });
+    await runBoletoQueue(60_000);
+    expect(await sendOf(c)).toMatchObject({ status: "falha", uncertain: true, error: expect.stringContaining("Não dá para saber se a mensagem saiu") });
+  });
+
+  it("paga ou cancelada enquanto esperava: sai da fila; vencida: falha com o motivo", async () => {
+    const [paid, canceled, late] = await boletos(3);
+    await queueBoletoSends(ANA, ids([paid, canceled, late]));
+    await update<Billing>(COLLECTIONS.billing, paid.id, { status: "paga" });
+    await update<Billing>(COLLECTIONS.billing, canceled.id, { status: "cancelada" });
+    await update<Billing>(COLLECTIONS.billing, late.id, { dueDate: inDays(-1) });
+    expect(await runBoletoQueue(60_000)).toBe("0 enviado(s) · 1 falha(s)");
+    expect(meta.send).not.toHaveBeenCalled();
+    expect(await sendOf(paid)).toBeUndefined();
+    expect(await sendOf(canceled)).toBeUndefined();
+    expect(await sendOf(late)).toMatchObject({ status: "falha", error: expect.stringContaining("Venceu antes do envio") });
+  });
+
+  it("avisos da Meta: entregue e lida; recusa do cliente vira falha; recusa da conta devolve à fila e para", async () => {
+    const [ok, wrong, account] = await boletos(3);
+    await queueBoletoSends(ANA, ids([ok, wrong, account]));
+    await runBoletoQueue(60_000);
+    const externalId = async (c: Case) => (await messagesTo(c))[0].externalId!;
+    const webhook = async (c: Case, status: string, code?: number) => {
+      const { changes } = await applyWhatsappStatuses([{ id: await externalId(c), status, ...(code ? { errors: [{ code }] } : {}) }]);
+      await syncBoletoSends(changes);
+    };
+    await webhook(ok, "read");
+    await webhook(ok, "delivered"); // chegou atrasado
+    expect(await sendOf(ok)).toMatchObject({ status: "lida" });
+    await webhook(wrong, "failed", 131026);
+    expect(await sendOf(wrong)).toMatchObject({ status: "falha", error: expect.stringMatching(/WhatsApp/) });
+    expect((await queueValue()).paused ?? null).toBeNull();
+    await webhook(account, "failed", 131042);
+    expect((await sendOf(account))?.status).toBe("na_fila");
+    expect((await queueValue()).paused).toMatchObject({ error: true });
+  });
+
+  it("rodada interrompida no meio: a comunicação diz o que já saiu", async () => {
+    const [none, sent, unknown] = await boletos(3);
+    const at = new Date(Date.now() - 11 * 60_000).toISOString();
+    const stuck = async (c: Case): Promise<string> => {
+      const communicationId = `${c.id}_com`;
+      const boletoSend: BillingBoletoSend = { via: "meta", status: "enviando", ref: (await load(c.id)).externalId!, at, by: ANA.id, byName: ANA.name, to: c.phone, attempt: 1, communicationId };
+      await update<Billing>(COLLECTIONS.billing, c.id, { boletoSend });
+      return communicationId;
+    };
+    const message = (c: Case, id: string, patch: Partial<Communication>) => create<Communication>(COLLECTIONS.communications, { clientId: c.clientId, channel: "whatsapp", direction: "saida", entityType: "billing", entityId: c.id, address: c.phone, createdBy: ANA.id, ...patch } as never, id);
+    await stuck(none);
+    await message(sent, await stuck(sent), { status: "enviada", provider: "meta", externalId: "w" });
+    await message(unknown, await stuck(unknown), { status: "nao_enviada", provider: "manual", error: "Em processamento" });
+    expect(await runBoletoQueue(60_000)).toBe("1 enviado(s)");
+    expect(meta.send.mock.calls.map(([to]) => to)).toEqual([none.phone]);
+    expect(await sendOf(sent)).toMatchObject({ status: "enviada", attempt: 1 });
+    expect(await sendOf(unknown)).toMatchObject({ status: "falha", uncertain: true });
+  });
+
+  it("«Tirar da fila» devolve para «a enviar»", async () => {
+    const cases = await boletos(3);
+    await queueBoletoSends(ANA, ids(cases));
+    expect(await returnBoletoSends(ANA, [cases[0].id])).toBe(1);
+    expect(await returnBoletoSends(ANA)).toBe(2);
+    expect(await runBoletoQueue(60_000)).toBe("nada na fila");
+    expect(meta.send).not.toHaveBeenCalled();
+  });
+});
+
+describe("pelo WhatsApp do aparelho", () => {
+  const prepare = (user: CurrentUser, ...cases: Case[]) => stepDeviceSends(user, { prepare: ids(cases) });
+  const linkOf = async (c: Case) => getById<PortalLink>(COLLECTIONS.portalLinks, (await sendOf(c))!.linkId!);
+
+  it("separar, abrir e confirmar: o texto com o PDF, o Pix e o portal na conversa e o registro com os links mascarados", async () => {
+    const pix = ((body: string) => body + pixCrc16(body))("00020126180014BR.GOV.BCB.PIX6304");
+    const c = await boleto({ pix: { copiaECola: pix } });
+    const { ready, refused } = await prepare(ANA, c);
+    expect(refused).toEqual([]);
+    expect(ready[0]).toMatchObject({ id: c.id, contact: expect.stringMatching(/^Dono/), app: expect.stringContaining(`whatsapp://send?phone=${c.phone}&text=`) });
+    const text = new URL(ready[0].web).searchParams.get("text")!;
+    const [, portal] = /Boleto em PDF: (https:\/\/interos\.test\/portal\/[A-Za-z0-9_-]{43})\/boleto\/\d{11}\n/.exec(text)!;
+    expect(text.split("\n")).toEqual(expect.arrayContaining([pix, expect.stringMatching(new RegExp(`portal do cliente: ${portal}$`))]));
+    expect(await sendOf(c)).toMatchObject({ via: "aparelho", status: "aberta", by: ANA.id });
+    const link = await linkOf(c);
+
+    await stepDeviceSends(ANA, { opened: [c.id] });
+    expect((await sendOf(c))?.openedAt).toBeTruthy();
+    await stepDeviceSends(ANA, { sent: [c.id] });
+    expect(await sendOf(c)).toMatchObject({ via: "aparelho", status: "enviada", to: c.phone });
+    const [message, ...rest] = await messagesTo(c);
+    expect(rest).toEqual([]);
+    expect(message).toMatchObject({ status: "manual", provider: "manual", templateKey: "boleto_lote", address: c.phone });
+    for (const mask of [PORTAL_BOLETO_URL_MASK, PORTAL_URL_MASK]) expect(message.body).toContain(mask);
+    expect(message.body).not.toContain("interos.test/portal/");
+    expect((await getById<PortalLink>(COLLECTIONS.portalLinks, link!.id))).toMatchObject({ communicationId: message.id });
+    expect(meta.send).not.toHaveBeenCalled();
+    // Confirmar duas vezes (toque repetido) não registra outra.
+    await stepDeviceSends(ANA, { sent: [c.id] });
+    expect(await messagesTo(c)).toHaveLength(1);
+  });
+
+  it("uma pessoa de cada vez, e nunca junto com a Meta", async () => {
+    const [a, b] = await boletos(2);
+    await prepare(ANA, a);
+    expect((await prepare(BIA, a)).refused).toEqual([{ id: a.id, text: "Já está aberta no WhatsApp por Ana Teste" }]);
+    expect((await queueBoletoSends(BIA, [a.id])).refused).toHaveLength(1);
+    await queueBoletoSends(BIA, [b.id]);
+    expect((await prepare(ANA, b)).refused).toEqual([{ id: b.id, text: "Já está na fila de envio pela Meta" }]);
+    const [x] = await boletos(1);
+    const race = await Promise.all([prepare(ANA, x), prepare(BIA, x)]);
+    expect(race.flatMap((r) => r.ready)).toHaveLength(1);
+  });
+
+  it("deixar para depois e parar: volta para a lista e o link morre; número errado vira falha", async () => {
+    const [later, wrong, stopped, opened] = await boletos(4);
+    await prepare(ANA, later, wrong, stopped, opened);
+    const links = await Promise.all([later, wrong, stopped].map(linkOf));
+    await stepDeviceSends(ANA, { opened: [opened.id] });
+    await stepDeviceSends(ANA, { later: [later.id] });
+    await stepDeviceSends(ANA, { wrong: [wrong.id], release: [stopped.id, opened.id] });
+    expect(await sendOf(later)).toBeUndefined();
+    expect(await sendOf(wrong)).toMatchObject({ status: "falha", error: expect.stringContaining("Número errado") });
+    expect(await sendOf(stopped)).toBeUndefined();
+    // Já aberta no WhatsApp: «Parar» não a solta, porque pode ter sido enviada.
+    expect(await sendOf(opened)).toMatchObject({ status: "aberta" });
+    for (const l of links) expect((await getById<PortalLink>(COLLECTIONS.portalLinks, l!.id))?.revokedAt).toBeTruthy();
+  });
+
+  it("página recarregada: quem separou pega de volta; esquecida, qualquer pessoa pega depois de 15 minutos", async () => {
+    const [c] = await boletos(1);
+    await prepare(ANA, c);
+    const first = await linkOf(c);
+    expect((await prepare(ANA, c)).ready).toHaveLength(1);
+    // O link da primeira vez não foi para ninguém: só o novo vale.
+    expect((await getById<PortalLink>(COLLECTIONS.portalLinks, first!.id))?.revokedAt).toBeTruthy();
+    expect((await linkOf(c))?.revokedAt).toBeUndefined();
+    vi.setSystemTime(Date.now() + 16 * 60_000);
+    expect((await prepare(BIA, c)).ready).toHaveLength(1);
+    expect(await sendOf(c)).toMatchObject({ by: BIA.id });
+  });
+});
+
+describe("fora do lote, modelos e tela", () => {
+  it("«Enviar boleto» de uma cobrança marca o envio e o lote não repete; lembrete sem boleto não marca", async () => {
+    const [c, reminded] = await boletos(2);
+    vi.stubEnv("WHATSAPP_ACCESS_TOKEN", "");
+    await sendBillingMessage(c.id, { channel: "whatsapp", includeBoleto: true }, { id: ANA.id, name: ANA.name });
+    await sendBillingMessage(reminded.id, { channel: "whatsapp" }, { id: ANA.id, name: ANA.name });
+    vi.stubEnv("WHATSAPP_ACCESS_TOKEN", ENV.WHATSAPP_ACCESS_TOKEN);
+    expect(await sendOf(c)).toMatchObject({ via: "aparelho", status: "enviada", to: c.phone, by: ANA.id });
+    expect(await sendOf(reminded)).toBeUndefined();
+    expect((await queueBoletoSends(ANA, ids([c, reminded]))).refused).toEqual([{ id: c.id, text: "O boleto já foi enviado" }]);
+  });
+
+  it("a cobrança pelo WhatsApp de uma cobrança também não vai para o contador", async () => {
+    const c = await boleto({}, { role: "Contador" });
+    vi.stubEnv("WHATSAPP_ACCESS_TOKEN", "");
+    const { results } = await sendBillingMessage(c.id, { channel: "whatsapp", includeBoleto: true }, SYSTEM_ACTOR);
+    vi.stubEnv("WHATSAPP_ACCESS_TOKEN", ENV.WHATSAPP_ACCESS_TOKEN);
+    expect(results[0].to).toBeUndefined();
+  });
+
+  it("modelos: cria só o que falta; recusado volta em versão nova", async () => {
+    await sql()`update interos.message_templates set data = data || '{"status":"rejeitado"}' where id = ${`${RUN}_codigo`}`;
+    expect(await createBoletoTemplates({ id: ANA.id, name: ANA.name })).toEqual({ created: 1, errors: [] });
+    expect(meta.create).toHaveBeenCalledTimes(1);
+    expect(meta.create.mock.calls[0][0]).toMatchObject({ name: "boleto_pdf_codigo_v2", category: "UTILITY", documentSample: "4::x", body: expect.stringContaining("EMPRESA TESTE LTDA, CNPJ 11.222.333/0001-81") });
+    const [bytes] = meta.sample.mock.calls[0] as unknown as [Uint8Array];
+    expect(Buffer.from(bytes).subarray(0, 5).toString()).toBe("%PDF-");
+    expect(await createBoletoTemplates({ id: ANA.id, name: ANA.name })).toEqual({ created: 0, errors: [] });
+    expect((await metaSendStatus()).template).toEqual({ state: "aprovada", kind: "botao", name: "boleto_pdf_botao_v1" });
+  });
+
+  it("teste: a mensagem de verdade com dados inventados, para o celular digitado", async () => {
+    await sendBoletoTest("88 9811-2040", { id: ANA.id, name: ANA.name });
+    expect(meta.send).toHaveBeenCalledWith("5588998112040", expect.objectContaining({ params: expect.arrayContaining(["CLIENTE DE EXEMPLO LTDA"]), document: expect.objectContaining({ filename: "boleto-exemplo.pdf" }) }));
+    await expect(sendBoletoTest("3511-4444", { id: ANA.id, name: ANA.name })).rejects.toThrow("celular com DDD");
+  });
+
+  it("a lista da tela e a prévia das duas mensagens", async () => {
+    const [toSend, sent, queued, open] = await boletos(4);
+    const blocked = await boleto({}, null);
+    await queueBoletoSends(ANA, [sent.id]);
+    await runBoletoQueue(60_000);
+    await queueBoletoSends(ANA, [queued.id]);
+    await stepDeviceSends(ANA, { prepare: [open.id] });
+    // Só separada, a conversa continua «a enviar» para quem separou; para os outros, está em uso.
+    expect((await listBoletoSends(ANA)).find((r) => r.id === open.id)?.group).toBe("enviar");
+    expect((await listBoletoSends(BIA)).find((r) => r.id === open.id)?.group).toBe("confirmar");
+    await stepDeviceSends(ANA, { opened: [open.id] });
+    const rows = new Map((await listBoletoSends(ANA)).map((r) => [r.id, r]));
+    expect(ids([toSend, sent, queued, open, blocked]).map((id) => rows.get(id)?.group)).toEqual(["enviar", "enviado", "fila", "confirmar", "impedido"]);
+    expect(rows.get(toSend.id)).toMatchObject({ contact: expect.stringMatching(/^Dono/), label: "Mensalidade 1", status: undefined });
+    expect(rows.get(sent.id)).toMatchObject({ via: "meta", status: "enviada", byName: "Ana Teste" });
+    expect(rows.get(blocked.id)).toMatchObject({ note: "Sem celular do cliente no cadastro" });
+
+    const preview = await previewBoletoSend(ANA, toSend.id);
+    expect(preview.meta).not.toMatch(/\{\{\d\}\}/);
+    expect(preview.device).toContain(PORTAL_BOLETO_URL_MASK);
+  });
+});

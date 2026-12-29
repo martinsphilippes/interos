@@ -70,10 +70,11 @@ export const SWEEP_KEYS = [
   "tarefas_recorrentes",
   "kpi_snapshots",
   "processos_esperas",
+  // Antes das vencidas: a cobrança paga ontem recebe a baixa sem passar por "vencida".
+  "conciliacao_bancaria",
   "cobrancas_vencidas",
   "contratos_alertas",
   "comissoes",
-  "conciliacao_bancaria",
   "emissao_boletos",
   "regua_cobranca",
   "cobrancas_recorrentes",
@@ -88,6 +89,7 @@ export const SWEEP_KEYS = [
   "avisos_app",
   "financeiro_escritorios",
   "assistente_escritorios",
+  "notas_escritorios",
 ] as const;
 export type SweepKey = (typeof SWEEP_KEYS)[number];
 
@@ -111,7 +113,12 @@ export const SWEEP_DEFINITIONS: Record<SweepKey, { label: string; description: s
   implantacoes_atrasadas: { label: "Implantações atrasadas", description: "Projetos com prazo vencido: avisa o responsável e o gestor de implantação uma vez por dia.", schedule: "diaria" },
   tarefas_recorrentes: { label: "Tarefas recorrentes", description: "Garante a próxima ocorrência das tarefas recorrentes concluídas que ficaram sem sucessora.", schedule: "diaria" },
   processos_esperas: { label: "Esperas dos processos", description: "Construtor de processos: libera as etapas de espera por horas úteis cujo prazo já passou e segue a execução.", schedule: "horaria" },
-  cobrancas_vencidas: { label: "Cobranças vencidas", description: "Financeiro: marca como vencidas todas as cobranças em aberto com vencimento passado e emite cobrança vencida (uma vez por cobrança), sem depender de alguém abrir as telas.", schedule: "diaria" },
+  cobrancas_vencidas: {
+    label: "Cobranças vencidas",
+    description:
+      "Financeiro: marca como vencidas todas as cobranças em aberto com vencimento passado e emite cobrança vencida (uma vez por cobrança), sem depender de alguém abrir as telas. A de boleto do banco só depois do dia útil em que o banco mostra os pagamentos feitos no vencimento. Até 5 na rodada, um aviso por cobrança; acima disso, um aviso só, com a quantidade e o total.",
+    schedule: "horaria",
+  },
   contratos_alertas: {
     label: "Contratos parados",
     description: "Financeiro: contrato aguardando assinatura além do prazo gera follow-up ao vendedor (e o aditivo que já vale e segue sem a assinatura do cliente também); pago e não liberado gera tarefa ao gestor financeiro; liberado com implantação não iniciada avisa a Implantação (prazos em Configurações › Gate financeiro).",
@@ -127,8 +134,8 @@ export const SWEEP_DEFINITIONS: Record<SweepKey, { label: string; description: s
   conciliacao_bancaria: {
     label: "Conciliação bancária",
     description:
-      "Financeiro: com o provedor de cobrança conectado, lê a lista de pagos do banco (desde o boleto em aberto mais antigo, no mínimo 7 e no máximo 60 dias) e dá baixa pelo caminho único (origem conciliação, deduplicada); o boleto mais antigo que isso é consultado um a um. Valor pago fora da faixa que o boleto aceita: baixa pelo valor da cobrança e aviso ao Financeiro. Pagamento de cobrança cancelada ou já paga: só aviso. Boleto vencido é consultado para saber se o banco o baixou (quando a data-limite para pagamento é desconhecida ou já passou): baixado, ele sai da cobrança — o INTEROS para de enviá-lo, o portal mostra «Solicitar 2ª via» e o Financeiro recebe um aviso. Sem provedor conectado a varredura é ignorada — nunca inventa pagamento. Além desta rodada diária, o agendador da Central consulta a cada 5 minutos os boletos em aberto (os que vencem perto de hoje a cada rodada, os demais a cada 15 minutos): o Pix do boleto aparece pago no banco em até 20 minutos.",
-    schedule: "diaria",
+      "Financeiro: com o provedor de cobrança conectado, lê a lista de pagos do banco até ontem, continuando de onde a rodada anterior parou (e relendo os últimos 7 dias; no máximo 60 dias para trás), e dá baixa pelo caminho único (origem conciliação, deduplicada). Lista com falha: os boletos em aberto são consultados um a um, cada um uma vez por dia, e com 24 h de falha o gestor do Financeiro e os administradores recebem um aviso. Valor pago fora da faixa que o boleto aceita: baixa pelo valor da cobrança e aviso ao Financeiro. Pagamento de cobrança cancelada ou já paga: só aviso. Boleto vencido é consultado para saber se o banco o baixou (quando a data-limite para pagamento é desconhecida ou já passou): baixado, ele sai da cobrança — o INTEROS para de enviá-lo, o portal mostra «Solicitar 2ª via» e o Financeiro recebe um aviso. Sem provedor conectado a varredura é ignorada — nunca inventa pagamento. Além dela, o agendador da Central consulta a cada 5 minutos os boletos em aberto (os que vencem perto de hoje a cada rodada, os demais a cada 15 minutos): o Pix do boleto aparece pago no banco em até 20 minutos, e a lista de pagos só no dia útil seguinte.",
+    schedule: "horaria",
   },
   emissao_boletos: {
     label: "Emissão de boletos no banco",
@@ -209,6 +216,11 @@ export const SWEEP_DEFINITIONS: Record<SweepKey, { label: string; description: s
   assistente_escritorios: {
     label: "Assistente de IA dos escritórios (Portal do Contador)",
     description: "Devolve ao mês do escritório as perguntas que ficaram sem resposta e apaga as conversas particulares de quem saiu do escritório há mais de 30 dias. As compartilhadas ficam.",
+    schedule: "diaria",
+  },
+  notas_escritorios: {
+    label: "Notas em XML dos escritórios (Portal do Contador)",
+    description: "Liga as notas guardadas aos clientes cadastrados nos últimos dois dias, quando a ligação feita na hora falhou, e encerra as importações que pararam no meio há mais de um dia. O que elas trouxeram fica.",
     schedule: "diaria",
   },
 };

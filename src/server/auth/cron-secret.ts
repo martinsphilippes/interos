@@ -1,7 +1,8 @@
 import "server-only";
 /**
- * Guarda das rotas de agendador (/api/cron/sweep — cron diário da Vercel — e /api/cron/central — pg_cron do Supabase a
- * cada 5 min): exige o header "authorization: Bearer <CRON_SECRET>", comparado em tempo constante.
+ * Guarda das rotas de agendador (/api/cron/sweep, /api/cron/banco e /api/cron/avisos-app — crons da Vercel — e
+ * /api/cron/central — pg_cron do Supabase a cada 5 min): exige o header "authorization: Bearer <CRON_SECRET>", comparado
+ * em tempo constante.
  *
  * O valor da variável é aparado: a chave é copiada do Supabase e colada na Vercel (supabase/agendador-central.sql), e um
  * espaço ou uma quebra de linha colados junto não podem derrubar os agendadores. Sem CRON_SECRET, só aceita chamadas

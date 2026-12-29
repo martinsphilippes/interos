@@ -4,6 +4,7 @@
  * mensagens de erro do banco e a conversão linha digitável → código de barras. Sem rede e sem segredo.
  * Ver docs/integracao-bradesco.md (parte 2b).
  */
+import { chargeCheckProblems, type ChargeCheck } from "./billing-emission";
 import { BR_STATES } from "./constants";
 import { isValidCnpj, isValidCpf } from "./documents";
 import type { Billing, BillingChargeStatus } from "./types";
@@ -404,30 +405,63 @@ export interface PayerSource {
 
 const UFS = new Set<string>(BR_STATES);
 
+/** Campos do cadastro que o banco exige no boleto, com o nome curto usado nas mensagens («Falta: logradouro»). */
+const PAYER_FIELD_LABELS = {
+  legalName: "razão social",
+  document: "CPF ou CNPJ válido",
+  street: "logradouro",
+  district: "bairro",
+  city: "cidade",
+  state: "UF",
+  zip: "CEP com 8 dígitos",
+} as const;
+
+export type PayerField = keyof typeof PAYER_FIELD_LABELS;
+
+const payerName = (c: PayerSource) => (bankText(c.legalName, 70) ? c.legalName.trim() : (c.tradeName ?? "").trim());
+const digits = (value: string | undefined) => (value ?? "").replace(/\D/g, "");
+const payerUf = (c: PayerSource) => (c.address?.state ?? "").trim().toUpperCase();
+
+/** Campos do cadastro do cliente que faltam para o boleto (vazio = completo): a ficha do cliente abre neles. */
+export function boletoPayerMissingFields(c: PayerSource): PayerField[] {
+  const a = c.address ?? {};
+  const document = digits(c.document);
+  const cep = digits(a.zip);
+  const ok: Record<PayerField, boolean> = {
+    legalName: Boolean(bankText(payerName(c), 70)),
+    document: (document.length === 11 && isValidCpf(document)) || (document.length === 14 && isValidCnpj(document)),
+    street: Boolean(bankText(a.street, 40)),
+    district: Boolean(bankText(a.district, 40)),
+    city: Boolean(bankText(a.city, 30)),
+    state: UFS.has(payerUf(c)),
+    zip: /^\d{8}$/.test(cep) && !/^0+$/.test(cep),
+  };
+  return (Object.keys(ok) as PayerField[]).filter((f) => !ok[f]);
+}
+
 /**
  * Pagador do boleto pelo cadastro do cliente, com o que o manual exige: nome, CPF/CNPJ válido, logradouro, bairro,
  * município, UF e CEP (8 dígitos). Número sem dígitos ("S/N") vai 0. O e-mail não vai ao banco (campo opcional): quem
  * manda o boleto ao cliente é o INTEROS, que respeita a preferência de contato dele. Devolve o que falta no cadastro.
  */
 export function boletoPayerFromClient(c: PayerSource): { ok: true; payer: BoletoPayer } | { ok: false; missing: string[] } {
-  const a = c.address ?? {};
-  const name = bankText(c.legalName, 70) ? c.legalName.trim() : (c.tradeName ?? "").trim();
-  const document = (c.document ?? "").replace(/\D/g, "");
-  const cep = (a.zip ?? "").replace(/\D/g, "");
-  const uf = (a.state ?? "").trim().toUpperCase();
-  const missing: string[] = [];
-  if (!bankText(name, 70)) missing.push("razão social");
-  if (!((document.length === 11 && isValidCpf(document)) || (document.length === 14 && isValidCnpj(document)))) missing.push("CPF ou CNPJ válido");
-  if (!bankText(a.street, 40)) missing.push("logradouro");
-  if (!bankText(a.district, 40)) missing.push("bairro");
-  if (!bankText(a.city, 30)) missing.push("cidade");
-  if (!UFS.has(uf)) missing.push("UF");
-  if (!/^\d{8}$/.test(cep) || /^0+$/.test(cep)) missing.push("CEP com 8 dígitos");
+  const missing = boletoPayerMissingFields(c).map((f) => PAYER_FIELD_LABELS[f]);
   if (missing.length > 0) return { ok: false, missing };
+  const a = c.address!;
   const complement = a.complement?.trim();
   return {
     ok: true,
-    payer: { name, document, street: a.street!.trim(), number: addressNumber(a.number), ...(complement ? { complement } : {}), district: a.district!.trim(), city: a.city!.trim(), uf, cep },
+    payer: {
+      name: payerName(c),
+      document: digits(c.document),
+      street: a.street!.trim(),
+      number: addressNumber(a.number),
+      ...(complement ? { complement } : {}),
+      district: a.district!.trim(),
+      city: a.city!.trim(),
+      uf: payerUf(c),
+      cep: digits(a.zip),
+    },
   };
 }
 
@@ -464,7 +498,8 @@ const brDate = (key: string) => `${key.slice(8, 10)}/${key.slice(5, 7)}/${key.sl
  * Pedido de registro do boleto de uma cobrança. Confere a cobrança (aberta; sem boleto do banco, sem emissão anterior
  * em dúvida e sem boleto registrado à mão — um boleto por cobrança; valor positivo; vencimento depois da emissão — o
  * manual recusa "vencimento menor ou igual à emissão" — e até 3 anos, o limite do boleto com QR Code) e o cadastro do
- * cliente; o nosso número é gerado pelo banco. Devolve os problemas, em português, quando não dá para emitir.
+ * cliente; o nosso número é gerado pelo banco. Quando não dá para emitir, devolve os problemas em português e, em
+ * `check`, os mesmos separados por onde se corrigem (cobrança ou cadastro do cliente).
  */
 export function boletoRequestFromBilling(input: {
   billing: BoletoBillingSource;
@@ -473,7 +508,7 @@ export function boletoRequestFromBilling(input: {
   settings: BankCollectionSettings;
   /** Data de emissão (hoje, AAAA-MM-DD). */
   issueDate: string;
-}): { ok: true; request: BoletoRequest } | { ok: false; problems: string[] } {
+}): { ok: true; request: BoletoRequest } | { ok: false; problems: string[]; check: ChargeCheck } {
   const { billing, settings } = input;
   const issueDate = input.issueDate.slice(0, 10);
   const dueDate = billing.dueDate.slice(0, 10);
@@ -493,8 +528,10 @@ export function boletoRequestFromBilling(input: {
   const beneficiary = splitBeneficiaryDocument(settings.beneficiaryDocument);
   if (!beneficiary) problems.push("O CNPJ do beneficiário nos dados do contrato de cobrança é inválido");
   const payer = boletoPayerFromClient(input.client);
-  if (!payer.ok) problems.push(`Cadastro do cliente incompleto para o boleto: falta ${payer.missing.join(", ")}`);
-  if (problems.length > 0 || !beneficiary || !payer.ok) return { ok: false, problems };
+  if (problems.length > 0 || !beneficiary || !payer.ok) {
+    const check: ChargeCheck = { billing: problems, clientMissing: payer.ok ? [] : payer.missing };
+    return { ok: false, problems: chargeCheckProblems(check), check };
+  }
   return {
     ok: true,
     request: {

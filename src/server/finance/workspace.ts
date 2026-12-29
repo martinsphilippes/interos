@@ -7,6 +7,7 @@ import "server-only";
 import { getById, getManyByIds, list } from "@/server/db";
 import { buildContractSummary, redactContractSummary, type ContractSummaryData } from "@/components/finance/contract-summary";
 import { dateKey } from "@/lib/format";
+import { isPriorContract } from "@/domain/contract-term";
 import { COLLECTIONS, type Billing, type Client, type Communication, type Contact, type Contract, type ContractSignerEntry, type DomainEvent, type Opportunity, type User } from "@/domain/types";
 import { communicationStatusLabel } from "@/server/integrations/communications";
 import { getIntegrationFlags } from "@/server/integrations/status";
@@ -49,6 +50,8 @@ export interface WorkspaceRow {
   telUrl: string | null;
   /** Vigência terminada sem renovação (estado derivado, D24b). */
   expired: boolean;
+  /** Assinado fora do INTEROS, antes dele (`origin` "anterior"). */
+  prior?: boolean;
 }
 
 export interface KpiValue {
@@ -130,6 +133,8 @@ export interface ContractPanel {
   /** Vigência terminada sem renovação (estado derivado). */
   expired: boolean;
   endDate?: string;
+  /** Assinado fora do INTEROS, antes dele: números do contrato no sistema antigo. */
+  prior?: { legacyNumbers?: string[] };
   /** Resumo do contratado (D7). */
   summary: ContractSummaryData;
   /** Valores ocultos (A13): valor/adesão/hardware zerados e o resumo marcado. */
@@ -251,6 +256,7 @@ export async function getContractsWorkspace(filters: ContractFilters, selectedId
       whatsappUrl: whatsappHref(phones.whatsapp),
       telUrl: telHref(phones.phone),
       expired: r.expired,
+      ...(isPriorContract(contract) ? { prior: true } : {}),
     };
   });
 
@@ -363,6 +369,9 @@ function computeKpis(contracts: Contract[], billings: Billing[], sentEvents: Dom
 // Painel do contrato selecionado
 // ---------------------------------------------------------------------------
 
+/** Marcos da assinatura pelo INTEROS: não existem no contrato assinado fora dele. */
+const SIGNATURE_MILESTONES = new Set<Milestone["key"]>(["enviado", "visualizado", "assinado"]);
+
 async function buildPanel(contract: Contract, client: Client | undefined, billings: Billing[]): Promise<ContractPanel> {
   const [contacts, comms, contractEvents, billingEvents] = await Promise.all([
     list<Contact>(COLLECTIONS.contacts, { where: [["clientId", "==", contract.clientId]] }),
@@ -403,8 +412,9 @@ async function buildPanel(contract: Contract, client: Client | undefined, billin
   const signedCount = contract.signers.filter((s) => s.status === "assinado").length;
   const manualDoc = contract.signatureProvider === "manual" || (typeof sent?.payload.method === "string" && sent.payload.method === "manual");
 
+  const prior = isPriorContract(contract);
   const milestones: Milestone[] = [
-    { key: "criado", label: "Contrato criado", done: true, at: created?.occurredAt ?? contract.createdAt, by: created?.actorName, detail: created ? undefined : "Registro anterior ao histórico de eventos" },
+    { key: "criado", label: prior ? "Contrato trazido do sistema antigo" : "Contrato criado", done: true, at: created?.occurredAt ?? contract.createdAt, by: created?.actorName, detail: created ? undefined : "Registro anterior ao histórico de eventos" },
     {
       key: "enviado",
       label: manualDoc ? "Documento gerado para assinatura" : "Enviado para assinatura",
@@ -457,10 +467,11 @@ async function buildPanel(contract: Contract, client: Client | undefined, billin
     lastWhatsapp: interactions.find((i) => i.channel === "whatsapp"),
     lastCall: interactions.find((i) => i.channel === "voip"),
     interactions: interactions.slice(0, 6),
-    milestones,
+    milestones: prior ? milestones.filter((m) => !SIGNATURE_MILESTONES.has(m.key)) : milestones,
     pendingReason: contract.pendingReason,
     expired: isContractExpired(contract),
     endDate: contract.endDate,
+    ...(prior ? { prior: { legacyNumbers: contract.legacyContractIds } } : {}),
     summary,
   };
 }

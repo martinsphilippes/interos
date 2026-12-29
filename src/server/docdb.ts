@@ -375,6 +375,27 @@ export class Query<T extends DocumentData = DocumentData> {
   async latestBy(field: string, values: readonly string[], order: string, perValue: number): Promise<QuerySnapshot<T>> {
     return runLatestBy(sql(), this, { field, values, order, perValue });
   }
+  /**
+   * A mesma alteração (como o `update()` de um documento) nos documentos `ids` que atendem aos filtros da consulta, num
+   * comando só. As linhas são travadas em ordem de id e os filtros conferidos outra vez depois da trava: duas chamadas
+   * ao mesmo tempo nunca mudam o mesmo documento duas vezes. Devolve os ids que mudaram. Ordem, limite e projeção da
+   * consulta não contam.
+   */
+  async updateMatching(ids: readonly string[], data: DocumentData): Promise<string[]> {
+    if (ids.length === 0) return [];
+    const params: unknown[] = [];
+    const p = (value: unknown, cast = "") => {
+      params.push(value);
+      return `$${params.length}${cast}`;
+    };
+    const where = [`id = any(${p([...new Set(ids)], "::text[]")})`, ...this.filters.map((f) => filterSql(f, p))];
+    const t = table(this.collectionName);
+    const text = `with chosen as (select id from ${t} where ${where.join(" and ")} order by id for update)
+     update ${t} d set data = interos.apply_patch(d.data, ${p(toJson(updateOps(data)), "::text::jsonb")}), updated_at = now()
+     from chosen where d.id = chosen.id returning d.id`;
+    const rows = await retrying(async () => sql().unsafe<{ id: string }[]>(text, params as never[]));
+    return rows.map((r) => r.id);
+  }
   /** Partes da consulta para o executor (uso interno). */
   toSql(lock: boolean): { text: string; params: unknown[] } {
     const params: unknown[] = [];
@@ -477,7 +498,11 @@ async function readDoc<T extends DocumentData>(run: Runner, ref: DocumentReferen
 
 async function readMany(run: Runner, refs: DocumentReference[], lock: boolean): Promise<DocumentSnapshot[]> {
   const byCollection = new Map<string, string[]>();
-  for (const ref of refs) byCollection.set(ref.collectionName, [...(byCollection.get(ref.collectionName) ?? []), ref.id]);
+  for (const { collectionName, id } of refs) {
+    const ids = byCollection.get(collectionName);
+    if (ids) ids.push(id);
+    else byCollection.set(collectionName, [id]);
+  }
   if (lock) {
     // Ordem determinística evita deadlock entre transações que travam os mesmos documentos.
     const sorted = [...refs].sort((a, b) => a.path.localeCompare(b.path));
@@ -493,16 +518,17 @@ async function readMany(run: Runner, refs: DocumentReference[], lock: boolean): 
   return refs.map((ref) => new DocumentSnapshot(ref, found.get(ref.path)));
 }
 
-export type GroupSum<K extends string> = Record<K, string | null> & { total: number };
+/** `count`: quantos documentos o grupo tem, com ou sem o campo somado. */
+export type GroupSum<K extends string> = Record<K, string | null> & { total: number; count: number };
 
 /** Somas de um campo numérico dos documentos da consulta, por grupo, calculadas no banco (sem trazer os documentos). */
 async function runSumBy<K extends string>(run: Runner, query: Query, field: string, by: readonly K[]): Promise<GroupSum<K>[]> {
   const { text, params } = query.toSql(false);
   const at = (path: string) => `q.data #>> $${params.push(splitPath(path))}::text[]`;
-  const columns = [...by.map((k, i) => `${at(k)} as k${i}`), `coalesce(sum((${at(field)})::numeric), 0)::text as total`];
+  const columns = [...by.map((k, i) => `${at(k)} as k${i}`), `coalesce(sum((${at(field)})::numeric), 0)::text as total`, "count(*)::text as count"];
   const groups = by.length ? ` group by ${by.map((_, i) => i + 1).join(", ")}` : "";
   const rows = await run.unsafe<Record<string, string | null>[]>(`select ${columns.join(", ")} from (${text}) q${groups}`, params as never[]);
-  return rows.map((r) => ({ ...Object.fromEntries(by.map((k, i) => [k, r[`k${i}`]])), total: Number(r.total) }) as GroupSum<K>);
+  return rows.map((r) => ({ ...Object.fromEntries(by.map((k, i) => [k, r[`k${i}`]])), total: Number(r.total), count: Number(r.count) }) as GroupSum<K>);
 }
 
 /** Soma de um campo numérico dos documentos da consulta. */
@@ -664,6 +690,11 @@ export class Transaction extends WriteBuffer {
     if (this.writes.length > 0) throw new Error("Transação: todas as leituras precisam acontecer antes das escritas.");
     return readMany(this.run, refs, true);
   }
+  /** Como getAll(), sem travar: para o que já está protegido por outra trava da transação. Uma ida ao banco por coleção. */
+  async getAllUnlocked(...refs: DocumentReference[]): Promise<DocumentSnapshot[]> {
+    if (this.writes.length > 0) throw new Error("Transação: todas as leituras precisam acontecer antes das escritas.");
+    return readMany(this.run, refs, false);
+  }
   /**
    * Consulta SEM travar os documentos, na conexão da própria transação. Para ler dentro de uma seção crítica (já
    * serializada por outra trava) sem pedir outra conexão ao pool: quem segura uma trava e espera uma segunda conexão
@@ -703,16 +734,12 @@ export class WriteBatch extends WriteBuffer {
 const RETRYABLE = new Set(["40001", "40P01"]);
 const MAX_ATTEMPTS = 5;
 
-async function runTransaction<R>(fn: (tx: Transaction) => Promise<R>): Promise<R> {
+/** Refaz `run` quando o banco o interrompe para desfazer uma corrida (conflito de serialização ou deadlock). */
+async function retrying<R>(run: () => Promise<R>): Promise<R> {
   let lastError: unknown;
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
     try {
-      return (await sql().begin(async (run) => {
-        const tx = new Transaction(run);
-        const result = await fn(tx);
-        await tx.commit();
-        return result;
-      })) as R;
+      return await run();
     } catch (error) {
       lastError = error;
       const code = (error as { code?: string }).code;
@@ -721,6 +748,18 @@ async function runTransaction<R>(fn: (tx: Transaction) => Promise<R>): Promise<R
     }
   }
   throw new DocdbError(10, `10 ABORTED: transação não concluída após ${MAX_ATTEMPTS} tentativas (${String((lastError as Error)?.message ?? lastError)})`);
+}
+
+async function runTransaction<R>(fn: (tx: Transaction) => Promise<R>): Promise<R> {
+  return retrying(
+    async () =>
+      (await sql().begin(async (run) => {
+        const tx = new Transaction(run);
+        const result = await fn(tx);
+        await tx.commit();
+        return result;
+      })) as R,
+  );
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

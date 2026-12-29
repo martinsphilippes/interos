@@ -600,6 +600,15 @@ describe("Cobrança com QR Code: cliente HTTP contra um servidor local com mTLS"
     expect(seen).toHaveLength(1);
   });
 
+  it("lista de pagos: 1.076 boletos pagos no mesmo dia vêm inteiros, em 22 páginas de 50", async () => {
+    const all = Array.from({ length: 1076 }, (_, i) => 1000 + i);
+    replies = Array.from({ length: 22 }, (_, i) => paidPage(i + 1, i < 21, all.slice(i * 50, (i + 1) * 50)));
+    const listed = await listPaidTitles(deps(), listaPayload);
+    expect(listed.complete).toBe(true);
+    expect(listed.titles.map((t) => Number(t.nossoNumero))).toEqual(all);
+    expect(seen.map((r) => JSON.parse(r.body).paginaAnterior)).toEqual(Array.from({ length: 22 }, (_, i) => i));
+  });
+
   it("lista de pagos: \"solicitação inexistente\" é lista vazia; outra recusa vem com a mensagem do banco", async () => {
     reply = { status: 400, body: { status: 400, mensagem: "Parâmetros informados inválidos", causa: "CBTT0157 - SOLICITACAO INEXISTENTE" } };
     await expect(listPaidTitlesPage(deps(), listaPayload(0))).resolves.toEqual({ titles: [], page: 0, more: false });

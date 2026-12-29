@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { CalendarClock, Download, ExternalLink, FileSignature, FileText, LinkIcon, MessageCircle, Receipt, ShieldCheck } from "lucide-react";
 import { loadPortalForToken, type PortalPageData } from "@/server/portal/service";
 import type { PortalBillingView, PortalContractView } from "@/server/portal/content";
+import { validityLabel } from "@/domain/contract-term";
 import { PORTAL_INVALID_MESSAGE, portalBoletoPath } from "@/domain/portal";
 import { formatCompetence, formatCurrency, formatDate, formatDateKey } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -184,7 +185,7 @@ function ContractBlock({ contract: c }: { contract: PortalContractView }) {
         rows="client"
         showDocumentLink={false}
         title={`Contrato ${c.number}`}
-        description={`Versão ${c.version}${c.startDate ? ` · vigência ${formatDate(c.startDate)} a ${formatDate(c.endDate)}` : ""}`}
+        description={`Versão ${c.version}${c.startDate ? ` · vigência ${validityLabel(c.startDate, c.endDate)}` : ""}`}
       />
     </article>
   );

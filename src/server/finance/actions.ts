@@ -629,7 +629,7 @@ export async function writeOffBankBoletoAction(input: unknown): Promise<ActionRe
 
 /**
  * «Conferir pagamento» (Bradesco 2b-2c-2b): consulta agora no banco o boleto da cobrança e, se pago, dá a baixa pelo
- * mesmo caminho da conciliação diária. O que o banco disse volta como sucesso com o tipo (a tela mostra o texto).
+ * mesmo caminho da conciliação automática. O que o banco disse volta como sucesso com o tipo (a tela mostra o texto).
  */
 export async function checkBankPaymentAction(input: unknown): Promise<ActionResult<Pick<BankCheckResult, "kind" | "message" | "divergent">>> {
   try {

@@ -5,9 +5,10 @@ import "server-only";
  *   value.automacoes.<chave>.{ lastRunAt, lastStatus, lastSummary, lastError, durationMs }
  * As regras agendadas guardam a própria última execução em automation_rules.lastScheduledAt.
  *
- * Chamado pela rota /api/cron/sweep (Vercel Cron, 1x por dia no plano Hobby), pelo botão
- * "Executar varreduras agora" em /admin/automacoes e, de forma preguiçosa, pelas telas dos módulos
- * (Central de Vendas, Saúde e Renovações do CS, Central de Suporte), que já rodam as suas.
+ * Chamado pelas rotas do Vercel Cron (vercel.json): /api/cron/sweep, uma vez por dia, e as que rodam só algumas
+ * varreduras em outros horários (/api/cron/banco, /api/cron/avisos-app). Também pelo botão "Executar varreduras agora"
+ * em /admin/automacoes e, de forma preguiçosa, pelas telas dos módulos (Central de Vendas, Saúde e Renovações do CS,
+ * Central de Suporte, Cobranças), que rodam as suas.
  */
 import { col, list, nowIso } from "@/server/db";
 import { COLLECTIONS, type AutomationRule } from "@/domain/types";
@@ -16,9 +17,8 @@ import { LEGACY_LAST_RUN_FIELDS, SWEEPS, mergeSweepsSetting, readSweepsSetting }
 import { SCHEDULE_INTERVAL_MS, SCHEDULE_LABELS, SCAN_ENTITY_LABELS, SWEEP_DEFINITIONS, SWEEP_KEYS, type AutomationRuleRecord, type RuleSchedule, type SweepKey } from "./schemas";
 
 /**
- * Intervalo mínimo entre duas execuções: a frequência menos uma folga (10%, até 2 h). O cron diário da Vercel (plano
- * Hobby) dispara em qualquer minuto da hora marcada: 09:40 num dia e 09:10 no outro dá 23,5 h — sem a folga, a
- * varredura diária pularia esse dia.
+ * Intervalo mínimo entre duas execuções: a frequência menos uma folga (10%, até 2 h). O Vercel Cron não dispara sempre no
+ * mesmo segundo: sem a folga, a varredura diária que ontem rodou às 06:00:20 pularia a rodada das 06:00:05 de hoje.
  */
 export function dueInterval(schedule: RuleSchedule): number {
   const ms = SCHEDULE_INTERVAL_MS[schedule];
@@ -61,8 +61,9 @@ export interface SweepReport {
 const SCHEDULE_ORDER: RuleSchedule[] = ["horaria", "diaria", "semanal"];
 
 /**
- * Até quando, depois do início, as varreduras pesadas começam trabalho novo. A rota do cron (e as telas que rodam a
- * emissão de boletos) têm 300 s: o que já começou termina (uma emissão no banco) e as varreduras seguintes rodam.
+ * Até quando, depois do início, as varreduras pesadas começam trabalho novo, salvo a rota que dá outro prazo
+ * (`budgetMs`). A rota do cron (e as telas que rodam a emissão de boletos) têm 300 s: o que já começou termina (uma
+ * emissão no banco) e as varreduras seguintes rodam.
  */
 const RUN_DEADLINE_MS = 45_000;
 
@@ -114,16 +115,17 @@ export async function getSweepStatus(): Promise<SweepStatusItem[]> {
 
 /**
  * Roda as varreduras vencidas (ou todas, com force) e as regras agendadas de varredura de registros.
- * `only` restringe a chaves de varredura e/ou IDs de regra. As de horário próprio só rodam pelo nome.
+ * `only` restringe a chaves de varredura e/ou IDs de regra. As de horário próprio só rodam pelo nome. `budgetMs` é o
+ * prazo das varreduras pesadas, contado do início (padrão: `RUN_DEADLINE_MS`).
  */
-export async function runSweeps(options: { only?: string[]; force?: boolean } = {}): Promise<SweepReport> {
+export async function runSweeps(options: { only?: string[]; force?: boolean; budgetMs?: number } = {}): Promise<SweepReport> {
   const force = options.force === true;
   const only = options.only && options.only.length > 0 ? new Set(options.only) : null;
   const now = new Date();
   const ranAt = now.toISOString();
   // Prazo das varreduras pesadas (reajustes, emissão de boletos): perto dele param de começar trabalho e deixam o resto
   // para a próxima rodada.
-  const deadline = now.getTime() + RUN_DEADLINE_MS;
+  const deadline = now.getTime() + (options.budgetMs ?? RUN_DEADLINE_MS);
   const [state, rules] = await Promise.all([readState(), activeScheduledRules()]);
   const items: SweepReportItem[] = [];
 

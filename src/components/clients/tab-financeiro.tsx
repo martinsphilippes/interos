@@ -1,6 +1,7 @@
 import type * as React from "react";
 import { AlertTriangle, ArrowRight, CalendarClock, CircleDollarSign, FileSignature, Receipt, Wallet } from "lucide-react";
 import type { Client360 } from "@/server/clients/queries";
+import { isPriorContract, termLabel, validityLabel } from "@/domain/contract-term";
 import { formatCompetence, formatCurrency, formatDate, formatRelative } from "@/lib/format";
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
@@ -132,7 +133,7 @@ export function TabFinanceiro({ data, portal }: { data: Client360; /** Card "Por
                         <span className="text-xs text-muted">v{c.version}</span>
                       </span>
                       <p className="text-xs font-normal text-muted">
-                        {c.items.length} item{c.items.length === 1 ? "" : "s"} · {c.recurrence === "mensal" ? "mensal" : c.recurrence === "anual" ? "anual" : "único"} · {c.termMonths} meses · dia {c.billingDay}
+                        {c.items.length} item{c.items.length === 1 ? "" : "s"} · {c.recurrence === "mensal" ? "mensal" : c.recurrence === "anual" ? "anual" : "único"} · {termLabel(c.termMonths).toLowerCase()} · dia {c.billingDay}
                       </p>
                     </TableCell>
                     <TableCell>
@@ -140,20 +141,22 @@ export function TabFinanceiro({ data, portal }: { data: Client360; /** Card "Por
                         {CONTRACT_STATUS_LABELS[c.status]}
                       </Badge>
                       {c.pendingReason ? <p className="mt-1 max-w-[220px] text-xs text-danger-fg">{c.pendingReason}</p> : null}
-                      <p className={cn("mt-1 whitespace-nowrap text-xs lg:hidden", c.signedAt ? "text-muted" : "text-warning-fg")}>
-                        {c.signedAt ? `Assinado em ${formatDate(c.signedAt)}` : `Assinatura: ${c.signers.filter((s) => s.status === "pendente").length} pendente(s)`}
+                      <p className={cn("mt-1 whitespace-nowrap text-xs lg:hidden", c.signedAt || isPriorContract(c) ? "text-muted" : "text-warning-fg")}>
+                        {isPriorContract(c) ? "Anterior ao INTEROS" : c.signedAt ? `Assinado em ${formatDate(c.signedAt)}` : `Assinatura: ${c.signers.filter((s) => s.status === "pendente").length} pendente(s)`}
                       </p>
                     </TableCell>
                     <TableCell className="whitespace-nowrap text-right tabular-nums">{money(c.monthlyTotal, hidden)}</TableCell>
                     <TableCell className="hidden whitespace-nowrap text-right tabular-nums xl:table-cell">{money(c.setupTotal, hidden)}</TableCell>
                     <TableCell className="hidden whitespace-nowrap text-right tabular-nums xl:table-cell">{money(c.hardwareTotal, hidden)}</TableCell>
                     <TableCell className="hidden whitespace-nowrap text-muted lg:table-cell">
-                      {c.signedAt ? formatDate(c.signedAt) : <span className="text-warning-fg">{c.signers.filter((s) => s.status === "pendente").length} pendente(s)</span>}
+                      {isPriorContract(c) ? "Anterior ao INTEROS" : c.signedAt ? formatDate(c.signedAt) : <span className="text-warning-fg">{c.signers.filter((s) => s.status === "pendente").length} pendente(s)</span>}
                     </TableCell>
                     <TableCell className="hidden whitespace-nowrap text-muted xl:table-cell">{c.releasedAt ? formatDate(c.releasedAt) : "—"}</TableCell>
                     {/* Início e fim quebram entre si ("01/01/2024 –" / "31/12/2026"), cada data inteira. */}
                     <TableCell className="text-muted">
-                      {c.startDate ? (
+                      {c.startDate && !c.endDate ? (
+                        <span className="whitespace-nowrap">{validityLabel(c.startDate)}</span>
+                      ) : c.startDate ? (
                         <>
                           <span className="whitespace-nowrap">{formatDate(c.startDate)} –</span> <span className="whitespace-nowrap">{formatDate(c.endDate)}</span>
                         </>

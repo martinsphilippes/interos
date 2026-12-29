@@ -1,0 +1,135 @@
+"use server";
+/**
+ * Server Actions da tela «Enviar boletos» (regras e fila em ./boleto-send.ts). As que tocam em cobranças pedem também
+ * "Visualizar valores" (a mensagem leva o valor e o código do boleto), e o serviço confere o escopo de cada uma.
+ */
+import { revalidatePath } from "next/cache";
+import { after } from "next/server";
+import { z } from "zod";
+import { failAction, requireAlso, requirePermission } from "@/server/auth/session";
+import type { ActionResult, CurrentUser, UserRef } from "@/domain/types";
+import {
+  createBoletoTemplates,
+  pauseBoletoQueue,
+  previewBoletoSend,
+  queueBoletoSends,
+  resumeBoletoQueue,
+  returnBoletoSends,
+  runBoletoQueue,
+  sendBoletoTest,
+  stepDeviceSends,
+  type DeviceStepResult,
+  type QueueResult,
+} from "./boleto-send";
+import { billingIdSchema, boletoQueuePausedSchema, boletoTestSchema, deviceSendStepSchema, queueBoletoSendsSchema, returnBoletoSendsSchema, zodMessage } from "./schemas";
+
+/** Tempo para começar envios depois da resposta da tela (a página tem 5 minutos); o que sobra sai no agendador. */
+const AFTER_RESPONSE_MS = 200_000;
+
+function fail(error: unknown, fallback: string): { ok: false; error: string } {
+  if (error instanceof z.ZodError) return { ok: false, error: zodMessage(error) };
+  return failAction(error, fallback, "financeiro");
+}
+
+const actorOf = (user: CurrentUser): UserRef => ({ id: user.id, name: user.name });
+const refreshPage = () => revalidatePath("/financeiro/cobrancas/enviar");
+
+/** Envia a fila depois de responder à tela: o primeiro boleto não espera os 5 minutos do agendador. */
+function sendAfterResponse() {
+  after(() => runBoletoQueue(AFTER_RESPONSE_MS).catch((error) => console.error("[boletos] fila de envio", error)));
+}
+
+/** «Enviar pela Meta»: põe os boletos na fila e já começa a enviar. */
+export async function queueBoletoSendsAction(input: unknown): Promise<ActionResult<QueueResult>> {
+  try {
+    const user = await requirePermission("financeiro.cobrancas.boleto.enviar-em-lote");
+    requireAlso(user, "financeiro.valores.ver");
+    const { billingIds } = queueBoletoSendsSchema.parse(input);
+    const result = await queueBoletoSends(user, billingIds);
+    if (result.queued > 0) sendAfterResponse();
+    refreshPage();
+    return { ok: true, data: result };
+  } catch (error) {
+    return fail(error, "Não foi possível pôr os boletos na fila");
+  }
+}
+
+/** «Tirar da fila» e «Tentar de novo»: voltam para «a enviar» (sem ids, a fila inteira). */
+export async function returnBoletoSendsAction(input: unknown): Promise<ActionResult<{ count: number }>> {
+  try {
+    const user = await requirePermission("financeiro.cobrancas.boleto.enviar-em-lote");
+    requireAlso(user, "financeiro.valores.ver");
+    const { billingIds } = returnBoletoSendsSchema.parse(input);
+    const count = await returnBoletoSends(user, billingIds);
+    refreshPage();
+    return { ok: true, data: { count } };
+  } catch (error) {
+    return fail(error, "Não foi possível devolver os boletos para a lista");
+  }
+}
+
+/** «Pausar» e «Continuar» a fila da Meta. */
+export async function setBoletoQueuePausedAction(input: unknown): Promise<ActionResult<{ paused: boolean }>> {
+  try {
+    const user = await requirePermission("financeiro.cobrancas.boleto.enviar-em-lote");
+    requireAlso(user, "financeiro.valores.ver");
+    const { paused } = boletoQueuePausedSchema.parse(input);
+    if (paused) await pauseBoletoQueue(actorOf(user));
+    else {
+      await resumeBoletoQueue();
+      sendAfterResponse();
+    }
+    refreshPage();
+    return { ok: true, data: { paused } };
+  } catch (error) {
+    return fail(error, "Não foi possível mudar a fila");
+  }
+}
+
+/** Via do aparelho: guarda o que a pessoa fez com as conversas e separa as próximas. A tela atualiza no fim. */
+export async function stepDeviceSendsAction(input: unknown): Promise<ActionResult<DeviceStepResult>> {
+  try {
+    const user = await requirePermission("financeiro.cobrancas.boleto.enviar-em-lote");
+    requireAlso(user, "financeiro.valores.ver");
+    return { ok: true, data: await stepDeviceSends(user, deviceSendStepSchema.parse(input)) };
+  } catch (error) {
+    return fail(error, "Não foi possível preparar as conversas");
+  }
+}
+
+/** O texto que cada via manda para uma cobrança. */
+export async function previewBoletoSendAction(input: unknown): Promise<ActionResult<Awaited<ReturnType<typeof previewBoletoSend>>>> {
+  try {
+    const user = await requirePermission("financeiro.cobrancas.boleto.enviar-em-lote");
+    requireAlso(user, "financeiro.valores.ver");
+    const { billingId } = billingIdSchema.parse(input);
+    return { ok: true, data: await previewBoletoSend(user, billingId) };
+  } catch (error) {
+    return fail(error, "Não foi possível montar a mensagem");
+  }
+}
+
+/** «Enviar teste»: a mensagem de verdade, com dados inventados, para o celular de quem está testando. */
+export async function sendBoletoTestAction(input: unknown): Promise<ActionResult> {
+  try {
+    const user = await requirePermission("financeiro.cobrancas.boleto.enviar-em-lote");
+    const { phone } = boletoTestSchema.parse(input);
+    await sendBoletoTest(phone, actorOf(user));
+    return { ok: true, data: undefined };
+  } catch (error) {
+    return fail(error, "Não foi possível enviar o teste");
+  }
+}
+
+/** «Criar a mensagem na Meta»: manda os modelos dos boletos para a análise (mesma chave dos outros modelos). */
+export async function createBoletoTemplatesAction(): Promise<ActionResult<{ created: number; errors: string[] }>> {
+  try {
+    const user = await requirePermission("comunicacao.canais.modelos.editar");
+    const result = await createBoletoTemplates(actorOf(user));
+    refreshPage();
+    revalidatePath("/comunicacao/canais");
+    return { ok: true, data: result };
+  } catch (error) {
+    return fail(error, "Não foi possível criar a mensagem na Meta");
+  }
+}

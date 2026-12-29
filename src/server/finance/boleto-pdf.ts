@@ -38,7 +38,7 @@ const MIN_PIX_SIZE = 4.6;
 const PAYER_BOX = 42;
 
 /** Contrato de cobrança do Bradesco em produção (o único onde há boleto de cobrança de verdade). */
-async function productionCollection() {
+export async function productionCollection() {
   if (bradescoEnvironment() !== "producao") return undefined;
   return (await getBradescoIntegration("producao"))?.collection;
 }

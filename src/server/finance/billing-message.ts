@@ -4,7 +4,9 @@ import "server-only";
  * 2ª via e régua de cobrança). Fonte única para que a tela, o serviço e a varredura montem a mesma mensagem.
  *
  * Destinatário (D23): contato responsável do contrato (`contract.contactId`) → e-mail de cobrança da venda
- * (`opportunity.billingData.email`, só para e-mail) → contato principal → cadastro do cliente.
+ * (`opportunity.billingData.email`, só para e-mail) → contato principal → cadastro do cliente. Sem contato principal,
+ * vale o do próprio cliente, nunca o do contador; e o WhatsApp prefere o número que é celular
+ * (src/domain/billing-recipient.ts, a mesma regra do envio em lote).
  * Variáveis dos textos da régua: {cliente} {contato} {valor} {vencimento} {parcela} {linhaDigitavel} {linkBoleto}
  * {linkPortal} — `{linkPortal}` (etapa 6B, D31) vira "Portal do cliente: <link>" com um link NOVO do portal (30 dias)
  * gerado no envio (`sendBillingMessage`); sem envio possível ou sem link, fica vazio. `{linkBoleto}` vira
@@ -17,6 +19,8 @@ import { formatCurrency, formatDate } from "@/lib/format";
 import { COLLECTIONS, type Billing, type Client, type Contact, type Contract, type Opportunity } from "@/domain/types";
 import { PORTAL_BOLETO_REF_PATTERN, portalLinkLine } from "@/domain/portal";
 import { hasPrintableBoleto } from "@/domain/boleto-print";
+import { billingContacts, billingMobile } from "@/domain/billing-recipient";
+import { displayPhone } from "@/domain/phone";
 
 export const BILLING_TYPE_LABEL: Record<Billing["type"], string> = { setup: "Adesão", mensalidade: "Mensalidade", hardware: "Hardware", servico: "Serviço" };
 
@@ -57,9 +61,9 @@ export async function loadBillingMessageContext(billingId: string): Promise<Bill
 /** Versão pura (a varredura da régua já tem tudo carregado). */
 export function buildBillingMessageContext(input: { billing: Billing; contract: Contract; client: Client; contacts: Contact[]; opportunity: Opportunity | null }): BillingMessageContext {
   const { billing, contract, client, contacts, opportunity } = input;
-  const contact = contract.contactId ? contacts.find((c) => c.id === contract.contactId) : undefined;
-  const primary = contacts.find((c) => c.isPrimary) ?? contacts[0];
-  const who = contact ?? primary;
+  const { contact, primary } = billingContacts({ contract, contacts });
+  const mobile = billingMobile({ contract, client, contacts });
+  const who = contact ?? mobile?.contact ?? primary;
   return {
     billing,
     contract,
@@ -68,7 +72,7 @@ export function buildBillingMessageContext(input: { billing: Billing; contract: 
     primary,
     opportunity,
     contactName: who?.name ?? client.tradeName,
-    phone: contact?.whatsapp ?? contact?.phone ?? primary?.whatsapp ?? primary?.phone ?? client.whatsapp ?? client.phone,
+    phone: (mobile && displayPhone(mobile.to)) ?? contact?.whatsapp ?? contact?.phone ?? primary?.whatsapp ?? primary?.phone ?? client.whatsapp ?? client.phone,
     email: contact?.email ?? opportunity?.billingData?.email ?? primary?.email ?? client.email,
   };
 }

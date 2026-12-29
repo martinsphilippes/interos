@@ -1,0 +1,99 @@
+"use client";
+
+/** Peças que as duas vias da tela «Enviar boletos» usam. */
+import * as React from "react";
+import type { DeviceSendLinks } from "@/domain/boleto-send";
+import { mobileDigits } from "@/domain/phone";
+import { isIosSafari } from "@/lib/ios";
+import { cn } from "@/lib/utils";
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { FormField } from "@/components/ui/form-field";
+import { Input } from "@/components/ui/input";
+
+const NOTICE = {
+  info: "border-border bg-surface-muted text-foreground",
+  warning: "border-warning/40 bg-warning-soft text-warning-fg",
+  danger: "border-danger/40 bg-danger-soft text-danger-fg",
+};
+
+export function Notice({ tone = "info", className, children }: { tone?: keyof typeof NOTICE; className?: string; children: React.ReactNode }) {
+  return (
+    <div role={tone === "danger" ? "alert" : "status"} className={cn("rounded-lg border px-3 py-2.5 text-sm", NOTICE[tone], className)}>
+      {children}
+    </div>
+  );
+}
+
+/** O texto da mensagem, como o cliente vê. */
+export function MessageBubble({ children }: { children: string }) {
+  return <p className="whitespace-pre-wrap break-words rounded-lg border border-border bg-surface-muted px-3.5 py-3 text-sm">{children}</p>;
+}
+
+/** A mensagem com dados inventados e, quando a via já funciona, o teste no próprio celular. */
+export function SampleDialog({
+  title,
+  text,
+  note,
+  test,
+  onClose,
+}: {
+  title: string;
+  text: string;
+  note?: string;
+  /** Sem isto, só mostra a mensagem. */
+  test?: { label: string; pending?: boolean; onTest: (phone: string) => void };
+  onClose: () => void;
+}) {
+  const id = React.useId();
+  const [phone, setPhone] = React.useState("");
+  const [error, setError] = React.useState<string>();
+  const submit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const digits = mobileDigits(phone);
+    setError(digits ? undefined : "Digite um celular com DDD");
+    if (digits) test?.onTest(digits);
+  };
+  return (
+    <Dialog open onOpenChange={(open) => !open && onClose()}>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>{title}</DialogTitle>
+          <DialogDescription>{test ? "Exemplo com dados inventados. Mande para o seu celular e veja como o cliente recebe." : "Exemplo com dados inventados."}</DialogDescription>
+        </DialogHeader>
+        <form onSubmit={submit} className="flex min-h-0 flex-1 flex-col">
+          <DialogBody className="flex flex-col gap-3 pb-4 [&>*]:shrink-0">
+            {test ? (
+              <FormField label="Celular com DDD" htmlFor={id} error={error}>
+                <Input id={id} type="tel" inputMode="tel" autoComplete="off" autoFocus value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="(88) 99999-9999" invalid={Boolean(error)} className="h-11 md:h-9" />
+              </FormField>
+            ) : null}
+            <MessageBubble>{text}</MessageBubble>
+            {note ? <p className="text-xs text-muted">{note}</p> : null}
+          </DialogBody>
+          <DialogFooter>
+            <Button variant="outline" onClick={onClose} className="h-11 md:h-9">
+              Fechar
+            </Button>
+            {test ? (
+              <Button type="submit" loading={test.pending} className="h-11 md:h-9">
+                {test.label}
+              </Button>
+            ) : null}
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+export type DeviceTarget = "app" | "web";
+
+/**
+ * Abre a conversa com o texto escrito: no aplicativo instalado (esta página continua aberta) ou no WhatsApp Web, numa
+ * aba nova. Só funciona dentro do clique da pessoa: o navegador não deixa uma página abrir outro programa sozinha.
+ */
+export function openConversation(links: DeviceSendLinks, target: DeviceTarget) {
+  if (target === "web") window.open(links.web, "_blank", "noopener,noreferrer");
+  else window.location.assign(isIosSafari() ? links.ios : links.app);
+}

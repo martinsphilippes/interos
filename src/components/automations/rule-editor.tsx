@@ -508,7 +508,7 @@ export function RuleEditor({ rule, options, eventGroups, canSave = true, canTest
           )}
           {draft.triggerType === "agendado" ? (
             <p className="text-xs text-muted">
-              Na Vercel (plano Hobby) o cron roda 1× por dia; frequências menores são atendidas quando as telas dos módulos ou o botão “Executar varreduras agora” rodam as varreduras.
+              O cron roda 1× por dia, às 6h (a conciliação bancária, as cobranças vencidas e a emissão de boletos, de hora em hora no horário comercial). As outras frequências menores são atendidas quando as telas dos módulos ou o botão “Executar varreduras agora” rodam as varreduras.
             </p>
           ) : null}
         </CardContent>

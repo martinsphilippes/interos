@@ -5,7 +5,13 @@ import "server-only";
  */
 const TIMEOUT_MS = 15_000;
 
-export type ProviderResult = { ok: true; externalId: string } | { ok: false; error: string };
+export type ProviderResult =
+  | { ok: true; externalId: string }
+  /**
+   * `code`: o código do erro no provedor. `unanswered`: ficou sem resposta — não dá para saber se a mensagem saiu.
+   * `retryable`: faltou resposta antes de a mensagem ir — nada saiu, tentar de novo é seguro.
+   */
+  | { ok: false; error: string; code?: number; unanswered?: boolean; retryable?: boolean };
 
 async function post(url: string, headers: Record<string, string>, body: unknown): Promise<{ status: number; json: unknown }> {
   const controller = new AbortController();

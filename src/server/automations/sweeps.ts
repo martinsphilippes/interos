@@ -42,6 +42,12 @@ export interface SweepContext {
 
 type SweepFn = (now: Date, ctx?: SweepContext) => Promise<SweepOutcome>;
 
+/**
+ * Prazo próprio de uma varredura pesada do Financeiro: metade do que resta da rodada, com um mínimo garantido mesmo
+ * quando as anteriores gastaram o prazo comum (a rota tem 300 s). Assim nenhuma deixa as seguintes sem tempo.
+ */
+const shareOfRun = (ctx: SweepContext | undefined, minMs: number) => (ctx?.deadline === undefined ? undefined : Date.now() + Math.max(minMs, (ctx.deadline - Date.now()) / 2));
+
 const DAY_MS = 86_400_000;
 const OPEN_TASK = new Set<Task["status"]>(["aberta", "em_andamento", "aguardando"]);
 
@@ -452,10 +458,13 @@ async function processosEsperas(now: Date): Promise<SweepOutcome> {
 // Financeiro: cobranças vencidas e contratos parados (src/server/finance/alerts.ts)
 // ---------------------------------------------------------------------------
 
-async function cobrancasVencidas(): Promise<SweepOutcome> {
+async function cobrancasVencidas(_now: Date, ctx?: SweepContext): Promise<SweepOutcome> {
   const { sweepAllOpenBillings } = await import("@/server/finance/alerts");
-  const r = await sweepAllOpenBillings();
-  return { summary: `${r.open} cobrança(s) em aberto verificada(s) · ${r.flipped} marcada(s) como vencida(s)`, data: { ...r } };
+  const r = await sweepAllOpenBillings({ deadline: shareOfRun(ctx, 60_000) });
+  return {
+    summary: `${r.flipped} cobrança(s) marcada(s) como vencida(s)${r.left ? ` · ${r.left} para a próxima rodada` : ""}${r.errors.length ? ` · ${r.errors.length} erro(s): ${r.errors[0]}` : ""}`,
+    data: { ...r, errors: r.errors.slice(0, 20) },
+  };
 }
 
 async function contratosAlertas(now: Date): Promise<SweepOutcome> {
@@ -470,9 +479,11 @@ async function contratosAlertas(now: Date): Promise<SweepOutcome> {
 /** Conciliação bancária (src/server/finance/bank-payments.ts): só age com provedor conectado (senão "ignorada"). */
 async function conciliacaoBancaria(now: Date, ctx?: SweepContext): Promise<SweepOutcome> {
   const { reconcileBankPayments } = await import("@/server/finance/bank-payments");
-  const r = await reconcileBankPayments(now, { deadline: ctx?.deadline });
+  const r = await reconcileBankPayments(now, { deadline: shareOfRun(ctx, 30_000) });
   if (r.skipped) return { summary: `ignorada: ${r.reason}`, data: { ...r } };
+  const otherErrors = r.errors.length - (r.listError ? 1 : 0);
   const parts = [
+    r.listError ? `lista do banco falhou: ${r.listError}` : null,
     r.range ? `${r.listed} pagamento(s) na lista do banco (pagos de ${formatDateKey(r.range.from)} a ${formatDateKey(r.range.to)})${r.incomplete ? ", incompleta" : ""}` : null,
     r.checked ? `${r.checked} cobrança(s) consultada(s) uma a uma` : null,
     `${r.paid} baixada(s)`,
@@ -484,7 +495,7 @@ async function conciliacaoBancaria(now: Date, ctx?: SweepContext): Promise<Sweep
     r.unmatched ? `${r.unmatched} boleto(s) de fora do INTEROS` : null,
     r.writtenOff ? `${r.writtenOff} boleto(s) baixado(s) pelo banco saíram da cobrança (aviso)` : null,
     r.leftForNextRun ? `${r.leftForNextRun} para a próxima rodada` : null,
-    r.errors.length ? `${r.errors.length} erro(s)` : null,
+    otherErrors ? `${otherErrors} erro(s): ${r.errors.find((e) => !e.startsWith("lista de pagos: "))}` : null,
   ];
   return { summary: parts.filter(Boolean).join(" · "), data: { ...r, errors: r.errors.slice(0, 20) } };
 }
@@ -524,12 +535,12 @@ async function reguaCobranca(now: Date): Promise<SweepOutcome> {
 }
 
 /** Cobrança recorrente (D24b): horizonte rolante das mensalidades. */
-async function cobrancasRecorrentes(now: Date): Promise<SweepOutcome> {
+async function cobrancasRecorrentes(now: Date, ctx?: SweepContext): Promise<SweepOutcome> {
   const { ensureRecurringBillings } = await import("@/server/finance/alerts");
-  const r = await ensureRecurringBillings(now);
+  const r = await ensureRecurringBillings(now, { deadline: shareOfRun(ctx, 60_000) });
   return {
-    summary: `${r.contracts} contrato(s) com horizonte rolante · ${r.extended} estendido(s) · ${r.created} mensalidade(s) gerada(s) (horizonte ${r.horizonMonths} mês(es))${r.errors.length ? ` · ${r.errors.length} erro(s)` : ""}`,
-    data: { ...r },
+    summary: `${r.contracts} contrato(s) com horizonte rolante · ${r.extended} estendido(s) · ${r.created} mensalidade(s) gerada(s) (horizonte ${r.horizonMonths} mês(es))${r.left ? ` · ${r.left} contrato(s) para a próxima rodada` : ""}${r.errors.length ? ` · ${r.errors.length} erro(s)` : ""}`,
+    data: { ...r, errors: r.errors.slice(0, 20) },
   };
 }
 
@@ -679,6 +690,19 @@ async function assistenteEscritorios(now: Date, ctx?: SweepContext): Promise<Swe
   };
 }
 
+// ---------------------------------------------------------------------------
+// Portal do Contador: notas em XML (XMLInter, seção 8.8)
+// ---------------------------------------------------------------------------
+
+async function notasEscritorios(now: Date, ctx?: SweepContext): Promise<SweepOutcome> {
+  const { sweepXml } = await import("@/server/partners/xml");
+  const r = await sweepXml(now, { deadline: officeDeadline(ctx) });
+  return {
+    summary: `${r.linked} nota(s) ligada(s) a clientes novos · ${r.closed} importação(ões) parada(s) encerrada(s)${r.failed ? ` · ${r.failed} com falha` : ""}${r.pending ? ` · ${r.pending} para a próxima rodada` : ""}`,
+    data: { ...r },
+  };
+}
+
 export const SWEEPS: Record<SweepKey, SweepFn> = {
   sla_alerts: slaAlerts,
   followup_vendas: followupVendas,
@@ -710,6 +734,7 @@ export const SWEEPS: Record<SweepKey, SweepFn> = {
   avisos_app: avisosApp,
   financeiro_escritorios: financeiroEscritorios,
   assistente_escritorios: assistenteEscritorios,
+  notas_escritorios: notasEscritorios,
 };
 
 /** Campos antigos (dos módulos) que também contam como "última execução" da varredura. */

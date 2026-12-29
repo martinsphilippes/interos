@@ -5,6 +5,7 @@ import { Pencil } from "lucide-react";
 import { SALE_PAYMENT_METHODS, type Contract, type ContractReadjustment } from "@/domain/types";
 import { MAX_SETUP_INSTALLMENTS, SALE_PAYMENT_METHOD_LABELS } from "@/domain/sale-closing";
 import { describeReadjustment, READJUSTMENT_TYPE_LABELS } from "@/domain/contract-snapshot";
+import { hasNoFixedTerm, NO_FIXED_TERM_LABEL, NO_RENEWAL_LABEL, termLabel, validityLabel } from "@/domain/contract-term";
 import { indexSelectOptions, type ReadjustmentIndexOption } from "@/domain/readjustment";
 import { updateContractConditionsAction } from "@/server/finance/actions";
 import { RECURRENCE_LABELS, type UpdateConditionsInput } from "@/server/finance/schemas";
@@ -57,20 +58,28 @@ export function conditionsFormFromContract(c: ConditionsContract): ConditionsFor
 
 const pct = (v: string) => Number(v.trim().replace(",", "."));
 
-/** Entrada da action a partir do formulário (campos de renovação só quando fazem sentido). */
-export function conditionsPayload(form: ConditionsForm, contract: Pick<ConditionsContract, "setupInstallments" | "autoRenew" | "renewalTermMonths" | "readjustment" | "noticeDays">): Omit<UpdateConditionsInput, "contractId"> {
-  const touchedRenewal = form.autoRenew || contract.autoRenew !== undefined || contract.renewalTermMonths !== undefined || contract.readjustment !== undefined || contract.noticeDays !== undefined || form.readjustmentType !== "nenhum";
+/** Condições de um aditivo; `termMonths` ausente = o contrato continua sem prazo final. */
+export type ConditionsPayload = Omit<UpdateConditionsInput, "contractId" | "termMonths"> & Partial<Pick<UpdateConditionsInput, "termMonths">>;
+
+/**
+ * Entrada da action a partir do formulário (campos de renovação só quando fazem sentido). Contrato sem prazo final: o
+ * prazo e a renovação não vão, só a regra de reajuste (quando há).
+ */
+export function conditionsPayload(form: ConditionsForm, contract: Pick<ConditionsContract, "termMonths" | "setupInstallments" | "autoRenew" | "renewalTermMonths" | "readjustment" | "noticeDays">): ConditionsPayload {
+  const noFixedTerm = hasNoFixedTerm(contract);
+  const touchedReadjustment = contract.readjustment !== undefined || form.readjustmentType !== "nenhum";
+  const touchedRenewal = form.autoRenew || contract.autoRenew !== undefined || contract.renewalTermMonths !== undefined || contract.noticeDays !== undefined || touchedReadjustment;
   const readjustment: ContractReadjustment = form.readjustmentType === "percentual" ? { type: "percentual", percent: pct(form.readjustmentPercent) } : form.readjustmentType === "indice" ? { type: "indice", index: form.readjustmentIndex || undefined } : { type: "nenhum" };
   return {
     billingDay: Number(form.billingDay),
     firstDueDate: form.firstDueDate || undefined,
     recurrence: form.recurrence,
-    termMonths: Number(form.termMonths),
+    ...(noFixedTerm ? {} : { termMonths: Number(form.termMonths) }),
     paymentCondition: form.paymentCondition,
     paymentMethod: (form.paymentMethod || undefined) as UpdateConditionsInput["paymentMethod"],
     // Contrato antigo sem parcelamento continua sem o campo enquanto ficar "à vista".
     setupInstallments: contract.setupInstallments || form.setupInstallments !== "1" ? Number(form.setupInstallments) : undefined,
-    ...(touchedRenewal ? { autoRenew: form.autoRenew, renewalTermMonths: Number(form.renewalTermMonths) || undefined, readjustment, noticeDays: Number(form.noticeDays) || undefined } : {}),
+    ...(noFixedTerm ? (touchedReadjustment ? { readjustment } : {}) : touchedRenewal ? { autoRenew: form.autoRenew, renewalTermMonths: Number(form.renewalTermMonths) || undefined, readjustment, noticeDays: Number(form.noticeDays) || undefined } : {}),
   };
 }
 
@@ -81,6 +90,8 @@ export interface ConditionsFieldsProps {
   hasPaymentMethod: boolean;
   /** Mostrar o bloco "Renovação" (renovação automática, prazo, reajuste, antecedência). */
   renewal?: boolean;
+  /** Contrato sem prazo final: o prazo aparece travado e, no lugar da renovação, só o reajuste. */
+  noFixedTerm?: boolean;
   /** Índices de reajuste do cadastro (campo «Índice»). */
   indices?: ReadjustmentIndexOption[];
   /** Índice que o contrato já usa (continua na lista mesmo desativado). */
@@ -88,7 +99,7 @@ export interface ConditionsFieldsProps {
 }
 
 /** Campos das condições do contrato (reutilizados pelo card de condições e pelo diálogo de aditivo). */
-export function ConditionsFields({ id, form, onChange, hasPaymentMethod, renewal = true, indices = [], currentIndex }: ConditionsFieldsProps) {
+export function ConditionsFields({ id, form, onChange, hasPaymentMethod, renewal = true, noFixedTerm = false, indices = [], currentIndex }: ConditionsFieldsProps) {
   const set = (patch: Partial<ConditionsForm>) => onChange({ ...form, ...patch });
   return (
     <div className="flex flex-col gap-4">
@@ -102,9 +113,15 @@ export function ConditionsFields({ id, form, onChange, hasPaymentMethod, renewal
         <FormField label="Recorrência" htmlFor={`${id}-r`} required>
           <Select id={`${id}-r`} value={form.recurrence} onChange={(e) => set({ recurrence: e.target.value as Contract["recurrence"] })} options={Object.entries(RECURRENCE_LABELS).map(([value, label]) => ({ value, label }))} />
         </FormField>
-        <FormField label="Prazo (meses)" htmlFor={`${id}-t`} required>
-          <Input id={`${id}-t`} inputMode="numeric" value={form.termMonths} onChange={(e) => set({ termMonths: e.target.value })} className="h-11 md:h-9" />
-        </FormField>
+        {noFixedTerm ? (
+          <FormField label="Prazo" htmlFor={`${id}-t`} hint="Vale até ser cancelado">
+            <Input id={`${id}-t`} value={NO_FIXED_TERM_LABEL} disabled readOnly className="h-11 md:h-9" />
+          </FormField>
+        ) : (
+          <FormField label="Prazo (meses)" htmlFor={`${id}-t`} required>
+            <Input id={`${id}-t`} inputMode="numeric" value={form.termMonths} onChange={(e) => set({ termMonths: e.target.value })} className="h-11 md:h-9" />
+          </FormField>
+        )}
         <FormField label="Forma de pagamento" htmlFor={`${id}-pm`}>
           <Select id={`${id}-pm`} value={form.paymentMethod} onChange={(e) => set({ paymentMethod: e.target.value })} placeholder={hasPaymentMethod ? undefined : "Não informada (boleto)"} options={SALE_PAYMENT_METHODS.map((m) => ({ value: m, label: SALE_PAYMENT_METHOD_LABELS[m] }))} />
         </FormField>
@@ -117,15 +134,19 @@ export function ConditionsFields({ id, form, onChange, hasPaymentMethod, renewal
       </FormField>
       {renewal ? (
         <fieldset className="grid gap-4 rounded-lg border border-border p-3 sm:grid-cols-2" data-testid="renewal-fields">
-          <legend className="px-1 text-xs font-semibold uppercase tracking-wide text-muted">Renovação</legend>
-          <Switch label="Renovação automática" description={form.autoRenew ? "Ao fim da vigência o contrato é renovado pela varredura diária (aditivo de renovação)." : "Sem renovação automática: o CS negocia a renovação na janela de 90 dias."} checked={form.autoRenew} onCheckedChange={(v) => set({ autoRenew: v })} className="w-full rounded-lg border border-border px-3 py-2 sm:col-span-2" />
-          <FormField label="Prazo da renovação (meses)" htmlFor={`${id}-rt`} hint="Padrão: o prazo do contrato">
-            <Input id={`${id}-rt`} inputMode="numeric" value={form.renewalTermMonths} onChange={(e) => set({ renewalTermMonths: e.target.value })} className="h-11 md:h-9" />
-          </FormField>
-          <FormField label="Antecedência (dias)" htmlFor={`${id}-nd`} hint="Dias antes do fim da vigência para renovar">
-            <Input id={`${id}-nd`} inputMode="numeric" value={form.noticeDays} onChange={(e) => set({ noticeDays: e.target.value })} className="h-11 md:h-9" />
-          </FormField>
-          <FormField label="Reajuste anual" htmlFor={`${id}-rj`} hint="Aplicado todo ano no aniversário da assinatura do contrato. Índice: acumulado de 12 meses buscado sozinho (Financeiro › Cadastros › Índices)">
+          <legend className="px-1 text-xs font-semibold uppercase tracking-wide text-muted">{noFixedTerm ? "Reajuste" : "Renovação"}</legend>
+          {noFixedTerm ? null : (
+            <>
+              <Switch label="Renovação automática" description={form.autoRenew ? "Ao fim da vigência o contrato é renovado pela varredura diária (aditivo de renovação)." : "Sem renovação automática: o CS negocia a renovação na janela de 90 dias."} checked={form.autoRenew} onCheckedChange={(v) => set({ autoRenew: v })} className="w-full rounded-lg border border-border px-3 py-2 sm:col-span-2" />
+              <FormField label="Prazo da renovação (meses)" htmlFor={`${id}-rt`} hint="Padrão: o prazo do contrato">
+                <Input id={`${id}-rt`} inputMode="numeric" value={form.renewalTermMonths} onChange={(e) => set({ renewalTermMonths: e.target.value })} className="h-11 md:h-9" />
+              </FormField>
+              <FormField label="Antecedência (dias)" htmlFor={`${id}-nd`} hint="Dias antes do fim da vigência para renovar">
+                <Input id={`${id}-nd`} inputMode="numeric" value={form.noticeDays} onChange={(e) => set({ noticeDays: e.target.value })} className="h-11 md:h-9" />
+              </FormField>
+            </>
+          )}
+          <FormField label="Reajuste anual" htmlFor={`${id}-rj`} hint={`Aplicado todo ano no aniversário ${noFixedTerm ? "do contrato" : "da assinatura do contrato"}. Índice: acumulado de 12 meses buscado sozinho (Financeiro › Cadastros › Índices)`}>
             <Select id={`${id}-rj`} value={form.readjustmentType} onChange={(e) => set({ readjustmentType: e.target.value as ContractReadjustment["type"] })} options={(Object.keys(READJUSTMENT_TYPE_LABELS) as ContractReadjustment["type"][]).map((t) => ({ value: t, label: READJUSTMENT_TYPE_LABELS[t] }))} />
           </FormField>
           {form.readjustmentType === "percentual" ? (
@@ -162,22 +183,22 @@ export function ContractConditionsCard({ contract, canEdit, sent, amendable, ind
 
   const save = async () => {
     const ok = await run(
-      () => updateContractConditionsAction({ contractId: contract.id, ...conditionsPayload(form, contract) }),
+      () => updateContractConditionsAction({ contractId: contract.id, ...conditionsPayload(form, contract), termMonths: Number(form.termMonths) }),
       (d) => (d.versioned ? `Condições salvas: contrato v${contract.version + 1} criado (reenvie para assinatura)` : "Condições salvas"),
     );
     if (ok) setEditing(false);
   };
 
-  const renewalText = contract.autoRenew ? `Automática · ${contract.renewalTermMonths ?? contract.termMonths} meses · ${contract.noticeDays ?? 30} dias antes` : contract.autoRenew === false ? "Pelo CS (sem renovação automática)" : "Não definida (renovação negociada pelo CS)";
+  const renewalText = hasNoFixedTerm(contract) ? NO_RENEWAL_LABEL : contract.autoRenew ? `Automática · ${contract.renewalTermMonths ?? contract.termMonths} meses · ${contract.noticeDays ?? 30} dias antes` : contract.autoRenew === false ? "Pelo CS (sem renovação automática)" : "Não definida (renovação negociada pelo CS)";
   const rows: [string, string][] = [
     ["Dia de vencimento", `Dia ${contract.billingDay}`],
     ["Primeiro vencimento", contract.firstDueDate ? formatDate(contract.firstDueDate) : "Definido ao gerar as cobranças"],
     ["Recorrência", RECURRENCE_LABELS[contract.recurrence]],
-    ["Prazo", `${contract.termMonths} meses`],
+    ["Prazo", termLabel(contract.termMonths)],
     ["Forma de pagamento", contract.paymentMethod ? SALE_PAYMENT_METHOD_LABELS[contract.paymentMethod] : "Não informada (boleto)"],
     ["Parcelas da adesão", (contract.setupInstallments ?? 1) > 1 ? `${contract.setupInstallments}x` : "À vista"],
     ["Condição de pagamento", contract.paymentCondition || "—"],
-    ["Vigência", contract.startDate ? `${formatDate(contract.startDate)} a ${formatDate(contract.endDate)}` : "Começa na liberação"],
+    ["Vigência", contract.startDate ? validityLabel(contract.startDate, contract.endDate) : "Começa na liberação"],
     ["Renovação", renewalText],
     ["Reajuste anual", contract.readjustment && contract.readjustment.type !== "nenhum" ? `${describeReadjustment(contract.readjustment, names)} · no aniversário do contrato` : "Sem reajuste"],
   ];

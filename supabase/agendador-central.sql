@@ -1,8 +1,8 @@
 -- =====================================================================================================================
 -- INTEROS — agendador da Central de Atendimento (pg_cron + pg_net do Supabase).
 --
--- Por que existe: o plano atual da Vercel só roda tarefas agendadas uma vez por dia. A Central precisa de uma
--- verificação a cada 5 minutos (transbordo de fila, aviso de posição, lembrete e encerramento por falta de resposta,
+-- Por que existe: quando foi criado, o plano da Vercel só rodava tarefas agendadas uma vez por dia. A Central precisa
+-- de uma verificação a cada 5 minutos (transbordo de fila, aviso de posição, lembrete e encerramento por falta de resposta,
 -- menu sem resposta, limpeza dos registros técnicos, sincronização dos modelos do WhatsApp, relatórios agendados, a
 -- rotina do ERP e a conferência rápida dos pagamentos no banco). O Supabase chama a rota /api/cron/central do INTEROS a
 -- cada 5 minutos.

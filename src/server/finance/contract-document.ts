@@ -17,6 +17,7 @@ import { mergedBillingData } from "./service";
 import { fillDocx } from "./docx";
 import { pdfSafe } from "@/server/reports/export-pdf";
 import { BLANK, isCompanySigner, resolveRepresentativeDocument, contractFieldValues, contractFirstYear, extractVariables, fillTemplateText, templateDataGaps, variableValues, type TemplateDataGap } from "@/domain/contract-templates";
+import { hasNoFixedTerm, NO_RENEWAL_LABEL, termLabel } from "@/domain/contract-term";
 import { COLLECTIONS, type Client, type Contact, type Contract, type ContractDocumentTemplate, type Opportunity, type Organization } from "@/domain/types";
 import type { DocumentReadiness } from "@/components/finance/signature-document-options";
 import { formatDocument } from "@/lib/format";
@@ -335,11 +336,11 @@ export function contractPdf(data: ContractDocumentData): Promise<{ buffer: Buffe
 
     // Condições
     heading("Condições");
-    line(`Recorrência: ${RECURRENCE_LABELS[c.recurrence]} · prazo de ${c.termMonths} meses · vencimento todo dia ${c.billingDay}`);
+    line(`Recorrência: ${RECURRENCE_LABELS[c.recurrence]} · ${hasNoFixedTerm(c) ? "" : "prazo de "}${termLabel(c.termMonths).toLowerCase()} · vencimento todo dia ${c.billingDay}`);
     if (c.firstDueDate) line(`Primeiro vencimento: ${br(c.firstDueDate)}`);
-    if (c.startDate) line(`Vigência: ${br(c.startDate)} a ${br(c.endDate)}`);
+    if (c.startDate) line(`Vigência: ${c.endDate ? `${br(c.startDate)} a ${br(c.endDate)}` : `desde ${br(c.startDate)}`}`);
     if (c.paymentMethod) line(`Forma de pagamento: ${paymentMethodLabel(c.paymentMethod)}${c.setupInstallments && c.setupInstallments > 1 ? ` · adesão em ${c.setupInstallments} parcelas` : ""}`);
-    if (c.autoRenew !== undefined) line(`Renovação: ${c.autoRenew ? `automática por ${c.renewalTermMonths ?? c.termMonths} meses` : "mediante negociação"}`);
+    if (c.autoRenew !== undefined) line(`Renovação: ${hasNoFixedTerm(c) ? NO_RENEWAL_LABEL.toLowerCase() : c.autoRenew ? `automática por ${c.renewalTermMonths ?? c.termMonths} meses` : "mediante negociação"}`);
     if (c.paymentCondition?.trim()) {
       heading("Condição de pagamento");
       line(c.paymentCondition.trim());

@@ -7,6 +7,8 @@ import { createPartnerOfficeAction, updatePartnerOfficeAction } from "@/server/p
 import type { Option } from "@/server/partners/admin-queries";
 import { ASSISTANT_MAX_MONTHLY_QUESTIONS, ASSISTANT_MONTHLY_QUESTIONS } from "@/domain/partners/office-assistant";
 import { DRIVE_DEFAULT_QUOTA_GB, DRIVE_MAX_QUOTA_GB } from "@/domain/partners/office-drive";
+import { XML_NOTES_DEFAULT, XML_NOTES_MAX, XML_NOTES_MIN } from "@/domain/partners/xml-import";
+import { formatNumber } from "@/lib/format";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { FormError } from "@/components/ui/form-error";
@@ -28,9 +30,11 @@ export interface PartnerOfficeValues {
   driveQuotaGb: string;
   /** Perguntas por mês ao Assistente de IA (texto do campo; vazio = padrão). */
   assistantQuestions: string;
+  /** Notas guardadas no XMLInter (texto do campo; vazio = padrão). */
+  xmlNotes: string;
 }
 
-const EMPTY: PartnerOfficeValues = { name: "", legalName: "", document: "", email: "", phone: "", salesRepId: "", licenseWindowDays: "", driveQuotaGb: "", assistantQuestions: "" };
+const EMPTY: PartnerOfficeValues = { name: "", legalName: "", document: "", email: "", phone: "", salesRepId: "", licenseWindowDays: "", driveQuotaGb: "", assistantQuestions: "", xmlNotes: "" };
 const numberOf = (v: string) => (v.trim() ? Number(v) : undefined);
 
 /** Máscara de CNPJ enquanto digita (o servidor confere os dígitos verificadores). */
@@ -80,6 +84,7 @@ function OfficeForm({ officeId, initial, reps, onClose }: { officeId?: string; i
       licenseWindowDays: numberOf(form.licenseWindowDays),
       driveQuotaGb: numberOf(form.driveQuotaGb),
       assistantQuestions: numberOf(form.assistantQuestions),
+      xmlNotes: numberOf(form.xmlNotes),
     };
     startTransition(async () => {
       if (officeId) {
@@ -133,6 +138,9 @@ function OfficeForm({ officeId, initial, reps, onClose }: { officeId?: string; i
         </FormField>
         <FormField label="Perguntas por mês ao Assistente de IA" htmlFor="po-assistant" hint={`Pergunta com arquivo conta por 3. Vazio = ${ASSISTANT_MONTHLY_QUESTIONS}.`}>
           <Input id="po-assistant" type="number" min={1} max={ASSISTANT_MAX_MONTHLY_QUESTIONS} step={1} value={form.assistantQuestions} onChange={(e) => set("assistantQuestions", e.target.value)} placeholder={String(ASSISTANT_MONTHLY_QUESTIONS)} />
+        </FormField>
+        <FormField label="Notas guardadas no XMLInter" htmlFor="po-xml" hint={`Quantas notas o escritório pode guardar. Vazio = ${formatNumber(XML_NOTES_DEFAULT)}.`}>
+          <Input id="po-xml" type="number" min={XML_NOTES_MIN} max={XML_NOTES_MAX} step={1} value={form.xmlNotes} onChange={(e) => set("xmlNotes", e.target.value)} placeholder={String(XML_NOTES_DEFAULT)} />
         </FormField>
         <div className="sm:col-span-2">
           <FormError message={error} />

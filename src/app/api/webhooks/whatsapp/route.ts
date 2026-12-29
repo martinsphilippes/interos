@@ -5,6 +5,7 @@ import { receiveInboundMessage, recordChannelNotice } from "@/server/conversatio
 import { downloadReceivedMediaBatch } from "@/server/conversations/media";
 import { logChannelEvent } from "@/server/conversations/channel-events";
 import { applyWhatsappStatuses } from "@/server/integrations/communications";
+import { syncBoletoSends } from "@/server/finance/boleto-send";
 import { whatsappEnv } from "@/server/integrations/whatsapp-cloud";
 import { parseWhatsappWebhook } from "@/domain/whatsapp-inbound";
 import { whatsappErrorText } from "@/domain/whatsapp-errors";
@@ -29,7 +30,8 @@ export const maxDuration = 300;
  *      responsável; com chamado aberto do cliente, também no chamado. Aviso repetido (mesmo id da Meta) é ignorado.
  *      Fotos, áudios, vídeos e documentos: a mensagem entra na hora e o arquivo é baixado depois da resposta (media.ts).
  *      Aviso de outro número da mesma conta (phone_number_id diferente do configurado) fica só nos registros técnicos.
- *      Statuses (sent/delivered/read/failed): atualizam `communications.status` pela id da mensagem (externalId).
+ *      Statuses (sent/delivered/read/failed): atualizam `communications.status` pela id da mensagem (externalId) e a
+ *      situação do envio do boleto na cobrança (src/server/finance/boleto-send.ts).
  * Respostas: 200 { processed, results, statuses } · 400 JSON inválido · 401 assinatura/token inválido · 503 não configurado.
  */
 
@@ -110,10 +112,13 @@ export async function POST(request: NextRequest) {
       results.push({ error: "falha ao processar" });
     }
   }
-  let statuses: Awaited<ReturnType<typeof applyWhatsappStatuses>> = { matched: 0, updated: 0, ignored: 0 };
+  let statuses = { matched: 0, updated: 0, ignored: 0 };
   if (updates.length > 0) {
     try {
-      statuses = await applyWhatsappStatuses(updates);
+      const { changes, ...counts } = await applyWhatsappStatuses(updates);
+      statuses = counts;
+      // Boleto enviado em lote: a situação na cobrança acompanha a da mensagem (entregue, lida, falhou).
+      await syncBoletoSends(changes);
       for (const u of updates.filter((x) => x.status === "failed")) {
         const e = u.errors?.[0];
         await logChannelEvent({ channel: "whatsapp", kind: "envio", result: "falha", detail: whatsappErrorText(e && { code: e.code, message: e.message ?? e.title }), externalId: u.id, providerCode: e?.code !== undefined ? String(e.code) : undefined });

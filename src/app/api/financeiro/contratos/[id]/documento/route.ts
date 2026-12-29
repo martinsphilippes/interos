@@ -1,6 +1,7 @@
 import { requireApiPermission } from "@/server/auth/session";
 import { canSeeContractValues, contractAccessById } from "@/server/finance/access";
 import { contractDocumentData, contractDocx, contractPdf } from "@/server/finance/contract-document";
+import { isPriorContract } from "@/domain/contract-term";
 
 /**
  * Documento do contrato para assinatura: ?formato=pdf (gerado pelo INTEROS) ou ?formato=docx (modelo Word preenchido).
@@ -16,6 +17,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
   if (!canSeeContractValues(user)) return Response.json({ ok: false, error: "Baixar o documento exige ver os valores do contrato." }, { status: 403 });
   const data = await contractDocumentData(id);
   if (!data) return Response.json({ ok: false, error: "Contrato não encontrado." }, { status: 404 });
+  if (isPriorContract(data.contract)) return Response.json({ ok: false, error: "Contrato anterior ao INTEROS: o documento assinado não foi gerado aqui." }, { status: 404 });
   const sp = new URL(request.url).searchParams;
   const format = sp.get("formato") === "docx" ? "docx" : "pdf";
   const file = format === "docx" ? await contractDocx(data) : await contractPdf(data);

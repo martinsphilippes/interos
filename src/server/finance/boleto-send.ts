@@ -1,0 +1,934 @@
+import "server-only";
+/**
+ * Envio dos boletos pelo WhatsApp em lote (tela «Enviar boletos»; regras puras em src/domain/boleto-send.ts). A situação
+ * de cada envio fica na própria cobrança (`Billing.boletoSend`) e só muda em transação: duas pessoas, ou as duas vias,
+ * nunca mandam o mesmo boleto.
+ *
+ * - Pela Meta: `queueBoletoSends` põe na fila e `runBoletoQueue` envia — logo depois da resposta da tela e a cada 5
+ *   minutos no agendador da Central — até acabar o tempo da rodada, o limite diário da conta ou o horário (8h às 20h).
+ *   O que sobra continua sozinho depois. Problema da conta (cartão, token, modelo, bloqueio) para a fila e avisa.
+ * - Pelo WhatsApp do aparelho: `stepDeviceSends` separa as próximas conversas, com o texto e o link do PDF prontos, e
+ *   guarda o que a pessoa diz que enviou. O INTEROS nunca aperta enviar por ela.
+ * - `syncBoletoSends`: os avisos da Meta (entregue, lida, falhou) chegam à cobrança pelo webhook.
+ */
+import { randomUUID } from "node:crypto";
+import { docdb, FieldValue } from "@/server/docdb";
+import { col, createIfAbsent, getById, getManyByIds, newId, nowIso, orgQuery, txGetOwn } from "@/server/db";
+import { BusinessError } from "@/server/auth/error-classes";
+import { resolveDataScope } from "@/server/auth/scope";
+import { emitEvent } from "@/server/events";
+import { notify } from "@/server/notifications";
+import { getDepartmentManager } from "@/server/workflow/service";
+import { isConnected } from "@/server/integrations/status";
+import { sendOrRecord, type CommunicationStatusChange } from "@/server/integrations/communications";
+import { createWhatsappTemplate, uploadTemplateSample, whatsappEnv, whatsappMessagingLimit } from "@/server/integrations/whatsapp-cloud";
+import { listTemplates, META_STATUS, templateId, templateKeyOf } from "@/server/conversations/templates";
+import { attachPortalLinkCommunication, createMessagePortalLink, revokePortalLink } from "@/server/portal/service";
+import { billingMobile } from "@/domain/billing-recipient";
+import { boletoPrintModel, formatDocumentNumber } from "@/domain/boleto-print";
+import { linhaDigitavelToBarcode, type BankCollectionSettings } from "@/domain/bradesco-cobranca";
+import {
+  advancedStatus,
+  BOLETO_TEMPLATE_KINDS,
+  BOLETO_TEMPLATE_LANGUAGE,
+  boletoLineDigits,
+  boletoSendBlock,
+  boletoTemplateBody,
+  boletoTemplateOf,
+  boletoTemplateParams,
+  currentSend,
+  dailyRoom,
+  DEFAULT_DAILY_LIMIT,
+  deviceBoletoText,
+  deviceSendLinks,
+  inSendHours,
+  latestBoletoTemplates,
+  MAX_FAILURES_IN_A_ROW,
+  nextBoletoTemplateName,
+  parseMessagingLimit,
+  refusalKind,
+  SAMPLE_BILLING,
+  SAMPLE_BOLETO_LINE,
+  SAMPLE_CLIENT,
+  sendableBoletoTemplate,
+  SEND_HOURS,
+  sendGroup,
+  sendInProgressOrDone,
+  SENDING_STALE_MS,
+  type Beneficiary,
+  type BoletoTemplateKind,
+  type DeviceSendLinks,
+  type SendBlock,
+  type SendGroup,
+} from "@/domain/boleto-send";
+import { fillTemplate } from "@/domain/message-variables";
+import { displayPhone, mobileDigits, toInternationalDigits } from "@/domain/phone";
+import { PORTAL_BOLETO_URL_MASK, PORTAL_URL_MASK, portalBoletoUrl } from "@/domain/portal";
+import {
+  COLLECTIONS,
+  type Billing,
+  type BillingBoletoSend,
+  type BoletoSendStatus,
+  type Client,
+  type Communication,
+  type Contact,
+  type Contract,
+  type CurrentUser,
+  type MessageTemplate,
+  type Settings,
+  type UserRef,
+} from "@/domain/types";
+import { dateKey } from "@/lib/format";
+import { assertContractsAccess, filterContractsByScope } from "./access";
+import { billingBoletoPdf, productionCollection, renderBoletoPdf } from "./boleto-pdf";
+import { billingLabel, generatedBoletoRef } from "./billing-message";
+import { SYSTEM_ACTOR } from "./billing";
+
+const BILLING = COLLECTIONS.billing;
+const PAGE = "/financeiro/cobrancas/enviar";
+/** Envios ao mesmo tempo pela Meta: cada um leva 1 a 2 s (PDF, arquivo e mensagem). */
+const CONCURRENCY = 4;
+/** Cobranças lidas por vez durante a rodada: os dados de cada uma têm poucos segundos quando ela sai. */
+const BLOCK = 40;
+/** Vezes que a mesma mensagem volta para a fila porque a Meta pediu para ir mais devagar. */
+const MAX_PACE_RETRIES = 5;
+/** Muitas mensagens para este número: espera só ele, os outros seguem. */
+const SAME_NUMBER_TOO_FAST = 131056;
+
+const actorOf = (user: Pick<CurrentUser, "id" | "name">): UserRef => ({ id: user.id, name: user.name });
+const toBilling = (id: string, data: unknown) => ({ ...(data as Omit<Billing, "id">), id }) as Billing;
+const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error)).slice(0, 500);
+
+// ---------------------------------------------------------------------------
+// Situação do envio na cobrança
+// ---------------------------------------------------------------------------
+
+/** Relê a cobrança numa transação e grava a nova situação (null apaga; undefined não mexe). Devolve se gravou. */
+async function changeSend(billingId: string, decide: (current: Billing) => BillingBoletoSend | null | undefined): Promise<boolean> {
+  const ref = col(BILLING).doc(billingId);
+  return docdb.runTransaction(async (tx) => {
+    const snap = await txGetOwn(tx, ref);
+    if (!snap) return false;
+    const next = decide(toBilling(billingId, snap.data()));
+    if (next === undefined) return false;
+    tx.update(ref, { boletoSend: next ?? FieldValue.delete(), updatedAt: nowIso() });
+    return true;
+  });
+}
+
+/** Muda o envio só se ele ainda é este (mesma tentativa) e está nesta situação. */
+function changeAttempt(billingId: string, communicationId: string, from: BoletoSendStatus, next: (send: BillingBoletoSend) => BillingBoletoSend | null): Promise<boolean> {
+  return changeSend(billingId, ({ boletoSend: send }) => (send?.communicationId === communicationId && send.status === from ? next(send) : undefined));
+}
+
+/** Volta para a fila: a próxima vez é outra tentativa, com outra comunicação. */
+const backToQueue = (send: BillingBoletoSend): BillingBoletoSend => ({ ...send, status: "na_fila", at: nowIso(), communicationId: undefined, error: undefined });
+const failed = (send: BillingBoletoSend, error: string, uncertain = false): BillingBoletoSend => ({ ...send, status: "falha", at: nowIso(), error, ...(uncertain ? { uncertain } : {}) });
+
+/**
+ * Boleto enviado fora do lote («Enviar boleto» da cobrança, régua): fica marcado aqui para o lote não mandar de novo.
+ * Não mexe num envio do lote em andamento nem no que já saiu.
+ */
+export async function markBoletoSent(billing: Billing, input: { via: BillingBoletoSend["via"]; to?: string; communicationId: string; actor: UserRef }): Promise<void> {
+  await changeSend(billing.id, (b) => {
+    const ref = generatedBoletoRef(b);
+    const send = currentSend(b);
+    if (!ref || sendInProgressOrDone(send, Date.now())) return undefined;
+    return { via: input.via, status: "enviada", ref, at: nowIso(), by: input.actor.id, byName: input.actor.name, to: toInternationalDigits(input.to) || undefined, attempt: (send?.attempt ?? 0) + 1, communicationId: input.communicationId };
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Quem recebe
+// ---------------------------------------------------------------------------
+
+/** O que a lista e a conferência leem da cobrança. */
+const BILLING_FIELDS = ["organizationId", "clientId", "contractId", "type", "installment", "competence", "amount", "dueDate", "status", "provider", "externalId", "boleto", "emissionProblems", "boletoSend"];
+const CONTRACT_FIELDS = ["clientId", "number", "status", "contactId", "sellerId", "ownerId", "opportunityId"];
+const CLIENT_FIELDS = ["legalName", "tradeName", "status", "communicationOptOut", "whatsapp", "phone"];
+const CONTACT_FIELDS = ["clientId", "name", "role", "phone", "whatsapp", "isPrimary"];
+
+/** Muitos: a coleção inteira só com os campos usados pesa menos que os documentos completos de cada um. */
+async function readMany<T extends Contract | Client>(name: typeof COLLECTIONS.contracts | typeof COLLECTIONS.clients, fields: string[], ids: string[]): Promise<Map<string, T>> {
+  if (ids.length <= 2 * BLOCK) return getManyByIds<T>(name, ids);
+  const snap = await orgQuery(name).select(...fields).get();
+  return new Map(snap.docs.map((d) => [d.id, { ...d.data(), id: d.id } as unknown as T]));
+}
+
+interface SendContext {
+  billing: Billing;
+  contract?: Contract;
+  client?: Client;
+  mobile: ReturnType<typeof billingMobile<Contact>>;
+  block: SendBlock | null;
+}
+
+async function sendContexts(billings: Billing[], now: Date): Promise<SendContext[]> {
+  const clientIds = [...new Set(billings.map((b) => b.clientId))];
+  if (clientIds.length === 0) return [];
+  const [settings, contracts, clients, people] = await Promise.all([
+    productionCollection(),
+    readMany<Contract>(COLLECTIONS.contracts, CONTRACT_FIELDS, billings.map((b) => b.contractId)),
+    readMany<Client>(COLLECTIONS.clients, CLIENT_FIELDS, clientIds),
+    orgQuery(COLLECTIONS.contacts, clientIds.length > 2 * BLOCK ? [] : [["clientId", "in", clientIds]]).select(...CONTACT_FIELDS).get(),
+  ]);
+  const contacts = new Map<string, Contact[]>();
+  for (const d of people.docs) {
+    const c = { ...d.data(), id: d.id } as unknown as Contact;
+    contacts.set(c.clientId, [...(contacts.get(c.clientId) ?? []), c]);
+  }
+  const today = dateKey(now);
+  return billings.map((billing) => {
+    const contract = contracts.get(billing.contractId);
+    const client = clients.get(billing.clientId);
+    const mobile = contract && client ? billingMobile<Contact>({ contract, client, contacts: contacts.get(billing.clientId) ?? [] }) : null;
+    const block = boletoSendBlock({ billing, boletoRef: generatedBoletoRef(billing), contract, client, mobile: mobile?.to, today });
+    return { billing, contract, client, mobile, block: block ?? printBlock(billing, contract!, client!, settings) };
+  });
+}
+
+/** A conferência que o PDF faz (boleto gravado × cobrança × conta do banco), antes de qualquer mensagem sair. */
+function printBlock(billing: Billing, contract: Contract, client: Client, settings: BankCollectionSettings | undefined): SendBlock | null {
+  const print = boletoPrintModel({ billing, billingLabel: billingLabel(billing), contractNumber: contract.number, client, settings });
+  return print.ok ? null : { kind: "boleto", text: print.problems.join(". ") };
+}
+
+/** As cobranças pedidas pela tela, na ordem pedida, todas no escopo da pessoa. */
+async function contextsFor(user: CurrentUser, ids: string[], now: Date): Promise<SendContext[]> {
+  const billings = await getManyByIds<Billing>(BILLING, ids);
+  const contexts = await sendContexts([...new Set(ids)].flatMap((id) => billings.get(id) ?? []), now);
+  await assertContractsAccess(user, contexts.flatMap((c) => c.contract ?? []), "financeiro.cobrancas");
+  return contexts;
+}
+
+/** Só as cobranças que a pessoa alcança (o resto some, sem erro). */
+async function inScope(user: CurrentUser, contexts: SendContext[]): Promise<SendContext[]> {
+  const visible = new Set((await filterContractsByScope(contexts.flatMap((c) => c.contract ?? []), await resolveDataScope(user, "financeiro.cobrancas"))).map((c) => c.id));
+  return contexts.filter((c) => visible.has(c.billing.contractId));
+}
+
+const clientName = (c: Pick<Client, "tradeName" | "legalName"> | undefined) => c?.tradeName || c?.legalName || "Cliente";
+
+/** Beneficiário das mensagens: o do contrato de cobrança do Bradesco, o mesmo que sai no boleto. */
+async function boletoBeneficiary(): Promise<Beneficiary | null> {
+  const settings = await productionCollection();
+  const name = settings?.beneficiaryName?.trim();
+  return settings && name ? { name, document: formatDocumentNumber(settings.beneficiaryDocument) } : null;
+}
+
+async function requireBeneficiary(): Promise<Beneficiary> {
+  const beneficiary = await boletoBeneficiary();
+  if (!beneficiary) throw new BusinessError("Informe a razão social e o CNPJ do beneficiário em Administração › Integrações › Bradesco: eles vão na mensagem do boleto");
+  return beneficiary;
+}
+
+// ---------------------------------------------------------------------------
+// Estado da fila (setting `envio_boletos`)
+// ---------------------------------------------------------------------------
+
+const QUEUE_SETTING = "envio_boletos";
+const QUEUE_DOC = `setting_${QUEUE_SETTING}`;
+
+interface QueueState {
+  /** Parada por alguém ou, com `error`, por um problema da conta. */
+  paused?: { reason: string; at: string; byName?: string; error?: boolean } | null;
+  /** Rodada em andamento: uma por vez. */
+  lease?: { id: string; until: string } | null;
+  /** Limite diário que a Meta informou. */
+  limit?: { tier: string; at: string };
+  lastRun?: { at: string; sent: number; failed: number; note: string };
+  /** Desde que a fila começou: vira o aviso do fim. */
+  progress?: { sent: number; failed: number; by: string[] };
+}
+
+async function queueState(): Promise<QueueState> {
+  return ((await getById<Settings>(COLLECTIONS.settings, QUEUE_DOC))?.value ?? {}) as QueueState;
+}
+
+/** Muda o estado da fila com ele travado; undefined não grava. Devolve se gravou. */
+async function changeQueue(decide: (state: QueueState) => QueueState | undefined): Promise<boolean> {
+  await createIfAbsent<Settings>(COLLECTIONS.settings, QUEUE_DOC, { key: QUEUE_SETTING, value: {}, description: "Fila de envio dos boletos pelo WhatsApp." });
+  const ref = col(COLLECTIONS.settings).doc(QUEUE_DOC);
+  return docdb.runTransaction(async (tx) => {
+    const snap = await txGetOwn(tx, ref);
+    const next = decide((snap?.get("value") ?? {}) as QueueState);
+    if (!next) return false;
+    tx.update(ref, { value: next, updatedAt: nowIso() });
+    return true;
+  });
+}
+
+/** Para a fila por um problema que vale para todas as mensagens e avisa o Financeiro e quem mandou enviar. */
+async function stopQueue(reason: string, by: string[]): Promise<void> {
+  const at = nowIso();
+  const stopped = await changeQueue((s) => (s.paused ? undefined : { ...s, paused: { reason, at, error: true } }));
+  if (!stopped) return;
+  const manager = await getDepartmentManager("financeiro");
+  await notify({ userIds: [manager?.id ?? "", ...by], kind: "critica", title: "O envio dos boletos parou", body: reason, href: PAGE, key: `envio_boletos_parou_${at}` });
+}
+
+export async function pauseBoletoQueue(actor: UserRef): Promise<void> {
+  await changeQueue((s) => (s.paused ? undefined : { ...s, paused: { reason: "Pausado", at: nowIso(), byName: actor.name } }));
+}
+
+export async function resumeBoletoQueue(): Promise<void> {
+  await changeQueue((s) => (s.paused ? { ...s, paused: null } : undefined));
+}
+
+/** Cobranças numa destas situações do envio, só com os campos da conferência. */
+async function billingsBySend(...status: BoletoSendStatus[]): Promise<Billing[]> {
+  const snap = await orgQuery(BILLING, [["boletoSend.status", "in", status]]).select(...BILLING_FIELDS).get();
+  return snap.docs.map((d) => toBilling(d.id, d.data()));
+}
+
+/** Celulares que receberam modelo pela Meta nas últimas 24 h: é o que conta no limite diário da conta. */
+async function numbersLast24h(now: Date): Promise<Set<string>> {
+  const since = new Date(now.getTime() - 86_400_000).toISOString();
+  const snap = await orgQuery(COLLECTIONS.communications, [["channel", "==", "whatsapp"], ["direction", "==", "saida"], ["provider", "==", "meta"]])
+    .where("createdAt", ">=", since)
+    .select("address", "templateKey", "status")
+    .get();
+  const sent = snap.docs.map((d) => d.data() as Partial<Communication>).filter((c) => c.templateKey?.startsWith("modelo:") && c.status !== "falha");
+  return new Set(sent.map((c) => toInternationalDigits(c.address)).filter(Boolean));
+}
+
+/** Limite diário da conta, relido da Meta a cada hora; sem resposta dela, vale o último (ou o de conta nova). */
+async function readDailyLimit(state: QueueState, now: Date): Promise<number | null> {
+  if (state.limit && now.getTime() - Date.parse(state.limit.at) < 3600_000) return parseMessagingLimit(state.limit.tier);
+  const read = await whatsappMessagingLimit();
+  if (!read.ok) return state.limit ? parseMessagingLimit(state.limit.tier) : DEFAULT_DAILY_LIMIT;
+  await changeQueue((s) => ({ ...s, limit: { tier: read.tier, at: now.toISOString() } }));
+  return parseMessagingLimit(read.tier);
+}
+
+// ---------------------------------------------------------------------------
+// Via 1: pela Meta
+// ---------------------------------------------------------------------------
+
+export interface QueueResult {
+  queued: number;
+  /** O que ficou de fora e por quê. */
+  refused: { id: string; text: string }[];
+}
+
+/** Põe na fila os boletos que podem sair; o resto volta com o motivo. */
+export async function queueBoletoSends(user: CurrentUser, ids: string[], now: Date = new Date()): Promise<QueueResult> {
+  if (!isConnected("whatsapp")) throw new BusinessError("O WhatsApp da Meta ainda não está ligado");
+  if (!sendableBoletoTemplate(await listTemplates())) throw new BusinessError("A mensagem dos boletos ainda não foi aprovada pela Meta");
+  const contexts = await contextsFor(user, ids, now);
+  const nowMs = now.getTime();
+  const refused: QueueResult["refused"] = [];
+  const ready = contexts.filter((c) => {
+    const text = sendInProgressOrDone(currentSend(c.billing), nowMs) ?? c.block?.text;
+    if (text) refused.push({ id: c.billing.id, text });
+    return !text;
+  });
+  const actor = actorOf(user);
+  let queued = 0;
+  for (let i = 0; i < ready.length; i += 100) {
+    const refs = ready.slice(i, i + 100).map((c) => col(BILLING).doc(c.billing.id));
+    queued += await docdb.runTransaction(async (tx) => {
+      const at = now.toISOString();
+      let n = 0;
+      for (const snap of await tx.getAll(...refs)) {
+        const b = toBilling(snap.id, snap.data() ?? {});
+        const ref = generatedBoletoRef(b);
+        const send = currentSend(b);
+        if (b.status !== "aberta" || !ref || sendInProgressOrDone(send, nowMs)) continue;
+        const next: BillingBoletoSend = { via: "meta", status: "na_fila", ref, at, by: actor.id, byName: actor.name, attempt: send?.attempt ?? 0 };
+        tx.update(snap.ref, { boletoSend: next, updatedAt: at });
+        n += 1;
+      }
+      return n;
+    });
+  }
+  if (queued > 0) {
+    await emitEvent({ type: "note.added", actor, title: `${queued} boleto(s) na fila de envio pelo WhatsApp`, department: "financeiro", payload: { boletoSend: "na_fila", count: queued }, timeline: false });
+  }
+  return { queued, refused };
+}
+
+/** Devolve para «a enviar» o que espera na fila ou falhou (sem `ids`: a fila inteira que a pessoa alcança). */
+export async function returnBoletoSends(user: CurrentUser, ids?: string[]): Promise<number> {
+  const from: BoletoSendStatus[] = ids ? ["na_fila", "falha"] : ["na_fila"];
+  const found = (await billingsBySend(...from)).filter((b) => !ids || ids.includes(b.id));
+  const contexts = await inScope(user, await sendContexts(found, new Date()));
+  let out = 0;
+  for (let i = 0; i < contexts.length; i += 20) {
+    const done = await Promise.all(contexts.slice(i, i + 20).map((c) => changeSend(c.billing.id, ({ boletoSend: send }) => (send && from.includes(send.status) ? null : undefined))));
+    out += done.filter(Boolean).length;
+  }
+  if (out > 0) await emitEvent({ type: "note.added", actor: actorOf(user), title: `${out} boleto(s) de volta para a lista de envio pelo WhatsApp`, department: "financeiro", payload: { boletoSend: "a_enviar", count: out }, timeline: false });
+  return out;
+}
+
+/** Envios que uma rodada interrompida deixou no meio: a comunicação de cada um diz o que aconteceu. */
+async function recoverInterrupted(now: Date): Promise<void> {
+  for (const b of await billingsBySend("enviando")) {
+    const send = b.boletoSend!;
+    if (now.getTime() - Date.parse(send.at) < SENDING_STALE_MS || !send.communicationId) continue;
+    const c = await getById<Communication>(COLLECTIONS.communications, send.communicationId);
+    await changeAttempt(b.id, send.communicationId, "enviando", (s) => {
+      if (!c) return backToQueue(s);
+      if (c.status === "enviada" || c.status === "entregue" || c.status === "lida") return { ...s, status: c.status, at: nowIso() };
+      if (c.status === "falha") return failed(s, c.error ?? "A Meta recusou a mensagem");
+      return failed(s, "O envio foi interrompido: não dá para saber se a mensagem saiu", true);
+    });
+  }
+}
+
+/** O que segura a fila agora; null = pode enviar. */
+function queueHold(state: QueueState, templates: MessageTemplate[], now: Date): string | null {
+  if (!isConnected("whatsapp")) return "WhatsApp da Meta desligado";
+  if (state.paused) return state.paused.reason;
+  if (!sendableBoletoTemplate(templates)) return "A mensagem dos boletos não está aprovada na Meta";
+  if (!inSendHours(now)) return `Fora do horário de envio (${SEND_HOURS.from}h às ${SEND_HOURS.to}h)`;
+  return null;
+}
+
+/**
+ * Envia a fila até o prazo (`budgetMs`), uma rodada por vez. Cada boleto é reservado numa transação antes de ir à Meta,
+ * e a comunicação dele nasce antes do envio: se a rodada morrer no meio, a próxima sabe o que já saiu.
+ */
+export async function runBoletoQueue(budgetMs: number, now: Date = new Date()): Promise<string> {
+  const started = Date.now();
+  await recoverInterrupted(now);
+  const waiting = await billingsBySend("na_fila");
+  if (waiting.length === 0) return "nada na fila";
+  const templates = await listTemplates();
+  const state = await queueState();
+  const hold = queueHold(state, templates, now);
+  if (hold) return `${waiting.length} na fila · ${hold}`;
+  const leaseId = randomUUID();
+  const until = new Date(now.getTime() + budgetMs + 90_000).toISOString();
+  const leased = await changeQueue((s) => (s.paused || (s.lease && s.lease.until > now.toISOString()) ? undefined : { ...s, lease: { id: leaseId, until } }));
+  if (!leased) return "outra rodada está enviando";
+
+  const { kind, template } = sendableBoletoTemplate(templates)!;
+  const run = { sent: 0, failed: 0, inARow: 0, note: "", stop: false, crash: undefined as unknown };
+  const people = new Set<string>();
+  try {
+    const [limit, used] = await Promise.all([readDailyLimit(state, now), numbersLast24h(now)]);
+    const sendOne = async (ctx: SendContext) => {
+      const { billing: b, client, mobile } = ctx;
+      const queuedBy: UserRef = { id: b.boletoSend!.by, name: b.boletoSend!.byName ?? SYSTEM_ACTOR.name };
+      people.add(queuedBy.id);
+      if (ctx.block || !client || !mobile) {
+        // Paga ou cancelada enquanto esperava: sai da fila sem virar falha.
+        const gone = ctx.block?.kind === "paga" || ctx.block?.kind === "cancelada";
+        const left = await changeSend(b.id, ({ boletoSend: send }) => (send?.status === "na_fila" ? (gone ? null : failed(send, ctx.block?.text ?? "Sem celular do cliente no cadastro")) : undefined));
+        if (left && !gone) run.failed += 1;
+        return;
+      }
+      if (!used.has(mobile.to)) {
+        if (dailyRoom(limit, used.size) <= 0) return void (run.note = "Limite diário da Meta atingido: continua quando abrir espaço");
+        used.add(mobile.to);
+      }
+      const communicationId = newId(COLLECTIONS.communications);
+      let full: Billing | undefined;
+      const claimed = await changeSend(b.id, (current) => {
+        const send = currentSend(current);
+        if (send?.status !== "na_fila" || current.status !== "aberta" || !generatedBoletoRef(current)) return undefined;
+        full = current;
+        return { ...send, status: "enviando", at: nowIso(), to: mobile.to, attempt: send.attempt + 1, communicationId };
+      });
+      if (!claimed || !full) return;
+      const fail = async (error: string, uncertain = false) => {
+        await changeAttempt(b.id, communicationId, "enviando", (s) => failed(s, error, uncertain));
+        run.failed += 1;
+        run.inARow += 1;
+        if (run.inARow < MAX_FAILURES_IN_A_ROW || run.stop) return;
+        run.stop = true;
+        run.note = `${MAX_FAILURES_IN_A_ROW} falhas seguidas`;
+        await stopQueue(`${MAX_FAILURES_IN_A_ROW} envios falharam seguidos. O último: ${error}`, [...people]);
+      };
+
+      let document: { bytes: Uint8Array<ArrayBuffer>; filename: string };
+      try {
+        const pdf = await billingBoletoPdf(full);
+        document = { bytes: new Uint8Array(pdf.buffer), filename: pdf.fileName };
+      } catch (error) {
+        return fail(errorText(error));
+      }
+      const params = boletoTemplateParams(kind, full, client);
+      const sent = await sendOrRecord({
+        id: communicationId,
+        channel: "whatsapp",
+        to: mobile.to,
+        text: fillTemplate(template.body, params),
+        whatsappTemplate: { name: template.name, language: template.language, params, document, ...(kind === "botao" ? { boletoLine: boletoLineDigits(full) } : {}) },
+        clientId: client.id,
+        contactId: mobile.contact?.id,
+        templateKey: templateKeyOf(template),
+        entity: { type: "billing", id: b.id },
+        actor: queuedBy,
+        whenNotConnected: "nao_enviada",
+      });
+      if (sent.delivery === "enviada") {
+        await changeAttempt(b.id, communicationId, "enviando", (s) => ({ ...s, status: "enviada", at: nowIso() }));
+        run.sent += 1;
+        run.inARow = 0;
+        await recordSent(ctx, sent.communication, queuedBy);
+        return;
+      }
+      const error = sent.error ?? "A mensagem não saiu";
+      const refusal = sent.retryable ? "ritmo" : refusalKind(sent.errorCode);
+      if (refusal === "cliente") return fail(sent.unanswered ? `${error} Não dá para saber se a mensagem saiu.` : error, sent.unanswered);
+      if (refusal === "ritmo" && b.boletoSend!.attempt + 1 >= MAX_PACE_RETRIES) return fail(error);
+      await changeAttempt(b.id, communicationId, "enviando", backToQueue);
+      if (sent.errorCode === SAME_NUMBER_TOO_FAST) return;
+      run.stop = true;
+      run.note = error;
+      if (refusal === "conta") await stopQueue(error, [...people]);
+    };
+
+    waiting.sort((a, b) => (a.dueDate === b.dueDate ? a.boletoSend!.at.localeCompare(b.boletoSend!.at) || a.id.localeCompare(b.id) : a.dueDate.localeCompare(b.dueDate)));
+    const over = () => run.stop || Date.now() - started >= budgetMs;
+    for (let i = 0; i < waiting.length && !over(); i += BLOCK) {
+      // «Pausar» vale na hora: relido a cada bloco.
+      if (i > 0 && (await queueState()).paused) break;
+      const contexts = await sendContexts(waiting.slice(i, i + BLOCK), now);
+      const worker = async () => {
+        for (let ctx = contexts.shift(); ctx && !over(); ctx = contexts.shift()) {
+          try {
+            await sendOne(ctx);
+          } catch (error) {
+            run.crash ??= error;
+            run.stop = true;
+          }
+        }
+      };
+      await Promise.all(Array.from({ length: CONCURRENCY }, worker));
+    }
+  } finally {
+    await finishRun(leaseId, run, [...people], now);
+  }
+  if (run.crash) throw run.crash;
+  return [`${run.sent} enviado(s)`, run.failed > 0 ? `${run.failed} falha(s)` : "", run.note].filter(Boolean).join(" · ");
+}
+
+/** Fecha a rodada; quando a fila esvazia, avisa quem mandou enviar com o total. */
+async function finishRun(leaseId: string, run: { sent: number; failed: number; note: string }, people: string[], now: Date): Promise<void> {
+  const left = (await billingsBySend("na_fila", "enviando")).length;
+  let done: NonNullable<QueueState["progress"]> | undefined;
+  await changeQueue((s) => {
+    const progress = { sent: (s.progress?.sent ?? 0) + run.sent, failed: (s.progress?.failed ?? 0) + run.failed, by: [...new Set([...(s.progress?.by ?? []), ...people])] };
+    if (left === 0) done = progress;
+    return {
+      ...s,
+      lease: s.lease?.id === leaseId ? null : s.lease,
+      lastRun: { at: now.toISOString(), sent: run.sent, failed: run.failed, note: run.note },
+      progress: left === 0 ? undefined : progress,
+    };
+  });
+  if (!done || done.sent + done.failed === 0) return;
+  await notify({
+    userIds: done.by,
+    kind: done.failed > 0 ? "atencao" : "informativa",
+    title: "Envio dos boletos terminado",
+    body: `${done.sent} enviado(s) pelo WhatsApp${done.failed > 0 ? ` e ${done.failed} que falharam: veja o motivo de cada um` : ""}.`,
+    href: PAGE,
+    key: `envio_boletos_fim_${now.toISOString()}`,
+  });
+}
+
+/** Evento do envio (histórico do cliente e último contato), igual ao de «Enviar boleto». */
+async function recordSent(ctx: SendContext, communication: Communication, actor: UserRef, extra: { manual?: boolean; linkId?: string } = {}): Promise<void> {
+  const { billing: b, contract } = ctx;
+  await emitEvent({
+    type: "whatsapp.message.sent",
+    actor,
+    clientId: b.clientId,
+    entity: { type: "billing", id: b.id },
+    title: `Boleto enviado ${extra.manual ? "manualmente " : ""}por WhatsApp para ${ctx.mobile?.name ?? clientName(ctx.client)} (${billingLabel(b)}${contract ? ` do contrato ${contract.number}` : ""})`,
+    description: communication.body,
+    department: "financeiro",
+    payload: { billingId: b.id, contractId: b.contractId, to: communication.address, channel: "whatsapp", communicationId: communication.id, manual: Boolean(extra.manual), delivered: !extra.manual, includeBoleto: true, batch: true, templateKey: communication.templateKey ?? null, ...(extra.linkId ? { portalLinkId: extra.linkId } : {}) },
+  });
+}
+
+/**
+ * Avisos da Meta sobre as mensagens dos boletos (webhook). A recusa costuma chegar por aqui, depois de a Meta aceitar o
+ * pedido: número sem WhatsApp vira falha do cliente; problema da conta devolve à fila e para tudo.
+ */
+export async function syncBoletoSends(changes: CommunicationStatusChange[]): Promise<void> {
+  for (const change of changes) {
+    const status = change.status;
+    if (change.entityType !== "billing" || !change.entityId || (status !== "enviada" && status !== "entregue" && status !== "lida" && status !== "falha")) continue;
+    const refusal = status === "falha" ? refusalKind(change.errorCode) : undefined;
+    let by: string | undefined;
+    const moved = await changeSend(change.entityId, ({ boletoSend: send }) => {
+      if (!send || send.communicationId !== change.communicationId || !advancedStatus(send.status, status)) return undefined;
+      by = send.by;
+      if (status !== "falha") return { ...send, status, at: change.at };
+      const again = refusal === "conta" || (refusal === "ritmo" && send.attempt < MAX_PACE_RETRIES);
+      return again ? backToQueue(send) : failed(send, change.error ?? "A Meta não entregou a mensagem");
+    });
+    if (moved && refusal === "conta") await stopQueue(change.error ?? "A Meta recusou as mensagens da conta", by ? [by] : []);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Via 2: pelo WhatsApp do aparelho (computador, iPad ou celular)
+// ---------------------------------------------------------------------------
+
+export interface DeviceConversation extends DeviceSendLinks {
+  id: string;
+  client: string;
+  contact: string;
+  phone: string;
+  amount: number;
+  dueDate: string;
+  /** Quando foi separada: depois de alguns minutos sem abrir, ela volta para a lista. */
+  at: string;
+}
+
+/** O que aconteceu desde o último passo e o que separar agora (ids das cobranças). */
+export interface DeviceStep {
+  /** A pessoa enviou. */
+  sent?: string[];
+  /** Acabaram de abrir no WhatsApp: podem ter sido enviadas, só a pessoa sabe. */
+  opened?: string[];
+  /** Não enviadas: voltam para «a enviar». */
+  later?: string[];
+  /** Número errado ou sem WhatsApp. */
+  wrong?: string[];
+  /** Separadas que não vão mais ser abertas agora («Parar»). */
+  release?: string[];
+  /** Próximas a separar. */
+  prepare?: string[];
+}
+
+export interface DeviceStepResult {
+  ready: DeviceConversation[];
+  /** Não puderam ser separadas (já foi paga, outra pessoa abriu…). */
+  refused: { id: string; text: string }[];
+}
+
+/** Quem lê o histórico não abre o portal do cliente por ele. */
+const MASKED_LINKS = { pdf: PORTAL_BOLETO_URL_MASK, portal: PORTAL_URL_MASK };
+
+const isOpenOnDevice = (send: BillingBoletoSend | undefined): send is BillingBoletoSend => send?.via === "aparelho" && send.status === "aberta";
+
+/** O link que foi separado e não chegou a ninguém deixa de valer. */
+async function discardLink(linkId: string | undefined): Promise<void> {
+  if (linkId) await revokePortalLink(linkId, "Mensagem não enviada: o link não chegou ao cliente", SYSTEM_ACTOR, { emit: false }).catch((error) => console.error("[boletos] revogar link não enviado", error));
+}
+
+/** Tira a conversa do aparelho sem a mensagem ter ido (undefined em `next` não mexe): o link dela deixa de valer. */
+async function dropDeviceSend(billingId: string, next: (send: BillingBoletoSend) => BillingBoletoSend | null | undefined): Promise<void> {
+  let linkId: string | undefined;
+  const dropped = await changeSend(billingId, ({ boletoSend: send }) => {
+    if (!isOpenOnDevice(send)) return undefined;
+    linkId = send.linkId;
+    return next(send);
+  });
+  if (dropped) await discardLink(linkId);
+}
+
+/** Um passo da via do aparelho: guarda o que a pessoa fez com as conversas e separa as próximas. */
+export async function stepDeviceSends(user: CurrentUser, step: DeviceStep, now: Date = new Date()): Promise<DeviceStepResult> {
+  const actor = actorOf(user);
+  const { sent = [], opened = [], later = [], wrong = [], release = [], prepare = [] } = step;
+  const [contexts, beneficiary] = await Promise.all([contextsFor(user, [...sent, ...opened, ...later, ...wrong, ...release, ...prepare], now), requireBeneficiary()]);
+  const byId = new Map(contexts.map((c) => [c.billing.id, c]));
+  const each = (ids: string[], run: (ctx: SendContext) => Promise<unknown>) => Promise.all(ids.flatMap((id) => byId.get(id) ?? []).map(run));
+  const at = now.toISOString();
+  await each(opened, (c) => changeSend(c.billing.id, ({ boletoSend: send }) => (isOpenOnDevice(send) && !send.openedAt ? { ...send, openedAt: at } : undefined)));
+  await each(sent, (c) => confirmDeviceSend(c, beneficiary, actor, at));
+  await each(later, (c) => dropDeviceSend(c.billing.id, () => null));
+  await each(wrong, (c) => dropDeviceSend(c.billing.id, (send) => ({ ...failed(send, "Número errado ou sem WhatsApp: corrija o celular no cadastro do cliente"), linkId: undefined })));
+  await each(release, (c) => dropDeviceSend(c.billing.id, (send) => (send.openedAt || send.by !== actor.id ? undefined : null)));
+
+  const out: DeviceStepResult = { ready: [], refused: [] };
+  const prepared = await Promise.all(prepare.map(async (id) => (byId.has(id) ? prepareDeviceSend(byId.get(id)!, beneficiary, actor, now) : { id, text: "Cobrança não encontrada" })));
+  for (const p of prepared) {
+    if ("app" in p) out.ready.push(p);
+    else out.refused.push(p);
+  }
+  return out;
+}
+
+async function prepareDeviceSend(ctx: SendContext, beneficiary: Beneficiary, actor: UserRef, now: Date): Promise<DeviceConversation | { id: string; text: string }> {
+  const { billing: b, client, mobile } = ctx;
+  if (ctx.block || !client || !mobile) return { id: b.id, text: ctx.block?.text ?? "Sem celular do cliente no cadastro" };
+  const at = now.toISOString();
+  let refusal = "A cobrança mudou: recarregue a lista";
+  let ref = "";
+  let unusedLinkId: string | undefined;
+  const claimed = await changeSend(b.id, (current) => {
+    const send = currentSend(current);
+    // A página recarregou, ou a conversa esperou muito: quem separou pega de volta, com um link novo.
+    const mine = isOpenOnDevice(send) && !send.openedAt && send.by === actor.id;
+    const busy = mine ? null : sendInProgressOrDone(send, now.getTime());
+    ref = generatedBoletoRef(current) ?? "";
+    if (busy) refusal = busy;
+    if (busy || current.status !== "aberta" || !ref) return undefined;
+    unusedLinkId = send?.linkId;
+    return { via: "aparelho", status: "aberta", ref, at, by: actor.id, byName: actor.name, to: mobile.to, attempt: (send?.attempt ?? 0) + (mine ? 0 : 1) };
+  });
+  if (!claimed) return { id: b.id, text: refusal };
+  await discardLink(unusedLinkId);
+  const link = await createMessagePortalLink({ clientId: client.id, contractId: b.contractId, label: `Boleto · ${billingLabel(b)}` }, actor);
+  if (link) await changeSend(b.id, ({ boletoSend: send }) => (isOpenOnDevice(send) && send.at === at ? { ...send, linkId: link.linkId } : undefined));
+  const text = deviceBoletoText(b, client, beneficiary, link ? { pdf: portalBoletoUrl(link.url, ref), portal: link.url } : null);
+  return { id: b.id, client: clientName(client), contact: mobile.name, phone: displayPhone(mobile.to), amount: b.amount, dueDate: b.dueDate, ...deviceSendLinks(mobile.to, text), at };
+}
+
+async function confirmDeviceSend(ctx: SendContext, beneficiary: Beneficiary, actor: UserRef, at: string): Promise<void> {
+  const { billing: b, client } = ctx;
+  const communicationId = newId(COLLECTIONS.communications);
+  let send: BillingBoletoSend | undefined;
+  const confirmed = await changeSend(b.id, ({ boletoSend: current }) => {
+    if (!isOpenOnDevice(current)) return undefined;
+    send = current;
+    return { ...current, status: "enviada", at, communicationId };
+  });
+  if (!confirmed || !send || !client) return;
+  const { communication } = await sendOrRecord({
+    id: communicationId,
+    channel: "whatsapp",
+    to: send.to,
+    text: deviceBoletoText(b, client, beneficiary, send.linkId ? MASKED_LINKS : null),
+    clientId: client.id,
+    contactId: ctx.mobile?.to === send.to ? ctx.mobile?.contact?.id : undefined,
+    templateKey: "boleto_lote",
+    entity: { type: "billing", id: b.id },
+    actor,
+    forceManual: true,
+    respectOptOut: false,
+  });
+  if (send.linkId) await attachPortalLinkCommunication(send.linkId, communicationId);
+  await recordSent(ctx, communication, actor, { manual: true, linkId: send.linkId });
+}
+
+// ---------------------------------------------------------------------------
+// Modelos na Meta
+// ---------------------------------------------------------------------------
+
+const NOT_A_BOLETO = "EXEMPLO - NAO PAGAR";
+
+/** Boleto de amostra, com tudo inventado: é o que a Meta vê na análise e o que vai no «Enviar teste». */
+async function sampleBoletoPdf(): Promise<Uint8Array<ArrayBuffer>> {
+  const line = SAMPLE_BILLING.boleto!.linhaDigitavel!;
+  const pdf = await renderBoletoPdf({
+    bank: { name: "Bradesco", code: "237-2" },
+    linhaDigitavel: line,
+    codigoBarras: linhaDigitavelToBarcode(line),
+    dueDate: "05/01/2027",
+    amount: "150,00",
+    paymentPlace: NOT_A_BOLETO,
+    beneficiary: { name: NOT_A_BOLETO, document: "00.000.000/0000-00", address: "Rua de Exemplo, 100, Centro" },
+    agencyAccount: "0000 / 0000000",
+    nossoNumero: "00/00000000000-0",
+    documentNumber: "EXEMPLO",
+    documentDate: "29/12/2026",
+    processingDate: "29/12/2026",
+    species: "DM",
+    accept: "N",
+    wallet: "09",
+    currency: "R$",
+    instructions: ["Documento de exemplo, sem valor: não pague."],
+    description: "Mensalidade de exemplo",
+    payer: { name: SAMPLE_CLIENT.legalName, document: "00.000.000/0000-00", address: "Rua de Exemplo, 200, Centro" },
+  });
+  return new Uint8Array(pdf);
+}
+
+/** Cria na Meta os dois modelos dos boletos (só os que faltam ou foram recusados, em versão nova). */
+export async function createBoletoTemplates(actor: UserRef): Promise<{ created: number; errors: string[] }> {
+  if (!whatsappEnv().businessAccountId) throw new BusinessError("Falta o ID da conta do WhatsApp Business (WHATSAPP_BUSINESS_ACCOUNT_ID) para criar a mensagem na Meta");
+  const beneficiary = await requireBeneficiary();
+  const templates = await listTemplates();
+  const latest = latestBoletoTemplates(templates);
+  const missing = BOLETO_TEMPLATE_KINDS.filter((kind) => !latest[kind] || latest[kind].status === "rejeitado" || latest[kind].status === "desativado");
+  if (missing.length === 0) return { created: 0, errors: [] };
+  const sample = await uploadTemplateSample(await sampleBoletoPdf(), "boleto-exemplo.pdf");
+  if (!sample.ok) throw new BusinessError(`A Meta não aceitou o PDF de exemplo: ${sample.error}`);
+  const errors: string[] = [];
+  let created = 0;
+  for (const kind of missing) {
+    const name = nextBoletoTemplateName(kind, templates);
+    const body = boletoTemplateBody(kind, beneficiary);
+    const meta = await createWhatsappTemplate({
+      name,
+      language: BOLETO_TEMPLATE_LANGUAGE,
+      category: "UTILITY",
+      body,
+      examples: boletoTemplateParams(kind, SAMPLE_BILLING, SAMPLE_CLIENT),
+      documentSample: sample.handle,
+      ...(kind === "botao" ? { boletoSampleLine: SAMPLE_BOLETO_LINE } : {}),
+    });
+    if (!meta.ok) {
+      errors.push(meta.error);
+      continue;
+    }
+    await createIfAbsent<MessageTemplate>(COLLECTIONS.messageTemplates, templateId(name, BOLETO_TEMPLATE_LANGUAGE), {
+      name,
+      language: BOLETO_TEMPLATE_LANGUAGE,
+      category: "utilidade",
+      status: META_STATUS[meta.status] ?? "em_analise",
+      body,
+      header: "document",
+      variables: [],
+      context: "cobranca",
+      metaId: meta.id,
+    });
+    created += 1;
+  }
+  if (created > 0) await emitEvent({ type: "settings.updated", actor, entity: { type: "setting", id: QUEUE_SETTING }, title: `${actor.name} enviou a mensagem dos boletos para análise da Meta`, payload: { key: QUEUE_SETTING, templates: created }, timeline: false });
+  return { created, errors };
+}
+
+/** Manda a mensagem de verdade, com dados inventados, para um número de quem está testando. */
+export async function sendBoletoTest(phone: string, actor: UserRef): Promise<void> {
+  const to = mobileDigits(phone);
+  if (!to) throw new BusinessError("Digite um celular com DDD");
+  const ready = sendableBoletoTemplate(await listTemplates());
+  if (!ready) throw new BusinessError("A mensagem dos boletos ainda não foi aprovada pela Meta");
+  const params = boletoTemplateParams(ready.kind, SAMPLE_BILLING, SAMPLE_CLIENT);
+  const sent = await sendOrRecord({
+    channel: "whatsapp",
+    to,
+    text: fillTemplate(ready.template.body, params),
+    whatsappTemplate: { name: ready.template.name, language: ready.template.language, params, document: { bytes: await sampleBoletoPdf(), filename: "boleto-exemplo.pdf" }, ...(ready.kind === "botao" ? { boletoLine: SAMPLE_BOLETO_LINE } : {}) },
+    templateKey: templateKeyOf(ready.template),
+    actor,
+    whenNotConnected: "nao_enviada",
+  });
+  if (sent.delivery !== "enviada") throw new BusinessError(sent.error ?? "A mensagem não saiu");
+}
+
+// ---------------------------------------------------------------------------
+// Tela
+// ---------------------------------------------------------------------------
+
+export interface BoletoSendRow {
+  id: string;
+  clientId: string;
+  client: string;
+  contact?: string;
+  phone?: string;
+  label: string;
+  contractNumber: string;
+  competence: string;
+  amount: number;
+  dueDate: string;
+  group: SendGroup;
+  status?: BoletoSendStatus;
+  via?: BillingBoletoSend["via"];
+  at?: string;
+  byName?: string;
+  /** Motivo da falha ou do que impede. */
+  note?: string;
+  uncertain?: boolean;
+  /** Pelo aparelho: a conversa chegou a abrir no WhatsApp. */
+  opened?: boolean;
+}
+
+/** Boletos em aberto emitidos pelo INTEROS, com a situação do envio, no escopo da pessoa. */
+export async function listBoletoSends(user: CurrentUser, now: Date = new Date()): Promise<BoletoSendRow[]> {
+  const snap = await orgQuery(BILLING, [["status", "==", "aberta"], ["provider", "==", "bradesco"]]).select(...BILLING_FIELDS).get();
+  const nowMs = now.getTime();
+  const billings = snap.docs.map((d) => toBilling(d.id, d.data())).filter((b) => generatedBoletoRef(b));
+  const contexts = await inScope(user, await sendContexts(billings, now));
+  return contexts
+    .map(({ billing: b, contract, client, mobile, block }): BoletoSendRow => {
+      const send = currentSend(b);
+      const group = sendGroup(send, block, nowMs, user.id);
+      const shown = group === "enviar" || group === "impedido" ? undefined : send;
+      return {
+        id: b.id,
+        clientId: b.clientId,
+        client: clientName(client),
+        contact: mobile?.name,
+        phone: displayPhone(shown?.to ?? mobile?.to) || undefined,
+        label: billingLabel(b),
+        contractNumber: contract?.number ?? "",
+        competence: b.competence,
+        amount: b.amount,
+        dueDate: b.dueDate,
+        group,
+        status: shown?.status,
+        via: shown?.via,
+        at: shown?.at,
+        byName: shown?.byName,
+        note: shown ? shown.error : block?.text,
+        uncertain: shown?.uncertain,
+        opened: shown?.openedAt ? true : undefined,
+      };
+    })
+    .sort((a, b) => a.dueDate.localeCompare(b.dueDate) || a.client.localeCompare(b.client, "pt-BR"));
+}
+
+/** Como está a via da Meta: o que falta ligar, a mensagem, o limite do dia e a fila. */
+export interface MetaSendStatus {
+  connected: boolean;
+  /** ID da conta configurado: dá para criar a mensagem na Meta. */
+  account: boolean;
+  template: { state: "falta" | "em_analise" | "recusada" | "pausada" | "aprovada"; kind?: BoletoTemplateKind; name?: string; reason?: string };
+  /** Clientes diferentes por 24 h; null = sem limite. */
+  limit: number | null;
+  /** O limite veio da Meta (senão, é o de conta nova). */
+  limitKnown: boolean;
+  used: number;
+  paused?: { reason: string; at: string; byName?: string; error?: boolean };
+  /** Há uma rodada enviando agora. */
+  running: boolean;
+  /** O que segura a fila (fora do horário, mensagem não aprovada…). */
+  hold?: string;
+  lastRun?: { at: string; sent: number; failed: number; note: string };
+}
+
+export async function metaSendStatus(now: Date = new Date()): Promise<MetaSendStatus> {
+  const [state, templates, used] = await Promise.all([queueState(), listTemplates(), numbersLast24h(now)]);
+  return {
+    connected: isConnected("whatsapp"),
+    account: Boolean(whatsappEnv().businessAccountId),
+    template: templateState(templates),
+    limit: state.limit ? parseMessagingLimit(state.limit.tier) : DEFAULT_DAILY_LIMIT,
+    limitKnown: Boolean(state.limit),
+    used: used.size,
+    paused: state.paused ?? undefined,
+    running: Boolean(state.lease && state.lease.until > now.toISOString()),
+    hold: queueHold(state, templates, now) ?? undefined,
+    lastRun: state.lastRun,
+  };
+}
+
+function templateState(templates: MessageTemplate[]): MetaSendStatus["template"] {
+  const ready = sendableBoletoTemplate(templates);
+  if (ready) return { state: "aprovada", kind: ready.kind, name: ready.template.name };
+  const latest = Object.values(latestBoletoTemplates(templates));
+  if (latest.length === 0) return { state: "falta" };
+  if (latest.some((t) => t.status === "em_analise" || t.status === "rascunho")) return { state: "em_analise" };
+  const paused = latest.find((t) => t.status === "pausado");
+  if (paused) return { state: "pausada", name: paused.name };
+  const refused = latest.find((t) => t.rejectedReason) ?? latest[0];
+  return { state: "recusada", kind: boletoTemplateOf(refused.name)?.kind, name: refused.name, reason: refused.rejectedReason };
+}
+
+/** A mensagem de cada via com dados inventados (na do aparelho, sem os links); null: falta o beneficiário. */
+export async function sampleBoletoTexts(): Promise<{ meta: string; device: string } | null> {
+  const [beneficiary, templates] = await Promise.all([boletoBeneficiary(), listTemplates()]);
+  if (!beneficiary) return null;
+  const kind = sendableBoletoTemplate(templates)?.kind ?? "botao";
+  return {
+    meta: fillTemplate(boletoTemplateBody(kind, beneficiary), boletoTemplateParams(kind, SAMPLE_BILLING, SAMPLE_CLIENT)),
+    device: deviceBoletoText(SAMPLE_BILLING, SAMPLE_CLIENT, beneficiary, null),
+  };
+}
+
+/** O texto que cada via manda para esta cobrança (com os links mascarados). */
+export async function previewBoletoSend(user: CurrentUser, billingId: string): Promise<{ client: string; contact?: string; phone?: string; meta: string; device: string }> {
+  const [[ctx], beneficiary, templates] = await Promise.all([contextsFor(user, [billingId], new Date()), requireBeneficiary(), listTemplates()]);
+  if (!ctx?.client || !ctx.contract) throw new BusinessError("Cobrança não encontrada");
+  const kind = sendableBoletoTemplate(templates)?.kind ?? "botao";
+  return {
+    client: clientName(ctx.client),
+    contact: ctx.mobile?.name,
+    phone: displayPhone(ctx.mobile?.to) || undefined,
+    meta: fillTemplate(boletoTemplateBody(kind, beneficiary), boletoTemplateParams(kind, ctx.billing, ctx.client)),
+    device: deviceBoletoText(ctx.billing, ctx.client, beneficiary, MASKED_LINKS),
+  };
+}

@@ -68,6 +68,7 @@ export const CONTADOR = {
             "src/server/accountant-portal/office-client-actions.ts#saveOfficeClientAction",
             "src/server/accountant-portal/office-client-actions.ts#setOfficeClientStatusAction",
             "src/server/accountant-portal/office-client-actions.ts#tagOfficeClientsAction",
+            "src/server/accountant-portal/xml-actions.ts#registerXmlClientsAction",
           ],
         },
         {
@@ -273,6 +274,71 @@ export const CONTADOR = {
       scope: null,
     },
     {
+      key: "contador.xml",
+      module: "contador",
+      label: "Notas em XML",
+      description:
+        "XMLInter (seção 8.8): os XML das notas dos clientes do escritório, por cliente e mês, com o que falta, o que não tem autorização, a busca, a conferência pela relação de chaves e o histórico das importações e exportações.",
+      routes: ["/portal-contador/xml"],
+      submodule: "xml",
+      portalNav: { group: "trabalho", order: 5, icon: "ReceiptText", label: "XMLInter" },
+      rule: "all",
+      viewGuards: [
+        { guard: "src/server/accountant-portal/xml-actions.ts#readXmlNoteAction", label: "Produtos, impostos e eventos de uma nota" },
+        { guard: "src/server/accountant-portal/xml-actions.ts#checkXmlKeysAction", label: "Conferir uma relação de chaves de acesso" },
+        { guard: "src/app/api/portal-contador/xml/[nota]/route.ts#GET", label: "Baixar o XML de uma nota" },
+      ],
+      sections: [],
+      actions: [
+        {
+          key: "contador.xml.importar",
+          label: "Importar os XML das notas",
+          verb: "importar",
+          rule: { partnerRole: ["responsavel", "operador"] },
+          mutation: true,
+          guards: ["src/app/api/portal-contador/xml/route.ts#POST", "src/app/api/portal-contador/xml/route.ts#PUT"],
+        },
+        {
+          key: "contador.xml.conferir",
+          label: "Pedir o que falta ao cliente, marcar sem movimento e dispensar número",
+          verb: "conferir",
+          rule: { partnerRole: ["responsavel", "operador"] },
+          mutation: true,
+          guards: [
+            "src/server/accountant-portal/xml-actions.ts#markXmlAskedAction",
+            "src/server/accountant-portal/xml-actions.ts#setXmlNoMovementAction",
+            "src/server/accountant-portal/xml-actions.ts#excuseXmlNumbersAction",
+            "src/server/accountant-portal/xml-actions.ts#restoreXmlNumbersAction",
+          ],
+        },
+        {
+          key: "contador.xml.exportar",
+          label: "Exportar as notas em .zip ou planilha",
+          verb: "exportar",
+          rule: { partnerRole: ["responsavel", "operador"] },
+          mutation: true,
+          guards: [
+            "src/server/accountant-portal/xml-actions.ts#startXmlExportAction",
+            "src/app/api/portal-contador/xml/exportar/[id]/route.ts#GET",
+            "src/app/api/portal-contador/xml/planilha/route.ts#GET",
+          ],
+        },
+        {
+          key: "contador.xml.excluir",
+          label: "Excluir notas e desfazer uma importação",
+          verb: "excluir",
+          rule: { partnerRole: "responsavel" },
+          mutation: true,
+          guards: [
+            "src/server/accountant-portal/xml-actions.ts#undoXmlImportAction",
+            "src/server/accountant-portal/xml-actions.ts#removeXmlNotesAction",
+            "src/server/accountant-portal/xml-actions.ts#removeXmlOrphansAction",
+          ],
+        },
+      ],
+      scope: null,
+    },
+    {
       key: "contador.relatorios",
       module: "contador",
       label: "Relatórios",
@@ -280,7 +346,7 @@ export const CONTADOR = {
         "Relatórios por e-mail (seção 8.3): o resumo do dia, o da semana e o fechamento do mês, com a prévia de como chegam, os últimos envios e quem recebe. Cada pessoa liga os próprios; o responsável define os de todos. O conteúdo segue as permissões de quem recebe (o operador recebe as próprias tarefas).",
       routes: ["/portal-contador/relatorios"],
       submodule: "escritorio",
-      portalNav: { group: "trabalho", order: 5, icon: "MailCheck" },
+      portalNav: { group: "trabalho", order: 6, icon: "MailCheck" },
       rule: "all",
       sections: [{ key: "contador.relatorios.equipe.ver", label: "Quem recebe no escritório, com os envios de todos", rule: { partnerRole: "responsavel" } }],
       actions: [
@@ -312,7 +378,7 @@ export const CONTADOR = {
         "Assistente de IA (seção 8.7): perguntas fiscais, contábeis e de departamento pessoal, com a resposta apoiada em fonte oficial. A conversa é de quem perguntou, até a pessoa compartilhar com o escritório. Tem limite de perguntas por mês.",
       routes: ["/portal-contador/assistente"],
       submodule: "assistente",
-      portalNav: { group: "trabalho", order: 6, icon: "Sparkles" },
+      portalNav: { group: "trabalho", order: 7, icon: "Sparkles" },
       rule: "all",
       sections: [{ key: "contador.assistente.uso.ver", label: "Quanto cada pessoa usou no mês e o aviso do limite", rule: { partnerRole: "responsavel" } }],
       actions: [

@@ -305,7 +305,9 @@ export async function createAmendment(input: AmendmentInput, actor: UserRef, opt
   if (changed.length === 0) throw new Error("Nenhuma alteração em relação ao contrato atual");
   const readjustmentOnly = Boolean(options.readjust) && !input.renewal && !input.items && !input.conditions;
   const kind = amendmentKindFor(changed, { renewal: Boolean(input.renewal), readjustmentOnly });
-  const requiresSignature = input.requiresSignature ?? (kind === "renovacao" || kind === "reajuste" ? false : amendmentRequiresSignatureByDefault(changed));
+  // Sem signatários (contrato anterior ao INTEROS) não há quem assine o termo: exigir travaria o aditivo no rascunho.
+  if (input.requiresSignature && contract.signers.length === 0) throw new BusinessError("O contrato não tem signatários no INTEROS: crie o aditivo sem exigir a assinatura do cliente");
+  const requiresSignature = input.requiresSignature ?? (kind === "renovacao" || kind === "reajuste" || contract.signers.length === 0 ? false : amendmentRequiresSignatureByDefault(changed));
   const n = existing.length + 1;
   const signers: ContractSignerEntry[] = contract.signers.map((s) => ({ name: s.name, email: s.email, role: s.role, status: "pendente" as const }));
   let created: ContractAmendment | null = null;
@@ -701,12 +703,12 @@ export async function applyAmendment(amendmentId: string, actor: UserRef, option
 /**
  * Cobranças futuras do contrato depois do aditivo: mensalidades EM ABERTO e ainda não vencidas com competência ≥
  * vigência do aditivo são canceladas (também no provedor, quando conectado) e recriadas com o novo valor mantendo
- * `installment`, competência e vencimento (ids determinísticos). Pagas e vencidas (inclusive em aberto com vencimento
- * passado, que a rotina ainda não marcou) não são tocadas; a de boleto que o cliente já pagou no banco (pagamento
- * adiantado) também não: fica com o valor antigo, em `keptPaid`, com nota e aviso ao Financeiro (2b-2c-2c). Reajuste
- * anual de contrato com cobrança ANUAL entra 30 dias antes da data-base: a parcela do ano que vence nesse intervalo
- * também é refeita. Diferença de adesão/hardware para mais vira uma cobrança avulsa no próximo vencimento; mensalidade
- * zerada só cancela.
+ * `installment`, competência e vencimento (ids determinísticos); a que esperava alguém emitir o boleto continua
+ * esperando. Pagas e vencidas (inclusive em aberto com vencimento passado, que a rotina ainda não marcou) não são
+ * tocadas; a de boleto que o cliente já pagou no banco (pagamento adiantado) também não: fica com o valor antigo, em
+ * `keptPaid`, com nota e aviso ao Financeiro (2b-2c-2c). Reajuste anual de contrato com cobrança ANUAL entra 30 dias
+ * antes da data-base: a parcela do ano que vence nesse intervalo também é refeita. Diferença de adesão/hardware para
+ * mais vira uma cobrança avulsa no próximo vencimento; mensalidade zerada só cancela.
  */
 export async function rebuildFutureBillings(contract: Contract, previous: Contract, amendment: ContractAmendment, actor: UserRef, options: { emit?: boolean } = {}): Promise<{ cancelled: string[]; created: string[]; keptPaid: string[] }> {
   const all = await list<Billing>(COLLECTIONS.billing, { where: [["contractId", "==", contract.id]] });
@@ -748,7 +750,9 @@ export async function rebuildFutureBillings(contract: Contract, previous: Contra
       cancelled.push(b.id);
       if (monthlyAmount <= 0 || contract.recurrence === "unico") continue;
       const draft = { clientId: contract.clientId, contractId: contract.id, type: "mensalidade" as const, competence: b.competence, installment: b.installment, amount: monthlyAmount, dueDate: b.dueDate, status: "aberta" as const, method: contract.paymentMethod ?? b.method ?? "boleto" };
-      const r = await createBillingWithDeterministicId(contract.id, draft, { chargeStatus, createdBy: actor.id });
+      // A que esperava alguém emitir continua esperando: o boleto dela pode já existir, feito à mão no banco.
+      const manual = b.chargeStatus === "aguardando_emissao_manual";
+      const r = await createBillingWithDeterministicId(contract.id, draft, { chargeStatus: manual ? b.chargeStatus : chargeStatus, createdBy: actor.id });
       if (r.created) created.push(r.billing);
     }
   }

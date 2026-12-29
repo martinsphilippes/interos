@@ -4,6 +4,7 @@
  * na inscrição.
  */
 import * as React from "react";
+import { isIos } from "@/lib/ios";
 import { dropDeviceAction, leaveAppAction, saveDeviceAction } from "@/server/client-app/actions";
 import { attempt } from "./attempt";
 
@@ -17,7 +18,6 @@ declare global {
   }
 }
 
-const isIos = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 export const isInstalled = () => matchMedia("(display-mode: standalone)").matches || (navigator as { standalone?: boolean }).standalone === true;
 /** App instalado no iPhone: abrir ou baixar um arquivo ali deixa a pessoa sem botão de voltar. */
 export const isIosApp = () => isIos() && isInstalled();

@@ -124,7 +124,7 @@ const CATALOG: CatalogEntry[] = [
   {
     key: "cobranca",
     name: "Cobrança (Bradesco: boleto e Pix)",
-    enables: "Boleto com QR Code Pix registrado no Bradesco a partir das cobranças do INTEROS (emissão automática antes do vencimento ou «Emitir no banco»), consulta, baixa no banco e baixa automática dos pagamentos pela conciliação diária.",
+    enables: "Boleto com QR Code Pix registrado no Bradesco a partir das cobranças do INTEROS (emissão automática antes do vencimento ou «Emitir no banco»), consulta, baixa no banco e baixa automática dos pagamentos, de hora em hora no horário comercial.",
     // 2b-2c-3 (docs/integracao-bradesco.md): o boleto com QR Code é emitido pelo INTEROS só em produção (RN1:
     // homologação nunca emite boleto de cobrança real). O certificado de produção e os dados do contrato de cobrança
     // ficam no banco de dados (não dá para ler aqui, síncrono): a emissão os confere antes de chamar o banco e o painel

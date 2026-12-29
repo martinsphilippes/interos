@@ -65,7 +65,13 @@ export type OfficeOwnedCollection =
   | typeof COLLECTIONS.partnerFinanceEntries
   | typeof COLLECTIONS.partnerAiChats
   | typeof COLLECTIONS.partnerAiTurns
-  | typeof COLLECTIONS.partnerAiUsage;
+  | typeof COLLECTIONS.partnerAiUsage
+  | typeof COLLECTIONS.partnerXmls
+  | typeof COLLECTIONS.partnerXmlFiles
+  | typeof COLLECTIONS.partnerXmlMonths
+  | typeof COLLECTIONS.partnerXmlSeries
+  | typeof COLLECTIONS.partnerXmlMoves
+  | typeof COLLECTIONS.partnerXmlBoxes;
 
 type OfficeOwned = BaseEntity & { officeId: string };
 type Where = NonNullable<ListOptions["where"]>;
@@ -102,7 +108,7 @@ export async function fieldsOwn<T extends OfficeOwned, K extends Extract<keyof T
 }
 
 /** Somas feitas no banco, uma por combinação dos campos de `by`: para contas sobre muitos registros. */
-export function sumsOwn<K extends string>(name: OfficeOwnedCollection, scope: PortalScope, where: Where, field: string, by: readonly K[], since?: { field: string; from: string }): Promise<GroupSum<K>[]> {
+export function sumsOwn<K extends string>(name: OfficeOwnedCollection, scope: PortalScope, where: Where, field: string, by: readonly K[], since?: { field: string; from: string | number }): Promise<GroupSum<K>[]> {
   const query = orgQuery(name, [["officeId", "==", scope.officeId], ...where]);
   return (since ? query.where(since.field, ">=", since.from) : query).sumBy(field, by);
 }

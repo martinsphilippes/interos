@@ -39,7 +39,9 @@ import type { DataScope } from "@/server/auth/scope";
 import { canSeeFinanceValues, filterBillingsByContracts, filterContractsByScope, isCompanyScope, ownersPredicate, visibleContractIds } from "./access";
 import { maskMoneyText, redactAmendment, redactBilling, redactContract } from "./redact";
 import { belongsToContractHistory, eventChanges, redactChanges } from "@/domain/audit-format";
-import { BILLING_STATUSES, BILLING_TYPES, BOLETO_FILTERS, boletoState, CONTRACT_QUEUE_GROUPS, inContractQueueGroup, PERIOD_OPTIONS, type BoletoFilter, type ContractQueueGroup, type PeriodKey, type ReleaseGate } from "./schemas";
+import { bankEmissionState, bulkEmissionCandidate, type ChargeCheck } from "@/domain/billing-emission";
+import { getBillingProvider } from "@/server/integrations/billing-provider";
+import { BILLING_STATUSES, BILLING_TYPES, BOLETO_EMISSION_FILTERS, BOLETO_FILTERS, boletoState, CONTRACT_QUEUE_GROUPS, inContractQueueGroup, PERIOD_OPTIONS, type BoletoEmissionFilter, type BoletoFilter, type ContractQueueGroup, type PeriodKey, type ReleaseGate } from "./schemas";
 
 // ---------------------------------------------------------------------------
 // Utilitários
@@ -630,8 +632,8 @@ export interface BillingFilters {
   competence?: string;
   clientId?: string;
   contractId?: string;
-  /** Situação do boleto: sem boleto · emitido · pago (D20). */
-  boleto?: BoletoFilter;
+  /** Situação do boleto (D20: sem boleto · emitido · pago) ou o que trava a emissão no banco (só com `bankChecks`). */
+  boleto?: BoletoFilter | BoletoEmissionFilter;
 }
 
 export function parseBillingFilters(params: SearchParams): BillingFilters {
@@ -645,7 +647,7 @@ export function parseBillingFilters(params: SearchParams): BillingFilters {
     competence: comp && /^\d{4}-\d{2}$/.test(comp) ? comp : undefined,
     clientId: one(params, "cliente"),
     contractId: one(params, "contrato"),
-    boleto: (BOLETO_FILTERS as readonly string[]).includes(boleto ?? "") ? (boleto as BoletoFilter) : undefined,
+    boleto: ([...BOLETO_FILTERS, ...BOLETO_EMISSION_FILTERS] as string[]).includes(boleto ?? "") ? (boleto as BillingFilters["boleto"]) : undefined,
   };
 }
 
@@ -656,6 +658,8 @@ export interface BillingRow extends Billing {
   daysToDue: number;
   /** Situação do boleto (badge/filtro). */
   boletoState: BoletoFilter;
+  /** O que falta para o banco registrar o boleto (só com `bankChecks`, nas que esperam boleto); ausente = nada. */
+  bankCheck?: ChargeCheck;
 }
 
 export interface BillingListResult {
@@ -666,25 +670,69 @@ export interface BillingListResult {
   valuesHidden?: boolean;
 }
 
-export async function listBillings(filters: BillingFilters = {}, options: FinanceReadOptions = {}): Promise<BillingListResult> {
+export interface BillingListOptions extends FinanceReadOptions {
+  /** Banco conectado e quem lê emite boletos: confere em cada cobrança o que falta para o banco aceitar. */
+  bankChecks?: boolean;
+}
+
+/**
+ * O que falta para o banco registrar o boleto das cobranças que ainda o esperam — a mesma conferência da prévia do lote,
+ * feita de uma vez com os clientes e contratos já lidos. Só voltam as que têm algo a apontar, com o nome dos campos que
+ * faltam no cadastro (nunca o conteúdo).
+ */
+async function chargeChecks(billings: Billing[], clients: Map<string, Client>, contracts: Map<string, Contract>, daysToDue: Map<string, number>): Promise<Map<string, ChargeCheck>> {
+  const provider = getBillingProvider();
+  const items = billings.flatMap((billing) => {
+    const client = clients.get(billing.clientId);
+    const contract = contracts.get(billing.contractId);
+    return client && contract && bulkEmissionCandidate(billing, daysToDue.get(billing.id)!) ? [{ billing, client, contractNumber: contract.number }] : [];
+  });
+  if (!provider.chargeProblems || items.length === 0) return new Map();
+  const checks = await provider.chargeProblems(items);
+  return new Map(checks.flatMap((check, i) => (check.billing.length + check.clientMissing.length > 0 ? [[items[i].billing.id, check] as const] : [])));
+}
+
+const byName = new Intl.Collator("pt-BR").compare;
+
+export async function listBillings(filters: BillingFilters = {}, options: BillingListOptions = {}): Promise<BillingListResult> {
   const swept = await listBillingsSwept(filters.contractId ? { where: [["contractId", "==", filters.contractId]] } : {});
   // Escopo (A7): a cobrança herda os donos do contrato.
   const billings = options.scope ? filterBillingsByContracts(swept, await visibleContractIds(options.scope)) : swept;
-  const [names, contracts] = await Promise.all([clientNames(billings.map((b) => b.clientId)), getManyByIds<Contract>(COLLECTIONS.contracts, billings.map((b) => b.contractId))]);
+  const [clientsById, contracts] = await Promise.all([getManyByIds<Client>(COLLECTIONS.clients, billings.map((b) => b.clientId)), getManyByIds<Contract>(COLLECTIONS.contracts, billings.map((b) => b.contractId))]);
+  const nameOf = (clientId: string) => clientsById.get(clientId)?.tradeName ?? clientId;
   const today = todayKey();
-  const filtered = billings.filter(
+  const matching = billings.filter(
     (b) =>
       (!filters.status || b.status === filters.status) &&
       (!filters.type || b.type === filters.type) &&
       (!filters.competence || b.competence === filters.competence) &&
-      (!filters.clientId || b.clientId === filters.clientId) &&
-      (!filters.boleto || boletoState(b) === filters.boleto),
+      (!filters.clientId || b.clientId === filters.clientId),
   );
+  const daysToDue = new Map(matching.map((b) => [b.id, daysBetween(today, dateKey(b.dueDate))]));
+  const checks = options.bankChecks ? await chargeChecks(matching, clientsById, contracts, daysToDue) : new Map<string, ChargeCheck>();
+  const matchesBoleto = (b: Billing) => {
+    if (!filters.boleto) return true;
+    // Fora da emissão no banco, estes dois filtros não existem: não filtram nada.
+    if (filters.boleto === "falta_dado") return !options.bankChecks || Boolean(checks.get(b.id)?.clientMissing.length);
+    if (filters.boleto === "recusado") return !options.bankChecks || bankEmissionState(b) === "recusada";
+    return boletoState(b) === filters.boleto;
+  };
+  const filtered = matching.filter(matchesBoleto);
   const rank: Record<Billing["status"], number> = { vencida: 0, aberta: 1, paga: 2, cancelada: 3 };
   const rows: BillingRow[] = filtered
     .map((b) => (options.hideValues ? redactBilling(b) : b))
-    .map((b) => ({ ...b, clientName: names.get(b.clientId) ?? b.clientId, contractNumber: contracts.get(b.contractId)?.number ?? "—", daysToDue: daysBetween(today, dateKey(b.dueDate)), boletoState: boletoState(b) }))
-    .sort((a, b) => rank[a.status] - rank[b.status] || (a.status === "paga" || a.status === "cancelada" ? b.dueDate.localeCompare(a.dueDate) : a.dueDate.localeCompare(b.dueDate)));
+    .map((b) => {
+      const bankCheck = checks.get(b.id);
+      return { ...b, clientName: nameOf(b.clientId), contractNumber: contracts.get(b.contractId)?.number ?? "—", daysToDue: daysToDue.get(b.id)!, boletoState: boletoState(b), ...(bankCheck ? { bankCheck } : {}) };
+    })
+    // Centenas vencem no mesmo dia: sem o desempate pelo nome, a ordem mudaria a cada gravação.
+    .sort(
+      (a, b) =>
+        rank[a.status] - rank[b.status] ||
+        (a.status === "paga" || a.status === "cancelada" ? b.daysToDue - a.daysToDue : a.daysToDue - b.daysToDue) ||
+        byName(a.clientName, b.clientName) ||
+        byName(a.contractNumber, b.contractNumber),
+    );
 
   const sum = (items: Billing[]) => items.reduce((s, b) => s + b.amount, 0);
   const competences = Array.from(new Set(billings.map((b) => b.competence)))
@@ -692,7 +740,7 @@ export async function listBillings(filters: BillingFilters = {}, options: Financ
     .reverse()
     .map((c) => ({ value: c, label: formatCompetence(c) }));
   const clients = Array.from(new Set(billings.map((b) => b.clientId)))
-    .map((id) => ({ value: id, label: names.get(id) ?? id }))
+    .map((id) => ({ value: id, label: nameOf(id) }))
     .sort((a, b) => a.label.localeCompare(b.label, "pt-BR"));
   const hide = options.hideValues;
   return {

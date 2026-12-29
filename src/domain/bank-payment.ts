@@ -1,7 +1,8 @@
 /**
  * Pagamentos informados pelo banco (Bradesco 2b-2c-2, docs/integracao-bradesco.md): regras puras da baixa automática
- * — o valor da baixa, a faixa de valores que o boleto aceita, a janela da lista de pagos e quais boletos a conferência
- * rápida (a cada 5 minutos) consulta em cada rodada. Sem rede e sem banco de dados.
+ * — o valor da baixa, a faixa de valores que o boleto aceita, o dia em que o vencido é dado como não pago, a leitura da
+ * lista de pagos (janela, fatias e marca do que já foi lido) e quais boletos a conferência rápida (a cada 5 minutos)
+ * consulta em cada rodada. Sem rede e sem banco de dados.
  *
  * Decisão do titular em 10/12/2026 (D-a): o boleto do INTEROS não aceita pagamento parcial (`cindcdPgtoParcial` "N"),
  * então, com o boleto pago, um valor muito diferente do valor do boleto é leitura a conferir, nunca pagamento parcial.
@@ -9,6 +10,7 @@
  * dois valores. O achado que motivou: no exemplo pago do simulador do Bradesco, título de R$ 150,00 e valor pago lido
  * como R$ 1,50 — exemplo incoerente ou outra escala do campo, só o primeiro boleto real pago confirma.
  */
+import { addBusinessDays, toBusinessDay } from "./partners/bank-calendar";
 import { addDaysKey, daysBetween } from "./readjustment";
 
 /** Multa (% sobre o valor) e juros (% ao mês, cobrados por dia: valor × % ÷ 30) que o boleto cobra depois do vencimento. */
@@ -69,6 +71,15 @@ export function decidePaidAmount(input: { billingAmount: number; dueDate: string
 }
 
 /**
+ * Primeiro dia em que o boleto vencido é dado como não pago (`AAAA-MM-DD`): o seguinte ao dia útil em que o banco mostra
+ * os pagamentos feitos no vencimento — que, caindo em dia sem banco, é pago no dia útil seguinte. Antes disso, quem
+ * pagou no dia seria cobrado como inadimplente.
+ */
+export function unpaidSince(dueKey: string): string {
+  return addDaysKey(addBusinessDays(toBusinessDay(dueKey, "postergar"), 1), 1);
+}
+
+/**
  * Início da janela da lista de pagos (`AAAA-MM-DD`): o dia da emissão do boleto em aberto mais antigo, no mínimo os
  * últimos `PAYMENTS_RECENT_DAYS` dias e no máximo `PAYMENTS_LOOKBACK_DAYS` atrás. O boleto em aberto emitido antes
  * disso é consultado um a um.
@@ -79,6 +90,94 @@ export function paymentsWindowStart(today: string, oldestOpenEmission?: string):
   const oldest = oldestOpenEmission?.slice(0, 10);
   const start = oldest && oldest < recent ? oldest : recent;
   return start < floor ? floor : start;
+}
+
+// ---------------------------------------------------------------------------
+// Leitura da lista de pagos em fatias, com a marca do que já foi lido
+// ---------------------------------------------------------------------------
+
+/** Tamanho máximo de cada pedido da lista de pagos: uma fatia que falha não perde as outras. */
+export const PAYMENTS_SLICE_DAYS = 10;
+
+/** Período da lista de pagos já lido por inteiro: os pagamentos feitos de `since` a `until` (AAAA-MM-DD) foram tratados. */
+export interface PaymentsCoverage {
+  since: string;
+  until: string;
+}
+
+/** Um pedido da lista de pagos: os pagamentos feitos de `from` a `to`. */
+export interface PaymentsSlice {
+  from: string;
+  to: string;
+  /** Antes da marca: a leitura anda para trás (a fatia mais nova primeiro), para a marca crescer sem deixar buraco. */
+  backwards?: boolean;
+}
+
+/** Último dia que a lista de pagos mostra por inteiro: ontem (o banco mostra o pagamento no dia útil seguinte). */
+export const paymentsReadableUntil = (today: string): string => addDaysKey(today, -1);
+
+/**
+ * A marca guardada, se ainda serve: a que terminou antes do que a lista alcança deixaria um buraco (o banco não mostra
+ * mais aqueles dias), então a leitura recomeça sem ela.
+ */
+export function usableCoverage(coverage: PaymentsCoverage | null | undefined, today: string): PaymentsCoverage | null {
+  if (!coverage || coverage.since > coverage.until) return null;
+  return coverage.until >= addDaysKey(today, -PAYMENTS_LOOKBACK_DAYS - 1) ? coverage : null;
+}
+
+/**
+ * Fatias da lista de pagos desta rodada, na ordem de leitura:
+ * 1. do fim da marca (relendo os últimos `PAYMENTS_RECENT_DAYS` dias dela, porque o banco mostra pagamento com atraso)
+ *    até ontem, da mais antiga para a mais nova; sem marca, os últimos `PAYMENTS_RECENT_DAYS` dias;
+ * 2. para trás, até a emissão do boleto em aberto mais antigo (`paymentsWindowStart`), da mais nova para a mais antiga.
+ * Cada fatia encosta no que já foi lido: a marca avança a cada uma e nada se perde se a rodada para no meio.
+ */
+export function paymentsSlices(input: { today: string; oldestOpenEmission?: string; coverage?: PaymentsCoverage | null }): PaymentsSlice[] {
+  const { today } = input;
+  const until = paymentsReadableUntil(today);
+  const floor = addDaysKey(today, -PAYMENTS_LOOKBACK_DAYS);
+  const coverage = usableCoverage(input.coverage, today);
+  const readUntil = coverage && coverage.until < until ? coverage.until : until;
+  const resume = addDaysKey(readUntil, 1 - PAYMENTS_RECENT_DAYS);
+  const start = resume < floor ? floor : resume;
+  const slices: PaymentsSlice[] = [];
+  for (let from = start; from <= until; ) {
+    const last = addDaysKey(from, PAYMENTS_SLICE_DAYS - 1);
+    const to = last < until ? last : until;
+    slices.push({ from, to });
+    from = addDaysKey(to, 1);
+  }
+  const needed = paymentsWindowStart(today, input.oldestOpenEmission);
+  let since = coverage && coverage.since < start ? coverage.since : start;
+  while (needed < since) {
+    const to = addDaysKey(since, -1);
+    const first = addDaysKey(to, 1 - PAYMENTS_SLICE_DAYS);
+    since = first < needed ? needed : first;
+    slices.push({ from: since, to, backwards: true });
+  }
+  return slices;
+}
+
+/** As duas metades da fatia que o banco não entregou inteira, na ordem de leitura; null = já é um dia só. */
+export function splitSlice(slice: PaymentsSlice): [PaymentsSlice, PaymentsSlice] | null {
+  const days = daysBetween(slice.from, slice.to);
+  if (days <= 0) return null;
+  const middle = addDaysKey(slice.from, Math.floor(days / 2));
+  const older = { ...slice, to: middle };
+  const newer = { ...slice, from: addDaysKey(middle, 1) };
+  return slice.backwards ? [newer, older] : [older, newer];
+}
+
+/**
+ * A marca com a fatia que acabou de ser lida por inteiro. Fatia que não encosta na marca nunca vira período contínuo:
+ * fica a mais recente das duas.
+ */
+export function extendCoverage(coverage: PaymentsCoverage | null, slice: Pick<PaymentsSlice, "from" | "to">): PaymentsCoverage {
+  const read = { since: slice.from, until: slice.to };
+  if (!coverage) return read;
+  const touches = slice.from <= addDaysKey(coverage.until, 1) && slice.to >= addDaysKey(coverage.since, -1);
+  if (!touches) return slice.to > coverage.until ? read : coverage;
+  return { since: slice.from < coverage.since ? slice.from : coverage.since, until: slice.to > coverage.until ? slice.to : coverage.until };
 }
 
 // ---------------------------------------------------------------------------

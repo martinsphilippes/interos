@@ -1,7 +1,7 @@
 import "server-only";
 /**
- * Agendador da Central (rota /api/cron/central, chamada a cada 5 minutos pelo pg_cron do Supabase — o plano atual da
- * Vercel só agenda uma vez por dia). Cada passo é independente: a falha de um não impede os outros.
+ * Agendador da Central (rota /api/cron/central, chamada a cada 5 minutos pelo pg_cron do Supabase, instalado quando o
+ * plano da Vercel só agendava uma vez por dia). Cada passo é independente: a falha de um não impede os outros.
  *
  * 1. Menu sem resposta há 10 min → vai para a fila padrão.
  * 2. Transbordo: na fila há mais que o tempo da fila → fila de transbordo (com nota).
@@ -12,6 +12,7 @@ import "server-only";
  * 7. Sincronização dos modelos do WhatsApp com a Meta (a cada hora).
  * 8. Alertas do gerente (fila cheia, SLA em risco, cliente sem resposta, pausa longa), quando ligados.
  * 9. Arquivos do WhatsApp que não puderam ser baixados na hora (até a Meta apagá-los, em 7 dias).
+ * 10. Boletos na fila de envio em lote pela Meta (tela «Enviar boletos»).
  * Também: a conferência rápida dos pagamentos no banco (src/server/finance/bank-payments.ts, `watchBankPayments`), as
  * gravações vencidas, os relatórios agendados e a rotina do ERP Intercert.
  * No fim, grava a hora da execução (a tela «Ativação dos canais» mostra se o agendador está rodando).
@@ -28,6 +29,8 @@ import { patchFields } from "./store";
 const MENU_TIMEOUT_MS = 10 * 60_000;
 /** Tempo para começar novos downloads (a rota do agendador tem 5 minutos no total). */
 const MEDIA_BUDGET_MS = 20_000;
+/** Tempo para começar novos envios de boletos: o que sobra sai na próxima execução. */
+const BOLETO_BUDGET_MS = 100_000;
 export const STATE_SETTING = "central_agendador";
 
 export interface CentralSweepReport {
@@ -159,9 +162,14 @@ export async function runCentralSweep(now: Date = new Date()): Promise<CentralSw
     return runErpSweep(now);
   });
 
+  await step(report, "boletos pelo WhatsApp", async () => {
+    const { runBoletoQueue } = await import("@/server/finance/boleto-send");
+    return runBoletoQueue(BOLETO_BUDGET_MS, now);
+  });
+
   // Financeiro: conferência rápida dos pagamentos no banco (o Pix do boleto aparece na consulta em até 20 minutos; a
-  // conciliação completa é diária). Depois dos passos do atendimento: banco lento não atrasa a fila nem os avisos ao
-  // cliente. Inerte sem o banco conectado.
+  // lista de pagos, só no dia útil seguinte). Depois dos passos do atendimento: banco lento não atrasa a fila nem os
+  // avisos ao cliente. Inerte sem o banco conectado.
   await step(report, "pagamentos no banco", async () => {
     const { watchBankPayments, watchSummary } = await import("@/server/finance/bank-payments");
     return watchSummary(await watchBankPayments(now));

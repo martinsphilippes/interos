@@ -36,7 +36,14 @@ const PAGE_SIZES = [10, 20, 50];
 /** Cor do texto do status do contrato (mesma semântica dos badges). */
 const STATUS_TEXT: Record<string, string> = { muted: "text-muted", info: "text-info-fg", success: "text-success-fg", warning: "text-warning-fg", danger: "text-danger-fg" };
 
-function SignatureBadge({ row }: { row: WorkspaceRow }) {
+function SignatureBadge({ row, inTable }: { row: WorkspaceRow; /** Na tabela estreita (iPad em pé) o texto encurta: a largura fica para o nome do cliente. */ inTable?: boolean }) {
+  if (row.prior) {
+    return (
+      <Badge variant="muted" size="sm" title="Assinado fora do INTEROS">
+        Anterior <span className={cn(inTable && "hidden @3xl:inline")}>ao INTEROS</span>
+      </Badge>
+    );
+  }
   if (row.signersTotal === 0) return <Badge variant="danger" size="sm">Sem signatários</Badge>;
   if (!row.documentGenerated) return <Badge variant="muted" size="sm">Sem documento</Badge>;
   if (row.signersSigned === row.signersTotal) return <Badge variant="success" size="sm">Assinado</Badge>;
@@ -68,11 +75,13 @@ function RowMenu({ row, onSelect }: { row: WorkspaceRow; onSelect: () => void })
             <ExternalLink /> Abrir contrato completo
           </Link>
         </DropdownMenuItem>
-        <DropdownMenuItem asChild>
-          <Link href={contractDocumentPath(row.id)}>
-            <FileText /> Ver documento
-          </Link>
-        </DropdownMenuItem>
+        {row.prior ? null : (
+          <DropdownMenuItem asChild>
+            <Link href={contractDocumentPath(row.id)}>
+              <FileText /> Ver documento
+            </Link>
+          </DropdownMenuItem>
+        )}
         {row.whatsappUrl || row.telUrl ? <DropdownMenuSeparator /> : null}
         {row.whatsappUrl ? (
           <DropdownMenuItem asChild>
@@ -278,17 +287,19 @@ export function ContractsWorkspaceTable({ rows, selectedId }: { rows: WorkspaceR
                 <TableCell className="hidden whitespace-nowrap tabular-nums @6xl:table-cell">{dueText(r)}</TableCell>
                 <TableCell className="whitespace-nowrap">
                   <span className="inline-flex items-center gap-1">
-                    <SignatureBadge row={r} />
-                    {/* Atalho do documento só com espaço; o menu da linha também tem "Ver documento". */}
-                    <Link
-                      href={contractDocumentPath(r.id)}
-                      onClick={(e) => e.stopPropagation()}
-                      className="relative z-10 hidden size-6 items-center justify-center rounded-md text-muted hover:bg-surface-hover hover:text-foreground @3xl:inline-flex"
-                      aria-label={`Documento do contrato ${r.number}`}
-                      title="Ver documento do contrato"
-                    >
-                      <FileText className="size-4" />
-                    </Link>
+                    <SignatureBadge row={r} inTable />
+                    {/* Atalho do documento só com espaço; o menu da linha também tem "Ver documento". O contrato anterior ao INTEROS não tem. */}
+                    {r.prior ? null : (
+                      <Link
+                        href={contractDocumentPath(r.id)}
+                        onClick={(e) => e.stopPropagation()}
+                        className="relative z-10 hidden size-6 items-center justify-center rounded-md text-muted hover:bg-surface-hover hover:text-foreground @3xl:inline-flex"
+                        aria-label={`Documento do contrato ${r.number}`}
+                        title="Ver documento do contrato"
+                      >
+                        <FileText className="size-4" />
+                      </Link>
+                    )}
                   </span>
                 </TableCell>
                 <TableCell>

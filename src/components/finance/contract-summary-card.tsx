@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { ScreenLink } from "@/components/auth/access-provider";
 import { ClipboardList, FileText } from "lucide-react";
+import { termLabel, validityLabel } from "@/domain/contract-term";
 import { SALE_PAYMENT_METHOD_LABELS, splitInstallments } from "@/domain/sale-closing";
 import { FINANCIAL_STATUS_LABELS, RECURRENCE_LABELS } from "@/server/finance/schemas";
 import { formatCurrency, formatDate } from "@/lib/format";
@@ -23,7 +24,7 @@ export interface ContractSummaryCardProps {
   variant?: "card" | "compact" | "print";
   title?: string;
   description?: string;
-  /** Mostra o link "Ver documento" (padrão: sim, exceto na impressão). */
+  /** Mostra o link "Ver documento" (padrão: sim, exceto na impressão e no contrato anterior ao INTEROS). */
   showDocumentLink?: boolean;
   /**
    * "essential": só o que resume o contratado (mensalidade, adesão, vencimento, forma, prazo, implantação, assinatura,
@@ -55,18 +56,21 @@ const OVERVIEW_ROWS = new Set(["Mensalidade", "Adesão", "Vencimento", "Prazo", 
 function rowsOf(s: ContractSummaryData, print: boolean, mode: "all" | "essential" | "client" | "overview" = "all"): Row[] {
   const all = allRowsOf(s, print);
   if (mode === "overview") return all.filter((r) => OVERVIEW_ROWS.has(r.label));
-  if (mode === "client") return all.filter((r) => r.essential && !INTERNAL_ROWS.has(r.label));
+  // Contrato anterior ao INTEROS: o portal explica a cópia assinada fora do resumo.
+  if (mode === "client") return all.filter((r) => r.essential && !INTERNAL_ROWS.has(r.label) && !(s.prior && r.label === "Assinatura"));
   return mode === "essential" ? all.filter((r) => r.essential) : all;
 }
 
 function allRowsOf(s: ContractSummaryData, print: boolean): Row[] {
   const installments = s.setupInstallments ?? 1;
   const parcels = s.setupTotal > 0 && installments > 1 ? splitInstallments(s.setupTotal, installments) : [];
-  const signature = !s.signature.generated
-    ? "Documento ainda não gerado"
-    : s.signature.total > 0 && s.signature.signed === s.signature.total
-      ? `Assinado${s.signature.signedAt ? ` em ${formatDate(s.signature.signedAt)}` : ""}`
-      : `Aguardando assinatura (${s.signature.signed} de ${s.signature.total})`;
+  const signature = s.prior
+    ? "Assinado fora do INTEROS"
+    : !s.signature.generated
+      ? "Documento ainda não gerado"
+      : s.signature.total > 0 && s.signature.signed === s.signature.total
+        ? `Assinado${s.signature.signedAt ? ` em ${formatDate(s.signature.signedAt)}` : ""}`
+        : `Aguardando assinatura (${s.signature.signed} de ${s.signature.total})`;
   const implementation = s.implementationRequired === undefined ? NOT_INFORMED : s.implementationRequired ? "Sim" : "Não contratada";
   // Sem "Visualizar valores" (A13) os números chegam zerados: mostra "Restrito" (nunca R$ 0,00).
   const hidden = Boolean(s.valuesHidden);
@@ -77,7 +81,7 @@ function allRowsOf(s: ContractSummaryData, print: boolean): Row[] {
     { label: "Vencimento", value: `Todo dia ${s.billingDay}${s.nextDueDate ? ` · próximo ${formatDate(s.nextDueDate)}` : ""}`, essential: true },
     { label: "1º vencimento", value: s.firstDueDate ? formatDate(s.firstDueDate) : "Definido ao gerar as cobranças" },
     { label: "Forma de pagamento", value: s.paymentMethod ? SALE_PAYMENT_METHOD_LABELS[s.paymentMethod] : NOT_INFORMED, essential: true },
-    { label: "Prazo", value: `${s.termMonths} meses · ${RECURRENCE_LABELS[s.recurrence]}${s.startDate ? ` · vigência ${formatDate(s.startDate)} a ${formatDate(s.endDate)}` : ""}`, essential: true },
+    { label: "Prazo", value: `${termLabel(s.termMonths)} · ${RECURRENCE_LABELS[s.recurrence]}${s.startDate ? ` · vigência ${validityLabel(s.startDate, s.endDate)}` : ""}`, essential: true },
     { label: "Implantação contratada", value: implementation, essential: true },
     { label: "Condições", value: s.paymentCondition || NOT_INFORMED, wide: true },
   ];
@@ -139,11 +143,13 @@ function Grid({ rows, columns }: { rows: Row[]; columns: 1 | 2 }) {
 export function ContractSummaryCard({ summary, variant = "card", title = "Resumo do contratado", description, showDocumentLink, rows: rowsMode = "all", showItems = true, footer, className }: ContractSummaryCardProps) {
   const print = variant === "print";
   const rows = rowsOf(summary, print, rowsMode);
+  // O documento daqui é o do modelo do INTEROS: no contrato anterior ele não é o que o cliente assinou.
+  const linksDocument = (showDocumentLink ?? !print) && !summary.prior;
   const docLink =
-    (showDocumentLink ?? !print) || footer ? (
+    linksDocument || footer ? (
       <span className="flex flex-wrap items-center gap-3">
         {footer}
-        {(showDocumentLink ?? !print) ? (
+        {linksDocument ? (
           <ScreenLink href={`/financeiro/contratos/${summary.id}/documento`} className="inline-flex items-center gap-1 text-sm font-medium text-brand-fg hover:underline">
             <FileText className="size-4" /> Ver documento
           </ScreenLink>
