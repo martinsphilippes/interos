@@ -3,8 +3,9 @@
 --
 -- Por que existe: quando foi criado, o plano da Vercel só rodava tarefas agendadas uma vez por dia. A Central precisa
 -- de uma verificação a cada 5 minutos (transbordo de fila, aviso de posição, lembrete e encerramento por falta de resposta,
--- menu sem resposta, limpeza dos registros técnicos, sincronização dos modelos do WhatsApp, relatórios agendados e a
--- rotina do ERP). O Supabase chama a rota /api/cron/central do INTEROS a cada 5 minutos.
+-- menu sem resposta, limpeza dos registros técnicos, sincronização dos modelos do WhatsApp, relatórios agendados, a
+-- rotina do ERP e a conferência rápida dos pagamentos no banco). O Supabase chama a rota /api/cron/central do INTEROS a
+-- cada 5 minutos.
 --
 -- NÃO é migration (fica fora de supabase/migrations): depende do domínio de produção e de um segredo. Rodar o arquivo
 -- inteiro UMA vez no SQL Editor do Supabase, trocando <DOMINIO> pelo domínio de produção (hoje: interos.com.br — o

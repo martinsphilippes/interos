@@ -278,7 +278,7 @@ function declaredStatus(body: Record<string, unknown>): number | undefined {
 /** Mensagens de sucesso do banco, que não explicam recusa nenhuma ("Operação realizada com sucesso", código CBTT0000). */
 const isSuccessMessage = (m: string) => /^(operacao realizada com sucesso\.?|cbtt0000)$/.test(fold(m));
 
-/** Mensagem e causa do banco juntas, sem as de sucesso (para recusas e para reconhecer códigos como CBTT0018). */
+/** Mensagem e causa do banco juntas, sem as de sucesso (para recusas e para reconhecer códigos como CBTT0157). */
 function bankMessages(body: Record<string, unknown>): string {
   return [text(pick(body, "mensagem")), text(pick(body, "causa")), text(pick(body, "codMensagem"))]
     .filter((m): m is string => !!m && !isSuccessMessage(m))
@@ -384,13 +384,24 @@ export interface PaidTitlesPage {
 }
 
 /**
- * Recusa que significa lista vazia (ninguém pagou no período): "CBTT0021 - NÃO HÁ DADOS PARA ESTA PESQUISA", a resposta
- * da produção em 29/12/2026 (HTTP 412), e "CBTT0157 - SOLICITACAO INEXISTENTE" [NÃO CONFERIDO]. Tratar como vazia faz a
- * conciliação só esperar o dia seguinte; tratar como erro avisaria falha todo dia sem pagamento. O código vale em
- * qualquer campo da resposta.
+ * Recusa que significa lista vazia (nenhum título pago no período): "CBTT0021 - NÃO HÁ DADOS PARA ESTA PESQUISA" com
+ * status 412 — conferido em produção em 29/12/2026, antes de qualquer boleto pago (confirmar com o primeiro pago na
+ * lista) — e "CBTT0157 SOLICITACAO INEXISTENTE" [NÃO CONFERIDO]. Tratar como vazia faz a conciliação só esperar o dia
+ * seguinte; tratar como erro avisaria falha todo dia sem pagamento e mandaria consultar um a um todos os boletos em
+ * aberto. O CBTT0021 com outro status continua erro: uma pesquisa malfeita não pode virar "ninguém pagou".
+ * `status`: o HTTP da resposta ou o declarado no corpo.
  */
-export function isEmptyPaidList(body: unknown): boolean {
-  return /CBTT0(021|157)\b/.test(JSON.stringify(body) ?? "");
+export function isEmptyPaidList(body: unknown, status?: number): boolean {
+  // O código pode vir em `mensagem`/`causa`, na `listaErros` ou no texto puro: procura no corpo inteiro.
+  let all: string;
+  try {
+    all = typeof body === "string" ? body : JSON.stringify(body ?? "");
+  } catch {
+    all = bankMessages(objectOf(body));
+  }
+  if (/CBTT0157/.test(all)) return true;
+  const declared = status ?? (typeof body === "object" && body ? declaredStatus(objectOf(body)) : undefined);
+  return declared === 412 && /CBTT0021/.test(all);
 }
 
 /** Lê uma página da lista de pagos; lança Error com a mensagem do banco quando ele declara recusa ou quando falta a lista de títulos. */
@@ -398,7 +409,7 @@ export function parsePaidTitlesPage(body: unknown): PaidTitlesPage {
   const b = objectOf(body);
   const declared = declaredStatus(b);
   if (declared !== undefined && declared !== 200) {
-    if (isEmptyPaidList(b)) return { titles: [], page: 0, more: false };
+    if (isEmptyPaidList(b, declared)) return { titles: [], page: 0, more: false };
     const message = bankMessages(b);
     throw new Error(message ? `O Bradesco recusou a lista de pagos (${declared}): ${message.slice(0, 300)}` : `O Bradesco recusou a lista de pagos (${declared})`);
   }
