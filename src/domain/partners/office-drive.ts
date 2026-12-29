@@ -99,7 +99,7 @@ export interface DriveFile extends BaseEntity, DrivePlace {
   /** Está no app do cliente. Consulta por igualdade: ausente = não está. */
   inApp?: true;
   app?: AppPublication;
-  /** Chegou pelo app, mandado pelo cliente; em resposta a um pedido ou numa solicitação, quando for o caso. */
+  /** O cliente mandou: pelo app (em resposta a um pedido ou numa solicitação, quando for o caso) ou pelo WhatsApp. */
   fromClient?: true;
   askId?: string;
   /** Solicitações em que foi anexado: quem vê uma delas o abre. */

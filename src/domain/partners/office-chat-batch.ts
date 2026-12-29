@@ -44,8 +44,8 @@ export interface ChatBatch extends BaseEntity {
   delivered: number;
   read: number;
   failed: number;
-  /** Recusas seguidas: muitas param o envio. */
-  failsInRow?: number;
+  /** Quantas das que não foram quem mandou já soube, pelo sino. */
+  toldFailed?: number;
   /** Alguém está mandando agora, até esta hora. */
   leaseUntil?: string;
   createdById: string;
@@ -83,8 +83,8 @@ export const BATCH_STATUS_LABELS: Record<BatchStatus, string> = { agendado: "Age
 export const BATCH_ITEM_LABELS: Record<BatchItemState, string> = { fila: "Na fila", enviando: "Enviando", incerta: "Sem confirmação", enviada: "Enviada", entregue: "Entregue", lida: "Lida", falhou: "Não foi", cancelada: "Cancelada" };
 
 /** Mensagens por envio: as guias do mês de um escritório grande. */
-export const BATCH_MAX = 500;
-export const NOTICE_MAX = 500;
+export const BATCH_MAX = 1000;
+export const BATCH_TITLE_MAX = 80;
 
 // ---------------------------------------------------------------------------
 // Quem recebe
@@ -386,10 +386,11 @@ export type AttemptOutcome =
   | { to: "para" };
 
 /** O que fazer depois de mandar uma. Sem resposta, nunca repete: pode ter ido. */
-export function attemptOutcome(tries: number, result: { ok: boolean; code?: number; unanswered?: boolean }): AttemptOutcome {
+export function attemptOutcome(tries: number, result: { ok: boolean; code?: number; unanswered?: boolean; retryable?: boolean }): AttemptOutcome {
   if (result.ok) return { to: "enviada" };
   if (result.unanswered) return { to: "incerta" };
-  const kind = refusalKind(result.code);
+  // A resposta que se perdeu foi a do arquivo subindo: a mensagem não chegou a sair.
+  const kind = result.retryable ? "ritmo" : refusalKind(result.code);
   if (kind === "conta") return { to: "para" };
   if (kind === "ritmo" && tries < MAX_TRIES) return { to: "espera", waitMs: 30_000 * 2 ** Math.max(0, tries - 1) };
   return { to: "falhou" };

@@ -3,6 +3,8 @@ import { describe, expect, it } from "vitest";
 import {
   DEFAULT_HOURS,
   advances,
+  afterFailure,
+  afterHistory,
   afterInbound,
   afterOutbound,
   autoReplyFor,
@@ -17,6 +19,7 @@ import {
   filterQuickReplies,
   inView,
   isOpenAt,
+  joinChats,
   linkClient,
   matchesChat,
   menuChoice,
@@ -28,6 +31,7 @@ import {
   phoneText,
   phoneToWrite,
   phonesIn,
+  pickChat,
   previewOf,
   quickReplyQuery,
   signed,
@@ -37,6 +41,7 @@ import {
   waitBucket,
   waitText,
   windowUntil,
+  withContact,
   withNine,
   type Chat,
   type ChatSettings,
@@ -89,6 +94,37 @@ describe("telefone e código do contato", () => {
     expect(chatName({ username: "jo.mercado" })).toBe("@jo.mercado");
     expect(chatName({ phone: "5588998112040" })).toBe("(88) 99811-2040");
     expect(chatName({})).toBe("Contato sem nome");
+  });
+});
+
+describe("a mesma pessoa em duas conversas", () => {
+  const chat = (c: Partial<Chat>) => ({ officeId: "o", channelId: CH, keys: [], createdAt: minutesAgo(100), ...c }) as Chat;
+
+  it("as chaves são as do telefone e do código de agora, nunca as antigas", () => {
+    const before = chat({ phone: "558899112233", userId: "BR.1", profileName: "Joana" });
+    expect(withContact(CH, before, { phone: "5511988887777" })).toEqual({ phone: "5511988887777", userId: "BR.1", username: undefined, profileName: "Joana", keys: contactKeys(CH, { phone: "5511988887777", userId: "BR.1" }) });
+    expect(withContact(CH, {}, { userId: "BR.2", username: "joana" }).keys).toEqual([`${CH}/u:BR.2`]);
+  });
+
+  it("fica a particular; depois, a que tem telefone; depois, a mais antiga", () => {
+    const code = chat({ id: "a", createdAt: minutesAgo(900) });
+    const phone = chat({ id: "b", phone: "558899112233" });
+    const older = chat({ id: "c", phone: "558899112233", createdAt: minutesAgo(300) });
+    const personal = chat({ id: "d", personal: true });
+    expect(pickChat([code, phone])?.id).toBe("b");
+    expect(pickChat([phone, older])?.id).toBe("c");
+    expect(pickChat([code, phone, personal])?.id).toBe("d");
+    expect(pickChat([])).toBeUndefined();
+  });
+
+  it("junta o que cada uma sabia: quem espera, clientes, dono e a última linha", () => {
+    const keep = chat({ id: "a", phone: "558899112233", status: "encerrada", linked: ["x"], lastAt: minutesAgo(50), lastText: "Obrigada", lastFrom: "cliente", lastReplyAt: minutesAgo(60), unread: 0 });
+    const other = chat({ id: "b", userId: "BR.1", status: "aberta", linked: ["y", "x"], assigneeId: "ana", waitingSince: minutesAgo(5), unread: 2, lastInboundAt: minutesAgo(4), lastInboundWamid: "w9", lastAt: minutesAgo(4), lastText: "Oi", lastFrom: "cliente" });
+    expect(joinChats(keep, other)).toMatchObject({ id: "a", phone: "558899112233", status: "aberta", linked: ["x", "y"], assigneeId: "ana", waitingSince: minutesAgo(5), unread: 2, lastInboundWamid: "w9", lastText: "Oi", lastReplyAt: minutesAgo(60) });
+    expect(joinChats(chat({ id: "a" }), chat({ id: "b" })).unread).toBeUndefined();
+    // Da particular, só fica quem é a pessoa.
+    const personal = joinChats(chat({ id: "a", phone: "558899112233", personal: true }), { ...other, savedName: "Joana" });
+    expect(JSON.parse(JSON.stringify(personal))).toEqual({ id: "a", officeId: "o", channelId: CH, keys: [], createdAt: minutesAgo(100), phone: "558899112233", userId: "BR.1", savedName: "Joana", personal: true });
   });
 });
 
@@ -254,6 +290,29 @@ describe("o que cada mensagem muda", () => {
   });
 });
 
+describe("falha e histórico", () => {
+  it("a resposta que volta recusada devolve a conversa a quem responde", () => {
+    const chat = { status: "aberta", lastInboundAt: minutesAgo(10), lastReplyAt: minutesAgo(5) } as Partial<Chat>;
+    expect(afterFailure(chat, { at: minutesAgo(5) })).toEqual({ status: "aberta", waitingSince: minutesAgo(10) });
+    // Outra mensagem saiu depois: a pessoa já foi respondida.
+    expect(afterFailure(chat, { at: minutesAgo(8) })).toEqual({});
+    expect(afterFailure({ ...chat, waitingSince: minutesAgo(3) }, { at: minutesAgo(5) }).waitingSince).toBe(minutesAgo(3));
+  });
+
+  it("do histórico, só o que ficou sem resposta no último dia entra em Para responder", () => {
+    const line = (from: "cliente" | "escritorio", minutes: number) => ({ from, at: minutesAgo(minutes), preview: `há ${minutes}` });
+    const waiting = afterHistory({}, [line("cliente", 30), line("escritorio", 200), line("cliente", 90)], NOW);
+    expect(waiting).toEqual({ status: "aberta", waitingSince: minutesAgo(90), lastReplyAt: minutesAgo(200), lastAt: minutesAgo(30), lastText: "há 30", lastFrom: "cliente" });
+    expect(afterHistory({}, [line("cliente", 3000)], NOW)).toMatchObject({ status: "encerrada" });
+    expect(afterHistory({}, [line("cliente", 90), line("escritorio", 20)], NOW)).toMatchObject({ status: "encerrada", lastFrom: "escritorio" });
+    // O pedaço mais antigo, que chega depois, não muda como a conversa terminou.
+    expect(afterHistory({ ...waiting }, [line("cliente", 5000), line("escritorio", 4000)], NOW)).toEqual({ status: "aberta", lastReplyAt: minutesAgo(200) });
+    // A conversa que já andou depois de ligar o número manda em si mesma.
+    expect(afterHistory({ live: true, status: "encerrada", lastAt: minutesAgo(1) }, [line("cliente", 30)], NOW)).toEqual({});
+    expect(afterHistory({}, [], NOW)).toEqual({});
+  });
+});
+
 describe("janela de 24 horas", () => {
   it("vai até 24 horas depois da última mensagem do cliente", () => {
     expect(windowUntil({ lastInboundAt: minutesAgo(60) }, NOW)?.toISOString()).toBe(new Date(NOW.getTime() + 23 * 3_600_000).toISOString());
@@ -348,6 +407,7 @@ describe("horário e automáticas", () => {
   it("robô não responde quem acabou de falar com uma pessoa, nem conversa particular", () => {
     expect(autoReplyFor({ lastReplyAt: before(NIGHT, 0.5) }, closed, NIGHT)).toBeNull();
     expect(autoReplyFor({ personal: true }, closed, NIGHT)).toBeNull();
+    expect(autoReplyFor({ reserved: true }, closed, NIGHT)).toBeNull();
   });
 
   it("a escolha do menu volta pelo id, e não pelo texto do botão", () => {

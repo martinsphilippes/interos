@@ -6,6 +6,7 @@ import "server-only";
  *
  * É outro aplicativo, separado do da Central. Nada aqui lança por causa da Meta: a recusa volta com o texto.
  */
+import { timingSafeEqual } from "node:crypto";
 import { NO_ANSWER, WRONG_PIN, connectText, healthText, refusalText } from "@/domain/partners/office-chat-errors";
 import type { ChannelHealth, ChatChannel } from "@/domain/partners/office-chat";
 import { parseMessagingLimit } from "@/domain/boleto-send";
@@ -29,6 +30,13 @@ export function chatApp(env: Record<string, string | undefined> = process.env): 
   return Object.values(app).every(Boolean) ? app : null;
 }
 export const chatOn = (): boolean => chatApp() !== null;
+
+/** A Meta confere o endereço dos avisos com a senha combinada, e espera o desafio de volta. null = não é ela. */
+export function answersChallenge(app: ChatApp | null, query: URLSearchParams): string | null {
+  const [sent, expected] = [Buffer.from(query.get("hub.verify_token") ?? ""), Buffer.from(app?.verifyToken ?? "")];
+  const ok = expected.length > 0 && sent.length === expected.length && timingSafeEqual(sent, expected);
+  return ok && query.get("hub.mode") === "subscribe" ? (query.get("hub.challenge") ?? "") : null;
+}
 
 const detailOf = (reply: MetaReply<unknown>): string | undefined => reply.error?.error_user_msg?.trim() || reply.error?.error_data?.details?.trim() || reply.error?.message?.trim();
 
