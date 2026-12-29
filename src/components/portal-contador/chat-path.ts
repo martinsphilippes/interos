@@ -43,6 +43,14 @@ export function chatHref(id?: string, filters?: ChatFilters): string {
   return query ? `${CHAT_PATH}?${query}` : CHAT_PATH;
 }
 
+/** Começo de um envio; com arquivos do DriveInter, já na conferência. */
+export const newBatchHref = (fileIds: readonly string[] = []): string => `${BATCHES_PATH}/novo${fileIds.length ? `?arquivos=${fileIds.map(encodeURIComponent).join(",")}` : ""}`;
+/** Conferência das guias de uma pasta e mês que ainda não foram. */
+export const folderBatchHref = (folder: string, competence: string): string => `${newBatchHref()}?${new URLSearchParams({ pasta: folder, mes: competence })}`;
+export const NOTICE_HREF = `${BATCHES_PATH}/novo?tipo=aviso`;
 export const batchHref = (id: string): string => `${BATCHES_PATH}/${encodeURIComponent(id)}`;
 export const chatApi = (id: string, officeId: string): string => `${CHAT_API}/${encodeURIComponent(id)}?${new URLSearchParams({ escritorio: officeId })}`;
+export const batchApi = (id: string, officeId: string): string => `${CHAT_API}/envios/${encodeURIComponent(id)}?${new URLSearchParams({ escritorio: officeId })}`;
+/** O cadastro do cliente, onde se põe o telefone que falta. */
+export const clientHref = (name: string): string => `/portal-contador/meus-clientes?${new URLSearchParams({ q: name, situacao: "todos" })}`;
 export const mediaHref = (messageId: string, download = false): string => `${CHAT_API}/midia/${encodeURIComponent(messageId)}${download ? "?download=1" : ""}`;

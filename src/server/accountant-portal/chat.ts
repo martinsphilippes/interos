@@ -289,6 +289,8 @@ export interface ChatDetail extends ChatRow {
   linked: ChatPerson[];
   /** Até quando dá para escrever livremente; ausente = só com modelo ou pelo celular. */
   windowUntil?: string;
+  /** Quando saiu o último modelo, se a pessoa ainda não respondeu a ele. */
+  templateAt?: string;
   /** Não recebe envio em lote. */
   noBatch?: true;
   /** Mensagens de antes de ligar o número que a equipe ainda não vê. */
@@ -430,6 +432,7 @@ function chatDetail(scope: PortalScope, chat: Chat, dir: ChatDirectory): ChatDet
     dial: chat.phone && withNine(chat.phone),
     linked: linkedOf(chat, dir),
     windowUntil: until?.toISOString(),
+    ...(chat.templateAt && chat.templateAt > (chat.lastInboundAt ?? "") ? { templateAt: chat.templateAt } : {}),
     noBatch: chat.noBatch,
     oldHidden: chat.oldHidden && responsible(scope) ? true : undefined,
     started: Boolean(chat.lastAt),

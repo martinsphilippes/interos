@@ -36,15 +36,16 @@ import type { OfficeTask } from "@/domain/partners/office-tasks";
 import type { PartnerRole } from "@/domain/partners/types";
 import * as actions from "@/server/accountant-portal/chat-actions";
 import { getChatHome, getChatSummary, type ChatNews, type MessagePage, type MessageView, type OpenChat } from "@/server/accountant-portal/chat";
-import { getBatchHome, listBatches, type BatchDetail } from "@/server/accountant-portal/chat-batches";
+import { getBatchSetup, getBatchStart, listBatches, type BatchDetail, type BatchSetup } from "@/server/accountant-portal/chat-batches";
 import type { ChatDriveFiles } from "@/server/accountant-portal/chat-drive";
 import { getSettingsHome, getTemplateAccounts, type ChannelView } from "@/server/accountant-portal/chat-settings";
 import type { PortalScope } from "@/server/accountant-portal/scope";
 import { ACCESS_DENIED_MESSAGE } from "@/server/auth/errors";
+import { requirePortalScreen } from "@/server/auth/partner-session";
 import { PARTNER_SESSION_COOKIE, encodePartnerSession } from "@/server/auth/partner-session-token";
 import type { BatchReview } from "@/server/partners/chat/batches";
 import { driveFile, fileOf, ownFolders, removeWorlds, restoreOutside, type World } from "./client-app-world";
-import { JOANA, background, channelNow, chatWith, chatWorld, fakeMeta, hashOf, linkNumber, makeChat, makeTemplate, messagesOf, meta, metaSays, receive, refusal, sentMessages, stored, wamid, type ChatWorld } from "./chat-world";
+import { JOANA, background, channelNow, chatWith, chatWorld, fakeMeta, hashOf, linesOf, linkNumber, makeChat, makeTemplate, messagesOf, meta, metaSays, receive, refusal, sentMessages, stored, wamid, type ChatWorld } from "./chat-world";
 
 beforeEach(() => {
   jar.clear();
@@ -206,7 +207,7 @@ describe("conversa", () => {
     const { data } = await open(w, chat.id);
     expect(data.chat).toMatchObject({ name: "Joana P.", baseName: "Joana P.", dial: "5588999112233", phone: "(88) 99911-2233", started: true, linked: [{ name: "Oficina Boa Vista" }, { name: "Padaria Central" }] });
     expect(Date.parse(data.chat.windowUntil!)).toBeGreaterThan(Date.now() + 23 * 3_600_000);
-    const all = JSON.stringify([data, (await news(w)).data, await getChatHome(scope(w)), await getBatchHome(scope(w)), await getSettingsHome(scope(w, "ana"), 1)]);
+    const all = JSON.stringify([data, (await news(w)).data, await getChatHome(scope(w)), await getBatchStart(scope(w)), await getSettingsHome(scope(w, "ana"), 1)]);
     for (const secret of ["tokenSealed", "pinSealed", "chave-do-escritorio", "keys", "mediaId", "segredo-do-app", "senha-do-endereco"]) expect(all).not.toContain(secret);
   });
 
@@ -485,16 +486,16 @@ describe("envio em lote", () => {
   }
   const ask = (w: ChatWorld, more: object = {}) => actions.reviewBatchAction({ officeId: w.id, ask: { kind: "documentos", channelId: w.channel.id, from: { folder: "fiscal", competence: "2026-11" }, ...more } });
   const order = (w: ChatWorld, r: BatchReview, more: object = {}) =>
-    post(w, { requestId: `envio-${++clicks}`, channelId: w.channel.id, kind: "documentos", title: "Guias de novembro", templateId: r.model.id, lines: r.rows.map((row) => ({ clientIds: row.clientIds, contact: row.contacts[0].key, docs: row.docs.map((d) => ({ fileId: d.fileId, title: d.title })) })), ...more });
+    post(w, { requestId: `envio-${++clicks}`, channelId: w.channel.id, kind: "documentos", title: "Guias de novembro", templateId: r.model.id, lines: linesOf("documentos", r.rows), ...more });
   const detail = (w: World, id: string, query: Record<string, string> = {}) => reply<BatchDetail>(BATCH_NOW(get(w, `/envios/${id}`, query), at({ envio: id })));
   const settle = async () => void (await Promise.all(background.splice(0)));
 
   it("da sugestão à planilha", async () => {
     const { w } = await guides();
     await driveFile(w, { name: "DARF.pdf", clientId: w.clinica });
-    expect((await getBatchHome(scope(w))).suggestions).toEqual(expect.arrayContaining([{ folder: "fiscal", competence: "2026-11", files: 4, clients: 2 }]));
+    expect((await getBatchStart(scope(w))).suggestions).toEqual(expect.arrayContaining([{ folder: "fiscal", competence: "2026-11", files: 4, clients: 2 }]));
     const review = await ok(ask(w));
-    expect(review.skipped).toMatchObject([{ label: expect.stringContaining("DARF.pdf") }]);
+    expect(review.skipped).toMatchObject([{ label: "DARF.pdf", client: "Clínica Vida" }]);
     const made = await reply<{ id: string }>(BATCH(order(w, review)));
     expect(made.status).toBe(200);
     await settle();
@@ -581,13 +582,34 @@ describe("envio em lote", () => {
 
   it("aviso para um regime, com o que falta preencher", async () => {
     const { w } = await guides(0);
-    const template = await makeTemplate(w, { title: "Aviso", standard: "aviso", header: undefined, body: "Olá, {{1}}! {{2}}", fields: [{ key: "cliente", label: "Cliente" }, { key: "aviso", label: "Aviso" }] } as never);
-    const review = await ok(actions.reviewBatchAction({ officeId: w.id, ask: { kind: "aviso", channelId: w.channel.id, templateId: template.id, audience: { regime: "simples" } } }));
-    expect(review.rows.map((r) => r.clientName)).toEqual(["Padaria Central"]);
-    const made = await reply<{ id: string }>(BATCH(post(w, { requestId: "aviso-0001", channelId: w.channel.id, kind: "aviso", title: "Recesso", templateId: template.id, typed: [null, "Fechado dia 24."], lines: review.rows.map((r) => ({ clientIds: r.clientIds, contact: r.contacts[0].key })) })));
+    const template = await makeTemplate(w, { title: "Aviso", standard: "aviso", header: undefined, body: "Olá, {{1}}! {{2}}", fields: [{ key: "cliente", label: "Cliente" }, { key: "livre", label: "Aviso" }] });
+    const all = await ok(actions.reviewBatchAction({ officeId: w.id, ask: { kind: "aviso", channelId: w.channel.id } }));
+    expect([all.model.id, all.rows.map((r) => r.clientName)]).toEqual([template.id, ["Oficina Boa Vista", "Padaria Central"]]);
+    const simples = all.rows.filter((r) => r.clientId === w.padaria);
+    const made = await reply<{ id: string }>(BATCH(post(w, { requestId: "aviso-0001", channelId: w.channel.id, kind: "aviso", title: "Recesso", templateId: template.id, typed: [null, "Fechado dia 24."], lines: linesOf("aviso", simples) })));
     expect(made.status).toBe(200);
     await settle();
-    expect(JSON.stringify(sentMessages())).toContain("Fechado dia 24.");
+    expect(sentMessages()).toMatchObject([{ text: { body: "Olá, Padaria Central! Fechado dia 24." } }]);
+  });
+
+  it("o que a tela de conferir recebe: o nome do envio, os modelos que servem e, num aviso, os clientes", async () => {
+    const { w } = await guides();
+    const doc = await makeTemplate(w);
+    const notice = await makeTemplate(w, { title: "Aviso", standard: "aviso", header: undefined });
+    await makeTemplate(w, { title: "Outra conta", wabaId: "999" });
+    await makeTemplate(w, { title: "Em análise", status: "analise" });
+    const setup = async (who: "ana" | "bruno", query: Parameters<typeof getBatchSetup>[1]) => {
+      signIn(w, who);
+      return (await getBatchSetup(await requirePortalScreen("contador.conversas"), query)) as BatchSetup;
+    };
+    const folder = await setup("bruno", { from: { folder: "fiscal", competence: "2026-11" } });
+    expect(folder).toMatchObject({ channelId: w.channel.id, folder: "Fiscal de novembro de 2026", templates: [{ id: doc.id }], clients: [], review: { rows: [{ clientId: w.padaria, docs: [{}, {}, {}] }], model: { id: doc.id } } });
+    const [one] = folder.review.rows[0].docs;
+    expect(await setup("bruno", { from: { fileIds: [one.fileId] } })).toMatchObject({ folder: undefined, review: { rows: [{ docs: [one] }] } });
+    expect(await setup("bruno", { channelId: "de-outro" })).toMatchObject({ channelId: w.channel.id, templates: [{ id: notice.id }], clients: [{ id: w.clinica }, { id: w.oficina, taxRegime: "mei" }, { id: w.padaria, tags: ["Tem folha"] }], tags: ["Tem folha"] });
+    expect(await setup("bruno", { from: { folder: "sumiu", competence: "outubro" } })).toEqual({ problem: "Escolha a pasta e o mês." });
+    await update(COLLECTIONS.partnerChatChannels, w.channel.id, { status: "caiu" } as never);
+    expect(await setup("bruno", {})).toEqual({ problem: "Nenhum número do escritório está ligado no ConnectInter." });
   });
 
   it("vinte envios por página, do mais novo ao mais antigo", async () => {

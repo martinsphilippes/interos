@@ -1,17 +1,13 @@
 import type { Metadata } from "next";
-import Link from "next/link";
-import { MessagesSquare } from "lucide-react";
 import { canPortal, requirePortalScreen } from "@/server/auth/partner-session";
 import { chatDirectory, chatPulse, getChat, getChatHome, listChats } from "@/server/accountant-portal/chat";
 import { changeChatAction, createChatTaskAction, deleteChatAction, keepChatFileAction, openChatAction, restrictChatAction, revealMessageAction, writeChatNoteAction } from "@/server/accountant-portal/chat-actions";
 import { scopeOf } from "@/server/accountant-portal/scope";
 import { PageContainer } from "@/components/layout/page-container";
-import { Button } from "@/components/ui/button";
-import { EmptyState } from "@/components/ui/empty-state";
 import { PageHeader } from "@/components/ui/page-header";
 import type { ChatActions } from "@/components/portal-contador/chat-context";
-import { ChatNav } from "@/components/portal-contador/chat-nav";
-import { CHAT_SETTINGS_PATH, readFilters } from "@/components/portal-contador/chat-path";
+import { ChatNav, NoNumber } from "@/components/portal-contador/chat-nav";
+import { readFilters } from "@/components/portal-contador/chat-path";
 import { ChatWorkspace } from "@/components/portal-contador/chat-workspace";
 
 export const metadata: Metadata = { title: "Conversas do WhatsApp" };
@@ -39,18 +35,7 @@ export default async function PortalContadorConversas({ searchParams }: { search
       <PageContainer>
         <PageHeader title="Conversas do WhatsApp" />
         <ChatNav active="conversas" settings={settings} className="mb-4" />
-        <EmptyState
-          icon={<MessagesSquare />}
-          title="Ligue o WhatsApp do escritório"
-          description={settings ? "A equipe toda responde pelo mesmo número, cada conversa com o cliente dela e com quem cuida. O aplicativo do celular continua funcionando." : "O responsável pelo escritório liga o número em Ajustes. A partir daí, as conversas aparecem aqui."}
-          action={
-            settings ? (
-              <Button asChild>
-                <Link href={CHAT_SETTINGS_PATH}>Ligar um número</Link>
-              </Button>
-            ) : undefined
-          }
-        />
+        <NoNumber settings={settings} />
       </PageContainer>
     );
   }

@@ -112,6 +112,13 @@ export function formatDay(value: string | Date | undefined | null): string {
   return format(z, "dd MMM", { locale: ptBR });
 }
 
+/** Dia e hora como se fala: "hoje às 19:54", "amanhã às 8h", "segunda-feira, 4/1, às 8h". */
+export function formatWhen(value: string | Date | undefined | null): string {
+  const day = formatDay(value);
+  const time = formatDate(value, "H:mm").replace(":00", "h");
+  return /^(Hoje|Amanhã|Ontem)$/.test(day) ? `${day.toLowerCase()} às ${time}` : `${formatDate(value, "EEEE, d/M")}, às ${time}`;
+}
+
 /** "há 3 horas", "em 2 dias". */
 export function formatRelative(value: string | Date | undefined | null): string {
   const d = toDate(value);

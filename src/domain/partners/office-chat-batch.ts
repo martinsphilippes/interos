@@ -12,8 +12,8 @@ import type { BaseEntity } from "../types";
 import { CONVERSATION_MEDIA_MAX_BYTES, attachmentKind, attachmentMimeType } from "../whatsapp-media";
 import { addBusinessDays, isBusinessDay, isMonthKey } from "./bank-calendar";
 import { shortDay } from "./client-app";
-import { CHAT_PRICES, FREE_REPLIES, canSeeChat, chatName, clientsOf, phoneKey, phoneToWrite, phonesIn, windowUntil, withNine, type Chat, type ChatMessageState, type PhoneBook } from "./office-chat";
-import type { ChatTemplateCategory } from "./office-chat-templates";
+import { CHAT_PRICES, FREE_REPLIES, canSeeChat, chatName, clientsOf, phoneKey, phoneText, phoneToWrite, phonesIn, windowUntil, withNine, type Chat, type ChatMessageState, type PhoneBook } from "./office-chat";
+import { templateValues, type AutoValues, type ChatTemplateCategory, type TemplateField } from "./office-chat-templates";
 import type { OfficeClient } from "./office-clients";
 import { wordsOf, type DriveFile } from "./office-drive";
 import { competenceLabel, monthLabel } from "./office-tasks";
@@ -98,6 +98,8 @@ export const BATCH_FILTER_STATES: Record<BatchFilter, readonly BatchItemState[]>
 /** Mensagens por envio: as guias do mês de um escritório grande. */
 export const BATCH_MAX = 1000;
 export const BATCH_TITLE_MAX = 80;
+/** Mensagens por página no acompanhamento. */
+export const BATCH_ITEMS_PAGE = 50;
 
 // ---------------------------------------------------------------------------
 // Quem recebe
@@ -173,6 +175,9 @@ export function contactFinder(source: ContactSource): (client: BatchClient) => B
   };
 }
 
+/** "Joana · (88) 99911-2233"; sem nome, só o telefone. */
+export const contactLabel = ({ name, phone }: Pick<BatchContact, "name" | "phone">): string => [...new Set([name, phoneText(phone)])].filter(Boolean).join(" · ");
+
 // ---------------------------------------------------------------------------
 // O documento, como se fala
 // ---------------------------------------------------------------------------
@@ -201,7 +206,8 @@ const DOCUMENT_WORDS: readonly [string, readonly string[]][] = [
   ["procuração", ["procuracao"]],
 ];
 
-const periodText = (competence: string | null): string => (!competence ? "" : isMonthKey(competence) ? monthLabel(competence) : competenceLabel(competence));
+/** "novembro de 2026", ou só o ano. */
+export const periodText = (competence: string | null | undefined): string => (!competence ? "" : isMonthKey(competence) ? monthLabel(competence) : competenceLabel(competence));
 
 export const DOCUMENT_TITLE_MAX = 120;
 
@@ -229,18 +235,30 @@ export interface BatchDoc {
   name: string;
   title: string;
   size: number;
+  /** Mês a que se refere, por extenso. */
+  month?: string;
 }
+/** Um cliente na revisão. */
 export interface BatchRow {
-  clientIds: string[];
+  clientId: string;
   clientName: string;
   /** O primeiro é quem recebe, se ninguém trocar. */
   contacts: BatchContact[];
+  /** Vazio num aviso. */
+  docs: BatchDoc[];
+}
+/** O que sai para uma pessoa. */
+export interface BatchLine {
+  clients: { id: string; name: string }[];
+  contact: BatchContact;
   docs: BatchDoc[];
 }
 export interface BatchSkip {
   /** Arquivo ou, num aviso, cliente. */
   id: string;
   label: string;
+  /** De quem é o arquivo. */
+  client?: string;
   reason: string;
   /** Dá para incluir assim mesmo. */
   canForce?: true;
@@ -290,26 +308,58 @@ export function draftDocuments<C extends DraftClient>(files: readonly BatchFile[
   const held = new Map<string, string>();
   for (const file of files) {
     const problem = batchFileProblem(file, today);
+    const client = clients.get(file.clientId ?? "");
+    const skip = (why: { reason: string; canForce?: true }) => skipped.push({ id: file.id, label: file.name, ...(client ? { client: client.tradeName } : {}), ...why });
     if (problem && !(problem.canForce && forced.has(file.id))) {
-      skipped.push({ id: file.id, label: file.name, ...problem });
+      skip(problem);
       continue;
     }
-    const client = clients.get(file.clientId ?? "");
     if (!client || client.status !== "ativo") {
-      skipped.push({ id: file.id, label: file.name, reason: client ? `${client.tradeName} está inativo.` : "O cliente foi excluído." });
+      skip({ reason: client ? "O cliente está inativo." : "O cliente foi excluído." });
       continue;
     }
     if (!rows.has(client.id) && !held.has(client.id)) {
       const to = reach(contactsOf(client));
       if ("reason" in to) held.set(client.id, to.reason);
-      else rows.set(client.id, { clientIds: [client.id], clientName: client.tradeName, contacts: to.contacts, docs: [] });
+      else rows.set(client.id, { clientId: client.id, clientName: client.tradeName, contacts: to.contacts, docs: [] });
     }
     const row = rows.get(client.id);
-    if (!row) skipped.push({ id: file.id, label: `${client.tradeName}: ${file.name}`, reason: held.get(client.id) ?? NO_PHONE });
-    else row.docs.push({ fileId: file.id, name: file.name, title: documentTitle(file, today), size: file.size });
+    if (!row) skip({ reason: held.get(client.id) ?? NO_PHONE });
+    else row.docs.push({ fileId: file.id, name: file.name, title: documentTitle(file, today), size: file.size, month: periodText(file.competence) || undefined });
   }
-  return { rows: [...rows.values()].sort((a, b) => a.clientName.localeCompare(b.clientName, "pt-BR")), skipped };
+  return { rows: [...rows.values()].sort(byClient), skipped };
 }
+const byClient = (a: BatchRow, b: BatchRow) => a.clientName.localeCompare(b.clientName, "pt-BR");
+
+/** Quem recebe um aviso, cliente a cliente. */
+export function draftNotice<C extends DraftClient>(chosen: readonly C[], contactsOf: (client: C) => BatchContact[]): BatchDraft {
+  const rows: BatchRow[] = [];
+  const skipped: BatchSkip[] = [];
+  for (const client of chosen) {
+    const to = reach(contactsOf(client));
+    if ("reason" in to) skipped.push({ id: client.id, label: client.tradeName, reason: to.reason });
+    else rows.push({ clientId: client.id, clientName: client.tradeName, contacts: to.contacts, docs: [] });
+  }
+  return { rows: rows.sort(byClient), skipped };
+}
+
+/** O que sai: os documentos de cada cliente, ou um aviso por pessoa. Quem tem três empresas recebe uma vez, com o nome das três. */
+export function batchLines(kind: BatchKind, rows: readonly BatchRow[], contactOf: (row: BatchRow) => BatchContact): BatchLine[] {
+  const lines = new Map<string, BatchLine>();
+  for (const row of rows) {
+    const contact = contactOf(row);
+    const key = kind === "aviso" ? contact.key : row.clientId;
+    const same = lines.get(key);
+    const client = { id: row.clientId, name: row.clientName };
+    if (same) same.clients.push(client);
+    else lines.set(key, { clients: [client], contact, docs: row.docs });
+  }
+  return [...lines.values()];
+}
+
+// ---------------------------------------------------------------------------
+// O texto de cada mensagem
+// ---------------------------------------------------------------------------
 
 /** "A", "A e B", "A, B e mais 2": as empresas de quem recebe um aviso só. */
 export function joinNames(names: readonly string[], max = 3): string {
@@ -317,24 +367,36 @@ export function joinNames(names: readonly string[], max = 3): string {
   return shown.length < 2 ? (shown[0] ?? "") : `${shown.slice(0, -1).join(", ")} e ${shown[shown.length - 1]}`;
 }
 
-/** Um aviso por pessoa: quem tem três empresas recebe uma vez, com o nome das três. */
-export function draftNotice<C extends DraftClient>(chosen: readonly C[], contactsOf: (client: C) => BatchContact[]): BatchDraft {
-  const rows = new Map<string, BatchRow & { names: string[] }>();
-  const skipped: BatchSkip[] = [];
-  for (const client of chosen) {
-    const to = reach(contactsOf(client));
-    if ("reason" in to) {
-      skipped.push({ id: client.id, label: client.tradeName, reason: to.reason });
-      continue;
-    }
-    const row = rows.get(to.contacts[0].key);
-    if (row) {
-      row.clientIds.push(client.id);
-      row.names.push(client.tradeName);
-    } else rows.set(to.contacts[0].key, { clientIds: [client.id], clientName: "", names: [client.tradeName], contacts: to.contacts, docs: [] });
-  }
-  return { rows: [...rows.values()].map(({ names, ...row }) => ({ ...row, clientName: joinNames(names) })).sort((a, b) => a.clientName.localeCompare(b.clientName, "pt-BR")), skipped };
+export const firstName = (name: string): string => name.trim().split(/\s+/).find((word) => /\p{L}/u.test(word)) ?? "";
+
+/** Como chamar quem recebe: o primeiro nome. Quem só tem telefone, ou o próprio nome do cliente, é chamado por ele. */
+export function callName({ name, phone }: Pick<BatchContact, "name" | "phone">, clients: readonly string[]): string {
+  const person = name !== phoneText(phone) && !clients.includes(name) ? firstName(name) : "";
+  return person || joinNames(clients);
 }
+
+/** O que o portal sabe preencher no texto de uma mensagem. */
+export function batchAuto({ clients, contact }: Pick<BatchLine, "clients" | "contact">, doc: Pick<BatchDoc, "title" | "month"> | undefined, sender: string): AutoValues {
+  const names = clients.map((c) => c.name);
+  return { cliente: joinNames(names), contato: callName(contact, names), atendente: firstName(sender), documento: doc?.title, mes: doc?.month };
+}
+
+/** Os campos que a pessoa escreve na revisão: os livres e os que o portal não sabe em alguma das mensagens. */
+export const fieldsToAsk = (fields: readonly TemplateField[], autos: readonly AutoValues[]): number[] => fields.flatMap((f, i) => (f.key === "livre" || autos.some((a) => !a[f.key as keyof AutoValues]) ? [i] : []));
+
+/** O texto de uma mensagem. O que a pessoa escreveu preenche só o que o portal não sabe. */
+export const batchValues = (fields: readonly TemplateField[], auto: AutoValues, typed: readonly (string | null | undefined)[] = []): { values: string[]; missing: string[] } =>
+  templateValues(fields, auto, fields.map((f, i) => (f.key !== "livre" && auto[f.key] ? undefined : (typed[i] ?? undefined))));
+
+/** Nome do envio na lista: a pasta, o documento ou quantos são; num aviso, como ele começa. */
+export function batchTitle({ folder, docs, text = "" }: { folder?: string; /** Ausente num aviso. */ docs?: readonly { title: string }[]; text?: string }): string {
+  const notice = text.replace(/\s+/g, " ").trim();
+  return clip(folder || (docs ? (docs.length === 1 ? docs[0].title : `${docs.length} documentos`) : notice ? `Aviso: ${notice}` : "Aviso"), BATCH_TITLE_MAX);
+}
+
+// ---------------------------------------------------------------------------
+// O que há para mandar
+// ---------------------------------------------------------------------------
 
 export interface BatchFolder {
   folder: string;

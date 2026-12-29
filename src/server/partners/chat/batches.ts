@@ -14,7 +14,9 @@ import {
   DOCUMENT_TITLE_MAX,
   NO_BATCH,
   attemptOutcome,
+  batchAuto,
   batchFileProblem,
+  batchValues,
   contactFinder,
   draftDocuments,
   draftNotice,
@@ -22,17 +24,16 @@ import {
   joinNames,
   lineProblem,
   nextMorning,
+  periodText,
   type BatchContact,
   type BatchDraft,
   type BatchKind,
   type ChatBatch,
   type ChatBatchItem,
 } from "@/domain/partners/office-chat-batch";
-import { TEMPLATE_LANGUAGE, currentStandard, standardTemplate, templateText, templateValues, usableTemplate, type ChatTemplate, type ChatTemplateCategory, type StandardTemplate, type TemplateField } from "@/domain/partners/office-chat-templates";
-import type { OfficeClient, TaxRegime } from "@/domain/partners/office-clients";
+import { TEMPLATE_LANGUAGE, currentStandard, standardTemplate, templateText, usableTemplate, type ChatTemplate, type ChatTemplateCategory, type StandardTemplate, type TemplateField } from "@/domain/partners/office-chat-templates";
+import type { OfficeClient } from "@/domain/partners/office-clients";
 import { hiddenFolders, isDriveCompetence, type DriveFile, type OfficeDrive } from "@/domain/partners/office-drive";
-import { competenceLabel, monthLabel } from "@/domain/partners/office-tasks";
-import { isMonthKey } from "@/domain/partners/bank-calendar";
 import type { PartnerOffice } from "@/domain/partners/types";
 import { WHATSAPP_CAPTION_MAX, attachmentMimeType } from "@/domain/whatsapp-media";
 import { dateKey, formatDateTime } from "@/lib/format";
@@ -127,16 +128,10 @@ const limitOf = (channel: ChatChannel): number | null => (channel.health?.dailyL
 // Revisão
 // ---------------------------------------------------------------------------
 
-/** Vazio: todos os clientes ativos. */
-export interface BatchAudience {
-  regime?: TaxRegime;
-  tag?: string;
-  clientIds?: string[];
-}
-export type BatchAsk = { channelId: string; templateId?: string } & (
-  | { kind: "documentos"; from: { fileIds: string[] } | { folder: string; competence: string }; forced?: string[] }
-  | { kind: "aviso"; audience: BatchAudience }
-);
+/** De onde vêm os documentos: os escolhidos, ou os de uma pasta e mês que ainda não foram. */
+export type BatchSource = { fileIds: string[] } | { folder: string; competence: string };
+/** Um aviso traz todos os clientes ativos: a tela escolhe quais. */
+export type BatchAsk = { channelId: string } & ({ kind: "documentos"; from: BatchSource; forced?: string[] } | { kind: "aviso" });
 
 export interface BatchReview extends BatchDraft {
   model: BatchModel;
@@ -156,14 +151,14 @@ export async function reviewBatch(officeId: string, ask: BatchAsk, who: Sender, 
   if (!office) throw new BusinessError(BATCH_NOT_FOUND);
   const [source, templates, used, usage] = await Promise.all([sourceOf(channel, who, now), accountTemplates(channel), reachedToday(channel, now), getById<ChatUsage>(COLLECTIONS.partnerChatUsage, usageId(channel.id, now))]);
   const about = {
-    model: modelOf(ask.kind, office, templates, ask.templateId),
+    model: modelOf(ask.kind, office, templates),
     freeUsed: usage?.billed?.gratis ?? 0,
     limit: limitOf(channel),
     usedToday: used.size,
     already: 0,
     ...(goodTime(now) ? {} : { morning: nextMorning(now).toISOString() }),
   };
-  if (ask.kind === "aviso") return { ...draftNotice(audienceOf(ask.audience, source), source.contactsOf), ...about };
+  if (ask.kind === "aviso") return { ...draftNotice([...source.clients.values()].filter((c) => c.status === "ativo"), source.contactsOf), ...about };
   const [{ files, already }, queued] = await Promise.all([filesFor(officeId, ask.from, who.access), queuedQuery(officeId).get()]);
   const waiting = new Set(queued.docs.map((d) => d.get("fileId")));
   const draft = draftDocuments(files.filter((f) => !waiting.has(f.id)), new Set(ask.forced), { ...source, today: dateKey(now) });
@@ -171,15 +166,8 @@ export async function reviewBatch(officeId: string, ask: BatchAsk, who: Sender, 
   return { rows: draft.rows, skipped, ...about, already };
 }
 
-function audienceOf({ regime, tag, clientIds }: BatchAudience, { clients }: Source): OfficeClient[] {
-  const chosen = clientIds && new Set(clientIds);
-  return [...clients.values()]
-    .filter((c) => c.status === "ativo" && (!regime || c.taxRegime === regime) && (!tag || c.tags?.includes(tag)) && (!chosen || chosen.has(c.id)))
-    .sort((a, b) => a.tradeName.localeCompare(b.tradeName, "pt-BR"));
-}
-
 /** Os arquivos escolhidos, ou os da pasta e do mês que ainda não foram, até o máximo de um envio. */
-async function filesFor(officeId: string, from: Extract<BatchAsk, { kind: "documentos" }>["from"], access: DriveAccess): Promise<{ files: DriveFile[]; already: number }> {
+async function filesFor(officeId: string, from: BatchSource, access: DriveAccess): Promise<{ files: DriveFile[]; already: number }> {
   const drive = await getById<OfficeDrive>(COLLECTIONS.partnerDrives, officeId);
   const hidden = hiddenFolders(drive?.folders ?? [], access.restricted);
   if ("fileIds" in from) {
@@ -318,11 +306,10 @@ async function checkLines(officeId: string, order: BatchOrder, source: Source, m
   return lines;
 }
 
-const monthText = (competence: string | null | undefined) => (!competence ? "" : isMonthKey(competence) ? monthLabel(competence) : competenceLabel(competence));
-
 function valuesFor(model: BatchModel, line: Line, doc: Line["docs"][number], typed: BatchOrder["typed"], actor: PartnerActor): string[] {
-  const auto = { cliente: joinNames(line.clients.map((c) => c.tradeName)), contato: line.contact.name, atendente: actor.name, documento: doc.title, mes: monthText(doc.file?.competence) };
-  const { values, missing } = templateValues(model.fields, auto, typed?.map((v) => v ?? undefined));
+  const clients = line.clients.map((c) => ({ id: c.id, name: c.tradeName }));
+  const auto = batchAuto({ clients, contact: line.contact }, { title: doc.title, month: periodText(doc.file?.competence) }, actor.name);
+  const { values, missing } = batchValues(model.fields, auto, typed);
   if (missing.length) throw new BusinessError(`Preencha: ${missing[0]}.`);
   return values;
 }

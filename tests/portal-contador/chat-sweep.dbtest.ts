@@ -14,7 +14,7 @@ import { createBatch, reviewBatch } from "@/server/partners/chat/batches";
 import { messageRef, newMessage, stableId } from "@/server/partners/chat/store";
 import { runChatSweep, settleUnanswered, sweepChannels, warnWaiting } from "@/server/partners/chat/sweep";
 import { removeWorlds, restoreOutside } from "./client-app-world";
-import { background, bruno, channelNow, chatWorld, fakeMeta, linkNumber, makeChat, makeTemplate, messagesOf, meta, metaSays, noticesOf, refusal, sentMessages, settings, stored, type ChatWorld } from "./chat-world";
+import { background, bruno, channelNow, chatWorld, fakeMeta, linesOf, linkNumber, makeChat, makeTemplate, messagesOf, meta, metaSays, noticesOf, refusal, sentMessages, settings, stored, type ChatWorld } from "./chat-world";
 
 beforeEach(fakeMeta);
 afterEach(restoreOutside);
@@ -133,7 +133,7 @@ describe("a rodada inteira", () => {
     await makeChat(w, { linked: [w.clinica], assigneeId: w.bruno.id });
     await stored(w, { name: "DARF.pdf", clientId: w.clinica });
     const r = await reviewBatch(w.id, { channelId: w.channel.id, kind: "documentos", from: { folder: "fiscal", competence: "2026-11" } }, bruno(w));
-    const { id } = await createBatch(w.id, { requestId: "a", channelId: w.channel.id, kind: "documentos", title: "Guias", templateId: r.model.id, lines: r.rows.map((row) => ({ clientIds: row.clientIds, contact: row.contacts[0].key, docs: row.docs })) }, bruno(w));
+    const { id } = await createBatch(w.id, { requestId: "a", channelId: w.channel.id, kind: "documentos", title: "Guias", templateId: r.model.id, lines: linesOf("documentos", r.rows) }, bruno(w));
     // Um aviso guardado que ninguém consegue ler, e a Meta fora do ar para as consultas.
     await create(COLLECTIONS.partnerChatInbox, { raw: "não é json", receivedAt: before(10), leaseUntil: before(5), tries: 0 } as never, `${w.id}_ruim`);
     metaSays(w.numberId, refusal(2));

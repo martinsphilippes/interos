@@ -8,7 +8,7 @@ import { CHAT_NOTE_MAX, CHAT_TEXT_MAX, chatTextProblem, filterQuickReplies, quic
 import { formatBytes } from "@/domain/stored-files";
 import { WHATSAPP_ATTACHMENT_ACCEPT, attachmentMimeType, attachmentProblem } from "@/domain/whatsapp-media";
 import type { ChannelOption, ChatDetail } from "@/server/accountant-portal/chat";
-import { formatTime } from "@/lib/format";
+import { formatTime, formatWhen } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { AudioRecorder } from "@/components/files/audio-recorder";
 import { DropHint, useFileDrop, useWindowDrop } from "@/components/files/file-drop-zone";
@@ -122,6 +122,7 @@ export function ChatComposer({ chat, channel, draft, onDraft, send }: ChatCompos
   const until = chat.windowUntil ? Date.parse(chat.windowUntil) : 0;
   const closed = until <= now.getTime();
   const blocked = !note && (off || closed);
+  const asked = !off && chat.dial ? chat.templateAt : undefined;
 
   // Ao abrir a conversa, e ao escolher responder a uma mensagem, dá para sair digitando.
   React.useEffect(() => {
@@ -212,12 +213,14 @@ export function ChatComposer({ chat, channel, draft, onDraft, send }: ChatCompos
       </div>
       {blocked ? (
         <div className="rounded-xl border border-border-strong bg-surface-muted px-4 py-3 text-sm">
-          <p className="font-medium text-foreground">{off ? (channel ? `O número ${channel.label} não está ligado` : "O número desta conversa não está mais aqui") : why}</p>
+          <p className="font-medium text-foreground">{off ? (channel ? `O número ${channel.label} não está ligado` : "O número desta conversa não está mais aqui") : asked ? "Modelo mandado. Falta a resposta" : why}</p>
           <p className="mt-0.5 text-muted">
             {off
               ? [channel?.reason, home.responsible ? "Ligue de novo em Ajustes." : "O responsável pelo escritório pode ligar de novo em Ajustes."].filter(Boolean).join(" ")
               : chat.dial
-                ? `Mande um. Quando ${chat.name} responder, a conversa volta a ser livre.`
+                ? asked
+                  ? `Saiu ${formatWhen(asked)}. Quando ${chat.name} responder, a conversa volta a ser livre.`
+                  : `Mande um. Quando ${chat.name} responder, a conversa volta a ser livre.`
                 : "Esta pessoa esconde o telefone, e o WhatsApp pode recusar o modelo. Se recusar, espere ela escrever."}
           </p>
           <div className="mt-3 flex flex-wrap gap-2">
@@ -228,8 +231,8 @@ export function ChatComposer({ chat, channel, draft, onDraft, send }: ChatCompos
                 </Link>
               ) : null
             ) : (
-              <Button type="button" className="max-md:h-11" onClick={() => setTemplate(true)}>
-                <MessageSquareText /> Escolher um modelo
+              <Button type="button" variant={asked ? "outline" : "primary"} className="max-md:h-11" onClick={() => setTemplate(true)}>
+                <MessageSquareText /> {asked ? "Mandar outro modelo" : "Escolher um modelo"}
               </Button>
             )}
             {phoneHref ? (
@@ -296,7 +299,7 @@ export function ChatComposer({ chat, channel, draft, onDraft, send }: ChatCompos
               aria-invalid={Boolean(problem)}
               aria-controls={listOpen ? listId : undefined}
               aria-activedescendant={listOpen && found.length ? `${listId}-${Math.min(active, found.length - 1)}` : undefined}
-              placeholder={note ? "Só a equipe vê este recado" : keyboard && home.quickReplies.length ? "Escreva, ou / para uma resposta pronta" : "Escreva a mensagem"}
+              placeholder={note ? "Só a equipe vê este recado" : keyboard && home.quickReplies.length ? "Escreva, ou / para uma resposta pronta" : "Mensagem"}
               onChange={(e) => {
                 onDraft({ text: e.target.value });
                 setListing(false);

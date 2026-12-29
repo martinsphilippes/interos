@@ -5,7 +5,7 @@ import * as React from "react";
 import Link from "next/link";
 import { FileText, FolderSearch, MessageSquareText, Paperclip, X } from "lucide-react";
 import { CHAT_PRICES } from "@/domain/partners/office-chat";
-import { documentTitle, joinNames } from "@/domain/partners/office-chat-batch";
+import { documentTitle, firstName, joinNames } from "@/domain/partners/office-chat-batch";
 import { FIELD_MAX, templateReading, templateText, templateValues, type AutoValues, type StandardTemplate } from "@/domain/partners/office-chat-templates";
 import { addMonths, monthOf } from "@/domain/partners/bank-calendar";
 import { monthLabel } from "@/domain/partners/office-tasks";
@@ -27,8 +27,6 @@ import type { DrivePick, NewMessage } from "./chat-state";
 
 /** Modelo com arquivo: a Meta só aceita PDF. */
 const pdfProblem = (file: { name: string; size: number }): string | null => (/\.pdf$/i.test(file.name) ? attachmentProblem(file) : "Fora das 24 horas, o WhatsApp só leva PDF.");
-
-const firstName = (name: string): string => name.trim().split(/\s+/)[0] ?? "";
 
 export interface TemplateDialogProps {
   chat: ChatDetail;

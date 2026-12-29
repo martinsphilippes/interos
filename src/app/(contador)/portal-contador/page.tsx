@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { MailCheck } from "lucide-react";
 import { canPortal, requirePortalScreen } from "@/server/auth/partner-session";
+import { getChatSummary, officeNumbers } from "@/server/accountant-portal/chat";
 import { getAppSummary } from "@/server/accountant-portal/client-app";
 import { getFinanceSummary } from "@/server/accountant-portal/finance";
 import { getOfficeOverview } from "@/server/accountant-portal/overview";
@@ -14,6 +15,7 @@ import { getTaskSummary } from "@/server/accountant-portal/tasks";
 import { getXmlSummary } from "@/server/accountant-portal/xml";
 import { LICENSE_SITUATIONS, LICENSE_SITUATION_LABELS } from "@/domain/partners/licenses";
 import { CERTIFICATE_SITUATION_LABELS } from "@/domain/certificates";
+import { CHAT_VIEW_LABELS, waitText } from "@/domain/partners/office-chat";
 import { TASK_SITUATION_LABELS, monthLabel } from "@/domain/partners/office-tasks";
 import { scopeOf } from "@/server/accountant-portal/scope";
 import { BASE_SUBMODULE, PORTAL_SUBMODULES } from "@/domain/partners/submodules";
@@ -26,6 +28,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { APP_PATH, appHref } from "@/components/portal-contador/app-path";
+import { CHAT_PATH, CHAT_SETTINGS_PATH } from "@/components/portal-contador/chat-path";
 import { FINANCE_PATH } from "@/components/portal-contador/finance-views";
 import { XML_PATH, xmlHref } from "@/components/portal-contador/xml-path";
 
@@ -61,6 +64,9 @@ export default async function PortalContadorHome({ searchParams }: { searchParam
   // Os mesmos números das abas. Sem o app criado, o cartão só interessa a quem pode criar.
   const summary = canPortal(ctx, "contador.app.ver") ? await getAppSummary(scopeOf(ctx), ctx.office) : null;
   const app = summary?.created || canPortal(ctx, "contador.app.ajustes.ver") ? summary : null;
+  // Os mesmos números das abas. Sem número ligado, o cartão só interessa a quem pode ligar.
+  const [chat, chatNumbers] = canPortal(ctx, "contador.conversas.ver") ? await Promise.all([getChatSummary(scopeOf(ctx)), officeNumbers(scopeOf(ctx))]) : [null, []];
+  const chatSetup = canPortal(ctx, "contador.conversas.ajustes.ver");
   // Os mesmos números de Por cliente, no mês que fechou.
   const xml = canPortal(ctx, "contador.xml.ver") ? await getXmlSummary(scopeOf(ctx)) : null;
   const inviteReports = canPortal(ctx, "contador.relatorios.receber") && (await shouldInviteToReports(ctx));
@@ -247,6 +253,38 @@ export default async function PortalContadorHome({ searchParams }: { searchParam
               ) : null}
               <Button asChild variant="outline" className="self-start">
                 <Link href={APP_PATH}>{app.created ? "Ver o app dos clientes" : "Criar o app"}</Link>
+              </Button>
+            </CardContent>
+          </Card>
+        ) : null}
+
+        {chat && (chatNumbers.length || chatSetup) ? (
+          <Card className="lg:col-span-1">
+            <CardHeader>
+              <CardTitle>Conversas do WhatsApp</CardTitle>
+              <CardDescription>
+                {!chatNumbers.length ? "A equipe toda responde pelo número do escritório, sem perder ninguém." : chat.oldest ? `Esperando resposta há mais tempo: ${waitText(chat.oldest, new Date())}.` : "Ninguém espera resposta agora."}
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="flex flex-col gap-4">
+              {chatNumbers.length ? (
+                <ul className="grid grid-cols-2 gap-2 text-sm">
+                  {[
+                    { view: "responder" as const, count: chat.toReply, href: CHAT_PATH },
+                    { view: "livres" as const, count: chat.free, href: `${CHAT_PATH}?aba=livres` },
+                    { view: "minhas" as const, count: chat.mine, href: `${CHAT_PATH}?aba=minhas` },
+                  ].map((x) => (
+                    <li key={x.view} className="last:col-span-2">
+                      <Link href={x.href} className="flex h-full items-center justify-between gap-2 rounded-md border border-border px-3 py-2 hover:border-brand/50">
+                        <span className="text-muted">{CHAT_VIEW_LABELS[x.view]}</span>
+                        <span className={`font-semibold tabular-nums ${x.count && x.view !== "minhas" ? "text-danger-fg" : "text-foreground"}`}>{formatNumber(x.count)}</span>
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+              <Button asChild variant="outline" className="self-start">
+                <Link href={chatNumbers.length ? CHAT_PATH : CHAT_SETTINGS_PATH}>{chatNumbers.length ? "Ver as conversas" : "Ligar um número"}</Link>
               </Button>
             </CardContent>
           </Card>

@@ -10,7 +10,7 @@ import type { ActionResult } from "@/domain/types";
 import { AUTO_TEXT_MAX, CHAT_NAME_MAX, CHAT_NOTE_MAX, QUICK_REPLY_TEXT_MAX, QUICK_REPLY_TITLE_MAX, phoneToWrite, type QuickReply } from "@/domain/partners/office-chat";
 import { BATCH_MAX } from "@/domain/partners/office-chat-batch";
 import { TEMPLATE_TEXT_MAX, TEMPLATE_TITLE_MAX, type ChatTemplateStatus } from "@/domain/partners/office-chat-templates";
-import { MAX_OFFICE_CLIENTS, OFFICE_DEPARTMENTS, TAX_REGIMES } from "@/domain/partners/office-clients";
+import { OFFICE_DEPARTMENTS } from "@/domain/partners/office-clients";
 import type { PortalPermissionKey } from "@/domain/permissions";
 import { ACCESS_DENIED_MESSAGE, BusinessError, PermissionError, failAction } from "../auth/errors";
 import { canPortal, requirePortalPermission, type PartnerContext } from "../auth/partner-session";
@@ -176,8 +176,8 @@ export async function revealMessageAction(input: unknown): Promise<ActionResult<
 
 const ids = z.array(id).max(BATCH_MAX, `No máximo ${BATCH_MAX} arquivos por envio.`);
 const askSchema: z.ZodType<BatchAsk> = z.discriminatedUnion("kind", [
-  z.object({ kind: z.literal("documentos"), channelId: id, templateId: id.optional(), from: z.union([z.object({ fileIds: ids }), z.object({ folder: id, competence: z.string().max(10) })]), forced: ids.optional() }),
-  z.object({ kind: z.literal("aviso"), channelId: id, templateId: id.optional(), audience: z.object({ regime: z.enum(TAX_REGIMES).optional(), tag: text(60).optional(), clientIds: z.array(id).max(MAX_OFFICE_CLIENTS).optional() }) }),
+  z.object({ kind: z.literal("documentos"), channelId: id, from: z.union([z.object({ fileIds: ids }), z.object({ folder: id, competence: z.string().max(10) })]), forced: ids.optional() }),
+  z.object({ kind: z.literal("aviso"), channelId: id }),
 ]);
 
 /** Quem recebe o quê, quem fica de fora e por quê, antes de mandar. Não muda nada. */

@@ -8,7 +8,9 @@ import { canSeeChat, phoneText, type Chat } from "@/domain/partners/office-chat"
 import {
   BATCH_FILTERS,
   BATCH_FILTER_STATES,
+  BATCH_ITEMS_PAGE,
   foldersToSend,
+  periodText,
   type BatchFilter,
   type BatchFolder,
   type BatchItemState,
@@ -17,13 +19,18 @@ import {
   type ChatBatch,
   type ChatBatchItem,
 } from "@/domain/partners/office-chat-batch";
-import { plain, tagsInUse, type OfficeClient, type TaxRegime } from "@/domain/partners/office-clients";
-import { folderOptions, hiddenFolders, type DriveFile, type DriveFolder, type FolderOption, type OfficeDrive } from "@/domain/partners/office-drive";
+import { plain, tagsInUse, type OfficeClient } from "@/domain/partners/office-clients";
+import { folderLabel, folderOptions, hiddenFolders, type DriveFile, type DriveFolder, type FolderOption, type OfficeDrive } from "@/domain/partners/office-drive";
 import type { ChatTemplate } from "@/domain/partners/office-chat-templates";
 import { dateKey } from "@/lib/format";
-import { channelOption, officeNumbers, templateOptions, type ChannelOption, type TemplateOption } from "./chat";
-import { driveAccess } from "./drive";
-import { fieldsOwn, firstOwn, getManyOwn, getOwn, listOwn, pageOwn, sumsOwn, type PortalScope } from "./scope";
+import { BusinessError } from "../auth/errors";
+import type { PartnerContext } from "../auth/partner-session";
+import { reviewBatch, type BatchReview, type BatchSource } from "../partners/chat/batches";
+import { channelOption, officeNumbers, templateOptions, whoOf, type ChannelOption, type TemplateOption } from "./chat";
+import { driveAccess, type DriveClientOption } from "./drive";
+import { fieldsOwn, firstOwn, getManyOwn, getOwn, listOwn, pageOwn, scopeOf, sumsOwn, type PortalScope } from "./scope";
+
+export type { BatchReview, BatchSource };
 
 const responsible = (scope: PortalScope) => scope.role === "responsavel";
 
@@ -106,8 +113,6 @@ export interface BatchDetail {
   total: number;
   page: number;
 }
-
-export const BATCH_ITEMS_PAGE = 50;
 
 export interface BatchRowsQuery {
   filter?: BatchFilter;
@@ -195,23 +200,11 @@ async function unseenFiles(scope: PortalScope, items: readonly ChatBatchItem[]):
 // Envio novo
 // ---------------------------------------------------------------------------
 
-export interface BatchClient {
-  id: string;
-  name: string;
-  legalName?: string;
-  document?: string;
-  externalCode?: string;
-  regime?: TaxRegime;
-  tags: string[];
-  inactive?: boolean;
-}
-
-export interface BatchHome {
+/** Onde um envio começa: o que falta mandar e o que a janela de enviar arquivos do DriveInter precisa. */
+export interface BatchStart {
   today: string;
   channels: ChannelOption[];
-  templates: TemplateOption[];
-  clients: BatchClient[];
-  tags: string[];
+  clients: DriveClientOption[];
   /** Pastas do DriveInter que esta pessoa abre. */
   folders: FolderOption[];
   own: DriveFolder[];
@@ -221,16 +214,14 @@ export interface BatchHome {
 
 /** Meses em que se procura o que falta mandar: o corrente e os dois anteriores. */
 const MONTHS_BACK = 2;
-const CLIENT_FIELDS = ["tradeName", "legalName", "document", "externalCode", "taxRegime", "tags", "status"] as const;
 const FILE_FIELDS = ["folder", "competence", "clientId", "fromClient", "wa"] as const;
 
-export async function getBatchHome(scope: PortalScope): Promise<BatchHome> {
+export async function getBatchStart(scope: PortalScope): Promise<BatchStart> {
   const today = dateKey(new Date());
   const months = Array.from({ length: MONTHS_BACK + 1 }, (_, i) => addMonths(monthOf(today), -i));
-  const [channels, templates, clients, drive, files] = await Promise.all([
+  const [channels, clients, drive, files] = await Promise.all([
     officeNumbers(scope),
-    listOwn<ChatTemplate>(COLLECTIONS.partnerChatTemplates, scope, [["status", "==", "aprovado"]]),
-    fieldsOwn<OfficeClient, (typeof CLIENT_FIELDS)[number]>(COLLECTIONS.partnerOfficeClients, scope, [], CLIENT_FIELDS),
+    fieldsOwn<OfficeClient, "tradeName" | "legalName" | "document" | "externalCode" | "phone" | "status">(COLLECTIONS.partnerOfficeClients, scope, [], ["tradeName", "legalName", "document", "externalCode", "phone", "status"]),
     getOwn<OfficeDrive>(COLLECTIONS.partnerDrives, scope, scope.officeId),
     fieldsOwn<DriveFile, (typeof FILE_FIELDS)[number]>(COLLECTIONS.partnerFiles, scope, [["status", "==", "ativo"], ["competence", "in", months]], FILE_FIELDS),
   ]);
@@ -240,14 +231,58 @@ export async function getBatchHome(scope: PortalScope): Promise<BatchHome> {
   const active = new Set(clients.filter((c) => c.status === "ativo").map((c) => c.id));
   return {
     today,
-    channels: channels.map(channelOption),
-    templates: templateOptions(templates, channels),
+    channels: channels.filter((c) => c.status === "ativo").map(channelOption),
     clients: clients
-      .map((c) => ({ id: c.id, name: c.tradeName, legalName: c.legalName, document: c.document, externalCode: c.externalCode, regime: c.taxRegime, tags: c.tags ?? [], ...(c.status === "ativo" ? {} : { inactive: true }) }))
+      .map((c) => ({ id: c.id, name: c.tradeName, legalName: c.legalName, document: c.document, externalCode: c.externalCode, phone: c.phone, ...(c.status === "ativo" ? {} : { inactive: true }) }))
       .sort((a, b) => a.name.localeCompare(b.name, "pt-BR")),
-    tags: tagsInUse(clients.filter((c) => c.status === "ativo")),
     folders: folderOptions(own, restricted),
     own,
     suggestions: foldersToSend(files.filter((f) => active.has(f.clientId ?? "")), hidden),
   };
+}
+
+/** Cliente entre os que podem receber um aviso. */
+export type NoticeClient = { id: string; name: string } & Pick<OfficeClient, "status" | "taxRegime" | "tags">;
+
+/** Tudo o que se confere antes de mandar. */
+export interface BatchSetup {
+  /** Números ligados, e o que manda este envio. */
+  channels: ChannelOption[];
+  channelId: string;
+  /** "Fiscal de novembro de 2026", quando os documentos vêm de uma pasta. */
+  folder?: string;
+  /** Modelos aprovados que servem para ele. */
+  templates: TemplateOption[];
+  /** Num aviso, para escolher quem recebe. */
+  clients: NoticeClient[];
+  tags: string[];
+  review: BatchReview;
+}
+
+/** `from`: de onde vêm os documentos; sem ele, é um aviso. Sem número ligado, ou com a pasta trocada, só o motivo. */
+export async function getBatchSetup(ctx: PartnerContext, { channelId, from }: { channelId?: string; from?: BatchSource }): Promise<BatchSetup | { problem: string }> {
+  const scope = scopeOf(ctx);
+  const channels = (await officeNumbers(scope)).filter((c) => c.status === "ativo");
+  const channel = channels.find((c) => c.id === channelId) ?? channels[0];
+  if (!channel) return { problem: "Nenhum número do escritório está ligado no ConnectInter." };
+  try {
+    const [review, templates, clients, drive] = await Promise.all([
+      reviewBatch(scope.officeId, { channelId: channel.id, ...(from ? { kind: "documentos", from } : { kind: "aviso" }) }, whoOf(ctx)),
+      listOwn<ChatTemplate>(COLLECTIONS.partnerChatTemplates, scope, [["status", "==", "aprovado"]]),
+      from ? [] : fieldsOwn<OfficeClient, "tradeName" | "taxRegime" | "tags" | "status">(COLLECTIONS.partnerOfficeClients, scope, [["status", "==", "ativo"]], ["tradeName", "taxRegime", "tags", "status"]),
+      from && "folder" in from ? getOwn<OfficeDrive>(COLLECTIONS.partnerDrives, scope, scope.officeId) : null,
+    ]);
+    return {
+      channels: channels.map(channelOption),
+      channelId: channel.id,
+      folder: from && "folder" in from ? `${folderLabel(from.folder, drive?.folders ?? [])} de ${periodText(from.competence)}` : undefined,
+      templates: templateOptions(templates, [channel]).filter((t) => t.channelIds.length && t.withFile === Boolean(from)),
+      clients: clients.map(({ id, tradeName, taxRegime, tags, status }) => ({ id, name: tradeName, taxRegime, tags, status })).sort((a, b) => a.name.localeCompare(b.name, "pt-BR")),
+      tags: tagsInUse(clients),
+      review,
+    };
+  } catch (error) {
+    if (error instanceof BusinessError) return { problem: error.message };
+    throw error;
+  }
 }

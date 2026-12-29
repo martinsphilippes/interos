@@ -11,7 +11,7 @@ import type { ChatBatch, ChatBatchItem } from "@/domain/partners/office-chat-bat
 import { changeChat, deleteChat } from "@/server/partners/chat/organize";
 import { cancelBatch, createBatch, resumeBatch, retryFailed, reviewBatch, runBatches, tellFailures, type BatchAsk, type BatchOrder, type BatchReview } from "@/server/partners/chat/batches";
 import { driveFile, fileOf, ownFolders, removeWorlds, restoreOutside } from "./client-app-world";
-import { ana, background, bruno, channelNow, chatWith, chatWorld, chatsOf, fakeMeta, makeChat, makeTemplate, messagesOf, metaSays, noticesOf, receive, refusal, sentMessages, status, stored, usageOf, type ChatWorld } from "./chat-world";
+import { ana, background, bruno, channelNow, chatWith, chatWorld, chatsOf, fakeMeta, linesOf, makeChat, makeTemplate, messagesOf, metaSays, noticesOf, receive, refusal, sentMessages, status, stored, usageOf, type ChatWorld } from "./chat-world";
 
 beforeEach(fakeMeta);
 afterEach(restoreOutside);
@@ -34,7 +34,7 @@ const orderOf = (w: ChatWorld, r: BatchReview, more: Partial<BatchOrder> = {}): 
   kind: "documentos",
   title: "Guias de novembro",
   templateId: r.model.id,
-  lines: r.rows.map((row) => ({ clientIds: row.clientIds, contact: row.contacts[0].key, docs: row.docs.map((d) => ({ fileId: d.fileId, title: d.title })) })),
+  lines: linesOf(more.kind ?? "documentos", r.rows),
   ...more,
 });
 const send = async (w: ChatWorld, more: Partial<BatchOrder> = {}, who = bruno(w)) => (await createBatch(w.id, orderOf(w, await review(w), more), who)).id;
@@ -67,9 +67,9 @@ describe("revisão", () => {
       ["Oficina Boa Vista", [["Joana Prado", JOANA_AS_DIALED, undefined]], ["DAS de novembro de 2026, vence em 20/12/2030"]],
       ["Padaria Central", [["Joana Prado", JOANA_AS_DIALED, undefined]], ["DAS de novembro de 2026", "guia do FGTS de novembro de 2026"]],
     ]);
-    expect(r.skipped.map((s) => [s.label, s.reason])).toEqual([
-      ["Clínica Vida: DARF.pdf", "Sem telefone no cadastro do cliente."],
-      ["Foto.jpg", "Em lote vão PDF, Word, Excel, PowerPoint e texto."],
+    expect(r.skipped.map((s) => [s.label, s.client, s.reason])).toEqual([
+      ["DARF.pdf", "Clínica Vida", "Sem telefone no cadastro do cliente."],
+      ["Foto.jpg", "Padaria Central", "Em lote vão PDF, Word, Excel, PowerPoint e texto."],
     ]);
     expect(r).toMatchObject({ already: 1, limit: 250, usedToday: 0, freeUsed: 0, model: { problem: "O modelo “Documento” ainda não foi criado. Crie em Modelos." } });
     expect(r.model.id).toBeUndefined();
@@ -96,16 +96,15 @@ describe("revisão", () => {
     expect((await review(w, { from: { fileIds: [id] } }, ana(w))).rows).toHaveLength(1);
   });
 
-  it("um aviso por pessoa, a todos, por regime ou por etiqueta", async () => {
+  it("o aviso traz todos os clientes ativos, cada um com quem recebe por ele", async () => {
     const w = await chatWorld();
-    const who = async (audience: object) => {
-      const r = await review(w, { kind: "aviso", audience });
-      return { rows: r.rows.map((row) => row.clientName), skipped: r.skipped.map((s) => s.label) };
-    };
-    expect(await who({})).toEqual({ rows: ["Oficina Boa Vista e Padaria Central"], skipped: ["Clínica Vida"] });
-    expect(await who({ regime: "mei" })).toEqual({ rows: ["Oficina Boa Vista"], skipped: [] });
-    expect(await who({ tag: "Tem folha" })).toEqual({ rows: ["Padaria Central"], skipped: [] });
-    expect(await who({ clientIds: [w.clinica] })).toEqual({ rows: [], skipped: ["Clínica Vida"] });
+    const r = await review(w, { kind: "aviso" });
+    expect(r.rows.map((row) => [row.clientName, row.contacts[0].phone, row.docs])).toEqual([["Oficina Boa Vista", JOANA_AS_DIALED, []], ["Padaria Central", JOANA_AS_DIALED, []]]);
+    expect(r.skipped).toEqual([{ id: w.clinica, label: "Clínica Vida", reason: "Sem telefone no cadastro do cliente." }]);
+    // As duas são da mesma pessoa: sai um aviso só.
+    expect(linesOf("aviso", r.rows)).toEqual([{ clientIds: [w.oficina, w.padaria], contact: r.rows[0].contacts[0].key, docs: [] }]);
+    await update(COLLECTIONS.partnerOfficeClients, w.oficina, { status: "inativo" } as never);
+    expect((await review(w, { kind: "aviso" })).rows.map((row) => row.clientName)).toEqual(["Padaria Central"]);
   });
 });
 
@@ -246,8 +245,8 @@ describe("mandar", () => {
   it("o aviso leva o que a pessoa escreveu, com o nome das empresas", async () => {
     const w = await chatWorld();
     await makeChat(w, { phone: JOANA_AS_DIALED });
-    const r = await review(w, { kind: "aviso", audience: {} });
-    const order = (typed?: BatchOrder["typed"]) => orderOf(w, r, { kind: "aviso", title: "", typed, lines: r.rows.map((row) => ({ clientIds: row.clientIds, contact: row.contacts[0].key })) });
+    const r = await review(w, { kind: "aviso" });
+    const order = (typed?: BatchOrder["typed"]) => orderOf(w, r, { kind: "aviso", title: "", typed });
     await expect(createBatch(w.id, order(), bruno(w))).rejects.toThrow("Preencha: Aviso.");
     const { id } = await createBatch(w.id, order([null, "não haverá expediente na sexta."]), bruno(w));
     await run(id);

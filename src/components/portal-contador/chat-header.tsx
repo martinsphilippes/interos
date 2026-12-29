@@ -13,10 +13,9 @@ import { toast } from "@/components/ui/toast";
 import { ScreenLink, useChatScreen } from "./chat-context";
 import { ContactAvatar } from "./chat-list";
 import type { Organizing } from "./chat-organize";
+import { clientHref } from "./chat-path";
 import { copyText } from "./copy-text";
 import { useRun } from "./use-run";
-
-const clientHref = (name: string) => `/portal-contador/meus-clientes?${new URLSearchParams({ q: name, situacao: "todos" })}`;
 
 export function ChatHeader({ chat, back, organize }: { chat: ChatDetail; /** Endereço da lista, no celular. */ back: string; organize: (what: Organizing) => void }) {
   const { officeId, home, actions, nameOf, reload } = useChatScreen();

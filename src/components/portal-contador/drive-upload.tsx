@@ -1,8 +1,9 @@
 "use client";
 
 import * as React from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { AlertTriangle, CheckCircle2, RotateCcw, Send, Upload, X } from "lucide-react";
+import { AlertTriangle, CheckCircle2, MessagesSquare, RotateCcw, Send, Upload, X } from "lucide-react";
 import {
   DRIVE_ACCEPT,
   DRIVE_FILE_MAX_BYTES,
@@ -31,6 +32,7 @@ import { Progress } from "@/components/ui/progress";
 import { Select } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { GuideFields, NO_GUIDE, ReachNote, guideInfo, isReadable, readGuideDraft, readGuideDrafts, type AppFilesAccess, type GuideDraft } from "./app-publish";
+import { newBatchHref } from "./chat-path";
 import { ClientSelect } from "./client-select";
 import { OWN_OPTION, pickedFile, sendDriveFile } from "./drive-file";
 import { ShareDialog, type ShareTarget } from "./drive-share";
@@ -67,6 +69,8 @@ export interface DriveUploadProps {
   share?: PortalAction<ShareResult>;
   /** Pôr no app do cliente ao enviar; `on`: já vem marcado. */
   app?: AppFilesAccess & { on?: boolean };
+  /** Mandar os guardados pelo WhatsApp: oferecer no fim ou, sem falha, já seguir para a conferência. */
+  whatsapp?: "oferecer" | "seguir";
 }
 
 /** Botão de enviar. Arquivos soltos em qualquer ponto da tela também abrem o envio. */
@@ -90,7 +94,7 @@ export function DriveUploadButton(props: DriveUploadProps) {
 /** Enviados ao mesmo tempo: mais que isto só divide a mesma internet. */
 const PARALLEL = 3;
 
-function UploadDialog({ officeId, today, clients, folders, own, preset, share, app, first, onClose }: DriveUploadProps & { first: readonly File[]; onClose: () => void }) {
+function UploadDialog({ officeId, today, clients, folders, own, preset, share, app, whatsapp, first, onClose }: DriveUploadProps & { first: readonly File[]; onClose: () => void }) {
   const router = useRouter();
   const active = React.useMemo(() => clients.filter((c) => !c.inactive), [clients]);
   const guess = React.useMemo(() => placeGuesser(active, own, today), [active, own, today]);
@@ -212,6 +216,9 @@ function UploadDialog({ officeId, today, clients, folders, own, preset, share, a
     };
     await Promise.all(Array.from({ length: PARALLEL }, work));
     await toApp(done);
+    const saved = [...items.filter((i) => i.saved), ...done];
+    const next = forWhatsApp(saved);
+    if (whatsapp === "seguir" && next.length && saved.length === items.length) return router.push(newBatchHref(next));
     setStage("pronto");
     router.refresh();
   };
@@ -220,6 +227,7 @@ function UploadDialog({ officeId, today, clients, folders, own, preset, share, a
     if (stage !== "enviar") onClose();
   };
   const failed = items.filter((i) => i.status === "erro");
+  const toWhatsApp = whatsapp ? forWhatsApp(items) : [];
   const names = new Map(clients.map((c) => [c.id, c.name]));
   const unreached = new Set(told.flatMap((r) => r.missing));
   /** Um grupo por cliente, para mandar a cada um só o que é dele. Quem recebeu pelo app não precisa do link. */
@@ -378,9 +386,16 @@ function UploadDialog({ officeId, today, clients, folders, own, preset, share, a
                     <RotateCcw /> Tentar de novo ({failed.length})
                   </Button>
                 ) : null}
-                <Button onClick={onClose}>
+                <Button variant={toWhatsApp.length ? "outline" : "primary"} onClick={onClose}>
                   <CheckCircle2 /> Fechar
                 </Button>
+                {toWhatsApp.length ? (
+                  <Button asChild>
+                    <Link href={newBatchHref(toWhatsApp)}>
+                      <MessagesSquare /> Mandar pelo WhatsApp
+                    </Link>
+                  </Button>
+                ) : null}
               </>
             )}
           </DialogFooter>
@@ -390,6 +405,9 @@ function UploadDialog({ officeId, today, clients, folders, own, preset, share, a
     </>
   );
 }
+
+/** Os guardados que têm a quem mandar. */
+const forWhatsApp = (items: readonly Item[]): string[] => [...new Set(items.flatMap((i) => (i.saved && i.client !== OFFICE_OWN ? [i.saved.id] : [])))];
 
 const NO_MONTH = "sem";
 const STATUS_TEXT: Record<ItemStatus, string | null> = { escolhendo: null, fila: "na fila", enviando: "enviando", guardado: "guardado", repetido: "já estava guardado", erro: null };

@@ -10,6 +10,7 @@ import { POST } from "@/app/api/webhooks/connectinter/route";
 import { create, getById, list } from "@/server/db";
 import { COLLECTIONS, type DomainEvent } from "@/domain/types";
 import { byTime, channelId, type Chat, type ChatChannel, type ChatMessage, type ChatSettings, type ChatUsage } from "@/domain/partners/office-chat";
+import { batchLines, type BatchKind, type BatchRow } from "@/domain/partners/office-chat-batch";
 import type { ChatTemplate } from "@/domain/partners/office-chat-templates";
 import type { DriveFile } from "@/domain/partners/office-drive";
 import type { PartnerNotice } from "@/domain/partners/types";
@@ -116,6 +117,9 @@ export const bruno = (w: World) => ({ actor: w.bruno, responsible: false, access
 export const settings = (w: World, data: Partial<ChatSettings>) => create<ChatSettings>(COLLECTIONS.partnerChatSettings, { officeId: w.id, ...data } as never, w.id);
 
 export const chatsOf = async (w: World) => (await list<Chat>(COLLECTIONS.partnerChats, { where: [["officeId", "==", w.id]] })).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+/** O que a tela manda depois da revisão, sem trocar nada: o primeiro contato de cada cliente. */
+export const linesOf = (kind: BatchKind, rows: readonly BatchRow[]) =>
+  batchLines(kind, rows, (row) => row.contacts[0]).map((l) => ({ clientIds: l.clients.map((c) => c.id), contact: l.contact.key, docs: l.docs.map(({ fileId, title }) => ({ fileId, title })) }));
 export const chatWith = async (w: World, phone: string) => (await chatsOf(w)).find((c) => c.phone === phone)!;
 export const messagesOf = async (chat: Pick<Chat, "id">) => (await list<ChatMessage>(COLLECTIONS.partnerChatMessages, { where: [["chatId", "==", chat.id]] })).sort(byTime);
 export const channelNow = async (w: ChatWorld) => (await getById<ChatChannel>(COLLECTIONS.partnerChatChannels, w.channel.id))!;

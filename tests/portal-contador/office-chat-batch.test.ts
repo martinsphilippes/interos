@@ -9,13 +9,19 @@ import {
   NO_TEMPLATE,
   ONLY_PDF,
   attemptOutcome,
+  batchAuto,
   batchFileProblem,
+  batchLines,
   batchSummary,
+  batchTitle,
+  batchValues,
+  callName,
   contactFinder,
   countChange,
   documentTitle,
   draftDocuments,
   draftNotice,
+  fieldsToAsk,
   foldersToSend,
   joinNames,
   lineProblem,
@@ -120,7 +126,7 @@ describe("revisão das guias", () => {
       "4": "Sem cliente. Escolha o cliente no DriveInter.",
       "5": NO_PHONE,
       "6": NO_PHONE,
-      "7": "Loja Fechada está inativo.",
+      "7": "O cliente está inativo.",
       "8": "O cliente foi excluído.",
       "9": "Em lote vão PDF, Word, Excel, PowerPoint e texto.",
       "10": "O arquivo foi excluído.",
@@ -128,6 +134,9 @@ describe("revisão das guias", () => {
       "12": "Tem 51 MB. O limite é 50 MB.",
     });
     expect(skipped.every((s) => !s.canForce)).toBe(true);
+    // De quem é cada um: "DAS.pdf" sozinho não diz.
+    expect(skipped.map((s) => s.client)).toEqual([undefined, "Ateliê Lume", "Ateliê Lume", "Loja Fechada", undefined, "Mercado São José", "Mercado São José", "Mercado São José", "Mercado São José"]);
+    expect(rows[0].docs[0].month).toBe("novembro de 2026");
   });
 
   it("não repete guia já mandada, paga ou vencida, a não ser que a pessoa queira", () => {
@@ -148,7 +157,7 @@ describe("revisão das guias", () => {
   it("se quem recebe não quer lote, a guia não vai para outra pessoa sem avisar", () => {
     const { rows, skipped } = draft([file("2", "mercado")], [], [chat("c1", { phone: "5588998112040", noBatch: true })]);
     expect(rows).toEqual([]);
-    expect(skipped).toEqual([{ id: "2", label: "Mercado São José: DAS 2.pdf", reason: NO_BATCH }]);
+    expect(skipped).toEqual([{ id: "2", label: "DAS 2.pdf", client: "Mercado São José", reason: NO_BATCH }]);
   });
 
   it("o contato que não recebe em lote sai das opções", () => {
@@ -158,10 +167,45 @@ describe("revisão das guias", () => {
 });
 
 describe("revisão do aviso", () => {
+  const { rows, skipped } = draftNotice([bakery, market, garage, mute], finder([]));
+  const lines = (kind: "aviso" | "documentos", choose = (row: (typeof rows)[number]) => row.contacts[0]) => batchLines(kind, rows, choose).map((l) => [l.contact.name, l.clients.map((c) => c.id)]);
+
   it("quem tem duas empresas recebe um só, com o nome das duas", () => {
-    const { rows, skipped } = draftNotice([bakery, market, garage, mute], finder([]));
-    expect(rows.map((r) => [r.clientName, r.clientIds])).toEqual([["Oficina do Rui", ["oficina"]], ["Padaria Pão Quente e Mercado São José", ["padaria", "mercado"]]]);
+    expect(rows.map((r) => r.clientName)).toEqual(["Mercado São José", "Oficina do Rui", "Padaria Pão Quente"]);
     expect(skipped).toEqual([{ id: "atelie", label: "Ateliê Lume", reason: NO_PHONE }]);
+    expect(lines("aviso")).toEqual([["Joana", ["mercado", "padaria"]], ["Oficina do Rui", ["oficina"]]]);
+    // Escolhido o telefone fixo do mercado, são duas pessoas.
+    expect(lines("aviso", (row) => row.contacts[1] ?? row.contacts[0])).toHaveLength(3);
+    // Documento é de um cliente só: cada um recebe os dele.
+    expect(lines("documentos")).toHaveLength(3);
+  });
+
+  it("o texto leva o que o portal sabe; o que falta, a pessoa escreve", () => {
+    const fields = [{ key: "contato", label: "Contato" }, { key: "cliente", label: "Cliente" }, { key: "mes", label: "Mês" }, { key: "livre", label: "Aviso" }] as const;
+    const joana = { clients: [{ id: "mercado", name: "Mercado São José" }, { id: "padaria", name: "Padaria Pão Quente" }], contact: { key: "k", name: "Joana Prado" } };
+    const notice = batchAuto(joana, undefined, "Bruno Lima");
+    expect(notice).toEqual({ cliente: "Mercado São José e Padaria Pão Quente", contato: "Joana", atendente: "Bruno", documento: undefined, mes: undefined });
+    const guide = batchAuto(joana, { title: "DAS", month: "novembro de 2026" }, "Bruno");
+    expect([fieldsToAsk(fields, [guide]), fieldsToAsk(fields, [guide, notice]), fieldsToAsk(fields, [])]).toEqual([[3], [2, 3], [3]]);
+    // O mês escrito vale para quem não tem mês, e não troca o das outras.
+    const typed = [null, "outra empresa", "dezembro", "fechado  dia 24"];
+    expect(batchValues(fields, notice, typed)).toEqual({ values: ["Joana", "Mercado São José e Padaria Pão Quente", "dezembro", "fechado dia 24"], missing: [] });
+    expect(batchValues(fields, guide, typed).values[2]).toBe("novembro de 2026");
+    expect(batchValues(fields, notice).missing).toEqual(["Mês", "Aviso"]);
+  });
+
+  it("o envio ganha nome sozinho", () => {
+    const docs = [{ title: "DAS de novembro" }, { title: "DARF" }];
+    expect([batchTitle({ folder: "Fiscal de novembro de 2026", docs }), batchTitle({ docs }), batchTitle({ docs: docs.slice(1) })]).toEqual(["Fiscal de novembro de 2026", "2 documentos", "DARF"]);
+    expect([batchTitle({ text: " Fechado\n no dia 24. " }), batchTitle({})]).toEqual(["Aviso: Fechado no dia 24.", "Aviso"]);
+    expect(batchTitle({ text: "a".repeat(200) })).toHaveLength(80);
+  });
+
+  it("chama pelo primeiro nome, ou pelo cliente quando não há nome de pessoa", () => {
+    expect(callName({ name: "Joana Prado", phone: "5588998112040" }, ["Mercado"])).toBe("Joana");
+    expect(callName({ name: "🌻 Rita", phone: "5588998112040" }, ["Mercado"])).toBe("Rita");
+    expect(callName({ name: "(88) 99811-2040", phone: "5588998112040" }, ["Mercado"])).toBe("Mercado");
+    expect(callName({ name: "Oficina do Rui", phone: "5588998112040" }, ["Oficina do Rui", "Rui Peças"])).toBe("Oficina do Rui e Rui Peças");
   });
   it("lista as empresas como se fala", () => {
     expect([[], ["A"], ["A", "B"], ["A", "B", "C"], ["A", "B", "C", "D", "E"]].map((n) => joinNames(n))).toEqual(["", "A", "A e B", "A, B e C", "A, B e mais 3"]);
