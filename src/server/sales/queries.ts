@@ -34,6 +34,7 @@ import {
   type Visit,
 } from "@/domain/types";
 import type { DepartmentKey } from "@/domain/constants";
+import { isMissingPrice } from "@/domain/products/price";
 import { effectiveProposalStatus, isOpenStage, opportunityCode, type CommissionRuleView } from "@/components/sales/model";
 import { competenceOf, getCommissionSummary, listActiveCommissionRules, type CommissionSummary } from "./commissions";
 import { HEADQUARTERS, formatAddressLine, geocode, googleMapsSearchUrl, route } from "./maps";
@@ -85,6 +86,8 @@ export interface ProductOption {
   setupPrice: number;
   monthlyPrice: number;
   hardwarePrice: number;
+  /** À venda com mensalidade zerada: quem vende precisa digitar o valor. */
+  missingPrice: boolean;
 }
 
 export interface ClientOptionLite {
@@ -245,7 +248,7 @@ export async function listProductOptions(): Promise<ProductOption[]> {
   return products
     .filter((p) => p.active)
     .sort((a, b) => a.order - b.order)
-    .map((p) => ({ id: p.id, name: p.name, category: p.category, setupPrice: p.setupPrice, monthlyPrice: p.monthlyPrice, hardwarePrice: p.hardwarePrice }));
+    .map((p) => ({ id: p.id, name: p.name, category: p.category, setupPrice: p.setupPrice, monthlyPrice: p.monthlyPrice, hardwarePrice: p.hardwarePrice, missingPrice: isMissingPrice(p) }));
 }
 
 export async function getSalesFormOptions(): Promise<SalesFormOptions> {

@@ -7,6 +7,7 @@ import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { formatCurrency } from "@/lib/format";
 import { cn } from "@/lib/utils";
+import { MISSING_PRICE_HINT, productOptionLabel } from "@/domain/products/price";
 import type { ProductOption } from "@/server/sales/queries";
 import { netItem, proposalTotals } from "./model";
 
@@ -57,6 +58,7 @@ export function ProductsEditor({ lines, onChange, products, withDiscount, disabl
   const [adding, setAdding] = React.useState("");
   const totals = proposalTotals(lines);
   const available = products.filter((p) => !lines.some((l) => l.productId === p.id));
+  const needsPrice = (line: EditableLine) => !disabled && !(line.monthlyValue > 0) && products.some((p) => p.id === line.productId && p.missingPrice);
 
   const patch = (key: string, next: Partial<EditableLine>) => onChange(lines.map((l) => (l.key === key ? { ...l, ...next } : l)));
 
@@ -113,6 +115,7 @@ export function ProductsEditor({ lines, onChange, products, withDiscount, disabl
                   </LineField>
                 ) : null}
               </div>
+              {needsPrice(line) ? <p className="mt-1.5 text-xs text-warning-fg">{MISSING_PRICE_HINT}</p> : null}
               {withDiscount && line.discountPct > 0 ? (
                 <p className="mt-1.5 text-xs text-muted tabular-nums">
                   Com desconto: {formatCurrency(net.setupTotal)} adesão · {formatCurrency(net.monthlyTotal)}/mês{net.hardwareTotal > 0 ? ` · ${formatCurrency(net.hardwareTotal)} hardware` : ""}
@@ -124,7 +127,7 @@ export function ProductsEditor({ lines, onChange, products, withDiscount, disabl
       </ul>
       {!disabled && available.length > 0 ? (
         <div className="flex items-center gap-2">
-          <Select value={adding} onChange={(e) => setAdding(e.target.value)} placeholder="Adicionar produto do catálogo…" aria-label="Adicionar produto do catálogo" options={available.map((p) => ({ value: p.id, label: p.name }))} />
+          <Select value={adding} onChange={(e) => setAdding(e.target.value)} placeholder="Adicionar produto do catálogo…" aria-label="Adicionar produto do catálogo" options={available.map((p) => ({ value: p.id, label: productOptionLabel(p) }))} />
           <Button variant="outline" onClick={() => add(adding)} disabled={!adding} className="min-h-[44px] md:min-h-0">
             <Plus /> Adicionar
           </Button>

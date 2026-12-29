@@ -29,6 +29,7 @@ import {
   type User,
 } from "@/domain/types";
 import { HEALTH_LEVELS, type DepartmentKey, type HealthLevel } from "@/domain/constants";
+import { isMissingPrice } from "@/domain/products/price";
 import { csatAverage, getHealthConfig, HEALTH_WINDOW_DAYS, isOpenTicket, isPortfolioClient, lastInteractionOf, overdueBillings, type HealthConfig } from "./health";
 import { checkActivation, getLastHealthSweep, RENEWAL_LOOKAHEAD_DAYS, type ActivationCheck, type RecalculateAllResult, type SuccessPlanWithTasks } from "./service";
 import { explainHealth } from "./schemas";
@@ -908,7 +909,7 @@ export type UpsellCell = "contratado" | "em_implantacao" | "oportunidade" | "dis
 
 export interface UpsellMatrix {
   scope: CsScope;
-  products: { id: string; name: string; monthlyPrice: number; setupPrice: number }[];
+  products: { id: string; name: string; monthlyPrice: number; setupPrice: number; missingPrice: boolean }[];
   rows: { clientId: string; tradeName: string; healthLevel?: HealthLevel; healthScore?: number; cells: Record<string, UpsellCell> }[];
   opportunities: {
     id: string;
@@ -960,7 +961,7 @@ export async function getUpsellMatrix(user: CurrentUser, params: SearchParams): 
   const won = csOpps.filter((o) => o.stage === "ganho");
   return {
     scope: publicScope(scope),
-    products: base.catalog.map((p) => ({ id: p.id, name: p.name, monthlyPrice: p.monthlyPrice, setupPrice: p.setupPrice })),
+    products: base.catalog.map((p) => ({ id: p.id, name: p.name, monthlyPrice: p.monthlyPrice, setupPrice: p.setupPrice, missingPrice: isMissingPrice(p) })),
     rows: matrixRows,
     opportunities: csOpps.map((o) => ({
       id: o.id,

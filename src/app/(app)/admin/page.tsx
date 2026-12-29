@@ -63,6 +63,7 @@ export default async function AdminPage() {
         { label: "ativos", value: formatNumber(o.products.active) },
         { label: "no catálogo", value: formatNumber(o.products.total) },
       ],
+      warning: o.products.missingPrice > 0 ? `${formatNumber(o.products.missingPrice)} à venda sem preço` : undefined,
     },
     {
       href: "/admin/configuracoes",

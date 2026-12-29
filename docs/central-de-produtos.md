@@ -477,6 +477,14 @@ valer automaticamente; fichas cujo código saiu do catálogo aparecem para revis
 Usuários › Perfis e acessos: "Módulos do ERP", "Pacotes" e "Simulador de preço" (ver) e, se for o caso, editar a
 ficha, criar versões de preço e editar pacotes (as duas últimas são sensíveis).
 
+**Produto sem preço (aba Produtos, 29/12/2026).** Produto ativo, com mensalidade no tipo de cobrança (recorrente ou
+adesão + mensal) e mensalidade zerada (`src/domain/products/price.ts`, calculado na leitura, nada gravado). Quem pode
+editar produtos vê no topo da aba a lista deles, com o que os clientes pagam hoje e os campos para digitar mensalidade e
+adesão de um ou de vários; ao salvar, o produto sai da lista e a mudança fica na auditoria (`product.updated`). A lista
+tem o filtro "Sem preço", a Administração mostra a contagem, e a escolha de produto (oportunidade, proposta, contrato,
+ficha do cliente, suporte e upsell) avisa "(sem preço)". Produto que não tem mensalidade sai da lista trocando a cobrança
+para Único. O aviso não impede a venda: há mensalidade R$ 0,00 combinada de propósito.
+
 **Próximo passo (fase 9).** Usar a simulação na proposta e no contrato (guardando a versão de preço e de pacote usada),
 para o aceite preparar a alteração de licença no ERP. Antes disso: pacotes e simulador conferem só as dependências
 obrigatórias e as comerciais. As "basta um" do ERP (ex.: 06.12 Comissões exige 06.01, 07.01 ou 12.01) não são

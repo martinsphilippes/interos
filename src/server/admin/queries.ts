@@ -2,7 +2,8 @@ import "server-only";
 import { getManyByIds, list } from "@/server/db";
 import { can } from "@/server/auth/permissions";
 import { filterByScope, resolveDataScope } from "@/server/auth/scope";
-import { COLLECTIONS, type AutomationRule, type CurrentUser, type Department, type ImplementationTemplate, type LeadSource, type Product, type Settings, type SlaRule, type Task, type User, type WorkflowTemplate } from "@/domain/types";
+import { isMissingPrice, paidTodayByProduct, type PaidToday } from "@/domain/products/price";
+import { COLLECTIONS, type AutomationRule, type ClientProduct, type CurrentUser, type Department, type ImplementationTemplate, type LeadSource, type Product, type Settings, type SlaRule, type Task, type User, type WorkflowTemplate } from "@/domain/types";
 import { SETTING_DEFAULTS, SETTING_KEYS, type SettingKey, type SettingValues } from "./schemas";
 
 /**
@@ -138,12 +139,24 @@ export async function listDepartmentsForAdmin(): Promise<{ departments: Departme
 
 export interface ProductRow extends Product {
   templateName?: string;
+  /** À venda com mensalidade zerada (aviso "Sem preço"). */
+  missingPrice: boolean;
+  /** Só nos produtos sem preço, para quem pode editar: o que os clientes pagam hoje. */
+  paidToday?: PaidToday;
 }
 
-export async function listProductsForAdmin(): Promise<{ products: ProductRow[]; templates: TemplateOption[] }> {
+export async function listProductsForAdmin(options: { paidToday?: boolean } = {}): Promise<{ products: ProductRow[]; templates: TemplateOption[] }> {
   const [products, templates] = await Promise.all([listProducts(), listImplementationTemplateOptions()]);
+  const missing = products.filter(isMissingPrice).map((p) => p.id);
+  const links = options.paidToday && missing.length > 0 ? await list<ClientProduct>(COLLECTIONS.clientProducts, { where: [["productId", "in", missing]] }) : [];
+  const paidToday = paidTodayByProduct(links);
   const templateNames = new Map(templates.map((t) => [t.id, t.name]));
-  const rows: ProductRow[] = products.map((p) => ({ ...p, templateName: p.implementationTemplateId ? templateNames.get(p.implementationTemplateId) : undefined }));
+  const rows: ProductRow[] = products.map((p) => ({
+    ...p,
+    templateName: p.implementationTemplateId ? templateNames.get(p.implementationTemplateId) : undefined,
+    missingPrice: isMissingPrice(p),
+    paidToday: paidToday.get(p.id),
+  }));
   return { products: rows, templates };
 }
 
@@ -186,7 +199,7 @@ export async function loadSettingsForAdmin(): Promise<AdminSettings> {
 export interface AdminOverview {
   users: { total: number; active: number; inactive: number; admins: number };
   departments: { total: number; withManager: number };
-  products: { total: number; active: number };
+  products: { total: number; active: number; missingPrice: number };
   settings: { stored: number; expected: number };
   slaRules: { total: number; active: number };
   workflows: { templates: number; published: number };
@@ -212,7 +225,7 @@ export async function getAdminOverview(): Promise<AdminOverview> {
       admins: users.filter((u) => u.role === "admin" && u.active !== false).length,
     },
     departments: { total: departments.length, withManager: departments.filter((d) => Boolean(d.managerId)).length },
-    products: { total: products.length, active: products.filter((p) => p.active).length },
+    products: { total: products.length, active: products.filter((p) => p.active).length, missingPrice: products.filter(isMissingPrice).length },
     settings: { stored: SETTING_KEYS.filter((k) => storedKeys.has(k)).length, expected: SETTING_KEYS.length },
     slaRules: { total: slaRules.length, active: slaRules.filter((r) => r.active).length },
     workflows: { templates: workflows.length, published: workflows.filter((w) => w.published).length },

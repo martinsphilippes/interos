@@ -66,7 +66,7 @@ const stickyShadow = "group-data-[scrolled]/matrix:shadow-[12px_0_12px_-10px_rgb
  */
 export function UpsellMatrixView({ data, canGenerate = true, clientLink = true }: { data: Pick<Matrix, "products" | "rows">; canGenerate?: boolean; clientLink?: boolean }) {
   const { pending, run } = useCsAction();
-  const [selected, setSelected] = React.useState<{ clientId: string; tradeName: string; productId: string; productName: string; monthly: number; setup: number } | null>(null);
+  const [selected, setSelected] = React.useState<{ clientId: string; tradeName: string; productId: string; productName: string; monthly: number; setup: number; missingPrice: boolean } | null>(null);
   const [need, setNeed] = React.useState("");
   const id = React.useId();
   const scroller = React.useRef<HTMLDivElement>(null);
@@ -133,7 +133,7 @@ export function UpsellMatrixView({ data, canGenerate = true, clientLink = true }
                           className={cn("mx-auto inline-flex size-9 items-center justify-center rounded-md text-muted-light transition-colors hover:bg-brand-soft hover:text-brand-fg md:size-7")}
                           aria-label={`Gerar oportunidade de ${p.name} para ${r.tradeName}`}
                           title={`Gerar oportunidade de ${p.name}`}
-                          onClick={() => setSelected({ clientId: r.clientId, tradeName: r.tradeName, productId: p.id, productName: p.name, monthly: p.monthlyPrice, setup: p.setupPrice })}
+                          onClick={() => setSelected({ clientId: r.clientId, tradeName: r.tradeName, productId: p.id, productName: p.name, monthly: p.monthlyPrice, setup: p.setupPrice, missingPrice: p.missingPrice })}
                         >
                           <Plus className="size-4" />
                         </button>
@@ -164,7 +164,7 @@ export function UpsellMatrixView({ data, canGenerate = true, clientLink = true }
               <DialogHeader>
                 <DialogTitle>Gerar oportunidade</DialogTitle>
                 <DialogDescription>
-                  {selected.productName} para {selected.tradeName} · tabela {formatCurrency(selected.monthly)}/mês{selected.setup > 0 ? ` + adesão ${formatCurrency(selected.setup)}` : ""}. O vendedor responsável é notificado.
+                  {selected.productName} para {selected.tradeName} · {selected.missingPrice ? "sem preço no cadastro" : `tabela ${formatCurrency(selected.monthly)}/mês`}{selected.setup > 0 ? ` + adesão ${formatCurrency(selected.setup)}` : ""}. O vendedor responsável é notificado.
                 </DialogDescription>
               </DialogHeader>
               <DialogBody>
