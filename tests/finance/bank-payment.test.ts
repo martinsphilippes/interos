@@ -2,18 +2,21 @@
  * Regras puras da baixa automática dos boletos pagos (Bradesco 2b-2c-2): o valor da baixa (decisão do titular em
  * 10/12/2026, D-a: boleto pago com valor fora da faixa que ele aceita baixa pelo valor da cobrança, com aviso), a faixa
  * com multa e juros, o dia em que o vencido é dado como não pago, a janela da lista de pagos e a leitura dela em fatias,
- * com a marca do que já foi lido.
+ * com a marca do que já foi lido, e quais boletos a conferência rápida (a cada 5 minutos) consulta.
  */
 import { describe, expect, it } from "vitest";
 import {
   decidePaidAmount,
   expectedPaidMax,
   extendCoverage,
+  isNearDue,
+  PAYMENT_WATCH,
   PAYMENTS_LOOKBACK_DAYS,
   PAYMENTS_RECENT_DAYS,
   PAYMENTS_SLICE_DAYS,
   paymentsSlices,
   paymentsWindowStart,
+  pickPaymentChecks,
   splitSlice,
   unpaidSince,
   usableCoverage,
@@ -203,5 +206,65 @@ describe("leitura da lista de pagos em fatias, com a marca do que já foi lido",
         expect(current!.since <= paymentsWindowStart(today, addDaysKey(today, -emissionBack))).toBe(true);
       }
     }
+  });
+});
+
+describe("conferência rápida: quais boletos consultar nesta rodada", () => {
+  const today = "2026-12-29";
+  const now = new Date("2026-12-29T18:00:00.000Z");
+  const ago = (minutes: number) => new Date(now.getTime() - minutes * 60_000).toISOString();
+
+  it("perto do vencimento: de 10 dias atrás até 7 dias à frente", () => {
+    expect(isNearDue("2027-01-05", today)).toBe(true);
+    expect(isNearDue("2026-12-19", today)).toBe(true);
+    expect(isNearDue("2026-12-18", today)).toBe(false);
+    expect(isNearDue("2027-01-06", today)).toBe(false);
+  });
+
+  it("perto do vencimento a cada rodada (5 min, com folga de 1 min); longe dele, a cada 15 minutos; nunca consultado entra", () => {
+    const items = [
+      { id: "longe-recente", dueKey: "2027-01-20" },
+      { id: "perto-agora", dueKey: "2027-01-05" },
+      { id: "perto-5min", dueKey: "2027-01-05" },
+      { id: "nunca", dueKey: "2027-02-10" },
+      { id: "longe-16min", dueKey: "2027-01-20" },
+    ];
+    const last = { "longe-recente": ago(10), "perto-agora": ago(1), "perto-5min": ago(4.5), "longe-16min": ago(16) };
+    // Perto do vencimento primeiro; depois os demais (nunca consultado antes de quem está atrasado).
+    expect(pickPaymentChecks(items, last, now, today)).toEqual({ ids: ["perto-5min", "nunca", "longe-16min"], due: 3 });
+  });
+
+  it("em cada grupo, quem espera há mais tempo além do intervalo passa na frente; empate pelo vencimento mais antigo", () => {
+    const items = [
+      { id: "b", dueKey: "2027-01-05" },
+      { id: "a", dueKey: "2027-01-03" },
+      { id: "c", dueKey: "2027-01-04" },
+    ];
+    const last = { a: ago(10), b: ago(10), c: ago(30) };
+    expect(pickPaymentChecks(items, last, now, today).ids).toEqual(["c", "a", "b"]);
+    expect(pickPaymentChecks(items, last, now, today, { ...PAYMENT_WATCH, max: 2 })).toEqual({ ids: ["c", "a"], due: 3 });
+    expect(pickPaymentChecks(items, {}, now, today, { ...PAYMENT_WATCH, max: 0 })).toEqual({ ids: [], due: 3 });
+  });
+
+  it("lote grande de boletos recém-emitidos não tira a vez dos que vencem agora, e o inverso também", () => {
+    const fresh = Array.from({ length: 60 }, (_, i) => ({ id: `novo${String(i).padStart(2, "0")}`, dueKey: "2027-01-18" }));
+    const near = Array.from({ length: 5 }, (_, i) => ({ id: `perto${i}`, dueKey: "2027-01-02" }));
+    const lastNear = Object.fromEntries(near.map((n) => [n.id, ago(6)]));
+    const r = pickPaymentChecks([...fresh, ...near], lastNear, now, today);
+    expect(r.due).toBe(65);
+    expect(r.ids).toHaveLength(25);
+    expect(r.ids.slice(0, 5)).toEqual(near.map((n) => n.id));
+
+    // Vencimento cheio: os demais ainda ficam com 20% das vagas.
+    const many = Array.from({ length: 30 }, (_, i) => ({ id: `cheio${String(i).padStart(2, "0")}`, dueKey: "2027-01-05" }));
+    const far = [{ id: "longe1", dueKey: "2027-01-25" }, { id: "longe2", dueKey: "2027-01-26" }];
+    const r2 = pickPaymentChecks([...many, ...far], {}, now, today);
+    expect(r2.ids).toHaveLength(25);
+    expect(r2.ids.slice(-2)).toEqual(["longe1", "longe2"]);
+    expect(r2.ids.slice(0, 23).every((id) => id.startsWith("cheio"))).toBe(true);
+  });
+
+  it("data de última consulta ilegível conta como nunca consultado", () => {
+    expect(pickPaymentChecks([{ id: "x", dueKey: "2027-01-05" }], { x: "ontem" }, now, today).ids).toEqual(["x"]);
   });
 });

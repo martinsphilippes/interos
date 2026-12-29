@@ -1,7 +1,8 @@
 /**
  * Pagamentos informados pelo banco (Bradesco 2b-2c-2, docs/integracao-bradesco.md): regras puras da baixa automática
- * — o valor da baixa, a faixa de valores que o boleto aceita, o dia em que o vencido é dado como não pago e a leitura da
- * lista de pagos (janela, fatias e marca do que já foi lido). Sem rede e sem banco de dados.
+ * — o valor da baixa, a faixa de valores que o boleto aceita, o dia em que o vencido é dado como não pago, a leitura da
+ * lista de pagos (janela, fatias e marca do que já foi lido) e quais boletos a conferência rápida (a cada 5 minutos)
+ * consulta em cada rodada. Sem rede e sem banco de dados.
  *
  * Decisão do titular em 10/12/2026 (D-a): o boleto do INTEROS não aceita pagamento parcial (`cindcdPgtoParcial` "N"),
  * então, com o boleto pago, um valor muito diferente do valor do boleto é leitura a conferir, nunca pagamento parcial.
@@ -177,4 +178,90 @@ export function extendCoverage(coverage: PaymentsCoverage | null, slice: Pick<Pa
   const touches = slice.from <= addDaysKey(coverage.until, 1) && slice.to >= addDaysKey(coverage.since, -1);
   if (!touches) return slice.to > coverage.until ? read : coverage;
   return { since: slice.from < coverage.since ? slice.from : coverage.since, until: slice.to > coverage.until ? slice.to : coverage.until };
+}
+
+// ---------------------------------------------------------------------------
+// Conferência rápida (a cada 5 minutos): quais boletos consultar agora
+// ---------------------------------------------------------------------------
+
+/**
+ * Ritmo da conferência rápida dos pagamentos (`watchBankPayments`, chamada a cada 5 minutos pelo agendador da Central —
+ * o pg_cron do Supabase). Motivo: o Pix do boleto aparece como pago na consulta do Bradesco em até 20 minutos, mas a
+ * lista de pagos só no dia útil seguinte, e a conciliação completa roda uma vez por dia.
+ * - "perto do vencimento" (de `hotAfterDays` dias atrás até `hotBeforeDays` dias à frente), quando o cliente costuma
+ *   pagar: consultado a cada rodada (`hotEveryMs`);
+ * - os demais boletos em aberto: a cada `warmEveryMs` (15 minutos) — o cliente também paga logo que recebe o boleto,
+ *   muito antes do vencimento (o primeiro Pix pago, em 29/12/2026, veio 12 dias antes);
+ * - `slackMs`: folga para a rodada seguinte não pular o boleto por segundos de diferença no relógio;
+ * - no máximo `max` consultas por rodada (os perto do vencimento primeiro, mas os demais ficam com pelo menos
+ *   `warmShare` das vagas): o resto fica para a próxima, e quem espera há mais tempo passa na frente.
+ */
+export interface PaymentWatchOptions {
+  max: number;
+  hotEveryMs: number;
+  warmEveryMs: number;
+  hotBeforeDays: number;
+  hotAfterDays: number;
+  slackMs: number;
+  /** Fração mínima das vagas da rodada para os boletos longe do vencimento, quando há algum esperando. */
+  warmShare: number;
+}
+
+export const PAYMENT_WATCH: PaymentWatchOptions = {
+  max: 25,
+  hotEveryMs: 5 * 60_000,
+  warmEveryMs: 15 * 60_000,
+  hotBeforeDays: 7,
+  hotAfterDays: 10,
+  slackMs: 60_000,
+  warmShare: 0.2,
+};
+
+/** Um boleto em aberto para a conferência rápida: a cobrança e o vencimento (`AAAA-MM-DD`). */
+export interface PaymentWatchItem {
+  id: string;
+  dueKey: string;
+}
+
+/** O boleto vence perto de hoje (`AAAA-MM-DD`): é consultado a cada rodada. */
+export function isNearDue(dueKey: string, today: string, opts: Pick<PaymentWatchOptions, "hotBeforeDays" | "hotAfterDays"> = PAYMENT_WATCH): boolean {
+  return dueKey >= addDaysKey(today, -opts.hotAfterDays) && dueKey <= addDaysKey(today, opts.hotBeforeDays);
+}
+
+/** Escolha de uma rodada: os boletos a consultar agora (em ordem) e quantos estavam vencidos para consulta. */
+export interface PaymentWatchPick {
+  /** Ids das cobranças a consultar, em ordem (os perto do vencimento primeiro). */
+  ids: string[];
+  /** Quantos estavam no prazo de consulta (os que passaram de `ids.length` ficam para a próxima rodada). */
+  due: number;
+}
+
+/**
+ * Os boletos a consultar nesta rodada: os que nunca foram consultados e os que passaram do próprio intervalo desde a
+ * última consulta (`lastChecked`, ISO). Em cada grupo — perto do vencimento e os demais — vai primeiro quem nunca foi
+ * consultado e depois quem está há mais tempo além do intervalo; empate pelo vencimento mais antigo.
+ * Divisão das vagas (`opts.max`): os perto do vencimento têm a preferência, mas os demais ficam com pelo menos
+ * `opts.warmShare` das vagas quando há algum esperando — um lote grande de boletos recém-emitidos (20 dias antes do
+ * vencimento) não tira a vez dos que vencem agora, e um vencimento cheio não deixa os demais sem consulta.
+ */
+export function pickPaymentChecks(items: PaymentWatchItem[], lastChecked: Record<string, string | undefined>, now: Date, today: string, opts: PaymentWatchOptions = PAYMENT_WATCH): PaymentWatchPick {
+  const t = now.getTime();
+  type Due = { id: string; dueKey: string; late: number };
+  const hot: Due[] = [];
+  const warm: Due[] = [];
+  for (const item of items) {
+    const near = isNearDue(item.dueKey, today, opts);
+    const interval = near ? opts.hotEveryMs : opts.warmEveryMs;
+    const last = lastChecked[item.id] ? new Date(lastChecked[item.id]!).getTime() : NaN;
+    const late = Number.isNaN(last) ? Number.POSITIVE_INFINITY : t - last - interval;
+    if (late >= -opts.slackMs) (near ? hot : warm).push({ ...item, late });
+  }
+  const order = (a: Due, b: Due) => (b.late !== a.late ? (b.late > a.late ? 1 : -1) : a.dueKey !== b.dueKey ? a.dueKey.localeCompare(b.dueKey) : a.id.localeCompare(b.id));
+  hot.sort(order);
+  warm.sort(order);
+  const max = Math.max(0, opts.max);
+  const warmReserved = Math.min(warm.length, Math.ceil(max * opts.warmShare));
+  const hotTaken = Math.min(hot.length, max - warmReserved);
+  const warmTaken = Math.min(warm.length, max - hotTaken);
+  return { ids: [...hot.slice(0, hotTaken), ...warm.slice(0, warmTaken)].map((d) => d.id), due: hot.length + warm.length };
 }
