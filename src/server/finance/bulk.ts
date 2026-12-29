@@ -5,15 +5,13 @@ import "server-only";
  * actions do botão individual (`generateBillingsAction`, `emitBillingAtBankAction`), que revalidam tudo: a prévia pode
  * envelhecer sem risco de boleto em dobro.
  */
-import { emissionBlocker, emissionDateKey, manualEmissionNeedsCheck, scheduleBlocker } from "@/domain/billing-emission";
+import { chargeCheckProblems, emissionBlocker, emissionDateKey, manualEmissionNeedsCheck, scheduleBlocker } from "@/domain/billing-emission";
 import { COLLECTIONS, type Billing, type Client, type Contract, type CurrentUser } from "@/domain/types";
 import { dateKey } from "@/lib/format";
 import { PermissionError } from "@/server/auth/error-classes";
-import { can } from "@/server/auth/permissions";
-import { resolveDataScope } from "@/server/auth/scope";
 import { getManyByIds, list } from "@/server/db";
 import { billingProviderConnected, getBillingProvider } from "@/server/integrations/billing-provider";
-import { canSeeContractValues, canSeeFinanceValues, filterContractsByScope, OUT_OF_SCOPE_MESSAGE, type ContractScopeScreen } from "./access";
+import { assertContractsAccess, canSeeContractValues, canSeeFinanceValues } from "./access";
 import { getEmissionLeadDays, providerBlocker } from "./bank-emission";
 import { billingLabel } from "./billing-message";
 import { round2, todayKey } from "./billing";
@@ -60,16 +58,9 @@ export interface BulkEmissionPreview {
 
 const nameOf = (client: Client | undefined, id: string) => client?.tradeName || client?.legalName || id;
 
-/** Os contratos têm de estar todos no escopo da tela; um fora dele recusa o pedido inteiro. */
-async function assertAllInScope(user: CurrentUser, contracts: Contract[], screen: ContractScopeScreen): Promise<void> {
-  if (!can(user, `${screen}.ver`)) throw new PermissionError(OUT_OF_SCOPE_MESSAGE, `${screen}.ver`);
-  const visible = await filterContractsByScope(contracts, await resolveDataScope(user, screen));
-  if (visible.length !== contracts.length) throw new PermissionError(OUT_OF_SCOPE_MESSAGE, `${screen}.ver`);
-}
-
 export async function previewBulkGeneration(user: CurrentUser, contractIds: string[]): Promise<BulkGenerationItem[]> {
   const contracts = await getManyByIds<Contract>(COLLECTIONS.contracts, contractIds);
-  await assertAllInScope(user, [...contracts.values()], "financeiro.contratos");
+  await assertContractsAccess(user, [...contracts.values()], "financeiro.contratos");
   const [clients, billings] = await Promise.all([
     getManyByIds<Client>(COLLECTIONS.clients, [...contracts.values()].map((c) => c.clientId)),
     Promise.all(contractIds.map((id) => list<Billing>(COLLECTIONS.billing, { where: [["contractId", "==", id]] }))),
@@ -100,7 +91,7 @@ export async function previewBulkEmission(user: CurrentUser, billingIds: string[
     getManyByIds<Contract>(COLLECTIONS.contracts, found.map((b) => b.contractId)),
     getManyByIds<Client>(COLLECTIONS.clients, found.map((b) => b.clientId)),
   ]);
-  await assertAllInScope(user, [...contracts.values()], "financeiro.cobrancas");
+  await assertContractsAccess(user, [...contracts.values()], "financeiro.cobrancas");
 
   const notReady = billingProviderConnected() ? await providerBlocker(now) : "Nenhum banco conectado para emitir boletos";
   const checkable = found.flatMap((billing) => {
@@ -109,8 +100,8 @@ export async function previewBulkEmission(user: CurrentUser, billingIds: string[
     return client && contract ? [{ billing, client, contractNumber: contract.number }] : [];
   });
   const provider = getBillingProvider();
-  const problems = !notReady && provider.chargeProblems ? await provider.chargeProblems(checkable, now) : [];
-  const problemsOf = new Map(checkable.map((c, i) => [c.billing.id, problems[i] ?? []]));
+  const checks = !notReady && provider.chargeProblems ? await provider.chargeProblems(checkable, now) : [];
+  const problemsOf = new Map(checks.map((check, i) => [checkable[i].billing.id, chargeCheckProblems(check)]));
   const leadDays = await getEmissionLeadDays();
   const today = dateKey(now);
 
@@ -120,13 +111,10 @@ export async function previewBulkEmission(user: CurrentUser, billingIds: string[
     const client = clients.get(b.clientId);
     const contract = contracts.get(b.contractId);
     const dueKey = dateKey(b.dueDate);
-    const problem =
-      emissionBlocker(b, { today, dueKey, nowMs: now.getTime(), mode: "manual", confirmedNoBoleto: true }) ??
-      (!client ? "Cliente da cobrança não encontrado" : !contract ? "Contrato da cobrança não encontrado" : problemsOf.get(b.id)?.join(" · ") || undefined);
+    const recordProblem = !client ? "Cliente da cobrança não encontrado" : !contract ? "Contrato da cobrança não encontrado" : problemsOf.get(b.id)?.join(" · ") || undefined;
+    const problem = emissionBlocker(b, { today, dueKey, nowMs: now.getTime(), mode: "manual", confirmedNoBoleto: true }) ?? recordProblem;
     const scheduledFor = emissionDateKey(dueKey, leadDays);
-    const scheduleProblem =
-      scheduleBlocker(b, { today, dueKey, confirmedNoBoleto: true }) ??
-      (!client ? "Cliente da cobrança não encontrado" : !contract ? "Contrato da cobrança não encontrado" : problemsOf.get(b.id)?.join(" · ") || undefined);
+    const scheduleProblem = scheduleBlocker(b, { today, dueKey, confirmedNoBoleto: true }) ?? recordProblem;
     return {
       billingId,
       contractNumber: contract?.number ?? "—",

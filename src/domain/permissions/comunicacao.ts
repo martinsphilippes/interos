@@ -220,7 +220,7 @@ export const COMUNICACAO = {
           label: "Cadastrar modelos, ligar variáveis e sincronizar com a Meta",
           verb: "editar",
           rule: { manager: true },
-          guards: ["src/server/conversations/actions.ts#saveTemplateAction", "src/server/conversations/actions.ts#syncTemplatesAction"],
+          guards: ["src/server/conversations/actions.ts#saveTemplateAction", "src/server/conversations/actions.ts#syncTemplatesAction", "src/server/finance/boleto-send-actions.ts#createBoletoTemplatesAction"],
         },
         {
           key: "comunicacao.canais.respostas.editar",

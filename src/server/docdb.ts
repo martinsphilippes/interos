@@ -375,6 +375,27 @@ export class Query<T extends DocumentData = DocumentData> {
   async latestBy(field: string, values: readonly string[], order: string, perValue: number): Promise<QuerySnapshot<T>> {
     return runLatestBy(sql(), this, { field, values, order, perValue });
   }
+  /**
+   * A mesma alteração (como o `update()` de um documento) nos documentos `ids` que atendem aos filtros da consulta, num
+   * comando só. As linhas são travadas em ordem de id e os filtros conferidos outra vez depois da trava: duas chamadas
+   * ao mesmo tempo nunca mudam o mesmo documento duas vezes. Devolve os ids que mudaram. Ordem, limite e projeção da
+   * consulta não contam.
+   */
+  async updateMatching(ids: readonly string[], data: DocumentData): Promise<string[]> {
+    if (ids.length === 0) return [];
+    const params: unknown[] = [];
+    const p = (value: unknown, cast = "") => {
+      params.push(value);
+      return `$${params.length}${cast}`;
+    };
+    const where = [`id = any(${p([...new Set(ids)], "::text[]")})`, ...this.filters.map((f) => filterSql(f, p))];
+    const t = table(this.collectionName);
+    const text = `with chosen as (select id from ${t} where ${where.join(" and ")} order by id for update)
+     update ${t} d set data = interos.apply_patch(d.data, ${p(toJson(updateOps(data)), "::text::jsonb")}), updated_at = now()
+     from chosen where d.id = chosen.id returning d.id`;
+    const rows = await retrying(async () => sql().unsafe<{ id: string }[]>(text, params as never[]));
+    return rows.map((r) => r.id);
+  }
   /** Partes da consulta para o executor (uso interno). */
   toSql(lock: boolean): { text: string; params: unknown[] } {
     const params: unknown[] = [];
@@ -703,16 +724,12 @@ export class WriteBatch extends WriteBuffer {
 const RETRYABLE = new Set(["40001", "40P01"]);
 const MAX_ATTEMPTS = 5;
 
-async function runTransaction<R>(fn: (tx: Transaction) => Promise<R>): Promise<R> {
+/** Refaz `run` quando o banco o interrompe para desfazer uma corrida (conflito de serialização ou deadlock). */
+async function retrying<R>(run: () => Promise<R>): Promise<R> {
   let lastError: unknown;
   for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
     try {
-      return (await sql().begin(async (run) => {
-        const tx = new Transaction(run);
-        const result = await fn(tx);
-        await tx.commit();
-        return result;
-      })) as R;
+      return await run();
     } catch (error) {
       lastError = error;
       const code = (error as { code?: string }).code;
@@ -721,6 +738,18 @@ async function runTransaction<R>(fn: (tx: Transaction) => Promise<R>): Promise<R
     }
   }
   throw new DocdbError(10, `10 ABORTED: transação não concluída após ${MAX_ATTEMPTS} tentativas (${String((lastError as Error)?.message ?? lastError)})`);
+}
+
+async function runTransaction<R>(fn: (tx: Transaction) => Promise<R>): Promise<R> {
+  return retrying(
+    async () =>
+      (await sql().begin(async (run) => {
+        const tx = new Transaction(run);
+        const result = await fn(tx);
+        await tx.commit();
+        return result;
+      })) as R,
+  );
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

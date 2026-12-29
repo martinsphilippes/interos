@@ -15,8 +15,9 @@ import "server-only";
  *   blocker?(now)                  → opcional: o que impede de falar com o provedor agora (null = nada). A emissão no
  *                                    banco, a varredura `emissao_boletos` e a conciliação consultam antes de chamar o
  *                                    provedor e, faltando algo, recusam/ignoram com a mensagem (nada sai do INTEROS).
- *   chargeProblems?(items, now)    → opcional: o que falta em cada cobrança (cadastro do cliente, vencimento…), sem
- *                                    chamar o provedor; usado na prévia de «Emitir no banco» em lote.
+ *   chargeProblems?(items, now)    → opcional: o que falta em cada cobrança (nela mesma ou no cadastro do cliente),
+ *                                    sem chamar o provedor; usado na lista de Cobranças e na prévia de «Emitir no
+ *                                    banco» em lote.
  *   createCharge(billing, client)  → POST no provedor; devolve { externalId, status, paymentUrl, boleto?, pix? }.
  *                                    Chamado SÓ pela emissão no banco (src/server/finance/bank-emission.ts), com a
  *                                    cobrança já gravada e reservada: a geração das cobranças não fala com o provedor
@@ -30,8 +31,8 @@ import "server-only";
  *                                    conciliação usa o valor da cobrança e a data de hoje) e a multa e os juros do
  *                                    boleto (a faixa de valor aceito, src/domain/bank-payment.ts).
  *   listPayments?(range)           → opcional: as cobranças do provedor pagas num período de pagamento, para a
- *                                    conciliação diária numa chamada só (src/server/finance/bank-payments.ts); sem
- *                                    ela, a conciliação consulta cobrança por cobrança.
+ *                                    conciliação (src/server/finance/bank-payments.ts), que a lê em fatias de até 10
+ *                                    dias; sem ela, a conciliação consulta cobrança por cobrança.
  *   cancelCharge(billing)          → cancela no provedor; chamado por `cancelBilling`/`cancelContract` quando há
  *                                    externalId deste provedor. Falha do provedor NÃO impede o cancelamento local
  *                                    (fica em nota).
@@ -49,6 +50,7 @@ import "server-only";
  */
 import { getById } from "@/server/db";
 import type { LateCharges } from "@/domain/bank-payment";
+import type { ChargeCheck } from "@/domain/billing-emission";
 import { COLLECTIONS, type Billing, type BillingBoleto, type Client } from "@/domain/types";
 import { isConnected } from "./status";
 import { bradescoBillingProvider } from "./bradesco/provider";
@@ -171,8 +173,8 @@ export interface BillingProvider {
   readonly name: string;
   /** O que impede de falar com o provedor agora (null = nada): conferido antes de qualquer chamada. */
   blocker?(now?: Date): Promise<string | null>;
-  /** Opcional: por que o provedor recusaria cada cobrança (vazio = nada), sem chamá-lo — a prévia do lote. */
-  chargeProblems?(items: ChargePrecheck[], now?: Date): Promise<string[][]>;
+  /** Opcional: por que o provedor recusaria cada cobrança (vazio = nada), sem chamá-lo — a lista e a prévia do lote. */
+  chargeProblems?(items: ChargePrecheck[], now?: Date): Promise<ChargeCheck[]>;
   createCharge(billing: Billing, client: Client): Promise<ChargeResult>;
   /** Dias antes do vencimento em que o boleto vai ao provedor; sem ele, DEFAULT_EMISSION_LEAD_DAYS (20). */
   emissionLeadDays?(): Promise<number>;

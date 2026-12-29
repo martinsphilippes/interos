@@ -6,6 +6,7 @@
  * Contratos antigos (sem os campos do fechamento) viram "Não informado" — nada quebra.
  */
 import type { Billing, Contract } from "@/domain/types";
+import { isPriorContract } from "@/domain/contract-term";
 import { contractEffectiveItems } from "@/domain/sale-closing";
 
 export type SummaryBillingState = "pago" | "em_aberto" | "vencido" | "sem_cobranca";
@@ -44,6 +45,8 @@ export interface ContractSummaryData {
   endDate?: string;
   cancelledAt?: string;
   cancelReason?: string;
+  /** Assinado fora do INTEROS, antes dele: sem assinatura nem documento gerado aqui. */
+  prior?: boolean;
   /** Valores ocultos ("Visualizar valores", A13): os números chegam zerados e o card mostra "Restrito". */
   valuesHidden?: boolean;
 }
@@ -102,6 +105,7 @@ export function buildContractSummary(contract: Contract, ctx: SummaryContext = {
     endDate: contract.endDate,
     cancelledAt: contract.cancelledAt,
     cancelReason: contract.cancelReason,
+    ...(isPriorContract(contract) ? { prior: true } : {}),
   };
 }
 

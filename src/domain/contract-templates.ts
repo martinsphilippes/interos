@@ -9,6 +9,7 @@
  */
 import { z } from "zod";
 import type { Address, Contract, ContractTemplateVariable, SignatureAuthMethod } from "./types";
+import { firstYearMonths, hasNoFixedTerm } from "./contract-term";
 import { erpRefUnitNames } from "./erp/contract-items";
 
 export const SIGNATURE_SETTING = "assinatura_eletronica";
@@ -516,10 +517,12 @@ function addressLine(a: Address): string {
 }
 
 export function contractFirstYear(c: Pick<Contract, "setupTotal" | "hardwareTotal" | "monthlyTotal" | "recurrence" | "termMonths">): number {
-  return c.setupTotal + c.hardwareTotal + (c.recurrence === "unico" ? 0 : c.monthlyTotal * Math.min(12, c.termMonths));
+  return c.setupTotal + c.hardwareTotal + (c.recurrence === "unico" ? 0 : c.monthlyTotal * firstYearMonths(c.termMonths));
 }
 
+/** Valor do contrato no prazo; sem prazo final, o dos primeiros 12 meses. */
 export function contractTotal(c: Pick<Contract, "setupTotal" | "hardwareTotal" | "monthlyTotal" | "recurrence" | "termMonths">): number {
+  if (hasNoFixedTerm(c)) return contractFirstYear(c);
   return c.setupTotal + c.hardwareTotal + (c.recurrence === "unico" ? 0 : c.recurrence === "anual" ? c.monthlyTotal * Math.max(1, Math.ceil(c.termMonths / 12)) : c.monthlyTotal * c.termMonths);
 }
 
@@ -560,7 +563,7 @@ export function contractFieldValues(input: FieldValuesInput): Record<string, str
     "contrato.numero": c.number,
     "contrato.versao": String(c.version),
     "contrato.data_emissao": longDateBr(input.issuedAt),
-    "contrato.prazo_meses": `${c.termMonths} (${integerInWords(c.termMonths)}) meses`,
+    "contrato.prazo_meses": hasNoFixedTerm(c) ? "tempo indeterminado" : `${c.termMonths} (${integerInWords(c.termMonths)}) meses`,
     "contrato.recorrencia": input.labels.recurrence,
     "contrato.dia_vencimento": String(c.billingDay),
     "contrato.primeiro_vencimento": dayBr(c.firstDueDate),

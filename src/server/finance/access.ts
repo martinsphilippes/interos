@@ -98,6 +98,8 @@ export function financeCapabilities(user: PermissionHolder): FinanceCapabilities
       // «Conferir pagamento»: a resposta mostra o valor pago, então exige "Visualizar valores"; só com o provedor conectado.
       bankCheck: k("financeiro.cobrancas.boleto.conferir") && values && billingProviderConnected(),
       boletoSend: k("financeiro.cobrancas.boleto.enviar") && k("financeiro.cobrancas.cobrar"),
+      // «Enviar boletos»: a mensagem leva o valor e o código do boleto; só faz sentido com o INTEROS emitindo.
+      boletoSendBulk: k("financeiro.cobrancas.boleto.enviar-em-lote") && k("financeiro.cobrancas.boleto.ver") && values && billingProviderConnected(),
       collect: k("financeiro.cobrancas.cobrar"),
       pay: k("financeiro.cobrancas.baixar") && values,
       reverse: k("financeiro.cobrancas.estornar"),
@@ -192,6 +194,13 @@ export async function assertContractAccess(user: CurrentUser, contractId: string
   if (!contract) throw new BusinessError("Contrato não encontrado");
   if (!(await contractInScope(user, contract, screen))) throw new PermissionError(OUT_OF_SCOPE_MESSAGE, `${screen}.ver`);
   return contract;
+}
+
+/** Ação em lote: os contratos têm de estar todos no escopo da tela; um fora dele recusa o pedido inteiro. */
+export async function assertContractsAccess(user: CurrentUser, contracts: readonly Contract[], screen: ContractScopeScreen): Promise<void> {
+  if (!can(user, `${screen}.ver`)) throw new PermissionError(OUT_OF_SCOPE_MESSAGE, `${screen}.ver`);
+  const visible = await filterContractsByScope(contracts, await resolveDataScope(user, screen));
+  if (visible.length !== contracts.length) throw new PermissionError(OUT_OF_SCOPE_MESSAGE, `${screen}.ver`);
 }
 
 /** Cobrança para uma action: escopo pelo contrato dela na tela Cobranças. */

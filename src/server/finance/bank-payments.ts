@@ -3,12 +3,15 @@ import "server-only";
  * Baixa automática dos pagamentos informados pelo banco (Bradesco 2b-2c-2, docs/integracao-bradesco.md). Só age com o
  * provedor de cobrança conectado — nunca inventa pagamento.
  *
- * - `reconcileBankPayments` (varredura `conciliacao_bancaria`, diária): com a lista de pagos do provedor
- *   (`listPayments`), uma chamada traz os pagamentos desde a emissão do boleto em aberto mais antigo (no mínimo os
- *   últimos 7 dias, no máximo 60); o boleto em aberto emitido antes disso — ou todos, sem a lista ou quando ela falha —
- *   é consultado um a um (`getChargeDetail`). Também é consultado o boleto vencido que o banco pode ter baixado
- *   (2b-2d-3: sem a data-limite para pagamento conhecida ou com ela passada): baixado → sai da cobrança
- *   (`dropWrittenOffBoleto`); em aberto → a data-limite fica guardada e ele só volta a ser consultado depois dela.
+ * - `reconcileBankPayments` (varredura `conciliacao_bancaria`, de hora em hora no horário comercial): lê a lista de
+ *   pagos do provedor (`listPayments`) em fatias de até 10 dias, até ontem, e dá a baixa de tudo o que veio. O que já
+ *   foi lido por inteiro fica marcado (bank-payments-state.ts): a rodada seguinte continua dali, relendo os últimos 7
+ *   dias; a marca só avança depois da fatia completa e sem erro, então a rodada que para no meio não perde pagamento.
+ *   A consulta uma a uma (`getChargeDetail`) é a reserva: todos os boletos em aberto quando a lista falha (ou não
+ *   existe); com ela, só o emitido antes do que a lista alcança e o vencido que o banco pode ter baixado (2b-2d-3: sem
+ *   a data-limite para pagamento conhecida ou com ela passada): baixado → sai da cobrança (`dropWrittenOffBoleto`);
+ *   em aberto → a data-limite fica guardada e ele só volta a ser consultado depois dela. Cada boleto é consultado no
+ *   máximo uma vez por dia, os que estão há mais tempo sem conferir primeiro.
  * - `checkBankPayment` («Conferir pagamento», 2b-2c-2b): consulta na hora o boleto de uma cobrança e, se pago, dá a
  *   baixa pelo mesmo caminho; boleto baixado pelo banco numa cobrança em aberto sai dela (2b-2d-3).
  * - `adoptBankBoletoAndCheck` («Achei o boleto no banco», 2b-2c-2d): liga à cobrança com a emissão em dúvida o boleto
@@ -26,14 +29,16 @@ import "server-only";
  *     possível pagamento em dobro, uma vez.
  * Decisões do titular em 10/12/2026 (D-a e D-b).
  */
-import { createIfAbsent, list } from "@/server/db";
+import { createIfAbsent, list, listLatest, orgQuery, updateMany, type WhereClause } from "@/server/db";
 import { emitEvent } from "@/server/events";
-import { billingProviderConnected, getBillingProvider, type ChargeDetail, type ProviderPayment } from "@/server/integrations/billing-provider";
-import { decidePaidAmount, paymentsWindowStart, type LateCharges, type PaidAmountDecision } from "@/domain/bank-payment";
+import { billingProviderConnected, getBillingProvider, type BillingProvider, type ChargeDetail, type ProviderPayment, type ProviderPaymentList } from "@/server/integrations/billing-provider";
+import { decidePaidAmount, extendCoverage, paymentsSlices, paymentsWindowStart, splitSlice, type LateCharges, type PaidAmountDecision, type PaymentsSlice } from "@/domain/bank-payment";
 import { needsWriteOffCheck } from "@/domain/billing-emission";
 import { COLLECTIONS, type Billing, type Contract, type PaymentEvent, type UserRef } from "@/domain/types";
 import { dateKey, formatCurrency, formatDate, formatDateKey } from "@/lib/format";
-import { adoptBankBoleto, dropWrittenOffBoleto, notifyFinance, recheckBankBoleto, rememberPaymentDeadline } from "./bank-emission";
+import { inPoolBy } from "@/lib/pool";
+import { adoptBankBoleto, dropWrittenOffBoleto, HAS_BANK_BOLETO, notifyFinance, recheckBankBoleto, rememberBankCheck } from "./bank-emission";
+import { forgetPaidListCoverage, notifyBankPaymentsFailure, readBankPaymentsState, saveBankPaymentsFailure, saveBankPaymentsState } from "./bank-payments-state";
 import { SYSTEM_ACTOR } from "./billing";
 import { billingLabel } from "./billing-message";
 import { PAYMENT_METHODS } from "./schemas";
@@ -41,6 +46,10 @@ import { getPaymentSettings, loadBilling, loadContract, paymentEventDocId, regis
 
 /** Folga antes do prazo da rodada para não começar uma consulta que não termina a tempo. */
 const DEADLINE_MARGIN_MS = 10_000;
+/** Baixas e consultas ao mesmo tempo (gentil com o banco); cobranças do mesmo cliente vão sempre uma depois da outra. */
+const CONCURRENCY = 4;
+/** Espera mínima pela resposta da lista de pagos (o cliente do banco desiste de cada página em 20 s). */
+const MIN_LIST_WAIT_MS = 20_000;
 
 export type BankPaymentOutcome =
   | { kind: "baixada"; amount: number; paidAt: string; divergence?: PaidAmountDecision["divergence"] }
@@ -198,9 +207,10 @@ function checkMessage(outcome: BankPaymentOutcome): string {
 
 /**
  * «Conferir pagamento» (2b-2c-2b): consulta agora, no provedor de cobrança, o boleto de uma cobrança emitida nele; se
- * está pago, dá a baixa pelo mesmo caminho da conciliação diária (`applyBankPayment`: regras D-a e D-b, sem baixa em
- * dobro). Baixado pelo banco numa cobrança em aberto: o boleto sai da cobrança (`dropWrittenOffBoleto`, 2b-2d-3). Fora
- * isso, nada muda na cobrança (só a data-limite para pagamento fica guardada): devolve o que o banco disse.
+ * está pago, dá a baixa pelo mesmo caminho da conciliação (`applyBankPayment`: regras D-a e D-b, sem baixa em dobro).
+ * Baixado pelo banco numa cobrança em aberto: o boleto sai da cobrança (`dropWrittenOffBoleto`, 2b-2d-3). Fora isso,
+ * nada muda na cobrança (só a data da consulta e a data-limite para pagamento ficam guardadas): devolve o que o banco
+ * disse.
  */
 export async function checkBankPayment(billingId: string, actor: UserRef, now: Date = new Date()): Promise<BankCheckResult> {
   if (!billingProviderConnected()) throw new Error("O banco não está conectado ao INTEROS: confira o pagamento no Net Empresa");
@@ -220,7 +230,7 @@ export async function checkBankPayment(billingId: string, actor: UserRef, now: D
     if (dropped) return { kind: "boleto_baixado", message: dropped.message, ...providerStatus };
     return { kind: "baixado_no_banco", message: `O boleto está baixado no banco${situation} e não recebe mais pagamento. Se o cliente pagou de outro jeito, use «Registrar pagamento».`, ...providerStatus };
   }
-  if (detail.paymentDeadline) await rememberPaymentDeadline(b.id, b.externalId, detail.paymentDeadline, now);
+  await rememberBankCheck(b, detail.paymentDeadline, now);
   if (detail.status === "pendente" || detail.status === "vencido") {
     return { kind: "nao_pago", message: `O banco ainda não confirma o pagamento deste boleto${situation}. Se o cliente pagou há pouco, confira de novo amanhã.`, ...providerStatus };
   }
@@ -228,12 +238,12 @@ export async function checkBankPayment(billingId: string, actor: UserRef, now: D
 }
 
 /** O boleto consultado já está pago, mas a baixa não saiu na hora (o erro fica no log). */
-const SETTLE_LATER = "O banco mostra o boleto pago, mas a baixa não saiu agora: use «Conferir pagamento no banco» ou aguarde a conciliação diária.";
+const SETTLE_LATER = "O banco mostra o boleto pago, mas a baixa não saiu agora: use «Conferir pagamento no banco» ou aguarde a conciliação automática.";
 
 /**
  * Baixa da cobrança pelo pagamento que a consulta do boleto mostrou (`applyBankPayment`: regras D-a e D-b; o id do
  * pagamento é o da lista de pagos, sem baixa em dobro). null = a baixa falhou agora: o que já foi gravado na cobrança
- * fica, e a conciliação diária (ou «Conferir pagamento») tenta de novo.
+ * fica, e a conciliação (ou «Conferir pagamento») tenta de novo.
  */
 async function settleFoundPayment(billing: Billing, detail: ChargeDetail, actor: UserRef, now: Date, logLabel: string): Promise<BankPaymentOutcome | null> {
   try {
@@ -241,6 +251,8 @@ async function settleFoundPayment(billing: Billing, detail: ChargeDetail, actor:
     return await applyBankPayment(billing, paymentFromDetail(billing, detail), { provider: getBillingProvider().name, tolerance, now, actor });
   } catch (error) {
     console.error(`[financeiro] ${logLabel}`, billing.id, error);
+    // O pagamento pode ser de um dia que a lista de pagos já leu, quando o boleto ainda não era desta cobrança: relê.
+    await forgetPaidListCoverage(getBillingProvider().name).catch((e) => console.error("[financeiro] marca da lista de pagos", e));
     return null;
   }
 }
@@ -262,7 +274,7 @@ export interface AdoptBoletoResult {
  * «Achei o boleto no banco» (2b-2c-2d): liga à cobrança com a emissão em dúvida o boleto achado no Net Empresa
  * (`adoptBankBoleto`: consultado e conferido no banco) e, se a consulta já mostra o boleto pago, dá a baixa na hora pelo
  * caminho da conciliação (`applyBankPayment`: regras D-a e D-b; o id do pagamento é o da lista de pagos, sem baixa em
- * dobro). Pagamento em processamento fica para a conciliação diária, como qualquer boleto em aberto.
+ * dobro). Pagamento em processamento fica para a conciliação automática, como qualquer boleto em aberto.
  */
 export async function adoptBankBoletoAndCheck(billingId: string, nossoNumero: string, actor: UserRef, now: Date = new Date()): Promise<AdoptBoletoResult> {
   const { billing, found } = await adoptBankBoleto(billingId, nossoNumero, actor, now);
@@ -295,7 +307,7 @@ export interface RecheckBoletoResult {
 /**
  * «Conferir de novo» (boleto a conferir, 2b-2c-2d-2): refaz no banco a conferência do boleto da cobrança
  * (`recheckBankBoleto`) e, se a consulta mostra o boleto pago, dá a baixa na hora pelo caminho da conciliação — com ou
- * sem diferenças: o boleto foi registrado pelo INTEROS para esta cobrança e a conciliação diária também o baixaria.
+ * sem diferenças: o boleto foi registrado pelo INTEROS para esta cobrança e a conciliação automática também o baixaria.
  */
 export async function recheckBankBoletoAndCheck(billingId: string, actor: UserRef, now: Date = new Date()): Promise<RecheckBoletoResult> {
   const { billing, found, released } = await recheckBankBoleto(billingId, actor, now);
@@ -314,16 +326,22 @@ export async function recheckBankBoletoAndCheck(billingId: string, actor: UserRe
   return { kind: outcome.kind, message: `${head} ${checkMessage(outcome)}`, details, ...divergentOf(outcome) };
 }
 
+// ---------------------------------------------------------------------------
+// Conciliação (varredura `conciliacao_bancaria`)
+// ---------------------------------------------------------------------------
+
 export interface BankReconciliationResult {
-  /** Varredura ignorada (provedor não conectado). */
+  /** Varredura ignorada (provedor não conectado, ou falta algo para falar com ele). */
   skipped: boolean;
   reason?: string;
-  /** Período de pagamento pedido na lista de pagos (quando o provedor tem a lista). */
+  /** Período de pagamento lido na lista de pagos nesta rodada (quando o provedor tem a lista). */
   range?: { from: string; to: string };
   /** Pagamentos na lista. */
   listed: number;
-  /** A lista parou antes do fim: o resto fica para a próxima varredura. */
+  /** A leitura da lista parou antes do fim: o resto fica para a próxima rodada. */
   incomplete: boolean;
+  /** Por que a lista de pagos falhou: os boletos em aberto passam a ser consultados um a um. */
+  listError?: string;
   /** Cobranças consultadas uma a uma. */
   checked: number;
   paid: number;
@@ -339,101 +357,231 @@ export interface BankReconciliationResult {
   unmatched: number;
   /** Boletos que o banco baixou (ex.: o prazo para pagar terminou) e saíram da cobrança em aberto (2b-2d-3). */
   writtenOff: number;
-  /** Consultas que ficaram para a próxima rodada (prazo da rodada). */
+  /** Baixas e consultas que ficaram para a próxima rodada (prazo da rodada). */
   leftForNextRun: number;
   errors: string[];
 }
+
+const BILLING = COLLECTIONS.billing;
+/** Consultas sem nenhuma resposta até a rodada desistir: é o banco (ou o acesso a ele) que está fora, não o boleto. */
+const GIVE_UP_AFTER = 8;
+/** O que acontece com as baixas enquanto a conferência falha (aviso das 24 h). */
+const NOTHING_CHECKED = "Enquanto isso, nenhum pagamento é conferido: confira no Net Empresa e use «Registrar pagamento».";
+const CHECKED_ONE_BY_ONE = "Enquanto isso, o INTEROS consulta os boletos em aberto um a um, cada um uma vez por dia: a baixa sai, mas demora mais.";
+const OTHERS_SETTLED = "Os outros pagamentos continuam sendo baixados.";
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 /** Dia da emissão do boleto (`AAAA-MM-DD`): o registrado na cobrança ou, sem ele, o da criação da cobrança. */
 const emissionDay = (b: Billing) => dateKey(b.boleto?.emitidoEm ?? b.createdAt);
 
+/** Fila da consulta uma a uma: nunca conferido ou há mais tempo sem conferir primeiro; depois, o vencimento mais antigo. */
+const byLastCheck = (a: Billing, b: Billing) => (a.boleto?.checkedAt ?? "").localeCompare(b.boleto?.checkedAt ?? "") || a.dueDate.localeCompare(b.dueDate) || a.id.localeCompare(b.id);
+
+/** Cobranças em aberto com boleto emitido no provedor. */
+async function openBankBillings(provider: string): Promise<Billing[]> {
+  const read = (status: Billing["status"]) => list<Billing>(BILLING, { where: [["provider", "==", provider], ["status", "==", status]] });
+  return (await Promise.all([read("aberta"), read("vencida")])).flat().filter((b) => b.externalId);
+}
+
 /**
- * Conciliação diária (varredura `conciliacao_bancaria`): dá baixa nas cobranças pagas no provedor e tira da cobrança o
+ * Acha a cobrança de cada boleto pago da lista: entre as em aberto (já lidas); depois, a paga ou cancelada com o mesmo
+ * boleto; por último, a cobrança de que o boleto saiu porque o banco o baixou (2b-2d-3). Lê só o que a lista pede.
+ */
+function billingFinder(provider: string, open: Billing[]): (externalIds: string[]) => Promise<Map<string, Billing>> {
+  const openByBoleto = new Map(open.map((b) => [b.externalId!, b]));
+  const ofProvider: WhereClause[] = [["provider", "==", provider]];
+  let writtenOff: Map<string, Billing> | undefined;
+  return async (externalIds) => {
+    const found = new Map<string, Billing>();
+    for (const id of externalIds) if (openByBoleto.has(id)) found.set(id, openByBoleto.get(id)!);
+    const missing = () => externalIds.filter((id) => !found.has(id));
+    for (const [id, [b]] of await listLatest<Billing>(BILLING, "externalId", missing(), "createdAt", 1, ofProvider)) found.set(id, b);
+    const rest = missing();
+    if (rest.length > 0) {
+      if (!writtenOff) {
+        writtenOff = new Map();
+        const snap = await orgQuery(BILLING).where("writtenOffBoletos", ">", []).get();
+        for (const doc of snap.docs) {
+          const b = { ...(doc.data() as Omit<Billing, "id">), id: doc.id } as Billing;
+          for (const w of b.writtenOffBoletos ?? []) if (w.provider === provider) writtenOff.set(w.externalId, b);
+        }
+      }
+      for (const id of rest) if (writtenOff.has(id)) found.set(id, writtenOff.get(id)!);
+    }
+    return found;
+  };
+}
+
+/** Espera `work` por no máximo `ms`: um banco lento não pode levar o tempo da rodada inteira. */
+async function withinTime<T>(work: Promise<T>, ms: number): Promise<T> {
+  if (!Number.isFinite(ms)) return work;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  work.catch(() => undefined); // a resposta que chegar depois do prazo não vira erro sem dono
+  try {
+    return await Promise.race([work, new Promise<never>((_, reject) => (timer = setTimeout(() => reject(new Error("o banco não terminou a lista dentro do tempo da rodada")), ms)))]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+interface PaidListPart extends ProviderPaymentList {
+  slice: PaymentsSlice;
+}
+
+/**
+ * Lê a lista de pagos fatia a fatia, tirando cada uma de `queue` na hora do pedido (o que sobrar em `queue` não foi
+ * lido). A fatia que o banco não entrega inteira volta dividida ao meio; o pagamento que já veio não se repete. Lança o
+ * motivo quando o banco não responde. Cada pedido pode usar dois terços do tempo que resta: o último terço fica para a
+ * consulta uma a uma, se a lista falhar.
+ */
+async function* readPaidList(provider: BillingProvider, queue: PaymentsSlice[], now: Date, timeLeft: () => number): AsyncGenerator<PaidListPart> {
+  const seen = new Set<string>();
+  // A primeira fatia é pedida mesmo sem tempo: toda rodada mostra se o banco responde.
+  for (let first = true; queue.length > 0 && (first || timeLeft() > 0); first = false) {
+    const slice = queue.shift()!;
+    const listed = await withinTime(provider.listPayments!({ from: slice.from, to: slice.to }, now), Math.max(MIN_LIST_WAIT_MS, (timeLeft() * 2) / 3));
+    const halves = listed.complete ? [] : splitSlice(slice);
+    if (halves) queue.unshift(...halves);
+    const payments = listed.payments.filter((p) => {
+      const key = `${p.externalId}|${p.externalPaymentId}`;
+      return !seen.has(key) && seen.add(key);
+    });
+    yield { ...listed, payments, slice };
+    if (!halves) throw new Error(`o dia ${formatDateKey(slice.from)} tem mais pagamentos do que a lista do banco entrega`);
+  }
+}
+
+/**
+ * Conciliação bancária (varredura `conciliacao_bancaria`): dá baixa nas cobranças pagas no provedor e tira da cobrança o
  * boleto que o banco baixou (ver o topo do arquivo). Só as cobranças emitidas no provedor em uso (`provider` +
- * `externalId`); o pagamento de um boleto que já saiu da cobrança (`writtenOffBoletos`) ainda a acha.
+ * `externalId`); o pagamento de um boleto que já saiu da cobrança (`writtenOffBoletos`) ainda a acha. Pode parar no meio
+ * (prazo, queda) e rodar de novo: a baixa repetida é reconhecida pelo id do pagamento.
  */
 export async function reconcileBankPayments(now: Date = new Date(), options: { deadline?: number } = {}): Promise<BankReconciliationResult> {
   const result: BankReconciliationResult = { skipped: false, listed: 0, incomplete: false, checked: 0, paid: 0, divergent: 0, alreadyProcessed: 0, partial: 0, cancelledPaid: 0, paidElsewhere: 0, unmatched: 0, writtenOff: 0, leftForNextRun: 0, errors: [] };
   if (!billingProviderConnected()) return { ...result, skipped: true, reason: "provedor de cobrança não conectado" };
   const provider = getBillingProvider();
+  const [open, stored] = await Promise.all([openBankBillings(provider.name), readBankPaymentsState(provider.name)]);
+  let state = stored;
+  const failed = async (error: string, effect: string) => {
+    state = await saveBankPaymentsFailure(provider.name, state, error, now);
+    if (open.length > 0) await notifyBankPaymentsFailure(state, effect, now);
+  };
   // Falta algo para falar com o banco (no Bradesco: certificado de produção, dados do contrato de cobrança).
   const notReady = provider.blocker ? await provider.blocker(now) : null;
-  if (notReady) return { ...result, skipped: true, reason: notReady };
+  if (notReady) {
+    await failed(notReady, NOTHING_CHECKED);
+    return { ...result, skipped: true, reason: notReady };
+  }
+
   const { toleranciaValor: tolerance } = await getPaymentSettings();
   const ctx = { provider: provider.name, tolerance, now };
   const today = dateKey(now);
-  const billings = await list<Billing>(COLLECTIONS.billing);
-  const emitted = billings.filter((b) => b.externalId && b.provider === provider.name);
-  const open = emitted.filter((b) => b.status === "aberta" || b.status === "vencida");
-  const byExternalId = new Map<string, Billing>();
-  // O boleto baixado pelo banco saiu da cobrança (2b-2d-3), mas um pagamento dele que ainda apareça na lista a acha.
-  for (const b of billings) for (const w of b.writtenOffBoletos ?? []) if (w.provider === provider.name) byExternalId.set(w.externalId, b);
-  for (const b of emitted) byExternalId.set(b.externalId!, b);
+  const timeLeft = () => (options.deadline === undefined ? Infinity : options.deadline - DEADLINE_MARGIN_MS - Date.now());
+  const hasTime = () => timeLeft() >= 0;
+  /** Cobranças já tratadas nesta rodada. */
   const done = new Set<string>();
-
-  const tally = (outcome: BankPaymentOutcome) => {
-    if (outcome.kind === "baixada") {
-      result.paid += 1;
-      if (outcome.divergence) result.divergent += 1;
-    } else if (outcome.kind === "ja_processada") result.alreadyProcessed += 1;
-    else if (outcome.kind === "parcial") result.partial += 1;
-    else if (outcome.kind === "cancelada") result.cancelledPaid += 1;
-    else result.paidElsewhere += 1;
-  };
-
-  // 1. Lista de pagos: uma chamada para o período todo.
-  let listedFrom: string | null = null;
-  if (provider.listPayments) {
-    const oldest = open.map(emissionDay).sort()[0];
-    const range = { from: paymentsWindowStart(today, oldest), to: today };
-    result.range = range;
+  let settleError: string | undefined;
+  const settle = async (b: Billing, p: BankPaymentInput) => {
     try {
-      const listed = await provider.listPayments(range, now);
-      result.listed = listed.payments.length;
-      result.incomplete = !listed.complete;
-      for (const p of listed.payments) {
-        const b = byExternalId.get(p.externalId);
-        if (!b) {
-          result.unmatched += 1;
-          continue;
-        }
-        try {
-          tally(await applyBankPayment(b, { ...p, charges: listed.charges }, ctx));
-          done.add(b.id);
-        } catch (error) {
-          result.errors.push(`${b.id}: ${message(error)}`);
-        }
-      }
-      listedFrom = range.from;
+      const outcome = await applyBankPayment(b, p, ctx);
+      done.add(b.id);
+      if (outcome.kind === "baixada") {
+        result.paid += 1;
+        if (outcome.divergence) result.divergent += 1;
+      } else if (outcome.kind === "ja_processada") result.alreadyProcessed += 1;
+      else if (outcome.kind === "parcial") result.partial += 1;
+      else if (outcome.kind === "cancelada") result.cancelledPaid += 1;
+      else result.paidElsewhere += 1;
     } catch (error) {
-      result.errors.push(`lista de pagos: ${message(error)}`);
-    }
-  }
-
-  // 2. Consulta uma a uma: sem a lista (ou se ela falhou), todas as em aberto; com ela, as emitidas antes da janela e as
-  //    vencidas que o banco pode ter baixado (2b-2d-3). Vencimento mais antigo primeiro: o prazo da rodada deixa as mais
-  //    recentes para a próxima.
-  const mayBeWrittenOff = (b: Billing) => needsWriteOffCheck({ dueKey: dateKey(b.dueDate), paymentDeadline: b.boleto?.paymentDeadline }, today);
-  const toConsult = open
-    .filter((b) => !done.has(b.id) && (listedFrom === null || emissionDay(b) < listedFrom || mayBeWrittenOff(b)))
-    .sort((a, b) => a.dueDate.localeCompare(b.dueDate));
-  for (const [i, b] of toConsult.entries()) {
-    if (options.deadline !== undefined && Date.now() > options.deadline - DEADLINE_MARGIN_MS) {
-      result.leftForNextRun = toConsult.length - i;
-      break;
-    }
-    result.checked += 1;
-    try {
-      const detail: ChargeDetail = provider.getChargeDetail ? await provider.getChargeDetail(b) : { status: await provider.getChargeStatus(b) };
-      if (detail.status === "pago") tally(await applyBankPayment(b, paymentFromDetail(b, detail), ctx));
-      else if (detail.status === "cancelado") {
-        if (await dropWrittenOffBoleto(b.id, b.externalId!, detail, SYSTEM_ACTOR, now)) result.writtenOff += 1;
-      } else if (detail.paymentDeadline) await rememberPaymentDeadline(b.id, b.externalId!, detail.paymentDeadline, now);
-    } catch (error) {
+      settleError ??= message(error);
       result.errors.push(`${b.id}: ${message(error)}`);
     }
+  };
+
+  // 1. Lista de pagos, fatia a fatia. A marca do que já foi lido só avança com a fatia completa e todas as baixas feitas:
+  //    depois de um erro ela para (as fatias seguintes ainda são lidas), e a próxima rodada relê a partir dali.
+  const oldest = open.map(emissionDay).sort()[0];
+  if (provider.listPayments) {
+    const findBillings = billingFinder(provider.name, open);
+    const queue = paymentsSlices({ today, oldestOpenEmission: oldest, coverage: state.coverage });
+    try {
+      for await (const { slice, payments, charges, complete } of readPaidList(provider, queue, now, timeLeft)) {
+        const { range } = result;
+        result.range = { from: range && range.from < slice.from ? range.from : slice.from, to: range && range.to > slice.to ? range.to : slice.to };
+        result.listed += payments.length;
+        const billings = await findBillings(payments.map((p) => p.externalId));
+        const work: { b: Billing; p: ProviderPayment }[] = [];
+        for (const p of payments) {
+          const b = billings.get(p.externalId);
+          if (!b) result.unmatched += 1;
+          else if (b.status === "paga" && b.externalPaymentId === p.externalPaymentId) result.alreadyProcessed += 1;
+          else work.push({ b, p });
+        }
+        const left = await inPoolBy(work, CONCURRENCY, ({ b }) => b.clientId, ({ b, p }) => settle(b, { ...p, charges }), hasTime);
+        if (left > 0) {
+          result.leftForNextRun += left;
+          result.incomplete = true;
+          break;
+        }
+        if (!complete || settleError) continue;
+        const coverage = extendCoverage(state.coverage, slice);
+        if (coverage.since === state.coverage?.since && coverage.until === state.coverage.until) continue;
+        state = { ...state, coverage };
+        await saveBankPaymentsState(provider.name, state);
+      }
+      if (queue.length > 0) result.incomplete = true;
+    } catch (error) {
+      result.incomplete = true;
+      result.listError = message(error);
+      result.errors.push(`lista de pagos: ${result.listError}`);
+    }
   }
+
+  // 2. Consulta uma a uma: sem a lista (ou se ela falhou), todas as em aberto; com ela, as emitidas antes do que ela
+  //    alcança e as vencidas que o banco pode ter baixado (2b-2d-3). Cada boleto, uma vez por dia no máximo.
+  const oneByOne = !provider.listPayments || result.listError !== undefined;
+  const reach = paymentsWindowStart(today, oldest);
+  const since = state.coverage && state.coverage.since < reach ? state.coverage.since : reach;
+  const mayBeWrittenOff = (b: Billing) => needsWriteOffCheck({ dueKey: dateKey(b.dueDate), paymentDeadline: b.boleto?.paymentDeadline }, today);
+  const toConsult = open.filter((b) => !done.has(b.id) && dateKey(b.boleto?.checkedAt) !== today && (oneByOne || emissionDay(b) < since || mayBeWrittenOff(b))).sort(byLastCheck);
+  let answered = 0;
+  const unanswered: string[] = [];
+  let consultError: string | undefined;
+  result.leftForNextRun += await inPoolBy(
+    toConsult,
+    CONCURRENCY,
+    (b) => b.clientId,
+    async (b) => {
+      result.checked += 1;
+      let detail: ChargeDetail;
+      try {
+        detail = provider.getChargeDetail ? await provider.getChargeDetail(b) : { status: await provider.getChargeStatus(b) };
+        answered += 1;
+      } catch (error) {
+        unanswered.push(b.id);
+        consultError ??= message(error);
+        result.errors.push(`${b.id}: ${message(error)}`);
+        return;
+      }
+      if (detail.status === "pago") return settle(b, paymentFromDetail(b, detail));
+      try {
+        if (detail.status !== "cancelado") await rememberBankCheck(b, detail.paymentDeadline, now);
+        else if (await dropWrittenOffBoleto(b.id, b.externalId!, detail, SYSTEM_ACTOR, now)) result.writtenOff += 1;
+      } catch (error) {
+        result.errors.push(`${b.id}: ${message(error)}`);
+      }
+    },
+    () => hasTime() && (answered > 0 || unanswered.length < GIVE_UP_AFTER),
+  );
+  // O boleto sem resposta espera até amanhã, para não segurar a fila — menos quando nenhum teve resposta (banco fora).
+  if (answered > 0 && unanswered.length > 0) await updateMany(BILLING, unanswered, [HAS_BANK_BOLETO], { "boleto.checkedAt": now.toISOString() });
+
+  // 3. Desde quando falha, para o aviso das 24 h. Parar pelo prazo não é falha: a próxima rodada continua.
+  if (result.listError) await failed(result.listError, consultError && answered === 0 ? NOTHING_CHECKED : CHECKED_ONE_BY_ONE);
+  else if (settleError) await failed(`um pagamento informado pelo banco não pôde ser baixado (${settleError})`, OTHERS_SETTLED);
+  else if (consultError && answered === 0 && !provider.listPayments) await failed(consultError, NOTHING_CHECKED);
+  else if (!result.incomplete && state.failingSince) await saveBankPaymentsState(provider.name, { ...state, failingSince: null, lastError: null });
   return result;
 }

@@ -114,9 +114,10 @@ export async function list<T extends BaseEntity>(name: CollectionName, options: 
 /**
  * Os `perValue` documentos mais recentes (maior `order`) de cada valor de `field`, numa consulta só e sem ler o
  * histórico inteiro. Ex.: os dois últimos cálculos de saúde de cada cliente. Valor sem documento fica fora do mapa.
+ * `where` filtra antes da escolha (ex.: a última mensalidade não cancelada de cada contrato).
  */
-export async function listLatest<T extends BaseEntity>(name: CollectionName, field: string, values: string[], order: string, perValue = 1): Promise<Map<string, T[]>> {
-  const snap = await orgQuery(name).latestBy(field, values, order, perValue);
+export async function listLatest<T extends BaseEntity>(name: CollectionName, field: string, values: string[], order: string, perValue = 1, where: WhereClause[] = []): Promise<Map<string, T[]>> {
+  const snap = await orgQuery(name, where).latestBy(field, values, order, perValue);
   const out = new Map<string, T[]>();
   for (const d of snap.docs) {
     const value = d.get(field) as string;
@@ -191,6 +192,17 @@ export async function update<T extends BaseEntity>(name: CollectionName, id: str
   await col(name)
     .doc(id)
     .set(stripUndefined({ ...data, updatedAt: nowIso() }), { merge: true });
+}
+
+/**
+ * A mesma alteração em vários documentos, num comando por lote, só nos que ainda atendem a `where` na hora de gravar (a
+ * condição é conferida com o documento travado, como numa transação). Devolve os ids que mudaram. Diferente de `update`:
+ * cada chave é um caminho ("boleto.checkedAt") cujo valor é trocado inteiro, e `updatedAt` só muda se vier em `data`.
+ */
+export async function updateMany(name: CollectionName, ids: string[], where: WhereClause[], data: Record<string, unknown>): Promise<string[]> {
+  const changed: string[] = [];
+  for (let i = 0; i < ids.length; i += 450) changed.push(...(await orgQuery(name, where).updateMatching(ids.slice(i, i + 450), data)));
+  return changed;
 }
 
 export async function remove(name: CollectionName, id: string): Promise<void> {

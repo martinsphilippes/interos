@@ -14,7 +14,7 @@ import { COLLECTIONS, type Client, type Communication, type UserRef } from "@/do
 import { mailtoHref, whatsappHref } from "@/components/clients/contact-links";
 import { whatsappErrorText } from "@/domain/whatsapp-errors";
 import { sendEmail, type EmailAttachment } from "./providers";
-import { sendWhatsappMedia, sendWhatsappTemplate, sendWhatsappText, type OutboundWhatsappMedia } from "./whatsapp-cloud";
+import { sendWhatsappMedia, sendWhatsappTemplate, sendWhatsappText, type OutboundWhatsappMedia, type OutboundWhatsappTemplate } from "./whatsapp-cloud";
 import { isConnected } from "./status";
 
 export type CommunicationInput = Omit<Communication, "id" | "organizationId" | "createdAt" | "updatedAt" | "status" | "provider"> & {
@@ -97,9 +97,10 @@ export interface SendOrRecordInput {
   forceManual?: boolean;
   /**
    * WhatsApp conectado: envia este modelo aprovado em vez de texto livre (fora da janela de 24 h é a única forma que a
-   * Meta aceita). `text` deve ser o modelo já preenchido — é o que fica gravado e o que vai no wa.me sem conexão.
+   * Meta aceita). `text` deve ser o modelo já preenchido — é o que fica gravado e o que vai no wa.me sem conexão. Com
+   * documento no cabeçalho, o registro ganha a linha "Anexo: <arquivo>".
    */
-  whatsappTemplate?: { name: string; language: string; params: string[] };
+  whatsappTemplate?: OutboundWhatsappTemplate;
   /** WhatsApp conectado: arquivo a enviar (`text` é o que fica gravado: a legenda ou o rótulo do arquivo). */
   whatsappMedia?: OutboundWhatsappMedia;
   /** WhatsApp: wamid da mensagem citada. */
@@ -123,6 +124,12 @@ export interface SendOrRecordResult {
   provider: "meta" | "resend" | "manual" | "telegram" | "interos";
   externalId?: string;
   error?: string;
+  /** Falha: o código do erro no provedor (só do envio feito agora). */
+  errorCode?: number;
+  /** Falha sem resposta do provedor: não dá para saber se a mensagem saiu. */
+  unanswered?: boolean;
+  /** Falha antes de a mensagem ir (rede, provedor fora do ar): nada saiu, tentar de novo é seguro. */
+  retryable?: boolean;
   /** Link para o usuário enviar pelo próprio aparelho (wa.me com texto / mailto), quando faz sentido. */
   manualUrl: string | null;
   /** O canal está conectado no servidor. */
@@ -152,7 +159,9 @@ export async function sendOrRecord(input: SendOrRecordInput): Promise<SendOrReco
   const optedOut = channel === "whatsapp" || channel === "email" ? Boolean(client?.communicationOptOut?.[channel]) : false;
   const manualUrl = optedOut ? null : manualSendUrl(channel, input.to, subject, input.text);
   // Anexos só saem pelo provedor de e-mail: o registro diz o que foi junto (o envio manual não leva anexo).
-  const attachments = channel === "email" && connected && input.to && !input.forceManual && !optedOut ? (input.attachments ?? []) : [];
+  const viaProvider = connected && Boolean(input.to) && !input.forceManual && !optedOut;
+  const attachments = channel === "email" && viaProvider ? (input.attachments ?? []) : [];
+  const attached = [...attachments.map((a) => a.filename), ...(channel === "whatsapp" && viaProvider && input.whatsappTemplate?.document ? [input.whatsappTemplate.document.filename] : [])];
   const recordBody = input.recordText ?? input.text;
 
   const base: Omit<CommunicationInput, "status" | "provider"> = {
@@ -163,7 +172,7 @@ export async function sendOrRecord(input: SendOrRecordInput): Promise<SendOrReco
     userId: input.actor.id,
     entityType: input.entity?.type,
     entityId: input.entity?.id,
-    body: attachments.length > 0 ? `${recordBody}\n\nAnexo: ${attachments.map((a) => a.filename).join(", ")}` : recordBody,
+    body: attached.length > 0 ? `${recordBody}\n\nAnexo: ${attached.join(", ")}` : recordBody,
     templateKey: input.templateKey,
     createdBy: input.actor.id,
     conversationId: input.conversationId,
@@ -183,13 +192,13 @@ export async function sendOrRecord(input: SendOrRecordInput): Promise<SendOrReco
     placeholder = claim.doc;
   }
 
-  let outcome: { status: Communication["status"]; provider: SendOrRecordResult["provider"]; externalId?: string; error?: string; delivery: SendDelivery };
+  let outcome: { status: Communication["status"]; provider: SendOrRecordResult["provider"]; externalId?: string; error?: string; errorCode?: number; unanswered?: boolean; retryable?: boolean; delivery: SendDelivery };
   if (optedOut) {
     outcome = { status: "nao_enviada", provider: "manual", error: `Cliente optou por não receber ${CHANNEL_LABEL[channel]}`, delivery: "nao_enviada" };
   } else if (connected && input.to && !input.forceManual) {
     const r = await deliver(channel, input.to, { ...input, attachments }, subject);
     const provider = PROVIDER[channel];
-    outcome = r.ok ? { status: "enviada", provider, externalId: r.externalId, delivery: "enviada" } : { status: "falha", provider, error: r.error, delivery: "falha" };
+    outcome = r.ok ? { status: "enviada", provider, externalId: r.externalId, delivery: "enviada" } : { status: "falha", provider, error: r.error, errorCode: r.code, unanswered: r.unanswered, retryable: r.retryable, delivery: "falha" };
   } else if (input.whenNotConnected === "nao_enviada") {
     outcome = { status: "nao_enviada", provider: "manual", error: !input.to ? `Destinatário sem ${channel === "whatsapp" ? "telefone" : channel === "email" ? "e-mail" : "endereço"} cadastrado` : `${CHANNEL_LABEL[channel]} não conectado`, delivery: "nao_enviada" };
   } else {
@@ -205,7 +214,7 @@ export async function sendOrRecord(input: SendOrRecordInput): Promise<SendOrReco
   } else {
     communication = await recordCommunication({ ...base, ...data } as CommunicationInput);
   }
-  return { communication, created: true, delivery: outcome.delivery, provider: outcome.provider, externalId: outcome.externalId, error: outcome.error, manualUrl, connected, optedOut };
+  return { communication, created: true, delivery: outcome.delivery, provider: outcome.provider, externalId: outcome.externalId, error: outcome.error, errorCode: outcome.errorCode, unanswered: outcome.unanswered, retryable: outcome.retryable, manualUrl, connected, optedOut };
 }
 
 const PROVIDER: Record<SendChannel, SendOrRecordResult["provider"]> = { whatsapp: "meta", email: "resend", instagram: "meta", messenger: "meta", telegram: "telegram", chat: "interos" };
@@ -218,7 +227,7 @@ export async function channelConnected(channel: SendChannel): Promise<boolean> {
   return (await import("./meta-social")).metaConnected(channel);
 }
 
-async function deliver(channel: SendChannel, to: string, input: SendOrRecordInput, subject: string): Promise<{ ok: true; externalId?: string } | { ok: false; error: string }> {
+async function deliver(channel: SendChannel, to: string, input: SendOrRecordInput, subject: string): Promise<{ ok: true; externalId?: string } | { ok: false; error: string; code?: number; unanswered?: boolean; retryable?: boolean }> {
   switch (channel) {
     case "whatsapp":
       if (input.whatsappTemplate) return sendWhatsappTemplate(to, input.whatsappTemplate);
@@ -265,14 +274,27 @@ export interface WhatsappStatusUpdate {
 const META_STATUS: Record<string, Communication["status"]> = { sent: "enviada", delivered: "entregue", read: "lida", failed: "falha" };
 const STATUS_RANK: Partial<Record<Communication["status"], number>> = { enviada: 1, entregue: 2, lida: 3, falha: 4 };
 
+/** Comunicação que mudou de situação com o aviso da Meta (quem guarda a situação do envio acompanha por ela). */
+export interface CommunicationStatusChange {
+  communicationId: string;
+  entityType?: string;
+  entityId?: string;
+  status: Communication["status"];
+  at: string;
+  error?: string;
+  /** Código do erro na Meta (falha). */
+  errorCode?: number;
+}
+
 /**
  * Atualiza `communications.status` pelo id da mensagem no provedor (sent → enviada, delivered → entregue,
  * read → lida, failed → falha). Idempotente: um status mais antigo nunca sobrescreve um mais novo.
  */
-export async function applyWhatsappStatuses(updates: WhatsappStatusUpdate[]): Promise<{ matched: number; updated: number; ignored: number }> {
+export async function applyWhatsappStatuses(updates: WhatsappStatusUpdate[]): Promise<{ matched: number; updated: number; ignored: number; changes: CommunicationStatusChange[] }> {
   let matched = 0;
   let updated = 0;
   let ignored = 0;
+  const changes: CommunicationStatusChange[] = [];
   for (const u of updates) {
     const next = META_STATUS[u.status];
     if (!u.id || !next) {
@@ -291,7 +313,8 @@ export async function applyWhatsappStatuses(updates: WhatsappStatusUpdate[]): Pr
       const error = next === "falha" ? whatsappErrorText(u.errors?.[0] && { code: u.errors[0].code, message: u.errors[0].message ?? u.errors[0].title }) : undefined;
       await update<Communication>(COLLECTIONS.communications, c.id, { status: next, statusUpdatedAt: at, error });
       updated += 1;
+      changes.push({ communicationId: c.id, entityType: c.entityType, entityId: c.entityId, status: next, at, error, errorCode: next === "falha" ? u.errors?.[0]?.code : undefined });
     }
   }
-  return { matched, updated, ignored };
+  return { matched, updated, ignored, changes };
 }

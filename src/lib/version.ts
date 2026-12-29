@@ -1,5 +1,5 @@
 /**
- * Troca de versão com a tela aberta (a Vercel Hobby não tem Skew Protection): a aba carregada na versão anterior chama
+ * Troca de versão com a tela aberta (sem depender da Skew Protection da Vercel): a aba carregada na versão anterior chama
  * uma Server Action que a versão nova não conhece; o Next responde 404 e o cliente lança `UnrecognizedActionError`.
  * Em vez de "Algo deu errado", a tela recarrega (error.tsx) e, antes disso, o VersionWatcher avisa quando o deploy no
  * ar (/api/versao) é outro. BUILD_ID vem de NEXT_PUBLIC_BUILD_ID (next.config.ts: id do deploy da Vercel; "local" fora dela).

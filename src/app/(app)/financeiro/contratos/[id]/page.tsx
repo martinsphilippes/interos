@@ -1,4 +1,5 @@
 import { signerWarnings } from "@/domain/contract-signers";
+import { isPriorContract, validityLabel } from "@/domain/contract-term";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
@@ -38,6 +39,7 @@ import { ContractItemsCard } from "@/components/finance/contract-items-card";
 import { ContractSummaryCard } from "@/components/finance/contract-summary-card";
 import { DocumentsCard } from "@/components/finance/documents-card";
 import { PendencyCard } from "@/components/finance/pendency-card";
+import { PriorContractNote } from "@/components/finance/prior-contract-note";
 import { ReleaseCard } from "@/components/finance/release-card";
 import { SignatureCard } from "@/components/finance/signature-card";
 import { FinanceAccessProvider } from "@/components/finance/finance-access";
@@ -61,7 +63,9 @@ export async function generateMetadata({ params }: { params: Params }): Promise<
 
 /**
  * Página do contrato: cabeçalho, fluxo visual, dados herdados da venda, itens, condições, signatários e
- * assinatura, cobrança, pendências, documentos, gate de liberação e histórico.
+ * assinatura, cobrança, pendências, documentos, gate de liberação e histórico. No contrato anterior ao INTEROS
+ * (`origin` "anterior"), uma nota fica no lugar do fluxo, da assinatura e da liberação, e nada leva ao documento do
+ * modelo, que não é o assinado.
  * Acesso (catálogo): tela financeiro.contratos + escopo do contrato (fora do escopo → aviso de acesso negado);
  * seções Assinatura, Aditivos, Pendências, Documentos, Portal do cliente e Histórico (seção negada não é renderizada nem
  * enviada);
@@ -87,13 +91,16 @@ export default async function ContractPage({ params }: { params: Params }) {
   const closed = contract.status === "liberado" || contract.status === "cancelado";
   const sent = Boolean(contract.signatureEnvelopeId);
   const signedByAll = sent && contract.signers.length > 0 && contract.signers.every((s) => s.status === "assinado");
+  const prior = isPriorContract(contract);
+  // Contrato já valendo: itens e condições mudam por aditivo (o anterior ao INTEROS chega liberado).
+  const amendable = prior ? contract.status !== "cancelado" : signedByAll && !closed;
   const hasBillings = billings.some((b) => b.status !== "cancelada");
   const paymentCheck = gate.checks.find((c) => c.key === "pagamento");
   const owner = contract.ownerId ? users[contract.ownerId] : undefined;
   // Portal do cliente (D31): seção própria; links lidos só para quem a vê.
   const portal = sections.portalView ? await listPortalLinks(client.id) : null;
   // Modelo do documento, autenticação e download do PDF/Word (o arquivo vai ao cliente: exige ver os valores).
-  const documentInfo = sections.signatureView ? await signatureDocumentInfo(raw.contract, sections.documentsView && !hidden) : undefined;
+  const documentInfo = sections.signatureView && !prior ? await signatureDocumentInfo(raw.contract, sections.documentsView && !hidden) : undefined;
   // Variáveis do modelo que ainda não têm dado, como o PRÓXIMO envio vai gerar (modelo atual + signatário da
   // Intercert): a tela lista o que falta e o botão de gerar/reenviar fica bloqueado até completar.
   const readiness = sections.signatureView && !closed && detail.editable ? ((await documentReadiness(raw.contract)) ?? undefined) : undefined;
@@ -149,7 +156,7 @@ export default async function ContractPage({ params }: { params: Params }) {
                 {client.tradeName}
               </ScreenLink>{" "}
               · versão {contract.version}
-              {sections.historyView && sections.documentsView && (contract.previousVersions?.length ?? 0) > 0 ? (
+              {!prior && sections.historyView && sections.documentsView && (contract.previousVersions?.length ?? 0) > 0 ? (
                 <>
                   {" "}
                   (<Link href={`/financeiro/contratos/${contract.id}/documento?versao=${contract.previousVersions![contract.previousVersions!.length - 1].version}`} className="hover:text-brand">
@@ -157,13 +164,13 @@ export default async function ContractPage({ params }: { params: Params }) {
                   </Link>)
                 </>
               ) : null}{" "}
-              · criado {formatRelative(contract.createdAt)}
+              · {prior ? "anterior ao INTEROS" : `criado ${formatRelative(contract.createdAt)}`}
             </>
           }
           breadcrumbs={[{ label: "Financeiro", href: "/financeiro" }, { label: "Contratos", href: "/financeiro/contratos" }, { label: contract.number }]}
           actions={
             <>
-              {sections.documentsView ? (
+              {sections.documentsView && !prior ? (
                 <Button asChild variant="outline" className="h-11 md:h-9">
                   <Link href={`/financeiro/contratos/${contract.id}/documento`}>
                     <FileText /> Ver contrato
@@ -218,12 +225,12 @@ export default async function ContractPage({ params }: { params: Params }) {
             <div>
               <p className="label-caps">SLA da etapa</p>
               <div className="mt-1">
-                {step?.sla && !closed ? <SlaBadge state={step.sla.state} remainingMs={step.sla.remainingMs} /> : <span className="text-sm text-muted">{closed ? "Etapa encerrada" : "—"}</span>}
+                {step?.sla && !closed ? <SlaBadge state={step.sla.state} remainingMs={step.sla.remainingMs} /> : <span className="text-sm text-muted">{closed && !prior ? "Etapa encerrada" : "—"}</span>}
               </div>
             </div>
           </CardContent>
           <div className="border-t border-border px-5 py-4">
-            <ContractFlow steps={buildFlow(contract, billings, paymentCheck ? paymentCheck.ok : hasBillings)} />
+            {prior ? <PriorContractNote clientId={client.id} legacyNumbers={contract.legacyContractIds} /> : <ContractFlow steps={buildFlow(contract, billings, paymentCheck ? paymentCheck.ok : hasBillings)} />}
           </div>
         </Card>
 
@@ -231,18 +238,19 @@ export default async function ContractPage({ params }: { params: Params }) {
           <div className="flex min-w-0 flex-col gap-4">
             <ContractSummaryCard summary={detail.summary} />
             {/* Itens e condições (a condição de pagamento cita valores) pedem os valores para editar; dados de faturamento, só a chave. */}
-            <ContractItemsCard contractId={contract.id} items={contract.items} products={detail.products} canEdit={sections.edit && !hidden && detail.editable} sent={sent} version={contract.version} amendable={signedByAll && !closed} />
-            <ContractConditionsCard contract={contract} canEdit={sections.edit && !hidden && detail.editable} sent={sent} amendable={signedByAll && !closed} indices={indexOptions} />
+            <ContractItemsCard contractId={contract.id} items={contract.items} products={detail.products} canEdit={sections.edit && !hidden && detail.editable} sent={sent} version={contract.version} amendable={amendable} />
+            <ContractConditionsCard contract={contract} canEdit={sections.edit && !hidden && detail.editable} sent={sent} amendable={amendable} indices={indexOptions} />
             {readjustmentView && contract.status !== "cancelado" ? <ContractReadjustmentCard contractId={contract.id} rule={readjustmentView.rule} baseDate={readjustmentView.baseDate} baseLabel={readjustmentView.baseLabel} state={readjustmentView.state} log={readjustmentView.log} hideValues={hidden} indexHref={readjustmentView.indexId ? `/financeiro/cadastros?aba=indices&item=${readjustmentView.indexId}` : undefined} /> : null}
-            {sections.amendmentsView && contract.saleMode !== "venda_simples" && (signedByAll || detail.amendments.length > 0) ? <ContractAmendmentsCard contract={contract} amendments={detail.amendments} products={detail.products} closed={contract.status === "cancelado"} indices={indexOptions} /> : null}
+            {sections.amendmentsView && contract.saleMode !== "venda_simples" && (signedByAll || prior || detail.amendments.length > 0) ? <ContractAmendmentsCard contract={contract} amendments={detail.amendments} products={detail.products} closed={contract.status === "cancelado"} indices={indexOptions} /> : null}
             {caps.billings.view ? (
               <ContractBillingCard
                 contractId={contract.id}
                 clientName={client.tradeName}
                 billings={billings}
-                requiredBillingId={detail.requiredBillingId}
+                // Contrato anterior ao INTEROS já chegou liberado: nenhum pagamento o libera.
+                requiredBillingId={prior ? undefined : detail.requiredBillingId}
                 canGenerate={signedByAll && !hasBillings && contract.status !== "cancelado"}
-                waitingSignature={!signedByAll}
+                waitingSignature={!signedByAll && !prior}
                 pendingRecurring={detail.pendingRecurring}
                 hideValues={hidden}
               />
@@ -278,7 +286,7 @@ export default async function ContractPage({ params }: { params: Params }) {
                   </ScreenLink>
                 </CardContent>
               </Card>
-            ) : (
+            ) : prior ? null : (
               <ReleaseCard
                 contractId={contract.id}
                 number={contract.number}
@@ -288,7 +296,7 @@ export default async function ContractPage({ params }: { params: Params }) {
                 closed={closed}
               />
             )}
-            {sections.signatureView ? (
+            {sections.signatureView && !prior ? (
               <SignatureCard contract={contract} sentAt={detail.sentAt} reminders={detail.reminders} editable={detail.editable} clientName={client.tradeName} clientId={client.id} signerOptions={signerOptions} signerWarnings={signersWarnings} canCreateContact={canCreateContact} integrations={getIntegrationFlags()} documentInfo={documentInfo} readiness={readiness} canEditTemplates={can(user, "financeiro.assinaturas.modelos.editar")}
                 canEditBilling={sections.edit && !closed}
                 canEditSignatureSettings={can(user, "financeiro.assinaturas.configuracao.editar")}
@@ -309,9 +317,7 @@ export default async function ContractPage({ params }: { params: Params }) {
             {sections.documentsView ? <DocumentsCard contractId={contract.id} documents={detail.documents} users={users} /> : null}
             {sections.cancel && !closed ? <CancelContractCard contractId={contract.id} number={contract.number} openBillings={billings.filter((b) => b.status === "aberta" || b.status === "vencida").length} /> : null}
             {contract.startDate ? (
-              <p className="px-1 text-xs text-muted">
-                Vigência {formatDate(contract.startDate)} a {formatDate(contract.endDate)}
-              </p>
+              <p className="px-1 text-xs text-muted">Vigência {validityLabel(contract.startDate, contract.endDate)}</p>
             ) : null}
           </div>
         </div>

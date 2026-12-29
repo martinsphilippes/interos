@@ -702,6 +702,26 @@ describe("ligar da conversa e equipe na Central", () => {
     expect(detail?.call?.numbers[0]).toEqual({ label: "WhatsApp desta conversa", number: PHONE_E.slice(2) });
   });
 
+  it("o boleto que saiu para o número dias antes aparece na conversa; o antigo e o do outro WhatsApp, não", async () => {
+    const local = `8${String(Date.now()).slice(-7)}`;
+    const sentTo = `55899${local}`;
+    const message = (name: string, daysAgo: number, patch: Partial<Communication> = {}) =>
+      docdb.sql()`insert into interos.communications (id, data) values (${`${RUN}_${name}`}, ${docdb.sql().json({ organizationId: "intercert", channel: "whatsapp", direction: "saida", status: "entregue", provider: "meta", entityType: "billing", entityId: `${RUN}_cobranca`, address: sentTo, body: name, createdAt: new Date(Date.now() - daysAgo * 86_400_000).toISOString(), updatedAt: new Date().toISOString(), ...patch } as never)})`;
+    try {
+      await message("boleto", 2);
+      await message("antigo", 10);
+      await message("pelo_computador", 1, { provider: "manual", status: "manual" });
+      await message("de_outro", 1, { address: "5589900000000" });
+      // A Meta entrega alguns celulares sem o 9 da frente.
+      const r = await receiveInboundMessage({ channel: "whatsapp", from: `5589${local}`, body: "Já paguei", externalId: `${RUN}_e2`, displayName: "Cliente Boleto" });
+      conversationIds.add(r.conversationId!);
+      const detail = await getConversationDetail(await currentUserFor((await getById<User>(COLLECTIONS.users, GER.id))!), r.conversationId!);
+      expect(detail!.thread.flatMap((t) => (t.kind === "message" ? [t.body] : []))).toEqual(["boleto", "Já paguei"]);
+    } finally {
+      await docdb.sql()`delete from interos.communications where data->>'entityId' = ${`${RUN}_cobranca`}`;
+    }
+  });
+
   it("equipe: o gerente vê quem atende o quê, passa para outra pessoa, devolve para a fila e libera a atendente", async () => {
     const ger = await currentUserFor((await getById<User>(COLLECTIONS.users, GER.id))!);
     const team = await getTeamNow(ger, "comunicacao.central");
