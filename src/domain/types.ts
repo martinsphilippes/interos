@@ -1410,8 +1410,8 @@ export interface BillingBoletoSend {
   linkId?: string;
   openedAt?: string;
   /**
-   * Pelo aparelho, enquanto ninguém diz se enviou: o texto da empresa com que a conversa foi separada (sem ele, o
-   * padrão). O registro do envio guarda o que o cliente recebeu, mesmo que alguém edite a mensagem no meio.
+   * Pelo aparelho, enquanto ninguém diz se enviou: o texto com que a conversa foi separada, já com as palavras sorteadas
+   * para ela (sem ele, o padrão). O registro do envio guarda o que o cliente recebeu, mesmo que alguém edite no meio.
    */
   text?: string;
   error?: string;

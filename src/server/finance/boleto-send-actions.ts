@@ -21,8 +21,8 @@ import {
   type DeviceStepResult,
   type QueueResult,
 } from "./boleto-send";
-import { saveBoletoText } from "./boleto-message";
-import { billingIdSchema, boletoQueuePausedSchema, boletoTestSchema, boletoTextSchema, deviceSendStepSchema, queueBoletoSendsSchema, returnBoletoSendsSchema, zodMessage } from "./schemas";
+import { saveBoletoText, saveBoletoVariation } from "./boleto-message";
+import { billingIdSchema, boletoQueuePausedSchema, boletoTestSchema, boletoTextSchema, boletoVariationSchema, deviceSendStepSchema, queueBoletoSendsSchema, returnBoletoSendsSchema, zodMessage } from "./schemas";
 
 /** Tempo para começar envios depois da resposta da tela (a página tem 5 minutos); o que sobra sai no agendador. */
 const AFTER_RESPONSE_MS = 200_000;
@@ -132,6 +132,19 @@ export async function saveBoletoTextAction(input: unknown): Promise<ActionResult
     return { ok: true, data: undefined };
   } catch (error) {
     return fail(error, "Não foi possível salvar a mensagem");
+  }
+}
+
+/** «Variar as palavras» da via do aparelho: vale para todos que enviam, da próxima conversa em diante. */
+export async function setBoletoVariationAction(input: unknown): Promise<ActionResult> {
+  try {
+    const user = await requirePermission("financeiro.cobrancas.boleto.mensagem.editar");
+    const { vary } = boletoVariationSchema.parse(input);
+    await saveBoletoVariation(vary, actorOf(user));
+    refreshPage();
+    return { ok: true, data: undefined };
+  } catch (error) {
+    return fail(error, "Não foi possível mudar a variação das palavras");
   }
 }
 

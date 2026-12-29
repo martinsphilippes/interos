@@ -2,7 +2,10 @@
 
 /** Peças que as duas vias da tela «Enviar boletos» usam. */
 import * as React from "react";
+import type { BoletoMessages } from "@/server/finance/boleto-send";
 import type { DeviceSendLinks } from "@/domain/boleto-send";
+import { boletoText } from "@/domain/boleto-text";
+import { boletoTextFor, boletoVariationCount } from "@/domain/boleto-variation";
 import { mobileDigits } from "@/domain/phone";
 import { isIosSafari } from "@/lib/ios";
 import { cn } from "@/lib/utils";
@@ -42,16 +45,34 @@ export function MessageBubble({ children }: { children: string }) {
   return <p className="whitespace-pre-wrap break-words rounded-lg border border-border bg-surface-muted px-3.5 py-3 text-sm">{parts}</p>;
 }
 
+/** A mensagem do aparelho com dados inventados. Quando ela varia, `another` mostra uma diferente da que está na tela. */
+export function useMessageExample({ text, vary, sample }: BoletoMessages["device"]): { example: string; another?: () => void } {
+  const [now] = React.useState(() => new Date());
+  const [n, setN] = React.useState(0);
+  const exampleOf = (i: number) => boletoText(boletoTextFor({ text, vary }, sample, `exemplo ${i}`, now), sample);
+  const example = exampleOf(n);
+  if (!vary || boletoVariationCount(text) === 0) return { example };
+  const another = () => {
+    let next = n + 1;
+    while (next < n + 50 && exampleOf(next) === example) next += 1;
+    setN(next);
+  };
+  return { example, another };
+}
+
 /** A mensagem com dados inventados e, quando a via já funciona, o teste no próprio celular. */
 export function SampleDialog({
   title,
   text,
+  onAnother,
   note,
   test,
   onClose,
 }: {
   title: string;
   text: string;
+  /** «Ver outro exemplo», quando a mensagem muda de um cliente para outro. */
+  onAnother?: () => void;
   note?: string;
   /** Sem isto, só mostra a mensagem. */
   test?: { label: string; pending?: boolean; onTest: (phone: string) => void };
@@ -84,6 +105,11 @@ export function SampleDialog({
             {note ? <p className="text-xs text-muted">{note}</p> : null}
           </DialogBody>
           <DialogFooter>
+            {onAnother ? (
+              <Button variant="ghost" onClick={onAnother} className="h-11 sm:mr-auto md:h-9">
+                Ver outro exemplo
+              </Button>
+            ) : null}
             <Button variant="outline" onClick={onClose} className="h-11 md:h-9">
               Fechar
             </Button>

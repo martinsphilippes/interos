@@ -200,6 +200,15 @@ const LONGEST: BoletoTextValues = {
   beneficiario: "EMPRESA QUE RECEBE COM NOME COMPRIDO LTDA, CNPJ 11.222.333/0001-81",
 };
 
+/**
+ * Quanto o endereço da conversa ainda pode crescer com estes dados. Os links contam pelo tamanho dos de verdade: na
+ * prévia, eles aparecem mascarados.
+ */
+export function addressRoom(text: string, values: BoletoTextValues): number {
+  const real = { ...values, linkBoleto: values.linkBoleto && LONGEST.linkBoleto, linkPortal: values.linkPortal && LONGEST.linkPortal };
+  return APP_ADDRESS_LIMIT - deviceSendLinks("5588999999999", boletoText(text, real)).app.length;
+}
+
 /** O que impede de salvar o texto, escrito para quem edita; null = pode. */
 export function boletoTextProblem(input: string): string | null {
   const text = normalizeBoletoText(input);
@@ -208,7 +217,7 @@ export function boletoTextProblem(input: string): string | null {
   if (unknown !== undefined) return `{${unknown}} não é um dado do boleto. Apague e toque no botão do dado que você quer.`;
   if (/[{}]/.test(text.replace(/\{\w+\}/g, ""))) return "Sobrou uma chave { ou } no texto. Apague e toque no botão do dado de novo.";
   if (!WAYS_TO_PAY.some((field) => hasField(text, field))) return "Falta como pagar: ponha o código do boleto, o Pix, o link do PDF ou o link do portal.";
-  const over = deviceSendLinks("5588999999999", boletoText(text, LONGEST)).app.length - APP_ADDRESS_LIMIT;
+  const over = -addressRoom(text, LONGEST);
   if (over > 0) return `Ficou grande demais para abrir no WhatsApp do computador: tire umas ${Math.ceil(over / 13) * 10} letras.`;
   return null;
 }
