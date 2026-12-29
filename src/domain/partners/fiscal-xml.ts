@@ -7,6 +7,7 @@
  */
 import { SaxesParser } from "saxes";
 import { isDayKey } from "./bank-calendar";
+import { clip } from "../../lib/text";
 import { isValidCnpjAny, isValidCpf } from "../documents";
 
 export const XML_KINDS = ["nfe", "nfce", "nfse", "cte", "nf3e", "nfcom", "nfag", "nfgas", "inutilizacao"] as const;
@@ -270,11 +271,14 @@ function monthOfText(raw: string | undefined): string | undefined {
   return m ? `${m[1] || m[3]}-${m[2]}` : undefined;
 }
 
+/** Numa linha só e sem o que o banco recusa. */
+const clean = (raw: string | undefined, max = 300): string => clip((raw ?? "").replace(/\s+/g, " ").trim(), max);
+
 const cleanDoc = (raw: string | undefined): string | undefined => {
   const doc = (raw ?? "").toUpperCase().replace(/[^0-9A-Z]/g, "");
   return (doc.length === 14 || doc.length === 11) && !/^0+$/.test(doc) ? doc : undefined;
 };
-const cleanName = (raw: string | undefined): string | undefined => raw?.replace(/\s+/g, " ").trim().slice(0, 150) || undefined;
+const cleanName = (raw: string | undefined): string | undefined => clean(raw, 150) || undefined;
 
 const party = (node: XmlNode | undefined): XmlParty | undefined => {
   if (!node) return undefined;
@@ -469,8 +473,6 @@ function readDfe(node: XmlNode): XmlDoc | XmlRefusal | null {
     ...(digest && authorizedDigest && digest !== authorizedDigest ? { mismatch: true as const } : {}),
   };
 }
-
-const clean = (raw: string | undefined, max = 300): string => (raw ?? "").replace(/\s+/g, " ").trim().slice(0, max);
 
 // ---------------------------------------------------------------------------
 // Eventos e inutilização
@@ -884,7 +886,7 @@ export function readXmlDetails(raw: string): XmlDetails {
     { label: "Percurso", text: route.join(" → ") },
     { label: "Observações", text: value(find(inf, "infCpl")) ?? value(at(inf, "compl", "xObs")) ?? value(find(inf, "xInfComp")) ?? value(find(root, "OutrasInformacoes")) },
   ];
-  return { items, itemCount: products.length, texts: texts.flatMap(({ label, text }) => (text ? [{ label, text: text.replace(/[^\S\n]+/g, " ").slice(0, 4000) }] : [])) };
+  return { items, itemCount: products.length, texts: texts.flatMap(({ label, text }) => (text ? [{ label, text: clip(text.replace(/[^\S\n]+/g, " "), 4000) }] : [])) };
 }
 
 const pick = <T extends Record<string, string | undefined>>(fields: T): { [K in keyof T]?: string } => Object.fromEntries(Object.entries(fields).filter(([, v]) => v)) as { [K in keyof T]?: string };
