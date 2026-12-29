@@ -318,6 +318,11 @@ export async function createTask(input: unknown): Promise<ActionResult<{ id: str
     cobrança não tem (Pix, links, nome do contato) sai com o rótulo, sem deixar sobra. Não salva texto com dado que não
     existe, sem nenhuma forma de pagar ou grande demais para o endereço do Windows. A conversa separada guarda o texto com que
     foi montada (`boletoSend.text`), então o registro é do que o cliente recebeu, mesmo que alguém edite no meio.
+  - *«Variar as palavras»* (mesma chave; `value.vary` da mesma configuração, desligada de fábrica): cada cobrança recebe o
+    texto da empresa com alguns trechos trocados por outros de mesmo sentido. A lista das trocas é fixa e fica em
+    `src/domain/boleto-variation.ts`, sem IA: para ensinar uma frase nova, acrescente um grupo lá e leia as combinações no
+    contexto. A troca é feita no texto ainda com as `{chaves}`, então dado de cliente nunca muda; o sorteio sai do id da
+    cobrança (só a saudação acompanha a hora) e nunca passa do tamanho do endereço do Windows.
   - Os modelos da Meta (`boleto_pdf_botao_vN`, com o botão que copia o código, e `boleto_pdf_codigo_vN`, com o código no
     texto) são criados pela tela; recusado, sai uma versão nova, porque a Meta não deixa reaproveitar o nome.
 - **Baixa (D21)**: `registerPayment` é o caminho ÚNICO e é transacional (status conferido dentro da transação:

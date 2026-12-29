@@ -13,7 +13,7 @@ import { FormField } from "@/components/ui/form-field";
 import { ScrollRow } from "@/components/ui/scroll-row";
 import { Textarea } from "@/components/ui/textarea";
 import { callAction } from "@/components/portal-contador/use-run";
-import { MessageBubble } from "./boleto-send-parts";
+import { MessageBubble, useMessageExample } from "./boleto-send-parts";
 import { useFinanceAction } from "./use-finance-action";
 
 const FIELDS = Object.entries(BOLETO_TEXT_FIELDS) as [BoletoTextField, string][];
@@ -23,6 +23,12 @@ export function BoletoMessageDialog({ message, onClose }: { message: BoletoMessa
   const id = React.useId();
   const { pending, run } = useFinanceAction();
   const [text, setText] = React.useState(message.text);
+  /** A prévia mostra o texto como foi escrito ou um exemplo com as palavras trocadas. */
+  const [varied, setVaried] = React.useState(false);
+  const write = (next: string) => {
+    setText(next);
+    setVaried(false);
+  };
   /** O que estava escrito antes de «Voltar ao texto padrão». */
   const [replaced, setReplaced] = React.useState<string | null>(null);
   const [leaving, setLeaving] = React.useState(false);
@@ -32,6 +38,7 @@ export function BoletoMessageDialog({ message, onClose }: { message: BoletoMessa
   const problem = boletoTextProblem(text) ?? undefined;
   const changed = normalizeBoletoText(text) !== message.text;
   const isDefault = normalizeBoletoText(text) === DEFAULT_BOLETO_TEXT;
+  const { example, another } = useMessageExample({ ...message, text: normalizeBoletoText(text) });
 
   /**
    * Põe o dado onde está o cursor, com espaço quando ele encosta numa palavra. Quem ainda não tocou no texto recebe o
@@ -45,7 +52,7 @@ export function BoletoMessageDialog({ message, onClose }: { message: BoletoMessa
     const before = /[\p{L}\d.,:;!?})]$/u.test(el.value.slice(0, el.selectionStart)) ? " " : "";
     const after = /^[\p{L}\d{(]/u.test(el.value.slice(el.selectionEnd)) ? " " : "";
     el.setRangeText(`${before}{${key}}${after}`, el.selectionStart, el.selectionEnd, "end");
-    setText(el.value);
+    write(el.value);
     if (untouched) el.focus();
   };
 
@@ -91,7 +98,7 @@ export function BoletoMessageDialog({ message, onClose }: { message: BoletoMessa
                   ref={field}
                   id={id}
                   value={text}
-                  onChange={(e) => setText(e.target.value)}
+                  onChange={(e) => write(e.target.value)}
                   onFocus={() => (hasCursor.current = true)}
                   invalid={Boolean(problem)}
                   className="min-h-72 flex-1 resize-none field-sizing-content text-base md:text-sm pointer-coarse:text-base"
@@ -101,7 +108,12 @@ export function BoletoMessageDialog({ message, onClose }: { message: BoletoMessa
                 <p className="text-[13px] font-medium leading-none">
                   Como o cliente recebe <span className="font-normal text-muted">(dados inventados)</span>
                 </p>
-                <MessageBubble>{boletoText(normalizeBoletoText(text), message.sample)}</MessageBubble>
+                {another ? (
+                  <Button variant="outline" size="sm" className="h-11 self-start md:h-8" onClick={() => (varied ? another() : setVaried(true))}>
+                    {varied ? "Ver outro exemplo" : "Ver com as palavras trocadas"}
+                  </Button>
+                ) : null}
+                <MessageBubble>{varied ? example : boletoText(normalizeBoletoText(text), message.sample)}</MessageBubble>
                 {boletoTextNotes(text).map((note) => (
                   <p key={note} className="text-xs text-warning-fg">
                     {note}
@@ -116,7 +128,7 @@ export function BoletoMessageDialog({ message, onClose }: { message: BoletoMessa
                 variant="ghost"
                 className="h-11 sm:mr-auto md:h-9"
                 onClick={() => {
-                  setText(isDefault && replaced !== null ? replaced : DEFAULT_BOLETO_TEXT);
+                  write(isDefault && replaced !== null ? replaced : DEFAULT_BOLETO_TEXT);
                   setReplaced(isDefault ? null : text);
                 }}
               >

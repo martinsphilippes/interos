@@ -46,8 +46,9 @@ const { sendBillingMessage } = await import("@/server/finance/service");
 const { SYSTEM_ACTOR } = await import("@/server/finance/billing");
 const { BOLETO_TEMPLATE_KINDS, boletoTemplateBody } = await import("@/domain/boleto-send");
 const { DEFAULT_BOLETO_TEXT } = await import("@/domain/boleto-text");
+const { varyBoletoText } = await import("@/domain/boleto-variation");
 const { PORTAL_BOLETO_URL_MASK, PORTAL_URL_MASK } = await import("@/domain/portal");
-const { saveBoletoText } = await import("@/server/finance/boleto-message");
+const { saveBoletoText, saveBoletoVariation } = await import("@/server/finance/boleto-message");
 const {
   boletoMessages,
   createBoletoTemplates,
@@ -530,6 +531,54 @@ describe("a mensagem que a empresa escreveu", () => {
     expect((await getById<Settings>(COLLECTIONS.settings, MESSAGE_DOC))?.value.text).toBeNull();
     expect((await boletoMessages())?.device.text).toBe(DEFAULT_BOLETO_TEXT);
     expect(await changes()).toEqual(expect.arrayContaining(["Bia Teste mudou a mensagem dos boletos", "Bia Teste voltou a mensagem dos boletos ao texto padrão"]));
+  });
+
+  it("«Variar as palavras»: cada conversa sai com o texto da sua cobrança, e o registro guarda o que foi; desligada, vai igual para todos", async () => {
+    const [a, b, c] = await boletos(3);
+    const text = "Olá, {contato}!\n\nEstamos enviando o boleto da {parcela}, com vencimento em {vencimento}.\n\nPDF: {linkBoleto}\n\n{linhaDigitavel}\n\nPortal: {linkPortal}\n\nAgradecemos pela confiança.\n\nAtenciosamente,\nEquipe";
+    await saveBoletoText(text, BIA_REF);
+    await saveBoletoVariation(true, BIA_REF);
+    const varied = (x: Case) => varyBoletoText(text, { seed: x.id, hello: "Boa tarde", room: Infinity });
+    const { ready } = await stepDeviceSends(ANA, { prepare: ids([a, b]) });
+    expect(await Promise.all([a, b].map(async (x) => (await sendOf(x))?.text))).toEqual([a, b].map(varied));
+    const [sentA, sentB] = ready.map(textOf);
+    for (const [message, x] of [[sentA, a], [sentB, b]] as const) {
+      // A despedida sorteada é a que está escrita na conversa.
+      expect(message.split("\n").slice(-4)).toEqual(varied(x).split("\n").slice(-4));
+      expect(message).toContain((await load(x.id)).boleto!.linhaDigitavel);
+    }
+
+    // Desligada no meio: as que já estavam abertas são registradas como foram, e a próxima vai com o texto da empresa.
+    await saveBoletoVariation(false, BIA_REF);
+    await stepDeviceSends(ANA, { sent: ids([a, b]) });
+    const [[recordA], [recordB]] = await Promise.all([a, b].map(messagesTo));
+    const masked = (message: string) => message.replace(/https:\/\/\S+\/boleto\/\d+/, PORTAL_BOLETO_URL_MASK).replace(/https:\/\/\S+/, PORTAL_URL_MASK);
+    expect([recordA.body, recordB.body]).toEqual([masked(sentA), masked(sentB)]);
+    expect((await sendOf(a))?.text).toBeUndefined();
+    const { ready: plain } = await stepDeviceSends(ANA, { prepare: [c.id] });
+    expect((await sendOf(c))?.text).toBe(text);
+    expect(textOf(plain[0])).toMatch(/^Olá, Dono!\n\nEstamos enviando o boleto da mensalidade de fevereiro\/2031, com vencimento em [\s\S]+\nAtenciosamente,\nEquipe$/);
+  });
+
+  it("a chave da variação e o texto não se apagam, nem salvos ao mesmo tempo, e cada mudança fica no histórico", async () => {
+    const times = async () => {
+      const titles = await changes();
+      return ["ligou", "desligou"].map((what) => titles.filter((title) => title === `Bia Teste ${what} a variação das palavras na mensagem dos boletos`).length);
+    };
+    const [on, off] = await times();
+    expect((await boletoMessages())?.device).toMatchObject({ text: DEFAULT_BOLETO_TEXT, vary: false });
+    await Promise.all([saveBoletoVariation(true, BIA_REF), saveBoletoText("Segue: {pix}", ANA)]);
+    expect((await boletoMessages())?.device).toMatchObject({ text: "Segue: {pix}", vary: true, changed: { byName: "Ana Teste" } });
+    // Mexer na chave não conta como mudar o texto.
+    await saveBoletoVariation(false, BIA_REF);
+    await saveBoletoVariation(false, BIA_REF);
+    expect((await boletoMessages())?.device).toMatchObject({ text: "Segue: {pix}", vary: false, changed: { byName: "Ana Teste" } });
+    expect(await times()).toEqual([on + 1, off + 1]);
+    // Só a chave, sem texto da empresa: ninguém editou a mensagem.
+    await sql()`delete from interos.settings where id = ${MESSAGE_DOC}`;
+    await saveBoletoVariation(true, BIA_REF);
+    expect((await boletoMessages())?.device).toMatchObject({ text: DEFAULT_BOLETO_TEXT, vary: true });
+    expect((await boletoMessages())?.device.changed).toBeUndefined();
   });
 
   it("texto sem como pagar ou com dado que não existe não é salvo", async () => {
