@@ -30,7 +30,7 @@ import { GET as NOTE } from "@/app/api/portal-contador/xml/[nota]/route";
 import { GET as EXPORT } from "@/app/api/portal-contador/xml/exportar/[id]/route";
 import { GET as SHEET } from "@/app/api/portal-contador/xml/planilha/route";
 import { COLLECTIONS, type ActionResult } from "@/domain/types";
-import { xmlNoteId, type XmlNote } from "@/domain/partners/office-xml";
+import { xmlNoteId, type XmlBox, type XmlNote } from "@/domain/partners/office-xml";
 import type { PartnerOffice, PartnerRole } from "@/domain/partners/types";
 import { packXmls, type XmlImport } from "@/domain/partners/xml-import";
 import { readZip } from "@/lib/zip-read";
@@ -219,9 +219,15 @@ describe("as telas", () => {
     signIn(w, "ana");
     await importAll(w, [1, 2, 3, 4].map((n) => nfeXml(sale(n))));
     await update<PartnerOffice>(COLLECTIONS.partnerOffices, w.id, { xmlNotes: 5 });
-    expect(textOf(await screen())).toContain("O limite de notas guardadas está acabando: 4 de 5.");
+    expect(textOf(await screen())).toContain("O espaço para guardar notas está acabando: 4 de 5 notas.");
     await update<PartnerOffice>(COLLECTIONS.partnerOffices, w.id, { xmlNotes: 4 });
-    expect(textOf(await screen({ visao: "chaves" }))).toContain("O limite de notas guardadas acabou: 4 de 4.");
+    expect(textOf(await screen({ visao: "chaves" }))).toContain("O espaço para guardar notas acabou: 4 de 4 notas.");
+    // Poucas notas muito grandes acabam com o espaço antes da quantidade.
+    await update<PartnerOffice>(COLLECTIONS.partnerOffices, w.id, { xmlNotes: 1000 });
+    expect(textOf(await screen())).not.toContain("O espaço para guardar notas");
+    await update<XmlBox>(COLLECTIONS.partnerXmlBoxes, w.id, { bytes: 5 * 1024 * 1024 });
+    expect(textOf(await screen())).toContain("O espaço para guardar notas está acabando: 5 MB de 5,9 MB.");
+    expect(textOf(await screen({ visao: "historico" }))).toContain("4 de 1.000 notas guardadas (5 MB de 5,9 MB).");
 
     for (const id of [w.padaria, w.oficina, w.clinica]) await remove(COLLECTIONS.partnerOfficeClients, id);
     expect(textOf(await screen())).toContain("Comece pelos clientes");
@@ -267,7 +273,7 @@ describe("importar pela tela", () => {
     await ok(actions.finishXmlImportAction({ officeId: w.id, code: "importacao-9", skipped: 0, refused: 0, problems: [] }));
     const late = await send(w, [nfeXml(sale(2))], { code: "importacao-9", batch: 1 });
     expect([late.status, (await late.json()).error]).toEqual([400, expect.stringContaining("encerrada")]);
-    expect((await home(w)).usage).toEqual({ notes: 1, limit: 100_000 });
+    expect((await home(w)).usage).toMatchObject({ notes: 1, limit: 100_000, maxBytes: 100_000 * 6 * 1024 });
   });
 
   it("quando outra pessoa está importando, pede para repetir", async () => {

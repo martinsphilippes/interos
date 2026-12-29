@@ -5,7 +5,7 @@ import type { PartnerContext } from "../auth/partner-session";
 import { syncOfficeAsks } from "../partners/client-app-asks";
 import { syncOfficeFinance } from "../partners/finance";
 import { syncOfficeTasks } from "../partners/tasks";
-import { relinkXmls } from "../partners/xml";
+import { relinkXmls, untilFree } from "../partners/xml";
 
 /**
  * O cadastro decide quem entra em cada rotina do TaskInter, em cada pedido que se repete do AppInter e o que se repete no
@@ -18,11 +18,11 @@ export function syncAfter(ctx: PartnerContext, clientIds?: string[]): void {
   if (ctx.submodules.has("financeiro-escritorio")) run("lançamentos do financeiro", () => syncOfficeFinance(officeId, new Date(), clientIds));
 }
 
-/** As notas do XMLInter que esperavam por estes clientes passam a ser deles. Se falhar, seguem em "Sem cliente", onde se repete. */
+/** As notas do XMLInter que esperavam por estes clientes passam a ser deles. Se falhar, a varredura diária refaz. */
 export function relinkAfter(ctx: PartnerContext, documents: readonly string[]): void {
   if (!documents.length || !ctx.submodules.has("xml")) return;
   run("notas do XMLInter", async () => {
-    while (!(await relinkXmls(ctx.office.id, documents)).done);
+    while (!(await untilFree(() => relinkXmls(ctx.office.id, documents))).done);
   });
 }
 

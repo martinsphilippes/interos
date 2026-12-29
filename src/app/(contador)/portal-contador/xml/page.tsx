@@ -4,6 +4,7 @@ import { canPortal, requirePortalScreen } from "@/server/auth/partner-session";
 import { scopeOf } from "@/server/accountant-portal/scope";
 import { getXmlHome } from "@/server/accountant-portal/xml";
 import { finishXmlImportAction, undoXmlImportAction } from "@/server/accountant-portal/xml-actions";
+import { formatBytes } from "@/domain/stored-files";
 import { formatNumber } from "@/lib/format";
 import { PageContainer } from "@/components/layout/page-container";
 import { PageHeader } from "@/components/ui/page-header";
@@ -38,7 +39,9 @@ export default async function PortalContadorXml({ searchParams }: { searchParams
   const home = await getXmlHome(scope, ctx.office);
   const view = oneOf(sp.visao, XML_VIEWS) ?? "clientes";
   const counts: Partial<Record<XmlView, number>> = { numeros: home.gaps.reduce((sum, g) => sum + g.n, 0), "sem-cliente": home.orphans };
-  const { notes, limit } = home.usage;
+  const { notes, limit, bytes, maxBytes } = home.usage;
+  // Poucas notas muito grandes acabam com o espaço antes da quantidade.
+  const [used, what] = bytes / maxBytes > notes / limit ? [bytes / maxBytes, `${formatBytes(bytes)} de ${formatBytes(maxBytes)}`] : [notes / limit, `${formatNumber(notes)} de ${formatNumber(limit)} notas`];
   return (
     <PageContainer>
       <PageHeader
@@ -47,11 +50,11 @@ export default async function PortalContadorXml({ searchParams }: { searchParams
         actions={canPortal(ctx, "contador.xml.importar") ? <XmlImportButton officeId={ctx.office.id} finish={finishXmlImportAction} undo={canPortal(ctx, "contador.xml.excluir") ? undoXmlImportAction : undefined} /> : null}
       />
       <ViewNav className="mb-4" label="Notas em XML" views={XML_VIEWS.map((v) => ({ key: v, label: VIEW_LABELS[v], active: view === v, count: counts[v], href: xmlHref(v) }))} />
-      {notes >= limit * NEARLY_FULL ? (
+      {used >= NEARLY_FULL ? (
         <p className="mb-4 flex gap-2 rounded-lg border border-warning/40 bg-warning-soft px-3 py-2 text-sm text-warning-fg">
           <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden />
           <span>
-            {notes >= limit ? "O limite de notas guardadas acabou" : "O limite de notas guardadas está acabando"}: {formatNumber(notes)} de {formatNumber(limit)}. Peça mais espaço à Intercert.
+            {used >= 1 ? "O espaço para guardar notas acabou" : "O espaço para guardar notas está acabando"}: {what}. Peça mais à Intercert.
           </span>
         </p>
       ) : null}

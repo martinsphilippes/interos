@@ -21,6 +21,8 @@ export const XML_BATCH_OPEN_BYTES = 16 * MB;
 export const XML_NOTES_DEFAULT = 100_000;
 export const XML_NOTES_MIN = 1_000;
 export const XML_NOTES_MAX = 5_000_000;
+/** Conteúdo comprimido por nota do limite: perto do dobro da média (3,7 KB), que inclui produtos e eventos. */
+export const XML_NOTE_BYTES = 6 * 1024;
 /** Conteúdo comprimido somado de todos os escritórios: ele fica no banco, que é de todos. */
 export const XML_TOTAL_BYTES = 1024 * MB;
 
@@ -104,8 +106,8 @@ export interface XmlMove extends BaseEntity {
 /** Id = `<escritório>__<id criado no navegador>`: repetir o envio não duplica. */
 export interface XmlImport extends XmlMove {
   type: "importacao";
-  /** Fica em "andamento" a que o navegador não encerrou (a aba foi fechada): o que entrou vale. */
-  status: "andamento" | "concluida" | "desfazendo" | "desfeita";
+  /** interrompida: a aba foi fechada no meio, e a varredura diária a encerrou. O que entrou vale. */
+  status: "andamento" | "concluida" | "interrompida" | "desfazendo" | "desfeita";
   /** Arquivos XML recebidos. */
   files: number;
   tally: XmlTally;

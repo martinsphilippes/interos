@@ -3,11 +3,12 @@
  * cliente cadastrado depois, a conferência e a exportação, com o .zip aberto e comparado byte a byte. O que o banco guarda
  * é sempre comparado com o mesmo caminho feito na memória (scripts/seed/xml-book.ts), a partir do zero.
  */
+import { randomBytes } from "node:crypto";
 import { deflateRawSync } from "node:zlib";
 import ExcelJS from "exceljs";
-import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { create, getById, list } from "@/server/db";
-import { closeDocdb, docdb } from "@/server/docdb";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { create, getById, list, update } from "@/server/db";
+import { Query, closeDocdb, docdb } from "@/server/docdb";
 import { COLLECTIONS, type DomainEvent } from "@/domain/types";
 import { officeClientId, type OfficeClient } from "@/domain/partners/office-clients";
 import { monthSituation, xmlMonthId, xmlNoteId, type XmlBox, type XmlFile, type XmlMonth, type XmlNote } from "@/domain/partners/office-xml";
@@ -15,10 +16,17 @@ import type { XmlExport } from "@/domain/partners/xml-export";
 import { XML_BATCH_FILES, XML_MAX_BYTES, XML_TOTAL_BYTES, type PackedXml, type XmlImport } from "@/domain/partners/xml-import";
 import type { XmlSeries } from "@/domain/partners/xml-series";
 import { inflate, readZip } from "@/lib/zip-read";
-import { XmlBusyError, excuseNumbers, finishExport, finishImport, markAsked, relinkXmls, removeOrphans, removeXmls, restoreNumbers, setNoMovement, startExport, storeXmls, undoImport, xmlMoveId, xmlUsage, type XmlExportRequest } from "@/server/partners/xml";
+import { XmlBusyError, excuseNumbers, finishExport, finishImport, markAsked, relinkXmls, removeOrphans, removeXmls, restoreNumbers, setNoMovement, startExport, storeXmls, sweepXml, undoImport, xmlMoveId, xmlUsage, type XmlExportRequest } from "@/server/partners/xml";
 import { exportResponse, readXmlContent } from "@/server/partners/xml-content";
 import { accessKey, cityServicesXml, eventXml, nationalServiceXml, nfeXml, voidXml, type SampleNote } from "../../scripts/seed/fiscal-samples";
 import { MemoryXmlBook } from "../../scripts/seed/xml-book";
+
+/** Limite de arquivos do .zip: o de verdade, ou o menor que um teste pedir. */
+const zip = vi.hoisted(() => ({ max: 0 }));
+vi.mock("@/server/files/zip", async (original) => {
+  const real = await original<typeof import("@/server/files/zip")>();
+  return { ...real, get ZIP_MAX_FILES() { return zip.max || real.ZIP_MAX_FILES; } };
+});
 
 const RUN = `xm${Date.now().toString(36)}`;
 const MARKET = { doc: "11222333000181", name: "Mercado São José" };
@@ -78,12 +86,37 @@ async function expectSame(book: MemoryXmlBook) {
   expect(files.map(({ id, noteId, data }) => ({ id, noteId, data })).sort((a, b) => a.id.localeCompare(b.id))).toEqual([...book.files.values()].sort((a, b) => a.id.localeCompare(b.id)));
   expect(await boxOf()).toMatchObject({ notes: notes.length, orphans: notes.filter((n) => n.orphan).length, bytes: files.reduce((sum, f) => sum + Buffer.from(f.data, "base64").length, 0) });
 }
+const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+/** Segura a próxima mudança no fim, com o escritório travado e antes de gravar, até `go`. */
+function holdNext() {
+  const real = docdb.runTransaction.bind(docdb);
+  let go!: () => void;
+  const released = new Promise<void>((resolve) => (go = resolve));
+  const ready = new Promise<void>((resolve) => {
+    vi.spyOn(docdb, "runTransaction").mockImplementationOnce((change) =>
+      real(async (tx) => {
+        const result = await change(tx);
+        resolve();
+        await released;
+        return result;
+      }),
+    );
+  });
+  return { ready, go };
+}
+/** O escritório está ocupado: a trava do banco não veio a tempo. */
+const lockTimeout = () => Object.assign(new Error("canceling statement due to lock timeout"), { code: "55P03" });
+const auditOf = async () => (await list<DomainEvent>(COLLECTIONS.events, { where: [["type", "==", "partner.xml_changed"], ["entityId", "==", officeId]] })).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
 const memory = (...parties: { doc: string }[]) => new MemoryXmlBook(officeId, parties.map((p) => ({ id: clientId(p), document: p.doc })));
 
 beforeEach(async () => {
   officeId = `${RUN}${(++offices).toString(36)}`;
   await addClient(MARKET);
   await addClient(CLINIC);
+});
+afterEach(() => {
+  vi.restoreAllMocks();
+  zip.max = 0;
 });
 afterAll(async () => {
   const sql = docdb.sql();
@@ -123,7 +156,7 @@ describe("importar", () => {
     await expect(send(code, [nfeXml(sale(9))], 2)).rejects.toThrow("já foi encerrada");
     await expect(send(code, [nfeXml(sale(9))], 2, bruno)).rejects.toThrow("já foi encerrada");
     expect(await notesOf()).toHaveLength(8);
-    const events = (await list<DomainEvent>(COLLECTIONS.events, { where: [["type", "==", "partner.xml_changed"], ["entityId", "==", officeId]] })) as (DomainEvent & { payload: Record<string, unknown> })[];
+    const events = await auditOf();
     expect(events).toHaveLength(1);
     expect(events[0].payload).toMatchObject({ action: "importar", files: 7, added: 7 });
     expect(JSON.stringify(events[0])).not.toMatch(/11222333|Mercado|nota-1/);
@@ -174,11 +207,38 @@ describe("importar", () => {
   });
 
   it("quem espera demais pela vez recebe uma explicação, e pode repetir", async () => {
-    vi.spyOn(docdb, "runTransaction").mockRejectedValueOnce(Object.assign(new Error("canceling statement due to lock timeout"), { code: "55P03" }));
+    vi.spyOn(docdb, "runTransaction").mockRejectedValueOnce(lockTimeout());
     const code = newCode();
     await expect(send(code, [nfeXml(sale(1))])).rejects.toThrow(XmlBusyError);
     await send(code, [nfeXml(sale(1))]);
     expect(await notesOf()).toHaveLength(1);
+  });
+
+  it("a fila de um escritório não segura as conexões dos outros", async () => {
+    const held = holdNext();
+    const code = newCode();
+    const sending = [send(code, [nfeXml(sale(1))])];
+    await held.ready;
+    for (let n = 1; n <= 8; n++) sending.push(send(code, [nfeXml(sale(n + 1))], n));
+    await wait(200);
+    const others = await Promise.race([boxOf().then(() => "livres"), wait(3_000).then(() => "presas")]);
+    held.go();
+    await Promise.all(sending);
+    expect(others).toBe("livres");
+    expect(await finish(code)).toMatchObject({ files: 9, tally: { added: 9 } });
+  });
+
+  it("poucas notas muito grandes também têm limite; o que não ocupa mais espaço continua entrando", async () => {
+    const [big, small] = [nfeXml(sale(1, { item: randomBytes(20_000).toString("base64") })), nfeXml(sale(2))];
+    const code = newCode();
+    // Duas notas são 12 KB.
+    await expect(send(code, [big], 0, ana, 2)).rejects.toThrow("chegaram ao limite de 12 KB. Fale com a Intercert");
+    expect([await notesOf(), await rowsOf(COLLECTIONS.partnerXmlFiles), await boxOf()]).toEqual([[], [], null]);
+    await send(code, [big], 0, ana, 10);
+    // O limite diminuiu: repetir a que já está não é recusado, mais uma é.
+    await send(code, [big], 1, ana, 2);
+    await expect(send(code, [small], 2, ana, 2)).rejects.toThrow("limite de 12 KB");
+    expect(await finish(code)).toMatchObject({ files: 2, tally: { added: 1, repeated: 1 } });
   });
 
   it("diz por que recusou cada arquivo, sem parar os outros", async () => {
@@ -204,7 +264,7 @@ describe("importar", () => {
     await expect(send(newCode(), [nfeXml(sale(1))])).rejects.toThrow("espaço do XMLInter acabou");
     expect(await xmlUsage({ id: full, xmlNotes: 5000 })).toMatchObject({ notes: 1, bytes: XML_TOTAL_BYTES + 1, limit: 5000 });
     expect((await xmlUsage({ id: `${RUN}novo` })).shared).toBeGreaterThan(1);
-    expect(await xmlUsage({ id: `${RUN}novo` })).toMatchObject({ notes: 0, bytes: 0, limit: 100_000 });
+    expect(await xmlUsage({ id: `${RUN}novo` })).toMatchObject({ notes: 0, bytes: 0, limit: 100_000, maxBytes: 100_000 * 6 * 1024 });
     await docdb.sql()`delete from interos.partner_xml_boxes where id = ${full}`;
   });
 });
@@ -231,6 +291,21 @@ describe("desfazer e excluir", () => {
     await undoImport(officeId, xmlMoveId(officeId, code), ana, clock);
     await expect(send(code, [nfeXml(sale(2))], 1)).rejects.toThrow("já foi encerrada");
     expect(await notesOf()).toHaveLength(0);
+  });
+
+  it("desfazer em várias vezes registra cada uma: quem para no meio também fica na auditoria", async () => {
+    const move = await importAll(Array.from({ length: 310 }, (_, i) => nfeXml(sale(i + 1))));
+    // O tempo da primeira chamada acaba depois de um bloco.
+    let turns = 0;
+    const real = Date.now;
+    vi.spyOn(Date, "now").mockImplementation(() => real() + 60_000 * turns++);
+    expect(await undoImport(officeId, move.id, bruno, clock)).toEqual({ done: false, notes: 300 });
+    vi.restoreAllMocks();
+    expect(await getById<XmlImport>(COLLECTIONS.partnerXmlMoves, move.id)).toMatchObject({ status: "desfazendo", undone: { notes: 300 } });
+    expect(await undoImport(officeId, move.id, bruno, clock)).toEqual({ done: true, notes: 10 });
+    expect(await getById<XmlImport>(COLLECTIONS.partnerXmlMoves, move.id)).toMatchObject({ status: "desfeita", undone: { byName: "Bruno", notes: 310 } });
+    const undone = (await auditOf()).filter((e) => e.payload.action === "desfazer");
+    expect(undone.map((e) => [e.payload.notes, e.actorName])).toEqual([[300, "Bruno"], [10, "Bruno"]]);
   });
 
   it("exclui as notas escolhidas, só as do escritório", async () => {
@@ -277,6 +352,23 @@ describe("clientes", () => {
     expect(await relinkXmls(officeId, [BRANCH.doc], clock)).toEqual({ done: true, notes: 1 });
     expect((await cardOf(BRANCH)).totals).toEqual({ "entrada.nfe.autorizada": { n: 1, v: 10200 } });
     expect((await cardOf(MARKET)).totals).toMatchObject({ "entrada.nfe.autorizada": { n: 1, v: 10100 } });
+  });
+
+  it.each(["neste servidor", "em outro servidor"])("o cliente cadastrado durante uma importação leva também as notas que ela ainda ia gravar (%s)", async (where) => {
+    const held = holdNext();
+    const importing = importAll([nfeXml(sale(1, { issuer: CARRIER, recipient: undefined })), nfeXml(sale(2, { recipient: BRANCH }))]);
+    await held.ready;
+    // Quem importa já leu o cadastro antigo.
+    for (const party of [CARRIER, BRANCH]) await addClient(party);
+    if (where === "em outro servidor") vi.resetModules();
+    const server = await import("@/server/partners/xml");
+    const linking = server.relinkXmls(officeId, [CARRIER.doc, BRANCH.doc], clock);
+    await wait(200);
+    held.go();
+    await importing;
+    expect(await linking).toEqual({ done: true, notes: 2 });
+    expect((await cardOf(CARRIER)).totals).toEqual({ "saida.nfe.autorizada": { n: 1, v: 10100 } });
+    expect((await cardOf(BRANCH)).totals).toEqual({ "entrada.nfe.autorizada": { n: 1, v: 10200 } });
   });
 
   it("a compra que o cliente novo já tinha recusado se liga a ele sem somar", async () => {
@@ -439,6 +531,66 @@ describe("exportar", () => {
     expect((await open({ onlyNew: true })).notes).toBe(1);
   });
 
+  it("contar o que vai não segura quem importa, e o que chega enquanto isso fica para a próxima", async () => {
+    await importAll([nfeXml(sale(1))]);
+    const get = Query.prototype.get;
+    vi.spyOn(Query.prototype, "get").mockImplementationOnce(async function (this: Query) {
+      await importAll([nfeXml(sale(2))]);
+      return get.call(this);
+    });
+    const move = await open();
+    expect([move.notes, (await notesOf()).length]).toEqual([1, 2]);
+    expect((await sheetOf((await unzip((await download(move)).bytes)).get("Notas.xlsx")!)).length).toBe(1 + 2);
+    expect(monthSituation(await cardOf(MARKET))).toBe("mudou");
+    expect((await open({ onlyNew: true })).notes).toBe(1);
+  });
+
+  it("arquivos demais para um .zip são recusados antes de começar; a planilha não conta", async () => {
+    await importAll([1, 2, 3].map((n) => nfeXml(sale(n))));
+    // Três notas em duas pastas e a planilha.
+    zip.max = 6;
+    await expect(open()).rejects.toThrow("São 7 arquivos, e cada exportação leva até 6.");
+    zip.max = 3;
+    await expect(open({ layout: "unica" })).rejects.toThrow("São 4 arquivos");
+    expect((await open({ layout: "planilha" })).notes).toBe(3);
+    zip.max = 7;
+    expect((await unzip((await download(await open())).bytes)).size).toBe(7);
+  });
+
+  it("a planilha cortada no começo não conta como entregue", async () => {
+    await importAll([nfeXml(sale(1, { recipient: undefined }))]);
+    const { id } = (await noteOf(sale(1)))!;
+    // Milhares de notas com nomes que não comprimem, para a planilha não caber na fila da rede.
+    await docdb.sql()`insert into interos.partner_xmls (id, data) select id || '-' || n, data || jsonb_build_object('number', n, 'recipient', jsonb_build_object('doc', ${CARRIER.doc}::text, 'name', md5(random()::text) || md5(random()::text))) from interos.partner_xmls, generate_series(2, 6000) n where id = ${id}`;
+    const move = await open({ layout: "planilha" });
+    const deliver = () => exportResponse(move, () => finishExport(officeId, move.id, ana, clock));
+    const response = await deliver();
+    expect(Number(response.headers.get("content-length"))).toBeGreaterThan(5 * 64 * 1024);
+    const reader = response.body!.getReader();
+    expect((await reader.read()).value!.length).toBe(64 * 1024);
+    await wait(100);
+    expect(monthSituation(await cardOf(MARKET))).toBe("pronto");
+    await reader.cancel();
+    expect(monthSituation(await cardOf(MARKET))).toBe("pronto");
+    expect(await sheetOf(new Uint8Array(await (await deliver()).arrayBuffer()))).toHaveLength(1 + 6000);
+    expect(monthSituation(await cardOf(MARKET))).toBe("exportado");
+  });
+
+  it("no fim do download, espera quem está importando; se não der, o arquivo chega inteiro assim mesmo", async () => {
+    await importAll([nfeXml(sale(1))]);
+    const move = await open();
+    const failures = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const busy = vi.spyOn(docdb, "runTransaction");
+    for (let n = 0; n < 3; n++) busy.mockRejectedValueOnce(lockTimeout());
+    expect((await unzip((await download(move)).bytes)).size).toBe(3);
+    expect(monthSituation(await cardOf(MARKET))).toBe("pronto");
+    expect(failures).toHaveBeenCalledTimes(1);
+    for (let n = 0; n < 2; n++) busy.mockRejectedValueOnce(lockTimeout());
+    await download(move);
+    expect(monthSituation(await cardOf(MARKET))).toBe("exportado");
+    expect(failures).toHaveBeenCalledTimes(1);
+  });
+
   it("interrompido no meio, o mês continua por exportar", async () => {
     await importAll([nfeXml(sale(1))]);
     const move = await open();
@@ -465,10 +617,57 @@ describe("exportar", () => {
   it("com muitos clientes, traz as notas de todos", async () => {
     const parties = Array.from({ length: 70 }, (_, i) => ({ doc: String(20_000_000_000_000 + i * 1_000_000), name: `Cliente ${i}` }));
     for (const p of parties) await create<OfficeClient>(COLLECTIONS.partnerOfficeClients, { officeId, document: p.doc, tradeName: p.name, status: "ativo", source: "manual" }, officeClientId(officeId, p.doc));
-    await importAll([nfeXml(sale(1)), nfeXml(sale(2))]);
+    // Mais clientes com nota do que cabem numa consulta: a nota entre dois deles vem em mais de uma, e conta uma vez só.
+    const buyers = parties.slice(0, 35);
+    await importAll([...buyers.map((recipient, i) => nfeXml(sale(i + 1, { recipient }))), nfeXml(sale(36, { recipient: undefined }))]);
+    zip.max = 2 * buyers.length + 1 + 1;
     const move = await open({ clientIds: [...parties.map(clientId), clientId(MARKET)] });
-    expect(move.cards).toHaveLength(1);
-    expect(move.notes).toBe(2);
+    expect(move.cards).toHaveLength(buyers.length + 1);
+    expect(move.notes).toBe(36);
+    expect((await unzip((await download(move)).bytes)).size).toBe(zip.max);
+  });
+});
+
+describe("varredura diária", () => {
+  const today = new Date();
+
+  it("liga as notas de quem foi cadastrado e a ligação da hora não pegou", async () => {
+    await importAll([nfeXml(sale(1, { issuer: CARRIER, recipient: undefined })), nfeXml(sale(2, { recipient: BRANCH }))]);
+    for (const party of [CARRIER, BRANCH]) await addClient(party);
+    // Cadastro antigo não é refeito, nem o de quem não tem notas.
+    const old = officeId;
+    officeId = `${RUN}${(++offices).toString(36)}`;
+    await addClient(MARKET);
+    await importAll([nfeXml(sale(3, { issuer: CARRIER, recipient: undefined }))]);
+    await create<OfficeClient>(COLLECTIONS.partnerOfficeClients, { officeId, document: CARRIER.doc, tradeName: CARRIER.name, status: "ativo", source: "manual", createdAt: new Date(today.getTime() - 3 * 86_400_000).toISOString() }, clientId(CARRIER));
+    expect((await sweepXml(today)).failed).toBe(0);
+    expect(await cardOf(CARRIER)).toBeNull();
+    officeId = old;
+    expect((await cardOf(CARRIER)).totals).toEqual({ "saida.nfe.autorizada": { n: 1, v: 10100 } });
+    expect((await cardOf(BRANCH)).totals).toEqual({ "entrada.nfe.autorizada": { n: 1, v: 10200 } });
+    expect((await sweepXml(today)).linked).toBe(0);
+  });
+
+  it("encerra a importação que parou no meio, em nome de quem a fez, e deixa a que ainda anda", async () => {
+    const [stopped, running, back] = [newCode(), newCode(), newCode()];
+    const recent = () => new Date(today.getTime() - 60_000);
+    for (const [i, code] of [stopped, running, back].entries()) await send(code, [nfeXml(sale(i + 1)), "<nada/>"]);
+    await storeXmls(office(), { code: running, batch: 1, files: packed([nfeXml(sale(5))]) }, ana, recent);
+    // A pessoa volta e continua logo depois de a varredura escolher o que encerrar.
+    const change = docdb.runTransaction.bind(docdb);
+    vi.spyOn(docdb, "runTransaction").mockImplementationOnce(async (run) => {
+      await update<XmlImport>(COLLECTIONS.partnerXmlMoves, xmlMoveId(officeId, back), { skipped: 1 });
+      return change(run);
+    });
+    expect(await sweepXml(today)).toMatchObject({ closed: expect.any(Number), failed: 0, pending: 0 });
+    const moveOf = async (code: string) => (await getById<XmlImport>(COLLECTIONS.partnerXmlMoves, xmlMoveId(officeId, code)))!;
+    expect(await moveOf(stopped)).toMatchObject({ status: "interrompida", files: 2, tally: { added: 1 }, blocks: {}, finishedAt: expect.any(String) });
+    expect([(await moveOf(running)).status, (await moveOf(back)).status]).toEqual(["andamento", "andamento"]);
+    expect(await auditOf()).toMatchObject([{ actorId: ana.id, actorName: "Ana", title: "Escritório importou 2 XML no XMLInter (parou antes do fim)", payload: { action: "importar", files: 2, added: 1 } }]);
+    await expect(send(stopped, [nfeXml(sale(7))], 1)).rejects.toThrow("já foi encerrada");
+    // O que entrou vale, e continua podendo ser desfeito.
+    expect(await finish(stopped)).toMatchObject({ status: "interrompida" });
+    expect(await undoImport(officeId, xmlMoveId(officeId, stopped), ana, clock)).toEqual({ done: true, notes: 1 });
   });
 });
 

@@ -477,7 +477,11 @@ async function readDoc<T extends DocumentData>(run: Runner, ref: DocumentReferen
 
 async function readMany(run: Runner, refs: DocumentReference[], lock: boolean): Promise<DocumentSnapshot[]> {
   const byCollection = new Map<string, string[]>();
-  for (const ref of refs) byCollection.set(ref.collectionName, [...(byCollection.get(ref.collectionName) ?? []), ref.id]);
+  for (const { collectionName, id } of refs) {
+    const ids = byCollection.get(collectionName);
+    if (ids) ids.push(id);
+    else byCollection.set(collectionName, [id]);
+  }
   if (lock) {
     // Ordem determinística evita deadlock entre transações que travam os mesmos documentos.
     const sorted = [...refs].sort((a, b) => a.path.localeCompare(b.path));

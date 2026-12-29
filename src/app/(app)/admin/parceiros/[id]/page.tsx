@@ -209,7 +209,7 @@ export default async function PartnerOfficePage({ params }: { params: Params }) 
                     label: "XMLInter",
                     value: xml
                       ? [
-                          `${formatNumber(xml.notes)} de ${formatNumber(xml.limit)} notas guardadas (${formatBytes(xml.bytes)})`,
+                          `${formatNumber(xml.notes)} de ${formatNumber(xml.limit)} notas guardadas (${formatBytes(xml.bytes)} de ${formatBytes(xml.maxBytes)})`,
                           // O espaço é um só para todos: avisa antes de as importações começarem a ser recusadas.
                           xml.shared >= 0.8 && `os escritórios juntos já usam ${formatNumber(Math.floor(xml.shared * 100))}% do espaço do XMLInter`,
                         ]

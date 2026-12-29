@@ -51,20 +51,27 @@ function contentReader(officeId: string, files: readonly XmlExportFile[]): (inde
   };
 }
 
+/** O que está na memória sai aos poucos: num pedaço só, o fim do arquivo viria antes de quem baixa receber o começo. */
+const PART_BYTES = 64 * 1024;
+const partsOf = (content: Buffer): number => Math.ceil(content.byteLength / PART_BYTES);
+
 const inMemory = (path: string, content: Buffer, modifiedAt: string): ZipEntry => ({
   path,
   size: content.byteLength,
   crc32: crc32(content),
   modifiedAt,
   content: async function* () {
-    yield content;
+    for (let at = 0; at < content.byteLength; at += PART_BYTES) yield content.subarray(at, at + PART_BYTES);
   },
 });
 
-/** Avisa `delivered` depois do último pedaço e antes de encerrar: quem recebeu o fim do arquivo já vê o mês exportado. */
+/**
+ * Avisa `delivered` depois do último pedaço e antes de encerrar: quem recebeu o fim do arquivo já vê o mês exportado. Se o
+ * aviso falhar, o arquivo chegou inteiro assim mesmo: o download termina bem, e o mês continua por exportar.
+ */
 async function* thenDeliver(source: AsyncIterable<Uint8Array>, delivered: () => Promise<void>): AsyncGenerator<Uint8Array> {
   yield* source;
-  await delivered();
+  await delivered().catch((error: unknown) => console.error("[xmlinter] o arquivo foi entregue, mas os meses não foram marcados como exportados", error));
 }
 
 /** O arquivo de uma exportação: o .zip com os XML e a planilha, ou só a planilha. */
@@ -96,6 +103,6 @@ export async function exportResponse(move: XmlExport, delivered: () => Promise<v
       },
     })),
   ];
-  // Quatro pedaços: a planilha, e o cabeçalho e o conteúdo do primeiro XML.
-  return new Response(await streamOf(thenDeliver(zipChunks(entries), delivered), 4), { headers: storedFileHeaders({ name: `${name}.zip`, mimeType: "application/zip", size: zipSize(entries) }, true) });
+  // Só responde depois de abrir o primeiro XML: antes dele vêm o cabeçalho e os pedaços da planilha, e o cabeçalho dele.
+  return new Response(await streamOf(thenDeliver(zipChunks(entries), delivered), 1 + partsOf(sheet) + 2), { headers: storedFileHeaders({ name: `${name}.zip`, mimeType: "application/zip", size: zipSize(entries) }, true) });
 }

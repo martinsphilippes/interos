@@ -430,6 +430,8 @@ describe("arquivos com vários documentos ou com problema", () => {
     expect(reasons("<retEnviNFe><protNFe/></retEnviNFe>")).toEqual(["É a resposta da Sefaz, sem a nota."]);
     expect(reasons("<retDistDFeInt><loteDistDFeInt><docZip/></loteDistDFeInt></retDistDFeInt>")[0]).toContain("pacote de distribuição");
     expect(readFiscalXml("<p:Pedido.Venda xmlns:p='u'/>").refused).toEqual([{ reason: "Não é um XML de nota fiscal conhecido.", format: "Pedido.Venda" }]);
+    // O nome do formato vai para a auditoria: o documento de alguém, não.
+    expect(readFiscalXml("<Lote_11222333000181_v02/>").refused[0].format).toBe("Lote__v02");
   });
 
   it("recusa arquivo quebrado, vazio, que não é XML ou com entidades", () => {

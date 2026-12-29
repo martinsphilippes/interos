@@ -852,6 +852,12 @@ notRead("NF-e ABI", "venda de imóvel", "NFeABI");
 
 const isDoc = (found: XmlDoc | XmlRefusal): found is XmlDoc => "type" in found;
 
+/**
+ * Nome do formato que ninguém conhece, para a Intercert saber qual pedem. Vai para a auditoria: sai o que não é letra, e os
+ * números, que podem ser o documento de alguém.
+ */
+const formatOf = (root: XmlNode): string => root.name.replace(/[^\w.-]|\d{3,}/g, "").slice(0, 40);
+
 /** Quantas vezes o tamanho do arquivo os trechos separados podem somar: cada um repete só os `xmlns` de volta. */
 const MAX_COPIES = 4;
 const dfesIn = once((wrapper) => wrapper.children.filter((c) => DFE_FORMATS.has(c.tag)).length);
@@ -873,7 +879,7 @@ export function readFiscalXml(raw: string): XmlReading {
     node.children.forEach(visit);
   };
   visit(root);
-  if (!found.length && !refused.length) return { pieces: [], refused: [aside ?? { reason: "Não é um XML de nota fiscal conhecido.", format: root.name.replace(/[^\w.-]/g, "").slice(0, 40) }] };
+  if (!found.length && !refused.length) return { pieces: [], refused: [aside ?? { reason: "Não é um XML de nota fiscal conhecido.", format: formatOf(root) }] };
   if (found.length === 1 && !refused.length) return { pieces: [{ doc: found[0].doc }], refused };
   let room = source.length * MAX_COPIES;
   const pieces = found.map(({ node, doc }) => {

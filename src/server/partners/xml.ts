@@ -5,7 +5,7 @@ import "server-only";
  *
  * Concorrência: o documento do que o escritório guarda (`partner_xml_boxes`) é a trava de toda mudança nas notas, nos
  * cartões do mês e na numeração. Duas pessoas importando ao mesmo tempo se revezam, bloco a bloco. Abrir e ler os arquivos
- * fica sempre fora da transação.
+ * fica sempre fora da transação; contar o que vai numa exportação também.
  *
  * Privacidade: o evento de auditoria leva autor, quantidades e os formatos que faltam ler, nunca cliente, nota ou arquivo.
  */
@@ -43,13 +43,14 @@ import {
   type XmlNote,
 } from "@/domain/partners/office-xml";
 import type { PartnerOffice } from "@/domain/partners/types";
-import { XML_EXPORT_MAX, exportCards, exportFilter, type XmlExport, type XmlExportCard, type XmlLayout } from "@/domain/partners/xml-export";
+import { XML_EXPORT_MAX, exportCards, exportFileCount, exportFilter, type XmlExport, type XmlExportCard, type XmlLayout } from "@/domain/partners/xml-export";
 import {
   MAX_PROBLEMS,
   XML_BATCH_FILES,
   XML_BATCH_OPEN_BYTES,
   XML_MAX_BYTES,
   XML_NOTES_DEFAULT,
+  XML_NOTE_BYTES,
   XML_TOTAL_BYTES,
   withBlock,
   type PackedXml,
@@ -58,11 +59,15 @@ import {
   type XmlRefusedFile,
 } from "@/domain/partners/xml-import";
 import type { XmlSeries } from "@/domain/partners/xml-series";
+import { formatBytes } from "@/domain/stored-files";
+import { keyedQueue } from "@/lib/keyed-queue";
 import { clip } from "@/lib/text";
 import { BusinessError } from "../auth/error-classes";
-import { ORG_ID, col, newId, orgQuery, sumField, type WhereClause } from "../db";
+import { ORG_ID, col, create, newId, orgQuery, sumField, type WhereClause } from "../db";
 import { docdb, type Query, type QuerySnapshot, type Transaction } from "../docdb";
 import { emitEvent } from "../events";
+import { ZIP_MAX_FILES } from "../files/zip";
+import { eachOffice, type OfficeRun } from "./each-office";
 import type { PartnerActor } from "./service";
 import { openPackedXml } from "./xml-read";
 
@@ -71,6 +76,8 @@ export type XmlOffice = Pick<PartnerOffice, "id" | "xmlNotes">;
 /** Documentos por transação: a trava do escritório fica presa por uma fração de segundo. */
 const BLOCK = 300;
 const LOCK_TIMEOUT_MS = 10_000;
+/** Vezes que se espera pela trava quando não há ninguém na tela para tentar de novo. */
+const PATIENT_TRIES = 3;
 /** O que passa disto continua na próxima chamada: a tela repete até acabar. */
 const TURN_MS = 20_000;
 /** Notas escolhidas na lista por vez. */
@@ -78,11 +85,13 @@ export const XML_MAX_SELECTION = 200;
 const MAX_EXCUSES = 500;
 
 export const xmlLimit = (office: Pick<PartnerOffice, "xmlNotes">): number => office.xmlNotes ?? XML_NOTES_DEFAULT;
+/** Poucas notas enormes não podem gastar o espaço que é de todos. */
+export const xmlByteLimit = (office: Pick<PartnerOffice, "xmlNotes">): number => xmlLimit(office) * XML_NOTE_BYTES;
 
 /** O que o escritório guarda, e quanto do espaço de todos já foi usado: para a Administração. */
-export async function xmlUsage(office: XmlOffice): Promise<{ notes: number; bytes: number; limit: number; shared: number }> {
+export async function xmlUsage(office: XmlOffice): Promise<{ notes: number; bytes: number; limit: number; maxBytes: number; shared: number }> {
   const [box, total] = await Promise.all([refOf(COLLECTIONS.partnerXmlBoxes, office.id).get(), sumField(COLLECTIONS.partnerXmlBoxes, "bytes")]);
-  return { notes: Number(box.get("notes") ?? 0), bytes: Number(box.get("bytes") ?? 0), limit: xmlLimit(office), shared: total / XML_TOTAL_BYTES };
+  return { notes: Number(box.get("notes") ?? 0), bytes: Number(box.get("bytes") ?? 0), limit: xmlLimit(office), maxBytes: xmlByteLimit(office), shared: total / XML_TOTAL_BYTES };
 }
 
 export const xmlMoveId = (officeId: string, code: string): string => `${officeId}__${code}`;
@@ -118,8 +127,14 @@ export class XmlBusyError extends BusinessError {
 /** O Postgres desistiu de esperar a trava. */
 const LOCK_NOT_AVAILABLE = "55P03";
 
+/**
+ * Quem espera pela trava no banco segura uma conexão, e elas são poucas e de todos os escritórios. Por isso cada servidor
+ * manda uma mudança por vez de cada escritório: a trava só decide entre servidores diferentes.
+ */
+const inLine = keyedQueue(LOCK_TIMEOUT_MS, () => new XmlBusyError());
+
 async function inBook<T>(officeId: string, clock: () => Date, run: (book: OpenBook) => Promise<T>): Promise<T> {
-  const attempt = docdb.runTransaction(async (tx) => {
+  const change = async (tx: Transaction) => {
     await tx.lockTimeout(LOCK_TIMEOUT_MS);
     const snap = await tx.get(refOf(COLLECTIONS.partnerXmlBoxes, officeId));
     const last = snap.exists ? entityOf<XmlBox>(snap) : null;
@@ -128,10 +143,23 @@ async function inBook<T>(officeId: string, clock: () => Date, run: (book: OpenBo
     const result = await run(book);
     put(book, COLLECTIONS.partnerXmlBoxes, book.box);
     return result;
-  });
-  return attempt.catch((error: unknown) => {
-    throw (error as { code?: unknown } | null)?.code === LOCK_NOT_AVAILABLE ? new XmlBusyError() : error;
-  });
+  };
+  return inLine(officeId, () =>
+    docdb.runTransaction(change).catch((error: unknown) => {
+      throw (error as { code?: unknown } | null)?.code === LOCK_NOT_AVAILABLE ? new XmlBusyError() : error;
+    }),
+  );
+}
+
+/** Para o que roda sem ninguém olhando: insiste enquanto outra pessoa importa. */
+export async function untilFree<T>(run: () => Promise<T>): Promise<T> {
+  for (let left = PATIENT_TRIES; ; left--) {
+    try {
+      return await run();
+    } catch (error) {
+      if (left === 1 || !(error instanceof XmlBusyError)) throw error;
+    }
+  }
 }
 
 /** Registros do escritório pelos ids. A trava dele já protege tudo: nenhum é travado um a um. */
@@ -231,7 +259,7 @@ async function inTurns(step: () => Promise<{ done: boolean; notes: number }>): P
 const IMPORT_CODE = /^[A-Za-z0-9-]{8,40}$/;
 const CLOSED = "Esta importação já foi encerrada. Comece outra.";
 
-const newMove = (book: OpenBook, code: string, actor: PartnerActor) => ({ id: xmlMoveId(book.officeId, code), organizationId: ORG_ID, officeId: book.officeId, byId: actor.id, byName: actor.name, createdAt: book.at, updatedAt: book.at });
+const newMove = ({ officeId, at }: Pick<OpenBook, "officeId" | "at">, code: string, actor: PartnerActor) => ({ id: xmlMoveId(officeId, code), organizationId: ORG_ID, officeId, byId: actor.id, byName: actor.name, createdAt: at, updatedAt: at });
 
 async function readMove<T extends XmlImport | XmlExport>(book: OpenBook, id: string): Promise<T | undefined> {
   return (await readOwn<T>(book, COLLECTIONS.partnerXmlMoves, [id])).get(id);
@@ -280,7 +308,9 @@ export async function storeXmls(office: XmlOffice, { code, batch, files }: XmlBa
       book.box.replaced = merge.replaced.length ? merge.replaced : undefined;
       const added = merge.changes.filter((c) => !c.before).length;
       if (added && book.box.notes + added > xmlLimit(office)) throw new BusinessError(`O escritório chegou ao limite de ${count(xmlLimit(office), "nota guardada", "notas guardadas")}. Fale com a Intercert para aumentar.`);
+      const used = book.box.bytes;
       await saveNotes(book, merge.changes, merge.files);
+      if (book.box.bytes > Math.max(used, xmlByteLimit(office))) throw new BusinessError(`As notas do escritório chegaram ao limite de ${formatBytes(xmlByteLimit(office))}. Fale com a Intercert para aumentar.`);
       put(book, COLLECTIONS.partnerXmlMoves, withBlock(move, { changes: merge.changes, tally: merge.tally, batch, index, files: index ? 0 : files.length, refused: index ? [] : refused }));
     });
   }
@@ -293,6 +323,9 @@ export interface XmlLeftOut {
   problems: readonly XmlProblemFile[];
 }
 
+const auditImport = (officeId: string, actor: PartnerActor, { status, files, tally, refused, formats }: XmlImport): Promise<void> =>
+  auditXml(officeId, actor, `Escritório importou ${count(files, "XML", "XML")} no XMLInter${status === "interrompida" ? " (parou antes do fim)" : ""}`, { action: "importar", files, ...tally, refused, formats });
+
 /** Encerra a importação. Encerrar de novo devolve o mesmo resultado. */
 export async function finishImport(officeId: string, code: string, left: XmlLeftOut, actor: PartnerActor, clock = now): Promise<XmlImport> {
   const { move, first } = await inBook(officeId, clock, async (book) => {
@@ -304,11 +337,22 @@ export async function finishImport(officeId: string, code: string, left: XmlLeft
     put(book, COLLECTIONS.partnerXmlMoves, done);
     return { move: done, first: true };
   });
-  if (first) {
-    const { files, tally, refused, formats } = move;
-    await auditXml(officeId, actor, `Escritório importou ${count(files, "XML", "XML")} no XMLInter`, { action: "importar", files, ...tally, refused, formats });
-  }
+  if (first) await auditImport(officeId, actor, move);
   return move;
+}
+
+/** Encerra a importação que ninguém encerrou (a aba foi fechada). O que entrou vale, e fica na auditoria de quem importou. */
+async function closeAbandoned(officeId: string, moveId: string, before: string, clock: () => Date): Promise<boolean> {
+  const move = await inBook(officeId, clock, async (book) => {
+    const current = await readMove<XmlImport>(book, moveId);
+    // A pessoa pode ter voltado e continuado enquanto isso.
+    if (current?.type !== "importacao" || current.status !== "andamento" || current.updatedAt >= before) return null;
+    const closed: XmlImport = { ...current, status: "interrompida", finishedAt: book.at, blocks: {} };
+    put(book, COLLECTIONS.partnerXmlMoves, closed);
+    return closed;
+  });
+  if (move) await auditImport(officeId, { kind: "parceiro", id: move.byId, name: move.byName }, move);
+  return Boolean(move);
 }
 
 /**
@@ -316,7 +360,6 @@ export async function finishImport(officeId: string, code: string, left: XmlLeft
  * nota que já estava. Com muitas notas leva mais de uma chamada; enquanto isso, a importação não recebe mais nada.
  */
 export async function undoImport(officeId: string, moveId: string, actor: PartnerActor, clock = now): Promise<{ done: boolean; notes: number }> {
-  let total = 0;
   const turn = await inTurns(() =>
     inBook(officeId, clock, async (book) => {
       const move = await readMove<XmlImport>(book, moveId);
@@ -328,12 +371,12 @@ export async function undoImport(officeId: string, moveId: string, actor: Partne
       await saveNotes(book, changes);
       const done = found.length < BLOCK;
       const notes = changes.filter((c) => !c.after).length;
-      total = (move.undone?.notes ?? 0) + notes;
-      put(book, COLLECTIONS.partnerXmlMoves, { ...move, status: done ? "desfeita" : "desfazendo", undone: { at: book.at, byName: actor.name, notes: total } });
+      put(book, COLLECTIONS.partnerXmlMoves, { ...move, status: done ? "desfeita" : "desfazendo", undone: { at: book.at, byName: actor.name, notes: (move.undone?.notes ?? 0) + notes } });
       return { done, notes };
     }),
   );
-  if (turn.done) await auditXml(officeId, actor, `Escritório desfez uma importação do XMLInter (${count(total, "nota", "notas")})`, { action: "desfazer", notes: total });
+  // A cada vez que tira notas: quem fecha a aba no meio também fica registrado.
+  if (turn.done || turn.notes) await auditXml(officeId, actor, `Escritório desfez uma importação do XMLInter (${count(turn.notes, "nota", "notas")})`, { action: "desfazer", notes: turn.notes });
   return turn;
 }
 
@@ -371,12 +414,14 @@ const SEARCH_DOCS = 60;
 
 /**
  * Liga as notas já guardadas aos clientes que acabaram de entrar. A filial que ganha cadastro próprio leva as notas que
- * estavam na matriz. Quem importa ao mesmo tempo já enxerga o cliente novo. Com muitas notas leva mais de uma chamada:
- * repetida com os mesmos documentos, continua de onde parou.
+ * estavam na matriz. Com muitas notas leva mais de uma chamada: repetida com os mesmos documentos, continua de onde parou.
  */
 export async function relinkXmls(officeId: string, documents: readonly string[], clock = now): Promise<{ done: boolean; notes: number }> {
-  const box = await refOf(COLLECTIONS.partnerXmlBoxes, officeId).get();
-  if (!documents.length || !box.exists || !Number(box.get("notes"))) return { done: true, notes: 0 };
+  if (!documents.length) return { done: true, notes: 0 };
+  // Quem está gravando agora pode ter lido o cadastro antigo, e as notas dele ainda não aparecem: espera ele acabar. Os que
+  // vierem depois já leem o cadastro novo.
+  const stored = await inBook(officeId, clock, async ({ box }) => box.notes);
+  if (!stored) return { done: true, notes: 0 };
   const known = directoryFrom(await clientsQuery(officeId).get());
   // Pela raiz do CNPJ, que toda nota dele tem.
   const roots = [...new Set(documents.map(familyOf))];
@@ -488,32 +533,40 @@ export interface XmlExportRequest {
  */
 export async function startExport(officeId: string, { clientIds, months, layout, onlyNew }: XmlExportRequest, actor: PartnerActor, clock = now): Promise<XmlExport> {
   if (!clientIds.length || !months.length || !months.every(isMonthKey)) throw new BusinessError("Escolha ao menos um cliente e um mês.");
-  return inBook(officeId, clock, async (book) => {
+  // Com a trava na mão, só o instante e os cartões. Contar pode levar segundos, e quem importa não espera por isso: o que
+  // chegar enquanto isso é de depois do instante, e fica de fora aqui como ficará no download.
+  const { at, cards, whole } = await inBook(officeId, clock, async (book) => {
     const known = await readOwn<XmlMonth>(book, COLLECTIONS.partnerXmlMonths, [...new Set(clientIds)].flatMap((id) => months.map((month) => xmlMonthId(id, month))));
-    const cards = exportCards([...known.values()].filter((card) => Object.keys(card.totals).length), onlyNew);
-    const tooMany = (n: string) => new BusinessError(`São ${n}, e cada exportação leva até ${XML_EXPORT_MAX.toLocaleString("pt-BR")}. Escolha menos clientes ou meses.`);
+    const chosen = exportCards([...known.values()].filter((card) => Object.keys(card.totals).length), onlyNew);
     // Cada nota tem um emitente só: a soma das saídas já diz quando passa, sem trazer tudo do banco.
-    const whole = cards.filter((card) => !card.since).reduce((sum, card) => sum + sideSum(known.get(xmlMonthId(card.clientId, card.month))!, "saida").n, 0);
-    if (whole > XML_EXPORT_MAX) throw tooMany(`pelo menos ${whole.toLocaleString("pt-BR")} notas`);
-    const linksIn = exportFilter(cards, book.at);
-    const found = new Set<string>();
-    for (const query of exportQueries(officeId, cards)) {
-      const { docs } = await book.tx.getUnlocked(query.select("links", "month", "createdAt", "touchedAt"));
-      for (const d of docs) if (linksIn(entityOf<XmlNote>(d)).length) found.add(d.id);
-    }
-    // O cartão mudou, mas nenhuma nota: só houve exclusão, e quem já exportou precisa refazer o mês.
-    if (!found.size && onlyNew && cards.length) throw new BusinessError("Desde a última exportação, só houve notas excluídas. Exporte tudo para refazer o mês.");
-    if (!found.size) throw new BusinessError(onlyNew ? "Nada mudou desde a última exportação." : "Nenhuma nota para exportar.");
-    if (found.size > XML_EXPORT_MAX) throw tooMany(count(found.size, "nota", "notas"));
-    const move: XmlExport = { ...newMove(book, newId(COLLECTIONS.partnerXmlMoves), actor), type: "exportacao", layout, onlyNew, at: book.at, cards, notes: found.size };
-    put(book, COLLECTIONS.partnerXmlMoves, move);
-    return move;
+    return { at: book.at, cards: chosen, whole: chosen.filter((card) => !card.since).reduce((sum, card) => sum + sideSum(known.get(xmlMonthId(card.clientId, card.month))!, "saida").n, 0) };
   });
+  const tooMany = (what: string, max = XML_EXPORT_MAX) => new BusinessError(`São ${what}, e cada exportação leva até ${max.toLocaleString("pt-BR")}. Escolha menos clientes ou meses.`);
+  if (whole > XML_EXPORT_MAX) throw tooMany(`pelo menos ${whole.toLocaleString("pt-BR")} notas`);
+  const linksIn = exportFilter(cards, at);
+  const found = new Set<string>();
+  let files = 1;
+  for (const query of exportQueries(officeId, cards)) {
+    const { docs } = await query.select("links", "month", "createdAt", "touchedAt", "xml", "events").get();
+    for (const note of docs.map((d) => entityOf<XmlNote>(d))) {
+      const links = found.has(note.id) ? 0 : linksIn(note).length;
+      if (!links) continue;
+      found.add(note.id);
+      files += exportFileCount(note, links, layout);
+    }
+  }
+  // O cartão mudou, mas nenhuma nota: só houve exclusão, e quem já exportou precisa refazer o mês.
+  if (!found.size && onlyNew && cards.length) throw new BusinessError("Desde a última exportação, só houve notas excluídas. Exporte tudo para refazer o mês.");
+  if (!found.size) throw new BusinessError(onlyNew ? "Nada mudou desde a última exportação." : "Nenhuma nota para exportar.");
+  if (found.size > XML_EXPORT_MAX) throw tooMany(count(found.size, "nota", "notas"));
+  if (files > ZIP_MAX_FILES) throw tooMany(`${files.toLocaleString("pt-BR")} arquivos`, ZIP_MAX_FILES);
+  const { id, ...move } = newMove({ officeId, at }, newId(COLLECTIONS.partnerXmlMoves), actor);
+  return create<XmlExport>(COLLECTIONS.partnerXmlMoves, { ...move, type: "exportacao", layout, onlyNew, at, cards, notes: found.size }, id);
 }
 
 /** O arquivo foi entregue inteiro: os meses passam a contar como exportados. Baixar de novo não muda mais nada. */
 export async function finishExport(officeId: string, moveId: string, actor: PartnerActor, clock = now): Promise<void> {
-  const move = await inBook(officeId, clock, async (book) => {
+  const mark = async (book: OpenBook) => {
     const current = await readMove<XmlExport>(book, moveId);
     if (current?.type !== "exportacao" || current.finishedAt) return null;
     const known = await readOwn<XmlMonth>(book, COLLECTIONS.partnerXmlMonths, current.cards.map((c) => xmlMonthId(c.clientId, c.month)));
@@ -523,6 +576,52 @@ export async function finishExport(officeId: string, moveId: string, actor: Part
     }
     put(book, COLLECTIONS.partnerXmlMoves, { ...current, finishedAt: book.at });
     return current;
-  });
+  };
+  const move = await untilFree(() => inBook(officeId, clock, mark));
   if (move) await auditXml(officeId, actor, `Escritório exportou ${count(move.notes, "nota", "notas")} do XMLInter`, { action: "exportar", notes: move.notes, layout: move.layout });
+}
+
+// ---------------------------------------------------------------------------
+// Varredura diária
+// ---------------------------------------------------------------------------
+
+const DAY_MS = 86_400_000;
+/** Importação sem novidade há mais que isto: ninguém vai encerrá-la. */
+const ABANDONED_MS = DAY_MS;
+/** Clientes cadastrados neste prazo têm a ligação das notas refeita: dois dias, para uma rodada poder falhar. */
+const RECENT_CLIENTS_MS = 2 * DAY_MS;
+
+export interface XmlSweepResult extends OfficeRun {
+  /** Notas que faltava ligar a um cliente. */
+  linked: number;
+  /** Importações paradas no meio. */
+  closed: number;
+}
+
+/**
+ * Liga as notas a quem foi cadastrado há pouco, se a ligação que roda depois do cadastro falhou ou o módulo estava desligado,
+ * e encerra as importações que pararam no meio. Vale para todo escritório com notas, com o módulo ligado ou não.
+ */
+export async function sweepXml(today: Date = new Date(), { deadline }: { deadline?: number } = {}): Promise<XmlSweepResult> {
+  const ago = (ms: number) => new Date(today.getTime() - ms).toISOString();
+  const [recent, boxes, stalled] = await Promise.all([
+    orgQuery(COLLECTIONS.partnerOfficeClients).where("createdAt", ">=", ago(RECENT_CLIENTS_MS)).select("officeId", "document").get(),
+    orgQuery(COLLECTIONS.partnerXmlBoxes).where("notes", ">", 0).select("notes").get(),
+    orgQuery(COLLECTIONS.partnerXmlMoves, [["status", "==", "andamento"]]).where("updatedAt", "<", ago(ABANDONED_MS)).select("officeId").get(),
+  ]);
+  const work = new Map<string, { id: string; documents: string[]; moves: string[] }>();
+  const of = (id: string) => work.get(id) ?? work.set(id, { id, documents: [], moves: [] }).get(id)!;
+  const stored = new Set(boxes.docs.map((d) => d.id));
+  for (const d of recent.docs) if (stored.has(String(d.get("officeId")))) of(String(d.get("officeId"))).documents.push(String(d.get("document")));
+  for (const d of stalled.docs) of(String(d.get("officeId"))).moves.push(d.id);
+  const out = { linked: 0, closed: 0 };
+  const run = await eachOffice("xmlinter", [...work.values()], today, deadline, async ({ id, documents, moves }) => {
+    for (const move of moves) if (await untilFree(() => closeAbandoned(id, move, ago(ABANDONED_MS), now))) out.closed++;
+    for (let done = !documents.length; !done; ) {
+      const turn = await untilFree(() => relinkXmls(id, documents));
+      out.linked += turn.notes;
+      done = turn.done;
+    }
+  });
+  return { ...run, ...out };
 }

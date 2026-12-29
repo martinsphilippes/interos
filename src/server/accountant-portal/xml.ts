@@ -54,7 +54,7 @@ import {
 import { dateKey } from "@/lib/format";
 import { pageOf, type Paged } from "@/lib/paging";
 import { BusinessError } from "../auth/errors";
-import { xmlLimit } from "../partners/xml";
+import { xmlByteLimit, xmlLimit } from "../partners/xml";
 import { readXmlContent } from "../partners/xml-content";
 import { notesSheet } from "../partners/xml-sheet";
 import { fieldsOwn, getManyOwn, getOwn, listOwn, sumsOwn, type PortalScope } from "./scope";
@@ -86,7 +86,7 @@ export interface XmlHome {
   /** O mês que fechou: é nele que o escritório está trabalhando. */
   closed: string;
   clients: XmlClient[];
-  usage: { notes: number; limit: number };
+  usage: { notes: number; limit: number; bytes: number; maxBytes: number };
   /** Números que faltam dos clientes ativos, do mês mais recente ao mais antigo. */
   gaps: XmlMonthCount[];
   /** Clientes com notas que mudaram depois de exportadas, por mês. */
@@ -121,7 +121,7 @@ export async function getXmlHome(scope: PortalScope, office: Pick<PartnerOffice,
     today,
     closed: closedMonth(today),
     clients,
-    usage: { notes: box?.notes ?? 0, limit: xmlLimit(office) },
+    usage: { notes: box?.notes ?? 0, limit: xmlLimit(office), bytes: box?.bytes ?? 0, maxBytes: xmlByteLimit(office) },
     gaps: latestFirst(gaps),
     changed: latestFirst(new Map(changed.flatMap((c): [string, number][] => (c.month ? [[c.month, c.count]] : [])))),
     orphans: box?.orphans ?? 0,
@@ -443,7 +443,7 @@ export async function checkXmlKeys(scope: PortalScope, raw: readonly string[]): 
 export interface XmlImportRow extends Pick<XmlImport, "id" | "type" | "byName" | "files" | "tally" | "refused" | "problems" | "skipped" | "undone"> {
   at: string;
   /** interrompida: a aba foi fechada no meio. O que entrou vale. */
-  status: XmlImport["status"] | "interrompida";
+  status: XmlImport["status"];
   /** Notas novas, do mês mais recente ao mais antigo. */
   months: XmlMonthCount[];
   /** Quem mais recebeu notas novas, e quantos foram ao todo. */
@@ -462,7 +462,7 @@ export interface XmlExportRow extends Pick<XmlExport, "id" | "type" | "byName" |
 
 export type XmlMoveRow = XmlImportRow | XmlExportRow;
 
-/** Importação sem novidade há mais que isto não está mais andando. */
+/** Importação sem novidade há mais que isto não está mais andando: aparece como interrompida antes de a varredura a encerrar. */
 const STALLED_MS = 10 * 60_000;
 
 function importRow(move: XmlImport, clients: readonly XmlClient[]): XmlImportRow {

@@ -3,9 +3,13 @@ import "server-only";
  * Arquivo .zip gerado enquanto é baixado: a memória usada é a de uma parte por vez, e o tamanho total é conhecido antes de
  * começar (o navegador mostra o progresso). Nada é comprimido aqui: PDF e imagem já são, e o XML é guardado comprimido.
  *
- * Formato ZIP básico (APPNOTE 6.3.x da PKWARE), com nomes em UTF-8. Sem ZIP64: até 4 GB e 65 mil arquivos, acima do que o
- * DriveInter e o XMLInter deixam baixar de uma vez.
+ * Formato ZIP básico (APPNOTE 6.3.x da PKWARE), com nomes em UTF-8. Sem ZIP64: até 4 GB e `ZIP_MAX_FILES` arquivos. O
+ * DriveInter não chega perto disso, e o XMLInter confere antes de abrir a exportação.
  */
+
+/** Arquivos num .zip sem ZIP64. */
+export const ZIP_MAX_FILES = 0xffff;
+
 export interface ZipEntry {
   /** Caminho dentro do .zip, com "/" entre as pastas. */
   path: string;

@@ -2,6 +2,7 @@ import { History } from "lucide-react";
 import { canPortal } from "@/server/auth/partner-session";
 import { getXmlMoves } from "@/server/accountant-portal/xml";
 import { undoXmlImportAction } from "@/server/accountant-portal/xml-actions";
+import { formatBytes } from "@/domain/stored-files";
 import { formatNumber } from "@/lib/format";
 import { Card } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -25,7 +26,7 @@ export async function HistoricoView({ ctx, scope, home, sp }: ViewProps) {
         </Card>
       )}
       <p className="mt-4 text-sm text-muted">
-        {formatNumber(home.usage.notes)} de {formatNumber(home.usage.limit)} notas guardadas.
+        {formatNumber(home.usage.notes)} de {formatNumber(home.usage.limit)} notas guardadas ({formatBytes(home.usage.bytes)} de {formatBytes(home.usage.maxBytes)}).
       </p>
     </>
   );

@@ -1,7 +1,7 @@
 /** XMLInter: lotes de envio, histórico, mensagens e exportação (src/domain/partners/xml-*.ts). Puro. */
 import { describe, expect, it } from "vitest";
 import { EMPTY_TALLY, sideSum, xmlMonthId, xmlNoteId, type XmlMonth, type XmlSide } from "../../src/domain/partners/office-xml";
-import { exportCards, exportFiles, exportName, exportRows, sheetColumns, type XmlExportCard, type XmlRow } from "../../src/domain/partners/xml-export";
+import { XML_LAYOUTS, exportCards, exportFileCount, exportFiles, exportFilter, exportName, exportRows, sheetColumns, type XmlExportCard, type XmlRow } from "../../src/domain/partners/xml-export";
 import { XML_BATCH_FILES, importKind, packXmls, unpackXmls, withBlock, type XmlImport } from "../../src/domain/partners/xml-import";
 import { askMissingText, askMonthText, pendingLabel, type PendingNote } from "../../src/domain/partners/xml-texts";
 import { accessKey, cityServicesXml, cteXml, eventXml, nationalServiceXml, nfeXml, voidXml, type SampleNote } from "../../scripts/seed/fiscal-samples";
@@ -267,7 +267,8 @@ describe("exportar", () => {
     ]);
   });
 
-  it("somar a planilha dá o mesmo que a tela, em cada cliente, mês e lado", () => {
+  /** Notas, fretes, serviços e eventos sorteados entre três partes. */
+  const drawn = () => {
     let seed = 20261230;
     const random = (n: number) => (seed = (seed * 48271) % 2147483647) % n;
     const b = world();
@@ -288,6 +289,20 @@ describe("exportar", () => {
       "a",
       at(1),
     );
+    return b;
+  };
+
+  it("a conta feita antes de abrir a exportação é a dos arquivos que saem", () => {
+    const notes = [...drawn().notes.values()];
+    const move = { cards: cards([MARKET], [CLINIC]), at: at(1) };
+    const linksIn = exportFilter(move.cards, move.at);
+    const rows = exportRows(notes, move, CLIENTS);
+    for (const layout of XML_LAYOUTS) expect([layout, notes.reduce((sum, note) => sum + exportFileCount(note, linksIn(note).length, layout), 0)]).toEqual([layout, layout === "planilha" ? 0 : exportFiles(rows, layout).length]);
+    expect(exportFiles(rows, "pastas").length).toBeGreaterThan(exportFiles(rows, "unica").length + 50);
+  });
+
+  it("somar a planilha dá o mesmo que a tela, em cada cliente, mês e lado", () => {
+    const b = drawn();
     const rows = exportRows([...b.notes.values()], { cards: cards([MARKET], [CLINIC]), at: at(1) }, CLIENTS);
     const sums = new Map<string, number>();
     for (const row of cells(rows)) sums.set(`${row.Cliente}|${row.Lado}`, (sums.get(`${row.Cliente}|${row.Lado}`) ?? 0) + Math.round(Number(row.Valor ?? 0) * 100));

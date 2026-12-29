@@ -6,7 +6,7 @@ import { clip } from "../../lib/text";
 import { safeFolderName } from "../stored-files";
 import { XML_TAXES } from "./fiscal-keys";
 import { formatAnyDocument, type OfficeClient } from "./office-clients";
-import { cancelledOn, eventFileId, isValidState, linksOf, xmlMonthId, type XmlContent, type XmlMonth, type XmlNote, type XmlSide, type XmlState } from "./office-xml";
+import { cancelledOn, contentIds, eventFileId, isValidState, linksOf, xmlMonthId, type XmlContent, type XmlMonth, type XmlNote, type XmlSide, type XmlState } from "./office-xml";
 import type { XmlMove } from "./xml-import";
 import { XML_KIND_LABELS, XML_PURPOSE_LABELS, XML_SIDE_LABELS, XML_SIDE_NAMES, XML_STATE_LABELS, XML_TAX_LABELS } from "./xml-texts";
 
@@ -113,6 +113,9 @@ export function exportFiles(rows: readonly XmlRow[], layout: Exclude<XmlLayout, 
     ];
   });
 }
+
+/** Arquivos que `exportFiles` faz de uma nota que sai para `links` clientes. */
+export const exportFileCount = (note: Parameters<typeof contentIds>[0], links: number, layout: XmlLayout): number => (layout === "planilha" ? 0 : contentIds(note).length * (layout === "pastas" ? links : Math.min(links, 1)));
 
 /** Nome do arquivo baixado: "xml-2026-11-mercado-sao-jose", "xml-2026-11". */
 export function exportName(cards: readonly XmlExportCard[], clients: ReadonlyMap<string, Client>): string {
