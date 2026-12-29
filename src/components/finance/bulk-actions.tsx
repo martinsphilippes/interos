@@ -2,12 +2,12 @@
 
 import * as React from "react";
 import { useRouter } from "next/navigation";
-import { Landmark, Receipt, Square } from "lucide-react";
+import { CalendarClock, Landmark, Receipt, Square } from "lucide-react";
 import type { ActionResult } from "@/domain/types";
 import { BULK_LIMIT } from "@/domain/billing-emission";
 import type { BulkEmissionItem, BulkEmissionPreview, BulkGenerationItem } from "@/server/finance/bulk";
-import { emitBillingAtBankAction, generateBillingsAction, previewBulkEmissionAction, previewBulkGenerationAction } from "@/server/finance/actions";
-import { formatDate, formatDateKey } from "@/lib/format";
+import { emitBillingAtBankAction, generateBillingsAction, previewBulkEmissionAction, previewBulkGenerationAction, scheduleBankEmissionAction } from "@/server/finance/actions";
+import { dateKey, formatDate, formatDateKey } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -239,7 +239,19 @@ function BulkDialog({
 }
 
 /** Botão que confere os marcados no servidor e abre a janela com a prévia. */
-function PreviewButton<T>({ ids, action, onPreview, children }: { ids: string[]; action: () => Promise<ActionResult<T>>; onPreview: (data: T) => void; children: React.ReactNode }) {
+function PreviewButton<T>({
+  ids,
+  action,
+  onPreview,
+  children,
+  variant,
+}: {
+  ids: string[];
+  action: () => Promise<ActionResult<T>>;
+  onPreview: (data: T) => void;
+  children: React.ReactNode;
+  variant?: "outline";
+}) {
   const [pending, startTransition] = React.useTransition();
   const open = () =>
     startTransition(async () => {
@@ -248,7 +260,7 @@ function PreviewButton<T>({ ids, action, onPreview, children }: { ids: string[];
       onPreview(r.data);
     });
   return (
-    <Button size="sm" className="h-11 md:h-8" onClick={open} loading={pending} disabled={ids.length === 0}>
+    <Button size="sm" variant={variant} className="h-11 md:h-8" onClick={open} loading={pending} disabled={ids.length === 0}>
       {children}
     </Button>
   );
@@ -321,23 +333,91 @@ function BulkGenerationDialog({ items, onClose }: { items: BulkGenerationItem[];
 
 export function BulkEmissionBar({ visible, selection, quickIds, quickLabel }: { visible: boolean; selection: BulkSelection; quickIds: string[]; quickLabel: string }) {
   const [preview, setPreview] = React.useState<BulkEmissionPreview | null>(null);
+  // A mesma prévia serve às duas ações: emitir agora ou voltar para a emissão automática.
+  const [schedule, setSchedule] = React.useState<BulkEmissionPreview | null>(null);
+  const close = () => {
+    setPreview(null);
+    setSchedule(null);
+    selection.set([]);
+  };
   return (
     <>
       <BulkBar visible={visible} selection={selection} quickIds={quickIds} quickLabel={quickLabel} hint="Marque as cobranças para emitir os boletos de uma vez">
+        <PreviewButton ids={selection.ids} action={() => previewBulkEmissionAction({ billingIds: selection.ids })} onPreview={setSchedule} variant="outline">
+          <CalendarClock /> Voltar para a emissão automática
+        </PreviewButton>
         <PreviewButton ids={selection.ids} action={() => previewBulkEmissionAction({ billingIds: selection.ids })} onPreview={setPreview}>
           <Landmark /> Emitir no banco
         </PreviewButton>
       </BulkBar>
-      {preview ? (
-        <BulkEmissionDialog
-          preview={preview}
-          onClose={() => {
-            setPreview(null);
-            selection.set([]);
-          }}
-        />
-      ) : null}
+      {preview ? <BulkEmissionDialog preview={preview} onClose={close} /> : null}
+      {schedule ? <BulkScheduleDialog preview={schedule} onClose={close} /> : null}
     </>
+  );
+}
+
+/**
+ * «Voltar para a emissão automática» em lote: as cobranças "aguardando emissão manual" (sem boleto, sem recusa ou baixa
+ * do banco, vencendo depois de amanhã — a regra é `scheduleBlocker`) voltam para a rotina, que registra cada boleto no
+ * banco N dias antes do vencimento. Nada vai ao banco agora; exige conferir no Net Empresa que não há boleto delas.
+ */
+function BulkScheduleDialog({ preview, onClose }: { preview: BulkEmissionPreview; onClose: () => void }) {
+  const runner = useBulkRunner();
+  const [checked, setChecked] = React.useState(false);
+  const today = dateKey(new Date());
+  const reason = (i: BulkEmissionItem) => i.scheduleProblem;
+  const ready = preview.items.filter((i) => !reason(i));
+  const when = (i: BulkEmissionItem) => (i.emitFrom > today ? `vai ao banco em ${formatDateKey(i.emitFrom)}` : "vai ao banco na próxima rodada da rotina");
+  const line = (i: BulkEmissionItem): Line => {
+    const r = reason(i);
+    return {
+      id: i.billingId,
+      title: `${i.clientName} · ${i.contractNumber}`,
+      detail: `${i.label} · ${money(i.amount, false)}${i.dueDate ? ` · vence ${formatDate(i.dueDate)}` : ""}${r ? "" : ` · ${when(i)}`}`,
+      ...(r ? { note: { text: r, tone: "erro" as const } } : {}),
+    };
+  };
+  const run = () =>
+    runner.start(
+      ready.map((i) => i.billingId),
+      async (billingId) => {
+        const r = await scheduleBankEmissionAction({ billingId, confirmed: true, batch: true });
+        if (!r.ok) return { tone: "erro", message: r.error };
+        return { tone: "ok", message: r.data.emitFrom > today ? `Na emissão automática: vai ao banco em ${formatDateKey(r.data.emitFrom)}` : "Na emissão automática: vai ao banco na próxima rodada" };
+      },
+    );
+  return (
+    <BulkDialog
+      title="Voltar para a emissão automática"
+      description={`${ready.length} cobrança(s) · ${money(
+        ready.reduce((s, i) => s + i.amount, 0),
+        false,
+      )}`}
+      ready={ready.map(line)}
+      problems={preview.items.filter((i) => reason(i)).map(line)}
+      runner={runner}
+      onRun={run}
+      onClose={onClose}
+      canRun={!preview.notReady && ready.length > 0 && checked}
+      runLabel={`Voltar ${ready.length} para a emissão automática`}
+      icon={<CalendarClock />}
+      notReady={preview.notReady}
+      extra={
+        <>
+          <p className="text-xs text-muted">
+            Nada vai ao banco agora: a rotina registra cada boleto no prazo configurado antes do vencimento (a data aparece em cada cobrança; se já estiver nesse prazo, na próxima rodada) e ele aparece sozinho no portal do cliente. Nada é enviado ao cliente aqui. Cobrança cujo boleto foi baixado por ficar «a conferir»: corrija a diferença antes, ou a emissão automática a repete.
+          </p>
+          {ready.length > 0 && !preview.notReady ? (
+            <Checkbox
+              checked={checked}
+              onCheckedChange={(v) => setChecked(v === true)}
+              label="Conferi no Net Empresa: não há boleto destas cobranças"
+              description={`${ready.length} cobrança(s): ${ready.map((i) => `${i.contractNumber} (${i.label})`).join(", ")}`}
+            />
+          ) : null}
+        </>
+      }
+    />
   );
 }
 

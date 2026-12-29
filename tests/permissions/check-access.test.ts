@@ -280,8 +280,8 @@ describe("repositório real", () => {
   // XMLInter: + 1 página, 11 actions (desfazer a importação, abrir e excluir notas, conferir chaves, pedido, sem movimento,
   // dispensar e voltar a cobrar números, cadastrar e excluir sem cliente, exportar) e 5 handlers de API (receber os XML,
   // encerrar a importação, baixar um, a planilha e o arquivo da exportação) no portal.
-  it("inventário: 149 páginas (16 isentas; 25 do Portal do Contador; 14 do app do cliente), 509 funções 'use server' (8 isentas; 78 do portal; 14 do app), 65 handlers de API (25 isentos) e 8 rotas do app", () => {
-    expect(report.totals).toMatchObject({ pages: 149, pagesExempt: 16, serverFunctions: 509, serverFunctionsExempt: 8, apiHandlers: 65, apiExempt: 25, portalPages: 25, portalServerFunctions: 78, portalApiHandlers: 14, clientPages: 14, clientServerFunctions: 14, clientHandlers: 8 });
+  it("inventário: 152 páginas (16 isentas; 25 do Portal do Contador; 14 do app do cliente), 510 funções 'use server' (8 isentas; 78 do portal; 14 do app), 65 handlers de API (25 isentos) e 8 rotas do app", () => {
+    expect(report.totals).toMatchObject({ pages: 152, pagesExempt: 16, serverFunctions: 510, serverFunctionsExempt: 8, apiHandlers: 65, apiExempt: 25, portalPages: 25, portalServerFunctions: 78, portalApiHandlers: 14, clientPages: 14, clientServerFunctions: 14, clientHandlers: 8 });
   });
 
   it("categorias estruturais zeradas: toda página/função/rota tem dono, toda chave existe, todo guard aponta para função, nenhum público trocado", () => {

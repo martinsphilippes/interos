@@ -96,10 +96,14 @@ export const KEYS_AFTER_T0: readonly string[] = [
   "operacao.certificados.agendar",
   "operacao.certificados.emitir",
   "operacao.certificados.cancelar",
+  // Ponto eletrônico (integração PontoGO, docs/integracao-ponto.md): tela nova do CS (item novo no menu, depois de
+  // Churn), só leitura; a configuração é de gestores. Regras provadas em tests/ponto/ponto.test.ts.
+  "cs.ponto.ver",
+  "cs.ponto.configuracao.ver",
 ];
 
 /** Rotas de telas novas em módulos antigos (itens de menu criados depois do T0). */
-export const HREFS_AFTER_T0: readonly string[] = ["/financeiro/faturamento", "/estoque", "/compras", "/admin/empresas-erp", "/admin/parceiros", "/certificados"];
+export const HREFS_AFTER_T0: readonly string[] = ["/financeiro/faturamento", "/estoque", "/compras", "/admin/empresas-erp", "/admin/parceiros", "/certificados", "/cs/ponto"];
 
 /** A chave (ou tela) pertence a um módulo criado depois do T0 (ou é uma chave nova)? */
 export function isAfterT0Key(key: string): boolean {
