@@ -604,5 +604,34 @@ export const CS = {
         ],
       },
     },
+    {
+      key: "cs.ponto",
+      module: "cs",
+      label: "Ponto eletrônico",
+      description:
+        "Dados do sistema de ponto (PontoGO / Intercert Ponto) por empresa: colaboradores, marcações, solicitações, ocorrências, fechamentos, horas, arquivos e plano; visão do contador. Simulado até o conector existir (docs/integracao-ponto.md).",
+      routes: ["/cs/ponto", "/cs/ponto/[id]"],
+      // Novo (fase 1 da integração de ponto): leitura para todo o módulo CS; sem ações (somente leitura).
+      rule: "all",
+      nav: {
+        menu: "cs",
+        href: "/cs/ponto",
+        order: 9,
+        label: "Ponto eletrônico",
+        icon: "Timer",
+        wave: 3,
+      },
+      sections: [
+        {
+          key: "cs.ponto.configuracao.ver",
+          label: "Configuração da integração de ponto",
+          // Conexão, chave (só presença) e empresas sem cliente: gestão.
+          rule: { manager: true },
+          routes: ["/cs/ponto/configuracao"],
+        },
+      ],
+      actions: [],
+      scope: null,
+    },
   ],
 } as const satisfies ModuleDef;
