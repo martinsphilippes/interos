@@ -19,9 +19,14 @@ export type ChannelStatus = "ativo" | "caiu" | "desligado";
 /** Andamento de cada sincronização pedida ao aplicativo do celular. */
 export type SyncState = "pedida" | "chegando" | "pronta" | "recusada" | "falhou";
 
-/** Número de WhatsApp ligado pelo escritório. Id = `phone_number_id` da Meta: um número é de um escritório só. */
+/**
+ * Número de WhatsApp do escritório. Id `<escritório>__<número na Meta>`: se o mesmo número passar um dia para outro
+ * escritório, as conversas de um nunca se misturam com as do outro. Ligado, ele é de um só.
+ */
 export interface ChatChannel extends BaseEntity {
   officeId: string;
+  /** `phone_number_id` da Meta. */
+  numberId: string;
   wabaId: string;
   /** Só dígitos, com o código do país. */
   phone: string;
@@ -35,9 +40,11 @@ export interface ChatChannel extends BaseEntity {
   statusReason?: string;
   /** Continua no aplicativo WhatsApp Business do celular. */
   onApp?: boolean;
-  /** Cifrados; nunca saem do servidor. */
+  /** Cifrados; nunca saem do servidor. Desligado e com a chave: foi achado na conta, e dá para ligar sem a janela da Meta. */
   tokenSealed?: string;
   pinSealed?: string;
+  /** O número já tinha a confirmação em duas etapas: falta o responsável dizer o código. */
+  needsPin?: true;
   contactSync?: SyncState;
   historySync?: SyncState;
   /** Quanto do histórico já chegou (0 a 100). */
@@ -101,6 +108,8 @@ export interface Chat extends BaseEntity {
   lastInboundWamid?: string;
   /** Última vez que alguém do escritório escreveu (automática e lote não contam). */
   lastReplyAt?: string;
+  /** Último modelo que saiu para ela: conta no limite diário do número. */
+  templateAt?: string;
   lastAt?: string;
   lastText?: string;
   lastFrom?: ChatSide;
@@ -165,7 +174,9 @@ export interface ChatMessage extends BaseEntity {
   /** O que dizia antes de ser editada ou apagada: só para o responsável. */
   original?: string;
   templateName?: string;
+  /** Envio em lote e a linha dele. */
   batchId?: string;
+  itemId?: string;
   billing?: ChatBilling;
   taskId?: string;
 }
@@ -600,5 +611,6 @@ export const usageId = (channelId: string, now: Date): string => `${channelId}__
 // Número
 // ---------------------------------------------------------------------------
 
+export const channelId = (officeId: string, numberId: string): string => `${officeId}__${numberId}`;
 export const channelLabel = (c: Pick<ChatChannel, "label" | "name" | "phone">): string => c.label || phoneText(c.phone) || c.name;
 export const CHANNEL_STATUS_LABELS: Record<ChannelStatus, string> = { ativo: "Ligado", caiu: "Caiu", desligado: "Desligado" };

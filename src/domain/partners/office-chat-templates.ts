@@ -24,7 +24,7 @@ export interface TemplateField {
 export type ChatTemplateStatus = "analise" | "aprovado" | "recusado" | "pausado" | "desligado";
 export type ChatTemplateCategory = "utilidade" | "divulgacao" | "outra";
 
-/** Modelo na conta do escritório na Meta. Id `<conta>__<id na Meta>`: os números da mesma conta usam os mesmos. */
+/** Modelo na conta do escritório na Meta. Id `<escritório>__<id na Meta>`: os números da mesma conta usam os mesmos. */
 export interface ChatTemplate extends BaseEntity {
   officeId: string;
   wabaId: string;

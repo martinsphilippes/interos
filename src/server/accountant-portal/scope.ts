@@ -71,7 +71,15 @@ export type OfficeOwnedCollection =
   | typeof COLLECTIONS.partnerXmlMonths
   | typeof COLLECTIONS.partnerXmlSeries
   | typeof COLLECTIONS.partnerXmlMoves
-  | typeof COLLECTIONS.partnerXmlBoxes;
+  | typeof COLLECTIONS.partnerXmlBoxes
+  | typeof COLLECTIONS.partnerChatChannels
+  | typeof COLLECTIONS.partnerChats
+  | typeof COLLECTIONS.partnerChatMessages
+  | typeof COLLECTIONS.partnerChatSettings
+  | typeof COLLECTIONS.partnerChatTemplates
+  | typeof COLLECTIONS.partnerChatBatches
+  | typeof COLLECTIONS.partnerChatBatchItems
+  | typeof COLLECTIONS.partnerChatUsage;
 
 type OfficeOwned = BaseEntity & { officeId: string };
 type Where = NonNullable<ListOptions["where"]>;

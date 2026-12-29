@@ -3,7 +3,7 @@
  * documentação da Meta, com números e nomes inventados.
  */
 import { describe, expect, it } from "vitest";
-import { channelOf, readChange, splitWebhook, type ChatEvent, type RawChange } from "../../src/domain/partners/office-chat-webhook";
+import { numberOf, readChange, splitWebhook, type ChatEvent, type RawChange } from "../../src/domain/partners/office-chat-webhook";
 
 const RECEIVED = "2026-12-15T13:00:00.000Z";
 const TS = String(Date.parse("2026-12-15T12:59:00.000Z") / 1000);
@@ -22,7 +22,7 @@ const content = (m: object) => {
 describe("mensagem do cliente", () => {
   it("texto, com quem mandou, a hora e a mensagem citada", () => {
     expect(inbound({ type: "text", text: { body: "Bom dia" }, context: { id: "wamid.0", from: "5588998110000" } })).toEqual([
-      { type: "mensagem", channelId: "100", contact, message: { kind: "texto", text: "Bom dia", wamid: "wamid.1", at: AT, from: "cliente", quote: "wamid.0" } },
+      { type: "mensagem", contact, message: { kind: "texto", text: "Bom dia", wamid: "wamid.1", at: AT, from: "cliente", quote: "wamid.0" } },
     ]);
   });
 
@@ -75,7 +75,7 @@ describe("mensagem do cliente", () => {
   });
 
   it("reação, edição e mensagem apagada mudam a original", () => {
-    expect(inbound({ type: "reaction", reaction: { message_id: "wamid.9", emoji: "👍" } })).toEqual([{ type: "reacao", channelId: "100", contact, from: "cliente", wamid: "wamid.9", emoji: "👍", at: AT }]);
+    expect(inbound({ type: "reaction", reaction: { message_id: "wamid.9", emoji: "👍" } })).toEqual([{ type: "reacao", contact, from: "cliente", wamid: "wamid.9", emoji: "👍", at: AT }]);
     expect(inbound({ type: "reaction", reaction: { message_id: "wamid.9" } })).toMatchObject([{ type: "reacao", emoji: null }]);
     expect(inbound({ type: "reaction", reaction: { message_id: "wamid.9", emoji: "" } })).toMatchObject([{ emoji: null }]);
     expect(inbound({ type: "edit", edit: { original_message_id: "wamid.9", message: { type: "image", image: { id: "m", caption: "Nova legenda" } } } })).toMatchObject([{ type: "editada", wamid: "wamid.9", text: "Nova legenda", from: "cliente" }]);
@@ -83,8 +83,8 @@ describe("mensagem do cliente", () => {
   });
 
   it("contato que troca de número ou de código", () => {
-    expect(read("messages", { messages: [{ from: "558898112040", id: "x", type: "system", system: { type: "user_changed_number", wa_id: "5588911112222" } }] })).toEqual([{ type: "troca", channelId: "100", contact: { phone: "558898112040" }, to: { phone: "5588911112222" } }]);
-    expect(read("messages", { messages: [{ id: "x", type: "system", system: { type: "user_changed_user_id", user_id: "BR.2", previous_user_id: "BR.1" } }] })).toEqual([{ type: "troca", channelId: "100", contact: { userId: "BR.1" }, to: { userId: "BR.2" } }]);
+    expect(read("messages", { messages: [{ from: "558898112040", id: "x", type: "system", system: { type: "user_changed_number", wa_id: "5588911112222" } }] })).toEqual([{ type: "troca", contact: { phone: "558898112040" }, to: { phone: "5588911112222" } }]);
+    expect(read("messages", { messages: [{ id: "x", type: "system", system: { type: "user_changed_user_id", user_id: "BR.2", previous_user_id: "BR.1" } }] })).toEqual([{ type: "troca", contact: { userId: "BR.1" }, to: { userId: "BR.2" } }]);
     expect(inbound({ type: "system", system: { type: "customer_identity_changed" } })).toEqual([]);
   });
 
@@ -98,7 +98,7 @@ describe("o que saiu pelo celular", () => {
 
   it("é mensagem do escritório, para o contato", () => {
     expect(echo({ from: "5588998110000", to: "558898112040", to_user_id: "BR.777", type: "text", text: { body: "Já vai" } })).toEqual([
-      { type: "mensagem", channelId: "100", contact: { phone: "558898112040", userId: "BR.777" }, message: { kind: "texto", text: "Já vai", wamid: "wamid.e", at: AT, from: "escritorio" } },
+      { type: "mensagem", contact: { phone: "558898112040", userId: "BR.777" }, message: { kind: "texto", text: "Já vai", wamid: "wamid.e", at: AT, from: "escritorio" } },
     ]);
   });
 
@@ -112,7 +112,7 @@ describe("situação do que foi mandado", () => {
   const status = (s: object, extra: object = {}) => read("messages", { statuses: [{ id: "wamid.s", timestamp: TS, recipient_id: "558898112040", ...s }], ...extra });
 
   it("leva o id do portal, a hora e o código da pessoa", () => {
-    expect(status({ status: "delivered", biz_opaque_callback_data: "msg_1", recipient_user_id: "BR.777" })).toEqual([{ type: "situacao", channelId: "100", contact: { phone: "558898112040", userId: "BR.777" }, wamid: "wamid.s", state: "entregue", at: AT, ref: "msg_1" }]);
+    expect(status({ status: "delivered", biz_opaque_callback_data: "msg_1", recipient_user_id: "BR.777" })).toEqual([{ type: "situacao", contact: { phone: "558898112040", userId: "BR.777" }, wamid: "wamid.s", state: "entregue", at: AT, ref: "msg_1" }]);
     expect((["sent", "read", "played", "failed"] as const).map((v) => status({ status: v })[0])).toMatchObject([{ state: "enviada" }, { state: "lida" }, { state: "lida" }, { state: "falhou" }]);
     expect(status({ status: "deleted" })).toEqual([]);
     expect(status({ status: "read", recipient_type: "group" })).toEqual([]);
@@ -162,7 +162,6 @@ describe("o que vem do celular ao ligar", () => {
     expect(read("history", value)).toEqual([
       {
         type: "historico",
-        channelId: "100",
         progress: 55,
         threads: [
           {
@@ -185,14 +184,14 @@ describe("o que vem do celular ao ligar", () => {
   });
 
   it("recusado no celular", () => {
-    expect(read("history", { history: [{ errors: [{ code: 2593109, title: "declined" }] }] })).toEqual([{ type: "historico-recusado", channelId: "100" }]);
-    expect(read("history", { errors: [{ code: 2593109 }] })).toEqual([{ type: "historico-recusado", channelId: "100" }]);
+    expect(read("history", { history: [{ errors: [{ code: 2593109, title: "declined" }] }] })).toEqual([{ type: "historico-recusado" }]);
+    expect(read("history", { errors: [{ code: 2593109 }] })).toEqual([{ type: "historico-recusado" }]);
   });
 
   it("agenda: nome de quem só aparece como número; quem foi apagado lá não perde o nome aqui", () => {
     const sync = (action: string, c: object) => ({ type: "contact", contact: c, action, metadata: { timestamp: TS } });
     const state_sync = [sync("add", { full_name: "Joana Mercado", first_name: "Joana", phone_number: "558898112040" }), sync("remove", { full_name: "Rui", phone_number: "5511911112222" }), sync("add", { first_name: "Rita", user_id: "BR.55", username: "rita" }), sync("add", { phone_number: "5511911113333" })];
-    expect(read("smb_app_state_sync", { state_sync })).toEqual([{ type: "agenda", channelId: "100", entries: [{ contact: { phone: "558898112040" }, name: "Joana Mercado" }, { contact: { userId: "BR.55", username: "rita" }, name: "Rita" }] }]);
+    expect(read("smb_app_state_sync", { state_sync })).toEqual([{ type: "agenda", entries: [{ contact: { phone: "558898112040" }, name: "Joana Mercado" }, { contact: { userId: "BR.55", username: "rita" }, name: "Rita" }] }]);
     expect(read("smb_app_state_sync", { state_sync: [] })).toEqual([]);
   });
 });
@@ -224,7 +223,7 @@ describe("entrada", () => {
 
   it("separa as mudanças, com a conta de cada uma, e descarta campo que não interessa", () => {
     const payload = { object: "whatsapp_business_account", entry: [{ id: "900", changes: [change("messages"), change("flows"), change("account_update", { event: "X" })] }, { id: "901", changes: [change("history")] }] };
-    expect(splitWebhook(payload).map((c) => [c.entryId, c.field, channelOf(c)])).toEqual([["900", "messages", "100"], ["900", "account_update", ""], ["901", "history", "100"]]);
+    expect(splitWebhook(payload).map((c) => [c.entryId, c.field, numberOf(c)])).toEqual([["900", "messages", "100"], ["900", "account_update", ""], ["901", "history", "100"]]);
   });
 
   it("formato estranho não derruba nada", () => {

@@ -135,6 +135,8 @@ export interface PartnerOffice extends BaseEntity {
   assistantQuestions?: number;
   /** XMLInter: notas guardadas (padrão XML_NOTES_DEFAULT). */
   xmlNotes?: number;
+  /** ConnectInter: números de WhatsApp que pode ligar (padrão CHAT_NUMBERS_DEFAULT). */
+  chatNumbers?: number;
   /** Fornecedor em Contas a Pagar (credor dos títulos de comissão do escritório, D4); criado na primeira comissão elegível. */
   supplierId?: string;
   updatedBy?: string;
@@ -336,6 +338,9 @@ export const PARTNER_NOTICE_KINDS = [
   "financeiro_do_dia",
   "pix_alterado",
   "assistente_limite",
+  "conversa_esperando",
+  "envio_parado",
+  "whatsapp_caiu",
 ] as const;
 export type PartnerNoticeKind = (typeof PARTNER_NOTICE_KINDS)[number];
 

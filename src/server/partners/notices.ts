@@ -31,6 +31,8 @@ export interface OfficeNoticeInput {
   entity?: { type: string; id: string };
   /** Chave do evento de origem (um aviso por evento e pessoa; um e-mail por evento). */
   eventKey: string;
+  /** Só a estas pessoas, das que podem ver o assunto. Ausente = a todas elas. */
+  only?: (member: PartnerMembership) => boolean;
   /** E-mail ao escritório; null = só o aviso no portal (ex.: licenças, que vão num resumo diário à parte). `people`: também a cada pessoa avisada. */
   email?: { subject: string; text: string; people?: boolean } | null;
 }
@@ -58,7 +60,7 @@ export async function noticeRecipients(office: PartnerOffice, kind: PartnerNotic
 export async function noticeOffice(input: OfficeNoticeInput): Promise<OfficeNoticeResult> {
   const office = await getById<PartnerOffice>(COLLECTIONS.partnerOffices, input.officeId);
   if (!office || office.status !== "ativo") return none;
-  const recipients = await noticeRecipients(office, input.kind);
+  const recipients = (await noticeRecipients(office, input.kind)).filter((m) => !input.only || input.only(m));
   // Ninguém do escritório pode ver o assunto (submódulo desligado, por exemplo): nem aviso nem e-mail.
   if (recipients.length === 0) return none;
   let created = 0;

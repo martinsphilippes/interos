@@ -53,6 +53,31 @@ const TEXTS: Record<number, string> = {
   133010: `O número precisa ser registrado outra vez. ${RECONNECT}`,
 };
 
+export const NO_ANSWER = "O WhatsApp não respondeu. Tente de novo em alguns minutos.";
+
+/** Recusas só de quem está ligando um número. */
+const CONNECTING: Record<number, string> = {
+  133005: "O código não confere. É o da confirmação em duas etapas deste número.",
+  133006: "O número ainda precisa ser verificado na Meta. Clique em Ligar WhatsApp e confirme o código que chega por SMS.",
+  133008: "Muitas tentativas com o código errado. Tente de novo mais tarde.",
+  133009: "Muitas tentativas seguidas. Espere alguns minutos e tente de novo.",
+  133015: "O número acabou de ser desligado de outro lugar. Espere alguns minutos e tente de novo.",
+  133016: "O número foi ligado e desligado muitas vezes. A Meta só libera daqui a três dias.",
+};
+/** O número já tem confirmação em duas etapas, com um código que só o escritório sabe. */
+export const WRONG_PIN = 133005;
+
+export function connectText(code: number | undefined, detail?: string): string {
+  const known = code === undefined ? undefined : CONNECTING[code];
+  return known ?? `A Meta não deixou ligar o número${detail ? `: ${detail.replace(/\.$/, "")}` : ""}${code ? ` (código ${code})` : ""}. Tente de novo e, se continuar, avise a Intercert.`;
+}
+
+/** O que a Meta aponta de errado no número ou na conta, ao perguntar pela saúde. */
+export function healthText(code: number | undefined, text?: string): string {
+  const known = code === undefined ? undefined : TEXTS[code];
+  return known ?? `A Meta aponta um problema${text ? `: ${text.replace(/\.$/, "")}` : ""}${code ? ` (código ${code})` : ""}. Veja ${MANAGER}.`;
+}
+
 /** O que dizer. Sem explicação conhecida, vai o que a Meta escreveu, com o código: é por ele que se procura. */
 export function refusalText(code: number | undefined, detail?: string): string {
   const known = code === undefined ? undefined : TEXTS[code];

@@ -264,6 +264,7 @@ export const EVENT_TYPE_LABELS: Record<EventType, string> = {
   "partner.finance_changed": "Escritório parceiro alterou honorários ou ajustes do financeiro próprio",
   "partner.assistant_limit": "Escritório parceiro usou todas as perguntas do mês no Assistente de IA",
   "partner.xml_changed": "Escritório parceiro importou, exportou ou excluiu notas do XMLInter",
+  "partner.chat_changed": "Escritório parceiro ligou número, mandou em lote ou excluiu conversa no ConnectInter",
 };
 
 const DOMAIN_LABELS: Record<string, string> = {

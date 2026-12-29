@@ -27,17 +27,17 @@ export interface ReadMessage extends ReadContent {
 }
 
 export type ChatEvent =
-  | { type: "mensagem"; channelId: string; contact: ContactRef; message: ReadMessage; history?: true }
-  | { type: "reacao"; channelId: string; contact: ContactRef; from: ChatSide; wamid: string; emoji: string | null; at: string }
-  | { type: "editada"; channelId: string; contact: ContactRef; from: ChatSide; wamid: string; text: string; at: string }
-  | { type: "apagada"; channelId: string; contact: ContactRef; from: ChatSide; wamid: string; at: string }
+  | { type: "mensagem"; contact: ContactRef; message: ReadMessage; history?: true }
+  | { type: "reacao"; contact: ContactRef; from: ChatSide; wamid: string; emoji: string | null; at: string }
+  | { type: "editada"; contact: ContactRef; from: ChatSide; wamid: string; text: string; at: string }
+  | { type: "apagada"; contact: ContactRef; from: ChatSide; wamid: string; at: string }
   /** `ref` é o id que o portal mandou junto; `wamid`, o que o WhatsApp deu. */
-  | { type: "situacao"; channelId: string; contact: ContactRef; wamid: string; ref?: string; state: ChatMessageState; at: string; code?: number; detail?: string; billing?: ChatBilling }
+  | { type: "situacao"; contact: ContactRef; wamid: string; ref?: string; state: ChatMessageState; at: string; code?: number; detail?: string; billing?: ChatBilling }
   /** A mesma pessoa com outro telefone ou outro código. */
-  | { type: "troca"; channelId: string; contact: ContactRef; to: ContactRef }
-  | { type: "agenda"; channelId: string; entries: { contact: ContactRef; name?: string }[] }
-  | { type: "historico"; channelId: string; progress?: number; threads: { contact: ContactRef; messages: ReadMessage[] }[] }
-  | { type: "historico-recusado"; channelId: string }
+  | { type: "troca"; contact: ContactRef; to: ContactRef }
+  | { type: "agenda"; entries: { contact: ContactRef; name?: string }[] }
+  | { type: "historico"; progress?: number; threads: { contact: ContactRef; messages: ReadMessage[] }[] }
+  | { type: "historico-recusado" }
   /** `conferir`: algo mudou na conta; a situação de verdade se pergunta à Meta. */
   | { type: "conta"; wabaId: string; state: "caiu" | "voltou" | "conferir"; reason?: string; appId?: string }
   | { type: "modelo"; wabaId: string; templateId: string; name?: string; language?: string; status?: string; category?: string; reason?: string };
@@ -132,7 +132,6 @@ function contactOf(phone: string, userId: string, profiles: readonly Obj[]): Con
 // ---------------------------------------------------------------------------
 
 interface Ctx {
-  channelId: string;
   /** Número do escritório, só dígitos. */
   own: string;
   receivedAt: string;
@@ -149,23 +148,22 @@ function readMessage(m: Obj, from: ChatSide, ctx: Ctx): ReadMessage | null {
 
 /** Mensagem nova, reação, edição, mensagem apagada ou contato que trocou de número. */
 function fromMessage(m: Obj, contact: ContactRef, from: ChatSide, ctx: Ctx, history = false): ChatEvent | null {
-  const { channelId } = ctx;
   const at = timeOf(m.timestamp, ctx.receivedAt);
   if (m.type === "reaction") {
     const r = obj(m.reaction);
-    return str(r.message_id) ? { type: "reacao", channelId, contact, from, wamid: str(r.message_id), emoji: str(r.emoji, 16) || null, at } : null;
+    return str(r.message_id) ? { type: "reacao", contact, from, wamid: str(r.message_id), emoji: str(r.emoji, 16) || null, at } : null;
   }
   if (m.type === "edit") {
     const e = obj(m.edit);
     const content = readContent(obj(e.message));
-    return str(e.original_message_id) && content ? { type: "editada", channelId, contact, from, wamid: str(e.original_message_id), text: content.text, at } : null;
+    return str(e.original_message_id) && content ? { type: "editada", contact, from, wamid: str(e.original_message_id), text: content.text, at } : null;
   }
   if (m.type === "revoke") {
     const wamid = str(obj(m.revoke).original_message_id);
-    return wamid ? { type: "apagada", channelId, contact, from, wamid, at } : null;
+    return wamid ? { type: "apagada", contact, from, wamid, at } : null;
   }
   const message = readMessage(m, from, ctx);
-  return message && { type: "mensagem", channelId, contact, message, ...(history ? { history: true as const } : {}) };
+  return message && { type: "mensagem", contact, message, ...(history ? { history: true as const } : {}) };
 }
 
 function readMessages(value: Obj, ctx: Ctx): ChatEvent[] {
@@ -173,18 +171,17 @@ function readMessages(value: Obj, ctx: Ctx): ChatEvent[] {
   return list(value.messages).flatMap((m): ChatEvent[] => {
     if (m.group_id) return [];
     const sender = digitsOnly(str(m.from));
-    if (m.type === "system") return systemEvent(obj(m.system), sender, ctx);
+    if (m.type === "system") return systemEvent(obj(m.system), sender);
     const contact = contactOf(sender, str(m.from_user_id), profiles);
     const event = contact && fromMessage(m, contact, "cliente", ctx);
     return event ? [event] : [];
   });
 }
 
-function systemEvent(s: Obj, sender: string, ctx: Ctx): ChatEvent[] {
+function systemEvent(s: Obj, sender: string): ChatEvent[] {
   const kind = str(s.type);
-  const { channelId } = ctx;
-  if (kind === "user_changed_number" && sender && digitsOnly(str(s.wa_id))) return [{ type: "troca", channelId, contact: { phone: sender }, to: { phone: digitsOnly(str(s.wa_id)), ...given("userId", str(s.user_id)) } }];
-  if (kind === "user_changed_user_id" && str(s.previous_user_id) && str(s.user_id)) return [{ type: "troca", channelId, contact: { userId: str(s.previous_user_id) }, to: { userId: str(s.user_id) } }];
+  if (kind === "user_changed_number" && sender && digitsOnly(str(s.wa_id))) return [{ type: "troca", contact: { phone: sender }, to: { phone: digitsOnly(str(s.wa_id)), ...given("userId", str(s.user_id)) } }];
+  if (kind === "user_changed_user_id" && str(s.previous_user_id) && str(s.user_id)) return [{ type: "troca", contact: { userId: str(s.previous_user_id) }, to: { userId: str(s.user_id) } }];
   return [];
 }
 
@@ -223,7 +220,6 @@ function readStatuses(value: Obj, ctx: Ctx): ChatEvent[] {
     return [
       {
         type: "situacao",
-        channelId: ctx.channelId,
         contact,
         wamid,
         state,
@@ -246,10 +242,9 @@ const HISTORY_REFUSED = 2593109;
 const USER_ID = /^[A-Z]{2}\.[A-Za-z0-9.]+$/;
 
 function readHistory(value: Obj, ctx: Ctx): ChatEvent[] {
-  const { channelId } = ctx;
   const blocks = list(value.history);
   const refused = [...list(value.errors), ...blocks.flatMap((b) => list(b.errors))].some((e) => Number(e.code) === HISTORY_REFUSED);
-  if (refused) return [{ type: "historico-recusado", channelId }];
+  if (refused) return [{ type: "historico-recusado" }];
   const out = blocks.map((block): ChatEvent => {
     const threads = list(block.threads).flatMap((t) => {
       const id = str(t.id);
@@ -266,7 +261,7 @@ function readHistory(value: Obj, ctx: Ctx): ChatEvent[] {
       return messages.length ? [{ contact: { ...contact, ...given("username", str(context.username, 60)) }, messages }] : [];
     });
     const progress = Number(obj(block.metadata).progress);
-    return { type: "historico", channelId, threads, ...(Number.isFinite(progress) ? { progress: Math.min(100, Math.max(0, Math.round(progress))) } : {}) };
+    return { type: "historico", threads, ...(Number.isFinite(progress) ? { progress: Math.min(100, Math.max(0, Math.round(progress))) } : {}) };
   });
   // Os arquivos dos últimos dias vêm em avisos à parte, uma mensagem em cada.
   const profiles = list(value.contacts);
@@ -281,14 +276,14 @@ function readHistory(value: Obj, ctx: Ctx): ChatEvent[] {
 }
 
 /** A agenda do celular dá nome a quem só aparece como número. Contato apagado lá continua com o nome daqui. */
-function readContacts(value: Obj, ctx: Ctx): ChatEvent[] {
+function readContacts(value: Obj): ChatEvent[] {
   const entries = list(value.state_sync).flatMap((s) => {
     const c = obj(s.contact);
     const contact = contactOf(digitsOnly(str(c.phone_number)), str(c.user_id), []);
     const name = str(c.full_name, 120) || str(c.first_name, 120);
     return contact && s.action !== "remove" && name ? [{ contact: { ...contact, ...given("username", str(c.username, 60)) }, name }] : [];
   });
-  return entries.length ? [{ type: "agenda", channelId: ctx.channelId, entries }] : [];
+  return entries.length ? [{ type: "agenda", entries }] : [];
 }
 
 // ---------------------------------------------------------------------------
@@ -371,8 +366,8 @@ export function splitWebhook(payload: unknown): RawChange[] {
   );
 }
 
-/** O número de que a mudança fala; vazio nas que são da conta inteira. */
-export const channelOf = (change: Pick<RawChange, "value">): string => str(obj(obj(change.value).metadata).phone_number_id);
+/** O número de que a mudança fala, na Meta; vazio nas que são da conta inteira. */
+export const numberOf = (change: Pick<RawChange, "value">): string => str(obj(obj(change.value).metadata).phone_number_id);
 
 export function readChange(change: RawChange, receivedAt: string): ChatEvent[] {
   const value = obj(change.value);
@@ -386,9 +381,8 @@ export function readChange(change: RawChange, receivedAt: string): ChatEvent[] {
     case "business_capability_update":
       return [{ type: "conta", wabaId: change.entryId, state: "conferir" }];
   }
-  const channelId = channelOf(change);
-  if (!channelId) return [];
-  const ctx: Ctx = { channelId, own: digitsOnly(str(obj(value.metadata).display_phone_number)), receivedAt };
+  if (!numberOf(change)) return [];
+  const ctx: Ctx = { own: digitsOnly(str(obj(value.metadata).display_phone_number)), receivedAt };
   switch (change.field) {
     case "messages":
       return [...readMessages(value, ctx), ...readStatuses(value, ctx)];
@@ -397,7 +391,7 @@ export function readChange(change: RawChange, receivedAt: string): ChatEvent[] {
     case "history":
       return readHistory(value, ctx);
     case "smb_app_state_sync":
-      return readContacts(value, ctx);
+      return readContacts(value);
     default:
       return [];
   }

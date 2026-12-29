@@ -4,6 +4,8 @@ import {
   MAX_TRIES,
   NO_BATCH,
   NO_PHONE,
+  NO_TEMPLATE,
+  ONLY_PDF,
   attemptOutcome,
   batchFileProblem,
   batchSummary,
@@ -13,6 +15,7 @@ import {
   draftDocuments,
   draftNotice,
   joinNames,
+  lineProblem,
   nextMorning,
   type BatchFile,
   type BatchItemState,
@@ -193,6 +196,17 @@ describe("custo e hora de sair", () => {
     // Quinta à noite: sexta é Natal, então segunda.
     expect(nextMorning(new Date("2026-12-24T23:30:00.000Z")).toISOString()).toBe("2026-12-28T11:00:00.000Z");
     expect(nextMorning(new Date("2026-12-19T09:00:00.000Z")).toISOString()).toBe("2026-12-21T11:00:00.000Z");
+  });
+});
+
+describe("o que chega a cada contato", () => {
+  it("nas 24 horas vai tudo; depois, só com modelo aprovado e só PDF", () => {
+    expect(lineProblem({ open: true }, "folha.xlsx", false)).toBeNull();
+    expect(lineProblem({}, "das.pdf", true)).toBeNull();
+    expect(lineProblem({}, "das.pdf", false)).toBe(NO_TEMPLATE);
+    expect(lineProblem({}, "folha.xlsx", true)).toBe(ONLY_PDF);
+    // Aviso não leva arquivo.
+    expect(lineProblem({}, undefined, true)).toBeNull();
   });
 });
 

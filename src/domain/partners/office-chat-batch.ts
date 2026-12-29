@@ -355,6 +355,16 @@ export function batchSummary(
   };
 }
 
+export const NO_TEMPLATE = "Passaram 24 horas desde a última mensagem do cliente, e o modelo ainda não foi aprovado.";
+export const ONLY_PDF = "Passaram 24 horas desde a última mensagem do cliente: agora o WhatsApp só leva PDF.";
+
+/** Por que esta mensagem não chega a este contato agora; null = chega. Aviso vai sem arquivo. */
+export function lineProblem(contact: Pick<BatchContact, "open">, fileName: string | undefined, hasTemplate: boolean): string | null {
+  if (contact.open) return null;
+  if (!hasTemplate) return NO_TEMPLATE;
+  return fileName && fileExtension(fileName) !== "pdf" ? ONLY_PDF : null;
+}
+
 /** Oito da manhã do próximo dia útil (ou de hoje, se ainda não chegou). */
 export function nextMorning(now: Date): Date {
   const today = dateKey(now);
