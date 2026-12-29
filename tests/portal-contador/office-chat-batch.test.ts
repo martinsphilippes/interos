@@ -93,6 +93,17 @@ describe("o documento pelo nome do arquivo", () => {
     expect(title("Balancete 3 tri.pdf", "2026-T3")).toBe("balancete de 3º tri/2026");
     expect(title("DARF IRPJ.pdf", null)).toBe("DARF");
   });
+  it("conhece os nomes que o portal do Simples e o programa do imposto de renda dão", () => {
+    expect(title("PGDASD-RECIBO-11222333202611001.pdf")).toBe("recibo do Simples Nacional de novembro de 2026");
+    expect(title("PGDASD-EXTRATO-11222333202611001.pdf")).toBe("extrato do Simples Nacional de novembro de 2026");
+    expect(title("Extrato do Simples Nacional.pdf")).toBe("extrato do Simples Nacional de novembro de 2026");
+    expect(title("Simples Nacional.pdf")).toBe("DAS de novembro de 2026");
+    expect(title("11122233344-IRPF-2026-2025-origi-imagem-declaracao.pdf", "2025")).toBe("declaração do imposto de renda de 2025");
+    expect(title("Recibo IRPF 2025.pdf", "2025")).toBe("recibo do imposto de renda de 2025");
+    expect(title("Recibo de entrega do Imposto de Renda.pdf", null)).toBe("recibo do imposto de renda");
+    expect(title("DARF IRPF quota 1.pdf", null)).toBe("DARF");
+    expect(title("Informe de Rendimentos.pdf", "2025")).toBe("informe de rendimentos de 2025");
+  });
   it("sem reconhecer, usa o nome do arquivo limpo; 'das' no meio da frase não é o imposto", () => {
     expect(title("Relatório_das_vendas_11222333000181.pdf")).toBe("Relatório das vendas");
     expect(title("12345678901234.pdf")).toBe("12345678901234.pdf");

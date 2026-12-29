@@ -96,7 +96,7 @@ export function BatchProgress({ officeId, at, start, filter, q, channel, cancel 
     <>
       <PageHeader
         title={batch.title}
-        badge={<BatchStatusBadge status={batch.status} />}
+        badge={<BatchStatusBadge batch={batch} />}
         description={`${batch.byName}, ${formatWhen(batch.createdAt)}${channel ? `, pelo número ${channel}` : ""}`}
         breadcrumbs={[{ label: "Envios", href: BATCHES_PATH }, { label: batch.kind === "aviso" ? "Aviso" : "Documentos" }]}
         actions={
@@ -171,7 +171,7 @@ function BatchBand({ officeId, at, batch, waiting, read, cancel }: { officeId: s
     enviando: `${formatNumber(batch.sent + failed)} de ${formatNumber(batch.total)} já saíram. Pode fechar a tela: o envio continua.`,
     parado: reason ?? "O envio parou.",
     pronto: failed ? `${failed === 1 ? "1 mensagem não foi" : `${formatNumber(failed)} mensagens não foram`}. O motivo está em cada uma.` : null,
-    cancelado: `Cancelado${batch.endedByName ? ` por ${batch.endedByName}` : ""}${batch.finishedAt ? `, ${formatWhen(batch.finishedAt)}` : ""}. O que já tinha saído não volta.`,
+    cancelado: `Cancelado${batch.endedByName ? ` por ${batch.endedByName}` : ""}${batch.finishedAt ? `, ${formatWhen(batch.finishedAt)}` : ""}.${batch.sent ? " O que já tinha saído não volta." : ""}`,
   }[status];
   if (!text) return null;
   const busy = going !== null || stop.pending;

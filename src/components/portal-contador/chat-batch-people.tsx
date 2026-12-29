@@ -160,7 +160,7 @@ function DocumentLine({ row, doc, choices }: { row: BatchRow; doc: BatchDoc; cho
 }
 
 /** Quem não recebe. `force`: incluir assim mesmo o que era só um cuidado. */
-export function BatchSkips({ skipped, already, force, busy }: { skipped: readonly BatchSkip[]; already: number; force: (ids: string[]) => void; busy: boolean }) {
+export function BatchSkips({ skipped, already, force, onFix, busy }: { skipped: readonly BatchSkip[]; already: number; force: (ids: string[]) => void; /** Foi completar o cadastro, em outra aba. */ onFix: () => void; busy: boolean }) {
   const [all, setAll] = React.useState(false);
   if (!skipped.length && !already) return null;
   const shown = all ? skipped : skipped.slice(0, SKIPS);
@@ -173,7 +173,7 @@ export function BatchSkips({ skipped, already, force, busy }: { skipped: readonl
         </CardTitle>
         {forceable.length > 1 ? (
           <Button type="button" size="sm" variant="outline" className="max-md:h-11" disabled={busy} onClick={() => force(forceable.map((s) => s.id))}>
-            Incluir os {formatNumber(forceable.length)} que dá
+            Incluir os {formatNumber(forceable.length)} assim mesmo
           </Button>
         ) : null}
       </CardHeader>
@@ -191,7 +191,7 @@ export function BatchSkips({ skipped, already, force, busy }: { skipped: readonl
                 </Button>
               ) : s.reason === NO_PHONE ? (
                 <Button asChild size="sm" variant="outline" className="max-md:h-11">
-                  <Link href={clientHref(s.client ?? s.label)} target="_blank">
+                  <Link href={clientHref(s.client ?? s.label)} target="_blank" onClick={onFix}>
                     Pôr o telefone
                   </Link>
                 </Button>

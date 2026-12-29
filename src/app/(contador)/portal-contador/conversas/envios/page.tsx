@@ -49,7 +49,7 @@ export default async function Envios({ searchParams }: { searchParams: Promise<R
                     <span className="min-w-0 flex-1">
                       <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
                         <span className="min-w-0 text-sm font-medium text-foreground [overflow-wrap:anywhere]">{b.title}</span>
-                        <BatchStatusBadge status={b.status} />
+                        <BatchStatusBadge batch={b} />
                       </span>
                       <span className="mt-0.5 block text-sm text-muted">{batchLine(b)}</span>
                       <span className="block text-xs text-muted">

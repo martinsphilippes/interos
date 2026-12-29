@@ -79,7 +79,7 @@ export interface ChatBatchItem extends BaseEntity {
   readAt?: string;
 }
 
-export const BATCH_STATUS_LABELS: Record<BatchStatus, string> = { agendado: "Agendado", enviando: "Enviando", parado: "Parado", pronto: "Enviado", cancelado: "Cancelado" };
+export const BATCH_STATUS_LABELS: Record<BatchStatus, string> = { agendado: "Agendado", enviando: "Enviando", parado: "Parado", pronto: "Concluído", cancelado: "Cancelado" };
 export const BATCH_ITEM_LABELS: Record<BatchItemState, string> = { fila: "Na fila", enviando: "Enviando", incerta: "Sem confirmação", enviada: "Enviada", entregue: "Entregue", lida: "Lida", falhou: "Não foi", cancelada: "Cancelada" };
 
 /** Recortes da lista de um envio, e as situações de cada um. */
@@ -182,8 +182,17 @@ export const contactLabel = ({ name, phone }: Pick<BatchContact, "name" | "phone
 // O documento, como se fala
 // ---------------------------------------------------------------------------
 
-/** O que o nome do arquivo diz que ele é, na ordem em que vale. */
+/**
+ * O que o nome do arquivo diz que ele é, na ordem em que vale. Vale o grupo em que todas as palavras aparecem, em
+ * qualquer ordem: o portal do Simples gera "PGDASD-RECIBO-…" e o programa do IR, "…-IRPF-2026-2025-ORIGI-IMAGEM-RECIBO".
+ */
 const DOCUMENT_WORDS: readonly [string, readonly string[]][] = [
+  ["extrato do Simples Nacional", ["extrato pgdasd", "extrato pgdas", "extrato simples nacional"]],
+  ["declaração do Simples Nacional", ["declaracao pgdasd", "declaracao pgdas", "declaracao simples nacional"]],
+  ["recibo do Simples Nacional", ["recibo pgdasd", "recibo pgdas", "recibo simples nacional"]],
+  ["recibo do imposto de renda", ["recibo irpf", "recibo dirpf", "recibo imposto renda"]],
+  ["declaração do imposto de renda", ["declaracao irpf", "declaracao dirpf", "declaracao imposto renda"]],
+  ["informe de rendimentos", ["informe rendimentos", "informe rendimento"]],
   ["DAS", ["das", "pgdas", "simples nacional"]],
   ["DARF", ["darf"]],
   ["guia do FGTS", ["fgts", "gfip", "sefip"]],
@@ -216,10 +225,10 @@ export function documentTitle(file: Pick<DriveFile, "name" | "competence"> & { a
   const extension = fileExtension(file.name);
   const stem = extension ? file.name.slice(0, -(extension.length + 1)) : file.name;
   const words = wordsOf(stem);
-  const text = ` ${words.join(" ")} `;
+  const has = new Set(words);
   // "das" também é preposição: só vale em maiúsculas ou abrindo o nome.
   const isDas = words[0] === "das" || /(?<![A-Z])DAS(?![A-Z])/.test(stem);
-  const known = DOCUMENT_WORDS.find(([, list]) => list.some((w) => (w !== "das" || isDas) && text.includes(` ${w} `)))?.[0];
+  const known = DOCUMENT_WORDS.find(([, groups]) => groups.some((g) => (g !== "das" || isDas) && g.split(" ").every((w) => has.has(w))))?.[0];
   const due = file.app?.dueDate ? `, vence em ${shortDay(file.app.dueDate, today)}` : "";
   if (known) return `${known}${file.competence ? ` de ${periodText(file.competence)}` : ""}${due}`;
   const readable = stem.replace(/[_]+/g, " ").replace(/\d{11,}/g, " ").replace(/\s+/g, " ").replace(/^[\s-]+|[\s-]+$/g, "");

@@ -56,6 +56,18 @@ export function BatchForm({ officeId, myName, setup, from, check }: BatchFormPro
     });
   };
 
+  // Foi pôr o telefone de alguém, em outra aba: na volta, a lista já aparece com quem passou a receber.
+  const fixing = React.useRef(false);
+  React.useEffect(() => {
+    const back = () => {
+      if (!fixing.current || sending || document.visibilityState !== "visible") return;
+      fixing.current = false;
+      checkAgain(forced);
+    };
+    document.addEventListener("visibilitychange", back);
+    return () => document.removeEventListener("visibilitychange", back);
+  });
+
   const templateId = picked ?? review.model.id;
   const option = setup.templates.find((t) => t.id === templateId);
   const model = option ?? review.model;
@@ -71,6 +83,13 @@ export function BatchForm({ officeId, myName, setup, from, check }: BatchFormPro
     if (!templateId) return contact.open ? null : "Não escreveu nas últimas 24 horas.";
     return lineProblem(contact, doc?.name, true);
   };
+
+  const mark = (ids: readonly string[], on: boolean) =>
+    setOff((was) => {
+      const next = new Set(was);
+      for (const id of ids) next[on ? "delete" : "add"](id);
+      return next;
+    });
 
   const going = rows.flatMap((row) => {
     if (!from) return off.has(row.clientId) || problemOf(row) ? [] : [row];
@@ -154,12 +173,7 @@ export function BatchForm({ officeId, myName, setup, from, check }: BatchFormPro
               contactOf,
               choose: (row, key) => setContacts((all) => ({ ...all, [row.clientId]: key })),
               off,
-              mark: (ids, on) =>
-                setOff((was) => {
-                  const next = new Set(was);
-                  for (const id of ids) next[on ? "delete" : "add"](id);
-                  return next;
-                }),
+              mark,
               titleOf,
               rename: (doc, title) => setTitles((all) => ({ ...all, [doc.fileId]: title.replace(/\s+/g, " ").trim() || doc.title })),
               problemOf,
@@ -167,7 +181,7 @@ export function BatchForm({ officeId, myName, setup, from, check }: BatchFormPro
           >
             {from ? undefined : <AudienceFields audience={audience} onChange={(patch) => setAudience((a) => ({ ...a, ...patch }))} clients={setup.clients} tags={setup.tags} modes={["filtro", "clientes"]} hintOf={(c) => outOf.get(c.id) ?? reached.get(c.id)} />}
           </BatchPeople>
-          <BatchSkips skipped={skipped} already={review.already} force={(ids) => checkAgain([...new Set([...forced, ...ids])])} busy={again.pending} />
+          <BatchSkips skipped={skipped} already={review.already} force={(ids) => checkAgain([...new Set([...forced, ...ids])])} onFix={() => void (fixing.current = true)} busy={again.pending} />
         </div>
       </div>
       <div role="region" aria-label="Mandar" className="sticky bottom-3 z-20 flex flex-col gap-3 rounded-xl border border-border-strong bg-card-elevated p-3 shadow-drawer">
@@ -187,7 +201,16 @@ export function BatchForm({ officeId, myName, setup, from, check }: BatchFormPro
               {summary.messages ? `${summary.messages === 1 ? "1 mensagem" : `${formatNumber(summary.messages)} mensagens`} para ${summary.people === 1 ? "1 pessoa" : `${formatNumber(summary.people)} pessoas`}` : "Nenhuma mensagem marcada"}
             </p>
             {over ? (
-              <p className="text-danger-fg">Um envio leva até {formatNumber(BATCH_MAX)}. Desmarque alguns e mande os outros em seguida.</p>
+              <p className="text-danger-fg">
+                Um envio leva até {formatNumber(BATCH_MAX)} mensagens.{" "}
+                {from ? (
+                  <button type="button" className="font-medium underline underline-offset-2 max-md:min-h-11" onClick={() => mark(messages.slice(BATCH_MAX).flatMap((m) => m.doc?.fileId ?? []), false)}>
+                    Mandar as {formatNumber(BATCH_MAX)} primeiras e deixar as outras para depois
+                  </button>
+                ) : (
+                  "Separe por regime ou por etiqueta."
+                )}
+              </p>
             ) : summary.messages ? (
               <p className="text-muted">
                 {summary.reais ? `A Meta cobra até ${formatCurrency(summary.reais)} do escritório.` : "Sem custo: cabe nas respostas grátis do mês."}
@@ -195,7 +218,7 @@ export function BatchForm({ officeId, myName, setup, from, check }: BatchFormPro
               </p>
             ) : null}
           </div>
-          <div className="flex flex-wrap gap-2 max-sm:w-full max-sm:flex-col">
+          <div className="flex flex-wrap gap-2 max-sm:w-full max-sm:[&>button]:flex-1 max-sm:[&_svg:not(.animate-spin)]:hidden">
             {morning ? (
               <Button type="button" className="max-md:h-11" disabled={idle || sending !== null} loading={sending === "depois"} onClick={() => void send(true)}>
                 <CalendarClock /> Mandar {formatWhen(morning)}

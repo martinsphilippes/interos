@@ -12,7 +12,7 @@ import { documentTitle, type ChatBatch, type ChatBatchItem } from "../../src/dom
 import { STANDARD_DEFS, STANDARD_TEMPLATES, standardTemplate, templateText, type ChatTemplate } from "../../src/domain/partners/office-chat-templates";
 import type { OfficeClient } from "../../src/domain/partners/office-clients";
 import { searchTerms, type DriveFile } from "../../src/domain/partners/office-drive";
-import { competenceLabel } from "../../src/domain/partners/office-tasks";
+import { monthLabel } from "../../src/domain/partners/office-tasks";
 import { sha256Tag } from "../../src/domain/stored-files";
 import { dateKey } from "../../src/lib/format";
 import { seal } from "../../src/server/integrations/vault";
@@ -108,7 +108,7 @@ export async function seedOfficeChat({ store }: SeedContext, officeId: string, o
   talk("socio", { phone: "5588991112233", name: "Roberto (sócio)", reserved: true, assigneeId: ANA.byId }, [them(8 * HOUR, "Ana, precisamos falar sobre a distribuição de lucros."), us(ANA, 7 * HOUR, "Amanhã às 9h, no escritório?")]);
 
   const day = ago(sentAt);
-  add<ChatBatch>(COLLECTIONS.partnerChatBatches, { ...here, id: batchId, kind: "documentos", title: `Guias de ${competenceLabel(month)}`, templateId: forDocument.id, status: "pronto", nextAt: day, total: 3, sent: 2, delivered: 2, read: 1, failed: 1, toldFailed: 1, createdById: BRUNO.byId, createdByName: BRUNO.byName, createdAt: day, finishedAt: ago(sentAt - 3) });
+  add<ChatBatch>(COLLECTIONS.partnerChatBatches, { ...here, id: batchId, kind: "documentos", title: `Fiscal de ${monthLabel(month)}`, templateId: forDocument.id, status: "pronto", nextAt: day, total: 3, sent: 2, delivered: 2, read: 1, failed: 1, toldFailed: 1, createdById: BRUNO.byId, createdByName: BRUNO.byName, createdAt: day, finishedAt: ago(sentAt - 3) });
   const item = (order: number, client: OfficeClient, chatId: string, contactName: string, phone: string, file: DriveFile, more: Partial<ChatBatchItem>) =>
     add<ChatBatchItem>(COLLECTIONS.partnerChatBatchItems, { ...here, id: `${batchId}_${String(order).padStart(4, "0")}`, batchId, order, clientIds: [client.id], clientName: client.tradeName, chatId, contactName, phone, fileId: file.id, fileName: file.name, title: titleOf(file), values: [client.tradeName, titleOf(file)], state: "enviada", createdAt: day, ...more });
   item(0, market, joana, "Joana Mercadinho", "5588999991111", guide, { state: "lida", sentAt: day, deliveredAt: ago(sentAt - 1), readAt: ago(sentAt - 40), messageId: "chat_message_alfa_joana_00" });

@@ -212,7 +212,7 @@ describe("envio em lote", () => {
     await runBatches({ deadline: Date.now() + 20_000, batchId: id });
     signIn(w, "bruno");
     const list = await show(BatchesScreen);
-    expect(list.text).toContain("Fiscal de novembro de 2026 Enviado 2 mensagens · 1 não foi");
+    expect(list.text).toContain("Fiscal de novembro de 2026 Concluído 2 mensagens · 1 não foi");
     expect(list.html).toContain(`href="/portal-contador/conversas/envios/${id}"`);
     expect(list.text).toContain("Novo envio");
     const batch = await show(BatchScreen, {}, { id });

@@ -5,9 +5,9 @@ import { Badge } from "@/components/ui/badge";
 
 const TONES = { agendado: "info", enviando: "brand", parado: "danger", pronto: "success", cancelado: "muted" } as const satisfies Record<BatchStatus, string>;
 
-export const BatchStatusBadge = ({ status }: { status: BatchStatus }) => (
-  <Badge variant={TONES[status]} className="shrink-0">
-    {BATCH_STATUS_LABELS[status]}
+export const BatchStatusBadge = ({ batch }: { batch: Pick<BatchView, "status" | "failed"> }) => (
+  <Badge variant={batch.status === "pronto" && batch.failed ? "warning" : TONES[batch.status]} className="shrink-0">
+    {BATCH_STATUS_LABELS[batch.status]}
   </Badge>
 );
 
