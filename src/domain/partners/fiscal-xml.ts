@@ -294,7 +294,8 @@ const wholeNumber = (raw: string | undefined): number => {
   const n = Number((raw ?? "").replace(/\D/g, "").slice(-15));
   return Number.isSafeInteger(n) ? n : 0;
 };
-const serieOf = (raw: string | undefined): string => (raw ?? "").replace(/^0+(?=.)/, "").slice(0, 10) || "0";
+/** Só letras e números: entra na identidade da série. */
+const serieOf = (raw: string | undefined): string => (raw ?? "").replace(/[^0-9A-Za-z]/g, "").replace(/^0+(?=.)/, "").slice(0, 10) || "0";
 
 /** Documentos distintos, sem quem já aparece como emitente ou destinatário. */
 function othersOf(parties: readonly (XmlParty | undefined)[], main: readonly (XmlParty | undefined)[]): XmlParty[] {
@@ -526,6 +527,7 @@ function readEvent(node: XmlNode): XmlDoc | XmlRefusal | null {
   const info = keyInfo(request.children.find((c) => /^ch(nfe|cte|nf3e|nfcom|nfag|nfgas)$/.test(c.tag))?.text ?? "");
   if (!info) return node.tag === "proceventomdfe" ? { reason: "Formato ainda não lido: MDF-e (manifesto de carga).", format: "MDF-e" } : { reason: "A chave de acesso do evento não confere." };
   const code = value(request, "tpEvento") ?? "";
+  if (!/^\d{6}$/.test(code)) return { reason: "O evento não diz o tipo." };
   const detail = child(request, "detEvento");
   // A correção do CT-e vem campo a campo; a da NF-e, num texto só.
   const fixes = find(detail, "infCorrecao")?.parent?.children.flatMap((c) => (value(c, "valorAlterado") ? [`${value(c, "campoAlterado")}: ${value(c, "valorAlterado")}`] : []));

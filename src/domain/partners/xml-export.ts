@@ -45,17 +45,32 @@ export interface XmlRow {
 
 type Client = NonNullable<XmlRow["client"]>;
 
-/** As notas de cada mês exportado, na ordem do cliente, do mês e da emissão. A nota entre dois clientes sai nos dois. */
-export function exportRows(notes: readonly XmlNote[], cards: readonly XmlExportCard[], clients: ReadonlyMap<string, Client>, at: string): XmlRow[] {
+/**
+ * Diz de quem é cada nota numa exportação aberta em `at`. A que chegou depois disso fica de fora; a que só mudou depois
+ * (foi cancelada) vai como está: baixar de novo uma exportação antiga não pode perder nota.
+ */
+export function exportFilter(cards: readonly XmlExportCard[], at: string): (note: Pick<XmlNote, "links" | "month" | "createdAt" | "touchedAt">) => ReturnType<typeof linksOf> {
   const wanted = new Map(cards.map((card) => [xmlMonthId(card.clientId, card.month), card]));
-  const rows = notes.flatMap((note) =>
-    linksOf(note).flatMap(({ clientId, side }): XmlRow[] => {
-      const card = wanted.get(xmlMonthId(clientId, note.month));
-      const client = clients.get(clientId);
-      return card && client && note.touchedAt <= at && note.touchedAt > (card.since ?? "") ? [{ note, client, side }] : [];
-    }),
+  return (note) =>
+    note.createdAt > at
+      ? []
+      : linksOf(note).filter(({ clientId }) => {
+          const card = wanted.get(xmlMonthId(clientId, note.month));
+          return card !== undefined && note.touchedAt > (card.since ?? "");
+        });
+}
+
+/** As notas de cada mês exportado, na ordem do cliente, do mês e da emissão. A nota entre dois clientes sai nos dois. */
+export function exportRows(notes: readonly XmlNote[], { cards, at }: Pick<XmlExport, "cards" | "at">, clients: ReadonlyMap<string, Client>): XmlRow[] {
+  const linksIn = exportFilter(cards, at);
+  return sortRows(
+    notes.flatMap((note) =>
+      linksIn(note).flatMap(({ clientId, side }): XmlRow[] => {
+        const client = clients.get(clientId);
+        return client ? [{ note, client, side }] : [];
+      }),
+    ),
   );
-  return sortRows(rows);
 }
 
 const sortKey = ({ note }: XmlRow) => note.issuedOn ?? note.month;
@@ -165,10 +180,9 @@ export function sheetColumns(rows: readonly XmlRow[]): XmlColumn[] {
   ];
 }
 
-/** Clientes e meses de uma exportação. `onlyNew`: só os meses já exportados que mudaram, a partir da última vez. */
-export function exportCards(months: readonly XmlMonth[], onlyNew: boolean): XmlExportCard[] {
-  return months.flatMap(({ clientId, month, exportedAt, touchedAt = "" }) => {
-    if (onlyNew && exportedAt && touchedAt <= exportedAt) return [];
-    return [{ clientId, month, ...(onlyNew && exportedAt ? { since: exportedAt } : {}) }];
+/** Clientes e meses de uma exportação. `onlyNew`: do mês já exportado, só o que mudou desde então. */
+export const exportCards = (months: readonly XmlMonth[], onlyNew: boolean): XmlExportCard[] =>
+  months.flatMap(({ clientId, month, exportedAt, changed }) => {
+    if (!onlyNew || !exportedAt) return [{ clientId, month }];
+    return changed ? [{ clientId, month, since: exportedAt }] : [];
   });
-}

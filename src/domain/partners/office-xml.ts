@@ -37,9 +37,17 @@ export type XmlSide = (typeof XML_SIDES)[number];
 export interface XmlContent {
   /** Tamanho do XML. */
   size: number;
-  /** Tamanho guardado. */
+  /** Tamanho comprimido. */
   bytes: number;
   crc: number;
+}
+
+/** O conteúdo de uma nota ou de um evento. Id = o da nota ou `eventFileId`. */
+export interface XmlFile extends BaseEntity {
+  officeId: string;
+  noteId: string;
+  /** Comprimido (deflate cru), em base64. */
+  data: string;
 }
 
 export interface XmlNoteEvent extends Pick<XmlEventDoc, "code" | "seq" | "label" | "at" | "protocol" | "text" | "author"> {
@@ -118,6 +126,18 @@ export interface XmlMonth extends BaseEntity {
   touchedAt?: string;
   exportedAt?: string;
   exportedByName?: string;
+  /** Mudou depois de exportado. */
+  changed?: true;
+}
+
+/** O que o escritório guarda. Id = escritório. É também a trava de toda mudança nas notas dele. */
+export interface XmlBox extends BaseEntity {
+  officeId: string;
+  notes: number;
+  /** Conteúdo comprimido. */
+  bytes: number;
+  /** Instante da última mudança: a próxima é sempre depois, mesmo com o relógio de outro servidor atrasado. */
+  at: string;
 }
 
 const MAX_NOTE_IMPORTS = 5;
@@ -209,12 +229,10 @@ export const xmlSearchTerms = (q: string): string[] => [
 // O XML que chega
 // ---------------------------------------------------------------------------
 
-export interface IncomingXml {
+export interface IncomingXml extends XmlContent {
   doc: XmlDoc;
   /** Conteúdo comprimido, em base64. */
   data: string;
-  size: number;
-  crc: number;
 }
 
 export interface XmlChange {
@@ -240,7 +258,7 @@ export const EMPTY_TALLY: XmlTally = { read: 0, added: 0, completed: 0, repeated
 
 export interface XmlMerge {
   changes: XmlChange[];
-  files: { id: string; noteId: string; data: string }[];
+  files: Pick<XmlFile, "id" | "noteId" | "data">[];
   tally: XmlTally;
 }
 
@@ -284,9 +302,9 @@ export function mergeXmls(incoming: readonly IncomingXml[], notes: ReadonlyMap<s
   const tally = { ...EMPTY_TALLY };
   const read = (docId: string) => after.get(xmlNoteId(officeId, docId)) ?? notes.get(xmlNoteId(officeId, docId));
   const importsOf = (note: Pick<XmlNote, "imports">) => (note.imports.includes(importId) || note.imports.length >= MAX_NOTE_IMPORTS ? note.imports : [...note.imports, importId]);
-  const keep = (id: string, noteId: string, { data, size, crc }: IncomingXml): XmlContent => {
+  const keep = (id: string, noteId: string, { data, size, bytes, crc }: IncomingXml): XmlContent => {
     files.set(id, { id, noteId, data });
-    return { size, bytes: data.length, crc };
+    return { size, bytes, crc };
   };
   const save = (docId: string, fields: NoteFields, current: XmlNote | undefined, changes: Partial<XmlNote>): XmlNote => {
     const id = xmlNoteId(officeId, docId);
@@ -446,8 +464,11 @@ function countNotes(changes: readonly XmlChange[], deltas: MonthDeltas): void {
   }
 }
 
+/** O que é preciso da nota para saber a série dela. */
+export type XmlNumbered = Pick<XmlNote, "officeId" | "kind" | "model" | "serie" | "number" | "issuedOn" | "month" | "issuer" | "issuerClientId">;
+
 /** Série a que a nota pertence. undefined = numeração que não se controla. */
-export function seriesOf(note: XmlNote): Pick<XmlSeries, "id" | "clientId" | "issuer" | "model" | "serie"> | undefined {
+export function seriesOf(note: XmlNumbered): Pick<XmlSeries, "id" | "clientId" | "issuer" | "model" | "serie"> | undefined {
   const issuer = note.issuer.doc;
   if (!note.issuerClientId || !issuer || !note.number) return undefined;
   const [model, serie] = note.kind === "nfse" ? ["nfse", (note.issuedOn ?? note.month).slice(0, 4)] : [note.model, note.serie];
@@ -457,14 +478,17 @@ export function seriesOf(note: XmlNote): Pick<XmlSeries, "id" | "clientId" | "is
 
 const renumbering = (changes: readonly XmlChange[]) => changes.filter(({ before, after }) => !(before && after && sameNumbers(before, after)));
 
+/** Notas que saem ou entram na numeração. As outras mudadas continuam contando nos meses refeitos. */
+export const renumberedIds = (changes: readonly XmlChange[]): Set<string> => new Set(renumbering(changes).map(({ before, after }) => (before ?? after)!.id));
+
 export const seriesIdsOf = (changes: readonly XmlChange[]): string[] => [...new Set(renumbering(changes).flatMap(({ before, after }) => [before, after].flatMap((n) => (n && seriesOf(n)?.id) || [])))];
 
 /** Meses de séries que perderam alguma nota: os números deles são refeitos com as que ficaram. */
-export function shrunkMonths(changes: readonly XmlChange[]): { seriesId: string; month: string }[] {
-  const out = new Map<string, { seriesId: string; month: string }>();
+export function shrunkMonths(changes: readonly XmlChange[]): { seriesId: string; issuer: string; month: string }[] {
+  const out = new Map<string, { seriesId: string; issuer: string; month: string }>();
   for (const { before } of renumbering(changes)) {
     const was = before && before.kind !== "inutilizacao" ? seriesOf(before) : undefined;
-    if (was) out.set(`${was.id}|${before!.month}`, { seriesId: was.id, month: before!.month });
+    if (was) out.set(`${was.id}|${before!.month}`, { seriesId: was.id, issuer: was.issuer, month: before!.month });
   }
   return [...out.values()];
 }
@@ -485,7 +509,7 @@ export interface BookChanges {
 
 /**
  * O que as notas mudam na numeração e nos cartões. `series` traz as de `seriesIdsOf` que existem; `remaining`, os números
- * das notas que ficaram em cada mês de `shrunkMonths` ("<série>|<mês>").
+ * das notas de cada mês de `shrunkMonths` ("<série>|<mês>"), fora as de `renumberedIds`.
  */
 export function planBook(changes: readonly XmlChange[], series: ReadonlyMap<string, XmlSeries>, now: string, remaining: ReadonlyMap<string, readonly number[]> = new Map()): BookChanges {
   const deltas: MonthDeltas = new Map();
@@ -537,7 +561,7 @@ export function applyDeltas(deltas: MonthDeltas, months: ReadonlyMap<string, Xml
     }
     const missing = Math.max(0, card.missing + delta.missing);
     if (!delta.touched && missing === card.missing) return [];
-    return [{ ...card, totals, missing, touchedAt: delta.touched ? now : card.touchedAt, noMovement: notesIn({ totals }) ? undefined : card.noMovement }];
+    return [{ ...card, totals, missing, touchedAt: delta.touched ? now : card.touchedAt, changed: (delta.touched && card.exportedAt ? true : card.changed) || undefined, noMovement: notesIn({ totals }) ? undefined : card.noMovement }];
   });
 }
 
@@ -581,9 +605,15 @@ export type MonthSituation = (typeof MONTH_SITUATIONS)[number];
 
 export function monthSituation(card: XmlMonth | undefined): MonthSituation {
   if (card?.noMovement) return "sem-movimento";
-  if (card?.exportedAt) return (card.touchedAt ?? "") > card.exportedAt ? "mudou" : "exportado";
+  if (card?.exportedAt) return card.changed ? "mudou" : "exportado";
   if (pendingTotal(pendingOf(card))) return "pendente";
   return notesIn(card) ? "pronto" : "sem-notas";
+}
+
+/** O cartão depois de uma exportação feita em `at`. O que mudou enquanto ela descia fica para a próxima. */
+export function withExport(card: XmlMonth, at: string, byName: string): XmlMonth {
+  if ((card.exportedAt ?? "") >= at) return card;
+  return { ...card, exportedAt: at, exportedByName: byName, changed: (card.touchedAt ?? "") > at || undefined };
 }
 
 /** Tipos em que o cliente aparece, na ordem da lista. */

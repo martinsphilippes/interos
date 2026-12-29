@@ -129,7 +129,7 @@ describe("importar", () => {
   it("soma o uso do espaço pelo que está guardado", () => {
     const b = book(MARKET);
     b.import([nfeXml(sale(1)), eventXml({ key: accessKey(sale(1)), author: MARKET, on: "2026-11-13" })], "a", at(1));
-    expect(storedBytes(noteOf(b, sale(1))!)).toBe([...b.files.values()].reduce((sum, f) => sum + f.data.length, 0));
+    expect(storedBytes(noteOf(b, sale(1))!)).toBe([...b.files.values()].reduce((sum, f) => sum + Buffer.from(f.data, "base64").length, 0));
   });
 });
 
@@ -294,6 +294,15 @@ describe("desfazer e excluir", () => {
     expect(card(b, MARKET, "2026-11")).toMatchObject({ totals: {}, missing: 0 });
   });
 
+  it("a nota que fica por ter vindo em outra importação continua na numeração", () => {
+    const b = book(MARKET);
+    b.import([1, 2, 3].map((n) => nfeXml(sale(n))), "a", at(1));
+    b.import([2, 9].map((n) => nfeXml(sale(n))), "b", at(2));
+    expect(card(b, MARKET, "2026-11")!.missing).toBe(5);
+    b.apply([...b.notes.values()].filter((n) => n.imports.includes("b")).map((note) => ({ before: note, after: withoutImport(note, "b") })), at(3));
+    expect(card(b, MARKET, "2026-11")!.missing).toBe(0);
+  });
+
   it("excluir uma nota do meio volta a cobrar o número", () => {
     const b = book(MARKET);
     b.import([1, 2, 3].map((n) => nfeXml(sale(n))), "a", at(1));
@@ -321,8 +330,8 @@ describe("mês do cliente", () => {
     expect(monthSituation({ ...base, totals: some })).toBe("pronto");
     expect(monthSituation({ ...base, totals: some, missing: 1 })).toBe("pendente");
     expect(monthSituation({ ...base, missing: 1 })).toBe("pendente");
-    expect(monthSituation({ ...base, totals: some, exportedAt: at(5), touchedAt: at(4) })).toBe("exportado");
-    expect(monthSituation({ ...base, totals: some, exportedAt: at(5), touchedAt: at(6) })).toBe("mudou");
+    expect(monthSituation({ ...base, totals: some, exportedAt: at(5) })).toBe("exportado");
+    expect(monthSituation({ ...base, totals: some, exportedAt: at(5), changed: true })).toBe("mudou");
     expect(monthSituation({ ...base, totals: { "outra.cte.autorizada": { n: 2, v: 1 } } })).toBe("sem-notas");
   });
 
@@ -350,9 +359,11 @@ describe("a diferença dá o mesmo que refazer do zero", () => {
   it("em centenas de mudanças sorteadas", () => {
     let seed = 20261229;
     const random = (n: number) => (seed = (seed * 48271) % 2147483647) % n;
-    const parties = [MARKET, MARKET_BRANCH, CLINIC, SUPPLIER, CARRIER];
-    const days = ["2026-09-10", "2026-10-15", "2026-11-12", "2026-11-28"];
-    for (let round = 0; round < 25; round++) {
+    const everyone = [MARKET, MARKET_BRANCH, CLINIC, SUPPLIER, CARRIER];
+    const everyDay = ["2026-09-10", "2026-10-15", "2026-11-12", "2026-11-28"];
+    for (let round = 0; round < 40; round++) {
+      // Nas rodadas ímpares, poucas notas possíveis: a mesma vem em várias importações.
+      const [parties, days, last] = round % 2 ? [everyone.slice(0, 2), everyDay.slice(2), 9] : [everyone, everyDay, 12];
       const b = book(MARKET, CLINIC);
       const check = () => {
         const fresh = new MemoryXmlBook(OFFICE, b.clients);
@@ -370,7 +381,7 @@ describe("a diferença dá o mesmo que refazer do zero", () => {
           const files = Array.from({ length: 1 + random(6) }, () => {
             const issuer = pick();
             const on = days[random(days.length)];
-            const number = 1 + random(12);
+            const number = 1 + random(last);
             const what = random(8);
             if (what === 0) return eventXml({ key: accessKey({ issuer, number, on }), author: issuer, on, code: random(2) ? "110111" : "110110" });
             if (what === 1) return cityServicesXml([{ issuer, recipient: pick(), number, on, month: random(2) ? "2026-09" : undefined, total: 10 * number, cancelledOn: random(3) ? undefined : on }]);

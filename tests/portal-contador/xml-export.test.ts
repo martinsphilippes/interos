@@ -108,7 +108,7 @@ describe("exportar", () => {
   const key = (n: number) => accessKey(sale(n));
 
   it("separa por cliente, mês, lado e tipo, e põe à parte o que não vale", () => {
-    const rows = exportRows([...filled().notes.values()], cards([MARKET], [CLINIC]), CLIENTS, at(1));
+    const rows = exportRows([...filled().notes.values()], { cards: cards([MARKET], [CLINIC]), at: at(1) }, CLIENTS);
     const market = "Mercado São José Ltda. 11222333000181/2026-11";
     const clinic = "Clínica Vida-Matriz 11444777000161/2026-11";
     expect(exportFiles(rows, "pastas").map((f) => f.path)).toEqual([
@@ -127,7 +127,7 @@ describe("exportar", () => {
   });
 
   it("numa pasta só, cada nota sai uma vez", () => {
-    const rows = exportRows([...filled().notes.values()], cards([MARKET], [CLINIC]), CLIENTS, at(1));
+    const rows = exportRows([...filled().notes.values()], { cards: cards([MARKET], [CLINIC]), at: at(1) }, CLIENTS);
     const paths = exportFiles(rows, "unica").map((f) => f.path);
     expect(paths).toHaveLength(7);
     expect(new Set(paths).size).toBe(7);
@@ -135,19 +135,28 @@ describe("exportar", () => {
     expect(paths).toContain("Inutilizações/inut-11222333000181-55-1-26-4-8.xml");
   });
 
-  it("leva só o que mudou desde a última vez, e nada do que mudou durante", () => {
+  it("leva só o que mudou desde a última vez; o que chega durante fica para a próxima", () => {
     const b = filled();
     b.import([nfeXml(sale(10))], "b", at(5));
     b.import([eventXml({ key: key(2), author: MARKET, on: "2026-11-30" })], "c", at(7));
     b.import([nfeXml(sale(11))], "d", at(9));
-    const numbers = (list: XmlExportCard[], until: string) => exportRows([...b.notes.values()], list, CLIENTS, until).map((r) => r.note.number);
+    const numbers = (list: XmlExportCard[], until: string) => exportRows([...b.notes.values()], { cards: list, at: until }, CLIENTS).map((r) => r.note.number);
     expect(numbers(cards([MARKET, at(1)]), at(8))).toEqual([2, 10]);
     expect(numbers(cards([MARKET, at(8)]), at(9))).toEqual([11]);
   });
 
+  it("ao baixar de novo, não perde a nota que mudou depois", () => {
+    const b = filled();
+    const first = exportRows([...b.notes.values()], { cards: cards([MARKET]), at: at(2) }, CLIENTS).map((r) => r.note.id);
+    b.import([eventXml({ key: key(2), author: MARKET, on: "2026-11-30" }), nfeXml(sale(12))], "c", at(7));
+    const again = exportRows([...b.notes.values()], { cards: cards([MARKET]), at: at(2) }, CLIENTS);
+    expect(again.map((r) => r.note.id)).toEqual(first);
+    expect(again.find((r) => r.note.number === 2)!.note.state).toBe("cancelada");
+  });
+
   it("escolhe os meses que mudaram", () => {
     const month = (extra: Partial<XmlMonth>): XmlMonth => ({ id: "x", organizationId: "", createdAt: "", updatedAt: "", officeId: OFFICE, clientId: "c", month: "2026-11", totals: {}, missing: 0, ...extra });
-    const list = [month({ touchedAt: at(1) }), month({ clientId: "d", touchedAt: at(1), exportedAt: at(2) }), month({ clientId: "e", touchedAt: at(3), exportedAt: at(2) })];
+    const list = [month({ touchedAt: at(1) }), month({ clientId: "d", touchedAt: at(1), exportedAt: at(2) }), month({ clientId: "e", touchedAt: at(3), exportedAt: at(2), changed: true })];
     expect(exportCards(list, true)).toEqual([{ clientId: "c", month: "2026-11" }, { clientId: "e", month: "2026-11", since: at(2) }]);
     expect(exportCards(list, false).map((c) => [c.clientId, c.since])).toEqual([["c", undefined], ["d", undefined], ["e", undefined]]);
   });
@@ -161,7 +170,7 @@ describe("exportar", () => {
   it("monta a planilha, sem as colunas que ficariam vazias", () => {
     const b = world();
     b.import([nfeXml(sale(1, { taxes: { vICMS: 222.22 } })), eventXml({ key: key(1), author: MARKET, on: "2026-11-13" })], "a", at(1));
-    const rows = exportRows([...b.notes.values()], cards([MARKET]), CLIENTS, at(1));
+    const rows = exportRows([...b.notes.values()], { cards: cards([MARKET]), at: at(1) }, CLIENTS);
     const columns = sheetColumns(rows);
     expect(Object.fromEntries(columns.map((c) => [c.header, c.value(rows[0])]))).toMatchObject({
       Cliente: "Mercado São José Ltda.",

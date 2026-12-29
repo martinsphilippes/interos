@@ -12,7 +12,7 @@ import { freeName } from "@/domain/partners/office-drive";
 import { BusinessError } from "../auth/error-classes";
 import { ORG_ID, col, getById, nowIso } from "../db";
 import { docdb } from "../docdb";
-import { storedFileHeaders } from "../files/http";
+import { storedFileHeaders, streamOf } from "../files/http";
 import { createObjectStorage, objectStorageConfig, type ObjectStorage } from "../files/object-storage";
 import { zipChunks, zipSize, type ZipEntry } from "../files/zip";
 
@@ -84,31 +84,6 @@ export async function removeContent(file: DriveFile): Promise<void> {
 // ---------------------------------------------------------------------------
 // Respostas
 // ---------------------------------------------------------------------------
-
-/**
- * Responde só depois de ler os `ahead` primeiros pedaços: se o conteúdo não abre, quem chamou ainda pode mostrar uma
- * mensagem, em vez de um download cortado no começo.
- */
-async function streamOf(source: AsyncGenerator<Uint8Array>, ahead: number): Promise<ReadableStream<Uint8Array>> {
-  const ready: Uint8Array[] = [];
-  for (let n = 0; n < ahead; n++) {
-    const { done, value } = await source.next();
-    if (done) break;
-    ready.push(value);
-  }
-  return new ReadableStream<Uint8Array>({
-    async pull(controller) {
-      const first = ready.shift();
-      if (first) return controller.enqueue(first);
-      const { done, value } = await source.next();
-      if (done) controller.close();
-      else controller.enqueue(value);
-    },
-    async cancel() {
-      await source.return(undefined);
-    },
-  });
-}
 
 /** O arquivo, para abrir no navegador ou baixar. */
 export const fileResponse = async (file: DriveFile, download: boolean): Promise<Response> => new Response(await streamOf(contentOf(file), 1), { headers: storedFileHeaders(file, download) });

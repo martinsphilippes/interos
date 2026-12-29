@@ -17,6 +17,13 @@ export const XML_BATCH_FILES = 200;
 /** Soma dos XML de um lote, abertos. */
 export const XML_BATCH_OPEN_BYTES = 16 * MB;
 
+/** Notas que o escritório guarda: padrão e intervalo do que a Intercert ajusta. */
+export const XML_NOTES_DEFAULT = 100_000;
+export const XML_NOTES_MIN = 1_000;
+export const XML_NOTES_MAX = 5_000_000;
+/** Conteúdo comprimido somado de todos os escritórios: ele fica no banco, que é de todos. */
+export const XML_TOTAL_BYTES = 1024 * MB;
+
 /** Um XML comprimido (deflate cru), com o nome que a pessoa reconhece. */
 export interface PackedXml {
   name: string;
@@ -77,6 +84,12 @@ export interface XmlProblemFile {
   reason: string;
 }
 
+/** Um arquivo, ou uma nota dentro dele, que não entrou. */
+export interface XmlRefusedFile extends XmlProblemFile {
+  /** Formato que ainda não é lido. */
+  format?: string;
+}
+
 /** O que importações e exportações têm em comum. */
 export interface XmlMove extends BaseEntity {
   officeId: string;
@@ -115,7 +128,7 @@ const MAX_FORMATS = 20;
 const addTally = (a: XmlTally, b: XmlTally): XmlTally => Object.fromEntries(Object.entries(a).map(([key, n]) => [key, n + b[key as keyof XmlTally]])) as unknown as XmlTally;
 
 /** Soma ao histórico o que um bloco trouxe. */
-export function withBlock(move: XmlImport, block: Pick<XmlMerge, "changes" | "tally"> & { batch: number; index: number; files: number; refused: readonly (XmlProblemFile & { format?: string })[] }): XmlImport {
+export function withBlock(move: XmlImport, block: Pick<XmlMerge, "changes" | "tally"> & { batch: number; index: number; files: number; refused: readonly XmlRefusedFile[] }): XmlImport {
   const clients = { ...move.clients };
   const months = { ...move.months };
   for (const { before, after } of block.changes) {

@@ -65,7 +65,13 @@ export type OfficeOwnedCollection =
   | typeof COLLECTIONS.partnerFinanceEntries
   | typeof COLLECTIONS.partnerAiChats
   | typeof COLLECTIONS.partnerAiTurns
-  | typeof COLLECTIONS.partnerAiUsage;
+  | typeof COLLECTIONS.partnerAiUsage
+  | typeof COLLECTIONS.partnerXmls
+  | typeof COLLECTIONS.partnerXmlFiles
+  | typeof COLLECTIONS.partnerXmlMonths
+  | typeof COLLECTIONS.partnerXmlSeries
+  | typeof COLLECTIONS.partnerXmlMoves
+  | typeof COLLECTIONS.partnerXmlBoxes;
 
 type OfficeOwned = BaseEntity & { officeId: string };
 type Where = NonNullable<ListOptions["where"]>;

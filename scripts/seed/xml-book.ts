@@ -2,13 +2,12 @@
  * As notas de um escritório na memória: o mesmo caminho da gravação do XMLInter (src/server/partners/xml.ts), sem banco.
  * Serve à demonstração, que parte de XML inventados, e aos testes das regras.
  */
-import { crc32, deflateRawSync } from "node:zlib";
-import { readFiscalXml } from "../../src/domain/partners/fiscal-xml";
 import {
   applyDeltas,
   clientDirectory,
   mergeXmls,
   planBook,
+  renumberedIds,
   seriesIdsOf,
   shrunkMonths,
   seriesOf,
@@ -19,15 +18,13 @@ import {
   type XmlNote,
 } from "../../src/domain/partners/office-xml";
 import type { XmlSeries } from "../../src/domain/partners/xml-series";
+import { readXml } from "../../src/server/partners/xml-read";
 
-/** Um XML como a rota de importação o entrega: lido e comprimido. */
+/** Um XML como a importação o entrega às regras: lido e comprimido. */
 export function incomingXml(source: string): IncomingXml[] {
-  const { pieces, refused } = readFiscalXml(source);
+  const { items, refused } = readXml("exemplo.xml", Buffer.from(source, "utf8"));
   if (refused.length) throw new Error(`XML recusado: ${refused[0].reason}`);
-  return pieces.map(({ doc, source: own }) => {
-    const bytes = Buffer.from(own ?? source, "utf8");
-    return { doc, data: deflateRawSync(bytes, { level: 9 }).toString("base64"), size: bytes.length, crc: crc32(bytes) };
-  });
+  return items;
 }
 
 export class MemoryXmlBook {
@@ -35,7 +32,7 @@ export class MemoryXmlBook {
   series = new Map<string, XmlSeries>();
   months = new Map<string, XmlMonth>();
   /** Conteúdo comprimido, por id. */
-  files = new Map<string, { id: string; noteId: string; data: string }>();
+  files = new Map<string, XmlMerge["files"][number]>();
 
   constructor(
     readonly officeId: string,
@@ -50,11 +47,11 @@ export class MemoryXmlBook {
   }
 
   apply(changes: readonly XmlChange[], now: string): void {
-    const changed = new Set(changes.map(({ before, after }) => (before ?? after)!.id));
+    const moved = renumberedIds(changes);
     const remaining = new Map(
       shrunkMonths(changes).map(({ seriesId, month }) => [
         `${seriesId}|${month}`,
-        [...this.notes.values()].filter((n) => !changed.has(n.id) && n.kind !== "inutilizacao" && n.month === month && seriesOf(n)?.id === seriesId).map((n) => n.number),
+        [...this.notes.values()].filter((n) => !moved.has(n.id) && n.kind !== "inutilizacao" && n.month === month && seriesOf(n)?.id === seriesId).map((n) => n.number),
       ]),
     );
     const known = new Map(seriesIdsOf(changes).flatMap((id) => (this.series.has(id) ? [[id, this.series.get(id)!]] : [])));

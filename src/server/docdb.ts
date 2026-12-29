@@ -639,6 +639,11 @@ export class Transaction extends WriteBuffer {
     if (this.writes.length > 0) throw new Error("Transação: todas as leituras precisam acontecer antes das escritas.");
     return readMany(this.run, refs, true);
   }
+  /** Como getAll(), sem travar: para o que já está protegido por outra trava da transação. Uma ida ao banco por coleção. */
+  async getAllUnlocked(...refs: DocumentReference[]): Promise<DocumentSnapshot[]> {
+    if (this.writes.length > 0) throw new Error("Transação: todas as leituras precisam acontecer antes das escritas.");
+    return readMany(this.run, refs, false);
+  }
   /**
    * Consulta SEM travar os documentos, na conexão da própria transação. Para ler dentro de uma seção crítica (já
    * serializada por outra trava) sem pedir outra conexão ao pool: quem segura uma trava e espera uma segunda conexão
