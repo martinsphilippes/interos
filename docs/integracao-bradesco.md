@@ -15,16 +15,17 @@ documentação oficial antes de virar código.
 | 2b-2a | Boleto de uma cobrança: pedido montado da cobrança e do cadastro do cliente ("seu número" = contrato + parcela), registro, conferência (inclusive a conta do contrato e o valor do Pix) e a dúvida tratada sem repetir às cegas (`src/server/integrations/bradesco/charge.ts`) — ligado às cobranças pela 2b-2c-3 (só em produção) | pronto (PR #85) |
 | 2b-2b | Consulta do boleto (situação, valor e data do pagamento), lista de boletos pagos (conciliação) e baixa 57 (cancelamento, conferida pela consulta) no adaptador (`src/domain/bradesco-titulos.ts`, `charge.ts`) e «Testar consulta, lista e baixa» em homologação — ligado às cobranças pela 2b-2c-3 (só em produção) | pronto (PR #86); no sandbox, em 10/12/2026, as consultas (em aberto, pago e baixado), a lista e a baixa responderam e foram lidas certo |
 | 2b-2c-1 | Emissão no banco pela cobrança já gravada: a cobrança nasce "emissão agendada" e o boleto vai ao banco **20 dias antes do vencimento** (decisão do titular em 09/12/2026; ajustável de 1 a 60), pela varredura `emissao_boletos` ou por «Emitir no banco»; uma emissão por vez, recusa que tenta de novo no dia seguinte, dúvida que trava até conferir no Net Empresa («Liberar nova emissão») e avisos ao Financeiro (`src/server/finance/bank-emission.ts`, RF10 e RN11) — ligado às cobranças pela 2b-2c-3 (só em produção) | pronto (PR #89) |
-| 2b-2c-2a | Baixa automática pela lista de pagos: uma chamada por dia, desde a emissão do boleto em aberto mais antigo (de 7 a 60 dias), e consulta um a um só do boleto mais antigo que isso; regra do valor pago (D-a) e da cobrança cancelada (D-b), decididas pelo titular em 10/12/2026; aviso de pagamento em dobro; pagamento que falhou no meio refeito (`src/server/finance/bank-payments.ts`, RN12) — ligado às cobranças pela 2b-2c-3 (só em produção) | pronto (PR #94) |
+| 2b-2c-2a | Baixa automática pela lista de pagos: uma chamada por dia, desde a emissão do boleto em aberto mais antigo (de 7 a 60 dias), e consulta um a um só do boleto mais antigo que isso (de hora em hora e em fatias desde a 2b-2d-4); regra do valor pago (D-a) e da cobrança cancelada (D-b), decididas pelo titular em 10/12/2026; aviso de pagamento em dobro; pagamento que falhou no meio refeito (`src/server/finance/bank-payments.ts`, RN12) — ligado às cobranças pela 2b-2c-3 (só em produção) | pronto (PR #94) |
 | 2b-2c-2b | «Conferir pagamento no banco» no menu da cobrança: consulta o boleto na hora e, se pago, dá a baixa pelo mesmo caminho da baixa automática (D-a e D-b), em nome de quem conferiu; senão, mostra o que o banco respondeu (ação `financeiro.cobrancas.boleto.conferir`) — ligado às cobranças pela 2b-2c-3 (só em produção) | pronto (PR #95) |
 | 2b-2c-2c | Cancelamento que respeita o boleto pago: a cobrança cujo boleto o banco diz pago (ou com pagamento em processamento) não é cancelada; no cancelamento do contrato e no aditivo ela fica em aberto, com nota e aviso ao Financeiro, para a baixa pela conciliação — ligado às cobranças pela 2b-2c-3 (só em produção) | pronto (PR #96) |
-| 2b-2c-2d-1 | «Achei o boleto no banco» na cobrança com a emissão em dúvida: o Financeiro informa o nosso número achado no Net Empresa; o INTEROS consulta o boleto e só o liga à cobrança se o seu número, o valor, o vencimento e a conta conferirem (boleto já pago: baixa na hora, pelas regras D-a e D-b); daí em diante a conciliação diária cuida dele (`findCharge` do provedor, `adoptBankBoleto`) — ligado às cobranças pela 2b-2c-3 (só em produção) | pronto (PR #97) |
+| 2b-2c-2d-1 | «Achei o boleto no banco» na cobrança com a emissão em dúvida: o Financeiro informa o nosso número achado no Net Empresa; o INTEROS consulta o boleto e só o liga à cobrança se o seu número, o valor, o vencimento e a conta conferirem (boleto já pago: baixa na hora, pelas regras D-a e D-b); daí em diante a conciliação cuida dele (`findCharge` do provedor, `adoptBankBoleto`) — ligado às cobranças pela 2b-2c-3 (só em produção) | pronto (PR #97) |
 | 2b-2c-2d-2 | Boleto "a conferir": «Resolver boleto a conferir» no menu da cobrança — «Conferir de novo» refaz no banco a conferência do achado (passou → os dados do boleto entram e ele fica liberado para envio; já pago → baixa na hora, D-a e D-b) e «Baixar no banco» pede a baixa 57 (a cobrança fica sem boleto, esperando «Emitir no banco»: decisão D-c do titular, 10/12/2026); a cobrança cancelada ou paga no meio da emissão ganha o selo "Boleto a baixar" e «Baixar boleto no banco»; «Enviar boleto» e «2ª via» ficam bloqueados enquanto o boleto está a conferir (`recheckBankBoleto`, `writeOffBankBoleto`) — ligado às cobranças pela 2b-2c-3 (só em produção) | pronto (PR #99) |
-| 2b-2c-3 | Bradesco ligado como provedor de cobrança (`BillingProvider`, `src/server/integrations/bradesco/provider.ts`), **só em produção**: conecta com `BRADESCO_AMBIENTE=producao` e a credencial da API de Cobrança na Vercel; antes de cada chamada ao banco confere o certificado A1 de produção no cofre e os dados do contrato de cobrança — faltando algo, recusa com a mensagem ("Falta o certificado de produção…", "Faltam os dados do contrato de cobrança…") sem chamar o banco, e o painel do Bradesco mostra o mesmo no item "Emissão do boleto pelas cobranças". Só boleto (Cobrança com QR Code): o Pix avulso fica fora; sem webhook (a baixa vem da conciliação diária). Ver "Como ligar em produção", abaixo | pronto no código; liga quando a produção for configurada (passo a passo abaixo); primeiro boleto real a fazer |
+| 2b-2c-3 | Bradesco ligado como provedor de cobrança (`BillingProvider`, `src/server/integrations/bradesco/provider.ts`), **só em produção**: conecta com `BRADESCO_AMBIENTE=producao` e a credencial da API de Cobrança na Vercel; antes de cada chamada ao banco confere o certificado A1 de produção no cofre e os dados do contrato de cobrança — faltando algo, recusa com a mensagem ("Falta o certificado de produção…", "Faltam os dados do contrato de cobrança…") sem chamar o banco, e o painel do Bradesco mostra o mesmo no item "Emissão do boleto pelas cobranças". Só boleto (Cobrança com QR Code): o Pix avulso fica fora; sem webhook (a baixa vem da conciliação). Ver "Como ligar em produção", abaixo | pronto no código; liga quando a produção for configurada (passo a passo abaixo); primeiro boleto real a fazer |
 | 2b-2d-1 | PDF do boleto da cobrança: «Boleto em PDF» no menu da cobrança gera na hora, sem chamar o banco, uma página A4 com o recibo do pagador (QR Code do Pix e copia e cola) e a ficha de compensação com o código de barras; antes de desenhar, confere a linha digitável e o código de barras gravados com o contrato de cobrança; a razão social e o endereço do beneficiário entram nos dados do contrato de cobrança (`src/domain/boleto-print.ts`, `src/server/finance/boleto-pdf.ts`, rota `/api/financeiro/cobrancas/[id]/boleto`, RN13) — só aparece na cobrança com boleto emitido pelo INTEROS no banco, ou seja, depois da 2b-2c-3 | pronto (PR #101) |
 | 2b-2d-2a | Portal do Cliente: «Abrir boleto (PDF)» na cobrança em aberto com boleto emitido pelo INTEROS — rota pública `/portal/[token]/boleto/[nossoNumero]`, protegida pelo token do link do portal, que gera o PDF na hora (RN13) sem registrar acesso; boleto que não vale mais (pago, cancelado, substituído) leva à página do portal (`portalBoletoPdf`) | pronto (PR #102) |
 | 2b-2d-2b | Mensagens: o `{linkBoleto}` do boleto emitido pelo INTEROS vira o link do PDF no Portal do Cliente (um link novo do portal por envio, o mesmo do `{linkPortal}`), no WhatsApp e no e-mail — «Enviar boleto» e «2ª via» já trazem o `{linkBoleto}` no texto, e a régua usa o que os marcos já tinham — e o e-mail enviado pelo INTEROS leva o PDF anexo (`sendBillingMessage`; `sendOrRecord` com `attachments`); o registro guarda o link mascarado | pronto (PR #103) |
-| 2b-2d-3 | Boleto baixado pelo banco: quando a consulta mostra baixado o boleto da cobrança em aberto (o prazo para pagar terminou — baixa por decurso de prazo — ou outra baixa), ele sai da cobrança, que fica esperando um boleto novo (como na D-c); o INTEROS para de enviá-lo (mensagens, régua e PDF) e o Portal do Cliente explica e mostra «Solicitar 2ª via» (decisão do titular em 11/12/2026). A conciliação diária consulta o boleto vencido enquanto a data-limite para pagamento não é conhecida ou depois dela; «Conferir pagamento» faz o mesmo na hora (`dropWrittenOffBoleto`, RN14) — ligado às cobranças pela 2b-2c-3 (só em produção) | pronto (PR #104) |
+| 2b-2d-3 | Boleto baixado pelo banco: quando a consulta mostra baixado o boleto da cobrança em aberto (o prazo para pagar terminou — baixa por decurso de prazo — ou outra baixa), ele sai da cobrança, que fica esperando um boleto novo (como na D-c); o INTEROS para de enviá-lo (mensagens, régua e PDF) e o Portal do Cliente explica e mostra «Solicitar 2ª via» (decisão do titular em 11/12/2026). A conciliação consulta o boleto vencido enquanto a data-limite para pagamento não é conhecida ou depois dela; «Conferir pagamento» faz o mesmo na hora (`dropWrittenOffBoleto`, RN14) — ligado às cobranças pela 2b-2c-3 (só em produção) | pronto (PR #104) |
+| 2b-2d-4 | Baixa automática em volume (29/12/2026, para os cerca de 1.080 boletos por mês da carga de contratos): a conciliação roda de hora em hora no horário comercial (`/api/cron/banco`), lê a lista de pagos em fatias de até 10 dias guardando até onde já leu, consulta um a um só como reserva (quatro ao mesmo tempo, cada boleto uma vez por dia), mostra o motivo quando a lista falha e avisa o gestor do Financeiro e os administradores com 24 h de falha (RN12). Cobranças vencidas, recusas de emissão e vencidas sem boleto viram um aviso só quando passam de cinco na rodada (RN15) | pronto no código; falta publicar |
 | 3 | Webhook do Bradesco (exige domínio próprio com certificado SSL OV/EV) e API Pix avulsa (cob/cobv), se ainda fizerem falta | a decidir |
 
 **Como ligar em produção (2b-2c-3)** — nenhum valor vai no código nem no chat; cada passo é feito pelo titular (admin):
@@ -51,9 +52,9 @@ documentação oficial antes de virar código.
    pelo app de um banco, sem pagar, antes de enviar ao cliente. [PROPOSTA] o primeiro de valor baixo, para a própria
    empresa, baixado em seguida («Baixar boleto no banco»/cancelar a cobrança), para confirmar o formato (seção 9).
 7. Daí em diante: a cobrança nova nasce "emissão agendada" e vai ao banco N dias antes do vencimento (varredura
-   `emissao_boletos`); a baixa dos pagamentos vem da conciliação diária (`conciliacao_bancaria`) ou de «Conferir
-   pagamento no banco». Para voltar ao modo manual, basta trocar `BRADESCO_AMBIENTE` (ou tirar a credencial) e fazer
-   novo deploy: os boletos já emitidos continuam válidos no banco.
+   `emissao_boletos`); a baixa dos pagamentos vem da conciliação (`conciliacao_bancaria`, de hora em hora no
+   horário comercial) ou de «Conferir pagamento no banco». Para voltar ao modo manual, basta trocar
+   `BRADESCO_AMBIENTE` (ou tirar a credencial) e fazer novo deploy: os boletos já emitidos continuam válidos no banco.
 
 **Fontes e grau de confiança**
 
@@ -141,7 +142,7 @@ operação.
   banco» no menu da cobrança (2b-2c-2b: `checkBankPayment`, a mesma baixa, em nome de quem conferiu). Na 2b-2b
   ficaram prontos, sem ligar: a consulta de um boleto (`getBradescoChargeDetail`) e
   a lista dos boletos pagos num período (`listBradescoPayments`), com o nosso número como id do pagamento. Na
-  2b-2c-2a, a varredura diária `conciliacao_bancaria` dá baixa pela lista de pagos (`listBradescoProviderPayments`,
+  2b-2c-2a, a varredura `conciliacao_bancaria` dá baixa pela lista de pagos (`listBradescoProviderPayments`,
   no `listPayments` do provedor de cobrança), com as regras do valor pago e da cobrança cancelada (RN12). Na 2b-2d-3,
   a conciliação e «Conferir pagamento» também tiram da cobrança em aberto o boleto que o banco baixou (RN14).
 - **RF8 — Cancelamento (partes 2 e 3)**: cancelar a cobrança ou o contrato no INTEROS cancela no banco
@@ -167,7 +168,9 @@ operação.
     nesse prazo) e o boleto aparece sozinho no Portal do Cliente. Nada vai ao banco na hora. Não voltam: a que vence
     hoje ou amanhã (o banco recusa boleto que vence no dia da emissão; amanhã → «Emitir no banco» agora), a com recusa
     do banco e a com boleto baixado pelo banco (pedem «Emitir no banco»). Também em lote, na tela Cobranças (mesma
-    prévia do «Emitir no banco», com a regra acima e as pendências de cadastro);
+    prévia do «Emitir no banco», com a regra acima e as pendências de cadastro; o botão aparece quando há alguma
+    marcada que pode voltar). A que já está na rotina vai para o fim da fila do «Marcar 100 prontas»: a rodada seguinte
+    marca outras;
   - **«Liberar nova emissão»**: na cobrança com a emissão em dúvida, depois de conferir no Net Empresa que o boleto
     **não** existe (confirmação obrigatória); se existe, o caminho é «Achei o boleto no banco» (abaixo);
   - **«Achei o boleto no banco»** (2b-2c-2d-1): na cobrança com a emissão em dúvida, o Financeiro informa o nosso
@@ -176,7 +179,7 @@ operação.
     do campo `snumero` da consulta, [NÃO CONFERIDO] com um boleto real), o valor, o vencimento, o código de barras
     (dígito, agência, conta e carteira do contrato de cobrança) e o Pix. Conferido, o boleto é ligado à cobrança como
     se a emissão tivesse respondido (nosso número, linha digitável, Pix; a data de emissão é a da tentativa que ficou
-    em dúvida), a dúvida acaba e a conciliação diária passa a cuidar dele; se o banco já o mostra pago, a baixa sai na
+    em dúvida), a dúvida acaba e a conciliação passa a cuidar dele; se o banco já o mostra pago, a baixa sai na
     hora, pelas regras D-a e D-b, em nome de quem informou. Não confere, está baixado no banco, ou o nosso número já
     está ligado a outra cobrança: recusa com o motivo, e a cobrança fica como estava (boleto baixado no banco: a
     mensagem aponta «Liberar nova emissão»). «Registrar boleto» continua para o boleto emitido à mão, fora do INTEROS —
@@ -187,7 +190,7 @@ operação.
       «Achei o boleto no banco» (seu número, valor, vencimento, código de barras e Pix). Passou → os dados do boleto
       entram na cobrança e ele fica liberado para envio; não passou → continua a conferir, com as diferenças de agora;
       já pago no banco → a baixa sai na hora (regras D-a e D-b), com ou sem diferenças — o boleto foi registrado pelo
-      INTEROS para esta cobrança e a conciliação diária também o baixaria;
+      INTEROS para esta cobrança e a conciliação também o baixaria;
     - **«Baixar no banco»** (com a confirmação "Quero baixar este boleto no banco: o cliente não poderá mais
       pagá-lo"): pede a baixa 57 ao banco. Baixado → o boleto sai da cobrança, que fica "aguardando emissão manual",
       sem boleto, até o Financeiro corrigir a causa e usar «Emitir no banco» — o INTEROS não emite outro sozinho
@@ -199,7 +202,7 @@ operação.
   - **«Baixar boleto no banco»** (2b-2c-2d-2): na cobrança cancelada ou paga enquanto o boleto era registrado (selo
     "Boleto a baixar"), a mesma baixa: a cobrança não muda e só a marca some — o nosso número fica, para a conciliação
     achar a cobrança se o cliente pagar mesmo assim (D-b ou aviso de pagamento em dobro). Boleto já pago → não há o
-    que baixar: a marca some e a conciliação diária trata o pagamento;
+    que baixar: a marca some e a conciliação trata o pagamento;
   - enquanto o boleto está a conferir, «Enviar boleto» e «2ª via do boleto» ficam bloqueados ("confira antes") e
     «Registrar/Atualizar boleto» não aparece para o boleto emitido pelo INTEROS (ele vem do banco);
   - selo da cobrança: "Boleto agendado", "Emitindo no banco", "Banco recusou", "Emissão em dúvida", "Boleto a
@@ -262,7 +265,7 @@ operação.
     mais de 5 minutos é de uma tentativa que morreu no meio e **pode** ter registrado o boleto: vira dúvida;
   - **recusa** (nada registrado): fica o motivo (`emissionError`); a varredura tenta de novo **só no dia seguinte**
     (o motivo costuma pedir correção no cadastro) e «Emitir no banco» tenta na hora; aviso ao Financeiro uma vez por
-    mensagem, na emissão automática;
+    mensagem, na emissão automática (muitas recusas na mesma rodada: um aviso só, RN15);
   - **dúvida** (sem resposta conclusiva ou tentativa interrompida): `emissionUncertain` e "desconhecido"; nada é
     reenviado sozinho;
   - **a conferir**: o banco registrou, mas a conferência do INTEROS achou diferença, ou a cobrança foi cancelada ou
@@ -272,18 +275,28 @@ operação.
     consulta: `registerPayment` de origem automática apaga a marca; o pagamento registrado à mão, não — o boleto
     continua vivo no banco e fica "a baixar") (2b-2c-2d-2);
   - **vencida sem boleto**: a cobrança agendada cujo vencimento passou volta para "aguardando emissão manual", com
-    nota e aviso (o banco não registra boleto vencido);
+    nota e aviso (o banco não registra boleto vencido; muitas na mesma rodada: um aviso só, RN15);
   - **durante uma emissão**, cancelar a cobrança e «Registrar boleto» são recusados ("aguarde um instante");
-  - **prazo da rodada**: até 3 emissões ao mesmo tempo; a varredura só começa emissões nos primeiros 20 s da rodada
-    de varreduras e as que sobram ficam para a próxima; a rota do cron e as telas que rodam a varredura têm 300 s,
-    para a emissão que começou terminar (cortada no meio, viraria dúvida).
-- **RN12 — Baixa pela conciliação (2b-2c-2a; decisões do titular em 10/12/2026)** (`src/server/finance/bank-payments.ts`,
-  regras puras em `src/domain/bank-payment.ts`):
-  - **lista de pagos**: a varredura diária pede ao banco os boletos pagos **desde o dia da emissão do boleto em aberto
-    mais antigo** — no mínimo os últimos 7 dias (o banco mostra o pagamento com 1 dia útil de atraso, e uma semana
-    cobre a varredura parada alguns dias) e no máximo 60 (o limite do banco); o boleto em aberto emitido antes disso é
-    consultado um a um. Sem a lista, ou quando ela falha, todos os em aberto são consultados um a um, até o prazo da
-    rodada (o resto fica para a próxima);
+  - **prazo da rodada**: até 3 emissões ao mesmo tempo; a varredura para de começar emissões 25 s antes do prazo da
+    rodada (240 s em `/api/cron/banco` e nas telas Cobranças e Contas a receber; 45 s na rodada geral das 6h) e as que
+    sobram ficam para a próxima; as rotas e as telas têm 300 s, para a emissão que começou terminar (cortada no meio,
+    viraria dúvida).
+- **RN12 — Baixa pela conciliação (2b-2c-2a e 2b-2d-4; decisões do titular em 10/12/2026)**
+  (`src/server/finance/bank-payments.ts`, regras puras em `src/domain/bank-payment.ts`):
+  - **lista de pagos**: a varredura roda de hora em hora, das 5h30 às 18h30 de Brasília, e lê os boletos pagos **até
+    ontem** (o banco mostra o pagamento no dia útil seguinte), em fatias de até 10 dias. O que já foi lido por inteiro
+    fica marcado na setting `conciliacao_banco` (`src/server/finance/bank-payments-state.ts`): a rodada seguinte
+    continua dali, relendo os últimos 7 dias. Sem a marca, lê **desde o dia da emissão do boleto em aberto mais
+    antigo**, no mínimo 7 e no máximo 60 dias atrás (o limite do banco). A marca só avança com a fatia completa e
+    todas as baixas dela feitas: rodada que para no prazo, erro ou queda no meio não perdem pagamento;
+  - **consulta um a um, só como reserva**: todos os boletos em aberto quando a lista falha; com a lista, só o emitido
+    antes do que ela alcança e o vencido que o banco pode ter baixado (RN14). Quatro ao mesmo tempo, nunca dois do
+    mesmo cliente; cada boleto no máximo uma vez por dia (`boleto.checkedAt`), os que estão há mais tempo sem conferir
+    primeiro; o que não couber no prazo fica para a próxima rodada. Sem resposta nenhuma em 8 consultas, a rodada
+    desiste: é o banco que está fora;
+  - **quando falha**: o motivo aparece no resumo da varredura em /admin/automacoes ("lista do banco falhou: …") e, com
+    24 h de falha, o gestor do Financeiro e os administradores recebem um aviso, um por falha, com o motivo e o que
+    acontece com as baixas enquanto isso;
   - **o mesmo pagamento não baixa duas vezes**: o id do pagamento é o nosso número, o mesmo na lista e na consulta
     (`payment_events`);
   - **valor pago (D-a, "Dar baixa e avisar")**: o boleto não aceita pagamento parcial, então o valor pago aceito vai
@@ -392,11 +405,11 @@ operação.
     no banco e a data-limite). Para cobrar: com o vencimento passado o banco não registra boleto vencido — combinar o
     pagamento com o cliente ou emitir um boleto novo no Net Empresa e usar «Registrar boleto»; antes do vencimento (uma
     baixa pedida no Net Empresa, por exemplo), «Emitir no banco» ou «Registrar boleto»;
-  - **quando o INTEROS consulta** (sem consultar todo boleto vencido todo dia): a conciliação diária consulta um a um o
-    boleto vencido enquanto a data-limite para pagamento não é conhecida ou depois que ela passou. A consulta do boleto
-    ainda em aberto guarda a data-limite que o banco informa (`dataLimitePgt`, gravada em `boleto.paymentDeadline`), e
-    ele só volta a ser consultado depois dela. Vencimento mais antigo primeiro; o prazo da rodada deixa o resto para a
-    próxima. «Conferir pagamento» consulta na hora e faz o mesmo;
+  - **quando o INTEROS consulta** (sem consultar todo boleto vencido todo dia): a conciliação consulta um a um o boleto
+    vencido enquanto a data-limite para pagamento não é conhecida ou depois que ela passou. A consulta do boleto ainda
+    em aberto guarda a data-limite que o banco informa (`dataLimitePgt`, gravada em `boleto.paymentDeadline`), e ele só
+    volta a ser consultado depois dela. Ordem, ritmo e prazo da rodada: os da consulta um a um (RN12). «Conferir
+    pagamento» consulta na hora e faz o mesmo;
   - **pagamento atrasado**: se a lista de pagos ainda trouxer um pagamento do boleto que saiu da cobrança, a
     conciliação acha a cobrança pelo nosso número do histórico e dá a baixa como sempre (RN12);
   - [NÃO CONFERIDO] num boleto real: o significado exato de `dataLimitePgt` na consulta (no exemplo do manual, 21 dias
@@ -404,6 +417,18 @@ operação.
     dias depois da data-limite o banco baixa o boleto (situação 53). O `dataLimitePgt10` da resposta do registro não é
     usado: no exemplo do manual ele repete o vencimento mesmo com 99 dias de decurso. Pela página de dúvidas do manual,
     o Pix do QR Code fica em aberto no máximo 60 dias depois do vencimento, mesmo que o prazo do boleto seja maior.
+- **RN15 — Aviso agrupado (2b-2d-4)**: vale para a cobrança que venceu sem pagamento, o boleto recusado na emissão
+  automática e a cobrança que venceu sem boleto. Até 5 na mesma rodada, um aviso por cobrança, como sempre; mais que
+  isso, um aviso só por pessoa ("1.067 cobranças venceram sem pagamento", com o total em reais e o link da lista
+  filtrada; na recusa, os motivos mais comuns). O gestor do Financeiro recebe o número inteiro; quem responde pelo
+  contrato e o vendedor do cliente, só as suas. A linha do tempo do cliente, a nota na cobrança e as automações continuam
+  por cobrança. Emissão em dúvida e boleto a conferir seguem sempre um a um: cada um pede uma decisão.
+- **RN16 — Quando o boleto vencido é dado como não pago (2b-2d-4)**: o banco mostra o pagamento no dia útil seguinte, e o
+  vencimento em dia sem banco ainda se paga no dia útil seguinte (calendário bancário de
+  `src/domain/partners/bank-calendar.ts`). Por isso a cobrança com boleto do banco só é marcada vencida, avisada, contada
+  na saúde do cliente e levada às automações e aos processos no dia seguinte ao dia útil em que os pagamentos do
+  vencimento aparecem (`unpaidSince`): vencimento na terça 05/01, marca na quinta 07/01. Nas telas e no portal ela já
+  aparece vencida no dia 06. A cobrança sem boleto do banco segue marcada no dia seguinte ao vencimento.
 
 ## 5. Casos especiais
 
@@ -446,15 +471,33 @@ operação.
   para o que acumulou.
   - **Contratos › «Gerar cobranças»**: marca os contratos assinados por todos e ainda sem cobrança; a janela mostra
     quantas cobranças e o total de cada um antes de gerar.
-  - **Cobranças › «Emitir no banco»** (só com o Bradesco ligado): marca as cobranças que esperam boleto — o atalho marca
-    só as que vencem na janela de emissão. Antes de enviar, a janela mostra a quantidade, o total, as que ficam de fora
-    e por quê (cadastro do cliente incompleto, vencimento, boleto já existente) e avisa das que a rotina já emitiria
-    depois. As que estavam para emissão manual exigem confirmar que não há boleto no Net Empresa.
+  - **Cobranças › «Emitir no banco»** (só com o Bradesco ligado): marca as cobranças que esperam boleto. Antes de enviar,
+    a janela mostra a quantidade, o total, as que ficam de fora e por quê (cadastro do cliente incompleto, vencimento,
+    boleto já existente) e avisa das que a rotina já emitiria depois. As que estavam para emissão manual exigem
+    confirmar que não há boleto no Net Empresa.
+  - **Prontas e travadas (29/12/2026)**: a lista faz a mesma conferência da prévia, para quem emite boletos, e o atalho
+    marca só as **prontas**: cadastro completo, vencimento na janela de emissão e sem recusa anterior do banco
+    («Marcar 100 prontas (de 497)»). Depois de cada rodada a lista recarrega e o mesmo toque marca as próximas. Antes,
+    ele marcava as primeiras da lista e cada rodada voltava aos mesmos clientes de cadastro incompleto. O que travou
+    aparece na barra, com atalho para a lista filtrada (filtro «Boleto»):
+    - «Falta dado do cliente»: não pode ser marcada; a linha diz o que falta («Falta: logradouro»), só o nome dos
+      campos. O toque abre a ficha do cliente já neles (`/clientes/<id>?editar=boleto`, para quem edita clientes), e
+      salvar volta à lista;
+    - «Recusado pelo banco»: pode ser marcada à mão, mas fica fora do atalho enquanto houver prontas; sem elas, o botão
+      vira «Tentar de novo».
+    No mesmo vencimento, a ordem é pelo nome do cliente.
+  - **Quem fica de fora (29/12/2026)**: desmarcar uma cobrança que o atalho marcou a tira também das próximas rodadas,
+    até fechar a aba ou tocar em «Incluir de novo» (a barra diz quantas estão de fora e a linha, «Fora das rodadas»).
+    Serve para o cliente que não deve receber boleto agora (CNPJ baixado, conversa em andamento). Não é uma trava: a
+    cobrança pode ser marcada à mão e a rotina automática não olha essa lista.
+  - Durante o lote, a tela pede ao aparelho para não apagar (`src/lib/keep-awake.ts`): no iPad e no celular, tela
+    apagada pausa a página e derruba o lote no meio.
   - A tela executa **uma por vez**, pelas mesmas actions do botão individual (mesmas travas contra boleto em dobro), e
     mostra o resultado de cada uma. O lote para sozinho numa emissão em dúvida, na queda da conexão ou depois de 3
     recusas seguidas; «Parar» termina a que está em andamento. Até 100 por lote. Nada é enviado ao cliente.
-  - Código: `src/server/finance/bulk.ts` (prévia, só leitura), `BillingProvider.chargeProblems`,
-    `src/components/finance/bulk-actions.tsx` e `bulk-run.ts`.
+  - Código: `src/server/finance/bulk.ts` (prévia, só leitura), `BillingProvider.chargeProblems` (uma chamada para a lista
+    toda, sem falar com o banco), `listBillings` com `bankChecks`, `src/components/finance/bulk-pick.ts` (quem entra),
+    `left-out.ts` (quem ficou de fora nesta aba), `bulk-actions.tsx` e `bulk-run.ts`; os campos que faltam vêm de `boletoPayerMissingFields`.
 - Boleto sem QR Code (o banco não devolveu o Pix copia e cola: chave Pix não vinculada ao contrato): vale pelo código
   de barras, com aviso ao Financeiro.
 - **Cancelar um boleto que o cliente já pagou (2b-2b e 2b-2c-2c)**: o banco recusa a baixa; o INTEROS consulta o
@@ -472,7 +515,7 @@ operação.
   - **aditivo que refaz as mensalidades**: a mensalidade de boleto pago adiantado fica com o valor antigo (não é
     refeita), com nota e aviso para combinar a diferença com o cliente; ela também não conta como a primeira parcela
     dos itens novos do aditivo (comissões). As outras são refeitas como antes;
-  - nos três casos, a baixa sai pela conciliação diária (ou por «Conferir pagamento no banco»), pelas regras D-a/D-b.
+  - nos três casos, a baixa sai pela conciliação (ou por «Conferir pagamento no banco»), pelas regras D-a/D-b.
   [PROPOSTA] dar a baixa na hora, no próprio cancelamento, quando o banco já confirma o pagamento (hoje é um clique a
   mais, de propósito: quem cancelava vê a recusa e decide).
 - **Baixa sem resposta conclusiva (2b-2b)** (a conexão caiu depois do envio, erro 5xx, resposta sem a confirmação): o
@@ -613,13 +656,13 @@ padrão "15 dias antes" e "7 dias antes" já têm). O cliente toca no link e o P
 
 **Cliente diz que pagou (2b-2c-2b)**: no menu da cobrança, «Conferir pagamento no banco» consulta o boleto na hora.
 Pago → a cobrança é baixada ali mesmo (aviso verde; amarelo quando o valor do banco ficou fora da faixa, D-a) e a
-varredura do dia seguinte não repete a baixa. Ainda não pago → aviso com a situação no banco ("A VENCER / VENCIDO",
+conciliação seguinte não repete a baixa. Ainda não pago → aviso com a situação no banco ("A VENCER / VENCIDO",
 por exemplo) e nada muda; se o cliente pagou há pouco, conferir de novo no dia seguinte. Boleto baixado no banco ou
 situação desconhecida → aviso amarelo com o que fazer. Só aparece na cobrança em aberto com boleto emitido pelo
 INTEROS no banco.
 
 **O banco baixa o boleto vencido (2b-2d-3)**: passada a data-limite para pagamento, o banco baixa o boleto. Na manhã
-seguinte, a conciliação diária consulta o boleto, vê a baixa e o tira da cobrança: o Financeiro recebe o aviso "Boleto
+seguinte, a conciliação consulta o boleto, vê a baixa e o tira da cobrança: o Financeiro recebe o aviso "Boleto
 baixado pelo banco" (com o que fazer), a cobrança ganha o selo de mesmo nome e o INTEROS para de mandar esse boleto. O
 cliente que abre o portal vê "O prazo para pagar o boleto desta cobrança terminou em dd/mm/aaaa" e toca em «Solicitar
 2ª via pelo WhatsApp». O Financeiro combina o pagamento ou emite um boleto novo no Net Empresa e o registra com
@@ -723,6 +766,12 @@ writtenOffBoletos?: {              // boletos que o banco baixou e saíram da co
   bankStatus?: string; writtenOffAt?: string; paymentDeadline?: string; removedAt: string;
 }[];
 ```
+
+A baixa em volume (2b-2d-4, RN12) acrescentou `boleto.checkedAt` (última consulta deste boleto no banco: uma por dia no
+máximo) e a setting `conciliacao_banco` (documento `setting_conciliacao_banco` da coleção `settings`, sem migration):
+`{ provider, since, until, failingSince, lastError }` — o período da lista de pagos já lido por inteiro e desde quando a
+conferência falha, com o último motivo. Apagar o documento não perde nada: a rodada seguinte relê desde a emissão do
+boleto em aberto mais antigo, e o pagamento já baixado não se repete.
 
 ## 9. APIs e integrações
 
@@ -915,25 +964,31 @@ writtenOffBoletos?: {              // boletos que o banco baixou e saíram da co
 - **Janela de emissão (2b-2c-1; decidida pelo titular em 09/12/2026: "20 dias antes (Recomendado)")**: em vez de
   registrar no banco todas as parcelas do contrato de uma vez (12 boletos registrados meses antes, com tarifa por
   boleto [NÃO CONFERIDO: tarifa do contrato] e baixa a pedir a cada cancelamento ou reajuste), a varredura
-  `emissao_boletos` (horária: no cron diário e, depois da resposta, ao abrir Cobranças ou Contas a receber) registra
-  cada boleto **N dias antes do vencimento** e «Emitir no banco» emite na hora. **N não pode ser menor que o primeiro
-  lembrete da régua de cobrança**: o marco padrão "15 dias antes" (WhatsApp) já leva `{linhaDigitavel}` e
+  `emissao_boletos` (horária: em `/api/cron/banco` e, depois da resposta, ao abrir Cobranças ou Contas a receber)
+  registra cada boleto **N dias antes do vencimento** e «Emitir no banco» emite na hora. **N não pode ser menor que o
+  primeiro lembrete da régua de cobrança**: o marco padrão "15 dias antes" (WhatsApp) já leva `{linhaDigitavel}` e
   `{linkBoleto}`, então o boleto precisa existir antes dele — por isso 20 dias; o campo da configuração lembra disso.
   A varredura roda antes da `regua_cobranca`. [PROPOSTA] conferir a régua configurada e avisar na configuração se
   algum marco vier antes de N.
 - **Régua com o boleto do INTEROS (2b-2d-2b)**: sem configuração nova, os marcos com `{linkBoleto}` mandam o link do
   PDF no portal (um link novo por envio) e, por e-mail enviado pelo INTEROS, o PDF anexo; o texto de ajuda da
   configuração da régua diz isso.
-- **Conciliação (2b-2c-2a)**: a varredura `conciliacao_bancaria` (diária) pede a lista de pagos (50 boletos por
-  página, com valor e data) desde o dia da emissão do boleto em aberto mais antigo — de 7 a 60 dias atrás — e dá baixa
-  pelas regras D-a e D-b (RN12); o boleto em aberto emitido antes da janela é consultado por nosso número, e todos
-  quando a lista falha (até o prazo da rodada; o resto fica para a próxima). Lista que parou antes do fim (o banco não
-  avançou a página, ou passou de 40 páginas) fica para a próxima varredura. O resumo em /admin/automacoes diz o
-  período, as baixas, as baixadas pelo valor da cobrança (valor do banco fora da faixa), as já processadas, os
-  pagamentos de cobrança cancelada e em dobro (com aviso), os boletos de fora do INTEROS e os erros. A conciliação saiu
-  de `src/server/finance/alerts.ts` para `src/server/finance/bank-payments.ts`.
+- **Conciliação (2b-2c-2a e 2b-2d-4)**: `GET /api/cron/banco` (`vercel.json`: `30 8-21 * * *`, de hora em hora das 5h30
+  às 18h30 de Brasília; 240 s para começar trabalho) roda, nesta ordem, `conciliacao_bancaria`, `cobrancas_vencidas`
+  (a cobrança paga ontem é baixada sem passar por "vencida") e `emissao_boletos`; abrir Cobranças ou Contas a receber
+  roda as mesmas depois da resposta, com o mesmo prazo, se a da hora ainda não rodou. A conciliação lê a lista de pagos
+  (50 boletos por página, com valor e data) de onde a última rodada parou e dá baixa pelas regras D-a e D-b (RN12).
+  Fatia que o banco não entrega inteira (não avançou a página, ou passou de 40 páginas) é pedida de novo dividida ao
+  meio. O resumo em /admin/automacoes diz o período, as baixas, as baixadas pelo valor da cobrança (valor do banco fora
+  da faixa), as já processadas, os pagamentos de cobrança cancelada e em dobro (com aviso), os boletos de fora do
+  INTEROS, o que ficou para a próxima rodada e o motivo dos erros. A conciliação saiu de `src/server/finance/alerts.ts`
+  para `src/server/finance/bank-payments.ts`.
+  Medido em 29/12/2026 numa cópia local com 1.077 boletos pagos no mesmo dia (2,4 ms por ida ao banco de dados, lista a
+  400 ms por página, consulta a 500 ms): com a lista, 54 s e tudo baixado numa rodada (antes, 171 s, sem respeitar o
+  prazo); com a lista falhando, duas rodadas (antes, 50 boletos por dia). As 1.067 vencidas de um dia: 31 s e um aviso
+  (antes, 145 s e 1.067 avisos).
 - **Boleto baixado pelo banco (2b-2d-3, RN14)**: na mesma varredura, o boleto vencido é consultado enquanto a
-  data-limite para pagamento não é conhecida ou depois que ela passou (vencimento mais antigo primeiro, até o prazo da
+  data-limite para pagamento não é conhecida ou depois que ela passou (uma vez por dia no máximo, até o prazo da
   rodada); baixado no banco, sai da cobrança, com aviso ao Financeiro; ainda em aberto, a data-limite fica guardada. O
   resumo em /admin/automacoes conta os boletos que saíram da cobrança.
 - **Ligado (2b-2c-3)**: o `BillingProvider` do Bradesco (`src/server/integrations/bradesco/provider.ts`) usa

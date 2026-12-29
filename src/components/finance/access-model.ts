@@ -63,6 +63,8 @@ export interface FinanceCapabilities {
     bankCheck: boolean;
     /** Enviar boleto / 2ª via. */
     boletoSend: boolean;
+    /** Tela «Enviar boletos» (em lote, pelo WhatsApp). */
+    boletoSendBulk: boolean;
     /** Cobrar por WhatsApp/e-mail e registrar ligação. */
     collect: boolean;
     /** Registrar recebimento (baixa manual) — exige também ver valores (o valor pago é informado no diálogo). */
@@ -106,7 +108,7 @@ export const NO_FINANCE_CAPABILITIES: FinanceCapabilities = {
     portalCreate: false,
     portalRevoke: false,
   },
-  billings: { view: false, boletoView: false, generate: false, boletoCreate: false, bankEmit: false, bankCheck: false, boletoSend: false, collect: false, pay: false, reverse: false, cancel: false },
+  billings: { view: false, boletoView: false, generate: false, boletoCreate: false, bankEmit: false, bankCheck: false, boletoSend: false, boletoSendBulk: false, collect: false, pay: false, reverse: false, cancel: false },
 };
 
 /** Alguma ação sobre cobranças (o menu "…" da cobrança só aparece com ao menos uma). */

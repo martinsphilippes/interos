@@ -6,7 +6,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import postgres from "postgres";
 import { closeDocdb, docdb, FieldValue } from "@/server/docdb";
-import { create, createIfAbsent, getById, getManyByIds, isAlreadyExists, list, listLatest, nextNumber, ORG_ID, sumField, txList, txSumField, update } from "@/server/db";
+import { create, createIfAbsent, getById, getManyByIds, isAlreadyExists, list, listLatest, nextNumber, ORG_ID, sumField, txList, txSumField, update, updateMany } from "@/server/db";
 import { authAdmin } from "@/server/auth/auth-admin";
 import type { BaseEntity } from "@/domain/types";
 
@@ -195,6 +195,46 @@ describe("db.ts sobre o docdb", () => {
     expect((await listLatest<Doc>(C, "parentId", parents, "n")).get(parents[2])).toMatchObject([{ id: id("lt23"), n: 3 }]);
     expect((await listLatest<Doc>(C, "parentId", [], "n")).size).toBe(0);
     expect((await docdb.collection(C).where("n", "<", 3).latestBy("parentId", parents, "n", 1)).docs.map((d) => d.get("n"))).toEqual([2, 2, 2]);
+    // O filtro vale antes da escolha: o mais recente entre os que atendem.
+    expect((await listLatest<Doc>(C, "parentId", [parents[0]], "n", 1, [["n", "!=", 3]])).get(parents[0])?.map((d) => d.n)).toEqual([2]);
+  });
+
+  it("updateMany altera num comando só os documentos pedidos que atendem ao filtro e devolve quais mudaram", async () => {
+    const parent = id("many");
+    const add = (key: string, data: object) => create<Doc>(C, { parentId: parent, ...data } as Omit<Doc, "id" | "organizationId" | "createdAt" | "updatedAt">, id(key));
+    const [a, b, c, other] = await Promise.all([add("m1", { body: "aberta", meta: { x: 1, y: 2 } }), add("m2", { body: "aberta" }), add("m3", { body: "paga" }), add("m4", { body: "aberta" })]);
+    await docdb.sql()`update interos.comments set data = jsonb_set(data, '{organizationId}', '"outra"') where id = ${other.id}`;
+    const changed = await updateMany(C as never, [a.id, b.id, c.id, other.id, id("nenhum"), a.id], [["body", "==", "aberta"]], { body: "vencida", "meta.x": 10, extra: undefined });
+    expect(changed.sort()).toEqual([a.id, b.id]);
+    expect(await getById<Doc>(C, a.id)).toMatchObject({ body: "vencida", meta: { x: 10, y: 2 }, updatedAt: a.updatedAt });
+    expect(await getById<Doc>(C, b.id)).toMatchObject({ body: "vencida", meta: { x: 10 } });
+    expect(await getById<Doc>(C, c.id)).toMatchObject({ body: "paga" });
+    expect((await docdb.collection(C).doc(other.id).get()).get("body")).toBe("aberta");
+    // De novo: nenhum atende mais ao filtro.
+    expect(await updateMany(C as never, [a.id, b.id], [["body", "==", "aberta"]], { body: "vencida" })).toEqual([]);
+    expect(await updateMany(C as never, [], [], { body: "x" })).toEqual([]);
+  });
+
+  it("updateMany sob concorrência: cada documento muda uma vez só, mesmo com os ids em ordens diferentes", async () => {
+    const ids = Array.from({ length: 40 }, (_, i) => id(`race${String(i).padStart(2, "0")}`));
+    await Promise.all(ids.map((docId) => create<Doc>(C, { parentId: id("race"), body: "aberta", n: 0 } as Omit<Doc, "id" | "organizationId" | "createdAt" | "updatedAt">, docId)));
+    const runs = await Promise.all(Array.from({ length: 5 }, (_, i) => updateMany(C as never, i % 2 ? [...ids].reverse() : ids, [["body", "==", "aberta"]], { body: "vencida", n: FieldValue.increment(1) })));
+    expect(runs.flat().sort()).toEqual(ids);
+    expect((await list<Doc>(C, { where: [["parentId", "==", id("race")]] })).map((d) => d.n)).toEqual(ids.map(() => 1));
+  });
+
+  it("updateMany espera a transação que segura o documento e confere o filtro de novo: a que mudou antes fica de fora", async () => {
+    const doc = await create<Doc>(C, { parentId: id("wait"), body: "aberta" } as Omit<Doc, "id" | "organizationId" | "createdAt" | "updatedAt">, id("wait"));
+    const ref = docdb.collection(C).doc(doc.id);
+    let pending: Promise<string[]> | undefined;
+    await docdb.runTransaction(async (tx) => {
+      await tx.get(ref);
+      pending = updateMany(C as never, [doc.id], [["body", "==", "aberta"]], { body: "vencida" });
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      tx.update(ref, { body: "paga" });
+    });
+    expect(await pending).toEqual([]);
+    expect(await getById<Doc>(C, doc.id)).toMatchObject({ body: "paga" });
   });
 
   it("createIfAbsent é atômico sob concorrência: um cria, os outros recebem o documento gravado", async () => {

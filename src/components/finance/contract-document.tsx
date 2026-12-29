@@ -14,7 +14,8 @@ import { contractDocumentHash } from "@/server/finance/signature";
 import { HEADQUARTERS, formatAddressLine } from "@/server/sales/maps";
 import { AMENDMENT_FIELD_LABELS, AMENDMENT_KIND_LABELS, AMENDMENT_STATUS_LABELS, describeReadjustment, describeSnapshotValue } from "@/domain/contract-snapshot";
 import { formatDate, formatDateTime, formatDocument } from "@/lib/format";
-import { isCompanySigner } from "@/domain/contract-templates";
+import { contractFirstYear, isCompanySigner } from "@/domain/contract-templates";
+import { hasNoFixedTerm, NO_RENEWAL_LABEL, termLabel, validityLabel } from "@/domain/contract-term";
 import { CONTRACT_STATUS_LABELS } from "@/components/clients/labels";
 import { netItem } from "@/components/sales/model";
 import { ScrollArea } from "@/components/ui/scroll-row";
@@ -61,7 +62,6 @@ export function ContractDocument({ contract, historical, client, billingData, se
   const generated = Boolean(contract.signatureEnvelopeId);
   const hashMatches = historical ? true : contract.documentHash === currentHash;
   const signers = contract.signers;
-  const firstYear = contract.setupTotal + contract.hardwareTotal + (contract.recurrence === "unico" ? 0 : contract.monthlyTotal * Math.min(12, contract.termMonths));
   const address = formatAddressLine(billingData.address);
   const appliedAmendments = amendments.filter((a) => a.status === "aplicado" && (a.appliedVersion ?? Infinity) <= contract.version);
 
@@ -125,7 +125,7 @@ export function ContractDocument({ contract, historical, client, billingData, se
             <dt className="text-muted">Hardware</dt>
             <dd className="text-right font-semibold">{money(contract.hardwareTotal, hidden)}</dd>
             <dt className="border-t border-border-strong pt-1 font-semibold">Valor no 1º ano</dt>
-            <dd className="border-t border-border-strong pt-1 text-right font-bold">{money(firstYear, hidden)}</dd>
+            <dd className="border-t border-border-strong pt-1 text-right font-bold">{money(contractFirstYear(contract), hidden)}</dd>
           </dl>
         </section>
 
@@ -133,17 +133,13 @@ export function ContractDocument({ contract, historical, client, billingData, se
           <div>
             <h2 className="mb-1 text-xs font-semibold uppercase tracking-wide text-muted">Condições</h2>
             <p>Recorrência: {RECURRENCE_LABELS[contract.recurrence]}</p>
-            <p>Prazo: {contract.termMonths} meses</p>
+            <p>Prazo: {termLabel(contract.termMonths).toLowerCase()}</p>
             <p>Vencimento: todo dia {contract.billingDay}</p>
             {contract.firstDueDate ? <p>Primeiro vencimento: {formatDate(contract.firstDueDate)}</p> : null}
-            {contract.startDate ? (
-              <p>
-                Vigência: {formatDate(contract.startDate)} a {formatDate(contract.endDate)}
-              </p>
-            ) : null}
+            {contract.startDate ? <p>Vigência: {validityLabel(contract.startDate, contract.endDate)}</p> : null}
             {contract.autoRenew !== undefined || contract.readjustment ? (
               <p>
-                Renovação: {contract.autoRenew ? `automática por ${contract.renewalTermMonths ?? contract.termMonths} meses, ${contract.noticeDays ?? 30} dias antes do fim` : "mediante negociação"} · reajuste: {describeReadjustment(contract.readjustment)}
+                Renovação: {hasNoFixedTerm(contract) ? NO_RENEWAL_LABEL.toLowerCase() : contract.autoRenew ? `automática por ${contract.renewalTermMonths ?? contract.termMonths} meses, ${contract.noticeDays ?? 30} dias antes do fim` : "mediante negociação"} · reajuste: {describeReadjustment(contract.readjustment)}
               </p>
             ) : null}
           </div>

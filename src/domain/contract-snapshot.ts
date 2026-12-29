@@ -5,6 +5,7 @@
  */
 import type { Contract, ContractAmendment, ContractAmendmentKind, ContractAmendmentStatus, ContractReadjustment, ContractSnapshot } from "./types";
 import { SALE_PAYMENT_METHOD_LABELS, SALE_RECURRENCE_LABELS } from "./sale-closing";
+import { termLabel } from "./contract-term";
 import { indexDisplayName } from "./readjustment";
 import { cloneErpRef } from "./erp/contract-items";
 
@@ -154,6 +155,7 @@ export function describeSnapshotValue(field: string, value: unknown): string {
     case "recurrence":
       return SALE_RECURRENCE_LABELS[value as keyof typeof SALE_RECURRENCE_LABELS] ?? String(value);
     case "termMonths":
+      return termLabel(Number(value)).toLowerCase();
     case "renewalTermMonths":
       return `${value} meses`;
     case "noticeDays":

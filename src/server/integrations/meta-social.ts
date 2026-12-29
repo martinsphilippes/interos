@@ -9,9 +9,10 @@ import "server-only";
  */
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { connectionToken, getConnection } from "./channel-connections";
+import { GRAPH_VERSION } from "./meta-graph";
 
-const GRAPH = "https://graph.facebook.com/v21.0";
-const DIALOG = "https://www.facebook.com/v21.0/dialog/oauth";
+const GRAPH = `https://graph.facebook.com/${GRAPH_VERSION}`;
+const DIALOG = `https://www.facebook.com/${GRAPH_VERSION}/dialog/oauth`;
 const TIMEOUT_MS = 10_000;
 /** Permissões pedidas no login: páginas, mensagens do Messenger e do Instagram e assinatura dos avisos. */
 export const META_SCOPES = ["pages_show_list", "pages_messaging", "pages_manage_metadata", "instagram_basic", "instagram_manage_messages", "business_management"];

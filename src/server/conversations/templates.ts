@@ -22,15 +22,25 @@ export function templateKeyOf(t: Pick<MessageTemplate, "name">): string {
   return `modelo:${t.name}`;
 }
 
-const META_STATUS: Record<string, TemplateStatus> = { APPROVED: "aprovado", PENDING: "em_analise", IN_APPEAL: "em_analise", REJECTED: "rejeitado", PAUSED: "pausado", DISABLED: "desativado", PENDING_DELETION: "desativado" };
+/** Situação do modelo na Meta → no INTEROS. */
+export const META_STATUS: Record<string, TemplateStatus> = { APPROVED: "aprovado", PENDING: "em_analise", IN_APPEAL: "em_analise", REJECTED: "rejeitado", PAUSED: "pausado", DISABLED: "desativado", PENDING_DELETION: "desativado" };
 
 export async function listTemplates(): Promise<MessageTemplate[]> {
   return (await list<MessageTemplate>(COLLECTIONS.messageTemplates)).sort((a, b) => a.name.localeCompare(b.name, "pt-BR"));
 }
 
-/** O modelo pode ser enviado: aprovado e com todas as variáveis ligadas. */
+/**
+ * O envio deste modelo precisa de mais do que as variáveis do texto: um arquivo no cabeçalho (o boleto em PDF), o código
+ * do botão de pagamento ou o final do endereço de um botão. A conversa e a régua não têm como preencher.
+ */
+export function templateNeedsExtras(t: Pick<MessageTemplate, "header" | "buttons">): boolean {
+  if (t.header && t.header !== "text") return true;
+  return (t.buttons ?? []).some((b) => ["PAYMENT_REQUEST", "ORDER_DETAILS", "COPY_CODE", "OTP"].includes(b.type) || placeholderCount(b.url ?? "") > 0);
+}
+
+/** O modelo pode ser enviado: aprovado, com todas as variáveis ligadas e sem nada além delas para preencher. */
 export function templateUsable(t: MessageTemplate, context?: TemplateContext): boolean {
-  if (t.status !== "aprovado") return false;
+  if (t.status !== "aprovado" || templateNeedsExtras(t)) return false;
   if (context && t.context !== context) return false;
   const n = placeholderCount(t.body);
   return t.variables.length >= n && t.variables.slice(0, n).every((v) => isMessageVariable(v));
@@ -44,11 +54,12 @@ export async function getTemplate(id: string): Promise<MessageTemplate | null> {
   return getById<MessageTemplate>(COLLECTIONS.messageTemplates, id);
 }
 
-function fromMeta(m: MetaTemplate): { body: string; footer?: string; buttons?: MessageTemplate["buttons"] } {
+function fromMeta(m: MetaTemplate): { body: string; footer?: string; header?: string; buttons?: MessageTemplate["buttons"] } {
   const body = m.components?.find((c) => c.type === "BODY")?.text ?? "";
   const footer = m.components?.find((c) => c.type === "FOOTER")?.text;
+  const header = m.components?.find((c) => c.type === "HEADER")?.format?.toLowerCase();
   const buttons = m.components?.find((c) => c.type === "BUTTONS")?.buttons?.map((b) => ({ type: b.type, text: b.text, url: b.url }));
-  return { body, footer, buttons: buttons?.length ? buttons : undefined };
+  return { body, footer, header, buttons: buttons?.length ? buttons : undefined };
 }
 
 export interface SyncResult {
@@ -73,12 +84,13 @@ export async function syncTemplatesFromMeta(): Promise<SyncResult> {
   for (const m of r.templates) {
     if (m.category === "AUTHENTICATION") continue;
     const id = templateId(m.name, m.language);
-    const { body, footer, buttons } = fromMeta(m);
+    const { body, footer, header, buttons } = fromMeta(m);
     const data = {
       status: META_STATUS[m.status] ?? "em_analise",
       category: (m.category === "MARKETING" ? "marketing" : "utilidade") as TemplateCategory,
       body,
       footer,
+      header,
       buttons,
       rejectedReason: m.status === "REJECTED" && m.rejected_reason && m.rejected_reason !== "NONE" ? m.rejected_reason : undefined,
       quality: m.quality_score?.score,

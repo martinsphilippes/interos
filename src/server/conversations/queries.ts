@@ -6,7 +6,7 @@ import "server-only";
  * "equipe" = as minhas e dos meus liderados (+ a fila); "empresa" = todas. A mesma regra vale para abrir por id
  * (`?conversa=`) e para as actions (assertConversationAccess).
  */
-import { getById, getManyByIds, list } from "@/server/db";
+import { getById, getManyByIds, list, orgQuery } from "@/server/db";
 import { can } from "@/server/auth/session";
 import { resolveDataScope, type DataScope } from "@/server/auth/scope";
 import { computeSlaState } from "@/server/sla";
@@ -35,7 +35,7 @@ import {
   type WhatsappMediaKind,
 } from "@/domain/types";
 import type { SlaState } from "@/domain/constants";
-import { displayPhone } from "@/domain/phone";
+import { displayPhone, mobileDigits, toInternationalDigits } from "@/domain/phone";
 import { callNumbers, callThreadText, type CallNumber } from "@/domain/conversation-call";
 import { CLOSE_REASON_LABELS, CONVERSATION_STATUS_LABELS, isOpenConversation, whatsappWindow, type WindowState } from "@/domain/conversations";
 import { listQueues, queuesOf } from "./queues";
@@ -446,6 +446,22 @@ async function conversationCallNumbers(c: Conversation, who: { client?: Client; 
   ]);
 }
 
+/** Quanto antes da conversa uma cobrança enviada ainda explica a resposta do cliente. */
+const BILLING_CONTEXT_MS = 7 * 86_400_000;
+
+/**
+ * Cobranças que saíram deste mesmo número do WhatsApp (boleto em lote, régua, «Cobrar») antes ou durante a conversa:
+ * sem elas o atendente lê "já paguei" sem saber de qual boleto o cliente fala. A Meta entrega alguns celulares sem o 9.
+ */
+async function billingMessagesTo(conversation: Conversation): Promise<Communication[]> {
+  if (conversation.channel !== "whatsapp") return [];
+  const full = mobileDigits(conversation.address) || toInternationalDigits(conversation.address);
+  const addresses = new Set([full, full.length === 13 ? full.slice(0, 4) + full.slice(5) : full, displayPhone(full)]);
+  const since = new Date(new Date(conversation.openedAt).getTime() - BILLING_CONTEXT_MS).toISOString();
+  const snaps = await Promise.all([...addresses].map((address) => orgQuery(COLLECTIONS.communications, [["address", "==", address], ["entityType", "==", "billing"], ["provider", "==", "meta"]]).where("createdAt", ">=", since).get()));
+  return snaps.flatMap((s) => s.docs.map((d) => ({ ...d.data(), id: d.id }) as unknown as Communication)).filter((m) => !m.conversationId && (!conversation.closedAt || m.createdAt <= conversation.closedAt));
+}
+
 export async function getConversationDetail(user: CurrentUser, id: string): Promise<ConversationDetail | null> {
   const conversation = await loadConversationInScope(user, id);
   if (!conversation) return null;
@@ -454,12 +470,14 @@ export async function getConversationDetail(user: CurrentUser, id: string): Prom
   const names = await loadNames([conversation], queues);
   const row = toRow(conversation, names, now);
 
-  const [messages, contacts, tickets, previousAll] = await Promise.all([
+  const [own, billing, contacts, tickets, previousAll] = await Promise.all([
     list<Communication>(COLLECTIONS.communications, { where: [["conversationId", "==", conversation.id]] }),
+    billingMessagesTo(conversation),
     conversation.clientId ? list<Contact>(COLLECTIONS.contacts, { where: [["clientId", "==", conversation.clientId]] }) : Promise.resolve([] as Contact[]),
     conversation.clientId ? list<SupportTicket>(COLLECTIONS.supportTickets, { where: [["clientId", "==", conversation.clientId]] }) : Promise.resolve([] as SupportTicket[]),
     list<Conversation>(COLLECTIONS.conversations, { where: [["contactKey", "==", conversation.contactKey]] }),
   ]);
+  const messages = [...billing, ...own];
   const authorIds = messages.map((m) => m.userId ?? m.createdBy).filter((x): x is string => Boolean(x));
   const previous = previousAll.filter((c) => c.id !== conversation.id && !isOpenConversation(c)).sort((a, b) => ((a.closedAt ?? a.openedAt) < (b.closedAt ?? b.openedAt) ? 1 : -1)).slice(0, 5);
   const authors = await getManyByIds<User>(COLLECTIONS.users, [...authorIds, ...previous.map((p) => p.assigneeId ?? "")]);

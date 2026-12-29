@@ -1,6 +1,7 @@
 import { CalendarDays, CalendarClock, DollarSign, HeartPulse, MapPin, Receipt, UserRound } from "lucide-react";
 import type { Client360, ClientFormOptions } from "@/server/clients/queries";
 import type { NewTicketOptions } from "@/components/support/new-ticket-dialog";
+import type { PayerField } from "@/domain/bradesco-cobranca";
 import { CLIENT_STATUS_LABELS, type ClientStatus } from "@/domain/constants";
 import { formatCurrency, formatDate, formatDocument, initials } from "@/lib/format";
 import { PageHeader } from "@/components/ui/page-header";
@@ -24,6 +25,8 @@ export interface ClientHeaderProps {
   channels?: { whatsapp: boolean; voip: boolean };
   /** Ações permitidas (calculadas no servidor). */
   can?: ClientCapabilities;
+  /** Abre a edição nos campos que faltam para o boleto (`?editar=boleto`). */
+  boletoMissing?: PayerField[];
 }
 
 const STATUS_VARIANT: Record<ClientStatus, NonNullable<BadgeProps["variant"]>> = {
@@ -51,7 +54,7 @@ function HeaderFact({ icon, label, children, className }: { icon: React.ReactNod
 }
 
 /** Cabeçalho da Ficha 360º (padrão 12): identificação, gestor da conta, desde, cidade, ações e jornada. */
-export function ClientHeader({ data, options, ticketOptions, channels, can }: ClientHeaderProps) {
+export function ClientHeader({ data, options, ticketOptions, channels, can, boletoMissing }: ClientHeaderProps) {
   const { client, contacts, workflow, users, availableProducts, ownedCategories } = data;
   const manager = accountManager(client, users);
   const city = [client.address?.city, client.address?.state].filter(Boolean).join(" — ");
@@ -96,7 +99,7 @@ export function ClientHeader({ data, options, ticketOptions, channels, can }: Cl
               </div>
             </div>
           </div>
-          <ClientActions client={client} contacts={contacts} availableProducts={availableProducts} ownedCategories={ownedCategories} options={options} ticketOptions={ticketOptions} channels={channels} can={can} />
+          <ClientActions client={client} contacts={contacts} availableProducts={availableProducts} ownedCategories={ownedCategories} options={options} ticketOptions={ticketOptions} channels={channels} can={can} boletoMissing={boletoMissing} />
         </div>
 
         <div className="mt-4 grid gap-4 border-t border-border pt-4 sm:grid-cols-3 sm:divide-x sm:divide-border lg:grid-cols-[repeat(3,minmax(0,16rem))] [&>*]:sm:pl-4 [&>*:first-child]:sm:pl-0">

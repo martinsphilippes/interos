@@ -1060,9 +1060,17 @@ export interface Contract extends BaseEntity {
   billingDay: number;
   firstDueDate?: string;
   recurrence: "mensal" | "anual" | "unico";
+  /** Prazo em meses; 0 = sem prazo final (vale até ser cancelado: sem `endDate`, sem renovação, cobrança mês a mês). */
   termMonths: number;
   startDate?: string;
   endDate?: string;
+  /**
+   * "anterior": assinado fora do INTEROS e trazido do sistema antigo já liberado — sem signatários nem documento gerado
+   * aqui (as telas não mostram o documento do modelo, que não é o assinado). Ausente = nasceu no INTEROS.
+   */
+  origin?: "anterior";
+  /** Números do contrato no sistema antigo (só no `origin` "anterior"; mais de um quando foram juntados). */
+  legacyContractIds?: string[];
   signers: ContractSignerEntry[];
   signatureProvider?: string;
   signatureEnvelopeId?: string;
@@ -1278,6 +1286,8 @@ export interface BillingBoleto {
    * o banco baixa o boleto. A conciliação só volta a consultar o boleto vencido depois desta data (2b-2d-3).
    */
   paymentDeadline?: string;
+  /** Última consulta deste boleto no banco: a conciliação consulta cada um no máximo uma vez por dia. */
+  checkedAt?: string;
 }
 
 /**
@@ -1370,6 +1380,38 @@ export interface Billing extends BaseEntity {
   invoiceSentAt?: string;
   /** Dispensada de nota (ex.: nota emitida fora do INTEROS antes do controle, cortesia): sai da fila. */
   invoiceWaived?: { reason: string; at: string; by: string; byName?: string };
+  /** Envio do boleto ao cliente pelo WhatsApp (tela «Enviar boletos», src/domain/boleto-send.ts). */
+  boletoSend?: BillingBoletoSend;
+}
+
+/**
+ * Envio do boleto pelo WhatsApp: "na_fila" (espera a vez pela Meta) → "enviando" → "enviada" → "entregue" → "lida";
+ * "aberta" (conversa separada ou aberta no WhatsApp do computador, falta a pessoa confirmar) → "enviada"; "falha".
+ */
+export type BoletoSendStatus = "na_fila" | "enviando" | "aberta" | "enviada" | "entregue" | "lida" | "falha";
+
+export interface BillingBoletoSend {
+  /** "meta": o INTEROS envia pela API oficial; "aparelho": a pessoa envia pelo WhatsApp dela. */
+  via: "meta" | "aparelho";
+  status: BoletoSendStatus;
+  /** Nosso número do boleto enviado: trocado o boleto, o novo volta a "a enviar". */
+  ref: string;
+  /** Quando entrou nesta situação. */
+  at: string;
+  /** Quem mandou enviar. */
+  by: string;
+  byName?: string;
+  /** Celular que recebe (dígitos com DDI). */
+  to?: string;
+  /** Tentativas: cada uma tem a sua comunicação. */
+  attempt: number;
+  communicationId?: string;
+  /** Pelo computador: link do portal que foi na mensagem e a hora em que a conversa foi aberta. */
+  linkId?: string;
+  openedAt?: string;
+  error?: string;
+  /** Não dá para saber se a mensagem saiu (a conexão caiu no meio): mandar de novo pode repetir. */
+  uncertain?: boolean;
 }
 
 /** Tipo de nota: de serviço (municipal), de produto/mercadoria (estadual) ou nenhuma. */
@@ -2893,6 +2935,8 @@ export interface MessageTemplate extends BaseEntity {
   /** Corpo com {{1}}, {{2}}… */
   body: string;
   footer?: string;
+  /** Cabeçalho na Meta, em minúsculas: "text", "document", "image", "video". Com arquivo, o envio precisa levar um. */
+  header?: string;
   buttons?: { type: string; text: string; url?: string }[];
   /** Variável do INTEROS que preenche cada {{n}}, na ordem (chaves de src/domain/message-variables.ts). */
   variables: string[];

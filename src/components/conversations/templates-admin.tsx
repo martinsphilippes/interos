@@ -6,6 +6,7 @@ import { Pencil, Plus, RefreshCw } from "lucide-react";
 import { saveTemplateAction, syncTemplatesAction } from "@/server/conversations/actions";
 import type { TemplatesAdmin } from "@/server/conversations/queries";
 import { TEMPLATE_CATEGORIES, TEMPLATE_CONTEXTS, type MessageTemplate, type TemplateCategory, type TemplateContext, type TemplateStatus } from "@/domain/types";
+import { boletoTemplateOf } from "@/domain/boleto-send";
 import { MESSAGE_VARIABLES, fillTemplate, placeholderCount, variablesFor, type MessageVariableKey } from "@/domain/message-variables";
 import { formatDateTime } from "@/lib/format";
 import { Badge } from "@/components/ui/badge";
@@ -121,7 +122,9 @@ export function TemplatesAdminView({ data, canEdit }: { data: TemplatesAdmin; ca
               </TableRow>
             ) : null}
             {data.templates.map((t) => {
-              const unmapped = t.variables.slice(0, placeholderCount(t.body)).some((v) => !(v in MESSAGE_VARIABLES)) || t.variables.length < placeholderCount(t.body);
+              // Os da tela «Enviar boletos»: o INTEROS preenche as variáveis e põe o PDF.
+              const boleto = boletoTemplateOf(t.name) !== null;
+              const unmapped = !boleto && (t.variables.slice(0, placeholderCount(t.body)).some((v) => !(v in MESSAGE_VARIABLES)) || t.variables.length < placeholderCount(t.body));
               return (
                 <TableRow key={t.id}>
                   <TableCell>
@@ -140,13 +143,15 @@ export function TemplatesAdminView({ data, canEdit }: { data: TemplatesAdmin; ca
                     {t.quality && t.quality !== "GREEN" && t.quality !== "UNKNOWN" ? <p className="mt-1 text-xs text-warning-fg">qualidade {t.quality === "RED" ? "baixa" : "média"}</p> : null}
                     {t.syncedAt ? <p className="mt-1 text-[11px] text-muted">lido {formatDateTime(t.syncedAt)}</p> : null}
                   </TableCell>
-                  <TableCell>{CONTEXT[t.context]}</TableCell>
+                  <TableCell>{boleto ? "Enviar boletos (em lote)" : CONTEXT[t.context]}</TableCell>
                   <TableCell className="tabular-nums">{t.usage30d}</TableCell>
                   {canEdit ? (
                     <TableCell>
-                      <Button size="icon" variant="ghost" aria-label={`Editar ${t.name}`} onClick={() => edit(t)}>
-                        <Pencil />
-                      </Button>
+                      {boleto ? null : (
+                        <Button size="icon" variant="ghost" aria-label={`Editar ${t.name}`} onClick={() => edit(t)}>
+                          <Pencil />
+                        </Button>
+                      )}
                     </TableCell>
                   ) : null}
                 </TableRow>

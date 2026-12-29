@@ -30,9 +30,10 @@ import { create, getById, list, remove } from "@/server/db";
 import { COLLECTIONS, type Billing, type Client, type Communication, type Contract, type DomainEvent, type PortalLink } from "@/domain/types";
 import { PORTAL_BOLETO_URL_MASK } from "@/domain/portal";
 import type { BankIntegration } from "@/domain/banking";
-import { barcodeCheckDigit, boletoDueFactor, linhaDigitavelToBarcode, SANDBOX_SUCCESS_EXAMPLE, type BoletoRegistration, type BoletoRequest } from "@/domain/bradesco-cobranca";
+import { linhaDigitavelToBarcode, SANDBOX_SUCCESS_EXAMPLE, type BoletoRegistration, type BoletoRequest } from "@/domain/bradesco-cobranca";
 import { SANDBOX_TITLE_EXAMPLES, type TitleConsultation } from "@/domain/bradesco-titulos";
 import type { CobrancaDeps } from "@/server/integrations/bradesco/cobranca";
+import { bradescoBoleto } from "./boleto-fixture";
 import { makeCert, makePfx } from "./cert-fixtures";
 
 // Mensagens (2b-2d-2b): os provedores de e-mail e WhatsApp são substituídos — o teste vê o que iria, nada sai.
@@ -75,27 +76,10 @@ const ENV_NAMES = ["BRADESCO_AMBIENTE", "BRADESCO_COBRANCA_CLIENT_ID", "BRADESCO
 const previousEnv = Object.fromEntries(ENV_NAMES.map((n) => [n, process.env[n]]));
 const holder = makeCert({ cn: "EMPRESA TESTE LTDA:11222333000181" });
 
-/** Módulo 10 dos campos da linha digitável. */
-const mod10 = (digits: string) => {
-  let sum = 0;
-  for (let i = digits.length - 1, w = 2; i >= 0; i--, w = w === 2 ? 1 : 2) {
-    const p = Number(digits[i]) * w;
-    sum += p > 9 ? p - 9 : p;
-  }
-  return (10 - (sum % 10)) % 10;
-};
-
-/** Boleto do Bradesco montado como o banco monta (código de barras e linha digitável) para a conta e o valor dados. */
+/** Boleto do Bradesco na agência 0386, para a conta e o valor dados. */
 const boletoFor = (account: string, nossoNumero: string, dueDate: string, cents: number) => {
-  const free = `0386${"09"}${nossoNumero}${account}0`;
-  const tail = `${boletoDueFactor(dueDate)}${String(cents).padStart(10, "0")}${free}`;
-  const barcode = `2379${barcodeCheckDigit(`2379${tail}`)}${tail}`;
-  const f1 = `2379${free.slice(0, 5)}`;
-  const f2 = free.slice(5, 15);
-  const f3 = free.slice(15, 25);
-  const field = (f: string) => `${f.slice(0, 5)}.${f.slice(5)}${mod10(f)}`;
-  const linha = `${field(f1)} ${field(f2)} ${field(f3)} ${barcode[4]} ${barcode.slice(5, 19)}`;
-  return { barcode, linha };
+  const { codigoBarras, linhaDigitavel } = bradescoBoleto({ agency: "0386", account, nossoNumero, dueDate, cents });
+  return { barcode: codigoBarras, linha: linhaDigitavel };
 };
 
 beforeAll(async () => {

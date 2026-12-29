@@ -39,6 +39,7 @@ import {
   shouldEmitPortalAccess,
   type PortalLinkState,
 } from "@/domain/portal";
+import { billingContacts } from "@/domain/billing-recipient";
 import { hasPrintableBoleto } from "@/domain/boleto-print";
 import { COLLECTIONS, type Billing, type Client, type Contact, type Contract, type Invoice, type InvoiceFile, type PortalLink, type User, type UserRef } from "@/domain/types";
 import { generatePortalToken, hashPortalToken, portalLinkIdFor } from "./token";
@@ -248,7 +249,7 @@ export interface PortalRecipient {
   optOut: { whatsapp: boolean; email: boolean };
 }
 
-/** Destinatário: contato do contrato → contato principal → primeiro contato → cadastro do cliente (como a cobrança). */
+/** Destinatário: contato do contrato → contato principal → outro do cliente (nunca o contador) → cadastro (como a cobrança). */
 export async function getPortalRecipient(clientId: string, contractId?: string | null): Promise<PortalRecipient> {
   const [client, contacts, contract] = await Promise.all([
     getById<Client>(COLLECTIONS.clients, clientId),
@@ -256,8 +257,8 @@ export async function getPortalRecipient(clientId: string, contractId?: string |
     contractId ? getById<Contract>(COLLECTIONS.contracts, contractId) : Promise.resolve(null),
   ]);
   if (!client) throw new BusinessError("Cliente não encontrado");
-  const own = contract?.contactId ? contacts.find((c) => c.id === contract.contactId) : undefined;
-  const who = own ?? contacts.find((c) => c.isPrimary) ?? contacts[0];
+  const { contact, primary } = billingContacts({ contract: contract ?? {}, contacts });
+  const who = contact ?? primary;
   return {
     contactId: who?.id,
     contactName: who?.name ?? client.tradeName,

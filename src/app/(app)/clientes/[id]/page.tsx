@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { notFound, redirect } from "next/navigation";
+import { boletoPayerMissingFields } from "@/domain/bradesco-cobranca";
 import { ACCESS_DENIED_REDIRECT, can, canSeeHref, getCurrentUser, requireScreen } from "@/server/auth/session";
 import { canSeeClient, canSeeClientId, clientCapabilities, clientSectionAccess } from "@/server/clients/access";
 import { clientDocumentRows, documentViewer } from "@/server/clients/documents";
@@ -185,7 +186,15 @@ export default async function ClientePage({ params, searchParams }: { params: Pa
 
   return (
     <PageContainer size="full">
-      <ClientHeader data={data} options={options} ticketOptions={ticketOptions} channels={getCommunicationChannelStatus()} can={caps} />
+      <ClientHeader
+        data={data}
+        options={options}
+        ticketOptions={ticketOptions}
+        channels={getCommunicationChannelStatus()}
+        can={caps}
+        // Atalho «Falta: …» de Cobranças: abre a edição já nos campos que o banco exige no boleto.
+        boletoMissing={query.editar === "boleto" && caps.edit ? boletoPayerMissingFields(data.client) : undefined}
+      />
       <ClientKpis data={data} sections={sections} showValues={can(user, "financeiro.valores.ver")} />
       {tab ? (
         <>

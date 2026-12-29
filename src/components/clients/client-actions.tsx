@@ -3,6 +3,7 @@
 import * as React from "react";
 import Link from "next/link";
 import { ArrowLeftRight, CheckSquare, GitBranch, Headset, MessageCircle, MoreHorizontal, Pencil, Phone, Plus, StickyNote, TrendingUp } from "lucide-react";
+import type { PayerField } from "@/domain/bradesco-cobranca";
 import type { Client, Contact, Product } from "@/domain/types";
 import type { ClientFormOptions } from "@/server/clients/queries";
 import { Button } from "@/components/ui/button";
@@ -27,6 +28,8 @@ export interface ClientActionsProps {
   channels?: { whatsapp: boolean; voip: boolean };
   /** Ações permitidas (calculadas no servidor): sem a permissão o controle não aparece; as actions revalidam. */
   can?: ClientCapabilities;
+  /** Abre a edição nos campos que faltam para o boleto (`?editar=boleto`). */
+  boletoMissing?: PayerField[];
 }
 
 type MenuDialog = "nota" | "oportunidade" | "ligar" | "whatsapp" | "status" | null;
@@ -36,7 +39,7 @@ type MenuDialog = "nota" | "oportunidade" | "ligar" | "whatsapp" | "status" | nu
  * implantação/ativo: "Novo atendimento"; demais: "Nova tarefa") e o menu com as demais ações.
  * Tudo que o usuário faz aqui vira evento na timeline.
  */
-export function ClientActions({ client, contacts, availableProducts, ownedCategories, options, ticketOptions, channels, can = ALL_CLIENT_CAPABILITIES }: ClientActionsProps) {
+export function ClientActions({ client, contacts, availableProducts, ownedCategories, options, ticketOptions, channels, can = ALL_CLIENT_CAPABILITIES, boletoMissing }: ClientActionsProps) {
   const [dialog, setDialog] = React.useState<MenuDialog>(null);
   const control = (key: Exclude<MenuDialog, null>) => ({ open: dialog === key, onOpenChange: (open: boolean) => setDialog(open ? key : null) });
   const serviceStage = client.status === "ativo" || client.status === "em_implantacao" || client.status === "inativo";
@@ -48,6 +51,7 @@ export function ClientActions({ client, contacts, availableProducts, ownedCatego
         <ClientEditDrawer
           client={client}
           options={options}
+          boletoMissing={boletoMissing}
           trigger={
             <Button variant="outline">
               <Pencil /> Editar cliente

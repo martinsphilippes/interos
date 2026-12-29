@@ -119,6 +119,31 @@ quem o usa.
 **Aprendido:** a Meta não informa pela API se há acesso avançado nem quem paga a conta. O «Testar conexão» pode ficar
 todo verde e o envio falhar. Só a mensagem entregue confirma.
 
+## Enviar os boletos em lote
+
+Em **Cobranças › Enviar boletos**, com duas vias. As duas usam a mesma lista e nenhum cliente recebe duas vezes.
+
+| | Pela Meta | Pelo WhatsApp do computador |
+| --- | --- | --- |
+| Quem envia | O INTEROS, sozinho, das 8h às 20h | A pessoa: um clique abre a conversa pronta, e ela aperta enviar |
+| O que vai | O PDF, o texto e o botão que copia o código | O texto com o código e o link do PDF |
+| Precisa de | Número ligado (acima) e mensagem aprovada pela Meta | WhatsApp aberto no computador |
+| Limite | Conta nova: 250 clientes por dia; depois da verificação da empresa, 2.000 | O bom senso: muita mensagem igual em pouco tempo pode bloquear o número |
+
+**São dois números diferentes.** O número ligado direto na API sai do aplicativo, então o que fica aberto no computador
+não pode ser o mesmo.
+
+1. Na tela, clique em **Criar a mensagem na Meta**. Vão duas versões para análise: com o botão que copia o código e, de
+   reserva, com o código no texto. Costuma levar de minutos a 24 horas.
+2. Aprovada, use **Fazer um teste** para receber no seu celular, com dados inventados.
+3. Envie para os 10 primeiros e confira em «Enviados». Depois mande o resto: o que passar do limite do dia sai nos dias
+   seguintes, sozinho.
+
+O WhatsApp não deixa automatizar o envio pelo aplicativo comum: por isso a via do computador para em cada conversa. A
+resposta do cliente à mensagem da Meta cai na Central, com o boleto enviado aparecendo na conversa.
+
+A versão da Graph API fica em `src/server/integrations/meta-graph.ts`. Cada versão vale cerca de dois anos.
+
 ## Conta criada por um provedor
 
 Conta aberta por um provedor (outra plataforma de atendimento) é cobrada na linha de crédito dele. **Aprendido:**
@@ -149,6 +174,8 @@ provedor para desligar a confirmação em duas etapas do número e combine o hor
 | 131047 | Fora da janela de 24 h | Enviar um modelo aprovado |
 | 131026 | O número não recebe | Conferir o telefone; o cliente pode ter bloqueado |
 | 131053 | Arquivo recusado | O conteúdo não confere com a extensão, ou passa do limite |
+| 130429 / 131056 | Rápido demais | Nada: a fila dos boletos espera e tenta de novo |
+| 132015 / 132016 | A Meta pausou ou desativou a mensagem | Ver o motivo no Gerenciador do WhatsApp e mandar uma versão nova |
 | 133010 | Número sem registro | Registrar com o PIN |
 
 **Nada chega?** Na ordem: app publicado; campo `messages` assinado; conta assinada no app; `WHATSAPP_APP_SECRET` do app
@@ -173,3 +200,4 @@ certo (senão, «Assinatura inválida» nos registros técnicos); ID do número 
 | Arquivos das conversas | `src/server/conversations/media.ts`, `src/domain/whatsapp-media.ts` |
 | Áudio gravado | `src/components/conversations/audio-recording.ts`, `src/domain/recorded-audio.ts` |
 | Testar conexão | `src/server/conversations/whatsapp-setup.ts`, `src/domain/whatsapp-diagnostics.ts` |
+| Boletos em lote | `src/server/finance/boleto-send.ts`, `src/domain/boleto-send.ts` |

@@ -176,14 +176,16 @@ export interface ClientFormProps {
    * em vez de abrir o cliente; "Cancelar" volta para `href`.
    */
   returnTo?: { href: string; param: string };
+  /** Campos já marcados na abertura, com o aviso de cada um (ex.: o que falta para o boleto); somem ao preencher. */
+  notes?: Partial<Record<keyof ClientFormValues, string>>;
   className?: string;
 }
 
 /** Formulário completo de cliente (cadastro e edição) com validação zod e aviso de duplicidade. */
-export function ClientForm({ mode, clientId, initial, options, onSuccess, onCancel, layout = "page", className, returnTo }: ClientFormProps) {
+export function ClientForm({ mode, clientId, initial, options, onSuccess, onCancel, layout = "page", className, returnTo, notes }: ClientFormProps) {
   const router = useRouter();
   const [values, setValues] = React.useState<ClientFormValues>({ ...EMPTY_CLIENT_FORM, ...initial });
-  const [errors, setErrors] = React.useState<Record<string, string>>({});
+  const [errors, setErrors] = React.useState<Record<string, string>>({ ...notes });
   const [duplicates, setDuplicates] = React.useState<DuplicateMatch[] | null>(null);
   const [pending, startTransition] = React.useTransition();
   const baseId = React.useId();
@@ -304,7 +306,7 @@ export function ClientForm({ mode, clientId, initial, options, onSuccess, onCanc
           <Input id={fid("zip")} value={values.zip} onChange={set("zip")} invalid={Boolean(errors.zip)} inputMode="numeric" placeholder="63000-000" />
         </FormField>
         <FormField label="Logradouro" htmlFor={fid("street")} error={errors.street}>
-          <Input id={fid("street")} value={values.street} onChange={set("street")} placeholder="Rua, avenida…" />
+          <Input id={fid("street")} value={values.street} onChange={set("street")} invalid={Boolean(errors.street)} placeholder="Rua, avenida…" />
         </FormField>
         <FormField label="Número" htmlFor={fid("number")} error={errors.number}>
           <Input id={fid("number")} value={values.number} onChange={set("number")} />
@@ -313,7 +315,7 @@ export function ClientForm({ mode, clientId, initial, options, onSuccess, onCanc
           <Input id={fid("complement")} value={values.complement} onChange={set("complement")} placeholder="Sala, loja, galpão…" />
         </FormField>
         <FormField label="Bairro" htmlFor={fid("district")} error={errors.district}>
-          <Input id={fid("district")} value={values.district} onChange={set("district")} />
+          <Input id={fid("district")} value={values.district} onChange={set("district")} invalid={Boolean(errors.district)} />
         </FormField>
         <div className="grid grid-cols-[1fr_96px] gap-4">
           <FormField label="Cidade" htmlFor={fid("city")} error={errors.city}>
