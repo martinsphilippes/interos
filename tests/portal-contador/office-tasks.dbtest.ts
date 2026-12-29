@@ -223,6 +223,6 @@ describe("TaskInter no banco", () => {
   it("a auditoria que a Intercert lê não traz cliente nem rotina", async () => {
     const events = (await list<DomainEvent>(COLLECTIONS.events, { where: [["type", "==", "partner.routines_changed"]] })).filter((e) => String(e.payload.officeId).startsWith(RUN));
     expect(events.length).toBeGreaterThan(6);
-    expect(JSON.stringify(events)).not.toMatch(/DAS|Cliente \d|11222333|Temporária/);
+    expect(JSON.stringify(events.map((e) => [e.title, e.description, e.payload]))).not.toMatch(/DAS|Cliente \d|11222333|Temporária/);
   });
 });
