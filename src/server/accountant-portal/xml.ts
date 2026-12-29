@@ -51,15 +51,16 @@ import {
   type XmlOrphanGroup,
 } from "@/domain/partners/xml-views";
 import { dateKey } from "@/lib/format";
+import { pageOf, type Paged } from "@/lib/paging";
 import { BusinessError } from "../auth/errors";
 import { xmlLimit } from "../partners/xml";
 import { readXmlContent } from "../partners/xml-content";
 import { notesSheet } from "../partners/xml-sheet";
 import { fieldsOwn, getManyOwn, getOwn, listOwn, sumsOwn, type PortalScope } from "./scope";
 
-export const XML_PAGE_SIZE = 50;
+const XML_PAGE_SIZE = 50;
 /** O histórico leva a lista do que foi recusado em cada importação. */
-export const XML_MOVES_PAGE_SIZE = 20;
+const XML_MOVES_PAGE_SIZE = 20;
 /** Notas que a lista alcança: para as outras, os filtros. */
 const MAX_LISTED = 1_000;
 /** Notas sem cliente lidas por vez: resolvidas estas, as outras aparecem. */
@@ -69,17 +70,6 @@ const MAX_MOVES = 200;
 const MAX_NAMED = 10;
 /** Meses por mensagem: ela precisa caber numa conversa. */
 const MAX_ASKED_MONTHS = 12;
-
-export interface XmlPage<T> {
-  rows: T[];
-  page: number;
-  total: number;
-}
-
-function pageOf<T>(rows: readonly T[], page: number, size = XML_PAGE_SIZE): XmlPage<T> {
-  const current = Math.min(Math.max(1, Math.trunc(page)), Math.max(1, Math.ceil(rows.length / size)));
-  return { rows: rows.slice((current - 1) * size, current * size), page: current, total: rows.length };
-}
 
 // ---------------------------------------------------------------------------
 // O que toda visão usa
@@ -141,7 +131,7 @@ export async function getXmlHome(scope: PortalScope, office: Pick<PartnerOffice,
 // Por cliente
 // ---------------------------------------------------------------------------
 
-export interface XmlMonthView extends XmlPage<XmlMonthRow & { /** Conversa no WhatsApp com o pedido escrito. */ ask?: string }> {
+export interface XmlMonthView extends Paged<XmlMonthRow & { /** Conversa no WhatsApp com o pedido escrito. */ ask?: string }> {
   /** Clientes em cada situação, com a busca aplicada. */
   counts: Record<MonthSituation, number>;
   clients: number;
@@ -173,12 +163,12 @@ async function monthAsks(scope: PortalScope, officeName: string, month: string, 
   );
 }
 
-export async function getXmlMonth(scope: PortalScope, home: XmlHome, query: { officeName: string; month: string; situation?: MonthSituation; q: string; page: number }): Promise<XmlMonthView> {
+export async function getXmlMonth(scope: PortalScope, home: XmlHome, query: { officeName: string; month: string; situation?: MonthSituation; q: string; page?: string }): Promise<XmlMonthView> {
   const cards = await listOwn<XmlMonth>(COLLECTIONS.partnerXmlMonths, scope, [["month", "==", query.month]]);
   const all = monthRows(findClients(home.clients, query.q), cards);
   const counts = countSituations(all);
   const rows = query.situation ? all.filter((r) => r.situation === query.situation) : all;
-  const shown = pageOf(rows, query.page);
+  const shown = pageOf(rows, query.page, XML_PAGE_SIZE);
   const asks = await monthAsks(scope, query.officeName, query.month, shown.rows);
   return {
     ...shown,
@@ -195,7 +185,7 @@ export async function getXmlMonth(scope: PortalScope, home: XmlHome, query: { of
 // ---------------------------------------------------------------------------
 
 export interface XmlNumbersView
-  extends XmlPage<
+  extends Paged<
     XmlNumbersRow & {
       ask?: string;
       /** Meses que a mensagem pede: os mais recentes. */
@@ -209,7 +199,7 @@ export interface XmlNumbersView
 }
 
 /** Sem cliente escolhido, só as séries em que há o que ver; com cliente, todas as dele. */
-export async function getXmlNumbers(scope: PortalScope, home: XmlHome, query: { officeName: string; clientId?: string; month?: string; page: number }): Promise<XmlNumbersView> {
+export async function getXmlNumbers(scope: PortalScope, home: XmlHome, query: { officeName: string; clientId?: string; month?: string; page?: string }): Promise<XmlNumbersView> {
   const months = query.month ? [query.month] : home.gaps.map((g) => g.month);
   const read = (where: Parameters<typeof listOwn>[2]) => listOwn<XmlSeries>(COLLECTIONS.partnerXmlSeries, scope, where);
   const [some, odd] = query.clientId
@@ -226,7 +216,7 @@ export async function getXmlNumbers(scope: PortalScope, home: XmlHome, query: { 
   });
   // Primeiro quem tem número a cobrar; depois, quem só tem salto ou numeração espalhada.
   const owes = (row: XmlNumbersRow) => row.series.some((s) => s.months.length);
-  const shown = pageOf([...rows.filter(owes), ...rows.filter((r) => !owes(r))], query.page);
+  const shown = pageOf([...rows.filter(owes), ...rows.filter((r) => !owes(r))], query.page, XML_PAGE_SIZE);
   const missing = new Map(shown.rows.map((row) => [row.client.id, missingNumbers(row).slice(-MAX_ASKED_MONTHS)]));
   const cards = await getManyOwn<XmlMonth>(COLLECTIONS.partnerXmlMonths, scope, [...missing].flatMap(([id, list]) => list.map((m) => xmlMonthId(id, m.month))));
   return {
@@ -334,17 +324,17 @@ async function findNotes(scope: PortalScope, { q, ...filters }: XmlListQuery, li
   return { ids: newestFirst(rows).slice(0, limit), total: rows.length, value: rows.reduce((sum, r) => sum + (isValidState(r.state) ? r.total : 0), 0), capped: capped || rows.length > limit };
 }
 
-export interface XmlNotesView extends XmlPage<XmlNoteRow>, Pick<FoundNotes, "value" | "capped"> {
+export interface XmlNotesView extends Paged<XmlNoteRow>, Pick<FoundNotes, "value" | "capped"> {
   /** Notas alcançáveis pelas páginas. */
   listed: number;
 }
 
-export async function getXmlNotes(scope: PortalScope, home: XmlHome, query: XmlListQuery, page: number): Promise<XmlNotesView> {
+export async function getXmlNotes(scope: PortalScope, home: XmlHome, query: XmlListQuery, page?: string): Promise<XmlNotesView> {
   const { ids, total, value, capped } = await findNotes(scope, query, MAX_LISTED);
-  const shown = pageOf(ids, page);
+  const shown = pageOf(ids, page, XML_PAGE_SIZE);
   const notes = await getManyOwn<XmlNote>(COLLECTIONS.partnerXmls, scope, shown.rows);
   const names = namesOf(home.clients);
-  return { rows: notes.map((n) => noteRow(n, names)), page: shown.page, listed: ids.length, total, value, capped };
+  return { rows: notes.map((n) => noteRow(n, names)), page: shown.page, pageSize: shown.pageSize, listed: ids.length, total, value, capped };
 }
 
 /** A planilha das notas da lista, com os filtros da URL. A nota entre dois clientes tem uma linha para cada um. */
@@ -497,7 +487,7 @@ function exportRow({ id, type, byName, layout, onlyNew, notes, at, cards, finish
   };
 }
 
-export async function getXmlMoves(scope: PortalScope, home: Pick<XmlHome, "clients">, page: number): Promise<XmlPage<XmlMoveRow>> {
+export async function getXmlMoves(scope: PortalScope, home: Pick<XmlHome, "clients">, page?: string): Promise<Paged<XmlMoveRow>> {
   const found = await fieldsOwn<XmlImport, "createdAt">(COLLECTIONS.partnerXmlMoves, scope, [], ["createdAt"], { by: "createdAt", limit: MAX_MOVES });
   const shown = pageOf(
     found.map((m) => m.id),

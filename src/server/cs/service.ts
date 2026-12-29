@@ -8,8 +8,8 @@ import "server-only";
  * BusinessError com mensagem em português (as actions devolvem a mensagem ao usuário pelo failAction).
  */
 import { addDays } from "date-fns";
-import { create, getById, getManyByIds, list, newId, nowIso, update } from "@/server/db";
-import { emitEvent } from "@/server/events";
+import { batchSet, create, getById, getManyByIds, list, listLatest, newId, nowIso, ORG_ID, update } from "@/server/db";
+import { emitEvent, type EmitEventInput } from "@/server/events";
 import { registerHandler } from "@/server/events/emit";
 import { registerCsHandlers } from "@/server/events/handlers/cs";
 import { notify } from "@/server/notifications";
@@ -177,58 +177,91 @@ export interface RecalculateResult extends HealthResult {
   changed: boolean;
 }
 
+type Write = Parameters<typeof batchSet>[0][number];
+
+/** O que um recálculo grava e anuncia, decidido em memória: a varredura junta as gravações da carteira em lotes. */
+interface HealthPlan {
+  result: RecalculateResult;
+  /** Registro do histórico (`health_scores`): o último, enquanto nota e nível se repetem; um novo, quando mudam. */
+  record: Write;
+  /** Cliente (healthScore/healthLevel) e conta de CS (riskLevel/riskReasons), só quando algo mudou neles. */
+  updates: Write[];
+  /** Mudança de nível emite `customer.health_changed`; virar risco emite `customer.risk.detected`. */
+  events: EmitEventInput[];
+}
+
 /**
- * Recalcula e grava o health score: novo documento em `health_scores` (histórico), cliente
- * (healthScore/healthLevel) e conta de CS (riskLevel/riskReasons: fatores abaixo de 50 viram motivos).
- * Mudança de nível emite `customer.health_changed`; virar risco emite `customer.risk.detected`.
+ * Nota e nível iguais aos do último registro atualizam o próprio registro (`computedAt` e fatores do dia, com `since`
+ * guardando o primeiro cálculo). Um registro por dia e por cliente, mesmo sem mudança, engordava a tela de Saúde e o
+ * banco em mais de mil registros por dia. Fatores abaixo de 50 viram motivos de risco na conta de CS.
  */
-export async function recalculateClientHealth(clientId: string, actor: UserRef = CS_SYSTEM_ACTOR, preloaded?: { input: HealthInput; config: HealthConfig }): Promise<RecalculateResult | null> {
-  const now = new Date();
-  const input = preloaded?.input ?? (await loadHealthInput(clientId, now));
-  if (!input) return null;
-  const config = preloaded?.config ?? (await getHealthConfig());
-  const result = computeHealthFromInput(input, config, now);
+function planHealth(input: HealthInput, last: HealthScore | undefined, config: HealthConfig, now: Date, actor: UserRef): HealthPlan {
   const { client, account } = input;
+  const computed = computeHealthFromInput(input, config, now);
+  const { score, level, factors, computedAt } = computed;
+  const data = { clientId: client.id, score, level, factors, computedAt, organizationId: ORG_ID, updatedAt: computedAt };
+  const record =
+    last && last.score === score && last.level === level
+      ? { id: last.id, data: { ...data, since: last.since ?? last.computedAt, createdAt: last.createdAt, createdBy: last.createdBy } }
+      : { id: newId(COLLECTIONS.healthScores), data: { ...data, createdAt: computedAt, createdBy: actor.id } };
 
-  await create<HealthScore>(COLLECTIONS.healthScores, { clientId, score: result.score, level: result.level, factors: result.factors, computedAt: result.computedAt, createdBy: actor.id });
-  await update<Client>(COLLECTIONS.clients, clientId, { healthScore: result.score, healthLevel: result.level });
-
-  const factorReasons = result.factors.filter((f) => f.value < 50).map((f) => `${f.label}: ${f.note ?? `${f.value}/100`}`);
+  const reasons = factors.filter((f) => f.value < 50).map((f) => `${f.label}: ${f.note ?? `${f.value}/100`}`);
+  const updates: Write[] = [];
+  if (client.healthScore !== score || client.healthLevel !== level) {
+    updates.push({ collection: COLLECTIONS.clients, id: client.id, data: { healthScore: score, healthLevel: level, updatedAt: computedAt }, merge: true });
+  }
   if (account) {
-    const manual = account.riskReasons.filter((r) => !isFactorReason(r));
-    await update<CsAccount>(COLLECTIONS.csAccounts, account.id, { riskLevel: result.level, riskReasons: [...factorReasons, ...manual] });
+    const riskReasons = [...reasons, ...account.riskReasons.filter((r) => !isFactorReason(r))];
+    if (account.riskLevel !== level || riskReasons.join("\n") !== account.riskReasons.join("\n")) {
+      updates.push({ collection: COLLECTIONS.csAccounts, id: account.id, data: { riskLevel: level, riskReasons, updatedAt: computedAt }, merge: true });
+    }
   }
 
   const previousLevel = client.healthLevel;
-  const changed = previousLevel !== result.level;
-  const worsened = previousLevel ? HEALTH_LEVEL_RANK[result.level] > HEALTH_LEVEL_RANK[previousLevel] : result.level !== "saudavel";
+  const changed = previousLevel !== level;
+  const worsened = previousLevel ? HEALTH_LEVEL_RANK[level] > HEALTH_LEVEL_RANK[previousLevel] : level !== "saudavel";
+  const event = { actor, clientId: client.id, entity: { type: "client" as const, id: client.id }, description: reasons.join(" · ") || undefined, department: "cs" as const };
+  const events: EmitEventInput[] = [];
   if (changed && (previousLevel || worsened)) {
-    await emitEvent({
+    events.push({
+      ...event,
       type: "customer.health_changed",
-      actor,
-      clientId,
-      entity: { type: "client", id: clientId },
       title: previousLevel
-        ? `Saúde do cliente: ${HEALTH_LEVEL_LABELS[previousLevel]} → ${HEALTH_LEVEL_LABELS[result.level]} (score ${result.score})`
-        : `Saúde do cliente calculada: ${HEALTH_LEVEL_LABELS[result.level]} (score ${result.score})`,
-      description: factorReasons.length > 0 ? factorReasons.join(" · ") : undefined,
-      department: "cs",
-      payload: { from: previousLevel ?? null, to: result.level, score: result.score, previousScore: client.healthScore ?? null, worsened },
+        ? `Saúde do cliente: ${HEALTH_LEVEL_LABELS[previousLevel]} → ${HEALTH_LEVEL_LABELS[level]} (score ${score})`
+        : `Saúde do cliente calculada: ${HEALTH_LEVEL_LABELS[level]} (score ${score})`,
+      payload: { from: previousLevel ?? null, to: level, score, previousScore: client.healthScore ?? null, worsened },
     });
   }
-  if (result.level === "risco" && previousLevel !== "risco") {
-    await emitEvent({
+  if (changed && level === "risco") {
+    events.push({
+      ...event,
       type: "customer.risk.detected",
-      actor,
-      clientId,
-      entity: { type: "client", id: clientId },
-      title: `Cliente em risco: ${client.tradeName} (score ${result.score})`,
-      description: factorReasons.join(" · ") || undefined,
-      department: "cs",
-      payload: { score: result.score, reasons: factorReasons, ownerId: account?.ownerId ?? client.ownerCsId ?? null },
+      title: `Cliente em risco: ${client.tradeName} (score ${score})`,
+      payload: { score, reasons, ownerId: account?.ownerId ?? client.ownerCsId ?? null },
     });
   }
-  return { ...result, clientId, previousLevel, previousScore: client.healthScore, changed };
+  const result = { ...computed, clientId: client.id, previousLevel, previousScore: client.healthScore, changed };
+  return { result, record: { collection: COLLECTIONS.healthScores, ...record }, updates, events };
+}
+
+/** Grava em lotes (primeiro os registros, que vão juntos num comando só) e depois avisa. */
+async function saveHealth(plans: HealthPlan[]): Promise<void> {
+  await batchSet([...plans.map((p) => p.record), ...plans.flatMap((p) => p.updates)]);
+  for (const event of plans.flatMap((p) => p.events)) await emitEvent(event);
+}
+
+/** Último registro do histórico de saúde de cada cliente. */
+const lastHealthScores = (clientIds: string[]) => listLatest<HealthScore>(COLLECTIONS.healthScores, "clientId", clientIds, "computedAt");
+
+/** Recalcula e grava o health score de um cliente (o que é gravado e quando avisa: ver `planHealth`). */
+export async function recalculateClientHealth(clientId: string, actor: UserRef = CS_SYSTEM_ACTOR): Promise<RecalculateResult | null> {
+  const now = new Date();
+  const input = await loadHealthInput(clientId, now);
+  if (!input) return null;
+  const [config, last] = await Promise.all([getHealthConfig(), lastHealthScores([clientId])]);
+  const plan = planHealth(input, last.get(clientId)?.[0], config, now, actor);
+  await saveHealth([plan]);
+  return plan.result;
 }
 
 export interface RecalculateAllResult {
@@ -239,21 +272,27 @@ export interface RecalculateAllResult {
 }
 
 /**
- * Recalcula toda a carteira com uma leitura em lote. `include` (opcional) restringe o recálculo aos clientes do
- * escopo de quem pediu (Server Action com escopo de Saúde restrito); sem ele, a carteira inteira (varredura).
+ * Recalcula toda a carteira com leitura e gravação em lote: um cliente por vez levava 23 s com 1.103 clientes, e a
+ * rodada diária só começa trabalho pesado (reajustes, boletos) nos primeiros 45 s. `include` (opcional) restringe o
+ * recálculo aos clientes do escopo de quem pediu (Server Action com escopo de Saúde restrito); sem ele, a carteira
+ * inteira (varredura).
  */
 export async function recalculateAllHealth(actor: UserRef = CS_SYSTEM_ACTOR, options: { include?: (client: Client, account: CsAccount | null) => boolean } = {}): Promise<RecalculateAllResult> {
   const now = new Date();
   const [all, config] = await Promise.all([loadAllHealthInputs(now), getHealthConfig()]);
   const inputs = options.include ? all.filter((input) => options.include!(input.client, input.account ?? null)) : all;
-  let changed = 0;
-  let risk = 0;
-  for (const input of inputs) {
-    const r = await recalculateClientHealth(input.client.id, actor, { input, config });
-    if (r?.changed) changed += 1;
-    if (r?.level === "risco") risk += 1;
-  }
-  return { count: inputs.length, changed, risk, ranAt: now.toISOString() };
+  const last = await lastHealthScores(inputs.map((i) => i.client.id));
+  const plans = inputs.map((input) => planHealth(input, last.get(input.client.id)?.[0], config, now, actor));
+  // Sem aviso a dar, tudo em lote. Com aviso, um cliente por vez: se a rodada for interrompida, quem faltou continua com
+  // o nível antigo e é avisado na próxima.
+  await saveHealth(plans.filter((p) => p.events.length === 0));
+  for (const plan of plans) if (plan.events.length > 0) await saveHealth([plan]);
+  return {
+    count: plans.length,
+    changed: plans.filter((p) => p.result.changed).length,
+    risk: plans.filter((p) => p.result.level === "risco").length,
+    ranAt: now.toISOString(),
+  };
 }
 
 /** Recálculo automático no máximo 1x por dia (chamado ao abrir /cs/saude). */

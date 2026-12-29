@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { CalendarDays, CheckCircle2, ListOrdered } from "lucide-react";
 import { canPortal } from "@/server/auth/partner-session";
-import { XML_PAGE_SIZE, getXmlNumbers } from "@/server/accountant-portal/xml";
+import { getXmlNumbers } from "@/server/accountant-portal/xml";
 import { excuseXmlNumbersAction, markXmlAskedAction, restoreXmlNumbersAction } from "@/server/accountant-portal/xml-actions";
 import { isMonthKey } from "@/domain/partners/bank-calendar";
 import { monthLabel } from "@/domain/partners/office-tasks";
@@ -11,10 +11,10 @@ import { Card } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
 import { UrlSelect } from "@/components/ui/url-select";
 import { UrlClientSelect } from "@/components/portal-contador/client-select";
-import { UrlPagination } from "@/components/portal-contador/url-nav";
+import { UrlPagination } from "@/components/ui/url-nav";
 import { XmlNumberList } from "@/components/portal-contador/xml-numbers";
 import { xmlHref } from "@/components/portal-contador/xml-path";
-import { clientOf, one, pageOf, type ViewProps } from "./view";
+import { clientOf, one, type ViewProps } from "./view";
 
 /** Os pulos na sequência das notas emitidas: nota que não chegou, número inutilizado ou nunca usado. */
 export async function NumerosView({ ctx, scope, home, sp }: ViewProps) {
@@ -23,7 +23,7 @@ export async function NumerosView({ ctx, scope, home, sp }: ViewProps) {
   // Os meses do filtro são os que têm falta; o da URL vale mesmo depois de resolvido.
   const month = isMonthKey(asked) ? asked : undefined;
   const months = [...home.gaps, ...(month && !home.gaps.some((g) => g.month === month) ? [{ month, n: 0 }] : [])].sort((a, b) => b.month.localeCompare(a.month));
-  const view = await getXmlNumbers(scope, home, { officeName: ctx.office.name, clientId, month, page: pageOf(sp) });
+  const view = await getXmlNumbers(scope, home, { officeName: ctx.office.name, clientId, month, page: one(sp.pagina) });
   const actions = canPortal(ctx, "contador.xml.conferir") ? { markAsked: markXmlAskedAction, excuse: excuseXmlNumbersAction, restore: restoreXmlNumbersAction } : undefined;
   const filtered = Boolean(clientId || month);
   return (
@@ -42,7 +42,7 @@ export async function NumerosView({ ctx, scope, home, sp }: ViewProps) {
             {filtered ? " com esses filtros" : ""}
           </p>
           <XmlNumberList key={JSON.stringify([clientId, month, view.page])} officeId={ctx.office.id} rows={view.rows} actions={actions} />
-          <UrlPagination page={view.page} pageSize={XML_PAGE_SIZE} total={view.total} />
+          <UrlPagination page={view.page} pageSize={view.pageSize} total={view.total} />
         </>
       ) : (
         <Card>

@@ -4,8 +4,9 @@ import "server-only";
  * (filtradas por organização via `list()`, igualdade apenas) e agrega em memória, sem N+1.
  */
 import { getReferenceGoals } from "@/server/kpis/reference-goals";
-import { getById, getManyByIds, list } from "@/server/db";
+import { getById, getManyByIds, list, listLatest } from "@/server/db";
 import { dateKey } from "@/lib/format";
+import { pageOf, type Paged } from "@/lib/paging";
 import {
   COLLECTIONS,
   type Billing,
@@ -255,10 +256,16 @@ export interface PortfolioStats {
   activationPending: number;
 }
 
-export interface PortfolioResult {
+/**
+ * Clientes por página: cada linha (ou cartão) leva indicadores e diálogos, e a carteira inteira de uma vez travava o
+ * navegador (1.110 clientes = 126 mil elementos na Carteira). Os indicadores continuam sobre a carteira inteira.
+ */
+const PAGE_SIZE = 25;
+const HEALTH_PAGE_SIZE = 50;
+
+export interface PortfolioResult extends Paged<PortfolioRow> {
   scope: CsScope;
   filters: PortfolioFilters;
-  rows: PortfolioRow[];
   stats: PortfolioStats;
   owners: UserLite[];
   products: { id: string; name: string }[];
@@ -360,14 +367,15 @@ function applyFilters(rows: PortfolioRow[], filters: PortfolioFilters, now: Date
   if (filters.productId) out = out.filter((r) => r.products.some((p) => p.id === filters.productId || p.name === filters.productId));
   if (filters.noInteraction) out = out.filter((r) => (daysSince(r.lastInteractionAt, now) ?? Infinity) > 30);
   if (filters.overdue) out = out.filter((r) => r.nextOverdue);
-  if (filters.q) {
-    const term = normalize(filters.q);
-    out = out.filter((r) => normalize(`${r.tradeName} ${r.legalName}`).includes(term));
-  }
-  return out;
+  return out.filter((r) => matchesName(r, filters.q));
 }
 
-/** Carteira de CS: linhas filtradas, indicadores do escopo (sem os filtros) e opções de filtro. */
+/** Busca pelo nome fantasia ou pela razão social, sem acento nem maiúscula. */
+function matchesName(client: Pick<Client, "tradeName" | "legalName">, q: string | undefined): boolean {
+  return !q || normalize(`${client.tradeName} ${client.legalName}`).includes(normalize(q));
+}
+
+/** Carteira de CS: página das linhas filtradas, indicadores do escopo (sem os filtros) e opções de filtro. */
 export async function getPortfolio(user: CurrentUser, params: SearchParams): Promise<PortfolioResult> {
   const now = new Date();
   const scope = await resolveCsView(user, "cs.carteira", one(params, "responsavel"));
@@ -386,7 +394,7 @@ export async function getPortfolio(user: CurrentUser, params: SearchParams): Pro
   return {
     scope: publicScope(scope),
     filters: { ...filters, ownerId: scope.ownerId },
-    rows,
+    ...pageOf(rows, one(params, "pagina"), PAGE_SIZE),
     stats: computeStats(base, scoped, now),
     owners: ownersWithin(csUsers, scope).sort(byName),
     products: Array.from(productNames.keys())
@@ -429,9 +437,9 @@ export interface HealthRow {
   weakest: { label: string; value: number }[];
 }
 
-export interface HealthOverview {
+export interface HealthOverview extends Paged<HealthRow> {
   scope: CsScope;
-  rows: HealthRow[];
+  filters: { q?: string; level?: HealthLevel };
   distribution: Record<HealthLevel, { count: number; mrr: number }>;
   unscored: number;
   config: HealthConfig;
@@ -439,65 +447,77 @@ export interface HealthOverview {
   owners: UserLite[];
 }
 
-function latestByClient(scores: HealthScore[]): Map<string, HealthScore[]> {
-  const map = new Map<string, HealthScore[]>();
-  for (const s of scores) {
-    const arr = map.get(s.clientId) ?? [];
-    arr.push(s);
-    map.set(s.clientId, arr);
-  }
-  for (const arr of map.values()) arr.sort((a, b) => (a.computedAt < b.computedAt ? 1 : -1));
-  return map;
-}
-
+/**
+ * Nota e nível saem do próprio cliente (o recálculo grava os dois). O histórico, que tem milhares de registros, é lido
+ * só para os clientes da página: fatores, data do cálculo e a variação.
+ */
 export async function getHealthOverview(user: CurrentUser, params: SearchParams): Promise<HealthOverview> {
   const scope = await resolveCsView(user, "cs.saude", one(params, "responsavel"));
-  const levelFilter = one(params, "nivel");
-  const [clients, accounts, scores, users, config, lastSweep] = await Promise.all([
+  const levelParam = one(params, "nivel");
+  const filters = { q: one(params, "q")?.trim() || undefined, level: isLevel(levelParam) ? levelParam : undefined };
+  const [clients, accounts, users, config, lastSweep] = await Promise.all([
     list<Client>(COLLECTIONS.clients),
     list<CsAccount>(COLLECTIONS.csAccounts),
-    list<HealthScore>(COLLECTIONS.healthScores),
     listActiveUsers(),
     getHealthConfig(),
     getLastHealthSweep(),
   ]);
   const accountBy = new Map(accounts.map((a) => [a.clientId, a]));
   const userBy = new Map(users.map((u) => [u.id, u]));
-  const history = latestByClient(scores);
+  const scoped = clients.filter((c) => isPortfolioClient(c) && inScope(c, accountBy.get(c.id), scope));
   const distribution: HealthOverview["distribution"] = { saudavel: { count: 0, mrr: 0 }, atencao: { count: 0, mrr: 0 }, risco: { count: 0, mrr: 0 } };
   let unscored = 0;
-  const rows: HealthRow[] = [];
-  for (const c of clients) {
-    const account = accountBy.get(c.id);
-    if (!isPortfolioClient(c) || !inScope(c, account, scope)) continue;
-    const [latest, previous] = history.get(c.id) ?? [];
-    const level = latest?.level ?? c.healthLevel;
-    if (level) {
-      distribution[level].count += 1;
-      distribution[level].mrr += c.mrr ?? 0;
+  for (const c of scoped) {
+    if (c.healthLevel) {
+      distribution[c.healthLevel].count += 1;
+      distribution[c.healthLevel].mrr += c.mrr ?? 0;
     } else unscored += 1;
-    const ownerId = account?.ownerId ?? c.ownerCsId;
-    rows.push({
+  }
+  const found = scoped
+    .filter((c) => (!filters.level || c.healthLevel === filters.level) && matchesName(c, filters.q))
+    .sort((a, b) => (a.healthScore ?? 101) - (b.healthScore ?? 101) || a.tradeName.localeCompare(b.tradeName, "pt-BR"));
+  const paged = pageOf(found, one(params, "pagina"), HEALTH_PAGE_SIZE);
+  const history = await listLatest<HealthScore>(COLLECTIONS.healthScores, "clientId", paged.rows.map((c) => c.id), "computedAt", 2);
+  const rows = paged.rows.map((c): HealthRow => {
+    const [latest, previous] = history.get(c.id) ?? [];
+    const ownerId = accountBy.get(c.id)?.ownerId ?? c.ownerCsId;
+    return {
       clientId: c.id,
       tradeName: c.tradeName,
       owner: ownerId ? userBy.get(ownerId) : undefined,
       mrr: c.mrr ?? 0,
-      score: latest?.score ?? c.healthScore,
-      level,
+      score: c.healthScore,
+      level: c.healthLevel,
       computedAt: latest?.computedAt,
-      previousScore: previous?.score,
-      weakest: latest
-        ? [...latest.factors]
-            .filter((f) => f.value < 75)
-            .sort((a, b) => b.weight * (100 - b.value) - a.weight * (100 - a.value))
-            .slice(0, 2)
-            .map((f) => ({ label: f.label, value: f.value }))
-        : [],
-    });
+      // Com `since`, o último cálculo repetiu a nota: não há variação a mostrar.
+      previousScore: latest?.since ? undefined : previous?.score,
+      weakest: (latest?.factors ?? [])
+        .filter((f) => f.value < 75)
+        .sort((a, b) => b.weight * (100 - b.value) - a.weight * (100 - a.value))
+        .slice(0, 2)
+        .map((f) => ({ label: f.label, value: f.value })),
+    };
+  });
+  return { ...paged, rows, scope: publicScope(scope), filters, distribution, unscored, config, lastSweep, owners: ownersWithin(users.filter((u) => u.departmentId === "cs"), scope) };
+}
+
+/** Cálculos seguidos com a mesma nota: do primeiro (`from`) ao último (`to`). */
+export interface HealthPeriod {
+  from: string;
+  to: string;
+  score: number;
+  level: HealthLevel;
+}
+
+/** Junta em períodos os cálculos repetidos, do mais antigo para o mais recente (antes de `since`, cada um era um registro). */
+export function healthPeriods(scores: HealthScore[]): HealthPeriod[] {
+  const out: HealthPeriod[] = [];
+  for (const s of [...scores].sort((a, b) => (a.computedAt < b.computedAt ? -1 : 1))) {
+    const last = out.at(-1);
+    if (last?.score === s.score && last.level === s.level) last.to = s.computedAt;
+    else out.push({ from: s.since ?? s.computedAt, to: s.computedAt, score: s.score, level: s.level });
   }
-  const filtered = isLevel(levelFilter) ? rows.filter((r) => r.level === levelFilter) : rows;
-  filtered.sort((a, b) => (a.score ?? 101) - (b.score ?? 101) || a.tradeName.localeCompare(b.tradeName, "pt-BR"));
-  return { scope: publicScope(scope), rows: filtered, distribution, unscored, config, lastSweep, owners: ownersWithin(users.filter((u) => u.departmentId === "cs"), scope) };
+  return out;
 }
 
 export interface HealthDetail {
@@ -505,8 +525,8 @@ export interface HealthDetail {
   tradeName: string;
   mrr: number;
   latest: HealthScore | null;
-  /** Do mais antigo para o mais recente (gráfico). */
-  history: { computedAt: string; score: number; level: HealthLevel }[];
+  /** Últimos períodos, do mais antigo para o mais recente (gráfico). */
+  history: HealthPeriod[];
   explanation: string[];
   account: CsAccount | null;
 }
@@ -535,10 +555,7 @@ export async function getHealthDetail(clientId: string, user?: CurrentUser): Pro
     tradeName: client.tradeName,
     mrr: client.mrr ?? 0,
     latest,
-    history: scores
-      .slice(0, 12)
-      .reverse()
-      .map((s) => ({ computedAt: s.computedAt, score: s.score, level: s.level })),
+    history: healthPeriods(scores).slice(-12),
     explanation: latest ? explainHealth(latest) : [],
     account,
   };
@@ -867,10 +884,13 @@ export interface RiskRow extends PortfolioRow {
   activePlanObjective?: string;
 }
 
-export interface RisksResult {
+export interface RisksResult extends Paged<RiskRow> {
   scope: CsScope;
-  rows: RiskRow[];
+  filters: { q?: string };
+  /** Da carteira selecionada, sem a busca. */
   totals: { risk: number; attention: number; mrrRisk: number; mrrAttention: number; withoutPlan: number; overdueAmount: number };
+  /** Clientes que passam na busca, por grupo (`rows` traz só os da página). */
+  found: { risk: number; attention: number };
   owners: UserLite[];
 }
 
@@ -883,9 +903,14 @@ export async function listRisks(user: CurrentUser, params: SearchParams): Promis
     .sort((a, b) => (a.healthLevel === b.healthLevel ? (a.healthScore ?? 0) - (b.healthScore ?? 0) || b.mrr - a.mrr : a.healthLevel === "risco" ? -1 : 1));
   const risk = rows.filter((r) => r.healthLevel === "risco");
   const attention = rows.filter((r) => r.healthLevel === "atencao");
+  const q = one(params, "q")?.trim() || undefined;
+  const found = rows.filter((r) => matchesName(r, q));
+  const foundRisk = found.filter((r) => r.healthLevel === "risco").length;
   return {
     scope: publicScope(scope),
-    rows,
+    filters: { q },
+    ...pageOf(found, one(params, "pagina"), PAGE_SIZE),
+    found: { risk: foundRisk, attention: found.length - foundRisk },
     totals: {
       risk: risk.length,
       attention: attention.length,
@@ -907,23 +932,24 @@ export async function listRisks(user: CurrentUser, params: SearchParams): Promis
 
 export type UpsellCell = "contratado" | "em_implantacao" | "oportunidade" | "disponivel";
 
-/** Clientes por página da matriz: cada linha tem uma célula por produto do catálogo, e a carteira inteira não abre no navegador. */
-const UPSELL_PAGE_SIZE = 25;
+interface UpsellRow {
+  clientId: string;
+  tradeName: string;
+  healthLevel?: HealthLevel;
+  healthScore?: number;
+  cells: Record<string, UpsellCell>;
+}
 
-export interface UpsellMatrix {
+/** `total` conta os clientes que passam na busca; `rows` traz só os da página. */
+export interface UpsellMatrix extends Paged<UpsellRow> {
   scope: CsScope;
   filters: { q?: string; productId?: string };
   /** Catálogo ativo, para o filtro de produto. */
   catalog: { id: string; name: string }[];
   /** Clientes da carteira selecionada, sem a busca. */
   clients: number;
-  /** Clientes que passam na busca (`rows` traz só os da página). */
-  total: number;
-  page: number;
-  pageSize: number;
   /** Colunas da matriz: o catálogo inteiro ou só o produto do filtro. */
   products: { id: string; name: string; monthlyPrice: number; setupPrice: number; missingPrice: boolean }[];
-  rows: { clientId: string; tradeName: string; healthLevel?: HealthLevel; healthScore?: number; cells: Record<string, UpsellCell> }[];
   opportunities: {
     id: string;
     title: string;
@@ -962,11 +988,7 @@ export async function getUpsellMatrix(user: CurrentUser, params: SearchParams): 
   const q = one(params, "q")?.trim() || undefined;
   const product = base.catalog.find((p) => p.id === one(params, "produto"));
   const columns = product ? [product] : base.catalog;
-  const found = applyFilters(rows, { q }, now);
-  const page = Math.min(Math.max(1, Math.trunc(Number(one(params, "pagina"))) || 1), Math.max(1, Math.ceil(found.length / UPSELL_PAGE_SIZE)));
-  const matrixRows = found
-    .slice((page - 1) * UPSELL_PAGE_SIZE, page * UPSELL_PAGE_SIZE)
-    .map((r) => ({ clientId: r.clientId, tradeName: r.tradeName, healthLevel: r.healthLevel, healthScore: r.healthScore, cells: cellsOf(r.clientId, columns) }));
+  const paged = pageOf(rows.filter((r) => matchesName(r, q)), one(params, "pagina"), PAGE_SIZE);
 
   const scopedIds = new Set(rows.map((r) => r.clientId));
   const names = new Map(base.clients.map((c) => [c.id, c.tradeName]));
@@ -982,11 +1004,9 @@ export async function getUpsellMatrix(user: CurrentUser, params: SearchParams): 
     filters: { q, productId: product?.id },
     catalog: base.catalog.map((p) => ({ id: p.id, name: p.name })),
     clients: rows.length,
-    total: found.length,
-    page,
-    pageSize: UPSELL_PAGE_SIZE,
+    ...paged,
+    rows: paged.rows.map((r) => ({ clientId: r.clientId, tradeName: r.tradeName, healthLevel: r.healthLevel, healthScore: r.healthScore, cells: cellsOf(r.clientId, columns) })),
     products: columns.map((p) => ({ id: p.id, name: p.name, monthlyPrice: p.monthlyPrice, setupPrice: p.setupPrice, missingPrice: isMissingPrice(p) })),
-    rows: matrixRows,
     opportunities: csOpps.map((o) => ({
       id: o.id,
       title: o.title,
@@ -1191,7 +1211,6 @@ export async function getChurnFormOptions(user?: CurrentUser): Promise<{ clients
 export interface ClientCs {
   account: CsAccount | null;
   health: HealthScore | null;
-  history: { computedAt: string; score: number; level: HealthLevel }[];
   explanation: string[];
   plans: SuccessPlanWithTasks[];
   renewals: Renewal[];
@@ -1209,15 +1228,15 @@ export async function getClientCs(clientId: string, user?: CurrentUser): Promise
   const client = await getById<Client>(COLLECTIONS.clients, clientId);
   if (!client) return null;
   const byClient = { where: [["clientId", "==", clientId]] as [string, "==", unknown][] };
-  const [accounts, scores, plans, renewals, timeline, activation] = await Promise.all([
+  const [accounts, lastScores, plans, renewals, timeline, activation] = await Promise.all([
     list<CsAccount>(COLLECTIONS.csAccounts, byClient),
-    list<HealthScore>(COLLECTIONS.healthScores, byClient),
+    listLatest<HealthScore>(COLLECTIONS.healthScores, "clientId", [clientId], "computedAt"),
     list<SuccessPlan>(COLLECTIONS.successPlans, byClient),
     list<Renewal>(COLLECTIONS.renewals, byClient),
     list<TimelineEvent>(COLLECTIONS.timelineEvents, byClient),
     checkActivation(clientId),
   ]);
-  scores.sort((a, b) => (a.computedAt < b.computedAt ? 1 : -1));
+  const health = lastScores.get(clientId)?.[0] ?? null;
   const account = accounts.sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1))[0] ?? null;
   if (user) {
     const limit = await resolveDataScope(user, "cs.carteira");
@@ -1229,12 +1248,8 @@ export async function getClientCs(clientId: string, user?: CurrentUser): Promise
   for (const [id, u] of userMap) users[id] = toLite(u);
   return {
     account,
-    health: scores[0] ?? null,
-    history: scores
-      .slice(0, 12)
-      .reverse()
-      .map((s) => ({ computedAt: s.computedAt, score: s.score, level: s.level })),
-    explanation: scores[0] ? explainHealth(scores[0]) : [],
+    health,
+    explanation: health ? explainHealth(health) : [],
     plans: plans.sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1)) as ClientCs["plans"],
     renewals: renewals.sort((a, b) => a.dueDate.localeCompare(b.dueDate)),
     checkpoints: timeline.filter((t) => t.type === "customer.checkpoint.completed").sort((a, b) => (a.occurredAt < b.occurredAt ? 1 : -1)),

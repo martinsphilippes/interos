@@ -14,7 +14,6 @@ export interface ViewProps {
 
 export const one = (v: string | string[] | undefined): string | undefined => (Array.isArray(v) ? v[0] : v);
 export const oneOf = <T extends string>(v: string | string[] | undefined, options: readonly T[]): T | undefined => options.find((o) => o === one(v));
-export const pageOf = (sp: ViewProps["sp"]): number => Number(one(sp.pagina)) || 1;
 /** Só vale cliente do escritório. */
 export const clientOf = ({ home, sp }: Pick<ViewProps, "home" | "sp">): string | undefined => home.clients.find((c) => c.id === one(sp.cliente))?.id;
 

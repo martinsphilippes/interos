@@ -24,7 +24,7 @@ import { NewEntryButton } from "@/components/portal-contador/finance-form";
 import { FinanceList } from "@/components/portal-contador/finance-list";
 import { FINANCE_PATH, FinanceCalendar, FinanceNav } from "@/components/portal-contador/finance-views";
 import { MonthNav, ViewNav } from "@/components/portal-contador/page-nav";
-import { UrlPagination, UrlSearch } from "@/components/portal-contador/url-nav";
+import { UrlPagination, UrlSearch } from "@/components/ui/url-nav";
 
 export const metadata: Metadata = { title: "Financeiro" };
 

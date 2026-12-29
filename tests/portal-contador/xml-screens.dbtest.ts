@@ -97,11 +97,11 @@ async function importAll(w: World, sources: readonly string[], left = { skipped:
 }
 const noteId = (w: World, note: SampleNote) => xmlNoteId(w.id, accessKey(note));
 const home = (w: World) => getXmlHome(scope(w), {});
-const month = async (w: World, query: Partial<Parameters<typeof getXmlMonth>[2]> = {}) => getXmlMonth(scope(w), await home(w), { officeName: "Alfa", month: "2026-11", q: "", page: 1, ...query });
-const numbers = async (w: World, query: Partial<Parameters<typeof getXmlNumbers>[2]> = {}) => getXmlNumbers(scope(w), await home(w), { officeName: "Alfa", page: 1, ...query });
-const notes = async (w: World, params: Record<string, string> = {}, page = 1) => {
+const month = async (w: World, query: Partial<Parameters<typeof getXmlMonth>[2]> = {}) => getXmlMonth(scope(w), await home(w), { officeName: "Alfa", month: "2026-11", q: "", ...query });
+const numbers = async (w: World, query: Partial<Parameters<typeof getXmlNumbers>[2]> = {}) => getXmlNumbers(scope(w), await home(w), { officeName: "Alfa", ...query });
+const notes = async (w: World, params: Record<string, string> = {}) => {
   const h = await home(w);
-  return getXmlNotes(scope(w), h, xmlListQuery((name) => params[name], h), page);
+  return getXmlNotes(scope(w), h, xmlListQuery((name) => params[name], h));
 };
 const messageOf = (href: string | undefined) => new URL(href!).searchParams.get("text")!;
 const download = async (id: string, query = "", accept = "text/html") => NOTE(new Request(`${API}/${id}${query}`, { headers: { accept } }), { params: Promise.resolve({ nota: id }) });
@@ -311,7 +311,7 @@ describe("por cliente", () => {
     expect((await month(w, { q: "padar" })).rows.map((r) => r.id)).toEqual([w.padaria]);
     expect((await month(w, { q: "11.444" })).rows.map((r) => r.id)).toEqual([w.oficina]);
     expect((await month(w, { q: "nada disso" })).rows).toEqual([]);
-    expect((await month(w, { month: "2026-12", page: 9 })).page).toBe(1);
+    expect((await month(w, { month: "2026-12", page: "9" })).page).toBe(1);
   });
 
   it("marca sem movimento só quem não tem nota, e desmarca", async () => {
@@ -511,7 +511,7 @@ describe("exportar e histórico", () => {
     const w = await busy();
     const { id, notes: n } = await ok(actions.startXmlExportAction({ officeId: w.id, clientIds: null, months: ["2026-11"], layout: "pastas", onlyNew: false }));
     expect(n).toBe(5);
-    expect((await getXmlMoves(scope(w), await home(w), 1)).rows[0]).toMatchObject({ type: "exportacao", delivered: false });
+    expect((await getXmlMoves(scope(w), await home(w))).rows[0]).toMatchObject({ type: "exportacao", delivered: false });
     const response = await exported(id);
     const { items } = await readZip(new Blob([await response.arrayBuffer()]));
     expect(items.length).toBe(1 + 6 + 3);
@@ -520,7 +520,7 @@ describe("exportar e histórico", () => {
     expect(view.counts).toMatchObject({ exportado: 2, pendente: 0 });
     expect(view.rows.find((r) => r.id === w.padaria)).toMatchObject({ pending: { numbers: 2 }, ask: expect.stringContaining("wa.me") });
 
-    const moves = await getXmlMoves(scope(w), await home(w), 1);
+    const moves = await getXmlMoves(scope(w), await home(w));
     expect(moves.rows.map((m) => m.type)).toEqual(["exportacao", "importacao"]);
     expect(moves.rows[0] as XmlExportRow).toMatchObject({ byName: "Ana", months: ["2026-11"], notes: 5, layout: "pastas", onlyNew: false, clientCount: 2, delivered: true });
 
@@ -535,7 +535,7 @@ describe("exportar e histórico", () => {
   it("a importação que parou no meio aparece como interrompida, e desfazer tira tudo dela", async () => {
     const w = await busy();
     await send(w, [nfeXml(sale(3))], { code: "importacao-parada" });
-    const rows = async () => (await getXmlMoves(scope(w), await home(w), 1)).rows as XmlImportRow[];
+    const rows = async () => (await getXmlMoves(scope(w), await home(w))).rows as XmlImportRow[];
     expect((await rows()).map((r) => r.status)).toEqual(["andamento", "concluida"]);
     vi.setSystemTime(new Date(NOW.getTime() + 11 * 60_000));
     const [stalled] = await rows();
@@ -553,9 +553,9 @@ describe("exportar e histórico", () => {
       await create<XmlImport>(COLLECTIONS.partnerXmlMoves, move as never, `${w.id}__antiga-${i}`);
       await update<XmlImport>(COLLECTIONS.partnerXmlMoves, `${w.id}__antiga-${i}`, { createdAt: new Date(NOW.getTime() + i * 1000).toISOString() });
     }
-    const page = async (n: number) => (await getXmlMoves(scope(w), await home(w), n)) as { total: number; rows: XmlImportRow[] };
-    expect((await page(1)).rows.map((r) => r.files)).toEqual(Array.from({ length: 20 }, (_, i) => 22 - i));
-    expect(await page(2)).toMatchObject({ total: 23, rows: [{ files: 2 }, { files: 1 }, { files: 0 }] });
+    const page = async (n: string) => (await getXmlMoves(scope(w), await home(w), n)) as { total: number; rows: XmlImportRow[] };
+    expect((await page("1")).rows.map((r) => r.files)).toEqual(Array.from({ length: 20 }, (_, i) => 22 - i));
+    expect(await page("2")).toMatchObject({ total: 23, rows: [{ files: 2 }, { files: 1 }, { files: 0 }] });
   });
 });
 

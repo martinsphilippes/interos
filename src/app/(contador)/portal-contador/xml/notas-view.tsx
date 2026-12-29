@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { CalendarDays, FileSpreadsheet, FileText, Search } from "lucide-react";
 import { canPortal } from "@/server/auth/partner-session";
-import { ALL_MONTHS, XML_PAGE_SIZE, getXmlNotes, xmlListQuery } from "@/server/accountant-portal/xml";
+import { ALL_MONTHS, getXmlNotes, xmlListQuery } from "@/server/accountant-portal/xml";
 import { readXmlNoteAction, removeXmlNotesAction } from "@/server/accountant-portal/xml-actions";
 import { XML_KINDS } from "@/domain/partners/fiscal-keys";
 import { XML_SIDES, XML_STATES } from "@/domain/partners/office-xml";
@@ -12,16 +12,16 @@ import { Card } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
 import { UrlSelect } from "@/components/ui/url-select";
 import { UrlClientSelect } from "@/components/portal-contador/client-select";
-import { UrlPagination, UrlSearch } from "@/components/portal-contador/url-nav";
+import { UrlPagination, UrlSearch } from "@/components/ui/url-nav";
 import { XmlNoteList } from "@/components/portal-contador/xml-notes";
 import { xmlHref, xmlSheetHref } from "@/components/portal-contador/xml-path";
-import { monthOptions, one, pageOf, type ViewProps } from "./view";
+import { monthOptions, one, type ViewProps } from "./view";
 
 /** Todas as notas guardadas, com busca e filtros. Sem escolher o mês, mostra o que fechou; quem busca procura em todos. */
 export async function NotasView({ ctx, scope, home, sp }: ViewProps) {
   const query = xmlListQuery((name) => one(sp[name]), home);
   const { q, clientId, side, month, kind, state } = query;
-  const view = await getXmlNotes(scope, home, query, pageOf(sp));
+  const view = await getXmlNotes(scope, home, query, one(sp.pagina));
   // Com a busca, "todos os meses" é o padrão; sem ela, é o mês que fechou.
   const params = { q: q || undefined, cliente: clientId, lado: side, mes: month ?? (q ? undefined : ALL_MONTHS), tipo: kind, estado: state };
   const clear = ["pagina"];
@@ -66,7 +66,7 @@ export async function NotasView({ ctx, scope, home, sp }: ViewProps) {
             ) : null}
           </div>
           <XmlNoteList key={JSON.stringify([params, view.page])} officeId={ctx.office.id} rows={view.rows} clientId={clientId} read={readXmlNoteAction} remove={canPortal(ctx, "contador.xml.excluir") ? removeXmlNotesAction : undefined} />
-          <UrlPagination page={view.page} pageSize={XML_PAGE_SIZE} total={view.listed} />
+          <UrlPagination page={view.page} pageSize={view.pageSize} total={view.listed} />
         </>
       ) : (
         <Card>

@@ -84,6 +84,8 @@ scripts/seed.ts            dados demonstrativos (idempotente, IDs determinístic
   (o teste `tests/docdb/schema.test.ts` falha se faltar). Aplique a migration no Supabase antes do deploy.
 - Volume de uma organização é pequeno (milhares de docs). Ler a coleção filtrada por `organizationId` (+ 1 ou 2
   igualdades) e agregar em memória é a abordagem padrão.
+- Histórico cresce sem limite: leia só o que a tela usa. `listLatest(coleção, campo, valores, ordem, n)` traz os `n`
+  mais recentes de cada valor numa consulta só (ex.: o último cálculo de saúde dos clientes da página).
 - IDs: automáticos (20 caracteres, `autoId` do docdb) em runtime; no seed use IDs determinísticos (`client_001`).
 - Nunca use `Timestamp` ou `FieldValue.serverTimestamp()`; use `nowIso()`.
 - Documentos lidos do banco são objetos simples (JSON) e podem ser passados a Client Components.
@@ -150,8 +152,11 @@ export async function createTask(input: unknown): Promise<ActionResult<{ id: str
 - Estados obrigatórios em toda lista/tela: vazio, carregando (loading.tsx), erro.
 - Sem números fixos "de enfeite": todo indicador vem do banco.
 - Tela que cresce com a carteira manda uma página por vez, com os filtros e a página na URL; os indicadores seguem
-  contando tudo no servidor. Caso medido (29/12/2026): a matriz cliente × produto (`/cs/upsell`) com 1.110 clientes e
-  144 produtos tinha 113 MB e derrubava o navegador; com 25 clientes por página (`pagina`, `q`, `produto`), abre.
+  contando tudo no servidor. Peças: `pageOf` (`src/lib/paging.ts`), que devolve `Paged<T>`, e `UrlSearch` e
+  `UrlPagination` (`src/components/ui/url-nav.tsx`), que gravam `q` e `pagina`; mudar filtro ou busca volta para a
+  primeira página. Usam: `/clientes`, `/cs`, `/cs/riscos`, `/cs/saude`, `/cs/upsell` e as listas do Portal do Contador.
+  Caso medido (29/12/2026): a matriz cliente × produto (`/cs/upsell`) com 1.110 clientes e 144 produtos tinha 113 MB e
+  derrubava o navegador; com 25 clientes por página, abre.
 - Troca de versão com a aba aberta (a Vercel Hobby não tem Skew Protection): uma Server Action da versão anterior
   recebe 404 e o Next lança `UnrecognizedActionError`; `AppErrorView` (`src/components/layout/app-error-view.tsx`,
   usada por `src/app/(app)/error.tsx` para as páginas e por `src/app/error.tsx` para o próprio shell: presença,
@@ -161,6 +166,15 @@ export async function createTask(input: unknown): Promise<ActionResult<{ id: str
   global, que chama a action fora de transição, trata a rejeição com mensagem própria. Antes disso, `VersionWatcher` (shell) compara `NEXT_PUBLIC_BUILD_ID` (id do deploy embutido em
   `next.config.ts`) com `GET /api/versao` ao voltar para a aba e a cada 10 min, e avisa com um toast fixo "Recarregar"
   (não recarrega sozinho: pode haver formulário aberto).
+
+## Saúde da carteira (health score, `src/server/cs/{health,service,queries}.ts`, `/cs/saude`)
+- Nota de 0 a 100 por cliente ativo ou em implantação, com sete fatores e pesos em `settings.health_score`. A varredura
+  diária `saude_clientes` recalcula todos (`recalculateAllHealth`); abrir `/cs/saude` também dispara, depois da resposta.
+- **Histórico só cresce quando a nota ou o nível muda** (`planHealth`): nota repetida atualiza o último registro de
+  `health_scores` (`computedAt`, fatores) e guarda em `since` o primeiro cálculo com ela. Cliente e conta de CS só são
+  gravados quando algo muda. Registros anteriores a 30/12/2026, um por dia, são juntados na leitura (`healthPeriods`).
+- Na rodada, quem não tem aviso é gravado em lote; quem muda de nível é gravado e avisado
+  (`customer.health_changed`) um por um: se a rodada parar no meio, quem faltou é avisado na próxima, uma vez só.
 
 ## Circuito de receita (venda → contrato → financeiro → comissões → contas a pagar → implantação)
 - **Venda** = `Opportunity` com stage `ganho` (não existe entidade Venda). No ganho a oportunidade recebe

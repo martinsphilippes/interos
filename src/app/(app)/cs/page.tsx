@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import { KpiStrip } from "@/components/ui/kpi-strip";
 import { PageHeader } from "@/components/ui/page-header";
 import { StatCard } from "@/components/ui/stat-card";
+import { UrlPagination } from "@/components/ui/url-nav";
 import { PortfolioFilters, PortfolioTable } from "@/components/cs/portfolio-view";
 
 export const metadata: Metadata = { title: "Carteira de CS" };
@@ -77,7 +78,7 @@ export default async function CsPortfolioPage({ searchParams }: { searchParams: 
       {/* Contagem e aviso de ativação na mesma linha (o aviso quebra para baixo em vez de empurrar os filtros). */}
       <div className="mb-2 flex flex-wrap items-center justify-between gap-x-4 gap-y-1 text-xs text-muted">
         <p>
-          {data.rows.length} de {stats.clients} cliente(s)
+          {formatNumber(data.total)} de {formatNumber(stats.clients)} cliente(s)
         </p>
         {stats.activationPending > 0 ? (
           <p className="inline-flex items-center gap-1.5">
@@ -86,6 +87,7 @@ export default async function CsPortfolioPage({ searchParams }: { searchParams: 
         ) : null}
       </div>
       <PortfolioTable rows={data.rows} capabilities={caps} links={links} />
+      <UrlPagination page={data.page} pageSize={data.pageSize} total={data.total} />
     </PageContainer>
   );
 }

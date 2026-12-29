@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { AlertTriangle, FileUp, Search, Users } from "lucide-react";
 import { canPortal } from "@/server/auth/partner-session";
-import { XML_PAGE_SIZE, getXmlMonth } from "@/server/accountant-portal/xml";
+import { getXmlMonth } from "@/server/accountant-portal/xml";
 import { markXmlAskedAction, setXmlNoMovementAction, startXmlExportAction } from "@/server/accountant-portal/xml-actions";
 import { isMonthKey } from "@/domain/partners/bank-calendar";
 import { monthLabel } from "@/domain/partners/office-tasks";
@@ -14,11 +14,11 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { Progress } from "@/components/ui/progress";
 import { FilterChips } from "@/components/portal-contador/filter-chips";
 import { MonthNav } from "@/components/portal-contador/page-nav";
-import { UrlPagination, UrlSearch } from "@/components/portal-contador/url-nav";
+import { UrlPagination, UrlSearch } from "@/components/ui/url-nav";
 import { XmlExportButton } from "@/components/portal-contador/xml-export";
 import { XmlMonthList } from "@/components/portal-contador/xml-month";
 import { xmlHref } from "@/components/portal-contador/xml-path";
-import { monthOptions, one, oneOf, pageOf, type ViewProps } from "./view";
+import { monthOptions, one, oneOf, type ViewProps } from "./view";
 
 /** O que não pode esperar aparece em vermelho nas situações. */
 const ALERTS: ReadonlySet<MonthSituation> = new Set(["mudou", "pendente"]);
@@ -32,7 +32,7 @@ export async function ClientesView({ ctx, scope, home, sp }: ViewProps) {
   const month = isMonthKey(one(sp.mes) ?? "") ? one(sp.mes)! : closed;
   const situation = oneOf(sp.situacao, MONTH_SITUATIONS);
   const q = (one(sp.q) ?? "").trim().slice(0, 100);
-  const view = await getXmlMonth(scope, home, { officeName: ctx.office.name, month, situation, q, page: pageOf(sp) });
+  const view = await getXmlMonth(scope, home, { officeName: ctx.office.name, month, situation, q, page: one(sp.pagina) });
   const state = { mes: month === closed ? undefined : month, situacao: situation, q: q || undefined };
   const href = (patch: Partial<Record<keyof typeof state, string | undefined>>) => xmlHref("clientes", { ...state, ...patch });
   const canCheck = canPortal(ctx, "contador.xml.conferir");
@@ -132,7 +132,7 @@ export async function ClientesView({ ctx, scope, home, sp }: ViewProps) {
             markAsked={canCheck ? markXmlAskedAction : undefined}
             setNoMovement={canCheck ? setXmlNoMovementAction : undefined}
           />
-          <UrlPagination page={view.page} pageSize={XML_PAGE_SIZE} total={view.total} />
+          <UrlPagination page={view.page} pageSize={view.pageSize} total={view.total} />
         </>
       ) : (
         <Card>

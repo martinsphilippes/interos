@@ -26,7 +26,7 @@ import { MonthNav, ViewNav } from "@/components/portal-contador/page-nav";
 import { NewTaskButton } from "@/components/portal-contador/task-dialogs";
 import { TaskList } from "@/components/portal-contador/task-list";
 import { TaskCalendar, TeamBoard } from "@/components/portal-contador/task-views";
-import { UrlSearch } from "@/components/portal-contador/url-nav";
+import { UrlSearch } from "@/components/ui/url-nav";
 
 export const metadata: Metadata = { title: "Tarefas" };
 
