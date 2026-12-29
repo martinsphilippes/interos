@@ -29,6 +29,7 @@ import {
   type User,
 } from "@/domain/types";
 import { HEALTH_LEVELS, type DepartmentKey, type HealthLevel } from "@/domain/constants";
+import { isMissingPrice } from "@/domain/products/price";
 import { csatAverage, getHealthConfig, HEALTH_WINDOW_DAYS, isOpenTicket, isPortfolioClient, lastInteractionOf, overdueBillings, type HealthConfig } from "./health";
 import { checkActivation, getLastHealthSweep, RENEWAL_LOOKAHEAD_DAYS, type ActivationCheck, type RecalculateAllResult, type SuccessPlanWithTasks } from "./service";
 import { explainHealth } from "./schemas";
@@ -906,9 +907,22 @@ export async function listRisks(user: CurrentUser, params: SearchParams): Promis
 
 export type UpsellCell = "contratado" | "em_implantacao" | "oportunidade" | "disponivel";
 
+/** Clientes por página da matriz: cada linha tem uma célula por produto do catálogo, e a carteira inteira não abre no navegador. */
+const UPSELL_PAGE_SIZE = 25;
+
 export interface UpsellMatrix {
   scope: CsScope;
-  products: { id: string; name: string; monthlyPrice: number; setupPrice: number }[];
+  filters: { q?: string; productId?: string };
+  /** Catálogo ativo, para o filtro de produto. */
+  catalog: { id: string; name: string }[];
+  /** Clientes da carteira selecionada, sem a busca. */
+  clients: number;
+  /** Clientes que passam na busca (`rows` traz só os da página). */
+  total: number;
+  page: number;
+  pageSize: number;
+  /** Colunas da matriz: o catálogo inteiro ou só o produto do filtro. */
+  products: { id: string; name: string; monthlyPrice: number; setupPrice: number; missingPrice: boolean }[];
   rows: { clientId: string; tradeName: string; healthLevel?: HealthLevel; healthScore?: number; cells: Record<string, UpsellCell> }[];
   opportunities: {
     id: string;
@@ -932,22 +946,27 @@ export async function getUpsellMatrix(user: CurrentUser, params: SearchParams): 
   const now = new Date();
   const [scope, base] = await Promise.all([resolveCsView(user, "cs.upsell", one(params, "responsavel")), loadBase()]);
   const rows = buildRows(base, scope, now).sort((a, b) => a.tradeName.localeCompare(b.tradeName, "pt-BR"));
-  let available = 0;
-  const matrixRows = rows.map((r) => {
-    const owned = base.products.get(r.clientId) ?? [];
-    const opps = (base.opportunities.get(r.clientId) ?? []).filter((o) => OPEN_OPPORTUNITY.has(o.stage));
+  const cellsOf = (clientId: string, products: Product[]) => {
+    const owned = base.products.get(clientId) ?? [];
+    const opps = (base.opportunities.get(clientId) ?? []).filter((o) => OPEN_OPPORTUNITY.has(o.stage));
     const cells: Record<string, UpsellCell> = {};
-    for (const p of base.catalog) {
+    for (const p of products) {
       const cp = owned.find((x) => x.productId === p.id && x.status !== "cancelado");
       if (cp) cells[p.id] = cp.status === "em_implantacao" ? "em_implantacao" : "contratado";
-      else if (opps.some((o) => o.products.some((x) => x.productId === p.id))) cells[p.id] = "oportunidade";
-      else {
-        cells[p.id] = "disponivel";
-        available += 1;
-      }
+      else cells[p.id] = opps.some((o) => o.products.some((x) => x.productId === p.id)) ? "oportunidade" : "disponivel";
     }
-    return { clientId: r.clientId, tradeName: r.tradeName, healthLevel: r.healthLevel, healthScore: r.healthScore, cells };
-  });
+    return cells;
+  };
+  // O indicador conta a carteira e o catálogo inteiros; busca, produto e página só mudam o que aparece na matriz.
+  const available = rows.reduce((sum, r) => sum + Object.values(cellsOf(r.clientId, base.catalog)).filter((c) => c === "disponivel").length, 0);
+  const q = one(params, "q")?.trim() || undefined;
+  const product = base.catalog.find((p) => p.id === one(params, "produto"));
+  const columns = product ? [product] : base.catalog;
+  const found = applyFilters(rows, { q }, now);
+  const page = Math.min(Math.max(1, Math.trunc(Number(one(params, "pagina"))) || 1), Math.max(1, Math.ceil(found.length / UPSELL_PAGE_SIZE)));
+  const matrixRows = found
+    .slice((page - 1) * UPSELL_PAGE_SIZE, page * UPSELL_PAGE_SIZE)
+    .map((r) => ({ clientId: r.clientId, tradeName: r.tradeName, healthLevel: r.healthLevel, healthScore: r.healthScore, cells: cellsOf(r.clientId, columns) }));
 
   const scopedIds = new Set(rows.map((r) => r.clientId));
   const names = new Map(base.clients.map((c) => [c.id, c.tradeName]));
@@ -960,7 +979,13 @@ export async function getUpsellMatrix(user: CurrentUser, params: SearchParams): 
   const won = csOpps.filter((o) => o.stage === "ganho");
   return {
     scope: publicScope(scope),
-    products: base.catalog.map((p) => ({ id: p.id, name: p.name, monthlyPrice: p.monthlyPrice, setupPrice: p.setupPrice })),
+    filters: { q, productId: product?.id },
+    catalog: base.catalog.map((p) => ({ id: p.id, name: p.name })),
+    clients: rows.length,
+    total: found.length,
+    page,
+    pageSize: UPSELL_PAGE_SIZE,
+    products: columns.map((p) => ({ id: p.id, name: p.name, monthlyPrice: p.monthlyPrice, setupPrice: p.setupPrice, missingPrice: isMissingPrice(p) })),
     rows: matrixRows,
     opportunities: csOpps.map((o) => ({
       id: o.id,

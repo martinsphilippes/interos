@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { TrendingUp } from "lucide-react";
 import type { Product } from "@/domain/types";
 import { PRODUCT_CATEGORY_LABELS } from "@/domain/constants";
+import { isMissingPrice, productOptionLabel } from "@/domain/products/price";
 import { createUpsellOpportunity } from "@/server/clients/actions";
 import { formatCurrency } from "@/lib/format";
 import { Button } from "@/components/ui/button";
@@ -103,7 +104,7 @@ export function UpsellDialog({ clientId, clientName, products, ownedCategories, 
                   <Select id={`${id}-product`} value={productId} onChange={(e) => setProductId(e.target.value)} required>
                     {products.map((p) => (
                       <option key={p.id} value={p.id}>
-                        {p.name} · {PRODUCT_CATEGORY_LABELS[p.category]}
+                        {productOptionLabel({ name: p.name, missingPrice: isMissingPrice(p) })} · {PRODUCT_CATEGORY_LABELS[p.category]}
                       </option>
                     ))}
                   </Select>
@@ -116,7 +117,7 @@ export function UpsellDialog({ clientId, clientName, products, ownedCategories, 
                     </div>
                     <div>
                       <p className="label-caps">Mensal</p>
-                      <p className="mt-0.5 tabular-nums">{formatCurrency(product.monthlyPrice * qty)}</p>
+                      {isMissingPrice(product) ? <p className="mt-0.5 text-warning-fg">Sem preço</p> : <p className="mt-0.5 tabular-nums">{formatCurrency(product.monthlyPrice * qty)}</p>}
                     </div>
                     <div>
                       <p className="label-caps">Hardware</p>

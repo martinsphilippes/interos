@@ -5,7 +5,7 @@ import "server-only";
  * (`product.updated`, D29) ficam aqui, num lugar só. A autorização é de quem chama (requirePermission na action).
  */
 import type { z } from "zod";
-import { create, list, nowIso, type CreateInput } from "@/server/db";
+import { create, getManyByIds, list, nowIso, update, type CreateInput } from "@/server/db";
 import { emitEvent } from "@/server/events";
 import { auditChanges, describeChanges, hasChanges } from "@/server/audit";
 import { BusinessError } from "@/server/auth/error-classes";
@@ -115,4 +115,22 @@ export async function updateCatalogProduct(id: string, data: ProductFields, acto
   if (catalog) catalog.splice(catalog.indexOf(current), 1, after);
   await emitProductAudit(actor, current, after, "alterado");
   return after;
+}
+
+/** Grava só adesão e mensalidade de produtos já cadastrados (aviso "Sem preço"), com a mesma auditoria da gaveta. */
+export async function setCatalogProductPrices(items: readonly { id: string; setupPrice: number; monthlyPrice: number }[], actor: UserRef): Promise<void> {
+  const products = await getManyByIds<Product>(
+    COLLECTIONS.products,
+    items.map((i) => i.id),
+  );
+  // Confere todos antes de gravar o primeiro: ou a lista inteira vale, ou nada muda.
+  const changes = items.map(({ id, ...prices }) => {
+    const before = products.get(id);
+    if (!before) throw new BusinessError("Produto não encontrado. Atualize a página e tente de novo");
+    return { before, prices };
+  });
+  for (const { before, prices } of changes) {
+    await update<Product>(COLLECTIONS.products, before.id, prices);
+    await emitProductAudit(actor, before, { ...before, ...prices }, "alterado");
+  }
 }

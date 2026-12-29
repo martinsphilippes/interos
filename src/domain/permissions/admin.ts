@@ -332,7 +332,7 @@ export const ADMIN = {
           // Hoje: admin/actions.ts:408-410, 439-441 requireAdmin() (src/server/admin/actions.ts:45-49:
           // user.isAdmin)
           rule: { role: "admin" },
-          guards: ["src/server/admin/actions.ts#updateProduct", "src/server/admin/actions.ts#moveProduct"],
+          guards: ["src/server/admin/actions.ts#updateProduct", "src/server/admin/actions.ts#setProductPrices", "src/server/admin/actions.ts#moveProduct"],
           checkedIn: ["src/server/products/import-actions.ts#previewProductImportAction?a planilha altera produtos", "src/server/products/import-actions.ts#applyProductImportAction?a planilha altera produtos"],
           sensitive: true,
         },

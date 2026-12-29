@@ -80,13 +80,15 @@ export default async function ProdutosPage({ searchParams }: { searchParams: Sea
   }
 
   const permissions = { create: can(user, "admin.produtos.criar"), edit: can(user, "admin.produtos.editar"), toggle: can(user, "admin.produtos.ativar") };
-  const { products, templates } = await listProductsForAdmin();
+  const { products, templates } = await listProductsForAdmin({ paidToday: permissions.edit });
 
   const active = products.filter((p) => p.active);
   const recurring = active.filter((p) => p.billingType !== "unico");
   const categories = new Set(active.map((p) => p.category)).size;
   const withTemplate = active.filter((p) => p.implementationTemplateId).length;
-  const avgMonthly = recurring.length > 0 ? recurring.reduce((s, p) => s + p.monthlyPrice, 0) / recurring.length : 0;
+  // Produto sem preço não puxa a média para baixo.
+  const priced = recurring.filter((p) => !p.missingPrice);
+  const avgMonthly = priced.length > 0 ? priced.reduce((s, p) => s + p.monthlyPrice, 0) / priced.length : 0;
 
   return (
     <PageContainer size="full">
