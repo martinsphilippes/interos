@@ -277,9 +277,12 @@ describe("repositório real", () => {
   // por link); + 2 páginas e 1 função no app do cliente (as contas com o escritório).
   // Assistente de IA: + 1 página, 3 actions (nome e compartilhar, excluir, avaliar) e 1 handler de API (a pergunta) no portal.
   // Dados sugeridos no contrato: + 1 action em Contratos (consultar CNPJ/CEP na BrasilAPI para o faturamento).
+  // XMLInter: + 1 página, 11 actions (desfazer a importação, abrir e excluir notas, conferir chaves, pedido, sem movimento,
+  // dispensar e voltar a cobrar números, cadastrar e excluir sem cliente, exportar) e 5 handlers de API (receber os XML,
+  // encerrar a importação, baixar um, a planilha e o arquivo da exportação) no portal.
   // Bradesco (parte 2b-2d-4): + 1 rota de cron, isenta (o banco de hora em hora, /api/cron/banco).
-  it("inventário: 152 páginas (16 isentas; 24 do Portal do Contador; 14 do app do cliente), 506 funções 'use server' (8 isentas; 67 do portal; 14 do app), 61 handlers de API (26 isentos) e 8 rotas do app", () => {
-    expect(report.totals).toMatchObject({ pages: 152, pagesExempt: 16, serverFunctions: 506, serverFunctionsExempt: 8, apiHandlers: 61, apiExempt: 26, portalPages: 24, portalServerFunctions: 67, portalApiHandlers: 9, clientPages: 14, clientServerFunctions: 14, clientHandlers: 8 });
+  it("inventário: 153 páginas (16 isentas; 25 do Portal do Contador; 14 do app do cliente), 517 funções 'use server' (8 isentas; 78 do portal; 14 do app), 66 handlers de API (26 isentos) e 8 rotas do app", () => {
+    expect(report.totals).toMatchObject({ pages: 153, pagesExempt: 16, serverFunctions: 517, serverFunctionsExempt: 8, apiHandlers: 66, apiExempt: 26, portalPages: 25, portalServerFunctions: 78, portalApiHandlers: 14, clientPages: 14, clientServerFunctions: 14, clientHandlers: 8 });
   });
 
   it("categorias estruturais zeradas: toda página/função/rota tem dono, toda chave existe, todo guard aponta para função, nenhum público trocado", () => {

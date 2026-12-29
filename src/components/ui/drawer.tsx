@@ -4,6 +4,7 @@ import * as React from "react";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { X } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { KeepOpener, useReturnFocus } from "./return-focus";
 
 /**
  * Drawer para detalhes (tarefa, etapa, cliente): painel lateral direito no desktop,
@@ -32,41 +33,46 @@ export interface DrawerContentProps extends React.ComponentPropsWithoutRef<typeo
 }
 
 export const DrawerContent = React.forwardRef<React.ComponentRef<typeof DialogPrimitive.Content>, DrawerContentProps>(
-  ({ className, children, size = "md", side = "right", hideClose, dismissOnOutsideClick = false, onInteractOutside, ...props }, ref) => (
-    <DialogPrimitive.Portal>
-      <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-overlay backdrop-blur-[3px] animate-fade-in" />
-      <DialogPrimitive.Content
-        ref={ref}
-        className={cn(
-          "fixed z-50 flex flex-col border-border-strong bg-card-elevated text-foreground shadow-drawer focus:outline-none max-md:border-t",
-          // mobile: folha inferior
-          "inset-x-0 bottom-0 max-h-[92dvh] rounded-t-2xl animate-slide-in-bottom",
-          // desktop: painel lateral
-          "md:inset-y-0 md:bottom-auto md:max-h-none md:h-dvh md:w-full md:rounded-none",
-          side === "right" ? "md:right-0 md:left-auto md:animate-slide-in-right md:border-l" : "md:left-0 md:right-auto md:animate-slide-in-left md:border-r",
-          "md:border-border-strong",
-          sizeClass[size],
-          className,
-        )}
-        onInteractOutside={(event) => {
-          onInteractOutside?.(event);
-          if (!dismissOnOutsideClick) event.preventDefault();
-        }}
-        {...props}
-      >
-        <div className="mx-auto mt-2 h-1.5 w-10 shrink-0 rounded-full bg-border-strong md:hidden" aria-hidden />
-        {children}
-        {!hideClose ? (
-          <DialogPrimitive.Close
-            className="absolute right-3 top-3 inline-flex size-9 items-center justify-center rounded-md text-muted transition-colors hover:bg-surface-hover hover:text-foreground md:size-8"
-            aria-label="Fechar"
-          >
-            <X className="size-4" />
-          </DialogPrimitive.Close>
-        ) : null}
-      </DialogPrimitive.Content>
-    </DialogPrimitive.Portal>
-  ),
+  ({ className, children, size = "md", side = "right", hideClose, dismissOnOutsideClick = false, onInteractOutside, onCloseAutoFocus, ...props }, ref) => {
+    const { openerRef, returnFocus } = useReturnFocus(onCloseAutoFocus);
+    return (
+      <DialogPrimitive.Portal>
+        <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-overlay backdrop-blur-[3px] animate-fade-in" />
+        <DialogPrimitive.Content
+          ref={ref}
+          className={cn(
+            "fixed z-50 flex flex-col border-border-strong bg-card-elevated text-foreground shadow-drawer focus:outline-none max-md:border-t",
+            // mobile: folha inferior
+            "inset-x-0 bottom-0 max-h-[92dvh] rounded-t-2xl animate-slide-in-bottom",
+            // desktop: painel lateral
+            "md:inset-y-0 md:bottom-auto md:max-h-none md:h-dvh md:w-full md:rounded-none",
+            side === "right" ? "md:right-0 md:left-auto md:animate-slide-in-right md:border-l" : "md:left-0 md:right-auto md:animate-slide-in-left md:border-r",
+            "md:border-border-strong",
+            sizeClass[size],
+            className,
+          )}
+          onInteractOutside={(event) => {
+            onInteractOutside?.(event);
+            if (!dismissOnOutsideClick) event.preventDefault();
+          }}
+          onCloseAutoFocus={returnFocus}
+          {...props}
+        >
+          <KeepOpener openerRef={openerRef} />
+          <div className="mx-auto mt-2 h-1.5 w-10 shrink-0 rounded-full bg-border-strong md:hidden" aria-hidden />
+          {children}
+          {!hideClose ? (
+            <DialogPrimitive.Close
+              className="absolute right-3 top-3 inline-flex size-9 items-center justify-center rounded-md text-muted transition-colors hover:bg-surface-hover hover:text-foreground md:size-8"
+              aria-label="Fechar"
+            >
+              <X className="size-4" />
+            </DialogPrimitive.Close>
+          ) : null}
+        </DialogPrimitive.Content>
+      </DialogPrimitive.Portal>
+    );
+  },
 );
 DrawerContent.displayName = "DrawerContent";
 

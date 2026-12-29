@@ -690,6 +690,19 @@ async function assistenteEscritorios(now: Date, ctx?: SweepContext): Promise<Swe
   };
 }
 
+// ---------------------------------------------------------------------------
+// Portal do Contador: notas em XML (XMLInter, seção 8.8)
+// ---------------------------------------------------------------------------
+
+async function notasEscritorios(now: Date, ctx?: SweepContext): Promise<SweepOutcome> {
+  const { sweepXml } = await import("@/server/partners/xml");
+  const r = await sweepXml(now, { deadline: officeDeadline(ctx) });
+  return {
+    summary: `${r.linked} nota(s) ligada(s) a clientes novos · ${r.closed} importação(ões) parada(s) encerrada(s)${r.failed ? ` · ${r.failed} com falha` : ""}${r.pending ? ` · ${r.pending} para a próxima rodada` : ""}`,
+    data: { ...r },
+  };
+}
+
 export const SWEEPS: Record<SweepKey, SweepFn> = {
   sla_alerts: slaAlerts,
   followup_vendas: followupVendas,
@@ -721,6 +734,7 @@ export const SWEEPS: Record<SweepKey, SweepFn> = {
   avisos_app: avisosApp,
   financeiro_escritorios: financeiroEscritorios,
   assistente_escritorios: assistenteEscritorios,
+  notas_escritorios: notasEscritorios,
 };
 
 /** Campos antigos (dos módulos) que também contam como "última execução" da varredura. */

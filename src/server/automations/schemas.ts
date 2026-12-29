@@ -89,6 +89,7 @@ export const SWEEP_KEYS = [
   "avisos_app",
   "financeiro_escritorios",
   "assistente_escritorios",
+  "notas_escritorios",
 ] as const;
 export type SweepKey = (typeof SWEEP_KEYS)[number];
 
@@ -215,6 +216,11 @@ export const SWEEP_DEFINITIONS: Record<SweepKey, { label: string; description: s
   assistente_escritorios: {
     label: "Assistente de IA dos escritórios (Portal do Contador)",
     description: "Devolve ao mês do escritório as perguntas que ficaram sem resposta e apaga as conversas particulares de quem saiu do escritório há mais de 30 dias. As compartilhadas ficam.",
+    schedule: "diaria",
+  },
+  notas_escritorios: {
+    label: "Notas em XML dos escritórios (Portal do Contador)",
+    description: "Liga as notas guardadas aos clientes cadastrados nos últimos dois dias, quando a ligação feita na hora falhou, e encerra as importações que pararam no meio há mais de um dia. O que elas trouxeram fica.",
     schedule: "diaria",
   },
 };

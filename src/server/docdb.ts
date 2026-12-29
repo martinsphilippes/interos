@@ -498,7 +498,11 @@ async function readDoc<T extends DocumentData>(run: Runner, ref: DocumentReferen
 
 async function readMany(run: Runner, refs: DocumentReference[], lock: boolean): Promise<DocumentSnapshot[]> {
   const byCollection = new Map<string, string[]>();
-  for (const ref of refs) byCollection.set(ref.collectionName, [...(byCollection.get(ref.collectionName) ?? []), ref.id]);
+  for (const { collectionName, id } of refs) {
+    const ids = byCollection.get(collectionName);
+    if (ids) ids.push(id);
+    else byCollection.set(collectionName, [id]);
+  }
   if (lock) {
     // Ordem determinística evita deadlock entre transações que travam os mesmos documentos.
     const sorted = [...refs].sort((a, b) => a.path.localeCompare(b.path));
@@ -514,16 +518,17 @@ async function readMany(run: Runner, refs: DocumentReference[], lock: boolean): 
   return refs.map((ref) => new DocumentSnapshot(ref, found.get(ref.path)));
 }
 
-export type GroupSum<K extends string> = Record<K, string | null> & { total: number };
+/** `count`: quantos documentos o grupo tem, com ou sem o campo somado. */
+export type GroupSum<K extends string> = Record<K, string | null> & { total: number; count: number };
 
 /** Somas de um campo numérico dos documentos da consulta, por grupo, calculadas no banco (sem trazer os documentos). */
 async function runSumBy<K extends string>(run: Runner, query: Query, field: string, by: readonly K[]): Promise<GroupSum<K>[]> {
   const { text, params } = query.toSql(false);
   const at = (path: string) => `q.data #>> $${params.push(splitPath(path))}::text[]`;
-  const columns = [...by.map((k, i) => `${at(k)} as k${i}`), `coalesce(sum((${at(field)})::numeric), 0)::text as total`];
+  const columns = [...by.map((k, i) => `${at(k)} as k${i}`), `coalesce(sum((${at(field)})::numeric), 0)::text as total`, "count(*)::text as count"];
   const groups = by.length ? ` group by ${by.map((_, i) => i + 1).join(", ")}` : "";
   const rows = await run.unsafe<Record<string, string | null>[]>(`select ${columns.join(", ")} from (${text}) q${groups}`, params as never[]);
-  return rows.map((r) => ({ ...Object.fromEntries(by.map((k, i) => [k, r[`k${i}`]])), total: Number(r.total) }) as GroupSum<K>);
+  return rows.map((r) => ({ ...Object.fromEntries(by.map((k, i) => [k, r[`k${i}`]])), total: Number(r.total), count: Number(r.count) }) as GroupSum<K>);
 }
 
 /** Soma de um campo numérico dos documentos da consulta. */
@@ -684,6 +689,11 @@ export class Transaction extends WriteBuffer {
   async getAll(...refs: DocumentReference[]): Promise<DocumentSnapshot[]> {
     if (this.writes.length > 0) throw new Error("Transação: todas as leituras precisam acontecer antes das escritas.");
     return readMany(this.run, refs, true);
+  }
+  /** Como getAll(), sem travar: para o que já está protegido por outra trava da transação. Uma ida ao banco por coleção. */
+  async getAllUnlocked(...refs: DocumentReference[]): Promise<DocumentSnapshot[]> {
+    if (this.writes.length > 0) throw new Error("Transação: todas as leituras precisam acontecer antes das escritas.");
+    return readMany(this.run, refs, false);
   }
   /**
    * Consulta SEM travar os documentos, na conexão da própria transação. Para ler dentro de uma seção crítica (já
