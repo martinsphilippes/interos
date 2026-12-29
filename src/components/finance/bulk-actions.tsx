@@ -365,7 +365,7 @@ function BulkScheduleDialog({ preview, onClose }: { preview: BulkEmissionPreview
   const runner = useBulkRunner();
   const [checked, setChecked] = React.useState(false);
   const today = dateKey(new Date());
-  const reason = (i: BulkEmissionItem) => i.problem ?? (i.needsCheck ? undefined : "Já está na emissão automática");
+  const reason = (i: BulkEmissionItem) => i.scheduleProblem;
   const ready = preview.items.filter((i) => !reason(i));
   const when = (i: BulkEmissionItem) => (i.emitFrom > today ? `vai ao banco em ${formatDateKey(i.emitFrom)}` : "vai ao banco na próxima rodada da rotina");
   const line = (i: BulkEmissionItem): Line => {
@@ -405,7 +405,7 @@ function BulkScheduleDialog({ preview, onClose }: { preview: BulkEmissionPreview
       extra={
         <>
           <p className="text-xs text-muted">
-            Nada vai ao banco agora: cada boleto é registrado 20 dias antes do vencimento (ou na próxima rodada, se já estiver nesse prazo) e aparece sozinho no portal do cliente. Nada é enviado ao cliente aqui.
+            Nada vai ao banco agora: a rotina registra cada boleto no prazo configurado antes do vencimento (a data aparece em cada cobrança; se já estiver nesse prazo, na próxima rodada) e ele aparece sozinho no portal do cliente. Nada é enviado ao cliente aqui. Cobrança cujo boleto foi baixado por ficar «a conferir»: corrija a diferença antes, ou a emissão automática a repete.
           </p>
           {ready.length > 0 && !preview.notReady ? (
             <Checkbox

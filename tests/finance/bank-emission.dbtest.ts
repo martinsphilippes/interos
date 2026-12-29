@@ -233,7 +233,7 @@ describe("emissão no banco (2b-2c)", () => {
     expect(callsFor(far.id) + callsFor(near.id)).toBe(0);
     // Vencida não volta (o banco não registra boleto vencido); sem banco conectado, nada muda.
     const overdue = await billing({ chargeStatus: "aguardando_emissao_manual" }, -1);
-    await expect(scheduleBankEmission(overdue.id, ACTOR, { confirmedNoBoleto: true })).rejects.toThrow("O vencimento já passou");
+    await expect(scheduleBankEmission(overdue.id, ACTOR, { confirmedNoBoleto: true })).rejects.toThrow("O vencimento é hoje ou já passou");
     const offline = await billing({ chargeStatus: "aguardando_emissao_manual" }, 30);
     fake.connected = false;
     try {

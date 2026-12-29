@@ -178,10 +178,10 @@ export function BankEmissionDialog({ billing, label, mode, hidden, onClose }: { 
           ) : mode === "agendar" ? (
             <>
               <p className="text-muted">
-                A cobrança volta para a emissão automática: o boleto vai ao banco 20 dias antes do vencimento (ou na próxima rodada da rotina, se já estiver nesse prazo) e aparece sozinho no portal do cliente. Nada é enviado ao cliente aqui.
+                A cobrança volta para a emissão automática: a rotina registra o boleto no prazo configurado antes do vencimento (se já estiver nesse prazo, na próxima rodada, que pode ser só amanhã cedo — para registrar já, use «Emitir no banco») e ele aparece sozinho no portal do cliente. Nada é enviado ao cliente aqui.
               </p>
               <p className="rounded-lg border border-warning/40 bg-warning-soft px-3 py-2 text-xs text-warning-fg">
-                Esta cobrança estava para emissão manual. Antes, confira no Net Empresa se o boleto já não foi emitido à mão: se foi, use «Registrar boleto» em vez de voltar para a emissão automática.
+                Esta cobrança estava para emissão manual. Antes, confira no Net Empresa se o boleto já não foi emitido à mão: se foi, use «Registrar boleto» em vez de voltar para a emissão automática. Se o boleto dela foi baixado por ficar «a conferir», corrija a diferença antes: a emissão automática a repetiria.
               </p>
             </>
           ) : mode === "ligar" ? (

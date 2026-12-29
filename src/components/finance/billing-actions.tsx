@@ -499,7 +499,7 @@ export function BillingActions({
                         <Landmark /> Emitir no banco
                       </DropdownMenuItem>
                       {/* Cobrança "aguardando emissão manual" (criada antes de o banco estar conectado): volta para a rotina. */}
-                      {billing.chargeStatus === "aguardando_emissao_manual" && bank === null ? (
+                      {(billing.chargeStatus === "aguardando_emissao_manual" || billing.chargeStatus === undefined) && bank === null && billing.status === "aberta" ? (
                         <DropdownMenuItem onSelect={() => openMode("agendar_emissao")}>
                           <CalendarClock /> Voltar para a emissão automática
                         </DropdownMenuItem>

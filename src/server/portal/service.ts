@@ -40,7 +40,7 @@ import {
   type PortalLinkState,
 } from "@/domain/portal";
 import { hasPrintableBoleto } from "@/domain/boleto-print";
-import { COLLECTIONS, type Billing, type Client, type Contact, type Contract, type Invoice, type InvoiceFile, type Organization, type PortalLink, type User, type UserRef } from "@/domain/types";
+import { COLLECTIONS, type Billing, type Client, type Contact, type Contract, type Invoice, type InvoiceFile, type PortalLink, type User, type UserRef } from "@/domain/types";
 import { generatePortalToken, hashPortalToken, portalLinkIdFor } from "./token";
 import { buildPortalContent, orderPortalBillings, type PortalContent } from "./content";
 
@@ -366,7 +366,6 @@ export async function createMessagePortalLink(input: { clientId: string; contrac
 
 export interface PortalPageData {
   content: PortalContent;
-  companyName: string;
   expiresAt: string;
   /** wa.me da empresa (setting cobranca_canais.whatsappCobranca) — sem número, o botão de 2ª via não aparece. */
   secondCopyWhatsapp: string | null;
@@ -487,10 +486,9 @@ export async function loadPortalForToken(token: string, now: Date = new Date()):
       console.error("[portal] falha ao registrar o evento de acesso", error);
     }
   }
-  const [organization, channels] = await Promise.all([getById<Organization>(COLLECTIONS.organizations, ORG_ID), import("@/server/finance/service").then((m) => m.getBillingChannelSettings())]);
+  const channels = await import("@/server/finance/service").then((m) => m.getBillingChannelSettings());
   return {
     content,
-    companyName: organization?.name ?? "Intercert",
     expiresAt: link.expiresAt,
     secondCopyWhatsapp: channels.whatsappCobranca ? whatsappHref(channels.whatsappCobranca) : null,
   };
