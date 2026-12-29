@@ -160,6 +160,12 @@ operação.
   dados da cobrança), pela varredura `emissao_boletos`, as que vencem antes primeiro. No menu da cobrança:
   - **«Emitir no banco»**: emite na hora (cobrança dentro ou fora da janela); também a antiga "aguardando emissão
     manual", com a confirmação "Conferi no Net Empresa: não há boleto desta cobrança" (exigida também no servidor);
+  - **«Voltar para a emissão automática»** (29/12/2026): na cobrança "aguardando emissão manual" (por exemplo, gerada
+    antes de o banco estar conectado), sem boleto e com vencimento de hoje em diante, depois de conferir no Net Empresa
+    que não há boleto dela (confirmação obrigatória, também no servidor), ela volta para "emissão agendada": a
+    varredura a registra 20 dias antes do vencimento (ou na próxima rodada, se já estiver nesse prazo) e o boleto
+    aparece sozinho no Portal do Cliente. Nada vai ao banco na hora. Também em lote, na tela Cobranças (mesma prévia
+    do «Emitir no banco»: ficam de fora as já agendadas, as vencidas e as com pendência de cadastro);
   - **«Liberar nova emissão»**: na cobrança com a emissão em dúvida, depois de conferir no Net Empresa que o boleto
     **não** existe (confirmação obrigatória); se existe, o caminho é «Achei o boleto no banco» (abaixo);
   - **«Achei o boleto no banco»** (2b-2c-2d-1): na cobrança com a emissão em dúvida, o Financeiro informa o nosso

@@ -46,6 +46,8 @@ export interface BulkEmissionItem {
   problem?: string;
   /** Fora da janela: o dia em que a rotina automática emitiria sozinha (AAAA-MM-DD). */
   scheduledFor?: string;
+  /** Dia (AAAA-MM-DD) em que a rotina automática emite esta cobrança se ela estiver (ou voltar) para a emissão automática. */
+  emitFrom: string;
 }
 
 export interface BulkEmissionPreview {
@@ -112,7 +114,7 @@ export async function previewBulkEmission(user: CurrentUser, billingIds: string[
 
   const items = billingIds.map((billingId): BulkEmissionItem => {
     const b = billings.get(billingId);
-    if (!b) return { billingId, contractNumber: "—", clientName: "—", label: "Cobrança", amount: 0, dueDate: "", needsCheck: false, problem: "Cobrança não encontrada" };
+    if (!b) return { billingId, contractNumber: "—", clientName: "—", label: "Cobrança", amount: 0, dueDate: "", needsCheck: false, problem: "Cobrança não encontrada", emitFrom: today };
     const client = clients.get(b.clientId);
     const contract = contracts.get(b.contractId);
     const dueKey = dateKey(b.dueDate);
@@ -128,6 +130,7 @@ export async function previewBulkEmission(user: CurrentUser, billingIds: string[
       amount: b.amount,
       dueDate: b.dueDate,
       needsCheck: manualEmissionNeedsCheck(b),
+      emitFrom: scheduledFor > today ? scheduledFor : today,
       ...(problem ? { problem } : {}),
       ...(!problem && b.chargeStatus === "emissao_agendada" && scheduledFor > today ? { scheduledFor } : {}),
     };

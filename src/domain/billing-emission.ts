@@ -93,6 +93,26 @@ export function emissionBlocker(b: EmissionView, opts: { today: string; dueKey: 
   return null;
 }
 
+/**
+ * Por que a cobrança NÃO pode voltar para a emissão automática agora (null = pode). Só a cobrança em aberto,
+ * "aguardando emissão manual", sem boleto e com vencimento de hoje em diante; exige confirmar no Net Empresa que não há
+ * boleto dela (pode ter sido emitido à mão). Volta para "emissao_agendada": o boleto vai ao banco N dias antes do
+ * vencimento (ou na próxima rodada, se já estiver nesse prazo) e aparece no portal do cliente.
+ */
+export function scheduleBlocker(b: EmissionView, opts: { today: string; dueKey: string; confirmedNoBoleto?: boolean }): string | null {
+  if (b.status === "paga") return "Cobrança paga: não precisa de boleto";
+  if (b.status === "cancelada") return "Cobrança cancelada: não recebe boleto";
+  if (billingHasBoleto(b)) return "Esta cobrança já tem boleto";
+  if (b.emissionUncertain) return EMISSION_UNCERTAIN;
+  if (b.emissionClaimedAt) return EMISSION_IN_PROGRESS;
+  if (b.chargeStatus === "emissao_agendada") return "Esta cobrança já está na emissão automática";
+  if (b.chargeStatus !== undefined && b.chargeStatus !== "aguardando_emissao_manual") return "Esta cobrança não está aguardando boleto";
+  if (!(b.amount > 0)) return "Cobrança sem valor: não há boleto a emitir";
+  if (opts.dueKey < opts.today) return "O vencimento já passou: o banco não registra boleto vencido";
+  if (!opts.confirmedNoBoleto) return EMISSION_NEEDS_CHECK;
+  return null;
+}
+
 /** Máximo de cobranças ou contratos numa ação em lote (acima disso, outro lote). */
 export const BULK_LIMIT = 100;
 
