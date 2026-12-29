@@ -9,7 +9,7 @@ import type { XmlDetails, XmlParty } from "@/domain/partners/fiscal-xml";
 import { formatAnyDocument } from "@/domain/partners/office-clients";
 import { brDate, monthLabel } from "@/domain/partners/office-tasks";
 import type { XmlState } from "@/domain/partners/office-xml";
-import { XML_KIND_LABELS, XML_PURPOSE_LABELS, XML_SIDE_NAMES, XML_STATE_HINTS, XML_STATE_LABELS, XML_TAX_LABELS, rangeLabel } from "@/domain/partners/xml-texts";
+import { XML_KIND_LABELS, XML_PURPOSE_LABELS, XML_REFUSAL_HINTS, XML_SIDE_NAMES, XML_STATE_HINTS, XML_STATE_LABELS, XML_TAX_LABELS, rangeLabel } from "@/domain/partners/xml-texts";
 import type { XmlNoteRow } from "@/server/accountant-portal/xml";
 import { formatCurrency, formatNumber } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -29,10 +29,10 @@ import { BulkBar, MarkAll, useMarked } from "./marked";
 import type { PortalAction } from "./use-run";
 import { xmlFileHref } from "./xml-path";
 
-const STATE_VARIANTS: Record<XmlState, BadgeProps["variant"]> = { autorizada: "success", cancelada: "muted", denegada: "muted", "sem-autorizacao": "danger", divergente: "warning", "sem-xml": "danger", inutilizada: "muted" };
+const STATE_VARIANTS: Record<XmlState, BadgeProps["variant"]> = { autorizada: "success", cancelada: "muted", substituida: "muted", denegada: "muted", "sem-autorizacao": "danger", divergente: "warning", "sem-xml": "danger", inutilizada: "muted" };
 /** Só o evento chegou, ou o número não foi usado: não há valor a mostrar. */
 const WORTHLESS: ReadonlySet<XmlState> = new Set(["sem-xml", "inutilizada"]);
-const VOID: ReadonlySet<XmlState> = new Set(["cancelada", "denegada"]);
+const VOID: ReadonlySet<XmlState> = new Set(["cancelada", "substituida", "denegada"]);
 
 const money = (cents: number) => formatCurrency(cents / 100);
 const titleOf = (n: XmlNoteRow) => `${XML_KIND_LABELS[n.kind]} ${rangeLabel({ from: n.number, to: n.lastNumber ?? n.number })}`;
@@ -180,10 +180,11 @@ function Party({ label, party, note }: { label: string; party: XmlParty; note: X
 }
 
 function NoteDetail({ note: n, details, error, onRemove }: Opened & { onRemove?: () => void }) {
-  const hint = XML_STATE_HINTS[n.state];
+  const hints = [XML_STATE_HINTS[n.state], ...n.refusedBy.map((who) => XML_REFUSAL_HINTS[who])].filter(Boolean);
   const taxes = XML_TAXES.flatMap((tax) => (n.taxes?.[tax] ? [{ tax, value: n.taxes[tax]! }] : []));
   const facts = [
     { label: "Mês", text: monthLabel(n.month) },
+    { label: "Desconto já tirado do valor", text: n.discount && money(n.discount) },
     { label: "Natureza", text: n.nature },
     { label: "CFOP", text: n.cfops?.join(", ") },
     { label: "Protocolo", text: n.protocol },
@@ -206,12 +207,12 @@ function NoteDetail({ note: n, details, error, onRemove }: Opened & { onRemove?:
         </div>
       </DrawerHeader>
       <DrawerBody className="flex flex-col gap-6 text-sm">
-        {hint ? (
-          <p className="flex gap-2 rounded-lg border border-warning/40 bg-warning-soft px-3 py-2 text-warning-fg">
+        {hints.map((hint) => (
+          <p key={hint} className="flex gap-2 rounded-lg border border-warning/40 bg-warning-soft px-3 py-2 text-warning-fg">
             <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden />
             <span>{hint}</span>
           </p>
-        ) : null}
+        ))}
         {WORTHLESS.has(n.state) ? null : <p className={cn("text-2xl font-semibold tabular-nums", VOID.has(n.state) ? "text-muted line-through" : "text-foreground")}>{money(n.total)}</p>}
 
         <dl className="grid gap-4 sm:grid-cols-2">

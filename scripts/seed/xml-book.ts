@@ -16,6 +16,7 @@ import {
   type XmlMerge,
   type XmlMonth,
   type XmlNote,
+  type XmlReplaced,
 } from "../../src/domain/partners/office-xml";
 import type { XmlSeries } from "../../src/domain/partners/xml-series";
 import { readXml } from "../../src/server/partners/xml-read";
@@ -33,6 +34,8 @@ export class MemoryXmlBook {
   months = new Map<string, XmlMonth>();
   /** Conteúdo comprimido, por id. */
   files = new Map<string, XmlMerge["files"][number]>();
+  /** Substituídas que ainda não chegaram. */
+  replaced: XmlReplaced[] = [];
 
   constructor(
     readonly officeId: string,
@@ -40,8 +43,9 @@ export class MemoryXmlBook {
   ) {}
 
   import(sources: readonly string[], importId: string, now: string): XmlMerge {
-    const merge = mergeXmls(sources.flatMap(incomingXml), this.notes, clientDirectory(this.clients), { officeId: this.officeId, importId, now });
+    const merge = mergeXmls(sources.flatMap(incomingXml), this.notes, clientDirectory(this.clients), { officeId: this.officeId, importId, now, replaced: this.replaced });
     for (const file of merge.files) this.files.set(file.id, file);
+    this.replaced = merge.replaced;
     this.apply(merge.changes, now);
     return merge;
   }

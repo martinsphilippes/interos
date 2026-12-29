@@ -6,7 +6,7 @@ import { clip } from "../../lib/text";
 import { safeFolderName } from "../stored-files";
 import { XML_TAXES } from "./fiscal-keys";
 import { formatAnyDocument, type OfficeClient } from "./office-clients";
-import { cancelledOn, eventFileId, linksOf, xmlMonthId, type XmlContent, type XmlMonth, type XmlNote, type XmlSide, type XmlState } from "./office-xml";
+import { cancelledOn, eventFileId, isValidState, linksOf, xmlMonthId, type XmlContent, type XmlMonth, type XmlNote, type XmlSide, type XmlState } from "./office-xml";
 import type { XmlMove } from "./xml-import";
 import { XML_KIND_LABELS, XML_PURPOSE_LABELS, XML_SIDE_LABELS, XML_SIDE_NAMES, XML_STATE_LABELS, XML_TAX_LABELS } from "./xml-texts";
 
@@ -91,7 +91,7 @@ export interface XmlExportFile {
 }
 
 /** À parte, para ninguém escriturar como venda uma nota que não vale. */
-const STATE_FOLDERS: Partial<Record<XmlState, string>> = { cancelada: "Canceladas", denegada: "Denegadas", "sem-autorizacao": "Sem autorização" };
+const STATE_FOLDERS: Partial<Record<XmlState, string>> = { cancelada: "Canceladas", substituida: "Substituídas", denegada: "Denegadas", "sem-autorizacao": "Sem autorização" };
 
 /** Chave e tipo, como os programas fiscais costumam nomear. A nota de serviço sem chave leva prestador, número e mês. */
 const nameOf = (note: XmlNote): string => (note.key ? `${note.key}-${note.kind}` : note.id.slice(note.officeId.length + 2));
@@ -138,18 +138,26 @@ const slug = (text: string): string =>
 export interface XmlColumn {
   header: string;
   width: number;
-  /** valor: em reais · data: "AAAA-MM-DD". */
-  format?: "valor" | "data";
+  /** valor: em reais · data: "AAAA-MM-DD" · numero: inteiro sem separador, por maior que seja. */
+  format?: "valor" | "data" | "numero";
   value: (row: XmlRow) => string | number | undefined;
 }
 
 const money = (cents: number | undefined): number | undefined => (cents === undefined ? undefined : cents / 100);
 const doc = (raw: string | undefined): string | undefined => raw && formatAnyDocument(raw);
 
-/** Colunas da planilha. Imposto que nenhuma nota tem não vira coluna. */
+/** Só o evento chegou, ou o número não foi usado. */
+const hasValue = ({ note }: XmlRow): boolean => note.kind !== "inutilizacao" && Boolean(note.xml);
+/** Entra na soma do cliente, como na tela: foi autorizada, não foi cancelada nem substituída, e ele vendeu ou comprou. */
+const counts = (row: XmlRow): boolean => hasValue(row) && isValidState(row.note.state) && row.side !== "outra";
+
+/**
+ * Colunas da planilha. Somar a coluna Valor dá o mesmo que a tela: o valor da nota que não conta fica em outra coluna, e os
+ * impostos dela, em branco. Coluna que ficaria vazia não aparece.
+ */
 export function sheetColumns(rows: readonly XmlRow[]): XmlColumn[] {
   const some = (test: (row: XmlRow) => unknown) => rows.some((row) => Boolean(test(row)));
-  const taxes = XML_TAXES.filter((tax) => some(({ note }) => note.taxes?.[tax]));
+  const taxes = XML_TAXES.filter((tax) => some((row) => counts(row) && row.note.taxes?.[tax]));
   return [
     ...(some((r) => r.client)
       ? ([
@@ -161,8 +169,8 @@ export function sheetColumns(rows: readonly XmlRow[]): XmlColumn[] {
     { header: "Mês", width: 10, value: ({ note }) => `${note.month.slice(5)}/${note.month.slice(0, 4)}` },
     { header: "Tipo", width: 13, value: ({ note }) => XML_KIND_LABELS[note.kind] },
     { header: "Série", width: 8, value: ({ note }) => note.serie },
-    { header: "Número", width: 12, value: ({ note }) => note.number || undefined },
-    ...(some(({ note }) => note.lastNumber && note.lastNumber !== note.number) ? [{ header: "Até o número", width: 12, value: ({ note }: XmlRow) => note.lastNumber }] : []),
+    { header: "Número", width: 12, format: "numero", value: ({ note }) => note.number || undefined },
+    ...(some(({ note }) => note.lastNumber && note.lastNumber !== note.number) ? [{ header: "Até o número", width: 12, format: "numero", value: ({ note }) => note.lastNumber } satisfies XmlColumn] : []),
     { header: "Emissão", width: 12, format: "data", value: ({ note }) => note.issuedOn },
     { header: "Situação", width: 17, value: ({ note }) => XML_STATE_LABELS[note.state] },
     { header: "Emitente", width: 34, value: ({ note }) => note.issuer.name },
@@ -172,8 +180,10 @@ export function sheetColumns(rows: readonly XmlRow[]): XmlColumn[] {
     { header: "Finalidade", width: 16, value: ({ note }) => note.purpose && XML_PURPOSE_LABELS[note.purpose] },
     { header: "Natureza da operação", width: 30, value: ({ note }) => note.nature },
     { header: "CFOP", width: 14, value: ({ note }) => note.cfops?.join(", ") },
-    { header: "Valor", width: 14, format: "valor", value: ({ note }) => (note.kind === "inutilizacao" || !note.xml ? undefined : money(note.total)) },
-    ...taxes.map((tax): XmlColumn => ({ header: XML_TAX_LABELS[tax], width: 13, format: "valor", value: ({ note }) => money(note.taxes?.[tax]) })),
+    { header: "Valor", width: 14, format: "valor", value: (row) => (counts(row) ? money(row.note.total) : undefined) },
+    ...(some((row) => hasValue(row) && !counts(row)) ? [{ header: "Valor que não conta", width: 19, format: "valor", value: (row) => (hasValue(row) && !counts(row) ? money(row.note.total) : undefined) } satisfies XmlColumn] : []),
+    ...(some((row) => counts(row) && row.note.discount) ? [{ header: "Desconto já tirado", width: 18, format: "valor", value: (row) => (counts(row) ? money(row.note.discount) : undefined) } satisfies XmlColumn] : []),
+    ...taxes.map((tax): XmlColumn => ({ header: XML_TAX_LABELS[tax], width: 13, format: "valor", value: (row) => (counts(row) ? money(row.note.taxes?.[tax]) : undefined) })),
     { header: "Cancelada em", width: 14, format: "data", value: ({ note }) => cancelledOn(note) },
     { header: "Protocolo", width: 18, value: ({ note }) => note.protocol },
     { header: "Chave de acesso", width: 48, value: ({ note }) => note.key },

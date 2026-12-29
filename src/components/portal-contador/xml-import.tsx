@@ -243,7 +243,7 @@ function ImportSummary({ officeId, undo, end, onClose, onMore }: Pick<XmlImportP
         {skipped ? <p className="text-muted">{skipped === 1 ? "1 arquivo que não é XML ficou de fora." : `${formatNumber(skipped)} arquivos que não são XML ficaram de fora.`}</p> : null}
       </DialogBody>
       <DialogFooter>
-        {result && undo && result.tally.read ? <UndoImportButton officeId={officeId} row={result} undo={undo} onDone={onClose} className="sm:mr-auto" /> : null}
+        {result && undo && result.tally.read > result.tally.repeated ? <UndoImportButton officeId={officeId} row={result} undo={undo} onDone={onClose} className="sm:mr-auto" /> : null}
         <Button variant="outline" onClick={onMore}>
           <Upload /> Importar mais
         </Button>

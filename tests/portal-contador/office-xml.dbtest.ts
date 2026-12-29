@@ -17,7 +17,7 @@ import type { XmlSeries } from "@/domain/partners/xml-series";
 import { inflate, readZip } from "@/lib/zip-read";
 import { XmlBusyError, excuseNumbers, finishExport, finishImport, markAsked, relinkXmls, removeOrphans, removeXmls, restoreNumbers, setNoMovement, startExport, storeXmls, undoImport, xmlMoveId, xmlUsage, type XmlExportRequest } from "@/server/partners/xml";
 import { exportResponse, readXmlContent } from "@/server/partners/xml-content";
-import { accessKey, cityServicesXml, eventXml, nfeXml, voidXml, type SampleNote } from "../../scripts/seed/fiscal-samples";
+import { accessKey, cityServicesXml, eventXml, nationalServiceXml, nfeXml, voidXml, type SampleNote } from "../../scripts/seed/fiscal-samples";
 import { MemoryXmlBook } from "../../scripts/seed/xml-book";
 
 const RUN = `xm${Date.now().toString(36)}`;
@@ -158,6 +158,21 @@ describe("importar", () => {
     expect(await boxOf()).toMatchObject({ notes: 0, bytes: 0 });
   });
 
+  it("a nota de serviço substituída que só chega em outra importação entra já cancelada", async () => {
+    const service = (number: number, replaces?: number) => ({ issuer: CLINIC, recipient: MARKET, number, on: `2026-11-0${number}`, total: 300, replaces });
+    const [first, second] = [cityServicesXml([service(5, 3)]), cityServicesXml([service(3)])];
+    await importAll([first]);
+    expect((await boxOf()).replaced).toEqual([{ issuer: CLINIC.doc, number: 3, by: 5, on: "2026-11-05" }]);
+    await importAll([nfeXml(sale(1))]);
+    expect((await boxOf()).replaced).toHaveLength(1);
+    await importAll([second]);
+    expect(await boxOf()).not.toHaveProperty("replaced");
+    expect((await notesOf()).filter((n) => n.kind === "nfse").map((n) => [n.number, n.state]).sort()).toEqual([[3, "cancelada"], [5, "autorizada"]]);
+    const book = memory(MARKET, CLINIC);
+    for (const [i, source] of [first, nfeXml(sale(1)), second].entries()) book.import([source], `${i}`, "2026-12-01T10:00:00.000Z");
+    await expectSame(book);
+  });
+
   it("quem espera demais pela vez recebe uma explicação, e pode repetir", async () => {
     vi.spyOn(docdb, "runTransaction").mockRejectedValueOnce(Object.assign(new Error("canceling statement due to lock timeout"), { code: "55P03" }));
     const code = newCode();
@@ -230,6 +245,19 @@ describe("desfazer e excluir", () => {
     expect((await cardOf(MARKET)).missing + (await rowsOf<XmlFile>(COLLECTIONS.partnerXmlFiles)).length).toBe(ids[1].endsWith(accessKey(sale(2))) ? 3 : 2);
     await expect(removeXmls(officeId, [], ana, clock)).rejects.toThrow("de 1 a 200");
   });
+
+  it("excluir uma nota do Sistema Nacional volta a cobrar o número na numeração dela, sem mexer na da prefeitura", async () => {
+    const national = (number: number) => nationalServiceXml({ issuer: CLINIC, recipient: MARKET, number, on: "2026-11-06", total: 200 });
+    const city = cityServicesXml([101, 102, 104].map((number) => ({ issuer: CLINIC, recipient: MARKET, number, on: "2026-11-05", total: 300 })));
+    await importAll([city, ...[1, 2, 3].map(national)]);
+    expect((await cardOf(CLINIC)).missing).toBe(1);
+    const [second] = (await notesOf()).filter((n) => n.number === 2);
+    expect(await removeXmls(officeId, [second.id], ana, clock)).toBe(1);
+    expect((await cardOf(CLINIC)).missing).toBe(2);
+    const book = memory(MARKET, CLINIC);
+    book.import([city, national(1), national(3)], "x", "2026-12-01T10:00:00.000Z");
+    await expectSame(book);
+  });
 });
 
 describe("clientes", () => {
@@ -249,6 +277,18 @@ describe("clientes", () => {
     expect(await relinkXmls(officeId, [BRANCH.doc], clock)).toEqual({ done: true, notes: 1 });
     expect((await cardOf(BRANCH)).totals).toEqual({ "entrada.nfe.autorizada": { n: 1, v: 10200 } });
     expect((await cardOf(MARKET)).totals).toMatchObject({ "entrada.nfe.autorizada": { n: 1, v: 10100 } });
+  });
+
+  it("a compra que o cliente novo já tinha recusado se liga a ele sem somar", async () => {
+    const purchase = sale(1, { recipient: CARRIER });
+    const sources = [nfeXml(purchase), eventXml({ key: accessKey(purchase), author: CARRIER, on: "2026-11-14", code: "210220" })];
+    await importAll(sources);
+    await addClient(CARRIER);
+    expect(await relinkXmls(officeId, [CARRIER.doc], clock)).toEqual({ done: true, notes: 1 });
+    expect((await cardOf(CARRIER)).totals).toEqual({ "outra.nfe.autorizada": { n: 1, v: 10100 } });
+    const book = memory(MARKET, CLINIC, CARRIER);
+    book.import(sources, "x", "2026-12-01T10:00:00.000Z");
+    await expectSame(book);
   });
 
   it("liga em blocos quando são muitas, e não faz nada em quem não tem notas", async () => {

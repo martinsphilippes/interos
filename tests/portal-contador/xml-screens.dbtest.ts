@@ -411,6 +411,8 @@ describe("notas", () => {
     expect(await found(w, { q: "transp cari", mes: "2026-10" })).toEqual([2]);
     expect(await found(w, { q: "padaria 5" })).toEqual([5]);
     expect(await found(w, { q: "350,00" })).toEqual([40]);
+    expect(await found(w, { q: "202600000000040" })).toEqual([40]);
+    expect(await found(w, { q: "202600000000005" })).toEqual([]);
     expect(await notes(w, { q: "padaria" })).toMatchObject({ total: 6, value: 35000 + 20600 + 10700, capped: false });
     expect(await found(w, { q: "a" })).toEqual([]);
     expect(await found(w, { q: serviceKey({ issuer: GARAGE, number: 40, on: "2026-11-20" }) })).toEqual([40]);
@@ -455,6 +457,10 @@ describe("notas", () => {
     expect(await rowsOf(all)).toHaveLength(1 + 6 + 2);
     const [, own] = await rowsOf(await sheet(`cliente=${w.oficina}&lado=saida`));
     expect(own.slice(0, 3)).toEqual(["Oficina Boa Vista", "11.444.777/0001-61", "Saída"]);
+    const book = new ExcelJS.Workbook();
+    await book.xlsx.load(await (await sheet("")).arrayBuffer());
+    const [header] = [book.worksheets[0].getRow(1).values as string[]];
+    expect(book.worksheets[0].getRow(2).getCell(header.indexOf("Número")).numFmt).toBe("0");
     const none = await sheet("q=nada");
     expect([none.status, await none.text()]).toEqual([400, expect.stringContaining("Nenhuma nota com estes filtros")]);
   });

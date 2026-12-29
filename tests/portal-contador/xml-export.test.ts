@@ -1,10 +1,10 @@
 /** XMLInter: lotes de envio, histórico, mensagens e exportação (src/domain/partners/xml-*.ts). Puro. */
 import { describe, expect, it } from "vitest";
-import { EMPTY_TALLY, xmlNoteId, type XmlMonth } from "../../src/domain/partners/office-xml";
-import { exportCards, exportFiles, exportName, exportRows, sheetColumns, type XmlExportCard } from "../../src/domain/partners/xml-export";
+import { EMPTY_TALLY, sideSum, xmlMonthId, xmlNoteId, type XmlMonth, type XmlSide } from "../../src/domain/partners/office-xml";
+import { exportCards, exportFiles, exportName, exportRows, sheetColumns, type XmlExportCard, type XmlRow } from "../../src/domain/partners/xml-export";
 import { XML_BATCH_FILES, importKind, packXmls, unpackXmls, withBlock, type XmlImport } from "../../src/domain/partners/xml-import";
 import { askMissingText, askMonthText, pendingLabel, type PendingNote } from "../../src/domain/partners/xml-texts";
-import { accessKey, cityServicesXml, eventXml, nfeXml, voidXml, type SampleNote } from "../../scripts/seed/fiscal-samples";
+import { accessKey, cityServicesXml, cteXml, eventXml, nationalServiceXml, nfeXml, voidXml, type SampleNote } from "../../scripts/seed/fiscal-samples";
 import { MemoryXmlBook } from "../../scripts/seed/xml-book";
 
 const OFFICE = "office_x";
@@ -143,6 +143,11 @@ describe("exportar", () => {
     return b;
   };
   const key = (n: number) => accessKey(sale(n));
+  /** A planilha como a pessoa a lê: pelo nome da coluna. */
+  const cells = (rows: XmlRow[]): Record<string, string | number | undefined>[] => {
+    const columns = sheetColumns(rows);
+    return rows.map((row) => Object.fromEntries(columns.map((c) => [c.header, c.value(row)])));
+  };
 
   it("separa por cliente, mês, lado e tipo, e põe à parte o que não vale", () => {
     const rows = exportRows([...filled().notes.values()], { cards: cards([MARKET], [CLINIC]), at: at(1) }, CLIENTS);
@@ -161,6 +166,15 @@ describe("exportar", () => {
       `${market}/Saídas/NF-e/Sem autorização/${key(3)}-nfe.xml`,
       `${market}/Inutilizações/inut-11222333000181-55-1-26-4-8.xml`,
     ]);
+  });
+
+  it("o frete substituído também fica à parte", () => {
+    const freight = (number: number, replaces?: string) => cteXml({ issuer: CLINIC, number, on: "2026-11-03", total: 850, sender: CLINIC, receiver: MARKET, replaces });
+    const old = accessKey({ issuer: CLINIC, number: 1, on: "2026-11-03", model: 57 });
+    const b = world();
+    b.import([freight(1), freight(2, old)], "a", at(1));
+    const paths = exportFiles(exportRows([...b.notes.values()], { cards: cards([MARKET]), at: at(1) }, CLIENTS), "pastas").map((f) => f.path.split("/").slice(2).join("/"));
+    expect(paths).toEqual([`Entradas/CT-e/Substituídas/${old}-cte.xml`, `Entradas/CT-e/${accessKey({ issuer: CLINIC, number: 2, on: "2026-11-03", model: 57 })}-cte.xml`]);
   });
 
   it("numa pasta só, cada nota sai uma vez", () => {
@@ -206,10 +220,10 @@ describe("exportar", () => {
 
   it("monta a planilha, sem as colunas que ficariam vazias", () => {
     const b = world();
-    b.import([nfeXml(sale(1, { taxes: { vICMS: 222.22 } })), eventXml({ key: key(1), author: MARKET, on: "2026-11-13" })], "a", at(1));
+    b.import([nfeXml(sale(1, { taxes: { vICMS: 222.22 }, discount: 10 }))], "a", at(1));
     const rows = exportRows([...b.notes.values()], { cards: cards([MARKET]), at: at(1) }, CLIENTS);
     const columns = sheetColumns(rows);
-    expect(Object.fromEntries(columns.map((c) => [c.header, c.value(rows[0])]))).toMatchObject({
+    expect(cells(rows)[0]).toMatchObject({
       Cliente: "Mercado São José Ltda.",
       "CNPJ/CPF do cliente": "11.222.333/0001-81",
       Lado: "Saída",
@@ -217,16 +231,73 @@ describe("exportar", () => {
       Tipo: "NF-e",
       Número: 1,
       Emissão: "2026-11-12",
-      Situação: "Cancelada",
+      Situação: "Autorizada",
       Destinatário: "Clínica Vida",
       Valor: 1234.56,
+      "Desconto já tirado": 10,
       ICMS: 222.22,
-      "Cancelada em": "2026-11-13",
       "Chave de acesso": key(1),
     });
     const headers = columns.map((c) => c.header);
-    expect(headers).not.toContain("IPI");
-    expect(headers).not.toContain("Até o número");
+    for (const empty of ["IPI", "Até o número", "Valor que não conta"]) expect(headers).not.toContain(empty);
+    // Número grande não pode virar 2,026E+14.
+    expect(columns.find((c) => c.header === "Número")!.format).toBe("numero");
     expect(sheetColumns([{ note: b.notes.get(xmlNoteId(OFFICE, key(1)))! }]).map((c) => c.header)).not.toContain("Cliente");
+  });
+
+  it("na planilha, o que não vale fica em outra coluna e sem os impostos", () => {
+    const b = world();
+    const other = sale(3, { taxes: { vICMS: 9 }, discount: 5 });
+    b.import(
+      [nfeXml(sale(1, { taxes: { vICMS: 222.22 }, discount: 10 })), eventXml({ key: key(1), author: MARKET, on: "2026-11-13" }), nfeXml(other), eventXml({ key: key(3), author: CLINIC, on: "2026-11-14", code: "210240" }), voidXml({ issuer: MARKET, from: 4, to: 8, on: "2026-11-20" }), eventXml({ key: key(9), author: MARKET, on: "2026-11-14", code: "110110" })],
+      "a",
+      at(1),
+    );
+    const of = (party: { doc: string }) => cells(exportRows([...b.notes.values()], { cards: cards([party]), at: at(1) }, CLIENTS)).map((r) => [r["Número"], r["Situação"], r.Lado, r.Valor, r["Valor que não conta"], r.ICMS, r["Desconto já tirado"], r["Cancelada em"], r["Até o número"]]);
+    expect(of(MARKET)).toEqual([
+      [9, "Falta o XML", "Saída", undefined, undefined, undefined, undefined, undefined, undefined],
+      [1, "Cancelada", "Saída", undefined, 1234.56, undefined, undefined, "2026-11-13", undefined],
+      [3, "Autorizada", "Saída", 1234.56, undefined, 9, 5, undefined, undefined],
+      [4, "Inutilizada", "Saída", undefined, undefined, undefined, undefined, undefined, 8],
+    ]);
+    // Para quem recusou a compra, ela não é entrada.
+    expect(of(CLINIC)).toEqual([
+      [1, "Cancelada", "Entrada", undefined, 1234.56, undefined, undefined, "2026-11-13", undefined],
+      [3, "Autorizada", "Outra", undefined, 1234.56, undefined, undefined, undefined, undefined],
+    ]);
+  });
+
+  it("somar a planilha dá o mesmo que a tela, em cada cliente, mês e lado", () => {
+    let seed = 20261230;
+    const random = (n: number) => (seed = (seed * 48271) % 2147483647) % n;
+    const b = world();
+    const parties = [MARKET, CLINIC, { doc: "19131243000197", name: "Transportes Cariri" }];
+    b.import(
+      Array.from({ length: 400 }, () => {
+        const issuer = parties[random(3)];
+        const recipient = parties.filter((p) => p !== issuer)[random(2)];
+        const note = sale(1 + random(60), { issuer, recipient, total: 1 + random(9000) / 100, discount: random(3), answer: random(8) ? "100" : null, otherDigest: random(9) === 0 });
+        switch (random(7)) {
+          case 0: return eventXml({ key: accessKey(note), author: issuer, on: "2026-11-20" });
+          case 1: return eventXml({ key: accessKey(note), author: recipient, on: `2026-11-2${random(9)}`, code: ["210200", "210210", "210220", "210240"][random(4)] });
+          case 2: return cteXml({ issuer, number: 1 + random(9), on: "2026-11-03", total: 10 + random(50), sender: parties[random(3)], receiver: recipient, replaces: random(2) ? accessKey({ issuer, number: 1 + random(9), on: "2026-11-03", model: 57 }) : undefined });
+          case 3: return nationalServiceXml({ issuer, recipient, number: 1 + random(40), on: "2026-11-06", total: 100 + random(50), discount: random(9) });
+          default: return nfeXml(note);
+        }
+      }),
+      "a",
+      at(1),
+    );
+    const rows = exportRows([...b.notes.values()], { cards: cards([MARKET], [CLINIC]), at: at(1) }, CLIENTS);
+    const sums = new Map<string, number>();
+    for (const row of cells(rows)) sums.set(`${row.Cliente}|${row.Lado}`, (sums.get(`${row.Cliente}|${row.Lado}`) ?? 0) + Math.round(Number(row.Valor ?? 0) * 100));
+    for (const [client, name] of [[MARKET, "Mercado São José Ltda."], [CLINIC, "Clínica Vida/Matriz"]] as const) {
+      const card = b.months.get(xmlMonthId(idOf(client), "2026-11"));
+      for (const [side, label] of [["saida", "Saída"], ["entrada", "Entrada"]] as [XmlSide, string][]) {
+        expect([name, side, sums.get(`${name}|${label}`)]).toEqual([name, side, sideSum(card, side).v]);
+        expect(sideSum(card, side).n).toBeGreaterThan(10);
+      }
+    }
+    expect(cells(rows).some((r) => r["Valor que não conta"])).toBe(true);
   });
 });

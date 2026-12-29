@@ -7,7 +7,7 @@
  */
 import { SaxesParser } from "saxes";
 import { isDayKey } from "./bank-calendar";
-import { MODEL_KINDS, keyInfo, serieOf, serviceNoteId, type XmlKind, type XmlPurpose, type XmlTax } from "./fiscal-keys";
+import { MODEL_KINDS, keyInfo, serieOf, serviceNoteId, serviceNumberOf, type XmlKind, type XmlPurpose, type XmlTax } from "./fiscal-keys";
 import { clip } from "../../lib/text";
 
 export type XmlStatus = "autorizada" | "cancelada" | "denegada" | "sem-autorizacao";
@@ -40,15 +40,19 @@ export interface XmlNoteDoc {
   purpose?: XmlPurpose;
   nature?: string;
   cfops: string[];
-  /** Centavos. */
+  /** Centavos, já sem o desconto dado na nota. */
   total: number;
+  /** Centavos. */
+  discount?: number;
   taxes: Partial<Record<XmlTax, number>>;
   status: XmlStatus;
   protocol?: string;
   /** A autorização é de outra versão desta nota: o XML foi gerado de novo depois. */
   mismatch?: true;
-  /** Nota de serviço que esta substitui. */
+  /** Chave da nota que esta substitui. */
   replaces?: string;
+  /** O mesmo no formato das prefeituras, que só diz o número: do mesmo prestador, em mês que o XML não informa. */
+  replacesNumber?: number;
   cancelledAt?: string;
 }
 
@@ -153,6 +157,8 @@ interface XmlNode {
 
 const MAX_DEPTH = 60;
 const MAX_ELEMENTS = 500_000;
+const TOO_BIG = "O arquivo é grande demais para ser lido.";
+
 function parseTree(raw: string): { root: XmlNode; source: string } {
   const source = trimmed(raw);
   if (!source) throw new XmlProblem("O arquivo está vazio.");
@@ -170,7 +176,7 @@ function parseTree(raw: string): { root: XmlNode; source: string } {
     start = source.lastIndexOf("<", parser.position - 1);
   });
   parser.on("opentag", (tag) => {
-    if (++depth > MAX_DEPTH || ++elements > MAX_ELEMENTS) throw new XmlProblem("O arquivo é grande demais para ser lido.");
+    if (++depth > MAX_DEPTH || ++elements > MAX_ELEMENTS) throw new XmlProblem(TOO_BIG);
     const name = tag.name.slice(tag.name.indexOf(":") + 1);
     const node: XmlNode = { tag: name.toLowerCase(), name, attrs: tag.attributes, children: [], text: "", parent: current, start, end: 0 };
     current?.children.push(node);
@@ -210,9 +216,20 @@ function find(node: XmlNode | undefined, tag: string): XmlNode | undefined {
   const queue = [...(node?.children ?? [])];
   for (let i = 0; i < queue.length; i++) {
     if (queue[i].tag === wanted) return queue[i];
-    queue.push(...queue[i].children);
+    // Um a um: `push(...filhos)` estoura a pilha num arquivo com centenas de milhares deles.
+    for (const next of queue[i].children) queue.push(next);
   }
   return undefined;
+}
+
+/** Conta feita uma vez por embrulho: num lote, milhares de notas têm o mesmo pai, e refazê-la em cada uma levaria minutos. */
+function once<T>(compute: (node: XmlNode) => T): (node: XmlNode) => T {
+  const known = new WeakMap<XmlNode, { result: T }>();
+  return (node) => {
+    let entry = known.get(node);
+    if (!entry) known.set(node, (entry = { result: compute(node) }));
+    return entry.result;
+  };
 }
 
 /**
@@ -254,16 +271,20 @@ const momentOf = (raw: string | undefined): string | undefined => {
   return day && time ? `${day}T${time[1]}:${time[2]}` : day;
 };
 
-/** Competência das prefeituras: "2026-11-01", "202611", "11/2026" ou uma data inteira. */
+/** Competência das prefeituras: uma data inteira ("2026-11-01", "20261101", "1/11/2026") ou só o mês ("202611", "11/2026", "11-2026"). */
 function monthOfText(raw: string | undefined): string | undefined {
   const day = dayOf(raw);
   if (day) return day.slice(0, 7);
-  const m = /^(20\d{2})-?(0[1-9]|1[0-2])$/.exec(raw ?? "") ?? /^()(0[1-9]|1[0-2])\/(20\d{2})$/.exec(raw ?? "");
-  return m ? `${m[1] || m[3]}-${m[2]}` : undefined;
+  const text = raw ?? "";
+  const yearFirst = /^(20\d{2})-?(0[1-9]|1[0-2])(?:-?(?:0[1-9]|[12]\d|3[01]))?$/.exec(text);
+  if (yearFirst) return `${yearFirst[1]}-${yearFirst[2]}`;
+  const yearLast = /^(?:\d{1,2}[/-])?(0?[1-9]|1[0-2])[/-](20\d{2})(?!\d)/.exec(text);
+  return yearLast ? `${yearLast[2]}-${yearLast[1].padStart(2, "0")}` : undefined;
 }
 
-/** Numa linha só e sem o que o banco recusa. */
-const clean = (raw: string | undefined, max = 300): string => clip((raw ?? "").replace(/\s+/g, " ").trim(), max);
+/** Numa linha só e sem o que o banco recusa ou a tela não mostra. */
+const clean = (raw: string | undefined, max = 300): string => clip((raw ?? "").replace(/[\s\p{Cc}]+/gu, " ").trim(), max);
+const protocolOf = (answer: XmlNode | undefined): string | undefined => clean(value(answer, "nProt"), 40) || undefined;
 
 const cleanDoc = (raw: string | undefined): string | undefined => {
   const doc = (raw ?? "").toUpperCase().replace(/[^0-9A-Z]/g, "");
@@ -278,8 +299,18 @@ const party = (node: XmlNode | undefined): XmlParty | undefined => {
   return doc || name ? { ...(doc ? { doc } : {}), ...(name ? { name } : {}) } : undefined;
 };
 
-const taxesOf = (raw: Partial<Record<XmlTax, string | undefined>>): Partial<Record<XmlTax, number>> =>
-  Object.fromEntries(Object.entries(raw).flatMap(([k, v]) => (centsOf(v) ? [[k, centsOf(v)]] : [])));
+/** Só os impostos com valor. O que vem em mais de um campo já chega somado, em centavos. */
+const taxesOf = (raw: Partial<Record<XmlTax, string | number | undefined>>): Partial<Record<XmlTax, number>> =>
+  Object.fromEntries(
+    Object.entries(raw).flatMap(([k, v]) => {
+      const cents = typeof v === "number" ? v : centsOf(v);
+      return cents ? [[k, cents]] : [];
+    }),
+  );
+const sumOf = (...raw: (string | undefined)[]): number => raw.reduce((sum, v) => sum + (centsOf(v) ?? 0), 0);
+
+/** O texto do arquivo escolhe a linha da tabela: "constructor" e parecidos não podem achar nada. */
+const lookup = <T>(table: Record<string, T>, key: string | undefined): T | undefined => (key !== undefined && Object.hasOwn(table, key) ? table[key] : undefined);
 
 const wholeNumber = (raw: string | undefined): number => {
   const n = Number((raw ?? "").replace(/\D/g, "").slice(-15));
@@ -300,27 +331,37 @@ function othersOf(parties: readonly (XmlParty | undefined)[], main: readonly (Xm
 // Notas da Sefaz: NF-e, NFC-e, CT-e e contas de consumo
 // ---------------------------------------------------------------------------
 
-interface DfeFormat {
-  inf: string;
-  protocol: string;
-  key: string;
-  number: string;
-}
-
-const cte: DfeFormat = { inf: "infCte", protocol: "protCTe", key: "chCTe", number: "nCT" };
-const DFE_FORMATS = new Map<string, DfeFormat>([
-  ...["NFe", "NF3e", "NFCom", "NFAg", "NFGas"].map((name): [string, DfeFormat] => [name.toLowerCase(), { inf: `inf${name}`, protocol: `prot${name}`, key: `ch${name}`, number: "nNF" }]),
-  ["cte", cte],
-  ["cteos", cte],
-  ["ctesimp", cte],
+/** Onde fica o conteúdo de cada nota da Sefaz. */
+const DFE_FORMATS = new Map<string, string>([
+  ...["NFe", "NF3e", "NFCom", "NFAg", "NFGas"].map((name): [string, string] => [name.toLowerCase(), `inf${name}`]),
+  ["cte", "infCte"],
+  ["cteos", "infCte"],
+  ["ctesimp", "infCte"],
 ]);
+/** Respostas da Sefaz guardadas ao lado das notas (`protNFe` e parecidas), pela chave de cada uma. */
+const answersIn = once((wrapper) => {
+  const answers = new Map<string, XmlNode>();
+  for (const node of wrapper.children) {
+    const answer = /^prot(nfe|cte|nf3e|nfcom|nfag|nfgas)$/.test(node.tag) ? child(node, "infProt") : undefined;
+    const key = answer?.children.find((c) => /^ch(nfe|cte|nf3e|nfcom|nfag|nfgas)$/.test(c.tag))?.text.trim();
+    if (answer && key && !answers.has(key)) answers.set(key, answer);
+  }
+  return answers;
+});
 
 const AUTHORIZED = new Set(["100", "150"]);
 const CANCELLED = new Set(["101", "151", "155"]);
 const DENIED = new Set(["110", "205", "301", "302", "303"]);
 
-const PURPOSES: Record<string, XmlPurpose> = { "2": "complementar", "3": "ajuste", "4": "devolucao", "5": "credito", "6": "debito" };
-const CTE_PURPOSES: Record<string, XmlPurpose> = { "1": "complementar", "3": "substituicao", "6": "substituicao" };
+/** Finalidade: cada documento tem o seu campo e os seus números. */
+const PURPOSES: Partial<Record<XmlKind, { field: string; codes: Record<string, XmlPurpose> }>> = {
+  nfe: { field: "finNFe", codes: { "2": "complementar", "3": "ajuste", "4": "devolucao", "5": "credito", "6": "debito" } },
+  cte: { field: "tpCTe", codes: { "1": "complementar", "3": "substituicao", "6": "substituicao" } },
+  nf3e: { field: "finNF3e", codes: { "2": "substituicao" } },
+  nfcom: { field: "finNFCom", codes: { "3": "substituicao", "4": "ajuste" } },
+  nfag: { field: "finNFAg", codes: { "3": "substituicao" } },
+  nfgas: { field: "finNFGas", codes: { "3": "substituicao" } },
+};
 
 /** "A Sefaz recusou esta nota: Duplicidade de NF-e." */
 function rejected(what: string, answer: XmlNode | undefined): string {
@@ -339,8 +380,8 @@ function freightPayer(inf: XmlNode): XmlParty | undefined {
 
 /** Nota da Sefaz e, ao lado dela, a autorização (`protNFe`). */
 function readDfe(node: XmlNode): XmlDoc | XmlRefusal | null {
-  const format = DFE_FORMATS.get(node.tag);
-  const inf = format && child(node, format.inf);
+  const content = DFE_FORMATS.get(node.tag);
+  const inf = content && child(node, content);
   if (!inf) return null;
   const ide = child(inf, "ide");
   if (value(ide, "tpAmb") === "2") return { reason: "É uma nota de teste (homologação), sem valor fiscal." };
@@ -349,8 +390,7 @@ function readDfe(node: XmlNode): XmlDoc | XmlRefusal | null {
   const issuedOn = dayOf(value(ide, "dhEmi") ?? value(ide, "dEmi"));
   if (!issuedOn) return { reason: "A nota está sem a data de emissão." };
 
-  const protocolTag = format.protocol.toLowerCase();
-  const answer = at(node.parent?.children.find((c) => c.tag === protocolTag && value(c, "infProt", format.key) === info.key), "infProt");
+  const answer = node.parent && answersIn(node.parent).get(info.key);
   const code = value(answer, "cStat") ?? "";
   if (answer && !AUTHORIZED.has(code) && !CANCELLED.has(code) && !DENIED.has(code)) return { reason: rejected("esta nota", answer) };
   const digest = value(node, "Signature", "SignedInfo", "Reference", "DigestValue");
@@ -362,40 +402,55 @@ function readDfe(node: XmlNode): XmlDoc | XmlRefusal | null {
   const recipient = isFreight ? freightPayer(inf) : dest;
   const total = child(inf, "total");
   const icms = child(total, "ICMSTot");
+  const services = child(total, "ISSQNtot");
   const withheld = child(total, "retTrib") ?? child(total, "vRetTribTot");
   const reform = child(total, "IBSCBSTot") ?? find(child(inf, "imp"), "gIBSCBS");
   const freightTax = at(inf, "imp", "ICMS");
   const freightFederal = at(inf, "imp", "infTribFed");
+  const freightShare = at(inf, "imp", "ICMSUFFim");
   const cfops = isFreight ? [value(ide, "CFOP")] : inf.children.filter((c) => c.tag === "det").map((det) => value(find(det, "prod"), "CFOP"));
-  const purpose = isFreight ? CTE_PURPOSES[value(ide, "tpCTe") ?? ""] : info.kind === "nfe" || info.kind === "nfce" ? PURPOSES[value(ide, "finNFe") ?? ""] : undefined;
+  const purposes = PURPOSES[info.kind === "nfce" ? "nfe" : info.kind];
+  const purpose = purposes && lookup(purposes.codes, value(ide, purposes.field));
+  // O frete e as contas de consumo dizem a chave do documento que substituem; a NF-e não tem substituição.
+  const replaced = isFreight ? child(at(inf, "infCTeNorm", "infCteSub") ?? child(inf, "infCteSub"), "chCte") : at(inf, "gSub", `ch${node.tag}`);
+  const replaces = keyInfo(replaced?.text ?? "");
   const amount = isFreight ? (value(inf, "vPrest", "vTPrest") ?? value(total, "vTPrest")) : (value(icms, "vNF") ?? value(total, "vNF"));
-  const protocol = value(answer, "nProt");
+  const discount = centsOf(value(icms, "vDesc") ?? value(total, "vDesc"));
+  const protocol = protocolOf(answer);
+  // Na nota de mercadoria com serviço, os dois totais somam itens diferentes.
+  const both = (tag: string) => sumOf(value(icms, tag), value(services, tag)) || (value(total, tag) ?? value(freightFederal, tag));
   return {
     type: "nota",
     kind: info.kind,
     id: info.id,
     key: info.key,
-    model: value(ide, "mod") ?? info.model,
-    serie: serieOf(value(ide, "serie") ?? info.serie),
-    number: wholeNumber(value(ide, format.number)) || info.number,
+    // Da chave, que já foi conferida: o que o arquivo escreve à parte entra em identificador e pode ser qualquer coisa.
+    model: info.model,
+    serie: info.serie,
+    number: info.number,
     issuedOn,
     month: issuedOn.slice(0, 7),
     issuer: { doc: issuer?.doc ?? info.issuer, ...(issuer?.name ? { name: issuer.name } : {}) },
     ...(recipient ? { recipient } : {}),
     others: isFreight ? othersOf(["rem", "dest", "exped", "receb"].map((tag) => party(child(inf, tag))), [issuer, recipient]) : [],
-    ...(value(ide, "tpNF") === "0" ? { entry: true as const } : {}),
+    ...(value(ide, "tpNF") === "0" || value(ide, "indNotaEntrada") === "1" ? { entry: true as const } : {}),
     ...(purpose ? { purpose } : {}),
     ...(value(ide, "natOp") ? { nature: clean(value(ide, "natOp"), 80) } : {}),
     cfops: [...new Set(cfops.flatMap((c) => (c && /^\d{4}$/.test(c) ? [c] : [])))].slice(0, 20),
     total: centsOf(amount) ?? 0,
+    ...(discount && discount > 0 ? { discount } : {}),
     taxes: taxesOf({
       icms: value(icms, "vICMS") ?? value(find(freightTax, "vICMS") ?? find(freightTax, "vICMSOutraUF")),
       st: value(icms, "vST"),
+      difal: value(icms, "vICMSUFDest") ?? value(freightShare, "vICMSUFFim"),
+      fcp: sumOf(value(icms, "vFCP"), value(icms, "vFCPUFDest"), value(icms, "vFCPST"), value(freightShare, "vFCPUFFim")),
+      mono: sumOf(value(icms, "vICMSMono"), value(icms, "vICMSMonoReten")),
       ipi: value(icms, "vIPI"),
-      pis: value(icms, "vPIS") ?? value(total, "vPIS") ?? value(freightFederal, "vPIS"),
-      cofins: value(icms, "vCOFINS") ?? value(total, "vCOFINS") ?? value(freightFederal, "vCOFINS"),
-      iss: value(total, "ISSQNtot", "vISS"),
-      issRet: value(total, "ISSQNtot", "vISSRet"),
+      ii: value(icms, "vII"),
+      pis: both("vPIS"),
+      cofins: both("vCOFINS"),
+      iss: value(services, "vISS"),
+      issRet: value(services, "vISSRet"),
       ibs: value(reform, "gIBS", "vIBS") ?? value(reform, "vIBS"),
       cbs: value(reform, "gCBS", "vCBS"),
       is: value(total, "ISTot", "vIS"),
@@ -406,6 +461,7 @@ function readDfe(node: XmlNode): XmlDoc | XmlRefusal | null {
       cofinsRet: value(withheld, "vRetCOFINS"),
     }),
     status: CANCELLED.has(code) ? "cancelada" : DENIED.has(code) ? "denegada" : answer ? "autorizada" : "sem-autorizacao",
+    ...(replaces && replaces.key !== info.key ? { replaces: replaces.key } : {}),
     ...(protocol ? { protocol } : {}),
     ...(digest && authorizedDigest && digest !== authorizedDigest ? { mismatch: true as const } : {}),
   };
@@ -446,7 +502,7 @@ function readEvent(node: XmlNode): XmlDoc | XmlRefusal | null {
   // A correção do CT-e vem campo a campo; a da NF-e, num texto só.
   const fixes = find(detail, "infCorrecao")?.parent?.children.flatMap((c) => (value(c, "valorAlterado") ? [`${value(c, "campoAlterado")}: ${value(c, "valorAlterado")}`] : []));
   const text = value(find(detail, "xJust")) ?? value(find(detail, "xCorrecao")) ?? fixes?.join("; ");
-  const protocol = value(answer, "nProt");
+  const protocol = protocolOf(answer);
   const author = cleanDoc(value(request, "CNPJ") ?? value(request, "CPF"));
   return {
     type: "evento",
@@ -524,9 +580,9 @@ function readVoid(node: XmlNode): XmlDoc | XmlRefusal | null {
   const from = wholeNumber(field("nNFIni", "nCTIni"));
   const to = wholeNumber(field("nNFFin", "nCTFin"));
   const issuedOn = dayOf(value(answer, "dhRecbto"));
-  if (!issuer || !MODEL_KINDS[model] || !from || to < from || !issuedOn) return { reason: "A inutilização está incompleta." };
+  if (!issuer || !lookup(MODEL_KINDS, model) || !from || to < from || !issuedOn) return { reason: "A inutilização está incompleta." };
   const serie = serieOf(field("serie"));
-  const protocol = value(answer, "nProt");
+  const protocol = protocolOf(answer);
   const text = value(request, "xJust");
   return {
     type: "inutilizacao",
@@ -550,14 +606,17 @@ function readVoid(node: XmlNode): XmlDoc | XmlRefusal | null {
 
 type ServiceNote = Omit<XmlNoteDoc, "type" | "kind" | "id" | "cfops" | "others" | "status"> & { others?: XmlParty[]; cancelled?: boolean };
 
-/** A identidade vem da chave nacional, quando há: é só por ela que o cancelamento encontra a nota. */
+/**
+ * A identidade vem da chave nacional, quando há: é só por ela que o cancelamento encontra a nota. Com chave, o prestador pode
+ * não ter documento: é o de fora do país, na nota que o próprio tomador emitiu.
+ */
 function serviceNote({ cancelled, others, ...note }: ServiceNote, id?: string): XmlDoc | XmlRefusal {
-  if (!note.issuer.doc) return { reason: "A nota de serviço não diz o CNPJ do prestador." };
+  if (!id && !note.issuer.doc) return { reason: "A nota de serviço não diz o CNPJ do prestador." };
   if (!note.number) return { reason: "A nota de serviço está sem número." };
   return {
     type: "nota",
     kind: "nfse",
-    id: id ?? serviceNoteId(note.issuer.doc, note.number, `${note.issuedOn.slice(2, 4)}${note.issuedOn.slice(5, 7)}`),
+    id: id ?? serviceNoteId(note.issuer.doc!, note.number, `${note.issuedOn.slice(2, 4)}${note.issuedOn.slice(5, 7)}`),
     ...note,
     others: othersOf(others ?? [], [note.issuer, note.recipient]),
     cfops: [],
@@ -565,9 +624,39 @@ function serviceNote({ cancelled, others, ...note }: ServiceNote, id?: string): 
   };
 }
 
-/** `tpRetPisCofins` do padrão nacional: quais dos dois ficaram retidos em cada código. */
-const PIS_WITHHELD = new Set(["1", "3", "4", "5", "9"]);
-const COFINS_WITHHELD = new Set(["1", "3", "4", "6", "7"]);
+/** Valor do serviço sem o desconto incondicionado: é o que entra na receita, como na NF-e, cujo total já vem sem ele. */
+function netOf(gross: string | undefined, discount: string | undefined): { total: number; discount?: number } {
+  const [total, off] = [centsOf(gross) ?? 0, centsOf(discount) ?? 0];
+  return off > 0 && off <= total ? { total: total - off, discount: off } : { total };
+}
+
+/**
+ * O que foi retido em cada código de `tpRetPisCofins`, o mesmo no padrão nacional e em São Paulo. Os códigos 1 (retidos) e 2
+ * (não retidos) são os antigos, de quando o campo só falava de PIS e COFINS.
+ */
+const WITHHELD: Record<string, readonly ("pis" | "cofins" | "csll")[]> = {
+  "3": ["pis", "cofins", "csll"],
+  "4": ["pis", "cofins"],
+  "5": ["pis"],
+  "6": ["cofins"],
+  "7": ["cofins", "csll"],
+  "8": ["csll"],
+  "9": ["pis", "csll"],
+};
+const WITHHELD_TAX = { pis: "pisRet", cofins: "cofinsRet", csll: "csll" } as const;
+
+/**
+ * PIS, COFINS e CSLL no padrão nacional. `vPis` e `vCofins` são os do próprio prestador, com ou sem retenção; o que o tomador
+ * reteve vem num valor só, em `vRetCSLL`, e o código diz de quais impostos ele é (NT 007). No código antigo 1, os campos
+ * traziam o valor retido.
+ */
+function nationalContributions(federal: XmlNode | undefined): Partial<Record<XmlTax, string | undefined>> {
+  const own = child(federal, "piscofins");
+  const [pis, cofins, retained, code] = [value(own, "vPis"), value(own, "vCofins"), value(federal, "vRetCSLL"), value(own, "tpRetPisCofins")];
+  if (code === "1") return { pisRet: pis, cofinsRet: cofins, csll: retained };
+  const taxes = lookup(WITHHELD, code) ?? ["csll"];
+  return { pis, cofins, [taxes.length === 1 ? WITHHELD_TAX[taxes[0]] : "pccRet"]: retained };
+}
 
 const NO_SERVICE_DATE = { reason: "A nota de serviço está sem a data de emissão." };
 
@@ -583,7 +672,9 @@ function readNationalNote(node: XmlNode): XmlDoc | XmlRefusal | null {
   if (!issuedOn) return NO_SERVICE_DATE;
   const emitter = party(child(inf, "emit"));
   const provider = party(child(dps, "prest"));
-  const doc = provider?.doc ?? info.issuer;
+  // Emitida pelo tomador, a chave traz o CNPJ dele: sem o do prestador (de fora do país), a compra viraria venda de quem comprou.
+  const byProvider = (value(dps, "tpEmit") ?? "1") === "1";
+  const doc = provider?.doc ?? (byProvider ? info.issuer : undefined);
   const name = provider?.name ?? (emitter?.doc === doc ? emitter?.name : undefined);
   const recipient = party(child(dps, "toma"));
   const service = child(dps, "valores");
@@ -592,31 +683,27 @@ function readNationalNote(node: XmlNode): XmlDoc | XmlRefusal | null {
   const reform = at(inf, "IBSCBS", "totCIBS");
   const iss = value(inf, "valores", "vISSQN");
   const withheld = ["2", "3"].includes(value(city, "tpRetISSQN") ?? "");
-  const pisCofins = child(federal, "piscofins");
-  const withholding = value(pisCofins, "tpRetPisCofins") ?? "";
   const replaces = keyInfo(value(dps, "subst", "chSubstda") ?? "");
   const note: ServiceNote = {
     key: info.key,
-    number: wholeNumber(value(inf, "nNFSe")) || info.number,
+    number: serviceNumberOf(value(inf, "nNFSe")) || info.number,
     issuedOn,
     month: monthOfText(value(dps, "dCompet")) ?? issuedOn.slice(0, 7),
-    issuer: { doc, ...(name ? { name } : {}) },
+    issuer: { ...(doc ? { doc } : {}), ...(name ? { name } : {}) },
     ...(recipient ? { recipient } : {}),
     others: [party(child(dps, "interm"))].flatMap((p) => (p ? [p] : [])),
     nature: clean(value(dps, "serv", "cServ", "xDescServ"), 200) || undefined,
-    total: centsOf(value(service, "vServPrest", "vServ")) ?? 0,
+    ...netOf(value(service, "vServPrest", "vServ"), value(service, "vDescCondIncond", "vDescIncond")),
     taxes: taxesOf({
       iss: withheld ? undefined : iss,
       issRet: withheld ? iss : undefined,
       inss: value(federal, "vRetCP"),
       irrf: value(federal, "vRetIRRF"),
-      csll: value(federal, "vRetCSLL"),
-      [PIS_WITHHELD.has(withholding) ? "pisRet" : "pis"]: value(pisCofins, "vPis"),
-      [COFINS_WITHHELD.has(withholding) ? "cofinsRet" : "cofins"]: value(pisCofins, "vCofins"),
+      ...nationalContributions(federal),
       ibs: value(reform, "gIBS", "vIBSTot"),
       cbs: value(reform, "gCBS", "vCBS"),
     }),
-    ...(replaces ? { replaces: replaces.key } : {}),
+    ...(replaces && replaces.key !== info.key ? { replaces: replaces.key } : {}),
   };
   return serviceNote(note, info.id);
 }
@@ -633,6 +720,8 @@ const cityParty = (node: XmlNode | undefined): XmlParty | undefined => {
 /** "1" = sim no padrão ABRASF ("2" = não); São Paulo escreve "true". */
 const isYes = (raw: string | undefined): boolean => raw === "1" || raw?.toLowerCase() === "true" || raw?.toLowerCase() === "sim";
 
+const serviceNotesIn = once((wrapper) => wrapper.children.filter((c) => c.tag === "nfse").length);
+
 /** Padrão ABRASF, usado por milhares de prefeituras em versões diferentes: a nota é o `InfNfse`, onde ele estiver. */
 function readCityNote(node: XmlNode): XmlDoc | XmlRefusal | null {
   const inf = child(node.tag === "nfse" ? node : child(node, "Nfse"), "InfNfse");
@@ -647,22 +736,27 @@ function readCityNote(node: XmlNode): XmlDoc | XmlRefusal | null {
   const provider = cityParty(child(inf, "PrestadorServico"));
   const doc = provider?.doc ?? cityDoc(child(declaration, "Prestador"));
   const recipient = cityParty(child(inf, "TomadorServico") ?? child(declaration, "TomadorServico") ?? child(declaration, "Tomador"));
+  const middleman = cityParty(child(inf, "IntermediarioServico") ?? child(declaration, "IntermediarioServico") ?? child(declaration, "Intermediario"));
   const iss = amount("ValorIss") ?? value(summary, "ValorIss");
   const withheld = isYes(amount("IssRetido") ?? value(service, "IssRetido"));
   // O cancelamento fica ao lado da nota, no embrulho dela; a tag vazia, que alguns sistemas mandam sempre, não vale.
-  const alone = node.parent?.children.filter((c) => c.tag === "nfse").length === 1;
+  const alone = node.parent && serviceNotesIn(node.parent) === 1;
   const wrapper = node.tag !== "nfse" ? node : alone ? node.parent : undefined;
   const cancellation = child(wrapper, "NfseCancelamento");
-  const replaced = child(wrapper, "NfseSubstituicao");
-  const cancelledAt = momentOf(value(find(cancellation, "DataHora") ?? find(cancellation, "DataHoraCancelamento")));
+  const refused = /^(false|0|nao|não)$/i.test(value(find(cancellation, "Sucesso")) ?? "");
+  const replacement = child(wrapper, "NfseSubstituicao");
+  const cancelledAt = refused ? undefined : momentOf(value(find(cancellation, "DataHora") ?? find(cancellation, "DataHoraCancelamento")));
+  const number = serviceNumberOf(value(inf, "Numero"));
+  const replacesNumber = serviceNumberOf(value(inf, "NfseSubstituida"));
   return serviceNote({
-    number: wholeNumber(value(inf, "Numero")),
+    number,
     issuedOn,
     month: monthOfText(value(inf, "Competencia") ?? value(declaration, "Competencia")) ?? issuedOn.slice(0, 7),
     issuer: { ...(doc ? { doc } : {}), ...(provider?.name ? { name: provider.name } : {}) },
     ...(recipient ? { recipient } : {}),
+    ...(middleman ? { others: [middleman] } : {}),
     nature: clean(value(service, "Discriminacao"), 200) || undefined,
-    total: centsOf(amount("ValorServicos")) ?? 0,
+    ...netOf(amount("ValorServicos"), amount("DescontoIncondicionado")),
     taxes: taxesOf({
       iss: withheld ? undefined : iss,
       issRet: withheld ? (centsOf(amount("ValorIssRetido")) ? amount("ValorIssRetido") : iss) : undefined,
@@ -672,7 +766,8 @@ function readCityNote(node: XmlNode): XmlDoc | XmlRefusal | null {
       pisRet: amount("ValorPis"),
       cofinsRet: amount("ValorCofins"),
     }),
-    cancelled: Boolean(cancellation?.children.length || replaced?.children.length),
+    cancelled: Boolean((cancellation?.children.length && !refused) || replacement?.children.length),
+    ...(replacesNumber && replacesNumber !== number ? { replacesNumber } : {}),
     ...(cancelledAt ? { cancelledAt } : {}),
   });
 }
@@ -683,31 +778,39 @@ function readSaoPauloNote(node: XmlNode): XmlDoc | XmlRefusal | null {
   if (!id) return null;
   const issuedOn = dayOf(value(node, "DataEmissaoNFe"));
   if (!issuedOn) return NO_SERVICE_DATE;
-  const who = (doc: string, name: string): XmlParty | undefined => {
+  const who = (doc: string, name?: string): XmlParty | undefined => {
     const d = cleanDoc(value(node, doc, "CNPJ") ?? value(node, doc, "CPF"));
-    const n = cleanName(value(node, name));
+    const n = name && cleanName(value(node, name));
     return d || n ? { ...(d ? { doc: d } : {}), ...(n ? { name: n } : {}) } : undefined;
   };
   const recipient = who("CPFCNPJTomador", "RazaoSocialTomador");
+  const middleman = who("CPFCNPJIntermediario");
   const withheld = isYes(value(node, "ISSRetido"));
+  // Aqui cada imposto tem o seu valor; sem o código (leiaute antigo), são retenções.
+  const code = value(node, "RetencaoPisCofins");
+  const retained = code === "0" ? [] : (lookup(WITHHELD, code) ?? WITHHELD["3"]);
+  const reform = child(node, "RetornoComplementarIBSCBS");
   const national = keyInfo(value(id, "ChaveNotaNacional") ?? "");
   const cancelledAt = momentOf(value(node, "DataCancelamento"));
   const note: ServiceNote = {
     ...(national ? { key: national.key } : {}),
-    number: wholeNumber(value(id, "NumeroNFe")),
+    number: serviceNumberOf(value(id, "NumeroNFe")),
     issuedOn,
     month: monthOfText(value(node, "DataFatoGeradorNFe")) ?? issuedOn.slice(0, 7),
     issuer: who("CPFCNPJPrestador", "RazaoSocialPrestador") ?? {},
     ...(recipient ? { recipient } : {}),
+    ...(middleman ? { others: [middleman] } : {}),
     nature: clean(value(node, "Discriminacao"), 200) || undefined,
     total: centsOf(value(node, "ValorServicos")) ?? 0,
     taxes: taxesOf({
       [withheld ? "issRet" : "iss"]: value(node, "ValorISS"),
       inss: value(node, "ValorINSS"),
       irrf: value(node, "ValorIR"),
-      csll: value(node, "ValorCSLL"),
-      pisRet: value(node, "ValorPIS"),
-      cofinsRet: value(node, "ValorCOFINS"),
+      csll: retained.includes("csll") ? value(node, "ValorCSLL") : undefined,
+      [retained.includes("pis") ? "pisRet" : "pis"]: value(node, "ValorPIS"),
+      [retained.includes("cofins") ? "cofinsRet" : "cofins"]: value(node, "ValorCOFINS"),
+      ibs: value(reform, "ValorIBS"),
+      cbs: value(reform, "ValorCBS"),
     }),
     cancelled: value(node, "StatusNFe") === "C",
     ...(cancelledAt ? { cancelledAt } : {}),
@@ -749,6 +852,10 @@ notRead("NF-e ABI", "venda de imóvel", "NFeABI");
 
 const isDoc = (found: XmlDoc | XmlRefusal): found is XmlDoc => "type" in found;
 
+/** Quantas vezes o tamanho do arquivo os trechos separados podem somar: cada um repete só os `xmlns` de volta. */
+const MAX_COPIES = 4;
+const dfesIn = once((wrapper) => wrapper.children.filter((c) => DFE_FORMATS.has(c.tag)).length);
+
 /**
  * Todos os documentos de um arquivo, na ordem em que aparecem. Um documento ruim não derruba os outros; um arquivo que não
  * é XML, ou que não tem nenhum, vira um motivo só.
@@ -768,11 +875,15 @@ export function readFiscalXml(raw: string): XmlReading {
   visit(root);
   if (!found.length && !refused.length) return { pieces: [], refused: [aside ?? { reason: "Não é um XML de nota fiscal conhecido.", format: root.name.replace(/[^\w.-]/g, "").slice(0, 40) }] };
   if (found.length === 1 && !refused.length) return { pieces: [{ doc: found[0].doc }], refused };
-  // A nota e a autorização dela ficam lado a lado: o trecho é o do pai, se ele não tiver outra nota.
-  const readable = (n: XmlNode) => DFE_FORMATS.has(n.tag);
+  let room = source.length * MAX_COPIES;
   const pieces = found.map(({ node, doc }) => {
-    const wrapper = node.parent && readable(node) && node.parent.children.filter(readable).length === 1 ? node.parent : node;
-    return { doc, source: sourceOf(wrapper, source) };
+    // A nota e a autorização dela ficam lado a lado: o trecho é o do pai, se ele não tiver outra nota.
+    const wrapper = node.parent && DFE_FORMATS.has(node.tag) && dfesIn(node.parent) === 1 ? node.parent : node;
+    const piece = sourceOf(wrapper, source);
+    // Milhares de `xmlns` em volta de milhares de notas fariam um arquivo pequeno virar gigabytes de memória.
+    room -= piece.length;
+    if (room < 0) throw new XmlProblem(TOO_BIG);
+    return { doc, source: piece };
   });
   return { pieces, refused };
 }
@@ -809,16 +920,17 @@ export function readXmlDetails(raw: string): XmlDetails {
   const products: XmlNode[] = [];
   const collect = (node: XmlNode): void => (node.tag === "prod" ? void products.push(node) : node.children.forEach(collect));
   collect(inf);
-  const field = (node: XmlNode, ...tags: string[]) => tags.map((tag) => value(node, tag)).find(Boolean);
+  // Cortado já aqui: o arquivo pode trazer milhões de algarismos num campo destes.
+  const field = (node: XmlNode, max: number, ...tags: string[]) => clean(tags.map((tag) => value(node, tag)).find(Boolean), max) || undefined;
   const items = products.slice(0, MAX_ITEMS).map((product): XmlItem => {
-    const quantity = field(product, "qCom", "qFaturada", "qMed")?.replace(/(\.\d*?)0+$/, "$1").replace(/\.$/, "").replace(".", ",");
+    const quantity = field(product, 30, "qCom", "qFaturada", "qMed")?.replace(/(\.\d*?)0+$/, "$1").replace(/\.$/, "").replace(".", ",");
     return {
-      ...pick({ code: field(product, "cProd"), ncm: field(product, "NCM"), cfop: field(product, "CFOP"), quantity, unit: field(product, "uCom", "uMed") }),
-      name: clean(field(product, "xProd")) || "Sem descrição",
-      total: centsOf(field(product, "vProd", "vItem")) ?? 0,
+      ...pick({ code: field(product, 60, "cProd"), ncm: field(product, 20, "NCM"), cfop: field(product, 10, "CFOP"), quantity, unit: field(product, 20, "uCom", "uMed") }),
+      name: field(product, 300, "xProd") ?? "Sem descrição",
+      total: centsOf(field(product, 30, "vProd", "vItem")) ?? 0,
     };
   });
-  const route = ["Ini", "Fim"].map((end) => [value(find(inf, `xMun${end}`)), value(find(inf, `UF${end}`))].filter(Boolean).join("/")).filter(Boolean);
+  const route = ["Ini", "Fim"].map((end) => [`xMun${end}`, `UF${end}`].flatMap((tag) => clean(value(find(inf, tag)), 60) || []).join("/")).filter(Boolean);
   const texts = [
     { label: "Serviço", text: value(find(inf, "xDescServ")) ?? value(find(root, "Discriminacao")) },
     { label: "Percurso", text: route.join(" → ") },

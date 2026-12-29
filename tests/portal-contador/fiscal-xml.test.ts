@@ -86,6 +86,28 @@ describe("NF-e e NFC-e", () => {
     expect(note(nfeXml(SALE))).not.toHaveProperty("purpose");
   });
 
+  it("lê o desconto e os impostos que nem toda nota tem", () => {
+    const xml = nfeXml({ ...SALE, discount: 100, taxes: { vICMS: 10, vICMSUFDest: 86.43, vFCP: 1, vFCPUFDest: 2, vFCPST: 3, vICMSMono: 4, vICMSMonoReten: 5, vII: 13.92 } });
+    expect(note(xml)).toMatchObject({ total: 123456, discount: 10000, taxes: { icms: 1000, difal: 8643, fcp: 600, mono: 900, ii: 1392 } });
+    expect(note(nfeXml(SALE))).not.toHaveProperty("discount");
+  });
+
+  it("soma o PIS e a COFINS da mercadoria e do serviço na nota que tem os dois", () => {
+    const xml = nfeXml({ ...SALE, taxes: { vICMS: 90, vPIS: 8.25, vCOFINS: 38 }, services: { vISS: 25, vPIS: 8.25, vCOFINS: 38 } });
+    expect(note(xml).taxes).toEqual({ icms: 9000, pis: 1650, cofins: 7600, iss: 2500 });
+  });
+
+  it("tira o modelo, a série e o número da chave, e não do que o arquivo escreve à parte", () => {
+    const strange = nfeXml(SALE).replace("<mod>55</mod><serie>1</serie><nNF>120</nNF>", "<mod>5/5</mod><serie>../9</serie><nNF>7</nNF>").replace("<finNFe>1</finNFe>", "<finNFe>constructor</finNFe>");
+    expect(note(strange)).toMatchObject({ model: "55", serie: "1", number: 120 });
+    expect(note(strange)).not.toHaveProperty("purpose");
+  });
+
+  it("corta o protocolo e tira os caracteres de controle", () => {
+    const xml = nfeXml(SALE).replace("123260000000120", `1\u0085${"9".repeat(5000)}`);
+    expect(note(xml).protocol).toBe(`1 ${"9".repeat(38)}`);
+  });
+
   it("diz a situação pela resposta da Sefaz", () => {
     const status = (answer: string | null) => note(nfeXml({ ...SALE, answer })).status;
     expect(status("100")).toBe("autorizada");
@@ -144,6 +166,13 @@ describe("CT-e", () => {
     expect(note(cteXml({ ...FREIGHT, payer: FARMER }))).toMatchObject({ recipient: FARMER, others: [MARKET, CLINIC] });
   });
 
+  it("lê o DIFAL do frete e a chave do que ele substitui", () => {
+    const old = accessKey({ ...FREIGHT, model: 57 });
+    const xml = cteXml({ ...FREIGHT, number: 78, replaces: old }).replace("</ICMS></imp>", "</ICMS><ICMSUFFim><vFCPUFFim>1.10</vFCPUFFim><vICMSUFFim>20.20</vICMSUFFim></ICMSUFFim></imp>");
+    expect(note(xml)).toMatchObject({ number: 78, purpose: "substituicao", replaces: old, taxes: { icms: 10200, difal: 2020, fcp: 110 } });
+    expect(note(cteXml(FREIGHT))).not.toHaveProperty("replaces");
+  });
+
   it("lê o de outros serviços, com o tomador e os tributos federais", () => {
     const xml = cteXml({ ...FREIGHT, payer: 3 })
       .replace(/(<\/?)CTe(?=[ >])/g, "$1CTeOS")
@@ -151,6 +180,26 @@ describe("CT-e", () => {
       .replace("<vPrest>", `<toma><CNPJ>${MARKET.doc}</CNPJ><xNome>Mercado</xNome></toma><vPrest>`)
       .replace("</ICMS></imp>", "</ICMS><infTribFed><vPIS>5.52</vPIS><vINSS>93.50</vINSS></infTribFed></imp>");
     expect(note(xml)).toMatchObject({ kind: "cte", recipient: { doc: MARKET.doc }, taxes: { pis: 552, inss: 9350 }, others: [CLINIC] });
+  });
+});
+
+describe("contas de consumo", () => {
+  const BILL = { issuer: CARRIER, number: 31, on: "2026-11-05" };
+  /** Conta de telefone ou internet (NFCom), só com o que o leitor usa. */
+  const bill = (number: number, ide = "<finNFCom>0</finNFCom>", more = "") => {
+    const key = accessKey({ ...BILL, number, model: 62 });
+    return `<nfcomProc><NFCom><infNFCom Id="NFCom${key}"><ide><tpAmb>1</tpAmb><mod>62</mod><serie>1</serie><nNF>${number}</nNF><dhEmi>2026-11-05T10:00:00-03:00</dhEmi>${ide}</ide><emit><CNPJ>${CARRIER.doc}</CNPJ><xNome>Telefonia</xNome></emit><dest><xNome>Mercado</xNome><CNPJ>${MARKET.doc}</CNPJ></dest>${more}<total><vProd>100.00</vProd><ICMSTot><vICMS>18.00</vICMS></ICMSTot><vPIS>0.65</vPIS><vCOFINS>3.00</vCOFINS><vDesc>10.00</vDesc><vNF>90.00</vNF></total></infNFCom></NFCom><protNFCom><infProt><chNFCom>${key}</chNFCom><nProt>9</nProt><cStat>100</cStat></infProt></protNFCom></nfcomProc>`;
+  };
+
+  it("lê a conta, com o desconto", () => {
+    expect(note(bill(31))).toMatchObject({ kind: "nfcom", number: 31, total: 9000, discount: 1000, taxes: { icms: 1800, pis: 65, cofins: 300 }, recipient: { doc: MARKET.doc }, status: "autorizada" });
+    expect(note(bill(31))).not.toHaveProperty("purpose");
+  });
+
+  it("reconhece a que substitui outra e a de ajuste, que é uma entrada de quem emitiu", () => {
+    const old = accessKey({ ...BILL, model: 62 });
+    expect(note(bill(32, "<finNFCom>3</finNFCom>", `<gSub><chNFCom>${old}</chNFCom><motSub>01</motSub></gSub>`))).toMatchObject({ purpose: "substituicao", replaces: old });
+    expect(note(bill(33, "<finNFCom>4</finNFCom><indNotaEntrada>1</indNotaEntrada>"))).toMatchObject({ purpose: "ajuste", entry: true });
   });
 });
 
@@ -214,6 +263,7 @@ describe("eventos", () => {
     expect(only(answer)).toEqual({ ...expected, text: undefined });
     expect(reasons(voidXml({ issuer: MARKET, from: 1, to: 2, on: "2026-11-20", answer: "563" }))).toEqual(["A Sefaz recusou esta inutilização: Resposta da Sefaz."]);
     expect(reasons(/<inutNFe[\s\S]*<\/inutNFe>/.exec(xml)![0])).toEqual(["É o pedido de inutilização, sem a resposta da Sefaz."]);
+    expect(reasons(xml.replaceAll("<mod>55</mod>", "<mod>constructor</mod>"))).toEqual(["A inutilização está incompleta."]);
   });
 });
 
@@ -238,6 +288,33 @@ describe("notas de serviço", () => {
     expect(note(nationalServiceXml({ ...SERVICE, withheld: true })).taxes).toEqual({ issRet: 2500 });
   });
 
+  it("separa o que é retido do que é do prestador, em cada código do padrão nacional", () => {
+    const taxes = (code: number, retained: number) => note(nationalServiceXml({ ...SERVICE, iss: 0, total: 10000, federal: { pis: 165, cofins: 760, code, retained } })).taxes;
+    const own = { pis: 16500, cofins: 76000 };
+    expect(taxes(0, 0)).toEqual(own);
+    expect(taxes(2, 100)).toEqual({ ...own, csll: 10000 });
+    expect(taxes(3, 465)).toEqual({ ...own, pccRet: 46500 });
+    expect(taxes(4, 365)).toEqual({ ...own, pccRet: 36500 });
+    expect(taxes(5, 65)).toEqual({ ...own, pisRet: 6500 });
+    expect(taxes(6, 300)).toEqual({ ...own, cofinsRet: 30000 });
+    expect(taxes(8, 100)).toEqual({ ...own, csll: 10000 });
+    // O código antigo: os dois campos traziam o valor retido.
+    expect(taxes(1, 100)).toEqual({ pisRet: 16500, cofinsRet: 76000, csll: 10000 });
+  });
+
+  it("não faz do tomador o prestador quando é ele quem emite", () => {
+    const abroad = note(nationalServiceXml({ ...SERVICE, provider: { name: "Cloud Services Inc" }, recipient: CLINIC }));
+    expect(abroad).toMatchObject({ id: `nfse-${CLINIC.doc}-45-2611`, issuer: { name: "Cloud Services Inc" }, recipient: CLINIC });
+    expect(abroad.issuer).not.toHaveProperty("doc");
+    expect(note(nationalServiceXml({ ...SERVICE, provider: CARRIER, recipient: CLINIC })).issuer).toEqual(CARRIER);
+  });
+
+  it("tira do total o desconto incondicionado", () => {
+    expect(note(nationalServiceXml({ ...SERVICE, discount: 50 }))).toMatchObject({ total: 45000, discount: 5000 });
+    expect(note(cityServicesXml([{ ...SERVICE, discount: 50 }]))).toMatchObject({ total: 45000, discount: 5000 });
+    expect(note(cityServicesXml([{ ...SERVICE, discount: 5000 }]))).toMatchObject({ total: 50000 });
+  });
+
   it("reconhece a mesma nota no formato da prefeitura", () => {
     const [national, city] = [note(nationalServiceXml(SERVICE)), note(cityServicesXml([SERVICE]))];
     expect(city.id).toBe(national.id);
@@ -258,10 +335,26 @@ describe("notas de serviço", () => {
     }
   });
 
+  it("lê, na da prefeitura, o intermediário, a nota substituída e o cancelamento que não valeu", () => {
+    const xml = cityServicesXml([{ ...SERVICE, number: 46, replaces: 202600000000045 }]).replace("</TomadorServico>", `</TomadorServico><IntermediarioServico><RazaoSocial>${CARRIER.name}</RazaoSocial><CpfCnpj><Cnpj>${CARRIER.doc}</Cnpj></CpfCnpj></IntermediarioServico>`);
+    expect(note(xml)).toMatchObject({ number: 46, replacesNumber: 45, others: [CARRIER] });
+    expect(note(cityServicesXml([{ ...SERVICE, replaces: 45 }]))).not.toHaveProperty("replacesNumber");
+    const refused = note(cityServicesXml([{ ...SERVICE, cancelledOn: "2026-11-20" }]).replace("<Sucesso>true</Sucesso>", "<Sucesso>false</Sucesso>"));
+    expect(refused.status).toBe("autorizada");
+    expect(refused).not.toHaveProperty("cancelledAt");
+  });
+
+  it("entende a competência em qualquer jeito de escrever", () => {
+    const month = (written: string) => note(cityServicesXml([SERVICE]).replace(/<Competencia>[^<]*/, `<Competencia>${written}`)).month;
+    for (const written of ["2026-10-01", "2026-10", "202610", "20261031", "10/2026", "10-2026", "31/10/2026", "1/10/2026", "2026-10-31T03:00:00Z"]) expect([written, month(written)]).toEqual([written, "2026-10"]);
+    // O que não dá para entender fica com o mês da emissão.
+    for (const written of ["", "outubro", "202613", "20261099", "10/20261"]) expect([written, month(written)]).toEqual([written, "2026-11"]);
+  });
+
   it("lê a versão 2 do padrão, com a declaração separada", () => {
     const xml = `<ns2:GerarNfseResposta xmlns:ns2="http://www.abrasf.org.br/nfse.xsd"><ns2:ListaNfse><ns2:CompNfse><ns2:Nfse versao="2.04"><ns2:InfNfse><ns2:Numero>202600000000045</ns2:Numero><ns2:DataEmissao>2026-11-02</ns2:DataEmissao><ns2:ValoresNfse><ns2:ValorIss>25.00</ns2:ValorIss></ns2:ValoresNfse><ns2:PrestadorServico><ns2:RazaoSocial>Clínica Vida</ns2:RazaoSocial></ns2:PrestadorServico><ns2:DeclaracaoPrestacaoServico><ns2:InfDeclaracaoPrestacaoServico><ns2:Rps><ns2:IdentificacaoRps><ns2:Numero>9</ns2:Numero></ns2:IdentificacaoRps></ns2:Rps><ns2:Competencia>2026-10-31</ns2:Competencia><ns2:Servico><ns2:Valores><ns2:ValorServicos>500.00</ns2:ValorServicos><ns2:ValorPis>3.25</ns2:ValorPis></ns2:Valores><ns2:IssRetido>1</ns2:IssRetido><ns2:Discriminacao>Exames</ns2:Discriminacao></ns2:Servico><ns2:Prestador><ns2:CpfCnpj><ns2:Cnpj>${CLINIC.doc}</ns2:Cnpj></ns2:CpfCnpj></ns2:Prestador><ns2:TomadorServico><ns2:IdentificacaoTomador><ns2:CpfCnpj>${MARKET.doc}</ns2:CpfCnpj></ns2:IdentificacaoTomador><ns2:RazaoSocial>Mercado</ns2:RazaoSocial></ns2:TomadorServico></ns2:InfDeclaracaoPrestacaoServico></ns2:DeclaracaoPrestacaoServico></ns2:InfNfse></ns2:Nfse><ns2:NfseCancelamento/></ns2:CompNfse></ns2:ListaNfse></ns2:GerarNfseResposta>`;
     expect(note(xml)).toMatchObject({
-      id: `nfse-${CLINIC.doc}-202600000000045-2611`,
+      id: `nfse-${CLINIC.doc}-45-2611`,
       month: "2026-10",
       issuer: CLINIC,
       recipient: { doc: MARKET.doc },
@@ -276,6 +369,14 @@ describe("notas de serviço", () => {
       `<RetornoConsulta xmlns="http://www.prefeitura.sp.gov.br/nfe"><Cabecalho xmlns="" Versao="1"><Sucesso>true</Sucesso></Cabecalho><NFe xmlns=""><ChaveNFe><InscricaoPrestador>12345678</InscricaoPrestador><NumeroNFe>1010</NumeroNFe><CodigoVerificacao>ABCD1234</CodigoVerificacao></ChaveNFe><DataEmissaoNFe>2026-11-10T09:12:00</DataEmissaoNFe><DataFatoGeradorNFe>2026-10-31T00:00:00</DataFatoGeradorNFe><CPFCNPJPrestador><CNPJ>${CLINIC.doc}</CNPJ></CPFCNPJPrestador><RazaoSocialPrestador>Clínica Vida</RazaoSocialPrestador><StatusNFe>${status}</StatusNFe>${status === "C" ? "<DataCancelamento>2026-11-11T10:00:00</DataCancelamento>" : ""}<ValorServicos>1500</ValorServicos><ValorIR>22.5</ValorIR><ValorISS>75</ValorISS><ISSRetido>true</ISSRetido><CPFCNPJTomador><CPF>${FARMER.doc}</CPF></CPFCNPJTomador><RazaoSocialTomador>José Produtor</RazaoSocialTomador><Discriminacao>Consulta</Discriminacao></NFe></RetornoConsulta>`;
     expect(note(xml("N"))).toMatchObject({ kind: "nfse", id: `nfse-${CLINIC.doc}-1010-2611`, month: "2026-10", total: 150000, taxes: { issRet: 7500, irrf: 2250 }, recipient: FARMER, status: "autorizada" });
     expect(note(xml("C"))).toMatchObject({ status: "cancelada", cancelledAt: "2026-11-11T10:00" });
+
+    const federal = (code: string) => note(xml("N").replace("<ValorIR>22.5</ValorIR>", `<ValorPIS>65</ValorPIS><ValorCOFINS>300</ValorCOFINS><ValorCSLL>100</ValorCSLL>${code}`)).taxes;
+    expect(federal("")).toEqual({ issRet: 7500, pisRet: 6500, cofinsRet: 30000, csll: 10000 });
+    expect(federal("<RetencaoPisCofins>0</RetencaoPisCofins>")).toEqual({ issRet: 7500, pis: 6500, cofins: 30000 });
+    expect(federal("<RetencaoPisCofins>5</RetencaoPisCofins>")).toEqual({ issRet: 7500, pisRet: 6500, cofins: 30000 });
+
+    const reform = `<CPFCNPJIntermediario><CNPJ>${CARRIER.doc}</CNPJ></CPFCNPJIntermediario><RetornoComplementarIBSCBS><ValorIBS>1.5</ValorIBS><ValorCBS>13.5</ValorCBS></RetornoComplementarIBSCBS></NFe>`;
+    expect(note(xml("N").replace("</NFe>", reform))).toMatchObject({ taxes: { ibs: 150, cbs: 1350 }, others: [{ doc: CARRIER.doc }] });
   });
 
   it("liga o cancelamento e a substituição à nota pela chave", () => {
@@ -310,6 +411,18 @@ describe("arquivos com vários documentos ou com problema", () => {
       { reason: "É uma nota de teste (homologação), sem valor fiscal." },
       { reason: "Formato ainda não lido: MDF-e (manifesto de carga).", format: "MDF-e" },
     ]);
+  });
+
+  it("aguenta o arquivo com centenas de milhares de marcações num nível só", () => {
+    const { pieces } = readFiscalXml(nfeXml(SALE).replace("</det>", `${"<x/>".repeat(200_000)}</det>`));
+    expect(pieces[0].doc).toMatchObject({ number: 120, cfops: ["5102"] });
+  });
+
+  it("recusa o arquivo pequeno que viraria gigabytes ao ser separado", () => {
+    const spaces = Array.from({ length: 2000 }, (_, i) => `xmlns:a${i}="u"`).join(" ");
+    const notes = cityServicesXml(Array.from({ length: 300 }, (_, i) => ({ issuer: CLINIC, number: i + 1, on: "2026-11-02", total: 1 })));
+    expect(problem(notes.replace("<ListaNfse>", `<ListaNfse ${spaces}>`))).toBe("O arquivo é grande demais para ser lido.");
+    expect(readFiscalXml(notes).pieces).toHaveLength(300);
   });
 
   it("diz o que o arquivo é quando não é uma nota", () => {
@@ -371,6 +484,11 @@ describe("ao abrir a nota", () => {
       itemCount: 1,
       texts: [],
     });
+  });
+
+  it("corta a quantidade e o código sem fim, que travariam a tela", () => {
+    const [item] = readXmlDetails(nfeXml(SALE).replace("1.0000", `1.${"0".repeat(300_000)}1`).replace("<cProd>001", `<cProd>${"7".repeat(300_000)}`)).items;
+    expect(item).toMatchObject({ quantity: "1", code: "7".repeat(60) });
   });
 
   it("mostra o serviço e o percurso", () => {

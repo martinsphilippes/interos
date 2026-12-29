@@ -3,7 +3,7 @@
  * de quem não é cliente e a busca. Puro.
  */
 import { isValidCnpjAny, isValidCpf } from "../documents";
-import { keyDocIds, keysIn, type XmlKind } from "./fiscal-keys";
+import { keyDocIds, keysIn, serviceNumberOf, type XmlKind } from "./fiscal-keys";
 import { wordsOf } from "./office-drive";
 import {
   MONTH_SITUATIONS,
@@ -284,8 +284,11 @@ export function noteQueries(q: string): XmlQuery[] {
   const document = isValidCnpjAny(compact) || isValidCpf(compact);
   if (document && !NUMBER.test(compact)) return [{ where: [has("docs", compact)] }];
   if (NUMBER.test(compact)) {
+    const service = serviceNumberOf(compact);
     return [
       { where: [["number", "==", Number(compact)]] },
+      // "202600000000123", como a prefeitura escreve: aqui ela é a nota 123.
+      ...(service === Number(compact) ? [] : [{ where: [["number", "==", service], ["kind", "==", "nfse"]] satisfies XmlWhere[] }]),
       ...(document ? [{ where: [has("docs", compact)] }] : compact.length >= 8 && compact.length <= 14 ? [{ where: [has("docs", compact.slice(0, 8))] }] : []),
     ];
   }

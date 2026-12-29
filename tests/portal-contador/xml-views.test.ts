@@ -191,6 +191,12 @@ describe("busca", () => {
     expect(where("90,00")).toEqual([[["total", "==", 9000]]]);
   });
 
+  it("acha a nota de serviço pelo número com o ano na frente, como a prefeitura escreve", () => {
+    expect(where("202600000000123")).toEqual([[["number", "==", 202600000000123]], [["number", "==", 123], ["kind", "==", "nfse"]]]);
+    expect(where("2026/00000000123")).toEqual(where("202600000000123"));
+    expect(where("202600000123")).toEqual([[["number", "==", 202600000123]], [["docs", "array-contains", "20260000"]]]);
+  });
+
   it("a chave da nota de serviço também procura onde ela fica quando outra ocupou o lugar", () => {
     const service = serviceKey({ issuer: CLINIC, number: 9, on: "2026-11-05" });
     const [{ id }] = keysIn(service);

@@ -11,6 +11,7 @@ import {
   relinked,
   sideSum,
   storedBytes,
+  withExport,
   withoutImport,
   xmlMonthId,
   xmlNoteId,
@@ -27,6 +28,7 @@ import {
   nfeXml,
   serviceKey,
   voidXml,
+  type SampleNational,
   type SampleNote,
   type SampleParty,
   type SampleService,
@@ -190,6 +192,129 @@ describe("notas de serviço", () => {
     expect(b.import([cityServicesXml([other]), cityServicesXml([service(45)])], "b", at(2)).tally).toMatchObject({ added: 0, repeated: 2 });
     expect(sideSum(card(b, CLINIC, "2026-10"), "saida")).toEqual({ n: 2, v: 58000 });
   });
+
+  it("nem quando o valor também é o mesmo e só muda quem tomou o serviço", () => {
+    const b = book(CLINIC);
+    const other = service(45, { recipient: SUPPLIER });
+    expect(b.import([cityServicesXml([service(45), other])], "a", at(1)).tally).toMatchObject({ added: 2 });
+    expect(b.import([cityServicesXml([other, service(45)])], "b", at(2)).tally).toMatchObject({ added: 0, repeated: 2 });
+  });
+
+  it("com desconto, a nota da prefeitura e a nacional continuam sendo uma só", () => {
+    const b = book(CLINIC);
+    b.import([cityServicesXml([service(45, { discount: 20 })])], "a", at(1));
+    expect(b.import([nationalServiceXml(service(45, { discount: 20 }))], "b", at(2)).tally).toMatchObject({ added: 0, repeated: 1 });
+    expect(b.notes.get(id(45))).toMatchObject({ total: 48000, discount: 2000 });
+    // Nem quando um dos formatos não diz que houve desconto.
+    b.import([cityServicesXml([service(46)])], "c", at(3));
+    expect(b.import([nationalServiceXml(service(46, { discount: 20 }))], "d", at(4)).tally).toMatchObject({ added: 0, repeated: 1 });
+  });
+});
+
+describe("nota substituída", () => {
+  const service = (number: number, extra: Partial<SampleService> & { replaces?: number } = {}) => ({ issuer: CLINIC, recipient: MARKET, number, on: "2026-11-02", total: 500, ...extra });
+  const id = (number: number, aamm = "2611") => xmlNoteId(OFFICE, `nfse-${CLINIC.doc}-${number}-${aamm}`);
+  const states = (b: MemoryXmlBook) => Object.fromEntries([...b.notes.values()].map((n) => [n.number, n.state]).sort());
+
+  it("a prefeitura só diz o número: cancela a que tem ele, em qualquer ordem e mesmo de outro mês", () => {
+    const [old, next] = [cityServicesXml([service(45, { on: "2026-09-20" })]), cityServicesXml([service(46, { replaces: 45 })])];
+    for (const order of [[old, next], [next, old]]) {
+      const together = book(CLINIC);
+      together.import(order, "a", at(1));
+      const apart = book(CLINIC);
+      apart.import([order[0]], "a", at(1));
+      apart.import([order[1]], "b", at(2));
+      for (const b of [together, apart]) {
+        expect(states(b)).toEqual({ 45: "cancelada", 46: "autorizada" });
+        expect(b.notes.get(id(45, "2609"))!.events).toMatchObject([{ code: "e105102", at: "2026-11-02", text: "Substituída pela nota 46." }]);
+        expect(sideSum(card(b, CLINIC, "2026-09"), "saida").n).toBe(0);
+        expect(b.replaced).toEqual([]);
+      }
+    }
+  });
+
+  it("havendo o mesmo número em dois anos, cancela a mais recente antes da que substitui", () => {
+    const b = book(CLINIC);
+    b.import([cityServicesXml([service(300, { on: "2026-02-10" }), service(300, { on: "2026-12-10" }), service(300, { on: "2027-01-28" })])], "a", at(1));
+    b.import([cityServicesXml([service(2, { on: "2027-01-05", replaces: 300 })])], "b", at(2));
+    expect([id(300, "2602"), id(300, "2612"), id(300, "2701")].map((n) => b.notes.get(n)!.state)).toEqual(["autorizada", "cancelada", "autorizada"]);
+  });
+
+  it("enquanto a substituída não chega, o escritório continua esperando por ela", () => {
+    const b = book(CLINIC);
+    b.import([cityServicesXml([service(46, { replaces: 45 })])], "a", at(1));
+    expect(b.replaced).toEqual([{ issuer: CLINIC.doc, number: 45, by: 46, on: "2026-11-02" }]);
+    b.import([cityServicesXml([service(46, { replaces: 45 }), service(47)])], "b", at(2));
+    expect(b.replaced).toHaveLength(1);
+    // O número 45 de outro prestador não é ela.
+    b.import([cityServicesXml([{ ...service(45), issuer: CARRIER }])], "c", at(3));
+    expect(b.replaced).toHaveLength(1);
+    expect([...b.notes.values()].every((n) => n.state === "autorizada")).toBe(true);
+  });
+
+  it("no frete, a antiga continua autorizada na Sefaz, mas quem conta é a nova", () => {
+    const freight = (number: number, replaces?: string) => cteXml({ issuer: CARRIER, number, on: "2026-11-03", total: 850, sender: CLINIC, receiver: MARKET, replaces });
+    const old = accessKey({ issuer: CARRIER, number: 1, on: "2026-11-03", model: 57 });
+    for (const order of [[freight(1), freight(2, old)], [freight(2, old), freight(1)]]) {
+      const b = book(MARKET);
+      b.import([order[0]], "a", at(1));
+      b.import([order[1]], "b", at(2));
+      expect(states(b)).toEqual({ 1: "substituida", 2: "autorizada" });
+      expect(sideSum(card(b, MARKET, "2026-11"), "entrada")).toEqual({ n: 1, v: 85000 });
+      expect(pendingTotal(pendingOf(card(b, MARKET, "2026-11")))).toBe(0);
+    }
+  });
+});
+
+describe("quem recebeu se manifestou", () => {
+  const manifest = (code: string, on: string, author = MARKET) => eventXml({ key: accessKey(purchase), author, on, code });
+  const purchase = sale(7, { issuer: SUPPLIER, recipient: MARKET });
+
+  it("a compra que o cliente não reconhece deixa de contar; reconhecida depois, volta", () => {
+    const b = book(MARKET);
+    b.import([nfeXml(purchase), manifest("210210", "2026-11-13")], "a", at(1));
+    expect(sideSum(card(b, MARKET, "2026-11"), "entrada").n).toBe(1);
+    for (const [code, day, n] of [["210240", "14", 0], ["210200", "15", 1], ["210220", "16", 0]] as const) {
+      b.import([manifest(code, `2026-11-${day}`)], code, at(Number(day)));
+      expect([code, sideSum(card(b, MARKET, "2026-11"), "entrada").n]).toEqual([code, n]);
+    }
+    // Continua aparecendo, sem somar.
+    expect(linksOf(noteOf(b, purchase)!)).toEqual([{ clientId: clientOf(MARKET).id, side: "outra" }]);
+  });
+
+  it("vale a última palavra pela data, não pela ordem em que os arquivos chegaram", () => {
+    const b = book(MARKET);
+    b.import([nfeXml(purchase), manifest("210200", "2026-11-20"), manifest("210240", "2026-11-14")], "a", at(1));
+    expect(sideSum(card(b, MARKET, "2026-11"), "entrada").n).toBe(1);
+  });
+
+  it("para quem vendeu, a recusa não tira a nota da soma", () => {
+    const b = book(SUPPLIER, MARKET);
+    b.import([nfeXml(purchase), manifest("210240", "2026-11-14")], "a", at(1));
+    expect(sideSum(card(b, SUPPLIER, "2026-11"), "saida").n).toBe(1);
+    expect(sideSum(card(b, MARKET, "2026-11"), "entrada").n).toBe(0);
+  });
+
+  it("na nota de serviço, a rejeição do tomador vale até a prefeitura anulá-la", () => {
+    const b = book(MARKET);
+    const note: SampleNational = { issuer: CLINIC, recipient: MARKET, number: 45, on: "2026-11-02", total: 500 };
+    b.import([nationalServiceXml(note), nationalServiceEventXml({ key: serviceKey(note), on: "2026-11-04", code: "e203206", author: MARKET })], "a", at(1));
+    expect(sideSum(card(b, MARKET, "2026-11"), "entrada").n).toBe(0);
+    b.import([nationalServiceEventXml({ key: serviceKey(note), on: "2026-11-09", code: "e205208", author: CLINIC })], "b", at(2));
+    expect(sideSum(card(b, MARKET, "2026-11"), "entrada")).toEqual({ n: 1, v: 50000 });
+  });
+
+  it("a manifestação que chega antes da nota já diz a quem falta o XML", () => {
+    const b = book(MARKET);
+    expect(b.import([manifest("210210", "2026-11-13")], "a", at(1)).tally.orphans).toBe(0);
+    expect(noteOf(b, purchase)).toMatchObject({ state: "sem-xml", pending: true, issuer: { doc: SUPPLIER.doc }, recipient: { doc: MARKET.doc }, links: ["entrada", `${clientOf(MARKET).id}|entrada`] });
+    expect(pendingOf(card(b, MARKET, "2026-11")).missingXml).toBe(1);
+    // Outro evento, de quem emitiu, não apaga o que já se sabe.
+    b.import([eventXml({ key: accessKey(purchase), author: SUPPLIER, on: "2026-11-14", code: "110110" })], "b", at(2));
+    expect(noteOf(b, purchase)!.recipient).toEqual({ doc: MARKET.doc });
+    b.import([nfeXml(purchase)], "c", at(3));
+    expect(card(b, MARKET, "2026-11")!.totals).toEqual({ "entrada.nfe.autorizada": { n: 1, v: 10000 } });
+  });
 });
 
 describe("cliente da nota", () => {
@@ -247,6 +372,25 @@ describe("cliente da nota", () => {
     expect(relinked(noteOf(b, sale(2))!, find, at(6))).toBeNull();
   });
 
+  it("importar de novo também liga a nota ao cliente que entrou depois dela", () => {
+    const b = book(MARKET);
+    b.import([nfeXml(sale(1, { issuer: SUPPLIER }))], "a", at(1));
+    b.clients.push(clientOf(CLINIC));
+    expect(b.import([nfeXml(sale(1, { issuer: SUPPLIER }))], "b", at(2)).tally).toMatchObject({ repeated: 1, orphans: 0 });
+    expect(noteOf(b, sale(1, { issuer: SUPPLIER }))).toMatchObject({ orphan: undefined, touchedAt: at(2), imports: ["a", "b"] });
+    expect(sideSum(card(b, CLINIC, "2026-11"), "entrada").n).toBe(1);
+  });
+
+  it("nota emitida por quem tomou o serviço é compra dele, mesmo que o cancelamento chegue antes", () => {
+    const own: SampleNational = { issuer: CLINIC, recipient: CLINIC, provider: SUPPLIER, number: 3, on: "2026-11-02", total: 500 };
+    const cancel = nationalServiceEventXml({ key: serviceKey(own), on: "2026-11-04", author: CLINIC });
+    const b = book(CLINIC);
+    b.import([cancel], "a", at(1));
+    b.import([nationalServiceXml(own)], "b", at(2));
+    expect(card(b, CLINIC, "2026-11")!.totals).toEqual({ "entrada.nfse.cancelada": { n: 1, v: 50000 } });
+    expect([...b.notes.values()][0].issuerClientId).toBeUndefined();
+  });
+
   it("a filial que ganha cadastro leva as notas e a numeração dela", () => {
     const b = book(MARKET);
     b.import([1, 2, 5].map((n) => nfeXml(sale(n, { issuer: MARKET_BRANCH }))), "a", at(1));
@@ -278,6 +422,31 @@ describe("numeração", () => {
     own.import([nfeXml(sale(1, { serie: 890 })), nfeXml(sale(9, { serie: 890 }))], "a", at(1));
     expect(own.series.size).toBe(0);
   });
+
+  const national = (number: number, on: string, extra: Partial<SampleNational> = {}) => nationalServiceXml({ issuer: CLINIC, recipient: MARKET, number, on, total: 500, ...extra });
+
+  it("no Sistema Nacional, a numeração não recomeça com o ano; na prefeitura, sim", () => {
+    const b = book(CLINIC);
+    b.import([national(120, "2026-12-20"), national(123, "2027-01-08"), cityServicesXml([{ issuer: CLINIC, number: 900, on: "2026-12-10", total: 1 }, { issuer: CLINIC, number: 1, on: "2027-01-05", total: 1 }, { issuer: CLINIC, number: 3, on: "2027-01-06", total: 1 }])], "a", at(1));
+    expect([...b.series.values()].map((s) => [s.serie, s.gaps]).sort()).toEqual([
+      ["2026", {}],
+      ["2027", { "2027-01": 1 }],
+      ["nacional", { "2027-01": 2 }],
+    ]);
+  });
+
+  it("a nota nacional gerada pela prefeitura segue a numeração dela", () => {
+    const b = book(CLINIC);
+    b.import([national(120, "2026-12-20", { system: "prefeitura" }), national(1, "2027-01-08", { system: "prefeitura" })], "a", at(1));
+    expect([...b.series.values()].map((s) => s.serie).sort()).toEqual(["2026", "2027"]);
+  });
+
+  it("a nota que o tomador emitiu não entra na numeração de quem prestou", () => {
+    const b = book(CLINIC, SUPPLIER);
+    b.import([national(1, "2026-11-02", { provider: SUPPLIER }), national(5, "2026-11-03", { provider: SUPPLIER })], "a", at(1));
+    expect(sideSum(card(b, SUPPLIER, "2026-11"), "saida").n).toBe(2);
+    expect(b.series.size).toBe(0);
+  });
 });
 
 describe("desfazer e excluir", () => {
@@ -301,6 +470,14 @@ describe("desfazer e excluir", () => {
     expect(card(b, MARKET, "2026-11")!.missing).toBe(5);
     b.apply([...b.notes.values()].filter((n) => n.imports.includes("b")).map((note) => ({ before: note, after: withoutImport(note, "b") })), at(3));
     expect(card(b, MARKET, "2026-11")!.missing).toBe(0);
+  });
+
+  it("a nota que veio em mais importações do que se guarda não sai ao desfazer as primeiras", () => {
+    const b = book(MARKET);
+    const codes = ["a", "b", "c", "d", "e", "f", "g"];
+    codes.forEach((code, i) => b.import([nfeXml(sale(1))], code, at(i + 1)));
+    for (const code of codes) b.apply([...b.notes.values()].filter((n) => n.imports.includes(code)).map((note) => ({ before: note, after: withoutImport(note, code) })), at(20));
+    expect(b.notes.size).toBe(1);
   });
 
   it("excluir uma nota do meio volta a cobrar o número", () => {
@@ -354,6 +531,12 @@ describe("mês do cliente", () => {
     expect(b.months.get(id)).toMatchObject({ totals: {}, exportedAt: undefined, exportedByName: undefined, changed: undefined });
     expect(monthSituation(b.months.get(id))).toBe("sem-notas");
   });
+
+  it("se as notas saíram enquanto a exportação descia, o mês não fica como exportado", () => {
+    expect(withExport({ ...base, touchedAt: at(9) }, at(5), "Ana")).not.toHaveProperty("exportedAt");
+    expect(withExport({ ...base, totals: some, touchedAt: at(3) }, at(5), "Ana")).toMatchObject({ exportedAt: at(5), exportedByName: "Ana", changed: undefined });
+    expect(withExport({ ...base, totals: some, touchedAt: at(9) }, at(5), "Ana")).toMatchObject({ exportedAt: at(5), changed: true });
+  });
 });
 
 describe("busca", () => {
@@ -394,12 +577,15 @@ describe("a diferença dá o mesmo que refazer do zero", () => {
             const issuer = pick();
             const on = days[random(days.length)];
             const number = 1 + random(last);
-            const what = random(8);
+            const what = random(11);
             if (what === 0) return eventXml({ key: accessKey({ issuer, number, on }), author: issuer, on, code: random(2) ? "110111" : "110110" });
             if (what === 1) return cityServicesXml([{ issuer, recipient: pick(), number, on, month: random(2) ? "2026-09" : undefined, total: 10 * number, cancelledOn: random(3) ? undefined : on }]);
             if (what === 2) return nationalServiceEventXml({ key: serviceKey({ issuer, number, on }), on, author: issuer });
             if (what === 3) return nationalServiceXml({ issuer, recipient: pick(), number, on, total: 10 * number, replaces: random(3) ? undefined : serviceKey({ issuer, number: number + 1, on }) });
-            if (what === 4) return cteXml({ issuer, number, on, total: 5 * number, sender: pick(), receiver: pick(), payer: random(2) ? 0 : 3 });
+            if (what === 4) return cteXml({ issuer, number, on, total: 5 * number, sender: pick(), receiver: pick(), payer: random(2) ? 0 : 3, replaces: random(3) ? undefined : accessKey({ issuer, number: number + 1, on, model: 57 }) });
+            if (what === 5) return eventXml({ key: accessKey({ issuer, number, on }), author: pick(), on: days[random(days.length)], code: ["210200", "210210", "210220", "210240"][random(4)] });
+            if (what === 6) return cityServicesXml([{ issuer, recipient: pick(), number, on, total: 10 * number, replaces: random(2) ? undefined : number + 1 }]);
+            if (what === 7) return nationalServiceXml({ issuer, recipient: issuer, provider: pick(), number, on, total: 10 * number });
             return nfeXml({ issuer, recipient: pick(), number, on, total: number, answer: [null, "100", "100", "302"][random(4)], entry: !random(6), otherDigest: !random(6) });
           });
           b.import(files, `i${step}`, now);

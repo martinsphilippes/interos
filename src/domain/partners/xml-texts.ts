@@ -8,7 +8,7 @@ import { formatAnyDocument } from "./office-clients";
 import { monthLabel } from "./office-tasks";
 import type { MonthSituation, XmlNote, XmlPending, XmlSide, XmlState, XmlTally } from "./office-xml";
 import type { XmlLayout } from "./xml-export";
-import { countNumbers, joinRanges, type NumberRange, type XmlGap, type XmlSeries } from "./xml-series";
+import { NATIONAL_SERIE, countNumbers, joinRanges, type NumberRange, type XmlGap, type XmlSeries } from "./xml-series";
 
 export const XML_KIND_LABELS: Record<XmlKind, string> = {
   nfe: "NF-e",
@@ -29,6 +29,7 @@ export const XML_SIDE_NAMES: Record<XmlSide, string> = { saida: "Saída", entrad
 export const XML_STATE_LABELS: Record<XmlState, string> = {
   autorizada: "Autorizada",
   cancelada: "Cancelada",
+  substituida: "Substituída",
   denegada: "Denegada",
   "sem-autorizacao": "Sem autorização",
   divergente: "XML alterado",
@@ -42,6 +43,13 @@ export const XML_STATE_HINTS: Partial<Record<XmlState, string>> = {
   divergente: "O emissor gerou este XML de novo depois da autorização. Os valores contam, mas ele não vale como comprovante: peça o original.",
   "sem-xml": "Chegou um evento desta nota (carta de correção, manifestação), mas não a nota. Peça o XML.",
   denegada: "A Sefaz negou o uso desta nota: ela não vale, mas o número fica ocupado.",
+  substituida: "Outra nota tomou o lugar desta. Na Sefaz ela continua autorizada, mas o valor que conta é o da nova.",
+};
+
+/** Alguém da nota declarou que não a reconhece: para ele, ela não é entrada nem saída. */
+export const XML_REFUSAL_HINTS: Record<"issuer" | "recipient", string> = {
+  issuer: "Quem emitiu declarou que não reconhece esta nota: ela não soma nas saídas dele.",
+  recipient: "Quem recebeu declarou que não reconhece esta nota ou que a operação não aconteceu: ela não soma nas entradas dele.",
 };
 
 export const XML_PURPOSE_LABELS: Record<XmlPurpose, string> = {
@@ -56,7 +64,11 @@ export const XML_PURPOSE_LABELS: Record<XmlPurpose, string> = {
 export const XML_TAX_LABELS: Record<XmlTax, string> = {
   icms: "ICMS",
   st: "ICMS ST",
+  difal: "DIFAL",
+  fcp: "FCP",
+  mono: "ICMS monofásico",
   ipi: "IPI",
+  ii: "Imposto de Importação",
   pis: "PIS",
   cofins: "COFINS",
   iss: "ISS",
@@ -69,6 +81,7 @@ export const XML_TAX_LABELS: Record<XmlTax, string> = {
   inss: "INSS retido",
   pisRet: "PIS retido",
   cofinsRet: "COFINS retida",
+  pccRet: "PIS/COFINS/CSLL retidos",
 };
 
 export const MONTH_SITUATION_LABELS: Record<MonthSituation, string> = {
@@ -106,10 +119,11 @@ export const tallyFacts = (t: XmlTally): { n: number; label: string; hint?: stri
     { n: t.repeated, label: t.repeated === 1 ? "repetida" : "repetidas", hint: "já estavam aqui" },
   ].filter((fact) => fact.n);
 
-/** "NF-e série 1", "NFS-e de 2026" */
+/** "NF-e série 1", "NFS-e de 2026", "NFS-e nacional" */
 export function seriesLabel({ model, serie }: Pick<XmlSeries, "model" | "serie">): string {
   const kind = ({ "55": "NF-e", "65": "NFC-e", "57": "CT-e", "67": "CT-e OS", "66": "Energia", "62": "Comunicação", "75": "Água", "76": "Gás" } as Record<string, string>)[model];
-  return model === "nfse" ? `NFS-e de ${serie}` : `${kind ?? `Modelo ${model}`} série ${serie}`;
+  if (model === "nfse") return serie === NATIONAL_SERIE ? "NFS-e nacional" : `NFS-e de ${serie}`;
+  return `${kind ?? `Modelo ${model}`} série ${serie}`;
 }
 
 export const rangeLabel = ({ from, to }: Pick<XmlGap, "from" | "to">): string => (from === to ? `${from}` : `${from} a ${to}`);

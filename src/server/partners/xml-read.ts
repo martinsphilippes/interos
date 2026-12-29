@@ -24,7 +24,10 @@ const pack = (doc: XmlDoc, content: Uint8Array): IncomingXml => {
   return { doc, data: deflated.toString("base64"), size: content.byteLength, bytes: deflated.byteLength, crc: crc32(content) };
 };
 
-/** Um arquivo aberto: um documento por item. O XML guardado é o que entrou, byte a byte; só o lote vira um XML por nota. */
+/**
+ * Um arquivo aberto: um documento por item. O XML guardado é o que entrou, byte a byte; só o lote vira um XML por nota. O que
+ * der errado fica neste arquivo: um XML estranho não pode parar os outros milhares da mesma importação.
+ */
 export function readXml(file: string, content: Uint8Array): ReadXmlFile {
   try {
     const { pieces, refused } = readFiscalXml(decodeXml(content));
@@ -34,20 +37,21 @@ export function readXml(file: string, content: Uint8Array): ReadXmlFile {
       opened: content.byteLength,
     };
   } catch (error) {
-    if (!(error instanceof XmlProblem)) throw error;
-    return { items: [], refused: [{ file, reason: error.message }], opened: content.byteLength };
+    const known = error instanceof XmlProblem;
+    if (!known) console.error("[xmlinter] um XML não pôde ser lido", error);
+    return { items: [], refused: [{ file, reason: known ? error.message : "O arquivo não pôde ser lido." }], opened: content.byteLength };
   }
 }
 
 /** Um arquivo do lote, como o navegador o mandou (deflate cru). */
 export function openPackedXml({ name, data }: PackedXml): ReadXmlFile {
   const file = clip(name, 200) || "arquivo.xml";
+  let content: Uint8Array;
   try {
-    return readXml(file, inflateRawSync(data, { maxOutputLength: XML_MAX_BYTES }));
+    content = inflateRawSync(data, { maxOutputLength: XML_MAX_BYTES });
   } catch (error) {
-    const code = (error as { code?: string }).code ?? "";
-    if (code === "ERR_BUFFER_TOO_LARGE") return { items: [], refused: [{ file, reason: `Passa de ${formatBytes(XML_MAX_BYTES)}.` }], opened: XML_MAX_BYTES };
-    if (code.startsWith("Z_")) return { items: [], refused: [{ file, reason: "O arquivo chegou corrompido." }], opened: 0 };
-    throw error;
+    const tooBig = (error as { code?: string }).code === "ERR_BUFFER_TOO_LARGE";
+    return { items: [], refused: [{ file, reason: tooBig ? `Passa de ${formatBytes(XML_MAX_BYTES)}.` : "O arquivo chegou corrompido." }], opened: tooBig ? XML_MAX_BYTES : 0 };
   }
+  return readXml(file, content);
 }

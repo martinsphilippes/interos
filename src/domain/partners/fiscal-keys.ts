@@ -9,7 +9,7 @@ import { isValidCnpjAny, isValidCpf } from "../documents";
 export const XML_KINDS = ["nfe", "nfce", "nfse", "cte", "nf3e", "nfcom", "nfag", "nfgas", "inutilizacao"] as const;
 export type XmlKind = (typeof XML_KINDS)[number];
 
-export const XML_TAXES = ["icms", "st", "ipi", "pis", "cofins", "iss", "ibs", "cbs", "is", "issRet", "irrf", "csll", "inss", "pisRet", "cofinsRet"] as const;
+export const XML_TAXES = ["icms", "st", "difal", "fcp", "mono", "ipi", "ii", "pis", "cofins", "iss", "ibs", "cbs", "is", "issRet", "irrf", "csll", "inss", "pisRet", "cofinsRet", "pccRet"] as const;
 export type XmlTax = (typeof XML_TAXES)[number];
 
 export const XML_PURPOSES = ["complementar", "ajuste", "devolucao", "credito", "debito", "substituicao"] as const;
@@ -95,3 +95,12 @@ export function keysIn(text: string): KeyInfo[] {
 
 /** A mesma nota sai no formato da prefeitura e no nacional: prestador, número e mês dizem que é uma só. */
 export const serviceNoteId = (issuer: string, number: number, aamm: string) => `nfse-${issuer}-${number}-${aamm}`;
+
+/**
+ * Número da nota de serviço. Há prefeitura que escreve o ano e mais onze posições ("202600000000123"), e no padrão nacional
+ * a mesma nota é a 123: fica só a sequência, senão a nota que chega dos dois jeitos conta duas vezes.
+ */
+export function serviceNumberOf(raw: string | undefined): number {
+  const digits = (raw ?? "").replace(/\D/g, "");
+  return Number(/^20\d\d(\d{11})$/.exec(digits)?.[1] ?? digits.slice(-15));
+}

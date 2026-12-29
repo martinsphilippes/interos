@@ -71,6 +71,23 @@ describe("números que faltam", () => {
     expect(report({ "2024-01": "1-50", "2026-11": "81-120" }).gaps).toEqual([]);
   });
 
+  it("com vários meses no meio, a falta é do último sem nenhuma nota; se todos têm, conta no segundo", () => {
+    expect(report({ "2026-08": "1-50", "2026-10": "200-210", "2026-11": "81-120" }, { excused: [[121, 199]] }).gaps).toEqual([{ from: 51, to: 80, month: "2026-09" }]);
+    expect(report({ "2026-09": "1-50", "2026-10": "200-210", "2026-11": "81-120" }, { excused: [[121, 199]] }).gaps).toEqual([{ from: 51, to: 80, month: "2026-11", or: "2026-09" }]);
+  });
+
+  it("a ordem em que os meses chegaram não muda o resultado", () => {
+    // O mesmo número nos dois meses: a nota foi emitida de novo, com outra chave.
+    const months = { "2026-09": "3", "2026-10": "3", "2026-11": "6" };
+    const inverted = Object.fromEntries(Object.entries(months).reverse());
+    expect(report(months)).toEqual(report(inverted));
+  });
+
+  it("mês espalhado não faz parecer que há notas demais", () => {
+    // 90 mil números de distância, mas só se sabe que são mais de 500 notas.
+    expect(report({ "2026-10": "~1-90000", "2026-11": "100000-100010" }, { model: "nfse" })).toEqual({ gaps: [], jumps: [{ from: 90001, to: 99999, month: "2026-11", or: "2026-10" }], scattered: ["2026-10"] });
+  });
+
   it("inutilizado e dispensado não faltam", () => {
     expect(report({ "2026-11": "1-50,60-70" }, { voided: "51-55", excused: [[57, 59]] }).gaps).toEqual([{ from: 56, to: 56, month: "2026-11" }]);
   });

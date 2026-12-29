@@ -15,6 +15,7 @@ import {
   isValidState,
   linksOf,
   pendingTotal,
+  refusalsOf,
   xmlMonthId,
   xmlNoteId,
   type MonthSituation,
@@ -258,10 +259,12 @@ export function xmlListQuery(get: (name: string) => string | undefined, { client
 }
 
 export interface XmlNoteRow
-  extends Pick<XmlNote, "id" | "kind" | "key" | "serie" | "number" | "lastNumber" | "issuedOn" | "month" | "issuer" | "recipient" | "others" | "purpose" | "nature" | "cfops" | "total" | "taxes" | "protocol" | "state"> {
+  extends Pick<XmlNote, "id" | "kind" | "key" | "serie" | "number" | "lastNumber" | "issuedOn" | "month" | "issuer" | "recipient" | "others" | "purpose" | "nature" | "cfops" | "total" | "discount" | "taxes" | "protocol" | "state"> {
   /** Quem é cliente do escritório na nota. */
   clients: { id: string; name: string; side: XmlSide }[];
   cancelledOn?: string;
+  /** Quem declarou que não reconhece a nota. */
+  refusedBy: ("issuer" | "recipient")[];
   /** O XML da nota está guardado. */
   hasXml: boolean;
   events: (Pick<XmlNoteEvent, "label" | "at" | "protocol" | "text" | "author"> & { /** Para baixar o XML do evento. */ file?: string })[];
@@ -270,11 +273,13 @@ export interface XmlNoteRow
 const eventRef = ({ code, seq }: Pick<XmlNoteEvent, "code" | "seq">): string => `${code}-${seq}`;
 
 function noteRow(note: XmlNote, names: ReadonlyMap<string, string>): XmlNoteRow {
-  const { id, kind, key, serie, number, lastNumber, issuedOn, month, issuer, recipient, others, purpose, nature, cfops, total, taxes, protocol, state } = note;
+  const { id, kind, key, serie, number, lastNumber, issuedOn, month, issuer, recipient, others, purpose, nature, cfops, total, discount, taxes, protocol, state } = note;
+  const refused = refusalsOf(note.events);
   return {
-    ...{ id, kind, key, serie, number, lastNumber, issuedOn, month, issuer, recipient, others, purpose, nature, cfops, total, taxes, protocol, state },
+    ...{ id, kind, key, serie, number, lastNumber, issuedOn, month, issuer, recipient, others, purpose, nature, cfops, total, discount, taxes, protocol, state },
     clients: linksOf(note).map(({ clientId, side }) => ({ id: clientId, name: names.get(clientId) ?? "Cliente", side })),
     cancelledOn: cancelledOn(note),
+    refusedBy: (["issuer", "recipient"] as const).filter((who) => refused[who]),
     hasXml: Boolean(note.xml),
     events: note.events.map((e) => ({ label: e.label, at: e.at, protocol: e.protocol, text: e.text, author: e.author, file: e.xml && eventRef(e) })),
   };

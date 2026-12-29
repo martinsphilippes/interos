@@ -7,30 +7,33 @@
  */
 import type { BaseEntity } from "../types";
 import { clip } from "../../lib/text";
-import { XML_KINDS, keyInfo, type XmlKind, type XmlPurpose, type XmlTax } from "./fiscal-keys";
+import { addMonths } from "./bank-calendar";
+import { XML_KINDS, keyInfo, serviceNoteId, type XmlKind, type XmlPurpose, type XmlTax } from "./fiscal-keys";
 import type { XmlDoc, XmlEventDoc, XmlNoteDoc, XmlParty, XmlStatus, XmlVoidDoc } from "./fiscal-xml";
 import { wordsOf } from "./office-drive";
-import { addNumbers, isSharedSerie, joinRanges, formatRanges, parseRanges, seriesStatus, setNumbers, withoutRanges, type XmlSeries } from "./xml-series";
+import { NATIONAL_SERIE, addNumbers, isSharedSerie, joinRanges, formatRanges, parseRanges, seriesStatus, setNumbers, withoutRanges, type XmlSeries } from "./xml-series";
 
 // ---------------------------------------------------------------------------
 // Dados
 // ---------------------------------------------------------------------------
 
 /**
- * Situação da nota, já com os eventos. sem-autorizacao: XML sem a resposta da Sefaz · divergente: a autorização é de outra
- * versão do XML · sem-xml: só o evento chegou.
+ * Situação da nota, já com os eventos. substituida: outra tomou o lugar dela (frete e contas de consumo; na nota de serviço, a
+ * substituição cancela) · sem-autorizacao: XML sem a resposta da Sefaz · divergente: a autorização é de outra versão do XML ·
+ * sem-xml: só o evento chegou.
  */
-export const XML_STATES = ["autorizada", "cancelada", "denegada", "sem-autorizacao", "divergente", "sem-xml", "inutilizada"] as const;
+export const XML_STATES = ["autorizada", "cancelada", "substituida", "denegada", "sem-autorizacao", "divergente", "sem-xml", "inutilizada"] as const;
 export type XmlState = (typeof XML_STATES)[number];
-/** O que pede providência. Cancelada sem o XML não pede: já se sabe que não vale. */
+/** O que pede providência. Cancelada ou substituída sem o XML não pede: já se sabe que não vale. */
 const PENDING_STATES: ReadonlySet<XmlState> = new Set(["sem-autorizacao", "divergente", "sem-xml"]);
-/** Entra na soma: foi autorizada e não foi cancelada. */
+/** Entra na soma: foi autorizada, não foi cancelada nem substituída. */
 const VALID_STATES: ReadonlySet<XmlState> = new Set(["autorizada", "divergente"]);
 export const isValidState = (state: XmlState): boolean => VALID_STATES.has(state);
 
 /**
  * O que a nota é para o cliente. saida: ele emitiu · entrada: comprou, tomou o serviço, pagou o frete ou emitiu a própria
- * nota de entrada · outra: só participa (o remetente que não paga o frete); aparece, mas não soma.
+ * nota de entrada · outra: só participa (o remetente que não paga o frete) ou declarou que não reconhece a nota; aparece, mas
+ * não soma.
  */
 export const XML_SIDES = ["saida", "entrada", "outra"] as const;
 export type XmlSide = (typeof XML_SIDES)[number];
@@ -80,8 +83,9 @@ export interface XmlNote extends BaseEntity {
   purpose?: XmlPurpose;
   nature?: string;
   cfops?: string[];
-  /** Centavos. */
+  /** Centavos, já sem o desconto. */
   total: number;
+  discount?: number;
   taxes?: Partial<Record<XmlTax, number>>;
   protocol?: string;
   /** Como está no XML; `state` é a de agora. */
@@ -95,7 +99,7 @@ export interface XmlNote extends BaseEntity {
   events: XmlNoteEvent[];
   /** Quem é cliente do escritório na nota: "<cliente>|<lado>" e, para o filtro sem cliente, só o lado. */
   links: string[];
-  /** Cliente que emitiu: é dele a numeração. */
+  /** Cliente que vendeu ou prestou o serviço: é dele a numeração. */
   issuerClientId?: string;
   /** Ninguém na nota é cliente. */
   orphan?: true;
@@ -103,7 +107,7 @@ export interface XmlNote extends BaseEntity {
   docs: string[];
   /** Começos das palavras dos nomes, para a busca. */
   terms: string[];
-  /** Importações em que ela veio (até `MAX_NOTE_IMPORTS`): sem nenhuma, a nota sai. */
+  /** Importações em que ela veio (até `MAX_NOTE_IMPORTS`, e depois `MORE_IMPORTS`): sem nenhuma, a nota sai. */
   imports: string[];
   /** Última mudança no que se exporta. */
   touchedAt: string;
@@ -150,11 +154,26 @@ export interface XmlBox extends BaseEntity {
   orphans: number;
   /** Conteúdo comprimido. */
   bytes: number;
+  /** Notas de serviço substituídas que ainda não chegaram. */
+  replaced?: XmlReplaced[];
   /** Instante da última mudança: a próxima é sempre depois, mesmo com o relógio de outro servidor atrasado. */
   at: string;
 }
 
+/** Nota de serviço substituída por outra, no formato das prefeituras: ele só diz o número, sem o mês. */
+export interface XmlReplaced {
+  issuer: string;
+  number: number;
+  /** Número e dia da que substitui. */
+  by: number;
+  on: string;
+}
+
 const MAX_NOTE_IMPORTS = 5;
+/** A nota veio em mais importações do que se guarda: desfazer as que estão aqui não a tira. */
+const MORE_IMPORTS = "+";
+/** Substituídas à espera, por escritório: acima disso saem as mais antigas. */
+const MAX_REPLACED = 1000;
 
 export const xmlNoteId = (officeId: string, docId: string): string => `${officeId}__${docId}`;
 export const xmlMonthId = (clientId: string, month: string): string => `${clientId}__${month}`;
@@ -173,9 +192,13 @@ export const linksOf = (note: Pick<XmlNote, "links">): { clientId: string; side:
 // Situação e cliente
 // ---------------------------------------------------------------------------
 
+/** Evento deduzido da nota que substitui esta. A Sefaz não cancela a substituída: por isso ele é diferente do cancelamento. */
+const REPLACED = "substituida";
+
 export function stateOf(note: Pick<XmlNote, "kind" | "xml" | "status" | "mismatch" | "events">): XmlState {
   if (note.kind === "inutilizacao") return "inutilizada";
   if (note.status === "cancelada" || note.events.some((e) => e.cancels)) return "cancelada";
+  if (note.events.some((e) => e.code === REPLACED)) return "substituida";
   if (!note.xml) return "sem-xml";
   if (note.status === "autorizada") return note.mismatch ? "divergente" : "autorizada";
   return note.status ?? "sem-xml";
@@ -204,6 +227,34 @@ export function clientDirectory(clients: readonly { id: string; document: string
   };
 }
 
+/** Eventos em que uma das partes diz se reconhece a nota. Os do destinatário (na nota de serviço, o tomador) também dizem quem ele é. */
+const VERDICTS: Record<string, { by: "issuer" | "recipient"; refuses?: boolean }> = {
+  "210200": { by: "recipient", refuses: false },
+  "210210": { by: "recipient" },
+  "210220": { by: "recipient", refuses: true },
+  "210240": { by: "recipient", refuses: true },
+  e202201: { by: "issuer", refuses: false },
+  e202205: { by: "issuer", refuses: true },
+  e203202: { by: "recipient", refuses: false },
+  e203206: { by: "recipient", refuses: true },
+};
+/** A prefeitura anulou a rejeição. */
+const REFUSAL_ANNULLED = "e205208";
+
+/**
+ * Quem declarou que não reconhece a nota ("desconhecimento da operação", "operação não realizada", rejeição do serviço). Vale a
+ * última palavra de cada um: os eventos ficam em ordem.
+ */
+export function refusalsOf(events: readonly Pick<XmlNoteEvent, "code">[]): { issuer: boolean; recipient: boolean } {
+  const refused = { issuer: false, recipient: false };
+  for (const { code } of events) {
+    const verdict = VERDICTS[code];
+    if (verdict?.refuses !== undefined) refused[verdict.by] = verdict.refuses;
+    if (code === REFUSAL_ANNULLED) refused.issuer = refused.recipient = false;
+  }
+  return refused;
+}
+
 /** Liga a nota aos clientes. Cada cliente tem um lado só: quem emitiu para a própria filial vê uma saída. */
 export function linkNote(note: XmlNote, find: XmlDirectory): XmlNote {
   const issuer = find(note.issuer.doc) ?? note.issuerClientId;
@@ -211,9 +262,10 @@ export function linkNote(note: XmlNote, find: XmlDirectory): XmlNote {
   const add = (clientId: string | undefined, side: XmlSide) => {
     if (clientId && !sides.has(clientId)) sides.set(clientId, side);
   };
-  add(issuer, note.entry ? "entrada" : "saida");
+  const refused = refusalsOf(note.events);
+  add(issuer, refused.issuer ? "outra" : note.entry ? "entrada" : "saida");
   // Nota de entrada emitida por outra empresa: para o cliente que está nela, não é uma compra.
-  add(find(note.recipient?.doc), note.entry ? "outra" : "entrada");
+  add(find(note.recipient?.doc), note.entry || refused.recipient ? "outra" : "entrada");
   for (const other of note.others ?? []) add(find(other.doc), "outra");
   return { ...note, links: [...new Set(sides.values()), ...[...sides].map(([clientId, side]) => `${clientId}|${side}`)], issuerClientId: issuer, orphan: !sides.size || undefined };
 }
@@ -272,30 +324,62 @@ export interface XmlMerge {
   changes: XmlChange[];
   files: Pick<XmlFile, "id" | "noteId" | "data">[];
   tally: XmlTally;
+  /** Substituídas que continuam sem chegar: vão para o que o escritório guarda. */
+  replaced: XmlReplaced[];
 }
 
 export interface XmlContext {
   officeId: string;
   importId: string;
   now: string;
+  /** Substituídas que o escritório ainda espera. */
+  replaced?: readonly XmlReplaced[];
 }
 
-/** A NFS-e que substitui outra cancela a primeira: a prefeitura registra esse evento sozinha. */
+/**
+ * O que a nota nova faz à que ela substitui. Na de serviço, a prefeitura registra sozinha o cancelamento; no frete e nas contas
+ * de consumo, a antiga continua autorizada na Sefaz, mas o valor que vale é o da nova.
+ */
+function replacement(old: { id: string; key?: string; kind: XmlKind }, by: number, on: string): XmlEventDoc {
+  const service = old.kind === "nfse";
+  const [code, label] = service ? ["e105102", "Cancelamento por substituição"] : [REPLACED, "Substituição"];
+  return { type: "evento", noteId: old.id, key: old.key, kind: old.kind, code, seq: 1, label, at: on, cancels: service, text: `Substituída pela nota ${by}.` };
+}
+
+/** Com a chave da substituída, dá para achá-la na hora, ou guardar que ela já não vale antes mesmo de chegar. */
 function replacedBy(doc: XmlDoc): XmlEventDoc | null {
   const old = doc.type === "nota" && doc.replaces ? keyInfo(doc.replaces) : null;
-  if (!old || doc.type !== "nota" || old.id === doc.id) return null;
-  return { type: "evento", noteId: old.id, key: old.key, kind: old.kind, code: "e105102", seq: 1, label: "Cancelamento por substituição", at: doc.issuedOn, cancels: true, text: `Substituída pela nota ${doc.number}.` };
+  return old && doc.type === "nota" && old.id !== doc.id ? replacement(old, doc.number, doc.issuedOn) : null;
 }
 
-/** Identidade de outra nota de serviço com o mesmo prestador, número e mês (ele tem inscrição em duas prefeituras). */
-const twinId = (doc: XmlNoteDoc): string => doc.key ?? `${doc.id}-${doc.total}`;
+/** Só com o número dela, é preciso procurar. */
+const replacedNumber = (doc: XmlDoc): XmlReplaced[] =>
+  doc.type === "nota" && doc.replacesNumber && doc.issuer.doc ? [{ issuer: doc.issuer.doc, number: doc.replacesNumber, by: doc.number, on: doc.issuedOn }] : [];
+
+/** Onde ela pode estar: do mês da que substitui até um ano antes, da mais nova para a mais antiga (o número recomeça a cada ano). */
+const replacedIds = ({ issuer, number, on }: XmlReplaced): string[] =>
+  Array.from({ length: 13 }, (_, i) => addMonths(on.slice(0, 7), -i)).map((month) => serviceNoteId(issuer, number, `${month.slice(2, 4)}${month.slice(5, 7)}`));
+
+const grossOf = ({ total, discount = 0 }: { total: number; discount?: number }): number => total + discount;
+
+/**
+ * Outra nota de serviço com o mesmo prestador, número e mês: ele tem inscrição em duas prefeituras, ou trocou de sistema no
+ * meio do mês. O valor comparado é o cheio, porque nem todo formato traz o desconto.
+ */
+function isAnother(doc: XmlNoteDoc, note: XmlNote): boolean {
+  if (doc.key && note.key) return doc.key !== note.key;
+  const [a, b] = [doc.recipient?.doc, note.recipient?.doc];
+  return Boolean(note.xml) && (grossOf(doc) !== grossOf(note) || Boolean(a && b && a !== b));
+}
+
+const twinId = (doc: XmlNoteDoc): string => doc.key ?? [doc.id, doc.total, doc.recipient?.doc].filter((part) => part !== undefined).join("-");
 
 /** Linhas que a gravação precisa ter lido antes de `mergeXmls`. */
 export function noteIdsOf(incoming: readonly IncomingXml[], officeId: string): string[] {
   const idsOf = (doc: XmlDoc): string[] => {
     if (doc.type === "evento") return [doc.noteId, ...(doc.key ? [doc.key] : [])];
     const replaced = replacedBy(doc);
-    return [doc.id, ...(doc.type === "nota" && doc.kind === "nfse" ? [twinId(doc)] : []), ...(replaced ? idsOf(replaced) : [])];
+    return [doc.id, ...(doc.type === "nota" && doc.kind === "nfse" ? [twinId(doc)] : []), ...(replaced ? idsOf(replaced) : []), ...replacedNumber(doc).flatMap(replacedIds)];
   };
   return [...new Set(incoming.flatMap(({ doc }) => idsOf(doc)))].map((id) => xmlNoteId(officeId, id));
 }
@@ -308,12 +392,12 @@ function isBetter(doc: XmlNoteDoc, note: XmlNote): boolean {
 }
 
 /** Junta os documentos lidos ao que o escritório já tem. `notes` traz as linhas de `noteIdsOf` que existem. */
-export function mergeXmls(incoming: readonly IncomingXml[], notes: ReadonlyMap<string, XmlNote>, find: XmlDirectory, { officeId, importId, now }: XmlContext): XmlMerge {
+export function mergeXmls(incoming: readonly IncomingXml[], notes: ReadonlyMap<string, XmlNote>, find: XmlDirectory, { officeId, importId, now, replaced = [] }: XmlContext): XmlMerge {
   const after = new Map<string, XmlNote>();
   const files = new Map<string, XmlMerge["files"][number]>();
   const tally = { ...EMPTY_TALLY };
   const read = (docId: string) => after.get(xmlNoteId(officeId, docId)) ?? notes.get(xmlNoteId(officeId, docId));
-  const importsOf = (note: Pick<XmlNote, "imports">) => (note.imports.includes(importId) || note.imports.length >= MAX_NOTE_IMPORTS ? note.imports : [...note.imports, importId]);
+  const importsOf = ({ imports }: Pick<XmlNote, "imports">) => (imports.includes(importId) || imports.includes(MORE_IMPORTS) ? imports : [...imports, imports.length < MAX_NOTE_IMPORTS ? importId : MORE_IMPORTS]);
   const keep = (id: string, noteId: string, { data, size, bytes, crc }: IncomingXml): XmlContent => {
     files.set(id, { id, noteId, data });
     return { size, bytes, crc };
@@ -321,7 +405,9 @@ export function mergeXmls(incoming: readonly IncomingXml[], notes: ReadonlyMap<s
   const save = (docId: string, fields: NoteFields, current: XmlNote | undefined, changes: Partial<XmlNote>): XmlNote => {
     const id = xmlNoteId(officeId, docId);
     const base = { id, organizationId: "", createdAt: now, updatedAt: now, officeId, events: [], links: [], state: "sem-xml" as const, imports: [] };
-    const { createdAt, events, imports, issuerClientId } = current ?? { ...base, issuerClientId: undefined };
+    const { createdAt, events, imports } = current ?? base;
+    // O XML pode desmentir o que o evento fazia supor: se quem vendeu é outro, o cliente de antes não fica.
+    const issuerClientId = current?.issuer.doc === fields.issuer.doc ? current?.issuerClientId : undefined;
     const day = fields.issuedOn ?? `${fields.month}-01`;
     const note = settled({ ...base, ...fields, day, createdAt, events, issuerClientId, imports: importsOf({ imports }), touchedAt: now, ...changes }, find);
     after.set(id, note);
@@ -329,13 +415,15 @@ export function mergeXmls(incoming: readonly IncomingXml[], notes: ReadonlyMap<s
   };
   const repeat = (docId: string, current: XmlNote) => {
     tally.repeated++;
-    if (importsOf(current) !== current.imports) after.set(xmlNoteId(officeId, docId), { ...current, imports: importsOf(current) });
+    // Ela pode ter ganhado dono depois de entrar: importar de novo também acerta isso.
+    const note = relinked(current, find, now) ?? current;
+    const imports = importsOf(note);
+    if (note !== current || imports !== note.imports) after.set(xmlNoteId(officeId, docId), { ...note, imports });
   };
 
   const receiveNote = (item: IncomingXml, doc: XmlNoteDoc | XmlVoidDoc) => {
     const same = read(doc.id);
-    const isOther = doc.type === "nota" && doc.kind === "nfse" && same?.xml && same.total !== doc.total && !(doc.key && doc.key === same.key);
-    const docId = isOther ? twinId(doc) : doc.id;
+    const docId = doc.type === "nota" && doc.kind === "nfse" && same && isAnother(doc, same) ? twinId(doc) : doc.id;
     const current = read(docId);
     if (current?.xml && (doc.type === "inutilizacao" || !isBetter(doc, current))) return repeat(docId, current);
     const id = xmlNoteId(officeId, docId);
@@ -359,7 +447,7 @@ export function mergeXmls(incoming: readonly IncomingXml[], notes: ReadonlyMap<s
     const id = xmlNoteId(officeId, docId);
     const event: XmlNoteEvent = { code, seq, label, at, protocol, text, author, cancels: doc.cancels || undefined, xml: item && keep(eventFileId(id, doc), id, item) };
     const events = [...(current?.events ?? []).filter((e) => e !== known), event].sort((a, b) => a.at.localeCompare(b.at));
-    save(docId, current ?? fieldsOfKey(doc), current, { events });
+    save(docId, current?.xml ? current : draftOf(doc, current), current, { events });
     if (item) tally.events++;
   };
 
@@ -367,10 +455,21 @@ export function mergeXmls(incoming: readonly IncomingXml[], notes: ReadonlyMap<s
     tally.read++;
     if (item.doc.type === "evento") receiveEvent(item.doc, item);
     else receiveNote(item, item.doc);
-    const replaced = replacedBy(item.doc);
-    if (replaced) receiveEvent(replaced);
+    const old = replacedBy(item.doc);
+    if (old) receiveEvent(old);
   }
-  return { changes: [...after.values()].map((note) => ({ before: notes.get(note.id), after: note })), files: [...files.values()], tally };
+  // No fim, porque a substituída pode vir depois no mesmo lote, ou já estar esperando desde outra importação.
+  const waiting = new Map([...replaced, ...incoming.flatMap(({ doc }) => replacedNumber(doc))].map((r) => [`${r.issuer}-${r.number}-${r.by}`, r]));
+  for (const [id, r] of waiting) {
+    const found = replacedIds(r).find((docId) => {
+      const old = read(docId);
+      return old?.xml && (old.issuedOn ?? "") <= r.on;
+    });
+    if (!found) continue;
+    receiveEvent(replacement({ id: found, kind: "nfse" }, r.by, r.on));
+    waiting.delete(id);
+  }
+  return { changes: [...after.values()].map((note) => ({ before: notes.get(note.id), after: note })), files: [...files.values()], tally, replaced: [...waiting.values()].slice(-MAX_REPLACED) };
 }
 
 const docsOf = (parties: readonly (XmlParty | undefined)[]): string[] => [...new Set(parties.flatMap((p) => (p?.doc ? [p.doc, familyOf(p.doc)] : [])))];
@@ -379,9 +478,9 @@ const docsOf = (parties: readonly (XmlParty | undefined)[]): string[] => [...new
 type NoteFields = Omit<XmlNote, keyof BaseEntity | "officeId" | "day" | "events" | "links" | "imports" | "state" | "touchedAt" | "xml">;
 
 function noteFields(doc: XmlNoteDoc): NoteFields {
-  const { kind, key, model, serie, number, issuedOn, month, issuer, recipient, others, entry, purpose, nature, cfops, total, taxes, protocol, status, mismatch, cancelledAt } = doc;
+  const { kind, key, model, serie, number, issuedOn, month, issuer, recipient, others, entry, purpose, nature, cfops, total, discount, taxes, protocol, status, mismatch, cancelledAt } = doc;
   return {
-    ...{ kind, key, model, serie, number, issuedOn, month, issuer, recipient, entry, purpose, nature, total, protocol, status, mismatch, cancelledAt },
+    ...{ kind, key, model, serie, number, issuedOn, month, issuer, recipient, entry, purpose, nature, total, discount, protocol, status, mismatch, cancelledAt },
     others: others.length ? others : undefined,
     cfops: cfops.length ? cfops : undefined,
     taxes: Object.keys(taxes).length ? taxes : undefined,
@@ -390,11 +489,15 @@ function noteFields(doc: XmlNoteDoc): NoteFields {
   };
 }
 
-/** Nota de que só se conhece a chave, pelo evento que chegou antes dela. */
-function fieldsOfKey({ key, kind, at }: XmlEventDoc): NoteFields {
+/**
+ * Nota de que só se conhece a chave, pelos eventos que chegaram antes dela. Quem se manifestou é o destinatário: é por ele que o
+ * cliente fica sabendo que falta o XML de uma compra. Se é o próprio emitente da chave, ele emitiu como tomador do serviço.
+ */
+function draftOf({ key, kind, code, author, at }: XmlEventDoc, current: XmlNote | undefined): NoteFields {
   const info = keyInfo(key ?? "");
-  const issuer: XmlParty = info ? { doc: info.issuer } : {};
-  return { kind, key, model: info?.model, serie: info?.serie, number: info?.number ?? 0, month: info?.month ?? at.slice(0, 7), issuer, total: 0, docs: docsOf([issuer]), terms: [] };
+  const recipient = VERDICTS[code]?.by === "recipient" && author ? { doc: author } : current?.recipient;
+  const issuer: XmlParty = info && info.issuer !== recipient?.doc ? { doc: info.issuer } : {};
+  return { kind, key, model: info?.model, serie: info?.serie, number: info?.number ?? 0, month: info?.month ?? at.slice(0, 7), issuer, recipient, total: 0, docs: docsOf([issuer, recipient]), terms: [] };
 }
 
 function voidFields(doc: XmlVoidDoc): NoteFields {
@@ -478,13 +581,24 @@ function countNotes(changes: readonly XmlChange[], deltas: MonthDeltas): void {
 }
 
 /** O que é preciso da nota para saber a série dela. */
-export type XmlNumbered = Pick<XmlNote, "officeId" | "kind" | "model" | "serie" | "number" | "issuedOn" | "month" | "issuer" | "issuerClientId">;
+export type XmlNumbered = Pick<XmlNote, "officeId" | "kind" | "key" | "model" | "serie" | "number" | "issuedOn" | "month" | "issuer" | "issuerClientId">;
+
+/**
+ * Na nota de serviço, a numeração é a do sistema que a gerou: a da prefeitura costuma recomeçar a cada ano, e a do Sistema
+ * Nacional não recomeça. null = emitida pelo tomador, que tem outra sequência, de poucas notas: não se confere.
+ */
+function serviceSerie({ key, issuer, issuedOn, month }: XmlNumbered): string | null {
+  const info = key ? keyInfo(key) : null;
+  if (info && info.issuer !== issuer.doc) return null;
+  // Oitava posição da chave: 1 = sistema da prefeitura · 2 = Sistema Nacional.
+  return key?.[7] === "2" ? NATIONAL_SERIE : (issuedOn ?? month).slice(0, 4);
+}
 
 /** Série a que a nota pertence. undefined = numeração que não se controla. */
 export function seriesOf(note: XmlNumbered): Pick<XmlSeries, "id" | "clientId" | "issuer" | "model" | "serie"> | undefined {
   const issuer = note.issuer.doc;
   if (!note.issuerClientId || !issuer || !note.number) return undefined;
-  const [model, serie] = note.kind === "nfse" ? ["nfse", (note.issuedOn ?? note.month).slice(0, 4)] : [note.model, note.serie];
+  const [model, serie] = note.kind === "nfse" ? ["nfse", serviceSerie(note)] : [note.model, note.serie];
   if (!model || !serie || isSharedSerie(model, serie)) return undefined;
   return { id: `${note.officeId}__${issuer}__${model}__${serie}`, clientId: note.issuerClientId, issuer, model, serie };
 }
@@ -625,9 +739,9 @@ export function monthSituation(card: XmlMonth | undefined): MonthSituation {
   return notesIn(card) ? "pronto" : "sem-notas";
 }
 
-/** O cartão depois de uma exportação feita em `at`. O que mudou enquanto ela descia fica para a próxima. */
+/** O cartão depois de uma exportação feita em `at`. O que mudou enquanto ela descia fica para a próxima; se saiu tudo, não há mês exportado. */
 export function withExport(card: XmlMonth, at: string, byName: string): XmlMonth {
-  if ((card.exportedAt ?? "") >= at) return card;
+  if ((card.exportedAt ?? "") >= at || !Object.keys(card.totals).length) return card;
   return { ...card, exportedAt: at, exportedByName: byName, changed: (card.touchedAt ?? "") > at || undefined };
 }
 

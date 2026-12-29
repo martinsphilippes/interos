@@ -59,7 +59,8 @@ export function UndoImportButton({ officeId, row, undo, onDone, className }: { o
     const result = await inTurns(undo)({ officeId, id: row.id });
     if (!result.ok) return void toast.error(result.error);
     const { notes } = result.data;
-    toast.success(notes ? `Importação desfeita: ${notes === 1 ? "saiu 1 nota" : `saíram ${formatNumber(notes)} notas`}` : "Importação desfeita");
+    const left = notes ? (notes === 1 ? "saiu 1 nota" : `saíram ${formatNumber(notes)} notas`) : added ? "as notas ficaram, porque vieram também em outra importação" : "";
+    toast.success(`Importação desfeita${left ? `: ${left}` : ""}`);
     onDone?.();
     router.refresh();
   };
@@ -73,7 +74,7 @@ export function UndoImportButton({ officeId, row, undo, onDone, className }: { o
         onOpenChange={setOpen}
         destructive
         title="Desfazer a importação?"
-        description={`${added ? `${added === 1 ? "Sai a nota que só veio" : `Saem as ${formatNumber(added)} notas que só vieram`} nela. ` : ""}O que ela completou em notas que já estavam aqui continua valendo.`}
+        description={`${added ? `Sai o que só veio nela: ${added === 1 ? "1 nota" : `até ${formatNumber(added)} notas`}. ` : ""}O que ela completou em notas que já estavam aqui continua valendo.`}
         confirmLabel="Desfazer"
         onConfirm={confirm}
       />

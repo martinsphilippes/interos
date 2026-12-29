@@ -159,7 +159,7 @@ async function numbersLeft({ tx, officeId }: OpenBook, changes: readonly XmlChan
   for (const place of new Set(shrunk.map(({ issuer, month }) => `${issuer}|${month}`))) {
     const [issuer, month] = place.split("|");
     const query = orgQuery(COLLECTIONS.partnerXmls, [["officeId", "==", officeId], ["month", "==", month], ["issuer.doc", "==", issuer]]);
-    const { docs } = await tx.getUnlocked(query.select("officeId", "kind", "model", "serie", "number", "issuedOn", "month", "issuer", "issuerClientId"));
+    const { docs } = await tx.getUnlocked(query.select("officeId", "kind", "key", "model", "serie", "number", "issuedOn", "month", "issuer", "issuerClientId"));
     for (const d of docs) {
       const note = entityOf<XmlNote>(d);
       const series = moved.has(d.id) || note.kind === "inutilizacao" ? undefined : seriesOf(note);
@@ -276,7 +276,8 @@ export async function storeXmls(office: XmlOffice, { code, batch, files }: XmlBa
       const move = await openImport(book, code, actor);
       if ((move.blocks[batch] ?? 0) > index) return;
       const notes = await readOwn<XmlNote>(book, COLLECTIONS.partnerXmls, noteIdsOf(block, office.id));
-      const merge = mergeXmls(block, notes, block.length ? await directoryOf(book) : () => undefined, { officeId: office.id, importId: code, now: book.at });
+      const merge = mergeXmls(block, notes, block.length ? await directoryOf(book) : () => undefined, { officeId: office.id, importId: code, now: book.at, replaced: book.box.replaced });
+      book.box.replaced = merge.replaced.length ? merge.replaced : undefined;
       const added = merge.changes.filter((c) => !c.before).length;
       if (added && book.box.notes + added > xmlLimit(office)) throw new BusinessError(`O escritório chegou ao limite de ${count(xmlLimit(office), "nota guardada", "notas guardadas")}. Fale com a Intercert para aumentar.`);
       await saveNotes(book, merge.changes, merge.files);
@@ -382,7 +383,7 @@ export async function relinkXmls(officeId: string, documents: readonly string[],
   const waiting = new Set<string>();
   for (let i = 0; i < roots.length; i += SEARCH_DOCS) {
     const query = orgQuery(COLLECTIONS.partnerXmls, [["officeId", "==", officeId], ["docs", "array-contains-any", roots.slice(i, i + SEARCH_DOCS)]]);
-    const { docs } = await query.select("issuer", "recipient", "others", "entry", "links", "issuerClientId").get();
+    const { docs } = await query.select("issuer", "recipient", "others", "entry", "events", "links", "issuerClientId").get();
     for (const d of docs) if (relinked(entityOf<XmlNote>(d), known, "")) waiting.add(d.id);
   }
   const ids = [...waiting];

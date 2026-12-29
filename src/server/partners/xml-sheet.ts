@@ -9,7 +9,7 @@ import { sheetColumns, type XmlColumn, type XmlRow } from "@/domain/partners/xml
 
 export const XLSX_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 
-const FORMATS: Record<NonNullable<XmlColumn["format"]>, string> = { valor: "#,##0.00", data: "dd/mm/yyyy" };
+const FORMATS: Record<NonNullable<XmlColumn["format"]>, string> = { valor: "#,##0.00", data: "dd/mm/yyyy", numero: "0" };
 
 function cell({ format, value }: XmlColumn, row: XmlRow): ExcelJS.CellValue {
   const v = value(row);

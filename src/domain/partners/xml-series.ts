@@ -19,7 +19,7 @@ export interface XmlExcuse {
   byName: string;
 }
 
-/** Os números de uma série. Id = `<escritório>__<emitente>__<modelo>__<série>`; na nota de serviço, também o ano. */
+/** Os números de uma série. Id = `<escritório>__<emitente>__<modelo>__<série>`; na nota de serviço, a série é o ano ou `NATIONAL_SERIE`. */
 export interface XmlSeries extends BaseEntity {
   officeId: string;
   clientId: string;
@@ -39,6 +39,9 @@ export interface XmlSeries extends BaseEntity {
   /** Tem salto grande ou numeração espalhada: ninguém é cobrado por isso, mas o contador precisa ver. */
   odd?: true;
 }
+
+/** A numeração das notas de serviço geradas pelo Sistema Nacional: uma só por emitente, que não recomeça com o ano. */
+export const NATIONAL_SERIE = "nacional";
 
 /** Série das notas avulsas, emitidas no site do Fisco: é ele quem numera, e vários contribuintes dividem a sequência. */
 export const isSharedSerie = (model: string, serie: string): boolean => model === "55" && Number(serie) >= 890 && Number(serie) <= 919;
@@ -143,14 +146,17 @@ const MAX_DISTANCE = 12;
 const monthsBetween = (from: string, to: string): number => (Number(to.slice(0, 4)) - Number(from.slice(0, 4))) * 12 + Number(to.slice(5, 7)) - Number(from.slice(5, 7));
 
 /**
- * O que falta entre os números que existem. Entre duas notas do mesmo mês, falta nesse mês. Entre meses seguidos, conta no
- * segundo, dizendo que pode ser do primeiro. Se há um mês sem nota nenhuma no meio, é dele: os números provam que houve.
+ * O que falta entre os números que existem. Entre duas notas do mesmo mês, falta nesse mês. Entre meses diferentes, é do mês sem
+ * nota nenhuma no meio, se houver: os números provam que houve notas nele. Não havendo, conta no segundo, dizendo que pode ser do
+ * primeiro.
  */
 export function seriesReport({ model, months, voided, excused }: Pick<XmlSeries, "model" | "months" | "voided" | "excused">): SeriesReport {
   const service = model === "nfse";
   const known = Object.entries(months).flatMap(([month, text]) => parseRanges(text).map(([from, to]) => ({ from, to, month })));
-  known.sort((a, b) => a.from - b.from || a.to - b.to);
-  const counts = new Map(Object.entries(months).map(([month, text]) => [month, countNumbers(parseRanges(text))]));
+  // O mês desempata: sem ele, o resultado dependeria da ordem em que as notas foram importadas.
+  known.sort((a, b) => a.from - b.from || a.to - b.to || a.month.localeCompare(b.month));
+  // Do mês espalhado só se sabe que passou do limite: a faixa dele, do primeiro ao último, não é quantidade de notas.
+  const counts = new Map(Object.entries(months).map(([month, text]) => [month, text.startsWith(SCATTERED) ? MAX_MONTH_RANGES + 1 : countNumbers(parseRanges(text))]));
   const settled = joinRanges([...parseRanges(voided), ...excused.map((e): NumberRange => [e.from, e.to])]);
   const gaps: XmlGap[] = [];
   const jumps: XmlGap[] = [];
@@ -163,9 +169,10 @@ export function seriesReport({ model, months, voided, excused }: Pick<XmlSeries,
       if (missing.length && distance <= MAX_DISTANCE) {
         const most = Math.max(counts.get(early)!, counts.get(late)!);
         const limit = service ? Math.max(SERVICE_JUMP_MIN, most) : Math.max(JUMP_MIN, JUMP_TIMES * most * Math.max(1, distance));
-        const month = distance > 1 ? addMonths(late, -1) : late;
+        const between = Array.from({ length: Math.max(0, distance - 1) }, (_, i) => addMonths(late, -1 - i));
+        const empty = between.find((month) => !counts.has(month));
         const list = countNumbers(missing) > limit ? jumps : gaps;
-        for (const [from, to] of missing) list.push({ from, to, month, ...(distance === 1 ? { or: early } : {}) });
+        for (const [from, to] of missing) list.push({ from, to, month: empty ?? late, ...(distance && !empty ? { or: early } : {}) });
       }
     }
     if (next.to > last.to) last = next;
