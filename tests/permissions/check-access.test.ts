@@ -281,8 +281,8 @@ describe("repositório real", () => {
   // dispensar e voltar a cobrar números, cadastrar e excluir sem cliente, exportar) e 5 handlers de API (receber os XML,
   // encerrar a importação, baixar um, a planilha e o arquivo da exportação) no portal.
   // Bradesco (parte 2b-2d-4): + 1 rota de cron, isenta (o banco de hora em hora, /api/cron/banco).
-  it("inventário: 153 páginas (16 isentas; 25 do Portal do Contador; 14 do app do cliente), 517 funções 'use server' (8 isentas; 78 do portal; 14 do app), 66 handlers de API (26 isentos) e 8 rotas do app", () => {
-    expect(report.totals).toMatchObject({ pages: 153, pagesExempt: 16, serverFunctions: 517, serverFunctionsExempt: 8, apiHandlers: 66, apiExempt: 26, portalPages: 25, portalServerFunctions: 78, portalApiHandlers: 14, clientPages: 14, clientServerFunctions: 14, clientHandlers: 8 });
+  it("inventário: 153 páginas (16 isentas; 25 do Portal do Contador; 14 do app do cliente), 518 funções 'use server' (8 isentas; 78 do portal; 14 do app), 66 handlers de API (26 isentos) e 8 rotas do app", () => {
+    expect(report.totals).toMatchObject({ pages: 153, pagesExempt: 16, serverFunctions: 518, serverFunctionsExempt: 8, apiHandlers: 66, apiExempt: 26, portalPages: 25, portalServerFunctions: 78, portalApiHandlers: 14, clientPages: 14, clientServerFunctions: 14, clientHandlers: 8 });
   });
 
   it("categorias estruturais zeradas: toda página/função/rota tem dono, toda chave existe, todo guard aponta para função, nenhum público trocado", () => {

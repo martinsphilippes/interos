@@ -3,7 +3,7 @@
 import * as React from "react";
 import { useRouter } from "next/navigation";
 import { MessageCircle, SearchX } from "lucide-react";
-import type { BoletoSendRow, MetaSendStatus } from "@/server/finance/boleto-send";
+import type { BoletoMessages, BoletoSendRow, MetaSendStatus } from "@/server/finance/boleto-send";
 import { returnBoletoSendsAction, stepDeviceSendsAction } from "@/server/finance/boleto-send-actions";
 import { BOLETO_SEND_LABELS, type SendGroup } from "@/domain/boleto-send";
 import type { ActionResult, BoletoSendStatus } from "@/domain/types";
@@ -43,7 +43,20 @@ const targetOf = (value: string): DeviceTarget => (value === "web" ? "web" : "ap
  * «Enviar boletos»: a lista do que falta mandar e as duas vias em cima dela. A situação de cada boleto é uma só no
  * servidor, então as vias podem andar juntas sem repetir cliente.
  */
-export function BoletoSendView({ rows: serverRows, meta, samples, canEditTemplates }: { rows: BoletoSendRow[]; meta: MetaSendStatus; samples: { meta: string; device: string } | null; canEditTemplates: boolean }) {
+export function BoletoSendView({
+  rows: serverRows,
+  meta,
+  messages,
+  canEditTemplates,
+  canEditMessage,
+}: {
+  rows: BoletoSendRow[];
+  meta: MetaSendStatus;
+  /** null: falta o beneficiário, que vai na mensagem das duas vias. */
+  messages: BoletoMessages | null;
+  canEditTemplates: boolean;
+  canEditMessage: boolean;
+}) {
   const router = useRouter();
   const leftOut = useLeftOut("envio");
   const target = targetOf(useBrowserStore(targetStore));
@@ -87,7 +100,7 @@ export function BoletoSendView({ rows: serverRows, meta, samples, canEditTemplat
 
   return (
     <div className="flex flex-col gap-4">
-      {samples ? null : (
+      {messages ? null : (
         <Notice tone="danger">
           Falta a razão social e o CNPJ de quem recebe, que vão na mensagem do boleto.{" "}
           <ScreenLink href="/admin/integracoes" className="font-medium underline underline-offset-2">
@@ -106,8 +119,8 @@ export function BoletoSendView({ rows: serverRows, meta, samples, canEditTemplat
         </Notice>
       ) : null}
       <div className="grid gap-4 lg:grid-cols-2">
-        <MetaSendCard meta={meta} rows={rows} chosen={chosen} sample={samples?.meta} canEditTemplates={canEditTemplates} />
-        <DeviceSendCard run={run} state={device} chosen={chosen} sample={samples?.device} target={target} onTarget={targetStore.write} />
+        <MetaSendCard meta={meta} rows={rows} chosen={chosen} sample={messages?.meta} canEditTemplates={canEditTemplates} />
+        <DeviceSendCard run={run} state={device} chosen={chosen} message={messages?.device} canEditMessage={canEditMessage} target={target} onTarget={targetStore.write} />
       </div>
       <Card className="overflow-hidden">
         <div className="flex flex-col gap-3 border-b border-border px-4 py-3 xl:flex-row xl:items-center xl:justify-between">

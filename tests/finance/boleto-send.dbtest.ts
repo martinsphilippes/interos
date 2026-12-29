@@ -8,10 +8,10 @@
  * - o «Enviar boleto» de uma cobrança marca o envio; os modelos na Meta; a lista da tela.
  *
  * O relógio fica em 2031: as mensagens de outros testes não contam no limite de 24 h. Tudo com prefixo próprio, apagado
- * no fim; o estado da fila (setting) que existir antes volta no fim.
+ * no fim; o estado da fila e a mensagem da empresa (settings) que existirem antes voltam no fim.
  */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Billing, BillingBoletoSend, Client, Communication, Contact, Contract, CurrentUser, MessageTemplate, Notification, PortalLink, Settings } from "@/domain/types";
+import type { Billing, BillingBoletoSend, Client, Communication, Contact, Contract, CurrentUser, DomainEvent, MessageTemplate, Notification, PortalLink, Settings } from "@/domain/types";
 import type { OutboundWhatsappTemplate } from "@/server/integrations/whatsapp-cloud";
 import type { ProviderResult } from "@/server/integrations/providers";
 import { pixCrc16 } from "@/domain/bradesco-cobranca";
@@ -45,8 +45,11 @@ const { applyWhatsappStatuses } = await import("@/server/integrations/communicat
 const { sendBillingMessage } = await import("@/server/finance/service");
 const { SYSTEM_ACTOR } = await import("@/server/finance/billing");
 const { BOLETO_TEMPLATE_KINDS, boletoTemplateBody } = await import("@/domain/boleto-send");
+const { DEFAULT_BOLETO_TEXT } = await import("@/domain/boleto-text");
 const { PORTAL_BOLETO_URL_MASK, PORTAL_URL_MASK } = await import("@/domain/portal");
+const { saveBoletoText } = await import("@/server/finance/boleto-message");
 const {
+  boletoMessages,
   createBoletoTemplates,
   listBoletoSends,
   metaSendStatus,
@@ -65,6 +68,7 @@ const RUN = `bs${process.pid.toString(36)}${process.hrtime.bigint().toString(36)
 const ANA = { id: `${RUN}_ana`, name: "Ana Teste", role: "admin", isAdmin: true, isManager: true, departmentId: "financeiro" } as unknown as CurrentUser;
 const BIA = { ...ANA, id: `${RUN}_bia`, name: "Bia Teste" } as CurrentUser;
 const QUEUE_DOC = "setting_envio_boletos";
+const MESSAGE_DOC = "setting_mensagem_boleto";
 const ENV = { WHATSAPP_ACCESS_TOKEN: "teste-sem-envio", WHATSAPP_PHONE_NUMBER_ID: "000000000000000", WHATSAPP_BUSINESS_ACCOUNT_ID: "777", NEXT_PUBLIC_APP_URL: "https://interos.test" };
 const BENEFICIARY = { name: "EMPRESA TESTE LTDA", document: "11.222.333/0001-81" };
 const sql = () => docdb.sql();
@@ -117,13 +121,13 @@ const queueValue = async () => ((await getById<Settings>(COLLECTIONS.settings, Q
 const ids = (cases: Case[]) => cases.map((c) => c.id);
 let wamid = 0;
 
-let savedQueue: Settings | null = null;
+const saved: { queue: Settings | null; message: Settings | null } = { queue: null, message: null };
 beforeAll(async () => {
   if (!process.env.DATABASE_URL) throw new Error("Defina DATABASE_URL (veja scripts/db-local.sh)");
   vi.useFakeTimers({ toFake: ["Date"] });
   nextDay();
   for (const [name, value] of Object.entries(ENV)) vi.stubEnv(name, value);
-  savedQueue = await getById<Settings>(COLLECTIONS.settings, QUEUE_DOC);
+  [saved.queue, saved.message] = await Promise.all([QUEUE_DOC, MESSAGE_DOC].map((id) => getById<Settings>(COLLECTIONS.settings, id)));
   for (const kind of BOLETO_TEMPLATE_KINDS) {
     await create<MessageTemplate>(COLLECTIONS.messageTemplates, { name: `boleto_pdf_${kind}_v1`, language: "pt_BR", category: "utilidade", status: kind === "botao" ? "aprovado" : "em_analise", body: boletoTemplateBody(kind, BENEFICIARY), header: "document", variables: [], context: "cobranca" } as never, `${RUN}_${kind}`);
   }
@@ -131,7 +135,7 @@ beforeAll(async () => {
 
 beforeEach(async () => {
   nextDay();
-  await sql()`delete from interos.settings where id = ${QUEUE_DOC}`;
+  await sql()`delete from interos.settings where id in (${QUEUE_DOC}, ${MESSAGE_DOC})`;
   await sql()`update interos.billing set data = data - 'boletoSend' where id like ${`${RUN}%`} and data->'boletoSend'->>'status' in ('na_fila', 'enviando')`;
   meta.limit.mockReset().mockResolvedValue({ ok: true, tier: "TIER_2K" });
   meta.send.mockReset().mockImplementation(async () => ({ ok: true, externalId: `wamid.${RUN}.${++wamid}` }));
@@ -146,8 +150,8 @@ afterAll(async () => {
   await sql()`delete from interos.notifications where data->>'userId' like ${like}`;
   for (const table of ["billing", "contracts", "clients", "message_templates"]) await sql()`delete from interos.${sql()(table)} where id like ${like}`;
   await sql()`delete from interos.message_templates where data->>'metaId' like 'meta_boleto_pdf_%'`;
-  await sql()`delete from interos.settings where id = ${QUEUE_DOC}`;
-  if (savedQueue) await create<Settings>(COLLECTIONS.settings, { key: savedQueue.key, value: savedQueue.value, description: savedQueue.description } as never, QUEUE_DOC);
+  await sql()`delete from interos.settings where id in (${QUEUE_DOC}, ${MESSAGE_DOC})`;
+  for (const doc of [saved.queue, saved.message]) if (doc) await create<Settings>(COLLECTIONS.settings, { key: doc.key, value: doc.value, description: doc.description } as never, doc.id);
   vi.unstubAllEnvs();
   vi.useRealTimers();
   await closeDocdb();
@@ -479,6 +483,59 @@ describe("pelo WhatsApp do aparelho", () => {
     vi.setSystemTime(Date.now() + 16 * 60_000);
     expect((await prepare(BIA, c)).ready).toHaveLength(1);
     expect(await sendOf(c)).toMatchObject({ by: BIA.id });
+  });
+});
+
+describe("a mensagem que a empresa escreveu", () => {
+  const BIA_REF = { id: BIA.id, name: BIA.name };
+  const textOf = (conversation: { web: string }) => new URL(conversation.web).searchParams.get("text")!;
+  const changes = async () => (await list<DomainEvent>(COLLECTIONS.events, { where: [["type", "==", "settings.updated"]] })).filter((e) => e.actorId === BIA.id).map((e) => e.title);
+
+  it("vale da próxima conversa em diante, para quem quer que envie, e o registro guarda o que cada cliente recebeu", async () => {
+    const [before, after, later] = await boletos(3);
+    const { ready: standard } = await stepDeviceSends(ANA, { prepare: [before.id] });
+    expect(textOf(standard[0])).toContain("Aqui é a Intercert.");
+
+    await saveBoletoText("Oi, {contato}! *{valor}* até {vencimento}:  \r\n{linhaDigitavel}\n\nPix:\n{pix}\n\nPortal: {linkPortal}", BIA_REF);
+    const { ready } = await stepDeviceSends(ANA, { prepare: [after.id] });
+    const line = (await load(after.id)).boleto!.linhaDigitavel;
+    // Sem Pix nesta cobrança: sai o pedaço inteiro.
+    expect(textOf(ready[0])).toMatch(new RegExp(`^Oi, Dono! \\*R\\$\u00a0[\\d,]+\\* até \\d{2}/\\d{2}/2031:\\n${line!.replace(/\./g, "\\.")}\\n\\nPortal: https://interos\\.test/portal/[\\w-]{43}$`));
+
+    // Editada de novo com as duas conversas já abertas: o registro é do que foi na conversa.
+    await saveBoletoText("Outro texto: {linkBoleto}", BIA_REF);
+    await stepDeviceSends(ANA, { sent: [before.id, after.id] });
+    const [[first], [second]] = await Promise.all([before, after].map(messagesTo));
+    expect(first.body).toContain("Aqui é a Intercert.");
+    expect(second.body).toMatch(/^Oi, Dono!/);
+    expect(second.body).toContain(`Portal: ${PORTAL_URL_MASK}`);
+    expect((await sendOf(after))?.text).toBeUndefined();
+    expect(textOf((await stepDeviceSends(BIA, { prepare: [later.id] })).ready[0])).toMatch(/^Outro texto: https:/);
+    expect((await previewBoletoSend(ANA, later.id)).device).toBe(`Outro texto: ${PORTAL_BOLETO_URL_MASK}`);
+    // Número errado: a falha não carrega o texto.
+    await stepDeviceSends(BIA, { wrong: [later.id] });
+    expect(await sendOf(later)).toMatchObject({ status: "falha" });
+    expect((await sendOf(later))?.text).toBeUndefined();
+  });
+
+  it("quem mudou aparece na tela e no histórico; de volta ao padrão, acompanha o padrão do INTEROS", async () => {
+    expect((await boletoMessages())?.device).toMatchObject({ text: DEFAULT_BOLETO_TEXT, sample: { cliente: "CLIENTE DE EXEMPLO LTDA", beneficiario: "EMPRESA TESTE LTDA, CNPJ 11.222.333/0001-81" } });
+    expect((await boletoMessages())?.device.changed).toBeUndefined();
+    const known = (await changes()).length;
+    await saveBoletoText("Segue: {pix}", BIA_REF);
+    await saveBoletoText("Segue: {pix}  ", BIA_REF);
+    expect((await boletoMessages())?.device).toMatchObject({ text: "Segue: {pix}", changed: { byName: "Bia Teste" } });
+    expect(await changes()).toHaveLength(known + 1);
+    await saveBoletoText(DEFAULT_BOLETO_TEXT, BIA_REF);
+    expect((await getById<Settings>(COLLECTIONS.settings, MESSAGE_DOC))?.value.text).toBeNull();
+    expect((await boletoMessages())?.device.text).toBe(DEFAULT_BOLETO_TEXT);
+    expect(await changes()).toEqual(expect.arrayContaining(["Bia Teste mudou a mensagem dos boletos", "Bia Teste voltou a mensagem dos boletos ao texto padrão"]));
+  });
+
+  it("texto sem como pagar ou com dado que não existe não é salvo", async () => {
+    await expect(saveBoletoText("Olá! Pague até {vencimento}", BIA_REF)).rejects.toThrow("Falta como pagar");
+    await expect(saveBoletoText("Olá, {nome}! {pix}", BIA_REF)).rejects.toThrow("{nome} não é um dado do boleto");
+    expect((await boletoMessages())?.device.text).toBe(DEFAULT_BOLETO_TEXT);
   });
 });
 
