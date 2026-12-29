@@ -25,9 +25,21 @@ export function Notice({ tone = "info", className, children }: { tone?: keyof ty
   );
 }
 
+/** *negrito*, _itálico_ e ~riscado~ do WhatsApp: valem com o sinal colado no texto e fora de palavra, código e endereço. */
+const MARKED = /(^|[^\p{L}\d])([*_~])(\S|\S[^\n]*?\S)\2(?![\p{L}\d])/gmu;
+const MARKS: Record<string, "strong" | "em" | "s"> = { "*": "strong", _: "em", "~": "s" };
+
 /** O texto da mensagem, como o cliente vê. */
 export function MessageBubble({ children }: { children: string }) {
-  return <p className="whitespace-pre-wrap break-words rounded-lg border border-border bg-surface-muted px-3.5 py-3 text-sm">{children}</p>;
+  const parts: React.ReactNode[] = [];
+  let from = 0;
+  for (const m of children.matchAll(MARKED)) {
+    const Mark = MARKS[m[2]];
+    parts.push(children.slice(from, m.index), m[1], <Mark key={m.index}>{m[3]}</Mark>);
+    from = m.index + m[0].length;
+  }
+  parts.push(children.slice(from));
+  return <p className="whitespace-pre-wrap break-words rounded-lg border border-border bg-surface-muted px-3.5 py-3 text-sm">{parts}</p>;
 }
 
 /** A mensagem com dados inventados e, quando a via já funciona, o teste no próprio celular. */

@@ -653,6 +653,14 @@ export const FINANCEIRO = {
           sensitive: true,
         },
         {
+          key: "financeiro.cobrancas.boleto.mensagem.editar",
+          label: "Editar a mensagem do boleto enviada pelo WhatsApp do aparelho",
+          verb: "editar",
+          // O texto vai para todos os clientes: a mesma regra dos modelos do WhatsApp (comunicacao.canais.modelos.editar).
+          rule: { manager: true },
+          guards: ["src/server/finance/boleto-send-actions.ts#saveBoletoTextAction"],
+        },
+        {
           key: "financeiro.cobrancas.cobrar",
           label: "Cobrar cliente (WhatsApp/e-mail, registrar ligação)",
           verb: "cobrar",

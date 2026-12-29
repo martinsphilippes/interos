@@ -124,7 +124,7 @@ describe("T0 — telas (<tela>.ver ≡ guarda da página)", () => {
 describe("T0 — ações e seções com predicado equivalente", () => {
   const financeOps = [
     ...actionKeys("financeiro.contratos", (k) => !["financeiro.contratos.liberar-com-pendencia"].includes(k)),
-    ...actionKeys("financeiro.cobrancas", (k) => k !== "financeiro.cobrancas.boleto.enviar"),
+    ...actionKeys("financeiro.cobrancas", (k) => !["financeiro.cobrancas.boleto.enviar", "financeiro.cobrancas.boleto.mensagem.editar"].includes(k)),
   ];
 
   it("contratos/cobranças ≡ módulo Financeiro ∧ canOperateFinance (requireFinanceOperator)", () => {
@@ -303,9 +303,9 @@ describe("T0 — ações e seções com predicado equivalente", () => {
     expect(differences(["vendas.central.executar-varredura", "vendas.visitas.atribuir"], (u) => legacyCanAccessModule(u, "vendas") && u.isManager)).toEqual([]);
   });
 
-  it("Financeiro: liberar com pendência ≡ requireFinanceOperator ∧ isManager; enviar boleto ≡ requireFinanceOperator", () => {
+  it("Financeiro: liberar com pendência e editar a mensagem do boleto ≡ requireFinanceOperator ∧ isManager; enviar boleto ≡ requireFinanceOperator", () => {
     const operator = (u: LegacyUser) => legacyCanAccessModule(u, "financeiro") && legacyCanOperateFinance(u);
-    expect(differences(["financeiro.contratos.liberar-com-pendencia"], (u) => operator(u) && u.isManager)).toEqual([]);
+    expect(differences(["financeiro.contratos.liberar-com-pendencia", "financeiro.cobrancas.boleto.mensagem.editar"], (u) => operator(u) && u.isManager)).toEqual([]);
     expect(differences(["financeiro.cobrancas.boleto.enviar"], operator)).toEqual([]);
   });
 

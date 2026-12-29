@@ -127,6 +127,7 @@ Em **Cobranças › Enviar boletos**, com duas vias. As duas usam a mesma lista 
 | --- | --- | --- |
 | Quem envia | O INTEROS, sozinho, das 8h às 20h | A pessoa: um toque abre a conversa pronta, e ela aperta enviar |
 | O que vai | O PDF, o texto e o botão que copia o código | O texto com o código, o Pix copia e cola, o link do PDF e o do portal do cliente |
+| O texto | Aprovado pela Meta: mudar exige uma aprovação nova | Da empresa: **Editar a mensagem**, na própria tela, vale da próxima conversa em diante |
 | Precisa de | Número ligado (acima) e mensagem aprovada pela Meta | WhatsApp aberto no aparelho |
 | Limite | Conta nova: 250 clientes por dia; depois da verificação da empresa, 2.000 | O bom senso: muita mensagem igual em pouco tempo pode bloquear o número |
 

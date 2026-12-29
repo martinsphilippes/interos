@@ -1,15 +1,17 @@
 "use client";
 
 import * as React from "react";
-import { ExternalLink, MessageCircle, Square } from "lucide-react";
-import type { BoletoSendRow } from "@/server/finance/boleto-send";
+import { ExternalLink, MessageCircle, Pencil, Square } from "lucide-react";
+import type { BoletoMessages, BoletoSendRow } from "@/server/finance/boleto-send";
 import { deviceSendLinks } from "@/domain/boleto-send";
+import { boletoText } from "@/domain/boleto-text";
 import { formatCurrency, formatDate, formatNumber } from "@/lib/format";
 import { isIosSafari } from "@/lib/ios";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Progress } from "@/components/ui/progress";
 import { SegmentedControl } from "@/components/ui/segmented-control";
+import { BoletoMessageDialog } from "./boleto-message-dialog";
 import { Notice, openConversation, SampleDialog, type DeviceTarget } from "./boleto-send-parts";
 import type { DeviceOutcome, DeviceRun, DeviceRunState } from "./device-run";
 
@@ -25,7 +27,8 @@ export function DeviceSendCard({
   run,
   state,
   chosen,
-  sample,
+  message,
+  canEditMessage,
   target,
   onTarget,
 }: {
@@ -33,12 +36,15 @@ export function DeviceSendCard({
   state: DeviceRunState;
   /** Os que a pessoa deixou marcados para enviar. */
   chosen: BoletoSendRow[];
-  sample?: string;
+  /** O texto em uso e os dados inventados da prévia. */
+  message?: BoletoMessages["device"];
+  canEditMessage: boolean;
   target: DeviceTarget;
   onTarget: (target: DeviceTarget) => void;
 }) {
-  const [testing, setTesting] = React.useState(false);
+  const [dialog, setDialog] = React.useState<"mensagem" | "teste" | null>(null);
   const ios = React.useSyncExternalStore(neverChanges, isIosSafari, () => false);
+  const sample = message ? boletoText(message.text, message.sample) : "";
   return (
     <Card className="flex flex-col">
       <CardHeader>
@@ -62,11 +68,16 @@ export function DeviceSendCard({
               Envie em partes ao longo do dia: muita mensagem igual em pouco tempo pode fazer o WhatsApp bloquear o seu número.
             </p>
             <div className="mt-auto flex flex-wrap gap-2 max-sm:*:flex-1">
-              <Button className="h-11 md:h-9" disabled={chosen.length === 0 || !sample} onClick={() => run.start(chosen.map((r) => r.id))}>
+              <Button className="h-11 md:h-9" disabled={chosen.length === 0 || !message} onClick={() => run.start(chosen.map((r) => r.id))}>
                 <MessageCircle /> Começar: {formatNumber(chosen.length)} conversa{chosen.length === 1 ? "" : "s"}
               </Button>
-              {sample ? (
-                <Button variant="ghost" className="h-11 md:h-9" aria-label="Fazer um teste pelo WhatsApp deste aparelho" onClick={() => setTesting(true)}>
+              {message && canEditMessage ? (
+                <Button variant="outline" className="h-11 md:h-9" onClick={() => setDialog("mensagem")}>
+                  <Pencil /> Editar a mensagem
+                </Button>
+              ) : null}
+              {message ? (
+                <Button variant="ghost" className="h-11 md:h-9" aria-label="Fazer um teste pelo WhatsApp deste aparelho" onClick={() => setDialog("teste")}>
                   Fazer um teste
                 </Button>
               ) : null}
@@ -74,13 +85,14 @@ export function DeviceSendCard({
           </>
         )}
       </CardContent>
-      {testing && sample ? (
+      {message && dialog === "mensagem" ? <BoletoMessageDialog message={message} onClose={() => setDialog(null)} /> : null}
+      {message && dialog === "teste" ? (
         <SampleDialog
           title="Mensagem pelo aplicativo"
           text={sample}
-          note="No envio de verdade vão também o link do boleto em PDF e o do portal do cliente."
+          note={/\{link/.test(message.text) ? "Os links de verdade só entram no envio ao cliente." : undefined}
           test={{ label: "Abrir no WhatsApp", onTest: (phone) => openConversation(deviceSendLinks(phone, sample), target) }}
-          onClose={() => setTesting(false)}
+          onClose={() => setDialog(null)}
         />
       ) : null}
     </Card>

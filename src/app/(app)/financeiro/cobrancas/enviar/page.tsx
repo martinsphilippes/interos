@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { ACCESS_DENIED_REDIRECT, can, requireScreen } from "@/server/auth/session";
 import { financeCapabilities } from "@/server/finance/access";
-import { listBoletoSends, metaSendStatus, sampleBoletoTexts } from "@/server/finance/boleto-send";
+import { boletoMessages, listBoletoSends, metaSendStatus } from "@/server/finance/boleto-send";
 import { PageContainer } from "@/components/layout/page-container";
 import { PageHeader } from "@/components/ui/page-header";
 import { BoletoSendView } from "@/components/finance/boleto-send-view";
@@ -20,7 +20,7 @@ export const maxDuration = 300;
 export default async function SendBoletosPage() {
   const user = await requireScreen("financeiro.cobrancas");
   if (!financeCapabilities(user).billings.boletoSendBulk) redirect(ACCESS_DENIED_REDIRECT);
-  const [rows, meta, samples] = await Promise.all([listBoletoSends(user), metaSendStatus(), sampleBoletoTexts()]);
+  const [rows, meta, messages] = await Promise.all([listBoletoSends(user), metaSendStatus(), boletoMessages()]);
   return (
     <PageContainer>
       <PageHeader
@@ -28,7 +28,13 @@ export default async function SendBoletosPage() {
         description="Boletos em aberto já emitidos pelo INTEROS, para mandar ao WhatsApp dos clientes."
         breadcrumbs={[{ label: "Financeiro", href: "/financeiro" }, { label: "Cobranças", href: "/financeiro/cobrancas" }, { label: "Enviar boletos" }]}
       />
-      <BoletoSendView rows={rows} meta={meta} samples={samples} canEditTemplates={can(user, "comunicacao.canais.modelos.editar")} />
+      <BoletoSendView
+        rows={rows}
+        meta={meta}
+        messages={messages}
+        canEditTemplates={can(user, "comunicacao.canais.modelos.editar")}
+        canEditMessage={can(user, "financeiro.cobrancas.boleto.mensagem.editar")}
+      />
     </PageContainer>
   );
 }

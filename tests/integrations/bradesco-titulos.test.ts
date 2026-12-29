@@ -223,8 +223,13 @@ describe("Consulta, lista de pagos e baixa: respostas", () => {
     expect(parsePaidTitlesPage({ status: 200, Pagina: 2, IndicadorMaisPaginas: "S", titulos: [] })).toEqual({ titles: [], page: 2, more: true });
     expect(parsePaidTitlesPage({ status: 200, causa: "CBTT0018 - CONSULTA EFETUADA. EXISTEM MAIS INFORMAÇÕES A SEREM DEMONSTRADAS", pagina: 1, titulos: [] })).toMatchObject({ more: true });
     const empty = { status: 400, mensagem: "Parâmetros informados inválidos", causa: "CBTT0157 - SOLICITACAO INEXISTENTE" };
-    expect(isEmptyPaidList(empty)).toBe(true);
-    expect(parsePaidTitlesPage(empty)).toEqual({ titles: [], page: 0, more: false });
+    // A resposta da produção em 29/12/2026, num período sem pagamento.
+    const production = { status: 412, mensagem: "Falha ao atender a requisição.", causa: "CBTT0021 - NÃO HÁ DADOS PARA ESTA PESQUISA" };
+    for (const body of [empty, production, { status: 412, listaErros: [{ codigoErro: "CBTT0021", descricaoErro: "NÃO HÁ DADOS PARA ESTA PESQUISA" }] }]) {
+      expect(isEmptyPaidList(body)).toBe(true);
+      expect(parsePaidTitlesPage(body)).toEqual({ titles: [], page: 0, more: false });
+    }
+    for (const body of [undefined, "", { status: 412, mensagem: "Falha ao atender a requisição." }, { status: 400, causa: "CBTT0211 - OUTRA RECUSA" }]) expect(isEmptyPaidList(body)).toBe(false);
     expect(() => parsePaidTitlesPage({ status: 400, causa: "CBTT0558 - DATA INICIAL MAIOR QUE DATA FINAL" })).toThrow("O Bradesco recusou a lista de pagos (400): CBTT0558 - DATA INICIAL MAIOR QUE DATA FINAL");
     // Título sem nosso número não entra.
     expect(parsePaidTitlesPage({ status: 200, titulos: [{ valorPagamento: 100 }] }).titles).toEqual([]);

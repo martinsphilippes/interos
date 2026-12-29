@@ -902,8 +902,10 @@ boleto em aberto mais antigo, e o pagamento já baixado não se repete.
   - **lista de pagos** (`listar`): período de pagamento de **até 60 dias** atrás, dados até o dia anterior (D-1), 50
     títulos por página; a página seguinte vai com `paginaAnterior` = a `pagina` devolvida, enquanto o banco disser
     que há mais (`indMaisPagina` "S" ou a mensagem CBTT0018). Cada título traz nosso número, seu número, vencimento,
-    pagamento, crédito, valor do título e o pago, se foi pelo Pix (com o TXID) e o canal. A recusa "CBTT0157 -
-    solicitação inexistente" é lida como lista vazia [NÃO CONFERIDO]; resposta sem a lista é erro (seção 5);
+    pagamento, crédito, valor do título e o pago, se foi pelo Pix (com o TXID) e o canal. A recusa "CBTT0021 -
+    não há dados para esta pesquisa" (HTTP 412, conferida em produção em 29/12/2026) é o banco dizendo que ninguém
+    pagou no período: é lida como lista vazia, assim como a "CBTT0157 - solicitação inexistente" [NÃO CONFERIDO].
+    Resposta sem a lista é erro (seção 5);
   - **baixa** (`baixar`): código **57** ("conforme seu pedido"); confirmada pela situação 57 em `dados` ou pela
     mensagem CBTT0532 ("solicitação de baixa efetuada"). Recusa (4xx) = não baixou; conexão que cai depois do envio,
     5xx ou resposta sem a confirmação = dúvida, conferida pela consulta (seção 5);
