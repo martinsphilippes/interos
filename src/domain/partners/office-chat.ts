@@ -435,14 +435,15 @@ export function sortChats<T extends Listed & { id: string }>(chats: readonly T[]
   return [...chats].sort((a, b) => (a.waitingSince ?? "9999").localeCompare(b.waitingSince ?? "9999") || byLast(a, b));
 }
 
-/** Busca por nome, telefone (com ou sem o nono dígito) e nome do cliente. */
+/** Busca por nome, telefone (com ou sem o nono dígito) e nome do cliente, com as palavras em qualquer ordem. */
 export function matchesChat(chat: Named, clientNames: readonly string[], q: string): boolean {
   const text = plain(q);
   if (!text) return !q.trim();
   // Só números: é telefone, digitado com ou sem o nono dígito e o zero da operadora.
   const digits = /^\d{4,}$/.test(text) ? text.replace(/^0+/, "") : "";
   if (digits && chat.phone && [chat.phone, withNine(chat.phone), phoneKey(chat.phone)].some((p) => p.includes(digits))) return true;
-  return [chat.name, chat.savedName, chat.profileName, chat.username, ...clientNames].some((v) => v && plain(v).includes(text));
+  const texts = [chat.name, chat.savedName, chat.profileName, chat.username, ...clientNames].map((v) => plain(v ?? ""));
+  return q.split(/\s+/).every((word) => texts.some((t) => t.includes(plain(word))));
 }
 
 // ---------------------------------------------------------------------------

@@ -50,7 +50,7 @@ import { accountTemplates } from "./templates";
 
 type Sender = ChatWho & { access: DriveAccess };
 const PAGE = "/portal-contador/conversas/envios";
-const BATCH_NOT_FOUND = "Envio não encontrado. Recarregue a página.";
+export const BATCH_NOT_FOUND = "Envio não encontrado. Recarregue a página.";
 const REVIEW_AGAIN = "Algo mudou desde a revisão";
 
 // ---------------------------------------------------------------------------

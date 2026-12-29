@@ -213,6 +213,9 @@ describe("abas, ordem e busca", () => {
     expect(matchesChat(joana, [], "088 99811")).toBe(true);
     expect(matchesChat(joana, [], "2041")).toBe(false);
     expect(matchesChat(joana, [], "pedro")).toBe(false);
+    // As palavras em qualquer ordem, uma no nome e a outra no cliente.
+    expect(matchesChat(joana, ["Mercado São José"], "mercado  joana")).toBe(true);
+    expect(matchesChat(joana, ["Mercado São José"], "mercado pedro")).toBe(false);
     expect(matchesChat(joana, [], "  ")).toBe(true);
     expect(matchesChat(joana, [], "???")).toBe(false);
   });

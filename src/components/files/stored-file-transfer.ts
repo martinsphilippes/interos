@@ -234,7 +234,15 @@ export interface UploadOptions {
  * cancelado é avisado ao servidor (DELETE `base/<id>`), que devolve o espaço na hora.
  */
 export async function uploadInParts<T>(base: string, file: Blob, start: Record<string, unknown>, options: UploadOptions & { complete?: Record<string, unknown>; release?: boolean } = {}): Promise<T> {
-  const { onProgress, signal, complete, release } = options;
+  const { complete, ...rest } = options;
+  const finish: RequestInit = complete ? { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(complete) } : { method: "POST" };
+  return sendParts(base, file, start, rest, (_id, target) => withRetry(() => request(target, finish, (r) => readJson<T>(r), options.signal), options.signal));
+}
+
+/** Só as partes: quem chama usa o arquivo depois, pelo id que volta. */
+export const uploadPartsOnly = (base: string, file: Blob, start: Record<string, unknown>, options: UploadOptions & { release?: boolean } = {}): Promise<string> => sendParts(base, file, start, options, async (id) => id);
+
+async function sendParts<T>(base: string, file: Blob, start: Record<string, unknown>, { onProgress, signal, release }: UploadOptions & { release?: boolean }, finish: (id: string, target: string) => Promise<T>): Promise<T> {
   const started = await withRetry(
     () => request(base, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(start) }, (r) => readJson<{ id: string; chunkSize: number; chunkCount: number }>(r), signal),
     signal,
@@ -248,8 +256,7 @@ export async function uploadInParts<T>(base: string, file: Blob, start: Record<s
       await withRetry(() => request(`${target}?parte=${index}`, { method: "PUT", headers: { "content-type": "application/octet-stream" }, body: part }, (r) => readJson(r), signal), signal);
       onProgress?.({ done: end, total: file.size });
     }
-    const finish: RequestInit = complete ? { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(complete) } : { method: "POST" };
-    return await withRetry(() => request(target, finish, (r) => readJson<T>(r), signal), signal);
+    return await finish(started.id, target);
   } catch (error) {
     if (release) void fetch(target, { method: "DELETE", keepalive: true }).catch(() => undefined);
     throw error;

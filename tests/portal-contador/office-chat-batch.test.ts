@@ -1,6 +1,8 @@
 /** Envio em lote do ConnectInter (src/domain/partners/office-chat-batch.ts). Puro, com clientes inventados. */
 import { describe, expect, it } from "vitest";
 import {
+  BATCH_FILTER_STATES,
+  BATCH_ITEM_LABELS,
   MAX_TRIES,
   NO_BATCH,
   NO_PHONE,
@@ -14,6 +16,7 @@ import {
   documentTitle,
   draftDocuments,
   draftNotice,
+  foldersToSend,
   joinNames,
   lineProblem,
   nextMorning,
@@ -207,6 +210,34 @@ describe("o que chega a cada contato", () => {
     expect(lineProblem({}, "folha.xlsx", true)).toBe(ONLY_PDF);
     // Aviso não leva arquivo.
     expect(lineProblem({}, undefined, true)).toBeNull();
+  });
+});
+
+describe("o que falta mandar", () => {
+  it("por pasta e mês, do mais novo; o já mandado, o do cliente e o sem dono não contam", () => {
+    const file = (folder: string, competence: string | undefined, clientId?: string, more: object = {}) => ({ folder, competence, clientId, ...more }) as Parameters<typeof foldersToSend>[0][number];
+    const sent = { wa: { at: ago(1), byName: "Bruno", messageId: "m" } };
+    const files = [
+      file("fiscal", "2026-11", "a"),
+      file("fiscal", "2026-11", "a"),
+      file("fiscal", "2026-11", "b"),
+      file("pessoal", "2026-11", "a"),
+      file("fiscal", "2026-12", "a"),
+      file("fiscal", "2026-12", "b", sent),
+      file("fiscal", "2026-12", "b", { fromClient: { at: ago(1) } }),
+      file("fiscal", "2026-12"),
+      file("contratos", undefined, "a"),
+      file("f_socios", "2026-12", "a"),
+    ];
+    expect(foldersToSend(files, ["f_socios"])).toEqual([
+      { folder: "fiscal", competence: "2026-12", files: 1, clients: 1 },
+      { folder: "fiscal", competence: "2026-11", files: 3, clients: 2 },
+      { folder: "pessoal", competence: "2026-11", files: 1, clients: 1 },
+    ]);
+  });
+
+  it("cada situação está num recorte só", () => {
+    expect(Object.values(BATCH_FILTER_STATES).flat().sort()).toEqual(Object.keys(BATCH_ITEM_LABELS).sort());
   });
 });
 

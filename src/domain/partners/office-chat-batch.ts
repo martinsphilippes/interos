@@ -82,6 +82,19 @@ export interface ChatBatchItem extends BaseEntity {
 export const BATCH_STATUS_LABELS: Record<BatchStatus, string> = { agendado: "Agendado", enviando: "Enviando", parado: "Parado", pronto: "Enviado", cancelado: "Cancelado" };
 export const BATCH_ITEM_LABELS: Record<BatchItemState, string> = { fila: "Na fila", enviando: "Enviando", incerta: "Sem confirmação", enviada: "Enviada", entregue: "Entregue", lida: "Lida", falhou: "Não foi", cancelada: "Cancelada" };
 
+/** Recortes da lista de um envio, e as situações de cada um. */
+export const BATCH_FILTERS = ["fila", "enviadas", "entregues", "lidas", "falharam", "canceladas"] as const;
+export type BatchFilter = (typeof BATCH_FILTERS)[number];
+export const BATCH_FILTER_LABELS: Record<BatchFilter, string> = { fila: "Na fila", enviadas: "Enviadas", entregues: "Entregues", lidas: "Lidas", falharam: "Não foram", canceladas: "Canceladas" };
+export const BATCH_FILTER_STATES: Record<BatchFilter, readonly BatchItemState[]> = {
+  fila: ["fila", "enviando"],
+  enviadas: ["enviada", "incerta"],
+  entregues: ["entregue"],
+  lidas: ["lida"],
+  falharam: ["falhou"],
+  canceladas: ["cancelada"],
+};
+
 /** Mensagens por envio: as guias do mês de um escritório grande. */
 export const BATCH_MAX = 1000;
 export const BATCH_TITLE_MAX = 80;
@@ -321,6 +334,27 @@ export function draftNotice<C extends DraftClient>(chosen: readonly C[], contact
     } else rows.set(to.contacts[0].key, { clientIds: [client.id], clientName: "", names: [client.tradeName], contacts: to.contacts, docs: [] });
   }
   return { rows: [...rows.values()].map(({ names, ...row }) => ({ ...row, clientName: joinNames(names) })).sort((a, b) => a.clientName.localeCompare(b.clientName, "pt-BR")), skipped };
+}
+
+export interface BatchFolder {
+  folder: string;
+  competence: string;
+  /** Arquivos que ainda não foram pelo WhatsApp. */
+  files: number;
+  clients: number;
+}
+/** O que há para mandar em cada pasta e mês, do mês mais novo para o mais antigo. O que o cliente mandou não conta. */
+export function foldersToSend(files: readonly Pick<DriveFile, "folder" | "competence" | "clientId" | "fromClient" | "wa">[], hidden: readonly string[]): BatchFolder[] {
+  const groups = new Map<string, BatchFolder & { ids: Set<string> }>();
+  for (const f of files) {
+    if (!f.clientId || !f.competence || f.fromClient || f.wa || hidden.includes(f.folder)) continue;
+    const key = `${f.competence}|${f.folder}`;
+    const group = groups.get(key) ?? { folder: f.folder, competence: f.competence, files: 0, clients: 0, ids: new Set<string>() };
+    group.files += 1;
+    group.ids.add(f.clientId);
+    groups.set(key, group);
+  }
+  return [...groups.values()].map(({ ids, ...g }) => ({ ...g, clients: ids.size })).sort((a, b) => b.competence.localeCompare(a.competence) || b.files - a.files || a.folder.localeCompare(b.folder));
 }
 
 // ---------------------------------------------------------------------------

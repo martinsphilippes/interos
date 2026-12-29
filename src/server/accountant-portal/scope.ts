@@ -115,6 +115,27 @@ export async function fieldsOwn<T extends OfficeOwned, K extends Extract<keyof T
   return docs.map((d) => ({ ...(d.data() as Pick<T, K>), id: d.id }));
 }
 
+/**
+ * Uma página de uma lista que cresce sem fim, da mais nova para a mais antiga por `by`. `before`, na volta, é de onde a
+ * próxima começa; ausente = acabou. Registros do mesmo instante vêm sempre na mesma página.
+ */
+export async function pageOwn<T extends OfficeOwned>(name: OfficeOwnedCollection, scope: PortalScope, where: Where, by: Extract<keyof T, string>, limit: number, before?: string): Promise<{ rows: T[]; before?: string }> {
+  const query = orgQuery(name, [["officeId", "==", scope.officeId], ...where]);
+  const { docs } = await (before ? query.where(by, "<", before) : query).orderBy(by, "desc").limit(limit + 1).get();
+  const rows = docs.map((d) => ({ ...(d.data() as T), id: d.id }));
+  if (rows.length <= limit) return { rows };
+  const edge = String(rows[limit - 1][by]);
+  if (rows[limit][by] !== edge) return { rows: rows.slice(0, limit), before: edge };
+  return { rows: [...rows.filter((r) => r[by] !== edge), ...(await listOwn<T>(name, scope, [...where, [by, "==", edge]]))], before: edge };
+}
+
+/** Os primeiros `limit` registros em ordem crescente de `by`, que é um número. `from`: a partir de qual. */
+export async function firstOwn<T extends OfficeOwned>(name: OfficeOwnedCollection, scope: PortalScope, where: Where, by: Extract<keyof T, string>, limit: number, from?: number): Promise<T[]> {
+  const query = orgQuery(name, [["officeId", "==", scope.officeId], ...where]);
+  const { docs } = await (from === undefined ? query : query.where(by, ">=", from)).orderBy(by, "asc").limit(limit).get();
+  return docs.map((d) => ({ ...(d.data() as T), id: d.id }));
+}
+
 /** Somas feitas no banco, uma por combinação dos campos de `by`: para contas sobre muitos registros. */
 export function sumsOwn<K extends string>(name: OfficeOwnedCollection, scope: PortalScope, where: Where, field: string, by: readonly K[], since?: { field: string; from: string | number }): Promise<GroupSum<K>[]> {
   const query = orgQuery(name, [["officeId", "==", scope.officeId], ...where]);
