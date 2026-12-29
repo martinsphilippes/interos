@@ -184,6 +184,18 @@ describe("escritório", () => {
     await service.updatePartnerOffice(office.id, { ...base, assistantQuestions: 100 }, ADMIN);
     expect(await stored()).toBeUndefined();
   });
+
+  it("XMLInter: de mil a 5 milhões de notas guardadas; 100 mil é o padrão e não fica gravado", async () => {
+    const office = await newOffice("Eta Teste", 28);
+    const base = { name: office.name, document: office.document };
+    const stored = async () => (await getById<PartnerOffice>(COLLECTIONS.partnerOffices, office.id))?.xmlNotes;
+    for (const xmlNotes of [999, 1500.5, 5_000_001]) await expect(service.updatePartnerOffice(office.id, { ...base, xmlNotes }, ADMIN)).rejects.toThrow("de 1.000 a 5.000.000");
+    await service.updatePartnerOffice(office.id, { ...base, xmlNotes: 250_000 }, ADMIN);
+    expect(await stored()).toBe(250_000);
+    expect((await eventsOf(office.id)).find((e) => e.type === "partner.office_updated")?.description).toContain("Notas guardadas no XMLInter");
+    await service.updatePartnerOffice(office.id, { ...base, xmlNotes: 100_000 }, ADMIN);
+    expect(await stored()).toBeUndefined();
+  });
 });
 
 describe("convite, aceite e equipe", () => {

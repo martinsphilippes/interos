@@ -4,6 +4,7 @@ import * as React from "react";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { X } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { KeepOpener, useReturnFocus } from "./return-focus";
 
 export const Dialog = DialogPrimitive.Root;
 export const DialogTrigger = DialogPrimitive.Trigger;
@@ -39,35 +40,40 @@ export interface DialogContentProps extends React.ComponentPropsWithoutRef<typeo
 }
 
 export const DialogContent = React.forwardRef<React.ComponentRef<typeof DialogPrimitive.Content>, DialogContentProps>(
-  ({ className, children, size = "md", hideClose, dismissOnOutsideClick = false, onInteractOutside, ...props }, ref) => (
-    <DialogPortal>
-      <DialogOverlay />
-      <DialogPrimitive.Content
-        ref={ref}
-        className={cn(
-          "fixed left-1/2 top-1/2 z-50 flex max-h-[calc(100dvh-2rem)] w-[calc(100vw-2rem)] -translate-x-1/2 -translate-y-1/2 flex-col",
-          "rounded-xl border border-border-strong bg-card-elevated text-foreground shadow-pop animate-zoom-in focus:outline-none",
-          sizeClass[size],
-          className,
-        )}
-        onInteractOutside={(event) => {
-          onInteractOutside?.(event);
-          if (!dismissOnOutsideClick) event.preventDefault();
-        }}
-        {...props}
-      >
-        {children}
-        {!hideClose ? (
-          <DialogPrimitive.Close
-            className="absolute right-3 top-3 inline-flex size-8 items-center justify-center rounded-md text-muted transition-colors hover:bg-surface-hover hover:text-foreground"
-            aria-label="Fechar"
-          >
-            <X className="size-4" />
-          </DialogPrimitive.Close>
-        ) : null}
-      </DialogPrimitive.Content>
-    </DialogPortal>
-  ),
+  ({ className, children, size = "md", hideClose, dismissOnOutsideClick = false, onInteractOutside, onCloseAutoFocus, ...props }, ref) => {
+    const { openerRef, returnFocus } = useReturnFocus(onCloseAutoFocus);
+    return (
+      <DialogPortal>
+        <DialogOverlay />
+        <DialogPrimitive.Content
+          ref={ref}
+          className={cn(
+            "fixed left-1/2 top-1/2 z-50 flex max-h-[calc(100dvh-2rem)] w-[calc(100vw-2rem)] -translate-x-1/2 -translate-y-1/2 flex-col",
+            "rounded-xl border border-border-strong bg-card-elevated text-foreground shadow-pop animate-zoom-in focus:outline-none",
+            sizeClass[size],
+            className,
+          )}
+          onInteractOutside={(event) => {
+            onInteractOutside?.(event);
+            if (!dismissOnOutsideClick) event.preventDefault();
+          }}
+          onCloseAutoFocus={returnFocus}
+          {...props}
+        >
+          <KeepOpener openerRef={openerRef} />
+          {children}
+          {!hideClose ? (
+            <DialogPrimitive.Close
+              className="absolute right-3 top-3 inline-flex size-8 items-center justify-center rounded-md text-muted transition-colors hover:bg-surface-hover hover:text-foreground"
+              aria-label="Fechar"
+            >
+              <X className="size-4" />
+            </DialogPrimitive.Close>
+          ) : null}
+        </DialogPrimitive.Content>
+      </DialogPortal>
+    );
+  },
 );
 DialogContent.displayName = "DialogContent";
 

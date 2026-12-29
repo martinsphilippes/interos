@@ -41,6 +41,7 @@ import {
 import { TEAM_STATUSES, inviteMessage, normalizeEmail, normalizeSubmoduleSelection, teamViolations, type TeamChange, type TeamMemberState } from "@/domain/partners/team";
 import { DEFAULT_LICENSE_WINDOW_DAYS, LICENSE_WINDOW_MAX_DAYS, LICENSE_WINDOW_MIN_DAYS } from "@/domain/partners/licenses";
 import { ASSISTANT_MAX_MONTHLY_QUESTIONS, ASSISTANT_MONTHLY_QUESTIONS } from "@/domain/partners/office-assistant";
+import { XML_NOTES_DEFAULT, XML_NOTES_MAX, XML_NOTES_MIN } from "@/domain/partners/xml-import";
 import { DRIVE_DEFAULT_QUOTA_GB, DRIVE_MAX_QUOTA_GB } from "@/domain/partners/office-drive";
 import { passwordProblem } from "@/domain/partners/password";
 import { FieldValue, autoId, docdb, type Transaction } from "../docdb";
@@ -131,6 +132,8 @@ export interface PartnerOfficeInput {
   driveQuotaGb?: number;
   /** Assistente de IA: perguntas por mês (ausente = padrão). */
   assistantQuestions?: number;
+  /** Notas que o escritório pode guardar no XMLInter (ausente = padrão). */
+  xmlNotes?: number;
 }
 
 function cleanDocument(raw: string): string {
@@ -162,6 +165,7 @@ function officeFields(input: PartnerOfficeInput) {
     licenseWindowDays: licenseWindowField(input.licenseWindowDays),
     driveQuotaGb: driveQuotaField(input.driveQuotaGb),
     assistantQuestions: assistantQuestionsField(input.assistantQuestions),
+    xmlNotes: xmlNotesField(input.xmlNotes),
   };
 }
 
@@ -182,6 +186,12 @@ function driveQuotaField(value: number | undefined): number | undefined {
 function assistantQuestionsField(value: number | undefined): number | undefined {
   if (value === undefined || value === ASSISTANT_MONTHLY_QUESTIONS) return undefined;
   if (!Number.isInteger(value) || value < 1 || value > ASSISTANT_MAX_MONTHLY_QUESTIONS) throw new BusinessError(`Perguntas ao Assistente de IA: de 1 a ${ASSISTANT_MAX_MONTHLY_QUESTIONS} por mês.`);
+  return value;
+}
+
+function xmlNotesField(value: number | undefined): number | undefined {
+  if (value === undefined || value === XML_NOTES_DEFAULT) return undefined;
+  if (!Number.isInteger(value) || value < XML_NOTES_MIN || value > XML_NOTES_MAX) throw new BusinessError(`Notas guardadas no XMLInter: de ${XML_NOTES_MIN.toLocaleString("pt-BR")} a ${XML_NOTES_MAX.toLocaleString("pt-BR")}.`);
   return value;
 }
 
@@ -221,6 +231,7 @@ const OFFICE_FIELD_LABELS: Record<keyof ReturnType<typeof officeFields>, string>
   licenseWindowDays: "Janela de licenças a vencer",
   driveQuotaGb: "Espaço no DriveInter",
   assistantQuestions: "Perguntas por mês ao Assistente de IA",
+  xmlNotes: "Notas guardadas no XMLInter",
 };
 
 export async function updatePartnerOffice(id: string, input: PartnerOfficeInput, actor: PartnerActor): Promise<void> {

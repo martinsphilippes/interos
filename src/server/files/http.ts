@@ -78,3 +78,28 @@ export function storedFileHeaders(file: { name: string; mimeType: string; size: 
     "x-content-type-options": "nosniff",
   };
 }
+
+/**
+ * Responde só depois de ler os `ahead` primeiros pedaços: se o conteúdo não abre, quem chamou ainda pode mostrar uma
+ * mensagem, em vez de um download cortado no começo.
+ */
+export async function streamOf(source: AsyncGenerator<Uint8Array>, ahead: number): Promise<ReadableStream<Uint8Array>> {
+  const ready: Uint8Array[] = [];
+  for (let n = 0; n < ahead; n++) {
+    const { done, value } = await source.next();
+    if (done) break;
+    ready.push(value);
+  }
+  return new ReadableStream<Uint8Array>({
+    async pull(controller) {
+      const first = ready.shift();
+      if (first) return controller.enqueue(first);
+      const { done, value } = await source.next();
+      if (done) controller.close();
+      else controller.enqueue(value);
+    },
+    async cancel() {
+      await source.return(undefined);
+    },
+  });
+}

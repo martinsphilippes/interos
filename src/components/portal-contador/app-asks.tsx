@@ -69,7 +69,8 @@ export function AskList({ officeId, today, rows, opened, actions }: AskListProps
     if (!params.has("pedido")) return;
     const next = new URLSearchParams(params.toString());
     next.delete("pedido");
-    router.replace(next.size ? `${pathname}?${next}` : pathname, { scroll: false });
+    const query = next.toString();
+    router.replace(query ? `${pathname}?${query}` : pathname, { scroll: false });
   };
   return (
     <>

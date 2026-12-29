@@ -49,7 +49,8 @@ export function Assistant({ officeId, home, pageSize, q, actions, canRemoveShare
     const next = new URLSearchParams(params.toString());
     if (chatId) next.set("conversa", chatId);
     else next.delete("conversa");
-    return next.size ? `${PATH}?${next}` : PATH;
+    const query = next.toString();
+    return query ? `${PATH}?${query}` : PATH;
   };
   /** A conversa aberta, ou a escolhida que ainda está chegando, para o que termina depois: a pessoa pode ter mudado no meio. */
   const openNow = React.useRef(openId);

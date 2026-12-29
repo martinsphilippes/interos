@@ -150,7 +150,8 @@ export function UrlClientSelect({ param, clear = [], ...props }: Omit<ClientSele
         if (id) next.set(param, id);
         else next.delete(param);
         for (const c of clear) next.delete(c);
-        router.push(next.size ? `${pathname}?${next}` : pathname);
+        const query = next.toString();
+        router.push(query ? `${pathname}?${query}` : pathname);
       }}
     />
   );

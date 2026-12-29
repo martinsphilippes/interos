@@ -11,12 +11,14 @@ import { getOfficeCertificates } from "@/server/accountant-portal/certificates";
 import { getOfficeSales } from "@/server/accountant-portal/sales";
 import { shouldInviteToReports } from "@/server/accountant-portal/reports";
 import { getTaskSummary } from "@/server/accountant-portal/tasks";
+import { getXmlSummary } from "@/server/accountant-portal/xml";
 import { LICENSE_SITUATIONS, LICENSE_SITUATION_LABELS } from "@/domain/partners/licenses";
 import { CERTIFICATE_SITUATION_LABELS } from "@/domain/certificates";
-import { TASK_SITUATION_LABELS } from "@/domain/partners/office-tasks";
+import { TASK_SITUATION_LABELS, monthLabel } from "@/domain/partners/office-tasks";
 import { scopeOf } from "@/server/accountant-portal/scope";
 import { BASE_SUBMODULE, PORTAL_SUBMODULES } from "@/domain/partners/submodules";
 import { PARTNER_LINK_CATEGORIES, PARTNER_LINK_CATEGORY_LABELS, PARTNER_OFFICE_STATUS_LABELS, PARTNER_ROLE_DESCRIPTIONS, PARTNER_ROLE_LABELS } from "@/domain/partners/types";
+import { MONTH_SITUATION_LABELS } from "@/domain/partners/xml-texts";
 import { formatCurrency, formatDocument, formatNumber } from "@/lib/format";
 import { PageContainer } from "@/components/layout/page-container";
 import { PageHeader } from "@/components/ui/page-header";
@@ -25,6 +27,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { APP_PATH, appHref } from "@/components/portal-contador/app-path";
 import { FINANCE_PATH } from "@/components/portal-contador/finance-views";
+import { XML_PATH, xmlHref } from "@/components/portal-contador/xml-path";
 
 export const metadata: Metadata = { title: "Visão geral" };
 
@@ -58,6 +61,8 @@ export default async function PortalContadorHome({ searchParams }: { searchParam
   // Os mesmos números das abas. Sem o app criado, o cartão só interessa a quem pode criar.
   const summary = canPortal(ctx, "contador.app.ver") ? await getAppSummary(scopeOf(ctx), ctx.office) : null;
   const app = summary?.created || canPortal(ctx, "contador.app.ajustes.ver") ? summary : null;
+  // Os mesmos números de Por cliente, no mês que fechou.
+  const xml = canPortal(ctx, "contador.xml.ver") ? await getXmlSummary(scopeOf(ctx)) : null;
   const inviteReports = canPortal(ctx, "contador.relatorios.receber") && (await shouldInviteToReports(ctx));
 
   return (
@@ -242,6 +247,30 @@ export default async function PortalContadorHome({ searchParams }: { searchParam
               ) : null}
               <Button asChild variant="outline" className="self-start">
                 <Link href={APP_PATH}>{app.created ? "Ver o app dos clientes" : "Criar o app"}</Link>
+              </Button>
+            </CardContent>
+          </Card>
+        ) : null}
+
+        {xml ? (
+          <Card className="lg:col-span-1">
+            <CardHeader>
+              <CardTitle>Notas em XML</CardTitle>
+              <CardDescription>Dos clientes do escritório, em {monthLabel(xml.month)}.</CardDescription>
+            </CardHeader>
+            <CardContent className="flex flex-col gap-4">
+              <ul className="grid grid-cols-2 gap-2 text-sm">
+                {(["sem-notas", "pendente", "pronto", "mudou"] as const).map((s) => (
+                  <li key={s}>
+                    <Link href={xmlHref("clientes", { situacao: s })} className="flex h-full items-center justify-between gap-2 rounded-md border border-border px-3 py-2 hover:border-brand/50">
+                      <span className="text-muted">{MONTH_SITUATION_LABELS[s]}</span>
+                      <span className={`font-semibold tabular-nums ${xml.counts[s] && (s === "pendente" || s === "mudou") ? "text-danger-fg" : "text-foreground"}`}>{formatNumber(xml.counts[s])}</span>
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+              <Button asChild variant="outline" className="self-start">
+                <Link href={XML_PATH}>Ver as notas</Link>
               </Button>
             </CardContent>
           </Card>

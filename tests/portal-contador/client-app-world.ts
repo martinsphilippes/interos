@@ -70,7 +70,7 @@ export async function removeWorlds() {
   const sql = docdb.sql();
   const like = `${RUN}%`;
   await sql`delete from interos.partner_file_parts where data->>'fileId' in (select id from interos.partner_files where data->>'officeId' like ${like})`;
-  for (const table of ["partner_files", "partner_office_clients", "partner_tasks", "partner_memberships", "partner_notices", "partner_apps", "partner_app_logos", "partner_app_people", "partner_app_asks", "partner_app_ask_rules", "partner_app_tickets", "partner_finance_entries", "partner_finance_rules", "partner_finance_links", "partner_ai_chats", "partner_ai_turns", "partner_ai_usage"])
+  for (const table of ["partner_files", "partner_office_clients", "partner_tasks", "partner_memberships", "partner_notices", "partner_apps", "partner_app_logos", "partner_app_people", "partner_app_asks", "partner_app_ask_rules", "partner_app_tickets", "partner_finance_entries", "partner_finance_rules", "partner_finance_links", "partner_ai_chats", "partner_ai_turns", "partner_ai_usage", "partner_xmls", "partner_xml_files", "partner_xml_months", "partner_xml_series", "partner_xml_moves", "partner_xml_boxes"])
     await sql`delete from ${sql(`interos.${table}`)} where data->>'officeId' like ${like}`;
   for (const table of ["partner_drives", "partner_finance_settings", "partner_offices"]) await sql`delete from ${sql(`interos.${table}`)} where id like ${like}`;
   await sql`delete from interos.partner_users where id like ${`pu_${like}`}`;

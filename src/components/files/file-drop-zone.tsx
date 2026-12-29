@@ -147,6 +147,50 @@ export function useFileDrop({ onFiles, disabled, accept, single }: FileDropOptio
   };
 }
 
+/**
+ * Arquivos soltos em qualquer ponto da tela, enquanto `active`; fora disso, soltar não faz nada, em vez de o navegador
+ * abrir o arquivo no lugar da página. Devolve se há algum sendo arrastado: é quando o `DropHint` aparece.
+ */
+export function useWindowDrop(active: boolean, onDrop: (data: DataTransfer) => void): boolean {
+  const [over, setOver] = React.useState(false);
+  const receive = React.useEffectEvent((data: DataTransfer) => {
+    if (active) onDrop(data);
+  });
+  React.useEffect(() => {
+    const hasFiles = (e: DragEvent) => e.dataTransfer?.types.includes("Files");
+    const drag = (e: DragEvent) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      setOver(true);
+    };
+    // Sair da janela não tem elemento de destino; passar de um elemento a outro tem.
+    const leave = (e: DragEvent) => !e.relatedTarget && setOver(false);
+    const drop = (e: DragEvent) => {
+      if (!hasFiles(e)) return;
+      e.preventDefault();
+      setOver(false);
+      receive(e.dataTransfer!);
+    };
+    window.addEventListener("dragover", drag);
+    window.addEventListener("dragleave", leave);
+    window.addEventListener("drop", drop);
+    return () => {
+      window.removeEventListener("dragover", drag);
+      window.removeEventListener("dragleave", leave);
+      window.removeEventListener("drop", drop);
+    };
+  }, []);
+  return active && over;
+}
+
+export function DropHint({ children }: { children: React.ReactNode }) {
+  return (
+    <div className="pointer-events-none fixed inset-3 z-[60] flex items-center justify-center rounded-2xl border-2 border-dashed border-brand bg-overlay" aria-hidden>
+      <p className="rounded-xl bg-card-elevated px-6 py-4 text-lg font-semibold text-foreground shadow-pop">{children}</p>
+    </div>
+  );
+}
+
 export interface FileDropZoneProps extends Omit<FileDropOptions, "single"> {
   /** Texto do botão. */
   label: string;

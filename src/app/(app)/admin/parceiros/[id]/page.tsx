@@ -6,6 +6,7 @@ import { getPartnerOfficeDetail, listClientOptionsForPortfolio, listSalesRepOpti
 import { assistantComments, assistantUsage } from "@/server/partners/assistant";
 import { appUsage } from "@/server/partners/client-app";
 import { driveUsage } from "@/server/partners/drive";
+import { xmlUsage } from "@/server/partners/xml";
 import { resolvePortalBaseUrl } from "@/server/portal/service";
 import {
   changePartnerMemberRoleAction,
@@ -66,13 +67,14 @@ export default async function PartnerOfficePage({ params }: { params: Params }) 
     decide: can(user, "admin.parceiros.solicitacoes.decidir"),
   };
   const pendingRequests = detail.requests.filter((r) => r.status === "pendente").length;
-  const [reps, clients, portalBase, drive, app, assistant, comments] = await Promise.all([
+  const [reps, clients, portalBase, drive, app, assistant, xml, comments] = await Promise.all([
     perm.edit ? listSalesRepOptions() : Promise.resolve([]),
     perm.portfolio ? listClientOptionsForPortfolio() : Promise.resolve([]),
     perm.password ? resolvePortalBaseUrl() : Promise.resolve(null),
     submodules.has("documentos") ? driveUsage(office) : Promise.resolve(null),
     submodules.has("app-cliente") ? appUsage(office.id) : Promise.resolve(null),
     submodules.has("assistente") ? assistantUsage(office) : Promise.resolve(null),
+    submodules.has("xml") ? xmlUsage(office) : Promise.resolve(null),
     assistantComments(office.id),
   ]);
   const hasResponsible = detail.team.some((m) => m.role === "responsavel");
@@ -105,6 +107,7 @@ export default async function PartnerOfficePage({ params }: { params: Params }) 
                   licenseWindowDays: office.licenseWindowDays ? String(office.licenseWindowDays) : "",
                   driveQuotaGb: office.driveQuotaGb ? String(office.driveQuotaGb) : "",
                   assistantQuestions: office.assistantQuestions ? String(office.assistantQuestions) : "",
+                  xmlNotes: office.xmlNotes ? String(office.xmlNotes) : "",
                 }}
               />
             </div>
@@ -197,6 +200,18 @@ export default async function PartnerOfficePage({ params }: { params: Params }) 
                           `${formatNumber(assistant.quota.used)} de ${formatNumber(assistant.quota.limit)} perguntas neste mês`,
                           assistant.usage && `custo estimado ${costLabel(assistant.usage.costMicros)}`,
                           assistant.usage && (assistant.usage.helpful || assistant.usage.unhelpful) ? `respostas avaliadas: ${formatNumber(assistant.usage.helpful)} ajudaram, ${formatNumber(assistant.usage.unhelpful)} não` : null,
+                        ]
+                          .filter(Boolean)
+                          .join(" · ")
+                      : null,
+                  },
+                  {
+                    label: "XMLInter",
+                    value: xml
+                      ? [
+                          `${formatNumber(xml.notes)} de ${formatNumber(xml.limit)} notas guardadas (${formatBytes(xml.bytes)} de ${formatBytes(xml.maxBytes)})`,
+                          // O espaço é um só para todos: avisa antes de as importações começarem a ser recusadas.
+                          xml.shared >= 0.8 && `os escritórios juntos já usam ${formatNumber(Math.floor(xml.shared * 100))}% do espaço do XMLInter`,
                         ]
                           .filter(Boolean)
                           .join(" · ")

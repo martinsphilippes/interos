@@ -265,7 +265,7 @@ describe("soma no banco (Query.sum / sumField)", () => {
     await add({ n: 7, month: "2026-12" }, "g4");
     const query = docdb.collection(C).where("parentId", "==", parent);
     const groups = (await query.sumBy("n", ["kind", "month"])).sort((a, b) => a.total - b.total);
-    expect(groups).toEqual([{ kind: "a", month: "2026-12", total: 0.3 }, { kind: "a", month: "2027-01", total: 5 }, { kind: null, month: "2026-12", total: 7 }]);
+    expect(groups).toEqual([{ kind: "a", month: "2026-12", total: 0.3, count: 2 }, { kind: "a", month: "2027-01", total: 5, count: 1 }, { kind: null, month: "2026-12", total: 7, count: 1 }]);
     expect(await query.where("kind", "==", "nenhum").sumBy("n", ["kind"])).toEqual([]);
   });
 });

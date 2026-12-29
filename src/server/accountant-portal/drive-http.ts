@@ -8,27 +8,15 @@ import { z } from "zod";
 import { DRIVE_MAX_SELECTION, DRIVE_ZIP_MAX_BYTES, opensInBrowser } from "@/domain/partners/office-drive";
 import { formatBytes } from "@/domain/stored-files";
 import { dateKey } from "@/lib/format";
-import { isUserFacingError } from "../auth/errors";
 import { OFFICE_CHANGED, canPortal, type PartnerContext } from "../auth/partner-session";
-import { htmlErrorPage, readBodyLimited, wantsHtml } from "../files/http";
+import { readBodyLimited } from "../files/http";
 import { DRIVE_MAX_PART_BYTES, cancelUpload, completeUpload, putPart, startUpload } from "../partners/drive";
 import { fileResponse, zipResponse } from "../partners/drive-content";
-import type { PartnerActor } from "../partners/service";
 import { driveAccess, openableFiles, placeNames, taskFiles } from "./drive";
+import { actorOf, answer, deliveryFailed, fileError, refuse } from "./http";
 import { scopeOf } from "./scope";
 
-const actorOf = (ctx: PartnerContext): PartnerActor => ({ kind: "parceiro", id: ctx.user.id, name: ctx.user.name });
-const refuse = (error: string, status = 400) => Response.json({ ok: false, error }, { status });
-
-async function answer(fallback: string, run: () => Promise<unknown>): Promise<Response> {
-  try {
-    return Response.json({ ok: true, data: (await run()) ?? null });
-  } catch (error) {
-    if (isUserFacingError(error)) return refuse(error.message);
-    console.error(`[driveinter] ${fallback}`, error);
-    return refuse(fallback, 500);
-  }
-}
+const TAG = "driveinter";
 
 const id = z.string().trim().min(1).max(300);
 const startSchema = z.object({
@@ -48,7 +36,7 @@ export async function openDriveUpload(ctx: PartnerContext, request: Request): Pr
   if (!body.success) return refuse("Dados do arquivo inválidos.");
   const { officeId, ...input } = body.data;
   if (officeId !== ctx.office.id) return refuse(OFFICE_CHANGED, 409);
-  return answer("Não foi possível começar o envio.", () => startUpload(ctx.office.id, input, actorOf(ctx), driveAccess(scopeOf(ctx))));
+  return answer(TAG, "Não foi possível começar o envio.", () => startUpload(ctx.office.id, input, actorOf(ctx), driveAccess(scopeOf(ctx))));
 }
 
 export async function receiveDrivePart(ctx: PartnerContext, request: Request, fileId: string): Promise<Response> {
@@ -56,32 +44,23 @@ export async function receiveDrivePart(ctx: PartnerContext, request: Request, fi
   if (!/^\d{1,3}$/.test(part)) return refuse("Parte do arquivo inválida.");
   const bytes = await readBodyLimited(request, DRIVE_MAX_PART_BYTES);
   if (!bytes) return refuse("Parte do arquivo maior que o permitido.", 413);
-  return answer("Não foi possível guardar esta parte do arquivo.", () => putPart(ctx.office.id, fileId, Number(part), bytes, actorOf(ctx)));
+  return answer(TAG, "Não foi possível guardar esta parte do arquivo.", () => putPart(ctx.office.id, fileId, Number(part), bytes, actorOf(ctx)));
 }
 
 export const finishDriveUpload = (ctx: PartnerContext, fileId: string): Promise<Response> =>
-  answer("Não foi possível concluir o envio.", () => completeUpload(ctx.office.id, fileId, actorOf(ctx), driveAccess(scopeOf(ctx))));
+  answer(TAG, "Não foi possível concluir o envio.", () => completeUpload(ctx.office.id, fileId, actorOf(ctx), driveAccess(scopeOf(ctx))));
 
-export const cancelDriveUpload = (ctx: PartnerContext, fileId: string): Promise<Response> => answer("Não foi possível cancelar o envio.", () => cancelUpload(ctx.office.id, fileId, actorOf(ctx)));
+export const cancelDriveUpload = (ctx: PartnerContext, fileId: string): Promise<Response> => answer(TAG, "Não foi possível cancelar o envio.", () => cancelUpload(ctx.office.id, fileId, actorOf(ctx)));
 
 export async function listTaskFiles(ctx: PartnerContext, request: Request): Promise<Response> {
   const taskId = id.safeParse(new URL(request.url).searchParams.get("tarefa"));
   if (!taskId.success) return refuse("Tarefa não informada.");
-  return answer("Não foi possível carregar os arquivos.", () => taskFiles(scopeOf(ctx), taskId.data));
+  return answer(TAG, "Não foi possível carregar os arquivos.", () => taskFiles(scopeOf(ctx), taskId.data));
 }
 
 const BACK = { href: "/portal-contador/documentos", label: "Voltar aos documentos" };
 
-/** Erro de quem abriu um endereço de arquivo: página legível na aba nova, JSON quando foi a tela que chamou. */
-export function driveError(request: Request, status: number, message: string): Response {
-  return wantsHtml(request) ? htmlErrorPage(status, message, status === 401 ? { href: "/login", label: "Entrar" } : BACK) : refuse(message, status);
-}
-
-/** Falha ao entregar: com o motivo, quando ele é para a pessoa. */
-function deliveryFailed(request: Request, error: unknown, fallback: string): Response {
-  console.error(`[driveinter] ${fallback}`, error);
-  return isUserFacingError(error) ? driveError(request, 503, error.message) : driveError(request, 500, fallback);
-}
+export const driveError = (request: Request, status: number, message: string): Response => fileError(request, status, message, BACK);
 
 /** Abre no navegador o que ele mostra (PDF, imagem, texto); o resto, e `?download=1`, baixa. */
 export async function sendDriveFile(ctx: PartnerContext, request: Request, fileId: string): Promise<Response> {
@@ -90,7 +69,7 @@ export async function sendDriveFile(ctx: PartnerContext, request: Request, fileI
     if (!file) return driveError(request, 404, "Arquivo não encontrado: ele pode ter sido excluído.");
     return await fileResponse(file, new URL(request.url).searchParams.get("download") === "1" || !opensInBrowser(file.mimeType));
   } catch (error) {
-    return deliveryFailed(request, error, "Não foi possível abrir o arquivo. Tente de novo.");
+    return deliveryFailed(TAG, request, error, "Não foi possível abrir o arquivo. Tente de novo.", BACK);
   }
 }
 
@@ -106,6 +85,6 @@ export async function sendDriveZip(ctx: PartnerContext, request: Request): Promi
     if (total > DRIVE_ZIP_MAX_BYTES) return driveError(request, 400, `Os arquivos somam ${formatBytes(total)}; o limite por download é ${formatBytes(DRIVE_ZIP_MAX_BYTES)}. Escolha menos arquivos.`);
     return await zipResponse(`documentos-${dateKey(new Date())}.zip`, files, await placeNames(scope, files));
   } catch (error) {
-    return deliveryFailed(request, error, "Não foi possível montar o arquivo. Tente de novo.");
+    return deliveryFailed(TAG, request, error, "Não foi possível montar o arquivo. Tente de novo.", BACK);
   }
 }

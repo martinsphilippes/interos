@@ -87,6 +87,9 @@ export function safeFileName(raw: string, fallback = "arquivo"): string {
   return `${clip(clean, 120 - suffix.length).trimEnd()}${suffix}`;
 }
 
+/** Nome de pasta: sem barra (criaria outra pasta) nem ponto no fim, que o Windows não abre ("Padaria Central Ltda."). */
+export const safeFolderName = (raw: string): string => safeFileName(raw.replace(/[\\/]/g, "-").replace(/[.\s]+$/, ""), "Pasta");
+
 /**
  * Pode remover um arquivo enviado? Quem tem a chave de remover (`canRemoveAny`), sempre; quem enviou e ainda pode
  * enviar (`canRemoveOwn`), só dentro de `undoMs` depois de concluir o envio — para corrigir um envio errado sem

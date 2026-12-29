@@ -236,6 +236,18 @@ export const COLLECTIONS = {
   partnerAiTurns: "partner_ai_turns",
   /** Portal do Contador, Assistente de IA: uso e custo do mês (id `<escritório>__<AAAA-MM>`), sem conteúdo. Trava do limite. */
   partnerAiUsage: "partner_ai_usage",
+  /** Portal do Contador, XMLInter: notas dos clientes do escritório (id `<escritório>__<chave>`). */
+  partnerXmls: "partner_xmls",
+  /** Portal do Contador, XMLInter: XML de cada nota e evento, comprimido (id = o da nota, ou `<nota>~<evento>-<ordem>`). */
+  partnerXmlFiles: "partner_xml_files",
+  /** Portal do Contador, XMLInter: o mês de cada cliente, já somado (id `<cliente>__<AAAA-MM>`). */
+  partnerXmlMonths: "partner_xml_months",
+  /** Portal do Contador, XMLInter: números de cada série e os que faltam (id `<escritório>__<emitente>__<modelo>__<série>`). */
+  partnerXmlSeries: "partner_xml_series",
+  /** Portal do Contador, XMLInter: importações e exportações (id `<escritório>__<código>`). */
+  partnerXmlMoves: "partner_xml_moves",
+  /** Portal do Contador, XMLInter: quanto cada escritório guarda (id = escritório). Trava das mudanças. */
+  partnerXmlBoxes: "partner_xml_boxes",
   /** Certificados digitais (D1): pedidos vendidos em venda simples e a fila da certificação (emissão e validade). */
   certificateOrders: "certificate_orders",
   /** Integração bancária (docs/integracao-bradesco.md): certificado cifrado e chave Pix, um documento por banco e ambiente. */
