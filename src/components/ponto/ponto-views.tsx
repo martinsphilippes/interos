@@ -283,11 +283,14 @@ const SIGN_LABEL: Record<PontoClosure["signature"], string> = { assinou: "Assino
 
 export function ClosuresTable({ closures }: { closures: PontoClosure[] }) {
   if (closures.length === 0) return <EmptyState size="sm" title="Nenhum fechamento" description="O espelho de ponto do mês aparece aqui depois que a empresa fecha o período." />;
+  // Só o último mês fechado (a mesma referência do resumo e da lista).
+  const month = closures.map((c) => c.month).sort().at(-1)!;
+  closures = closures.filter((c) => c.month === month);
   const signed = closures.filter((c) => c.signature === "assinou").length;
   const refused = closures.filter((c) => c.signature === "recusou").length;
   return (
     <>
-      <p className="mb-2 text-sm text-muted">{`${monthLabel(closures[0].month)} · ${signed} assinaram · ${refused} recusaram · ${closures.length - signed - refused} aguardando`}</p>
+      <p className="mb-2 text-sm text-muted">{`${monthLabel(month)} · ${signed} assinaram · ${refused} recusaram · ${closures.length - signed - refused} aguardando`}</p>
       <Table>
         <TableHeader>
           <TableRow>

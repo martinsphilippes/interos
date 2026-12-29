@@ -104,8 +104,17 @@ export default async function PontoCompanyPage({ params, searchParams }: { param
     ) : (
       <>
         <KpiStrip columns={4} className="mb-6">
-          <StatCard label="Colaboradores ativos" value={company.maxEmployees ? `${active} / ${company.maxEmployees}` : formatNumber(active)} tone="info" compact />
-          <StatCard label="Bateram ponto (7 dias)" value={formatPercent(company.usage7d)} tone={summary.lowUsage ? "danger" : "success"} hint="dos que precisam bater" compact />
+          <StatCard label="Colaboradores ativos" value={!accountant && company.maxEmployees ? `${active} / ${company.maxEmployees}` : formatNumber(active)} tone="info" compact />
+          {accountant ? (
+            <StatCard
+              label="Fechamento do mês"
+              value={summary.closure.total ? `${summary.closure.signed} de ${summary.closure.total} assinaram` : "Não fechado"}
+              tone={summary.closure.state === "assinado" ? "success" : "warning"}
+              compact
+            />
+          ) : (
+            <StatCard label="Bateram ponto (7 dias)" value={formatPercent(company.usage7d)} tone={summary.lowUsage ? "danger" : "success"} hint="dos que precisam bater" compact />
+          )}
           <StatCard label="Solicitações pendentes" value={formatNumber(summary.pendingRequests)} tone={summary.pendingRequests ? "warning" : "neutral"} hint="ajustes e abonos" compact />
           <StatCard label="Banco de horas da equipe" value={formatMinutes(teamBankMinutes(company), true)} tone="neutral" compact />
         </KpiStrip>
@@ -216,7 +225,7 @@ export default async function PontoCompanyPage({ params, searchParams }: { param
       </Link>
       <PageHeader
         title={company.name}
-        description={`${formatCnpj(company.cnpj)} · ${company.units.join(" e ")}${company.planName ? ` · ${company.planName}` : ""}`}
+        description={`${formatCnpj(company.cnpj)} · ${company.units.join(" e ")}${company.planName && !accountant ? ` · ${company.planName}` : ""}`}
         breadcrumbs={[{ label: "Customer Success" }, { label: "Ponto eletrônico", href: "/cs/ponto" }, { label: company.name }]}
         actions={
           <>
