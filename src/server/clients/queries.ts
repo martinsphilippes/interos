@@ -49,6 +49,7 @@ import {
 import type { ClientStatus, DepartmentKey, HealthLevel, JourneyStage, ProductCategory } from "@/domain/constants";
 import { CLIENT_STATUS, HEALTH_LEVELS, JOURNEY_STAGES } from "@/domain/constants";
 import { AMENDABLE_CONTRACT_STATUSES, amendmentAwaitsLateSignature } from "@/domain/contract-snapshot";
+import { pageOf, type Paged } from "@/lib/paging";
 
 /**
  * Leituras do módulo Clientes 360º. Todas filtram por organização via `list()` (igualdade apenas)
@@ -127,6 +128,8 @@ export interface ClientListFilters {
   city?: string;
   sort?: ClientSort;
   dir?: "asc" | "desc";
+  /** Página pedida, como veio na URL. */
+  page?: string;
 }
 
 export interface ClientListItem extends Client {
@@ -150,9 +153,11 @@ export interface ClientFacets {
   csOwners: UserSummary[];
 }
 
-export interface ClientListResult {
-  items: ClientListItem[];
-  total: number;
+/** Clientes por página: a base inteira (mais de mil linhas) de uma vez deixava a tela lenta no iPad. */
+const CLIENTS_PAGE_SIZE = 50;
+
+/** `total` conta os clientes que passam nos filtros; `rows` traz só os da página. */
+export interface ClientListResult extends Paged<ClientListItem> {
   stats: ClientStats;
   facets: ClientFacets;
 }
@@ -185,6 +190,7 @@ export function parseClientFilters(params: Record<string, string | string[] | un
     city: one("cidade") || undefined,
     sort: sortRaw && ["nome", "mrr", "interacao", "saude"].includes(sortRaw) ? (sortRaw as ClientSort) : undefined,
     dir: dirRaw === "asc" || dirRaw === "desc" ? dirRaw : undefined,
+    page: one("pagina"),
   };
 }
 
@@ -281,9 +287,10 @@ export async function listClients(filters: ClientListFilters = {}, scope?: DataS
     }
   });
 
+  const paged = pageOf(items, filters.page, CLIENTS_PAGE_SIZE);
   return {
-    items: items.map((c) => ({ ...c, ownerSales: c.ownerSalesId ? users[c.ownerSalesId] : undefined, ownerCs: c.ownerCsId ? users[c.ownerCsId] : undefined })),
-    total: items.length,
+    ...paged,
+    rows: paged.rows.map((c) => ({ ...c, ownerSales: c.ownerSalesId ? users[c.ownerSalesId] : undefined, ownerCs: c.ownerCsId ? users[c.ownerCsId] : undefined })),
     stats,
     facets,
   };

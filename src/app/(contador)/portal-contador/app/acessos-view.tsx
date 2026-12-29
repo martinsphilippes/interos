@@ -9,7 +9,7 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { AccessList } from "@/components/portal-contador/app-access";
 import { appHref } from "@/components/portal-contador/app-path";
 import { FilterChips } from "@/components/portal-contador/filter-chips";
-import { UrlPagination, UrlSearch } from "@/components/portal-contador/url-nav";
+import { UrlPagination, UrlSearch } from "@/components/ui/url-nav";
 import { one, oneOf, pageOf, type ViewProps } from "./view";
 
 const NOTHING: Record<AccessView, string> = { sem: "Todos os clientes já têm alguém no app", convidado: "Ninguém com convite esperando", usa: "Nenhum cliente entrou no app ainda", encerrado: "Nenhum acesso encerrado" };

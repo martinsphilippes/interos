@@ -10,7 +10,7 @@ import { appHref } from "@/components/portal-contador/app-path";
 import { UrlClientSelect } from "@/components/portal-contador/client-select";
 import { DriveFileList } from "@/components/portal-contador/drive-files";
 import { FilterChips } from "@/components/portal-contador/filter-chips";
-import { UrlPagination } from "@/components/portal-contador/url-nav";
+import { UrlPagination } from "@/components/ui/url-nav";
 import { clientOf, oneOf, pageOf, type ViewProps } from "./view";
 
 const NOTHING: Record<DocView, { title: string; description?: string }> = {

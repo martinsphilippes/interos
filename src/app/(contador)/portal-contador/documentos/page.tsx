@@ -26,7 +26,7 @@ import { DriveMonth } from "@/components/portal-contador/drive-month";
 import { ShareList } from "@/components/portal-contador/drive-share";
 import { DriveUploadButton } from "@/components/portal-contador/drive-upload";
 import { MonthNav, ViewNav } from "@/components/portal-contador/page-nav";
-import { UrlPagination, UrlSearch } from "@/components/portal-contador/url-nav";
+import { UrlPagination, UrlSearch } from "@/components/ui/url-nav";
 
 export const metadata: Metadata = { title: "Documentos" };
 

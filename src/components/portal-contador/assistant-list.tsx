@@ -13,7 +13,7 @@ import { buttonVariants } from "@/components/ui/button-variants";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Progress } from "@/components/ui/progress";
 import { RelativeTime } from "@/components/ui/relative-time";
-import { UrlPagination, UrlSearch } from "./url-nav";
+import { UrlPagination, UrlSearch } from "@/components/ui/url-nav";
 
 export interface ChatListProps extends Pick<AssistantHome, "chats" | "total" | "page"> {
   pageSize: number;

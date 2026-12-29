@@ -21,7 +21,7 @@ import { ActivateButton } from "./activate-button";
 import { CheckpointDialog } from "./checkpoint-dialog";
 import { ChipList, HealthIndicator, OwnerCell, decimalComma, formatScore, relationshipLabel } from "./cs-bits";
 import { ScopeSelect } from "./scope-select";
-import { useCsUrl } from "./use-cs";
+import { useCsUrl, type ParamPatch } from "./use-cs";
 import { RelativeTime } from "@/components/ui/relative-time";
 import { ALL_CS_CAPABILITIES, ALL_CS_LINKS, type CsCapabilities, type CsLinks } from "./access-model";
 
@@ -32,17 +32,18 @@ import { ALL_CS_CAPABILITIES, ALL_CS_LINKS, type CsCapabilities, type CsLinks } 
 export function PortfolioFilters({ data }: { data: Pick<PortfolioResult, "scope" | "filters" | "owners" | "products"> }) {
   const { navigate } = useCsUrl();
   const { filters } = data;
+  const filter = (patch: ParamPatch, options?: { replace?: boolean }) => navigate({ ...patch, pagina: null }, options);
   const levelOptions = [{ value: "", label: "Todas" }, ...HEALTH_LEVELS.map((l) => ({ value: l, label: HEALTH_LEVEL_LABELS[l] }))];
   return (
     <div className="flex flex-col gap-2 md:flex-row md:flex-wrap md:items-center">
-      <SearchInput size="sm" value={filters.q ?? ""} onChange={(q) => navigate({ q }, { replace: true })} debounceMs={400} placeholder="Buscar cliente…" className="md:w-56" />
+      <SearchInput size="sm" value={filters.q ?? ""} onChange={(q) => filter({ q }, { replace: true })} debounceMs={400} placeholder="Buscar cliente…" className="md:w-56" />
       <ScopeSelect owners={data.owners} value={data.scope.param} restricted={data.scope.restricted} />
       <div className="grid grid-cols-3 gap-2 md:flex">
-        <Select aria-label="Saúde" size="sm" className="md:w-36" value={filters.health ?? ""} onChange={(e) => navigate({ saude: e.target.value })} options={levelOptions.map((o) => (o.value ? o : { ...o, label: "Saúde: todas" }))} />
-        <Select aria-label="Risco da conta" size="sm" className="md:w-36" value={filters.risk ?? ""} onChange={(e) => navigate({ risco: e.target.value })} options={levelOptions.map((o) => (o.value ? o : { ...o, label: "Risco: todos" }))} />
-        <Select aria-label="Produto" size="sm" className="md:w-44" value={filters.productId ?? ""} onChange={(e) => navigate({ produto: e.target.value })} options={[{ value: "", label: "Produto: todos" }, ...data.products.map((p) => ({ value: p.id, label: p.name }))]} />
+        <Select aria-label="Saúde" size="sm" className="md:w-36" value={filters.health ?? ""} onChange={(e) => filter({ saude: e.target.value })} options={levelOptions.map((o) => (o.value ? o : { ...o, label: "Saúde: todas" }))} />
+        <Select aria-label="Risco da conta" size="sm" className="md:w-36" value={filters.risk ?? ""} onChange={(e) => filter({ risco: e.target.value })} options={levelOptions.map((o) => (o.value ? o : { ...o, label: "Risco: todos" }))} />
+        <Select aria-label="Produto" size="sm" className="md:w-44" value={filters.productId ?? ""} onChange={(e) => filter({ produto: e.target.value })} options={[{ value: "", label: "Produto: todos" }, ...data.products.map((p) => ({ value: p.id, label: p.name }))]} />
       </div>
-      <Switch size="sm" label="Sem interação há 30+ dias" checked={Boolean(filters.noInteraction)} onCheckedChange={(v) => navigate({ sem_interacao: v ? "1" : null })} className="md:ml-1" />
+      <Switch size="sm" label="Sem interação há 30+ dias" checked={Boolean(filters.noInteraction)} onCheckedChange={(v) => filter({ sem_interacao: v ? "1" : null })} className="md:ml-1" />
     </div>
   );
 }

@@ -4,6 +4,7 @@ import * as React from "react";
 import { CartesianGrid, Line, LineChart, PolarAngleAxis, PolarGrid, PolarRadiusAxis, Radar, RadarChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import type { HealthScore } from "@/domain/types";
 import type { HealthLevel } from "@/domain/constants";
+import type { HealthPeriod } from "@/server/cs/queries";
 import { formatDate } from "@/lib/format";
 import { factorLevel, HEALTH_LEVEL_LABELS } from "@/server/cs/schemas";
 import { Progress } from "@/components/ui/progress";
@@ -22,7 +23,7 @@ export function FactorRadar({ factors, level }: { factors: Factor[]; level: Heal
   return (
     <div className="h-64 w-full" role="img" aria-label={`Radar dos fatores: ${factors.map((f) => `${f.label} ${f.value}`).join(", ")}`}>
       <ResponsiveContainer width="100%" height="100%">
-        <RadarChart data={data} outerRadius="72%">
+        <RadarChart data={data} outerRadius="62%">
           <PolarGrid stroke="var(--color-chart-grid)" />
           <PolarAngleAxis dataKey="label" tick={{ fontSize: 10, fill: "var(--color-chart-axis)" }} />
           <PolarRadiusAxis domain={[0, 100]} tick={false} axisLine={false} />
@@ -57,20 +58,20 @@ export function FactorBars({ factors }: { factors: Factor[] }) {
   );
 }
 
-/** Evolução do score nos últimos cálculos, com as faixas de atenção e saudável. */
-export function ScoreHistoryChart({ history, limiares }: { history: { computedAt: string; score: number; level: HealthLevel }[]; limiares: { saudavel: number; atencao: number } }) {
-  if (history.length < 2) return <p className="text-sm text-muted">O histórico aparece a partir do segundo cálculo.</p>;
-  const data = history.map((h) => ({ label: formatDate(h.computedAt, "dd/MM HH:mm"), score: h.score }));
+/** Evolução do score no tempo (cada período vai do primeiro ao último cálculo com a mesma nota), com as faixas de atenção e saudável. */
+export function ScoreHistoryChart({ history, limiares }: { history: HealthPeriod[]; limiares: { saudavel: number; atencao: number } }) {
+  const data = history.flatMap((h) => [...new Set([h.from, h.to])].map((at) => ({ at: Date.parse(at), score: h.score })));
+  if (data.length < 2) return <p className="text-sm text-muted">O histórico aparece a partir do segundo cálculo.</p>;
   return (
     <div className="h-44 w-full">
       <ResponsiveContainer width="100%" height="100%">
-        <LineChart data={data} margin={{ top: 8, right: 8, bottom: 0, left: -20 }}>
+        <LineChart data={data} margin={{ top: 8, right: 8, bottom: 0, left: -8 }}>
           <CartesianGrid vertical={false} stroke="var(--color-chart-grid)" strokeDasharray="3 3" />
-          <XAxis dataKey="label" tick={AXIS} tickLine={false} axisLine={false} minTickGap={24} />
+          <XAxis dataKey="at" type="number" scale="time" domain={["dataMin", "dataMax"]} tickFormatter={(at) => formatDate(new Date(at), "dd/MM")} tick={AXIS} tickLine={false} axisLine={false} minTickGap={24} />
           <YAxis domain={[0, 100]} tick={AXIS} tickLine={false} axisLine={false} width={40} />
           <ReferenceLine y={limiares.saudavel} stroke="var(--color-success)" strokeDasharray="4 4" />
           <ReferenceLine y={limiares.atencao} stroke="var(--color-danger)" strokeDasharray="4 4" />
-          <Tooltip formatter={(v) => [v, "Score"]} contentStyle={chartTooltipStyle} labelStyle={chartTooltipLabelStyle} itemStyle={chartTooltipItemStyle} />
+          <Tooltip formatter={(v) => [v, "Score"]} labelFormatter={(at) => formatDate(new Date(Number(at)), "dd/MM/yyyy HH:mm")} contentStyle={chartTooltipStyle} labelStyle={chartTooltipLabelStyle} itemStyle={chartTooltipItemStyle} />
           <Line type="monotone" dataKey="score" stroke="var(--color-secondary)" strokeWidth={2} dot={{ r: 3 }} isAnimationActive={false} />
         </LineChart>
       </ResponsiveContainer>

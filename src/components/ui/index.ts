@@ -51,5 +51,6 @@ export * from "./lead-channel-icon";
 export * from "./map-embed";
 export * from "./product-visual";
 export * from "./side-panel-shell";
+export * from "./url-nav";
 export * from "./url-select";
 export * from "./use-origin";
