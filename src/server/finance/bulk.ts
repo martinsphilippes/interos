@@ -5,7 +5,7 @@ import "server-only";
  * actions do botão individual (`generateBillingsAction`, `emitBillingAtBankAction`), que revalidam tudo: a prévia pode
  * envelhecer sem risco de boleto em dobro.
  */
-import { chargeCheckProblems, emissionBlocker, emissionDateKey, manualEmissionNeedsCheck } from "@/domain/billing-emission";
+import { chargeCheckProblems, emissionBlocker, emissionDateKey, manualEmissionNeedsCheck, scheduleBlocker } from "@/domain/billing-emission";
 import { COLLECTIONS, type Billing, type Client, type Contract, type CurrentUser } from "@/domain/types";
 import { dateKey } from "@/lib/format";
 import { PermissionError } from "@/server/auth/error-classes";
@@ -44,6 +44,10 @@ export interface BulkEmissionItem {
   problem?: string;
   /** Fora da janela: o dia em que a rotina automática emitiria sozinha (AAAA-MM-DD). */
   scheduledFor?: string;
+  /** Dia (AAAA-MM-DD) em que a rotina automática emite esta cobrança se ela estiver (ou voltar) para a emissão automática. */
+  emitFrom: string;
+  /** Por que não pode voltar para a emissão automática (regra do servidor, mais o cadastro); ausente = pode. */
+  scheduleProblem?: string;
 }
 
 export interface BulkEmissionPreview {
@@ -103,14 +107,14 @@ export async function previewBulkEmission(user: CurrentUser, billingIds: string[
 
   const items = billingIds.map((billingId): BulkEmissionItem => {
     const b = billings.get(billingId);
-    if (!b) return { billingId, contractNumber: "—", clientName: "—", label: "Cobrança", amount: 0, dueDate: "", needsCheck: false, problem: "Cobrança não encontrada" };
+    if (!b) return { billingId, contractNumber: "—", clientName: "—", label: "Cobrança", amount: 0, dueDate: "", needsCheck: false, problem: "Cobrança não encontrada", emitFrom: today, scheduleProblem: "Cobrança não encontrada" };
     const client = clients.get(b.clientId);
     const contract = contracts.get(b.contractId);
     const dueKey = dateKey(b.dueDate);
-    const problem =
-      emissionBlocker(b, { today, dueKey, nowMs: now.getTime(), mode: "manual", confirmedNoBoleto: true }) ??
-      (!client ? "Cliente da cobrança não encontrado" : !contract ? "Contrato da cobrança não encontrado" : problemsOf.get(b.id)?.join(" · ") || undefined);
+    const recordProblem = !client ? "Cliente da cobrança não encontrado" : !contract ? "Contrato da cobrança não encontrado" : problemsOf.get(b.id)?.join(" · ") || undefined;
+    const problem = emissionBlocker(b, { today, dueKey, nowMs: now.getTime(), mode: "manual", confirmedNoBoleto: true }) ?? recordProblem;
     const scheduledFor = emissionDateKey(dueKey, leadDays);
+    const scheduleProblem = scheduleBlocker(b, { today, dueKey, confirmedNoBoleto: true }) ?? recordProblem;
     return {
       billingId,
       contractNumber: contract?.number ?? "—",
@@ -119,7 +123,9 @@ export async function previewBulkEmission(user: CurrentUser, billingIds: string[
       amount: b.amount,
       dueDate: b.dueDate,
       needsCheck: manualEmissionNeedsCheck(b),
+      emitFrom: scheduledFor > today ? scheduledFor : today,
       ...(problem ? { problem } : {}),
+      ...(scheduleProblem ? { scheduleProblem } : {}),
       ...(!problem && b.chargeStatus === "emissao_agendada" && scheduledFor > today ? { scheduledFor } : {}),
     };
   });

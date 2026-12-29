@@ -107,6 +107,34 @@ export function chargeCheckProblems(check: ChargeCheck): string[] {
   return check.clientMissing.length > 0 ? [...check.billing, `Cadastro do cliente incompleto para o boleto: falta ${check.clientMissing.join(", ")}`] : check.billing;
 }
 
+export type ScheduleView = EmissionView & Partial<Pick<Billing, "emissionError" | "writtenOffBoletos">>;
+
+/**
+ * Por que a cobrança NÃO pode voltar para a emissão automática agora (null = pode). Só a cobrança em aberto,
+ * "aguardando emissão manual", sem boleto, sem recusa ou baixa do banco pendente e que vence depois de amanhã; exige
+ * confirmar no Net Empresa que não há boleto dela (pode ter sido emitido à mão). Volta para "emissao_agendada": o boleto
+ * vai ao banco N dias antes do vencimento (ou na próxima rodada, se já estiver nesse prazo) e aparece no portal do
+ * cliente.
+ */
+export function scheduleBlocker(b: ScheduleView, opts: { today: string; dueKey: string; confirmedNoBoleto?: boolean }): string | null {
+  if (b.status === "paga") return "Cobrança paga: não precisa de boleto";
+  if (b.status === "cancelada") return "Cobrança cancelada: não recebe boleto";
+  if (billingHasBoleto(b)) return "Esta cobrança já tem boleto";
+  if (b.emissionUncertain) return EMISSION_UNCERTAIN;
+  if (b.emissionClaimedAt) return EMISSION_IN_PROGRESS;
+  if (b.chargeStatus === "emissao_agendada") return "Esta cobrança já está na emissão automática";
+  if (b.chargeStatus !== undefined && b.chargeStatus !== "aguardando_emissao_manual") return "Esta cobrança não está aguardando boleto";
+  if (!(b.amount > 0)) return "Cobrança sem valor: não há boleto a emitir";
+  // O banco só registra boleto que vence DEPOIS do dia da emissão, e a próxima rodada pode ser só amanhã.
+  if (opts.dueKey <= opts.today) return "O vencimento é hoje ou já passou: o banco não registra boleto para vencer no mesmo dia";
+  if (opts.dueKey <= addDaysKey(opts.today, 1)) return "Vence amanhã: use «Emitir no banco» agora (a próxima rodada da rotina pode ser só amanhã, e o banco não registra boleto que vence no mesmo dia)";
+  // Recusa e baixa pelo banco pedem uma decisão de alguém antes de um boleto novo (2b-2d-3): «Emitir no banco».
+  if (b.emissionError) return "O banco recusou a última emissão: corrija o motivo e use «Emitir no banco»";
+  if (writtenOffBoleto(b)) return "O banco baixou o boleto desta cobrança: combine com o cliente e use «Emitir no banco»";
+  if (!opts.confirmedNoBoleto) return EMISSION_NEEDS_CHECK;
+  return null;
+}
+
 /** Máximo de cobranças ou contratos numa ação em lote (acima disso, outro lote). */
 export const BULK_LIMIT = 100;
 
@@ -116,6 +144,12 @@ export const BULK_LIMIT = 100;
  */
 export function bulkEmissionCandidate(b: EmissionView, daysToDue: number): boolean {
   return (b.status === "aberta" || b.status === "vencida") && emissionBlocker(b, { today: "1", dueKey: daysToDue < 0 ? "0" : "1", nowMs: 0, mode: "manual", confirmedNoBoleto: true }) === null;
+}
+
+/** A cobrança marcada pode «Voltar para a emissão automática» em lote? Como `bulkEmissionCandidate`: a prévia confere o resto. */
+export function bulkScheduleCandidate(b: ScheduleView, daysToDue: number): boolean {
+  const today = "2000-01-01"; // só a distância até o vencimento conta
+  return scheduleBlocker(b, { today, dueKey: addDaysKey(today, daysToDue), confirmedNoBoleto: true }) === null;
 }
 
 /**

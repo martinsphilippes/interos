@@ -27,7 +27,7 @@ describe("quem entra na emissão em lote", () => {
 
   it("problema da própria cobrança (vence hoje) também tira da marcação, sem contar como cadastro incompleto", () => {
     const pick = pickForEmission([row("hoje", { daysToDue: 0, bankCheck: { billing: ["O vencimento precisa ser depois de hoje"], clientMissing: [] } })], LEAD);
-    expect(pick).toEqual({ selectable: [], ready: [], refused: [], incompleteClients: 0 });
+    expect(pick).toEqual({ selectable: [], ready: [], automatic: [], schedulable: [], refused: [], incompleteClients: 0 });
   });
 
   it("vencida ou de hoje nunca é «pronta», mesmo sem a conferência", () => {
@@ -39,6 +39,22 @@ describe("quem entra na emissão em lote", () => {
     expect(pick.ready).toEqual(["nova"]);
     expect(pick.refused).toEqual(["recusada"]);
     expect(pick.selectable).toEqual(["recusada", "nova"]);
+  });
+});
+
+describe("«Voltar para a emissão automática» em rodadas", () => {
+  it("a que já está na rotina vai para o fim da fila: a rodada seguinte marca outras", () => {
+    const automatic = Array.from({ length: BULK_LIMIT }, (_, i) => row(`rotina${i}`, { chargeStatus: "emissao_agendada" }));
+    const pick = pickForEmission([...automatic, row("nova1"), row("nova2")], LEAD);
+    expect(pick.ready.slice(0, 3)).toEqual(["nova1", "nova2", "rotina0"]);
+    expect(pick.ready).toHaveLength(BULK_LIMIT + 2);
+    expect(pick.automatic).toHaveLength(BULK_LIMIT);
+    expect(pick.schedulable).toEqual(["nova1", "nova2"]);
+  });
+
+  it("só volta a que espera emissão manual e vence depois de amanhã; recusada pelo banco, não", () => {
+    const pick = pickForEmission([row("amanha", { daysToDue: 1 }), row("depois", { daysToDue: 2 }), row("longe", { daysToDue: 90 }), row("recusada", { emissionError: "CEP inválido" }), incomplete("sem_rua")], LEAD);
+    expect(pick.schedulable).toEqual(["depois", "longe"]);
   });
 });
 

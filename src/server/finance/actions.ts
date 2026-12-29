@@ -65,6 +65,7 @@ import {
   registerBoletoSchema,
   registerPaymentSchema,
   releaseBankEmissionSchema,
+  scheduleBankEmissionSchema,
   adoptBankBoletoSchema,
   writeOffBankBoletoSchema,
   emitBillingAtBankSchema,
@@ -86,7 +87,7 @@ import {
   zodMessage,
 } from "./schemas";
 import { assertAmendmentAccess, assertBillingAccess, assertContractAccess, assertOpportunityContractAccess, canSeeContractValues } from "./access";
-import { emitBillingAtBank, releaseBankEmission, writeOffBankBoleto, type EmissionOutcome, type WrittenOffBoleto } from "./bank-emission";
+import { emitBillingAtBank, releaseBankEmission, scheduleBankEmission, writeOffBankBoleto, type EmissionOutcome, type WrittenOffBoleto } from "./bank-emission";
 import { previewBulkEmission, previewBulkGeneration, type BulkEmissionPreview, type BulkGenerationItem } from "./bulk";
 import { adoptBankBoletoAndCheck, checkBankPayment, recheckBankBoletoAndCheck, type AdoptBoletoResult, type BankCheckResult, type RecheckBoletoResult } from "./bank-payments";
 
@@ -553,6 +554,24 @@ export async function releaseBankEmissionAction(input: unknown): Promise<ActionR
     return { ok: true, data: { scheduled: billing.chargeStatus === "emissao_agendada" } };
   } catch (error) {
     return fail(error, "Não foi possível liberar a emissão");
+  }
+}
+
+/**
+ * «Voltar para a emissão automática»: a cobrança "aguardando emissão manual" (sem boleto, vencendo depois de amanhã; a
+ * regra completa é `scheduleBlocker`) volta para a emissão automática no banco, depois de conferir no Net Empresa que não
+ * há boleto dela. `batch`: em lote, quem chama atualiza a tela uma vez só, no fim.
+ */
+export async function scheduleBankEmissionAction(input: unknown): Promise<ActionResult<{ emitFrom: string }>> {
+  try {
+    const user = await requirePermission("financeiro.cobrancas.boleto.emitir");
+    const data = scheduleBankEmissionSchema.parse(input);
+    const billing = await assertBillingAccess(user, data.billingId);
+    const out = await scheduleBankEmission(data.billingId, actorOf(user), { confirmedNoBoleto: data.confirmed });
+    if (!data.batch) revalidateFinance(billing.clientId, billing.contractId);
+    return { ok: true, data: { emitFrom: out.emitFrom } };
+  } catch (error) {
+    return fail(error, "Não foi possível voltar a cobrança para a emissão automática");
   }
 }
 

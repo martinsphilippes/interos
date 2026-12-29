@@ -2,7 +2,7 @@
  * O que a barra de «Emitir no banco» oferece na tela Cobranças: quem pode ser marcado, quem o botão rápido marca e o que
  * ficou travado. Regras puras, sem React nem servidor (testáveis).
  */
-import { bankEmissionState, BULK_LIMIT, bulkEmissionCandidate, type BankEmissionView, type ChargeCheck, type EmissionView } from "@/domain/billing-emission";
+import { bankEmissionState, BULK_LIMIT, bulkEmissionCandidate, bulkScheduleCandidate, type BankEmissionView, type ChargeCheck, type EmissionView } from "@/domain/billing-emission";
 import { formatNumber } from "@/lib/format";
 
 export type EmissionRow = EmissionView & BankEmissionView & { id: string; clientId: string; daysToDue: number; bankCheck?: ChargeCheck };
@@ -10,8 +10,15 @@ export type EmissionRow = EmissionView & BankEmissionView & { id: string; client
 export interface EmissionPick {
   /** Podem ser marcadas: esperam boleto e nada impede o banco de registrar (na ordem da lista). */
   selectable: string[];
-  /** Destas, as que vencem na janela de emissão e o banco ainda não recusou: as do botão rápido. */
+  /**
+   * Destas, as que vencem na janela de emissão e o banco ainda não recusou: as do botão rápido. As que já estão na
+   * emissão automática vão por último: a rotina cuida delas, e a rodada seguinte não volta às mesmas.
+   */
   ready: string[];
+  /** Das prontas, as que já estão na emissão automática. */
+  automatic: string[];
+  /** Podem «Voltar para a emissão automática». */
+  schedulable: string[];
   /** Recusadas pelo banco: fora do botão rápido enquanto houver prontas, senão cada rodada voltaria a elas. */
   refused: string[];
   /** Clientes com cadastro incompleto entre as cobranças que esperam boleto. */
@@ -20,7 +27,9 @@ export interface EmissionPick {
 
 export function pickForEmission(rows: readonly EmissionRow[], leadDays: number): EmissionPick {
   const selectable: string[] = [];
-  const ready: string[] = [];
+  const waiting: string[] = [];
+  const automatic: string[] = [];
+  const schedulable: string[] = [];
   const refused: string[] = [];
   const incomplete = new Set<string>();
   for (const b of rows) {
@@ -32,9 +41,10 @@ export function pickForEmission(rows: readonly EmissionRow[], leadDays: number):
       continue;
     }
     selectable.push(b.id);
-    if (!wasRefused && b.daysToDue > 0 && b.daysToDue <= leadDays) ready.push(b.id);
+    if (bulkScheduleCandidate(b, b.daysToDue)) schedulable.push(b.id);
+    if (!wasRefused && b.daysToDue > 0 && b.daysToDue <= leadDays) (b.chargeStatus === "emissao_agendada" ? automatic : waiting).push(b.id);
   }
-  return { selectable, ready, refused, incompleteClients: incomplete.size };
+  return { selectable, ready: [...waiting, ...automatic], automatic, schedulable, refused, incompleteClients: incomplete.size };
 }
 
 /** Separa quem segue na rodada de quem a pessoa desmarcou nas anteriores (na ordem da lista). */

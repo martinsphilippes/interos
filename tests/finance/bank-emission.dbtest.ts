@@ -51,7 +51,7 @@ const { COLLECTIONS } = await import("@/domain/types");
 const { ChargeUncertainError } = await import("@/server/integrations/billing-provider");
 const { EMISSION_IN_PROGRESS, EMISSION_NEEDS_CHECK, EMISSION_UNCERTAIN } = await import("@/domain/billing-emission");
 const { addDaysKey } = await import("@/domain/readjustment");
-const { emitBillingAtBank, getEmissionLeadDays, initialChargeStatus, releaseBankEmission, runBankEmissions } = await import("@/server/finance/bank-emission");
+const { emitBillingAtBank, getEmissionLeadDays, initialChargeStatus, releaseBankEmission, runBankEmissions, scheduleBankEmission } = await import("@/server/finance/bank-emission");
 const { billingCancellationPatch, cancelBilling, registerBoleto } = await import("@/server/finance/service");
 const { dueIso, todayKey } = await import("@/server/finance/billing");
 
@@ -219,6 +219,30 @@ describe("emissão no banco (2b-2c)", () => {
     fake.impl = async () => issued("55555555555");
     expect(await emitBillingAtBank(b.id, ACTOR, { mode: "automatica" })).toMatchObject({ kind: "emitido" });
     expect(callsFor(b.id)).toBe(2);
+  });
+
+  it("«Voltar para a emissão automática»: a cobrança aguardando emissão manual volta para a rotina, sem chamar o banco", async () => {
+    const far = await billing({ chargeStatus: "aguardando_emissao_manual" }, 60);
+    const near = await billing({ chargeStatus: "aguardando_emissao_manual" }, 10);
+    await expect(scheduleBankEmission(far.id, ACTOR, { confirmedNoBoleto: false })).rejects.toThrow(EMISSION_NEEDS_CHECK);
+    const out = await scheduleBankEmission(far.id, ACTOR, { confirmedNoBoleto: true });
+    expect(out.emitFrom).toBe(day(60 - fake.leadDays));
+    expect(await load(far.id)).toMatchObject({ chargeStatus: "emissao_agendada" });
+    // Já dentro da janela: a rotina emite na próxima rodada.
+    expect((await scheduleBankEmission(near.id, ACTOR, { confirmedNoBoleto: true })).emitFrom).toBe(TODAY);
+    await expect(scheduleBankEmission(near.id, ACTOR, { confirmedNoBoleto: true })).rejects.toThrow("já está na emissão automática");
+    expect(callsFor(far.id) + callsFor(near.id)).toBe(0);
+    // Vencida não volta (o banco não registra boleto vencido); sem banco conectado, nada muda.
+    const overdue = await billing({ chargeStatus: "aguardando_emissao_manual" }, -1);
+    await expect(scheduleBankEmission(overdue.id, ACTOR, { confirmedNoBoleto: true })).rejects.toThrow("O vencimento é hoje ou já passou");
+    const offline = await billing({ chargeStatus: "aguardando_emissao_manual" }, 30);
+    fake.connected = false;
+    try {
+      await expect(scheduleBankEmission(offline.id, ACTOR, { confirmedNoBoleto: true })).rejects.toThrow("Nenhum banco conectado");
+    } finally {
+      fake.connected = true;
+    }
+    expect(await load(offline.id)).toMatchObject({ chargeStatus: "aguardando_emissao_manual" });
   });
 
   it("reserva velha (tentativa que morreu no meio) vira dúvida sem chamar o banco — também na cobrança cancelada", async () => {

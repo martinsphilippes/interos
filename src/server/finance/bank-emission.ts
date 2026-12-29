@@ -13,6 +13,8 @@ import "server-only";
  *   venceram sem boleto voltam para "aguardando emissão manual". Muitas recusas (ou muitas vencidas sem boleto) na
  *   mesma rodada viram um aviso só por pessoa, com a quantidade e o total.
  * - `releaseBankEmission`: depois de conferir no Net Empresa que o boleto NÃO existe, libera nova emissão.
+ * - `scheduleBankEmission`: a cobrança "aguardando emissão manual" (criada antes de o banco estar conectado, por
+ *   exemplo) volta para a emissão automática, depois de conferir no Net Empresa que não há boleto dela.
  * - `adoptBankBoleto` (2b-2c-2d): o boleto EXISTE — o Financeiro informa o nosso número achado no Net Empresa e o
  *   INTEROS consulta e confere no banco antes de ligá-lo à cobrança.
  * - Boleto a conferir (2b-2c-2d-2): `recheckBankBoleto` refaz a conferência no banco (passou → liberado para envio);
@@ -40,6 +42,7 @@ import {
   messageKey,
   normalizeEmissionLeadDays,
   retryDue,
+  scheduleBlocker,
   type EmissionMode,
 } from "@/domain/billing-emission";
 import { COLLECTIONS, type Billing, type BillingChargeStatus, type BillingWrittenOffBoleto, type Client, type Contract, type UserRef } from "@/domain/types";
@@ -570,6 +573,45 @@ export async function releaseBankEmission(billingId: string, actor: UserRef, now
     timeline: false,
   });
   return { ...out.before, chargeStatus: out.chargeStatus, emissionUncertain: undefined, emissionUncertainAt: undefined, emissionError: undefined, emissionErrorAt: undefined, emissionClaimedAt: undefined };
+}
+
+// ---------------------------------------------------------------------------
+// Voltar para a emissão automática (cobrança "aguardando emissão manual")
+// ---------------------------------------------------------------------------
+
+/**
+ * A cobrança "aguardando emissão manual" volta para "emissao_agendada", depois de conferir no Net Empresa que não há
+ * boleto dela: a varredura `emissao_boletos` a registra no banco N dias antes do vencimento (ou na próxima rodada, se já
+ * estiver nesse prazo). Só com o banco conectado; nada vai ao banco aqui. Devolve o dia (AAAA-MM-DD) a partir do qual a
+ * rotina a emite.
+ */
+export async function scheduleBankEmission(billingId: string, actor: UserRef, opts: { confirmedNoBoleto: boolean }, now: Date = new Date()): Promise<{ billing: Billing; emitFrom: string }> {
+  if (!billingProviderConnected()) throw new Error("Nenhum banco conectado para emitir boletos: a cobrança continua para emissão manual");
+  const at = now.toISOString();
+  const today = dateKey(now);
+  type Out = { error: string } | { before: Billing };
+  const out = await patchInTx<Out>(billingId, (current) => {
+    const problem = scheduleBlocker(current, { today, dueKey: dateKey(current.dueDate), confirmedNoBoleto: opts.confirmedNoBoleto });
+    if (problem) return { patch: null, result: { error: problem } };
+    return { patch: { chargeStatus: "emissao_agendada", updatedAt: at }, result: { before: current } };
+  });
+  if (!out) throw new Error("Cobrança não encontrada");
+  if ("error" in out) throw new Error(out.error);
+  const scheduled = emissionDateKey(dateKey(out.before.dueDate), await getEmissionLeadDays());
+  const emitFrom = scheduled > today ? scheduled : today;
+  const contract = await getById<Contract>(COLLECTIONS.contracts, out.before.contractId);
+  await emitEvent({
+    type: "billing.updated",
+    actor,
+    clientId: out.before.clientId,
+    entity: { type: "billing", id: billingId },
+    title: `Emissão automática do boleto: ${billingLabel(out.before)}${contract ? ` do contrato ${contract.number}` : ""}`,
+    description: `${actor.name} conferiu no Net Empresa que não há boleto · volta para a emissão automática: ${emitFrom > today ? `o boleto vai ao banco em ${formatDateKey(emitFrom)}` : "o boleto vai ao banco na próxima rodada da rotina"}`,
+    department: "financeiro",
+    payload: { billingId, contractId: out.before.contractId, emission: "agendada", emitFrom },
+    timeline: false,
+  });
+  return { billing: { ...out.before, chargeStatus: "emissao_agendada", updatedAt: at }, emitFrom };
 }
 
 // ---------------------------------------------------------------------------

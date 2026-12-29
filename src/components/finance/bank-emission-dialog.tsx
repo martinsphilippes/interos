@@ -2,11 +2,11 @@
 
 import * as React from "react";
 import { useRouter } from "next/navigation";
-import { FileX, Landmark, Link2, RotateCcw, SearchCheck } from "lucide-react";
+import { CalendarClock, FileX, Landmark, Link2, RotateCcw, SearchCheck } from "lucide-react";
 import type { Billing } from "@/domain/types";
 import { EMISSION_UNCERTAIN, manualEmissionNeedsCheck } from "@/domain/billing-emission";
-import { adoptBankBoletoAction, emitBillingAtBankAction, recheckBankBoletoAction, releaseBankEmissionAction, writeOffBankBoletoAction } from "@/server/finance/actions";
-import { formatDate, formatDateTime } from "@/lib/format";
+import { adoptBankBoletoAction, emitBillingAtBankAction, recheckBankBoletoAction, releaseBankEmissionAction, scheduleBankEmissionAction, writeOffBankBoletoAction } from "@/server/finance/actions";
+import { dateKey, formatDate, formatDateKey, formatDateTime } from "@/lib/format";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -27,7 +27,7 @@ const RESULT_STYLE: Record<Result["kind"], string> = {
   ligado_aviso: "border-warning/40 bg-warning-soft text-warning-fg",
 };
 
-const TITLES = { emitir: "Emitir boleto no banco", liberar: "Liberar nova emissão", ligar: "Achei o boleto no banco", conferir: "Boleto a conferir", baixar: "Baixar boleto no banco" } as const;
+const TITLES = { emitir: "Emitir boleto no banco", agendar: "Voltar para a emissão automática", liberar: "Liberar nova emissão", ligar: "Achei o boleto no banco", conferir: "Boleto a conferir", baixar: "Baixar boleto no banco" } as const;
 export type BankEmissionMode = keyof typeof TITLES;
 
 /**
@@ -53,7 +53,7 @@ export function BankEmissionDialog({ billing, label, mode, hidden, onClose }: { 
   const review = mode === "conferir" || mode === "baixar";
   // Cobrança antiga "aguardando emissão manual": o boleto pode já ter sido emitido à mão no Net Empresa.
   const wasManual = mode === "emitir" && manualEmissionNeedsCheck(billing);
-  const needsCheck = mode === "liberar" || wasManual || review;
+  const needsCheck = mode === "liberar" || mode === "agendar" || wasManual || review;
   const nosso = billing.externalId ? ` (nosso número ${billing.externalId})` : "";
 
   const emit = () =>
@@ -122,6 +122,16 @@ export function BankEmissionDialog({ billing, label, mode, hidden, onClose }: { 
     });
   };
 
+  const schedule = () =>
+    startTransition(async () => {
+      const r = await scheduleBankEmissionAction({ billingId: billing.id, confirmed: true });
+      if (!r.ok) return void toast.error(r.error);
+      const today = dateKey(new Date());
+      toast.success(r.data.emitFrom > today ? `Na emissão automática: o boleto vai ao banco em ${formatDateKey(r.data.emitFrom)}` : "Na emissão automática: o boleto vai ao banco na próxima rodada da rotina");
+      router.refresh();
+      onClose();
+    });
+
   const release = () =>
     startTransition(async () => {
       const r = await releaseBankEmissionAction({ billingId: billing.id, confirmed: true });
@@ -164,6 +174,15 @@ export function BankEmissionDialog({ billing, label, mode, hidden, onClose }: { 
                   Esta cobrança estava para emissão manual. Antes, confira no Net Empresa se o boleto já não foi emitido à mão: se foi, use «Registrar boleto» em vez de emitir outro.
                 </p>
               ) : null}
+            </>
+          ) : mode === "agendar" ? (
+            <>
+              <p className="text-muted">
+                A cobrança volta para a emissão automática: a rotina registra o boleto no prazo configurado antes do vencimento (se já estiver nesse prazo, na próxima rodada, de hora em hora das 5h30 às 18h30) e ele aparece sozinho no portal do cliente. Para registrar já, use «Emitir no banco». Nada é enviado ao cliente aqui.
+              </p>
+              <p className="rounded-lg border border-warning/40 bg-warning-soft px-3 py-2 text-xs text-warning-fg">
+                Esta cobrança estava para emissão manual. Antes, confira no Net Empresa se o boleto já não foi emitido à mão: se foi, use «Registrar boleto» em vez de voltar para a emissão automática. Se o boleto dela foi baixado por ficar «a conferir», corrija a diferença antes: a emissão automática a repetiria.
+              </p>
             </>
           ) : mode === "ligar" ? (
             <>
@@ -232,6 +251,10 @@ export function BankEmissionDialog({ billing, label, mode, hidden, onClose }: { 
           {result ? null : mode === "emitir" ? (
             <Button onClick={emit} loading={pending} disabled={needsCheck && !checked} className="h-11 md:h-9">
               <Landmark /> Emitir no banco
+            </Button>
+          ) : mode === "agendar" ? (
+            <Button onClick={schedule} loading={pending} disabled={!checked} className="h-11 md:h-9">
+              <CalendarClock /> Voltar para a emissão automática
             </Button>
           ) : mode === "ligar" ? (
             <Button onClick={adopt} loading={pending} disabled={!nossoNumero.trim()} className="h-11 md:h-9">

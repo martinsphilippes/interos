@@ -27,9 +27,9 @@ import {
   templateUsesPortalLink,
 } from "@/domain/portal";
 import { generatePortalToken, hashPortalToken, portalLinkIdFor } from "@/server/portal/token";
-import { buildPortalContent, clientSafeContract, clientSafeSummary, isContractVisibleInPortal, portalBillingStatus } from "@/server/portal/content";
+import { buildPortalContent, clientSafeSummary, isContractVisibleInPortal, portalBillingStatus } from "@/server/portal/content";
 import { createPortalLinkSchema, revokePortalLinkSchema, sendPortalLinkSchema } from "@/server/portal/schemas";
-import type { Billing, Client, Contract, ContractAmendment } from "@/domain/types";
+import type { Billing, Client, Contract } from "@/domain/types";
 
 const DAY = 24 * 60 * 60 * 1000;
 
@@ -218,29 +218,24 @@ describe("conteúdo do portal (sem campos internos)", () => {
     billing("bill_link", { installment: 10, competence: "2026-11", dueDate: "2026-11-10T12:00:00.000Z", paymentUrl: "https://provedor/pagar/123" }),
     billing("bill_other_client", { clientId: "client_b", installment: 1 }),
   ];
-  const amendments = [
-    { ...base, id: "cta_ctr_0001_1", contractId: "ctr_0001", clientId: "client_a", number: "CT-2026-0001-A01", kind: "itens", status: "aplicado", effectiveFrom: "2026-06-01", reason: "Ajuste interno acordado — margem baixa", appliedAt: "2026-06-01T12:00:00.000Z", appliedVersion: 2, appliedBy: "user_karem", before: { items: [] }, after: { items: [] }, changes: {}, requiresSignature: false } as unknown as ContractAmendment,
-  ];
-  const content = buildPortalContent({ client, contracts, billings, amendments, today: TODAY });
+  const content = buildPortalContent({ client, contracts, billings, today: TODAY });
   const json = JSON.stringify(content);
 
-  it("contratos vigentes: sem cancelado, vencido e rascunho interno; com o aguardando assinatura (sem documento)", () => {
+  it("contratos vigentes: sem cancelado, vencido e rascunho interno; com o aguardando assinatura", () => {
     expect(content.contracts.map((c) => c.number).sort()).toEqual(["CT-2026-0001", "CT-2026-0005"]);
     const signed = content.contracts.find((c) => c.number === "CT-2026-0001")!;
     const waiting = content.contracts.find((c) => c.number === "CT-2026-0005")!;
     expect(signed.signed).toBe(true);
-    expect(signed.document).not.toBeNull();
     expect(waiting.signed).toBe(false);
-    expect(waiting.document).toBeNull();
     expect(isContractVisibleInPortal({ status: "cancelado", signatureEnvelopeId: "x" }, TODAY)).toBe(false);
     expect(isContractVisibleInPortal({ status: "liberado", endDate: "2026-09-30T12:00:00.000Z" }, TODAY)).toBe(false);
   });
 
   it("contrato anterior ao INTEROS: vigente, sem documento, marcado para a tela explicar a cópia", () => {
     const prior = contract("ctr_0006", { status: "liberado", signatureEnvelopeId: undefined, signers: [], termMonths: 0, endDate: undefined, origin: "anterior", legacyContractIds: ["44"], commercialNotes: "nº 44 no sistema antigo" });
-    const view = buildPortalContent({ client, contracts: [prior], billings: [], amendments: [], today: TODAY });
+    const view = buildPortalContent({ client, contracts: [prior], billings: [], today: TODAY });
     expect(view.contracts).toHaveLength(1);
-    expect(view.contracts[0]).toMatchObject({ number: "CT-2026-0006", signed: false, document: null, summary: { prior: true, termMonths: 0 } });
+    expect(view.contracts[0]).toMatchObject({ number: "CT-2026-0006", signed: false, summary: { prior: true, termMonths: 0 } });
     expect(view.contracts[0].endDate).toBeUndefined();
     expect(JSON.stringify(view)).not.toContain("sistema antigo");
   });
@@ -255,10 +250,12 @@ describe("conteúdo do portal (sem campos internos)", () => {
     expect(signed.summary.commercialNotes).toBeUndefined();
     expect(signed.summary.implementationNotes).toBeUndefined();
     expect(signed.summary.contactEmail).toBeUndefined();
-    expect(signed.document!.contract.signers.every((s) => s.email === "" && !s.evidence && !s.evidenceUrl && !s.registeredBy)).toBe(true);
-    expect(signed.document!.contract.signatureEnvelopeId).toBe("gerado");
-    expect(signed.document!.amendments).toHaveLength(1);
-    expect(signed.document!.amendments[0].reason).toBeUndefined();
+  });
+
+  it("o documento do contrato assinado não vai ao portal (decisão de 29/12/2026): nem cláusulas, nem signatários", () => {
+    for (const c of content.contracts) expect(c).not.toHaveProperty("document");
+    expect(json).not.toContain("signers");
+    expect(json).not.toContain("documentHash");
   });
 
   it("cobranças: do cliente, sem canceladas, em aberto/vencidas antes das pagas, chave posicional (sem id)", () => {
@@ -287,12 +284,7 @@ describe("conteúdo do portal (sem campos internos)", () => {
     expect(portalBillingStatus({ status: "cancelada", dueDate: "2026-10-01T12:00:00.000Z" }, TODAY)).toBeNull();
   });
 
-  it("clientSafeSummary/clientSafeContract não carregam ids nem textos internos", () => {
-    const c = clientSafeContract(contract("ctr_0009"));
-    expect(c.id).toBe("");
-    expect(c.clientId).toBe("");
-    expect(c.items[0]).toEqual({ productId: "", productName: "Intercert ERP", quantity: 1, setupValue: 500, monthlyValue: 300, hardwareValue: 0, discountPct: 0 });
-    expect(JSON.stringify(c)).not.toMatch(/user_|VEN-|Comissão|difícil|opp_|doc_1|env_interno/);
+  it("clientSafeSummary não carrega ids nem textos internos", () => {
     const summary = clientSafeSummary({ ...content.contracts[0].summary, sellerName: "Vendedor X", saleNumber: "VEN-1", commercialNotes: "nota", contactEmail: "x@intercert.com.br", opportunityId: "opp_1", id: "ctr_1" });
     expect(JSON.stringify(summary)).not.toMatch(/Vendedor X|VEN-1|nota|intercert\.com\.br|opp_1|ctr_1/);
   });

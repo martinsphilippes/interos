@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { Ban, CircleDollarSign, FileDown, FileText, FileWarning, FileX, Landmark, Link2, Mail, MessageCircle, MoreHorizontal, Phone, Receipt, RotateCcw, SearchCheck, Send, Undo2 } from "lucide-react";
+import { Ban, CalendarClock, CircleDollarSign, FileDown, FileText, FileWarning, FileX, Landmark, Link2, Mail, MessageCircle, MoreHorizontal, Phone, Receipt, RotateCcw, SearchCheck, Send, Undo2 } from "lucide-react";
 import type { Billing } from "@/domain/types";
 import { BANK_EMISSION_LABELS, bankEmissionState, writtenOffBoleto, type BankEmissionState } from "@/domain/billing-emission";
 import { hasPrintableBoleto } from "@/domain/boleto-print";
@@ -234,11 +234,11 @@ export function BoletoDialog({ billing, open, onOpenChange }: { billing: Billing
   );
 }
 
-type BankMode = "emitir_banco" | "liberar_emissao" | "ligar_boleto" | "conferir_boleto" | "baixar_boleto";
+type BankMode = "emitir_banco" | "agendar_emissao" | "liberar_emissao" | "ligar_boleto" | "conferir_boleto" | "baixar_boleto";
 type Mode = "pagar" | "cancelar" | "whatsapp" | "email" | "ligar" | "boleto" | "enviar_boleto" | "segunda_via" | "estornar" | BankMode | null;
 
 /** Item do menu → modo da janela da emissão no banco. */
-const BANK_DIALOG_MODE: Record<BankMode, BankEmissionMode> = { emitir_banco: "emitir", liberar_emissao: "liberar", ligar_boleto: "ligar", conferir_boleto: "conferir", baixar_boleto: "baixar" };
+const BANK_DIALOG_MODE: Record<BankMode, BankEmissionMode> = { emitir_banco: "emitir", agendar_emissao: "agendar", liberar_emissao: "liberar", ligar_boleto: "ligar", conferir_boleto: "conferir", baixar_boleto: "baixar" };
 const isBankMode = (m: Mode): m is BankMode => m !== null && m in BANK_DIALOG_MODE;
 type MessageMode = "whatsapp" | "email" | "enviar_boleto" | "segunda_via";
 type ChannelChoice = "whatsapp" | "email" | "ambos";
@@ -494,9 +494,17 @@ export function BillingActions({
                       </DropdownMenuItem>
                     </>
                   ) : (
-                    <DropdownMenuItem onSelect={() => openMode("emitir_banco")}>
-                      <Landmark /> Emitir no banco
-                    </DropdownMenuItem>
+                    <>
+                      <DropdownMenuItem onSelect={() => openMode("emitir_banco")}>
+                        <Landmark /> Emitir no banco
+                      </DropdownMenuItem>
+                      {/* Cobrança "aguardando emissão manual" (criada antes de o banco estar conectado): volta para a rotina. */}
+                      {(billing.chargeStatus === "aguardando_emissao_manual" || billing.chargeStatus === undefined) && bank === null && billing.status === "aberta" ? (
+                        <DropdownMenuItem onSelect={() => openMode("agendar_emissao")}>
+                          <CalendarClock /> Voltar para a emissão automática
+                        </DropdownMenuItem>
+                      ) : null}
+                    </>
                   )
                 ) : null}
                 {canManualBoleto ? (

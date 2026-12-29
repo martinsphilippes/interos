@@ -2,15 +2,15 @@
  * Montagem do conteúdo do Portal do Cliente (D31) — PURO (sem banco nem requisição) para ser testado isoladamente.
  *
  * Recebe os registros do cliente dono do link e devolve SÓ o que o cliente pode ver: contratos vigentes (resumo
- * essencial, sem vendedor, venda, comissão, observações internas, responsável ou ids), documento do contrato
- * assinado e cobranças (tipo, parcela, competência, valor, vencimento, situação, pago em) com linha digitável, PDF /
+ * essencial, sem vendedor, venda, comissão, observações internas, responsável ou ids) e cobranças (tipo, parcela, competência, valor, vencimento, situação, pago em) com linha digitável, PDF /
  * link de pagamento e PIX copia-e-cola SOMENTE quando existirem de fato na cobrança. Nenhum id interno sai daqui
  * (as cobranças levam uma chave posicional opaca; o boleto emitido pelo INTEROS, o nosso número impresso nele).
+ * O texto do contrato assinado NÃO vai ao portal (decisão do titular, 29/12/2026): nem o botão, nem o conteúdo.
  */
 import { dateKey } from "@/lib/format";
 import { hasPrintableBoleto } from "@/domain/boleto-print";
 import { writtenOffBoleto } from "@/domain/billing-emission";
-import type { Address, Billing, Client, Contract, ContractAmendment, ContractSignerEntry, Invoice } from "@/domain/types";
+import type { Billing, Client, Contract, Invoice } from "@/domain/types";
 import { buildContractSummary, type ContractSummaryData } from "@/components/finance/contract-summary";
 
 export const PORTAL_BILLING_TYPE_LABELS: Record<Billing["type"], string> = { setup: "Adesão", mensalidade: "Mensalidade", hardware: "Hardware", servico: "Serviço" };
@@ -53,16 +53,6 @@ export interface PortalBillingView {
   invoice?: { label: string; hasPdf: boolean; hasXml: boolean };
 }
 
-/** Dados do documento do contrato assinado, sem campos internos (ids, vendedor, observações, evidências, e-mails). */
-export interface PortalDocumentData {
-  contract: Contract;
-  client: Pick<Client, "legalName" | "tradeName">;
-  billingData: { legalName?: string; document?: string; email?: string; address: Address };
-  sentAt?: string;
-  amendments: ContractAmendment[];
-  summary: ContractSummaryData;
-}
-
 export interface PortalContractView {
   /** Chave posicional (c1, c2…). */
   key: string;
@@ -73,8 +63,6 @@ export interface PortalContractView {
   startDate?: string;
   endDate?: string;
   summary: ContractSummaryData;
-  /** Só para contrato assinado por todos (documento gerado). */
-  document: PortalDocumentData | null;
 }
 
 export interface PortalContent {
@@ -89,12 +77,6 @@ export interface PortalContentInput {
   client: Client;
   contracts: Contract[];
   billings: Billing[];
-  /** Aditivos dos contratos do cliente (só os aplicados entram no documento). */
-  amendments?: ContractAmendment[];
-  /** Dados de faturamento mesclados (cliente + venda) por contrato. */
-  billingDataByContract?: Record<string, PortalDocumentData["billingData"]>;
-  /** Data de geração do documento para assinatura, por contrato. */
-  sentAtByContract?: Record<string, string | undefined>;
   /** Hoje (AAAA-MM-DD, São Paulo). */
   today: string;
   /** Notas fiscais do cliente (só as emitidas da cobrança aparecem). */
@@ -152,55 +134,6 @@ export function clientSafeSummary(summary: ContractSummaryData): ContractSummary
     endDate: summary.endDate,
     prior: summary.prior,
   };
-}
-
-function safeSigner(s: ContractSignerEntry): ContractSignerEntry {
-  // Sem e-mail (pode ser de um usuário interno, ex.: a Contratada), evidência, link nem quem registrou.
-  return { name: s.name, email: "", role: s.role, status: s.status, signedAt: s.signedAt, method: s.method };
-}
-
-/** Contrato para o documento do portal: só as cláusulas; ids, vendedor, observações e evidências saem. */
-export function clientSafeContract(contract: Contract): Contract {
-  return {
-    id: "",
-    organizationId: "",
-    createdAt: contract.createdAt,
-    updatedAt: contract.updatedAt,
-    clientId: "",
-    number: contract.number,
-    version: contract.version,
-    status: contract.status,
-    items: contract.items.map((i) => ({ productId: "", productName: i.productName, quantity: i.quantity, setupValue: i.setupValue, monthlyValue: i.monthlyValue, hardwareValue: i.hardwareValue, discountPct: i.discountPct })),
-    setupTotal: contract.setupTotal,
-    monthlyTotal: contract.monthlyTotal,
-    hardwareTotal: contract.hardwareTotal,
-    billingDay: contract.billingDay,
-    firstDueDate: contract.firstDueDate,
-    recurrence: contract.recurrence,
-    termMonths: contract.termMonths,
-    startDate: contract.startDate,
-    endDate: contract.endDate,
-    signers: contract.signers.map(safeSigner),
-    // Só o fato de o documento ter sido gerado (o id do envelope é interno).
-    signatureEnvelopeId: contract.signatureEnvelopeId ? "gerado" : undefined,
-    signedAt: contract.signedAt,
-    documentHash: contract.documentHash,
-    paymentCondition: contract.paymentCondition,
-    financialStatus: contract.financialStatus,
-    documentIds: [],
-    paymentMethod: contract.paymentMethod,
-    setupInstallments: contract.setupInstallments,
-    autoRenew: contract.autoRenew,
-    renewalTermMonths: contract.renewalTermMonths,
-    readjustment: contract.readjustment ? { type: contract.readjustment.type, percent: contract.readjustment.percent, index: contract.readjustment.index, indexName: contract.readjustment.indexName } : undefined,
-    noticeDays: contract.noticeDays,
-  };
-}
-
-/** Aditivo aplicado para a lista do documento (número, tipo, vigência, aplicação) — sem motivo interno nem ids. */
-function clientSafeAmendment(a: ContractAmendment): ContractAmendment {
-  // Só o que a lista "Aditivos aplicados" do documento mostra; antes/depois, signatários e motivo ficam de fora.
-  return { number: a.number, kind: a.kind, status: a.status, effectiveFrom: a.effectiveFrom, appliedAt: a.appliedAt, appliedVersion: a.appliedVersion } as ContractAmendment;
 }
 
 function invoiceView(b: Billing, invoices: Map<string, Invoice>): PortalBillingView["invoice"] {
@@ -272,7 +205,6 @@ export function buildPortalContent(input: PortalContentInput): PortalContent {
     const own = input.billings.filter((b) => b.contractId === c.id);
     const summary = clientSafeSummary(buildContractSummary(c, { billings: own }));
     const signed = isContractSignedForPortal(c);
-    const amendments = (input.amendments ?? []).filter((a) => a.contractId === c.id && a.status === "aplicado").map(clientSafeAmendment);
     return {
       key: `c${i + 1}`,
       number: c.number,
@@ -282,16 +214,6 @@ export function buildPortalContent(input: PortalContentInput): PortalContent {
       startDate: c.startDate,
       endDate: c.endDate,
       summary,
-      document: signed
-        ? {
-            contract: clientSafeContract(c),
-            client: { legalName: client.legalName, tradeName: client.tradeName },
-            billingData: input.billingDataByContract?.[c.id] ?? { legalName: client.legalName, document: client.document, email: client.email, address: client.address ?? {} },
-            sentAt: input.sentAtByContract?.[c.id],
-            amendments,
-            summary,
-          }
-        : null,
     };
   });
 

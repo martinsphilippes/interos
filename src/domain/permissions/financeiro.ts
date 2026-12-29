@@ -596,17 +596,19 @@ export const FINANCEIRO = {
         },
         {
           key: "financeiro.cobrancas.boleto.emitir",
-          label: "Emitir o boleto no banco e resolver a emissão em dúvida ou o boleto a conferir (liberar nova emissão, ligar o boleto achado, conferir de novo ou baixar no banco)",
+          label: "Emitir o boleto no banco, voltar a cobrança para a emissão automática e resolver a emissão em dúvida ou o boleto a conferir (liberar nova emissão, ligar o boleto achado, conferir de novo ou baixar no banco)",
           verb: "emitir",
           // Bradesco 2b-2c: «Emitir no banco» registra o boleto pela API (só com o provedor de cobrança conectado);
           // «Liberar nova emissão» destrava a cobrança em dúvida depois de conferir no Net Empresa que o boleto não
           // existe; «Achei o boleto no banco» (2b-2c-2d) liga o boleto que existe, pelo nosso número, conferido no banco;
-          // boleto a conferir (2b-2c-2d-2): «Conferir de novo» refaz a conferência e «Baixar no banco» pede a baixa.
+          // boleto a conferir (2b-2c-2d-2): «Conferir de novo» refaz a conferência e «Baixar no banco» pede a baixa;
+          // «Voltar para a emissão automática» devolve a cobrança "aguardando emissão manual" à rotina (29/12/2026).
           rule: { any: [{ manager: true }, { role: "financeiro" }, { department: "financeiro" }] },
           guards: [
             "src/server/finance/actions.ts#emitBillingAtBankAction",
             "src/server/finance/actions.ts#previewBulkEmissionAction",
             "src/server/finance/actions.ts#releaseBankEmissionAction",
+            "src/server/finance/actions.ts#scheduleBankEmissionAction",
             "src/server/finance/actions.ts#adoptBankBoletoAction",
             "src/server/finance/actions.ts#recheckBankBoletoAction",
             "src/server/finance/actions.ts#writeOffBankBoletoAction",

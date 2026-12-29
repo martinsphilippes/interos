@@ -8,9 +8,7 @@ import { formatCompetence, formatCurrency, formatDate, formatDateKey } from "@/l
 import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
 import { buttonVariants } from "@/components/ui/button-variants";
-import { CONTRACT_STATUS_LABELS, CONTRACT_STATUS_VARIANT } from "@/components/clients/labels";
 import { ContractSummaryCard } from "@/components/finance/contract-summary-card";
-import { ContractDocument } from "@/components/finance/contract-document";
 import { CopyButton } from "@/components/portal/copy-button";
 
 /** Sempre na hora (nada em cache: o link pode ser revogado a qualquer momento). */
@@ -178,7 +176,8 @@ function BillingCard({ billing: b, clientName, secondCopyWhatsapp, token }: { bi
   );
 }
 
-function ContractBlock({ contract: c, companyName }: { contract: PortalContractView; companyName: string }) {
+/** Contrato no portal: só o resumo do contratado; o documento assinado não aparece (decisão do titular, 29/12/2026). */
+function ContractBlock({ contract: c }: { contract: PortalContractView }) {
   return (
     <article className="flex min-w-0 flex-col gap-3" data-testid="portal-contract" data-contract={c.key}>
       <ContractSummaryCard
@@ -188,40 +187,6 @@ function ContractBlock({ contract: c, companyName }: { contract: PortalContractV
         title={`Contrato ${c.number}`}
         description={`Versão ${c.version}${c.startDate ? ` · vigência ${validityLabel(c.startDate, c.endDate)}` : ""}`}
       />
-      {c.document ? (
-        <details className="group rounded-xl border border-border bg-surface" data-testid="portal-contract-document">
-          <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-2 px-4 py-3 text-sm font-medium">
-            <span className="flex items-center gap-2">
-              <FileSignature className="size-4 text-muted" aria-hidden /> Ver contrato assinado
-            </span>
-            <span className="text-xs text-muted group-open:hidden">abrir</span>
-            <span className="hidden text-xs text-muted group-open:inline">fechar</span>
-          </summary>
-          <div className="min-w-0 border-t border-border p-2 sm:p-4">
-            <ContractDocument
-              contract={c.document.contract}
-              historical={false}
-              client={c.document.client}
-              billingData={c.document.billingData}
-              sentAt={c.document.sentAt}
-              amendments={c.document.amendments}
-              summary={c.document.summary}
-              companyName={companyName}
-              hidden={false}
-              amendmentLinks={false}
-              audience="cliente"
-              articleId={`contrato-${c.key}`}
-            />
-          </div>
-        </details>
-      ) : (
-        <p className="rounded-lg border border-border bg-surface px-4 py-3 text-sm text-muted">
-          <Badge variant={CONTRACT_STATUS_VARIANT[c.status]} size="sm" className="mr-2">
-            {CONTRACT_STATUS_LABELS[c.status]}
-          </Badge>
-          {c.summary.prior ? "Contrato assinado antes deste portal. Para receber uma cópia, fale com o Financeiro da Intercert." : "O documento assinado aparece aqui assim que todas as assinaturas forem concluídas."}
-        </p>
-      )}
     </article>
   );
 }
@@ -290,7 +255,7 @@ function Portal({ data, token }: { data: PortalPageData; token: string }) {
         {content.contracts.length === 0 ? (
           <p className="rounded-xl border border-border bg-surface p-4 text-sm text-muted">Nenhum contrato vigente.</p>
         ) : (
-          content.contracts.map((c) => <ContractBlock key={c.key} contract={c} companyName={data.companyName} />)
+          content.contracts.map((c) => <ContractBlock key={c.key} contract={c} />)
         )}
       </section>
     </>

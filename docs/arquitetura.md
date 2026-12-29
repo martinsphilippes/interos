@@ -1135,9 +1135,8 @@ módulo e `script-imports.test.ts` (serviços usados pelo seed/scripts não pode
   expirado, malformado ou falha técnica → a MESMA resposta "Link inválido ou expirado" (200, sem dados).
 - **Conteúdo** (`buildPortalContent`, puro, `src/server/portal/content.ts`): contratos do cliente não cancelados, não
   vencidos e com documento gerado (ou liberados) — Resumo do contratado com `rows="client"` (sem venda, vendedor,
-  situação financeira interna, contato, observações) e, só se assinado por todos, o documento
-  (`components/finance/contract-document.tsx`, `audience="cliente"`: sem avisos internos, e-mails dos signatários, id do
-  envelope e motivo dos aditivos); cobranças não canceladas (em aberto/vencidas todas; pagas, as 12 mais recentes) com
+  situação financeira interna, contato, observações) — o documento do contrato assinado **não** vai ao portal
+  (decisão do titular, 29/12/2026: nem o botão «Ver contrato assinado», nem o texto na página); cobranças não canceladas (em aberto/vencidas todas; pagas, as 12 mais recentes) com
   tipo, parcela, competência, valor, vencimento, situação (aberta vencida = vencida, sem gravar) e pago em; linha
   digitável/PDF/link de pagamento/PIX **só quando existem** na cobrança. Nenhum id interno sai (chaves posicionais
   `c1`/`b1`). Sem boleto: botão "Solicitar 2ª via pelo WhatsApp" (wa.me do setting opcional
