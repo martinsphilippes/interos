@@ -34,6 +34,8 @@ const fake = vi.hoisted(() => ({
   withFind: true,
   found: new Map<string, FoundCharge>(),
   searched: [] as string[],
+  /** Cobranças cuja consulta falha (banco fora do ar). */
+  failing: new Set<string>(),
 }));
 
 vi.mock("@/server/integrations/billing-provider", async (importOriginal) => {
@@ -48,6 +50,7 @@ vi.mock("@/server/integrations/billing-provider", async (importOriginal) => {
     },
     async getChargeDetail(b: Billing): Promise<ChargeDetail> {
       fake.consulted.push(b.id);
+      if (fake.failing.has(b.id)) throw new Error("o banco não respondeu a consulta");
       return fake.details.get(b.id) ?? { status: "pendente" };
     },
     async cancelCharge(b: Billing): Promise<CancelChargeResult> {
@@ -84,7 +87,7 @@ const { create, createIfAbsent, getById } = await import("@/server/db");
 const { docdb } = await import("@/server/docdb");
 const { COLLECTIONS } = await import("@/domain/types");
 const { addDaysKey } = await import("@/domain/readjustment");
-const { adoptBankBoletoAndCheck, checkBankPayment, recheckBankBoletoAndCheck, reconcileBankPayments } = await import("@/server/finance/bank-payments");
+const { NOT_YET_PAID_HINT, PAYMENT_WATCH_SETTING_ID, adoptBankBoletoAndCheck, checkBankPayment, readPaymentWatchState, recheckBankBoletoAndCheck, reconcileBankPayments, watchBankPayments, watchSummary } = await import("@/server/finance/bank-payments");
 const { writeOffBankBoleto } = await import("@/server/finance/bank-emission");
 const { EMISSION_IN_PROGRESS, bankEmissionState, emissionBlocker, writtenOffBoleto } = await import("@/domain/billing-emission");
 const { cancelBilling, cancelContract, paymentEventDocId, registerPayment } = await import("@/server/finance/service");
@@ -159,6 +162,7 @@ beforeEach(() => {
   fake.withFind = true;
   fake.found.clear();
   fake.searched = [];
+  fake.failing.clear();
 });
 
 afterAll(async () => {
@@ -169,6 +173,7 @@ afterAll(async () => {
   await sql`delete from interos.billing where data->>'clientId' = ${CLIENT_ID}`;
   await sql`delete from interos.contracts where data->>'clientId' = ${CLIENT_ID}`;
   await sql`delete from interos.clients where id = ${CLIENT_ID}`;
+  await sql`delete from interos.settings where id = ${PAYMENT_WATCH_SETTING_ID}`;
 });
 
 describe("baixa automática pela lista de pagos (2b-2c-2)", () => {
@@ -376,7 +381,7 @@ describe("«Conferir pagamento no banco» (2b-2c-2b)", () => {
     fake.details.set(b.id, { status: "pendente", providerStatus: "A VENCER / VENCIDO" });
     expect(await checkBankPayment(b.id, USER)).toEqual({
       kind: "nao_pago",
-      message: "O banco ainda não confirma o pagamento deste boleto (situação no banco: A VENCER / VENCIDO). Se o cliente pagou há pouco, confira de novo amanhã.",
+      message: `O banco ainda não confirma o pagamento deste boleto (situação no banco: A VENCER / VENCIDO). ${NOT_YET_PAID_HINT}`,
       providerStatus: "A VENCER / VENCIDO",
     });
     fake.details.set(b.id, { status: "desconhecido", providerStatus: "PROTESTADO" });
@@ -1018,5 +1023,92 @@ describe("Boleto baixado pelo banco (2b-2d-3)", () => {
     fake.details.set(b.id, { status: "pendente", providerStatus: "A VENCER / VENCIDO", paymentDeadline: day(38) });
     expect(await checkBankPayment(b.id, USER)).toMatchObject({ kind: "nao_pago" });
     expect((await load(b.id)).boleto).toMatchObject({ nossoNumero: b.externalId, paymentDeadline: day(38) });
+  });
+});
+
+describe("conferência rápida a cada 5 minutos (2b-2c-2e)", () => {
+  /** Todas as cobranças em aberto entram na conta (as dos outros testes também): sem limite por rodada aqui. */
+  const ALL = { max: 1000 };
+  const at = (base: Date, minutes: number) => new Date(base.getTime() + minutes * 60_000);
+
+  it("sem provedor conectado: ignorada, nada é consultado nem gravado", async () => {
+    fake.connected = false;
+    const r = await watchBankPayments(new Date(), ALL);
+    expect(r).toMatchObject({ skipped: true, reason: "provedor de cobrança não conectado", checked: 0 });
+    expect(watchSummary(r)).toBe("ignorada: provedor de cobrança não conectado");
+    expect(fake.consulted).toEqual([]);
+  });
+
+  it("Pix do boleto confirmado na consulta: baixa na hora (origem conciliação), sem repetir na conciliação diária", async () => {
+    const b = await billing({}, { dueInDays: 7 });
+    fake.details.set(b.id, { status: "pago", providerStatus: "PAGO NO DIA", externalPaymentId: b.externalId, paidAmount: 150, paidAt: TODAY, charges: CHARGES });
+    const r = await watchBankPayments(new Date(), ALL);
+    expect(fake.consulted).toContain(b.id);
+    expect(r).toMatchObject({ skipped: false, paid: 1, errors: [] });
+    expect(watchSummary(r)).toMatch(/^\d+ de \d+ boleto\(s\) em aberto consultado\(s\) · 1 baixada\(s\)/);
+    expect(await load(b.id)).toMatchObject({ status: "paga", paidAmount: 150, paidAt: dueIso(TODAY), paymentSource: "conciliacao", externalPaymentId: b.externalId, chargeStatus: "pago" });
+    // Paga, sai do mapa da conferência; a lista de pagos do dia seguinte não baixa de novo.
+    const state = await readPaymentWatchState();
+    expect(state.checkedAt[b.id]).toBeUndefined();
+    expect(state.lastSummary).toBe(watchSummary(r));
+    fake.list = listOf(paid(b, 150, TODAY));
+    expect(await reconcileBankPayments(new Date())).toMatchObject({ paid: 0, alreadyProcessed: 1 });
+    expect(await paymentEvents(b.id)).toHaveLength(1);
+  });
+
+  it("perto do vencimento: consultado a cada rodada de 5 minutos; longe dele: a cada 15 minutos", async () => {
+    const near = await billing({}, { dueInDays: 3 });
+    const far = await billing({}, { dueInDays: 30 });
+    const t0 = new Date();
+    await watchBankPayments(t0, ALL);
+    expect(fake.consulted).toEqual(expect.arrayContaining([near.id, far.id]));
+
+    fake.consulted = [];
+    await watchBankPayments(at(t0, 2), ALL);
+    expect(fake.consulted).not.toContain(near.id);
+    expect(fake.consulted).not.toContain(far.id);
+
+    fake.consulted = [];
+    await watchBankPayments(at(t0, 5), ALL);
+    expect(fake.consulted).toContain(near.id);
+    expect(fake.consulted).not.toContain(far.id);
+
+    fake.consulted = [];
+    await watchBankPayments(at(t0, 16), ALL);
+    expect(fake.consulted).toEqual(expect.arrayContaining([near.id, far.id]));
+    // Em aberto no banco: nada muda na cobrança.
+    expect(await load(near.id)).toMatchObject({ status: "aberta", chargeStatus: "pendente", externalId: near.externalId });
+  });
+
+  it("no máximo N por rodada: quem nunca foi consultado vai primeiro e o resto fica para a próxima", async () => {
+    const t0 = at(new Date(), 200);
+    // Põe em dia todas as cobranças em aberto (as dos outros testes também).
+    await watchBankPayments(t0, ALL);
+    const fresh = await billing({}, { dueInDays: 2 });
+    fake.consulted = [];
+    const r = await watchBankPayments(at(t0, 1), { max: 1 });
+    expect(fake.consulted).toEqual([fresh.id]);
+    expect(r).toMatchObject({ checked: 1 });
+  });
+
+  it("consulta que falha não derruba a rodada: conta o erro e segue com as outras", async () => {
+    const broken = await billing({}, { dueInDays: 4 });
+    const ok = await billing({}, { dueInDays: 4 });
+    fake.failing.add(broken.id);
+    fake.details.set(ok.id, { status: "pago", providerStatus: "PAGO NO DIA", externalPaymentId: ok.externalId, paidAmount: 150, paidAt: TODAY, charges: CHARGES });
+    const r = await watchBankPayments(at(new Date(), 400), ALL);
+    expect(r.errors).toEqual([`${broken.id}: o banco não respondeu a consulta`]);
+    expect(await load(ok.id)).toMatchObject({ status: "paga" });
+    expect(await load(broken.id)).toMatchObject({ status: "aberta" });
+    // Marcada como consultada: não volta a cada boleto da mesma rodada nem na rodada seguinte, antes do intervalo.
+    expect((await readPaymentWatchState()).checkedAt[broken.id]).toBeDefined();
+  });
+
+  it("boleto baixado pelo banco sai da cobrança em aberto (2b-2d-3), como na conciliação diária", async () => {
+    const b = await billing({}, { dueInDays: -5 });
+    fake.details.set(b.id, { status: "cancelado", providerStatus: "BAIXADO POR DECURSO DE PRAZO", paymentDeadline: day(-1) });
+    const r = await watchBankPayments(at(new Date(), 600), ALL);
+    expect(r.writtenOff).toBeGreaterThanOrEqual(1);
+    expect(await load(b.id)).toMatchObject({ chargeStatus: "aguardando_emissao_manual", writtenOffBoletos: [expect.objectContaining({ externalId: b.externalId })] });
   });
 });

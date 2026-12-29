@@ -1,10 +1,10 @@
 /**
  * Regras puras da baixa automática dos boletos pagos (Bradesco 2b-2c-2): o valor da baixa (decisão do titular em
  * 10/12/2026, D-a: boleto pago com valor fora da faixa que ele aceita baixa pelo valor da cobrança, com aviso), a faixa
- * com multa e juros e a janela da lista de pagos.
+ * com multa e juros, a janela da lista de pagos e quais boletos a conferência rápida (a cada 5 minutos) consulta.
  */
 import { describe, expect, it } from "vitest";
-import { decidePaidAmount, expectedPaidMax, PAYMENTS_LOOKBACK_DAYS, PAYMENTS_RECENT_DAYS, paymentsWindowStart } from "@/domain/bank-payment";
+import { decidePaidAmount, expectedPaidMax, isNearDue, PAYMENT_WATCH, PAYMENTS_LOOKBACK_DAYS, PAYMENTS_RECENT_DAYS, paymentsWindowStart, pickPaymentChecks } from "@/domain/bank-payment";
 
 const CHARGES = { finePct: 2, interestMonthPct: 1 };
 
@@ -71,5 +71,47 @@ describe("janela da lista de pagos", () => {
     expect(paymentsWindowStart(today, "2026-11-10T15:00:00.000Z")).toBe("2026-11-10");
     expect(PAYMENTS_LOOKBACK_DAYS).toBe(60);
     expect(paymentsWindowStart(today, "2026-08-01")).toBe("2026-10-11");
+  });
+});
+
+describe("conferência rápida: quais boletos consultar nesta rodada", () => {
+  const today = "2026-12-29";
+  const now = new Date("2026-12-29T18:00:00.000Z");
+  const ago = (minutes: number) => new Date(now.getTime() - minutes * 60_000).toISOString();
+
+  it("perto do vencimento: de 10 dias atrás até 7 dias à frente", () => {
+    expect(isNearDue("2027-01-05", today)).toBe(true);
+    expect(isNearDue("2026-12-19", today)).toBe(true);
+    expect(isNearDue("2026-12-18", today)).toBe(false);
+    expect(isNearDue("2027-01-06", today)).toBe(false);
+  });
+
+  it("nunca consultado vai primeiro; perto do vencimento a cada rodada (5 min, com folga); longe, a cada 15 minutos", () => {
+    const items = [
+      { id: "longe-recente", dueKey: "2027-01-20" },
+      { id: "perto-agora", dueKey: "2027-01-05" },
+      { id: "perto-5min", dueKey: "2027-01-05" },
+      { id: "nunca", dueKey: "2027-02-10" },
+      { id: "longe-16min", dueKey: "2027-01-20" },
+    ];
+    const last = { "longe-recente": ago(10), "perto-agora": ago(1), "perto-5min": ago(4.5), "longe-16min": ago(16) };
+    // "perto-5min" consultado há 4,5 min: entra (folga de 1 min); "perto-agora" (1 min) e "longe-recente" (10 min) não.
+    expect(pickPaymentChecks(items, last, now, today)).toEqual(["nunca", "longe-16min", "perto-5min"]);
+  });
+
+  it("quem espera há mais tempo além do intervalo passa na frente; empate pelo vencimento; no máximo `max`", () => {
+    const items = [
+      { id: "b", dueKey: "2027-01-05" },
+      { id: "a", dueKey: "2027-01-03" },
+      { id: "c", dueKey: "2027-01-04" },
+    ];
+    const last = { a: ago(10), b: ago(10), c: ago(30) };
+    expect(pickPaymentChecks(items, last, now, today)).toEqual(["c", "a", "b"]);
+    expect(pickPaymentChecks(items, last, now, today, { ...PAYMENT_WATCH, max: 2 })).toEqual(["c", "a"]);
+    expect(pickPaymentChecks(items, {}, now, today, { ...PAYMENT_WATCH, max: 0 })).toEqual([]);
+  });
+
+  it("data de última consulta ilegível conta como nunca consultado", () => {
+    expect(pickPaymentChecks([{ id: "x", dueKey: "2027-01-05" }], { x: "ontem" }, now, today)).toEqual(["x"]);
   });
 });

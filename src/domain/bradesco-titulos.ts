@@ -384,11 +384,20 @@ export interface PaidTitlesPage {
 }
 
 /**
- * [NÃO CONFERIDO] recusa que significa lista vazia: "CBTT0157 SOLICITACAO INEXISTENTE" (nenhum título no filtro). Tratar
- * como vazia faz a conciliação só esperar o dia seguinte; tratar como erro avisaria falha todo dia sem pagamento.
+ * Recusa que significa lista vazia (nenhum título pago no período): "CBTT0021 - NÃO HÁ DADOS PARA ESTA PESQUISA" —
+ * conferido em produção em 29/12/2026 (HTTP 412, antes de qualquer boleto pago) — e "CBTT0157 SOLICITACAO INEXISTENTE"
+ * [NÃO CONFERIDO]. Tratar como vazia faz a conciliação só esperar o dia seguinte; tratar como erro avisaria falha todo
+ * dia sem pagamento e mandaria consultar um a um todos os boletos em aberto.
  */
 export function isEmptyPaidList(body: unknown): boolean {
-  return /CBTT0157/.test(bankMessages(objectOf(body)));
+  // O código pode vir em `mensagem`/`causa`, na `listaErros` ou no texto puro: procura no corpo inteiro.
+  let all: string;
+  try {
+    all = typeof body === "string" ? body : JSON.stringify(body ?? "");
+  } catch {
+    all = bankMessages(objectOf(body));
+  }
+  return /CBTT0021|CBTT0157/.test(all);
 }
 
 /** Lê uma página da lista de pagos; lança Error com a mensagem do banco quando ele declara recusa ou quando falta a lista de títulos. */

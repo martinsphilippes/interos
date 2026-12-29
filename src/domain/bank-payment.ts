@@ -1,6 +1,7 @@
 /**
  * Pagamentos informados pelo banco (Bradesco 2b-2c-2, docs/integracao-bradesco.md): regras puras da baixa automática
- * — o valor da baixa, a faixa de valores que o boleto aceita e a janela da lista de pagos. Sem rede e sem banco de dados.
+ * — o valor da baixa, a faixa de valores que o boleto aceita, a janela da lista de pagos e quais boletos a conferência
+ * rápida (a cada 5 minutos) consulta em cada rodada. Sem rede e sem banco de dados.
  *
  * Decisão do titular em 10/12/2026 (D-a): o boleto do INTEROS não aceita pagamento parcial (`cindcdPgtoParcial` "N"),
  * então, com o boleto pago, um valor muito diferente do valor do boleto é leitura a conferir, nunca pagamento parcial.
@@ -78,4 +79,70 @@ export function paymentsWindowStart(today: string, oldestOpenEmission?: string):
   const oldest = oldestOpenEmission?.slice(0, 10);
   const start = oldest && oldest < recent ? oldest : recent;
   return start < floor ? floor : start;
+}
+
+// ---------------------------------------------------------------------------
+// Conferência rápida (a cada 5 minutos): quais boletos consultar agora
+// ---------------------------------------------------------------------------
+
+/**
+ * Ritmo da conferência rápida dos pagamentos (`watchBankPayments`, chamada a cada 5 minutos pelo agendador da Central —
+ * o pg_cron do Supabase). Motivo: o Pix do boleto aparece como pago na consulta do Bradesco em até 20 minutos, mas a
+ * lista de pagos só no dia útil seguinte, e a conciliação completa roda uma vez por dia.
+ * - "perto do vencimento" (de `hotAfterDays` dias atrás até `hotBeforeDays` dias à frente), quando o cliente costuma
+ *   pagar: consultado a cada rodada (`hotEveryMs`);
+ * - os demais boletos em aberto: a cada `warmEveryMs` (15 minutos) — o cliente também paga logo que recebe o boleto,
+ *   muito antes do vencimento (o primeiro Pix pago, em 29/12/2026, veio 12 dias antes);
+ * - `slackMs`: folga para a rodada seguinte não pular o boleto por segundos de diferença no relógio;
+ * - no máximo `max` consultas por rodada: o resto fica para a próxima, e quem espera há mais tempo passa na frente.
+ */
+export interface PaymentWatchOptions {
+  max: number;
+  hotEveryMs: number;
+  warmEveryMs: number;
+  hotBeforeDays: number;
+  hotAfterDays: number;
+  slackMs: number;
+}
+
+export const PAYMENT_WATCH: PaymentWatchOptions = {
+  max: 25,
+  hotEveryMs: 5 * 60_000,
+  warmEveryMs: 15 * 60_000,
+  hotBeforeDays: 7,
+  hotAfterDays: 10,
+  slackMs: 60_000,
+};
+
+/** Um boleto em aberto para a conferência rápida: a cobrança e o vencimento (`AAAA-MM-DD`). */
+export interface PaymentWatchItem {
+  id: string;
+  dueKey: string;
+}
+
+/** O boleto vence perto de hoje (`AAAA-MM-DD`): é consultado a cada rodada. */
+export function isNearDue(dueKey: string, today: string, opts: Pick<PaymentWatchOptions, "hotBeforeDays" | "hotAfterDays"> = PAYMENT_WATCH): boolean {
+  return dueKey >= addDaysKey(today, -opts.hotAfterDays) && dueKey <= addDaysKey(today, opts.hotBeforeDays);
+}
+
+/**
+ * Os boletos a consultar nesta rodada (ids das cobranças, em ordem): os que nunca foram consultados e os que passaram do
+ * próprio intervalo desde a última consulta (`lastChecked`, ISO). Ordem: nunca consultados primeiro; depois quem está
+ * há mais tempo além do intervalo; empate pelo vencimento mais próximo. No máximo `opts.max`.
+ */
+export function pickPaymentChecks(items: PaymentWatchItem[], lastChecked: Record<string, string | undefined>, now: Date, today: string, opts: PaymentWatchOptions = PAYMENT_WATCH): string[] {
+  const t = now.getTime();
+  const due: { id: string; dueKey: string; late: number }[] = [];
+  for (const item of items) {
+    const interval = isNearDue(item.dueKey, today, opts) ? opts.hotEveryMs : opts.warmEveryMs;
+    const last = lastChecked[item.id] ? new Date(lastChecked[item.id]!).getTime() : NaN;
+    if (Number.isNaN(last)) {
+      due.push({ ...item, late: Number.POSITIVE_INFINITY });
+      continue;
+    }
+    const late = t - last - interval;
+    if (late >= -opts.slackMs) due.push({ ...item, late });
+  }
+  due.sort((a, b) => (b.late !== a.late ? (b.late > a.late ? 1 : -1) : a.dueKey !== b.dueKey ? a.dueKey.localeCompare(b.dueKey) : a.id.localeCompare(b.id)));
+  return due.slice(0, Math.max(0, opts.max)).map((d) => d.id);
 }

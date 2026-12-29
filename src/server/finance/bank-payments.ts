@@ -9,6 +9,10 @@ import "server-only";
  *   é consultado um a um (`getChargeDetail`). Também é consultado o boleto vencido que o banco pode ter baixado
  *   (2b-2d-3: sem a data-limite para pagamento conhecida ou com ela passada): baixado → sai da cobrança
  *   (`dropWrittenOffBoleto`); em aberto → a data-limite fica guardada e ele só volta a ser consultado depois dela.
+ * - `watchBankPayments` (conferência rápida, a cada 5 minutos pelo agendador da Central — 2b-2c-2e): a lista de pagos
+ *   do Bradesco só mostra o pagamento no dia útil seguinte, mas a consulta mostra o Pix do boleto pago em até 20
+ *   minutos. Consulta um a um os boletos em aberto — os que vencem perto de hoje a cada rodada, os demais a cada 15 min
+ *   (`pickPaymentChecks`), no máximo 25 por rodada e dentro do prazo da rodada — e dá a baixa pelo mesmo caminho.
  * - `checkBankPayment` («Conferir pagamento», 2b-2c-2b): consulta na hora o boleto de uma cobrança e, se pago, dá a
  *   baixa pelo mesmo caminho; boleto baixado pelo banco numa cobrança em aberto sai dela (2b-2d-3).
  * - `adoptBankBoletoAndCheck` («Achei o boleto no banco», 2b-2c-2d): liga à cobrança com a emissão em dúvida o boleto
@@ -26,12 +30,12 @@ import "server-only";
  *     possível pagamento em dobro, uma vez.
  * Decisões do titular em 10/12/2026 (D-a e D-b).
  */
-import { createIfAbsent, list } from "@/server/db";
+import { col, create, createIfAbsent, getById, list, nowIso } from "@/server/db";
 import { emitEvent } from "@/server/events";
 import { billingProviderConnected, getBillingProvider, type ChargeDetail, type ProviderPayment } from "@/server/integrations/billing-provider";
-import { decidePaidAmount, paymentsWindowStart, type LateCharges, type PaidAmountDecision } from "@/domain/bank-payment";
+import { decidePaidAmount, PAYMENT_WATCH, paymentsWindowStart, pickPaymentChecks, type LateCharges, type PaidAmountDecision } from "@/domain/bank-payment";
 import { needsWriteOffCheck } from "@/domain/billing-emission";
-import { COLLECTIONS, type Billing, type Contract, type PaymentEvent, type UserRef } from "@/domain/types";
+import { COLLECTIONS, type Billing, type Contract, type PaymentEvent, type Settings, type UserRef } from "@/domain/types";
 import { dateKey, formatCurrency, formatDate, formatDateKey } from "@/lib/format";
 import { adoptBankBoleto, dropWrittenOffBoleto, notifyFinance, recheckBankBoleto, rememberPaymentDeadline } from "./bank-emission";
 import { SYSTEM_ACTOR } from "./billing";
@@ -179,6 +183,13 @@ export interface BankCheckResult {
 
 const notified = (alerted: boolean) => (alerted ? "o Financeiro foi avisado" : "o Financeiro já tinha sido avisado");
 
+/**
+ * Quando o banco ainda não confirma: o Pix do boleto aparece na consulta em até 20 minutos e o código de barras no dia
+ * útil seguinte (manual do Bradesco); a conferência rápida (`watchBankPayments`) consulta de novo sozinha.
+ */
+export const NOT_YET_PAID_HINT =
+  "Pagamento por Pix aparece no banco em até 20 minutos; pelo código de barras, no dia útil seguinte. O INTEROS confere sozinho a cada 5 minutos e dá a baixa assim que o banco confirmar.";
+
 function checkMessage(outcome: BankPaymentOutcome): string {
   switch (outcome.kind) {
     case "baixada":
@@ -222,7 +233,7 @@ export async function checkBankPayment(billingId: string, actor: UserRef, now: D
   }
   if (detail.paymentDeadline) await rememberPaymentDeadline(b.id, b.externalId, detail.paymentDeadline, now);
   if (detail.status === "pendente" || detail.status === "vencido") {
-    return { kind: "nao_pago", message: `O banco ainda não confirma o pagamento deste boleto${situation}. Se o cliente pagou há pouco, confira de novo amanhã.`, ...providerStatus };
+    return { kind: "nao_pago", message: `O banco ainda não confirma o pagamento deste boleto${situation}. ${NOT_YET_PAID_HINT}`, ...providerStatus };
   }
   return { kind: "verificar", message: `O banco informou uma situação que o INTEROS não sabe ler${situation}: confira o boleto no Net Empresa.`, ...providerStatus };
 }
@@ -346,6 +357,19 @@ export interface BankReconciliationResult {
 
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
+/** Contagem dos desfechos da baixa (conciliação diária e conferência rápida). */
+type OutcomeTally = Pick<BankReconciliationResult, "paid" | "divergent" | "alreadyProcessed" | "partial" | "cancelledPaid" | "paidElsewhere">;
+
+function tallyOutcome(t: OutcomeTally, outcome: BankPaymentOutcome): void {
+  if (outcome.kind === "baixada") {
+    t.paid += 1;
+    if (outcome.divergence) t.divergent += 1;
+  } else if (outcome.kind === "ja_processada") t.alreadyProcessed += 1;
+  else if (outcome.kind === "parcial") t.partial += 1;
+  else if (outcome.kind === "cancelada") t.cancelledPaid += 1;
+  else t.paidElsewhere += 1;
+}
+
 /** Dia da emissão do boleto (`AAAA-MM-DD`): o registrado na cobrança ou, sem ele, o da criação da cobrança. */
 const emissionDay = (b: Billing) => dateKey(b.boleto?.emitidoEm ?? b.createdAt);
 
@@ -373,15 +397,7 @@ export async function reconcileBankPayments(now: Date = new Date(), options: { d
   for (const b of emitted) byExternalId.set(b.externalId!, b);
   const done = new Set<string>();
 
-  const tally = (outcome: BankPaymentOutcome) => {
-    if (outcome.kind === "baixada") {
-      result.paid += 1;
-      if (outcome.divergence) result.divergent += 1;
-    } else if (outcome.kind === "ja_processada") result.alreadyProcessed += 1;
-    else if (outcome.kind === "parcial") result.partial += 1;
-    else if (outcome.kind === "cancelada") result.cancelledPaid += 1;
-    else result.paidElsewhere += 1;
-  };
+  const tally = (outcome: BankPaymentOutcome) => tallyOutcome(result, outcome);
 
   // 1. Lista de pagos: uma chamada para o período todo.
   let listedFrom: string | null = null;
@@ -435,5 +451,145 @@ export async function reconcileBankPayments(now: Date = new Date(), options: { d
       result.errors.push(`${b.id}: ${message(error)}`);
     }
   }
+  return result;
+}
+
+// ---------------------------------------------------------------------------
+// Conferência rápida (a cada 5 minutos, pelo agendador da Central) — 2b-2c-2e
+// ---------------------------------------------------------------------------
+
+/** Estado da conferência rápida em `settings` (id fixo): quando cada cobrança foi consultada e o resumo da última rodada. */
+export const PAYMENT_WATCH_SETTING_ID = "setting_conferencia_pagamentos";
+const PAYMENT_WATCH_SETTING_KEY = "conferencia_pagamentos";
+
+/** Tempo da rodada para começar consultas novas (a rota do agendador tem 5 minutos para todos os passos). */
+const WATCH_BUDGET_MS = 25_000;
+
+export interface PaymentWatchState {
+  /** Id da cobrança → última consulta (ISO). Só das cobranças com boleto em aberto. */
+  checkedAt: Record<string, string>;
+  lastRunAt?: string;
+  lastSummary?: string;
+}
+
+export async function readPaymentWatchState(): Promise<PaymentWatchState> {
+  const doc = await getById<Settings>(COLLECTIONS.settings, PAYMENT_WATCH_SETTING_ID);
+  const value = (doc?.value ?? {}) as Partial<PaymentWatchState>;
+  const checkedAt: Record<string, string> = {};
+  for (const [id, at] of Object.entries(value.checkedAt ?? {})) if (typeof at === "string") checkedAt[id] = at;
+  return { checkedAt, ...(value.lastRunAt ? { lastRunAt: value.lastRunAt } : {}), ...(value.lastSummary ? { lastSummary: value.lastSummary } : {}) };
+}
+
+/** Grava o estado inteiro (substitui o mapa: as cobranças que saíram dele somem). */
+async function writePaymentWatchState(state: PaymentWatchState): Promise<void> {
+  const value = state as unknown as Record<string, unknown>;
+  if (await getById<Settings>(COLLECTIONS.settings, PAYMENT_WATCH_SETTING_ID)) {
+    await col(COLLECTIONS.settings).doc(PAYMENT_WATCH_SETTING_ID).update({ value, updatedAt: nowIso() });
+  } else {
+    await create<Settings>(COLLECTIONS.settings, { key: PAYMENT_WATCH_SETTING_KEY, value, description: "Conferência rápida dos pagamentos no banco: quando cada boleto em aberto foi consultado." }, PAYMENT_WATCH_SETTING_ID);
+  }
+}
+
+export interface BankWatchResult extends OutcomeTally {
+  /** Rodada ignorada (provedor não conectado ou faltando algo para falar com o banco). */
+  skipped: boolean;
+  reason?: string;
+  /** Boletos em aberto no provedor. */
+  open: number;
+  /** Boletos consultados nesta rodada. */
+  checked: number;
+  /** Boletos que o banco baixou e saíram da cobrança em aberto (2b-2d-3). */
+  writtenOff: number;
+  /** Escolhidos para esta rodada, mas que ficaram para a próxima (prazo da rodada). */
+  leftForNextRun: number;
+  errors: string[];
+}
+
+/** Resumo de uma rodada (passo "pagamentos no banco" do agendador da Central). */
+export function watchSummary(r: BankWatchResult): string {
+  if (r.skipped) return `ignorada: ${r.reason}`;
+  if (r.checked === 0 && r.leftForNextRun === 0) return `nada a consultar agora (${r.open} boleto(s) em aberto no banco)`;
+  return [
+    `${r.checked} de ${r.open} boleto(s) em aberto consultado(s)`,
+    `${r.paid} baixada(s)`,
+    r.divergent ? `${r.divergent} pelo valor da cobrança (valor do banco fora da faixa)` : null,
+    r.alreadyProcessed ? `${r.alreadyProcessed} já processada(s)` : null,
+    r.partial ? `${r.partial} parcial(is)` : null,
+    r.cancelledPaid ? `${r.cancelledPaid} de cobrança cancelada (aviso)` : null,
+    r.paidElsewhere ? `${r.paidElsewhere} já paga(s) por outro caminho (aviso)` : null,
+    r.writtenOff ? `${r.writtenOff} boleto(s) baixado(s) pelo banco saíram da cobrança (aviso)` : null,
+    r.leftForNextRun ? `${r.leftForNextRun} para a próxima rodada` : null,
+    r.errors.length ? `${r.errors.length} erro(s)` : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+
+/**
+ * Conferência rápida dos pagamentos (2b-2c-2e): chamada a cada 5 minutos pelo agendador da Central (pg_cron do
+ * Supabase → /api/cron/central). Consulta no banco, um a um, os boletos em aberto escolhidos por `pickPaymentChecks`
+ * (os que vencem perto de hoje a cada rodada; os demais a cada 15 minutos; no máximo 25 por rodada) e, pago, dá a baixa pelo
+ * caminho único da conciliação (`applyBankPayment`: regras D-a e D-b, sem baixa em dobro); baixado pelo banco, o boleto
+ * sai da cobrança (`dropWrittenOffBoleto`); em aberto, só a data-limite para pagamento fica guardada (quando muda).
+ * A conciliação diária (`reconcileBankPayments`, com a lista de pagos) continua: ela pega o que esta rodada não alcançou.
+ */
+export async function watchBankPayments(now: Date = new Date(), options: { budgetMs?: number; max?: number } = {}): Promise<BankWatchResult> {
+  const result: BankWatchResult = { skipped: false, open: 0, checked: 0, paid: 0, divergent: 0, alreadyProcessed: 0, partial: 0, cancelledPaid: 0, paidElsewhere: 0, writtenOff: 0, leftForNextRun: 0, errors: [] };
+  if (!billingProviderConnected()) return { ...result, skipped: true, reason: "provedor de cobrança não conectado" };
+  const provider = getBillingProvider();
+  const notReady = provider.blocker ? await provider.blocker(now) : null;
+  if (notReady) return { ...result, skipped: true, reason: notReady };
+
+  const started = Date.now();
+  const budget = options.budgetMs ?? WATCH_BUDGET_MS;
+  const candidates = await list<Billing>(COLLECTIONS.billing, { where: [["status", "in", ["aberta", "vencida"]]] });
+  const open = candidates.filter((b) => b.externalId && b.provider === provider.name && (b.status === "aberta" || b.status === "vencida"));
+  result.open = open.length;
+  const state = await readPaymentWatchState();
+  const picks = pickPaymentChecks(
+    open.map((b) => ({ id: b.id, dueKey: dateKey(b.dueDate) })),
+    state.checkedAt,
+    now,
+    dateKey(now),
+    options.max !== undefined ? { ...PAYMENT_WATCH, max: options.max } : PAYMENT_WATCH,
+  );
+
+  // Só fica no mapa quem ainda tem boleto em aberto.
+  const checkedAt: Record<string, string> = {};
+  for (const b of open) if (state.checkedAt[b.id]) checkedAt[b.id] = state.checkedAt[b.id];
+
+  if (picks.length > 0) {
+    const byId = new Map(open.map((b) => [b.id, b]));
+    const { toleranciaValor: tolerance } = await getPaymentSettings();
+    const ctx = { provider: provider.name, tolerance, now };
+    for (const [i, id] of picks.entries()) {
+      if (Date.now() - started > budget) {
+        result.leftForNextRun = picks.length - i;
+        break;
+      }
+      const b = byId.get(id)!;
+      result.checked += 1;
+      // Marca mesmo quando a consulta falha: o banco fora do ar não é consultado de novo a cada boleto da rodada.
+      checkedAt[id] = now.toISOString();
+      try {
+        const detail: ChargeDetail = provider.getChargeDetail ? await provider.getChargeDetail(b) : { status: await provider.getChargeStatus(b) };
+        if (detail.status === "pago") {
+          const outcome = await applyBankPayment(b, paymentFromDetail(b, detail), ctx);
+          tallyOutcome(result, outcome);
+          // Só o pagamento parcial deixa a cobrança em aberto: as outras saem do mapa já nesta rodada.
+          if (outcome.kind !== "parcial") delete checkedAt[id];
+        } else if (detail.status === "cancelado") {
+          if (await dropWrittenOffBoleto(b.id, b.externalId!, detail, SYSTEM_ACTOR, now)) {
+            result.writtenOff += 1;
+            delete checkedAt[id];
+          }
+        } else if (detail.paymentDeadline) await rememberPaymentDeadline(b.id, b.externalId!, detail.paymentDeadline, now);
+      } catch (error) {
+        result.errors.push(`${b.id}: ${message(error)}`);
+      }
+    }
+  }
+  if (result.errors.length) console.error(`[financeiro] conferência rápida dos pagamentos: ${result.errors.length} erro(s)`, result.errors.slice(0, 5));
+  await writePaymentWatchState({ checkedAt, lastRunAt: now.toISOString(), lastSummary: watchSummary(result) });
   return result;
 }

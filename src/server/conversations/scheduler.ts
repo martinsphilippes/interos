@@ -12,6 +12,8 @@ import "server-only";
  * 7. Sincronização dos modelos do WhatsApp com a Meta (a cada hora).
  * 8. Alertas do gerente (fila cheia, SLA em risco, cliente sem resposta, pausa longa), quando ligados.
  * 9. Arquivos do WhatsApp que não puderam ser baixados na hora (até a Meta apagá-los, em 7 dias).
+ * Também: a conferência rápida dos pagamentos no banco (src/server/finance/bank-payments.ts, `watchBankPayments`), as
+ * gravações vencidas, os relatórios agendados e a rotina do ERP Intercert.
  * No fim, grava a hora da execução (a tela «Ativação dos canais» mostra se o agendador está rodando).
  */
 import { col, create, list, nowIso, ORG_ID, update } from "@/server/db";
@@ -75,6 +77,13 @@ export async function runCentralSweep(now: Date = new Date()): Promise<CentralSw
   });
 
   await step(report, "distribuição", async () => `${await distributeWaiting()} conversa(s) atribuída(s)`);
+
+  // Financeiro: conferência rápida dos pagamentos no banco (o Pix do boleto aparece na consulta em até 20 minutos; a
+  // conciliação completa é diária). Inerte sem o banco conectado.
+  await step(report, "pagamentos no banco", async () => {
+    const { watchBankPayments, watchSummary } = await import("@/server/finance/bank-payments");
+    return watchSummary(await watchBankPayments(now));
+  });
 
   await step(report, "posição na fila", async () => {
     if (!auto.aguardandoFila.ativa) return "desligada";
