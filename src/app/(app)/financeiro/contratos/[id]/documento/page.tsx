@@ -9,6 +9,8 @@ import { canSeeContractValues, contractAccessById } from "@/server/finance/acces
 import { redactAmendment } from "@/server/finance/redact";
 import { contractDocumentData } from "@/server/finance/contract-document";
 import { contractAtSnapshot } from "@/domain/contract-snapshot";
+import { isSignedOutside } from "@/domain/contract-billing-early";
+import { contractSignedFilePath } from "@/components/finance/contract-links";
 import { isPriorContract } from "@/domain/contract-term";
 import { COLLECTIONS, type Organization } from "@/domain/types";
 import { formatDateTime } from "@/lib/format";
@@ -83,6 +85,8 @@ export default async function ContractDocumentPage({ params, searchParams }: { p
     );
   }
 
+  // Assinado fora: o que vale é o arquivo anexado, não o documento do modelo.
+  if (isSignedOutside(detail.contract) && !versionParam) redirect(contractSignedFilePath(detail.contract.id));
   if (isPriorContract(detail.contract)) redirect(`/financeiro/contratos/${detail.contract.id}`);
 
   const requested = versionParam ? Number(versionParam) : undefined;

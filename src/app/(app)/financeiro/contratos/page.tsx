@@ -33,6 +33,7 @@ const STATUS_OPTIONS = [
   { value: "abertos", label: "Em aberto (todos)" },
   { value: "contrato", label: "Aguardando contrato" },
   { value: "assinatura", label: "Aguardando assinatura" },
+  { value: "cobrando_sem_assinatura", label: "Cobrando sem assinatura" },
   { value: "pagamento", label: "Aguardando pagamento" },
   { value: "pendencia", label: "Com pendência" },
   { value: "liberados_mes", label: "Liberados no mês" },

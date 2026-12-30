@@ -1,5 +1,6 @@
 import { isValidCpf } from "@/domain/documents";
 import { billingHasBoleto, BULK_LIMIT } from "@/domain/billing-emission";
+import { EARLY_BILLING_REASON_MIN } from "@/domain/contract-billing-early";
 import { PRODUCT_FISCAL_NATURES } from "@/domain/fiscal";
 import { z } from "zod";
 import type { Billing, Contract } from "@/domain/types";
@@ -353,6 +354,25 @@ export const manualSignatureSchema = z
     path: ["description"],
   });
 export type ManualSignatureInput = z.input<typeof manualSignatureSchema>;
+
+/** «Já assinado fora»: o arquivo já está nos documentos do cliente (`sha256`, conferido no servidor). */
+export const externalSignatureSchema = z.object({
+  contractId: id("Contrato"),
+  sha256: z.string().regex(/^sha256:[0-9a-f]{64}$/, "Anexe o contrato assinado"),
+  signedAt: dateKey("Data da assinatura"),
+  /** Quem assinou pelo cliente: obrigatório só quando o contrato não tem signatário do cliente. */
+  signerName: z.string().trim().max(120, "Nome muito longo").optional(),
+  note: z.string().trim().max(500, "Observação muito longa").optional(),
+});
+export type ExternalSignatureInput = z.infer<typeof externalSignatureSchema>;
+
+/** «Cobrar agora, assinar depois»: motivo e prazo para assinar (o serviço confere os limites do prazo). */
+export const billingBeforeSignatureSchema = z.object({
+  contractId: id("Contrato"),
+  reason: z.string().trim().min(EARLY_BILLING_REASON_MIN, `Explique o motivo (mínimo de ${EARLY_BILLING_REASON_MIN} caracteres)`).max(500, "Motivo muito longo"),
+  signBy: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Informe o prazo para o cliente assinar"),
+});
+export type BillingBeforeSignatureInput = z.infer<typeof billingBeforeSignatureSchema>;
 
 export const manualContractSchema = z.object({
   clientId: id("Cliente"),

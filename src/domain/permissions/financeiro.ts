@@ -572,7 +572,7 @@ export const FINANCEIRO = {
       actions: [
         {
           key: "financeiro.cobrancas.gerar",
-          label: "Gerar cobranças do contrato (inclusive próximas mensalidades)",
+          label: "Gerar cobranças do contrato (inclusive próximas mensalidades), cobrar antes da assinatura e marcar o contrato como já assinado fora",
           verb: "gerar",
           // Hoje: finance/actions.ts:308-331 → finance/actions.ts:86-93 requireFinanceOperator =
           // canAccessModule(financeiro) && canOperateFinance (finance/schemas.ts:45-47)
@@ -581,6 +581,9 @@ export const FINANCEIRO = {
             "src/server/finance/actions.ts#generateBillingsAction",
             "src/server/finance/actions.ts#previewBulkGenerationAction",
             "src/server/finance/actions.ts#generateNextBillingsAction",
+            "src/server/finance/actions.ts#setBillingBeforeSignatureAction",
+            "src/server/finance/actions.ts#clearBillingBeforeSignatureAction",
+            "src/server/finance/actions.ts#registerExternalSignatureAction",
           ],
           sensitive: true,
         },

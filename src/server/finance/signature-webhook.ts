@@ -30,10 +30,10 @@ import { notify } from "@/server/notifications";
 import { getDepartmentManager } from "@/server/workflow/service";
 import { clicksignConfigured, getDocument, type ClicksignWebhook } from "@/server/integrations/clicksign";
 import { formatDate } from "@/lib/format";
-import { COLLECTIONS, type Contract, type ContractSignerEntry, type SignatureInboxItem, type SignedFile } from "@/domain/types";
+import { COLLECTIONS, type Billing, type Contract, type ContractSignerEntry, type SignatureInboxItem, type SignedFile } from "@/domain/types";
 import { contractDocumentHash } from "./signature";
-import { SYSTEM_ACTOR } from "./billing";
-import { announceContractSigned } from "./service";
+import { deriveContractStatus, SYSTEM_ACTOR } from "./billing";
+import { announceContractSigned, getGateSettings } from "./service";
 import { recordExternalEnvelope } from "./signature-inbox";
 
 export interface ClicksignWebhookOutcome {
@@ -201,6 +201,8 @@ interface MarkResult {
 async function markSigners(contractId: string, envelopeId: string | undefined, pick: (s: ContractSignerEntry) => boolean, status: "assinado" | "recusado", at: string | undefined): Promise<MarkResult> {
   const ref = col(COLLECTIONS.contracts).doc(contractId);
   const when = validIso(at) ?? nowIso();
+  // Cobrado antes da assinatura: assinado, o contrato já segue para o pagamento. Lidos antes da transação.
+  const [billings, settings] = await Promise.all([list<Billing>(COLLECTIONS.billing, { where: [["contractId", "==", contractId]] }), getGateSettings()]);
   return docdb.runTransaction(async (tx) => {
     const snap = await txGetOwn(tx, ref);
     if (!snap) throw new Error("Contrato não encontrado");
@@ -226,7 +228,7 @@ async function markSigners(contractId: string, envelopeId: string | undefined, p
       const patch: Partial<Contract> = { signers, documentHash: current.documentHash ?? contractDocumentHash(current) };
       if (completes) {
         patch.signedAt = signers.map((s) => s.signedAt ?? "").sort().pop() || when;
-        if (current.status !== "pendencia") patch.status = "assinado";
+        if (current.status !== "pendencia") patch.status = deriveContractStatus({ ...current, signers }, billings, settings);
       }
       tx.update(ref, { ...patch, updatedAt: now });
     }

@@ -192,6 +192,13 @@ export async function createTask(input: unknown): Promise<ActionResult<{ id: str
   boleto do banco espera o dia em que o pagamento feito no vencimento aparece: `isUnpaid`);
   `contratos_alertas` cobra contratos parados e aditivos que já valem sem a assinatura do cliente (setting
   `financeiro_alertas`).
+  **Situação da assinatura** (`src/domain/contract-billing-early.ts`, `src/server/finance/signature-situation.ts`): as
+  cobranças saem depois que todos assinam, com duas saídas para quem tem `financeiro.cobrancas.gerar`. «Já assinado
+  fora» anexa o arquivo (documentos do cliente, ligado ao contrato) e o contrato conta como assinado (`signedOutside`,
+  provedor `externo`). «Cobrar agora, assinar depois» (`billingBeforeSignature`: motivo, prazo e autor) libera as
+  cobranças com a assinatura pendente: o status segue o da assinatura, itens e condições que mudam o boleto travam
+  enquanto houver cobrança, as próximas mensalidades seguem depois do primeiro pagamento, a liberação para implantação
+  continua exigindo a assinatura e o prazo vencido vira só tarefa do vendedor (`contratos_alertas`).
   Uma tarefa financeira por etapa do contrato: "Emitir contrato e cobrança" (no ganho) é concluída na assinatura,
   quando nasce "Gerar cobrança e liberar"; a liberação conclui o que restar.
 - **Liberação** (`releaseContract`) emite `financial.released` e cria o projeto de implantação com `saleSnapshot`
