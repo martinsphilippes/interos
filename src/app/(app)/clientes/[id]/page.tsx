@@ -90,6 +90,8 @@ export default async function ClientePage({ params, searchParams }: { params: Pa
     canStartConversation ? usableTemplates("conversa") : Promise.resolve([]),
   ]);
   const showPortal = tab === "financeiro" && can(user, "financeiro.contratos.portal.ver") && data.contracts.length > 0;
+  // Cartões de cobrança (cabeçalho e aba Financeiro) abrem a Cobranças filtrada pelo cliente só para quem abre a tela.
+  const canOpenBillings = canSeeHref(user, "/financeiro/cobrancas");
   const portal = showPortal ? await listPortalLinks(id) : null;
   const ticketOptions = supportOptions ? { clients: supportOptions.clients, products: supportOptions.products, team: supportOptions.team, categories: supportOptions.categories, slaRules: supportOptions.slaRules } : null;
   // Documentos: ativos e removidos (registro), com o que quem vê pode remover (o servidor confere de novo).
@@ -115,6 +117,7 @@ export default async function ClientePage({ params, searchParams }: { params: Pa
     financeiro: (
       <TabFinanceiro
         data={data}
+        canOpenBillings={canOpenBillings}
         portal={
           portal ? (
             <PortalLinksCard
@@ -196,7 +199,7 @@ export default async function ClientePage({ params, searchParams }: { params: Pa
         // Atalho «Falta: …» de Cobranças: abre a edição já nos campos que o banco exige no boleto.
         boletoMissing={query.editar === "boleto" && caps.edit ? boletoPayerMissingFields(data.client) : undefined}
       />
-      <ClientKpis data={data} sections={sections} showValues={can(user, "financeiro.valores.ver")} />
+      <ClientKpis data={data} sections={sections} showValues={can(user, "financeiro.valores.ver")} canOpenBillings={canOpenBillings} />
       {tab ? (
         <>
           <ClientTabs clientId={data.client.id} active={tab} counts={counts} visible={visibleTabs} />

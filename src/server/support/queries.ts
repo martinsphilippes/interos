@@ -605,7 +605,8 @@ export interface SlaReport {
   months: string[];
   rules: SlaRule[];
   targets: Targets;
-  overall: SlaCompliance & { avgResponseMinutes?: number; avgResolutionHours?: number; resolved: number; opened: number };
+  /** `responded`: 1ªs respostas dadas no mês (a base de `avgResponseMinutes`); `resolved`: a de `avgResolutionHours`. */
+  overall: SlaCompliance & { avgResponseMinutes?: number; avgResolutionHours?: number; responded: number; resolved: number; opened: number };
   byAttendant: (SlaCompliance & { user: SupportUser; resolved: number; avgResponseMinutes?: number; avgResolutionHours?: number })[];
   byPriority: (SlaCompliance & { priority: TicketPriority; resolved: number; avgResolutionHours?: number })[];
   series: { month: string; label: string; responsePct?: number; resolutionPct?: number; opened: number; resolved: number }[];
@@ -741,7 +742,7 @@ export async function getSlaReport(month?: string, viewer?: CurrentUser): Promis
     months,
     rules: rules.filter((r) => r.key.startsWith("suporte.")).sort((a, b) => PRIORITY_RANK[(a.key.split(".")[1] as TicketPriority) ?? "baixo"] - PRIORITY_RANK[(b.key.split(".")[1] as TicketPriority) ?? "baixo"]),
     targets,
-    overall: { ...finish(overall), avgResponseMinutes: avg(responseMinutes), avgResolutionHours: avg(resolutionHours) },
+    overall: { ...finish(overall), avgResponseMinutes: avg(responseMinutes), avgResolutionHours: avg(resolutionHours), responded: responseMinutes.length },
     byAttendant: attendantRows,
     byPriority: TICKET_PRIORITIES.map((p) => {
       const c = byPriority.get(p)!;

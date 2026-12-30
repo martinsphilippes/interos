@@ -278,9 +278,13 @@ export interface ImplementationOverview {
   avgDaysBase: number;
   /** Fração 0–1 das concluídas com go-live dentro do prazo; null sem base. */
   onTimePct: number | null;
+  /** Concluídas com go-live dentro do prazo (numerador de `onTimePct`). */
+  onTimeCount: number;
   onTimeBase: number;
   /** Fração 0–1 das concluídas ativadas em até 7 dias após a liberação financeira; null sem base. */
   activation7Pct: number | null;
+  /** Ativadas em até 7 dias (numerador de `activation7Pct`). */
+  activation7Count: number;
   activationBase: number;
   byStatus: { status: ImplementationStatus; count: number }[];
   goLivesByMonth: { month: string; total: number; onTime: number }[];
@@ -328,8 +332,10 @@ export async function getImplementationOverview(user: CurrentUser, requestedScop
     avgDays,
     avgDaysBase: recent.length,
     onTimePct: concluded.length ? onTime / concluded.length : null,
+    onTimeCount: onTime,
     onTimeBase: concluded.length,
     activation7Pct: withRelease.length ? activated7 / withRelease.length : null,
+    activation7Count: activated7,
     activationBase: withRelease.length,
     byStatus,
     goLivesByMonth,

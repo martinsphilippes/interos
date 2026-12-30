@@ -1,9 +1,10 @@
-import { CalendarDays, CalendarClock, DollarSign, HeartPulse, MapPin, Receipt, UserRound } from "lucide-react";
+import { AlertTriangle, CalendarDays, CalendarClock, CheckCircle2, DollarSign, HeartPulse, MapPin, UserRound } from "lucide-react";
 import type { Client360, ClientFormOptions } from "@/server/clients/queries";
 import type { NewTicketOptions } from "@/components/support/new-ticket-dialog";
 import type { PayerField } from "@/domain/bradesco-cobranca";
 import { CLIENT_STATUS_LABELS, type ClientStatus } from "@/domain/constants";
-import { formatCurrency, formatDate, formatDocument, initials } from "@/lib/format";
+import { formatCurrency, formatDate, formatDocument, formatRelative, initials, plural } from "@/lib/format";
+import { RESTRICTED_HINT } from "@/components/finance/values";
 import { PageHeader } from "@/components/ui/page-header";
 import { Card } from "@/components/ui/card";
 import { Badge, type BadgeProps } from "@/components/ui/badge";
@@ -131,15 +132,18 @@ export function ClientHeader({ data, options, ticketOptions, channels, can, bole
 }
 
 /**
- * Indicadores do cliente (MRR, em aberto, próximo vencimento, saúde), cada um levando à aba de detalhe. Os financeiros
- * só com a seção Financeiro da ficha; os valores só com "Visualizar valores" (financeiro.valores.ver, A13) — sem ela o
- * número não é renderizado ("Restrito"); a saúde só com a seção CS.
+ * Indicadores do cliente no padrão dos painéis (cada cartão responde uma pergunta e diz o que conta): receita mensal,
+ * vencido, próximo vencimento e saúde. A aba Financeiro não repete os dois primeiros: mostra o que vem a seguir
+ * (Vence até · Programado · Recebido no mês). "Vencido" abre as vencidas do cliente na Cobranças, quando o usuário
+ * abre a tela (`canOpenBillings`, calculado no servidor); senão, a aba Financeiro. Os financeiros só com a seção
+ * Financeiro da ficha; os valores só com "Visualizar valores" (financeiro.valores.ver, A13) — sem ela o número não é
+ * renderizado ("Restrito"), e as quantidades continuam; a saúde só com a seção CS.
  */
-export function ClientKpis({ data, sections = ALL_CLIENT_SECTIONS, showValues = true }: { data: Client360; sections?: ClientSectionAccess; showValues?: boolean }) {
+export function ClientKpis({ data, sections = ALL_CLIENT_SECTIONS, showValues = true, canOpenBillings = false }: { data: Client360; sections?: ClientSectionAccess; showValues?: boolean; canOpenBillings?: boolean }) {
   const { client, financial } = data;
   const base = `/clientes/${client.id}`;
   const mrr = financial.mrr || client.mrr || 0;
-  const openTotal = financial.openAmount + financial.overdueAmount;
+  const overdue = financial.overdueCount > 0;
   const next = buildUpcoming(data)[0];
   const health = data.healthScore?.score ?? client.healthScore;
   const level = data.healthScore?.level ?? client.healthLevel;
@@ -151,29 +155,41 @@ export function ClientKpis({ data, sections = ALL_CLIENT_SECTIONS, showValues = 
    * a largura do card.
    */
   const money = (value: number) => (showValues ? formatCurrency(value) : "Restrito");
+  // Renovação e fim de vigência trazem a mensalidade do contrato, não o valor de uma cobrança.
+  const nextAmount = next?.amount ? ` · ${money(next.amount)}${next.kind !== "cobranca" && showValues ? "/mês" : ""}` : "";
   const cards = (
     <>
       {sections.financeiro ? (
         <>
-          <StatCard compact label="Receita mensal" value={mrr > 0 ? money(mrr) : "—"} icon={<DollarSign />} tone="brand" href={`${base}?aba=financeiro`} hint="Ver detalhes" />
           <StatCard
             compact
-            label="Em aberto"
-            value={money(openTotal)}
-            icon={<Receipt />}
-            tone={financial.overdueCount > 0 ? "danger" : "info"}
-            valueTone={financial.overdueCount > 0}
+            label="Receita mensal"
+            value={mrr > 0 ? money(mrr) : "—"}
+            count={financial.mrrContracts > 0 ? plural(financial.mrrContracts, "contrato ativo", "contratos ativos") : undefined}
+            icon={<DollarSign />}
+            tone="brand"
             href={`${base}?aba=financeiro`}
-            hint={financial.overdueCount > 0 ? `${money(financial.overdueAmount)} vencido` : `${financial.openCount} cobrança${financial.openCount === 1 ? "" : "s"} a vencer`}
+            hint={!showValues ? RESTRICTED_HINT : financial.mrrContracts > 0 ? "Mensalidades dos contratos liberados" : mrr > 0 ? "Pelos produtos ativos: nenhum contrato com mensalidade" : "Nenhum contrato com mensalidade"}
+          />
+          <StatCard
+            compact
+            label="Vencido"
+            value={money(financial.overdueAmount)}
+            count={overdue ? plural(financial.overdueCount, "cobrança") : "nenhuma cobrança"}
+            icon={overdue ? <AlertTriangle /> : <CheckCircle2 />}
+            tone={overdue ? "danger" : "success"}
+            valueTone={overdue}
+            href={canOpenBillings ? `/financeiro/cobrancas?cliente=${encodeURIComponent(client.id)}&aba=vencidas` : `${base}?aba=financeiro`}
+            hint={overdue ? "Passou do vencimento e não foi pago" : "Tudo em dia"}
           />
           <StatCard
             compact
             label="Próximo vencimento"
             value={next ? formatDate(next.date) : "—"}
             icon={<CalendarClock />}
-            tone="purple"
+            tone={next ? "info" : "neutral"}
             href={`${base}?aba=financeiro`}
-            hint={next ? `${next.title}${next.amount ? ` · ${money(next.amount)}` : ""}` : "Nada a vencer"}
+            hint={next ? `${next.title}${nextAmount}` : "Nenhum vencimento à frente"}
           />
         </>
       ) : null}
@@ -184,8 +200,8 @@ export function ClientKpis({ data, sections = ALL_CLIENT_SECTIONS, showValues = 
           value={
             health !== undefined ? (
               <span className="inline-flex flex-wrap items-baseline gap-x-2 gap-y-1">
-                {/* Pontuação de 0 a 100, exibida como percentual. */}
-                {health}%
+                {/* Nota de 0 a 100, como na aba CS (sem "%": não é uma proporção). */}
+                {health}
                 {level ? <span className={cn("rounded-md px-1.5 py-0.5 text-xs font-medium", healthTone === "success" ? "bg-success-soft text-success-fg" : healthTone === "warning" ? "bg-warning-soft text-warning-fg" : "bg-danger-soft text-danger-fg")}>{HEALTH_LABELS[level]}</span> : null}
               </span>
             ) : (
@@ -195,7 +211,7 @@ export function ClientKpis({ data, sections = ALL_CLIENT_SECTIONS, showValues = 
           icon={<HeartPulse />}
           tone={healthTone}
           href={`${base}?aba=cs`}
-          hint={health !== undefined ? "Ver detalhes" : "Calculada após a ativação"}
+          hint={health === undefined ? "Calculada após a ativação" : data.healthScore ? `Nota de 0 a 100 · calculada ${formatRelative(data.healthScore.computedAt)}` : "Nota de 0 a 100"}
         />
       ) : null}
     </>
