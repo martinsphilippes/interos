@@ -458,6 +458,18 @@ describe("modelos", () => {
     ]);
   });
 
+  it("lista lida pela metade não prova que o modelo saiu da conta", async () => {
+    const w = await chatWorld();
+    const old = await createTemplate(w.id, w.channel.id, { title: "Antigo", text: "Olá! Tudo certo?", promotional: false, withDocument: false, examples: [] }, w.ana);
+    await update(COLLECTIONS.partnerChatTemplates, old.id, { createdAt: "2026-01-01T00:00:00.000Z" } as never);
+    metaSays("/message_templates", { json: { data: [], paging: { next: "https://graph.facebook.com/outra-conta" } } });
+    await syncTemplates(w.channel);
+    expect(await templates(w)).toMatchObject([{ id: old.id }]);
+    metaSays("/message_templates", { json: { data: [] } });
+    await syncTemplates(w.channel);
+    expect(await templates(w)).toEqual([]);
+  });
+
   it("texto mudado na Meta: os campos daqui valem enquanto a quantidade for a mesma; campo com nome não serve", async () => {
     const w = await chatWorld();
     const mine = await createTemplate(w.id, w.channel.id, { title: "Lembrete", text: "Olá, {contato}! Tudo certo?", promotional: false, withDocument: false, examples: [] }, w.ana);

@@ -14,7 +14,7 @@ import { sendMessage } from "@/server/partners/chat/send";
 import { changeFiles } from "@/server/partners/drive";
 import { cancelBatch, createBatch, resumeBatch, retryBatch, reviewBatch, runBatches, tellFailures, type BatchAsk, type BatchOrder, type BatchReview } from "@/server/partners/chat/batches";
 import { FULL, TEAM, driveFile, fileOf, ownFolders, removeWorlds, restoreOutside } from "./client-app-world";
-import { ana, background, bruno, channelNow, chatWith, chatWorld, chatsOf, fakeMeta, linesOf, makeChat, makeTemplate, messagesOf, metaSays, noticesOf, receive, refusal, sentMessages, status, stored, usageOf, type ChatWorld } from "./chat-world";
+import { ana, background, bruno, channelNow, chatWith, chatWorld, chatsOf, fakeMeta, linesOf, makeChat, makeTemplate, messagesOf, metaSays, noticesOf, onTuesday, receive, refusal, sentMessages, status, stored, usageOf, type ChatWorld } from "./chat-world";
 
 beforeEach(fakeMeta);
 afterEach(() => {
@@ -330,9 +330,10 @@ describe("mandar", () => {
   });
 
   it("deixado para amanhã, só sai na hora, ou quando alguém manda agora", async () => {
+    onTuesday();
     const { w } = await talking(1);
     const id = await send(w, { later: true });
-    expect(await batchNow(id)).toMatchObject({ status: "agendado", nextAt: expect.stringMatching(/T11:00:00\.000Z$/) });
+    expect(await batchNow(id)).toMatchObject({ status: "agendado", nextAt: "2026-12-16T11:00:00.000Z" });
     await run();
     expect(await run(id)).toMatchObject({ batches: 0 });
     expect(await states(id)).toEqual(["fila"]);
@@ -342,6 +343,9 @@ describe("mandar", () => {
   });
 
   it("duas rodadas ao mesmo tempo não mandam em dobro", async () => {
+    // A rodada geral pega a fila de todos: o que outros testes deixaram sai antes, para não entrar na conta.
+    await run();
+    fakeMeta();
     const { w } = await talking(3);
     const id = await send(w);
     const reports = await Promise.all([run(id), run(id), run()]);
@@ -449,6 +453,7 @@ describe("mandar", () => {
   });
 
   it("aviso para duas empresas do mesmo dono: vai enquanto uma delas estiver ativa", async () => {
+    onTuesday();
     const w = await chatWorld();
     await makeChat(w, { phone: JOANA_AS_DIALED });
     const order = async () => createBatch(w.id, orderOf(w, await review(w, { kind: "aviso" }), { kind: "aviso", typed: [null, "Fechado dia 24."], later: true }), bruno(w));

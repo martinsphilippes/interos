@@ -55,13 +55,14 @@ import { PARTNER_SESSION_COOKIE, encodePartnerSession } from "@/server/auth/part
 import type { BatchReview } from "@/server/partners/chat/batches";
 import { changeFiles } from "@/server/partners/drive";
 import { FULL, driveFile, fileOf, ownFolders, removeWorlds, restoreOutside, type World } from "./client-app-world";
-import { JOANA, background, change, channelNow, chatWith, chatWorld, fakeMeta, hashOf, linesOf, linkNumber, makeChat, makeTemplate, messagesOf, meta, metaSays, notify, receive, refusal, seconds, sentMessages, stored, wamid, type ChatWorld } from "./chat-world";
+import { JOANA, background, change, channelNow, chatWith, chatWorld, fakeMeta, hashOf, linesOf, linkNumber, makeChat, makeTemplate, messagesOf, meta, metaSays, notify, onTuesday, receive, refusal, seconds, sentMessages, stored, thisMonth, wamid, type ChatWorld } from "./chat-world";
 
 beforeEach(() => {
   jar.clear();
   fakeMeta();
 });
 afterEach(async () => {
+  vi.useRealTimers();
   await Promise.all(background.splice(0));
   restoreOutside();
 });
@@ -478,7 +479,7 @@ describe("arquivos", () => {
     it("traz os dos clientes de quem a pessoa fala; os dos outros, só quando se pede", async () => {
       const w = await office();
       await ownFolders(w);
-      const month = `${new Date().toISOString().slice(0, 7)}`;
+      const month = thisMonth();
       const add = (data: Partial<DriveFile>) => driveFile(w, { competence: month, completedAt: ago(10), sentMonth: month, ...data });
       await add({ name: "DAS.pdf" });
       await add({ name: "Folha.pdf", clientId: w.oficina, folder: "pessoal" });
@@ -581,6 +582,7 @@ describe("envio em lote", () => {
   const settle = async () => void (await Promise.all(background.splice(0)));
 
   it("da sugestão à planilha", async () => {
+    onTuesday();
     const { w } = await guides();
     await driveFile(w, { name: "DARF.pdf", clientId: w.clinica });
     expect((await getBatchStart(scope(w))).suggestions).toEqual(expect.arrayContaining([{ folder: "fiscal", competence: "2026-11", files: 4, clients: 2 }]));
@@ -637,6 +639,7 @@ describe("envio em lote", () => {
   });
 
   it("o clique repetido depois de mudar a revisão diz que valeu o primeiro", async () => {
+    onTuesday();
     const { w } = await guides(2);
     const review = await ok(ask(w));
     const send = (more: object) => reply<{ id: string; changed?: true }>(BATCH(order(w, review, { requestId: "mesmo-clique-1", later: true, ...more })));
@@ -647,6 +650,7 @@ describe("envio em lote", () => {
   });
 
   it("pasta reservada não aparece no começo do envio, nem para o responsável", async () => {
+    onTuesday();
     const { w } = await guides(1);
     await ownFolders(w);
     await driveFile(w, { name: "Retirada.pdf", folder: "f_socios" });
@@ -656,6 +660,7 @@ describe("envio em lote", () => {
   });
 
   it("marcado para depois não sai agora; dá para adiantar ou cancelar", async () => {
+    onTuesday();
     const { w } = await guides(1);
     const later = await reply<{ id: string }>(BATCH(order(w, await ok(ask(w)), { later: true })));
     await settle();
@@ -811,7 +816,7 @@ describe("números, modelos e ajustes", () => {
 
   it("o uso de cada mês, com o que a Meta cobra e em quanto tempo se respondeu", async () => {
     const w = await office("ana");
-    const month = new Date(Date.now() - 3 * 3_600_000).toISOString().slice(0, 7);
+    const month = thisMonth();
     const use = async () => (await getSettingsHome(scope(w, "ana"), 1)).use[w.channel.id];
     const count = (at: string, data: object) => create<ChatUsage>(COLLECTIONS.partnerChatUsage, { officeId: w.id, channelId: w.channel.id, month: at, ...data } as never, `${w.channel.id}__${at}`);
     // Recém-ligado: só o mês corrente, ainda sem nada.

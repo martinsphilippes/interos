@@ -101,7 +101,8 @@ export async function syncTemplates(channel: ChatChannel): Promise<{ ok: true; t
       tx.set(templateRef(id), stripUndefined({ ...next, id: undefined }));
     }
     const kept = new Set(useful.map((m) => templateId(channel.officeId, m.id)));
-    // Recém-criado pode demorar a aparecer na lista da Meta: só sai o que já esteve nela.
+    // Lista lida pela metade não prova que o modelo saiu da conta, e o recém-criado pode demorar a aparecer nela.
+    if (!read.complete) return;
     for (const t of mine.values()) if (!kept.has(t.id) && Date.parse(syncedAt) - Date.parse(t.createdAt) > 3_600_000) tx.delete(templateRef(t.id));
   });
   return { ok: true, total: useful.length };

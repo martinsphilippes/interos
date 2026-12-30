@@ -44,7 +44,7 @@ const TEXTS: Record<number, string> = {
   131062: "Esta pessoa usa nome de usuário e não recebe este tipo de mensagem.",
   131064: "O WhatsApp limitou os envios da conta por um tempo, porque algum modelo de aviso parecia divulgação. Ele libera sozinho.",
   132000: "O modelo mudou na Meta. Atualize a lista em Modelos e tente de novo.",
-  132001: "O modelo não existe mais ou ainda não foi aprovado.",
+  132001: "A Meta não achou este modelo. Se ele foi aprovado agora, tente de novo em 20 minutos. Senão, atualize a lista em Modelos.",
   132005: "O texto ficou longo demais com estes dados. Encurte e tente de novo.",
   132007: "A Meta recusou o texto do modelo.",
   132012: "O WhatsApp não aceitou um dado do modelo.",

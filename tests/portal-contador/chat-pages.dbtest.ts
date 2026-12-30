@@ -41,7 +41,7 @@ import { create, update } from "@/server/db";
 import { PARTNER_SESSION_COOKIE, encodePartnerSession } from "@/server/auth/partner-session-token";
 import { cancelBatch, createBatch, reviewBatch, runBatches, type BatchOrder } from "@/server/partners/chat/batches";
 import { driveFile, removeWorlds, restoreOutside, world, type World } from "./client-app-world";
-import { JOANA, background, bruno, chatWorld, fakeMeta, linesOf, linkNumber, makeChat, makeTemplate, meta, refusal, settings, stored, type ChatWorld } from "./chat-world";
+import { JOANA, background, bruno, chatWorld, fakeMeta, linesOf, linkNumber, makeChat, makeTemplate, meta, refusal, settings, stored, thisMonth, type ChatWorld } from "./chat-world";
 
 beforeEach(() => {
   jar.clear();
@@ -186,7 +186,7 @@ describe("envio em lote", () => {
     const w = await chatWorld();
     await guides(w);
     // O que se sugere vem do mês corrente e dos dois anteriores.
-    const month = new Date().toISOString().slice(0, 7);
+    const month = thisMonth();
     await driveFile(w, { name: "DAS atual.pdf", clientId: w.padaria, folder: "fiscal", competence: month });
     signIn(w, "bruno");
     const { text, html } = await show(NewBatchScreen);
@@ -356,7 +356,7 @@ describe("ajustes", () => {
     const w = await chatWorld();
     await turn(w, { label: "Principal", name: "Contábil Horizonte", onApp: true, contactSync: "pronta", historySync: "chegando", historyProgress: 40, connectedByName: "Ana", health: { at: new Date().toISOString(), sends: "sim", problems: [], dailyLimit: 250, quality: "boa" } });
     await settings(w, { quickReplies: [{ id: "q1", title: "Prazo", text: "Até o dia 15." }], hours: [null, ...Array.from({ length: 5 }, () => ({ from: "09:00", to: "17:00" })), null], closedOn: true });
-    await create<ChatUsage>(COLLECTIONS.partnerChatUsage, { officeId: w.id, channelId: w.channel.id, month: new Date().toISOString().slice(0, 7), received: 420, sent: 388, billed: { gratis: 300, utilidade: 40, divulgacao: 10 }, waits: { "15min": 60, "1h": 30, "4h": 10 } } as never, usageId(w.channel.id, new Date()));
+    await create<ChatUsage>(COLLECTIONS.partnerChatUsage, { officeId: w.id, channelId: w.channel.id, month: thisMonth(), received: 420, sent: 388, billed: { gratis: 300, utilidade: 40, divulgacao: 10 }, waits: { "15min": 60, "1h": 30, "4h": 10 } } as never, usageId(w.channel.id, new Date()));
     await makeChat(w, { savedName: "Mãe", personal: true, phone: "5588999990000" });
     signIn(w, "ana");
     const { text } = await show(SettingsScreen);

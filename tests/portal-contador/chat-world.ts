@@ -14,6 +14,7 @@ import { batchLines, type BatchKind, type BatchRow } from "@/domain/partners/off
 import type { ChatTemplate } from "@/domain/partners/office-chat-templates";
 import type { DriveFile } from "@/domain/partners/office-drive";
 import type { PartnerNotice } from "@/domain/partners/types";
+import { dateKey } from "@/lib/format";
 import { stableId } from "@/server/partners/chat/store";
 import { partDoc, partRef } from "@/server/partners/drive-content";
 import { seal } from "@/server/integrations/vault";
@@ -130,6 +131,15 @@ export const noticesOf = async (w: World, kind: PartnerNotice["kind"]) => (await
 export const auditsOf = async (w: World) => (await list<DomainEvent>(COLLECTIONS.events, { where: [["entityId", "==", w.id]] })).filter((e) => e.type === "partner.chat_changed");
 /** Um id do WhatsApp que não se repete entre rodadas. */
 export const wamid = (name: string) => `wamid.${RUN}.${name}`;
+
+/**
+ * Terça, 15/12/2026, às 17h de São Paulo. "Para depois" é às 8h do próximo dia útil: numa sexta ou véspera de feriado, as 24
+ * horas de quem acabou de escrever já teriam passado, e o envio seria recusado, como deve. Volte com `vi.useRealTimers()`.
+ */
+export const onTuesday = () => void vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-15T20:00:00.000Z") });
+
+/** O mês corrente, em São Paulo: em horário universal, a noite do último dia já seria o mês seguinte. */
+export const thisMonth = () => dateKey(new Date()).slice(0, 7);
 
 let made = 0;
 /** Conversa pronta, com o cliente tendo escrito há 10 minutos. */

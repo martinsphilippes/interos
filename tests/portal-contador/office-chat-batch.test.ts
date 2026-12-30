@@ -388,6 +388,8 @@ describe("fila", () => {
     expect(attemptOutcome(1, { ok: false, code: 130429 })).toEqual({ to: "espera", waitMs: 30_000 });
     expect(attemptOutcome(3, { ok: false, code: 130429 })).toEqual({ to: "espera", waitMs: 120_000 });
     expect(attemptOutcome(MAX_TRIES, { ok: false, code: 130429 })).toEqual({ to: "falhou" });
+    // Modelo aprovado há pouco, que a Meta ainda não acha.
+    expect(attemptOutcome(1, { ok: false, code: 132001 })).toEqual({ to: "espera", waitMs: 30_000 });
     for (const code of [131042, 131031, 190, 132015, 131048, 131064, 131037]) expect(attemptOutcome(1, { ok: false, code })).toEqual({ to: "para" });
     for (const code of [131026, 131050, undefined]) expect(attemptOutcome(1, { ok: false, code })).toEqual({ to: "falhou" });
   });
