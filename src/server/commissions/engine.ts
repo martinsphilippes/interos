@@ -43,6 +43,7 @@ import {
   type Commission,
   type CommissionHistoryEntry,
   type CommissionRule,
+  type CommissionRuleVersion,
   type CommissionStatus,
   type Contract,
   type Lead,
@@ -50,7 +51,7 @@ import {
   type Product,
   type UserRef,
 } from "@/domain/types";
-import { capAmounts, evaluateSlot, planSlots, resolveRules, round2, type SlotEvaluation } from "./rules";
+import { capAmounts, evaluateSlot, planSlots, resolveRules, round2, rulesAsOf, type SlotEvaluation } from "./rules";
 import { assignCommissionCode, commissionIdFor, deleteField, historyEntry, SYSTEM_ACTOR, transitionCommission } from "./store";
 import { ensurePayableForCommission, getCommissionPaymentSettings } from "./payables";
 
@@ -81,10 +82,12 @@ export interface ReconcileResult {
   payables: number;
   /** Tipos de receita pulados porque o motor v1 já liberou/pagou comissão para o item. */
   skippedLegacy: number;
+  /** Parcelas puladas porque já têm comissão adquirida de outra regra exclusiva (sem comissão em dobro). */
+  skippedDuplicate: number;
   commissionIds: string[];
 }
 
-const emptyResult = (): ReconcileResult => ({ contracts: 0, created: 0, updated: 0, released: 0, inGrace: 0, awaiting: 0, cancelled: 0, payables: 0, skippedLegacy: 0, commissionIds: [] });
+const emptyResult = (): ReconcileResult => ({ contracts: 0, created: 0, updated: 0, released: 0, inGrace: 0, awaiting: 0, cancelled: 0, payables: 0, skippedLegacy: 0, skippedDuplicate: 0, commissionIds: [] });
 
 interface Desired {
   id: string;
@@ -113,8 +116,9 @@ export async function reconcileCommissions(options: ReconcileOptions = {}): Prom
   const contracts = all.filter(isCommissionable).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   if (contracts.length === 0) return result;
   const ids = contracts.map((c) => c.id);
-  const [rules, products, billings, commissions, opps, settings] = await Promise.all([
+  const [rules, versions, products, billings, commissions, opps, settings] = await Promise.all([
     list<CommissionRule>(COLLECTIONS.commissionRules),
+    list<CommissionRuleVersion>(COLLECTIONS.commissionRuleVersions),
     list<Product>(COLLECTIONS.products),
     list<Billing>(COLLECTIONS.billing, { where: [["contractId", "in", ids]] }),
     list<Commission>(COLLECTIONS.commissions, { where: [["contractId", "in", ids]] }),
@@ -139,6 +143,7 @@ export async function reconcileCommissions(options: ReconcileOptions = {}): Prom
       const officeId = officeIdOf(contract);
       await reconcileContract(contract, {
         rules,
+        versions,
         products: productById,
         billings: billings.filter((b) => b.contractId === contract.id),
         commissions: commissions.filter((c) => c.contractId === contract.id),
@@ -163,6 +168,8 @@ export async function reconcileCommissions(options: ReconcileOptions = {}): Prom
 
 interface ContractContext {
   rules: CommissionRule[];
+  /** Versões das regras (commission_rule_versions): a regra aplicada é a vigente na data da venda. */
+  versions: CommissionRuleVersion[];
   products: Map<string, Product>;
   billings: Billing[];
   commissions: Commission[];
@@ -184,6 +191,15 @@ const PENDING = COMMISSION_PENDING_STATUSES;
 const CANCELLABLE_ON_CONTRACT: readonly CommissionStatus[] = [...PENDING, "bloqueada"];
 /** Já adquiridas: consomem o teto por contrato antes das pendentes. */
 const EARNED_FOR_CAP: readonly CommissionStatus[] = ["liberada", "titulo_gerado", "paga", "bloqueada"];
+/**
+ * Motivos que o próprio motor usa ao cancelar uma pendente que deixou de valer. Se a parcela volta a valer (troca de regra
+ * desfeita, teto aumentado, item ou indicação de volta), a mesma comissão é retomada; a cancelada por uma pessoa, não.
+ */
+const REPLACED_REASON = "Regra de comissão ou itens do contrato alterados: parcela substituída";
+const CAPPED_REASON = "Teto da regra de comissão atingido neste contrato";
+const REFERRAL_REASON = "Indicação de escritório parceiro removida ou alterada";
+const AUTO_CANCEL_REASONS: readonly string[] = [REPLACED_REASON, CAPPED_REASON, REFERRAL_REASON];
+const canResume = (c: Pick<Commission, "status" | "cancelReason">) => c.status === "cancelada" && AUTO_CANCEL_REASONS.includes(c.cancelReason ?? "");
 const minIso = (a: string, b: string) => (a < b ? a : b);
 
 /**
@@ -231,7 +247,7 @@ function applyCaps(desired: Map<string, Desired>, existing: Map<string, Commissi
     );
     const pending = group.filter((d) => {
       const current = existing.get(d.id);
-      return !current || PENDING.includes(current.status);
+      return !current || PENDING.includes(current.status) || canResume(current);
     });
     pending.sort(slotOrder);
     const amounts = capAmounts(cap, earned, pending.map((d) => d.evaluation.amount));
@@ -249,6 +265,43 @@ function applyCaps(desired: Map<string, Desired>, existing: Map<string, Commissi
     });
   }
   return zeroed;
+}
+
+/** Parcela sem a regra: contrato|tipo|produto|parcela, separada por quem recebe (vendedor ou escritório parceiro). */
+const slotKey = (sourceKey: string, officeId?: string) => `${sourceKey.split("|").slice(0, 4).join("|")}@${officeId ?? ""}`;
+/** O mesmo, sem a parcela: a adesão inteira do item. */
+const wholeSetupKey = (sourceKey: string, officeId?: string) => `${sourceKey.split("|").slice(0, 3).join("|")}@${officeId ?? ""}`;
+
+interface HeldSlots {
+  /** Parcela → comissão adquirida de regra exclusiva. */
+  slots: Map<string, string>;
+  /** Adesão comissionada inteira de uma vez (base contratada) → comissão; vale para a mesma regra e para as exclusivas. */
+  wholeSetup: Map<string, { id: string; ruleId?: string; exclusive: boolean }[]>;
+}
+
+/**
+ * O que já foi adquirido e não pode ser comissionado de novo quando a regra é trocada, alterada ou reaplicada: a
+ * adquirida prevalece, e só as regras cumulativas continuam somando.
+ */
+function heldSlots(commissions: Iterable<Commission>): HeldSlots {
+  const held: HeldSlots = { slots: new Map(), wholeSetup: new Map() };
+  for (const c of commissions) {
+    if (!c.sourceKey || !EARNED_FOR_CAP.includes(c.status)) continue;
+    const exclusive = c.ruleSnapshot?.overridesDefault !== false;
+    if (exclusive) held.slots.set(slotKey(c.sourceKey, c.officeId), c.id);
+    if (c.revenueType === "setup" && c.ruleSnapshot?.baseSource === "contratado") {
+      const key = wholeSetupKey(c.sourceKey, c.officeId);
+      held.wholeSetup.set(key, [...(held.wholeSetup.get(key) ?? []), { id: c.id, ruleId: c.ruleSnapshot.id, exclusive }]);
+    }
+  }
+  return held;
+}
+
+function isHeld(held: HeldSlots, next: { id: string; sourceKey: string; ruleId: string; exclusive: boolean; officeId?: string }): boolean {
+  const bySlot = held.slots.get(slotKey(next.sourceKey, next.officeId));
+  if (next.exclusive && bySlot && bySlot !== next.id) return true;
+  const whole = held.wholeSetup.get(wholeSetupKey(next.sourceKey, next.officeId)) ?? [];
+  return whole.some((w) => w.id !== next.id && (w.ruleId === next.ruleId || (next.exclusive && w.exclusive)));
 }
 
 async function reconcileContract(contract: Contract, ctx: ContractContext): Promise<void> {
@@ -281,8 +334,12 @@ async function reconcileContract(contract: Contract, ctx: ContractContext): Prom
   const totals = effectiveTotals(items);
   const legacy = Array.from(existing.values()).filter((c) => !c.sourceKey);
   const legacyEarned = new Set(legacy.filter((c) => c.status === "liberada" || c.status === "titulo_gerado" || c.status === "paga").map((c) => `${c.productId}|${c.revenueType}`));
+  // Sem comissão em dobro: a parcela que já tem comissão adquirida de uma regra exclusiva não ganha outra (heldSlots).
+  const held = heldSlots(existing.values());
   const desired = new Map<string, Desired>();
   const seenProducts = new Map<string, number>();
+  // Não retroatividade: regras como estavam na data da venda (salvo reaplicação autorizada).
+  const rulesForSale = rulesAsOf(ctx.rules, ctx.versions, saleDate);
   for (const item of items) {
     const occurrence = (seenProducts.get(item.productId) ?? 0) + 1;
     seenProducts.set(item.productId, occurrence);
@@ -298,14 +355,18 @@ async function reconcileContract(contract: Contract, ctx: ContractContext): Prom
       if (partnerOfficeId) beneficiaries.push({ kind: "escritorio", userId: "", officeId: partnerOfficeId });
       for (const who of beneficiaries) {
         const applicable = resolveRules(
-          ctx.rules,
-          { contractId: contract.id, beneficiary: who.kind, officeId: who.officeId, sellerId, productId: item.productId, productCategory: product?.category, revenueType, saleDate: dateKey(saleDate) },
+          rulesForSale,
+          { contractId: contract.id, beneficiary: who.kind, officeId: who.officeId, sellerId, productId: item.productId, productCategory: product?.category, planId: item.planId, revenueType, saleDate: dateKey(saleDate) },
           product,
         );
         for (const rule of applicable) {
           for (const spec of planSlots(rule, item, contract, totals, ctx.billings)) {
             const sourceKey = [contract.id, revenueType, productKey, spec.slot, rule.id, ...(who.officeId ? [`esc:${who.officeId}`] : [])].join("|");
             const id = commissionIdFor(sourceKey);
+            if (isHeld(held, { id, sourceKey, ruleId: rule.id, exclusive: rule.overridesDefault, officeId: who.officeId })) {
+              result.skippedDuplicate++;
+              continue;
+            }
             const evaluation = evaluateSlot({ rule, spec, item, contract, billings: ctx.billings, saleDate, now, licenseAppliedAt: ctx.licenseAppliedAt });
             desired.set(id, {
               id,
@@ -321,6 +382,7 @@ async function reconcileContract(contract: Contract, ctx: ContractContext): Prom
                 opportunityId: contract.opportunityId,
                 productId: item.productId,
                 productName: item.productName,
+                ...(item.planId ? { planId: item.planId, planName: item.planName } : {}),
                 revenueType,
                 baseAmount: evaluation.base,
                 amount: evaluation.amount,
@@ -352,7 +414,7 @@ async function reconcileContract(contract: Contract, ctx: ContractContext): Prom
   const cappedOut = Array.from(zeroed)
     .map((id) => existing.get(id))
     .filter((c): c is Commission => Boolean(c && PENDING.includes(c.status)));
-  refresh(await cancelMany(cappedOut, "Teto da regra de comissão atingido neste contrato", contract, ctx));
+  refresh(await cancelMany(cappedOut, CAPPED_REASON, contract, ctx));
 
   // Previstas do motor v1 (sem chave) e pendentes que deixaram de existir (regra/itens alterados) → canceladas.
   const legacyPending = legacy.filter((c) => c.status === "prevista");
@@ -360,10 +422,10 @@ async function reconcileContract(contract: Contract, ctx: ContractContext): Prom
   // Sem vendedor (não acontece em venda), as do vendedor ficam como estão; as do escritório sempre se ajustam à indicação.
   const obsolete = Array.from(existing.values()).filter((c) => c.sourceKey && PENDING.includes(c.status) && !desired.has(c.id) && (c.officeId ? true : Boolean(sellerId)));
   const referralGone = obsolete.filter((c) => c.officeId && c.officeId !== partnerOfficeId);
-  await cancelMany(referralGone, "Indicação de escritório parceiro removida ou alterada", contract, ctx);
+  await cancelMany(referralGone, REFERRAL_REASON, contract, ctx);
   await cancelMany(
     obsolete.filter((c) => !referralGone.includes(c)),
-    "Regra de comissão ou itens do contrato alterados: parcela substituída",
+    REPLACED_REASON,
     contract,
     ctx,
   );
@@ -395,7 +457,8 @@ async function reconcileContract(contract: Contract, ctx: ContractContext): Prom
       if (ev.status === "liberada") await onReleased(full, contract, ctx);
       continue;
     }
-    if (!PENDING.includes(current.status)) continue;
+    const resumed = canResume(current);
+    if (!PENDING.includes(current.status) && !resumed) continue;
     const next = { ...current, ...d.doc, status: ev.status } as Commission;
     if (signature(current) === signature(next)) continue;
     const statusChanged = current.status !== ev.status;
@@ -417,8 +480,9 @@ async function reconcileContract(contract: Contract, ctx: ContractContext): Prom
         ruleSnapshot: d.doc.ruleSnapshot,
         ruleId: d.doc.ruleId ?? deleteField(),
         saleNumber,
+        ...(resumed ? { cancelledAt: deleteField(), cancelReason: deleteField() } : {}),
       },
-      statusChanged ? historyEntry(actor, ev.status, current.status, transitionNote(ev), at) : undefined,
+      statusChanged ? historyEntry(actor, ev.status, current.status, resumed ? `Retomada: a parcela voltou a valer. ${transitionNote(ev)}` : transitionNote(ev), at) : undefined,
     );
     if (!changed) continue;
     result.updated++;

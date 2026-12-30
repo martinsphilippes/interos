@@ -286,8 +286,10 @@ describe("repositório real", () => {
   // conversa, recado, guardar no DriveInter, tarefa, reservar, excluir, mensagem apagada, envio em lote, modelos, números,
   // ajustes e respostas prontas) e 15 handlers de API (lista, conversa, mensagem, anexos, arquivos, envios e números) no
   // portal; + 2 isentos: os avisos da Meta (/api/webhooks/connectinter) e a rotina de 5 em 5 minutos (/api/cron/conversas).
-  it("inventário: 159 páginas (16 isentas; 31 do Portal do Contador; 14 do app do cliente), 547 funções 'use server' (8 isentas; 97 do portal; 14 do app), 83 handlers de API (28 isentos) e 8 rotas do app", () => {
-    expect(report.totals).toMatchObject({ pages: 159, pagesExempt: 16, serverFunctions: 547, serverFunctionsExempt: 8, apiHandlers: 83, apiExempt: 28, portalPages: 31, portalServerFunctions: 97, portalApiHandlers: 29, clientPages: 14, clientServerFunctions: 14, clientHandlers: 8 });
+  // Comissões v3: + página /financeiro/remuneracao-variavel e 4 actions (simular comissão, salvar e ativar plano, fechar
+  // a remuneração variável).
+  it("inventário: 160 páginas (16 isentas; 31 do Portal do Contador; 14 do app do cliente), 551 funções 'use server' (8 isentas; 97 do portal; 14 do app), 83 handlers de API (28 isentos) e 8 rotas do app", () => {
+    expect(report.totals).toMatchObject({ pages: 160, pagesExempt: 16, serverFunctions: 551, serverFunctionsExempt: 8, apiHandlers: 83, apiExempt: 28, portalPages: 31, portalServerFunctions: 97, portalApiHandlers: 29, clientPages: 14, clientServerFunctions: 14, clientHandlers: 8 });
   });
 
   it("categorias estruturais zeradas: toda página/função/rota tem dono, toda chave existe, todo guard aponta para função, nenhum público trocado", () => {
