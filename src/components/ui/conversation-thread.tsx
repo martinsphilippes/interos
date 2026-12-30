@@ -131,6 +131,21 @@ function Attachments({ urls }: { urls?: string[] }) {
   );
 }
 
+const URL_PATTERN = /(https?:\/\/[^\s<>"«»]*[^\s<>"«».,;:!?)\]*])/;
+
+/** Texto enviado pela equipe, com os links clicáveis. No que o cliente escreve o link fica como texto. */
+function LinkedText({ text }: { text: string }) {
+  return text.split(URL_PATTERN).map((part, i) =>
+    i % 2 ? (
+      <a key={i} href={part} target="_blank" rel="noopener noreferrer" className="break-all text-info-fg underline underline-offset-2 hover:no-underline">
+        {part}
+      </a>
+    ) : (
+      part
+    ),
+  );
+}
+
 const MEDIA_NAME: Record<ThreadItemMedia["kind"], string> = { image: "Imagem", audio: "Áudio", video: "Vídeo", document: "Documento", sticker: "Figurinha" };
 
 function Media({ media }: { media: ThreadItemMedia }) {
@@ -272,7 +287,7 @@ function Item({ item, noRecordingText, onReply }: { item: ThreadItem; noRecordin
           </blockquote>
         ) : null}
         {item.media ? <Media media={item.media} /> : null}
-        {item.body || !item.media ? <p className="mt-1 whitespace-pre-line break-words text-sm text-foreground">{item.body || <span className="italic text-muted">Sem texto</span>}</p> : null}
+        {item.body || !item.media ? <p className="mt-1 whitespace-pre-line break-words text-sm text-foreground">{item.body ? outgoing ? <LinkedText text={item.body} /> : item.body : <span className="italic text-muted">Sem texto</span>}</p> : null}
         <Attachments urls={item.attachments} />
         <p className="mt-1 flex flex-wrap items-center justify-end gap-x-2 gap-y-1 text-[11px] text-muted">
           {onReply && item.quotable ? (

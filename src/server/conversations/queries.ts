@@ -37,6 +37,9 @@ import {
 import type { SlaState } from "@/domain/constants";
 import { displayPhone, mobileDigits, toInternationalDigits } from "@/domain/phone";
 import { callNumbers, callThreadText, type CallNumber } from "@/domain/conversation-call";
+import { hidePortalLinks } from "@/domain/portal";
+import { splitAttachedLine } from "@/domain/sent-attachment";
+import { unseal } from "@/server/integrations/vault";
 import { CLOSE_REASON_LABELS, CONVERSATION_STATUS_LABELS, isOpenConversation, whatsappWindow, type WindowState } from "@/domain/conversations";
 import { listQueues, queuesOf } from "./queues";
 import { conversationMediaUrl, mediaLabel } from "@/domain/whatsapp-media";
@@ -360,6 +363,26 @@ function threadMedia(conversationId: string, m: Communication): ThreadMedia {
   return { kind: media.kind, status: media.status, name: media.name, size: media.size, mimeType: media.mimeType, url: ready ? conversationMediaUrl(conversationId, m.id) : undefined, error: media.error };
 }
 
+/**
+ * O que a mensagem levou, como a tela mostra: o texto que o cliente recebeu (com o link do portal, para quem pode
+ * vê-lo) e o arquivo. O boleto enviado antes de o INTEROS guardar o PDF é gerado de novo ao abrir (media-access.ts).
+ */
+function messageContent(conversationId: string, m: Communication, showLinks: boolean): { body: string; media?: ThreadMedia } {
+  const sent = m.sealedBody && showLinks ? unseal(m.sealedBody) : null;
+  // Arquivo sem legenda: a própria foto ou o nome do documento já dizem o que é.
+  if (m.media && m.body === mediaLabel(m.media)) return { body: "", media: threadMedia(conversationId, m) };
+  const recorded = m.body ?? "";
+  const { text, attached } = m.direction === "saida" ? splitAttachedLine(recorded) : { text: recorded, attached: undefined };
+  const media = m.media ? threadMedia(conversationId, m) : attached && isSentBoleto(m) ? ({ kind: "document", status: "pronta", name: attached, url: conversationMediaUrl(conversationId, m.id) } as const) : undefined;
+  const body = media ? text : recorded;
+  return { body: sent ?? (m.sealedBody ? hidePortalLinks(body) : body), media };
+}
+
+/** Mensagem que levou o boleto em PDF pela Meta e chegou a sair. */
+export function isSentBoleto(m: Communication): boolean {
+  return m.channel === "whatsapp" && m.direction === "saida" && m.provider === "meta" && m.entityType === "billing" && Boolean(splitAttachedLine(m.body ?? "").attached) && ["enviada", "entregue", "lida"].includes(m.status);
+}
+
 /** Texto da citação. A mensagem citada pode ser de um atendimento anterior: aí só se sabe que houve citação. */
 function quoteOf(m: Communication | undefined, authors: Map<string, User>, ctx: { viewerId: string; customerName: string }): ThreadQuote {
   if (!m) return { text: "Mensagem de um atendimento anterior" };
@@ -368,7 +391,7 @@ function quoteOf(m: Communication | undefined, authors: Map<string, User>, ctx: 
 }
 
 /** Linha do tempo da conversa: mensagens (WhatsApp/e-mail), notas internas e o encerramento. */
-export function buildThread(conversation: Conversation, messages: Communication[], authors: Map<string, User>, ctx: { viewerId: string; customerName: string; customerRole?: string }): ThreadEntry[] {
+export function buildThread(conversation: Conversation, messages: Communication[], authors: Map<string, User>, ctx: { viewerId: string; customerName: string; customerRole?: string; /** Mostra o link do portal que foi na mensagem. */ showLinks?: boolean }): ThreadEntry[] {
   const thread: ThreadEntry[] = [];
   const byExternalId = new Map(messages.filter((m) => m.externalId).map((m) => [m.externalId!, m]));
   for (const m of messages.sort((a, b) => (a.createdAt < b.createdAt ? -1 : 1))) {
@@ -411,9 +434,7 @@ export function buildThread(conversation: Conversation, messages: Communication[
       direction: m.direction,
       authorName: m.direction === "entrada" ? ctx.customerName : author === ctx.viewerId ? "Você" : authorName,
       authorRole: m.direction === "entrada" ? ctx.customerRole : undefined,
-      // Arquivo sem legenda: a própria foto ou o nome do documento já dizem o que é.
-      body: m.media && m.body === mediaLabel(m.media) ? "" : (m.body ?? ""),
-      media: m.media ? threadMedia(conversation.id, m) : undefined,
+      ...messageContent(conversation.id, m, Boolean(ctx.showLinks)),
       quote: m.replyToExternalId ? quoteOf(byExternalId.get(m.replyToExternalId), authors, ctx) : undefined,
       quotable: m.channel === "whatsapp" && Boolean(m.externalId) && m.status !== "falha",
       channel: m.channel,
@@ -455,11 +476,24 @@ const BILLING_CONTEXT_MS = 7 * 86_400_000;
  */
 async function billingMessagesTo(conversation: Conversation): Promise<Communication[]> {
   if (conversation.channel !== "whatsapp") return [];
-  const full = mobileDigits(conversation.address) || toInternationalDigits(conversation.address);
-  const addresses = new Set([full, full.length === 13 ? full.slice(0, 4) + full.slice(5) : full, displayPhone(full)]);
-  const since = new Date(new Date(conversation.openedAt).getTime() - BILLING_CONTEXT_MS).toISOString();
+  const { addresses, since } = billingReach(conversation);
   const snaps = await Promise.all([...addresses].map((address) => orgQuery(COLLECTIONS.communications, [["address", "==", address], ["entityType", "==", "billing"], ["provider", "==", "meta"]]).where("createdAt", ">=", since).get()));
-  return snaps.flatMap((s) => s.docs.map((d) => ({ ...d.data(), id: d.id }) as unknown as Communication)).filter((m) => !m.conversationId && (!conversation.closedAt || m.createdAt <= conversation.closedAt));
+  return snaps.flatMap((s) => s.docs.map((d) => ({ ...d.data(), id: d.id }) as unknown as Communication)).filter((m) => isBillingMessageOf(conversation, m));
+}
+
+function billingReach(conversation: Conversation): { addresses: Set<string>; since: string } {
+  const full = mobileDigits(conversation.address) || toInternationalDigits(conversation.address);
+  return {
+    addresses: new Set([full, full.length === 13 ? full.slice(0, 4) + full.slice(5) : full, displayPhone(full)]),
+    since: new Date(new Date(conversation.openedAt).getTime() - BILLING_CONTEXT_MS).toISOString(),
+  };
+}
+
+/** Esta cobrança aparece nesta conversa? A mesma regra decide quem abre o arquivo dela. */
+export function isBillingMessageOf(conversation: Conversation, m: Communication): boolean {
+  if (conversation.channel !== "whatsapp" || m.conversationId || m.entityType !== "billing" || m.provider !== "meta" || !m.address) return false;
+  const { addresses, since } = billingReach(conversation);
+  return addresses.has(m.address) && m.createdAt >= since && (!conversation.closedAt || m.createdAt <= conversation.closedAt);
 }
 
 export async function getConversationDetail(user: CurrentUser, id: string): Promise<ConversationDetail | null> {
@@ -483,7 +517,7 @@ export async function getConversationDetail(user: CurrentUser, id: string): Prom
   const authors = await getManyByIds<User>(COLLECTIONS.users, [...authorIds, ...previous.map((p) => p.assigneeId ?? "")]);
   const customerName = row.name;
 
-  const thread = buildThread(conversation, messages, authors, { viewerId: user.id, customerName, customerRole: row.subtitle });
+  const thread = buildThread(conversation, messages, authors, { viewerId: user.id, customerName, customerRole: row.subtitle, showLinks: can(user, "comunicacao.central.link-cliente.ver") });
 
   const client = conversation.clientId ? names.clients.get(conversation.clientId) : undefined;
   const contact = conversation.contactId ? names.contacts.get(conversation.contactId) : undefined;

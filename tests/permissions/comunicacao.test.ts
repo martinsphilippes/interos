@@ -34,6 +34,12 @@ describe("Comunicação — acesso ao módulo e à Central", () => {
     }
   });
 
+  it("link do portal enviado ao cliente: gestão e Financeiro (papel ou departamento)", () => {
+    for (const { u, current } of USERS) {
+      expect(can(current, "comunicacao.central.link-cliente.ver"), `${u.id} (${u.role})`).toBe(ATENDEM.includes(u.role) && (MANAGERS.includes(u.role) || u.role === "financeiro" || u.departmentId === "financeiro"));
+    }
+  });
+
   it("escopo: operador vê o que é seu (e a fila); gestão vê a empresa", () => {
     for (const { u } of USERS) {
       const kind = defaultScopeKind({ id: u.id, role: u.role, departmentId: u.departmentId }, "comunicacao.central");

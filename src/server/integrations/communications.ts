@@ -13,6 +13,9 @@ import { create, createIfAbsent, getById, list, nowIso, update } from "@/server/
 import { COLLECTIONS, type Client, type Communication, type UserRef } from "@/domain/types";
 import { mailtoHref, whatsappHref } from "@/components/clients/contact-links";
 import { whatsappErrorText } from "@/domain/whatsapp-errors";
+import { attachedLine } from "@/domain/sent-attachment";
+import { hasPortalMask } from "@/domain/portal";
+import { seal } from "./vault";
 import { sendEmail, type EmailAttachment } from "./providers";
 import { sendWhatsappMedia, sendWhatsappTemplate, sendWhatsappText, type OutboundWhatsappMedia, type OutboundWhatsappTemplate } from "./whatsapp-cloud";
 import { isWhatsappConnected } from "./whatsapp-credentials";
@@ -70,7 +73,8 @@ export interface SendOrRecordInput {
   text: string;
   /**
    * Texto GRAVADO na comunicação quando difere do enviado (ex.: o link do portal do cliente, que contém o token, sai
-   * mascarado do registro). Padrão: o próprio `text`.
+   * mascarado do registro). Padrão: o próprio `text`. Com o link mascarado, o texto enviado fica também cifrado
+   * (`sealedBody`), para o chat da Central mostrar o link a quem pode.
    */
   recordText?: string;
   clientId?: string;
@@ -99,7 +103,7 @@ export interface SendOrRecordInput {
   /**
    * WhatsApp conectado: envia este modelo aprovado em vez de texto livre (fora da janela de 24 h é a única forma que a
    * Meta aceita). `text` deve ser o modelo já preenchido — é o que fica gravado e o que vai no wa.me sem conexão. Com
-   * documento no cabeçalho, o registro ganha a linha "Anexo: <arquivo>".
+   * documento no cabeçalho, o registro ganha a linha "Anexo: <arquivo>" e o arquivo enviado fica guardado.
    */
   whatsappTemplate?: OutboundWhatsappTemplate;
   /** WhatsApp conectado: arquivo a enviar (`text` é o que fica gravado: a legenda ou o rótulo do arquivo). */
@@ -173,7 +177,8 @@ export async function sendOrRecord(input: SendOrRecordInput): Promise<SendOrReco
     userId: input.actor.id,
     entityType: input.entity?.type,
     entityId: input.entity?.id,
-    body: attached.length > 0 ? `${recordBody}\n\nAnexo: ${attached.join(", ")}` : recordBody,
+    body: attached.length > 0 ? `${recordBody}${attachedLine(attached)}` : recordBody,
+    sealedBody: hasPortalMask(recordBody) && !hasPortalMask(input.text) ? sealText(input.text) : undefined,
     templateKey: input.templateKey,
     createdBy: input.actor.id,
     conversationId: input.conversationId,
@@ -215,7 +220,21 @@ export async function sendOrRecord(input: SendOrRecordInput): Promise<SendOrReco
   } else {
     communication = await recordCommunication({ ...base, ...data } as CommunicationInput);
   }
+  if (outcome.delivery === "enviada" && input.whatsappTemplate?.document) {
+    const media = await (await import("@/server/conversations/media")).storeSentDocument(communication.id, input.whatsappTemplate.document);
+    if (media) communication = { ...communication, media };
+  }
   return { communication, created: true, delivery: outcome.delivery, provider: outcome.provider, externalId: outcome.externalId, error: outcome.error, errorCode: outcome.errorCode, unanswered: outcome.unanswered, retryable: outcome.retryable, manualUrl, connected, optedOut };
+}
+
+/** Cofre sem chave não segura a mensagem: o registro fica só com o link mascarado. */
+function sealText(text: string): string | undefined {
+  try {
+    return seal(text);
+  } catch (error) {
+    console.error("[comunicacoes] link enviado não foi guardado", error);
+    return undefined;
+  }
 }
 
 const PROVIDER: Record<SendChannel, SendOrRecordResult["provider"]> = { whatsapp: "meta", email: "resend", instagram: "meta", messenger: "meta", telegram: "telegram", chat: "interos" };
