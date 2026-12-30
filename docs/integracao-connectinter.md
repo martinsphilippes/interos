@@ -142,6 +142,7 @@ aplicativo consegue autorizar.
 | Mandar um "oi" de outro celular | Aparece em Para responder em segundos, e também no celular do escritório |
 | Responder pelo portal | Chega ao cliente, e aparece no celular do escritório |
 | Responder pelo celular | Aparece na conversa do portal, com "Pelo celular" |
+| Mandar um "oi" com a saudação automática do celular ligada | A conversa continua em Para responder. Se sair de lá, desligue a saudação no celular |
 | Mandar foto, áudio e PDF, nos dois sentidos | Abrem dos dois lados |
 | Mandar os modelos, em Ajustes | Ficam aprovados em minutos, ou até um dia |
 | Mandar um envio com duas guias, a dois números da própria equipe | Chegam com o PDF, e o acompanhamento mostra entregue e lida |
@@ -221,5 +222,11 @@ aplicativo do ConnectInter pode ficar num portfólio próprio, também verificad
 - A coexistência com número do Brasil, e o tempo mínimo de uso do número antes de ligar.
 - Se o arquivo de exemplo do modelo de documento sobe com a chave da conta do escritório.
 - O código que a Meta devolve quando o limite do dia acaba no meio de um envio. O envio para e segue no dia seguinte em
-  qualquer dos conhecidos.
+  qualquer dos conhecidos. A Meta conta o limite pelo portfólio do escritório; o portal, pela conta do WhatsApp ligada aqui.
+  Quem também manda por outro sistema chega antes ao limite, e o resto do envio espera do mesmo jeito.
+- Se a saudação e a ausência automáticas do aplicativo do celular voltam para o portal como resposta escrita à mão. Se
+  voltarem, tiram a conversa de Para responder sem ninguém ter respondido: o escritório deve desligá-las no celular e usar as
+  dos Ajustes do portal.
+- Se o conteúdo que a Meta manda depois de um "mensagem indisponível" (código 131060) vem com o mesmo código de mensagem. Só
+  assim ele completa a que já apareceu; com outro, entra como mensagem nova.
 - Os preços em reais.

@@ -247,9 +247,10 @@ regra mudar; a data da conferência aparece na tela (`STARTERS_CHECKED_AT`).
 2. **Objetivo.** Todo arquivo em um lugar só, achado em segundos, e a lista de quem ainda não mandou nada no mês. Meta de
    adoção: guardar os 100 arquivos do dia sem criar pasta nem digitar nome.
 3. **Requisitos.**
-   - **Enviar**: até 100 arquivos por vez, arrastando, escolhendo ou colando um print. O sistema lê o nome e já propõe
-     cliente (CNPJ, CPF, nome ou código), pasta e mês; a pessoa confere, corrige vários de uma vez e envia. No fim, um
-     botão manda para cada cliente o que era dele.
+   - **Enviar**: até 1.000 arquivos por vez, arrastando, escolhendo ou colando um print. Com mais que isso, a tela diz a
+     partir de qual ficam para a próxima. O sistema lê o nome e já propõe cliente (CNPJ, CPF, nome ou código), pasta e mês,
+     com o que falta escolher primeiro; a pessoa confere, corrige vários de uma vez e envia. No fim, um botão manda para cada
+     cliente o que era dele, por link ou pelo WhatsApp do escritório ([ConnectInter](#89-connectinter-submódulo-conversas)).
    - **Achar**: busca por palavras do nome e do cliente, filtros de cliente, pasta e mês na URL; abrir no navegador ou
      baixar; vários de uma vez num .zip em pastas por cliente.
    - **Por cliente**: quem tem e quem não tem arquivo no mês, por pasta, com o botão Pedir, que abre o WhatsApp com a
@@ -301,8 +302,8 @@ regra mudar; a data da conferência aparece na tela (`STARTERS_CHECKED_AT`).
     permissão a cada pedido e o conteúdo (SHA-256) antes de publicar. O tipo do arquivo é definido pelo sistema, e nada
     do que é servido roda no navegador. O link é um segredo de 256 bits, sem cache nem indexação, e a resposta é a mesma
     para vencido, cancelado e inventado.
-16. **Melhorias futuras.** Envio em massa das guias (ConnectInter); antivírus; confirmar parte do CNPJ antes de abrir o link; concluir a tarefa ao anexar o comprovante;
-    ler o conteúdo do PDF quando o nome não disser nada; retenção por tipo de documento.
+16. **Melhorias futuras.** Antivírus; confirmar parte do CNPJ antes de abrir o link; concluir a tarefa ao anexar o
+    comprovante; ler o conteúdo do PDF quando o nome não disser nada; retenção por tipo de documento.
 
 ## 8.5 AppInter (submódulo `app-cliente`)
 
@@ -683,8 +684,9 @@ Fase 1 da decisão X3: o WhatsApp do escritório pela API oficial da Meta, com o
      outro. Dá para trazer os contatos e até seis meses de conversas. Número novo, sem celular, também serve. A tela mostra a
      situação do número, o que falta resolver na Meta (forma de pagamento, por exemplo) e quantas pessoas ele alcança por dia.
    - **Conversas** (`/portal-contador/conversas`): a lista e a conversa lado a lado; no celular, uma de cada vez. Abas Para
-     responder, Minhas, Sem dono e Todas, com busca por nome, telefone ou cliente e filtros de departamento e de número.
-     Cada linha diz quem é, de que cliente, quem cuida e há quanto tempo espera. O que chega aparece sem recarregar.
+     responder, Minhas, Sem dono e Todas, com busca por nome, telefone ou cliente e filtros de departamento e de número. Cada
+     linha diz quem é, de que cliente, quem cuida e há quanto tempo espera. O que chega aparece sem recarregar. Trocar de
+     tela não perde o que se escreveu nem para o que está saindo; o que falhar avisa onde a pessoa estiver.
    - **Responder**: texto, arquivo do computador ou do DriveInter, áudio gravado na hora, resposta pronta (com `/`), resposta
      a uma mensagem específica e recado interno, que o cliente não vê. Cada mensagem mostra se saiu, chegou e foi lida.
    - **Passadas 24 horas** da última mensagem do cliente, a Meta só aceita modelo aprovado, e nele o arquivo só pode ser PDF: a
@@ -692,10 +694,11 @@ Fase 1 da decisão X3: o WhatsApp do escritório pela API oficial da Meta, com o
    - **Organizar**: assumir, passar para uma pessoa ou um departamento, encerrar, ligar a clientes (o mesmo contato pode ter
      várias empresas), criar a tarefa no TaskInter e guardar no DriveInter o arquivo recebido.
    - **Envios** (`/portal-contador/conversas/envios`): soltar as guias, ou escolher as que já estão no DriveInter (as de uma
-     pasta e mês que ainda não foram mandadas, num clique). O sistema reconhece o cliente pelo nome do arquivo, acha o contato
-     e mostra, antes de mandar, quem recebe o quê, quem ficou de fora e por quê, e quanto custa. Depois acompanha: na fila,
-     enviado, entregue, lido, falhou, com o motivo e **Mandar de novo as que não foram**. O mesmo envio serve para um aviso, com
-     o mesmo texto, a todos os clientes ou aos de um regime ou etiqueta.
+     pasta e mês que ainda não foram mandadas, num clique). O sistema reconhece o cliente pelo nome do arquivo, acha o
+     contato e mostra, antes de mandar, quem recebe o quê, quem ficou de fora e por quê, quanto custa e quando sai: à noite,
+     no fim de semana e no feriado, a tela propõe as 8h do próximo dia útil, e dá para mandar na hora. Depois acompanha: na
+     fila, enviado, entregue, lido, sem confirmação ou falhou, com o motivo e **Mandar de novo as que não foram**. O mesmo
+     envio serve para um aviso, com o mesmo texto, a todos os clientes ou aos de um regime ou etiqueta.
    - **Modelos** (`/portal-contador/conversas/modelos`): os quatro de todo escritório (documento, pedido de documentos,
      retomar conversa e aviso) são criados num clique, na conta dele; dá para criar outros, com campos preenchidos pelo portal
      ou livres (cada livre pede um exemplo, porque a Meta analisa o texto com ele). A situação na Meta fica à mostra, e a recusa
@@ -715,17 +718,28 @@ Fase 1 da decisão X3: o WhatsApp do escritório pela API oficial da Meta, com o
    - "Para responder" é a conversa em que o cliente falou por último. Responder pelo celular também tira de lá. Mensagem nova
      reabre a encerrada, com quem cuidava dela.
    - A mensagem é guardada antes de ir. Sem resposta da Meta, ela fica "sem confirmação" e nunca é repetida sozinha: o aviso
-     que chega depois corrige. O mesmo clique não manda duas vezes.
-   - No envio em lote, quem escreveu nas últimas 24 horas recebe mensagem comum; os outros, o modelo de documento. Uma mensagem
-     por arquivo. O limite diário da Meta para o número segura o resto para o dia seguinte. Contato marcado **Não recebe em
-     lote** fica de fora.
+     que chega depois corrige. No envio em lote elas são contadas à parte, e só vão de novo se alguém pedir. O mesmo clique
+     não manda duas vezes: se a internet caiu na resposta, vale o primeiro, e a tela diz.
+   - No envio em lote, quem escreveu nas 24 horas antes da hora de sair recebe mensagem comum; os outros, o modelo de
+     documento. Uma mensagem por arquivo. O limite diário da Meta para a conta segura o resto para o dia seguinte. Contato
+     marcado **Não recebe em lote** e arquivo de pasta reservada ficam de fora.
+   - Na hora de sair, cada mensagem do lote é conferida de novo, e fica com o motivo a que não pode mais ir: arquivo
+     excluído, já mandado, que mudou de cliente ou foi para pasta reservada; cliente que saiu ou mudou de contato. O envio
+     inteiro para se o número caiu, se o modelo foi recusado, pausado ou mudou na Meta, se muitas falham seguidas ou se a
+     Meta passou a cobrar o modelo como divulgação; nesse caso, a tela mostra o preço novo e espera a decisão.
    - O arquivo mandado em lote fica no DriveInter, na pasta do cliente, com o registro de que foi pelo WhatsApp, para quem e
      quando.
-   - Cada cliente tem um contato que recebe os documentos: o do cadastro ou o último escolhido na revisão.
+   - Cada cliente tem um contato que recebe os documentos: o do cadastro ou o último escolhido na revisão. Se ele trocar de
+     número, o novo passa a receber.
    - O cliente apagou a mensagem: ela aparece como apagada. O original fica só para o responsável, e a abertura é registrada.
    - **Particular**: a conversa pessoal de quem usa o mesmo celular. O responsável marca, o que havia é apagado e nada mais
      dela é guardado. **Reservada**: só o responsável vê. As mensagens antigas, trazidas do celular, de quem não é cliente
      também são só dele, até liberar; quando a pessoa escreve de novo, a equipe vê a conversa dali em diante.
+   - Marcar como particular ou excluir a conversa apaga mensagens, arquivos recebidos e avisos do sino. Fica o registro de
+     que um arquivo foi mandado, no envio em lote e no DriveInter; no lote, a equipe não vê com quem foi se a conversa era
+     reservada ou particular. Com uma mensagem saindo, a tela pede para esperar.
+   - Conversa só conta como lida com o fim dela à vista e a janela em uso. O recado interno nunca vai ao cliente: trocar de
+     conversa ou de tela não muda o que o campo é.
    - Automáticas desligadas de início: o menu pergunta o departamento a quem começa uma conversa, no máximo uma vez a cada 24
      horas; o aviso de fora do horário diz o horário dos ajustes e sai uma vez por período fechado. Nenhuma sai se alguém da
      equipe respondeu há menos de uma hora.
@@ -735,15 +749,19 @@ Fase 1 da decisão X3: o WhatsApp do escritório pela API oficial da Meta, com o
 5. **Casos especiais.** Escritório que troca de celular, fica 14 dias sem abrir o aplicativo ou tira o acesso na Meta (o
    número aparece como caído, com o motivo e o botão para ligar de novo; o histórico fica); número que já está em outro
    escritório (recusado até ser desligado lá); autorização parada no meio, ou terminada em outro navegador (nada é guardado);
-   histórico recusado no celular (diz, e segue sem ele); aviso repetido ou fora de ordem (não duplica, e "lida" não volta
-   para "entregue"); contato que muda de número (a conversa vai junto); contato sem telefone (responde pelo código; fora das
-   24 horas pode não aceitar modelo, e a tela diz); mensagem editada (mostra a nova, com a marca); figurinha, localização,
-   contato e resposta de botão (aparecem); tipo que a Meta não repassa, como enquete (diz para olhar no celular); grupo (não
-   vem: a Meta não entrega); arquivo grande demais ou de tipo recusado (diz antes de mandar); áudio gravado no navegador
-   (convertido); cliente sem telefone, arquivo de cliente não reconhecido ou de pasta reservada (fora do lote, com o motivo);
-   modelo recusado ou pausado (o envio não começa, e diz por quê); cartão recusado na Meta (o lote para e avisa); fechar a
-   tela no meio do envio (continua sozinho); duas pessoas respondendo juntas (as duas mensagens saem, e cada uma vê a da
-   outra em segundos); saída de quem cuidava (volta para sem dono).
+   histórico recusado no celular (diz, e segue sem ele); aviso repetido ou fora de ordem (não duplica, "lida" não volta para
+   "entregue", e o que fala de mensagem que ainda não chegou espera por ela); mensagem que chegou com o número fora do ar
+   (entra em Para responder, e não no histórico); contato que muda de número (a conversa e os clientes vão junto, uma linha
+   nela avisa, o cadastro do cliente não muda, e nada mais sai para o número antigo); contato sem telefone (responde pelo
+   código; fora das 24 horas pode não aceitar modelo, e a tela diz); mensagem editada (mostra a nova, com a marca);
+   figurinha, localização, contato e resposta de botão (aparecem); tipo que a Meta não repassa, como enquete (diz para olhar
+   no celular); grupo (não vem: a Meta não entrega); arquivo grande demais ou de tipo recusado (diz antes de mandar); áudio
+   gravado no navegador (convertido); cliente sem telefone, arquivo de cliente não reconhecido ou de pasta reservada (fora do
+   lote, com o motivo); modelo recusado ou pausado (o envio não começa, e diz por quê); cartão recusado na Meta (o lote para
+   e avisa); fechar a tela no meio do envio (continua sozinho); recarregar a página com texto ou mensagem por mandar (volta
+   tudo, na mesma aba; arquivo do computador não dá para guardar, e o navegador pergunta antes); sessão vencida ou escritório
+   trocado em outra aba (a tela diz, e o texto fica); duas pessoas respondendo juntas (as duas mensagens saem, e cada uma vê
+   a da outra em segundos); saída de quem cuidava (volta para sem dono).
 6. **Fluxo.** Conectar → criar os modelos → atender pela aba Para responder → guardar o documento, criar a tarefa → encerrar.
    No fechamento: soltar as guias → conferir → Mandar → ver quem leu → mandar de novo as que não foram.
 7. **Papéis.** O responsável faz tudo: só ele conecta e desliga número, muda os ajustes, marca particular ou reservada, vê a
@@ -761,18 +779,21 @@ Fase 1 da decisão X3: o WhatsApp do escritório pela API oficial da Meta, com o
    [integracao-connectinter.md](../integracao-connectinter.md).
 10. **Automações.** Cliente, dono e departamento preenchidos na chegada; menu e aviso de fora do horário; arquivo recebido
     baixado na hora; a cada cinco minutos (`/api/cron/conversas`), o que ficou para trás: avisos, arquivos, fila de envio,
-    situação dos números e dos modelos, e o aviso no sino de conversa esperando há mais tempo do que o combinado.
+    situação dos números e dos modelos, e o aviso no sino de conversa esperando há mais tempo do que o combinado. O aviso da
+    Meta que falha dez vezes, em cerca de quatro horas, fica guardado por sete dias só para consulta técnica.
 11. **Relatórios.** O de cada envio, com quem recebeu, quem leu e quem falhou, e a planilha dele.
 12. **Dashboards.** Cartão na Visão geral: quantas para responder, a mais antiga e as sem dono.
 13. **Indicadores.** Para responder agora, tempo até a primeira resposta no mês, mensagens recebidas e mandadas, entregues e
     lidas em cada envio, custo estimado do mês.
 14. **Auditoria.** Cada conversa guarda quem assumiu, passou, encerrou, ligou cliente ou mudou a reserva. A Intercert vê
     `partner.chat_changed` (número ligado ou desligado, envio em lote, conversa excluída), com autor e quantidade.
-15. **Segurança.** O escritório vem sempre da sessão, e conversa de outro escritório responde "não encontrada". O aviso da Meta
-    só entra com a assinatura dela, e vale para o número a que se refere, nunca para o que o texto diz. A chave de cada conta e
-    o PIN ficam cifrados e não saem do servidor. O arquivo recebido sai como anexo ou, se for imagem, áudio, vídeo ou PDF, numa
-    página que não executa nada. O escritório avisa o cliente de que a equipe lê as mensagens. [CONFERIR] cláusula de
-    suboperador (Meta) no contrato do parceiro.
+15. **Segurança.** O escritório vem sempre da sessão, e conversa de outro escritório responde "não encontrada". O aviso da
+    Meta só entra com a assinatura dela, e vale para o número a que se refere, nunca para o que o texto diz. A chave de cada
+    conta fica cifrada e não sai do servidor. O código de seis números que o portal cria para registrar um número também; ele
+    só aparece ao responsável, ao desligar o número, porque sem ele não dá para ligá-lo em outro lugar. O que se escreve e
+    não foi mandado fica só na aba do navegador, por pessoa e escritório, e some ao sair. O arquivo recebido sai como anexo
+    ou, se for imagem, áudio, vídeo ou PDF, numa página que não executa nada. O escritório avisa o cliente de que a equipe lê
+    as mensagens. [CONFERIR] cláusula de suboperador (Meta) no contrato do parceiro.
 16. **Melhorias futuras.** Mandar as guias ao concluir a tarefa do TaskInter; índice próprio para as mensagens de uma
     conversa, se algum escritório passar de 100 mil (com 150 mil no banco, abrir uma de 25 mil levou 0,15 s, em 29/12/2026);
     régua de cobrança do Financeiro; aviso do AppInter e resumo dos relatórios por aqui; resumo da conversa e sugestão de
