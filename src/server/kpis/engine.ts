@@ -13,7 +13,7 @@ import { COLLECTIONS, type DomainEvent, type Goal, type Kpi, type KpiSnapshot, t
 import { DEPARTMENT_KEYS, type DepartmentKey } from "@/domain/constants";
 import { formatCompetence } from "@/lib/format";
 import { getFormula, invalidateDataBundle, loadDataBundle, type DataBundle, type KpiFormula, type KpiFormulaMeta, type KpiSource } from "./formulas";
-import { currentMonthKey, isCurrentPeriod, listRecentMonths, monthPeriod, periodMonths, previousPeriod, type Period } from "./period";
+import { comparisonPeriod, currentMonthKey, isCurrentPeriod, listRecentMonths, monthPeriod, periodMonths, previousPeriod, type Period } from "./period";
 import { formatKpiValue, kpiHref, type KpiScope, type KpiStatus } from "./schemas";
 
 // ---------------------------------------------------------------------------
@@ -320,7 +320,9 @@ function trendFor(def: KpiDefinition, value: number | null, previous: Period, pr
 async function computeWith(input: EngineInput, keys: string[], period: Period, scope: KpiScope, scopeId: string | undefined, options: ComputeOptions): Promise<KpiResult[]> {
   const withTrend = options.withTrend ?? true;
   const withSources = options.withSources ?? true;
-  const previous = previousPeriod(period);
+  // Comparável: com o período em andamento, o mesmo trecho do anterior (1 a 15/dez contra 1 a 15/nov); o snapshot do
+  // mês anterior só vale quando a comparação é contra o mês inteiro.
+  const previous = comparisonPeriod(period);
   const [bundle, prevBundle, prevSnaps] = await Promise.all([
     loadDataBundle(period),
     withTrend ? loadDataBundle(previous) : Promise.resolve(null),

@@ -3,7 +3,7 @@
  * "Z" com e sem milissegundos e o fuso de Brasília ("…-03:00").
  */
 import { describe, expect, it } from "vitest";
-import { latestInstant } from "@/lib/format";
+import { latestInstant, plural } from "@/lib/format";
 
 describe("latestInstant", () => {
   it("escolhe pelo tempo e devolve o texto original", () => {
@@ -16,5 +16,14 @@ describe("latestInstant", () => {
     expect(latestInstant([null, undefined, "", "ontem", "2026-12-01T10:00:00.000Z"])).toBe("2026-12-01T10:00:00.000Z");
     expect(latestInstant([null, "ontem"])).toBeNull();
     expect(latestInstant([])).toBeNull();
+  });
+});
+
+describe("plural", () => {
+  it("singular, plural, zero e milhar, sem o \"(s)\"", () => {
+    expect(plural(1, "cobrança")).toBe("1 cobrança");
+    expect(plural(0, "cobrança")).toBe("0 cobranças");
+    expect(plural(1068, "cobrança")).toBe("1.068 cobranças");
+    expect(plural(2, "mês", "meses")).toBe("2 meses");
   });
 });
