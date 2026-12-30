@@ -13,6 +13,11 @@ export interface StatCardProps {
   label: string;
   /** Valor já formatado (use formatCurrency/formatNumber). */
   value: React.ReactNode;
+  /**
+   * Quantidade que forma o valor, logo abaixo dele ("1.068 cobranças"; regra "valor e quantidade juntos"). Use
+   * `plural()` de @/lib/format, nunca "(s)".
+   */
+  count?: React.ReactNode;
   /** Variação vs. período anterior; direção define a seta e `tone` a cor (padrão: up verde, down vermelho). */
   delta?: { value: string; direction: "up" | "down" | "flat"; tone?: StatTone; label?: string };
   icon?: React.ReactNode;
@@ -20,8 +25,9 @@ export interface StatCardProps {
   tone?: StatTone;
   /** Pinta o valor com a cor do tom (ex.: "Violados 4" em vermelho). */
   valueTone?: boolean;
-  /** Drill-down: torna o card clicável. */
+  /** Drill-down: torna o card clicável. A lista aberta deve somar o mesmo valor do card (regra "o clique abre a lista exata"). */
   href?: string;
+  /** Explicação do número (o que soma, de quando, o que fazer). Sempre visível, também quando há variação. */
   hint?: string;
   /** Barra de progresso 0–100 sob o valor (ex.: "Meta global 91%"). */
   progress?: number;
@@ -30,21 +36,31 @@ export interface StatCardProps {
 }
 
 /**
- * Card de indicador no padrão das referências: ícone em quadrado tingido, rótulo muted, valor grande e linha de
- * variação "↑ 12,4% vs. mês anterior". O valor nunca é cortado com reticências: no compacto a fonte acompanha a
- * largura do card e, no limite, o valor quebra no espaço ("R$" / "131.965,00"). Rótulo e dica usam até 2 linhas.
+ * Card de indicador (padrão dos painéis): ícone em quadrado tingido, rótulo com a pergunta e o período, valor grande,
+ * quantidade logo abaixo, variação "↑ 12,4% vs. 1 a 15/nov" e a explicação — variação e explicação em linhas próprias,
+ * para a explicação nunca sumir. O valor nunca é cortado com reticências: no compacto a fonte acompanha a largura do
+ * card e, no limite, o valor quebra no espaço ("R$" / "131.965,00"). Rótulo, variação e dica usam até 2 linhas.
  */
-export function StatCard({ label, value: rawValue, delta, icon, tone = "neutral", valueTone, href, hint, progress, compact, className }: StatCardProps) {
+export function StatCard({ label, value: rawValue, count, delta, icon, tone = "neutral", valueTone, href, hint, progress, compact, className }: StatCardProps) {
   // formatCurrency (Intl pt-BR) separa "R$" do número com espaço não separável: sem trocá-lo, um valor que não cabe
   // quebraria no meio do número em vez de depois do "R$".
   const value = typeof rawValue === "string" ? rawValue.replace(/R\$\u00A0/g, "R$ ") : rawValue;
-  const deltaLine =
-    delta || hint ? (
-      <div className="mt-1.5 flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs">
-        {delta ? <MetricDelta value={delta.value} direction={delta.direction} tone={delta.tone} label={delta.label} /> : null}
-        {!delta?.label && hint ? <span className="line-clamp-2 min-w-0 text-muted">{hint}</span> : null}
-      </div>
-    ) : null;
+  const countLine = count !== undefined && count !== null && count !== "" ? (
+    <p data-slot="stat-count" className="mt-0.5 text-[13px] font-medium leading-snug text-foreground/85 tabular-nums">
+      {count}
+    </p>
+  ) : null;
+  // Variação e explicação em linhas separadas: antes a explicação sumia sempre que a variação tinha rótulo.
+  const deltaLine = delta ? (
+    <div className="mt-1.5 flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs">
+      <MetricDelta value={delta.value} direction={delta.direction} tone={delta.tone} label={delta.label} />
+    </div>
+  ) : null;
+  const hintLine = hint ? (
+    <p data-slot="stat-hint" className={cn("line-clamp-2 min-w-0 text-xs text-muted", delta ? "mt-1" : "mt-1.5")}>
+      {hint}
+    </p>
+  ) : null;
   const progressBar =
     progress !== undefined ? (
       <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-track">
@@ -70,8 +86,10 @@ export function StatCard({ label, value: rawValue, delta, icon, tone = "neutral"
       >
         {value}
       </p>
+      {countLine}
       {progressBar}
       {deltaLine}
+      {hintLine}
     </div>
   );
   const content = compact ? compactContent : (
@@ -92,11 +110,13 @@ export function StatCard({ label, value: rawValue, delta, icon, tone = "neutral"
             >
               {value}
             </p>
+            {countLine}
           </div>
           {href ? <ChevronRight className="mt-0.5 size-4 shrink-0 text-muted-light" aria-hidden /> : null}
         </div>
         {progressBar}
         {deltaLine}
+        {hintLine}
       </div>
     </div>
   );

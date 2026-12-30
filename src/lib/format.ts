@@ -23,6 +23,15 @@ export function formatDecimal(value: number | undefined | null, digits = 1): str
   return number.format(Math.round(value * factor) / factor);
 }
 
+/**
+ * Quantidade com a palavra no singular ou no plural, sem o "(s)": plural(1, "cobrança") → "1 cobrança";
+ * plural(1068, "cobrança") → "1.068 cobranças"; plural(2, "mês", "meses") → "2 meses". Zero vai no plural
+ * ("0 cobranças"), como se fala.
+ */
+export function plural(count: number, singular: string, pluralForm = `${singular}s`): string {
+  return `${number.format(count)} ${Math.abs(count) === 1 ? singular : pluralForm}`;
+}
+
 /** Recebe fração (0.85) e devolve "85%". */
 export function formatPercent(value: number | undefined | null): string {
   if (value === undefined || value === null || Number.isNaN(value)) return "—";
