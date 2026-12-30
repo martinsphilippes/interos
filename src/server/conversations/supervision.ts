@@ -11,6 +11,7 @@ import { notify } from "@/server/notifications";
 import { emitEvent } from "@/server/events";
 import { resolveDataScope } from "@/server/auth/scope";
 import { computeSlaState } from "@/server/sla";
+import { can } from "@/server/auth/permissions";
 import { BusinessError } from "@/server/auth/error-classes";
 import { COLLECTIONS, CONVERSATION_CHANNELS, type BaseEntity, type CollectionName, type Communication, type Conversation, type ConversationChannel, type CurrentUser, type Department, type ServiceQueue, type SlaInstance, type SupervisionLog, type User, type UserRef } from "@/domain/types";
 import { unnamedContact } from "@/domain/channels";
@@ -255,7 +256,7 @@ export async function getMonitoredConversation(user: CurrentUser, id: string): P
     queueName: c.queueId ? names.queues.get(c.queueId)?.name : undefined,
     escalated: Boolean(c.escalatedAt),
     open: isOpenConversation(c),
-    thread: buildThread(c, messages, authors, { viewerId: user.id, customerName: name, customerRole: subtitle }),
+    thread: buildThread(c, messages, authors, { viewerId: user.id, customerName: name, customerRole: subtitle, showLinks: can(user, "comunicacao.central.link-cliente.ver") }),
   };
 }
 

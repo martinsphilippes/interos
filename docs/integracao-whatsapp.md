@@ -195,8 +195,8 @@ no aparelho não pode ser o mesmo. Manter os dois juntos só é possível pelo C
    seguintes, sozinho.
 
 **Ver o que o cliente recebe.** Em cada linha da lista, «Ver boleto» abre o PDF e «Ver portal» gera um link para a mesma
-página que vai na mensagem: abra para conferir ou copie para mandar à mão. O link que já foi não fica guardado; este é outro
-e vale 30 dias.
+página que vai na mensagem: abra para conferir ou copie para mandar à mão. Este é outro link e vale 30 dias; o que já foi
+aparece na conversa do cliente, na Central, para a gestão e o Financeiro.
 
 **Mudar o texto.** «Editar a mensagem» mostra ao lado como o cliente recebe e, ao salvar, manda o texto para a Meta. Se ela
 não aceitar na hora, nada muda. Até a aprovação, nada sai pela Meta e a fila espera: o que foi aprovado com outro texto não é

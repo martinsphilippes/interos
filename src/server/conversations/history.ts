@@ -185,7 +185,7 @@ export async function getHistoryPreview(user: CurrentUser, id: string, row: Hist
   const messages = await list<Communication>(COLLECTIONS.communications, { where: [["conversationId", "==", c.id]] });
   const authorIds = messages.map((m) => m.userId ?? m.createdBy).filter((x): x is string => Boolean(x));
   const authors = await getManyByIds<User>(COLLECTIONS.users, [...authorIds, c.closedById ?? ""]);
-  const thread = buildThread(c, messages, authors, { viewerId: user.id, customerName: row.name, customerRole: row.subtitle });
+  const thread = buildThread(c, messages, authors, { viewerId: user.id, customerName: row.name, customerRole: row.subtitle, showLinks: can(user, "comunicacao.central.link-cliente.ver") });
   const other = await findOpenConversation(c.channel, c.contactKey);
   return {
     row,
