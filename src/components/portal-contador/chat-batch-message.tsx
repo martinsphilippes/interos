@@ -4,7 +4,7 @@
 import Link from "next/link";
 import { FileText } from "lucide-react";
 import { FIELD_MAX, type TemplateField } from "@/domain/partners/office-chat-templates";
-import type { TemplateOption } from "@/server/accountant-portal/chat";
+import type { ChannelOption, TemplateOption } from "@/server/accountant-portal/chat";
 import { formatNumber } from "@/lib/format";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { FormField } from "@/components/ui/form-field";
@@ -21,6 +21,12 @@ export interface AskedField extends TemplateField {
 }
 
 export interface BatchMessageProps {
+  /** Números ligados; com um só, não há o que escolher. */
+  channels: readonly ChannelOption[];
+  channelId: string;
+  onChannel: (id: string) => void;
+  sending: boolean;
+  /** Os que o número escolhido tem. */
   templates: readonly TemplateOption[];
   templateId?: string;
   onTemplate: (id: string) => void;
@@ -36,13 +42,18 @@ export interface BatchMessageProps {
 
 export const batchFieldId = (at: number): string => `campo-${at}`;
 
-export function BatchMessage({ templates, templateId, onTemplate, problem, fields, typed, onType, asked, preview }: BatchMessageProps) {
+export function BatchMessage({ channels, channelId, onChannel, sending, templates, templateId, onTemplate, problem, fields, typed, onType, asked, preview }: BatchMessageProps) {
   return (
     <Card>
       <CardHeader>
         <CardTitle>Mensagem</CardTitle>
       </CardHeader>
       <CardContent className="flex flex-col gap-4 pt-0">
+        {channels.length > 1 ? (
+          <FormField label="Número que manda" htmlFor="numero">
+            <Select id="numero" value={channelId} disabled={sending} onChange={(e) => onChannel(e.target.value)} options={channels.map((c) => ({ value: c.id, label: [...new Set([c.label, c.phone])].join(" · ") }))} />
+          </FormField>
+        ) : null}
         {templateId ? null : (
           <div role="status" className="rounded-lg border border-warning/40 bg-warning-soft px-3 py-2 text-sm text-warning-fg">
             {problem} Sem modelo aprovado, só recebe quem escreveu nas últimas 24 horas.{" "}

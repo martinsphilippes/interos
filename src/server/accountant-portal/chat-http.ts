@@ -17,7 +17,7 @@ import { ACCESS_DENIED_MESSAGE, BusinessError } from "../auth/errors";
 import { OFFICE_CHANGED, canPortal, type PartnerContext } from "../auth/partner-session";
 import { readBodyLimited, storedFileHeaders } from "../files/http";
 import { batchSheet } from "../partners/chat/batch-sheet";
-import { BATCH_NOT_FOUND, createBatch, resumeBatch, retryFailed, runBatches } from "../partners/chat/batches";
+import { BATCH_NOT_FOUND, createBatch, resumeBatch, retryBatch, runBatches } from "../partners/chat/batches";
 import { findNumbers, ownChannel, turnOn } from "../partners/chat/channels";
 import { markRead } from "../partners/chat/organize";
 import { sendMessage } from "../partners/chat/send";
@@ -234,12 +234,12 @@ export async function sendBatch(ctx: PartnerContext, request: Request, batchId: 
   );
 }
 
-/** continuar: o que parou, ou o que estava marcado para depois · reenviar: só o que não foi. */
+/** continuar: o que parou, ou o que estava marcado para depois · reenviar: o que não foi, ou o que está sem confirmação. */
 export async function changeBatch(ctx: PartnerContext, request: Request, batchId: string): Promise<Response> {
-  const body = await bodyOf(ctx, request, z.object({ officeId: id, kind: z.enum(["continuar", "reenviar"]) }), "Pedido inválido.");
+  const body = await bodyOf(ctx, request, z.object({ officeId: id, kind: z.enum(["continuar", "reenviar"]), which: z.enum(["falhou", "incerta"]).optional() }), "Pedido inválido.");
   if ("response" in body) return body.response;
   return answer(TAG, "Não foi possível continuar o envio.", async () => {
-    const result = body.data.kind === "continuar" ? await resumeBatch(ctx.office.id, batchId) : await retryFailed(ctx.office.id, batchId);
+    const result = body.data.kind === "continuar" ? await resumeBatch(ctx.office.id, batchId) : await retryBatch(ctx.office.id, batchId, body.data.which);
     runAfter(batchId);
     return result ?? null;
   });

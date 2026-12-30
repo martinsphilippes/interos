@@ -85,7 +85,9 @@ function fileChange(file: DriveFile, before: ChatMessage, m: ChatMessage, to: st
   const logged = (name: string, text: string) => withLog(file.log, { at, byName: name, text });
   if (is !== "nao") {
     const wa = { at: m.at, byName, messageId: m.id, ...(is === "incerta" ? { unsure: true as const } : {}) };
-    return { ...file, wa, log: was === "incerta" ? logged("WhatsApp", `Confirmou que foi para ${to}`) : logged(byName, `Mandou pelo WhatsApp para ${to}${is === "incerta" ? ", sem confirmação" : ""}`) };
+    if (was !== "incerta") return { ...file, wa, log: logged(byName, `Mandou pelo WhatsApp para ${to}${is === "incerta" ? ", sem confirmação" : ""}`) };
+    // A confirmação atrasada não volta a marcar o arquivo que mudou de cliente, nem o que já foi de novo.
+    return { ...file, ...(file.wa?.messageId === m.id ? { wa } : {}), log: logged("WhatsApp", `Confirmou que foi para ${to}`) };
   }
   return file.wa?.messageId === m.id ? { ...file, wa: undefined, log: logged("WhatsApp", `Não chegou a ${to}`) } : null;
 }

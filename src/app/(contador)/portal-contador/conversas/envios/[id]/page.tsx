@@ -26,7 +26,7 @@ export default async function Envio({ params, searchParams }: { params: Promise<
   const number = numbers.length > 1 ? numbers.find((n) => n.id === batch.batch.channelId) : undefined;
   return (
     <PageContainer>
-      <BatchProgress officeId={ctx.office.id} at={at} start={batch} filter={filter} q={q} channel={number && channelLabel(number)} cancel={canPortal(ctx, "contador.conversas.enviar-lote") ? cancelBatchAction : undefined} />
+      <BatchProgress officeId={ctx.office.id} at={at} start={batch} filter={filter} q={q} channel={number && channelLabel(number)} before={one("antes") === "1"} cancel={canPortal(ctx, "contador.conversas.enviar-lote") ? cancelBatchAction : undefined} />
     </PageContainer>
   );
 }

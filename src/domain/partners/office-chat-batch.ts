@@ -4,18 +4,18 @@
  *
  * Puro: a tela mostra a revisão, e o servidor a refaz antes de mandar.
  */
-import { dateKey, toZonedDate } from "@/lib/format";
+import { dateKey, formatNumber, toZonedDate } from "@/lib/format";
 import { clip } from "@/lib/text";
 import { SEND_HOURS, daysToSend, dailyRoom, inSendHours, refusalKind } from "../boleto-send";
 import { fileExtension, formatBytes } from "../stored-files";
 import type { BaseEntity } from "../types";
 import { CONVERSATION_MEDIA_MAX_BYTES, attachmentKind, attachmentMimeType } from "../whatsapp-media";
 import { addBusinessDays, isBusinessDay, isMonthKey } from "./bank-calendar";
-import { shortDay } from "./client-app";
+import { followsFolder, shortDay, type AppPerson } from "./client-app";
 import { CHAT_PRICES, FREE_REPLIES, canSeeChat, chatName, clientsOf, phoneKey, phoneText, phoneToWrite, phonesIn, windowUntil, withNine, type Chat, type ChatMessageState, type PhoneBook } from "./office-chat";
 import { templateValues, type AutoValues, type ChatTemplateCategory, type TemplateField } from "./office-chat-templates";
 import type { OfficeClient } from "./office-clients";
-import { wordsOf, type DriveFile } from "./office-drive";
+import { namesDas, wordsOf, type DriveFile } from "./office-drive";
 import { competenceLabel, monthLabel } from "./office-tasks";
 
 // ---------------------------------------------------------------------------
@@ -34,6 +34,10 @@ export interface ChatBatch extends BaseEntity {
   title: string;
   /** Modelo que leva a mensagem a quem não escreveu nas últimas 24 horas. */
   templateId?: string;
+  /** Como o modelo era cobrado quando o envio foi conferido. */
+  category?: ChatTemplateCategory;
+  /** Resumo do que foi pedido: o mesmo clique, repetido com outro conteúdo, não passa por igual. */
+  order?: string;
   status: BatchStatus;
   /** Quando sai, ou quando continua o que ficou para depois. */
   nextAt: string;
@@ -44,7 +48,9 @@ export interface ChatBatch extends BaseEntity {
   delivered: number;
   read: number;
   failed: number;
-  /** Quantas das que não foram quem mandou já soube, pelo sino. */
+  /** Sem confirmação: a Meta não respondeu, e podem ter chegado. */
+  unsure?: number;
+  /** De quantas, das que não foram e das sem confirmação, quem mandou já soube pelo sino. */
   toldFailed?: number;
   /** Alguém está mandando agora, até esta hora. */
   leaseUntil?: string;
@@ -85,15 +91,16 @@ export const BATCH_STATUS_LABELS: Record<BatchStatus, string> = { agendado: "Age
 export const BATCH_ITEM_LABELS: Record<BatchItemState, string> = { fila: "Na fila", enviando: "Enviando", incerta: "Sem confirmação", enviada: "Enviada", entregue: "Entregue", lida: "Lida", falhou: "Não foi", cancelada: "Cancelada" };
 
 /** Recortes da lista de um envio, e as situações de cada um. */
-export const BATCH_FILTERS = ["fila", "enviadas", "entregues", "lidas", "falharam", "canceladas"] as const;
+export const BATCH_FILTERS = ["fila", "enviadas", "entregues", "lidas", "falharam", "incertas", "canceladas"] as const;
 export type BatchFilter = (typeof BATCH_FILTERS)[number];
-export const BATCH_FILTER_LABELS: Record<BatchFilter, string> = { fila: "Na fila", enviadas: "Enviadas", entregues: "Entregues", lidas: "Lidas", falharam: "Não foram", canceladas: "Canceladas" };
+export const BATCH_FILTER_LABELS: Record<BatchFilter, string> = { fila: "Na fila", enviadas: "Enviadas", entregues: "Entregues", lidas: "Lidas", falharam: "Não foram", incertas: "Sem confirmação", canceladas: "Canceladas" };
 export const BATCH_FILTER_STATES: Record<BatchFilter, readonly BatchItemState[]> = {
   fila: ["fila", "enviando"],
-  enviadas: ["enviada", "incerta"],
+  enviadas: ["enviada"],
   entregues: ["entregue"],
   lidas: ["lida"],
   falharam: ["falhou"],
+  incertas: ["incerta"],
   canceladas: ["cancelada"],
 };
 
@@ -102,6 +109,8 @@ export const BATCH_MAX = 1000;
 export const BATCH_TITLE_MAX = 80;
 /** Mensagens por página no acompanhamento. */
 export const BATCH_ITEMS_PAGE = 50;
+/** Arquivos escolhidos um a um que o endereço da conferência leva: com mais, ele fica longo demais para algumas redes. */
+export const BATCH_LINK_MAX = 300;
 
 // ---------------------------------------------------------------------------
 // Quem recebe
@@ -114,26 +123,37 @@ export interface BatchContact {
   chatId?: string;
   phone?: string;
   name: string;
-  /** Escreveu nas últimas 24 horas: recebe mensagem comum, sem modelo. */
-  open?: true;
-  /** Marcado para não receber em lote. */
-  blocked?: true;
+  /** Até quando recebe mensagem comum, sem modelo: 24 horas depois da última que escreveu. */
+  openUntil?: string;
+  /** Pastas que esta pessoa acompanha no AppInter. Ausente = todas, ou ela não está no AppInter. */
+  folders?: string[];
+  /**
+   * Por que não recebe em lote: marcado para não receber · de uma conversa que quem manda não vê · telefone do cadastro que
+   * alguém desligou deste cliente, na conversa.
+   */
+  off?: "marcado" | "reservada" | "desligado";
 }
+
+/** Recebe mensagem comum nesta hora, sem depender de modelo. */
+export const isOpen = (contact: Pick<BatchContact, "openUntil">, at: Date): boolean => Boolean(contact.openUntil && Date.parse(contact.openUntil) > at.getTime());
 
 export interface ContactSource {
   chats: readonly Chat[];
   book: PhoneBook;
   /** Pessoas dos clientes no AppInter. */
-  people: readonly { name: string; phone?: string; clientIds: readonly string[] }[];
+  people: readonly (Pick<AppPerson, "name" | "phone" | "folders"> & { clientIds: readonly string[] })[];
   responsible: boolean;
   now: Date;
 }
 
 type BatchClient = Pick<OfficeClient, "id" | "tradeName" | "contactName" | "phone">;
 
+/** As pastas de duas pessoas do AppInter com o mesmo telefone, no mesmo cliente. */
+const bothFolders = (a: { folders?: string[] }, b: { folders?: string[] }): string[] | undefined => (a.folders && b.folders ? [...new Set([...a.folders, ...b.folders])] : undefined);
+
 /**
  * Prepara os contatos uma vez e responde por cliente, na ordem de quem deve receber: o escolhido da última vez, o telefone
- * do cadastro, quem conversou por último e as pessoas do AppInter.
+ * do cadastro, quem conversou por último e as pessoas do AppInter. Quem não pode receber vem junto, com o motivo.
  */
 export function contactFinder(source: ContactSource): (client: BatchClient) => BatchContact[] {
   const { book, responsible, now } = source;
@@ -143,36 +163,49 @@ export function contactFinder(source: ContactSource): (client: BatchClient) => B
     if (chat.phone) byPhone.set(phoneKey(chat.phone), chat);
     for (const id of clientsOf(chat, book)) byClient.set(id, [...(byClient.get(id) ?? []), chat]);
   }
-  const people = new Map<string, { name: string; phone?: string }[]>();
-  for (const p of source.people) for (const id of p.clientIds) people.set(id, [...(people.get(id) ?? []), p]);
-
-  const facts = (chat: Chat | undefined): Pick<BatchContact, "open" | "blocked"> => ({
-    ...(chat && windowUntil(chat, now) ? { open: true as const } : {}),
-    ...(chat && (chat.noBatch || chat.personal) ? { blocked: true as const } : {}),
-  });
+  /** Por cliente, as pessoas do AppInter com telefone. */
+  const people = new Map<string, Map<string, { name: string; phone: string; folders?: string[] }>>();
+  for (const { name, phone, folders, clientIds } of source.people) {
+    const to = phoneToWrite(phone);
+    if (!to) continue;
+    for (const id of clientIds) {
+      const own = people.get(id) ?? new Map<string, { name: string; phone: string; folders?: string[] }>();
+      const same = own.get(phoneKey(to));
+      own.set(phoneKey(to), same ? { ...same, folders: bothFolders(same, { folders }) } : { name, phone: to, folders });
+      people.set(id, own);
+    }
+  }
 
   return (client) => {
     const out = new Map<string, { rank: string; contact: BatchContact }>();
-    const add = (contact: BatchContact, rank: string) => {
-      if (!out.has(contact.key)) out.set(contact.key, { rank, contact });
+    const own = people.get(client.id);
+    const add = (rank: string, contact: BatchContact, chat: Chat | undefined) => {
+      if (out.has(contact.key)) return;
+      const until = chat && windowUntil(chat, now);
+      const folders = own?.get(contact.key)?.folders;
+      out.set(contact.key, { rank, contact: { ...contact, ...(until ? { openUntil: until.toISOString() } : {}), ...(folders ? { folders } : {}), ...(!contact.off && chat && (chat.noBatch || chat.personal) ? { off: "marcado" as const } : {}) } });
     };
     const main = phoneToWrite(client.phone);
     const isMain = (chat: Chat) => Boolean(main && chat.phone && phoneKey(chat.phone) === phoneKey(main));
-    // Uma conversa reservada não aparece para a equipe; o telefone do cadastro, sim.
-    const visible = (byClient.get(client.id) ?? []).filter((c) => canSeeChat({ ...c, personal: undefined, status: c.status ?? "encerrada" }, responsible) && (c.status || isMain(c)));
-    for (const chat of visible) {
-      const key = chat.phone ? phoneKey(chat.phone) : chat.id;
-      const rank = chat.receives?.includes(client.id) ? "0" : isMain(chat) ? "1" : `2${9e15 - Date.parse(chat.lastAt ?? chat.createdAt)}`;
-      add({ key, chatId: chat.id, phone: chat.phone, name: chatName(chat), ...facts(chat) }, rank);
+    for (const chat of byClient.get(client.id) ?? []) {
+      const chosen = chat.receives?.includes(client.id);
+      // Uma conversa reservada não aparece para a equipe; o telefone do cadastro, sim.
+      if (canSeeChat({ ...chat, personal: undefined, status: chat.status ?? "encerrada" }, responsible)) {
+        // Só um nome da agenda do celular, que ninguém escolheu: não é contato deste cliente.
+        if (!chat.status && !isMain(chat) && !chosen) continue;
+        const rank = chosen ? "0" : isMain(chat) ? "1" : `2${9e15 - Date.parse(chat.lastAt ?? chat.createdAt)}`;
+        add(rank, { key: chat.phone ? phoneKey(chat.phone) : chat.id, chatId: chat.id, phone: chat.phone, name: chatName(chat) }, chat);
+      } else if (chosen && !isMain(chat)) add("0", { key: chat.id, name: "", off: "reservada" }, undefined);
     }
-    const byRegistry = (phone: string, name: string, rank: string) => add({ key: phoneKey(phone), phone, name, ...facts(byPhone.get(phoneKey(phone))) }, rank);
-    if (main) byRegistry(main, client.contactName || client.tradeName, "1");
-    for (const p of people.get(client.id) ?? []) {
-      const phone = phoneToWrite(p.phone);
-      if (phone) byRegistry(phone, p.name, "3");
-    }
+    const byRegistry = (rank: string, phone: string, name: string) => {
+      const chat = byPhone.get(phoneKey(phone));
+      if (chat?.unlinked?.includes(client.id)) add("9", { key: phoneKey(phone), phone, name, off: "desligado" }, undefined);
+      else add(rank, { key: phoneKey(phone), phone, name }, chat);
+    };
+    if (main) byRegistry("1", main, client.contactName || client.tradeName);
+    for (const p of own?.values() ?? []) byRegistry("3", p.phone, p.name);
     // Os outros telefones do mesmo campo do cadastro ficam como opção.
-    for (const phone of phonesIn(client.phone).map(withNine)) byRegistry(phone, client.contactName || client.tradeName, "4");
+    for (const phone of phonesIn(client.phone).map(withNine)) byRegistry("4", phone, client.contactName || client.tradeName);
     return [...out.values()].sort((a, b) => a.rank.localeCompare(b.rank)).map((c) => c.contact);
   };
 }
@@ -226,10 +259,8 @@ export const DOCUMENT_TITLE_MAX = 120;
 export function documentTitle(file: Pick<DriveFile, "name" | "competence"> & { app?: { dueDate?: string } }, today: string): string {
   const extension = fileExtension(file.name);
   const stem = extension ? file.name.slice(0, -(extension.length + 1)) : file.name;
-  const words = wordsOf(stem);
-  const has = new Set(words);
-  // "das" também é preposição: só vale em maiúsculas ou abrindo o nome.
-  const isDas = words[0] === "das" || /(?<![A-Z])DAS(?![A-Z])/.test(stem);
+  const has = new Set(wordsOf(stem));
+  const isDas = namesDas(stem);
   const known = DOCUMENT_WORDS.find(([, groups]) => groups.some((g) => (g !== "das" || isDas) && g.split(" ").every((w) => has.has(w))))?.[0];
   const due = file.app?.dueDate ? `, vence em ${shortDay(file.app.dueDate, today)}` : "";
   if (known) return `${known}${file.competence ? ` de ${periodText(file.competence)}` : ""}${due}`;
@@ -248,6 +279,8 @@ export interface BatchDoc {
   size: number;
   /** Mês a que se refere, por extenso. */
   month?: string;
+  /** Vencimento da guia, quando o portal sabe. */
+  due?: string;
 }
 /** Um cliente na revisão. */
 export interface BatchRow {
@@ -281,8 +314,16 @@ export interface BatchDraft {
 
 export const NO_PHONE = "Sem telefone no cadastro do cliente.";
 export const NO_BATCH = "Marcado para não receber em lote.";
+export const NOT_FOLLOWED = "Quem recebe por este cliente não acompanha esta pasta no AppInter.";
+const OFF_REASONS: Record<NonNullable<BatchContact["off"]>, string> = {
+  marcado: NO_BATCH,
+  reservada: "Quem recebe por este cliente está numa conversa reservada. Só o responsável manda.",
+  desligado: "O telefone do cadastro foi desligado deste cliente na conversa.",
+};
+/** Por que este contato não recebe em lote; null = recebe. */
+export const offReason = (contact: Pick<BatchContact, "off">): string | null => (contact.off ? OFF_REASONS[contact.off] : null);
 
-export type BatchFile = Pick<DriveFile, "id" | "name" | "size" | "clientId" | "competence" | "status" | "fromClient" | "app" | "wa">;
+export type BatchFile = Pick<DriveFile, "id" | "name" | "size" | "clientId" | "folder" | "competence" | "status" | "fromClient" | "app" | "wa">;
 
 /** O que impede este arquivo de ir em lote. `canForce`: é só um cuidado, a pessoa pode mandar assim mesmo. */
 export function batchFileProblem(file: BatchFile, today: string): { reason: string; canForce?: true } | null {
@@ -291,6 +332,7 @@ export function batchFileProblem(file: BatchFile, today: string): { reason: stri
   if (attachmentKind(attachmentMimeType(file.name) ?? "") !== "document") return { reason: "Em lote vão PDF, Word, Excel, PowerPoint e texto." };
   if (file.size > CONVERSATION_MEDIA_MAX_BYTES) return { reason: `Tem ${formatBytes(file.size)}. O limite é ${formatBytes(CONVERSATION_MEDIA_MAX_BYTES)}.` };
   if (file.fromClient) return { reason: "Foi o cliente que mandou.", canForce: true };
+  if (file.wa?.unsure) return { reason: `Foi pelo WhatsApp em ${shortDay(dateKey(file.wa.at), today)}, sem confirmação: pode ter chegado.`, canForce: true };
   if (file.wa) return { reason: `Já foi pelo WhatsApp em ${shortDay(dateKey(file.wa.at), today)}.`, canForce: true };
   if (file.app?.paidAt) return { reason: "O cliente já marcou como paga.", canForce: true };
   if (file.app?.dueDate && file.app.dueDate < today) return { reason: `Venceu em ${shortDay(file.app.dueDate, today)}.`, canForce: true };
@@ -304,41 +346,54 @@ interface DraftContext<C> {
 }
 type DraftClient = BatchClient & Pick<OfficeClient, "status">;
 
-/** O contato que recebe, ou por que ninguém recebe. */
+/** Quem pode receber, ou por que ninguém recebe. */
 function reach(contacts: readonly BatchContact[]): { contacts: BatchContact[] } | { reason: string } {
-  const able = contacts.filter((c) => !c.blocked);
-  // Quem o escritório escolheu para receber e marcou para não receber em lote: não vai para outra pessoa sem avisar.
-  if (contacts[0]?.blocked) return { reason: NO_BATCH };
-  return able.length ? { contacts: able } : { reason: NO_PHONE };
+  const [first] = contacts;
+  const able = contacts.filter((c) => !c.off);
+  // Quem o escritório escolheu para receber não pode: não vai para outra pessoa sem avisar.
+  if (!able.length || (first.off && first.off !== "desligado")) return { reason: (first && offReason(first)) ?? NO_PHONE };
+  return { contacts: able };
+}
+
+const follows = (contact: BatchContact, file: Pick<BatchFile, "folder">): boolean => followsFolder(contact, file.folder);
+/** Primeiro quem acompanha as pastas destes arquivos: a folha não vai por padrão para quem só acompanha os impostos. */
+function byFolders(contacts: readonly BatchContact[], files: readonly BatchFile[]): BatchContact[] {
+  const followed = contacts.map((c) => files.filter((f) => follows(c, f)).length);
+  const best = contacts[followed.indexOf(Math.max(...followed))];
+  return [best, ...contacts.filter((c) => c !== best)];
 }
 
 /** As guias por cliente. `forced`: arquivos que a pessoa mandou incluir apesar do aviso. */
 export function draftDocuments<C extends DraftClient>(files: readonly BatchFile[], forced: ReadonlySet<string>, { clients, contactsOf, today }: DraftContext<C>): BatchDraft {
-  const rows = new Map<string, BatchRow>();
-  const skipped: BatchSkip[] = [];
-  const held = new Map<string, string>();
-  for (const file of files) {
-    const problem = batchFileProblem(file, today);
+  type Why = Pick<BatchSkip, "reason" | "canForce">;
+  const barred = (why: Why | null, file: BatchFile) => (why?.canForce && forced.has(file.id) ? null : why);
+  const problemOf = (file: BatchFile): Why | null => {
+    const problem = barred(batchFileProblem(file, today), file);
+    if (problem) return problem;
     const client = clients.get(file.clientId ?? "");
-    const skip = (why: { reason: string; canForce?: true }) => skipped.push({ id: file.id, label: file.name, ...(client ? { client: client.tradeName } : {}), ...why });
-    if (problem && !(problem.canForce && forced.has(file.id))) {
-      skip(problem);
-      continue;
-    }
-    if (!client || client.status !== "ativo") {
-      skip({ reason: client ? "O cliente está inativo." : "O cliente foi excluído." });
-      continue;
-    }
-    if (!rows.has(client.id) && !held.has(client.id)) {
-      const to = reach(contactsOf(client));
-      if ("reason" in to) held.set(client.id, to.reason);
-      else rows.set(client.id, { clientId: client.id, clientName: client.tradeName, contacts: to.contacts, docs: [] });
-    }
-    const row = rows.get(client.id);
-    if (!row) skip({ reason: held.get(client.id) ?? NO_PHONE });
-    else row.docs.push({ fileId: file.id, name: file.name, title: documentTitle(file, today), size: file.size, month: periodText(file.competence) || undefined });
+    return client?.status === "ativo" ? null : { reason: client ? "O cliente está inativo." : "O cliente foi excluído." };
+  };
+  const problems = new Map(files.map((f) => [f.id, problemOf(f)]));
+  const rows = new Map<string, BatchRow>();
+  const held = new Map<string, string>();
+  for (const id of new Set(files.map((f) => f.clientId ?? ""))) {
+    const own = files.filter((f) => (f.clientId ?? "") === id && !problems.get(f.id));
+    const client = clients.get(id);
+    if (!own.length || !client) continue;
+    const to = reach(contactsOf(client));
+    if ("reason" in to) held.set(id, to.reason);
+    else rows.set(id, { clientId: id, clientName: client.tradeName, contacts: byFolders(to.contacts, own), docs: [] });
   }
-  return { rows: [...rows.values()].sort(byClient), skipped };
+  const skipped: BatchSkip[] = [];
+  for (const file of files) {
+    const id = file.clientId ?? "";
+    const row = rows.get(id);
+    const why = problems.get(file.id) ?? (!row ? { reason: held.get(id) ?? NO_PHONE } : follows(row.contacts[0], file) ? null : barred({ reason: NOT_FOLLOWED, canForce: true }, file));
+    const client = clients.get(id);
+    if (why) skipped.push({ id: file.id, label: file.name, ...(client ? { client: client.tradeName } : {}), ...why });
+    else row?.docs.push({ fileId: file.id, name: file.name, title: documentTitle(file, today), size: file.size, month: periodText(file.competence) || undefined, due: file.app?.dueDate });
+  }
+  return { rows: [...rows.values()].filter((r) => r.docs.length).sort(byClient), skipped };
 }
 const byClient = (a: BatchRow, b: BatchRow) => a.clientName.localeCompare(b.clientName, "pt-BR");
 
@@ -352,6 +407,21 @@ export function draftNotice<C extends DraftClient>(chosen: readonly C[], contact
     else rows.push({ clientId: client.id, clientName: client.tradeName, contacts: to.contacts, docs: [] });
   }
   return { rows: rows.sort(byClient), skipped };
+}
+
+/** O que mudou de uma revisão para a outra, numa frase: quem confere não precisa adivinhar. */
+export function reviewChange(kind: BatchKind, before: Pick<BatchDraft, "rows">, after: Pick<BatchDraft, "rows">): string {
+  const carried = ({ rows }: Pick<BatchDraft, "rows">) => new Set(rows.flatMap((r) => (kind === "aviso" ? r.clientId : r.docs.map((d) => d.fileId))));
+  const [was, is] = [carried(before), carried(after)];
+  const to = new Map(before.rows.map((r) => [r.clientId, r.contacts[0].key]));
+  const count = (n: number, one: string, many: string) => (n ? [`${formatNumber(n)} ${n === 1 ? one : many}`] : []);
+  const what = kind === "aviso" ? "cliente" : "arquivo";
+  const said = [
+    ...count([...is].filter((id) => !was.has(id)).length, `${what} entrou`, `${what}s entraram`),
+    ...count([...was].filter((id) => !is.has(id)).length, `${what} saiu`, `${what}s saíram`),
+    ...count(after.rows.filter((r) => to.has(r.clientId) && to.get(r.clientId) !== r.contacts[0].key).length, "cliente", "clientes").map((n) => `mudou quem recebe por ${n}`),
+  ];
+  return `Conferido de novo: ${joinNames(said) || "nada mudou"}.`;
 }
 
 /** O que sai: os documentos de cada cliente, ou um aviso por pessoa. Quem tem três empresas recebe uma vez, com o nome das três. */
@@ -464,12 +534,14 @@ export function batchSummary(
 
 export const NO_TEMPLATE = "Passaram 24 horas desde a última mensagem do cliente, e o modelo ainda não foi aprovado.";
 export const ONLY_PDF = "Passaram 24 horas desde a última mensagem do cliente: agora o WhatsApp só leva PDF.";
+const BY_THEN = "Na hora de sair já terão passado 24 horas da última mensagem do cliente";
 
-/** Por que esta mensagem não chega a este contato agora; null = chega. Aviso vai sem arquivo. */
-export function lineProblem(contact: Pick<BatchContact, "open">, fileName: string | undefined, hasTemplate: boolean): string | null {
-  if (contact.open) return null;
-  if (!hasTemplate) return NO_TEMPLATE;
-  return fileName && fileExtension(fileName) !== "pdf" ? ONLY_PDF : null;
+/** Por que esta mensagem não chega a este contato; null = chega. Aviso vai sem arquivo. `at`: quando ela sai. */
+export function lineProblem(contact: Pick<BatchContact, "openUntil">, fileName: string | undefined, hasTemplate: boolean, now: Date, at: Date = now): string | null {
+  if (isOpen(contact, at)) return null;
+  const later = isOpen(contact, now);
+  if (!hasTemplate) return later ? `${BY_THEN}, e o modelo ainda não foi aprovado.` : NO_TEMPLATE;
+  return fileName && fileExtension(fileName) !== "pdf" ? (later ? `${BY_THEN}: aí o WhatsApp só leva PDF.` : ONLY_PDF) : null;
 }
 
 /** Dia útil, das 8h às 20h: hora em que ninguém estranha receber uma guia. */
@@ -506,16 +578,16 @@ export function attemptOutcome(tries: number, result: { ok: boolean; code?: numb
   return { to: "falhou" };
 }
 
-export type BatchCounts = Pick<ChatBatch, "sent" | "delivered" | "read" | "failed">;
+export type BatchCounts = Required<Pick<ChatBatch, "sent" | "delivered" | "read" | "failed" | "unsure">>;
 const flags = (state: BatchItemState | undefined): BatchCounts => {
   const read = Number(state === "lida");
   const delivered = Number(read || state === "entregue");
-  return { read, delivered, sent: Number(delivered || state === "enviada"), failed: Number(state === "falhou") };
+  return { read, delivered, sent: Number(delivered || state === "enviada"), failed: Number(state === "falhou"), unsure: Number(state === "incerta") };
 };
 /** Quanto cada contador muda quando uma mensagem muda de situação. Lida conta como entregue; entregue, como enviada. */
 export function countChange(from: BatchItemState | undefined, to: BatchItemState): BatchCounts {
   const [a, b] = [flags(from), flags(to)];
-  return { sent: b.sent - a.sent, delivered: b.delivered - a.delivered, read: b.read - a.read, failed: b.failed - a.failed };
+  return { sent: b.sent - a.sent, delivered: b.delivered - a.delivered, read: b.read - a.read, failed: b.failed - a.failed, unsure: b.unsure - a.unsure };
 }
 
 /** Falta mandar. */

@@ -55,14 +55,15 @@ function useBatchNow(officeId: string, start: BatchDetail, filter: BatchFilter |
   React.useEffect(() => {
     if (over) return;
     let asking = false;
-    const ask = async () => {
-      if (asking || document.visibilityState !== "visible" || !isMoving(batch.current, Date.now())) return;
+    const ask = async (returned = false) => {
+      if (asking || document.visibilityState !== "visible" || !(returned || isMoving(batch.current, Date.now()))) return;
       asking = true;
       await read();
       asking = false;
     };
     const timer = setInterval(() => void ask(), ASK_MS);
-    const back = () => void ask();
+    // Quem volta à aba horas depois vê as entregas e leituras que chegaram nesse meio-tempo.
+    const back = () => void ask(true);
     document.addEventListener("visibilitychange", back);
     return () => {
       clearInterval(timer);
@@ -81,13 +82,16 @@ export interface BatchProgressProps {
   q: string;
   /** Número que mandou, quando o escritório tem mais de um. */
   channel?: string;
+  /** Mandado no primeiro clique, com o que estava na tela antes das últimas mudanças. */
+  before?: boolean;
   /** Ausente: esta pessoa só acompanha. */
   cancel?: PortalAction;
 }
 
-export function BatchProgress({ officeId, at, start, filter, q, channel, cancel }: BatchProgressProps) {
+export function BatchProgress({ officeId, at, start, filter, q, channel, before, cancel }: BatchProgressProps) {
   const { detail, read, over } = useBatchNow(officeId, start, filter, q);
   const { batch, counts, rows, total, page } = detail;
+  const open = batch.status === "agendado" || batch.status === "enviando" || batch.status === "parado";
   const hrefOf = (to?: BatchFilter) => {
     const query = new URLSearchParams({ ...(to ? { situacao: to } : {}), ...(q ? { q } : {}) }).toString();
     return query ? `${batchHref(batch.id)}?${query}` : batchHref(batch.id);
@@ -112,12 +116,17 @@ export function BatchProgress({ officeId, at, start, filter, q, channel, cancel 
           {over}
         </p>
       ) : null}
+      {before ? (
+        <p role="alert" className="mb-4 rounded-lg border border-warning/40 bg-warning-soft px-3 py-2 text-sm text-warning-fg">
+          Este envio já tinha sido feito no seu primeiro clique, antes das últimas mudanças na tela: vale o que está aqui.{open ? " O que ainda está na fila dá para cancelar." : ""}
+        </p>
+      ) : null}
       <BatchBand officeId={officeId} at={at} batch={batch} waiting={counts.fila} read={read} cancel={cancel} />
       <FilterChips
         label="Situação das mensagens"
         chips={[
           { key: "todas", label: "Todas", count: batch.total, active: !filter, href: hrefOf() },
-          ...BATCH_FILTERS.filter((f) => counts[f] || f === filter).map((f) => ({ key: f, label: BATCH_FILTER_LABELS[f], count: counts[f], active: f === filter, href: hrefOf(f), alert: f === "falharam" })),
+          ...BATCH_FILTERS.filter((f) => counts[f] || f === filter).map((f) => ({ key: f, label: BATCH_FILTER_LABELS[f], count: counts[f], active: f === filter, href: hrefOf(f), alert: f === "falharam" || f === "incertas" })),
         ]}
       />
       {batch.total > 10 ? <UrlSearch value={q} label="Buscar cliente, contato ou documento" className="mb-3 sm:max-w-sm" /> : null}
@@ -147,13 +156,15 @@ const BANDS = {
 function BatchBand({ officeId, at, batch, waiting, read, cancel }: { officeId: string; at: number; batch: BatchView; waiting: number; read: () => Promise<void>; cancel?: PortalAction }) {
   const now = useNow(at).getTime();
   const raise = useRaise();
-  const [going, setGoing] = React.useState<"continuar" | "reenviar" | null>(null);
-  const [asking, setAsking] = React.useState(false);
+  const [going, setGoing] = React.useState<"continuar" | "falhou" | "incerta" | null>(null);
+  const [asking, setAsking] = React.useState<"cancelar" | "incerta" | null>(null);
   const stop = useRun(cancel, () => undefined, toast.error, read);
-  const go = async (kind: "continuar" | "reenviar") => {
-    setGoing(kind);
+  /** Continuar o que parou ou esperava, ou mandar de novo as que não foram ou as sem confirmação. */
+  const go = async (what: "continuar" | "falhou" | "incerta") => {
+    setGoing(what);
+    const change = what === "continuar" ? { kind: what } : { kind: "reenviar", which: what };
     try {
-      await request(batchApi(batch.id, officeId), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ officeId, kind }) }, (r) => readJson<unknown>(r));
+      await request(batchApi(batch.id, officeId), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ officeId, ...change }) }, (r) => readJson<unknown>(r));
       await read();
     } catch (error) {
       if (!(error instanceof TransferError)) return raise(error);
@@ -163,15 +174,22 @@ function BatchBand({ officeId, at, batch, waiting, read, cancel }: { officeId: s
     }
   };
 
-  const { status, reason, nextAt, failed } = batch;
+  const { status, reason, nextAt, failed, unsure } = batch;
+  const gone = batch.sent + failed + unsure;
   const later = status === "agendado" && nextAt !== undefined && Date.parse(nextAt) > now;
   const tone = status === "parado" ? "danger" : status === "agendado" && reason ? "warning" : "calm";
   const text = {
     agendado: reason ?? (later ? `Sai ${formatWhen(nextAt)}, sozinho.` : "Começando. Pode fechar a tela: o envio continua."),
-    enviando: `${formatNumber(batch.sent + failed)} de ${formatNumber(batch.total)} já saíram. Pode fechar a tela: o envio continua.`,
+    enviando: `${formatNumber(gone)} de ${formatNumber(batch.total)} já saíram. Pode fechar a tela: o envio continua.`,
     parado: reason ?? "O envio parou.",
-    pronto: failed ? `${failed === 1 ? "1 mensagem não foi" : `${formatNumber(failed)} mensagens não foram`}. O motivo está em cada uma.` : null,
-    cancelado: `Cancelado${batch.endedByName ? ` por ${batch.endedByName}` : ""}${batch.finishedAt ? `, ${formatWhen(batch.finishedAt)}` : ""}.${batch.sent ? " O que já tinha saído não volta." : ""}`,
+    pronto:
+      [
+        failed ? `${failed === 1 ? "1 mensagem não foi" : `${formatNumber(failed)} mensagens não foram`}. O motivo está em cada uma.` : "",
+        unsure ? `${unsure === 1 ? "1 está" : `${formatNumber(unsure)} estão`} sem confirmação: a Meta não respondeu, e ${unsure === 1 ? "pode ter chegado" : "podem ter chegado"}.` : "",
+      ]
+        .filter(Boolean)
+        .join(" ") || null,
+    cancelado: `Cancelado${batch.endedByName ? ` por ${batch.endedByName}` : ""}${batch.finishedAt ? `, ${formatWhen(batch.finishedAt)}` : ""}.${batch.sent + unsure ? " O que já tinha saído não volta." : ""}`,
   }[status];
   if (!text) return null;
   const busy = going !== null || stop.pending;
@@ -195,22 +213,36 @@ function BatchBand({ officeId, at, batch, waiting, read, cancel }: { officeId: s
               </Button>
             ) : null}
             {failed && (status === "pronto" || status === "parado") ? (
-              <Button size="sm" variant={status === "pronto" ? "primary" : "outline"} className="max-md:h-11" disabled={busy} loading={going === "reenviar"} onClick={() => void go("reenviar")}>
+              <Button size="sm" variant={status === "pronto" ? "primary" : "outline"} className="max-md:h-11" disabled={busy} loading={going === "falhou"} onClick={() => void go("falhou")}>
                 <RotateCcw /> Mandar de novo {failed === 1 ? "a que não foi" : `as ${formatNumber(failed)} que não foram`}
               </Button>
             ) : null}
+            {unsure && status === "pronto" ? (
+              <Button size="sm" variant="outline" className="max-md:h-11" disabled={busy} loading={going === "incerta"} onClick={() => setAsking("incerta")}>
+                <RotateCcw /> Mandar de novo {unsure === 1 ? "a sem confirmação" : `as ${formatNumber(unsure)} sem confirmação`}
+              </Button>
+            ) : null}
             {status === "agendado" || status === "enviando" || status === "parado" ? (
-              <Button size="sm" variant="outline" className="max-md:h-11" disabled={busy} loading={stop.pending} onClick={() => setAsking(true)}>
+              <Button size="sm" variant="outline" className="max-md:h-11" disabled={busy} loading={stop.pending} onClick={() => setAsking("cancelar")}>
                 <X /> {batch.sent ? "Cancelar o que falta" : "Cancelar o envio"}
               </Button>
             ) : null}
           </div>
         ) : null}
       </div>
-      {status === "enviando" ? <Progress value={(100 * (batch.sent + failed)) / Math.max(1, batch.total)} showValue aria-label="Andamento do envio" /> : null}
+      {status === "enviando" ? <Progress value={(100 * gone) / Math.max(1, batch.total)} showValue aria-label="Andamento do envio" /> : null}
       <ConfirmDialog
-        open={asking}
-        onOpenChange={setAsking}
+        open={asking === "incerta"}
+        onOpenChange={() => setAsking(null)}
+        title={unsure === 1 ? "Mandar de novo a mensagem sem confirmação?" : `Mandar de novo as ${formatNumber(unsure)} sem confirmação?`}
+        description="Pode ter chegado, e aí o cliente recebe duas vezes. Na dúvida, abra a conversa e confira."
+        confirmLabel="Mandar de novo"
+        cancelLabel="Voltar"
+        onConfirm={() => void go("incerta")}
+      />
+      <ConfirmDialog
+        open={asking === "cancelar"}
+        onOpenChange={() => setAsking(null)}
         title={batch.sent ? "Cancelar o que falta?" : "Cancelar o envio?"}
         description={`${held}.${batch.sent ? " As que já foram não voltam." : ""}`}
         confirmLabel="Cancelar o envio"

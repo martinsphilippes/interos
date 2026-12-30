@@ -48,7 +48,8 @@ export const newBatchHref = (fileIds: readonly string[] = []): string => `${BATC
 /** Conferência das guias de uma pasta e mês que ainda não foram. */
 export const folderBatchHref = (folder: string, competence: string): string => `${newBatchHref()}?${new URLSearchParams({ pasta: folder, mes: competence })}`;
 export const NOTICE_HREF = `${BATCHES_PATH}/novo?tipo=aviso`;
-export const batchHref = (id: string): string => `${BATCHES_PATH}/${encodeURIComponent(id)}`;
+/** `before`: o primeiro clique já tinha feito o envio, e a tela avisa que valeu o que estava nela antes. */
+export const batchHref = (id: string, before = false): string => `${BATCHES_PATH}/${encodeURIComponent(id)}${before ? "?antes=1" : ""}`;
 export const chatApi = (id: string, officeId: string): string => `${CHAT_API}/${encodeURIComponent(id)}?${new URLSearchParams({ escritorio: officeId })}`;
 export const batchApi = (id: string, officeId: string): string => `${CHAT_API}/envios/${encodeURIComponent(id)}?${new URLSearchParams({ escritorio: officeId })}`;
 /** Onde a Meta deixa cadastrar o cartão, ver bloqueios e acertar o nome do número. */

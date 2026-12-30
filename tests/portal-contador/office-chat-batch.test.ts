@@ -4,6 +4,7 @@ import {
   BATCH_FILTER_STATES,
   BATCH_ITEM_LABELS,
   MAX_TRIES,
+  NOT_FOLLOWED,
   NO_BATCH,
   NO_PHONE,
   NO_TEMPLATE,
@@ -23,9 +24,12 @@ import {
   draftNotice,
   fieldsToAsk,
   foldersToSend,
+  isOpen,
   joinNames,
   lineProblem,
   nextMorning,
+  reviewChange,
+  type BatchContact,
   type BatchFile,
   type BatchItemState,
   type ContactSource,
@@ -56,10 +60,12 @@ describe("quem recebe pelo cliente", () => {
     expect(finder([])(mute)).toEqual([]);
   });
 
-  it("a conversa que já existe vale no lugar do telefone, e diz se dá para mandar mensagem comum", () => {
+  it("a conversa que já existe vale no lugar do telefone, e diz até quando dá para mandar mensagem comum", () => {
     const joana = chat("c1", { phone: "558898112040", profileName: "Jo", lastInboundAt: ago(3) });
-    expect(finder([joana])(market)[0]).toEqual({ key: "558898112040", chatId: "c1", phone: "558898112040", name: "Jo", open: true });
-    expect(finder([{ ...joana, lastInboundAt: ago(30) }])(market)[0].open).toBeUndefined();
+    const [open] = finder([joana])(market);
+    expect(open).toEqual({ key: "558898112040", chatId: "c1", phone: "558898112040", name: "Jo", openUntil: ago(-21) });
+    expect([isOpen(open, NOW), isOpen(open, new Date(ago(-20))), isOpen(open, new Date(ago(-21)))]).toEqual([true, true, false]);
+    expect(finder([{ ...joana, lastInboundAt: ago(30) }])(market)[0].openUntil).toBeUndefined();
   });
 
   it("vem primeiro o escolhido da última vez, depois o do cadastro, a conversa mais recente e o AppInter", () => {
@@ -73,14 +79,42 @@ describe("quem recebe pelo cliente", () => {
 
   it("a conversa reservada não aparece para a equipe, mas o telefone do cadastro continua valendo", () => {
     const chats = [chat("r1", { phone: "5588998112040", reserved: true, name: "Segredo", lastInboundAt: ago(1) }), chat("r2", { phone: "5588911110009", reserved: true, name: "Outro segredo", linked: ["mercado"] })];
-    expect(finder(chats)(market).map((c) => [c.name, c.chatId, c.open])).toEqual([["Joana", undefined, true], ["Joana", undefined, undefined]]);
+    expect(finder(chats)(market).map((c) => [c.name, c.chatId, Boolean(c.openUntil)])).toEqual([["Joana", undefined, true], ["Joana", undefined, false]]);
     expect(finder(chats, { responsible: true })(market).map((c) => c.name)).toContain("Outro segredo");
   });
 
+  it("quem o responsável escolheu numa conversa reservada aparece para a equipe só como motivo, sem nome nem telefone", () => {
+    const chosen = chat("r2", { phone: "5588911110009", reserved: true, name: "Outro segredo", linked: ["mercado"], receives: ["mercado"], lastInboundAt: ago(1) });
+    expect(finder([chosen])(market)[0]).toEqual({ key: "r2", name: "", off: "reservada" });
+    expect(finder([chosen], { responsible: true })(market)[0]).toMatchObject({ chatId: "r2", name: "Outro segredo" });
+    // O telefone do cadastro a equipe já conhece: ela pode mandar para ele.
+    expect(finder([{ ...chosen, phone: "5588998112040" }])(market)[0]).toMatchObject({ name: "Joana", phone: "5588998112040" });
+  });
+
   it("quem não recebe em lote e quem é particular ficam marcados, mesmo para quem não vê a conversa", () => {
-    expect(finder([chat("c1", { phone: "5588998112040", noBatch: true })])(market)[0].blocked).toBe(true);
-    expect(finder([chat("c1", { phone: "5588998112040", personal: true, status: undefined })])(market)[0].blocked).toBe(true);
-    expect(finder([chat("c1", { phone: "5588998112040", noBatch: true, reserved: true })])(market)[0].blocked).toBe(true);
+    expect(finder([chat("c1", { phone: "5588998112040", noBatch: true })])(market)[0].off).toBe("marcado");
+    expect(finder([chat("c1", { phone: "5588998112040", personal: true, status: undefined })])(market)[0].off).toBe("marcado");
+    expect(finder([chat("c1", { phone: "5588998112040", noBatch: true, reserved: true })])(market)[0].off).toBe("marcado");
+  });
+
+  it("o telefone que alguém desligou do cliente na conversa não recebe por ele, nem voltando pelo cadastro", () => {
+    const off = chat("c1", { phone: "5588998112040", unlinked: ["mercado"], lastInboundAt: ago(1) });
+    expect(finder([off])(market).map((c) => [c.phone, c.off])).toEqual([["558835110000", undefined], ["5588998112040", "desligado"]]);
+    // Pelo outro cliente do mesmo telefone, continua recebendo.
+    expect(finder([off])(bakery).map((c) => [c.chatId, c.off])).toEqual([["c1", undefined]]);
+  });
+
+  it("guarda as pastas que cada pessoa acompanha no AppInter, por cliente", () => {
+    const people = [
+      { name: "Recepção", phone: "88 97777-0000", clientIds: ["oficina"], folders: ["fiscal"] },
+      { name: "Recepção de novo", phone: "88 97777-0000", clientIds: ["oficina"], folders: ["contabil"] },
+      { name: "Dona", phone: "88 96666-0000", clientIds: ["oficina", "atelie"] },
+      { name: "Dona, só o fiscal", phone: "88 96666-0000", clientIds: ["atelie"], folders: ["fiscal"] },
+      { name: "Rui", phone: "88 98822-3030", clientIds: ["oficina"], folders: ["fiscal"] },
+    ];
+    expect(finder([], { people })(garage).map((c) => [c.name, c.folders])).toEqual([["Oficina do Rui", ["fiscal"]], ["Recepção", ["fiscal", "contabil"]], ["Dona", undefined]]);
+    // Quem acompanha tudo num acesso acompanha tudo.
+    expect(finder([], { people })(mute).map((c) => [c.name, c.folders])).toEqual([["Dona", undefined]]);
   });
 });
 
@@ -112,9 +146,9 @@ describe("o documento pelo nome do arquivo", () => {
 });
 
 describe("revisão das guias", () => {
-  const file = (id: string, clientId: string | null, more: Partial<BatchFile> = {}): BatchFile => ({ id, name: `DAS ${id}.pdf`, size: 1000, clientId, competence: "2026-11", status: "ativo", ...more });
+  const file = (id: string, clientId: string | null, more: Partial<BatchFile> = {}): BatchFile => ({ id, name: `DAS ${id}.pdf`, size: 1000, clientId, folder: "fiscal", competence: "2026-11", status: "ativo", ...more });
   const clients = new Map([...CLIENTS, { ...client("fechado", "Loja Fechada", "88 91111-0000"), status: "inativo" as const }].map((c) => [c.id, c]));
-  const draft = (files: BatchFile[], forced: string[] = [], chats: Chat[] = []) => draftDocuments(files, new Set(forced), { clients, contactsOf: finder(chats), today: TODAY });
+  const draft = (files: BatchFile[], forced: string[] = [], chats: Chat[] = [], extra: Partial<ContactSource> = {}) => draftDocuments(files, new Set(forced), { clients, contactsOf: finder(chats, extra), today: TODAY });
 
   it("junta as guias por cliente, em ordem de nome, e diz por que cada uma ficou de fora", () => {
     const { rows, skipped } = draft([
@@ -151,15 +185,18 @@ describe("revisão das guias", () => {
   });
 
   it("não repete guia já mandada, paga ou vencida, a não ser que a pessoa queira", () => {
-    const files = [file("ja", "mercado", { wa: { at: ago(120), byName: "Ana", messageId: "m" } }), file("paga", "mercado", { app: { at: "", byName: "", dueDate: "2026-12-20", paidAt: ago(2) } }), file("venceu", "mercado", { app: { at: "", byName: "", dueDate: "2026-12-10" } }), file("hoje", "mercado", { app: { at: "", byName: "", dueDate: TODAY } }), file("dele", "mercado", { fromClient: true })];
+    const files = [file("ja", "mercado", { wa: { at: ago(120), byName: "Ana", messageId: "m" } }), file("talvez", "mercado", { wa: { at: ago(120), byName: "Ana", messageId: "n", unsure: true } }), file("paga", "mercado", { app: { at: "", byName: "", dueDate: "2026-12-20", paidAt: ago(2) } }), file("venceu", "mercado", { app: { at: "", byName: "", dueDate: "2026-12-10" } }), file("hoje", "mercado", { app: { at: "", byName: "", dueDate: TODAY } }), file("dele", "mercado", { fromClient: true })];
     expect(draft(files).rows[0].docs.map((d) => d.fileId)).toEqual(["hoje"]);
     expect(draft(files).skipped.map((s) => [s.id, s.reason, s.canForce])).toEqual([
       ["ja", "Já foi pelo WhatsApp em 10/12.", true],
+      ["talvez", "Foi pelo WhatsApp em 10/12, sem confirmação: pode ter chegado.", true],
       ["paga", "O cliente já marcou como paga.", true],
       ["venceu", "Venceu em 10/12.", true],
       ["dele", "Foi o cliente que mandou.", true],
     ]);
     expect(draft(files, ["ja", "venceu"]).rows[0].docs.map((d) => d.fileId)).toEqual(["ja", "venceu", "hoje"]);
+    // O vencimento vai junto: quem marca para a manhã seguinte precisa saber o que vence antes.
+    expect(draft(files).rows[0].docs[0].due).toBe(TODAY);
     // Insistir não vale para o que não tem jeito.
     expect(draft([file("4", null)], ["4"]).rows).toEqual([]);
     expect(batchFileProblem(file("1", "mercado"), TODAY)).toBeNull();
@@ -174,6 +211,46 @@ describe("revisão das guias", () => {
   it("o contato que não recebe em lote sai das opções", () => {
     const { rows } = draft([file("2", "mercado")], [], [chat("c1", { phone: "558835110000", noBatch: true })]);
     expect(rows[0].contacts.map((c) => c.phone)).toEqual(["5588998112040"]);
+  });
+
+  it("escolhido numa conversa reservada, ou com o único telefone desligado: ninguém recebe no lugar, e a pessoa sabe por quê", () => {
+    const chosen = chat("r2", { phone: "5588911110009", reserved: true, linked: ["mercado"], receives: ["mercado"] });
+    expect(draft([file("2", "mercado")], ["2"], [chosen]).skipped[0].reason).toBe("Quem recebe por este cliente está numa conversa reservada. Só o responsável manda.");
+    const off = chat("c1", { phone: "5588998822303", unlinked: ["oficina"] });
+    expect(draft([file("3", "oficina")], ["3"], [{ ...off, phone: "5588988223030" }]).skipped[0].reason).toBe("O telefone do cadastro foi desligado deste cliente na conversa.");
+    // Desligado o celular, o fixo do cadastro ainda serve.
+    expect(draft([file("2", "mercado")], [], [chat("c1", { phone: "5588998112040", unlinked: ["mercado"] })]).rows[0].contacts.map((c) => c.phone)).toEqual(["558835110000"]);
+  });
+
+  it("a pasta que a pessoa não acompanha no AppInter não vai para ela por padrão", () => {
+    const desk = { name: "Recepção", phone: "88 97777-0000", clientIds: ["atelie"], folders: ["fiscal"] };
+    const files = [file("das", "atelie"), file("folha", "atelie", { folder: "pessoal", name: "Folha.pdf" })];
+    const only = draft(files, [], [], { people: [desk] });
+    expect(only.rows[0].docs.map((d) => d.fileId)).toEqual(["das"]);
+    expect(only.skipped).toEqual([{ id: "folha", label: "Folha.pdf", client: "Ateliê Lume", reason: NOT_FOLLOWED, canForce: true }]);
+    expect(draft(files, ["folha"], [], { people: [desk] }).rows[0].docs.map((d) => d.fileId)).toEqual(["das", "folha"]);
+    expect(draft([files[1]], [], [], { people: [desk] }).rows).toEqual([]);
+    // Havendo quem acompanhe as duas, é essa pessoa que recebe.
+    const people = [desk, { name: "Dona", phone: "88 96666-0000", clientIds: ["atelie"] }];
+    const both = draft(files, [], [], { people });
+    expect([both.rows[0].contacts.map((c) => c.name), both.rows[0].docs.length, both.skipped]).toEqual([["Dona", "Recepção"], 2, []]);
+    // Vale também para o telefone do cadastro.
+    const rui = { name: "Rui", phone: "88 98822-3030", clientIds: ["oficina"], folders: ["contabil"] };
+    expect(draft([file("5", "oficina")], [], [], { people: [rui] }).skipped[0].reason).toBe(NOT_FOLLOWED);
+  });
+});
+
+describe("conferir de novo", () => {
+  const row = (clientId: string, key: string, ...ids: string[]) => ({ clientId, clientName: clientId, contacts: [{ key, name: key }], docs: ids.map((fileId) => ({ fileId, name: fileId, title: fileId, size: 1 })) });
+  const said = (before: ReturnType<typeof row>[], after: ReturnType<typeof row>[]) => reviewChange("documentos", { rows: before }, { rows: after });
+
+  it("diz o que entrou, o que saiu e quem passou a receber", () => {
+    const before = [row("padaria", "ana", "1", "2"), row("oficina", "rui", "3")];
+    expect(said(before, before)).toBe("Conferido de novo: nada mudou.");
+    expect(said(before, [...before, row("clinica", "bia", "4")])).toBe("Conferido de novo: 1 arquivo entrou.");
+    expect(said(before, [row("padaria", "leo", "1", "5", "6")])).toBe("Conferido de novo: 2 arquivos entraram, 2 arquivos saíram e mudou quem recebe por 1 cliente.");
+    expect(reviewChange("aviso", { rows: [row("a", "x"), row("b", "x"), row("c", "x")] }, { rows: [row("a", "y"), row("b", "y")] })).toBe("Conferido de novo: 1 cliente saiu e mudou quem recebe por 2 clientes.");
+    expect(reviewChange("aviso", { rows: [] }, { rows: [] })).toBe("Conferido de novo: nada mudou.");
   });
 });
 
@@ -258,13 +335,21 @@ describe("custo e hora de sair", () => {
 });
 
 describe("o que chega a cada contato", () => {
+  const open: Pick<BatchContact, "openUntil"> = { openUntil: ago(-2) };
   it("nas 24 horas vai tudo; depois, só com modelo aprovado e só PDF", () => {
-    expect(lineProblem({ open: true }, "folha.xlsx", false)).toBeNull();
-    expect(lineProblem({}, "das.pdf", true)).toBeNull();
-    expect(lineProblem({}, "das.pdf", false)).toBe(NO_TEMPLATE);
-    expect(lineProblem({}, "folha.xlsx", true)).toBe(ONLY_PDF);
+    expect(lineProblem(open, "folha.xlsx", false, NOW)).toBeNull();
+    expect(lineProblem({}, "das.pdf", true, NOW)).toBeNull();
+    expect(lineProblem({}, "das.pdf", false, NOW)).toBe(NO_TEMPLATE);
+    expect(lineProblem({}, "folha.xlsx", true, NOW)).toBe(ONLY_PDF);
     // Aviso não leva arquivo.
-    expect(lineProblem({}, undefined, true)).toBeNull();
+    expect(lineProblem({}, undefined, true, NOW)).toBeNull();
+  });
+  it("marcado para depois, vale a hora em que sai, e não a de agora", () => {
+    const [soon, late] = [new Date(ago(-1)), new Date(ago(-19))];
+    expect([lineProblem(open, "folha.xlsx", false, NOW, soon), lineProblem(open, "das.pdf", true, NOW, late)]).toEqual([null, null]);
+    expect(lineProblem(open, "das.pdf", false, NOW, late)).toBe("Na hora de sair já terão passado 24 horas da última mensagem do cliente, e o modelo ainda não foi aprovado.");
+    expect(lineProblem(open, "folha.xlsx", true, NOW, late)).toBe("Na hora de sair já terão passado 24 horas da última mensagem do cliente: aí o WhatsApp só leva PDF.");
+    expect(lineProblem({}, "das.pdf", false, NOW, late)).toBe(NO_TEMPLATE);
   });
 });
 
@@ -312,16 +397,18 @@ describe("fila", () => {
       states.slice(1).reduce(
         (total, to, i) => {
           const d = countChange(states[i], to);
-          return { sent: total.sent + d.sent, delivered: total.delivered + d.delivered, read: total.read + d.read, failed: total.failed + d.failed };
+          return { sent: total.sent + d.sent, delivered: total.delivered + d.delivered, read: total.read + d.read, failed: total.failed + d.failed, unsure: total.unsure + d.unsure };
         },
-        { sent: 0, delivered: 0, read: 0, failed: 0 },
+        { sent: 0, delivered: 0, read: 0, failed: 0, unsure: 0 },
       );
-    expect(sum(["fila", "enviando", "enviada", "entregue", "lida"])).toEqual({ sent: 1, delivered: 1, read: 1, failed: 0 });
-    expect(sum(["fila", "enviando", "lida"])).toEqual({ sent: 1, delivered: 1, read: 1, failed: 0 });
-    expect(sum(["fila", "enviando", "enviada", "falhou"])).toEqual({ sent: 0, delivered: 0, read: 0, failed: 1 });
-    expect(sum(["fila", "enviando", "falhou", "entregue"])).toEqual({ sent: 1, delivered: 1, read: 0, failed: 0 });
-    expect(sum(["fila", "enviando", "incerta", "enviada"])).toEqual({ sent: 1, delivered: 0, read: 0, failed: 0 });
-    // Mandar de novo a que falhou.
-    expect(sum(["enviando", "falhou", "fila"])).toEqual({ sent: 0, delivered: 0, read: 0, failed: 0 });
+    const none = { sent: 0, delivered: 0, read: 0, failed: 0, unsure: 0 };
+    expect(sum(["fila", "enviando", "enviada", "entregue", "lida"])).toEqual({ ...none, sent: 1, delivered: 1, read: 1 });
+    expect(sum(["fila", "enviando", "lida"])).toEqual({ ...none, sent: 1, delivered: 1, read: 1 });
+    expect(sum(["fila", "enviando", "enviada", "falhou"])).toEqual({ ...none, failed: 1 });
+    expect(sum(["fila", "enviando", "falhou", "entregue"])).toEqual({ ...none, sent: 1, delivered: 1 });
+    expect(sum(["fila", "enviando", "incerta"])).toEqual({ ...none, unsure: 1 });
+    expect(sum(["fila", "enviando", "incerta", "enviada"])).toEqual({ ...none, sent: 1 });
+    // Mandar de novo a que falhou, ou a que ficou sem confirmação.
+    expect([sum(["enviando", "falhou", "fila"]), sum(["enviando", "incerta", "fila"])]).toEqual([none, none]);
   });
 });

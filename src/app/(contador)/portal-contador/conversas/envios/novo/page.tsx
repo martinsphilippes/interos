@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { CircleAlert } from "lucide-react";
-import { DRIVE_MAX_SELECTION } from "@/domain/partners/office-drive";
+import { BATCH_LINK_MAX } from "@/domain/partners/office-chat-batch";
 import { canPortal, requirePortalScreen } from "@/server/auth/partner-session";
 import { reviewBatchAction } from "@/server/accountant-portal/chat-actions";
 import { getBatchSetup, getBatchStart, type BatchSource } from "@/server/accountant-portal/chat-batches";
@@ -11,7 +11,6 @@ import { PageContainer } from "@/components/layout/page-container";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { PageHeader } from "@/components/ui/page-header";
-import { UrlSelect } from "@/components/ui/url-select";
 import { BatchForm } from "@/components/portal-contador/chat-batch-form";
 import { BatchStarter } from "@/components/portal-contador/chat-batch-start";
 import { NoNumber } from "@/components/portal-contador/chat-nav";
@@ -30,7 +29,7 @@ export default async function NovoEnvio({ searchParams }: { searchParams: Promis
   if (!canPortal(ctx, "contador.conversas.enviar-lote")) redirect(BATCHES_PATH);
   const sp = await searchParams;
   const one = (name: string) => [sp[name]].flat()[0] ?? "";
-  const fileIds = one("arquivos").split(",").filter(Boolean).slice(0, DRIVE_MAX_SELECTION);
+  const fileIds = one("arquivos").split(",").filter(Boolean).slice(0, BATCH_LINK_MAX);
   const from: BatchSource | undefined = fileIds.length ? { fileIds } : one("pasta") ? { folder: one("pasta"), competence: one("mes") } : undefined;
   const notice = !from && one("tipo") === "aviso";
   const crumbs = [{ label: "Envios", href: BATCHES_PATH }];
@@ -45,7 +44,8 @@ export default async function NovoEnvio({ searchParams }: { searchParams: Promis
     );
   }
 
-  const setup = await getBatchSetup(ctx, { channelId: one("numero"), from });
+  const at = new Date().getTime();
+  const setup = await getBatchSetup(ctx, from);
   const title = notice ? "Novo aviso" : "Conferir o envio";
   const steps = [...crumbs, { label: "Novo", href: newBatchHref() }, { label: notice ? "Aviso" : "Conferir" }];
   if ("problem" in setup) {
@@ -66,13 +66,8 @@ export default async function NovoEnvio({ searchParams }: { searchParams: Promis
   }
   return (
     <PageContainer>
-      <PageHeader
-        title={title}
-        description={setup.folder}
-        breadcrumbs={steps}
-        actions={setup.channels.length > 1 ? <UrlSelect param="numero" label="Número que manda" value={setup.channelId} options={setup.channels.map((c) => ({ value: c.id, label: [...new Set([c.label, c.phone])].join(" · ") }))} /> : undefined}
-      />
-      <BatchForm key={JSON.stringify([ctx.office.id, setup.channelId, from])} officeId={ctx.office.id} myName={ctx.user.name} setup={setup} from={from} check={reviewBatchAction} />
+      <PageHeader title={title} description={setup.folder} breadcrumbs={steps} />
+      <BatchForm key={JSON.stringify([ctx.office.id, from])} officeId={ctx.office.id} myName={ctx.user.name} at={at} setup={setup} from={from} check={reviewBatchAction} />
     </PageContainer>
   );
 }

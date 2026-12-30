@@ -35,6 +35,8 @@ import { entityOf } from "./store";
 
 const templateId = (officeId: string, metaId: string) => `${officeId}__${metaId}`;
 const templateRef = (id: string) => col(COLLECTIONS.partnerChatTemplates).doc(id);
+/** A vez da conta: quem mexe em todos os modelos dela trava aqui, mesmo sem o documento existir. */
+const accountRef = ({ officeId, wabaId }: Pick<ChatChannel, "officeId" | "wabaId">) => templateRef(templateId(officeId, `conta ${wabaId}`));
 
 export const officeTemplates = (officeId: string): Promise<ChatTemplate[]> => list<ChatTemplate>(COLLECTIONS.partnerChatTemplates, { where: [["officeId", "==", officeId]] });
 /** Os que valem para um número: cada conta na Meta tem os seus. */
@@ -45,8 +47,10 @@ export const accountTemplates = (channel: Pick<ChatChannel, "officeId" | "wabaId
 function fromMeta(m: MetaTemplate): Pick<ChatTemplate, "body" | "footer" | "header"> {
   const part = (type: string) => m.components?.find((c) => c.type === type);
   const [header, body, footer] = [part("HEADER"), part("BODY")?.text ?? "", part("FOOTER")?.text];
-  // Cabeçalho de texto com campo, foto, vídeo ou botão com endereço variável: o portal não tem com que preencher.
-  const extras = header?.text?.includes("{{") || part("BUTTONS")?.buttons?.some((b) => b.url?.includes("{{") || !["URL", "PHONE_NUMBER", "QUICK_REPLY"].includes(b.type));
+  // Campo com nome no lugar do número, cabeçalho de texto com campo, foto, vídeo ou botão com endereço variável: o portal
+  // não tem com que preencher.
+  const named = /\{\{\s*[^\d\s}]/.test(body);
+  const extras = named || header?.text?.includes("{{") || part("BUTTONS")?.buttons?.some((b) => b.url?.includes("{{") || !["URL", "PHONE_NUMBER", "QUICK_REPLY"].includes(b.type));
   const kind = header?.format === "DOCUMENT" && !extras ? "documento" : (header && header.format !== "TEXT") || extras ? "outro" : undefined;
   return { body, ...(footer ? { footer } : {}), ...(kind ? { header: kind } : {}) };
 }
@@ -65,14 +69,16 @@ export async function syncTemplates(channel: ChatChannel): Promise<{ ok: true; t
   const useful = read.templates.filter((m) => m.category !== "AUTHENTICATION");
   await docdb.runTransaction(async (tx) => {
     // Dois números da mesma conta sincronizam juntos: a trava é da conta.
-    await tx.get(templateRef(templateId(channel.officeId, `conta ${channel.wabaId}`)));
+    await tx.get(accountRef(channel));
     const found = await tx.getUnlocked(col(COLLECTIONS.partnerChatTemplates).where("officeId", "==", channel.officeId).where("wabaId", "==", channel.wabaId));
     const mine = new Map(found.docs.map((d) => [d.id, entityOf<ChatTemplate>(d)]));
     for (const m of useful) {
       const id = templateId(channel.officeId, m.id);
       const before = mine.get(id);
       const content = fromMeta(m);
-      const fields = before && before.body === content.body ? before.fields : unknownFields(content.body);
+      // Uma palavra corrigida na Meta não faz o portal esquecer o que preenche em cada campo.
+      const now = unknownFields(content.body);
+      const fields = before?.fields.length === now.length ? before.fields : now;
       const next: Omit<ChatTemplate, "id"> = {
         organizationId: ORG_ID,
         officeId: channel.officeId,
@@ -208,20 +214,38 @@ export async function createTemplate(officeId: string, channelId: string, input:
   return submit(channel, { ...checked, examples, category: input.promotional ? "MARKETING" : "UTILITY", withDocument: input.withDocument }, actor, now);
 }
 
-/** Cria os que faltam dos quatro de todo escritório. O que está em análise ou aprovado não é repetido. */
+/** Quanto dura a vez de quem cria os quatro. Se o servidor cair no meio, ela vence sozinha. */
+const TURN_MS = 2 * 60_000;
+
+/**
+ * Cria os que faltam dos quatro de todo escritório. O que está em análise ou aprovado não é repetido, e nem os que outra
+ * pessoa está criando agora.
+ */
 export async function createStandards(officeId: string, channelId: string, actor: PartnerActor, now: Date = new Date()): Promise<{ created: number; problem?: string }> {
   const [office, channel] = await Promise.all([getById<PartnerOffice>(COLLECTIONS.partnerOffices, officeId), readyChannel(officeId, channelId)]);
   if (!office) throw new BusinessError("Escritório não encontrado.");
+  const turn = accountRef(channel);
+  const free = await docdb.runTransaction(async (tx) => {
+    const snap = await tx.get(turn);
+    if (snap.exists && String(snap.get("until")) > now.toISOString()) return false;
+    tx.set(turn, { until: new Date(now.getTime() + TURN_MS).toISOString() });
+    return true;
+  });
   let created = 0;
-  for (const kind of missingStandards(await accountTemplates(channel))) {
-    try {
-      await submit(channel, { ...standardTemplate(kind, office.name), category: "UTILITY", withDocument: STANDARD_DEFS[kind].header === "documento", standard: kind }, actor, now);
-      created++;
-    } catch (error) {
-      if (!(error instanceof BusinessError)) throw error;
-      // Os que já foram ficam: a pessoa repete e só os que faltam vão.
-      return { created, problem: `${STANDARD_DEFS[kind].title}: ${error.message}` };
+  if (!free) return { created, problem: "Os modelos já estão sendo criados. Espere um minuto e atualize a página." };
+  try {
+    for (const kind of missingStandards(await accountTemplates(channel))) {
+      try {
+        await submit(channel, { ...standardTemplate(kind, office.name), category: "UTILITY", withDocument: STANDARD_DEFS[kind].header === "documento", standard: kind }, actor, now);
+        created++;
+      } catch (error) {
+        if (!(error instanceof BusinessError)) throw error;
+        // Os que já foram ficam: a pessoa repete e só os que faltam vão.
+        return { created, problem: `${STANDARD_DEFS[kind].title}: ${error.message}` };
+      }
     }
+    return { created };
+  } finally {
+    await turn.delete();
   }
-  return { created };
 }

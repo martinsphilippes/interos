@@ -152,8 +152,8 @@ export interface DriveShare extends BaseEntity {
 
 const GB = 1024 ** 3;
 export const DRIVE_FILE_MAX_BYTES = 100 * 1024 * 1024;
-/** Arquivos escolhidos de uma vez. */
-export const DRIVE_MAX_BATCH = 100;
+/** Arquivos enviados de uma vez: a pasta com as guias do mês inteira. */
+export const DRIVE_MAX_BATCH = 1000;
 /** Arquivos por ação em lote, por link e por .zip. */
 export const DRIVE_MAX_SELECTION = 100;
 /** Um .zip precisa descer em 5 minutos (limite da Vercel): dá certo a partir de 8 Mbps. */
@@ -436,17 +436,32 @@ const singular = (word: string) => {
 const folderWords = (v: string) => wordsOf(v).map(singular).join(" ").replace("contrato social", "contrato-social").split(" ");
 const phrase = (words: readonly string[]) => ` ${words.join(" ")} `;
 
+/**
+ * O nome fala do DAS? "das" também é preposição ("Relatório das vendas"). Vale abrindo o nome e em maiúsculas no meio de
+ * minúsculas; com o nome todo em maiúsculas, só depois de "guia" e antes do mês, de um número ou do fim: "RELATORIO DAS
+ * VENDAS" não é a guia, "RECIBO DAS 11-2026" é.
+ */
+export function namesDas(stem: string): boolean {
+  const words = wordsOf(stem);
+  if (words[0] === "das") return true;
+  if (/\p{Ll}/u.test(stem)) return /(?<!\p{Lu})DAS(?!\p{Lu})/u.test(stem);
+  const closes = (next: string | undefined) => next === undefined || /^\d/.test(next) || MONTH_WORDS.some((m) => m === next || m.slice(0, 3) === next);
+  return words.some((w, i) => w === "das" && (words[i - 1] === "guia" || closes(words[i + 1])));
+}
+
 function folderIn(stem: string, extension: string, own: readonly DriveFolder[]): string | undefined {
   const words = wordsOf(stem);
   const text = phrase(words);
   const singulars = new Set(folderWords(stem));
   const mine = own.filter((f) => folderWords(f.name).every((w) => singulars.has(w))).sort((a, b) => b.name.length - a.name.length)[0];
   if (mine) return mine.id;
-  // "das" também é preposição ("Relatório das vendas"): só conta em maiúsculas ou abrindo o nome.
-  const isDas = words[0] === "das" || /(?<![A-Z])DAS(?![A-Z])/.test(stem);
+  const isDas = namesDas(stem);
   for (const [folder, list] of FOLDER_WORDS) if (list.some((w) => (w !== "das" || isDas) && text.includes(` ${w} `))) return folder;
   return ACCESS_KEY.test(stem) ? "fiscal" : FOLDER_BY_EXTENSION[extension];
 }
+
+/** Número que abre o nome e conta alguma coisa, sem ser o código do cliente: "2ª via", "13 salário", "3 tri". */
+const COUNTED = /^\d{1,2}(?:[ºª°]|[-._ ]{0,3}[ao]?[-._ ]{0,3}(?:vias?|sal[aá]rio|parcela|quota|cota|tri|trim|trimestre|quinzena|semana)(?!\p{L}))/iu;
 
 /** Não distinguem um cliente de outro: ficam fora da comparação de nomes. */
 const COMPANY_WORDS = new Set(["ltda", "me", "epp", "eireli", "mei", "sa", "cia", "de", "da", "do", "das", "dos", "e"]);
@@ -475,31 +490,32 @@ export function placeGuesser(clients: readonly DriveClient[], own: readonly Driv
     return prepared.find((c) => c.document.length === 11 && cpfs.has(c.document))?.id;
   };
 
-  /** Nome inteiro no arquivo ou, sem outro parecido, as duas primeiras palavras ou mais. */
+  /**
+   * Quem tem mais do nome no arquivo, a partir das duas primeiras palavras. "FOLHA ROCHA E FILHOS" é da "Rocha e Filhos
+   * Transportes", e não da "Rocha". Um pedaço de nome não vence o nome inteiro de outro cliente: aí é dúvida.
+   */
   const byName = (stem: string): { id: string; whole: boolean } | undefined => {
     const text = phrase(nameWords(stem));
-    let best: { id: string; score: number } | null = null;
-    let tie = false;
-    for (const c of prepared) {
-      let score = 0;
-      for (const name of c.names) {
+    const hits = prepared.flatMap(({ id, names }) => {
+      const found = names.flatMap((name) => {
         for (let n = name.length; n >= Math.min(2, name.length); n--) {
-          const start = name.slice(0, n);
+          const [start, whole] = [name.slice(0, n), n === name.length];
           const letters = start.join("").length;
-          if (letters < (n === name.length ? 4 : 8) || !text.includes(phrase(start))) continue;
-          score = Math.max(score, letters + (n === name.length ? 1000 : 0));
-          break;
+          if (letters >= (whole ? 4 : 8) && text.includes(phrase(start))) return [{ id, whole, words: phrase(start), score: letters * 2 + Number(whole) }];
         }
-      }
-      if (!score || (best && score < best.score)) continue;
-      tie = Boolean(best && best.score === score);
-      best = { id: c.id, score };
-    }
-    return best && !tie ? { id: best.id, whole: best.score >= 1000 } : undefined;
+        return [];
+      });
+      return found.sort((a, b) => b.score - a.score).slice(0, 1);
+    });
+    const [best, next] = hits.sort((a, b) => b.score - a.score);
+    if (!best || next?.score === best.score) return undefined;
+    return !best.whole && hits.some((h) => h.whole && !best.words.includes(h.words)) ? undefined : best;
   };
 
   const byCode = (stem: string): string | undefined => {
-    const first = codeKey(stem.trim().split(/[\s_\-.]+/)[0] ?? "");
+    const text = stem.trim();
+    if (text.search(FULL_DATE) === 0 || COUNTED.test(text)) return undefined;
+    const first = codeKey(text.split(/[\s_\-.]+/)[0] ?? "");
     const hits = first ? prepared.filter((c) => c.code === first) : [];
     return hits.length === 1 ? hits[0].id : undefined;
   };
@@ -585,9 +601,9 @@ export function changeFile(file: DriveFile, change: FileChange, ctx: FileChangeC
     competence: change.competence === undefined ? file.competence : change.competence,
   };
   if (samePlace(place, file)) return { file };
-  // Nada do que era de um cliente chega ao outro: nem o lugar no app, nem o pedido ou a conversa em que o arquivo veio. O
-  // que o cliente mandou passa a ser um arquivo do escritório: o cliente novo não o enviou.
-  const leaves = place.clientId !== file.clientId ? { ...OUT_OF_APP, fromClient: undefined, askId: undefined, ticketIds: undefined } : {};
+  // Nada do que era de um cliente chega ao outro: nem o lugar no app, nem o pedido ou a conversa em que o arquivo veio, nem
+  // a marca de que já foi pelo WhatsApp. O que o cliente mandou passa a ser um arquivo do escritório: o novo não o enviou.
+  const leaves = place.clientId !== file.clientId ? { ...OUT_OF_APP, fromClient: undefined, askId: undefined, ticketIds: undefined, wa: undefined } : {};
   return next({ ...place, ...leaves }, `Moveu para ${placeLabel(place, ctx.folders, ctx.clientName)}${file.inApp && "inApp" in leaves ? " e tirou do app do cliente" : ""}`);
 }
 

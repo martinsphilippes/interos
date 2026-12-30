@@ -6,7 +6,7 @@ import Link from "next/link";
 import { ChevronRight, FolderOpen, Megaphone } from "lucide-react";
 import { addMonths, monthOf } from "@/domain/partners/bank-calendar";
 import { periodText } from "@/domain/partners/office-chat-batch";
-import { DRIVE_MAX_BATCH, competenceOptions } from "@/domain/partners/office-drive";
+import { competenceOptions } from "@/domain/partners/office-drive";
 import type { BatchStart } from "@/server/accountant-portal/chat-batches";
 import { formatNumber } from "@/lib/format";
 import { Button } from "@/components/ui/button";
@@ -77,9 +77,7 @@ export function BatchStarter({ officeId, home, upload }: { officeId: string; hom
             <Card>
               <CardHeader>
                 <CardTitle>Guias que estão no computador</CardTitle>
-                <CardDescription>
-                  O cliente, a pasta e o mês são reconhecidos pelo nome do arquivo. Tudo fica guardado no DriveInter. Até {DRIVE_MAX_BATCH} por vez.
-                </CardDescription>
+                <CardDescription>Escolha todas de uma vez: o cliente, a pasta e o mês são reconhecidos pelo nome do arquivo. Tudo fica guardado no DriveInter.</CardDescription>
               </CardHeader>
               <CardContent className="flex flex-wrap items-center gap-x-3 gap-y-2">
                 <DriveUploadButton officeId={officeId} today={home.today} clients={home.clients} folders={home.folders} own={home.own} preset={{}} whatsapp="seguir" />

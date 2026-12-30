@@ -4,7 +4,7 @@
  */
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("next/server", async (original) => ({ ...(await original<typeof import("next/server")>()), after: (run: () => Promise<unknown>) => void background.push(run()) }));
-import { create, getById, list, remove, update } from "@/server/db";
+import { col, create, getById, list, remove, update } from "@/server/db";
 import { COLLECTIONS } from "@/domain/types";
 import { DEFAULT_HOURS, MAX_QUICK_REPLIES, closedTextOf, type ChatChannel, type ChatSettings, type ChatUsage } from "@/domain/partners/office-chat";
 import type { ChatTemplate } from "@/domain/partners/office-chat-templates";
@@ -402,6 +402,21 @@ describe("modelos", () => {
     expect(await createStandards(w.id, w.channel.id, w.ana)).toEqual({ created: 1 });
   });
 
+  it("dois cliques juntos criam quatro, e a vez de quem caiu no meio vence sozinha", async () => {
+    const w = await chatWorld();
+    const results = await Promise.all([createStandards(w.id, w.channel.id, w.ana), createStandards(w.id, w.channel.id, w.bruno)]);
+    expect(results.map((r) => r.created).sort()).toEqual([0, 4]);
+    expect(results.find((r) => !r.created)!.problem).toContain("já estão sendo criados");
+    expect(await templates(w)).toHaveLength(4);
+    // Um servidor caiu com a vez: dois minutos depois, outro consegue.
+    const turn = col(COLLECTIONS.partnerChatTemplates).doc(`${w.id}__conta ${w.wabaId}`);
+    await turn.set({ until: new Date(Date.now() + 60_000).toISOString() });
+    expect(await createStandards(w.id, w.channel.id, w.ana)).toMatchObject({ created: 0, problem: expect.stringContaining("já estão sendo criados") });
+    await turn.set({ until: new Date(Date.now() - 1000).toISOString() });
+    expect(await createStandards(w.id, w.channel.id, w.ana)).toEqual({ created: 0 });
+    expect((await turn.get()).exists).toBe(false);
+  });
+
   it("cria um próprio, com os campos entre chaves", async () => {
     const w = await chatWorld();
     const make = (more: object = {}) => createTemplate(w.id, w.channel.id, { title: "Lembrete do pró-labore", text: "Olá, {contato}! Lembre de {assunto} até sexta.", promotional: false, withDocument: false, examples: ["", "pagar o  pró-labore"], ...more }, w.bruno);
@@ -441,6 +456,19 @@ describe("modelos", () => {
       { id: mine.id, title: "Lembrete", status: "aprovado", category: "divulgacao", fields: [{ key: "contato", label: "Contato" }], createdByName: "Ana" },
       { id: recent.id, title: "Recente", status: "analise" },
     ]);
+  });
+
+  it("texto mudado na Meta: os campos daqui valem enquanto a quantidade for a mesma; campo com nome não serve", async () => {
+    const w = await chatWorld();
+    const mine = await createTemplate(w.id, w.channel.id, { title: "Lembrete", text: "Olá, {contato}! Tudo certo?", promotional: false, withDocument: false, examples: [] }, w.ana);
+    const says = async (text: string) => {
+      metaSays("/message_templates", { json: { data: [{ id: mine.id.split("__")[1], name: mine.name, language: "pt_BR", status: "APPROVED", category: "UTILITY", components: [{ type: "BODY", text }] }] } }, true);
+      await syncTemplates(w.channel);
+      return (await templates(w))[0];
+    };
+    expect(await says("Oi, {{1}}! Podemos conversar?")).toMatchObject({ body: "Oi, {{1}}! Podemos conversar?", fields: [{ key: "contato", label: "Contato" }] });
+    expect(await says("Oi, {{1}}! Sobre {{2}}, podemos conversar?")).toMatchObject({ fields: [{ key: "livre", label: "Campo 1" }, { key: "livre", label: "Campo 2" }] });
+    expect(await says("Oi, {{nome}}! Podemos conversar?")).toMatchObject({ header: "outro", fields: [] });
   });
 });
 

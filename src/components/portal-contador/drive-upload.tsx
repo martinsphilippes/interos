@@ -4,10 +4,12 @@ import * as React from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { AlertTriangle, CheckCircle2, MessagesSquare, RotateCcw, Send, Upload, X } from "lucide-react";
+import { BATCH_LINK_MAX } from "@/domain/partners/office-chat-batch";
 import {
   DRIVE_ACCEPT,
   DRIVE_FILE_MAX_BYTES,
   DRIVE_MAX_BATCH,
+  DRIVE_MAX_SELECTION,
   EVIDENCE_LABELS,
   GENERAL_FOLDER,
   OFFICE_OWN,
@@ -24,6 +26,7 @@ import { formatBytes } from "@/domain/stored-files";
 import type { PublishResult } from "@/server/accountant-portal/client-app-actions";
 import type { DriveClientOption, FinishedUpload } from "@/server/accountant-portal/drive";
 import type { ShareResult } from "@/server/accountant-portal/drive-actions";
+import { formatNumber } from "@/lib/format";
 import { DropHint, FileDropZone, useLeaveGuard, useWindowDrop } from "@/components/files/file-drop-zone";
 import { TransferError } from "@/components/files/stored-file-transfer";
 import { Button } from "@/components/ui/button";
@@ -32,7 +35,7 @@ import { Progress } from "@/components/ui/progress";
 import { Select } from "@/components/ui/select";
 import { Switch } from "@/components/ui/switch";
 import { GuideFields, NO_GUIDE, ReachNote, guideInfo, isReadable, readGuideDraft, readGuideDrafts, type AppFilesAccess, type GuideDraft } from "./app-publish";
-import { newBatchHref } from "./chat-path";
+import { folderBatchHref, newBatchHref } from "./chat-path";
 import { ClientSelect } from "./client-select";
 import { OWN_OPTION, pickedFile, sendDriveFile } from "./drive-file";
 import { ShareDialog, type ShareTarget } from "./drive-share";
@@ -93,6 +96,8 @@ export function DriveUploadButton(props: DriveUploadProps) {
 
 /** Enviados ao mesmo tempo: mais que isto só divide a mesma internet. */
 const PARALLEL = 3;
+/** Linhas desenhadas de uma vez: numa pasta de centenas de guias, o que falta resolver vem primeiro. */
+const ROWS = 50;
 
 function UploadDialog({ officeId, today, clients, folders, own, preset, share, app, whatsapp, first, onClose }: DriveUploadProps & { first: readonly File[]; onClose: () => void }) {
   const router = useRouter();
@@ -115,7 +120,7 @@ function UploadDialog({ officeId, today, clients, folders, own, preset, share, a
       sent: 0,
     };
   };
-  /** Separa o que dá para enviar; o que falta escolher vem primeiro. */
+  /** Separa o que dá para enviar, na ordem da pasta; o que falta escolher vem primeiro. */
   const sort = (files: readonly File[], current: readonly Item[]) => {
     const picked = files.map(pickedFile);
     const bad = picked.flatMap((f) => {
@@ -125,12 +130,14 @@ function UploadDialog({ officeId, today, clients, folders, own, preset, share, a
     const seen = new Set(current.map((i) => i.key));
     const fresh = picked.filter((f) => !driveFileProblem(f)).map(toItem).filter((i) => !seen.has(i.key) && seen.add(i.key));
     const all = [...current, ...fresh];
-    return { items: [...all.filter((i) => !i.client), ...all.filter((i) => i.client)].slice(0, DRIVE_MAX_BATCH), bad, extra: Math.max(0, all.length - DRIVE_MAX_BATCH) };
+    return { items: firstThose((i) => !i.client, all.slice(0, DRIVE_MAX_BATCH)), bad, extra: all.slice(DRIVE_MAX_BATCH).map((i) => i.file.name) };
   };
   const [start] = React.useState(() => sort(first, []));
   const [items, setItems] = React.useState<Item[]>(start.items);
   const [refused, setRefused] = React.useState(start.bad);
+  /** Os que não couberam nesta vez. */
   const [extra, setExtra] = React.useState(start.extra);
+  const [size, setSize] = React.useState(ROWS);
   const [stage, setStage] = React.useState<"escolher" | "enviar" | "pronto">("escolher");
   const [asked, setAsked] = React.useState(false);
   const [target, setTarget] = React.useState<ShareTarget | null>(null);
@@ -162,26 +169,31 @@ function UploadDialog({ officeId, today, clients, folders, own, preset, share, a
     );
   }, [inApp, items, today]);
   const forApp = (i: Item) => inApp && i.client !== OFFICE_OWN;
-  const reading = items.some((i) => forApp(i) && guideOf(i).from === "lendo");
+  const reading = items.filter((i) => forApp(i) && guideOf(i).from === "lendo").length;
   const guideError = (i: Item) => {
     const g = forApp(i) ? guideInfo(guideOf(i)) : null;
     return g && "error" in g ? g.error : undefined;
   };
   /** O que já estava no app fica como está: a guia pode ter sido corrigida à mão. */
   const toApp = async (list: readonly Item[]) => {
-    const files = list.filter((i) => i.saved && !i.saved.inApp && forApp(i));
+    // Os de um cliente vão juntos: ele é avisado uma vez.
+    const files = list.filter((i) => i.saved && !i.saved.inApp && forApp(i)).sort((a, b) => a.client.localeCompare(b.client));
     if (!app || !files.length) return;
-    const r = await app.publish({
-      officeId,
-      items: files.map((i) => {
-        const g = guideInfo(guideOf(i));
-        return { id: i.saved!.id, ...("info" in g ? g.info : {}) };
-      }),
-    });
-    if (!r.ok) return setOutOfApp({ items: files, reason: r.error });
-    const { reach, refused } = r.data;
-    setOutOfApp(refused.length ? { items: [], reason: refused.map((f) => `${f.name}: ${f.reason}`).join(" ") } : null);
-    setTold((t) => [...t, reach]);
+    const refused: string[] = [];
+    setOutOfApp(null);
+    for (let at = 0; at < files.length; at += DRIVE_MAX_SELECTION) {
+      const r = await app.publish({
+        officeId,
+        items: files.slice(at, at + DRIVE_MAX_SELECTION).map((i) => {
+          const g = guideInfo(guideOf(i));
+          return { id: i.saved!.id, ...("info" in g ? g.info : {}) };
+        }),
+      });
+      if (!r.ok) return setOutOfApp({ items: files.slice(at), reason: r.error });
+      refused.push(...r.data.refused.map((f) => `${f.name}: ${f.reason}`));
+      setTold((t) => [...t, r.data.reach]);
+    }
+    if (refused.length) setOutOfApp({ items: [], reason: refused.join(" ") });
   };
 
   const missing = items.filter((i) => !i.client);
@@ -190,7 +202,9 @@ function UploadDialog({ officeId, today, clients, folders, own, preset, share, a
 
   const send = async (list: readonly Item[]) => {
     setAsked(true);
-    if (list.some((i) => !i.client || guideError(i))) return;
+    const unfinished = (i: Item) => !i.client || guideError(i) !== undefined;
+    // Uma vez, no clique: a linha não pula de lugar enquanto a pessoa a resolve.
+    if (list.some(unfinished)) return setItems((all) => firstThose(unfinished, all));
     const controller = new AbortController();
     abort.current = controller;
     setStage("enviar");
@@ -217,8 +231,8 @@ function UploadDialog({ officeId, today, clients, folders, own, preset, share, a
     await Promise.all(Array.from({ length: PARALLEL }, work));
     await toApp(done);
     const saved = [...items.filter((i) => i.saved), ...done];
-    const next = forWhatsApp(saved);
-    if (whatsapp === "seguir" && next.length && saved.length === items.length) return router.push(newBatchHref(next));
+    const next = whatsAppHref(saved);
+    if (whatsapp === "seguir" && next && next !== newBatchHref() && saved.length === items.length && !extra.length) return router.push(next);
     setStage("pronto");
     router.refresh();
   };
@@ -227,7 +241,8 @@ function UploadDialog({ officeId, today, clients, folders, own, preset, share, a
     if (stage !== "enviar") onClose();
   };
   const failed = items.filter((i) => i.status === "erro");
-  const toWhatsApp = whatsapp ? forWhatsApp(items) : [];
+  const listed = stage === "pronto" ? firstThose((i) => i.status === "erro", items) : items;
+  const toWhatsApp = whatsapp ? whatsAppHref(items) : undefined;
   const names = new Map(clients.map((c) => [c.id, c.name]));
   const unreached = new Set(told.flatMap((r) => r.missing));
   /** Um grupo por cliente, para mandar a cada um só o que é dele. Quem recebeu pelo app não precisa do link. */
@@ -251,11 +266,12 @@ function UploadDialog({ officeId, today, clients, folders, own, preset, share, a
           </DialogHeader>
           <DialogBody className="flex flex-col gap-3 py-3">
             {stage === "escolher" ? (
-              <FileDropZone onFiles={add} label={items.length ? "Escolher mais" : "Escolher arquivos"} accept={DRIVE_ACCEPT} hint={`Até ${DRIVE_MAX_BATCH} por vez, de até ${formatBytes(DRIVE_FILE_MAX_BYTES)} cada.`} />
+              <FileDropZone onFiles={add} label={items.length ? "Escolher mais" : "Escolher arquivos"} accept={DRIVE_ACCEPT} hint={`Pode escolher a pasta inteira. Até ${formatBytes(DRIVE_FILE_MAX_BYTES)} cada um.`} />
             ) : null}
-            {stage === "escolher" && extra ? (
-              <p role="status" className="text-sm text-warning-fg">
-                Entraram os primeiros {DRIVE_MAX_BATCH}. Mande {extra === 1 ? "o outro" : `os outros ${extra}`} em seguida.
+            {stage !== "enviar" && extra.length ? (
+              <p role="status" className="text-sm text-warning-fg [overflow-wrap:anywhere]">
+                Vão {formatNumber(DRIVE_MAX_BATCH)} por vez. {extra.length === 1 ? "Ficou para depois: " : `Ficaram ${formatNumber(extra.length)} para depois, a partir de `}
+                {extra[0]}.
               </p>
             ) : null}
             {stage === "escolher" && refused.length ? (
@@ -326,7 +342,7 @@ function UploadDialog({ officeId, today, clients, folders, own, preset, share, a
 
             {items.length ? (
               <ul className="divide-y divide-border rounded-lg border border-border bg-surface">
-                {(stage === "pronto" ? [...failed, ...items.filter((i) => i.status !== "erro")] : items).map((i) => (
+                {listed.slice(0, size).map((i) => (
                   <li key={i.key} className="relative grid grid-cols-2 gap-2 p-3 md:grid-cols-[minmax(0,1fr)_14rem_9rem_10rem_2rem] md:items-center">
                     <div className="col-span-2 min-w-0 max-md:pr-10 md:col-span-1">
                       <p className="break-words text-sm font-medium text-foreground">{i.saved?.name ?? i.file.name}</p>
@@ -359,6 +375,11 @@ function UploadDialog({ officeId, today, clients, folders, own, preset, share, a
                 ))}
               </ul>
             ) : null}
+            {listed.length > size ? (
+              <Button variant="ghost" size="sm" className="shrink-0 self-start max-md:h-11" onClick={() => setSize(size + ROWS)}>
+                Mostrar mais ({formatNumber(listed.length - size)})
+              </Button>
+            ) : null}
           </DialogBody>
           <DialogFooter className="sm:items-center">
             {stage === "escolher" ? (
@@ -371,8 +392,8 @@ function UploadDialog({ officeId, today, clients, folders, own, preset, share, a
                 <Button variant="outline" onClick={onClose}>
                   Cancelar
                 </Button>
-                <Button disabled={!items.length || reading} onClick={() => send(items)}>
-                  <Upload /> {reading ? "Lendo as guias…" : items.length > 1 ? `Enviar ${items.length} arquivos` : "Enviar"}
+                <Button disabled={!items.length || reading > 0} onClick={() => send(items)}>
+                  <Upload /> {reading ? `Lendo as guias (${formatNumber(reading)})…` : items.length > 1 ? `Enviar ${formatNumber(items.length)} arquivos` : "Enviar"}
                 </Button>
               </>
             ) : stage === "enviar" ? (
@@ -386,12 +407,12 @@ function UploadDialog({ officeId, today, clients, folders, own, preset, share, a
                     <RotateCcw /> Tentar de novo ({failed.length})
                   </Button>
                 ) : null}
-                <Button variant={toWhatsApp.length ? "outline" : "primary"} onClick={onClose}>
+                <Button variant={toWhatsApp ? "outline" : "primary"} onClick={onClose}>
                   <CheckCircle2 /> Fechar
                 </Button>
-                {toWhatsApp.length ? (
+                {toWhatsApp ? (
                   <Button asChild>
-                    <Link href={newBatchHref(toWhatsApp)}>
+                    <Link href={toWhatsApp} onClick={onClose}>
                       <MessagesSquare /> Mandar pelo WhatsApp
                     </Link>
                   </Button>
@@ -406,8 +427,20 @@ function UploadDialog({ officeId, today, clients, folders, own, preset, share, a
   );
 }
 
-/** Os guardados que têm a quem mandar. */
-const forWhatsApp = (items: readonly Item[]): string[] => [...new Set(items.flatMap((i) => (i.saved && i.client !== OFFICE_OWN ? [i.saved.id] : [])))];
+const firstThose = (first: (i: Item) => boolean, items: readonly Item[]): Item[] => [...items.filter(first), ...items.filter((i) => !first(i))];
+
+/**
+ * A conferência dos guardados que têm a quem mandar. Com mais do que cabe no endereço, a da pasta e do mês; se forem de
+ * várias pastas, o começo do envio, que mostra cada uma.
+ */
+function whatsAppHref(items: readonly Item[]): string | undefined {
+  const ready = items.filter((i) => i.saved && i.client !== OFFICE_OWN);
+  const ids = [...new Set(ready.map((i) => i.saved!.id))];
+  if (!ids.length) return undefined;
+  if (ids.length <= BATCH_LINK_MAX) return newBatchHref(ids);
+  const [{ folder, competence }] = ready;
+  return competence && ready.every((i) => i.folder === folder && i.competence === competence) ? folderBatchHref(folder, competence) : newBatchHref();
+}
 
 const NO_MONTH = "sem";
 const STATUS_TEXT: Record<ItemStatus, string | null> = { escolhendo: null, fila: "na fila", enviando: "enviando", guardado: "guardado", repetido: "já estava guardado", erro: null };

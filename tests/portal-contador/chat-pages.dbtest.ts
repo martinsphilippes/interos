@@ -46,6 +46,7 @@ beforeEach(() => {
   fakeMeta();
 });
 afterEach(async () => {
+  vi.useRealTimers();
   await Promise.all(background.splice(0));
   restoreOutside();
 });
@@ -173,9 +174,13 @@ describe("envio em lote", () => {
     await expect(show(NewBatchScreen)).rejects.toThrow("REDIRECT /portal-contador/conversas/envios");
   });
 
+  /** A página, vista nesta hora. */
+  const at = (now: string) => void vi.useFakeTimers({ toFake: ["Date"], now: new Date(now) });
+
   it("confere uma pasta: quem recebe, quem fica de fora, como chega e quanto custa", async () => {
     const w = await chatWorld();
     await guides(w);
+    at("2026-12-14T15:00:00Z");
     signIn(w, "bruno");
     const { text } = await show(NewBatchScreen, FOLDER);
     for (const part of ["Conferir o envio", "Fiscal de novembro de 2026", "Padaria Central", "DAS de novembro de 2026", "Oficina Boa Vista", "Fica de fora (1)", "Clínica Vida: GPS.pdf", "Sem telefone no cadastro do cliente.", "Pôr o telefone"]) expect(text).toContain(part);
@@ -185,7 +190,22 @@ describe("envio em lote", () => {
     expect(text).toContain("2 mensagens para 1 pessoa");
     expect(text).toContain("A Meta cobra até R$ 0,07 do escritório.");
     expect(text).toContain("Mandar agora");
+    expect(text).not.toContain("Quando sai");
     expect(text).not.toContain("Número que manda");
+  });
+
+  it("de noite, espera a manhã: quem recebe, o custo e o que vence antes são os da hora de sair", async () => {
+    const w = await chatWorld();
+    const { darf } = await guides(w);
+    // Na sexta à tarde a cliente escreveu; o escritório confere às 20h30, e segunda as 24 horas já passaram.
+    await makeChat(w, { phone: JOANA, profileName: "Joana", linked: [w.padaria, w.oficina], lastInboundAt: "2026-12-11T18:00:00.000Z" });
+    await update(COLLECTIONS.partnerFiles, darf, { app: { at: "2026-12-10T12:00:00.000Z", byName: "Bruno", dueDate: "2026-12-12" } } as never);
+    at("2026-12-11T23:30:00Z");
+    signIn(w, "bruno");
+    const { text, html } = await show(NewBatchScreen, FOLDER);
+    for (const part of ["Quando sai", "Segunda, 14/12, às 8h", "Deixar marcado", "Oficina Boa Vista: a guia vence antes disso.", "A Meta cobra até R$ 0,07 do escritório."]) expect(text).toContain(part);
+    expect(html).toMatch(/aria-checked="true"[^>]*>Segunda, 14\/12, às 8h/);
+    expect(text).not.toContain("Mandar agora");
   });
 
   it("sem modelo aprovado, diz por que e o que ainda dá para fazer", async () => {
@@ -203,10 +223,14 @@ describe("envio em lote", () => {
     const w = await chatWorld();
     const other = await linkNumber(w, { label: "Fiscal" });
     await makeTemplate(w, { wabaId: other.wabaId, title: "Aviso", standard: "aviso", header: undefined, body: "Olá! Um aviso para {{1}}: {{2}}. Obrigado!", fields: [{ key: "cliente", label: "Cliente" }, { key: "livre", label: "Aviso" }] });
+    // O último envio saiu por ele: é o que vem escolhido.
+    await create(COLLECTIONS.partnerChatBatches, { officeId: w.id, channelId: other.id, status: "pronto" } as never);
     signIn(w, "bruno");
-    const { text, html } = await show(NewBatchScreen, { tipo: "aviso", numero: other.id });
+    const { text, html } = await show(NewBatchScreen, { tipo: "aviso" });
     expect(text).toContain("Novo aviso");
+    expect(text).toContain("Número que manda");
     expect(html).toMatch(new RegExp(`<option value="${other.id}" selected`));
+    expect(html).toContain(`<option value="${w.channel.id}"`);
     expect(text).toContain("2 clientes, 1 mensagem: quem tem mais de uma empresa recebe uma só, com o nome de todas.");
     expect(text).toContain("Um aviso para Oficina Boa Vista e Padaria Central: {Aviso}. Obrigado!");
   });
@@ -243,6 +267,23 @@ describe("envio em lote", () => {
     expect(reader.text).toContain("Padaria Central");
     expect(reader.text).not.toContain("Mandar de novo");
     expect((await show(BatchesScreen)).text).not.toContain("Novo envio");
+  });
+
+  it("sem confirmação: conta à parte e só vai de novo a pedido; e o clique repetido com outra revisão avisa que valeu o primeiro", async () => {
+    const w = await chatWorld();
+    await guides(w);
+    meta.answers.push({ when: (c) => c.path.endsWith("/messages") && JSON.stringify(c.body).includes("DARF"), answer: "sem resposta" });
+    const { id } = await send(w);
+    await runBatches({ deadline: Date.now() + 20_000, batchId: id });
+    signIn(w, "bruno");
+    expect((await show(BatchesScreen)).text).toContain("1 sem confirmação");
+    const batch = await show(BatchScreen, {}, { id });
+    for (const part of ["1 está sem confirmação: a Meta não respondeu, e pode ter chegado.", "Mandar de novo a sem confirmação"]) expect(batch.text).toContain(part);
+    expect(batch.html).toContain("situacao=incertas");
+    expect(batch.text).not.toContain("primeiro clique");
+    expect((await show(BatchScreen, { antes: "1" }, { id })).text).toContain("Este envio já tinha sido feito no seu primeiro clique");
+    signIn(w, "carla");
+    expect((await show(BatchScreen, {}, { id })).text).not.toContain("Mandar de novo");
   });
 
   it("marcado, parado e cancelado: cada um com o que dá para fazer", async () => {

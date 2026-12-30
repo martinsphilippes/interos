@@ -7,52 +7,100 @@
 import * as React from "react";
 import { useRouter } from "next/navigation";
 import { CalendarClock, Send } from "lucide-react";
-import { batchAuto, batchLines, batchSummary, batchTitle, batchValues, BATCH_MAX, contactLabel, fieldsToAsk, lineProblem, type BatchDoc, type BatchRow } from "@/domain/partners/office-chat-batch";
+import {
+  BATCH_MAX,
+  NO_TEMPLATE,
+  batchAuto,
+  batchLines,
+  batchSummary,
+  batchTitle,
+  batchValues,
+  contactLabel,
+  fieldsToAsk,
+  goodTime,
+  isOpen,
+  joinNames,
+  lineProblem,
+  nextMorning,
+  reviewChange,
+  type BatchDoc,
+  type BatchRow,
+} from "@/domain/partners/office-chat-batch";
 import { templateReading, templateText } from "@/domain/partners/office-chat-templates";
 import { audienceOf, type RoutineAudience } from "@/domain/partners/office-tasks";
 import type { BatchReview, BatchSetup, BatchSource } from "@/server/accountant-portal/chat-batches";
-import { formatCurrency, formatNumber, formatWhen } from "@/lib/format";
+import { dateKey, formatCurrency, formatNumber, formatWhen } from "@/lib/format";
 import { TransferError, readJson, request } from "@/components/files/stored-file-transfer";
 import { Button } from "@/components/ui/button";
 import { FormError } from "@/components/ui/form-error";
+import { SegmentedControl } from "@/components/ui/segmented-control";
 import { BatchMessage, batchFieldId } from "./chat-batch-message";
 import { BatchPeople, BatchSkips } from "./chat-batch-people";
+import { useNow } from "./chat-context";
 import { CHAT_API, batchHref } from "./chat-path";
 import { AudienceFields } from "./rule-fields";
 import { useRaise, useRun, type PortalAction } from "./use-run";
 
+/** "Amanhã às 8h", "Segunda, 14/12, às 8h". */
+const whenLabel = (at: Date): string => formatWhen(at).replace("-feira", "").replace(/^./, (c) => c.toUpperCase());
+
 export interface BatchFormProps {
   officeId: string;
   myName: string;
+  /** Hora do servidor. */
+  at: number;
   setup: BatchSetup;
   /** De onde vêm os documentos; ausente num aviso. */
   from?: BatchSource;
   check: PortalAction<BatchReview>;
 }
 
-export function BatchForm({ officeId, myName, setup, from, check }: BatchFormProps) {
+export function BatchForm({ officeId, myName, at, setup, from, check }: BatchFormProps) {
   const router = useRouter();
   const raise = useRaise();
+  const now = useNow(at);
   const kind = from ? "documentos" : "aviso";
+  const [channelId, setChannelId] = React.useState(setup.channelId);
+  /** Número escolhido agora, enquanto a revisão dele não chega. */
+  const [asking, setAsking] = React.useState<string>();
   const [review, setReview] = React.useState(setup.review);
+  /** O que mudou na última conferência. */
+  const [news, setNews] = React.useState<string>();
   const [forced, setForced] = React.useState<readonly string[]>([]);
   const [contacts, setContacts] = React.useState<Readonly<Record<string, string>>>({});
   const [off, setOff] = React.useState<ReadonlySet<string>>(new Set());
   const [titles, setTitles] = React.useState<Readonly<Record<string, string>>>({});
   const [picked, setPicked] = React.useState<string>();
+  /** O que foi escrito, pelos campos do modelo: o mesmo texto serve ao modelo igual de outro número. */
   const [written, setWritten] = React.useState<Readonly<Record<string, (string | undefined)[]>>>({});
   const [audience, setAudience] = React.useState<RoutineAudience>({ mode: "filtro", regimes: [], tags: [], clientIds: [] });
   const [asked, setAsked] = React.useState(false);
-  const [sending, setSending] = React.useState<"agora" | "depois" | null>(null);
+  /** Fora do horário em que se manda, o normal é esperar a manhã. */
+  const [wait, setWait] = React.useState(true);
+  const [sending, setSending] = React.useState(false);
   const [problem, setProblem] = React.useState<string | null>(null);
   /** Do formulário: se a resposta se perder, tentar de novo acha o mesmo envio. */
   const requestId = React.useRef<string>(undefined);
-  const again = useRun(check, setReview, undefined, async () => undefined);
-  const checkAgain = (list: readonly string[]) => {
+  const again = useRun(
+    check,
+    setReview,
+    (message) => {
+      setAsking(undefined);
+      setProblem(message);
+    },
+    async () => undefined,
+  );
+  /** Só a revisão muda: o que a pessoa desmarcou, escreveu e escolheu continua valendo. */
+  const checkAgain = (change: { forced?: readonly string[]; channelId?: string } = {}) => {
+    const next = { forced, channelId, ...change };
     setProblem(null);
-    again.run({ officeId, ask: { channelId: setup.channelId, kind, from, forced: from ? list : undefined } }, null, (fresh) => {
+    setNews(undefined);
+    again.run({ officeId, ask: { channelId: next.channelId, kind, from, forced: from ? next.forced : undefined } }, null, (fresh) => {
+      setNews(reviewChange(kind, review, fresh));
       setReview(fresh);
-      setForced(list);
+      setForced(next.forced);
+      setChannelId(next.channelId);
+      setAsking((id) => (id === next.channelId ? undefined : id));
     });
   };
 
@@ -62,16 +110,23 @@ export function BatchForm({ officeId, myName, setup, from, check }: BatchFormPro
     const back = () => {
       if (!fixing.current || sending || document.visibilityState !== "visible") return;
       fixing.current = false;
-      checkAgain(forced);
+      checkAgain();
     };
     document.addEventListener("visibilitychange", back);
     return () => document.removeEventListener("visibilitychange", back);
   });
 
-  const templateId = picked ?? review.model.id;
-  const option = setup.templates.find((t) => t.id === templateId);
+  const templates = setup.templates.filter((t) => t.channelIds.includes(channelId));
+  const option = templates.find((t) => t.id === picked) ?? templates.find((t) => t.id === review.model.id);
+  const templateId = option?.id ?? review.model.id;
   const model = option ?? review.model;
-  const typed = written[templateId ?? ""] ?? [];
+  const slot = model.fields.map((f) => `${f.key} ${f.label}`).join("|");
+  const typed = written[slot] ?? [];
+
+  const morning = goodTime(now) ? undefined : nextMorning(now);
+  const later = Boolean(morning && wait);
+  /** Hora em que as mensagens saem: é nela que as 24 horas de cada contato contam. */
+  const leaves = later && morning ? morning : now;
 
   const chosen = from ? null : new Set(audienceOf(audience, setup.clients).map((c) => c.id));
   const rows = chosen ? review.rows.filter((r) => chosen.has(r.clientId)) : review.rows;
@@ -79,9 +134,9 @@ export function BatchForm({ officeId, myName, setup, from, check }: BatchFormPro
   const contactOf = (row: BatchRow) => row.contacts.find((c) => c.key === contacts[row.clientId]) ?? row.contacts[0];
   const titleOf = (doc: BatchDoc) => titles[doc.fileId] ?? doc.title;
   const problemOf = (row: BatchRow, doc?: BatchDoc) => {
-    const contact = contactOf(row);
-    if (!templateId) return contact.open ? null : "Não escreveu nas últimas 24 horas.";
-    return lineProblem(contact, doc?.name, true);
+    const reason = lineProblem(contactOf(row), doc?.name, Boolean(templateId), now, leaves);
+    // Que falta o modelo, a mensagem já diz: repetir em cada linha é ruído.
+    return reason === NO_TEMPLATE ? "Não escreveu nas últimas 24 horas." : reason;
   };
 
   const mark = (ids: readonly string[], on: boolean) =>
@@ -99,7 +154,7 @@ export function BatchForm({ officeId, myName, setup, from, check }: BatchFormPro
   const lines = batchLines(kind, going, contactOf);
   const messages = lines.flatMap((line) => (from ? line.docs : [undefined]).map((doc) => ({ line, doc, auto: batchAuto(line, doc, myName) })));
   const summary = batchSummary(
-    lines.map((l) => ({ person: l.contact.key, open: Boolean(l.contact.open), messages: from ? l.docs.length : 1 })),
+    lines.map((l) => ({ person: l.contact.key, open: isOpen(l.contact, leaves), messages: from ? l.docs.length : 1 })),
     { ...review, category: option ? (option.promotional ? "divulgacao" : "utilidade") : review.model.category },
   );
 
@@ -114,18 +169,22 @@ export function BatchForm({ officeId, myName, setup, from, check }: BatchFormPro
     ? { to: first.auto.contato, file: first.doc?.name, text: templateText(model, batchValues(model.fields, first.auto, typed).values.map((v, i) => v || `{${model.fields[i].label}}`)) }
     : { text: [templateReading(model), model.footer].filter(Boolean).join("\n\n") };
 
-  const send = async (later: boolean) => {
+  /** Com vencimento antes da hora de sair: esperar a manhã, aqui, é atrasar a guia. */
+  const late = later ? going.filter((row) => row.docs.some((d) => d.due && d.due < dateKey(leaves))).map((row) => row.clientName) : [];
+
+  const send = async () => {
     if (empty) {
       setAsked(true);
       return document.getElementById(batchFieldId(empty.at))?.focus();
     }
-    setSending(later ? "depois" : "agora");
+    setSending(true);
     setProblem(null);
+    setNews(undefined);
     const free = fields.filter((f) => f.key === "livre").map((f) => typed[f.at]);
     const body = {
       officeId,
       requestId: (requestId.current ??= crypto.randomUUID()),
-      channelId: setup.channelId,
+      channelId,
       kind,
       title: batchTitle({ folder: setup.folder, docs: from && messages.flatMap((m) => m.doc ?? []), text: free.join(" ") }),
       templateId,
@@ -135,11 +194,11 @@ export function BatchForm({ officeId, myName, setup, from, check }: BatchFormPro
       lines: lines.map((l) => ({ clientIds: l.clients.map((c) => c.id), contact: l.contact.key, docs: from && l.docs.map(({ fileId, title }) => ({ fileId, title })) })),
     };
     try {
-      const { id } = await request(`${CHAT_API}/envios`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }, (r) => readJson<{ id: string }>(r));
-      router.push(batchHref(id));
+      const { id, changed } = await request(`${CHAT_API}/envios`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }, (r) => readJson<{ id: string; changed?: true }>(r));
+      router.push(batchHref(id, changed));
     } catch (error) {
       if (!(error instanceof TransferError)) return raise(error);
-      setSending(null);
+      setSending(false);
       setProblem(error.message);
     }
   };
@@ -147,20 +206,26 @@ export function BatchForm({ officeId, myName, setup, from, check }: BatchFormPro
   const outOf = new Map(review.skipped.map((s) => [s.id, s.reason]));
   const reached = new Map(review.rows.map((r) => [r.clientId, contactLabel(contactOf(r))]));
   const over = summary.messages > BATCH_MAX;
-  const idle = !summary.messages || over || again.pending;
-  const { morning } = review;
+  const idle = !summary.messages || over || again.pending || asking !== undefined;
   return (
     <div className="@container flex flex-col gap-4">
       <div className="grid items-start gap-4 @4xl:grid-cols-[minmax(0,1fr)_minmax(0,22rem)]">
         <div className="@4xl:sticky @4xl:top-20 @4xl:col-start-2 @4xl:row-start-1">
           <BatchMessage
-            templates={setup.templates}
+            channels={setup.channels}
+            channelId={asking ?? channelId}
+            onChannel={(id) => {
+              setAsking(id);
+              checkAgain({ channelId: id });
+            }}
+            sending={sending}
+            templates={templates}
             templateId={templateId}
             onTemplate={setPicked}
             problem={review.model.problem}
             fields={fields}
             typed={typed}
-            onType={(at, value) => setWritten((all) => ({ ...all, [templateId ?? ""]: model.fields.map((_, i) => (i === at ? value : typed[i])) }))}
+            onType={(place, value) => setWritten((all) => ({ ...all, [slot]: model.fields.map((_, i) => (i === place ? value : typed[i])) }))}
             asked={asked}
             preview={preview}
           />
@@ -181,18 +246,41 @@ export function BatchForm({ officeId, myName, setup, from, check }: BatchFormPro
           >
             {from ? undefined : <AudienceFields audience={audience} onChange={(patch) => setAudience((a) => ({ ...a, ...patch }))} clients={setup.clients} tags={setup.tags} modes={["filtro", "clientes"]} hintOf={(c) => outOf.get(c.id) ?? reached.get(c.id)} />}
           </BatchPeople>
-          <BatchSkips skipped={skipped} already={review.already} force={(ids) => checkAgain([...new Set([...forced, ...ids])])} onFix={() => void (fixing.current = true)} busy={again.pending} />
+          <BatchSkips skipped={skipped} already={review.already} force={(ids) => checkAgain({ forced: [...new Set([...forced, ...ids])] })} onFix={() => void (fixing.current = true)} busy={again.pending} />
         </div>
       </div>
       <div role="region" aria-label="Mandar" className="sticky bottom-3 z-20 flex flex-col gap-3 rounded-xl border border-border-strong bg-card-elevated p-3 shadow-drawer">
-        {problem || again.error ? (
+        {problem ? (
           <div className="flex flex-wrap items-center gap-2">
             <div className="min-w-0 flex-[1_1_16rem]">
-              <FormError message={problem ?? again.error} />
+              <FormError message={problem} />
             </div>
-            <Button type="button" size="sm" variant="outline" className="max-md:h-11" loading={again.pending} onClick={() => checkAgain(forced)}>
+            <Button type="button" size="sm" variant="outline" className="max-md:h-11" loading={again.pending} onClick={() => checkAgain()}>
               Conferir de novo
             </Button>
+          </div>
+        ) : null}
+        <p role="status" className="text-sm text-muted empty:hidden">
+          {news}
+        </p>
+        {morning ? (
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+            <span className="text-sm text-muted">Quando sai</span>
+            <SegmentedControl
+              aria-label="Quando sai"
+              className="max-md:[&>button]:h-11"
+              options={[
+                { value: "depois", label: whenLabel(morning) },
+                { value: "agora", label: "Agora" },
+              ]}
+              value={later ? "depois" : "agora"}
+              onChange={(v) => setWait(v === "depois")}
+            />
+            {late.length ? (
+              <p role="status" className="text-sm text-warning-fg">
+                {joinNames(late)}: a guia vence antes disso.
+              </p>
+            ) : null}
           </div>
         ) : null}
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
@@ -218,16 +306,9 @@ export function BatchForm({ officeId, myName, setup, from, check }: BatchFormPro
               </p>
             ) : null}
           </div>
-          <div className="flex flex-wrap gap-2 max-sm:w-full max-sm:[&>button]:flex-1 max-sm:[&_svg:not(.animate-spin)]:hidden">
-            {morning ? (
-              <Button type="button" className="max-md:h-11" disabled={idle || sending !== null} loading={sending === "depois"} onClick={() => void send(true)}>
-                <CalendarClock /> Mandar {formatWhen(morning)}
-              </Button>
-            ) : null}
-            <Button type="button" variant={morning ? "outline" : "primary"} className="max-md:h-11" disabled={idle || sending !== null} loading={sending === "agora"} onClick={() => void send(false)}>
-              <Send /> Mandar agora
-            </Button>
-          </div>
+          <Button type="button" className="max-md:h-11 max-sm:w-full" disabled={idle} loading={sending} onClick={() => void send()}>
+            {later ? <CalendarClock /> : <Send />} {later ? "Deixar marcado" : "Mandar agora"}
+          </Button>
         </div>
       </div>
     </div>

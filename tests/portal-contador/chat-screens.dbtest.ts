@@ -600,6 +600,37 @@ describe("envio em lote", () => {
     expect((await reply(BATCH_GO(post(w, { kind: "reenviar" }), at({ envio: id })))).error).toBe("Nenhuma mensagem deste envio falhou.");
   });
 
+  it("sem confirmação: contadas à parte, e mandadas de novo só a pedido", async () => {
+    const { w } = await guides(2);
+    metaSays("/messages", "sem resposta", true);
+    const { id } = (await reply<{ id: string }>(BATCH(order(w, await ok(ask(w)))))).data;
+    await settle();
+    expect((await detail(w, id)).data).toMatchObject({ batch: { status: "pronto", sent: 1, failed: 0, unsure: 1 }, counts: { enviadas: 1, incertas: 1, falharam: 0 } });
+    expect((await detail(w, id, { situacao: "incertas" })).data).toMatchObject({ total: 1, rows: [{ state: "incerta" }] });
+    expect(await reply(BATCH_GO(post(w, { kind: "reenviar", which: "incerta" }), at({ envio: id })))).toMatchObject({ status: 200, data: { count: 1 } });
+    await settle();
+    expect((await detail(w, id)).data.batch).toMatchObject({ status: "pronto", sent: 2, unsure: 0 });
+  });
+
+  it("o clique repetido depois de mudar a revisão diz que valeu o primeiro", async () => {
+    const { w } = await guides(2);
+    const review = await ok(ask(w));
+    const send = (more: object) => reply<{ id: string; changed?: true }>(BATCH(order(w, review, { requestId: "mesmo-clique-1", later: true, ...more })));
+    const { data } = await send({});
+    expect(data).toEqual({ id: data.id });
+    expect((await send({})).data).toEqual(data);
+    expect((await send({ title: "Outro nome" })).data).toEqual({ id: data.id, changed: true });
+  });
+
+  it("pasta reservada não aparece no começo do envio, nem para o responsável", async () => {
+    const { w } = await guides(1);
+    await ownFolders(w);
+    await driveFile(w, { name: "Retirada.pdf", folder: "f_socios" });
+    signIn(w, "ana");
+    const { folders, own, suggestions } = await getBatchStart(scope(w, "ana"));
+    expect([folders.some((f) => f.key === "f_socios"), own.some((f) => f.id === "f_socios"), suggestions.map((s) => s.folder)]).toEqual([false, false, ["fiscal"]]);
+  });
+
   it("marcado para depois não sai agora; dá para adiantar ou cancelar", async () => {
     const { w } = await guides(1);
     const later = await reply<{ id: string }>(BATCH(order(w, await ok(ask(w)), { later: true })));
@@ -668,18 +699,26 @@ describe("envio em lote", () => {
     const notice = await makeTemplate(w, { title: "Aviso", standard: "aviso", header: undefined });
     await makeTemplate(w, { title: "Outra conta", wabaId: "999" });
     await makeTemplate(w, { title: "Em análise", status: "analise" });
-    const setup = async (who: "ana" | "bruno", query: Parameters<typeof getBatchSetup>[1]) => {
+    // Outro número, de outra conta: a tela troca de número sem recarregar, e precisa saber que modelos ele tem.
+    const other = await linkNumber(w, { label: "Fiscal" });
+    const theirs = await makeTemplate(w, { title: "Guia", wabaId: other.wabaId });
+    const setup = async (who: "ana" | "bruno", from?: Parameters<typeof getBatchSetup>[1]) => {
       signIn(w, who);
-      return (await getBatchSetup(await requirePortalScreen("contador.conversas"), query)) as BatchSetup;
+      return (await getBatchSetup(await requirePortalScreen("contador.conversas"), from)) as BatchSetup;
     };
-    const folder = await setup("bruno", { from: { folder: "fiscal", competence: "2026-11" } });
-    expect(folder).toMatchObject({ channelId: w.channel.id, folder: "Fiscal de novembro de 2026", templates: [{ id: doc.id }], clients: [], review: { rows: [{ clientId: w.padaria, docs: [{}, {}, {}] }], model: { id: doc.id } } });
+    await create(COLLECTIONS.partnerChatBatches, { officeId: w.id, channelId: w.channel.id, status: "pronto" } as never);
+    const folder = await setup("bruno", { folder: "fiscal", competence: "2026-11" });
+    expect(folder.templates).toMatchObject([{ id: doc.id, channelIds: [w.channel.id] }, { id: theirs.id, channelIds: [other.id] }]);
+    expect(folder).toMatchObject({ channelId: w.channel.id, folder: "Fiscal de novembro de 2026", clients: [], review: { rows: [{ clientId: w.padaria, docs: [{}, {}, {}] }], model: { id: doc.id } } });
     const [one] = folder.review.rows[0].docs;
-    expect(await setup("bruno", { from: { fileIds: [one.fileId] } })).toMatchObject({ folder: undefined, review: { rows: [{ docs: [one] }] } });
-    expect(await setup("bruno", { channelId: "de-outro" })).toMatchObject({ channelId: w.channel.id, templates: [{ id: notice.id }], clients: [{ id: w.clinica }, { id: w.oficina, taxRegime: "mei" }, { id: w.padaria, tags: ["Tem folha"] }], tags: ["Tem folha"] });
-    expect(await setup("bruno", { from: { folder: "sumiu", competence: "outubro" } })).toEqual({ problem: "Escolha a pasta e o mês." });
+    expect(await setup("bruno", { fileIds: [one.fileId] })).toMatchObject({ folder: undefined, review: { rows: [{ docs: [one] }] } });
+    expect(await setup("bruno")).toMatchObject({ channelId: w.channel.id, templates: [{ id: notice.id }], clients: [{ id: w.clinica }, { id: w.oficina, taxRegime: "mei" }, { id: w.padaria, tags: ["Tem folha"] }], tags: ["Tem folha"] });
+    expect(await setup("bruno", { folder: "sumiu", competence: "outubro" })).toEqual({ problem: "Escolha a pasta e o mês." });
+    // O número do último envio caiu: outro que esteja ligado; sem nenhum, só o motivo.
     await update(COLLECTIONS.partnerChatChannels, w.channel.id, { status: "caiu" } as never);
-    expect(await setup("bruno", {})).toEqual({ problem: "Nenhum número do escritório está ligado no ConnectInter." });
+    expect(await setup("bruno")).toMatchObject({ channelId: other.id, channels: [{ id: other.id }] });
+    await update(COLLECTIONS.partnerChatChannels, other.id, { status: "caiu" } as never);
+    expect(await setup("bruno")).toEqual({ problem: "Nenhum número do escritório está ligado no ConnectInter." });
   });
 
   it("vinte envios por página, do mais novo ao mais antigo", async () => {

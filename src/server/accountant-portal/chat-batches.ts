@@ -54,6 +54,8 @@ export interface BatchView {
   delivered: number;
   read: number;
   failed: number;
+  /** Sem confirmação: podem ter chegado. */
+  unsure: number;
   finishedAt?: string;
   endedByName?: string;
 }
@@ -73,6 +75,7 @@ const batchView = (b: ChatBatch): BatchView => ({
   delivered: b.delivered,
   read: b.read,
   failed: b.failed,
+  unsure: b.unsure ?? 0,
   finishedAt: b.finishedAt,
   endedByName: b.endedByName,
 });
@@ -205,7 +208,7 @@ export interface BatchStart {
   today: string;
   channels: ChannelOption[];
   clients: DriveClientOption[];
-  /** Pastas do DriveInter que esta pessoa abre. */
+  /** Pastas do DriveInter que vão em lote: as reservadas, não. */
   folders: FolderOption[];
   own: DriveFolder[];
   /** O que há para mandar nos últimos meses, por pasta. */
@@ -225,8 +228,7 @@ export async function getBatchStart(scope: PortalScope): Promise<BatchStart> {
     getOwn<OfficeDrive>(COLLECTIONS.partnerDrives, scope, scope.officeId),
     fieldsOwn<DriveFile, (typeof FILE_FIELDS)[number]>(COLLECTIONS.partnerFiles, scope, [["status", "==", "ativo"], ["competence", "in", months]], FILE_FIELDS),
   ]);
-  const { restricted } = driveAccess(scope);
-  const hidden = hiddenFolders(drive?.folders ?? [], restricted);
+  const hidden = hiddenFolders(drive?.folders ?? [], false);
   const own = (drive?.folders ?? []).filter((f) => !hidden.includes(f.id));
   const active = new Set(clients.filter((c) => c.status === "ativo").map((c) => c.id));
   return {
@@ -235,7 +237,7 @@ export async function getBatchStart(scope: PortalScope): Promise<BatchStart> {
     clients: clients
       .map((c) => ({ id: c.id, name: c.tradeName, legalName: c.legalName, document: c.document, externalCode: c.externalCode, phone: c.phone, ...(c.status === "ativo" ? {} : { inactive: true }) }))
       .sort((a, b) => a.name.localeCompare(b.name, "pt-BR")),
-    folders: folderOptions(own, restricted),
+    folders: folderOptions(own, false),
     own,
     suggestions: foldersToSend(files.filter((f) => active.has(f.clientId ?? "")), hidden),
   };
@@ -246,12 +248,12 @@ export type NoticeClient = { id: string; name: string } & Pick<OfficeClient, "st
 
 /** Tudo o que se confere antes de mandar. */
 export interface BatchSetup {
-  /** Números ligados, e o que manda este envio. */
+  /** Números ligados, e o que manda este envio, se ninguém trocar. */
   channels: ChannelOption[];
   channelId: string;
   /** "Fiscal de novembro de 2026", quando os documentos vêm de uma pasta. */
   folder?: string;
-  /** Modelos aprovados que servem para ele. */
+  /** Modelos aprovados que servem para ele, com os números que os têm. */
   templates: TemplateOption[];
   /** Num aviso, para escolher quem recebe. */
   clients: NoticeClient[];
@@ -259,11 +261,15 @@ export interface BatchSetup {
   review: BatchReview;
 }
 
-/** `from`: de onde vêm os documentos; sem ele, é um aviso. Sem número ligado, ou com a pasta trocada, só o motivo. */
-export async function getBatchSetup(ctx: PartnerContext, { channelId, from }: { channelId?: string; from?: BatchSource }): Promise<BatchSetup | { problem: string }> {
+/**
+ * `from`: de onde vêm os documentos; sem ele, é um aviso. Manda o número do último envio, se ainda estiver ligado. Sem
+ * número ligado, ou com a pasta trocada, volta só o motivo.
+ */
+export async function getBatchSetup(ctx: PartnerContext, from?: BatchSource): Promise<BatchSetup | { problem: string }> {
   const scope = scopeOf(ctx);
-  const channels = (await officeNumbers(scope)).filter((c) => c.status === "ativo");
-  const channel = channels.find((c) => c.id === channelId) ?? channels[0];
+  const [numbers, last] = await Promise.all([officeNumbers(scope), pageOwn<ChatBatch>(COLLECTIONS.partnerChatBatches, scope, [], "createdAt", 1)]);
+  const channels = numbers.filter((c) => c.status === "ativo");
+  const channel = channels.find((c) => c.id === last.rows[0]?.channelId) ?? channels[0];
   if (!channel) return { problem: "Nenhum número do escritório está ligado no ConnectInter." };
   try {
     const [review, templates, clients, drive] = await Promise.all([
@@ -276,7 +282,7 @@ export async function getBatchSetup(ctx: PartnerContext, { channelId, from }: { 
       channels: channels.map(channelOption),
       channelId: channel.id,
       folder: from && "folder" in from ? `${folderLabel(from.folder, drive?.folders ?? [])} de ${periodText(from.competence)}` : undefined,
-      templates: templateOptions(templates, [channel]).filter((t) => t.channelIds.length && t.withFile === Boolean(from)),
+      templates: templateOptions(templates, channels).filter((t) => t.channelIds.length && t.withFile === Boolean(from)),
       clients: clients.map(({ id, tradeName, taxRegime, tags, status }) => ({ id, name: tradeName, taxRegime, tags, status })).sort((a, b) => a.name.localeCompare(b.name, "pt-BR")),
       tags: tagsInUse(clients),
       review,
