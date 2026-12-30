@@ -999,7 +999,7 @@ O que fica com o Financeiro (tarefa para o gestor do Financeiro, com os módulos
 | Módulos cobrados que ligam em datas diferentes | «Com o Financeiro»: um aditivo por data |
 | Erro inesperado (o aditivo criado e não aplicado é cancelado; aplicado, fica e a tarefa pede conferir as cobranças) | «Ajuste com erro» |
 | Módulo cobrado à parte desligado no ERP com outro aditivo em andamento (2c) | «Com o Financeiro»: tira o módulo depois dele |
-| Desligamento agendado de módulo cobrado à parte (2c-1) | Tarefa para tirar do contrato na data (sozinho na 2c-2) |
+| Desligamento agendado de módulo cobrado à parte (2c-2) | Sai do contrato na data, pela rotina diária |
 
 Sem cobrança: cliente sem contrato valendo («Sem contrato: ligou sem cobrança», sem tarefa — decisão 5) e alteração sem
 nada a cobrar («Nada a cobrar: 1 sem preço (cortesia)…»). A cortesia não entra no contrato (não gera aditivo para
@@ -1073,7 +1073,7 @@ Mesma rotina da 2b (`decideErpContractSync` decide; `syncContractForErpChange` e
   para o Financeiro. Erro: tarefa com o erro e «Ajuste com erro».
 - Implantação do módulo que saiu ainda em aberto (ligou e desligou antes de pagar): nada é cancelado sozinho — tarefa
   «Conferir a implantação do módulo desligado no ERP» para o Financeiro, com a cobrança e o valor.
-- Desligamento agendado: por enquanto, tarefa para o Financeiro tirar na data (a 2c-2 faz sozinho).
+- Desligamento agendado: sai na data, pela rotina diária da 2c-2 (abaixo). O resultado da alteração avisa a data.
 - Boleto já emitido (decisão 3): no refazimento das mensalidades de um aditivo do ERP (`rebuildFutureBillings`), a
   mensalidade que já tem boleto (registrado à mão ou pelo banco), com emissão em dúvida ou em andamento
   (`boletoAlreadyIssued`) não é cancelada nem refeita: fica em `billingsRebuilt.keptIssued`, com nota na cobrança, e a
@@ -1092,11 +1092,29 @@ Testes: `tests/erp/contract-sync.test.ts` (o que sai agora e na data, implantaç
 `tests/erp/contract-sync.dbtest.ts` (retirada sem assinatura, boleto emitido mantido e a seguinte sem o módulo,
 implantação em aberto, ligar de novo, desligamento agendado e tarefas da Implantação).
 
-##### 2c-2 [PROPOSTA]: rotina diária das licenças
+##### 2c-2: rotina diária das licenças
 
-- Teste grátis que acaba em até 3 dias: tarefa para o vendedor (uma por unidade e data de fim).
-- Teste que acabou sem contratar: outra tarefa no dia.
-- Desligamento agendado de módulo cobrado à parte que chegou à data: aditivo de retirada sozinho.
+Varredura diária «Licenças do ERP» (`licencas_erp`, em Automações), para as empresas vinculadas no ambiente do ERP
+configurado. O que decidir fica em `planLicenseSweep` (`src/domain/erp/license-sweep.ts`); a rotina, em
+`src/server/erp/license-sweep.ts`. Roda antes da emissão de boletos.
+
+- Teste grátis que acaba em até 3 dias (decisão 2): tarefa para o vendedor do cliente (ou o CS; sem nenhum, fica em
+  Vendas sem responsável), «Teste grátis de <módulo> acaba em <data> — <cliente>», com prazo no fim do teste. Uma por
+  unidade e data de fim: prorrogar o teste gera outra para a data nova.
+- Teste que acabou sem contratar: o item continua «em teste» com o fim já passado (contratar troca o estado por uma
+  versão nova). Outra tarefa, «Teste grátis de <módulo> acabou sem contratar — <cliente>», no dia em que o módulo
+  desliga (o teste vale até 23:59 do último dia; a rodada da manhã seguinte avisa). Teste que acabou há mais de 7 dias
+  não gera tarefa (a rotina não remexe no passado).
+- Desligamento agendado que chegou à data, de módulo cobrado à parte no contrato: aditivo de retirada sem assinatura
+  (a mesma retirada da 2c-1, `removeErpModules`), com o autor e o motivo da alteração que agendou e a data no motivo.
+  Sem a alteração (licença antiga), o autor é a rotina. Outro aditivo em andamento: tarefa do Financeiro, uma só (a
+  rotina tenta de novo nos dias seguintes e tira o módulo assim que o aditivo acabar). Data há mais de 31 dias: não
+  tira sozinho.
+- Tarefas com id fixo: rodar de novo, ou duas rodadas ao mesmo tempo, não repete. Vínculo encerrado: nada a fazer.
+- Fora do escopo: teste da empresa inteira (`trial` da licença, que as telas do INTEROS não usam).
+
+Testes: `tests/erp/license-sweep.test.ts` (o que cada licença pede no dia) e `tests/erp/contract-sync.dbtest.ts`
+(tarefas do teste que acaba e acabou, sem repetir; retirada na data com o autor da alteração que agendou).
 
 ## 23. Depois da homologação (14/12/2026)
 

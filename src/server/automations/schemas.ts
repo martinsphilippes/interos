@@ -74,6 +74,8 @@ export const SWEEP_KEYS = [
   "conciliacao_bancaria",
   "cobrancas_vencidas",
   "contratos_alertas",
+  // Antes da emissão: o módulo com desligamento agendado sai do contrato antes de o boleto do dia ir ao banco.
+  "licencas_erp",
   "comissoes",
   "emissao_boletos",
   "regua_cobranca",
@@ -122,6 +124,12 @@ export const SWEEP_DEFINITIONS: Record<SweepKey, { label: string; description: s
   contratos_alertas: {
     label: "Contratos parados",
     description: "Financeiro: contrato aguardando assinatura além do prazo gera follow-up ao vendedor (e o aditivo que já vale e segue sem a assinatura do cliente também); pago e não liberado gera tarefa ao gestor financeiro; liberado com implantação não iniciada avisa a Implantação (prazos em Configurações › Gate financeiro).",
+    schedule: "diaria",
+  },
+  licencas_erp: {
+    label: "Licenças do ERP",
+    description:
+      "ERP Intercert (empresas vinculadas no ambiente configurado): teste grátis que acaba em até 3 dias vira tarefa para o vendedor do cliente (uma por módulo e data de fim, com prazo no fim do teste) e, se o teste acabar sem o cliente contratar, outra tarefa no dia; desligamento agendado que chegou à data tira do contrato o módulo cobrado à parte, por aditivo de retirada sem assinatura (com o autor e o motivo da alteração que agendou; mensalidade com boleto já emitido fica como está). Outro aditivo em andamento vira tarefa do Financeiro. Sem ERP configurado, a varredura é ignorada.",
     schedule: "diaria",
   },
   comissoes: {
