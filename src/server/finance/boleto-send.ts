@@ -878,6 +878,7 @@ export async function sendBoletoTest(phone: string, actor: UserRef): Promise<voi
 export interface BoletoSendRow {
   id: string;
   clientId: string;
+  contractId: string;
   client: string;
   contact?: string;
   phone?: string;
@@ -896,6 +897,8 @@ export interface BoletoSendRow {
   uncertain?: boolean;
   /** Pelo aparelho: a conversa chegou a abrir no WhatsApp. */
   opened?: boolean;
+  /** O boleto não confere com a cobrança (`note` diz por quê): o PDF não abre. */
+  noPdf?: boolean;
 }
 
 /** Boletos em aberto emitidos pelo INTEROS, com a situação do envio, no escopo da pessoa. */
@@ -912,6 +915,7 @@ export async function listBoletoSends(user: CurrentUser, now: Date = new Date())
       return {
         id: b.id,
         clientId: b.clientId,
+        contractId: b.contractId,
         client: clientName(client),
         contact: mobile?.name,
         phone: displayPhone(shown?.to ?? mobile?.to) || undefined,
@@ -928,6 +932,7 @@ export async function listBoletoSends(user: CurrentUser, now: Date = new Date())
         note: shown ? shown.error : block?.text,
         uncertain: shown?.uncertain,
         opened: shown?.openedAt ? true : undefined,
+        noPdf: block?.kind === "boleto" || undefined,
       };
     })
     .sort((a, b) => a.dueDate.localeCompare(b.dueDate) || a.client.localeCompare(b.client, "pt-BR"));

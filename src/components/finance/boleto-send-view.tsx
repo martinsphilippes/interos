@@ -25,6 +25,7 @@ import { DeviceSendCard } from "./boleto-send-device";
 import { MetaSendCard } from "./boleto-send-meta";
 import { chosenToSend, filterSends, SEND_GROUPS } from "./boleto-send-model";
 import { Notice, openConversation, type DeviceTarget } from "./boleto-send-parts";
+import { usePortalLinks } from "./boleto-send-portal";
 import { createDeviceRun } from "./device-run";
 import { useLeftOut, type LeftOut } from "./left-out";
 import { useFinanceAction } from "./use-finance-action";
@@ -49,6 +50,7 @@ export function BoletoSendView({
   messages,
   canEditTemplates,
   canEditMessage,
+  canOpenPortal,
 }: {
   rows: BoletoSendRow[];
   meta: MetaSendStatus;
@@ -56,9 +58,11 @@ export function BoletoSendView({
   messages: BoletoMessages | null;
   canEditTemplates: boolean;
   canEditMessage: boolean;
+  canOpenPortal: boolean;
 }) {
   const router = useRouter();
   const leftOut = useLeftOut("envio");
+  const portal = usePortalLinks();
   const target = targetOf(useBrowserStore(targetStore));
   const [group, setGroup] = React.useState<SendGroup>("enviar");
   const [search, setSearch] = React.useState("");
@@ -159,8 +163,16 @@ export function BoletoSendView({
           </div>
         </div>
         {/* A chave volta à primeira página quando a lista muda de assunto. */}
-        <SendList key={`${group}|${competence}|${search}`} group={group} rows={found.filter((r) => r.group === group)} leftOut={leftOut} empty={rows.length === 0 ? "nada" : search || competence ? "filtro" : "grupo"} />
+        <SendList
+          key={`${group}|${competence}|${search}`}
+          group={group}
+          rows={found.filter((r) => r.group === group)}
+          leftOut={leftOut}
+          onPortal={canOpenPortal ? portal.show : undefined}
+          empty={rows.length === 0 ? "nada" : search || competence ? "filtro" : "grupo"}
+        />
       </Card>
+      {portal.dialog}
     </div>
   );
 }
@@ -197,26 +209,46 @@ function RowStatus({ row }: { row: BoletoSendRow }) {
   );
 }
 
+const ROW_LINK = "inline-flex h-11 items-center whitespace-nowrap text-[13px] font-medium text-brand-fg hover:text-brand-hover md:h-8 pointer-coarse:h-11";
+
+/** O que o cliente recebe na mensagem: o boleto em PDF e o portal. */
+function RowDocs({ row, onPortal }: { row: BoletoSendRow; onPortal?: (row: BoletoSendRow) => void }) {
+  return (
+    <span className="flex gap-4">
+      {row.noPdf ? null : (
+        <a href={`/api/financeiro/cobrancas/${encodeURIComponent(row.id)}/boleto`} target="_blank" rel="noopener noreferrer" aria-label={`Ver boleto de ${row.client}`} className={ROW_LINK}>
+          Ver boleto
+        </a>
+      )}
+      {onPortal ? (
+        <button type="button" onClick={() => onPortal(row)} aria-label={`Ver portal de ${row.client}`} className={ROW_LINK}>
+          Ver portal
+        </button>
+      ) : null}
+    </span>
+  );
+}
+
 type Act = (action: () => Promise<ActionResult<unknown>>, success: string) => void;
 
 function RowActions({ row, act, pending }: { row: BoletoSendRow; act: Act; pending: boolean }) {
   const button = "h-11 md:h-8 pointer-coarse:h-11";
   if (row.group === "impedido")
     return (
-      <ScreenLink href={`/clientes/${row.clientId}`} className="inline-flex min-h-11 items-center whitespace-nowrap text-[13px] font-medium text-brand-fg hover:text-brand-hover md:min-h-8">
+      <ScreenLink href={`/clientes/${row.clientId}`} className={ROW_LINK}>
         Abrir o cadastro
       </ScreenLink>
     );
   if (row.group === "confirmar")
     return (
-      <>
+      <span className="flex gap-2">
         <Button variant="outline" size="sm" className={button} disabled={pending} onClick={() => act(() => stepDeviceSendsAction({ sent: [row.id] }), "Marcado como enviado")}>
           Enviei
         </Button>
         <Button variant="ghost" size="sm" className={button} disabled={pending} onClick={() => act(() => stepDeviceSendsAction({ later: [row.id] }), "De volta para «A enviar»")}>
           Não enviei
         </Button>
-      </>
+      </span>
     );
   if ((row.group === "fila" && row.status === "na_fila") || row.group === "falha")
     return (
@@ -227,7 +259,19 @@ function RowActions({ row, act, pending }: { row: BoletoSendRow; act: Act; pendi
   return null;
 }
 
-function SendList({ group, rows, leftOut, empty }: { group: SendGroup; rows: BoletoSendRow[]; leftOut: LeftOut; empty: "nada" | "filtro" | "grupo" }) {
+function SendList({
+  group,
+  rows,
+  leftOut,
+  onPortal,
+  empty,
+}: {
+  group: SendGroup;
+  rows: BoletoSendRow[];
+  leftOut: LeftOut;
+  onPortal?: (row: BoletoSendRow) => void;
+  empty: "nada" | "filtro" | "grupo";
+}) {
   const [page, setPage] = React.useState(1);
   const { pending, run } = useFinanceAction();
   const act: Act = (action, success) => void run(action, success);
@@ -285,18 +329,19 @@ function SendList({ group, rows, leftOut, empty }: { group: SendGroup; rows: Bol
             {canMark ? mark(r) : null}
             <div className="min-w-0 flex-1">
               <p className="truncate font-medium">{r.client}</p>
-              <p className="text-xs text-muted">{[r.contact, r.phone].filter(Boolean).join(" · ") || "Sem celular"}</p>
+              <p className="text-xs text-muted">{[r.phone, r.contact].filter(Boolean).join(" · ") || "Sem celular"}</p>
               <p className="text-xs text-muted">
                 {formatCurrency(r.amount)} · vence {formatDate(r.dueDate)}
               </p>
               {canMark ? null : (
-                <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+                <div className="mt-2">
                   <RowStatus row={r} />
-                  <span className="flex gap-2">
-                    <RowActions row={r} act={act} pending={pending} />
-                  </span>
                 </div>
               )}
+              <div className="-mb-2 flex flex-wrap items-center justify-between gap-x-4">
+                <RowDocs row={r} onPortal={onPortal} />
+                <RowActions row={r} act={act} pending={pending} />
+              </div>
             </div>
           </li>
         ))}
@@ -311,33 +356,25 @@ function SendList({ group, rows, leftOut, empty }: { group: SendGroup; rows: Bol
                 </TableHead>
               ) : null}
               <TableHead>Cliente</TableHead>
-              <TableHead className={canMark ? undefined : "hidden @4xl:table-cell"}>WhatsApp</TableHead>
               <TableHead className="hidden @5xl:table-cell">Cobrança</TableHead>
               <TableHead className="text-right">Valor</TableHead>
-              <TableHead className={canMark ? undefined : "hidden @4xl:table-cell"}>Vencimento</TableHead>
               {canMark ? null : <TableHead>Situação</TableHead>}
-              {canMark || group === "enviado" ? null : (
-                <TableHead>
-                  <span className="sr-only">Ações</span>
-                </TableHead>
-              )}
+              <TableHead>
+                <span className="sr-only">Ações</span>
+              </TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
             {visible.map((r) => (
               <TableRow key={r.id}>
                 {canMark ? <TableCell className="w-10">{mark(r)}</TableCell> : null}
-                <TableCell className={cn("font-medium", canMark ? "max-w-[280px]" : "max-w-[210px] whitespace-normal @4xl:max-w-[280px]")}>
+                <TableCell className={cn("font-medium", canMark ? "max-w-[340px]" : "max-w-[210px] whitespace-normal @4xl:max-w-[280px]")}>
                   <span className={canMark ? "block truncate" : "line-clamp-2"}>
                     <ScreenLink href={`/clientes/${r.clientId}`} className="hover:text-brand" fallback={r.client}>
                       {r.client}
                     </ScreenLink>
                   </span>
-                  {canMark ? null : <span className="block truncate text-xs font-normal text-muted @4xl:hidden">{[r.contact, r.phone].filter(Boolean).join(" · ")}</span>}
-                </TableCell>
-                <TableCell className={cn("max-w-[220px]", !canMark && "hidden @4xl:table-cell")}>
-                  <span className="block whitespace-nowrap tabular-nums">{r.phone ?? "—"}</span>
-                  {r.contact ? <span className="block truncate text-xs text-muted">{r.contact}</span> : null}
+                  <span className="block truncate text-xs font-normal text-muted">{[r.phone, r.contact].filter(Boolean).join(" · ")}</span>
                 </TableCell>
                 <TableCell className="hidden whitespace-nowrap @5xl:table-cell">
                   {r.label}
@@ -345,21 +382,19 @@ function SendList({ group, rows, leftOut, empty }: { group: SendGroup; rows: Bol
                 </TableCell>
                 <TableCell className="whitespace-nowrap text-right tabular-nums">
                   {formatCurrency(r.amount)}
-                  {canMark ? null : <span className="block text-xs text-muted @4xl:hidden">vence {formatDate(r.dueDate)}</span>}
+                  <span className="block text-xs text-muted">vence {formatDate(r.dueDate)}</span>
                 </TableCell>
-                <TableCell className={cn("whitespace-nowrap", !canMark && "hidden @4xl:table-cell")}>{formatDate(r.dueDate)}</TableCell>
                 {canMark ? null : (
-                  <TableCell className="min-w-[13rem]">
+                  <TableCell className="min-w-[11rem] @4xl:min-w-[13rem]">
                     <RowStatus row={r} />
                   </TableCell>
                 )}
-                {canMark || group === "enviado" ? null : (
-                  <TableCell>
-                    <span className="flex items-center justify-end gap-2">
-                      <RowActions row={r} act={act} pending={pending} />
-                    </span>
-                  </TableCell>
-                )}
+                <TableCell>
+                  <span className="-my-1 flex flex-wrap items-center justify-end gap-x-4 @3xl:flex-nowrap">
+                    <RowDocs row={r} onPortal={onPortal} />
+                    <RowActions row={r} act={act} pending={pending} />
+                  </span>
+                </TableCell>
               </TableRow>
             ))}
           </TableBody>
