@@ -201,7 +201,7 @@ function Before({ link, why }: { link: Connect; why?: string }) {
         <p className="rounded-lg bg-surface-hover px-3 py-2 text-sm text-foreground">O WhatsApp do celular continua funcionando como sempre, com as mesmas conversas. Os grupos ficam só nele.</p>
       </DialogBody>
       <DialogError message={link.problem} />
-      <DialogFooter>
+      <DialogFooter className="max-md:[&_button]:h-11">
         <Button variant="outline" onClick={link.close}>
           Agora não
         </Button>
@@ -237,7 +237,7 @@ function Failed({ link, message }: { link: Connect; message: string }) {
       <DialogBody className="py-3">
         <FormError message={link.problem ?? message} />
       </DialogBody>
-      <DialogFooter>
+      <DialogFooter className="max-md:[&_button]:h-11">
         <Button variant="outline" onClick={link.close}>
           Fechar
         </Button>
@@ -262,7 +262,7 @@ function Choose({ link, found }: { link: Connect; found: ChannelView[] }) {
           <DialogTitle>Tudo certo</DialogTitle>
           <DialogDescription>{found.length === 1 ? `${found[0].phone} já estava ligado` : "Os números desta conta já estavam ligados"}, e o acesso foi renovado.</DialogDescription>
         </DialogHeader>
-        <DialogFooter>
+        <DialogFooter className="max-md:[&_button]:h-11">
           <Button autoFocus onClick={link.close}>
             Concluir
           </Button>
@@ -295,7 +295,7 @@ function Choose({ link, found }: { link: Connect; found: ChannelView[] }) {
         ) : null}
       </DialogBody>
       <DialogError message={link.problem} />
-      <DialogFooter>
+      <DialogFooter className="max-md:[&_button]:h-11">
         <Button variant="outline" onClick={link.close} disabled={link.busy}>
           Agora não
         </Button>
@@ -349,7 +349,7 @@ function Code({ link, step }: { link: Connect; step: Extract<Step, { at: "codigo
           <Input id="ci-pin" value={pin} onChange={(e) => setPin(e.target.value.replace(/\D/g, ""))} inputMode="numeric" autoComplete="off" maxLength={6} invalid={Boolean(link.problem)} autoFocus />
         </FormField>
       </DialogBody>
-      <DialogFooter>
+      <DialogFooter className="max-md:[&_button]:h-11">
         <Button type="button" variant="outline" onClick={link.close} disabled={link.busy}>
           Agora não
         </Button>
@@ -392,7 +392,7 @@ function Done({ link, step, standards }: { link: Connect; step: Extract<Step, { 
         ) : null}
       </DialogBody>
       <DialogError message={make.error ?? stuck} />
-      <DialogFooter>
+      <DialogFooter className="max-md:[&_button]:h-11">
         {templates ? (
           <>
             <Button variant="outline" onClick={link.close} disabled={make.pending}>

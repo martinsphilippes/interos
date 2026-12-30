@@ -138,7 +138,7 @@ export function TemplateForm({ officeId, accounts, create, onClose }: { officeId
         ) : null}
       </DialogBody>
       <DialogError message={error} />
-      <DialogFooter>
+      <DialogFooter className="max-md:[&_button]:h-11">
         <Button type="button" variant="outline" onClick={onClose}>
           Cancelar
         </Button>

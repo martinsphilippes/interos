@@ -44,6 +44,14 @@ function NewChatForm({ channels, clientId, onClose }: { channels: { id: string; 
   const [f, setF] = React.useState(() => ({ channelId: channels[0].id, ...from(clientId ?? "") }));
   const set = (patch: Partial<typeof f>) => setF((x) => ({ ...x, ...patch }));
   const { error, pending, run } = useRun(actions.open, () => undefined, undefined, reload);
+  /** Desistiu enquanto a conversa abria: quem já escreve em outra não é levado para ela. */
+  const waiting = React.useRef(true);
+  React.useEffect(() => {
+    waiting.current = true;
+    return () => {
+      waiting.current = false;
+    };
+  }, []);
   const chosen = active.find((c) => c.id === f.clientId);
   return (
     <form
@@ -51,6 +59,7 @@ function NewChatForm({ channels, clientId, onClose }: { channels: { id: string; 
       onSubmit={(e) => {
         e.preventDefault();
         run({ officeId, ...f }, null, ({ id }) => {
+          if (!waiting.current) return;
           onClose();
           goTo(chatHref(id));
         });
@@ -79,7 +88,7 @@ function NewChatForm({ channels, clientId, onClose }: { channels: { id: string; 
         ) : null}
       </DialogBody>
       <DialogError message={error} />
-      <DialogFooter>
+      <DialogFooter className="max-md:[&_button]:h-11">
         <Button type="button" variant="outline" onClick={onClose}>
           Cancelar
         </Button>

@@ -3,7 +3,7 @@
 /** Escrever numa conversa do ConnectInter: mensagem ou recado interno, arquivos, áudio, resposta pronta (`/`) e modelo. */
 import * as React from "react";
 import Link from "next/link";
-import { FolderSearch, Lock, MessageSquareText, Paperclip, Plus, SendHorizontal, Smartphone, X, Zap } from "lucide-react";
+import { Copy, FolderSearch, Lock, MessageSquareText, Paperclip, Plus, SendHorizontal, Smartphone, X, Zap } from "lucide-react";
 import { CHAT_NOTE_MAX, CHAT_TEXT_MAX, chatTextProblem, filterQuickReplies, quickReplyQuery, type QuickReply } from "@/domain/partners/office-chat";
 import { formatBytes } from "@/domain/stored-files";
 import { WHATSAPP_ATTACHMENT_ACCEPT, attachmentMimeType, attachmentProblem } from "@/domain/whatsapp-media";
@@ -20,9 +20,11 @@ import { SegmentedControl } from "@/components/ui/segmented-control";
 import { toast } from "@/components/ui/toast";
 import { useChatScreen } from "./chat-context";
 import { DrivePicker } from "./chat-drive-picker";
+import { useChatOutbox, useDraft } from "./chat-outbox";
 import { CHAT_SETTINGS_PATH } from "./chat-path";
-import { EMPTY_DRAFT, splitMessages, type Draft, type DrivePick, type NewMessage } from "./chat-state";
+import { splitMessages, type Draft, type DrivePick } from "./chat-state";
 import { TemplateDialog } from "./chat-template";
+import { copyText } from "./copy-text";
 
 /** Arquivos por mensagem: para mandar mais, há os envios em lote. */
 const MAX_FILES = 20;
@@ -99,17 +101,19 @@ function QuickReplies({ found, active, onActive, onPick, listId }: { found: read
 export interface ChatComposerProps {
   chat: ChatDetail;
   channel?: ChannelOption;
-  draft: Draft;
-  onDraft: (patch: Partial<Draft>) => void;
-  send: (messages: NewMessage[]) => void;
+  field: React.RefObject<HTMLTextAreaElement | null>;
 }
 
 /** Uma por conversa (`key`). */
-export function ChatComposer({ chat, channel, draft, onDraft, send }: ChatComposerProps) {
+export function ChatComposer({ chat, channel, field }: ChatComposerProps) {
   const { home, now, myName } = useChatScreen();
-  const field = React.useRef<HTMLTextAreaElement>(null);
+  const outbox = useChatOutbox();
+  const draft = useDraft(chat.id);
+  const onDraft = (patch: Partial<Draft>) => outbox.drafts.change(chat.id, patch);
+  const box = React.useRef<HTMLDivElement>(null);
   const keyboard = React.useSyncExternalStore(never, finePointer, () => false);
   const listId = React.useId();
+  const problemId = React.useId();
   const [recording, setRecording] = React.useState(false);
   const [listing, setListing] = React.useState(false);
   const [active, setActive] = React.useState(0);
@@ -127,7 +131,7 @@ export function ChatComposer({ chat, channel, draft, onDraft, send }: ChatCompos
   // Ao abrir a conversa, e ao escolher responder a uma mensagem, dá para sair digitando.
   React.useEffect(() => {
     if (quote || finePointer()) field.current?.focus({ preventScroll: true });
-  }, [quote]);
+  }, [quote, field]);
 
   const add = (picked: readonly (File | DrivePick)[]) => {
     const problems = new Set<string>();
@@ -142,6 +146,14 @@ export function ChatComposer({ chat, channel, draft, onDraft, send }: ChatCompos
     onDraft({ files: [...files, ...good].slice(0, MAX_FILES) });
     field.current?.focus({ preventScroll: true });
   };
+  // Ao fechar o menu ou a janela, o foco volta ao botão que abriu. Depois destas escolhas, a continuação é no campo.
+  const toField = React.useRef(false);
+  const land = (e: Event) => {
+    if (!toField.current) return;
+    toField.current = false;
+    e.preventDefault();
+    field.current?.focus({ preventScroll: true });
+  };
   const noFiles = note || blocked;
   const drop = useFileDrop({ onFiles: add, accept: WHATSAPP_ATTACHMENT_ACCEPT, disabled: noFiles });
   const over = useWindowDrop(!noFiles && !template && !picking, (data) => add([...data.files]));
@@ -150,6 +162,17 @@ export function ChatComposer({ chat, channel, draft, onDraft, send }: ChatCompos
   const query = slash ?? (listing ? "" : null);
   const found = query === null ? [] : filterQuickReplies(home.quickReplies, query);
   const listOpen = query !== null && home.quickReplies.length > 0;
+  // Tocar fora fecha a lista, que cobre o fim da conversa.
+  const leaveList = React.useEffectEvent((e: PointerEvent) => {
+    if (box.current?.contains(e.target as Node)) return;
+    setListing(false);
+    setDismissed(text);
+  });
+  React.useEffect(() => {
+    if (!listOpen) return;
+    document.addEventListener("pointerdown", leaveList);
+    return () => document.removeEventListener("pointerdown", leaveList);
+  }, [listOpen]);
   const insert = (r: QuickReply) => {
     onDraft({ text: slash === null && text.trim() ? `${text.trimEnd()}\n${r.text}` : r.text });
     setListing(false);
@@ -162,8 +185,9 @@ export function ChatComposer({ chat, channel, draft, onDraft, send }: ChatCompos
   const submit = () => {
     if (!ready) return;
     const [first, ...others] = note ? [{ note: true as const, text: text.trim() }] : splitMessages(text, files, myName);
-    send([{ ...first, quote: note ? undefined : quote }, ...others]);
-    onDraft({ ...EMPTY_DRAFT, note });
+    outbox.send(chat, [{ ...first, quote: note ? undefined : quote }, ...others]);
+    // O recado não leva arquivo nem resposta: o que já estava separado para a mensagem fica.
+    onDraft(note ? { text: "" } : { text: "", files: [], quote: undefined });
   };
   const onKeyDown = (e: React.KeyboardEvent) => {
     if (listOpen && found.length) {
@@ -186,23 +210,32 @@ export function ChatComposer({ chat, channel, draft, onDraft, send }: ChatCompos
     // No celular, Enter quebra a linha: quem manda é o botão.
     if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && finePointer()) {
       e.preventDefault();
-      submit();
+      // Procurando uma resposta pronta que não existe: o que está no campo é a busca, e não a mensagem.
+      if (!listOpen) submit();
     }
   };
+  const attached = files.length ? (
+    <ul className="grid max-h-52 gap-2 overflow-y-auto scrollbar-thin sm:grid-cols-2">
+      {files.map((f, i) => (
+        <Attached key={"id" in f ? f.id : `${f.name}-${f.size}-${i}`} file={f} onRemove={() => onDraft({ files: files.filter((_, at) => at !== i) })} />
+      ))}
+    </ul>
+  ) : null;
   const phoneHref = chat.dial && channel?.onApp ? `https://wa.me/${chat.dial}${text.trim() && !note ? `?text=${encodeURIComponent(text.trim())}` : ""}` : undefined;
   return (
-    <div className="relative border-t border-border px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-2.5" onPaste={drop.zone.onPaste}>
-      {over ? <DropHint>Solte para mandar a {chat.name}</DropHint> : null}
+    <div ref={box} className="relative border-t border-border px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-2.5" onPaste={drop.zone.onPaste}>
+      {over ? <DropHint>Solte para anexar</DropHint> : null}
       <div className="mb-2 flex items-center justify-between gap-3">
         <SegmentedControl
           aria-label="O que escrever"
           size="sm"
-          className="[&_button]:max-md:h-9"
+          className="[&_button]:max-md:h-11"
           value={note ? "recado" : "mensagem"}
           onChange={(v) => onDraft({ note: v === "recado" })}
           options={[
             { value: "mensagem", label: "Mensagem" },
-            { value: "recado", label: "Recado interno", icon: <Lock /> },
+            // Trocar no meio de uma gravação a perderia.
+            { value: "recado", label: "Recado interno", icon: <Lock />, disabled: recording },
           ]}
         />
         {!note && !blocked && until - now.getTime() < ENDING_MS ? (
@@ -223,6 +256,20 @@ export function ChatComposer({ chat, channel, draft, onDraft, send }: ChatCompos
                   : `Mande um. Quando ${chat.name} responder, a conversa volta a ser livre.`
                 : "Esta pessoa esconde o telefone, e o WhatsApp pode recusar o modelo. Se recusar, espere ela escrever."}
           </p>
+          {text.trim() || attached ? (
+            <div className="mt-3 flex flex-col gap-2 rounded-lg border border-border bg-surface px-3 py-2.5">
+              <p className="text-xs font-medium text-muted">O que já estava aqui continua guardado</p>
+              {text.trim() ? (
+                <>
+                  <p className="max-h-32 overflow-y-auto whitespace-pre-wrap text-foreground scrollbar-thin [overflow-wrap:anywhere]">{text.trim()}</p>
+                  <Button type="button" size="sm" variant="outline" className="self-start max-md:h-11" onClick={() => void copyText(text.trim(), "Texto copiado")}>
+                    <Copy /> Copiar o texto
+                  </Button>
+                </>
+              ) : null}
+              {attached}
+            </div>
+          ) : null}
           <div className="mt-3 flex flex-wrap gap-2">
             {off ? (
               home.responsible ? (
@@ -256,13 +303,7 @@ export function ChatComposer({ chat, channel, draft, onDraft, send }: ChatCompos
               </Button>
             </div>
           ) : null}
-          {files.length && !note ? (
-            <ul className="mb-2 grid max-h-52 gap-2 overflow-y-auto scrollbar-thin sm:grid-cols-2">
-              {files.map((f, i) => (
-                <Attached key={"id" in f ? f.id : `${f.name}-${f.size}-${i}`} file={f} onRemove={() => onDraft({ files: files.filter((_, at) => at !== i) })} />
-              ))}
-            </ul>
-          ) : null}
+          {attached && !note ? <div className="mb-2">{attached}</div> : null}
           <div className={cn("flex items-end gap-1 rounded-xl border p-1 transition-colors focus-within:ring-2", note ? "border-warning/40 bg-warning-soft focus-within:border-warning focus-within:ring-warning/25" : "border-border-strong bg-surface-muted focus-within:border-brand focus-within:ring-brand/25")}>
             {note || recording ? null : (
               <DropdownMenu>
@@ -271,7 +312,7 @@ export function ChatComposer({ chat, channel, draft, onDraft, send }: ChatCompos
                     <Plus />
                   </Button>
                 </DropdownMenuTrigger>
-                <DropdownMenuContent align="start" side="top">
+                <DropdownMenuContent align="start" side="top" onCloseAutoFocus={land}>
                   <DropdownMenuItem onSelect={drop.open}>
                     <Paperclip /> Foto ou arquivo
                   </DropdownMenuItem>
@@ -281,7 +322,13 @@ export function ChatComposer({ chat, channel, draft, onDraft, send }: ChatCompos
                     </DropdownMenuItem>
                   ) : null}
                   {home.quickReplies.length ? (
-                    <DropdownMenuItem onSelect={() => setListing(true)}>
+                    <DropdownMenuItem
+                      onSelect={() => {
+                        // As setas percorrem a lista a partir do campo. No celular, o teclado a cobriria.
+                        toField.current = finePointer();
+                        setListing(true);
+                      }}
+                    >
                       <Zap /> Resposta pronta
                     </DropdownMenuItem>
                   ) : null}
@@ -297,6 +344,7 @@ export function ChatComposer({ chat, channel, draft, onDraft, send }: ChatCompos
               rows={2}
               aria-label={note ? "Recado para a equipe" : `Mensagem para ${chat.name}`}
               aria-invalid={Boolean(problem)}
+              aria-describedby={problem ? problemId : undefined}
               aria-controls={listOpen ? listId : undefined}
               aria-activedescendant={listOpen && found.length ? `${listId}-${Math.min(active, found.length - 1)}` : undefined}
               placeholder={note ? "Só a equipe vê este recado" : keyboard && home.quickReplies.length ? "Escreva, ou / para uma resposta pronta" : "Mensagem"}
@@ -320,11 +368,26 @@ export function ChatComposer({ chat, channel, draft, onDraft, send }: ChatCompos
               </Button>
             )}
           </div>
-          {problem ? <p className="mt-1.5 text-xs text-danger-fg">{problem}</p> : null}
+          {problem ? (
+            <p id={problemId} role="alert" className="mt-1.5 text-xs text-danger-fg">
+              {problem}
+            </p>
+          ) : null}
           {drop.input}
         </>
       )}
-      <DrivePicker open={picking} onOpenChange={setPicking} chat={chat} max={MAX_FILES - files.length} problem={attachmentProblem} onPick={add} />
+      <DrivePicker
+        open={picking}
+        onOpenChange={setPicking}
+        chat={chat}
+        max={MAX_FILES - files.length}
+        problem={attachmentProblem}
+        onPick={(picked) => {
+          toField.current = true;
+          add(picked);
+        }}
+        onCloseAutoFocus={land}
+      />
       <TemplateDialog
         chat={chat}
         open={template}
@@ -332,8 +395,9 @@ export function ChatComposer({ chat, channel, draft, onDraft, send }: ChatCompos
         files={files}
         suggest={closed ? "retomar" : "documento"}
         onSend={(message) => {
-          send([message]);
-          onDraft({ files: [], quote: undefined });
+          outbox.send(chat, [message]);
+          // Sai do campo só o arquivo que foi com ele.
+          onDraft({ files: files.filter((f) => f !== (message.file ?? message.drive)) });
         }}
       />
     </div>

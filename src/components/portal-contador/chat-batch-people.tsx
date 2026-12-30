@@ -60,7 +60,7 @@ export function BatchPeople({ rows, choices, children, note }: { rows: readonly 
       {children ? <div className="flex flex-col gap-4 px-5 pb-4">{children}</div> : null}
       {rows.length > 1 || q ? (
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-border px-5 py-2.5">
-          <Checkbox checked={markedOf(ids, choices.off)} disabled={!ids.length} onCheckedChange={(on) => choices.mark(ids, on === true)} label={words.length ? `Marcar os ${formatNumber(found.length)} da busca` : "Marcar todos"} />
+          <Checkbox checked={markedOf(ids, choices.off)} disabled={!ids.length} onCheckedChange={(on) => choices.mark(ids, on === true)} label={!words.length ? "Marcar todos" : found.length > 1 ? `Marcar os ${formatNumber(found.length)} da busca` : "Marcar o da busca"} />
           {/* A busca continua à vista enquanto filtra: escondida, ela esconderia gente que vai receber. */}
           {rows.length > 10 || q ? <SearchInput value={q} onChange={setQ} placeholder="Buscar cliente ou documento" aria-label="Buscar em quem recebe" maxLength={100} className="sm:ml-auto sm:w-72" /> : null}
         </div>

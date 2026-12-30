@@ -24,6 +24,8 @@ export const messageDomId = (id: string): string => `mensagem-${id}`;
 
 /** O que dá para fazer com uma mensagem; ausente = esta pessoa não pode, ou agora não dá. */
 export interface MessageTools {
+  /** O campo aceita mensagem agora: a que não foi pode voltar para ele. */
+  writes: boolean;
   reply?: (m: MessageView) => void;
   keep?: (m: MessageView) => void;
   task?: (m: MessageView) => void;
@@ -67,16 +69,24 @@ function DeliveryMark({ m }: { m: MessageView }) {
 const FILE_NAMES: Partial<Record<MessageView["kind"], string>> = { imagem: "Foto", audio: "Áudio", video: "Vídeo", documento: "Documento", figurinha: "Figurinha" };
 const NOTE = "flex items-start gap-2 rounded-lg border border-dashed border-border-strong px-3 py-2 text-xs text-muted";
 
-function FilePart({ m, file, progress }: { m: Pick<MessageView, "id" | "kind">; file: ChatFileView; progress?: number }) {
-  const name = file.name ?? FILE_NAMES[m.kind] ?? "Arquivo";
-  if (progress !== undefined) {
-    return (
-      <div className="w-56 max-w-full">
-        <p className="mb-1.5 truncate text-xs text-foreground">{name}</p>
-        <Progress value={progress} aria-label={`Enviando ${name}`} />
+const fileName = (m: Pick<MessageView, "kind">, file: ChatFileView): string => file.name ?? FILE_NAMES[m.kind] ?? "Arquivo";
+
+/** O arquivo que ainda sai daqui: o servidor não o tem, e não há o que abrir. */
+function LeavingFile({ name, outgoing }: { name: string; outgoing: Outgoing }) {
+  return (
+    <div className="flex w-64 max-w-full items-start gap-2 text-xs">
+      <FileText className="mt-px size-4 shrink-0 text-muted" aria-hidden />
+      <div className="min-w-0 flex-1">
+        <p className="text-foreground [overflow-wrap:anywhere]">{name}</p>
+        {outgoing.state === "subindo" ? <Progress className="mt-1.5" value={outgoing.progress ?? 0} aria-label={`Enviando ${name}`} /> : null}
+        {outgoing.state === "espera" ? <p className="mt-0.5 text-muted">Na fila</p> : null}
       </div>
-    );
-  }
+    </div>
+  );
+}
+
+function FilePart({ m, file }: { m: Pick<MessageView, "id" | "kind">; file: ChatFileView }) {
+  const name = fileName(m, file);
   if (file.state === "chegando" && !file.error) {
     return (
       <p className={NOTE}>
@@ -309,7 +319,7 @@ export const ChatMessageRow = React.memo(function ChatMessageRow({ m, joined, ou
               <Ban className="size-3.5 shrink-0" aria-hidden /> Mensagem apagada {m.deletedBy === "cliente" ? "pelo cliente" : "pelo escritório"}
             </p>
           ) : null}
-          {m.file && !m.deletedAt ? <FilePart m={m} file={m.file} progress={outgoing?.progress} /> : null}
+          {m.file && !m.deletedAt ? outgoing ? <LeavingFile name={fileName(m, m.file)} outgoing={outgoing} /> : <FilePart m={m} file={m.file} /> : null}
           {m.text && !m.deletedAt ? <LinkedText text={m.text} className={m.file ? "mt-1.5" : undefined} /> : null}
           {original ? (
             <div className="mt-1.5 rounded-lg border border-border-strong bg-surface-muted px-2.5 py-2 text-[13px]">
@@ -340,7 +350,7 @@ export const ChatMessageRow = React.memo(function ChatMessageRow({ m, joined, ou
         </div>
         {outgoing ? null : <Menu m={m} tools={tools} original={open} />}
       </div>
-      {outgoing?.state === "subindo" ? (
+      {outgoing?.state === "subindo" || (outgoing?.state === "espera" && m.file) ? (
         <Button type="button" variant="ghost" size="sm" className="max-md:h-11" onClick={() => discard(outgoing.requestId)}>
           Cancelar
         </Button>
@@ -349,13 +359,14 @@ export const ChatMessageRow = React.memo(function ChatMessageRow({ m, joined, ou
         <div className="mt-1 max-w-[85%] text-right text-xs sm:max-w-[75%]">
           <p className={failed ? "text-danger-fg" : "text-warning-fg"} role={outgoing ? "alert" : undefined}>
             {m.error ?? (failed ? "A mensagem não foi." : "O WhatsApp não confirmou. Ela pode ter chegado: confira com a pessoa antes de mandar de novo.")}
+            {outgoing?.unsure ? (outgoing.note ? " O recado pode ter sido guardado, e tentar de novo não o repete." : " Ela pode ter ido, e tentar de novo não manda duas vezes.") : null}
           </p>
           {outgoing ? (
             <span className="mt-1 flex flex-wrap justify-end gap-2">
               <Button type="button" size="sm" variant="outline" className="max-md:h-11" onClick={() => retry(outgoing.requestId)}>
                 <RotateCcw /> Tentar de novo
               </Button>
-              {outgoing.template || outgoing.again ? (
+              {outgoing.unsure || outgoing.template || outgoing.again || !(outgoing.note || tools.writes) ? (
                 <Button type="button" size="sm" variant="ghost" className="max-md:h-11" onClick={() => discard(outgoing.requestId)}>
                   Descartar
                 </Button>

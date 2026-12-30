@@ -17,19 +17,36 @@ export interface SearchInputProps extends Omit<React.InputHTMLAttributes<HTMLInp
 export function SearchInput({ value, onChange, debounceMs = 0, placeholder = "Buscar…", className, size = "md", ...props }: SearchInputProps) {
   const [inner, setInner] = React.useState(value);
   const [prevValue, setPrevValue] = React.useState(value);
-  const timer = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** O último valor que esta busca pediu. */
+  const [asked, setAsked] = React.useState(value);
+  const timer = React.useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  /** A de agora: enquanto a pessoa digitava, a tela em volta pode ter mudado. */
+  const latest = React.useRef(onChange);
+  React.useEffect(() => {
+    latest.current = onChange;
+  });
+  // Saiu da tela: o que faltava buscar mudaria a tela seguinte.
+  React.useEffect(() => () => clearTimeout(timer.current), []);
 
-  // Sincroniza com o valor controlado externo (padrão "ajustar estado durante a renderização").
+  // Sincroniza com o valor controlado externo (padrão "ajustar estado durante a renderização"). O que esta busca pediu volta
+  // igual, às vezes sem os espaços das pontas: não apaga o que a pessoa digitou enquanto isso.
   if (value !== prevValue) {
     setPrevValue(value);
-    setInner(value);
+    if (value.trim() !== asked.trim()) {
+      setInner(value);
+      setAsked(value);
+    }
   }
 
+  const ask = (next: string) => {
+    setAsked(next);
+    latest.current(next);
+  };
   const emit = (next: string) => {
     setInner(next);
-    if (timer.current) clearTimeout(timer.current);
-    if (debounceMs > 0) timer.current = setTimeout(() => onChange(next), debounceMs);
-    else onChange(next);
+    clearTimeout(timer.current);
+    if (debounceMs > 0) timer.current = setTimeout(() => ask(next), debounceMs);
+    else ask(next);
   };
 
   return (

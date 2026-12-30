@@ -105,7 +105,7 @@ function ReplyForm({ officeId, reply, save, onClose }: { officeId: string; reply
         </FormField>
       </DialogBody>
       <DialogError message={error} />
-      <DialogFooter>
+      <DialogFooter className="max-md:[&_button]:h-11">
         <Button type="button" variant="outline" onClick={onClose}>
           Cancelar
         </Button>

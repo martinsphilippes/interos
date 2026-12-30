@@ -3,13 +3,15 @@
 /** As mensagens de uma conversa do ConnectInter, por dia, com as mais antigas ao rolar para cima. */
 import * as React from "react";
 import { ArrowDown } from "lucide-react";
-import type { MessageView, OpenChat } from "@/server/accountant-portal/chat";
+import { quoteText } from "@/domain/partners/office-chat";
+import type { OpenChat } from "@/server/accountant-portal/chat";
 import { dateKey, formatDay } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
+import { finePointer } from "./chat-composer";
 import { useChatScreen } from "./chat-context";
 import { ChatMessageRow, messageDomId, type MessageTools } from "./chat-message";
-import { continues, outgoingView, type Outgoing } from "./chat-state";
+import { continues, threadLines, type Line, type Outgoing } from "./chat-state";
 import type { Chats } from "./use-chats";
 
 /** Folga para considerar que a pessoa está no fim da conversa. */
@@ -18,11 +20,6 @@ const END_SLACK = 48;
 const OLDER_AT = 300;
 /** Quanto tempo a mensagem procurada fica destacada. */
 const FOUND_MS = 1_800;
-
-interface Line {
-  m: MessageView;
-  outgoing?: Outgoing;
-}
 
 function byDay(lines: readonly Line[]): { day: string; at: string; lines: Line[] }[] {
   const days: { day: string; at: string; lines: Line[] }[] = [];
@@ -42,6 +39,8 @@ export interface ChatThreadProps {
   loadOlder: () => Promise<void>;
   /** A primeira não lida, quando a conversa foi aberta. */
   unreadFrom?: string;
+  /** Diz a todos que alguém leu; ausente = esta pessoa só consulta. */
+  markSeen?: Chats["markSeen"];
   tools: Omit<MessageTools, "find">;
   retry: (requestId: string) => void;
   discard: (requestId: string) => void;
@@ -49,8 +48,8 @@ export interface ChatThreadProps {
 }
 
 /** Uma por conversa (`key`): cada uma abre no fim, ou nas que ninguém leu ainda. */
-export function ChatThread({ open, outgoing, older, loadOlder, unreadFrom, tools, retry, discard, edit }: ChatThreadProps) {
-  const { messages, before } = open;
+export function ChatThread({ open, outgoing, older, loadOlder, unreadFrom, markSeen, tools, retry, discard, edit }: ChatThreadProps) {
+  const { chat, messages, before } = open;
   const { me } = useChatScreen().home;
   const box = React.useRef<HTMLDivElement>(null);
   const atEnd = React.useRef(true);
@@ -59,14 +58,12 @@ export function ChatThread({ open, outgoing, older, loadOlder, unreadFrom, tools
   const [seenAt, setSeenAt] = React.useState("");
   const [found, setFound] = React.useState<string>();
 
-  // A que não foi some enquanto vai de novo.
-  const lines = React.useMemo<Line[]>(() => {
-    const again = new Set(outgoing.flatMap((o) => (o.again ? [o.again.id] : [])));
-    return [...messages.filter((m) => !again.has(m.id)).map((m) => ({ m })), ...outgoing.map((o) => ({ m: outgoingView(o, me), outgoing: o }))];
-  }, [messages, outgoing, me]);
-  const days = React.useMemo(() => byDay(lines), [lines]);
+  const days = React.useMemo(() => byDay(threadLines(messages, outgoing, me)), [messages, outgoing, me]);
   const ids = React.useMemo(() => new Set(messages.map((m) => m.id)), [messages]);
   const news = away ? messages.filter((m) => m.at > seenAt && m.from === "cliente").length : 0;
+  /** A que chega com a conversa aberta é dita a quem usa leitor de tela. */
+  const latest = messages.findLast((m) => m.from === "cliente");
+  const [heard] = React.useState(latest?.at ?? "");
 
   const toEnd = (behavior: ScrollBehavior = "auto") => box.current?.scrollTo({ top: box.current.scrollHeight, behavior });
   const isAtEnd = (el: HTMLElement) => el.scrollHeight - el.scrollTop - el.clientHeight < END_SLACK;
@@ -106,10 +103,35 @@ export function ChatThread({ open, outgoing, older, loadOlder, unreadFrom, tools
     return () => watch.disconnect();
   }, []);
 
+  // Leu: as não lidas somem para a equipe toda, então só com o fim da conversa diante de alguém. No celular, janela à vista
+  // é janela em uso. Se falhar, a leitura seguinte tenta de novo.
+  const marking = React.useRef(false);
+  const see = () => {
+    if (!markSeen || !chat.unread || marking.current || !atEnd.current || document.visibilityState !== "visible" || (finePointer() && !document.hasFocus())) return;
+    marking.current = true;
+    markSeen(chat.id)
+      .catch(() => undefined)
+      .finally(() => {
+        marking.current = false;
+      });
+  };
+  const turn = React.useEffectEvent(see);
+  React.useEffect(() => turn(), [open]);
+  React.useEffect(() => {
+    const back = () => turn();
+    window.addEventListener("focus", back);
+    document.addEventListener("visibilitychange", back);
+    return () => {
+      window.removeEventListener("focus", back);
+      document.removeEventListener("visibilitychange", back);
+    };
+  }, []);
+
   const onScroll = () => {
     const el = box.current;
     if (!el) return;
     atEnd.current = isAtEnd(el);
+    see();
     if (atEnd.current === away) {
       setAway(!atEnd.current);
       setSeenAt(messages[messages.length - 1]?.at ?? "");
@@ -135,6 +157,9 @@ export function ChatThread({ open, outgoing, older, loadOlder, unreadFrom, tools
 
   return (
     <div className="relative flex min-h-0 flex-1 flex-col">
+      <p role="status" className="sr-only">
+        {latest && latest.at > heard ? <span key={latest.id}>{`${chat.name}: ${quoteText(latest, latest.file?.name)}`}</span> : null}
+      </p>
       {/* Área que rola: recebe o foco do teclado. */}
       <div ref={box} onScroll={onScroll} onLoadCapture={() => atEnd.current && toEnd()} tabIndex={0} role="region" aria-label="Mensagens" className="relative min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 pb-3 scrollbar-thin focus-visible:outline-none md:px-4">
         {before ? (

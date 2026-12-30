@@ -99,6 +99,7 @@ export async function sendMessage(officeId: string, input: SendInput, who: ChatW
         file,
         byId: who.actor.id,
         byName: who.actor.name,
+        requestId: input.requestId,
         state: "enviando",
         quote: out.quote,
         template: out.template && { id: out.template.model.id, title: out.template.model.title, values: out.template.values },
@@ -221,7 +222,7 @@ export async function writeNote(officeId: string, input: { chatId: string; reque
     const chat = await holdChat(tx, officeId, input.chatId, who);
     const before = await tx.get(messageRef(id));
     if (before.exists) return entityOf<ChatMessage>(before);
-    const note = newMessage(chat, id, { at, from: "recado", kind: "texto", text: input.text.trim(), byId: who.actor.id, byName: who.actor.name }, at);
+    const note = newMessage(chat, id, { at, from: "recado", kind: "texto", text: input.text.trim(), byId: who.actor.id, byName: who.actor.name, requestId: input.requestId }, at);
     writeMessage(tx, note, at);
     touch(tx, chat.channelId);
     return note;

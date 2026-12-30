@@ -316,6 +316,8 @@ export interface ChatFileView {
 
 export interface MessageView extends Pick<ChatMessage, "id" | "at" | "from" | "kind" | "text" | "byName" | "byPhone" | "auto" | "reactions" | "state" | "error" | "deliveredAt" | "readAt" | "forwarded" | "history" | "editedAt" | "deletedAt" | "deletedBy" | "batchId"> {
   byId?: string;
+  /** Só nas que esta pessoa escreveu: a tela reconhece a que ela mesma ainda está mandando. */
+  requestId?: string;
   file?: ChatFileView;
   /** Mensagem respondida. `id` ausente: não está mais aqui. */
   quote?: { id?: string; from?: ChatSide; text: string };
@@ -387,6 +389,7 @@ export async function messageViews(scope: PortalScope, chat: Chat, rows: readonl
       kind: m.kind,
       text: m.deletedAt ? "" : m.text,
       byId: m.byId,
+      requestId: m.byId === scope.partnerUserId ? m.requestId : undefined,
       byName: m.byName,
       byPhone: m.byPhone,
       auto: m.auto,
@@ -469,15 +472,22 @@ export interface ChatNews {
   channels?: ChannelOption[];
   /** A conversa aberta na tela; null = não existe mais, ou deixou de ser para esta pessoa. */
   open?: OpenChat | null;
+  /** Só quando a tela pede. */
+  home?: ChatHome;
 }
 
 /** A tela pergunta de tempos em tempos: com o mesmo `pulse`, a resposta é curta e barata. */
-export async function chatNews(scope: PortalScope, query: ChatQuery & { chatId?: string; pulse?: string }): Promise<ChatNews> {
+export async function chatNews(scope: PortalScope, query: ChatQuery & { chatId?: string; pulse?: string; home?: boolean }): Promise<ChatNews> {
   const pulse = await chatPulse(scope);
   if (query.pulse === pulse) return { pulse };
   const directory = chatDirectory(scope);
-  const [list, channels, open] = await Promise.all([listChats(scope, query, directory), officeNumbers(scope), query.chatId ? getChat(scope, query.chatId, directory) : undefined]);
-  return { pulse, list, channels: channels.map(channelOption), ...(open === undefined ? {} : { open }) };
+  const [list, channels, open, home] = await Promise.all([
+    listChats(scope, query, directory),
+    officeNumbers(scope),
+    query.chatId ? getChat(scope, query.chatId, directory) : undefined,
+    query.home ? getChatHome(scope, directory) : undefined,
+  ]);
+  return { pulse, list, channels: channels.map(channelOption), ...(open === undefined ? {} : { open }), ...(home ? { home } : {}) };
 }
 
 /** O arquivo de uma mensagem que esta pessoa vê. O de mensagem apagada, só para o responsável que abriu o que ela dizia: isso fica registrado. */

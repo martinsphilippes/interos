@@ -12,7 +12,8 @@ export function mergeOpen(shown: OpenChat | null | undefined, fresh: OpenChat): 
   const first = fresh.messages[0];
   if (!shown || !first) return fresh;
   const ids = new Set(fresh.messages.map((m) => m.id));
-  const older = shown.messages.filter((m) => m.at < first.at);
+  // No mesmo segundo da primeira pode haver outras, que ficaram para a página de trás.
+  const older = shown.messages.filter((m) => m.at <= first.at && !ids.has(m.id));
   return older.length && shown.messages.some((m) => ids.has(m.id)) ? { ...fresh, messages: [...older, ...fresh.messages], before: shown.before } : fresh;
 }
 
@@ -20,6 +21,28 @@ export function mergeOpen(shown: OpenChat | null | undefined, fresh: OpenChat): 
 export function addOlder(shown: OpenChat, page: MessagePage): OpenChat {
   const ids = new Set(shown.messages.map((m) => m.id));
   return { ...shown, messages: [...page.messages.filter((m) => !ids.has(m.id)), ...shown.messages], before: page.before };
+}
+
+/**
+ * Duas leituras da mesma conversa podem terminar fora de ordem: vale a que começou depois, e nenhuma desfaz o que mudou
+ * aqui no meio dela. `first`: a conversa que a página já trouxe.
+ */
+export function readingOrder(first?: string) {
+  let turns = 0;
+  const shown = new Map<string, number>(first ? [[first, 0]] : []);
+  return {
+    begin: (): number => ++turns,
+    /** A leitura terminou: ainda vale? */
+    lands: (chatId: string, turn: number): boolean => {
+      if ((shown.get(chatId) ?? 0) > turn) return false;
+      shown.set(chatId, turn);
+      return true;
+    },
+    /** Mudou aqui. Antes da primeira leitura não há o que desfazer. */
+    changed: (chatId: string): void => {
+      if (shown.has(chatId)) shown.set(chatId, ++turns);
+    },
+  };
 }
 
 /** A mensagem que acabou de sair. A que ela repete deixa a tela, se não tinha ido. */
@@ -59,6 +82,8 @@ export interface Draft {
 }
 /** A citação vai escrita: somado ao que está no campo, o rascunho vazio precisa soltá-la também. */
 export const EMPTY_DRAFT: Draft = { note: false, text: "", files: [], quote: undefined };
+/** Nada a guardar. Um recado em branco conta: esquecer que era recado faria do próximo texto uma mensagem ao cliente. */
+export const isBlank = ({ note, text, files, quote }: Draft): boolean => !note && !text && !files.length && !quote;
 
 /** Uma mensagem pronta para sair. */
 export interface NewMessage {
@@ -78,6 +103,8 @@ export interface Outgoing extends NewMessage {
   /** Do clique: repetir não manda duas vezes. */
   requestId: string;
   chatId: string;
+  /** De quem é a conversa, para avisar quem já está em outra tela. */
+  to: string;
   at: string;
   state: "espera" | "subindo" | "saindo" | "falhou";
   /** Quanto do arquivo já subiu, de 0 a 100. */
@@ -85,6 +112,8 @@ export interface Outgoing extends NewMessage {
   /** O arquivo já subiu: tentar de novo não o manda outra vez. */
   uploadId?: string;
   error?: string;
+  /** Não veio resposta do servidor: ela pode ter ido. */
+  unsure?: true;
 }
 
 /**
@@ -103,7 +132,7 @@ export function splitMessages(text: string, files: readonly (File | DrivePick)[]
 
 /** Como a mensagem aparece enquanto sai. */
 export function outgoingView(o: Outgoing, me: string): MessageView {
-  const state = o.state === "falhou" ? "falhou" : "enviando";
+  const state = o.state !== "falhou" ? "enviando" : o.unsure ? "incerta" : "falhou";
   if (o.again) return { ...o.again, id: o.requestId, at: o.at, state, error: o.error };
   const file = o.file ?? o.drive;
   const mime = file && (attachmentMimeType(file.name) ?? undefined);
@@ -121,6 +150,27 @@ export function outgoingView(o: Outgoing, me: string): MessageView {
     state,
     error: o.error,
   };
+}
+
+/** Uma linha da conversa; com `outgoing`, ainda sai daqui. */
+export interface Line {
+  m: MessageView;
+  outgoing?: Outgoing;
+}
+
+/**
+ * O que o servidor tem e, no fim, o que ainda sai daqui. A mesma mensagem pode estar dos dois lados: enquanto sai, vale a
+ * daqui; se aqui consta que não foi e o servidor a tem, só a resposta se perdeu, e vale a dele.
+ */
+export function threadLines(messages: readonly MessageView[], outgoing: readonly Outgoing[], me: string): Line[] {
+  const leaving = new Set(outgoing.filter((o) => o.state !== "falhou").map((o) => o.requestId));
+  const landed = new Set(messages.flatMap((m) => m.requestId ?? []));
+  // A que não foi some enquanto vai de novo.
+  const again = new Set(outgoing.flatMap((o) => o.again?.id ?? []));
+  return [
+    ...messages.filter((m) => !again.has(m.id) && !(m.requestId && leaving.has(m.requestId))).map((m) => ({ m })),
+    ...outgoing.filter((o) => leaving.has(o.requestId) || !landed.has(o.requestId)).map((o) => ({ m: outgoingView(o, me), outgoing: o })),
+  ];
 }
 
 // ---------------------------------------------------------------------------

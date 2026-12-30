@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { MessageView, OpenChat } from "@/server/accountant-portal/chat";
 import { chatHref, readFilters } from "@/components/portal-contador/chat-path";
-import { EMPTY_DRAFT, addOlder, addSent, continues, firstUnread, mergeOpen, outgoingView, splitMessages, textParts, type Outgoing } from "@/components/portal-contador/chat-state";
+import { EMPTY_DRAFT, addOlder, addSent, continues, firstUnread, isBlank, mergeOpen, outgoingView, readingOrder, splitMessages, textParts, threadLines, type Outgoing } from "@/components/portal-contador/chat-state";
 import { initials } from "@/lib/format";
 
 const msg = (id: string, minute: number, data: Partial<MessageView> = {}): MessageView => ({ id, at: `2026-12-10T12:${String(minute).padStart(2, "0")}:00.000Z`, from: "cliente", kind: "texto", text: id, ...data });
@@ -14,6 +14,12 @@ describe("o rascunho", () => {
     const draft = { note: false, text: "Sim", files: [], quote: { id: "m1", author: "Joana", text: "Já pagou?", fromClient: true } };
     expect({ ...draft, ...EMPTY_DRAFT }).toEqual({ note: false, text: "", files: [] });
     expect({ ...draft, ...EMPTY_DRAFT }.quote).toBeUndefined();
+  });
+
+  it("um recado em branco ainda é um recado: esquecido, o próximo texto iria para o cliente", () => {
+    expect(isBlank(EMPTY_DRAFT)).toBe(true);
+    expect(isBlank({ ...EMPTY_DRAFT, note: true })).toBe(false);
+    expect(isBlank({ ...EMPTY_DRAFT, files: [file("guia.pdf")] })).toBe(false);
   });
 });
 
@@ -29,6 +35,12 @@ describe("o que a tela junta de uma conversa", () => {
     const merged = mergeOpen(open([msg("a", 1), msg("b", 2)]), open([msg("x", 30), msg("y", 31)], "antes-de-x"));
     expect(ids(merged)).toBe("x y");
     expect(merged.before).toBe("antes-de-x");
+  });
+
+  it("as do mesmo segundo, na beira da página, não somem quando chega outra", () => {
+    const [a, b, c] = [msg("foto-1", 1), msg("foto-2", 1), msg("foto-3", 1)];
+    const merged = mergeOpen(open([a, b, c]), open([b, c, msg("nova", 2)]));
+    expect(ids(merged)).toBe("foto-1 foto-2 foto-3 nova");
   });
 
   it("sem nada na tela, ou com a conversa esvaziada, é a leitura nova", () => {
@@ -48,6 +60,31 @@ describe("o que a tela junta de uma conversa", () => {
     expect(ids(addSent(shown, msg("nova", 5), "talvez"))).toBe("a ruim talvez nova");
     // A leitura automática já trouxe a mesma mensagem: ela não aparece duas vezes.
     expect(ids(addSent(open([msg("a", 1), msg("nova", 5)]), msg("nova", 5)))).toBe("a nova");
+  });
+});
+
+describe("a ordem das leituras", () => {
+  it("a que começou antes e terminou depois não desfaz a mais nova", () => {
+    const order = readingOrder();
+    const [slow, quick] = [order.begin(), order.begin()];
+    expect(order.lands("c1", quick)).toBe(true);
+    expect(order.lands("c1", slow)).toBe(false);
+    expect(order.lands("c2", slow)).toBe(true);
+  });
+
+  it("a mensagem que saiu no meio da leitura não some da conversa", () => {
+    const order = readingOrder("c1");
+    const reading = order.begin();
+    order.changed("c1");
+    expect(order.lands("c1", reading)).toBe(false);
+    expect(order.lands("c1", order.begin())).toBe(true);
+  });
+
+  it("antes da primeira leitura não há o que proteger: ela precisa entrar", () => {
+    const order = readingOrder();
+    const first = order.begin();
+    order.changed("c1");
+    expect(order.lands("c1", first)).toBe(true);
   });
 });
 
@@ -71,16 +108,32 @@ describe("o que sai do campo", () => {
   });
 
   it("enquanto sai, a mensagem é de quem escreveu, e gruda na anterior da mesma pessoa", () => {
-    const out: Outgoing = { requestId: "r1", chatId: "c1", at: msg("x", 3).at, state: "saindo", text: "Oi" };
+    const out: Outgoing = { requestId: "r1", chatId: "c1", to: "Joana", at: msg("x", 3).at, state: "saindo", text: "Oi" };
     expect(outgoingView(out, "ana")).toMatchObject({ id: "r1", from: "escritorio", byId: "ana", state: "enviando", kind: "texto" });
     expect(outgoingView({ ...out, note: true }, "ana")).toMatchObject({ from: "recado", byId: "ana" });
     expect(continues(msg("a", 2, { from: "escritorio", byId: "ana" }), outgoingView(out, "ana"))).toBe(true);
     expect(outgoingView({ ...out, state: "falhou", error: "Sem internet", file: file("foto.JPG") }, "ana")).toMatchObject({ kind: "imagem", state: "falhou", error: "Sem internet", file: { name: "foto.JPG", state: "chegando" } });
+    expect(outgoingView({ ...out, state: "falhou", unsure: true }, "ana").state).toBe("incerta");
   });
 
   it("a que vai de novo continua como era, com o arquivo e o autor dela", () => {
     const old = msg("ruim", 1, { from: "escritorio", byId: "bruno", state: "falhou", error: "Recusada", kind: "documento", file: { state: "pronto", name: "guia.pdf" } });
-    expect(outgoingView({ requestId: "r2", chatId: "c1", at: msg("x", 9).at, state: "saindo", text: "", again: old }, "ana")).toEqual({ ...old, id: "r2", at: msg("x", 9).at, state: "enviando", error: undefined });
+    expect(outgoingView({ requestId: "r2", chatId: "c1", to: "Joana", at: msg("x", 9).at, state: "saindo", text: "", again: old }, "ana")).toEqual({ ...old, id: "r2", at: msg("x", 9).at, state: "enviando", error: undefined });
+  });
+
+  it("a mesma mensagem não aparece duas vezes: nem enquanto sai, nem se só a resposta se perdeu", () => {
+    const out: Outgoing = { requestId: "r1", chatId: "c1", to: "Joana", at: msg("x", 3).at, state: "saindo", text: "Oi" };
+    const landed = msg("m1", 3, { from: "escritorio", state: "enviada", requestId: "r1" });
+    const shown = (messages: MessageView[], outgoing: Outgoing[]) => threadLines(messages, outgoing, "ana").map(({ m, outgoing: o }) => `${m.id}${o ? " saindo daqui" : ""}`);
+    expect(shown([msg("a", 1), landed], [out])).toEqual(["a", "r1 saindo daqui"]);
+    expect(shown([msg("a", 1), landed], [{ ...out, state: "falhou", unsure: true }])).toEqual(["a", "m1"]);
+    expect(shown([msg("a", 1)], [{ ...out, state: "falhou" }])).toEqual(["a", "r1 saindo daqui"]);
+  });
+
+  it("a que não foi some da conversa enquanto vai de novo", () => {
+    const old = msg("ruim", 1, { from: "escritorio", state: "falhou" });
+    const again: Outgoing = { requestId: "r2", chatId: "c1", to: "Joana", at: msg("x", 9).at, state: "saindo", text: "", again: old };
+    expect(threadLines([old, msg("a", 2)], [again], "ana").map(({ m }) => m.id)).toEqual(["a", "r2"]);
   });
 });
 

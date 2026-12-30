@@ -158,6 +158,7 @@ function TemplateForm({ chat, files, suggest, onSend, onClose }: Omit<TemplateDi
               <FormField key={`${template.id}-${i}`} label={f.label} htmlFor={`modelo-${i}`} required className={f.key === "livre" ? "sm:col-span-2" : undefined}>
                 <Input
                   id={`modelo-${i}`}
+                  className="max-md:h-11"
                   value={shown[i]}
                   maxLength={FIELD_MAX}
                   onChange={(e) => setTyped((all) => ({ ...all, [template.id]: template.fields.map((_, at) => (at === i ? e.target.value : mine[at])) }))}
@@ -174,7 +175,7 @@ function TemplateForm({ chat, files, suggest, onSend, onClose }: Omit<TemplateDi
           </p>
         </div>
       </DialogBody>
-      <DialogFooter>
+      <DialogFooter className="max-md:[&_button]:h-11">
         <Button type="button" variant="outline" onClick={onClose}>
           Cancelar
         </Button>

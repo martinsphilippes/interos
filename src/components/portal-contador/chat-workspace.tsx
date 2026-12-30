@@ -8,7 +8,6 @@ import { AlertTriangle, MessagesSquare } from "lucide-react";
 import { quoteText } from "@/domain/partners/office-chat";
 import { cn } from "@/lib/utils";
 import type { ChannelOption, ChatHome, MessageView, OpenChat } from "@/server/accountant-portal/chat";
-import { readJson, request } from "@/components/files/stored-file-transfer";
 import { PageContainer } from "@/components/layout/page-container";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -16,18 +15,18 @@ import { PageHeader } from "@/components/ui/page-header";
 import { LoadingBlock } from "@/components/ui/spinner";
 import { toast } from "@/components/ui/toast";
 import { ChatComposer } from "./chat-composer";
-import { ChatScreenProvider, ScreenLink, goTo, useChatScreen, useNow, type ChatActions, type ChatScreen } from "./chat-context";
+import { ChatScreenProvider, ScreenLink, goTo, isOpenHere, useChatScreen, useNow, type ChatActions, type ChatScreen } from "./chat-context";
 import { ChatHeader } from "./chat-header";
 import { ChatListPane } from "./chat-list";
 import type { MessageTools } from "./chat-message";
 import { ChatNav } from "./chat-nav";
 import { NewChat } from "./chat-new";
 import { ChatOrganize, type Organizing } from "./chat-organize";
-import { CHAT_SETTINGS_PATH, chatApi, chatHref, readFilters, type ChatFilters } from "./chat-path";
-import { EMPTY_DRAFT, type Draft, type Outgoing } from "./chat-state";
+import { useChatOutbox } from "./chat-outbox";
+import { CHAT_SETTINGS_PATH, chatHref, readFilters, type ChatFilters } from "./chat-path";
+import type { Outgoing } from "./chat-state";
 import { ChatThread } from "./chat-thread";
 import { useChats, type Chats, type ChatStart } from "./use-chats";
-import { useOutbox, type Outbox } from "./use-outbox";
 import { useRun } from "./use-run";
 
 export interface ChatWorkspaceProps {
@@ -39,44 +38,20 @@ export interface ChatWorkspaceProps {
   actions: ChatActions;
 }
 
-export function ChatWorkspace({ officeId, myName, home, start, actions }: ChatWorkspaceProps) {
+export function ChatWorkspace({ officeId, myName, home: homeAtStart, start, actions }: ChatWorkspaceProps) {
   const params = useSearchParams();
   const filters = React.useMemo(() => readFilters((name) => params.get(name)), [params]);
   const chatId = params.get("conversa") || undefined;
   const now = useNow(start.at);
-  const chats = useChats(officeId, filters, chatId, home.channels, start);
-  const { channels, read, seen, hold, sent } = chats;
-  const outbox = useOutbox({
-    officeId,
-    note: actions.note,
-    hold,
-    sent,
-    // Na conversa aberta, o motivo aparece na própria mensagem.
-    failed: (o, reason) => o.chatId !== chatId && toast.error(`Uma mensagem não foi. ${reason}`, { action: { label: "Ver", onClick: () => goTo(chatHref(o.chatId)) } }),
-  });
+  const chats = useChats(officeId, filters, chatId, homeAtStart, start);
+  const { home, channels, read, sent } = chats;
+  const { watch } = useChatOutbox();
+  React.useEffect(() => watch(sent), [watch, sent]);
 
   const screen = React.useMemo<ChatScreen>(() => {
     const names = new Map(home.people.map((p) => [p.id, p.name]));
     return { officeId, home, channels, actions, now, myName, nameOf: (id) => (id === home.me ? "Você" : id && names.get(id)), reload: read };
   }, [officeId, home, channels, actions, now, myName, read]);
-
-  // Leu aqui: as não lidas somem para a equipe toda. Só com a tela à vista, e só para quem atende.
-  const unread = chats.open?.chat.unread ?? 0;
-  const attends = Boolean(actions.change);
-  React.useEffect(() => {
-    if (!attends || !chatId || !unread) return;
-    const mark = () => {
-      if (document.visibilityState !== "visible") return;
-      request(chatApi(chatId, officeId), { method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify({ officeId }) }, (r) => readJson(r)).then(
-        () => seen(chatId),
-        // Sem aviso: a próxima leitura tenta de novo.
-        () => undefined,
-      );
-    };
-    mark();
-    document.addEventListener("visibilitychange", mark);
-    return () => document.removeEventListener("visibilitychange", mark);
-  }, [attends, chatId, unread, officeId, seen]);
 
   const wide = chatId ? "max-lg:hidden" : undefined;
   return (
@@ -88,7 +63,7 @@ export function ChatWorkspace({ officeId, myName, home, start, actions }: ChatWo
         <div className="min-h-0 flex-1 lg:grid lg:grid-cols-[280px_minmax(0,1fr)] xl:grid-cols-[360px_minmax(0,1fr)] lg:gap-4">
           <ChatListPane chats={chats} filters={filters} chatId={chatId} className={cn("flex h-full", wide)} />
           {chatId ? (
-            <OpenedChat key={chatId} chatId={chatId} chats={chats} outbox={outbox} filters={filters} />
+            <OpenedChat key={chatId} chatId={chatId} chats={chats} filters={filters} />
           ) : (
             <section className="flex min-w-0 items-center justify-center rounded-xl border border-border bg-surface max-lg:hidden">
               <EmptyState icon={<MessagesSquare />} title="Nenhuma conversa aberta" description="Escolha uma na lista ao lado." />
@@ -150,32 +125,22 @@ function Notice({ alert, action, children }: { alert?: boolean; action?: React.R
   );
 }
 
-/** O que está escrito e não foi mandado, por conversa: trocar de conversa não perde nada. */
-const drafts = new Map<string, Draft>();
-
-interface OpenedProps {
-  chatId: string;
-  chats: Chats;
-  outbox: Outbox;
-  filters: ChatFilters;
-}
-
-function OpenedChat({ chatId, chats, ...props }: OpenedProps) {
+function OpenedChat({ chatId, chats, filters }: { chatId: string; chats: Chats; filters: ChatFilters }) {
   const { open, closed } = chats;
-  const back = chatHref(undefined, props.filters);
+  const back = chatHref(undefined, filters);
   return (
-    <section aria-label={open ? `Conversa com ${open.chat.name}` : "Conversa"} className="flex h-full min-h-0 min-w-0 flex-col bg-surface lg:rounded-xl lg:border lg:border-border">
+    <section aria-label={open ? `Conversa com ${open.chat.name}` : "Conversa"} className="relative flex h-full min-h-0 min-w-0 flex-col bg-surface lg:rounded-xl lg:border lg:border-border">
       {open ? (
-        <Conversation {...props} chatId={chatId} chats={chats} open={open} back={back} />
+        <Conversation chatId={chatId} chats={chats} open={open} back={back} />
       ) : closed || open === null ? (
         <EmptyState
           className="flex-1"
           icon={<MessagesSquare />}
-          title={closed && !closed.final ? "A conversa não abriu" : "Esta conversa não está aqui"}
-          description={closed && !closed.final ? closed.text : "Ela foi excluída, ou só o responsável pelo escritório a vê."}
+          title={closed ? "A conversa não abriu" : "Esta conversa não está aqui"}
+          description={closed ? closed.text : "Ela foi excluída, ou só o responsável pelo escritório a vê."}
           action={
             <>
-              {closed && !closed.final ? <Button onClick={chats.openAgain}>Tentar de novo</Button> : null}
+              {closed ? <Button onClick={chats.openAgain}>Tentar de novo</Button> : null}
               <Button asChild variant="outline">
                 <ScreenLink href={back}>Ver as outras</ScreenLink>
               </Button>
@@ -189,42 +154,61 @@ function OpenedChat({ chatId, chats, ...props }: OpenedProps) {
   );
 }
 
-function Conversation({ chatId, chats, outbox, open, back }: OpenedProps & { open: OpenChat; back: string }) {
+/** Um recado que vira mensagem por engano chegaria ao cliente: o que já está no campo resolve-se antes. */
+const noteInTheWay = (then: string) => void toast.warning(`Há um recado interno no campo. Guarde ou apague antes de ${then}.`);
+
+function Conversation({ chatId, chats, open, back }: { chatId: string; chats: Chats; open: OpenChat; back: string }) {
   const { officeId, channels, actions, now, nameOf, reload } = useChatScreen();
-  const { chat } = open;
+  const { items, drafts, send, retry, discard, forget } = useChatOutbox();
+  const { chat, messages } = open;
+  const { name } = chat;
   const channel = channels.find((c) => c.id === chat.channelId);
-  const [draft, setDraft] = React.useState<Draft>(() => drafts.get(chatId) ?? EMPTY_DRAFT);
+  const field = React.useRef<HTMLTextAreaElement>(null);
   const [doing, setDoing] = React.useState<Organizing | null>(null);
   const restrict = useRun(actions.restrict, () => undefined, toast.error, reload);
-  React.useEffect(() => {
-    if (draft.text || draft.files.length || draft.quote) drafts.set(chatId, draft);
-    else drafts.delete(chatId);
-  }, [chatId, draft]);
-  const patch = React.useCallback((change: Partial<Draft>) => setDraft((was) => ({ ...was, ...change })), []);
 
-  const outgoing = React.useMemo(() => outbox.items.filter((o) => o.chatId === chatId), [outbox.items, chatId]);
+  const outgoing = React.useMemo(() => items.filter((o) => o.chatId === chatId), [items, chatId]);
+  // Aqui constava que não foi, e o servidor a tem: só a resposta se perdeu.
+  React.useEffect(() => {
+    const landed = new Set(messages.flatMap((m) => m.requestId ?? []));
+    for (const o of outgoing) if (o.state === "falhou" && landed.has(o.requestId)) discard(o.requestId);
+  }, [messages, outgoing, discard]);
+
   const writes = Boolean(actions.change) && channel?.status === "ativo" && Date.parse(chat.windowUntil ?? "") > now.getTime();
-  const { name } = chat;
   const { keep, task, change: attends } = actions;
-  const { send, discard } = outbox;
   const tools = React.useMemo<Omit<MessageTools, "find">>(
     () => ({
-      reply: writes ? (m: MessageView) => patch({ note: false, quote: { id: m.id, author: m.from === "cliente" ? name : (nameOf(m.byId) ?? "Escritório"), text: quoteText(m, m.file?.name), fromClient: m.from === "cliente" } }) : undefined,
-      keep: keep && attends ? (m: MessageView) => setDoing({ kind: "guardar", message: m }) : undefined,
-      task: task && attends ? (m: MessageView) => setDoing({ kind: "tarefa", message: m }) : undefined,
-      again: attends ? (m: MessageView) => send(chatId, [{ text: m.text, again: m }]) : undefined,
+      writes,
+      reply: writes
+        ? (m) => {
+            const { note, text } = drafts.get(chatId);
+            if (note && text.trim()) return noteInTheWay("responder ao cliente");
+            drafts.change(chatId, { note: false, quote: { id: m.id, author: m.from === "cliente" ? name : (nameOf(m.byId) ?? "Escritório"), text: quoteText(m, m.file?.name), fromClient: m.from === "cliente" } });
+          }
+        : undefined,
+      keep: keep && attends ? (m) => setDoing({ kind: "guardar", message: m }) : undefined,
+      task: task && attends ? (m) => setDoing({ kind: "tarefa", message: m }) : undefined,
+      again: attends ? (m: MessageView) => send({ id: chatId, name }, [{ text: m.text, again: m }]) : undefined,
     }),
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- `send` só junta à fila: a de agora serve
-    [writes, name, nameOf, keep, task, attends, chatId, patch],
+    [writes, name, nameOf, keep, task, attends, chatId, drafts, send],
   );
   /** A que não foi volta ao campo, junto do que já estiver lá. */
-  const edit = (o: Outgoing) => {
-    const note = Boolean(o.note);
-    // Recado que vira mensagem por engano chegaria ao cliente.
-    if (draft.text.trim() && draft.note !== note) return void toast.warning(draft.note ? "Há um recado interno no campo. Guarde ou apague antes de editar a mensagem." : "Há uma mensagem no campo. Mande ou apague antes de editar o recado.");
-    discard(o.requestId);
-    const file = o.file ?? o.drive;
-    patch({ note, text: [draft.text.trim(), o.text].filter(Boolean).join("\n"), files: file ? [...draft.files, file] : draft.files, quote: o.quote ?? draft.quote });
+  const edit = React.useCallback(
+    (o: Outgoing) => {
+      const draft = drafts.get(chatId);
+      const note = Boolean(o.note);
+      if (draft.text.trim() && draft.note !== note) return draft.note ? noteInTheWay("editar a mensagem") : void toast.warning("Há uma mensagem no campo. Mande ou apague antes de editar o recado.");
+      discard(o.requestId);
+      const file = o.file ?? o.drive;
+      drafts.change(chatId, { note, text: [draft.text.trim(), o.text].filter(Boolean).join("\n"), files: file ? [...draft.files, file] : draft.files, quote: o.quote ?? draft.quote });
+      field.current?.focus();
+    },
+    [drafts, chatId, discard],
+  );
+  const gone = () => {
+    forget(chatId);
+    // Quem já foi para outra conversa enquanto esta era apagada continua onde está.
+    if (isOpenHere(chatId)) goTo(back);
   };
   return (
     <>
@@ -237,13 +221,24 @@ function Conversation({ chatId, chats, outbox, open, back }: OpenedProps & { ope
           </Button>
         </div>
       ) : null}
-      {open.messages.length || outgoing.length || open.before ? (
-        <ChatThread open={open} outgoing={outgoing} older={chats.older} loadOlder={chats.loadOlder} unreadFrom={chats.unreadFrom} tools={tools} retry={outbox.retry} discard={discard} edit={edit} />
+      {messages.length || outgoing.length || open.before ? (
+        <ChatThread
+          open={open}
+          outgoing={outgoing}
+          older={chats.older}
+          loadOlder={chats.loadOlder}
+          unreadFrom={chats.unreadFrom}
+          markSeen={actions.change ? chats.markSeen : undefined}
+          tools={tools}
+          retry={retry}
+          discard={discard}
+          edit={edit}
+        />
       ) : (
         <EmptyState className="flex-1" size="sm" icon={<MessagesSquare />} title="Nenhuma mensagem ainda" description={actions.change ? "Mande a primeira logo abaixo." : undefined} />
       )}
-      {actions.change ? <ChatComposer chat={chat} channel={channel} draft={draft} onDraft={patch} send={(messages) => send(chatId, messages)} /> : <p className="border-t border-border px-4 py-3 text-center text-xs text-muted">Seu perfil só consulta as conversas.</p>}
-      <ChatOrganize chat={chat} doing={doing} onClose={() => setDoing(null)} onGone={() => goTo(back)} />
+      {actions.change ? <ChatComposer chat={chat} channel={channel} field={field} /> : <p className="border-t border-border px-4 py-3 text-center text-xs text-muted">Seu perfil só consulta as conversas.</p>}
+      <ChatOrganize chat={chat} doing={doing} onClose={() => setDoing(null)} onGone={gone} />
     </>
   );
 }

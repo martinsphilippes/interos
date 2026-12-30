@@ -210,6 +210,17 @@ describe("lista", () => {
     expect((await news(w, { pulso: next.pulse })).data.channels).toMatchObject([{ status: "caiu", reason: "A senha mudou" }]);
   });
 
+  it("os modelos, as respostas prontas e a equipe só vêm quando a tela pede", async () => {
+    const w = await office();
+    expect((await news(w)).data.home).toBeUndefined();
+    await makeTemplate(w, { title: "Guia do mês" });
+    const { home, pulse } = (await news(w, { casa: "1" })).data;
+    expect(home?.templates).toMatchObject([{ title: "Guia do mês" }]);
+    expect(home?.people.map((p) => p.name)).toContain("Bruno");
+    // Sem novidade na lista, a resposta continua curta.
+    expect((await news(w, { casa: "1", pulso: pulse })).data).toEqual({ pulse });
+  });
+
   it("de quarenta em quarenta, com o total", async () => {
     const w = await office();
     for (let i = 0; i < 45; i++) await makeChat(w, { profileName: `Pessoa ${i}` });
@@ -318,6 +329,19 @@ describe("responder", () => {
     expect(no).toMatchObject({ status: 200, data: { state: "falhou", error: expect.any(String) } });
     expect(await send(w, chat.id, { text: "   " })).toMatchObject({ status: 400 });
     expect(await reply(SEND(new Request(API, { method: "POST", body: "{" }), at({ conversa: chat.id })))).toMatchObject({ status: 400, error: "A mensagem chegou incompleta. Tente de novo." });
+  });
+
+  it("a tela reconhece a que ela mesma mandou; para os outros, o id do clique não vai", async () => {
+    const w = await office();
+    const chat = await makeChat(w);
+    const sent = await send(w, chat.id, { requestId: "clique-meu-1", text: "Dia 20" });
+    expect(sent.data.requestId).toBe("clique-meu-1");
+    const note = await ok(actions.writeChatNoteAction({ officeId: w.id, chatId: chat.id, requestId: "clique-meu-2", text: "Pagou" }));
+    expect(note.requestId).toBe("clique-meu-2");
+    const clicksOf = async () => (await open(w, chat.id)).data.messages.map((m) => m.requestId);
+    expect(await clicksOf()).toEqual(["clique-meu-1", "clique-meu-2"]);
+    signIn(w, "ana");
+    expect(await clicksOf()).toEqual([undefined, undefined]);
   });
 
   it("abrir a conversa tira a contagem", async () => {

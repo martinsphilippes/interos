@@ -15,6 +15,7 @@ import { Dialog, DialogBody, DialogContent, DialogDescription, DialogError, Dial
 import { FormField } from "@/components/ui/form-field";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
+import { LoadingBlock } from "@/components/ui/spinner";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/toast";
 import { useChatScreen } from "./chat-context";
@@ -40,6 +41,9 @@ export function ChatOrganize({ chat, doing, onClose, onGone }: OrganizeProps & {
   const restrict = useRun(actions.restrict, onGone, toast.error, reload);
   const remove = useRun(actions.remove, onGone, toast.error, reload);
   const close = (open: boolean) => !open && onClose();
+  if (restrict.pending || remove.pending) {
+    return <LoadingBlock className="absolute inset-0 z-20 min-h-0 bg-surface/90 lg:rounded-xl" label={remove.pending ? "Excluindo a conversa…" : "Apagando as mensagens…"} />;
+  }
   if (doing?.kind === "particular") {
     return (
       <ConfirmDialog
@@ -167,7 +171,7 @@ function ChatClients({ chat, onClose }: OrganizeProps) {
         <ClientSelect clients={home.clients.filter((c) => !linked.has(c.id))} value="" onChange={(id) => change(id, true)} label="Ligar a um cliente" placeholder={chat.linked.length ? "Ligar a mais um cliente" : "Escolher o cliente"} disabled={pending} />
       </DialogBody>
       <DialogError message={error} />
-      <DialogFooter>
+      <DialogFooter className="max-md:[&_button]:h-11">
         <Button type="button" onClick={onClose}>
           Pronto
         </Button>
@@ -195,7 +199,7 @@ function NameForm({ chat, onClose }: OrganizeProps) {
         <Input aria-label="Nome do contato" value={name} onChange={(e) => setName(e.target.value)} placeholder={chat.baseName} maxLength={CHAT_NAME_MAX} autoFocus />
       </DialogBody>
       <DialogError message={error} />
-      <DialogFooter>
+      <DialogFooter className="max-md:[&_button]:h-11">
         <Button type="button" variant="outline" onClick={onClose}>
           Cancelar
         </Button>
@@ -251,7 +255,7 @@ function TaskForm({ chat, message, onClose }: OrganizeProps & { message?: Messag
         </FormField>
       </DialogBody>
       <DialogError message={error} />
-      <DialogFooter>
+      <DialogFooter className="max-md:[&_button]:h-11">
         <Button type="button" variant="outline" onClick={onClose}>
           Cancelar
         </Button>
@@ -305,7 +309,7 @@ function KeepForm({ chat, message, onClose }: OrganizeProps & { message: Message
         </FormField>
       </DialogBody>
       <DialogError message={error} />
-      <DialogFooter>
+      <DialogFooter className="max-md:[&_button]:h-11">
         <Button type="button" variant="outline" onClick={onClose}>
           Cancelar
         </Button>

@@ -72,14 +72,16 @@ const listSchema = z.object({
   linhas: z.coerce.number().int().min(CHAT_PAGE).max(CHATS_IN_VIEWS).catch(CHAT_PAGE),
   conversa: id.optional(),
   pulso: z.string().max(100).optional(),
+  /** `1`: também os modelos, as respostas prontas, a equipe e os clientes. */
+  casa: z.string().max(5).optional(),
 });
 
 /** O que mudou na lista e na conversa aberta desde o `pulso` da tela. */
 export async function sendChatNews(ctx: PartnerContext, request: Request): Promise<Response> {
   const query = queryOf(ctx, request, listSchema);
   if ("response" in query) return query.response;
-  const { aba, busca, departamento, numero, linhas, conversa, pulso } = query.data;
-  return answer(TAG, "Não foi possível carregar as conversas.", () => chatNews(scopeOf(ctx), { view: aba, q: busca, department: departamento, channelId: numero, limit: linhas, chatId: conversa, pulse: pulso }));
+  const { aba, busca, departamento, numero, linhas, conversa, pulso, casa } = query.data;
+  return answer(TAG, "Não foi possível carregar as conversas.", () => chatNews(scopeOf(ctx), { view: aba, q: busca, department: departamento, channelId: numero, limit: linhas, chatId: conversa, pulse: pulso, home: casa === "1" }));
 }
 
 /** A conversa e as mensagens novas ou, com `?antes=`, uma página das mais antigas. */

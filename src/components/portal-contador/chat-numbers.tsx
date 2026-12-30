@@ -106,7 +106,7 @@ export function NumbersCard({ officeId, channels, limit, link, actions }: Number
           <DialogBody className="py-3">
             <p className="rounded-lg bg-surface-hover px-3 py-3 text-center text-2xl font-semibold tracking-[0.3em] tabular-nums text-foreground">{kept?.pin}</p>
           </DialogBody>
-          <DialogFooter>
+          <DialogFooter className="max-md:[&_button]:h-11">
             <Button variant="outline" onClick={() => kept && copyText(kept.pin, "Código copiado")}>
               Copiar
             </Button>
@@ -285,7 +285,7 @@ function NameForm({ officeId, number, save, onClose }: { officeId: string; numbe
         </FormField>
       </DialogBody>
       <DialogError message={error} />
-      <DialogFooter>
+      <DialogFooter className="max-md:[&_button]:h-11">
         <Button type="button" variant="outline" onClick={onClose}>
           Cancelar
         </Button>

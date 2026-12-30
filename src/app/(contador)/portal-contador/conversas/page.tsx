@@ -1,13 +1,13 @@
 import type { Metadata } from "next";
 import { canPortal, requirePortalScreen } from "@/server/auth/partner-session";
 import { chatDirectory, chatPulse, getChat, getChatHome, listChats } from "@/server/accountant-portal/chat";
-import { changeChatAction, createChatTaskAction, deleteChatAction, keepChatFileAction, openChatAction, restrictChatAction, revealMessageAction, writeChatNoteAction } from "@/server/accountant-portal/chat-actions";
+import { changeChatAction, createChatTaskAction, deleteChatAction, keepChatFileAction, openChatAction, restrictChatAction, revealMessageAction } from "@/server/accountant-portal/chat-actions";
 import { scopeOf } from "@/server/accountant-portal/scope";
 import { PageContainer } from "@/components/layout/page-container";
 import { PageHeader } from "@/components/ui/page-header";
 import type { ChatActions } from "@/components/portal-contador/chat-context";
 import { ChatNav, NoNumber } from "@/components/portal-contador/chat-nav";
-import { readFilters } from "@/components/portal-contador/chat-path";
+import { filterParams, readFilters } from "@/components/portal-contador/chat-path";
 import { ChatWorkspace } from "@/components/portal-contador/chat-workspace";
 
 export const metadata: Metadata = { title: "Conversas do WhatsApp" };
@@ -28,7 +28,8 @@ export default async function PortalContadorConversas({ searchParams }: { search
   const pulse = await chatPulse(scope);
   const directory = chatDirectory(scope);
   const chatId = one("conversa");
-  const [home, list, open] = await Promise.all([getChatHome(scope, directory), listChats(scope, readFilters(one), directory), chatId ? getChat(scope, chatId, directory) : undefined]);
+  const filters = readFilters(one);
+  const [home, list, open] = await Promise.all([getChatHome(scope, directory), listChats(scope, filters, directory), chatId ? getChat(scope, chatId, directory) : undefined]);
   const settings = canPortal(ctx, "contador.conversas.ajustes.ver");
   if (!home.channels.length) {
     return (
@@ -42,10 +43,10 @@ export default async function PortalContadorConversas({ searchParams }: { search
   const attends = canPortal(ctx, "contador.conversas.atender");
   const restricts = canPortal(ctx, "contador.conversas.reservar");
   const actions: ChatActions = {
-    ...(attends ? { open: openChatAction, change: changeChatAction, note: writeChatNoteAction } : {}),
+    ...(attends ? { open: openChatAction, change: changeChatAction } : {}),
     ...(attends && canPortal(ctx, "contador.documentos.organizar") ? { keep: keepChatFileAction } : {}),
     ...(attends && canPortal(ctx, "contador.tarefas.executar") ? { task: createChatTaskAction } : {}),
     ...(restricts ? { restrict: restrictChatAction, remove: deleteChatAction, reveal: revealMessageAction } : {}),
   };
-  return <ChatWorkspace key={ctx.office.id} officeId={ctx.office.id} myName={ctx.user.name} home={home} start={{ at, pulse, list, open }} actions={actions} />;
+  return <ChatWorkspace key={ctx.office.id} officeId={ctx.office.id} myName={ctx.user.name} home={home} start={{ at, pulse, key: filterParams(filters).toString(), list, chatId, open }} actions={actions} />;
 }

@@ -29,10 +29,10 @@ interface PickerProps {
   onPick: (files: DrivePick[]) => void;
 }
 
-export function DrivePicker({ open, onOpenChange, ...props }: PickerProps & { open: boolean; onOpenChange: (open: boolean) => void }) {
+export function DrivePicker({ open, onOpenChange, onCloseAutoFocus, ...props }: PickerProps & { open: boolean; onOpenChange: (open: boolean) => void; onCloseAutoFocus?: (event: Event) => void }) {
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent size="lg">
+      <DialogContent size="lg" onCloseAutoFocus={onCloseAutoFocus}>
         <Files
           {...props}
           onPick={(files) => {
@@ -111,7 +111,7 @@ function Files({ chat, max, problem, onPick, onClose }: PickerProps & { onClose:
           <EmptyState size="sm" icon={<FolderSearch />} title="Nenhum arquivo encontrado" description={q ? "Procure por outro nome, ou nos outros clientes." : "O que for guardado no DriveInter aparece aqui."} />
         )}
       </DialogBody>
-      <DialogFooter>
+      <DialogFooter className="max-md:[&_button]:h-11">
         <Button type="button" variant="outline" onClick={onClose}>
           Cancelar
         </Button>

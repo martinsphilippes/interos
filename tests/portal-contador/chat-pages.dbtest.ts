@@ -2,6 +2,7 @@
  * ConnectInter no banco (seção 8.9): as páginas. Cada papel recebe só os botões que pode usar, a conversa do endereço já
  * vem aberta, e nada que é segredo vai no HTML.
  */
+import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -30,6 +31,8 @@ import NewBatchScreen from "@/app/(contador)/portal-contador/conversas/envios/no
 import SettingsScreen from "@/app/(contador)/portal-contador/conversas/ajustes/page";
 import TemplatesScreen from "@/app/(contador)/portal-contador/conversas/modelos/page";
 import Overview from "@/app/(contador)/portal-contador/page";
+import { ChatOutboxProvider } from "@/components/portal-contador/chat-outbox";
+import { ChatWorkspace } from "@/components/portal-contador/chat-workspace";
 import { COLLECTIONS } from "@/domain/types";
 import { usageId, type ChatChannel, type ChatMessage, type ChatUsage } from "@/domain/partners/office-chat";
 import type { ChatBatch } from "@/domain/partners/office-chat-batch";
@@ -58,7 +61,12 @@ type Page<P> = (props: { params: Promise<P>; searchParams: Promise<Record<string
 /** O texto de uma página, com o que está nos botões e nos rótulos. */
 async function show<P extends Record<string, string>>(page: Page<P>, query: Record<string, string> = {}, params = {} as P) {
   address = new URLSearchParams(query);
-  const html = renderToStaticMarkup(await page({ params: Promise.resolve(params), searchParams: Promise.resolve(query) }));
+  return shown(await page({ params: Promise.resolve(params), searchParams: Promise.resolve(query) }));
+}
+/** Uma tela, dentro do que o portal põe em volta de todas. */
+function shown(screen: React.ReactElement) {
+  const around: Omit<React.ComponentProps<typeof ChatOutboxProvider>, "children"> = { officeId: "escritorio", userId: "pessoa", note: vi.fn() };
+  const html = renderToStaticMarkup(createElement(ChatOutboxProvider, around as React.ComponentProps<typeof ChatOutboxProvider>, screen));
   const labels = [...html.matchAll(/(?:aria-label|title|placeholder)="([^"]+)"/g)].map((m) => m[1]);
   return { html, text: `${html.replace(/<[^>]+>/g, " ")} ${labels.join(" ")}`.replace(/&#x27;/g, "'").replace(/\s+/g, " ") };
 }
@@ -92,6 +100,22 @@ describe("conversas", () => {
     const reader = await show(ChatScreen, { conversa: id });
     expect(reader.text).toContain("Seu perfil só consulta as conversas.");
     for (const word of ["Mensagem para Marina", "Assumir", "Nova conversa"]) expect(reader.text).not.toContain(word);
+  });
+
+  it("no Voltar do navegador, a página antiga não mostra uma conversa no lugar da outra", async () => {
+    const w = await chatWorld();
+    const [first, second] = [await makeChat(w, { profileName: "Marina" }), await makeChat(w, { profileName: "Rafael" })];
+    signIn(w, "bruno");
+    // O que o servidor mandou para a primeira conversa volta com o endereço da segunda.
+    const page = await ChatScreen({ searchParams: Promise.resolve({ conversa: first.id }) });
+    expect(page.type).toBe(ChatWorkspace);
+    address = new URLSearchParams({ conversa: second.id });
+    const { text } = shown(page);
+    expect(text).toContain("Abrindo a conversa…");
+    expect(text).not.toContain("Mensagem para Marina");
+    // Com o endereço dela, abre na hora.
+    address = new URLSearchParams({ conversa: first.id });
+    expect(shown(page).text).toContain("Mensagem para Marina");
   });
 
   it("a conversa reservada, a de outro escritório e a inventada dizem a mesma coisa", async () => {

@@ -2,14 +2,14 @@
 
 /** O que as peças da tela de conversas dividem: quem está usando, o cadastro do escritório, as ações e o relógio. */
 import * as React from "react";
-import type { ChannelOption, ChatFileView, ChatHome, MessageView } from "@/server/accountant-portal/chat";
+import type { ChannelOption, ChatFileView, ChatHome } from "@/server/accountant-portal/chat";
+import { CHAT_PATH } from "./chat-path";
 import type { PortalAction } from "./use-run";
 
 /** Ausente = esta pessoa não pode, ou o módulo está desligado. */
 export interface ChatActions {
   open?: PortalAction<{ id: string }>;
   change?: PortalAction;
-  note?: PortalAction<MessageView>;
   /** Guarda no DriveInter. */
   keep?: PortalAction<{ id: string }>;
   /** Cria tarefa no TaskInter. */
@@ -47,14 +47,23 @@ export function useChatScreen(): ChatScreen {
 export function useNow(start: number): Date {
   const [at, setAt] = React.useState(start);
   React.useEffect(() => {
-    const timer = setInterval(() => setAt(Date.now()), 30_000);
-    return () => clearInterval(timer);
+    const tick = () => setAt(Date.now());
+    // Logo ao abrir também: o Voltar do navegador devolve a página com a hora em que ela veio do servidor.
+    const first = setTimeout(tick);
+    const timer = setInterval(tick, 30_000);
+    return () => {
+      clearTimeout(first);
+      clearInterval(timer);
+    };
   }, []);
   return React.useMemo(() => new Date(at), [at]);
 }
 
 /** Troca o endereço sem recarregar: a tela já está aberta, e o Voltar do navegador (e o do celular) desfaz. */
 export const goTo = (href: string): void => window.history.pushState(null, "", href);
+
+/** É a conversa aberta na tela agora? Quem termina depois pergunta antes de mexer no endereço. */
+export const isOpenHere = (chatId: string): boolean => window.location.pathname === CHAT_PATH && new URLSearchParams(window.location.search).get("conversa") === chatId;
 
 /** Link para outra parte desta mesma tela. Com Ctrl ou o botão do meio, abre outra aba, como qualquer link. */
 export function ScreenLink({ href, onClick, ...props }: React.ComponentPropsWithoutRef<"a"> & { href: string }) {

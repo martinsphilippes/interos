@@ -189,6 +189,8 @@ export interface ChatMessage extends BaseEntity {
   shownTo?: string[];
   /** Resposta: desde quando esperava quem ela respondeu. Se ela não for, a espera volta a valer. */
   answers?: string;
+  /** Do clique de quem a escreveu: a tela dessa pessoa reconhece a que ainda está saindo dali. */
+  requestId?: string;
   /** Saiu por um modelo aprovado: qual, e com que dados. */
   template?: { id: string; title: string; values: string[] };
   /** Envio em lote e a linha dele. */
