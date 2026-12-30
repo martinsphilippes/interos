@@ -54,13 +54,16 @@ export function whatsappWindow(lastInboundAt: string | undefined, now: number = 
 
 /**
  * Por que não dá para escrever agora a quem não mostra o telefone no WhatsApp: só a Meta entrega, e não há número para
- * mandar pelo aparelho. `undefined` = dá (ou o contato tem telefone).
+ * mandar pelo aparelho. `undefined` = dá (ou o contato tem telefone). `whatsapp`: o que a Meta envia agora e, se parou,
+ * o motivo (`getWhatsappSending`, no servidor).
  */
-export function unreachableReason(c: Pick<Conversation, "address" | "lastInboundAt">, connected: boolean, now: number = Date.now()): string | undefined {
+export function unreachableReason(c: Pick<Conversation, "address" | "lastInboundAt">, whatsapp: { connected: boolean; stop?: string; templateStop?: string }, now: number = Date.now()): string | undefined {
   if (!isWhatsappUserId(c.address)) return undefined;
-  if (!connected) return "O WhatsApp não está conectado, e este contato não mostra o telefone: a mensagem só sai depois de conectar.";
-  if (!whatsappWindow(c.lastInboundAt, now).open) return "Passou de 24 h da última mensagem, e este contato não mostra o telefone: só um modelo aprovado chega até ele («Enviar modelo», na conversa).";
-  return undefined;
+  if (whatsapp.stop) return `${whatsapp.stop} Este contato não mostra o telefone: a mensagem só sai quando o envio voltar.`;
+  if (!whatsapp.connected) return "O WhatsApp não está conectado, e este contato não mostra o telefone: a mensagem só sai depois de conectar.";
+  if (whatsappWindow(c.lastInboundAt, now).open) return undefined;
+  const onlyTemplate = "Passou de 24 h da última mensagem, e este contato não mostra o telefone: só um modelo aprovado chega até ele";
+  return whatsapp.templateStop ? `${onlyTemplate}, e o envio de modelos parou. ${whatsapp.templateStop}` : `${onlyTemplate} («Enviar modelo», na conversa).`;
 }
 
 // ---------------------------------------------------------------------------

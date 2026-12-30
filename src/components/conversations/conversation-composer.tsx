@@ -118,6 +118,9 @@ export function ConversationComposer({ detail, replyTo, onClearReply, className 
   const onlyManual = conversation.channel === "whatsapp" && channelConnected && !win.open;
   /** Arquivo e citação só saem pela API: WhatsApp conectado e janela aberta. */
   const rich = !note && detail.canAttach;
+  /** O WhatsApp ligado parou: o clipe e o microfone continuam no lugar, inativos. O motivo está no alto da conversa. */
+  const stopped = !note && !blocked && win.open && Boolean(detail.whatsapp?.stop);
+  const templateStop = detail.whatsapp?.templateStop;
   const file = rich ? attachment : null;
   const quote = rich ? replyTo : null;
   const audio = file ? attachmentKind(attachmentMimeType(file.name) ?? "") === "audio" : false;
@@ -301,7 +304,7 @@ export function ConversationComposer({ detail, replyTo, onClearReply, className 
         {blocked ? (
           <p className="px-1.5 py-1 text-sm text-muted">
             {blocked}
-            {channelConnected && detail.templates.length === 0 ? " Ainda não há modelo aprovado: cadastre em Canais e filas › Modelos." : null}
+            {channelConnected && !templateStop && detail.templates.length === 0 ? " Ainda não há modelo aprovado: cadastre em Canais e filas › Modelos." : null}
           </p>
         ) : (
           <Textarea
@@ -340,7 +343,7 @@ export function ConversationComposer({ detail, replyTo, onClearReply, className 
                 </>
               ) : onlyManual ? (
                 <>
-                  <StatusDot tone="warning" size="sm" /> Janela de 24 h fechada: a Meta só aceita modelo aprovado. O envio fica como registro manual.
+                  <StatusDot tone="warning" size="sm" /> Janela de 24 h fechada: {templateStop ? "o envio fica" : "a Meta só aceita modelo aprovado. O envio fica"} como registro manual.
                 </>
               ) : channelConnected ? (
                 <>
@@ -358,9 +361,10 @@ export function ConversationComposer({ detail, replyTo, onClearReply, className 
                 </>
               ) : (
                 <>
-                  <StatusDot tone="muted" size="sm" /> {channelLabel} não conectado: registro manual (você envia pelo aparelho).
+                  <StatusDot tone={detail.whatsapp?.stop ? "warning" : "muted"} size="sm" /> {channelLabel} {detail.whatsapp?.stop ? "parado" : "não conectado"}: registro manual (você envia pelo aparelho).
                 </>
               )}
+              {!note && detail.templates.length > 0 && templateStop && !detail.whatsapp?.stop ? <span className="font-medium text-warning-fg"> · Modelo parado: {templateStop}</span> : null}
               {!note && detail.windowNote ? <span className="font-medium text-warning-fg"> · {detail.windowNote}</span> : null}
               {!note && !conversation.firstResponseAt ? <span className="font-medium text-warning-fg"> · primeira resposta (conta no SLA)</span> : null}
               {!note && detail.quickReplies.length > 0 && !text ? <span> · digite «/» para as respostas rápidas</span> : null}
@@ -369,7 +373,7 @@ export function ConversationComposer({ detail, replyTo, onClearReply, className 
             </p>
           )}
           <div className="flex flex-wrap items-center justify-end gap-2">
-            {rich ? (
+            {rich || stopped ? (
               <div className="mr-auto flex items-center gap-1">
                 <input
                   ref={fileInput}
@@ -383,16 +387,16 @@ export function ConversationComposer({ detail, replyTo, onClearReply, className 
                     e.target.value = "";
                   }}
                 />
-                <Button type="button" size="icon" variant="ghost" onClick={() => fileInput.current?.click()} disabled={pending || recording} aria-label="Anexar arquivo" title="Anexar foto, áudio, vídeo ou documento" className="size-10 md:size-8">
+                <Button type="button" size="icon" variant="ghost" onClick={() => fileInput.current?.click()} disabled={!rich || pending || recording} aria-label="Anexar arquivo" title="Anexar foto, áudio, vídeo ou documento" className="size-10 md:size-8">
                   <Paperclip />
                 </Button>
-                <AudioRecorder disabled={pending || Boolean(file)} onReady={attach} onError={(m) => toast.error(m)} onBusy={setRecording} />
+                <AudioRecorder disabled={!rich || pending || Boolean(file)} onReady={attach} onError={(m) => toast.error(m)} onBusy={setRecording} />
               </div>
             ) : null}
-            {!note && conversation.channel === "whatsapp" && detail.templates.length > 0 && (channelConnected || !blocked) ? (
+            {!note && conversation.channel === "whatsapp" && detail.templates.length > 0 && (channelConnected || templateStop || !blocked) ? (
               <Popover open={templatesOpen} onOpenChange={setTemplatesOpen}>
                 <PopoverTrigger asChild>
-                  <Button type="button" size="sm" variant={onlyManual ? "primary" : "outline"} className="min-h-[40px] md:min-h-8">
+                  <Button type="button" size="sm" variant={onlyManual ? "primary" : "outline"} disabled={Boolean(templateStop)} className="min-h-[40px] md:min-h-8">
                     <FileText /> Enviar modelo
                   </Button>
                 </PopoverTrigger>

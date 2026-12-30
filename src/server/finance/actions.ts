@@ -648,7 +648,7 @@ export async function checkBankPaymentAction(input: unknown): Promise<ActionResu
 export async function sendBillingMessageAction(input: unknown): Promise<ActionResult<{ results: BillingChannelResult[]; contactName: string }>> {
   try {
     const user = await requirePermission("financeiro.cobrancas.cobrar");
-    const data = sendBillingMessageSchema.parse(input) as { billingId: string; channel: "whatsapp" | "email" | "ambos"; text?: string; includeBoleto?: boolean; secondCopy?: boolean };
+    const data = sendBillingMessageSchema.parse(input) as { billingId: string; channel: "whatsapp" | "email" | "ambos"; text?: string; includeBoleto?: boolean; secondCopy?: boolean; device?: boolean };
     const secondCopy = Boolean((input as { secondCopy?: unknown })?.secondCopy);
     // Enviar boleto / 2ª via exige também a chave própria (checkedIn do catálogo).
     if (data.includeBoleto || secondCopy) await requirePermission("financeiro.cobrancas.boleto.enviar");
@@ -656,7 +656,7 @@ export async function sendBillingMessageAction(input: unknown): Promise<ActionRe
     // {linkPortal} — e o {linkBoleto} do boleto emitido pelo INTEROS, que é o PDF no portal — gera um link do portal só
     // para quem pode gerar links (checkedIn do catálogo); sem a chave, o marcador some (a mensagem segue como antes).
     const portalLink = can(user, "financeiro.contratos.portal.gerar");
-    const result = await sendBillingMessage(data.billingId, { channel: data.channel, text: data.text, includeBoleto: data.includeBoleto, secondCopy }, actorOf(user), { portalLink });
+    const result = await sendBillingMessage(data.billingId, { channel: data.channel, text: data.text, includeBoleto: data.includeBoleto, secondCopy, device: data.device }, actorOf(user), { portalLink });
     revalidateFinance(billing.clientId, billing.contractId);
     if (result.portalLinkId) revalidatePath(`/clientes/${billing.clientId}`);
     return { ok: true, data: { results: result.results, contactName: result.contactName } };

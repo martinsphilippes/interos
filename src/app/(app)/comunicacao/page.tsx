@@ -6,7 +6,7 @@ import { getCentralOverview, getConversationDetail, getTransferOptions, isCentra
 import { distributeWaitingThrottled } from "@/server/conversations/service";
 import { getTeamNow } from "@/server/conversations/supervision";
 import { usableTemplates } from "@/server/conversations/templates";
-import { isWhatsappConnected } from "@/server/integrations/whatsapp-credentials";
+import { getWhatsappSending } from "@/server/integrations/whatsapp-credentials";
 import { PageContainer } from "@/components/layout/page-container";
 import { Button } from "@/components/ui/button";
 import { PageHeader } from "@/components/ui/page-header";
@@ -87,7 +87,7 @@ export default async function CentralPage({ searchParams }: { searchParams: Sear
               </Button>
             ) : null}
             {can(user, "comunicacao.central.iniciar") ? (
-              <NewConversationDialog queues={overview.queues.map((q) => ({ id: q.id, name: q.name }))} whatsappConnected={await isWhatsappConnected()} templates={templates.map((t) => ({ id: t.id, name: t.name, body: t.body }))} />
+              <NewConversationDialog queues={overview.queues.map((q) => ({ id: q.id, name: q.name }))} whatsapp={await getWhatsappSending()} templates={templates.map((t) => ({ id: t.id, name: t.name, body: t.body }))} />
             ) : null}
           </>
         }

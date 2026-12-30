@@ -12,14 +12,17 @@ vi.mock("next/cache", () => ({ revalidatePath: () => undefined }));
 
 import { NextRequest } from "next/server";
 import { closeDocdb, docdb } from "@/server/docdb";
-import { create, getById, list, update } from "@/server/db";
+import { create, getById, list, nowIso, update } from "@/server/db";
 import { COLLECTIONS, type ChannelEvent, type ChatVisitor, type Client, type Communication, type Contact, type Conversation, type CurrentUser, type Lead, type MessageTemplate, type User } from "@/domain/types";
+import { whatsappStopText } from "@/domain/whatsapp-health";
 import { POST } from "@/app/api/webhooks/whatsapp/route";
 import { inboundCommunicationId, receiveInboundMessage } from "@/server/conversations/inbound";
 import { CHANNEL_NOTICE_TEMPLATE_KEY, closeConversation, linkConversationIdentity, sendConversationMessage, sendConversationTemplate } from "@/server/conversations/service";
 import { getConversationDetail } from "@/server/conversations/queries";
+import { assertCanAttach } from "@/server/conversations/media-access";
 import { currentUserFor } from "@/server/auth/session";
 import { sendOrRecord } from "@/server/integrations/communications";
+import { noteWhatsappRefusal } from "@/server/integrations/whatsapp-credentials";
 import { createTicketFromConversation, getTicketChannelStatus, replyToTicket } from "@/server/support/service";
 import { replyToInbox } from "@/server/marketing/service";
 
@@ -158,7 +161,7 @@ describe("quem já conversou com o telefone à mostra", () => {
   it("só recebeu (um boleto, por exemplo): o aviso de entrega traz o código, mesmo atrasado", async () => {
     const p = person();
     const { clientId } = await clientWith({ whatsapp: p.phone });
-    const { communication } = await sendOrRecord({ channel: "whatsapp", to: p.phone, text: "Seu boleto", clientId, entity: { type: "billing", id: `${RUN}_cob` }, actor: OP });
+    const { communication } = await sendOrRecord({ channel: "whatsapp", to: p.phone, text: "Seu boleto", whatsappTemplate: { name: "boleto", language: "pt_BR", params: [] }, clientId, entity: { type: "billing", id: `${RUN}_cob` }, actor: OP });
     await told(communication.externalId!, "read", { phone: p.phone });
     await told(communication.externalId!, "delivered", p);
     expect(await getById<Communication>(COLLECTIONS.communications, communication.id)).toMatchObject({ status: "lida", whatsappUserId: p.code });
@@ -344,6 +347,33 @@ describe("resposta", () => {
     const closed = await status();
     expect(closed).toMatchObject({ whatsappWindow: "fechada", whatsappUnreachable: expect.stringContaining("modelo aprovado") });
     await expect(replyToTicket(ticket.id, "whatsapp", "bom dia", OP)).rejects.toThrow(closed.whatsappUnreachable);
+  });
+
+  it("a Meta parou de enviar: a conversa e o chamado dizem o motivo, e nada fica registrado como enviado", async () => {
+    const p = person();
+    const { clientId, contactId } = await clientWith({ whatsapp: person().phone });
+    await write({ code: p.code }, "s1");
+    const c = await conversationOf("s1");
+    await linkConversationIdentity(c.id, { kind: "contato", id: contactId }, OP);
+    const ticket = await createTicketFromConversation({ clientId, contactId, channel: "whatsapp", subject: `Chamado ${RUN}`, description: "sem sistema" }, OP);
+    await update<Conversation>(COLLECTIONS.conversations, c.id, { ticketId: ticket.id });
+    const [contact, client] = await Promise.all([getById<Contact>(COLLECTIONS.contacts, contactId), getById<Client>(COLLECTIONS.clients, clientId)]);
+    const calls = sent.length;
+    // O token venceu: a Meta recusou um envio, e o canal todo para.
+    await noteWhatsappRefusal(190, { since: nowIso(), template: false });
+    try {
+      const reason = `${whatsappStopText("token")} Este contato não mostra o telefone`;
+      expect((await getConversationDetail(viewer, c.id))?.unreachable).toContain(reason);
+      await expect(sendConversationMessage(c.id, { body: "já vejo" }, OP)).rejects.toThrow(reason);
+      await expect(assertCanAttach(viewer, c.id)).rejects.toThrow(reason);
+      expect(await getTicketChannelStatus({ ticket, contact, client })).toMatchObject({ whatsapp: false, whatsappStop: whatsappStopText("token"), whatsappUnreachable: expect.stringContaining(reason) });
+      await expect(replyToTicket(ticket.id, "whatsapp", "já vejo", OP)).rejects.toThrow(reason);
+      await expect(replyToInbox({ communicationId: (await inbound("s1")).id, channel: "whatsapp", body: "já vejo" }, { ...OP, role: "admin" } as never)).rejects.toThrow(reason);
+      expect(await messagesOf(c.id)).toHaveLength(1);
+      expect(sent).toHaveLength(calls);
+    } finally {
+      await docdb.sql()`delete from interos.channel_connections where id = 'whatsapp'`;
+    }
   });
 });
 

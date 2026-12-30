@@ -22,6 +22,7 @@ const SECRET_PLACEHOLDER: Record<SecretState, string> = {
 
 function channelBadge(s: WhatsappSetupStatus): { label: string; variant: "success" | "warning" | "muted" } {
   if (s.paused) return { label: "Pausado", variant: "warning" };
+  if (s.problem) return { label: "Não está enviando", variant: "warning" };
   const has = (x: SecretState) => x === "tela" || x === "vercel";
   if (!has(s.token) && !s.phoneNumberId) return { label: "Não configurado", variant: "muted" };
   return has(s.token) && has(s.appSecret) && has(s.verifyToken) && s.phoneNumberId && s.businessAccountId ? { label: "Preenchido", variant: "success" } : { label: "Falta preencher", variant: "warning" };
@@ -79,6 +80,11 @@ export function WhatsappCredentialsForm({ status, canEdit, onSaved }: { status: 
         <h2 className="font-medium">Dados da Meta</h2>
         <Badge variant={badge.variant}>{badge.label}</Badge>
       </div>
+      {status.problem ? (
+        <p role="status" className="rounded-lg border border-warning/40 bg-warning-soft px-3 py-2 text-sm text-warning-fg">
+          {status.problem}
+        </p>
+      ) : null}
       <div className="grid gap-4 sm:grid-cols-2">
         {text("label", "Rótulo (opcional)", undefined, { placeholder: "Atendimento" })}
         {text("displayPhone", "Telefone de exibição (opcional)", undefined, { placeholder: "+55 71 99999-0000", inputMode: "tel" })}

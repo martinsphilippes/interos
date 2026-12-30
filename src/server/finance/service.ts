@@ -12,6 +12,7 @@ import "server-only";
  */
 import { docdb, FieldValue } from "@/server/docdb";
 import { batchSet, col, create, createIfAbsent, getById, list, newId, nextNumber, nowIso, remove, stripUndefined, update } from "@/server/db";
+import { BusinessError } from "@/server/auth/error-classes";
 import { emitEvent } from "@/server/events";
 import { getSetting } from "@/server/admin/queries";
 import { SETTING_DEFAULTS, type CobrancaCanaisConfig, type FinanceiroBaixaConfig } from "@/server/admin/schemas";
@@ -67,10 +68,9 @@ import type { RoleKey } from "@/domain/constants";
 import { allSigned, billingDocId, buildBillingPlan, defaultFirstDueDate, deriveContractStatus, dueIso, evaluateReleaseGate, extendBillingPlan, lastRecurringBilling, listBillingsSwept, nextRecurringDueDate, pendingRecurringInstallments, round2, SYSTEM_ACTOR, todayKey, type BillingDraft } from "./billing";
 import { getFinanceAlertSettings } from "./alerts";
 import { contractDocumentHash, getSignatureProvider } from "./signature";
-import { MANUAL, manualSendUrl, recordCommunication, sendOrRecord, type SendChannel, type SendDelivery } from "@/server/integrations/communications";
+import { MANUAL, manualSendUrl, recordCommunication, sendOrRecord, whatsappRoute, type SendChannel, type SendDelivery } from "@/server/integrations/communications";
 import { sendEmail, type EmailAttachment } from "@/server/integrations/providers";
 import { isConnected } from "@/server/integrations/status";
-import { isWhatsappConnected } from "@/server/integrations/whatsapp-credentials";
 import { billingProviderConnected, getBillingProvider } from "@/server/integrations/billing-provider";
 import { initialChargeStatus, notifyFinance } from "./bank-emission";
 import { claimIsFresh, EMISSION_IN_PROGRESS } from "@/domain/billing-emission";
@@ -2086,7 +2086,10 @@ export interface BillingContactInfo {
   whatsappUrl: string | null;
   telUrl: string | null;
   emailUrl: string | null;
+  /** O texto livre chega a este cliente pela Meta agora. */
   whatsappConnected: boolean;
+  /** Por que não chega, com a Meta ligada: o envio fica pelo aparelho. */
+  whatsappStop?: string;
   emailConnected: boolean;
   voipConnected: boolean;
   hasBoleto: boolean;
@@ -2104,7 +2107,7 @@ export interface BillingContactInfo {
 /** Destinatário, textos e estado dos canais da cobrança, para a tela abrir wa.me/mailto/tel: com tudo pronto. */
 export async function getBillingContactInfo(billingId: string): Promise<BillingContactInfo> {
   const ctx = await loadBillingMessageContext(billingId);
-  const channels = await getBillingChannelSettings();
+  const [channels, whatsapp] = await Promise.all([getBillingChannelSettings(), whatsappRoute(ctx.phone)]);
   const message = defaultBillingMessage(ctx);
   const boleto = hasBoletoData(ctx.billing);
   const messageWithBoleto = boleto ? defaultBillingMessage(ctx, { includeBoleto: true }) : "";
@@ -2119,7 +2122,8 @@ export async function getBillingContactInfo(billingId: string): Promise<BillingC
     whatsappUrl: whatsappHref(ctx.phone),
     telUrl: telHref(ctx.contact?.phone ?? ctx.contact?.whatsapp ?? ctx.primary?.phone ?? ctx.primary?.whatsapp ?? ctx.client.phone ?? ctx.client.whatsapp),
     emailUrl: ctx.email ? manualSendUrl("email", ctx.email, emailSubject, message) : null,
-    whatsappConnected: await isWhatsappConnected(),
+    whatsappConnected: whatsapp.connected,
+    whatsappStop: whatsapp.stop,
     emailConnected: isConnected("email"),
     voipConnected: isConnected("voip"),
     hasBoleto: boleto,
@@ -2184,7 +2188,8 @@ export interface SendBillingMessageOptions {
  */
 export async function sendBillingMessage(
   billingId: string,
-  input: { channel: BillingMessageChannel; text?: string; includeBoleto?: boolean; secondCopy?: boolean },
+  /** `device`: a pessoa envia pelo WhatsApp do aparelho dela (o botão abre o wa.me), mesmo com a Meta ligada. */
+  input: { channel: BillingMessageChannel; text?: string; includeBoleto?: boolean; secondCopy?: boolean; device?: boolean },
   actor: UserRef,
   options: SendBillingMessageOptions = {},
 ): Promise<{ results: BillingChannelResult[]; contactName: string; sentText: string; portalLinkId?: string }> {
@@ -2196,6 +2201,10 @@ export async function sendBillingMessage(
   const settings = await getBillingChannelSettings();
   const channels: ("whatsapp" | "email")[] = input.channel === "ambos" ? ["whatsapp", "email"] : [input.channel];
   if (input.channel === "whatsapp" && settings.enviarEmailJuntoAoWhatsapp && settings.complementar === "email" && ctx.email) channels.push("email");
+  const model = options.whatsappTemplate && channels.includes("whatsapp") ? options.whatsappTemplate : undefined;
+  const whatsapp = await whatsappRoute(ctx.phone, { template: Boolean(model) });
+  // Pediu para o INTEROS enviar e a Meta não entregaria: diz antes, sem gastar um link do portal nem dar por enviada.
+  if (whatsapp.stop && channels.includes("whatsapp") && !input.device && options.whenNotConnected !== "nao_enviada") throw new BusinessError(whatsapp.stop);
   const custom = input.text?.trim();
   let text = custom || defaultBillingMessage(ctx, { includeBoleto, secondCopy: input.secondCopy });
   // Envio do boleto com texto próprio sem os dados do boleto: eles vão no fim (o PDF do boleto do INTEROS como
@@ -2209,12 +2218,11 @@ export async function sendBillingMessage(
   // e evento levam o link mascarado).
   const boletoRef = generatedBoletoRef(billing);
   const wantsBoletoLink = templateUsesBoletoLink(text);
-  const model = options.whatsappTemplate && channels.includes("whatsapp") ? options.whatsappTemplate : undefined;
   const modelWantsBoletoLink = Boolean(model?.variables.slice(0, placeholderCount(model.body)).includes("linkBoleto"));
   let portal: { url: string; linkId: string } | null = null;
   if (templateUsesPortalLink(text) || (boletoRef && (wantsBoletoLink || modelWantsBoletoLink))) {
     const whenNotConnected = options.whenNotConnected ?? "manual";
-    const connected = { whatsapp: await isWhatsappConnected(), email: isConnected("email") };
+    const connected = { whatsapp: whatsapp.connected, email: isConnected("email") };
     const canDeliver = channels.some((ch) => Boolean(ch === "whatsapp" ? ctx.phone : ctx.email) && !client.communicationOptOut?.[ch] && (connected[ch] || whenNotConnected === "manual"));
     if (options.portalLink !== false && canDeliver) portal = await createMessagePortalLink({ clientId: client.id, contractId: contract.id, label: `${options.originLabel ? options.originLabel.charAt(0).toUpperCase() + options.originLabel.slice(1) : what} · ${billingLabel(billing)}` }, actor);
   }
@@ -2261,6 +2269,7 @@ export async function sendBillingMessage(
       actor,
       id: options.id ? `${options.id}_${channel}` : undefined,
       whenNotConnected: options.whenNotConnected ?? "manual",
+      forceManual: channel === "whatsapp" && input.device,
       attachments: channel === "email" && attachment ? [attachment] : undefined,
     });
     const manual = sent.delivery === "manual";
@@ -2292,10 +2301,10 @@ export async function sendBillingMessage(
     });
   }
   // O boleto foi mesmo na mensagem do WhatsApp (link do PDF ou linha digitável): o envio em lote não manda de novo.
-  const whatsapp = results.find((r) => r.channel === "whatsapp" && r.created && (r.delivered || r.manual));
+  const sentByWhatsapp = results.find((r) => r.channel === "whatsapp" && r.created && (r.delivered || r.manual));
   const whatsappText = template?.text ?? body;
-  if (whatsapp && boletoRef && [boletoUrl, billing.boleto?.linhaDigitavel].some((part) => part && whatsappText.includes(part))) {
-    await markBoletoSent(billing, { via: whatsapp.manual ? "aparelho" : "meta", to: whatsapp.to, communicationId: whatsapp.communicationId, actor });
+  if (sentByWhatsapp && boletoRef && [boletoUrl, billing.boleto?.linhaDigitavel].some((part) => part && whatsappText.includes(part))) {
+    await markBoletoSent(billing, { via: sentByWhatsapp.manual ? "aparelho" : "meta", to: sentByWhatsapp.to, communicationId: sentByWhatsapp.communicationId, actor });
   }
   if (portal) {
     const reached = results.filter((r) => r.created && (r.delivery === "enviada" || r.delivery === "manual"));

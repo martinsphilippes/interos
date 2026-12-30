@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { ExternalLink, MessageCirclePlus, Search } from "lucide-react";
 import { searchConversationTargetsAction, startConversationAction } from "@/server/conversations/actions";
 import type { ConversationTarget } from "@/server/conversations/schemas";
+import type { WhatsappSending } from "@/server/integrations/whatsapp-credentials";
 import { formatPhone } from "@/lib/format";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
@@ -13,7 +14,6 @@ import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/toast";
-import { cn } from "@/lib/utils";
 import { manualHref } from "./model";
 
 const KIND_LABEL: Record<ConversationTarget["kind"], string> = { contato: "Contato", cliente: "Cliente", lead: "Lead" };
@@ -25,13 +25,14 @@ const KIND_LABEL: Record<ConversationTarget["kind"], string> = { contato: "Conta
  */
 export function NewConversationDialog({
   queues,
-  whatsappConnected,
+  whatsapp,
   templates = [],
   suggestions = [],
   label = "Novo atendimento",
 }: {
   queues: { id: string; name: string }[];
-  whatsappConnected: boolean;
+  /** O que o WhatsApp da Meta envia agora. */
+  whatsapp: WhatsappSending;
   templates?: { id: string; name: string; body: string }[];
   /** Pessoas sugeridas antes de buscar (ex.: os contatos do cliente, no Cliente 360). */
   suggestions?: ConversationTarget[];
@@ -89,8 +90,15 @@ export function NewConversationDialog({
   const finalAddress = target ? address : address || term;
   const useTemplate = channel === "whatsapp" && Boolean(templateId);
   const ready = finalAddress.trim().length >= 5 && (useTemplate || body.trim().length > 0);
-  // O servidor decide: com o WhatsApp conectado e a janela de 24 h fechada, o envio vai pelo aparelho (registro manual).
-  const manual = channel === "whatsapp" && whatsappConnected;
+  // O servidor decide: com o WhatsApp parado ou a janela de 24 h fechada, o envio vai pelo aparelho (registro manual).
+  const warning =
+    channel !== "whatsapp" || useTemplate
+      ? null
+      : whatsapp.stop
+        ? `${whatsapp.stop} A mensagem vai pelo WhatsApp do aparelho e fica registrada na conversa.`
+        : whatsapp.connected
+          ? "No WhatsApp, quem não escreveu nas últimas 24 h só recebe modelo aprovado pela Meta. Sem modelo, nesse caso a mensagem vai pelo WhatsApp do aparelho e fica registrada na conversa."
+          : null;
 
   const submit = () =>
     startTransition(async () => {
@@ -218,8 +226,8 @@ export function NewConversationDialog({
                 </FormField>
               ) : null}
               {channel === "whatsapp" && templates.length > 0 ? (
-                <FormField label="Modelo aprovado" htmlFor="new-template" hint="Para quem não escreveu nas últimas 24 h, só modelo aprovado chega no WhatsApp.">
-                  <Select id="new-template" value={templateId} onChange={(e) => setTemplateId(e.target.value)} options={[{ value: "", label: "Sem modelo (texto livre)" }, ...templates.map((t) => ({ value: t.id, label: t.name }))]} />
+                <FormField label="Modelo aprovado" htmlFor="new-template" hint={whatsapp.stop ? undefined : (whatsapp.templateStop ?? "Para quem não escreveu nas últimas 24 h, só modelo aprovado chega no WhatsApp.")}>
+                  <Select id="new-template" value={templateId} disabled={Boolean(whatsapp.templateStop)} onChange={(e) => setTemplateId(e.target.value)} options={[{ value: "", label: "Sem modelo (texto livre)" }, ...templates.map((t) => ({ value: t.id, label: t.name }))]} />
                 </FormField>
               ) : null}
               {useTemplate ? (
@@ -229,11 +237,7 @@ export function NewConversationDialog({
                   <Textarea id="new-body" rows={4} value={body} onChange={(e) => setBody(e.target.value)} placeholder="Olá! Aqui é da Intercert…" />
                 </FormField>
               )}
-              {manual && !useTemplate ? (
-                <p className={cn("rounded-lg border border-warning/40 bg-warning-soft px-3 py-2 text-xs text-warning-fg")}>
-                  No WhatsApp, quem não escreveu nas últimas 24 h só recebe modelo aprovado pela Meta. Sem modelo, nesse caso a mensagem vai pelo WhatsApp do aparelho e fica registrada na conversa.
-                </p>
-              ) : null}
+              {warning ? <p className="rounded-lg border border-warning/40 bg-warning-soft px-3 py-2 text-xs text-warning-fg">{warning}</p> : null}
             </>
           )}
         </DialogBody>

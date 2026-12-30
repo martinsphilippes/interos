@@ -21,7 +21,7 @@ import { notify } from "@/server/notifications";
 import { completeSla, getSlaRule, markSlaResponded, startSla } from "@/server/sla";
 import { BusinessError } from "@/server/auth/error-classes";
 import { sendOrRecord, recordCommunication } from "@/server/integrations/communications";
-import { isWhatsappConnected } from "@/server/integrations/whatsapp-credentials";
+import { getWhatsappSending, isWhatsappConnected } from "@/server/integrations/whatsapp-credentials";
 import { createTicketFromConversation, findOpenTicketForClient, recordConversationReplyOnTicket } from "@/server/support/service";
 import {
   COLLECTIONS,
@@ -435,9 +435,9 @@ async function quotedExternalId(c: Conversation, replyToId: string): Promise<str
 /** Quem não mostra o telefone só recebe pela Meta: registrar «pelo aparelho» diria que saiu o que não tem como sair. */
 async function requireReachable(c: Conversation, how: "texto" | "aparelho" | "modelo"): Promise<void> {
   if (!isWhatsappUserId(c.address)) return;
-  const connected = await isWhatsappConnected();
-  const reason = unreachableReason(c, connected);
-  if (reason && !(how === "modelo" && connected)) throw new BusinessError(reason);
+  const whatsapp = await getWhatsappSending();
+  const reason = unreachableReason(c, whatsapp);
+  if (reason && !(how === "modelo" && whatsapp.connected)) throw new BusinessError(reason);
   if (how === "aparelho") throw new BusinessError("Este contato não mostra o telefone: não há número para responder pelo aparelho.");
 }
 
@@ -563,11 +563,18 @@ export async function conversationValues(c: Conversation, actor: UserRef): Promi
   };
 }
 
+/** O modelo só sai pela Meta: com ela parada, nada é aberto nem registrado. */
+async function requireTemplateSending(): Promise<void> {
+  const { templateStop } = await getWhatsappSending();
+  if (templateStop) throw new BusinessError(templateStop);
+}
+
 /**
  * Envia um modelo aprovado na conversa (a forma de escrever no WhatsApp fora da janela de 24 h). Variável sem valor
  * (ex.: cliente de um contato não identificado) impede o envio — nunca vai «-» para o cliente.
  */
 export async function sendConversationTemplate(id: string, templateIdValue: string, actor: UserRef): Promise<SendMessageResult> {
+  await requireTemplateSending();
   const c = await loadConversation(id);
   requireOpen(c);
   if (c.channel !== "whatsapp") throw new BusinessError("Modelos são do WhatsApp");
@@ -955,6 +962,7 @@ export interface StartInput {
 }
 
 export async function startConversation(input: StartInput, actor: UserRef): Promise<{ conversation: Conversation; result: SendMessageResult }> {
+  if (input.templateId) await requireTemplateSending();
   const identity = await identityFromInput(input);
   const ticket = identity.clientId ? await findOpenTicketForClient(identity.clientId) : undefined;
   const { conversation, created } = await findOrOpenConversation({ channel: input.channel, address: input.address, identity, ticketId: ticket?.id });

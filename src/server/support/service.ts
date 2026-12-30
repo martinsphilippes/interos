@@ -56,6 +56,7 @@ import { isOpenConversation, unreachableReason, whatsappWindow } from "@/domain/
 import { contactKeyOf, isWhatsappUserId } from "@/domain/phone";
 import { getSupportChannels, type SupportMessageChannel } from "./channels";
 import { getSupportChannelStatus, type SupportChannelStatus } from "./integrations";
+import { getWhatsappSending } from "@/server/integrations/whatsapp-credentials";
 import {
   OPEN_TICKET_STATUSES,
   ROOT_CAUSE_LABELS,
@@ -482,16 +483,19 @@ export interface TicketChannelStatus extends SupportChannelStatus {
   whatsappWindow?: "aberta" | "fechada";
   /** Por que o texto não chega a quem não mostra o telefone (não há número para mandar pelo aparelho). */
   whatsappUnreachable?: string;
+  /** Por que o WhatsApp ligado parou de enviar. */
+  whatsappStop?: string;
 }
 
 /** Canais da caixa de resposta: o que está conectado e, no WhatsApp, o que `replyToTicket` vai fazer com o que for escrito. */
 export async function getTicketChannelStatus({ ticket, contact, client }: { ticket: Pick<SupportTicket, "id">; contact: Contact | null; client: Client | null }): Promise<TicketChannelStatus> {
-  const [status, open] = await Promise.all([getSupportChannelStatus(), openWhatsappOf(ticket.id)]);
+  const [channels, whatsapp, open] = await Promise.all([getSupportChannelStatus(), getWhatsappSending(), openWhatsappOf(ticket.id)]);
+  const status = { ...channels, whatsapp: whatsapp.connected, whatsappStop: whatsapp.stop };
   const contactKey = contactKeyOf("whatsapp", whatsappRecipient(open, contact, client) ?? "");
   if (!contactKey) return status;
   const { findOpenConversation } = await import("@/server/conversations/service");
   const used = open.find((c) => c.contactKey === contactKey) ?? (await findOpenConversation("whatsapp", contactKey));
-  return { ...status, whatsappWindow: whatsappWindow(used?.lastInboundAt).open ? "aberta" : "fechada", whatsappUnreachable: used && unreachableReason(used, status.whatsapp) };
+  return { ...status, whatsappWindow: whatsappWindow(used?.lastInboundAt).open ? "aberta" : "fechada", whatsappUnreachable: used && unreachableReason(used, whatsapp) };
 }
 
 /**

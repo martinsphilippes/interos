@@ -28,6 +28,8 @@ export interface ChannelStatus {
   whatsappWindow?: "aberta" | "fechada";
   /** Por que o texto não chega ao contato pelo WhatsApp (quem não mostra o telefone). */
   whatsappUnreachable?: string;
+  /** Por que o WhatsApp ligado parou de enviar. */
+  whatsappStop?: string;
 }
 
 type ComposerChannel = ReplyChannel | "ligacao";
@@ -38,6 +40,14 @@ const CHANNEL_OPTIONS: { value: ComposerChannel; label: string }[] = [
   { value: "portal", label: "Portal (interno)" },
   { value: "ligacao", label: "Ligação" },
 ];
+
+/** O nome do canal já diz por onde a resposta vai. */
+function whatsappLabel(c: ChannelStatus): string {
+  if (c.whatsappStop) return "WhatsApp (parado)";
+  if (!c.whatsapp || !c.whatsappWindow) return "WhatsApp";
+  if (c.whatsappUnreachable) return "WhatsApp (só modelo, pela Central)";
+  return c.whatsappWindow === "aberta" ? "WhatsApp (janela aberta)" : "WhatsApp (pelo aparelho)";
+}
 
 type ComposerCapabilities = Pick<SupportCapabilities, "reply" | "register" | "attach">;
 const FULL: ComposerCapabilities = { reply: true, register: true, attach: true };
@@ -80,7 +90,7 @@ export function TicketComposer({
   const { ticket } = detail;
   const target = contactTarget(detail);
   const channelOptions = CHANNEL_OPTIONS.filter((o) => (o.value === "ligacao" ? can.register : can.reply)).map((o) =>
-    o.value === "whatsapp" && channels.whatsapp && channels.whatsappWindow ? { ...o, label: channels.whatsappUnreachable ? "WhatsApp (só modelo, pela Central)" : channels.whatsappWindow === "aberta" ? "WhatsApp (janela aberta)" : "WhatsApp (pelo aparelho)" } : o,
+    o.value === "whatsapp" ? { ...o, label: whatsappLabel(channels) } : o,
   );
   const preferred: ComposerChannel = ticket.channel === "email" ? "email" : ticket.channel === "portal" || ticket.channel === "interno" ? "portal" : ticket.channel === "telefone" ? "ligacao" : "whatsapp";
   const defaultChannel: ComposerChannel = channelOptions.some((o) => o.value === preferred) ? preferred : (channelOptions[0]?.value ?? preferred);
@@ -127,6 +137,7 @@ export function TicketComposer({
 
   const connected = channel === "portal" || (channel === "ligacao" ? channels.voip : channel === "whatsapp" ? channels.whatsapp : channels.email);
   const unreachable = channel === "whatsapp" ? channels.whatsappUnreachable : undefined;
+  const stop = channel === "whatsapp" ? channels.whatsappStop : undefined;
   // Sem o canal, ou fora das 24 h do WhatsApp, o texto não sai daqui para o cliente: fica registrado.
   const windowClosed = channel === "whatsapp" && connected && channels.whatsappWindow === "fechada";
   const recordOnly = !unreachable && (channel === "ligacao" || !connected || windowClosed);
@@ -135,6 +146,7 @@ export function TicketComposer({
   /** O que acontece com o que for escrito (linha abaixo da caixa). */
   const describeSend = () => {
     if (unreachable) return unreachable;
+    if (stop) return `${stop} A resposta fica registrada e você envia pelo aparelho.`;
     if (channel === "portal") return "Resposta publicada no chamado (portal).";
     if (windowClosed) return "Sem mensagem do cliente nas últimas 24 h: registro manual (você envia pelo aparelho).";
     if (connected) return "Integração conectada: a mensagem é enviada ao cliente.";
@@ -210,7 +222,7 @@ export function TicketComposer({
         <div className="flex flex-wrap items-center gap-2 rounded-lg border border-info/35 bg-info-soft px-3 py-2 text-xs text-foreground" role="status">
           <Info className="size-4 shrink-0 text-info-fg" aria-hidden />
           <span className="min-w-0 flex-1 basis-40">
-            Registrado no chamado ({manual.channel === "whatsapp" ? "WhatsApp" : "e-mail"} não conectado). Envie pelo app:
+            Registrado no chamado, mas ainda não enviado. Envie pelo app:
           </span>
           {manual.href ? (
             <Button asChild size="sm" variant={manual.channel === "whatsapp" ? "success" : "secondary"} className="min-h-[36px] md:min-h-8">
@@ -295,7 +307,7 @@ export function TicketComposer({
         </div>
         {!internal ? (
           <p className={cn("flex items-center gap-1.5 px-1 text-[11px] leading-4 text-muted", hideWhenCompact)}>
-            <StatusDot tone={connected && !windowClosed ? "success" : "muted"} size="sm" />
+            <StatusDot tone={stop ? "warning" : connected && !windowClosed ? "success" : "muted"} size="sm" />
             {describeSend()}
             {!ticket.firstResponseAt ? <span className="font-medium text-warning-fg"> · primeira resposta (conta para o SLA)</span> : null}
           </p>

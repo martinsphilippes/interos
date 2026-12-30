@@ -15,7 +15,7 @@ import "server-only";
  * (a implementar junto com o provedor).
  */
 import { MANUAL, recordCommunication, sendOrRecord } from "@/server/integrations/communications";
-import { isWhatsappConnected } from "@/server/integrations/whatsapp-credentials";
+import { whatsappInboundProvider } from "@/server/integrations/whatsapp-credentials";
 import type { Communication, UserRef } from "@/domain/types";
 
 export type SupportMessageChannel = "whatsapp" | "email" | "portal";
@@ -129,7 +129,7 @@ const adapter: SupportChannelAdapter = {
       body: !message.clientId && message.from ? `[${message.from}] ${message.body}` : message.body,
       status: "recebida",
       externalId: message.externalId,
-      provider: message.channel === "whatsapp" && await isWhatsappConnected() ? "meta" : "outro",
+      provider: message.channel === "whatsapp" ? await whatsappInboundProvider() : "outro",
     });
   },
 };

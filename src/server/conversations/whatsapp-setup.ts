@@ -4,14 +4,15 @@ import "server-only";
  * Access Token e App Secret nunca voltam para a tela, só a informação de que existem. O Verify Token volta para quem pode
  * editar, porque precisa ser copiado para o app da Meta (sozinho ele não dá acesso a nada).
  */
-import { col, ORG_ID } from "@/server/db";
+import { col, nowIso, ORG_ID } from "@/server/db";
 import { emitEvent } from "@/server/events";
 import { BusinessError } from "@/server/auth/error-classes";
 import { COLLECTIONS, type UserRef } from "@/domain/types";
 import { syncTemplatesFromMeta } from "./templates";
 import { whatsappChecks, type AccountPhones, type PhoneReply, type TokenReply, type WhatsappCheck } from "@/domain/whatsapp-diagnostics";
-import { subscribeWhatsappApp, whatsappGraphGet } from "@/server/integrations/whatsapp-cloud";
-import { getWhatsappConnection, getWhatsappCredentials, resolveWhatsappCredentials, saveWhatsappCredentials, setWhatsappPaused, type WhatsappCredentialsInput } from "@/server/integrations/whatsapp-credentials";
+import { problemsOfReading, whatsappStopText } from "@/domain/whatsapp-health";
+import { checkWhatsappSending, subscribeWhatsappApp, whatsappGraphGet } from "@/server/integrations/whatsapp-cloud";
+import { getWhatsappConnection, getWhatsappCredentials, noteWhatsappReading, resolveWhatsappCredentials, saveWhatsappCredentials, setWhatsappPaused, type WhatsappCredentialsInput } from "@/server/integrations/whatsapp-credentials";
 
 /** De onde vem o segredo em uso; "ilegivel": foi salvo na tela, mas a chave do cofre mudou. */
 export type SecretState = "tela" | "vercel" | "ilegivel" | "falta";
@@ -28,6 +29,8 @@ export interface WhatsappSetupStatus {
   /** Só para quem pode editar. */
   verifyTokenValue?: string;
   paused: boolean;
+  /** Por que a Meta não está enviando. */
+  problem?: string;
   updatedAt?: string;
   updatedByName?: string;
 }
@@ -47,8 +50,9 @@ export async function getWhatsappSetup(canEdit: boolean): Promise<WhatsappSetupS
     verifyToken: state(c?.verifyTokenSealed, now.verifyToken),
     verifyTokenValue: canEdit ? now.verifyToken : undefined,
     paused: now.paused,
-    updatedAt: c?.connectedAt,
-    updatedByName: c?.connectedByName,
+    problem: now.problem && whatsappStopText(now.problem.kind, { here: true }),
+    updatedAt: c?.connectedAt || undefined,
+    updatedByName: c?.connectedByName || undefined,
   };
 }
 
@@ -58,6 +62,8 @@ const audit = (actor: UserRef, title: string, payload: Record<string, unknown>) 
 export async function saveWhatsappSetup(input: WhatsappCredentialsInput, actor: UserRef): Promise<void> {
   const before = await getWhatsappCredentials();
   await saveWhatsappCredentials(input, actor);
+  // Com o token ou a conta trocados, os botões do WhatsApp voltam (ou param) já.
+  await checkWhatsappSending(true);
   // Os modelos são da conta: com outro WABA ID, os antigos não servem. Se a Meta não responder agora, o agendador refaz.
   if (before.businessAccountId !== input.businessAccountId) {
     const read = await syncTemplatesFromMeta({ accountChanged: true });
@@ -93,6 +99,7 @@ async function lastInboundAt(): Promise<string | undefined> {
 }
 
 export async function testWhatsappConnection(now: number = Date.now()): Promise<WhatsappCheck[]> {
+  const since = nowIso();
   const { token, phoneNumberId, businessAccountId, appId, appSecret, verifyToken } = await getWhatsappCredentials();
   const env = { token: Boolean(token), phoneNumberId, businessAccountId, appId, appSecret: Boolean(appSecret), verifyToken: Boolean(verifyToken) };
   if (!token || !phoneNumberId) return whatsappChecks({ env, now });
@@ -104,5 +111,6 @@ export async function testWhatsappConnection(now: number = Date.now()): Promise<
     account ? whatsappGraphGet<{ data?: { whatsapp_business_api_data?: { id?: string; name?: string } }[] }>(`/${account}/subscribed_apps`) : undefined,
     lastInboundAt(),
   ]);
+  await noteWhatsappReading(problemsOfReading({ phone, account: accountPhones, token: tokenReply, phoneNumberId, businessAccountId }), { since, asked: true });
   return whatsappChecks({ env, token: tokenReply, phone, accountPhones, subscribedApps, lastInboundAt: last, now });
 }

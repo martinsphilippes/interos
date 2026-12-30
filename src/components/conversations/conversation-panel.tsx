@@ -160,7 +160,9 @@ export function ConversationPanel({ detail, transferOptions, currentUserId, now,
 
       <div className={cn("flex min-h-0 flex-1 flex-col", tab === "contexto" && "hidden xl:flex")}>
         {!detail.channelConnected && !detail.unreachable && c.status !== "encerrada" ? (
-          <p className="border-b border-border bg-surface-muted px-4 py-2 text-xs text-muted">{CHANNEL_LABELS[c.channel]} não está conectado: as respostas ficam como registro manual e você envia pelo aparelho.</p>
+          <p className={cn("border-b px-4 py-2 text-xs", detail.whatsapp?.stop ? "border-warning/40 bg-warning-soft text-warning-fg" : "border-border bg-surface-muted text-muted")}>
+            {detail.whatsapp?.stop ? `${detail.whatsapp.stop} As respostas ficam registradas e você envia pelo aparelho.` : `${CHANNEL_LABELS[c.channel]} não está conectado: as respostas ficam como registro manual e você envia pelo aparelho.`}
+          </p>
         ) : null}
         <ConversationThread items={toThreadItems(detail.thread)} autoScroll onReply={detail.canAttach ? (m) => setReplyTo({ id: m.id, conversationId: c.id, authorName: m.authorName, text: m.body || (m.media ? mediaLabel(m.media) : "") }) : undefined} className="min-h-0 flex-1 px-4 py-3" emptyText="Nenhuma mensagem ainda." aria-label="Mensagens" />
         <div className="border-t border-border p-3">

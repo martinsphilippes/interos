@@ -10,9 +10,10 @@ import "server-only";
 import { FieldValue } from "@/server/docdb";
 import { createIfAbsent, getById, list, nowIso, update } from "@/server/db";
 import { BusinessError } from "@/server/auth/error-classes";
-import { createWhatsappTemplate, listWhatsappTemplates, otherAccountProblem, type MetaTemplate } from "@/server/integrations/whatsapp-cloud";
+import { checkWhatsappSending, createWhatsappTemplate, listWhatsappTemplates, type MetaTemplate } from "@/server/integrations/whatsapp-cloud";
 import { COLLECTIONS, type Communication, type MessageTemplate, type TemplateCategory, type TemplateContext, type TemplateStatus } from "@/domain/types";
 import { MESSAGE_VARIABLES, isMessageVariable, placeholderCount, placeholdersValid, templateNameOf, variablesFor } from "@/domain/message-variables";
+import { stopsTemplateReview, whatsappStopText } from "@/domain/whatsapp-health";
 
 export function templateId(name: string, language: string): string {
   return `tpl_${name}_${language.replace(/[^a-zA-Z0-9]/g, "")}`;
@@ -147,6 +148,12 @@ function checkVariables(body: string, variables: string[], context: TemplateCont
   if (wrong.length) throw new BusinessError(`Variável que não existe neste uso: ${wrong.map((w) => MESSAGE_VARIABLES[w as keyof typeof MESSAGE_VARIABLES]?.label ?? w).join(", ")}`);
 }
 
+/** Pergunta à Meta na hora: com o token vencido ou o número em outra conta, o modelo novo não serviria. */
+export async function requireTemplateReview(): Promise<void> {
+  const stop = await checkWhatsappSending();
+  if (stop && stopsTemplateReview(stop)) throw new BusinessError(whatsappStopText(stop));
+}
+
 /**
  * Novo modelo: vai à Meta para análise quando a conta está configurada (fica "em análise"); sem conta, fica como
  * rascunho. Edição de um modelo existente: só a ligação das variáveis e o contexto (o texto aprovado não muda — para
@@ -167,8 +174,7 @@ export async function saveTemplate(input: SaveTemplateInput): Promise<{ template
   const language = "pt_BR";
   const id = templateId(name, language);
   if (await getTemplate(id)) throw new BusinessError("Já existe um modelo com esse nome: crie uma versão nova (ex.: _v2)");
-  const problem = await otherAccountProblem();
-  if (problem) throw new BusinessError(problem);
+  await requireTemplateReview();
   const n = placeholderCount(input.body);
   const variables = input.variables.slice(0, n);
   const examples = variables.map((v) => MESSAGE_VARIABLES[v as keyof typeof MESSAGE_VARIABLES].example);
