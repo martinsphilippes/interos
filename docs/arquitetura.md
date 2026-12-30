@@ -323,8 +323,10 @@ export async function createTask(input: unknown): Promise<ActionResult<{ id: str
     `src/domain/boleto-variation.ts`, sem IA: para ensinar uma frase nova, acrescente um grupo lá e leia as combinações no
     contexto. A troca é feita no texto ainda com as `{chaves}`, então dado de cliente nunca muda; o sorteio sai do id da
     cobrança (só a saudação acompanha a hora) e nunca passa do tamanho do endereço do Windows.
-  - Os modelos da Meta (`boleto_pdf_botao_vN`, com o botão que copia o código, e `boleto_pdf_codigo_vN`, com o código no
-    texto) são criados pela tela; recusado, sai uma versão nova, porque a Meta não deixa reaproveitar o nome.
+  - Os modelos da Meta (`boleto_pdf_botao_vN`, com os botões que copiam o código e o Pix, e `boleto_pdf_codigo_vN`, sem
+    botões) têm o mesmo texto, `BOLETO_TEMPLATE_BODY`, e são criados pela tela. Recusado ou com o texto mudado, sai uma versão
+    nova: a Meta não deixa reaproveitar o nome, e o aprovado com outro texto não é enviado. Boleto sem Pix vai no sem botões.
+    Cada envio leva um link novo do portal; o registro guarda a mensagem sem ele, e a recusa da Meta o revoga.
 - **Baixa (D21)**: `registerPayment` é o caminho ÚNICO e é transacional (status conferido dentro da transação:
   duas baixas concorrentes → só uma). Entrada ganha `source` (manual | provedor | conciliacao), `externalPaymentId`,
   `providerEventId`, `provider`. Deduplicação de evento externo na coleção `payment_events` (id `<provedor>_<eventId>`,

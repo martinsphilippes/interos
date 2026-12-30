@@ -40,7 +40,7 @@ function missingStep(meta: MetaSendStatus): { text: React.ReactNode; action?: "c
   return { action: "criar", text: `A Meta recusou a mensagem${reason ? `. Motivo informado: ${reason}` : ""}.` };
 }
 
-/** Via 1: o INTEROS envia sozinho pela Meta, com o PDF e o botão que copia o código. */
+/** Via 1: o INTEROS envia sozinho pela Meta, com o PDF e os botões que copiam o código e o Pix. */
 export function MetaSendCard({
   meta,
   rows,
@@ -75,7 +75,7 @@ export function MetaSendCard({
     <Card className="flex flex-col">
       <CardHeader>
         <CardTitle>Pela Meta</CardTitle>
-        <CardDescription>O INTEROS envia sozinho, das 8h às 20h, com o PDF e o botão de copiar o código.</CardDescription>
+        <CardDescription>O INTEROS envia sozinho, das 8h às 20h, com o PDF e os botões de copiar o código e o Pix.</CardDescription>
       </CardHeader>
       <CardContent className="flex flex-1 flex-col gap-3 pt-0">
         {missing ? (
@@ -164,7 +164,7 @@ export function MetaSendCard({
         <SampleDialog
           title="Mensagem pela Meta"
           text={sample}
-          note="O PDF do boleto vai no topo da mensagem."
+          note="O PDF do boleto vai no topo. Embaixo, os botões de copiar o código e o Pix."
           test={missing ? undefined : { label: "Enviar teste", pending, onTest: (phone) => void run(() => sendBoletoTestAction({ phone }), "Teste enviado: veja o seu WhatsApp") }}
           onClose={() => setDialog(null)}
         />
