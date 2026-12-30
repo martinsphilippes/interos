@@ -106,7 +106,7 @@ export type EmissionOutcome =
 const toBilling = (id: string, data: unknown) => ({ ...(data as Omit<Billing, "id">), id }) as Billing;
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error)).slice(0, 1000);
 
-/** FieldValue.delete() para cada campo presente (nunca passar por stripUndefined: viraria objeto comum). */
+/** FieldValue.delete() para cada campo presente. */
 function deletes(current: Billing, keys: readonly string[]): Record<string, FieldValue> {
   const out: Record<string, FieldValue> = {};
   for (const k of keys) if ((current as unknown as Record<string, unknown>)[k] !== undefined) out[k] = FieldValue.delete();

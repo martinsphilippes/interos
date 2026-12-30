@@ -29,7 +29,7 @@ chat, e-mail ou código.
 | --- | --- |
 | App ID | Painel do app que **recebe** (o que tem o webhook). O teste usa para conferir se ele está assinado na conta |
 | App Secret | Configurações do app › Básico, do mesmo app que recebe |
-| WABA ID | Gerenciador do WhatsApp: ID da conta. É o mesmo para todos os números dela |
+| WABA ID | Gerenciador do WhatsApp: ID da conta **do número que envia**. É o mesmo para todos os números dela. Em algumas telas a Meta já o chama de «ID da conta de mensagens» |
 | Phone Number ID | Gerenciador do WhatsApp › Números de telefone. É o ID do número, não o telefone; cada número tem o seu |
 | Access Token | Token do usuário do sistema, gerado pelo app que **envia** (passo 4) |
 | Verify Token | Botão **Gerar**. O mesmo texto vai no webhook do app que recebe. Não repita o de outro sistema |
@@ -139,14 +139,20 @@ quem o usa.
 
 ### 7. Testar
 
-1. Canais e filas › WhatsApp › **Testar conexão**: confere token, permissões, número, conta e app assinado.
+1. Canais e filas › WhatsApp › **Testar conexão**: confere token, permissões, número, conta e app assinado. Roda sozinho
+   depois de salvar. Se o número for de outra conta, o botão **Usar a conta certa** troca o WABA ID.
 2. Mande um «oi» de outro celular e veja se abre na Central.
 3. Responda pela Central com texto, foto e áudio.
 4. Mande uma foto e um áudio do celular e confira se abrem na conversa.
 5. Em Modelos do WhatsApp, sincronize e envie um modelo aprovado.
 
-**Aprendido:** a Meta não informa pela API se há acesso avançado nem quem paga a conta. O «Testar conexão» pode ficar
-todo verde e o envio falhar. Só a mensagem entregue confirma.
+**Aprendido:** a Meta não informa pela API se há acesso avançado. O «Testar conexão» pode ficar todo verde e o envio
+falhar. Só a mensagem entregue confirma.
+
+**Aprendido (30/12/2026):** o WABA ID era de uma conta e o número de outra. A Meta criou e aprovou a mensagem na conta errada
+e recusou o envio com o erro 132001. Modelo só vale na conta em que foi aprovado: na conta do número, precisa ser criado e
+aprovado de novo. O INTEROS agora compara as duas, recusa criar modelo na conta errada e, trocada a conta, deixa de contar
+os modelos da anterior.
 
 ## Enviar os boletos em lote
 
@@ -156,7 +162,7 @@ Em **Cobranças › Enviar boletos**, com duas vias. As duas usam a mesma lista 
 | --- | --- | --- |
 | Quem envia | O INTEROS, sozinho, das 8h às 20h | A pessoa: um toque abre a conversa pronta, e ela aperta enviar |
 | O que vai | O PDF, o texto com o código e o link do portal do cliente, e os botões que copiam o código e o Pix | O texto com o código, o Pix copia e cola, o link do PDF e o do portal do cliente |
-| O texto | Aprovado pela Meta: mudar exige uma aprovação nova | Da empresa: **Editar a mensagem**, na própria tela, vale da próxima conversa em diante. Com **Variar as palavras** ligada, alguns trechos mudam de um cliente para outro, com o mesmo sentido |
+| O texto | Da empresa: **Editar a mensagem**, no quadro, manda o texto novo para a Meta aprovar | Da empresa: **Editar a mensagem**, no quadro, vale da próxima conversa em diante. Com **Variar as palavras** ligada, alguns trechos mudam de um cliente para outro, com o mesmo sentido |
 | Precisa de | Número ligado (acima) e mensagem aprovada pela Meta | WhatsApp aberto no aparelho |
 | Limite | Conta nova: 250 clientes por dia; depois da verificação da empresa, 2.000 | O bom senso: muita mensagem em pouco tempo pode bloquear o número |
 
@@ -164,15 +170,18 @@ Em **Cobranças › Enviar boletos**, com duas vias. As duas usam a mesma lista 
 não pode ser o mesmo.
 
 1. Na tela, clique em **Criar a mensagem na Meta**. Vão duas versões para análise, com o mesmo texto: com os botões que
-   copiam o código e o Pix e, de reserva, sem botões. Costuma levar de minutos a 24 horas.
+   copiam o código e o Pix e, de reserva, sem botões. Costuma levar de minutos a 24 horas, e a tela avisa sozinha: enquanto
+   há análise, o INTEROS lê a situação a cada 5 minutos.
 2. Aprovada, use **Fazer um teste** para receber no seu celular, com dados inventados.
 3. Envie para os 10 primeiros e confira em «Enviados». Depois mande o resto: o que passar do limite do dia sai nos dias
    seguintes, sozinho.
 
-O texto está em `BOLETO_TEMPLATE_BODY` (`src/domain/boleto-send.ts`). Mudou uma palavra, a tela volta a pedir **Criar a
-mensagem na Meta** e a fila espera a aprovação: o que foi aprovado com outro texto não sai. Preenchida, a mensagem pode ter
-até 1.024 letras: por isso o PDF vai anexado, e não como link, e o Pix vai no botão. Mensagem com propaganda ou felicitação
-a Meta pode classificar como marketing: custa mais e pode não chegar a todos.
+**Mudar o texto.** «Editar a mensagem» mostra ao lado como o cliente recebe e, ao salvar, manda o texto para a Meta. Se ela
+não aceitar na hora, nada muda. Até a aprovação, nada sai pela Meta e a fila espera: o que foi aprovado com outro texto não é
+enviado. «Voltar ao texto aprovado» desfaz sem nova análise. Regras da Meta que a tela confere antes: até 1.024 letras com os
+dados preenchidos (por isso o PDF vai anexado, e o Pix, no botão), texto que não começa nem termina com um dado e um número
+de dados proporcional ao tamanho. Mensagem com propaganda ou felicitação a Meta pode tratar como marketing: custa mais e pode
+não chegar a todos; o quadro avisa quando isso acontece.
 
 O WhatsApp não deixa automatizar o envio pelo aplicativo comum: por isso a via do aparelho para em cada conversa. No iPad,
 com o Safari e o WhatsApp lado a lado, são dois toques por cliente. A resposta do cliente à mensagem da Meta cai na
@@ -206,9 +215,10 @@ provedor para desligar a confirmação em duas etapas do número e combine o hor
 | 200 | A conta não autoriza o app a enviar | Ver «Conta criada por um provedor» |
 | 131005 | App publicado sem acesso avançado | Ver «Dois apps» |
 | 10 / 100 | Token sem acesso, ou ID errado | Conferir a atribuição ao usuário do sistema e os IDs |
-| 131042 | Problema com o pagamento | Conferir o cartão no Gerenciador do WhatsApp |
+| 131042 | Problema com o pagamento | Conferir o cartão no Gerenciador do WhatsApp, na conta do número. O teste pode sair e falhar depois: a recusa chega em seguida |
 | 131047 | Fora da janela de 24 h | Enviar um modelo aprovado |
 | 131026 | O número não recebe | Conferir o telefone; o cliente pode ter bloqueado |
+| 132001 | A conta do número não tem esse modelo aprovado | Aprovado há pouco: esperar uns 20 minutos. Senão, «Testar conexão» mostra se a conta é outra |
 | 131053 | Arquivo recusado | O conteúdo não confere com a extensão, ou passa do limite |
 | 130429 / 131056 | Rápido demais | Nada: a fila dos boletos espera e tenta de novo |
 | 132015 / 132016 | A Meta pausou ou desativou a mensagem | Ver o motivo no Gerenciador do WhatsApp e mandar uma versão nova |

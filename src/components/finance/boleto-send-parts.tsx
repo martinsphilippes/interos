@@ -2,6 +2,7 @@
 
 /** Peças que as duas vias da tela «Enviar boletos» usam. */
 import * as React from "react";
+import { Copy, FileText } from "lucide-react";
 import type { BoletoMessages } from "@/server/finance/boleto-send";
 import type { DeviceSendLinks } from "@/domain/boleto-send";
 import { boletoText } from "@/domain/boleto-text";
@@ -32,8 +33,8 @@ export function Notice({ tone = "info", className, children }: { tone?: keyof ty
 const MARKED = /(^|[^\p{L}\d])([*_~])(\S|\S[^\n]*?\S)\2(?![\p{L}\d])/gmu;
 const MARKS: Record<string, "strong" | "em" | "s"> = { "*": "strong", _: "em", "~": "s" };
 
-/** O texto da mensagem, como o cliente vê. */
-export function MessageBubble({ children }: { children: string }) {
+/** O texto com os destaques do WhatsApp. */
+function markedText(children: string): React.ReactNode[] {
   const parts: React.ReactNode[] = [];
   let from = 0;
   for (const m of children.matchAll(MARKED)) {
@@ -42,7 +43,31 @@ export function MessageBubble({ children }: { children: string }) {
     from = m.index + m[0].length;
   }
   parts.push(children.slice(from));
-  return <p className="whitespace-pre-wrap break-words rounded-lg border border-border bg-surface-muted px-3.5 py-3 text-sm">{parts}</p>;
+  return parts;
+}
+
+/** O texto da mensagem, como o cliente vê. */
+export function MessageBubble({ children }: { children: string }) {
+  return <p className="whitespace-pre-wrap break-words rounded-lg border border-border bg-surface-muted px-3.5 py-3 text-sm">{markedText(children)}</p>;
+}
+
+/** A mensagem da Meta inteira: o PDF em cima, o texto e os botões que copiam, com os nomes que o WhatsApp mostra. */
+export function MetaMessage({ text, buttons }: { text: string; buttons: boolean }) {
+  return (
+    <div className="rounded-lg border border-border bg-surface-muted text-sm">
+      <p className="m-2 flex items-center gap-2 rounded-md border border-border bg-surface px-3 py-2.5 text-[13px] font-medium">
+        <FileText className="size-4 shrink-0 text-danger-fg" aria-hidden /> Boleto em PDF
+      </p>
+      <p className="whitespace-pre-wrap break-words px-3.5 pb-3 pt-1">{markedText(text)}</p>
+      {buttons
+        ? ["Copiar código do boleto", "Copiar código Pix"].map((label) => (
+            <p key={label} className="flex items-center justify-center gap-1.5 border-t border-border px-3 py-2.5 text-[13px] font-medium text-brand-fg">
+              <Copy className="size-3.5" aria-hidden /> {label}
+            </p>
+          ))
+        : null}
+    </div>
+  );
 }
 
 /** A mensagem do aparelho com dados inventados. Quando ela varia, `another` mostra uma diferente da que está na tela. */
@@ -60,17 +85,17 @@ export function useMessageExample({ text, vary, sample }: BoletoMessages["device
   return { example, another };
 }
 
-/** A mensagem com dados inventados e, quando a via já funciona, o teste no próprio celular. */
+/** A mensagem com dados inventados (`children`) e, quando a via já funciona, o teste no próprio celular. */
 export function SampleDialog({
   title,
-  text,
+  children,
   onAnother,
   note,
   test,
   onClose,
 }: {
   title: string;
-  text: string;
+  children: React.ReactNode;
   /** «Ver outro exemplo», quando a mensagem muda de um cliente para outro. */
   onAnother?: () => void;
   note?: string;
@@ -101,7 +126,7 @@ export function SampleDialog({
                 <Input id={id} type="tel" inputMode="tel" autoComplete="off" autoFocus value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="(88) 99999-9999" invalid={Boolean(error)} className="h-11 md:h-9" />
               </FormField>
             ) : null}
-            <MessageBubble>{text}</MessageBubble>
+            {children}
             {note ? <p className="text-xs text-muted">{note}</p> : null}
           </DialogBody>
           <DialogFooter>

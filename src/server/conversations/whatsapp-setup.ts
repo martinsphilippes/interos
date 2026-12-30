@@ -9,7 +9,7 @@ import { emitEvent } from "@/server/events";
 import { BusinessError } from "@/server/auth/error-classes";
 import { COLLECTIONS, type UserRef } from "@/domain/types";
 import { syncTemplatesFromMeta } from "./templates";
-import { whatsappChecks, type PhoneReply, type TokenReply, type WhatsappCheck } from "@/domain/whatsapp-diagnostics";
+import { whatsappChecks, type AccountPhones, type PhoneReply, type TokenReply, type WhatsappCheck } from "@/domain/whatsapp-diagnostics";
 import { subscribeWhatsappApp, whatsappGraphGet } from "@/server/integrations/whatsapp-cloud";
 import { getWhatsappConnection, getWhatsappCredentials, resolveWhatsappCredentials, saveWhatsappCredentials, setWhatsappPaused, type WhatsappCredentialsInput } from "@/server/integrations/whatsapp-credentials";
 
@@ -100,7 +100,7 @@ export async function testWhatsappConnection(now: number = Date.now()): Promise<
   const [tokenReply, phone, accountPhones, subscribedApps, last] = await Promise.all([
     whatsappGraphGet<TokenReply>(`/debug_token?input_token=${encodeURIComponent(token)}`),
     whatsappGraphGet<PhoneReply>(`/${encodeURIComponent(phoneNumberId)}?fields=display_phone_number,verified_name,quality_rating,status,platform_type,code_verification_status,health_status`),
-    account ? whatsappGraphGet<{ data?: { id?: string; display_phone_number?: string }[] }>(`/${account}/phone_numbers?fields=id,display_phone_number&limit=100`) : undefined,
+    account ? whatsappGraphGet<AccountPhones>(`/${account}/phone_numbers?fields=id,display_phone_number&limit=100`) : undefined,
     account ? whatsappGraphGet<{ data?: { whatsapp_business_api_data?: { id?: string; name?: string } }[] }>(`/${account}/subscribed_apps`) : undefined,
     lastInboundAt(),
   ]);

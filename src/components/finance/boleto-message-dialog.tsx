@@ -2,10 +2,11 @@
 
 import * as React from "react";
 import { Plus, RotateCcw } from "lucide-react";
-import type { BoletoMessages } from "@/server/finance/boleto-send";
-import { saveBoletoTextAction } from "@/server/finance/boleto-send-actions";
+import type { BoletoMessages, MetaSendStatus } from "@/server/finance/boleto-send";
+import { saveBoletoMetaTextAction, saveBoletoTextAction } from "@/server/finance/boleto-send-actions";
+import { BOLETO_META_FIELDS, boletoMetaText, boletoMetaTextNotes, boletoMetaTextProblem, DEFAULT_BOLETO_META_TEXT, normalizeBoletoMetaText } from "@/domain/boleto-meta-text";
 import { BOLETO_TEXT_FIELDS, boletoText, boletoTextNotes, boletoTextProblem, DEFAULT_BOLETO_TEXT, normalizeBoletoText, type BoletoTextField } from "@/domain/boleto-text";
-import { formatDateTime } from "@/lib/format";
+import { formatDateTime, formatNumber } from "@/lib/format";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -13,32 +14,44 @@ import { FormField } from "@/components/ui/form-field";
 import { ScrollRow } from "@/components/ui/scroll-row";
 import { Textarea } from "@/components/ui/textarea";
 import { callAction } from "@/components/portal-contador/use-run";
-import { MessageBubble, useMessageExample } from "./boleto-send-parts";
+import { MessageBubble, MetaMessage, Notice, useMessageExample } from "./boleto-send-parts";
 import { useFinanceAction } from "./use-finance-action";
 
-const FIELDS = Object.entries(BOLETO_TEXT_FIELDS) as [BoletoTextField, string][];
+/** O que muda de uma via para a outra. As funções recebem o texto como está sendo escrito. */
+interface EditorProps {
+  title: string;
+  description: string;
+  /** O texto em uso e quem mudou por último. */
+  saved: { text: string; changed?: { at: string; byName: string } };
+  /** Para onde dá para voltar num toque. */
+  back: { label: string; text: string };
+  fields: readonly BoletoTextField[];
+  normalize: (text: string) => string;
+  problemOf: (text: string) => string | null;
+  notesOf: (text: string) => string[];
+  /** Aviso acima do texto. */
+  notice?: (text: string) => React.ReactNode;
+  preview: (text: string) => React.ReactNode;
+  saveLabel?: string;
+  pending: boolean;
+  onSave: (text: string) => Promise<boolean>;
+  onClose: () => void;
+}
 
 /** «Editar a mensagem»: o texto, os dados que o INTEROS preenche e, ao lado, como o cliente recebe. */
-export function BoletoMessageDialog({ message, onClose }: { message: BoletoMessages["device"]; onClose: () => void }) {
+function MessageEditor({ title, description, saved, back, fields, normalize, problemOf, notesOf, notice, preview, saveLabel = "Salvar", pending, onSave, onClose }: EditorProps) {
   const id = React.useId();
-  const { pending, run } = useFinanceAction();
-  const [text, setText] = React.useState(message.text);
-  /** A prévia mostra o texto como foi escrito ou um exemplo com as palavras trocadas. */
-  const [varied, setVaried] = React.useState(false);
-  const write = (next: string) => {
-    setText(next);
-    setVaried(false);
-  };
-  /** O que estava escrito antes de «Voltar ao texto padrão». */
+  const [text, setText] = React.useState(saved.text);
+  /** O que estava escrito antes de voltar ao texto de antes. */
   const [replaced, setReplaced] = React.useState<string | null>(null);
   const [leaving, setLeaving] = React.useState(false);
   const field = React.useRef<HTMLTextAreaElement>(null);
   const hasCursor = React.useRef(false);
 
-  const problem = boletoTextProblem(text) ?? undefined;
-  const changed = normalizeBoletoText(text) !== message.text;
-  const isDefault = normalizeBoletoText(text) === DEFAULT_BOLETO_TEXT;
-  const { example, another } = useMessageExample({ ...message, text: normalizeBoletoText(text) });
+  const problem = problemOf(text) ?? undefined;
+  const ready = normalize(text);
+  const changed = ready !== saved.text;
+  const isBack = ready === back.text;
 
   /**
    * Põe o dado onde está o cursor, com espaço quando ele encosta numa palavra. Quem ainda não tocou no texto recebe o
@@ -52,7 +65,7 @@ export function BoletoMessageDialog({ message, onClose }: { message: BoletoMessa
     const before = /[\p{L}\d.,:;!?})]$/u.test(el.value.slice(0, el.selectionStart)) ? " " : "";
     const after = /^[\p{L}\d{(]/u.test(el.value.slice(el.selectionEnd)) ? " " : "";
     el.setRangeText(`${before}{${key}}${after}`, el.selectionStart, el.selectionEnd, "end");
-    write(el.value);
+    setText(el.value);
     if (untouched) el.focus();
   };
 
@@ -64,30 +77,30 @@ export function BoletoMessageDialog({ message, onClose }: { message: BoletoMessa
   const save = async (e: React.FormEvent) => {
     e.preventDefault();
     if (problem) field.current?.focus();
-    // `callAction`: se a internet cair, avisa e o texto digitado continua na janela.
-    else if (await run(() => callAction(() => saveBoletoTextAction({ text })), "Mensagem salva. Vale da próxima conversa em diante.")) onClose();
+    else if (await onSave(text)) onClose();
   };
 
   return (
     <Dialog open onOpenChange={(open) => !open && close()}>
       <DialogContent size="xl">
         <DialogHeader>
-          <DialogTitle>Mensagem do boleto</DialogTitle>
+          <DialogTitle>{title}</DialogTitle>
           <DialogDescription>
-            O texto que abre escrito em cada conversa pelo WhatsApp do aparelho, para todos que enviam. A mensagem da Meta é outra.
-            {message.changed ? ` Mudado por ${message.changed.byName} em ${formatDateTime(message.changed.at)}.` : null}
+            {description}
+            {saved.changed ? ` Mudado por ${saved.changed.byName} em ${formatDateTime(saved.changed.at)}.` : null}
           </DialogDescription>
         </DialogHeader>
         <form onSubmit={save} className="flex min-h-0 flex-1 flex-col">
           <DialogBody className="flex flex-col gap-4 pb-4 pt-0 [&>*]:shrink-0">
+            {notice?.(ready)}
             <p className="pt-2 text-[13px] font-medium">Toque num dado para colocar no texto, onde está o cursor</p>
             {/* Ficam à vista enquanto a pessoa rola um texto comprido. */}
             <div className="sticky top-0 z-10 -mx-5 -mt-4 bg-card-elevated py-2">
               <ScrollRow revealActive={false} className="gap-2 px-5 md:flex-wrap">
-                {FIELDS.map(([key, label]) => (
+                {fields.map((key) => (
                   // O toque não tira o cursor do texto (nem fecha o teclado do iPad).
                   <Button key={key} variant="outline" size="sm" className="h-11 shrink-0 md:h-9 pointer-coarse:h-11" onMouseDown={(e) => e.preventDefault()} onClick={() => insert(key)}>
-                    <Plus /> {label}
+                    <Plus /> {BOLETO_TEXT_FIELDS[key]}
                   </Button>
                 ))}
               </ScrollRow>
@@ -98,7 +111,7 @@ export function BoletoMessageDialog({ message, onClose }: { message: BoletoMessa
                   ref={field}
                   id={id}
                   value={text}
-                  onChange={(e) => write(e.target.value)}
+                  onChange={(e) => setText(e.target.value)}
                   onFocus={() => (hasCursor.current = true)}
                   invalid={Boolean(problem)}
                   className="min-h-72 flex-1 resize-none field-sizing-content text-base md:text-sm pointer-coarse:text-base"
@@ -108,13 +121,8 @@ export function BoletoMessageDialog({ message, onClose }: { message: BoletoMessa
                 <p className="text-[13px] font-medium leading-none">
                   Como o cliente recebe <span className="font-normal text-muted">(dados inventados)</span>
                 </p>
-                {another ? (
-                  <Button variant="outline" size="sm" className="h-11 self-start md:h-8" onClick={() => (varied ? another() : setVaried(true))}>
-                    {varied ? "Ver outro exemplo" : "Ver com as palavras trocadas"}
-                  </Button>
-                ) : null}
-                <MessageBubble>{varied ? example : boletoText(normalizeBoletoText(text), message.sample)}</MessageBubble>
-                {boletoTextNotes(text).map((note) => (
+                {preview(ready)}
+                {notesOf(text).map((note) => (
                   <p key={note} className="text-xs text-warning-fg">
                     {note}
                   </p>
@@ -123,23 +131,23 @@ export function BoletoMessageDialog({ message, onClose }: { message: BoletoMessa
             </div>
           </DialogBody>
           <DialogFooter>
-            {!isDefault || replaced !== null ? (
+            {!isBack || replaced !== null ? (
               <Button
                 variant="ghost"
                 className="h-11 sm:mr-auto md:h-9"
                 onClick={() => {
-                  write(isDefault && replaced !== null ? replaced : DEFAULT_BOLETO_TEXT);
-                  setReplaced(isDefault ? null : text);
+                  setText(isBack && replaced !== null ? replaced : back.text);
+                  setReplaced(isBack ? null : text);
                 }}
               >
-                <RotateCcw /> {isDefault ? "Desfazer" : "Voltar ao texto padrão"}
+                <RotateCcw /> {isBack ? "Desfazer" : back.label}
               </Button>
             ) : null}
             <Button variant="outline" onClick={close} disabled={pending} className="h-11 md:h-9">
               Cancelar
             </Button>
             <Button type="submit" loading={pending} disabled={!changed} className="h-11 md:h-9">
-              Salvar
+              {saveLabel}
             </Button>
           </DialogFooter>
         </form>
@@ -155,5 +163,93 @@ export function BoletoMessageDialog({ message, onClose }: { message: BoletoMessa
         onConfirm={onClose}
       />
     </Dialog>
+  );
+}
+
+const DEVICE_FIELDS = Object.keys(BOLETO_TEXT_FIELDS) as BoletoTextField[];
+
+/** A mensagem que abre escrita no WhatsApp do aparelho. */
+export function DeviceMessageDialog({ message, onClose }: { message: BoletoMessages["device"]; onClose: () => void }) {
+  const { pending, run } = useFinanceAction();
+  return (
+    <MessageEditor
+      title="Mensagem do boleto"
+      description="O texto que abre escrito em cada conversa pelo WhatsApp do aparelho, para todos que enviam. A mensagem da Meta é outra."
+      saved={message}
+      back={{ label: "Voltar ao texto padrão", text: DEFAULT_BOLETO_TEXT }}
+      fields={DEVICE_FIELDS}
+      normalize={normalizeBoletoText}
+      problemOf={boletoTextProblem}
+      notesOf={boletoTextNotes}
+      // A chave volta a prévia para o texto como foi escrito a cada letra.
+      preview={(text) => <DevicePreview key={text} message={{ ...message, text }} />}
+      pending={pending}
+      // `callAction`: se a internet cair, avisa e o texto digitado continua na janela.
+      onSave={(text) => run(() => callAction(() => saveBoletoTextAction({ text })), "Mensagem salva. Vale da próxima conversa em diante.")}
+      onClose={onClose}
+    />
+  );
+}
+
+/** O texto como foi escrito ou, quando ele varia, um exemplo com as palavras trocadas. */
+function DevicePreview({ message }: { message: BoletoMessages["device"] }) {
+  const [varied, setVaried] = React.useState(false);
+  const { example, another } = useMessageExample(message);
+  return (
+    <>
+      {another ? (
+        <Button variant="outline" size="sm" className="h-11 self-start md:h-8" onClick={() => (varied ? another() : setVaried(true))}>
+          {varied ? "Ver outro exemplo" : "Ver com as palavras trocadas"}
+        </Button>
+      ) : null}
+      <MessageBubble>{varied ? example : boletoText(message.text, message.sample)}</MessageBubble>
+    </>
+  );
+}
+
+const META_SAVED: Partial<Record<MetaSendStatus["template"]["state"], string>> = {
+  aprovada: "Mensagem salva. A Meta já aprovou este texto: vale do próximo envio em diante.",
+  em_analise: "Mensagem salva e enviada para a análise da Meta.",
+  pausada: "Mensagem salva, mas a Meta pausou este texto. Escreva de outro jeito.",
+};
+
+/** A mensagem que o INTEROS manda pela Meta: cada texto novo passa pela análise dela antes de sair. */
+export function MetaMessageDialog({ message, meta, queued, onClose }: { message: BoletoMessages["meta"]; meta: MetaSendStatus; queued: number; onClose: () => void }) {
+  const { pending, run } = useFinanceAction();
+  const { lastApproved, kind } = meta.template;
+  const notice = (text: string) => {
+    if (!meta.account) return <Notice className="mt-1">O texto fica guardado e vai para a análise quando a conta da Meta estiver ligada.</Notice>;
+    if (text === lastApproved) return <Notice className="mt-1">A Meta já aprovou este texto: vale do próximo envio em diante.</Notice>;
+    return (
+      <Notice tone="warning" className="mt-1">
+        A Meta precisa aprovar cada texto novo, o que leva de alguns minutos a 24 horas. Até lá, nada sai por aqui
+        {queued > 0 ? `: ${queued === 1 ? "o boleto que está na fila espera" : `os ${formatNumber(queued)} boletos da fila esperam`}` : ""}.
+      </Notice>
+    );
+  };
+  return (
+    <MessageEditor
+      title="Mensagem pela Meta"
+      description="O texto que o INTEROS manda sozinho para cada cliente, com o PDF do boleto. A mensagem do WhatsApp do aparelho é outra."
+      saved={message}
+      back={lastApproved ? { label: "Voltar ao texto aprovado", text: lastApproved } : { label: "Voltar ao texto padrão", text: DEFAULT_BOLETO_META_TEXT }}
+      fields={BOLETO_META_FIELDS}
+      normalize={normalizeBoletoMetaText}
+      problemOf={boletoMetaTextProblem}
+      notesOf={boletoMetaTextNotes}
+      notice={notice}
+      preview={(text) => <MetaMessage text={boletoMetaText(text, message.sample)} buttons={kind !== "codigo"} />}
+      saveLabel={meta.account ? "Salvar e mandar para a Meta" : "Salvar"}
+      pending={pending}
+      onSave={(text) =>
+        run(
+          () => callAction(() => saveBoletoMetaTextAction({ text })),
+          (r) => META_SAVED[r.state] ?? "Mensagem salva. Vai para a análise quando a conta da Meta estiver ligada.",
+          undefined,
+          (r) => (r.state === "pausada" ? "warning" : "success"),
+        )
+      }
+      onClose={onClose}
+    />
   );
 }
