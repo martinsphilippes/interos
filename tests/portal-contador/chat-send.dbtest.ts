@@ -11,7 +11,7 @@ import type { OfficeDrive } from "@/domain/partners/office-drive";
 import { putPart, startChatUpload } from "@/server/partners/drive";
 import { openChat, sendMessage, writeNote, type SendInput } from "@/server/partners/chat/send";
 import { fileOf, removeWorlds, restoreOutside } from "./client-app-world";
-import { JOANA, ana, background, bruno, channelNow, chatWorld, chatsOf, fakeMeta, hashOf, makeChat, makeTemplate, messagesOf, meta, metaSays, refusal, sentMessages, settings, status, stored, usageOf, type ChatWorld } from "./chat-world";
+import { JOANA, ana, background, bruno, channelNow, chatWorld, chatsOf, fakeMeta, hashOf, makeChat, makeTemplate, messagesOf, meta, metaSays, receive, refusal, sentMessages, settings, status, stored, usageOf, type ChatWorld } from "./chat-world";
 
 beforeEach(fakeMeta);
 afterEach(restoreOutside);
@@ -113,6 +113,52 @@ describe("quando não vai", () => {
     expect(again).toMatchObject({ state: "enviada", text: "Oi" });
     expect((await messagesOf(chat)).map((m) => m.id)).toEqual([again.id]);
     await expect(say(w, chat, { again: again.id })).rejects.toThrow("não pode ser mandada de novo");
+  });
+
+  it("a recusa do que ninguém esperava não põe o cliente em Para responder", async () => {
+    const w = await chatWorld();
+    const day = 24 * 60;
+    const chat = await makeChat(w, { waitingSince: undefined, unread: 0, lastInboundAt: ago(3 * day), lastReplyAt: ago(3 * day - 10), lastAt: ago(3 * day - 10), lastFrom: "escritorio", assigneeId: w.bruno.id });
+    const model = await makeTemplate(w, { header: undefined, body: "Olá, {{1}}. Podemos continuar?", fields: [{ key: "cliente", label: "Cliente" }] });
+    const sent = await say(w, chat, { templateId: model.id, values: ["Joana"] });
+    await status(w, sent.wamid!, "failed", { errors: [{ code: 131042, title: "x" }], biz_opaque_callback_data: sent.id });
+    expect((await messagesOf(chat))[0].state).toBe("falhou");
+    expect((await chatNow(chat)).waitingSince).toBeUndefined();
+  });
+
+  it("a que volta recusada e vai de novo conta uma resposta só", async () => {
+    const w = await chatWorld();
+    const chat = await makeChat(w);
+    const one = await say(w, chat, { text: "Oi" });
+    await status(w, one.wamid!, "failed", { errors: [{ code: 131026, title: "x" }], biz_opaque_callback_data: one.id });
+    expect((await chatNow(chat)).waitingSince).toBe(chat.waitingSince);
+    await say(w, chat, { again: one.id });
+    const { sent, waits = {} } = await usageOf(w);
+    expect([sent, Object.values(waits).reduce((a, b) => a + b, 0)]).toEqual([1, 1]);
+  });
+
+  it("a que demora a sair não devolve à fila quem foi respondido no meio", async () => {
+    const w = await chatWorld();
+    const chat = await makeChat(w, { assigneeId: w.bruno.id });
+    let answer: () => void = () => undefined;
+    const slow = new Promise<void>((resolve) => (answer = resolve));
+    const real = fetch;
+    let first = true;
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+      if (first && url.endsWith("/messages")) {
+        first = false;
+        await slow;
+      }
+      return real(url, init);
+    });
+    const one = sendMessage(w.id, { chatId: chat.id, requestId: "demorada", text: "Segue a guia" }, bruno(w), new Date(Date.now() - 60_000));
+    await vi.waitFor(() => expect(first).toBe(false));
+    await receive(w, { id: "meio", from: chat.phone, text: "Consegue me mandar?", at: new Date(Date.now() - 40_000) });
+    await say(w, chat, { text: "Já está indo" });
+    expect((await chatNow(chat)).waitingSince).toBeUndefined();
+    answer();
+    expect((await one).state).toBe("enviada");
+    expect((await chatNow(chat)).waitingSince).toBeUndefined();
   });
 
   it("sem resposta da Meta fica sem confirmação, e o aviso que chega depois resolve", async () => {

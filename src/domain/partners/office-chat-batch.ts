@@ -77,6 +77,8 @@ export interface ChatBatchItem extends BaseEntity {
   sentAt?: string;
   deliveredAt?: string;
   readAt?: string;
+  /** A conversa foi excluída quando era reservada: a equipe continua sem saber com quem foi. */
+  reserved?: true;
 }
 
 export const BATCH_STATUS_LABELS: Record<BatchStatus, string> = { agendado: "Agendado", enviando: "Enviando", parado: "Parado", pronto: "Concluído", cancelado: "Cancelado" };

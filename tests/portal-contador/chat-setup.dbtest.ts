@@ -4,17 +4,18 @@
  */
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("next/server", async (original) => ({ ...(await original<typeof import("next/server")>()), after: (run: () => Promise<unknown>) => void background.push(run()) }));
-import { create, getById, list, update } from "@/server/db";
+import { create, getById, list, remove, update } from "@/server/db";
 import { COLLECTIONS } from "@/domain/types";
 import { DEFAULT_HOURS, MAX_QUICK_REPLIES, closedTextOf, type ChatChannel, type ChatSettings, type ChatUsage } from "@/domain/partners/office-chat";
 import type { ChatTemplate } from "@/domain/partners/office-chat-templates";
-import { chatUsage, checkChannel, findNumbers, labelChannel, turnOff, turnOn } from "@/server/partners/chat/channels";
+import { chatUsage, checkChannel, dropChannel, findNumbers, labelChannel, turnOff, turnOn } from "@/server/partners/chat/channels";
+import { handleNotices, storeNotice } from "@/server/partners/chat/inbox";
 import { sendMessage } from "@/server/partners/chat/send";
 import { removeQuickReply, saveQuickReply, saveSettings } from "@/server/partners/chat/settings";
 import { createStandards, createTemplate, syncTemplates } from "@/server/partners/chat/templates";
 import { unseal } from "@/server/integrations/vault";
-import { TEAM, removeWorlds, restoreOutside, world, type World } from "./client-app-world";
-import { auditsOf, background, chatWorld, fakeMeta, linkNumber, makeChat, meta, metaSays, noticesOf, refusal, type ChatWorld } from "./chat-world";
+import { TEAM, minutes, removeWorlds, restoreOutside, world, type World } from "./client-app-world";
+import { OFFICE_PHONE, auditsOf, background, chatWorld, fakeMeta, linkNumber, makeChat, meta, metaSays, notify, noticesOf, refusal, type ChatWorld } from "./chat-world";
 
 beforeEach(fakeMeta);
 afterEach(restoreOutside);
@@ -185,6 +186,38 @@ describe("ligar", () => {
     expect(await turnOn(w.id, found[2].id, { history: false }, w.ana)).toEqual({ state: "ligado" });
   });
 
+  it("dois cliques no mesmo número ligam uma vez, e o que a Meta já mandou não é pedido de novo", async () => {
+    const w = await office();
+    account([onPhone()]);
+    const [found] = await find(w);
+    // O histórico pode começar a chegar antes de a Meta responder ao pedido dele: a recusa do segundo pedido não apaga isso.
+    metaSays("smb_app_data", (c) => {
+      if (c.body.sync_type !== "history") return { json: { success: true } };
+      return refusal(2593107);
+    });
+    const both = await Promise.all([turnOn(w.id, found.id, { history: true }, w.ana), turnOn(w.id, found.id, { history: true }, w.ana)]);
+    expect(both).toEqual([{ state: "ligado" }, { state: "ligado" }]);
+    expect(callsTo("smb_app_data").map((c) => c.body.sync_type)).toEqual(["smb_app_state_sync", "history"]);
+    expect(await auditsOf(w)).toHaveLength(1);
+    expect(await channelOf(found.id)).toMatchObject({ historySync: "falhou", since: expect.any(String) });
+  });
+
+  it("desde quando o número está aqui: quem caiu e voltou não recomeça", async () => {
+    const w = await office();
+    const number = onPhone();
+    const { id } = await link(w, number);
+    const { since } = await channelOf(id);
+    await update(COLLECTIONS.partnerChatChannels, id, { status: "caiu" } as never);
+    account([number]);
+    await turnOn(w.id, id, { history: false }, w.ana, minutes(60, new Date()));
+    expect((await channelOf(id)).since).toBe(since);
+    await turnOff(w.id, id, w.ana);
+    account([number]);
+    await find(w);
+    await turnOn(w.id, id, { history: false }, w.ana, minutes(90, new Date()));
+    expect((await channelOf(id)).since! > since!).toBe(true);
+  });
+
   it("a Administração vê os números e as quantidades do mês, sem contato nem texto", async () => {
     const w = await chatWorld();
     const other = await linkNumber(w, { status: "caiu" });
@@ -285,6 +318,43 @@ describe("como está", () => {
     metaSays(w.numberId, "sem resposta");
     await checkChannel(w.channel.id);
     expect((await channelOf(w.channel.id)).status).toBe("ativo");
+  });
+
+  it("a conta tem dois números, e um sai: o outro continua ligado", async () => {
+    const w = await chatWorld();
+    const other = await linkNumber(w, { wabaId: w.wabaId, phone: "558835112222" });
+    const removed = (more: object) => notify("999", [{ field: "account_update", value: { event: "PARTNER_REMOVED", waba_info: { waba_id: w.wabaId }, ...more } }]);
+    const both = async () => [(await channelOf(w.channel.id)).status, (await channelOf(other.id)).status];
+    await removed({ phone_number: OFFICE_PHONE, disconnection_info: { reason: "ACCOUNT_DISCONNECTED", initiated_by: "USER" } });
+    expect(await both()).toEqual(["caiu", "ativo"]);
+    // Sem dizer qual: pergunta à Meta como está cada um.
+    await update(COLLECTIONS.partnerChatChannels, w.channel.id, { status: "ativo" } as never);
+    metaSays(other.numberId, refusal(190));
+    await removed({});
+    expect(await both()).toEqual(["ativo", "caiu"]);
+    // A conta inteira acabou.
+    await update(COLLECTIONS.partnerChatChannels, other.id, { status: "ativo" } as never);
+    await notify("999", [{ field: "account_update", value: { event: "ACCOUNT_DELETED", waba_info: { waba_id: w.wabaId } } }]);
+    expect(await both()).toEqual(["caiu", "caiu"]);
+  });
+
+  it("aviso de queda que chega depois de ligar de novo não derruba o número", async () => {
+    const w = await chatWorld();
+    await update(COLLECTIONS.partnerChatChannels, w.channel.id, { statusAt: new Date().toISOString() } as never);
+    const late = { entry: [{ id: "999", time: Math.floor(Date.now() / 1000) - 3 * 3600, changes: [{ field: "account_update", value: { event: "PARTNER_REMOVED", waba_info: { waba_id: w.wabaId } } }] }] };
+    await handleNotices(await storeNotice(late));
+    expect((await channelOf(w.channel.id)).status).toBe("ativo");
+    expect(await noticesOf(w, "whatsapp_caiu")).toEqual([]);
+  });
+
+  it("se o aviso da queda não sai na primeira vez, sai na outra, e uma vez só", async () => {
+    const w = await chatWorld();
+    await dropChannel(w.channel.id, "Parou.");
+    const [first] = await noticesOf(w, "whatsapp_caiu");
+    await remove(COLLECTIONS.partnerNotices, first.id);
+    await dropChannel(w.channel.id, "Outro motivo.");
+    await dropChannel(w.channel.id, "Outro motivo.");
+    expect((await noticesOf(w, "whatsapp_caiu")).map((n) => n.body)).toEqual(["Parou."]);
   });
 
   it("a chave que não abre mais é acesso vencido: nada vai à Meta, e o motivo é o mesmo em todo lugar", async () => {

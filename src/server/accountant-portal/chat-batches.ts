@@ -129,7 +129,7 @@ async function itemViews(scope: PortalScope, items: readonly ChatBatchItem[]): P
     const chat = chats?.get(i.chatId);
     const { id, state, error, sentAt, deliveredAt, readAt } = i;
     // A conversa que ainda não começou (a mensagem está na fila) não é segredo; a marcada pelo responsável é.
-    const hidden = Boolean(chat && (chat.reserved || chat.personal));
+    const hidden = Boolean(chats && (i.reserved || chat?.reserved || chat?.personal));
     if (hidden) return { id, state, error, sentAt, deliveredAt, readAt, clientName: RESERVED, contactName: "", title: "" };
     const visible = chats ? Boolean(chat && canSeeChat(chat, false)) : true;
     return { id, state, error, sentAt, deliveredAt, readAt, clientName: i.clientName, contactName: i.contactName, phone: phoneText(i.phone) || undefined, title: i.title, chatId: visible ? i.chatId : undefined };

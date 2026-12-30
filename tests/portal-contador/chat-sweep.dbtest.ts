@@ -6,15 +6,17 @@ import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vites
 vi.mock("next/server", async (original) => ({ ...(await original<typeof import("next/server")>()), after: (run: () => Promise<unknown>) => void background.push(run()) }));
 import { NextRequest } from "next/server";
 import { GET } from "@/app/api/cron/conversas/route";
-import { create, getById, update } from "@/server/db";
+import { create, getById, remove, update } from "@/server/db";
 import { COLLECTIONS } from "@/domain/types";
 import type { Chat, ChatMessage, ChatSettings } from "@/domain/partners/office-chat";
 import type { ChatBatch } from "@/domain/partners/office-chat-batch";
+import { membershipId } from "@/domain/partners/types";
 import { createBatch, reviewBatch } from "@/server/partners/chat/batches";
+import { makePersonal } from "@/server/partners/chat/organize";
 import { messageRef, newMessage, stableId } from "@/server/partners/chat/store";
 import { runChatSweep, settleUnanswered, sweepChannels, warnWaiting } from "@/server/partners/chat/sweep";
 import { removeWorlds, restoreOutside } from "./client-app-world";
-import { background, bruno, channelNow, chatWorld, fakeMeta, linesOf, linkNumber, makeChat, makeTemplate, messagesOf, meta, metaSays, noticesOf, refusal, sentMessages, settings, stored, type ChatWorld } from "./chat-world";
+import { ana, background, bruno, channelNow, chatWorld, chatsOf, fakeMeta, linesOf, linkNumber, makeChat, makeTemplate, messagesOf, meta, metaSays, noticesOf, receive, refusal, sentMessages, settings, stored, type ChatWorld } from "./chat-world";
 
 beforeEach(fakeMeta);
 afterEach(restoreOutside);
@@ -48,9 +50,42 @@ describe("quem espera resposta", () => {
     await waiting(w, 400, { reserved: true, assigneeId: w.ana.id, profileName: "Rui" });
     await warnWaiting(NOON);
     expect((await warnings(w)).sort((a, b) => String(a[1]).localeCompare(String(b[1])))).toEqual([
-      [w.ana.id, "2 conversas esperam resposta", "A mais antiga é de Beto, há 2 h. Ninguém está cuidando destas conversas.", `${PAGE}?aba=livres`],
+      [w.ana.id, "2 conversas esperam resposta", "A mais antiga espera há 2 h. Ninguém está cuidando destas conversas.", `${PAGE}?aba=livres`],
       [w.ana.id, "Rui espera resposta há 6 h", undefined, expect.stringContaining("?conversa=")],
     ]);
+  });
+
+  it("a conversa reservada só avisa quem a vê, mesmo que quem cuidava tenha mudado de função", async () => {
+    const w = await chatWorld();
+    await waiting(w, 120, { reserved: true, profileName: "Marcos", assigneeId: w.ana.id });
+    const turn = (id: string, role: string) => update(COLLECTIONS.partnerMemberships, membershipId(w.id, id), { role } as never);
+    await turn(w.carla.id, "responsavel");
+    await turn(w.ana.id, "operador");
+    await warnWaiting(NOON);
+    expect((await warnings(w)).map(([who, title]) => [who, title])).toEqual([[w.carla.id, "Marcos espera resposta há 2 h"]]);
+  });
+
+  it("a reservada que se junta com a que a equipe cuidava passa a ser de quem a via", async () => {
+    const w = await chatWorld();
+    await settings(w, { hours: Array.from({ length: 7 }, () => ({ from: "00:00", to: "23:59" })) });
+    const quiet = { waitingSince: undefined, unread: undefined };
+    const team = await makeChat(w, { ...quiet, assigneeId: w.bruno.id });
+    await makeChat(w, { ...quiet, phone: undefined, userId: "BR.900", reserved: true, assigneeId: w.ana.id });
+    await receive(w, { id: "junta", from: team.phone, userId: "BR.900", at: new Date(Date.now() - 200 * 60_000), text: "É sobre a separação" });
+    expect((await chatsOf(w)).map((c) => [c.reserved, c.assigneeId])).toEqual([[true, w.ana.id]]);
+    await warnWaiting(new Date());
+    expect((await warnings(w)).map(([who]) => who)).toEqual([w.ana.id]);
+  });
+
+  it("o aviso de várias conversas não diz o nome de ninguém: ele fica se uma delas for apagada", async () => {
+    const w = await chatWorld();
+    const sister = await waiting(w, 180, { profileName: "Lúcia", assigneeId: w.bruno.id });
+    await waiting(w, 120, { profileName: "Outro", assigneeId: w.bruno.id });
+    await warnWaiting(NOON);
+    await makePersonal(w.id, sister.id, ana(w));
+    const left = await noticesOf(w, "conversa_esperando");
+    expect(left).toHaveLength(1);
+    expect(`${left[0].title} ${left[0].body}`).not.toContain("Lúcia");
   });
 
   it("só conta o horário de atendimento, no tempo que o escritório escolheu", async () => {
@@ -143,5 +178,7 @@ describe("a rodada inteira", () => {
     expect(sentMessages().length).toBeGreaterThan(0);
     expect(await getById(COLLECTIONS.partnerChatInbox, `${w.id}_ruim`)).toMatchObject({ tries: 1, error: expect.stringContaining("SyntaxError") });
     expect(await getById<ChatSettings>(COLLECTIONS.partnerChatSettings, w.id)).toBeNull();
+    // A caixa de avisos é de todos os escritórios.
+    await remove(COLLECTIONS.partnerChatInbox, `${w.id}_ruim`);
   });
 });

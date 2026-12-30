@@ -9,7 +9,7 @@ import { NextRequest } from "next/server";
 import { POST } from "@/app/api/webhooks/connectinter/route";
 import { create, getById, list } from "@/server/db";
 import { COLLECTIONS, type DomainEvent } from "@/domain/types";
-import { byTime, channelId, type Chat, type ChatChannel, type ChatMessage, type ChatSettings, type ChatUsage } from "@/domain/partners/office-chat";
+import { byTime, channelId, contactKeys, type Chat, type ChatChannel, type ChatMessage, type ChatSettings, type ChatUsage } from "@/domain/partners/office-chat";
 import { batchLines, type BatchKind, type BatchRow } from "@/domain/partners/office-chat-batch";
 import type { ChatTemplate } from "@/domain/partners/office-chat-templates";
 import type { DriveFile } from "@/domain/partners/office-drive";
@@ -103,7 +103,8 @@ let numbers = Number(String(Date.now()).slice(-7)) * 1000;
 export async function linkNumber(w: World, data: Partial<ChatChannel> = {}): Promise<ChatChannel> {
   const numberId = data.numberId ?? String(++numbers);
   const id = channelId(w.id, numberId);
-  await create<ChatChannel>(COLLECTIONS.partnerChatChannels, { officeId: w.id, wabaId: `8${numberId}`, phone: OFFICE_PHONE, name: "Alfa Contabilidade", status: "ativo", statusAt: NOW.toISOString(), onApp: true, tokenSealed: seal("chave-do-escritorio"), connectedAt: NOW.toISOString(), connectedByName: "Ana", ...data, numberId } as never, id);
+  // `since`: o histórico dos testes tem a hora de verdade, e é de antes de ligar.
+  await create<ChatChannel>(COLLECTIONS.partnerChatChannels, { officeId: w.id, wabaId: `8${numberId}`, phone: OFFICE_PHONE, name: "Alfa Contabilidade", status: "ativo", statusAt: NOW.toISOString(), onApp: true, tokenSealed: seal("chave-do-escritorio"), connectedAt: NOW.toISOString(), connectedByName: "Ana", since: new Date().toISOString(), ...data, numberId } as never, id);
   return (await getById<ChatChannel>(COLLECTIONS.partnerChatChannels, id))!;
 }
 export async function chatWorld(options: Parameters<typeof world>[0] = {}): Promise<ChatWorld> {
@@ -134,7 +135,7 @@ let made = 0;
 /** Conversa pronta, com o cliente tendo escrito há 10 minutos. */
 export async function makeChat(w: ChatWorld, data: Partial<Chat> = {}): Promise<Chat> {
   const phone = "phone" in data ? data.phone : `5588988${String(100_000 + ++made).slice(-6)}`;
-  const keys = [...(phone ? [`${w.channel.id}/p:${phone.slice(0, 4)}${phone.slice(-8)}`] : []), ...(data.userId ? [`${w.channel.id}/u:${data.userId}`] : [])];
+  const keys = contactKeys(w.channel.id, { phone, userId: data.userId });
   const at = new Date(Date.now() - 10 * 60_000).toISOString();
   const id = stableId(keys[0]);
   await create<Chat>(COLLECTIONS.partnerChats, { officeId: w.id, channelId: w.channel.id, keys, profileName: "Joana", status: "aberta", live: true, waitingSince: at, unread: 1, lastInboundAt: at, lastInboundWamid: wamid(`e${made}`), lastAt: at, lastText: "Oi", lastFrom: "cliente", ...data, phone } as never, id);

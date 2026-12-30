@@ -59,6 +59,8 @@ export interface ChatChannel extends BaseEntity {
   /** Quando foi ligado e por quem. Ausentes: achado na conta da Meta, e nunca ligado. */
   connectedAt?: string;
   connectedByName?: string;
+  /** Desde quando é atendido por aqui: o que é de antes é histórico do celular. Cair e voltar não recomeça. */
+  since?: string;
 }
 
 export interface ChannelHealth {
@@ -168,6 +170,8 @@ export interface ChatMessage extends BaseEntity {
   /** `wamid` da mensagem citada. */
   quote?: string;
   reactions?: Partial<Record<ChatSide, string>>;
+  /** Quando cada lado reagiu por último: a reação antiga que chega depois não vale. */
+  reactedAt?: Partial<Record<ChatSide, string>>;
   state?: ChatMessageState;
   error?: string;
   errorCode?: number;
@@ -181,6 +185,10 @@ export interface ChatMessage extends BaseEntity {
   deletedBy?: ChatSide;
   /** O que dizia antes de ser editada ou apagada: só para o responsável. */
   original?: string;
+  /** Responsáveis que abriram o que foi apagado: cada um fica registrado antes de ver o arquivo. */
+  shownTo?: string[];
+  /** Resposta: desde quando esperava quem ela respondeu. Se ela não for, a espera volta a valer. */
+  answers?: string;
   /** Saiu por um modelo aprovado: qual, e com que dados. */
   template?: { id: string; title: string; values: string[] };
   /** Envio em lote e a linha dele. */
@@ -294,8 +302,11 @@ export const phoneToWrite = (raw: string | undefined): string | undefined => {
   return all.find((d) => /^55[1-9]{2}9\d{8}$/.test(d)) ?? all[0];
 };
 
-/** Com ou sem o nono dígito, a mesma chave. */
-export const phoneKey = (digits: string): string => (BRAZIL.test(digits) ? `${digits.slice(0, 4)}${digits.slice(-8)}` : digits);
+/**
+ * Com ou sem o nono dígito, a mesma chave. Só o celular que já existiu sem ele (de 6 a 9 no começo) tem as duas formas:
+ * (11) 93456-7890 nunca foi (11) 3456-7890, que é o fixo de outra pessoa.
+ */
+export const phoneKey = (digits: string): string => (/^55[1-9]{2}9[6-9]\d{7}$/.test(digits) ? `${digits.slice(0, 4)}${digits.slice(5)}` : digits);
 
 /** Como se disca: o WhatsApp entrega o celular de muitos DDDs sem o nono dígito. */
 export const phoneText = (digits: string | undefined): string => (!digits ? "" : BRAZIL.test(digits) ? displayPhone(withNine(digits)) : `+${digits}`);
@@ -328,9 +339,12 @@ export function pickChat<T extends Pick<Chat, "id" | "personal" | "phone" | "cre
   return [...found].sort((a, b) => rank(a) - rank(b) || a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id))[0];
 }
 
-/** Conversa pessoal: fica só o bastante para reconhecer a pessoa e não guardar mais nada dela. */
-export function asPersonal({ id, organizationId, officeId, channelId, createdAt, updatedAt, createdBy, keys, phone, userId, username, name, savedName, profileName }: Chat): Chat {
-  return { id, organizationId, officeId, channelId, createdAt, updatedAt, createdBy, keys, phone, userId, username, name, savedName, profileName, personal: true };
+/**
+ * Conversa pessoal: fica só o bastante para reconhecer a pessoa e não guardar mais nada dela. Desmarcada, a que era
+ * reservada continua sendo.
+ */
+export function asPersonal({ id, organizationId, officeId, channelId, createdAt, updatedAt, createdBy, keys, phone, userId, username, name, savedName, profileName, reserved }: Chat): Chat {
+  return { id, organizationId, officeId, channelId, createdAt, updatedAt, createdBy, keys, phone, userId, username, name, savedName, profileName, reserved, personal: true };
 }
 
 /** Uma pessoa atendida por telefone e por nome de usuário vira uma conversa só. */
@@ -347,6 +361,8 @@ export function joinChats(keep: Chat, other: Chat): Chat {
     unlinked: both(keep.unlinked, other.unlinked),
     receives: both(keep.receives, other.receives),
     oldHidden: keep.oldHidden ?? other.oldHidden,
+    // Se uma delas é reservada, as duas passam a ser: quem cuidava da outra não a vê mais.
+    assigneeId: keep.reserved ? keep.assigneeId : other.reserved ? other.assigneeId : (keep.assigneeId ?? other.assigneeId),
     status: [keep.status, other.status].includes("aberta") ? "aberta" : (keep.status ?? other.status),
     waitingSince: [keep.waitingSince, other.waitingSince].filter((v): v is string => Boolean(v)).sort()[0],
     unread: unread || undefined,
@@ -474,12 +490,17 @@ export const PREVIEW_MAX = 120;
 
 const KIND_LABELS: Record<Exclude<ChatMessageKind, "texto" | "outro">, string> = { imagem: "Foto", audio: "Áudio", video: "Vídeo", documento: "Documento", figurinha: "Figurinha" };
 
-/** A mensagem numa linha, para a lista. */
-export function previewOf(m: { kind: ChatMessageKind; text: string; file?: Pick<ChatFile, "name">; deletedAt?: string }): string {
+type Shown = Pick<ChatMessage, "kind" | "text" | "deletedAt">;
+/** A mensagem numa linha, para a lista. Sem o nome do arquivo, que diz o que ele é a quem não abre a pasta dele. */
+export function previewOf(m: Shown): string {
   if (m.deletedAt) return "Mensagem apagada";
-  const label = m.kind === "texto" || m.kind === "outro" ? "" : m.kind === "documento" && m.file?.name ? m.file.name : KIND_LABELS[m.kind];
+  const label = m.kind === "texto" || m.kind === "outro" ? "" : KIND_LABELS[m.kind];
   return clip([label, m.text.replace(/\s+/g, " ").trim()].filter(Boolean).join(": "), PREVIEW_MAX) || "Mensagem";
 }
+/** A mensagem citada, que diz o nome do arquivo a quem o abre. */
+export const quoteText = (m: Shown, fileName?: string): string => (fileName && m.kind === "documento" && !m.deletedAt ? previewOf({ kind: "texto", text: [fileName, m.text].filter((t) => t.trim()).join(": ") }) : previewOf(m));
+/** É esta que a lista mostra: mudou, a linha muda com ela. */
+export const isLastLine = (chat: Pick<Chat, "lastAt" | "lastText">, m: Shown & Pick<ChatMessage, "at">): boolean => chat.lastAt === m.at && chat.lastText === previewOf(m);
 
 interface Arrival {
   at: string;
@@ -510,15 +531,19 @@ const lastLine = (chat: Partial<Chat>, m: Arrival, from: ChatSide): Partial<Chat
 /** pessoa: alguém respondeu, aqui ou no celular · lote: guia ou aviso, que não responde a pergunta de ninguém. */
 export type OutboundBy = "pessoa" | "lote";
 
-/** Depois de uma mensagem do escritório. `byId` só quando é possível saber quem foi: pelo celular, não é. */
+/**
+ * Depois de uma mensagem do escritório. `byId` só quando é possível saber quem foi: pelo celular, não é. A confirmação da
+ * Meta pode chegar depois de tudo: ela não reabre a conversa encerrada nem devolve à fila quem já foi respondido.
+ */
 export function afterOutbound(chat: Partial<Chat>, m: Arrival, by: OutboundBy, byId?: string): Partial<Chat> {
   const line = { live: true as const, ...lastLine(chat, m, "escritorio") };
   // O envio em lote não deixa cem conversas abertas esperando por ninguém: a resposta do cliente é que abre a dele.
   if (by === "lote") return { ...line, status: chat.status ?? "encerrada" };
-  const crossed = chat.lastInboundAt && chat.lastInboundAt > m.at ? chat.lastInboundAt : undefined;
+  const asked = (at: string | undefined) => (at && at > m.at ? at : undefined);
+  const crossed = chat.waitingSince && (asked(chat.waitingSince) ?? asked(chat.lastInboundAt));
   return {
     ...line,
-    status: chat.status === "encerrada" && !byId ? "encerrada" : "aberta",
+    status: chat.status ?? "aberta",
     lastReplyAt: later(chat.lastReplyAt, m.at),
     waitingSince: crossed,
     unread: crossed ? chat.unread : 0,
@@ -526,18 +551,19 @@ export function afterOutbound(chat: Partial<Chat>, m: Arrival, by: OutboundBy, b
   };
 }
 
-/** O WhatsApp aceitou e depois devolveu a resposta: quem perguntou continua esperando. */
-export function afterFailure(chat: Partial<Chat>, m: Pick<ChatMessage, "at">): Partial<Chat> {
-  if (chat.lastReplyAt !== m.at || !chat.lastInboundAt) return {};
-  return { status: "aberta", waitingSince: chat.waitingSince ?? chat.lastInboundAt };
+/** O WhatsApp aceitou e depois devolveu a resposta: quem perguntou continua esperando, desde quando esperava. */
+export function afterFailure(chat: Partial<Chat>, m: Pick<ChatMessage, "at" | "answers">): Partial<Chat> {
+  if (chat.lastReplyAt !== m.at || !m.answers) return {};
+  return { status: "aberta", waitingSince: chat.waitingSince && chat.waitingSince < m.answers ? chat.waitingSince : m.answers };
 }
 
 /** Uma noite: o que ficou sem resposta até ontem ainda é para responder; antes disso, é só história. */
 const RECENT_MS = 86_400_000;
 
 /**
- * Depois de um pedaço do histórico do celular (que vem do mais novo para o mais antigo). Não abre a janela de 24 horas nem
- * conta como novidade: só diz como a conversa terminou.
+ * Depois de um pedaço do histórico do celular, que pode vir fora de ordem. Não abre a janela de 24 horas nem conta como
+ * novidade: só diz como a conversa terminou. Na que já era atendida por aqui, é o que chegou enquanto o número estava fora:
+ * quem ficou sem resposta espera desde então, por mais tempo que faça.
  */
 export function afterHistory(chat: Partial<Chat>, messages: readonly (Arrival & { from: ChatSide })[], now: Date): Partial<Chat> {
   const sorted = [...messages].sort((a, b) => a.at.localeCompare(b.at));
@@ -545,10 +571,15 @@ export function afterHistory(chat: Partial<Chat>, messages: readonly (Arrival & 
   if (!last) return {};
   const reply = sorted.findLast((m) => m.from === "escritorio");
   const line = { ...lastLine(chat, last, last.from), ...(reply ? { lastReplyAt: later(chat.lastReplyAt, reply.at) } : {}) };
-  if (chat.live) return line;
-  const ended = !("lastAt" in line) || last.from === "escritorio" || now.getTime() - Date.parse(last.at) > RECENT_MS;
-  if (ended) return { ...line, status: chat.status ?? "encerrada" };
-  return { ...line, status: "aberta", waitingSince: sorted.find((m) => m.from === "cliente" && (!reply || m.at > reply.at))?.at ?? last.at };
+  const status = chat.status ?? "encerrada";
+  // Já se sabe o que veio depois deste pedaço.
+  if (!("lastAt" in line)) return { ...line, status };
+  if (last.from === "escritorio") return { ...line, status: chat.live ? status : "encerrada", waitingSince: undefined, unread: undefined };
+  if (!chat.live && now.getTime() - Date.parse(last.at) > RECENT_MS) return { ...line, status };
+  const replied = line.lastReplyAt ?? chat.lastReplyAt ?? "";
+  const asked = sorted.find((m) => m.from === "cliente" && m.at > replied)?.at ?? last.at;
+  const waiting = chat.waitingSince && chat.waitingSince > (reply?.at ?? "") ? chat.waitingSince : asked;
+  return { ...line, status: "aberta", waitingSince: waiting < asked ? waiting : asked };
 }
 
 const STATE_RANK: Record<ChatMessageState, number> = { enviando: 0, incerta: 1, enviada: 2, falhou: 3, entregue: 4, lida: 5 };

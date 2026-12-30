@@ -5,7 +5,7 @@ import "server-only";
  */
 import { randomInt } from "node:crypto";
 import { COLLECTIONS } from "@/domain/types";
-import { CHANNEL_LABEL_MAX, CHAT_NUMBERS_DEFAULT, channelId, channelLabel, type ChatChannel, type ChatUsage, type SyncState } from "@/domain/partners/office-chat";
+import { CHANNEL_LABEL_MAX, CHAT_NUMBERS_DEFAULT, channelId, channelLabel, phoneKey, type ChatChannel, type ChatUsage, type SyncState } from "@/domain/partners/office-chat";
 import type { ChatEvent } from "@/domain/partners/office-chat-webhook";
 import type { PartnerOffice } from "@/domain/partners/types";
 import { dateKey } from "@/lib/format";
@@ -186,8 +186,10 @@ export async function turnOn(officeId: string, id: string, options: TurnOnOption
   const asks = (was: SyncState | undefined) => number.onApp && (!was || was === "falhou");
   const contacts = asks(channel.contactSync);
   const history = options.history && asks(channel.historySync);
-  await docdb.runTransaction(async (tx) => {
+  const first = await docdb.runTransaction(async (tx) => {
     const current = await holdSlot(tx, office, channel);
+    // Outro clique ligou enquanto a Meta respondia a este: o que veio dela já está pedido.
+    if (current.status === "ativo") return false;
     writeChannel(
       tx,
       {
@@ -202,16 +204,28 @@ export async function turnOn(officeId: string, id: string, options: TurnOnOption
         ...(history ? { historySync: "pedida" as const, historyProgress: undefined } : {}),
         connectedAt: at,
         connectedByName: actor.name,
+        // Caiu e voltou: o que chegou ao celular enquanto isso ainda é para responder, e não histórico.
+        since: current.status === "caiu" ? (current.since ?? current.connectedAt ?? at) : at,
       },
       at,
     );
+    return true;
   });
-  // Os avisos começam a chegar logo depois do pedido: aqui só se grava o que não deu certo.
-  if (contacts && !(await requestSync(token, channel.numberId, "smb_app_state_sync"))) await channelRef(id).update({ contactSync: "falhou" });
-  if (history && !(await requestSync(token, channel.numberId, "history"))) await channelRef(id).update({ historySync: "falhou" });
+  if (!first) return { state: "ligado" };
+  if (contacts) await askSync(id, token, channel.numberId, "contactSync");
+  if (history) await askSync(id, token, channel.numberId, "historySync");
   await checkChannel(id, now);
   await auditChat(officeId, actor, "Escritório ligou um número no ConnectInter", { action: "ligar", onApp: number.onApp });
   return { state: "ligado" };
+}
+
+/** Pede à Meta o que está no celular. Os avisos começam a chegar logo em seguida: só se grava o que não deu certo, e se nada veio. */
+async function askSync(id: string, token: string, numberId: string, field: "contactSync" | "historySync"): Promise<void> {
+  if (await requestSync(token, numberId, field === "contactSync" ? "smb_app_state_sync" : "history")) return;
+  await docdb.runTransaction(async (tx) => {
+    const channel = await lockChannel(tx, id);
+    if (channel?.[field] === "pedida") writeChannel(tx, { ...channel, [field]: "falhou" }, new Date().toISOString());
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -277,16 +291,22 @@ export async function checkChannel(id: string, now: Date = new Date()): Promise<
   });
 }
 
-/** O número parou: a equipe fica sabendo na hora, no sino e no e-mail do escritório. */
-export async function dropChannel(id: string, reason: string, now: Date = new Date()): Promise<void> {
+/**
+ * O número parou: a equipe fica sabendo na hora, no sino e no e-mail do escritório. Repetir não avisa duas vezes, e avisa se
+ * da outra vez não deu tempo.
+ */
+export async function dropChannel(id: string, why: string, now: Date = new Date()): Promise<void> {
   const at = now.toISOString();
   const channel = await docdb.runTransaction(async (tx) => {
     const current = await lockChannel(tx, id);
-    if (current?.status !== "ativo") return null;
-    writeChannel(tx, { ...current, status: "caiu", statusAt: at, statusReason: reason }, at);
-    return current;
+    if (!current || current.status === "desligado") return null;
+    if (current.status === "caiu") return current;
+    const dropped: ChatChannel = { ...current, status: "caiu", statusAt: at, statusReason: why };
+    writeChannel(tx, dropped, at);
+    return dropped;
   });
   if (!channel) return;
+  const reason = channel.statusReason ?? why;
   const title = `O WhatsApp ${channelLabel(channel)} parou`;
   await noticeOffice({
     officeId: channel.officeId,
@@ -295,18 +315,24 @@ export async function dropChannel(id: string, reason: string, now: Date = new Da
     body: reason,
     href: SETTINGS,
     entity: { type: "partner_chat_channel", id },
-    eventKey: `chat_caiu_${id}_${now.getTime()}`,
+    eventKey: `chat_caiu_${id}_${channel.statusAt}`,
     email: { subject: `${title} no ConnectInter`, text: `${reason}\n\nEnquanto isso, as mensagens não chegam nem saem pelo portal. No celular, o WhatsApp continua funcionando. Para voltar, o responsável liga o número de novo em Ajustes.` },
   });
 }
 
-/** Aviso da Meta sobre a conta inteira. */
+/**
+ * Aviso da Meta sobre a conta. A conta pode ter mais de um número, e o aviso nem sempre diz de qual está falando; ele também
+ * pode chegar atrasado, com o número já ligado de novo. Na dúvida, pergunta à Meta como está cada um.
+ */
 export async function accountChanged(e: Extract<ChatEvent, { type: "conta" }>, now: Date = new Date()): Promise<void> {
   // Outro aplicativo que o escritório usa na mesma conta: não é com a gente.
   if (e.appId && e.appId !== chatApp()?.appId) return;
   const channels = await list<ChatChannel>(COLLECTIONS.partnerChatChannels, { where: [["wabaId", "==", e.wabaId], ["status", "!=", "desligado"]] });
-  for (const c of channels) {
-    if (e.state === "caiu") await dropChannel(c.id, e.reason ?? "A Meta desligou o número.", now);
-    else await checkChannel(c.id, now);
+  const { phone } = e;
+  const own = phone ? channels.filter((c) => phoneKey(c.phone) === phoneKey(phone)) : [];
+  const about = own.length ? own : channels;
+  for (const c of about) {
+    const sure = e.state === "caiu" && (e.whole || about.length === 1) && e.at >= c.statusAt;
+    await (sure ? dropChannel(c.id, e.reason ?? "A Meta desligou o número.", now) : checkChannel(c.id, now));
   }
 }

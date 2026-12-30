@@ -75,8 +75,8 @@ export async function metaCall<T>(url: string, token: string, init: { method?: "
   }
 }
 
-/** A rede caiu, o prazo acabou ou a Meta respondeu sem dizer o que houve. */
-export const noAnswer = (reply: MetaReply<unknown>) => !reply.error && (!reply.status || reply.status >= 500);
+/** A rede caiu, o prazo acabou ou a Meta respondeu sem dizer o que houve: aceitou, e a resposta veio cortada, também é isso. */
+export const noAnswer = (reply: MetaReply<unknown>) => !reply.error && (!reply.status || reply.status >= 500 || reply.status < 300);
 
 function errorOf(reply: MetaReply<unknown>, action: string, account?: WhatsappAccount): string {
   // Log com o texto original da Meta (sem o destinatário nem o conteúdo); o usuário vê a explicação em português.
@@ -191,8 +191,11 @@ export type MediaDownload =
   /** `permanent`: tentar de novo não muda nada (arquivo grande demais). */
   | { ok: false; error: string; permanent?: boolean };
 
-/** Baixa um arquivo recebido: o id vira um endereço temporário (5 min), que também exige o token. */
-export async function downloadWhatsappMedia(mediaId: string, maxBytes: number, tooBig: string, account: WhatsappAccount = whatsappEnv()): Promise<MediaDownload> {
+/**
+ * Baixa um arquivo recebido: o id vira um endereço temporário (5 min), que também exige o token. `room`: confere se ele cabe
+ * antes de baixar, e lança se não couber.
+ */
+export async function downloadWhatsappMedia(mediaId: string, maxBytes: number, tooBig: string, account: WhatsappAccount = whatsappEnv(), room?: (size: number) => Promise<void>): Promise<MediaDownload> {
   const { token } = account;
   if (!token) return noKey(account);
   const info = await metaCall<{ url?: string; mime_type?: string; file_size?: number }>(`${GRAPH}/${encodeURIComponent(mediaId)}`, token);
@@ -200,6 +203,7 @@ export async function downloadWhatsappMedia(mediaId: string, maxBytes: number, t
   if (Number(info.data.file_size) > maxBytes) return { ok: false, error: tooBig, permanent: true };
   // O token vai junto: só para endereço https (a Meta usa lookaside.fbsbx.com).
   if (!info.data.url.startsWith("https://")) return { ok: false, error: "A Meta informou um endereço de arquivo inválido", permanent: true };
+  await room?.(Number(info.data.file_size) || 0);
   try {
     const res = await fetch(info.data.url, { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(MEDIA_TIMEOUT_MS) });
     if (!res.ok) return { ok: false, error: `A Meta respondeu HTTP ${res.status} ao baixar o arquivo` };

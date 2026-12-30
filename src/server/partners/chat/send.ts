@@ -20,7 +20,7 @@ import { lockChatUpload, readChatUpload, writeFile, type DriveAccess } from "../
 import { contentOf } from "../drive-content";
 import { readyChannel } from "./channels";
 import { applyState, newsOf, recipientOf, senderOf } from "./states";
-import { CHAT_NOT_FOUND, chatSettings, entityOf, holdChat, holdContact, lockMessage, messageRef, newMessage, stableId, touch, writeMessage, type ChatWho } from "./store";
+import { CHAT_NOT_FOUND, chatSettings, entityOf, holdChat, holdContact, lockMessage, messageRef, newMessage, stableId, touch, writeChat, writeMessage, type ChatWho } from "./store";
 
 export const CLOSED_WINDOW = "Passaram 24 horas desde a última mensagem do cliente. Mande um modelo ou escreva pelo celular.";
 
@@ -107,6 +107,8 @@ export async function sendMessage(officeId: string, input: SendInput, who: ChatW
     );
     // A que não foi sai; a sem confirmação fica, porque pode ter chegado.
     if (old?.state === "falhou") tx.delete(messageRef(old.id));
+    // Reabre agora, e não quando a Meta confirmar: até lá, alguém pode ter encerrado de novo.
+    if (current.status !== "aberta") writeChat(tx, { ...current, status: "aberta" }, at);
     writeMessage(tx, created, at);
     touch(tx, current.channelId);
     return { message: created, mine: true };
@@ -146,7 +148,7 @@ export const deliver = (channel: ChatChannel, chat: Pick<Chat, "phone" | "userId
 // ---------------------------------------------------------------------------
 
 async function outgoing(officeId: string, chat: Chat, channel: ChatChannel, input: SendInput, who: ChatWho & { access: DriveAccess }): Promise<Outgoing> {
-  if (input.again) return resend(officeId, chat, channel, input.again);
+  if (input.again) return resend(officeId, chat, channel, input.again, who.access);
   const quote = input.quoteId ? await quoted(chat, input.quoteId) : undefined;
   const attached = input.uploadId ? await readChatUpload(officeId, input.uploadId, who.actor) : input.driveFileId ? await fromDrive(officeId, input.driveFileId, who.access) : null;
   const text = input.text?.trim() ?? "";
@@ -195,12 +197,13 @@ async function usable(channel: ChatChannel, id: string, typed: readonly string[]
 }
 
 /** A mensagem que não foi, como estava. A do envio em lote é mandada de novo por ele. */
-async function resend(officeId: string, chat: Chat, channel: ChatChannel, id: string): Promise<Outgoing> {
+async function resend(officeId: string, chat: Chat, channel: ChatChannel, id: string, access: DriveAccess): Promise<Outgoing> {
   const old = await getById<ChatMessage>(COLLECTIONS.partnerChatMessages, id);
   if (old?.chatId !== chat.id || old.from !== "escritorio" || (old.state !== "falhou" && old.state !== "incerta") || old.byPhone) throw new BusinessError("Esta mensagem não pode ser mandada de novo.");
   if (old.batchId) throw new BusinessError("Esta mensagem é de um envio em lote. Mande de novo em Envios.");
-  const file = old.file?.id ? await getById<DriveFile>(COLLECTIONS.partnerFiles, old.file.id) : null;
+  const [file, drive] = await Promise.all([old.file?.id ? getById<DriveFile>(COLLECTIONS.partnerFiles, old.file.id) : null, getById<OfficeDrive>(COLLECTIONS.partnerDrives, officeId)]);
   if (old.file && (file?.officeId !== officeId || (file.status !== "ativo" && file.status !== "conversa"))) throw new BusinessError("O arquivo desta mensagem foi excluído do DriveInter.");
+  if (file?.status === "ativo" && hiddenFolders(drive?.folders ?? [], access.restricted).includes(file.folder)) throw new BusinessError("O arquivo desta mensagem está numa pasta reservada. Fale com o responsável.");
   const template = old.template && (await usable(channel, old.template.id, old.template.values, Boolean(file)));
   return { kind: old.kind, text: old.text, quote: old.quote, template, replaces: old, ...(file ? { file: { ...file, mimeType: old.file?.mime ?? file.mimeType }, bytes: await bytesOf(file) } : {}) };
 }

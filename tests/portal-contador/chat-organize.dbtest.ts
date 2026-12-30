@@ -7,10 +7,12 @@ vi.mock("next/server", async (original) => ({ ...(await original<typeof import("
 import { getById, list, update } from "@/server/db";
 import { docdb } from "@/server/docdb";
 import { COLLECTIONS } from "@/domain/types";
-import type { Chat, ChatMessage } from "@/domain/partners/office-chat";
+import { canSeeChat, type Chat, type ChatMessage } from "@/domain/partners/office-chat";
 import type { DriveFile, OfficeDrive } from "@/domain/partners/office-drive";
 import type { OfficeTask } from "@/domain/partners/office-tasks";
 import { changeChat, deleteChat, keepFile, makePersonal, markRead, revealOriginal, taskFromChat, undoPersonal, type ChatChange } from "@/server/partners/chat/organize";
+import { applyState } from "@/server/partners/chat/states";
+import { messageRef, newMessage, stableId } from "@/server/partners/chat/store";
 import { fileOf, removeWorlds, restoreOutside } from "./client-app-world";
 import { JOANA, ana, auditsOf, background, bruno, channelNow, chatWith, chatWorld, chatsOf, echoed, fakeMeta, makeChat, messagesOf, meta, noticesOf, receive, settings, wamid, type ChatWorld } from "./chat-world";
 
@@ -233,6 +235,7 @@ describe("só o responsável", () => {
     expect(m).toMatchObject({ text: "", deletedAt: expect.any(String), original: "valor errado" });
     expect(await revealOriginal(w.id, m.id, ana(w))).toBe("valor errado");
     expect(await lines(chat)).toEqual(["Ana abriu uma mensagem apagada"]);
+    expect((await messagesOf(chat))[0].shownTo).toEqual([w.ana.id]);
     const other = await chatWorld();
     await expect(revealOriginal(other.id, m.id, ana(other))).rejects.toThrow("Mensagem não encontrada");
   });
@@ -257,6 +260,30 @@ describe("só o responsável", () => {
     await undoPersonal(w.id, chat.id, ana(w));
     await receive(w, { id: "f5", text: "agora é trabalho" });
     expect((await messagesOf(chat)).map((x) => x.text)).toEqual(["agora é trabalho"]);
+  });
+
+  it("tirar a marca de particular não abre à equipe a conversa que era reservada", async () => {
+    const w = await chatWorld();
+    await receive(w, { id: "h1", text: "Oi" });
+    const chat = await chatWith(w, JOANA);
+    await changeChat(w.id, chat.id, { kind: "reservar", on: true }, ana(w));
+    await makePersonal(w.id, chat.id, ana(w));
+    await undoPersonal(w.id, chat.id, ana(w));
+    await receive(w, { id: "h2", text: "Sobre a minha separação" });
+    const back = await now(chat);
+    expect([back.reserved, canSeeChat(back, false), canSeeChat(back, true)]).toEqual([true, false, true]);
+  });
+
+  it("com uma mensagem saindo, não se apaga nada: ela voltaria depois", async () => {
+    const w = await chatWorld();
+    const chat = await makeChat(w);
+    const { id, ...data } = newMessage(chat, stableId(chat.id, "saindo"), { at: new Date().toISOString(), from: "escritorio", kind: "texto", text: "Oi", state: "enviando", byId: w.bruno.id, byName: "Bruno" }, new Date().toISOString());
+    await messageRef(id).set(data);
+    await expect(makePersonal(w.id, chat.id, ana(w))).rejects.toThrow("Uma mensagem está saindo para este contato agora");
+    await expect(deleteChat(w.id, chat.id, ana(w))).rejects.toThrow("Uma mensagem está saindo para este contato agora");
+    expect(await messagesOf(chat)).toHaveLength(1);
+    await applyState(id, { state: "enviada", at: new Date().toISOString() });
+    expect(await deleteChat(w.id, chat.id, ana(w))).toEqual({ messages: 1 });
   });
 
   it("excluir apaga tudo, menos o que foi guardado no DriveInter; quem escrever de novo começa do zero", async () => {

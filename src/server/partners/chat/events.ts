@@ -15,10 +15,13 @@ import {
   clientsOf,
   closedTextOf,
   contactKeys,
+  isLastLine,
   menuChoice,
   menuOptions,
   ownerOf,
+  phoneKey,
   phoneText,
+  phoneToWrite,
   previewOf,
   withContact,
   type AutoReply,
@@ -144,7 +147,11 @@ async function receive(to: Arrivals, contact: ContactRef, m: ReadMessage): Promi
     const held = await holdContact(tx, channel, contact, at);
     const { chat } = held;
     if (skipPersonal(to, held)) return null;
-    if ((await tx.get(messageRef(id))).exists) return null;
+    const known = await tx.get(messageRef(id));
+    if (known.exists) {
+      complete(tx, held, entityOf<ChatMessage>(known), m, at);
+      return null;
+    }
     const auto = fresh ? autoReplyFor(chat, settings, now) : null;
     const department = menuChoice(m.choice) ?? undefined;
     // Escolheu no menu depois que alguém já tinha respondido: fica com quem está atendendo.
@@ -165,6 +172,20 @@ async function receive(to: Arrivals, contact: ContactRef, m: ReadMessage): Promi
   });
   if (m.file) follow.files.push(id);
   if (reply) follow.replies.push(reply);
+}
+
+/**
+ * A mensagem já estava aqui. Aviso repetido não muda nada; mas ela pode ter vindo primeiro como indisponível, e agora com o
+ * conteúdo, ou pelo histórico, que não abre a janela de 24 horas.
+ */
+function complete(tx: Transaction, held: HeldContact, before: ChatMessage, m: ReadMessage, at: string) {
+  const { chat } = held;
+  const next = before.kind === "outro" && m.kind !== "outro" && !before.deletedAt ? { ...before, kind: m.kind, text: m.text, file: incoming(m.file, at) } : null;
+  const opens = m.at > (chat.lastInboundAt ?? "");
+  if (!next && !opens) return;
+  held.save({ ...(opens ? { lastInboundAt: m.at, lastInboundWamid: m.wamid } : {}), ...(next && isLastLine(chat, before) ? { lastText: previewOf(next) } : {}) });
+  if (next) writeMessage(tx, next, at);
+  touch(tx, chat.channelId);
 }
 
 function autoReply(chat: Chat, cause: string, auto: AutoReply, settings: ChatSettings | null, at: string): AutoReplyOut {
@@ -210,8 +231,7 @@ async function mark(to: Arrivals, e: Of<"reacao" | "editada" | "apagada">): Prom
   await withMessage(found.id, async (tx, chat, m) => {
     const next = marked(m, e);
     if (!next) return;
-    // A lista mostra a última linha: se foi ela que mudou, muda junto.
-    if (chat.lastAt === m.at && chat.lastText === previewOf(m)) writeChat(tx, { ...chat, lastText: previewOf(next) }, now);
+    if (isLastLine(chat, m)) writeChat(tx, { ...chat, lastText: previewOf(next) }, now);
     writeMessage(tx, next, now);
     touch(tx, chat.channelId);
   });
@@ -220,15 +240,22 @@ async function mark(to: Arrivals, e: Of<"reacao" | "editada" | "apagada">): Prom
 
 /** null = nada muda: já estava assim, ou quem mandou o aviso não escreveu a mensagem. */
 function marked(m: ChatMessage, e: Of<"reacao" | "editada" | "apagada">): ChatMessage | null {
-  if (e.type === "reacao") return m.reactions?.[e.from] === (e.emoji ?? undefined) ? null : { ...m, reactions: { ...m.reactions, [e.from]: e.emoji ?? undefined } };
+  if (e.type === "reacao") {
+    const [emoji, last] = [e.emoji ?? undefined, m.reactedAt?.[e.from] ?? ""];
+    if (e.at < last || (e.at === last && m.reactions?.[e.from] === emoji)) return null;
+    return { ...m, reactions: { ...m.reactions, [e.from]: emoji }, reactedAt: { ...m.reactedAt, [e.from]: e.at } };
+  }
   if (m.from !== e.from || m.deletedAt) return null;
   if (e.type === "apagada") return { ...m, text: "", original: m.original ?? m.text, deletedAt: e.at, deletedBy: e.from };
   return m.text === e.text || (m.editedAt && m.editedAt > e.at) ? null : { ...m, text: e.text, original: m.original ?? m.text, editedAt: e.at };
 }
 
+/** Id de mensagem daqui. Outro sistema que mande pelo mesmo número põe ali o que quiser. */
+const OWN_REF = /^[\w-]{1,100}$/;
+
 async function news(to: Arrivals, e: Of<"situacao">): Promise<boolean> {
   // O código que mandamos junto acha a mensagem até quando a resposta da Meta se perdeu.
-  const own = e.ref ? await getById<ChatMessage>(COLLECTIONS.partnerChatMessages, e.ref) : null;
+  const own = e.ref && OWN_REF.test(e.ref) ? await getById<ChatMessage>(COLLECTIONS.partnerChatMessages, e.ref) : null;
   const m = own?.channelId === to.channel.id ? own : await byWamid(to.channel.id, e.wamid);
   if (!m) return Boolean(e.ref);
   const after = await applyState(m.id, { state: e.state, at: e.at, wamid: e.wamid, billing: e.billing, ...(e.state === "falhou" ? { code: e.code, error: refusalText(e.code, e.detail) } : {}) });
@@ -240,14 +267,27 @@ async function news(to: Arrivals, e: Of<"situacao">): Promise<boolean> {
 // Sobre a pessoa
 // ---------------------------------------------------------------------------
 
+/**
+ * A pessoa trocou de número: a conversa vai junto, com os clientes que o telefone antigo dizia. O cadastro continua com ele:
+ * se era para lá que os documentos iam, passam a ir para o novo, a não ser que alguém já tenha escolhido outro contato.
+ */
 async function trade(to: Arrivals, e: Of<"troca">): Promise<void> {
+  const { channel } = to;
   const at = to.now.toISOString();
+  const { book, clients } = await officeBook(channel.officeId);
   await docdb.runTransaction(async (tx) => {
-    const held = await holdContact(tx, to.channel, e.to, at, e.contact);
+    const held = await holdContact(tx, channel, e.to, at, e.contact);
     if (!held.before || !held.learned || skipPersonal(to, held)) return;
-    const chat = held.save();
+    const phone = e.contact.phone ?? held.before.phone;
+    const linked = clientsOf({ ...held.chat, phone }, book);
+    const main = phone ? linked.filter((id) => phoneKey(phoneToWrite(clients.get(id)?.phone) ?? "") === phoneKey(phone)) : [];
+    const chosen = main.length ? await tx.getUnlocked(orgQuery(COLLECTIONS.partnerChats, [["channelId", "==", channel.id], ["receives", "array-contains-any", main]]).select("receives")) : null;
+    const taken = new Set((chosen?.docs ?? []).flatMap((d) => d.get("receives") as string[]));
+    const receives = [...(held.chat.receives ?? []), ...main.filter((id) => !taken.has(id))];
+    const chat = held.save({ linked: linked.length ? linked : undefined, receives: receives.length ? receives : undefined });
     if (!chat.status) return;
-    if (e.to.phone) logInChat(tx, chat, `Trocou de número: agora é ${phoneText(e.to.phone)}`, null, at);
+    const text = chat.phone ? `Trocou de número: agora é ${phoneText(chat.phone)}.` : "Trocou de número, e o WhatsApp não informou o novo.";
+    logInChat(tx, chat, main.length ? `${text} O cadastro do cliente ainda tem o antigo.` : text, null, at);
     touch(tx, chat.channelId);
   });
 }
@@ -308,17 +348,33 @@ const setSync = (channelId: string, patch: Pick<ChatChannel, "contactSync" | "hi
 async function storeThreads(to: Arrivals, e: Of<"historico">): Promise<void> {
   const book = await officeBook(to.channel.officeId);
   const queue = [...e.threads];
+  let failure: unknown;
   const work = async () => {
-    for (let thread = queue.shift(); thread; thread = queue.shift()) await storeHistory(to, thread.contact, thread.messages, book);
+    for (let thread = queue.shift(); thread; thread = queue.shift()) {
+      try {
+        await storeHistory(to, thread.contact, thread.messages, book);
+      } catch (error) {
+        failure ??= error;
+      }
+    }
   };
   await Promise.all(Array.from({ length: THREADS_AT_ONCE }, work));
   await setSync(to.channel.id, { historyProgress: e.progress ?? 0 });
+  // As outras conversas entraram; o aviso volta por causa da que falhou.
+  if (failure) throw failure;
 }
 
-/** Mensagens de antes de ligar o número. De quem não é cliente, ficam só para o responsável, e sem os arquivos. */
+const plusMs = (date: Date, ms: number) => new Date(date.getTime() + ms);
+
+/**
+ * Mensagens trazidas do celular. As de antes de ligar o número, de quem não é cliente, ficam só para o responsável, e sem os
+ * arquivos. As de depois são as que chegaram enquanto ele estava fora: valem como as outras.
+ */
 async function storeHistory(to: Arrivals, contact: ContactRef, messages: readonly ReadMessage[], book: OfficeBook): Promise<void> {
-  for (let i = 0; i < messages.length; i += MESSAGES_AT_ONCE) {
-    const files = await docdb.runTransaction((tx) => storePast(tx, to, contact, messages.slice(i, i + MESSAGES_AT_ONCE), book));
+  // A Meta costuma mandar da mais nova para a mais antiga. No mesmo segundo, vale a ordem de chegada (`byTime`).
+  const sorted = messages.length && messages[0].at > messages[messages.length - 1].at ? [...messages].reverse() : messages;
+  for (let i = 0; i < sorted.length; i += MESSAGES_AT_ONCE) {
+    const files = await docdb.runTransaction((tx) => storePast(tx, { ...to, now: plusMs(to.now, i) }, contact, sorted.slice(i, i + MESSAGES_AT_ONCE), book));
     to.follow.files.push(...files);
   }
 }
@@ -330,29 +386,39 @@ async function storePast(tx: Transaction, to: Arrivals, contact: ContactRef, blo
   const { chat } = held;
   if (skipPersonal(to, held)) return [];
   const mine = clientsOf(chat, book);
-  const oldHidden = chat.oldHidden ?? (mine.length ? undefined : true);
+  const since = channel.since ?? channel.connectedAt ?? at;
+  const isOld = (m: ReadMessage) => m.at < since;
+  const oldHidden = chat.oldHidden ?? (mine.length || !block.some(isOld) ? undefined : true);
   // Pelo id do WhatsApp: ao ligar o número de novo, o que saiu por aqui também vem no histórico. Só quem trava a conversa
   // grava nela, e a leitura não precisa de outra trava.
   const past = await tx.getUnlocked(orgQuery(COLLECTIONS.partnerChatMessages, [["chatId", "==", chat.id], ["wamid", "in", block.map((m) => m.wamid)]]));
   const known = new Map(past.docs.map((d) => entityOf<ChatMessage>(d)).map((m) => [m.wamid, m]));
   const writes = new Map<string, ChatMessage>();
   const added: ReadMessage[] = [];
-  for (const m of block) {
-    const file = oldHidden ? undefined : incoming(m.file, at);
+  let lastText: string | undefined;
+  for (const [i, m] of block.entries()) {
+    const file = oldHidden && isOld(m) ? undefined : incoming(m.file, at);
     const before = writes.get(m.wamid) ?? known.get(m.wamid);
     // O arquivo vem num aviso à parte, e troca a linha que dizia que ele ficou no celular.
     if (before) {
-      if (before.history && m.file && (before.kind === "outro" || (file && !before.file))) writes.set(m.wamid, { ...before, kind: m.kind, text: m.text, file });
+      if (before.from !== m.from || !m.file || before.deletedAt || !(before.kind === "outro" || (before.history && file && !before.file))) continue;
+      const next = { ...before, kind: m.kind, text: m.text, file };
+      writes.set(m.wamid, next);
+      if (isLastLine(chat, before)) lastText = previewOf(next);
       continue;
     }
     const own = m.from === "escritorio";
     const id = arrivedId(channel.id, m.wamid);
-    writes.set(m.wamid, newMessage(chat, id, { ...contentOf(m), from: m.from, file, history: true, ...(own ? { byPhone: true as const, state: m.state ?? "enviada" } : {}) }, at));
+    const kept = { ...contentOf(m), from: m.from, file, ...(isOld(m) ? { history: true as const } : {}), ...(own ? { byPhone: true as const, state: m.state ?? "enviada" } : {}) };
+    writes.set(m.wamid, newMessage(chat, id, kept, plusMs(now, i).toISOString()));
     added.push(m);
   }
   if (!writes.size && !held.learned) return [];
-  const patch = afterHistory(chat, added.map((m) => ({ ...arrivalOf(m), from: m.from })), now);
-  held.save({ ...patch, oldHidden, assigneeId: chat.assigneeId ?? (patch.waitingSince ? ownerOf(mine, chat.department, clients, active) : undefined) });
+  // Conversa que a equipe vê, com o histórico escondido dela: a linha da lista também não o mostra.
+  const told = oldHidden && chat.live ? added.filter((m) => !isOld(m)) : added;
+  const patch = afterHistory(chat, told.map((m) => ({ ...arrivalOf(m), from: m.from })), now);
+  const owner = patch.waitingSince && !chat.reserved ? ownerOf(mine, chat.department, clients, active) : undefined;
+  held.save({ ...(lastText ? { lastText } : {}), ...patch, ...(added.some((m) => !isOld(m)) ? { live: true } : {}), oldHidden, assigneeId: chat.assigneeId ?? owner });
   for (const m of writes.values()) writeMessage(tx, m, at);
   touch(tx, channel.id);
   return [...writes.values()].filter((m) => m.file?.state === "chegando").map((m) => m.id);

@@ -20,7 +20,7 @@ import {
   matchesChat,
   phoneBook,
   phoneText,
-  previewOf,
+  quoteText,
   sortChats,
   windowUntil,
   withNine,
@@ -359,21 +359,24 @@ export async function messageViews(scope: PortalScope, chat: Chat, rows: readonl
   const here = new Map(rows.flatMap((m) => (m.wamid ? [[m.wamid, m] as const] : [])));
   const away = [...new Set(rows.flatMap((m) => (m.quote && !here.has(m.quote) ? [m.quote] : [])))];
   const unique = (ids: (string | undefined)[]) => [...new Set(ids.filter((id): id is string => Boolean(id)))];
-  const [quoted, files, drive, tasks] = await Promise.all([
-    away.length ? listOwn<ChatMessage>(COLLECTIONS.partnerChatMessages, scope, [["chatId", "==", chat.id], ["wamid", "in", away]]) : [],
-    getManyOwn<DriveFile>(COLLECTIONS.partnerFiles, scope, unique(rows.map((m) => (m.deletedAt ? undefined : m.file?.id)))),
+  const quoted = away.length ? listOwn<ChatMessage>(COLLECTIONS.partnerChatMessages, scope, [["chatId", "==", chat.id], ["wamid", "in", away]]) : Promise.resolve([]);
+  const [cited, files, drive, tasks] = await Promise.all([
+    quoted,
+    quoted.then((more) => getManyOwn<DriveFile>(COLLECTIONS.partnerFiles, scope, unique([...rows, ...more].map((m) => (m.deletedAt ? undefined : m.file?.id))))),
     getOwn<OfficeDrive>(COLLECTIONS.partnerDrives, scope, scope.officeId),
     scope.submodules.has("tarefas") ? getManyOwn<OfficeTask>(COLLECTIONS.partnerTasks, scope, unique(rows.map((m) => m.taskId))) : [],
   ]);
-  for (const m of quoted) if (m.wamid && canSeeMessage(chat, m, responsible(scope))) here.set(m.wamid, m);
+  for (const m of cited) if (m.wamid && canSeeMessage(chat, m, responsible(scope))) here.set(m.wamid, m);
   const hidden = hiddenFolders(drive?.folders ?? [], driveAccess(scope).restricted);
   const fileById = new Map(files.map((f) => [f.id, f]));
   const taskById = new Map(tasks.map((t) => [t.id, t]));
 
+  const fileOf = (m: ChatMessage) => (m.file && !m.deletedAt ? fileView(m.file, m.file.id ? fileById.get(m.file.id) : undefined, hidden) : undefined);
+
   const quoteOf = (m: ChatMessage): MessageView["quote"] => {
     if (!m.quote) return undefined;
     const q = here.get(m.quote);
-    return q ? { id: q.id, from: q.from === "cliente" ? "cliente" : "escritorio", text: previewOf(q) } : { text: "Mensagem anterior" };
+    return q ? { id: q.id, from: q.from === "cliente" ? "cliente" : "escritorio", text: quoteText(q, fileOf(q)?.name) } : { text: "Mensagem anterior" };
   };
   return rows.map((m) => {
     const task = m.taskId ? taskById.get(m.taskId) : undefined;
@@ -398,7 +401,7 @@ export async function messageViews(scope: PortalScope, chat: Chat, rows: readonl
       deletedAt: m.deletedAt,
       deletedBy: m.deletedBy,
       batchId: m.batchId,
-      file: m.file && !m.deletedAt ? fileView(m.file, m.file.id ? fileById.get(m.file.id) : undefined, hidden) : undefined,
+      file: fileOf(m),
       quote: quoteOf(m),
       template: m.template?.title,
       hasOriginal: responsible(scope) && m.original !== undefined ? true : undefined,
@@ -413,8 +416,8 @@ const openable = (file: DriveFile | undefined, hidden: readonly string[]): boole
 
 function fileView(f: NonNullable<ChatMessage["file"]>, file: DriveFile | undefined, hidden: readonly string[]): ChatFileView {
   if (f.state !== "pronto") return { state: f.state, name: f.name, mime: f.mime, size: f.size, voice: f.voice, error: f.error };
-  // O nome também conta o que é: "Retirada dos sócios.pdf".
-  if (!openable(file, hidden)) return { state: "fora", name: file?.status === "ativo" ? undefined : f.name };
+  // O nome também conta o que é: "Retirada dos sócios.pdf". Do que já não existe não se sabe em que pasta estava.
+  if (!openable(file, hidden)) return { state: "fora", name: !hidden.length || (file && !hidden.includes(file.folder)) ? f.name : undefined };
   return { state: "pronto", name: f.name ?? file?.name, mime: f.mime ?? file?.mimeType, size: f.size ?? file?.size, voice: f.voice, inDrive: file?.status === "ativo" ? true : undefined };
 }
 
@@ -477,11 +480,11 @@ export async function chatNews(scope: PortalScope, query: ChatQuery & { chatId?:
   return { pulse, list, channels: channels.map(channelOption), ...(open === undefined ? {} : { open }) };
 }
 
-/** O arquivo de uma mensagem que esta pessoa vê. O de mensagem apagada, só para o responsável. */
+/** O arquivo de uma mensagem que esta pessoa vê. O de mensagem apagada, só para o responsável que abriu o que ela dizia: isso fica registrado. */
 export async function findChatFile(scope: PortalScope, messageId: string): Promise<DriveFile | null> {
   const message = await getOwn<ChatMessage>(COLLECTIONS.partnerChatMessages, scope, messageId);
   const chat = message && (await findChat(scope, message.chatId));
-  if (!message?.file?.id || !chat || !canSeeMessage(chat, message, responsible(scope)) || (message.deletedAt && !responsible(scope))) return null;
+  if (!message?.file?.id || !chat || !canSeeMessage(chat, message, responsible(scope)) || (message.deletedAt && !(responsible(scope) && message.shownTo?.includes(scope.partnerUserId)))) return null;
   const [file, drive] = await Promise.all([getOwn<DriveFile>(COLLECTIONS.partnerFiles, scope, message.file.id), getOwn<OfficeDrive>(COLLECTIONS.partnerDrives, scope, scope.officeId)]);
   if (!file || !openable(file, hiddenFolders(drive?.folders ?? [], driveAccess(scope).restricted))) return null;
   // O nome e o tipo com que chegou: guardado no DriveInter, ele pode ter sido renomeado.

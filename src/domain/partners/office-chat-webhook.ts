@@ -38,8 +38,8 @@ export type ChatEvent =
   | { type: "agenda"; entries: { contact: ContactRef; name?: string }[] }
   | { type: "historico"; progress?: number; threads: { contact: ContactRef; messages: ReadMessage[] }[] }
   | { type: "historico-recusado" }
-  /** `conferir`: algo mudou na conta; a situação de verdade se pergunta à Meta. */
-  | { type: "conta"; wabaId: string; state: "caiu" | "voltou" | "conferir"; reason?: string; appId?: string }
+  /** `conferir`: algo mudou na conta; a situação de verdade se pergunta à Meta. `whole`: a conta acabou, com todos os números. */
+  | { type: "conta"; wabaId: string; state: "caiu" | "voltou" | "conferir"; at: string; reason?: string; appId?: string; phone?: string; whole?: true }
   | { type: "modelo"; wabaId: string; templateId: string; name?: string; language?: string; status?: string; category?: string; reason?: string };
 
 type Obj = Record<string, unknown>;
@@ -155,8 +155,10 @@ function fromMessage(m: Obj, contact: ContactRef, from: ChatSide, ctx: Ctx, hist
   }
   if (m.type === "edit") {
     const e = obj(m.edit);
-    const content = readContent(obj(e.message));
-    return str(e.original_message_id) && content ? { type: "editada", contact, from, wamid: str(e.original_message_id), text: content.text, at } : null;
+    const [next, wamid] = [obj(e.message), str(e.original_message_id)];
+    // Do que tem arquivo só a legenda muda, e ele pode não vir de novo.
+    const text = MEDIA[str(next.type)] ? str(obj(next[str(next.type)]).caption, TEXT_MAX) : readContent(next)?.text;
+    return wamid && text !== undefined ? { type: "editada", contact, from, wamid, text, at } : null;
   }
   if (m.type === "revoke") {
     const wamid = str(obj(m.revoke).original_message_id);
@@ -178,11 +180,12 @@ function readMessages(value: Obj, ctx: Ctx): ChatEvent[] {
   });
 }
 
+/** Trocou de número. O código também muda, e às vezes é só ele que a Meta conta. */
 function systemEvent(s: Obj, sender: string): ChatEvent[] {
-  const kind = str(s.type);
-  if (kind === "user_changed_number" && sender && digitsOnly(str(s.wa_id))) return [{ type: "troca", contact: { phone: sender }, to: { phone: digitsOnly(str(s.wa_id)), ...given("userId", str(s.user_id)) } }];
-  if (kind === "user_changed_user_id" && str(s.previous_user_id) && str(s.user_id)) return [{ type: "troca", contact: { userId: str(s.previous_user_id) }, to: { userId: str(s.user_id) } }];
-  return [];
+  const contact: ContactRef = { ...given("phone", sender), ...given("userId", str(s.previous_user_id)) };
+  const to: ContactRef = { ...given("phone", digitsOnly(str(s.wa_id))), ...given("userId", str(s.user_id)) };
+  const told = str(s.type) === "user_changed_number" ? to.phone && (contact.phone || contact.userId) : str(s.type) === "user_changed_user_id" && to.userId && contact.userId;
+  return told ? [{ type: "troca", contact, to }] : [];
 }
 
 /** O que saiu pelo celular. Nas apagadas e editadas a Meta inverte `from` e `to`: o contato é quem não é o escritório. */
@@ -299,11 +302,13 @@ const DISCONNECTED: Record<string, string> = {
   USER_RE_REGISTERED: "O número foi registrado de novo em outro celular.",
 };
 
-function readAccount(entryId: string, value: Obj): ChatEvent[] {
+function readAccount(entryId: string, value: Obj, at: string): ChatEvent[] {
   const event = str(value.event);
   const waba = obj(value.waba_info);
   const wabaId = str(waba.waba_id) || entryId;
-  const down = (reason: string): ChatEvent[] => [{ type: "conta", wabaId, state: "caiu", reason, ...given("appId", str(waba.partner_app_id)) }];
+  const down = (reason: string, whole = false): ChatEvent[] => [
+    { type: "conta", wabaId, state: "caiu", at, reason, ...given("appId", str(waba.partner_app_id)), ...given("phone", digitsOnly(str(value.phone_number))), ...(whole ? { whole: true as const } : {}) },
+  ];
   switch (event) {
     case "PARTNER_REMOVED":
       return down(DISCONNECTED[str(obj(value.disconnection_info).reason)] ?? "O acesso ao número foi retirado na Meta.");
@@ -312,14 +317,14 @@ function readAccount(entryId: string, value: Obj): ChatEvent[] {
     case "ACCOUNT_OFFBOARDED":
       return down("O número foi desconectado no aplicativo do celular.");
     case "ACCOUNT_DELETED":
-      return down("A conta do WhatsApp Business foi apagada na Meta.");
+      return down("A conta do WhatsApp Business foi apagada na Meta.", true);
     case "DISABLED_UPDATE":
-      return str(obj(value.ban_info).waba_ban_state) === "DISABLE" ? down("A Meta bloqueou a conta do WhatsApp Business. Veja o motivo no Gerenciador do WhatsApp.") : [{ type: "conta", wabaId, state: "conferir" }];
+      return str(obj(value.ban_info).waba_ban_state) === "DISABLE" ? down("A Meta bloqueou a conta do WhatsApp Business. Veja o motivo no Gerenciador do WhatsApp.", true) : [{ type: "conta", wabaId, state: "conferir", at }];
     case "ACCOUNT_RECONNECTED":
-      return [{ type: "conta", wabaId, state: "voltou" }];
+      return [{ type: "conta", wabaId, state: "voltou", at }];
     case "ACCOUNT_RESTRICTION":
     case "ACCOUNT_VIOLATION":
-      return [{ type: "conta", wabaId, state: "conferir" }];
+      return [{ type: "conta", wabaId, state: "conferir", at }];
     default:
       return [];
   }
@@ -344,6 +349,8 @@ export interface RawChange {
   entryId: string;
   field: string;
   value: unknown;
+  /** Quando aconteceu, em segundos. Só nas da conta, que não dizem a hora no próprio conteúdo. */
+  time?: number;
 }
 
 /** Campos que o aplicativo assina na Meta. Os outros são descartados na chegada. */
@@ -362,7 +369,11 @@ export const CHAT_WEBHOOK_FIELDS = [
 /** As mudanças de um aviso, uma a uma. */
 export function splitWebhook(payload: unknown): RawChange[] {
   return list(obj(payload).entry).flatMap((entry) =>
-    list(entry.changes).flatMap((c) => ((CHAT_WEBHOOK_FIELDS as readonly string[]).includes(str(c.field)) ? [{ entryId: str(entry.id), field: str(c.field), value: c.value }] : [])),
+    list(entry.changes).flatMap((c): RawChange[] => {
+      const field = str(c.field);
+      if (!(CHAT_WEBHOOK_FIELDS as readonly string[]).includes(field)) return [];
+      return [{ entryId: str(entry.id), field, value: c.value, ...(field === "account_update" && typeof entry.time === "number" ? { time: entry.time } : {}) }];
+    }),
   );
 }
 
@@ -373,13 +384,13 @@ export function readChange(change: RawChange, receivedAt: string): ChatEvent[] {
   const value = obj(change.value);
   switch (change.field) {
     case "account_update":
-      return readAccount(change.entryId, value);
+      return readAccount(change.entryId, value, timeOf(change.time, receivedAt));
     case "message_template_status_update":
     case "template_category_update":
       return readTemplate(change.entryId, change.field, value);
     case "phone_number_quality_update":
     case "business_capability_update":
-      return [{ type: "conta", wabaId: change.entryId, state: "conferir" }];
+      return [{ type: "conta", wabaId: change.entryId, state: "conferir", at: receivedAt }];
   }
   if (!numberOf(change)) return [];
   const ctx: Ctx = { own: digitsOnly(str(obj(value.metadata).display_phone_number)), receivedAt };

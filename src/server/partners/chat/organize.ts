@@ -174,6 +174,7 @@ export async function revealOriginal(officeId: string, messageId: string, who: C
   const original = await withMessage(messageId, async (tx, chat, m) => {
     if (chat.officeId !== officeId || !canSeeChat(chat, true) || m.original === undefined) return null;
     logInChat(tx, chat, `${who.actor.name} abriu ${m.deletedAt ? "uma mensagem apagada" : "o texto de antes de uma edição"}`, who.actor, at);
+    if (m.deletedAt && !m.shownTo?.includes(who.actor.id)) writeMessage(tx, { ...m, shownTo: [...(m.shownTo ?? []), who.actor.id] }, at);
     touch(tx, chat.channelId);
     return m.original;
   });
@@ -192,9 +193,10 @@ interface Erased {
 /** Tudo o que existe da conversa, menos a própria. São as últimas leituras da transação; daí em diante, só gravações. */
 async function eraseContent(tx: Transaction, chat: Chat): Promise<Erased> {
   const [messages, notices] = await Promise.all([
-    tx.getUnlocked(orgQuery(COLLECTIONS.partnerChatMessages, [["chatId", "==", chat.id]]).select("file")),
+    tx.getUnlocked(orgQuery(COLLECTIONS.partnerChatMessages, [["chatId", "==", chat.id]]).select("file", "state")),
     tx.getUnlocked(orgQuery(COLLECTIONS.partnerNotices, [["officeId", "==", chat.officeId], ["entityId", "==", chat.id]]).select("entityId")),
   ]);
+  if (messages.docs.some((d) => d.get("state") === "enviando")) throw new BusinessError("Uma mensagem está saindo para este contato agora. Tente de novo em instantes.");
   const ids = messages.docs.map((d) => d.get("file.id")).filter((v): v is string => typeof v === "string");
   const files = await doomChatFiles(tx, chat.officeId, ids);
   for (const d of [...messages.docs, ...notices.docs]) tx.delete(d.ref);
@@ -229,7 +231,10 @@ export async function deleteChat(officeId: string, id: string, who: ChatWho): Pr
   if (!who.responsible) throw new BusinessError(ONLY_RESPONSIBLE);
   const { messages, files } = await docdb.runTransaction(async (tx) => {
     const chat = await holdChat(tx, officeId, id, who);
+    // O envio em lote continua no registro do escritório. Sem a conversa, é a linha dele que guarda que ela era reservada.
+    const lines = chat.reserved ? (await tx.getUnlocked(orgQuery(COLLECTIONS.partnerChatBatchItems, [["chatId", "==", id]]).select("chatId"))).docs : [];
     const erased = await eraseContent(tx, chat);
+    for (const line of lines) tx.update(line.ref, { reserved: true });
     tx.delete(chatRef(id));
     touch(tx, chat.channelId);
     return erased;

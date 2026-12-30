@@ -5,7 +5,7 @@ import "server-only";
  * confere os números. Cada passo é independente: a falha de um não para os outros, e repetir não duplica nada.
  */
 import { COLLECTIONS } from "@/domain/types";
-import { DEFAULT_HOURS, WARN_MINUTES, WARN_MINUTES_DEFAULT, channelLabel, chatName, openMinutes, waitText, type Chat, type ChatChannel, type ChatSettings } from "@/domain/partners/office-chat";
+import { DEFAULT_HOURS, WARN_MINUTES, WARN_MINUTES_DEFAULT, canSeeChat, channelLabel, chatName, openMinutes, waitText, type Chat, type ChatChannel, type ChatSettings } from "@/domain/partners/office-chat";
 import type { PartnerOffice } from "@/domain/partners/types";
 import { formatDate } from "@/lib/format";
 import { getManyByIds, list, orgQuery, updateMany } from "../../db";
@@ -16,7 +16,7 @@ import { checkChannel } from "./channels";
 import { sweepNotices } from "./inbox";
 import { sweepFiles } from "./media";
 import { applyState } from "./states";
-import { chatModuleOn, entityOf, officeAttendants, stableId } from "./store";
+import { chatModuleOn, entityOf, officeAttendants, officeResponsibles, stableId } from "./store";
 import { syncTemplates } from "./templates";
 
 export interface ChatSweepReport {
@@ -80,10 +80,11 @@ export async function warnWaiting(now: Date): Promise<number> {
     const { warnMinutes = WARN_MINUTES_DEFAULT, hours = DEFAULT_HOURS } = settings.get(officeId) ?? {};
     const late = warnMinutes ? found.filter((c) => c.officeId === officeId && openMinutes(hours, new Date(c.waitingSince!), now) >= warnMinutes) : [];
     if (!late.length) continue;
-    const people = await officeAttendants(officeId);
+    const [people, responsibles] = await Promise.all([officeAttendants(officeId), officeResponsibles(officeId)]);
     const byKeeper = new Map<string, Waiting[]>();
     for (const c of late) {
-      const keeper = c.assigneeId && people.has(c.assigneeId) ? c.assigneeId : "";
+      // Quem cuidava pode ter mudado de função, e a conversa, passado a ser só do responsável.
+      const keeper = c.assigneeId && (canSeeChat({ ...c, status: "aberta" }, false) ? people : responsibles).has(c.assigneeId) ? c.assigneeId : "";
       byKeeper.set(keeper, [...(byKeeper.get(keeper) ?? []), c]);
     }
     for (const [keeper, chats] of byKeeper) await warn(officeId, keeper, chats, now);
@@ -102,7 +103,8 @@ async function warn(officeId: string, keeper: string, chats: readonly Waiting[],
     officeId,
     kind: "conversa_esperando",
     title: one ? `${chatName(first)} espera resposta há ${since}` : `${chats.length} conversas esperam resposta`,
-    body: [one ? "" : `A mais antiga é de ${chatName(first)}, há ${since}.`, where].filter(Boolean).join(" ") || undefined,
+    // Sem o nome: este aviso não sai junto se uma das conversas for apagada.
+    body: [one ? "" : `A mais antiga espera há ${since}.`, where].filter(Boolean).join(" ") || undefined,
     href: one ? `${PAGE}?conversa=${encodeURIComponent(first.id)}` : `${PAGE}?aba=${keeper ? "minhas" : "livres"}`,
     ...(one ? { entity: { type: "partner_chat", id: first.id } } : {}),
     eventKey: `chat_espera_${stableId(...oldest.map((c) => `${c.id} ${c.waitingSince}`))}`,

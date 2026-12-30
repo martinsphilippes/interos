@@ -71,19 +71,30 @@ function chatChange(chat: Chat, m: ChatMessage, was: boolean, is: boolean): Part
   return { ...afterOutbound(chat, { at: m.at, preview: previewOf(m), wamid: m.wamid }, m.batchId ? "lote" : "pessoa", m.byId), ...(m.template ? { templateAt: m.at } : {}) };
 }
 
-/** O arquivo guarda para quem foi pelo WhatsApp. Se a mensagem volta, a marca sai: ele ainda precisa ser mandado. */
-function fileChange(file: DriveFile, m: ChatMessage, to: string, is: boolean, at: string): DriveFile | null {
+type Reach = "foi" | "incerta" | "nao";
+const reachOf = (state: ChatMessageState | undefined): Reach => (went(state) ? "foi" : state === "incerta" ? "incerta" : "nao");
+
+/**
+ * O arquivo guarda para quem foi pelo WhatsApp, e se a Meta confirmou. Se a mensagem volta, a marca sai: ele ainda precisa
+ * ser mandado.
+ */
+function fileChange(file: DriveFile, before: ChatMessage, m: ChatMessage, to: string, at: string): DriveFile | null {
+  const [was, is] = [reachOf(before.state), reachOf(m.state)];
+  if (was === is) return null;
   const byName = m.byName ?? "Escritório";
-  if (is) return { ...file, wa: { at: m.at, byName, messageId: m.id }, log: withLog(file.log, { at, byName, text: `Mandou pelo WhatsApp para ${to}` }) };
-  if (file.wa?.messageId !== m.id) return null;
-  return { ...file, wa: undefined, log: withLog(file.log, { at, byName: "WhatsApp", text: `Não chegou a ${to}` }) };
+  const logged = (name: string, text: string) => withLog(file.log, { at, byName: name, text });
+  if (is !== "nao") {
+    const wa = { at: m.at, byName, messageId: m.id, ...(is === "incerta" ? { unsure: true as const } : {}) };
+    return { ...file, wa, log: was === "incerta" ? logged("WhatsApp", `Confirmou que foi para ${to}`) : logged(byName, `Mandou pelo WhatsApp para ${to}${is === "incerta" ? ", sem confirmação" : ""}`) };
+  }
+  return file.wa?.messageId === m.id ? { ...file, wa: undefined, log: logged("WhatsApp", `Não chegou a ${to}`) } : null;
 }
 
 /** Leva a mensagem à situação nova, se ela anda para a frente. Devolve como ficou; null = não existe mais. */
 export const applyState = (messageId: string, news: StateNews): Promise<ChatMessage | null> => withMessage(messageId, (tx, chat, before) => change(tx, chat, before, news));
 
 async function change(tx: Transaction, chat: Chat, before: ChatMessage, news: StateNews): Promise<ChatMessage> {
-  const after = withNews(before, news);
+  let after = withNews(before, news);
   if (after.state === before.state && after.wamid === before.wamid && after.billing === before.billing && after.deliveredAt === before.deliveredAt && after.readAt === before.readAt) return before;
   // Arquivo do DriveInter que o escritório mandou: guarda para quem foi. O do celular não tem o que guardar.
   const fileId = before.byPhone ? undefined : before.file?.id;
@@ -98,6 +109,7 @@ async function change(tx: Transaction, chat: Chat, before: ChatMessage, news: St
   const now = new Date().toISOString();
   const [was, is] = [went(before.state), went(after.state)];
   const person = !after.batchId && !after.auto;
+  if (is && !was && person && chat.waitingSince && chat.waitingSince < after.at) after = { ...after, answers: chat.waitingSince };
 
   const patch = chatChange(chat, after, was, is);
   if (Object.keys(patch).length) writeChat(tx, { ...chat, ...patch }, now);
@@ -106,16 +118,18 @@ async function change(tx: Transaction, chat: Chat, before: ChatMessage, news: St
   if (item && item.messageId === after.id && after.state && after.state !== item.state) {
     const { id, ...data } = item;
     const count = countChange(item.state, after.state);
-    tx.set(itemRef(id), stripUndefined({ ...data, state: after.state, error: after.error, sentAt: item.sentAt ?? (is ? after.at : undefined), deliveredAt: after.deliveredAt, readAt: after.readAt, updatedAt: now }));
+    tx.set(itemRef(id), stripUndefined({ ...data, state: after.state, error: after.error, sentAt: is && !was ? after.at : item.sentAt, deliveredAt: after.deliveredAt, readAt: after.readAt, updatedAt: now }));
     tx.update(batchRef(item.batchId), Object.fromEntries(Object.entries(count).filter(([, n]) => n).map(([key, n]) => [key, FieldValue.increment(n)])));
   }
-  const file = was === is ? null : read<DriveFile>(fileId);
-  const marked = file?.status === "ativo" ? fileChange(file, after, chatName(chat), is, now) : null;
+  const file = read<DriveFile>(fileId);
+  // O arquivo é visto por quem não vê a conversa reservada.
+  const marked = file?.status === "ativo" ? fileChange(file, before, after, chat.reserved ? "uma conversa reservada" : chatName(chat), now) : null;
   if (marked) writeFile(tx, marked, now);
 
   const month: MonthCount = {
     ...(was === is ? {} : { sent: is ? 1 : -1 }),
     ...(is && !was && person ? { wait: waitOf(chat, after.at, settings) } : {}),
+    ...(was && !is && person && before.answers ? { unwait: waitOf({ waitingSince: before.answers }, after.at, settings) } : {}),
     ...(billed(after) && !billed(before) ? { billed: after.billing } : {}),
   };
   if (Object.keys(month).length) countMonth(tx, chat, new Date(after.at), month);

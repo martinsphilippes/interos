@@ -79,11 +79,18 @@ describe("mensagem do cliente", () => {
     expect(inbound({ type: "reaction", reaction: { message_id: "wamid.9" } })).toMatchObject([{ type: "reacao", emoji: null }]);
     expect(inbound({ type: "reaction", reaction: { message_id: "wamid.9", emoji: "" } })).toMatchObject([{ emoji: null }]);
     expect(inbound({ type: "edit", edit: { original_message_id: "wamid.9", message: { type: "image", image: { id: "m", caption: "Nova legenda" } } } })).toMatchObject([{ type: "editada", wamid: "wamid.9", text: "Nova legenda", from: "cliente" }]);
+    expect(inbound({ type: "edit", edit: { original_message_id: "wamid.9", message: { type: "document", document: { caption: "Só a legenda" } } } })).toMatchObject([{ text: "Só a legenda" }]);
+    expect(inbound({ type: "edit", edit: { original_message_id: "wamid.9" } })).toEqual([]);
     expect(inbound({ type: "revoke", revoke: { original_message_id: "wamid.9" } })).toMatchObject([{ type: "apagada", wamid: "wamid.9", from: "cliente" }]);
   });
 
   it("contato que troca de número ou de código", () => {
     expect(read("messages", { messages: [{ from: "558898112040", id: "x", type: "system", system: { type: "user_changed_number", wa_id: "5588911112222" } }] })).toEqual([{ type: "troca", contact: { phone: "558898112040" }, to: { phone: "5588911112222" } }]);
+    // O código muda junto. Quem só era conhecido por ele também é achado.
+    const both = { type: "user_changed_number", wa_id: "5588911112222", user_id: "BR.2", previous_user_id: "BR.1" };
+    expect(read("messages", { messages: [{ from: "558898112040", id: "x", type: "system", system: both }] })).toEqual([{ type: "troca", contact: { phone: "558898112040", userId: "BR.1" }, to: { phone: "5588911112222", userId: "BR.2" } }]);
+    expect(read("messages", { messages: [{ id: "x", type: "system", system: both }] })).toMatchObject([{ contact: { userId: "BR.1" }, to: { phone: "5588911112222" } }]);
+    expect(read("messages", { messages: [{ id: "x", type: "system", system: { type: "user_changed_number", user_id: "BR.2" } }] })).toEqual([]);
     expect(read("messages", { messages: [{ id: "x", type: "system", system: { type: "user_changed_user_id", user_id: "BR.2", previous_user_id: "BR.1" } }] })).toEqual([{ type: "troca", contact: { userId: "BR.1" }, to: { userId: "BR.2" } }]);
     expect(inbound({ type: "system", system: { type: "customer_identity_changed" } })).toEqual([]);
   });
@@ -198,15 +205,23 @@ describe("o que vem do celular ao ligar", () => {
 
 describe("conta e modelos", () => {
   it("o número cai com o motivo, na conta certa: a do escritório, e não a de quem integra", () => {
-    expect(read("account_update", { event: "PARTNER_REMOVED", waba_info: { waba_id: "900" }, disconnection_info: { reason: "PRIMARY_INACTIVITY" } }, "555")).toEqual([{ type: "conta", wabaId: "900", state: "caiu", reason: "O WhatsApp Business do celular ficou muitos dias sem ser aberto." }]);
+    expect(read("account_update", { event: "PARTNER_REMOVED", waba_info: { waba_id: "900" }, disconnection_info: { reason: "PRIMARY_INACTIVITY" } }, "555")).toEqual([{ type: "conta", wabaId: "900", state: "caiu", at: RECEIVED, reason: "O WhatsApp Business do celular ficou muitos dias sem ser aberto." }]);
     expect(read("account_update", { event: "PARTNER_APP_UNINSTALLED", waba_info: { waba_id: "900", partner_app_id: "42" } }, "555")).toMatchObject([{ wabaId: "900", state: "caiu", appId: "42" }]);
     expect(read("account_update", { event: "ACCOUNT_OFFBOARDED" })).toMatchObject([{ wabaId: "900", state: "caiu" }]);
     expect(read("account_update", { event: "DISABLED_UPDATE", ban_info: { waba_ban_state: "DISABLE" } })).toMatchObject([{ state: "caiu" }]);
-    expect(read("account_update", { event: "DISABLED_UPDATE", ban_info: { waba_ban_state: "REINSTATE" } })).toEqual([{ type: "conta", wabaId: "900", state: "conferir" }]);
-    expect(read("account_update", { event: "ACCOUNT_RECONNECTED" })).toEqual([{ type: "conta", wabaId: "900", state: "voltou" }]);
+    expect(read("account_update", { event: "DISABLED_UPDATE", ban_info: { waba_ban_state: "REINSTATE" } })).toEqual([{ type: "conta", wabaId: "900", state: "conferir", at: RECEIVED }]);
+    expect(read("account_update", { event: "ACCOUNT_RECONNECTED" })).toEqual([{ type: "conta", wabaId: "900", state: "voltou", at: RECEIVED }]);
     expect(read("account_update", { event: "ACCOUNT_RESTRICTION" })).toMatchObject([{ state: "conferir" }]);
     expect(read("account_update", { event: "MM_LITE_TERMS_SIGNED" })).toEqual([]);
-    expect(read("phone_number_quality_update", { event: "FLAGGED" })).toEqual([{ type: "conta", wabaId: "900", state: "conferir" }]);
+    expect(read("phone_number_quality_update", { event: "FLAGGED" })).toEqual([{ type: "conta", wabaId: "900", state: "conferir", at: RECEIVED }]);
+  });
+
+  it("diz de que número fala, se a conta inteira acabou, e quando foi", () => {
+    expect(read("account_update", { event: "PARTNER_REMOVED", phone_number: "+55 88 99811-0000", waba_info: { waba_id: "900" } })).toMatchObject([{ phone: "5588998110000" }]);
+    expect(read("account_update", { event: "PARTNER_REMOVED", waba_info: { waba_id: "900" } })[0]).not.toHaveProperty("whole");
+    expect(read("account_update", { event: "ACCOUNT_DELETED" })).toMatchObject([{ state: "caiu", whole: true }]);
+    expect(read("account_update", { event: "DISABLED_UPDATE", ban_info: { waba_ban_state: "DISABLE" } })).toMatchObject([{ whole: true }]);
+    expect(readChange({ entryId: "900", field: "account_update", value: { event: "ACCOUNT_DELETED" }, time: Number(TS) }, RECEIVED)).toMatchObject([{ at: AT }]);
   });
 
   it("modelo aprovado, recusado com o porquê e reclassificado", () => {
@@ -224,6 +239,9 @@ describe("entrada", () => {
   it("separa as mudanças, com a conta de cada uma, e descarta campo que não interessa", () => {
     const payload = { object: "whatsapp_business_account", entry: [{ id: "900", changes: [change("messages"), change("flows"), change("account_update", { event: "X" })] }, { id: "901", changes: [change("history")] }] };
     expect(splitWebhook(payload).map((c) => [c.entryId, c.field, numberOf(c)])).toEqual([["900", "messages", "100"], ["900", "account_update", ""], ["901", "history", "100"]]);
+    // A hora do aviso só vai nos da conta: nos outros, o mesmo conteúdo mandado de novo tem de ser igual ao primeiro.
+    const timed = { entry: [{ id: "900", time: 1000, changes: [change("messages"), change("account_update", { event: "X" })] }] };
+    expect(splitWebhook(timed).map((c) => c.time)).toEqual([undefined, 1000]);
   });
 
   it("formato estranho não derruba nada", () => {

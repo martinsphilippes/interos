@@ -5,7 +5,7 @@ import * as React from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { AlertTriangle, MessagesSquare } from "lucide-react";
-import { previewOf } from "@/domain/partners/office-chat";
+import { quoteText } from "@/domain/partners/office-chat";
 import { cn } from "@/lib/utils";
 import type { ChannelOption, ChatHome, MessageView, OpenChat } from "@/server/accountant-portal/chat";
 import { readJson, request } from "@/components/files/stored-file-transfer";
@@ -209,7 +209,7 @@ function Conversation({ chatId, chats, outbox, open, back }: OpenedProps & { ope
   const { send, discard } = outbox;
   const tools = React.useMemo<Omit<MessageTools, "find">>(
     () => ({
-      reply: writes ? (m: MessageView) => patch({ note: false, quote: { id: m.id, author: m.from === "cliente" ? name : (nameOf(m.byId) ?? "Escritório"), text: previewOf({ kind: m.kind, text: m.text, file: m.file }), fromClient: m.from === "cliente" } }) : undefined,
+      reply: writes ? (m: MessageView) => patch({ note: false, quote: { id: m.id, author: m.from === "cliente" ? name : (nameOf(m.byId) ?? "Escritório"), text: quoteText(m, m.file?.name), fromClient: m.from === "cliente" } }) : undefined,
       keep: keep && attends ? (m: MessageView) => setDoing({ kind: "guardar", message: m }) : undefined,
       task: task && attends ? (m: MessageView) => setDoing({ kind: "tarefa", message: m }) : undefined,
       again: attends ? (m: MessageView) => send(chatId, [{ text: m.text, again: m }]) : undefined,

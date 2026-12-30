@@ -9,23 +9,34 @@ vi.mock("next/server", async (original) => ({ ...(await original<typeof import("
 import { NextRequest } from "next/server";
 import { GET } from "@/app/api/webhooks/connectinter/route";
 import { col, create, getById, list, update } from "@/server/db";
+import { docdb } from "@/server/docdb";
 import { COLLECTIONS } from "@/domain/types";
-import type { Chat, ChatMessage } from "@/domain/partners/office-chat";
+import { clientsOf, inView, type Chat, type ChatMessage } from "@/domain/partners/office-chat";
 import type { ChatBatch, ChatBatchItem } from "@/domain/partners/office-chat-batch";
 import type { ChatTemplate } from "@/domain/partners/office-chat-templates";
 import type { DriveFile, OfficeDrive } from "@/domain/partners/office-drive";
 import type { PartnerNotice } from "@/domain/partners/types";
+import { reviewBatch } from "@/server/partners/chat/batches";
+import { storeNotice, sweepNotices, type InboxNotice } from "@/server/partners/chat/inbox";
 import { sweepFiles } from "@/server/partners/chat/media";
+import { changeChat } from "@/server/partners/chat/organize";
+import { sendMessage } from "@/server/partners/chat/send";
 import { applyState } from "@/server/partners/chat/states";
-import { sweepNotices, type InboxNotice } from "@/server/partners/chat/inbox";
+import { officeBook } from "@/server/partners/chat/store";
 import { driveFile, fileOf, minutes, removeWorlds, restoreOutside, type World } from "./client-app-world";
-import { JOANA, OFFICE_PHONE, background, change, channelNow, chatWith, chatWorld, chatsOf, echoed, fakeMeta, inbound, makeChat, makeTemplate, messagesOf, meta, metaSays, notify, receive, refusal, seconds, sentMessages, settings, status, usageOf, wamid, type ChatWorld } from "./chat-world";
+import { JOANA, OFFICE_PHONE, ana, background, bruno, change, channelNow, chatWith, chatWorld, chatsOf, echoed, fakeMeta, inbound, linkNumber, makeChat, makeTemplate, messagesOf, meta, metaSays, notify, receive, refusal, seconds, sentMessages, settings, status, usageOf, wamid, type ChatWorld } from "./chat-world";
 
 beforeEach(fakeMeta);
 afterEach(restoreOutside);
 afterAll(removeWorlds);
 
 const ago = (n: number) => minutes(-n, new Date());
+/** As rodadas da rotina daqui a tantos minutos. */
+const sweepIn = async (...after: number[]) => {
+  for (const n of after) await sweepNotices(minutes(n, new Date()), Date.now() + 60_000);
+};
+/** Aparece em Para responder. */
+const toAnswer = (c: Chat) => inView(c, "responder", "");
 const inbox = () => list<InboxNotice>(COLLECTIONS.partnerChatInbox);
 const only = async (w: World) => {
   const chats = await chatsOf(w);
@@ -73,6 +84,31 @@ describe("a porta de entrada", () => {
     // Uma semana depois, some.
     expect(await sweepNotices(minutes(7 * 1440 + 1, new Date()), Date.now() + 60_000)).toEqual({ done: 0, waiting: 0, dropped: 1 });
     expect(await inbox()).toEqual([]);
+  });
+
+  it("o aviso que derruba a função no meio também é largado depois de dez vezes", async () => {
+    const w = await chatWorld();
+    const raw = JSON.stringify({ entryId: w.wabaId, ...inbound(w, { id: "c3" }) });
+    await create<InboxNotice>(COLLECTIONS.partnerChatInbox, { raw, receivedAt: ago(90).toISOString(), leaseUntil: ago(1).toISOString(), tries: 10 } as never, "c3");
+    expect(await sweepNotices(new Date(), Date.now() + 60_000)).toEqual({ done: 0, waiting: 0, dropped: 0 });
+    expect(await inbox()).toMatchObject([{ tries: 10, failedAt: expect.any(String) }]);
+    await sweepNotices(minutes(7 * 1440 + 1, new Date()), Date.now() + 60_000);
+    expect(await inbox()).toEqual([]);
+  });
+
+  it("o número mudou de escritório com o aviso ainda na fila: a mensagem não vai para o outro", async () => {
+    const [w, other] = [await chatWorld(), await chatWorld()];
+    const later = minutes(-10, new Date());
+    await storeNotice({ entry: [{ id: w.wabaId, changes: [inbound(w, { id: "c4", text: "segredo" })] }] }, later);
+    await update(COLLECTIONS.partnerChatChannels, w.channel.id, { status: "desligado" } as never);
+    await linkNumber(other, { numberId: w.numberId, wabaId: w.wabaId });
+    await sweepIn(0);
+    expect([await chatsOf(w), await chatsOf(other), await inbox()]).toEqual([[], [], []]);
+    // Chegou sem o número estar em escritório nenhum: também não é de quem o ligou depois.
+    await storeNotice({ entry: [{ id: "1", changes: [{ field: "messages", value: { ...inbound(w, { id: "c5" }).value, metadata: { phone_number_id: "7" } } }] }] }, later);
+    await linkNumber(other, { numberId: "7", wabaId: "1" });
+    await sweepIn(0);
+    expect([await chatsOf(other), await inbox()]).toEqual([[], []]);
   });
 });
 
@@ -123,6 +159,31 @@ describe("mensagem do cliente", () => {
     expect(await texts(known)).toEqual(["Bom dia", "de novo"]);
   });
 
+  it("o fixo de um e o celular parecido de outro são duas pessoas", async () => {
+    const w = await chatWorld();
+    await receive(w, { id: "g3", from: "551134567890", name: "Padaria", text: "Preciso do holerite do João" });
+    await receive(w, { id: "g4", from: "5511934567890", name: "Outra pessoa", text: "Vocês abrem empresa?" });
+    expect((await chatsOf(w)).map((c) => [c.phone, c.profileName, c.unread])).toEqual([["551134567890", "Padaria", 1], ["5511934567890", "Outra pessoa", 1]]);
+  });
+
+  it("a que veio indisponível ganha o conteúdo quando ele chega, sem contar duas vezes", async () => {
+    const w = await chatWorld();
+    const from = "558897001133";
+    await receive(w, { id: "g5", from, at: ago(3), raw: { type: "unsupported", errors: [{ code: 131060, title: "This message is currently unavailable." }] } });
+    await receive(w, { id: "g5", from, at: ago(3), text: "Quero abrir uma empresa" });
+    const chat = await only(w);
+    expect(await texts(chat)).toEqual(["Quero abrir uma empresa"]);
+    expect(chat).toMatchObject({ lastText: "Quero abrir uma empresa", unread: 1 });
+    expect(await usageOf(w)).toMatchObject({ received: 1 });
+  });
+
+  it("texto muito grande entra inteiro", async () => {
+    const w = await chatWorld();
+    const text = Array.from({ length: 10_000 }, (_, i) => `p${(i * 7919) % 99991}`).join(" ").slice(0, 65_000);
+    await receive(w, { id: "g6", text });
+    expect((await texts(await only(w)))[0]).toHaveLength(65_000);
+  });
+
   it("reabre a encerrada com quem cuidava; quem saiu do escritório não cuida mais", async () => {
     const w = await chatWorld();
     const chat = await makeChat(w, { phone: "5588988110033", status: "encerrada", assigneeId: w.ana.id, waitingSince: undefined, unread: undefined, lastReplyAt: ago(5).toISOString() });
@@ -165,6 +226,15 @@ describe("o que sai pelo celular", () => {
     await echoed(w, { id: "j2", text: "Já mando", at: ago(5) });
     expect(await messagesOf(chat)).toHaveLength(2);
   });
+
+  it("o que chega atrasado não desfaz a resposta que veio depois", async () => {
+    const w = await chatWorld();
+    await receive(w, { id: "j3", at: ago(5) });
+    await echoed(w, { id: "j4", text: "Pode sim", at: ago(1) });
+    await echoed(w, { id: "j5", text: "Bom dia", at: ago(6) });
+    const chat = await only(w);
+    expect([toAnswer(chat), chat.lastText]).toEqual([false, "Pode sim"]);
+  });
 });
 
 describe("sobre uma mensagem que já está na conversa", () => {
@@ -196,7 +266,32 @@ describe("sobre uma mensagem que já está na conversa", () => {
     expect(await texts(await only(w))).toEqual(["original"]);
   });
 
-  it("chegou antes da mensagem: espera uma vez e depois desiste", async () => {
+  it("a reação antiga que chega de novo não volta por cima da nova", async () => {
+    const w = await chatWorld();
+    await receive(w, { id: "m1", at: ago(5) });
+    const react = (id: string, emoji: string | undefined, at: Date) => receive(w, { id, at, raw: { type: "reaction", reaction: { message_id: wamid("m1"), emoji } } });
+    const now = async () => (await messagesOf(await only(w)))[0].reactions?.cliente;
+    await react("m2", "👍", ago(2));
+    await react("m3", "🙏", ago(3));
+    expect(await now()).toBe("👍");
+    await react("m4", undefined, ago(1));
+    await react("m2", "👍", ago(2));
+    expect(await now()).toBeUndefined();
+  });
+
+  it("apagada antes de a mensagem sair da fila: ela já entra apagada", async () => {
+    const w = await chatWorld();
+    await storeNotice({ entry: [{ id: w.wabaId, changes: [inbound(w, { id: "m5", text: "a senha do banco é 1234" })] }] });
+    await about(w, "m6", { type: "revoke", revoke: { original_message_id: wamid("m5") } });
+    // A função que tratava a mensagem morreu: ela fica com a rotina, e o pedido de apagar espera por ela.
+    await sweepIn(2, 6, 12);
+    const chat = await only(w);
+    expect((await messagesOf(chat))[0]).toMatchObject({ text: "", deletedBy: "cliente" });
+    expect(chat.lastText).toBe("Mensagem apagada");
+    expect(await inbox()).toEqual([]);
+  });
+
+  it("chegou antes da mensagem: espera um quarto de hora e depois desiste", async () => {
     const w = await chatWorld();
     await about(w, "n1", { type: "reaction", reaction: { message_id: wamid("n2"), emoji: "🙏" } });
     expect((await inbox()).map((n) => n.tries)).toEqual([1]);
@@ -204,7 +299,9 @@ describe("sobre uma mensagem que já está na conversa", () => {
     expect(await sweepNotices(minutes(2, new Date()), Date.now() + 60_000)).toMatchObject({ done: 1 });
     expect((await messagesOf(await only(w)))[0].reactions).toEqual({ cliente: "🙏" });
     await about(w, "n3", { type: "reaction", reaction: { message_id: wamid("nunca"), emoji: "🙏" } });
-    expect(await sweepNotices(minutes(2, new Date()), Date.now() + 60_000)).toMatchObject({ done: 1 });
+    await sweepIn(2, 5, 10);
+    expect((await inbox()).map((n) => n.tries)).toEqual([4]);
+    expect(await sweepNotices(minutes(20, new Date()), Date.now() + 60_000)).toMatchObject({ done: 1 });
     expect(await inbox()).toEqual([]);
   });
 });
@@ -231,6 +328,29 @@ describe("a situação de cada mensagem", () => {
     const after = await only(w);
     expect(after).toMatchObject({ assigneeId: w.ana.id, unread: 0, lastText: "Segue" });
     expect(after.waitingSince).toBeUndefined();
+  });
+
+  it("a confirmação que chega depois de encerrar não reabre a conversa", async () => {
+    const w = await chatWorld();
+    const chat = await makeChat(w, { phone: JOANA, assigneeId: w.bruno.id });
+    metaSays("/messages", "sem resposta", true);
+    const sent = await sendMessage(w.id, { chatId: chat.id, requestId: "clique-o2", text: "Segue a guia" }, bruno(w), ago(1));
+    expect(sent.state).toBe("incerta");
+    await receive(w, { id: "o3", text: "Recebi, obrigada" });
+    await changeChat(w.id, chat.id, { kind: "encerrar" }, bruno(w));
+    await status(w, wamid("o2"), "delivered", { biz_opaque_callback_data: sent.id });
+    expect(await now(sent.id)).toMatchObject({ state: "entregue" });
+    expect((await only(w)).status).toBe("encerrada");
+  });
+
+  it("o código posto por outro sistema não segura as situações do mesmo aviso", async () => {
+    const w = await chatWorld();
+    const chat = await makeChat(w, { phone: JOANA });
+    const sent = await sendMessage(w.id, { chatId: chat.id, requestId: "clique-o4", text: "Oi" }, bruno(w));
+    const said = (id: string, ref: string) => ({ id, status: "delivered", timestamp: seconds(new Date()), recipient_id: JOANA, biz_opaque_callback_data: ref });
+    await notify(w.wabaId, [change(w, "messages", { statuses: [said(wamid("o5"), "crm/campanha/77"), said(sent.wamid!, sent.id)] })]);
+    expect((await now(sent.id)).state).toBe("entregue");
+    expect(await inbox()).toEqual([]);
   });
 
   it("aceita que volta recusada: o cliente continua esperando, e o motivo aparece", async () => {
@@ -270,9 +390,56 @@ describe("sobre a pessoa", () => {
     await notify(w.wabaId, [change(w, "messages", { messages: [{ id: wamid("r2"), from: JOANA, timestamp: seconds(new Date()), type: "system", system: { type: "user_changed_number", wa_id: "558877665544" } }] })]);
     const chat = await only(w);
     expect(chat.phone).toBe("558877665544");
-    expect(await texts(chat)).toEqual(["Bom dia", "Trocou de número: agora é (88) 97766-5544"]);
+    expect(await texts(chat)).toEqual(["Bom dia", "Trocou de número: agora é (88) 97766-5544. O cadastro do cliente ainda tem o antigo."]);
     await receive(w, { id: "r3", from: "558877665544", text: "Oi do novo" });
     expect(await only(w)).toMatchObject({ unread: 2 });
+  });
+
+  const system = (w: ChatWorld, id: string, data: Record<string, unknown>, from?: string) => notify(w.wabaId, [change(w, "messages", { messages: [{ ...(from ? { from } : {}), id: wamid(id), timestamp: seconds(new Date()), type: "system", system: data }] })]);
+  const moved = (w: ChatWorld, id: string) => system(w, id, { type: "user_changed_number", wa_id: "558897776655" }, JOANA);
+  const guides = (w: ChatWorld) => reviewBatch(w.id, { channelId: w.channel.id, kind: "documentos", from: { folder: "fiscal", competence: "2026-11" } }, bruno(w));
+
+  it("quem trocou de número continua com os clientes, e a guia seguinte vai para o novo", async () => {
+    const w = await chatWorld();
+    await receive(w, { id: "r4", at: ago(5) });
+    const clients = async () => clientsOf(await only(w), (await officeBook(w.id)).book).sort();
+    expect(await clients()).toEqual([w.oficina, w.padaria].sort());
+    await moved(w, "r5");
+    expect(await clients()).toEqual([w.oficina, w.padaria].sort());
+    await driveFile(w, { name: "DAS.pdf" });
+    const [row] = (await guides(w)).rows;
+    expect([row.clientName, row.contacts[0].phone]).toEqual(["Padaria Central", "558897776655"]);
+  });
+
+  it("o contato que alguém já escolheu para receber continua sendo o escolhido", async () => {
+    const w = await chatWorld();
+    await receive(w, { id: "r6", at: ago(5) });
+    await makeChat(w, { phone: "5588988110066", profileName: "Sócio", linked: [w.padaria], receives: [w.padaria] });
+    await moved(w, "r7");
+    expect((await chatWith(w, "558897776655")).receives).toEqual([w.oficina]);
+    await driveFile(w, { name: "DAS.pdf" });
+    expect((await guides(w)).rows[0].contacts[0].phone).toBe("5588988110066");
+  });
+
+  it("a Meta só disse que o código mudou: a resposta vai pelo código, e não para o telefone antigo", async () => {
+    const w = await chatWorld();
+    await receive(w, { id: "r8", userId: "BR.111", at: ago(5) });
+    await system(w, "r9", { type: "user_changed_user_id", previous_user_id: "BR.111", user_id: "BR.222" });
+    await receive(w, { id: "r10", from: "", userId: "BR.222", text: "Mudei de número" });
+    const chat = await only(w);
+    expect([chat.phone, chat.userId]).toEqual([undefined, "BR.222"]);
+    expect(await texts(chat)).toContain("Trocou de número, e o WhatsApp não informou o novo. O cadastro do cliente ainda tem o antigo.");
+    await sendMessage(w.id, { chatId: chat.id, requestId: "clique-r11", text: "Certo" }, ana(w));
+    expect(sentMessages().at(-1)).toMatchObject({ recipient: "BR.222" });
+    expect(sentMessages().at(-1)).not.toHaveProperty("to");
+  });
+
+  it("conhecida só pelo código, e agora com telefone: é a mesma conversa", async () => {
+    const w = await chatWorld();
+    await receive(w, { id: "r12", from: "", userId: "BR.333", text: "Oi", at: ago(5) });
+    await system(w, "r13", { type: "user_changed_number", wa_id: "558897776655", user_id: "BR.444", previous_user_id: "BR.333" }, "558896665544");
+    await receive(w, { id: "r14", from: "558897776655", userId: "BR.444", text: "Mudei" });
+    expect(await only(w)).toMatchObject({ phone: "558897776655", userId: "BR.444", unread: 2 });
   });
 
   it("a agenda do celular dá nome, e quem nunca escreveu não aparece até escrever", async () => {
@@ -332,6 +499,73 @@ describe("as conversas antigas do celular", () => {
     expect(other.file).toBeUndefined();
   });
 
+  it("a foto que chega depois da linha dela muda também a lista", async () => {
+    const w = await chatWorld();
+    await history(w, 100, [thread(JOANA, [["v3", "cliente", 300, { type: "media_placeholder" }]])]);
+    expect((await only(w)).lastText).toBe("Foto, áudio ou arquivo que ficou só no celular.");
+    await notify(w.wabaId, [change(w, "history", { messages: [{ id: wamid("v3"), from: JOANA, timestamp: seconds(ago(300)), type: "image", image: { id: "m801", mime_type: "image/jpeg", caption: "Comprovante" } }] })]);
+    expect((await only(w)).lastText).toBe("Foto: Comprovante");
+  });
+
+  it("os pedaços vêm fora de ordem, e quem já foi respondido não aparece esperando", async () => {
+    const w = await chatWorld();
+    await history(w, 50, [thread(JOANA, [["w5", "cliente", 600]])]);
+    expect(toAnswer(await only(w))).toBe(true);
+    await history(w, 100, [thread(JOANA, [["w6", "escritorio", 480]])]);
+    expect(toAnswer(await only(w))).toBe(false);
+  });
+
+  it("várias no mesmo segundo ficam na ordem em que vieram, da mais nova para a mais antiga ou ao contrário", async () => {
+    const w = await chatWorld();
+    const names = ["um", "dois", "três", "quatro", "cinco", "seis"];
+    const rows = (prefix: string, order: string[]) => order.map((n): [string, "cliente", number, Record<string, unknown>] => [`${prefix}${n}`, "cliente", 300, { type: "text", text: { body: n } }]);
+    await history(w, 50, [thread(JOANA, rows("a", names))]);
+    expect(await texts(await only(w))).toEqual(names);
+    const [older, newer]: [string, "cliente", number][] = [["z9", "cliente", 900], ["z8", "cliente", 200]];
+    await history(w, 100, [thread("558877001199", [newer, ...rows("b", [...names].reverse()), older])]);
+    expect(await texts(await chatWith(w, "558877001199"))).toEqual(["z9", ...names, "z8"]);
+  });
+
+  it("uma conversa que não entra não segura as outras", async () => {
+    const w = await chatWorld();
+    const busy = vi.spyOn(docdb, "runTransaction").mockRejectedValueOnce(new Error("o banco recusou"));
+    await history(w, 100, [thread("558877002211", [["z1", "cliente", 300]]), thread(JOANA, [["z2", "cliente", 300]])]);
+    busy.mockRestore();
+    expect((await chatsOf(w)).map((c) => c.phone)).toEqual([JOANA]);
+    expect((await channelNow(w)).historySync).toBe("pronta");
+    expect(await inbox()).toMatchObject([{ error: expect.stringContaining("o banco recusou") }]);
+    await sweepIn(2);
+    expect(await chatsOf(w)).toHaveLength(2);
+    expect(await inbox()).toEqual([]);
+  });
+
+  describe("o número caiu e voltou", () => {
+    /** Ligado há dias: o que é de hoje chegou enquanto ele estava fora. */
+    const linkedLongAgo = async () => {
+      const w = await chatWorld();
+      await update(COLLECTIONS.partnerChatChannels, w.channel.id, { since: ago(20_000).toISOString() } as never);
+      return w;
+    };
+
+    it("quem escreveu nesse tempo entra em Para responder, e a equipe vê", async () => {
+      const w = await linkedLongAgo();
+      const old = { status: "encerrada", waitingSince: undefined, unread: 0, lastInboundAt: ago(9000).toISOString(), lastReplyAt: ago(8900).toISOString(), lastAt: ago(8900).toISOString(), lastFrom: "escritorio" } as const;
+      const chat = await makeChat(w, { phone: "558897004455", ...old });
+      await history(w, 100, [thread("558897004455", [["y5", "cliente", 3000]]), thread("558897004466", [["y6", "cliente", 120]])]);
+      const [known, fresh] = [await chatWith(w, "558897004455"), await chatWith(w, "558897004466")];
+      expect([toAnswer(known), known.lastText, toAnswer(fresh), fresh.oldHidden]).toEqual([true, "y5", true, undefined]);
+      expect((await messagesOf(chat))[0].history).toBeUndefined();
+    });
+
+    it("quem esperava e foi respondido pelo celular sai de lá", async () => {
+      const w = await linkedLongAgo();
+      await makeChat(w, { phone: JOANA, waitingSince: ago(600).toISOString(), lastInboundAt: ago(600).toISOString(), lastAt: ago(600).toISOString() });
+      await history(w, 100, [thread(JOANA, [["y7", "escritorio", 120]])]);
+      const chat = await only(w);
+      expect([toAnswer(chat), chat.unread, chat.lastText]).toEqual([false, undefined, "y7"]);
+    });
+  });
+
   it("o que o portal já tinha não entra de novo, e o histórico recusado fica dito", async () => {
     const w = await chatWorld();
     const chat = await makeChat(w, { phone: "5588988110055" });
@@ -371,6 +605,15 @@ describe("mensagens automáticas", () => {
     expect(sentMessages()).toHaveLength(1);
   });
 
+  it("sai mesmo quando outra parte do aviso não se resolve", async () => {
+    const w = await chatWorld();
+    await settings(w, { menuOn: true });
+    const said = inbound(w, { id: "z3" });
+    Object.assign(said.value, { statuses: [{ id: wamid("z4"), status: "delivered", timestamp: seconds(new Date()), recipient_id: JOANA, biz_opaque_callback_data: "a/b" }] });
+    await notify(w.wabaId, [said]);
+    expect(sentMessages()).toHaveLength(1);
+  });
+
   it("aviso preso no caminho não ganha resposta de robô, e a que não sai diz por quê", async () => {
     const w = await chatWorld();
     await settings(w, { closedOn: true, hours: closed });
@@ -407,6 +650,24 @@ describe("arquivos recebidos", () => {
     expect(await sweepFiles(new Date(), Date.now() + 60_000)).toMatchObject({ pronto: 0, left: 0 });
     expect(await sweepFiles(minutes(5, new Date()), Date.now() + 60_000)).toMatchObject({ pronto: 1 });
     expect((await messagesOf(chat))[0].file).toMatchObject({ state: "pronto" });
+  });
+
+  it("o que não cabe não é baixado à toa a cada volta", async () => {
+    const w = await chatWorld();
+    await create<OfficeDrive>(COLLECTIONS.partnerDrives, { officeId: w.id, usedBytes: 5 * 1024 ** 4, files: 0, folders: [] } as never, w.id);
+    let downloads = 0;
+    const real = fetch;
+    vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+      if (url.startsWith("https://lookaside")) downloads++;
+      return real(url, init);
+    });
+    await photo(w, "bb2");
+    for (const hours of [1, 2, 3]) await sweepFiles(minutes(hours * 61, new Date()), Date.now() + 60_000);
+    expect(downloads).toBe(0);
+    expect((await messagesOf(await only(w)))[0].file).toMatchObject({ state: "chegando", tries: 4 });
+    await update(COLLECTIONS.partnerDrives, w.id, { usedBytes: 0 } as never);
+    await sweepFiles(minutes(10 * 61, new Date()), Date.now() + 60_000);
+    expect([downloads, (await messagesOf(await only(w)))[0].file!.state]).toEqual([1, "pronto"]);
   });
 
   it("depois de sete dias a Meta apaga: para de tentar e diz por quê", async () => {

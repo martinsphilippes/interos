@@ -420,6 +420,12 @@ export async function readChatUpload(officeId: string, id: string, actor: Partne
 /** O anexo como fica ao entrar na conversa: quem chama grava (`writeFile`) na transação da mensagem. */
 export const lockChatUpload = async (tx: Transaction, file: DriveFile, at: string): Promise<DriveFile> => ({ ...(await lockUpload(tx, file)), status: "conversa", crc32: file.crc32, completedAt: at });
 
+/** O arquivo que está para vir do WhatsApp cabe? `id`: o espaço que uma tentativa interrompida dele reservou não conta outra vez. */
+export async function assertChatRoom(officeId: string, id: string, size: number, now: Date = new Date()): Promise<void> {
+  const [office, drive, before] = await Promise.all([beforeUpload(officeId, size, now), getById<OfficeDrive>(COLLECTIONS.partnerDrives, officeId), getById<DriveFile>(COLLECTIONS.partnerFiles, id)]);
+  assertRoom(drive ?? emptyDrive(officeId), size - (before?.size ?? 0), office);
+}
+
 /** Guarda o que chegou pelo WhatsApp. O id é de quem chama: repetir depois de uma interrupção não guarda dois. */
 export async function storeChatFile(officeId: string, input: { id: string; name: string; mimeType: string; bytes: Uint8Array }, from: PartnerActor, now: Date = new Date()): Promise<DriveFile> {
   const { id, name, mimeType, bytes } = input;

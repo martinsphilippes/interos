@@ -104,8 +104,11 @@ export interface DriveFile extends BaseEntity, DrivePlace {
   askId?: string;
   /** Solicitações em que foi anexado: quem vê uma delas o abre. */
   ticketIds?: string[];
-  /** Foi ao cliente pelo WhatsApp (ConnectInter, seção 8.9): a última vez. Se a mensagem falha, a marca sai. */
-  wa?: { at: string; byName: string; messageId: string };
+  /**
+   * Foi ao cliente pelo WhatsApp (ConnectInter, seção 8.9): a última vez. Se a mensagem falha, a marca sai. `unsure`: a Meta
+   * não respondeu, e pode não ter chegado.
+   */
+  wa?: { at: string; byName: string; messageId: string; unsure?: true };
   uploadedById: string;
   uploadedByName: string;
   completedAt?: string;

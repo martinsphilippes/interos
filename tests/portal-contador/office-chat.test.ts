@@ -18,6 +18,7 @@ import {
   contactKeys,
   filterQuickReplies,
   inView,
+  isLastLine,
   isOpenAt,
   joinChats,
   linkClient,
@@ -36,6 +37,7 @@ import {
   pickChat,
   previewOf,
   quickReplyQuery,
+  quoteText,
   signed,
   sortChats,
   usageCost,
@@ -80,6 +82,8 @@ describe("telefone e código do contato", () => {
   it("com ou sem o nono dígito é a mesma pessoa; número estrangeiro nunca se confunde com brasileiro", () => {
     expect(phoneKey("5588998112040")).toBe(phoneKey("558898112040"));
     expect(phoneKey("5588998112040")).not.toBe(phoneKey("5585998112040"));
+    // Celular que começa de 1 a 5 depois do 9 nunca existiu sem ele: sem o 9, é o fixo de outra pessoa.
+    expect(phoneKey("5511934567890")).not.toBe(phoneKey("551134567890"));
     // 11 dígitos dos Estados Unidos: pela regra do Brasil seria DDD 14 e o número 15555-0100.
     expect(contactKeys(CH, { phone: "14155550100" })).toEqual(["100/p:14155550100"]);
     expect(contactKeys(CH, { phone: "5588998112040", userId: "BR.1" })).toEqual(["100/p:558898112040", "100/u:BR.1"]);
@@ -117,6 +121,13 @@ describe("a mesma pessoa em duas conversas", () => {
     expect(pickChat([phone, older])?.id).toBe("c");
     expect(pickChat([code, phone, personal])?.id).toBe("d");
     expect(pickChat([])).toBeUndefined();
+  });
+
+  it("se uma das duas é reservada, cuida quem a via", () => {
+    const [open, reserved] = [chat({ id: "a", assigneeId: "bruno" }), chat({ id: "b", reserved: true, assigneeId: "ana" })];
+    expect(joinChats(open, reserved)).toMatchObject({ reserved: true, assigneeId: "ana" });
+    expect(joinChats(reserved, open)).toMatchObject({ reserved: true, assigneeId: "ana" });
+    expect(joinChats(open, chat({ id: "c", assigneeId: "ana" })).assigneeId).toBe("bruno");
   });
 
   it("junta o que cada uma sabia: quem espera, clientes, dono e a última linha", () => {
@@ -269,10 +280,17 @@ describe("o que cada mensagem muda", () => {
     expect(afterOutbound({}, m(5), "lote")).toMatchObject({ status: "encerrada" });
   });
 
-  it("escrever pelo celular numa encerrada não a reabre; por aqui, reabre", () => {
+  it("escrever pelo celular numa encerrada não a reabre, nem a confirmação que chega depois de encerrar", () => {
     expect(afterOutbound({ status: "encerrada" }, m(1), "pessoa")).toMatchObject({ status: "encerrada" });
-    expect(afterOutbound({ status: "encerrada" }, m(1), "pessoa", "ana")).toMatchObject({ status: "aberta", assigneeId: "ana" });
+    expect(afterOutbound({ status: "encerrada" }, m(1), "pessoa", "ana")).toMatchObject({ status: "encerrada", assigneeId: "ana" });
     expect(afterOutbound({}, m(1), "pessoa")).toMatchObject({ status: "aberta" });
+  });
+
+  it("a resposta atrasada não devolve à fila quem outra resposta já atendeu", () => {
+    const answered: Partial<Chat> = { status: "aberta", lastInboundAt: minutesAgo(10), lastReplyAt: minutesAgo(5), lastAt: minutesAgo(5) };
+    expect(afterOutbound(answered, m(20), "pessoa", "ana").waitingSince).toBeUndefined();
+    // Com duas perguntas, a que ficou depois da resposta é que espera.
+    expect(afterOutbound({ status: "aberta", waitingSince: minutesAgo(30), lastInboundAt: minutesAgo(10) }, m(20), "pessoa").waitingSince).toBe(minutesAgo(10));
   });
 
   it("a situação só anda para a frente, e a entrega depois da falha vale", () => {
@@ -288,20 +306,41 @@ describe("o que cada mensagem muda", () => {
 
   it("resume a mensagem numa linha, sem partir emoji", () => {
     expect(previewOf({ kind: "texto", text: "Bom dia!\nTudo bem?" })).toBe("Bom dia! Tudo bem?");
-    expect(previewOf({ kind: "documento", text: "a guia", file: { name: "DAS.pdf" } })).toBe("DAS.pdf: a guia");
+    // O nome do arquivo diz o que ele é a quem não abre a pasta dele: na lista, só o tipo.
+    expect(previewOf({ kind: "documento", text: "a guia" })).toBe("Documento: a guia");
     expect(previewOf({ kind: "imagem", text: "" })).toBe("Foto");
     expect(previewOf({ kind: "texto", text: "segredo", deletedAt: "x" })).toBe("Mensagem apagada");
     expect(previewOf({ kind: "texto", text: `${"a".repeat(119)}😀` })).toBe("a".repeat(119));
   });
+
+  it("a citação diz o nome do arquivo a quem o abre", () => {
+    const doc = { kind: "documento" as const, text: "a guia" };
+    expect(quoteText(doc, "DAS.pdf")).toBe("DAS.pdf: a guia");
+    expect(quoteText({ ...doc, text: "" }, "DAS.pdf")).toBe("DAS.pdf");
+    expect(quoteText(doc, undefined)).toBe("Documento: a guia");
+    expect(quoteText({ ...doc, deletedAt: "x" }, "DAS.pdf")).toBe("Mensagem apagada");
+    expect(quoteText({ kind: "imagem", text: "" }, "foto.jpg")).toBe("Foto");
+  });
+
+  it("sabe se é a mensagem que a lista mostra", () => {
+    const line = { at: minutesAgo(5), kind: "documento" as const, text: "a guia" };
+    expect(isLastLine({ lastAt: minutesAgo(5), lastText: "Documento: a guia" }, line)).toBe(true);
+    expect(isLastLine({ lastAt: minutesAgo(5), lastText: "outra do mesmo segundo" }, line)).toBe(false);
+    expect(isLastLine({ lastAt: minutesAgo(1), lastText: "Documento: a guia" }, line)).toBe(false);
+  });
 });
 
 describe("falha e histórico", () => {
-  it("a resposta que volta recusada devolve a conversa a quem responde", () => {
-    const chat = { status: "aberta", lastInboundAt: minutesAgo(10), lastReplyAt: minutesAgo(5) } as Partial<Chat>;
-    expect(afterFailure(chat, { at: minutesAgo(5) })).toEqual({ status: "aberta", waitingSince: minutesAgo(10) });
+  it("a resposta que volta recusada devolve a conversa a quem responde, com a espera de antes", () => {
+    const chat = { status: "aberta", lastInboundAt: minutesAgo(8), lastReplyAt: minutesAgo(5) } as Partial<Chat>;
+    const answers = minutesAgo(10);
+    expect(afterFailure(chat, { at: minutesAgo(5), answers })).toEqual({ status: "aberta", waitingSince: answers });
     // Outra mensagem saiu depois: a pessoa já foi respondida.
-    expect(afterFailure(chat, { at: minutesAgo(8) })).toEqual({});
-    expect(afterFailure({ ...chat, waitingSince: minutesAgo(3) }, { at: minutesAgo(5) }).waitingSince).toBe(minutesAgo(3));
+    expect(afterFailure(chat, { at: minutesAgo(8), answers })).toEqual({});
+    // Perguntou de novo: vale a espera mais antiga.
+    expect(afterFailure({ ...chat, waitingSince: minutesAgo(3) }, { at: minutesAgo(5), answers }).waitingSince).toBe(answers);
+    // Não respondia ninguém: o modelo que o escritório mandou por conta própria não põe o cliente na fila.
+    expect(afterFailure(chat, { at: minutesAgo(5) })).toEqual({});
   });
 
   it("do histórico, só o que ficou sem resposta no último dia entra em Para responder", () => {
@@ -313,8 +352,21 @@ describe("falha e histórico", () => {
     // O pedaço mais antigo, que chega depois, não muda como a conversa terminou.
     expect(afterHistory({ ...waiting }, [line("cliente", 5000), line("escritorio", 4000)], NOW)).toEqual({ status: "aberta", lastReplyAt: minutesAgo(200) });
     // A conversa que já andou depois de ligar o número manda em si mesma.
-    expect(afterHistory({ live: true, status: "encerrada", lastAt: minutesAgo(1) }, [line("cliente", 30)], NOW)).toEqual({});
+    expect(afterHistory({ live: true, status: "encerrada", lastAt: minutesAgo(1) }, [line("cliente", 30)], NOW)).toEqual({ status: "encerrada" });
     expect(afterHistory({}, [], NOW)).toEqual({});
+    // Os pedaços podem vir fora de ordem: a resposta que chega depois da pergunta tira da espera.
+    expect(afterHistory({ status: "aberta", waitingSince: minutesAgo(600), lastAt: minutesAgo(600) }, [line("escritorio", 480)], NOW)).toMatchObject({ status: "encerrada", waitingSince: undefined, lastFrom: "escritorio" });
+  });
+
+  it("na conversa já atendida por aqui, quem escreveu com o número fora espera, por mais tempo que faça", () => {
+    const line = (from: "cliente" | "escritorio", minutes: number) => ({ from, at: minutesAgo(minutes), preview: `há ${minutes}` });
+    const known: Partial<Chat> = { live: true, status: "encerrada", lastAt: minutesAgo(9000), lastReplyAt: minutesAgo(9000) };
+    expect(afterHistory(known, [line("cliente", 5000)], NOW)).toMatchObject({ status: "aberta", waitingSince: minutesAgo(5000), lastText: "há 5000" });
+    // Respondido pelo celular enquanto isso: sai de Para responder, e a conversa fica como estava.
+    const waiting: Partial<Chat> = { live: true, status: "aberta", waitingSince: minutesAgo(6000), unread: 2, lastAt: minutesAgo(6000) };
+    expect(afterHistory(waiting, [line("escritorio", 5000)], NOW)).toMatchObject({ status: "aberta", waitingSince: undefined, unread: undefined });
+    // Quem já esperava continua contando desde a primeira.
+    expect(afterHistory(waiting, [line("cliente", 5000)], NOW)).toMatchObject({ status: "aberta", waitingSince: minutesAgo(6000) });
   });
 });
 

@@ -12,7 +12,7 @@ import { BusinessError } from "../../auth/error-classes";
 import { getById, list } from "../../db";
 import { accountOf } from "../../integrations/meta-connect";
 import { downloadWhatsappMedia } from "../../integrations/whatsapp-cloud";
-import { discardChatFiles, storeChatFile } from "../drive";
+import { assertChatRoom, discardChatFiles, storeChatFile } from "../drive";
 import type { PartnerActor } from "../service";
 import { WHATSAPP_ACTOR, stableId, touch, withMessage, writeMessage } from "./store";
 
@@ -63,11 +63,13 @@ export async function fetchFile(messageId: string, now: Date = new Date()): Prom
   let permanent = false;
   try {
     const channel = await getById<ChatChannel>(COLLECTIONS.partnerChatChannels, message.channelId);
-    const got = await downloadWhatsappMedia(mediaId, CONVERSATION_MEDIA_MAX_BYTES, `Passa de ${formatBytes(CONVERSATION_MEDIA_MAX_BYTES)}. Veja no celular.`, channel ? accountOf(channel) : {});
+    const id = stableId("arquivo", message.id);
+    const tooBig = `Passa de ${formatBytes(CONVERSATION_MEDIA_MAX_BYTES)}. Veja no celular.`;
+    const got = await downloadWhatsappMedia(mediaId, CONVERSATION_MEDIA_MAX_BYTES, tooBig, channel ? accountOf(channel) : {}, (size) => assertChatRoom(message.officeId, id, size, now));
     if (got.ok) {
       const mimeType = receivedMimeType(got.mimeType ?? file.mime);
       const fullName = receivedFileName({ kind: META_KIND[message.kind] ?? "document", name }, mimeType, localTime(message.at));
-      const stored = await storeChatFile(message.officeId, { id: stableId("arquivo", message.id), name: fullName, mimeType, bytes: got.bytes }, from, now);
+      const stored = await storeChatFile(message.officeId, { id, name: fullName, mimeType, bytes: got.bytes }, from, now);
       if (await settle(messageId, { id: stored.id, name: stored.name, mime: stored.mimeType, size: stored.size, voice, state: "pronto" }, now)) return "pronto";
       await discardChatFiles(message.officeId, [stored.id]);
       return "ignorado";

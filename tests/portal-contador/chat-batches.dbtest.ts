@@ -205,7 +205,7 @@ describe("mandar", () => {
       { clientName: "Padaria Central", title: "guia do FGTS de novembro de 2026", state: "enviada" },
     ]);
     // Uma guia não responde a pergunta de ninguém, e cem guias não abrem cem conversas.
-    expect(await chatNow(lia)).toMatchObject({ status: "aberta", waitingSince: lia.waitingSince, assigneeId: w.ana.id, lastText: expect.stringContaining("DARF.pdf") });
+    expect(await chatNow(lia)).toMatchObject({ status: "aberta", waitingSince: lia.waitingSince, assigneeId: w.ana.id, lastText: expect.stringContaining("Documento: Olá! Segue um documento de Clínica Vida") });
     expect(await chatNow(joana)).toMatchObject({ status: "encerrada", templateAt: expect.any(String), live: true });
     expect((await chatNow(joana)).assigneeId).toBeUndefined();
     expect((await messagesOf(joana)).map((m) => [m.from, m.byName, m.file?.name, m.template?.title, m.batchId])).toEqual([

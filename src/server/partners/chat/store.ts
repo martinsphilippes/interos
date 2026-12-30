@@ -87,6 +87,8 @@ export interface MonthCount {
   sent?: number;
   billed?: ChatBilling;
   wait?: WaitBucket;
+  /** A resposta que tinha sido contada nesta faixa voltou: quem esperava continua esperando. */
+  unwait?: WaitBucket;
 }
 
 export function countMonth(tx: Transaction, { officeId, channelId }: Pick<Chat, "officeId" | "channelId">, when: Date, add: MonthCount) {
@@ -105,7 +107,7 @@ export function countMonth(tx: Transaction, { officeId, channelId }: Pick<Chat, 
       ...(add.received ? { received: plus(add.received) } : {}),
       ...(add.sent ? { sent: plus(add.sent) } : {}),
       ...(add.billed ? { billed: { [add.billed]: plus(1) } } : {}),
-      ...(add.wait ? { waits: { [add.wait]: plus(1) } } : {}),
+      ...(add.wait ? { waits: { [add.wait]: plus(1) } } : add.unwait ? { waits: { [add.unwait]: plus(-1) } } : {}),
     },
     { merge: true },
   );
@@ -191,6 +193,11 @@ export async function holdContact(tx: Transaction, channel: Pick<ChatChannel, "i
   const others = same.filter((c) => c !== before);
   const moving = await Promise.all(others.flatMap((c) => [COLLECTIONS.partnerChatMessages, COLLECTIONS.partnerChatBatchItems].map((name) => tx.get(orgQuery(name, [["chatId", "==", c.id]])))));
   const joined = before && others.reduce(joinChats, before);
+  // Trocou de número: o telefone e o código de antes não são mais desta pessoa. Se ela já escreveu do novo, vale o que essa
+  // conversa sabe dela.
+  const current = contactKeys(channel.id, ref);
+  const newer = was && found.find((c) => c.keys.some((key) => current.includes(key)));
+  const known = was ? { ...joined, phone: newer?.phone, userId: newer?.userId } : (joined ?? {});
   const fresh: Pick<Chat, "id" | "organizationId" | "officeId" | "channelId" | "createdAt" | "updatedAt" | "createdBy"> = {
     id: homes.find((home) => !home.exists)?.id ?? newId(COLLECTIONS.partnerChats),
     organizationId: ORG_ID,
@@ -200,7 +207,7 @@ export async function holdContact(tx: Transaction, channel: Pick<ChatChannel, "i
     updatedAt: at,
     createdBy: WHATSAPP_ACTOR,
   };
-  const chat: Chat = { ...(joined ?? fresh), ...withContact(channel.id, joined ?? {}, ref) };
+  const chat: Chat = { ...(joined ?? fresh), ...withContact(channel.id, known, ref) };
   const moved = moving.flatMap(docsOf);
   return {
     before,
@@ -243,6 +250,9 @@ export async function officeAttendants(officeId: string, tx?: Transaction): Prom
   const users = tx ? await tx.getAllUnlocked(...refs) : await Promise.all(refs.map((ref) => ref.get()));
   return new Map(users.filter((u) => u.exists).map((u) => [u.id, String(u.get("name"))]));
 }
+
+/** Quem responde pelo escritório: conversa reservada é só dele. */
+export const officeResponsibles = async (officeId: string): Promise<ReadonlySet<string>> => new Set((await membersQuery(officeId).get()).docs.filter((d) => d.get("role") === "responsavel").map((d) => String(d.get("partnerUserId"))));
 
 /** Telefones e donos dos clientes do escritório, com só os campos que isso pede. Dentro de uma transação, por ela. */
 export async function officeBook(officeId: string, tx?: Transaction): Promise<OfficeBook> {

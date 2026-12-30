@@ -53,8 +53,9 @@ import { ACCESS_DENIED_MESSAGE } from "@/server/auth/errors";
 import { requirePortalScreen } from "@/server/auth/partner-session";
 import { PARTNER_SESSION_COOKIE, encodePartnerSession } from "@/server/auth/partner-session-token";
 import type { BatchReview } from "@/server/partners/chat/batches";
-import { driveFile, fileOf, ownFolders, removeWorlds, restoreOutside, type World } from "./client-app-world";
-import { JOANA, background, channelNow, chatWith, chatWorld, fakeMeta, hashOf, linesOf, linkNumber, makeChat, makeTemplate, messagesOf, meta, metaSays, receive, refusal, sentMessages, stored, wamid, type ChatWorld } from "./chat-world";
+import { changeFiles } from "@/server/partners/drive";
+import { FULL, driveFile, fileOf, ownFolders, removeWorlds, restoreOutside, type World } from "./client-app-world";
+import { JOANA, background, change, channelNow, chatWith, chatWorld, fakeMeta, hashOf, linesOf, linkNumber, makeChat, makeTemplate, messagesOf, meta, metaSays, notify, receive, refusal, seconds, sentMessages, stored, wamid, type ChatWorld } from "./chat-world";
 
 beforeEach(() => {
   jar.clear();
@@ -161,6 +162,31 @@ describe("lista", () => {
     expect((await news(w, { busca: "joana" })).data.list!.rows[0]).toMatchObject({ clients: ["Oficina Boa Vista", "Padaria Central"], phone: "(88) 99911-2233", unread: 1, lastText: "Bom dia" });
   });
 
+  it.each(["Rescisao.pdf", "Rescisão 12/2026.pdf", "Rescisão: João.pdf", "Rescisão  João.pdf", undefined])("o que foi apagado ou corrigido não fica na lista, nem o nome do arquivo (%s)", async (filename) => {
+    const w = await office("carla");
+    meta.mime = "application/pdf";
+    const [gone, fixed] = [`some${++clicks}`, `muda${++clicks}`];
+    const file = (from: string, id: string, caption: string) => receive(w, { id, from, at: new Date(Date.now() - 300_000), raw: { type: "document", document: { id: "m1", mime_type: "application/pdf", ...(filename ? { filename } : {}), caption } } });
+    await file(JOANA, gone, "Demissão do João Silva");
+    await receive(w, { id: `${gone}x`, raw: { type: "revoke", revoke: { original_message_id: wamid(gone) } } });
+    await file("558897700113", fixed, "Senha do banco: 1234");
+    await receive(w, { id: `${fixed}x`, from: "558897700113", raw: { type: "edit", edit: { original_message_id: wamid(fixed), message: { type: "document", document: { caption: "Segue" } } } } });
+    const { rows } = (await news(w, { aba: "todas" })).data.list!;
+    expect(rows.map((r) => r.lastText).sort()).toEqual(["Documento: Segue", "Mensagem apagada"]);
+  });
+
+  it("a mensagem antiga que a conversa esconde da equipe também não aparece na lista", async () => {
+    const w = await office();
+    const phone = "558897700112";
+    const past = (id: string, minutes: number, text: string) => notify(w.wabaId, [change(w, "history", { history: [{ metadata: { progress: 100 }, threads: [{ id: phone, messages: [{ id: wamid(id), from: phone, timestamp: seconds(new Date(Date.now() - minutes * 60_000)), type: "text", text: { body: text } }] }] }] })]);
+    await receive(w, { id: "velha1", from: phone, name: "Marcos", at: new Date(Date.now() - 180 * 60_000), text: "Bom dia" });
+    await past("velha2", 60, "Saiu o resultado do meu exame");
+    const seen = async () => [(await news(w, { aba: "todas" })).data.list!.rows[0].lastText, (await open(w, (await chatWith(w, phone)).id)).data.messages.map((m) => m.text)];
+    expect(await seen()).toEqual(["Bom dia", ["Bom dia"]]);
+    signIn(w, "ana");
+    expect((await seen())[1]).toEqual(["Bom dia", "Saiu o resultado do meu exame"]);
+  });
+
   it("quem saiu do escritório, ou só consulta, não cuida de conversa", async () => {
     const w = await office();
     const chat = await makeChat(w, { assigneeId: w.carla.id });
@@ -258,6 +284,8 @@ describe("conversa", () => {
     expect(await refused(actions.revealMessageAction({ officeId: w.id, id: m.id }))).toBe(ACCESS_DENIED_MESSAGE);
     signIn(w, "ana");
     expect((await open(w, chat.id)).data.messages[0].hasOriginal).toBe(true);
+    // O arquivo dela também só abre depois do registro.
+    expect((await MEDIA(get(w, `/midia/${m.id}`), at({ mensagem: m.id }))).status).toBe(404);
     expect(await ok(actions.revealMessageAction({ officeId: w.id, id: m.id }))).toEqual({ text: "Me mande os valores", file: { state: "pronto", name: "Nota.pdf", mime: "application/pdf", size: 500 } });
     expect((await MEDIA(get(w, `/midia/${m.id}`), at({ mensagem: m.id }))).status).toBe(200);
     expect((await messagesOf(chat)).at(-1)!.text).toBe("Ana abriu uma mensagem apagada");
@@ -373,9 +401,38 @@ describe("arquivos", () => {
     const file = await stored(w, { name: "Retirada.pdf", folder: "f_socios" });
     const m = await makeMessage(w, chat, { kind: "documento", text: "", file: { id: file, name: "Retirada.pdf", mime: "application/pdf", size: 500, state: "pronto" } });
     expect((await open(w, chat.id)).data.messages[0].file).toMatchObject({ state: "pronto", inDrive: true });
+    await makeMessage(w, chat, { text: "Recebi", quote: m.wamid, at: ago(2) });
     signIn(w, "bruno");
-    expect((await open(w, chat.id)).data.messages[0].file).toEqual({ state: "fora" });
+    const seen = async () => (await open(w, chat.id)).data.messages;
+    expect((await seen())[0].file).toEqual({ state: "fora" });
+    expect((await seen())[1].quote).toMatchObject({ id: m.id, text: "Documento" });
     expect((await media(w, m.id)).status).toBe(404);
+    // Na lixeira, o nome continua escondido.
+    await changeFiles(w.id, [file], { kind: "excluir" }, w.ana, FULL);
+    expect(JSON.stringify(await seen())).not.toContain("Retirada");
+  });
+
+  it("o arquivo da pasta reservada não vai de novo pela mão de quem não a vê", async () => {
+    const w = await office("ana");
+    await ownFolders(w);
+    const chat = await makeChat(w);
+    const driveFileId = await stored(w, { name: "Retirada.pdf", folder: "f_socios" });
+    metaSays("/messages", refusal(131026), true);
+    const sent = (await send(w, chat.id, { driveFileId })).data;
+    expect([sent.state, (await news(w)).data.list!.rows[0].lastText]).toEqual(["falhou", "Oi"]);
+    signIn(w, "bruno");
+    expect((await send(w, chat.id, { again: sent.id })).status).toBe(400);
+    signIn(w, "ana");
+    expect((await send(w, chat.id, { again: sent.id })).data.state).toBe("enviada");
+    expect((await news(w, { aba: "todas" })).data.list!.rows[0].lastText).toBe("Documento");
+  });
+
+  it("o registro do arquivo no DriveInter não diz para quem foi, se a conversa é reservada", async () => {
+    const w = await office("ana");
+    const [reserved, common] = [await makeChat(w, { reserved: true, profileName: "Sócio Marcos" }), await makeChat(w, { profileName: "Beto" })];
+    for (const [chat, name] of [[reserved, "Acordo.pdf"], [common, "Guia.pdf"]] as const) await send(w, chat.id, { driveFileId: await stored(w, { name }) });
+    const files = await list<DriveFile>(COLLECTIONS.partnerFiles, { where: [["officeId", "==", w.id]] });
+    expect(files.map((f) => f.log.at(-1)!.text).sort()).toEqual(["Mandou pelo WhatsApp para Beto", "Mandou pelo WhatsApp para uma conversa reservada"]);
   });
 
   it("o que o navegador não abre só baixa, e quem abre o endereço errado lê o motivo", async () => {
@@ -575,6 +632,10 @@ describe("envio em lote", () => {
     expect(JSON.stringify(book.worksheets[0].getRow(2).values)).not.toMatch(/Padaria|Guia|Joana|9991/);
     signIn(w, "ana");
     expect((await detail(w, data.id)).data.rows[0]).toMatchObject({ clientName: "Padaria Central", chatId: chat.id });
+    // Excluída a conversa, a linha dela continua sem dizer.
+    await ok(actions.deleteChatAction({ officeId: w.id, id: chat.id }));
+    signIn(w, "carla");
+    expect((await detail(w, data.id)).data.rows[0]).toMatchObject({ clientName: "Conversa reservada", contactName: "", title: "" });
   });
 
   it("o de outro escritório não existe, e o pedido torto é recusado", async () => {
