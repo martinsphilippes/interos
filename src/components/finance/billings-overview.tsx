@@ -60,9 +60,12 @@ export function AttentionBanner({ attention, until, hidden, href }: { attention:
 const PART_CLASS: Record<TimelinePart, string> = {
   recebido: "bg-success",
   no_banco: "bg-info",
-  // Programado: azul listrado (textura), para não depender só da cor ao lado do "Boleto no banco".
-  programado: "bg-[repeating-linear-gradient(135deg,var(--color-info)_0_3px,var(--color-info-soft)_3px_7px)]",
+  // Agendado (vai ao banco sozinho): azul listrado, para não depender só da cor ao lado do "Boleto no banco". A emitir
+  // (emissão manual, longe do vencimento): cinza listrado.
+  agendado: "bg-[repeating-linear-gradient(135deg,var(--color-info)_0_3px,var(--color-info-soft)_3px_7px)]",
+  a_emitir: "bg-[repeating-linear-gradient(135deg,var(--color-muted-light)_0_3px,var(--color-track)_3px_7px)]",
   sem_boleto: "bg-warning",
+  aberto: "bg-info",
   vencido: "bg-danger",
 };
 
@@ -74,19 +77,18 @@ function rowLabel(row: TimelineRow): string {
   return first.slice(0, 4) === last.slice(0, 4) ? `${MONTHS[Number(first.slice(5, 7)) - 1]} a ${shortMonth(last)}` : `${shortMonth(first)} a ${shortMonth(last)}`;
 }
 
-/** Resumo da linha: "1.066 no banco · 10 pagas · 2 sem boleto" ou "vai ao banco a partir de 16/01". */
-function rowSummary(row: TimelineRow, connected: boolean): string {
+/** Resumo da linha: "1.066 no banco · 10 pagas · 2 sem boleto" ou "1.076 agendadas · vão ao banco a partir de 16/01". */
+function rowSummary(row: TimelineRow): string {
   const p = row.parts;
   if (row.key === "vencidas") return `${plural(row.count, "cobrança vencida", "cobranças vencidas")}`;
   const bits = [
     p.no_banco.count > 0 ? `${formatCount(p.no_banco.count)} no banco` : null,
     p.recebido.count > 0 ? `${plural(p.recebido.count, "paga")}` : null,
+    p.aberto.count > 0 ? `${formatCount(p.aberto.count)} em aberto` : null,
     p.sem_boleto.count > 0 ? `${formatCount(p.sem_boleto.count)} sem boleto` : null,
+    p.agendado.count > 0 ? `${plural(p.agendado.count, "agendada")}${row.bankFrom ? ` · ${p.agendado.count === 1 ? "vai" : "vão"} ao banco a partir de ${formatDateKey(row.bankFrom, "dd/MM")}` : ""}` : null,
+    p.a_emitir.count > 0 ? `${formatCount(p.a_emitir.count)} a emitir (manual)` : null,
   ].filter(Boolean);
-  if (p.programado.count > 0) {
-    const when = row.bankFrom ? `vai ao banco a partir de ${formatDateKey(row.bankFrom, "dd/MM")}` : connected && row.manual === 0 ? "indo ao banco" : "emissão manual";
-    bits.push(bits.length === 0 ? `programado · ${when}` : `${formatCount(p.programado.count)} programadas · ${when}`);
-  }
   return bits.join(" · ");
 }
 
@@ -130,7 +132,7 @@ export function CashTimeline({ rows, hidden, connected, leadDays }: { rows: Time
             </span>
             <span className="col-start-2 flex flex-wrap gap-x-2 text-xs text-muted md:col-start-auto md:block md:text-right">
               <span className="font-semibold tabular-nums text-foreground md:block md:text-[13px]">{hidden ? plural(row.count, "cobrança") : formatCurrency(row.total)}</span>
-              <span>{rowSummary(row, connected)}</span>
+              <span>{rowSummary(row)}</span>
             </span>
           </li>
         ))}
@@ -216,16 +218,41 @@ export function BillingTabsNav({ active, counts, until, hrefFor }: { active: Bil
   );
 }
 
-/** Cabeçalho da lista: quantas e quanto, dizendo quando há filtro. */
-export function BillingListSummary({ count, amount, hidden, filtered, paid }: { count: number; amount: number; hidden: boolean; filtered: boolean; paid?: boolean }) {
+/** Cabeçalho da lista: quantas e quanto, dizendo quando há filtro (e o recorte a mais, com o link que o tira). */
+export function BillingListSummary({
+  count,
+  amount,
+  hidden,
+  filtered,
+  paid,
+  note,
+}: {
+  count: number;
+  amount: number;
+  hidden: boolean;
+  filtered: boolean;
+  /** Na aba "Pagas": o complemento do valor ("recebidos", "recebidos em dezembro"). */
+  paid?: string;
+  note?: { text: string; clearHref: string };
+}) {
   return (
     <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 border-b border-border px-4 py-3">
       <p className="text-[15px] font-semibold tabular-nums">
         {plural(count, "cobrança")}
         {hidden ? null : <> · {money(amount, hidden)}</>}
-        {paid && !hidden ? <span className="font-normal text-muted"> recebidos</span> : null}
+        {paid && !hidden ? <span className="font-normal text-muted"> {paid}</span> : null}
       </p>
-      {filtered ? <p className="text-xs text-muted">No filtro (os cartões do topo mostram a empresa toda)</p> : null}
+      <p className="flex flex-wrap items-baseline gap-x-3 text-xs text-muted">
+        {note ? (
+          <span>
+            {note.text} ·{" "}
+            <Link href={note.clearHref} className="font-medium text-foreground underline underline-offset-2">
+              ver todas
+            </Link>
+          </span>
+        ) : null}
+        {filtered ? <span>No filtro (os cartões do topo mostram a empresa toda)</span> : null}
+      </p>
     </div>
   );
 }

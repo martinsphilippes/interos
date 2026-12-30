@@ -10,7 +10,9 @@
  *   boleto vivo no banco de cobrança paga/cancelada.
  *
  * A situação de cada cobrança (a etiqueta da lista e a cor da linha do tempo) é uma só: recebido, vencido, boleto no
- * banco, programado (sem boleto ainda, sem problema: o banco recebe N dias antes) ou sem boleto (precisa de ação).
+ * banco, agendado (sem boleto ainda e sem problema: vai ao banco sozinho N dias antes), a emitir (emissão manual,
+ * longe do vencimento) ou sem boleto (precisa de ação). "Programado" é só o prazo (depois de 30 dias), nos cartões e
+ * na aba — palavras diferentes para coisas diferentes.
  *
  * Módulo puro (sem banco de dados): pode ser usado por Client Components e testado direto.
  */
@@ -22,18 +24,23 @@ import { dateKey } from "@/lib/format";
 /** Fronteira entre "Vence até" e "Programado" (a mesma das faixas da Contas a Receber). */
 export const SOON_DAYS = 30;
 
-export type BillingSituation = "recebido" | "vencido" | "no_banco" | "programado" | "sem_boleto" | "cancelada";
+export type BillingSituation = "recebido" | "vencido" | "no_banco" | "agendado" | "a_emitir" | "sem_boleto" | "cancelada";
 
-/** Situações que aparecem na linha do tempo, na ordem das barras (vencido fica numa linha própria). */
-export const TIMELINE_PARTS = ["recebido", "no_banco", "programado", "sem_boleto", "vencido"] as const;
+/**
+ * Partes da linha do tempo, na ordem das barras (vencido fica numa linha própria). "aberto" só aparece para quem não vê
+ * a situação do boleto (sem a seção Boleto / PIX): as partes do boleto viram uma só.
+ */
+export const TIMELINE_PARTS = ["recebido", "no_banco", "agendado", "a_emitir", "sem_boleto", "aberto", "vencido"] as const;
 export type TimelinePart = (typeof TIMELINE_PARTS)[number];
 
-export const SITUATION_LABELS: Record<BillingSituation, string> = {
+export const SITUATION_LABELS: Record<BillingSituation | "aberto", string> = {
   recebido: "Recebido",
   vencido: "Vencido",
   no_banco: "Boleto no banco",
-  programado: "Programado",
+  agendado: "Boleto agendado",
+  a_emitir: "A emitir",
   sem_boleto: "Sem boleto",
+  aberto: "Em aberto",
   cancelada: "Cancelada",
 };
 
@@ -58,8 +65,14 @@ export function billingSituation(b: PanoramaBilling, today: string): BillingSitu
   if (b.status === "vencida") return "vencido";
   if (billingHasBoleto(b)) return "no_banco";
   const bank = bankEmissionState(b);
-  if (bank === "agendada" || bank === "emitindo") return "programado";
-  return daysBetween(today, dueKeyOf(b)) <= SOON_DAYS ? "sem_boleto" : "programado";
+  if (bank === "agendada" || bank === "emitindo") return "agendado";
+  return daysBetween(today, dueKeyOf(b)) <= SOON_DAYS ? "sem_boleto" : "a_emitir";
+}
+
+/** Quanto a cobrança vale nas somas das telas: paga, o valor pago; cancelada, nada; as outras, o valor. */
+export function billingValue(b: Pick<Billing, "status" | "amount"> & Partial<Pick<Billing, "paidAmount">>): number {
+  if (b.status === "cancelada") return 0;
+  return b.status === "paga" ? (b.paidAmount ?? b.amount) : b.amount;
 }
 
 /** Problemas da emissão no banco que pedem alguém (o badge do boleto diz qual e o menu da cobrança resolve). */
@@ -124,9 +137,9 @@ export interface TimelineRow {
   total: number;
   count: number;
   parts: Record<TimelinePart, AmountCount>;
-  /** Programadas com emissão automática: a primeira data em que vão ao banco (vencimento − prazo), se ainda não chegou. */
+  /** Agendadas (emissão automática): a primeira data em que vão ao banco (vencimento − prazo), se ainda não chegou. */
   bankFrom?: string;
-  /** Programadas sem emissão automática (o boleto é registrado à mão). */
+  /** A emitir (emissão manual, longe do vencimento). */
   manual: number;
 }
 
@@ -135,6 +148,7 @@ export interface BillingPanorama {
   /** Último dia do "Vence até" (hoje + 30). */
   until: string;
   overdue: AmountCount;
+  /** `scheduled`: agendadas (vão ao banco sozinhas); `withoutBoleto`: sem boleto (precisam de ação). */
   dueSoon: AmountCount & { withBoleto: number; scheduled: number; withoutBoleto: number };
   scheduled: AmountCount & { firstMonth?: string; lastMonth?: string };
   /** Pago no mês corrente (AAAA-MM), pela data do pagamento. */
@@ -186,7 +200,7 @@ export function billingPanorama(billings: readonly PanoramaBilling[], { today, l
     const situation = billingSituation(b, today);
     if (b.status === "paga" && b.paidAt && dateKey(b.paidAt).slice(0, 7) === month) add(received, b.paidAmount ?? b.amount);
     if (needsAttention(b, today)) {
-      add(attention, b.amount);
+      add(attention, billingValue(b));
       const bank = bankEmissionState(b);
       if (bank === "a_baixar") attention.toWriteOff += 1;
       else if (bank && BANK_ISSUES.has(bank)) attention.bankIssues += 1;
@@ -203,7 +217,7 @@ export function billingPanorama(billings: readonly PanoramaBilling[], { today, l
       if (days <= SOON_DAYS) {
         add(dueSoon, b.amount);
         if (situation === "no_banco") dueSoon.withBoleto += 1;
-        else if (situation === "programado") dueSoon.scheduled += 1;
+        else if (situation === "agendado") dueSoon.scheduled += 1;
         else dueSoon.withoutBoleto += 1;
       } else {
         add(scheduled, b.amount);
@@ -218,15 +232,12 @@ export function billingPanorama(billings: readonly PanoramaBilling[], { today, l
     if (b.status === "paga" && dueMonth < month) continue;
     const key = dueMonth < month ? month : dueMonth;
     const row = byMonth.get(key) ?? { parts: emptyParts(), manual: 0 };
-    const part: TimelinePart = situation === "cancelada" ? "programado" : situation;
-    add(row.parts[part], b.status === "paga" ? (b.paidAmount ?? b.amount) : b.amount);
-    if (situation === "programado") {
-      const bank = bankEmissionState(b);
-      if ((bank === "agendada" || bank === "emitindo") && leadDays !== null) {
-        const goes = emissionDateKey(due, leadDays);
-        if (goes > today && (!row.bankFrom || goes < row.bankFrom)) row.bankFrom = goes;
-      } else if (bank !== "agendada" && bank !== "emitindo") row.manual += 1;
-    }
+    if (situation === "cancelada") continue;
+    add(row.parts[situation], billingValue(b));
+    if (situation === "agendado" && leadDays !== null) {
+      const goes = emissionDateKey(due, leadDays);
+      if (goes > today && (!row.bankFrom || goes < row.bankFrom)) row.bankFrom = goes;
+    } else if (situation === "a_emitir") row.manual += 1;
     byMonth.set(key, row);
   }
 
@@ -284,5 +295,28 @@ export function redactPanorama(p: BillingPanorama): BillingPanorama {
     received: zero(p.received),
     attention: zero(p.attention),
     timeline: p.timeline.map((r) => ({ ...r, total: 0, parts: Object.fromEntries(TIMELINE_PARTS.map((k) => [k, zero(r.parts[k])])) as Record<TimelinePart, AmountCount> })),
+  };
+}
+
+/**
+ * Panorama sem a situação do boleto (quem não tem a seção Boleto / PIX): sem a atenção (ela diz quais não têm
+ * boleto), sem a divisão do "Vence até" por boleto e, na linha do tempo, boleto no banco, agendado, a emitir e sem
+ * boleto viram uma parte só, "Em aberto".
+ */
+export function hideBoletoInfo(p: BillingPanorama): BillingPanorama {
+  const merged = ["no_banco", "agendado", "a_emitir", "sem_boleto"] as const;
+  return {
+    ...p,
+    dueSoon: { ...p.dueSoon, withBoleto: 0, scheduled: 0, withoutBoleto: 0 },
+    attention: { amount: 0, count: 0, dueDates: [], missing: 0, missingOverdue: 0, bankIssues: 0, toWriteOff: 0 },
+    timeline: p.timeline.map((r) => {
+      const parts = { ...r.parts };
+      const open = merged.reduce((acc, k) => ({ amount: acc.amount + parts[k].amount, count: acc.count + parts[k].count }), { amount: 0, count: 0 });
+      for (const k of merged) parts[k] = { amount: 0, count: 0 };
+      parts.aberto = { amount: Math.round(open.amount * 100) / 100, count: open.count };
+      const { bankFrom: _bankFrom, ...rest } = r;
+      void _bankFrom;
+      return { ...rest, parts, manual: 0 };
+    }),
   };
 }
