@@ -251,6 +251,8 @@ export const planningWindow = (today: string): string[] => Array.from({ length: 
 const MONTHS_AFTER = ["do próprio mês", "do mês seguinte", "do 2º mês seguinte", "do 3º mês seguinte"];
 export const MONTH_NAMES = ["janeiro", "fevereiro", "março", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"] as const;
 export const monthLabel = (month: string): string => `${MONTH_NAMES[Number(month.slice(5, 7)) - 1]} de ${month.slice(0, 4)}`;
+/** O mês como se fala no rótulo dos cartões: "dezembro" no ano de `today`; "dezembro de 2025" em outro ano. */
+export const monthName = (month: string, today: string): string => (month.slice(0, 4) === today.slice(0, 4) ? MONTH_NAMES[Number(month.slice(5, 7)) - 1] : monthLabel(month));
 
 /** Prazo em texto: "Dia 20 do mês seguinte (antecipa se não for dia útil)". */
 export function dueLabel({ due, recurrence }: Pick<OfficeRoutine, "recurrence" | "due">): string {

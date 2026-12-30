@@ -11,7 +11,7 @@ import { getSignatureSettings, listContractTemplates } from "@/server/finance/co
 import { listSignatureInbox } from "@/server/finance/signature-inbox";
 import { getIntegrationFlags } from "@/server/integrations/status";
 import { COLLECTIONS, type Client, type Contract, type User } from "@/domain/types";
-import { formatNumber } from "@/lib/format";
+import { formatCurrency, formatNumber, plural } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { PageContainer } from "@/components/layout/page-container";
 import { Card } from "@/components/ui/card";
@@ -140,21 +140,54 @@ async function QueueTab({ user }: { user: Awaited<ReturnType<typeof requireScree
   const pendingSigners = queue.waiting.reduce((s, r) => s + r.pendingCount, 0);
   const oldest = queue.waiting.reduce((m, r) => Math.max(m, r.daysWaiting), 0);
   const reminders = queue.waiting.reduce((s, r) => s + r.remindersSent, 0);
+  const monthly = queue.waiting.reduce((s, r) => s + r.monthlyTotal, 0);
+  // Cartões (padrão dos painéis): todos contam a lista "Em assinatura" logo abaixo, e o clique leva até ela. Sem a seção
+  // Aguardando, não há cartão (antes apareciam zerados). "Em assinatura" e não "Aguardando assinatura": o cartão de mesmo
+  // nome em Contratos conta pelo status do contrato; aqui é o documento gerado e ainda sem todas as assinaturas.
+  const list = "/financeiro/assinaturas?aba=fila#em-assinatura";
+  const waiting = queue.waiting.length;
   return (
     <>
-      <KpiStrip columns={4} className="mb-6">
-        <StatCard label="Aguardando assinatura" value={formatNumber(queue.waiting.length)} icon={<PenLine />} tone={queue.waiting.length > 0 ? "info" : "neutral"} compact />
-        <StatCard label="Signatários pendentes" value={formatNumber(pendingSigners)} icon={<Users />} tone={pendingSigners > 0 ? "warning" : "success"} compact />
-        <StatCard label="Maior espera" value={`${oldest} dia(s)`} icon={<Hourglass />} tone={oldest > 5 ? "danger" : oldest > 2 ? "warning" : "neutral"} compact />
-        <StatCard label="Lembretes enviados" value={formatNumber(reminders)} icon={<BellRing />} hint="desde a geração do documento" compact />
-      </KpiStrip>
+      {show.waiting ? (
+        <KpiStrip columns={4} className="mb-6">
+          <StatCard
+            label="Em assinatura"
+            value={formatNumber(waiting)}
+            count={caps.contractValues && waiting > 0 ? `${formatCurrency(monthly)} por mês` : undefined}
+            icon={<PenLine />}
+            tone={waiting > 0 ? "info" : "neutral"}
+            hint={waiting > 0 ? "Documento gerado, falta alguém assinar" : "Nenhum documento esperando assinatura"}
+            href={list}
+            compact
+          />
+          <StatCard
+            label="Signatários pendentes"
+            value={formatNumber(pendingSigners)}
+            icon={<Users />}
+            tone={pendingSigners > 0 ? "warning" : "success"}
+            hint={pendingSigners > 0 ? `Ainda sem assinar, ${waiting === 1 ? "no contrato" : `nos ${formatNumber(waiting)} contratos`} em assinatura` : "Nenhuma assinatura pendente"}
+            href={list}
+            compact
+          />
+          <StatCard
+            label="Maior espera"
+            value={plural(oldest, "dia")}
+            icon={<Hourglass />}
+            tone={oldest > 5 ? "danger" : oldest > 2 ? "warning" : "neutral"}
+            hint="Desde o envio; sem registro dele, desde a última alteração"
+            href={list}
+            compact
+          />
+          <StatCard label="Lembretes enviados" value={formatNumber(reminders)} icon={<BellRing />} hint="Desde a geração do documento, nos contratos em assinatura" href={list} compact />
+        </KpiStrip>
+      ) : null}
 
       {show.waiting ? (
-        <section className="mb-8">
-          <SectionTitle title="Aguardando assinatura" count={queue.waiting.length} description="Mais antigos primeiro." />
+        <section id="em-assinatura" className="mb-8 scroll-mt-24">
+          <SectionTitle title="Em assinatura" count={queue.waiting.length} description="Documento gerado e alguém ainda não assinou. Mais antigos primeiro." />
           {queue.waiting.length === 0 ? (
             <Card>
-              <EmptyState size="sm" icon={<PenLine />} title="Nenhum contrato aguardando assinatura" description="Contratos com documento gerado aparecem aqui até todos assinarem." />
+              <EmptyState size="sm" icon={<PenLine />} title="Nenhum contrato em assinatura" description="Contratos com documento gerado aparecem aqui até todos assinarem." />
             </Card>
           ) : (
             <SignaturesList rows={queue.waiting} mode="waiting" integrations={integrations} />

@@ -3,6 +3,7 @@ import Link from "next/link";
 import { History, Landmark, Tags, Target, TrendingUp, TriangleAlert } from "lucide-react";
 import { requireScreen } from "@/server/auth/session";
 import { getRegistryWorkspace } from "@/server/finance-registry/queries";
+import { plural } from "@/lib/format";
 import { PageContainer } from "@/components/layout/page-container";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { KpiStrip } from "@/components/ui/kpi-strip";
@@ -34,6 +35,9 @@ export default async function FinanceRegistryPage({ searchParams }: { searchPara
   const item = first(sp.item);
   const ws = await getRegistryWorkspace(user, { tab: first(sp.aba), item });
   const importButton = ws.importPlan && ws.can.import ? <ImportButton plan={ws.importPlan} /> : null;
+  // ?filtro=sem-centro: a aba Categorias abre só com as que estão sem centro de custo (a lista do cartão).
+  const onlyWithoutCenter = ws.tab === "categorias" && first(sp.filtro) === "sem-centro";
+  const withoutCenter = ws.counts.withoutCenter;
 
   return (
     <PageContainer size="full" className="max-w-[1680px]">
@@ -54,11 +58,23 @@ export default async function FinanceRegistryPage({ searchParams }: { searchPara
         }
         mobileColumns={2}
       >
-        {ws.visibleTabs.includes("contas") ? <StatCard label="Contas ativas" value={ws.counts.accounts} icon={<Landmark />} tone="info" href="/financeiro/cadastros?aba=contas" compact /> : null}
-        {ws.visibleTabs.includes("centros") ? <StatCard label="Centros ativos" value={ws.counts.centers} icon={<Target />} tone="secondary" href="/financeiro/cadastros?aba=centros" compact /> : null}
-        {ws.visibleTabs.includes("categorias") ? <StatCard label="Categorias ativas" value={ws.counts.categories} hint={`${ws.counts.subcategories} subcategoria(s)`} icon={<Tags />} tone="brand" href="/financeiro/cadastros?aba=categorias" compact /> : null}
-        {ws.visibleTabs.includes("categorias") ? <StatCard label="Sem centro de custo" value={ws.counts.withoutCenter} icon={<TriangleAlert />} tone={ws.counts.withoutCenter ? "warning" : "success"} valueTone={ws.counts.withoutCenter > 0} href="/financeiro/cadastros?aba=categorias" compact /> : null}
-        {ws.visibleTabs.includes("indices") ? <StatCard label="Índices de reajuste" value={ws.counts.indices} icon={<TrendingUp />} tone="info" href="/financeiro/cadastros?aba=indices" compact /> : null}
+        {ws.visibleTabs.includes("contas") ? <StatCard label="Contas ativas" value={ws.counts.accounts} icon={<Landmark />} tone="info" hint="Contas financeiras não arquivadas" href="/financeiro/cadastros?aba=contas" compact /> : null}
+        {ws.visibleTabs.includes("centros") ? <StatCard label="Centros ativos" value={ws.counts.centers} icon={<Target />} tone="secondary" hint="Centros de custo não arquivados" href="/financeiro/cadastros?aba=centros" compact /> : null}
+        {ws.visibleTabs.includes("categorias") ? <StatCard label="Categorias ativas" value={ws.counts.categories} hint={`Só o nível 1 · mais ${plural(ws.counts.subcategories, "subcategoria")}`} icon={<Tags />} tone="brand" href="/financeiro/cadastros?aba=categorias" compact /> : null}
+        {ws.visibleTabs.includes("categorias") ? (
+          <StatCard
+            label="Sem centro de custo"
+            value={withoutCenter}
+            icon={<TriangleAlert />}
+            tone={withoutCenter ? "warning" : "success"}
+            valueTone={withoutCenter > 0}
+            hint={withoutCenter ? "Categorias ativas sem centro: aplique um" : "Todas as categorias têm centro"}
+            href={withoutCenter ? "/financeiro/cadastros?aba=categorias&filtro=sem-centro" : "/financeiro/cadastros?aba=categorias"}
+            className={onlyWithoutCenter ? "border-brand" : undefined}
+            compact
+          />
+        ) : null}
+        {ws.visibleTabs.includes("indices") ? <StatCard label="Índices de reajuste" value={ws.counts.indices} icon={<TrendingUp />} tone="info" hint="Índices ativos para reajustar contratos" href="/financeiro/cadastros?aba=indices" compact /> : null}
       </KpiStrip>
 
       <RegistryTabs current={ws.tab} visible={ws.visibleTabs} />
@@ -67,7 +83,7 @@ export default async function FinanceRegistryPage({ searchParams }: { searchPara
         <div className="min-w-0">
           {ws.tab === "contas" ? <AccountsPanel rows={ws.accounts} can={{ values: ws.can.values, ...ws.can.accounts }} /> : null}
           {ws.tab === "centros" ? <CentersPanel rows={ws.centers} can={ws.can.centers} canImport={Boolean(importButton)} /> : null}
-          {ws.tab === "categorias" ? <CategoriesPanel rows={ws.categories} centers={ws.centers} withoutCenter={ws.counts.withoutCenter} can={ws.can.categories} canImport={Boolean(importButton)} /> : null}
+          {ws.tab === "categorias" ? <CategoriesPanel key={onlyWithoutCenter ? "sem-centro" : "todas"} rows={ws.categories} centers={ws.centers} withoutCenter={withoutCenter} onlyWithoutCenter={onlyWithoutCenter} can={ws.can.categories} canImport={Boolean(importButton)} /> : null}
           {ws.tab === "indices" ? <IndicesPanel rows={ws.indices} can={ws.can.indices} selected={item} /> : null}
         </div>
         <Card className="min-w-0 self-start" data-testid="registry-history">

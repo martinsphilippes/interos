@@ -1,10 +1,10 @@
 import type { Metadata } from "next";
 import { CircleDollarSign, TrendingDown, TrendingUp, UserMinus, UserPlus } from "lucide-react";
-import { can, requireScreen } from "@/server/auth/session";
+import { can, canSeeHref, requireScreen } from "@/server/auth/session";
 import { resolveDataScope } from "@/server/auth/scope";
 import { getRecurrenceMetrics } from "@/server/finance/queries";
 import { canSeeFinanceValues } from "@/server/finance/access";
-import { formatCompetence, formatCurrency, formatDate, formatNumber, formatPercent } from "@/lib/format";
+import { formatCompetence, formatCurrency, formatDate, formatDateKey, formatNumber, formatPercent, plural } from "@/lib/format";
 import { PageContainer } from "@/components/layout/page-container";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -22,14 +22,20 @@ export const metadata: Metadata = { title: "Recorrência" };
 const signed = (v: number | null) => (v === null ? "—" : `${v >= 0 ? "+" : ""}${formatPercent(v)}`);
 
 function renewalBadge(daysLeft: number) {
-  if (daysLeft < 0) return <Badge variant="danger" size="sm">Vencido há {-daysLeft} dia(s)</Badge>;
-  if (daysLeft <= 30) return <Badge variant="danger" size="sm">{daysLeft} dia(s)</Badge>;
-  if (daysLeft <= 90) return <Badge variant="warning" size="sm">{daysLeft} dia(s)</Badge>;
-  return <Badge variant="muted" size="sm">{daysLeft} dia(s)</Badge>;
+  if (daysLeft < 0) return <Badge variant="danger" size="sm">Vencido há {plural(-daysLeft, "dia")}</Badge>;
+  if (daysLeft <= 30) return <Badge variant="danger" size="sm">{plural(daysLeft, "dia")}</Badge>;
+  if (daysLeft <= 90) return <Badge variant="warning" size="sm">{plural(daysLeft, "dia")}</Badge>;
+  return <Badge variant="muted" size="sm">{plural(daysLeft, "dia")}</Badge>;
+}
+
+/** Último dia do mês anterior a `month` (AAAA-MM), "dd/MM": a base do crescimento. */
+function previousMonthEnd(month: string): string {
+  const [y, m] = month.split("-").map(Number);
+  return formatDateKey(new Date(Date.UTC(y, m - 1, 0)).toISOString().slice(0, 10), "dd/MM");
 }
 
 /**
- * Recorrência: MRR atual e por produto, novos e perdidos no mês, crescimento e contratos a renovar.
+ * Recorrência: receita mensal (MRR) de hoje e por produto, receita nova e perdida no mês, crescimento e contratos a renovar.
  * Acesso (catálogo): tela financeiro.recorrencia; seções Indicadores e histórico de MRR / MRR por produto / Contratos
  * por vencimento (seção negada não é renderizada); escopo pelos donos do contrato; valores sob financeiro.valores.ver.
  */
@@ -45,23 +51,63 @@ export default async function RecurrencePage() {
   const maxProduct = Math.max(1, ...m.byProduct.map((p) => p.mrr));
   const month = m.history[m.history.length - 1]?.month;
   const growthTone = hidden || m.growthMonth === null ? "neutral" : m.targetGrowth !== null && m.growthMonth >= m.targetGrowth ? "success" : m.growthMonth >= 0 ? "warning" : "danger";
+  // Cartões (padrão dos painéis): receita mensal em português, o mês no rótulo, valor e quantidade, e o clique abre a lista
+  // que soma o número (quando há uma e o perfil abre a tela).
+  const monthName = month ? formatDateKey(`${month}-01`, "MMMM") : "o mês";
+  const base = month ? previousMonthEnd(month) : "o fim do mês anterior";
+  const contractsLink = can(user, "financeiro.contratos.ver");
+  const goal = m.targetGrowth !== null ? ` · meta +${formatPercent(m.targetGrowth)} ao mês` : "";
 
   return (
     <PageContainer>
-      <PageHeader title="Recorrência" description={`Receita recorrente dos contratos liberados${month ? ` · ${formatCompetence(month)}` : ""}`} breadcrumbs={[{ label: "Financeiro", href: "/financeiro" }, { label: "Recorrência" }]} />
+      <PageHeader title="Recorrência" description={`Receita mensal (MRR) dos contratos ativos${month ? ` · ${formatCompetence(month)}` : ""}`} breadcrumbs={[{ label: "Financeiro", href: "/financeiro" }, { label: "Recorrência" }]} />
 
       {show.mrr ? (
         <KpiStrip columns={5} className="mb-6">
-          <StatCard label="MRR atual" value={money(m.mrr, hidden)} icon={<CircleDollarSign />} tone="success" hint={hidden ? `${m.activeContracts} contrato(s)` : `${m.activeContracts} contrato(s) · ARR ${formatCurrency(m.mrr * 12, true)}`} compact />
-          <StatCard label="Novo MRR no mês" value={money(m.newMrrMonth, hidden)} icon={<UserPlus />} tone="info" hint={`${m.newContractsMonth} contrato(s) liberado(s)`} href={can(user, "financeiro.contratos.ver") ? "/financeiro/contratos?status=liberados_mes" : undefined} compact />
-          <StatCard label="MRR perdido no mês" value={money(m.lostMrrMonth, hidden)} icon={<UserMinus />} tone={hidden ? "neutral" : m.lostMrrMonth > 0 ? "danger" : "success"} hint={`${m.churnCountMonth} cancelamento(s)`} compact />
-          <StatCard label="MRR líquido novo" value={money(m.netNewMrr, hidden)} icon={m.netNewMrr >= 0 ? <TrendingUp /> : <TrendingDown />} tone={hidden ? "neutral" : m.netNewMrr >= 0 ? "success" : "danger"} compact />
           <StatCard
-            label="Crescimento no mês"
+            label="Receita mensal"
+            value={money(m.mrr, hidden)}
+            count={plural(m.activeContracts, "contrato ativo", "contratos ativos")}
+            icon={<CircleDollarSign />}
+            tone="success"
+            hint={hidden ? "MRR: mensalidades dos contratos ativos hoje" : `MRR dos ativos hoje · receita anual ${formatCurrency(m.mrr * 12, true)}`}
+            href={contractsLink ? "/financeiro/contratos?status=liberado" : undefined}
+            compact
+          />
+          <StatCard
+            label={`Receita nova em ${monthName}`}
+            value={money(m.newMrrMonth, hidden)}
+            count={plural(m.newContractsMonth, "contrato")}
+            icon={<UserPlus />}
+            tone="info"
+            hint={m.newCancelledMonth > 0 ? `Liberados no mês; ${plural(m.newCancelledMonth, "já cancelado", "já cancelados")} fora da lista` : "Mensalidades dos contratos liberados no mês"}
+            href={contractsLink ? "/financeiro/contratos?status=liberados_mes" : undefined}
+            compact
+          />
+          <StatCard
+            label={`Receita perdida em ${monthName}`}
+            value={money(m.lostMrrMonth, hidden)}
+            count={plural(m.churnCountMonth, "cancelamento")}
+            icon={<UserMinus />}
+            tone={m.churnCountMonth > 0 ? "danger" : "success"}
+            hint={m.churnCountMonth > 0 ? "Mensalidades dos cancelamentos registrados no mês" : "Nenhum cancelamento no mês"}
+            href={canSeeHref(user, "/cs/churn") ? "/cs/churn" : undefined}
+            compact
+          />
+          <StatCard
+            label={`Saldo de ${monthName} (novas − perdidas)`}
+            value={money(m.netNewMrr, hidden)}
+            icon={m.netNewMrr >= 0 ? <TrendingUp /> : <TrendingDown />}
+            tone={hidden ? "neutral" : m.netNewMrr >= 0 ? "success" : "danger"}
+            hint="Receita nova menos a perdida no mês"
+            compact
+          />
+          <StatCard
+            label={`Crescimento em ${monthName}`}
             value={hidden ? RESTRICTED_LABEL : signed(m.growthMonth)}
             icon={<TrendingUp />}
             tone={growthTone}
-            hint={m.targetGrowth !== null ? `Meta: +${formatPercent(m.targetGrowth)} ao mês` : undefined}
+            hint={!hidden && m.growthMonth === null ? `Sem base: não havia receita mensal em ${base}` : `Receita mensal de hoje vs. ${base}${goal}`}
             compact
           />
         </KpiStrip>
@@ -71,8 +117,8 @@ export default async function RecurrencePage() {
         {show.mrr ? (
           <Card className="lg:col-span-2">
             <CardHeader>
-              <CardTitle>MRR — últimos 8 meses</CardTitle>
-              <CardDescription>Contratos liberados até o fim de cada mês, descontados os cancelamentos (churn).</CardDescription>
+              <CardTitle>Receita mensal (MRR) — últimos 8 meses</CardTitle>
+              <CardDescription>Contratos liberados até o fim de cada mês, sem os cancelados e os de vigência terminada. O mês atual é a receita de hoje, a do cartão.</CardDescription>
             </CardHeader>
             <CardContent className="pt-0">
               {hidden ? <EmptyState size="sm" icon={<CircleDollarSign />} title="Valores restritos" description={RESTRICTED_HINT} /> : <MrrHistoryChart data={m.history} />}
@@ -82,7 +128,7 @@ export default async function RecurrencePage() {
         {show.byProduct ? (
           <Card>
             <CardHeader>
-              <CardTitle>MRR por produto</CardTitle>
+              <CardTitle>Receita mensal por produto</CardTitle>
               <CardDescription>Contratos liberados, com desconto aplicado.</CardDescription>
             </CardHeader>
             <CardContent className="pt-0">

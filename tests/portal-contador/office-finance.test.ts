@@ -568,8 +568,8 @@ describe("totais", () => {
   ];
   it("mês: previsto e realizado separados, sem cancelados nem o que é dos sócios", () => {
     expect(monthTotals(entries, "2026-12")).toEqual({
-      receber: { total: 780.1, paid: 480, open: 300.1 },
-      pagar: { total: 200.2, paid: 0, open: 200.2 },
+      receber: { total: 780.1, paid: 480, open: 300.1, count: 2 },
+      pagar: { total: 200.2, paid: 0, open: 200.2, count: 1 },
       profit: 579.9,
       cashIn: 570,
       cashOut: 1000,

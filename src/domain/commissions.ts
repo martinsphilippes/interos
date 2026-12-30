@@ -2,6 +2,7 @@
  * Comissões v2 e Contas a Pagar: rótulos, tons e grupos de status. Puro (sem Firestore e sem React): usado pelos
  * serviços, pelas telas do Financeiro e pelos relatórios, para que o texto exibido seja o mesmo em todo lugar.
  */
+import { plural } from "@/lib/format";
 import type {
   CommissionBaseSource,
   CommissionRevenueType,
@@ -52,6 +53,17 @@ export const COMMISSION_EARNED_STATUSES: readonly CommissionStatus[] = ["liberad
 /** Não contam em nenhum total. */
 export const COMMISSION_VOID_STATUSES: readonly CommissionStatus[] = ["cancelada", "estornada"];
 
+/** Filtro de situação que junta as canceladas e as estornadas: a lista que soma o cartão "Canceladas e estornadas". */
+export const COMMISSION_VOID_FILTER = "canceladas_estornadas";
+export type CommissionStatusFilter = CommissionStatus | typeof COMMISSION_VOID_FILTER;
+
+/** A comissão entra na lista com este filtro de situação? Sem filtro, canceladas e estornadas ficam de fora. */
+export function inCommissionStatusFilter(status: CommissionStatus, filter: CommissionStatusFilter | undefined): boolean {
+  if (!filter) return !COMMISSION_VOID_STATUSES.includes(status);
+  if (filter === COMMISSION_VOID_FILTER) return COMMISSION_VOID_STATUSES.includes(status);
+  return status === filter;
+}
+
 export const COMMISSION_TRIGGER_LABELS: Record<CommissionTrigger, string> = {
   venda: "Na venda",
   contrato_assinado: "Na assinatura do contrato",
@@ -95,6 +107,98 @@ export const commissionOwnerId = (c: { userId: string; officeId?: string }): str
 export const PAYABLE_STATUSES: PayableStatus[] = ["previsto", "aprovado", "a_pagar", "pago", "cancelado"];
 export const PAYABLE_STATUS_LABELS: Record<PayableStatus, string> = { previsto: "Previsto", aprovado: "Aprovado", a_pagar: "A pagar", pago: "Pago", cancelado: "Cancelado" };
 export const PAYABLE_STATUS_VARIANT: Record<PayableStatus, Variant> = { previsto: "muted", aprovado: "info", a_pagar: "warning", pago: "success", cancelado: "muted" };
+
+// ---------------------------------------------------------------------------
+// Cartões de Contas a Pagar (padrão dos painéis): o prazo dos títulos em aberto e o que foi pago no mês
+// ---------------------------------------------------------------------------
+
+/** Títulos em aberto: ainda vão sair do caixa (previsto → aprovado → a pagar). */
+export const PAYABLE_OPEN_STATUSES = ["previsto", "aprovado", "a_pagar"] as const satisfies readonly PayableStatus[];
+export type PayableOpenStatus = (typeof PAYABLE_OPEN_STATUSES)[number];
+/** Até quantos dias à frente o título "vence logo" ("Vence até dd/mm"); depois disso ele é "Programado". */
+export const PAYABLE_SOON_DAYS = 30;
+
+/**
+ * Faixa do prazo de um título em aberto, a mesma nos cartões e no filtro ?vencimento= da lista: `vencidos` (vencimento
+ * antes de hoje), `30d` (de hoje até hoje + 30 dias, inclusive: "Vence até dd/mm") e `depois` ("Programado"). As três
+ * não se sobrepõem: um título em aberto está em uma só.
+ */
+export type PayableDueWindow = "vencidos" | "30d" | "depois";
+
+/** Último dia da faixa "Vence até" (hoje + 30 dias). Datas AAAA-MM-DD no fuso da operação. */
+export function payableSoonUntil(today: string): string {
+  const d = new Date(`${today}T12:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + PAYABLE_SOON_DAYS);
+  return d.toISOString().slice(0, 10);
+}
+
+/** Faixa do prazo do título (`due` e `today` em AAAA-MM-DD); pago ou cancelado: null. `until`: `payableSoonUntil(today)` já calculado. */
+export function payableDueWindow(status: PayableStatus, due: string, today: string, until?: string): PayableDueWindow | null {
+  if (!(PAYABLE_OPEN_STATUSES as readonly PayableStatus[]).includes(status)) return null;
+  if (due < today) return "vencidos";
+  return due <= (until ?? payableSoonUntil(today)) ? "30d" : "depois";
+}
+
+/** Pago com baixa no mês (`paidOn` AAAA-MM-DD, `month` AAAA-MM), de qualquer vencimento: o cartão "Pago em (mês)". */
+export const paidInMonth = (status: PayableStatus, paidOn: string | undefined, month: string): boolean => status === "pago" && Boolean(paidOn) && paidOn!.slice(0, 7) === month;
+
+export interface PayableWindowTotal {
+  count: number;
+  amount: number;
+  /** Quantos títulos de cada situação formam a faixa ("2 previstos · 1 aprovado · 3 a pagar"). */
+  byStatus: Record<PayableOpenStatus, number>;
+}
+
+export interface PayableCardTotals {
+  vencidos: PayableWindowTotal;
+  "30d": PayableWindowTotal;
+  depois: PayableWindowTotal;
+  /** Pagos com baixa no mês corrente, de qualquer vencimento. */
+  pagosMes: { count: number; amount: number };
+  /** Último dia da faixa "Vence até" (AAAA-MM-DD). */
+  until: string;
+  /** Mês corrente (AAAA-MM). */
+  month: string;
+}
+
+/** Linha mínima para os cartões: situação, vencimento e baixa em AAAA-MM-DD. */
+export interface PayableCardRow {
+  status: PayableStatus;
+  due: string;
+  paidOn?: string;
+  amount: number;
+}
+
+/** Totais dos cartões: as três faixas do prazo (só títulos em aberto) e o pago no mês. Somas em centavos. */
+export function payableCardTotals(rows: readonly PayableCardRow[], today: string): PayableCardTotals {
+  const until = payableSoonUntil(today);
+  const month = today.slice(0, 7);
+  const windows = { vencidos: { count: 0, cents: 0, byStatus: { previsto: 0, aprovado: 0, a_pagar: 0 } }, "30d": { count: 0, cents: 0, byStatus: { previsto: 0, aprovado: 0, a_pagar: 0 } }, depois: { count: 0, cents: 0, byStatus: { previsto: 0, aprovado: 0, a_pagar: 0 } } };
+  const paid = { count: 0, cents: 0 };
+  for (const r of rows) {
+    const w = payableDueWindow(r.status, r.due, today, until);
+    if (w) {
+      windows[w].count += 1;
+      windows[w].cents += Math.round(r.amount * 100);
+      windows[w].byStatus[r.status as PayableOpenStatus] += 1;
+    }
+    if (paidInMonth(r.status, r.paidOn, month)) {
+      paid.count += 1;
+      paid.cents += Math.round(r.amount * 100);
+    }
+  }
+  const total = ({ count, cents, byStatus }: (typeof windows)["vencidos"]): PayableWindowTotal => ({ count, amount: cents / 100, byStatus });
+  return { vencidos: total(windows.vencidos), "30d": total(windows["30d"]), depois: total(windows.depois), pagosMes: { count: paid.count, amount: paid.cents / 100 }, until, month };
+}
+
+const OPEN_STATUS_WORDS: Record<PayableOpenStatus, [singular: string, plural: string]> = { previsto: ["previsto", "previstos"], aprovado: ["aprovado", "aprovados"], a_pagar: ["a pagar", "a pagar"] };
+
+/** "2 previstos · 1 aprovado · 3 a pagar": só as situações que há, na ordem do fluxo. Vazio quando não há nenhum. */
+export function payableStatusBreakdown(byStatus: Record<PayableOpenStatus, number>): string {
+  return PAYABLE_OPEN_STATUSES.filter((s) => byStatus[s] > 0)
+    .map((s) => plural(byStatus[s], ...OPEN_STATUS_WORDS[s]))
+    .join(" · ");
+}
 
 /** Categorias fixas do circuito (sempre válidas). As demais vêm do setting `contas_a_pagar`. */
 export const PAYABLE_CATEGORIES: PayableCategory[] = ["comissao_comercial", "comissao_parceiro", "bonus", "outros", "estorno_comissao"];
