@@ -311,6 +311,7 @@ export async function createTask(input: unknown): Promise<ActionResult<{ id: str
   andam juntas sem repetir cliente. Antes de qualquer mensagem, `boletoSendBlock` + a conferência do PDF
   (`boletoPrintModel`): paga, cancelada, vencida, sem celular, sem consentimento ou boleto que não confere ficam em «Não dá
   para enviar», com o motivo. Quem recebe é o cliente (`src/domain/billing-recipient.ts`): contato «Contador» nunca entra.
+  O campo «WhatsApp» vale com celular ou fixo (`whatsappDigits`); no campo «Telefone», só o celular.
   Em cada linha, «Ver boleto» abre o PDF e «Ver portal» gera um link do portal (`createPortalLinkAction`, com a chave de
   Contratos e 30 dias, como o da mensagem). É outro link: o que foi na mensagem só
   aparece no chat da Central, para quem tem `comunicacao.central.link-cliente.ver`.

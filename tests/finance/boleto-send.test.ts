@@ -1,6 +1,6 @@
 /** Envio dos boletos pelo WhatsApp em lote: quem recebe, o que impede, os modelos, o limite e as recusas (os textos ficam em boleto-text e boleto-meta-text). */
 import { describe, expect, it } from "vitest";
-import { billingContacts, billingMobile } from "@/domain/billing-recipient";
+import { billingContacts, billingMobile, hasLandline } from "@/domain/billing-recipient";
 import {
   advancedStatus,
   boletoCopyCodes,
@@ -28,7 +28,7 @@ import {
   reviewText,
 } from "@/domain/boleto-send";
 import { linhaDigitavelToBarcode, pixEmvValid } from "@/domain/bradesco-cobranca";
-import { mobileDigits } from "@/domain/phone";
+import { mobileDigits, whatsappDigits } from "@/domain/phone";
 import type { BillingBoletoSend, MessageTemplate } from "@/domain/types";
 
 const NOW = Date.parse("2026-12-29T15:00:00.000Z");
@@ -49,10 +49,21 @@ describe("quem recebe o boleto", () => {
     expect(billingMobile({ contract: { contactId: "cont" }, client: CLIENT, contacts: [owner, accountant] })?.contact?.id).toBe("cont");
     expect(billingMobile({ contract: {}, client: CLIENT, contacts: [owner, { ...accountant, isPrimary: true }] })?.contact?.id).toBe("cont");
   });
-  it("o primeiro que tem celular: fixo não serve, e o cadastro do cliente fecha a lista", () => {
+  it("o primeiro que tem celular: fixo no campo Telefone não serve, e o cadastro do cliente fecha a lista", () => {
     const landline = person("fixo", { phone: "(88) 3511-4444", isPrimary: true });
     expect(billingMobile({ contract: {}, client: CLIENT, contacts: [landline, owner] })?.contact?.id).toBe("dono");
     expect(billingMobile({ contract: {}, client: { ...CLIENT, whatsapp: "88 9977-6655" }, contacts: [landline] })).toEqual({ to: "5588999776655", name: "Loja" });
+  });
+  it("fixo no campo WhatsApp recebe, do contato ou do cadastro do cliente", () => {
+    const confirmed = person("fixo", { phone: "(88) 3511-4444", whatsapp: "(88) 3511-4444", isPrimary: true });
+    expect(billingMobile({ contract: {}, client: CLIENT, contacts: [confirmed, owner] })).toMatchObject({ to: "558835114444", contact: { id: "fixo" } });
+    expect(billingMobile({ contract: {}, client: { ...CLIENT, whatsapp: "8841410020" }, contacts: [accountant] })).toEqual({ to: "558841410020", name: "Loja" });
+    expect(["(88) 3511-4444", "+55 88 3511-4444", "88 9811-2040", "3511-4444", "0800 123 4567", ""].map(whatsappDigits)).toEqual(["558835114444", "558835114444", "5588998112040", "", "", ""]);
+  });
+  it("sabe quando só há fixo do cliente; o do contador não conta", () => {
+    expect(hasLandline({ client: CLIENT, contacts: [person("fixo", { phone: "(88) 3511-4444" })] })).toBe(true);
+    expect(hasLandline({ client: { ...CLIENT, phone: "8835114444" }, contacts: [] })).toBe(true);
+    expect(hasLandline({ client: CLIENT, contacts: [person("cont", { role: "Contador", phone: "(88) 3511-4444" })] })).toBe(false);
   });
   it("celular pronto para o WhatsApp, com o 9 que falta", () => {
     expect(["(88) 99811-2040", "88 9811-2040", "+55 88 9811-2040", "088 99811-2040"].map(mobileDigits)).toEqual(Array(4).fill("5588998112040"));
@@ -73,6 +84,8 @@ describe("o que impede o envio", () => {
     expect(kind({ boletoRef: undefined })).toBe("boleto");
     expect(kind({ client: { status: "ativo", communicationOptOut: { whatsapp: true } } })).toBe("optout");
     expect(kind({ mobile: undefined })).toBe("sem_celular");
+    expect(boletoSendBlock(input({ mobile: undefined }))?.text).toBe("Sem celular do cliente no cadastro");
+    expect(boletoSendBlock(input({ mobile: undefined, landline: true }))?.text).toMatch(/^Só tem telefone fixo/);
   });
   it("vence hoje ainda sai; vencido não", () => {
     expect(kind({ today: "2027-01-05" })).toBeUndefined();

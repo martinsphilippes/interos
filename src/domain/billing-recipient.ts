@@ -4,7 +4,7 @@
  * O contador vinculado ao cliente não recebe cobrança por ele: o valor e o boleto são assunto do cliente. A exceção é
  * a escolha de alguém — o contador como contato do contrato ou como contato principal.
  */
-import { mobileDigits } from "./phone";
+import { landlineDigits, mobileDigits, whatsappDigits } from "./phone";
 import type { Client, Contact, Contract } from "./types";
 
 export function isAccountantContact(c: Pick<Contact, "role">): boolean {
@@ -18,27 +18,34 @@ export interface RecipientSource<C extends Person = Person> {
   contacts: readonly C[];
 }
 
-const hasMobile = (c: Person) => Boolean(mobileDigits(c.whatsapp) || mobileDigits(c.phone));
+/** Campo «WhatsApp» (celular ou fixo) antes do «Telefone», em que só o celular vale. */
+const whatsappOf = (c: Pick<Person, "phone" | "whatsapp">) => whatsappDigits(c.whatsapp) || mobileDigits(c.phone);
 
-/** Contato responsável do contrato e contato principal (sem um marcado: o primeiro do próprio cliente, com celular antes). */
+/** Contato responsável do contrato e contato principal (sem um marcado: o primeiro do próprio cliente, com WhatsApp antes). */
 export function billingContacts<C extends Person>({ contract, contacts }: Pick<RecipientSource<C>, "contract" | "contacts">): { contact?: C; primary?: C } {
   const contact = contract.contactId ? contacts.find((c) => c.id === contract.contactId) : undefined;
   const own = contacts.filter((c) => !isAccountantContact(c));
-  const primary = contacts.find((c) => c.isPrimary) ?? own.find(hasMobile) ?? own[0];
+  const primary = contacts.find((c) => c.isPrimary) ?? own.find(whatsappOf) ?? own[0];
   return { contact, primary };
 }
 
 /**
- * Celular que recebe o boleto no envio em lote: contato do contrato, contato principal, os outros contatos do cliente
- * e o cadastro dele, o primeiro que tiver celular (o WhatsApp antes do telefone). null: não há celular do cliente.
+ * Número que recebe o boleto no envio em lote: contato do contrato, contato principal, os outros contatos do cliente
+ * e o cadastro dele, o primeiro que tiver WhatsApp (o campo «WhatsApp», celular ou fixo, antes do celular no campo
+ * «Telefone»). null: não há número do cliente para o WhatsApp.
  */
 export function billingMobile<C extends Person>(source: RecipientSource<C>): { to: string; contact?: C; name: string } | null {
   const { contact, primary } = billingContacts(source);
   const own = source.contacts.filter((c) => !isAccountantContact(c));
   for (const c of new Set([contact, primary, ...own])) {
-    const to = c ? mobileDigits(c.whatsapp) || mobileDigits(c.phone) : "";
+    const to = c ? whatsappOf(c) : "";
     if (c && to) return { to, contact: c, name: c.name };
   }
-  const to = mobileDigits(source.client.whatsapp) || mobileDigits(source.client.phone);
+  const to = whatsappOf(source.client);
   return to ? { to, name: source.client.tradeName } : null;
+}
+
+/** O cliente tem telefone fixo no campo «Telefone» (dele ou de um contato que não é o contador)? */
+export function hasLandline({ client, contacts }: Pick<RecipientSource, "client" | "contacts">): boolean {
+  return [client, ...contacts.filter((c) => !isAccountantContact(c))].some((c) => Boolean(landlineDigits(c.phone)));
 }

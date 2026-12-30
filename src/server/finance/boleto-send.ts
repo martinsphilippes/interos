@@ -24,7 +24,7 @@ import { sendOrRecord, type CommunicationStatusChange } from "@/server/integrati
 import { checkWhatsappSending, createWhatsappTemplate, uploadTemplateSample, whatsappMessagingLimit } from "@/server/integrations/whatsapp-cloud";
 import { listTemplates, META_STATUS, requireTemplateReview, syncTemplatesFromMeta, templateId, templateKeyOf } from "@/server/conversations/templates";
 import { attachPortalLinkCommunication, createMessagePortalLink, revokePortalLink } from "@/server/portal/service";
-import { billingMobile } from "@/domain/billing-recipient";
+import { billingMobile, hasLandline } from "@/domain/billing-recipient";
 import { boletoPrintModel, formatDocumentNumber } from "@/domain/boleto-print";
 import { linhaDigitavelToBarcode, type BankCollectionSettings } from "@/domain/bradesco-cobranca";
 import {
@@ -188,7 +188,7 @@ async function sendContexts(billings: Billing[], now: Date): Promise<SendContext
     const contract = contracts.get(billing.contractId ?? "");
     const client = clients.get(billing.clientId);
     const mobile = client && (contract || isStandaloneBilling(billing)) ? billingMobile<Contact>({ contract: contract ?? {}, client, contacts: contacts.get(billing.clientId) ?? [] }) : null;
-    const block = boletoSendBlock({ billing, boletoRef: generatedBoletoRef(billing), contract, standalone: isStandaloneBilling(billing), client, mobile: mobile?.to, today });
+    const block = boletoSendBlock({ billing, boletoRef: generatedBoletoRef(billing), contract, standalone: isStandaloneBilling(billing), client, mobile: mobile?.to, landline: Boolean(client && hasLandline({ client, contacts: contacts.get(billing.clientId) ?? [] })), today });
     return { billing, contract, client, mobile, block: block ?? printBlock(billing, contract, client!, settings) };
   });
 }

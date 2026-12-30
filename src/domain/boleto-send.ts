@@ -86,8 +86,10 @@ export interface SendCheckInput {
   /** Cobrança sem contrato: a falta dele não impede. */
   standalone?: boolean;
   client: Pick<Client, "status" | "communicationOptOut"> | null | undefined;
-  /** Celular do cliente (`billingMobile`). */
+  /** Número do cliente no WhatsApp (`billingMobile`). */
   mobile: string | undefined;
+  /** Sem `mobile`, mas com fixo no campo «Telefone» (`hasLandline`): a tela diz como liberar. */
+  landline?: boolean;
   /** Hoje (AAAA-MM-DD) no fuso da operação. */
   today: string;
 }
@@ -102,7 +104,7 @@ export function boletoSendBlock(input: SendCheckInput): SendBlock | null {
   if (!input.boletoRef) return { kind: "boleto", text: "Sem boleto pronto para enviar" };
   if (billing.status === "vencida" || billing.dueDate.slice(0, 10) < today) return { kind: "vencida", text: "Venceu antes do envio: cobre pela tela Cobranças" };
   if (client.communicationOptOut?.whatsapp) return { kind: "optout", text: "O cliente pediu para não receber WhatsApp" };
-  if (!input.mobile) return { kind: "sem_celular", text: "Sem celular do cliente no cadastro" };
+  if (!input.mobile) return { kind: "sem_celular", text: input.landline ? "Só tem telefone fixo. Se ele tiver WhatsApp, coloque no campo WhatsApp do cadastro" : "Sem celular do cliente no cadastro" };
   return null;
 }
 

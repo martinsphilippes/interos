@@ -276,7 +276,7 @@ export function ClientForm({ mode, clientId, initial, options, onSuccess, onCanc
         <FormField label="Telefone" htmlFor={fid("phone")} error={errors.phone}>
           <Input id={fid("phone")} type="tel" value={values.phone} onChange={set("phone")} onBlur={formatOnBlur("phone")} invalid={Boolean(errors.phone)} placeholder="(88) 3000-0000" />
         </FormField>
-        <FormField label="WhatsApp" htmlFor={fid("whatsapp")} error={errors.whatsapp}>
+        <FormField label="WhatsApp" htmlFor={fid("whatsapp")} hint="Celular, ou fixo que tenha WhatsApp." error={errors.whatsapp}>
           <Input id={fid("whatsapp")} type="tel" value={values.whatsapp} onChange={set("whatsapp")} onBlur={formatOnBlur("whatsapp")} invalid={Boolean(errors.whatsapp)} placeholder="(88) 90000-0000" />
         </FormField>
         <FormField label="E-mail" htmlFor={fid("email")} error={errors.email}>

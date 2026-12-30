@@ -88,7 +88,7 @@ function ContactDialog({ clientId, contact, open, onOpenChange, firstContact }: 
             <FormField label="CPF" htmlFor={`${id}-document`} hint="Entra no contrato como CPF do representante quando este contato assina.">
               <Input id={`${id}-document`} value={values.document} onChange={set("document")} inputMode="numeric" placeholder="000.000.000-00" />
             </FormField>
-            <FormField label="WhatsApp" htmlFor={`${id}-whatsapp`}>
+            <FormField label="WhatsApp" htmlFor={`${id}-whatsapp`} hint="Celular, ou fixo que tenha WhatsApp.">
               <Input id={`${id}-whatsapp`} type="tel" value={values.whatsapp} onChange={set("whatsapp")} onBlur={() => setValues((v) => ({ ...v, whatsapp: v.whatsapp ? formatPhone(v.whatsapp) : "" }))} />
             </FormField>
             <Checkbox label="Contato principal" description="Recebe contratos e comunicações oficiais." checked={values.isPrimary} onCheckedChange={(c) => setValues((v) => ({ ...v, isPrimary: c === true }))} />
