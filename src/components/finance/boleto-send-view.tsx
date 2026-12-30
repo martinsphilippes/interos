@@ -91,7 +91,8 @@ export function BoletoSendView({
   const rows = React.useMemo(() => serverRows.map((r) => (marks.has(r.id) ? { ...r, group: marks.get(r.id)! } : r)), [serverRows, marks]);
   const queued = rows.some((r) => r.group === "fila");
   const inReview = meta.template.state === "em_analise" || meta.template.buttonsPending;
-  const refreshMs = queued && meta.running && !meta.paused ? REFRESH_MS : queued || inReview ? REFRESH_WAITING_MS : 0;
+  // Com o WhatsApp parado também: quando ele volta, os botões voltam sozinhos.
+  const refreshMs = queued && meta.running && !meta.paused && !meta.stop ? REFRESH_MS : queued || inReview || meta.stop ? REFRESH_WAITING_MS : 0;
   React.useEffect(() => {
     if (!refreshMs) return;
     const timer = setInterval(() => document.visibilityState === "visible" && router.refresh(), refreshMs);

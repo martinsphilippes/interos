@@ -41,6 +41,12 @@ aparece para quem pode editar, porque precisa ser copiado para a Meta. Campo de 
 **Pausar canal:** nada sai pela Meta até retomar (a Central passa ao registro manual e a fila dos boletos espera). As
 mensagens dos clientes continuam chegando.
 
+**Quando ele para sozinho.** Token vencido, conta bloqueada, número em outra conta ou sem cartão: os botões que enviam pela Meta
+ficam cinza, com o motivo escrito ao lado e o que fazer. O INTEROS pergunta à Meta a cada 5 minutos, e na hora em **Verificar
+de novo** e ao salvar as credenciais; resolvido, os botões voltam. Sem cartão ou na conta errada só para a mensagem que a
+empresa manda primeiro (boletos, cobranças e modelos), e a resposta ao cliente continua. Enviar pelo WhatsApp do aparelho
+funciona sempre.
+
 As variáveis `WHATSAPP_*` da Vercel continuam valendo só para o que não estiver preenchido na tela. O `CRON_SECRET`, já
 usado pelo agendador da Central, também refaz os downloads que falharam.
 
@@ -154,6 +160,9 @@ e recusou o envio com o erro 132001. Modelo só vale na conta em que foi aprovad
 aprovado de novo. O INTEROS agora compara as duas, recusa criar modelo na conta errada e, trocada a conta, deixa de contar
 os modelos da anterior.
 
+**Aprendido (30/12/2026):** o token colado era o provisório, venceu às 2h da manhã e nada mais saiu, com a tela mostrando tudo
+certo. Desde então os botões param sozinhos (acima). O token definitivo é o do passo 4.
+
 ## Quanto custa
 
 Desde 01/10/2026 a Meta cobra também as respostas dentro das 24 horas, depois das 1.000 primeiras do mês de cada número
@@ -259,4 +268,5 @@ certo (senão, «Assinatura inválida» nos registros técnicos); ID do número 
 | Arquivos das conversas | `src/server/conversations/media.ts`, `src/domain/whatsapp-media.ts` |
 | Áudio gravado | `src/components/conversations/audio-recording.ts`, `src/domain/recorded-audio.ts` |
 | Testar conexão | `src/server/conversations/whatsapp-setup.ts`, `src/domain/whatsapp-diagnostics.ts` |
+| Envio parado e o motivo | `src/domain/whatsapp-health.ts`, `src/server/integrations/whatsapp-credentials.ts` |
 | Boletos em lote | `src/server/finance/boleto-send.ts`, `src/domain/boleto-send.ts` |

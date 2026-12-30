@@ -24,6 +24,8 @@ let nextPage: string | undefined;
 const json = (body: unknown) => new Response(JSON.stringify(body));
 const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
   if (url.includes("?fields=health_status")) return json({ health_status: { entities: [{ entity_type: "WABA", id: owner }] } });
+  const phones = /\/(\d+)\/phone_numbers\?/.exec(url)?.[1];
+  if (phones) return json({ data: phones === owner ? [{ id: "111" }] : [] });
   const account = /\/(\d+)\/message_templates/.exec(url)?.[1] ?? "";
   if (init?.method === "POST") {
     const { name } = JSON.parse(String(init.body)) as { name: string };
@@ -78,10 +80,10 @@ describe("conta trocada", () => {
     const back = await getTemplate(idOf("boleto"));
     expect(back).toMatchObject({ variables: ["contato"], status: "aprovado" });
     expect(back?.rejectedReason).toBeUndefined();
-    // Mesma conta: salvar os outros dados não lê de novo.
+    // Mesma conta: salvar os outros dados só confere o envio, sem ler os modelos de novo.
     fetchMock.mockClear();
     await useAccount(OLD);
-    expect(fetchMock).not.toHaveBeenCalled();
+    expect(fetchMock.mock.calls.filter(([url]) => url.includes("message_templates"))).toEqual([]);
   });
 
   it("recém-criado, rascunho e lista pela metade: ninguém é desativado", async () => {

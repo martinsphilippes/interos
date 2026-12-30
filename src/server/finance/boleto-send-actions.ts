@@ -7,7 +7,9 @@ import { revalidatePath } from "next/cache";
 import { after } from "next/server";
 import { z } from "zod";
 import { failAction, requireAlso, requirePermission } from "@/server/auth/session";
+import { checkWhatsappSending } from "@/server/integrations/whatsapp-cloud";
 import type { ActionResult, CurrentUser, UserRef } from "@/domain/types";
+import { whatsappStopText, type WhatsappStopKind } from "@/domain/whatsapp-health";
 import {
   checkBoletoTemplates,
   createBoletoTemplates,
@@ -71,19 +73,20 @@ export async function returnBoletoSendsAction(input: unknown): Promise<ActionRes
   }
 }
 
-/** «Pausar» e «Continuar» a fila da Meta. */
-export async function setBoletoQueuePausedAction(input: unknown): Promise<ActionResult<{ paused: boolean }>> {
+/** «Pausar» e «Continuar» a fila da Meta. `stop`: por que ela ainda espera. */
+export async function setBoletoQueuePausedAction(input: unknown): Promise<ActionResult<{ stop?: string }>> {
   try {
     const user = await requirePermission("financeiro.cobrancas.boleto.enviar-em-lote");
     requireAlso(user, "financeiro.valores.ver");
     const { paused } = boletoQueuePausedSchema.parse(input);
+    let stop: WhatsappStopKind | undefined;
     if (paused) await pauseBoletoQueue(actorOf(user));
     else {
-      await resumeBoletoQueue();
-      sendAfterResponse();
+      stop = await resumeBoletoQueue();
+      if (!stop) sendAfterResponse();
     }
     refreshPage();
-    return { ok: true, data: { paused } };
+    return { ok: true, data: { stop: stop && whatsappStopText(stop) } };
   } catch (error) {
     return fail(error, "Não foi possível mudar a fila");
   }
@@ -121,6 +124,18 @@ export async function sendBoletoTestAction(input: unknown): Promise<ActionResult
     return { ok: true, data: undefined };
   } catch (error) {
     return fail(error, "Não foi possível enviar o teste");
+  }
+}
+
+/** «Verificar de novo»: pergunta à Meta se o WhatsApp voltou a enviar. `stop`: por que continua parado. */
+export async function checkWhatsappSendingAction(): Promise<ActionResult<{ stop?: string }>> {
+  try {
+    await requirePermission("financeiro.cobrancas.boleto.enviar-em-lote");
+    const stop = await checkWhatsappSending(true);
+    refreshPage();
+    return { ok: true, data: { stop: stop && whatsappStopText(stop) } };
+  } catch (error) {
+    return fail(error, "Não foi possível conferir o WhatsApp");
   }
 }
 

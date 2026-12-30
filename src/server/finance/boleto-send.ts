@@ -19,10 +19,10 @@ import { resolveDataScope } from "@/server/auth/scope";
 import { emitEvent } from "@/server/events";
 import { notify } from "@/server/notifications";
 import { getDepartmentManager } from "@/server/workflow/service";
-import { canSendWhatsapp, getWhatsappCredentials, isWhatsappConnected } from "@/server/integrations/whatsapp-credentials";
+import { getWhatsappCredentials, isWhatsappConfigured, whatsappStop, whatsappStopKind } from "@/server/integrations/whatsapp-credentials";
 import { sendOrRecord, type CommunicationStatusChange } from "@/server/integrations/communications";
-import { createWhatsappTemplate, otherAccountProblem, uploadTemplateSample, whatsappMessagingLimit } from "@/server/integrations/whatsapp-cloud";
-import { listTemplates, META_STATUS, syncTemplatesFromMeta, templateId, templateKeyOf } from "@/server/conversations/templates";
+import { checkWhatsappSending, createWhatsappTemplate, uploadTemplateSample, whatsappMessagingLimit } from "@/server/integrations/whatsapp-cloud";
+import { listTemplates, META_STATUS, requireTemplateReview, syncTemplatesFromMeta, templateId, templateKeyOf } from "@/server/conversations/templates";
 import { attachPortalLinkCommunication, createMessagePortalLink, revokePortalLink } from "@/server/portal/service";
 import { billingMobile } from "@/domain/billing-recipient";
 import { boletoPrintModel, formatDocumentNumber } from "@/domain/boleto-print";
@@ -67,6 +67,7 @@ import { boletoTextFor, type BoletoMessageText } from "@/domain/boleto-variation
 import { fillTemplate } from "@/domain/message-variables";
 import { displayPhone, mobileDigits, toInternationalDigits } from "@/domain/phone";
 import { PORTAL_BOLETO_URL_MASK, PORTAL_URL_MASK, portalBoletoUrl } from "@/domain/portal";
+import { whatsappStopText, type WhatsappStopKind } from "@/domain/whatsapp-health";
 import {
   COLLECTIONS,
   type Billing,
@@ -290,8 +291,11 @@ export async function pauseBoletoQueue(actor: UserRef): Promise<void> {
   await changeQueue((s) => (s.paused ? undefined : { ...s, paused: { reason: "Pausado", at: nowIso(), byName: actor.name } }));
 }
 
-export async function resumeBoletoQueue(): Promise<void> {
+/** Quem continua costuma ter acabado de resolver: a Meta é consultada na hora. Devolve o que ainda segura a fila. */
+export async function resumeBoletoQueue(): Promise<WhatsappStopKind | undefined> {
+  const stop = await checkWhatsappSending(true);
   await changeQueue((s) => (s.paused ? { ...s, paused: null } : undefined));
+  return stop;
 }
 
 /** Cobranças numa destas situações do envio, só com os campos da conferência. */
@@ -330,17 +334,17 @@ export interface QueueResult {
   refused: { id: string; text: string }[];
 }
 
-/** Com o número em outra conta do WhatsApp, a Meta recusaria todos: diz antes, com o que fazer. */
-async function requireRightAccount(): Promise<void> {
-  const problem = await otherAccountProblem();
-  if (problem) throw new BusinessError(problem);
+/** Pergunta à Meta na hora: com o envio parado, ela recusaria todos. Diz antes, com o que fazer. */
+async function requireSending(): Promise<void> {
+  const stop = await checkWhatsappSending();
+  if (stop) throw new BusinessError(whatsappStopText(stop));
 }
 
 /** Põe na fila os boletos que podem sair; o resto volta com o motivo. */
 export async function queueBoletoSends(user: CurrentUser, ids: string[], now: Date = new Date()): Promise<QueueResult> {
-  if (!(await isWhatsappConnected())) throw new BusinessError("O WhatsApp da Meta ainda não está ligado");
+  if (!isWhatsappConfigured(await getWhatsappCredentials())) throw new BusinessError("O WhatsApp da Meta ainda não está ligado");
   if (!readyTemplate(await metaMessage())) throw new BusinessError("A mensagem dos boletos ainda não foi aprovada pela Meta");
-  await requireRightAccount();
+  await requireSending();
   const contexts = await contextsFor(user, ids, now);
   const nowMs = now.getTime();
   const refused: QueueResult["refused"] = [];
@@ -405,8 +409,11 @@ async function recoverInterrupted(now: Date): Promise<void> {
 
 /** O que segura a fila agora; null = pode enviar. */
 async function queueHold(state: QueueState, message: MetaMessage, now: Date): Promise<string | null> {
-  if (!(await isWhatsappConnected())) return "WhatsApp da Meta desligado";
+  const whatsapp = await getWhatsappCredentials();
+  if (!isWhatsappConfigured(whatsapp)) return "WhatsApp da Meta desligado";
   if (state.paused) return state.paused.reason;
+  const stop = whatsappStop(whatsapp, true);
+  if (stop) return stop;
   if (!readyTemplate(message)) return "A mensagem dos boletos não está aprovada na Meta";
   if (!inSendHours(now)) return `Fora do horário de envio (${SEND_HOURS.from}h às ${SEND_HOURS.to}h)`;
   return null;
@@ -788,7 +795,7 @@ async function submitTemplates(text: string, actor: UserRef): Promise<{ created:
   const latest = latestBoletoTemplates(templates, body);
   const missing = BOLETO_TEMPLATE_KINDS.filter((kind) => !latest[kind] || latest[kind].status === "rejeitado");
   if (missing.length === 0) return { created: 0, errors: [] };
-  await requireRightAccount();
+  await requireTemplateReview();
   const sample = await uploadTemplateSample(await sampleBoletoPdf(), "boleto-exemplo.pdf");
   if (!sample.ok) throw new BusinessError(`A Meta não aceitou o PDF de exemplo: ${sample.error}`);
   const errors: string[] = [];
@@ -860,7 +867,7 @@ export async function sendBoletoTest(phone: string, actor: UserRef): Promise<voi
   const [message, beneficiary] = await Promise.all([metaMessage(), requireBeneficiary()]);
   const ready = readyTemplate(message);
   if (!ready) throw new BusinessError("A mensagem dos boletos ainda não foi aprovada pela Meta");
-  await requireRightAccount();
+  await requireSending();
   const sent = await sendOrRecord({
     channel: "whatsapp",
     to,
@@ -940,7 +947,10 @@ export async function listBoletoSends(user: CurrentUser, now: Date = new Date())
 
 /** Como está a via da Meta: o que falta ligar, a mensagem, o limite do dia e a fila. */
 export interface MetaSendStatus {
+  /** Os dados da Meta estão preenchidos em Canais e filas. */
   connected: boolean;
+  /** Por que nada sai agora, mesmo com tudo preenchido. */
+  stop?: WhatsappStopKind;
   /** ID da conta configurado: dá para criar a mensagem na Meta. */
   account: boolean;
   template: {
@@ -973,7 +983,8 @@ export interface MetaSendStatus {
 export async function metaSendStatus(now: Date = new Date()): Promise<MetaSendStatus> {
   const [state, message, used, whatsapp] = await Promise.all([queueState(), metaMessage(), numbersLast24h(now), getWhatsappCredentials()]);
   return {
-    connected: canSendWhatsapp(whatsapp),
+    connected: isWhatsappConfigured(whatsapp),
+    stop: whatsappStopKind(whatsapp, true),
     account: Boolean(whatsapp.businessAccountId),
     template: templateState(message),
     review: boletoReview(message.templates, boletoMetaBody(message.text)),

@@ -291,7 +291,7 @@ export async function runBillingReminders(now: Date = new Date()): Promise<Regua
               // Canal não conectado (ou falha): o Financeiro envia pelo próprio aparelho — com o texto e o link prontos.
               const made = await ensureReminderTask(executed.tasks, {
                 title: reminderTaskTitle(t.marco, client, t.billing, "enviar"),
-                description: `${r.channel === "whatsapp" ? "WhatsApp" : "E-mail"} ${r.delivery === "falha" ? `com falha no envio (${r.error ?? "provedor"})` : "não conectado"}: envie pelo seu aparelho e registre.\n\nTexto:\n${sentText}${r.url ? `\n\nLink: ${r.url}` : `\n\nCliente sem ${r.channel === "whatsapp" ? "telefone" : "e-mail"} cadastrado.`}`,
+                description: `${r.channel === "whatsapp" ? "WhatsApp" : "E-mail"} ${r.delivery === "falha" ? "com falha no envio" : "não enviado"} (${r.error ?? "canal não conectado"}): envie pelo seu aparelho e registre.\n\nTexto:\n${sentText}${r.url ? `\n\nLink: ${r.url}` : `\n\nCliente sem ${r.channel === "whatsapp" ? "telefone" : "e-mail"} cadastrado.`}`,
                 clientId: client.id,
                 assigneeId,
                 processId: reminderProcessId(t.billing.id),

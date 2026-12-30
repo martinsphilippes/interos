@@ -10,7 +10,7 @@ import { getWhatsappCredentials, isWhatsappConnected } from "@/server/integratio
 import { whatsappChecks, type DiagnosticsInput } from "@/domain/whatsapp-diagnostics";
 import { parseByteRange } from "@/domain/stored-files";
 import { toInternationalDigits } from "@/components/clients/contact-links";
-import { createWhatsappTemplate, downloadWhatsappMedia, listWhatsappTemplates, otherAccountProblem, sendWhatsappMedia, sendWhatsappTemplate, sendWhatsappText, subscribeWhatsappApp, uploadTemplateSample, whatsappMessagingLimit } from "@/server/integrations/whatsapp-cloud";
+import { createWhatsappTemplate, downloadWhatsappMedia, listWhatsappTemplates, sendWhatsappMedia, sendWhatsappTemplate, sendWhatsappText, subscribeWhatsappApp, uploadTemplateSample, whatsappMessagingLimit } from "@/server/integrations/whatsapp-cloud";
 
 const NUMBER = "111";
 const payload = (messages: MetaMessage[], phoneNumberId = NUMBER) => ({
@@ -231,20 +231,6 @@ describe("chamadas à Meta", () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
     fetchMock.mockResolvedValueOnce(json({ data: [{ id: "1" }], paging: {} }));
     expect(await listWhatsappTemplates()).toMatchObject({ ok: true, complete: true });
-  });
-  it("modelo novo só na conta do número que envia; sem resposta da Meta, não impede", async () => {
-    const health = (id: string) => json({ health_status: { can_send_message: "AVAILABLE", entities: [{ entity_type: "PHONE_NUMBER", id: NUMBER }, { entity_type: "WABA", id }] } });
-    fetchMock.mockResolvedValueOnce(health("888")).mockResolvedValueOnce(json({ data: [{ id: "222" }] }));
-    expect(await otherAccountProblem()).toContain("outra conta do WhatsApp");
-    expect(fetchMock.mock.calls.map(([url]) => String(url).split("/v26.0/")[1])).toEqual([`${NUMBER}?fields=health_status`, "777/phone_numbers?fields=id&limit=100"]);
-    // A lista de números da conta tem a palavra final.
-    fetchMock.mockResolvedValueOnce(health("888")).mockResolvedValueOnce(json({ data: [{ id: "222" }, { id: NUMBER }] }));
-    expect(await otherAccountProblem()).toBeNull();
-    fetchMock.mockResolvedValueOnce(health("777")).mockResolvedValueOnce(json({ error: { code: 190 } }, 401)).mockRejectedValueOnce(new TypeError("fetch failed"));
-    expect([await otherAccountProblem(), await otherAccountProblem(), await otherAccountProblem()]).toEqual([null, null, null]);
-    vi.stubEnv("WHATSAPP_BUSINESS_ACCOUNT_ID", "");
-    expect(await otherAccountProblem()).toBeNull();
-    expect(fetchMock).toHaveBeenCalledTimes(7);
   });
 });
 

@@ -85,16 +85,21 @@ export function TemplatesAdminView({ data, canEdit }: { data: TemplatesAdmin; ca
           nas últimas 24 h. Ligue cada etapa a um modelo de cobrança aprovado em Administração › Configurações › Cobrança.
         </p>
       ) : null}
+      {data.reviewStop ? (
+        <p role="note" className="rounded-xl border border-warning/40 bg-warning-soft px-4 py-3 text-sm text-warning-fg">
+          {data.reviewStop}
+        </p>
+      ) : null}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="max-w-3xl text-sm text-muted">
           Mensagens pré-aprovadas pela Meta — as únicas aceitas quando o cliente não escreveu nas últimas 24 h. {data.metaConfigured ? "Sincronizadas com a Meta a cada hora." : "A conta do WhatsApp Business ainda não está configurada: dá para preparar rascunhos."}
         </p>
         {canEdit ? (
           <div className="flex gap-2">
-            <Button variant="outline" onClick={sync} loading={pending} disabled={!data.metaConfigured} title={data.metaConfigured ? undefined : "Preencha o Access Token e o WABA ID na aba WhatsApp"}>
+            <Button variant="outline" onClick={sync} loading={pending} disabled={!data.metaConfigured || Boolean(data.reviewStop)} title={data.metaConfigured ? undefined : "Preencha o Access Token e o WABA ID na aba WhatsApp"}>
               <RefreshCw /> Sincronizar agora
             </Button>
-            <Button onClick={() => setDraft({ ...EMPTY })}>
+            <Button disabled={Boolean(data.reviewStop)} onClick={() => setDraft({ ...EMPTY })}>
               <Plus /> Novo modelo
             </Button>
           </div>
