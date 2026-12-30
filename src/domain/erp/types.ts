@@ -197,16 +197,21 @@ export interface ErpOnlyOff {
 /** Resultado do ajuste do contrato depois que o ERP aplicou a alteração (etapa 2b). */
 export interface ErpContractSync {
   /**
-   * `processando`: em andamento (trava contra rodar duas vezes); `aditivo`: aditivo aplicado; `sem_cobranca`: nada a
-   * cobrar (cortesia, já no contrato, em teste ou desligado); `sem_contrato`: cliente sem contrato valendo; `manual`: o
-   * Financeiro ajusta (motivo em `message`); `falhou`: erro inesperado (o Financeiro foi avisado).
+   * `processando`: em andamento (trava contra rodar duas vezes); `aditivo`: aditivo aplicado (de inclusão, de retirada
+   * ou os dois); `sem_cobranca`: nada a cobrar (cortesia, já no contrato, em teste ou desligado fora do contrato);
+   * `sem_contrato`: cliente sem contrato valendo; `manual`: o Financeiro ajusta (motivo em `message`); `falhou`: erro
+   * inesperado (o Financeiro foi avisado).
    */
   status: "processando" | "aditivo" | "sem_cobranca" | "sem_contrato" | "manual" | "falhou";
   at: string;
   message: string | null;
   contractId: string | null;
+  /** Aditivo de inclusão (módulo cobrado que ligou). */
   amendmentId: string | null;
   amendmentNumber: string | null;
+  /** Aditivo de retirada (módulo cobrado à parte que desligou, etapa 2c). Ausente nas alterações anteriores. */
+  removalAmendmentId?: string | null;
+  removalAmendmentNumber?: string | null;
   /** Mensalidade e implantação a mais (módulos cobrados). */
   monthly: number;
   setup: number;

@@ -13,7 +13,7 @@ import "server-only";
  *   (o ERP tenta de novo depois); processamento interrompido há mais de 2 minutos é retomado.
  * - O aviso de licença não muda nada sozinho: só antecipa a mesma conferência da rotina (relê o histórico do ERP), então
  *   a verdade continua sendo o que o ERP registrou.
- * - Tarefas com id fixo por chave (o mesmo pedido, ou o mesmo limite no mês, nunca vira duas tarefas).
+ * - Tarefas com id fixo por chave (o mesmo pedido, ou o mesmo limite no mês, nunca vira duas tarefas): src/server/erp/tasks.ts.
  * - "ERP sem licença nova" chega todo dia para cada empresa sem mudança há mais de 3 dias (o INTEROS só envia quando
  *   algo muda): fica UM registro por empresa, atualizado, só informativo.
  * - Aviso de antes do vínculo ativo (entrega atrasada de quando a empresa ainda não era deste cliente) fica registrado
@@ -23,8 +23,7 @@ import "server-only";
  *   200 recebido (inclusive ignorado ou repetido: o ERP não reenvia) · 500 falha (o ERP repete até 12 vezes).
  */
 import { createHash } from "node:crypto";
-import { COLLECTIONS, type BaseEntity, type Client, type Task, type User, type UserRef } from "@/domain/types";
-import type { DepartmentKey } from "@/domain/constants";
+import { COLLECTIONS, type BaseEntity, type Task, type UserRef } from "@/domain/types";
 import { ERP_CHANGE_STATUS_LABELS, type ErpChangeRequest, type ErpEnvironment, type ErpLink } from "@/domain/erp/types";
 import {
   atOrAfter,
@@ -48,11 +47,13 @@ import { formatDate, formatDateTime } from "@/lib/format";
 import { col, getById, list, nowIso, ORG_ID, orgQuery, stripUndefined, txGetOwn, update } from "@/server/db";
 import { docdb, type Transaction } from "@/server/docdb";
 import { emitEvent } from "@/server/events";
-import { createTaskInternal } from "@/server/tasks/service";
 import { ERP_WARNING_EVENTS } from "@/domain/erp/companies";
 import { getErpConfig } from "./config";
 import { verifySignature } from "./signature";
 import { getChange, reconcileChange } from "./changes";
+import { commercialTask, erpTaskId } from "./tasks";
+
+export { erpTaskId };
 
 export const ERP_EVENTS_MAX_BYTES = 64 * 1024;
 /** Processamento parado há mais que isso (queda no meio) pode ser retomado por uma nova entrega. */
@@ -98,10 +99,6 @@ export function erpStaleDocId(environment: ErpEnvironment, erpCompanyId: string)
   return `${environment}__stale__${erpCompanyId}`;
 }
 
-/** Id fixo da tarefa de uma chave (o mesmo pedido, ou o mesmo limite no mês, nunca vira duas tarefas). */
-export function erpTaskId(key: string): string {
-  return `tsk_erp_${sha(key, 32)}`;
-}
 
 export async function receiveErpEvent(input: { rawBody: string; signature: string | null; now?: Date }): Promise<ErpReceiveResult> {
   const now = input.now ?? new Date();
@@ -305,6 +302,7 @@ async function processEvent(environment: ErpEnvironment, event: ErpInboundEvent,
       const label = [req.code, req.name ?? req.module].filter(Boolean).join(" ") || "um módulo";
       await once({ type: "erp.module_requested", title: `Pediram ${label} no ERP`, description: "Pedido feito por alguém da empresa na tela de módulo não contratado do ERP.", payload: { erpEventId: event.eventId, ...req } });
       const task = await commercialTask({
+        actor: ERP_EVENTS_ACTOR,
         clientId,
         key: `erp-pedido:${environment}:${event.erpCompanyId}:${req.requestId ?? req.code ?? event.eventId}`,
         title: `Pedido de módulo no ERP: ${label}`,
@@ -327,6 +325,7 @@ async function processEvent(environment: ErpEnvironment, event: ErpInboundEvent,
         payload: { erpEventId: event.eventId, ...l, month },
       });
       const task = await commercialTask({
+        actor: ERP_EVENTS_ACTOR,
         clientId,
         key,
         title: `Cliente no limite de ${l.label} do contrato${usage}`,
@@ -372,50 +371,6 @@ interface TimelineInput {
 
 async function emitTimeline(input: TimelineInput): Promise<void> {
   await emitEvent({ type: input.type, actor: ERP_EVENTS_ACTOR, clientId: input.clientId, entity: { type: "erp_event", id: input.recordId }, title: input.title, description: input.description, payload: input.payload });
-}
-
-/**
- * Tarefa comercial (uma por chave, com id fixo: entregas simultâneas não duplicam) para o comercial do cliente, ou o CS
- * se não houver; sem responsável ativo, fica sem responsável no departamento de vendas. O responsável é avisado pela
- * notificação padrão de tarefa atribuída.
- */
-async function commercialTask(input: { clientId: string; key: string; title: string; description: string }): Promise<{ created: boolean; outcome: string }> {
-  const id = erpTaskId(input.key);
-  const existing = await getById<Task>(COLLECTIONS.tasks, id);
-  if (existing) return { created: false, outcome: `tarefa de ${existing.assigneeName ?? "vendas, sem responsável"}.` };
-  const client = await getById<Client>(COLLECTIONS.clients, input.clientId);
-  const candidates: { id: string | undefined; department: DepartmentKey }[] = [
-    { id: client?.ownerSalesId, department: "vendas" },
-    { id: client?.ownerCsId, department: "cs" },
-  ];
-  let assignee: User | null = null;
-  let department: DepartmentKey = "vendas";
-  for (const c of candidates) {
-    if (!c.id) continue;
-    const user = await getById<User>(COLLECTIONS.users, c.id);
-    if (user && user.active !== false) {
-      assignee = user;
-      department = c.department;
-      break;
-    }
-  }
-  const task = await createTaskInternal(
-    {
-      id,
-      title: input.title,
-      description: input.description,
-      clientId: input.clientId,
-      assigneeId: assignee?.id,
-      departmentId: department,
-      priority: "alta",
-      dueAt: new Date(Date.now() + 2 * 86_400_000).toISOString(),
-      origin: "evento",
-      sourceEventId: input.key,
-      tags: ["erp", "oportunidade"],
-    },
-    ERP_EVENTS_ACTOR,
-  );
-  return { created: true, outcome: `Tarefa criada para ${task.assigneeName ?? "vendas (cliente sem responsável comercial)"}.` };
 }
 
 export interface ErpEventsOverview {

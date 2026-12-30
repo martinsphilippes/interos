@@ -80,6 +80,18 @@ export function contractErpUnits(items: readonly Pick<ProposalItem, "erp">[]): M
 }
 
 /**
+ * Itens do aditivo de retirada (etapa 2c): o contrato sem os módulos AVULSOS das unidades desligadas. O pacote fica
+ * inteiro (tem preço fechado: desligar uma unidade dele não muda o valor) e os demais itens também.
+ */
+export function withoutErpModules<I extends Pick<ProposalItem, "erp">>(items: readonly I[], codes: readonly string[]): { kept: I[]; removed: I[] } {
+  const off = new Set(codes);
+  const kept: I[] = [];
+  const removed: I[] = [];
+  for (const item of items) (item.erp?.kind === "modulo" && off.has(item.erp.unit) ? removed : kept).push(item);
+  return { kept, removed };
+}
+
+/**
  * Item que dá o produto aos módulos avulsos: o do pacote do ERP; sem pacote, o primeiro item de um produto do ERP
  * (categoria "erp" do catálogo). Sem nenhum dos dois: null (o Financeiro decide o produto).
  */

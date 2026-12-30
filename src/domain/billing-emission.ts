@@ -36,6 +36,15 @@ export function billingHasBoleto(b: Partial<Pick<Billing, "boleto" | "pix" | "pa
   return Boolean(b.boleto?.linhaDigitavel || b.boleto?.nossoNumero || b.boleto?.pdfUrl || b.boleto?.codigoBarras || b.pix?.copiaECola || b.paymentUrl || b.externalId);
 }
 
+/**
+ * O boleto da cobrança já está (ou pode estar) com o cliente: já tem boleto, a emissão ficou em dúvida (o banco pode ter
+ * registrado) ou há uma emissão em andamento agora. O aditivo de módulo do ERP não mexe nela (etapa 2c, decisão 3 de
+ * 30/12/2026): a mudança entra na mensalidade seguinte e o cliente nunca recebe dois boletos nem fica com um cancelado.
+ */
+export function boletoAlreadyIssued(b: Partial<Pick<Billing, "boleto" | "pix" | "paymentUrl" | "externalId" | "emissionUncertain" | "emissionClaimedAt">>, nowMs: number): boolean {
+  return billingHasBoleto(b) || b.emissionUncertain === true || claimIsFresh(b.emissionClaimedAt, nowMs);
+}
+
 /** Dia (AAAA-MM-DD) em que o boleto vai ao banco: o vencimento (AAAA-MM-DD) menos N dias. */
 export function emissionDateKey(dueKey: string, leadDays: number): string {
   return addDaysKey(dueKey, -leadDays);

@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest";
 import {
   bankEmissionState,
   billingHasBoleto,
+  boletoAlreadyIssued,
   claimIsFresh,
   claimIsStale,
   DEFAULT_EMISSION_LEAD_DAYS,
@@ -217,5 +218,19 @@ describe("voltar para a emissão automática (cobrança aguardando emissão manu
     expect(scheduleBlocker(refused, ok)).toBe("O banco recusou a última emissão: corrija o motivo e use «Emitir no banco»");
     const writtenOff: ScheduleView = { ...manual(), writtenOffBoletos: [{ provider: "bradesco", externalId: "00970021236", removedAt: "2026-12-20T12:00:00.000Z" }] };
     expect(scheduleBlocker(writtenOff, ok)).toBe("O banco baixou o boleto desta cobrança: combine com o cliente e use «Emitir no banco»");
+  });
+});
+
+describe("boleto já com o cliente (aditivo do ERP, etapa 2c)", () => {
+  it("com boleto, em dúvida ou emitindo agora: a mensalidade fica como está", () => {
+    expect(boletoAlreadyIssued({ boleto: { linhaDigitavel: "23790.00000 00000.000000 00000.000000 1 00000000029000" } }, NOW)).toBe(true);
+    expect(boletoAlreadyIssued({ externalId: "bradesco:123" }, NOW)).toBe(true);
+    expect(boletoAlreadyIssued({ emissionUncertain: true }, NOW)).toBe(true);
+    expect(boletoAlreadyIssued({ emissionClaimedAt: iso(NOW - 60_000) }, NOW)).toBe(true);
+  });
+
+  it("sem boleto (ou com a reserva velha, que vira dúvida antes): pode ser refeita", () => {
+    expect(boletoAlreadyIssued({}, NOW)).toBe(false);
+    expect(boletoAlreadyIssued({ emissionUncertain: false, emissionClaimedAt: iso(NOW - EMISSION_LEASE_MS - 1) }, NOW)).toBe(false);
   });
 });
