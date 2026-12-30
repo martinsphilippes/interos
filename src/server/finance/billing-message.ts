@@ -21,16 +21,21 @@ import { PORTAL_BOLETO_REF_PATTERN, portalLinkLine } from "@/domain/portal";
 import { hasPrintableBoleto } from "@/domain/boleto-print";
 import { billingContacts, billingMobile } from "@/domain/billing-recipient";
 import { displayPhone } from "@/domain/phone";
+import { billingOrigin, isStandaloneBilling, standaloneLabel } from "@/domain/standalone-billing";
 
 export const BILLING_TYPE_LABEL: Record<Billing["type"], string> = { setup: "Adesão", mensalidade: "Mensalidade", hardware: "Hardware", servico: "Serviço" };
 
-export function billingLabel(b: Pick<Billing, "type" | "installment">): string {
-  return `${BILLING_TYPE_LABEL[b.type]}${b.installment ? ` ${b.installment}` : ""}`;
+export function billingLabel(b: Pick<Billing, "type" | "installment"> & Partial<Pick<Billing, "description">>): string {
+  return standaloneLabel(b) ?? `${BILLING_TYPE_LABEL[b.type]}${b.installment ? ` ${b.installment}` : ""}`;
 }
+
+/** No meio da frase: "mensalidade 3"; a descrição da cobrança avulsa fica como foi escrita. */
+const inText = (b: Billing) => standaloneLabel(b) ?? billingLabel(b).toLowerCase();
 
 export interface BillingMessageContext {
   billing: Billing;
-  contract: Contract;
+  /** null na cobrança sem contrato. */
+  contract: Contract | null;
   client: Client;
   /** Contato responsável do contrato (quando cadastrado). */
   contact?: Contact;
@@ -52,17 +57,17 @@ export async function loadBillingMessageContext(billingId: string): Promise<Bill
     getById<Client>(COLLECTIONS.clients, billing.clientId),
     list<Contact>(COLLECTIONS.contacts, { where: [["clientId", "==", billing.clientId]] }),
   ]);
-  if (!contract) throw new Error("Contrato da cobrança não encontrado");
+  if (!contract && !isStandaloneBilling(billing)) throw new Error("Contrato da cobrança não encontrado");
   if (!client) throw new Error("Cliente da cobrança não encontrado");
-  const opportunity = contract.opportunityId ? await getById<Opportunity>(COLLECTIONS.opportunities, contract.opportunityId) : null;
+  const opportunity = await getById<Opportunity>(COLLECTIONS.opportunities, contract?.opportunityId);
   return buildBillingMessageContext({ billing, contract, client, contacts, opportunity });
 }
 
 /** Versão pura (a varredura da régua já tem tudo carregado). */
-export function buildBillingMessageContext(input: { billing: Billing; contract: Contract; client: Client; contacts: Contact[]; opportunity: Opportunity | null }): BillingMessageContext {
+export function buildBillingMessageContext(input: { billing: Billing; contract: Contract | null; client: Client; contacts: Contact[]; opportunity: Opportunity | null }): BillingMessageContext {
   const { billing, contract, client, contacts, opportunity } = input;
-  const { contact, primary } = billingContacts({ contract, contacts });
-  const mobile = billingMobile({ contract, client, contacts });
+  const { contact, primary } = billingContacts({ contract: contract ?? {}, contacts });
+  const mobile = billingMobile({ contract: contract ?? {}, client, contacts });
   const who = contact ?? mobile?.contact ?? primary;
   return {
     billing,
@@ -128,17 +133,17 @@ export function defaultBillingMessage(ctx: Pick<BillingMessageContext, "billing"
   const lines = boletoLines(billing, { linkMarker: true });
   if (options.includeBoleto && lines.length > 0) {
     return [
-      `Olá${first}! ${options.secondCopy ? "Segue a 2ª via do boleto" : "Segue o boleto"} da Intercert: ${billingLabel(billing).toLowerCase()} de ${formatCurrency(billing.amount)} com vencimento em ${formatDate(billing.dueDate)}.`,
+      `Olá${first}! ${options.secondCopy ? "Segue a 2ª via do boleto" : "Segue o boleto"} da Intercert: ${inText(billing)} de ${formatCurrency(billing.amount)} com vencimento em ${formatDate(billing.dueDate)}.`,
       ...lines,
       "Qualquer dúvida, é só responder esta mensagem.",
     ].join("\n");
   }
-  return `Olá${first}! Lembrete da Intercert: ${billingLabel(billing).toLowerCase()} de ${formatCurrency(billing.amount)} com vencimento em ${formatDate(billing.dueDate)}. Precisa da 2ª via do boleto ou da chave PIX?`;
+  return `Olá${first}! Lembrete da Intercert: ${inText(billing)} de ${formatCurrency(billing.amount)} com vencimento em ${formatDate(billing.dueDate)}. Precisa da 2ª via do boleto ou da chave PIX?`;
 }
 
 /** Assunto do e-mail de cobrança. */
 export function billingEmailSubject(ctx: Pick<BillingMessageContext, "billing" | "contract">, options: { includeBoleto?: boolean } = {}): string {
-  return `${options.includeBoleto ? "Boleto" : "Cobrança"} ${billingLabel(ctx.billing)} · vencimento ${formatDate(ctx.billing.dueDate)} · contrato ${ctx.contract.number} — Intercert`;
+  return `${options.includeBoleto ? "Boleto" : "Cobrança"} ${billingLabel(ctx.billing)} · vencimento ${formatDate(ctx.billing.dueDate)} · ${billingOrigin(ctx.billing, ctx.contract)} — Intercert`;
 }
 
 export { fillPortalLink, portalLinkLine } from "@/domain/portal";
@@ -154,7 +159,7 @@ export function billingTemplateValues(ctx: Pick<BillingMessageContext, "billing"
     contato: ctx.contactName.split(" ")[0] ?? ctx.contactName,
     valor: formatCurrency(b.amount),
     vencimento: formatDate(b.dueDate),
-    parcela: billingLabel(b).toLowerCase(),
+    parcela: inText(b),
     linhaDigitavel: b.boleto?.linhaDigitavel ?? "",
     linkBoleto: b.boleto?.pdfUrl || (generatedBoletoRef(b) ? options.linkBoleto : undefined) || b.paymentUrl || "",
   };
@@ -174,7 +179,7 @@ export function renderBillingTemplate(template: string, ctx: Pick<BillingMessage
     contato: ctx.contactName.split(" ")[0] ?? ctx.contactName,
     valor: formatCurrency(b.amount),
     vencimento: formatDate(b.dueDate),
-    parcela: billingLabel(b).toLowerCase(),
+    parcela: inText(b),
     linhaDigitavel: b.boleto?.linhaDigitavel ? `Linha digitável: ${b.boleto.linhaDigitavel}\n` : "",
     // Boleto emitido pelo INTEROS (2b-2d-2b): preservado para o envio gerar o link do PDF no portal.
     linkBoleto: options.linkBoleto === undefined && generatedBoletoRef(b) ? "{linkBoleto}" : boletoLinkLine(b, options.linkBoleto),

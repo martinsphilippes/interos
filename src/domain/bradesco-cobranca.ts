@@ -406,7 +406,7 @@ export interface PayerSource {
 const UFS = new Set<string>(BR_STATES);
 
 /** Campos do cadastro que o banco exige no boleto, com o nome curto usado nas mensagens («Falta: logradouro»). */
-const PAYER_FIELD_LABELS = {
+export const PAYER_FIELD_LABELS = {
   legalName: "razão social",
   document: "CPF ou CNPJ válido",
   street: "logradouro",

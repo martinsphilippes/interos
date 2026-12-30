@@ -83,6 +83,8 @@ export interface SendCheckInput {
   /** Nosso número do boleto emitido pelo INTEROS e pronto para o cliente (`generatedBoletoRef`). */
   boletoRef: string | undefined;
   contract: Pick<Contract, "status"> | null | undefined;
+  /** Cobrança sem contrato: a falta dele não impede. */
+  standalone?: boolean;
   client: Pick<Client, "status" | "communicationOptOut"> | null | undefined;
   /** Celular do cliente (`billingMobile`). */
   mobile: string | undefined;
@@ -95,8 +97,8 @@ export function boletoSendBlock(input: SendCheckInput): SendBlock | null {
   const { billing, contract, client, today } = input;
   if (billing.status === "paga") return { kind: "paga", text: "Já foi paga" };
   if (billing.status === "cancelada") return { kind: "cancelada", text: "Cobrança cancelada" };
-  if (!client || !contract) return { kind: "cancelada", text: "Cliente ou contrato não encontrado" };
-  if (contract.status === "cancelado" || client.status === "cancelado") return { kind: "cancelada", text: contract.status === "cancelado" ? "Contrato cancelado" : "Cliente cancelado" };
+  if (!client || (!contract && !input.standalone)) return { kind: "cancelada", text: "Cliente ou contrato não encontrado" };
+  if (contract?.status === "cancelado" || client.status === "cancelado") return { kind: "cancelada", text: contract?.status === "cancelado" ? "Contrato cancelado" : "Cliente cancelado" };
   if (!input.boletoRef) return { kind: "boleto", text: "Sem boleto pronto para enviar" };
   if (billing.status === "vencida" || billing.dueDate.slice(0, 10) < today) return { kind: "vencida", text: "Venceu antes do envio: cobre pela tela Cobranças" };
   if (client.communicationOptOut?.whatsapp) return { kind: "optout", text: "O cliente pediu para não receber WhatsApp" };

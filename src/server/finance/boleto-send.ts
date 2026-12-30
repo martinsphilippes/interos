@@ -83,11 +83,12 @@ import {
   type UserRef,
 } from "@/domain/types";
 import { dateKey } from "@/lib/format";
-import { assertContractsAccess, filterContractsByScope } from "./access";
+import { assertBillingsAccess, visibleContractIds } from "./access";
 import { currentBoletoMetaText, currentBoletoText, saveBoletoMetaText, type CurrentBoletoMetaText, type CurrentBoletoText } from "./boleto-message";
 import { billingBoletoPdf, productionCollection, renderBoletoPdf } from "./boleto-pdf";
 import { billingLabel, generatedBoletoRef } from "./billing-message";
 import { SYSTEM_ACTOR } from "./billing";
+import { billingNumber, billingScopeKey, isStandaloneBilling } from "@/domain/standalone-billing";
 
 const BILLING = COLLECTIONS.billing;
 const PAGE = "/financeiro/cobrancas/enviar";
@@ -148,13 +149,13 @@ export async function markBoletoSent(billing: Billing, input: { via: BillingBole
 // ---------------------------------------------------------------------------
 
 /** O que a lista e a conferência leem da cobrança. */
-const BILLING_FIELDS = ["organizationId", "clientId", "contractId", "type", "installment", "competence", "amount", "dueDate", "status", "provider", "externalId", "boleto", "emissionProblems", "boletoSend"];
+const BILLING_FIELDS = ["organizationId", "clientId", "contractId", "reference", "description", "type", "installment", "competence", "amount", "dueDate", "status", "provider", "externalId", "boleto", "emissionProblems", "boletoSend"];
 const CONTRACT_FIELDS = ["clientId", "number", "status", "contactId", "sellerId", "ownerId", "opportunityId"];
 const CLIENT_FIELDS = ["legalName", "tradeName", "status", "communicationOptOut", "whatsapp", "phone"];
 const CONTACT_FIELDS = ["clientId", "name", "role", "phone", "whatsapp", "isPrimary"];
 
 /** Muitos: a coleção inteira só com os campos usados pesa menos que os documentos completos de cada um. */
-async function readMany<T extends Contract | Client>(name: typeof COLLECTIONS.contracts | typeof COLLECTIONS.clients, fields: string[], ids: string[]): Promise<Map<string, T>> {
+async function readMany<T extends Contract | Client>(name: typeof COLLECTIONS.contracts | typeof COLLECTIONS.clients, fields: string[], ids: (string | undefined)[]): Promise<Map<string, T>> {
   if (ids.length <= 2 * BLOCK) return getManyByIds<T>(name, ids);
   const snap = await orgQuery(name).select(...fields).get();
   return new Map(snap.docs.map((d) => [d.id, { ...d.data(), id: d.id } as unknown as T]));
@@ -184,17 +185,17 @@ async function sendContexts(billings: Billing[], now: Date): Promise<SendContext
   }
   const today = dateKey(now);
   return billings.map((billing) => {
-    const contract = contracts.get(billing.contractId);
+    const contract = contracts.get(billing.contractId ?? "");
     const client = clients.get(billing.clientId);
-    const mobile = contract && client ? billingMobile<Contact>({ contract, client, contacts: contacts.get(billing.clientId) ?? [] }) : null;
-    const block = boletoSendBlock({ billing, boletoRef: generatedBoletoRef(billing), contract, client, mobile: mobile?.to, today });
-    return { billing, contract, client, mobile, block: block ?? printBlock(billing, contract!, client!, settings) };
+    const mobile = client && (contract || isStandaloneBilling(billing)) ? billingMobile<Contact>({ contract: contract ?? {}, client, contacts: contacts.get(billing.clientId) ?? [] }) : null;
+    const block = boletoSendBlock({ billing, boletoRef: generatedBoletoRef(billing), contract, standalone: isStandaloneBilling(billing), client, mobile: mobile?.to, today });
+    return { billing, contract, client, mobile, block: block ?? printBlock(billing, contract, client!, settings) };
   });
 }
 
 /** A conferência que o PDF faz (boleto gravado × cobrança × conta do banco), antes de qualquer mensagem sair. */
-function printBlock(billing: Billing, contract: Contract, client: Client, settings: BankCollectionSettings | undefined): SendBlock | null {
-  const print = boletoPrintModel({ billing, billingLabel: billingLabel(billing), contractNumber: contract.number, client, settings });
+function printBlock(billing: Billing, contract: Contract | undefined, client: Client, settings: BankCollectionSettings | undefined): SendBlock | null {
+  const print = boletoPrintModel({ billing, billingLabel: billingLabel(billing), contractNumber: billingNumber(billing, contract), client, settings });
   return print.ok ? null : { kind: "boleto", text: print.problems.join(". ") };
 }
 
@@ -202,14 +203,15 @@ function printBlock(billing: Billing, contract: Contract, client: Client, settin
 async function contextsFor(user: CurrentUser, ids: string[], now: Date): Promise<SendContext[]> {
   const billings = await getManyByIds<Billing>(BILLING, ids);
   const contexts = await sendContexts([...new Set(ids)].flatMap((id) => billings.get(id) ?? []), now);
-  await assertContractsAccess(user, contexts.flatMap((c) => c.contract ?? []), "financeiro.cobrancas");
+  await assertBillingsAccess(user, contexts.map((c) => c.billing), contexts.flatMap((c) => c.contract ?? []), "financeiro.cobrancas");
   return contexts;
 }
 
 /** Só as cobranças que a pessoa alcança (o resto some, sem erro). */
 async function inScope(user: CurrentUser, contexts: SendContext[]): Promise<SendContext[]> {
-  const visible = new Set((await filterContractsByScope(contexts.flatMap((c) => c.contract ?? []), await resolveDataScope(user, "financeiro.cobrancas"))).map((c) => c.id));
-  return contexts.filter((c) => visible.has(c.billing.contractId));
+  const visible = await visibleContractIds(await resolveDataScope(user, "financeiro.cobrancas"), contexts.flatMap((c) => c.contract ?? []));
+  const alive = contexts.filter((c) => c.contract || isStandaloneBilling(c.billing));
+  return visible ? alive.filter((c) => visible.has(billingScopeKey(c.billing))) : alive;
 }
 
 const clientName = (c: Pick<Client, "tradeName" | "legalName"> | undefined) => c?.tradeName || c?.legalName || "Cliente";
@@ -576,7 +578,7 @@ async function recordSent(ctx: SendContext, communication: Communication, actor:
     actor,
     clientId: b.clientId,
     entity: { type: "billing", id: b.id },
-    title: `Boleto enviado ${extra.manual ? "manualmente " : ""}por WhatsApp para ${ctx.mobile?.name ?? clientName(ctx.client)} (${billingLabel(b)}${contract ? ` do contrato ${contract.number}` : ""})`,
+    title: `Boleto enviado ${extra.manual ? "manualmente " : ""}por WhatsApp para ${ctx.mobile?.name ?? clientName(ctx.client)} (${billingLabel(b)}${contract ? ` do contrato ${contract.number}` : isStandaloneBilling(b) ? ` · ${billingNumber(b, contract)}` : ""})`,
     description: communication.body,
     department: "financeiro",
     payload: { billingId: b.id, contractId: b.contractId, to: communication.address, channel: "whatsapp", communicationId: communication.id, manual: Boolean(extra.manual), delivered: !extra.manual, includeBoleto: true, batch: true, templateKey: communication.templateKey ?? null, ...(extra.linkId ? { portalLinkId: extra.linkId } : {}) },
@@ -885,7 +887,7 @@ export async function sendBoletoTest(phone: string, actor: UserRef): Promise<voi
 export interface BoletoSendRow {
   id: string;
   clientId: string;
-  contractId: string;
+  contractId?: string;
   client: string;
   contact?: string;
   phone?: string;
@@ -927,7 +929,7 @@ export async function listBoletoSends(user: CurrentUser, now: Date = new Date())
         contact: mobile?.name,
         phone: displayPhone(shown?.to ?? mobile?.to) || undefined,
         label: billingLabel(b),
-        contractNumber: contract?.number ?? "",
+        contractNumber: billingNumber(b, contract),
         competence: b.competence,
         amount: b.amount,
         dueDate: b.dueDate,

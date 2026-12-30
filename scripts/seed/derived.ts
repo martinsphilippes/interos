@@ -24,7 +24,7 @@ export async function seedBoletos(): Promise<{ registered: string[] }> {
   const { registerBoleto } = await import("../../src/server/finance/service");
   const open = (await list<Billing>(COLLECTIONS.billing, { where: [["status", "==", "aberta"]] })).sort((a, b) => a.dueDate.localeCompare(b.dueDate) || a.id.localeCompare(b.id));
   const contracts = await getManyByIds<Contract>(COLLECTIONS.contracts, open.map((b) => b.contractId));
-  const chosen = open.filter((b) => contracts.get(b.contractId)?.status === "liberado").slice(0, 2);
+  const chosen = open.filter((b) => contracts.get(b.contractId ?? "")?.status === "liberado").slice(0, 2);
   const karem = { id: "user_karem", name: "Karem Feitosa" };
   const registered: string[] = [];
   for (const [i, b] of chosen.entries()) {

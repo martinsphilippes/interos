@@ -23,7 +23,9 @@ export type PortalBillingStatus = "aberta" | "vencida" | "paga";
 export interface PortalBillingView {
   /** Chave posicional (b1, b2…) — nunca o id da cobrança. */
   key: string;
+  /** Número do contrato ou, na cobrança sem contrato (`standalone`), o dela. */
   contractNumber: string;
+  standalone?: boolean;
   typeLabel: string;
   installment?: number;
   competence: string;
@@ -157,7 +159,8 @@ function billingView(b: Billing, status: PortalBillingStatus, contractNumber: st
   return {
     key,
     contractNumber,
-    typeLabel: PORTAL_BILLING_TYPE_LABELS[b.type],
+    ...(b.contractId ? {} : { standalone: true }),
+    typeLabel: b.description ?? PORTAL_BILLING_TYPE_LABELS[b.type],
     installment: b.installment,
     competence: b.competence,
     amount: b.amount,
@@ -220,7 +223,7 @@ export function buildPortalContent(input: PortalContentInput): PortalContent {
   // Cobranças do cliente (de qualquer contrato não cancelado), sem as canceladas: em aberto/vencidas todas,
   // pagas só as mais recentes.
   const invoices = new Map((input.invoices ?? []).filter((i) => i.clientId === client.id).map((i) => [i.id, i]));
-  const billings = orderPortalBillings(input.billings, client.id, today).map((x) => billingView(x.b, x.status, numberOf.get(x.b.contractId) ?? "", x.key, invoices));
+  const billings = orderPortalBillings(input.billings, client.id, today).map((x) => billingView(x.b, x.status, numberOf.get(x.b.contractId ?? "") ?? x.b.reference ?? "", x.key, invoices));
 
   return {
     clientName: client.tradeName,

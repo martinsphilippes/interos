@@ -11,6 +11,7 @@
  *   todos (comportamento anterior); a restrição configurada pelo CEO/CTO vale em listas, detalhes e actions.
  */
 import "server-only";
+import { billingScopeKey, clientScopeKey, isStandaloneBilling } from "@/domain/standalone-billing";
 import { COLLECTIONS, type Billing, type Client, type Contract, type ContractAmendment, type CurrentUser, type Opportunity, type User } from "@/domain/types";
 import type { EffectivePermissions } from "@/domain/permissions";
 import { getById, getManyByIds, list } from "@/server/db";
@@ -164,19 +165,25 @@ export async function filterContractsByScope<T extends OwnerRef>(contracts: read
   return contracts.filter((c) => allows(owners.get(c.id) ?? []));
 }
 
+/** Dono do cliente nas cobranças sem contrato: o vendedor dele (sem vendedor: como contrato sem dono). */
+export const clientOwners = (c: Pick<Client, "ownerSalesId">): string[] => (c.ownerSalesId ? [c.ownerSalesId] : []);
+
 /**
- * Ids dos contratos visíveis no escopo (para recortar cobranças pelo contrato). `null` = empresa (sem recorte).
- * Lê os contratos só quando há recorte.
+ * Ids dos contratos visíveis no escopo (para recortar cobranças pelo contrato), com a chave dos clientes visíveis
+ * (`clientScopeKey`, pelo vendedor do cliente) para as cobranças sem contrato. `null` = empresa (sem recorte). Lê os
+ * contratos e clientes só quando há recorte.
  */
 export async function visibleContractIds(scope: DataScope, preloaded?: readonly Contract[]): Promise<Set<string> | null> {
   if (isCompanyScope(scope)) return null;
-  const contracts = preloaded ?? (await list<Contract>(COLLECTIONS.contracts));
-  return new Set((await filterContractsByScope(contracts, scope)).map((c) => c.id));
+  const [contracts, clients, allows] = await Promise.all([preloaded ?? list<Contract>(COLLECTIONS.contracts), list<Client>(COLLECTIONS.clients), ownersPredicate(scope)]);
+  const visible = new Set((await filterContractsByScope(contracts, scope)).map((c) => c.id));
+  for (const c of clients) if (allows(clientOwners(c))) visible.add(clientScopeKey(c.id));
+  return visible;
 }
 
-/** Recorta cobranças pelos contratos visíveis. */
-export function filterBillingsByContracts<T extends Pick<Billing, "contractId">>(billings: readonly T[], visible: Set<string> | null): T[] {
-  return visible ? billings.filter((b) => visible.has(b.contractId)) : [...billings];
+/** Recorta cobranças pelos contratos visíveis (as sem contrato, pelo cliente). */
+export function filterBillingsByContracts<T extends Pick<Billing, "contractId" | "clientId">>(billings: readonly T[], visible: Set<string> | null): T[] {
+  return visible ? billings.filter((b) => visible.has(billingScopeKey(b))) : [...billings];
 }
 
 /** O usuário vê este contrato na tela? (tela + escopo) */
@@ -203,10 +210,36 @@ export async function assertContractsAccess(user: CurrentUser, contracts: readon
   if (visible.length !== contracts.length) throw new PermissionError(OUT_OF_SCOPE_MESSAGE, `${screen}.ver`);
 }
 
-/** Cobrança para uma action: escopo pelo contrato dela na tela Cobranças. */
+/** O usuário vê as cobranças sem contrato deste cliente na tela? (tela + escopo pelo vendedor do cliente) */
+export async function clientInBillingScope(user: CurrentUser, clientId: string, screen: ContractScopeScreen = "financeiro.cobrancas"): Promise<boolean> {
+  if (!can(user, `${screen}.ver`)) return false;
+  const scope = await resolveDataScope(user, screen);
+  if (isCompanyScope(scope)) return true;
+  const [client, allows] = await Promise.all([getById<Client>(COLLECTIONS.clients, clientId), ownersPredicate(scope)]);
+  return Boolean(client && allows(clientOwners(client)));
+}
+
+/** Cobrar este cliente sem contrato: ele precisa estar no escopo da tela Cobranças. */
+export async function assertClientBillingAccess(user: CurrentUser, clientId: string): Promise<void> {
+  if (!(await clientInBillingScope(user, clientId))) throw new PermissionError(OUT_OF_SCOPE_MESSAGE, "financeiro.cobrancas.ver");
+}
+
+/** Cobranças em lote: todas no escopo da tela (as sem contrato, pelo cliente); uma fora dele recusa o pedido inteiro. */
+export async function assertBillingsAccess(user: CurrentUser, billings: readonly Billing[], contracts: readonly Contract[], screen: ContractScopeScreen): Promise<void> {
+  await assertContractsAccess(user, contracts, screen);
+  for (const clientId of new Set(billings.filter(isStandaloneBilling).map((b) => b.clientId))) {
+    if (!(await clientInBillingScope(user, clientId, screen))) throw new PermissionError(OUT_OF_SCOPE_MESSAGE, `${screen}.ver`);
+  }
+}
+
+/** Cobrança para uma action: escopo pelo contrato dela (sem contrato, pelo cliente) na tela Cobranças. */
 export async function assertBillingAccess(user: CurrentUser, billingId: string, screen: "financeiro.cobrancas" | "financeiro.faturamento" = "financeiro.cobrancas"): Promise<Billing> {
   const billing = await getById<Billing>(COLLECTIONS.billing, billingId);
   if (!billing) throw new BusinessError("Cobrança não encontrada");
+  if (isStandaloneBilling(billing)) {
+    if (!(await clientInBillingScope(user, billing.clientId, screen))) throw new PermissionError(OUT_OF_SCOPE_MESSAGE, `${screen}.ver`);
+    return billing;
+  }
   const contract = await getById<Contract>(COLLECTIONS.contracts, billing.contractId);
   if (contract && !(await contractInScope(user, contract, screen))) throw new PermissionError(OUT_OF_SCOPE_MESSAGE, `${screen}.ver`);
   return billing;
@@ -235,7 +268,11 @@ export async function assertOpportunityContractAccess(user: CurrentUser, opportu
  */
 export async function assertClientContractsAccess(user: CurrentUser, clientId: string): Promise<Contract[]> {
   const contracts = await list<Contract>(COLLECTIONS.contracts, { where: [["clientId", "==", clientId]] });
-  if (contracts.length === 0) throw new BusinessError("Cliente sem contrato: o portal mostra contratos e cobranças");
+  if (contracts.length === 0) {
+    const billings = await list<Billing>(COLLECTIONS.billing, { where: [["clientId", "==", clientId]] });
+    if (billings.length === 0) throw new BusinessError("Cliente sem contrato e sem cobrança: o portal mostra contratos e cobranças");
+    if (await clientInBillingScope(user, clientId, "financeiro.contratos")) return contracts;
+  }
   for (const c of contracts) if (await contractInScope(user, c)) return contracts;
   throw new PermissionError(OUT_OF_SCOPE_MESSAGE, "financeiro.contratos.ver");
 }

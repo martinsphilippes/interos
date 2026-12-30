@@ -102,9 +102,13 @@ export function InvoiceQueue({ rows, can, mode }: { rows: InvoiceQueueRow[]; can
                 <p className="mt-0.5 break-words text-xs text-muted">
                   {r.typeLabel}
                   {r.installment && r.type !== "mensalidade" ? ` (parcela ${r.installment})` : ""} · {formatCompetence(r.competence)} ·{" "}
-                  <Link href={`/financeiro/contratos/${r.contractId}`} className="hover:underline">
-                    contrato {r.contractNumber}
-                  </Link>
+                  {r.contractId ? (
+                    <Link href={`/financeiro/contratos/${r.contractId}`} className="hover:underline">
+                      contrato {r.contractNumber}
+                    </Link>
+                  ) : (
+                    <span>cobrança avulsa {r.contractNumber}</span>
+                  )}
                   {r.billingStatus === "paga" ? " · paga" : r.billingStatus === "vencida" ? " · vencida" : ""}
                   {r.waivedReason ? ` · motivo: ${r.waivedReason}` : ""}
                 </p>
@@ -321,7 +325,7 @@ function RegisterInvoiceDialog({ row, can, onClose }: { row: InvoiceQueueRow; ca
         <DialogHeader>
           <DialogTitle>Registrar nota fiscal</DialogTitle>
           <DialogDescription>
-            {row.clientName} · {row.typeLabel} · {formatCompetence(row.competence)} · contrato {row.contractNumber}
+            {row.clientName} · {row.typeLabel} · {formatCompetence(row.competence)} · {row.contractId ? "contrato" : "cobrança avulsa"} {row.contractNumber}
           </DialogDescription>
         </DialogHeader>
         <form

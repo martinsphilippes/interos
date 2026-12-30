@@ -12,7 +12,8 @@ import { billingProviderConnected } from "@/server/integrations/billing-provider
 import { DEFAULT_BILLING_TAB, hideBoletoInfo, type BillingTab } from "@/domain/billing-panorama";
 import { financeCapabilities } from "@/server/finance/access";
 import { stripBoleto } from "@/server/finance/redact";
-import { formatDateKey, plural } from "@/lib/format";
+import { listStandaloneClients } from "@/server/finance/standalone";
+import { dateKey, formatDateKey, plural } from "@/lib/format";
 import { PageContainer } from "@/components/layout/page-container";
 import { buttonVariants } from "@/components/ui/button-variants";
 import { Card } from "@/components/ui/card";
@@ -22,6 +23,7 @@ import { StatCard } from "@/components/ui/stat-card";
 import { BILLING_TYPE_LABELS } from "@/components/clients/labels";
 import { BillingsTable } from "@/components/finance/billings-table";
 import { AttentionBanner, BillingListSummary, BillingTabsNav, CashTimeline, shortMonth } from "@/components/finance/billings-overview";
+import { NewBillingButton } from "@/components/finance/new-billing-dialog";
 import { FinanceFilters } from "@/components/finance/finance-filters";
 import { FinanceAccessProvider } from "@/components/finance/finance-access";
 import { money } from "@/components/finance/values";
@@ -60,7 +62,9 @@ export default async function BillingsPage({ searchParams }: { searchParams: Sea
   const bankChecks = caps.billings.bankEmit && boletoView;
   const connected = billingProviderConnected();
   const leadDays = connected ? await getEmissionLeadDays() : null;
-  const result = await listBillings(filters, { scope: await resolveDataScope(user, "financeiro.cobrancas"), hideValues: hidden, bankChecks, leadDays });
+  const scope = await resolveDataScope(user, "financeiro.cobrancas");
+  const standaloneClients = caps.billings.generate ? await listStandaloneClients(scope) : [];
+  const result = await listBillings(filters, { scope, hideValues: hidden, bankChecks, leadDays });
   const { totals, facets } = result;
   // A situação do boleto (atenção, divisão por boleto, partes da linha do tempo) só sai do servidor com a seção.
   const p = boletoView ? result.panorama : hideBoletoInfo(result.panorama);
@@ -107,10 +111,15 @@ export default async function BillingsPage({ searchParams }: { searchParams: Sea
           description={filters.contractId ? "As cobranças deste contrato, do vencido ao programado" : "O que os clientes devem pagar, do vencido ao programado"}
           breadcrumbs={[{ label: "Financeiro", href: "/financeiro" }, { label: "Cobranças" }]}
           actions={
-            caps.billings.boletoSendBulk ? (
-              <Link href="/financeiro/cobrancas/enviar" className={buttonVariants({ variant: "outline", className: "h-11 md:h-9 pointer-coarse:h-11" })}>
-                <MessageCircle /> Enviar boletos
-              </Link>
+            caps.billings.boletoSendBulk || caps.billings.generate ? (
+              <>
+                {caps.billings.boletoSendBulk ? (
+                  <Link href="/financeiro/cobrancas/enviar" className={buttonVariants({ variant: "outline", className: "h-11 md:h-9 pointer-coarse:h-11" })}>
+                    <MessageCircle /> Enviar boletos
+                  </Link>
+                ) : null}
+                {caps.billings.generate ? <NewBillingButton clients={standaloneClients} canEmit={connected && caps.billings.bankEmit} leadDays={leadDays} today={dateKey(new Date())} /> : null}
+              </>
             ) : undefined
           }
         />

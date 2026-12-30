@@ -1361,7 +1361,12 @@ export interface BillingReversedPayment {
 
 export interface Billing extends BaseEntity {
   clientId: string;
-  contractId: string;
+  /** Ausente na cobrança sem contrato (avulsa), ligada só ao cliente: ver src/domain/standalone-billing.ts. */
+  contractId?: string;
+  /** Cobrança sem contrato: o que está sendo cobrado (aparece na tela, no boleto e na mensagem). */
+  description?: string;
+  /** Cobrança sem contrato: o número dela (AV-2026-0001), igual nas criadas juntas (uma por mês). */
+  reference?: string;
   type: "setup" | "mensalidade" | "hardware" | "servico";
   competence: string; // AAAA-MM
   installment?: number;
@@ -1465,7 +1470,8 @@ export type InvoiceKind = "nfse" | "nfe";
  */
 export interface Invoice extends BaseEntity {
   clientId: string;
-  contractId: string;
+  /** Ausente na nota de cobrança sem contrato. */
+  contractId?: string;
   billingId: string;
   kind: InvoiceKind;
   number: string;
