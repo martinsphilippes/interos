@@ -1,13 +1,21 @@
 import { describe, expect, it } from "vitest";
 import type { MessageView, OpenChat } from "@/server/accountant-portal/chat";
 import { chatHref, readFilters } from "@/components/portal-contador/chat-path";
-import { addOlder, addSent, continues, firstUnread, mergeOpen, outgoingView, splitMessages, textParts, type Outgoing } from "@/components/portal-contador/chat-state";
+import { EMPTY_DRAFT, addOlder, addSent, continues, firstUnread, mergeOpen, outgoingView, splitMessages, textParts, type Outgoing } from "@/components/portal-contador/chat-state";
 import { initials } from "@/lib/format";
 
 const msg = (id: string, minute: number, data: Partial<MessageView> = {}): MessageView => ({ id, at: `2026-12-10T12:${String(minute).padStart(2, "0")}:00.000Z`, from: "cliente", kind: "texto", text: id, ...data });
 const open = (messages: MessageView[], before?: string): OpenChat => ({ chat: { id: "c1", name: "Joana" } as OpenChat["chat"], messages, before });
 const ids = (o: { messages: MessageView[] }) => o.messages.map((m) => m.id).join(" ");
 const file = (name: string) => new File(["x"], name);
+
+describe("o rascunho", () => {
+  it("depois de mandar, o vazio solta também a citação", () => {
+    const draft = { note: false, text: "Sim", files: [], quote: { id: "m1", author: "Joana", text: "Já pagou?", fromClient: true } };
+    expect({ ...draft, ...EMPTY_DRAFT }).toEqual({ note: false, text: "", files: [] });
+    expect({ ...draft, ...EMPTY_DRAFT }.quote).toBeUndefined();
+  });
+});
 
 describe("o que a tela junta de uma conversa", () => {
   it("a leitura nova mantém as antigas já buscadas e o que mudou nas outras", () => {

@@ -91,7 +91,8 @@ export function ChatThread({ open, outgoing, older, loadOlder, unreadFrom, tools
   React.useLayoutEffect(() => {
     const [el, node] = [box.current, unreadFrom && document.getElementById(messageDomId(unreadFrom))];
     if (!el || !node) return;
-    el.scrollTop = node.offsetTop - 64;
+    // Sobra lugar para a faixa da data e a linha "Novas mensagens".
+    el.scrollTop = node.offsetTop - 76;
     atEnd.current = isAtEnd(el);
   }, [unreadFrom]);
   // O campo de escrever cresceu, ou o teclado abriu: quem está no fim continua no fim.
@@ -135,9 +136,9 @@ export function ChatThread({ open, outgoing, older, loadOlder, unreadFrom, tools
   return (
     <div className="relative flex min-h-0 flex-1 flex-col">
       {/* Área que rola: recebe o foco do teclado. */}
-      <div ref={box} onScroll={onScroll} onLoadCapture={() => atEnd.current && toEnd()} tabIndex={0} role="region" aria-label="Mensagens" className="relative min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 py-3 scrollbar-thin focus-visible:outline-none md:px-4">
+      <div ref={box} onScroll={onScroll} onLoadCapture={() => atEnd.current && toEnd()} tabIndex={0} role="region" aria-label="Mensagens" className="relative min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 pb-3 scrollbar-thin focus-visible:outline-none md:px-4">
         {before ? (
-          <div className="flex flex-col items-center gap-1 pb-3">
+          <div className="flex flex-col items-center gap-1 py-3">
             {older?.problem ? <p className="text-xs text-danger-fg">{older.problem}</p> : null}
             <Button type="button" variant="outline" size="sm" className="max-md:h-11" loading={Boolean(older && !older.problem)} onClick={() => void loadOlder()}>
               Mensagens mais antigas
@@ -146,7 +147,8 @@ export function ChatThread({ open, outgoing, older, loadOlder, unreadFrom, tools
         ) : null}
         {days.map((day) => (
           <section key={day.day} aria-label={formatDay(day.at)}>
-            <p className="sticky top-0 z-10 my-2 flex justify-center">
+            {/* Faixa de ponta a ponta: as mensagens passam por baixo dela, sem a data cobrir o texto. */}
+            <p className="sticky top-0 z-10 -mx-3 flex justify-center bg-surface py-1.5 md:-mx-4">
               <span className="rounded-full border border-border bg-surface px-3 py-1 text-xs text-muted">{formatDay(day.at)}</span>
             </p>
             <ol>

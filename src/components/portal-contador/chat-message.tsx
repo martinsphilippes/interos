@@ -143,7 +143,7 @@ const canCopy = (m: MessageView) => Boolean(m.text) && !m.deletedAt;
 function Menu({ m, tools, original }: { m: MessageView; tools: MessageTools; original?: () => void }) {
   const file = m.file?.state === "pronto" && !m.deletedAt;
   const { reply, keep, task } = tools;
-  /** Escolheu responder: o foco vai para o campo de escrever, e não de volta ao botão do menu. */
+  /** Escolheu responder: só depois de o menu fechar, que até lá prende o foco. Daí ele vai ao campo de escrever. */
   const replying = React.useRef(false);
   const items = [
     reply && m.quotable && (
@@ -151,7 +151,6 @@ function Menu({ m, tools, original }: { m: MessageView; tools: MessageTools; ori
         key="responder"
         onSelect={() => {
           replying.current = true;
-          reply(m);
         }}
       >
         <Reply /> Responder
@@ -197,8 +196,10 @@ function Menu({ m, tools, original }: { m: MessageView; tools: MessageTools; ori
       <DropdownMenuContent
         align="end"
         onCloseAutoFocus={(e) => {
-          if (replying.current) e.preventDefault();
+          if (!replying.current) return;
           replying.current = false;
+          e.preventDefault();
+          reply?.(m);
         }}
       >
         {items}

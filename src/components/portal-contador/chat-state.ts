@@ -57,7 +57,8 @@ export interface Draft {
   files: (File | DrivePick)[];
   quote?: Quoted;
 }
-export const EMPTY_DRAFT: Draft = { note: false, text: "", files: [] };
+/** A citação vai escrita: somado ao que está no campo, o rascunho vazio precisa soltá-la também. */
+export const EMPTY_DRAFT: Draft = { note: false, text: "", files: [], quote: undefined };
 
 /** Uma mensagem pronta para sair. */
 export interface NewMessage {
