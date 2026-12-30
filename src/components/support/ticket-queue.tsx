@@ -2,6 +2,7 @@
 
 import * as React from "react";
 import Link from "next/link";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Camera, Globe, Inbox, Mail, MessageCircle, MessageSquareText, MessagesSquare, Phone, Repeat, Send, SlidersHorizontal, Wrench } from "lucide-react";
 import type { SupportTicket } from "@/domain/types";
 import type { TicketRow } from "@/server/support/queries";
@@ -14,7 +15,8 @@ import type { Tone } from "@/components/ui/tone";
 import { cn } from "@/lib/utils";
 import { slaStateAt, useMinuteClock } from "./sla-live";
 import { TicketPriorityBadge } from "./ticket-badges";
-import { QUEUE_TABS, formatSlaClock, type QueueTab } from "./workspace-model";
+import { followUrl, type UrlBacked } from "./filters";
+import { QUEUE_TABS, formatSlaClock, queueTabHref, type QueueTab } from "./workspace-model";
 
 const CHANNEL_ICON: Record<SupportTicket["channel"], { icon: React.ReactNode; tone: Tone }> = {
   whatsapp: { icon: <MessageCircle />, tone: "success" },
@@ -78,7 +80,20 @@ export interface TicketQueueProps {
  */
 export function TicketQueue({ rows, selectedId, initialTab, baseQuery, title, className }: TicketQueueProps) {
   const now = useMinuteClock();
-  const [tab, setTab] = React.useState<QueueTab>(initialTab);
+  const router = useRouter();
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
+  // A aba mora na URL (?fila=): a troca aqui aparece na hora e vai para a URL, e a aba segue a URL sempre que ela muda
+  // (a própria troca ou o drill-down dos indicadores). URL e aba sempre iguais: o cartão que aponta para outra aba muda
+  // a URL, e a aba vai junto (antes a troca ficava só aqui e o clique no cartão da aba de antes não mudava nada).
+  const [tabState, setTabState] = React.useState<UrlBacked<QueueTab>>({ url: initialTab, value: initialTab });
+  const synced = followUrl(tabState, initialTab, initialTab);
+  if (synced !== tabState) setTabState(synced);
+  const tab = synced.value;
+  const setTab = (next: QueueTab) => {
+    setTabState({ url: initialTab, value: next });
+    router.replace(queueTabHref(pathname, searchParams.toString(), next), { scroll: false });
+  };
   const counts = React.useMemo(() => Object.fromEntries(QUEUE_TABS.map((t) => [t.key, rows.filter((r) => inTab(r, t.key, now)).length])) as Record<QueueTab, number>, [rows, now]);
   const visible = rows.filter((r) => inTab(r, tab, now));
   const today = dateKey(new Date().toISOString());

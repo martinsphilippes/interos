@@ -52,7 +52,8 @@ export function SupportWorkspace(props: SupportWorkspaceProps) {
     <div
       className={cn(
         "grid gap-4",
-        "lg:h-[calc(100dvh-var(--spacing-topbar)-15.5rem)] lg:min-h-[600px] lg:grid-cols-[300px_minmax(0,1fr)]",
+        // A altura desconta o cabeçalho e a faixa de indicadores (com a explicação de cada número em até 2 linhas).
+        "lg:h-[calc(100dvh-var(--spacing-topbar)-16.5rem)] lg:min-h-[600px] lg:grid-cols-[300px_minmax(0,1fr)]",
         // Abaixo de xl, "Detalhes" empilha o contexto sob o cabeçalho do chamado, na coluna central.
         tab === "detalhes" && detail ? "lg:grid-rows-[auto_minmax(0,1fr)]" : "lg:grid-rows-[minmax(0,1fr)]",
         "xl:grid-cols-[280px_minmax(0,1fr)_300px] xl:grid-rows-[minmax(0,1fr)] 2xl:grid-cols-[320px_minmax(0,1fr)_360px]",

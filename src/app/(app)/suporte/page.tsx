@@ -7,7 +7,7 @@ import { getSupportOptions, getSupportOverview, getTicket, listArticles, type Ov
 import { getTicketChannelStatus, maybeRunSlaAlerts } from "@/server/support/service";
 import { getSupportChannelStatus } from "@/server/support/integrations";
 import { runDueSweeps } from "@/server/automations/lazy";
-import { formatNumber, formatPercent } from "@/lib/format";
+import { formatNumber, formatPercent, plural } from "@/lib/format";
 import { PageContainer } from "@/components/layout/page-container";
 import { Button } from "@/components/ui/button";
 import { KpiStrip } from "@/components/ui/kpi-strip";
@@ -151,32 +151,71 @@ export default async function SupportCentralPage({ searchParams }: { searchParam
   const explicit = Boolean(chosen && detail);
   const riskTotal = stats.atRisk + stats.breached;
   const drill = (fila: QueueTab) => `/suporte?${scopeQuery}fila=${fila}`;
+  // Os indicadores seguem o escopo do topo (Minha fila / Equipe): cada explicação diz de qual fila é o número.
+  const where = overview.scope === "equipe" ? "na equipe" : "na sua fila";
+  // O cumprimento do mês abre a qualidade do suporte na Gestão de SLA (mesma regra, com o detalhe por atendente), só na
+  // visão da equipe: a Gestão de SLA mostra o departamento, não a fila de uma pessoa. Na "Minha fila" o cumprimento conta
+  // só os chamados atribuídos a quem vê (os sem atendente da fila ficam de fora), e a dica diz isso.
+  const team = overview.scope === "equipe";
+  const slaDetailHref = team && canSeeHref(user, "/sla?tipo=chamado") ? "/sla?tipo=chamado" : undefined;
+  const slaGoal = `meta ${formatPercent(stats.slaTarget)}`;
+  const slaHint = team
+    ? stats.slaEvaluated > 0
+      ? `${formatNumber(stats.slaMet)} de ${plural(stats.slaEvaluated, "chamado")} no prazo ${where} · ${slaGoal}`
+      : `Nenhum chamado avaliado no mês ${where}`
+    : stats.slaEvaluated > 0
+      ? `${formatNumber(stats.slaMet)} de ${formatNumber(stats.slaEvaluated)} dos chamados atribuídos a você no prazo · ${slaGoal}`
+      : "Nenhum dos chamados atribuídos a você avaliado no mês";
 
   return (
     <PageContainer size="full" className="lg:pb-4">
       {header(explicit)}
       <KpiStrip columns={5} mobileColumns={2} className={cn("mb-4 md:gap-3", explicit && "hidden lg:grid")}>
-        <StatCard compact label="Novos" value={formatNumber(stats.open)} icon={<ClipboardList />} tone="info" href={drill("novos")} hint="aguardando atendimento" />
-        <StatCard compact label="Em atendimento" value={formatNumber(stats.inProgress)} icon={<Headset />} tone="secondary" href={drill("atendimento")} />
-        <StatCard compact label="Aguardando cliente" value={formatNumber(stats.waiting)} icon={<Clock3 />} tone="warning" href={drill("aguardando")} hint="SLA pausado" />
         <StatCard
           compact
-          label="Em risco"
-          value={formatNumber(riskTotal)}
-          icon={<AlertTriangle />}
-          tone={riskTotal > 0 ? "danger" : "success"}
-          valueTone={riskTotal > 0}
-          href={drill("risco")}
-          hint={stats.breached > 0 ? `${stats.breached} já violado${stats.breached === 1 ? "" : "s"}` : "nenhum violado"}
+          label="Novos"
+          value={formatNumber(stats.open)}
+          icon={<ClipboardList />}
+          tone={stats.open > 0 ? "info" : "success"}
+          href={drill("novos")}
+          hint={stats.open > 0 ? `Novos e reabertos aguardando atendimento ${where}` : `Nenhum aguardando atendimento ${where}`}
         />
         <StatCard
           compact
-          label="SLA cumprido"
+          label="Em atendimento"
+          value={formatNumber(stats.inProgress)}
+          icon={<Headset />}
+          tone="secondary"
+          href={drill("atendimento")}
+          hint={stats.inProgress > 0 ? `Sendo atendidos agora ${where}` : `Nenhum em atendimento agora ${where}`}
+        />
+        <StatCard
+          compact
+          label="Aguardando cliente"
+          value={formatNumber(stats.waiting)}
+          icon={<Clock3 />}
+          tone="neutral"
+          href={drill("aguardando")}
+          hint={stats.waiting > 0 ? `Esperando o cliente, com o SLA pausado, ${where}` : `Nenhum esperando o cliente ${where}`}
+        />
+        <StatCard
+          compact
+          label="SLA em risco ou violado"
+          value={formatNumber(riskTotal)}
+          icon={<AlertTriangle />}
+          tone={stats.breached > 0 ? "danger" : stats.atRisk > 0 ? "warning" : "success"}
+          valueTone={riskTotal > 0}
+          href={drill("risco")}
+          hint={riskTotal > 0 ? `${plural(stats.breached, "violado")} e ${formatNumber(stats.atRisk)} em risco ${where}` : `Nenhum em risco ou violado ${where}`}
+        />
+        <StatCard
+          compact
+          label="SLA cumprido no mês"
           value={stats.slaCompliance !== undefined ? formatPercent(stats.slaCompliance) : "—"}
           icon={stats.slaCompliance !== undefined && stats.slaCompliance < stats.slaTarget ? <Gauge /> : <CircleCheckBig />}
           tone={stats.slaCompliance === undefined ? "neutral" : stats.slaCompliance >= stats.slaTarget ? "success" : stats.slaCompliance >= stats.slaTarget * 0.9 ? "warning" : "danger"}
-          href={canPanel ? `/suporte?${scopeQuery}view=painel` : undefined}
-          hint={stats.slaEvaluated > 0 ? `${stats.slaMet}/${stats.slaEvaluated} no prazo · meta ${formatPercent(stats.slaTarget)}` : "sem chamados avaliados no mês"}
+          href={slaDetailHref}
+          hint={slaHint}
         />
       </KpiStrip>
       <SupportWorkspace

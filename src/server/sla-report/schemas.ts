@@ -32,6 +32,13 @@ export function normalizePriority(value: string | undefined | null): SlaPriority
   return TICKET_TO_PRIORITY[value];
 }
 
+/**
+ * Situação de cada SLA na tela (a mesma dos cartões): "dentro" (no prazo, inclusive em atenção, pausados e concluídos no
+ * prazo), "risco" (em aberto, perto de vencer) e "violado" (vencidos em aberto e concluídos com atraso).
+ */
+export const SLA_SITUATIONS = ["dentro", "risco", "violado"] as const;
+export type SlaSituation = (typeof SLA_SITUATIONS)[number];
+
 export interface SlaFilters {
   departamento?: DepartmentKey;
   responsavel?: string;
@@ -42,6 +49,11 @@ export interface SlaFilters {
   janela?: "1h";
   /** "todos": lista completa em vez dos críticos. */
   lista?: "todos";
+  /**
+   * Só a lista (os cartões não mudam): os SLAs do período numa situação. É o destino do clique em "Dentro do prazo",
+   * "Em risco" e "Violados", que somam o mesmo número do cartão.
+   */
+  situacao?: SlaSituation;
   /** Busca por texto (cliente, protocolo, título, responsável). */
   q?: string;
 }
@@ -53,6 +65,7 @@ export function parseSlaFilters(params: ParamsLike): SlaFilters {
   const dep = one(params.departamento);
   const tipo = one(params.tipo);
   const prioridade = one(params.prioridade);
+  const situacao = one(params.situacao);
   const q = one(params.q)?.trim();
   return {
     departamento: dep && (DEPARTMENT_KEYS as readonly string[]).includes(dep) ? (dep as DepartmentKey) : undefined,
@@ -62,8 +75,14 @@ export function parseSlaFilters(params: ParamsLike): SlaFilters {
     tipo: tipo && (SLA_ENTITY_TYPES as string[]).includes(tipo) ? (tipo as SlaEntityType) : undefined,
     janela: one(params.janela) === "1h" ? "1h" : undefined,
     lista: one(params.lista) === "todos" ? "todos" : undefined,
+    situacao: situacao && (SLA_SITUATIONS as readonly string[]).includes(situacao) ? (situacao as SlaSituation) : undefined,
     q: q ? q.slice(0, 80) : undefined,
   };
+}
+
+/** O SLA está na situação pedida? Sem situação, todos estão. */
+export function inSlaSituation(item: { bucket: SlaSituation }, situacao: SlaSituation | undefined): boolean {
+  return !situacao || item.bucket === situacao;
 }
 
 /** Link para /sla com os filtros (e o período) informados. */

@@ -8,7 +8,7 @@ import { store } from "../stubs/memory-db";
 
 vi.mock("@/server/db", async () => (await import("../stubs/memory-db")).memoryDb);
 
-const { getUpsellMatrix } = await import("@/server/cs/queries");
+const { getPortfolio, getUpsellMatrix } = await import("@/server/cs/queries");
 
 const user = asCurrentUser(SEED_USERS.find((u) => u.role === "admin")!);
 const two = (n: number) => String(n).padStart(2, "0");
@@ -63,5 +63,41 @@ describe("matriz de upsell por página", () => {
     expect(found.totals.available).toBe(all.totals.available);
     expect((await load({ produto: "naoexiste" })).products).toHaveLength(2);
     expect((await load({ q: "ninguem" })).rows).toEqual([]);
+  });
+});
+
+describe("vendas adicionais do CS: o cartão da Carteira e a lista de /cs/upsell", () => {
+  const opp = (id: string, kind: string, stage: string, originDepartment: string | undefined, createdAt: string) => ({ id, title: `Oportunidade ${id}`, clientId: "cli01", kind, stage, originDepartment, ownerId: "u-vendas", monthlyTotal: 100, setupTotal: 0, products: [], createdAt, updatedAt: createdAt });
+
+  beforeEach(() => {
+    store.data.set("opportunities", [
+      opp("o1", "upsell", "negociacao", "cs", "2026-12-01T12:00:00.000Z"),
+      opp("o2", "cross_sell", "ganho", "cs", "2026-11-01T12:00:00.000Z"),
+      // Fora: de Vendas, perdida, ou venda nova (não é venda adicional).
+      opp("o3", "upsell", "proposta", "vendas", "2026-12-02T12:00:00.000Z"),
+      opp("o4", "upsell", "perdido", "cs", "2026-12-03T12:00:00.000Z"),
+      opp("o5", "nova_venda", "qualificacao", "cs", "2026-12-04T12:00:00.000Z"),
+    ]);
+  });
+
+  it("o cartão conta as do CS em negociação: as mesmas da lista aberta por ?situacao=abertas", async () => {
+    const { stats } = await getPortfolio(user, { responsavel: "todos" });
+    const abertas = await load({ situacao: "abertas" });
+    expect(stats.openUpsell).toBe(1);
+    expect(stats.openUpsellMrr).toBe(100);
+    expect(abertas.opportunities.map((o) => o.id)).toEqual(["o1"]);
+    expect(abertas.totals).toMatchObject({ open: stats.openUpsell, openMrr: stats.openUpsellMrr });
+    expect(abertas.filters.situation).toBe("abertas");
+  });
+
+  it("?situacao=ganhas mostra só as ganhas; sem recorte (ou recorte inválido), abertas e ganhas", async () => {
+    expect((await load({ situacao: "ganhas" })).opportunities.map((o) => o.id)).toEqual(["o2"]);
+    const cases: Record<string, string>[] = [{}, { situacao: "qualquer" }];
+    for (const params of cases) {
+      const all = await load(params);
+      expect(all.opportunities.map((o) => o.id)).toEqual(["o1", "o2"]);
+      expect(all.filters.situation).toBeUndefined();
+      expect(all.totals).toMatchObject({ open: 1, won: 1 });
+    }
   });
 });

@@ -5,6 +5,7 @@ import { canSeeHref, requireScreen } from "@/server/auth/session";
 import { getManagerDashboard } from "@/server/management/queries";
 import { FOCUS_LABELS, parseFocus, type FocusKey } from "@/server/management/schemas";
 import { parsePeriod, periodOptions } from "@/server/kpis/queries";
+import { periodPhrase } from "@/server/kpis/period-text";
 import { formatNumber, formatPercent } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { PageContainer } from "@/components/layout/page-container";
@@ -63,6 +64,8 @@ export default async function ManagerDashboardPage({ searchParams }: { searchPar
   const prodTone = prod.status === "atingida" ? "success" : prod.status === "atencao" ? "warning" : prod.status === "critico" ? "danger" : "info";
   const slaTone = summary.sla.rate === null ? "neutral" : summary.sla.rate >= summary.sla.target ? "success" : summary.sla.rate >= summary.sla.target - 0.1 ? "warning" : "danger";
   const taskRatio = summary.tasks.total > 0 ? summary.tasks.done / summary.tasks.total : null;
+  // A janela vai escrita em cada cartão do período ("em dezembro"); as pendências são o estado de agora.
+  const phrase = periodPhrase(period);
   const slaHrefScope = `/sla?periodo=${encodeURIComponent(period.key)}${scope.kind === "departamento" ? `&departamento=${scope.department}` : ""}`;
 
   return (
@@ -93,27 +96,28 @@ export default async function ManagerDashboardPage({ searchParams }: { searchPar
 
       <KpiStrip columns={5} mobileColumns={2}>
         <StatCard label="Colaboradores" value={formatNumber(summary.members)} icon={<Users />} tone="info" hint={scope.description} compact />
+        {/* "Produtividade" era vago: o número é a fração das tarefas com prazo entregues até o prazo. */}
         <StatCard
-          label="Produtividade"
+          label={`Tarefas no prazo ${phrase}`}
           value={formatPercent(prod.rate)}
           icon={<TrendingUp />}
           tone={prodTone}
           valueTone
-          hint={prod.rate === null ? "Sem tarefas com prazo concluídas" : `${prod.met}/${prod.total} no prazo${prod.target !== null ? ` · meta ${formatPercent(prod.target)}` : ""}`}
+          hint={prod.rate === null ? "Nenhuma tarefa com prazo concluída no período" : `${prod.met} de ${prod.total} concluídas até o prazo${prod.target !== null ? ` · meta ${formatPercent(prod.target)}` : ""}`}
           compact
         />
         <StatCard
-          label="SLA cumprido"
+          label={`SLA cumprido ${phrase}`}
           value={formatPercent(summary.sla.rate)}
           icon={<ShieldCheck />}
           tone={slaTone}
           valueTone
-          hint={summary.sla.rate === null ? "Nenhum SLA avaliado" : `${summary.sla.met}/${summary.sla.evaluated} no prazo · meta ${formatPercent(summary.sla.target)}`}
+          hint={summary.sla.rate === null ? "Nenhum SLA avaliado no período" : `${summary.sla.met} de ${summary.sla.evaluated} no prazo · meta ${formatPercent(summary.sla.target)}`}
           href={canSeeHref(user, slaHrefScope) ? slaHrefScope : undefined}
           compact
         />
         <StatCard
-          label="Tarefas concluídas"
+          label={`Tarefas concluídas ${phrase}`}
           value={
             <span>
               {formatNumber(summary.tasks.done)}
@@ -122,13 +126,23 @@ export default async function ManagerDashboardPage({ searchParams }: { searchPar
           }
           icon={<ClipboardCheck />}
           tone="purple"
-          hint={taskRatio === null ? "Sem tarefas no período" : `${formatPercent(taskRatio)} do total do período`}
+          hint={taskRatio === null ? "Nenhuma tarefa concluída ou vencendo no período" : `De ${formatNumber(summary.tasks.total)}: concluídas + abertas com prazo até o fim do período`}
           compact
         />
-        <StatCard label="Pendências críticas" value={formatNumber(summary.pending)} icon={<AlertTriangle />} tone={summary.pending > 0 ? "danger" : "success"} valueTone hint={summary.pending > 0 ? "Requer atenção" : "Nada pendente"} href={hrefWith(linkParams, focus ? undefined : "atrasadas")} compact />
+        {/* Soma de cinco tipos (os botões logo abaixo abrem cada um): o estado de agora, mais as metas do período. */}
+        <StatCard
+          label="Pendências críticas agora"
+          value={formatNumber(summary.pending)}
+          icon={<AlertTriangle />}
+          tone={summary.pending > 0 ? "danger" : "success"}
+          valueTone
+          hint={summary.pending > 0 ? "Atrasadas, SLAs, etapas e clientes, mais metas do período" : "Nenhuma pendência crítica"}
+          href="#pendencias"
+          compact
+        />
       </KpiStrip>
 
-      <nav aria-label="Pendências críticas" className="-mt-1 mb-5 flex flex-wrap gap-2">
+      <nav id="pendencias" aria-label="Pendências críticas" className="-mt-1 mb-5 flex scroll-mt-20 flex-wrap gap-2">
         {(Object.keys(FOCUS_LABELS) as FocusKey[]).map((key) => (
           <Link
             key={key}

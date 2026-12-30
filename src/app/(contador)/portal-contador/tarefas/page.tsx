@@ -8,9 +8,9 @@ import { changeTasksAction, createTaskAction, setClientOwnersAction } from "@/se
 import { publishFilesAction } from "@/server/accountant-portal/client-app-actions";
 import { hasApp } from "@/server/accountant-portal/client-app";
 import { changeFilesAction, createShareAction } from "@/server/accountant-portal/drive-actions";
-import { isDayKey, isMonthKey, monthOf } from "@/domain/partners/bank-calendar";
+import { addDays, isDayKey, isMonthKey, monthOf } from "@/domain/partners/bank-calendar";
 import { OFFICE_DEPARTMENTS, OFFICE_DEPARTMENT_LABELS } from "@/domain/partners/office-clients";
-import { NO_ONE, TASK_SITUATIONS, TASK_SITUATION_LABELS, brDate, onTimePct, type TaskSituation } from "@/domain/partners/office-tasks";
+import { NO_ONE, TASK_SITUATIONS, TASK_SITUATION_LABELS, brDate, monthName, onTimePct, type TaskSituation } from "@/domain/partners/office-tasks";
 import { dateKey, formatNumber } from "@/lib/format";
 import { PageContainer } from "@/components/layout/page-container";
 import { PageHeader } from "@/components/ui/page-header";
@@ -83,8 +83,36 @@ export default async function PortalContadorTarefas({ searchParams }: { searchPa
     for (const [k, v] of Object.entries({ ...state, ...patch })) if (v) query.set(k, v);
     return query.size ? `${PATH}?${query}` : PATH;
   };
-  const cards: TaskSituation[] = month === thisMonth ? ["atrasada", "hoje", "semana", "aberta", "concluida"] : ["atrasada", "aberta", "concluida", "dispensada"];
+  // Cartões (padrão dos painéis). No mês corrente, "Em aberto" inclui os três ao lado (e o cartão diz isso). Num mês que já
+  // passou, toda aberta está atrasada: o cartão "Em aberto" repetiria "Atrasadas" e sai; num mês à frente, nada atrasou.
+  const current = month === thisMonth;
+  const cards: TaskSituation[] = current ? ["atrasada", "hoje", "semana", "aberta", "concluida"] : month < thisMonth ? ["atrasada", "concluida", "dispensada"] : ["aberta", "concluida", "dispensada"];
   const pct = onTimePct(board.stats);
+  const name = monthName(month, board.today);
+  const shortDay = (key: string) => brDate(key).slice(0, 5);
+  const cardLabels: Record<TaskSituation, string> = {
+    atrasada: current ? "Atrasadas" : `Atrasadas de ${name}`,
+    hoje: "Vencem hoje",
+    semana: `Vencem até ${shortDay(addDays(board.today, 7))}`,
+    aberta: current ? "Em aberto" : `Em aberto em ${name}`,
+    concluida: `Concluídas de ${name}`,
+    dispensada: `Dispensadas de ${name}`,
+  };
+  const n = board.stats;
+  const cardHints: Record<TaskSituation, string> = {
+    atrasada: n.atrasada === 0 ? "Nenhuma atrasada" : current ? "Prazo vencido, de qualquer mês" : `Prazo em ${name}, ainda abertas`,
+    hoje: n.hoje === 0 ? "Nada vence hoje" : `Prazo em ${shortDay(board.today)}, ainda abertas`,
+    semana: "Próximos 7 dias, sem as de hoje",
+    aberta: current ? "Prazo no mês, atrasadas e próximos 7 dias" : `Prazo em ${name}, ainda abertas`,
+    concluida: pct === null ? `Prazo em ${name}` : `Pontualidade ${pct}%: no prazo sobre concluídas e atrasadas`,
+    dispensada: `Prazo em ${name}, sem precisar fazer`,
+  };
+  // Os cartões seguem os filtros de responsável, busca, departamento, rotina e cliente: quem executa abre nas próprias
+  // tarefas, e o cartão diz isso (antes os números mudavam sem aviso).
+  const whoNote = who === EVERYONE ? "" : who === ctx.user.id ? "só as suas" : who === NO_ONE ? "sem responsável" : `de ${board.people.find((p) => p.id === who)?.name.split(" ")[0] ?? "outra pessoa"}`;
+  const cardNote = [whoNote, q || department || routineId || clientId ? "no filtro" : ""].filter(Boolean).join(", ");
+  const cardHint = (s: TaskSituation) => (cardNote ? `${cardHints[s]} · ${cardNote}` : cardHints[s]);
+  const cardTone = (s: TaskSituation): Tone => (s === "atrasada" ? (n.atrasada > 0 ? "danger" : "success") : s === "hoje" ? (n.hoje > 0 ? "warning" : "success") : CARDS[s].tone);
   const clientName = clientId ? (board.clients.find((c) => c.id === clientId)?.name ?? "cliente") : "";
   const chips = [
     clientId ? { label: clientName, off: { cliente: undefined } } : null,
@@ -149,17 +177,17 @@ export default async function PortalContadorTarefas({ searchParams }: { searchPa
             />
           ) : null}
           {view !== "equipe" ? (
-            <KpiStrip columns={cards.length as 4 | 5} className="max-sm:hidden">
+            <KpiStrip columns={cards.length as 3 | 5} className="max-sm:hidden">
               {cards.map((s) => (
                 <StatCard
                   key={s}
                   compact
-                  label={TASK_SITUATION_LABELS[s]}
+                  label={cardLabels[s]}
                   value={formatNumber(board.stats[s])}
                   icon={CARDS[s].icon}
-                  tone={CARDS[s].tone}
+                  tone={cardTone(s)}
                   valueTone={(s === "atrasada" || s === "hoje") && board.stats[s] > 0}
-                  hint={s === "concluida" && pct !== null ? `Pontualidade: ${pct}%` : undefined}
+                  hint={cardHint(s)}
                   href={href({ situacao: situation === s ? undefined : s })}
                   className={situation === s ? "border-brand" : undefined}
                 />

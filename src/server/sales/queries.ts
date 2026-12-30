@@ -364,8 +364,12 @@ export interface SalesOverview {
     pipelineHardware: number;
     openCount: number;
     overdueCount: number;
+    /** Mensalidade somada das abertas com próxima ação vencida. */
+    overdueMonthly: number;
     noNextActionCount: number;
+    noNextActionMonthly: number;
     stalledCount: number;
+    stalledMonthly: number;
     wonMonthCount: number;
     wonMonthMonthly: number;
     wonMonthSetup: number;
@@ -483,6 +487,10 @@ export async function getSalesOverview(user: CurrentUser, escopo?: string, optio
   });
 
   const wonMonthMonthly = wonMonth.reduce((t, r) => t + r.monthlyTotal, 0);
+  const monthlyOf = (items: OpportunityRow[]) => items.reduce((t, r) => t + r.monthlyTotal, 0);
+  const overdue = open.filter((r) => r.overdue);
+  const noNextAction = open.filter((r) => r.noNextAction);
+  const stalled = open.filter((r) => r.stalled);
   return {
     scope,
     competence: comp,
@@ -492,9 +500,12 @@ export async function getSalesOverview(user: CurrentUser, escopo?: string, optio
       pipelineSetup: open.reduce((t, r) => t + r.setupTotal, 0),
       pipelineHardware: open.reduce((t, r) => t + r.hardwareTotal, 0),
       openCount: open.length,
-      overdueCount: open.filter((r) => r.overdue).length,
-      noNextActionCount: open.filter((r) => r.noNextAction).length,
-      stalledCount: open.filter((r) => r.stalled).length,
+      overdueCount: overdue.length,
+      overdueMonthly: monthlyOf(overdue),
+      noNextActionCount: noNextAction.length,
+      noNextActionMonthly: monthlyOf(noNextAction),
+      stalledCount: stalled.length,
+      stalledMonthly: monthlyOf(stalled),
       wonMonthCount: wonMonth.length,
       wonMonthMonthly,
       wonMonthSetup: wonMonth.reduce((t, r) => t + r.setupTotal, 0),

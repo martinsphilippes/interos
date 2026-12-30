@@ -246,13 +246,21 @@ export interface PortfolioFilters {
 
 export interface PortfolioStats {
   clients: number;
+  /** Receita mensal (produtos): soma de Client.mrr da carteira (não é o MRR dos contratos do Financeiro). */
   mrr: number;
   byLevel: Record<HealthLevel, number>;
+  /** Receita mensal (produtos) dos clientes de cada nível de saúde. */
+  mrrByLevel: Record<HealthLevel, number>;
   unscored: number;
   noInteraction30: number;
   overdueNext: number;
+  /** Renovações abertas que vencem em até 60 dias, incluídas as já vencidas. */
   renewals60: number;
+  /** Mensalidade dos contratos dessas renovações (mesma regra da tela Renovações); null sem os contratos carregados. */
+  renewals60Mrr: number | null;
+  /** Upsell e cross-sell gerados pelo CS e em negociação: as "em aberto" da lista de /cs/upsell (csExpansionOpportunities). */
   openUpsell: number;
+  openUpsellMrr: number;
   activationPending: number;
 }
 
@@ -342,20 +350,47 @@ function daysSince(iso: string | undefined, now: Date): number | null {
   return Math.floor((now.getTime() - new Date(iso).getTime()) / DAY_MS);
 }
 
-function computeStats(base: CsBase, rows: PortfolioRow[], now: Date): PortfolioStats {
+/**
+ * Vendas adicionais (upsell e cross-sell) geradas pelo CS, sem as perdidas: a lista "Oportunidades originadas pelo CS"
+ * de /cs/upsell e a base do cartão da Carteira, que conta as em negociação dela (cartão e lista com a mesma regra).
+ * Sem recorte (equipe inteira, sem limite), de qualquer cliente; com recorte, só dos clientes da carteira da visão.
+ */
+function csExpansionOpportunities(base: CsBase, rows: readonly PortfolioRow[], scope: CsView): Opportunity[] {
+  const scopedIds = new Set(rows.map((r) => r.clientId));
+  return Array.from(base.opportunities.values())
+    .flat()
+    .filter((o) => (o.kind === "upsell" || o.kind === "cross_sell") && o.originDepartment === "cs" && o.stage !== "perdido")
+    .filter((o) => (!scope.ownerId && !scope.allows) || scopedIds.has(o.clientId));
+}
+
+/**
+ * Indicadores da carteira (sem os filtros da tabela). `contractMonthly` (mensalidade por contrato) dá o valor das
+ * renovações; sem ele, `renewals60Mrr` fica null.
+ */
+function computeStats(base: CsBase, rows: PortfolioRow[], scope: CsView, now: Date, contractMonthly?: Map<string, number>): PortfolioStats {
   const ids = new Set(rows.map((r) => r.clientId));
   const in60 = new Date(now.getTime() + 60 * DAY_MS).toISOString();
   const byLevel: Record<HealthLevel, number> = { saudavel: 0, atencao: 0, risco: 0 };
-  for (const r of rows) if (r.healthLevel) byLevel[r.healthLevel] += 1;
+  const mrrByLevel: Record<HealthLevel, number> = { saudavel: 0, atencao: 0, risco: 0 };
+  for (const r of rows) {
+    if (!r.healthLevel) continue;
+    byLevel[r.healthLevel] += 1;
+    mrrByLevel[r.healthLevel] += r.mrr;
+  }
+  const renewals = base.renewals.filter((r) => ids.has(r.clientId) && OPEN_RENEWAL.has(r.status) && r.dueDate <= in60);
+  const upsell = csExpansionOpportunities(base, rows, scope).filter((o) => OPEN_OPPORTUNITY.has(o.stage));
   return {
     clients: rows.length,
     mrr: rows.reduce((s, r) => s + r.mrr, 0),
     byLevel,
+    mrrByLevel,
     unscored: rows.filter((r) => !r.healthLevel).length,
     noInteraction30: rows.filter((r) => (daysSince(r.lastInteractionAt, now) ?? Infinity) > 30).length,
     overdueNext: rows.filter((r) => r.nextOverdue).length,
-    renewals60: base.renewals.filter((r) => ids.has(r.clientId) && OPEN_RENEWAL.has(r.status) && r.dueDate <= in60).length,
-    openUpsell: rows.reduce((s, r) => s + (base.opportunities.get(r.clientId) ?? []).filter((o) => OPEN_OPPORTUNITY.has(o.stage) && (o.kind === "upsell" || o.kind === "cross_sell")).length, 0),
+    renewals60: renewals.length,
+    renewals60Mrr: contractMonthly ? renewals.reduce((s, r) => s + (contractMonthly.get(r.contractId) ?? 0), 0) : null,
+    openUpsell: upsell.length,
+    openUpsellMrr: upsell.reduce((s, o) => s + (o.monthlyTotal || 0), 0),
     activationPending: rows.filter((r) => r.activationPending).length,
   };
 }
@@ -380,7 +415,8 @@ export async function getPortfolio(user: CurrentUser, params: SearchParams): Pro
   const now = new Date();
   const scope = await resolveCsView(user, "cs.carteira", one(params, "responsavel"));
   const filters = parsePortfolioFilters(params);
-  const base = await loadBase();
+  // Contratos só para o valor das renovações do cartão (mesma mensalidade da tela Renovações).
+  const [base, contracts] = await Promise.all([loadBase(), list<Contract>(COLLECTIONS.contracts)]);
   const scoped = buildRows(base, scope, now);
   const rows = applyFilters(scoped, filters, now).sort((a, b) => {
     // Risco primeiro, depois menor score, depois nome.
@@ -395,7 +431,7 @@ export async function getPortfolio(user: CurrentUser, params: SearchParams): Pro
     scope: publicScope(scope),
     filters: { ...filters, ownerId: scope.ownerId },
     ...pageOf(rows, one(params, "pagina"), PAGE_SIZE),
-    stats: computeStats(base, scoped, now),
+    stats: computeStats(base, scoped, scope, now, new Map(contracts.map((c) => [c.id, c.monthlyTotal || 0]))),
     owners: ownersWithin(csUsers, scope).sort(byName),
     products: Array.from(productNames.keys())
       .sort((a, b) => a.localeCompare(b, "pt-BR"))
@@ -417,7 +453,7 @@ export async function listPortfolio(filters: PortfolioFilters = {}, user?: Curre
 export async function getCsOverview(user: CurrentUser, requestedScope?: string): Promise<PortfolioStats> {
   const now = new Date();
   const [base, scope] = await Promise.all([loadBase(), resolveCsView(user, "cs.carteira", requestedScope)]);
-  return computeStats(base, buildRows(base, scope, now), now);
+  return computeStats(base, buildRows(base, scope, now), scope, now);
 }
 
 // ---------------------------------------------------------------------------
@@ -779,6 +815,8 @@ export interface RenewalRow {
   notes?: string;
   result?: string;
   windowOpen: boolean;
+  /** Vence em até 60 dias (inclui as já vencidas). */
+  dueIn60: boolean;
   updatedAt: string;
 }
 
@@ -797,14 +835,29 @@ export interface RenewalsResult {
   open: RenewalRow[];
   closed: RenewalRow[];
   unscheduled: UnscheduledRenewal[];
-  totals: { openCount: number; openMrr: number; in60: number; negotiating: number; renewedMrr90: number; lostMrr90: number };
+  /** Responsável filtrado (?responsavel=), com o nome para o aviso da tela. */
+  owner?: { id: string; name: string };
+  totals: {
+    openCount: number;
+    openMrr: number;
+    in60: number;
+    in60Mrr: number;
+    negotiating: number;
+    negotiatingMrr: number;
+    renewedMrr90: number;
+    renewedCount90: number;
+    lostMrr90: number;
+    lostCount90: number;
+  };
 }
 
 /**
  * Renovações abertas/encerradas e contratos vencendo sem renovação. Com `user`, aplica o escopo de Renovações
  * (responsável da renovação; nas linhas vindas de contratos, o responsável de CS do cliente). Padrão "empresa".
+ * `ownerId` (?responsavel= vindo da Carteira) recorta ainda mais, dentro do escopo: renovações do responsável e
+ * contratos dos clientes dele.
  */
-export async function listRenewals(user?: CurrentUser): Promise<RenewalsResult> {
+export async function listRenewals(user?: CurrentUser, options: { ownerId?: string } = {}): Promise<RenewalsResult> {
   const [allRenewals, contracts, clients, users, limit] = await Promise.all([
     list<Renewal>(COLLECTIONS.renewals),
     list<Contract>(COLLECTIONS.contracts),
@@ -814,13 +867,15 @@ export async function listRenewals(user?: CurrentUser): Promise<RenewalsResult> 
   ]);
   const departmentOf = new Map(users.map((u) => [u.id, u.departmentId as string]));
   const allows = limit && !isUnrestricted(limit) ? ownerFilter(limit, (id) => departmentOf.get(id)) : null;
-  const renewals = allows ? allRenewals.filter((r) => allows([r.ownerId])) : allRenewals;
+  const ownerId = options.ownerId && options.ownerId !== "todos" ? options.ownerId : undefined;
+  const renewals = (allows ? allRenewals.filter((r) => allows([r.ownerId])) : allRenewals).filter((r) => !ownerId || r.ownerId === ownerId);
   const now = new Date();
   const nowIso = now.toISOString();
   const contractBy = new Map(contracts.map((c) => [c.id, c]));
   const clientBy = new Map(clients.map((c) => [c.id, c]));
   const userBy = new Map(users.map((u) => [u.id, u]));
   const daysLeft = (iso: string) => Math.ceil((new Date(iso).getTime() - now.getTime()) / DAY_MS);
+  const in60 = new Date(now.getTime() + 60 * DAY_MS).toISOString();
 
   const rows: RenewalRow[] = renewals.map((r) => {
     const contract = contractBy.get(r.contractId);
@@ -841,6 +896,7 @@ export async function listRenewals(user?: CurrentUser): Promise<RenewalsResult> 
       notes: r.notes,
       result: r.result,
       windowOpen: r.windowOpensAt <= nowIso,
+      dueIn60: r.dueDate <= in60,
       updatedAt: r.updatedAt,
     };
   });
@@ -853,6 +909,7 @@ export async function listRenewals(user?: CurrentUser): Promise<RenewalsResult> 
   const unscheduled: UnscheduledRenewal[] = contracts
     .filter((c) => c.status === "liberado" && c.endDate && c.endDate <= horizon && !openContracts.has(c.id))
     .filter((c) => !allows || allows([clientBy.get(c.clientId)?.ownerCsId]))
+    .filter((c) => !ownerId || clientBy.get(c.clientId)?.ownerCsId === ownerId)
     .filter((c) => !allRenewals.some((r) => r.contractId === c.id && r.dueDate.slice(0, 10) === c.endDate!.slice(0, 10)))
     .map((c) => {
       const client = clientBy.get(c.clientId);
@@ -860,18 +917,27 @@ export async function listRenewals(user?: CurrentUser): Promise<RenewalsResult> 
     })
     .sort((a, b) => a.endDate.localeCompare(b.endDate));
 
-  const in60 = new Date(now.getTime() + 60 * DAY_MS).toISOString();
+  const sumMrr = (rows: RenewalRow[]) => rows.reduce((s, r) => s + r.mrr, 0);
+  const due60 = open.filter((r) => r.dueIn60);
+  const negotiating = open.filter((r) => r.status === "em_negociacao");
+  const renewed = closed.filter((r) => r.status === "renovado");
+  const lost = closed.filter((r) => r.status === "perdido");
   return {
     open,
     closed,
     unscheduled,
+    owner: ownerId ? { id: ownerId, name: userBy.get(ownerId)?.name ?? "o responsável selecionado" } : undefined,
     totals: {
       openCount: open.length,
-      openMrr: open.reduce((s, r) => s + r.mrr, 0),
-      in60: open.filter((r) => r.dueDate <= in60).length,
-      negotiating: open.filter((r) => r.status === "em_negociacao").length,
-      renewedMrr90: closed.filter((r) => r.status === "renovado").reduce((s, r) => s + r.mrr, 0),
-      lostMrr90: closed.filter((r) => r.status === "perdido").reduce((s, r) => s + r.mrr, 0),
+      openMrr: sumMrr(open),
+      in60: due60.length,
+      in60Mrr: sumMrr(due60),
+      negotiating: negotiating.length,
+      negotiatingMrr: sumMrr(negotiating),
+      renewedMrr90: sumMrr(renewed),
+      renewedCount90: renewed.length,
+      lostMrr90: sumMrr(lost),
+      lostCount90: lost.length,
     },
   };
 }
@@ -886,9 +952,10 @@ export interface RiskRow extends PortfolioRow {
 
 export interface RisksResult extends Paged<RiskRow> {
   scope: CsScope;
-  filters: { q?: string };
-  /** Da carteira selecionada, sem a busca. */
-  totals: { risk: number; attention: number; mrrRisk: number; mrrAttention: number; withoutPlan: number; overdueAmount: number };
+  /** Busca e recortes dos cartões (?sem_plano=1, ?vencido=1): mudam a lista, não os indicadores. */
+  filters: { q?: string; withoutPlan?: boolean; overdue?: boolean };
+  /** Da carteira selecionada (só clientes em risco ou atenção), sem a busca nem os recortes. */
+  totals: { risk: number; attention: number; mrrRisk: number; mrrAttention: number; withoutPlan: number; overdueAmount: number; overdueClients: number };
   /** Clientes que passam na busca, por grupo (`rows` traz só os da página). */
   found: { risk: number; attention: number };
   owners: UserLite[];
@@ -904,11 +971,13 @@ export async function listRisks(user: CurrentUser, params: SearchParams): Promis
   const risk = rows.filter((r) => r.healthLevel === "risco");
   const attention = rows.filter((r) => r.healthLevel === "atencao");
   const q = one(params, "q")?.trim() || undefined;
-  const found = rows.filter((r) => matchesName(r, q));
+  const withoutPlan = one(params, "sem_plano") === "1";
+  const overdue = one(params, "vencido") === "1";
+  const found = rows.filter((r) => matchesName(r, q) && (!withoutPlan || !r.activePlanId) && (!overdue || r.overdueAmount > 0));
   const foundRisk = found.filter((r) => r.healthLevel === "risco").length;
   return {
     scope: publicScope(scope),
-    filters: { q },
+    filters: { q, withoutPlan: withoutPlan || undefined, overdue: overdue || undefined },
     ...pageOf(found, one(params, "pagina"), PAGE_SIZE),
     found: { risk: foundRisk, attention: found.length - foundRisk },
     totals: {
@@ -918,6 +987,7 @@ export async function listRisks(user: CurrentUser, params: SearchParams): Promis
       mrrAttention: attention.reduce((s, r) => s + r.mrr, 0),
       withoutPlan: rows.filter((r) => !r.activePlanId).length,
       overdueAmount: rows.reduce((s, r) => s + r.overdueAmount, 0),
+      overdueClients: rows.filter((r) => r.overdueAmount > 0).length,
     },
     owners: ownersWithin(
       Array.from(base.users.values()).filter((u) => u.departmentId === "cs"),
@@ -932,6 +1002,10 @@ export async function listRisks(user: CurrentUser, params: SearchParams): Promis
 
 export type UpsellCell = "contratado" | "em_implantacao" | "oportunidade" | "disponivel";
 
+/** Recortes da lista de oportunidades do CS abertos pelos cartões (?situacao=): as em negociação ou as ganhas. */
+export const UPSELL_SITUATIONS = ["abertas", "ganhas"] as const;
+export type UpsellSituation = (typeof UPSELL_SITUATIONS)[number];
+
 interface UpsellRow {
   clientId: string;
   tradeName: string;
@@ -943,7 +1017,8 @@ interface UpsellRow {
 /** `total` conta os clientes que passam na busca; `rows` traz só os da página. */
 export interface UpsellMatrix extends Paged<UpsellRow> {
   scope: CsScope;
-  filters: { q?: string; productId?: string };
+  /** `situation` recorta só a lista de oportunidades (os indicadores contam a lista inteira). */
+  filters: { q?: string; productId?: string; situation?: UpsellSituation };
   /** Catálogo ativo, para o filtro de produto. */
   catalog: { id: string; name: string }[];
   /** Clientes da carteira selecionada, sem a busca. */
@@ -990,24 +1065,22 @@ export async function getUpsellMatrix(user: CurrentUser, params: SearchParams): 
   const columns = product ? [product] : base.catalog;
   const paged = pageOf(rows.filter((r) => matchesName(r, q)), one(params, "pagina"), PAGE_SIZE);
 
-  const scopedIds = new Set(rows.map((r) => r.clientId));
   const names = new Map(base.clients.map((c) => [c.id, c.tradeName]));
-  const csOpps = Array.from(base.opportunities.values())
-    .flat()
-    .filter((o) => (o.kind === "upsell" || o.kind === "cross_sell") && o.originDepartment === "cs" && o.stage !== "perdido")
-    .filter((o) => (!scope.ownerId && !scope.allows) || scopedIds.has(o.clientId))
-    .sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1));
+  const csOpps = csExpansionOpportunities(base, rows, scope).sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1));
   const open = csOpps.filter((o) => OPEN_OPPORTUNITY.has(o.stage));
   const won = csOpps.filter((o) => o.stage === "ganho");
+  const situationParam = one(params, "situacao");
+  const situation = UPSELL_SITUATIONS.find((s) => s === situationParam);
+  const listed = situation === "abertas" ? open : situation === "ganhas" ? won : csOpps;
   return {
     scope: publicScope(scope),
-    filters: { q, productId: product?.id },
+    filters: { q, productId: product?.id, ...(situation ? { situation } : {}) },
     catalog: base.catalog.map((p) => ({ id: p.id, name: p.name })),
     clients: rows.length,
     ...paged,
     rows: paged.rows.map((r) => ({ clientId: r.clientId, tradeName: r.tradeName, healthLevel: r.healthLevel, healthScore: r.healthScore, cells: cellsOf(r.clientId, columns) })),
     products: columns.map((p) => ({ id: p.id, name: p.name, monthlyPrice: p.monthlyPrice, setupPrice: p.setupPrice, missingPrice: isMissingPrice(p) })),
-    opportunities: csOpps.map((o) => ({
+    opportunities: listed.map((o) => ({
       id: o.id,
       title: o.title,
       clientId: o.clientId,
@@ -1039,21 +1112,43 @@ export interface ChurnMonth {
   rate: number | null;
   cancelledClients: number;
   activeAtStart: number;
+  /** Receita perdida (mensalidades dos produtos cancelados), cancelamentos totais e parciais. */
   lostMrr: number;
+  /** Registros de cancelamento no mês (totais + parciais). */
   records: number;
+  /** Registros que foram o cancelamento total do cliente. */
+  fullRecords: number;
 }
+
+/** Churn do mês anterior até o mesmo dia de hoje (comparação proporcional do mês em andamento). */
+export interface ChurnSlice {
+  month: string;
+  /** Último dia (AAAA-MM-DD) do trecho; o mês inteiro quando `full`. */
+  endKey: string;
+  full: boolean;
+  rate: number | null;
+  cancelledClients: number;
+  activeAtStart: number;
+}
+
+export type ChurnRecordRow = { id: string; clientId: string; tradeName: string; date: string; lostMrr: number; reasonCategory: ChurnRecord["reasonCategory"]; reason: string; products: string[]; responsible?: UserLite; full: boolean };
 
 export interface ChurnMetrics {
   months: ChurnMonth[];
   target: number;
   current: ChurnMonth;
   previous: ChurnMonth | null;
+  /** Mês anterior até o mesmo dia de hoje: a base da variação do mês corrente (regra "comparar só o comparável"). */
+  previousSlice: ChurnSlice | null;
   status: "atingida" | "atencao" | "critico";
   byReason: { key: ChurnRecord["reasonCategory"]; count: number; lostMrr: number }[];
   byProduct: { productId: string; name: string; count: number }[];
   byOrigin: { key: string; name: string; count: number; lostMrr: number }[];
-  records: { id: string; clientId: string; tradeName: string; date: string; lostMrr: number; reasonCategory: ChurnRecord["reasonCategory"]; reason: string; products: string[]; responsible?: UserLite; full: boolean }[];
-  totals: { lostMrr8m: number; cancelled8m: number };
+  /** Os 30 cancelamentos mais recentes (lista padrão da tela). */
+  records: ChurnRecordRow[];
+  /** Todos os cancelamentos dos 8 meses do painel, mais recentes primeiro (listas abertas pelos cartões). */
+  windowRecords: ChurnRecordRow[];
+  totals: { lostMrr8m: number; cancelled8m: number; records8m: number };
 }
 
 /** Início do mês AAAA-MM à meia-noite de São Paulo (UTC-3), em ISO. */
@@ -1112,10 +1207,25 @@ export async function getChurnMetrics(user?: CurrentUser): Promise<ChurnMetrics>
       activeAtStart,
       lostMrr: inMonth.reduce((s, r) => s + r.lostMrr, 0),
       records: inMonth.length,
+      fullRecords: inMonth.filter(fullRecord).length,
     };
   });
   const current = months[months.length - 1];
   const previous = months[months.length - 2] ?? null;
+  // O mês corrente está em andamento: a variação compara com o mês anterior até o mesmo dia (1 a 15/nov no dia 15).
+  let previousSlice: ChurnSlice | null = null;
+  if (previous) {
+    const [py, pm] = previous.month.split("-").map(Number);
+    const lastDay = new Date(Date.UTC(py, pm, 0)).getUTCDate();
+    const endDay = Math.min(Number(today.slice(8, 10)), lastDay);
+    const endKey = `${previous.month}-${String(endDay).padStart(2, "0")}`;
+    const inSlice = records.filter((r) => {
+      const key = dateKey(r.date);
+      return key.slice(0, 7) === previous.month && key <= endKey;
+    });
+    const cancelledClients = new Set(inSlice.filter(fullRecord).map((r) => r.clientId)).size;
+    previousSlice = { month: previous.month, endKey, full: endDay === lastDay, rate: previous.activeAtStart > 0 ? cancelledClients / previous.activeAtStart : null, cancelledClients, activeAtStart: previous.activeAtStart };
+  }
   const rate = current.rate ?? 0;
   const status: ChurnMetrics["status"] = rate <= target ? "atingida" : rate <= target * 1.15 ? "atencao" : "critico";
 
@@ -1137,11 +1247,26 @@ export async function getChurnMetrics(user?: CurrentUser): Promise<ChurnMetrics>
     originMap.set(originKey, origin);
   }
 
+  const toRow = (r: ChurnRecord): ChurnRecordRow => ({
+    id: r.id,
+    clientId: r.clientId,
+    tradeName: clientBy.get(r.clientId)?.tradeName ?? r.clientId,
+    date: r.date,
+    lostMrr: r.lostMrr,
+    reasonCategory: r.reasonCategory,
+    reason: r.reason,
+    products: r.productIds.map((p) => productName.get(p) ?? p),
+    responsible: userBy.get(r.responsibleId),
+    full: fullRecord(r),
+  });
+  const newestFirst = (a: ChurnRecord, b: ChurnRecord) => (a.date < b.date ? 1 : -1);
+
   return {
     months,
     target,
     current,
     previous,
+    previousSlice,
     status,
     byReason: Array.from(reasonMap.entries())
       .map(([key, v]) => ({ key, ...v }))
@@ -1152,22 +1277,9 @@ export async function getChurnMetrics(user?: CurrentUser): Promise<ChurnMetrics>
     byOrigin: Array.from(originMap.entries())
       .map(([key, v]) => ({ key, name: key === "sem_origem" ? "Sem origem" : sourceName.get(key) ?? key, ...v }))
       .sort((a, b) => b.count - a.count),
-    records: [...records]
-      .sort((a, b) => (a.date < b.date ? 1 : -1))
-      .slice(0, 30)
-      .map((r) => ({
-        id: r.id,
-        clientId: r.clientId,
-        tradeName: clientBy.get(r.clientId)?.tradeName ?? r.clientId,
-        date: r.date,
-        lostMrr: r.lostMrr,
-        reasonCategory: r.reasonCategory,
-        reason: r.reason,
-        products: r.productIds.map((p) => productName.get(p) ?? p),
-        responsible: userBy.get(r.responsibleId),
-        full: fullRecord(r),
-      })),
-    totals: { lostMrr8m: window.reduce((s, r) => s + r.lostMrr, 0), cancelled8m: months.reduce((s, m) => s + m.cancelledClients, 0) },
+    records: [...records].sort(newestFirst).slice(0, 30).map(toRow),
+    windowRecords: [...window].sort(newestFirst).map(toRow),
+    totals: { lostMrr8m: window.reduce((s, r) => s + r.lostMrr, 0), cancelled8m: months.reduce((s, m) => s + m.cancelledClients, 0), records8m: window.length },
   };
 }
 

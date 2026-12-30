@@ -75,13 +75,20 @@ export interface ProspectHighlight {
 
 export interface MarketingWorkspace {
   range: PeriodRange;
+  /** Período de comparação curto ("1 a 15/nov"): mês e ano em andamento contra o mesmo trecho do anterior. */
   previousLabel: string;
+  /** Leads criados no período, de qualquer origem e com os marcados como duplicados (como a lista de leads mostra). */
   captured: WorkspaceMetric;
+  /** Leads qualificados (MQL) no período, pela data da qualificação. */
   qualified: WorkspaceMetric;
+  /** Investimento por lead: investimento das campanhas ÷ todos os leads captados (a regra do indicador cpl do motor). */
   cpl: WorkspaceMetric;
-  /** Leads do período que viraram oportunidade (0–1). */
+  /** Base do investimento por lead do período atual (`leads` = os leads captados). */
+  cplBase: { spend: number; leads: number };
+  /** Leads captados no período já passados para Vendas (qualificado ou convertido) ÷ captados (0–1). */
   conversion: WorkspaceMetric;
-  hrefs: { captured: string; qualified: string; conversion: string };
+  conversionBase: { converted: number; captured: number };
+  hrefs: { captured: string; qualified: string; cpl: string; conversion: string };
   sources: SourcePerformance[];
   inbox: InboxLead[];
   automations: CaptureAutomation[];

@@ -6,7 +6,9 @@ import { ACCESS_DENIED_REDIRECT, can, canSeeHref, getCurrentUser, requireScreen 
 import { getMemberName, getTeamMemberView, memberAccess } from "@/server/management/queries";
 import { parseFocus, type FocusKey } from "@/server/management/schemas";
 import { parsePeriod, periodOptions } from "@/server/kpis/queries";
-import { formatPercent } from "@/lib/format";
+import { periodPhrase } from "@/server/kpis/period-text";
+import { STALLED_STEP_DAYS } from "@/server/management/schemas";
+import { formatPercent, plural } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { PageContainer } from "@/components/layout/page-container";
 import { PageHeader } from "@/components/ui/page-header";
@@ -63,6 +65,8 @@ export default async function TeamMemberPage({ params, searchParams }: { params:
   const card = view.scorecard;
   const openTasks = [...tasks.overdue, ...tasks.open, ...tasks.waiting].map((t) => ({ id: t.id, title: t.title, dueLabel: t.dueLabel, overdue: t.overdue, clientName: t.clientName, priority: t.priority }));
   const slaRisk = view.slas.filter((s) => s.view.state === "em_risco" || s.view.state === "violado").length;
+  const slaViolated = view.slas.filter((s) => s.view.state === "violado").length;
+  const openCount = tasks.overdue.length + tasks.open.length + tasks.waiting.length;
   const stalled = view.steps.filter((s) => s.stalled).length;
   const critical = view.clients.filter((c) => c.critical.length > 0).length;
   const back = (f?: FocusKey) => `/gestao/equipe/${member.id}${f ? `?foco=${f}` : ""}`;
@@ -89,13 +93,62 @@ export default async function TeamMemberPage({ params, searchParams }: { params:
         }
       />
 
+      {/* Os cinco primeiros são o estado de agora; só as metas seguem o Período. */}
       <KpiStrip columns={6}>
-        <StatCard compact label="Tarefas atrasadas" value={tasks.overdue.length} icon={<ClipboardX />} tone={tasks.overdue.length > 0 ? "danger" : "success"} href={`${back("atrasadas")}#tarefas`} />
-        <StatCard compact label="Tarefas abertas" value={tasks.overdue.length + tasks.open.length + tasks.waiting.length} icon={<ListChecks />} tone="info" href={`${back()}#tarefas`} />
-        <StatCard compact label="SLAs em risco" value={slaRisk} icon={<Timer />} tone={slaRisk > 0 ? "danger" : "success"} href={`${back("sla")}#slas`} />
-        <StatCard compact label="Etapas paradas" value={stalled} icon={<Workflow />} tone={stalled > 0 ? "warning" : "success"} href={`${back("etapas")}#etapas`} />
-        <StatCard compact label="Clientes críticos" value={critical} icon={<Building2 />} tone={critical > 0 ? "danger" : "success"} href={`${back("clientes")}#clientes`} />
-        <StatCard compact label="Atingimento das metas" value={formatPercent(card?.overallAttainment)} icon={<Target />} tone={card?.overallAttainment === null || card?.overallAttainment === undefined ? "neutral" : card.overallAttainment >= 1 ? "success" : "warning"} href={`${back("metas")}#metas`} hint={card ? `${card.achieved} de ${card.withTarget} atingidas` : undefined} />
+        <StatCard
+          compact
+          label="Tarefas atrasadas"
+          value={tasks.overdue.length}
+          icon={<ClipboardX />}
+          tone={tasks.overdue.length > 0 ? "danger" : "success"}
+          hint={tasks.overdue.length > 0 ? "Abertas com o prazo vencido, agora" : "Nenhuma tarefa atrasada"}
+          href={`${back("atrasadas")}#tarefas`}
+        />
+        <StatCard
+          compact
+          label="Tarefas abertas"
+          value={openCount}
+          icon={<ListChecks />}
+          tone="info"
+          hint={openCount > 0 ? `Agora · inclui ${plural(tasks.overdue.length, "atrasada", "atrasadas")} e ${plural(tasks.waiting.length, "aguardando", "aguardando")}` : "Nenhuma tarefa aberta"}
+          href={`${back()}#tarefas`}
+        />
+        <StatCard
+          compact
+          label="SLAs em risco ou violados"
+          value={slaRisk}
+          icon={<Timer />}
+          tone={slaRisk > 0 ? "danger" : "success"}
+          hint={slaRisk > 0 ? `Agora · ${plural(slaViolated, "já violado", "já violados")}` : "Nenhum SLA em risco"}
+          href={`${back("sla")}#slas`}
+        />
+        <StatCard
+          compact
+          label="Etapas paradas"
+          value={stalled}
+          icon={<Workflow />}
+          tone={stalled > 0 ? "warning" : "success"}
+          hint={stalled > 0 ? `Agora · ${STALLED_STEP_DAYS}+ dias sem andar, aprovação ou SLA violado` : "Nenhuma etapa parada"}
+          href={`${back("etapas")}#etapas`}
+        />
+        <StatCard
+          compact
+          label="Clientes críticos"
+          value={critical}
+          icon={<Building2 />}
+          tone={critical > 0 ? "danger" : "success"}
+          hint={critical > 0 ? "Agora · saúde em risco, chamado crítico ou cobrança vencida" : "Nenhum cliente crítico"}
+          href={`${back("clientes")}#clientes`}
+        />
+        <StatCard
+          compact
+          label={`Metas ${periodPhrase(period)}`}
+          value={formatPercent(card?.overallAttainment)}
+          icon={<Target />}
+          tone={card?.overallAttainment === null || card?.overallAttainment === undefined ? "neutral" : card.overallAttainment >= 1 ? "success" : "warning"}
+          href={`${back("metas")}#metas`}
+          hint={card && card.withTarget > 0 ? `Atingimento médio · ${card.achieved} de ${card.withTarget} atingidas` : "Sem metas no período"}
+        />
       </KpiStrip>
 
       <div className="grid grid-cols-1 gap-5 xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">

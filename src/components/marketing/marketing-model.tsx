@@ -4,8 +4,10 @@
  */
 import type { Campaign, Communication, Lead, LeadStatus, LeadTemperature, Prospect, ProspectList } from "@/domain/types";
 import type { DepartmentKey } from "@/domain/constants";
-import { dateKey } from "@/lib/format";
+import { dateKey, formatDateKey } from "@/lib/format";
 import { segmentLabel } from "@/server/clients/schemas";
+import { periodFromKey, shortPeriodLabel } from "@/server/kpis/period";
+import { monthName } from "@/server/kpis/period-text";
 import type { LeadScoreResult, MqlGateResult } from "@/server/marketing/scoring";
 
 // ---------------------------------------------------------------------------
@@ -133,6 +135,70 @@ export function inPeriod(iso: string | undefined | null, range: Pick<PeriodRange
   return key >= range.startKey && key <= range.endKey;
 }
 
+const DAY_MS = 86_400_000;
+const pad2 = (n: number) => String(n).padStart(2, "0");
+
+function shiftKey(key: string, days: number): string {
+  const [y, m, d] = key.split("-").map(Number);
+  return new Date(Date.UTC(y, m - 1, d + days)).toISOString().slice(0, 10);
+}
+
+/** Último dia (1–31) do mês `month` (1–12) de `year`. */
+function lastDayOf(year: number, month: number): number {
+  return new Date(Date.UTC(year, month, 0)).getUTCDate();
+}
+
+/**
+ * Período de comparação dos indicadores da Visão Geral (regra "comparar só o comparável"). "Mês atual" e "Ano atual"
+ * terminam hoje: comparam com o mesmo trecho do mês/ano anterior (1 a 15/dez contra 1 a 15/nov; 1/jan a 15/dez contra
+ * 1/jan a 15/dez do ano anterior), e não com os N dias imediatamente antes (16 a 30/nov). As janelas móveis comparam
+ * com os mesmos N dias imediatamente antes.
+ */
+export function previousPeriodRange(range: Pick<PeriodRange, "key" | "startKey" | "endKey">): { startKey: string; endKey: string } {
+  const [y, m, d] = range.endKey.split("-").map(Number);
+  if (range.key === "mes") {
+    const py = m === 1 ? y - 1 : y;
+    const pm = m === 1 ? 12 : m - 1;
+    return { startKey: `${py}-${pad2(pm)}-01`, endKey: `${py}-${pad2(pm)}-${pad2(Math.min(d, lastDayOf(py, pm)))}` };
+  }
+  if (range.key === "ano") return { startKey: `${y - 1}-01-01`, endKey: `${y - 1}-${pad2(m)}-${pad2(Math.min(d, lastDayOf(y - 1, m)))}` };
+  const days = Math.round((Date.parse(`${range.endKey}T00:00:00Z`) - Date.parse(`${range.startKey}T00:00:00Z`)) / DAY_MS) + 1;
+  const prevEnd = shiftKey(range.startKey, -1);
+  return { startKey: shiftKey(prevEnd, -(days - 1)), endKey: prevEnd };
+}
+
+/** Rótulo curto do período de comparação, para "vs. …": "1 a 15/nov", "02/10 a 31/10", "2025 até 15/12". */
+export function previousRangeLabel(range: Pick<PeriodRange, "key">, previous: { startKey: string; endKey: string }): string {
+  if (range.key === "ano") return `${previous.startKey.slice(0, 4)} até ${formatDateKey(previous.endKey, "dd/MM")}`;
+  const period = periodFromKey(`${previous.startKey}_${previous.endKey}`);
+  return period ? shortPeriodLabel(period) : `${formatDateKey(previous.startKey, "dd/MM")} a ${formatDateKey(previous.endKey, "dd/MM")}`;
+}
+
+/** Janela do período em texto corrido, para os cartões: "em dezembro", "nos últimos 30 dias", "em 2026". */
+export function rangePhrase(range: Pick<PeriodRange, "key" | "endKey">, now: Date = new Date()): string {
+  switch (range.key) {
+    case "30d":
+      return "nos últimos 30 dias";
+    case "90d":
+      return "nos últimos 90 dias";
+    case "ano":
+      return `em ${range.endKey.slice(0, 4)}`;
+    default:
+      return `em ${monthName(range.endKey.slice(0, 7), now)}`;
+  }
+}
+
+/**
+ * Investimento por lead: investimento das campanhas no período ÷ todos os leads captados no período (de qualquer
+ * origem, com os marcados como duplicados), a regra do indicador "Custo por lead (CPL)" do motor (chave `cpl` em
+ * src/server/kpis/formulas.ts). Os leads sem campanha (orgânicos, indicação, cadastro manual) também entram no divisor:
+ * enquanto o negócio não decide outra regra, a Visão Geral e o motor usam uma só. `value` é null sem investimento ou
+ * sem lead captado.
+ */
+export function costPerLead(spend: number, capturedLeads: number): { value: number | null; leads: number; spend: number } {
+  return { value: spend > 0 && capturedLeads > 0 ? spend / capturedLeads : null, leads: capturedLeads, spend };
+}
+
 // ---------------------------------------------------------------------------
 // Filtros de leads (URL)
 // ---------------------------------------------------------------------------
@@ -145,6 +211,7 @@ export interface LeadFilters {
   status?: LeadStatus[];
   temperature?: LeadTemperature;
   origin?: string;
+  /** Id da campanha, ou "qualquer" (lead de alguma campanha) ou "ativas" (de campanha ativa). */
   campaignId?: string;
   /** Id do responsável ou "nenhum" (sem responsável). */
   ownerId?: string;
@@ -224,9 +291,15 @@ export interface MarketingOptions {
   products: { id: string; name: string; category: string }[];
 }
 
+/** Valores especiais do filtro de campanha (?campanha=): leads de alguma campanha e de campanhas ativas (cartões de Campanhas). */
+export const ANY_CAMPAIGN = "qualquer";
+export const ACTIVE_CAMPAIGNS = "ativas";
+
 export interface LeadListItem extends Lead {
   ownerName?: string;
   campaignName?: string;
+  /** Situação da campanha do lead (filtro "Campanhas ativas"). */
+  campaignStatus?: Campaign["status"];
   originName: string;
   possibleDuplicate: boolean;
   /** Nunca contatado e criado há mais de 24h. */

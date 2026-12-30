@@ -16,7 +16,7 @@ import { Select } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { toast } from "@/components/ui/toast";
 import { useCanSeeFn } from "@/components/auth/access-provider";
-import { formatCurrency, formatDate, formatNumber, formatPercent } from "@/lib/format";
+import { formatCurrency, formatDate, formatNumber, formatPercent, plural } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { saveCampaign } from "@/server/marketing/actions";
 import { CampaignStatusBadge } from "./lead-badges";
@@ -67,7 +67,7 @@ export function CampaignsView({ campaigns, editing, users, canEdit, canCreate = 
           <EmptyState
             icon={<Flag />}
             title="Nenhuma campanha cadastrada"
-            description="Cadastre campanhas para medir leads, MQLs e custo por lead de cada ação."
+            description="Cadastre campanhas para medir leads, leads qualificados e custo por lead de cada ação."
             action={
               canCreate ? (
                 <Button onClick={() => navigate({ campanha: "nova" })}>
@@ -93,8 +93,8 @@ export function CampaignsView({ campaigns, editing, users, canEdit, canCreate = 
                   <TableHead className="hidden lg:table-cell">Investimento</TableHead>
                   <TableHead>Status</TableHead>
                   <TableHead className="text-right">Leads</TableHead>
-                  <TableHead className="text-right">MQLs</TableHead>
-                  <TableHead className="text-right">CPL</TableHead>
+                  <TableHead className="text-right">Qualificados</TableHead>
+                  <TableHead className="text-right">Custo/lead</TableHead>
                   <TableHead className="text-right">Conversão</TableHead>
                   {canEdit ? (
                     <TableHead sticky="end">
@@ -182,11 +182,11 @@ export function CampaignsView({ campaigns, editing, users, canEdit, canCreate = 
                     <dd className="font-semibold tabular-nums">{c.leads}</dd>
                   </div>
                   <div>
-                    <dt className="text-muted">MQLs</dt>
+                    <dt className="text-muted">Qualif.</dt>
                     <dd className="font-semibold tabular-nums">{c.mqls}</dd>
                   </div>
                   <div>
-                    <dt className="text-muted">CPL</dt>
+                    <dt className="text-muted">Custo/lead</dt>
                     <dd className="font-semibold tabular-nums">{c.cpl === null ? "—" : formatCurrency(c.cpl, true)}</dd>
                   </div>
                   <div>
@@ -279,7 +279,7 @@ function CampaignForm({ campaign, users, onDone }: { campaign: CampaignRow | nul
     <form onSubmit={submit} className="flex min-h-0 flex-1 flex-col">
       <DrawerHeader>
         <DrawerTitle>{campaign ? "Editar campanha" : "Nova campanha"}</DrawerTitle>
-        <DrawerDescription>{campaign ? `${campaign.leads} lead(s) e ${campaign.mqls} MQL(s) atribuídos até agora.` : "Leads vinculados à campanha alimentam o CPL e a conversão."}</DrawerDescription>
+        <DrawerDescription>{campaign ? `${plural(campaign.leads, "lead")} e ${plural(campaign.mqls, "qualificado", "qualificados")} atribuídos até agora.` : "Leads vinculados à campanha alimentam o custo por lead e a conversão."}</DrawerDescription>
       </DrawerHeader>
       <DrawerBody className="flex flex-col gap-4">
         <FormField label="Nome" htmlFor="camp-name" required>

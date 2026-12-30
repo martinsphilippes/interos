@@ -9,6 +9,22 @@ export const BILLING_TYPE_LABELS: Record<Product["billingType"], string> = {
   ambos: "Setup + recorrente",
 };
 
+/**
+ * Filtros da lista de produtos que os cartões de /admin/produtos abrem (além de ?ativo= e ?categoria=):
+ * ?cobranca=recorrente (recorrente ou setup + recorrente) | unico, e ?modelo=com | sem (modelo de implantação).
+ */
+export function matchesProductBilling(billingType: Product["billingType"], cobranca: string): boolean {
+  if (cobranca === "recorrente") return billingType !== "unico";
+  if (cobranca === "unico") return billingType === "unico";
+  return true;
+}
+
+export function matchesProductTemplate(implementationTemplateId: string | undefined, modelo: string): boolean {
+  if (modelo === "com") return Boolean(implementationTemplateId);
+  if (modelo === "sem") return !implementationTemplateId;
+  return true;
+}
+
 export const SLA_APPLIES_TO_LABELS: Record<SlaRule["appliesTo"], string> = {
   tarefa: "Tarefa",
   workflow: "Etapa de workflow",

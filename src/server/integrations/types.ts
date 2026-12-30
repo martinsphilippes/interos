@@ -34,7 +34,8 @@ export type IntegrationState = "conectado" | "nao_conectado" | "verificar";
 export const INTEGRATION_STATE_LABELS: Record<IntegrationState, string> = {
   conectado: "Conectado",
   nao_conectado: "Não conectado",
-  verificar: "Verificar",
+  // Era "Verificar": o cartão e o selo usam o mesmo nome, e "A conferir" diz o que fazer.
+  verificar: "A conferir",
 };
 
 /** Conjunto de variáveis que, completo, configura a integração (há integrações com mais de uma opção). */

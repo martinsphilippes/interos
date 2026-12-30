@@ -21,25 +21,16 @@ import { list } from "@/server/db";
 import { can } from "@/server/auth/permissions";
 import { eventTypeLabel } from "@/domain/event-labels";
 import { COLLECTIONS, type AutomationRule, type Campaign, type Communication, type CurrentUser, type DomainEvent, type LeadSource, type Product, type Prospect, type ProspectList, type User } from "@/domain/types";
-import { dateKey, formatDateKey } from "@/lib/format";
-import { inPeriod, leadsHref, periodRange, type PeriodKey, type UserOption } from "@/components/marketing/marketing-model";
+import { dateKey } from "@/lib/format";
+import { costPerLead, inPeriod, leadsHref, periodRange, previousPeriodRange, previousRangeLabel, type PeriodKey, type UserOption } from "@/components/marketing/marketing-model";
 import type { CaptureAutomation, InboxLead, LastInteraction, MarketingWorkspace, ProspectHighlight, SourcePerformance } from "@/components/marketing/workspace-model";
 import { campaignSpendInPeriod, loadEnrichedLeads } from "./queries";
 import { FULL_SCOPE, campaignInScope, prospectInScope, prospectListInScope, leadInScope, type LeadAccess } from "./access";
 
 const DAY_MS = 86_400_000;
 
-function shiftKey(key: string, days: number): string {
-  const [y, m, d] = key.split("-").map(Number);
-  return new Date(Date.UTC(y, m - 1, d + days)).toISOString().slice(0, 10);
-}
-
-/** Período imediatamente anterior com o mesmo número de dias. */
-function previousRange(startKey: string, endKey: string): { startKey: string; endKey: string } {
-  const days = Math.round((Date.parse(`${endKey}T00:00:00Z`) - Date.parse(`${startKey}T00:00:00Z`)) / DAY_MS) + 1;
-  const prevEnd = shiftKey(startKey, -1);
-  return { startKey: shiftKey(prevEnd, -(days - 1)), endKey: prevEnd };
-}
+/** Lead já passado para Vendas: qualificado (a oportunidade nasce na qualificação) ou convertido (venda ganha). */
+const PASSED_TO_SALES = new Set(["qualificado", "convertido"]);
 
 /** Gatilhos que caracterizam uma automação de captação. */
 const CAPTURE_EVENTS = new Set(["lead.created", "lead.updated", "lead.qualified", "lead.disqualified", "lead.contacted", "whatsapp.message.received", "email.received", "conversation.message.received", "prospect.contacted"]);
@@ -70,7 +61,8 @@ const COMM_CHANNEL: Record<Communication["channel"], LastInteraction["channel"]>
 
 export async function getMarketingWorkspace(user: CurrentUser, period: PeriodKey, access: WorkspaceAccess = FULL_ACCESS): Promise<MarketingWorkspace> {
   const range = periodRange(period);
-  const prev = previousRange(range.startKey, range.endKey);
+  // Mês e ano em andamento comparam com o mesmo trecho do anterior; janelas móveis, com os N dias antes.
+  const prev = previousPeriodRange(range);
   const today = dateKey(new Date());
   const scope = access.leads.scope;
   const [allLeads, sources, allCampaigns, communications, contactEvents, rules, allLists, allProspects, users, products] = await Promise.all([
@@ -100,14 +92,21 @@ export async function getMarketingWorkspace(user: CurrentUser, period: PeriodKey
   // Indicadores (período atual x anterior)
   // -------------------------------------------------------------------------
   const metrics = (r: { startKey: string; endKey: string }) => {
-    const captured = live.filter((l) => inPeriod(l.createdAt, r));
+    // Captados: todo lead criado no período, de qualquer origem e com os marcados como duplicados. É a lista que o
+    // cartão abre (a lista de leads mostra os duplicados), a dos gráficos da tela e a regra do motor (leads_captados).
+    const captured = leads.filter((l) => inPeriod(l.createdAt, r));
     const qualified = live.filter((l) => inPeriod(l.qualifiedAt, r));
-    const converted = captured.filter((l) => Boolean(l.opportunityId));
+    // Mesmo critério do drill-down (status qualificado ou convertido): a qualificação é que cria a oportunidade.
+    const converted = captured.filter((l) => PASSED_TO_SALES.has(l.status));
     const spend = campaigns.reduce((s, c) => s + campaignSpendInPeriod(c, r.startKey, r.endKey, today), 0);
+    // Investimento por lead: a regra do indicador cpl do motor (investimento em campanhas ÷ todos os leads captados).
+    const cpl = costPerLead(spend, captured.length);
     return {
       captured: captured.length,
       qualified: qualified.length,
-      cpl: captured.length > 0 && spend > 0 ? spend / captured.length : null,
+      cpl: cpl.value,
+      cplBase: { spend: cpl.spend, leads: cpl.leads },
+      converted: converted.length,
       conversion: captured.length > 0 ? converted.length / captured.length : null,
     };
   };
@@ -220,15 +219,19 @@ export async function getMarketingWorkspace(user: CurrentUser, period: PeriodKey
 
   return {
     range,
-    previousLabel: `${formatDateKey(prev.startKey, "dd/MM")} a ${formatDateKey(prev.endKey, "dd/MM")}`,
+    previousLabel: previousRangeLabel(range, prev),
     captured: { value: cur.captured, previous: before.captured },
     qualified: { value: cur.qualified, previous: before.qualified },
     cpl: { value: cur.cpl, previous: before.cpl },
+    cplBase: cur.cplBase,
     conversion: { value: cur.conversion, previous: before.conversion },
+    conversionBase: { converted: cur.converted, captured: cur.captured },
     hrefs: {
       captured: leadsHref({ period, sort: "data" }),
       qualified: leadsHref({ period, dateField: "qualificacao" }),
-      conversion: leadsHref({ period, status: ["convertido", "qualificado"] }),
+      // O divisor do investimento por lead são os leads captados: a mesma lista do cartão "Leads captados".
+      cpl: leadsHref({ period, sort: "data" }),
+      conversion: leadsHref({ period, status: ["qualificado", "convertido"] }),
     },
     sources: sourcePerf,
     inbox,

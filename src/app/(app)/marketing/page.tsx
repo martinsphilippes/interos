@@ -5,7 +5,7 @@ import { can, canSeeHref, requireScreen } from "@/server/auth/session";
 import { MARKETING_SCREENS, leadAccess, marketingCapabilities } from "@/server/marketing/access";
 import { getMarketingOptions, getMarketingOverview } from "@/server/marketing/queries";
 import { getMarketingWorkspace } from "@/server/marketing/workspace";
-import { formatCurrency, formatDateKey, formatNumber, formatPercent } from "@/lib/format";
+import { formatCurrency, formatDateKey, formatNumber, formatPercent, plural } from "@/lib/format";
 import { PageContainer } from "@/components/layout/page-container";
 import { PageHeader } from "@/components/ui/page-header";
 import { KpiStrip } from "@/components/ui/kpi-strip";
@@ -14,7 +14,7 @@ import { Button } from "@/components/ui/button";
 import { PeriodSelect } from "@/components/marketing/period-select";
 import { getCommunicationChannelStatus } from "@/server/integrations/status";
 import { EvolutionChart, LeadsByCampaignChart } from "@/components/marketing/overview-charts";
-import { DEFAULT_OVERVIEW_PERIOD, parsePeriod } from "@/components/marketing/marketing-model";
+import { DEFAULT_OVERVIEW_PERIOD, parsePeriod, rangePhrase } from "@/components/marketing/marketing-model";
 import { NewLeadDialog } from "@/components/marketing/new-lead-dialog";
 import { ImportLeadsDialog } from "@/components/marketing/import-leads-dialog";
 import { LeadCapture } from "@/components/marketing/lead-capture";
@@ -44,12 +44,12 @@ function pointsDelta(m: WorkspaceMetric): StatCardProps["delta"] {
 }
 
 /**
- * Variação + período de comparação. O período vai na dica (até 2 linhas, desce para baixo da variação quando não cabe)
- * em vez do complemento da variação, que é cortado com reticências nos cards estreitos ("vs. 12/10 a…").
- * Sem variação (sem base no período anterior), fica a dica própria do card.
+ * Variação + explicação (regra "a explicação nunca some"): o período de comparação vai no complemento da variação
+ * ("vs. 1 a 15/nov", em até 2 linhas no StatCard) e a dica continua explicando o número. Sem variação (sem base no
+ * período anterior), a dica ganha o aviso de que não há com o que comparar.
  */
-function comparison(delta: StatCardProps["delta"], vsLabel: string, fallbackHint: string): Pick<StatCardProps, "delta" | "hint"> {
-  return delta ? { delta, hint: vsLabel } : { hint: fallbackHint };
+function comparison(delta: StatCardProps["delta"], vsLabel: string, hint: string, noBaseHint?: string): Pick<StatCardProps, "delta" | "hint"> {
+  return delta ? { delta: { ...delta, label: vsLabel }, hint } : { hint: noBaseHint ?? hint };
 }
 
 /**
@@ -67,45 +67,60 @@ export default async function MarketingOverviewPage({ searchParams }: { searchPa
   const [data, overview, options] = await Promise.all([getMarketingWorkspace(user, period, { leads: access, automations: showAutomations }), getMarketingOverview(period, access), getMarketingOptions()]);
   const rangeLabel = `${formatDateKey(data.range.startKey)} a ${formatDateKey(data.range.endKey)}`;
   const vsLabel = `vs. ${data.previousLabel}`;
-  const qualifiedPct = data.captured.value ? (data.qualified.value ?? 0) / data.captured.value : null;
+  const phrase = rangePhrase(data.range);
   const canCreateCampaign = caps.campaigns.create && canSeeHref(user, "/marketing/campanhas?campanha=nova");
   /** Link do card só quando o usuário abre a tela de destino. */
   const linkIf = (href: string) => (canSeeHref(user, href) ? href : undefined);
 
+  const { cplBase, conversionBase } = data;
   const kpis = (compact: boolean) => (
     <>
-      <StatCard compact={compact} label="Leads captados" value={formatNumber(data.captured.value)} icon={<Users />} tone="brand" href={linkIf(data.hrefs.captured)} {...comparison(relativeDelta(data.captured), vsLabel, "Nenhum no período anterior")} />
+      <StatCard
+        compact={compact}
+        label="Leads captados"
+        value={formatNumber(data.captured.value)}
+        icon={<Users />}
+        tone="brand"
+        href={linkIf(data.hrefs.captured)}
+        {...comparison(relativeDelta(data.captured), vsLabel, `Criados ${phrase}, de qualquer origem, duplicados inclusos`, `Criados ${phrase} · nenhum no período anterior`)}
+      />
+      {/* Só a quantidade: a taxa (qualificados ÷ captados) é o cartão "Conversão para vendas". */}
       <StatCard
         compact={compact}
         label="Leads qualificados"
-        value={
-          <span className="inline-flex items-baseline gap-2">
-            {formatNumber(data.qualified.value)}
-            {qualifiedPct !== null ? <span className="text-sm font-medium text-muted">{formatPercent(qualifiedPct)}</span> : null}
-          </span>
-        }
+        value={formatNumber(data.qualified.value)}
         icon={<UserCheck />}
         tone="success"
         href={linkIf(data.hrefs.qualified)}
-        {...comparison(relativeDelta(data.qualified), vsLabel, "dos captados no período")}
+        {...comparison(relativeDelta(data.qualified), vsLabel, `Qualificados ${phrase}, de qualquer data de criação`)}
       />
+      {/*
+       * Regra do indicador cpl do motor (a definição do negócio está em aberto): o investimento divide todos os leads
+       * captados, orgânicos inclusos. O clique abre os leads captados, o divisor (a mesma lista de "Leads captados").
+       */}
       <StatCard
         compact={compact}
-        label="Custo por lead"
+        label="Investimento por lead"
         value={data.cpl.value === null ? "—" : formatCurrency(data.cpl.value)}
+        count={cplBase.leads > 0 && cplBase.spend > 0 ? `${formatCurrency(cplBase.spend)} ÷ ${plural(cplBase.leads, "lead")}` : undefined}
         icon={<CircleDollarSign />}
-        tone="warning"
-        href={linkIf("/marketing/campanhas")}
-        {...comparison(relativeDelta(data.cpl, true), vsLabel, data.cpl.value === null ? "Sem investimento no período" : `Investimento ${formatCurrency(overview.investment)}`)}
+        tone="neutral"
+        href={linkIf(data.hrefs.cpl)}
+        {...comparison(
+          relativeDelta(data.cpl, true),
+          vsLabel,
+          cplBase.spend <= 0 ? `Sem investimento em campanhas ${phrase}` : cplBase.leads === 0 ? `Nenhum lead captado ${phrase}` : `Investimento em campanhas ÷ todos os leads captados ${phrase}`,
+        )}
       />
       <StatCard
         compact={compact}
         label="Conversão para vendas"
         value={data.conversion.value === null ? "—" : formatPercent(data.conversion.value)}
+        count={conversionBase.captured > 0 ? `${formatNumber(conversionBase.converted)} de ${plural(conversionBase.captured, "lead")}` : undefined}
         icon={<TrendingUp />}
         tone="info"
         href={linkIf(data.hrefs.conversion)}
-        {...comparison(pointsDelta(data.conversion), vsLabel, "Leads do período que viraram oportunidade")}
+        {...comparison(pointsDelta(data.conversion), vsLabel, `Captados ${phrase} já passados para Vendas`)}
       />
     </>
   );

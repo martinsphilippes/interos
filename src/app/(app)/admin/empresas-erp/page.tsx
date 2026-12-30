@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { Suspense } from "react";
 import Link from "next/link";
 import { AlertTriangle, Building2, CircleDashed, ShieldQuestion } from "lucide-react";
 import { can, requireScreen } from "@/server/auth/session";
@@ -16,17 +17,15 @@ import { needsAttention } from "@/domain/erp/companies";
 
 export const metadata: Metadata = { title: "Empresas ERP" };
 
-type SearchParams = Promise<Record<string, string | string[] | undefined>>;
-
 /**
  * Administração › Empresas ERP: todas as empresas vinculadas ao ERP Intercert no ambiente configurado, numa lista só,
  * com a situação de cada uma (licença registrada, alteração em andamento, última leitura e avisos do ERP) e os
  * clientes ativos ainda sem empresa no ERP. Só lê o INTEROS; as ações ficam na aba Módulos ERP do cliente.
- * `?situacao=` abre já filtrado (ex.: `atencao`, `aguardando_aprovacao`, `sem_vinculo`).
+ * `?situacao=` abre já filtrado (ex.: `atencao`, `aguardando_aprovacao`, `sem_vinculo`): a lista lê a situação só da URL
+ * (useSearchParams; a página é dinâmica pela sessão, então o parâmetro já vale na renderização do servidor).
  */
-export default async function ErpCompaniesPage({ searchParams }: { searchParams: SearchParams }) {
+export default async function ErpCompaniesPage() {
   const user = await requireScreen("admin.empresas-erp");
-  const sp = await searchParams;
   // os dados do ERP dos clientes seguem as mesmas regras da aba Módulos ERP: a permissão de ver e o escopo de clientes
   const canSeeErp = can(user, "operacao.clientes.erp.ver");
   if (!canSeeErp) {
@@ -39,7 +38,8 @@ export default async function ErpCompaniesPage({ searchParams }: { searchParams:
   }
   const overview = await getErpCompaniesOverview(await clientScope(user));
   const rows = overview.rows;
-  const initialFilter = typeof sp.situacao === "string" ? sp.situacao : undefined;
+  const attention = rows.filter(needsAttention).length;
+  const awaiting = rows.filter((r) => r.awaitingApproval).length;
 
   return (
     <PageContainer size="full">
@@ -62,21 +62,42 @@ export default async function ErpCompaniesPage({ searchParams }: { searchParams:
         />
       ) : (
         <>
-          <KpiStrip columns={4} mobileColumns={2}>
-            <StatCard label="Vinculadas" value={formatNumber(rows.length)} icon={<Building2 />} tone="info" compact />
+          <KpiStrip columns={4} mobileColumns={2} className="mb-2">
+            <StatCard label="Empresas vinculadas" value={formatNumber(rows.length)} icon={<Building2 />} tone="info" hint="Clientes com empresa no ERP neste ambiente" href="/admin/empresas-erp" compact />
             <StatCard
               label="Precisam de atenção"
-              value={formatNumber(rows.filter(needsAttention).length)}
+              value={formatNumber(attention)}
               icon={<AlertTriangle />}
-              tone="warning"
-              hint="Alteração não sincronizada ou não aplicada, leitura que falhou, aviso do ERP ou aprovação pendente"
+              tone={attention > 0 ? "warning" : "success"}
+              hint={attention > 0 ? "Falha, recusa, leitura com erro, aviso ou aprovação pendente" : "Nenhuma empresa precisa de atenção"}
+              href="/admin/empresas-erp?situacao=atencao"
               compact
             />
-            <StatCard label="Aguardando aprovação" value={formatNumber(rows.filter((r) => r.awaitingApproval).length)} icon={<ShieldQuestion />} tone="neutral" compact />
-            <StatCard label="Clientes sem empresa no ERP" value={formatNumber(overview.unlinked.length)} icon={<CircleDashed />} tone="neutral" hint="Ativos ou em implantação" compact />
+            {/* Parte de "Precisam de atenção": o cartão diz isso, para ninguém somar os dois. */}
+            <StatCard
+              label="Aguardando aprovação"
+              value={formatNumber(awaiting)}
+              icon={<ShieldQuestion />}
+              tone={awaiting > 0 ? "warning" : "success"}
+              hint={awaiting > 0 ? "Alteração esperando aprovação; já conta em atenção" : "Nenhuma alteração esperando aprovação"}
+              href="/admin/empresas-erp?situacao=aguardando_aprovacao"
+              compact
+            />
+            <StatCard
+              label="Clientes sem empresa no ERP"
+              value={formatNumber(overview.unlinked.length)}
+              icon={<CircleDashed />}
+              tone="neutral"
+              hint={overview.unlinked.length > 0 ? "Ativos ou em implantação, ainda sem vínculo" : "Todos os clientes ativos têm empresa no ERP"}
+              href="/admin/empresas-erp?situacao=sem_vinculo"
+              compact
+            />
           </KpiStrip>
+          <p className="mb-3 text-xs text-muted">Estes números são de todas as empresas: não mudam com a busca nem com o filtro da lista.</p>
           {overview.lastEventAt ? <p className="mb-3 text-xs text-muted">Último evento recebido do ERP: {formatDateTime(overview.lastEventAt)}.</p> : null}
-          <ErpCompaniesList rows={rows} unlinked={overview.unlinked} canOpenClient={canSeeErp} initialFilter={initialFilter} />
+          <Suspense fallback={null}>
+            <ErpCompaniesList rows={rows} unlinked={overview.unlinked} canOpenClient={canSeeErp} />
+          </Suspense>
         </>
       )}
     </PageContainer>

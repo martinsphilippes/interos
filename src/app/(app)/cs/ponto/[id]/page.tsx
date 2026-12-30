@@ -14,7 +14,7 @@ import {
   teamBankMinutes,
   toAccountantView,
 } from "@/domain/ponto/types";
-import { formatDateKey, formatNumber, formatPercent } from "@/lib/format";
+import { formatCompetence, formatDateKey, formatNumber, formatPercent, plural } from "@/lib/format";
 import { PageContainer } from "@/components/layout/page-container";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -103,20 +103,51 @@ export default async function PontoCompanyPage({ params, searchParams }: { param
       <FolhaLocked office={company.accountantOffice} />
     ) : (
       <>
+        {/* Cada cartão abre a aba com a lista que forma o número. */}
         <KpiStrip columns={4} className="mb-6">
-          <StatCard label="Colaboradores ativos" value={!accountant && company.maxEmployees ? `${active} / ${company.maxEmployees}` : formatNumber(active)} tone="info" compact />
+          <StatCard
+            label="Colaboradores ativos"
+            value={formatNumber(active)}
+            tone="info"
+            hint={!accountant && company.maxEmployees ? `De ${formatNumber(company.maxEmployees)} do plano (${formatPercent(active / company.maxEmployees)} em uso)` : "Sem os desligados"}
+            href={href({ aba: "colaboradores" })}
+            compact
+          />
           {accountant ? (
             <StatCard
-              label="Fechamento do mês"
+              label={summary.closure.month ? `Fechamento de ${formatCompetence(summary.closure.month)}` : "Fechamento do mês"}
               value={summary.closure.total ? `${summary.closure.signed} de ${summary.closure.total} assinaram` : "Não fechado"}
               tone={summary.closure.state === "assinado" ? "success" : "warning"}
+              hint={summary.closure.month ? "Último mês fechado no sistema de ponto" : "Nenhum mês fechado ainda"}
+              href={href({ aba: "fechamentos" })}
               compact
             />
           ) : (
-            <StatCard label="Bateram ponto (7 dias)" value={formatPercent(company.usage7d)} tone={summary.lowUsage ? "danger" : "success"} hint="dos que precisam bater" compact />
+            <StatCard
+              label="Bateram ponto (7 dias)"
+              value={formatPercent(company.usage7d)}
+              tone={summary.lowUsage ? "danger" : "success"}
+              hint="Dos colaboradores que precisam bater, nos últimos 7 dias"
+              href={href({ aba: "marcacoes" })}
+              compact
+            />
           )}
-          <StatCard label="Solicitações pendentes" value={formatNumber(summary.pendingRequests)} tone={summary.pendingRequests ? "warning" : "neutral"} hint="ajustes e abonos" compact />
-          <StatCard label="Banco de horas da equipe" value={formatMinutes(teamBankMinutes(company), true)} tone="neutral" compact />
+          <StatCard
+            label="Solicitações pendentes"
+            value={formatNumber(summary.pendingRequests)}
+            tone={summary.pendingRequests ? "warning" : "success"}
+            hint={summary.pendingRequests ? "Ajustes e abonos esperando resposta" : "Nenhum ajuste ou abono esperando"}
+            href={href({ aba: "solicitacoes" })}
+            compact
+          />
+          <StatCard
+            label="Banco de horas da equipe"
+            value={formatMinutes(teamBankMinutes(company), true)}
+            tone="neutral"
+            hint={`Saldo somado de ${plural(active, "ativo", "ativos")} (+ a favor, − devendo)`}
+            href={href({ aba: "horas" })}
+            compact
+          />
         </KpiStrip>
         <div className="grid gap-4 lg:grid-cols-2">
           <Card>
@@ -144,7 +175,7 @@ export default async function PontoCompanyPage({ params, searchParams }: { param
                       Fechamento do mês: <ClosureBadge closure={summary.closure} />
                     </AlertLine>,
                   );
-                if (severe && !accountant) items.push(<AlertLine key="occ" tone="info">{`${severe} ocorrência(s) grave(s) no período (falta ou localização falsa).`}</AlertLine>);
+                if (severe && !accountant) items.push(<AlertLine key="occ" tone="info">{`${plural(severe, "ocorrência grave", "ocorrências graves")} no período (falta ou localização falsa).`}</AlertLine>);
                 return items.length ? <ul className="flex flex-col gap-3">{items}</ul> : <NoAlerts />;
               })()}
             </CardContent>

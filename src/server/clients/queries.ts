@@ -2,7 +2,7 @@ import "server-only";
 import { cache } from "react";
 import { getById, getManyByIds, list } from "@/server/db";
 import { computeSlaState } from "@/server/sla";
-import { listBillingsSwept } from "@/server/finance/billing";
+import { isContractExpired, listBillingsSwept } from "@/server/finance/billing";
 import { getClientFinancialSummary, type ClientFinancialSummary } from "@/server/finance/queries";
 import { getClientImplementation, type ClientImplementation } from "@/server/implementation/queries";
 import { getClientSupport, type ClientSupport } from "@/server/support/queries";
@@ -142,8 +142,11 @@ export interface ClientStats {
   active: number;
   implementing: number;
   pipeline: number;
+  /** Receita mensal (produtos): soma de Client.mrr (produtos ativos) dos clientes ativos. Não é o MRR dos contratos. */
   mrr: number;
   atRisk: number;
+  /** Receita mensal (produtos) dos clientes ativos em risco. */
+  mrrAtRisk: number;
 }
 
 export interface ClientFacets {
@@ -222,6 +225,7 @@ export async function listClients(filters: ClientListFilters = {}, scope?: DataS
     pipeline: clients.filter((c) => c.status === "prospect" || c.status === "lead").length,
     mrr: clients.filter((c) => c.status === "ativo").reduce((s, c) => s + (c.mrr || 0), 0),
     atRisk: clients.filter((c) => c.status === "ativo" && c.healthLevel === "risco").length,
+    mrrAtRisk: clients.filter((c) => c.status === "ativo" && c.healthLevel === "risco").reduce((s, c) => s + (c.mrr || 0), 0),
   };
 
   const users = await resolveUsers(clients.flatMap((c) => [c.ownerSalesId, c.ownerCsId]));
@@ -437,7 +441,13 @@ export type TicketWithSla = SupportTicket & { sla?: SlaView };
  * Resumo financeiro da ficha: vem do módulo Financeiro (`getClientFinancialSummary`, que também
  * marca cobranças vencidas na leitura). `mrr` usa os contratos liberados e, sem eles, os produtos ativos.
  */
-export type FinancialSummary = ClientFinancialSummary;
+export type FinancialSummary = ClientFinancialSummary & {
+  /**
+   * Contratos ativos (liberados, com a vigência em curso) que formam a receita mensal; 0 quando ela vem dos produtos
+   * ativos (nenhum contrato com mensalidade).
+   */
+  mrrContracts: number;
+};
 
 export interface SupportSummary {
   total: number;
@@ -660,11 +670,17 @@ export async function getClient360(id: string, access: Client360Access = {}): Pr
   // Resumo financeiro (fonte: módulo Financeiro) sobre os contratos e cobranças já lidos acima (uma única
   // varredura de vencidas por ficha).
   const financeSummary = await getClientFinancialSummary(id, { contracts, billings: billing });
+  // Contratos ativos pela regra do resumo do Financeiro (sem a seção, `contracts` vem vazio).
+  // Só os que têm mensalidade: são eles que somam a receita mensal (contrato só de adesão ou equipamento não conta).
+  const inForce = contracts.filter((c) => c.status === "liberado" && !isContractExpired(c) && c.monthlyTotal > 0).length;
   const financial: FinancialSummary = {
     ...financeSummary,
     // Sem a seção Financeiro o resumo fica zerado (inclusive o MRR estimado pelos produtos); sem "Visualizar
     // valores" (A13) também — o fallback pelos produtos não pode reintroduzir o número.
     mrr: sec.financeiro && !financeSummary.valuesHidden ? financeSummary.mrr || products.filter((p) => p.status === "ativo").reduce((s, p) => s + p.monthlyValue, 0) : 0,
+    // A quantidade que forma a receita mensal: os contratos ativos, quando ela vem deles; 0 quando vem dos produtos
+    // (nenhum contrato com mensalidade). É contagem, não valor: sai também sem "Visualizar valores".
+    mrrContracts: financeSummary.valuesHidden || financeSummary.mrr > 0 ? inForce : 0,
   };
   // A13: sem "Visualizar valores", contratos e cobranças saem sem números (nenhum componente recebe as quantias).
   const contractsOut = financeSummary.valuesHidden ? contracts.map(redactContract) : contracts;
