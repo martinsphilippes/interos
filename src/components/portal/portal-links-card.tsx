@@ -15,6 +15,7 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { FormField } from "@/components/ui/form-field";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
+import { WhatsappStopNote } from "@/components/conversations/whatsapp-stop-note";
 import { useFinanceAction } from "@/components/finance/use-finance-action";
 import { CopyButton } from "./copy-button";
 
@@ -116,13 +117,17 @@ function CreateLinkDialog({ clientId, contractId, onClose }: { clientId: string;
     );
   };
 
-  const send = async (channel: "whatsapp" | "email") => {
+  // `device`: a pessoa envia pelo WhatsApp do aparelho dela e o INTEROS só registra.
+  const send = async (channel: "whatsapp" | "email", device = false) => {
     if (!created) return;
     await run(
-      () => sendPortalLinkAction({ linkId: created.linkId, token: created.token, channel, text }),
+      () => sendPortalLinkAction({ linkId: created.linkId, token: created.token, channel, text, device }),
       (d) => (d.result.delivery === "enviada" ? `Link enviado por ${channel === "whatsapp" ? "WhatsApp" : "e-mail"}` : d.result.delivery === "manual" ? `Envio registrado (${channel === "whatsapp" ? "WhatsApp" : "e-mail"} manual)` : `Não enviado: ${d.result.error ?? "canal indisponível"}`),
     );
   };
+
+  // O WhatsApp da Meta está ligado, mas não entrega esta mensagem.
+  const whatsappStop = created?.recipient.phone && !created.recipient.optOut.whatsapp ? created.recipient.whatsappStop : undefined;
 
   const channelButton = (channel: "whatsapp" | "email") => {
     if (!created) return null;
@@ -152,11 +157,18 @@ function CreateLinkDialog({ clientId, contractId, onClose }: { clientId: string;
     // Sem integração: abre o WhatsApp/e-mail do aparelho com o texto pronto e registra o envio manual.
     const href = channel === "whatsapp" ? `${whatsappHref(to)}?text=${encodeURIComponent(text)}` : mailtoHref([to], "Portal do Cliente — Intercert", text);
     return (
-      <Button key={channel} asChild variant={channel === "whatsapp" ? "primary" : "outline"} className="h-11 md:h-9">
-        <a href={href} target={channel === "whatsapp" ? "_blank" : undefined} rel="noreferrer" onClick={() => void send(channel)} aria-disabled={pending || !text.includes(created.url)}>
-          <Icon /> Abrir {channel === "whatsapp" ? "WhatsApp" : "e-mail"} e registrar
-        </a>
-      </Button>
+      <React.Fragment key={channel}>
+        {channel === "whatsapp" && whatsappStop ? (
+          <Button disabled className="h-11 md:h-9">
+            <Icon /> Enviar por WhatsApp
+          </Button>
+        ) : null}
+        <Button asChild variant={channel === "whatsapp" ? "primary" : "outline"} className="h-11 md:h-9">
+          <a href={href} target={channel === "whatsapp" ? "_blank" : undefined} rel="noreferrer" onClick={() => void send(channel, channel === "whatsapp")} aria-disabled={pending || !text.includes(created.url)}>
+            <Icon /> Abrir {channel === "whatsapp" ? "WhatsApp" : "e-mail"} e registrar
+          </a>
+        </Button>
+      </React.Fragment>
     );
   };
 
@@ -188,8 +200,9 @@ function CreateLinkDialog({ clientId, contractId, onClose }: { clientId: string;
               <p className="rounded-lg border border-border bg-surface-muted px-3 py-2 text-xs text-muted">
                 Destinatário: {created.recipient.contactName}
                 {created.recipient.phone ? ` · ${formatPhone(created.recipient.phone)}` : ""}
-                {created.recipient.email ? ` · ${created.recipient.email}` : ""}. {created.recipient.whatsappConnected ? "WhatsApp conectado." : "WhatsApp não conectado: o botão abre o app com o texto pronto e registra o envio manual."}
+                {created.recipient.email ? ` · ${created.recipient.email}` : ""}. {whatsappStop ? "" : created.recipient.whatsappConnected ? "WhatsApp conectado." : "O botão do WhatsApp abre o app com o texto pronto e registra o envio manual."}
               </p>
+              {whatsappStop ? <WhatsappStopNote stop={whatsappStop} /> : null}
               <FormField label="Mensagem" htmlFor={`${id}-msg`} hint="A mensagem precisa conter o link. O registro da comunicação guarda o texto com o link mascarado.">
                 <Textarea id={`${id}-msg`} value={text} onChange={(e) => setText(e.target.value)} rows={5} />
               </FormField>

@@ -21,7 +21,7 @@ import {
   type IntegrationState,
   type IntegrationStatus,
 } from "./types";
-import { canSendWhatsapp, getWhatsappCredentials, isWhatsappConnected, type WhatsappCredentials } from "./whatsapp-credentials";
+import { getWhatsappCredentials, isWhatsappConnected, whatsappStop, type WhatsappCredentials } from "./whatsapp-credentials";
 
 export type { IntegrationFlags, IntegrationKey, IntegrationState, IntegrationStatus } from "./types";
 
@@ -349,7 +349,8 @@ export async function getWhatsappIntegration(): Promise<IntegrationStatus> {
   const c = await getWhatsappCredentials();
   const status = evaluate(entryOf("whatsapp"), whatsappHas(c));
   if (status.state === "nao_conectado") return { ...status, stateReason: "Faltam o Access Token e o Phone Number ID, ou um deles." };
-  return canSendWhatsapp(c) ? status : { ...status, state: "nao_conectado", stateReason: "Canal pausado em Canais e filas › WhatsApp: nada sai pela Meta até retomar." };
+  const stop = whatsappStop(c, true);
+  return stop ? { ...status, state: c.paused ? "nao_conectado" : "verificar", stateReason: stop } : status;
 }
 
 /** Estado de todas as integrações (lido a cada chamada: variáveis de ambiente podem mudar entre deploys). */

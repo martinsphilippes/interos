@@ -10,7 +10,8 @@ import { getById, getManyByIds, list, orgQuery } from "@/server/db";
 import { can } from "@/server/auth/session";
 import { resolveDataScope, type DataScope } from "@/server/auth/scope";
 import { computeSlaState } from "@/server/sla";
-import { getWhatsappCredentials, isWhatsappConnected } from "@/server/integrations/whatsapp-credentials";
+import { getWhatsappCredentials, getWhatsappSending, whatsappStopKind, type WhatsappSending } from "@/server/integrations/whatsapp-credentials";
+import { stopsTemplateReview, whatsappStopText } from "@/domain/whatsapp-health";
 import { communicationStatusLabel } from "@/server/integrations/communications";
 import { isOpenTicket } from "@/server/support/service";
 import {
@@ -335,6 +336,8 @@ export interface ConversationDetail {
   window: WindowState;
   /** O canal da conversa está conectado ao provedor (senão, tudo é registro manual). */
   channelConnected: boolean;
+  /** Por que o WhatsApp ligado parou de enviar: `stop` segura o texto, `templateStop` também o modelo. */
+  whatsapp?: Pick<WhatsappSending, "stop" | "templateStop">;
   /** Anexo, áudio e citação: só saem pela API (WhatsApp conectado, janela aberta e quem pode responder). */
   canAttach: boolean;
   /** Aviso da janela de resposta (Instagram/Messenger: mais de 24 h ou fora dos 7 dias). */
@@ -505,11 +508,12 @@ export async function getConversationDetail(user: CurrentUser, id: string): Prom
     createLead: can(user, "marketing.leads.criar"),
   };
 
-  const [templates, replies, values, auto] = await Promise.all([
+  const [templates, replies, values, auto, whatsapp] = await Promise.all([
     conversation.channel === "whatsapp" ? usableTemplates("conversa") : Promise.resolve([] as MessageTemplate[]),
     listQuickReplies(),
     conversationValues(conversation, { id: user.id, name: user.name }),
     getAutoMessages(),
+    conversation.channel === "whatsapp" ? getWhatsappSending() : undefined,
   ]);
   const myQueues = queuesOf(queues, user.id).map((q) => q.id);
   const call = can(user, "comunicacao.ligacoes.ligar") ? { numbers: await conversationCallNumbers(conversation, { client, contact, lead, contacts }) } : undefined;
@@ -525,8 +529,9 @@ export async function getConversationDetail(user: CurrentUser, id: string): Prom
     row,
     thread,
     window: conversation.channel === "whatsapp" ? whatsappWindow(conversation.lastInboundAt, now) : { open: CHANNEL_INFO[conversation.channel].metaWindow ? metaReplyWindow(conversation.lastInboundAt, now).open : true },
-    channelConnected: await channelConnected(conversation.channel),
-    canAttach: capabilities.reply && conversation.channel === "whatsapp" && await isWhatsappConnected() && whatsappWindow(conversation.lastInboundAt, now).open,
+    channelConnected: whatsapp ? whatsapp.connected : await channelConnected(conversation.channel),
+    whatsapp,
+    canAttach: capabilities.reply && Boolean(whatsapp?.connected) && whatsappWindow(conversation.lastInboundAt, now).open,
     windowNote: CHANNEL_INFO[conversation.channel].metaWindow ? metaWindowNote(conversation.lastInboundAt, now) : undefined,
     closingMessage: open && auto.encerramento.ativa && (await canAutoSend(conversation, now)) ? auto.encerramento.texto : null,
     sla: slaView && sla ? { state: slaView.state, dueAt: slaView.dueAt, responseDueAt: sla.responseDueAt, respondedAt: sla.respondedAt } : undefined,
@@ -649,6 +654,8 @@ export interface TemplatesAdmin {
   templates: (MessageTemplate & { usage30d: number })[];
   /** Conta do WhatsApp Business configurada (dá para sincronizar e enviar à análise). */
   metaConfigured: boolean;
+  /** Por que a Meta não recebe nem responde sobre modelos agora. */
+  reviewStop?: string;
   /** Régua: marcos de WhatsApp ainda sem modelo (com o canal conectado, a Meta recusa fora da janela). */
   reguaWithoutTemplate: string[];
 }
@@ -659,9 +666,11 @@ export async function getTemplatesAdmin(): Promise<TemplatesAdmin> {
   const whatsapp = await getWhatsappCredentials();
   const settings = await list<{ id: string; organizationId: string; createdAt: string; updatedAt: string; key: string; value: { marcos?: { nome: string; canal: string; ativo: boolean; modeloWhatsapp?: string }[]; ativa?: boolean } }>(COLLECTIONS.settings, { where: [["key", "==", "regua_cobranca"]] });
   const marcos = settings[0]?.value?.marcos ?? [];
+  const stop = whatsappStopKind(whatsapp, true);
   return {
     templates: templates.map((t) => ({ ...t, usage30d: usage.get(t.id) ?? 0 })),
     metaConfigured: Boolean(whatsapp.token && whatsapp.businessAccountId),
+    reviewStop: stop && stopsTemplateReview(stop) ? whatsappStopText(stop) : undefined,
     reguaWithoutTemplate: marcos.filter((m) => m.ativo && (m.canal === "whatsapp" || m.canal === "whatsapp_email") && !m.modeloWhatsapp).map((m) => m.nome),
   };
 }
@@ -671,10 +680,10 @@ export async function getQuickRepliesAdmin(): Promise<{ replies: QuickReply[]; q
   return { replies, queues: queues.filter((q) => q.active).map((q) => ({ id: q.id, name: q.name })) };
 }
 
-export async function getAutoMessagesAdmin(): Promise<{ config: AutoMessagesConfig; stored: boolean; queues: { id: string; name: string }[]; openNow: boolean; nextOpening: string; channelConnected: boolean }> {
-  const [config, queues, status] = await Promise.all([getAutoMessages(), listQueues(), businessStatus()]);
+export async function getAutoMessagesAdmin(): Promise<{ config: AutoMessagesConfig; stored: boolean; queues: { id: string; name: string }[]; openNow: boolean; nextOpening: string; channelConnected: boolean; whatsappStop?: string }> {
+  const [config, queues, status, whatsapp] = await Promise.all([getAutoMessages(), listQueues(), businessStatus(), getWhatsappSending()]);
   const { stored, ...rest } = config;
-  return { config: rest, stored, queues: queues.filter((q) => q.active).map((q) => ({ id: q.id, name: q.name })), openNow: status.open, nextOpening: status.nextOpening, channelConnected: await isWhatsappConnected() };
+  return { config: rest, stored, queues: queues.filter((q) => q.active).map((q) => ({ id: q.id, name: q.name })), openNow: status.open, nextOpening: status.nextOpening, channelConnected: whatsapp.connected, whatsappStop: whatsapp.stop };
 }
 
 export interface ChannelEventsAdmin {

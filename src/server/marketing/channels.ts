@@ -11,7 +11,7 @@ import "server-only";
  */
 import { emitEvent } from "@/server/events";
 import { recordCommunication, sendOrRecord } from "@/server/integrations/communications";
-import { isWhatsappConnected } from "@/server/integrations/whatsapp-credentials";
+import { whatsappInboundProvider } from "@/server/integrations/whatsapp-credentials";
 import type { Communication, UserRef } from "@/domain/types";
 
 export type MessageChannel = "whatsapp" | "email";
@@ -93,7 +93,7 @@ const adapter: ChannelAdapter = {
       body: message.body,
       status: "recebida",
       externalId: message.externalId,
-      provider: message.channel === "whatsapp" && await isWhatsappConnected() ? "meta" : "outro",
+      provider: message.channel === "whatsapp" ? await whatsappInboundProvider() : "outro",
     });
     if (message.channel === "whatsapp") {
       await emitEvent({

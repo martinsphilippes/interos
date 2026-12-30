@@ -64,7 +64,7 @@ export async function sendPortalLinkAction(input: unknown): Promise<ActionResult
     if (!link) throw new BusinessError("Link do portal não encontrado. Gere um novo link.");
     if (link.contractId) await assertContractAccess(user, link.contractId);
     else await assertClientContractsAccess(user, link.clientId);
-    const sent = await sendPortalLink({ linkId: data.linkId, token: data.token, channel: data.channel, text: data.text }, actorOf(user));
+    const sent = await sendPortalLink({ linkId: data.linkId, token: data.token, channel: data.channel, text: data.text, device: data.device }, actorOf(user));
     revalidatePortal(link.clientId, link.contractId);
     return { ok: true, data: sent };
   } catch (error) {

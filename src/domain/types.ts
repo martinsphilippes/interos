@@ -2808,6 +2808,14 @@ export interface RecordingAccessLog extends BaseEntity {
   at: string;
 }
 
+/** Por que o WhatsApp da Meta parou de enviar (regras e textos em src/domain/whatsapp-health.ts). */
+export interface WhatsappProblem {
+  kind: "token" | "permissao" | "bloqueio" | "registro" | "nome" | "numero" | "conta" | "pagamento";
+  /** Só a mensagem que a empresa manda primeiro (modelo) está parada: a resposta nas 24 h sai. */
+  templatesOnly?: boolean;
+  at: string;
+}
+
 /** Canal conectado pela tela. O token nunca sai do servidor e fica cifrado (src/server/integrations/vault.ts). */
 export interface ChannelConnection extends BaseEntity {
   kind: "meta" | "meta_pendente" | "telegram" | "whatsapp";
@@ -2828,6 +2836,8 @@ export interface ChannelConnection extends BaseEntity {
   phoneNumberId?: string;
   verifyTokenSealed?: string;
   paused?: boolean;
+  /** WhatsApp: ausente enquanto a Meta não aponta problema. */
+  problem?: WhatsappProblem;
   /**
    * Token cifrado (página da Meta, bot do Telegram ou WhatsApp); meta_pendente: lista de páginas cifrada. Só falta no
    * WhatsApp preenchido em partes.
