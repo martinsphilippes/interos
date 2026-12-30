@@ -133,9 +133,9 @@ function DayRow({ index, day, wrong, suggested, onChange }: { index: number; day
         <Checkbox className="w-24 items-center md:py-2" checked={day !== null} onCheckedChange={(on) => onChange(on === true ? suggested : null)} label={name} />
         {day ? (
           <span className="flex items-center gap-2 text-sm text-muted">
-            <Input type="time" className="w-[6.5rem]" value={day.from} invalid={wrong} onChange={(e) => onChange({ ...day, from: e.target.value })} aria-label={`${name}: começa às`} />
+            <Input type="time" className="w-[6.5rem] md:w-32" value={day.from} invalid={wrong} onChange={(e) => onChange({ ...day, from: e.target.value })} aria-label={`${name}: começa às`} />
             às
-            <Input type="time" className="w-[6.5rem]" value={day.to} invalid={wrong} onChange={(e) => onChange({ ...day, to: e.target.value })} aria-label={`${name}: termina às`} />
+            <Input type="time" className="w-[6.5rem] md:w-32" value={day.to} invalid={wrong} onChange={(e) => onChange({ ...day, to: e.target.value })} aria-label={`${name}: termina às`} />
           </span>
         ) : (
           <span className="text-sm text-muted">Não atende</span>
@@ -155,7 +155,7 @@ function AutoText({ id, value, automatic, note, onChange }: { id: string; value:
   const own = value !== undefined;
   return (
     <div className="flex flex-col gap-1.5">
-      <Textarea id={id} aria-label="Mensagem" value={value ?? automatic} placeholder={automatic} onChange={(e) => onChange(e.target.value)} onBlur={() => own && !ownText(value, automatic) && onChange(undefined)} rows={3} maxLength={AUTO_TEXT_MAX} />
+      <Textarea id={id} className="field-sizing-content" aria-label="Mensagem" value={value ?? automatic} placeholder={automatic} onChange={(e) => onChange(e.target.value)} onBlur={() => own && !ownText(value, automatic) && onChange(undefined)} rows={3} maxLength={AUTO_TEXT_MAX} />
       {own ? (
         <Button variant="link" size="sm" className="self-start px-0 max-md:h-11" onClick={() => onChange(undefined)}>
           Voltar ao texto automático

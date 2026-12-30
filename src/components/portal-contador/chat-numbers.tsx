@@ -11,9 +11,8 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
-import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogBody, DialogContent, DialogDescription, DialogError, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { EmptyState } from "@/components/ui/empty-state";
-import { FormError } from "@/components/ui/form-error";
 import { FormField } from "@/components/ui/form-field";
 import { Input } from "@/components/ui/input";
 import { Progress } from "@/components/ui/progress";
@@ -284,8 +283,8 @@ function NameForm({ officeId, number, save, onClose }: { officeId: string; numbe
         <FormField label="Nome" htmlFor="cn-label" hint="Em branco, aparece o telefone.">
           <Input id="cn-label" value={label} onChange={(e) => setLabel(e.target.value)} maxLength={CHANNEL_LABEL_MAX} placeholder="Principal" autoFocus />
         </FormField>
-        <FormError message={error} />
       </DialogBody>
+      <DialogError message={error} />
       <DialogFooter>
         <Button type="button" variant="outline" onClick={onClose}>
           Cancelar

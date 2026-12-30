@@ -15,7 +15,7 @@ import { TransferError, readJson, request } from "@/components/files/stored-file
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
-import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogBody, DialogContent, DialogDescription, DialogError, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { FormError } from "@/components/ui/form-error";
 import { FormField } from "@/components/ui/form-field";
 import { Input } from "@/components/ui/input";
@@ -199,8 +199,8 @@ function Before({ link, why }: { link: Connect; why?: string }) {
           ))}
         </ul>
         <p className="rounded-lg bg-surface-hover px-3 py-2 text-sm text-foreground">O WhatsApp do celular continua funcionando como sempre, com as mesmas conversas. Os grupos ficam só nele.</p>
-        <FormError message={link.problem} />
       </DialogBody>
+      <DialogError message={link.problem} />
       <DialogFooter>
         <Button variant="outline" onClick={link.close}>
           Agora não
@@ -241,7 +241,7 @@ function Failed({ link, message }: { link: Connect; message: string }) {
         <Button variant="outline" onClick={link.close}>
           Fechar
         </Button>
-        <Button onClick={link.go} loading={link.leaving}>
+        <Button autoFocus onClick={link.go} loading={link.leaving}>
           Tentar de novo na Meta <ExternalLink />
         </Button>
       </DialogFooter>
@@ -263,7 +263,9 @@ function Choose({ link, found }: { link: Connect; found: ChannelView[] }) {
           <DialogDescription>{found.length === 1 ? `${found[0].phone} já estava ligado` : "Os números desta conta já estavam ligados"}, e o acesso foi renovado.</DialogDescription>
         </DialogHeader>
         <DialogFooter>
-          <Button onClick={link.close}>Concluir</Button>
+          <Button autoFocus onClick={link.close}>
+            Concluir
+          </Button>
         </DialogFooter>
       </>
     );
@@ -291,13 +293,13 @@ function Choose({ link, found }: { link: Connect; found: ChannelView[] }) {
             description="Chegam aos poucos. As de quem não está no cadastro de clientes só você vê, até liberar para a equipe."
           />
         ) : null}
-        <FormError message={link.problem} />
       </DialogBody>
+      <DialogError message={link.problem} />
       <DialogFooter>
         <Button variant="outline" onClick={link.close} disabled={link.busy}>
           Agora não
         </Button>
-        <Button onClick={() => link.connect(number, brings && history)} loading={link.busy}>
+        <Button autoFocus onClick={() => link.connect(number, brings && history)} loading={link.busy}>
           {link.busy ? "Ligando" : "Ligar"}
         </Button>
       </DialogFooter>
@@ -388,8 +390,8 @@ function Done({ link, step, standards }: { link: Connect; step: Extract<Step, { 
             </p>
           </>
         ) : null}
-        <FormError message={make.error ?? stuck} />
       </DialogBody>
+      <DialogError message={make.error ?? stuck} />
       <DialogFooter>
         {templates ? (
           <>
@@ -397,6 +399,7 @@ function Done({ link, step, standards }: { link: Connect; step: Extract<Step, { 
               Agora não
             </Button>
             <Button
+              autoFocus
               loading={make.pending}
               onClick={() => {
                 setStuck(null);
@@ -407,7 +410,9 @@ function Done({ link, step, standards }: { link: Connect; step: Extract<Step, { 
             </Button>
           </>
         ) : (
-          <Button onClick={link.close}>Concluir</Button>
+          <Button autoFocus onClick={link.close}>
+            Concluir
+          </Button>
         )}
       </DialogFooter>
     </>

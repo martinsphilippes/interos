@@ -17,8 +17,7 @@ import {
 import { formatDecimal } from "@/lib/format";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
-import { DialogBody, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { FormError } from "@/components/ui/form-error";
+import { DialogBody, DialogDescription, DialogError, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { FormField } from "@/components/ui/form-field";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
@@ -70,10 +69,14 @@ export function TemplateForm({ officeId, accounts, create, onClose }: { officeId
       className="flex min-h-0 flex-1 flex-col"
       onSubmit={(e) => {
         e.preventDefault();
+        const stop = (problem: string, field: string) => {
+          setError(problem);
+          document.getElementById(field)?.focus();
+        };
         const checked = checkTemplate(f);
-        if ("error" in checked) return setError(checked.error);
+        if ("error" in checked) return stop(checked.error, checked.about === "nome" ? "nt-title" : "nt-text");
         const without = withoutExample(fields, examples);
-        if (without) return setError(`Dê um exemplo de “${without.label}”: a Meta analisa a mensagem com ele.`);
+        if (without) return stop(`Dê um exemplo de “${without.label}”: a Meta analisa a mensagem com ele.`, `nt-livre-${free.indexOf(without)}`);
         run({ officeId, ...f, examples }, ({ status }) => SAID[status] ?? null);
       }}
     >
@@ -110,9 +113,9 @@ export function TemplateForm({ officeId, accounts, create, onClose }: { officeId
         {free.length ? (
           <fieldset className="flex flex-col gap-3">
             <legend className="mb-1.5 text-sm font-medium text-foreground">Um exemplo de cada campo seu</legend>
-            {free.map((x) => (
-              <FormField key={x.label} label={x.label} htmlFor={`nt-${x.label}`} required>
-                <Input id={`nt-${x.label}`} value={samples[x.label] ?? ""} onChange={(e) => setSamples((s) => ({ ...s, [x.label]: e.target.value }))} maxLength={200} />
+            {free.map((x, i) => (
+              <FormField key={x.label} label={x.label} htmlFor={`nt-livre-${i}`} required>
+                <Input id={`nt-livre-${i}`} value={samples[x.label] ?? ""} onChange={(e) => setSamples((s) => ({ ...s, [x.label]: e.target.value }))} maxLength={200} />
               </FormField>
             ))}
             <p className="text-xs text-muted">Só a Meta lê, na análise. Não use dados de um cliente de verdade.</p>
@@ -133,8 +136,8 @@ export function TemplateForm({ officeId, accounts, create, onClose }: { officeId
             <p className="max-w-md whitespace-pre-wrap rounded-2xl rounded-br-md border border-brand/25 bg-brand-soft px-3 py-2 text-sm [overflow-wrap:anywhere]">{draftPreview(f.text, fields, examples)}</p>
           </div>
         ) : null}
-        <FormError message={error} />
       </DialogBody>
+      <DialogError message={error} />
       <DialogFooter>
         <Button type="button" variant="outline" onClick={onClose}>
           Cancelar

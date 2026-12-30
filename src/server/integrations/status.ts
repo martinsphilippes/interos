@@ -63,7 +63,7 @@ const CATALOG: CatalogEntry[] = [
   },
   {
     key: "connectinter",
-    name: "ConnectInter (WhatsApp dos escritórios)",
+    name: "ConnectInter (aplicativo na Meta)",
     enables: "O módulo ConnectInter do Portal do Contador: cada escritório liga o próprio WhatsApp, a equipe responde pelo portal e manda as guias do mês de uma vez. É um aplicativo da Meta separado do da Central. Passo a passo na documentação.",
     requirements: [
       { label: "Aplicativo da Meta", vars: ["CONNECTINTER_META_APP_ID", "CONNECTINTER_META_APP_SECRET", "CONNECTINTER_META_CONFIG_ID", "CONNECTINTER_META_VERIFY_TOKEN"], implemented: true },

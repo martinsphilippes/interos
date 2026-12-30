@@ -4,6 +4,7 @@ import * as React from "react";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import { X } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { FormError } from "./form-error";
 import { KeepOpener, useReturnFocus } from "./return-focus";
 
 export const Dialog = DialogPrimitive.Root;
@@ -83,6 +84,15 @@ export function DialogHeader({ className, ...props }: React.HTMLAttributes<HTMLD
 
 export function DialogBody({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) {
   return <div className={cn("flex-1 overflow-y-auto px-5 py-2 scrollbar-thin", className)} {...props} />;
+}
+
+/** O erro do formulário, entre o corpo, que rola, e os botões: numa janela cheia, continua à vista de quem clicou. */
+export function DialogError({ message }: { message: string | null | undefined }) {
+  return message ? (
+    <div className="px-5 pb-3">
+      <FormError message={message} />
+    </div>
+  ) : null;
 }
 
 export function DialogFooter({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) {

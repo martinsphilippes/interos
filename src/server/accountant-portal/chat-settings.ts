@@ -108,8 +108,14 @@ const monthUse = (month: string, usage: ChatUsage | undefined): MonthUse => ({
   waits: Object.fromEntries(WAIT_BUCKETS.map((b) => [b, usage?.waits?.[b] ?? 0])) as Record<WaitBucket, number>,
 });
 
-/** Meses de uso mostrados: o corrente e os cinco anteriores. */
+/** Meses de uso mostrados: o corrente e até cinco anteriores. */
 const USE_MONTHS = 6;
+
+/** Do mês corrente até o primeiro com uso: antes dele o número nem estava ligado. */
+function useOf(months: readonly string[], usageIn: (month: string) => ChatUsage | undefined): MonthUse[] {
+  const first = months.findLastIndex((m) => usageIn(m));
+  return months.slice(0, Math.max(first, 0) + 1).map((m) => monthUse(m, usageIn(m)));
+}
 
 // ---------------------------------------------------------------------------
 // Ajustes
@@ -156,7 +162,7 @@ export async function getSettingsHome(scope: PortalScope, limit: number): Promis
   return {
     limit,
     channels: known.filter((c) => c.connectedAt || c.tokenSealed).map(channelView),
-    use: Object.fromEntries(known.filter((c) => c.connectedAt).map((c) => [c.id, months.map((m) => monthUse(m, used.get(`${c.id}|${m}`)))])),
+    use: Object.fromEntries(known.filter((c) => c.connectedAt).map((c) => [c.id, useOf(months, (m) => used.get(`${c.id}|${m}`))])),
     quickReplies: settings?.quickReplies ?? [],
     settings: {
       sign: settings?.sign ?? signsByDefault(team.filter((p) => p.membership.role !== "consulta").length),

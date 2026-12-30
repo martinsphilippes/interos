@@ -11,8 +11,7 @@ import type { ChatDetail, MessageView } from "@/server/accountant-portal/chat";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { DateInput } from "@/components/ui/date-input";
-import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { FormError } from "@/components/ui/form-error";
+import { Dialog, DialogBody, DialogContent, DialogDescription, DialogError, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { FormField } from "@/components/ui/form-field";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
@@ -120,8 +119,8 @@ function PassList({ chat, onClose }: OrganizeProps) {
             </Button>
           </PassGroup>
         ) : null}
-        <FormError message={error} />
       </DialogBody>
+      <DialogError message={error} />
     </>
   );
 }
@@ -166,8 +165,8 @@ function ChatClients({ chat, onClose }: OrganizeProps) {
           <p className="rounded-lg border border-dashed border-border-strong px-3 py-3 text-sm text-muted">Nenhum cliente ligado ainda.</p>
         )}
         <ClientSelect clients={home.clients.filter((c) => !linked.has(c.id))} value="" onChange={(id) => change(id, true)} label="Ligar a um cliente" placeholder={chat.linked.length ? "Ligar a mais um cliente" : "Escolher o cliente"} disabled={pending} />
-        <FormError message={error} />
       </DialogBody>
+      <DialogError message={error} />
       <DialogFooter>
         <Button type="button" onClick={onClose}>
           Pronto
@@ -194,8 +193,8 @@ function NameForm({ chat, onClose }: OrganizeProps) {
       </DialogHeader>
       <DialogBody className="flex flex-col gap-3 py-3">
         <Input aria-label="Nome do contato" value={name} onChange={(e) => setName(e.target.value)} placeholder={chat.baseName} maxLength={CHAT_NAME_MAX} autoFocus />
-        <FormError message={error} />
       </DialogBody>
+      <DialogError message={error} />
       <DialogFooter>
         <Button type="button" variant="outline" onClick={onClose}>
           Cancelar
@@ -250,10 +249,8 @@ function TaskForm({ chat, message, onClose }: OrganizeProps & { message?: Messag
         <FormField label="Anotação" htmlFor="ct-note" className="sm:col-span-2">
           <Textarea id="ct-note" value={f.note} onChange={(e) => set({ note: e.target.value })} rows={3} maxLength={2000} />
         </FormField>
-        <div className="sm:col-span-2">
-          <FormError message={error} />
-        </div>
       </DialogBody>
+      <DialogError message={error} />
       <DialogFooter>
         <Button type="button" variant="outline" onClick={onClose}>
           Cancelar
@@ -306,10 +303,8 @@ function KeepForm({ chat, message, onClose }: OrganizeProps & { message: Message
         <FormField label="Mês" htmlFor="ck-month">
           <Select id="ck-month" value={f.competence} onChange={(e) => set({ competence: e.target.value })} options={[{ value: "", label: "Sem mês" }, ...competenceOptions(home.today, f.competence || undefined)]} />
         </FormField>
-        <div className="sm:col-span-2">
-          <FormError message={error} />
-        </div>
       </DialogBody>
+      <DialogError message={error} />
       <DialogFooter>
         <Button type="button" variant="outline" onClick={onClose}>
           Cancelar

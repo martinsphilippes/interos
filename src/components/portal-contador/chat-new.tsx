@@ -5,8 +5,7 @@ import * as React from "react";
 import { MessageSquarePlus } from "lucide-react";
 import { CHAT_NAME_MAX, phoneText, phoneToWrite } from "@/domain/partners/office-chat";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { FormError } from "@/components/ui/form-error";
+import { Dialog, DialogBody, DialogContent, DialogDescription, DialogError, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { FormField } from "@/components/ui/form-field";
 import { Input } from "@/components/ui/input";
 import { Select } from "@/components/ui/select";
@@ -78,8 +77,8 @@ function NewChatForm({ channels, clientId, onClose }: { channels: { id: string; 
             <Select id="nc-channel" value={f.channelId} onChange={(e) => set({ channelId: e.target.value })} options={channels.map((c) => ({ value: c.id, label: c.label }))} />
           </FormField>
         ) : null}
-        <FormError message={error} />
       </DialogBody>
+      <DialogError message={error} />
       <DialogFooter>
         <Button type="button" variant="outline" onClick={onClose}>
           Cancelar

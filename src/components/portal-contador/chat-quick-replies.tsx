@@ -7,9 +7,8 @@ import { MAX_QUICK_REPLIES, QUICK_REPLY_TEXT_MAX, QUICK_REPLY_TITLE_MAX, checkQu
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
-import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogBody, DialogContent, DialogDescription, DialogError, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { EmptyState } from "@/components/ui/empty-state";
-import { FormError } from "@/components/ui/form-error";
 import { FormField } from "@/components/ui/form-field";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -104,8 +103,8 @@ function ReplyForm({ officeId, reply, save, onClose }: { officeId: string; reply
         <FormField label="Mensagem" htmlFor="qr-text" required>
           <Textarea id="qr-text" value={f.text} onChange={(e) => setF((x) => ({ ...x, text: e.target.value }))} rows={6} maxLength={QUICK_REPLY_TEXT_MAX} />
         </FormField>
-        <FormError message={error} />
       </DialogBody>
+      <DialogError message={error} />
       <DialogFooter>
         <Button type="button" variant="outline" onClick={onClose}>
           Cancelar

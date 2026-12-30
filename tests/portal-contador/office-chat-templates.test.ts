@@ -63,7 +63,8 @@ describe("escrever um modelo", () => {
 
   it("confere o nome", () => {
     expect(checkTemplate({ title: "  Cobrar   documentos ", text: "Oi, tudo bem?" })).toMatchObject({ title: "Cobrar documentos" });
-    expect(checkTemplate({ title: "ab", text: "Oi, tudo bem?" })).toHaveProperty("error");
+    expect(checkTemplate({ title: "ab", text: "Oi, tudo bem?" })).toMatchObject({ about: "nome" });
+    expect(checkTemplate({ title: "Cobrar documentos", text: "" })).toMatchObject({ about: "texto" });
     expect(checkTemplate({ title: "a".repeat(41), text: "Oi, tudo bem?" })).toHaveProperty("error");
   });
 });

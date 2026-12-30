@@ -34,7 +34,11 @@ export function UseCard({ channels, use }: { channels: readonly ChannelView[]; u
         <div className="mt-2 flex flex-col gap-2">
           {numbers.length > 1 ? <Select aria-label="Número" value={channelId} onChange={(e) => setChannelId(e.target.value)} options={numbers.map((n) => ({ value: n.id, label: n.label }))} /> : null}
           {/* O custo de cada mês já aparece na lista, para comparar sem abrir um por um. */}
-          <Select aria-label="Mês" value={now.month} onChange={(e) => setMonth(e.target.value)} options={months.map((m) => ({ value: m.month, label: `${title(monthLabel(m.month))} · ${formatCurrency(m.reais)}` }))} />
+          {months.length > 1 ? (
+            <Select aria-label="Mês" value={now.month} onChange={(e) => setMonth(e.target.value)} options={months.map((m) => ({ value: m.month, label: `${title(monthLabel(m.month))} · ${formatCurrency(m.reais)}` }))} />
+          ) : (
+            <p className="text-sm text-muted">{title(monthLabel(now.month))}</p>
+          )}
         </div>
       </CardHeader>
       <CardContent className="flex flex-col gap-5 pt-1">

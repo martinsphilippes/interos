@@ -37,7 +37,8 @@ import { GET as SHEET } from "@/app/api/portal-contador/conversas/envios/[envio]
 import { POST as FIND, PUT as CONNECT } from "@/app/api/portal-contador/conversas/numeros/route";
 import { create, getById, list, update } from "@/server/db";
 import { COLLECTIONS, type ActionResult } from "@/domain/types";
-import { CHAT_MESSAGES_PAGE, usageId, type Chat, type ChatChannel, type ChatMessage, type ChatUsage } from "@/domain/partners/office-chat";
+import { addMonths } from "@/domain/partners/bank-calendar";
+import { CHAT_MESSAGES_PAGE, type Chat, type ChatChannel, type ChatMessage, type ChatUsage } from "@/domain/partners/office-chat";
 import type { ChatBatchItem } from "@/domain/partners/office-chat-batch";
 import type { DriveFile } from "@/domain/partners/office-drive";
 import type { OfficeTask } from "@/domain/partners/office-tasks";
@@ -687,11 +688,16 @@ describe("números, modelos e ajustes", () => {
   it("o uso de cada mês, com o que a Meta cobra e em quanto tempo se respondeu", async () => {
     const w = await office("ana");
     const month = new Date(Date.now() - 3 * 3_600_000).toISOString().slice(0, 7);
-    await create<ChatUsage>(COLLECTIONS.partnerChatUsage, { officeId: w.id, channelId: w.channel.id, month, received: 12, sent: 30, billed: { gratis: 20, utilidade: 10 }, waits: { "15min": 4 } } as never, usageId(w.channel.id, new Date()));
-    const use = (await getSettingsHome(scope(w, "ana"), 1)).use[w.channel.id];
-    expect(use).toHaveLength(6);
-    expect(use[0]).toMatchObject({ month, received: 12, sent: 30, reais: expect.closeTo(0.35), waits: { "15min": 4, "1h": 0 } });
-    expect(use[1]).toMatchObject({ received: 0, reais: 0, billed: {} });
+    const use = async () => (await getSettingsHome(scope(w, "ana"), 1)).use[w.channel.id];
+    const count = (at: string, data: object) => create<ChatUsage>(COLLECTIONS.partnerChatUsage, { officeId: w.id, channelId: w.channel.id, month: at, ...data } as never, `${w.channel.id}__${at}`);
+    // Recém-ligado: só o mês corrente, ainda sem nada.
+    expect(await use()).toMatchObject([{ month, received: 0, sent: 0, reais: 0, billed: {} }]);
+    await count(month, { received: 12, sent: 30, billed: { gratis: 20, utilidade: 10 }, waits: { "15min": 4 } });
+    expect(await use()).toMatchObject([{ month, received: 12, sent: 30, reais: expect.closeTo(0.35), waits: { "15min": 4, "1h": 0 } }]);
+    // Vai até o primeiro mês com uso, sem pular o que ficou parado no meio, e no máximo seis.
+    await count(addMonths(month, -2), { received: 5, sent: 1 });
+    await count(addMonths(month, -6), { received: 9, sent: 9 });
+    expect((await use()).map((m) => [m.month, m.received])).toEqual([[month, 12], [addMonths(month, -1), 0], [addMonths(month, -2), 5]]);
   });
 
   it("a assinatura aparece como vale: sem escolha, ligada quando mais de uma pessoa atende", async () => {

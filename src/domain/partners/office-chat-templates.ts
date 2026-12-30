@@ -132,11 +132,12 @@ export function parseTemplateText(text: string): { body: string; fields: Templat
   return { body, fields };
 }
 
-export function checkTemplate(input: { title: string; text: string }): { title: string; body: string; fields: TemplateField[] } | { error: string } {
+/** `about`: o campo da tela a corrigir. */
+export function checkTemplate(input: { title: string; text: string }): { title: string; body: string; fields: TemplateField[] } | { error: string; about: "nome" | "texto" } {
   const title = input.title.replace(/\s+/g, " ").trim();
-  if (title.length < 3 || title.length > TEMPLATE_TITLE_MAX) return { error: `O nome precisa ter de 3 a ${TEMPLATE_TITLE_MAX} letras.` };
+  if (title.length < 3 || title.length > TEMPLATE_TITLE_MAX) return { error: `O nome precisa ter de 3 a ${TEMPLATE_TITLE_MAX} letras.`, about: "nome" };
   const parsed = parseTemplateText(input.text);
-  return "error" in parsed ? parsed : { title, ...parsed };
+  return "error" in parsed ? { ...parsed, about: "texto" } : { title, ...parsed };
 }
 
 /** Amostra de cada campo, que a Meta exige na análise: a dos livres (`own`, na posição do campo) é de quem escreve. */

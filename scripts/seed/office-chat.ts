@@ -39,7 +39,7 @@ export async function seedOfficeChat({ store }: SeedContext, officeId: string, o
     void organizationId;
     store.add(collection, id, data);
   };
-  const channel: ChatChannel = { ...base, id: channelId(officeId, "100200300400500"), numberId: "100200300400500", wabaId: "500400300200100", phone: "558835210000", name: officeName, label: "Principal", status: "ativo", statusAt: daysAgo(20), onApp: true, tokenSealed: seal("demonstracao"), contactSync: "pronta", historySync: "pronta", historyProgress: 100, health: { at: ago(35), sends: "sim", problems: [], dailyLimit: 2000, quality: "boa" }, checkedAt: ago(35), pulse: "demonstracao", connectedAt: daysAgo(20), connectedByName: ANA.byName };
+  const channel: ChatChannel = { ...base, id: channelId(officeId, "100200300400500"), numberId: "100200300400500", wabaId: "500400300200100", phone: "558835210000", name: officeName, label: "Principal", status: "ativo", statusAt: daysAgo(38), onApp: true, tokenSealed: seal("demonstracao"), contactSync: "pronta", historySync: "pronta", historyProgress: 100, health: { at: ago(35), sends: "sim", problems: [], dailyLimit: 2000, quality: "boa" }, checkedAt: ago(35), pulse: "demonstracao", connectedAt: daysAgo(38), connectedByName: ANA.byName };
   add(COLLECTIONS.partnerChatChannels, channel);
   const here = { ...base, channelId: channel.id };
 
