@@ -4,6 +4,7 @@ import * as React from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { ChevronDown, UserRound } from "lucide-react";
 import { DEPARTMENT_LABELS, type DepartmentKey } from "@/domain/constants";
+import { SearchableSelect } from "@/components/ui/searchable-select";
 import { cn } from "@/lib/utils";
 
 export interface UserSelectProps {
@@ -37,7 +38,7 @@ export function UserSelect({ people, value, param = "usuario", className }: User
     <label className={cn("relative inline-flex min-w-[220px] items-center", className)}>
       <span className="sr-only">Colaborador</span>
       <UserRound className="pointer-events-none absolute left-3 size-4 text-muted" aria-hidden />
-      <select
+      <SearchableSelect
         value={value}
         onChange={(e) => onChange(e.target.value)}
         aria-busy={pending || undefined}
@@ -52,7 +53,7 @@ export function UserSelect({ people, value, param = "usuario", className }: User
             ))}
           </optgroup>
         ))}
-      </select>
+      </SearchableSelect>
       <ChevronDown className="pointer-events-none absolute right-2.5 size-4 text-muted" aria-hidden />
     </label>
   );

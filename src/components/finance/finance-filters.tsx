@@ -4,7 +4,6 @@ import * as React from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { ChevronDown, FilterX, SlidersHorizontal } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
-import { ClientSelect } from "@/components/portal-contador/client-select";
 import { Button } from "@/components/ui/button";
 import { SearchInput } from "@/components/ui/search-input";
 import { Select } from "@/components/ui/select";
@@ -17,8 +16,6 @@ export interface FilterField {
   options: { value: string; label: string }[];
   /** Rótulo da opção vazia (ex.: "Todos os status"). */
   allLabel: string;
-  /** Lista de clientes, que cresce com o uso: vira combobox (digitar parte do nome) no lugar da lista comum. */
-  clientSearch?: boolean;
 }
 
 export interface FinanceFiltersProps {
@@ -93,20 +90,7 @@ export function FinanceFilters({ fields, searchParam, searchPlaceholder = "Busca
       ) : null}
       {/* No celular, painel recolhível; a partir do iPad o invólucro some (contents) e os campos entram na linha. */}
       <div id={panelId} className={cn("flex-col gap-2 md:contents", open ? "flex" : "hidden")}>
-        {fields.map((f) => f.clientSearch ? (
-          <ClientSelect
-            key={f.param}
-            label={f.label}
-            placeholder={f.allLabel}
-            searchPlaceholder="Digite parte do nome"
-            extra={[{ id: "", name: f.allLabel }]}
-            // Nome de MEI começa pela raiz do CNPJ ("50.251.389 CAMILA…"): só com os números também acha.
-            clients={f.options.map((o) => ({ id: o.value, name: o.label, document: o.label.replace(/\D/g, "") }))}
-            value={searchParams.get(f.param) ?? ""}
-            onChange={(id) => apply({ [f.param]: id })}
-            className="md:max-w-[220px]"
-          />
-        ) : (
+        {fields.map((f) => (
           <Select
             key={f.param}
             aria-label={f.label}

@@ -8,6 +8,7 @@ import { DEFAULT_OPERATION_HEALTH, GOALS_ENTRY_KEY, NORMALIZATION_KINDS, NORMALI
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { toast } from "@/components/ui/toast";
+import { SearchableSelect } from "@/components/ui/searchable-select";
 
 export interface KpiOption {
   key: string;
@@ -86,21 +87,21 @@ export function OperationHealthSettingsForm({ value, kpis, onSaved }: { value: O
           <ul className="mt-3 flex flex-col gap-2">
             {c.kpis.map((entry, k) => (
               <li key={k} className="grid gap-2 rounded-md bg-surface-muted/60 p-2 md:grid-cols-[minmax(0,1.4fr)_70px_minmax(0,1.3fr)_minmax(0,1fr)_auto]">
-                <select aria-label="Indicador" className={fieldClass} value={entry.kpiKey} onChange={(e) => setEntry(i, k, { kpiKey: e.target.value, normalizacao: e.target.value === GOALS_ENTRY_KEY ? { tipo: "metas_periodo" } : entry.normalizacao })}>
+                <div className="relative min-w-0"><SearchableSelect aria-label="Indicador" className={fieldClass} value={entry.kpiKey} onChange={(e) => setEntry(i, k, { kpiKey: e.target.value, normalizacao: e.target.value === GOALS_ENTRY_KEY ? { tipo: "metas_periodo" } : entry.normalizacao })}>
                   {options.map((o) => (
                     <option key={o.key} value={o.key}>
                       {o.name}
                     </option>
                   ))}
-                </select>
+                </SearchableSelect></div>
                 <Input aria-label="Peso do indicador" inputMode="decimal" value={String(entry.peso)} onChange={(e) => setEntry(i, k, { peso: numberOr(e.target.value, 1) })} />
-                <select aria-label="Normalização" className={fieldClass} value={entry.normalizacao.tipo} onChange={(e) => setEntry(i, k, { normalizacao: { tipo: e.target.value as NormalizationKind } })}>
+                <div className="relative min-w-0"><SearchableSelect aria-label="Normalização" className={fieldClass} value={entry.normalizacao.tipo} onChange={(e) => setEntry(i, k, { normalizacao: { tipo: e.target.value as NormalizationKind } })}>
                   {NORMALIZATION_KINDS.map((n) => (
                     <option key={n} value={n}>
                       {NORMALIZATION_LABELS[n]}
                     </option>
                   ))}
-                </select>
+                </SearchableSelect></div>
                 <div className="flex gap-2">
                   {entry.normalizacao.tipo === "escala" ? (
                     <>
@@ -108,14 +109,14 @@ export function OperationHealthSettingsForm({ value, kpis, onSaved }: { value: O
                       <Input aria-label="Valor que vale 100" placeholder="100 →" inputMode="decimal" value={entry.normalizacao.max ?? ""} onChange={(e) => setEntry(i, k, { normalizacao: { ...entry.normalizacao, max: numberOr(e.target.value) } })} />
                     </>
                   ) : entry.normalizacao.tipo === "proporcao_inversa" ? (
-                    <select aria-label="Indicador de base" className={fieldClass} value={entry.normalizacao.baseKpi ?? ""} onChange={(e) => setEntry(i, k, { normalizacao: { ...entry.normalizacao, baseKpi: e.target.value } })}>
+                    <div className="relative min-w-0"><SearchableSelect aria-label="Indicador de base" className={fieldClass} value={entry.normalizacao.baseKpi ?? ""} onChange={(e) => setEntry(i, k, { normalizacao: { ...entry.normalizacao, baseKpi: e.target.value } })}>
                       <option value="">Base…</option>
                       {kpis.map((o) => (
                         <option key={o.key} value={o.key}>
                           {o.name}
                         </option>
                       ))}
-                    </select>
+                    </SearchableSelect></div>
                   ) : null}
                 </div>
                 <Button variant="ghost" size="icon" className="size-11 md:size-9" aria-label="Remover indicador" onClick={() => setComponent(i, { kpis: c.kpis.filter((_, j) => j !== k) })}>

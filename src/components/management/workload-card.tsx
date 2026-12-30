@@ -5,6 +5,7 @@ import Link from "next/link";
 import { ArrowRightLeft } from "lucide-react";
 import type { MemberRow, ReassignTask } from "@/server/management/queries";
 import { OVERLOAD_RATIO } from "@/server/management/schemas";
+import { SearchableSelect } from "@/components/ui/searchable-select";
 import { cn } from "@/lib/utils";
 import { Avatar } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
@@ -68,7 +69,7 @@ export function WorkloadCard({ members, teamAverageOpen, tasksByUser, targets, c
           <label className="sr-only" htmlFor="workload-from">
             Redistribuir tarefas de
           </label>
-          <select
+          <div className="relative flex min-w-0 flex-1"><SearchableSelect
             id="workload-from"
             value={fromId}
             onChange={(e) => setFromId(e.target.value)}
@@ -79,7 +80,7 @@ export function WorkloadCard({ members, teamAverageOpen, tasksByUser, targets, c
                 {m.name} · {(tasksByUser[m.id] ?? []).length} aberta(s)
               </option>
             ))}
-          </select>
+          </SearchableSelect></div>
           <Button className="h-11 md:h-9" onClick={() => setOpen(true)} disabled={!from || (tasksByUser[from.id] ?? []).length === 0}>
             <ArrowRightLeft /> Redistribuir tarefas
           </Button>

@@ -79,7 +79,7 @@ export default async function BillingsPage({ searchParams }: { searchParams: Sea
             { param: "tipo", label: "Tipo", allLabel: "Todos os tipos", options: BILLING_TYPES.map((t) => ({ value: t, label: BILLING_TYPE_LABELS[t] })) },
             ...(caps.billings.boletoView ? [{ param: "boleto", label: "Boleto", allLabel: "Boleto: todos", options: [...BOLETO_FILTERS, ...(bankChecks ? BOLETO_EMISSION_FILTERS : [])].map((b) => ({ value: b, label: BOLETO_FILTER_LABELS[b] })) }] : []),
             { param: "competencia", label: "Competência", allLabel: "Todas as competências", options: facets.competences },
-            { param: "cliente", label: "Cliente", allLabel: "Todos os clientes", options: facets.clients, clientSearch: true },
+            { param: "cliente", label: "Cliente", allLabel: "Todos os clientes", options: facets.clients },
           ]}
         />
 

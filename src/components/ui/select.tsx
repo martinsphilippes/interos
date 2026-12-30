@@ -1,5 +1,6 @@
 import * as React from "react";
 import { ChevronDown } from "lucide-react";
+import { SearchableSelect } from "./searchable-select";
 import { cn } from "@/lib/utils";
 import { FormField } from "./form-field";
 
@@ -16,11 +17,11 @@ export interface SelectProps extends Omit<React.SelectHTMLAttributes<HTMLSelectE
   size?: "sm" | "md";
 }
 
-/** Select nativo estilizado. Use `options` ou passe <option> como filhos. */
+/** Seletor estilizado; com muitas opções, abre com busca (ver SearchableSelect). Use `options` ou passe <option> como filhos. */
 export const Select = React.forwardRef<HTMLSelectElement, SelectProps>(
   ({ className, options, placeholder, invalid, size = "md", children, ...props }, ref) => (
     <div className={cn("relative w-full", className)}>
-      <select
+      <SearchableSelect
         ref={ref}
         aria-invalid={invalid || undefined}
         className={cn(
@@ -42,7 +43,7 @@ export const Select = React.forwardRef<HTMLSelectElement, SelectProps>(
           </option>
         ))}
         {children}
-      </select>
+      </SearchableSelect>
       <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 size-4 -translate-y-1/2 text-muted" aria-hidden />
     </div>
   ),

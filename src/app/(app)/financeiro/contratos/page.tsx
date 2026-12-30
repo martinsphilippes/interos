@@ -115,7 +115,7 @@ export default async function ContractsPage({ searchParams }: { searchParams: Se
           searchPlaceholder="Buscar por número ou cliente"
           fields={[
             { param: "status", label: "Status", allLabel: "Todos os status", options: STATUS_OPTIONS },
-            { param: "cliente", label: "Cliente", allLabel: "Todos os clientes", options: ws.facets.clients, clientSearch: true },
+            { param: "cliente", label: "Cliente", allLabel: "Todos os clientes", options: ws.facets.clients },
             { param: "responsavel", label: "Responsável", allLabel: "Todos os responsáveis", options: ws.facets.owners },
             { param: "periodo", label: "Período", allLabel: "Qualquer período", options: PERIOD_OPTIONS.map((p) => ({ value: p.value, label: p.label })) },
           ]}
