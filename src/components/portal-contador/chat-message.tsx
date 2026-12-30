@@ -77,7 +77,7 @@ function FilePart({ m, file, progress }: { m: Pick<MessageView, "id" | "kind">; 
       </div>
     );
   }
-  if (file.state === "chegando") {
+  if (file.state === "chegando" && !file.error) {
     return (
       <p className={NOTE}>
         <Loader2 className="mt-px size-4 shrink-0 animate-spin" aria-hidden />
@@ -89,7 +89,10 @@ function FilePart({ m, file, progress }: { m: Pick<MessageView, "id" | "kind">; 
     return (
       <p className={NOTE}>
         <AlertTriangle className="mt-px size-4 shrink-0 text-warning-fg" aria-hidden />
-        <span className="min-w-0 [overflow-wrap:anywhere]">{file.state === "fora" ? `${name}: não está mais disponível aqui.` : `${name}: ${file.error ?? "o arquivo não chegou. Peça para mandar de novo."}`}</span>
+        <span className="min-w-0 [overflow-wrap:anywhere]">
+          {name}: {file.state === "fora" ? "não está mais disponível aqui." : (file.error ?? "o arquivo não chegou. Peça para mandar de novo.")}
+          {file.state === "chegando" && " O arquivo chega sozinho quando couber."}
+        </span>
       </p>
     );
   }

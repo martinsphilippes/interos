@@ -414,9 +414,12 @@ describe("arquivos recebidos", () => {
     metaSays("m1", refusal(100, "Unsupported get request"));
     await photo(w, "cc1");
     const chat = await only(w);
+    // Enquanto é a Meta que não entrega, não há o que o escritório fazer: a tela só diz que está chegando.
+    expect((await messagesOf(chat))[0].file).toMatchObject({ state: "chegando", tries: 1 });
+    expect((await messagesOf(chat))[0].file!.error).toBeUndefined();
     await sweepFiles(minutes(7 * 1440, new Date()), Date.now() + 60_000);
     const [m] = await messagesOf(chat);
-    expect(m.file).toMatchObject({ state: "falhou", error: expect.any(String) });
+    expect(m.file).toMatchObject({ state: "falhou", error: expect.stringContaining("só guarda arquivos por sete dias") });
     expect(m.file!.mediaId).toBeUndefined();
   });
 

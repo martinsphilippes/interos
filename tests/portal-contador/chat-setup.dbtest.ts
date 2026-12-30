@@ -9,11 +9,12 @@ import { COLLECTIONS } from "@/domain/types";
 import { DEFAULT_HOURS, MAX_QUICK_REPLIES, closedTextOf, type ChatChannel, type ChatSettings, type ChatUsage } from "@/domain/partners/office-chat";
 import type { ChatTemplate } from "@/domain/partners/office-chat-templates";
 import { chatUsage, checkChannel, findNumbers, labelChannel, turnOff, turnOn } from "@/server/partners/chat/channels";
+import { sendMessage } from "@/server/partners/chat/send";
 import { removeQuickReply, saveQuickReply, saveSettings } from "@/server/partners/chat/settings";
 import { createStandards, createTemplate, syncTemplates } from "@/server/partners/chat/templates";
 import { unseal } from "@/server/integrations/vault";
-import { removeWorlds, restoreOutside, world, type World } from "./client-app-world";
-import { auditsOf, background, chatWorld, fakeMeta, linkNumber, meta, metaSays, noticesOf, refusal, type ChatWorld } from "./chat-world";
+import { TEAM, removeWorlds, restoreOutside, world, type World } from "./client-app-world";
+import { auditsOf, background, chatWorld, fakeMeta, linkNumber, makeChat, meta, metaSays, noticesOf, refusal, type ChatWorld } from "./chat-world";
 
 beforeEach(fakeMeta);
 afterEach(restoreOutside);
@@ -284,6 +285,21 @@ describe("como está", () => {
     metaSays(w.numberId, "sem resposta");
     await checkChannel(w.channel.id);
     expect((await channelOf(w.channel.id)).status).toBe("ativo");
+  });
+
+  it("a chave que não abre mais é acesso vencido: nada vai à Meta, e o motivo é o mesmo em todo lugar", async () => {
+    const w = await chatWorld();
+    const chat = await makeChat(w);
+    // O segredo que cifra as chaves mudou depois de o número ser ligado.
+    vi.stubEnv("INTEGRATIONS_SECRET_KEY", "outro-segredo-que-ninguem-usou-antes");
+    const LOST = "O acesso ao número venceu. O responsável precisa ligar o número de novo, em Ajustes.";
+    const sent = await sendMessage(w.id, { chatId: chat.id, requestId: "semchave", text: "Oi" }, { actor: w.bruno, responsible: false, access: TEAM });
+    expect(sent).toMatchObject({ state: "falhou", errorCode: 190, error: LOST });
+    expect(await syncTemplates(w.channel)).toMatchObject({ ok: false, error: LOST });
+    expect(await createStandards(w.id, w.channel.id, w.ana)).toMatchObject({ created: 0, problem: expect.stringContaining(LOST) });
+    await checkChannel(w.channel.id);
+    expect(await channelOf(w.channel.id)).toMatchObject({ status: "caiu", statusReason: LOST });
+    expect(meta.calls).toEqual([]);
   });
 });
 

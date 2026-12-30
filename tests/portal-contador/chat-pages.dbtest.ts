@@ -31,7 +31,7 @@ import SettingsScreen from "@/app/(contador)/portal-contador/conversas/ajustes/p
 import TemplatesScreen from "@/app/(contador)/portal-contador/conversas/modelos/page";
 import Overview from "@/app/(contador)/portal-contador/page";
 import { COLLECTIONS } from "@/domain/types";
-import { usageId, type ChatChannel, type ChatUsage } from "@/domain/partners/office-chat";
+import { usageId, type ChatChannel, type ChatMessage, type ChatUsage } from "@/domain/partners/office-chat";
 import type { ChatBatch } from "@/domain/partners/office-chat-batch";
 import type { PartnerOffice } from "@/domain/partners/types";
 import { create, update } from "@/server/db";
@@ -117,6 +117,19 @@ describe("conversas", () => {
     expect(text).toContain("O acesso ao número venceu.");
     expect(text).toContain("não está ligado");
     expect(text).not.toContain("Escolher um modelo");
+  });
+
+  it("arquivo que espera espaço diz o que fazer; o que ainda está vindo só gira", async () => {
+    const w = await chatWorld();
+    const { id } = await makeChat(w, { phone: JOANA });
+    const at = new Date().toISOString();
+    const arrived = (name: string, error?: string) => create<ChatMessage>(COLLECTIONS.partnerChatMessages, { officeId: w.id, channelId: w.channel.id, chatId: id, at, from: "cliente", kind: "documento", text: "", file: { state: "chegando", name, mediaId: "m1", ...(error ? { error } : {}) } } as never);
+    await arrived("folha.pdf");
+    await arrived("nota.pdf", "O espaço do escritório acabou. Esvazie a lixeira ou peça mais espaço à Intercert.");
+    signIn(w, "bruno");
+    const { text } = await show(ChatScreen, { conversa: id });
+    expect(text).toContain("folha.pdf…");
+    expect(text).toMatch(/nota\.pdf\s*: O espaço do escritório acabou\. Esvazie a lixeira ou peça mais espaço à Intercert\.\s+O arquivo chega sozinho quando couber\./);
   });
 
   it("nada que é segredo vai para o navegador", async () => {

@@ -308,7 +308,7 @@ export interface ChatFileView {
   mime?: string;
   size?: number;
   voice?: true;
-  /** Por que não veio. */
+  /** Por que não veio, ou o que falta para vir. */
   error?: string;
   /** Está no DriveInter, guardado daqui ou mandado de lá. */
   inDrive?: true;

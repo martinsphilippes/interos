@@ -86,8 +86,8 @@ function errorOf(reply: MetaReply<unknown>, action: string, account?: WhatsappAc
 }
 
 /** Sem a chave da conta não há o que pedir à Meta: para o escritório, é o mesmo que o acesso ter vencido. */
-const noKey = ({ explain }: WhatsappAccount): { ok: false; error: string; code?: number } =>
-  explain ? { ok: false, error: explain({ ok: false, error: { code: 190 } }), code: 190 } : { ok: false, error: "WhatsApp não configurado" };
+const noKey = ({ explain }: WhatsappAccount, central = "WhatsApp não configurado"): { ok: false; error: string; code?: number } =>
+  explain ? { ok: false, error: explain({ ok: false, error: { code: 190 } }), code: 190 } : { ok: false, error: central };
 
 // ---------------------------------------------------------------------------
 // Envio
@@ -209,7 +209,7 @@ export async function downloadWhatsappMedia(mediaId: string, maxBytes: number, t
     return { ok: true, bytes, mimeType: info.data.mime_type };
   } catch (error) {
     console.error("[whatsapp] falha ao baixar arquivo", error instanceof Error ? error.name : "");
-    return { ok: false, error: NETWORK_ERROR };
+    return { ok: false, error: errorOf({ ok: false }, "arquivo recebido", account) };
   }
 }
 
@@ -234,7 +234,7 @@ const NO_ACCOUNT = "Falta WHATSAPP_BUSINESS_ACCOUNT_ID (ou o token) na Vercel";
 /** Lista os modelos da conta do WhatsApp Business (WHATSAPP_BUSINESS_ACCOUNT_ID). */
 export async function listWhatsappTemplates(account: WhatsappAccount = whatsappEnv()): Promise<{ ok: true; templates: MetaTemplate[] } | { ok: false; error: string }> {
   const { token, businessAccountId } = account;
-  if (!token || !businessAccountId) return { ok: false, error: NO_ACCOUNT };
+  if (!token || !businessAccountId) return noKey(account, NO_ACCOUNT);
   const root = `${GRAPH}/${encodeURIComponent(businessAccountId)}/message_templates`;
   const out: MetaTemplate[] = [];
   let url: string | undefined = `${root}?fields=id,name,language,status,category,rejected_reason,quality_score,components&limit=100`;
@@ -265,7 +265,7 @@ export interface NewWhatsappTemplate {
 /** Envia um modelo novo para análise da Meta. */
 export async function createWhatsappTemplate(input: NewWhatsappTemplate, account: WhatsappAccount = whatsappEnv()): Promise<{ ok: true; id: string; status: string; category?: string } | { ok: false; error: string }> {
   const { token, businessAccountId } = account;
-  if (!token || !businessAccountId) return { ok: false, error: NO_ACCOUNT };
+  if (!token || !businessAccountId) return noKey(account, NO_ACCOUNT);
   const components: unknown[] = [];
   if (input.documentSample) components.push({ type: "HEADER", format: "DOCUMENT", example: { header_handle: [input.documentSample] } });
   components.push({ type: "BODY", text: input.body, ...(input.examples.length ? { example: { body_text: [input.examples] } } : {}) });
@@ -292,7 +292,7 @@ async function appIdOfToken(token: string): Promise<{ ok: true; appId: string } 
  */
 export async function uploadTemplateSample(bytes: Uint8Array<ArrayBuffer>, filename: string, account: WhatsappAccount = whatsappEnv()): Promise<{ ok: true; handle: string } | { ok: false; error: string }> {
   const { token } = account;
-  if (!token) return { ok: false, error: NO_ACCOUNT };
+  if (!token) return noKey(account, NO_ACCOUNT);
   const app = account.appId ? { ok: true as const, appId: account.appId } : await appIdOfToken(token);
   if (!app.ok) return app;
   const query = new URLSearchParams({ file_name: filename, file_length: String(bytes.byteLength), file_type: "application/pdf" });
@@ -307,7 +307,7 @@ export async function uploadTemplateSample(bytes: Uint8Array<ArrayBuffer>, filen
     return { ok: false, error: errorOf({ ok: false, error: json?.error, status: res.status }, "amostra recusada", account) };
   } catch (error) {
     console.error("[whatsapp] falha ao subir a amostra", error instanceof Error ? error.name : "");
-    return { ok: false, error: NETWORK_ERROR };
+    return { ok: false, error: errorOf({ ok: false }, "amostra", account) };
   }
 }
 

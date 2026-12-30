@@ -144,6 +144,7 @@ export interface ChatFile {
   mediaId?: string;
   tries?: number;
   nextAt?: string;
+  /** Por que não veio, ou o que falta para vir (espaço no DriveInter). */
   error?: string;
 }
 

@@ -18,6 +18,8 @@ import { WHATSAPP_ACTOR, stableId, touch, withMessage, writeMessage } from "./st
 
 /** Quem está buscando tem este tempo; depois, outro pode tentar (a função pode ter morrido no meio). */
 const LEASE_MS = 5 * 60_000;
+/** O que a pessoa lê quando o arquivo se perde. */
+const TOO_LATE = "o WhatsApp só guarda arquivos por sete dias, e este não veio a tempo. Peça de novo ou veja no celular.";
 const META_KIND: Partial<Record<ChatMessageKind, WhatsappMediaKind>> = { imagem: "image", audio: "audio", video: "video", documento: "document", figurinha: "sticker" };
 /** Horário de São Paulo, que é o que o nome "imagem-2026-12-29-1530" quer dizer para quem lê. */
 const localTime = (at: string) => new Date(Date.parse(at) - 3 * 3_600_000).toISOString();
@@ -56,7 +58,8 @@ export async function fetchFile(messageId: string, now: Date = new Date()): Prom
   if (!claimed) return "ignorado";
   const { message, file, from } = claimed;
   const { name, voice, mediaId, tries } = file;
-  let error = "Não foi possível guardar o arquivo.";
+  // O que o escritório pode resolver aparece na conversa enquanto o arquivo espera; o resto vai para os registros.
+  let error: string | undefined;
   let permanent = false;
   try {
     const channel = await getById<ChatChannel>(COLLECTIONS.partnerChatChannels, message.channelId);
@@ -69,15 +72,15 @@ export async function fetchFile(messageId: string, now: Date = new Date()): Prom
       await discardChatFiles(message.officeId, [stored.id]);
       return "ignorado";
     }
-    error = got.error;
     permanent = Boolean(got.permanent);
+    if (permanent) error = got.error;
   } catch (e) {
     if (e instanceof BusinessError) error = e.message;
     else console.error("[connectinter] arquivo recebido não foi guardado agora", e);
   }
   const nextAt = new Date(now.getTime() + mediaRetryDelayMs(tries));
   const failed = permanent || nextAt.getTime() > Date.parse(message.createdAt) + WHATSAPP_MEDIA_RETENTION_MS;
-  await settle(messageId, failed ? { name, mime: file.mime, voice, state: "falhou", error } : { ...file, nextAt: nextAt.toISOString(), error }, now);
+  await settle(messageId, failed ? { name, mime: file.mime, voice, state: "falhou", error: permanent ? error : TOO_LATE } : { ...file, nextAt: nextAt.toISOString(), error }, now);
   return failed ? "falhou" : "adiado";
 }
 
