@@ -119,6 +119,13 @@ quem o usa.
 **Aprendido:** a Meta não informa pela API se há acesso avançado nem quem paga a conta. O «Testar conexão» pode ficar
 todo verde e o envio falhar. Só a mensagem entregue confirma.
 
+## Quanto custa
+
+Desde 01/10/2026 a Meta cobra também as respostas dentro das 24 horas, depois das 1.000 primeiras do mês de cada número
+([regra](https://developers.facebook.com/documentation/business-messaging/whatsapp/pricing/non-template-messages)). Sem
+impostos, são perto de R$ 0,035 por resposta, aviso ou cobrança e de R$ 0,32 por divulgação
+([valores, por terceiros](https://www.socialhub.pro/blog/preco-whatsapp-api-2026-brasil/), 29/12/2026).
+
 ## Enviar os boletos em lote
 
 Em **Cobranças › Enviar boletos**, com duas vias. As duas usam a mesma lista e nenhum cliente recebe duas vezes.
@@ -130,8 +137,9 @@ Em **Cobranças › Enviar boletos**, com duas vias. As duas usam a mesma lista 
 | Precisa de | Número ligado (acima) e mensagem aprovada pela Meta | WhatsApp aberto no aparelho |
 | Limite | Conta nova: 250 clientes por dia; depois da verificação da empresa, 2.000 | O bom senso: muita mensagem igual em pouco tempo pode bloquear o número |
 
-**São dois números diferentes.** O número ligado direto na API sai do aplicativo, então o que a pessoa usa no aparelho
-não pode ser o mesmo.
+**São dois números diferentes.** O número ligado direto na API, como o da Central, sai do aplicativo, então o que a pessoa usa
+no aparelho não pode ser o mesmo. Manter os dois juntos só é possível pelo Cadastro Incorporado, que é a via do
+[ConnectInter](integracao-connectinter.md), para os escritórios.
 
 1. Na tela, clique em **Criar a mensagem na Meta**. Vão duas versões para análise: com o botão que copia o código e, de
    reserva, com o código no texto. Costuma levar de minutos a 24 horas.

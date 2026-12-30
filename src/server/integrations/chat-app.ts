@@ -7,7 +7,7 @@ import "server-only";
 export interface ChatApp {
   appId: string;
   appSecret: string;
-  /** Configuração do Login do Facebook para Empresas: o que a janela pede ao escritório. */
+  /** Configuração do Login do Facebook para Empresas: o que a página da Meta pede ao escritório. */
   configId: string;
   /** Senha combinada com a Meta para conferir o endereço dos avisos. */
   verifyToken: string;

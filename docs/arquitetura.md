@@ -1367,6 +1367,27 @@ que segue abaixo); cada submódulo entra num PR próprio, na ordem de D13.
   exportação conta as notas fora da trava, o .zip é montado enquanto desce (`xml-content.ts`), e só depois de entregue inteiro
   o mês conta como exportado. Cadastrar cliente em qualquer tela liga as notas dele (`client-sync.ts`). Varredura diária
   `notas_escritorios`.
+- **ConnectInter** (`/portal-contador/conversas`, `/envios`, `/envios/novo`, `/envios/[id]`, `/modelos` e `/ajustes`, tela
+  `contador.conversas`, submódulo `conversas`, desligado por padrão, sobre DriveInter; `05-modulos-de-trabalho.md`, 8.9; na
+  Meta, `integracao-connectinter.md`): o WhatsApp de cada escritório, por um aplicativo da Meta separado do da Central. Sem as
+  quatro `CONNECTINTER_META_*` (`chat-app.ts`), a sessão do parceiro nem recebe o submódulo. Números em
+  `partner_chat_channels` (id `<escritório>__<número>`, com a chave da conta e o PIN cifrados pelo cofre), contatos e conversas
+  em `partner_chats`, mensagens em `partner_chat_messages`, envios em `partner_chat_batches` e `partner_chat_batch_items`,
+  modelos em `partner_chat_templates`, ajustes em `partner_chat_settings`, o mês de cada número em `partner_chat_usage` (id
+  `<número>__<AAAA-MM>`) e avisos por tratar em `partner_chat_inbox`. Regras puras em `src/domain/partners/office-chat*.ts`.
+  Serviço em `src/server/partners/chat/`: o aviso da Meta é gravado antes do 200 (`inbox.ts`), tratado em seguida
+  (`events.ts`) e, se falhar, refeito pela rotina; repetido ou fora de ordem dá no mesmo. A mensagem é gravada antes de ir, com
+  id tirado do clique (`send.ts`), e a situação dela só muda em `applyState` (`states.ts`), que acerta junto a conversa, o
+  lote, o arquivo e o mês. **Ordem das travas**: a conversa; depois, de uma vez, mensagem, item do lote e arquivo; por último,
+  o mês e o número. Nenhuma transação fica aberta enquanto se fala com a Meta. O envio em lote anda em rodadas com prazo
+  (`runBatches`): cada linha é reservada antes de ir, e a rotina continua o que parou. Arquivos recebidos e mandados ficam em
+  `partner_files`, fora das telas do DriveInter até alguém guardá-los (`status: "conversa"`). A autorização do escritório é uma
+  ida e volta à página da Meta (`chat-connect.ts`), presa por cookie ao navegador e ao escritório em que começou.
+  O que manda mensagem ou espera a Meta é rota (`chat-http.ts`), não ação. No navegador, `use-chats.ts` pergunta a cada 5 s (20 s com
+  a tela parada, nada com a aba escondida) se algo mudou, comparando o pulso de cada número, e só então relê; `use-outbox.ts`
+  guarda o que está saindo e insiste sem internet, sempre com o mesmo id. Rotina a cada 5 minutos em `/api/cron/conversas`
+  (`sweep.ts`): avisos, mensagens sem resposta, envios, arquivos, quem espera e a saúde dos números. Demonstração em
+  `scripts/seed/office-chat.ts`.
 - **Ações nas telas do portal** (`components/portal-contador/use-run.ts`): `useRun` chama a server action fora da transição
   (dentro dela, o Next seguraria a troca de página até a resposta) e só o `router.refresh()` vai numa. `callAction` troca o
   pedido que não chegou ao servidor por um aviso de conexão, e deixa passar o desvio para o login e a troca de versão, que a
@@ -1431,7 +1452,9 @@ que segue abaixo); cada submódulo entra num PR próprio, na ordem de D13.
   e no app), `office-assistant.test.ts`, `office-assistant-ai.test.ts` e `assistant-file.test.ts` (cota, dado pessoal, conversa
   com a IA simulada de `fake-anthropic.ts` e leitura do arquivo), `office-assistant.dbtest.ts` (limite com perguntas
   simultâneas, falhas e varredura) e `assistant-screens.dbtest.ts` (tela, ações e rota, por papel), com
-  `tests/lib/markdown.test.ts`; o motor tem `tests/commissions/` (regras puras e ponta a ponta no banco).
+  `tests/lib/markdown.test.ts`, `office-chat*.test.ts`, `meta-connect.test.ts` e `chat-state.test.ts` (regras do ConnectInter:
+  contato, janela, avisos da Meta, modelos, lote e o que a tela junta) e `chat-*.dbtest.ts` (chegada, envio, organização, lote,
+  números, rotina, telas e rotas por papel, sobre a Meta simulada de `chat-world.ts`); o motor tem `tests/commissions/` (regras puras e ponta a ponta no banco).
 - **Comissões do escritório** (seção 7.4; D4 e D-C4): calculadas pelo motor de comissões (seção "Motor de
   comissões" acima), pagas por título com o escritório como fornecedor. Tela `/portal-contador/comissoes` (tela
   `contador.comissoes`, submódulo `comissoes`, responsável e operador): `commissionRecords` em `scope.ts` lê só as

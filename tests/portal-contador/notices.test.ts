@@ -16,7 +16,7 @@ describe("quem recebe cada aviso", () => {
   it("todo tipo tem rótulo e exige a chave da tela do assunto", () => {
     for (const kind of PARTNER_NOTICE_KINDS) {
       expect(PARTNER_NOTICE_KIND_LABELS[kind], kind).toBeTruthy();
-      expect(NOTICE_REQUIRED_KEY[kind], kind).toMatch(/^contador\.((licencas|clientes|comissoes|certificados|tarefas|app|financeiro|assistente\.uso)\.ver|financeiro\.pix)$/);
+      expect(NOTICE_REQUIRED_KEY[kind], kind).toMatch(/^contador\.((licencas|clientes|comissoes|certificados|tarefas|app|financeiro|assistente\.uso|conversas\.ajustes)\.ver|financeiro\.pix|conversas\.atender)$/);
     }
   });
 
@@ -25,6 +25,14 @@ describe("quem recebe cada aviso", () => {
     const who = (key: string) => PARTNER_ROLES.flatMap((role) => ([undefined, ["financeiro"]] as const).flatMap((extras) => (resolvePartnerPermissions({ role, extras, submodules }).has(key as PermissionKey) ? [`${role}${extras ? "+" : ""}`] : [])));
     expect(who(NOTICE_REQUIRED_KEY.financeiro_do_dia)).toEqual(["responsavel", "responsavel+", "operador+"]);
     expect(who(NOTICE_REQUIRED_KEY.pix_alterado)).toEqual(["responsavel", "responsavel+"]);
+  });
+
+  it("conversas do WhatsApp: a que espera, quem atende; o número que caiu, só o responsável, que é quem religa", () => {
+    const submodules = effectiveSubmodules(["meus-clientes", "documentos", "conversas"]);
+    const who = (key: string) => PARTNER_ROLES.filter((role) => can(role, key, submodules));
+    expect(who(NOTICE_REQUIRED_KEY.conversa_esperando)).toEqual(["responsavel", "operador"]);
+    expect(who(NOTICE_REQUIRED_KEY.envio_parado)).toEqual(["responsavel", "operador"]);
+    expect(who(NOTICE_REQUIRED_KEY.whatsapp_caiu)).toEqual(["responsavel"]);
   });
 
   it("perguntas do Assistente de IA: só o responsável, que é quem pode pedir mais", () => {
