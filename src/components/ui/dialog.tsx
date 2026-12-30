@@ -96,7 +96,7 @@ export function DialogError({ message }: { message: string | null | undefined })
 }
 
 export function DialogFooter({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) {
-  return <div className={cn("flex flex-col-reverse gap-2 border-t border-border-strong/70 px-5 py-3 sm:flex-row sm:justify-end", className)} {...props} />;
+  return <div className={cn("flex flex-col-reverse gap-2 border-t border-border-strong/70 px-5 py-3 sm:flex-row sm:flex-wrap sm:justify-end", className)} {...props} />;
 }
 
 export const DialogTitle = React.forwardRef<React.ComponentRef<typeof DialogPrimitive.Title>, React.ComponentPropsWithoutRef<typeof DialogPrimitive.Title>>(

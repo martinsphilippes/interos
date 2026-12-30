@@ -9,7 +9,8 @@ import "server-only";
  * 4. Aviso de posição na fila (mensagem automática).
  * 5. Cliente que parou de responder: lembrete e, depois, encerramento automático.
  * 6. Limpeza dos registros técnicos com mais de 30 dias.
- * 7. Sincronização dos modelos do WhatsApp com a Meta (a cada hora; com modelo em análise, a cada execução).
+ * 7. Situação do WhatsApp na Meta (token vencido, conta bloqueada, sem cartão: os botões param e voltam sozinhos) e
+ *    sincronização dos modelos (a cada hora; com modelo em análise, a cada execução).
  * 8. Alertas do gerente (fila cheia, SLA em risco, cliente sem resposta, pausa longa), quando ligados.
  * 9. Arquivos do WhatsApp que não puderam ser baixados na hora (até a Meta apagá-los, em 7 dias).
  * 10. Boletos na fila de envio em lote pela Meta (tela «Enviar boletos»).
@@ -17,10 +18,12 @@ import "server-only";
  * gravações vencidas, os relatórios agendados e a rotina do ERP Intercert.
  * No fim, grava a hora da execução (a tela «Ativação dos canais» mostra se o agendador está rodando).
  */
+import { checkWhatsappSending } from "@/server/integrations/whatsapp-cloud";
 import { getWhatsappCredentials } from "@/server/integrations/whatsapp-credentials";
 import { col, create, list, nowIso, ORG_ID, update } from "@/server/db";
 import { COLLECTIONS, type Conversation, type ServiceQueue, type Settings } from "@/domain/types";
 import { isOpenConversation } from "@/domain/conversations";
+import { whatsappStopText } from "@/domain/whatsapp-health";
 import { CHANNEL_EVENT_RETENTION_DAYS } from "./channel-events";
 import { addConversationNote, closeConversation, distributeWaiting, routeNewConversation, SYSTEM_ACTOR } from "./service";
 import { getAutoMessages, sendAutoMessage } from "./auto-messages";
@@ -123,6 +126,11 @@ export async function runCentralSweep(now: Date = new Date()): Promise<CentralSw
     const snap = await col(COLLECTIONS.channelEvents).where("organizationId", "==", ORG_ID).where("occurredAt", "<", cutoff).limit(500).get();
     for (const d of snap.docs) await d.ref.delete();
     return `${snap.docs.length} registro(s) apagado(s)`;
+  });
+
+  await step(report, "situação do WhatsApp", async () => {
+    const stop = await checkWhatsappSending();
+    return stop ? whatsappStopText(stop) : "sem problema na Meta";
   });
 
   await step(report, "modelos do WhatsApp", async () => {

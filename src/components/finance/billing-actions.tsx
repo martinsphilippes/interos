@@ -23,6 +23,7 @@ import { Select } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/toast";
 import { cn } from "@/lib/utils";
+import { WhatsappStopNote } from "@/components/conversations/whatsapp-stop-note";
 import { whatsappWithText } from "./contract-links";
 import { useFinanceAction } from "./use-finance-action";
 import { useFinanceAccess } from "./finance-access";
@@ -356,9 +357,10 @@ export function BillingActions({
   const reverse = async () => {
     if (await run(() => reversePaymentAction({ billingId: billing.id, reason: text }), (d) => `Pagamento estornado: cobrança volta a ${d.status === "vencida" ? "vencida" : "em aberto"}`)) close();
   };
-  const send = async (ch: ChannelChoice) => {
+  // `device`: a pessoa envia pelo WhatsApp do aparelho dela e o INTEROS só registra.
+  const send = async (ch: ChannelChoice, device = false) => {
     const ok = await run(
-      () => sendBillingMessageAction({ billingId: billing.id, channel: ch, text, includeBoleto, secondCopy: mode === "segunda_via" }),
+      () => sendBillingMessageAction({ billingId: billing.id, channel: ch, text, includeBoleto, secondCopy: mode === "segunda_via", device }),
       (d) => describeResults(d.results),
     );
     if (ok) close();
@@ -373,7 +375,7 @@ export function BillingActions({
     const win = ch === "whatsapp" ? window.open("about:blank", "_blank") : null;
     let target: string | null = null;
     const ok = await run(
-      () => sendBillingMessageAction({ billingId: billing.id, channel: ch, text, includeBoleto, secondCopy: mode === "segunda_via" }),
+      () => sendBillingMessageAction({ billingId: billing.id, channel: ch, text, includeBoleto, secondCopy: mode === "segunda_via", device: ch === "whatsapp" }),
       (d) => describeResults(d.results),
       (d) => {
         target = d.results.find((r) => r.channel === ch)?.url ?? null;
@@ -386,6 +388,8 @@ export function BillingActions({
     if (ok) close();
   };
 
+  // O WhatsApp da Meta está ligado, mas não entrega esta mensagem.
+  const whatsappStop = channel !== "email" && contact?.phone && !contact.optOut.whatsapp ? contact.whatsappStop : undefined;
   const subject = contact?.emailSubject ?? "Cobrança — Intercert";
   const waLink = contact?.whatsappUrl ? whatsappWithText(contact.whatsappUrl, text) : null;
   const mailLink = contact?.email ? mailtoHref([contact.email], includeBoleto ? subject.replace("Cobrança", "Boleto") : subject, text) : null;
@@ -416,19 +420,27 @@ export function BillingActions({
           <Icon /> Enviar por {label}
         </Button>
       );
-    if (linksOnSend)
-      return (
-        <Button key={ch} onClick={() => void sendWithPortal(ch)} loading={pending} disabled={loadingContact || !text.trim()} className="h-11 md:h-9">
-          <Icon /> Abrir {ch === "whatsapp" ? "WhatsApp" : "e-mail"} e registrar
-        </Button>
-      );
     const href = ch === "whatsapp" ? waLink : mailLink;
-    return (
-      <Button key={ch} asChild className="h-11 md:h-9">
-        <a href={href ?? "#"} target={ch === "whatsapp" ? "_blank" : undefined} rel="noreferrer" onClick={() => void send(ch)} aria-disabled={pending || !text.trim()}>
+    const byHand = linksOnSend ? (
+      <Button onClick={() => void sendWithPortal(ch)} loading={pending} disabled={loadingContact || !text.trim()} className="h-11 md:h-9">
+        <Icon /> Abrir {ch === "whatsapp" ? "WhatsApp" : "e-mail"} e registrar
+      </Button>
+    ) : (
+      <Button asChild className="h-11 md:h-9">
+        <a href={href ?? "#"} target={ch === "whatsapp" ? "_blank" : undefined} rel="noreferrer" onClick={() => void send(ch, ch === "whatsapp")} aria-disabled={pending || !text.trim()}>
           <Icon /> Abrir {ch === "whatsapp" ? "WhatsApp" : "e-mail"} e registrar
         </a>
       </Button>
+    );
+    return (
+      <React.Fragment key={ch}>
+        {ch === "whatsapp" && whatsappStop ? (
+          <Button disabled className="h-11 md:h-9">
+            <Icon /> Enviar por WhatsApp
+          </Button>
+        ) : null}
+        {byHand}
+      </React.Fragment>
     );
   };
 
@@ -581,7 +593,9 @@ export function BillingActions({
                     <p>{contact.voipConnected ? "Telefonia conectada." : "Telefonia não conectada · registro manual: ligue pelo discador e registre o resultado (sem gravação)."}</p>
                   ) : (
                     <>
-                      <p>WhatsApp (principal): {contact.optOut.whatsapp ? "cliente optou por não receber." : contact.whatsappConnected ? "conectado — a mensagem é enviada pela API da Meta." : "não conectado · envio manual: o botão abre o WhatsApp com o texto pronto e a cobrança fica registrada como enviada manualmente."}</p>
+                      {whatsappStop ? null : (
+                        <p>WhatsApp (principal): {contact.optOut.whatsapp ? "cliente optou por não receber." : contact.whatsappConnected ? "conectado — a mensagem é enviada pela API da Meta." : "envio manual: o botão abre o WhatsApp com o texto pronto e a cobrança fica registrada como enviada manualmente."}</p>
+                      )}
                       <p>E-mail (complementar): {contact.optOut.email ? "cliente optou por não receber." : contact.emailConnected ? "conectado — enviado pelo INTEROS." : "não conectado · envio manual: o botão abre o seu e-mail com assunto e texto prontos e registra o envio."}</p>
                       {contact.emailWithWhatsapp && channel === "whatsapp" ? <p>Configuração de canais: ao cobrar por WhatsApp, o e-mail complementar vai junto.</p> : null}
                       {includeBoleto ? <p>Boleto registrado: {contact.boletoSummary ?? "—"}</p> : null}
@@ -596,6 +610,7 @@ export function BillingActions({
                 </div>
               ) : null
             ) : null}
+            {isMessage(mode) && whatsappStop ? <WhatsappStopNote stop={whatsappStop} /> : null}
             {mode === "estornar" ? (
               <p className="rounded-lg border border-warning/40 bg-warning-soft px-3 py-2 text-xs text-warning-fg">
                 A cobrança volta a “em aberto” ou “vencida” (pela data de vencimento) e o pagamento fica guardado no histórico. Comissões elegíveis desta cobrança com título ainda não pago voltam a “aguardando recebimento” (título cancelado); comissão já paga não é alterada — o gestor financeiro é avisado. Contrato já liberado não regride.

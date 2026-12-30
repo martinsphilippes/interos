@@ -102,8 +102,8 @@ function tokenChecks(reply: MetaReply<TokenReply>, now: number): WhatsappCheck[]
 }
 
 /** Ligação do WhatsApp por SIP, que o INTEROS não usa. */
-const CALLS_ONLY = new Set([138024, 138025]);
-const isPayment = (e: HealthError) => e.error_code === 141006 || /payment method/i.test(e.error_description ?? "");
+export const isCallsOnly = (e: HealthError) => e.error_code === 138024 || e.error_code === 138025;
+export const isPayment = (e: HealthError) => e.error_code === 141006 || /payment method/i.test(e.error_description ?? "");
 const NO_PAYMENT = {
   detail: "A conta deste número está sem cartão válido: a Meta não entrega o que a empresa manda primeiro, como boletos, cobranças e modelos.",
   fix: "No Gerenciador do WhatsApp, abra a conta deste número e use «Adicionar forma de pagamento», na visão geral.",
@@ -125,7 +125,7 @@ function phoneChecks(reply: MetaReply<PhoneReply>): WhatsappCheck[] {
       ? { key: "numero", title: "Número", state: "ok", detail: `${name}.` }
       : { key: "numero", title: "Número", state: "erro", detail: `${name}: a situação na Meta é ${p.status}.`, fix: "No Gerenciador do WhatsApp, conclua a verificação e o registro do número (PIN de duas etapas)." },
   ];
-  const problems = (p.health_status?.entities ?? []).flatMap((e) => e.errors ?? []).filter((e) => !CALLS_ONLY.has(e.error_code ?? 0));
+  const problems = (p.health_status?.entities ?? []).flatMap((e) => e.errors ?? []).filter((e) => !isCallsOnly(e));
   const others = problems.filter((e) => !isPayment(e)).map((e) => [e.error_description, e.possible_solution].filter(Boolean).join(" "));
   const payment = others.length < problems.length;
   const health = payment ? "BLOCKED" : sendingHealth(p);

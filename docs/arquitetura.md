@@ -335,8 +335,10 @@ export async function createTask(input: unknown): Promise<ActionResult<{ id: str
     Boleto sem Pix vai no sem botões. Cada envio leva um link novo do portal; o registro guarda a mensagem sem ele, e a recusa
     da Meta o revoga.
   - Modelo pertence à conta do WhatsApp (WABA ID): o que não está na conta configurada fica `desativado`
-    (`syncTemplatesFromMeta`, que roda na hora quando o WABA ID muda) e não conta, então a tela oferece criar de novo. Se o
-    número que envia for de outra conta, nada é criado, testado nem posto na fila (`otherAccountProblem`).
+    (`syncTemplatesFromMeta`, que roda na hora quando o WABA ID muda) e não conta, então a tela oferece criar de novo.
+  - WhatsApp parado (Central, «WhatsApp parado»): os botões do quadro ficam inativos com o motivo, `requireSending` pergunta à
+    Meta antes de testar, enfileirar ou criar mensagem, e a fila espera (`queueHold`) e segue sozinha quando ele volta. A
+    fila parada por recusa da conta só anda com «Já resolvi, continuar», que confere na hora se já resolveu.
 - **Baixa (D21)**: `registerPayment` é o caminho ÚNICO e é transacional (status conferido dentro da transação:
   duas baixas concorrentes → só uma). Entrada ganha `source` (manual | provedor | conciliacao), `externalPaymentId`,
   `providerEventId`, `provider`. Deduplicação de evento externo na coleção `payment_events` (id `<provedor>_<eventId>`,
@@ -1779,9 +1781,23 @@ pelo motor único (`entityType: "conversa"`), as permissões pelo catálogo (`sr
   para todos os operadores (ninguém deixa de ver).
 - **Janela de 24 h do WhatsApp**: fora dela a Meta recusa texto livre. Com o canal conectado e a janela fechada, o
   operador usa um **modelo aprovado** (botão «Enviar modelo» ou «Novo atendimento» com modelo) ou envia pelo aparelho.
+  Cobrança, link do portal e nota fiscal seguem a mesma regra.
 - **Credenciais do WhatsApp** (`integrations/whatsapp-credentials.ts`): documento `whatsapp` de `channel_connections`,
   segredos cifrados (`vault.ts`), com as variáveis `WHATSAPP_*` de reserva campo a campo. Por virem do banco, o estado é
   assíncrono: `isWhatsappConnected()`, e não `isConnected`. Pausado: nada sai, tudo continua entrando.
+- **WhatsApp parado** (`src/domain/whatsapp-health.ts`): ter token e número não quer dizer que envia. O motivo (token vencido,
+  sem permissão, bloqueio, número em outra conta, sem cartão…) fica em `channel_connections/whatsapp.problem` e entra por
+  dois caminhos: a recusa de um envio, na resposta ou no aviso que chega depois (`noteWhatsappRefusal`), e a leitura do
+  número (`checkWhatsappSending`: a cada 5 minutos, ao salvar as credenciais, no «Verificar de novo» e no «Testar
+  conexão»). A leitura limpa o tira sozinha; o que só o envio mostra (permissão, registro, nome) sai quando uma pessoa manda
+  conferir. `templatesOnly`: só o modelo parou, e a resposta dentro das 24 h segue. Resposta da Meta sobre um token já
+  trocado não vale (`since`). Nunca configurado não é parado: aí só existe a via do aparelho.
+- **Quem envia** (`whatsappRoute`, em `communications.ts`): regra única para texto livre (só até 24 h da última mensagem do
+  cliente) e modelo. Quando a Meta não entregaria, `sendBillingMessage`, `sendInvoice` e `sendPortalLink` recusam com o
+  motivo antes de gerar link; com `device: true` a pessoa envia pelo aparelho dela e fica o registro manual; a automação
+  registra `nao_enviada` com o motivo. Na tela, o botão que depende da Meta fica inativo, com o motivo escrito ao lado
+  (`WhatsappStopNote`), e o que abre o WhatsApp do aparelho continua ativo. Botão colorido inativo é cinza em todo o
+  sistema (`button-variants.ts`).
 - **Arquivos do WhatsApp** (`media.ts`; guia da Meta em `docs/integracao-whatsapp.md`): `communications.media` nasce
   `pendente`, o webhook responde e baixa o arquivo com `after()`; o que falhar volta no agendador (`media.status` é a
   fila; `nextAttemptAt` é a reserva) até 7 dias. O conteúdo fica em `stored_files` (dono `conversation_media` = conversa,

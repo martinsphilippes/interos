@@ -8,21 +8,23 @@ import "server-only";
  * chama passa outra: a do escritório, no ConnectInter. O token nunca sai de graph.facebook.com, a não ser para o endereço
  * do arquivo recebido, que a própria Meta informa e exige o token.
  */
+import { nowIso } from "@/server/db";
 import { toInternationalDigits } from "@/components/clients/contact-links";
 import type { WhatsappMediaKind } from "@/domain/types";
 import { whatsappErrorText, type MetaApiError } from "@/domain/whatsapp-errors";
-import { accountOfPhone, hasPhone, type AccountPhones, type MetaReply, type PhoneReply, type TokenReply } from "@/domain/whatsapp-diagnostics";
+import { accountOfPhone, type AccountPhones, type MetaReply, type PhoneReply, type TokenReply } from "@/domain/whatsapp-diagnostics";
+import { problemsOfReading, whatsappStopText, type WhatsappStopKind } from "@/domain/whatsapp-health";
 import { readBodyLimited } from "@/server/files/http";
 import { GRAPH_VERSION } from "./meta-graph";
 import type { ProviderResult } from "./providers";
-import { getWhatsappCredentials } from "./whatsapp-credentials";
+import { getWhatsappCredentials, noteWhatsappReading, whatsappStopKind } from "./whatsapp-credentials";
 
 export const GRAPH = `https://graph.facebook.com/${GRAPH_VERSION}`;
 const TIMEOUT_MS = 15_000;
 /** Arquivo de até 50 MB subindo ou descendo. */
 const MEDIA_TIMEOUT_MS = 90_000;
 const NETWORK_ERROR = "Falha de rede ao chamar a Meta";
-const PAUSED = "O WhatsApp está pausado em Canais e filas › WhatsApp";
+const PAUSED = whatsappStopText("pausado");
 
 /** Conta do WhatsApp Business de onde a mensagem sai. */
 export interface WhatsappAccount {
@@ -245,19 +247,6 @@ export interface MetaTemplate {
 
 const NO_ACCOUNT = "Falta o WABA ID (ou o Access Token) em Canais e filas › WhatsApp";
 
-/**
- * O número que envia está em outra conta? Modelo aprovado na conta preenchida não serviria para ele. null = está nela, ou
- * a Meta não disse (não impede).
- */
-export async function otherAccountProblem(): Promise<string | null> {
-  const { token, phoneNumberId, businessAccountId } = await getWhatsappCredentials();
-  if (!token || !phoneNumberId || !businessAccountId) return null;
-  const owner = accountOfPhone((await metaCall<PhoneReply>(`${GRAPH}/${encodeURIComponent(phoneNumberId)}?fields=health_status`, token)).data);
-  if (!owner || owner === businessAccountId) return null;
-  if (hasPhone((await metaCall<AccountPhones>(`${GRAPH}/${encodeURIComponent(businessAccountId)}/phone_numbers?fields=id&limit=100`, token)).data, phoneNumberId)) return null;
-  return "O número que envia está em outra conta do WhatsApp: mensagem aprovada nesta não serve para ele. Em Canais e filas › WhatsApp, toque em «Testar conexão» e depois em «Usar a conta certa».";
-}
-
 /** Lista os modelos da conta do WhatsApp Business (WABA ID). `complete`: leu até o fim, e o que não veio não está lá. */
 export async function listWhatsappTemplates(from?: WhatsappAccount): Promise<{ ok: true; templates: MetaTemplate[]; complete: boolean } | { ok: false; error: string }> {
   const account = from ?? (await house()).account;
@@ -350,6 +339,25 @@ export async function whatsappMessagingLimit(): Promise<{ ok: true; tier: string
   const reply = await metaCall<{ whatsapp_business_manager_messaging_limit?: string }>(`${GRAPH}/${encodeURIComponent(phoneNumberId)}?fields=whatsapp_business_manager_messaging_limit`, token);
   const tier = reply.data?.whatsapp_business_manager_messaging_limit;
   return reply.ok && tier ? { ok: true, tier } : { ok: false, error: reply.ok ? "A Meta não informou o limite" : errorOf(reply, "leitura do limite") };
+}
+
+// ---------------------------------------------------------------------------
+// Situação do envio
+// ---------------------------------------------------------------------------
+
+/**
+ * Pergunta à Meta se o número está enviando e guarda o que mudou: é por isso que os botões param e voltam sozinhos.
+ * Devolve o que segura o modelo agora. `asked`: foi uma pessoa que mandou conferir.
+ */
+export async function checkWhatsappSending(asked = false): Promise<WhatsappStopKind | undefined> {
+  const since = nowIso();
+  const { token, phoneNumberId, businessAccountId } = await getWhatsappCredentials();
+  if (!token || !phoneNumberId) return undefined;
+  const phone = await metaCall<PhoneReply>(`${GRAPH}/${encodeURIComponent(phoneNumberId)}?fields=health_status`, token);
+  const owner = accountOfPhone(phone.data);
+  const account = businessAccountId && owner && owner !== businessAccountId ? await metaCall<AccountPhones>(`${GRAPH}/${encodeURIComponent(businessAccountId)}/phone_numbers?fields=id&limit=100`, token) : undefined;
+  await noteWhatsappReading(problemsOfReading({ phone, account, phoneNumberId, businessAccountId }), { since, asked });
+  return whatsappStopKind(await getWhatsappCredentials(), true);
 }
 
 // ---------------------------------------------------------------------------

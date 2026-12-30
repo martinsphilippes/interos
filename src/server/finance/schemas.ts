@@ -427,6 +427,8 @@ export const sendBillingMessageSchema = z.object({
   channel: z.enum(BILLING_MESSAGE_CHANNELS, { message: "Canal inválido" }),
   text: z.string().trim().max(2000, "Texto muito longo").optional(),
   includeBoleto: z.boolean().optional(),
+  /** Pelo WhatsApp do aparelho de quem envia. */
+  device: z.boolean().optional(),
 });
 export type SendBillingMessageInput = z.input<typeof sendBillingMessageSchema>;
 

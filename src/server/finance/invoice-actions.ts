@@ -23,6 +23,7 @@ import {
   sendInvoice,
   waiveBillingInvoice,
   type InvoiceIssueData,
+  type InvoiceMessageDraft,
   type InvoiceSendResult,
 } from "./invoices";
 
@@ -117,14 +118,7 @@ export async function restoreInvoiceAction(input: unknown): Promise<ActionResult
   }
 }
 
-export async function invoiceMessageDraftAction(input: unknown): Promise<
-  ActionResult<{
-    text: string;
-    contactName: string;
-    email?: string;
-    phone?: string;
-  }>
-> {
+export async function invoiceMessageDraftAction(input: unknown): Promise<ActionResult<InvoiceMessageDraft>> {
   try {
     const user = await requirePermission("financeiro.faturamento.enviar");
     if (!can(user, "financeiro.valores.ver")) throw new PermissionError("Enviar a nota exige ver os valores (a mensagem leva o valor da nota).", "financeiro.valores.ver");
@@ -147,10 +141,11 @@ export async function sendInvoiceAction(input: unknown): Promise<ActionResult<{ 
           message: "Canal inválido",
         }),
         text: z.string().trim().max(2000, "Mensagem muito longa").optional(),
+        device: z.boolean().optional(),
       })
       .parse(input);
     const invoice = await assertInvoiceAccess(user, data.invoiceId);
-    const result = await sendInvoice(invoice.id, { channel: data.channel, text: data.text }, actorOf(user));
+    const result = await sendInvoice(invoice.id, { channel: data.channel, text: data.text, device: data.device }, actorOf(user));
     revalidateInvoicing(invoice.clientId, invoice.contractId);
     return { ok: true, data: result };
   } catch (error) {
