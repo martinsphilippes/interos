@@ -25,18 +25,18 @@ Os passos 1 a 3 e 6 não precisam do módulo no ar: dá para adiantar tudo isso 
 ## 1. Verificar a empresa
 
 Em `business.facebook.com`, Configurações do negócio › Central de segurança (*Security Center*) › **Iniciar verificação**, no
-portfólio da Intercert. Tenha em mãos o cartão do CNPJ e um comprovante de endereço ou telefone. O nome e o endereço no portfólio precisam
-ser iguais aos do CNPJ, letra por letra: é o motivo mais comum de recusa. Se o portfólio da Central já está verificado, este
-passo está feito.
+portfólio da Intercert. Tenha em mãos o cartão do CNPJ e um comprovante de endereço ou telefone. O nome e o endereço no
+portfólio precisam ser iguais aos do CNPJ, letra por letra: é o motivo mais comum de recusa. Se o portfólio da Central já
+está verificado, este passo está feito.
 
 A outra verificação que a Meta pedia, a de acesso, [acabou em outubro de
 2026](https://developers.facebook.com/blog/post/2026/10/09/retiring-access-verification-for-tech-provider-apps/).
 
 ## 2. Criar o aplicativo
 
-Em `developers.facebook.com/apps`, **Criar aplicativo**, caso de uso **Conectar com clientes pelo WhatsApp**
-(*Connect with customers through WhatsApp*), ligado ao portfólio da Intercert. É um aplicativo **só do ConnectInter**, e não o da Central: ele age em nome dos escritórios, passa por
-outra análise e pode parar sem levar o atendimento da Intercert junto.
+Em `developers.facebook.com/apps`, **Criar aplicativo**, caso de uso **Conectar com clientes pelo WhatsApp** (*Connect with
+customers through WhatsApp*), ligado ao portfólio da Intercert. É um aplicativo **só do ConnectInter**, e não o da Central:
+ele age em nome dos escritórios, passa por outra análise e pode parar sem levar o atendimento da Intercert junto.
 
 Em Configurações › Básico, preencha o que a Meta exige para publicar:
 
@@ -116,7 +116,8 @@ A conta de cada escritório é assinada sozinha quando ele liga o número.
 ## 6. Pedir a análise
 
 No caso de uso do WhatsApp › **Integração de provedor de tecnologia** (*Tech Provider onboarding*) › Começar a análise, peça
-acesso avançado às duas permissões do passo 3. Vai um vídeo e um texto para cada uma, e a Meta aceita vídeos feitos no painel dela, sem o ConnectInter pronto:
+acesso avançado às duas permissões do passo 3. Vai um vídeo e um texto para cada uma, e a Meta aceita vídeos feitos no painel
+dela, sem o ConnectInter pronto:
 
 | Permissão | O vídeo mostra | O texto diz |
 | --- | --- | --- |
@@ -202,8 +203,9 @@ O escritório lê o motivo em português na própria tela. Os casos que chegam �
 ## Risco conhecido
 
 Em julho de 2026, a Meta [restringiu o portfólio de várias empresas que ligam números de
-terceiros](https://developers.facebook.com/community/threads/891379180714484/) por este mesmo caminho, inclusive no Brasil, sem
-dizer o motivo. O relato é das próprias empresas, e uma delas diz que o acesso voltou em agosto. Se acontecer aqui:
+terceiros](https://developers.facebook.com/community/threads/891379180714484/) por este mesmo caminho, inclusive no Brasil. O
+aviso falava em automações, que elas negam, e a Meta não explicou. O relato é das próprias empresas, e uma delas diz que o
+acesso voltou em agosto. Se acontecer aqui:
 
 - o celular de cada escritório continua funcionando com o mesmo número, porque ele nunca sai do aplicativo;
 - as conversas já guardadas continuam no portal, e só a chegada e o envio param;
@@ -214,8 +216,8 @@ aplicativo do ConnectInter pode ficar num portfólio próprio, também verificad
 
 ## O que só o teste de verdade confirma
 
-- A ida à página da Meta com a versão 5 do Cadastro Incorporado: a Meta documenta a janela aberta por script, e a ida e volta por
-  endereço é a prática de outras plataformas.
+- A ida à página da Meta com a versão 5 do Cadastro Incorporado: a Meta documenta a janela aberta por script, e a ida e volta
+  por endereço é a prática de outras plataformas.
 - A coexistência com número do Brasil, e o tempo mínimo de uso do número antes de ligar.
 - Se o arquivo de exemplo do modelo de documento sobe com a chave da conta do escritório.
 - O código que a Meta devolve quando o limite do dia acaba no meio de um envio. O envio para e segue no dia seguinte em

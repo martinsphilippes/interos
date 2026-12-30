@@ -732,18 +732,18 @@ Fase 1 da decisão X3: o WhatsApp do escritório pela API oficial da Meta, com o
    - Os arquivos recebidos ocupam o espaço do DriveInter. Sem espaço, a mensagem fica e o arquivo espera até sete dias, que é
      quanto a Meta o guarda.
    - O escritório paga as mensagens direto à Meta. A Intercert não cobra nem intermedeia.
-5. **Casos especiais.** Escritório que troca de celular, fica 14 dias sem abrir o aplicativo ou tira o acesso na Meta (o número
-   aparece como caído, com o motivo e o botão para ligar de novo; o histórico fica); número que já está em outro escritório
-   (recusado até ser desligado lá); autorização parada no meio, ou terminada em outro navegador (nada é guardado); histórico recusado no celular (diz, e
-   segue sem ele); aviso repetido ou fora de ordem (não duplica, e "lida" não volta para "entregue"); contato que muda de
-   número (a conversa vai junto); contato sem telefone (responde pelo código; fora das 24 horas pode não aceitar modelo, e a
-   tela diz); mensagem editada (mostra a nova, com a marca); figurinha, localização, contato e resposta de botão (aparecem);
-   tipo que a Meta não repassa, como enquete (diz para olhar no celular); grupo (não vem: a Meta não entrega); arquivo grande
-   demais ou de tipo recusado (diz antes de mandar); áudio gravado no navegador (convertido); cliente sem telefone, arquivo de
-   cliente não reconhecido ou de pasta reservada (fora do lote, com o motivo); modelo recusado ou pausado (o envio não começa,
-   e diz por quê); cartão recusado na Meta (o lote para e avisa); fechar a tela no meio do envio (continua sozinho); duas
-   pessoas respondendo juntas (as duas mensagens saem, e cada uma vê a da outra em segundos); saída de quem cuidava (volta
-   para sem dono).
+5. **Casos especiais.** Escritório que troca de celular, fica 14 dias sem abrir o aplicativo ou tira o acesso na Meta (o
+   número aparece como caído, com o motivo e o botão para ligar de novo; o histórico fica); número que já está em outro
+   escritório (recusado até ser desligado lá); autorização parada no meio, ou terminada em outro navegador (nada é guardado);
+   histórico recusado no celular (diz, e segue sem ele); aviso repetido ou fora de ordem (não duplica, e "lida" não volta
+   para "entregue"); contato que muda de número (a conversa vai junto); contato sem telefone (responde pelo código; fora das
+   24 horas pode não aceitar modelo, e a tela diz); mensagem editada (mostra a nova, com a marca); figurinha, localização,
+   contato e resposta de botão (aparecem); tipo que a Meta não repassa, como enquete (diz para olhar no celular); grupo (não
+   vem: a Meta não entrega); arquivo grande demais ou de tipo recusado (diz antes de mandar); áudio gravado no navegador
+   (convertido); cliente sem telefone, arquivo de cliente não reconhecido ou de pasta reservada (fora do lote, com o motivo);
+   modelo recusado ou pausado (o envio não começa, e diz por quê); cartão recusado na Meta (o lote para e avisa); fechar a
+   tela no meio do envio (continua sozinho); duas pessoas respondendo juntas (as duas mensagens saem, e cada uma vê a da
+   outra em segundos); saída de quem cuidava (volta para sem dono).
 6. **Fluxo.** Conectar → criar os modelos → atender pela aba Para responder → guardar o documento, criar a tarefa → encerrar.
    No fechamento: soltar as guias → conferir → Mandar → ver quem leu → mandar de novo as que não foram.
 7. **Papéis.** O responsável faz tudo: só ele conecta e desliga número, muda os ajustes, marca particular ou reservada, vê a
@@ -773,7 +773,8 @@ Fase 1 da decisão X3: o WhatsApp do escritório pela API oficial da Meta, com o
     o PIN ficam cifrados e não saem do servidor. O arquivo recebido sai como anexo ou, se for imagem, áudio, vídeo ou PDF, numa
     página que não executa nada. O escritório avisa o cliente de que a equipe lê as mensagens. [CONFERIR] cláusula de
     suboperador (Meta) no contrato do parceiro.
-16. **Melhorias futuras.** Mandar as guias ao concluir a tarefa do TaskInter; índice próprio para as mensagens de uma conversa,
-    se algum escritório passar de 100 mil (com 150 mil no banco, abrir uma de 25 mil levou 0,15 s, em 29/12/2026); régua de cobrança do Financeiro; aviso do AppInter
-    e resumo dos relatórios por aqui; resumo da conversa e sugestão de resposta pela IA; pesquisa de satisfação; Instagram e
-    e-mail na mesma lista; reagir e ver quem está digitando; levar uma conversa inteira em PDF.
+16. **Melhorias futuras.** Mandar as guias ao concluir a tarefa do TaskInter; índice próprio para as mensagens de uma
+    conversa, se algum escritório passar de 100 mil (com 150 mil no banco, abrir uma de 25 mil levou 0,15 s, em 29/12/2026);
+    régua de cobrança do Financeiro; aviso do AppInter e resumo dos relatórios por aqui; resumo da conversa e sugestão de
+    resposta pela IA; pesquisa de satisfação; Instagram e e-mail na mesma lista; reagir e ver quem está digitando; levar uma
+    conversa inteira em PDF.

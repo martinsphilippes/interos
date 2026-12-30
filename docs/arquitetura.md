@@ -1394,11 +1394,11 @@ que segue abaixo); cada submódulo entra num PR próprio, na ordem de D13.
   (`runBatches`): cada linha é reservada antes de ir, e a rotina continua o que parou. Arquivos recebidos e mandados ficam em
   `partner_files`, fora das telas do DriveInter até alguém guardá-los (`status: "conversa"`). A autorização do escritório é uma
   ida e volta à página da Meta (`chat-connect.ts`), presa por cookie ao navegador e ao escritório em que começou.
-  O que manda mensagem ou espera a Meta é rota (`chat-http.ts`), não ação. No navegador, `use-chats.ts` pergunta a cada 5 s (20 s com
-  a tela parada, nada com a aba escondida) se algo mudou, comparando o pulso de cada número, e só então relê; `use-outbox.ts`
-  guarda o que está saindo e insiste sem internet, sempre com o mesmo id. Rotina a cada 5 minutos em `/api/cron/conversas`
-  (`sweep.ts`): avisos, mensagens sem resposta, envios, arquivos, quem espera e a saúde dos números. Demonstração em
-  `scripts/seed/office-chat.ts`.
+  O que manda mensagem ou espera a Meta é rota (`chat-http.ts`), não ação. No navegador, `use-chats.ts` pergunta a cada 5 s
+  (20 s com a tela parada, nada com a aba escondida) se algo mudou, comparando o pulso de cada número, e só então relê;
+  `use-outbox.ts` guarda o que está saindo e insiste sem internet, sempre com o mesmo id. Rotina a cada 5 minutos em
+  `/api/cron/conversas` (`sweep.ts`): avisos, mensagens sem resposta, envios, arquivos, quem espera e a saúde dos números.
+  Demonstração em `scripts/seed/office-chat.ts`.
 - **Ações nas telas do portal** (`components/portal-contador/use-run.ts`): `useRun` chama a server action fora da transição
   (dentro dela, o Next seguraria a troca de página até a resposta) e só o `router.refresh()` vai numa. `callAction` troca o
   pedido que não chegou ao servidor por um aviso de conexão, e deixa passar o desvio para o login e a troca de versão, que a
@@ -1464,8 +1464,9 @@ que segue abaixo); cada submódulo entra num PR próprio, na ordem de D13.
   com a IA simulada de `fake-anthropic.ts` e leitura do arquivo), `office-assistant.dbtest.ts` (limite com perguntas
   simultâneas, falhas e varredura) e `assistant-screens.dbtest.ts` (tela, ações e rota, por papel), com
   `tests/lib/markdown.test.ts`, `office-chat*.test.ts`, `meta-connect.test.ts` e `chat-state.test.ts` (regras do ConnectInter:
-  contato, janela, avisos da Meta, modelos, lote e o que a tela junta) e `chat-*.dbtest.ts` (chegada, envio, organização, lote,
-  números, rotina, telas e rotas por papel, sobre a Meta simulada de `chat-world.ts`); o motor tem `tests/commissions/` (regras puras e ponta a ponta no banco).
+  contato, janela, avisos da Meta, modelos, lote e o que a tela junta) e `chat-*.dbtest.ts` (chegada, envio, organização,
+  lote, números, rotina, telas e rotas por papel, sobre a Meta simulada de `chat-world.ts`); o motor tem `tests/commissions/`
+  (regras puras e ponta a ponta no banco).
 - **Comissões do escritório** (seção 7.4; D4 e D-C4): calculadas pelo motor de comissões (seção "Motor de
   comissões" acima), pagas por título com o escritório como fornecedor. Tela `/portal-contador/comissoes` (tela
   `contador.comissoes`, submódulo `comissoes`, responsável e operador): `commissionRecords` em `scope.ts` lê só as
