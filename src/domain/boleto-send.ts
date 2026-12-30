@@ -7,7 +7,7 @@
  * - "aparelho": abre a conversa no WhatsApp do aparelho com o texto pronto e a pessoa aperta enviar. O INTEROS nunca
  *   aperta por ela: os termos do WhatsApp proíbem envio automático fora da API oficial.
  */
-import { formatDate, toZonedDate } from "@/lib/format";
+import { toZonedDate } from "@/lib/format";
 import { placeholderCount } from "./message-variables";
 import type { Billing, BillingBoletoSend, BoletoSendStatus, Client, Contract, MessageTemplate, TemplateStatus } from "./types";
 
@@ -149,7 +149,7 @@ export function boletoSubject(b: Pick<Billing, "type" | "competence">): string {
 }
 
 /** Uma linha só, sem espaço repetido: a Meta recusa variável com quebra de linha, tabulação ou 4 espaços seguidos. */
-const oneLine = (value: string) => value.replace(/\s+/g, " ").trim();
+export const oneLine = (value: string) => value.replace(/\s+/g, " ").trim();
 
 /**
  * Nome do pagador como sai no boleto, sem os números que a Receita cola na razão social do MEI (o CNPJ na frente:
@@ -199,47 +199,15 @@ export function deviceSendLinks(to: string, text: string): DeviceSendLinks {
 
 /**
  * Dois modelos com o mesmo texto e o PDF no cabeçalho: "botao" tem os botões da Meta que copiam o código do boleto e o
- * Pix; "codigo" vai sem botão, para o caso de a Meta não liberar os botões. Os dois vão à análise juntos, e a tela usa o
- * dos botões assim que ele for aprovado.
+ * Pix; "codigo" vai sem botão, para o boleto sem Pix ou se a Meta não liberar os botões. Os dois vão à análise juntos, e a
+ * tela usa o dos botões assim que ele for aprovado.
  */
 export type BoletoTemplateKind = "botao" | "codigo";
 export const BOLETO_TEMPLATE_KINDS: readonly BoletoTemplateKind[] = ["botao", "codigo"];
+/** Rodapé só do "codigo": a Meta recusa como repetido o modelo com o mesmo corpo e o mesmo rodapé de outro. */
+export const BOLETO_RESERVE_FOOTER = "O boleto está no PDF acima.";
 export const BOLETO_TEMPLATE_LANGUAGE = "pt_BR";
 const TEMPLATE_NAME = /^boleto_pdf_(botao|codigo)_v(\d{1,3})$/;
-
-/**
- * O texto que vai à análise da Meta, igual para todos os clientes. Mudou uma palavra, precisa de outra aprovação. O link
- * do PDF e o Pix escrito ficam de fora porque a mensagem inteira, já preenchida, só pode ter 1.024 letras: o PDF vai
- * anexado e o Pix vai no botão de copiar.
- */
-export const BOLETO_TEMPLATE_BODY = `Prezado {{1}}
-
-A Equipe INTERCERT está encaminhando o boleto referente à {{2}} correspondente ao uso do nosso sistema com vencimento em {{3}}.
-
-Para responder mande mensagem para (88)98856-1147
-
-Aproveitamos para informar que o número destinado ao suporte e atendimento permanece o mesmo: (88)98856-1147
-
-Código do boleto:
-{{4}}
-
-Portal do Cliente: {{5}}
-
-A equipe INTERCERT aproveita para desejar a você e sua família um Feliz Ano Novo, repleto de saúde, paz, prosperidade e realizações!
-
-Em caso de dúvidas ou necessidade de suporte, estamos à disposição para ajudar.
-
-Agradecemos pela confiança em nossos serviços. Boas festas!
-
-Atenciosamente,
-Equipe INTERCERT
-
-OBS: Se não quiser receber por aqui, responda SAIR`;
-
-/** Valores de {{1}} a {{5}}: o cliente, o que o boleto cobra, o vencimento, a linha digitável e o link do portal. */
-export function boletoTemplateParams(b: SendBilling, client: Pick<Client, "legalName" | "tradeName">, portalUrl: string): string[] {
-  return [boletoPayerName(client), boletoSubject(b).replace("/", " de "), formatDate(b.dueDate), b.boleto?.linhaDigitavel ?? "", portalUrl].map(oneLine);
-}
 
 /** O que os botões copiam; null = falta um dos dois, e o boleto só vai no modelo sem botões. */
 export function boletoCopyCodes(b: Pick<Billing, "boleto" | "pix">): { boleto: string; pix: string } | null {
@@ -256,18 +224,28 @@ export function boletoTemplateOf(name: string): { kind: BoletoTemplateKind; vers
 type StoredTemplate = Pick<MessageTemplate, "name" | "status" | "body" | "sentBody" | "header" | "rejectedReason">;
 
 const squash = (text: string) => text.replace(/\s+/g, " ").trim();
-/** Aprovado com outro texto não serve: os valores entrariam no lugar errado. */
-const hasCurrentText = (t: StoredTemplate) => squash(t.sentBody ?? t.body) === squash(BOLETO_TEMPLATE_BODY);
+/** O modelo foi para a análise com este corpo ({{1}}, {{2}}…)? A Meta pode devolver outra quebra de linha. */
+export const sameBoletoBody = (t: Pick<StoredTemplate, "body" | "sentBody">, body: string): boolean => squash(t.sentBody ?? t.body) === squash(body);
 
-/** O modelo de cada tipo com o texto de hoje, na versão mais nova. */
-export function latestBoletoTemplates<T extends StoredTemplate>(templates: readonly T[]): Partial<Record<BoletoTemplateKind, T>> {
+/** O modelo de cada tipo com este corpo, na versão mais nova. O desativado não conta: saiu da conta, e é só criar de novo. */
+export function latestBoletoTemplates<T extends StoredTemplate>(templates: readonly T[], body: string): Partial<Record<BoletoTemplateKind, T>> {
   const out: Partial<Record<BoletoTemplateKind, T>> = {};
   for (const t of templates) {
     const id = boletoTemplateOf(t.name);
-    if (id && hasCurrentText(t) && (boletoTemplateOf(out[id.kind]?.name ?? "")?.version ?? 0) < id.version) out[id.kind] = t;
+    if (id && t.status !== "desativado" && sameBoletoBody(t, body) && (boletoTemplateOf(out[id.kind]?.name ?? "")?.version ?? 0) < id.version) out[id.kind] = t;
   }
   return out;
 }
+
+/** Motivo da recusa da Meta (ela manda um código) para quem lê a tela. */
+const REJECTIONS: Record<string, string> = {
+  ABUSIVE_CONTENT: "a Meta achou o conteúdo ofensivo ou ameaçador",
+  INCORRECT_CATEGORY: "o texto parece propaganda, e não aviso de cobrança",
+  TAG_CONTENT_MISMATCH: "o texto parece propaganda, e não aviso de cobrança",
+  PROMOTIONAL: "o texto parece propaganda",
+  INVALID_FORMAT: "o formato do texto: um dado no lugar errado ou um sinal que ela não aceita",
+  SCAM: "o texto pareceu golpe",
+};
 
 /** O que a Meta respondeu sobre cada versão da mensagem, para quem está esperando a aprovação. */
 export interface BoletoReview {
@@ -279,25 +257,32 @@ export interface BoletoReview {
 const REVIEW_LABELS: Record<TemplateStatus, string> = { aprovado: "aprovada", em_analise: "em análise", rejeitado: "recusada", pausado: "pausada", desativado: "desativada", rascunho: "ainda não enviada" };
 export const BOLETO_KIND_LABELS: Record<BoletoTemplateKind, string> = { botao: "Com os botões", codigo: "Sem os botões" };
 
-export function boletoReview(templates: readonly (StoredTemplate & Pick<MessageTemplate, "syncedAt">)[]): BoletoReview {
-  const latest = latestBoletoTemplates(templates);
+/** `body`: o do texto em uso; versão de outro texto não entra. */
+export function boletoReview(templates: readonly (StoredTemplate & Pick<MessageTemplate, "syncedAt">)[], body: string): BoletoReview {
+  const latest = latestBoletoTemplates(templates, body);
   const found = BOLETO_TEMPLATE_KINDS.flatMap((kind) => (latest[kind] ? [{ kind, template: latest[kind] }] : []));
   const read = found.map(({ template }) => template.syncedAt).filter((at) => at !== undefined).sort();
   return {
-    versions: found.map(({ kind, template: t }) => ({ kind, text: `${REVIEW_LABELS[t.status]}${t.status === "rejeitado" && t.rejectedReason ? ` (${t.rejectedReason})` : ""}` })),
+    versions: found.map(({ kind, template: t }) => ({ kind, text: `${REVIEW_LABELS[t.status]}${t.status === "rejeitado" && t.rejectedReason ? ` (${REJECTIONS[t.rejectedReason] ?? t.rejectedReason})` : ""}` })),
     // A mais antiga: a hora mostrada vale para todas.
     checkedAt: read.length === found.length ? read[0] : undefined,
   };
 }
 
-/** Uma linha: "Com os botões: em análise · Sem os botões: aprovada". */
-export const reviewText = (review: BoletoReview): string => review.versions.map((v) => `${BOLETO_KIND_LABELS[v.kind]}: ${v.text}`).join(" · ");
+/** Uma linha: "Com os botões: em análise · Sem os botões: aprovada"; na mesma situação, "Com e sem os botões: em análise". */
+export function reviewText({ versions: [first, second] }: BoletoReview): string {
+  if (first && first.text === second?.text) return `Com e sem os botões: ${first.text}`;
+  return [first, second].flatMap((v) => (v ? [`${BOLETO_KIND_LABELS[v.kind]}: ${v.text}`] : [])).join(" · ");
+}
 
-/** O modelo que sai agora: aprovado com o texto de hoje, com o PDF e com as variáveis que o INTEROS preenche; o dos botões primeiro. */
-export function sendableBoletoTemplate<T extends StoredTemplate>(templates: readonly T[], kinds: readonly BoletoTemplateKind[] = BOLETO_TEMPLATE_KINDS): { kind: BoletoTemplateKind; template: T } | null {
+/**
+ * O modelo que sai agora: aprovado, com o PDF e com o corpo do texto em uso (com outro, os dados entrariam no lugar
+ * errado); o dos botões primeiro.
+ */
+export function sendableBoletoTemplate<T extends StoredTemplate>(templates: readonly T[], body: string, kinds: readonly BoletoTemplateKind[] = BOLETO_TEMPLATE_KINDS): { kind: BoletoTemplateKind; template: T } | null {
   for (const kind of kinds) {
     const approved = templates
-      .filter((t) => boletoTemplateOf(t.name)?.kind === kind && t.status === "aprovado" && t.header === "document" && hasCurrentText(t) && placeholderCount(t.body) === placeholderCount(BOLETO_TEMPLATE_BODY))
+      .filter((t) => boletoTemplateOf(t.name)?.kind === kind && t.status === "aprovado" && t.header === "document" && sameBoletoBody(t, body) && placeholderCount(t.body) === placeholderCount(body))
       .sort((a, b) => boletoTemplateOf(b.name)!.version - boletoTemplateOf(a.name)!.version);
     if (approved[0]) return { kind, template: approved[0] };
   }
@@ -371,10 +356,10 @@ export function inSendHours(now: Date): boolean {
  */
 export type RefusalKind = "conta" | "ritmo" | "cliente";
 
-/** Limites de velocidade e indisponibilidade passageira (2, 131016, 131057, 133004). */
-const PACE = new Set([2, 4, 80007, 130429, 131016, 131056, 131057, 133004]);
-/** Token, permissão, bloqueio, cartão, número e limites da conta (0 a 131064) e o modelo: inexistente, contra a política, pausado, desativado. */
-const ACCOUNT = new Set([0, 3, 10, 190, 368, 130497, 131005, 131030, 131031, 131037, 131042, 131045, 131048, 131064, 132000, 132001, 132007, 132015, 132016]);
+/** Limites de velocidade, indisponibilidade passageira (2, 131016, 131057, 133004) e o modelo aprovado agora, que a Meta ainda não acha (132001). */
+const PACE = new Set([2, 4, 80007, 130429, 131016, 131056, 131057, 132001, 133004]);
+/** Token, permissão, bloqueio, cartão, número e limites da conta (0 a 131064) e o modelo: contra a política, pausado, desativado. */
+const ACCOUNT = new Set([0, 3, 10, 190, 368, 130497, 131005, 131030, 131031, 131037, 131042, 131045, 131048, 131064, 132000, 132007, 132015, 132016]);
 
 export function refusalKind(code: number | undefined): RefusalKind {
   if (code === undefined) return "cliente";

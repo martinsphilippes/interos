@@ -1,9 +1,10 @@
 "use client";
 
 import * as React from "react";
-import { Pause, Play, Send, Undo2 } from "lucide-react";
-import type { BoletoSendRow, MetaSendStatus } from "@/server/finance/boleto-send";
+import { Pause, Pencil, Play, Send, Undo2 } from "lucide-react";
+import type { BoletoMessages, BoletoSendRow, MetaSendStatus } from "@/server/finance/boleto-send";
 import { checkBoletoTemplatesAction, createBoletoTemplatesAction, previewBoletoSendAction, queueBoletoSendsAction, returnBoletoSendsAction, sendBoletoTestAction, setBoletoQueuePausedAction } from "@/server/finance/boleto-send-actions";
+import { boletoMetaText } from "@/domain/boleto-meta-text";
 import { dailyRoom, daysToSend, reviewText } from "@/domain/boleto-send";
 import { formatCurrency, formatDateTime, formatNumber } from "@/lib/format";
 import { ScreenLink } from "@/components/auth/access-provider";
@@ -14,13 +15,14 @@ import { Dialog, DialogBody, DialogContent, DialogDescription, DialogFooter, Dia
 import { Progress } from "@/components/ui/progress";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { toast } from "@/components/ui/toast";
-import { MessageBubble, Notice, SampleDialog } from "./boleto-send-parts";
+import { MetaMessageDialog } from "./boleto-message-dialog";
+import { MetaMessage, Notice, SampleDialog } from "./boleto-send-parts";
 import { useFinanceAction } from "./use-finance-action";
 
 const boletos = (n: number) => `${formatNumber(n)} boleto${n === 1 ? "" : "s"}`;
 
 /** O que falta para a via da Meta funcionar; null = pronta. */
-function missingStep(meta: MetaSendStatus): { text: React.ReactNode; action?: "criar" | "verificar"; setup?: boolean } | null {
+function missingStep(meta: MetaSendStatus): { text: React.ReactNode; action?: "criar" | "verificar" | "editar"; setup?: boolean } | null {
   if (!meta.connected)
     return {
       setup: true,
@@ -30,37 +32,57 @@ function missingStep(meta: MetaSendStatus): { text: React.ReactNode; action?: "c
         </>
       ),
     };
-  const { state, reason } = meta.template;
+  const { state } = meta.template;
   if (state === "aprovada") return null;
   if (!meta.account) return { setup: true, text: "O número está ligado, mas falta o ID da conta do WhatsApp Business: sem ele não dá para criar a mensagem na Meta." };
   if (state === "falta") return { action: "criar", text: "Antes do primeiro envio, a Meta precisa aprovar a mensagem. Costuma levar de alguns minutos a 24 horas." };
-  if (state === "em_analise") return { action: "verificar", text: "A Meta está analisando a mensagem. Costuma levar de alguns minutos a 24 horas." };
+  if (state === "em_analise") return { action: "verificar", text: "A Meta está analisando a mensagem. Costuma levar de alguns minutos a 24 horas, e esta tela avisa sozinha." };
   if (state === "pausada") return { action: "verificar", text: "A Meta pausou a mensagem por causa da reação de clientes (bloqueios ou denúncias). Enquanto isso, nada sai por aqui." };
-  return { action: "criar", text: `A Meta recusou a mensagem${reason ? `. Motivo informado: ${reason}` : ""}.` };
+  return { action: "editar", text: "A Meta recusou a mensagem. Mude o texto e mande de novo." };
 }
 
-/** Via 1: o INTEROS envia sozinho pela Meta, com o PDF e os botões que copiam o código e o Pix. */
+/** O que vale saber da mensagem aprovada antes de enviar. */
+function templateWarnings({ state, kind, marketing, buttonsPending }: MetaSendStatus["template"]): string[] {
+  const out: string[] = [];
+  if (state === "aprovada" && kind === "codigo")
+    out.push(
+      buttonsPending
+        ? "Por enquanto a mensagem vai sem os botões de copiar o código e o Pix: a Meta ainda está analisando a versão com eles."
+        : "A mensagem vai sem os botões de copiar o código e o Pix: a Meta não aprovou a versão com eles.",
+    );
+  if (marketing) out.push("A Meta tratou esta mensagem como propaganda: cada envio custa mais e alguns clientes podem não receber. Para ela voltar a ser aviso de cobrança, tire do texto as frases de festa ou de oferta.");
+  return out;
+}
+
+/** Via 1: o INTEROS envia sozinho pela Meta, com o PDF e, quando aprovados, os botões que copiam o código e o Pix. */
 export function MetaSendCard({
   meta,
   rows,
   chosen,
-  sample,
+  message,
   canEditTemplates,
+  canEditMessage,
 }: {
   meta: MetaSendStatus;
   rows: BoletoSendRow[];
   /** Os que a pessoa deixou marcados para enviar. */
   chosen: BoletoSendRow[];
-  sample?: string;
+  /** O texto em uso e os dados inventados da prévia. */
+  message?: BoletoMessages["meta"];
+  /** Cria modelos na Meta (Canais e filas). */
   canEditTemplates: boolean;
+  /** Muda o texto que vai para os clientes; o texto novo também cria modelo. */
+  canEditMessage: boolean;
 }) {
   const { pending, run } = useFinanceAction();
-  const [dialog, setDialog] = React.useState<"enviar" | "mensagem" | "tirar" | null>(null);
+  const [dialog, setDialog] = React.useState<"enviar" | "mensagem" | "editar" | "tirar" | null>(null);
   const byMeta = rows.filter((r) => r.via === "meta");
   const queued = byMeta.filter((r) => r.group === "fila").length;
   const sent = byMeta.filter((r) => r.group === "enviado").length;
   const missing = missingStep(meta);
   const room = dailyRoom(meta.limit, meta.used);
+  const canEdit = Boolean(message) && canEditTemplates && canEditMessage;
+  const button = "h-11 md:h-9";
 
   const createMessage = () =>
     run(
@@ -82,106 +104,83 @@ export function MetaSendCard({
     <Card className="flex flex-col">
       <CardHeader>
         <CardTitle>Pela Meta</CardTitle>
-        <CardDescription>O INTEROS envia sozinho, das 8h às 20h, com o PDF e os botões de copiar o código e o Pix.</CardDescription>
+        <CardDescription>O INTEROS envia sozinho, das 8h às 20h, com o PDF do boleto.</CardDescription>
       </CardHeader>
       <CardContent className="flex flex-1 flex-col gap-3 pt-0">
         {missing ? (
-          <>
-            <Notice>
-              <span className="text-muted">{missing.text}</span>
-              {!missing.setup && meta.review.versions.length > 0 ? (
-                <span className="mt-1 block">
-                  {reviewText(meta.review)}
-                  {meta.review.checkedAt ? <span className="block text-xs text-muted">Lido na Meta em {formatDateTime(meta.review.checkedAt)}</span> : null}
-                </span>
-              ) : null}
-              {missing.action && !canEditTemplates ? <span className="mt-1 block text-muted">Quem administra a Central de Atendimento pode resolver isso.</span> : null}
-            </Notice>
-            <div className="mt-auto flex flex-wrap gap-2 max-sm:*:flex-1">
-              {missing.action === "criar" && canEditTemplates ? (
-                <Button className="h-11 md:h-9" loading={pending} disabled={!sample} onClick={createMessage}>
-                  {meta.template.state === "recusada" ? "Mandar uma versão nova" : "Criar a mensagem na Meta"}
-                </Button>
-              ) : null}
-              {missing.action === "verificar" && canEditTemplates ? (
-                <Button variant="outline" className="h-11 md:h-9" loading={pending} onClick={() => checkMessage()}>
-                  Verificar agora
-                </Button>
-              ) : null}
-              {missing.setup ? (
-                <Button asChild variant="outline" className="h-11 md:h-9">
-                  <ScreenLink href="/comunicacao/ativacao">Ver o que falta ligar</ScreenLink>
-                </Button>
-              ) : null}
-              {sample ? (
-                <Button variant="ghost" className="h-11 md:h-9" onClick={() => setDialog("mensagem")}>
-                  Ver a mensagem
-                </Button>
-              ) : null}
-            </div>
-          </>
-        ) : (
-          <>
-            {queued > 0 ? (
-              <Notice tone={meta.paused?.error ? "danger" : "info"}>
-                <p className="font-medium">
-                  {meta.paused ? "Envio parado" : meta.running ? "Enviando" : "Na fila"} · faltam {formatNumber(queued)}
-                </p>
-                <p className={meta.paused?.error ? "" : "text-muted"}>
-                  {meta.paused?.error
-                    ? meta.paused.reason
-                    : meta.paused
-                      ? `Pausado${meta.paused.byName ? ` por ${meta.paused.byName}` : ""}. Nada sai até alguém continuar.`
-                      : meta.running
-                        ? "Pode fechar esta tela: o envio continua."
-                        : `${meta.hold ?? (meta.lastRun?.note || "Continua em até 5 minutos")}. O INTEROS segue sozinho.`}
-                </p>
-                <Progress value={(100 * sent) / (sent + queued)} size="sm" className="mt-2" aria-label="Boletos enviados pela Meta" />
-                <div className="mt-2.5 flex flex-wrap gap-2 max-sm:*:flex-1">
-                  <Button variant="outline" size="sm" className="h-11 md:h-8" loading={pending} onClick={() => run(() => setBoletoQueuePausedAction({ paused: !meta.paused }), meta.paused ? "Envio retomado" : "Envio pausado")}>
-                    {meta.paused ? <Play /> : <Pause />} {meta.paused?.error ? "Já resolvi, continuar" : meta.paused ? "Continuar" : "Pausar"}
-                  </Button>
-                  <Button variant="ghost" size="sm" className="h-11 md:h-8" disabled={pending} onClick={() => setDialog("tirar")}>
-                    <Undo2 /> Tirar todos da fila
-                  </Button>
-                </div>
-              </Notice>
-            ) : meta.paused ? (
-              <Notice tone={meta.paused.error ? "danger" : "warning"}>
-                <p>{meta.paused.error ? meta.paused.reason : `Envio pausado${meta.paused.byName ? ` por ${meta.paused.byName}` : ""}.`}</p>
-                <Button variant="outline" size="sm" className="mt-2 h-11 md:h-8" loading={pending} onClick={() => run(() => setBoletoQueuePausedAction({ paused: false }), "Envio liberado")}>
-                  <Play /> Liberar o envio
-                </Button>
-              </Notice>
+          <Notice>
+            <span className="text-muted">{missing.text}</span>
+            {!missing.setup && meta.review.versions.length > 0 ? (
+              <span className="mt-1 block">
+                {reviewText(meta.review)}
+                {meta.review.checkedAt ? <span className="block text-xs text-muted">Lido na Meta em {formatDateTime(meta.review.checkedAt)}</span> : null}
+              </span>
             ) : null}
-            <p className="text-sm text-muted">
-              {meta.limit === null
-                ? "Sem limite diário na Meta."
-                : `A Meta deixa falar com ${formatNumber(meta.limit)} clientes por dia: hoje ainda cabem ${formatNumber(Math.max(0, room - queued))}. O resto sai nos dias seguintes, sozinho.`}
-            </p>
-            <div className="mt-auto flex flex-wrap gap-2 max-sm:*:flex-1">
-              <Button className="h-11 md:h-9" disabled={chosen.length === 0 || pending} onClick={() => setDialog("enviar")}>
-                <Send /> Enviar {boletos(chosen.length)}
-              </Button>
-              {sample ? (
-                <Button variant="ghost" className="h-11 md:h-9" aria-label="Fazer um teste pela Meta" onClick={() => setDialog("mensagem")}>
-                  Fazer um teste
-                </Button>
-              ) : null}
-            </div>
-          </>
+            {missing.action && !canEditTemplates ? <span className="mt-1 block text-muted">Quem administra a Central de Atendimento pode resolver isso.</span> : null}
+          </Notice>
+        ) : null}
+        {templateWarnings(meta.template).map((text) => (
+          <Notice key={text} tone="warning">
+            {text}
+          </Notice>
+        ))}
+        {queued > 0 || meta.paused ? <QueuePanel meta={meta} queued={queued} sent={sent} pending={pending} run={run} onClear={() => setDialog("tirar")} /> : null}
+        {missing ? null : (
+          <p className="text-sm text-muted">
+            {meta.limit === null
+              ? "Sem limite diário na Meta."
+              : `A Meta deixa falar com ${formatNumber(meta.limit)} clientes por dia: hoje ainda cabem ${formatNumber(Math.max(0, room - queued))}. O resto sai nos dias seguintes, sozinho.`}
+          </p>
         )}
+        <div className="mt-auto flex flex-wrap gap-2 max-sm:*:flex-1">
+          {missing ? null : (
+            <Button className={button} disabled={chosen.length === 0 || pending} onClick={() => setDialog("enviar")}>
+              <Send /> Enviar {boletos(chosen.length)}
+            </Button>
+          )}
+          {missing?.action === "criar" && canEditTemplates ? (
+            <Button className={button} loading={pending} disabled={!message} onClick={createMessage}>
+              Criar a mensagem na Meta
+            </Button>
+          ) : null}
+          {missing?.action === "verificar" && canEditTemplates ? (
+            <Button variant="outline" className={button} loading={pending} onClick={checkMessage}>
+              Verificar agora
+            </Button>
+          ) : null}
+          {missing?.setup ? (
+            <Button asChild variant="outline" className={button}>
+              <ScreenLink href="/comunicacao/ativacao">Ver o que falta ligar</ScreenLink>
+            </Button>
+          ) : null}
+          {canEdit ? (
+            <Button variant={missing?.action === "editar" ? "primary" : "outline"} className={button} aria-label="Editar a mensagem da Meta" onClick={() => setDialog("editar")}>
+              <Pencil /> Editar a mensagem
+            </Button>
+          ) : null}
+          {missing?.action === "editar" && canEditTemplates ? (
+            <Button variant="outline" className={button} loading={pending} disabled={!message} onClick={createMessage}>
+              Mandar o mesmo texto de novo
+            </Button>
+          ) : null}
+          {message && (!missing || !canEdit) ? (
+            <Button variant="ghost" className={button} aria-label={missing ? "Ver a mensagem da Meta" : "Fazer um teste pela Meta"} onClick={() => setDialog("mensagem")}>
+              {missing ? "Ver a mensagem" : "Fazer um teste"}
+            </Button>
+          ) : null}
+        </div>
       </CardContent>
 
-      {dialog === "mensagem" && sample ? (
+      {dialog === "mensagem" && message ? (
         <SampleDialog
           title="Mensagem pela Meta"
-          text={sample}
-          note="O PDF do boleto vai no topo. Embaixo, os botões de copiar o código e o Pix."
-          test={missing ? undefined : { label: "Enviar teste", pending, onTest: (phone) => void run(() => sendBoletoTestAction({ phone }), "Teste enviado: veja o seu WhatsApp") }}
+          test={missing ? undefined : { label: "Enviar teste", pending, onTest: (phone) => void run(() => sendBoletoTestAction({ phone }), "Teste enviado. Se não chegar em um minuto, use «Testar conexão» em Canais e filas › WhatsApp.") }}
           onClose={() => setDialog(null)}
-        />
+        >
+          <MetaMessage text={boletoMetaText(message.text, message.sample)} buttons={meta.template.kind !== "codigo"} />
+        </SampleDialog>
       ) : null}
+      {dialog === "editar" && message ? <MetaMessageDialog message={message} meta={meta} queued={queued} onClose={() => setDialog(null)} /> : null}
       {dialog === "enviar" ? <MetaSendDialog meta={meta} chosen={chosen} queued={queued} first={sent === 0} onClose={() => setDialog(null)} /> : null}
       <ConfirmDialog
         open={dialog === "tirar"}
@@ -192,6 +191,46 @@ export function MetaSendCard({
         onConfirm={async () => void (await run(() => returnBoletoSendsAction({}), (r) => `${boletos(r.count)} de volta para «A enviar»`))}
       />
     </Card>
+  );
+}
+
+/** A fila andando, esperando ou parada: aparece mesmo quando a mensagem mudou e espera a Meta. */
+function QueuePanel({ meta, queued, sent, pending, run, onClear }: { meta: MetaSendStatus; queued: number; sent: number; pending: boolean; run: ReturnType<typeof useFinanceAction>["run"]; onClear: () => void }) {
+  const { paused } = meta;
+  const button = "h-11 md:h-8";
+  if (queued === 0)
+    return paused ? (
+      <Notice tone={paused.error ? "danger" : "warning"}>
+        <p>{paused.error ? paused.reason : `Envio pausado${paused.byName ? ` por ${paused.byName}` : ""}.`}</p>
+        <Button variant="outline" size="sm" className={`mt-2 ${button}`} loading={pending} onClick={() => run(() => setBoletoQueuePausedAction({ paused: false }), "Envio liberado")}>
+          <Play /> Liberar o envio
+        </Button>
+      </Notice>
+    ) : null;
+  return (
+    <Notice tone={paused?.error ? "danger" : "info"}>
+      <p className="font-medium">
+        {paused ? "Envio parado" : meta.running ? "Enviando" : "Na fila"} · faltam {formatNumber(queued)}
+      </p>
+      <p className={paused?.error ? "" : "text-muted"}>
+        {paused?.error
+          ? paused.reason
+          : paused
+            ? `Pausado${paused.byName ? ` por ${paused.byName}` : ""}. Nada sai até alguém continuar.`
+            : meta.running
+              ? "Pode fechar esta tela: o envio continua."
+              : `${(meta.hold ?? (meta.lastRun?.note || "Continua em até 5 minutos")).replace(/\.$/, "")}. O INTEROS segue sozinho.`}
+      </p>
+      <Progress value={(100 * sent) / (sent + queued)} size="sm" className="mt-2" aria-label="Boletos enviados pela Meta" />
+      <div className="mt-2.5 flex flex-wrap gap-2 max-sm:*:flex-1">
+        <Button variant="outline" size="sm" className={button} loading={pending} onClick={() => run(() => setBoletoQueuePausedAction({ paused: !paused }), paused ? "Envio retomado" : "Envio pausado")}>
+          {paused ? <Play /> : <Pause />} {paused?.error ? "Já resolvi, continuar" : paused ? "Continuar" : "Pausar"}
+        </Button>
+        <Button variant="ghost" size="sm" className={button} disabled={pending} onClick={onClear}>
+          <Undo2 /> Tirar todos da fila
+        </Button>
+      </div>
+    </Notice>
   );
 }
 
@@ -206,13 +245,13 @@ function MetaSendDialog({ meta, chosen, queued, first, onClose }: { meta: MetaSe
   const picked = size === "todos" ? chosen : chosen.slice(0, Number(size));
   const days = daysToSend(picked.length, meta.limit, Math.max(0, dailyRoom(meta.limit, meta.used) - queued));
   const billingId = chosen[0]?.id;
-  const [preview, setPreview] = React.useState<{ to: string; text: string } | { error: string } | null>(null);
+  const [preview, setPreview] = React.useState<{ to: string; text: string; buttons: boolean } | { error: string } | null>(null);
   React.useEffect(() => {
     let gone = false;
     if (!billingId) return;
     previewBoletoSendAction({ billingId })
       .then((r) => {
-        if (!gone) setPreview(r.ok ? { to: [r.data.client, r.data.contact, r.data.phone].filter(Boolean).join(" · "), text: r.data.meta } : { error: r.error });
+        if (!gone) setPreview(r.ok ? { to: [r.data.client, r.data.contact, r.data.phone].filter(Boolean).join(" · "), text: r.data.meta, buttons: r.data.metaButtons } : { error: r.error });
       })
       .catch(() => !gone && setPreview({ error: "Não foi possível montar a mensagem agora." }));
     return () => {
@@ -251,7 +290,7 @@ function MetaSendDialog({ meta, chosen, queued, first, onClose }: { meta: MetaSe
           ) : null}
           <div className="flex flex-col gap-1.5">
             <p className="text-xs text-muted">{preview && "to" in preview ? `A primeira vai para ${preview.to}` : "A primeira mensagem"}</p>
-            {preview === null ? <p className="text-sm text-muted">Montando a mensagem…</p> : "text" in preview ? <MessageBubble>{preview.text}</MessageBubble> : <Notice tone="warning">{preview.error}</Notice>}
+            {preview === null ? <p className="text-sm text-muted">Montando a mensagem…</p> : "text" in preview ? <MetaMessage text={preview.text} buttons={preview.buttons} /> : <Notice tone="warning">{preview.error}</Notice>}
           </div>
         </DialogBody>
         <DialogFooter>

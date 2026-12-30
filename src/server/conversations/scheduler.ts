@@ -9,7 +9,7 @@ import "server-only";
  * 4. Aviso de posição na fila (mensagem automática).
  * 5. Cliente que parou de responder: lembrete e, depois, encerramento automático.
  * 6. Limpeza dos registros técnicos com mais de 30 dias.
- * 7. Sincronização dos modelos do WhatsApp com a Meta (a cada hora).
+ * 7. Sincronização dos modelos do WhatsApp com a Meta (a cada hora; com modelo em análise, a cada execução).
  * 8. Alertas do gerente (fila cheia, SLA em risco, cliente sem resposta, pausa longa), quando ligados.
  * 9. Arquivos do WhatsApp que não puderam ser baixados na hora (até a Meta apagá-los, em 7 dias).
  * 10. Boletos na fila de envio em lote pela Meta (tela «Enviar boletos»).
@@ -24,7 +24,7 @@ import { isOpenConversation } from "@/domain/conversations";
 import { CHANNEL_EVENT_RETENTION_DAYS } from "./channel-events";
 import { addConversationNote, closeConversation, distributeWaiting, routeNewConversation, SYSTEM_ACTOR } from "./service";
 import { getAutoMessages, sendAutoMessage } from "./auto-messages";
-import { syncTemplatesFromMeta } from "./templates";
+import { listTemplates, syncTemplatesFromMeta } from "./templates";
 import { patchFields } from "./store";
 
 const MENU_TIMEOUT_MS = 10 * 60_000;
@@ -128,7 +128,7 @@ export async function runCentralSweep(now: Date = new Date()): Promise<CentralSw
   await step(report, "modelos do WhatsApp", async () => {
     const docs = await list<Settings>(COLLECTIONS.settings, { where: [["key", "==", STATE_SETTING]] });
     const last = (docs[0]?.value as { templatesSyncedAt?: string } | undefined)?.templatesSyncedAt;
-    if (last && t - new Date(last).getTime() < 3600_000) return "sincronizados há menos de 1 h";
+    if (last && t - new Date(last).getTime() < 3600_000 && !(await listTemplates()).some((m) => m.status === "em_analise" && m.metaId)) return "sincronizados há menos de 1 h";
     if (!(await getWhatsappCredentials()).businessAccountId) return "conta do WhatsApp Business não configurada";
     const r = await syncTemplatesFromMeta();
     const value = { ...(docs[0]?.value ?? {}), templatesSyncedAt: nowIso() };

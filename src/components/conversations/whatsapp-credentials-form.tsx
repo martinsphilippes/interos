@@ -32,8 +32,8 @@ function randomToken(): string {
   return `interos-${Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("")}`;
 }
 
-/** Os dados da Meta do número (Canais e filas › WhatsApp). Segredo vazio mantém o que está salvo. */
-export function WhatsappCredentialsForm({ status, canEdit }: { status: WhatsappSetupStatus; canEdit: boolean }) {
+/** Os dados da Meta do número (Canais e filas › WhatsApp). Segredo vazio mantém o que está salvo. `onSaved` confere o que foi salvo. */
+export function WhatsappCredentialsForm({ status, canEdit, onSaved }: { status: WhatsappSetupStatus; canEdit: boolean; onSaved?: () => void }) {
   const router = useRouter();
   const [plain, setPlain] = React.useState({ label: status.label, displayPhone: status.displayPhone, appId: status.appId, businessAccountId: status.businessAccountId, phoneNumberId: status.phoneNumberId });
   const [secrets, setSecrets] = React.useState({ token: "", appSecret: "", verifyToken: "" });
@@ -50,8 +50,9 @@ export function WhatsappCredentialsForm({ status, canEdit }: { status: WhatsappS
       if (!r.ok) return setError(r.error);
       setError(null);
       setSecrets({ token: "", appSecret: "", verifyToken: "" });
-      toast.success("Dados do WhatsApp salvos");
+      toast.success(onSaved ? "Dados do WhatsApp salvos. Conferindo na Meta…" : "Dados do WhatsApp salvos");
       router.refresh();
+      onSaved?.();
     });
   };
   const setPaused = async (paused: boolean) => {

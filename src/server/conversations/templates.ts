@@ -10,7 +10,7 @@ import "server-only";
 import { FieldValue } from "@/server/docdb";
 import { createIfAbsent, getById, list, nowIso, update } from "@/server/db";
 import { BusinessError } from "@/server/auth/error-classes";
-import { createWhatsappTemplate, listWhatsappTemplates, type MetaTemplate } from "@/server/integrations/whatsapp-cloud";
+import { createWhatsappTemplate, listWhatsappTemplates, otherAccountProblem, type MetaTemplate } from "@/server/integrations/whatsapp-cloud";
 import { COLLECTIONS, type Communication, type MessageTemplate, type TemplateCategory, type TemplateContext, type TemplateStatus } from "@/domain/types";
 import { MESSAGE_VARIABLES, isMessageVariable, placeholderCount, placeholdersValid, templateNameOf, variablesFor } from "@/domain/message-variables";
 
@@ -167,6 +167,8 @@ export async function saveTemplate(input: SaveTemplateInput): Promise<{ template
   const language = "pt_BR";
   const id = templateId(name, language);
   if (await getTemplate(id)) throw new BusinessError("Já existe um modelo com esse nome: crie uma versão nova (ex.: _v2)");
+  const problem = await otherAccountProblem();
+  if (problem) throw new BusinessError(problem);
   const n = placeholderCount(input.body);
   const variables = input.variables.slice(0, n);
   const examples = variables.map((v) => MESSAGE_VARIABLES[v as keyof typeof MESSAGE_VARIABLES].example);

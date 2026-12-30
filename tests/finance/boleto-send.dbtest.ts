@@ -5,14 +5,15 @@
  *   horário e pausa; recusa da conta para a fila e devolve a mensagem; ritmo espera; cinco falhas seguidas param; avisos
  *   da Meta; rodada interrompida; cobrança paga, cancelada ou vencida enquanto esperava;
  * - pelo aplicativo do aparelho: separar, abrir, confirmar, pular, número errado, parar, e uma pessoa de cada vez;
- * - o «Enviar boleto» de uma cobrança marca o envio; os modelos na Meta; a lista da tela.
+ * - o «Enviar boleto» de uma cobrança marca o envio; os modelos na Meta; a lista da tela;
+ * - a mensagem da Meta que a empresa escreveu: análise, espera, recusa, volta ao texto aprovado e conta trocada.
  *
  * O relógio fica em 2031: as mensagens de outros testes não contam no limite de 24 h. Tudo com prefixo próprio, apagado
  * no fim; o estado da fila e a mensagem da empresa (settings) que existirem antes voltam no fim.
  */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Billing, BillingBoletoSend, Client, Communication, Contact, Contract, CurrentUser, DomainEvent, MessageTemplate, Notification, PortalLink, Settings } from "@/domain/types";
-import type { MetaTemplate, OutboundWhatsappTemplate } from "@/server/integrations/whatsapp-cloud";
+import type { MetaTemplate, NewWhatsappTemplate, OutboundWhatsappTemplate } from "@/server/integrations/whatsapp-cloud";
 import type { ProviderResult } from "@/server/integrations/providers";
 import { pixCrc16 } from "@/domain/bradesco-cobranca";
 import { bradescoBoleto } from "../integrations/boleto-fixture";
@@ -22,8 +23,10 @@ const meta = vi.hoisted(() => ({
   limit: vi.fn<() => Promise<{ ok: true; tier: string } | { ok: false; error: string }>>(),
   sample: vi.fn(async () => ({ ok: true as const, handle: "4::x" })),
   list: vi.fn<() => Promise<{ ok: true; templates: MetaTemplate[]; complete: boolean }>>(),
-  create: vi.fn(async (input: { name: string; examples?: string[] }) => ({ ok: true as const, id: `meta_${input.name}`, status: "PENDING" })),
+  create: vi.fn<(input: NewWhatsappTemplate) => Promise<Created>>(async (input) => ({ ok: true, id: `meta_${input.name}`, status: "PENDING" })),
+  otherAccount: vi.fn(async (): Promise<string | null> => null),
 }));
+type Created = { ok: true; id: string; status: string; category?: string } | { ok: false; error: string };
 /** Conta do contrato de cobrança: os boletos dos testes saem dela. */
 const ACCOUNT = vi.hoisted(() => ({ agency: "0386", account: "0041000" }));
 vi.mock("@/server/integrations/whatsapp-cloud", async (importOriginal) => ({
@@ -33,6 +36,7 @@ vi.mock("@/server/integrations/whatsapp-cloud", async (importOriginal) => ({
   uploadTemplateSample: meta.sample,
   createWhatsappTemplate: meta.create,
   listWhatsappTemplates: meta.list,
+  otherAccountProblem: meta.otherAccount,
 }));
 vi.mock("@/server/finance/boleto-pdf", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/server/finance/boleto-pdf")>()),
@@ -46,7 +50,8 @@ const { COLLECTIONS } = await import("@/domain/types");
 const { applyWhatsappStatuses } = await import("@/server/integrations/communications");
 const { sendBillingMessage } = await import("@/server/finance/service");
 const { SYSTEM_ACTOR } = await import("@/server/finance/billing");
-const { BOLETO_TEMPLATE_BODY, BOLETO_TEMPLATE_KINDS, SAMPLE_BOLETO_LINE, SAMPLE_PORTAL_URL } = await import("@/domain/boleto-send");
+const { BOLETO_RESERVE_FOOTER, BOLETO_TEMPLATE_KINDS, SAMPLE_BOLETO_LINE, SAMPLE_PORTAL_URL } = await import("@/domain/boleto-send");
+const { boletoMetaBody, DEFAULT_BOLETO_META_TEXT } = await import("@/domain/boleto-meta-text");
 const { DEFAULT_BOLETO_TEXT } = await import("@/domain/boleto-text");
 const { varyBoletoText } = await import("@/domain/boleto-variation");
 const { PORTAL_BOLETO_URL_MASK, PORTAL_URL_MASK } = await import("@/domain/portal");
@@ -62,6 +67,7 @@ const {
   resumeBoletoQueue,
   returnBoletoSends,
   runBoletoQueue,
+  saveBoletoMetaMessage,
   sendBoletoTest,
   stepDeviceSends,
   syncBoletoSends,
@@ -72,6 +78,8 @@ const ANA = { id: `${RUN}_ana`, name: "Ana Teste", role: "admin", isAdmin: true,
 const BIA = { ...ANA, id: `${RUN}_bia`, name: "Bia Teste" } as CurrentUser;
 const QUEUE_DOC = "setting_envio_boletos";
 const MESSAGE_DOC = "setting_mensagem_boleto";
+/** O corpo de quem nunca editou a mensagem da Meta. */
+const DEFAULT_BODY = boletoMetaBody(DEFAULT_BOLETO_META_TEXT);
 const ENV = { WHATSAPP_ACCESS_TOKEN: "teste-sem-envio", WHATSAPP_PHONE_NUMBER_ID: "000000000000000", WHATSAPP_BUSINESS_ACCOUNT_ID: "777", NEXT_PUBLIC_APP_URL: "https://interos.test" };
 /** Pix copia e cola bem formado (o dígito do fim confere). */
 const PIX = ((body: string) => body + pixCrc16(body))("00020126180014BR.GOV.BCB.PIX6304");
@@ -134,7 +142,7 @@ beforeAll(async () => {
   for (const [name, value] of Object.entries(ENV)) vi.stubEnv(name, value);
   [saved.queue, saved.message] = await Promise.all([QUEUE_DOC, MESSAGE_DOC].map((id) => getById<Settings>(COLLECTIONS.settings, id)));
   for (const kind of BOLETO_TEMPLATE_KINDS) {
-    await create<MessageTemplate>(COLLECTIONS.messageTemplates, { name: `boleto_pdf_${kind}_v1`, language: "pt_BR", category: "utilidade", status: kind === "botao" ? "aprovado" : "em_analise", body: BOLETO_TEMPLATE_BODY, header: "document", variables: [], context: "cobranca" } as never, `${RUN}_${kind}`);
+    await create<MessageTemplate>(COLLECTIONS.messageTemplates, { name: `boleto_pdf_${kind}_v1`, language: "pt_BR", category: "utilidade", status: kind === "botao" ? "aprovado" : "em_analise", body: DEFAULT_BODY, header: "document", variables: [], context: "cobranca" } as never, `${RUN}_${kind}`);
   }
 });
 
@@ -150,7 +158,7 @@ afterEach(() => vi.restoreAllMocks());
 afterAll(async () => {
   const like = `${RUN}%`;
   for (const table of ["communications", "events", "timeline_events", "portal_links", "contacts"]) await sql()`delete from interos.${sql()(table)} where data->>'clientId' like ${like}`;
-  await sql()`delete from interos.events where data->'actor'->>'id' like ${like}`;
+  await sql()`delete from interos.events where data->>'actorId' like ${like}`;
   await sql()`delete from interos.communications where data->>'createdBy' like ${like}`;
   await sql()`delete from interos.notifications where data->>'userId' like ${like}`;
   for (const table of ["billing", "contracts", "clients", "message_templates"]) await sql()`delete from interos.${sql()(table)} where id like ${like}`;
@@ -597,6 +605,104 @@ describe("a mensagem que a empresa escreveu", () => {
   });
 });
 
+describe("a mensagem da Meta que a empresa escreveu", () => {
+  const ANA_REF = { id: ANA.id, name: ANA.name };
+  const TEXT = "Prezado {cliente},\n\nO boleto de *{valor}* vence em {vencimento} e está no PDF acima.\n\nCódigo do boleto:\n{linhaDigitavel}\n\nEquipe INTERCERT";
+  const setTemplates = (names: string[], patch: Partial<MessageTemplate>) => sql()`update interos.message_templates set data = data || ${sql().json(patch as never)} where data->>'name' in ${sql()(names)}`;
+  const created = () => meta.create.mock.calls.map(([input]) => input.name);
+  const inUse = async () => (await boletoMessages())?.meta;
+
+  const cleanNew = () => sql()`delete from interos.message_templates where data->>'metaId' like 'meta_boleto_pdf_%'`;
+  beforeEach(async () => {
+    await cleanNew();
+    meta.create.mockReset().mockImplementation(async (input) => ({ ok: true, id: `meta_${input.name}`, status: "PENDING" }));
+    meta.otherAccount.mockReset().mockResolvedValue(null);
+    meta.sample.mockClear();
+  });
+  afterAll(async () => {
+    await cleanNew();
+    meta.create.mockClear();
+    meta.sample.mockClear();
+  });
+
+  it("texto novo vai para a análise nos dois modelos; a fila espera e sai com ele depois de aprovado", async () => {
+    const [c] = await boletos(1);
+    await queueBoletoSends(ANA, [c.id]);
+    expect(await saveBoletoMetaMessage(`  ${TEXT}\n\n\n`, ANA_REF)).toEqual({ state: "em_analise" });
+    expect(created()).toEqual(["boleto_pdf_botao_v2", "boleto_pdf_codigo_v2"]);
+    expect(meta.create.mock.calls[0][0]).toMatchObject({ body: boletoMetaBody(TEXT), examples: ["CLIENTE DE EXEMPLO LTDA", "R$ 150,00", "05/01/2027", expect.stringMatching(/^03399\.02694 /)] });
+    expect(await inUse()).toMatchObject({ text: TEXT, changed: { byName: "Ana Teste" } });
+    // Para voltar num toque: o último texto que ela aprovou.
+    expect((await metaSendStatus()).template).toMatchObject({ state: "em_analise", lastApproved: DEFAULT_BOLETO_META_TEXT });
+    expect(await runBoletoQueue(60_000)).toBe("1 na fila · A mensagem dos boletos não está aprovada na Meta");
+    expect(meta.send).not.toHaveBeenCalled();
+
+    // Só o sem botões foi aprovado: já envia, e a tela conta que os botões ainda estão na análise.
+    await setTemplates(["boleto_pdf_codigo_v2"], { status: "aprovado" });
+    expect((await metaSendStatus()).template).toMatchObject({ state: "aprovada", kind: "codigo", buttonsPending: true });
+    await setTemplates(["boleto_pdf_botao_v2"], { status: "aprovado", category: "marketing" });
+    expect((await metaSendStatus()).template).toMatchObject({ state: "aprovada", kind: "botao", buttonsPending: undefined, marketing: true });
+    expect(await runBoletoQueue(60_000)).toBe("1 enviado(s)");
+    const [, template] = meta.send.mock.calls[0];
+    expect(template).toMatchObject({ name: "boleto_pdf_botao_v2", params: [expect.stringMatching(/^CLIENTE \d{4} LTDA$/), expect.stringMatching(/^R\$ \d+,00$/), expect.stringMatching(/2031$/), (await load(c.id)).boleto!.linhaDigitavel] });
+    expect((await messagesTo(c))[0].body).toMatch(/^Prezado CLIENTE \d{4} LTDA,\n\nO boleto de \*R\$ \d+,00\* vence em /);
+    // O texto não tem o link do portal: nenhum nasce.
+    expect(await linksOf(c)).toEqual([]);
+    const changes = (await list<DomainEvent>(COLLECTIONS.events, { where: [["actorId", "==", ANA.id]] })).filter((e) => e.type === "settings.updated").map((e) => e.title);
+    expect(changes).toContain("Ana Teste mudou a mensagem dos boletos pela Meta");
+  });
+
+  it("de volta ao texto que a Meta já aprovou: vale na hora, sem outra análise", async () => {
+    await saveBoletoMetaMessage(TEXT, ANA_REF);
+    await setTemplates(["boleto_pdf_codigo_v1"], { status: "aprovado" });
+    meta.create.mockClear();
+    expect(await saveBoletoMetaMessage(DEFAULT_BOLETO_META_TEXT, ANA_REF)).toEqual({ state: "aprovada" });
+    expect(created()).toEqual([]);
+    const [c] = await boletos(1);
+    await queueBoletoSends(ANA, [c.id]);
+    await runBoletoQueue(60_000);
+    expect(meta.send.mock.calls[0][1]).toMatchObject({ name: "boleto_pdf_botao_v1" });
+    await setTemplates(["boleto_pdf_codigo_v1"], { status: "em_analise" });
+  });
+
+  it("a Meta não aceita nem analisar, ou o texto tem problema: nada muda, e o motivo aparece", async () => {
+    meta.create.mockResolvedValue({ ok: false, error: "Muitas variáveis para o tamanho do texto (2388293)" });
+    await expect(saveBoletoMetaMessage(TEXT, ANA_REF)).rejects.toThrow("A Meta não aceitou a mensagem: Muitas variáveis para o tamanho do texto (2388293)");
+    await expect(saveBoletoMetaMessage("{cliente}, o boleto chegou.", ANA_REF)).rejects.toThrow("começa com um dado");
+    expect(await inUse()).toMatchObject({ text: DEFAULT_BOLETO_META_TEXT, changed: undefined });
+    expect((await metaSendStatus()).template.state).toBe("aprovada");
+  });
+
+  it("só um dos dois modelos entrou na análise: vale, e o outro vai quando pedirem de novo", async () => {
+    meta.create.mockResolvedValueOnce({ ok: false, error: "Botão não liberado" });
+    expect(await saveBoletoMetaMessage(TEXT, ANA_REF)).toEqual({ state: "em_analise" });
+    expect(await createBoletoTemplates(ANA_REF)).toEqual({ created: 1, errors: [] });
+    expect(created()).toEqual(["boleto_pdf_botao_v2", "boleto_pdf_codigo_v2", "boleto_pdf_botao_v2"]);
+  });
+
+  it("sem a conta ligada, o texto fica guardado e vai para a análise depois", async () => {
+    vi.stubEnv("WHATSAPP_BUSINESS_ACCOUNT_ID", "");
+    expect(await saveBoletoMetaMessage(TEXT, ANA_REF)).toEqual({ state: "falta" });
+    expect(meta.create).not.toHaveBeenCalled();
+    vi.stubEnv("WHATSAPP_BUSINESS_ACCOUNT_ID", ENV.WHATSAPP_BUSINESS_ACCOUNT_ID);
+    expect((await metaSendStatus()).template.state).toBe("falta");
+    expect(await createBoletoTemplates(ANA_REF)).toEqual({ created: 2, errors: [] });
+    expect(meta.create.mock.calls[0][0].body).toBe(boletoMetaBody(TEXT));
+  });
+
+  it("número em outra conta: não cria, não testa nem põe na fila mensagem que não serviria, e o texto continua o de antes", async () => {
+    meta.otherAccount.mockResolvedValue("O número que envia está em outra conta do WhatsApp");
+    const [c] = await boletos(1);
+    await expect(queueBoletoSends(ANA, [c.id])).rejects.toThrow("outra conta do WhatsApp");
+    await expect(sendBoletoTest("88 9811-2040", ANA_REF)).rejects.toThrow("outra conta do WhatsApp");
+    expect((await load(c.id)).boletoSend).toBeUndefined();
+    await expect(saveBoletoMetaMessage(TEXT, ANA_REF)).rejects.toThrow("outra conta do WhatsApp");
+    expect(meta.sample).not.toHaveBeenCalled();
+    expect(meta.create).not.toHaveBeenCalled();
+    expect((await inUse())?.text).toBe(DEFAULT_BOLETO_META_TEXT);
+  });
+});
+
 describe("fora do lote, modelos e tela", () => {
   it("«Enviar boleto» de uma cobrança marca o envio e o lote não repete; lembrete sem boleto não marca", async () => {
     const [c, reminded] = await boletos(2);
@@ -653,7 +759,7 @@ describe("fora do lote, modelos e tela", () => {
     expect(meta.create.mock.calls.map(([input]) => input.name)).toEqual(["boleto_pdf_botao_v2"]);
     expect((await metaSendStatus()).template.state).toBe("em_analise");
     await sql()`delete from interos.message_templates where data->>'metaId' = 'meta_boleto_pdf_botao_v2'`;
-    await sql()`update interos.message_templates set data = data || ${sql().json({ body: BOLETO_TEMPLATE_BODY })} where id = ${`${RUN}_botao`}`;
+    await sql()`update interos.message_templates set data = data || ${sql().json({ body: DEFAULT_BODY })} where id = ${`${RUN}_botao`}`;
     meta.create.mockClear();
   });
 
@@ -675,9 +781,13 @@ describe("fora do lote, modelos e tela", () => {
     await syncTemplatesFromMeta({ accountChanged: true });
     expect([await status("botao"), await status("codigo")]).toEqual(["desativado", "desativado"]);
     expect((await metaSendStatus()).template).toEqual({ state: "falta" });
+    const [c] = await boletos(1);
+    await expect(queueBoletoSends(ANA, [c.id])).rejects.toThrow("ainda não foi aprovada");
+    await expect(sendBoletoTest("88 9811-2040", { id: ANA.id, name: ANA.name })).rejects.toThrow("ainda não foi aprovada");
     meta.create.mockClear();
     expect(await createBoletoTemplates({ id: ANA.id, name: ANA.name })).toEqual({ created: 2, errors: [] });
-    expect((await metaSendStatus()).template.state).toBe("em_analise");
+    expect(meta.create.mock.calls.map(([input]) => input.name)).toEqual(["boleto_pdf_botao_v2", "boleto_pdf_codigo_v2"]);
+    expect(await metaSendStatus()).toMatchObject({ template: { state: "em_analise" }, review: { versions: [{ kind: "botao", text: "em análise" }, { kind: "codigo", text: "em análise" }], checkedAt: undefined } });
     await sql()`delete from interos.message_templates where data->>'metaId' like 'meta_boleto_pdf_%'`;
     for (const t of before) await sql()`update interos.message_templates set data = ${sql().json(t.data as never)} where id = ${t.id}`;
     meta.create.mockClear();
@@ -688,16 +798,17 @@ describe("fora do lote, modelos e tela", () => {
     await sql()`update interos.message_templates set data = data || '{"status":"rejeitado"}' where id = ${`${RUN}_codigo`}`;
     expect(await createBoletoTemplates({ id: ANA.id, name: ANA.name })).toEqual({ created: 1, errors: [] });
     expect(meta.create).toHaveBeenCalledTimes(1);
-    expect(meta.create.mock.calls[0][0]).toMatchObject({ name: "boleto_pdf_codigo_v2", category: "UTILITY", documentSample: "4::x", body: BOLETO_TEMPLATE_BODY, copyCodes: undefined });
+    // Mesmo corpo do outro: sem um rodapé só dele, a Meta recusa como repetido.
+    expect(meta.create.mock.calls[0][0]).toMatchObject({ name: "boleto_pdf_codigo_v2", category: "UTILITY", documentSample: "4::x", body: DEFAULT_BODY, footer: BOLETO_RESERVE_FOOTER, copyCodes: undefined });
     expect(meta.create.mock.calls[0][0].examples).toEqual(["CLIENTE DE EXEMPLO LTDA", "mensalidade de janeiro de 2027", "05/01/2027", expect.stringMatching(/^03399\.02694 /), SAMPLE_PORTAL_URL]);
     const [bytes] = meta.sample.mock.calls[0] as unknown as [Uint8Array];
     expect(Buffer.from(bytes).subarray(0, 5).toString()).toBe("%PDF-");
     expect(await createBoletoTemplates({ id: ANA.id, name: ANA.name })).toEqual({ created: 0, errors: [] });
-    expect((await metaSendStatus()).template).toEqual({ state: "aprovada", kind: "botao", name: "boleto_pdf_botao_v1" });
+    expect((await metaSendStatus()).template).toEqual({ state: "aprovada", kind: "botao", name: "boleto_pdf_botao_v1", marketing: undefined, buttonsPending: undefined });
     // O dos botões leva um código e um Pix de amostra, que ninguém consegue pagar.
     await sql()`update interos.message_templates set data = data || '{"status":"rejeitado"}' where id = ${`${RUN}_botao`}`;
     expect(await createBoletoTemplates({ id: ANA.id, name: ANA.name })).toEqual({ created: 1, errors: [] });
-    expect(meta.create.mock.calls[1][0]).toMatchObject({ name: "boleto_pdf_botao_v2", copyCodes: { boleto: SAMPLE_BOLETO_LINE, pix: expect.stringContaining("NAO PAGAR") } });
+    expect(meta.create.mock.calls[1][0]).toMatchObject({ name: "boleto_pdf_botao_v2", footer: undefined, copyCodes: { boleto: SAMPLE_BOLETO_LINE, pix: expect.stringContaining("NAO PAGAR") } });
     await sql()`delete from interos.message_templates where data->>'metaId' = 'meta_boleto_pdf_botao_v2'`;
     await sql()`update interos.message_templates set data = data || '{"status":"aprovado"}' where id = ${`${RUN}_botao`}`;
   });
@@ -726,7 +837,9 @@ describe("fora do lote, modelos e tela", () => {
     expect(rows.get(blocked.id)).toMatchObject({ note: "Sem celular do cliente no cadastro" });
 
     const preview = await previewBoletoSend(ANA, toSend.id);
-    expect(preview.meta).not.toMatch(/\{\{\d\}\}/);
+    expect(preview.meta).toMatch(/^Prezado CLIENTE \d{4} LTDA\n/);
+    expect(preview.meta).toContain(`Portal do Cliente: ${PORTAL_URL_MASK}`);
+    expect(preview.metaButtons).toBe(true);
     expect(preview.device).toContain(PORTAL_BOLETO_URL_MASK);
   });
 });
