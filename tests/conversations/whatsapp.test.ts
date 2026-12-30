@@ -2,16 +2,25 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { parseWhatsappWebhook, type MetaMessage } from "@/domain/whatsapp-inbound";
 import { attachmentProblem, isInlineMedia, mediaLabel, mediaRetryDelayMs, receivedFileName, receivedMimeType } from "@/domain/whatsapp-media";
 import { whatsappErrorText } from "@/domain/whatsapp-errors";
+import { whatsappCredentialsSchema } from "@/domain/whatsapp-credentials";
+import type { ChannelConnection } from "@/domain/types";
+import { seal } from "@/server/integrations/vault";
+import { getWhatsappIntegration } from "@/server/integrations/status";
+import { getWhatsappCredentials, isWhatsappConnected } from "@/server/integrations/whatsapp-credentials";
 import { whatsappChecks, type DiagnosticsInput } from "@/domain/whatsapp-diagnostics";
 import { parseByteRange } from "@/domain/stored-files";
 import { toInternationalDigits } from "@/components/clients/contact-links";
-import { createWhatsappTemplate, downloadWhatsappMedia, listWhatsappTemplates, sendWhatsappMedia, sendWhatsappTemplate, sendWhatsappText, uploadTemplateSample, whatsappMessagingLimit } from "@/server/integrations/whatsapp-cloud";
+import { createWhatsappTemplate, downloadWhatsappMedia, listWhatsappTemplates, sendWhatsappMedia, sendWhatsappTemplate, sendWhatsappText, subscribeWhatsappApp, uploadTemplateSample, whatsappMessagingLimit } from "@/server/integrations/whatsapp-cloud";
 
 const NUMBER = "111";
 const payload = (messages: MetaMessage[], phoneNumberId = NUMBER) => ({
   entry: [{ changes: [{ value: { metadata: { phone_number_id: phoneNumberId }, contacts: [{ wa_id: "558899990000", profile: { name: "Ana" } }], messages: messages.map((m) => ({ from: "558899990000", id: "wamid.1", timestamp: "1766700000", ...m })) } }] }],
 });
 const one = (m: MetaMessage) => parseWhatsappWebhook(payload([m]), NUMBER).messages[0];
+
+// As credenciais vêm do banco (tela) com a variável de reserva; aqui o banco é este documento.
+let saved: ChannelConnection | null = null;
+vi.mock("@/server/db", async (original) => ({ ...(await original<typeof import("@/server/db")>()), getById: async () => saved }));
 
 describe("webhook da Meta → Central", () => {
   it("texto com nome, hora e citação", () => {
@@ -93,6 +102,41 @@ describe("chamadas à Meta", () => {
     expect(await sendWhatsappText("5588999990000", "oi", "wamid.1")).toEqual({ ok: true, externalId: "wamid.9" });
     expect(bodyOf(0)).toMatchObject({ to: "5588999990000", type: "text", text: { body: "oi" }, context: { message_id: "wamid.1" } });
     expect(new Headers(fetchMock.mock.calls[0][1]?.headers).get("authorization")).toBe("Bearer tok");
+  });
+  it("o que foi salvo na tela vale mais que a variável; canal pausado não envia nem sobe arquivo", async () => {
+    saved = { phoneNumberId: "99900011122233", tokenSealed: seal("tok-da-tela"), businessAccountId: "" } as ChannelConnection;
+    try {
+      expect(await getWhatsappCredentials()).toMatchObject({ token: "tok-da-tela", phoneNumberId: "99900011122233", businessAccountId: "777", paused: false });
+      fetchMock.mockResolvedValueOnce(json({ messages: [{ id: "w" }] }));
+      expect(await sendWhatsappText("5588999990000", "oi")).toMatchObject({ ok: true });
+      expect(fetchMock.mock.calls[0][0]).toContain("/99900011122233/messages");
+      expect(new Headers(fetchMock.mock.calls[0][1]?.headers).get("authorization")).toBe("Bearer tok-da-tela");
+      saved = { ...saved, paused: true };
+      fetchMock.mockClear();
+      expect(await isWhatsappConnected()).toBe(false);
+      expect((await getWhatsappIntegration()).stateReason).toContain("pausado");
+      expect(await sendWhatsappText("5588999990000", "oi")).toMatchObject({ ok: false, error: expect.stringContaining("pausado") });
+      expect(await sendWhatsappMedia("5588999990000", { kind: "image", bytes: new Uint8Array([1]), mimeType: "image/png", filename: "a.png" })).toMatchObject({ ok: false });
+      expect(fetchMock).not.toHaveBeenCalled();
+      // Segredo que não abre mais não cai na variável sem avisar.
+      saved = { ...saved, paused: false, tokenSealed: "v1.x.y.z" };
+      expect(await isWhatsappConnected()).toBe(false);
+    } finally {
+      saved = null;
+    }
+  });
+  it("assinar o app: só com token do app que recebe, na conta salva", async () => {
+    saved = { appId: "42" } as ChannelConnection;
+    try {
+      fetchMock.mockResolvedValueOnce(json({ data: { app_id: "43", application: "Envio" } }));
+      expect(await subscribeWhatsappApp("t1")).toMatchObject({ ok: false, error: expect.stringContaining("«Envio»") });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      fetchMock.mockResolvedValueOnce(json({ data: { app_id: "42", application: "Recebe" } })).mockResolvedValueOnce(json({ success: true }));
+      expect(await subscribeWhatsappApp("t1")).toEqual({ ok: true, app: "Recebe" });
+      expect(fetchMock.mock.calls[2]).toMatchObject([expect.stringContaining("/777/subscribed_apps"), { method: "POST" }]);
+    } finally {
+      saved = null;
+    }
   });
   it("arquivo sobe e sai pelo id: documento com nome e legenda, áudio sem legenda", async () => {
     const send = async (kind: "document" | "audio") => {
@@ -201,10 +245,32 @@ describe("erros e «Testar conexão»", () => {
     expect(whatsappChecks(good).every((c) => c.state === "ok")).toBe(true);
   });
   it("aponta credencial, permissão, número migrado, app não assinado e dois apps", () => {
+    // Outro sistema assinado na mesma conta não vale pelo app do INTEROS.
+    const app = (id: string, name: string) => ({ whatsapp_business_api_data: { id, name } });
+    const two = (apps: ReturnType<typeof app>[]): DiagnosticsInput => ({ ...good, env: { ...good.env, appId: "501" }, subscribedApps: { ok: true, data: { data: apps } } });
+    expect(state(two([app("900", "Outro sistema")]), "assinatura")).toBe("erro");
+    expect(state(two([app("900", "Outro sistema"), app("501", "Recebe")]), "assinatura")).toBe("ok");
     expect(whatsappChecks({ ...good, env: { ...good.env, token: false } })).toMatchObject([{ key: "credenciais", state: "erro" }]);
     expect(state({ ...good, token: { ok: true, data: { data: { is_valid: true, scopes: [] } } } }, "permissoes")).toBe("erro");
     expect(state({ ...good, accountPhones: { ok: true, data: { data: [{ id: "222" }] } } }, "conta")).toBe("erro");
     expect(state({ ...good, subscribedApps: { ok: true, data: { data: [] } } }, "assinatura")).toBe("erro");
     expect(state({ ...good, subscribedApps: { ok: true, data: { data: [{ whatsapp_business_api_data: { id: "B" } }] } } }, "assinatura")).toBe("info");
+  });
+});
+
+describe("dados da Meta digitados na tela", () => {
+  const base = { label: "", displayPhone: "", appId: " 123456789012345 ", businessAccountId: "", phoneNumberId: "", token: "", appSecret: "", verifyToken: " " };
+  it("apara, e segredo vazio fica de fora (mantém o atual)", () => {
+    const r = whatsappCredentialsSchema.parse(base);
+    expect(r.appId).toBe("123456789012345");
+    expect([r.token, r.appSecret, r.verifyToken]).toEqual([undefined, undefined, undefined]);
+  });
+  it("recusa o telefone no lugar do ID e segredo pela metade", () => {
+    const message = (over: Partial<typeof base>) => whatsappCredentialsSchema.safeParse({ ...base, ...over }).error?.issues[0]?.message;
+    expect(message({ phoneNumberId: "5571999990000" })).toContain("parece o telefone");
+    expect(message({ token: "EAAcurto" })).toContain("incompleto");
+    expect(message({ appSecret: "abc" })).toContain("32");
+    expect(message({ verifyToken: "curto" })).toContain("12");
+    expect(message({ phoneNumberId: "109876543210987", token: "E".repeat(180), appSecret: "a1".repeat(16), verifyToken: "interos-abc123def" })).toBeUndefined();
   });
 });

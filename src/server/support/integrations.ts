@@ -17,6 +17,6 @@ export interface SupportChannelStatus {
 }
 
 export async function getSupportChannelStatus(): Promise<SupportChannelStatus> {
-  const { whatsapp, voip, email } = getCommunicationChannelStatus();
+  const { whatsapp, voip, email } = await getCommunicationChannelStatus();
   return { whatsapp, voip, email };
 }

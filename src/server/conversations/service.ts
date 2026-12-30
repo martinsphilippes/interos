@@ -19,7 +19,7 @@ import { notify } from "@/server/notifications";
 import { completeSla, getSlaRule, markSlaResponded, startSla } from "@/server/sla";
 import { BusinessError } from "@/server/auth/error-classes";
 import { sendOrRecord, recordCommunication } from "@/server/integrations/communications";
-import { isConnected } from "@/server/integrations/status";
+import { isWhatsappConnected } from "@/server/integrations/whatsapp-credentials";
 import { createTicketFromConversation, findOpenTicketForClient, recordConversationReplyOnTicket } from "@/server/support/service";
 import {
   COLLECTIONS,
@@ -411,7 +411,7 @@ async function quotedExternalId(c: Conversation, replyToId: string): Promise<str
 export async function sendConversationMessage(id: string, input: SendMessageInput, actor: UserRef): Promise<SendMessageResult> {
   const c = await loadConversation(id);
   requireOpen(c);
-  if (c.channel === "whatsapp" && !input.manual && isConnected("whatsapp") && !whatsappWindow(c.lastInboundAt).open) {
+  if (c.channel === "whatsapp" && !input.manual && await isWhatsappConnected() && !whatsappWindow(c.lastInboundAt).open) {
     throw new BusinessError(
       "Fora da janela de 24 h do WhatsApp: a Meta só aceita modelo aprovado. Envie pelo WhatsApp do aparelho (fica como registro manual) ou por e-mail.",
     );
@@ -462,7 +462,7 @@ export async function sendConversationMessage(id: string, input: SendMessageInpu
 
 /** Anexo do WhatsApp: legenda dentro das regras da Meta e o arquivo pronto para enviar. */
 async function prepareAttachment(c: Conversation, input: SendMessageInput, actor: UserRef): Promise<{ media: CommunicationMedia; outbound: OutboundWhatsappMedia }> {
-  if (c.channel !== "whatsapp" || !isConnected("whatsapp") || input.manual) throw new BusinessError("O anexo só sai pelo WhatsApp conectado e dentro da janela de 24 h");
+  if (c.channel !== "whatsapp" || !await isWhatsappConnected() || input.manual) throw new BusinessError("O anexo só sai pelo WhatsApp conectado e dentro da janela de 24 h");
   const { loadAttachment } = await import("./media");
   const { media, outbound } = await loadAttachment(c.id, input.attachmentId!, actor);
   const caption = input.body.trim();
@@ -829,7 +829,7 @@ export async function replyFromTicket(input: TicketReplyInput, actor: UserRef): 
       conversation = { ...conversation, ...patch };
     }
   }
-  const manual = input.channel === "whatsapp" && isConnected("whatsapp") && !whatsappWindow(conversation.lastInboundAt).open;
+  const manual = input.channel === "whatsapp" && await isWhatsappConnected() && !whatsappWindow(conversation.lastInboundAt).open;
   const result = await sendConversationMessage(conversation.id, { body: input.body, manual, recordOnTicket: false }, actor);
   return { ...result, conversationId: conversation.id };
 }
@@ -944,7 +944,7 @@ export async function startConversation(input: StartInput, actor: UserRef): Prom
   // manual) em vez de a Meta recusar.
   if (input.templateId) return { conversation: { ...conversation }, result: await sendConversationTemplate(conversation.id, input.templateId, actor) };
   const fresh = (await getById<Conversation>(COLLECTIONS.conversations, conversation.id)) ?? conversation;
-  const manual = input.manual || (input.channel === "whatsapp" && isConnected("whatsapp") && !whatsappWindow(fresh.lastInboundAt).open);
+  const manual = input.manual || (input.channel === "whatsapp" && await isWhatsappConnected() && !whatsappWindow(fresh.lastInboundAt).open);
   const result = await sendConversationMessage(conversation.id, { body: input.body, manual }, actor);
   return { conversation: { ...conversation }, result };
 }

@@ -20,19 +20,29 @@ ligação de verdade feita em outro sistema da casa: cada aviso marcado com **Ap
 Os arquivos das conversas usam até 2 GB dos 3 GB reservados à organização; o resto fica para os documentos do cliente e
 os comprovantes de consentimento. Eles não são apagados sozinhos.
 
-## Variáveis na Vercel
+## Onde ficam os dados da Meta
 
-Projeto INTEROS › Settings › Environment Variables, ambiente **Production**. Depois de mudar qualquer uma, faça um novo
-deploy: a variável só vale a partir dele. Nunca mande esses valores por chat, e-mail ou código.
+Em **Central de Atendimento › Canais e filas › WhatsApp**. Salvou, vale na hora, sem deploy. Nunca mande esses valores por
+chat, e-mail ou código.
 
-| Variável | Onde achar |
+| Campo | Onde achar |
 | --- | --- |
-| `WHATSAPP_ACCESS_TOKEN` | Token do usuário do sistema (passo 4) |
-| `WHATSAPP_PHONE_NUMBER_ID` | WhatsApp › Configuração da API, no app. É o ID do número, não o telefone |
-| `WHATSAPP_BUSINESS_ACCOUNT_ID` | Mesma página: ID da conta do WhatsApp Business (WABA) |
-| `WHATSAPP_APP_SECRET` | Configurações do app › Básico, **do app que tem o webhook** |
-| `WHATSAPP_VERIFY_TOKEN` | Um texto longo inventado por vocês; o mesmo vai no app da Meta |
-| `CRON_SECRET` | Já usada pelo agendador da Central, que também refaz os downloads que falharam |
+| App ID | Painel do app que **recebe** (o que tem o webhook). O teste usa para conferir se ele está assinado na conta |
+| App Secret | Configurações do app › Básico, do mesmo app que recebe |
+| WABA ID | Gerenciador do WhatsApp: ID da conta. É o mesmo para todos os números dela |
+| Phone Number ID | Gerenciador do WhatsApp › Números de telefone. É o ID do número, não o telefone; cada número tem o seu |
+| Access Token | Token do usuário do sistema, gerado pelo app que **envia** (passo 4) |
+| Verify Token | Botão **Gerar**. O mesmo texto vai no webhook do app que recebe. Não repita o de outro sistema |
+
+Os segredos ficam cifrados no banco (`INTEGRATIONS_SECRET_KEY` ou, sem ela, uma chave derivada de `SESSION_COOKIE_SECRET`:
+trocar essa chave exige colar os segredos de novo). Access Token e App Secret nunca voltam para a tela; o Verify Token
+aparece para quem pode editar, porque precisa ser copiado para a Meta. Campo de segredo vazio mantém o atual.
+
+**Pausar canal:** nada sai pela Meta até retomar (a Central passa ao registro manual e a fila dos boletos espera). As
+mensagens dos clientes continuam chegando.
+
+As variáveis `WHATSAPP_*` da Vercel continuam valendo só para o que não estiver preenchido na tela. O `CRON_SECRET`, já
+usado pelo agendador da Central, também refaz os downloads que falharam.
 
 ## Passo a passo na Meta
 
@@ -40,10 +50,11 @@ A aba **Canais e filas › WhatsApp** pergunta o caso do número e mostra só os
 
 | Caso | O que muda |
 | --- | --- |
+| **Já está na conta da empresa** | Só anotar os IDs. Ver [Conta usada também por outro sistema](#conta-usada-também-por-outro-sistema) |
 | **Número novo na API** (ou usado só no aplicativo do celular) | Criar a conta da empresa e adicionar o número a ela |
 | **Já usado em outra plataforma** | Conferir de quem é a conta. Se for do provedor, criar a da empresa, migrar o número e trocar os IDs na hora |
 
-Os passos 2 a 5 e o teste são iguais nos dois casos.
+Os passos 2 a 5 e o teste são iguais em todos os casos.
 
 ### 1. Conferir de quem é a conta
 
@@ -59,16 +70,19 @@ Em `developers.facebook.com/apps`: app do tipo **Empresa**, ligado ao portfólio
 Crie **dois** desde já: um para **receber** e outro para **enviar**. Até a Meta aprovar o acesso avançado, um app só não
 faz as duas coisas (o motivo está no passo 5, e o papel de cada um em [Dois apps](#dois-apps)).
 
+Se o app nasceu sem portfólio, vincule em **Configurações do negócio › Contas › Apps › Adicionar › Conectar um ID do app**.
+Faça com os dois.
+
 A verificação da empresa no portfólio é pedida para o acesso avançado: comece por ela, porque depende da Meta.
 
 ### 3. Apontar o webhook (app de recebimento)
 
-Com `WHATSAPP_VERIFY_TOKEN` e `WHATSAPP_APP_SECRET` já no ar, em WhatsApp › Configuração:
+Com App ID, App Secret e Verify Token já salvos na tela, em WhatsApp › Configuração:
 
 1. URL de callback: `https://<domínio do INTEROS>/api/webhooks/whatsapp`.
-2. Token de verificação: o mesmo de `WHATSAPP_VERIFY_TOKEN`.
+2. Token de verificação: o mesmo Verify Token da tela.
 3. Validar e assinar o campo **`messages`** (sem ele nada chega).
-4. Conferir se a conta do WhatsApp está assinada no app. O «Testar conexão» mostra qual app recebe.
+4. Assinar o app na conta, depois do passo 4: a tela tem **Assinar o app na conta**. O «Testar conexão» confere.
 
 **Aprendido:** o botão «Testar» do painel da Meta manda um ID de número fictício. O INTEROS responde certo e registra
 como ignorado; isso não é defeito. O teste que vale é uma mensagem de outro celular.
@@ -78,8 +92,11 @@ como ignorado; isso não é defeito. O teste que vale é uma mensagem de outro c
 Em Configurações do negócio › Usuários do sistema:
 
 1. Criar um usuário do sistema administrador.
-2. Atribuir a ele o app de envio e a conta do WhatsApp, os dois com controle total.
+2. Atribuir a ele os dois apps e a conta do WhatsApp, todos com controle total.
 3. Gerar o token **pelo app de envio**, com validade **Nunca** e as permissões `whatsapp_business_messaging` e `whatsapp_business_management`.
+
+4. Gerar um segundo token, **pelo app de recebimento**, com as mesmas permissões, e colar em **Assinar o app na conta**. O
+   INTEROS usa uma vez (`POST /<WABA ID>/subscribed_apps`) e não guarda. A Meta só aceita, aqui, token do próprio app.
 
 O token da página de configuração da API vence em horas e serve só para teste.
 
@@ -94,13 +111,25 @@ Publique só o app de recebimento e peça nele o acesso avançado. O de envio fi
 
 ### Dois apps
 
-| App | Modo | Papel | O que vai para a Vercel |
+| App | Modo | Papel | O que vai para a tela |
 | --- | --- | --- | --- |
-| Recebimento | Publicado | Tem o webhook | `WHATSAPP_APP_SECRET` |
-| Envio | Desenvolvimento, **sem webhook** | Gera o token do usuário do sistema | `WHATSAPP_ACCESS_TOKEN` |
+| Recebimento | Publicado | Tem o webhook | App ID e App Secret |
+| Envio | Desenvolvimento, **sem webhook** | Gera o token do usuário do sistema | Access Token |
 
 Os dois apontam para a mesma conta e o mesmo número. O token do app de envio também baixa os arquivos recebidos. Quando o
-acesso avançado sair, gere o token pelo app de recebimento, troque `WHATSAPP_ACCESS_TOKEN` e aposente o outro.
+acesso avançado sair, gere o token pelo app de recebimento, troque o Access Token e aposente o outro.
+
+### Conta usada também por outro sistema
+
+A mesma conta (WABA) pode ter um número no INTEROS e outro em outro sistema. Para o INTEROS entrar sem mexer no outro:
+
+- crie os dois apps **do INTEROS**, no mesmo portfólio; não use os apps, o webhook nem o token do outro sistema;
+- o WABA ID é o mesmo; o **Phone Number ID é o do número novo**; o Verify Token é outro;
+- assine o app que recebe na conta: a Meta aceita vários apps assinados na mesma conta.
+
+O INTEROS ignora as mensagens do número do outro sistema e anota isso, sem o conteúdo, nos registros técnicos. Confira se o
+outro sistema também ignora número que não é dele. Modelos aprovados, forma de pagamento e punições são da conta: valem
+para os dois.
 
 ### 6. Registrar o número, se preciso
 
@@ -157,8 +186,8 @@ Conta aberta por um provedor (outra plataforma de atendimento) é cobrada na lin
 Saída: criar uma conta da empresa, em reais e com o cartão dela, e **migrar o número** para ela. Antes de migrar, peça ao
 provedor para desligar a confirmação em duas etapas do número e combine o horário. Depois da migração:
 
-1. O número ganha **outro ID**. Troque `WHATSAPP_PHONE_NUMBER_ID` e `WHATSAPP_BUSINESS_ACCOUNT_ID` juntos e faça o deploy
-   na hora: até lá, as mensagens caem nos registros técnicos como «outro número» e não entram na Central.
+1. O número ganha **outro ID**. Troque o Phone Number ID e o WABA ID juntos, na tela, na
+   hora: até lá, as mensagens caem nos registros técnicos como «outro número» e não entram na Central.
 2. Atribua a conta nova ao usuário do sistema e assine-a no app do webhook.
 3. Registre o número de novo com o PIN, se a Meta pedir.
 4. Confira os modelos aprovados na conta nova e sincronize.
@@ -180,7 +209,7 @@ provedor para desligar a confirmação em duas etapas do número e combine o hor
 | 132015 / 132016 | A Meta pausou ou desativou a mensagem | Ver o motivo no Gerenciador do WhatsApp e mandar uma versão nova |
 | 133010 | Número sem registro | Registrar com o PIN |
 
-**Nada chega?** Na ordem: app publicado; campo `messages` assinado; conta assinada no app; `WHATSAPP_APP_SECRET` do app
+**Nada chega?** Na ordem: app publicado; campo `messages` assinado; app assinado na conta; App Secret do app
 certo (senão, «Assinatura inválida» nos registros técnicos); ID do número atual (senão, «outro número»).
 
 **Chega e não sai?** Compare o token provisório do painel com o do usuário do sistema. Se só o do painel envia, o problema
@@ -198,6 +227,7 @@ certo (senão, «Assinatura inválida» nos registros técnicos); ID do número 
 | --- | --- |
 | Webhook | `src/app/api/webhooks/whatsapp/route.ts`, `src/domain/whatsapp-inbound.ts` |
 | Chamadas à Meta | `src/server/integrations/whatsapp-cloud.ts` |
+| Credenciais | `src/server/integrations/whatsapp-credentials.ts`, `src/domain/whatsapp-credentials.ts` |
 | Erros em português | `src/domain/whatsapp-errors.ts` |
 | Arquivos das conversas | `src/server/conversations/media.ts`, `src/domain/whatsapp-media.ts` |
 | Áudio gravado | `src/components/conversations/audio-recording.ts`, `src/domain/recorded-audio.ts` |

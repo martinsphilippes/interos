@@ -5,6 +5,7 @@ import "server-only";
  */
 import { list } from "@/server/db";
 import { isConnected } from "@/server/integrations/status";
+import { canSendWhatsapp, getWhatsappCredentials } from "@/server/integrations/whatsapp-credentials";
 import { COLLECTIONS, type ChannelEvent, type Settings, type User } from "@/domain/types";
 import { listQueues } from "./queues";
 import { listTemplates } from "./templates";
@@ -62,7 +63,8 @@ export async function getActivationChecklist(now: number = Date.now()): Promise<
   const activeUsers = new Set(users.filter((u) => u.active !== false).map((u) => u.id));
   const operators = new Set(active.flatMap((q) => q.memberIds).filter((id) => activeUsers.has(id)));
   const lastRunMin = scheduler.lastRunAt ? Math.floor((now - new Date(scheduler.lastRunAt).getTime()) / 60_000) : undefined;
-  const wa = isConnected("whatsapp");
+  const credentials = await getWhatsappCredentials();
+  const wa = canSendWhatsapp(credentials);
   const mail = isConnected("email");
 
   return [
@@ -70,15 +72,15 @@ export async function getActivationChecklist(now: number = Date.now()): Promise<
       key: "whatsapp",
       title: "WhatsApp Business (Meta)",
       steps: [
-        { key: "wa-cred", title: "Número conectado à Meta", status: wa ? "pronto" : "pendente", detail: wa ? "O INTEROS envia e recebe pelo WhatsApp Business." : "Sem credenciais: as respostas saem pelo WhatsApp do aparelho (registro manual).", fix: wa ? undefined : "Vercel: WHATSAPP_ACCESS_TOKEN e WHATSAPP_PHONE_NUMBER_ID (passo a passo na aba WhatsApp).", href: "/comunicacao/canais?aba=whatsapp" },
-        { key: "wa-hook", title: "Assinatura do webhook conferida", status: has("WHATSAPP_APP_SECRET") ? "pronto" : "pendente", detail: has("WHATSAPP_APP_SECRET") ? "Todo aviso da Meta tem a assinatura conferida." : "Sem o App Secret, o webhook não confere a assinatura (em produção, só com token próprio).", fix: has("WHATSAPP_APP_SECRET") ? undefined : "Vercel: WHATSAPP_APP_SECRET e WHATSAPP_VERIFY_TOKEN; na Meta, apontar o webhook para /api/webhooks/whatsapp.", href: "/comunicacao/canais?aba=whatsapp" },
+        { key: "wa-cred", title: "Número conectado à Meta", status: wa ? "pronto" : "pendente", detail: wa ? "O INTEROS envia e recebe pelo WhatsApp Business." : credentials.paused ? "Canal pausado: as respostas saem pelo WhatsApp do aparelho (registro manual)." : "Sem credenciais: as respostas saem pelo WhatsApp do aparelho (registro manual).", fix: wa ? undefined : credentials.paused ? "Retome o canal na aba WhatsApp." : "Aba WhatsApp: preencha o Access Token e o Phone Number ID (o passo a passo está lá).", href: "/comunicacao/canais?aba=whatsapp" },
+        { key: "wa-hook", title: "Assinatura do webhook conferida", status: credentials.appSecret ? "pronto" : "pendente", detail: credentials.appSecret ? "Todo aviso da Meta tem a assinatura conferida." : "Sem o App Secret, o webhook não confere a assinatura (em produção, só com token próprio).", fix: credentials.appSecret ? undefined : "Aba WhatsApp: App Secret e Verify Token; na Meta, apontar o webhook para /api/webhooks/whatsapp.", href: "/comunicacao/canais?aba=whatsapp" },
         { key: "wa-in", title: "Mensagens chegando", status: received("whatsapp") > 0 ? "pronto" : wa ? "pendente" : "depois", detail: received("whatsapp") > 0 ? `${received("whatsapp")} mensagem(ns) recebida(s) nos últimos 7 dias.` : "Nenhuma mensagem recebida nos últimos 7 dias.", href: "/comunicacao/canais?aba=registros" },
         {
           key: "wa-tpl",
           title: "Modelos aprovados (fora da janela de 24 h)",
-          status: approved.length > 0 ? "pronto" : has("WHATSAPP_BUSINESS_ACCOUNT_ID") ? "pendente" : "depois",
+          status: approved.length > 0 ? "pronto" : credentials.businessAccountId ? "pendente" : "depois",
           detail: approved.length > 0 ? `${approved.length} modelo(s) aprovado(s) pela Meta.` : "Sem modelo aprovado, quem não escreveu nas últimas 24 h só recebe pelo aparelho.",
-          fix: has("WHATSAPP_BUSINESS_ACCOUNT_ID") ? undefined : "Vercel: WHATSAPP_BUSINESS_ACCOUNT_ID; depois cadastrar os modelos.",
+          fix: credentials.businessAccountId ? undefined : "Aba WhatsApp: WABA ID; depois cadastrar os modelos.",
           href: "/comunicacao/canais?aba=modelos",
         },
       ],

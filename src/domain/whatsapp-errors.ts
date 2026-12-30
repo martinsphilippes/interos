@@ -13,8 +13,8 @@ export interface MetaApiError {
 
 const TEXTS: Record<number, string> = {
   10: "Sem permissão: o token não tem acesso a este número ou a esta conta do WhatsApp.",
-  100: "A Meta recusou um dado do pedido: confira o ID do número e o ID da conta na Vercel.",
-  190: "Token de acesso inválido ou vencido: gere outro no usuário do sistema e confira se foi colado inteiro na Vercel.",
+  100: "A Meta recusou um dado do pedido: confira o ID do número e o ID da conta (WABA) em Canais e filas › WhatsApp.",
+  190: "Token de acesso inválido ou vencido: gere outro no usuário do sistema e confira se foi colado inteiro em Canais e filas › WhatsApp.",
   368: "A Meta bloqueou temporariamente a conta por violação das regras: veja o motivo no Gerenciador do WhatsApp.",
   80007: "A conta do WhatsApp atingiu o limite de pedidos da Meta. Tente de novo em alguns minutos.",
   200: "A conta do WhatsApp não autoriza o app a enviar. Costuma ser conta criada por outro provedor (a cobrança é dele): veja «Conta criada por um provedor» em docs/integracao-whatsapp.md.",

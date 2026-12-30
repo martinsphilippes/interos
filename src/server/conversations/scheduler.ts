@@ -17,6 +17,7 @@ import "server-only";
  * gravações vencidas, os relatórios agendados e a rotina do ERP Intercert.
  * No fim, grava a hora da execução (a tela «Ativação dos canais» mostra se o agendador está rodando).
  */
+import { getWhatsappCredentials } from "@/server/integrations/whatsapp-credentials";
 import { col, create, list, nowIso, ORG_ID, update } from "@/server/db";
 import { COLLECTIONS, type Conversation, type ServiceQueue, type Settings } from "@/domain/types";
 import { isOpenConversation } from "@/domain/conversations";
@@ -128,7 +129,7 @@ export async function runCentralSweep(now: Date = new Date()): Promise<CentralSw
     const docs = await list<Settings>(COLLECTIONS.settings, { where: [["key", "==", STATE_SETTING]] });
     const last = (docs[0]?.value as { templatesSyncedAt?: string } | undefined)?.templatesSyncedAt;
     if (last && t - new Date(last).getTime() < 3600_000) return "sincronizados há menos de 1 h";
-    if (!process.env.WHATSAPP_BUSINESS_ACCOUNT_ID) return "conta do WhatsApp Business não configurada";
+    if (!(await getWhatsappCredentials()).businessAccountId) return "conta do WhatsApp Business não configurada";
     const r = await syncTemplatesFromMeta();
     const value = { ...(docs[0]?.value ?? {}), templatesSyncedAt: nowIso() };
     if (docs[0]) await update<Settings>(COLLECTIONS.settings, docs[0].id, { value });

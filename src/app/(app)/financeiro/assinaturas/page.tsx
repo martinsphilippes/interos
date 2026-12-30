@@ -60,7 +60,7 @@ export default async function SignaturesPage({ searchParams }: { searchParams: S
   const visible = ASSINATURAS_TABS.filter((t) => allowed[t]);
   const asked = first(sp.aba);
   const tab: AssinaturasTab | undefined = visible.find((t) => t === asked) ?? visible[0];
-  const integrations = getIntegrationFlags();
+  const integrations = await getIntegrationFlags();
   const providerConnected = integrations.assinatura === "conectado";
 
   return (
@@ -134,7 +134,7 @@ async function QueueTab({ user }: { user: Awaited<ReturnType<typeof requireScree
   const fetched = await listSignatureQueue({ scope: await resolveDataScope(user, "financeiro.assinaturas"), hideValues: !caps.contractValues });
   // Seção negada: a lista não é enviada ao cliente (nem entra nos indicadores).
   const queue = { waiting: show.waiting ? fetched.waiting : [], toSend: show.toSend ? fetched.toSend : [] };
-  const integrations = getIntegrationFlags();
+  const integrations = await getIntegrationFlags();
   // Prontos para gerar: o que o modelo ainda exige do cadastro (o botão fica bloqueado com o motivo, como no contrato).
   const blocked = caps.contracts.signatureSend ? await readinessBlocks(queue.toSend.map((r) => r.contractId)) : {};
   const pendingSigners = queue.waiting.reduce((s, r) => s + r.pendingCount, 0);

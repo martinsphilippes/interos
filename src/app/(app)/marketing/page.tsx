@@ -146,7 +146,7 @@ export default async function MarketingOverviewPage({ searchParams }: { searchPa
         </KpiStrip>
 
         <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_380px] 2xl:grid-cols-[minmax(0,1fr)_420px]">
-          <LeadCapture sources={data.sources} leads={data.inbox} sellers={data.sellers} channels={getCommunicationChannelStatus()} />
+          <LeadCapture sources={data.sources} leads={data.inbox} sellers={data.sellers} channels={await getCommunicationChannelStatus()} />
           <div className="flex min-w-0 flex-col gap-4">
             <ChannelPerformance sources={data.sources} reportHref={linkIf("/gestao/relatorios")} />
             {showAutomations ? <CaptureAutomations rules={data.automations} canToggle={data.canToggleAutomations} /> : null}

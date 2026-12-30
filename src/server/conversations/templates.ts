@@ -5,7 +5,7 @@ import "server-only";
  *
  * A Meta é a fonte da verdade do texto e da situação (aprovado, em análise, rejeitado, pausado). O INTEROS guarda o
  * que é dele: qual variável preenche cada {{n}} e onde o modelo pode ser usado. Sem a conta configurada
- * (WHATSAPP_BUSINESS_ACCOUNT_ID), dá para cadastrar como rascunho — nada é enviado como se estivesse aprovado.
+ * (WABA ID), dá para cadastrar como rascunho — nada é enviado como se estivesse aprovado.
  */
 import { createIfAbsent, getById, list, nowIso, update } from "@/server/db";
 import { BusinessError } from "@/server/auth/error-classes";

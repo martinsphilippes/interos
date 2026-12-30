@@ -5,7 +5,7 @@ import "server-only";
  * cada contato, com as recusas de comunicação do cliente).
  */
 import { getManyByIds, list } from "@/server/db";
-import { isConnected } from "@/server/integrations/status";
+import { isWhatsappConnected } from "@/server/integrations/whatsapp-credentials";
 import { COLLECTIONS, CONVERSATION_CHANNELS, type Client, type Contact, type Conversation, type ConversationChannel, type User } from "@/domain/types";
 import { CLOSE_REASON_LABELS, CONVERSATION_STATUS_LABELS, isOpenConversation, whatsappWindow } from "@/domain/conversations";
 import { contactKeyOf } from "@/domain/phone";
@@ -102,6 +102,6 @@ export async function getClientConversations(client: Pick<Client, "id" | "commun
         };
       }),
     optOut: { whatsapp: Boolean(client.communicationOptOut?.whatsapp), email: Boolean(client.communicationOptOut?.email) },
-    whatsappConnected: isConnected("whatsapp"),
+    whatsappConnected: await isWhatsappConnected(),
   };
 }

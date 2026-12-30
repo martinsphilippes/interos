@@ -22,7 +22,7 @@ export const metadata: Metadata = { title: "Integrações" };
  */
 export default async function IntegrationsPage() {
   const user = await requireScreen("admin.integracoes");
-  const integrations = getIntegrationStatus();
+  const integrations = await getIntegrationStatus();
   const count = (state: string) => integrations.filter((i) => i.state === state).length;
 
   return (

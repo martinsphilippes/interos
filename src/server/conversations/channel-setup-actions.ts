@@ -1,7 +1,7 @@
 "use server";
 /**
  * Server Actions para conectar os canais da fase 5 (Canais e filas): login da Meta (Instagram/Messenger), escolha da
- * página, Telegram (token do bot) e desconectar. Padrão: requirePermission → zod → serviço.
+ * página, Telegram (token do bot), WhatsApp (dados da Meta) e desconectar. Padrão: requirePermission → zod → serviço.
  */
 import { randomBytes } from "node:crypto";
 import { cookies, headers } from "next/headers";
@@ -12,7 +12,8 @@ import { BusinessError } from "@/server/auth/error-classes";
 import type { ActionResult, CurrentUser, UserRef } from "@/domain/types";
 import { metaAppConfigured, metaLoginUrl } from "@/server/integrations/meta-social";
 import type { WhatsappCheck } from "@/domain/whatsapp-diagnostics";
-import { testWhatsappConnection } from "./whatsapp-setup";
+import { whatsappCredentialsSchema } from "@/domain/whatsapp-credentials";
+import { pauseWhatsapp, saveWhatsappSetup, subscribeReceivingApp, testWhatsappConnection } from "./whatsapp-setup";
 import { META_STATE_COOKIE, chooseMetaPage, connectTelegram, disconnectMeta, disconnectTelegram } from "./channel-setup";
 
 const actor = (u: CurrentUser): UserRef => ({ id: u.id, name: u.name });
@@ -93,5 +94,40 @@ export async function testWhatsappConnectionAction(): Promise<ActionResult<{ che
     return { ok: true, data: { checks: await testWhatsappConnection() } };
   } catch (error) {
     return fail(error, "Não foi possível testar a conexão");
+  }
+}
+
+/** Dados da Meta do WhatsApp. Segredo vazio mantém o atual. */
+export async function saveWhatsappAction(input: unknown): Promise<ActionResult<{ ok: true }>> {
+  try {
+    const user = await requirePermission("comunicacao.canais.whatsapp.editar");
+    await saveWhatsappSetup(whatsappCredentialsSchema.parse(input), actor(user));
+    revalidatePath("/comunicacao", "layout");
+    return { ok: true, data: { ok: true } };
+  } catch (error) {
+    return fail(error, "Não foi possível salvar os dados do WhatsApp");
+  }
+}
+
+export async function setWhatsappPausedAction(input: unknown): Promise<ActionResult<{ ok: true }>> {
+  try {
+    const user = await requirePermission("comunicacao.canais.whatsapp.editar");
+    const { paused } = z.object({ paused: z.boolean() }).parse(input);
+    await pauseWhatsapp(paused, actor(user));
+    revalidatePath("/comunicacao", "layout");
+    return { ok: true, data: { ok: true } };
+  } catch (error) {
+    return fail(error, "Não foi possível mudar o canal");
+  }
+}
+
+/** Assina o app que recebe na conta do WhatsApp, com um token usado uma vez só (não é guardado). */
+export async function subscribeWhatsappAppAction(input: unknown): Promise<ActionResult<{ app: string }>> {
+  try {
+    const user = await requirePermission("comunicacao.canais.whatsapp.editar");
+    const { token } = z.object({ token: z.string().trim().min(50, "Cole o token inteiro").max(1000).regex(/^\S+$/, "O token não tem espaços: cole de novo") }).parse(input);
+    return { ok: true, data: await subscribeReceivingApp(token, actor(user)) };
+  } catch (error) {
+    return fail(error, "Não foi possível assinar o app na conta");
   }
 }

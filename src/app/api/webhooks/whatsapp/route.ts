@@ -6,7 +6,7 @@ import { downloadReceivedMediaBatch } from "@/server/conversations/media";
 import { logChannelEvent } from "@/server/conversations/channel-events";
 import { applyWhatsappStatuses } from "@/server/integrations/communications";
 import { syncBoletoSends } from "@/server/finance/boleto-send";
-import { whatsappEnv } from "@/server/integrations/whatsapp-cloud";
+import { getWhatsappCredentials } from "@/server/integrations/whatsapp-credentials";
 import { parseWhatsappWebhook } from "@/domain/whatsapp-inbound";
 import { whatsappErrorText } from "@/domain/whatsapp-errors";
 
@@ -17,15 +17,16 @@ export const maxDuration = 300;
  * Webhook de entrada do WhatsApp (ver src/server/support/channels.ts e src/server/integrations/communications.ts).
  *
  * GET  /api/webhooks/whatsapp?hub.mode=subscribe&hub.verify_token=...&hub.challenge=...  → handshake da Meta
- *      (compara com WHATSAPP_VERIFY_TOKEN).
+ *      (compara com o Verify Token).
  * POST /api/webhooks/whatsapp
  *      - Formato Meta Cloud API: { entry: [{ changes: [{ value: { messages: [...], statuses: [...] } }] }] }
  *      - Formato simplificado (testes/integradores): { from, body, id? }
  *      Autenticação (uma das duas):
- *        1. `X-Hub-Signature-256: sha256=<HMAC-SHA256 do corpo bruto com WHATSAPP_APP_SECRET>` — a assinatura
- *           que a Meta envia em toda chamada. Validada sempre que WHATSAPP_APP_SECRET existir.
+ *        1. `X-Hub-Signature-256: sha256=<HMAC-SHA256 do corpo bruto com o App Secret>` — a assinatura
+ *           que a Meta envia em toda chamada. Validada sempre que houver App Secret.
  *        2. Header `x-interos-token: <WHATSAPP_WEBHOOK_TOKEN>` (integradores próprios/testes).
- *      Em produção, sem nenhuma das variáveis o webhook responde 503.
+ *      Verify Token e App Secret vêm da tela Canais e filas › WhatsApp (ou das variáveis: whatsapp-credentials.ts). Em
+ *      produção, sem App Secret nem WHATSAPP_WEBHOOK_TOKEN, o webhook responde 503.
  *      Mensagens: entram na Central de Atendimento (src/server/conversations/inbound.ts) — conversa do contato, fila e
  *      responsável; com chamado aberto do cliente, também no chamado. Aviso repetido (mesmo id da Meta) é ignorado.
  *      Fotos, áudios, vídeos e documentos: a mensagem entra na hora e o arquivo é baixado depois da resposta (media.ts).
@@ -51,7 +52,7 @@ function metaSignatureValid(rawBody: string, header: string | null, appSecret: s
 
 export async function GET(request: NextRequest) {
   const url = request.nextUrl;
-  const expected = whatsappEnv().verifyToken;
+  const expected = (await getWhatsappCredentials()).verifyToken;
   if (url.searchParams.get("hub.mode") === "subscribe" && expected && safeEqual(url.searchParams.get("hub.verify_token") ?? "", expected)) {
     return new NextResponse(url.searchParams.get("hub.challenge") ?? "", { status: 200 });
   }
@@ -59,7 +60,7 @@ export async function GET(request: NextRequest) {
 }
 
 export async function POST(request: NextRequest) {
-  const { appSecret, phoneNumberId } = whatsappEnv();
+  const { appSecret, phoneNumberId } = await getWhatsappCredentials();
   const token = process.env.WHATSAPP_WEBHOOK_TOKEN;
   const rawBody = await request.text();
 
@@ -70,7 +71,7 @@ export async function POST(request: NextRequest) {
   if (appSecret && signature) authenticated = metaSignatureValid(rawBody, signature, appSecret);
   else if (token && receivedToken) authenticated = safeEqual(receivedToken, token);
   if (!appSecret && !token) {
-    if (process.env.NODE_ENV === "production") return NextResponse.json({ error: "Webhook de WhatsApp não configurado (WHATSAPP_APP_SECRET ou WHATSAPP_WEBHOOK_TOKEN ausente)" }, { status: 503 });
+    if (process.env.NODE_ENV === "production") return NextResponse.json({ error: "Webhook de WhatsApp não configurado (falta o App Secret)" }, { status: 503 });
     authenticated = true;
   }
   if (!authenticated) {
@@ -90,7 +91,7 @@ export async function POST(request: NextRequest) {
       channel: "whatsapp",
       kind: "mensagem_recebida",
       result: "ignorado",
-      detail: `Aviso de outro número (ID ${o.phoneNumberId}), diferente do configurado: não entrou na Central. Se o número mudou de conta, atualize WHATSAPP_PHONE_NUMBER_ID. O botão «Testar» do painel da Meta usa um ID fictício e também cai aqui.`,
+      detail: `Aviso de outro número (ID ${o.phoneNumberId}), diferente do configurado: não entrou na Central. Se o número mudou de conta, atualize o Phone Number ID em Canais e filas › WhatsApp. Se é de outro sistema que usa a mesma conta, é o esperado. O botão «Testar» do painel da Meta usa um ID fictício e também cai aqui.`,
     });
   }
   const results = [];

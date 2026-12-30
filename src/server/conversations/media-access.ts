@@ -8,7 +8,7 @@ import { can } from "@/server/auth/permissions";
 import { BusinessError, PermissionError } from "@/server/auth/error-classes";
 import { isUserFacingError } from "@/server/auth/errors";
 import { getOwnedFile } from "@/server/files/store";
-import { isConnected } from "@/server/integrations/status";
+import { isWhatsappConnected } from "@/server/integrations/whatsapp-credentials";
 import { COLLECTIONS, type Communication, type Conversation, type CurrentUser, type StoredFile } from "@/domain/types";
 import { loadConversationInScope } from "./queries";
 import { historyConversationInScope } from "./history";
@@ -20,7 +20,7 @@ export async function assertCanAttach(user: CurrentUser, conversationId: string)
   if (!c) throw new BusinessError("Conversa não encontrada");
   if (c.assigneeId && c.assigneeId !== user.id && !can(user, "comunicacao.central.distribuir")) throw new PermissionError("Esta conversa está com outra pessoa: peça a transferência");
   if (c.channel !== "whatsapp") throw new BusinessError("Por enquanto, anexo só no WhatsApp");
-  if (!isConnected("whatsapp")) throw new BusinessError("WhatsApp não conectado: envie o arquivo pelo aparelho");
+  if (!(await isWhatsappConnected())) throw new BusinessError("WhatsApp não conectado: envie o arquivo pelo aparelho");
   return c;
 }
 

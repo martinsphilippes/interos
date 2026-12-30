@@ -19,7 +19,7 @@ export default async function CaixaDeEntradaPage() {
   const user = await requireScreen("marketing.caixa-de-entrada");
   const caps = marketingCapabilities(user);
   const data = await getInbox(await leadAccess(user, MARKETING_SCREENS.inbox));
-  const channels = getCommunicationChannelStatus();
+  const channels = await getCommunicationChannelStatus();
 
   return (
     <MarketingAccessProvider value={caps}>

@@ -10,7 +10,7 @@ import { getById, getManyByIds, list, orgQuery } from "@/server/db";
 import { can } from "@/server/auth/session";
 import { resolveDataScope, type DataScope } from "@/server/auth/scope";
 import { computeSlaState } from "@/server/sla";
-import { isConnected } from "@/server/integrations/status";
+import { getWhatsappCredentials, isWhatsappConnected } from "@/server/integrations/whatsapp-credentials";
 import { communicationStatusLabel } from "@/server/integrations/communications";
 import { isOpenTicket } from "@/server/support/service";
 import {
@@ -526,9 +526,9 @@ export async function getConversationDetail(user: CurrentUser, id: string): Prom
     thread,
     window: conversation.channel === "whatsapp" ? whatsappWindow(conversation.lastInboundAt, now) : { open: CHANNEL_INFO[conversation.channel].metaWindow ? metaReplyWindow(conversation.lastInboundAt, now).open : true },
     channelConnected: await channelConnected(conversation.channel),
-    canAttach: capabilities.reply && conversation.channel === "whatsapp" && isConnected("whatsapp") && whatsappWindow(conversation.lastInboundAt, now).open,
+    canAttach: capabilities.reply && conversation.channel === "whatsapp" && await isWhatsappConnected() && whatsappWindow(conversation.lastInboundAt, now).open,
     windowNote: CHANNEL_INFO[conversation.channel].metaWindow ? metaWindowNote(conversation.lastInboundAt, now) : undefined,
-    closingMessage: open && auto.encerramento.ativa && canAutoSend(conversation, now) ? auto.encerramento.texto : null,
+    closingMessage: open && auto.encerramento.ativa && (await canAutoSend(conversation, now)) ? auto.encerramento.texto : null,
     sla: slaView && sla ? { state: slaView.state, dueAt: slaView.dueAt, responseDueAt: sla.responseDueAt, respondedAt: sla.respondedAt } : undefined,
     context: {
       client: client ? { id: client.id, tradeName: client.tradeName, status: client.status, healthScore: client.healthScore, healthLevel: client.healthLevel, mrr: client.mrr } : undefined,
@@ -656,11 +656,12 @@ export interface TemplatesAdmin {
 export async function getTemplatesAdmin(): Promise<TemplatesAdmin> {
   const templates = await listTemplates();
   const usage = await templateUsage(templates);
+  const whatsapp = await getWhatsappCredentials();
   const settings = await list<{ id: string; organizationId: string; createdAt: string; updatedAt: string; key: string; value: { marcos?: { nome: string; canal: string; ativo: boolean; modeloWhatsapp?: string }[]; ativa?: boolean } }>(COLLECTIONS.settings, { where: [["key", "==", "regua_cobranca"]] });
   const marcos = settings[0]?.value?.marcos ?? [];
   return {
     templates: templates.map((t) => ({ ...t, usage30d: usage.get(t.id) ?? 0 })),
-    metaConfigured: Boolean(process.env.WHATSAPP_BUSINESS_ACCOUNT_ID) && isConnected("whatsapp"),
+    metaConfigured: Boolean(whatsapp.token && whatsapp.businessAccountId),
     reguaWithoutTemplate: marcos.filter((m) => m.ativo && (m.canal === "whatsapp" || m.canal === "whatsapp_email") && !m.modeloWhatsapp).map((m) => m.nome),
   };
 }
@@ -673,7 +674,7 @@ export async function getQuickRepliesAdmin(): Promise<{ replies: QuickReply[]; q
 export async function getAutoMessagesAdmin(): Promise<{ config: AutoMessagesConfig; stored: boolean; queues: { id: string; name: string }[]; openNow: boolean; nextOpening: string; channelConnected: boolean }> {
   const [config, queues, status] = await Promise.all([getAutoMessages(), listQueues(), businessStatus()]);
   const { stored, ...rest } = config;
-  return { config: rest, stored, queues: queues.filter((q) => q.active).map((q) => ({ id: q.id, name: q.name })), openNow: status.open, nextOpening: status.nextOpening, channelConnected: isConnected("whatsapp") };
+  return { config: rest, stored, queues: queues.filter((q) => q.active).map((q) => ({ id: q.id, name: q.name })), openNow: status.open, nextOpening: status.nextOpening, channelConnected: await isWhatsappConnected() };
 }
 
 export interface ChannelEventsAdmin {

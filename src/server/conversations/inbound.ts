@@ -13,7 +13,7 @@ import { createHash } from "node:crypto";
 import { create, createIfAbsent, getById, nowIso, update } from "@/server/db";
 import { emitEvent } from "@/server/events";
 import { notify } from "@/server/notifications";
-import { isConnected } from "@/server/integrations/status";
+import { isWhatsappConnected } from "@/server/integrations/whatsapp-credentials";
 import { findOpenTicketForClient, receivedEventOf, recordInboundOnTicket } from "@/server/support/service";
 import { CHANNEL_NAMES } from "@/domain/channels";
 import { COLLECTIONS, type Communication, type CommunicationMedia, type Conversation, type ConversationChannel } from "@/domain/types";
@@ -61,8 +61,8 @@ export function inboundCommunicationId(channel: ConversationChannel, externalId:
   return `cmin_${createHash("sha256").update(`${channel}|${externalId}`).digest("hex").slice(0, 32)}`;
 }
 
-function inboundProvider(channel: ConversationChannel): Communication["provider"] {
-  if (channel === "whatsapp") return isConnected("whatsapp") ? "meta" : "outro";
+async function inboundProvider(channel: ConversationChannel): Promise<Communication["provider"]> {
+  if (channel === "whatsapp") return await isWhatsappConnected() ? "meta" : "outro";
   if (channel === "email") return "resend";
   if (channel === "instagram" || channel === "messenger") return "meta";
   if (channel === "telegram") return "telegram";
@@ -104,7 +104,7 @@ export async function receiveInboundMessage(input: InboundMessage): Promise<Inbo
     body,
     status: "recebida" as const,
     externalId: input.externalId,
-    provider: inboundProvider(input.channel),
+    provider: await inboundProvider(input.channel),
     conversationId: conversation.id,
     address: input.from,
     media: input.media,
@@ -134,7 +134,7 @@ export async function receiveInboundMessage(input: InboundMessage): Promise<Inbo
     if (!status.open) await sendAutoMessage(current, "foraDoHorario", auto.foraDoHorario.texto.replace(/\{proximaAbertura\}/g, status.nextOpening));
   }
   let menuSent = false;
-  if (created && !ticket && auto.menu.ativa && auto.menu.opcoes.length > 0 && canAutoSend(current)) {
+  if (created && !ticket && auto.menu.ativa && auto.menu.opcoes.length > 0 && (await canAutoSend(current))) {
     menuSent = await sendAutoMessage(current, "menu", menuText(auto.menu), { allowRepeat: true });
     if (menuSent) {
       await update<Conversation>(COLLECTIONS.conversations, current.id, { menuPending: true, menuAttempts: 0 });

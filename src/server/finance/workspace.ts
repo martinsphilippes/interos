@@ -284,7 +284,7 @@ export async function getContractsWorkspace(filters: ContractFilters, selectedId
     flow: hide ? { received: 0, open: 0, overdue: 0, total: 0, billings: flowBillings.length } : { received, open, overdue: overdueFlow, total: received + open + overdueFlow, billings: flowBillings.length },
     selected: panel ? shapePanel(panel, options) : null,
     ...(hide ? { valuesHidden: true } : {}),
-    integrations: getIntegrationFlags(),
+    integrations: await getIntegrationFlags(),
     newContract: {
       opportunities: orphans
         .sort((a, b) => (b.wonAt ?? "").localeCompare(a.wonAt ?? ""))

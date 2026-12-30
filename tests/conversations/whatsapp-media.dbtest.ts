@@ -12,14 +12,16 @@ vi.mock("next/cache", () => ({ revalidatePath: () => undefined }));
 import { NextRequest } from "next/server";
 import { closeDocdb, docdb } from "@/server/docdb";
 import { create, getById, list } from "@/server/db";
-import { COLLECTIONS, type ChannelEvent, type Communication, type Conversation, type CurrentUser, type User } from "@/domain/types";
-import { POST } from "@/app/api/webhooks/whatsapp/route";
+import { COLLECTIONS, type ChannelConnection, type ChannelEvent, type Communication, type Conversation, type CurrentUser, type User } from "@/domain/types";
+import { GET, POST } from "@/app/api/webhooks/whatsapp/route";
 import { inboundCommunicationId } from "@/server/conversations/inbound";
 import { completeAttachment, downloadReceivedMedia, putAttachmentChunk, startAttachment, sweepReceivedMedia } from "@/server/conversations/media";
 import { openConversationMedia } from "@/server/conversations/media-access";
 import { sendConversationMessage } from "@/server/conversations/service";
 import { buildThread, getConversationDetail } from "@/server/conversations/queries";
 import { currentUserFor } from "@/server/auth/session";
+import { getWhatsappSetup, pauseWhatsapp, saveWhatsappSetup } from "@/server/conversations/whatsapp-setup";
+import { isWhatsappConnected } from "@/server/integrations/whatsapp-credentials";
 import { readFileBytes } from "@/server/files/store";
 
 const RUN = `wm${Date.now().toString(36)}`;
@@ -151,5 +153,31 @@ describe("arquivos do WhatsApp", () => {
     expect(await getById(COLLECTIONS.communications, inboundCommunicationId("whatsapp", wamid("outro")))).toBeNull();
     const events = await list<ChannelEvent>(COLLECTIONS.channelEvents, { where: [["result", "==", "ignorado"]] });
     expect(events.some((e) => e.detail.includes(RUN))).toBe(true);
+  });
+
+  it("credenciais pela tela: cifradas, valem na hora para o webhook, e a pausa segura o envio sem perder mensagem", async () => {
+    const actor = { id: OP.id, name: OP.name };
+    const plain = { label: "", displayPhone: "", appId: "501", businessAccountId: "777", phoneNumberId: "111" };
+    const verify = (token: string) => GET(new NextRequest(`https://interos.local/api/webhooks/whatsapp?hub.mode=subscribe&hub.verify_token=${token}&hub.challenge=ok`));
+    try {
+      expect((await verify("verificacao-tela")).status).toBe(403);
+      await saveWhatsappSetup({ ...plain, token: "tok-tela", verifyToken: "verificacao-tela" }, actor);
+      expect((await verify("verificacao-tela")).status).toBe(200);
+      const raw = JSON.stringify(await getById<ChannelConnection>(COLLECTIONS.channelConnections, "whatsapp"));
+      expect(raw).not.toContain("tok-tela");
+      expect(raw).not.toContain("verificacao-tela");
+      // Salvar de novo sem os segredos mantém os atuais; o App Secret segue vindo da variável.
+      await saveWhatsappSetup({ ...plain, label: "Atendimento" }, actor);
+      expect(await getWhatsappSetup(false)).toMatchObject({ label: "Atendimento", token: "tela", appSecret: "vercel", verifyToken: "tela", verifyTokenValue: undefined });
+      expect((await getWhatsappSetup(true)).verifyTokenValue).toBe("verificacao-tela");
+      await pauseWhatsapp(true, actor);
+      expect(await isWhatsappConnected()).toBe(false);
+      await webhook({ id: wamid("pausado"), type: "text", text: { body: "ainda chega" } });
+      expect((await inbound("pausado")).body).toBe("ainda chega");
+      await pauseWhatsapp(false, actor);
+      expect(await isWhatsappConnected()).toBe(true);
+    } finally {
+      await docdb.sql()`delete from interos.channel_connections where id = 'whatsapp'`;
+    }
   });
 });

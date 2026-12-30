@@ -1,7 +1,8 @@
 import type { Metadata } from "next";
 import { can, requireScreen } from "@/server/auth/session";
 import { getAutoMessagesAdmin, getChannelEventsAdmin, getChannelHealth, getQueuesAdmin, getQuickRepliesAdmin, getTemplatesAdmin } from "@/server/conversations/queries";
-import { getIntegration } from "@/server/integrations/status";
+import { getWhatsappCredentials } from "@/server/integrations/whatsapp-credentials";
+import { getIntegration, getWhatsappIntegration } from "@/server/integrations/status";
 import { PageContainer } from "@/components/layout/page-container";
 import { EmptyState } from "@/components/ui/empty-state";
 import { PageHeader } from "@/components/ui/page-header";
@@ -123,16 +124,16 @@ export default async function ChannelsPage({ searchParams }: { searchParams: Sea
         <LinkTabs label="Seções" active={tab} wrap tabs={visible.map((t) => ({ key: t, label: TAB_LABEL[t], href: `/comunicacao/canais?aba=${t}` }))}>
           {tab === "canais" ? (
             <ChannelsStatus
-              whatsapp={getIntegration("whatsapp")}
+              whatsapp={await getWhatsappIntegration()}
               email={getIntegration("email")}
               voip={getIntegration("voip")}
               health={await getChannelHealth()}
-              webhookSecured={Boolean(process.env.WHATSAPP_APP_SECRET)}
+              webhookSecured={Boolean((await getWhatsappCredentials()).appSecret)}
               emailInbound={process.env.RESEND_WEBHOOK_SECRET ? "resend" : process.env.EMAIL_INBOUND_TOKEN ? "token" : null}
               others={await otherChannels()}
             />
           ) : tab === "whatsapp" ? (
-            <WhatsappSetup status={getWhatsappSetup()} canTest={can(user, "comunicacao.canais.whatsapp.testar")} base={await baseUrl()} />
+            <WhatsappSetup status={await getWhatsappSetup(can(user, "comunicacao.canais.whatsapp.editar"))} canEdit={can(user, "comunicacao.canais.whatsapp.editar")} canTest={can(user, "comunicacao.canais.whatsapp.testar")} base={await baseUrl()} />
           ) : tab === "social" ? (
             <SocialConnect status={await getSocialStatus()} canEdit={can(user, "comunicacao.canais.social.editar")} base={await baseUrl()} result={first(sp.meta) ? { kind: first(sp.meta)!, reason: first(sp.motivo) } : undefined} />
           ) : tab === "telegram" ? (
