@@ -11,7 +11,7 @@ import { RelativeTime } from "@/components/ui/relative-time";
 import { Switch } from "@/components/ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { toast } from "@/components/ui/toast";
-import { formatNumber } from "@/lib/format";
+import { plural } from "@/lib/format";
 import { setAutomationRuleActive } from "@/server/automations/actions";
 import type { RuleListItem } from "@/server/automations/queries";
 
@@ -54,11 +54,11 @@ function Summary({ items, empty }: { items: string[]; empty: string }) {
 function RunInfo({ rule, inline }: { rule: RuleListItem; inline?: boolean }) {
   return (
     <div className={inline ? "flex flex-wrap items-center gap-x-2 gap-y-1 text-xs" : "flex flex-col gap-1 text-xs"}>
-      <span className="whitespace-nowrap tabular-nums">{formatNumber(rule.runCount)} execução(ões)</span>
+      <span className="whitespace-nowrap tabular-nums">{plural(rule.runCount, "execução", "execuções")}</span>
       <span className="whitespace-nowrap text-muted">{rule.lastRunAt ? <RelativeTime value={rule.lastRunAt} /> : "nunca executada"}</span>
       {rule.recentErrors > 0 ? (
         <Badge variant="danger" size="sm" title={rule.lastError}>
-          <AlertTriangle /> {rule.recentErrors} erro(s) em 7 dias
+          <AlertTriangle /> {plural(rule.recentErrors, "erro")} em 7 dias
         </Badge>
       ) : null}
     </div>

@@ -33,7 +33,7 @@ import { getSlaSummaries } from "@/server/sla-report/queries";
 import { formatCompetence } from "@/lib/format";
 import { can } from "@/server/auth/permissions";
 import { resolveDataScope, type ScopeKind } from "@/server/auth/scope";
-import { inPeriod, localDayKey } from "@/server/kpis/period";
+import { comparisonPeriod, inPeriod, isCurrentPeriod, localDayKey } from "@/server/kpis/period";
 import { getCommissionSummary, listActiveCommissionRules, type CommissionSummary } from "@/server/sales/commissions";
 import { REVENUE_TYPES, type CommissionRuleView } from "@/components/sales/model";
 import { activeRuleFor, computeBonus, computeBonusForUsers, listBonusBlocks, listBonusHistory, listBonusRules, type BonusBlockView, type BonusComputation } from "./bonus";
@@ -187,14 +187,22 @@ export interface MyPerformance {
   sales: SalesPerformance | null;
   bonus: BonusComputation | null;
   gamification: (UserRankingSummary & { recentPoints: { id: string; points: number; reason: string; createdAt: string }[] }) | null;
-  /** Período anterior de mesma natureza (comparativos). */
+  /** Período anterior de mesma natureza, inteiro (comparativos de metas e do índice). */
   previous: Period;
+  /**
+   * Período de comparação dos fluxos (SLA e tarefas concluídas): com o período em andamento, o mesmo trecho do
+   * anterior (1 a 15/dez contra 1 a 15/nov); encerrado, o anterior inteiro.
+   */
+  comparison: Period;
+  /** O período ainda está em andamento (metas e índice do anterior inteiro não são comparáveis com ele). */
+  current: boolean;
   /** Atingimento geral das metas no período anterior. */
   previousAttainment: number | null;
   index: PerformanceIndex | null;
   previousIndex: PerformanceIndex | null;
   /** Índice de desempenho e atingimento geral dos últimos 6 meses (até o mês do período). */
   evolution: { period: string; label: string; index: number | null; attainment: number | null }[];
+  /** `previousRate`: a taxa do período anterior inteiro (`previous`), não a do mesmo trecho. */
   sla: { rate: number | null; met: number; evaluated: number; previousRate: number | null };
   taskSummary: { done: number; total: number; previousDone: number };
   /** Atingimento médio de cada departamento no período (indicadores do mês por área). */
@@ -232,6 +240,10 @@ export async function getMyPerformance(userId: string, period: Period): Promise<
 
   const top = pickHighlights(scorecard.items);
   const previous = previousPeriod(period);
+  // Tarefas concluídas (fluxo) comparam com o mesmo trecho do anterior enquanto o período está em andamento. A taxa de
+  // SLA compara com o período anterior inteiro: o trecho do anterior avalia os prazos pelo estado de hoje (o que foi
+  // concluído depois do mesmo dia fica de fora), então não é a taxa que o anterior tinha naquele ponto.
+  const comparison = comparisonPeriod(period);
   const months = listRecentMonths(6, month);
   const [histories, sales, bonus, indexConfig, monthCards, previousCard, slaSummaries, tasks, areas] = await Promise.all([
     Promise.all(top.map((r) => getHistory(r.key, scorecard.subject.scope, scorecard.subject.scope === "empresa" ? undefined : userId, 6))),
@@ -269,12 +281,14 @@ export async function getMyPerformance(userId: string, period: Period): Promise<
     bonus,
     gamification: gamification ? { ...gamification, recentPoints: points.map((p) => ({ id: p.id, points: p.points, reason: p.reason, createdAt: p.createdAt })) } : null,
     previous,
+    comparison,
+    current: isCurrentPeriod(period),
     previousAttainment: prevCard?.overallAttainment ?? null,
     index,
     previousIndex,
     evolution,
     sla: { rate: slaNow.compliance.rate, met: slaNow.compliance.met, evaluated: slaNow.compliance.evaluated, previousRate: slaPrev.compliance.rate },
-    taskSummary: { ...counts, previousDone: taskCounts(tasks, previous).done },
+    taskSummary: { ...counts, previousDone: taskCounts(tasks, comparison).done },
     areas,
   };
 }

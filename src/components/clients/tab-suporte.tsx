@@ -3,7 +3,7 @@ import { Clock, ExternalLink, Headset, Mail, MessageCircle, MessagesSquare, Repe
 import type { Client360 } from "@/server/clients/queries";
 import type { ClientConversations } from "@/server/conversations/client-view";
 import { formatDurationShort } from "@/domain/conversation-history";
-import { formatDate, formatDateTime, formatNumber, formatPercent, formatPhone, formatRelative } from "@/lib/format";
+import { formatDate, formatDateTime, formatNumber, formatPercent, formatPhone, formatRelative, plural } from "@/lib/format";
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -23,7 +23,9 @@ const PRIORITY_TEXT_CLASS: Record<keyof typeof TICKET_PRIORITY_LABELS, string> =
 
 /**
  * Aba Atendimentos (chave «suporte»): conversas da Central (WhatsApp e e-mail), como falar com cada contato, e os
- * chamados com SLA calculado, reincidência (reabertos/total) e CSAT médio.
+ * chamados com SLA calculado. Cartões no padrão dos painéis, cada um com o período escrito: chamados em aberto agora,
+ * resolvidos, reincidência (reabertos ÷ total) e satisfação (CSAT) desde o início; conversas e tempo de 1ª resposta
+ * nos últimos 90 dias. Sem link: a lista de Chamados não filtra pelo cliente (a lista completa está logo abaixo).
  */
 export function TabSuporte({
   data,
@@ -37,35 +39,65 @@ export function TabSuporte({
   links?: { central: boolean; history: boolean };
 }) {
   const { tickets, support, users } = data;
-  const reopenTone = support.total === 0 ? "neutral" : support.reopenRate > 0.1 ? "danger" : support.reopenRate > 0 ? "warning" : "success";
+  const resolved = tickets.filter((t) => t.status === "resolvido" || t.status === "fechado").length;
+  // Alerta só acima da meta (10%): dentro dela não há o que fazer.
+  const reopenTone = support.total === 0 ? "neutral" : support.reopenRate > 0.1 ? "danger" : "success";
   const csatTone = support.csatAverage === undefined ? "neutral" : support.csatAverage >= 8.5 ? "success" : support.csatAverage >= 7 ? "warning" : "danger";
 
   return (
     <div className="flex flex-col gap-5">
       {action ? <div className="flex flex-wrap items-center justify-end gap-2">{action}</div> : null}
       <KpiStrip columns={conversations ? 6 : 4} className="mb-0">
-        <StatCard label="Chamados abertos" value={formatNumber(support.open)} icon={<Ticket />} tone={support.open > 0 ? "info" : "neutral"} hint={`${formatNumber(support.total)} no total`} compact />
-        <StatCard label="Reincidência" value={support.total > 0 ? formatPercent(support.reopenRate) : "—"} icon={<Repeat />} tone={reopenTone} hint={`${support.reopened} reaberto${support.reopened === 1 ? "" : "s"} · meta ≤ 10%`} compact />
         <StatCard
-          label="CSAT médio"
+          label="Chamados em aberto"
+          value={formatNumber(support.open)}
+          icon={<Ticket />}
+          tone={support.open > 0 ? "info" : "success"}
+          hint={support.open > 0 ? `Agora · de ${plural(support.total, "chamado")} desde o início` : "Nenhum chamado em aberto agora"}
+          compact
+        />
+        <StatCard
+          label="Resolvidos"
+          value={formatNumber(resolved)}
+          icon={<Headset />}
+          tone={resolved > 0 ? "success" : "neutral"}
+          hint={resolved > 0 ? "Resolvidos ou fechados, desde o início" : "Nenhum chamado resolvido ainda"}
+          compact
+        />
+        <StatCard
+          label="Reincidência"
+          value={support.total > 0 ? formatPercent(support.reopenRate) : "—"}
+          icon={<Repeat />}
+          tone={reopenTone}
+          hint={support.total > 0 ? `${plural(support.reopened, "reaberto")} de ${plural(support.total, "chamado")}, desde o início · meta até 10%` : "Nenhum chamado ainda"}
+          compact
+        />
+        <StatCard
+          label="Satisfação"
           value={support.csatAverage !== undefined ? formatScore(support.csatAverage) : "—"}
           icon={<Smile />}
           tone={csatTone}
-          hint={support.csatCount > 0 ? `${support.csatCount} avaliação${support.csatCount === 1 ? "" : "ões"} · meta > 8,5` : "sem avaliações"}
+          hint={support.csatCount > 0 ? `Nota de 0 a 10 · ${plural(support.csatCount, "avaliação", "avaliações")} desde o início · meta 8,5` : "Nenhuma avaliação ainda"}
           compact
         />
-        <StatCard label="Resolvidos" value={formatNumber(tickets.filter((t) => t.status === "resolvido" || t.status === "fechado").length)} icon={<Headset />} tone="success" compact />
         {conversations ? (
           <>
             <StatCard
-              label="Conversas (90 dias)"
+              label="Conversas nos últimos 90 dias"
               value={formatNumber(conversations.total90d)}
               icon={<MessagesSquare />}
               tone="neutral"
-              hint={`WhatsApp ${conversations.byChannel90d.whatsapp} · e-mail ${conversations.byChannel90d.email}`}
+              hint={conversations.total90d > 0 ? `WhatsApp ${formatNumber(conversations.byChannel90d.whatsapp)} · e-mail ${formatNumber(conversations.byChannel90d.email)}` : "Nenhuma conversa nos últimos 90 dias"}
               compact
             />
-            <StatCard label="1ª resposta média" value={formatDurationShort(conversations.avgFirstResponseMs)} icon={<Clock />} tone="neutral" hint="conversas de 90 dias" compact />
+            <StatCard
+              label="Tempo de 1ª resposta"
+              value={formatDurationShort(conversations.avgFirstResponseMs)}
+              icon={<Clock />}
+              tone="neutral"
+              hint={conversations.avgFirstResponseMs !== undefined ? "Média nas conversas dos últimos 90 dias" : "Nenhuma conversa respondida em 90 dias"}
+              compact
+            />
           </>
         ) : null}
       </KpiStrip>

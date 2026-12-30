@@ -4,7 +4,7 @@ import * as React from "react";
 import Link from "next/link";
 import { ClipboardCheck, ShoppingCart } from "lucide-react";
 import type { PurchaseNeedRow } from "@/server/purchases/service";
-import { formatCurrency } from "@/lib/format";
+import { formatCurrency, plural } from "@/lib/format";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -52,7 +52,7 @@ export function NeedsList({ rows, items, suppliers, can, paymentDays }: { rows: 
     <>
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <p className="text-sm text-muted">
-          {needed.length} item(ns) a comprar · marque, ajuste a quantidade e gere o pedido para um fornecedor.
+          {plural(needed.length, "item", "itens")} a comprar · marque, ajuste a quantidade e gere o pedido para um fornecedor.
         </p>
         {can.edit ? (
           <div className="flex flex-wrap gap-2">

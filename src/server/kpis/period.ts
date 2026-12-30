@@ -157,6 +157,57 @@ export function previousPeriod(period: Period): Period {
   }
 }
 
+const MONTHS_SHORT = ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"];
+
+/**
+ * Nome curto do período para comparativos e rótulos de cartão: mês "nov/2026", trimestre "3º tri/2026", ano "2026",
+ * dias do mesmo mês "1 a 15/nov" e, entre meses, "20/11 a 19/12".
+ */
+export function shortPeriodLabel(period: Pick<Period, "key" | "kind" | "start" | "end">): string {
+  if (period.kind === "mes") {
+    const [y, m] = period.key.split("-").map(Number);
+    return `${MONTHS_SHORT[m - 1]}/${y}`;
+  }
+  if (period.kind === "trimestre") {
+    const [y, q] = period.key.split("-T");
+    return `${q}º tri/${y}`;
+  }
+  if (period.kind === "ano") return period.key;
+  const first = localDayKey(period.start);
+  const last = localDayKey(new Date(Date.parse(period.end) - 1));
+  const [y1, m1, d1] = first.split("-").map(Number);
+  const [y2, m2, d2] = last.split("-").map(Number);
+  if (first === last) return `${d1}/${MONTHS_SHORT[m1 - 1]}`;
+  if (y1 === y2 && m1 === m2) return `${d1} a ${d2}/${MONTHS_SHORT[m1 - 1]}`;
+  const dm = (key: string) => `${key.slice(8, 10)}/${key.slice(5, 7)}`;
+  // Com o ano quando ele não é óbvio: trechos de anos diferentes ou longos (o trecho de um ano em andamento,
+  // "01/01 a 30/12/2025", é do ano anterior); as janelas curtas entre meses ficam sem ("20/11 a 19/12").
+  if (y1 !== y2) return `${dm(first)}/${y1} a ${dm(last)}/${y2}`;
+  if (Date.parse(period.end) - Date.parse(period.start) > 62 * DAY_MS) return `${dm(first)} a ${dm(last)}/${y2}`;
+  return `${dm(first)} a ${dm(last)}`;
+}
+
+/**
+ * Período para comparar com `period` (regra "comparar só o comparável"). Período encerrado: o anterior inteiro
+ * (`previousPeriod`). Período em andamento (o mês corrente, por exemplo): o mesmo trecho do anterior — no dia 15 de
+ * dezembro, 1 a 15/dez é comparado com 1 a 15/nov, e não com novembro inteiro. Quando o trecho já cobre o anterior
+ * todo (dia 30 contra um novembro de 30 dias, ou as janelas de 30/90 dias), devolve o anterior inteiro.
+ * O rótulo do período devolvido é o curto (`shortPeriodLabel`), pronto para "vs. 1 a 15/nov".
+ */
+export function comparisonPeriod(period: Period, now: Date = new Date()): Period {
+  const previous = previousPeriod(period);
+  const t = now.getTime();
+  const start = Date.parse(period.start);
+  if (!(t >= start && t < Date.parse(period.end))) return previous;
+  const elapsedDays = Math.floor((t - start) / DAY_MS) + 1;
+  const prevStart = Date.parse(previous.start);
+  const cut = prevStart + elapsedDays * DAY_MS;
+  if (cut >= Date.parse(previous.end)) return previous;
+  const custom = customPeriod(localDayKey(previous.start), localDayKey(new Date(cut - 1)));
+  if (!custom) return previous;
+  return { ...custom, label: shortPeriodLabel(custom) };
+}
+
 /** Os últimos `count` meses (do mais antigo ao mais recente), terminando no mês de `until` (padrão: mês atual). */
 export function listRecentMonths(count: number, until: string | Period = currentMonthKey()): Period[] {
   const lastKey = typeof until === "string" ? until : localDayKey(new Date(Date.parse(until.end) - 1)).slice(0, 7);

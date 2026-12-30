@@ -15,9 +15,10 @@ import { StatCard } from "@/components/ui/stat-card";
 import { normalizeSearch } from "@/domain/erp/catalog";
 import { COMMERCIAL_STATUSES, COMMERCIAL_STATUS_LABELS, describePrice, versionAt, versionState, type CommercialModule } from "@/domain/products/commercial";
 import type { ProductManagementView } from "@/server/products/queries";
-import { formatCurrency, formatDateKey, formatNumber } from "@/lib/format";
+import { formatCurrency, formatDateKey, formatNumber, plural } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { CatalogSourceNotice } from "./catalog-source";
+import { moduleCounts } from "./model";
 import { ModuleDrawer, type ModulePermissions } from "./module-drawer";
 import { CommercialStatusBadge, NotSellableBadge } from "./shared";
 
@@ -42,19 +43,41 @@ export function ModulesWorkspace({ view, permissions }: { view: ProductManagemen
   const byModule = new Map<string, typeof rows>();
   for (const u of rows) byModule.set(u.module, [...(byModule.get(u.module) ?? []), u]);
 
-  const onSale = view.records.filter((r) => r.status === "a_venda").length;
-  const withPrice = view.records.filter((r) => priced(r)).length;
-  const missingPrice = view.records.filter((r) => r.status === "a_venda" && !priced(r)).length;
+  // Contados sobre as linhas da lista (o catálogo em uso): cada cartão bate com o filtro de situação dele.
+  const counts = React.useMemo(() => moduleCounts(view.units, view.records, view.today), [view.units, view.records, view.today]);
   const openUnit = open ? (view.units.find((u) => u.code === open) ?? null) : null;
 
   return (
     <div className="flex flex-col gap-4">
-      <CatalogSourceNotice catalog={view.catalog} />
+      {/* Sem as quantidades no aviso: o primeiro cartão já as mostra. */}
+      <CatalogSourceNotice catalog={view.catalog} showCounts={false} />
+      {/* Sem link: a situação filtra a lista nesta mesma tela (seletor abaixo), não por endereço. */}
       <KpiStrip columns={4} className="mb-0">
-        <StatCard label="Unidades no catálogo" value={formatNumber(view.units.length)} icon={<PackageCheck />} tone="neutral" hint={`${formatNumber(view.catalog.sellable)} o ERP já vende`} compact />
-        <StatCard label="À venda" value={formatNumber(onSale)} icon={<BadgeDollarSign />} tone="success" hint={`${formatNumber(view.records.length)} com ficha comercial`} compact />
-        <StatCard label="Com preço vigente" value={formatNumber(withPrice)} icon={<FilePen />} tone="info" hint="hoje" compact />
-        <StatCard label="À venda sem preço" value={formatNumber(missingPrice)} icon={<CircleAlert />} tone={missingPrice ? "warning" : "success"} hint="vendidos só em pacote ou a definir" compact />
+        <StatCard
+          label="Módulos no catálogo"
+          value={formatNumber(counts.units)}
+          icon={<PackageCheck />}
+          tone="neutral"
+          hint={counts.sellable > 0 ? `${plural(counts.sellable, "homologado")}: o ERP já vende` : "Nenhum homologado: o ERP ainda não vende"}
+          compact
+        />
+        <StatCard
+          label="À venda"
+          value={formatNumber(counts.onSale)}
+          icon={<BadgeDollarSign />}
+          tone={counts.onSale > 0 ? "success" : "neutral"}
+          hint={counts.withRecord > 0 ? `De ${plural(counts.withRecord, "módulo com ficha comercial", "módulos com ficha comercial")}` : "Nenhum módulo com ficha comercial"}
+          compact
+        />
+        <StatCard label="Com preço vigente hoje" value={formatNumber(counts.withPrice)} icon={<FilePen />} tone="info" hint="Preço valendo hoje, em qualquer situação" compact />
+        <StatCard
+          label="À venda sem preço"
+          value={formatNumber(counts.onSaleWithoutPrice)}
+          icon={<CircleAlert />}
+          tone={counts.onSaleWithoutPrice > 0 ? "warning" : "success"}
+          hint={counts.onSaleWithoutPrice > 0 ? "Vendidos só em pacote ou com preço a definir" : "Nenhum módulo à venda sem preço"}
+          compact
+        />
       </KpiStrip>
       {view.orphanCodes.length ? (
         <p className="rounded-md bg-warning-soft px-3 py-2 text-sm text-warning-fg">

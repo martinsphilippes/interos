@@ -441,6 +441,8 @@ export interface GoalRow {
   value: number | null;
   attainment: number | null;
   status: KpiStatus | null;
+  /** Limite de "atenção" do indicador (% da meta; abaixo dele a meta é crítica). */
+  attentionPct: number;
   note?: string;
   href: string;
   /** Editar a meta (performance.metas.editar + escopo). */
@@ -522,6 +524,7 @@ export async function getGoalsBoard(user: CurrentUser, period: Period): Promise<
         value: r?.value ?? null,
         attainment: r?.attainment ?? null,
         status: r?.status ?? null,
+        attentionPct: def?.attentionPct ?? 85,
         note: r ? r.note : "Indicador sem fórmula no registro.",
         href: kpiHref(goal.kpiKey, period, goal.scope, goal.scopeId),
         canEdit: canEdit && canManageGoal(perms, goal.scope, goal.scopeId),

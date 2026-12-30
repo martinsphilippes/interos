@@ -3,6 +3,7 @@ import { GitBranch, Hourglass, ShieldCheck, Timer, UserRound } from "lucide-reac
 import { can, requireScreen } from "@/server/auth/session";
 import { EmptyState } from "@/components/ui/empty-state";
 import { getStepDetail, getWorkflowBoard, listAssignableUsers } from "@/server/workflow/queries";
+import { formatNumber } from "@/lib/format";
 import { PageContainer } from "@/components/layout/page-container";
 import { PageHeader } from "@/components/ui/page-header";
 import { KpiStrip } from "@/components/ui/kpi-strip";
@@ -34,17 +35,50 @@ export default async function WorkflowPage({ searchParams }: { searchParams: Sea
 
   return (
     <PageContainer size="full">
-      <PageHeader title="Workflow" description="Jornada de cada cliente, etapa por etapa. A passagem entre etapas só acontece pelo gate." />
+      <PageHeader title="Workflow" description="Jornada de cada cliente, etapa por etapa. A passagem entre etapas só acontece pela liberação (gate)." />
 
       {board ? (
         <>
-          <KpiStrip columns={5}>
-            <StatCard label="Processos ativos" value={board.summary.active} icon={<GitBranch />} tone="info" href="/workflow" hint="Jornadas em andamento" compact />
-            <StatCard label="Etapas comigo" value={board.summary.mine} icon={<UserRound />} tone={board.summary.mine > 0 ? "info" : "neutral"} href="/workflow?mine=1" hint="Sob minha responsabilidade" compact />
-            <StatCard label="SLA em risco ou violado" value={board.summary.slaRisk} icon={<Timer />} tone={board.summary.slaRisk > 0 ? "danger" : "success"} href="/workflow?sla=risco" hint="Precisam de ação agora" compact />
-            <StatCard label="Aguardando aprovação" value={board.summary.awaitingApproval} icon={<ShieldCheck />} tone={board.summary.awaitingApproval > 0 ? "warning" : "neutral"} href="/workflow?status=aguardando_aprovacao" hint="Gates pendentes de aprovador" compact />
-            <StatCard label="Aguardando cliente" value={board.summary.waitingClient} icon={<Hourglass />} tone={board.summary.waitingClient > 0 ? "warning" : "neutral"} href="/workflow?status=aguardando_cliente" hint="SLA pausado por dependência" compact />
+          <KpiStrip columns={5} className="mb-2">
+            <StatCard label="Jornadas ativas" value={formatNumber(board.summary.active)} icon={<GitBranch />} tone="info" href="/workflow" hint={board.summary.active > 0 ? "Jornadas de clientes em andamento agora" : "Nenhuma jornada em andamento"} compact />
+            <StatCard
+              label="Etapas comigo"
+              value={formatNumber(board.summary.mine)}
+              icon={<UserRound />}
+              tone={board.summary.mine > 0 ? "info" : "neutral"}
+              href="/workflow?mine=1"
+              hint={board.summary.mine > 0 ? "Sob sua responsabilidade agora" : "Nenhuma etapa com você agora"}
+              compact
+            />
+            <StatCard
+              label="SLA em risco ou violado"
+              value={formatNumber(board.summary.slaRisk)}
+              icon={<Timer />}
+              tone={board.summary.slaRisk > 0 ? "danger" : "success"}
+              href="/workflow?sla=risco"
+              hint={board.summary.slaRisk > 0 ? "Etapas com prazo perto de vencer ou vencido" : "Nenhuma etapa em risco ou vencida"}
+              compact
+            />
+            <StatCard
+              label="Aguardando aprovação"
+              value={formatNumber(board.summary.awaitingApproval)}
+              icon={<ShieldCheck />}
+              tone={board.summary.awaitingApproval > 0 ? "warning" : "success"}
+              href="/workflow?status=aguardando_aprovacao"
+              hint={board.summary.awaitingApproval > 0 ? "Etapas de liberação esperando o aprovador" : "Nenhuma etapa esperando liberação"}
+              compact
+            />
+            <StatCard
+              label="Aguardando cliente"
+              value={formatNumber(board.summary.waitingClient)}
+              icon={<Hourglass />}
+              tone="neutral"
+              href="/workflow?status=aguardando_cliente"
+              hint={board.summary.waitingClient > 0 ? "Esperando o cliente, com o prazo pausado" : "Nenhuma esperando o cliente"}
+              compact
+            />
           </KpiStrip>
+          <p className="mb-5 text-xs text-muted">Estes números são de todo o quadro: não mudam com os filtros abaixo.</p>
 
           <WorkflowBoard board={board} users={users} currentUserId={user.id} />
         </>

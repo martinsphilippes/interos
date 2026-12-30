@@ -3,7 +3,8 @@ import Link from "next/link";
 import { Ban, CalendarClock, FilePlus2, FileText, Send, Settings2 } from "lucide-react";
 import { can, requireScreen } from "@/server/auth/session";
 import { resolveDataScope } from "@/server/auth/scope";
-import { getInvoiceQueue, listFiscalProducts, listInvoices } from "@/server/finance/invoices";
+import { getInvoiceQueue, listFiscalProducts, listInvoices, UPCOMING_DAYS, type InvoiceQueueRow } from "@/server/finance/invoices";
+import { dateKey, formatCurrency, formatDateKey, formatNumber, plural } from "@/lib/format";
 import { PageContainer } from "@/components/layout/page-container";
 import { KpiStrip } from "@/components/ui/kpi-strip";
 import { PageHeader } from "@/components/ui/page-header";
@@ -27,6 +28,16 @@ const TABS: { key: InvoicingTab; label: string; icon: React.ReactNode }[] = [
   { key: "configuracao", label: "Configuração fiscal", icon: <Settings2 /> },
 ];
 type TabKey = InvoicingTab;
+
+/** Recorte da aba Notas pelos cartões: emitidas e não enviadas, ou enviadas no mês corrente. */
+const ENVIO_FILTERS = ["pendentes", "mes"] as const;
+
+/** AAAA-MM-DD `n` dias depois de `day`. */
+function addDays(day: string, n: number): string {
+  const d = new Date(`${day}T12:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+}
 
 /**
  * Financeiro › Faturamento: notas fiscais das cobranças. Fila "A faturar" (cobranças que pedem nota pela configuração
@@ -53,12 +64,28 @@ export default async function InvoicingPage({ searchParams }: { searchParams: Se
   const requested = (Array.isArray(sp.aba) ? sp.aba[0] : sp.aba) as TabKey | undefined;
   const tab: TabKey = visible.some((t) => t.key === requested) ? requested! : "a-faturar";
   const scope = await resolveDataScope(user, "financeiro.faturamento");
-  const [queue, invoices, products] = await Promise.all([
+  const envio = tab === "notas" ? ENVIO_FILTERS.find((f) => f === (Array.isArray(sp.envio) ? sp.envio[0] : sp.envio)) : undefined;
+  const [queue, allInvoices, products] = await Promise.all([
     getInvoiceQueue({ scope, hideValues: !values }),
-    tab === "notas" ? listInvoices({ scope, hideValues: !values }) : Promise.resolve([]),
+    tab === "notas" && !envio ? listInvoices({ scope, hideValues: !values }) : Promise.resolve(null),
     tab === "configuracao" ? listFiscalProducts() : Promise.resolve([]),
   ]);
   const byState = (s: string) => queue.rows.filter((r) => r.state === s);
+  // Cartões (padrão dos painéis): quantidade de cobranças com o valor delas embaixo (só com "Visualizar valores"), o que
+  // cada um conta e de quando. "Emitidas, não enviadas" é o que falta enviar desde o início; "Enviadas", as do mês.
+  const today = dateKey(new Date());
+  const month = today.slice(0, 7);
+  const monthName = formatDateKey(`${month}-01`, "MMMM");
+  const { leadDays, moment } = queue.settings;
+  const toInvoice = byState("a_faturar");
+  const upcoming = byState("aguardando");
+  const unsent = byState("emitida");
+  const sentThisMonth = byState("enviada").filter((r) => r.invoiceSentAt && dateKey(r.invoiceSentAt).slice(0, 7) === month);
+  const amount = (rows: InvoiceQueueRow[]) => (values ? formatCurrency(rows.reduce((s, r) => s + r.amount, 0)) : undefined);
+  const lead = leadDays === 0 ? "entram no dia do vencimento" : `entram ${plural(leadDays, "dia")} antes`;
+  // A aba Notas aberta por um cartão mostra só as notas que ele conta (as da fila, pelo número da nota).
+  const envioIds = envio ? new Set((envio === "pendentes" ? unsent : sentThisMonth).flatMap((r) => (r.invoiceId ? [r.invoiceId] : []))) : undefined;
+  const invoices = tab === "notas" ? (allInvoices ?? (await listInvoices({ scope, hideValues: !values, ids: envioIds }))) : [];
 
   return (
     <PageContainer size="full" className="max-w-[1480px]">
@@ -86,23 +113,53 @@ export default async function InvoicingPage({ searchParams }: { searchParams: Se
       <KpiStrip columns={4} mobileColumns={2}>
         <StatCard
           label="A faturar"
-          value={queue.counts.a_faturar}
+          value={formatNumber(toInvoice.length)}
+          count={amount(toInvoice)}
           icon={<FilePlus2 />}
-          tone={queue.counts.a_faturar > 0 ? "warning" : "success"}
-          valueTone={queue.counts.a_faturar > 0}
+          tone={toInvoice.length > 0 ? "warning" : "success"}
+          valueTone={toInvoice.length > 0}
+          hint={
+            toInvoice.length === 0
+              ? "Nenhuma nota a emitir agora"
+              : moment === "pagamento"
+                ? "Cobranças pagas que pedem nota"
+                : `Vencem até ${formatDateKey(addDays(today, leadDays), "dd/MM")} · ${lead}`
+          }
           href="/financeiro/faturamento?aba=a-faturar"
           compact
         />
-        <StatCard label="Próximas (60 dias)" value={queue.counts.aguardando} icon={<CalendarClock />} tone="info" href="/financeiro/faturamento?aba=proximas" compact />
         <StatCard
-          label="Emitidas, não enviadas"
-          value={queue.counts.emitida}
-          icon={<Send />}
-          tone={queue.counts.emitida > 0 ? "warning" : "neutral"}
-          href="/financeiro/faturamento?aba=notas"
+          label={`Próximas até ${formatDateKey(addDays(today, UPCOMING_DAYS), "dd/MM")}`}
+          value={formatNumber(upcoming.length)}
+          count={amount(upcoming)}
+          icon={<CalendarClock />}
+          tone="info"
+          hint={moment === "pagamento" ? "Pedem nota quando forem pagas" : leadDays === 0 ? "Pedem nota; entram no dia do vencimento" : `Pedem nota; entram ${plural(leadDays, "dia")} antes do vencimento`}
+          href="/financeiro/faturamento?aba=proximas"
           compact
         />
-        <StatCard label="Enviadas" value={queue.counts.enviada} icon={<FileText />} tone="success" href="/financeiro/faturamento?aba=notas" compact />
+        <StatCard
+          label="Emitidas, não enviadas"
+          value={formatNumber(unsent.length)}
+          count={amount(unsent)}
+          icon={<Send />}
+          tone={unsent.length > 0 ? "warning" : "success"}
+          hint={unsent.length > 0 ? "Falta enviar a nota ao cliente · desde o início" : "Nenhuma nota esperando o envio"}
+          href="/financeiro/faturamento?aba=notas&envio=pendentes"
+          className={envio === "pendentes" ? "border-brand" : undefined}
+          compact
+        />
+        <StatCard
+          label={`Enviadas em ${monthName}`}
+          value={formatNumber(sentThisMonth.length)}
+          count={amount(sentThisMonth)}
+          icon={<FileText />}
+          tone="success"
+          hint="Nota enviada ao cliente neste mês"
+          href="/financeiro/faturamento?aba=notas&envio=mes"
+          className={envio === "mes" ? "border-brand" : undefined}
+          compact
+        />
       </KpiStrip>
 
       {/* Abas (?aba=): no celular a faixa rola de lado com a borda esmaecida e a aba atual (aria-current) sempre à vista. */}
@@ -131,6 +188,14 @@ export default async function InvoicingPage({ searchParams }: { searchParams: Se
       {tab === "a-faturar" ? <InvoiceQueue rows={byState("a_faturar")} can={caps} mode="a_faturar" /> : null}
       {tab === "proximas" ? <InvoiceQueue rows={byState("aguardando")} can={caps} mode="aguardando" /> : null}
       {tab === "dispensadas" ? <InvoiceQueue rows={byState("dispensada")} can={caps} mode="dispensada" /> : null}
+      {tab === "notas" && envio ? (
+        <p className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-muted" data-testid="invoice-filter">
+          {envio === "pendentes" ? `Só as notas emitidas e ainda não enviadas ao cliente (${plural(invoices.length, "nota")}).` : `Só as notas enviadas em ${monthName} (${plural(invoices.length, "nota")}).`}
+          <Link href="/financeiro/faturamento?aba=notas" className="font-medium text-brand-fg hover:underline">
+            Ver todas as notas
+          </Link>
+        </p>
+      ) : null}
       {tab === "notas" ? <InvoiceList rows={invoices} can={caps} /> : null}
       {tab === "configuracao" ? (
         <div className="grid gap-4">

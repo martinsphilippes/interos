@@ -84,3 +84,12 @@ export type QueueTab = (typeof QUEUE_TABS)[number]["key"];
 export function isQueueTab(value: string | undefined): value is QueueTab {
   return QUEUE_TABS.some((t) => t.key === value);
 }
+
+/** Endereço com a aba da fila (?fila=; "todos" sai da URL), mantendo os outros parâmetros (escopo, chamado, visão). */
+export function queueTabHref(pathname: string, current: string, tab: QueueTab): string {
+  const params = new URLSearchParams(current);
+  if (tab === "todos") params.delete("fila");
+  else params.set("fila", tab);
+  const qs = params.toString();
+  return qs ? `${pathname}?${qs}` : pathname;
+}

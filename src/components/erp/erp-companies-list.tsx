@@ -29,6 +29,7 @@ import { Pagination, paginate } from "@/components/ui/pagination";
 import { SearchInput } from "@/components/ui/search-input";
 import { Select } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { useAdminUrl } from "@/components/admin/use-admin-url";
 
 type Filter = "todas" | "atencao" | ErpCompanySituation | "sem_vinculo";
 const PAGE_SIZE = 50;
@@ -56,7 +57,6 @@ export interface ErpCompaniesListProps {
   unlinked: ErpUnlinkedRow[];
   /** A pessoa abre a aba Módulos ERP do cliente (sem isso, a lista só informa). */
   canOpenClient: boolean;
-  initialFilter?: string;
 }
 
 const clientHref = (clientId: string) => `/clientes/${encodeURIComponent(clientId)}?aba=erp`;
@@ -128,23 +128,26 @@ function OpenLink({ row, canOpen }: { row: Pick<ErpCompanyRow, "clientId" | "cli
   );
 }
 
-export function ErpCompaniesList({ rows, unlinked, canOpenClient, initialFilter }: ErpCompaniesListProps) {
+export function ErpCompaniesList({ rows, unlinked, canOpenClient }: ErpCompaniesListProps) {
   const counts = React.useMemo(() => countBySituation(rows), [rows]);
   const attention = React.useMemo(() => rows.filter(needsAttention).length, [rows]);
   const awaiting = React.useMemo(() => rows.filter((r) => r.awaitingApproval).length, [rows]);
   const valid = (f: string | undefined): f is Filter => f === "todas" || f === "atencao" || f === "sem_vinculo" || (ERP_COMPANY_SITUATIONS as readonly string[]).includes(f ?? "");
-  const [filter, setFilter] = React.useState<Filter>(valid(initialFilter) ? initialFilter : "todas");
+  // A situação mora só na URL (?situacao=): os cartões do topo abrem a lista já filtrada mesmo com a tela aberta, e a
+  // troca pelo seletor fica no endereço (compartilhável) sem ir ao servidor. Sem outra fonte: escolher "Todas" tira o
+  // parâmetro e a lista fica com todas (antes caía de volta na situação com que a tela abriu). A página é dinâmica,
+  // então useSearchParams já traz os parâmetros da requisição na renderização do servidor.
+  const { searchParams, setLocal } = useAdminUrl();
+  const fromUrl = searchParams.get("situacao") ?? undefined;
+  const filter: Filter = valid(fromUrl) ? fromUrl : "todas";
   const [query, setQuery] = React.useState("");
-  const [page, setPage] = React.useState(1);
-  // filtro ou busca novos voltam à primeira página
-  const changeFilter = (f: Filter) => {
-    setFilter(f);
-    setPage(1);
-  };
-  const changeQuery = (q: string) => {
-    setQuery(q);
-    setPage(1);
-  };
+  // filtro ou busca novos voltam à primeira página (a página vale para o filtro e a busca em que foi escolhida)
+  const [paging, setPaging] = React.useState({ key: "", page: 1 });
+  const pageKey = `${filter}|${query}`;
+  const page = paging.key === pageKey ? paging.page : 1;
+  const setPage = (next: number) => setPaging({ key: pageKey, page: next });
+  const changeFilter = (f: Filter) => setLocal({ situacao: f === "todas" ? null : f });
+  const changeQuery = (q: string) => setQuery(q);
 
   const shown = React.useMemo(() => rows.filter((r) => inFilter(r, filter) && matchesErpCompany(r, query)), [rows, filter, query]);
   const shownUnlinked = React.useMemo(() => unlinked.filter((c) => matchesErpCompany({ clientName: c.clientName, cnpj: c.document }, query)), [unlinked, query]);

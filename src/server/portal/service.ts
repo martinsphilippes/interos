@@ -4,8 +4,9 @@ import "server-only";
  * cliente.
  *
  * - Token: 32 bytes aleatórios em base64url, devolvido UMA vez por `createPortalLink`; o documento em `portal_links`
- *   tem id = sha256(token) e nunca guarda o token (nem em claro, nem cifrado). Textos gravados (comunicação, evento,
- *   tarefa) levam o link MASCARADO (`redactPortalUrl`).
+ *   tem id = sha256(token) e nunca guarda o token. Textos gravados (comunicação, evento, tarefa) levam o link
+ *   MASCARADO (`redactPortalUrl`); a comunicação enviada guarda também o texto cifrado (`sealedBody`), só para o chat
+ *   da Central mostrar o link a quem tem `comunicacao.central.link-cliente.ver`.
  * - Links "manual" (tela, 90 dias por padrão) e "mensagem" (gerado no envio de uma mensagem com `{linkPortal}`, 30
  *   dias, um link NOVO por envio): todos listados por cliente com a origem e revogáveis.
  * - Página pública: `loadPortalForToken` valida formato → hash → link ativo, conta o acesso em transação

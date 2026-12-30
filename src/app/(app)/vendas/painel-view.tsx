@@ -1,8 +1,9 @@
-import { AlarmClock, CalendarX2, CircleDollarSign, Gauge, PauseCircle, Percent, Receipt, Target, Trophy } from "lucide-react";
+import { AlarmClock, CalendarX2, CircleDollarSign, Gauge, PauseCircle, Percent, Receipt, Trophy } from "lucide-react";
 import type { CurrentUser } from "@/domain/types";
 import { can } from "@/server/auth/session";
 import { getSalesOverview } from "@/server/sales/queries";
-import { formatCompetence, formatCurrency, formatDateTime, formatNumber, formatPercent } from "@/lib/format";
+import { monthName } from "@/server/kpis/period-text";
+import { formatCompetence, formatCurrency, formatDateTime, formatNumber, formatPercent, plural } from "@/lib/format";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { KpiStrip } from "@/components/ui/kpi-strip";
 import { Progress } from "@/components/ui/progress";
@@ -44,22 +45,83 @@ export async function SalesPanelView({ user, escopo, sections }: { user: Current
     if (data.sellerParam) qs.set("vendedor", data.sellerParam);
     return `/vendas/oportunidades?${qs.toString()}`;
   };
+  const month = monthName(data.competence);
+  const perMonth = (value: number) => `${formatCurrency(value)}/mês`;
+  // Lista das ganhas do mês: soma o card "Vendas ganhas" e é a base da conversão e do valor médio.
+  const wonList = drill({ situacao: "ganhas", filtro: "ganhas_mes" });
 
   return (
     <>
       <p className="-mt-2 mb-4 text-sm text-muted">
         {data.scope.label} · {formatCompetence(data.competence)}
       </p>
-      {/* 8 cards: duas linhas de 4 (2 colunas no celular). */}
-      <KpiStrip columns={4} className="mb-6">
-        <StatCard label="Pipeline aberto" value={`${formatCurrency(stats.pipelineMonthly, true)}/mês`} hint={`+ ${formatCurrency(stats.pipelineSetup)} adesão`} icon={<CircleDollarSign />} tone="info" href={drill({})} compact />
-        <StatCard label="Oportunidades abertas" value={formatNumber(stats.openCount)} icon={<Target />} href={drill({})} compact />
-        <StatCard label="Follow-ups atrasados" value={formatNumber(stats.overdueCount)} icon={<AlarmClock />} tone={stats.overdueCount > 0 ? "danger" : "success"} href={drill({ filtro: "atrasadas" })} compact />
-        <StatCard label="Sem próxima ação" value={formatNumber(stats.noNextActionCount)} icon={<CalendarX2 />} tone={stats.noNextActionCount > 0 ? "danger" : "success"} href={drill({ filtro: "sem_proxima" })} compact />
-        <StatCard label="Paradas" value={formatNumber(stats.stalledCount)} icon={<PauseCircle />} tone={stats.stalledCount > 0 ? "warning" : "success"} hint={`Sem atividade há mais de ${data.settings.diasSemMovimentoParaParada} dias`} href={drill({ filtro: "paradas" })} compact />
-        <StatCard label="Ganhas no mês" value={formatNumber(stats.wonMonthCount)} icon={<Trophy />} tone="success" hint={`${formatCurrency(stats.wonMonthMonthly)}/mês · ${formatCurrency(stats.wonMonthSetup)} adesão`} href={drill({ situacao: "ganhas", filtro: "ganhas_mes" })} compact />
-        <StatCard label="Conversão do funil" value={stats.conversion === null ? "—" : formatPercent(stats.conversion)} icon={<Percent />} hint={`${stats.wonMonthCount} ganhas / ${stats.createdMonthCount} criadas no mês`} compact />
-        <StatCard label="Ticket médio" value={stats.avgTicket === null ? "—" : formatCurrency(stats.avgTicket)} icon={<Receipt />} hint="Mensalidade média das ganhas no mês" compact />
+      {/* Duas linhas: o funil agora (4) e o resultado do mês (3); 2 colunas no celular. */}
+      <KpiStrip columns={4} className="mb-3 md:mb-4">
+        <StatCard
+          label="Oportunidades abertas"
+          value={`${formatCurrency(stats.pipelineMonthly, true)}/mês`}
+          count={plural(stats.openCount, "oportunidade")}
+          hint={`Todas as etapas, agora · + ${formatCurrency(stats.pipelineSetup)} de adesão`}
+          icon={<CircleDollarSign />}
+          tone="info"
+          href={drill({})}
+          compact
+        />
+        <StatCard
+          label="Retornos atrasados"
+          value={formatNumber(stats.overdueCount)}
+          icon={<AlarmClock />}
+          tone={stats.overdueCount > 0 ? "danger" : "success"}
+          hint={stats.overdueCount > 0 ? `Próxima ação já venceu · ${perMonth(stats.overdueMonthly)}` : "Nenhum retorno atrasado"}
+          href={drill({ filtro: "atrasadas" })}
+          compact
+        />
+        <StatCard
+          label="Sem próxima ação"
+          value={formatNumber(stats.noNextActionCount)}
+          icon={<CalendarX2 />}
+          tone={stats.noNextActionCount > 0 ? "danger" : "success"}
+          hint={stats.noNextActionCount > 0 ? `Abertas sem retorno marcado · ${perMonth(stats.noNextActionMonthly)}` : "Nenhuma aberta sem próxima ação"}
+          href={drill({ filtro: "sem_proxima" })}
+          compact
+        />
+        <StatCard
+          label="Paradas"
+          value={formatNumber(stats.stalledCount)}
+          icon={<PauseCircle />}
+          tone={stats.stalledCount > 0 ? "warning" : "success"}
+          hint={stats.stalledCount > 0 ? `Sem atividade há ${data.settings.diasSemMovimentoParaParada}+ dias · ${perMonth(stats.stalledMonthly)}` : `Nenhuma sem atividade há ${data.settings.diasSemMovimentoParaParada}+ dias`}
+          href={drill({ filtro: "paradas" })}
+          compact
+        />
+      </KpiStrip>
+      <KpiStrip columns={3} className="mb-6">
+        <StatCard
+          label={`Vendas ganhas em ${month}`}
+          value={formatNumber(stats.wonMonthCount)}
+          icon={<Trophy />}
+          tone="success"
+          hint={`${perMonth(stats.wonMonthMonthly)} + ${formatCurrency(stats.wonMonthSetup)} de adesão`}
+          href={wonList}
+          compact
+        />
+        <StatCard
+          label={`Conversão em ${month}`}
+          value={stats.conversion === null ? "—" : formatPercent(stats.conversion)}
+          icon={<Percent />}
+          hint={stats.createdMonthCount > 0 ? `Ganhas ÷ criadas no mês: ${stats.wonMonthCount} ÷ ${stats.createdMonthCount}` : "Nenhuma oportunidade criada no mês"}
+          href={wonList}
+          compact
+        />
+        <StatCard
+          label="Valor médio por venda"
+          value={stats.avgTicket === null ? "—" : `${formatCurrency(stats.avgTicket)}/mês`}
+          count={stats.wonMonthCount > 0 ? plural(stats.wonMonthCount, "venda ganha", "vendas ganhas") : undefined}
+          icon={<Receipt />}
+          hint={`Mensalidade média das ganhas em ${month}`}
+          href={wonList}
+          compact
+        />
       </KpiStrip>
 
       <div className="mb-6 grid gap-4 lg:grid-cols-3">

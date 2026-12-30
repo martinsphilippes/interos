@@ -13,7 +13,7 @@ import { COLLECTIONS, type DomainEvent, type Goal, type Kpi, type KpiSnapshot, t
 import { DEPARTMENT_KEYS, type DepartmentKey } from "@/domain/constants";
 import { formatCompetence } from "@/lib/format";
 import { getFormula, invalidateDataBundle, loadDataBundle, type DataBundle, type KpiFormula, type KpiFormulaMeta, type KpiSource } from "./formulas";
-import { currentMonthKey, isCurrentPeriod, listRecentMonths, monthPeriod, periodMonths, previousPeriod, type Period } from "./period";
+import { comparisonPeriod, currentMonthKey, isCurrentPeriod, listRecentMonths, monthPeriod, periodMonths, previousPeriod, type Period } from "./period";
 import { formatKpiValue, kpiHref, type KpiScope, type KpiStatus } from "./schemas";
 
 // ---------------------------------------------------------------------------
@@ -320,11 +320,19 @@ function trendFor(def: KpiDefinition, value: number | null, previous: Period, pr
 async function computeWith(input: EngineInput, keys: string[], period: Period, scope: KpiScope, scopeId: string | undefined, options: ComputeOptions): Promise<KpiResult[]> {
   const withTrend = options.withTrend ?? true;
   const withSources = options.withSources ?? true;
-  const previous = previousPeriod(period);
-  const [bundle, prevBundle, prevSnaps] = await Promise.all([
+  // Variação (comparar só o comparável): com o período em andamento, fluxos e taxas de fatos que já aconteceram
+  // comparam com o mesmo trecho do anterior (1 a 15/dez contra 1 a 15/nov). Estados (foto do momento, que só se
+  // reconstrói pelo snapshot gravado) e fluxos pela data de vencimento (`comparison: "inteiro"`: as cobranças do mês já
+  // existem antes de vencer) comparam com o anterior inteiro — o snapshot do mês, quando existe. Sem valor no trecho,
+  // também volta para o anterior inteiro. Os dados brutos são os mesmos (cache): o bundle a mais só muda o período.
+  const full = previousPeriod(period);
+  const slice = comparisonPeriod(period);
+  const sliced = slice.key !== full.key;
+  const [bundle, fullBundle, sliceBundle, prevSnaps] = await Promise.all([
     loadDataBundle(period),
-    withTrend ? loadDataBundle(previous) : Promise.resolve(null),
-    withTrend && previous.kind === "mes" ? snapshotsOf(input, previous.key) : Promise.resolve([] as KpiSnapshot[]),
+    withTrend ? loadDataBundle(full) : Promise.resolve(null),
+    withTrend && sliced ? loadDataBundle(slice) : Promise.resolve(null),
+    withTrend && full.kind === "mes" ? snapshotsOf(input, full.key) : Promise.resolve([] as KpiSnapshot[]),
   ]);
 
   const out: KpiResult[] = [];
@@ -336,12 +344,23 @@ async function computeWith(input: EngineInput, keys: string[], period: Period, s
     const attainment = computeAttainment(result.value, def.direction, target.target, target.targetMin, target.targetMax);
 
     let trend: KpiTrend | null = null;
-    if (withTrend && prevBundle) {
-      // Mesmo número do gráfico de histórico: snapshot gravado do mês anterior quando existe; senão, ao vivo.
-      const snap = matchSnapshot(prevSnaps, def, previous.key, scope, scopeId);
-      const prevValue = snap ? snap.value : evaluate(def, prevBundle, scope, scopeId).value;
-      const fromSnapshot = Boolean(snap);
-      trend = trendFor(def, result.value, previous, prevValue, fromSnapshot);
+    if (withTrend && fullBundle) {
+      const formula = getFormula(def.formula);
+      let prevPeriod = full;
+      let prevValue: number | null = null;
+      let fromSnapshot = false;
+      if (sliceBundle && formula && formula.kind !== "estado" && formula.comparison !== "inteiro") {
+        prevValue = evaluate(def, sliceBundle, scope, scopeId).value;
+        prevPeriod = slice;
+      }
+      if (prevValue === null) {
+        // Mesmo número do gráfico de histórico: snapshot gravado do mês anterior quando existe; senão, ao vivo.
+        const snap = matchSnapshot(prevSnaps, def, full.key, scope, scopeId);
+        prevValue = snap ? snap.value : evaluate(def, fullBundle, scope, scopeId).value;
+        fromSnapshot = Boolean(snap);
+        prevPeriod = full;
+      }
+      trend = trendFor(def, result.value, prevPeriod, prevValue, fromSnapshot);
     }
 
     out.push({

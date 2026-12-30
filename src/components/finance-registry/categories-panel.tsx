@@ -6,6 +6,7 @@ import type { FinanceCategoryType } from "@/domain/types";
 import { FINANCE_CATEGORY_TYPES, FINANCE_CATEGORY_TYPE_LABELS, NO_COST_CENTER_LABEL } from "@/domain/finance-registry";
 import type { CategoryRow, CenterRow } from "@/server/finance-registry/queries";
 import { applyCostCenterToCategoriesAction, mergeFinanceCategoriesAction, moveSubcategoriesAction, saveFinanceCategoryAction, setFinanceCategoryArchivedAction } from "@/server/finance-registry/actions";
+import { plural } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -38,14 +39,33 @@ const usageText = (r: CategoryRow) => {
   return parts.join(" · ");
 };
 
+/** Categoria de nível 1 ativa sem centro de custo (a mesma regra de `categoriesWithoutCenter`, que soma o cartão). */
+const lacksCenter = (r: CategoryRow) => !r.parentId && !r.archived && r.centerName === null;
+
 /**
  * Categorias de receita/despesa com subcategoria. Categoria (nível 1) tem centro obrigatório; subcategoria herda tipo
  * e centro da mãe. Mostra quantas estão sem centro e o uso de cada uma; manutenção em massa (aplicar centro, mover
- * subcategorias, mesclar) e arquivamento com aviso do que vai junto.
+ * subcategorias, mesclar) e arquivamento com aviso do que vai junto. `onlyWithoutCenter`: abre só com as sem centro (o
+ * clique no cartão "Sem centro de custo").
  */
-export function CategoriesPanel({ rows, centers, withoutCenter, can, canImport = false }: { rows: CategoryRow[]; centers: CenterRow[]; withoutCenter: number; can: CategoriesCan; canImport?: boolean }) {
+export function CategoriesPanel({
+  rows,
+  centers,
+  withoutCenter,
+  onlyWithoutCenter = false,
+  can,
+  canImport = false,
+}: {
+  rows: CategoryRow[];
+  centers: CenterRow[];
+  withoutCenter: number;
+  onlyWithoutCenter?: boolean;
+  can: CategoriesCan;
+  canImport?: boolean;
+}) {
   const [filter, setFilter] = React.useState<TypeFilter>("todas");
   const [showArchived, setShowArchived] = React.useState(false);
+  const [noCenter, setNoCenter] = React.useState(onlyWithoutCenter);
   const [selected, setSelected] = React.useState<Set<string>>(() => new Set());
   const [dialog, setDialog] = React.useState<
     | { kind: "edit"; row: CategoryRow | null; parentId?: string }
@@ -59,7 +79,7 @@ export function CategoriesPanel({ rows, centers, withoutCenter, can, canImport =
 
   const byId = React.useMemo(() => new Map(rows.map((r) => [r.id, r])), [rows]);
   const visible = (r: CategoryRow) => (showArchived || !r.archived) && (filter === "todas" || r.type === filter);
-  const parents = rows.filter((r) => !r.parentId && visible(r)).sort((a, b) => FINANCE_CATEGORY_TYPES.indexOf(a.type) - FINANCE_CATEGORY_TYPES.indexOf(b.type) || Number(a.archived) - Number(b.archived) || a.name.localeCompare(b.name, "pt-BR"));
+  const parents = rows.filter((r) => !r.parentId && visible(r) && (!noCenter || lacksCenter(r))).sort((a, b) => FINANCE_CATEGORY_TYPES.indexOf(a.type) - FINANCE_CATEGORY_TYPES.indexOf(b.type) || Number(a.archived) - Number(b.archived) || a.name.localeCompare(b.name, "pt-BR"));
   const childrenOf = (id: string) => rows.filter((r) => r.parentId === id && visible(r)).sort((a, b) => Number(a.archived) - Number(b.archived) || a.name.localeCompare(b.name, "pt-BR"));
   const archivedCount = rows.filter((r) => r.archived).length;
   const selectedRows = [...selected].map((id) => byId.get(id)).filter((r): r is CategoryRow => Boolean(r));
@@ -83,7 +103,7 @@ export function CategoriesPanel({ rows, centers, withoutCenter, can, canImport =
         <div role="alert" className="mb-4 flex items-start gap-3 rounded-lg border border-warning/40 bg-warning-soft px-4 py-3 text-sm text-warning-fg" data-testid="without-center">
           <AlertTriangle className="mt-0.5 size-4 shrink-0" />
           <p>
-            <strong>{withoutCenter} categoria(s) sem centro de custo.</strong> Toda categoria precisa estar atrelada a um centro: selecione-as e use “Aplicar centro”.
+            <strong>{plural(withoutCenter, "categoria")} sem centro de custo.</strong> Toda categoria precisa estar atrelada a um centro: selecione-as e use “Aplicar centro”.
           </p>
         </div>
       ) : null}
@@ -122,7 +142,10 @@ export function CategoriesPanel({ rows, centers, withoutCenter, can, canImport =
                   { value: "receita", label: "Receita" },
                 ]}
               />
-              {archivedCount > 0 ? <Checkbox label={`Mostrar arquivadas (${archivedCount})`} checked={showArchived} onCheckedChange={(v) => setShowArchived(v === true)} /> : null}
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+                {withoutCenter > 0 || noCenter ? <Checkbox label={`Só sem centro de custo (${withoutCenter})`} checked={noCenter} onCheckedChange={(v) => setNoCenter(v === true)} /> : null}
+                {archivedCount > 0 ? <Checkbox label={`Mostrar arquivadas (${archivedCount})`} checked={showArchived} onCheckedChange={(v) => setShowArchived(v === true)} /> : null}
+              </div>
             </div>
           ) : null}
         </CardHeader>
@@ -150,7 +173,7 @@ export function CategoriesPanel({ rows, centers, withoutCenter, can, canImport =
         {rows.length === 0 ? (
           <EmptyState icon={<Tags />} title="Nenhuma categoria" description={`Cadastre categorias de receita e despesa (cada uma num centro de custo)${canImport ? " ou use “Importar da configuração” no topo" : ""}.`} />
         ) : parents.length === 0 ? (
-          <EmptyState size="sm" icon={<Tags />} title="Nenhuma categoria neste filtro" description="Troque o tipo ou mostre as arquivadas." />
+          <EmptyState size="sm" icon={<Tags />} title="Nenhuma categoria neste filtro" description={noCenter ? "Troque o tipo ou desmarque «Só sem centro de custo»." : "Troque o tipo ou mostre as arquivadas."} />
         ) : (
           <ul className="flex flex-col divide-y divide-border" data-testid="categories-list">
             {parents.map((p) => (

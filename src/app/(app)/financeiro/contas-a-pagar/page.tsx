@@ -1,11 +1,11 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { AlertCircle, CalendarCheck, CheckCircle2, CircleDollarSign, Clock, Tags, Truck } from "lucide-react";
+import { AlertCircle, CalendarClock, CalendarRange, CircleDollarSign, Tags, Truck } from "lucide-react";
 import { can, requireScreen } from "@/server/auth/session";
-import { getPayablesWorkspace, parsePayableFilters } from "@/server/commissions/queries";
+import { getPayablesWorkspace, parsePayableFilters, type PayableFilters } from "@/server/commissions/queries";
 import { runDueSweeps } from "@/server/automations/lazy";
-import { PAYABLE_ORIGIN_LABELS, PAYABLE_STATUSES, PAYABLE_STATUS_LABELS } from "@/domain/commissions";
-import { formatCurrency } from "@/lib/format";
+import { PAYABLE_ORIGIN_LABELS, PAYABLE_STATUSES, PAYABLE_STATUS_LABELS, payableStatusBreakdown } from "@/domain/commissions";
+import { formatCurrency, formatDateKey, plural } from "@/lib/format";
 import { PageContainer } from "@/components/layout/page-container";
 import { buttonVariants } from "@/components/ui/button-variants";
 import { Card, CardHeader, CardTitle } from "@/components/ui/card";
@@ -24,10 +24,15 @@ type SearchParams = Promise<Record<string, string | string[] | undefined>>;
 
 const VENCIMENTO_OPTIONS = [
   { value: "vencidos", label: "Vencidos" },
+  { value: "30d", label: "Vence em até 30 dias" },
+  { value: "depois", label: "Programado (depois de 30 dias)" },
   { value: "7dias", label: "Próximos 7 dias" },
   { value: "mes", label: "Este mês" },
   { value: "proximo_mes", label: "Próximo mês" },
 ];
+
+/** O próprio filtro de cada cartão (prazo ou pagamento); os outros filtros da tela valem para os cartões e ficam no link. */
+const CARD_PARAMS = ["vencimento", "pago"] as const satisfies readonly (keyof PayableFilters)[];
 
 /**
  * Financeiro › Contas a Pagar (D13 + D28): títulos de comissão (gerados pelo motor quando a comissão fica elegível),
@@ -46,9 +51,25 @@ export default async function PayablesPage({ searchParams }: { searchParams: Sea
   const requested = (Array.isArray(sp.titulo) ? sp.titulo[0] : sp.titulo)?.trim() || undefined;
   const ws = await getPayablesWorkspace(user, filters, requested);
   const { kpis } = ws;
-  const count = (n: number) => `${n} título(s)`;
   // Cadastros financeiros (etapa CP/CR 1): contas, centros de custo e categorias — tela própria com acesso próprio.
   const registry = can(user, "financeiro.cadastros.ver");
+  // Cartões (padrão dos painéis): vencido · vence até dd/mm (30 dias) · programado (depois) · pago no mês, com valor e
+  // quantidade. Seguem os filtros da lista, menos o prazo e o pagamento; o clique mantém os filtros e soma o mesmo número.
+  const until = formatDateKey(kpis.until, "dd/MM");
+  const monthName = formatDateKey(`${kpis.month}-01`, "MMMM");
+  const filtered = (Object.keys(filters) as (keyof PayableFilters)[]).some((k) => filters[k] && !(CARD_PARAMS as readonly string[]).includes(k));
+  const inFilter = (text: string) => (filtered ? `${text} · no filtro` : text);
+  const cardHref = (patch: Partial<Pick<PayableFilters, (typeof CARD_PARAMS)[number]>>) => {
+    const q = new URLSearchParams();
+    for (const [k, v] of Object.entries(filters)) if (v && !(CARD_PARAMS as readonly string[]).includes(k)) q.set(k, String(v));
+    for (const [k, v] of Object.entries(patch)) if (v) q.set(k, v);
+    return `/financeiro/contas-a-pagar?${q.toString()}`;
+  };
+  const active = (patch: Partial<Pick<PayableFilters, (typeof CARD_PARAMS)[number]>>) => (CARD_PARAMS.every((k) => filters[k] === patch[k]) ? "border-brand" : undefined);
+  const late = kpis.vencidos;
+  const soon = kpis["30d"];
+  const later = kpis.depois;
+  const paid = kpis.pagosMes;
 
   return (
     <PageContainer size="full" className="max-w-[1680px]">
@@ -75,12 +96,52 @@ export default async function PayablesPage({ searchParams }: { searchParams: Sea
         }
       />
 
-      <KpiStrip columns={5} mobileColumns={2}>
-        <StatCard label="Previstos" value={formatCurrency(kpis.previsto.amount)} icon={<Clock />} tone="neutral" hint={count(kpis.previsto.count)} href="/financeiro/contas-a-pagar?status=previsto" compact />
-        <StatCard label="Aprovados" value={formatCurrency(kpis.aprovado.amount)} icon={<CheckCircle2 />} tone="info" hint={count(kpis.aprovado.count)} href="/financeiro/contas-a-pagar?status=aprovado" compact />
-        <StatCard label="A pagar" value={formatCurrency(kpis.a_pagar.amount)} icon={<CalendarCheck />} tone="warning" hint={count(kpis.a_pagar.count)} href="/financeiro/contas-a-pagar?status=a_pagar" compact />
-        <StatCard label="Vencidos" value={formatCurrency(kpis.vencidos.amount)} icon={<AlertCircle />} tone="danger" hint={count(kpis.vencidos.count)} href="/financeiro/contas-a-pagar?vencimento=vencidos" compact />
-        <StatCard label="Pagos no mês" value={formatCurrency(kpis.pagosMes.amount)} icon={<CircleDollarSign />} tone="success" hint={count(kpis.pagosMes.count)} href="/financeiro/contas-a-pagar?status=pago" compact />
+      <KpiStrip columns={4} mobileColumns={2}>
+        <StatCard
+          label="Vencido"
+          value={formatCurrency(late.amount)}
+          count={plural(late.count, "título")}
+          icon={<AlertCircle />}
+          tone={late.count > 0 ? "danger" : "success"}
+          valueTone={late.count > 0}
+          hint={inFilter(late.count > 0 ? payableStatusBreakdown(late.byStatus) : "Nenhum título vencido")}
+          href={cardHref({ vencimento: "vencidos" })}
+          className={active({ vencimento: "vencidos" })}
+          compact
+        />
+        <StatCard
+          label={`Vence até ${until}`}
+          value={formatCurrency(soon.amount)}
+          count={plural(soon.count, "título")}
+          icon={<CalendarClock />}
+          tone={soon.count > 0 ? "warning" : "success"}
+          hint={inFilter(soon.count > 0 ? `Próximos 30 dias · ${payableStatusBreakdown(soon.byStatus)}` : "Nada vence nos próximos 30 dias")}
+          href={cardHref({ vencimento: "30d" })}
+          className={active({ vencimento: "30d" })}
+          compact
+        />
+        <StatCard
+          label="Programado"
+          value={formatCurrency(later.amount)}
+          count={plural(later.count, "título")}
+          icon={<CalendarRange />}
+          tone={later.count > 0 ? "info" : "neutral"}
+          hint={inFilter(later.count > 0 ? `Vence depois de ${until} · ${payableStatusBreakdown(later.byStatus)}` : `Nada vence depois de ${until}`)}
+          href={cardHref({ vencimento: "depois" })}
+          className={active({ vencimento: "depois" })}
+          compact
+        />
+        <StatCard
+          label={`Pago em ${monthName}`}
+          value={formatCurrency(paid.amount)}
+          count={plural(paid.count, "título")}
+          icon={<CircleDollarSign />}
+          tone="success"
+          hint={inFilter("Baixa no mês, de qualquer vencimento")}
+          href={cardHref({ pago: "mes" })}
+          className={active({ pago: "mes" })}
+          compact
+        />
       </KpiStrip>
 
       {ws.can.cashFlow ? <CashFlowCard cashFlow={ws.cashFlow} className="mb-4" /> : null}
@@ -95,6 +156,7 @@ export default async function PayablesPage({ searchParams }: { searchParams: Sea
           { param: "origem", label: "Origem", allLabel: "Todas as origens", options: (Object.keys(PAYABLE_ORIGIN_LABELS) as (keyof typeof PAYABLE_ORIGIN_LABELS)[]).map((o) => ({ value: o, label: PAYABLE_ORIGIN_LABELS[o] })) },
           { param: "competencia", label: "Competência", allLabel: "Todas as competências", options: ws.facets.competences },
           { param: "vencimento", label: "Vencimento", allLabel: "Qualquer vencimento", options: VENCIMENTO_OPTIONS },
+          { param: "pago", label: "Pagamento", allLabel: "Qualquer pagamento", options: [{ value: "mes", label: `Pago em ${monthName}` }] },
         ]}
       />
 

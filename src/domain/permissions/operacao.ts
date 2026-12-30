@@ -288,7 +288,8 @@ export const OPERACAO = {
           tab: "financeiro",
           label: "Financeiro do cliente (contratos e cobranças)",
           // Onde: ?aba=financeiro — TabFinanceiro (page.tsx:68); valores sob financeiro.valores.ver (A13);
-          // links para /financeiro/contratos/[id] por canSeeHref · Hoje: nenhuma: a aba renderiza até para
+          // links para /financeiro/contratos/[id] e, nos cartões (também no cabeçalho), para
+          // /financeiro/cobrancas?cliente=&aba= por canSeeHref · Hoje: nenhuma: a aba renderiza até para
           // quem não acessa o módulo financeiro (auditoria §1.5)
           rule: "all",
         },

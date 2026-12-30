@@ -4,7 +4,7 @@
  * de 30 dias, que nunca encolhe a um dia na virada do mês.
  */
 import { describe, expect, it } from "vitest";
-import { DEFAULT_OVERVIEW_PERIOD, parsePeriod, periodRange } from "@/components/marketing/marketing-model";
+import { DEFAULT_OVERVIEW_PERIOD, parsePeriod, periodRange, previousPeriodRange, previousRangeLabel, rangePhrase } from "@/components/marketing/marketing-model";
 
 describe("marketing: período padrão da Visão Geral", () => {
   it("sem ?periodo= (ou inválido) a Visão Geral usa os últimos 30 dias; valores explícitos são respeitados", () => {
@@ -34,5 +34,43 @@ describe("marketing: período padrão da Visão Geral", () => {
 
   it("a janela de 30 dias atravessa a virada do ano", () => {
     expect(periodRange("30d", new Date("2027-01-01T12:00:00Z"))).toMatchObject({ startKey: "2026-12-03", endKey: "2027-01-01" });
+  });
+});
+
+describe("marketing: comparação com o período anterior (comparar só o comparável)", () => {
+  it("mês atual: o mesmo trecho do mês anterior (1 a 15/dez contra 1 a 15/nov), não os 15 dias antes", () => {
+    const range = periodRange("mes", new Date("2026-12-15T15:00:00Z"));
+    const prev = previousPeriodRange(range);
+    expect(prev).toEqual({ startKey: "2026-11-01", endKey: "2026-11-15" });
+    expect(previousRangeLabel(range, prev)).toBe("1 a 15/nov");
+  });
+
+  it("mês atual no fim do mês: limita ao último dia do mês anterior; janeiro compara com dezembro", () => {
+    expect(previousPeriodRange(periodRange("mes", new Date("2027-03-31T15:00:00Z")))).toEqual({ startKey: "2027-02-01", endKey: "2027-02-28" });
+    expect(previousPeriodRange(periodRange("mes", new Date("2027-01-10T15:00:00Z")))).toEqual({ startKey: "2026-12-01", endKey: "2026-12-10" });
+    expect(previousPeriodRange(periodRange("mes", new Date("2026-10-01T12:00:00Z")))).toEqual({ startKey: "2026-09-01", endKey: "2026-09-01" });
+  });
+
+  it("ano atual: 1/jan até o mesmo dia do ano anterior", () => {
+    const range = periodRange("ano", new Date("2026-12-15T15:00:00Z"));
+    const prev = previousPeriodRange(range);
+    expect(prev).toEqual({ startKey: "2025-01-01", endKey: "2025-12-15" });
+    expect(previousRangeLabel(range, prev)).toBe("2025 até 15/12");
+  });
+
+  it("janelas móveis: os mesmos N dias imediatamente antes", () => {
+    const range = periodRange("30d", new Date("2026-12-15T15:00:00Z"));
+    expect(range).toMatchObject({ startKey: "2026-11-16", endKey: "2026-12-15" });
+    const prev = previousPeriodRange(range);
+    expect(prev).toEqual({ startKey: "2026-10-17", endKey: "2026-11-15" });
+    expect(previousRangeLabel(range, prev)).toBe("17/10 a 15/11");
+  });
+
+  it("a janela vai escrita no cartão", () => {
+    const now = new Date("2026-12-15T15:00:00Z");
+    expect(rangePhrase(periodRange("mes", now), now)).toBe("em dezembro");
+    expect(rangePhrase(periodRange("30d", now), now)).toBe("nos últimos 30 dias");
+    expect(rangePhrase(periodRange("90d", now), now)).toBe("nos últimos 90 dias");
+    expect(rangePhrase(periodRange("ano", now), now)).toBe("em 2026");
   });
 });

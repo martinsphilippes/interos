@@ -5,7 +5,8 @@ import { can, canSeeHref, requireScreen } from "@/server/auth/session";
 import { getBonusPageData, getPerformanceAccess, resolveSubjectId } from "@/server/performance/queries";
 import { currentMonthKey, listRecentMonths, monthPeriod, periodFromKey } from "@/server/kpis/queries";
 import { DEPARTMENT_LABELS } from "@/domain/constants";
-import { formatCurrency, formatPercent } from "@/lib/format";
+import { formatCurrency, formatPercent, plural } from "@/lib/format";
+import { monthName } from "@/server/kpis/period-text";
 import { PageContainer } from "@/components/layout/page-container";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -56,6 +57,7 @@ export default async function BonusPage({ searchParams }: { searchParams: Search
   const yearResults = data.history.filter((r) => r.period.startsWith(year) && r.period <= month.key);
   const yearTotal = yearResults.reduce((s, r) => s + (r.blocked ? 0 : r.projectedAmount + r.extrasAmount), 0);
   const yearClosed = yearResults.length;
+  const monthText = monthName(month.key);
   const monthOptions = listRecentMonths(12)
     .reverse()
     .map((p) => ({ value: p.key, label: p.label }));
@@ -129,10 +131,42 @@ export default async function BonusPage({ searchParams }: { searchParams: Search
           ) : (
             <div className="flex flex-col gap-4">
               <KpiStrip columns={4} mobileColumns={2} className="mb-1">
-                <StatCard label="Bônus acumulado" value={formatCurrency(yearTotal)} icon={<Coins />} tone="success" hint={yearClosed > 0 ? `${yearClosed} competência(s) fechada(s) em ${year}` : `Nenhuma competência fechada em ${year}`} compact />
-                <StatCard label="Projeção do mês" value={bonusTotalText(c)} icon={<CircleDollarSign />} tone={c.blocked ? "danger" : "info"} hint={c.maxAmount !== null ? `Máximo da faixa ${formatCurrency(c.maxAmount)} + extras` : "Salário base não cadastrado"} compact />
-                <StatCard label="Meta atingida" value={formatPercent(c.overallAttainment)} icon={<Target />} tone="brand" progress={c.overallAttainment === null ? undefined : Math.min(100, c.overallAttainment * 100)} hint={`Individual ${formatPercent(c.individual.attainment)} · coletivo ${formatPercent(c.collective.attainment)}`} compact />
-                <StatCard label="Próxima faixa" value={c.nextTier ? `faltam ${formatGap(c.nextTier.gap)}` : c.tier ? "Faixa máxima" : "—"} icon={<Gem />} tone="purple" progress={c.nextTier && c.overallAttainment !== null ? Math.min(100, (c.overallAttainment / c.nextTier.minAttainment) * 100) : undefined} hint={c.nextTier ? `para a faixa ${c.nextTier.label}` : c.tier?.label} compact />
+                <StatCard
+                  label={`Bônus acumulado em ${year}`}
+                  value={formatCurrency(yearTotal)}
+                  count={yearClosed > 0 ? plural(yearClosed, "mês fechado", "meses fechados") : undefined}
+                  icon={<Coins />}
+                  tone="success"
+                  hint={yearClosed > 0 ? `Meses fechados até ${monthText}, sem os bloqueados` : `Nenhum mês de ${year} fechado ainda`}
+                  compact
+                />
+                {/* "Faixa" sozinha era jargão: a faixa de pagamento define quanto do bônus máximo é pago. */}
+                <StatCard
+                  label={`Projeção de ${monthText}`}
+                  value={bonusTotalText(c)}
+                  icon={<CircleDollarSign />}
+                  tone={c.blocked ? "danger" : "info"}
+                  hint={c.blocked ? "Bloqueado neste mês: nada a receber" : c.maxAmount !== null ? `Paga ${c.payoutPct}% de até ${formatCurrency(c.maxAmount)}, mais extras` : "Salário base não cadastrado"}
+                  compact
+                />
+                <StatCard
+                  label={`Atingimento em ${monthText}`}
+                  value={formatPercent(c.overallAttainment)}
+                  icon={<Target />}
+                  tone="brand"
+                  progress={c.overallAttainment === null ? undefined : Math.min(100, c.overallAttainment * 100)}
+                  hint={`Metas individuais ${formatPercent(c.individual.attainment)} · coletivas ${formatPercent(c.collective.attainment)}`}
+                  compact
+                />
+                <StatCard
+                  label="Próxima faixa de pagamento"
+                  value={c.nextTier ? `faltam ${formatGap(c.nextTier.gap)}` : c.tier ? "Faixa máxima" : "—"}
+                  icon={<Gem />}
+                  tone="purple"
+                  progress={c.nextTier && c.overallAttainment !== null ? Math.min(100, (c.overallAttainment / c.nextTier.minAttainment) * 100) : undefined}
+                  hint={c.nextTier ? `De atingimento para a faixa ${c.nextTier.label}, que paga ${c.nextTier.payoutPct}%` : c.tier ? `Faixa ${c.tier.label}: paga ${c.tier.payoutPct}% do bônus` : "Abaixo da faixa mínima de pagamento"}
+                  compact
+                />
               </KpiStrip>
               <BonusAlerts c={c} />
 

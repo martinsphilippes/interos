@@ -38,15 +38,18 @@ import {
 import type { SlaState } from "@/domain/constants";
 import { displayPhone, mobileDigits, toInternationalDigits } from "@/domain/phone";
 import { callNumbers, callThreadText, type CallNumber } from "@/domain/conversation-call";
-import { CLOSE_REASON_LABELS, CONVERSATION_STATUS_LABELS, isOpenConversation, whatsappWindow, type WindowState } from "@/domain/conversations";
+import { hidePortalLinks } from "@/domain/portal";
+import { splitAttachedLine } from "@/domain/sent-attachment";
+import { unseal } from "@/server/integrations/vault";
+import { CLOSE_REASON_LABELS, CONVERSATION_STATUS_LABELS, isOpenConversation, unreachableReason, whatsappWindow, type WindowState } from "@/domain/conversations";
 import { listQueues, queuesOf } from "./queues";
 import { conversationMediaUrl, mediaLabel } from "@/domain/whatsapp-media";
-import { CHANNEL_NOTICE_TEMPLATE_KEY, NOTE_TEMPLATE_KEY, conversationValues } from "./service";
+import { CHANNEL_NOTICE_TEMPLATE_KEY, NOTE_TEMPLATE_KEY, conversationValues, knownReach } from "./service";
 import { templateUsage, usableTemplates, listTemplates } from "./templates";
 import { listQuickReplies, quickRepliesFor } from "./quick-replies";
 import { businessStatus, canAutoSend, getAutoMessages, type AutoMessagesConfig } from "./auto-messages";
 import { fillTemplate, placeholderCount, templateParams } from "@/domain/message-variables";
-import { CHANNEL_INFO, metaReplyWindow } from "@/domain/channels";
+import { CHANNEL_INFO, addressLabel, metaReplyWindow, unnamedContact } from "@/domain/channels";
 import { channelConnected } from "@/server/integrations/communications";
 
 export const CENTRAL_TABS = ["minhas", "fila", "aguardando", "todas"] as const;
@@ -163,11 +166,11 @@ export function nameOf(c: Conversation, n: Pick<Names, "clients" | "contacts" | 
   if (client) return { name: client.tradeName, subtitle: "Cliente" };
   if (lead) return { name: lead.name, subtitle: lead.company ? `Lead · ${lead.company}` : "Lead" };
   // Instagram, Messenger, Telegram e chat: o endereço é um id do provedor (não se mostra).
-  if (CHANNEL_INFO[c.channel].addressKind === "id") return { name: c.displayName || `Contato do ${CHANNEL_INFO[c.channel].label}`, subtitle: "Não identificado" };
-  const address = c.channel === "whatsapp" ? displayPhone(c.address) : c.address;
+  if (CHANNEL_INFO[c.channel].addressKind === "id") return { name: unnamedContact(c), subtitle: "Não identificado" };
+  const [name, address] = [unnamedContact(c), addressLabel(c)];
   // Número de mais de um cliente: diz por que não foi identificado (o atendente escolhe o cliente).
   const why = c.sharedClientCount && c.sharedClientCount > 1 ? `${c.channel === "email" ? "e-mail" : "número"} de ${c.sharedClientCount} clientes` : "não identificado";
-  return { name: c.displayName || address, subtitle: c.displayName ? `${address} · ${why}` : why.charAt(0).toUpperCase() + why.slice(1) };
+  return { name, subtitle: name === address ? why.charAt(0).toUpperCase() + why.slice(1) : `${address} · ${why}` };
 }
 
 function toRow(c: Conversation, n: Names, now: number): ConversationRow {
@@ -342,6 +345,10 @@ export interface ConversationDetail {
   canAttach: boolean;
   /** Aviso da janela de resposta (Instagram/Messenger: mais de 24 h ou fora dos 7 dias). */
   windowNote?: string;
+  /** Por que não dá para escrever agora a quem não mostra o telefone no WhatsApp (só modelo, ou nada até conectar). */
+  unreachable?: string;
+  /** Criar lead pede telefone ou e-mail: a conversa não tem nenhum dos dois. */
+  leadNeedsReach: boolean;
   /** Mensagem automática de encerramento que sairia agora (ligada, canal conectado e janela aberta); null = nenhuma. */
   closingMessage: string | null;
   /** Prazo da primeira resposta e da solução (regra da fila). */
@@ -363,6 +370,26 @@ function threadMedia(conversationId: string, m: Communication): ThreadMedia {
   return { kind: media.kind, status: media.status, name: media.name, size: media.size, mimeType: media.mimeType, url: ready ? conversationMediaUrl(conversationId, m.id) : undefined, error: media.error };
 }
 
+/**
+ * O que a mensagem levou, como a tela mostra: o texto que o cliente recebeu (com o link do portal, para quem pode
+ * vê-lo) e o arquivo. O boleto enviado antes de o INTEROS guardar o PDF é gerado de novo ao abrir (media-access.ts).
+ */
+function messageContent(conversationId: string, m: Communication, showLinks: boolean): { body: string; media?: ThreadMedia } {
+  const sent = m.sealedBody && showLinks ? unseal(m.sealedBody) : null;
+  // Arquivo sem legenda: a própria foto ou o nome do documento já dizem o que é.
+  if (m.media && m.body === mediaLabel(m.media)) return { body: "", media: threadMedia(conversationId, m) };
+  const recorded = m.body ?? "";
+  const { text, attached } = m.direction === "saida" ? splitAttachedLine(recorded) : { text: recorded, attached: undefined };
+  const media = m.media ? threadMedia(conversationId, m) : attached && isSentBoleto(m) ? ({ kind: "document", status: "pronta", name: attached, url: conversationMediaUrl(conversationId, m.id) } as const) : undefined;
+  const body = media ? text : recorded;
+  return { body: sent ?? (m.sealedBody ? hidePortalLinks(body) : body), media };
+}
+
+/** Mensagem que levou o boleto em PDF pela Meta e chegou a sair. */
+export function isSentBoleto(m: Communication): boolean {
+  return m.channel === "whatsapp" && m.direction === "saida" && m.provider === "meta" && m.entityType === "billing" && Boolean(splitAttachedLine(m.body ?? "").attached) && ["enviada", "entregue", "lida"].includes(m.status);
+}
+
 /** Texto da citação. A mensagem citada pode ser de um atendimento anterior: aí só se sabe que houve citação. */
 function quoteOf(m: Communication | undefined, authors: Map<string, User>, ctx: { viewerId: string; customerName: string }): ThreadQuote {
   if (!m) return { text: "Mensagem de um atendimento anterior" };
@@ -371,7 +398,7 @@ function quoteOf(m: Communication | undefined, authors: Map<string, User>, ctx: 
 }
 
 /** Linha do tempo da conversa: mensagens (WhatsApp/e-mail), notas internas e o encerramento. */
-export function buildThread(conversation: Conversation, messages: Communication[], authors: Map<string, User>, ctx: { viewerId: string; customerName: string; customerRole?: string }): ThreadEntry[] {
+export function buildThread(conversation: Conversation, messages: Communication[], authors: Map<string, User>, ctx: { viewerId: string; customerName: string; customerRole?: string; /** Mostra o link do portal que foi na mensagem. */ showLinks?: boolean }): ThreadEntry[] {
   const thread: ThreadEntry[] = [];
   const byExternalId = new Map(messages.filter((m) => m.externalId).map((m) => [m.externalId!, m]));
   for (const m of messages.sort((a, b) => (a.createdAt < b.createdAt ? -1 : 1))) {
@@ -414,9 +441,7 @@ export function buildThread(conversation: Conversation, messages: Communication[
       direction: m.direction,
       authorName: m.direction === "entrada" ? ctx.customerName : author === ctx.viewerId ? "Você" : authorName,
       authorRole: m.direction === "entrada" ? ctx.customerRole : undefined,
-      // Arquivo sem legenda: a própria foto ou o nome do documento já dizem o que é.
-      body: m.media && m.body === mediaLabel(m.media) ? "" : (m.body ?? ""),
-      media: m.media ? threadMedia(conversation.id, m) : undefined,
+      ...messageContent(conversation.id, m, Boolean(ctx.showLinks)),
       quote: m.replyToExternalId ? quoteOf(byExternalId.get(m.replyToExternalId), authors, ctx) : undefined,
       quotable: m.channel === "whatsapp" && Boolean(m.externalId) && m.status !== "falha",
       channel: m.channel,
@@ -458,11 +483,25 @@ const BILLING_CONTEXT_MS = 7 * 86_400_000;
  */
 async function billingMessagesTo(conversation: Conversation): Promise<Communication[]> {
   if (conversation.channel !== "whatsapp") return [];
-  const full = mobileDigits(conversation.address) || toInternationalDigits(conversation.address);
-  const addresses = new Set([full, full.length === 13 ? full.slice(0, 4) + full.slice(5) : full, displayPhone(full)]);
-  const since = new Date(new Date(conversation.openedAt).getTime() - BILLING_CONTEXT_MS).toISOString();
+  const { addresses, since } = billingReach(conversation);
   const snaps = await Promise.all([...addresses].map((address) => orgQuery(COLLECTIONS.communications, [["address", "==", address], ["entityType", "==", "billing"], ["provider", "==", "meta"]]).where("createdAt", ">=", since).get()));
-  return snaps.flatMap((s) => s.docs.map((d) => ({ ...d.data(), id: d.id }) as unknown as Communication)).filter((m) => !m.conversationId && (!conversation.closedAt || m.createdAt <= conversation.closedAt));
+  return snaps.flatMap((s) => s.docs.map((d) => ({ ...d.data(), id: d.id }) as unknown as Communication)).filter((m) => isBillingMessageOf(conversation, m));
+}
+
+function billingReach(conversation: Conversation): { addresses: Set<string>; since: string } {
+  const full = mobileDigits(conversation.address) || toInternationalDigits(conversation.address);
+  return {
+    // Quem não mostra o telefone não tem número para comparar.
+    addresses: new Set(full ? [full, full.length === 13 ? full.slice(0, 4) + full.slice(5) : full, displayPhone(full)] : []),
+    since: new Date(new Date(conversation.openedAt).getTime() - BILLING_CONTEXT_MS).toISOString(),
+  };
+}
+
+/** Esta cobrança aparece nesta conversa? A mesma regra decide quem abre o arquivo dela. */
+export function isBillingMessageOf(conversation: Conversation, m: Communication): boolean {
+  if (conversation.channel !== "whatsapp" || m.conversationId || m.entityType !== "billing" || m.provider !== "meta" || !m.address) return false;
+  const { addresses, since } = billingReach(conversation);
+  return addresses.has(m.address) && m.createdAt >= since && (!conversation.closedAt || m.createdAt <= conversation.closedAt);
 }
 
 export async function getConversationDetail(user: CurrentUser, id: string): Promise<ConversationDetail | null> {
@@ -486,7 +525,7 @@ export async function getConversationDetail(user: CurrentUser, id: string): Prom
   const authors = await getManyByIds<User>(COLLECTIONS.users, [...authorIds, ...previous.map((p) => p.assigneeId ?? "")]);
   const customerName = row.name;
 
-  const thread = buildThread(conversation, messages, authors, { viewerId: user.id, customerName, customerRole: row.subtitle });
+  const thread = buildThread(conversation, messages, authors, { viewerId: user.id, customerName, customerRole: row.subtitle, showLinks: can(user, "comunicacao.central.link-cliente.ver") });
 
   const client = conversation.clientId ? names.clients.get(conversation.clientId) : undefined;
   const contact = conversation.contactId ? names.contacts.get(conversation.contactId) : undefined;
@@ -533,6 +572,8 @@ export async function getConversationDetail(user: CurrentUser, id: string): Prom
     whatsapp,
     canAttach: capabilities.reply && Boolean(whatsapp?.connected) && whatsappWindow(conversation.lastInboundAt, now).open,
     windowNote: CHANNEL_INFO[conversation.channel].metaWindow ? metaWindowNote(conversation.lastInboundAt, now) : undefined,
+    unreachable: whatsapp && unreachableReason(conversation, whatsapp, now),
+    leadNeedsReach: Object.values(await knownReach(conversation)).every((v) => !v),
     closingMessage: open && auto.encerramento.ativa && (await canAutoSend(conversation, now)) ? auto.encerramento.texto : null,
     sla: slaView && sla ? { state: slaView.state, dueAt: slaView.dueAt, responseDueAt: sla.responseDueAt, respondedAt: sla.respondedAt } : undefined,
     context: {

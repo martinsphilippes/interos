@@ -111,6 +111,13 @@ export interface KpiFormulaMeta {
   denominatorUnit?: KpiUnit;
   /** Como exibir `KpiSource.value` na tabela de origem (rótulo e unidade da coluna). */
   sourceValue?: { label: string; unit: KpiUnit; suffix?: string };
+  /**
+   * "inteiro": a variação compara sempre com o período anterior inteiro, mesmo com o atual em andamento. Para fluxos
+   * pela data de vencimento (faturamento, inadimplência): as cobranças do mês já existem antes de vencer, e cortar o
+   * anterior no dia de hoje mostraria um crescimento que não existe. Sem a marca, fluxos e taxas comparam com o mesmo
+   * trecho do anterior (`comparisonPeriod`); estados, sempre com o anterior inteiro.
+   */
+  comparison?: "inteiro";
 }
 
 export interface KpiFormula extends KpiFormulaMeta {
@@ -545,8 +552,8 @@ const LIST: KpiFormula[] = [
     denominatorLabel: "Leads captados",
     numeratorUnit: "moeda",
     description:
-      "Investimento em campanhas no período ÷ leads captados no período. O investimento é proporcional: gasto da campanha × fração dos seus dias ativos que cai no período (mesma regra da Visão Geral do Marketing).",
-    attribution: "Colaborador: campanhas das quais é dono e os leads captados por elas. Departamento: campanhas de donos do departamento (Marketing vê todas).",
+      "Investimento em campanhas no período ÷ leads captados no período: na empresa e no Marketing, todos os leads criados no período, de qualquer origem (orgânicos e duplicados inclusos); no colaborador e nos outros departamentos, os leads das campanhas do escopo. O investimento é proporcional: gasto da campanha × fração dos seus dias ativos que cai no período (mesma regra da Visão Geral do Marketing).",
+    attribution: "Colaborador: campanhas das quais é dono e os leads captados por elas. Departamento: campanhas de donos do departamento e os leads captados por elas (Marketing vê todas as campanhas e todos os leads).",
     compute(ctx) {
       const { data, period, scope, scopeId } = ctx;
       const today = dateKey(data.now);
@@ -788,6 +795,7 @@ const LIST: KpiFormula[] = [
     unit: "moeda",
     direction: "maior_melhor",
     kind: "fluxo",
+    comparison: "inteiro",
     source: COLLECTIONS.billing,
     description: "Soma das cobranças (não canceladas) com vencimento no período.",
     attribution: "Responsável financeiro do contrato da cobrança (contract.ownerId).",
@@ -820,6 +828,7 @@ const LIST: KpiFormula[] = [
     unit: "percentual",
     direction: "menor_melhor",
     kind: "taxa",
+    comparison: "inteiro",
     source: COLLECTIONS.billing,
     numeratorLabel: "Vencido em aberto",
     denominatorLabel: "Faturado no período",

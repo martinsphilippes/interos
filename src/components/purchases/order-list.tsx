@@ -1,12 +1,13 @@
 "use client";
 
 import * as React from "react";
+import Link from "next/link";
 import { CheckCircle2, ChevronDown, PackageCheck, Pencil, Send, ShoppingCart, Undo2, XCircle } from "lucide-react";
 import type { PurchaseOrder } from "@/domain/types";
 import { approvePurchaseOrderAction, cancelPurchaseOrderAction, receivePurchaseOrderAction, rejectPurchaseOrderAction, submitPurchaseOrderAction } from "@/server/purchases/actions";
-import { PURCHASE_STATUS_LABELS, lineRemaining, type PurchaseStatus } from "@/domain/purchases";
+import { ORDER_SITUATION_LABELS, PURCHASE_STATUS_LABELS, inOrderSituation, lineRemaining, type OrderSituation, type PurchaseStatus } from "@/domain/purchases";
 import { parseSerials } from "@/domain/stock";
-import { formatCurrency, formatDate, formatDateTime } from "@/lib/format";
+import { formatCurrency, formatDate, formatDateTime, formatNumber } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { Badge, type BadgeProps } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -31,9 +32,17 @@ const VARIANT: Record<PurchaseStatus, NonNullable<BadgeProps["variant"]>> = {
   cancelado: "muted",
 };
 const OPEN: PurchaseStatus[] = ["rascunho", "aguardando_aprovacao", "aprovado", "parcial"];
+const EMPTY_TITLES: Record<OrderSituation, string> = {
+  rascunho: "Nenhum pedido em rascunho",
+  aguardando_aprovacao: "Nenhum pedido aguardando aprovação",
+  a_chegar: "Nenhum pedido a chegar",
+};
 
-/** Pedidos de compra: enviar, aprovar/devolver, receber e cancelar; detalhes com as linhas e o histórico. */
-export function OrderList({ orders, items, suppliers, can, focusId }: { orders: PurchaseOrder[]; items: PurchasableItem[]; suppliers: SupplierOption[]; can: PurchaseCan; focusId?: string }) {
+/**
+ * Pedidos de compra: enviar, aprovar/devolver, receber e cancelar; detalhes com as linhas e o histórico. `situacao`
+ * (vinda da URL, destino dos cartões do topo) mostra só os pedidos daquele recorte, que somam o número do cartão.
+ */
+export function OrderList({ orders, items, suppliers, can, focusId, situacao }: { orders: PurchaseOrder[]; items: PurchasableItem[]; suppliers: SupplierOption[]; can: PurchaseCan; focusId?: string; situacao?: OrderSituation }) {
   const { pending, run } = useFinanceAction();
   const [showClosed, setShowClosed] = React.useState(false);
   const [open, setOpen] = React.useState<string | null>(focusId ?? null);
@@ -41,17 +50,32 @@ export function OrderList({ orders, items, suppliers, can, focusId }: { orders: 
   const [receiving, setReceiving] = React.useState<PurchaseOrder | null>(null);
   const [rejecting, setRejecting] = React.useState<PurchaseOrder | null>(null);
   const [cancelling, setCancelling] = React.useState<PurchaseOrder | null>(null);
-  const shown = orders.filter((o) => showClosed || OPEN.includes(o.status) || o.id === focusId);
+  const shown = orders.filter((o) => (situacao ? inOrderSituation(o.status, situacao) : showClosed || OPEN.includes(o.status)) || o.id === focusId);
   const closed = orders.length - orders.filter((o) => OPEN.includes(o.status)).length;
 
   return (
     <>
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-        {closed > 0 ? <Switch label={`Mostrar recebidos e cancelados (${closed})`} checked={showClosed} onCheckedChange={setShowClosed} size="sm" /> : <span />}
+        {situacao ? (
+          <p role="status" className="text-sm text-muted">
+            Mostrando só os {ORDER_SITUATION_LABELS[situacao]} ({formatNumber(shown.filter((o) => inOrderSituation(o.status, situacao)).length)}).{" "}
+            <Link href="/compras?aba=pedidos" className="font-medium text-brand-fg hover:underline">
+              Ver todos em aberto
+            </Link>
+          </p>
+        ) : closed > 0 ? (
+          <Switch label={`Mostrar recebidos e cancelados (${closed})`} checked={showClosed} onCheckedChange={setShowClosed} size="sm" />
+        ) : (
+          <span />
+        )}
       </div>
       {shown.length === 0 ? (
         <Card>
-          <EmptyState icon={<ShoppingCart />} title="Nenhum pedido em aberto" description="Gere pedidos pela aba Necessidades (falta dos contratos e estoque mínimo) ou um pedido avulso." />
+          <EmptyState
+            icon={<ShoppingCart />}
+            title={situacao ? EMPTY_TITLES[situacao] : "Nenhum pedido em aberto"}
+            description="Gere pedidos pela aba Necessidades (falta dos contratos e estoque mínimo) ou um pedido avulso."
+          />
         </Card>
       ) : (
         <Card className="min-w-0 overflow-hidden">

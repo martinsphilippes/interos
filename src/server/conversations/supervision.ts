@@ -11,8 +11,10 @@ import { notify } from "@/server/notifications";
 import { emitEvent } from "@/server/events";
 import { resolveDataScope } from "@/server/auth/scope";
 import { computeSlaState } from "@/server/sla";
+import { can } from "@/server/auth/permissions";
 import { BusinessError } from "@/server/auth/error-classes";
 import { COLLECTIONS, CONVERSATION_CHANNELS, type BaseEntity, type CollectionName, type Communication, type Conversation, type ConversationChannel, type CurrentUser, type Department, type ServiceQueue, type SlaInstance, type SupervisionLog, type User, type UserRef } from "@/domain/types";
+import { unnamedContact } from "@/domain/channels";
 import { isOpenConversation } from "@/domain/conversations";
 import { evaluateAlerts, minutesInState, operatorState, OPERATOR_STATE_LABELS, type ManagerAlert, type OperatorState } from "@/domain/central-ops";
 import { listQueues } from "./queues";
@@ -121,7 +123,7 @@ export async function getTeamNow(user: CurrentUser, screen: "comunicacao.supervi
     getManyByIds<{ id: string; name: string; organizationId: string; createdAt: string; updatedAt: string }>(COLLECTIONS.contacts, shown.map((c) => c.contactId ?? "").filter(Boolean)),
     getManyByIds<{ id: string; name: string; organizationId: string; createdAt: string; updatedAt: string }>(COLLECTIONS.leads, shown.map((c) => c.leadId ?? "").filter(Boolean)),
   ]);
-  const contactName = (c: Conversation) => (c.contactId ? contacts.get(c.contactId)?.name : undefined) ?? (c.clientId ? clients.get(c.clientId)?.tradeName : undefined) ?? (c.leadId ? leads.get(c.leadId)?.name : undefined) ?? c.displayName ?? c.address;
+  const contactName = (c: Conversation) => (c.contactId ? contacts.get(c.contactId)?.name : undefined) ?? (c.clientId ? clients.get(c.clientId)?.tradeName : undefined) ?? (c.leadId ? leads.get(c.leadId)?.name : undefined) ?? unnamedContact(c);
 
   const reasonLabel = new Map(pauseReasons.map((r) => [r.key, r]));
   const operators: OperatorRow[] = memberIds
@@ -254,7 +256,7 @@ export async function getMonitoredConversation(user: CurrentUser, id: string): P
     queueName: c.queueId ? names.queues.get(c.queueId)?.name : undefined,
     escalated: Boolean(c.escalatedAt),
     open: isOpenConversation(c),
-    thread: buildThread(c, messages, authors, { viewerId: user.id, customerName: name, customerRole: subtitle }),
+    thread: buildThread(c, messages, authors, { viewerId: user.id, customerName: name, customerRole: subtitle, showLinks: can(user, "comunicacao.central.link-cliente.ver") }),
   };
 }
 

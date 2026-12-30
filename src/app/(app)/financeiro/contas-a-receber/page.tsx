@@ -1,13 +1,16 @@
 import type { Metadata } from "next";
 import { after } from "next/server";
-import { AlertTriangle, CalendarClock, UserX, Wallet } from "lucide-react";
+import { AlertTriangle, CalendarClock, CalendarDays, CheckCircle2, UserX, Wallet } from "lucide-react";
 import { can, requireScreen } from "@/server/auth/session";
 import { resolveDataScope } from "@/server/auth/scope";
 import { BANK_BUDGET_MS, BANK_SWEEPS, runDueSweeps } from "@/server/automations/lazy";
 import { getReceivablesAging } from "@/server/finance/queries";
 import { financeCapabilities } from "@/server/finance/access";
 import { stripBoleto } from "@/server/finance/redact";
-import { formatNumber } from "@/lib/format";
+import { formatDateKey, plural } from "@/lib/format";
+import { getEmissionLeadDays } from "@/server/finance/bank-emission";
+import { billingProviderConnected } from "@/server/integrations/billing-provider";
+import { shortMonth } from "@/components/finance/billings-overview";
 import { PageContainer } from "@/components/layout/page-container";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -48,7 +51,12 @@ export default async function ReceivablesPage() {
   };
   // Varreduras preguiçosas do Financeiro, só as vencidas pela frequência e depois da resposta: a tela não espera o banco.
   after(() => runDueSweeps([...BANK_SWEEPS, "regua_cobranca"], { budgetMs: BANK_BUDGET_MS }));
-  const aging = await getReceivablesAging({ scope: await resolveDataScope(user, "financeiro.contas-a-receber"), hideValues: hidden });
+  const leadDays = billingProviderConnected() ? await getEmissionLeadDays() : null;
+  const aging = await getReceivablesAging({ scope: await resolveDataScope(user, "financeiro.contas-a-receber"), hideValues: hidden, leadDays });
+  const p = aging.panorama;
+  const until = formatDateKey(p.until, "dd/MM");
+  const billingsLink = (query: string) => (caps.billings.view ? `/financeiro/cobrancas${query}` : undefined);
+  const range = p.scheduled.firstMonth && p.scheduled.lastMonth ? (p.scheduled.firstMonth === p.scheduled.lastMonth ? shortMonth(p.scheduled.firstMonth) : `${shortMonth(p.scheduled.firstMonth)} a ${shortMonth(p.scheduled.lastMonth)}`) : null;
   const canOperate = hasBillingActions(caps);
   const oldest = (c: (typeof aging.delinquents)[number]) => (c.oldestOverdue && !caps.billings.boletoView ? stripBoleto(c.oldestOverdue) : c.oldestOverdue);
   const max = Math.max(1, ...aging.buckets.map((b) => b.amount));
@@ -60,10 +68,38 @@ export default async function ReceivablesPage() {
 
         {show.aging ? (
           <KpiStrip columns={4} className="mb-6">
-            <StatCard label="Total a receber" value={money(aging.totalToReceive, hidden)} icon={<Wallet />} tone="info" hint={hidden ? RESTRICTED_HINT : undefined} compact />
-            <StatCard label="A vencer" value={money(aging.totalOpen, hidden)} icon={<CalendarClock />} href={caps.billings.view ? "/financeiro/cobrancas?status=aberta" : undefined} compact />
-            <StatCard label="Vencido" value={money(aging.totalOverdue, hidden)} icon={<AlertTriangle />} tone={hidden ? "neutral" : aging.totalOverdue > 0 ? "danger" : "success"} href={caps.billings.view ? "/financeiro/cobrancas?status=vencida" : undefined} compact />
-            <StatCard label="Inadimplentes" value={formatNumber(aging.delinquents.length)} icon={<UserX />} tone={aging.delinquents.length > 0 ? "danger" : "success"} hint="Clientes com cobrança vencida" compact />
+            {/* Novo padrão dos painéis: os mesmos números do topo da Cobranças (Vencido · Vence até · Programado), da
+                empresa toda no escopo de quem lê, cada um com a quantidade; o clique abre a aba que soma o mesmo valor. */}
+            <StatCard
+              label="Vencido"
+              value={money(p.overdue.amount, hidden)}
+              count={p.overdue.count > 0 ? plural(p.overdue.count, "cobrança") : "nenhuma cobrança"}
+              icon={p.overdue.count > 0 ? <AlertTriangle /> : <CheckCircle2 />}
+              tone={hidden ? "neutral" : p.overdue.count > 0 ? "danger" : "success"}
+              hint={hidden ? RESTRICTED_HINT : p.overdue.count > 0 ? "Passou do vencimento e não foi pago" : "Tudo em dia"}
+              href={billingsLink("?aba=vencidas")}
+              compact
+            />
+            <StatCard label={`Vence até ${until}`} value={money(p.dueSoon.amount, hidden)} count={plural(p.dueSoon.count, "cobrança")} icon={<CalendarDays />} tone="info" hint="Em aberto, nos próximos 30 dias" href={billingsLink("")} compact />
+            <StatCard
+              label="Programado"
+              value={money(p.scheduled.amount, hidden)}
+              count={plural(p.scheduled.count, "cobrança")}
+              icon={<CalendarClock />}
+              tone="info"
+              hint={[range ? `Vence de ${range}` : `Vence após ${until}`, leadDays !== null ? `boleto ${plural(leadDays, "dia")} antes` : null].filter(Boolean).join(" · ")}
+              href={billingsLink("?aba=programadas")}
+              compact
+            />
+            <StatCard
+              label="Inadimplentes"
+              value={plural(aging.delinquents.length, "cliente")}
+              icon={<UserX />}
+              tone={aging.delinquents.length > 0 ? "danger" : "success"}
+              hint={aging.delinquents.length > 0 ? "Com alguma cobrança vencida" : "Nenhum cliente com cobrança vencida"}
+              href={show.delinquents && aging.delinquents.length > 0 ? "#inadimplentes" : undefined}
+              compact
+            />
           </KpiStrip>
         ) : null}
 
@@ -107,7 +143,7 @@ export default async function ReceivablesPage() {
         </div>
 
         {show.delinquents ? (
-          <Card className="mb-6 overflow-hidden">
+          <Card id="inadimplentes" className="mb-6 scroll-mt-20 overflow-hidden">
             <CardHeader>
               <CardTitle>Inadimplentes</CardTitle>
               <CardDescription>Clientes com alguma cobrança vencida, do maior valor vencido para o menor.</CardDescription>

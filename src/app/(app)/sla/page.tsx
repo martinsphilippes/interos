@@ -5,9 +5,10 @@ import { can, canSeeHref, requireScreen } from "@/server/auth/session";
 import { resolveDataScope } from "@/server/auth/scope";
 import { EmptyState } from "@/components/ui/empty-state";
 import { getSlaOverview } from "@/server/sla-report/queries";
-import { SLA_ENTITY_TYPES, SLA_PRIORITIES, SLA_PRIORITY_LABELS, SLA_TYPE_LABELS, parseSlaFilters, slaHref, type SlaFilters } from "@/server/sla-report/schemas";
+import { SLA_ENTITY_TYPES, SLA_PRIORITIES, SLA_PRIORITY_LABELS, SLA_TYPE_LABELS, parseSlaFilters, slaHref, type SlaFilters, type SlaSituation } from "@/server/sla-report/schemas";
 import { parsePeriod, periodOptions } from "@/server/kpis/queries";
-import { formatNumber, formatPercent } from "@/lib/format";
+import { shortPeriodLabel, type Period } from "@/server/kpis/period";
+import { formatNumber, formatPercent, plural } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { PageContainer } from "@/components/layout/page-container";
 import { Button } from "@/components/ui/button";
@@ -16,7 +17,6 @@ import { FilterBar, FilterField } from "@/components/ui/filter-bar";
 import { KpiStrip } from "@/components/ui/kpi-strip";
 import { PageHeader } from "@/components/ui/page-header";
 import { ProgressList } from "@/components/ui/progress-list";
-import { ScoreRing } from "@/components/ui/score-ring";
 import { StatCard } from "@/components/ui/stat-card";
 import { toneForPercent } from "@/components/ui/tone";
 import { PeriodSelect } from "@/components/kpis/period-select";
@@ -35,9 +35,26 @@ const FILTER_FIELD = "w-[calc(50%-0.375rem)] min-w-0 sm:w-auto sm:flex-1 sm:basi
 const SELECT_FIT = "max-sm:[&>select]:pl-3 [&>select]:truncate";
 const URL_SELECT_FIT = cn("max-sm:[&>span:not(.sr-only)]:hidden", SELECT_FIT);
 
-function pctOfTotal(n: number, total: number): string {
-  return total > 0 ? `${formatPercent(n / total)} do total` : "Sem itens no período";
+/** Parte do total por extenso: "62% de 120 SLAs". */
+function shareOf(n: number, total: number): string {
+  return `${formatPercent(n / total)} de ${plural(total, "SLA")}`;
 }
+
+/**
+ * Janela do período para o rótulo dos cartões (regra "o período sempre escrito"): "em dez/2026", "no 4º tri/2026",
+ * "em 2026", "em 30 dias" e, no personalizado, "de 1 a 15/dez".
+ */
+function periodWindow(period: Period): string {
+  if (period.kind === "30d") return "em 30 dias";
+  if (period.kind === "90d") return "em 90 dias";
+  const short = shortPeriodLabel(period);
+  if (period.kind === "trimestre") return `no ${short}`;
+  if (period.kind === "custom" && short.includes(" a ")) return `de ${short}`;
+  return `em ${short}`;
+}
+
+/** Título da lista aberta pelos cartões (?situacao=). */
+const SITUATION_TITLES: Record<SlaSituation, string> = { dentro: "SLAs dentro do prazo", risco: "SLAs em risco agora", violado: "SLAs violados" };
 
 function minutesText(value: number | null): string {
   if (value === null) return "—";
@@ -92,8 +109,19 @@ export default async function SlaPage({ searchParams }: { searchParams: SearchPa
     q: filters.q,
   };
   const complianceTone = compliance.rate === null ? "neutral" : compliance.rate >= targets.compliance ? "success" : compliance.rate >= targets.compliance - 0.1 ? "warning" : "danger";
-  const listMode = filters.janela === "1h" ? "1h" : filters.lista === "todos" ? "todos" : "criticos";
+  const listMode = filters.janela === "1h" ? "1h" : filters.situacao ? "situacao" : filters.lista === "todos" ? "todos" : "criticos";
   const hasFilters = Boolean(filters.departamento || filters.responsavel || filters.cliente || filters.prioridade || filters.tipo || filters.q);
+  const when = periodWindow(period);
+  const responseTarget = targets.responseMinutes !== null ? ` · meta ${minutesText(targets.responseMinutes)}` : "";
+  const resolutionTarget = targets.resolutionHours !== null ? ` · meta ${hoursText(targets.resolutionHours)}` : "";
+  const listTitle =
+    listMode === "1h"
+      ? "SLAs que vencem na próxima hora"
+      : listMode === "situacao" && filters.situacao
+        ? `${SITUATION_TITLES[filters.situacao]}${filters.situacao === "risco" ? "" : ` ${when}`} (${formatNumber(data.listed.length)})`
+        : listMode === "todos"
+          ? "Todos os SLAs do período"
+          : "SLAs críticos";
 
   const listTabs = [
     {
@@ -155,7 +183,7 @@ export default async function SlaPage({ searchParams }: { searchParams: SearchPa
             allLabel="Todos"
             options={data.options.departments}
             icon={<Building2 />}
-            clear={["lista", "janela"]}
+            clear={["lista", "janela", "situacao"]}
             disabled={Boolean(allowedDepartments)}
             className={URL_SELECT_FIT}
           />
@@ -199,69 +227,79 @@ export default async function SlaPage({ searchParams }: { searchParams: SearchPa
         </FilterField>
       </FilterBar>
 
-      <KpiStrip columns={6} mobileColumns={2} className="lg:grid-cols-3 xl:grid-cols-6">
+      <KpiStrip columns={6} mobileColumns={2} className="mb-2 lg:grid-cols-3 xl:grid-cols-6">
         <StatCard
           compact
-          label="Dentro do prazo"
+          label={`Dentro do prazo ${when}`}
           value={formatNumber(counts.onTime)}
           icon={<CircleCheck />}
           tone="success"
           valueTone
-          hint={pctOfTotal(counts.onTime, counts.total)}
-          href={slaHref({ ...base, lista: "todos" })}
+          hint={counts.total > 0 ? `${shareOf(counts.onTime, counts.total)} · inclui em atenção e pausados` : "Nenhum SLA no período"}
+          href={slaHref({ ...base, situacao: "dentro" })}
         />
         <StatCard
           compact
-          label="Em risco"
+          label="Em risco agora"
           value={formatNumber(counts.atRisk)}
           icon={<TriangleAlert />}
-          tone="warning"
-          valueTone
-          hint={pctOfTotal(counts.atRisk, counts.total)}
-          href={slaHref({ ...base })}
+          tone={counts.atRisk > 0 ? "warning" : "success"}
+          valueTone={counts.atRisk > 0}
+          hint={counts.atRisk > 0 ? `${shareOf(counts.atRisk, counts.total)} · em aberto, perto de vencer` : "Nenhum SLA perto de vencer"}
+          href={slaHref({ ...base, situacao: "risco" })}
         />
         <StatCard
           compact
-          label="Violados"
+          label={`Violados ${when}`}
           value={formatNumber(counts.violated)}
           icon={<CircleX />}
-          tone="danger"
-          valueTone
-          hint={pctOfTotal(counts.violated, counts.total)}
-          href={slaHref({ ...base })}
+          tone={counts.violated > 0 ? "danger" : "success"}
+          valueTone={counts.violated > 0}
+          hint={counts.violated > 0 ? `${shareOf(counts.violated, counts.total)} · abertos vencidos ou concluídos com atraso` : "Nenhum SLA com o prazo vencido"}
+          href={slaHref({ ...base, situacao: "violado" })}
         />
+        {/* Base diferente da de "Dentro do prazo": só o que já pode ser avaliado (concluído ou com o prazo vencido). */}
         <StatCard
           compact
-          label="Taxa de cumprimento"
+          label={`Cumprimento ${when}`}
           value={formatPercent(compliance.rate)}
           icon={<Target />}
           tone={complianceTone}
           valueTone
-          hint={`${compliance.met}/${compliance.evaluated} · meta ${formatPercent(targets.compliance)}`}
+          hint={
+            compliance.evaluated > 0
+              ? `${formatNumber(compliance.met)} de ${plural(compliance.evaluated, "concluído ou vencido", "concluídos ou vencidos")} no prazo · meta ${formatPercent(targets.compliance)}`
+              : `Nenhum SLA concluído ou vencido ainda · meta ${formatPercent(targets.compliance)}`
+          }
         />
         <StatCard
           compact
-          label="1ª resposta (média)"
+          label={`Tempo de 1ª resposta ${when}`}
           value={minutesText(data.response.avgMinutes)}
           icon={<Clock />}
           tone="purple"
-          hint={targets.responseMinutes !== null ? `Meta: ${minutesText(targets.responseMinutes)}` : `${data.response.count} resposta(s) no período`}
+          hint={data.response.count > 0 ? `Média de ${plural(data.response.count, "resposta")}${responseTarget}` : "Nenhuma 1ª resposta no período"}
         />
         <StatCard
           compact
-          label="Resolução (média)"
+          label={`Tempo de resolução ${when}`}
           value={hoursText(data.resolution.avgHours)}
           icon={<AlarmClock />}
           tone="info"
-          hint={targets.resolutionHours !== null ? `Meta: ${hoursText(targets.resolutionHours)}` : `${data.resolution.count} concluído(s), horas corridas`}
+          hint={data.resolution.count > 0 ? `Média de ${plural(data.resolution.count, "concluído")}, em horas corridas${resolutionTarget}` : "Nenhum SLA concluído no período"}
         />
       </KpiStrip>
+      <p className="mb-5 text-xs text-muted">
+        {hasFilters
+          ? "No filtro: os indicadores contam só os SLAs do período e dos filtros escolhidos acima."
+          : "Os indicadores contam todos os SLAs da operação no período escolhido acima."}
+      </p>
 
       <div className="mb-6 grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_340px]">
         <div className="flex min-w-0 flex-col gap-4">
           <Card className="overflow-hidden">
             <CardHeader className="flex-row flex-wrap items-center justify-between gap-3 pb-3">
-              <CardTitle>{listMode === "1h" ? "SLAs que vencem na próxima hora" : listMode === "todos" ? "Todos os SLAs do período" : "SLAs críticos"}</CardTitle>
+              <CardTitle>{listTitle}</CardTitle>
               <nav aria-label="Lista de SLAs" className="flex flex-wrap gap-1">
                 {listTabs.map((t) => (
                   <Link
@@ -281,7 +319,15 @@ export default async function SlaPage({ searchParams }: { searchParams: SearchPa
             <CardContent className="px-0 pb-0 pt-0">
               <SlaItemsTable
                 items={listMode === "criticos" ? data.listed.slice(0, 12) : data.listed.slice(0, 200)}
-                emptyTitle={listMode === "1h" ? "Nenhum SLA vence na próxima hora" : listMode === "todos" ? "Nenhum SLA no período com estes filtros" : "Nenhum SLA em risco ou violado"}
+                emptyTitle={
+                  listMode === "1h"
+                    ? "Nenhum SLA vence na próxima hora"
+                    : listMode === "situacao"
+                      ? "Nenhum SLA nesta situação com estes filtros"
+                      : listMode === "todos"
+                        ? "Nenhum SLA no período com estes filtros"
+                        : "Nenhum SLA em risco ou violado"
+                }
                 emptyDescription={listMode === "criticos" ? "Tudo dentro do prazo com os filtros atuais." : undefined}
               />
             </CardContent>
@@ -314,7 +360,7 @@ export default async function SlaPage({ searchParams }: { searchParams: SearchPa
                   value: d.rate === null ? 0 : d.rate * 100,
                   display: d.rate === null ? "sem avaliação" : formatPercent(d.rate),
                   tone: toneForPercent(d.rate === null ? null : d.rate * 100, targets.compliance * 100, targets.compliance * 100 - 10),
-                  hint: `${d.total} SLA(s) · ${d.violated} violado(s) · ${d.atRisk} em risco`,
+                  hint: `${plural(d.total, "SLA")} · ${plural(d.violated, "violado")} · ${formatNumber(d.atRisk)} em risco`,
                   href: slaHref({ ...base, responsavel: d.key }),
                 }))}
               />
@@ -337,47 +383,35 @@ export default async function SlaPage({ searchParams }: { searchParams: SearchPa
                   value: d.rate === null ? 0 : d.rate * 100,
                   display: d.rate === null ? "sem avaliação" : formatPercent(d.rate),
                   tone: toneForPercent(d.rate === null ? null : d.rate * 100, targets.compliance * 100, targets.compliance * 100 - 10),
-                  hint: `${d.met}/${d.evaluated} no prazo · ${d.violated} violado(s) · ${d.atRisk} em risco`,
+                  hint: `${formatNumber(d.met)} de ${formatNumber(d.evaluated)} no prazo · ${plural(d.violated, "violado")} · ${formatNumber(d.atRisk)} em risco`,
                   href: slaHref({ ...base, departamento: d.key }),
                 }))}
               />
             </CardContent>
           </Card>
-          <div className="grid grid-cols-2 gap-4 xl:grid-cols-2">
-            <Card className="flex flex-col items-center p-4 text-center">
-              <p className="mb-3 self-start text-sm font-semibold">Cumprimento geral</p>
-              <ScoreRing
-                value={compliance.rate === null ? null : compliance.rate * 100}
-                display={compliance.rate === null ? "—" : formatPercent(compliance.rate)}
-                size={120}
-                thickness={10}
-                tone={complianceTone}
-              />
-              <p className="mt-3 text-xs text-muted">Meta: {formatPercent(targets.compliance)}</p>
-            </Card>
-            <Link
-              href={slaHref({ ...base, janela: "1h" })}
-              className={cn(
-                "flex flex-col items-center justify-center gap-2 rounded-xl border p-4 text-center shadow-card transition-colors",
-                data.dueNextHour.length > 0 ? "border-danger/35 bg-danger-soft hover:bg-danger-soft/80" : "border-border bg-surface hover:bg-surface-hover",
-              )}
-            >
-              <span className={cn("inline-flex size-11 items-center justify-center rounded-full", data.dueNextHour.length > 0 ? "bg-danger/20 text-danger-fg" : "bg-surface-hover text-muted")}>
-                <BellRing className="size-5" aria-hidden />
-              </span>
-              <span className={cn("text-3xl font-semibold tabular-nums", data.dueNextHour.length > 0 ? "text-danger-fg" : "text-foreground")}>{formatNumber(data.dueNextHour.length)}</span>
-              <span className="text-sm text-foreground">SLAs vencem na próxima hora</span>
-              <span className="inline-flex items-center gap-0.5 text-[13px] font-medium text-brand-fg">
-                Ver todos <ChevronRight className="size-4" aria-hidden />
-              </span>
-            </Link>
-          </div>
+          {/* "Cumprimento geral" (anel) saiu: repetia o cartão de cumprimento do topo. */}
+          <Link
+            href={slaHref({ ...base, janela: "1h" })}
+            className={cn(
+              "flex flex-col items-center justify-center gap-2 rounded-xl border p-4 text-center shadow-card transition-colors",
+              data.dueNextHour.length > 0 ? "border-danger/35 bg-danger-soft hover:bg-danger-soft/80" : "border-border bg-surface hover:bg-surface-hover",
+            )}
+          >
+            <span className={cn("inline-flex size-11 items-center justify-center rounded-full", data.dueNextHour.length > 0 ? "bg-danger/20 text-danger-fg" : "bg-surface-hover text-muted")}>
+              <BellRing className="size-5" aria-hidden />
+            </span>
+            <span className={cn("text-3xl font-semibold tabular-nums", data.dueNextHour.length > 0 ? "text-danger-fg" : "text-foreground")}>{formatNumber(data.dueNextHour.length)}</span>
+            <span className="text-sm text-foreground">{data.dueNextHour.length === 1 ? "SLA vence na próxima hora" : "SLAs vencem na próxima hora"}</span>
+            <span className="inline-flex items-center gap-0.5 text-[13px] font-medium text-brand-fg">
+              Ver a lista <ChevronRight className="size-4" aria-hidden />
+            </span>
+          </Link>
         </div>
       </div>
 
       <p className="mb-6 text-xs text-muted">
-        Dentro do prazo inclui itens em atenção e pausados (aguardando cliente). Taxa de cumprimento = concluídos no prazo ÷ (concluídos no período + em aberto com prazo vencido no período). Tempos
-        médios em horas corridas desde o início do SLA.
+        Dentro do prazo inclui itens em atenção e pausados (aguardando cliente) e os concluídos no prazo. Violados inclui os vencidos em aberto e os concluídos com atraso. Cumprimento = concluídos
+        no prazo ÷ (concluídos no período + em aberto com prazo vencido no período). Tempos médios em horas corridas desde o início do SLA.
       </p>
 
       {filters.tipo === "chamado" && showSupportQuality ? <SupportSlaSection month={supportMonth} canEditRules={canEditRules} viewer={user} /> : null}

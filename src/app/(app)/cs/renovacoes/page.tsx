@@ -7,7 +7,7 @@ import { listRenewals, type RenewalRow } from "@/server/cs/queries";
 import { runDueSweeps } from "@/server/automations/lazy";
 import { listReadjustmentIndexOptions } from "@/server/finance-registry/indices";
 import { RENEWAL_STATUS_LABELS, RENEWAL_STATUS_VARIANT } from "@/server/cs/schemas";
-import { formatCurrency, formatDate, formatNumber, formatRelative } from "@/lib/format";
+import { formatCurrency, formatDate, formatNumber, formatRelative, plural } from "@/lib/format";
 import { PageContainer } from "@/components/layout/page-container";
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
@@ -21,6 +21,15 @@ import { DaysLeftBadge, HealthIndicator, OwnerCell } from "@/components/cs/cs-bi
 import { CreateRenewalButton, RenewalActions } from "@/components/cs/renewal-actions";
 
 export const metadata: Metadata = { title: "Renovações" };
+
+type SearchParams = Promise<Record<string, string | string[] | undefined>>;
+const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v);
+
+/** Recortes das listas abertos pelos cartões (?filtro= nas abertas, ?encerradas= nas encerradas). */
+const OPEN_FILTERS = { "60d": "vencendo em até 60 dias (inclui as vencidas)", negociacao: "em negociação" } as const;
+const CLOSED_FILTERS = { renovado: "renovadas", perdido: "perdidas" } as const;
+type OpenFilter = keyof typeof OPEN_FILTERS;
+type ClosedFilter = keyof typeof CLOSED_FILTERS;
 
 /** Nome do cliente com link para a aba CS da ficha 360º (quando o usuário a vê). */
 function ClientLink({ clientId, tradeName, show, className }: { clientId: string; tradeName: string; show: boolean; className: string }) {
@@ -50,16 +59,32 @@ function negotiationText(r: RenewalRow): string {
  * cs.renovacoes; as listas respeitam o escopo efetivo e cada ação (negociar, renovar, perder, criar) segue a
  * capacidade do usuário.
  */
-export default async function RenewalsPage() {
+export default async function RenewalsPage({ searchParams }: { searchParams: SearchParams }) {
   const user = await requireScreen("cs.renovacoes");
+  const sp = await searchParams;
   const caps = csCapabilities(user);
   const links = csLinks(user);
   // Cria renovações da janela de 90 dias e emite renewal.due pela varredura central (padrão: 1x por dia).
   await runDueSweeps(["renovacoes"]);
-  const [data, indices] = await Promise.all([listRenewals(user), caps.renew ? listReadjustmentIndexOptions().then((all) => all.filter((i) => !i.archived)) : Promise.resolve([])]);
+  // ?responsavel= vem da Carteira (mesmo responsável dos cartões de lá); dentro do escopo da tela.
+  const ownerParam = one(sp.responsavel);
+  const [data, indices] = await Promise.all([listRenewals(user, { ownerId: ownerParam }), caps.renew ? listReadjustmentIndexOptions().then((all) => all.filter((i) => !i.archived)) : Promise.resolve([])]);
   const actionCaps = { negotiate: caps.negotiate, renew: caps.renew, lose: caps.loseRenewal, registerChurn: caps.churn && links.churn };
   const hasActions = actionCaps.negotiate || actionCaps.renew || actionCaps.lose;
   const { totals } = data;
+  const filterParam = one(sp.filtro);
+  const openFilter: OpenFilter | null = filterParam === "60d" || filterParam === "negociacao" ? filterParam : null;
+  const closedParam = one(sp.encerradas);
+  const closedFilter: ClosedFilter | null = closedParam === "renovado" || closedParam === "perdido" ? closedParam : null;
+  const open = data.open.filter((r) => (openFilter === "60d" ? r.dueIn60 : openFilter === "negociacao" ? r.status === "em_negociacao" : true));
+  const closed = closedFilter ? data.closed.filter((r) => r.status === closedFilter) : data.closed;
+  // Links dos cartões: a lista exata, mantendo o responsável.
+  const ownerQs = data.owner ? `responsavel=${encodeURIComponent(data.owner.id)}` : "";
+  const hrefWith = (param?: string, anchor = "") => {
+    const qs = [ownerQs, param].filter(Boolean).join("&");
+    return `/cs/renovacoes${qs ? `?${qs}` : ""}${anchor}`;
+  };
+  const perMonth = (value: number) => `${formatCurrency(value)}/mês`;
 
   return (
     <PageContainer>
@@ -69,20 +94,75 @@ export default async function RenewalsPage() {
         breadcrumbs={[{ label: "Customer Success", href: links.portfolio ? "/cs" : undefined }, { label: "Renovações" }]}
       />
 
-      {/* Rótulos curtos (o período vai na dica) para caberem nos cards estreitos de 5 por linha. */}
+      {data.owner ? (
+        <p className="-mt-1 mb-3 text-sm text-muted">
+          Renovações de {data.owner.name}.{" "}
+          <Link href="/cs/renovacoes" className="font-medium text-foreground hover:text-brand hover:underline">
+            Ver de todos os responsáveis
+          </Link>
+        </p>
+      ) : null}
+      {/* Rótulos curtos (o período vai na dica) para caberem nos cards estreitos de 5 por linha. Valores: mensalidade do contrato. */}
       <KpiStrip columns={5} className="mb-6">
-        <StatCard label="Renovações abertas" value={formatNumber(totals.openCount)} icon={<RefreshCw />} tone="info" hint={`${formatCurrency(totals.openMrr)}/mês em jogo`} compact />
-        <StatCard label="Vencendo em 60 dias" value={formatNumber(totals.in60)} icon={<CalendarClock />} tone={totals.in60 > 0 ? "warning" : "neutral"} compact />
-        <StatCard label="Em negociação" value={formatNumber(totals.negotiating)} icon={<Handshake />} tone="info" compact />
-        <StatCard label="MRR renovado" value={formatCurrency(totals.renewedMrr90)} icon={<CircleDollarSign />} tone="success" hint="Últimos 90 dias" compact />
-        <StatCard label="MRR perdido" value={formatCurrency(totals.lostMrr90)} icon={<TrendingDown />} tone={totals.lostMrr90 > 0 ? "danger" : "success"} href={links.churn ? "/cs/churn" : undefined} hint="Últimos 90 dias" compact />
+        <StatCard label="Renovações abertas" value={formatNumber(totals.openCount)} icon={<RefreshCw />} tone="info" hint={`Aguardando ou em negociação · ${perMonth(totals.openMrr)}`} href={hrefWith(undefined, "#abertas")} compact />
+        <StatCard
+          label="Vencendo em 60 dias"
+          value={formatNumber(totals.in60)}
+          icon={<CalendarClock />}
+          tone={totals.in60 > 0 ? "warning" : "success"}
+          hint={totals.in60 > 0 ? `Inclui as vencidas · ${perMonth(totals.in60Mrr)}` : "Nenhuma vence nos próximos 60 dias"}
+          href={hrefWith("filtro=60d", "#abertas")}
+          compact
+        />
+        <StatCard
+          label="Em negociação"
+          value={formatNumber(totals.negotiating)}
+          icon={<Handshake />}
+          tone="info"
+          hint={totals.negotiating > 0 ? `Negociação aberta com o cliente · ${perMonth(totals.negotiatingMrr)}` : "Nenhuma em negociação agora"}
+          href={hrefWith("filtro=negociacao", "#abertas")}
+          compact
+        />
+        <StatCard
+          label="Receita mensal renovada"
+          value={formatCurrency(totals.renewedMrr90)}
+          count={plural(totals.renewedCount90, "renovação", "renovações")}
+          icon={<CircleDollarSign />}
+          tone="success"
+          hint="Contratos renovados nos últimos 90 dias"
+          href={hrefWith("encerradas=renovado", "#encerradas")}
+          compact
+        />
+        <StatCard
+          label="Receita mensal perdida"
+          value={formatCurrency(totals.lostMrr90)}
+          count={plural(totals.lostCount90, "renovação perdida", "renovações perdidas")}
+          icon={<TrendingDown />}
+          tone={totals.lostMrr90 > 0 ? "danger" : "success"}
+          hint={totals.lostCount90 > 0 ? "Renovações perdidas nos últimos 90 dias" : "Nenhuma renovação perdida em 90 dias"}
+          href={hrefWith("encerradas=perdido", "#encerradas")}
+          compact
+        />
       </KpiStrip>
 
-      <section className="mb-8">
-        <SectionTitle title="Renovações abertas" count={data.open.length} />
-        {data.open.length === 0 ? (
+      <section id="abertas" className="mb-8 scroll-mt-20">
+        <SectionTitle
+          title="Renovações abertas"
+          count={open.length}
+          description={
+            openFilter ? (
+              <>
+                Só as {OPEN_FILTERS[openFilter]}.{" "}
+                <Link href={hrefWith(undefined, "#abertas")} className="font-medium text-foreground hover:text-brand hover:underline">
+                  Ver todas
+                </Link>
+              </>
+            ) : undefined
+          }
+        />
+        {open.length === 0 ? (
           <Card>
-            <EmptyState icon={<RefreshCw />} title="Nenhuma renovação aberta" description="Contratos entram aqui 90 dias antes do vencimento." />
+            <EmptyState icon={<RefreshCw />} title={openFilter ? `Nenhuma renovação ${OPEN_FILTERS[openFilter]}` : "Nenhuma renovação aberta"} description="Contratos entram aqui 90 dias antes do vencimento." />
           </Card>
         ) : (
           <>
@@ -110,7 +190,7 @@ export default async function RenewalsPage() {
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {data.open.map((r) => (
+                  {open.map((r) => (
                     <TableRow key={r.id}>
                       <TableCell className="min-w-[9rem]">
                         <ClientLink clientId={r.clientId} tradeName={r.tradeName} show={links.client} className="font-medium hover:text-brand hover:underline" />
@@ -153,7 +233,7 @@ export default async function RenewalsPage() {
               </Table>
             </Card>
             <ul className="flex flex-col gap-3 md:hidden">
-              {data.open.map((r) => (
+              {open.map((r) => (
                 <li key={r.id}>
                   <Card className="flex flex-col gap-2 p-4">
                     <div className="flex items-start justify-between gap-2">
@@ -203,14 +283,27 @@ export default async function RenewalsPage() {
             )}
           </Card>
         </section>
-        <section>
-          <SectionTitle title="Encerradas nos últimos 90 dias" count={data.closed.length} />
+        <section id="encerradas" className="scroll-mt-20">
+          <SectionTitle
+            title="Encerradas nos últimos 90 dias"
+            count={closed.length}
+            description={
+              closedFilter ? (
+                <>
+                  Só as {CLOSED_FILTERS[closedFilter]}.{" "}
+                  <Link href={hrefWith(undefined, "#encerradas")} className="font-medium text-foreground hover:text-brand hover:underline">
+                    Ver todas
+                  </Link>
+                </>
+              ) : undefined
+            }
+          />
           <Card className="overflow-hidden">
-            {data.closed.length === 0 ? (
-              <EmptyState size="sm" icon={<RefreshCw />} title="Nenhuma renovação encerrada no período" />
+            {closed.length === 0 ? (
+              <EmptyState size="sm" icon={<RefreshCw />} title={closedFilter === "renovado" ? "Nenhum contrato renovado em 90 dias" : closedFilter === "perdido" ? "Nenhuma renovação perdida em 90 dias" : "Nenhuma renovação encerrada no período"} />
             ) : (
               <ul className="divide-y divide-border">
-                {data.closed.map((r) => (
+                {closed.map((r) => (
                   <li key={r.id} className="px-4 py-3">
                     <div className="flex items-center justify-between gap-2">
                       <ClientLink clientId={r.clientId} tradeName={r.tradeName} show={links.client} className="text-sm font-medium hover:underline" />

@@ -68,15 +68,21 @@ export interface WorkspaceQueueItem {
 export interface WorkspaceKpis {
   /** Oportunidades abertas em qualificação (ainda não trabalhadas). */
   newLeads: number;
+  /** Mensalidade somada das oportunidades em qualificação. */
+  newLeadsMonthly: number;
   /** Negociação + fechamento. */
   negotiating: number;
-  /** Propostas (versão vigente) enviadas, visualizadas ou em negociação e dentro da validade. */
+  /** Mensalidade somada das oportunidades em negociação e fechamento. */
+  negotiatingMonthly: number;
+  /** Propostas (versão vigente) enviadas, visualizadas ou em negociação e dentro da validade, de qualquer data de envio. */
   proposalsSent: number;
+  /** Mensalidade somada dessas propostas. */
+  proposalsMonthly: number;
   /** Visitas agendadas/remarcadas de hoje em diante. */
   visitsScheduled: number;
   wonMonth: number;
   createdMonth: number;
-  /** Ganhas no mês / criadas no mês (mesma fórmula do Painel). */
+  /** Ganhas no mês / criadas no mês (mesma fórmula do Painel; as ganhas podem ter sido criadas em outro mês). */
   conversion: number | null;
 }
 
@@ -222,10 +228,17 @@ export async function getSalesWorkspace(user: CurrentUser, escopo?: string): Pro
   const open = mine.filter((o) => isOpenStage(o.stage));
   const wonMonth = mine.filter((o) => o.stage === "ganho" && o.wonAt && dateKey(o.wonAt).slice(0, 7) === comp).length;
   const createdMonth = mine.filter((o) => dateKey(o.createdAt).slice(0, 7) === comp).length;
+  const qualifying = open.filter((o) => o.stage === "qualificacao");
+  const negotiating = open.filter((o) => o.stage === "negociacao" || o.stage === "fechamento");
+  const sentProposals = Array.from(latestByNumber.values()).filter((p) => SENT_PROPOSAL.has(effectiveProposalStatus(p, today)));
+  const monthlyOf = (items: { monthlyTotal: number }[]) => items.reduce((t, i) => t + (i.monthlyTotal || 0), 0);
   const kpis: WorkspaceKpis = {
-    newLeads: open.filter((o) => o.stage === "qualificacao").length,
-    negotiating: open.filter((o) => o.stage === "negociacao" || o.stage === "fechamento").length,
-    proposalsSent: Array.from(latestByNumber.values()).filter((p) => SENT_PROPOSAL.has(effectiveProposalStatus(p, today))).length,
+    newLeads: qualifying.length,
+    newLeadsMonthly: monthlyOf(qualifying),
+    negotiating: negotiating.length,
+    negotiatingMonthly: monthlyOf(negotiating),
+    proposalsSent: sentProposals.length,
+    proposalsMonthly: monthlyOf(sentProposals),
     visitsScheduled: visits.filter((v) => ids.has(v.sellerId) && PENDING_VISIT.has(v.status) && dateKey(v.scheduledAt) >= today).length,
     wonMonth,
     createdMonth,

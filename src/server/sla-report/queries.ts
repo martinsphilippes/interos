@@ -31,7 +31,7 @@ import {
 } from "@/domain/types";
 import { DEPARTMENT_LABELS, SLA_STATE_LABELS, type DepartmentKey, type SlaState } from "@/domain/constants";
 import type { SlaLive } from "@/server/support/queries";
-import { SLA_ENTITY_TYPES, SLA_TYPE_LABELS, normalizePriority, type SlaEntityType, type SlaFilters, type SlaPriority } from "./schemas";
+import { SLA_ENTITY_TYPES, SLA_TYPE_LABELS, inSlaSituation, normalizePriority, type SlaEntityType, type SlaFilters, type SlaPriority } from "./schemas";
 
 export interface SlaItem {
   id: string;
@@ -336,12 +336,16 @@ export async function getSlaOverview(period: Period, filters: SlaFilters): Promi
   const filtered = items.filter((i) => matches(i, filters));
   const summary = summarize(filtered, period, data, now);
   const critical = filtered.filter((i) => i.active && i.bucket !== "dentro").sort((a, b) => STATE_ORDER[a.bucket] - STATE_ORDER[b.bucket] || a.remainingMs - b.remainingMs);
+  const sortAll = (rows: SlaItem[]) => [...rows].sort((a, b) => Number(b.active) - Number(a.active) || STATE_ORDER[a.bucket] - STATE_ORDER[b.bucket] || a.remainingMs - b.remainingMs);
+  // ?situacao= só muda a lista: é o destino dos cartões "Dentro do prazo", "Em risco" e "Violados" (mesma contagem).
   const listed =
     filters.janela === "1h"
       ? summary.dueNextHour
-      : filters.lista === "todos"
-        ? [...filtered].sort((a, b) => Number(b.active) - Number(a.active) || STATE_ORDER[a.bucket] - STATE_ORDER[b.bucket] || a.remainingMs - b.remainingMs)
-        : critical;
+      : filters.situacao
+        ? sortAll(filtered.filter((i) => inSlaSituation(i, filters.situacao)))
+        : filters.lista === "todos"
+          ? sortAll(filtered)
+          : critical;
 
   const target = (key: string) => kpiDocs.find((k) => k.key === key)?.target ?? null;
   // Metas de tempo médio vêm dos indicadores de Suporte: só valem quando a tela está filtrada em chamados.

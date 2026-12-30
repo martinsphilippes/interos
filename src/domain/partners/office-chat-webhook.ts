@@ -4,7 +4,7 @@
  * O que não é reconhecido não some: vira uma linha na conversa dizendo o que chegou. Nada aqui lança: aviso com
  * formato estranho devolve lista vazia. Conversa de grupo fica de fora.
  */
-import { digitsOnly } from "../phone";
+import { digitsOnly, isWhatsappUserId } from "../phone";
 import { clip } from "@/lib/text";
 import { phoneKey, type ChatBilling, type ChatMessageKind, type ChatMessageState, type ChatSide, type ContactRef } from "./office-chat";
 
@@ -241,8 +241,6 @@ function readStatuses(value: Obj, ctx: Ctx): ChatEvent[] {
 
 /** O responsável não quis trazer as conversas antigas. */
 const HISTORY_REFUSED = 2593109;
-/** Código da pessoa na Meta: "BR.13491208655302741918". */
-const USER_ID = /^[A-Z]{2}\.[A-Za-z0-9.]+$/;
 
 function readHistory(value: Obj, ctx: Ctx): ChatEvent[] {
   const blocks = list(value.history);
@@ -252,8 +250,7 @@ function readHistory(value: Obj, ctx: Ctx): ChatEvent[] {
     const threads = list(block.threads).flatMap((t) => {
       const id = str(t.id);
       const context = obj(t.context);
-      const userId = USER_ID.test(id) ? id : str(context.user_id);
-      const contact = contactOf(digitsOnly(str(context.wa_id)) || (USER_ID.test(id) ? "" : digitsOnly(id)), userId, []);
+      const contact = contactOf(digitsOnly(str(context.wa_id)) || digitsOnly(id), isWhatsappUserId(id) ? id : str(context.user_id), []);
       if (!contact) return [];
       const messages = list(t.messages).flatMap((m) => {
         const own = samePhone(digitsOnly(str(m.from)), ctx.own);

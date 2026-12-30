@@ -6,6 +6,7 @@ import "server-only";
  */
 import { create, nowIso } from "@/server/db";
 import { COLLECTIONS, type ChannelEvent } from "@/domain/types";
+import { isPhoneOrEmail } from "@/domain/channels";
 import { maskEmail, maskPhone } from "@/domain/phone";
 
 /** Quanto tempo os registros ficam guardados. */
@@ -13,16 +14,21 @@ export const CHANNEL_EVENT_RETENTION_DAYS = 30;
 
 export type ChannelEventInput = Omit<ChannelEvent, "id" | "organizationId" | "createdAt" | "updatedAt" | "occurredAt" | "contactMasked"> & {
   occurredAt?: string;
-  /** Telefone/e-mail em claro: é mascarado antes de gravar. */
+  /** Telefone, e-mail ou código em claro: é mascarado antes de gravar. */
   contact?: string;
 };
+
+function masked(channel: ChannelEvent["channel"], contact: string): string {
+  if (channel === "email") return maskEmail(contact);
+  return channel === "voz" || isPhoneOrEmail(channel, contact) ? maskPhone(contact) : `id •••${contact.slice(-4)}`;
+}
 
 export async function logChannelEvent(input: ChannelEventInput): Promise<void> {
   const { contact, ...rest } = input;
   try {
     await create<ChannelEvent>(COLLECTIONS.channelEvents, {
       ...rest,
-      contactMasked: contact ? (input.channel === "email" ? maskEmail(contact) : input.channel === "whatsapp" || input.channel === "voz" ? maskPhone(contact) : `id •••${contact.slice(-4)}`) : undefined,
+      contactMasked: contact ? masked(input.channel, contact) : undefined,
       occurredAt: input.occurredAt ?? nowIso(),
     });
   } catch (error) {

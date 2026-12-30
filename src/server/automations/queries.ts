@@ -48,6 +48,7 @@ async function allRules(): Promise<AutomationRuleRecord[]> {
 export interface AutomationsOverview {
   rules: RuleListItem[];
   sweeps: SweepStatusItem[];
+  /** `errors7d` = soma de `rules[].recentErrors` (só regras que ainda existem); `runs7d` conta todas as execuções. */
   stats: { active: number; total: number; runs7d: number; errors7d: number };
 }
 
@@ -85,7 +86,9 @@ export async function getAutomationsOverview(): Promise<AutomationsOverview> {
       active: rules.filter((r) => r.active).length,
       total: rules.length,
       runs7d: recent.filter((r) => r.status !== "ignorada").length,
-      errors7d: recent.filter((r) => r.status === "erro").length,
+      // Só os erros de regras que ainda existem (a soma da lista "com erro" que o cartão abre): execução de regra
+      // excluída não aparece em regra nenhuma da lista.
+      errors7d: items.reduce((sum, item) => sum + item.recentErrors, 0),
     },
   };
 }

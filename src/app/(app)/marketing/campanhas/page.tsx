@@ -4,12 +4,13 @@ import { CircleDollarSign, Flag, Target, UserPlus } from "lucide-react";
 import { canSeeHref, requireScreen } from "@/server/auth/session";
 import { MARKETING_SCREENS, marketingCapabilities, screenScope } from "@/server/marketing/access";
 import { getMarketingOptions, listCampaigns } from "@/server/marketing/queries";
-import { formatCurrency, formatNumber } from "@/lib/format";
+import { formatCurrency, formatNumber, formatPercent, plural } from "@/lib/format";
 import { PageContainer } from "@/components/layout/page-container";
 import { KpiStrip } from "@/components/ui/kpi-strip";
 import { PageHeader } from "@/components/ui/page-header";
 import { StatCard } from "@/components/ui/stat-card";
 import { CampaignsView, NewCampaignButton } from "@/components/marketing/campaigns-view";
+import { ACTIVE_CAMPAIGNS, leadsHref } from "@/components/marketing/marketing-model";
 import { MarketingAccessProvider } from "@/components/marketing/marketing-access";
 
 export const metadata: Metadata = { title: "Campanhas" };
@@ -31,10 +32,15 @@ export default async function CampanhasPage({ searchParams }: { searchParams: Se
   const canCreate = caps.campaigns.create;
   const canEdit = caps.campaigns.edit;
   const editing = !param ? null : param === "nova" ? (canCreate ? "nova" : null) : canEdit ? (campaigns.find((c) => c.id === param) ?? null) : null;
-  const leadsHref = "/marketing/leads?ordenar=data";
+  // O clique abre a lista exata: os leads das campanhas ativas (e os qualificados delas), de qualquer data.
+  const activeLeadsHref = leadsHref({ campaignId: ACTIVE_CAMPAIGNS, sort: "data" });
+  const activeQualifiedHref = leadsHref({ campaignId: ACTIVE_CAMPAIGNS, status: ["qualificado", "convertido"], sort: "data" });
+  const linkIf = (href: string) => (canSeeHref(user, href) ? href : undefined);
 
+  // Números das ativas desde o início de cada campanha (a vida toda dela, não um período).
   const active = campaigns.filter((c) => c.status === "ativa");
   const spent = active.reduce((s, c) => s + c.spent, 0);
+  const budget = active.reduce((s, c) => s + c.budget, 0);
   const leads = active.reduce((s, c) => s + c.leads, 0);
   const mqls = active.reduce((s, c) => s + c.mqls, 0);
 
@@ -54,10 +60,34 @@ export default async function CampanhasPage({ searchParams }: { searchParams: Se
           }
         />
         <KpiStrip columns={4}>
-          <StatCard label="Campanhas ativas" value={formatNumber(active.length)} icon={<Flag />} tone="info" hint={`${campaigns.length} no total`} compact />
-          <StatCard label="Gasto nas ativas" value={formatCurrency(spent)} icon={<CircleDollarSign />} tone="neutral" hint={`Orçamento: ${formatCurrency(active.reduce((s, c) => s + c.budget, 0))}`} compact />
-          <StatCard label="Leads das ativas" value={formatNumber(leads)} icon={<UserPlus />} tone="info" href={canSeeHref(user, leadsHref) ? leadsHref : undefined} hint={leads > 0 ? `CPL médio ${formatCurrency(spent / leads)}` : "Sem leads ainda"} compact />
-          <StatCard label="MQLs das ativas" value={formatNumber(mqls)} icon={<Target />} tone="success" hint={leads > 0 ? `${Math.round((mqls / leads) * 100)}% dos leads` : undefined} compact />
+          <StatCard label="Campanhas ativas" value={formatNumber(active.length)} icon={<Flag />} tone="info" hint={`De ${plural(campaigns.length, "campanha cadastrada", "campanhas cadastradas")}`} compact />
+          <StatCard
+            label="Investido nas ativas"
+            value={formatCurrency(spent)}
+            count={plural(active.length, "campanha", "campanhas")}
+            icon={<CircleDollarSign />}
+            tone="neutral"
+            hint={`Desde o início de cada uma · orçamento ${formatCurrency(budget)}`}
+            compact
+          />
+          <StatCard
+            label="Leads das ativas"
+            value={formatNumber(leads)}
+            icon={<UserPlus />}
+            tone="info"
+            href={linkIf(activeLeadsHref)}
+            hint={leads > 0 ? `Desde o início · custo por lead ${formatCurrency(spent / leads)}` : "Nenhum lead das campanhas ativas ainda"}
+            compact
+          />
+          <StatCard
+            label="Leads qualificados das ativas"
+            value={formatNumber(mqls)}
+            icon={<Target />}
+            tone="success"
+            href={linkIf(activeQualifiedHref)}
+            hint={leads > 0 ? `${formatPercent(mqls / leads)} dos leads delas, desde o início` : "Nenhum lead das campanhas ativas ainda"}
+            compact
+          />
         </KpiStrip>
         <Suspense fallback={null}>
           <CampaignsView campaigns={campaigns} editing={editing} users={options.users} canEdit={canEdit} canCreate={canCreate} />

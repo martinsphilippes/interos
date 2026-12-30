@@ -34,6 +34,7 @@ import { identityCandidates, type IdentityCandidate } from "./identity";
 import { loadConversationInScope } from "./queries";
 import { getHistoryForExport, historyConversationInScope } from "./history";
 import { formatDurationShort, toCsv } from "@/domain/conversation-history";
+import { matchesOption } from "@/lib/option-search";
 import { saveQueue, saveUserCentral } from "./queues";
 import { saveTemplate, syncTemplatesFromMeta } from "./templates";
 import { countQuickReplyUse, saveQuickReply } from "./quick-replies";
@@ -174,7 +175,7 @@ export async function linkConversationIdentityAction(input: unknown): Promise<Ac
     if (data.kind === "novo_lead") await requirePermission("marketing.leads.criar");
     const c = await assertConversationAccess(user, data.conversationId);
     if (data.kind === "lead") await assertLeadVisible(user, data.id);
-    const next = await linkConversationIdentity(c.id, { kind: data.kind, id: data.id, name: data.name, fixPhone: data.fixPhone }, actor(user));
+    const next = await linkConversationIdentity(c.id, { kind: data.kind, id: data.id, name: data.name, reach: data.reach, fixPhone: data.fixPhone }, actor(user));
     revalidateCentral(next.clientId);
     revalidatePath("/marketing/leads");
     return { ok: true, data: { id: c.id } };
@@ -304,13 +305,12 @@ export async function searchConversationTargetsAction(input: unknown): Promise<A
     const user = await requirePermission("comunicacao.central.ver");
     const { q } = searchTargetsSchema.parse(input);
     const seesLead = await leadVisibility(user);
-    const term = q.toLowerCase();
     const phone = phoneIdentity(q);
     const email = emailIdentity(q);
     const [contacts, clients, leads] = await Promise.all([list<Contact>(COLLECTIONS.contacts), list<Client>(COLLECTIONS.clients), list<Lead>(COLLECTIONS.leads)]);
     const clientById = new Map(clients.map((c) => [c.id, c]));
     const hit = (name: string | undefined, phones: (string | undefined)[], mail: string | undefined) =>
-      Boolean(name?.toLowerCase().includes(term)) || (phone.length >= 8 && phones.some((p) => phoneIdentity(p).endsWith(phone.slice(-8)))) || (Boolean(email) && emailIdentity(mail) === email);
+      Boolean(name && matchesOption(name, q)) || (phone.length >= 8 && phones.some((p) => phoneIdentity(p).endsWith(phone.slice(-8)))) || (Boolean(email) && emailIdentity(mail) === email);
     const out: ConversationTarget[] = [];
     for (const c of contacts) {
       const client = clientById.get(c.clientId);

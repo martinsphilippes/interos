@@ -13,7 +13,7 @@ import { computeSlaState } from "@/server/sla";
 import { COLLECTIONS, type CurrentUser, type Communication, type Conversation, type ConversationChannel, type ConversationCloseReason, type SupportTicket, type User } from "@/domain/types";
 import { CLOSE_REASON_LABELS, isOpenConversation } from "@/domain/conversations";
 import { firstResponseMs, snippetAround, textMatches } from "@/domain/conversation-history";
-import { displayPhone } from "@/domain/phone";
+import { addressLabel } from "@/domain/channels";
 import { listQueues } from "./queues";
 import { accessContext, buildThread, conversationInScope, loadNames, nameOf, type ThreadEntry } from "./queries";
 import { findOpenConversation } from "./service";
@@ -103,7 +103,7 @@ async function load(user: CurrentUser, f: HistoryFilters, limit: number): Promis
       items
         .filter((c) => {
           const { name, subtitle } = nameOf(c, names);
-          return textMatches(q, [name, subtitle, c.address, c.displayName, c.number, c.closeSummary, c.subject]);
+          return textMatches(q, [name, subtitle, addressLabel(c), c.address, c.displayName, c.number, c.closeSummary, c.subject]);
         })
         .map((c) => c.id),
     );
@@ -135,7 +135,7 @@ async function load(user: CurrentUser, f: HistoryFilters, limit: number): Promis
       channel: c.channel,
       name,
       subtitle,
-      address: c.channel === "whatsapp" ? displayPhone(c.address) : c.address,
+      address: addressLabel(c),
       clientId: c.clientId,
       queueName: c.queueId ? names.queues.get(c.queueId)?.name : undefined,
       assigneeName: c.assigneeId ? (names.users.get(c.assigneeId)?.name ?? operators.get(c.assigneeId)?.name) : undefined,
@@ -185,7 +185,7 @@ export async function getHistoryPreview(user: CurrentUser, id: string, row: Hist
   const messages = await list<Communication>(COLLECTIONS.communications, { where: [["conversationId", "==", c.id]] });
   const authorIds = messages.map((m) => m.userId ?? m.createdBy).filter((x): x is string => Boolean(x));
   const authors = await getManyByIds<User>(COLLECTIONS.users, [...authorIds, c.closedById ?? ""]);
-  const thread = buildThread(c, messages, authors, { viewerId: user.id, customerName: row.name, customerRole: row.subtitle });
+  const thread = buildThread(c, messages, authors, { viewerId: user.id, customerName: row.name, customerRole: row.subtitle, showLinks: can(user, "comunicacao.central.link-cliente.ver") });
   const other = await findOpenConversation(c.channel, c.contactKey);
   return {
     row,

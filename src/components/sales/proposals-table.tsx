@@ -18,6 +18,12 @@ import { useSalesAccess } from "./sales-access";
 import { useSalesUrl } from "./use-sales-url";
 
 const STATUSES: Proposal["status"][] = ["rascunho", "enviada", "visualizada", "negociacao", "aceita", "recusada", "vencida"];
+/**
+ * Filtro "Aguardando o cliente" (?status=aguardando): enviadas, visualizadas ou em negociação e ainda na validade. É a
+ * lista que soma o card "Propostas enviadas" da Central de Vendas.
+ */
+const AWAITING = "aguardando";
+const AWAITING_STATUSES = new Set<Proposal["status"]>(["enviada", "visualizada", "negociacao"]);
 
 function normalize(text: string): string {
   return text
@@ -60,7 +66,7 @@ export function ProposalsTable({ rows }: { rows: ProposalRow[] }) {
   const filtered = rows.filter(
     (r) =>
       (allVersions || r.isLatest) &&
-      (!status || r.effectiveStatus === status) &&
+      (!status || (status === AWAITING ? AWAITING_STATUSES.has(r.effectiveStatus) : r.effectiveStatus === status)) &&
       (!term || normalize(`${r.number} ${r.clientName} ${r.opportunityTitle} ${r.ownerName}`).includes(term)),
   );
   const open = (id: string) => navigate({ proposta: id });
@@ -72,6 +78,7 @@ export function ProposalsTable({ rows }: { rows: ProposalRow[] }) {
         <SearchInput value={q} onChange={(v) => setLocal({ q: v })} debounceMs={200} placeholder="Buscar número, cliente ou vendedor…" size="sm" className="md:w-80 md:shrink-0" />
         <Select size="sm" aria-label="Status" value={status} onChange={(e) => setLocal({ status: e.target.value })} className="md:w-48 md:shrink-0">
           <option value="">Todos os status</option>
+          <option value={AWAITING}>Aguardando o cliente</option>
           {STATUSES.map((s) => (
             <option key={s} value={s}>
               {PROPOSAL_STATUS_LABELS[s]}

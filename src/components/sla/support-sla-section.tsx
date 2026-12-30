@@ -1,9 +1,10 @@
 import Link from "next/link";
-import { CheckCircle2, Clock, MessageSquareReply, Settings, Smile, ThumbsDown, ThumbsUp, Timer } from "lucide-react";
+import { AlarmClock, CheckCircle2, Clock, Meh, MessageSquareReply, Settings, ShieldAlert, Smile, ThumbsDown, ThumbsUp, Timer } from "lucide-react";
 import type { CurrentUser } from "@/domain/types";
+import { canSeeHref } from "@/server/auth/session";
 import { getCsatReport, getSlaReport, type CsatBucket, type SlaCompliance } from "@/server/support/queries";
 import { TICKET_PRIORITY_DEFINITIONS, TICKET_PRIORITY_LABELS, type TicketPriority } from "@/server/support/schemas";
-import { formatCompetence, formatDateTime, formatNumber, formatPercent } from "@/lib/format";
+import { dateKey, formatCompetence, formatDateTime, formatNumber, formatPercent, plural } from "@/lib/format";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -27,7 +28,7 @@ const TONE_TEXT = {
 function Pct({ value, total, target }: { value?: number; total: number; target: number }) {
   if (value === undefined) return <span className="text-muted-light">—</span>;
   return (
-    <span className={cn("font-medium tabular-nums", TONE_TEXT[complianceTone(value, target)])} title={`${total} chamado(s) avaliado(s)`}>
+    <span className={cn("font-medium tabular-nums", TONE_TEXT[complianceTone(value, target)])} title={plural(total, "chamado avaliado", "chamados avaliados")}>
       {formatPercent(value)}
       <span className="ml-1 text-xs font-normal text-muted">({total})</span>
     </span>
@@ -41,20 +42,36 @@ function Csat({ bucket, target }: { bucket: CsatBucket; target: number }) {
 
 function statusLabel(c: SlaCompliance, target: number): { label: string; variant: "success" | "warning" | "danger" | "muted" } {
   const tone = complianceTone(c.resolutionPct, target);
-  if (tone === "neutral") return { label: "Sem base", variant: "muted" };
-  return tone === "success" ? { label: "Atingida", variant: "success" } : tone === "warning" ? { label: "Atenção", variant: "warning" } : { label: "Crítico", variant: "danger" };
+  if (tone === "neutral") return { label: "Nenhum chamado avaliado", variant: "muted" };
+  return tone === "success"
+    ? { label: "Meta de solução atingida", variant: "success" }
+    : tone === "warning"
+      ? { label: "Solução perto da meta", variant: "warning" }
+      : { label: "Solução abaixo da meta", variant: "danger" };
 }
 
 /**
  * Qualidade do suporte na tela /sla?tipo=chamado (antes em /suporte/sla): cumprimento de 1ª resposta e de
  * solução do mês, matriz de SLA por criticidade, por atendente, histórico de 6 meses, chamados em risco e CSAT.
- * `month` = competência AAAA-MM (as últimas 6; fora disso, o mês atual).
+ * `month` = competência AAAA-MM (as últimas 6; fora disso, o mês atual). Cartões no padrão dos painéis: o mês escrito
+ * no rótulo (ou "agora"), a quantidade que forma cada número e o clique só para a lista de Chamados que soma o mesmo
+ * número (só para quem abre a tela; "resolvidos" só no mês corrente, o recorte que a lista tem).
  */
 export async function SupportSlaSection({ month, canEditRules, viewer }: { month?: string; canEditRules: boolean; viewer?: CurrentUser }) {
   // Com o usuário, SLA só dos chamados no escopo de Chamados e CSAT só de atendentes no escopo (padrão "empresa").
   const [report, csat] = await Promise.all([getSlaReport(month, viewer), getCsatReport(month, viewer)]);
   const { overall, targets } = report;
   const overallStatus = statusLabel(overall, targets.slaResolution);
+  const when = `em ${formatCompetence(report.month)}`;
+  const tickets = (query: string) => (!viewer || canSeeHref(viewer, "/suporte/chamados") ? `/suporte/chamados?${query}` : undefined);
+  const currentMonth = report.month === dateKey(new Date()).slice(0, 7);
+  // A lista de chamados filtra uma situação de SLA por vez: um cartão para cada.
+  const atRisk = report.critical.filter((r) => r.sla?.view.state === "em_risco").length;
+  const violated = report.critical.filter((r) => r.sla?.view.state === "violado").length;
+  const csatTarget = csat.target.toFixed(1).replace(".", ",");
+  // Notas 7 e 8: o que sobra das avaliações fora das duas pontas (as três faixas somam o total).
+  const middle = csat.team.count - csat.team.promoters - csat.team.detractors;
+  const share = (n: number) => `${formatPercent(n / csat.team.count)} das avaliações do mês`;
 
   return (
     <section aria-label="Qualidade do suporte" className="flex flex-col">
@@ -66,30 +83,59 @@ export async function SupportSlaSection({ month, canEditRules, viewer }: { month
       <KpiStrip columns={6} className="mb-6 xl:grid-cols-6">
         <StatCard
           compact
-          label="SLA 1ª resposta"
+          label={`1ª resposta no prazo ${when}`}
           value={overall.responsePct !== undefined ? formatPercent(overall.responsePct) : "—"}
+          count={overall.responseTotal > 0 ? `${formatNumber(overall.responseMet)} de ${plural(overall.responseTotal, "chamado")}` : undefined}
           icon={<MessageSquareReply />}
           tone={complianceTone(overall.responsePct, targets.slaResponse)}
-          hint={`${overall.responseMet}/${overall.responseTotal} · meta ${formatPercent(targets.slaResponse)}`}
+          hint={overall.responseTotal > 0 ? `Respondidos até o prazo · meta ${formatPercent(targets.slaResponse)}` : `Nenhum prazo de resposta no mês · meta ${formatPercent(targets.slaResponse)}`}
         />
         <StatCard
           compact
-          label="SLA de solução"
+          label={`Solução no prazo ${when}`}
           value={overall.resolutionPct !== undefined ? formatPercent(overall.resolutionPct) : "—"}
+          count={overall.resolutionTotal > 0 ? `${formatNumber(overall.resolutionMet)} de ${plural(overall.resolutionTotal, "chamado")}` : undefined}
           icon={<CheckCircle2 />}
           tone={complianceTone(overall.resolutionPct, targets.slaResolution)}
-          hint={`${overall.resolutionMet}/${overall.resolutionTotal} · meta ${formatPercent(targets.slaResolution)}`}
+          hint={overall.resolutionTotal > 0 ? `Vencidos em aberto contam como fora do prazo · meta ${formatPercent(targets.slaResolution)}` : `Nenhum prazo de solução no mês · meta ${formatPercent(targets.slaResolution)}`}
         />
-        <StatCard compact label="Resposta média" value={formatMinutes(overall.avgResponseMinutes)} icon={<Clock />} tone="neutral" hint="da abertura à 1ª resposta" />
-        <StatCard compact label="Solução média" value={formatHoursShort(overall.avgResolutionHours)} icon={<Timer />} tone="neutral" hint="da abertura à solução (corrido)" />
-        <StatCard compact label="Resolvidos no mês" value={formatNumber(overall.resolved)} icon={<CheckCircle2 />} tone="success" href={`/suporte/chamados?status=resolvido,fechado&periodo=mes`} />
         <StatCard
           compact
-          label="Em risco / violados agora"
-          value={formatNumber(report.critical.length)}
+          label={`Tempo de 1ª resposta ${when}`}
+          value={formatMinutes(overall.avgResponseMinutes)}
+          count={overall.responded > 0 ? plural(overall.responded, "resposta") : undefined}
+          icon={<Clock />}
+          tone="neutral"
+          hint={overall.responded > 0 ? "Média, da abertura à 1ª resposta (tempo corrido)" : "Nenhuma 1ª resposta no mês"}
+        />
+        {/* Os resolvidos são a base da média: a quantidade fica neste cartão (antes "Resolvidos no mês" à parte). */}
+        <StatCard
+          compact
+          label={`Tempo de solução ${when}`}
+          value={formatHoursShort(overall.avgResolutionHours)}
+          count={overall.resolved > 0 ? plural(overall.resolved, "resolvido") : undefined}
           icon={<Timer />}
-          tone={report.critical.length > 0 ? "danger" : "success"}
-          href="/suporte/chamados?sla=violado"
+          tone="neutral"
+          hint={overall.resolved > 0 ? "Média, da abertura à solução (tempo corrido)" : "Nenhum chamado resolvido no mês"}
+          href={currentMonth ? tickets("status=resolvido,fechado&periodo=mes") : undefined}
+        />
+        <StatCard
+          compact
+          label="SLA em risco agora"
+          value={formatNumber(atRisk)}
+          icon={<AlarmClock />}
+          tone={atRisk > 0 ? "warning" : "success"}
+          hint={atRisk > 0 ? "Em aberto, com o prazo de solução perto de vencer" : "Nenhum chamado perto de vencer o prazo"}
+          href={tickets("sla=em_risco")}
+        />
+        <StatCard
+          compact
+          label="SLA violado agora"
+          value={formatNumber(violated)}
+          icon={<ShieldAlert />}
+          tone={violated > 0 ? "danger" : "success"}
+          hint={violated > 0 ? "Em aberto, com o prazo de solução vencido" : "Nenhum chamado com o prazo vencido"}
+          href={tickets("sla=violado")}
         />
       </KpiStrip>
 
@@ -246,31 +292,33 @@ export async function SupportSlaSection({ month, canEditRules, viewer }: { month
         <h2 className="mb-3 flex items-center gap-2 text-lg font-semibold">
           <Smile className="size-5 text-muted" /> Satisfação (CSAT) · {formatCompetence(csat.month)}
         </h2>
+        {/* As três faixas de nota somam as avaliações do primeiro cartão (antes "Avaliações" repetia a quantidade). */}
         <KpiStrip columns={4} className="mb-4">
           <StatCard
             compact
-            label="CSAT da equipe"
+            label={`Satisfação em ${formatCompetence(csat.month)}`}
             value={csat.team.average !== undefined ? csat.team.average.toFixed(1).replace(".", ",") : "—"}
+            count={csat.team.count > 0 ? plural(csat.team.count, "avaliação", "avaliações") : undefined}
             icon={<Smile />}
             tone={csatTone(csat.team.average, csat.target)}
-            hint={`meta ${csat.target.toFixed(1).replace(".", ",")} (escala 0–10)`}
+            hint={csat.team.count > 0 ? `Nota média (CSAT), de 0 a 10 · meta ${csatTarget}` : `Nenhuma avaliação no mês · meta ${csatTarget}`}
           />
-          <StatCard compact label="Avaliações" value={formatNumber(csat.team.count)} icon={<MessageSquareReply />} tone="neutral" />
           <StatCard
             compact
-            label="Notas 9–10"
+            label="Notas 9 e 10"
             value={formatNumber(csat.team.promoters)}
             icon={<ThumbsUp />}
-            tone="success"
-            hint={csat.team.count ? formatPercent(csat.team.promoters / csat.team.count) : undefined}
+            tone={csat.team.promoters > 0 ? "success" : "neutral"}
+            hint={csat.team.count > 0 ? share(csat.team.promoters) : "Nenhuma avaliação no mês"}
           />
+          <StatCard compact label="Notas 7 e 8" value={formatNumber(middle)} icon={<Meh />} tone="neutral" hint={csat.team.count > 0 ? share(middle) : "Nenhuma avaliação no mês"} />
           <StatCard
             compact
-            label="Notas 0–6"
+            label="Notas de 0 a 6"
             value={formatNumber(csat.team.detractors)}
             icon={<ThumbsDown />}
             tone={csat.team.detractors > 0 ? "danger" : "success"}
-            hint="geram tarefa de investigação"
+            hint={csat.team.detractors > 0 ? `${formatPercent(csat.team.detractors / csat.team.count)} das avaliações · cada uma gera investigação` : "Nenhuma nota baixa no mês"}
           />
         </KpiStrip>
         <div className="grid grid-cols-1 gap-4 xl:grid-cols-3">

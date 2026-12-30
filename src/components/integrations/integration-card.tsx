@@ -65,7 +65,7 @@ export function IntegrationCard({ integration: i, children }: { integration: Int
         ) : null}
 
         <div className={cn("rounded-lg border px-3 py-2", i.state === "conectado" ? "border-border bg-surface-muted" : "border-warning/30 bg-warning-soft/40")}>
-          <p className="text-xs font-medium text-foreground">{i.state === "conectado" ? "Fallback (se o provedor falhar)" : "Fallback em uso"}</p>
+          <p className="text-xs font-medium text-foreground">{i.state === "conectado" ? "Alternativa (se o provedor falhar)" : "Alternativa em uso"}</p>
           <p className="text-xs text-muted">{i.fallback}</p>
         </div>
 

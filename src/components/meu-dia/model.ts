@@ -81,12 +81,16 @@ export interface PriorityItem {
 }
 
 export interface MeuDiaStats {
-  /** Tarefas abertas ou em andamento (card "Tarefas"). */
+  /** Tarefas abertas ou em andamento, todas (card "Tarefas abertas"; inclui as atrasadas). */
   tasksInProgress: number;
   /** Itens aguardando o usuário: etapas atribuídas, clientes aguardando retorno, contratos pendentes e pendências financeiras do perfil. */
   pendingOnYou: number;
   /** Atingimento médio das metas do mês (fração), null sem metas. */
   goalAttainment: number | null;
+  /** Quantas metas entraram na média do atingimento. */
+  goalCount: number;
+  /** Sem metas suas nem do seu departamento, a média usou as metas visíveis (as da empresa). */
+  goalFallback: boolean;
   tasksToday: number;
   overdueTasks: number;
   followupsOverdue: number;
