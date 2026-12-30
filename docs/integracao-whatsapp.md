@@ -176,6 +176,10 @@ não pode ser o mesmo.
 3. Envie para os 10 primeiros e confira em «Enviados». Depois mande o resto: o que passar do limite do dia sai nos dias
    seguintes, sozinho.
 
+**Ver o que o cliente recebe.** Em cada linha da lista, «Ver boleto» abre o PDF e «Ver portal» gera um link para a mesma
+página que vai na mensagem: abra para conferir ou copie para mandar à mão. O link que já foi não fica guardado; este é outro
+e vale 30 dias.
+
 **Mudar o texto.** «Editar a mensagem» mostra ao lado como o cliente recebe e, ao salvar, manda o texto para a Meta. Se ela
 não aceitar na hora, nada muda. Até a aprovação, nada sai pela Meta e a fila espera: o que foi aprovado com outro texto não é
 enviado. «Voltar ao texto aprovado» desfaz sem nova análise. Regras da Meta que a tela confere antes: até 1.024 letras com os
