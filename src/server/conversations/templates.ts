@@ -7,6 +7,7 @@ import "server-only";
  * que é dele: qual variável preenche cada {{n}} e onde o modelo pode ser usado. Sem a conta configurada
  * (WABA ID), dá para cadastrar como rascunho — nada é enviado como se estivesse aprovado.
  */
+import { FieldValue } from "@/server/docdb";
 import { createIfAbsent, getById, list, nowIso, update } from "@/server/db";
 import { BusinessError } from "@/server/auth/error-classes";
 import { createWhatsappTemplate, listWhatsappTemplates, type MetaTemplate } from "@/server/integrations/whatsapp-cloud";
@@ -62,6 +63,10 @@ function fromMeta(m: MetaTemplate): { body: string; footer?: string; header?: st
   return { body, footer, header, buttons: buttons?.length ? buttons : undefined };
 }
 
+const NOT_IN_ACCOUNT = "Não está na conta do WhatsApp configurada";
+/** Modelo criado há menos que isso pode ainda não aparecer na lista da Meta. */
+const NEW_TEMPLATE_GRACE_MS = 10 * 60_000;
+
 export interface SyncResult {
   ok: boolean;
   error?: string;
@@ -73,8 +78,10 @@ export interface SyncResult {
 /**
  * Lê os modelos da Meta e atualiza a coleção (texto, situação, motivo de rejeição, qualidade). Mantém a ligação das
  * variáveis e o contexto definidos no INTEROS. Modelos de autenticação ficam de fora (não servem para atendimento).
+ * O que não está mais na conta (apagado na Meta, ou o WABA ID mudou) fica desativado: a Meta recusaria o envio (132001).
+ * `accountChanged`: o WABA ID acabou de mudar, e nem o modelo recém-criado vale (ele ficou na conta anterior).
  */
-export async function syncTemplatesFromMeta(): Promise<SyncResult> {
+export async function syncTemplatesFromMeta({ accountChanged = false }: { accountChanged?: boolean } = {}): Promise<SyncResult> {
   const r = await listWhatsappTemplates();
   if (!r.ok) return { ok: false, error: r.error, created: 0, updated: 0, total: 0 };
   const existing = new Map((await listTemplates()).map((t) => [t.id, t]));
@@ -99,12 +106,22 @@ export async function syncTemplatesFromMeta(): Promise<SyncResult> {
     };
     const current = existing.get(id);
     if (current) {
-      await update<MessageTemplate>(COLLECTIONS.messageTemplates, id, data);
+      await update<MessageTemplate>(COLLECTIONS.messageTemplates, id, { ...data, rejectedReason: data.rejectedReason ?? (FieldValue.delete() as unknown as undefined) });
       updated += 1;
     } else {
       const n = placeholderCount(body);
       await createIfAbsent<MessageTemplate>(COLLECTIONS.messageTemplates, id, { ...data, name: m.name, language: m.language, variables: Array.from({ length: n }, () => ""), context: "conversa" });
       created += 1;
+    }
+  }
+  if (r.complete) {
+    const inAccount = new Set(r.templates.map((m) => templateId(m.name, m.language)));
+    const recent = new Date(Date.now() - NEW_TEMPLATE_GRACE_MS).toISOString();
+    for (const t of existing.values()) {
+      if (inAccount.has(templateId(t.name, t.language)) || t.status === "rascunho" || t.status === "desativado") continue;
+      if (!accountChanged && t.createdAt > recent) continue;
+      await update<MessageTemplate>(COLLECTIONS.messageTemplates, t.id, { status: "desativado", rejectedReason: NOT_IN_ACCOUNT, syncedAt });
+      updated += 1;
     }
   }
   return { ok: true, created, updated, total: r.templates.length };

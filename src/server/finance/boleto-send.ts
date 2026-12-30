@@ -929,7 +929,8 @@ export async function checkBoletoTemplates(): Promise<BoletoReview & { ready: bo
 function templateState(templates: MessageTemplate[]): MetaSendStatus["template"] {
   const ready = sendableBoletoTemplate(templates);
   if (ready) return { state: "aprovada", kind: ready.kind, name: ready.template.name };
-  const latest = Object.values(latestBoletoTemplates(templates));
+  // Desativado não foi recusado: saiu da conta (ou a conta mudou), e é só criar de novo.
+  const latest = Object.values(latestBoletoTemplates(templates)).filter((t) => t.status !== "desativado");
   if (latest.length === 0) return { state: "falta" };
   if (latest.some((t) => t.status === "em_analise" || t.status === "rascunho")) return { state: "em_analise" };
   const paused = latest.find((t) => t.status === "pausado");

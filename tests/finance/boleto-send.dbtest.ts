@@ -12,7 +12,7 @@
  */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Billing, BillingBoletoSend, Client, Communication, Contact, Contract, CurrentUser, DomainEvent, MessageTemplate, Notification, PortalLink, Settings } from "@/domain/types";
-import type { OutboundWhatsappTemplate } from "@/server/integrations/whatsapp-cloud";
+import type { MetaTemplate, OutboundWhatsappTemplate } from "@/server/integrations/whatsapp-cloud";
 import type { ProviderResult } from "@/server/integrations/providers";
 import { pixCrc16 } from "@/domain/bradesco-cobranca";
 import { bradescoBoleto } from "../integrations/boleto-fixture";
@@ -21,6 +21,7 @@ const meta = vi.hoisted(() => ({
   send: vi.fn<(to: string, template: OutboundWhatsappTemplate) => Promise<ProviderResult>>(),
   limit: vi.fn<() => Promise<{ ok: true; tier: string } | { ok: false; error: string }>>(),
   sample: vi.fn(async () => ({ ok: true as const, handle: "4::x" })),
+  list: vi.fn<() => Promise<{ ok: true; templates: MetaTemplate[]; complete: boolean }>>(),
   create: vi.fn(async (input: { name: string; examples?: string[] }) => ({ ok: true as const, id: `meta_${input.name}`, status: "PENDING" })),
 }));
 /** Conta do contrato de cobrança: os boletos dos testes saem dela. */
@@ -31,6 +32,7 @@ vi.mock("@/server/integrations/whatsapp-cloud", async (importOriginal) => ({
   whatsappMessagingLimit: meta.limit,
   uploadTemplateSample: meta.sample,
   createWhatsappTemplate: meta.create,
+  listWhatsappTemplates: meta.list,
 }));
 vi.mock("@/server/finance/boleto-pdf", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/server/finance/boleto-pdf")>()),
@@ -653,6 +655,33 @@ describe("fora do lote, modelos e tela", () => {
     await sql()`delete from interos.message_templates where data->>'metaId' = 'meta_boleto_pdf_botao_v2'`;
     await sql()`update interos.message_templates set data = data || ${sql().json({ body: BOLETO_TEMPLATE_BODY })} where id = ${`${RUN}_botao`}`;
     meta.create.mockClear();
+  });
+
+  it("outra conta do WhatsApp: o modelo que não está nela deixa de valer, e a mensagem pode ser criada de novo", async () => {
+    const all = async () => sql()<{ id: string; data: MessageTemplate }[]>`select id, data from interos.message_templates`;
+    const before = await all();
+    // O relógio dos testes já andou: os modelos voltam a ser recém-criados.
+    await sql()`update interos.message_templates set data = data || ${sql().json({ createdAt: new Date().toISOString() })}`;
+    const status = async (kind: string) => (await getById<MessageTemplate>(COLLECTIONS.messageTemplates, `${RUN}_${kind}`))?.status;
+    const { syncTemplatesFromMeta } = await import("@/server/conversations/templates");
+    // Leitura pela metade não prova que sumiu; e o recém-criado pode ainda não aparecer na lista.
+    meta.list.mockResolvedValueOnce({ ok: true, templates: [], complete: false });
+    await syncTemplatesFromMeta({ accountChanged: true });
+    meta.list.mockResolvedValueOnce({ ok: true, templates: [], complete: true });
+    await syncTemplatesFromMeta();
+    expect(await status("botao")).toBe("aprovado");
+    // Trocou o WABA ID: nem o recém-criado vale.
+    meta.list.mockResolvedValueOnce({ ok: true, templates: [], complete: true });
+    await syncTemplatesFromMeta({ accountChanged: true });
+    expect([await status("botao"), await status("codigo")]).toEqual(["desativado", "desativado"]);
+    expect((await metaSendStatus()).template).toEqual({ state: "falta" });
+    meta.create.mockClear();
+    expect(await createBoletoTemplates({ id: ANA.id, name: ANA.name })).toEqual({ created: 2, errors: [] });
+    expect((await metaSendStatus()).template.state).toBe("em_analise");
+    await sql()`delete from interos.message_templates where data->>'metaId' like 'meta_boleto_pdf_%'`;
+    for (const t of before) await sql()`update interos.message_templates set data = ${sql().json(t.data as never)} where id = ${t.id}`;
+    meta.create.mockClear();
+    meta.sample.mockClear();
   });
 
   it("modelos: cria só o que falta; recusado volta em versão nova", async () => {
