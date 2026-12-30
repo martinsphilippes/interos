@@ -13,7 +13,7 @@ vi.mock("next/cache", () => ({ revalidatePath: () => undefined }));
 import { NextRequest } from "next/server";
 import { closeDocdb, docdb } from "@/server/docdb";
 import { create, getById, list, nowIso, update } from "@/server/db";
-import { COLLECTIONS, type ChannelEvent, type ChatVisitor, type Client, type Communication, type Contact, type Conversation, type CurrentUser, type Lead, type MessageTemplate, type User } from "@/domain/types";
+import { COLLECTIONS, type ChannelEvent, type ChatVisitor, type Client, type Communication, type Contact, type Conversation, type CurrentUser, type Lead, type MessageTemplate, type TimelineEvent, type User } from "@/domain/types";
 import { whatsappStopText } from "@/domain/whatsapp-health";
 import { POST } from "@/app/api/webhooks/whatsapp/route";
 import { inboundCommunicationId, receiveInboundMessage } from "@/server/conversations/inbound";
@@ -347,6 +347,19 @@ describe("resposta", () => {
     const closed = await status();
     expect(closed).toMatchObject({ whatsappWindow: "fechada", whatsappUnreachable: expect.stringContaining("modelo aprovado") });
     await expect(replyToTicket(ticket.id, "whatsapp", "bom dia", OP)).rejects.toThrow(closed.whatsappUnreachable);
+  });
+
+  it("cliente sem telefone nem e-mail no cadastro: o chamado registra, e nunca diz que enviou", async () => {
+    const { clientId, contactId } = await clientWith();
+    const ticket = await createTicketFromConversation({ clientId, contactId, channel: "whatsapp", subject: `Chamado ${RUN}`, description: "teste" }, OP);
+    const [contact, client] = await Promise.all([getById<Contact>(COLLECTIONS.contacts, contactId), getById<Client>(COLLECTIONS.clients, clientId)]);
+    expect(await getTicketChannelStatus({ ticket, contact, client })).toMatchObject({ whatsapp: true, hasPhone: false, hasEmail: false });
+    const calls = sent.length;
+    expect(await replyToTicket(ticket.id, "whatsapp", "bom dia", OP)).toMatchObject({ manual: true, interaction: { manual: true } });
+    expect(await replyToTicket(ticket.id, "portal", "bom dia", OP)).toMatchObject({ manual: false });
+    expect(sent).toHaveLength(calls);
+    const titles = (await list<TimelineEvent>(COLLECTIONS.timelineEvents, { where: [["clientId", "==", clientId]] })).map((e) => e.title).filter((t) => t.startsWith("WhatsApp"));
+    expect(titles).toEqual([expect.stringContaining("registrado manualmente")]);
   });
 
   it("a Meta parou de enviar: a conversa e o chamado dizem o motivo, e nada fica registrado como enviado", async () => {

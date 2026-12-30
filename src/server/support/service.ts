@@ -485,13 +485,17 @@ export interface TicketChannelStatus extends SupportChannelStatus {
   whatsappUnreachable?: string;
   /** Por que o WhatsApp ligado parou de enviar. */
   whatsappStop?: string;
+  /** Há para onde mandar. Sem telefone (ou e-mail) no cadastro, a resposta fica só registrada no chamado. */
+  hasPhone: boolean;
+  hasEmail: boolean;
 }
 
 /** Canais da caixa de resposta: o que está conectado e, no WhatsApp, o que `replyToTicket` vai fazer com o que for escrito. */
 export async function getTicketChannelStatus({ ticket, contact, client }: { ticket: Pick<SupportTicket, "id">; contact: Contact | null; client: Client | null }): Promise<TicketChannelStatus> {
   const [channels, whatsapp, open] = await Promise.all([getSupportChannelStatus(), getWhatsappSending(), openWhatsappOf(ticket.id)]);
-  const status = { ...channels, whatsapp: whatsapp.connected, whatsappStop: whatsapp.stop };
-  const contactKey = contactKeyOf("whatsapp", whatsappRecipient(open, contact, client) ?? "");
+  const to = whatsappRecipient(open, contact, client);
+  const status = { ...channels, whatsapp: whatsapp.connected, whatsappStop: whatsapp.stop, hasPhone: Boolean(to), hasEmail: Boolean(contact?.email ?? client?.email) };
+  const contactKey = contactKeyOf("whatsapp", to ?? "");
   if (!contactKey) return status;
   const { findOpenConversation } = await import("@/server/conversations/service");
   const used = open.find((c) => c.contactKey === contactKey) ?? (await findOpenConversation("whatsapp", contactKey));
@@ -540,7 +544,8 @@ export async function replyToTicket(ticketId: string, channel: ReplyChannel, bod
     return { interaction, manual: manualReply, to };
   }
 
-  const manual = !connected;
+  // Portal: a resposta aparece no chamado. Nos outros não há telefone nem e-mail no cadastro, e nada sai, mesmo conectado.
+  const manual = channel !== "portal";
   const interaction = await addInteraction(ticket, { kind: CHANNEL_KIND[channel], body, authorId: actor.id, channel, manual });
   let communicationId: string | undefined;
   if (connected && channel !== "portal") {

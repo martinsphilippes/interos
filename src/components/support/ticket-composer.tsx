@@ -30,6 +30,9 @@ export interface ChannelStatus {
   whatsappUnreachable?: string;
   /** Por que o WhatsApp ligado parou de enviar. */
   whatsappStop?: string;
+  /** Há telefone e e-mail para onde mandar (ausente = não se sabe). */
+  hasPhone?: boolean;
+  hasEmail?: boolean;
 }
 
 type ComposerChannel = ReplyChannel | "ligacao";
@@ -138,14 +141,16 @@ export function TicketComposer({
   const connected = channel === "portal" || (channel === "ligacao" ? channels.voip : channel === "whatsapp" ? channels.whatsapp : channels.email);
   const unreachable = channel === "whatsapp" ? channels.whatsappUnreachable : undefined;
   const stop = channel === "whatsapp" ? channels.whatsappStop : undefined;
-  // Sem o canal, ou fora das 24 h do WhatsApp, o texto não sai daqui para o cliente: fica registrado.
+  // Sem o canal, sem telefone ou e-mail no cadastro, ou fora das 24 h do WhatsApp, o texto não sai daqui: fica registrado.
+  const noAddress = (channel === "whatsapp" && channels.hasPhone === false) || (channel === "email" && channels.hasEmail === false);
   const windowClosed = channel === "whatsapp" && connected && channels.whatsappWindow === "fechada";
-  const recordOnly = !unreachable && (channel === "ligacao" || !connected || windowClosed);
+  const recordOnly = !unreachable && (channel === "ligacao" || !connected || windowClosed || noAddress);
   const canSend = text.trim().length > 0 && (internal || (!unreachable && (channel !== "ligacao" || Number(minutes) >= 1)));
 
   /** O que acontece com o que for escrito (linha abaixo da caixa). */
   const describeSend = () => {
     if (unreachable) return unreachable;
+    if (noAddress) return `Sem ${channel === "whatsapp" ? "telefone" : "e-mail"} no cadastro: a resposta fica só registrada no chamado.`;
     if (stop) return `${stop} A resposta fica registrada e você envia pelo aparelho.`;
     if (channel === "portal") return "Resposta publicada no chamado (portal).";
     if (windowClosed) return "Sem mensagem do cliente nas últimas 24 h: registro manual (você envia pelo aparelho).";
@@ -307,7 +312,7 @@ export function TicketComposer({
         </div>
         {!internal ? (
           <p className={cn("flex items-center gap-1.5 px-1 text-[11px] leading-4 text-muted", hideWhenCompact)}>
-            <StatusDot tone={stop ? "warning" : connected && !windowClosed ? "success" : "muted"} size="sm" />
+            <StatusDot tone={stop ? "warning" : connected && !windowClosed && !noAddress ? "success" : "muted"} size="sm" />
             {describeSend()}
             {!ticket.firstResponseAt ? <span className="font-medium text-warning-fg"> · primeira resposta (conta para o SLA)</span> : null}
           </p>
