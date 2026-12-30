@@ -48,4 +48,10 @@ describe("shortPeriodLabel", () => {
     expect(shortPeriodLabel(periodFromKey("2026-11-01_2026-11-15")!)).toBe("1 a 15/nov");
     expect(shortPeriodLabel(periodFromKey("2026-11-20_2026-12-19")!)).toBe("20/11 a 19/12");
   });
+
+  it("põe o ano quando não é óbvio: anos diferentes ou trechos longos", () => {
+    expect(shortPeriodLabel(periodFromKey("2025-12-15_2026-01-10")!)).toBe("15/12/2025 a 10/01/2026");
+    expect(shortPeriodLabel(periodFromKey("2025-01-01_2025-12-30")!)).toBe("01/01 a 30/12/2025");
+    expect(comparisonPeriod(periodFromKey("2026")!, new Date("2026-12-30T15:00:00Z")).label).toBe("01/01 a 30/12/2025");
+  });
 });

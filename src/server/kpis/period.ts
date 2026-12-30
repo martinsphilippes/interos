@@ -180,6 +180,10 @@ export function shortPeriodLabel(period: Pick<Period, "key" | "kind" | "start" |
   if (first === last) return `${d1}/${MONTHS_SHORT[m1 - 1]}`;
   if (y1 === y2 && m1 === m2) return `${d1} a ${d2}/${MONTHS_SHORT[m1 - 1]}`;
   const dm = (key: string) => `${key.slice(8, 10)}/${key.slice(5, 7)}`;
+  // Com o ano quando ele não é óbvio: trechos de anos diferentes ou longos (o trecho de um ano em andamento,
+  // "01/01 a 30/12/2025", é do ano anterior); as janelas curtas entre meses ficam sem ("20/11 a 19/12").
+  if (y1 !== y2) return `${dm(first)}/${y1} a ${dm(last)}/${y2}`;
+  if (Date.parse(period.end) - Date.parse(period.start) > 62 * DAY_MS) return `${dm(first)} a ${dm(last)}/${y2}`;
   return `${dm(first)} a ${dm(last)}`;
 }
 
