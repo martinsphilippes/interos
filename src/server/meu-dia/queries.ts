@@ -1216,6 +1216,8 @@ export async function getMeuDia(user: CurrentUser, requestedScope: MeuDiaScope =
     tasksInProgress: openTasks.length,
     pendingOnYou: openSteps.filter((st) => st.status !== "aguardando_cliente").length + awaiting.length + pendingContracts.length + financeCount,
     goalAttainment: goalAttainment === null ? null : Number(goalAttainment.toFixed(3)),
+    goalCount: goalBase.length,
+    goalFallback: personalGoals.length === 0 && goalBase.length > 0,
     tasksToday,
     overdueTasks,
     followupsOverdue,

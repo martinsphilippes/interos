@@ -7,7 +7,8 @@ import type { RankingRow } from "@/server/performance/ranking";
 import { localDayKey } from "@/server/kpis/period";
 import { parsePeriod, periodOptions } from "@/server/kpis/queries";
 import { DEPARTMENT_KEYS, DEPARTMENT_LABELS, type DepartmentKey } from "@/domain/constants";
-import { formatNumber } from "@/lib/format";
+import { comparedToLabel, periodPhrase } from "@/server/kpis/period-text";
+import { formatNumber, plural } from "@/lib/format";
 import { PageContainer } from "@/components/layout/page-container";
 import { Card, CardContent, CardDescription, CardHeader, CardLink, CardTitle } from "@/components/ui/card";
 import { FilterField } from "@/components/ui/filter-bar";
@@ -62,6 +63,14 @@ export default async function RankingPage({ searchParams }: { searchParams: Sear
   const position = myRow?.position ?? summary?.position ?? null;
   const unlocked = overview.achievements.filter((a) => a.unlocked);
   const level = summary?.level;
+  const phrase = periodPhrase(period);
+  // Fora deste ranking (outro departamento ou escopo de equipe/departamento), a posição é a do ranking do próprio
+  // departamento: o cartão avisa, em vez de trocar de ranking em silêncio.
+  const positionHint = myRow
+    ? `De ${formatNumber(ranking.rows.length)} neste ranking ${phrase}`
+    : summary?.position
+      ? `No ranking de ${DEPARTMENT_LABELS[summary.department]}, de ${formatNumber(summary.of)} (você não está neste filtro)`
+      : "Diretoria fica fora do ranking";
 
   return (
     <PageContainer size="full">
@@ -84,14 +93,30 @@ export default async function RankingPage({ searchParams }: { searchParams: Sear
           value={position ? `${position}º lugar` : "—"}
           icon={<UserRound />}
           tone="info"
-          hint={myRow ? `de ${ranking.rows.length} neste ranking` : summary?.of ? `de ${summary.of} em ${DEPARTMENT_LABELS[summary.department]}` : "Diretoria fora do ranking"}
-          delta={myRow?.delta ? { value: `${Math.abs(myRow.delta)} posição(ões)`, direction: myRow.delta > 0 ? "up" : "down", label: `vs. ${ranking.previous.label.toLowerCase()}` } : undefined}
+          hint={positionHint}
+          delta={myRow?.delta ? { value: plural(Math.abs(myRow.delta), "posição", "posições"), direction: myRow.delta > 0 ? "up" : "down", label: comparedToLabel(ranking.previous) } : undefined}
           compact
         />
-        <StatCard label="Pontuação" value={`${formatNumber(summary?.points ?? 0)} pts`} icon={<Target />} tone="success" hint={myRow && ranking.normalized ? `${rankingScore(myRow, ranking)} normalizados` : `${formatNumber(summary?.totalPoints ?? 0)} acumulados`} compact />
-        <StatCard label="Sequência" value={`${formatNumber(overview.streak.days)} dia(s)`} icon={<Flame />} tone="purple" hint={overview.streak.todayCounts ? "Hoje já conta" : "Dias úteis seguidos"} compact />
-        <StatCard label="Conquistas" value={formatNumber(unlocked.length)} icon={<Trophy />} tone="warning" hint={`de ${overview.achievements.length} medalhas`} compact />
-        <StatCard label="Próximo nível" value={level?.next ? `faltam ${formatNumber(level.next.missing)} pts` : "Nível máximo"} icon={<TrendingUp />} tone="brand" progress={level ? level.progress * 100 : undefined} hint={level?.next ? `para ${level.next.nome}` : level?.nome} compact />
+        <StatCard
+          label={`Pontos ${phrase}`}
+          value={`${formatNumber(summary?.points ?? 0)} pts`}
+          icon={<Target />}
+          tone="success"
+          hint={myRow && ranking.normalized ? `${rankingScore(myRow, ranking)} normalizados para comparar áreas` : `${formatNumber(summary?.totalPoints ?? 0)} pontos desde o início`}
+          compact
+        />
+        {/* Sequência, conquistas e nível não seguem o Período: o cartão diz a janela de cada um. */}
+        <StatCard label="Sequência" value={plural(overview.streak.days, "dia", "dias")} icon={<Flame />} tone="purple" hint={overview.streak.todayCounts ? "Dias úteis seguidos até hoje (hoje já conta)" : "Dias úteis seguidos até ontem"} compact />
+        <StatCard label="Conquistas" value={formatNumber(unlocked.length)} icon={<Trophy />} tone="secondary" hint={`De ${plural(overview.achievements.length, "medalha", "medalhas")}, desde o início`} compact />
+        <StatCard
+          label="Próximo nível"
+          value={level?.next ? `faltam ${formatNumber(level.next.missing)} pts` : "Nível máximo"}
+          icon={<TrendingUp />}
+          tone="brand"
+          progress={level ? level.progress * 100 : undefined}
+          hint={level?.next ? `Para ${level.next.nome}, com os pontos desde o início` : level?.nome ? `${level.nome}, com os pontos desde o início` : undefined}
+          compact
+        />
       </KpiStrip>
 
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">

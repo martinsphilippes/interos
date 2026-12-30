@@ -20,7 +20,7 @@ import { Switch } from "@/components/ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/toast";
-import { formatDateTime, formatPhone } from "@/lib/format";
+import { formatDateTime, formatPhone, plural } from "@/lib/format";
 import { assignProspectsAction, convertProspectAction, recordProspectAttempt, scheduleProspectAction, setProspectListStatus } from "@/server/marketing/actions";
 import { useCanSeeFn } from "@/components/auth/access-provider";
 import { useMarketingAccess } from "./marketing-access";
@@ -35,12 +35,15 @@ type RowDialog = { kind: "attempt" | "schedule" | "convert"; prospect: ProspectR
 
 const STATUS_FILTERS: (Prospect["status"] | "")[] = ["", "novo", "tentativa", "contatado", "respondeu", "convertido", "descartado"];
 
-/** Contatos da lista: filtros, seleção em lote (atribuir vendedor) e ações por contato. */
-export function ProspectListDetailView({ detail, options, autoImport }: { detail: ProspectListDetail; options: MarketingOptions; autoImport: boolean }) {
+/**
+ * Contatos da lista: filtros, seleção em lote (atribuir vendedor) e ações por contato. `initialStatus` vem de ?status=
+ * (drill-down dos cartões do topo, ex.: "Conversão" abre os convertidos).
+ */
+export function ProspectListDetailView({ detail, options, autoImport, initialStatus = "" }: { detail: ProspectListDetail; options: MarketingOptions; autoImport: boolean; initialStatus?: Prospect["status"] | "" }) {
   const router = useRouter();
   const { list, prospects } = detail;
   const [q, setQ] = React.useState("");
-  const [status, setStatus] = React.useState<Prospect["status"] | "">("");
+  const [status, setStatus] = React.useState<Prospect["status"] | "">(initialStatus);
   const [selected, setSelected] = React.useState<Set<string>>(new Set());
   const [bulkOwner, setBulkOwner] = React.useState("");
   const [dialog, setDialog] = React.useState<RowDialog>(null);
@@ -69,7 +72,7 @@ export function ProspectListDetailView({ detail, options, autoImport }: { detail
         toast.error(result.error);
         return;
       }
-      toast.success(`${result.data.count} contato(s) atribuído(s)`);
+      toast.success(result.data.count === 1 ? "1 contato atribuído" : `${plural(result.data.count, "contato")} atribuídos`);
       setSelected(new Set());
       router.refresh();
     });
@@ -166,7 +169,7 @@ export function ProspectListDetailView({ detail, options, autoImport }: { detail
 
       {caps.assign && selected.size > 0 ? (
         <div className="sticky top-2 z-10 flex flex-col gap-2 rounded-lg border border-brand/40 bg-brand-soft p-3 shadow-card sm:flex-row sm:items-center">
-          <span className="text-sm font-medium">{selected.size} selecionado(s)</span>
+          <span className="text-sm font-medium">{plural(selected.size, "selecionado", "selecionados")}</span>
           <Select size="sm" aria-label="Atribuir a" value={bulkOwner} onChange={(e) => setBulkOwner(e.target.value)} className="sm:w-56">
             <option value="">Atribuir a…</option>
             <optgroup label="Vendas">
@@ -302,7 +305,7 @@ export function ProspectListDetailView({ detail, options, autoImport }: { detail
                   <p className="truncate font-medium">{p.name}</p>
                   <p className="truncate text-xs text-muted">{[p.company !== p.name ? p.company : null, p.phone ? formatPhone(p.phone) : p.email].filter(Boolean).join(" · ")}</p>
                   <p className="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted">
-                    <ProspectStatusBadge status={p.status} /> {p.attempts} tentativa(s)
+                    <ProspectStatusBadge status={p.status} /> {plural(p.attempts ?? 0, "tentativa")}
                     {p.nextActionAt ? <span className={p.overdue ? "text-danger-fg" : undefined}>· próxima {formatDateTime(p.nextActionAt)}</span> : null}
                   </p>
                 </div>
@@ -370,7 +373,7 @@ function AttemptDialog({ prospect, onClose }: { prospect: ProspectRowItem; onClo
             <DialogTitle>Registrar tentativa</DialogTitle>
             <DialogDescription>
               {prospect.name}
-              {prospect.phone ? ` · ${formatPhone(prospect.phone)}` : ""} · {prospect.attempts} tentativa(s) até agora
+              {prospect.phone ? ` · ${formatPhone(prospect.phone)}` : ""} · {plural(prospect.attempts ?? 0, "tentativa")} até agora
             </DialogDescription>
           </DialogHeader>
           <DialogBody className="flex flex-col gap-4">

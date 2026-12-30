@@ -1,11 +1,11 @@
 import type { Metadata } from "next";
 import Link from "next/link";
-import { CircleDollarSign, LayoutGrid, Target, Trophy } from "lucide-react";
+import { LayoutGrid, Target, Trophy } from "lucide-react";
 import { requireScreen } from "@/server/auth/session";
 import { csCapabilities, csLinks } from "@/server/cs/access";
 import { getUpsellMatrix } from "@/server/cs/queries";
 import { OPPORTUNITY_KIND_LABELS, OPPORTUNITY_STAGE_LABELS, OPPORTUNITY_STAGE_VARIANT } from "@/components/clients/labels";
-import { formatCurrency, formatNumber, formatRelative } from "@/lib/format";
+import { formatCurrency, formatNumber, formatRelative, plural } from "@/lib/format";
 import { PageContainer } from "@/components/layout/page-container";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -43,25 +43,50 @@ export default async function UpsellPage({ searchParams }: { searchParams: Searc
         actions={<ScopeSelect owners={data.owners} value={data.scope.param} restricted={data.scope.restricted} />}
       />
 
-      <KpiStrip columns={4} className="mb-6">
-        <StatCard label="Abertas pelo CS" value={formatNumber(totals.open)} icon={<Target />} tone="info" hint={`${formatCurrency(totals.openMrr)}/mês em negociação`} compact />
-        <StatCard label="Ganhas pelo CS" value={formatNumber(totals.won)} icon={<Trophy />} tone="success" hint={`${formatCurrency(totals.wonMrr)}/mês de expansão`} compact />
-        <StatCard label="MRR em aberto" value={formatCurrency(totals.openMrr)} icon={<CircleDollarSign />} tone="info" compact />
-        <StatCard label="Combinações disponíveis" value={formatNumber(totals.available)} icon={<LayoutGrid />} tone="neutral" hint="Cliente × produto ainda não contratado" compact />
+      {/* Valor e quantidade no mesmo cartão (o antigo "MRR em aberto" repetia o primeiro). */}
+      <KpiStrip columns={3} className="mb-6">
+        <StatCard
+          label="Vendas adicionais em aberto"
+          value={`${formatCurrency(totals.openMrr)}/mês`}
+          count={plural(totals.open, "oportunidade")}
+          icon={<Target />}
+          tone="info"
+          hint="Geradas pelo CS, ainda em negociação"
+          href="#oportunidades"
+          compact
+        />
+        <StatCard
+          label="Vendas adicionais ganhas"
+          value={`${formatCurrency(totals.wonMrr)}/mês`}
+          count={plural(totals.won, "venda", "vendas")}
+          icon={<Trophy />}
+          tone="success"
+          hint="Geradas pelo CS, desde o início"
+          href="#oportunidades"
+          compact
+        />
+        <StatCard
+          label="Combinações disponíveis"
+          value={formatNumber(totals.available)}
+          icon={<LayoutGrid />}
+          tone="neutral"
+          hint="Cliente × produto não contratado · carteira e catálogo inteiros"
+          compact
+        />
       </KpiStrip>
 
       <Card className="mb-8 overflow-hidden">
         <CardHeader className="pb-0">
           <CardTitle>Matriz da carteira</CardTitle>
           <CardDescription>
-            {formatNumber(data.clients)} cliente(s) × {formatNumber(data.catalog.length)} produto(s) ativos no catálogo.
+            {plural(data.clients, "cliente")} × {plural(data.catalog.length, "produto ativo", "produtos ativos")} no catálogo.
           </CardDescription>
         </CardHeader>
         <UpsellMatrixView data={data} canGenerate={caps.upsell} clientLink={links.client} />
       </Card>
 
-      <section>
-        <SectionTitle title="Oportunidades originadas pelo CS" count={data.opportunities.length} description="Upsell e cross-sell abertas e ganhas (perdidas ficam de fora)." />
+      <section id="oportunidades" className="scroll-mt-20">
+        <SectionTitle title="Oportunidades originadas pelo CS" count={data.opportunities.length} description="Vendas adicionais (upsell e cross-sell) abertas e ganhas, desde o início; as perdidas ficam de fora." />
         {data.opportunities.length === 0 ? (
           <Card>
             <EmptyState icon={<Target />} title="Nenhuma oportunidade gerada pelo CS" description={caps.upsell ? "Use a matriz acima para gerar a primeira." : undefined} />

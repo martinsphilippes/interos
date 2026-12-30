@@ -3,7 +3,7 @@ import { Crosshair, PhoneCall, Target, Users } from "lucide-react";
 import { requireScreen } from "@/server/auth/session";
 import { MARKETING_SCREENS, marketingCapabilities, screenScope } from "@/server/marketing/access";
 import { getMarketingOptions, listProspectLists } from "@/server/marketing/queries";
-import { formatNumber, formatPercent } from "@/lib/format";
+import { formatNumber, formatPercent, plural } from "@/lib/format";
 import { PageContainer } from "@/components/layout/page-container";
 import { KpiStrip } from "@/components/ui/kpi-strip";
 import { PageHeader } from "@/components/ui/page-header";
@@ -22,9 +22,11 @@ export default async function ProspeccaoPage() {
   const caps = marketingCapabilities(user);
   const scope = await screenScope(user, MARKETING_SCREENS.prospect);
   const [lists, options] = await Promise.all([listProspectLists(scope), getMarketingOptions()]);
+  // Os quatro cartões somam TODAS as listas (ativas, pausadas e encerradas), desde a criação de cada uma.
   const active = lists.filter((l) => l.status === "ativa");
-  const sum = (key: "contacts" | "attempts" | "responses" | "opportunities" | "converted") => lists.reduce((s, l) => s + l.computed[key], 0);
+  const sum = (key: "contacts" | "attempts" | "responses" | "opportunities" | "pending") => lists.reduce((s, l) => s + l.computed[key], 0);
   const contacts = sum("contacts");
+  const opportunities = sum("opportunities");
 
   return (
     <MarketingAccessProvider value={caps}>
@@ -36,10 +38,17 @@ export default async function ProspeccaoPage() {
           actions={caps.prospect.create ? <NewProspectListDialog options={options} /> : undefined}
         />
         <KpiStrip columns={4}>
-          <StatCard label="Listas ativas" value={formatNumber(active.length)} icon={<Crosshair />} tone="info" hint={`${lists.length} no total`} compact />
-          <StatCard label="Contatos" value={formatNumber(contacts)} icon={<Users />} tone="neutral" hint={`${formatNumber(lists.reduce((s, l) => s + l.computed.pending, 0))} ainda sem resposta`} compact />
-          <StatCard label="Tentativas" value={formatNumber(sum("attempts"))} icon={<PhoneCall />} tone="neutral" hint={`${formatNumber(sum("responses"))} respostas`} compact />
-          <StatCard label="Oportunidades geradas" value={formatNumber(sum("opportunities"))} icon={<Target />} tone="success" hint={`Conversão ${formatPercent(contacts ? sum("converted") / contacts : null)}`} compact />
+          <StatCard label="Listas de prospecção" value={formatNumber(lists.length)} icon={<Crosshair />} tone="info" hint={`${plural(active.length, "ativa", "ativas")} agora · os cartões somam todas`} compact />
+          <StatCard label="Contatos nas listas" value={formatNumber(contacts)} icon={<Users />} tone="neutral" hint={`${formatNumber(sum("pending"))} ainda sem resposta · desde o início`} compact />
+          <StatCard label="Tentativas de contato" value={formatNumber(sum("attempts"))} icon={<PhoneCall />} tone="neutral" hint={`${plural(sum("responses"), "contato atendeu", "contatos atenderam")} · desde o início`} compact />
+          <StatCard
+            label="Oportunidades geradas"
+            value={formatNumber(opportunities)}
+            icon={<Target />}
+            tone="success"
+            hint={contacts > 0 ? `${formatPercent(opportunities / contacts)} dos contatos · desde o início` : "Nenhum contato nas listas ainda"}
+            compact
+          />
         </KpiStrip>
         <ProspectListsView lists={lists} options={options} />
       </PageContainer>

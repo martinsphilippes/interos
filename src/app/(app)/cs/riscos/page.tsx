@@ -5,7 +5,7 @@ import { requireScreen } from "@/server/auth/session";
 import { csCapabilities, csLinks } from "@/server/cs/access";
 import { listRisks, type RiskRow } from "@/server/cs/queries";
 import type { CsCapabilities, CsLinks } from "@/components/cs/access-model";
-import { formatCurrency, formatNumber, formatRelative } from "@/lib/format";
+import { formatCurrency, formatNumber, formatRelative, plural } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { PageContainer } from "@/components/layout/page-container";
 import { Button } from "@/components/ui/button";
@@ -117,6 +117,10 @@ export default async function RisksPage({ searchParams }: { searchParams: Search
   const links = csLinks(user);
   const data = await listRisks(user, await searchParams);
   const { totals, filters } = data;
+  // Links dos cartões: a lista exata, mantendo o responsável (Carteira filtrada pela saúde; esta lista pelos recortes).
+  const owner = encodeURIComponent(data.scope.param);
+  const portfolioHref = (level: "risco" | "atencao") => (links.portfolio ? `/cs?responsavel=${owner}&saude=${level}` : undefined);
+  const cut = filters.withoutPlan ? "sem plano de sucesso ativo" : filters.overdue ? "com cobrança vencida" : null;
 
   return (
     <PageContainer>
@@ -138,18 +142,63 @@ export default async function RisksPage({ searchParams }: { searchParams: Search
         }
       />
 
+      <p className="-mt-1 mb-3 text-xs text-muted">Números dos clientes em risco ou atenção da carteira selecionada, agora. A busca muda só a lista.</p>
       <KpiStrip columns={4} className="mb-6">
-        <StatCard label="MRR em risco" value={formatCurrency(totals.mrrRisk)} icon={<CircleDollarSign />} tone="danger" hint={`${totals.risk} cliente(s) em risco`} href={links.portfolio ? "/cs?saude=risco" : undefined} compact />
-        <StatCard label="MRR em atenção" value={formatCurrency(totals.mrrAttention)} icon={<HeartPulse />} tone="warning" hint={`${totals.attention} cliente(s)`} href={links.portfolio ? "/cs?saude=atencao" : undefined} compact />
-        <StatCard label="Sem plano ativo" value={formatNumber(totals.withoutPlan)} icon={<Route />} tone={totals.withoutPlan > 0 ? "warning" : "success"} href={links.plans ? "/cs/planos" : undefined} compact />
-        <StatCard label="Financeiro vencido" value={formatCurrency(totals.overdueAmount)} icon={<Receipt />} tone={totals.overdueAmount > 0 ? "danger" : "success"} href={links.receivables ? "/financeiro/contas-a-receber" : undefined} compact />
+        {/* Regra dos produtos (Client.mrr), a mesma da Carteira e do churn. */}
+        <StatCard
+          label="Receita mensal em risco"
+          value={formatCurrency(totals.mrrRisk)}
+          count={plural(totals.risk, "cliente em risco", "clientes em risco")}
+          icon={<CircleDollarSign />}
+          tone={totals.risk > 0 ? "danger" : "success"}
+          hint={totals.risk > 0 ? "Produtos ativos dos clientes com saúde em risco" : "Nenhum cliente com saúde em risco"}
+          href={portfolioHref("risco")}
+          compact
+        />
+        <StatCard
+          label="Receita mensal em atenção"
+          value={formatCurrency(totals.mrrAttention)}
+          count={plural(totals.attention, "cliente em atenção", "clientes em atenção")}
+          icon={<HeartPulse />}
+          tone={totals.attention > 0 ? "warning" : "success"}
+          hint={totals.attention > 0 ? "Produtos ativos dos clientes com saúde em atenção" : "Nenhum cliente com saúde em atenção"}
+          href={portfolioHref("atencao")}
+          compact
+        />
+        <StatCard
+          label="Sem plano ativo"
+          value={formatNumber(totals.withoutPlan)}
+          icon={<Route />}
+          tone={totals.withoutPlan > 0 ? "warning" : "success"}
+          hint={totals.withoutPlan > 0 ? "Em risco ou atenção, sem plano de sucesso" : "Todos com plano de sucesso ativo"}
+          href={`/cs/riscos?responsavel=${owner}&sem_plano=1`}
+          compact
+        />
+        <StatCard
+          label="Financeiro vencido"
+          value={formatCurrency(totals.overdueAmount)}
+          count={plural(totals.overdueClients, "cliente")}
+          icon={<Receipt />}
+          tone={totals.overdueAmount > 0 ? "danger" : "success"}
+          hint={totals.overdueAmount > 0 ? "Cobranças vencidas dos clientes em risco ou atenção" : "Nenhuma cobrança vencida nesses clientes"}
+          href={`/cs/riscos?responsavel=${owner}&vencido=1`}
+          compact
+        />
       </KpiStrip>
 
+      {cut ? (
+        <p className="mb-3 text-sm text-muted">
+          Mostrando só os clientes {cut}.{" "}
+          <Link href={`/cs/riscos?responsavel=${owner}`} className="font-medium text-foreground hover:text-brand hover:underline">
+            Ver todos
+          </Link>
+        </p>
+      ) : null}
       {totals.risk + totals.attention > 0 ? <UrlSearch value={filters.q ?? ""} label="Buscar cliente" className="mb-4 md:w-72" /> : null}
       {data.rows.length === 0 ? (
         <Card>
-          {filters.q ? (
-            <EmptyState icon={<HeartPulse />} title="Nenhum cliente encontrado" description="Confira o nome: a busca procura só entre os clientes em risco ou atenção." />
+          {filters.q || cut ? (
+            <EmptyState icon={<HeartPulse />} title="Nenhum cliente encontrado" description={cut ? `Nenhum cliente em risco ou atenção ${cut}${filters.q ? " com esse nome" : ""}.` : "Confira o nome: a busca procura só entre os clientes em risco ou atenção."} />
           ) : (
             <EmptyState icon={<HeartPulse />} title="Nenhum cliente em risco ou atenção" description="A carteira selecionada está saudável." />
           )}
