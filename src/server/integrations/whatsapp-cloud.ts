@@ -194,12 +194,13 @@ export interface MetaTemplate {
 
 const NO_ACCOUNT = "Falta o WABA ID (ou o Access Token) em Canais e filas › WhatsApp";
 
-/** Lista os modelos da conta do WhatsApp Business (WABA ID). */
-export async function listWhatsappTemplates(): Promise<{ ok: true; templates: MetaTemplate[] } | { ok: false; error: string }> {
+/** Lista os modelos da conta do WhatsApp Business (WABA ID). `complete`: leu até o fim, e o que não veio não está lá. */
+export async function listWhatsappTemplates(): Promise<{ ok: true; templates: MetaTemplate[]; complete: boolean } | { ok: false; error: string }> {
   const { token, businessAccountId } = await getWhatsappCredentials();
   if (!token || !businessAccountId) return { ok: false, error: NO_ACCOUNT };
   const root = `${GRAPH}/${encodeURIComponent(businessAccountId)}/message_templates`;
   const out: MetaTemplate[] = [];
+  let complete = false;
   let url: string | undefined = `${root}?fields=id,name,language,status,category,rejected_reason,quality_score,components&limit=100`;
   for (let page = 0; url && page < 10; page++) {
     const reply: MetaReply<{ data?: MetaTemplate[]; paging?: { next?: string } }> = await call(url, token);
@@ -208,8 +209,9 @@ export async function listWhatsappTemplates(): Promise<{ ok: true; templates: Me
     // O token vai no cabeçalho da próxima página: só segue se ela for da mesma conta, no mesmo endereço.
     const next: string | undefined = reply.data?.paging?.next;
     url = next?.startsWith(`${root}?`) ? next : undefined;
+    complete = !next;
   }
-  return { ok: true, templates: out };
+  return { ok: true, templates: out, complete };
 }
 
 export interface NewWhatsappTemplate {

@@ -227,8 +227,10 @@ describe("chamadas à Meta", () => {
   it("modelos: segue as páginas da própria conta e para em endereço estranho", async () => {
     const root = "https://graph.facebook.com/v26.0/777/message_templates";
     fetchMock.mockResolvedValueOnce(json({ data: [{ id: "1" }], paging: { next: `${root}?after=a` } })).mockResolvedValueOnce(json({ data: [{ id: "2" }], paging: { next: "https://outro.com/?a" } }));
-    expect(await listWhatsappTemplates()).toMatchObject({ ok: true, templates: [{ id: "1" }, { id: "2" }] });
+    expect(await listWhatsappTemplates()).toMatchObject({ ok: true, templates: [{ id: "1" }, { id: "2" }], complete: false });
     expect(fetchMock).toHaveBeenCalledTimes(2);
+    fetchMock.mockResolvedValueOnce(json({ data: [{ id: "1" }], paging: {} }));
+    expect(await listWhatsappTemplates()).toMatchObject({ ok: true, complete: true });
   });
 });
 
