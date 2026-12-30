@@ -189,13 +189,14 @@ export function rangePhrase(range: Pick<PeriodRange, "key" | "endKey">, now: Dat
 }
 
 /**
- * Custo por lead de campanha: investimento das campanhas no período ÷ leads captados no período que vieram dessas
- * campanhas. Os leads sem campanha (orgânicos, indicação, cadastro manual) ficam fora do divisor: antes entravam e
- * baixavam o custo. `value` é null sem investimento ou sem lead de campanha.
+ * Investimento por lead: investimento das campanhas no período ÷ todos os leads captados no período (de qualquer
+ * origem, com os marcados como duplicados), a regra do indicador "Custo por lead (CPL)" do motor (chave `cpl` em
+ * src/server/kpis/formulas.ts). Os leads sem campanha (orgânicos, indicação, cadastro manual) também entram no divisor:
+ * enquanto o negócio não decide outra regra, a Visão Geral e o motor usam uma só. `value` é null sem investimento ou
+ * sem lead captado.
  */
-export function campaignCostPerLead(spend: number, capturedLeads: readonly Pick<Lead, "campaignId">[], campaignIds: ReadonlySet<string>): { value: number | null; leads: number; spend: number } {
-  const leads = capturedLeads.filter((l) => Boolean(l.campaignId && campaignIds.has(l.campaignId))).length;
-  return { value: spend > 0 && leads > 0 ? spend / leads : null, leads, spend };
+export function costPerLead(spend: number, capturedLeads: number): { value: number | null; leads: number; spend: number } {
+  return { value: spend > 0 && capturedLeads > 0 ? spend / capturedLeads : null, leads: capturedLeads, spend };
 }
 
 // ---------------------------------------------------------------------------
@@ -290,7 +291,7 @@ export interface MarketingOptions {
   products: { id: string; name: string; category: string }[];
 }
 
-/** Valores especiais do filtro de campanha (?campanha=): os drill-downs dos cartões de custo por lead e de campanhas. */
+/** Valores especiais do filtro de campanha (?campanha=): leads de alguma campanha e de campanhas ativas (cartões de Campanhas). */
 export const ANY_CAMPAIGN = "qualquer";
 export const ACTIVE_CAMPAIGNS = "ativas";
 

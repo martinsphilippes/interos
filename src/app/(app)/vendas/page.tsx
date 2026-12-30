@@ -109,8 +109,11 @@ export default async function CentralDeVendasPage({ searchParams }: { searchPara
   const mobileHidden = requested ? "max-lg:hidden" : undefined;
   const month = monthName(currentMonthKey());
   const perMonth = (value: number) => `${formatCurrency(value)}/mês`;
-  // O clique abre a lista exata: propostas aguardando o cliente e as ganhas do mês (no "meu", só as do vendedor).
+  // O clique abre a lista exata: propostas aguardando o cliente e as ganhas do mês (no "meu", só as do vendedor). As
+  // propostas só têm link na visão da equipe: a lista de propostas não filtra por vendedor, então no "Meu funil" ela
+  // traria as da equipe toda (e a fila "Proposta" do workspace conta oportunidades na etapa, não propostas enviadas).
   const proposalsHref = "/vendas/propostas?status=aguardando";
+  const proposalsLink = scopeKind === "equipe" && canSeeHref(user, proposalsHref) ? proposalsHref : undefined;
   const wonHref = `/vendas/oportunidades?situacao=ganhas&filtro=ganhas_mes${scopeKind === "meu" ? `&vendedor=${user.id}` : ""}`;
 
   return (
@@ -126,7 +129,7 @@ export default async function CentralDeVendasPage({ searchParams }: { searchPara
             icon={<FileText />}
             tone="purple"
             hint={`Válidas, de qualquer data de envio · ${perMonth(kpis.proposalsMonthly)}`}
-            href={canSeeHref(user, proposalsHref) ? proposalsHref : drill("proposta")}
+            href={proposalsLink}
             compact
           />
           <StatCard label="Visitas agendadas" value={formatNumber(kpis.visitsScheduled)} icon={<CalendarCheck />} tone="brand" hint="Agendadas ou remarcadas, de hoje em diante" href={drill("visita")} compact />

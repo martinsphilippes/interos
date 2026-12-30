@@ -91,7 +91,7 @@ export function LeadsFilters({ filters, options, total }: LeadsFiltersProps) {
         </Select>
         <Select size="sm" aria-label="Campanha" value={filters.campaignId ?? ""} onChange={(e) => set({ campanha: e.target.value || undefined })}>
           <option value="">Todas as campanhas</option>
-          {/* Drill-downs dos cartões "Custo por lead de campanha" e "Leads das ativas". */}
+          {/* Recortes por campanha: de alguma campanha, ou de campanhas ativas (drill-down dos cartões de Campanhas). */}
           <option value={ANY_CAMPAIGN}>Vindos de alguma campanha</option>
           <option value={ACTIVE_CAMPAIGNS}>De campanhas ativas</option>
           {options.campaigns.map((c) => (

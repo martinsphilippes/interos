@@ -49,7 +49,7 @@ export default async function ProspectListPage({ params, searchParams }: { param
   const { list, dashboard, byOwner } = detail;
   // ?status= abre a tabela de contatos já filtrada (drill-down dos cartões).
   const statusParam = Array.isArray(sp.status) ? sp.status[0] : sp.status;
-  const initialStatus: Prospect["status"] | "" = statusParam && statusParam in PROSPECT_STATUS_LABELS ? (statusParam as Prospect["status"]) : "";
+  const initialStatus: Prospect["status"] | "" = statusParam && Object.hasOwn(PROSPECT_STATUS_LABELS, statusParam) ? (statusParam as Prospect["status"]) : "";
   const base = `/marketing/prospeccao/${encodeURIComponent(list.id)}`;
 
   return (

@@ -552,8 +552,8 @@ const LIST: KpiFormula[] = [
     denominatorLabel: "Leads captados",
     numeratorUnit: "moeda",
     description:
-      "Investimento em campanhas no período ÷ leads captados no período. O investimento é proporcional: gasto da campanha × fração dos seus dias ativos que cai no período (mesma regra da Visão Geral do Marketing).",
-    attribution: "Colaborador: campanhas das quais é dono e os leads captados por elas. Departamento: campanhas de donos do departamento (Marketing vê todas).",
+      "Investimento em campanhas no período ÷ leads captados no período: na empresa e no Marketing, todos os leads criados no período, de qualquer origem (orgânicos e duplicados inclusos); no colaborador e nos outros departamentos, os leads das campanhas do escopo. O investimento é proporcional: gasto da campanha × fração dos seus dias ativos que cai no período (mesma regra da Visão Geral do Marketing).",
+    attribution: "Colaborador: campanhas das quais é dono e os leads captados por elas. Departamento: campanhas de donos do departamento e os leads captados por elas (Marketing vê todas as campanhas e todos os leads).",
     compute(ctx) {
       const { data, period, scope, scopeId } = ctx;
       const today = dateKey(data.now);

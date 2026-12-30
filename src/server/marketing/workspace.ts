@@ -22,7 +22,7 @@ import { can } from "@/server/auth/permissions";
 import { eventTypeLabel } from "@/domain/event-labels";
 import { COLLECTIONS, type AutomationRule, type Campaign, type Communication, type CurrentUser, type DomainEvent, type LeadSource, type Product, type Prospect, type ProspectList, type User } from "@/domain/types";
 import { dateKey } from "@/lib/format";
-import { ANY_CAMPAIGN, campaignCostPerLead, inPeriod, leadsHref, periodRange, previousPeriodRange, previousRangeLabel, type PeriodKey, type UserOption } from "@/components/marketing/marketing-model";
+import { costPerLead, inPeriod, leadsHref, periodRange, previousPeriodRange, previousRangeLabel, type PeriodKey, type UserOption } from "@/components/marketing/marketing-model";
 import type { CaptureAutomation, InboxLead, LastInteraction, MarketingWorkspace, ProspectHighlight, SourcePerformance } from "@/components/marketing/workspace-model";
 import { campaignSpendInPeriod, loadEnrichedLeads } from "./queries";
 import { FULL_SCOPE, campaignInScope, prospectInScope, prospectListInScope, leadInScope, type LeadAccess } from "./access";
@@ -91,15 +91,16 @@ export async function getMarketingWorkspace(user: CurrentUser, period: PeriodKey
   // -------------------------------------------------------------------------
   // Indicadores (período atual x anterior)
   // -------------------------------------------------------------------------
-  const campaignIds = new Set(campaigns.map((c) => c.id));
   const metrics = (r: { startKey: string; endKey: string }) => {
-    const captured = live.filter((l) => inPeriod(l.createdAt, r));
+    // Captados: todo lead criado no período, de qualquer origem e com os marcados como duplicados. É a lista que o
+    // cartão abre (a lista de leads mostra os duplicados), a dos gráficos da tela e a regra do motor (leads_captados).
+    const captured = leads.filter((l) => inPeriod(l.createdAt, r));
     const qualified = live.filter((l) => inPeriod(l.qualifiedAt, r));
     // Mesmo critério do drill-down (status qualificado ou convertido): a qualificação é que cria a oportunidade.
     const converted = captured.filter((l) => PASSED_TO_SALES.has(l.status));
     const spend = campaigns.reduce((s, c) => s + campaignSpendInPeriod(c, r.startKey, r.endKey, today), 0);
-    // Custo por lead de campanha: o investimento divide só os leads que vieram das campanhas (não os orgânicos).
-    const cpl = campaignCostPerLead(spend, captured, campaignIds);
+    // Investimento por lead: a regra do indicador cpl do motor (investimento em campanhas ÷ todos os leads captados).
+    const cpl = costPerLead(spend, captured.length);
     return {
       captured: captured.length,
       qualified: qualified.length,
@@ -228,7 +229,8 @@ export async function getMarketingWorkspace(user: CurrentUser, period: PeriodKey
     hrefs: {
       captured: leadsHref({ period, sort: "data" }),
       qualified: leadsHref({ period, dateField: "qualificacao" }),
-      cpl: leadsHref({ period, campaignId: ANY_CAMPAIGN, sort: "data" }),
+      // O divisor do investimento por lead são os leads captados: a mesma lista do cartão "Leads captados".
+      cpl: leadsHref({ period, sort: "data" }),
       conversion: leadsHref({ period, status: ["qualificado", "convertido"] }),
     },
     sources: sourcePerf,

@@ -26,7 +26,8 @@ export default async function PortalContadorHonorarios() {
   const canClients = canPortal(ctx, "contador.meus-clientes.ver");
   const active = rows.filter((r) => !r.inactive).length;
   // Cartões (padrão dos painéis): o valor de cada honorário no mês corrente (sem o 13º), a média só de quem paga e o
-  // atraso, que é toda conta vencida dos clientes (honorário ou não, inativos inclusive): a lista "Com atraso".
+  // atraso, que é toda conta vencida dos clientes (honorário ou não, inativos inclusive): a lista "Com atraso". O total e a
+  // média não têm link: a lista "Com honorário" inclui quem só começa a pagar num mês futuro, então não soma o cartão.
   const name = monthName(today.slice(0, 7), today);
   const lateEntries = rows.reduce((s, r) => s + r.late.count, 0);
   const late = totals.late;
@@ -45,7 +46,6 @@ export default async function PortalContadorHonorarios() {
               icon={<HandCoins />}
               tone="success"
               hint={`Valores em vigor em ${name}, sem o 13º`}
-              href={`${FINANCE_PATH}/honorarios?ver=com`}
             />
             <StatCard
               compact
@@ -54,7 +54,6 @@ export default async function PortalContadorHonorarios() {
               icon={<Scale />}
               tone="info"
               hint={totals.clients > 1 ? `Dos ${formatNumber(totals.clients)} clientes com honorário; os sem valor ficam fora` : totals.clients === 1 ? "Do único cliente com honorário" : "Nenhum cliente com honorário"}
-              href={`${FINANCE_PATH}/honorarios?ver=com`}
             />
             <StatCard
               compact

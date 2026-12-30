@@ -101,7 +101,8 @@ export default async function MeuDesempenhoPage({ searchParams }: { searchParams
   const phrase = periodPhrase(period);
   // Cada variação diz com o que compara, pelo período que ela usou de fato (rótulos curtos: "vs. nov/2026",
   // "vs. 1 a 15/nov"). Metas e índice usam o período anterior inteiro: só valem com o período encerrado (no mês em
-  // andamento as metas ainda estão a caminho). SLA e tarefas comparam com o mesmo trecho do anterior.
+  // andamento as metas ainda estão a caminho). A taxa de SLA também compara com o anterior inteiro (o trecho do anterior
+  // não é a taxa que ele tinha naquele dia); as tarefas concluídas, com o mesmo trecho do anterior.
   const prevLabel = comparedToLabel(data.previous);
   const flowLabel = comparedToLabel(data.comparison);
   const closed = !data.current;
@@ -185,7 +186,7 @@ export default async function MeuDesempenhoPage({ searchParams }: { searchParams
             value={formatPercent(data.sla.rate)}
             icon={<ShieldCheck />}
             tone={toneForPercent(data.sla.rate === null ? null : data.sla.rate * 100)}
-            delta={ppDelta(data.sla.rate, data.sla.previousRate, flowLabel)}
+            delta={ppDelta(data.sla.rate, data.sla.previousRate, prevLabel)}
             hint={data.sla.evaluated > 0 ? `${data.sla.met} de ${data.sla.evaluated} no prazo ${phrase}` : `Nenhum SLA avaliado ${phrase}`}
             href={visible(`/sla?${`periodo=${encodeURIComponent(period.key)}&responsavel=${user.id}`}`)}
             compact

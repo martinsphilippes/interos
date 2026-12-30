@@ -21,7 +21,7 @@ vi.mock("@/server/db", () => {
 });
 vi.mock("@/server/kpis/reference-goals", () => ({ getReferenceGoals: async () => ({ mrrCrescimento: 0.05 }) }));
 
-const { getRecurrenceMetrics } = await import("@/server/finance/queries");
+const { getRecurrenceMetrics, listContracts } = await import("@/server/finance/queries");
 
 const contract = (id: string, patch: Record<string, unknown>) => ({
   id,
@@ -30,6 +30,7 @@ const contract = (id: string, patch: Record<string, unknown>) => ({
   status: "liberado",
   monthlyTotal: 0,
   items: [{ productId: "erp", productName: "ERP", monthlyValue: Number(patch.monthlyTotal ?? 0), discountPct: 0 }],
+  signers: [],
   createdAt: "2026-08-01T12:00:00.000Z",
   updatedAt: "2026-08-01T12:00:00.000Z",
   ...patch,
@@ -46,12 +47,14 @@ beforeAll(() => {
     contract("c", { status: "cancelado", monthlyTotal: 300, releasedAt: "2026-09-01T12:00:00.000Z", updatedAt: "2026-12-14T12:00:00.000Z" }),
     // Liberado e cancelado no mesmo mês: entra na receita nova e na perdida, mas não na lista "Liberados no mês".
     contract("d", { status: "cancelado", monthlyTotal: 200, releasedAt: "2026-12-02T12:00:00.000Z", updatedAt: "2026-12-10T12:00:00.000Z" }),
+    // Liberado com a vigência terminada em 31/10, sem renovação: fora da receita de hoje (e de novembro).
+    contract("e", { monthlyTotal: 400, releasedAt: "2026-01-02T12:00:00.000Z", endDate: "2026-10-31T12:00:00.000Z" }),
   ]);
   store.data.set(COLLECTIONS.churnRecords, [
     { id: "ch_c", clientId: "cli_c", date: "2026-12-20T12:00:00.000Z", lostMrr: 300 },
     { id: "ch_d", clientId: "cli_d", date: "2026-12-10T12:00:00.000Z", lostMrr: 200 },
   ]);
-  store.data.set(COLLECTIONS.clients, ["a", "b", "c", "d"].map((id) => ({ id: `cli_${id}`, tradeName: `Cliente ${id}` })));
+  store.data.set(COLLECTIONS.clients, ["a", "b", "c", "d", "e"].map((id) => ({ id: `cli_${id}`, tradeName: `Cliente ${id}` })));
 });
 
 afterAll(() => {
@@ -86,5 +89,15 @@ describe("recorrência: receita mensal de hoje, histórico e crescimento numa re
     const m = await getRecurrenceMetrics({ hideValues: true });
     expect([m.mrr, m.newMrrMonth, m.growthMonth, m.history.at(-1)!.mrr]).toEqual([0, 0, null, 0]);
     expect([m.activeContracts, m.newContractsMonth, m.newCancelledMonth, m.churnCountMonth]).toEqual([2, 2, 1, 2]);
+  });
+
+  it("o clique na receita mensal abre ?status=vigentes: os mesmos contratos do cartão, sem os de vigência terminada", async () => {
+    const m = await getRecurrenceMetrics();
+    const vigentes = await listContracts({ status: "vigentes" });
+    expect(vigentes.rows.map((r) => r.id).sort()).toEqual(["a", "b"]);
+    expect(vigentes.rows).toHaveLength(m.activeContracts);
+    expect(vigentes.rows.reduce((s, r) => s + r.monthlyTotal, 0)).toBe(m.mrr);
+    // "Liberado" traz também o de vigência terminada: não soma o cartão.
+    expect((await listContracts({ status: "liberado" })).rows.map((r) => r.id).sort()).toEqual(["a", "b", "e"]);
   });
 });

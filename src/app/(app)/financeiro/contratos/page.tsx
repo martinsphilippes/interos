@@ -36,6 +36,7 @@ const STATUS_OPTIONS = [
   { value: "pagamento", label: "Aguardando pagamento" },
   { value: "pendencia", label: "Com pendência" },
   { value: "liberados_mes", label: "Liberados no mês" },
+  { value: "vigentes", label: "Liberados e em vigência" },
   ...(["assinado", "aguardando_pagamento", "pago", "liberado", "cancelado"] as const).map((s) => ({ value: s, label: CONTRACT_STATUS_LABELS[s] })),
 ];
 
@@ -131,7 +132,7 @@ export default async function ContractsPage({ searchParams }: { searchParams: Se
             href={link("financeiro.recorrencia.ver", "/financeiro/recorrencia")}
             compact
           />
-          <StatCard label="Contratos ativos" value={formatNumber(kpis.activeContracts.value)} icon={<FileSignature />} tone="info" delta={delta(kpis.activeContracts, "count", vsLabel, "success", "danger")} hint="Liberados, com a vigência em curso" href="/financeiro/contratos?status=liberado" compact />
+          <StatCard label="Contratos ativos" value={formatNumber(kpis.activeContracts.value)} icon={<FileSignature />} tone="info" delta={delta(kpis.activeContracts, "count", vsLabel, "success", "danger")} hint="Liberados, com a vigência em curso" href="/financeiro/contratos?status=vigentes" compact />
           <StatCard
             label="Vencido"
             value={money(kpis.overdue.value, hidden)}

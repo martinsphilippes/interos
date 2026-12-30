@@ -35,6 +35,10 @@ export default async function CsPortfolioPage({ searchParams }: { searchParams: 
   const scopeText = ownerName ? `toda a carteira de ${ownerName.split(" ")[0]}` : scope.restricted ? "toda a sua carteira" : "toda a carteira da equipe";
   const perMonth = (value: number) => `${formatCurrency(value)}/mês`;
   const levelHint = (level: "saudavel" | "atencao" | "risco") => `${pct(stats.byLevel[level])} da carteira · ${perMonth(stats.mrrByLevel[level])}`;
+  // Renovações e vendas adicionais abrem a lista com o mesmo recorte do cartão, na mesma carteira. As renovações do
+  // cartão são as dos clientes da carteira (pelo responsável da conta de CS, a regra de "Carteira de <pessoa>"); a tela
+  // Renovações filtra pelo responsável da renovação (gravado quando ela nasce), que pode ser outro.
+  const listHref = (path: string, extra: Record<string, string>, anchor: string) => `${path}?${new URLSearchParams({ responsavel: scope.param, ...extra }).toString()}${anchor}`;
 
   return (
     <PageContainer>
@@ -129,17 +133,17 @@ export default async function CsPortfolioPage({ searchParams }: { searchParams: 
           value={formatNumber(stats.renewals60)}
           icon={<RefreshCw />}
           tone={stats.renewals60 > 0 ? "warning" : "success"}
-          href={links.renewals ? `/cs/renovacoes?responsavel=${scope.param}` : undefined}
-          hint={stats.renewals60 > 0 ? `Abertas, inclui as vencidas${stats.renewals60Mrr !== null ? ` · ${perMonth(stats.renewals60Mrr)}` : ""}` : "Nenhuma renovação nos próximos 60 dias"}
+          href={links.renewals ? listHref("/cs/renovacoes", { filtro: "60d" }, "#abertas") : undefined}
+          hint={stats.renewals60 > 0 ? `Abertas, inclui as vencidas${scope.ownerId ? ", do responsável pela conta" : ""}${stats.renewals60Mrr !== null ? ` · ${perMonth(stats.renewals60Mrr)}` : ""}` : "Nenhuma renovação nos próximos 60 dias"}
           compact
         />
         <StatCard
-          label="Vendas adicionais em aberto"
+          label="Vendas adicionais do CS em aberto"
           value={formatNumber(stats.openUpsell)}
           icon={<TrendingUp />}
           tone="info"
-          href={links.upsell ? `/cs/upsell?responsavel=${scope.param}` : undefined}
-          hint={stats.openUpsell > 0 ? `Em negociação, de qualquer origem · ${perMonth(stats.openUpsellMrr)}` : "Nenhuma venda adicional em negociação"}
+          href={links.upsell ? listHref("/cs/upsell", { situacao: "abertas" }, "#oportunidades") : undefined}
+          hint={stats.openUpsell > 0 ? `Geradas pelo CS, ainda em negociação · ${perMonth(stats.openUpsellMrr)}` : "Nenhuma venda adicional do CS em negociação"}
           compact
         />
       </KpiStrip>

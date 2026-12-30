@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { CircleDollarSign, TrendingDown, TrendingUp, UserMinus, UserPlus } from "lucide-react";
-import { can, canSeeHref, requireScreen } from "@/server/auth/session";
+import { can, requireScreen } from "@/server/auth/session";
 import { resolveDataScope } from "@/server/auth/scope";
 import { getRecurrenceMetrics } from "@/server/finance/queries";
 import { canSeeFinanceValues } from "@/server/finance/access";
@@ -52,7 +52,9 @@ export default async function RecurrencePage() {
   const month = m.history[m.history.length - 1]?.month;
   const growthTone = hidden || m.growthMonth === null ? "neutral" : m.targetGrowth !== null && m.growthMonth >= m.targetGrowth ? "success" : m.growthMonth >= 0 ? "warning" : "danger";
   // Cartões (padrão dos painéis): receita mensal em português, o mês no rótulo, valor e quantidade, e o clique abre a lista
-  // que soma o número (quando há uma e o perfil abre a tela).
+  // que soma o número (quando há uma e o perfil abre a tela). A receita mensal abre os contratos liberados em vigência
+  // (?status=vigentes, sem os de vigência terminada); a perdida não tem link: o Churn do CS é de todo o período e de
+  // outro escopo, não soma o número do cartão.
   const monthName = month ? formatDateKey(`${month}-01`, "MMMM") : "o mês";
   const base = month ? previousMonthEnd(month) : "o fim do mês anterior";
   const contractsLink = can(user, "financeiro.contratos.ver");
@@ -71,7 +73,7 @@ export default async function RecurrencePage() {
             icon={<CircleDollarSign />}
             tone="success"
             hint={hidden ? "MRR: mensalidades dos contratos ativos hoje" : `MRR dos ativos hoje · receita anual ${formatCurrency(m.mrr * 12, true)}`}
-            href={contractsLink ? "/financeiro/contratos?status=liberado" : undefined}
+            href={contractsLink ? "/financeiro/contratos?status=vigentes" : undefined}
             compact
           />
           <StatCard
@@ -91,7 +93,6 @@ export default async function RecurrencePage() {
             icon={<UserMinus />}
             tone={m.churnCountMonth > 0 ? "danger" : "success"}
             hint={m.churnCountMonth > 0 ? "Mensalidades dos cancelamentos registrados no mês" : "Nenhum cancelamento no mês"}
-            href={canSeeHref(user, "/cs/churn") ? "/cs/churn" : undefined}
             compact
           />
           <StatCard

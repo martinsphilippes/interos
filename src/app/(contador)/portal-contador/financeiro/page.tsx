@@ -8,7 +8,7 @@ import { changeEntriesAction, changeFollowingAction, chargeClientAction, createE
 import { monthOf } from "@/domain/partners/bank-calendar";
 import { ENTRY_KINDS, ENTRY_KIND_LABELS, ENTRY_SITUATION_LABELS, FINANCE_CATEGORIES, categoriesOf, resultPeriods, sumAmounts, sumsText, type EntrySituation, type KindTotal } from "@/domain/partners/office-finance";
 import { brDate, monthLabel, monthName } from "@/domain/partners/office-tasks";
-import { dateKey, formatCurrency, formatNumber, plural } from "@/lib/format";
+import { dateKey, formatCurrency, formatNumber } from "@/lib/format";
 import { PageContainer } from "@/components/layout/page-container";
 import { PageHeader } from "@/components/ui/page-header";
 import { Button } from "@/components/ui/button";
@@ -30,13 +30,17 @@ export const metadata: Metadata = { title: "Financeiro" };
 
 type SearchParams = Promise<Record<string, string | string[] | undefined>>;
 
-/** O Resultado que mostra o mês pelo vencimento (a mesma conta do cartão do lucro): o período de 12 meses que o contém. */
-function resultHref(month: string, today: string): string {
+/**
+ * O Resultado que mostra o mês pelo vencimento (a mesma conta do cartão do lucro): o período de 12 meses que o contém.
+ * Mês fora de todos os períodos do Resultado: sem link (o padrão, "Últimos 12 meses", não tem o mês do cartão).
+ */
+function resultHref(month: string, today: string): string | undefined {
   const [last, next, ...years] = resultPeriods(today);
   const q = new URLSearchParams();
   if (!last.months.includes(month)) {
     const period = next.months.includes(month) ? next : years.find((p) => p.months.includes(month));
-    if (period) q.set("periodo", period.key);
+    if (!period) return undefined;
+    q.set("periodo", period.key);
   }
   q.set("base", "vencimento");
   return `${FINANCE_PATH}/resultado?${q}`;
@@ -64,8 +68,9 @@ export default async function PortalContadorFinanceiro({ searchParams }: { searc
 
   const { totals, counts, balance, expected } = board;
   const past = month < thisMonth;
-  // Cartões (padrão dos painéis): o mês no rótulo, valor e quantidade, e o que cada um soma. Receitas, despesas e lucro
-  // são do mês inteiro pelo vencimento (sem os filtros da lista); o saldo é o de hoje.
+  // Cartões (padrão dos painéis): o mês no rótulo e o que cada um soma. Receitas, despesas e lucro são do mês inteiro pelo
+  // vencimento (sem os filtros da lista); o saldo é o de hoje. Receitas e despesas sem a quantidade: a lista que o clique
+  // abre traz também as outras categorias e as vencidas de meses anteriores, então o número não bateria com ela.
   const name = monthName(month, board.today);
   const kindHint = (t: KindTotal, done: string) => {
     if (t.count === 0) return past ? "Nada venceu no mês" : "Nada vence no mês";
@@ -133,7 +138,6 @@ export default async function PortalContadorFinanceiro({ searchParams }: { searc
               compact
               label={`Receitas de ${name}`}
               value={formatCurrency(totals.receber.total)}
-              count={plural(totals.receber.count, "lançamento")}
               icon={<ArrowDownCircle />}
               tone="success"
               hint={kindHint(totals.receber, "recebido")}
@@ -144,7 +148,6 @@ export default async function PortalContadorFinanceiro({ searchParams }: { searc
               compact
               label={`Despesas de ${name}`}
               value={formatCurrency(totals.pagar.total)}
-              count={plural(totals.pagar.count, "lançamento")}
               icon={<ArrowUpCircle />}
               tone="secondary"
               hint={kindHint(totals.pagar, "pago")}

@@ -82,7 +82,7 @@ export default async function MarketingOverviewPage({ searchParams }: { searchPa
         icon={<Users />}
         tone="brand"
         href={linkIf(data.hrefs.captured)}
-        {...comparison(relativeDelta(data.captured), vsLabel, `Criados ${phrase}, sem duplicados`, `Criados ${phrase} · nenhum no período anterior`)}
+        {...comparison(relativeDelta(data.captured), vsLabel, `Criados ${phrase}, de qualquer origem, duplicados inclusos`, `Criados ${phrase} · nenhum no período anterior`)}
       />
       {/* Só a quantidade: a taxa (qualificados ÷ captados) é o cartão "Conversão para vendas". */}
       <StatCard
@@ -94,9 +94,13 @@ export default async function MarketingOverviewPage({ searchParams }: { searchPa
         href={linkIf(data.hrefs.qualified)}
         {...comparison(relativeDelta(data.qualified), vsLabel, `Qualificados ${phrase}, de qualquer data de criação`)}
       />
+      {/*
+       * Regra do indicador cpl do motor (a definição do negócio está em aberto): o investimento divide todos os leads
+       * captados, orgânicos inclusos. O clique abre os leads captados, o divisor (a mesma lista de "Leads captados").
+       */}
       <StatCard
         compact={compact}
-        label="Custo por lead de campanha"
+        label="Investimento por lead"
         value={data.cpl.value === null ? "—" : formatCurrency(data.cpl.value)}
         count={cplBase.leads > 0 && cplBase.spend > 0 ? `${formatCurrency(cplBase.spend)} ÷ ${plural(cplBase.leads, "lead")}` : undefined}
         icon={<CircleDollarSign />}
@@ -105,7 +109,7 @@ export default async function MarketingOverviewPage({ searchParams }: { searchPa
         {...comparison(
           relativeDelta(data.cpl, true),
           vsLabel,
-          cplBase.spend <= 0 ? `Sem investimento em campanhas ${phrase}` : cplBase.leads === 0 ? `Nenhum lead das campanhas ${phrase}` : `Investimento ${phrase} ÷ leads das campanhas`,
+          cplBase.spend <= 0 ? `Sem investimento em campanhas ${phrase}` : cplBase.leads === 0 ? `Nenhum lead captado ${phrase}` : `Investimento em campanhas ÷ todos os leads captados ${phrase}`,
         )}
       />
       <StatCard

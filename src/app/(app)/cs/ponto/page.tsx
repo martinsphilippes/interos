@@ -34,7 +34,8 @@ export default async function PontoPage({ searchParams }: { searchParams: Search
   const sp = await searchParams;
   const q = (Array.isArray(sp.q) ? sp.q[0] : sp.q)?.trim() ?? "";
   const filterParam = Array.isArray(sp.filtro) ? sp.filtro[0] : sp.filtro;
-  const filter: Filter | null = filterParam && filterParam in FILTERS ? (filterParam as Filter) : null;
+  // Object.hasOwn: "toString" ou "constructor" na URL não passam como filtro (o `in` olha o protótipo).
+  const filter: Filter | null = filterParam && Object.hasOwn(FILTERS, filterParam) ? (filterParam as Filter) : null;
   const { rows, overview, status } = await listPontoCompanies();
   const needle = q.toLowerCase();
   const digits = q.replace(/\D/g, "");

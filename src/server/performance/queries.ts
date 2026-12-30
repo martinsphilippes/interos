@@ -202,6 +202,7 @@ export interface MyPerformance {
   previousIndex: PerformanceIndex | null;
   /** Índice de desempenho e atingimento geral dos últimos 6 meses (até o mês do período). */
   evolution: { period: string; label: string; index: number | null; attainment: number | null }[];
+  /** `previousRate`: a taxa do período anterior inteiro (`previous`), não a do mesmo trecho. */
   sla: { rate: number | null; met: number; evaluated: number; previousRate: number | null };
   taskSummary: { done: number; total: number; previousDone: number };
   /** Atingimento médio de cada departamento no período (indicadores do mês por área). */
@@ -239,7 +240,9 @@ export async function getMyPerformance(userId: string, period: Period): Promise<
 
   const top = pickHighlights(scorecard.items);
   const previous = previousPeriod(period);
-  // Fluxos (SLA, tarefas concluídas) comparam com o mesmo trecho do anterior enquanto o período está em andamento.
+  // Tarefas concluídas (fluxo) comparam com o mesmo trecho do anterior enquanto o período está em andamento. A taxa de
+  // SLA compara com o período anterior inteiro: o trecho do anterior avalia os prazos pelo estado de hoje (o que foi
+  // concluído depois do mesmo dia fica de fora), então não é a taxa que o anterior tinha naquele ponto.
   const comparison = comparisonPeriod(period);
   const months = listRecentMonths(6, month);
   const [histories, sales, bonus, indexConfig, monthCards, previousCard, slaSummaries, tasks, areas] = await Promise.all([
@@ -249,7 +252,7 @@ export async function getMyPerformance(userId: string, period: Period): Promise<
     getPerformanceIndexConfig(),
     Promise.all(months.map((m) => (m.key === period.key ? Promise.resolve(scorecard) : getUserScorecard(userId, m, { withTrend: false, withSources: false })))),
     months.some((m) => m.key === previous.key) ? Promise.resolve(null) : getUserScorecard(userId, previous, { withTrend: false, withSources: false }),
-    getSlaSummaries([period, comparison], { ownerIds: [userId] }),
+    getSlaSummaries([period, previous], { ownerIds: [userId] }),
     list<Task>(COLLECTIONS.tasks, { where: [["assigneeId", "==", userId]] }),
     getDepartmentsAttainment(period),
   ]);

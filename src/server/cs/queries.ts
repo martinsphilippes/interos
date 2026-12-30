@@ -258,7 +258,7 @@ export interface PortfolioStats {
   renewals60: number;
   /** Mensalidade dos contratos dessas renovações (mesma regra da tela Renovações); null sem os contratos carregados. */
   renewals60Mrr: number | null;
-  /** Upsell e cross-sell abertos dos clientes da carteira, de qualquer origem. */
+  /** Upsell e cross-sell gerados pelo CS e em negociação: as "em aberto" da lista de /cs/upsell (csExpansionOpportunities). */
   openUpsell: number;
   openUpsellMrr: number;
   activationPending: number;
@@ -351,10 +351,23 @@ function daysSince(iso: string | undefined, now: Date): number | null {
 }
 
 /**
+ * Vendas adicionais (upsell e cross-sell) geradas pelo CS, sem as perdidas: a lista "Oportunidades originadas pelo CS"
+ * de /cs/upsell e a base do cartão da Carteira, que conta as em negociação dela (cartão e lista com a mesma regra).
+ * Sem recorte (equipe inteira, sem limite), de qualquer cliente; com recorte, só dos clientes da carteira da visão.
+ */
+function csExpansionOpportunities(base: CsBase, rows: readonly PortfolioRow[], scope: CsView): Opportunity[] {
+  const scopedIds = new Set(rows.map((r) => r.clientId));
+  return Array.from(base.opportunities.values())
+    .flat()
+    .filter((o) => (o.kind === "upsell" || o.kind === "cross_sell") && o.originDepartment === "cs" && o.stage !== "perdido")
+    .filter((o) => (!scope.ownerId && !scope.allows) || scopedIds.has(o.clientId));
+}
+
+/**
  * Indicadores da carteira (sem os filtros da tabela). `contractMonthly` (mensalidade por contrato) dá o valor das
  * renovações; sem ele, `renewals60Mrr` fica null.
  */
-function computeStats(base: CsBase, rows: PortfolioRow[], now: Date, contractMonthly?: Map<string, number>): PortfolioStats {
+function computeStats(base: CsBase, rows: PortfolioRow[], scope: CsView, now: Date, contractMonthly?: Map<string, number>): PortfolioStats {
   const ids = new Set(rows.map((r) => r.clientId));
   const in60 = new Date(now.getTime() + 60 * DAY_MS).toISOString();
   const byLevel: Record<HealthLevel, number> = { saudavel: 0, atencao: 0, risco: 0 };
@@ -365,7 +378,7 @@ function computeStats(base: CsBase, rows: PortfolioRow[], now: Date, contractMon
     mrrByLevel[r.healthLevel] += r.mrr;
   }
   const renewals = base.renewals.filter((r) => ids.has(r.clientId) && OPEN_RENEWAL.has(r.status) && r.dueDate <= in60);
-  const upsell = rows.flatMap((r) => (base.opportunities.get(r.clientId) ?? []).filter((o) => OPEN_OPPORTUNITY.has(o.stage) && (o.kind === "upsell" || o.kind === "cross_sell")));
+  const upsell = csExpansionOpportunities(base, rows, scope).filter((o) => OPEN_OPPORTUNITY.has(o.stage));
   return {
     clients: rows.length,
     mrr: rows.reduce((s, r) => s + r.mrr, 0),
@@ -418,7 +431,7 @@ export async function getPortfolio(user: CurrentUser, params: SearchParams): Pro
     scope: publicScope(scope),
     filters: { ...filters, ownerId: scope.ownerId },
     ...pageOf(rows, one(params, "pagina"), PAGE_SIZE),
-    stats: computeStats(base, scoped, now, new Map(contracts.map((c) => [c.id, c.monthlyTotal || 0]))),
+    stats: computeStats(base, scoped, scope, now, new Map(contracts.map((c) => [c.id, c.monthlyTotal || 0]))),
     owners: ownersWithin(csUsers, scope).sort(byName),
     products: Array.from(productNames.keys())
       .sort((a, b) => a.localeCompare(b, "pt-BR"))
@@ -440,7 +453,7 @@ export async function listPortfolio(filters: PortfolioFilters = {}, user?: Curre
 export async function getCsOverview(user: CurrentUser, requestedScope?: string): Promise<PortfolioStats> {
   const now = new Date();
   const [base, scope] = await Promise.all([loadBase(), resolveCsView(user, "cs.carteira", requestedScope)]);
-  return computeStats(base, buildRows(base, scope, now), now);
+  return computeStats(base, buildRows(base, scope, now), scope, now);
 }
 
 // ---------------------------------------------------------------------------
@@ -989,6 +1002,10 @@ export async function listRisks(user: CurrentUser, params: SearchParams): Promis
 
 export type UpsellCell = "contratado" | "em_implantacao" | "oportunidade" | "disponivel";
 
+/** Recortes da lista de oportunidades do CS abertos pelos cartões (?situacao=): as em negociação ou as ganhas. */
+export const UPSELL_SITUATIONS = ["abertas", "ganhas"] as const;
+export type UpsellSituation = (typeof UPSELL_SITUATIONS)[number];
+
 interface UpsellRow {
   clientId: string;
   tradeName: string;
@@ -1000,7 +1017,8 @@ interface UpsellRow {
 /** `total` conta os clientes que passam na busca; `rows` traz só os da página. */
 export interface UpsellMatrix extends Paged<UpsellRow> {
   scope: CsScope;
-  filters: { q?: string; productId?: string };
+  /** `situation` recorta só a lista de oportunidades (os indicadores contam a lista inteira). */
+  filters: { q?: string; productId?: string; situation?: UpsellSituation };
   /** Catálogo ativo, para o filtro de produto. */
   catalog: { id: string; name: string }[];
   /** Clientes da carteira selecionada, sem a busca. */
@@ -1047,24 +1065,22 @@ export async function getUpsellMatrix(user: CurrentUser, params: SearchParams): 
   const columns = product ? [product] : base.catalog;
   const paged = pageOf(rows.filter((r) => matchesName(r, q)), one(params, "pagina"), PAGE_SIZE);
 
-  const scopedIds = new Set(rows.map((r) => r.clientId));
   const names = new Map(base.clients.map((c) => [c.id, c.tradeName]));
-  const csOpps = Array.from(base.opportunities.values())
-    .flat()
-    .filter((o) => (o.kind === "upsell" || o.kind === "cross_sell") && o.originDepartment === "cs" && o.stage !== "perdido")
-    .filter((o) => (!scope.ownerId && !scope.allows) || scopedIds.has(o.clientId))
-    .sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1));
+  const csOpps = csExpansionOpportunities(base, rows, scope).sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1));
   const open = csOpps.filter((o) => OPEN_OPPORTUNITY.has(o.stage));
   const won = csOpps.filter((o) => o.stage === "ganho");
+  const situationParam = one(params, "situacao");
+  const situation = UPSELL_SITUATIONS.find((s) => s === situationParam);
+  const listed = situation === "abertas" ? open : situation === "ganhas" ? won : csOpps;
   return {
     scope: publicScope(scope),
-    filters: { q, productId: product?.id },
+    filters: { q, productId: product?.id, ...(situation ? { situation } : {}) },
     catalog: base.catalog.map((p) => ({ id: p.id, name: p.name })),
     clients: rows.length,
     ...paged,
     rows: paged.rows.map((r) => ({ clientId: r.clientId, tradeName: r.tradeName, healthLevel: r.healthLevel, healthScore: r.healthScore, cells: cellsOf(r.clientId, columns) })),
     products: columns.map((p) => ({ id: p.id, name: p.name, monthlyPrice: p.monthlyPrice, setupPrice: p.setupPrice, missingPrice: isMissingPrice(p) })),
-    opportunities: csOpps.map((o) => ({
+    opportunities: listed.map((o) => ({
       id: o.id,
       title: o.title,
       clientId: o.clientId,

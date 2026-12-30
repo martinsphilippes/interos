@@ -187,6 +187,8 @@ export interface ContractListResult {
 function matchesStatus(contract: Contract, status: string | undefined, releasedMonth: string): boolean {
   if (!status) return true;
   if (status === "liberados_mes") return contract.status === "liberado" && monthOf(contract.releasedAt) === releasedMonth;
+  // Liberados com a vigência em curso: os que compõem a receita mensal (MRR) e os "Contratos ativos" (D24b).
+  if (status === "vigentes") return contract.status === "liberado" && !isContractExpired(contract);
   if (status in CONTRACT_QUEUE_GROUPS) return inContractQueueGroup(contract, status as ContractQueueGroup);
   return contract.status === status;
 }

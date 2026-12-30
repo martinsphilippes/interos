@@ -77,13 +77,13 @@ export interface MarketingWorkspace {
   range: PeriodRange;
   /** Período de comparação curto ("1 a 15/nov"): mês e ano em andamento contra o mesmo trecho do anterior. */
   previousLabel: string;
-  /** Leads criados no período, sem os marcados como duplicados. */
+  /** Leads criados no período, de qualquer origem e com os marcados como duplicados (como a lista de leads mostra). */
   captured: WorkspaceMetric;
   /** Leads qualificados (MQL) no período, pela data da qualificação. */
   qualified: WorkspaceMetric;
-  /** Custo por lead de campanha: investimento das campanhas ÷ leads captados que vieram delas. */
+  /** Investimento por lead: investimento das campanhas ÷ todos os leads captados (a regra do indicador cpl do motor). */
   cpl: WorkspaceMetric;
-  /** Base do custo por lead do período atual. */
+  /** Base do investimento por lead do período atual (`leads` = os leads captados). */
   cplBase: { spend: number; leads: number };
   /** Leads captados no período já passados para Vendas (qualificado ou convertido) ÷ captados (0–1). */
   conversion: WorkspaceMetric;
