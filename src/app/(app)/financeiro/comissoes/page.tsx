@@ -112,7 +112,7 @@ export default async function CommissionsPage({ searchParams }: { searchParams: 
           ...(own ? [] : [{ param: "vendedor", label: "Vendedor", allLabel: "Todos os vendedores", options: ws.facets.sellers }]),
           { param: "status", label: "Situação", allLabel: "Todas as situações", options: COMMISSION_STATUSES.map((s) => ({ value: s, label: COMMISSION_STATUS_LABELS[s] })) },
           { param: "competencia", label: "Competência", allLabel: "Todas as competências", options: ws.facets.competences },
-          { param: "cliente", label: "Cliente", allLabel: "Todos os clientes", options: ws.facets.clients },
+          { param: "cliente", label: "Cliente", allLabel: "Todos os clientes", options: ws.facets.clients, clientSearch: true },
           { param: "contrato", label: "Contrato", allLabel: "Todos os contratos", options: ws.facets.contracts },
         ]}
       />

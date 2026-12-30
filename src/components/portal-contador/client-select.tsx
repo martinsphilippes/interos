@@ -24,6 +24,8 @@ export interface ClientSelectProps {
   label: string;
   /** O que aparece sem nada escolhido. */
   placeholder: string;
+  /** Dica do campo de busca; troque quando a lista não traz o CNPJ. */
+  searchPlaceholder?: string;
   /** Opções antes dos clientes (ex.: "Do escritório", "Todos os clientes"). */
   extra?: readonly ClientSelectOption[];
   invalid?: boolean;
@@ -35,7 +37,7 @@ export interface ClientSelectProps {
 const MAX_SHOWN = 50;
 
 /** Escolha de um cliente digitando parte do nome ou do CNPJ: serve para bases de milhares. */
-export function ClientSelect({ clients, value, onChange, label, placeholder, extra = [], invalid, disabled, className }: ClientSelectProps) {
+export function ClientSelect({ clients, value, onChange, label, placeholder, searchPlaceholder = "Nome ou CNPJ", extra = [], invalid, disabled, className }: ClientSelectProps) {
   const [open, setOpen] = React.useState(false);
   const chosen = [...extra, ...clients].find((c) => c.id === value);
   return (
@@ -62,6 +64,7 @@ export function ClientSelect({ clients, value, onChange, label, placeholder, ext
           extra={extra}
           value={value}
           label={label}
+          searchPlaceholder={searchPlaceholder}
           onPick={(id) => {
             setOpen(false);
             if (id !== value) onChange(id);
@@ -72,7 +75,7 @@ export function ClientSelect({ clients, value, onChange, label, placeholder, ext
   );
 }
 
-function Options({ clients, extra, value, label, onPick }: { clients: readonly ClientSelectOption[]; extra: readonly ClientSelectOption[]; value: string; label: string; onPick: (id: string) => void }) {
+function Options({ clients, extra, value, label, searchPlaceholder, onPick }: { clients: readonly ClientSelectOption[]; extra: readonly ClientSelectOption[]; value: string; label: string; searchPlaceholder: string; onPick: (id: string) => void }) {
   const [q, setQ] = React.useState("");
   const [active, setActive] = React.useState(0);
   const listId = React.useId();
@@ -100,7 +103,7 @@ function Options({ clients, extra, value, label, onPick }: { clients: readonly C
         autoFocus
         value={q}
         maxLength={100}
-        placeholder="Nome ou CNPJ"
+        placeholder={searchPlaceholder}
         onChange={(e) => {
           setQ(e.target.value);
           setActive(0);
