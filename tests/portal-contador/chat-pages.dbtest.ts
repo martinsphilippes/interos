@@ -27,11 +27,14 @@ import ChatScreen from "@/app/(contador)/portal-contador/conversas/page";
 import BatchesScreen from "@/app/(contador)/portal-contador/conversas/envios/page";
 import BatchScreen from "@/app/(contador)/portal-contador/conversas/envios/[id]/page";
 import NewBatchScreen from "@/app/(contador)/portal-contador/conversas/envios/novo/page";
+import SettingsScreen from "@/app/(contador)/portal-contador/conversas/ajustes/page";
+import TemplatesScreen from "@/app/(contador)/portal-contador/conversas/modelos/page";
 import Overview from "@/app/(contador)/portal-contador/page";
 import { COLLECTIONS } from "@/domain/types";
-import type { ChatChannel } from "@/domain/partners/office-chat";
+import { usageId, type ChatChannel, type ChatUsage } from "@/domain/partners/office-chat";
 import type { ChatBatch } from "@/domain/partners/office-chat-batch";
-import { update } from "@/server/db";
+import type { PartnerOffice } from "@/domain/partners/types";
+import { create, update } from "@/server/db";
 import { PARTNER_SESSION_COOKIE, encodePartnerSession } from "@/server/auth/partner-session-token";
 import { cancelBatch, createBatch, reviewBatch, runBatches, type BatchOrder } from "@/server/partners/chat/batches";
 import { driveFile, removeWorlds, restoreOutside, world, type World } from "./client-app-world";
@@ -252,6 +255,140 @@ describe("envio em lote", () => {
     await update<ChatChannel>(COLLECTIONS.partnerChatChannels, w.channel.id, { status: "desligado" });
     expect((await show(BatchesScreen)).text).toContain("Ligue o WhatsApp do escritório");
     expect((await show(NewBatchScreen)).text).toContain("Ligue o WhatsApp do escritório");
+  });
+});
+
+describe("ajustes", () => {
+  const turn = (w: ChatWorld, data: Partial<ChatChannel>) => update<ChatChannel>(COLLECTIONS.partnerChatChannels, w.channel.id, data);
+
+  it("só o responsável abre; sem número, a tela é o convite para ligar", async () => {
+    const w = await world({ app: false, submodules: ["meus-clientes", "documentos", "conversas"] });
+    for (const who of ["bruno", "carla"] as const) {
+      signIn(w, who);
+      await expect(show(SettingsScreen)).rejects.toThrow("REDIRECT /portal-contador/conversas");
+    }
+    signIn(w, "ana");
+    const { text } = await show(SettingsScreen);
+    expect(text).toContain("Ligue o WhatsApp do escritório");
+    expect(text).toContain("Ligar um número");
+    for (const later of ["Respostas prontas", "Horário de atendimento", "Uso do mês"]) expect(text).not.toContain(later);
+  });
+
+  it("mostra o número, como se atende, o uso do mês e os contatos particulares", async () => {
+    const w = await chatWorld();
+    await turn(w, { label: "Principal", name: "Contábil Horizonte", onApp: true, contactSync: "pronta", historySync: "chegando", historyProgress: 40, connectedByName: "Ana", health: { at: new Date().toISOString(), sends: "sim", problems: [], dailyLimit: 250, quality: "boa" } });
+    await settings(w, { quickReplies: [{ id: "q1", title: "Prazo", text: "Até o dia 15." }], hours: [null, ...Array.from({ length: 5 }, () => ({ from: "09:00", to: "17:00" })), null], closedOn: true });
+    await create<ChatUsage>(COLLECTIONS.partnerChatUsage, { officeId: w.id, channelId: w.channel.id, month: new Date().toISOString().slice(0, 7), received: 420, sent: 388, billed: { gratis: 300, utilidade: 40, divulgacao: 10 }, waits: { "15min": 60, "1h": 30, "4h": 10 } } as never, usageId(w.channel.id, new Date()));
+    await makeChat(w, { savedName: "Mãe", personal: true, phone: "5588999990000" });
+    signIn(w, "ana");
+    const { text } = await show(SettingsScreen);
+    for (const part of ["Principal", "Ligado", "os clientes veem “Contábil Horizonte”", "até 250 pessoas por dia", "Contatos do celular recebidos", "Ligado por Ana", "Mudar o nome", "Desligar"]) expect(text).toContain(part);
+    // O escritório só tem um número contratado: ligar outro não aparece, e a tela diz a quem pedir.
+    expect(text).not.toContain("Ligar outro número");
+    expect(text).toContain("O escritório pode ter um número ligado ao mesmo tempo. Para ter mais, fale com a Intercert.");
+    expect(text).toContain("Nosso atendimento é de segunda a sexta, das 9h às 17h.");
+    expect(text).toContain("Prazo");
+    // 40 avisos a 3,5 centavos e 10 de divulgação a 32,17.
+    for (const part of ["Recebidas", "300 de 1.000", "Avisos e documentos · 40", "R$ 1,40", "Divulgação · 10", "R$ 3,22", "R$ 4,62", "90% das conversas tiveram resposta em até 1 hora"]) expect(text.replace(/\u00a0/g, " ").replace(/\s+/g, " ")).toContain(part);
+    expect(text).toContain("Tirar a marca de Mãe");
+  });
+
+  it("número que caiu diz por quê e oferece ligar de novo; com vaga, cabe outro", async () => {
+    const w = await chatWorld();
+    await turn(w, { status: "caiu", statusReason: "A conta da Meta foi desligada." });
+    await update<PartnerOffice>(COLLECTIONS.partnerOffices, w.id, { chatNumbers: 2 });
+    signIn(w, "ana");
+    const { text } = await show(SettingsScreen);
+    expect(text).toContain("A conta da Meta foi desligada. No celular, o WhatsApp continua funcionando.");
+    expect(text).toContain("Ligar de novo");
+    expect(text).toContain("Ligar outro número");
+  });
+
+  it("o que a Meta aponta aparece com o caminho para resolver", async () => {
+    const w = await chatWorld();
+    await turn(w, { health: { at: new Date().toISOString(), sends: "nao", problems: ["Falta uma forma de pagamento na conta da Meta."], quality: "baixa" } });
+    signIn(w, "ana");
+    const { text, html } = await show(SettingsScreen);
+    expect(text).toContain("Falta uma forma de pagamento na conta da Meta.");
+    expect(text).toContain("Muita gente bloqueou ou denunciou as mensagens deste número.");
+    expect(html).toContain('href="https://business.facebook.com/wa/manage/home/"');
+  });
+
+  it("número achado na conta e nunca ligado fica à parte", async () => {
+    const w = await chatWorld();
+    await linkNumber(w, { phone: "558833334444", status: "desligado", connectedAt: undefined });
+    await update<PartnerOffice>(COLLECTIONS.partnerOffices, w.id, { chatNumbers: 3 });
+    signIn(w, "ana");
+    const { text } = await show(SettingsScreen);
+    expect(text).toContain("Também na conta da Meta, ainda sem ligar");
+    expect(text).toContain("Ligar (88) 3333-4444");
+    expect(text).toContain("Tirar (88) 3333-4444 da lista");
+  });
+
+  it("nenhum segredo vai para o navegador, nem o código que a Meta devolveu a quem não pode ligar", async () => {
+    const w = await chatWorld();
+    await turn(w, { pinSealed: "segredo-do-codigo" });
+    signIn(w, "ana");
+    const sent = JSON.stringify((await SettingsScreen({ searchParams: Promise.resolve({ code: "volta-da-meta", state: "abc" }) })).props);
+    expect(sent).toContain("volta-da-meta");
+    for (const secret of ["tokenSealed", "pinSealed", "segredo-do-codigo", "chave-do-escritorio", "wabaId", "keys"]) expect(sent).not.toContain(secret);
+    signIn(w, "bruno");
+    await expect(show(SettingsScreen, { code: "volta-da-meta", state: "abc" })).rejects.toThrow("REDIRECT /portal-contador/conversas");
+  });
+});
+
+describe("modelos", () => {
+  it("com a conta vazia, começa pelos quatro prontos; quem só consulta lê", async () => {
+    const w = await chatWorld();
+    signIn(w, "bruno");
+    const { text } = await show(TemplatesScreen);
+    for (const part of ["Comece pelos modelos prontos", "Pedir documentos", "Retomar conversa", "Mandar os 4 para a análise", "Novo modelo"]) expect(text).toContain(part);
+    signIn(w, "carla");
+    const reader = await show(TemplatesScreen);
+    for (const part of ["Mandar os 4", "Novo modelo", "Atualizar com a Meta"]) expect(reader.text).not.toContain(part);
+    expect(reader.text).toContain("Nenhum modelo ainda.");
+  });
+
+  it("lista cada um com a situação, o texto e o motivo; o recusado que já foi trocado some", async () => {
+    const w = await chatWorld();
+    await makeTemplate(w, { title: "Documento", status: "recusado", reason: "INVALID_FORMAT", body: "Texto antigo de {{1}} aqui.", createdAt: "2026-11-01T10:00:00.000Z" });
+    await makeTemplate(w, { title: "Documento", body: "Segue um documento de {{1}}: {{2}}. Obrigado!", fields: [{ key: "cliente", label: "Cliente" }, { key: "documento", label: "Documento" }] });
+    await makeTemplate(w, { title: "Oferta de fim de ano", standard: undefined, header: undefined, category: "divulgacao", status: "recusado", reason: "PROMOTIONAL", body: "Abra sua empresa em {{1}} com a gente.", fields: [{ key: "livre", label: "Cidade" }] });
+    await makeTemplate(w, { title: "Com foto", standard: undefined, header: "outro", body: "Boas festas!", fields: [] });
+    signIn(w, "bruno");
+    const { text } = await show(TemplatesScreen);
+    expect(text).toContain("Documento Aprovado leva um PDF Segue um documento de Cliente : Documento . Obrigado!");
+    expect(text).not.toContain("Texto antigo");
+    expect(text).toContain("Oferta de fim de ano Recusado Divulgação");
+    expect(text).toContain("Abra sua empresa em Cidade com a gente.");
+    expect(text).toContain("Tem foto, vídeo ou botão que o ConnectInter ainda não preenche");
+    // O de documento já está aprovado: faltam os outros três.
+    expect(text).toContain("Mandar os 3 para a análise");
+  });
+
+  it("com o número caído, não dá para criar, e só o responsável é levado aos ajustes", async () => {
+    const w = await chatWorld();
+    await makeTemplate(w);
+    await update<ChatChannel>(COLLECTIONS.partnerChatChannels, w.channel.id, { status: "caiu" });
+    signIn(w, "bruno");
+    const team = await show(TemplatesScreen);
+    expect(team.text).toContain("Este número caiu");
+    expect(team.text).toContain("Avise o responsável pelo escritório.");
+    for (const part of ["Novo modelo", "para a análise", "Atualizar com a Meta"]) expect(team.text).not.toContain(part);
+    signIn(w, "ana");
+    expect((await show(TemplatesScreen)).html).toContain('href="/portal-contador/conversas/ajustes"');
+  });
+
+  it("dois números em contas diferentes: cada um com os seus; sem número, leva a ligar", async () => {
+    const w = await chatWorld();
+    const other = await linkNumber(w, { label: "Fiscal" });
+    await makeTemplate(w, { wabaId: other.wabaId, title: "Só do fiscal" });
+    signIn(w, "ana");
+    const { text } = await show(TemplatesScreen);
+    expect(text).toContain("Modelos de Fiscal");
+    expect(text.match(/Novo modelo/g)).toHaveLength(1);
+    for (const id of [w.channel.id, other.id]) await update<ChatChannel>(COLLECTIONS.partnerChatChannels, id, { status: "desligado" });
+    expect((await show(TemplatesScreen)).text).toContain("Ligue o WhatsApp do escritório");
   });
 });
 

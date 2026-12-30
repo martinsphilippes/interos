@@ -51,6 +51,8 @@ export const NOTICE_HREF = `${BATCHES_PATH}/novo?tipo=aviso`;
 export const batchHref = (id: string): string => `${BATCHES_PATH}/${encodeURIComponent(id)}`;
 export const chatApi = (id: string, officeId: string): string => `${CHAT_API}/${encodeURIComponent(id)}?${new URLSearchParams({ escritorio: officeId })}`;
 export const batchApi = (id: string, officeId: string): string => `${CHAT_API}/envios/${encodeURIComponent(id)}?${new URLSearchParams({ escritorio: officeId })}`;
+/** Onde a Meta deixa cadastrar o cartão, ver bloqueios e acertar o nome do número. */
+export const META_MANAGER = "https://business.facebook.com/wa/manage/home/";
 /** O cadastro do cliente, onde se põe o telefone que falta. */
 export const clientHref = (name: string): string => `/portal-contador/meus-clientes?${new URLSearchParams({ q: name, situacao: "todos" })}`;
 export const mediaHref = (messageId: string, download = false): string => `${CHAT_API}/midia/${encodeURIComponent(messageId)}${download ? "?download=1" : ""}`;
