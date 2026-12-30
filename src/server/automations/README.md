@@ -24,7 +24,9 @@
 `sweeps.ts` registra as varreduras nativas (`sla_alerts`, `followup_vendas`, `oportunidades_paradas`,
 `leads_sem_contato_24h`, `indices_reajuste` — meses novos dos índices de reajuste no Banco Central/IPEA —,
 `renovacoes`, `reajustes_contratos` — reajuste anual dos contratos na data-base —, `saude_clientes`, `implantacoes_atrasadas`, `tarefas_recorrentes`,
-`kpi_snapshots`, `processos_esperas`, `cobrancas_vencidas`, `contratos_alertas`, `comissoes`,
+`kpi_snapshots`, `processos_esperas`, `cobrancas_vencidas`, `contratos_alertas`, `licencas_erp` — fim do teste grátis
+do ERP (tarefa do vendedor) e desligamento agendado que chegou à data (módulo cobrado à parte sai do contrato), etapa
+2c-2 —, `comissoes`,
 `conciliacao_bancaria` — só age com provedor de cobrança conectado, senão "ignorada" —, `regua_cobranca` — marcos
 da régua de cobrança, idempotente por cobrança e marco, desligada por padrão; ambas rodam também de forma
 preguiçosa ao abrir Cobranças/Contas a Receber —, `cobrancas_recorrentes` — horizonte rolante das mensalidades de
