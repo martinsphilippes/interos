@@ -10,6 +10,7 @@ import {
   currentStandard,
   draftPreview,
   fieldsIn,
+  putField,
   missingStandards,
   parseTemplateText,
   standardTemplate,
@@ -66,6 +67,22 @@ describe("escrever um modelo", () => {
     expect(checkTemplate({ title: "ab", text: "Oi, tudo bem?" })).toMatchObject({ about: "nome" });
     expect(checkTemplate({ title: "Cobrar documentos", text: "" })).toMatchObject({ about: "texto" });
     expect(checkTemplate({ title: "a".repeat(41), text: "Oi, tudo bem?" })).toHaveProperty("error");
+  });
+});
+
+describe("pôr um campo no texto", () => {
+  it.each([
+    ["Oi, !", 4, 4, "Oi, {contato}!", 4],
+    ["Oi", 2, 2, "Oi {contato}", 3],
+    ["Oi, tudo bem?", 4, 4, "Oi, {contato} tudo bem?", 4],
+    ["Oi, {cliente}{mês}", 13, 13, "Oi, {cliente} {contato} {mês}", 14],
+    ["Oi, fulano!", 4, 10, "Oi, {contato}!", 4],
+    ["", 0, 0, "{contato}", 0],
+    // O cursor no fim da palavra, com o lugar do campo já deixado.
+    ["Ficou para . Confirma?", 10, 10, "Ficou para {contato}. Confirma?", 11],
+    ["Ficou para (ver anexo)", 10, 10, "Ficou para {contato} (ver anexo)", 11],
+  ])("%j, de %i a %i", (text, from, to, out, at) => {
+    expect(putField(text, from, to, "contato")).toEqual({ text: out, at });
   });
 });
 

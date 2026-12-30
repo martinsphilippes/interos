@@ -104,6 +104,16 @@ export function fieldsIn(text: string): TemplateField[] {
   return fields;
 }
 
+/** Põe um campo no lugar do trecho marcado, sem grudar na palavra ao lado: modelo aprovado não se corrige. `at`: onde ele ficou. */
+export function putField(text: string, from: number, to: number, name: string): { text: string; at: number } {
+  const [before, after] = [text.slice(0, from), text.slice(to)];
+  const glued = /[\p{L}\d}]$/u.test(before);
+  const left = glued ? `${before} ` : before;
+  // O celular põe o cursor no fim da palavra: o espaço que a pessoa deixou para o campo sobraria antes do ponto.
+  const right = glued ? after.replace(/^ (?=[.,;:!?)])/, "") : after;
+  return { text: `${left}{${name}}${/^[\p{L}\d{]/u.test(right) ? " " : ""}${right}`, at: left.length };
+}
+
 /** Como a mensagem chega, com a amostra no lugar de cada campo. O que ainda não tem amostra fica entre chaves. */
 export const draftPreview = (text: string, fields: readonly TemplateField[], examples: readonly string[]): string =>
   text.trim().replace(FIELD, (all, typed: string) => {

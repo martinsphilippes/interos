@@ -115,9 +115,10 @@ describe("a porta de entrada", () => {
 describe("mensagem do cliente", () => {
   it("abre a conversa com quem cuida do cliente, e o repetido não duplica", async () => {
     const w = await chatWorld();
-    // O WhatsApp entrega o celular sem o nono dígito, e o cadastro tem com.
-    await receive(w, { id: "d1", text: "Cadê minha guia?" });
-    await receive(w, { id: "d1", text: "Cadê minha guia?" });
+    // O WhatsApp entrega o celular sem o nono dígito, e o cadastro tem com. O aviso repetido é igual, até na hora.
+    const said = { id: "d1", text: "Cadê minha guia?", at: ago(1) };
+    await receive(w, said);
+    await receive(w, said);
     const chat = await only(w);
     expect(chat).toMatchObject({ phone: JOANA, profileName: "Joana", status: "aberta", live: true, unread: 1, assigneeId: w.bruno.id, lastText: "Cadê minha guia?", lastFrom: "cliente" });
     expect(chat.waitingSince).toBe(chat.lastInboundAt);

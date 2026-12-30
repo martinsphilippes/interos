@@ -9,6 +9,7 @@ import {
   checkTemplate,
   draftPreview,
   fieldsIn,
+  putField,
   templateExamples,
   withoutExample,
   type AutoField,
@@ -55,12 +56,12 @@ export function TemplateForm({ officeId, accounts, create, onClose }: { officeId
   const insert = (name: string, rename = false) => {
     const box = area.current;
     if (!box) return;
-    const from = box.selectionStart;
-    set({ text: `${f.text.slice(0, from)}{${name}}${f.text.slice(box.selectionEnd)}` });
-    const end = from + name.length + 2;
+    const { text, at } = putField(f.text, box.selectionStart, box.selectionEnd, name);
+    set({ text });
+    const end = at + name.length + 2;
     requestAnimationFrame(() => {
       box.focus();
-      box.setSelectionRange(rename ? from + 1 : end, rename ? end - 1 : end);
+      box.setSelectionRange(rename ? at + 1 : end, rename ? end - 1 : end);
     });
   };
 
