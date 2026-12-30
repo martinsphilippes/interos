@@ -50,6 +50,7 @@ import { dateKey, formatCurrency, formatDate, formatDateKey, formatNumber } from
 import { inPool } from "@/lib/pool";
 import { billingLabel } from "./billing-message";
 import { ONE_BY_ONE_MAX, round2, SYSTEM_ACTOR } from "./billing";
+import { billingNumber, billingOrigin, isStandaloneBilling } from "@/domain/standalone-billing";
 
 const BILLING = COLLECTIONS.billing;
 /**
@@ -125,9 +126,13 @@ async function patchInTx<R>(billingId: string, decide: (current: Billing) => { p
   });
 }
 
+/** " do contrato CT-2026-0001" ou, sem contrato, " (cobrança avulsa AV-2026-0001)"; "" quando o contrato não foi achado. */
+const ofBilling = (b: Billing, contract: Contract | null) => (contract ? ` do contrato ${contract.number}` : isStandaloneBilling(b) ? ` (${billingOrigin(b, contract)})` : "");
+const dotNumber = (b: Billing, contract: Contract | null) => (contract || isStandaloneBilling(b) ? ` · ${billingNumber(b, contract)}` : "");
+
 /** "Mensalidade 3 do contrato CT-2026-0001 · vence 10/01/2027 · R$ 290,00" — para achar o boleto no Net Empresa. */
 function billingRef(b: Billing, contract: Contract | null): string {
-  return `${billingLabel(b)}${contract ? ` do contrato ${contract.number}` : ""} · vence ${formatDate(b.dueDate)} · ${formatCurrency(b.amount)}`;
+  return `${billingLabel(b)}${ofBilling(b, contract)} · vence ${formatDate(b.dueDate)} · ${formatCurrency(b.amount)}`;
 }
 
 function staleMessage(b: Billing, contract: Contract | null): string {
@@ -207,13 +212,13 @@ async function recordDoubt(billing: Billing, contract: Contract | null, message:
     actor,
     clientId: billing.clientId,
     entity: { type: "billing", id: billing.id },
-    title: `Emissão do boleto em dúvida: ${billingLabel(billing)}${contract ? ` do contrato ${contract.number}` : ""}`,
+    title: `Emissão do boleto em dúvida: ${billingLabel(billing)}${ofBilling(billing, contract)}`,
     description: message,
     department: "financeiro",
     payload: { billingId: billing.id, contractId: billing.contractId, emission: "duvida" },
     timeline: false,
   });
-  await notifyFinance(billing, contract, { title: `Boleto em dúvida: ${billingLabel(billing)}${contract ? ` · ${contract.number}` : ""}`, body: message, key: `emissao_duvida_${billing.id}_${messageKey(message)}`, kind: "critica" });
+  await notifyFinance(billing, contract, { title: `Boleto em dúvida: ${billingLabel(billing)}${dotNumber(billing, contract)}`, body: message, key: `emissao_duvida_${billing.id}_${messageKey(message)}`, kind: "critica" });
 }
 
 /**
@@ -289,14 +294,14 @@ export async function emitBillingAtBank(billingId: string, actor: UserRef, optio
         actor,
         clientId: billing.clientId,
         entity: { type: "billing", id: billingId },
-        title: `O boleto não foi emitido: ${billingLabel(billing)}${contract ? ` do contrato ${contract.number}` : ""}`,
+        title: `O boleto não foi emitido: ${billingLabel(billing)}${ofBilling(billing, contract)}`,
         description: `${message}${options.mode === "automatica" ? " · a emissão automática tenta de novo amanhã; corrigido o motivo, «Emitir no banco» tenta na hora" : ""}`,
         department: "financeiro",
         payload: { billingId, contractId: billing.contractId, emission: "recusado", mode: options.mode },
         timeline: false,
       });
       if (options.mode === "automatica") {
-        const notice: BillingNotice = { billing, contract, title: `Banco recusou o boleto: ${billingLabel(billing)}${contract ? ` · ${contract.number}` : ""}`, body: message, key: `emissao_recusa_${billingId}_${messageKey(message)}`, reason: message };
+        const notice: BillingNotice = { billing, contract, title: `Banco recusou o boleto: ${billingLabel(billing)}${dotNumber(billing, contract)}`, body: message, key: `emissao_recusa_${billingId}_${messageKey(message)}`, reason: message };
         if (options.onRefusal) options.onRefusal(notice);
         else await notifyFinance(billing, contract, notice);
       }
@@ -333,7 +338,7 @@ export async function emitBillingAtBank(billingId: string, actor: UserRef, optio
   });
   const problems = written?.problems ?? charge.problems ?? [];
   const warnings = charge.warnings ?? [];
-  const where = `${billingLabel(billing)}${contract ? ` do contrato ${contract.number}` : ""}`;
+  const where = `${billingLabel(billing)}${ofBilling(billing, contract)}`;
   if (problems.length > 0) {
     const body = `${problems.join(" · ")}${charge.instructions ? ` · ${charge.instructions}` : ""}`;
     await emitEvent({
@@ -347,7 +352,7 @@ export async function emitBillingAtBank(billingId: string, actor: UserRef, optio
       payload: { billingId, contractId: billing.contractId, emission: "a_conferir", provider: charge.provider, externalId: charge.externalId ?? null, mode: options.mode },
       timeline: false,
     });
-    await notifyFinance(billing, contract, { title: `Boleto a conferir: ${billingLabel(billing)}${contract ? ` · ${contract.number}` : ""}`, body, key: `emissao_conferir_${billingId}_${messageKey(body)}`, kind: "critica" });
+    await notifyFinance(billing, contract, { title: `Boleto a conferir: ${billingLabel(billing)}${dotNumber(billing, contract)}`, body, key: `emissao_conferir_${billingId}_${messageKey(body)}`, kind: "critica" });
     return { kind: "a_conferir", billingId, message: "O banco registrou o boleto, mas há o que conferir antes de enviar ao cliente", problems };
   }
   await emitEvent({
@@ -472,13 +477,13 @@ export async function runBankEmissions(now: Date = new Date(), options: { deadli
         result.expired += 1;
         const contract = await getById<Contract>(COLLECTIONS.contracts, b.contractId);
         const body = `A cobrança venceu em ${formatDate(b.dueDate)} sem o boleto registrado no banco${b.emissionError ? ` (última recusa do banco: ${b.emissionError})` : ""}. Combine o pagamento com o cliente; se emitir um boleto à mão no Net Empresa, registre-o com «Registrar boleto».`;
-        expired.push({ billing: b, contract, title: `Venceu sem boleto: ${billingLabel(b)}${contract ? ` · ${contract.number}` : ""}`, body, key: `emissao_vencida_${b.id}` });
+        expired.push({ billing: b, contract, title: `Venceu sem boleto: ${billingLabel(b)}${dotNumber(b, contract)}`, body, key: `emissao_vencida_${b.id}` });
         await emitEvent({
           type: "note.added",
           actor: SYSTEM_ACTOR,
           clientId: b.clientId,
           entity: { type: "billing", id: b.id },
-          title: `Venceu sem boleto no banco: ${billingLabel(b)}${contract ? ` do contrato ${contract.number}` : ""}`,
+          title: `Venceu sem boleto no banco: ${billingLabel(b)}${ofBilling(b, contract)}`,
           description: body,
           department: "financeiro",
           payload: { billingId: b.id, contractId: b.contractId, emission: "vencida_sem_boleto" },
@@ -566,7 +571,7 @@ export async function releaseBankEmission(billingId: string, actor: UserRef, now
     actor,
     clientId: out.before.clientId,
     entity: { type: "billing", id: billingId },
-    title: `Emissão no banco liberada: ${billingLabel(out.before)}${contract ? ` do contrato ${contract.number}` : ""}`,
+    title: `Emissão no banco liberada: ${billingLabel(out.before)}${ofBilling(out.before, contract)}`,
     description: `${actor.name} conferiu no Net Empresa que o boleto não existe · ${out.chargeStatus === "emissao_agendada" ? "volta para a emissão automática" : "o vencimento passou: registre o boleto à mão"}`,
     department: "financeiro",
     payload: { billingId, contractId: out.before.contractId, emission: "liberada", previousError: out.before.emissionError ?? null },
@@ -605,7 +610,7 @@ export async function scheduleBankEmission(billingId: string, actor: UserRef, op
     actor,
     clientId: out.before.clientId,
     entity: { type: "billing", id: billingId },
-    title: `Emissão automática do boleto: ${billingLabel(out.before)}${contract ? ` do contrato ${contract.number}` : ""}`,
+    title: `Emissão automática do boleto: ${billingLabel(out.before)}${ofBilling(out.before, contract)}`,
     description: `${actor.name} conferiu no Net Empresa que não há boleto · volta para a emissão automática: ${emitFrom > today ? `o boleto vai ao banco em ${formatDateKey(emitFrom)}` : "o boleto vai ao banco na próxima rodada da rotina"}`,
     department: "financeiro",
     payload: { billingId, contractId: out.before.contractId, emission: "agendada", emitFrom },
@@ -697,7 +702,7 @@ export async function adoptBankBoleto(billingId: string, nossoNumero: string, ac
     actor,
     clientId: out.before.clientId,
     entity: { type: "billing", id: billingId },
-    title: `Boleto achado no banco ligado à cobrança: ${billingLabel(out.before)}${contract ? ` do contrato ${contract.number}` : ""}`,
+    title: `Boleto achado no banco ligado à cobrança: ${billingLabel(out.before)}${ofBilling(out.before, contract)}`,
     description: [
       `${actor.name} informou o nosso número ${externalId}, achado no Net Empresa`,
       "conferido no banco: seu número, valor, vencimento e conta",
@@ -790,7 +795,7 @@ export async function recheckBankBoleto(billingId: string, actor: UserRef, now: 
     actor,
     clientId: out.before.clientId,
     entity: { type: "billing", id: billingId },
-    title: `Boleto conferido de novo no banco e liberado: ${billingLabel(out.before)}${contract ? ` do contrato ${contract.number}` : ""}`,
+    title: `Boleto conferido de novo no banco e liberado: ${billingLabel(out.before)}${ofBilling(out.before, contract)}`,
     description: [
       `${actor.name} conferiu de novo o boleto (nosso número ${externalId}) no banco`,
       "seu número, valor, vencimento e conta conferem",
@@ -863,7 +868,7 @@ export async function writeOffBankBoleto(billingId: string, actor: UserRef, now:
   if ("error" in out) throw new Error(out.error);
   const { before, reopened } = out;
   const contract = await getById<Contract>(COLLECTIONS.contracts, before.contractId);
-  const where = `${billingLabel(before)}${contract ? ` do contrato ${contract.number}` : ""}`;
+  const where = `${billingLabel(before)}${ofBilling(before, contract)}`;
   // Com o vencimento passado o banco não registra boleto novo: «Emitir no banco» não serve mais.
   const overdue = reopened && dateKey(before.dueDate) < dateKey(now);
   const message = paidAlready
@@ -956,7 +961,7 @@ export async function dropWrittenOffBoleto(billingId: string, externalId: string
   if (!out) return null;
   const { before, entry } = out;
   const contract = await getById<Contract>(COLLECTIONS.contracts, before.contractId);
-  const where = `${billingLabel(before)}${contract ? ` do contrato ${contract.number}` : ""}`;
+  const where = `${billingLabel(before)}${ofBilling(before, contract)}`;
   const facts = [entry.bankStatus ? `situação no banco: ${entry.bankStatus}` : null, entry.paymentDeadline ? `prazo para pagar até ${formatDateKey(entry.paymentDeadline)}` : null].filter(Boolean).join(", ");
   const next = dateKey(before.dueDate) < dateKey(now) ? `Para cobrar: ${OVERDUE_WITHOUT_BOLETO}.` : "Para cobrar, use «Emitir no banco» ou registre um boleto emitido no Net Empresa com «Registrar boleto».";
   const message = `O banco baixou o boleto desta cobrança (nosso número ${externalId}${facts ? `; ${facts}` : ""}) e o cliente não pode mais pagá-lo. O boleto saiu da cobrança: o INTEROS não o envia mais e o Portal do Cliente mostra «Solicitar 2ª via». ${next}`;
@@ -980,6 +985,6 @@ export async function dropWrittenOffBoleto(billingId: string, externalId: string
     },
     timeline: false,
   });
-  await notifyFinance(before, contract, { title: `Boleto baixado pelo banco: ${billingLabel(before)}${contract ? ` · ${contract.number}` : ""}`, body: message, key: `boleto_baixado_banco_${billingId}_${externalId}` });
+  await notifyFinance(before, contract, { title: `Boleto baixado pelo banco: ${billingLabel(before)}${dotNumber(before, contract)}`, body: message, key: `boleto_baixado_banco_${billingId}_${externalId}` });
   return { before, externalId, message };
 }

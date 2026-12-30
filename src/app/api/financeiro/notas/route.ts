@@ -70,7 +70,7 @@ export async function POST(request: Request) {
       { id: user.id, name: user.name },
     );
     revalidatePath("/financeiro", "layout");
-    revalidatePath(`/financeiro/contratos/${billing.contractId}`);
+    if (billing.contractId) revalidatePath(`/financeiro/contratos/${billing.contractId}`);
     revalidatePath(`/clientes/${billing.clientId}`);
     return Response.json({
       ok: true,

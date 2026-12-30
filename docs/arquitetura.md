@@ -199,6 +199,12 @@ export async function createTask(input: unknown): Promise<ActionResult<{ id: str
   cobranças com a assinatura pendente: o status segue o da assinatura, itens e condições que mudam o boleto travam
   enquanto houver cobrança, as próximas mensalidades seguem depois do primeiro pagamento, a liberação para implantação
   continua exigindo a assinatura e o prazo vencido vira só tarefa do vendedor (`contratos_alertas`).
+  **Cobrança sem contrato** (`src/domain/standalone-billing.ts`, `src/server/finance/standalone.ts`): «Nova cobrança» em
+  Cobranças cria uma cobrança só do cliente (`contractId` ausente, `reference` AV-AAAA-NNNN no lugar do número do
+  contrato, `description` com o que é cobrado; uma por mês quando repete, até 24). Boleto, envio, régua, nota, baixa,
+  estorno, cancelamento e portal são os mesmos; não entra em MRR, comissão nem liberação. Escopo: o vendedor do
+  cliente (`billingScopeKey`). A saída do cliente (churn total) cancela as que estão em aberto. Código que lê
+  `billing.contractId` trata a ausência (`isStandaloneBilling`), nunca como erro.
   Uma tarefa financeira por etapa do contrato: "Emitir contrato e cobrança" (no ganho) é concluída na assinatura,
   quando nasce "Gerar cobrança e liberar"; a liberação conclui o que restar.
 - **Liberação** (`releaseContract`) emite `financial.released` e cria o projeto de implantação com `saleSnapshot`

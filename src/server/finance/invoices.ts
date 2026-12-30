@@ -58,6 +58,7 @@ import { listBillingsSwept, todayKey } from "./billing";
 import { filterBillingsByContracts, visibleContractIds } from "./access";
 import { loadBillingMessageContext } from "./billing-message";
 import type { DataScope } from "@/server/auth/scope";
+import { billingNumber, billingOrigin, billingScopeKey, isStandaloneBilling } from "@/domain/standalone-billing";
 
 export const INVOICE_PDF_MAX_BYTES = 3 * 1024 * 1024;
 export const INVOICE_XML_MAX_BYTES = 1024 * 1024;
@@ -175,7 +176,7 @@ export interface InvoiceQueueRow {
   billingId: string;
   clientId: string;
   clientName: string;
-  contractId: string;
+  contractId?: string;
   contractNumber: string;
   type: Billing["type"];
   typeLabel: string;
@@ -228,7 +229,7 @@ export async function getInvoiceQueue(options: { scope?: DataScope; hideValues?:
       clientId: b.clientId,
       clientName: clients.get(b.clientId)?.tradeName ?? b.clientId,
       contractId: b.contractId,
-      contractNumber: contracts.get(b.contractId)?.number ?? "—",
+      contractNumber: billingNumber(b, contracts.get(b.contractId ?? "")),
       type: b.type,
       typeLabel: BILLING_TYPE_FISCAL_LABELS[b.type],
       installment: b.installment,
@@ -296,16 +297,16 @@ export async function getInvoiceIssueData(billingId: string): Promise<InvoiceIss
   const billing = await getById<Billing>(COLLECTIONS.billing, billingId);
   if (!billing) throw new BusinessError("Cobrança não encontrada");
   const [contract, client, settings] = await Promise.all([getById<Contract>(COLLECTIONS.contracts, billing.contractId), getById<Client>(COLLECTIONS.clients, billing.clientId), getFiscalSettings()]);
-  if (!contract || !client) throw new BusinessError("Contrato ou cliente da cobrança não encontrado");
-  const opportunity = contract.opportunityId ? await getById<Opportunity>(COLLECTIONS.opportunities, contract.opportunityId) : null;
+  if (!client || (!contract && !isStandaloneBilling(billing))) throw new BusinessError("Contrato ou cliente da cobrança não encontrado");
+  const opportunity = await getById<Opportunity>(COLLECTIONS.opportunities, contract?.opportunityId);
   const { mergedBillingData } = await import("./service");
   const merged = mergedBillingData(client, opportunity);
   const products = await getManyByIds<Product>(
     COLLECTIONS.products,
-    contract.items.map((i) => i.productId),
+    (contract?.items ?? []).map((i) => i.productId),
   );
   const kind = billing.invoiceKind ?? invoiceKindFor(billing, settings);
-  const { items, scaled } = invoiceItems(billing, contract.items, products, settings);
+  const { items, scaled } = invoiceItems(billing, contract?.items ?? [], products, settings);
   const gaps: string[] = [];
   if (!merged.legalName) gaps.push("Cliente sem razão social");
   if (!merged.document) gaps.push("Cliente sem CNPJ/CPF");
@@ -314,7 +315,7 @@ export async function getInvoiceIssueData(billingId: string): Promise<InvoiceIss
   if (kind === "nfe") for (const i of items) if (!i.ncm || !i.cfop) gaps.push(`${i.description}: sem NCM/CFOP (perfil fiscal do produto ou padrão)`);
   if (!settings.regime) gaps.push("Regime tributário da empresa não configurado");
   const typeLabel = BILLING_TYPE_FISCAL_LABELS[billing.type];
-  const what = `${typeLabel}${billing.installment && billing.type !== "mensalidade" ? ` (parcela ${billing.installment})` : ""} · competência ${formatCompetence(billing.competence)} · contrato ${contract.number}`;
+  const what = `${typeLabel}${billing.installment && billing.type !== "mensalidade" ? ` (parcela ${billing.installment})` : ""} · competência ${formatCompetence(billing.competence)} · ${billingOrigin(billing, contract)}`;
   return {
     billingId: billing.id,
     kind,
@@ -326,7 +327,7 @@ export async function getInvoiceIssueData(billingId: string): Promise<InvoiceIss
       installment: billing.installment,
       status: billing.status,
     },
-    contractNumber: contract.number,
+    contractNumber: billingNumber(billing, contract),
     taker: {
       legalName: merged.legalName,
       document: merged.document,
@@ -336,7 +337,7 @@ export async function getInvoiceIssueData(billingId: string): Promise<InvoiceIss
     items,
     scaled,
     gaps,
-    description: billing.type === "servico" ? what : `${items.map((i) => `${i.quantity}x ${i.description}`).join("; ")} — ${what}`,
+    description: isStandaloneBilling(billing) ? `${billing.description ?? typeLabel} — ${what}` : billing.type === "servico" ? what : `${items.map((i) => `${i.quantity}x ${i.description}`).join("; ")} — ${what}`,
   };
 }
 
@@ -817,7 +818,7 @@ export interface InvoiceListRow extends Omit<Invoice, "organizationId"> {
 export async function listInvoices(options: { scope?: DataScope; hideValues?: boolean; limit?: number; ids?: ReadonlySet<string> } = {}): Promise<InvoiceListRow[]> {
   const all = await list<Invoice>(COLLECTIONS.invoices);
   const visible = options.scope ? await visibleContractIds(options.scope) : null;
-  const scoped = all.filter((i) => (!visible || visible.has(i.contractId)) && (!options.ids || options.ids.has(i.id)));
+  const scoped = all.filter((i) => (!visible || visible.has(billingScopeKey(i))) && (!options.ids || options.ids.has(i.id)));
   const sorted = scoped.sort((a, b) => b.issuedAt.localeCompare(a.issuedAt) || b.createdAt.localeCompare(a.createdAt)).slice(0, options.limit ?? 300);
   const [clients, contracts, billings] = await Promise.all([
     getManyByIds<Client>(
@@ -841,7 +842,7 @@ export async function listInvoices(options: { scope?: DataScope; hideValues?: bo
       ...rest,
       amount: options.hideValues ? 0 : i.amount,
       clientName: clients.get(i.clientId)?.tradeName ?? i.clientId,
-      contractNumber: contracts.get(i.contractId)?.number ?? "—",
+      contractNumber: contracts.get(i.contractId ?? "")?.number ?? b?.reference ?? "—",
       billingLabel: b ? `${BILLING_TYPE_FISCAL_LABELS[b.type]} · ${formatCompetence(b.competence)} · venc. ${formatDate(b.dueDate)}` : "—",
     };
   });

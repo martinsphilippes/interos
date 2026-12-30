@@ -34,7 +34,7 @@ import "server-only";
  *     possível pagamento em dobro, uma vez.
  * Decisões do titular em 10/12/2026 (D-a e D-b).
  */
-import { createIfAbsent, list, listLatest, orgQuery, updateMany, type WhereClause } from "@/server/db";
+import { createIfAbsent, getById, list, listLatest, orgQuery, updateMany, type WhereClause } from "@/server/db";
 import { emitEvent } from "@/server/events";
 import { billingProviderConnected, getBillingProvider, type BillingProvider, type ChargeDetail, type ProviderPayment, type ProviderPaymentList } from "@/server/integrations/billing-provider";
 import { decidePaidAmount, extendCoverage, PAYMENT_WATCH, paymentsSlices, paymentsWindowStart, pickPaymentChecks, splitSlice, type LateCharges, type PaidAmountDecision, type PaymentsSlice } from "@/domain/bank-payment";
@@ -47,7 +47,8 @@ import { forgetPaidListCoverage, notifyBankPaymentsFailure, readBankPaymentsStat
 import { SYSTEM_ACTOR } from "./billing";
 import { billingLabel } from "./billing-message";
 import { PAYMENT_METHODS } from "./schemas";
-import { getPaymentSettings, loadBilling, loadContract, paymentEventDocId, registerPayment } from "./service";
+import { getPaymentSettings, loadBilling, paymentEventDocId, registerPayment } from "./service";
+import { billingNumber, isStandaloneBilling } from "@/domain/standalone-billing";
 
 /** Folga antes do prazo da rodada para não começar uma consulta que não termina a tempo. */
 const DEADLINE_MARGIN_MS = 10_000;
@@ -70,7 +71,7 @@ export interface BankPaymentInput extends ProviderPayment {
 /** Id do evento da conciliação: o mesmo na lista e na consulta (a mesma baixa não se repete). */
 const conciliationEventId = (b: Billing, p: ProviderPayment) => `conc_${b.externalId ?? p.externalId}_${p.externalPaymentId}`;
 
-const where = (b: Billing, contract: Contract | null) => `${billingLabel(b)}${contract ? ` · ${contract.number}` : ""}`;
+const where = (b: Billing, contract: Contract | null) => `${billingLabel(b)}${contract || isStandaloneBilling(b) ? ` · ${billingNumber(b, contract)}` : ""}`;
 
 /** Data do pagamento informada pelo provedor: `AAAA-MM-DD` fica como está; data e hora vira o dia no fuso da operação. */
 const dateKeyOf = (value: string) => (/^\d{4}-\d{2}-\d{2}$/.test(value) ? value : dateKey(value));
@@ -122,7 +123,7 @@ export async function applyBankPayment(b: Billing, p: BankPaymentInput, ctx: { p
   const paidText = `${p.paidAmount !== undefined ? `${formatCurrency(p.paidAmount)} ` : ""}em ${formatDateKey(paidAt)}`;
 
   if (b.status === "cancelada") {
-    const contract = await loadContract(b.contractId).catch(() => null);
+    const contract = await getById<Contract>(COLLECTIONS.contracts, b.contractId);
     const message = `O cliente pagou ${paidText} o boleto (nosso número ${p.externalId}) desta cobrança, que está cancelada no INTEROS${b.cancelledAt ? ` desde ${formatDate(b.cancelledAt)}` : ""}. A cobrança continua cancelada: decida se devolve o dinheiro ao cliente ou reativa a cobrança.`;
     const first = await claimNotice(ctx.provider, `${eventId}_cancelada`, b, p, paidAt, message);
     if (first) {
@@ -134,7 +135,7 @@ export async function applyBankPayment(b: Billing, p: BankPaymentInput, ctx: { p
 
   if (b.status === "paga") {
     if (b.externalPaymentId === p.externalPaymentId) return { kind: "ja_processada" };
-    const contract = await loadContract(b.contractId).catch(() => null);
+    const contract = await getById<Contract>(COLLECTIONS.contracts, b.contractId);
     const before = `${b.paidAmount !== undefined ? `${formatCurrency(b.paidAmount)} ` : ""}${b.paidAt ? `em ${formatDate(b.paidAt)}` : ""}`.trim();
     const how = b.paymentSource === "manual" ? `registro manual${b.method ? ` (${b.method})` : ""}` : `outro pagamento${b.externalPaymentId ? ` (${b.externalPaymentId})` : ""}`;
     const message = `O banco informou o pagamento do boleto (nosso número ${p.externalId}): ${paidText}. A cobrança já estava paga por ${how}${before ? `, ${before}` : ""}. Se foram dois pagamentos, devolva um ao cliente.`;
@@ -157,7 +158,7 @@ export async function applyBankPayment(b: Billing, p: BankPaymentInput, ctx: { p
   if (r.partial) return { kind: "parcial" };
   if (decision.divergence) {
     const d = decision.divergence;
-    const contract = await loadContract(b.contractId).catch(() => null);
+    const contract = await getById<Contract>(COLLECTIONS.contracts, b.contractId);
     const range = d.max !== undefined ? `de ${formatCurrency(d.min)} a ${formatCurrency(d.max)}` : `a partir de ${formatCurrency(d.min)}`;
     const message = `O banco informou ${formatCurrency(d.reported)} pagos em ${formatDateKey(paidAt)} pelo boleto de ${formatCurrency(b.amount)} (nosso número ${p.externalId}), fora da faixa que o boleto aceita (${range}). O boleto não aceita pagamento parcial: a cobrança foi baixada pelo valor da cobrança, ${formatCurrency(decision.amount)}. Confira o valor recebido no Net Empresa.`;
     await noteOnBilling(b, contract, `Valor pago diferente do boleto: ${where(b, contract)}`, message, { bankPayment: "valor_divergente", reportedAmount: d.reported, registeredAmount: decision.amount, externalPaymentId: p.externalPaymentId }, actor);

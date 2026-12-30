@@ -69,9 +69,13 @@ export function InvoiceList({ rows, can }: { rows: InvoiceListRow[]; can: Invoic
                       {r.clientName}
                     </Link>{" "}
                     · {r.billingLabel} ·{" "}
-                    <Link href={`/financeiro/contratos/${r.contractId}`} className="hover:underline">
-                      contrato {r.contractNumber}
-                    </Link>
+                    {r.contractId ? (
+                      <Link href={`/financeiro/contratos/${r.contractId}`} className="hover:underline">
+                        contrato {r.contractNumber}
+                      </Link>
+                    ) : (
+                      <span>cobrança avulsa {r.contractNumber}</span>
+                    )}
                     {r.accessKey ? <span className="block font-mono">chave {r.accessKey}</span> : null}
                     {r.verificationCode ? <span className="block">verificação {r.verificationCode}</span> : null}
                     {cancelled && r.cancelReason ? <span className="block">cancelada: {r.cancelReason}</span> : null}

@@ -57,6 +57,7 @@ import { ChargeUncertainError } from "@/server/integrations/charge-uncertain-err
 import { BradescoError, BradescoUncertainError } from "./client";
 import { consultTitle, listPaidTitles, registerBoleto, writeOffTitle, type CobrancaDeps } from "./cobranca";
 import { bradescoCobrancaDeps, bradescoEnvironment, getBradescoIntegration } from "./store";
+import { billingNumber, isStandaloneBilling } from "@/domain/standalone-billing";
 
 export const BRADESCO_PROVIDER = "bradesco";
 
@@ -158,9 +159,9 @@ async function productionCollection(what: string): Promise<BankCollectionSetting
 export async function createBradescoCharge(billing: Billing, client: Client, now: Date = new Date(), deps: { cobranca?: CobrancaDeps; register?: Register } = {}): Promise<ChargeResult> {
   const settings = await productionCollection("A emissão de boletos das cobranças");
   const contract = await getById<Contract>(COLLECTIONS.contracts, billing.contractId);
-  if (!contract) throw new Error(`Contrato ${billing.contractId} da cobrança ${billing.id} não encontrado`);
+  if (!contract && !isStandaloneBilling(billing)) throw new Error(`Contrato ${billing.contractId} da cobrança ${billing.id} não encontrado`);
   return registerBradescoCharge(
-    { billing, client, contractNumber: contract.number, settings, now },
+    { billing, client, contractNumber: billingNumber(billing, contract), settings, now },
     { cobranca: deps.cobranca ?? (await bradescoCobrancaDeps("producao")), ...(deps.register ? { register: deps.register } : {}) },
   );
 }
@@ -327,8 +328,8 @@ export async function cancelBradescoCharge(billing: Billing, deps: { cobranca?: 
 export async function findBradescoCharge(billing: Billing, nossoNumero: string, now: Date = new Date(), deps: { cobranca?: CobrancaDeps; consult?: Consult } = {}): Promise<FoundCharge> {
   const settings = await productionCollection("A consulta dos boletos das cobranças");
   const contract = await getById<Contract>(COLLECTIONS.contracts, billing.contractId);
-  if (!contract) throw new Error(`Contrato ${billing.contractId} da cobrança ${billing.id} não encontrado`);
-  return findBradescoTitleForBilling({ billing, contractNumber: contract.number, settings, now }, nossoNumero, { cobranca: deps.cobranca ?? (await bradescoCobrancaDeps("producao")), ...(deps.consult ? { consult: deps.consult } : {}) });
+  if (!contract && !isStandaloneBilling(billing)) throw new Error(`Contrato ${billing.contractId} da cobrança ${billing.id} não encontrado`);
+  return findBradescoTitleForBilling({ billing, contractNumber: billingNumber(billing, contract), settings, now }, nossoNumero, { cobranca: deps.cobranca ?? (await bradescoCobrancaDeps("producao")), ...(deps.consult ? { consult: deps.consult } : {}) });
 }
 
 /** Boletos pagos no Bradesco num período de pagamento (`aaaa-mm-dd`), para a conciliação, só em produção. */

@@ -47,7 +47,7 @@ function belongsToOrg(entity: BaseEntity): boolean {
 }
 
 /** Documento pelo id, ou null se não existe, não tem `organizationId` ou é de outra organização. */
-export async function getById<T extends BaseEntity>(name: CollectionName, id: string): Promise<T | null> {
+export async function getById<T extends BaseEntity>(name: CollectionName, id: string | null | undefined): Promise<T | null> {
   if (!id) return null;
   const snap = await col(name).doc(id).get();
   const entity = toEntity<T>(snap.id, snap.data());
@@ -65,8 +65,8 @@ export async function txGetOwn(tx: Transaction, ref: DocumentReference): Promise
   return snap;
 }
 
-export async function getManyByIds<T extends BaseEntity>(name: CollectionName, ids: string[]): Promise<Map<string, T>> {
-  const unique = Array.from(new Set(ids.filter(Boolean)));
+export async function getManyByIds<T extends BaseEntity>(name: CollectionName, ids: (string | null | undefined)[]): Promise<Map<string, T>> {
+  const unique = Array.from(new Set(ids.filter((id): id is string => Boolean(id))));
   const result = new Map<string, T>();
   if (unique.length === 0) return result;
   const refs = unique.map((id) => col(name).doc(id));

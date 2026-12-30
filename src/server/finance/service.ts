@@ -82,6 +82,7 @@ import { fillTemplate, placeholderCount, templateParams } from "@/domain/message
 import { fillBoletoLink, fillPortalLink, portalBoletoUrl, templateUsesBoletoLink, templateUsesPortalLink } from "@/domain/portal";
 import { attachPortalLinkCommunication, createMessagePortalLink, redactPortalUrl, revokePortalLink } from "@/server/portal/service";
 import { DEFAULT_GATE_SETTINGS, GATE_SETTING_KEY, PAYMENT_REQUIREMENTS, type BillingDataInput, type BillingMessageChannel, type ContractItemInput, type FinanceGateSettings, type ManualSignatureInput, type RegisterBoletoInput, type RegisterPaymentInput, type UpdateConditionsInput } from "./schemas";
+import { billingNumber, billingOrigin } from "@/domain/standalone-billing";
 
 // Registro idempotente dos handlers do Financeiro (ver src/server/events/handlers/finance.ts).
 registerFinanceHandlers(registerHandler);
@@ -94,7 +95,6 @@ export { SYSTEM_ACTOR };
  */
 export type FinanceActor = UserRef & { role?: RoleKey; isManager?: boolean; canReleaseWithPendency?: boolean };
 
-const TYPE_LABEL: Record<Billing["type"], string> = { setup: "Adesão", mensalidade: "Mensalidade", hardware: "Hardware", servico: "Serviço" };
 const OPEN_TASK = new Set<Task["status"]>(["aberta", "em_andamento", "aguardando"]);
 
 // ---------------------------------------------------------------------------
@@ -111,6 +111,11 @@ export async function loadBilling(id: string): Promise<Billing> {
   const billing = await getById<Billing>(COLLECTIONS.billing, id);
   if (!billing) throw new Error("Cobrança não encontrada");
   return billing;
+}
+
+/** Contrato da cobrança; null na cobrança sem contrato. */
+async function loadBillingContract(billing: Billing): Promise<Contract | null> {
+  return billing.contractId ? loadContract(billing.contractId) : null;
 }
 
 export async function loadClient(id: string): Promise<Client> {
@@ -1591,7 +1596,7 @@ export async function registerBoleto(input: RegisterBoletoInput, actor: UserRef,
   if (billing.externalId && billing.provider && billing.provider !== "manual") throw new Error("Esta cobrança foi emitida pelo provedor de cobrança: o boleto vem de lá");
   // O INTEROS está registrando o boleto desta cobrança no banco agora: um boleto à mão agora seria o segundo.
   if (claimIsFresh(billing.emissionClaimedAt, Date.now())) throw new Error(EMISSION_IN_PROGRESS);
-  const contract = await loadContract(billing.contractId);
+  const contract = await loadBillingContract(billing);
   const clean = (v: string | undefined) => (v?.trim() ? v.trim() : undefined);
   const emitidoEm = input.emitidoEm ? dueIso(input.emitidoEm) : nowIso();
   const pdfUrl = clean(input.pdfUrl);
@@ -1609,7 +1614,7 @@ export async function registerBoleto(input: RegisterBoletoInput, actor: UserRef,
       clientId: billing.clientId,
       entityType: "billing",
       entityId: billing.id,
-      name: `Boleto ${TYPE_LABEL[billing.type]}${billing.installment ? ` ${billing.installment}` : ""} — ${contract.number} · vence ${formatDate(billing.dueDate)}`,
+      name: `Boleto ${billingLabel(billing)} — ${billingNumber(billing, contract)} · vence ${formatDate(billing.dueDate)}`,
       url: pdfUrl,
       version: 1,
       uploadedBy: actor.id,
@@ -1617,7 +1622,7 @@ export async function registerBoleto(input: RegisterBoletoInput, actor: UserRef,
       createdBy: actor.id,
     });
     boleto.documentId = doc.id;
-    await update<Contract>(COLLECTIONS.contracts, contract.id, { documentIds: [...contract.documentIds, doc.id] });
+    if (contract) await update<Contract>(COLLECTIONS.contracts, contract.id, { documentIds: [...contract.documentIds, doc.id] });
   }
   const pixCopiaECola = clean(input.pixCopiaECola) ?? billing.pix?.copiaECola;
   const pixQrCodeUrl = clean(input.pixQrCodeUrl) ?? billing.pix?.qrCodeUrl;
@@ -1642,14 +1647,14 @@ export async function registerBoleto(input: RegisterBoletoInput, actor: UserRef,
       actor,
       clientId: billing.clientId,
       entity: { type: "billing", id: billing.id },
-      title: `Boleto registrado: ${TYPE_LABEL[billing.type]}${billing.installment ? ` ${billing.installment}` : ""} de ${formatCurrency(billing.amount)}`,
+      title: `Boleto registrado: ${billingLabel(billing)} de ${formatCurrency(billing.amount)}`,
       description: [
         boleto.banco ? `banco ${boleto.banco}` : null,
         boleto.nossoNumero ? `nosso número ${boleto.nossoNumero}` : null,
         boleto.linhaDigitavel ? "linha digitável" : null,
         boleto.pdfUrl ? "PDF" : null,
         pix?.copiaECola ? "PIX" : null,
-        `contrato ${contract.number}`,
+        billingOrigin(billing, contract),
         `vence ${formatDate(billing.dueDate)}`,
         billingProviderConnected() ? "emitido fora do INTEROS" : "emitido fora do INTEROS (sem provedor conectado)",
         billing.emissionUncertain ? "encerra a emissão em dúvida no banco" : null,
@@ -1657,7 +1662,7 @@ export async function registerBoleto(input: RegisterBoletoInput, actor: UserRef,
         .filter(Boolean)
         .join(" · "),
       department: "financeiro",
-      payload: { billingId: billing.id, contractId: contract.id, clientId: billing.clientId, kind: "boleto", documentId: boleto.documentId, ...audit, labels: BOLETO_LABELS },
+      payload: { billingId: billing.id, contractId: contract?.id, clientId: billing.clientId, kind: "boleto", documentId: boleto.documentId, ...audit, labels: BOLETO_LABELS },
     });
   }
   return next;
@@ -1747,7 +1752,7 @@ export async function registerPayment(input: RegisterPaymentInput, actor: UserRe
   };
 
   const billing = await loadBilling(input.billingId);
-  const contract = await loadContract(billing.contractId);
+  const contract = await loadBillingContract(billing);
 
   // 2. Tolerância (só baixa automática): abaixo dela não baixa — pendência + aviso.
   if (automatic && billing.status !== "paga" && billing.status !== "cancelada") {
@@ -1813,7 +1818,7 @@ export async function registerPayment(input: RegisterPaymentInput, actor: UserRe
       clientId: billing.clientId,
       entityType: "billing",
       entityId: billing.id,
-      name: `Comprovante ${TYPE_LABEL[billing.type]}${billing.installment ? ` ${billing.installment}` : ""} — ${contract.number}`,
+      name: `Comprovante ${billingLabel(billing)} — ${billingNumber(billing, contract)}`,
       url: input.receiptUrl,
       version: 1,
       uploadedBy: actor.id,
@@ -1822,7 +1827,7 @@ export async function registerPayment(input: RegisterPaymentInput, actor: UserRe
     });
     receiptDocumentId = doc.id;
     await update<Billing>(COLLECTIONS.billing, billing.id, { receiptDocumentId });
-    await update<Contract>(COLLECTIONS.contracts, contract.id, { documentIds: [...contract.documentIds, doc.id] });
+    if (contract) await update<Contract>(COLLECTIONS.contracts, contract.id, { documentIds: [...contract.documentIds, doc.id] });
   }
   const paid: Billing = { ...after, receiptDocumentId: receiptDocumentId ?? after.receiptDocumentId };
   const audit = auditChanges<Billing>(before, paid, ["status", "paidAmount", "paidAt"]);
@@ -1833,18 +1838,18 @@ export async function registerPayment(input: RegisterPaymentInput, actor: UserRe
     actor,
     clientId: billing.clientId,
     entity: { type: "billing", id: billing.id },
-    title: `Pagamento registrado: ${TYPE_LABEL[billing.type]}${billing.installment ? ` ${billing.installment}` : ""} de ${formatCurrency(amount)}`,
-    description: `Contrato ${contract.number} · ${input.method.toUpperCase()} · pago em ${formatDate(paidAt)}${amount !== billing.amount ? ` (valor da cobrança ${formatCurrency(billing.amount)})` : ""} · ${sourceLabel}`,
+    title: `Pagamento registrado: ${billingLabel(billing)} de ${formatCurrency(amount)}`,
+    description: `${billingOrigin(billing, contract).replace(/^c/, "C")} · ${input.method.toUpperCase()} · pago em ${formatDate(paidAt)}${amount !== billing.amount ? ` (valor da cobrança ${formatCurrency(billing.amount)})` : ""} · ${sourceLabel}`,
     department: "financeiro",
-    payload: { billingId: billing.id, contractId: contract.id, clientId: billing.clientId, type: billing.type, installment: billing.installment ?? null, amount, source, externalPaymentId: input.externalPaymentId ?? null, providerEventId: input.providerEventId ?? null, ...audit },
+    payload: { billingId: billing.id, contractId: contract?.id, clientId: billing.clientId, type: billing.type, installment: billing.installment ?? null, amount, source, externalPaymentId: input.externalPaymentId ?? null, providerEventId: input.providerEventId ?? null, ...audit },
   });
   await finishEvent("processado", undefined, billing.id);
 
-  // Atualiza o status do contrato (ex.: aguardando pagamento → pago).
-  if (contract.status !== "liberado" && contract.status !== "cancelado" && contract.status !== "pendencia") {
+  // Atualiza o status do contrato (ex.: aguardando pagamento → pago). Cobrança sem contrato para aqui.
+  if (contract && contract.status !== "liberado" && contract.status !== "cancelado" && contract.status !== "pendencia") {
     const [billings, settings] = await Promise.all([contractBillings(contract.id), getGateSettings()]);
     const next = deriveContractStatus(contract, billings.map((b) => (b.id === paid.id ? paid : b)), settings);
-    await applyDerivedContractStatus(contract, next, actor, `Pagamento registrado: ${TYPE_LABEL[billing.type]}${billing.installment ? ` ${billing.installment}` : ""}`);
+    await applyDerivedContractStatus(contract, next, actor, `Pagamento registrado: ${billingLabel(billing)}`);
   }
   return paid;
 }
@@ -1872,16 +1877,16 @@ async function applyDerivedContractStatus(contract: Contract, next: Contract["st
 /** Pagamento parcial automático abaixo da tolerância: não baixa; pendência (contrato aberto) ou aviso (liberado). */
 async function registerPartialAutomaticPayment(
   billing: Billing,
-  contract: Contract,
+  contract: Contract | null,
   input: { amount: number; paidAt: string; source: PaymentSource; externalPaymentId?: string; tolerance: number },
   actor: UserRef,
 ): Promise<PaidBillingResult> {
   const patch: Partial<Billing> = { partialPaidAmount: input.amount, partialPaidAt: input.paidAt };
   await update<Billing>(COLLECTIONS.billing, billing.id, patch);
-  const label = `${TYPE_LABEL[billing.type]}${billing.installment ? ` ${billing.installment}` : ""}`;
+  const label = billingLabel(billing);
   const difference = round2(billing.amount - input.amount);
   const reason = `Pagamento parcial recebido por ${input.source === "provedor" ? "provedor de cobrança" : "conciliação bancária"}: ${formatCurrency(input.amount)} de ${formatCurrency(billing.amount)} (${label}, diferença ${formatCurrency(difference)}, tolerância ${formatCurrency(input.tolerance)}). A cobrança NÃO foi baixada: confira e registre a baixa manual ou negocie a diferença.`;
-  const client = await loadClient(contract.clientId);
+  const client = await loadClient(billing.clientId);
   const event = await emitEvent({
     type: "note.added",
     actor,
@@ -1890,10 +1895,10 @@ async function registerPartialAutomaticPayment(
     title: `Pagamento parcial de ${formatCurrency(input.amount)} recebido (${label}) — cobrança não baixada`,
     description: reason,
     department: "financeiro",
-    payload: { billingId: billing.id, contractId: contract.id, partial: true, amount: input.amount, expected: billing.amount, difference, tolerance: input.tolerance, source: input.source, externalPaymentId: input.externalPaymentId ?? null },
+    payload: { billingId: billing.id, contractId: contract?.id, partial: true, amount: input.amount, expected: billing.amount, difference, tolerance: input.tolerance, source: input.source, externalPaymentId: input.externalPaymentId ?? null },
   });
   let pendencyRegistered = false;
-  if (contract.status !== "liberado" && contract.status !== "cancelado" && contract.status !== "pendencia") {
+  if (contract && contract.status !== "liberado" && contract.status !== "cancelado" && contract.status !== "pendencia") {
     try {
       await registerPendency(contract.id, reason, actor);
       pendencyRegistered = true;
@@ -1904,11 +1909,11 @@ async function registerPartialAutomaticPayment(
   if (!pendencyRegistered) {
     const financeManager = await getDepartmentManager("financeiro");
     await notify({
-      userIds: [contract.ownerId, financeManager?.id].filter((id, i, arr): id is string => Boolean(id) && arr.indexOf(id) === i),
+      userIds: [contract?.ownerId, financeManager?.id].filter((id, i, arr): id is string => Boolean(id) && arr.indexOf(id) === i),
       kind: "atencao",
       title: `Pagamento parcial: ${client.tradeName}`,
       body: reason,
-      href: `/financeiro/cobrancas?cliente=${contract.clientId}`,
+      href: `/financeiro/cobrancas?cliente=${billing.clientId}`,
       entity: { type: "billing", id: billing.id },
       eventId: event.id,
     });
@@ -1930,7 +1935,7 @@ export async function reversePayment(input: { billingId: string; reason: string 
   const reason = input.reason.trim();
   if (reason.length < 5) throw new Error("Descreva o motivo do estorno");
   const billing = await loadBilling(input.billingId);
-  const contract = await loadContract(billing.contractId);
+  const contract = await loadBillingContract(billing);
   const ref = col(COLLECTIONS.billing).doc(billing.id);
   const today = todayKey();
   const reversedAt = nowIso();
@@ -1970,7 +1975,7 @@ export async function reversePayment(input: { billingId: string; reason: string 
     }
     return { before: current, after: next as unknown as Billing };
   });
-  const label = `${TYPE_LABEL[billing.type]}${billing.installment ? ` ${billing.installment}` : ""}`;
+  const label = billingLabel(billing);
   const audit = auditChanges<Billing>(before, after, ["status", "paidAt", "paidAmount"], reason);
   const event = await emitEvent({
     type: "payment.reversed",
@@ -1978,11 +1983,12 @@ export async function reversePayment(input: { billingId: string; reason: string 
     clientId: billing.clientId,
     entity: { type: "billing", id: billing.id },
     title: `Pagamento estornado: ${label} de ${formatCurrency(before.paidAmount ?? before.amount)}`,
-    description: `${reason} · contrato ${contract.number} · cobrança volta a ${after.status === "vencida" ? "vencida" : "em aberto"} (pago em ${formatDate(before.paidAt)})`,
+    description: `${reason} · ${billingOrigin(billing, contract)} · cobrança volta a ${after.status === "vencida" ? "vencida" : "em aberto"} (pago em ${formatDate(before.paidAt)})`,
     department: "financeiro",
-    payload: { billingId: billing.id, contractId: contract.id, clientId: billing.clientId, type: billing.type, installment: billing.installment ?? null, amount: before.paidAmount ?? before.amount, previousPaidAt: before.paidAt ?? null, source: before.paymentSource ?? "manual", contractStatus: contract.status, ...audit },
+    payload: { billingId: billing.id, contractId: contract?.id, clientId: billing.clientId, type: billing.type, installment: billing.installment ?? null, amount: before.paidAmount ?? before.amount, previousPaidAt: before.paidAt ?? null, source: before.paymentSource ?? "manual", contractStatus: contract?.status, ...audit },
   });
 
+  if (!contract) return after;
   if (contract.status === "liberado") {
     const [client, financeManager] = await Promise.all([loadClient(contract.clientId), getDepartmentManager("financeiro")]);
     await notify({
@@ -2031,7 +2037,7 @@ export async function cancelBilling(billingId: string, reason: string, actor: Us
     actor,
     clientId: billing.clientId,
     entity: { type: "billing", id: billing.id },
-    title: `Cobrança cancelada: ${TYPE_LABEL[billing.type]}${billing.installment ? ` ${billing.installment}` : ""} de ${formatCurrency(billing.amount)}`,
+    title: `Cobrança cancelada: ${billingLabel(billing)} de ${formatCurrency(billing.amount)}`,
     description: providerNote ? `${trimmed} · ${providerNote}` : trimmed,
     department: "financeiro",
     payload: { billingId: billing.id, contractId: billing.contractId, type: billing.type, installment: billing.installment ?? null, amount: billing.amount, competence: billing.competence, previousStatus: billing.status, cancelledAt: patch.cancelledAt, providerNote: providerNote ?? null, ...audit },
@@ -2253,7 +2259,7 @@ export async function sendBillingMessage(
     const whenNotConnected = options.whenNotConnected ?? "manual";
     const connected = { whatsapp: whatsapp.connected, email: isConnected("email") };
     const canDeliver = channels.some((ch) => Boolean(ch === "whatsapp" ? ctx.phone : ctx.email) && !client.communicationOptOut?.[ch] && (connected[ch] || whenNotConnected === "manual"));
-    if (options.portalLink !== false && canDeliver) portal = await createMessagePortalLink({ clientId: client.id, contractId: contract.id, label: `${options.originLabel ? options.originLabel.charAt(0).toUpperCase() + options.originLabel.slice(1) : what} · ${billingLabel(billing)}` }, actor);
+    if (options.portalLink !== false && canDeliver) portal = await createMessagePortalLink({ clientId: client.id, contractId: contract?.id, label: `${options.originLabel ? options.originLabel.charAt(0).toUpperCase() + options.originLabel.slice(1) : what} · ${billingLabel(billing)}` }, actor);
   }
   const boletoUrl = portal && boletoRef ? portalBoletoUrl(portal.url, boletoRef) : undefined;
   if (templateUsesPortalLink(text)) text = fillPortalLink(text, portal?.url);
@@ -2326,7 +2332,7 @@ export async function sendBillingMessage(
       title: `${title.replace("Cobrança enviada", "Cobrança enviada").replace("Boleto enviada", "Boleto enviado").replace("2ª via do boleto enviada", "2ª via do boleto enviada")}${attached ? " · PDF do boleto anexo" : ""}`,
       description: recorded,
       department: "financeiro",
-      payload: { billingId: billing.id, contractId: contract.id, to, channel, communicationId: sent.communication.id, manual, delivered, delivery: sent.delivery, includeBoleto, secondCopy: Boolean(input.secondCopy), optedOut: sent.optedOut, templateKey: options.templateKey ?? "cobranca", marco: options.originLabel ?? null, ...(portal ? { portalLinkId: portal.linkId } : {}), ...(attached ? { attachments: [attached] } : {}) },
+      payload: { billingId: billing.id, contractId: contract?.id, to, channel, communicationId: sent.communication.id, manual, delivered, delivery: sent.delivery, includeBoleto, secondCopy: Boolean(input.secondCopy), optedOut: sent.optedOut, templateKey: options.templateKey ?? "cobranca", marco: options.originLabel ?? null, ...(portal ? { portalLinkId: portal.linkId } : {}), ...(attached ? { attachments: [attached] } : {}) },
     });
   }
   // O boleto foi mesmo na mensagem do WhatsApp (link do PDF ou linha digitável): o envio em lote não manda de novo.
@@ -2378,7 +2384,7 @@ export async function registerBillingCall(billingId: string, notes: string | und
     clientId: client.id,
     entity: { type: "billing", id: billing.id },
     title: `Ligação de cobrança para ${contact?.name ?? client.tradeName} (registro manual)`,
-    description: notes?.trim() || `${TYPE_LABEL[billing.type]}${billing.installment ? ` ${billing.installment}` : ""} de ${formatCurrency(billing.amount)} · vencimento ${formatDate(billing.dueDate)}`,
+    description: notes?.trim() || `${billingLabel(billing)} de ${formatCurrency(billing.amount)} · vencimento ${formatDate(billing.dueDate)}`,
     department: "financeiro",
     payload: { billingId: billing.id, contractId: billing.contractId, communicationId: communication.id, manual: true },
   });
@@ -2797,7 +2803,7 @@ export async function onPaymentOverdue(event: DomainEvent): Promise<void> {
     userIds: targets,
     kind: "atencao",
     title: `Cobrança vencida: ${client?.tradeName ?? "cliente"}`,
-    body: `${TYPE_LABEL[billing.type]}${billing.installment ? ` ${billing.installment}` : ""} de ${formatCurrency(billing.amount)} venceu em ${formatDate(billing.dueDate)}.`,
+    body: `${billingLabel(billing)} de ${formatCurrency(billing.amount)} venceu em ${formatDate(billing.dueDate)}.`,
     href: contract ? `/financeiro/contratos/${contract.id}` : `/financeiro/cobrancas?status=vencida`,
     entity: { type: "billing", id: billing.id },
     eventId: event.id,

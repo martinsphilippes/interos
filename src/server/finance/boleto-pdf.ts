@@ -15,6 +15,7 @@ import { BOLETO_PIX_HINT, boletoPrintModel, ITF_HEIGHT_MM, ITF_NARROW_MM, itfWid
 import { breakLines, fitText, lineHeight, type MeasureText } from "@/domain/text-fit";
 import { bradescoEnvironment, getBradescoIntegration } from "@/server/integrations/bradesco/store";
 import { billingLabel } from "./billing-message";
+import { billingNumber, isStandaloneBilling } from "@/domain/standalone-billing";
 
 /** Milímetros → pontos do PDF. */
 const MM = 72 / 25.4;
@@ -50,9 +51,9 @@ export async function boletoPrintData(billing: Billing): Promise<BoletoPrintMode
     getById<Client>(COLLECTIONS.clients, billing.clientId),
     productionCollection(),
   ]);
-  if (!contract) throw new BusinessError("Contrato da cobrança não encontrado");
+  if (!contract && !isStandaloneBilling(billing)) throw new BusinessError("Contrato da cobrança não encontrado");
   if (!client) throw new BusinessError("Cliente da cobrança não encontrado");
-  const result = boletoPrintModel({ billing, billingLabel: billingLabel(billing), contractNumber: contract.number, client, settings });
+  const result = boletoPrintModel({ billing, billingLabel: billingLabel(billing), contractNumber: billingNumber(billing, contract), client, settings });
   if (!result.ok) throw new BusinessError(`Não foi possível gerar o PDF do boleto: ${result.problems.join(". ")}.`);
   return result.model;
 }

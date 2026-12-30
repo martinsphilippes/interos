@@ -192,7 +192,7 @@ export function TabFinanceiro({
         <SectionTitle title="Cobranças" count={billing.length} description={billing.length > RECENT_BILLS ? `Mostrando as ${RECENT_BILLS} mais recentes.` : undefined} />
         <Card className="overflow-hidden">
           {recent.length === 0 ? (
-            <EmptyState size="sm" icon={<Receipt />} title="Nenhuma cobrança" description="As cobranças são geradas a partir do contrato liberado." />
+            <EmptyState size="sm" icon={<Receipt />} title="Nenhuma cobrança" description="Elas saem do contrato ou de «Nova cobrança», em Financeiro → Cobranças." />
           ) : (
             /* Detalhes (parcela, atraso, forma de pagamento) na segunda linha de cada célula: todas as colunas cabem no iPad. */
             <Table>
@@ -213,7 +213,8 @@ export function TabFinanceiro({
                     <TableRow key={b.id} className={cn(overdue && "bg-danger-soft/40 hover:bg-danger-soft/60")}>
                       <TableCell className="whitespace-nowrap font-medium capitalize">{formatCompetence(b.competence)}</TableCell>
                       <TableCell>
-                        <span className="whitespace-nowrap">{BILLING_TYPE_LABELS[b.type]}</span>
+                        {b.description ? <span>{b.description}</span> : <span className="whitespace-nowrap">{BILLING_TYPE_LABELS[b.type]}</span>}
+                        {b.contractId ? null : <span className="block whitespace-nowrap text-xs text-muted">{b.reference} · sem contrato</span>}
                         {b.installment ? <span className="block whitespace-nowrap text-xs text-muted">parcela {b.installment}</span> : null}
                       </TableCell>
                       <TableCell className="whitespace-nowrap text-right tabular-nums">{money(b.amount, hidden)}</TableCell>

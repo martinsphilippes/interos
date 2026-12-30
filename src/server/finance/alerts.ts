@@ -58,7 +58,7 @@ async function notifyOverdueGroup(marked: Billing[]): Promise<void> {
     getManyByIds<Contract>(COLLECTIONS.contracts, marked.map((b) => b.contractId)),
     getManyByIds<Client>(COLLECTIONS.clients, marked.map((b) => b.clientId)),
   ]);
-  await notifyFinanceGroup(marked, (b) => [contracts.get(b.contractId)?.ownerId, clients.get(b.clientId)?.ownerSalesId], (own) => {
+  await notifyFinanceGroup(marked, (b) => [contracts.get(b.contractId ?? "")?.ownerId, clients.get(b.clientId)?.ownerSalesId], (own) => {
     const total = formatCurrency(round2(own.reduce((sum, b) => sum + b.amount, 0)));
     const days = own.map((b) => dateKey(b.dueDate)).sort();
     const due = days[0] === days.at(-1) ? `vencimento em ${formatDateKey(days[0])}` : `vencimento de ${formatDateKey(days[0])} a ${formatDateKey(days.at(-1)!)}`;

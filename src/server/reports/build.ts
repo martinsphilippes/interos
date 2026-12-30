@@ -294,7 +294,7 @@ async function buildFinance(input: DepartmentalInput): Promise<ReportRow[]> {
     const variation = billed?.value !== null && billed?.value !== undefined && budget !== null ? billed.value - budget : null;
     const variationPct = variation !== null && budget ? variation / budget : null;
     // Prazo de recebimento: dias entre a emissão e o pagamento das cobranças pagas na competência.
-    const paid = m.bundle.billing.filter((b) => b.paidAt && inPeriod(b.paidAt, m.period) && (!input.userId || m.bundle.contractById.get(b.contractId)?.ownerId === input.userId));
+    const paid = m.bundle.billing.filter((b) => b.paidAt && inPeriod(b.paidAt, m.period) && (!input.userId || m.bundle.contractById.get(b.contractId ?? "")?.ownerId === input.userId));
     const receiveDays = avg(paid.map((b) => Math.max(0, (Date.parse(b.paidAt!) - Date.parse(b.createdAt)) / DAY_MS)));
     return {
       cells: {

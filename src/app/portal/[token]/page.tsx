@@ -70,7 +70,7 @@ function Invalid() {
 
 function secondCopyHref(base: string, clientName: string, b: PortalBillingView): string {
   const what = `${b.typeLabel}${b.installment ? ` ${b.installment}` : ""}`.toLowerCase();
-  const text = `Olá! Sou da ${clientName} e gostaria da 2ª via da ${what} (vencimento ${formatDate(b.dueDate)}${b.contractNumber ? `, contrato ${b.contractNumber}` : ""}).`;
+  const text = `Olá! Sou da ${clientName} e gostaria da 2ª via da ${what} (vencimento ${formatDate(b.dueDate)}${b.contractNumber ? `, ${b.standalone ? "ref." : "contrato"} ${b.contractNumber}` : ""}).`;
   return `${base}?text=${encodeURIComponent(text)}`;
 }
 
@@ -96,7 +96,7 @@ function BillingCard({ billing: b, clientName, secondCopyWhatsapp, token }: { bi
           </p>
           <p className="text-xs text-muted">
             competência <span className="capitalize">{formatCompetence(b.competence)}</span>
-            {b.contractNumber ? ` · contrato ${b.contractNumber}` : ""}
+            {b.contractNumber ? ` · ${b.standalone ? "ref." : "contrato"} ${b.contractNumber}` : ""}
           </p>
         </div>
         <Badge variant={STATUS_VARIANT[b.status]} size="sm">
