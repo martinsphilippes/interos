@@ -23,6 +23,7 @@ import { getSetting } from "@/server/admin/queries";
 import { getHolidays } from "@/server/sla";
 import { reguaCobrancaSchema, SETTING_DEFAULTS, type ReguaCanal, type ReguaCobrancaConfig, type ReguaMarco } from "@/server/admin/schemas";
 import { isConnected } from "@/server/integrations/status";
+import { isWhatsappConnected } from "@/server/integrations/whatsapp-credentials";
 import { manualSendUrl } from "@/server/integrations/communications";
 import { dateKey, formatCurrency, formatDate } from "@/lib/format";
 import { COLLECTIONS, type Billing, type Client, type Communication, type Contact, type Contract, type Opportunity, type Task } from "@/domain/types";
@@ -205,7 +206,7 @@ export async function previewBillingReminders(now: Date = new Date()): Promise<R
   });
   const { usableTemplates } = await import("@/server/conversations/templates");
   const whatsappTemplates = (await usableTemplates("cobranca")).map((t) => ({ id: t.id, label: `${t.name} (${t.category})`, body: t.body }));
-  return { ativa: settings.ativa, diasUteis: settings.diasUteis, today, openBillings: open.length, pausedByPendency: paused, items, channels: { whatsapp: isConnected("whatsapp"), email: isConnected("email") }, whatsappTemplates };
+  return { ativa: settings.ativa, diasUteis: settings.diasUteis, today, openBillings: open.length, pausedByPendency: paused, items, channels: { whatsapp: await isWhatsappConnected(), email: isConnected("email") }, whatsappTemplates };
 }
 
 // ---------------------------------------------------------------------------

@@ -5,7 +5,8 @@ import { ACCESS_DENIED_REDIRECT, can, canSeeHref, getCurrentUser, requireScreen 
 import { canSeeClient, canSeeClientId, clientCapabilities, clientSectionAccess } from "@/server/clients/access";
 import { clientDocumentRows, documentViewer } from "@/server/clients/documents";
 import { getClient, getClient360, getClientFormOptions } from "@/server/clients/queries";
-import { getCommunicationChannelStatus, isConnected } from "@/server/integrations/status";
+import { getCommunicationChannelStatus } from "@/server/integrations/status";
+import { isWhatsappConnected } from "@/server/integrations/whatsapp-credentials";
 import { getClientConversations } from "@/server/conversations/client-view";
 import { listActiveQueues } from "@/server/conversations/queues";
 import { usableTemplates } from "@/server/conversations/templates";
@@ -153,7 +154,7 @@ export default async function ClientePage({ params, searchParams }: { params: Pa
               <NewConversationDialog
                 label="Iniciar conversa"
                 queues={startQueues.map((q) => ({ id: q.id, name: q.name }))}
-                whatsappConnected={isConnected("whatsapp")}
+                whatsappConnected={await isWhatsappConnected()}
                 templates={startTemplates.map((t) => ({ id: t.id, name: t.name, body: t.body }))}
                 suggestions={[
                   ...data.contacts
@@ -190,7 +191,7 @@ export default async function ClientePage({ params, searchParams }: { params: Pa
         data={data}
         options={options}
         ticketOptions={ticketOptions}
-        channels={getCommunicationChannelStatus()}
+        channels={await getCommunicationChannelStatus()}
         can={caps}
         // Atalho «Falta: …» de Cobranças: abre a edição já nos campos que o banco exige no boleto.
         boletoMissing={query.editar === "boleto" && caps.edit ? boletoPayerMissingFields(data.client) : undefined}

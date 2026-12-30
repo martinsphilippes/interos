@@ -21,6 +21,7 @@ import { col, createIfAbsent, getById, getManyByIds, list, nowIso, ORG_ID, txGet
 import { emitEvent } from "@/server/events";
 import { BusinessError } from "@/server/auth/error-classes";
 import { isConnected } from "@/server/integrations/status";
+import { isWhatsappConnected } from "@/server/integrations/whatsapp-credentials";
 import { sendOrRecord, type SendChannel, type SendDelivery } from "@/server/integrations/communications";
 import { whatsappHref } from "@/components/clients/contact-links";
 import { dateKey, formatDate } from "@/lib/format";
@@ -264,7 +265,7 @@ export async function getPortalRecipient(clientId: string, contractId?: string |
     contactName: who?.name ?? client.tradeName,
     phone: who?.whatsapp ?? who?.phone ?? client.whatsapp ?? client.phone,
     email: who?.email ?? client.email,
-    whatsappConnected: isConnected("whatsapp"),
+    whatsappConnected: await isWhatsappConnected(),
     emailConnected: isConnected("email"),
     optOut: { whatsapp: Boolean(client.communicationOptOut?.whatsapp), email: Boolean(client.communicationOptOut?.email) },
   };

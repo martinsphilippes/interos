@@ -19,9 +19,9 @@ import { resolveDataScope } from "@/server/auth/scope";
 import { emitEvent } from "@/server/events";
 import { notify } from "@/server/notifications";
 import { getDepartmentManager } from "@/server/workflow/service";
-import { isConnected } from "@/server/integrations/status";
+import { canSendWhatsapp, getWhatsappCredentials, isWhatsappConnected } from "@/server/integrations/whatsapp-credentials";
 import { sendOrRecord, type CommunicationStatusChange } from "@/server/integrations/communications";
-import { createWhatsappTemplate, uploadTemplateSample, whatsappEnv, whatsappMessagingLimit } from "@/server/integrations/whatsapp-cloud";
+import { createWhatsappTemplate, uploadTemplateSample, whatsappMessagingLimit } from "@/server/integrations/whatsapp-cloud";
 import { listTemplates, META_STATUS, templateId, templateKeyOf } from "@/server/conversations/templates";
 import { attachPortalLinkCommunication, createMessagePortalLink, revokePortalLink } from "@/server/portal/service";
 import { billingMobile } from "@/domain/billing-recipient";
@@ -315,7 +315,7 @@ export interface QueueResult {
 
 /** Põe na fila os boletos que podem sair; o resto volta com o motivo. */
 export async function queueBoletoSends(user: CurrentUser, ids: string[], now: Date = new Date()): Promise<QueueResult> {
-  if (!isConnected("whatsapp")) throw new BusinessError("O WhatsApp da Meta ainda não está ligado");
+  if (!(await isWhatsappConnected())) throw new BusinessError("O WhatsApp da Meta ainda não está ligado");
   if (!sendableBoletoTemplate(await listTemplates())) throw new BusinessError("A mensagem dos boletos ainda não foi aprovada pela Meta");
   const contexts = await contextsFor(user, ids, now);
   const nowMs = now.getTime();
@@ -380,8 +380,8 @@ async function recoverInterrupted(now: Date): Promise<void> {
 }
 
 /** O que segura a fila agora; null = pode enviar. */
-function queueHold(state: QueueState, templates: MessageTemplate[], now: Date): string | null {
-  if (!isConnected("whatsapp")) return "WhatsApp da Meta desligado";
+async function queueHold(state: QueueState, templates: MessageTemplate[], now: Date): Promise<string | null> {
+  if (!(await isWhatsappConnected())) return "WhatsApp da Meta desligado";
   if (state.paused) return state.paused.reason;
   if (!sendableBoletoTemplate(templates)) return "A mensagem dos boletos não está aprovada na Meta";
   if (!inSendHours(now)) return `Fora do horário de envio (${SEND_HOURS.from}h às ${SEND_HOURS.to}h)`;
@@ -399,7 +399,7 @@ export async function runBoletoQueue(budgetMs: number, now: Date = new Date()): 
   if (waiting.length === 0) return "nada na fila";
   const templates = await listTemplates();
   const state = await queueState();
-  const hold = queueHold(state, templates, now);
+  const hold = await queueHold(state, templates, now);
   if (hold) return `${waiting.length} na fila · ${hold}`;
   const leaseId = randomUUID();
   const until = new Date(now.getTime() + budgetMs + 90_000).toISOString();
@@ -744,7 +744,7 @@ async function sampleBoletoPdf(): Promise<Uint8Array<ArrayBuffer>> {
 
 /** Cria na Meta os dois modelos dos boletos (só os que faltam ou foram recusados, em versão nova). */
 export async function createBoletoTemplates(actor: UserRef): Promise<{ created: number; errors: string[] }> {
-  if (!whatsappEnv().businessAccountId) throw new BusinessError("Falta o ID da conta do WhatsApp Business (WHATSAPP_BUSINESS_ACCOUNT_ID) para criar a mensagem na Meta");
+  if (!(await getWhatsappCredentials()).businessAccountId) throw new BusinessError("Falta o ID da conta do WhatsApp Business (WABA ID, em Canais e filas › WhatsApp) para criar a mensagem na Meta");
   const beneficiary = await requireBeneficiary();
   const templates = await listTemplates();
   const latest = latestBoletoTemplates(templates);
@@ -888,17 +888,17 @@ export interface MetaSendStatus {
 }
 
 export async function metaSendStatus(now: Date = new Date()): Promise<MetaSendStatus> {
-  const [state, templates, used] = await Promise.all([queueState(), listTemplates(), numbersLast24h(now)]);
+  const [state, templates, used, whatsapp] = await Promise.all([queueState(), listTemplates(), numbersLast24h(now), getWhatsappCredentials()]);
   return {
-    connected: isConnected("whatsapp"),
-    account: Boolean(whatsappEnv().businessAccountId),
+    connected: canSendWhatsapp(whatsapp),
+    account: Boolean(whatsapp.businessAccountId),
     template: templateState(templates),
     limit: state.limit ? parseMessagingLimit(state.limit.tier) : DEFAULT_DAILY_LIMIT,
     limitKnown: Boolean(state.limit),
     used: used.size,
     paused: state.paused ?? undefined,
     running: Boolean(state.lease && state.lease.until > now.toISOString()),
-    hold: queueHold(state, templates, now) ?? undefined,
+    hold: (await queueHold(state, templates, now)) ?? undefined,
     lastRun: state.lastRun,
   };
 }

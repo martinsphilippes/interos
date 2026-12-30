@@ -1,28 +1,76 @@
 import "server-only";
 /**
- * «Ligar o WhatsApp» (Canais e filas): o que já está cadastrado e o «Testar conexão». Só leitura: nada muda na Meta nem
- * no INTEROS. As credenciais nunca saem do servidor — a tela recebe só se cada variável existe.
+ * Aba «WhatsApp» de Canais e filas: os dados da Meta (salvar, pausar), a assinatura do app na conta e o «Testar conexão».
+ * Access Token e App Secret nunca voltam para a tela, só a informação de que existem. O Verify Token volta para quem pode
+ * editar, porque precisa ser copiado para o app da Meta (sozinho ele não dá acesso a nada).
  */
 import { col, ORG_ID } from "@/server/db";
-import { COLLECTIONS } from "@/domain/types";
+import { emitEvent } from "@/server/events";
+import { BusinessError } from "@/server/auth/error-classes";
+import { COLLECTIONS, type UserRef } from "@/domain/types";
 import { whatsappChecks, type PhoneReply, type TokenReply, type WhatsappCheck } from "@/domain/whatsapp-diagnostics";
-import { whatsappEnv, whatsappGraphGet } from "@/server/integrations/whatsapp-cloud";
+import { subscribeWhatsappApp, whatsappGraphGet } from "@/server/integrations/whatsapp-cloud";
+import { getWhatsappConnection, getWhatsappCredentials, resolveWhatsappCredentials, saveWhatsappCredentials, setWhatsappPaused, type WhatsappCredentialsInput } from "@/server/integrations/whatsapp-credentials";
+
+/** De onde vem o segredo em uso; "ilegivel": foi salvo na tela, mas a chave do cofre mudou. */
+export type SecretState = "tela" | "vercel" | "ilegivel" | "falta";
 
 export interface WhatsappSetupStatus {
-  vars: { name: string; present: boolean; use: string }[];
+  label: string;
+  displayPhone: string;
+  appId: string;
+  businessAccountId: string;
+  phoneNumberId: string;
+  token: SecretState;
+  appSecret: SecretState;
+  verifyToken: SecretState;
+  /** Só para quem pode editar. */
+  verifyTokenValue?: string;
+  paused: boolean;
+  updatedAt?: string;
+  updatedByName?: string;
 }
 
-export function getWhatsappSetup(): WhatsappSetupStatus {
-  const env = whatsappEnv();
+export async function getWhatsappSetup(canEdit: boolean): Promise<WhatsappSetupStatus> {
+  const c = await getWhatsappConnection();
+  const now = resolveWhatsappCredentials(c);
+  const state = (sealed: string | undefined, value: string | undefined): SecretState => (sealed ? (value ? "tela" : "ilegivel") : value ? "vercel" : "falta");
   return {
-    vars: [
-      { name: "WHATSAPP_ACCESS_TOKEN", present: Boolean(env.token), use: "token do usuário do sistema: envia e baixa arquivos" },
-      { name: "WHATSAPP_PHONE_NUMBER_ID", present: Boolean(env.phoneNumberId), use: "ID do número (não é o telefone)" },
-      { name: "WHATSAPP_BUSINESS_ACCOUNT_ID", present: Boolean(env.businessAccountId), use: "ID da conta (WABA): modelos e testes" },
-      { name: "WHATSAPP_APP_SECRET", present: Boolean(env.appSecret), use: "chave secreta do app que tem o webhook: confere cada aviso" },
-      { name: "WHATSAPP_VERIFY_TOKEN", present: Boolean(env.verifyToken), use: "texto inventado por vocês, igual no app da Meta" },
-    ],
+    label: c?.label ?? "",
+    displayPhone: c?.displayPhone ?? "",
+    appId: now.appId ?? "",
+    businessAccountId: now.businessAccountId ?? "",
+    phoneNumberId: now.phoneNumberId ?? "",
+    token: state(c?.tokenSealed, now.token),
+    appSecret: state(c?.secretSealed, now.appSecret),
+    verifyToken: state(c?.verifyTokenSealed, now.verifyToken),
+    verifyTokenValue: canEdit ? now.verifyToken : undefined,
+    paused: now.paused,
+    updatedAt: c?.connectedAt,
+    updatedByName: c?.connectedByName,
   };
+}
+
+const audit = (actor: UserRef, title: string, payload: Record<string, unknown>) =>
+  emitEvent({ type: "settings.updated", actor, entity: { type: "setting", id: "canal_whatsapp" }, title: `${actor.name} ${title}`, payload: { key: "canal_whatsapp", ...payload }, timeline: false });
+
+export async function saveWhatsappSetup(input: WhatsappCredentialsInput, actor: UserRef): Promise<void> {
+  await saveWhatsappCredentials(input, actor);
+  // Só quais segredos foram trocados, nunca o valor.
+  const secrets = (["token", "appSecret", "verifyToken"] as const).filter((k) => input[k]);
+  await audit(actor, "salvou os dados do WhatsApp", { phoneNumberId: input.phoneNumberId, businessAccountId: input.businessAccountId, secrets });
+}
+
+export async function pauseWhatsapp(paused: boolean, actor: UserRef): Promise<void> {
+  await setWhatsappPaused(paused, actor);
+  await audit(actor, paused ? "pausou o WhatsApp" : "retomou o WhatsApp", { paused });
+}
+
+export async function subscribeReceivingApp(token: string, actor: UserRef): Promise<{ app: string }> {
+  const r = await subscribeWhatsappApp(token);
+  if (!r.ok) throw new BusinessError(r.error);
+  await audit(actor, `assinou o app «${r.app}» na conta do WhatsApp`, { subscribed: true });
+  return { app: r.app };
 }
 
 async function lastInboundAt(): Promise<string | undefined> {
@@ -38,8 +86,8 @@ async function lastInboundAt(): Promise<string | undefined> {
 }
 
 export async function testWhatsappConnection(now: number = Date.now()): Promise<WhatsappCheck[]> {
-  const { token, phoneNumberId, businessAccountId, appSecret, verifyToken } = whatsappEnv();
-  const env = { token: Boolean(token), phoneNumberId, businessAccountId, appSecret: Boolean(appSecret), verifyToken: Boolean(verifyToken) };
+  const { token, phoneNumberId, businessAccountId, appId, appSecret, verifyToken } = await getWhatsappCredentials();
+  const env = { token: Boolean(token), phoneNumberId, businessAccountId, appId, appSecret: Boolean(appSecret), verifyToken: Boolean(verifyToken) };
   if (!token || !phoneNumberId) return whatsappChecks({ env, now });
   const account = businessAccountId ? encodeURIComponent(businessAccountId) : undefined;
   const [tokenReply, phone, accountPhones, subscribedApps, last] = await Promise.all([

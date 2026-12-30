@@ -2792,7 +2792,7 @@ export interface RecordingAccessLog extends BaseEntity {
 
 /** Canal conectado pela tela. O token nunca sai do servidor e fica cifrado (src/server/integrations/vault.ts). */
 export interface ChannelConnection extends BaseEntity {
-  kind: "meta" | "meta_pendente" | "telegram";
+  kind: "meta" | "meta_pendente" | "telegram" | "whatsapp";
   /** Meta: página do Facebook (Messenger) e a conta do Instagram ligada a ela. */
   pageId?: string;
   pageName?: string;
@@ -2801,9 +2801,21 @@ export interface ChannelConnection extends BaseEntity {
   /** Telegram: o bot. */
   botId?: string;
   botUsername?: string;
-  /** Token cifrado (página da Meta ou bot do Telegram); meta_pendente: lista de páginas cifrada. */
-  tokenSealed: string;
-  /** Telegram: segredo que o Telegram manda em cada aviso (cifrado). */
+  /** WhatsApp (src/server/integrations/whatsapp-credentials.ts): os dados da Meta digitados na tela. */
+  label?: string;
+  displayPhone?: string;
+  /** App da Meta que recebe (o que tem o webhook). */
+  appId?: string;
+  businessAccountId?: string;
+  phoneNumberId?: string;
+  verifyTokenSealed?: string;
+  paused?: boolean;
+  /**
+   * Token cifrado (página da Meta, bot do Telegram ou WhatsApp); meta_pendente: lista de páginas cifrada. Só falta no
+   * WhatsApp preenchido em partes.
+   */
+  tokenSealed?: string;
+  /** Segredo cifrado: o que o Telegram manda em cada aviso, ou o App Secret do WhatsApp. */
   secretSealed?: string;
   /** meta_pendente: validade da escolha da página. */
   expiresAt?: string;

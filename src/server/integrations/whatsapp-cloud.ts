@@ -4,7 +4,7 @@ import "server-only";
  * consultas do «Testar conexão». Sem SDK: fetch com tempo-limite. Nada aqui lança: erro vira { ok: false } com o texto
  * em português (src/domain/whatsapp-errors.ts) e quem chamou registra a comunicação como "falha".
  *
- * Credenciais só por variável de ambiente (ver .env.example e docs/integracao-whatsapp.md). O token nunca sai de
+ * Credenciais: whatsapp-credentials.ts (tela, com as variáveis de ambiente de reserva). O token nunca sai de
  * graph.facebook.com, a não ser para o endereço do arquivo recebido, que a própria Meta informa e exige o token.
  */
 import { toInternationalDigits } from "@/components/clients/contact-links";
@@ -15,24 +15,14 @@ import { readBodyLimited } from "@/server/files/http";
 import type { TokenReply } from "@/domain/whatsapp-diagnostics";
 import { GRAPH_VERSION } from "./meta-graph";
 import type { ProviderResult } from "./providers";
+import { getWhatsappCredentials } from "./whatsapp-credentials";
 
 export const GRAPH = `https://graph.facebook.com/${GRAPH_VERSION}`;
 const TIMEOUT_MS = 15_000;
 /** Arquivo de até 50 MB subindo ou descendo. */
 const MEDIA_TIMEOUT_MS = 90_000;
 const NETWORK_ERROR = "Falha de rede ao chamar a Meta";
-
-/** Credenciais aparadas: espaço ou quebra de linha colados junto na Vercel não derrubam a integração. */
-export function whatsappEnv(): { token?: string; phoneNumberId?: string; businessAccountId?: string; appSecret?: string; verifyToken?: string } {
-  const read = (name: string) => process.env[name]?.trim() || undefined;
-  return {
-    token: read("WHATSAPP_ACCESS_TOKEN"),
-    phoneNumberId: read("WHATSAPP_PHONE_NUMBER_ID"),
-    businessAccountId: read("WHATSAPP_BUSINESS_ACCOUNT_ID"),
-    appSecret: read("WHATSAPP_APP_SECRET"),
-    verifyToken: read("WHATSAPP_VERIFY_TOKEN"),
-  };
-}
+const PAUSED = "O WhatsApp está pausado em Canais e filas › WhatsApp";
 
 async function call<T>(url: string, token: string, init: { body?: unknown; form?: FormData; timeoutMs?: number } = {}): Promise<MetaReply<T>> {
   try {
@@ -66,8 +56,9 @@ function errorOf(reply: MetaReply<unknown>, action: string): string {
 // ---------------------------------------------------------------------------
 
 async function sendMessage(to: string, message: Record<string, unknown>, replyTo?: string): Promise<ProviderResult> {
-  const { token, phoneNumberId } = whatsappEnv();
+  const { token, phoneNumberId, paused } = await getWhatsappCredentials();
   if (!token || !phoneNumberId) return { ok: false, error: "WhatsApp não configurado" };
+  if (paused) return { ok: false, error: PAUSED };
   const digits = toInternationalDigits(to);
   if (!digits) return { ok: false, error: "Telefone do destinatário ausente" };
   const reply = await call<{ messages?: { id?: string }[] }>(`${GRAPH}/${encodeURIComponent(phoneNumberId)}/messages`, token, {
@@ -104,8 +95,9 @@ export interface OutboundWhatsappMedia {
 
 /** Arquivo: sobe para a Meta e manda pelo id. Áudio não leva legenda e só documento leva nome (regras da Meta). */
 export async function sendWhatsappMedia(to: string, media: OutboundWhatsappMedia, replyTo?: string): Promise<ProviderResult> {
-  const { token, phoneNumberId } = whatsappEnv();
+  const { token, phoneNumberId, paused } = await getWhatsappCredentials();
   if (!token || !phoneNumberId) return { ok: false, error: "WhatsApp não configurado" };
+  if (paused) return { ok: false, error: PAUSED };
   const upload = await uploadMedia(token, phoneNumberId, media);
   if (!upload.ok) return upload;
   const content = { id: upload.id, ...(media.caption && media.kind !== "audio" ? { caption: media.caption } : {}), ...(media.kind === "document" ? { filename: media.filename } : {}) };
@@ -129,8 +121,9 @@ const boletoPayment = (line: string) => ({ type: "boleto", boleto: { digitable_l
 export async function sendWhatsappTemplate(to: string, template: OutboundWhatsappTemplate): Promise<ProviderResult> {
   const components: unknown[] = [];
   if (template.document) {
-    const { token, phoneNumberId } = whatsappEnv();
+    const { token, phoneNumberId, paused } = await getWhatsappCredentials();
     if (!token || !phoneNumberId) return { ok: false, error: "WhatsApp não configurado" };
+    if (paused) return { ok: false, error: PAUSED };
     const upload = await uploadMedia(token, phoneNumberId, { ...template.document, mimeType: "application/pdf" });
     if (!upload.ok) return upload;
     components.push({ type: "header", parameters: [{ type: "document", document: { id: upload.id, filename: template.document.filename } }] });
@@ -153,7 +146,7 @@ export type MediaDownload =
 
 /** Baixa um arquivo recebido: o id vira um endereço temporário (5 min), que também exige o token. */
 export async function downloadWhatsappMedia(mediaId: string, maxBytes: number, tooBig: string): Promise<MediaDownload> {
-  const { token } = whatsappEnv();
+  const { token } = await getWhatsappCredentials();
   if (!token) return { ok: false, error: "WhatsApp não configurado" };
   const info = await call<{ url?: string; mime_type?: string; file_size?: number }>(`${GRAPH}/${encodeURIComponent(mediaId)}`, token);
   if (!info.ok || !info.data?.url) return { ok: false, error: errorOf(info, "arquivo recebido indisponível") };
@@ -189,11 +182,11 @@ export interface MetaTemplate {
   components?: { type: string; text?: string; format?: string; buttons?: { type: string; text: string; url?: string }[] }[];
 }
 
-const NO_ACCOUNT = "Falta WHATSAPP_BUSINESS_ACCOUNT_ID (ou o token) na Vercel";
+const NO_ACCOUNT = "Falta o WABA ID (ou o Access Token) em Canais e filas › WhatsApp";
 
-/** Lista os modelos da conta do WhatsApp Business (WHATSAPP_BUSINESS_ACCOUNT_ID). */
+/** Lista os modelos da conta do WhatsApp Business (WABA ID). */
 export async function listWhatsappTemplates(): Promise<{ ok: true; templates: MetaTemplate[] } | { ok: false; error: string }> {
-  const { token, businessAccountId } = whatsappEnv();
+  const { token, businessAccountId } = await getWhatsappCredentials();
   if (!token || !businessAccountId) return { ok: false, error: NO_ACCOUNT };
   const root = `${GRAPH}/${encodeURIComponent(businessAccountId)}/message_templates`;
   const out: MetaTemplate[] = [];
@@ -224,7 +217,7 @@ export interface NewWhatsappTemplate {
 
 /** Envia um modelo novo para análise da Meta. */
 export async function createWhatsappTemplate(input: NewWhatsappTemplate): Promise<{ ok: true; id: string; status: string } | { ok: false; error: string }> {
-  const { token, businessAccountId } = whatsappEnv();
+  const { token, businessAccountId } = await getWhatsappCredentials();
   if (!token || !businessAccountId) return { ok: false, error: NO_ACCOUNT };
   const components: unknown[] = [];
   if (input.documentSample) components.push({ type: "HEADER", format: "DOCUMENT", example: { header_handle: [input.documentSample] } });
@@ -251,7 +244,7 @@ async function appIdOfToken(token: string): Promise<{ ok: true; appId: string } 
  * app (abre a sessão e manda os bytes). Só amostra inventada: nunca um boleto de cliente.
  */
 export async function uploadTemplateSample(bytes: Uint8Array<ArrayBuffer>, filename: string): Promise<{ ok: true; handle: string } | { ok: false; error: string }> {
-  const { token } = whatsappEnv();
+  const { token } = await getWhatsappCredentials();
   if (!token) return { ok: false, error: NO_ACCOUNT };
   const app = await appIdOfToken(token);
   if (!app.ok) return app;
@@ -273,7 +266,7 @@ export async function uploadTemplateSample(bytes: Uint8Array<ArrayBuffer>, filen
 
 /** Limite diário de clientes diferentes que a Meta dá a esta empresa ("TIER_250", "TIER_2K"…). */
 export async function whatsappMessagingLimit(): Promise<{ ok: true; tier: string } | { ok: false; error: string }> {
-  const { token, phoneNumberId } = whatsappEnv();
+  const { token, phoneNumberId } = await getWhatsappCredentials();
   if (!token || !phoneNumberId) return { ok: false, error: "WhatsApp não configurado" };
   const reply = await call<{ whatsapp_business_manager_messaging_limit?: string }>(`${GRAPH}/${encodeURIComponent(phoneNumberId)}?fields=whatsapp_business_manager_messaging_limit`, token);
   const tier = reply.data?.whatsapp_business_manager_messaging_limit;
@@ -286,6 +279,22 @@ export async function whatsappMessagingLimit(): Promise<{ ok: true; tier: string
 
 /** Consulta de leitura na Graph API com o token configurado (`path` começa com "/"). */
 export async function whatsappGraphGet<T>(path: string): Promise<MetaReply<T>> {
-  const { token } = whatsappEnv();
+  const { token } = await getWhatsappCredentials();
   return token ? call<T>(`${GRAPH}${path}`, token) : { ok: false };
+}
+
+/**
+ * Assina o app que recebe na conta do WhatsApp (sem isso a Meta não manda as mensagens). A Meta só aceita um token gerado
+ * pelo próprio app que recebe; ele é usado aqui uma vez e não fica guardado.
+ */
+export async function subscribeWhatsappApp(token: string): Promise<{ ok: true; app: string } | { ok: false; error: string }> {
+  const { businessAccountId, appId } = await getWhatsappCredentials();
+  if (!businessAccountId || !appId) return { ok: false, error: "Preencha e salve antes o App ID e o WABA ID" };
+  const info = await call<TokenReply>(`${GRAPH}/debug_token?input_token=${encodeURIComponent(token)}`, token);
+  const t = info.data?.data;
+  if (!info.ok || !t?.app_id) return { ok: false, error: errorOf(info, "leitura do token") };
+  const app = t.application ?? t.app_id;
+  if (t.app_id !== appId) return { ok: false, error: `Este token é do app «${app}», não do app que recebe (App ID salvo). Gere o token pelo app que recebe.` };
+  const reply = await call<{ success?: boolean }>(`${GRAPH}/${encodeURIComponent(businessAccountId)}/subscribed_apps`, token, { body: {} });
+  return reply.ok && reply.data?.success ? { ok: true, app } : { ok: false, error: reply.ok ? "A Meta não confirmou a assinatura" : errorOf(reply, "assinatura do app") };
 }

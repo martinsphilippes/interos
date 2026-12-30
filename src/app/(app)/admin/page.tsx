@@ -26,7 +26,7 @@ interface AreaCard {
 export default async function AdminPage() {
   await requireScreen("admin.painel");
   const o = await getAdminOverview();
-  const integrations = getIntegrationStatus();
+  const integrations = await getIntegrationStatus();
   const connected = integrations.filter((i) => i.state === "conectado").length;
   const toCheck = integrations.filter((i) => i.state === "verificar").length;
 

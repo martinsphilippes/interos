@@ -91,7 +91,7 @@ export function TemplatesAdminView({ data, canEdit }: { data: TemplatesAdmin; ca
         </p>
         {canEdit ? (
           <div className="flex gap-2">
-            <Button variant="outline" onClick={sync} loading={pending} disabled={!data.metaConfigured} title={data.metaConfigured ? undefined : "Configure WHATSAPP_BUSINESS_ACCOUNT_ID"}>
+            <Button variant="outline" onClick={sync} loading={pending} disabled={!data.metaConfigured} title={data.metaConfigured ? undefined : "Preencha o Access Token e o WABA ID na aba WhatsApp"}>
               <RefreshCw /> Sincronizar agora
             </Button>
             <Button onClick={() => setDraft({ ...EMPTY })}>

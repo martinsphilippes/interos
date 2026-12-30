@@ -209,6 +209,13 @@ export const COMUNICACAO = {
           guards: ["src/server/conversations/channel-setup-actions.ts#testWhatsappConnectionAction"],
         },
         {
+          key: "comunicacao.canais.whatsapp.editar",
+          label: "Preencher as credenciais do WhatsApp, pausar o canal e assinar o app na conta",
+          verb: "editar",
+          rule: { manager: true },
+          guards: ["src/server/conversations/channel-setup-actions.ts#saveWhatsappAction", "src/server/conversations/channel-setup-actions.ts#setWhatsappPausedAction", "src/server/conversations/channel-setup-actions.ts#subscribeWhatsappAppAction"],
+        },
+        {
           key: "comunicacao.canais.filas.editar",
           label: "Criar e editar filas (e o atendimento de cada pessoa na ficha do usuário)",
           verb: "editar",

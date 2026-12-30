@@ -39,10 +39,10 @@ export interface TokenReply {
 }
 
 export interface DiagnosticsInput {
-  env: { token: boolean; phoneNumberId?: string; businessAccountId?: string; appSecret: boolean; verifyToken: boolean };
+  env: { token: boolean; phoneNumberId?: string; businessAccountId?: string; appId?: string; appSecret: boolean; verifyToken: boolean };
   token?: MetaReply<TokenReply>;
   phone?: MetaReply<PhoneReply>;
-  /** Números da conta (WHATSAPP_BUSINESS_ACCOUNT_ID). */
+  /** Números da conta (WABA). */
   accountPhones?: MetaReply<{ data?: { id?: string; display_phone_number?: string }[] }>;
   /** Apps assinados na conta: só eles recebem as mensagens. */
   subscribedApps?: MetaReply<{ data?: { whatsapp_business_api_data?: { id?: string; name?: string } }[] }>;
@@ -62,7 +62,7 @@ function failed(reply: MetaReply<unknown>): string {
 
 function tokenChecks(reply: MetaReply<TokenReply>, now: number): WhatsappCheck[] {
   const t = reply.data?.data;
-  const fix = "Gere outro token no usuário do sistema (Configurações do negócio › Usuários do sistema), com validade «Nunca», e troque WHATSAPP_ACCESS_TOKEN na Vercel.";
+  const fix = "Gere outro token no usuário do sistema (Configurações do negócio › Usuários do sistema), com validade «Nunca», e cole em Access Token.";
   if (!reply.ok || !t) {
     const invalid = reply.error?.code === 190;
     return [{ key: "token", title: "Token de acesso", state: invalid ? "erro" : "atencao", detail: failed(reply), ...(invalid ? { fix } : {}) }];
@@ -85,7 +85,7 @@ function tokenChecks(reply: MetaReply<TokenReply>, now: number): WhatsappCheck[]
 
 function phoneChecks(reply: MetaReply<PhoneReply>): WhatsappCheck[] {
   const p = reply.data;
-  if (!reply.ok || !p) return [{ key: "numero", title: "Número", state: "erro", detail: failed(reply), fix: "Confira WHATSAPP_PHONE_NUMBER_ID (é o ID do número, não o telefone) e se o usuário do sistema tem acesso à conta." }];
+  if (!reply.ok || !p) return [{ key: "numero", title: "Número", state: "erro", detail: failed(reply), fix: "Confira o Phone Number ID (é o ID do número, não o telefone) e se o usuário do sistema tem acesso à conta." }];
   const name = [p.display_phone_number, p.verified_name].filter(Boolean).join(" · ") || "número encontrado";
   const connected = !p.status || p.status === "CONNECTED";
   const out: WhatsappCheck[] = [
@@ -110,23 +110,23 @@ function phoneChecks(reply: MetaReply<PhoneReply>): WhatsappCheck[] {
 export function whatsappChecks(input: DiagnosticsInput): WhatsappCheck[] {
   const { env } = input;
   if (!env.token || !env.phoneNumberId) {
-    const missing = [!env.token && "WHATSAPP_ACCESS_TOKEN", !env.phoneNumberId && "WHATSAPP_PHONE_NUMBER_ID"].filter(Boolean).join(" e ");
-    return [{ key: "credenciais", title: "Credenciais", state: "erro", detail: `Falta ${missing}.`, fix: "Cadastre na Vercel (Settings › Environment Variables, Production) e faça um novo deploy." }];
+    const missing = [!env.token && "o Access Token", !env.phoneNumberId && "o Phone Number ID"].filter(Boolean).join(" e ");
+    return [{ key: "credenciais", title: "Credenciais", state: "erro", detail: `Falta ${missing}.`, fix: "Preencha os dados da Meta, acima, e salve." }];
   }
   const out: WhatsappCheck[] = [];
   if (input.token) out.push(...tokenChecks(input.token, input.now));
   if (input.phone) out.push(...phoneChecks(input.phone));
 
   if (!env.businessAccountId) {
-    out.push({ key: "conta", title: "Conta do WhatsApp Business", state: "atencao", detail: "Sem WHATSAPP_BUSINESS_ACCOUNT_ID não dá para conferir a assinatura do webhook nem usar modelos.", fix: "Cadastre o ID da conta (WABA) na Vercel." });
+    out.push({ key: "conta", title: "Conta do WhatsApp Business", state: "atencao", detail: "Sem o WABA ID não dá para conferir a assinatura do webhook nem usar modelos.", fix: "Preencha o WABA ID." });
   } else {
     if (input.accountPhones) {
       const phones = input.accountPhones.data?.data ?? [];
-      if (!input.accountPhones.ok) out.push({ key: "conta", title: "Conta do WhatsApp Business", state: "erro", detail: failed(input.accountPhones), fix: "Confira WHATSAPP_BUSINESS_ACCOUNT_ID e se a conta foi atribuída ao usuário do sistema com controle total." });
+      if (!input.accountPhones.ok) out.push({ key: "conta", title: "Conta do WhatsApp Business", state: "erro", detail: failed(input.accountPhones), fix: "Confira o WABA ID e se a conta foi atribuída ao usuário do sistema com controle total." });
       else if (phones.some((p) => p.id === env.phoneNumberId)) out.push({ key: "conta", title: "Conta do WhatsApp Business", state: "ok", detail: "O número configurado é desta conta." });
       else {
         const listed = phones.map((p) => `${p.display_phone_number ?? "número"} (ID ${p.id})`).join(", ");
-        out.push({ key: "conta", title: "Conta do WhatsApp Business", state: "erro", detail: `O número configurado não está nesta conta${listed ? `. Ela tem: ${listed}` : ""}.`, fix: "Número migrado de conta ganha outro ID: atualize WHATSAPP_PHONE_NUMBER_ID e WHATSAPP_BUSINESS_ACCOUNT_ID juntos." });
+        out.push({ key: "conta", title: "Conta do WhatsApp Business", state: "erro", detail: `O número configurado não está nesta conta${listed ? `. Ela tem: ${listed}` : ""}.`, fix: "Número migrado de conta ganha outro ID: atualize o Phone Number ID e o WABA ID juntos." });
       }
     }
     if (input.subscribedApps) {
@@ -134,9 +134,18 @@ export function whatsappChecks(input: DiagnosticsInput): WhatsappCheck[] {
       const tokenApp = input.token?.data?.data;
       const names = apps.map((a) => `«${a?.name ?? a?.id}»`).join(", ");
       if (!input.subscribedApps.ok) out.push({ key: "assinatura", title: "App que recebe as mensagens", state: "atencao", detail: failed(input.subscribedApps) });
-      else if (apps.length === 0) out.push({ key: "assinatura", title: "App que recebe as mensagens", state: "erro", detail: "Nenhum app está assinado nesta conta: as mensagens dos clientes não chegam.", fix: "No app do webhook: WhatsApp › Configuração, escolha esta conta e assine o campo «messages»." });
-      else if (tokenApp?.app_id && !apps.some((a) => a?.id === tokenApp.app_id))
-        out.push({ key: "assinatura", title: "App que recebe as mensagens", state: "info", detail: `Recebe pelo app ${names} e envia pelo app «${tokenApp.application ?? tokenApp.app_id}» (arranjo de dois apps). O App Secret da Vercel tem de ser o do app que recebe.` });
+      else if (apps.length === 0) out.push({ key: "assinatura", title: "App que recebe as mensagens", state: "erro", detail: "Nenhum app está assinado nesta conta: as mensagens dos clientes não chegam.", fix: "Use «Assinar o app na conta», nesta tela, e assine o campo «messages» em WhatsApp › Configuração." });
+      else if (env.appId) {
+        // Com outro sistema na mesma conta, há apps assinados que não são o do INTEROS: vale só o App ID da tela.
+        const mine = apps.find((a) => a?.id === env.appId);
+        const sender = tokenApp?.app_id && tokenApp.app_id !== env.appId ? ` e envia pelo app «${tokenApp.application ?? tokenApp.app_id}»` : "";
+        out.push(
+          mine
+            ? { key: "assinatura", title: "App que recebe as mensagens", state: "ok", detail: `Recebe pelo app «${mine.name ?? mine.id}»${sender}.` }
+            : { key: "assinatura", title: "App que recebe as mensagens", state: "erro", detail: `O app do App ID ${env.appId} não está assinado nesta conta (assinados: ${names}): as mensagens não chegam ao INTEROS.`, fix: "Use «Assinar o app na conta», nesta tela." },
+        );
+      } else if (tokenApp?.app_id && !apps.some((a) => a?.id === tokenApp.app_id))
+        out.push({ key: "assinatura", title: "App que recebe as mensagens", state: "info", detail: `Recebe pelo app ${names} e envia pelo app «${tokenApp.application ?? tokenApp.app_id}» (arranjo de dois apps). O App Secret tem de ser o do app que recebe. Preencha o App ID dele para o teste conferir a assinatura.` });
       else out.push({ key: "assinatura", title: "App que recebe as mensagens", state: "ok", detail: `Assinado: ${names}.` });
     }
   }
@@ -144,9 +153,9 @@ export function whatsappChecks(input: DiagnosticsInput): WhatsappCheck[] {
   out.push(
     env.appSecret
       ? { key: "segredo", title: "Assinatura do webhook", state: "ok", detail: "App Secret cadastrado: todo aviso da Meta é conferido." }
-      : { key: "segredo", title: "Assinatura do webhook", state: "erro", detail: "Sem WHATSAPP_APP_SECRET os avisos da Meta são recusados.", fix: "Copie o App Secret do app que tem o webhook (Configurações do app › Básico) para a Vercel." },
+      : { key: "segredo", title: "Assinatura do webhook", state: "erro", detail: "Sem o App Secret os avisos da Meta são recusados.", fix: "Copie o App Secret do app que tem o webhook (Configurações do app › Básico)." },
   );
-  if (!env.verifyToken) out.push({ key: "verificacao", title: "Token de verificação", state: "atencao", detail: "Sem WHATSAPP_VERIFY_TOKEN a Meta não consegue validar a URL do webhook.", fix: "Invente um texto, cadastre na Vercel e cole o mesmo no app da Meta." });
+  if (!env.verifyToken) out.push({ key: "verificacao", title: "Token de verificação", state: "atencao", detail: "Sem o Verify Token a Meta não consegue validar a URL do webhook.", fix: "Clique em Gerar no campo Verify Token, salve e cole o mesmo texto no app da Meta." });
   const days = input.lastInboundAt ? Math.floor((input.now - new Date(input.lastInboundAt).getTime()) / 86_400_000) : undefined;
   out.push(
     days === undefined
