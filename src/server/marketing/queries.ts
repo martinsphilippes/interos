@@ -18,7 +18,9 @@ import {
   type User,
 } from "@/domain/types";
 import { dateKey, formatDateKey } from "@/lib/format";
+import { unnamedContact } from "@/domain/channels";
 import { CONVERSATION_STATUS_LABELS, isOpenConversation } from "@/domain/conversations";
+import { isWhatsappUserId } from "@/domain/phone";
 import {
   LEAD_STATUSES,
   TEMPERATURES,
@@ -509,6 +511,7 @@ export async function getInbox(access: LeadAccess = ALL_LEADS): Promise<InboxDat
   const messages: InboxMessage[] = visibleMessages.map((c) => {
     const lead = c.entityType === "lead" && c.entityId ? leadById.get(c.entityId) : undefined;
     const client = c.clientId ? clients.get(c.clientId) : undefined;
+    const v = c.conversationId ? conversations.get(c.conversationId) : undefined;
     // Resposta pela Central de Atendimento conta (mesma conversa), inclusive para número ainda não identificado.
     const answeredAt = [c.clientId ? lastOutgoing.get(`c:${c.clientId}`) : undefined, lead ? lastOutgoing.get(`l:${lead.id}`) : undefined, c.conversationId ? lastOutgoing.get(`v:${c.conversationId}`) : undefined].filter(Boolean).sort().pop();
     return {
@@ -520,23 +523,19 @@ export async function getInbox(access: LeadAccess = ALL_LEADS): Promise<InboxDat
       clientName: client?.tradeName,
       leadId: lead?.id,
       leadName: lead?.name,
-      from: lead?.phone ?? client?.whatsapp ?? client?.phone ?? lead?.email ?? client?.email ?? c.address,
+      from: lead?.phone ?? client?.whatsapp ?? client?.phone ?? lead?.email ?? client?.email ?? (isWhatsappUserId(c.address) ? unnamedContact(v ?? { channel: "whatsapp", address: c.address! }) : c.address),
       assigneeId: c.userId,
       assigneeName: c.userId ? users.get(c.userId)?.name : undefined,
       replied: c.status === "lida" || Boolean(answeredAt && answeredAt > c.createdAt),
-      conversation: (() => {
-        const v = c.conversationId ? conversations.get(c.conversationId) : undefined;
-        if (!v) return undefined;
-        return {
-          id: v.id,
-          number: v.number,
-          open: isOpenConversation(v),
-          statusLabel: CONVERSATION_STATUS_LABELS[v.status],
-          queueName: v.queueId ? queueName.get(v.queueId) : undefined,
-          assigneeId: v.assigneeId,
-          assigneeName: v.assigneeId ? users.get(v.assigneeId)?.name : undefined,
-        };
-      })(),
+      conversation: v && {
+        id: v.id,
+        number: v.number,
+        open: isOpenConversation(v),
+        statusLabel: CONVERSATION_STATUS_LABELS[v.status],
+        queueName: v.queueId ? queueName.get(v.queueId) : undefined,
+        assigneeId: v.assigneeId,
+        assigneeName: v.assigneeId ? users.get(v.assigneeId)?.name : undefined,
+      },
     };
   });
 

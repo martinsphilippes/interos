@@ -2,7 +2,8 @@
  * Regras puras da Central de Atendimento: rótulos, janela de 24 h do WhatsApp e escolha do operador na distribuição.
  * Sem servidor (usado pelo serviço, pela interface e pelos testes).
  */
-import type { ConversationCloseReason, ConversationStatus, QueueStrategy } from "./types";
+import { isWhatsappUserId } from "./phone";
+import type { Conversation, ConversationCloseReason, ConversationStatus, QueueStrategy } from "./types";
 
 export const CONVERSATION_STATUS_LABELS: Record<ConversationStatus, string> = {
   nova: "Nova",
@@ -49,6 +50,17 @@ export function whatsappWindow(lastInboundAt: string | undefined, now: number = 
   const closes = new Date(lastInboundAt).getTime() + WHATSAPP_WINDOW_MS;
   if (!Number.isFinite(closes)) return { open: false };
   return { open: now < closes, closesAt: new Date(closes).toISOString() };
+}
+
+/**
+ * Por que não dá para escrever agora a quem não mostra o telefone no WhatsApp: só a Meta entrega, e não há número para
+ * mandar pelo aparelho. `undefined` = dá (ou o contato tem telefone).
+ */
+export function unreachableReason(c: Pick<Conversation, "address" | "lastInboundAt">, connected: boolean, now: number = Date.now()): string | undefined {
+  if (!isWhatsappUserId(c.address)) return undefined;
+  if (!connected) return "O WhatsApp não está conectado, e este contato não mostra o telefone: a mensagem só sai depois de conectar.";
+  if (!whatsappWindow(c.lastInboundAt, now).open) return "Passou de 24 h da última mensagem, e este contato não mostra o telefone: só um modelo aprovado chega até ele («Enviar modelo», na conversa).";
+  return undefined;
 }
 
 // ---------------------------------------------------------------------------

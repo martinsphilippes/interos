@@ -37,15 +37,15 @@ import {
 import type { SlaState } from "@/domain/constants";
 import { displayPhone, mobileDigits, toInternationalDigits } from "@/domain/phone";
 import { callNumbers, callThreadText, type CallNumber } from "@/domain/conversation-call";
-import { CLOSE_REASON_LABELS, CONVERSATION_STATUS_LABELS, isOpenConversation, whatsappWindow, type WindowState } from "@/domain/conversations";
+import { CLOSE_REASON_LABELS, CONVERSATION_STATUS_LABELS, isOpenConversation, unreachableReason, whatsappWindow, type WindowState } from "@/domain/conversations";
 import { listQueues, queuesOf } from "./queues";
 import { conversationMediaUrl, mediaLabel } from "@/domain/whatsapp-media";
-import { CHANNEL_NOTICE_TEMPLATE_KEY, NOTE_TEMPLATE_KEY, conversationValues } from "./service";
+import { CHANNEL_NOTICE_TEMPLATE_KEY, NOTE_TEMPLATE_KEY, conversationValues, knownReach } from "./service";
 import { templateUsage, usableTemplates, listTemplates } from "./templates";
 import { listQuickReplies, quickRepliesFor } from "./quick-replies";
 import { businessStatus, canAutoSend, getAutoMessages, type AutoMessagesConfig } from "./auto-messages";
 import { fillTemplate, placeholderCount, templateParams } from "@/domain/message-variables";
-import { CHANNEL_INFO, metaReplyWindow } from "@/domain/channels";
+import { CHANNEL_INFO, addressLabel, metaReplyWindow, unnamedContact } from "@/domain/channels";
 import { channelConnected } from "@/server/integrations/communications";
 
 export const CENTRAL_TABS = ["minhas", "fila", "aguardando", "todas"] as const;
@@ -162,11 +162,11 @@ export function nameOf(c: Conversation, n: Pick<Names, "clients" | "contacts" | 
   if (client) return { name: client.tradeName, subtitle: "Cliente" };
   if (lead) return { name: lead.name, subtitle: lead.company ? `Lead · ${lead.company}` : "Lead" };
   // Instagram, Messenger, Telegram e chat: o endereço é um id do provedor (não se mostra).
-  if (CHANNEL_INFO[c.channel].addressKind === "id") return { name: c.displayName || `Contato do ${CHANNEL_INFO[c.channel].label}`, subtitle: "Não identificado" };
-  const address = c.channel === "whatsapp" ? displayPhone(c.address) : c.address;
+  if (CHANNEL_INFO[c.channel].addressKind === "id") return { name: unnamedContact(c), subtitle: "Não identificado" };
+  const [name, address] = [unnamedContact(c), addressLabel(c)];
   // Número de mais de um cliente: diz por que não foi identificado (o atendente escolhe o cliente).
   const why = c.sharedClientCount && c.sharedClientCount > 1 ? `${c.channel === "email" ? "e-mail" : "número"} de ${c.sharedClientCount} clientes` : "não identificado";
-  return { name: c.displayName || address, subtitle: c.displayName ? `${address} · ${why}` : why.charAt(0).toUpperCase() + why.slice(1) };
+  return { name, subtitle: name === address ? why.charAt(0).toUpperCase() + why.slice(1) : `${address} · ${why}` };
 }
 
 function toRow(c: Conversation, n: Names, now: number): ConversationRow {
@@ -339,6 +339,10 @@ export interface ConversationDetail {
   canAttach: boolean;
   /** Aviso da janela de resposta (Instagram/Messenger: mais de 24 h ou fora dos 7 dias). */
   windowNote?: string;
+  /** Por que não dá para escrever agora a quem não mostra o telefone no WhatsApp (só modelo, ou nada até conectar). */
+  unreachable?: string;
+  /** Criar lead pede telefone ou e-mail: a conversa não tem nenhum dos dois. */
+  leadNeedsReach: boolean;
   /** Mensagem automática de encerramento que sairia agora (ligada, canal conectado e janela aberta); null = nenhuma. */
   closingMessage: string | null;
   /** Prazo da primeira resposta e da solução (regra da fila). */
@@ -528,6 +532,8 @@ export async function getConversationDetail(user: CurrentUser, id: string): Prom
     channelConnected: await channelConnected(conversation.channel),
     canAttach: capabilities.reply && conversation.channel === "whatsapp" && await isWhatsappConnected() && whatsappWindow(conversation.lastInboundAt, now).open,
     windowNote: CHANNEL_INFO[conversation.channel].metaWindow ? metaWindowNote(conversation.lastInboundAt, now) : undefined,
+    unreachable: unreachableReason(conversation, await isWhatsappConnected(), now),
+    leadNeedsReach: Object.values(await knownReach(conversation)).every((v) => !v),
     closingMessage: open && auto.encerramento.ativa && (await canAutoSend(conversation, now)) ? auto.encerramento.texto : null,
     sla: slaView && sla ? { state: slaView.state, dueAt: slaView.dueAt, responseDueAt: sla.responseDueAt, respondedAt: sla.respondedAt } : undefined,
     context: {

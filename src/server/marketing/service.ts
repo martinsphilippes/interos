@@ -41,7 +41,9 @@ import {
   type WorkflowInstance,
   type WorkflowStep,
 } from "@/domain/types";
-import { isOpenConversation } from "@/domain/conversations";
+import { isOpenConversation, unreachableReason } from "@/domain/conversations";
+import { isWhatsappUserId } from "@/domain/phone";
+import { isWhatsappConnected } from "@/server/integrations/whatsapp-credentials";
 import { getChannelAdapter } from "./channels";
 import { DEFAULT_SCORING_RULES, computeLeadScore, evaluateMqlGate, normalize, type LeadScoreResult, type LeadScoringRules } from "./scoring";
 import {
@@ -952,9 +954,13 @@ export async function replyToInbox(input: { communicationId?: string; leadId?: s
 
   // Mesma conversa da Central quando o canal da resposta é o da mensagem original.
   const conversationId = original?.conversationId && original.channel === input.channel ? original.conversationId : undefined;
+  const conversation = conversationId ? await getById<Conversation>(COLLECTIONS.conversations, conversationId) : null;
+  const unreachable = conversation && unreachableReason(conversation, await isWhatsappConnected());
+  if (unreachable) throw new MarketingError(unreachable);
   const sent = await getChannelAdapter().sendMessage({
     channel: input.channel,
-    to: to ?? (conversationId ? original?.address : undefined),
+    // Quem escreveu sem mostrar o telefone recebe pela conversa: o número do cadastro pode ser de outra pessoa.
+    to: isWhatsappUserId(conversation?.address) ? conversation?.address : (to ?? (conversationId ? original?.address : undefined)),
     body: input.body,
     clientId: client?.id,
     contactId: original?.contactId,

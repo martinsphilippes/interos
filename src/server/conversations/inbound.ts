@@ -4,21 +4,22 @@ import "server-only";
  *
  * 1. Repetida? O provedor reenvia o mesmo aviso quando não recebe 200 a tempo: a comunicação tem id derivado do id da
  *    mensagem no provedor (createIfAbsent) — o segundo aviso não grava nada.
- * 2. Quem é? Identificação única (cliente/contato, lead ou desconhecido).
+ * 2. Quem é? Identificação única (cliente/contato, lead ou desconhecido). No WhatsApp de quem não mostra o telefone, a
+ *    pessoa é procurada pelo código: se já houve mensagem com o número, é ele que vale.
  * 3. Conversa: encontra a aberta do contato ou abre uma nova (e distribui na fila).
  * 4. Chamado aberto do cliente: a mensagem também entra no chamado (como antes).
  * 5. Registro técnico do que aconteceu.
  */
 import { createHash } from "node:crypto";
-import { create, createIfAbsent, getById, nowIso, update } from "@/server/db";
+import { create, createIfAbsent, getById, listLatest, nowIso, update } from "@/server/db";
 import { emitEvent } from "@/server/events";
 import { notify } from "@/server/notifications";
 import { isWhatsappConnected } from "@/server/integrations/whatsapp-credentials";
 import { findOpenTicketForClient, receivedEventOf, recordInboundOnTicket } from "@/server/support/service";
-import { CHANNEL_NAMES } from "@/domain/channels";
+import { CHANNEL_NAMES, unnamedContact } from "@/domain/channels";
 import { COLLECTIONS, type Communication, type CommunicationMedia, type Conversation, type ConversationChannel } from "@/domain/types";
 import { resolveIdentity } from "./identity";
-import { CHANNEL_NOTICE_TEMPLATE_KEY, applyInbound, conversationHref, displayNameOf, findOpenConversation, findOrOpenConversation, routeNewConversation } from "./service";
+import { CHANNEL_NOTICE_TEMPLATE_KEY, applyInbound, conversationHref, displayNameOf, findOpenConversation, findOrOpenConversation, moveContact, routeNewConversation } from "./service";
 import { contactKeyOf } from "@/domain/phone";
 import { logChannelEvent } from "./channel-events";
 import { inboundEmailBody } from "@/domain/email-inbound";
@@ -26,8 +27,11 @@ import { businessStatus, canAutoSend, getAutoMessages, menuText, pickMenuOption,
 
 export interface InboundMessage {
   channel: ConversationChannel;
-  /** Telefone (WhatsApp) ou e-mail de quem escreveu. */
+  /** Telefone (WhatsApp), e-mail ou código de quem escreveu. */
   from: string;
+  /** WhatsApp: código da pessoa, que vem com ou sem o telefone, e o nome de usuário. */
+  userId?: string;
+  username?: string;
   body: string;
   /** Id da mensagem no provedor (wamid…). */
   externalId?: string;
@@ -69,6 +73,26 @@ async function inboundProvider(channel: ConversationChannel): Promise<Communicat
   return "interos";
 }
 
+/**
+ * O telefone da pessoa, pela última mensagem trocada com ela em que ele apareceu: uma que ela escreveu com o número à
+ * mostra ou uma que saiu para o número (a Meta devolve o código de quem recebeu).
+ */
+async function phoneOf(userId: string): Promise<string | undefined> {
+  const latest = await listLatest<Communication>(COLLECTIONS.communications, "whatsappUserId", [userId], "createdAt", 1, [["whatsappUserId", "==", userId], ["address", "!=", userId]]);
+  return latest.get(userId)?.[0]?.address;
+}
+
+/**
+ * Onde a pessoa é atendida. No WhatsApp o telefone vale mais que o código, porque é ele que está no cadastro e nas
+ * conversas de antes: se é conhecido, a conversa que só tinha o código passa para ele.
+ */
+async function addressOf({ channel, from, userId }: Pick<InboundMessage, "channel" | "from" | "userId">): Promise<string> {
+  if (channel !== "whatsapp" || !userId) return from;
+  const phone = from === userId ? await phoneOf(userId) : from;
+  if (phone) await moveContact(userId, phone);
+  return phone ?? userId;
+}
+
 export async function receiveInboundMessage(input: InboundMessage): Promise<InboundResult> {
   const started = Date.now();
   const at = input.at ?? nowIso();
@@ -78,9 +102,16 @@ export async function receiveInboundMessage(input: InboundMessage): Promise<Inbo
     return { duplicate: true, communicationId: commId };
   }
 
-  const identity = await resolveIdentity(input.channel, input.from, input.hints);
-  const ticket = identity.clientId ? await findOpenTicketForClient(identity.clientId) : undefined;
-  const { conversation, created } = await findOrOpenConversation({ channel: input.channel, address: input.from, identity, displayName: input.displayName, ticketId: ticket?.id, at });
+  const address = await addressOf(input);
+  let identity = await resolveIdentity(input.channel, address, input.hints);
+  let ticket = identity.clientId ? await findOpenTicketForClient(identity.clientId) : undefined;
+  const { conversation, created } = await findOrOpenConversation({ channel: input.channel, address, identity, displayName: input.displayName, username: input.username, ticketId: ticket?.id, at });
+  // O cadastro não reconhece o endereço, mas alguém já disse de quem é esta conversa («Quem é?»): a mensagem é dessa pessoa.
+  if (identity.identity === "desconhecido" && conversation.identity !== "desconhecido") {
+    const { identity: kind, clientId, contactId, leadId } = conversation;
+    identity = { identity: kind, clientId, contactId, leadId, name: await displayNameOf(conversation) };
+    ticket = clientId ? await findOpenTicketForClient(clientId) : undefined;
+  }
   // E-mail: o assunto entra no texto só na mensagem que abre a conversa (nas respostas ele se repete à toa).
   const body = input.channel === "email" && created ? inboundEmailBody({ subject: input.subject ?? "", text: input.body }, true) : input.body;
   if (input.channel === "email") {
@@ -104,9 +135,10 @@ export async function receiveInboundMessage(input: InboundMessage): Promise<Inbo
     body,
     status: "recebida" as const,
     externalId: input.externalId,
+    whatsappUserId: input.userId,
     provider: await inboundProvider(input.channel),
     conversationId: conversation.id,
-    address: input.from,
+    address,
     media: input.media,
     replyToExternalId: input.replyToExternalId,
     createdAt: at,
@@ -115,7 +147,7 @@ export async function receiveInboundMessage(input: InboundMessage): Promise<Inbo
   if (commId) {
     const claim = await createIfAbsent<Communication>(COLLECTIONS.communications, commId, data);
     if (!claim.created) {
-      await logChannelEvent({ channel: input.channel, kind: "mensagem_recebida", result: "duplicado", detail: "Aviso repetido do provedor (chegou ao mesmo tempo): ignorado.", externalId: input.externalId, contact: input.from, communicationId: commId, conversationId: conversation.id, durationMs: Date.now() - started });
+      await logChannelEvent({ channel: input.channel, kind: "mensagem_recebida", result: "duplicado", detail: "Aviso repetido do provedor (chegou ao mesmo tempo): ignorado.", externalId: input.externalId, contact: address, communicationId: commId, conversationId: conversation.id, durationMs: Date.now() - started });
       return { duplicate: true, communicationId: commId, conversationId: conversation.id };
     }
     communication = claim.doc;
@@ -124,8 +156,8 @@ export async function receiveInboundMessage(input: InboundMessage): Promise<Inbo
   }
 
   const wasWaiting = conversation.awaitingReply;
-  let current = await applyInbound({ conversation, body, at, communicationId: communication.id });
-  const who = identity.name ?? input.displayName ?? input.from;
+  let current = await applyInbound({ conversation, body, at, communicationId: communication.id, username: input.username });
+  const who = identity.name ?? input.displayName ?? unnamedContact(conversation);
 
   // Mensagens automáticas (desligadas por padrão): fora do horário e menu de boas-vindas.
   const auto = await getAutoMessages();
@@ -173,7 +205,7 @@ export async function receiveInboundMessage(input: InboundMessage): Promise<Inbo
   }
 
   if (ticket) {
-    await recordInboundOnTicket(ticket, { channel: input.channel, body, who, communicationId: communication.id, from: input.from, conversationId: current.id });
+    await recordInboundOnTicket(ticket, { channel: input.channel, body, who, communicationId: communication.id, from: address, conversationId: current.id });
   } else {
     await emitEvent({
       type: receivedEventOf(input.channel),
@@ -183,7 +215,7 @@ export async function receiveInboundMessage(input: InboundMessage): Promise<Inbo
       title: input.channel === "email" ? `E-mail recebido de ${who}${input.subject ? `: ${input.subject}` : ""}` : `${CHANNEL_NAMES[input.channel]}: mensagem recebida de ${who}`,
       description: body,
       department: "marketing",
-      payload: { communicationId: communication.id, from: input.from, conversationId: current.id, leadId: identity.leadId },
+      payload: { communicationId: communication.id, from: address, conversationId: current.id, leadId: identity.leadId },
     });
   }
 
@@ -197,7 +229,7 @@ export async function receiveInboundMessage(input: InboundMessage): Promise<Inbo
         ? `Mensagem no atendimento ${current.number} e no chamado ${ticket.number}.`
         : `Mensagem no atendimento ${current.number}.`,
     externalId: input.externalId,
-    contact: input.from,
+    contact: address,
     conversationId: current.id,
     communicationId: communication.id,
     durationMs: Date.now() - started,
@@ -208,14 +240,17 @@ export async function receiveInboundMessage(input: InboundMessage): Promise<Inbo
 /**
  * Aviso do WhatsApp (o contato trocou de número, abriu a conversa sem escrever…): aparece na conversa aberta do contato,
  * se houver, e nos registros técnicos. Não abre atendimento, não reabre a janela de 24 h e não chama ninguém.
+ * `newUserId`: a pessoa trocou de número e a Meta só contou o código novo. O telefone de antes não é mais dela.
  */
-export async function recordChannelNotice(input: Pick<InboundMessage, "channel" | "from" | "body" | "externalId" | "at">): Promise<void> {
-  const key = contactKeyOf(input.channel, input.from);
+export async function recordChannelNotice(input: Pick<InboundMessage, "channel" | "from" | "userId" | "body" | "externalId" | "at"> & { newUserId?: string }): Promise<void> {
+  const address = await addressOf(input);
+  const key = contactKeyOf(input.channel, address);
   const conversation = key ? await findOpenConversation(input.channel, key) : undefined;
   if (conversation) {
     const data = { channel: "interno" as const, direction: "entrada" as const, entityType: "conversation", entityId: conversation.id, body: input.body, templateKey: CHANNEL_NOTICE_TEMPLATE_KEY, status: "recebida" as const, provider: "meta" as const, conversationId: conversation.id, createdAt: input.at ?? nowIso() };
     if (input.externalId) await createIfAbsent<Communication>(COLLECTIONS.communications, inboundCommunicationId(input.channel, input.externalId), data);
     else await create<Communication>(COLLECTIONS.communications, data);
   }
-  await logChannelEvent({ channel: input.channel, kind: "mensagem_recebida", result: "ignorado", detail: "Aviso do próprio canal (não é mensagem do cliente): não abre atendimento.", externalId: input.externalId, contact: input.from, conversationId: conversation?.id });
+  if (input.newUserId) await moveContact(address, input.newUserId);
+  await logChannelEvent({ channel: input.channel, kind: "mensagem_recebida", result: "ignorado", detail: "Aviso do próprio canal (não é mensagem do cliente): não abre atendimento.", externalId: input.externalId, contact: address, conversationId: conversation?.id });
 }

@@ -6,6 +6,8 @@ import "server-only";
  * Princípios:
  * - Uma conversa ABERTA por canal + contato (chave canônica de src/domain/phone.ts). Id determinístico por contato e
  *   ordem (`cv_<hash>_<n>`), criado com createIfAbsent: duas mensagens simultâneas do mesmo número não abrem duas.
+ * - No WhatsApp, quem não mostra o telefone é atendido pelo código que a Meta dá à pessoa. Se o telefone aparece, ou se
+ *   ela troca de número, as conversas passam para o endereço novo (moveContact) em vez de recomeçar do zero.
  * - As mensagens ficam em `communications` (com `conversationId`); a conversa guarda só o estado do atendimento.
  * - Envio sempre pelo helper único `sendOrRecord` (envio real quando o canal está conectado; senão registro manual).
  * - WhatsApp fora da janela de 24 h: a Meta recusa texto livre. Com o canal conectado, a Central não tenta enviar —
@@ -23,6 +25,7 @@ import { isWhatsappConnected } from "@/server/integrations/whatsapp-credentials"
 import { createTicketFromConversation, findOpenTicketForClient, recordConversationReplyOnTicket } from "@/server/support/service";
 import {
   COLLECTIONS,
+  type ChatVisitor,
   type Client,
   type Communication,
   type CommunicationMedia,
@@ -37,13 +40,13 @@ import {
   type User,
   type UserRef,
 } from "@/domain/types";
-import { contactKeyOf, nationalNumber, withNinthDigit } from "@/domain/phone";
+import { contactKeyOf, digitsOnly, isWhatsappUserId, nationalNumber, withNinthDigit } from "@/domain/phone";
 import type { ManualCallOutcome } from "@/domain/conversation-call";
-import { CHANNEL_INFO, CHANNEL_NAMES, metaReplyWindow } from "@/domain/channels";
+import { CHANNEL_NAMES, isPhoneOrEmail, metaReplyWindow, unnamedContact } from "@/domain/channels";
 import { WHATSAPP_CAPTION_MAX, mediaLabel } from "@/domain/whatsapp-media";
 import type { OutboundWhatsappMedia } from "@/server/integrations/whatsapp-cloud";
 import { replySubject } from "@/domain/email-inbound";
-import { CLOSE_REASON_LABELS, isOpenConversation, pickAssignee, whatsappWindow, type QueueCandidate } from "@/domain/conversations";
+import { CLOSE_REASON_LABELS, isOpenConversation, pickAssignee, unreachableReason, whatsappWindow, type QueueCandidate } from "@/domain/conversations";
 import { MESSAGE_VARIABLES, fillTemplate, placeholderCount, templateParams } from "@/domain/message-variables";
 import { resolveIdentity, type ResolvedIdentity } from "./identity";
 import { chooseQueue, getQueue, listActiveQueues, listQueues } from "./queues";
@@ -106,6 +109,7 @@ export interface OpenConversationInput {
   address: string;
   identity: ResolvedIdentity;
   displayName?: string;
+  username?: string;
   ticketId?: string;
   at?: string;
 }
@@ -125,7 +129,7 @@ export async function findOrOpenConversation(input: OpenConversationInput): Prom
 
   const at = input.at ?? nowIso();
   let n = known.length + 1;
-  for (let attempt = 0; attempt < 5; attempt++, n++) {
+  for (let attempt = 0; attempt < 5; n++) {
     const id = conversationIdFor(input.channel, contactKey, n);
     const { created, doc } = await createIfAbsent<Conversation>(COLLECTIONS.conversations, id, {
       number: await nextNumber("AT", { initFrom: { collection: COLLECTIONS.conversations } }),
@@ -134,6 +138,7 @@ export async function findOrOpenConversation(input: OpenConversationInput): Prom
       contactKey,
       address: input.address,
       displayName: input.displayName,
+      username: input.username,
       identity: input.identity.identity,
       sharedClientCount: input.identity.sharedClientCount,
       clientId: input.identity.clientId,
@@ -146,10 +151,28 @@ export async function findOrOpenConversation(input: OpenConversationInput): Prom
       transfers: 0,
     });
     if (created) return { conversation: doc, created: true };
+    // Nasceu com este endereço, mas a pessoa levou a conversa para outro (moveContact): quem escreve agora é outra.
+    if (doc.contactKey !== contactKey) continue;
     // Outra mensagem do mesmo contato abriu primeiro: usa a dela (se ainda estiver aberta).
     if (isOpenConversation(doc)) return { conversation: doc, created: false };
+    attempt++;
   }
   throw new BusinessError("Não foi possível abrir a conversa");
+}
+
+/**
+ * A mesma pessoa com outro endereço no WhatsApp: apareceu o telefone de quem só tinha o código, ou ela trocou de número.
+ * As conversas vão junto, para a próxima mensagem cair na mesma, e as que ninguém identificou passam para o cliente que o
+ * cadastro tem com o telefone.
+ */
+export async function moveContact(from: string, to: string): Promise<void> {
+  const conversations = await conversationsOf("whatsapp", contactKeyOf("whatsapp", from));
+  if (conversations.length === 0) return;
+  const who = await resolveIdentity("whatsapp", to);
+  for (const c of conversations) {
+    await update<Conversation>(COLLECTIONS.conversations, c.id, { contactKey: contactKeyOf("whatsapp", to), address: to, sharedClientCount: who.sharedClientCount });
+    if (c.identity === "desconhecido" && who.identity !== "desconhecido") await saveIdentity(c.id, who);
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -335,6 +358,7 @@ export interface InboundRecordInput {
   body: string;
   at: string;
   communicationId: string;
+  username?: string;
 }
 
 /** Atualiza a conversa com a mensagem do cliente: reabre a janela de 24 h e volta para "em atendimento". */
@@ -348,6 +372,7 @@ export async function applyInbound(input: InboundRecordInput): Promise<Conversat
     awaitingReply: true,
   };
   if (c.status === "aguardando_cliente") patch.status = "em_atendimento";
+  if (input.username) patch.username = input.username;
   await update<Conversation>(COLLECTIONS.conversations, c.id, patch);
   return { ...c, ...patch };
 }
@@ -407,10 +432,20 @@ async function quotedExternalId(c: Conversation, replyToId: string): Promise<str
   return quoted.externalId;
 }
 
+/** Quem não mostra o telefone só recebe pela Meta: registrar «pelo aparelho» diria que saiu o que não tem como sair. */
+async function requireReachable(c: Conversation, how: "texto" | "aparelho" | "modelo"): Promise<void> {
+  if (!isWhatsappUserId(c.address)) return;
+  const connected = await isWhatsappConnected();
+  const reason = unreachableReason(c, connected);
+  if (reason && !(how === "modelo" && connected)) throw new BusinessError(reason);
+  if (how === "aparelho") throw new BusinessError("Este contato não mostra o telefone: não há número para responder pelo aparelho.");
+}
+
 /** Resposta ao cliente pela conversa (quem responde e ainda não é o responsável passa a ser). */
 export async function sendConversationMessage(id: string, input: SendMessageInput, actor: UserRef): Promise<SendMessageResult> {
   const c = await loadConversation(id);
   requireOpen(c);
+  await requireReachable(c, input.manual ? "aparelho" : "texto");
   if (c.channel === "whatsapp" && !input.manual && await isWhatsappConnected() && !whatsappWindow(c.lastInboundAt).open) {
     throw new BusinessError(
       "Fora da janela de 24 h do WhatsApp: a Meta só aceita modelo aprovado. Envie pelo WhatsApp do aparelho (fica como registro manual) ou por e-mail.",
@@ -541,6 +576,7 @@ export async function sendConversationTemplate(id: string, templateIdValue: stri
   if (!template || !templateUsable(template, "conversa")) throw new BusinessError("Modelo indisponível: precisa estar aprovado e com as variáveis ligadas");
   const values = await conversationValues(c, actor);
   const { params, missing } = templateParams(template.variables.slice(0, placeholderCount(template.body)), values);
+  await requireReachable(c, "modelo");
   if (missing.length) throw new BusinessError(`Falta informação para o modelo: ${missing.map((m) => MESSAGE_VARIABLES[m as keyof typeof MESSAGE_VARIABLES]?.label ?? m).join(", ")}. Identifique o contato ou use outro modelo.`);
   const text = fillTemplate(template.body, params);
   const sent = await sendOrRecord({
@@ -977,18 +1013,21 @@ export interface LinkIdentityInput {
   id?: string;
   /** Novo lead: nome. */
   name?: string;
+  /** Novo lead de quem não tem telefone nem e-mail na conversa: o que a pessoa informou. */
+  reach?: string;
   /** Atualizar o telefone do contato/lead para o número da conversa (formato com 9 dígitos). */
   fixPhone?: boolean;
 }
 
 export async function linkConversationIdentity(id: string, input: LinkIdentityInput, actor: UserRef): Promise<Conversation> {
   const c = await loadConversation(id);
-  let patch: Partial<Conversation>;
+  const phone = input.fixPhone && c.channel === "whatsapp" && !isWhatsappUserId(c.address) ? digitsOnly(withNinthDigit(c.address)) : undefined;
+  let patch: ConversationOwner;
   if (input.kind === "contato") {
     const contact = input.id ? await getById<Contact>(COLLECTIONS.contacts, input.id) : null;
     if (!contact) throw new BusinessError("Contato não encontrado");
     patch = { identity: "cliente", clientId: contact.clientId, contactId: contact.id, leadId: undefined };
-    if (input.fixPhone && c.channel === "whatsapp") await update<Contact>(COLLECTIONS.contacts, contact.id, { whatsapp: withNinthDigit(c.address).replace(/\D/g, "") });
+    if (phone) await update<Contact>(COLLECTIONS.contacts, contact.id, { whatsapp: phone });
   } else if (input.kind === "cliente") {
     const client = input.id ? await getById<Client>(COLLECTIONS.clients, input.id) : null;
     if (!client) throw new BusinessError("Cliente não encontrado");
@@ -997,46 +1036,61 @@ export async function linkConversationIdentity(id: string, input: LinkIdentityIn
     const lead = input.id ? await getById<Lead>(COLLECTIONS.leads, input.id) : null;
     if (!lead) throw new BusinessError("Lead não encontrado");
     patch = lead.clientId ? { identity: "cliente", clientId: lead.clientId, leadId: lead.id, contactId: undefined } : { identity: "lead", leadId: lead.id, clientId: undefined, contactId: undefined };
-    if (input.fixPhone && c.channel === "whatsapp") await update<Lead>(COLLECTIONS.leads, lead.id, { phone: withNinthDigit(c.address).replace(/\D/g, "") });
+    if (phone) await update<Lead>(COLLECTIONS.leads, lead.id, { phone });
   } else if (input.kind === "novo_lead") {
-    const lead = await createLeadFromConversation(c, input.name?.trim() || c.displayName || c.address, actor);
+    const lead = await createLeadFromConversation(c, input, actor);
     patch = { identity: "lead", leadId: lead.id, clientId: undefined, contactId: undefined };
   } else {
     patch = { identity: "desconhecido", clientId: undefined, contactId: undefined, leadId: undefined };
   }
-  await patchFields<Conversation>(COLLECTIONS.conversations, c.id, patch);
-  // As mensagens já trocadas passam a contar no histórico do cliente/lead.
-  const messages = await list<Communication>(COLLECTIONS.communications, { where: [["conversationId", "==", c.id]] });
-  for (const m of messages) {
-    if (m.channel === "interno") continue;
-    await patchFields<Communication>(COLLECTIONS.communications, m.id, {
-      clientId: patch.clientId,
-      contactId: patch.contactId,
-      ...(patch.leadId && !patch.clientId ? { entityType: "lead", entityId: patch.leadId } : {}),
-    });
-  }
+  await saveIdentity(c.id, patch);
   return { ...c, ...patch };
 }
 
-async function createLeadFromConversation(c: Conversation, name: string, actor: UserRef): Promise<Lead> {
+/** De quem é a conversa. */
+type ConversationOwner = Pick<Conversation, "identity" | "clientId" | "contactId" | "leadId">;
+
+/** Grava de quem é a conversa. As mensagens já trocadas passam a contar no histórico do cliente/lead. */
+async function saveIdentity(id: string, { identity, clientId, contactId, leadId }: ConversationOwner): Promise<void> {
+  await patchFields<Conversation>(COLLECTIONS.conversations, id, { identity, clientId, contactId, leadId });
+  const messages = await list<Communication>(COLLECTIONS.communications, { where: [["conversationId", "==", id]] });
+  for (const m of messages) {
+    if (m.channel === "interno") continue;
+    await patchFields<Communication>(COLLECTIONS.communications, m.id, { clientId, contactId, ...(leadId && !clientId ? { entityType: "lead", entityId: leadId } : {}) });
+  }
+}
+
+/** Telefone e e-mail que a conversa já tem: o próprio endereço ou, no chat do site, o que a pessoa informou ao entrar. */
+export async function knownReach(c: Pick<Conversation, "channel" | "address">): Promise<{ phone?: string; email?: string }> {
+  if (c.channel === "chat") {
+    const visitor = await getById<ChatVisitor>(COLLECTIONS.chatVisitors, c.address);
+    return { phone: visitor?.phone, email: visitor?.email };
+  }
+  if (!isPhoneOrEmail(c.channel, c.address)) return {};
+  return c.channel === "email" ? { email: c.address } : { phone: c.address };
+}
+
+async function createLeadFromConversation(c: Conversation, input: Pick<LinkIdentityInput, "name" | "reach">, actor: UserRef): Promise<Lead> {
   // Usa o cadastro do Marketing (pontuação, evento lead.created, distribuição). Import dinâmico: só é preciso aqui.
   const [{ createLead }, { createLeadSchema }] = await Promise.all([import("@/server/marketing/service"), import("@/server/marketing/schemas")]);
-  const input = createLeadSchema.parse({
-    name: name.length >= 2 ? name : `Contato ${c.address}`,
-    phone: c.channel === "whatsapp" ? c.address : undefined,
-    email: c.channel === "email" ? c.address : undefined,
+  const reach = await knownReach(c);
+  if (!reach.phone && !reach.email) reach[input.reach?.includes("@") ? "email" : "phone"] = input.reach;
+  const name = input.name?.trim() || c.displayName || "";
+  const data = createLeadSchema.parse({
+    ...reach,
+    name: name.length >= 2 ? name : `Contato ${reach.phone ?? reach.email ?? ""}`,
     origin: c.channel,
     ownerId: c.assigneeId ?? actor.id,
     notes: `Criado na Central de Atendimento a partir do atendimento ${c.number}.`,
   });
-  return createLead(input, actor);
+  return createLead(data, actor);
 }
 
 // ---------------------------------------------------------------------------
 // Leitura auxiliar
 // ---------------------------------------------------------------------------
 
-export async function displayNameOf(c: Pick<Conversation, "clientId" | "contactId" | "leadId" | "displayName" | "address"> & { channel?: ConversationChannel }): Promise<string> {
+export async function displayNameOf(c: Pick<Conversation, "clientId" | "contactId" | "leadId" | "channel" | "displayName" | "username" | "address">): Promise<string> {
   if (c.contactId) {
     const contact = await getById<Contact>(COLLECTIONS.contacts, c.contactId);
     if (contact) return contact.name;
@@ -1049,8 +1103,7 @@ export async function displayNameOf(c: Pick<Conversation, "clientId" | "contactI
     const lead = await getById<Lead>(COLLECTIONS.leads, c.leadId);
     if (lead) return lead.name;
   }
-  if (!c.displayName && c.channel && CHANNEL_INFO[c.channel].addressKind === "id") return `Contato do ${CHANNEL_INFO[c.channel].label}`;
-  return c.displayName || c.address;
+  return unnamedContact(c);
 }
 
 /** Fila da conversa (ou a primeira ativa) — usado pelas telas. */

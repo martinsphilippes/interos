@@ -10,6 +10,7 @@ ligação de verdade feita em outro sistema da casa: cada aviso marcado com **Ap
 | Recurso | Como funciona |
 | --- | --- |
 | Receber | Texto, foto, áudio, vídeo, documento, figurinha, localização, contato e resposta de botão. Tipo desconhecido vira um texto explicando o que chegou. Reação (emoji) é ignorada |
+| Quem não mostra o telefone | Quem usa nome de usuário pode esconder o número: a Meta manda só um código da pessoa, e a conversa segue por ele. Se já houve mensagem com o número à mostra, continua na mesma conversa. Se é a primeira vez, «Quem é?» procura no cadastro, e as próximas já vêm identificadas. Pelo aparelho não há como responder |
 | Arquivo recebido | A mensagem aparece na hora; o arquivo é baixado em seguida e guardado no banco do INTEROS. Se falhar, o agendador tenta de novo até a Meta apagá-lo (7 dias) |
 | Enviar | Texto, arquivo com legenda, áudio gravado na hora, resposta citando uma mensagem e modelo aprovado |
 | Limites de envio | Foto 5 MB, áudio e vídeo 16 MB, documento 50 MB. Áudio vai sem legenda |

@@ -5,7 +5,8 @@
 import { createHmac } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { contactKeyOf } from "@/domain/phone";
-import { metaReplyWindow } from "@/domain/channels";
+import { addressLabel, isPhoneOrEmail, metaReplyWindow, unnamedContact } from "@/domain/channels";
+import { manualHref } from "@/components/conversations/model";
 import { domainAllowed, frameAncestors, normalizeDomain, DEFAULT_SITE_CHAT } from "@/domain/site-chat";
 import { extractMetaMessages, metaSignatureValid } from "@/server/integrations/meta-social";
 import { extractTelegramMessage, looksLikeBotToken } from "@/server/integrations/telegram";
@@ -29,6 +30,28 @@ describe("chave de contato e janela", () => {
     expect(metaReplyWindow(h(30), now)).toEqual({ open: true, humanAgentTag: true });
     expect(metaReplyWindow(h(24 * 8), now)).toEqual({ open: false, humanAgentTag: false });
     expect(metaReplyWindow(undefined, now).open).toBe(false);
+  });
+});
+
+describe("quem escreve, na tela", () => {
+  const code = "BR.13491208655302741918";
+  const whatsapp = (address: string, more: { username?: string; displayName?: string } = {}) => ({ channel: "whatsapp" as const, address, ...more });
+  it("sem telefone, o nome de usuário; o código nunca aparece", () => {
+    expect(addressLabel(whatsapp("5588998112040"))).toBe("(88) 99811-2040");
+    expect(addressLabel(whatsapp(code, { username: "ana.lima" }))).toBe("@ana.lima");
+    expect(addressLabel(whatsapp(code))).toBe("sem telefone");
+    expect(unnamedContact(whatsapp(code, { username: "ana.lima", displayName: "Ana" }))).toBe("Ana");
+    expect(unnamedContact(whatsapp(code, { username: "ana.lima" }))).toBe("@ana.lima");
+    expect(unnamedContact(whatsapp(code))).toBe("Contato do WhatsApp");
+    expect(unnamedContact(whatsapp("5588998112040"))).toBe("(88) 99811-2040");
+    expect(unnamedContact({ channel: "telegram", address: "123456789" })).toBe("Contato do Telegram");
+    expect(unnamedContact({ channel: "email", address: "ana@exemplo.com.br" })).toBe("ana@exemplo.com.br");
+  });
+  it("só telefone e e-mail são procurados no cadastro e abrem pelo aparelho", () => {
+    expect([isPhoneOrEmail("whatsapp", "5588998112040"), isPhoneOrEmail("email", "ana@exemplo.com.br")]).toEqual([true, true]);
+    expect([isPhoneOrEmail("whatsapp", code), isPhoneOrEmail("instagram", "17841400000000001")]).toEqual([false, false]);
+    expect(manualHref("whatsapp", "88 99811-2040", "oi")).toBe("https://wa.me/5588998112040?text=oi");
+    expect(manualHref("whatsapp", code, "oi")).toBeNull();
   });
 });
 

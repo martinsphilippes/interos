@@ -71,6 +71,7 @@ function AttachmentPreview({ file, audio, progress, disabled, onRemove }: { file
 /**
  * Campo de resposta da conversa: «Responder ao cliente» ou «Nota interna (privada)». No WhatsApp, fora da janela de
  * 24 h e com o canal conectado, a Meta recusa texto livre: o envio vira «pelo WhatsApp do aparelho» (registro manual).
+ * Para quem não mostra o telefone não há esse caminho: no lugar do campo, o motivo e o modelo aprovado.
  */
 export function ConversationComposer({ detail, replyTo, onClearReply, className }: { detail: ConversationDetail; replyTo?: ReplyTarget | null; onClearReply?: () => void; className?: string }) {
   const router = useRouter();
@@ -89,6 +90,7 @@ export function ConversationComposer({ detail, replyTo, onClearReply, className 
   // Trocou de conversa ou saiu da tela: o envio do arquivo para (a mensagem só sai depois dele).
   React.useEffect(() => () => upload.current?.abort(), []);
   const note = mode === "nota";
+  const blocked = note ? undefined : detail.unreachable;
   // «/atalho»: sugestões enquanto o texto é só a barra e o começo do atalho.
   const slash = !note && /^\/[\w-]*$/.test(text) ? text.slice(1).toLowerCase() : null;
   const suggestions = slash === null ? [] : detail.quickReplies.filter((r) => r.shortcut.startsWith(slash)).slice(0, 6);
@@ -120,7 +122,7 @@ export function ConversationComposer({ detail, replyTo, onClearReply, className 
   const quote = rich ? replyTo : null;
   const audio = file ? attachmentKind(attachmentMimeType(file.name) ?? "") === "audio" : false;
   const fileProblem = file && audio && text.trim() ? "O WhatsApp não aceita texto junto com áudio: envie um de cada vez" : file && text.trim().length > WHATSAPP_CAPTION_MAX ? `A legenda pode ter até ${WHATSAPP_CAPTION_MAX} caracteres` : null;
-  const canSend = (text.trim().length > 0 || Boolean(file)) && !pending && !recording && unresolved.length === 0 && !fileProblem;
+  const canSend = (text.trim().length > 0 || Boolean(file)) && !pending && !recording && unresolved.length === 0 && !fileProblem && !blocked;
 
   const attach = (picked: File | null | undefined) => {
     if (!picked) return;
@@ -296,67 +298,76 @@ export function ConversationComposer({ detail, replyTo, onClearReply, className 
           </div>
         ) : null}
         {file ? <AttachmentPreview file={file} audio={audio} progress={progress} disabled={pending} onRemove={() => (progress !== null ? upload.current?.abort() : setAttachment(null))} /> : null}
-        <Textarea
-          onPaste={(e) => {
-            const pasted = rich && !pending && !recording ? e.clipboardData.files[0] : undefined;
-            if (!pasted) return;
-            e.preventDefault();
-            attach(pasted);
-          }}
-          aria-label={note ? "Texto da nota interna" : "Mensagem ao cliente"}
-          value={text}
-          onChange={(e) => {
-            setText(e.target.value);
-            if (!e.target.value) setQuickReplyId(undefined);
-          }}
-          placeholder={
-            note ? "Só a equipe vê: diagnóstico, combinados, próximos passos…" : onlyManual ? "Fora da janela de 24 h: escreva e envie pelo WhatsApp do aparelho…" : file ? (audio ? "Áudio vai sem texto" : "Legenda (opcional)…") : `Mensagem por ${channelLabel}…`
-          }
-          className="min-h-[52px] resize-none border-0 bg-transparent px-1.5 py-1.5 shadow-none focus-visible:ring-0"
-          rows={2}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && suggestions.length > 0 && !e.shiftKey) {
-              e.preventDefault();
-              return pickReply(suggestions[0].id);
-            }
-            if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && canSend) submit();
-          }}
-        />
-        <div className="flex flex-col gap-2 px-1">
-          <p className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] leading-4 text-muted">
-            {note ? (
-              <>
-                <Lock className="size-3 shrink-0" aria-hidden /> Nota interna: nunca é enviada ao cliente.
-              </>
-            ) : onlyManual ? (
-              <>
-                <StatusDot tone="warning" size="sm" /> Janela de 24 h fechada: a Meta só aceita modelo aprovado. O envio fica como registro manual.
-              </>
-            ) : channelConnected ? (
-              <>
-                <StatusDot tone="success" size="sm" /> {channelLabel} conectado: a mensagem vai para o cliente.
-                {conversation.channel === "whatsapp" && win.closesAt ? (
-                  <span suppressHydrationWarning>
-                    {" "}
-                    · janela aberta até{" "}
-                    {new Date(win.closesAt).toLocaleTimeString("pt-BR", {
-                      hour: "2-digit",
-                      minute: "2-digit",
-                    })}
-                  </span>
-                ) : null}
-              </>
-            ) : (
-              <>
-                <StatusDot tone="muted" size="sm" /> {channelLabel} não conectado: registro manual (você envia pelo aparelho).
-              </>
-            )}
-            {!note && detail.windowNote ? <span className="font-medium text-warning-fg"> · {detail.windowNote}</span> : null}
-            {!note && !conversation.firstResponseAt ? <span className="font-medium text-warning-fg"> · primeira resposta (conta no SLA)</span> : null}
-            {!note && detail.quickReplies.length > 0 && !text ? <span> · digite «/» para as respostas rápidas</span> : null}
-            {fileProblem ? <span className="font-medium text-danger-fg"> · {fileProblem}</span> : null}
-            {unresolved.length ? <span className="font-medium text-danger-fg"> · complete: {unresolved.map((k) => `{${k}}`).join(", ")}</span> : null}
+        {blocked ? (
+          <p className="px-1.5 py-1 text-sm text-muted">
+            {blocked}
+            {channelConnected && detail.templates.length === 0 ? " Ainda não há modelo aprovado: cadastre em Canais e filas › Modelos." : null}
           </p>
+        ) : (
+          <Textarea
+            onPaste={(e) => {
+              const pasted = rich && !pending && !recording ? e.clipboardData.files[0] : undefined;
+              if (!pasted) return;
+              e.preventDefault();
+              attach(pasted);
+            }}
+            aria-label={note ? "Texto da nota interna" : "Mensagem ao cliente"}
+            value={text}
+            onChange={(e) => {
+              setText(e.target.value);
+              if (!e.target.value) setQuickReplyId(undefined);
+            }}
+            placeholder={
+              note ? "Só a equipe vê: diagnóstico, combinados, próximos passos…" : onlyManual ? "Fora da janela de 24 h: escreva e envie pelo WhatsApp do aparelho…" : file ? (audio ? "Áudio vai sem texto" : "Legenda (opcional)…") : `Mensagem por ${channelLabel}…`
+            }
+            className="min-h-[52px] resize-none border-0 bg-transparent px-1.5 py-1.5 shadow-none focus-visible:ring-0"
+            rows={2}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && suggestions.length > 0 && !e.shiftKey) {
+                e.preventDefault();
+                return pickReply(suggestions[0].id);
+              }
+              if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && canSend) submit();
+            }}
+          />
+        )}
+        <div className="flex flex-col gap-2 px-1">
+          {blocked ? null : (
+            <p className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] leading-4 text-muted">
+              {note ? (
+                <>
+                  <Lock className="size-3 shrink-0" aria-hidden /> Nota interna: nunca é enviada ao cliente.
+                </>
+              ) : onlyManual ? (
+                <>
+                  <StatusDot tone="warning" size="sm" /> Janela de 24 h fechada: a Meta só aceita modelo aprovado. O envio fica como registro manual.
+                </>
+              ) : channelConnected ? (
+                <>
+                  <StatusDot tone="success" size="sm" /> {channelLabel} conectado: a mensagem vai para o cliente.
+                  {conversation.channel === "whatsapp" && win.closesAt ? (
+                    <span suppressHydrationWarning>
+                      {" "}
+                      · janela aberta até{" "}
+                      {new Date(win.closesAt).toLocaleTimeString("pt-BR", {
+                        hour: "2-digit",
+                        minute: "2-digit",
+                      })}
+                    </span>
+                  ) : null}
+                </>
+              ) : (
+                <>
+                  <StatusDot tone="muted" size="sm" /> {channelLabel} não conectado: registro manual (você envia pelo aparelho).
+                </>
+              )}
+              {!note && detail.windowNote ? <span className="font-medium text-warning-fg"> · {detail.windowNote}</span> : null}
+              {!note && !conversation.firstResponseAt ? <span className="font-medium text-warning-fg"> · primeira resposta (conta no SLA)</span> : null}
+              {!note && detail.quickReplies.length > 0 && !text ? <span> · digite «/» para as respostas rápidas</span> : null}
+              {fileProblem ? <span className="font-medium text-danger-fg"> · {fileProblem}</span> : null}
+              {unresolved.length ? <span className="font-medium text-danger-fg"> · complete: {unresolved.map((k) => `{${k}}`).join(", ")}</span> : null}
+            </p>
+          )}
           <div className="flex flex-wrap items-center justify-end gap-2">
             {rich ? (
               <div className="mr-auto flex items-center gap-1">
@@ -378,7 +389,7 @@ export function ConversationComposer({ detail, replyTo, onClearReply, className 
                 <AudioRecorder disabled={pending || Boolean(file)} onReady={attach} onError={(m) => toast.error(m)} onBusy={setRecording} />
               </div>
             ) : null}
-            {!note && conversation.channel === "whatsapp" && detail.templates.length > 0 ? (
+            {!note && conversation.channel === "whatsapp" && detail.templates.length > 0 && (channelConnected || !blocked) ? (
               <Popover open={templatesOpen} onOpenChange={setTemplatesOpen}>
                 <PopoverTrigger asChild>
                   <Button type="button" size="sm" variant={onlyManual ? "primary" : "outline"} className="min-h-[40px] md:min-h-8">
@@ -407,11 +418,15 @@ export function ConversationComposer({ detail, replyTo, onClearReply, className 
                 </PopoverContent>
               </Popover>
             ) : null}
-            <span className="hidden text-[11px] text-muted 2xl:inline">Ctrl + Enter</span>
-            <Button type="submit" size="sm" variant={note ? "secondary" : "primary"} loading={pending} disabled={!canSend} className="min-h-[40px] md:min-h-8">
-              {note ? <StickyNote /> : onlyManual || !channelConnected ? <MessageCircle /> : <Send />}
-              {note ? "Salvar nota" : onlyManual || !channelConnected ? "Registrar e enviar pelo aparelho" : "Enviar"}
-            </Button>
+            {blocked ? null : (
+              <>
+                <span className="hidden text-[11px] text-muted 2xl:inline">Ctrl + Enter</span>
+                <Button type="submit" size="sm" variant={note ? "secondary" : "primary"} loading={pending} disabled={!canSend} className="min-h-[40px] md:min-h-8">
+                  {note ? <StickyNote /> : onlyManual || !channelConnected ? <MessageCircle /> : <Send />}
+                  {note ? "Salvar nota" : onlyManual || !channelConnected ? "Registrar e enviar pelo aparelho" : "Enviar"}
+                </Button>
+              </>
+            )}
           </div>
         </div>
       </form>

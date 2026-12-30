@@ -30,6 +30,7 @@ export const maxDuration = 300;
  *      Mensagens: entram na Central de Atendimento (src/server/conversations/inbound.ts) — conversa do contato, fila e
  *      responsável; com chamado aberto do cliente, também no chamado. Aviso repetido (mesmo id da Meta) é ignorado.
  *      Fotos, áudios, vídeos e documentos: a mensagem entra na hora e o arquivo é baixado depois da resposta (media.ts).
+ *      Quem usa nome de usuário e não mostra o telefone vem só com o código da pessoa: é atendido por ele.
  *      Aviso de outro número da mesma conta (phone_number_id diferente do configurado) fica só nos registros técnicos.
  *      Statuses (sent/delivered/read/failed): atualizam `communications.status` pela id da mensagem (externalId) e a
  *      situação do envio do boleto na cobrança (src/server/finance/boleto-send.ts).
@@ -85,7 +86,7 @@ export async function POST(request: NextRequest) {
   } catch {
     return NextResponse.json({ error: "Corpo JSON inválido" }, { status: 400 });
   }
-  const { messages, statuses: updates, otherNumber } = parseWhatsappWebhook(payload, phoneNumberId);
+  const { messages, statuses: updates, noSender, otherNumber } = parseWhatsappWebhook(payload, phoneNumberId);
   for (const o of otherNumber) {
     await logChannelEvent({
       channel: "whatsapp",
@@ -94,17 +95,20 @@ export async function POST(request: NextRequest) {
       detail: `Aviso de outro número (ID ${o.phoneNumberId}), diferente do configurado: não entrou na Central. Se o número mudou de conta, atualize o Phone Number ID em Canais e filas › WhatsApp. Se é de outro sistema que usa a mesma conta, é o esperado. O botão «Testar» do painel da Meta usa um ID fictício e também cai aqui.`,
     });
   }
+  for (const externalId of noSender) {
+    await logChannelEvent({ channel: "whatsapp", kind: "mensagem_recebida", result: "falha", detail: "A Meta não informou quem escreveu (nem telefone, nem código da pessoa): a mensagem não entrou na Central.", externalId });
+  }
   const results = [];
   const downloads: string[] = [];
   for (const m of messages) {
     try {
-      const item = { channel: "whatsapp" as const, from: m.from, body: m.body, externalId: m.externalId, at: m.at };
+      const item = { channel: "whatsapp" as const, from: m.from, userId: m.userId, body: m.body, externalId: m.externalId, at: m.at };
       if (m.notice) {
-        await recordChannelNotice(item);
+        await recordChannelNotice({ ...item, newUserId: m.newUserId });
         results.push({ notice: true });
         continue;
       }
-      const result = await receiveInboundMessage({ ...item, displayName: m.displayName, media: m.media, replyToExternalId: m.replyToExternalId });
+      const result = await receiveInboundMessage({ ...item, displayName: m.displayName, username: m.username, media: m.media, replyToExternalId: m.replyToExternalId });
       results.push(result);
       if (m.media && result.communicationId) downloads.push(result.communicationId);
     } catch (error) {

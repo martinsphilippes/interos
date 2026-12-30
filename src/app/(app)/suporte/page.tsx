@@ -6,6 +6,7 @@ import { can, canSeeHref, requireScreen } from "@/server/auth/session";
 import { getSupportOptions, getSupportOverview, getTicket, listArticles, type OverviewScope } from "@/server/support/queries";
 import { maybeRunSlaAlerts } from "@/server/support/service";
 import { getSupportChannelStatus } from "@/server/support/integrations";
+import { getTicketChannelStatus } from "@/server/support/service";
 import { runDueSweeps } from "@/server/automations/lazy";
 import { formatNumber, formatPercent } from "@/lib/format";
 import { PageContainer } from "@/components/layout/page-container";
@@ -143,11 +144,11 @@ export default async function SupportCentralPage({ searchParams }: { searchParam
   const filaParam = first(sp.fila);
   const initialTab: QueueTab = isQueueTab(filaParam) ? filaParam : "todos";
   // O chamado escolhido só abre dentro do escopo da Central (fora dele = como se não existisse na fila).
-  const [detail, kb, channels] = await Promise.all([
+  const [detail, kb] = await Promise.all([
     selectedId ? getTicket(selectedId, user, { screen: "suporte.central" }) : Promise.resolve(null),
     listArticles({ includeDrafts: caps.createArticle || caps.editArticle }),
-    getSupportChannelStatus(),
   ]);
+  const channels = await (detail ? getTicketChannelStatus(detail) : getSupportChannelStatus());
   const explicit = Boolean(chosen && detail);
   const riskTotal = stats.atRisk + stats.breached;
   const drill = (fila: QueueTab) => `/suporte?${scopeQuery}fila=${fila}`;

@@ -24,8 +24,10 @@ export interface ChannelStatus {
   whatsapp: boolean;
   voip: boolean;
   email: boolean;
-  /** Janela de 24 h do WhatsApp com o contato (conversa da Central ligada ao chamado), quando conhecida. */
+  /** Janela de 24 h do WhatsApp com o contato, quando conhecida. Fechada = registro manual, pelo aparelho. */
   whatsappWindow?: "aberta" | "fechada";
+  /** Por que o texto não chega ao contato pelo WhatsApp (quem não mostra o telefone). */
+  whatsappUnreachable?: string;
 }
 
 type ComposerChannel = ReplyChannel | "ligacao";
@@ -78,7 +80,7 @@ export function TicketComposer({
   const { ticket } = detail;
   const target = contactTarget(detail);
   const channelOptions = CHANNEL_OPTIONS.filter((o) => (o.value === "ligacao" ? can.register : can.reply)).map((o) =>
-    o.value === "whatsapp" && channels.whatsapp && channels.whatsappWindow ? { ...o, label: channels.whatsappWindow === "aberta" ? "WhatsApp (janela aberta)" : "WhatsApp (pelo aparelho)" } : o,
+    o.value === "whatsapp" && channels.whatsapp && channels.whatsappWindow ? { ...o, label: channels.whatsappUnreachable ? "WhatsApp (só modelo, pela Central)" : channels.whatsappWindow === "aberta" ? "WhatsApp (janela aberta)" : "WhatsApp (pelo aparelho)" } : o,
   );
   const preferred: ComposerChannel = ticket.channel === "email" ? "email" : ticket.channel === "portal" || ticket.channel === "interno" ? "portal" : ticket.channel === "telefone" ? "ligacao" : "whatsapp";
   const defaultChannel: ComposerChannel = channelOptions.some((o) => o.value === preferred) ? preferred : (channelOptions[0]?.value ?? preferred);
@@ -124,7 +126,21 @@ export function TicketComposer({
   }, [collapsible]);
 
   const connected = channel === "portal" || (channel === "ligacao" ? channels.voip : channel === "whatsapp" ? channels.whatsapp : channels.email);
-  const canSend = text.trim().length > 0 && (internal || channel !== "ligacao" || Number(minutes) >= 1);
+  const unreachable = channel === "whatsapp" ? channels.whatsappUnreachable : undefined;
+  // Sem o canal, ou fora das 24 h do WhatsApp, o texto não sai daqui para o cliente: fica registrado.
+  const windowClosed = channel === "whatsapp" && connected && channels.whatsappWindow === "fechada";
+  const recordOnly = !unreachable && (channel === "ligacao" || !connected || windowClosed);
+  const canSend = text.trim().length > 0 && (internal || (!unreachable && (channel !== "ligacao" || Number(minutes) >= 1)));
+
+  /** O que acontece com o que for escrito (linha abaixo da caixa). */
+  const describeSend = () => {
+    if (unreachable) return unreachable;
+    if (channel === "portal") return "Resposta publicada no chamado (portal).";
+    if (windowClosed) return "Sem mensagem do cliente nas últimas 24 h: registro manual (você envia pelo aparelho).";
+    if (connected) return "Integração conectada: a mensagem é enviada ao cliente.";
+    if (channel === "ligacao") return "VoIP não conectado: registre a ligação feita pelo discador (sem gravação).";
+    return `${channel === "whatsapp" ? "WhatsApp" : "E-mail"} não conectado: registro manual (você envia pelo app).`;
+  };
 
   const finish = (message: string) => {
     toast.success(message);
@@ -273,20 +289,14 @@ export function TicketComposer({
             <span className="hidden text-[11px] text-muted 2xl:inline">Ctrl + Enter</span>
             <Button type="submit" size="sm" variant={internal ? "secondary" : "primary"} loading={pending} disabled={!canSend} className="min-h-[40px] md:min-h-8">
               {internal ? <StickyNote /> : channel === "ligacao" ? <Phone /> : <Send />}
-              {internal ? "Salvar nota" : channel === "ligacao" || !connected ? "Registrar" : "Enviar"}
+              {internal ? "Salvar nota" : recordOnly ? "Registrar" : "Enviar"}
             </Button>
           </div>
         </div>
         {!internal ? (
           <p className={cn("flex items-center gap-1.5 px-1 text-[11px] leading-4 text-muted", hideWhenCompact)}>
-            <StatusDot tone={connected ? "success" : "muted"} size="sm" />
-            {channel === "portal"
-              ? "Resposta publicada no chamado (portal)."
-              : connected
-                ? "Integração conectada: a mensagem é enviada ao cliente."
-                : channel === "ligacao"
-                  ? "VoIP não conectado: registre a ligação feita pelo discador (sem gravação)."
-                  : `${channel === "whatsapp" ? "WhatsApp" : "E-mail"} não conectado: registro manual (você envia pelo app).`}
+            <StatusDot tone={connected && !windowClosed ? "success" : "muted"} size="sm" />
+            {describeSend()}
             {!ticket.firstResponseAt ? <span className="font-medium text-warning-fg"> · primeira resposta (conta para o SLA)</span> : null}
           </p>
         ) : null}

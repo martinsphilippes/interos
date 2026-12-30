@@ -2662,6 +2662,8 @@ export interface Communication extends BaseEntity {
   durationSeconds?: number;
   recordingUrl?: string;
   externalId?: string;
+  /** WhatsApp: código de quem escreveu ou recebeu. Com ele se acha o telefone de quem deixou de mostrar o número. */
+  whatsappUserId?: string;
   /** "manual" = sem provedor (registro manual); "resend" = e-mail transacional; "mock" = legado. */
   provider: "mock" | "meta" | "twilio" | "outro" | "manual" | "resend" | "telegram" | "interos";
   /** Última atualização de status vinda do provedor (webhook: entregue/lida/falha). */
@@ -2751,10 +2753,12 @@ export interface Conversation extends BaseEntity {
   status: ConversationStatus;
   /** Chave canônica do contato (telefone sem DDI e sem o 9 extra, ou e-mail minúsculo). Ver src/domain/phone.ts. */
   contactKey: string;
-  /** Telefone/e-mail usado para responder (o último informado pelo provedor). */
+  /** Para onde vai a resposta: telefone, e-mail ou o código da pessoa no canal (no WhatsApp, só sem telefone). */
   address: string;
   /** Nome que a pessoa usa no canal (perfil do WhatsApp), quando não identificada. */
   displayName?: string;
+  /** Nome de usuário no WhatsApp, sem o "@". */
+  username?: string;
   identity: ConversationIdentity;
   /**
    * Telefone/e-mail de mais de um cliente (ex.: o contador de vários): quantos eram quando a conversa abriu. Ela chega

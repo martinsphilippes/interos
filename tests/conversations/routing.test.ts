@@ -2,7 +2,7 @@
  * Regras puras da Central: escolha do operador (estratégias da fila), janela de 24 h do WhatsApp e fila de entrada.
  */
 import { describe, expect, it } from "vitest";
-import { pickAssignee, whatsappWindow, WHATSAPP_WINDOW_MS } from "@/domain/conversations";
+import { pickAssignee, unreachableReason, whatsappWindow, WHATSAPP_WINDOW_MS } from "@/domain/conversations";
 import { chooseQueue } from "@/server/conversations/queues";
 import type { ServiceQueue } from "@/domain/types";
 
@@ -47,6 +47,22 @@ describe("whatsappWindow", () => {
   it("fechada depois de 24 h ou se o cliente nunca escreveu", () => {
     expect(whatsappWindow(new Date(now - WHATSAPP_WINDOW_MS - 1).toISOString(), now).open).toBe(false);
     expect(whatsappWindow(undefined, now)).toEqual({ open: false });
+  });
+});
+
+describe("unreachableReason", () => {
+  const now = Date.parse("2026-10-21T12:00:00.000Z");
+  const [recent, old] = [1, 25].map((h) => new Date(now - h * 3_600_000).toISOString());
+  const address = "BR.13491208655302741918";
+
+  it("sem telefone: só pela Meta, conectada e dentro das 24 h", () => {
+    expect(unreachableReason({ address, lastInboundAt: recent }, true, now)).toBeUndefined();
+    expect(unreachableReason({ address, lastInboundAt: old }, true, now)).toMatch(/só um modelo aprovado/);
+    expect(unreachableReason({ address, lastInboundAt: recent }, false, now)).toMatch(/não está conectado/);
+  });
+
+  it("com telefone, sempre dá: resta o aparelho", () => {
+    expect(unreachableReason({ address: "5588998112040", lastInboundAt: old }, false, now)).toBeUndefined();
   });
 });
 
