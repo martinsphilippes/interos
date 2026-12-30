@@ -84,31 +84,31 @@ export default async function ContractsPage({ searchParams }: { searchParams: Se
         />
 
         <KpiStrip columns={6}>
-          <StatCard label="Receita recorrente" value={money(kpis.mrr.value, hidden)} icon={<CircleDollarSign />} tone="brand" delta={delta(kpis.mrr, "money", "success", "danger", hidden)} hint={hidden ? RESTRICTED_HINT : "MRR dos contratos liberados"} href={link("financeiro.recorrencia.ver", "/financeiro/recorrencia")} compact />
-          <StatCard label="Contratos ativos" value={formatNumber(kpis.activeContracts.value)} icon={<FileSignature />} tone="info" delta={delta(kpis.activeContracts, "count", "success", "danger")} hint="Liberados para implantação" href="/financeiro/contratos?status=liberado" compact />
-          {/* "A receber" pelo prazo (as faixas da Contas a Receber): o curto prazo, com as vencidas, e as mensalidades já geradas
-              para os próximos meses. Lado a lado no celular (2 colunas: receita e contratos; os dois "a receber"; vencidos e
-              assinatura). */}
+          {/* "A receber" pelo prazo, com a data no título (as faixas da Contas a Receber: vencidas e a vencer em até 30 dias;
+              depois, as mensalidades já geradas para os próximos meses). O par fica nas duas primeiras posições para ficar
+              lado a lado com 2, 3 e 6 colunas (celular, notebook e tela larga). */}
           <StatCard
-            label="A receber em 30 dias"
+            label={`A receber até ${formatDateKey(kpis.receivableSoon.until, "dd/MM")}`}
             value={money(kpis.receivableSoon.value, hidden)}
             icon={<Wallet />}
             tone="success"
             delta={delta(kpis.receivableSoon, "money", "info", "info", hidden)}
-            hint={`Vencidas e a vencer até ${formatDateKey(kpis.receivableSoon.until, "dd/MM")}`}
+            hint="Vencidas e a vencer em até 30 dias"
             href={link("financeiro.contas-a-receber.ver", "/financeiro/contas-a-receber")}
             compact
           />
           <StatCard
-            label="A receber depois"
+            label={`A receber após ${formatDateKey(kpis.receivableSoon.until, "dd/MM")}`}
             value={money(kpis.receivableLater.value, hidden)}
             icon={<CalendarRange />}
             tone="info"
             delta={delta(kpis.receivableLater, "money", "info", "info", hidden)}
-            hint={`Já geradas, vencem após ${formatDateKey(kpis.receivableSoon.until, "dd/MM")}`}
+            hint="Já geradas para os próximos meses"
             href={link("financeiro.contas-a-receber.ver", "/financeiro/contas-a-receber")}
             compact
           />
+          <StatCard label="Receita recorrente" value={money(kpis.mrr.value, hidden)} icon={<CircleDollarSign />} tone="brand" delta={delta(kpis.mrr, "money", "success", "danger", hidden)} hint={hidden ? RESTRICTED_HINT : "MRR dos contratos liberados"} href={link("financeiro.recorrencia.ver", "/financeiro/recorrencia")} compact />
+          <StatCard label="Contratos ativos" value={formatNumber(kpis.activeContracts.value)} icon={<FileSignature />} tone="info" delta={delta(kpis.activeContracts, "count", "success", "danger")} hint="Liberados para implantação" href="/financeiro/contratos?status=liberado" compact />
           <StatCard
             label="Vencidos"
             value={money(kpis.overdue.value, hidden)}
