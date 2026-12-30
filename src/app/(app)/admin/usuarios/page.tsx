@@ -137,13 +137,23 @@ export default async function UsuariosPage({ searchParams }: { searchParams: Sea
       )}
       <UsersPageTabs current={tab} visible={visibleTabs} />
 
-      <KpiStrip columns={4}>
-        <StatCard label="Ativos" value={formatNumber(active)} icon={<UserCheck />} tone="success" href="/admin/usuarios?ativo=1" hint={`${formatNumber(users.length)} no total`} compact />
-        <StatCard label="Inativos" value={formatNumber(inactive)} icon={<UserX />} tone={inactive > 0 ? "warning" : "neutral"} href="/admin/usuarios?ativo=0" compact />
+      <KpiStrip columns={4} className="mb-2">
+        <StatCard label="Ativos" value={formatNumber(active)} icon={<UserCheck />} tone="success" href="/admin/usuarios?ativo=1" hint={`Com acesso agora · de ${formatNumber(users.length)} no total`} compact />
+        {/* Inativo não pede ação (o acesso foi tirado de propósito): tom neutro. */}
+        <StatCard label="Inativos" value={formatNumber(inactive)} icon={<UserX />} tone="neutral" href="/admin/usuarios?ativo=0" hint={inactive > 0 ? "Sem acesso; o histórico fica guardado" : "Nenhum usuário inativo"} compact />
         {/* Hífen opcional (\u00AD): com 4 cards por linha no iPad em pé a palavra não cabia ao lado do ícone. */}
-        <StatCard label={"Adminis\u00ADtradores"} value={formatNumber(admins)} icon={<ShieldCheck />} tone={admins === 0 ? "danger" : "info"} href="/admin/usuarios?papel=admin&ativo=1" compact />
-        <StatCard label="Gestores" value={formatNumber(managers)} icon={<Users />} tone="neutral" href="/admin/usuarios?papel=gestor&ativo=1" compact />
+        <StatCard
+          label={"Adminis\u00ADtradores"}
+          value={formatNumber(admins)}
+          icon={<ShieldCheck />}
+          tone={admins === 0 ? "danger" : "info"}
+          href="/admin/usuarios?papel=admin&ativo=1"
+          hint={admins === 0 ? "Nenhum administrador ativo: defina um" : "Ativos com acesso total à administração"}
+          compact
+        />
+        <StatCard label="Gestores" value={formatNumber(managers)} icon={<Users />} tone="neutral" href="/admin/usuarios?papel=gestor&ativo=1" hint="Ativos com papel de gestor" compact />
       </KpiStrip>
+      <p className="mb-5 text-xs text-muted">Estes números são de todos os usuários: não mudam com a busca nem com os filtros da lista.</p>
 
       <Suspense fallback={null}>
         <UsersTable users={users} departments={departments} currentUserId={user.id} />

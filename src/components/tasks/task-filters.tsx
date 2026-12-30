@@ -99,6 +99,10 @@ export function TaskFilters({ view, filters, users, clients, count, total, defau
           {view !== "minha" ? (
             <Checkbox label="Só minhas" checked={Boolean(filters.mine)} onCheckedChange={(v) => set("mine", v === true ? "1" : undefined)} />
           ) : null}
+          {/* Destino do cartão "Minhas concluídas nesta semana" (?concluida=semana). */}
+          {view === "concluidas" || filters.completed ? (
+            <Checkbox label="Só desta semana" checked={filters.completed === "semana"} onCheckedChange={(v) => set("completed", v === true ? "semana" : undefined)} />
+          ) : null}
           <span className="text-xs text-muted tabular-nums" aria-live="polite">
             {count === total ? `${total} ${total === 1 ? "tarefa" : "tarefas"}` : `${count} de ${total} tarefas`}
           </span>

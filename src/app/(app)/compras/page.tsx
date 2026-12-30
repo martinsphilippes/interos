@@ -5,8 +5,8 @@ import { can, requireScreen } from "@/server/auth/session";
 import { getPurchaseSettings, listPurchasableItems, listPurchaseNeeds, listPurchaseOrders, listPurchaseReceipts } from "@/server/purchases/service";
 import { listSuppliers } from "@/server/commissions/suppliers";
 import { getPayablesSettings } from "@/server/commissions/payables";
-import { lineRemaining } from "@/domain/purchases";
-import { formatCurrency } from "@/lib/format";
+import { inOrderSituation, isOrderSituation, purchaseEstimate, remainingValue } from "@/domain/purchases";
+import { formatCurrency, plural } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { PageContainer } from "@/components/layout/page-container";
 import { KpiStrip } from "@/components/ui/kpi-strip";
@@ -49,6 +49,9 @@ export default async function PurchasesPage({ searchParams }: { searchParams: Se
   const configView = can(user, "operacao.compras.configuracao.ver");
   const visible = TABS.filter((t) => t.key !== "configuracao" || configView);
   const focusOrder = one(sp.pedido);
+  // Recorte dos pedidos aberto pelos cartões (?situacao=): a lista soma o número do cartão.
+  const requestedSituation = one(sp.situacao);
+  const situacao = isOrderSituation(requestedSituation) ? requestedSituation : undefined;
   const requested = (one(sp.aba) ?? (focusOrder ? "pedidos" : undefined)) as PurchaseTab | undefined;
   const tab: PurchaseTab = visible.some((t) => t.key === requested) ? requested! : "necessidades";
 
@@ -61,10 +64,13 @@ export default async function PurchasesPage({ searchParams }: { searchParams: Se
     tab === "recebimentos" ? listPurchaseReceipts() : Promise.resolve([]),
     tab === "configuracao" ? getPayablesSettings() : Promise.resolve(null),
   ]);
-  const toBuy = needs.filter((n) => n.suggested > 0);
-  const waitingApproval = orders.filter((o) => o.status === "aguardando_aprovacao");
-  const inTransit = orders.filter((o) => o.status === "aprovado" || o.status === "parcial");
-  const inTransitValue = inTransit.reduce((s, o) => s + o.lines.reduce((x, l) => x + lineRemaining(l) * l.unitCost, 0), 0);
+  const toBuy = purchaseEstimate(needs);
+  const waitingApproval = orders.filter((o) => inOrderSituation(o.status, "aguardando_aprovacao"));
+  const waitingValue = waitingApproval.reduce((s, o) => s + o.total, 0);
+  const inTransit = orders.filter((o) => inOrderSituation(o.status, "a_chegar"));
+  const inTransitValue = Math.round(inTransit.reduce((s, o) => s + remainingValue(o.lines), 0) * 100) / 100;
+  const drafts = orders.filter((o) => inOrderSituation(o.status, "rascunho"));
+  const draftsValue = drafts.reduce((s, o) => s + o.total, 0);
   const supplierOptions = suppliers.map((s) => ({ id: s.id, name: s.name }));
 
   return (
@@ -79,19 +85,54 @@ export default async function PurchasesPage({ searchParams }: { searchParams: Se
         breadcrumbs={[{ label: "Operação" }, { label: "Compras" }]}
       />
 
+      {/* Valor e quantidade juntos: o valor em destaque e quantos pedidos (ou itens) formam o valor. */}
       <KpiStrip columns={4} mobileColumns={2}>
-        <StatCard label="Itens a comprar" value={toBuy.length} icon={<ClipboardList />} tone={toBuy.length ? "warning" : "success"} valueTone={toBuy.length > 0} href="/compras?aba=necessidades" compact />
         <StatCard
-          label="Aguardando aprovação"
-          value={waitingApproval.length}
-          icon={<Hourglass />}
-          tone={waitingApproval.length ? "warning" : "neutral"}
-          hint={waitingApproval.length ? formatCurrency(waitingApproval.reduce((s, o) => s + o.total, 0)) : undefined}
-          href="/compras?aba=pedidos"
+          label="A comprar agora"
+          value={formatCurrency(toBuy.value)}
+          count={plural(toBuy.items, "item", "itens")}
+          icon={<ClipboardList />}
+          tone={toBuy.items > 0 ? "warning" : "success"}
+          hint={
+            toBuy.items === 0
+              ? "Nada a comprar: falta dos contratos e mínimo cobertos"
+              : toBuy.withoutCost > 0
+                ? `Estimativa pelo custo médio; ${plural(toBuy.withoutCost, "item", "itens")} sem custo`
+                : "Estimativa pelo custo médio, para cobrir falta e mínimo"
+          }
+          href="/compras?aba=necessidades"
           compact
         />
-        <StatCard label="A receber" value={inTransit.length} icon={<Truck />} tone="info" hint={inTransit.length ? formatCurrency(Math.round(inTransitValue * 100) / 100) : undefined} href="/compras?aba=pedidos" compact />
-        <StatCard label="Rascunhos" value={orders.filter((o) => o.status === "rascunho").length} icon={<ShoppingCart />} tone="neutral" href="/compras?aba=pedidos" compact />
+        <StatCard
+          label="Aguardando aprovação"
+          value={formatCurrency(waitingValue)}
+          count={plural(waitingApproval.length, "pedido")}
+          icon={<Hourglass />}
+          tone={waitingApproval.length ? "warning" : "success"}
+          hint={waitingApproval.length ? "Pedidos enviados esperando aprovação agora" : settings.approvalEnabled ? "Nenhum pedido esperando aprovação" : "Aprovação desligada: nenhum pedido espera"}
+          href="/compras?aba=pedidos&situacao=aguardando_aprovacao"
+          compact
+        />
+        <StatCard
+          label="A chegar"
+          value={formatCurrency(inTransitValue)}
+          count={plural(inTransit.length, "pedido")}
+          icon={<Truck />}
+          tone={inTransit.length ? "info" : "neutral"}
+          hint={inTransit.length ? "Valor do que falta chegar dos pedidos aprovados" : "Nenhuma mercadoria a chegar"}
+          href="/compras?aba=pedidos&situacao=a_chegar"
+          compact
+        />
+        <StatCard
+          label="Rascunhos"
+          value={formatCurrency(draftsValue)}
+          count={plural(drafts.length, "pedido")}
+          icon={<ShoppingCart />}
+          tone="neutral"
+          hint={drafts.length ? "Pedidos ainda não enviados" : "Nenhum pedido em rascunho"}
+          href="/compras?aba=pedidos&situacao=rascunho"
+          compact
+        />
       </KpiStrip>
 
       {/* Abas que rolam de lado no celular, com a borda esmaecida e a aba atual sempre à vista. */}
@@ -118,7 +159,7 @@ export default async function PurchasesPage({ searchParams }: { searchParams: Se
       </nav>
 
       {tab === "necessidades" ? <NeedsList rows={needs} items={items} suppliers={supplierOptions} can={caps} paymentDays={settings.paymentDays} /> : null}
-      {tab === "pedidos" ? <OrderList orders={orders} items={items} suppliers={supplierOptions} can={caps} focusId={focusOrder} /> : null}
+      {tab === "pedidos" ? <OrderList orders={orders} items={items} suppliers={supplierOptions} can={caps} focusId={focusOrder} situacao={situacao} /> : null}
       {tab === "recebimentos" ? <ReceiptList rows={receipts} canRetry={caps.receive} /> : null}
       {tab === "configuracao" && payables ? <PurchaseSettingsForm settings={settings} categories={payables.categoriasComRotulo} canEdit={caps.configEdit} /> : null}
     </PageContainer>

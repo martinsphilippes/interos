@@ -145,3 +145,45 @@ export function kpiHref(kpiKey: string, period: { key: string } | string, scope:
   if (scope !== "empresa" && id) params.set("id", id);
   return `/gestao/indicadores/${encodeURIComponent(kpiKey)}?${params.toString()}`;
 }
+
+// ---------------------------------------------------------------------------
+// Administração › Indicadores: cartões e recortes da lista
+// ---------------------------------------------------------------------------
+
+/** O indicador tem meta? (meta única, ou mínimo e máximo na faixa) */
+export function hasKpiTarget(definition: Pick<Kpi, "target" | "targetMin" | "targetMax">): boolean {
+  return definition.target !== undefined || (definition.targetMin !== undefined && definition.targetMax !== undefined);
+}
+
+/**
+ * Recortes da lista de indicadores abertos pelos cartões (?situacao=): cada um soma o número do seu cartão. "ativos",
+ * "sem-meta" (ativos sem meta: ficam sem status) e "atingidos" (ativos com a meta atingida no mês).
+ */
+export const KPI_ADMIN_SITUATIONS = ["ativos", "sem-meta", "atingidos"] as const;
+export type KpiAdminSituation = (typeof KPI_ADMIN_SITUATIONS)[number];
+
+export const KPI_ADMIN_SITUATION_LABELS: Record<KpiAdminSituation, string> = { ativos: "Ativos", "sem-meta": "Ativos sem meta", atingidos: "Meta atingida no mês" };
+
+export function isKpiAdminSituation(value: string | null | undefined): value is KpiAdminSituation {
+  return (KPI_ADMIN_SITUATIONS as readonly string[]).includes(value ?? "");
+}
+
+export function inKpiAdminSituation(
+  row: { definition: Pick<Kpi, "active" | "target" | "targetMin" | "targetMax">; current: { status: KpiStatus | null } | null },
+  situacao: KpiAdminSituation,
+): boolean {
+  if (row.definition.active === false) return false;
+  if (situacao === "sem-meta") return !hasKpiTarget(row.definition);
+  if (situacao === "atingidos") return row.current?.status === "atingida";
+  return true;
+}
+
+/**
+ * Fórmulas do sistema que ainda não viraram indicador: nenhuma definição usa a fórmula nem tem a chave dela. É a lista
+ * da seção "Fórmulas ainda sem indicador" e o número do cartão (os dois contam igual).
+ */
+export function unregisteredFormulas<F extends { key: string }>(definitions: Pick<Kpi, "formula" | "key">[], formulas: F[]): F[] {
+  const used = new Set(definitions.map((d) => d.formula));
+  const keys = new Set(definitions.map((d) => d.key));
+  return formulas.filter((f) => !used.has(f.key) && !keys.has(f.key));
+}

@@ -6,7 +6,7 @@ import { getStockSettings } from "@/server/stock/service";
 import { MOVEMENTS_LIMIT, getStockOverview, listLinkableProducts, listStockMovements, listStockReservations, listStockSerials } from "@/server/stock/queries";
 import { STOCK_MOVEMENT_LABELS, STOCK_MOVEMENT_TYPES, STOCK_SERIAL_STATUS_LABELS, STOCK_SERIAL_STATUSES, type StockMovementType, type StockSerialStatus } from "@/domain/stock";
 import { DEPARTMENT_LABELS } from "@/domain/constants";
-import { formatCurrency } from "@/lib/format";
+import { formatCurrency, formatNumber, plural } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { PageContainer } from "@/components/layout/page-container";
 import { KpiStrip } from "@/components/ui/kpi-strip";
@@ -21,7 +21,7 @@ import { StockItemList } from "@/components/stock/item-list";
 import { StockReservationList } from "@/components/stock/reservation-list";
 import { StockMovementList, StockSerialList } from "@/components/stock/history-lists";
 import { StockSettingsForm } from "@/components/stock/settings-form";
-import type { StockCan, StockTab } from "@/components/stock/model";
+import { isItemSituation, isReservationSituation, type StockCan, type StockTab } from "@/components/stock/model";
 
 export const metadata: Metadata = { title: "Estoque" };
 
@@ -63,6 +63,10 @@ export default async function StockPage({ searchParams }: { searchParams: Search
   const typeFilter = STOCK_MOVEMENT_TYPES.includes(one(sp.tipo) as StockMovementType) ? (one(sp.tipo) as StockMovementType) : undefined;
   const statusFilter = STOCK_SERIAL_STATUSES.includes(one(sp.situacao) as StockSerialStatus) ? (one(sp.situacao) as StockSerialStatus) : undefined;
   const q = one(sp.q)?.slice(0, 80);
+  // Recortes de Itens e Reservas abertos pelos cartões (?situacao=; na aba Números de série a situação é a da unidade).
+  const requestedSituation = one(sp.situacao);
+  const itemSituation = tab === "itens" && isItemSituation(requestedSituation) ? requestedSituation : undefined;
+  const reservationSituation = tab === "reservas" && isReservationSituation(requestedSituation) ? requestedSituation : undefined;
 
   const [overview, settings, products, reservations, movements, serials] = await Promise.all([
     getStockOverview({ showCost: caps.costs }),
@@ -73,6 +77,10 @@ export default async function StockPage({ searchParams }: { searchParams: Search
     tab === "series" ? listStockSerials({ itemId: itemFilter, status: statusFilter, q }) : Promise.resolve([]),
   ]);
   const t = overview.totals;
+  // "Valor em estoque" soma todos os itens com unidades em mãos, inclusive os desativados (o dinheiro parado no estoque);
+  // "Itens ativos" conta só os ativos. O cartão do valor diz isso e mostra as unidades que formam o valor.
+  const allUnits = overview.items.reduce((s, i) => s + i.onHand, 0);
+  const inactiveUnits = overview.items.filter((i) => !i.active).reduce((s, i) => s + i.onHand, 0);
   const itemOptions = overview.items.filter((i) => i.active || i.id === itemFilter);
   const serialItems = itemOptions.filter((i) => i.serialControlled);
 
@@ -91,35 +99,61 @@ export default async function StockPage({ searchParams }: { searchParams: Search
       ) : null}
 
       <KpiStrip columns={4} mobileColumns={2}>
-        <StatCard label="Itens ativos" value={t.activeItems} icon={<Package />} tone="info" hint={`${t.units} unidade(s) em estoque · ${t.reserved} reservada(s)`} href="/estoque?aba=itens" compact />
         <StatCard
-          label="Abaixo do mínimo"
-          value={t.belowMinimum}
-          icon={<AlertTriangle />}
-          tone={t.belowMinimum > 0 ? "warning" : "success"}
-          valueTone={t.belowMinimum > 0}
+          label="Itens ativos"
+          value={formatNumber(t.activeItems)}
+          icon={<Package />}
+          tone="info"
+          hint={`${plural(t.units, "unidade")} em estoque agora, ${plural(t.reserved, "reservada")}`}
           href="/estoque?aba=itens"
           compact
         />
         <StatCard
-          label="Reservas aguardando"
-          value={t.waitingReservations}
+          label="Abaixo do mínimo"
+          value={formatNumber(t.belowMinimum)}
+          icon={<AlertTriangle />}
+          tone={t.belowMinimum > 0 ? "warning" : "success"}
+          valueTone={t.belowMinimum > 0}
+          hint={t.belowMinimum > 0 ? "Disponível (sem os reservados) menor que o mínimo" : "Nenhum item abaixo do mínimo"}
+          href="/estoque?aba=itens&situacao=abaixo-do-minimo"
+          compact
+        />
+        <StatCard
+          label="Reservas aguardando estoque"
+          value={formatNumber(t.waitingReservations)}
           icon={<PackageSearch />}
-          tone={t.waitingReservations > 0 ? "warning" : "neutral"}
-          hint={t.missing > 0 ? `${t.missing} unidade(s) a comprar/repor` : undefined}
-          href="/estoque?aba=reservas"
+          tone={t.waitingReservations > 0 ? "warning" : "success"}
+          hint={t.waitingReservations > 0 ? `Faltam ${plural(t.missing, "unidade")} para os contratos` : "Nenhuma reserva esperando estoque"}
+          href="/estoque?aba=reservas&situacao=faltando"
           compact
         />
         {t.value !== null ? (
-          <StatCard label="Valor em estoque" value={formatCurrency(t.value)} icon={<Wallet />} tone="neutral" hint="pelo custo médio" compact />
+          <StatCard
+            label="Valor em estoque"
+            value={formatCurrency(t.value)}
+            count={plural(allUnits, "unidade")}
+            icon={<Wallet />}
+            tone="neutral"
+            hint={inactiveUnits > 0 ? `Pelo custo médio, com ${plural(inactiveUnits, "unidade")} de itens desativados` : "Pelo custo médio das unidades em mãos agora"}
+            href="/estoque?aba=itens&situacao=em-estoque"
+            compact
+          />
         ) : (
-          <StatCard label="Devoluções pendentes" value={t.pendingReturns} icon={<Undo2 />} tone={t.pendingReturns > 0 ? "danger" : "neutral"} href="/estoque?aba=reservas" compact />
+          <StatCard
+            label="Devoluções pendentes"
+            value={formatNumber(t.pendingReturns)}
+            icon={<Undo2 />}
+            tone={t.pendingReturns > 0 ? "danger" : "success"}
+            hint={t.pendingReturns > 0 ? "Contrato cancelado, equipamento ainda no cliente" : "Nenhuma devolução pendente"}
+            href="/estoque?aba=reservas&situacao=devolucao"
+            compact
+          />
         )}
       </KpiStrip>
       {t.value !== null && t.pendingReturns > 0 ? (
         <p role="status" className="mb-4 rounded-md border border-danger/40 bg-danger-soft px-3 py-2 text-sm text-danger-fg">
-          {t.pendingReturns} reserva(s) de contrato cancelado com equipamento ainda no cliente.{" "}
-          <Link href="/estoque?aba=reservas" className="font-medium underline">
+          {t.pendingReturns === 1 ? "1 reserva de contrato cancelado está" : `${formatNumber(t.pendingReturns)} reservas de contrato cancelado estão`} com equipamento ainda no cliente.{" "}
+          <Link href="/estoque?aba=reservas&situacao=devolucao" className="font-medium underline">
             Ver devoluções pendentes
           </Link>
         </p>
@@ -148,8 +182,8 @@ export default async function StockPage({ searchParams }: { searchParams: Search
         </ScrollRow>
       </nav>
 
-      {tab === "itens" ? <StockItemList rows={overview.items} products={products} can={caps} focusId={itemFilter} /> : null}
-      {tab === "reservas" ? <StockReservationList rows={reservations} can={caps} /> : null}
+      {tab === "itens" ? <StockItemList rows={overview.items} products={products} can={caps} focusId={itemFilter} situacao={itemSituation} /> : null}
+      {tab === "reservas" ? <StockReservationList rows={reservations} can={caps} situacao={reservationSituation} /> : null}
 
       {tab === "movimentacoes" || tab === "series" ? (
         <form method="get" action="/estoque">

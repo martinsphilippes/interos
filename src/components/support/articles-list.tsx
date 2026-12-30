@@ -6,7 +6,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { BookOpen, Eye, KeyRound, ThumbsUp, X } from "lucide-react";
 import type { ArticleRow } from "@/server/support/queries";
 import { rankArticles } from "@/server/support/knowledge-search";
-import { formatNumber } from "@/lib/format";
+import { formatNumber, plural } from "@/lib/format";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -16,12 +16,15 @@ import { SearchInput } from "@/components/ui/search-input";
 import { Select } from "@/components/ui/select";
 import { RelativeTime } from "@/components/ui/relative-time";
 import { articleTags } from "./format";
+import { matchesArticleSituation } from "./filters";
 
 export interface ArticleFilters {
   q: string;
   produto: string;
   modulo: string;
   categoria: string;
+  /** "" (todos), "publicado" ou "rascunho" (os cartões do topo abrem "publicado"). */
+  situacao: string;
 }
 
 export interface ArticlesListProps {
@@ -39,11 +42,14 @@ export interface ArticlesListProps {
 export function ArticlesList({ articles, products, categories, modules, initial }: ArticlesListProps) {
   const router = useRouter();
   const pathname = usePathname();
-  const [filters, setFilters] = React.useState<ArticleFilters>(initial);
+  // Os filtros valem para a ?situacao= com que foram escolhidos: o clique num cartão do topo (que troca a situação na
+  // URL) aplica os filtros da URL, sem efeito; digitar na busca não troca a situação e não sofre com a ida ao servidor.
+  const [state, setState] = React.useState<{ from: string; filters: ArticleFilters }>({ from: initial.situacao, filters: initial });
+  const filters = state.from === initial.situacao ? state.filters : initial;
 
   const update = (patch: Partial<ArticleFilters>) => {
     const next = { ...filters, ...patch };
-    setFilters(next);
+    setState({ from: initial.situacao, filters: next });
     const params = new URLSearchParams();
     for (const [k, v] of Object.entries(next)) if (v) params.set(k, v);
     const qs = params.toString();
@@ -51,11 +57,19 @@ export function ArticlesList({ articles, products, categories, modules, initial 
   };
 
   const filtered = React.useMemo(() => {
-    const base = articles.filter((a) => (!filters.produto || a.productId === filters.produto) && (!filters.modulo || a.module === filters.modulo) && (!filters.categoria || a.category === filters.categoria));
+    const base = articles.filter(
+      (a) =>
+        matchesArticleSituation(a, filters.situacao) &&
+        (!filters.produto || a.productId === filters.produto) &&
+        (!filters.modulo || a.module === filters.modulo) &&
+        (!filters.categoria || a.category === filters.categoria),
+    );
     return filters.q.trim() ? rankArticles(base, filters.q, { mode: "all" }) : base.map((a) => ({ ...a, score: 0 }));
   }, [articles, filters]);
 
-  const active = Boolean(filters.q || filters.produto || filters.modulo || filters.categoria);
+  const active = Boolean(filters.q || filters.produto || filters.modulo || filters.categoria || filters.situacao);
+  // A situação só aparece para quem vê rascunhos (para os demais, tudo na lista está publicado).
+  const showSituation = Boolean(filters.situacao) || articles.some((a) => !a.published);
 
   return (
     <div className="flex flex-col gap-3">
@@ -63,7 +77,7 @@ export function ArticlesList({ articles, products, categories, modules, initial 
         className="mb-0"
         actions={
           active ? (
-            <Button variant="ghost" size="sm" onClick={() => update({ q: "", produto: "", modulo: "", categoria: "" })}>
+            <Button variant="ghost" size="sm" onClick={() => update({ q: "", produto: "", modulo: "", categoria: "", situacao: "" })}>
               <X /> Limpar filtros
             </Button>
           ) : null
@@ -82,9 +96,23 @@ export function ArticlesList({ articles, products, categories, modules, initial 
         <FilterField label="Categoria" className="min-w-[160px] flex-1">
           <Select aria-label="Categoria" value={filters.categoria} onChange={(e) => update({ categoria: e.target.value })} placeholder="Todas" options={categories.map((c) => ({ value: c, label: c }))} />
         </FilterField>
+        {showSituation ? (
+          <FilterField label="Situação" className="min-w-[160px] flex-1">
+            <Select
+              aria-label="Situação"
+              value={filters.situacao}
+              onChange={(e) => update({ situacao: e.target.value })}
+              placeholder="Todas"
+              options={[
+                { value: "publicado", label: "Publicados" },
+                { value: "rascunho", label: "Rascunhos" },
+              ]}
+            />
+          </FilterField>
+        ) : null}
       </FilterBar>
       <p className="text-xs text-muted" aria-live="polite">
-        {filtered.length} artigo{filtered.length === 1 ? "" : "s"}
+        {plural(filtered.length, "artigo")}
         {filters.q.trim() ? " · ordenados por relevância" : " · mais consultados primeiro"}
       </p>
       {filtered.length === 0 ? (

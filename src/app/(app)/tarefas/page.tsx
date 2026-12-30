@@ -3,6 +3,7 @@ import { AlertTriangle, CalendarCheck, CheckCircle2, Loader } from "lucide-react
 import { can, requireScreen } from "@/server/auth/session";
 import { taskCapabilities } from "@/server/tasks/access";
 import { countTaskSummary, currentMonthKey, getTaskDetail, listAssignableUsers, listClientsForSelect, listTasksForUser, todayKey } from "@/server/tasks/queries";
+import { formatNumber } from "@/lib/format";
 import { PageContainer } from "@/components/layout/page-container";
 import { PageHeader } from "@/components/ui/page-header";
 import { KpiStrip } from "@/components/ui/kpi-strip";
@@ -55,12 +56,46 @@ export default async function TarefasPage({ searchParams }: { searchParams: Sear
         <TaskViewSwitcher view={view} />
       </PageHeader>
 
-      <KpiStrip columns={4}>
-        <StatCard label="Hoje" value={summary.today} icon={<CalendarCheck />} tone={summary.today > 0 ? "info" : "neutral"} href="/tarefas?view=minha&prazo=hoje" hint="Suas tarefas com prazo hoje" compact />
-        <StatCard label="Atrasadas" value={summary.overdue} icon={<AlertTriangle />} tone={summary.overdue > 0 ? "danger" : "success"} href="/tarefas?view=atrasadas&mine=1" hint="Suas tarefas com prazo vencido" compact />
-        <StatCard label="Em andamento" value={summary.inProgress} icon={<Loader />} tone="warning" href="/tarefas?view=minha&status=em_andamento" hint="Suas tarefas em execução" compact />
-        <StatCard label="Concluídas na semana" value={summary.completedThisWeek} icon={<CheckCircle2 />} tone="success" href="/tarefas?view=concluidas&mine=1" hint="Desde segunda-feira" compact />
+      {/* Os cartões são sempre das tarefas de quem vê, em qualquer visão (também em Equipe, Kanban e Calendário). */}
+      <KpiStrip columns={4} className="mb-2">
+        <StatCard
+          label="Minhas para hoje"
+          value={formatNumber(summary.today)}
+          icon={<CalendarCheck />}
+          tone={summary.today > 0 ? "info" : "neutral"}
+          href="/tarefas?view=minha&prazo=hoje"
+          hint={summary.today > 0 ? "Abertas, com prazo hoje" : "Nenhuma com prazo hoje"}
+          compact
+        />
+        <StatCard
+          label="Minhas atrasadas"
+          value={formatNumber(summary.overdue)}
+          icon={<AlertTriangle />}
+          tone={summary.overdue > 0 ? "danger" : "success"}
+          href="/tarefas?view=atrasadas&mine=1"
+          hint={summary.overdue > 0 ? "Abertas, com o prazo já vencido" : "Nenhuma atrasada"}
+          compact
+        />
+        <StatCard
+          label="Minhas em andamento"
+          value={formatNumber(summary.inProgress)}
+          icon={<Loader />}
+          tone={summary.inProgress > 0 ? "info" : "neutral"}
+          href="/tarefas?view=minha&status=em_andamento"
+          hint={summary.inProgress > 0 ? "Em execução agora" : "Nenhuma em execução agora"}
+          compact
+        />
+        <StatCard
+          label="Minhas concluídas nesta semana"
+          value={formatNumber(summary.completedThisWeek)}
+          icon={<CheckCircle2 />}
+          tone={summary.completedThisWeek > 0 ? "success" : "neutral"}
+          href="/tarefas?view=concluidas&mine=1&concluida=semana"
+          hint={summary.completedThisWeek > 0 ? "Concluídas desde segunda-feira" : "Nenhuma concluída desde segunda-feira"}
+          compact
+        />
       </KpiStrip>
+      <p className="mb-5 text-xs text-muted">Estes números são só das suas tarefas: não mudam com a visão nem com os filtros da lista.</p>
 
       <TasksWorkspace view={view} items={items} users={users} clients={clients} currentUserId={user.id} todayKey={todayKey()} month={month} can={caps} />
 

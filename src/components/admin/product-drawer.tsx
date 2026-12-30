@@ -162,7 +162,7 @@ function ProductForm({ product, templates, onClose, readOnly }: { product: Produ
     <form onSubmit={submit} className="flex min-h-0 flex-1 flex-col">
       <DrawerHeader>
         <DrawerTitle>{product ? (readOnly ? "Produto" : "Editar produto") : "Novo produto"}</DrawerTitle>
-        <DrawerDescription>{product ? product.name : "Preços, comissão padrão e template de implantação usados em propostas, contratos e projetos."}</DrawerDescription>
+        <DrawerDescription>{product ? product.name : "Preços, comissão padrão e modelo de implantação usados em propostas, contratos e projetos."}</DrawerDescription>
       </DrawerHeader>
       <DrawerBody className="flex flex-col gap-5">
         {readOnly ? <p className="rounded-md bg-surface-muted px-3 py-2 text-xs text-muted">Somente leitura: seu perfil não tem permissão para editar produtos.</p> : null}
@@ -235,7 +235,7 @@ function ProductForm({ product, templates, onClose, readOnly }: { product: Produ
         <section className="flex flex-col gap-3">
           <h3 className="label-caps">Implantação e catálogo</h3>
           <div className="grid gap-4 sm:grid-cols-2">
-            <FormField label="Template de implantação" htmlFor="pd-template" hint={selectedTemplate ? `${selectedTemplate.totalDays} dias no template${selectedTemplate.active ? "" : " (template inativo)"}` : "Sem template: a implantação é criada sem fases automáticas."}>
+            <FormField label="Modelo de implantação" htmlFor="pd-template" hint={selectedTemplate ? `${selectedTemplate.totalDays} dias no modelo${selectedTemplate.active ? "" : " (modelo inativo)"}` : "Sem modelo: a implantação é criada sem fases automáticas."}>
               <Select id="pd-template" value={form.implementationTemplateId} onChange={(e) => set("implementationTemplateId", e.target.value)}>
                 <option value="">Nenhum</option>
                 {templates.map((t) => (

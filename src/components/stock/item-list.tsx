@@ -1,11 +1,12 @@
 "use client";
 
 import * as React from "react";
+import Link from "next/link";
 import { ArrowDownToLine, ArrowUpFromLine, Package, Pencil, Plus, Scale, Trash2, Undo2 } from "lucide-react";
 import type { LinkableProduct, StockItemRow } from "@/server/stock/queries";
 import { saveStockItemAction } from "@/server/stock/actions";
 import { STOCK_ORIGIN_HINTS, STOCK_ORIGIN_LABELS, STOCK_ORIGINS, type StockOrigin } from "@/domain/stock";
-import { formatCurrency } from "@/lib/format";
+import { formatCurrency, formatNumber } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -19,14 +20,17 @@ import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
 import { useFinanceAction } from "@/components/finance/use-finance-action";
 import { MovementDialog, type MovementMode, type MovementTarget } from "./movement-dialog";
-import type { StockCan } from "./model";
+import { ITEM_SITUATION_LABELS, inItemSituation, type ItemSituation, type StockCan } from "./model";
 
-/** Itens de estoque: saldo (em mãos, reservado, disponível), mínimo, falta nas reservas e os botões de movimentação. */
-export function StockItemList({ rows, products, can, focusId }: { rows: StockItemRow[]; products: LinkableProduct[]; can: StockCan; focusId?: string }) {
+/**
+ * Itens de estoque: saldo (em mãos, reservado, disponível), mínimo, falta nas reservas e os botões de movimentação.
+ * `situacao` (vinda da URL, destino dos cartões do topo) mostra só os itens daquele recorte.
+ */
+export function StockItemList({ rows, products, can, focusId, situacao }: { rows: StockItemRow[]; products: LinkableProduct[]; can: StockCan; focusId?: string; situacao?: ItemSituation }) {
   const [editing, setEditing] = React.useState<StockItemRow | "new" | null>(null);
   const [moving, setMoving] = React.useState<MovementTarget | null>(null);
   const [showInactive, setShowInactive] = React.useState(false);
-  const shown = rows.filter((r) => showInactive || r.active || r.id === focusId);
+  const shown = rows.filter((r) => (situacao ? inItemSituation(r, situacao) : showInactive || r.active) || r.id === focusId);
   const inactive = rows.length - rows.filter((r) => r.active).length;
 
   const move = (mode: MovementMode, r: StockItemRow) =>
@@ -35,7 +39,14 @@ export function StockItemList({ rows, products, can, focusId }: { rows: StockIte
   return (
     <>
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-        {inactive > 0 ? (
+        {situacao ? (
+          <p role="status" className="text-sm text-muted">
+            Mostrando só os {ITEM_SITUATION_LABELS[situacao]} ({formatNumber(rows.filter((r) => inItemSituation(r, situacao)).length)}).{" "}
+            <Link href="/estoque?aba=itens" className="font-medium text-brand-fg hover:underline">
+              Ver todos
+            </Link>
+          </p>
+        ) : inactive > 0 ? (
           <Switch label={`Mostrar desativados (${inactive})`} checked={showInactive} onCheckedChange={setShowInactive} size="sm" />
         ) : (
           <span />
@@ -51,7 +62,7 @@ export function StockItemList({ rows, products, can, focusId }: { rows: StockIte
         <Card>
           <EmptyState
             icon={<Package />}
-            title="Nenhum item de estoque"
+            title={situacao === "abaixo-do-minimo" ? "Nenhum item abaixo do mínimo" : situacao === "em-estoque" ? "Nenhum item com unidades em estoque" : "Nenhum item de estoque"}
             description="Cadastre os equipamentos que a empresa vende ou entrega (fabricante, modelo, se exige número de série) e vincule aos produtos: a assinatura do contrato passa a reservar automaticamente."
           />
         </Card>

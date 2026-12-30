@@ -3,7 +3,19 @@
  * pedido), aprovação acima do valor, situação pelo recebido, total e vencimento do título.
  */
 import { describe, expect, it } from "vitest";
-import { needsApproval, normalizePurchaseSettings, orderTotal, payableDueDate, purchaseNeed, statusAfterReceipt } from "@/domain/purchases";
+import {
+  PURCHASE_STATUSES,
+  inOrderSituation,
+  isOrderSituation,
+  needsApproval,
+  normalizePurchaseSettings,
+  orderTotal,
+  payableDueDate,
+  purchaseEstimate,
+  purchaseNeed,
+  remainingValue,
+  statusAfterReceipt,
+} from "@/domain/purchases";
 
 const base = { itemId: "i", name: "Câmera", active: true, onHand: 0, reserved: 0, minQuantity: 0, missing: 0, ordered: 0 };
 
@@ -41,5 +53,38 @@ describe("pedido", () => {
     expect(statusAfterReceipt([{ quantity: 2, received: 2 }, { quantity: 1, received: 1 }])).toBe("recebido");
     expect(payableDueDate("2026-10-27", 30)).toBe("2026-11-26");
     expect(payableDueDate("2026-12-15", 0)).toBe("2026-12-15");
+  });
+});
+
+describe("cartões de /compras", () => {
+  it("a comprar agora: sugerido × custo médio só dos itens com sugestão; sem custo médio conta à parte", () => {
+    expect(
+      purchaseEstimate([
+        { suggested: 2, avgCost: 150.55 },
+        { suggested: 0, avgCost: 999 },
+        { suggested: 3, avgCost: 0 },
+      ]),
+    ).toEqual({ items: 2, value: 301.1, withoutCost: 1 });
+    expect(purchaseEstimate([])).toEqual({ items: 0, value: 0, withoutCost: 0 });
+  });
+
+  it("a chegar: valor só do que falta chegar (quantidade − recebido) × custo", () => {
+    expect(
+      remainingValue([
+        { quantity: 5, received: 2, unitCost: 10 },
+        { quantity: 1, received: 1, unitCost: 500 },
+        { quantity: 2, received: 3, unitCost: 7 },
+      ]),
+    ).toBe(30);
+  });
+
+  it("cada cartão abre só os pedidos do seu recorte (?situacao=)", () => {
+    const of = (situacao: "rascunho" | "aguardando_aprovacao" | "a_chegar") => PURCHASE_STATUSES.filter((s) => inOrderSituation(s, situacao));
+    expect(of("rascunho")).toEqual(["rascunho"]);
+    expect(of("aguardando_aprovacao")).toEqual(["aguardando_aprovacao"]);
+    expect(of("a_chegar")).toEqual(["aprovado", "parcial"]);
+    expect(isOrderSituation("a_chegar")).toBe(true);
+    expect(isOrderSituation("recebido")).toBe(false);
+    expect(isOrderSituation(undefined)).toBe(false);
   });
 });

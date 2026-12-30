@@ -51,6 +51,8 @@ export interface TaskListItem extends Task {
   dueLabel?: string;
   /** Cor semântica do prazo. Atrasada = dia do prazo já passou (granularidade de dia). */
   dueTone: DueTone;
+  /** AAAA-MM-DD da conclusão no fuso de São Paulo (filtro "concluídas nesta semana"). */
+  completedDayKey?: string;
   completedLabel?: string;
   updatedLabel: string;
   checklistDone: number;
@@ -143,6 +145,8 @@ export interface TaskSummary {
 
 export type StatusFilter = TaskStatus | "abertas" | "todas";
 export type DueFilter = "hoje" | "atrasadas" | "semana" | "sem";
+/** Data da conclusão: "semana" = concluídas desde a segunda-feira (o cartão "concluídas nesta semana"). */
+export type CompletedFilter = "semana";
 export type TaskSort = "prazo" | "prioridade" | "atualizacao";
 
 export interface TaskFilters {
@@ -154,6 +158,7 @@ export interface TaskFilters {
   clientId?: string;
   mine?: boolean;
   due?: DueFilter;
+  completed?: CompletedFilter;
   sort?: TaskSort;
 }
 
@@ -167,6 +172,7 @@ export const FILTER_PARAM = {
   clientId: "cliente",
   mine: "mine",
   due: "prazo",
+  completed: "concluida",
   sort: "ordem",
 } as const;
 
@@ -209,18 +215,26 @@ export function filtersFromParams(get: (key: string) => string | null): TaskFilt
     clientId: get(FILTER_PARAM.clientId) || undefined,
     mine: get(FILTER_PARAM.mine) === "1",
     due: oneOf(get(FILTER_PARAM.due), ["hoje", "atrasadas", "semana", "sem"] as const),
+    completed: oneOf(get(FILTER_PARAM.completed), ["semana"] as const),
     sort: oneOf(get(FILTER_PARAM.sort), ["prazo", "prioridade", "atualizacao"] as const),
   };
 }
 
 export function hasActiveFilters(filters: TaskFilters): boolean {
-  return Boolean(filters.q || filters.assigneeId || filters.departmentId || filters.priority || filters.status || filters.clientId || filters.mine || filters.due);
+  return Boolean(filters.q || filters.assigneeId || filters.departmentId || filters.priority || filters.status || filters.clientId || filters.mine || filters.due || filters.completed);
 }
 
 /** Soma dias a uma chave AAAA-MM-DD (aritmética em UTC, independente de fuso). */
 export function addDaysToKey(key: string, days: number): string {
   const [y, m, d] = key.split("-").map(Number);
   return new Date(Date.UTC(y, m - 1, d + days)).toISOString().slice(0, 10);
+}
+
+/** Segunda-feira da semana de `today` (AAAA-MM-DD): a semana começa na segunda (São Paulo). */
+export function weekStartKey(today: string): string {
+  const [y, m, d] = today.split("-").map(Number);
+  const dow = new Date(Date.UTC(y, m - 1, d)).getUTCDay(); // 0 = domingo
+  return addDaysToKey(today, -((dow + 6) % 7));
 }
 
 function normalize(text: string): string {
@@ -242,6 +256,7 @@ export function applyTaskFilters(items: TaskListItem[], filters: TaskFilters, ct
   const status = filters.status ?? ctx.defaultStatus ?? "abertas";
   const q = filters.q ? normalize(filters.q) : "";
   const weekEnd = addDaysToKey(ctx.todayKey, 7);
+  const weekStart = weekStartKey(ctx.todayKey);
 
   const out = items.filter((t) => {
     if (status === "abertas" && !isOpenStatus(t.status)) return false;
@@ -255,6 +270,7 @@ export function applyTaskFilters(items: TaskListItem[], filters: TaskFilters, ct
     if (filters.due === "atrasadas" && t.dueTone !== "overdue") return false;
     if (filters.due === "semana" && !(t.dueDayKey && t.dueDayKey >= ctx.todayKey && t.dueDayKey <= weekEnd)) return false;
     if (filters.due === "sem" && t.dueAt) return false;
+    if (filters.completed === "semana" && !(t.status === "concluida" && t.completedDayKey && t.completedDayKey >= weekStart)) return false;
     if (q) {
       const haystack = normalize(`${t.title} ${t.clientName ?? ""} ${t.tags.join(" ")} ${t.assigneeName ?? ""}`);
       if (!haystack.includes(q)) return false;

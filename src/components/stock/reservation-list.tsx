@@ -7,7 +7,7 @@ import { ArrowUpFromLine, ClipboardList, PackageCheck, PackagePlus, Undo2, XCirc
 import type { StockReservationRow } from "@/server/stock/queries";
 import { fillReservationAction, releaseReservationAction, reserveContractAction } from "@/server/stock/actions";
 import { RESERVATION_STATE_LABELS, STOCK_ORIGIN_LABELS, type ReservationState } from "@/domain/stock";
-import { formatDate } from "@/lib/format";
+import { formatDate, formatNumber } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { Badge, type BadgeProps } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -18,7 +18,7 @@ import { Switch } from "@/components/ui/switch";
 import { ReasonDialog } from "@/components/commissions/commission-ui";
 import { useFinanceAction } from "@/components/finance/use-finance-action";
 import { MovementDialog, type MovementTarget } from "./movement-dialog";
-import type { StockCan } from "./model";
+import { RESERVATION_SITUATION_LABELS, inReservationSituation, type ReservationSituation, type StockCan } from "./model";
 
 const STATE_VARIANT: Record<ReservationState, NonNullable<BadgeProps["variant"]>> = {
   devolucao_pendente: "danger",
@@ -35,13 +35,14 @@ const OPEN: ReservationState[] = ["devolucao_pendente", "aguardando", "parcial",
  * Reservas por contrato: o que cada contrato assinado pediu, o que já está separado, o que falta (comprar/repor), a
  * saída para a entrega e a devolução do que voltou (inclusive de contrato cancelado).
  */
-export function StockReservationList({ rows, can }: { rows: StockReservationRow[]; can: StockCan }) {
+export function StockReservationList({ rows, can, situacao }: { rows: StockReservationRow[]; can: StockCan; situacao?: ReservationSituation }) {
   const { pending, run } = useFinanceAction();
   const [showClosed, setShowClosed] = React.useState(false);
   const [contractNumber, setContractNumber] = React.useState("");
   const [releasing, setReleasing] = React.useState<StockReservationRow | null>(null);
   const [moving, setMoving] = React.useState<MovementTarget | null>(null);
-  const shown = rows.filter((r) => showClosed || OPEN.includes(r.state));
+  // Recorte aberto pelos cartões do topo (?situacao=): só as reservas que somam o número do cartão.
+  const shown = rows.filter((r) => (situacao ? inReservationSituation(r.state, situacao) : showClosed || OPEN.includes(r.state)));
   const closed = rows.length - rows.filter((r) => OPEN.includes(r.state)).length;
 
   const move = (mode: "saida" | "devolucao", r: StockReservationRow) =>
@@ -60,7 +61,18 @@ export function StockReservationList({ rows, can }: { rows: StockReservationRow[
   return (
     <>
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-        {closed > 0 ? <Switch label={`Mostrar entregues e canceladas (${closed})`} checked={showClosed} onCheckedChange={setShowClosed} size="sm" /> : <span />}
+        {situacao ? (
+          <p role="status" className="text-sm text-muted">
+            Mostrando só as {RESERVATION_SITUATION_LABELS[situacao]} ({formatNumber(shown.length)}).{" "}
+            <Link href="/estoque?aba=reservas" className="font-medium text-brand-fg hover:underline">
+              Ver todas em aberto
+            </Link>
+          </p>
+        ) : closed > 0 ? (
+          <Switch label={`Mostrar entregues e canceladas (${closed})`} checked={showClosed} onCheckedChange={setShowClosed} size="sm" />
+        ) : (
+          <span />
+        )}
         {can.reservations ? (
           <form
             className="flex flex-wrap items-center gap-2"
@@ -92,7 +104,7 @@ export function StockReservationList({ rows, can }: { rows: StockReservationRow[
         <Card>
           <EmptyState
             icon={<ClipboardList />}
-            title="Nenhuma reserva em aberto"
+            title={situacao === "faltando" ? "Nenhuma reserva aguardando estoque" : situacao === "devolucao" ? "Nenhuma devolução pendente" : "Nenhuma reserva em aberto"}
             description="Quando um contrato com equipamento é assinado, os itens vinculados aos produtos do contrato aparecem aqui: separados do estoque ou aguardando compra."
           />
         </Card>
