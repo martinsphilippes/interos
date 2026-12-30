@@ -196,6 +196,18 @@ describe("escritório", () => {
     await service.updatePartnerOffice(office.id, { ...base, xmlNotes: 100_000 }, ADMIN);
     expect(await stored()).toBeUndefined();
   });
+
+  it("ConnectInter: de 1 a 5 números de WhatsApp; 1 é o padrão e não fica gravado", async () => {
+    const office = await newOffice("Teta Limite Teste", 29);
+    const base = { name: office.name, document: office.document };
+    const stored = async () => (await getById<PartnerOffice>(COLLECTIONS.partnerOffices, office.id))?.chatNumbers;
+    for (const chatNumbers of [0, 1.5, 6]) await expect(service.updatePartnerOffice(office.id, { ...base, chatNumbers }, ADMIN)).rejects.toThrow("de 1 a 5");
+    await service.updatePartnerOffice(office.id, { ...base, chatNumbers: 3 }, ADMIN);
+    expect(await stored()).toBe(3);
+    expect((await eventsOf(office.id)).find((e) => e.type === "partner.office_updated")?.description).toContain("Números de WhatsApp no ConnectInter");
+    await service.updatePartnerOffice(office.id, { ...base, chatNumbers: 1 }, ADMIN);
+    expect(await stored()).toBeUndefined();
+  });
 });
 
 describe("convite, aceite e equipe", () => {

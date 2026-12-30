@@ -15,6 +15,8 @@ export class TransferError extends Error {
   constructor(
     message: string,
     readonly retryable = false,
+    /** Da resposta do servidor, quando houve uma. */
+    readonly status?: number,
   ) {
     super(message);
     this.name = "TransferError";
@@ -55,9 +57,9 @@ export async function failure(response: Response): Promise<TransferError> {
   } catch {
     message = undefined;
   }
-  if (response.status === 401) return new TransferError("Sua sessão expirou. Entre de novo.");
+  if (response.status === 401) return new TransferError("Sua sessão expirou. Entre de novo.", false, 401);
   const retryable = response.status >= 500 || response.status === 429 || response.status === 408;
-  return new TransferError(message ?? `Falha na comunicação com o servidor (${response.status}).`, retryable);
+  return new TransferError(message ?? `Falha na comunicação com o servidor (${response.status}).`, retryable, response.status);
 }
 
 /**
@@ -137,10 +139,19 @@ export function normalizePickedFile(file: File, mimeTypeOf: (name: string) => st
   return name === file.name ? file : new File([file], name, { type: file.type, lastModified: file.lastModified });
 }
 
+/** O conteúdo. Arquivo salvo de novo, movido ou apagado depois de escolhido não abre mais: o navegador só guarda onde ele estava. */
+async function bytesOf(blob: Blob): Promise<ArrayBuffer> {
+  try {
+    return await blob.arrayBuffer();
+  } catch {
+    throw new TransferError("O arquivo mudou ou não está mais no lugar. Escolha o arquivo de novo.");
+  }
+}
+
 /** SHA-256 do conteúdo no formato gravado ("sha256:<hex>"). */
 export async function sha256OfBlob(blob: Blob): Promise<string> {
   if (typeof crypto === "undefined" || !crypto.subtle) throw new TransferError("Este navegador não consegue conferir o arquivo nesta conexão. Use o endereço com https.");
-  const digest = await crypto.subtle.digest("SHA-256", await blob.arrayBuffer());
+  const digest = await crypto.subtle.digest("SHA-256", await bytesOf(blob));
   return sha256Tag(Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join(""));
 }
 
@@ -234,7 +245,15 @@ export interface UploadOptions {
  * cancelado é avisado ao servidor (DELETE `base/<id>`), que devolve o espaço na hora.
  */
 export async function uploadInParts<T>(base: string, file: Blob, start: Record<string, unknown>, options: UploadOptions & { complete?: Record<string, unknown>; release?: boolean } = {}): Promise<T> {
-  const { onProgress, signal, complete, release } = options;
+  const { complete, ...rest } = options;
+  const finish: RequestInit = complete ? { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(complete) } : { method: "POST" };
+  return sendParts(base, file, start, rest, (_id, target) => withRetry(() => request(target, finish, (r) => readJson<T>(r), options.signal), options.signal));
+}
+
+/** Só as partes: quem chama usa o arquivo depois, pelo id que volta. */
+export const uploadPartsOnly = (base: string, file: Blob, start: Record<string, unknown>, options: UploadOptions & { release?: boolean } = {}): Promise<string> => sendParts(base, file, start, options, async (id) => id);
+
+async function sendParts<T>(base: string, file: Blob, start: Record<string, unknown>, { onProgress, signal, release }: UploadOptions & { release?: boolean }, finish: (id: string, target: string) => Promise<T>): Promise<T> {
   const started = await withRetry(
     () => request(base, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(start) }, (r) => readJson<{ id: string; chunkSize: number; chunkCount: number }>(r), signal),
     signal,
@@ -244,12 +263,12 @@ export async function uploadInParts<T>(base: string, file: Blob, start: Record<s
   try {
     for (let index = 0; index < started.chunkCount; index++) {
       const end = Math.min(file.size, (index + 1) * started.chunkSize);
-      const part = file.slice(index * started.chunkSize, end);
+      // Lida antes do pedido: dentro dele, o arquivo que mudou pareceria queda da internet.
+      const part = await bytesOf(file.slice(index * started.chunkSize, end));
       await withRetry(() => request(`${target}?parte=${index}`, { method: "PUT", headers: { "content-type": "application/octet-stream" }, body: part }, (r) => readJson(r), signal), signal);
       onProgress?.({ done: end, total: file.size });
     }
-    const finish: RequestInit = complete ? { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(complete) } : { method: "POST" };
-    return await withRetry(() => request(target, finish, (r) => readJson<T>(r), signal), signal);
+    return await finish(started.id, target);
   } catch (error) {
     if (release) void fetch(target, { method: "DELETE", keepalive: true }).catch(() => undefined);
     throw error;

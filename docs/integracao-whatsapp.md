@@ -154,6 +154,13 @@ e recusou o envio com o erro 132001. Modelo só vale na conta em que foi aprovad
 aprovado de novo. O INTEROS agora compara as duas, recusa criar modelo na conta errada e, trocada a conta, deixa de contar
 os modelos da anterior.
 
+## Quanto custa
+
+Desde 01/10/2026 a Meta cobra também as respostas dentro das 24 horas, depois das 1.000 primeiras do mês de cada número
+([regra](https://developers.facebook.com/documentation/business-messaging/whatsapp/pricing/non-template-messages)). Sem
+impostos, são perto de R$ 0,035 por resposta, aviso ou cobrança e de R$ 0,32 por divulgação
+([valores, por terceiros](https://www.socialhub.pro/blog/preco-whatsapp-api-2026-brasil/), 29/12/2026).
+
 ## Enviar os boletos em lote
 
 Em **Cobranças › Enviar boletos**, com duas vias. As duas usam a mesma lista e nenhum cliente recebe duas vezes.
@@ -166,8 +173,9 @@ Em **Cobranças › Enviar boletos**, com duas vias. As duas usam a mesma lista 
 | Precisa de | Número ligado (acima) e mensagem aprovada pela Meta | WhatsApp aberto no aparelho |
 | Limite | Conta nova: 250 clientes por dia; depois da verificação da empresa, 2.000 | O bom senso: muita mensagem em pouco tempo pode bloquear o número |
 
-**São dois números diferentes.** O número ligado direto na API sai do aplicativo, então o que a pessoa usa no aparelho
-não pode ser o mesmo.
+**São dois números diferentes.** O número ligado direto na API, como o da Central, sai do aplicativo, então o que a pessoa usa
+no aparelho não pode ser o mesmo. Manter os dois juntos só é possível pelo Cadastro Incorporado, que é a via do
+[ConnectInter](integracao-connectinter.md), para os escritórios.
 
 1. Na tela, clique em **Criar a mensagem na Meta**. Vão duas versões para análise, com o mesmo texto: com os botões que
    copiam o código e o Pix e, de reserva, sem botões. Costuma levar de minutos a 24 horas, e a tela avisa sozinha: enquanto
@@ -175,6 +183,10 @@ não pode ser o mesmo.
 2. Aprovada, use **Fazer um teste** para receber no seu celular, com dados inventados.
 3. Envie para os 10 primeiros e confira em «Enviados». Depois mande o resto: o que passar do limite do dia sai nos dias
    seguintes, sozinho.
+
+**Ver o que o cliente recebe.** Em cada linha da lista, «Ver boleto» abre o PDF e «Ver portal» gera um link para a mesma
+página que vai na mensagem: abra para conferir ou copie para mandar à mão. Este é outro link e vale 30 dias; o que já foi
+aparece na conversa do cliente, na Central, para a gestão e o Financeiro.
 
 **Mudar o texto.** «Editar a mensagem» mostra ao lado como o cliente recebe e, ao salvar, manda o texto para a Meta. Se ela
 não aceitar na hora, nada muda. Até a aprovação, nada sai pela Meta e a fila espera: o que foi aprovado com outro texto não é

@@ -13,16 +13,19 @@ import "server-only";
 import { createHash } from "node:crypto";
 import { crc32 } from "node:zlib";
 import { COLLECTIONS } from "@/domain/types";
-import { SHA256_TAG, STORED_FILE_PENDING_TTL_MS, chunkBytesAt, chunkCountFor, safeFileName, sha256Tag } from "@/domain/stored-files";
+import { SHA256_TAG, STORED_FILE_PENDING_TTL_MS, chunkBytesAt, chunkCountFor, fileExtension, safeFileName, sha256Tag } from "@/domain/stored-files";
 import { addDays, monthOf } from "@/domain/partners/bank-calendar";
 import type { OfficeClient } from "@/domain/partners/office-clients";
 import type { OfficeTask } from "@/domain/partners/office-tasks";
+import { attachmentMimeType, attachmentProblem } from "@/domain/whatsapp-media";
 import {
   DRIVE_MAX_SELECTION,
   DRIVE_TRIAL_TOTAL_BYTES,
+  GENERAL_FOLDER,
   MAX_DRIVE_FOLDERS,
   changeFile,
   checkFolderName,
+  driveExtensionFor,
   driveFileProblem,
   driveMimeType,
   driveQuota,
@@ -186,6 +189,61 @@ async function assertTrialRoom(size: number) {
   if ((await sumField(COLLECTIONS.partnerDrives, "usedBytes")) + size > DRIVE_TRIAL_TOTAL_BYTES) throw new BusinessError("O espaço de teste do DriveInter acabou. Fale com a Intercert.");
 }
 
+/** Antes de abrir um envio: o escritório, o espaço de teste e a limpeza dos que ficaram pelo caminho. */
+async function beforeUpload(officeId: string, size: number, now: Date): Promise<PartnerOffice> {
+  const [office] = await Promise.all([getById<PartnerOffice>(COLLECTIONS.partnerOffices, officeId), driveStorage() === "banco" ? assertTrialRoom(size) : null]);
+  if (!office) throw new BusinessError("Escritório parceiro não encontrado.");
+  const abandoned = await findFiles(abandonedQuery([["officeId", "==", officeId]], now));
+  if (abandoned.length)
+    await discard(
+      officeId,
+      abandoned.map((f) => f.id),
+      "enviando",
+    );
+  return office;
+}
+
+async function assertFewUploads(tx: Transaction, actor: PartnerActor) {
+  const open = await txList<DriveFile>(tx, COLLECTIONS.partnerFiles, [["uploadedById", "==", actor.id], ["status", "==", "enviando"]]);
+  if (open.length >= MAX_OPEN_UPLOADS) throw new BusinessError(`Você já tem ${open.length} envios em andamento. Espere terminarem para mandar mais.`);
+}
+
+function assertRoom(drive: OfficeDrive, size: number, office: PartnerOffice) {
+  const full = quotaProblem(drive.usedBytes, size, driveQuota(driveStorage(), office.driveQuotaGb));
+  if (full) throw new BusinessError(full);
+}
+
+function assertHash(file: { size: number; sha256: string }) {
+  if (!Number.isInteger(file.size) || !SHA256_TAG.test(file.sha256)) throw new BusinessError("O navegador não conseguiu ler o arquivo. Tente de novo.");
+}
+
+/** Arquivo novo, com as partes por chegar. O lugar e o nome quem chama já conferiu. */
+function pendingFile(officeId: string, seed: DrivePlace & Pick<DriveFile, "name" | "mimeType" | "size" | "sha256"> & { id?: string }, actor: PartnerActor, now: Date): DriveFile {
+  const at = now.toISOString();
+  const storage = driveStorage();
+  const chunkSize = PART_BYTES[storage];
+  const chunkCount = chunkCountFor(seed.size, chunkSize);
+  return {
+    id: newId(COLLECTIONS.partnerFiles),
+    ...seed,
+    organizationId: ORG_ID,
+    officeId,
+    terms: searchTerms(seed.name, seed.competence),
+    storage,
+    chunkSize,
+    chunkCount,
+    parts: Array.from({ length: chunkCount }, () => ""),
+    status: "enviando",
+    uploadedById: actor.id,
+    uploadedByName: actor.name,
+    sentMonth: monthOf(dateKey(now)),
+    log: [],
+    createdAt: at,
+    updatedAt: at,
+    createdBy: actor.id,
+  };
+}
+
 /** Envio do cliente pelo app: nasce visível para ele, ligado ao pedido que responde. */
 export interface ClientUpload {
   askId?: string;
@@ -198,24 +256,11 @@ export async function startUpload(officeId: string, input: NewFileInput, actor: 
   const name = safeFileName(input.name, "");
   const problem = driveFileProblem({ name, size: input.size });
   if (problem) throw new BusinessError(problem);
-  if (!Number.isInteger(input.size) || !SHA256_TAG.test(input.sha256)) throw new BusinessError("O navegador não conseguiu ler o arquivo. Tente de novo.");
+  assertHash(input);
   if (input.competence !== null && !isDriveCompetence(input.competence)) throw new BusinessError("Mês inválido.");
-  const storage = driveStorage();
-  const [office, , task] = await Promise.all([
-    getById<PartnerOffice>(COLLECTIONS.partnerOffices, officeId),
-    input.clientId ? ownClient(officeId, input.clientId) : null,
-    input.taskId ? getById<OfficeTask>(COLLECTIONS.partnerTasks, input.taskId) : null,
-    storage === "banco" ? assertTrialRoom(input.size) : null,
-  ]);
-  if (!office) throw new BusinessError("Escritório parceiro não encontrado.");
+  const [, task] = await Promise.all([input.clientId ? ownClient(officeId, input.clientId) : null, input.taskId ? getById<OfficeTask>(COLLECTIONS.partnerTasks, input.taskId) : null]);
   if (input.taskId && task?.officeId !== officeId) throw new BusinessError("Tarefa não encontrada.");
-  const abandoned = await findFiles(abandonedQuery([["officeId", "==", officeId]], now));
-  if (abandoned.length)
-    await discard(
-      officeId,
-      abandoned.map((f) => f.id),
-      "enviando",
-    );
+  const office = await beforeUpload(officeId, input.size, now);
   const at = now.toISOString();
   return docdb.runTransaction(async (tx) => {
     const drive = await lockDrive(tx, officeId);
@@ -230,51 +275,23 @@ export async function startUpload(officeId: string, input: NewFileInput, actor: 
       if (input.taskId && !same.taskId) tx.update(fileRef(same.id), { taskId: input.taskId, updatedAt: at });
       return { id: same.id, chunkSize: same.chunkSize, chunkCount: 0 };
     }
-    const open = await txList<DriveFile>(tx, COLLECTIONS.partnerFiles, [["uploadedById", "==", actor.id], ["status", "==", "enviando"]]);
-    if (open.length >= MAX_OPEN_UPLOADS) throw new BusinessError(`Você já tem ${open.length} envios em andamento. Espere terminarem para mandar mais.`);
+    await assertFewUploads(tx, actor);
     if (fromClient) {
       const today = dateKey(now);
       const { docs } = await tx.getUnlocked(orgQuery(COLLECTIONS.partnerFiles, [["uploadedById", "==", actor.id], ["sentMonth", "==", monthOf(today)]]).select("createdAt"));
       const sent = docs.filter((d) => dateKey(new Date(String(d.get("createdAt")))) === today).length;
       if (sent >= fromClient.perDay) throw new BusinessError(`Você já mandou ${sent} arquivos hoje. Continue amanhã ou fale com o escritório.`);
     }
-    const full = quotaProblem(drive.usedBytes, input.size, driveQuota(storage, office.driveQuotaGb));
-    if (full) throw new BusinessError(full);
-    const chunkSize = PART_BYTES[storage];
-    const chunkCount = chunkCountFor(input.size, chunkSize);
-    const [file] = withFreeNames(
-      [
-        {
-          ...place,
-          id: newId(COLLECTIONS.partnerFiles),
-          organizationId: ORG_ID,
-          officeId,
-          name,
-          terms: searchTerms(name, place.competence),
-          mimeType: driveMimeType(name)!,
-          size: input.size,
-          sha256: input.sha256,
-          storage,
-          chunkSize,
-          chunkCount,
-          parts: Array.from({ length: chunkCount }, () => ""),
-          status: "enviando",
-          taskId: input.taskId,
-          ...(fromClient ? { fromClient: true, inApp: true, app: { at, byName: actor.name }, askId: fromClient.askId } : {}),
-          uploadedById: actor.id,
-          uploadedByName: actor.name,
-          sentMonth: monthOf(dateKey(now)),
-          log: [],
-          createdAt: at,
-          updatedAt: at,
-          createdBy: actor.id,
-        },
-      ],
-      await namesAround(tx, officeId, [place], Boolean(fromClient)),
-    );
+    assertRoom(drive, input.size, office);
+    const draft: DriveFile = {
+      ...pendingFile(officeId, { ...place, name, mimeType: driveMimeType(name)!, size: input.size, sha256: input.sha256 }, actor, now),
+      taskId: input.taskId,
+      ...(fromClient ? { fromClient: true, inApp: true, app: { at, byName: actor.name }, askId: fromClient.askId } : {}),
+    };
+    const [file] = withFreeNames([draft], await namesAround(tx, officeId, [place], Boolean(fromClient)));
     writeFile(tx, file, at);
     writeDrive(tx, drive, { bytes: file.size, files: 1 }, at);
-    return { id: file.id, chunkSize, chunkCount };
+    return { id: file.id, chunkSize: file.chunkSize, chunkCount: file.chunkCount };
   });
 }
 
@@ -317,14 +334,8 @@ export interface FinishedUpload {
   inApp?: boolean;
 }
 
-/** Conclui o envio: lê de volta o que foi guardado e só publica se for exatamente o arquivo de quem enviou. */
-export async function completeUpload(officeId: string, id: string, actor: PartnerActor, access: DriveAccess, now: Date = new Date()): Promise<FinishedUpload> {
-  const found = await getById<DriveFile>(COLLECTIONS.partnerFiles, id);
-  if (found?.officeId === officeId && found.status === "ativo") {
-    const drive = await getById<OfficeDrive>(COLLECTIONS.partnerDrives, officeId);
-    if (!hiddenFolders(drive?.folders ?? [], access.restricted).includes(found.folder)) return { id, name: found.name, repeated: true, inApp: found.inApp };
-  }
-  const file = await openUpload(officeId, id, actor);
+/** Lê de volta o que foi guardado e só aceita se for exatamente o arquivo de quem enviou. Devolve o CRC-32. */
+async function checkContent(file: DriveFile, keep?: Uint8Array[]): Promise<number> {
   if (file.status !== "enviando") throw new BusinessError(UPLOAD_CLOSED);
   const missing = file.parts.findIndex((p) => !p);
   if (missing >= 0) throw new BusinessError(`Falta a parte ${missing + 1} de ${file.chunkCount} do arquivo. Envie de novo.`);
@@ -334,16 +345,34 @@ export async function completeUpload(officeId: string, id: string, actor: Partne
     const part = await readPart(file, index);
     hash.update(part);
     crc = crc32(part, crc);
+    keep?.push(part);
   }
-  if (sha256Tag(hash.digest("hex")) !== file.sha256) {
-    await discard(officeId, [id], "enviando");
-    throw new BusinessError("O arquivo chegou diferente do original. Envie de novo.");
+  if (sha256Tag(hash.digest("hex")) === file.sha256) return crc;
+  await discard(file.officeId, [file.id], "enviando");
+  throw new BusinessError("O arquivo chegou diferente do original. Envie de novo.");
+}
+
+/** O envio travado, se ninguém mexeu nele desde a leitura. */
+async function lockUpload(tx: Transaction, file: DriveFile): Promise<DriveFile> {
+  const current = await lockFile(tx, file.officeId, file.id);
+  if (current?.status !== "enviando" || current.parts.join() !== file.parts.join()) throw new BusinessError(UPLOAD_CLOSED);
+  return current;
+}
+
+/** Conclui o envio e publica o arquivo. */
+export async function completeUpload(officeId: string, id: string, actor: PartnerActor, access: DriveAccess, now: Date = new Date()): Promise<FinishedUpload> {
+  const found = await getById<DriveFile>(COLLECTIONS.partnerFiles, id);
+  if (found?.officeId === officeId && found.status === "ativo") {
+    const drive = await getById<OfficeDrive>(COLLECTIONS.partnerDrives, officeId);
+    if (!hiddenFolders(drive?.folders ?? [], access.restricted).includes(found.folder)) return { id, name: found.name, repeated: true, inApp: found.inApp };
   }
+  const file = await openUpload(officeId, id, actor);
+  const crc = await checkContent(file);
   const at = now.toISOString();
   return docdb.runTransaction(async (tx) => {
-    const current = await lockFile(tx, officeId, id);
-    if (current?.status === "ativo") return { id, name: current.name, repeated: false };
-    if (current?.status !== "enviando" || current.parts.join() !== file.parts.join()) throw new BusinessError(UPLOAD_CLOSED);
+    const published = await lockFile(tx, officeId, id);
+    if (published?.status === "ativo") return { id, name: published.name, repeated: false };
+    const current = await lockUpload(tx, file);
     writeFile(tx, { ...current, status: "ativo", completedAt: at, crc32: crc, log: withLog(current.log, { at, byName: actor.name, text: "Enviou o arquivo" }) }, at);
     return { id, name: current.name, repeated: false };
   });
@@ -356,6 +385,126 @@ export async function cancelUpload(officeId: string, id: string, actor: PartnerA
 }
 
 // ---------------------------------------------------------------------------
+// Arquivos das conversas (ConnectInter, seção 8.9)
+// ---------------------------------------------------------------------------
+
+/** Não é de nenhum cliente nem de pasta até alguém guardá-lo aqui: só aparece na conversa. */
+const IN_CHAT: DrivePlace = { clientId: null, folder: GENERAL_FOLDER, competence: null };
+
+/** Anexo para mandar pelo WhatsApp: fica "enviando" até a mensagem sair (`lockChatUpload`); largado, a limpeza leva. */
+export async function startChatUpload(officeId: string, input: Pick<NewFileInput, "name" | "size" | "sha256">, actor: PartnerActor, now: Date = new Date()): Promise<StartedUpload> {
+  const name = safeFileName(input.name, "");
+  const problem = attachmentProblem({ name, size: input.size });
+  if (problem) throw new BusinessError(problem);
+  assertHash(input);
+  const office = await beforeUpload(officeId, input.size, now);
+  const file = pendingFile(officeId, { ...IN_CHAT, name, mimeType: attachmentMimeType(name)!, size: input.size, sha256: input.sha256 }, actor, now);
+  await docdb.runTransaction(async (tx) => {
+    const drive = await lockDrive(tx, officeId);
+    await assertFewUploads(tx, actor);
+    assertRoom(drive, file.size, office);
+    writeFile(tx, file, file.createdAt);
+    writeDrive(tx, drive, { bytes: file.size, files: 1 }, file.createdAt);
+  });
+  return { id: file.id, chunkSize: file.chunkSize, chunkCount: file.chunkCount };
+}
+
+/** O anexo que esta pessoa acabou de enviar, conferido, e o conteúdo dele. */
+export async function readChatUpload(officeId: string, id: string, actor: PartnerActor): Promise<{ file: DriveFile; bytes: Uint8Array<ArrayBuffer> }> {
+  const file = await openUpload(officeId, id, actor);
+  const parts: Uint8Array[] = [];
+  const crc = await checkContent(file, parts);
+  return { file: { ...file, crc32: crc }, bytes: Buffer.concat(parts) };
+}
+
+/** O anexo como fica ao entrar na conversa: quem chama grava (`writeFile`) na transação da mensagem. */
+export const lockChatUpload = async (tx: Transaction, file: DriveFile, at: string): Promise<DriveFile> => ({ ...(await lockUpload(tx, file)), status: "conversa", crc32: file.crc32, completedAt: at });
+
+/** O arquivo que está para vir do WhatsApp cabe? `id`: o espaço que uma tentativa interrompida dele reservou não conta outra vez. */
+export async function assertChatRoom(officeId: string, id: string, size: number, now: Date = new Date()): Promise<void> {
+  const [office, drive, before] = await Promise.all([beforeUpload(officeId, size, now), getById<OfficeDrive>(COLLECTIONS.partnerDrives, officeId), getById<DriveFile>(COLLECTIONS.partnerFiles, id)]);
+  assertRoom(drive ?? emptyDrive(officeId), size - (before?.size ?? 0), office);
+}
+
+/** Guarda o que chegou pelo WhatsApp. O id é de quem chama: repetir depois de uma interrupção não guarda dois. */
+export async function storeChatFile(officeId: string, input: { id: string; name: string; mimeType: string; bytes: Uint8Array }, from: PartnerActor, now: Date = new Date()): Promise<DriveFile> {
+  const { id, name, mimeType, bytes } = input;
+  const sha = (part: Uint8Array) => createHash("sha256").update(part).digest("hex");
+  const office = await beforeUpload(officeId, bytes.byteLength, now);
+  const draft = pendingFile(officeId, { ...IN_CHAT, id, name: safeFileName(name), mimeType, size: bytes.byteLength, sha256: sha256Tag(sha(bytes)) }, from, now);
+  const parts = Array.from({ length: draft.chunkCount }, (_, i) => bytes.subarray(i * draft.chunkSize, (i + 1) * draft.chunkSize));
+  const file: DriveFile = { ...draft, parts: parts.map(sha), crc32: crc32(bytes) };
+  const opened = await docdb.runTransaction(async (tx) => {
+    const drive = await lockDrive(tx, officeId);
+    const before = await lockFile(tx, officeId, id);
+    if (before?.status === "apagando") throw new BusinessError(UPLOAD_CLOSED);
+    if (before && before.status !== "enviando") return before;
+    // O espaço que uma tentativa interrompida reservou é aproveitado.
+    const more = file.size - (before?.size ?? 0);
+    assertRoom(drive, more, office);
+    writeFile(tx, file, file.createdAt);
+    writeDrive(tx, drive, { bytes: more, files: before ? 0 : 1 }, file.createdAt);
+    return file;
+  });
+  if (opened.status !== "enviando") return opened;
+  for (const [index, part] of parts.entries()) {
+    if (file.storage === "objetos") await putObjectPart(file, index, file.parts[index], part);
+    else await partRef(id, index).set(partDoc(id, part));
+  }
+  return docdb.runTransaction(async (tx) => {
+    const done: DriveFile = { ...(await lockUpload(tx, file)), status: "conversa", completedAt: file.createdAt };
+    writeFile(tx, done, file.createdAt);
+    return done;
+  });
+}
+
+/** Põe no DriveInter um arquivo da conversa. Ele continua abrindo por ela. `fromClient`: foi o cliente que mandou. */
+export async function keepChatFile(officeId: string, id: string, input: DrivePlace & { name: string; fromClient: boolean }, actor: PartnerActor, access: DriveAccess, now: Date = new Date()): Promise<DriveFile> {
+  if (input.clientId) await ownClient(officeId, input.clientId);
+  if (input.competence !== null && !isDriveCompetence(input.competence)) throw new BusinessError("Mês inválido.");
+  const at = now.toISOString();
+  return docdb.runTransaction(async (tx) => {
+    const drive = await lockDrive(tx, officeId);
+    assertFolder(drive, input.folder, access);
+    const file = await lockFile(tx, officeId, id);
+    if (file?.status === "ativo") throw new BusinessError("Este arquivo já está no DriveInter.");
+    if (file?.status !== "conversa") throw new BusinessError(NOT_FOUND);
+    const known = fileExtension(file.name) ? file.name : `${file.name}.${driveExtensionFor(file.mimeType) ?? ""}`;
+    const name = safeFileName(renamed(known, input.name.trim() || known), "");
+    const mimeType = driveMimeType(name);
+    if (!mimeType) throw new BusinessError("O DriveInter não guarda este tipo de arquivo: ele fica só na conversa.");
+    const place: DrivePlace = { clientId: input.clientId, folder: input.folder, competence: input.competence };
+    const kept: DriveFile = {
+      ...file,
+      ...place,
+      name,
+      mimeType,
+      terms: searchTerms(name, place.competence),
+      status: "ativo",
+      ...(input.fromClient ? { fromClient: true } : {}),
+      completedAt: at,
+      sentMonth: monthOf(dateKey(now)),
+      log: withLog(file.log, { at, byName: actor.name, text: "Guardou da conversa do WhatsApp" }),
+    };
+    const [free] = withFreeNames([kept], await namesAround(tx, officeId, [place]));
+    writeFile(tx, free, at);
+    return free;
+  });
+}
+
+/** O arquivo não é mais de nenhuma conversa: sai, a não ser que alguém o tenha guardado no DriveInter. */
+export const discardChatFiles = async (officeId: string, ids: readonly string[]): Promise<void> => {
+  for (let i = 0; i < ids.length; i += CLEANUP_BATCH) await discard(officeId, ids.slice(i, i + CLEANUP_BATCH), "conversa");
+};
+
+/**
+ * Os arquivos de uma conversa que está sendo apagada, na mesma transação e depois de todas as leituras dela: ninguém os
+ * abre mais, mesmo que o conteúdo ainda demore a sair (`wipeChatFiles`, e a limpeza diária termina).
+ */
+export const doomChatFiles = (tx: Transaction, officeId: string, ids: readonly string[]): Promise<DriveFile[]> => (ids.length ? doom(tx, officeId, ids, "conversa") : Promise.resolve([]));
+export const wipeChatFiles = async (files: readonly DriveFile[], deadline: number): Promise<void> => void (await wipe(files, deadline));
+
+// ---------------------------------------------------------------------------
 // Apagar de vez
 // ---------------------------------------------------------------------------
 
@@ -364,16 +513,19 @@ export async function cancelUpload(officeId: string, id: string, actor: PartnerA
  * "apagando", fora das telas, e a limpeza diária termina. `status` é o que eles ainda precisam ter: o envio pode ter
  * terminado, e o arquivo, saído da lixeira.
  */
-async function discard(officeId: string, ids: readonly string[], status: "enviando" | "lixeira"): Promise<{ count: number; failed: number }> {
-  const doomed = await docdb.runTransaction(async (tx) => {
-    const drive = await lockDrive(tx, officeId);
-    const own = (await lockFiles(tx, drive, ids, { restricted: true })).filter((f): f is DriveFile => f?.status === status);
-    const at = new Date().toISOString();
-    for (const f of own) tx.update(fileRef(f.id), { status: "apagando", updatedAt: at });
-    if (own.length) writeDrive(tx, drive, { bytes: -own.reduce((sum, f) => sum + f.size, 0), files: -own.length }, at);
-    return own;
-  });
+async function discard(officeId: string, ids: readonly string[], status: Disposable): Promise<{ count: number; failed: number }> {
+  const doomed = await docdb.runTransaction((tx) => doom(tx, officeId, ids, status));
   return { count: doomed.length, failed: await wipe(doomed) };
+}
+
+type Disposable = "enviando" | "lixeira" | "conversa";
+async function doom(tx: Transaction, officeId: string, ids: readonly string[], status: Disposable): Promise<DriveFile[]> {
+  const drive = await lockDrive(tx, officeId);
+  const own = (await lockFiles(tx, drive, ids, { restricted: true })).filter((f): f is DriveFile => f?.status === status);
+  const at = new Date().toISOString();
+  for (const f of own) tx.update(fileRef(f.id), { status: "apagando", updatedAt: at });
+  if (own.length) writeDrive(tx, drive, { bytes: -own.reduce((sum, f) => sum + f.size, 0), files: -own.length }, at);
+  return own;
 }
 
 /** Conteúdos apagados ao mesmo tempo. */

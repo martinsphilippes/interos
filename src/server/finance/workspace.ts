@@ -13,7 +13,8 @@ import { communicationStatusLabel } from "@/server/integrations/communications";
 import { getIntegrationFlags } from "@/server/integrations/status";
 import type { IntegrationFlags } from "@/server/integrations/types";
 import { telHref, whatsappHref } from "@/components/clients/contact-links";
-import { allSigned, isContractExpired, listBillingsSwept, todayKey } from "./billing";
+import { addDaysKey } from "@/domain/readjustment";
+import { allSigned, isContractExpired, listBillingsSwept, RECEIVABLE_SOON_DAYS, splitReceivable, todayKey } from "./billing";
 import { filterBillingsByContracts, filterContractsByScope, isCompanyScope, ownersPredicate } from "./access";
 import { listContracts, type ContractFilters, type FinanceReadOptions } from "./queries";
 import { maskMoneyText } from "./redact";
@@ -62,7 +63,10 @@ export interface KpiValue {
 
 export interface WorkspaceKpis {
   mrr: KpiValue;
-  receivable: KpiValue;
+  /** A receber em até 30 dias, com as vencidas (`until`: o último dia, AAAA-MM-DD). */
+  receivableSoon: KpiValue & { until: string };
+  /** A receber depois de 30 dias: mensalidades já geradas para os próximos meses. */
+  receivableLater: KpiValue;
   overdue: KpiValue & { count: number };
   activeContracts: KpiValue;
   awaitingSignature: KpiValue;
@@ -299,7 +303,13 @@ export async function getContractsWorkspace(filters: ContractFilters, selectedId
 
 /** KPIs sem valores (A13): quantias e variações zeradas; contagens ficam. */
 function redactKpis(k: WorkspaceKpis): WorkspaceKpis {
-  return { ...k, mrr: { value: 0, previous: null }, receivable: { value: 0, previous: null }, overdue: { value: 0, previous: null, count: k.overdue.count } };
+  return {
+    ...k,
+    mrr: { value: 0, previous: null },
+    receivableSoon: { value: 0, previous: null, until: k.receivableSoon.until },
+    receivableLater: { value: 0, previous: null },
+    overdue: { value: 0, previous: null, count: k.overdue.count },
+  };
 }
 
 /** Painel conforme as seções e os valores permitidos (o que não pode ser visto não sai do servidor). */
@@ -354,11 +364,16 @@ function computeKpis(contracts: Contract[], billings: Billing[], sentEvents: Dom
   });
 
   const sum = (items: Billing[]) => items.reduce((s, b) => s + b.amount, 0);
+  // "A receber" separado pelo prazo (as faixas da Contas a Receber): hoje e, para a variação, no fim do mês anterior.
+  const today = todayKey();
+  const receivableNowSplit = splitReceivable(receivableNow, today);
+  const receivablePrevSplit = splitReceivable(receivablePrev, prevDay);
   const hasHistory = contracts.some((c) => c.createdAt <= prevEnd) || billings.some((b) => b.createdAt <= prevEnd);
   const prev = (v: number) => (hasHistory ? v : null);
   return {
     mrr: { value: released.reduce((s, c) => s + c.monthlyTotal, 0), previous: prev(activePrev.reduce((s, c) => s + c.monthlyTotal, 0)) },
-    receivable: { value: sum(receivableNow), previous: prev(sum(receivablePrev)) },
+    receivableSoon: { value: receivableNowSplit.soon, previous: prev(receivablePrevSplit.soon), until: addDaysKey(today, RECEIVABLE_SOON_DAYS) },
+    receivableLater: { value: receivableNowSplit.later, previous: prev(receivablePrevSplit.later) },
     overdue: { value: sum(overdueNow), previous: prev(sum(overduePrev)), count: overdueNow.length },
     activeContracts: { value: released.length, previous: prev(activePrev.length) },
     awaitingSignature: { value: awaitingNow.length, previous: prev(awaitingPrev.length) },

@@ -21,11 +21,17 @@ export function useReturnFocus(onCloseAutoFocus?: FocusHandler): { openerRef: Re
   return { openerRef, returnFocus };
 }
 
+/** Aberta por um item de menu, quem fica para receber o foco é o botão do menu: o item some junto com ele. */
+function openerOf(focused: Element | null): Element | null {
+  const button = document.getElementById(focused?.closest("[role=menu]")?.getAttribute("aria-labelledby") ?? "");
+  return button ? openerOf(button) : focused;
+}
+
 /** Vai dentro da janela e nasce com ela: anota quem tinha o foco. */
 export function KeepOpener({ openerRef }: { openerRef: React.RefObject<Element | null> }) {
   // Antes dos outros efeitos: um campo com `autoFocus` toma o foco junto com eles, e aí o Radix nem avisa que abriu.
   React.useInsertionEffect(() => {
-    openerRef.current = document.activeElement;
+    openerRef.current = openerOf(document.activeElement);
   }, [openerRef]);
   return null;
 }

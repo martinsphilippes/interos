@@ -31,6 +31,7 @@ import {
   LogOut,
   MailCheck,
   Menu,
+  MessagesSquare,
   ReceiptText,
   ShoppingCart,
   Smartphone,
@@ -50,6 +51,7 @@ import { toast } from "@/components/ui/toast";
 import type { PortalNavSection } from "@/domain/partners/navigation";
 import type { OfficeOption } from "@/server/accountant-portal/offices";
 import type { PortalNoticeView } from "@/server/accountant-portal/notices";
+import { leaveWriting } from "./chat-keep";
 import { NoticeBell, type MarkNoticesRead } from "./notices";
 import { ShellSlot } from "./shell-slot";
 
@@ -76,6 +78,7 @@ const ICONS: Record<string, LucideIcon> = {
   MailCheck,
   FolderOpen,
   Smartphone,
+  MessagesSquare,
   ReceiptText,
 };
 
@@ -256,6 +259,7 @@ function UserMenu({ userName, userEmail, roleLabel }: Pick<PortalShellProps, "us
     .join("");
   const leave = async () => {
     setLeaving(true);
+    leaveWriting();
     await performLogout();
     router.replace("/login");
     router.refresh();

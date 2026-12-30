@@ -160,7 +160,7 @@ export async function noticeClientFiles(officeId: string, clientId: string, fold
   const found = await officeAndClient(officeId, clientId);
   if (!found) return;
   const today = dateKey(now);
-  const { docs } = await orgQuery(COLLECTIONS.partnerFiles, [["officeId", "==", officeId], ["clientId", "==", clientId], ["fromClient", "==", true], ["status", "==", "ativo"], ["folder", "==", folder], ["sentMonth", "==", monthOf(today)]]).select("completedAt", "ticketIds", "name").get();
+  const { docs } = await orgQuery(COLLECTIONS.partnerFiles, [["officeId", "==", officeId], ["clientId", "==", clientId], ["fromClient", "==", true], ["inApp", "==", true], ["status", "==", "ativo"], ["folder", "==", folder], ["sentMonth", "==", monthOf(today)]]).select("completedAt", "ticketIds", "name").get();
   // O anexo de uma solicitação já avisa pela conversa.
   const sent = docs.filter((d) => !d.get("ticketIds") && d.get("completedAt") && dateKey(new Date(String(d.get("completedAt")))) === today);
   if (!sent.length) return;

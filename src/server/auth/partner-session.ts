@@ -24,6 +24,7 @@ import { membershipId, type PartnerMembership, type PartnerOffice, type PartnerR
 import type { DocumentSnapshot } from "../docdb";
 import { docdb } from "../docdb";
 import { col, ORG_ID } from "../db";
+import { chatOn } from "../integrations/chat-app";
 import { ACCESS_DENIED_MESSAGE, BusinessError, PermissionError } from "./errors";
 import { canPortal, resolvePartnerPermissions } from "./permissions";
 import { SESSION_COOKIE } from "./session";
@@ -109,7 +110,9 @@ export const getCurrentPartner = cache(async (): Promise<PartnerContext | null> 
   if (user.sessionsRevokedAt && session.iatMs < Date.parse(user.sessionsRevokedAt)) return null;
   if (!membership || membership.status !== "ativo" || membership.officeId !== session.oid || membership.partnerUserId !== session.uid) return null;
   if (!office || office.status !== "ativo") return null;
-  const submodules = effectiveSubmodules(office.submodules);
+  const submodules = new Set(effectiveSubmodules(office.submodules));
+  // Sem o aplicativo da Meta configurado, o ConnectInter não aparece nem com o submódulo ligado: não haveria o que fazer nele.
+  if (!chatOn()) submodules.delete("conversas");
   const permissions = resolvePartnerPermissions({ id: user.id, role: membership.role, extras: membership.extras, submodules });
   return { user, office, membership, role: membership.role, submodules, permissions, via: session.via, issuedAtMs: session.iatMs, remember: session.rem !== false };
 });

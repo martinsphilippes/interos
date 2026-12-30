@@ -772,6 +772,9 @@ export interface AgingBucketView {
 export interface ReceivableClient {
   clientId: string;
   clientName: string;
+  /** Razão social e CPF/CNPJ do cadastro: só para a busca da lista «Por cliente» (não aparecem na linha). */
+  legalName?: string;
+  document?: string;
   open: number;
   overdue: number;
   overdueCount: number;
@@ -811,7 +814,7 @@ export async function getReceivablesAging(options: FinanceReadOptions = {}): Pro
   const billings = options.scope ? filterBillingsByContracts(swept, await visibleContractIds(options.scope)) : swept;
   const today = todayKey();
   const receivable = billings.filter((b) => b.status === "aberta" || b.status === "vencida");
-  const names = await clientNames(receivable.map((b) => b.clientId));
+  const registry = await getManyByIds<Client>(COLLECTIONS.clients, receivable.map((b) => b.clientId));
 
   const buckets: AgingBucketView[] = AGING_BUCKETS.map((b) => ({ key: b.key, label: b.label, overdue: b.overdue, amount: 0, count: 0 }));
   const byClient = new Map<string, ReceivableClient>();
@@ -820,7 +823,21 @@ export async function getReceivablesAging(options: FinanceReadOptions = {}): Pro
     const bucket = buckets.find((x) => x.key === key)!;
     bucket.amount += b.amount;
     bucket.count += 1;
-    const row = byClient.get(b.clientId) ?? { clientId: b.clientId, clientName: names.get(b.clientId) ?? b.clientId, open: 0, overdue: 0, overdueCount: 0, openCount: 0, oldestOverdueDays: 0, buckets: {}, boletoIssued: 0, boletoMissing: 0 };
+    const client = registry.get(b.clientId);
+    const row = byClient.get(b.clientId) ?? {
+      clientId: b.clientId,
+      clientName: client?.tradeName ?? b.clientId,
+      legalName: client?.legalName,
+      document: client?.document,
+      open: 0,
+      overdue: 0,
+      overdueCount: 0,
+      openCount: 0,
+      oldestOverdueDays: 0,
+      buckets: {},
+      boletoIssued: 0,
+      boletoMissing: 0,
+    };
     row.buckets[key] = (row.buckets[key] ?? 0) + b.amount;
     if (boletoState(b) === "sem_boleto") row.boletoMissing += 1;
     else row.boletoIssued += 1;

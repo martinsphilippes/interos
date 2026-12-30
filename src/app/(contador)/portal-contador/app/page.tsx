@@ -86,6 +86,7 @@ export default async function PortalContadorApp({ searchParams }: { searchParams
                 preset={{ client: clientId }}
                 share={canPortal(ctx, "contador.documentos.compartilhar") ? createShareAction : undefined}
                 app={{ publish: publishFilesAction, unpublish: unpublishFilesAction, on: true }}
+                whatsapp={canPortal(ctx, "contador.conversas.enviar-lote") ? "oferecer" : undefined}
               />
             ) : null}
           </>

@@ -257,7 +257,7 @@ describe("pela Meta", () => {
     expect((await queueBoletoSends(ANA, [changed.id, otherAccount.id])).refused.map((r) => r.text)).toEqual(texts);
     expect((await stepDeviceSends(ANA, { prepare: [changed.id, otherAccount.id] })).refused.map((r) => r.text)).toEqual(texts);
     const rows = new Map((await listBoletoSends(ANA)).map((r) => [r.id, r]));
-    expect(ids([changed, otherAccount]).map((id) => [rows.get(id)?.group, rows.get(id)?.note])).toEqual(texts.map((t) => ["impedido", t]));
+    expect(ids([changed, otherAccount]).map((id) => [rows.get(id)?.group, rows.get(id)?.note, rows.get(id)?.noPdf])).toEqual(texts.map((t) => ["impedido", t, true]));
   });
 
   it("duas rodadas ao mesmo tempo: uma envia, a outra espera, e ninguém recebe duas vezes", async () => {
@@ -842,7 +842,10 @@ describe("fora do lote, modelos e tela", () => {
     await stepDeviceSends(ANA, { opened: [open.id] });
     const rows = new Map((await listBoletoSends(ANA)).map((r) => [r.id, r]));
     expect(ids([toSend, sent, queued, open, blocked]).map((id) => rows.get(id)?.group)).toEqual(["enviar", "enviado", "fila", "confirmar", "impedido"]);
-    expect(rows.get(toSend.id)).toMatchObject({ contact: expect.stringMatching(/^Dono/), label: "Mensalidade 1", status: undefined });
+    expect(rows.get(toSend.id)).toMatchObject({ contact: expect.stringMatching(/^Dono/), label: "Mensalidade 1", status: undefined, noPdf: undefined });
+    // «Ver portal» gera o link com estes dois: têm de ser os da cobrança.
+    const { clientId, contractId } = await load(toSend.id);
+    expect(rows.get(toSend.id)).toMatchObject({ clientId, contractId });
     expect(rows.get(sent.id)).toMatchObject({ via: "meta", status: "enviada", byName: "Ana Teste" });
     expect(rows.get(blocked.id)).toMatchObject({ note: "Sem celular do cliente no cadastro" });
 

@@ -6,7 +6,7 @@
 import type { PartnerNoticeKind } from "./types";
 
 /** Chave de tela exigida para receber o aviso: a pessoa só é avisada do que pode ver. */
-export const NOTICE_REQUIRED_KEY: Record<PartnerNoticeKind, "contador.licencas.ver" | "contador.clientes.ver" | "contador.comissoes.ver" | "contador.certificados.ver" | "contador.tarefas.ver" | "contador.app.ver" | "contador.financeiro.ver" | "contador.financeiro.pix" | "contador.assistente.uso.ver"> = {
+export const NOTICE_REQUIRED_KEY: Record<PartnerNoticeKind, "contador.licencas.ver" | "contador.clientes.ver" | "contador.comissoes.ver" | "contador.certificados.ver" | "contador.tarefas.ver" | "contador.app.ver" | "contador.financeiro.ver" | "contador.financeiro.pix" | "contador.assistente.uso.ver" | "contador.conversas.atender" | "contador.conversas.ajustes.ver"> = {
   licenca_a_vencer: "contador.licencas.ver",
   pedido_aprovado: "contador.clientes.ver",
   pedido_recusado: "contador.clientes.ver",
@@ -22,6 +22,9 @@ export const NOTICE_REQUIRED_KEY: Record<PartnerNoticeKind, "contador.licencas.v
   financeiro_do_dia: "contador.financeiro.ver",
   pix_alterado: "contador.financeiro.pix",
   assistente_limite: "contador.assistente.uso.ver",
+  conversa_esperando: "contador.conversas.atender",
+  envio_parado: "contador.conversas.atender",
+  whatsapp_caiu: "contador.conversas.ajustes.ver",
 };
 
 export const PARTNER_NOTICE_KIND_LABELS: Record<PartnerNoticeKind, string> = {
@@ -40,6 +43,9 @@ export const PARTNER_NOTICE_KIND_LABELS: Record<PartnerNoticeKind, string> = {
   financeiro_do_dia: "Financeiro do dia",
   pix_alterado: "Chave Pix alterada",
   assistente_limite: "Limite do Assistente de IA",
+  conversa_esperando: "Conversa esperando",
+  envio_parado: "Envio parado",
+  whatsapp_caiu: "WhatsApp desligado",
 };
 
 /**

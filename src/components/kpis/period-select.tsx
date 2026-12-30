@@ -3,6 +3,7 @@
 import * as React from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { CalendarRange, ChevronDown } from "lucide-react";
+import { SearchableSelect } from "@/components/ui/searchable-select";
 import { cn } from "@/lib/utils";
 
 export interface PeriodOption {
@@ -47,7 +48,7 @@ export function PeriodSelect({ options, value, param = "periodo", className, lab
     <label className={cn("relative inline-flex min-w-[200px] items-center", className)}>
       <span className="sr-only">{label}</span>
       <CalendarRange className="pointer-events-none absolute left-3 size-4 text-muted" aria-hidden />
-      <select
+      <SearchableSelect
         value={value}
         onChange={(e) => onChange(e.target.value)}
         aria-busy={pending || undefined}
@@ -71,7 +72,7 @@ export function PeriodSelect({ options, value, param = "periodo", className, lab
             ))
           ),
         )}
-      </select>
+      </SearchableSelect>
       <ChevronDown className="pointer-events-none absolute right-2.5 size-4 text-muted" aria-hidden />
     </label>
   );

@@ -100,6 +100,36 @@ describe("lugar pelo nome do arquivo", () => {
     expect(guess("DAS joao pereira.pdf").client).toEqual({ id: "joao", by: "nome" });
     expect(guess("DAS loja.pdf").client).toBeUndefined();
   });
+  it("o nome de um cliente dentro do nome de outro não leva o arquivo do outro", () => {
+    const client = (id: string, name: string): DriveClient => ({ id, name, document: id.padEnd(14, "0") });
+    const g = placeGuesser([client("rocha", "Rocha"), client("filhos", "Rocha e Filhos Transportes Ltda"), client("bella", "Bella"), client("massas", "Bella Massas Restaurante"), client("central", "Padaria Central"), client("norte", "Padaria Central do Norte"), client("casa", "Casa Nova"), client("obras", "Casa Nova Construções")], [], TODAY);
+    const of = (name: string) => g(`${name}.pdf`).client?.id;
+    expect([of("FOLHA ROCHA E FILHOS 11-2026"), of("HOLERITES ROCHA FILHOS TRANSPORTES"), of("DAS ROCHA 11-2026")]).toEqual(["filhos", "filhos", "rocha"]);
+    expect([of("DAS BELLA MASSAS 11-2026"), of("DAS BELLA 11-2026")]).toEqual(["massas", "bella"]);
+    expect([of("DAS PADARIA CENTRAL DO NORTE 11-2026"), of("DAS PADARIA CENTRAL 11-2026")]).toEqual(["norte", "central"]);
+    expect([of("FOLHA CASA NOVA CONSTRUCOES"), of("FOLHA CASA NOVA")]).toEqual(["obras", "casa"]);
+    // Um pedaço do nome de um e o nome inteiro de outro: não dá para saber.
+    expect([of("FOLHA ROCHA FILHOS CASA NOVA"), of("FOLHA ROCHA CASA NOVA")]).toEqual([undefined, "casa"]);
+  });
+  it("pedaço do nome com outra palavra ao lado é de outra empresa: não escolhe", () => {
+    const client = (id: string, name: string): DriveClient => ({ id, name, document: id.padEnd(14, "0") });
+    const g = placeGuesser([client("praca", "Mercadinho Boa Praça"), client("modas", "Santa Maria Modas"), client("filhos", "Rocha e Filhos Transportes Ltda"), client("bella", "Bella"), client("central", "Padaria Central")], [{ id: "parc", name: "Regularização" }], TODAY);
+    const of = (name: string) => g(`${name}.pdf`).client?.id;
+    expect(["DAS 122026 Mercadinho Boa Vista", "FOLHA CLINICA SANTA MARIA 11-2026", "DAS ROCHA FILHOS COMERCIAL", "DAS BELLA MASSAS 11-2026", "FOLHA COMERCIAL BELLA"].filter(of)).toEqual([]);
+    // Sozinho, cortado ou ao lado de documento, mês, número ou pasta do escritório: continua valendo.
+    expect(["DAS 122026 Mercadinho Boa", "MERCADINHO BOA PR 11-2026", "Guias novembro Mercadinho Boa", "Mercadinho Boa - Alteração contratual", "Regularização Mercadinho Boa 2026"].map(of)).toEqual(Array(5).fill("praca"));
+    expect(["Junta Comercial Rocha e Filhos", "ROCHA E FILHOS TRANSP DAS", "Recibo de férias Rocha e Filhos dez-26"].map(of)).toEqual(Array(3).fill("filhos"));
+    expect(["DAS BELLA 11-2026", "Bella contrato social", "Folha de pagamento Bella"].map(of)).toEqual(Array(3).fill("bella"));
+    // Com o nome inteiro de duas palavras ou mais, o resto do arquivo pode ser de quem trabalha lá.
+    expect(of("Holerite Padaria Central Maria Souza")).toBe("central");
+  });
+  it("data, ordem e parcela no começo do nome não são o código do cliente", () => {
+    const client = (code: string, name: string): DriveClient => ({ id: code, name, document: code.padEnd(14, "0"), externalCode: code });
+    const g = placeGuesser([client("13", "Alfa Comércio"), client("20", "Beta Serviços"), client("2", "Gama Indústria"), client("3", "Delta Obras"), client("101", "Padaria Central")], [], TODAY);
+    const none = ["13 SALARIO PADARIA", "13º SALARIO 2026", "13o salário", "20-12-2026 DARF", "20.12.2026 - DARF", "2 via DAS 11-2026", "2a via DAS", "2ª via DAS", "3 TRI IRPJ", "3 parcela IRPJ"];
+    expect(none.filter((name) => g(`${name}.pdf`).client)).toEqual([]);
+    expect(["13 SALARIO PADARIA CENTRAL", "2 DAS 11-2026", "13_FOLHA", "20 - Balancete", "101 13 SALARIO"].map((name) => g(`${name}.pdf`).client?.id)).toEqual(["101", "2", "13", "20", "101"]);
+  });
   it.each([
     ["DAS 11.2026.pdf", "2026-11"],
     ["DAS112026.pdf", "2026-11"],
@@ -135,6 +165,11 @@ describe("lugar pelo nome do arquivo", () => {
     ["Honorários do sócio.pdf", "p2"],
     ["Honorários 11-2026.pdf", "financeiro"],
     ["Relatório das vendas.pdf", undefined],
+    ["RELATORIO DAS VENDAS 11-2026.pdf", undefined],
+    ["RECIBO DAS 11-2026.pdf", "fiscal"],
+    ["GUIA DAS PADARIA PAO QUENTE.pdf", "fiscal"],
+    ["PADARIA PAO QUENTE DAS NOV26.pdf", "fiscal"],
+    ["Guia Simples DAS Pão Quente.pdf", "fiscal"],
     ["foto.jpg", undefined],
   ])("pasta de %s", (name, expected) => {
     expect(guess(name).folder).toBe(expected);
@@ -203,6 +238,11 @@ describe("mudanças", () => {
   it("volta para Geral quando a pasta foi excluída", () => {
     expect(apply(file({ status: "lixeira", folder: "sumiu" }), { kind: "restaurar" }).folder).toBe("outro");
     expect(apply(file({ status: "lixeira", folder: "p1" }), { kind: "restaurar" }).folder).toBe("p1");
+  });
+  it("o que muda de cliente deixa de contar como mandado pelo WhatsApp: o cliente certo ainda não recebeu", () => {
+    const sent = file({ wa: { at: "2026-12-10T12:00:00.000Z", byName: "Ana", messageId: "m" } });
+    expect(apply(sent, { kind: "mover", clientId: "silva" }).wa).toBeUndefined();
+    expect(apply(sent, { kind: "mover", folder: "pessoal" }).wa).toEqual(sent.wa);
   });
   it("mover muda só o que foi pedido e refaz a busca", () => {
     const moved = apply(file(), { kind: "mover", competence: "2026-12" });

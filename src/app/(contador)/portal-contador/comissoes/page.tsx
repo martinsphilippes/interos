@@ -6,6 +6,7 @@ import { getOfficeCommissions, type PortalCommissionRow } from "@/server/account
 import { scopeOf } from "@/server/accountant-portal/scope";
 import { PORTAL_COMMISSION_GROUPS, PORTAL_COMMISSION_GROUP_LABELS, isPortalCommissionGroup, type PortalCommissionGroup } from "@/domain/partners/commissions";
 import { formatCompetence, formatCurrency, formatDate } from "@/lib/format";
+import { SearchableSelect } from "@/components/ui/searchable-select";
 import { cn } from "@/lib/utils";
 import { PageContainer } from "@/components/layout/page-container";
 import { PageHeader } from "@/components/ui/page-header";
@@ -103,14 +104,14 @@ export default async function PortalContadorComissoes({ searchParams }: { search
             {group ? <input type="hidden" name="situacao" value={group} /> : null}
             <label className="flex flex-col gap-1 text-sm">
               <span className="text-muted">Competência</span>
-              <select name="competencia" defaultValue={competence ?? ""} className="h-10 rounded-lg border border-border-strong bg-surface-muted px-3 text-sm text-foreground">
+              <span className="relative"><SearchableSelect name="competencia" defaultValue={competence ?? ""} className="h-10 rounded-lg border border-border-strong bg-surface-muted px-3 text-sm text-foreground">
                 <option value="">Todas</option>
                 {competences.map((c) => (
                   <option key={c} value={c}>
                     {formatCompetence(c)}
                   </option>
                 ))}
-              </select>
+              </SearchableSelect></span>
             </label>
             <Button type="submit" variant="outline" className="h-10">
               Filtrar
