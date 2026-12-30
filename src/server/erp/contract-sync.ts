@@ -8,8 +8,8 @@ import "server-only";
  * - Módulo cobrado que liga → aditivo de inclusão com um item por módulo (preço de tabela), gerado para assinatura e
  *   aplicado na hora (o cliente assina depois; a cobrança é refeita pelo próprio aditivo).
  * - Módulo cobrado à parte que desliga → aditivo de retirada, sem assinatura, aplicado na hora (etapa 2c): a próxima
- *   mensalidade ainda não paga vem sem ele e o que já foi pago não é devolvido. Desligamento agendado: o Financeiro tira
- *   na data, por tarefa.
+ *   mensalidade ainda não paga vem sem ele e o que já foi pago não é devolvido. Desligamento agendado: sai na data, pela
+ *   rotina diária das licenças (src/server/erp/license-sweep.ts, etapa 2c-2), com a mesma retirada (`removeErpModules`).
  * - Nos dois aditivos, a mensalidade com boleto já emitido fica como está (a mudança entra na seguinte).
  * - Módulo cobrado com implantação → tarefa para o gestor da Implantação agendar com o cliente.
  * O que não dá para fazer sozinho vira tarefa do Financeiro.
@@ -29,7 +29,7 @@ import { getDepartmentManager } from "@/server/workflow/service";
 import { SYSTEM_ACTOR } from "@/server/finance/billing";
 import { billingLabel } from "@/server/finance/billing-message";
 import { getCurrentCatalog } from "./catalog-store";
-import { implementationTask } from "./tasks";
+import { erpTaskId, implementationTask } from "./tasks";
 
 const changeRef = (id: string) => docdb.collection(COLLECTIONS.erpChangeRequests).doc(id);
 
@@ -89,16 +89,27 @@ async function openAmendment(contractId: string): Promise<ContractAmendment | nu
   return (await list<ContractAmendment>(COLLECTIONS.contractAmendments, { where: [["contractId", "==", contractId]] })).find((a) => AMENDMENT_OPEN_STATUSES.includes(a.status)) ?? null;
 }
 
+/**
+ * De quem é a tarefa: a alteração (`id` só para o registro) ou a licença na rotina diária. `taskKey`: id fixo (a rotina
+ * roda todo dia e não pode repetir a tarefa).
+ */
+interface TaskOwner {
+  id: string;
+  clientId: string;
+  taskKey?: string | null;
+}
+
 /** Tarefa do Financeiro (ajuste manual, falha ou módulo desligado que continua no contrato). */
-async function financeTask(change: ErpChangeRequest, title: string, description: string, contractId: string | null): Promise<void> {
+async function financeTask(owner: TaskOwner, title: string, description: string, contractId: string | null, keySuffix = ""): Promise<void> {
   try {
-    const [manager, client] = await Promise.all([getDepartmentManager("financeiro"), getById<Client>(COLLECTIONS.clients, change.clientId)]);
+    const [manager, client] = await Promise.all([getDepartmentManager("financeiro"), getById<Client>(COLLECTIONS.clients, owner.clientId)]);
     const { createTaskInternal } = await import("@/server/tasks/service");
     await createTaskInternal(
       {
+        ...(owner.taskKey ? { id: erpTaskId(`${owner.taskKey}${keySuffix}`) } : {}),
         title: `${title} — ${client?.tradeName ?? "cliente"}`.slice(0, 200),
         description,
-        clientId: change.clientId,
+        clientId: owner.clientId,
         assigneeId: manager?.id,
         departmentId: "financeiro",
         priority: "alta",
@@ -110,7 +121,7 @@ async function financeTask(change: ErpChangeRequest, title: string, description:
       SYSTEM_ACTOR,
     );
   } catch (error) {
-    console.error(`[erp] alteração ${change.id}: falha ao criar a tarefa do Financeiro`, error);
+    console.error(`[erp] ${owner.id}: falha ao criar a tarefa do Financeiro`, error);
   }
 }
 
@@ -188,69 +199,104 @@ async function amend(change: ErpChangeRequest, contract: Contract, decision: Erp
 }
 
 /**
- * Aditivo de retirada (etapa 2c, decisão 1 de 30/12/2026): sem assinatura, vigência hoje, aplicado na hora. Autor =
- * quem fez a alteração e motivo = os módulos e o motivo da alteração (fica registrado quem pediu e por quê).
+ * De onde vem a retirada (etapa 2c, decisão 1 de 30/12/2026): a alteração que desligou ou agendou o desligamento (autor
+ * = quem fez a alteração; motivo = o dela) ou, sem alteração conhecida, a rotina das licenças. `scheduledDay`: dia do
+ * desligamento agendado que chegou (vai no motivo do aditivo).
  */
-async function removeModules(change: ErpChangeRequest, contract: Contract, kept: ProposalItem[], removed: ProposalItem[]): Promise<ContractAmendment> {
+export interface ModuleRemovalSource extends TaskOwner {
+  actor: UserRef;
+  changeId: string | null;
+  licenseVersion: number | null;
+  reason: string | null;
+  scheduledDay?: string | null;
+}
+
+/** Retirada pela alteração aplicada agora (sem id fixo: a alteração só passa uma vez pelo ajuste). */
+export function removalSourceOf(change: ErpChangeRequest): ModuleRemovalSource {
+  return { id: `alteração ${change.id}`, clientId: change.clientId, actor: changeActor(change), changeId: change.id, licenseVersion: change.licenseVersion ?? null, reason: change.reason };
+}
+
+/** Aditivo de retirada: sem assinatura, vigência hoje, aplicado na hora (fica registrado quem pediu e por quê). */
+async function removeModules(source: ModuleRemovalSource, contract: Contract, kept: ProposalItem[], removed: ProposalItem[]): Promise<ContractAmendment> {
   const { createAmendment } = await import("@/server/finance/amendments");
-  const actor = changeActor(change);
   const codes = [...new Set(removed.flatMap((i) => (i.erp?.kind === "modulo" ? [i.erp.unit] : [])))];
-  const reason = `${removed.length === 1 ? "Módulo desligado" : "Módulos desligados"} no ERP: ${removed.map(moduleName).join(", ")} (alteração v${change.licenseVersion ?? "?"}). ${change.reason}`.trim().slice(0, 500);
+  const scheduled = source.scheduledDay ? ` (desligamento agendado para ${formatDateKey(source.scheduledDay)})` : "";
+  const version = source.licenseVersion !== null ? ` (alteração v${source.licenseVersion})` : "";
+  const reason = `${removed.length === 1 ? "Módulo desligado" : "Módulos desligados"} no ERP${scheduled}: ${removed.map(moduleName).join(", ")}${version}. ${source.reason ?? ""}`.trim().slice(0, 500);
   const created = await createAmendment(
     { contractId: contract.id, effectiveFrom: dateKey(new Date()), reason, requiresSignature: false, items: kept.map(amendmentRow) },
-    actor,
-    { erp: { changeId: change.id, refs: [], turnedOff: codes } },
+    source.actor,
+    { erp: { ...(source.changeId ? { changeId: source.changeId } : {}), refs: [], turnedOff: codes } },
   );
-  return applyNow(created, actor, "Aditivo automático de retirada do módulo desligado no ERP não foi aplicado: o Financeiro faz o ajuste.");
+  return applyNow(created, source.actor, "Aditivo automático de retirada do módulo desligado no ERP não foi aplicado: o Financeiro faz o ajuste.");
 }
 
 /**
  * A implantação do módulo que saiu ainda está em aberto (ligou e desligou antes de pagar): nada é cancelado sozinho — o
  * Financeiro confere com o cliente se ainda é devida.
  */
-async function openSetupTask(change: ErpChangeRequest, contract: Contract, removed: ProposalItem[]): Promise<void> {
+async function openSetupTask(source: ModuleRemovalSource, contract: Contract, removed: ProposalItem[]): Promise<void> {
   const installments = new Set(removed.flatMap((i) => (typeof i.since?.setupInstallment === "number" ? [i.since.setupInstallment] : [])));
   if (installments.size === 0) return;
   const open = (await list<Billing>(COLLECTIONS.billing, { where: [["contractId", "==", contract.id]] })).filter((b) => b.type === "setup" && b.status === "aberta" && installments.has(b.installment ?? 1));
   if (open.length === 0) return;
   const bills = open.map((b) => `${billingLabel(b)} de ${formatCurrency(b.amount)}, vencimento ${formatDate(b.dueDate)}`).join("; ");
   await financeTask(
-    change,
+    source,
     "Conferir a implantação do módulo desligado no ERP",
     `Desligado no ERP: ${removed.map(moduleName).join(", ")}. O módulo saiu do contrato ${contract.number}, mas a cobrança da implantação continua em aberto (${bills}). Confira com o cliente se a implantação ainda é devida; se não for, cancele a cobrança.`,
     contract.id,
+    ":implantacao",
   );
 }
 
-/** Etapa 2c: tira do contrato os módulos cobrados à parte que o ERP desligou agora. Nunca lança. */
-async function turnOff(change: ErpChangeRequest, contractId: string, codes: string[], before: ErpContractSync): Promise<ErpContractSync> {
+/** Resultado da retirada. `nada`: o contrato não tem (mais) o módulo como cobrado à parte. */
+export interface ModuleRemovalOutcome {
+  status: "aditivo" | "manual" | "falhou" | "nada";
+  message: string;
+  amendment: ContractAmendment | null;
+}
+
+/**
+ * Etapa 2c: tira do contrato os módulos cobrados à parte que o ERP desligou (agora ou na data do desligamento
+ * agendado). Outro aditivo em andamento, contrato que ficaria vazio ou erro: tarefa do Financeiro. Nunca lança.
+ */
+export async function removeErpModules(source: ModuleRemovalSource, contractId: string, codes: readonly string[]): Promise<ModuleRemovalOutcome> {
   const title = "Tirar do contrato o módulo desligado no ERP";
+  const when = source.scheduledDay ? ` (desligamento agendado para ${formatDateKey(source.scheduledDay)})` : "";
   try {
-    // O aditivo de inclusão desta mesma alteração pode ter acabado de mudar o contrato: lê de novo.
+    // O aditivo de inclusão da mesma alteração (ou outra rotina) pode ter acabado de mudar o contrato: lê de novo.
     const contract = await getById<Contract>(COLLECTIONS.contracts, contractId);
     if (!contract) throw new Error("contrato não encontrado");
     const { kept, removed } = withoutErpModules(contract.items, codes);
-    if (removed.length === 0) return before;
+    if (removed.length === 0) return { status: "nada", message: "", amendment: null };
     const names = removed.map(moduleName).join(", ");
     const open = await openAmendment(contract.id);
     if (open) {
-      await financeTask(change, title, `Desligado no ERP: ${names}. O módulo é cobrado à parte no contrato ${contract.number} e continua na mensalidade porque o aditivo ${open.number} está em andamento: aplique ou cancele esse aditivo e faça o aditivo de retirada (sem assinatura do cliente; o que já foi pago não é devolvido).`, contract.id);
-      return combine(before, "manual", "O contrato tem outro aditivo em andamento: o Financeiro tira o módulo desligado depois dele.");
+      await financeTask(source, title, `Desligado no ERP${when}: ${names}. O módulo é cobrado à parte no contrato ${contract.number} e continua na mensalidade porque o aditivo ${open.number} está em andamento: aplique ou cancele esse aditivo e faça o aditivo de retirada (sem assinatura do cliente; o que já foi pago não é devolvido).`, contract.id);
+      return { status: "manual", message: "O contrato tem outro aditivo em andamento: o Financeiro tira o módulo desligado depois dele.", amendment: null };
     }
     if (kept.length === 0) {
-      await financeTask(change, title, `Desligado no ERP: ${names}. Sem o módulo, o contrato ${contract.number} ficaria sem itens: confira o contrato e faça o ajuste pelo Financeiro.`, contract.id);
-      return combine(before, "manual", "O contrato ficaria sem itens: o Financeiro faz o ajuste.");
+      await financeTask(source, title, `Desligado no ERP${when}: ${names}. Sem o módulo, o contrato ${contract.number} ficaria sem itens: confira o contrato e faça o ajuste pelo Financeiro.`, contract.id);
+      return { status: "manual", message: "O contrato ficaria sem itens: o Financeiro faz o ajuste.", amendment: null };
     }
-    const applied = await removeModules(change, contract, kept, removed);
-    await openSetupTask(change, contract, removed);
+    const applied = await removeModules(source, contract, kept, removed);
+    await openSetupTask(source, contract, removed);
     const message = `${removed.length === 1 ? "1 módulo cobrado à parte saiu" : `${removed.length} módulos cobrados à parte saíram`} do contrato por aditivo, sem assinatura.`;
-    return combine(before, "aditivo", message, { contractId: contract.id, removalAmendmentId: applied.id, removalAmendmentNumber: applied.number });
+    return { status: "aditivo", message, amendment: applied };
   } catch (error) {
-    console.error(`[erp] alteração ${change.id}: falha ao tirar do contrato o módulo desligado`, error);
+    console.error(`[erp] ${source.id}: falha ao tirar do contrato o módulo desligado`, error);
     const why = error instanceof Error ? error.message : String(error);
-    await financeTask(change, title, `A retirada automática do módulo desligado no ERP (${codes.join(", ")}) parou com erro: ${why.slice(0, 300)}. Confira o contrato (aditivos e cobranças) e tire o módulo pelo Financeiro (o que já foi pago não é devolvido).`, contractId);
-    return combine(before, "falhou", "A retirada do módulo desligado parou com erro: o Financeiro foi avisado.");
+    await financeTask(source, title, `A retirada automática do módulo desligado no ERP${when} (${codes.join(", ")}) parou com erro: ${why.slice(0, 300)}. Confira o contrato (aditivos e cobranças) e tire o módulo pelo Financeiro (o que já foi pago não é devolvido).`, contractId);
+    return { status: "falhou", message: "A retirada do módulo desligado parou com erro: o Financeiro foi avisado.", amendment: null };
   }
+}
+
+/** Etapa 2c: o que o ERP desligou agora sai do contrato; o resultado entra no da alteração. Nunca lança. */
+async function turnOff(change: ErpChangeRequest, contractId: string, codes: string[], before: ErpContractSync): Promise<ErpContractSync> {
+  const r = await removeErpModules(removalSourceOf(change), contractId, codes);
+  if (r.status === "nada") return before;
+  return combine(before, r.status, r.message, r.amendment ? { contractId, removalAmendmentId: r.amendment.id, removalAmendmentNumber: r.amendment.number } : {});
 }
 
 /** Decisão 4 de 30/12/2026: módulo cobrado com implantação → tarefa para o gestor da Implantação (uma por alteração). */
@@ -301,11 +347,12 @@ export async function syncContractForErpChange(changeId: string): Promise<ErpCon
       result = syncRecord(decision.status === "aditivo" ? "manual" : decision.status, decision.message, money);
       if (decision.status === "manual" && decision.financeDetail) await financeTask(change, "Ajustar o contrato: módulo ligado no ERP", decision.financeDetail, contract?.id ?? null);
     }
-    // 2. O que desliga (etapa 2c): módulo cobrado à parte sai do contrato agora; o agendado, na data (Financeiro).
+    // 2. O que desliga (etapa 2c): módulo cobrado à parte sai do contrato agora; o agendado, na data (rotina diária).
     if (decision.turnedOff.length && contract) result = await turnOff(change, contract.id, decision.turnedOff, result);
     if (decision.scheduledOff.length && contract) {
-      const when = decision.scheduledOff.map((s) => `${s.code} em ${formatDateKey(s.date)}`).join(", ");
-      await financeTask(change, "Tirar do contrato o módulo com desligamento agendado no ERP", `Desligamento agendado no ERP: ${when}. O módulo é cobrado à parte no contrato ${contract.number}: na data do desligamento, faça o aditivo de retirada (sem assinatura do cliente; vigência na data; o que já foi pago não é devolvido).`, contract.id);
+      const n = decision.scheduledOff.length;
+      const days = [...new Set(decision.scheduledOff.map((s) => formatDateKey(s.date)))].join(", ");
+      result = combine(result, "sem_cobranca", `${n === 1 ? "1 módulo cobrado à parte sai" : `${n} módulos cobrados à parte saem`} do contrato na data do desligamento agendado (${days}), por aditivo sem assinatura.`);
     }
     // 3. Implantação do que ligou com implantação.
     if (decision.implementation.length) await scheduleImplementation(change, decision.implementation, contract?.id ?? null);

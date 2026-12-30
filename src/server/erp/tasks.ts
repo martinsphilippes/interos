@@ -3,7 +3,8 @@ import "server-only";
  * Tarefas que o ERP gera no INTEROS, com id fixo por chave: a mesma entrega do ERP, a mesma alteração ou a mesma rodada
  * de rotina nunca viram duas tarefas (nem depois de concluída a primeira).
  *
- * - Comercial (`commercialTask`): pedido de módulo e limite atingido (eventos do ERP, src/server/erp/inbound.ts).
+ * - Comercial (`commercialTask`): pedido de módulo e limite atingido (eventos do ERP, src/server/erp/inbound.ts); teste
+ *   grátis que acaba ou acabou sem contratar (rotina diária, src/server/erp/license-sweep.ts, etapa 2c-2).
  * - Implantação (`implementationTask`): módulo cobrado com implantação ligado no ERP (etapa 2c da seção 22.1 de
  *   docs/central-de-produtos.md).
  */
@@ -25,9 +26,17 @@ export function erpTaskId(key: string): string {
 /**
  * Tarefa comercial (uma por chave, com id fixo: entregas simultâneas não duplicam) para o comercial do cliente, ou o CS
  * se não houver; sem responsável ativo, fica sem responsável no departamento de vendas. O responsável é avisado pela
- * notificação padrão de tarefa atribuída.
+ * notificação padrão de tarefa atribuída. Prazo padrão: 2 dias (`dueAt` troca; ex.: o fim do teste grátis).
  */
-export async function commercialTask(input: { clientId: string; key: string; title: string; description: string; actor: UserRef }): Promise<{ created: boolean; outcome: string }> {
+export async function commercialTask(input: {
+  clientId: string;
+  key: string;
+  title: string;
+  description: string;
+  actor: UserRef;
+  dueAt?: string;
+  origin?: "evento" | "automacao";
+}): Promise<{ created: boolean; outcome: string }> {
   const id = erpTaskId(input.key);
   const existing = await getById<Task>(COLLECTIONS.tasks, id);
   if (existing) return { created: false, outcome: `tarefa de ${existing.assigneeName ?? "vendas, sem responsável"}.` };
@@ -50,14 +59,14 @@ export async function commercialTask(input: { clientId: string; key: string; tit
   const task = await createTaskInternal(
     {
       id,
-      title: input.title,
+      title: input.title.slice(0, 200),
       description: input.description,
       clientId: input.clientId,
       assigneeId: assignee?.id,
       departmentId: department,
       priority: "alta",
-      dueAt: new Date(Date.now() + 2 * DAY_MS).toISOString(),
-      origin: "evento",
+      dueAt: input.dueAt ?? new Date(Date.now() + 2 * DAY_MS).toISOString(),
+      origin: input.origin ?? "evento",
       sourceEventId: input.key,
       tags: ["erp", "oportunidade"],
     },
