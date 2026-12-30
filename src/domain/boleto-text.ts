@@ -186,8 +186,8 @@ export const normalizeBoletoText = (text: string): string => text.replace(/\r\n?
  */
 export const APP_ADDRESS_LIMIT = 2_000;
 
-/** Os dados mais compridos que uma cobrança pode ter: com eles a mensagem ainda precisa caber no endereço. */
-const LONGEST: BoletoTextValues = {
+/** Os dados mais compridos que uma cobrança pode ter: com eles a mensagem ainda precisa caber. */
+export const LONGEST_BOLETO_VALUES: BoletoTextValues = {
   contato: "Sra. Hermenegilda",
   cliente: "COMERCIO DE PRODUTOS ALIMENTICIOS DISTRIBUIDORA E ASSISTENCIA TECNICA".padEnd(120, " DE REFRIGERAÇÃO"),
   parcela: "mensalidade de fevereiro/2027",
@@ -205,19 +205,26 @@ const LONGEST: BoletoTextValues = {
  * prévia, eles aparecem mascarados.
  */
 export function addressRoom(text: string, values: BoletoTextValues): number {
-  const real = { ...values, linkBoleto: values.linkBoleto && LONGEST.linkBoleto, linkPortal: values.linkPortal && LONGEST.linkPortal };
+  const real = { ...values, linkBoleto: values.linkBoleto && LONGEST_BOLETO_VALUES.linkBoleto, linkPortal: values.linkPortal && LONGEST_BOLETO_VALUES.linkPortal };
   return APP_ADDRESS_LIMIT - deviceSendLinks("5588999999999", boletoText(text, real)).app.length;
+}
+
+/** Dado que não existe ou chave solta no texto; null = nada errado. */
+export function boletoFieldProblem(text: string): string | null {
+  const unknown = Array.from(text.matchAll(/\{([^{}\n]*)\}/g), (m) => m[1]).find((key) => !isField(key));
+  if (unknown !== undefined) return `{${unknown}} não é um dado do boleto. Apague e toque no botão do dado que você quer.`;
+  if (/[{}]/.test(text.replace(/\{\w+\}/g, ""))) return "Sobrou uma chave { ou } no texto. Apague e toque no botão do dado de novo.";
+  return null;
 }
 
 /** O que impede de salvar o texto, escrito para quem edita; null = pode. */
 export function boletoTextProblem(input: string): string | null {
   const text = normalizeBoletoText(input);
   if (!text) return "Escreva a mensagem.";
-  const unknown = Array.from(text.matchAll(/\{([^{}\n]*)\}/g), (m) => m[1]).find((key) => !isField(key));
-  if (unknown !== undefined) return `{${unknown}} não é um dado do boleto. Apague e toque no botão do dado que você quer.`;
-  if (/[{}]/.test(text.replace(/\{\w+\}/g, ""))) return "Sobrou uma chave { ou } no texto. Apague e toque no botão do dado de novo.";
+  const field = boletoFieldProblem(text);
+  if (field) return field;
   if (!WAYS_TO_PAY.some((field) => hasField(text, field))) return "Falta como pagar: ponha o código do boleto, o Pix, o link do PDF ou o link do portal.";
-  const over = -addressRoom(text, LONGEST);
+  const over = -addressRoom(text, LONGEST_BOLETO_VALUES);
   if (over > 0) return `Ficou grande demais para abrir no WhatsApp do computador: tire umas ${Math.ceil(over / 13) * 10} letras.`;
   return null;
 }

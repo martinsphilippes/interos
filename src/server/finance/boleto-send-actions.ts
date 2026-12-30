@@ -17,6 +17,7 @@ import {
   resumeBoletoQueue,
   returnBoletoSends,
   runBoletoQueue,
+  saveBoletoMetaMessage,
   sendBoletoTest,
   stepDeviceSends,
   type DeviceStepResult,
@@ -146,6 +147,21 @@ export async function setBoletoVariationAction(input: unknown): Promise<ActionRe
     return { ok: true, data: undefined };
   } catch (error) {
     return fail(error, "Não foi possível mudar a variação das palavras");
+  }
+}
+
+/** «Editar a mensagem» da via da Meta: o texto novo vai para a análise dela, e só sai depois de aprovado. */
+export async function saveBoletoMetaTextAction(input: unknown): Promise<ActionResult<Awaited<ReturnType<typeof saveBoletoMetaMessage>>>> {
+  try {
+    const user = await requirePermission("financeiro.cobrancas.boleto.mensagem.editar");
+    requireAlso(user, "comunicacao.canais.modelos.editar");
+    const { text } = boletoTextSchema.parse(input);
+    const saved = await saveBoletoMetaMessage(text, actorOf(user));
+    refreshPage();
+    revalidatePath("/comunicacao/canais");
+    return { ok: true, data: saved };
+  } catch (error) {
+    return fail(error, "Não foi possível salvar a mensagem");
   }
 }
 

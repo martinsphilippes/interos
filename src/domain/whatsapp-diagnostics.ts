@@ -13,6 +13,8 @@ export interface WhatsappCheck {
   state: CheckState;
   detail: string;
   fix?: string;
+  /** O WABA ID certo, quando a Meta diz qual é: a tela troca num toque. */
+  rightAccountId?: string;
 }
 
 /** Resposta de uma consulta: o corpo, ou o erro da Meta (sem corpo = falha de rede). */
@@ -31,8 +33,25 @@ export interface PhoneReply {
   status?: string;
   platform_type?: string;
   code_verification_status?: string;
-  health_status?: { can_send_message?: string; entities?: { entity_type?: string; can_send_message?: string; errors?: { error_code?: number; error_description?: string; possible_solution?: string }[] }[] };
+  health_status?: { can_send_message?: string; entities?: { entity_type?: string; id?: string; can_send_message?: string; errors?: HealthError[] }[] };
 }
+
+interface HealthError {
+  error_code?: number;
+  error_description?: string;
+  possible_solution?: string;
+}
+
+/** Números da conta (WABA). */
+export interface AccountPhones {
+  data?: { id?: string; display_phone_number?: string }[];
+}
+
+/** Conta (WABA ID) dona do número: é nela que os modelos precisam ser aprovados. */
+export const accountOfPhone = (phone: PhoneReply | undefined): string | undefined => phone?.health_status?.entities?.find((e) => e.entity_type === "WABA")?.id;
+
+/** O número está na lista da conta? Ela tem a palavra final sobre de quem ele é. */
+export const hasPhone = (account: AccountPhones | undefined, phoneNumberId: string | undefined): boolean => account?.data?.some((p) => p.id === phoneNumberId) ?? false;
 
 export interface TokenReply {
   data?: { is_valid?: boolean; app_id?: string; application?: string; type?: string; expires_at?: number; scopes?: string[] };
@@ -42,8 +61,7 @@ export interface DiagnosticsInput {
   env: { token: boolean; phoneNumberId?: string; businessAccountId?: string; appId?: string; appSecret: boolean; verifyToken: boolean };
   token?: MetaReply<TokenReply>;
   phone?: MetaReply<PhoneReply>;
-  /** Números da conta (WABA). */
-  accountPhones?: MetaReply<{ data?: { id?: string; display_phone_number?: string }[] }>;
+  accountPhones?: MetaReply<AccountPhones>;
   /** Apps assinados na conta: só eles recebem as mensagens. */
   subscribedApps?: MetaReply<{ data?: { whatsapp_business_api_data?: { id?: string; name?: string } }[] }>;
   /** Última mensagem recebida de verdade (ISO). */
@@ -83,6 +101,20 @@ function tokenChecks(reply: MetaReply<TokenReply>, now: number): WhatsappCheck[]
   return out;
 }
 
+/** Ligação do WhatsApp por SIP, que o INTEROS não usa. */
+const CALLS_ONLY = new Set([138024, 138025]);
+const isPayment = (e: HealthError) => e.error_code === 141006 || /payment method/i.test(e.error_description ?? "");
+const NO_PAYMENT = {
+  detail: "A conta deste número está sem cartão válido: a Meta não entrega o que a empresa manda primeiro, como boletos, cobranças e modelos.",
+  fix: "No Gerenciador do WhatsApp, abra a conta deste número e use «Adicionar forma de pagamento», na visão geral.",
+};
+
+/** O resumo da Meta conta também as ligações por SIP: para mensagem, vale a pior situação entre as partes. */
+function sendingHealth(p: PhoneReply): string | undefined {
+  const parts = (p.health_status?.entities ?? []).map((e) => e.can_send_message);
+  return ["BLOCKED", "LIMITED", "AVAILABLE"].find((state) => parts.includes(state)) ?? p.health_status?.can_send_message;
+}
+
 function phoneChecks(reply: MetaReply<PhoneReply>): WhatsappCheck[] {
   const p = reply.data;
   if (!reply.ok || !p) return [{ key: "numero", title: "Número", state: "erro", detail: failed(reply), fix: "Confira o Phone Number ID (é o ID do número, não o telefone) e se o usuário do sistema tem acesso à conta." }];
@@ -93,13 +125,22 @@ function phoneChecks(reply: MetaReply<PhoneReply>): WhatsappCheck[] {
       ? { key: "numero", title: "Número", state: "ok", detail: `${name}.` }
       : { key: "numero", title: "Número", state: "erro", detail: `${name}: a situação na Meta é ${p.status}.`, fix: "No Gerenciador do WhatsApp, conclua a verificação e o registro do número (PIN de duas etapas)." },
   ];
-  const health = p.health_status?.can_send_message;
+  const problems = (p.health_status?.entities ?? []).flatMap((e) => e.errors ?? []).filter((e) => !CALLS_ONLY.has(e.error_code ?? 0));
+  const others = problems.filter((e) => !isPayment(e)).map((e) => [e.error_description, e.possible_solution].filter(Boolean).join(" "));
+  const payment = others.length < problems.length;
+  const health = payment ? "BLOCKED" : sendingHealth(p);
   if (health) {
-    const problems = (p.health_status?.entities ?? []).flatMap((e) => (e.errors ?? []).map((x) => [x.error_description, x.possible_solution].filter(Boolean).join(" ")));
+    const blocked = health === "BLOCKED";
     out.push(
       health === "AVAILABLE"
         ? { key: "saude", title: "Envio liberado pela Meta", state: "ok", detail: "A Meta não aponta bloqueio. Isso não garante o envio: mande uma mensagem de teste para confirmar." }
-        : { key: "saude", title: "Envio liberado pela Meta", state: health === "BLOCKED" ? "erro" : "atencao", detail: problems.join(" · ") || (health === "BLOCKED" ? "A Meta bloqueou o envio deste número." : "A Meta limitou o envio deste número."), fix: "Resolva a pendência no Gerenciador do WhatsApp." },
+        : {
+            key: "saude",
+            title: "Envio liberado pela Meta",
+            state: blocked ? "erro" : "atencao",
+            detail: [payment ? NO_PAYMENT.detail : "", ...others].filter(Boolean).join(" · ") || (blocked ? "A Meta bloqueou o envio deste número." : "A Meta limitou o envio deste número."),
+            fix: payment ? NO_PAYMENT.fix : "Resolva a pendência no Gerenciador do WhatsApp.",
+          },
     );
   }
   if (p.quality_rating === "RED" || p.quality_rating === "YELLOW") out.push({ key: "qualidade", title: "Qualidade do número", state: "atencao", detail: `Qualidade ${p.quality_rating === "RED" ? "baixa" : "média"}: bloqueios e denúncias derrubam o limite de envios.` });
@@ -122,12 +163,21 @@ export function whatsappChecks(input: DiagnosticsInput): WhatsappCheck[] {
   } else {
     if (input.accountPhones) {
       const phones = input.accountPhones.data?.data ?? [];
-      if (!input.accountPhones.ok) out.push({ key: "conta", title: "Conta do WhatsApp Business", state: "erro", detail: failed(input.accountPhones), fix: "Confira o WABA ID e se a conta foi atribuída ao usuário do sistema com controle total." });
-      else if (phones.some((p) => p.id === env.phoneNumberId)) out.push({ key: "conta", title: "Conta do WhatsApp Business", state: "ok", detail: "O número configurado é desta conta." });
-      else {
-        const listed = phones.map((p) => `${p.display_phone_number ?? "número"} (ID ${p.id})`).join(", ");
-        out.push({ key: "conta", title: "Conta do WhatsApp Business", state: "erro", detail: `O número configurado não está nesta conta${listed ? `. Ela tem: ${listed}` : ""}.`, fix: "Número migrado de conta ganha outro ID: atualize o Phone Number ID e o WABA ID juntos." });
-      }
+      const owner = accountOfPhone(input.phone?.data);
+      const here = hasPhone(input.accountPhones.data, env.phoneNumberId);
+      const listed = phones.map((p) => `${p.display_phone_number ?? "número"} (ID ${p.id})`).join(", ");
+      if (owner && owner !== env.businessAccountId && !here)
+        out.push({
+          key: "conta",
+          title: "Conta do WhatsApp Business",
+          state: "erro",
+          detail: `O número que envia está em outra conta, a de ID ${owner}${listed ? `. A conta preenchida tem: ${listed}` : ""}.`,
+          fix: `Troque o WABA ID por ${owner}. Mensagem aprovada na outra conta não serve para este número.`,
+          rightAccountId: owner,
+        });
+      else if (!input.accountPhones.ok) out.push({ key: "conta", title: "Conta do WhatsApp Business", state: "erro", detail: failed(input.accountPhones), fix: "Confira o WABA ID e se a conta foi atribuída ao usuário do sistema com controle total." });
+      else if (owner || here) out.push({ key: "conta", title: "Conta do WhatsApp Business", state: "ok", detail: "O número configurado é desta conta." });
+      else out.push({ key: "conta", title: "Conta do WhatsApp Business", state: "erro", detail: `O número configurado não está nesta conta${listed ? `. Ela tem: ${listed}` : ""}.`, fix: "Número migrado de conta ganha outro ID: atualize o Phone Number ID e o WABA ID juntos." });
     }
     if (input.subscribedApps) {
       const apps = (input.subscribedApps.data?.data ?? []).map((a) => a.whatsapp_business_api_data).filter((a) => a?.id);

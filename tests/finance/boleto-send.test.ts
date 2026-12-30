@@ -1,14 +1,12 @@
-/** Envio dos boletos pelo WhatsApp em lote: quem recebe, o que impede, os textos, os modelos, o limite e as recusas. */
+/** Envio dos boletos pelo WhatsApp em lote: quem recebe, o que impede, os modelos, o limite e as recusas (os textos ficam em boleto-text e boleto-meta-text). */
 import { describe, expect, it } from "vitest";
 import { billingContacts, billingMobile } from "@/domain/billing-recipient";
 import {
   advancedStatus,
-  BOLETO_TEMPLATE_BODY,
   boletoCopyCodes,
   boletoPayerName,
   boletoSendBlock,
   boletoSubject,
-  boletoTemplateParams,
   currentSend,
   dailyRoom,
   daysToSend,
@@ -21,7 +19,6 @@ import {
   refusalKind,
   SAMPLE_BILLING,
   SAMPLE_BOLETO_LINE,
-  SAMPLE_PORTAL_URL,
   sendableBoletoTemplate,
   sendGroup,
   sendInProgressOrDone,
@@ -31,7 +28,6 @@ import {
   reviewText,
 } from "@/domain/boleto-send";
 import { linhaDigitavelToBarcode, pixEmvValid } from "@/domain/bradesco-cobranca";
-import { fillTemplate, placeholdersValid } from "@/domain/message-variables";
 import { mobileDigits } from "@/domain/phone";
 import type { BillingBoletoSend, MessageTemplate } from "@/domain/types";
 
@@ -137,41 +133,6 @@ describe("textos", () => {
     expect(ios.startsWith("https://wa.me/5588998112040?text=")).toBe(true);
     for (const url of [ios, web]) expect(new URL(url).searchParams.get("text")).toBe(text);
   });
-  it("mensagem da Meta: o que o cliente lê, com cada dado no lugar dele e numa linha só", () => {
-    const params = boletoTemplateParams(SAMPLE_BILLING, { legalName: "LOJA\n DO  ZE", tradeName: "" }, SAMPLE_PORTAL_URL);
-    const used = [...BOLETO_TEMPLATE_BODY.matchAll(/\{\{(\d+)\}\}/g)].map((m) => Number(m[1]));
-    expect(used).toEqual(params.map((_, i) => i + 1));
-    for (const p of params) expect(p).toMatch(/^\S.*\S$/);
-    expect(fillTemplate(BOLETO_TEMPLATE_BODY, params)).toBe(`Prezado LOJA DO ZE
-
-A Equipe INTERCERT está encaminhando o boleto referente à mensalidade de janeiro de 2027 correspondente ao uso do nosso sistema com vencimento em 05/01/2027.
-
-Para responder mande mensagem para (88)98856-1147
-
-Aproveitamos para informar que o número destinado ao suporte e atendimento permanece o mesmo: (88)98856-1147
-
-Código do boleto:
-03399.02694 41400.000026 28346.101018 8 98510000008848
-
-Portal do Cliente: https://interos.com.br/portal/exemplo
-
-A equipe INTERCERT aproveita para desejar a você e sua família um Feliz Ano Novo, repleto de saúde, paz, prosperidade e realizações!
-
-Em caso de dúvidas ou necessidade de suporte, estamos à disposição para ajudar.
-
-Agradecemos pela confiança em nossos serviços. Boas festas!
-
-Atenciosamente,
-Equipe INTERCERT
-
-OBS: Se não quiser receber por aqui, responda SAIR`);
-  });
-  it("mensagem da Meta: cabe em 1.024 letras com os dados mais compridos, e nenhum dado abre ou fecha o texto", () => {
-    const longest = boletoTemplateParams({ ...SAMPLE_BILLING, competence: "2027-02" }, { legalName: "N".repeat(200), tradeName: "" }, `https://interos.com.br/portal/${"x".repeat(43)}`);
-    expect(fillTemplate(BOLETO_TEMPLATE_BODY, longest).length).toBeLessThanOrEqual(1024);
-    expect(placeholdersValid(BOLETO_TEMPLATE_BODY)).toBe(true);
-    expect(BOLETO_TEMPLATE_BODY).not.toMatch(/^\{\{|\}\}$|\n{3}/);
-  });
   it("botões de copiar: o código e o Pix; sem um deles, nenhum", () => {
     const codes = boletoCopyCodes(SAMPLE_BILLING)!;
     expect(codes.boleto).toBe(SAMPLE_BOLETO_LINE);
@@ -186,29 +147,34 @@ OBS: Se não quiser receber por aqui, responda SAIR`);
   });
 });
 
+/** O corpo do texto em uso. */
+const BODY = "Prezado {{1}},\n\nO seu boleto vence em {{2}}.\n\nObrigado!";
+
 describe("modelo que sai", () => {
-  const model = (name: string, over: Partial<MessageTemplate> = {}) => ({ name, status: "aprovado", header: "document", body: BOLETO_TEMPLATE_BODY, ...over }) as MessageTemplate;
+  const model = (name: string, over: Partial<MessageTemplate> = {}) => ({ name, status: "aprovado", header: "document", body: BODY, ...over }) as MessageTemplate;
   it("o dos botões primeiro, na versão aprovada mais nova", () => {
     const list = [model("boleto_pdf_codigo_v1"), model("boleto_pdf_botao_v1"), model("boleto_pdf_botao_v2", { status: "em_analise" })];
-    expect(sendableBoletoTemplate(list)?.template.name).toBe("boleto_pdf_botao_v1");
-    expect(sendableBoletoTemplate(list.slice(0, 1))).toMatchObject({ kind: "codigo" });
+    expect(sendableBoletoTemplate(list, BODY)?.template.name).toBe("boleto_pdf_botao_v1");
+    expect(sendableBoletoTemplate(list.slice(0, 1), BODY)).toMatchObject({ kind: "codigo" });
     // Boleto sem Pix para copiar: só o sem botões serve.
-    expect(sendableBoletoTemplate(list, ["codigo"])).toMatchObject({ kind: "codigo" });
-    expect(sendableBoletoTemplate(list.slice(1), ["codigo"])).toBeNull();
+    expect(sendableBoletoTemplate(list, BODY, ["codigo"])).toMatchObject({ kind: "codigo" });
+    expect(sendableBoletoTemplate(list.slice(1), BODY, ["codigo"])).toBeNull();
   });
   it("aprovado com outro texto ou sem o PDF não serve", () => {
     const other = model("boleto_pdf_codigo_v3", { body: "O boleto da {{1}} de {{2}}: {{3}}, {{4}}, {{5}}." });
-    expect(sendableBoletoTemplate([other, model("boleto_pdf_codigo_v1", { header: undefined }), model("cobranca_v1")])).toBeNull();
+    expect(sendableBoletoTemplate([other, model("boleto_pdf_codigo_v1", { header: undefined }), model("cobranca_v1")], BODY)).toBeNull();
     // Para a tela, é como se faltasse criar: o de outro texto não conta, e o novo sai com o número seguinte.
-    expect(latestBoletoTemplates([other])).toEqual({});
+    expect(latestBoletoTemplates([other], BODY)).toEqual({});
+    // Nem o que saiu da conta do WhatsApp.
+    expect(latestBoletoTemplates([model("boleto_pdf_codigo_v2", { status: "desativado" })], BODY)).toEqual({});
     expect(nextBoletoTemplateName("codigo", [other])).toBe("boleto_pdf_codigo_v4");
   });
   it("o texto que a Meta devolve com outra quebra de linha ou mexido por ela ainda é o que o INTEROS mandou", () => {
-    expect(sendableBoletoTemplate([model("boleto_pdf_botao_v1", { body: ` ${BOLETO_TEMPLATE_BODY.replace(/\n\n/g, "\r\n")} ` })])).not.toBeNull();
-    const touched = { body: BOLETO_TEMPLATE_BODY.replace("Prezado", "Prezado(a)"), sentBody: BOLETO_TEMPLATE_BODY };
-    expect(sendableBoletoTemplate([model("boleto_pdf_botao_v1", touched)])).not.toBeNull();
+    expect(sendableBoletoTemplate([model("boleto_pdf_botao_v1", { body: ` ${BODY.replace(/\n\n/g, "\r\n")} ` })], BODY)).not.toBeNull();
+    const touched = { body: BODY.replace("Prezado", "Prezado(a)"), sentBody: BODY };
+    expect(sendableBoletoTemplate([model("boleto_pdf_botao_v1", touched)], BODY)).not.toBeNull();
     // Com outra quantidade de variáveis, a Meta recusaria todas as mensagens.
-    expect(sendableBoletoTemplate([model("boleto_pdf_botao_v1", { ...touched, body: "Prezado {{1}}." })])).toBeNull();
+    expect(sendableBoletoTemplate([model("boleto_pdf_botao_v1", { ...touched, body: "Prezado {{1}}." })], BODY)).toBeNull();
   });
   it("recusado ganha outro nome", () => {
     expect(nextBoletoTemplateName("botao", [])).toBe("boleto_pdf_botao_v1");
@@ -238,27 +204,39 @@ describe("limite diário e horário", () => {
 
 describe("recusas da Meta", () => {
   it("conta para a fila, ritmo espera, cliente é só dele", () => {
-    expect([190, 131042, 131031, 132001, 132015, 200, 133010, 368].map(refusalKind)).toEqual(Array(8).fill("conta"));
-    expect([4, 80007, 130429, 131056, 2, 131016, 131057, 133004].map(refusalKind)).toEqual(Array(8).fill("ritmo"));
+    expect([190, 131042, 131031, 132007, 132015, 200, 133010, 368].map(refusalKind)).toEqual(Array(8).fill("conta"));
+    // 132001: modelo aprovado há pouco, que a Meta ainda não acha.
+    expect([4, 80007, 130429, 131056, 2, 131016, 131057, 132001, 133004].map(refusalKind)).toEqual(Array(9).fill("ritmo"));
     expect([131026, 131047, 131049, 130472, 132012, undefined].map(refusalKind)).toEqual(Array(6).fill("cliente"));
   });
 });
 
 describe("resposta da Meta na tela", () => {
-  const version = (name: string, over: Partial<MessageTemplate>) => ({ name, status: "em_analise", body: BOLETO_TEMPLATE_BODY, header: "document", ...over }) as MessageTemplate;
+  const version = (name: string, over: Partial<MessageTemplate>) => ({ name, status: "em_analise", body: BODY, header: "document", ...over }) as MessageTemplate;
 
   it("diz como está cada versão, a mais nova de cada, com o motivo da recusa e a hora da leitura", () => {
-    const review = boletoReview([
+    const versions = [
       version("boleto_pdf_codigo_v1", { status: "rejeitado", rejectedReason: "INVALID_FORMAT", syncedAt: "2026-12-30T04:42:00.000Z" }),
       version("boleto_pdf_botao_v1", { status: "rejeitado", syncedAt: "2026-12-30T04:42:00.000Z" }),
       version("boleto_pdf_botao_v2", { syncedAt: "2026-12-30T04:43:00.000Z" }),
-    ]);
-    expect(reviewText(review)).toBe("Com os botões: em análise · Sem os botões: recusada (INVALID_FORMAT)");
+      // De outro texto: não é a resposta que se espera.
+      version("boleto_pdf_botao_v3", { status: "aprovado", body: "Outro texto {{1}}." }),
+    ];
+    const review = boletoReview(versions, BODY);
+    expect(reviewText(review)).toMatch(/^Com os botões: em análise · Sem os botões: recusada \(o formato do texto: .+\)$/);
     expect(review.checkedAt).toBe("2026-12-30T04:42:00.000Z");
   });
 
+  it("a mesma situação nas duas é dita uma vez; motivo que o INTEROS não conhece fica como veio", () => {
+    const both = (over: Partial<MessageTemplate>) => reviewText(boletoReview([version("boleto_pdf_codigo_v1", over), version("boleto_pdf_botao_v1", over)], BODY));
+    expect(both({})).toBe("Com e sem os botões: em análise");
+    expect(both({ status: "rejeitado", rejectedReason: "ALGO_NOVO" })).toBe("Com e sem os botões: recusada (ALGO_NOVO)");
+    expect(reviewText(boletoReview([version("boleto_pdf_codigo_v1", { status: "aprovado" })], BODY))).toBe("Sem os botões: aprovada");
+  });
+
   it("sem leitura não inventa hora; sem modelo, nada a dizer", () => {
-    expect(boletoReview([version("boleto_pdf_botao_v1", {})]).checkedAt).toBeUndefined();
-    expect(boletoReview([])).toEqual({ versions: [], checkedAt: undefined });
+    expect(boletoReview([version("boleto_pdf_botao_v1", {})], BODY).checkedAt).toBeUndefined();
+    expect(boletoReview([], BODY)).toEqual({ versions: [], checkedAt: undefined });
+    expect(reviewText({ versions: [] })).toBe("");
   });
 });

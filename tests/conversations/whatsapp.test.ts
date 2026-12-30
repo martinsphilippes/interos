@@ -10,7 +10,7 @@ import { getWhatsappCredentials, isWhatsappConnected } from "@/server/integratio
 import { whatsappChecks, type DiagnosticsInput } from "@/domain/whatsapp-diagnostics";
 import { parseByteRange } from "@/domain/stored-files";
 import { toInternationalDigits } from "@/components/clients/contact-links";
-import { createWhatsappTemplate, downloadWhatsappMedia, listWhatsappTemplates, sendWhatsappMedia, sendWhatsappTemplate, sendWhatsappText, subscribeWhatsappApp, uploadTemplateSample, whatsappMessagingLimit } from "@/server/integrations/whatsapp-cloud";
+import { createWhatsappTemplate, downloadWhatsappMedia, listWhatsappTemplates, otherAccountProblem, sendWhatsappMedia, sendWhatsappTemplate, sendWhatsappText, subscribeWhatsappApp, uploadTemplateSample, whatsappMessagingLimit } from "@/server/integrations/whatsapp-cloud";
 
 const NUMBER = "111";
 const payload = (messages: MetaMessage[], phoneNumberId = NUMBER) => ({
@@ -232,6 +232,20 @@ describe("chamadas à Meta", () => {
     fetchMock.mockResolvedValueOnce(json({ data: [{ id: "1" }], paging: {} }));
     expect(await listWhatsappTemplates()).toMatchObject({ ok: true, complete: true });
   });
+  it("modelo novo só na conta do número que envia; sem resposta da Meta, não impede", async () => {
+    const health = (id: string) => json({ health_status: { can_send_message: "AVAILABLE", entities: [{ entity_type: "PHONE_NUMBER", id: NUMBER }, { entity_type: "WABA", id }] } });
+    fetchMock.mockResolvedValueOnce(health("888")).mockResolvedValueOnce(json({ data: [{ id: "222" }] }));
+    expect(await otherAccountProblem()).toContain("outra conta do WhatsApp");
+    expect(fetchMock.mock.calls.map(([url]) => String(url).split("/v26.0/")[1])).toEqual([`${NUMBER}?fields=health_status`, "777/phone_numbers?fields=id&limit=100"]);
+    // A lista de números da conta tem a palavra final.
+    fetchMock.mockResolvedValueOnce(health("888")).mockResolvedValueOnce(json({ data: [{ id: "222" }, { id: NUMBER }] }));
+    expect(await otherAccountProblem()).toBeNull();
+    fetchMock.mockResolvedValueOnce(health("777")).mockResolvedValueOnce(json({ error: { code: 190 } }, 401)).mockRejectedValueOnce(new TypeError("fetch failed"));
+    expect([await otherAccountProblem(), await otherAccountProblem(), await otherAccountProblem()]).toEqual([null, null, null]);
+    vi.stubEnv("WHATSAPP_BUSINESS_ACCOUNT_ID", "");
+    expect(await otherAccountProblem()).toBeNull();
+    expect(fetchMock).toHaveBeenCalledTimes(7);
+  });
 });
 
 describe("erros e «Testar conexão»", () => {
@@ -264,6 +278,39 @@ describe("erros e «Testar conexão»", () => {
     expect(state({ ...good, accountPhones: { ok: true, data: { data: [{ id: "222" }] } } }, "conta")).toBe("erro");
     expect(state({ ...good, subscribedApps: { ok: true, data: { data: [] } } }, "assinatura")).toBe("erro");
     expect(state({ ...good, subscribedApps: { ok: true, data: { data: [{ whatsapp_business_api_data: { id: "B" } }] } } }, "assinatura")).toBe("info");
+  });
+
+  type Part = NonNullable<NonNullable<NonNullable<NonNullable<DiagnosticsInput["phone"]>["data"]>["health_status"]>["entities"]>[number];
+  /** O número como a Meta responde: o resumo dela e cada parte (número, conta, empresa e app). */
+  const phoneWith = (can_send_message: string, ...entities: Part[]): DiagnosticsInput => ({ ...good, phone: { ok: true, data: { ...good.phone!.data, health_status: { can_send_message, entities } } } });
+  const check = (input: DiagnosticsInput, key: string) => whatsappChecks(input).find((c) => c.key === key);
+
+  it("número em outra conta: aponta a conta certa, para trocar num toque", () => {
+    const other = phoneWith("AVAILABLE", { entity_type: "WABA", id: "888", can_send_message: "AVAILABLE" });
+    const listed = { ok: true, data: { data: [{ id: "222", display_phone_number: "+55 71" }] } };
+    expect(check({ ...other, accountPhones: listed }, "conta")).toMatchObject({ state: "erro", rightAccountId: "888", detail: "O número que envia está em outra conta, a de ID 888. A conta preenchida tem: +55 71 (ID 222).", fix: expect.stringContaining("Troque o WABA ID por 888.") });
+    // Conta errada e sem acesso a ela: a certa ainda aparece.
+    expect(check({ ...other, accountPhones: { ok: false, error: { code: 100, message: "sem acesso" } } }, "conta")?.rightAccountId).toBe("888");
+    expect(check(phoneWith("AVAILABLE", { entity_type: "WABA", id: "777", can_send_message: "AVAILABLE" }), "conta")).toMatchObject({ state: "ok" });
+    // O número está na lista da conta preenchida: ela tem a palavra final.
+    expect(check(other, "conta")).toMatchObject({ state: "ok" });
+  });
+  it("aviso só de ligação não é problema de mensagem; cartão que falta é dito em português", () => {
+    const sip = (code: number) => ({ errors: [{ error_code: code, error_description: "SIP is not enabled", possible_solution: "Enable SIP" }] });
+    const parts: Part[] = [
+      { entity_type: "PHONE_NUMBER", id: NUMBER, can_send_message: "AVAILABLE", ...sip(138024) },
+      { entity_type: "WABA", id: "777", can_send_message: "AVAILABLE" },
+      { entity_type: "APP", id: "42", can_send_message: "AVAILABLE", ...sip(138025) },
+    ];
+    expect(check(phoneWith("BLOCKED", ...parts), "saude")).toMatchObject({ state: "ok" });
+
+    const payment = { error_code: 141006, error_description: "There is an error with the payment method.", possible_solution: "Please add a new payment method to the account." };
+    const noCard = check(phoneWith("BLOCKED", parts[0], { ...parts[1], can_send_message: "BLOCKED", errors: [payment] }, parts[2]), "saude");
+    expect(noCard).toMatchObject({ state: "erro", detail: expect.stringContaining("sem cartão válido"), fix: expect.stringContaining("Adicionar forma de pagamento") });
+    expect(noCard?.detail).not.toMatch(/SIP|payment/);
+
+    const banned = { error_code: 141010, error_description: "Restricted.", possible_solution: "Appeal." };
+    expect(check(phoneWith("LIMITED", { entity_type: "BUSINESS", can_send_message: "LIMITED", errors: [banned] }), "saude")).toMatchObject({ state: "atencao", detail: "Restricted. Appeal." });
   });
 });
 

@@ -30,7 +30,7 @@ import { useLeftOut, type LeftOut } from "./left-out";
 import { useFinanceAction } from "./use-finance-action";
 
 const PAGE_SIZE = 50;
-/** De quanto em quanto tempo a tela relê a situação enquanto a fila da Meta anda, e enquanto ela espera. */
+/** De quanto em quanto tempo a tela relê a situação: com a fila da Meta andando, e com ela ou a análise da mensagem à espera. */
 const REFRESH_MS = 15_000;
 const REFRESH_WAITING_MS = 60_000;
 
@@ -86,7 +86,8 @@ export function BoletoSendView({
 
   const rows = React.useMemo(() => serverRows.map((r) => (marks.has(r.id) ? { ...r, group: marks.get(r.id)! } : r)), [serverRows, marks]);
   const queued = rows.some((r) => r.group === "fila");
-  const refreshMs = !queued ? 0 : meta.running && !meta.paused ? REFRESH_MS : REFRESH_WAITING_MS;
+  const inReview = meta.template.state === "em_analise" || meta.template.buttonsPending;
+  const refreshMs = queued && meta.running && !meta.paused ? REFRESH_MS : queued || inReview ? REFRESH_WAITING_MS : 0;
   React.useEffect(() => {
     if (!refreshMs) return;
     const timer = setInterval(() => document.visibilityState === "visible" && router.refresh(), refreshMs);
@@ -119,7 +120,7 @@ export function BoletoSendView({
         </Notice>
       ) : null}
       <div className="grid gap-4 lg:grid-cols-2">
-        <MetaSendCard meta={meta} rows={rows} chosen={chosen} sample={messages?.meta} canEditTemplates={canEditTemplates} />
+        <MetaSendCard meta={meta} rows={rows} chosen={chosen} message={messages?.meta} canEditTemplates={canEditTemplates} canEditMessage={canEditMessage} />
         <DeviceSendCard run={run} state={device} chosen={chosen} message={messages?.device} canEditMessage={canEditMessage} target={target} onTarget={targetStore.write} />
       </div>
       <Card className="overflow-hidden">

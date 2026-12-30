@@ -14,8 +14,8 @@ import { Progress } from "@/components/ui/progress";
 import { SegmentedControl } from "@/components/ui/segmented-control";
 import { Switch } from "@/components/ui/switch";
 import { callAction } from "@/components/portal-contador/use-run";
-import { BoletoMessageDialog } from "./boleto-message-dialog";
-import { Notice, openConversation, SampleDialog, useMessageExample, type DeviceTarget } from "./boleto-send-parts";
+import { DeviceMessageDialog } from "./boleto-message-dialog";
+import { MessageBubble, Notice, openConversation, SampleDialog, useMessageExample, type DeviceTarget } from "./boleto-send-parts";
 import type { DeviceOutcome, DeviceRun, DeviceRunState } from "./device-run";
 import { useFinanceAction } from "./use-finance-action";
 
@@ -89,7 +89,7 @@ export function DeviceSendCard({
           </>
         )}
       </CardContent>
-      {message && dialog === "mensagem" ? <BoletoMessageDialog message={message} onClose={() => setDialog(null)} /> : null}
+      {message && dialog === "mensagem" ? <DeviceMessageDialog message={message} onClose={() => setDialog(null)} /> : null}
       {message && dialog === "teste" ? <DeviceTestDialog message={message} target={target} onClose={() => setDialog(null)} /> : null}
     </Card>
   );
@@ -122,12 +122,13 @@ function DeviceTestDialog({ message, target, onClose }: { message: BoletoMessage
   return (
     <SampleDialog
       title="Mensagem pelo aplicativo"
-      text={example}
       onAnother={another}
       note={/\{link/.test(message.text) ? "Os links de verdade só entram no envio ao cliente." : undefined}
       test={{ label: "Abrir no WhatsApp", onTest: (phone) => openConversation(deviceSendLinks(phone, example), target) }}
       onClose={onClose}
-    />
+    >
+      <MessageBubble>{example}</MessageBubble>
+    </SampleDialog>
   );
 }
 

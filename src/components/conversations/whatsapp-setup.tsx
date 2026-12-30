@@ -1,8 +1,9 @@
 "use client";
 
 import * as React from "react";
+import { useRouter } from "next/navigation";
 import { AlertTriangle, CheckCircle2, ExternalLink, Info, PlugZap, XCircle } from "lucide-react";
-import { subscribeWhatsappAppAction, testWhatsappConnectionAction } from "@/server/conversations/channel-setup-actions";
+import { saveWhatsappAction, subscribeWhatsappAppAction, testWhatsappConnectionAction } from "@/server/conversations/channel-setup-actions";
 import type { WhatsappSetupStatus } from "@/server/conversations/whatsapp-setup";
 import type { CheckState, WhatsappCheck } from "@/domain/whatsapp-diagnostics";
 import { Button } from "@/components/ui/button";
@@ -139,19 +140,38 @@ function SubscribeApp() {
 
 /** Aba «WhatsApp» de Canais e filas: dados da Meta, endereço do webhook, teste de conexão e o passo a passo da Meta. */
 export function WhatsappSetup({ status, canEdit, canTest, base }: { status: WhatsappSetupStatus; canEdit: boolean; canTest: boolean; base: string }) {
+  const router = useRouter();
   const [pending, startTransition] = React.useTransition();
   const [checks, setChecks] = React.useState<WhatsappCheck[] | null>(null);
   const [numberCase, setNumberCase] = React.useState<NumberCase | null>(null);
   const webhook = `${base}/api/webhooks/whatsapp`;
-  const test = () =>
+  const check = async () => {
+    const r = await testWhatsappConnectionAction();
+    if (!r.ok) return void toast.error(r.error);
+    setChecks(r.data.checks);
+    return r.data.checks.filter((c) => c.state === "erro").length;
+  };
+  const test = () => startTransition(async () => void (await check()));
+  /** Depois de salvar, o resultado aparece mais abaixo na página: o aviso diz se há o que corrigir. */
+  const checkSaved = () =>
     startTransition(async () => {
-      const r = await testWhatsappConnectionAction();
+      const wrong = await check();
+      if (wrong) toast.warning(`A Meta apontou ${wrong === 1 ? "um problema" : `${wrong} problemas`}: veja em «Conexão com a Meta», nesta página.`);
+    });
+  /** Troca só a conta (WABA ID) pela que a Meta diz ser a do número, e confere de novo. */
+  const switchAccount = (businessAccountId: string) =>
+    startTransition(async () => {
+      const { label, displayPhone, appId, phoneNumberId } = status;
+      const r = await saveWhatsappAction({ label, displayPhone, appId, phoneNumberId, businessAccountId, token: "", appSecret: "", verifyToken: "" });
       if (!r.ok) return void toast.error(r.error);
-      setChecks(r.data.checks);
+      toast.success("Conta do WhatsApp trocada");
+      router.refresh();
+      await check();
     });
   return (
     <div className="flex max-w-3xl flex-col gap-4">
-      <WhatsappCredentialsForm status={status} canEdit={canEdit} />
+      {/* A chave refaz o formulário quando a conta muda por aqui. */}
+      <WhatsappCredentialsForm key={status.businessAccountId} status={status} canEdit={canEdit} onSaved={canTest ? checkSaved : undefined} />
 
       <Box title="Webhook no app que recebe">
         <CopyLine label="URL de callback" value={webhook} />
@@ -185,6 +205,11 @@ export function WhatsappSetup({ status, canEdit, canTest, base }: { status: What
                     </p>
                     <p className="break-words text-muted">{c.detail}</p>
                     {c.fix ? <p className="break-words">O que fazer: {c.fix}</p> : null}
+                    {c.rightAccountId && canEdit ? (
+                      <Button variant="outline" size="sm" className="mt-1.5 h-11 md:h-8" disabled={pending} onClick={() => switchAccount(c.rightAccountId!)}>
+                        Usar a conta certa
+                      </Button>
+                    ) : null}
                   </div>
                 </li>
               );

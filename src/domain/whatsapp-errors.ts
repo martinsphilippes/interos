@@ -36,7 +36,7 @@ const TEXTS: Record<number, string> = {
   132007: "O modelo foi recusado pelas regras de conteúdo da Meta.",
   132012: "O modelo foi enviado com um dado em formato que a Meta não aceita.",
   132000: "O modelo foi enviado com quantidade errada de variáveis: sincronize os modelos.",
-  132001: "Modelo inexistente ou não aprovado neste idioma.",
+  132001: "A Meta não encontrou este modelo na conta do número que envia. Se ele foi aprovado agora, espere uns 20 minutos. Se continuar, use «Testar conexão» em Canais e filas › WhatsApp.",
   132015: "Modelo pausado pela Meta por baixa qualidade.",
   132016: "Modelo desativado pela Meta por baixa qualidade.",
   133010: "O número não está registrado na Cloud API: refaça o registro com o PIN de verificação em duas etapas.",

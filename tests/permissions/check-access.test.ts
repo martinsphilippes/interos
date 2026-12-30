@@ -282,8 +282,8 @@ describe("repositório real", () => {
   // encerrar a importação, baixar um, a planilha e o arquivo da exportação) no portal.
   // WhatsApp pela tela: + 3 actions (salvar os dados da Meta, pausar e assinar o app na conta).
   // Bradesco (parte 2b-2d-4): + 1 rota de cron, isenta (o banco de hora em hora, /api/cron/banco).
-  it("inventário: 153 páginas (16 isentas; 25 do Portal do Contador; 14 do app do cliente), 523 funções 'use server' (8 isentas; 78 do portal; 14 do app), 66 handlers de API (26 isentos) e 8 rotas do app", () => {
-    expect(report.totals).toMatchObject({ pages: 153, pagesExempt: 16, serverFunctions: 523, serverFunctionsExempt: 8, apiHandlers: 66, apiExempt: 26, portalPages: 25, portalServerFunctions: 78, portalApiHandlers: 14, clientPages: 14, clientServerFunctions: 14, clientHandlers: 8 });
+  it("inventário: 153 páginas (16 isentas; 25 do Portal do Contador; 14 do app do cliente), 524 funções 'use server' (8 isentas; 78 do portal; 14 do app), 66 handlers de API (26 isentos) e 8 rotas do app", () => {
+    expect(report.totals).toMatchObject({ pages: 153, pagesExempt: 16, serverFunctions: 524, serverFunctionsExempt: 8, apiHandlers: 66, apiExempt: 26, portalPages: 25, portalServerFunctions: 78, portalApiHandlers: 14, clientPages: 14, clientServerFunctions: 14, clientHandlers: 8 });
   });
 
   it("categorias estruturais zeradas: toda página/função/rota tem dono, toda chave existe, todo guard aponta para função, nenhum público trocado", () => {

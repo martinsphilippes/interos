@@ -21,21 +21,20 @@ import { notify } from "@/server/notifications";
 import { getDepartmentManager } from "@/server/workflow/service";
 import { canSendWhatsapp, getWhatsappCredentials, isWhatsappConnected } from "@/server/integrations/whatsapp-credentials";
 import { sendOrRecord, type CommunicationStatusChange } from "@/server/integrations/communications";
-import { createWhatsappTemplate, uploadTemplateSample, whatsappMessagingLimit } from "@/server/integrations/whatsapp-cloud";
-import { listTemplates, META_STATUS, templateId, templateKeyOf, syncTemplatesFromMeta } from "@/server/conversations/templates";
+import { createWhatsappTemplate, otherAccountProblem, uploadTemplateSample, whatsappMessagingLimit } from "@/server/integrations/whatsapp-cloud";
+import { listTemplates, META_STATUS, syncTemplatesFromMeta, templateId, templateKeyOf } from "@/server/conversations/templates";
 import { attachPortalLinkCommunication, createMessagePortalLink, revokePortalLink } from "@/server/portal/service";
 import { billingMobile } from "@/domain/billing-recipient";
 import { boletoPrintModel, formatDocumentNumber } from "@/domain/boleto-print";
 import { linhaDigitavelToBarcode, type BankCollectionSettings } from "@/domain/bradesco-cobranca";
 import {
   advancedStatus,
-  BOLETO_TEMPLATE_BODY,
+  BOLETO_RESERVE_FOOTER,
   BOLETO_TEMPLATE_KINDS,
   BOLETO_TEMPLATE_LANGUAGE,
   boletoCopyCodes,
   boletoSendBlock,
   boletoTemplateOf,
-  boletoTemplateParams,
   currentSend,
   dailyRoom,
   DEFAULT_DAILY_LIMIT,
@@ -50,7 +49,6 @@ import {
   refusalKind,
   SAMPLE_BILLING,
   SAMPLE_CLIENT,
-  SAMPLE_PORTAL_URL,
   sendableBoletoTemplate,
   SEND_HOURS,
   sendGroup,
@@ -63,6 +61,7 @@ import {
   type SendBlock,
   type SendGroup,
 } from "@/domain/boleto-send";
+import { boletoMetaBody, boletoMetaParams, boletoMetaText, boletoMetaTextProblem, boletoMetaValues, lastApprovedMetaText, normalizeBoletoMetaText, sampleBoletoMetaValues } from "@/domain/boleto-meta-text";
 import { boletoText, boletoTextValues, DEFAULT_BOLETO_TEXT, sampleBoletoValues, type BoletoLinks, type BoletoTextValues } from "@/domain/boleto-text";
 import { boletoTextFor, type BoletoMessageText } from "@/domain/boleto-variation";
 import { fillTemplate } from "@/domain/message-variables";
@@ -84,7 +83,7 @@ import {
 } from "@/domain/types";
 import { dateKey } from "@/lib/format";
 import { assertContractsAccess, filterContractsByScope } from "./access";
-import { currentBoletoText, type CurrentBoletoText } from "./boleto-message";
+import { currentBoletoMetaText, currentBoletoText, saveBoletoMetaText, type CurrentBoletoMetaText, type CurrentBoletoText } from "./boleto-message";
 import { billingBoletoPdf, productionCollection, renderBoletoPdf } from "./boleto-pdf";
 import { billingLabel, generatedBoletoRef } from "./billing-message";
 import { SYSTEM_ACTOR } from "./billing";
@@ -227,6 +226,21 @@ async function requireBeneficiary(): Promise<Beneficiary> {
   return beneficiary;
 }
 
+/** O texto da Meta em uso e os modelos que já foram para ela. */
+interface MetaMessage {
+  text: string;
+  templates: MessageTemplate[];
+}
+
+async function metaMessage(): Promise<MetaMessage> {
+  const [{ text }, templates] = await Promise.all([currentBoletoMetaText(), listTemplates()]);
+  return { text, templates };
+}
+
+/** O modelo aprovado com o texto em uso; o dos botões só serve para boleto que tem o que copiar. */
+const readyTemplate = ({ text, templates }: MetaMessage, billing: Pick<Billing, "boleto" | "pix"> = SAMPLE_BILLING) =>
+  sendableBoletoTemplate(templates, boletoMetaBody(text), boletoCopyCodes(billing) ? BOLETO_TEMPLATE_KINDS : ["codigo"]);
+
 // ---------------------------------------------------------------------------
 // Estado da fila (setting `envio_boletos`)
 // ---------------------------------------------------------------------------
@@ -316,10 +330,17 @@ export interface QueueResult {
   refused: { id: string; text: string }[];
 }
 
+/** Com o número em outra conta do WhatsApp, a Meta recusaria todos: diz antes, com o que fazer. */
+async function requireRightAccount(): Promise<void> {
+  const problem = await otherAccountProblem();
+  if (problem) throw new BusinessError(problem);
+}
+
 /** Põe na fila os boletos que podem sair; o resto volta com o motivo. */
 export async function queueBoletoSends(user: CurrentUser, ids: string[], now: Date = new Date()): Promise<QueueResult> {
   if (!(await isWhatsappConnected())) throw new BusinessError("O WhatsApp da Meta ainda não está ligado");
-  if (!sendableBoletoTemplate(await listTemplates())) throw new BusinessError("A mensagem dos boletos ainda não foi aprovada pela Meta");
+  if (!readyTemplate(await metaMessage())) throw new BusinessError("A mensagem dos boletos ainda não foi aprovada pela Meta");
+  await requireRightAccount();
   const contexts = await contextsFor(user, ids, now);
   const nowMs = now.getTime();
   const refused: QueueResult["refused"] = [];
@@ -383,10 +404,10 @@ async function recoverInterrupted(now: Date): Promise<void> {
 }
 
 /** O que segura a fila agora; null = pode enviar. */
-async function queueHold(state: QueueState, templates: MessageTemplate[], now: Date): Promise<string | null> {
+async function queueHold(state: QueueState, message: MetaMessage, now: Date): Promise<string | null> {
   if (!(await isWhatsappConnected())) return "WhatsApp da Meta desligado";
   if (state.paused) return state.paused.reason;
-  if (!sendableBoletoTemplate(templates)) return "A mensagem dos boletos não está aprovada na Meta";
+  if (!readyTemplate(message)) return "A mensagem dos boletos não está aprovada na Meta";
   if (!inSendHours(now)) return `Fora do horário de envio (${SEND_HOURS.from}h às ${SEND_HOURS.to}h)`;
   return null;
 }
@@ -400,9 +421,10 @@ export async function runBoletoQueue(budgetMs: number, now: Date = new Date()): 
   await recoverInterrupted(now);
   const waiting = await billingsBySend("na_fila");
   if (waiting.length === 0) return "nada na fila";
-  const templates = await listTemplates();
+  // O texto e os modelos são lidos juntos e valem até o fim da rodada: quem editar no meio não mistura os dois.
+  const message = await metaMessage();
   const state = await queueState();
-  const hold = await queueHold(state, templates, now);
+  const hold = await queueHold(state, message, now);
   if (hold) return `${waiting.length} na fila · ${hold}`;
   const leaseId = randomUUID();
   const until = new Date(now.getTime() + budgetMs + 90_000).toISOString();
@@ -412,7 +434,7 @@ export async function runBoletoQueue(budgetMs: number, now: Date = new Date()): 
   const run = { sent: 0, failed: 0, inARow: 0, note: "", stop: false, crash: undefined as unknown };
   const people = new Set<string>();
   try {
-    const [limit, used] = await Promise.all([readDailyLimit(state, now), numbersLast24h(now)]);
+    const [limit, used, beneficiary] = await Promise.all([readDailyLimit(state, now), numbersLast24h(now), requireBeneficiary()]);
     const sendOne = async (ctx: SendContext) => {
       const { billing: b, client, mobile } = ctx;
       const queuedBy: UserRef = { id: b.boletoSend!.by, name: b.boletoSend!.byName ?? SYSTEM_ACTOR.name };
@@ -454,16 +476,16 @@ export async function runBoletoQueue(budgetMs: number, now: Date = new Date()): 
       } catch (error) {
         return fail(errorText(error));
       }
-      const copyCodes = boletoCopyCodes(full);
-      const ready = sendableBoletoTemplate(templates, copyCodes ? BOLETO_TEMPLATE_KINDS : ["codigo"]);
+      const ready = readyTemplate(message, full);
       if (!ready) return fail("Boleto sem Pix para copiar: só sai quando a Meta aprovar a mensagem sem botões");
-      const link = await createMessagePortalLink({ clientId: client.id, contractId: b.contractId, label: `Boleto · ${billingLabel(b)}`, communicationId }, queuedBy);
-      if (!link) return fail("Não foi possível gerar o link do portal do cliente");
+      const link = message.text.includes("{linkPortal}") ? await createMessagePortalLink({ clientId: client.id, contractId: b.contractId, label: `Boleto · ${billingLabel(b)}`, communicationId }, queuedBy) : undefined;
+      if (link === null) return fail("Não foi possível gerar o link do portal do cliente");
+      const values = boletoMetaValues({ billing: full, client, contactName: mobile.contact?.name, beneficiary, portalUrl: link?.url ?? "" });
       const sent = await sendOrRecord({
         id: communicationId,
         channel: "whatsapp",
         to: mobile.to,
-        ...templateMessage(ready, { billing: full, client, portalUrl: link.url, document }),
+        ...templateMessage(ready, message.text, values, full, document),
         clientId: client.id,
         contactId: mobile.contact?.id,
         entity: { type: "billing", id: b.id },
@@ -474,10 +496,10 @@ export async function runBoletoQueue(budgetMs: number, now: Date = new Date()): 
         await changeAttempt(b.id, communicationId, "enviando", (s) => ({ ...s, status: "enviada", at: nowIso() }));
         run.sent += 1;
         run.inARow = 0;
-        await recordSent(ctx, sent.communication, queuedBy, { linkId: link.linkId });
+        await recordSent(ctx, sent.communication, queuedBy, { linkId: link?.linkId });
         return;
       }
-      if (!sent.unanswered) await discardLink(link.linkId);
+      if (!sent.unanswered) await discardLink(link?.linkId);
       const error = sent.error ?? "A mensagem não saiu";
       const refusal = sent.retryable ? "ritmo" : refusalKind(sent.errorCode);
       if (refusal === "cliente") return fail(sent.unanswered ? `${error} Não dá para saber se a mensagem saiu.` : error, sent.unanswered);
@@ -748,35 +770,39 @@ async function sampleBoletoPdf(): Promise<Uint8Array<ArrayBuffer>> {
 }
 
 /** A mensagem de um boleto no modelo aprovado: o que vai para a Meta e o que fica gravado (sem o link do portal). */
-function templateMessage({ kind, template }: { kind: BoletoTemplateKind; template: MessageTemplate }, data: { billing: SendBilling; client: Pick<Client, "legalName" | "tradeName">; portalUrl: string; document: { bytes: Uint8Array<ArrayBuffer>; filename: string } }) {
-  const params = boletoTemplateParams(data.billing, data.client, data.portalUrl);
+function templateMessage({ kind, template }: { kind: BoletoTemplateKind; template: MessageTemplate }, text: string, values: BoletoTextValues, billing: SendBilling, document: { bytes: Uint8Array<ArrayBuffer>; filename: string }) {
+  const params = boletoMetaParams(text, values);
   return {
     text: fillTemplate(template.body, params),
-    recordText: fillTemplate(template.body, boletoTemplateParams(data.billing, data.client, PORTAL_URL_MASK)),
+    recordText: fillTemplate(template.body, boletoMetaParams(text, { ...values, linkPortal: PORTAL_URL_MASK })),
     templateKey: templateKeyOf(template),
-    whatsappTemplate: { name: template.name, language: template.language, params, document: data.document, copyCodes: kind === "botao" ? (boletoCopyCodes(data.billing) ?? undefined) : undefined },
+    whatsappTemplate: { name: template.name, language: template.language, params, document, copyCodes: kind === "botao" ? (boletoCopyCodes(billing) ?? undefined) : undefined },
   };
 }
 
-/** Cria na Meta os dois modelos dos boletos (só os que faltam ou foram recusados, em versão nova). */
-export async function createBoletoTemplates(actor: UserRef): Promise<{ created: number; errors: string[] }> {
+/** Manda este texto para a análise da Meta, nos dois modelos (só os que faltam ou foram recusados, em versão nova). */
+async function submitTemplates(text: string, actor: UserRef): Promise<{ created: number; errors: string[] }> {
   if (!(await getWhatsappCredentials()).businessAccountId) throw new BusinessError("Falta o ID da conta do WhatsApp Business (WABA ID, em Canais e filas › WhatsApp) para criar a mensagem na Meta");
-  const templates = await listTemplates();
-  const latest = latestBoletoTemplates(templates);
-  const missing = BOLETO_TEMPLATE_KINDS.filter((kind) => !latest[kind] || latest[kind].status === "rejeitado" || latest[kind].status === "desativado");
+  const [templates, beneficiary] = await Promise.all([listTemplates(), requireBeneficiary()]);
+  const body = boletoMetaBody(text);
+  const latest = latestBoletoTemplates(templates, body);
+  const missing = BOLETO_TEMPLATE_KINDS.filter((kind) => !latest[kind] || latest[kind].status === "rejeitado");
   if (missing.length === 0) return { created: 0, errors: [] };
+  await requireRightAccount();
   const sample = await uploadTemplateSample(await sampleBoletoPdf(), "boleto-exemplo.pdf");
   if (!sample.ok) throw new BusinessError(`A Meta não aceitou o PDF de exemplo: ${sample.error}`);
   const errors: string[] = [];
   let created = 0;
   for (const kind of missing) {
     const name = nextBoletoTemplateName(kind, templates);
+    const footer = kind === "codigo" ? BOLETO_RESERVE_FOOTER : undefined;
     const meta = await createWhatsappTemplate({
       name,
       language: BOLETO_TEMPLATE_LANGUAGE,
       category: "UTILITY",
-      body: BOLETO_TEMPLATE_BODY,
-      examples: boletoTemplateParams(SAMPLE_BILLING, SAMPLE_CLIENT, SAMPLE_PORTAL_URL),
+      body,
+      footer,
+      examples: boletoMetaParams(text, sampleBoletoMetaValues(beneficiary)),
       documentSample: sample.handle,
       copyCodes: kind === "botao" ? (boletoCopyCodes(SAMPLE_BILLING) ?? undefined) : undefined,
     });
@@ -787,10 +813,12 @@ export async function createBoletoTemplates(actor: UserRef): Promise<{ created: 
     await createIfAbsent<MessageTemplate>(COLLECTIONS.messageTemplates, templateId(name, BOLETO_TEMPLATE_LANGUAGE), {
       name,
       language: BOLETO_TEMPLATE_LANGUAGE,
-      category: "utilidade",
+      category: meta.category === "MARKETING" ? "marketing" : "utilidade",
       status: META_STATUS[meta.status] ?? "em_analise",
-      body: BOLETO_TEMPLATE_BODY,
-      sentBody: BOLETO_TEMPLATE_BODY,
+      body,
+      sentBody: body,
+      sourceText: text,
+      footer,
       header: "document",
       variables: [],
       context: "cobranca",
@@ -802,16 +830,41 @@ export async function createBoletoTemplates(actor: UserRef): Promise<{ created: 
   return { created, errors };
 }
 
+/** «Criar a mensagem na Meta»: o texto em uso. */
+export async function createBoletoTemplates(actor: UserRef): Promise<{ created: number; errors: string[] }> {
+  return submitTemplates((await currentBoletoMetaText()).text, actor);
+}
+
+/**
+ * «Editar a mensagem» da via da Meta: o texto novo vai para a análise e passa a ser o da empresa. Se a Meta não aceita
+ * nem analisar, nada muda e a pessoa corrige na janela. Sem a conta ligada, fica guardado até «Criar a mensagem na Meta».
+ */
+export async function saveBoletoMetaMessage(input: string, actor: UserRef): Promise<{ state: MetaSendStatus["template"]["state"] }> {
+  const text = normalizeBoletoMetaText(input);
+  const problem = boletoMetaTextProblem(text);
+  if (problem) throw new BusinessError(problem);
+  let state: MetaSendStatus["template"]["state"] = "falta";
+  if ((await getWhatsappCredentials()).businessAccountId) {
+    const { errors } = await submitTemplates(text, actor);
+    ({ state } = templateState({ text, templates: await listTemplates() }));
+    if (state === "falta" || state === "recusada") throw new BusinessError(`A Meta não aceitou a mensagem: ${errors[0] ?? "sem motivo informado"}`);
+  }
+  await saveBoletoMetaText(text, actor);
+  return { state };
+}
+
 /** Manda a mensagem de verdade, com dados inventados, para um número de quem está testando. */
 export async function sendBoletoTest(phone: string, actor: UserRef): Promise<void> {
   const to = mobileDigits(phone);
   if (!to) throw new BusinessError("Digite um celular com DDD");
-  const ready = sendableBoletoTemplate(await listTemplates());
+  const [message, beneficiary] = await Promise.all([metaMessage(), requireBeneficiary()]);
+  const ready = readyTemplate(message);
   if (!ready) throw new BusinessError("A mensagem dos boletos ainda não foi aprovada pela Meta");
+  await requireRightAccount();
   const sent = await sendOrRecord({
     channel: "whatsapp",
     to,
-    ...templateMessage(ready, { billing: SAMPLE_BILLING, client: SAMPLE_CLIENT, portalUrl: SAMPLE_PORTAL_URL, document: { bytes: await sampleBoletoPdf(), filename: "boleto-exemplo.pdf" } }),
+    ...templateMessage(ready, message.text, sampleBoletoMetaValues(beneficiary), SAMPLE_BILLING, { bytes: await sampleBoletoPdf(), filename: "boleto-exemplo.pdf" }),
     actor,
     whenNotConnected: "nao_enviada",
   });
@@ -885,7 +938,18 @@ export interface MetaSendStatus {
   connected: boolean;
   /** ID da conta configurado: dá para criar a mensagem na Meta. */
   account: boolean;
-  template: { state: "falta" | "em_analise" | "recusada" | "pausada" | "aprovada"; kind?: BoletoTemplateKind; name?: string; reason?: string };
+  template: {
+    state: "falta" | "em_analise" | "recusada" | "pausada" | "aprovada";
+    /** "codigo": vai sem os botões de copiar. */
+    kind?: BoletoTemplateKind;
+    name?: string;
+    /** Já dá para enviar, mas a versão com os botões ainda está na análise. */
+    buttonsPending?: boolean;
+    /** A Meta classificou como propaganda: custa mais e pode não chegar a todos. */
+    marketing?: boolean;
+    /** O último texto que ela aprovou, quando o de agora não está aprovado. */
+    lastApproved?: string;
+  };
   /** O que a Meta respondeu sobre cada versão da mensagem. */
   review: BoletoReview;
   /** Clientes diferentes por 24 h; null = sem limite. */
@@ -902,18 +966,18 @@ export interface MetaSendStatus {
 }
 
 export async function metaSendStatus(now: Date = new Date()): Promise<MetaSendStatus> {
-  const [state, templates, used, whatsapp] = await Promise.all([queueState(), listTemplates(), numbersLast24h(now), getWhatsappCredentials()]);
+  const [state, message, used, whatsapp] = await Promise.all([queueState(), metaMessage(), numbersLast24h(now), getWhatsappCredentials()]);
   return {
     connected: canSendWhatsapp(whatsapp),
     account: Boolean(whatsapp.businessAccountId),
-    template: templateState(templates),
-    review: boletoReview(templates),
+    template: templateState(message),
+    review: boletoReview(message.templates, boletoMetaBody(message.text)),
     limit: state.limit ? parseMessagingLimit(state.limit.tier) : DEFAULT_DAILY_LIMIT,
     limitKnown: Boolean(state.limit),
     used: used.size,
     paused: state.paused ?? undefined,
     running: Boolean(state.lease && state.lease.until > now.toISOString()),
-    hold: (await queueHold(state, templates, now)) ?? undefined,
+    hold: (await queueHold(state, message, now)) ?? undefined,
     lastRun: state.lastRun,
   };
 }
@@ -922,50 +986,57 @@ export async function metaSendStatus(now: Date = new Date()): Promise<MetaSendSt
 export async function checkBoletoTemplates(): Promise<BoletoReview & { ready: boolean }> {
   const read = await syncTemplatesFromMeta();
   if (!read.ok) throw new BusinessError(`A Meta não respondeu: ${read.error ?? "tente de novo em alguns minutos"}`);
-  const templates = await listTemplates();
-  return { ...boletoReview(templates), ready: Boolean(sendableBoletoTemplate(templates)) };
+  const message = await metaMessage();
+  return { ...boletoReview(message.templates, boletoMetaBody(message.text)), ready: Boolean(readyTemplate(message)) };
 }
 
-function templateState(templates: MessageTemplate[]): MetaSendStatus["template"] {
-  const ready = sendableBoletoTemplate(templates);
-  if (ready) return { state: "aprovada", kind: ready.kind, name: ready.template.name };
-  // Desativado não foi recusado: saiu da conta (ou a conta mudou), e é só criar de novo.
-  const latest = Object.values(latestBoletoTemplates(templates)).filter((t) => t.status !== "desativado");
-  if (latest.length === 0) return { state: "falta" };
-  if (latest.some((t) => t.status === "em_analise" || t.status === "rascunho")) return { state: "em_analise" };
+function templateState(message: MetaMessage): MetaSendStatus["template"] {
+  const { text, templates } = message;
+  const ready = readyTemplate(message);
+  const byKind = latestBoletoTemplates(templates, boletoMetaBody(text));
+  if (ready)
+    return {
+      state: "aprovada",
+      kind: ready.kind,
+      name: ready.template.name,
+      marketing: ready.template.category === "marketing" || undefined,
+      buttonsPending: (ready.kind === "codigo" && byKind.botao?.status === "em_analise") || undefined,
+    };
+  const latest = Object.values(byKind);
+  const about = { marketing: latest.some((t) => t.category === "marketing") || undefined, lastApproved: lastApprovedMetaText(templates, text) };
+  if (latest.length === 0) return { ...about, state: "falta" };
+  if (latest.some((t) => t.status === "em_analise" || t.status === "rascunho")) return { ...about, state: "em_analise" };
   const paused = latest.find((t) => t.status === "pausado");
-  if (paused) return { state: "pausada", name: paused.name };
-  const refused = latest.find((t) => t.rejectedReason) ?? latest[0];
-  return { state: "recusada", kind: boletoTemplateOf(refused.name)?.kind, name: refused.name, reason: refused.rejectedReason };
+  if (paused) return { ...about, state: "pausada", name: paused.name };
+  return { ...about, state: "recusada", kind: boletoTemplateOf(latest[0].name)?.kind, name: latest[0].name };
 }
 
-/** A mensagem de cada via: a da Meta pronta, com dados inventados; a do aparelho, o texto e os dados para a prévia. */
+/** A mensagem de cada via: o texto em uso e os dados inventados da prévia. */
 export interface BoletoMessages {
-  meta: string;
+  meta: CurrentBoletoMetaText & { sample: BoletoTextValues };
   device: CurrentBoletoText & { sample: BoletoTextValues };
 }
 
-/** null: falta o beneficiário do contrato de cobrança, que vai nas duas mensagens. */
+/** null: falta o beneficiário do contrato de cobrança, que pode ir nas duas mensagens. */
 export async function boletoMessages(): Promise<BoletoMessages | null> {
-  const [beneficiary, current] = await Promise.all([boletoBeneficiary(), currentBoletoText()]);
+  const [beneficiary, meta, device] = await Promise.all([boletoBeneficiary(), currentBoletoMetaText(), currentBoletoText()]);
   if (!beneficiary) return null;
-  return {
-    meta: fillTemplate(BOLETO_TEMPLATE_BODY, boletoTemplateParams(SAMPLE_BILLING, SAMPLE_CLIENT, SAMPLE_PORTAL_URL)),
-    device: { ...current, sample: sampleBoletoValues(beneficiary) },
-  };
+  return { meta: { ...meta, sample: sampleBoletoMetaValues(beneficiary) }, device: { ...device, sample: sampleBoletoValues(beneficiary) } };
 }
 
 /** O texto que cada via manda para esta cobrança (com os links mascarados). */
-export async function previewBoletoSend(user: CurrentUser, billingId: string): Promise<{ client: string; contact?: string; phone?: string; meta: string; device: string }> {
+export async function previewBoletoSend(user: CurrentUser, billingId: string): Promise<{ client: string; contact?: string; phone?: string; meta: string; metaButtons: boolean; device: string }> {
   const now = new Date();
-  const [[ctx], beneficiary, current] = await Promise.all([contextsFor(user, [billingId], now), requireBeneficiary(), currentBoletoText()]);
+  const [[ctx], beneficiary, message, current] = await Promise.all([contextsFor(user, [billingId], now), requireBeneficiary(), metaMessage(), currentBoletoText()]);
   if (!ctx?.client || !ctx.contract) throw new BusinessError("Cobrança não encontrada");
-  const values = valuesFor(ctx, ctx.client, beneficiary, MASKED_LINKS);
+  const { billing, client, mobile } = ctx;
+  const values = valuesFor(ctx, client, beneficiary, MASKED_LINKS);
   return {
-    client: clientName(ctx.client),
-    contact: ctx.mobile?.name,
-    phone: displayPhone(ctx.mobile?.to) || undefined,
-    meta: fillTemplate(BOLETO_TEMPLATE_BODY, boletoTemplateParams(ctx.billing, ctx.client, PORTAL_URL_MASK)),
+    client: clientName(client),
+    contact: mobile?.name,
+    phone: displayPhone(mobile?.to) || undefined,
+    meta: boletoMetaText(message.text, boletoMetaValues({ billing, client, contactName: mobile?.contact?.name, beneficiary, portalUrl: PORTAL_URL_MASK })),
+    metaButtons: readyTemplate(message, billing)?.kind === "botao",
     device: boletoText(boletoTextFor(current, values, billingId, now), values),
   };
 }

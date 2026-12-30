@@ -10,9 +10,8 @@ import "server-only";
 import { toInternationalDigits } from "@/components/clients/contact-links";
 import type { WhatsappMediaKind } from "@/domain/types";
 import { whatsappErrorText, type MetaApiError } from "@/domain/whatsapp-errors";
-import type { MetaReply } from "@/domain/whatsapp-diagnostics";
+import { accountOfPhone, hasPhone, type AccountPhones, type MetaReply, type PhoneReply, type TokenReply } from "@/domain/whatsapp-diagnostics";
 import { readBodyLimited } from "@/server/files/http";
-import type { TokenReply } from "@/domain/whatsapp-diagnostics";
 import { GRAPH_VERSION } from "./meta-graph";
 import type { ProviderResult } from "./providers";
 import { getWhatsappCredentials } from "./whatsapp-credentials";
@@ -194,6 +193,19 @@ export interface MetaTemplate {
 
 const NO_ACCOUNT = "Falta o WABA ID (ou o Access Token) em Canais e filas › WhatsApp";
 
+/**
+ * O número que envia está em outra conta? Modelo aprovado na conta preenchida não serviria para ele. null = está nela, ou
+ * a Meta não disse (não impede).
+ */
+export async function otherAccountProblem(): Promise<string | null> {
+  const { token, phoneNumberId, businessAccountId } = await getWhatsappCredentials();
+  if (!token || !phoneNumberId || !businessAccountId) return null;
+  const owner = accountOfPhone((await call<PhoneReply>(`${GRAPH}/${encodeURIComponent(phoneNumberId)}?fields=health_status`, token)).data);
+  if (!owner || owner === businessAccountId) return null;
+  if (hasPhone((await call<AccountPhones>(`${GRAPH}/${encodeURIComponent(businessAccountId)}/phone_numbers?fields=id&limit=100`, token)).data, phoneNumberId)) return null;
+  return "O número que envia está em outra conta do WhatsApp: mensagem aprovada nesta não serve para ele. Em Canais e filas › WhatsApp, toque em «Testar conexão» e depois em «Usar a conta certa».";
+}
+
 /** Lista os modelos da conta do WhatsApp Business (WABA ID). `complete`: leu até o fim, e o que não veio não está lá. */
 export async function listWhatsappTemplates(): Promise<{ ok: true; templates: MetaTemplate[]; complete: boolean } | { ok: false; error: string }> {
   const { token, businessAccountId } = await getWhatsappCredentials();
@@ -227,8 +239,8 @@ export interface NewWhatsappTemplate {
   copyCodes?: CopyCodes;
 }
 
-/** Envia um modelo novo para análise da Meta. */
-export async function createWhatsappTemplate(input: NewWhatsappTemplate): Promise<{ ok: true; id: string; status: string } | { ok: false; error: string }> {
+/** Envia um modelo novo para análise da Meta. `category`: a que ela escolheu, quando já diz (pode não ser a pedida). */
+export async function createWhatsappTemplate(input: NewWhatsappTemplate): Promise<{ ok: true; id: string; status: string; category?: string } | { ok: false; error: string }> {
   const { token, businessAccountId } = await getWhatsappCredentials();
   if (!token || !businessAccountId) return { ok: false, error: NO_ACCOUNT };
   const components: unknown[] = [];
@@ -236,10 +248,10 @@ export async function createWhatsappTemplate(input: NewWhatsappTemplate): Promis
   components.push({ type: "BODY", text: input.body, ...(input.examples.length ? { example: { body_text: [input.examples] } } : {}) });
   if (input.footer) components.push({ type: "FOOTER", text: input.footer });
   if (input.copyCodes) components.push({ type: "BUTTONS", buttons: copyButtons(input.copyCodes).map((button) => ({ type: "PAYMENT_REQUEST", ...button })) });
-  const reply = await call<{ id?: string; status?: string }>(`${GRAPH}/${encodeURIComponent(businessAccountId)}/message_templates`, token, {
+  const reply = await call<{ id?: string; status?: string; category?: string }>(`${GRAPH}/${encodeURIComponent(businessAccountId)}/message_templates`, token, {
     body: { name: input.name, language: input.language, category: input.category, components },
   });
-  if (reply.ok && reply.data?.id) return { ok: true, id: reply.data.id, status: reply.data.status ?? "PENDING" };
+  if (reply.ok && reply.data?.id) return { ok: true, id: reply.data.id, status: reply.data.status ?? "PENDING", category: reply.data.category };
   return { ok: false, error: errorOf(reply, "modelo recusado") };
 }
 

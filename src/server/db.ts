@@ -1,4 +1,4 @@
-import { docdb, type DocumentData, type DocumentReference, type DocumentSnapshot, type Query, type Transaction, type WhereFilterOp } from "./docdb";
+import { docdb, FieldValue, type DocumentData, type DocumentReference, type DocumentSnapshot, type Query, type Transaction, type WhereFilterOp } from "./docdb";
 import { COLLECTIONS, type BaseEntity, type CollectionName } from "@/domain/types";
 import { ORGANIZATION_ID } from "@/domain/constants";
 import { dateKey } from "@/lib/format";
@@ -222,10 +222,13 @@ export async function batchSet(
   }
 }
 
-/** Remove chaves com `undefined` (o docdb também descarta, mas o seed e os lotes passam por aqui). */
+/**
+ * Remove chaves com `undefined` (o docdb também descarta, mas o seed e os lotes passam por aqui). `FieldValue` passa
+ * inteiro: copiado como objeto comum, seria gravado no campo em vez de apagá-lo.
+ */
 export function stripUndefined<T>(value: T): T {
   if (Array.isArray(value)) return value.map((v) => stripUndefined(v)) as T;
-  if (value && typeof value === "object") {
+  if (value && typeof value === "object" && !(value instanceof FieldValue)) {
     const out: Record<string, unknown> = {};
     for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
       if (v !== undefined) out[k] = stripUndefined(v);
