@@ -132,3 +132,17 @@ export function mobileDigits(value: string | undefined | null): string {
   const d = nationalNumber(withNinthDigit(value));
   return /^[1-9]{2}9\d{8}$/.test(d) ? `55${d}` : "";
 }
+
+/** Telefone fixo brasileiro com DDD, pronto para o WhatsApp ("558835115752"). "" quando não é fixo. */
+export function landlineDigits(value: string | undefined | null): string {
+  const d = nationalNumber(value);
+  return /^[1-9]{2}[2-5]\d{7}$/.test(d) ? `55${d}` : "";
+}
+
+/**
+ * Número do campo «WhatsApp» do cadastro: celular ou fixo. O fixo pode ter WhatsApp Business, e só vale aqui, onde
+ * alguém confirmou; no campo «Telefone», use `mobileDigits`.
+ */
+export function whatsappDigits(value: string | undefined | null): string {
+  return mobileDigits(value) || landlineDigits(value);
+}

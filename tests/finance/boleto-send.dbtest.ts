@@ -233,13 +233,20 @@ describe("pela Meta", () => {
       new Map([
         [sent.id, "O boleto já foi enviado"],
         [waiting.id, "Já está na fila de envio pela Meta"],
-        [landline.id, "Sem celular do cliente no cadastro"],
+        [landline.id, "Só tem telefone fixo. Se ele tiver WhatsApp, coloque no campo WhatsApp do cadastro"],
         [accountant.id, "Sem celular do cliente no cadastro"],
         [paid.id, "Já foi paga"],
         [overdue.id, "Venceu antes do envio: cobre pela tela Cobranças"],
         [noBoleto.id, "Sem boleto pronto para enviar"],
       ]),
     );
+  });
+
+  it("fixo no campo WhatsApp recebe o boleto pela Meta", async () => {
+    const b = await boleto({}, { whatsapp: "(88) 3511-0001", phone: "(88) 3511-0001" });
+    expect(await queueBoletoSends(ANA, [b.id])).toMatchObject({ queued: 1, refused: [] });
+    await runBoletoQueue(60_000);
+    expect(await sendOf(b)).toMatchObject({ status: "enviada", to: "558835110001", attempt: 1 });
   });
 
   it("boleto trocado pode ser enviado de novo", async () => {
