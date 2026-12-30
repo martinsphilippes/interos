@@ -3,6 +3,7 @@
 import * as React from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { ChevronDown } from "lucide-react";
+import { SearchableSelect } from "./searchable-select";
 import { cn } from "@/lib/utils";
 
 export interface UrlSelectProps {
@@ -46,7 +47,7 @@ export function UrlSelect({ param, value, options, label, allLabel, resetValue, 
     <label className={cn("relative inline-flex w-full min-w-0 items-center sm:min-w-[170px]", className)}>
       <span className="sr-only">{label}</span>
       {icon ? <span className="pointer-events-none absolute left-3 text-muted [&_svg]:size-4">{icon}</span> : null}
-      <select
+      <SearchableSelect
         value={value}
         onChange={(e) => onChange(e.target.value)}
         disabled={disabled}
@@ -62,7 +63,7 @@ export function UrlSelect({ param, value, options, label, allLabel, resetValue, 
             {o.label}
           </option>
         ))}
-      </select>
+      </SearchableSelect>
       <ChevronDown className="pointer-events-none absolute right-2.5 size-4 text-muted" aria-hidden />
     </label>
   );

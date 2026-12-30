@@ -6,6 +6,7 @@ import { ChevronDown, Network } from "lucide-react";
 import { RANKING_SCOPE_LABELS, RANKING_SCOPES, type RankingScope } from "@/server/performance/schemas";
 import { DEPARTMENT_LABELS, type DepartmentKey } from "@/domain/constants";
 import { SegmentedControl } from "@/components/ui/segmented-control";
+import { SearchableSelect } from "@/components/ui/searchable-select";
 
 /** Escopo do ranking (individual/equipes/departamentos) e, no individual, o departamento comparado. */
 export function RankingFilters({ scope, department, departments }: { scope: RankingScope; department: DepartmentKey | "todos"; departments: DepartmentKey[] }) {
@@ -27,7 +28,7 @@ export function RankingFilters({ scope, department, departments }: { scope: Rank
         <label className="relative inline-flex min-w-[220px] items-center">
           <span className="sr-only">Comparar dentro de</span>
           <Network className="pointer-events-none absolute left-3 size-4 text-muted" aria-hidden />
-          <select
+          <SearchableSelect
             value={department}
             onChange={(e) => push({ departamento: e.target.value })}
             className="h-11 w-full appearance-none rounded-lg border border-border bg-surface pl-9 pr-8 text-sm text-foreground shadow-xs transition-colors hover:border-border-strong focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/25 md:h-9"
@@ -38,7 +39,7 @@ export function RankingFilters({ scope, department, departments }: { scope: Rank
               </option>
             ))}
             <option value="todos">Todos (pontos normalizados)</option>
-          </select>
+          </SearchableSelect>
           <ChevronDown className="pointer-events-none absolute right-2.5 size-4 text-muted" aria-hidden />
         </label>
       ) : null}
