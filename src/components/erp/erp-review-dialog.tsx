@@ -2,7 +2,7 @@
 
 import * as React from "react";
 import { AlertTriangle, CheckCircle2, CircleSlash, Clock3, Loader2, ShieldQuestion } from "lucide-react";
-import { ERP_ITEM_STATE_LABELS, describeDisplayChange, type ErpDisplayDraft, type ErpDisplayMode, type ErpDraftChange } from "@/domain/erp/license";
+import { ERP_ITEM_STATE_LABELS, describeDisplayChange, isOffState, type ErpDisplayDraft, type ErpDisplayMode, type ErpDraftChange } from "@/domain/erp/license";
 import type { ErpLicenseItemState } from "@/domain/erp/types";
 import { erpPriceSummary, erpPriceText, priceOf, type ErpCommercialView } from "@/domain/erp/pricing";
 import { formatCurrency } from "@/lib/format";
@@ -286,13 +286,20 @@ function ChangeGroup({ title, items, tone }: { title: string; items: ReviewSumma
 /**
  * Valores do que vai ligar (pedido e dependências), pelo preço de cada item. Regra combinada (12/12/2026): cobra a
  * partir da próxima mensalidade, valor cheio; sem preço = cortesia; sem contrato = sem cobrança; em teste = sem cobrança.
- * Nesta etapa o contrato e a cobrança ainda não mudam sozinhos (seção 22.1 de docs/central-de-produtos.md).
+ * Quando o ERP confirma, o INTEROS faz o aditivo (etapa 2b). Módulo cobrado à parte que vai desligar sai do contrato
+ * (etapa 2c): agora, por aditivo de retirada sem assinatura; com desligamento agendado, na data.
  */
 function PriceSection({ plan, commercial }: { plan: ReviewSummary["plan"]; commercial: ErpCommercialView }) {
   const summary = erpPriceSummary(plan, commercial.prices);
   const codes = [...summary.charged, ...summary.included, ...summary.courtesy, ...summary.trial];
-  if (!codes.length) return null;
   const names = new Map(plan.map((p) => [p.code, p.name]));
+  // Cobrado à parte no contrato (não vem no pacote): é o que o contrato perde ao desligar.
+  const apart = (code: string) => {
+    const price = priceOf(commercial.prices, code);
+    return price.kind === "incluido" && price.packageName === null;
+  };
+  const leaving = plan.filter((p) => (isOffState(p.to as ErpLicenseItemState) || p.to === "suspension_scheduled") && apart(p.code));
+  if (!codes.length && !leaving.length) return null;
   const trial = new Set(summary.trial);
   const fmt = (v: number) => formatCurrency(v);
   const hasContract = Boolean(commercial.contract);
@@ -301,6 +308,14 @@ function PriceSection({ plan, commercial }: { plan: ReviewSummary["plan"]; comme
     : summary.charged.length
       ? `Mensalidade a mais: ${fmt(summary.monthly)}${summary.setup > 0 ? ` · implantação de ${fmt(summary.setup)} (uma vez)` : ""}`
       : "Nada a cobrar a mais.";
+  if (!codes.length) {
+    return (
+      <section>
+        <h3 className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-muted">Valores</h3>
+        <LeavingNote leaving={leaving} names={names} />
+      </section>
+    );
+  }
   return (
     <section>
       <h3 className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-muted">Valores</h3>
@@ -316,12 +331,35 @@ function PriceSection({ plan, commercial }: { plan: ReviewSummary["plan"]; comme
       <p className={`mt-1.5 text-sm font-medium ${hasContract ? "" : "text-warning-fg"}`}>{total}</p>
       {hasContract && summary.charged.length ? (
         <p className="mt-1 text-xs text-muted">
-          Quando o ERP confirmar, o INTEROS faz o aditivo do contrato: o valor entra na próxima mensalidade, cheio, e a implantação é cobrada uma vez, à parte. O
-          cliente assina o aditivo depois (o Financeiro envia e registra a assinatura).
+          Quando o ERP confirmar, o INTEROS faz o aditivo do contrato: o valor entra, cheio, na próxima mensalidade ainda sem boleto emitido
+          {summary.setup > 0 ? " e a implantação é cobrada uma vez, à parte (a equipe de Implantação recebe a tarefa de agendar com o cliente)" : ""}. O cliente assina o aditivo depois (o
+          Financeiro envia e registra a assinatura).
         </p>
       ) : null}
       {summary.courtesy.length ? <p className="mt-1 text-xs text-muted">Item sem preço liga como cortesia: escreva o motivo abaixo.</p> : null}
+      {leaving.length ? <LeavingNote leaving={leaving} names={names} className="mt-2" /> : null}
     </section>
+  );
+}
+
+/** Módulos cobrados à parte que vão desligar: saem do contrato sozinhos (etapa 2c), sem devolver o que já foi pago. */
+function LeavingNote({ leaving, names, className = "" }: { leaving: ReviewSummary["plan"]; names: Map<string, string>; className?: string }) {
+  const now = leaving.filter((p) => p.to !== "suspension_scheduled");
+  const later = leaving.filter((p) => p.to === "suspension_scheduled");
+  const label = (list: ReviewSummary["plan"]) => list.map((p) => names.get(p.code) ?? p.code).join(", ");
+  return (
+    <div className={`flex flex-col gap-1 text-xs text-muted ${className}`}>
+      {now.length ? (
+        <p>
+          {label(now)} {now.length === 1 ? "é cobrado" : "são cobrados"} à parte no contrato: quando o ERP confirmar, {now.length === 1 ? "sai" : "saem"} do contrato por aditivo, sem assinatura do cliente, e a próxima mensalidade ainda não paga vem sem {now.length === 1 ? "ele" : "eles"}. Mensalidade com boleto já emitido fica como está. O que já foi pago não é devolvido.
+        </p>
+      ) : null}
+      {later.length ? (
+        <p>
+          {label(later)} {later.length === 1 ? "é cobrado" : "são cobrados"} à parte no contrato: {later.length === 1 ? "sai" : "saem"} do contrato na data do desligamento.
+        </p>
+      ) : null}
+    </div>
   );
 }
 
@@ -391,10 +429,7 @@ function OutcomeView({ outcome }: { outcome: ChangeOutcome }) {
           <CheckCircle2 className="size-4" aria-hidden /> Aplicada pelo ERP (versão {outcome.licenseVersion}).
         </p>
         {outcome.contractSync?.message && outcome.contractSync.status !== "sem_cobranca" ? (
-          <p className={`text-xs ${outcome.contractSync.status === "aditivo" ? "text-muted" : "text-warning-fg"}`}>
-            Contrato: {outcome.contractSync.message}
-            {outcome.contractSync.status === "aditivo" ? " O cliente assina depois." : null}
-          </p>
+          <p className={`text-xs ${outcome.contractSync.status === "aditivo" ? "text-muted" : "text-warning-fg"}`}>Contrato: {outcome.contractSync.message}</p>
         ) : null}
         {outcome.result?.rejectedItems.length ? (
           <ul className="rounded-lg border border-warning/30 bg-warning-soft px-3 py-2 text-xs text-warning-fg">
