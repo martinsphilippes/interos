@@ -1,3 +1,4 @@
+import { STANDALONE_DESCRIPTION_MAX, STANDALONE_MAX_MONTHS } from "@/domain/standalone-billing";
 import { isValidCpf } from "@/domain/documents";
 import { billingHasBoleto, BULK_LIMIT } from "@/domain/billing-emission";
 import { EARLY_BILLING_REASON_MIN } from "@/domain/contract-billing-early";
@@ -373,6 +374,17 @@ export const billingBeforeSignatureSchema = z.object({
   signBy: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Informe o prazo para o cliente assinar"),
 });
 export type BillingBeforeSignatureInput = z.infer<typeof billingBeforeSignatureSchema>;
+
+/** Cobrança sem contrato: só o cliente, o que é, o valor e o vencimento; `months` > 1 cria uma por mês. */
+export const standaloneBillingSchema = z.object({
+  clientId: id("Cliente"),
+  description: z.string().trim().min(3, "Diga o que está sendo cobrado").max(STANDALONE_DESCRIPTION_MAX, `Descrição muito longa (até ${STANDALONE_DESCRIPTION_MAX} letras)`),
+  type: z.enum(BILLING_TYPES, { message: "Tipo inválido" }),
+  amount: money("Valor").refine((v) => v > 0, "Informe um valor maior que zero"),
+  dueDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Informe o vencimento"),
+  months: z.number("Quantidade de meses inválida").int("Quantidade de meses inválida").min(1, "Mínimo de 1 mês").max(STANDALONE_MAX_MONTHS, `Até ${STANDALONE_MAX_MONTHS} meses por vez: acima disso, faça um contrato`),
+});
+export type StandaloneBillingInput = z.infer<typeof standaloneBillingSchema>;
 
 export const manualContractSchema = z.object({
   clientId: id("Cliente"),

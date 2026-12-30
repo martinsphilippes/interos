@@ -29,6 +29,7 @@ import { dateKey, formatCurrency, formatDate } from "@/lib/format";
 import { COLLECTIONS, type Billing, type Client, type Communication, type Contact, type Contract, type Opportunity, type Task } from "@/domain/types";
 import { billingLabel, buildBillingMessageContext, renderBillingTemplate, type BillingMessageContext } from "./billing-message";
 import { daysBetween, SYSTEM_ACTOR } from "./billing";
+import { isStandaloneBilling } from "@/domain/standalone-billing";
 
 const RECOVERY_DAYS = 2;
 const HOUR_MS = 3_600_000;
@@ -102,7 +103,8 @@ function reminderTaskTitle(marco: ReguaMarco, client: Client, billing: Billing, 
 
 interface ReminderTarget {
   billing: Billing;
-  contract: Contract;
+  /** null na cobrança sem contrato. */
+  contract: Contract | null;
   marco: ReguaMarco;
   targetKey: string;
 }
@@ -116,9 +118,9 @@ async function collectTargets(settings: ReguaCobrancaConfig, today: string): Pro
   const targets: ReminderTarget[] = [];
   let paused = 0;
   for (const billing of open) {
-    const contract = contracts.get(billing.contractId);
-    if (!contract || contract.status === "cancelado") continue;
-    if (settings.pausarQuando.pendencia && contract.status === "pendencia") {
+    const contract = contracts.get(billing.contractId ?? "") ?? null;
+    if (contract ? contract.status === "cancelado" : !isStandaloneBilling(billing)) continue;
+    if (settings.pausarQuando.pendencia && contract?.status === "pendencia") {
       paused += 1;
       continue;
     }
@@ -243,7 +245,7 @@ export async function runBillingReminders(now: Date = new Date()): Promise<Regua
     loadExecuted(targets),
     getDepartmentManager("financeiro"),
   ]);
-  const opps = await getManyByIds<Opportunity>(COLLECTIONS.opportunities, targets.map((t) => t.contract.opportunityId ?? ""));
+  const opps = await getManyByIds<Opportunity>(COLLECTIONS.opportunities, targets.map((t) => t.contract?.opportunityId));
   const { sendBillingMessage } = await import("./service");
   // Modelos do WhatsApp aprovados para cobrança (marco.modeloWhatsapp → message_templates.id).
   const { usableTemplates } = await import("@/server/conversations/templates");
@@ -256,13 +258,13 @@ export async function runBillingReminders(now: Date = new Date()): Promise<Regua
       result.skippedExisting += 1;
       continue;
     }
-    const ctx = buildBillingMessageContext({ billing: t.billing, contract: t.contract, client, contacts: contacts.filter((c) => c.clientId === client.id), opportunity: t.contract.opportunityId ? (opps.get(t.contract.opportunityId) ?? null) : null });
+    const ctx = buildBillingMessageContext({ billing: t.billing, contract: t.contract, client, contacts: contacts.filter((c) => c.clientId === client.id), opportunity: opps.get(t.contract?.opportunityId ?? "") ?? null });
     // {linkPortal} e o {linkBoleto} do boleto emitido pelo INTEROS (o PDF no portal): WhatsApp/e-mail preservam o
     // marcador (o envio gera um link novo, 30 dias, e o e-mail leva o PDF anexo); tarefa e notificação são internas
     // (nada chega ao cliente) e ficam sem link do portal.
     const internalOnly = t.marco.canal === "tarefa" || t.marco.canal === "notificacao";
     const text = renderBillingTemplate(t.marco.template, ctx, internalOnly ? { linkPortal: "", linkBoleto: "" } : {});
-    const assigneeId = t.contract.ownerId ?? financeManager?.id;
+    const assigneeId = t.contract?.ownerId ?? financeManager?.id;
     const originLabel = `régua · ${t.marco.nome}`;
     try {
       let outcome: Record<string, unknown> = {};
@@ -351,7 +353,7 @@ export async function runBillingReminders(now: Date = new Date()): Promise<Regua
         title: `Régua de cobrança (${t.marco.nome}): ${billingLabel(t.billing)} de ${formatCurrency(t.billing.amount)} · ${client.tradeName}`,
         description: `${t.marco.offsetDias < 0 ? `${-t.marco.offsetDias} dia(s) antes` : t.marco.offsetDias > 0 ? `${t.marco.offsetDias} dia(s) depois` : "no dia"} do vencimento (${formatDate(t.billing.dueDate)}) · canal ${t.marco.canal}`,
         department: "financeiro",
-        payload: { billingId: t.billing.id, contractId: t.contract.id, clientId: client.id, marcoId: t.marco.id, marcoNome: t.marco.nome, offsetDias: t.marco.offsetDias, canal: t.marco.canal, targetDay: t.targetKey, dueDate: t.billing.dueDate, amount: t.billing.amount, ...outcome },
+        payload: { billingId: t.billing.id, contractId: t.contract?.id, clientId: client.id, marcoId: t.marco.id, marcoNome: t.marco.nome, offsetDias: t.marco.offsetDias, canal: t.marco.canal, targetDay: t.targetKey, dueDate: t.billing.dueDate, amount: t.billing.amount, ...outcome },
         timeline: t.marco.canal === "tarefa" || t.marco.canal === "notificacao",
       });
     } catch (error) {

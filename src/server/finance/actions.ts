@@ -72,6 +72,7 @@ import {
   writeOffBankBoletoSchema,
   emitBillingAtBankSchema,
   generateBillingsSchema,
+  standaloneBillingSchema,
   bulkBillingsSchema,
   bulkContractsSchema,
   releaseSchema,
@@ -89,7 +90,8 @@ import {
   zodMessage,
 } from "./schemas";
 import { clearBillingBeforeSignature, registerExternalSignature, setBillingBeforeSignature } from "./signature-situation";
-import { assertAmendmentAccess, assertBillingAccess, assertContractAccess, assertOpportunityContractAccess, canSeeContractValues } from "./access";
+import { createStandaloneBillings } from "./standalone";
+import { assertAmendmentAccess, assertBillingAccess, assertClientBillingAccess, assertContractAccess, assertOpportunityContractAccess, canSeeContractValues } from "./access";
 import { emitBillingAtBank, releaseBankEmission, scheduleBankEmission, writeOffBankBoleto, type EmissionOutcome, type WrittenOffBoleto } from "./bank-emission";
 import { previewBulkEmission, previewBulkGeneration, type BulkEmissionPreview, type BulkGenerationItem } from "./bulk";
 import { adoptBankBoletoAndCheck, checkBankPayment, recheckBankBoletoAndCheck, type AdoptBoletoResult, type BankCheckResult, type RecheckBoletoResult } from "./bank-payments";
@@ -499,6 +501,20 @@ export async function generateBillingsAction(input: unknown): Promise<ActionResu
     return { ok: true, data: { count: created.length } };
   } catch (error) {
     return fail(error, "Não foi possível gerar as cobranças");
+  }
+}
+
+/** «Nova cobrança»: cobrança sem contrato, ligada só ao cliente (uma ou uma por mês). */
+export async function createStandaloneBillingsAction(input: unknown): Promise<ActionResult<{ reference: string; billingIds: string[] }>> {
+  try {
+    const user = await requirePermission("financeiro.cobrancas.gerar");
+    const data = standaloneBillingSchema.parse(input);
+    await assertClientBillingAccess(user, data.clientId);
+    const created = await createStandaloneBillings(data, actorOf(user));
+    revalidateFinance(data.clientId);
+    return { ok: true, data: { reference: created[0].reference!, billingIds: created.map((b) => b.id) } };
+  } catch (error) {
+    return fail(error, "Não foi possível criar a cobrança");
   }
 }
 

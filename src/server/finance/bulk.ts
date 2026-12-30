@@ -12,11 +12,12 @@ import { dateKey } from "@/lib/format";
 import { PermissionError } from "@/server/auth/error-classes";
 import { getManyByIds, list } from "@/server/db";
 import { billingProviderConnected, getBillingProvider } from "@/server/integrations/billing-provider";
-import { assertContractsAccess, canSeeContractValues, canSeeFinanceValues } from "./access";
+import { assertBillingsAccess, assertContractsAccess, canSeeContractValues, canSeeFinanceValues } from "./access";
 import { getEmissionLeadDays, providerBlocker } from "./bank-emission";
 import { billingLabel } from "./billing-message";
 import { round2, todayKey } from "./billing";
 import { planContractBillings } from "./service";
+import { billingNumber, isStandaloneBilling } from "@/domain/standalone-billing";
 
 export interface BulkGenerationItem {
   contractId: string;
@@ -96,13 +97,13 @@ export async function previewBulkEmission(user: CurrentUser, billingIds: string[
     getManyByIds<Contract>(COLLECTIONS.contracts, found.map((b) => b.contractId)),
     getManyByIds<Client>(COLLECTIONS.clients, found.map((b) => b.clientId)),
   ]);
-  await assertContractsAccess(user, [...contracts.values()], "financeiro.cobrancas");
+  await assertBillingsAccess(user, found, [...contracts.values()], "financeiro.cobrancas");
 
   const notReady = billingProviderConnected() ? await providerBlocker(now) : "Nenhum banco conectado para emitir boletos";
   const checkable = found.flatMap((billing) => {
     const client = clients.get(billing.clientId);
-    const contract = contracts.get(billing.contractId);
-    return client && contract ? [{ billing, client, contractNumber: contract.number }] : [];
+    const contract = contracts.get(billing.contractId ?? "");
+    return client && (contract || isStandaloneBilling(billing)) ? [{ billing, client, contractNumber: billingNumber(billing, contract) }] : [];
   });
   const provider = getBillingProvider();
   const checks = !notReady && provider.chargeProblems ? await provider.chargeProblems(checkable, now) : [];
@@ -114,15 +115,15 @@ export async function previewBulkEmission(user: CurrentUser, billingIds: string[
     const b = billings.get(billingId);
     if (!b) return { billingId, contractNumber: "—", clientName: "—", label: "Cobrança", amount: 0, dueDate: "", needsCheck: false, problem: "Cobrança não encontrada", emitFrom: today, scheduleProblem: "Cobrança não encontrada" };
     const client = clients.get(b.clientId);
-    const contract = contracts.get(b.contractId);
+    const contract = contracts.get(b.contractId ?? "");
     const dueKey = dateKey(b.dueDate);
-    const recordProblem = !client ? "Cliente da cobrança não encontrado" : !contract ? "Contrato da cobrança não encontrado" : problemsOf.get(b.id)?.join(" · ") || undefined;
+    const recordProblem = !client ? "Cliente da cobrança não encontrado" : !contract && !isStandaloneBilling(b) ? "Contrato da cobrança não encontrado" : problemsOf.get(b.id)?.join(" · ") || undefined;
     const problem = emissionBlocker(b, { today, dueKey, nowMs: now.getTime(), mode: "manual", confirmedNoBoleto: true }) ?? recordProblem;
     const scheduledFor = emissionDateKey(dueKey, leadDays);
     const scheduleProblem = scheduleBlocker(b, { today, dueKey, confirmedNoBoleto: true }) ?? recordProblem;
     return {
       billingId,
-      contractNumber: contract?.number ?? "—",
+      contractNumber: billingNumber(b, contract),
       clientName: nameOf(client, b.clientId),
       label: billingLabel(b),
       amount: b.amount,

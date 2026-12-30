@@ -7,6 +7,7 @@ import "server-only";
  * Ordenação das prioridades: score = urgência (atraso) + prazo (proximidade) + impacto (MRR,
  * criticidade do chamado, valor da oportunidade) + prioridade (PRIORITY_WEIGHT) + estado do SLA.
  */
+import { standaloneLabel } from "@/domain/standalone-billing";
 import { getManyByIds, list } from "@/server/db";
 import { computeSlaState } from "@/server/sla";
 import { isPortfolioClient } from "@/server/cs/health";
@@ -319,7 +320,7 @@ function profileOf(user: CurrentUser, members: User[], sections: MeuDiaSections)
 }
 
 function billingLabel(b: Billing): string {
-  return `${BILLING_TYPE_LABEL[b.type]}${b.installment ? ` ${b.installment}` : ""} · ${b.competence.split("-").reverse().join("/")}`;
+  return `${standaloneLabel(b) ?? `${BILLING_TYPE_LABEL[b.type]}${b.installment ? ` ${b.installment}` : ""}`} · ${b.competence.split("-").reverse().join("/")}`;
 }
 
 const OPEN_TASK_STATUS = new Set<Task["status"]>(["aberta", "em_andamento"]);
@@ -1174,16 +1175,16 @@ export async function getMeuDia(user: CurrentUser, requestedScope: MeuDiaScope =
       finance = { profile: "financeiro", title: isTeam ? "Financeiro do dia (equipe)" : "Financeiro do dia", description: "Cobranças, títulos e comissões que dependem do Financeiro", href: "/financeiro", hrefLabel: "Financeiro", sections, count: sections.reduce((s, x) => s + x.count, 0) };
     } else if (profile.sales) {
       // Vendedor: cobrança vencida de cliente seu (conta ou contrato da própria venda), para acionar o cliente.
-      const missingContracts = overdueBillings.map((b) => b.contractId).filter((id) => !contractById.has(id));
+      const missingContracts = overdueBillings.flatMap((b) => (b.contractId && !contractById.has(b.contractId) ? [b.contractId] : []));
       for (const [id, c] of await getManyByIds<Contract>(COLLECTIONS.contracts, missingContracts)) contractById.set(id, c);
       const mine = overdueBillings.filter((b) => {
         const client = clientById.get(b.clientId);
-        const contract = contractById.get(b.contractId);
+        const contract = contractById.get(b.contractId ?? "");
         return ids.includes(client?.ownerSalesId ?? "") || ids.includes(contract ? (sellerOf(contract) ?? "") : "");
       });
       const items = mine.map((b) => {
         const item = billingItem(b, `/clientes/${b.clientId}?aba=financeiro`, "vencida");
-        const sellerId = clientById.get(b.clientId)?.ownerSalesId ?? (contractById.get(b.contractId) ? sellerOf(contractById.get(b.contractId)!) : undefined);
+        const sellerId = clientById.get(b.clientId)?.ownerSalesId ?? (contractById.get(b.contractId ?? "") ? sellerOf(contractById.get(b.contractId ?? "")!) : undefined);
         return { ...item, detail: `${item.detail} · acione o cliente`, assigneeName: isTeam ? nameOf(sellerId) : undefined };
       });
       items.forEach((item, i) => pushFinance(item, 25 + 15 * Math.min((nowMs - new Date(mine[i].dueDate).getTime()) / DAY_MS / 30, 1) + impactScore(mine[i].amount, maxBilling), true));

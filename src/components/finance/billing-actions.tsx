@@ -27,6 +27,7 @@ import { WhatsappStopNote } from "@/components/conversations/whatsapp-stop-note"
 import { whatsappWithText } from "./contract-links";
 import { useFinanceAction } from "./use-finance-action";
 import { useFinanceAccess } from "./finance-access";
+import { standaloneLabel } from "@/domain/standalone-billing";
 import { money, RESTRICTED_CODE } from "./values";
 import { BankEmissionDialog, type BankEmissionMode } from "./bank-emission-dialog";
 
@@ -34,10 +35,10 @@ import { BankEmissionDialog, type BankEmissionMode } from "./bank-emission-dialo
 type EmissionFields = "emissionClaimedAt" | "emissionError" | "emissionErrorAt" | "emissionUncertain" | "emissionUncertainAt" | "emissionProblems" | "emissionWarnings" | "writtenOffBoletos";
 
 export type BillingLite = Pick<Billing, "id" | "type" | "installment" | "amount" | "dueDate" | "status"> &
-  Partial<Pick<Billing, "boleto" | "pix" | "paymentUrl" | "externalId" | "provider" | "chargeStatus" | "paidAt" | "paidAmount" | EmissionFields>> & { clientName?: string };
+  Partial<Pick<Billing, "description" | "boleto" | "pix" | "paymentUrl" | "externalId" | "provider" | "chargeStatus" | "paidAt" | "paidAmount" | EmissionFields>> & { clientName?: string };
 
-export function billingLabel(b: Pick<Billing, "type" | "installment">): string {
-  return `${BILLING_TYPE_LABELS[b.type]}${b.installment ? ` ${b.installment}` : ""}`;
+export function billingLabel(b: Pick<Billing, "type" | "installment"> & Partial<Pick<Billing, "description">>): string {
+  return standaloneLabel(b) ?? `${BILLING_TYPE_LABELS[b.type]}${b.installment ? ` ${b.installment}` : ""}`;
 }
 
 const BOLETO_VARIANT: Record<BoletoFilter, "muted" | "info" | "success"> = { sem_boleto: "muted", emitido: "info", pago: "success" };
@@ -65,7 +66,7 @@ const BANK_HINT: Record<BankEmissionState, string> = {
  * Badge "Sem boleto · Boleto emitido · Boleto pago" (D20) e, com o banco conectado, a situação da emissão (2b-2c). Na
  * cobrança cancelada só aparece o boleto "a baixar" (vivo no banco).
  */
-export function BoletoBadge({ billing, size = "sm" }: { billing: Pick<Billing, "status"> & Partial<Pick<Billing, "boleto" | "pix" | "paymentUrl" | "externalId" | "chargeStatus" | EmissionFields>>; size?: "sm" | "md" }) {
+export function BoletoBadge({ billing, size = "sm" }: { billing: Pick<Billing, "status"> & Partial<Pick<Billing, "description" | "boleto" | "pix" | "paymentUrl" | "externalId" | "chargeStatus" | EmissionFields>>; size?: "sm" | "md" }) {
   const state = boletoState(billing);
   const bank = bankEmissionState(billing);
   // Sem a seção "Boleto / PIX" (ou sem valores: a linha digitável codifica o valor) o badge não aparece / não mostra a linha.

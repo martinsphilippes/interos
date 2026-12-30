@@ -241,7 +241,7 @@ export async function getContractsWorkspace(filters: ContractFilters, selectedId
   const hide = Boolean(options.hideValues);
   const byId = new Map(contracts.map((c) => [c.id, c]));
   const billingsByContract = new Map<string, Billing[]>();
-  for (const b of billings) billingsByContract.set(b.contractId, [...(billingsByContract.get(b.contractId) ?? []), b]);
+  for (const b of billings) if (b.contractId) billingsByContract.set(b.contractId, [...(billingsByContract.get(b.contractId) ?? []), b]);
   const clientIds = Array.from(new Set(contracts.map((c) => c.clientId)));
   const clients = await getManyByIds<Client>(COLLECTIONS.clients, clientIds);
   const contactsByClient = new Map<string, Contact[]>();
@@ -283,7 +283,7 @@ export async function getContractsWorkspace(filters: ContractFilters, selectedId
 
   // Fluxo financeiro das cobranças dos contratos listados.
   const listed = new Set(rows.map((r) => r.id));
-  const flowBillings = billings.filter((b) => listed.has(b.contractId) && b.status !== "cancelada");
+  const flowBillings = billings.filter((b) => listed.has(b.contractId ?? "") && b.status !== "cancelada");
   const received = flowBillings.filter((b) => b.status === "paga").reduce((s, b) => s + (b.paidAmount ?? b.amount), 0);
   const open = flowBillings.filter((b) => b.status === "aberta").reduce((s, b) => s + b.amount, 0);
   const overdueFlow = flowBillings.filter((b) => b.status === "vencida").reduce((s, b) => s + b.amount, 0);

@@ -336,9 +336,9 @@ const src = {
     collection: COLLECTIONS.billing,
     id: b.id,
     label: `${BILLING_TYPE_LABEL[b.type]}${b.installment ? ` ${b.installment}` : ""} · venc. ${dateKey(b.dueDate).split("-").reverse().join("/")}`,
-    href: `/financeiro/contratos/${b.contractId}`,
+    href: b.contractId ? `/financeiro/contratos/${b.contractId}` : `/financeiro/cobrancas?cliente=${b.clientId}&aba=todas`,
     detail: clientName(data, b.clientId),
-    userId: data.contractById.get(b.contractId)?.ownerId,
+    userId: data.contractById.get(b.contractId ?? "")?.ownerId,
     value: b.amount,
     ...extra,
   }),
@@ -399,7 +399,7 @@ function mrrContracts(ctx: FormulaContext, at: string): Contract[] {
 }
 
 function billingAttr(data: DataBundle): Attribution<Billing> {
-  return { user: (b) => data.contractById.get(b.contractId)?.ownerId };
+  return { user: (b) => data.contractById.get(b.contractId ?? "")?.ownerId };
 }
 
 /** Cobrança em aberto (não paga até `at`) e vencida antes de `at`. */

@@ -140,9 +140,10 @@ export interface BoletoPrintModel {
 }
 
 export interface BoletoPrintInput {
-  billing: Pick<Billing, "type" | "installment" | "amount" | "dueDate" | "status" | "provider" | "externalId" | "boleto" | "pix" | "emissionProblems">;
+  billing: Pick<Billing, "type" | "installment" | "amount" | "dueDate" | "status" | "provider" | "externalId" | "boleto" | "pix" | "emissionProblems"> & Partial<Pick<Billing, "contractId" | "reference">>;
   /** Rótulo da cobrança (ex.: "Mensalidade 3"). */
   billingLabel: string;
+  /** Número do contrato ou, sem contrato, o da cobrança avulsa (`reference`). */
   contractNumber: string;
   client: PayerSource;
   /** Contrato de cobrança do Bradesco em produção (sem ele, não há boleto do banco para imprimir). */
@@ -214,7 +215,7 @@ export function boletoPrintModel(input: BoletoPrintInput): { ok: true; model: Bo
       wallet: String(settings.wallet).padStart(2, "0"),
       currency: "R$",
       instructions: boletoInstructions(settings),
-      description: `${input.billingLabel} · contrato ${input.contractNumber}`,
+      description: `${input.billingLabel} · ${billing.reference ? "ref." : "contrato"} ${input.contractNumber}`,
       payer: { name: payerName, document: client.document ? formatDocumentNumber(client.document) : "", address: payerAddress(client.address) },
       ...(billing.pix?.copiaECola ? { pixCopiaECola: billing.pix.copiaECola } : {}),
     },

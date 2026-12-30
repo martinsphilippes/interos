@@ -1,3 +1,4 @@
+import { isStandaloneBilling } from "@/domain/standalone-billing";
 import "server-only";
 /**
  * Serviço de Customer Success: regras de negócio SEM validação de sessão. Usado pelas Server Actions
@@ -38,6 +39,7 @@ import {
   type UserRef,
   type WorkflowInstance,
   type WorkflowStep,
+  type Billing,
 } from "@/domain/types";
 import type { HealthLevel } from "@/domain/constants";
 import { computeHealthFromInput, getHealthConfig, loadAllHealthInputs, loadHealthInput, type HealthConfig, type HealthInput, type HealthResult } from "./health";
@@ -1163,6 +1165,19 @@ export async function registerChurn(data: ChurnData, actor: UserRef): Promise<Ch
     const { cancelContract } = await import("@/server/finance/service");
     await cancelContract({ contractId: c.id, reason: `Cancelamento do cliente (${CHURN_REASON_LABELS[data.reasonCategory]}): ${data.reason}` }, actor, { source: "churn", cancelledAt });
     cancelledContractIds.push(c.id);
+  }
+  // Cobranças sem contrato (avulsas) do cliente que saiu: canceladas como as do contrato. A que não puder ser cancelada
+  // (boleto já pago ou sendo registrado no banco) fica em aberto, com o motivo registrado no cliente.
+  if (fullChurn) {
+    const { cancelBilling } = await import("@/server/finance/service");
+    const standalone = (await list<Billing>(COLLECTIONS.billing, { where: [["clientId", "==", client.id]] })).filter((b) => isStandaloneBilling(b) && (b.status === "aberta" || b.status === "vencida"));
+    for (const b of standalone) {
+      try {
+        await cancelBilling(b.id, `Cancelamento do cliente (${CHURN_REASON_LABELS[data.reasonCategory]}): ${data.reason}`, actor);
+      } catch (error) {
+        await emitEvent({ type: "note.added", actor, clientId: client.id, entity: { type: "billing", id: b.id }, title: `Cobrança avulsa ${b.reference ?? ""} não cancelada com a saída do cliente`, description: error instanceof Error ? error.message : String(error), department: "financeiro", payload: { billingId: b.id } });
+      }
+    }
   }
   for (const r of renewals.filter((x) => OPEN_RENEWAL.has(x.status) && (fullChurn || cancelledContractIds.includes(x.contractId)))) {
     await update<Renewal>(COLLECTIONS.renewals, r.id, { status: "perdido", result: `Cancelamento registrado: ${data.reason}` });

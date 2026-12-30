@@ -44,6 +44,7 @@ import { bankEmissionState, bulkEmissionCandidate, type ChargeCheck } from "@/do
 import { billingPanorama, billingValue, countByTab, DEFAULT_BILLING_TAB, inBillingTab, isBillingTab, redactPanorama, type BillingPanorama, type BillingTab } from "@/domain/billing-panorama";
 import { getBillingProvider } from "@/server/integrations/billing-provider";
 import { BILLING_STATUSES, BILLING_TYPES, BOLETO_EMISSION_FILTERS, BOLETO_FILTERS, boletoState, CONTRACT_QUEUE_GROUPS, inContractQueueGroup, PERIOD_OPTIONS, type BoletoEmissionFilter, type BoletoFilter, type ContractQueueGroup, type PeriodKey, type ReleaseGate } from "./schemas";
+import { billingNumber, isStandaloneBilling } from "@/domain/standalone-billing";
 
 // ---------------------------------------------------------------------------
 // Utilitários
@@ -296,7 +297,7 @@ export async function getFinanceOverview(options: FinanceReadOptions = {}): Prom
   // Escopo (A7): contratos e cobranças pelos donos do contrato; vendas ganhas pelo vendedor da oportunidade.
   const scope = options.scope;
   const contracts = await scoped(allContracts, scope);
-  const billings = scope && !isCompanyScope(scope) ? filterBillingsByContracts(allBillings, new Set(contracts.map((c) => c.id))) : allBillings;
+  const billings = scope && !isCompanyScope(scope) ? filterBillingsByContracts(allBillings, await visibleContractIds(scope, allContracts)) : allBillings;
   const allows = scope ? await ownersPredicate(scope) : () => true;
   const wonOpps = allWon.filter((o) => allows([o.ownerId]));
   const month = todayKey().slice(0, 7);
@@ -713,8 +714,8 @@ async function chargeChecks(billings: Billing[], clients: Map<string, Client>, c
   const provider = getBillingProvider();
   const items = billings.flatMap((billing) => {
     const client = clients.get(billing.clientId);
-    const contract = contracts.get(billing.contractId);
-    return client && contract && bulkEmissionCandidate(billing, daysToDue.get(billing.id)!) ? [{ billing, client, contractNumber: contract.number }] : [];
+    const contract = contracts.get(billing.contractId ?? "");
+    return client && (contract || isStandaloneBilling(billing)) && bulkEmissionCandidate(billing, daysToDue.get(billing.id)!) ? [{ billing, client, contractNumber: billingNumber(billing, contract) }] : [];
   });
   if (!provider.chargeProblems || items.length === 0) return new Map();
   const checks = await provider.chargeProblems(items);
@@ -757,7 +758,7 @@ export async function listBillings(filters: BillingFilters = {}, options: Billin
     .map((b) => (options.hideValues ? redactBilling(b) : b))
     .map((b) => {
       const bankCheck = checks.get(b.id);
-      return { ...b, clientName: nameOf(b.clientId), contractNumber: contracts.get(b.contractId)?.number ?? "—", daysToDue: daysToDue.get(b.id)!, boletoState: boletoState(b), ...(bankCheck ? { bankCheck } : {}) };
+      return { ...b, clientName: nameOf(b.clientId), contractNumber: billingNumber(b, contracts.get(b.contractId ?? "")), daysToDue: daysToDue.get(b.id)!, boletoState: boletoState(b), ...(bankCheck ? { bankCheck } : {}) };
     })
     // Centenas vencem no mesmo dia: sem o desempate pelo nome, a ordem mudaria a cada gravação. Na aba "Pagas", a
     // lista vai pelo pagamento (mais recente primeiro), agrupada pelo dia em que o dinheiro entrou; nas abas agrupadas
@@ -1089,7 +1090,7 @@ export interface ClientFinancialSummary {
   paidLast12Months: number;
   nextDue?: { billingId: string; dueDate: string; amount: number; type: Billing["type"] };
   /** Último pagamento identificado (data, valor pago e forma). */
-  lastPayment?: { billingId: string; contractId: string; paidAt: string; amount: number; method?: string; type: Billing["type"]; installment?: number; competence: string };
+  lastPayment?: { billingId: string; contractId?: string; paidAt: string; amount: number; method?: string; type: Billing["type"]; installment?: number; competence: string };
   contracts: { id: string; number: string; status: Contract["status"]; monthlyTotal: number }[];
   /** Contrato ainda no Financeiro (não liberado nem cancelado), se houver. */
   pendingContract?: { id: string; number: string; status: Contract["status"]; pendingReason?: string };

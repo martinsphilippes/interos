@@ -22,6 +22,7 @@ import { cn } from "@/lib/utils";
 import { BulkCheckbox, BulkEmissionBar, useBulkSelection } from "./bulk-actions";
 import { pickForEmission } from "./bulk-pick";
 import { useLeftOut } from "./left-out";
+import { billingOrigin, isStandaloneBilling, standaloneLabel } from "@/domain/standalone-billing";
 import { BillingActions, billingLabel, BoletoBadge, InvoiceBadge } from "./billing-actions";
 
 type GroupBy = "due" | "paid";
@@ -41,6 +42,7 @@ function DueInfo({ row }: { row: BillingRow }) {
 
 /** "Mensalidade jan/2027" (a competência diz qual mensalidade); nos outros tipos, a parcela. */
 function billingTitle(b: BillingRow): string {
+  if (isStandaloneBilling(b)) return `${standaloneLabel(b) ?? BILLING_TYPE_LABELS[b.type]} · sem contrato`;
   if (b.type === "mensalidade") return `Mensalidade ${formatCompetence(b.competence)}`;
   return `${BILLING_TYPE_LABELS[b.type]}${b.installment ? ` · parcela ${b.installment}` : ""}`;
 }
@@ -214,7 +216,7 @@ export function BillingsTable({
   const leftOut = useLeftOut("emissao");
   const selection = useBulkSelection(pick.selectable, leftOut);
   const canMark = pick.selectable.length > 0;
-  const mark = (b: BillingRow) => <BulkCheckbox selection={selection} id={b.id} label={`Marcar ${billingLabel(b)} de ${b.clientName}, contrato ${b.contractNumber}`} />;
+  const mark = (b: BillingRow) => <BulkCheckbox selection={selection} id={b.id} label={`Marcar ${billingLabel(b)} de ${b.clientName}, ${billingOrigin(b, { number: b.contractNumber })}`} />;
   const onlyIncomplete = useSearchParams().get("boleto") === "falta_dado" && canBulk;
 
   // Sempre montada, no mesmo lugar: a janela com o resultado do lote continua aberta mesmo quando a lista esvazia.
@@ -247,7 +249,7 @@ export function BillingsTable({
                 {canMark ? mark(b) : null}
                 <div className="min-w-0 flex-1">
                   <div className="flex items-baseline justify-between gap-3">
-                    {canSee(`/financeiro/contratos/${b.contractId}`) ? (
+                    {b.contractId && canSee(`/financeiro/contratos/${b.contractId}`) ? (
                       <Link href={`/financeiro/contratos/${b.contractId}`} className="min-w-0 truncate font-medium hover:text-brand">
                         {displayClientName(b.clientName)}
                       </Link>
@@ -331,9 +333,13 @@ export function BillingsTable({
                         </ScreenLink>
                       </span>
                       <span className="block truncate text-xs font-normal text-muted">
-                        <ScreenLink href={`/financeiro/contratos/${b.contractId}`} className="hover:text-brand" fallback={b.contractNumber}>
-                          {b.contractNumber}
-                        </ScreenLink>{" "}
+                        {b.contractId ? (
+                          <ScreenLink href={`/financeiro/contratos/${b.contractId}`} className="hover:text-brand" fallback={b.contractNumber}>
+                            {b.contractNumber}
+                          </ScreenLink>
+                        ) : (
+                          b.contractNumber
+                        )}{" "}
                         · {billingTitle(b)}
                       </span>
                     </TableCell>

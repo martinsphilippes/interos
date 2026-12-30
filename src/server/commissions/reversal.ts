@@ -32,6 +32,8 @@ function dependsOnBilling(c: Commission, billing: Billing): boolean {
 
 export async function applyPaymentReversalToCommissions(billing: Billing, reason: string, actor: UserRef): Promise<PaymentReversalEffects> {
   const out: PaymentReversalEffects = { returned: [], cancelledPayables: [], paidKept: [] };
+  // Cobrança sem contrato não gera comissão.
+  if (!billing.contractId) return out;
   const commissions = (await list<Commission>(COLLECTIONS.commissions, { where: [["contractId", "==", billing.contractId]] })).filter((c) => (c.status === "liberada" || c.status === "titulo_gerado") && dependsOnBilling(c, billing));
   const note = `Pagamento da cobrança estornado: ${reason}`;
   for (const c of commissions) {

@@ -2,7 +2,7 @@ import { requireApiPermission } from "@/server/auth/session";
 import { BusinessError } from "@/server/auth/error-classes";
 import { getById } from "@/server/db";
 import { COLLECTIONS, type Billing } from "@/domain/types";
-import { canSeeFinanceValues, contractAccessById } from "@/server/finance/access";
+import { canSeeFinanceValues, clientInBillingScope, contractAccessById } from "@/server/finance/access";
 import { billingBoletoPdf } from "@/server/finance/boleto-pdf";
 
 /**
@@ -17,7 +17,7 @@ export async function GET(request: Request, { params }: { params: Promise<{ id: 
   const { id } = await params;
   const billing = await getById<Billing>(COLLECTIONS.billing, id);
   if (!billing) return Response.json({ ok: false, error: "Cobrança não encontrada." }, { status: 404 });
-  const access = await contractAccessById(user, billing.contractId, "financeiro.cobrancas");
+  const access = billing.contractId ? await contractAccessById(user, billing.contractId, "financeiro.cobrancas") : (await clientInBillingScope(user, billing.clientId)) ? "ok" : "denied";
   if (access === "missing") return Response.json({ ok: false, error: "Contrato da cobrança não encontrado." }, { status: 404 });
   if (access === "denied") return Response.json({ ok: false, error: "Sem acesso a esta cobrança." }, { status: 403 });
   try {
