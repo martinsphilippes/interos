@@ -2,11 +2,10 @@
 
 import * as React from "react";
 import { Pause, Play, Send, Undo2 } from "lucide-react";
-import { syncTemplatesAction } from "@/server/conversations/actions";
 import type { BoletoSendRow, MetaSendStatus } from "@/server/finance/boleto-send";
-import { createBoletoTemplatesAction, previewBoletoSendAction, queueBoletoSendsAction, returnBoletoSendsAction, sendBoletoTestAction, setBoletoQueuePausedAction } from "@/server/finance/boleto-send-actions";
-import { dailyRoom, daysToSend } from "@/domain/boleto-send";
-import { formatCurrency, formatNumber } from "@/lib/format";
+import { checkBoletoTemplatesAction, createBoletoTemplatesAction, previewBoletoSendAction, queueBoletoSendsAction, returnBoletoSendsAction, sendBoletoTestAction, setBoletoQueuePausedAction } from "@/server/finance/boleto-send-actions";
+import { dailyRoom, daysToSend, reviewText } from "@/domain/boleto-send";
+import { formatCurrency, formatDateTime, formatNumber } from "@/lib/format";
 import { ScreenLink } from "@/components/auth/access-provider";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -40,7 +39,7 @@ function missingStep(meta: MetaSendStatus): { text: React.ReactNode; action?: "c
   return { action: "criar", text: `A Meta recusou a mensagem${reason ? `. Motivo informado: ${reason}` : ""}.` };
 }
 
-/** Via 1: o INTEROS envia sozinho pela Meta, com o PDF e o botão que copia o código. */
+/** Via 1: o INTEROS envia sozinho pela Meta, com o PDF e os botões que copiam o código e o Pix. */
 export function MetaSendCard({
   meta,
   rows,
@@ -71,17 +70,31 @@ export function MetaSendCard({
       (r) => (r.created > 0 ? "success" : "warning"),
     );
 
+  const checkMessage = () =>
+    run(
+      () => checkBoletoTemplatesAction(),
+      (r) => (r.ready ? `A Meta aprovou: já dá para enviar. ${reviewText(r)}` : `Resposta da Meta: ${reviewText(r) || "a mensagem não está mais lá"}`),
+      undefined,
+      (r) => (r.ready ? "success" : "info"),
+    );
+
   return (
     <Card className="flex flex-col">
       <CardHeader>
         <CardTitle>Pela Meta</CardTitle>
-        <CardDescription>O INTEROS envia sozinho, das 8h às 20h, com o PDF e o botão de copiar o código.</CardDescription>
+        <CardDescription>O INTEROS envia sozinho, das 8h às 20h, com o PDF e os botões de copiar o código e o Pix.</CardDescription>
       </CardHeader>
       <CardContent className="flex flex-1 flex-col gap-3 pt-0">
         {missing ? (
           <>
             <Notice>
               <span className="text-muted">{missing.text}</span>
+              {!missing.setup && meta.review.versions.length > 0 ? (
+                <span className="mt-1 block">
+                  {reviewText(meta.review)}
+                  {meta.review.checkedAt ? <span className="block text-xs text-muted">Lido na Meta em {formatDateTime(meta.review.checkedAt)}</span> : null}
+                </span>
+              ) : null}
               {missing.action && !canEditTemplates ? <span className="mt-1 block text-muted">Quem administra a Central de Atendimento pode resolver isso.</span> : null}
             </Notice>
             <div className="mt-auto flex flex-wrap gap-2 max-sm:*:flex-1">
@@ -91,7 +104,7 @@ export function MetaSendCard({
                 </Button>
               ) : null}
               {missing.action === "verificar" && canEditTemplates ? (
-                <Button variant="outline" className="h-11 md:h-9" loading={pending} onClick={() => run(() => syncTemplatesAction({}), "Situação da mensagem lida da Meta")}>
+                <Button variant="outline" className="h-11 md:h-9" loading={pending} onClick={() => checkMessage()}>
                   Verificar agora
                 </Button>
               ) : null}
@@ -164,7 +177,7 @@ export function MetaSendCard({
         <SampleDialog
           title="Mensagem pela Meta"
           text={sample}
-          note="O PDF do boleto vai no topo da mensagem."
+          note="O PDF do boleto vai no topo. Embaixo, os botões de copiar o código e o Pix."
           test={missing ? undefined : { label: "Enviar teste", pending, onTest: (phone) => void run(() => sendBoletoTestAction({ phone }), "Teste enviado: veja o seu WhatsApp") }}
           onClose={() => setDialog(null)}
         />

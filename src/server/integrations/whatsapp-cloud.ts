@@ -159,11 +159,21 @@ export interface OutboundWhatsappTemplate {
   params: string[];
   /** Modelo com cabeçalho de documento: o PDF desta mensagem. */
   document?: { bytes: Uint8Array<ArrayBuffer>; filename: string };
-  /** Modelo com o botão que copia o código do boleto: os 47 dígitos da linha digitável. */
-  boletoLine?: string;
+  /** Modelo com os botões de copiar: o que cada um leva nesta mensagem. */
+  copyCodes?: CopyCodes;
 }
 
-const boletoPayment = (line: string) => ({ type: "boleto", boleto: { digitable_line: line } });
+/** Os 47 dígitos da linha digitável e o Pix copia e cola. */
+export interface CopyCodes {
+  boleto: string;
+  pix: string;
+}
+
+/** Os botões de copiar da Meta, na mesma ordem na criação do modelo e em cada envio (o texto de cada um é fixo dela). */
+const copyButtons = ({ boleto, pix }: CopyCodes) => [
+  { text: "Copy Boleto code", payment_setting: { type: "boleto", boleto: { digitable_line: boleto } } },
+  { text: "Copy Pix code", payment_setting: { type: "pix_dynamic_code", pix_dynamic_code: { code: pix } } },
+];
 
 /** Modelo aprovado (única forma de escrever fora da janela de 24 h). */
 export async function sendWhatsappTemplate(to: WhatsappRecipient, template: OutboundWhatsappTemplate, sender?: WhatsappSender): Promise<ProviderResult> {
@@ -176,8 +186,8 @@ export async function sendWhatsappTemplate(to: WhatsappRecipient, template: Outb
     components.push({ type: "header", parameters: [{ type: "document", document: { id: upload.id, filename: template.document.filename } }] });
   }
   if (template.params.length > 0) components.push({ type: "body", parameters: template.params.map((text) => ({ type: "text", text: text || "-" })) });
-  if (template.boletoLine) {
-    components.push({ type: "button", sub_type: "payment_request", index: "0", parameters: [{ type: "action", action: { payment_request: { payment_setting: boletoPayment(template.boletoLine) } } }] });
+  if (template.copyCodes) {
+    copyButtons(template.copyCodes).forEach(({ payment_setting }, i) => components.push({ type: "button", sub_type: "payment_request", index: String(i), parameters: [{ type: "action", action: { payment_request: { payment_setting } } }] }));
   }
   return sendMessage(to, { type: "template", template: { name: template.name, language: { code: template.language }, components } }, undefined, from);
 }
@@ -236,13 +246,14 @@ export interface MetaTemplate {
 
 const NO_ACCOUNT = "Falta o WABA ID (ou o Access Token) em Canais e filas › WhatsApp";
 
-/** Lista os modelos da conta do WhatsApp Business (WABA ID). */
-export async function listWhatsappTemplates(from?: WhatsappAccount): Promise<{ ok: true; templates: MetaTemplate[] } | { ok: false; error: string }> {
+/** Lista os modelos da conta do WhatsApp Business (WABA ID). `complete`: leu até o fim, e o que não veio não está lá. */
+export async function listWhatsappTemplates(from?: WhatsappAccount): Promise<{ ok: true; templates: MetaTemplate[]; complete: boolean } | { ok: false; error: string }> {
   const account = from ?? (await house()).account;
   const { token, businessAccountId } = account;
   if (!token || !businessAccountId) return noKey(account, NO_ACCOUNT);
   const root = `${GRAPH}/${encodeURIComponent(businessAccountId)}/message_templates`;
   const out: MetaTemplate[] = [];
+  let complete = false;
   let url: string | undefined = `${root}?fields=id,name,language,status,category,rejected_reason,quality_score,components&limit=100`;
   for (let page = 0; url && page < 10; page++) {
     const reply: MetaReply<{ data?: MetaTemplate[]; paging?: { next?: string } }> = await metaCall(url, token);
@@ -251,8 +262,9 @@ export async function listWhatsappTemplates(from?: WhatsappAccount): Promise<{ o
     // O token vai no cabeçalho da próxima página: só segue se ela for da mesma conta, no mesmo endereço.
     const next: string | undefined = reply.data?.paging?.next;
     url = next?.startsWith(`${root}?`) ? next : undefined;
+    complete = !next;
   }
-  return { ok: true, templates: out };
+  return { ok: true, templates: out, complete };
 }
 
 export interface NewWhatsappTemplate {
@@ -264,8 +276,8 @@ export interface NewWhatsappTemplate {
   footer?: string;
   /** Cabeçalho de documento: o identificador do PDF de amostra (`uploadTemplateSample`). */
   documentSample?: string;
-  /** Botão da Meta que copia o código do boleto (o texto do botão é dela): os 47 dígitos de uma linha de amostra. */
-  boletoSampleLine?: string;
+  /** Botões de copiar da Meta: o que vai de amostra em cada um. */
+  copyCodes?: CopyCodes;
 }
 
 /** Envia um modelo novo para análise da Meta. */
@@ -277,7 +289,7 @@ export async function createWhatsappTemplate(input: NewWhatsappTemplate, from?: 
   if (input.documentSample) components.push({ type: "HEADER", format: "DOCUMENT", example: { header_handle: [input.documentSample] } });
   components.push({ type: "BODY", text: input.body, ...(input.examples.length ? { example: { body_text: [input.examples] } } : {}) });
   if (input.footer) components.push({ type: "FOOTER", text: input.footer });
-  if (input.boletoSampleLine) components.push({ type: "BUTTONS", buttons: [{ type: "PAYMENT_REQUEST", text: "Copy Boleto code", payment_setting: boletoPayment(input.boletoSampleLine) }] });
+  if (input.copyCodes) components.push({ type: "BUTTONS", buttons: copyButtons(input.copyCodes).map((button) => ({ type: "PAYMENT_REQUEST", ...button })) });
   const reply = await metaCall<{ id?: string; status?: string; category?: string }>(`${GRAPH}/${encodeURIComponent(businessAccountId)}/message_templates`, token, {
     body: { name: input.name, language: input.language, category: input.category, components },
   });

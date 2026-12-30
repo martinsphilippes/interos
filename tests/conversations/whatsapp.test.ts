@@ -155,9 +155,9 @@ describe("chamadas à Meta", () => {
     fetchMock.mockRejectedValueOnce(new TypeError("fetch failed"));
     expect(await sendWhatsappText("5588999990000", "oi")).toEqual({ ok: false, error: "Falha de rede ao chamar a Meta", unanswered: true });
   });
-  it("modelo do boleto: o PDF sobe antes e vai no cabeçalho, com o texto e o código do botão", async () => {
-    const boletoLine = "03399026944140000002628346101018898510000008848";
-    const template = { name: "boleto_pdf_botao_v1", language: "pt_BR", params: ["a", "b"], document: { bytes: new Uint8Array([1]), filename: "boleto.pdf" }, boletoLine };
+  it("modelo do boleto: o PDF sobe antes e vai no cabeçalho, com o texto e o que cada botão copia", async () => {
+    const copyCodes = { boleto: "03399026944140000002628346101018898510000008848", pix: "00020101021226-exemplo" };
+    const template = { name: "boleto_pdf_botao_v1", language: "pt_BR", params: ["a", "b"], document: { bytes: new Uint8Array([1]), filename: "boleto.pdf" }, copyCodes };
     fetchMock.mockResolvedValueOnce(json({ id: "up1" })).mockResolvedValueOnce(json({ messages: [{ id: "w" }] }));
     expect(await sendWhatsappTemplate("5588999990000", template)).toEqual({ ok: true, externalId: "w" });
     expect(bodyOf(1).template).toEqual({
@@ -166,7 +166,8 @@ describe("chamadas à Meta", () => {
       components: [
         { type: "header", parameters: [{ type: "document", document: { id: "up1", filename: "boleto.pdf" } }] },
         { type: "body", parameters: [{ type: "text", text: "a" }, { type: "text", text: "b" }] },
-        { type: "button", sub_type: "payment_request", index: "0", parameters: [{ type: "action", action: { payment_request: { payment_setting: { type: "boleto", boleto: { digitable_line: boletoLine } } } } }] },
+        { type: "button", sub_type: "payment_request", index: "0", parameters: [{ type: "action", action: { payment_request: { payment_setting: { type: "boleto", boleto: { digitable_line: copyCodes.boleto } } } } }] },
+        { type: "button", sub_type: "payment_request", index: "1", parameters: [{ type: "action", action: { payment_request: { payment_setting: { type: "pix_dynamic_code", pix_dynamic_code: { code: copyCodes.pix } } } } }] },
       ],
     });
     // PDF recusado: a mensagem nem é tentada, e o código da recusa volta para a fila decidir.
@@ -180,7 +181,7 @@ describe("chamadas à Meta", () => {
     fetchMock.mockResolvedValueOnce(json({ id: "up1" })).mockRejectedValueOnce(new TypeError("fetch failed"));
     expect(await sendWhatsappTemplate("5588999990000", template)).toMatchObject({ ok: false, unanswered: true });
   });
-  it("modelo novo com PDF e botão: a amostra sobe pelo app dono do token e entra pelo identificador", async () => {
+  it("modelo novo com PDF e botões: a amostra sobe pelo app dono do token e entra pelo identificador", async () => {
     fetchMock.mockResolvedValueOnce(json({ data: { app_id: "42" } })).mockResolvedValueOnce(json({ id: "upload:abc?sig=x" })).mockResolvedValueOnce(json({ h: "4::handle" }));
     expect(await uploadTemplateSample(new Uint8Array([1, 2, 3]), "exemplo.pdf")).toEqual({ ok: true, handle: "4::handle" });
     const calls = fetchMock.mock.calls.map(([url]) => String(url));
@@ -190,11 +191,17 @@ describe("chamadas à Meta", () => {
 
     fetchMock.mockClear();
     fetchMock.mockResolvedValueOnce(json({ id: "9", status: "PENDING" }));
-    expect(await createWhatsappTemplate({ name: "m", language: "pt_BR", category: "UTILITY", body: "Oi {{1}}", examples: ["Zé"], documentSample: "4::handle", boletoSampleLine: "1" })).toEqual({ ok: true, id: "9", status: "PENDING" });
+    expect(await createWhatsappTemplate({ name: "m", language: "pt_BR", category: "UTILITY", body: "Oi {{1}}", examples: ["Zé"], documentSample: "4::handle", copyCodes: { boleto: "1", pix: "2" } })).toEqual({ ok: true, id: "9", status: "PENDING" });
     expect(bodyOf(0).components).toEqual([
       { type: "HEADER", format: "DOCUMENT", example: { header_handle: ["4::handle"] } },
       { type: "BODY", text: "Oi {{1}}", example: { body_text: [["Zé"]] } },
-      { type: "BUTTONS", buttons: [{ type: "PAYMENT_REQUEST", text: "Copy Boleto code", payment_setting: { type: "boleto", boleto: { digitable_line: "1" } } }] },
+      {
+        type: "BUTTONS",
+        buttons: [
+          { type: "PAYMENT_REQUEST", text: "Copy Boleto code", payment_setting: { type: "boleto", boleto: { digitable_line: "1" } } },
+          { type: "PAYMENT_REQUEST", text: "Copy Pix code", payment_setting: { type: "pix_dynamic_code", pix_dynamic_code: { code: "2" } } },
+        ],
+      },
     ]);
   });
   it("identificador estranho da amostra não vira endereço (o token não sai)", async () => {
@@ -220,8 +227,10 @@ describe("chamadas à Meta", () => {
   it("modelos: segue as páginas da própria conta e para em endereço estranho", async () => {
     const root = "https://graph.facebook.com/v26.0/777/message_templates";
     fetchMock.mockResolvedValueOnce(json({ data: [{ id: "1" }], paging: { next: `${root}?after=a` } })).mockResolvedValueOnce(json({ data: [{ id: "2" }], paging: { next: "https://outro.com/?a" } }));
-    expect(await listWhatsappTemplates()).toMatchObject({ ok: true, templates: [{ id: "1" }, { id: "2" }] });
+    expect(await listWhatsappTemplates()).toMatchObject({ ok: true, templates: [{ id: "1" }, { id: "2" }], complete: false });
     expect(fetchMock).toHaveBeenCalledTimes(2);
+    fetchMock.mockResolvedValueOnce(json({ data: [{ id: "1" }], paging: {} }));
+    expect(await listWhatsappTemplates()).toMatchObject({ ok: true, complete: true });
   });
 });
 

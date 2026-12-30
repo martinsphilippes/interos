@@ -8,6 +8,7 @@ import { col, ORG_ID } from "@/server/db";
 import { emitEvent } from "@/server/events";
 import { BusinessError } from "@/server/auth/error-classes";
 import { COLLECTIONS, type UserRef } from "@/domain/types";
+import { syncTemplatesFromMeta } from "./templates";
 import { whatsappChecks, type PhoneReply, type TokenReply, type WhatsappCheck } from "@/domain/whatsapp-diagnostics";
 import { subscribeWhatsappApp, whatsappGraphGet } from "@/server/integrations/whatsapp-cloud";
 import { getWhatsappConnection, getWhatsappCredentials, resolveWhatsappCredentials, saveWhatsappCredentials, setWhatsappPaused, type WhatsappCredentialsInput } from "@/server/integrations/whatsapp-credentials";
@@ -55,7 +56,13 @@ const audit = (actor: UserRef, title: string, payload: Record<string, unknown>) 
   emitEvent({ type: "settings.updated", actor, entity: { type: "setting", id: "canal_whatsapp" }, title: `${actor.name} ${title}`, payload: { key: "canal_whatsapp", ...payload }, timeline: false });
 
 export async function saveWhatsappSetup(input: WhatsappCredentialsInput, actor: UserRef): Promise<void> {
+  const before = await getWhatsappCredentials();
   await saveWhatsappCredentials(input, actor);
+  // Os modelos são da conta: com outro WABA ID, os antigos não servem. Se a Meta não responder agora, o agendador refaz.
+  if (before.businessAccountId !== input.businessAccountId) {
+    const read = await syncTemplatesFromMeta({ accountChanged: true });
+    if (!read.ok) console.error("[whatsapp] modelos não lidos depois da troca de conta:", read.error);
+  }
   // Só quais segredos foram trocados, nunca o valor.
   const secrets = (["token", "appSecret", "verifyToken"] as const).filter((k) => input[k]);
   await audit(actor, "salvou os dados do WhatsApp", { phoneNumberId: input.phoneNumberId, businessAccountId: input.businessAccountId, secrets });
