@@ -153,8 +153,19 @@ export default async function SupportCentralPage({ searchParams }: { searchParam
   const drill = (fila: QueueTab) => `/suporte?${scopeQuery}fila=${fila}`;
   // Os indicadores seguem o escopo do topo (Minha fila / Equipe): cada explicação diz de qual fila é o número.
   const where = overview.scope === "equipe" ? "na equipe" : "na sua fila";
-  // O cumprimento do mês abre a qualidade do suporte na Gestão de SLA (mesma regra, com o detalhe por atendente).
-  const slaDetailHref = canSeeHref(user, "/sla?tipo=chamado") ? "/sla?tipo=chamado" : undefined;
+  // O cumprimento do mês abre a qualidade do suporte na Gestão de SLA (mesma regra, com o detalhe por atendente), só na
+  // visão da equipe: a Gestão de SLA mostra o departamento, não a fila de uma pessoa. Na "Minha fila" o cumprimento conta
+  // só os chamados atribuídos a quem vê (os sem atendente da fila ficam de fora), e a dica diz isso.
+  const team = overview.scope === "equipe";
+  const slaDetailHref = team && canSeeHref(user, "/sla?tipo=chamado") ? "/sla?tipo=chamado" : undefined;
+  const slaGoal = `meta ${formatPercent(stats.slaTarget)}`;
+  const slaHint = team
+    ? stats.slaEvaluated > 0
+      ? `${formatNumber(stats.slaMet)} de ${plural(stats.slaEvaluated, "chamado")} no prazo ${where} · ${slaGoal}`
+      : `Nenhum chamado avaliado no mês ${where}`
+    : stats.slaEvaluated > 0
+      ? `${formatNumber(stats.slaMet)} de ${formatNumber(stats.slaEvaluated)} dos chamados atribuídos a você no prazo · ${slaGoal}`
+      : "Nenhum dos chamados atribuídos a você avaliado no mês";
 
   return (
     <PageContainer size="full" className="lg:pb-4">
@@ -204,11 +215,7 @@ export default async function SupportCentralPage({ searchParams }: { searchParam
           icon={stats.slaCompliance !== undefined && stats.slaCompliance < stats.slaTarget ? <Gauge /> : <CircleCheckBig />}
           tone={stats.slaCompliance === undefined ? "neutral" : stats.slaCompliance >= stats.slaTarget ? "success" : stats.slaCompliance >= stats.slaTarget * 0.9 ? "warning" : "danger"}
           href={slaDetailHref}
-          hint={
-            stats.slaEvaluated > 0
-              ? `${formatNumber(stats.slaMet)} de ${plural(stats.slaEvaluated, "chamado")} no prazo ${where} · meta ${formatPercent(stats.slaTarget)}`
-              : `Nenhum chamado avaliado no mês ${where}`
-          }
+          hint={slaHint}
         />
       </KpiStrip>
       <SupportWorkspace

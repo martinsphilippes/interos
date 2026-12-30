@@ -17,17 +17,15 @@ import { needsAttention } from "@/domain/erp/companies";
 
 export const metadata: Metadata = { title: "Empresas ERP" };
 
-type SearchParams = Promise<Record<string, string | string[] | undefined>>;
-
 /**
  * Administração › Empresas ERP: todas as empresas vinculadas ao ERP Intercert no ambiente configurado, numa lista só,
  * com a situação de cada uma (licença registrada, alteração em andamento, última leitura e avisos do ERP) e os
  * clientes ativos ainda sem empresa no ERP. Só lê o INTEROS; as ações ficam na aba Módulos ERP do cliente.
- * `?situacao=` abre já filtrado (ex.: `atencao`, `aguardando_aprovacao`, `sem_vinculo`).
+ * `?situacao=` abre já filtrado (ex.: `atencao`, `aguardando_aprovacao`, `sem_vinculo`): a lista lê a situação só da URL
+ * (useSearchParams; a página é dinâmica pela sessão, então o parâmetro já vale na renderização do servidor).
  */
-export default async function ErpCompaniesPage({ searchParams }: { searchParams: SearchParams }) {
+export default async function ErpCompaniesPage() {
   const user = await requireScreen("admin.empresas-erp");
-  const sp = await searchParams;
   // os dados do ERP dos clientes seguem as mesmas regras da aba Módulos ERP: a permissão de ver e o escopo de clientes
   const canSeeErp = can(user, "operacao.clientes.erp.ver");
   if (!canSeeErp) {
@@ -40,7 +38,6 @@ export default async function ErpCompaniesPage({ searchParams }: { searchParams:
   }
   const overview = await getErpCompaniesOverview(await clientScope(user));
   const rows = overview.rows;
-  const initialFilter = typeof sp.situacao === "string" ? sp.situacao : undefined;
   const attention = rows.filter(needsAttention).length;
   const awaiting = rows.filter((r) => r.awaitingApproval).length;
 
@@ -99,7 +96,7 @@ export default async function ErpCompaniesPage({ searchParams }: { searchParams:
           <p className="mb-3 text-xs text-muted">Estes números são de todas as empresas: não mudam com a busca nem com o filtro da lista.</p>
           {overview.lastEventAt ? <p className="mb-3 text-xs text-muted">Último evento recebido do ERP: {formatDateTime(overview.lastEventAt)}.</p> : null}
           <Suspense fallback={null}>
-            <ErpCompaniesList rows={rows} unlinked={overview.unlinked} canOpenClient={canSeeErp} initialFilter={initialFilter} />
+            <ErpCompaniesList rows={rows} unlinked={overview.unlinked} canOpenClient={canSeeErp} />
           </Suspense>
         </>
       )}

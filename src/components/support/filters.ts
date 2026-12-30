@@ -48,3 +48,27 @@ export function matchesArticleSituation(article: { published: boolean }, situaca
   if (situacao === "rascunho") return !article.published;
   return true;
 }
+
+/**
+ * Estado local de uma lista cujos filtros (ou aba) moram na URL. A troca local mostra o valor novo na hora e vai para a
+ * URL (router.replace); quando a URL muda (a própria troca ou o clique num cartão do topo), o estado passa a ser o da
+ * URL. Guardar a última URL vista, e não a URL de quando o valor foi escolhido, é o que faz o cartão que aponta para
+ * uma URL já visitada voltar a valer: antes, o valor escolhido ali reaparecia e o clique não mudava nada.
+ * Uso: `const synced = followUrl(state, url, valueOfUrl); if (synced !== state) setState(synced);` na renderização.
+ */
+export interface UrlBacked<T> {
+  /** A URL (ou o parâmetro dela) que o estado já viu. */
+  url: string;
+  value: T;
+}
+
+export function followUrl<T>(state: UrlBacked<T>, url: string, fromUrl: T): UrlBacked<T> {
+  return state.url === url ? state : { url, value: fromUrl };
+}
+
+/** Query string dos filtros preenchidos, na ordem dos campos ("" sem nenhum). */
+export function filtersQuery(filters: object): string {
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(filters)) if (typeof value === "string" && value) params.set(key, value);
+  return params.toString();
+}

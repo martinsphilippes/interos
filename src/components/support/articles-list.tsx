@@ -16,7 +16,7 @@ import { SearchInput } from "@/components/ui/search-input";
 import { Select } from "@/components/ui/select";
 import { RelativeTime } from "@/components/ui/relative-time";
 import { articleTags } from "./format";
-import { matchesArticleSituation } from "./filters";
+import { filtersQuery, followUrl, matchesArticleSituation, type UrlBacked } from "./filters";
 
 export interface ArticleFilters {
   q: string;
@@ -42,17 +42,20 @@ export interface ArticlesListProps {
 export function ArticlesList({ articles, products, categories, modules, initial }: ArticlesListProps) {
   const router = useRouter();
   const pathname = usePathname();
-  // Os filtros valem para a ?situacao= com que foram escolhidos: o clique num cartão do topo (que troca a situação na
-  // URL) aplica os filtros da URL, sem efeito; digitar na busca não troca a situação e não sofre com a ida ao servidor.
-  const [state, setState] = React.useState<{ from: string; filters: ArticleFilters }>({ from: initial.situacao, filters: initial });
-  const filters = state.from === initial.situacao ? state.filters : initial;
+  // Os filtros moram na URL (situação, busca e os demais): a troca aqui aparece na hora e vai para a URL, e os filtros
+  // seguem a URL sempre que ela muda (a própria troca ou o clique num cartão do topo). Antes valiam para a ?situacao= com
+  // que foram escolhidos, e o cartão que voltava a essa situação (ou a mantinha, tirando a busca) não mudava nada.
+  // Digitar na busca não sofre com a ida ao servidor: a URL que volta traz o que já está na tela.
+  const url = filtersQuery(initial);
+  const [state, setState] = React.useState<UrlBacked<ArticleFilters>>({ url, value: initial });
+  const synced = followUrl(state, url, initial);
+  if (synced !== state) setState(synced);
+  const filters = synced.value;
 
   const update = (patch: Partial<ArticleFilters>) => {
     const next = { ...filters, ...patch };
-    setState({ from: initial.situacao, filters: next });
-    const params = new URLSearchParams();
-    for (const [k, v] of Object.entries(next)) if (v) params.set(k, v);
-    const qs = params.toString();
+    setState({ url, value: next });
+    const qs = filtersQuery(next);
     router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
   };
 
