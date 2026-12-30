@@ -998,7 +998,8 @@ O que fica com o Financeiro (tarefa para o gestor do Financeiro, com os módulos
 | Contrato ainda não assinado (aguardando contrato ou assinatura) | «Com o Financeiro»: inclui o módulo antes da assinatura |
 | Módulos cobrados que ligam em datas diferentes | «Com o Financeiro»: um aditivo por data |
 | Erro inesperado (o aditivo criado e não aplicado é cancelado; aplicado, fica e a tarefa pede conferir as cobranças) | «Ajuste com erro» |
-| Módulo cobrado à parte desligado no ERP | Tarefa para tirar do contrato (desligar sozinho é a 2c) |
+| Módulo cobrado à parte desligado no ERP com outro aditivo em andamento (2c) | «Com o Financeiro»: tira o módulo depois dele |
+| Desligamento agendado de módulo cobrado à parte (2c-2) | Sai do contrato na data, pela rotina diária |
 
 Sem cobrança: cliente sem contrato valendo («Sem contrato: ligou sem cobrança», sem tarefa — decisão 5) e alteração sem
 nada a cobrar («Nada a cobrar: 1 sem preço (cortesia)…»). A cortesia não entra no contrato (não gera aditivo para
@@ -1012,10 +1013,8 @@ Testes: `tests/erp/contract-items.test.ts` (identidade e origem dos itens), `tes
 parte, assinatura depois, sem repetir, licença inicial, cortesia, sem contrato, aditivo em andamento, desligado e
 aditivo do Financeiro que mantém as origens).
 
-- [DÚVIDA] Com o Bradesco ligado (2b-2c-3), refazer a mensalidade já registrada no banco baixa o boleto e registra outro
-  (regra de todos os aditivos). Confirmar se é o desejado para o módulo ligado no meio do mês.
-- [DÚVIDA] Módulo com implantação cobrada: avisar o gestor da Implantação? Hoje o aditivo só avisa quando entra produto
-  novo no contrato, e o módulo usa o produto do ERP que o contrato já tem.
+- Resolvido em 30/12/2026 (etapa 2c, decisões 3 e 4): a mensalidade com boleto já emitido fica como está nos aditivos do
+  ERP, e o módulo com implantação gera tarefa para o gestor da Implantação.
 - [NÃO CONFERIDO] O preço é o da tabela no dia em que o ERP aplica (não o do dia da revisão); a diferença só aparece se a
   tabela mudar entre a revisão e a aplicação.
 
@@ -1043,12 +1042,79 @@ vendedor.
 Testes: `tests/finance/amendment-signature-alerts.dbtest.ts` (prazo, vendedor, sem repetir, assinado e cancelado de fora,
 ficha do cliente com e sem a seção Financeiro) e `tests/clients/overview-model.test.ts` (pendência na Visão geral).
 
-#### Etapa 2c [PROPOSTA]: desligar e teste
+#### Etapa 2c (30/12/2026): desligar módulo e fim do teste grátis
 
-- Desligar tira o valor da próxima mensalidade, sem devolução (aditivo de retirada).
-- Teste sem cobrança; no fim, o ERP desliga e o INTEROS cria tarefa para o vendedor.
+Respostas do titular («concordo com recomendado» nas 4 perguntas):
 
-Pré-requisitos: preços das unidades em Administração › Produtos e contrato do cliente.
+1. Desligar módulo cobrado à parte: o INTEROS tira do contrato sozinho, por aditivo de retirada **sem assinatura** do
+   cliente, que vale na hora; fica registrado quem pediu e o motivo. A próxima mensalidade ainda não paga já vem sem o
+   módulo; o que já foi pago não é devolvido.
+2. Fim do teste grátis: tarefa para o vendedor **3 dias antes** de o teste acabar; se o módulo desligar sem o cliente
+   contratar, outra tarefa no dia (2c-2).
+3. Boleto já emitido no banco: fica como está e a mudança entra no boleto seguinte. Ao desligar, o cliente paga esse
+   boleto com o módulo incluído. Vale para ligar e para desligar.
+4. Módulo com implantação (ex.: Cotações): o gestor da Implantação recebe tarefa para agendar com o cliente.
+
+Regra padrão informada sem objeção: desligar unidade que vem no pacote não muda o valor (o pacote tem preço fechado).
+
+##### 2c-1: desligar módulo cobrado à parte, boleto já emitido e implantação
+
+Mesma rotina da 2b (`decideErpContractSync` decide; `syncContractForErpChange` executa, uma vez por alteração aplicada):
+
+- O que sai: módulo AVULSO do contrato (item `erp.kind: "modulo"`) cuja unidade o ERP desligou (desligado, suspenso,
+  expirado ou somente leitura), inclusive a ativação agendada desfeita. Unidade do pacote não sai (`withoutErpModules`).
+- Aditivo de retirada: o contrato sem o item, vigência hoje, `requiresSignature: false`, aplicado na hora, `source: "erp"`
+  e `erpTurnedOff` com as unidades; autor = quem fez a alteração (o aprovador, quando outra pessoa aprovou) e motivo =
+  os módulos e o motivo da alteração. O cartão «Aditivos» do contrato mostra «módulo desligado no ERP · vale desde a
+  aplicação» e «sem assinatura do cliente».
+- A mesma alteração liga e desliga: primeiro o aditivo de inclusão, depois o de retirada (o contrato é relido entre os
+  dois). O resultado na aba junta os dois textos e fica com a situação mais grave.
+- Outro aditivo em andamento, ou contrato que ficaria sem itens: tarefa «Tirar do contrato o módulo desligado no ERP»
+  para o Financeiro. Erro: tarefa com o erro e «Ajuste com erro».
+- Implantação do módulo que saiu ainda em aberto (ligou e desligou antes de pagar): nada é cancelado sozinho — tarefa
+  «Conferir a implantação do módulo desligado no ERP» para o Financeiro, com a cobrança e o valor.
+- Desligamento agendado: sai na data, pela rotina diária da 2c-2 (abaixo). O resultado da alteração avisa a data.
+- Boleto já emitido (decisão 3): no refazimento das mensalidades de um aditivo do ERP (`rebuildFutureBillings`), a
+  mensalidade que já tem boleto (registrado à mão ou pelo banco), com emissão em dúvida ou em andamento
+  (`boletoAlreadyIssued`) não é cancelada nem refeita: fica em `billingsRebuilt.keptIssued`, com nota na cobrança, e a
+  mudança entra na seguinte. O início do item novo (`since`, comissões) também pula a mantida. Os aditivos feitos pelo
+  Financeiro seguem como antes (refazem a mensalidade, baixando o boleto no banco quando conectado).
+- Implantação (decisão 4): módulo cobrado com implantação que liga (aditivo, Financeiro ou cliente sem contrato) gera a
+  tarefa «Agendar a implantação: <módulos> — <cliente>» para o gestor da Implantação, uma por alteração
+  (`src/server/erp/tasks.ts`, id fixo), sem valores, no processo do contrato quando houver. Em teste, não.
+- Revisão da aba Módulos ERP (quem vê valores): o módulo cobrado à parte que vai desligar aparece com o aviso de que sai
+  do contrato (agora, ou na data do desligamento agendado); o texto do que liga diz que o valor entra na próxima
+  mensalidade ainda sem boleto emitido e, com implantação, que a Implantação recebe a tarefa. «O cliente assina depois»
+  só aparece quando o aditivo de inclusão exige assinatura.
+
+Testes: `tests/erp/contract-sync.test.ts` (o que sai agora e na data, implantação), `tests/erp/contract-items.test.ts`
+(itens da retirada), `tests/finance/billing-emission.test.ts` (boleto já com o cliente) e
+`tests/erp/contract-sync.dbtest.ts` (retirada sem assinatura, boleto emitido mantido e a seguinte sem o módulo,
+implantação em aberto, ligar de novo, desligamento agendado e tarefas da Implantação).
+
+##### 2c-2: rotina diária das licenças
+
+Varredura diária «Licenças do ERP» (`licencas_erp`, em Automações), para as empresas vinculadas no ambiente do ERP
+configurado. O que decidir fica em `planLicenseSweep` (`src/domain/erp/license-sweep.ts`); a rotina, em
+`src/server/erp/license-sweep.ts`. Roda antes da emissão de boletos.
+
+- Teste grátis que acaba em até 3 dias (decisão 2): tarefa para o vendedor do cliente (ou o CS; sem nenhum, fica em
+  Vendas sem responsável), «Teste grátis de <módulo> acaba em <data> — <cliente>», com prazo no fim do teste. Uma por
+  unidade e data de fim: prorrogar o teste gera outra para a data nova.
+- Teste que acabou sem contratar: o item continua «em teste» com o fim já passado (contratar troca o estado por uma
+  versão nova). Outra tarefa, «Teste grátis de <módulo> acabou sem contratar — <cliente>», no dia em que o módulo
+  desliga (o teste vale até 23:59 do último dia; a rodada da manhã seguinte avisa). Teste que acabou há mais de 7 dias
+  não gera tarefa (a rotina não remexe no passado).
+- Desligamento agendado que chegou à data, de módulo cobrado à parte no contrato: aditivo de retirada sem assinatura
+  (a mesma retirada da 2c-1, `removeErpModules`), com o autor e o motivo da alteração que agendou e a data no motivo.
+  Sem a alteração (licença antiga), o autor é a rotina. Outro aditivo em andamento: tarefa do Financeiro, uma só (a
+  rotina tenta de novo nos dias seguintes e tira o módulo assim que o aditivo acabar). Data há mais de 31 dias: não
+  tira sozinho.
+- Tarefas com id fixo: rodar de novo, ou duas rodadas ao mesmo tempo, não repete. Vínculo encerrado: nada a fazer.
+- Fora do escopo: teste da empresa inteira (`trial` da licença, que as telas do INTEROS não usam).
+
+Testes: `tests/erp/license-sweep.test.ts` (o que cada licença pede no dia) e `tests/erp/contract-sync.dbtest.ts`
+(tarefas do teste que acaba e acabou, sem repetir; retirada na data com o autor da alteração que agendou).
 
 ## 23. Depois da homologação (14/12/2026)
 

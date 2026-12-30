@@ -2,11 +2,11 @@
 
 import * as React from "react";
 import Link from "next/link";
-import { Download, FileText, Send, XCircle } from "lucide-react";
-import type { InvoiceListRow } from "@/server/finance/invoices";
+import { Download, FileText, MessageCircle, Send, XCircle } from "lucide-react";
+import type { InvoiceListRow, InvoiceMessageDraft } from "@/server/finance/invoices";
 import { cancelInvoiceAction, invoiceMessageDraftAction, sendInvoiceAction } from "@/server/finance/invoice-actions";
 import { INVOICE_KIND_LABELS, INVOICE_KIND_SHORT } from "@/domain/fiscal";
-import { formatDate, formatDateTime } from "@/lib/format";
+import { formatDateKey, formatDateTime } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -18,6 +18,7 @@ import { Select } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/toast";
 import { ReasonDialog } from "@/components/commissions/commission-ui";
+import { WhatsappStopNote } from "@/components/conversations/whatsapp-stop-note";
 import { useFinanceAction } from "@/components/finance/use-finance-action";
 import { money } from "@/components/finance/values";
 import type { InvoicingCan } from "./invoice-queue";
@@ -78,7 +79,7 @@ export function InvoiceList({ rows, can }: { rows: InvoiceListRow[]; can: Invoic
                 </div>
                 <div className="text-sm md:w-[180px] md:shrink-0 md:text-right">
                   <p className="font-medium tabular-nums">{money(r.amount, hidden)}</p>
-                  <p className="text-xs text-muted">emitida {formatDate(r.issuedAt)}</p>
+                  <p className="text-xs text-muted">emitida {formatDateKey(r.issuedAt)}</p>
                 </div>
                 <div className="flex flex-wrap gap-2 md:shrink-0 md:justify-end">
                   {can.files && can.values && r.pdfFileId ? (
@@ -141,12 +142,7 @@ export function InvoiceList({ rows, can }: { rows: InvoiceListRow[]; can: Invoic
 function SendInvoiceDialog({ row, onClose }: { row: InvoiceListRow; onClose: () => void }) {
   const id = React.useId();
   const { pending, run } = useFinanceAction();
-  const [draft, setDraft] = React.useState<{
-    text: string;
-    contactName: string;
-    email?: string;
-    phone?: string;
-  } | null>(null);
+  const [draft, setDraft] = React.useState<InvoiceMessageDraft | null>(null);
   const [text, setText] = React.useState("");
   const [channel, setChannel] = React.useState<"email" | "whatsapp" | "ambos">("email");
   // onClose muda a cada render do pai: o efeito do rascunho só depende da nota.
@@ -173,17 +169,29 @@ function SendInvoiceDialog({ row, onClose }: { row: InvoiceListRow; onClose: () 
     };
   }, [row.id]);
 
-  const send = async () => {
+  // O WhatsApp da Meta está ligado, mas não entrega esta mensagem: a pessoa envia pelo aparelho dela.
+  const whatsappStop = channel !== "email" && draft?.phone ? draft.whatsappStop : undefined;
+
+  const send = async (device = false) => {
+    // A janela só abre dentro do toque: nasce vazia e recebe o endereço quando o servidor responde.
+    const win = device ? window.open("about:blank", "_blank") : null;
+    let used = false;
     const ok = await run(
-      () => sendInvoiceAction({ invoiceId: row.id, channel, text }),
+      () => sendInvoiceAction({ invoiceId: row.id, channel, text, device }),
       (d) => {
         const manual = d.results.filter((x) => x.manual && x.url);
-        for (const m of manual) window.open(m.url!, "_blank", "noopener");
+        for (const m of manual) {
+          if (win && m.channel === "whatsapp") {
+            win.location.replace(m.url!);
+            used = true;
+          } else window.open(m.url!, "_blank", "noopener");
+        }
         const failed = d.results.filter((x) => !x.delivered && !x.manual);
         if (failed.length) return `Não enviado por ${failed.map((f) => (f.channel === "email" ? "e-mail" : "WhatsApp")).join(" e ")}: ${failed[0].error ?? "sem contato"}`;
         return manual.length ? "Mensagem aberta no seu aplicativo; o envio ficou registrado" : `Nota enviada para ${d.contactName}`;
       },
     );
+    if (!used) win?.close();
     if (ok) onClose();
   };
 
@@ -216,6 +224,7 @@ function SendInvoiceDialog({ row, onClose }: { row: InvoiceListRow; onClose: () 
                 <option value="ambos">E-mail e WhatsApp</option>
               </Select>
             </FormField>
+            {whatsappStop ? <WhatsappStopNote stop={whatsappStop} /> : null}
             <FormField label="Mensagem" htmlFor={`${id}-t`} hint="{linkPortal} vira o link do Portal do Cliente, onde ficam o PDF e o XML da nota">
               <Textarea id={`${id}-t`} value={text} onChange={(e) => setText(e.target.value)} className="min-h-[140px]" disabled={!draft} />
             </FormField>
@@ -224,9 +233,14 @@ function SendInvoiceDialog({ row, onClose }: { row: InvoiceListRow; onClose: () 
             <Button type="button" variant="outline" onClick={onClose} disabled={pending} className="h-11 md:h-9">
               Cancelar
             </Button>
-            <Button type="submit" loading={pending} disabled={!draft || !text.trim()} className="h-11 md:h-9">
+            <Button type="submit" loading={pending && !whatsappStop} disabled={!draft || !text.trim() || Boolean(whatsappStop)} className="h-11 md:h-9">
               <Send /> Enviar
             </Button>
+            {whatsappStop ? (
+              <Button type="button" loading={pending} disabled={!text.trim()} onClick={() => void send(true)} className="h-11 md:h-9">
+                <MessageCircle /> {channel === "ambos" ? "Enviar e-mail e abrir WhatsApp" : "Abrir WhatsApp e registrar"}
+              </Button>
+            ) : null}
           </DialogFooter>
         </form>
       </DialogContent>

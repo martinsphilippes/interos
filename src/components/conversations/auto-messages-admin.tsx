@@ -22,6 +22,8 @@ export interface AutoMessagesAdminData {
   openNow: boolean;
   nextOpening: string;
   channelConnected: boolean;
+  /** Por que o WhatsApp ligado parou de enviar. */
+  whatsappStop?: string;
 }
 
 function Block({ title, description, active, onActive, disabled, children, badge }: { title: string; description: string; active: boolean; onActive: (v: boolean) => void; disabled: boolean; children: React.ReactNode; badge?: React.ReactNode }) {
@@ -73,7 +75,7 @@ export function AutoMessagesAdminView({ data, canEdit }: { data: AutoMessagesAdm
     <div className="flex flex-col gap-4">
       {!data.channelConnected ? (
         <p role="note" className="rounded-xl border border-warning/40 bg-warning-soft px-4 py-3 text-sm text-warning-fg">
-          O WhatsApp ainda não está conectado: nenhuma mensagem automática sai até a conexão com o provedor. Dá para deixar tudo pronto.
+          {data.whatsappStop ? `${data.whatsappStop} Enquanto isso, nenhuma mensagem automática sai por ele.` : "O WhatsApp ainda não está conectado: nenhuma mensagem automática sai até a conexão com o provedor. Dá para deixar tudo pronto."}
         </p>
       ) : null}
       <p className="max-w-3xl text-sm text-muted">

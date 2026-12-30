@@ -22,8 +22,7 @@ import { col, createIfAbsent, getById, getManyByIds, list, nowIso, ORG_ID, txGet
 import { emitEvent } from "@/server/events";
 import { BusinessError } from "@/server/auth/error-classes";
 import { isConnected } from "@/server/integrations/status";
-import { isWhatsappConnected } from "@/server/integrations/whatsapp-credentials";
-import { sendOrRecord, type SendChannel, type SendDelivery } from "@/server/integrations/communications";
+import { sendOrRecord, whatsappRoute, type SendChannel, type SendDelivery } from "@/server/integrations/communications";
 import { whatsappHref } from "@/components/clients/contact-links";
 import { dateKey, formatDate } from "@/lib/format";
 import {
@@ -246,7 +245,10 @@ export interface PortalRecipient {
   contactName: string;
   phone?: string;
   email?: string;
+  /** O texto livre chega a este contato pela Meta agora. */
   whatsappConnected: boolean;
+  /** Por que não chega, com a Meta ligada: o envio fica pelo aparelho. */
+  whatsappStop?: string;
   emailConnected: boolean;
   optOut: { whatsapp: boolean; email: boolean };
 }
@@ -261,12 +263,15 @@ export async function getPortalRecipient(clientId: string, contractId?: string |
   if (!client) throw new BusinessError("Cliente não encontrado");
   const { contact, primary } = billingContacts({ contract: contract ?? {}, contacts });
   const who = contact ?? primary;
+  const phone = who?.whatsapp ?? who?.phone ?? client.whatsapp ?? client.phone;
+  const whatsapp = await whatsappRoute(phone);
   return {
     contactId: who?.id,
     contactName: who?.name ?? client.tradeName,
-    phone: who?.whatsapp ?? who?.phone ?? client.whatsapp ?? client.phone,
+    phone,
     email: who?.email ?? client.email,
-    whatsappConnected: await isWhatsappConnected(),
+    whatsappConnected: whatsapp.connected,
+    whatsappStop: whatsapp.stop,
     emailConnected: isConnected("email"),
     optOut: { whatsapp: Boolean(client.communicationOptOut?.whatsapp), email: Boolean(client.communicationOptOut?.email) },
   };
@@ -292,9 +297,10 @@ export interface PortalSendResult {
 
 /**
  * Envia o link recém-gerado por WhatsApp (principal) ou e-mail: o token vem da tela (que o recebeu ao gerar) e é
- * conferido contra o id do link. A comunicação e o evento guardam o texto com o link MASCARADO.
+ * conferido contra o id do link. A comunicação e o evento guardam o texto com o link MASCARADO. `device`: a pessoa envia
+ * pelo WhatsApp do aparelho dela, mesmo com a Meta ligada.
  */
-export async function sendPortalLink(input: { linkId: string; token: string; channel: SendChannel; text?: string }, actor: UserRef): Promise<{ result: PortalSendResult; contactName: string }> {
+export async function sendPortalLink(input: { linkId: string; token: string; channel: SendChannel; text?: string; device?: boolean }, actor: UserRef): Promise<{ result: PortalSendResult; contactName: string }> {
   const link = await getPortalLink(input.linkId);
   if (!link || portalLinkIdFor(input.token) !== link.id) throw new BusinessError("Link do portal não encontrado. Gere um novo link.");
   if (!isPortalLinkUsable(link)) throw new BusinessError("Este link foi revogado ou expirou. Gere um novo link.");
@@ -304,6 +310,7 @@ export async function sendPortalLink(input: { linkId: string; token: string; cha
   const recipient = await getPortalRecipient(link.clientId, link.contractId);
   const text = input.text?.trim() || portalLinkMessage(recipient.contactName, url, link.expiresAt);
   if (!text.includes(url)) throw new BusinessError("A mensagem precisa conter o link do portal");
+  if (input.channel === "whatsapp" && !input.device && recipient.whatsappStop) throw new BusinessError(recipient.whatsappStop);
   const to = input.channel === "whatsapp" ? recipient.phone : recipient.email;
   const recorded = redactPortalUrl(text, url);
   const sent = await sendOrRecord({
@@ -317,6 +324,7 @@ export async function sendPortalLink(input: { linkId: string; token: string; cha
     templateKey: "portal_link",
     entity: { type: "portal_link", id: link.id },
     actor,
+    forceManual: input.channel === "whatsapp" && input.device,
   });
   const via = input.channel === "whatsapp" ? "WhatsApp" : "e-mail";
   const title =

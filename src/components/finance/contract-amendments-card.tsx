@@ -118,7 +118,7 @@ export function ContractAmendmentsCard({ contract, amendments, products, closed,
                         Aguardando assinatura
                       </Badge>
                     ) : null}
-                    {a.source === "erp" ? <span className="text-xs text-muted">módulo ligado no ERP · vale desde a aplicação</span> : null}
+                    {a.source === "erp" ? <span className="text-xs text-muted">{a.erpTurnedOff?.length ? "módulo desligado no ERP" : "módulo ligado no ERP"} · vale desde a aplicação</span> : null}
                     {a.requiresSignature ? (
                       <span className="text-xs text-muted">
                         assinaturas {signed}/{total}

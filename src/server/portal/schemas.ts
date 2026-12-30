@@ -41,4 +41,5 @@ export const sendPortalLinkSchema = z.object({
   token: z.string().trim().regex(PORTAL_TOKEN_PATTERN, "Link do portal inválido"),
   channel: z.enum(["whatsapp", "email"], { message: "Canal inválido" }),
   text: optionalText(2000, "Texto muito longo"),
+  device: z.boolean().optional(),
 });

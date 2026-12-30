@@ -18,7 +18,7 @@ import { col, create, getById, getManyByIds, list, newId, nowIso, remove, txGetO
 import { emitEvent } from "@/server/events";
 import { writeSetting } from "@/server/conversations/ops-settings";
 import { cleanPatch } from "@/server/commissions/store";
-import { sendOrRecord, type SendChannel } from "@/server/integrations/communications";
+import { sendOrRecord, whatsappRoute, type SendChannel } from "@/server/integrations/communications";
 import { createMessagePortalLink } from "@/server/portal/service";
 import { fillPortalLink, templateUsesPortalLink } from "@/domain/portal";
 import {
@@ -668,13 +668,17 @@ export async function getInvoice(invoiceId: string): Promise<Invoice | null> {
   return getById<Invoice>(COLLECTIONS.invoices, invoiceId);
 }
 
-/** Texto sugerido do envio (a tela mostra e deixa editar). */
-export async function invoiceMessageDraft(invoiceId: string): Promise<{
+export interface InvoiceMessageDraft {
   text: string;
   contactName: string;
   email?: string;
   phone?: string;
-}> {
+  /** Por que o texto não chega pela Meta ligada: o envio fica pelo aparelho. */
+  whatsappStop?: string;
+}
+
+/** Texto sugerido do envio (a tela mostra e deixa editar). */
+export async function invoiceMessageDraft(invoiceId: string): Promise<InvoiceMessageDraft> {
   const invoice = await getInvoice(invoiceId);
   if (!invoice) throw new BusinessError("Nota não encontrada");
   const [ctx, settings] = await Promise.all([loadBillingMessageContext(invoice.billingId), getFiscalSettings()]);
@@ -690,12 +694,14 @@ export async function invoiceMessageDraft(invoiceId: string): Promise<{
     contactName: ctx.contactName,
     email: ctx.email,
     phone: ctx.phone,
+    whatsappStop: (await whatsappRoute(ctx.phone)).stop,
   };
 }
 
 export async function sendInvoice(
   invoiceId: string,
-  input: { channel: "email" | "whatsapp" | "ambos"; text?: string },
+  /** `device`: a pessoa envia pelo WhatsApp do aparelho dela, mesmo com a Meta ligada (o e-mail segue pelo INTEROS). */
+  input: { channel: "email" | "whatsapp" | "ambos"; text?: string; device?: boolean },
   actor: UserRef,
 ): Promise<{ results: InvoiceSendResult[]; contactName: string }> {
   const invoice = await getInvoice(invoiceId);
@@ -706,6 +712,7 @@ export async function sendInvoice(
   const draft = await invoiceMessageDraft(invoiceId);
   const ctx = await loadBillingMessageContext(invoice.billingId);
   const channels: ("email" | "whatsapp")[] = input.channel === "ambos" ? ["email", "whatsapp"] : [input.channel];
+  if (channels.includes("whatsapp") && !input.device && draft.whatsappStop) throw new BusinessError(draft.whatsappStop);
   let text = input.text?.trim() || draft.text;
   let portalUrl: string | undefined;
   if (templateUsesPortalLink(text)) {
@@ -740,6 +747,7 @@ export async function sendInvoice(
       entity: { type: "invoice", id: invoice.id },
       actor,
       whenNotConnected: "manual",
+      forceManual: channel === "whatsapp" && input.device,
     });
     results.push({
       channel,

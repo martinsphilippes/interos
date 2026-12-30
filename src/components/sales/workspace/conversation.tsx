@@ -80,6 +80,7 @@ function channelHint(channels: WorkspaceDetail["channels"], channel: ComposerCha
   if (channel === "ligacao") return channels.voip ? "VoIP conectado." : "Sem VoIP conectado: registre a ligação feita pelo telefone (registro manual).";
   const connected = channel === "whatsapp" ? channels.whatsapp : channels.email;
   const name = channel === "whatsapp" ? "WhatsApp" : "E-mail";
+  if (connected && channel === "whatsapp") return "WhatsApp conectado: “Enviar” manda a mensagem se o cliente escreveu nas últimas 24 h; senão, registra e abre o app com o texto.";
   return connected ? `${name} conectado: “Enviar” manda a mensagem pelo provedor.` : `${name} não conectado: “Enviar” registra a mensagem (registro manual) e abre o app com o texto.`;
 }
 
@@ -173,7 +174,7 @@ export function Composer({ detail }: { detail: WorkspaceDetail }) {
           <p className="min-w-0 flex-1 text-foreground">
             {sent.failed
               ? "O provedor recusou o envio. Envie pelo app:"
-              : `Mensagem registrada na linha do tempo. ${sent.channel === "whatsapp" ? "WhatsApp" : "E-mail"} não está conectado: envie pelo app.`}{" "}
+              : "Mensagem registrada na linha do tempo. O INTEROS não a enviou: envie pelo app."}{" "}
             {sent.href ? (
               <a href={sent.href} target={sent.channel === "whatsapp" ? "_blank" : undefined} rel="noreferrer" className="inline-flex items-center gap-1 font-medium text-info-fg underline-offset-2 hover:underline">
                 {sent.channel === "whatsapp" ? "Abrir no WhatsApp" : "Abrir no e-mail"} com o texto <ExternalLink className="size-3.5" />

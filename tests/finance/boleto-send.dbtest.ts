@@ -15,6 +15,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import type { Billing, BillingBoletoSend, Client, Communication, Contact, Contract, CurrentUser, DomainEvent, MessageTemplate, Notification, PortalLink, Settings } from "@/domain/types";
 import type { MetaTemplate, NewWhatsappTemplate, OutboundWhatsappTemplate } from "@/server/integrations/whatsapp-cloud";
 import type { ProviderResult } from "@/server/integrations/providers";
+import type { WhatsappStopKind } from "@/domain/whatsapp-health";
 import { pixCrc16 } from "@/domain/bradesco-cobranca";
 import { bradescoBoleto } from "../integrations/boleto-fixture";
 
@@ -24,7 +25,7 @@ const meta = vi.hoisted(() => ({
   sample: vi.fn(async () => ({ ok: true as const, handle: "4::x" })),
   list: vi.fn<() => Promise<{ ok: true; templates: MetaTemplate[]; complete: boolean }>>(),
   create: vi.fn<(input: NewWhatsappTemplate) => Promise<Created>>(async (input) => ({ ok: true, id: `meta_${input.name}`, status: "PENDING" })),
-  otherAccount: vi.fn(async (): Promise<string | null> => null),
+  check: vi.fn<(asked?: boolean) => Promise<WhatsappStopKind | undefined>>(),
 }));
 type Created = { ok: true; id: string; status: string; category?: string } | { ok: false; error: string };
 /** Conta do contrato de cobrança: os boletos dos testes saem dela. */
@@ -36,7 +37,7 @@ vi.mock("@/server/integrations/whatsapp-cloud", async (importOriginal) => ({
   uploadTemplateSample: meta.sample,
   createWhatsappTemplate: meta.create,
   listWhatsappTemplates: meta.list,
-  otherAccountProblem: meta.otherAccount,
+  checkWhatsappSending: meta.check,
 }));
 vi.mock("@/server/finance/boleto-pdf", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/server/finance/boleto-pdf")>()),
@@ -48,6 +49,7 @@ const { create, getById, list, update } = await import("@/server/db");
 const { closeDocdb, docdb } = await import("@/server/docdb");
 const { COLLECTIONS } = await import("@/domain/types");
 const { applyWhatsappStatuses } = await import("@/server/integrations/communications");
+const { noteWhatsappReading } = await import("@/server/integrations/whatsapp-credentials");
 const { sendBillingMessage } = await import("@/server/finance/service");
 const { SYSTEM_ACTOR } = await import("@/server/finance/billing");
 const { getOwnedFile, readFileBytes } = await import("@/server/files/store");
@@ -151,9 +153,11 @@ beforeAll(async () => {
 beforeEach(async () => {
   nextDay();
   await sql()`delete from interos.settings where id in (${QUEUE_DOC}, ${MESSAGE_DOC})`;
+  await sql()`delete from interos.channel_connections where id = 'whatsapp'`;
   await sql()`update interos.billing set data = data - 'boletoSend' where id like ${`${RUN}%`} and data->'boletoSend'->>'status' in ('na_fila', 'enviando')`;
   meta.limit.mockReset().mockResolvedValue({ ok: true, tier: "TIER_2K" });
   meta.send.mockReset().mockImplementation(async () => ({ ok: true, externalId: `wamid.${RUN}.${++wamid}` }));
+  meta.check.mockReset().mockResolvedValue(undefined);
 });
 afterEach(() => vi.restoreAllMocks());
 
@@ -168,6 +172,7 @@ afterAll(async () => {
   for (const table of ["billing", "contracts", "clients", "message_templates"]) await sql()`delete from interos.${sql()(table)} where id like ${like}`;
   await sql()`delete from interos.message_templates where data->>'metaId' like 'meta_boleto_pdf_%'`;
   await sql()`delete from interos.settings where id in (${QUEUE_DOC}, ${MESSAGE_DOC})`;
+  await sql()`delete from interos.channel_connections where id = 'whatsapp'`;
   for (const doc of [saved.queue, saved.message]) if (doc) await create<Settings>(COLLECTIONS.settings, { key: doc.key, value: doc.value, description: doc.description } as never, doc.id);
   vi.unstubAllEnvs();
   vi.useRealTimers();
@@ -315,9 +320,18 @@ describe("pela Meta", () => {
     expect(new Set(await statusOf(cases))).toEqual(new Set(["na_fila"]));
     expect((await queueValue()).paused).toMatchObject({ reason: "Problema com o pagamento da conta", error: true });
     expect(await noticesOf(ANA.id)).toContain("O envio dos boletos parou");
+    // A recusa também deixa os botões da tela inativos.
+    expect(await metaSendStatus()).toMatchObject({ connected: true, stop: "pagamento" });
 
+    // «Já resolvi, continuar» pergunta à Meta: ainda sem cartão, a fila espera; com ele, continua.
     meta.send.mockReset().mockImplementation(async () => ({ ok: true, externalId: `wamid.${RUN}.${++wamid}` }));
-    await resumeBoletoQueue();
+    meta.check.mockResolvedValue("pagamento");
+    expect(await resumeBoletoQueue()).toBe("pagamento");
+    expect((await queueValue()).paused ?? null).toBeNull();
+    expect(await runBoletoQueue(60_000)).toMatch(/^12 na fila · A conta do WhatsApp está sem cartão válido/);
+    expect(meta.send).not.toHaveBeenCalled();
+    await noteWhatsappReading([], { since: new Date().toISOString(), asked: false });
+    expect((await metaSendStatus()).stop).toBeUndefined();
     expect(await runBoletoQueue(60_000)).toBe("12 enviado(s)");
   });
 
@@ -626,7 +640,6 @@ describe("a mensagem da Meta que a empresa escreveu", () => {
   beforeEach(async () => {
     await cleanNew();
     meta.create.mockReset().mockImplementation(async (input) => ({ ok: true, id: `meta_${input.name}`, status: "PENDING" }));
-    meta.otherAccount.mockReset().mockResolvedValue(null);
     meta.sample.mockClear();
   });
   afterAll(async () => {
@@ -701,7 +714,7 @@ describe("a mensagem da Meta que a empresa escreveu", () => {
   });
 
   it("número em outra conta: não cria, não testa nem põe na fila mensagem que não serviria, e o texto continua o de antes", async () => {
-    meta.otherAccount.mockResolvedValue("O número que envia está em outra conta do WhatsApp");
+    meta.check.mockResolvedValue("conta");
     const [c] = await boletos(1);
     await expect(queueBoletoSends(ANA, [c.id])).rejects.toThrow("outra conta do WhatsApp");
     await expect(sendBoletoTest("88 9811-2040", ANA_REF)).rejects.toThrow("outra conta do WhatsApp");

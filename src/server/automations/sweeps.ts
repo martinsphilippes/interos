@@ -703,6 +703,17 @@ async function notasEscritorios(now: Date, ctx?: SweepContext): Promise<SweepOut
   };
 }
 
+/** Licenças do ERP (src/server/erp/license-sweep.ts): fim do teste grátis e desligamento agendado na data (etapa 2c-2). */
+async function licencasErp(now: Date): Promise<SweepOutcome> {
+  const { erpLicenseSweep } = await import("@/server/erp/license-sweep");
+  const r = await erpLicenseSweep(now);
+  if (r.skipped) return { summary: `ignorada: ${r.reason}`, data: { ...r } };
+  return {
+    summary: `${r.licenses} licença(s) · ${r.trialEnding} tarefa(s) de teste que acaba · ${r.trialEnded} de teste que acabou · ${r.removed} módulo(s) tirado(s) do contrato${r.manual ? ` · ${r.manual} com o Financeiro` : ""}${r.errors.length ? ` · ${r.errors.length} erro(s)` : ""}`,
+    data: { ...r },
+  };
+}
+
 export const SWEEPS: Record<SweepKey, SweepFn> = {
   sla_alerts: slaAlerts,
   followup_vendas: followupVendas,
@@ -717,6 +728,7 @@ export const SWEEPS: Record<SweepKey, SweepFn> = {
   processos_esperas: processosEsperas,
   cobrancas_vencidas: cobrancasVencidas,
   contratos_alertas: contratosAlertas,
+  licencas_erp: licencasErp,
   comissoes,
   conciliacao_bancaria: conciliacaoBancaria,
   emissao_boletos: emissaoBoletos,

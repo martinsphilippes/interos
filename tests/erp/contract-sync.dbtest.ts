@@ -5,7 +5,12 @@
  *   as comissões, mensalidade em aberto refeita com o novo valor e implantação cobrada à parte, uma vez;
  * - a assinatura registrada depois mantém o aditivo aplicado; a mesma alteração não gera outro aditivo;
  * - licença inicial, cortesia e cliente sem contrato não mexem no contrato;
- * - outro aditivo em andamento e módulo cobrado desligado viram tarefa do Financeiro.
+ * - outro aditivo em andamento vira tarefa do Financeiro;
+ * - etapa 2c: módulo com implantação vira tarefa da Implantação; módulo cobrado à parte desligado sai do contrato por
+ *   aditivo de retirada sem assinatura; nos aditivos do ERP, a mensalidade com boleto já emitido fica como está e a
+ *   mudança entra na seguinte; implantação em aberto do módulo que saiu vira tarefa do Financeiro;
+ * - etapa 2c-2 (rotina diária das licenças): o desligamento agendado sai do contrato na data, com o autor e o motivo da
+ *   alteração que agendou; o teste grátis que acaba e o que acabou sem contratar viram tarefas do vendedor, sem repetir.
  *
  * Isolamento: clientes, contratos, cobranças, aditivos, fichas comerciais, tarefas e eventos com prefixo próprio,
  * apagados no fim.
@@ -22,6 +27,7 @@ import { importErpCatalog, resetCatalogCache } from "@/server/erp/catalog-store"
 import { linkClientToErp } from "@/server/erp/links";
 import { getChange, submitLicenseChange } from "@/server/erp/changes";
 import { syncContractForErpChange } from "@/server/erp/contract-sync";
+import { erpLicenseSweep } from "@/server/erp/license-sweep";
 import { applyAmendment, cancelAmendment, createAmendment, registerAmendmentSignature } from "@/server/finance/amendments";
 import { erpRefKey } from "@/domain/erp/contract-items";
 import { billingDocId } from "@/server/finance/billing";
@@ -51,8 +57,26 @@ const nextMonth = (() => {
 })();
 const issued = async (clientId: string) => (await getById<ErpLicenseRecord>(COLLECTIONS.erpLicenses, `homologacao__${clientId}`))?.issuedVersion ?? 0;
 const amendmentsOf = (contractId: string) => list<ContractAmendment>(COLLECTIONS.contractAmendments, { where: [["contractId", "==", contractId]] });
-const financeTasks = async (clientId: string) => (await list<Task>(COLLECTIONS.tasks, { where: [["clientId", "==", clientId]] })).filter((t) => t.departmentId === "financeiro");
+const tasksOf = async (clientId: string, department: string) => (await list<Task>(COLLECTIONS.tasks, { where: [["clientId", "==", clientId]] })).filter((t) => t.departmentId === department);
+const financeTasks = (clientId: string) => tasksOf(clientId, "financeiro");
+const monthAfter = (month: string) => {
+  const [y, m] = month.split("-").map(Number);
+  return m === 12 ? `${y + 1}-01` : `${y}-${String(m + 1).padStart(2, "0")}`;
+};
+const openMonthly = async (contractId: string) =>
+  (await list<Billing>(COLLECTIONS.billing, { where: [["contractId", "==", contractId]] }))
+    .filter((b) => b.type === "mensalidade" && b.status === "aberta")
+    .sort((x, y) => (x.installment ?? 0) - (y.installment ?? 0));
 const turnOn = async (clientId: string, code: string, reason: string) => submitLicenseChange({ clientId, draft: [{ code, state: "active" }], baseVersion: await issued(clientId), reason, actor: ANA, canApprove: false });
+const addDays = (day: string, n: number) => new Date(Date.parse(`${day}T12:00:00.000Z`) + n * 86_400_000).toISOString().slice(0, 10);
+const brDay = (day: string) => `${day.slice(8, 10)}/${day.slice(5, 7)}/${day.slice(0, 4)}`;
+/** Muda a data de um item da licença confirmada (o tempo «passa» sem esperar o dia chegar). */
+async function moveLicenseDate(clientId: string, code: string, patch: { until?: string; effectiveAt?: string }) {
+  const id = `homologacao__${clientId}`;
+  const record = (await getById<ErpLicenseRecord>(COLLECTIONS.erpLicenses, id))!;
+  const items = record.current!.items.map((i) => (i.code === code ? { ...i, ...patch } : i));
+  await docdb.collection(COLLECTIONS.erpLicenses).doc(id).update({ current: { ...record.current!, items } });
+}
 
 function price(monthly: number, setup: number): PriceVersion {
   return { version: 1, validFrom: "2026-01-01", validTo: null, model: "fixo", monthly, unitPrice: 0, includedQuantity: 0, unitLabel: null, tiers: [], setup, reason: "Tabela de teste", createdAt: "2026-01-01T12:00:00.000Z", createdBy: ANA } as PriceVersion;
@@ -173,6 +197,15 @@ describe("módulo cobrado ligado no ERP", () => {
     expect(billings.filter((b) => b.type === "setup" && b.status === "aberta").map((b) => b.amount)).toEqual([120]);
   });
 
+  it("módulo com implantação: tarefa para a Implantação agendar com o cliente (sem valores, uma por alteração)", async () => {
+    const tasks = await tasksOf(CLIENT_D, "implantacao");
+    expect(tasks).toHaveLength(1);
+    expect(tasks[0]).toMatchObject({ title: "Agendar a implantação: Cotações (teste) — Loja D Teste", processType: "contract", processId: CONTRACT_D, origin: "automacao" });
+    expect(tasks[0].description).toContain("05.06 Cotações (teste) tem implantação");
+    expect(tasks[0].description).toContain("Cliente pediu cotações");
+    expect(tasks[0].description).not.toMatch(/R\$/);
+  });
+
   it("a mesma alteração não gera outro aditivo", async () => {
     expect(await syncContractForErpChange(changeId)).toBeNull();
     expect(await amendmentsOf(CONTRACT_D)).toHaveLength(1);
@@ -224,23 +257,135 @@ describe("módulo cobrado ligado no ERP", () => {
     expect(mod?.since).toEqual(since);
   });
 
-  it("módulo cobrado à parte desligado no ERP: tarefa para o Financeiro tirar do contrato", async () => {
+  it("módulo cobrado à parte desligado: aditivo de retirada sem assinatura; boleto já emitido fica e a seguinte vem sem ele", async () => {
+    const before = (await getById<Contract>(COLLECTIONS.contracts, CONTRACT_D))!;
+    // A mensalidade do mês que vem já tem boleto (emitido à mão) e a do outro mês ainda não.
+    const [issuedBill] = await openMonthly(CONTRACT_D);
+    await docdb.collection(COLLECTIONS.billing).doc(issuedBill.id).update({ provider: "manual", boleto: { linhaDigitavel: "23790.00000 00000.000000 00000.000000 1 00000000036990" } });
+    const third = monthAfter(nextMonth);
+    await create<Billing>(COLLECTIONS.billing, { clientId: CLIENT_D, contractId: CONTRACT_D, type: "mensalidade", competence: third, installment: 3, amount: before.monthlyTotal, dueDate: `${third}-10T12:00:00.000Z`, status: "aberta", method: "boleto" } as never, billingDocId(CONTRACT_D, "mensalidade", 3));
+
     const change = await submitLicenseChange({ clientId: CLIENT_D, draft: [{ code: "05.06", state: "inactive" }], baseVersion: await issued(CLIENT_D), reason: "Cliente não usa mais cotações", actor: ANA, canApprove: true });
     expect(change.status).toBe("aplicada");
-    expect(change.contractSync?.status).toBe("sem_cobranca");
-    const task = (await financeTasks(CLIENT_D)).find((t) => t.title.startsWith("Tirar do contrato o módulo desligado no ERP"));
-    expect(task?.description).toContain("05.06");
-    expect(task?.processId).toBe(CONTRACT_D);
+    expect(change.contractSync).toMatchObject({ status: "aditivo", message: "1 módulo cobrado à parte saiu do contrato por aditivo, sem assinatura.", removalAmendmentNumber: `CT-${RUN}-A04` });
+
+    const removal = (await amendmentsOf(CONTRACT_D)).find((a) => a.number === `CT-${RUN}-A04`)!;
+    expect(removal).toMatchObject({ status: "aplicado", source: "erp", erpChangeId: change.id, erpTurnedOff: ["05.06"], requiresSignature: false, effectiveFrom: TODAY, createdBy: ANA.id });
+    expect(removal.appliedBeforeSignature).toBeUndefined();
+    expect(removal.reason).toContain("Módulo desligado no ERP: 05.06 Cotações (teste)");
+    expect(removal.reason).toContain("Cliente não usa mais cotações");
+    expect(removal.billingsRebuilt?.keptIssued).toEqual([issuedBill.id]);
+
+    const after = (await getById<Contract>(COLLECTIONS.contracts, CONTRACT_D))!;
+    expect(after.version).toBe(before.version + 1);
+    expect(after.items.map((i) => i.erp?.kind)).toEqual(["pacote"]);
+    expect(after.monthlyTotal).toBe(320);
+    // O boleto emitido fica com o módulo (o cliente paga esse com ele); a mensalidade seguinte já vem sem.
+    expect((await openMonthly(CONTRACT_D)).map((b) => [b.id === issuedBill.id, b.installment, b.amount])).toEqual([
+      [true, 2, before.monthlyTotal],
+      [false, 3, 320],
+    ]);
+
+    // Tirar sozinho dispensa a tarefa de antes; a implantação ainda em aberto fica para o Financeiro conferir.
+    const tasks = await financeTasks(CLIENT_D);
+    expect(tasks.find((t) => t.title.startsWith("Tirar do contrato o módulo desligado no ERP"))).toBeUndefined();
+    const setup = tasks.find((t) => t.title.startsWith("Conferir a implantação do módulo desligado no ERP"));
+    expect(setup?.description).toContain("05.06 Cotações (teste)");
+    expect(setup?.description).toMatch(/Adesão 1 de R\$\s120,00/);
+    expect(setup?.processId).toBe(CONTRACT_D);
+  });
+
+  it("ligar de novo com o boleto já emitido: entra na mensalidade seguinte (início do item também)", async () => {
+    const change = await turnOn(CLIENT_D, "05.06", "Cliente voltou a usar cotações");
+    expect(change.contractSync).toMatchObject({ status: "aditivo", amendmentNumber: `CT-${RUN}-A05` });
+    expect(change.contractSync?.message).toBe("1 módulo cobrado entrou no contrato por aditivo. O cliente assina depois.");
+    const contract = (await getById<Contract>(COLLECTIONS.contracts, CONTRACT_D))!;
+    const mod = contract.items.find((i) => i.erp?.kind === "modulo");
+    expect(mod?.since).toMatchObject({ installment: 3 });
+    expect((await openMonthly(CONTRACT_D)).map((b) => [b.installment, b.amount])).toEqual([
+      [2, 369.9],
+      [3, 369.9],
+    ]);
+    // Outra alteração com implantação: outra tarefa da Implantação.
+    expect(await tasksOf(CLIENT_D, "implantacao")).toHaveLength(2);
+  });
+
+  it("desligamento agendado de módulo cobrado à parte: fica até a data e a rotina diária tira na data (2c-2)", async () => {
+    const day = `${monthAfter(nextMonth)}-01`;
+    const change = await submitLicenseChange({ clientId: CLIENT_D, draft: [{ code: "05.06", state: "suspension_scheduled", effectiveAt: `${day}T12:00:00.000Z` }], baseVersion: await issued(CLIENT_D), reason: "Cotações até o fim do mês que vem", actor: ANA, canApprove: true });
+    expect(change.status).toBe("aplicada");
+    expect(change.contractSync?.message).toBe(`1 módulo cobrado à parte sai do contrato na data do desligamento agendado (${brDay(day)}), por aditivo sem assinatura.`);
+    expect((await getById<Contract>(COLLECTIONS.contracts, CONTRACT_D))!.items.some((i) => i.erp?.kind === "modulo")).toBe(true);
+    expect((await financeTasks(CLIENT_D)).filter((t) => t.title.includes("desligamento agendado"))).toEqual([]);
+
+    // Antes da data, a rotina não mexe no contrato.
+    await erpLicenseSweep();
+    expect((await amendmentsOf(CONTRACT_D)).map((a) => a.number)).not.toContain(`CT-${RUN}-A06`);
+
+    // A data chegou: aditivo de retirada sem assinatura, com o autor e o motivo da alteração que agendou.
+    await moveLicenseDate(CLIENT_D, "05.06", { effectiveAt: `${TODAY}T00:00:00-03:00` });
+    const run = await erpLicenseSweep();
+    expect(run.skipped).toBe(false);
+    expect(run.errors).toEqual([]);
+    const removal = (await amendmentsOf(CONTRACT_D)).find((a) => a.number === `CT-${RUN}-A06`)!;
+    expect(removal).toMatchObject({ status: "aplicado", source: "erp", erpChangeId: change.id, erpTurnedOff: ["05.06"], requiresSignature: false, effectiveFrom: TODAY, createdBy: ANA.id });
+    expect(removal.reason).toContain(`Módulo desligado no ERP (desligamento agendado para ${brDay(TODAY)}): 05.06 Cotações (teste)`);
+    expect(removal.reason).toContain("Cotações até o fim do mês que vem");
+    const contract = (await getById<Contract>(COLLECTIONS.contracts, CONTRACT_D))!;
+    expect(contract.items.map((i) => i.erp?.kind)).toEqual(["pacote"]);
+    expect(contract.monthlyTotal).toBe(320);
+    // A mensalidade com boleto emitido fica; a seguinte vem sem o módulo. A implantação que ficou em aberto vai ao Financeiro.
+    expect((await openMonthly(CONTRACT_D)).map((b) => [b.installment, b.amount])).toEqual([
+      [2, 369.9],
+      [3, 320],
+    ]);
+    const setupTasks = async () => (await financeTasks(CLIENT_D)).filter((t) => t.title.startsWith("Conferir a implantação do módulo desligado no ERP"));
+    expect(await setupTasks()).toHaveLength(2);
+
+    // Rodar de novo não repete nada.
+    await erpLicenseSweep();
+    expect((await amendmentsOf(CONTRACT_D)).filter((a) => a.erpTurnedOff?.length)).toHaveLength(2);
+    expect(await setupTasks()).toHaveLength(2);
   });
 });
 
 describe("cliente sem contrato", () => {
-  it("liga sem cobrança e registra o motivo (sem tarefa)", async () => {
+  it("liga sem cobrança e registra o motivo (sem tarefa do Financeiro; a implantação, sim)", async () => {
     await turnOn(CLIENT_E, "05.02", "Primeira licença pelo INTEROS");
     const change = await turnOn(CLIENT_E, "05.06", "Cotações para teste");
     expect(change.contractSync).toMatchObject({ status: "sem_contrato", message: "Cliente sem contrato valendo: ligou sem cobrança." });
     const stored = (await getById<ErpChangeRequest>(COLLECTIONS.erpChangeRequests, change.id))!;
     expect(stored.contractSync?.status).toBe("sem_contrato");
     expect(await financeTasks(CLIENT_E)).toHaveLength(0);
+    expect((await tasksOf(CLIENT_E, "implantacao")).map((t) => t.title)).toEqual(["Agendar a implantação: Cotações (teste) — Loja E Teste"]);
+  });
+});
+
+describe("teste grátis (rotina diária, 2c-2)", () => {
+  const vendas = async () => (await tasksOf(CLIENT_E, "vendas")).map((t) => ({ title: t.title, dueAt: t.dueAt, origin: t.origin }));
+
+  it("acaba em até 3 dias: tarefa para o vendedor com prazo no fim do teste, uma só", async () => {
+    const last = addDays(TODAY, 2);
+    const until = `${last}T23:59:59-03:00`;
+    const change = await submitLicenseChange({ clientId: CLIENT_E, draft: [{ code: "05.19", state: "trial", until }], baseVersion: await issued(CLIENT_E), reason: "Teste de notas de entrada", actor: ANA, canApprove: false });
+    expect(change.status).toBe("aplicada");
+    await erpLicenseSweep();
+    await erpLicenseSweep();
+    expect(await vendas()).toEqual([{ title: `Teste grátis de Notas de entrada (teste) acaba em ${brDay(last)} — Loja E Teste`, dueAt: new Date(until).toISOString(), origin: "automacao" }]);
+    const task = (await tasksOf(CLIENT_E, "vendas"))[0];
+    expect(task.description).toContain("(em 2 dias)");
+    expect(task.description).not.toMatch(/R\$/);
+  });
+
+  it("acabou sem contratar: outra tarefa, no dia, uma só", async () => {
+    const last = addDays(TODAY, -1);
+    await moveLicenseDate(CLIENT_E, "05.19", { until: `${last}T23:59:59-03:00` });
+    await erpLicenseSweep();
+    await erpLicenseSweep();
+    const titles = (await vendas()).map((t) => t.title);
+    expect(titles).toHaveLength(2);
+    expect(titles).toContain("Teste grátis de Notas de entrada (teste) acabou sem contratar — Loja E Teste");
+    const ended = (await tasksOf(CLIENT_E, "vendas")).find((t) => t.title.includes("acabou"))!;
+    expect(ended.description).toContain(`acabou em ${brDay(last)} e o cliente não contratou`);
   });
 });

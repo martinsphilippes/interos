@@ -13,7 +13,7 @@ import { createHash } from "node:crypto";
 import { create, createIfAbsent, getById, nowIso, update } from "@/server/db";
 import { emitEvent } from "@/server/events";
 import { notify } from "@/server/notifications";
-import { isWhatsappConnected } from "@/server/integrations/whatsapp-credentials";
+import { whatsappInboundProvider } from "@/server/integrations/whatsapp-credentials";
 import { findOpenTicketForClient, receivedEventOf, recordInboundOnTicket } from "@/server/support/service";
 import { CHANNEL_NAMES } from "@/domain/channels";
 import { COLLECTIONS, type Communication, type CommunicationMedia, type Conversation, type ConversationChannel } from "@/domain/types";
@@ -62,7 +62,7 @@ export function inboundCommunicationId(channel: ConversationChannel, externalId:
 }
 
 async function inboundProvider(channel: ConversationChannel): Promise<Communication["provider"]> {
-  if (channel === "whatsapp") return await isWhatsappConnected() ? "meta" : "outro";
+  if (channel === "whatsapp") return whatsappInboundProvider();
   if (channel === "email") return "resend";
   if (channel === "instagram" || channel === "messenger") return "meta";
   if (channel === "telegram") return "telegram";

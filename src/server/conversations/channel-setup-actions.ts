@@ -87,11 +87,13 @@ export async function disconnectTelegramAction(): Promise<ActionResult<{ ok: tru
   }
 }
 
-/** «Testar conexão» do WhatsApp: consulta a Meta com as credenciais do servidor (só leitura). */
+/** «Testar conexão» do WhatsApp: consulta a Meta com as credenciais do servidor (lá, só leitura). */
 export async function testWhatsappConnectionAction(): Promise<ActionResult<{ checks: WhatsappCheck[] }>> {
   try {
     await requirePermission("comunicacao.canais.whatsapp.testar");
-    return { ok: true, data: { checks: await testWhatsappConnection() } };
+    const checks = await testWhatsappConnection();
+    revalidatePath("/comunicacao", "layout");
+    return { ok: true, data: { checks } };
   } catch (error) {
     return fail(error, "Não foi possível testar a conexão");
   }

@@ -6,7 +6,7 @@ import { canSeeClient, canSeeClientId, clientCapabilities, clientSectionAccess }
 import { clientDocumentRows, documentViewer } from "@/server/clients/documents";
 import { getClient, getClient360, getClientFormOptions } from "@/server/clients/queries";
 import { getCommunicationChannelStatus } from "@/server/integrations/status";
-import { isWhatsappConnected } from "@/server/integrations/whatsapp-credentials";
+import { getWhatsappSending } from "@/server/integrations/whatsapp-credentials";
 import { getClientConversations } from "@/server/conversations/client-view";
 import { listActiveQueues } from "@/server/conversations/queues";
 import { usableTemplates } from "@/server/conversations/templates";
@@ -154,7 +154,7 @@ export default async function ClientePage({ params, searchParams }: { params: Pa
               <NewConversationDialog
                 label="Iniciar conversa"
                 queues={startQueues.map((q) => ({ id: q.id, name: q.name }))}
-                whatsappConnected={await isWhatsappConnected()}
+                whatsapp={await getWhatsappSending()}
                 templates={startTemplates.map((t) => ({ id: t.id, name: t.name, body: t.body }))}
                 suggestions={[
                   ...data.contacts

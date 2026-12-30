@@ -649,6 +649,7 @@ export const FINANCEIRO = {
             "src/server/finance/boleto-send-actions.ts#stepDeviceSendsAction",
             "src/server/finance/boleto-send-actions.ts#previewBoletoSendAction",
             "src/server/finance/boleto-send-actions.ts#sendBoletoTestAction",
+            "src/server/finance/boleto-send-actions.ts#checkWhatsappSendingAction",
           ],
           sensitive: true,
         },

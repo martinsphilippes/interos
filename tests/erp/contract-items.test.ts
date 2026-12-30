@@ -3,7 +3,7 @@
  * o mesmo produto, então a origem do ERP é o que identifica o item entre versões (aditivo, edição e comissões).
  */
 import { describe, expect, it } from "vitest";
-import { contractErpUnits, contractItemKey, erpBaseItem, erpModuleItem, erpRefKey, erpRefLabel, reattachErpRefs } from "@/domain/erp/contract-items";
+import { contractErpUnits, contractItemKey, erpBaseItem, erpModuleItem, erpRefKey, erpRefLabel, reattachErpRefs, withoutErpModules } from "@/domain/erp/contract-items";
 import type { ContractErpRef, ProposalItem } from "@/domain/types";
 
 const PACKAGE: ContractErpRef = { kind: "pacote", packageId: "pk1", packageName: "Varejo", packageVersion: 2, units: ["01.03", "01.04"], unitNames: ["PDV", "Produtos"] };
@@ -97,5 +97,22 @@ describe("unidades pagas e item que recebe os módulos", () => {
     expect(made).toEqual({ productId: "erp", productName: "ERP Intercert — módulo Cotações", quantity: 1, setupValue: 120, monthlyValue: 49.9, hardwareValue: 0, discountPct: 0, erp: { kind: "modulo", unit: "05.06", unitName: "Cotações", priceVersion: 3, changeId: "chg9" } });
     const long = erpModuleItem({ id: "erp", name: "E".repeat(100) }, { code: "05.06", name: "M".repeat(60), monthly: 1, setup: 0, priceVersion: null }, "chg9");
     expect(long.productName).toHaveLength(120);
+  });
+});
+
+describe("aditivo de retirada (etapa 2c)", () => {
+  it("tira só o módulo avulso das unidades desligadas: o pacote e os outros itens ficam", () => {
+    const pkg = item({ erp: PACKAGE });
+    const cotacoes = item({ erp: MODULE, monthlyValue: 49.9 });
+    const notas = item({ erp: { kind: "modulo", unit: "05.19", unitName: "Notas de entrada", priceVersion: 1, changeId: "chg2" }, monthlyValue: 30 });
+    const tef = item({ productId: "tef" });
+    const r = withoutErpModules([pkg, cotacoes, notas, tef], ["05.06", "01.03"]);
+    expect(r.kept).toEqual([pkg, notas, tef]);
+    expect(r.removed).toEqual([cotacoes]);
+  });
+
+  it("unidade que não é módulo avulso do contrato: nada sai", () => {
+    const pkg = item({ erp: PACKAGE });
+    expect(withoutErpModules([pkg], ["05.06"])).toEqual({ kept: [pkg], removed: [] });
   });
 });

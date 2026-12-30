@@ -6,6 +6,8 @@ import { parseContractFilters } from "@/server/finance/queries";
 import { PERIOD_OPTIONS } from "@/server/finance/schemas";
 import { financeCapabilities } from "@/server/finance/access";
 import { getContractsWorkspace, type KpiValue } from "@/server/finance/workspace";
+import { getEmissionLeadDays } from "@/server/finance/bank-emission";
+import { billingProviderConnected } from "@/server/integrations/billing-provider";
 import { formatDateKey, formatNumber } from "@/lib/format";
 import { PageContainer } from "@/components/layout/page-container";
 import { Card, CardHeader, CardTitle } from "@/components/ui/card";
@@ -64,12 +66,18 @@ export default async function ContractsPage({ searchParams }: { searchParams: Se
   const sp = await searchParams;
   const requested = (Array.isArray(sp.contrato) ? sp.contrato[0] : sp.contrato)?.trim() || undefined;
   const filters = parseContractFilters(sp);
-  const ws = await getContractsWorkspace(filters, requested, {
-    scope: await resolveDataScope(user, "financeiro.contratos"),
-    hideValues: hidden,
-    sections: { signature: caps.contracts.signatureView, history: caps.contracts.historyView },
-  });
+  const scope = await resolveDataScope(user, "financeiro.contratos");
+  const [ws, leadDays] = await Promise.all([
+    getContractsWorkspace(filters, requested, {
+      scope,
+      hideValues: hidden,
+      sections: { signature: caps.contracts.signatureView, history: caps.contracts.historyView },
+    }),
+    // Prazo do boleto só com o banco conectado: sem ele nada vai ao banco sozinho (emissão manual).
+    billingProviderConnected() ? getEmissionLeadDays() : Promise.resolve(null),
+  ]);
   const { kpis, selected } = ws;
+  const programadoUntil = formatDateKey(kpis.receivableSoon.until, "dd/MM");
   // Drill-down dos KPIs só para as telas que o usuário abre.
   const link = (key: Parameters<typeof can>[1], href: string) => (can(user, key) ? href : undefined);
 
@@ -84,9 +92,12 @@ export default async function ContractsPage({ searchParams }: { searchParams: Se
         />
 
         <KpiStrip columns={6}>
-          {/* "A receber" pelo prazo, com a data no título (as faixas da Contas a Receber: vencidas e a vencer em até 30 dias;
-              depois, as mensalidades já geradas para os próximos meses). O par fica nas duas primeiras posições para ficar
-              lado a lado com 2, 3 e 6 colunas (celular, notebook e tela larga). */}
+          {/* "A receber" pelo prazo (as faixas da Contas a Receber): vencidas e a vencer em até 30 dias, com a data no
+              título; depois, "Programado" — as mensalidades que a cobrança recorrente já deixou geradas para os próximos
+              meses, ainda sem boleto. "Programado" não leva a variação do mês (é um estoque que cresce a cada mês gerado;
+              a comparação confundiria) e assim a data de corte e o prazo do boleto ficam sempre visíveis na dica (curta,
+              para caber em 2 linhas no celular de 360px; sem banco conectado, só a data).
+              O par fica nas duas primeiras posições para ficar lado a lado com 2, 3 e 6 colunas. */}
           <StatCard
             label={`A receber até ${formatDateKey(kpis.receivableSoon.until, "dd/MM")}`}
             value={money(kpis.receivableSoon.value, hidden)}
@@ -98,12 +109,11 @@ export default async function ContractsPage({ searchParams }: { searchParams: Se
             compact
           />
           <StatCard
-            label={`A receber após ${formatDateKey(kpis.receivableSoon.until, "dd/MM")}`}
+            label="Programado"
             value={money(kpis.receivableLater.value, hidden)}
             icon={<CalendarRange />}
             tone="info"
-            delta={delta(kpis.receivableLater, "money", "info", "info", hidden)}
-            hint="Já geradas para os próximos meses"
+            hint={leadDays === null ? `Vence após ${programadoUntil}` : `Vence após ${programadoUntil} · boleto ${leadDays} dia${leadDays === 1 ? "" : "s"} antes`}
             href={link("financeiro.contas-a-receber.ver", "/financeiro/contas-a-receber")}
             compact
           />

@@ -7,6 +7,11 @@
  * depois); a mensalidade entra na próxima mensalidade, com valor cheio; a implantação é cobrada uma vez, à parte, no
  * próximo vencimento; sem preço = cortesia; em teste = sem cobrança; sem contrato = liga sem cobrança.
  *
+ * Etapa 2c (30/12/2026): o módulo cobrado à parte que o ERP desliga sai do contrato por aditivo de retirada, sem
+ * assinatura, que vale na hora (`turnedOff`); o desligamento agendado sai na data (`scheduledOff`). Desligar unidade do
+ * pacote não muda o valor (o pacote tem preço fechado). Módulo cobrado com implantação avisa a Implantação
+ * (`implementation`).
+ *
  * Os textos (`message`) aparecem na aba Módulos ERP para quem não vê valores: sem preço e sem número de contrato. O
  * detalhe com valores vai na tarefa do Financeiro (`financeDetail`).
  */
@@ -49,18 +54,39 @@ export interface ErpContractSyncDecision {
   effectiveFrom: string | null;
   base: ProposalItem | null;
   lines: ErpModuleLine[];
-  /** Módulos cobrados à parte que o ERP desligou: continuam no contrato até o Financeiro tirar (etapa 2c). */
+  /** Módulos cobrados à parte que o ERP desligou agora: saem do contrato por aditivo de retirada (etapa 2c). */
   turnedOff: string[];
+  /** Módulos cobrados à parte com desligamento agendado: saem do contrato na data (AAAA-MM-DD) do desligamento. */
+  scheduledOff: { code: string; date: string }[];
+  /** Módulos cobrados que ligam e têm implantação: o gestor da Implantação agenda com o cliente (etapa 2c). */
+  implementation: { code: string; name: string }[];
 }
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
-/** Decide o ajuste do contrato. Só olha o que LIGA (de desligado ou em teste para ligado, ou «ligar na data»). */
+/** Texto da alteração em que nada liga (só desliga, por exemplo): o servidor o troca pelo resultado da retirada. */
+export const ERP_NOTHING_TO_CHARGE = "Nada a cobrar nesta alteração.";
+
+/**
+ * Decide o ajuste do contrato. A cobrança olha o que LIGA (de desligado ou em teste para ligado, ou «ligar na data»);
+ * o que DESLIGA só conta quando é módulo cobrado à parte no contrato (`turnedOff` e `scheduledOff`).
+ */
 export function decideErpContractSync(input: ErpContractSyncInput): ErpContractSyncDecision {
   const summary = erpPriceSummary(input.plan, input.prices);
   const separate = input.contract ? contractErpUnits(input.contract.items) : new Map<string, string | null>();
-  const turnedOff = input.plan.filter((p) => (isOffState(p.to) || p.to === "suspension_scheduled") && separate.has(p.code) && separate.get(p.code) === null).map((p) => p.code);
-  const out: ErpContractSyncDecision = { status: "sem_cobranca", message: "", financeDetail: null, monthly: summary.monthly, setup: summary.setup, effectiveFrom: null, base: null, lines: [], turnedOff };
+  const chargedApart = (code: string) => separate.has(code) && separate.get(code) === null;
+  const turnedOff = input.plan.filter((p) => isOffState(p.to) && chargedApart(p.code)).map((p) => p.code);
+  const scheduledOff = input.plan
+    .filter((p) => p.to === "suspension_scheduled" && chargedApart(p.code))
+    .map((p) => {
+      const date = p.effectiveAt ? input.dateOf(p.effectiveAt) : input.today;
+      return { code: p.code, date: date < input.today ? input.today : date };
+    });
+  const implementation = summary.charged.flatMap((code) => {
+    const price = priceOf(input.prices, code);
+    return price.kind === "cobrado" && price.setup > 0 ? [{ code, name: input.nameOf(code) }] : [];
+  });
+  const out: ErpContractSyncDecision = { status: "sem_cobranca", message: "", financeDetail: null, monthly: summary.monthly, setup: summary.setup, effectiveFrom: null, base: null, lines: [], turnedOff, scheduledOff, implementation };
 
   if (summary.charged.length === 0) {
     const free = [
@@ -68,7 +94,7 @@ export function decideErpContractSync(input: ErpContractSyncInput): ErpContractS
       summary.courtesy.length ? `${summary.courtesy.length} sem preço (cortesia)` : null,
       summary.trial.length ? `${summary.trial.length} em teste, sem cobrança durante o teste` : null,
     ].filter(Boolean);
-    return { ...out, monthly: 0, setup: 0, message: free.length ? `Nada a cobrar: ${free.join(", ")}.` : "Nada a cobrar nesta alteração." };
+    return { ...out, monthly: 0, setup: 0, message: free.length ? `Nada a cobrar: ${free.join(", ")}.` : ERP_NOTHING_TO_CHARGE };
   }
 
   const names = summary.charged.map((code) => `${code} ${input.nameOf(code)}`).join(", ");

@@ -9,16 +9,19 @@ import "server-only";
  * régua), Central de Vendas, Caixa de Entrada do Marketing e Suporte passam por aqui. Ele respeita o opt-out
  * do cliente (`Client.communicationOptOut`) e aceita um id determinístico para idempotência (régua).
  */
-import { create, createIfAbsent, getById, list, nowIso, update } from "@/server/db";
-import { COLLECTIONS, type Client, type Communication, type UserRef } from "@/domain/types";
+import { create, createIfAbsent, getById, list, listLatest, nowIso, update } from "@/server/db";
+import { COLLECTIONS, type Client, type Communication, type Conversation, type UserRef } from "@/domain/types";
 import { mailtoHref, whatsappHref } from "@/components/clients/contact-links";
+import { whatsappWindow } from "@/domain/conversations";
+import { contactKeyOf } from "@/domain/phone";
 import { whatsappErrorText } from "@/domain/whatsapp-errors";
 import { attachedLine } from "@/domain/sent-attachment";
 import { hasPortalMask } from "@/domain/portal";
 import { seal } from "./vault";
+import { WHATSAPP_WINDOW_CLOSED } from "@/domain/whatsapp-health";
 import { sendEmail, type EmailAttachment } from "./providers";
 import { sendWhatsappMedia, sendWhatsappTemplate, sendWhatsappText, type OutboundWhatsappMedia, type OutboundWhatsappTemplate } from "./whatsapp-cloud";
-import { isWhatsappConnected } from "./whatsapp-credentials";
+import { canSendWhatsapp, getWhatsappCredentials, isWhatsappConnected, noteWhatsappRefusal, whatsappStop } from "./whatsapp-credentials";
 import { isConnected } from "./status";
 
 export type CommunicationInput = Omit<Communication, "id" | "organizationId" | "createdAt" | "updatedAt" | "status" | "provider"> & {
@@ -137,7 +140,7 @@ export interface SendOrRecordResult {
   retryable?: boolean;
   /** Link para o usuário enviar pelo próprio aparelho (wa.me com texto / mailto), quando faz sentido. */
   manualUrl: string | null;
-  /** O canal está conectado no servidor. */
+  /** O INTEROS envia por este canal, para este destinatário, agora. */
   connected: boolean;
   optedOut: boolean;
 }
@@ -156,10 +159,29 @@ export function manualSendUrl(channel: SendChannel, to: string | undefined, subj
   return mailtoHref([to], subject, text);
 }
 
+/** O INTEROS envia agora? `stop`: por que o WhatsApp ligado não envia. */
+export interface SendRoute {
+  connected: boolean;
+  stop?: string;
+}
+
+/**
+ * A mensagem chega a este número pela Meta agora? O modelo sai a qualquer hora; o texto livre, só até 24 h depois da
+ * última mensagem do cliente. Fora disso, ou com o canal parado, quem envia é a pessoa, pelo próprio aparelho.
+ */
+export async function whatsappRoute(number: string | undefined, { template = false }: { template?: boolean } = {}): Promise<SendRoute> {
+  const c = await getWhatsappCredentials();
+  const key = contactKeyOf("whatsapp", number ?? "");
+  if (template || !key || !canSendWhatsapp(c)) return { connected: canSendWhatsapp(c, template), stop: whatsappStop(c, template) };
+  const last = (await listLatest<Conversation>(COLLECTIONS.conversations, "contactKey", [key], "lastInboundAt", 1, [["channel", "==", "whatsapp"]])).get(key)?.[0];
+  return whatsappWindow(last?.lastInboundAt).open ? { connected: true } : { connected: false, stop: WHATSAPP_WINDOW_CLOSED };
+}
+
 export async function sendOrRecord(input: SendOrRecordInput): Promise<SendOrRecordResult> {
   const channel = input.channel;
   const subject = input.subject?.trim() || "Intercert";
-  const connected = await channelConnected(channel);
+  const since = nowIso();
+  const { connected, stop }: SendRoute = channel === "whatsapp" ? await whatsappRoute(input.to, { template: Boolean(input.whatsappTemplate) }) : { connected: await channelConnected(channel) };
   const client = input.respectOptOut !== false && input.clientId ? await getById<Client>(COLLECTIONS.clients, input.clientId) : null;
   const optedOut = channel === "whatsapp" || channel === "email" ? Boolean(client?.communicationOptOut?.[channel]) : false;
   const manualUrl = optedOut ? null : manualSendUrl(channel, input.to, subject, input.text);
@@ -204,9 +226,10 @@ export async function sendOrRecord(input: SendOrRecordInput): Promise<SendOrReco
   } else if (connected && input.to && !input.forceManual) {
     const r = await deliver(channel, input.to, { ...input, attachments }, subject);
     const provider = PROVIDER[channel];
+    if (channel === "whatsapp" && !r.ok) await noteWhatsappRefusal(r.code, { since, template: Boolean(input.whatsappTemplate) });
     outcome = r.ok ? { status: "enviada", provider, externalId: r.externalId, delivery: "enviada" } : { status: "falha", provider, error: r.error, errorCode: r.code, unanswered: r.unanswered, retryable: r.retryable, delivery: "falha" };
   } else if (input.whenNotConnected === "nao_enviada") {
-    outcome = { status: "nao_enviada", provider: "manual", error: !input.to ? `Destinatário sem ${channel === "whatsapp" ? "telefone" : channel === "email" ? "e-mail" : "endereço"} cadastrado` : `${CHANNEL_LABEL[channel]} não conectado`, delivery: "nao_enviada" };
+    outcome = { status: "nao_enviada", provider: "manual", error: !input.to ? `Destinatário sem ${channel === "whatsapp" ? "telefone" : channel === "email" ? "e-mail" : "endereço"} cadastrado` : (stop ?? `${CHANNEL_LABEL[channel]} não conectado`), delivery: "nao_enviada" };
   } else {
     outcome = { ...MANUAL, delivery: "manual" };
   }
@@ -239,7 +262,7 @@ function sealText(text: string): string | undefined {
 
 const PROVIDER: Record<SendChannel, SendOrRecordResult["provider"]> = { whatsapp: "meta", email: "resend", instagram: "meta", messenger: "meta", telegram: "telegram", chat: "interos" };
 
-/** O canal está conectado agora (WhatsApp/e-mail por variável; Meta e Telegram pela tela; o chat do site é do INTEROS). */
+/** O canal está conectado agora (e-mail por variável; WhatsApp, Meta e Telegram pela tela; o chat do site é do INTEROS). */
 export async function channelConnected(channel: SendChannel): Promise<boolean> {
   if (channel === "whatsapp" || channel === "email") return channel === "whatsapp" ? isWhatsappConnected() : isConnected("email");
   if (channel === "chat") return true;
@@ -332,6 +355,8 @@ export async function applyWhatsappStatuses(updates: WhatsappStatusUpdate[]): Pr
       if ((STATUS_RANK[c.status] ?? 0) >= (STATUS_RANK[next] ?? 0) && c.status !== "falha") continue;
       const error = next === "falha" ? whatsappErrorText(u.errors?.[0] && { code: u.errors[0].code, message: u.errors[0].message ?? u.errors[0].title }) : undefined;
       await update<Communication>(COLLECTIONS.communications, c.id, { status: next, statusUpdatedAt: at, error });
+      // Falta de cartão, por exemplo, só aparece aqui: a Meta aceita o pedido e recusa depois.
+      if (next === "falha") await noteWhatsappRefusal(u.errors?.[0]?.code, { since: c.createdAt, template: Boolean(c.templateKey?.startsWith("modelo:")) });
       updated += 1;
       changes.push({ communicationId: c.id, entityType: c.entityType, entityId: c.entityId, status: next, at, error, errorCode: next === "falha" ? u.errors?.[0]?.code : undefined });
     }
