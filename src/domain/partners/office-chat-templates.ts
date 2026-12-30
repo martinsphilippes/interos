@@ -74,11 +74,14 @@ export const TEMPLATE_TITLE_MAX = 40;
 export const TEMPLATE_TEXT_MAX = 1024;
 /** Cada campo escrito na hora: com ele cheio, o texto inteiro ainda cabe. */
 export const FIELD_MAX = 500;
-const MAX_FIELDS = 8;
+export const MAX_FIELDS = 8;
 
 // ---------------------------------------------------------------------------
 // Escrever o modelo
 // ---------------------------------------------------------------------------
+
+/** A Meta recusa campo com quebra de linha ou espaços demais. */
+const oneLine = (v: string): string => v.replace(/\s+/g, " ").trim();
 
 const FIELD = /\{([^{}\n]{0,60})\}/g;
 const SAME: Record<string, AutoField> = { cliente: "cliente", empresa: "cliente", contato: "contato", atendente: "atendente", documento: "documento", mes: "mes" };
@@ -91,21 +94,33 @@ const fieldFrom = (typed: string): TemplateField | null => {
 };
 const sameField = (a: TemplateField, b: TemplateField) => a.key === b.key && plain(a.label) === plain(b.label);
 
+/** Os campos que já aparecem no texto, mesmo com ele pela metade: a tela pede a amostra de cada um enquanto se escreve. */
+export function fieldsIn(text: string): TemplateField[] {
+  const fields: TemplateField[] = [];
+  for (const [, typed] of text.matchAll(FIELD)) {
+    const field = fieldFrom(typed);
+    if (field && !fields.some((f) => sameField(f, field))) fields.push(field);
+  }
+  return fields;
+}
+
+/** Como a mensagem chega, com a amostra no lugar de cada campo. O que ainda não tem amostra fica entre chaves. */
+export const draftPreview = (text: string, fields: readonly TemplateField[], examples: readonly string[]): string =>
+  text.trim().replace(FIELD, (all, typed: string) => {
+    const field = fieldFrom(typed);
+    return (field && examples[fields.findIndex((f) => sameField(f, field))]) || all;
+  });
+
 /** O texto digitado, como a Meta quer, e os campos na ordem. O mesmo campo duas vezes é preenchido uma vez só. */
 export function parseTemplateText(text: string): { body: string; fields: TemplateField[] } | { error: string } {
   const clean = text.replace(/\r\n?/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
   if (!clean) return { error: "Escreva a mensagem." };
-  const fields: TemplateField[] = [];
+  const fields = fieldsIn(clean);
   let empty = false;
   const body = clean.replace(FIELD, (_all, typed: string) => {
     const field = fieldFrom(typed);
-    if (!field) {
-      empty = true;
-      return "";
-    }
-    let at = fields.findIndex((f) => sameField(f, field));
-    if (at < 0) at = fields.push(field) - 1;
-    return `{{${at + 1}}}`;
+    if (!field) empty = true;
+    return field ? `{{${fields.findIndex((f) => sameField(f, field)) + 1}}}` : "";
   });
   if (empty) return { error: "Há um campo sem nome. Escreva algo entre as chaves, como {assunto}." };
   if (/[{}]/.test(body.replace(/\{\{\d+\}\}/g, ""))) return { error: "Há uma chave aberta e não fechada. Os campos são assim: {cliente}." };
@@ -124,8 +139,11 @@ export function checkTemplate(input: { title: string; text: string }): { title: 
   return "error" in parsed ? parsed : { title, ...parsed };
 }
 
-/** Amostra de cada campo, que a Meta exige na análise. Sempre inventada. */
-export const templateExamples = (fields: readonly TemplateField[], own: readonly string[] = []): string[] => fields.map((f, i) => (f.key === "livre" ? (own[i] ?? f.label.toLowerCase()) : AUTO_FIELDS[f.key].example));
+/** Amostra de cada campo, que a Meta exige na análise: a dos livres (`own`, na posição do campo) é de quem escreve. */
+export const templateExamples = (fields: readonly TemplateField[], own: readonly (string | undefined)[] = []): string[] => fields.map((f, i) => (f.key === "livre" ? oneLine(own[i] ?? "").slice(0, FIELD_MAX) : AUTO_FIELDS[f.key].example));
+
+/** Campo livre que ainda não tem amostra. */
+export const withoutExample = (fields: readonly TemplateField[], examples: readonly string[]): TemplateField | undefined => fields.find((_, i) => !examples[i]);
 
 /** Campos de um modelo criado fora do portal: ele não sabe o que é cada um, e pergunta. */
 export const unknownFields = (body: string): TemplateField[] => Array.from({ length: placeholderCount(body) }, (_, i) => ({ key: "livre", label: `Campo ${i + 1}` }));
@@ -184,6 +202,32 @@ export function standardTemplate(kind: StandardTemplate, office: string): { titl
   return { title: def.title, body: parsed.body, fields: parsed.fields, examples: templateExamples(parsed.fields, def.examples) };
 }
 
+/** Os que ainda não existem na conta, ou que a Meta recusou. O que está em análise, aprovado ou pausado não é repetido. */
+export const missingStandards = (templates: readonly Pick<ChatTemplate, "standard" | "status" | "createdAt">[]): StandardTemplate[] =>
+  STANDARD_TEMPLATES.filter((kind) => {
+    const current = currentStandard(templates, kind);
+    return !current || current.status === "recusado";
+  });
+
+/** O código da recusa, em português. O que a Meta explica por extenso vai como ela escreveu. */
+const REASONS: Record<string, string> = {
+  ABUSIVE_CONTENT: "A Meta achou o texto ofensivo ou ameaçador.",
+  INCORRECT_CATEGORY: "Para a Meta, este texto não é do tipo escolhido. Crie outro e troque a marca de divulgação.",
+  TAG_CONTENT_MISMATCH: "Para a Meta, este texto não é do tipo escolhido. Crie outro e troque a marca de divulgação.",
+  INVALID_FORMAT: "A Meta não aceitou a forma do texto: campos demais para o tamanho dele, ou erro de escrita. Crie outro com mais texto em volta dos campos.",
+  PROMOTIONAL: "Para a Meta, o texto fere as regras de divulgação do WhatsApp.",
+  SCAM: "O texto pareceu golpe para a Meta. Crie outro que diga quem é o escritório, sem pedir senha, dados ou pagamento.",
+};
+
+/** Por que o modelo não pode ser usado e o que fazer; null = pode, ou está em análise. */
+export function templateProblem({ status, reason }: Pick<ChatTemplate, "status" | "reason">): string | null {
+  if (status === "pausado") return "Muita gente reclamou das mensagens deste modelo, e a Meta o parou por algumas horas. Ele volta sozinho.";
+  if (status === "desligado") return "A Meta desligou este modelo de vez. Crie outro.";
+  if (status !== "recusado") return null;
+  if (!reason) return "A Meta recusou e não disse por quê. Veja no Gerenciador do WhatsApp.";
+  return REASONS[reason] ?? `A Meta recusou: ${reason}`;
+}
+
 // ---------------------------------------------------------------------------
 // Usar
 // ---------------------------------------------------------------------------
@@ -197,9 +241,6 @@ export function currentStandard<T extends Pick<ChatTemplate, "standard" | "statu
   const mine = templates.filter((t) => t.standard === kind && t.status !== "desligado").sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   return mine.find((t) => t.status === "aprovado") ?? mine[0];
 }
-
-/** A Meta recusa campo com quebra de linha ou espaços demais. */
-const oneLine = (v: string): string => v.replace(/\s+/g, " ").trim();
 
 export type AutoValues = Partial<Record<AutoField, string>>;
 

@@ -686,6 +686,8 @@ export function autoReplyFor(chat: Partial<Chat>, settings: ChatSettings | null,
   return settings.menuOn && starts ? "menu" : null;
 }
 
+/** O que o cliente toca para abrir a lista de setores. */
+export const MENU_BUTTON = "Escolher setor";
 /** Opções do menu: a resposta volta com o id, e não depende do texto do botão. */
 const MENU_PREFIX = "setor:";
 export const menuOptions = (departments: readonly OfficeDepartment[]): { id: string; title: string }[] => departments.map((d) => ({ id: `${MENU_PREFIX}${d}`, title: d === "outro" ? "Outro assunto" : OFFICE_DEPARTMENT_LABELS[d] }));

@@ -25,7 +25,7 @@ import {
   type SyncState,
   type WaitBucket,
 } from "@/domain/partners/office-chat";
-import type { ChatTemplate, ChatTemplateCategory, ChatTemplateStatus, StandardTemplate, TemplateField } from "@/domain/partners/office-chat-templates";
+import { currentStandard, missingStandards, type ChatTemplate, type ChatTemplateCategory, type ChatTemplateStatus, type StandardTemplate, type TemplateField } from "@/domain/partners/office-chat-templates";
 import type { OfficeDepartment } from "@/domain/partners/office-clients";
 import { dateKey } from "@/lib/format";
 import { knownNumbers, officeNumbers } from "./chat";
@@ -78,6 +78,12 @@ export const channelView = (c: ChatChannel): ChannelView => ({
   connectedByName: c.connectedByName,
   connectedAt: c.connectedAt,
 });
+
+/**
+ * O que acontece ao ligar um número. codigo: ele já tem confirmação em duas etapas, e só o escritório sabe o código ·
+ * autorizar: falta passar pela página da Meta outra vez.
+ */
+export type ConnectReply = { state: "ligado"; /** Dos modelos prontos, quantos a conta ainda não tem. */ templates: number } | { state: "codigo" | "autorizar"; message: string };
 
 // ---------------------------------------------------------------------------
 // Uso do mês
@@ -191,6 +197,10 @@ export interface TemplateAccount {
   /** Os números que usam estes modelos. */
   labels: string[];
   templates: TemplateView[];
+  /** Dos modelos prontos, os que faltam ou que a Meta recusou. */
+  missing: StandardTemplate[];
+  /** Há um número ligado para falar com a Meta. */
+  ready: boolean;
   syncedAt?: string;
 }
 
@@ -208,6 +218,12 @@ const templateView = (t: ChatTemplate): TemplateView => ({
   createdByName: t.createdByName,
 });
 
+/** Modelo pronto que não serve mais e já tem outro no lugar: na lista, só confundiria. */
+const replaced = (rows: readonly ChatTemplate[], t: ChatTemplate): boolean => {
+  const current = t.standard && (t.status === "recusado" || t.status === "desligado") && currentStandard(rows, t.standard);
+  return Boolean(current) && current !== t;
+};
+
 /** Os modelos de cada conta da Meta em que o escritório tem número ligado. */
 export async function getTemplateAccounts(scope: PortalScope): Promise<TemplateAccount[]> {
   const [channels, templates] = await Promise.all([officeNumbers(scope), listOwn<ChatTemplate>(COLLECTIONS.partnerChatTemplates, scope)]);
@@ -215,10 +231,16 @@ export async function getTemplateAccounts(scope: PortalScope): Promise<TemplateA
   return [...new Set(live.map((c) => c.wabaId))].map((account) => {
     const own = live.filter((c) => c.wabaId === account);
     const rows = templates.filter((t) => t.wabaId === account);
+    const ready = own.find((c) => c.status === "ativo");
     return {
-      channelId: (own.find((c) => c.status === "ativo") ?? own[0]).id,
+      channelId: (ready ?? own[0]).id,
+      ready: Boolean(ready),
       labels: own.map(channelLabel),
-      templates: rows.map(templateView).sort((a, b) => Number(!a.standard) - Number(!b.standard) || a.title.localeCompare(b.title, "pt-BR")),
+      missing: missingStandards(rows),
+      templates: rows
+        .filter((t) => !replaced(rows, t))
+        .map(templateView)
+        .sort((a, b) => Number(!a.standard) - Number(!b.standard) || a.title.localeCompare(b.title, "pt-BR")),
       syncedAt: rows.map((t) => t.syncedAt).sort().at(-1),
     };
   });

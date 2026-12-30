@@ -141,6 +141,37 @@ describe("ligar", () => {
     expect(await again()).toEqual({ state: "ligado" });
   });
 
+  it("o número que caiu volta sem pedir de novo o que já veio do celular; autorizado outra vez, pede", async () => {
+    const w = await office();
+    const number = onPhone();
+    const wabaId = account([number]);
+    const [{ id }] = await find(w);
+    const syncs = () => callsTo("/smb_app_data").map((c) => c.body.sync_type);
+    const on = (history: boolean) => turnOn(w.id, id, { history }, w.ana);
+    const fell = (more: Partial<ChatChannel>) => update<ChatChannel>(COLLECTIONS.partnerChatChannels, id, { status: "caiu", ...more });
+    metaSays("/smb_app_data", (c) => (c.body.sync_type === "history" ? refusal(2593109) : { json: { success: true } }));
+    await on(true);
+    expect([syncs(), (await channelOf(id)).historySync]).toEqual([["smb_app_state_sync", "history"], "falhou"]);
+    // Os contatos chegaram, e as conversas falharam: só elas se pedem outra vez.
+    await fell({ contactSync: "pronta" });
+    await on(true);
+    expect(syncs().slice(2)).toEqual(["history"]);
+    await fell({ historySync: "pronta", historyProgress: 100 });
+    await on(true);
+    expect(syncs()).toHaveLength(3);
+    expect(await channelOf(id)).toMatchObject({ status: "ativo", contactSync: "pronta", historySync: "pronta", historyProgress: 100 });
+    // Passou de novo pela Meta: ela aceita os dois pedidos, e o que chegou enquanto estava parado vem junto.
+    await fell({});
+    await find(w);
+    expect(await channelOf(id)).toMatchObject({ status: "caiu", wabaId });
+    await on(true);
+    expect(syncs().slice(3)).toEqual(["smb_app_state_sync", "history"]);
+    // Ligado, autorizar de novo só troca a chave.
+    await update<ChatChannel>(COLLECTIONS.partnerChatChannels, id, { contactSync: "pronta" });
+    await find(w);
+    expect((await channelOf(id)).contactSync).toBe("pronta");
+  });
+
   it("respeita quantos números o escritório pode ter, mesmo com dois cliques juntos", async () => {
     const w = await office();
     account([onPhone(), onPhone(), onPhone()]);
@@ -276,10 +307,13 @@ describe("modelos", () => {
 
   it("cria um próprio, com os campos entre chaves", async () => {
     const w = await chatWorld();
-    const make = (more: object = {}) => createTemplate(w.id, w.channel.id, { title: "Lembrete do pró-labore", text: "Olá, {contato}! Lembre de {assunto} até sexta.", promotional: false, withDocument: false, ...more }, w.bruno);
+    const make = (more: object = {}) => createTemplate(w.id, w.channel.id, { title: "Lembrete do pró-labore", text: "Olá, {contato}! Lembre de {assunto} até sexta.", promotional: false, withDocument: false, examples: ["", "pagar o  pró-labore"], ...more }, w.bruno);
     const made = await make();
     expect(made).toMatchObject({ title: "Lembrete do pró-labore", body: "Olá, {{1}}! Lembre de {{2}} até sexta.", fields: [{ key: "contato", label: "Contato" }, { key: "livre", label: "Assunto" }], status: "analise", category: "utilidade", createdByName: "Bruno" });
     expect(asked()[0].body).toMatchObject({ name: expect.stringMatching(/^lembrete_do_pro_labore_\d{14}$/), category: "UTILITY" });
+    // A Meta analisa com a amostra: a dos campos do portal é a de sempre, a do livre é de quem escreveu.
+    expect(component(asked()[0].body, "BODY")).toMatchObject({ example: { body_text: [["Joana", "pagar o pró-labore"]] } });
+    await expect(make({ examples: [] })).rejects.toThrow('Dê um exemplo de "Assunto"');
     await expect(make({ text: "{contato}" })).rejects.toThrow("não pode começar nem terminar com um campo");
     await make({ title: "Oferta", promotional: true });
     expect(asked()[1].body.category).toBe("MARKETING");
@@ -290,11 +324,11 @@ describe("modelos", () => {
 
   it("acompanha a lista da Meta sem perder o nome e os campos dados aqui", async () => {
     const w = await chatWorld();
-    const mine = await createTemplate(w.id, w.channel.id, { title: "Lembrete", text: "Olá, {contato}! Tudo certo?", promotional: false, withDocument: false }, w.ana);
+    const mine = await createTemplate(w.id, w.channel.id, { title: "Lembrete", text: "Olá, {contato}! Tudo certo?", promotional: false, withDocument: false, examples: [] }, w.ana);
     const metaId = mine.id.split("__")[1];
-    const old = await createTemplate(w.id, w.channel.id, { title: "Antigo", text: "Olá! Tudo certo?", promotional: false, withDocument: false }, w.ana);
+    const old = await createTemplate(w.id, w.channel.id, { title: "Antigo", text: "Olá! Tudo certo?", promotional: false, withDocument: false, examples: [] }, w.ana);
     await update(COLLECTIONS.partnerChatTemplates, old.id, { createdAt: "2026-01-01T00:00:00.000Z" } as never);
-    const recent = await createTemplate(w.id, w.channel.id, { title: "Recente", text: "Oi! Tudo certo?", promotional: false, withDocument: false }, w.ana);
+    const recent = await createTemplate(w.id, w.channel.id, { title: "Recente", text: "Oi! Tudo certo?", promotional: false, withDocument: false, examples: [] }, w.ana);
     metaSays("/message_templates", {
       json: {
         data: [

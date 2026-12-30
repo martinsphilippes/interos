@@ -9,7 +9,7 @@ import { after } from "next/server";
 import { z } from "zod";
 import { CHATS_IN_VIEWS, CHAT_PAGE, CHAT_TEXT_MAX, CHAT_VIEWS } from "@/domain/partners/office-chat";
 import { BATCH_FILTERS, BATCH_MAX, BATCH_TITLE_MAX, DOCUMENT_TITLE_MAX } from "@/domain/partners/office-chat-batch";
-import { FIELD_MAX } from "@/domain/partners/office-chat-templates";
+import { FIELD_MAX, missingStandards } from "@/domain/partners/office-chat-templates";
 import { OFFICE_DEPARTMENTS } from "@/domain/partners/office-clients";
 import { dateKey } from "@/lib/format";
 import { isInlineMedia } from "@/domain/whatsapp-media";
@@ -18,9 +18,10 @@ import { OFFICE_CHANGED, canPortal, type PartnerContext } from "../auth/partner-
 import { readBodyLimited, storedFileHeaders } from "../files/http";
 import { batchSheet } from "../partners/chat/batch-sheet";
 import { BATCH_NOT_FOUND, createBatch, resumeBatch, retryFailed, runBatches } from "../partners/chat/batches";
-import { findNumbers, turnOn } from "../partners/chat/channels";
+import { findNumbers, ownChannel, turnOn } from "../partners/chat/channels";
 import { markRead } from "../partners/chat/organize";
 import { sendMessage } from "../partners/chat/send";
+import { accountTemplates } from "../partners/chat/templates";
 import { CHAT_NOT_FOUND } from "../partners/chat/store";
 import { DRIVE_MAX_PART_BYTES, cancelUpload, putPart, startChatUpload } from "../partners/drive";
 import { mediaResponse } from "../partners/drive-content";
@@ -29,7 +30,7 @@ import { chatMessages, chatNews, findChat, findChatFile, getChat, ownMessage, wh
 import { batchSheetRows, getBatch } from "./chat-batches";
 import { finishAuthorization } from "./chat-connect";
 import { chatDriveFiles } from "./chat-drive";
-import { channelView } from "./chat-settings";
+import { channelView, type ConnectReply } from "./chat-settings";
 import { actorOf, answer, deliveryFailed, fileError, refuse } from "./http";
 import { scopeOf } from "./scope";
 
@@ -273,5 +274,9 @@ export async function connectNumber(ctx: PartnerContext, request: Request): Prom
   const body = await bodyOf(ctx, request, z.object({ officeId: id, id, history: z.boolean().default(false), pin: z.string().regex(/^\d{6}$/).optional() }), "O código tem seis números.");
   if ("response" in body) return body.response;
   const { id: channelId, history, pin } = body.data;
-  return answer(TAG, "Não foi possível ligar o número.", () => turnOn(ctx.office.id, channelId, { history, pin }, actorOf(ctx)));
+  return answer(TAG, "Não foi possível ligar o número.", async (): Promise<ConnectReply> => {
+    const result = await turnOn(ctx.office.id, channelId, { history, pin }, actorOf(ctx));
+    if (result.state !== "ligado") return result;
+    return { ...result, templates: missingStandards(await accountTemplates(await ownChannel(ctx.office.id, channelId))).length };
+  });
 }

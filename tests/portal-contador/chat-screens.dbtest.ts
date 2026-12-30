@@ -674,7 +674,7 @@ describe("números, modelos e ajustes", () => {
     // Achado e ainda não ligado: aparece nos ajustes, e em mais lugar nenhum.
     expect((await getSettingsHome(scope(w, "ana"), 1)).channels.map((c) => [c.phone, c.connectedAt === undefined])).toEqual([["(88) 3511-0000", false], ["(88) 3511-0009", true]]);
     expect((await getChatHome(scope(w))).channels.map((c) => c.phone)).toEqual(["(88) 3511-0000"]);
-    expect(await reply(CONNECT(post(w, { id, history: true }, "PUT")))).toMatchObject({ status: 200, data: { state: "ligado" } });
+    expect(await reply(CONNECT(post(w, { id, history: true }, "PUT")))).toMatchObject({ status: 200, data: { state: "ligado", templates: 4 } });
     expect(await getById<ChatChannel>(COLLECTIONS.partnerChatChannels, id)).toMatchObject({ status: "ativo", historySync: "pedida" });
     expect((await reply(CONNECT(post(w, { id, pin: "12" }, "PUT")))).error).toBe("O código tem seis números.");
     expect((await reply(FIND(post(w, { code: "" })))).status).toBe(400);
@@ -721,10 +721,11 @@ describe("números, modelos e ajustes", () => {
   it("modelos: os quatro num clique, um próprio, e a lista da Meta", async () => {
     const w = await office();
     const base = { officeId: w.id, channelId: w.channel.id };
+    expect((await getTemplateAccounts(scope(w)))[0]).toMatchObject({ ready: true, missing: ["documento", "pedido", "retomar", "aviso"], templates: [] });
     expect(await ok(actions.createStandardTemplatesAction(base))).toEqual({ created: 4 });
-    expect(await ok(actions.createChatTemplateAction({ ...base, title: "Reunião", text: "Olá, {cliente}! A reunião é {quando}. Até lá." }))).toEqual({ status: "analise" });
+    expect(await ok(actions.createChatTemplateAction({ ...base, title: "Reunião", text: "Olá, {cliente}! A reunião é {quando}. Até lá.", examples: ["", "terça, às 14h"] }))).toEqual({ status: "analise" });
     const [account] = await getTemplateAccounts(scope(w));
-    expect(account).toMatchObject({ channelId: w.channel.id, labels: ["(88) 3511-0000"], templates: { length: 5 } });
+    expect(account).toMatchObject({ channelId: w.channel.id, labels: ["(88) 3511-0000"], missing: [], templates: { length: 5 } });
     expect(account.templates.at(-1)).toMatchObject({ title: "Reunião", status: "analise", createdByName: "Bruno" });
     // Em análise não serve para mandar.
     expect((await getChatHome(scope(w))).templates).toEqual([]);

@@ -8,16 +8,21 @@ import {
   TEMPLATE_TEXT_MAX,
   checkTemplate,
   currentStandard,
+  draftPreview,
+  fieldsIn,
+  missingStandards,
   parseTemplateText,
   standardTemplate,
   templateCategoryOf,
   templateExamples,
+  templateProblem,
   templateReading,
   templateStatusOf,
   templateText,
   templateValues,
   unknownFields,
   usableTemplate,
+  withoutExample,
   type ChatTemplate,
 } from "../../src/domain/partners/office-chat-templates";
 
@@ -44,6 +49,16 @@ describe("escrever um modelo", () => {
     expect(error("a".repeat(TEMPLATE_TEXT_MAX + 1))).toContain("1024");
     expect(error(`Oi ${Array.from({ length: 9 }, (_, i) => `x {campo ${i}}`).join(" ")} fim`)).toContain("No máximo 8");
     expect(error("Prazo de {cliente}: {assunto}. Até logo")).toBeUndefined();
+  });
+
+  it("enquanto se escreve, pede a amostra de cada campo e mostra como a mensagem chega", () => {
+    // Pela metade, com campo na ponta e chave aberta: a tela já sabe o que pedir.
+    const text = "Olá, {contato}! Sobre {assunto}: {Assunto} e {";
+    const fields = fieldsIn(text);
+    expect(fields).toEqual([{ key: "contato", label: "Contato" }, { key: "livre", label: "Assunto" }]);
+    expect(draftPreview(text, fields, templateExamples(fields))).toBe("Olá, Joana! Sobre {assunto}: {Assunto} e {");
+    expect(draftPreview(text, fields, templateExamples(fields, [undefined, "a certidão"]))).toBe("Olá, Joana! Sobre a certidão: a certidão e {");
+    expect(fieldsIn("Sem campo, só { } e {}.")).toEqual([]);
   });
 
   it("confere o nome", () => {
@@ -91,7 +106,29 @@ describe("usar um modelo", () => {
   it("mostra os campos pelo nome, e pergunta os de modelo criado fora do portal", () => {
     expect(templateReading({ body, fields })).toContain("Segue um documento de {Cliente}: {Documento}.");
     expect(unknownFields("Oi {{1}}, sobre {{2}}")).toEqual([{ key: "livre", label: "Campo 1" }, { key: "livre", label: "Campo 2" }]);
-    expect(templateExamples([{ key: "livre", label: "Assunto" }, { key: "atendente", label: "Atendente" }])).toEqual(["assunto", "Ana"]);
+  });
+
+  it("a amostra dos campos do portal já vem, e a dos livres é de quem escreve", () => {
+    const fields = [{ key: "atendente", label: "Atendente" }, { key: "livre", label: "Assunto" }, { key: "livre", label: "Quando" }] as const;
+    expect(templateExamples(fields, ["ignorado", " a  certidão "])).toEqual(["Ana", "a certidão", ""]);
+    expect(withoutExample(fields, ["Ana", "a certidão", ""])).toEqual(fields[2]);
+    expect(withoutExample(fields, ["Ana", "a certidão", "sexta"])).toBeUndefined();
+  });
+
+  it("dos quatro prontos, faltam os que não existem e os que a Meta recusou", () => {
+    const made = (standard: ChatTemplate["standard"], status: ChatTemplate["status"]) => ({ standard, status, createdAt: "2026-12-01T00:00:00.000Z" });
+    expect(missingStandards([])).toEqual(["documento", "pedido", "retomar", "aviso"]);
+    expect(missingStandards([made("documento", "aprovado"), made("pedido", "analise"), made("retomar", "recusado"), made("aviso", "pausado"), made(undefined, "aprovado")])).toEqual(["retomar"]);
+    expect(missingStandards([made("documento", "desligado"), made("pedido", "aprovado"), made("retomar", "aprovado"), made("aviso", "aprovado")])).toEqual(["documento"]);
+  });
+
+  it("diz em português por que um modelo não serve", () => {
+    expect([templateProblem({ status: "aprovado", reason: "x" }), templateProblem({ status: "analise" })]).toEqual([null, null]);
+    expect(templateProblem({ status: "recusado", reason: "INCORRECT_CATEGORY" })).toContain("troque a marca de divulgação");
+    expect(templateProblem({ status: "recusado", reason: "The variables are not in order." })).toBe("A Meta recusou: The variables are not in order.");
+    expect(templateProblem({ status: "recusado" })).toContain("não disse por quê");
+    expect(templateProblem({ status: "pausado", reason: "FIRST_PAUSE" })).toContain("volta sozinho");
+    expect(templateProblem({ status: "desligado" })).toContain("Crie outro");
   });
 
   it("só o aprovado sai, e o que leva arquivo só com arquivo", () => {

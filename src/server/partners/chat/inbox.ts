@@ -5,7 +5,7 @@ import "server-only";
  */
 import { createHash } from "node:crypto";
 import { COLLECTIONS, type BaseEntity } from "@/domain/types";
-import type { ChatChannel } from "@/domain/partners/office-chat";
+import { MENU_BUTTON, type ChatChannel } from "@/domain/partners/office-chat";
 import { numberOf, readChange, splitWebhook, type ChatEvent, type RawChange } from "@/domain/partners/office-chat-webhook";
 import type { PartnerOffice } from "@/domain/partners/types";
 import { col, createIfAbsent, getById, list } from "../../db";
@@ -126,7 +126,7 @@ async function forNumber(numberId: string, events: readonly ChatEvent[], now: Da
 /** A automática, já gravada na conversa. Se não sair, a situação dela diz. */
 async function sendReply(channel: ChatChannel, { chat, message, menu }: AutoReplyOut): Promise<void> {
   const [to, sender] = [recipientOf(chat), senderOf(channel, message)];
-  const result = menu ? await sendWhatsappList(to, { body: menu.body, button: "Escolher setor", options: menu.options }, sender) : await sendWhatsappText(to, message.text, undefined, sender);
+  const result = menu ? await sendWhatsappList(to, { body: menu.body, button: MENU_BUTTON, options: menu.options }, sender) : await sendWhatsappText(to, message.text, undefined, sender);
   await applyState(message.id, newsOf(result, new Date()));
 }
 

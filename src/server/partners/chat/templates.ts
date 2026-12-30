@@ -7,15 +7,15 @@ import PDFDocument from "pdfkit";
 import { COLLECTIONS } from "@/domain/types";
 import {
   STANDARD_DEFS,
-  STANDARD_TEMPLATES,
   TEMPLATE_LANGUAGE,
   checkTemplate,
-  currentStandard,
+  missingStandards,
   standardTemplate,
   templateCategoryOf,
   templateExamples,
   templateStatusOf,
   unknownFields,
+  withoutExample,
   type ChatTemplate,
   type StandardTemplate,
   type TemplateField,
@@ -194,26 +194,26 @@ export interface NewTemplateInput {
   promotional: boolean;
   /** Leva um PDF. */
   withDocument: boolean;
+  /** Amostra de cada campo livre, na posição dele entre todos: é com ela que a Meta analisa. */
+  examples: string[];
 }
 
 export async function createTemplate(officeId: string, channelId: string, input: NewTemplateInput, actor: PartnerActor, now: Date = new Date()): Promise<ChatTemplate> {
   const checked = checkTemplate(input);
   if ("error" in checked) throw new BusinessError(checked.error);
+  const examples = templateExamples(checked.fields, input.examples);
+  const without = withoutExample(checked.fields, examples);
+  if (without) throw new BusinessError(`Dê um exemplo de "${without.label}": a Meta analisa a mensagem com ele.`);
   const channel = await readyChannel(officeId, channelId);
-  return submit(channel, { ...checked, examples: templateExamples(checked.fields), category: input.promotional ? "MARKETING" : "UTILITY", withDocument: input.withDocument }, actor, now);
+  return submit(channel, { ...checked, examples, category: input.promotional ? "MARKETING" : "UTILITY", withDocument: input.withDocument }, actor, now);
 }
 
 /** Cria os que faltam dos quatro de todo escritório. O que está em análise ou aprovado não é repetido. */
 export async function createStandards(officeId: string, channelId: string, actor: PartnerActor, now: Date = new Date()): Promise<{ created: number; problem?: string }> {
   const [office, channel] = await Promise.all([getById<PartnerOffice>(COLLECTIONS.partnerOffices, officeId), readyChannel(officeId, channelId)]);
   if (!office) throw new BusinessError("Escritório não encontrado.");
-  const have = await accountTemplates(channel);
-  const missing = STANDARD_TEMPLATES.filter((kind) => {
-    const current = currentStandard(have, kind);
-    return !current || current.status === "recusado";
-  });
   let created = 0;
-  for (const kind of missing) {
+  for (const kind of missingStandards(await accountTemplates(channel))) {
     try {
       await submit(channel, { ...standardTemplate(kind, office.name), category: "UTILITY", withDocument: STANDARD_DEFS[kind].header === "documento", standard: kind }, actor, now);
       created++;

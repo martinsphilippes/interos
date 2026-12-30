@@ -9,7 +9,7 @@ import { z } from "zod";
 import type { ActionResult } from "@/domain/types";
 import { AUTO_TEXT_MAX, CHANNEL_LABEL_MAX, CHAT_NAME_MAX, CHAT_NOTE_MAX, QUICK_REPLY_TEXT_MAX, QUICK_REPLY_TITLE_MAX, phoneToWrite, type QuickReply } from "@/domain/partners/office-chat";
 import { BATCH_MAX } from "@/domain/partners/office-chat-batch";
-import { TEMPLATE_TEXT_MAX, TEMPLATE_TITLE_MAX, type ChatTemplateStatus } from "@/domain/partners/office-chat-templates";
+import { FIELD_MAX, MAX_FIELDS, TEMPLATE_TEXT_MAX, TEMPLATE_TITLE_MAX, type ChatTemplateStatus } from "@/domain/partners/office-chat-templates";
 import { OFFICE_DEPARTMENTS } from "@/domain/partners/office-clients";
 import type { PortalPermissionKey } from "@/domain/permissions";
 import { ACCESS_DENIED_MESSAGE, BusinessError, PermissionError, failAction } from "../auth/errors";
@@ -214,7 +214,7 @@ export async function createChatTemplateAction(input: unknown): Promise<ActionRe
   try {
     const { officeId } = officeOf.parse(input);
     const ctx = await requirePortalPermission("contador.conversas.criar-modelo", { officeId });
-    const { channelId, ...data } = z.object({ channelId: id, title: text(TEMPLATE_TITLE_MAX * 2), text: text(TEMPLATE_TEXT_MAX * 2), promotional: z.boolean().default(false), withDocument: z.boolean().default(false) }).parse(input);
+    const { channelId, ...data } = z.object({ channelId: id, title: text(TEMPLATE_TITLE_MAX * 2), text: text(TEMPLATE_TEXT_MAX * 2), promotional: z.boolean().default(false), withDocument: z.boolean().default(false), examples: z.array(text(FIELD_MAX * 2)).max(MAX_FIELDS).default([]) }).parse(input);
     const template = await createTemplate(ctx.office.id, channelId, data, actorOf(ctx));
     refresh(`${CHATS}/modelos`);
     return { ok: true, data: { status: template.status } };

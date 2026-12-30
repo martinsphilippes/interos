@@ -5,7 +5,7 @@ import "server-only";
  */
 import { randomInt } from "node:crypto";
 import { COLLECTIONS } from "@/domain/types";
-import { CHANNEL_LABEL_MAX, CHAT_NUMBERS_DEFAULT, channelId, channelLabel, type ChatChannel } from "@/domain/partners/office-chat";
+import { CHANNEL_LABEL_MAX, CHAT_NUMBERS_DEFAULT, channelId, channelLabel, type ChatChannel, type SyncState } from "@/domain/partners/office-chat";
 import type { ChatEvent } from "@/domain/partners/office-chat-webhook";
 import type { PartnerOffice } from "@/domain/partners/types";
 import { BusinessError } from "../../auth/error-classes";
@@ -96,7 +96,10 @@ const saveFound = (officeId: string, found: readonly FoundNumber[], key: Pick<Ch
     const snaps = await tx.getAll(...found.map((n) => channelRef(channelId(officeId, n.id))));
     const channels = found.map((n, i): ChatChannel => {
       const fresh = { id: channelId(officeId, n.id), organizationId: ORG_ID, officeId, numberId: n.id, status: "desligado" as const, statusAt: at, createdAt: at, updatedAt: at, createdBy: actor.id };
-      return { ...(snaps[i].exists ? entityOf<ChatChannel>(snaps[i]) : fresh), ...key, wabaId: n.wabaId, phone: n.phone, name: n.name, onApp: n.onApp || undefined, needsPin: undefined };
+      const before = snaps[i].exists ? entityOf<ChatChannel>(snaps[i]) : fresh;
+      // Autorizado de novo, o que estava parado pode pedir outra vez os contatos e as conversas do celular.
+      const again = before.status === "ativo" ? {} : { contactSync: undefined, historySync: undefined, historyProgress: undefined };
+      return { ...before, ...again, ...key, wabaId: n.wabaId, phone: n.phone, name: n.name, onApp: n.onApp || undefined, needsPin: undefined };
     });
     for (const c of channels) writeChannel(tx, c, at);
     return channels;
@@ -167,7 +170,10 @@ export async function turnOn(officeId: string, id: string, options: TurnOnOption
   }
 
   const at = now.toISOString();
-  const history = number.onApp && options.history;
+  // A Meta atende cada pedido uma vez por autorização: o número que caiu e voltou não perde o que já veio.
+  const asks = (was: SyncState | undefined) => number.onApp && (!was || was === "falhou");
+  const contacts = asks(channel.contactSync);
+  const history = options.history && asks(channel.historySync);
   await docdb.runTransaction(async (tx) => {
     const current = await holdSlot(tx, office, channel);
     writeChannel(
@@ -180,9 +186,8 @@ export async function turnOn(officeId: string, id: string, options: TurnOnOption
         needsPin: undefined,
         ...(pin ? { pinSealed: seal(pin) } : {}),
         onApp: number.onApp || undefined,
-        contactSync: number.onApp ? "pedida" : undefined,
-        historySync: history ? "pedida" : undefined,
-        historyProgress: undefined,
+        ...(contacts ? { contactSync: "pedida" as const } : {}),
+        ...(history ? { historySync: "pedida" as const, historyProgress: undefined } : {}),
         connectedAt: at,
         connectedByName: actor.name,
       },
@@ -190,7 +195,7 @@ export async function turnOn(officeId: string, id: string, options: TurnOnOption
     );
   });
   // Os avisos começam a chegar logo depois do pedido: aqui só se grava o que não deu certo.
-  if (number.onApp && !(await requestSync(token, channel.numberId, "smb_app_state_sync"))) await channelRef(id).update({ contactSync: "falhou" });
+  if (contacts && !(await requestSync(token, channel.numberId, "smb_app_state_sync"))) await channelRef(id).update({ contactSync: "falhou" });
   if (history && !(await requestSync(token, channel.numberId, "history"))) await channelRef(id).update({ historySync: "falhou" });
   await checkChannel(id, now);
   await auditChat(officeId, actor, "Escritório ligou um número no ConnectInter", { action: "ligar", onApp: number.onApp });
