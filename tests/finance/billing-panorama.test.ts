@@ -20,9 +20,9 @@ describe("situação de cada cobrança", () => {
     expect(billingSituation(bill({ due: "2027-01-05", status: "paga" }), today)).toBe("recebido");
     expect(billingSituation(bill({ due: "2026-12-20", status: "vencida", boleto }), today)).toBe("vencido");
     expect(billingSituation(bill({ due: "2027-01-05", boleto }), today)).toBe("no_banco");
-    expect(billingSituation(bill({ due: "2027-02-05", chargeStatus: "emissao_agendada" }), today)).toBe("programado");
+    expect(billingSituation(bill({ due: "2027-02-05", chargeStatus: "emissao_agendada" }), today)).toBe("agendado");
     expect(billingSituation(bill({ due: "2027-01-20", chargeStatus: "aguardando_emissao_manual" }), today)).toBe("sem_boleto");
-    expect(billingSituation(bill({ due: "2027-04-05", chargeStatus: "aguardando_emissao_manual" }), today)).toBe("programado");
+    expect(billingSituation(bill({ due: "2027-04-05", chargeStatus: "aguardando_emissao_manual" }), today)).toBe("a_emitir");
   });
 
   it("precisa de atenção: sem boleto em até 30 dias, vencida sem boleto e recusa do banco; agendada e com boleto não", () => {
@@ -103,7 +103,7 @@ describe("panorama", () => {
     expect(jan.parts.sem_boleto).toEqual({ amount: 491.5, count: 2 });
     expect(jan.total).toBe(1076.5);
     const feb = p.timeline[2];
-    expect(feb.parts.programado).toEqual({ amount: 275.25, count: 2 });
+    expect(feb.parts.agendado).toEqual({ amount: 275.25, count: 2 });
     expect(feb.bankFrom).toBe("2027-01-16");
     expect(p.timeline[4]).toMatchObject({ months: ["2027-04", "2027-05", "2027-06"], total: 565.2, count: 3, manual: 3 });
     expect(p.timeline[4].bankFrom).toBeUndefined();
@@ -119,5 +119,37 @@ describe("panorama", () => {
     expect(r.dueSoon).toMatchObject({ amount: 0, count: 4 });
     expect(r.timeline[1].total).toBe(0);
     expect(r.timeline[1].parts.no_banco).toEqual({ amount: 0, count: 2 });
+  });
+});
+
+describe("sem a seção Boleto / PIX", () => {
+  it("some a atenção, a divisão por boleto e as partes do boleto viram «Em aberto»", async () => {
+    const { hideBoletoInfo } = await import("@/domain/billing-panorama");
+    const p = hideBoletoInfo(
+      billingPanorama(
+        [bill({ due: "2027-01-05", amount: 200, boleto }), bill({ due: "2027-01-20", amount: 310, chargeStatus: "aguardando_emissao_manual" }), bill({ due: "2027-02-05", amount: 100, chargeStatus: "emissao_agendada" })],
+        { today, leadDays: 20 },
+      ),
+    );
+    expect(p.attention.count).toBe(0);
+    expect(p.dueSoon).toMatchObject({ count: 2, withBoleto: 0, scheduled: 0, withoutBoleto: 0 });
+    expect(p.timeline[0].parts.aberto).toEqual({ amount: 510, count: 2 });
+    expect(p.timeline[0].parts.no_banco.count + p.timeline[0].parts.sem_boleto.count).toBe(0);
+    expect(p.timeline[1].bankFrom).toBeUndefined();
+  });
+});
+
+describe("somas", () => {
+  it("atenção soma o valor pago das pagas e ignora as canceladas (boleto a baixar)", () => {
+    const toWriteOff = { externalId: "X1", emissionProblems: ["pago enquanto registrava"] };
+    const p = billingPanorama(
+      [
+        bill({ due: "2027-01-05", amount: 100, chargeStatus: "aguardando_emissao_manual" }),
+        bill({ due: "2027-01-05", amount: 100, status: "paga", paidAmount: 90, paidAt: "2026-12-29T12:00:00.000Z", ...toWriteOff }),
+        bill({ due: "2027-01-05", amount: 999, status: "cancelada", ...toWriteOff }),
+      ],
+      { today, leadDays: 20 },
+    );
+    expect(p.attention).toMatchObject({ count: 3, amount: 190, toWriteOff: 2, missing: 1 });
   });
 });

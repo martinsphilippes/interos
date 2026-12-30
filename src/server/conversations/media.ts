@@ -55,20 +55,22 @@ async function claimDownload(communicationId: string, now: Date): Promise<Commun
   });
 }
 
+/** Guarda um arquivo que já está inteiro na memória. */
+async function storeBytes(owner: Pick<StoredFileRef, "ownerKind" | "ownerId">, uploader: UserRef, file: { name: string; mimeType: string; bytes: Uint8Array }): Promise<StoredFile> {
+  const { bytes, mimeType } = file;
+  const sha256 = sha256Tag(createHash("sha256").update(bytes).digest("hex"));
+  const pending = await startReplacingRetry(owner.ownerKind, owner.ownerId, uploader.id, sha256, () =>
+    createPendingFile({ ...owner, name: safeFileName(file.name), mimeType, size: bytes.byteLength, sha256, uploadedBy: uploader }, { orgMaxBytes: CONVERSATION_MEDIA_ORG_MAX_BYTES }),
+  );
+  const ref = { ...owner, fileId: pending.id };
+  for (let index = 0; index < pending.chunkCount; index++) await writeChunk(ref, index, bytes.subarray(index * STORED_FILE_CHUNK_BYTES, (index + 1) * STORED_FILE_CHUNK_BYTES), uploader.id);
+  return (await completeFile(ref, uploader.id)).file;
+}
+
 async function storeReceived(c: Communication, media: CommunicationMedia, bytes: Uint8Array, mimeType: string): Promise<StoredFile> {
   const conversationId = c.conversationId!;
   // O limite de envios abertos é por pessoa: cada conversa conta como uma, para uma não travar as outras.
-  const uploader: UserRef = { id: `whatsapp:${conversationId}`, name: "Cliente (WhatsApp)" };
-  const sha256 = sha256Tag(createHash("sha256").update(bytes).digest("hex"));
-  const file = await startReplacingRetry(OWNER, conversationId, uploader.id, sha256, () =>
-    createPendingFile(
-      { ownerKind: OWNER, ownerId: conversationId, name: safeFileName(receivedFileName(media, mimeType, c.createdAt)), mimeType, size: bytes.byteLength, sha256, uploadedBy: uploader },
-      { orgMaxBytes: CONVERSATION_MEDIA_ORG_MAX_BYTES },
-    ),
-  );
-  const ref = refOf(conversationId, file.id);
-  for (let index = 0; index < file.chunkCount; index++) await writeChunk(ref, index, bytes.subarray(index * STORED_FILE_CHUNK_BYTES, (index + 1) * STORED_FILE_CHUNK_BYTES), uploader.id);
-  return (await completeFile(ref, uploader.id)).file;
+  return storeBytes({ ownerKind: OWNER, ownerId: conversationId }, { id: `whatsapp:${conversationId}`, name: "Cliente (WhatsApp)" }, { name: receivedFileName(media, mimeType, c.createdAt), mimeType, bytes });
 }
 
 export type DownloadOutcome = "pronta" | "adiada" | "falha" | "ignorada";
@@ -164,4 +166,21 @@ export async function loadAttachment(conversationId: string, fileId: string, act
     media: { kind, status: "pronta", name: file.name, mimeType: file.mimeType, size: file.size, fileId: file.id },
     outbound: { kind, bytes: await readFileBytes(file), mimeType: file.mimeType, filename: file.name },
   };
+}
+
+/**
+ * Guarda o PDF que saiu no cabeçalho de um modelo (o boleto), para o chat baixar o mesmo arquivo que o cliente recebeu:
+ * depois de paga, a cobrança não gera mais o boleto. O dono é a comunicação, que pode não ter conversa. Nunca lança: a
+ * mensagem já foi.
+ */
+export async function storeSentDocument(communicationId: string, document: { bytes: Uint8Array; filename: string }): Promise<CommunicationMedia | null> {
+  try {
+    const file = await storeBytes({ ownerKind: "sent_document", ownerId: communicationId }, { id: `envio:${communicationId}`, name: "INTEROS (envio)" }, { name: document.filename, mimeType: "application/pdf", bytes: document.bytes });
+    const media: CommunicationMedia = { kind: "document", status: "pronta", name: file.name, mimeType: file.mimeType, size: file.size, fileId: file.id };
+    await col(COLLECTIONS.communications).doc(communicationId).update({ media, updatedAt: nowIso() });
+    return media;
+  } catch (error) {
+    console.error("[conversas] anexo enviado não foi guardado", error);
+    return null;
+  }
 }

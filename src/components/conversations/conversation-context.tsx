@@ -4,6 +4,7 @@ import * as React from "react";
 import Link from "next/link";
 import { Building2, History, Mail, MessageCircle, Phone, Ticket, UserPlus, UserRound } from "lucide-react";
 import type { ConversationDetail } from "@/server/conversations/queries";
+import { isPhoneOrEmail } from "@/domain/channels";
 import { CLIENT_STATUS_LABELS } from "@/domain/constants";
 import { formatCurrency, formatDate, formatPhone } from "@/lib/format";
 import { Badge } from "@/components/ui/badge";
@@ -11,7 +12,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { useCanSeeFn } from "@/components/auth/access-provider";
 import { cn } from "@/lib/utils";
-import { CHANNEL_LABELS } from "./model";
+import { CHANNEL_LABELS, identifyLabel } from "./model";
 
 function Section({ title, icon, action, children }: { title: string; icon: React.ReactNode; action?: React.ReactNode; children: React.ReactNode }) {
   return (
@@ -100,11 +101,11 @@ export function ConversationContext({ detail, onIdentify, className }: { detail:
                 Perfil no {CHANNEL_LABELS[conversation.channel]}: <span className="font-medium text-foreground">{conversation.displayName}</span>.{" "}
               </>
             ) : null}
-            {conversation.channel === "whatsapp" ? "Este número não está cadastrado." : conversation.channel === "email" ? "Este e-mail não está cadastrado." : `Contato do ${CHANNEL_LABELS[conversation.channel]} ainda não identificado: use «Quem é?» para ligar a um cliente ou lead (as próximas conversas já vêm identificadas).`}
+            {unidentifiedReason(conversation)}
           </p>
           {capabilities.identify && onIdentify ? (
             <Button size="sm" variant="outline" className="mt-3 w-full" onClick={onIdentify}>
-              <UserPlus /> Quem é?
+              <UserPlus /> {identifyLabel(conversation)}
             </Button>
           ) : null}
         </Section>
@@ -181,4 +182,13 @@ export function ConversationContext({ detail, onIdentify, className }: { detail:
       </Section>
     </aside>
   );
+}
+
+/** Por que a conversa está sem cadastro e o que fazer. */
+function unidentifiedReason(c: ConversationDetail["conversation"]): string {
+  const kind = c.channel === "email" ? "e-mail" : "número";
+  if ((c.sharedClientCount ?? 0) > 1) return `Este ${kind} está no cadastro de ${c.sharedClientCount} clientes: use «${identifyLabel(c)}» para dizer de qual deles é esta conversa.`;
+  if (isPhoneOrEmail(c.channel, c.address)) return `Este ${kind} não está cadastrado.`;
+  const why = c.channel === "whatsapp" ? "Este contato não mostra o telefone no WhatsApp" : `Contato do ${CHANNEL_LABELS[c.channel]} ainda não identificado`;
+  return `${why}: use «${identifyLabel(c)}» para ligar a um cliente ou lead (as próximas conversas já vêm identificadas).`;
 }

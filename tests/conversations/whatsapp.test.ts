@@ -41,6 +41,28 @@ describe("webhook da Meta → Central", () => {
   it("aviso do WhatsApp é marcado como aviso", () => {
     expect(one({ type: "system", system: { body: "trocou de número" } })).toMatchObject({ body: "trocou de número", notice: true });
   });
+  it("quem usa nome de usuário e não mostra o telefone: vale o código da pessoa", () => {
+    const code = "BR.13491208655302741918";
+    const read = (message: MetaMessage, contact: object = { user_id: code, profile: { name: "Ana", username: "ana.lima" } }) =>
+      parseWhatsappWebhook({ entry: [{ changes: [{ value: { metadata: { phone_number_id: NUMBER }, contacts: [contact], messages: [{ id: "wamid.1", timestamp: "1766700000", type: "text", text: { body: "oi" }, ...message }] } }] }] }, NUMBER);
+    expect(read({ from_user_id: code }).messages[0]).toMatchObject({ from: code, userId: code, username: "ana.lima", displayName: "Ana", body: "oi" });
+    // Com o número à mostra, ele é o endereço, e o código vem junto.
+    expect(read({ from: "558899990000", from_user_id: code }, { wa_id: "558899990000", user_id: code, profile: { name: "Ana" } }).messages[0]).toMatchObject({ from: "558899990000", userId: code, displayName: "Ana" });
+    // Sem nenhum dos dois, não some em silêncio. Código com formato estranho não vale.
+    expect(read({})).toMatchObject({ messages: [], noSender: ["wamid.1"] });
+    expect(read({ from_user_id: "<b>x</b>" })).toMatchObject({ messages: [], noSender: ["wamid.1"] });
+    expect(read({ type: "reaction" })).toMatchObject({ messages: [], noSender: [] });
+  });
+  it("trocou de número e a Meta só contou o código novo: aviso sem os códigos no texto", () => {
+    const [before, after] = ["BR.111", "BR.222"];
+    const { messages } = parseWhatsappWebhook({ entry: [{ changes: [{ value: { messages: [{ id: "wamid.1", type: "system", system: { type: "user_changed_user_id", body: `User ${before} changed to ${after}`, user_id: after, previous_user_id: before } }] } }] }] });
+    expect(messages).toEqual([expect.objectContaining({ from: before, userId: before, newUserId: after, notice: true })]);
+    expect(messages[0].body).not.toMatch(/BR\./);
+  });
+  it("a situação da mensagem traz o código de quem recebeu", () => {
+    const { statuses } = parseWhatsappWebhook({ entry: [{ changes: [{ value: { statuses: [{ id: "wamid.1", status: "delivered", recipient_user_id: "BR.111" }, { id: "wamid.2", status: "failed" }] } }] }] });
+    expect(statuses.map((s) => s.userId)).toEqual(["BR.111", undefined]);
+  });
   it("outro número da conta fica de fora e é contado; sem número configurado, entra", () => {
     expect(parseWhatsappWebhook(payload([{ type: "text", text: { body: "x" } }], "999"), NUMBER)).toMatchObject({ messages: [], otherNumber: [{ phoneNumberId: "999", count: 1 }] });
     expect(parseWhatsappWebhook(payload([{ type: "text", text: { body: "x" } }], "999")).messages).toHaveLength(1);
@@ -102,6 +124,18 @@ describe("chamadas à Meta", () => {
     expect(await sendWhatsappText("5588999990000", "oi", "wamid.1")).toEqual({ ok: true, externalId: "wamid.9" });
     expect(bodyOf(0)).toMatchObject({ to: "5588999990000", type: "text", text: { body: "oi" }, context: { message_id: "wamid.1" } });
     expect(new Headers(fetchMock.mock.calls[0][1]?.headers).get("authorization")).toBe("Bearer tok");
+  });
+  it("quem não mostra o telefone recebe pelo código: texto, arquivo e modelo", async () => {
+    const userId = "BR.13491208655302741918";
+    fetchMock.mockImplementation(async () => json({ id: "m1", messages: [{ id: "wamid.9" }] }));
+    await sendWhatsappText({ userId }, "oi");
+    await sendWhatsappMedia({ userId }, { kind: "image", bytes: Buffer.from("x"), mimeType: "image/png", filename: "a.png" });
+    await sendWhatsappTemplate({ userId }, { name: "retorno", language: "pt_BR", params: [] });
+    // A segunda chamada é a subida do arquivo.
+    for (const [i, type] of [[0, "text"], [2, "image"], [3, "template"]] as const) {
+      expect(bodyOf(i)).toMatchObject({ recipient: userId, type });
+      expect(bodyOf(i)).not.toHaveProperty("to");
+    }
   });
   it("o que foi salvo na tela vale mais que a variável; canal pausado não envia nem sobe arquivo", async () => {
     saved = { phoneNumberId: "99900011122233", tokenSealed: seal("tok-da-tela"), businessAccountId: "" } as ChannelConnection;

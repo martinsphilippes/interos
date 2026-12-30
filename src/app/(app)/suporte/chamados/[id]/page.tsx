@@ -6,9 +6,8 @@ import { ACCESS_DENIED_REDIRECT, can, canSeeHref, getCurrentUser, requireScreen 
 import { getTicket, getTicketTitle, listArticles } from "@/server/support/queries";
 import { ROOT_CAUSE_LABELS } from "@/server/support/schemas";
 import { checkTicketAccess, supportCapabilities } from "@/server/support/access";
-import { getSupportChannelStatus } from "@/server/support/integrations";
+import { getTicketChannelStatus } from "@/server/support/service";
 import { ticketConversations } from "@/server/conversations/service";
-import { whatsappWindow } from "@/domain/conversations";
 import { formatDateTime } from "@/lib/format";
 import { PageContainer } from "@/components/layout/page-container";
 import { Badge } from "@/components/ui/badge";
@@ -42,15 +41,13 @@ export default async function TicketPage({ params }: { params: Params }) {
   if (access === "missing") notFound();
   if (access === "denied") redirect(ACCESS_DENIED_REDIRECT);
   const caps = supportCapabilities(user);
-  const [detail, kb, channels] = await Promise.all([getTicket(id, user), caps.createArticle ? listArticles({ includeDrafts: true }) : Promise.resolve(null), getSupportChannelStatus()]);
+  const [detail, kb] = await Promise.all([getTicket(id, user), caps.createArticle ? listArticles({ includeDrafts: true }) : Promise.resolve(null)]);
   if (!detail) notFound();
   const { ticket } = detail;
   const showSuggestions = can(user, "suporte.chamados.sugestoes.ver");
-  // Conversas da Central ligadas ao chamado: a primeira é a de origem; a janela do WhatsApp sai da mais recente.
-  const linked = await ticketConversations(ticket.id);
+  // Conversas da Central ligadas ao chamado: a primeira é a de origem.
+  const [linked, channels] = await Promise.all([ticketConversations(ticket.id), getTicketChannelStatus(detail)]);
   const origin = linked[0];
-  const lastWhatsapp = linked.filter((c) => c.channel === "whatsapp").sort((a, b) => ((a.lastInboundAt ?? "") < (b.lastInboundAt ?? "") ? 1 : -1))[0];
-  const composerChannels = lastWhatsapp ? { ...channels, whatsappWindow: whatsappWindow(lastWhatsapp.lastInboundAt).open ? ("aberta" as const) : ("fechada" as const) } : channels;
   const centralLinks = canSeeHref(user, "/comunicacao");
 
   return (
@@ -140,7 +137,7 @@ export default async function TicketPage({ params }: { params: Params }) {
               </CardContent>
             </Card>
           ) : null}
-          <TicketConversation detail={detail} capabilities={caps} channels={composerChannels} />
+          <TicketConversation detail={detail} capabilities={caps} channels={channels} />
         </div>
 
         <aside className="flex flex-col gap-4">

@@ -8,6 +8,7 @@ import type { ThreadItem } from "@/components/ui/conversation-thread";
 import type { CentralTab, ThreadEntry } from "@/server/conversations/queries";
 import type { ConversationChannel } from "@/domain/types";
 import { CHANNEL_NAMES } from "@/domain/channels";
+import { digitsOnly } from "@/domain/phone";
 
 export const CENTRAL_TAB_LABELS: Record<CentralTab, string> = {
   minhas: "Minhas",
@@ -63,7 +64,7 @@ export function waitingLabel(since: string | undefined, now: number): string | n
 /** Link de envio pelo aparelho (WhatsApp Web/app ou e-mail). */
 export function manualHref(channel: ConversationChannel, address: string, text: string, subject = "Intercert — Atendimento"): string | null {
   if (channel === "email") return `mailto:${address}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(text)}`;
-  const digits = address.replace(/\D/g, "");
+  const digits = digitsOnly(address);
   if (digits.length < 10) return null;
   const intl = digits.length <= 11 ? `55${digits}` : digits;
   return `https://wa.me/${intl}?text=${encodeURIComponent(text)}`;
@@ -71,3 +72,8 @@ export function manualHref(channel: ConversationChannel, address: string, text: 
 
 /** Abas da Central de Comando (?aba=), uma por seção do catálogo comunicacao.supervisao. */
 export const SUPERVISAO_TABS = ["painel", "registro"] as const;
+
+/** Botão que diz de quem é a conversa. Número de vários clientes já está no cadastro: falta escolher de qual deles é. */
+export function identifyLabel(c: { sharedClientCount?: number }): string {
+  return (c.sharedClientCount ?? 0) > 1 ? "Escolher cliente" : "Quem é?";
+}

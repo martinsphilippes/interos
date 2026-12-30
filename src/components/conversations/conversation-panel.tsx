@@ -13,7 +13,7 @@ import { IconTile } from "@/components/ui/icon-tile";
 import { Select } from "@/components/ui/select";
 import { SlaBadge } from "@/components/ui/sla-badge";
 import { toast } from "@/components/ui/toast";
-import { displayPhone } from "@/domain/phone";
+import { CHANNEL_INFO, addressLabel } from "@/domain/channels";
 import { mediaLabel } from "@/domain/whatsapp-media";
 import { cn } from "@/lib/utils";
 import { CloseDialog } from "./close-dialog";
@@ -21,7 +21,7 @@ import { ConversationCallButton } from "./call-button";
 import { ConversationComposer, type ReplyTarget } from "./conversation-composer";
 import { ConversationContext } from "./conversation-context";
 import { IdentifyDialog } from "./identify-dialog";
-import { CHANNEL_LABELS, toThreadItems } from "./model";
+import { CHANNEL_LABELS, identifyLabel, toThreadItems } from "./model";
 import { TransferDialog, type TransferOptions } from "./transfer-dialog";
 import { CHANNEL_TONE, ChannelGlyph } from "./channel-icon";
 
@@ -76,7 +76,7 @@ export function ConversationPanel({ detail, transferOptions, currentUserId, now,
             <div className="min-w-0">
               <h2 className="truncate text-base font-semibold">{row.name}</h2>
               <p className="truncate text-xs text-muted">
-                {row.subtitle} · {CHANNEL_LABELS[c.channel]}{c.channel === "whatsapp" ? ` ${displayPhone(c.address)}` : c.channel === "email" ? ` ${c.address}` : ""} · <span className="font-mono">{c.number}</span>
+                {row.subtitle} · {CHANNEL_LABELS[c.channel]}{CHANNEL_INFO[c.channel].addressKind === "id" || c.identity === "desconhecido" ? "" : ` ${addressLabel(c)}`} · <span className="font-mono">{c.number}</span>
               </p>
             </div>
           </div>
@@ -89,7 +89,7 @@ export function ConversationPanel({ detail, transferOptions, currentUserId, now,
             <ConversationCallButton detail={detail} />
             {caps.identify && c.identity === "desconhecido" ? (
               <Button size="sm" variant="outline" onClick={() => setDialog("identify")} className="min-h-[40px] md:min-h-8">
-                <UserPlus /> {c.sharedClientCount && c.sharedClientCount > 1 ? "Escolher cliente" : "Quem é?"}
+                <UserPlus /> {identifyLabel(c)}
               </Button>
             ) : null}
             {caps.transfer ? (
@@ -159,7 +159,7 @@ export function ConversationPanel({ detail, transferOptions, currentUserId, now,
       ) : null}
 
       <div className={cn("flex min-h-0 flex-1 flex-col", tab === "contexto" && "hidden xl:flex")}>
-        {!detail.channelConnected && c.status !== "encerrada" ? (
+        {!detail.channelConnected && !detail.unreachable && c.status !== "encerrada" ? (
           <p className={cn("border-b px-4 py-2 text-xs", detail.whatsapp?.stop ? "border-warning/40 bg-warning-soft text-warning-fg" : "border-border bg-surface-muted text-muted")}>
             {detail.whatsapp?.stop ? `${detail.whatsapp.stop} As respostas ficam registradas e você envia pelo aparelho.` : `${CHANNEL_LABELS[c.channel]} não está conectado: as respostas ficam como registro manual e você envia pelo aparelho.`}
           </p>
@@ -172,7 +172,7 @@ export function ConversationPanel({ detail, transferOptions, currentUserId, now,
 
       {caps.transfer ? <TransferDialog detail={detail} options={transferOptions} open={dialog === "transfer"} onOpenChange={(v) => setDialog(v ? "transfer" : null)} currentUserId={currentUserId} /> : null}
       {caps.close ? <CloseDialog detail={detail} open={dialog === "close"} onOpenChange={(v) => setDialog(v ? "close" : null)} /> : null}
-      {caps.identify ? <IdentifyDialog detail={detail} open={dialog === "identify"} onOpenChange={(v) => setDialog(v ? "identify" : null)} /> : null}
+      {caps.identify ? <IdentifyDialog key={c.id} detail={detail} open={dialog === "identify"} onOpenChange={(v) => setDialog(v ? "identify" : null)} /> : null}
     </section>
   );
 }

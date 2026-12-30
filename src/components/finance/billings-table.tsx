@@ -7,7 +7,7 @@ import { ChevronRight, Receipt } from "lucide-react";
 import type { BillingRow } from "@/server/finance/queries";
 import { paymentMethodLabel } from "@/server/finance/schemas";
 import { bankEmissionState, billingHasBoleto, DEFAULT_EMISSION_LEAD_DAYS, emissionDateKey } from "@/domain/billing-emission";
-import { SOON_DAYS, type BillingTab } from "@/domain/billing-panorama";
+import { billingValue, SOON_DAYS, type BillingTab } from "@/domain/billing-panorama";
 import { dateKey, displayClientName, formatCompetence, formatCurrency, formatDate, formatDateKey, plural } from "@/lib/format";
 import { ScreenLink, useCanSeeFn } from "@/components/auth/access-provider";
 import { hasBillingActions } from "./access-model";
@@ -99,7 +99,7 @@ function SituationBadge({ row, leadDays, connected, boletoView }: { row: Billing
     const soon = row.daysToDue - leadDays <= 0;
     return (
       <Badge variant="outline" size="sm" className="border-dashed border-info/50 text-info-fg" title={`O INTEROS registra o boleto no banco ${plural(leadDays, "dia")} antes do vencimento`}>
-        {soon ? "Indo ao banco" : `Programado · vai ao banco em ${formatDateKey(goes, "dd/MM")}`}
+        {soon ? "Indo ao banco" : `Agendado · vai ao banco em ${formatDateKey(goes, "dd/MM")}`}
       </Badge>
     );
   }
@@ -111,8 +111,8 @@ function SituationBadge({ row, leadDays, connected, boletoView }: { row: Billing
     );
   }
   return (
-    <Badge variant="muted" size="sm">
-      Programado · emissão manual
+    <Badge variant="muted" size="sm" title="Emissão manual: emita o boleto no banco e registre-o na cobrança perto do vencimento">
+      A emitir · emissão manual
     </Badge>
   );
 }
@@ -194,7 +194,7 @@ export function BillingsTable({
       const key = groupKeyOf(b, groupBy);
       const t = totals.get(key) ?? { count: 0, amount: 0 };
       t.count += 1;
-      t.amount += b.status === "paga" ? (b.paidAmount ?? b.amount) : b.amount;
+      t.amount += billingValue(b);
       totals.set(key, t);
     }
     return totals;

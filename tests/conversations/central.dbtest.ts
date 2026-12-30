@@ -32,6 +32,11 @@ import { type ReportSchedule, type SupervisionLog } from "@/domain/types";
 import { runCentralSweep } from "@/server/conversations/scheduler";
 import { quickRepliesFor, saveQuickReply, listQuickReplies } from "@/server/conversations/quick-replies";
 import { patchFields } from "@/server/conversations/store";
+import { openConversationMedia, regenerateSentBoleto } from "@/server/conversations/media-access";
+import { storeSentDocument } from "@/server/conversations/media";
+import { readFileBytes } from "@/server/files/store";
+import { seal } from "@/server/integrations/vault";
+import { PORTAL_URL_HIDDEN, PORTAL_URL_MASK } from "@/domain/portal";
 
 const RUN = `t${Date.now().toString(36)}`;
 const PHONE_A = `5588${String(Date.now()).slice(-8)}`; // número que ninguém tem
@@ -719,6 +724,41 @@ describe("ligar da conversa e equipe na Central", () => {
       expect(detail!.thread.flatMap((t) => (t.kind === "message" ? [t.body] : []))).toEqual(["boleto", "Já paguei"]);
     } finally {
       await docdb.sql()`delete from interos.communications where data->>'entityId' = ${`${RUN}_cobranca`}`;
+    }
+  });
+
+  it("a mensagem do boleto mostra o PDF e o link enviado; o link só para quem pode, o arquivo só na conversa em que aparece", async () => {
+    const phone = `55899${`7${String(Date.now()).slice(-7)}`}`;
+    const link = `https://interos.test/portal/${"a".repeat(43)}`;
+    const [msg, bill] = [`${RUN}_msg_boleto`, `${RUN}_cob_boleto`];
+    const now = new Date().toISOString();
+    const doc = (table: string, docId: string, data: object) => docdb.sql()`insert into interos.${docdb.sql()(table)} (id, data) values (${docId}, ${docdb.sql().json({ organizationId: "intercert", createdAt: now, updatedAt: now, ...data } as never)})`;
+    try {
+      await doc("communications", msg, { channel: "whatsapp", direction: "saida", status: "entregue", provider: "meta", entityType: "billing", entityId: bill, address: phone, body: `Segue o boleto\nPortal: ${PORTAL_URL_MASK}\n\nAnexo: boleto-1.pdf`, sealedBody: seal(`Segue o boleto\nPortal: ${link}`) });
+      await doc("billing", bill, { status: "paga", boleto: { nossoNumero: "2" }, boletoSend: { communicationId: msg, ref: "1" } });
+      const r = await receiveInboundMessage({ channel: "whatsapp", from: phone, body: "Já paguei", externalId: `${RUN}_e3`, displayName: "Cliente Link" });
+      conversationIds.add(r.conversationId!);
+      const ger = await currentUserFor((await getById<User>(COLLECTIONS.users, GER.id))!);
+      const entry = (await getConversationDetail(ger, r.conversationId!))!.thread.find((t) => t.id === msg);
+      expect(entry).toMatchObject({ body: `Segue o boleto\nPortal: ${link}`, media: { kind: "document", status: "pronta", name: "boleto-1.pdf", url: `/api/conversas/${r.conversationId}/midia/${msg}` } });
+
+      const c = (await conv(r.conversationId!))!;
+      const [hidden] = buildThread(c, [(await getById<Communication>(COLLECTIONS.communications, msg))!], new Map(), { viewerId: OP.id, customerName: "Cliente" });
+      expect(hidden).toMatchObject({ body: `Segue o boleto\nPortal: ${PORTAL_URL_HIDDEN}` });
+      expect(JSON.stringify(hidden)).not.toContain("interos.test");
+
+      // Sem o PDF guardado: outro boleto na cobrança não passa pelo que o cliente recebeu; em outra conversa, nada.
+      await expect(regenerateSentBoleto(ger, r.conversationId!, msg)).rejects.toThrow(/o boleto da cobrança mudou/);
+      expect(await regenerateSentBoleto(ger, id, msg)).toBeNull();
+
+      await storeSentDocument(msg, { bytes: new TextEncoder().encode("%PDF"), filename: "boleto-1.pdf" });
+      expect(Buffer.from(await readFileBytes((await openConversationMedia(ger, r.conversationId!, msg))!)).toString()).toBe("%PDF");
+      expect(await openConversationMedia(ger, id, msg)).toBeNull();
+    } finally {
+      await docdb.sql()`delete from interos.stored_file_chunks where data->>'fileId' in (select id from interos.stored_files where data->>'ownerId' = ${msg})`;
+      await docdb.sql()`delete from interos.stored_files where data->>'ownerId' = ${msg}`;
+      await docdb.sql()`delete from interos.communications where id = ${msg}`;
+      await docdb.sql()`delete from interos.billing where id = ${bill}`;
     }
   });
 

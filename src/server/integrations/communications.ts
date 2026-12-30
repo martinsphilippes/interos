@@ -13,8 +13,11 @@ import { create, createIfAbsent, getById, list, listLatest, nowIso, update } fro
 import { COLLECTIONS, type Client, type Communication, type Conversation, type UserRef } from "@/domain/types";
 import { mailtoHref, whatsappHref } from "@/components/clients/contact-links";
 import { whatsappWindow } from "@/domain/conversations";
-import { contactKeyOf } from "@/domain/phone";
+import { contactKeyOf, isWhatsappUserId } from "@/domain/phone";
 import { whatsappErrorText } from "@/domain/whatsapp-errors";
+import { attachedLine } from "@/domain/sent-attachment";
+import { hasPortalMask } from "@/domain/portal";
+import { seal } from "./vault";
 import { WHATSAPP_WINDOW_CLOSED } from "@/domain/whatsapp-health";
 import { sendEmail, type EmailAttachment } from "./providers";
 import { sendWhatsappMedia, sendWhatsappTemplate, sendWhatsappText, type OutboundWhatsappMedia, type OutboundWhatsappTemplate } from "./whatsapp-cloud";
@@ -73,7 +76,8 @@ export interface SendOrRecordInput {
   text: string;
   /**
    * Texto GRAVADO na comunicação quando difere do enviado (ex.: o link do portal do cliente, que contém o token, sai
-   * mascarado do registro). Padrão: o próprio `text`.
+   * mascarado do registro). Padrão: o próprio `text`. Com o link mascarado, o texto enviado fica também cifrado
+   * (`sealedBody`), para o chat da Central mostrar o link a quem pode.
    */
   recordText?: string;
   clientId?: string;
@@ -102,7 +106,7 @@ export interface SendOrRecordInput {
   /**
    * WhatsApp conectado: envia este modelo aprovado em vez de texto livre (fora da janela de 24 h é a única forma que a
    * Meta aceita). `text` deve ser o modelo já preenchido — é o que fica gravado e o que vai no wa.me sem conexão. Com
-   * documento no cabeçalho, o registro ganha a linha "Anexo: <arquivo>".
+   * documento no cabeçalho, o registro ganha a linha "Anexo: <arquivo>" e o arquivo enviado fica guardado.
    */
   whatsappTemplate?: OutboundWhatsappTemplate;
   /** WhatsApp conectado: arquivo a enviar (`text` é o que fica gravado: a legenda ou o rótulo do arquivo). */
@@ -195,7 +199,8 @@ export async function sendOrRecord(input: SendOrRecordInput): Promise<SendOrReco
     userId: input.actor.id,
     entityType: input.entity?.type,
     entityId: input.entity?.id,
-    body: attached.length > 0 ? `${recordBody}\n\nAnexo: ${attached.join(", ")}` : recordBody,
+    body: attached.length > 0 ? `${recordBody}${attachedLine(attached)}` : recordBody,
+    sealedBody: hasPortalMask(recordBody) && !hasPortalMask(input.text) ? sealText(input.text) : undefined,
     templateKey: input.templateKey,
     createdBy: input.actor.id,
     conversationId: input.conversationId,
@@ -238,7 +243,21 @@ export async function sendOrRecord(input: SendOrRecordInput): Promise<SendOrReco
   } else {
     communication = await recordCommunication({ ...base, ...data } as CommunicationInput);
   }
+  if (outcome.delivery === "enviada" && input.whatsappTemplate?.document) {
+    const media = await (await import("@/server/conversations/media")).storeSentDocument(communication.id, input.whatsappTemplate.document);
+    if (media) communication = { ...communication, media };
+  }
   return { communication, created: true, delivery: outcome.delivery, provider: outcome.provider, externalId: outcome.externalId, error: outcome.error, errorCode: outcome.errorCode, unanswered: outcome.unanswered, retryable: outcome.retryable, manualUrl, connected, optedOut };
+}
+
+/** Cofre sem chave não segura a mensagem: o registro fica só com o link mascarado. */
+function sealText(text: string): string | undefined {
+  try {
+    return seal(text);
+  } catch (error) {
+    console.error("[comunicacoes] link enviado não foi guardado", error);
+    return undefined;
+  }
 }
 
 const PROVIDER: Record<SendChannel, SendOrRecordResult["provider"]> = { whatsapp: "meta", email: "resend", instagram: "meta", messenger: "meta", telegram: "telegram", chat: "interos" };
@@ -253,10 +272,12 @@ export async function channelConnected(channel: SendChannel): Promise<boolean> {
 
 async function deliver(channel: SendChannel, to: string, input: SendOrRecordInput, subject: string): Promise<{ ok: true; externalId?: string } | { ok: false; error: string; code?: number; unanswered?: boolean; retryable?: boolean }> {
   switch (channel) {
-    case "whatsapp":
-      if (input.whatsappTemplate) return sendWhatsappTemplate(to, input.whatsappTemplate);
-      if (input.whatsappMedia) return sendWhatsappMedia(to, input.whatsappMedia, input.replyToExternalId);
-      return sendWhatsappText(to, input.text, input.replyToExternalId);
+    case "whatsapp": {
+      const recipient = isWhatsappUserId(to) ? { userId: to } : to;
+      if (input.whatsappTemplate) return sendWhatsappTemplate(recipient, input.whatsappTemplate);
+      if (input.whatsappMedia) return sendWhatsappMedia(recipient, input.whatsappMedia, input.replyToExternalId);
+      return sendWhatsappText(recipient, input.text, input.replyToExternalId);
+    }
     case "email":
       return sendEmail({ to, subject, text: input.text, inReplyTo: input.inReplyTo, ...(input.attachments?.length ? { attachments: input.attachments } : {}) });
     case "instagram":
@@ -293,6 +314,8 @@ export interface WhatsappStatusUpdate {
   status: string;
   timestamp?: string;
   errors?: { code?: number; title?: string; message?: string }[];
+  /** Código de quem recebeu, mesmo quando a mensagem foi para o telefone. */
+  userId?: string;
 }
 
 const META_STATUS: Record<string, Communication["status"]> = { sent: "enviada", delivered: "entregue", read: "lida", failed: "falha" };
@@ -313,6 +336,9 @@ export interface CommunicationStatusChange {
 /**
  * Atualiza `communications.status` pelo id da mensagem no provedor (sent → enviada, delivered → entregue,
  * read → lida, failed → falha). Idempotente: um status mais antigo nunca sobrescreve um mais novo.
+ *
+ * O aviso também diz o código de quem recebeu, que fica na mensagem ao lado do telefone: se depois a pessoa escrever sem
+ * mostrar o número, é por esse par que ela é reconhecida (conversations/inbound.ts).
  */
 export async function applyWhatsappStatuses(updates: WhatsappStatusUpdate[]): Promise<{ matched: number; updated: number; ignored: number; changes: CommunicationStatusChange[] }> {
   let matched = 0;
@@ -333,9 +359,13 @@ export async function applyWhatsappStatuses(updates: WhatsappStatusUpdate[]): Pr
     matched += docs.length;
     const at = u.timestamp && /^\d+$/.test(u.timestamp) ? new Date(Number(u.timestamp) * 1000).toISOString() : nowIso();
     for (const c of docs) {
-      if ((STATUS_RANK[c.status] ?? 0) >= (STATUS_RANK[next] ?? 0) && c.status !== "falha") continue;
+      const learned: Partial<Communication> = u.userId && u.userId !== c.whatsappUserId ? { whatsappUserId: u.userId } : {};
+      if ((STATUS_RANK[c.status] ?? 0) >= (STATUS_RANK[next] ?? 0) && c.status !== "falha") {
+        if (learned.whatsappUserId) await update<Communication>(COLLECTIONS.communications, c.id, learned);
+        continue;
+      }
       const error = next === "falha" ? whatsappErrorText(u.errors?.[0] && { code: u.errors[0].code, message: u.errors[0].message ?? u.errors[0].title }) : undefined;
-      await update<Communication>(COLLECTIONS.communications, c.id, { status: next, statusUpdatedAt: at, error });
+      await update<Communication>(COLLECTIONS.communications, c.id, { status: next, statusUpdatedAt: at, error, ...learned });
       // Falta de cartão, por exemplo, só aparece aqui: a Meta aceita o pedido e recusa depois.
       if (next === "falha") await noteWhatsappRefusal(u.errors?.[0]?.code, { since: c.createdAt, template: Boolean(c.templateKey?.startsWith("modelo:")) });
       updated += 1;

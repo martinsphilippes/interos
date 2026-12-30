@@ -40,7 +40,7 @@ import { canSeeFinanceValues, filterBillingsByContracts, filterContractsByScope,
 import { maskMoneyText, redactAmendment, redactBilling, redactContract } from "./redact";
 import { belongsToContractHistory, eventChanges, redactChanges } from "@/domain/audit-format";
 import { bankEmissionState, bulkEmissionCandidate, type ChargeCheck } from "@/domain/billing-emission";
-import { billingPanorama, countByTab, DEFAULT_BILLING_TAB, inBillingTab, isBillingTab, redactPanorama, type BillingPanorama, type BillingTab } from "@/domain/billing-panorama";
+import { billingPanorama, billingValue, countByTab, DEFAULT_BILLING_TAB, inBillingTab, isBillingTab, redactPanorama, type BillingPanorama, type BillingTab } from "@/domain/billing-panorama";
 import { getBillingProvider } from "@/server/integrations/billing-provider";
 import { BILLING_STATUSES, BILLING_TYPES, BOLETO_EMISSION_FILTERS, BOLETO_FILTERS, boletoState, CONTRACT_QUEUE_GROUPS, inContractQueueGroup, PERIOD_OPTIONS, type BoletoEmissionFilter, type BoletoFilter, type ContractQueueGroup, type PeriodKey, type ReleaseGate } from "./schemas";
 
@@ -639,6 +639,8 @@ export interface BillingFilters {
   boleto?: BoletoFilter | BoletoEmissionFilter;
   /** Aba da lista (?aba=): atenção, vence até, programadas, vencidas, pagas ou todas. Padrão: "vence". */
   tab?: BillingTab;
+  /** Na aba "Pagas", só as pagas neste mês (AAAA-MM; ?pago=mes = o mês corrente), pela data do pagamento. */
+  paidMonth?: string;
 }
 
 /**
@@ -651,10 +653,15 @@ export function parseBillingFilters(params: SearchParams): BillingFilters {
   const comp = one(params, "competencia");
   const boleto = one(params, "boleto");
   const aba = one(params, "aba");
+  const pago = one(params, "pago");
   const legacy = (BILLING_STATUSES as readonly string[]).includes(status ?? "") ? (status as Billing["status"]) : undefined;
   const fromLegacy: BillingTab | undefined = legacy === "vencida" ? "vencidas" : legacy === "paga" ? "pagas" : legacy === "aberta" ? "vence" : legacy === "cancelada" ? "todas" : undefined;
+  // Links de outras telas (notificações, régua, comissões, Contas a Receber) filtram por cliente, contrato, competência
+  // ou boleto sem dizer a aba: abrem "Todas", como antes, para a cobrança de que falam não ficar de fora.
+  const narrowed = Boolean(one(params, "cliente") || one(params, "contrato") || comp || boleto);
   return {
-    tab: isBillingTab(aba) ? aba : (fromLegacy ?? DEFAULT_BILLING_TAB),
+    tab: isBillingTab(aba) ? aba : (fromLegacy ?? (narrowed ? "todas" : DEFAULT_BILLING_TAB)),
+    paidMonth: pago === "mes" ? todayKey().slice(0, 7) : pago && /^\d{4}-\d{2}$/.test(pago) ? pago : undefined,
     status: legacy === "cancelada" && !isBillingTab(aba) ? "cancelada" : undefined,
     type: (BILLING_TYPES as readonly string[]).includes(type ?? "") ? (type as Billing["type"]) : undefined,
     competence: comp && /^\d{4}-\d{2}$/.test(comp) ? comp : undefined,
@@ -740,7 +747,8 @@ export async function listBillings(filters: BillingFilters = {}, options: Billin
     return boletoState(b) === filters.boleto;
   };
   const beforeTab = matching.filter(matchesBoleto);
-  const filtered = beforeTab.filter((b) => inBillingTab(b, tab, today));
+  const paidIn = (b: Billing) => !filters.paidMonth || (b.paidAt !== undefined && dateKey(b.paidAt).slice(0, 7) === filters.paidMonth);
+  const filtered = beforeTab.filter((b) => inBillingTab(b, tab, today) && (tab !== "pagas" || paidIn(b)));
   const rank: Record<Billing["status"], number> = { vencida: 0, aberta: 1, paga: 2, cancelada: 3 };
   const paidKey = (b: Billing) => b.paidAt ?? "";
   const rows: BillingRow[] = filtered
@@ -750,10 +758,13 @@ export async function listBillings(filters: BillingFilters = {}, options: Billin
       return { ...b, clientName: nameOf(b.clientId), contractNumber: contracts.get(b.contractId)?.number ?? "—", daysToDue: daysToDue.get(b.id)!, boletoState: boletoState(b), ...(bankCheck ? { bankCheck } : {}) };
     })
     // Centenas vencem no mesmo dia: sem o desempate pelo nome, a ordem mudaria a cada gravação. Na aba "Pagas", a
-    // lista vai pelo pagamento (mais recente primeiro), agrupada pelo dia em que o dinheiro entrou.
+    // lista vai pelo pagamento (mais recente primeiro), agrupada pelo dia em que o dinheiro entrou; nas abas agrupadas
+    // pelo vencimento, o dia vem antes da situação (senão o mesmo dia apareceria duas vezes, como na "Precisa de
+    // atenção", que mistura em aberto, vencidas e pagas com boleto a baixar).
     .sort(
       (a, b) =>
         (tab === "pagas" ? paidKey(b).localeCompare(paidKey(a)) : 0) ||
+        (tab !== "pagas" && tab !== "todas" ? dateKey(a.dueDate).localeCompare(dateKey(b.dueDate)) : 0) ||
         rank[a.status] - rank[b.status] ||
         (a.status === "paga" || a.status === "cancelada" ? b.daysToDue - a.daysToDue : a.daysToDue - b.daysToDue) ||
         byName(a.clientName, b.clientName) ||
@@ -768,7 +779,7 @@ export async function listBillings(filters: BillingFilters = {}, options: Billin
     .map((id) => ({ value: id, label: nameOf(id) }))
     .sort((a, b) => a.label.localeCompare(b.label, "pt-BR"));
   const hide = options.hideValues;
-  const listAmount = filtered.filter((b) => b.status !== "cancelada").reduce((s, b) => s + (b.status === "paga" ? (b.paidAmount ?? b.amount) : b.amount), 0);
+  const listAmount = filtered.reduce((s, b) => s + billingValue(b), 0);
   const panorama = billingPanorama(billings, { today, leadDays: options.leadDays ?? null });
   return {
     rows,

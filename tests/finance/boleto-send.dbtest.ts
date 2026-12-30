@@ -52,6 +52,8 @@ const { applyWhatsappStatuses } = await import("@/server/integrations/communicat
 const { noteWhatsappReading } = await import("@/server/integrations/whatsapp-credentials");
 const { sendBillingMessage } = await import("@/server/finance/service");
 const { SYSTEM_ACTOR } = await import("@/server/finance/billing");
+const { getOwnedFile, readFileBytes } = await import("@/server/files/store");
+const { unseal } = await import("@/server/integrations/vault");
 const { BOLETO_RESERVE_FOOTER, BOLETO_TEMPLATE_KINDS, SAMPLE_BOLETO_LINE, SAMPLE_PORTAL_URL } = await import("@/domain/boleto-send");
 const { boletoMetaBody, DEFAULT_BOLETO_META_TEXT } = await import("@/domain/boleto-meta-text");
 const { DEFAULT_BOLETO_TEXT } = await import("@/domain/boleto-text");
@@ -161,6 +163,8 @@ afterEach(() => vi.restoreAllMocks());
 
 afterAll(async () => {
   const like = `${RUN}%`;
+  await sql()`delete from interos.stored_file_chunks where data->>'fileId' in (select f.id from interos.stored_files f join interos.communications c on c.id = f.data->>'ownerId' where c.data->>'createdBy' like ${like})`;
+  await sql()`delete from interos.stored_files where data->>'ownerId' in (select id from interos.communications where data->>'createdBy' like ${like})`;
   for (const table of ["communications", "events", "timeline_events", "portal_links", "contacts"]) await sql()`delete from interos.${sql()(table)} where data->>'clientId' like ${like}`;
   await sql()`delete from interos.events where data->>'actorId' like ${like}`;
   await sql()`delete from interos.communications where data->>'createdBy' like ${like}`;
@@ -196,7 +200,13 @@ describe("pela Meta", () => {
     expect(message).toMatchObject({ id: send.communicationId, status: "enviada", provider: "meta", templateKey: "modelo:boleto_pdf_botao_v1", clientId: a.clientId, contactId: a.id.replace("_b", "_p") });
     expect(message.body).toMatch(/^Prezado CLIENTE \d{4} LTDA\n\nA Equipe INTERCERT está encaminhando o boleto referente à mensalidade de fevereiro de 2031 /);
     expect(message.body).toContain(`Anexo: boleto-${a.id}.pdf`);
-    // O link abre o portal do cliente sem senha: vai na mensagem e não fica no registro.
+    // O PDF que o cliente recebeu fica guardado na mensagem (o chat baixa o mesmo arquivo).
+    expect(message.media).toMatchObject({ kind: "document", status: "pronta", name: `boleto-${a.id}.pdf`, mimeType: "application/pdf" });
+    const file = await getOwnedFile({ ownerKind: "sent_document", ownerId: message.id, fileId: message.media!.fileId! });
+    expect(Buffer.from(await readFileBytes(file!)).toString()).toBe(`pdf ${a.id}`);
+    // O link abre o portal do cliente sem senha: no registro sai mascarado, e o texto enviado fica só cifrado.
+    expect(JSON.stringify(message)).not.toContain(template.params.at(-1));
+    expect(unseal(message.sealedBody)).toContain(`Portal do Cliente: ${template.params.at(-1)}`);
     expect(message.body).toContain(`Portal do Cliente: ${PORTAL_URL_MASK}`);
     expect(message.body).not.toContain("interos.test");
     expect(await linksOf(a)).toEqual([expect.objectContaining({ communicationId: message.id, contractId: a.id.replace("_b", "_ct") })]);

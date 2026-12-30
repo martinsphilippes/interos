@@ -34,7 +34,15 @@ export const COMUNICACAO = {
         { guard: "src/app/api/conversas/[id]/midia/[mensagem]/route.ts#GET", label: "Abrir ou baixar arquivo de uma conversa", recordCondition: "conversa no escopo da Central, do Histórico ou da Central de Comando" },
         { guard: "src/server/conversations/actions.ts#searchConversationTargetsAction", label: "Busca de cliente, contato ou lead para iniciar atendimento" },
       ],
-      sections: [],
+      sections: [
+        {
+          key: "comunicacao.central.link-cliente.ver",
+          label: "Link do portal ou do boleto enviado na mensagem",
+          // Novo (30/12/2026): o link abre o portal do cliente (contratos e cobranças) sem senha. Mesma regra de quem gera
+          // esse link no Financeiro (financeiro.contratos.portal.ver); vale também no Histórico e na Central de Comando.
+          rule: { any: [{ manager: true }, { role: "financeiro" }, { department: "financeiro" }] },
+        },
+      ],
       actions: [
         {
           key: "comunicacao.central.atender",

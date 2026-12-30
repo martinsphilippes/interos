@@ -3,7 +3,7 @@
  * extra do celular (o WhatsApp entrega muitos números brasileiros sem ele), e nunca por números curtos demais.
  */
 import { describe, expect, it } from "vitest";
-import { contactKeyOf, displayPhone, emailIdentity, maskEmail, maskPhone, phoneIdentity, samePhoneNumber, withNinthDigit } from "@/domain/phone";
+import { contactKeyOf, digitsOnly, displayPhone, emailIdentity, isWhatsappUserId, maskEmail, maskPhone, mobileDigits, phoneIdentity, samePhoneNumber, toInternationalDigits, withNinthDigit } from "@/domain/phone";
 
 describe("phoneIdentity", () => {
   it("une celular com e sem o 9, com e sem DDI e com máscara", () => {
@@ -61,6 +61,25 @@ describe("e-mail e chave da conversa", () => {
   it("mascara sem expor o número nem o e-mail inteiro", () => {
     expect(maskPhone("5588998112040")).toBe("(88) •••••-2040");
     expect(maskEmail("joana@bompreco.com")).toBe("jo•••@bompreco.com");
+  });
+});
+
+describe("código da pessoa no WhatsApp (quem não mostra o telefone)", () => {
+  const code = "BR.13491208655398112040";
+
+  it("não é lido como telefone, mesmo terminando igual ao de alguém", () => {
+    expect(isWhatsappUserId(code)).toBe(true);
+    expect([digitsOnly(code), phoneIdentity(code), toInternationalDigits(code), mobileDigits(code)]).toEqual(["", "", "", ""]);
+    expect(samePhoneNumber(code, "(88) 99811-2040")).toBe(false);
+    expect(maskPhone(code)).toBe("•••");
+  });
+
+  it("tem chave própria de conversa", () => {
+    expect(contactKeyOf("whatsapp", code)).toBe(`u:${code}`);
+  });
+
+  it("telefone, e-mail e nome não são código", () => {
+    for (const v of ["5588998112040", "+55 88 99811-2040", "joana@bompreco.com", "BR.", "br.123", "Ana", "", undefined]) expect(isWhatsappUserId(v)).toBe(false);
   });
 });
 

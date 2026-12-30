@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { CONVERSATION_CHANNELS, CONVERSATION_CLOSE_REASONS, QUEUE_STRATEGIES, TEMPLATE_CATEGORIES, TEMPLATE_CONTEXTS } from "@/domain/types";
 import { DEPARTMENT_KEYS } from "@/domain/constants";
+import { digitsOnly } from "@/domain/phone";
 
 const id = (label: string) => z.string(`${label} inválido`).trim().min(1, `${label} inválido`);
 const optionalId = z
@@ -64,6 +65,13 @@ export const linkIdentitySchema = z
       .max(120, "Nome muito longo")
       .nullish()
       .transform((v) => (v ? v : undefined)),
+    /** Lead novo de quem não tem telefone nem e-mail na conversa (Instagram, WhatsApp sem o número à mostra…). */
+    reach: z
+      .string()
+      .trim()
+      .max(120, "Telefone ou e-mail muito longo")
+      .nullish()
+      .transform((v) => (v ? v : undefined)),
     fixPhone: z.boolean().default(false),
   })
   .refine((v) => !["contato", "cliente", "lead"].includes(v.kind) || Boolean(v.id), { message: "Escolha o cadastro", path: ["id"] });
@@ -84,7 +92,7 @@ export const startSchema = z
   })
   .refine((v) => Boolean(v.templateId) || v.body.length > 0, { message: "Escreva a mensagem ou escolha um modelo", path: ["body"] })
   .refine((v) => !v.templateId || v.channel === "whatsapp", { message: "Modelos são do WhatsApp", path: ["templateId"] })
-  .refine((v) => (v.channel === "email" ? /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v.address) : v.address.replace(/\D/g, "").length >= 10), {
+  .refine((v) => (v.channel === "email" ? /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v.address) : digitsOnly(v.address).length >= 10), {
     message: "Telefone com DDD (WhatsApp) ou e-mail válido",
     path: ["address"],
   });

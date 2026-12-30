@@ -148,6 +148,18 @@ export const PORTAL_URL_MASK = "[link do portal do cliente — não fica registr
 /** Marcador gravado no lugar do link do PDF do boleto no portal (o mesmo token do portal). */
 export const PORTAL_BOLETO_URL_MASK = "[link do boleto em PDF — não fica registrado]";
 
+/** O que aparece no chat, no lugar do link, para quem não pode vê-lo (ele abre o portal do cliente sem senha). */
+export const PORTAL_URL_HIDDEN = "[link do portal do cliente — seu acesso não mostra o link]";
+
+export function hasPortalMask(text: string): boolean {
+  return text.includes(PORTAL_URL_MASK) || text.includes(PORTAL_BOLETO_URL_MASK);
+}
+
+/** Troca os marcadores do registro pelo aviso de que o link existe, mas o acesso da pessoa não o mostra. */
+export function hidePortalLinks(text: string): string {
+  return text.split(PORTAL_BOLETO_URL_MASK).join(PORTAL_URL_HIDDEN).split(PORTAL_URL_MASK).join(PORTAL_URL_HIDDEN);
+}
+
 /**
  * Texto gravável: o link do portal sai mascarado de comunicações, eventos e tarefas — o do PDF do boleto
  * (`<link>/boleto/<nosso número>`) com o próprio marcador, antes do link do portal.
