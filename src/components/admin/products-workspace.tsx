@@ -18,7 +18,7 @@ import { Switch } from "@/components/ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { toast } from "@/components/ui/toast";
 import { cn } from "@/lib/utils";
-import { BILLING_TYPE_LABELS, normalizeText } from "./admin-model";
+import { BILLING_TYPE_LABELS, matchesProductBilling, matchesProductTemplate, normalizeText } from "./admin-model";
 import { MissingPricesCard } from "./missing-prices-card";
 import { ProductDrawer, type ProductDrawerState } from "./product-drawer";
 import { useAdminUrl } from "./use-admin-url";
@@ -34,10 +34,10 @@ function pct(value: number): string {
   return `${String(value).replace(".", ",")}%`;
 }
 
-/** Template e prazo de implantação por extenso (linha menor da célula do produto, sem a coluna Implantação). */
+/** Modelo e prazo de implantação por extenso (linha menor da célula do produto, sem a coluna Implantação). */
 function implementationText(p: ProductRow): string {
   if (p.templateName) return p.implementationDays !== undefined ? `${p.templateName} · ${p.implementationDays} d` : p.templateName;
-  return p.implementationDays !== undefined ? `${p.implementationDays} dias (sem template)` : "sem template";
+  return p.implementationDays !== undefined ? `${p.implementationDays} dias (sem modelo)` : "sem modelo";
 }
 
 /** Mensalidade na lista: "Sem preço" no lugar de R$ 0,00 quando o produto está à venda e deveria ter uma. */
@@ -59,6 +59,9 @@ export function ProductsWorkspace({ products, templates, permissions = { create:
   const q = searchParams.get("q") ?? "";
   const category = searchParams.get("categoria") ?? "";
   const active = searchParams.get("ativo") ?? "";
+  // Destinos dos cartões "Ativos recorrentes" e "Ativos sem modelo de implantação".
+  const billing = searchParams.get("cobranca") ?? "";
+  const template = searchParams.get("modelo") ?? "";
 
   const missing = React.useMemo(() => products.filter((p) => p.missingPrice), [products]);
 
@@ -69,11 +72,13 @@ export function ProductsWorkspace({ products, templates, permissions = { create:
       if (active === "1" && !p.active) return false;
       if (active === "0" && p.active) return false;
       if (active === "sem-preco" && !p.missingPrice) return false;
+      if (!matchesProductBilling(p.billingType, billing)) return false;
+      if (!matchesProductTemplate(p.implementationTemplateId, template)) return false;
       if (term && !normalizeText(`${p.code ?? ""} ${p.name} ${p.description ?? ""} ${PRODUCT_CATEGORY_LABELS[p.category]}`).includes(term)) return false;
       return true;
     });
-  }, [products, q, category, active]);
-  const filtered = Boolean(q || category || active);
+  }, [products, q, category, active, billing, template]);
+  const filtered = Boolean(q || category || active || billing || template);
   // Reordenar só faz sentido sobre a lista completa (a posição é global).
   const canReorder = !filtered && permissions.edit;
 
@@ -117,8 +122,18 @@ export function ProductsWorkspace({ products, templates, permissions = { create:
             <option value="0">Só inativos</option>
             {missing.length > 0 || active === "sem-preco" ? <option value="sem-preco">Sem preço ({missing.length})</option> : null}
           </Select>
+          <Select size="sm" aria-label="Cobrança" value={billing} onChange={(e) => setLocal({ cobranca: e.target.value || null })} className="w-auto min-w-[150px]">
+            <option value="">Toda cobrança</option>
+            <option value="recorrente">Recorrentes</option>
+            <option value="unico">Só cobrança única</option>
+          </Select>
+          <Select size="sm" aria-label="Modelo de implantação" value={template} onChange={(e) => setLocal({ modelo: e.target.value || null })} className="w-auto min-w-[170px]">
+            <option value="">Com e sem modelo</option>
+            <option value="com">Com modelo de implantação</option>
+            <option value="sem">Sem modelo de implantação</option>
+          </Select>
           {filtered ? (
-            <Button variant="link" size="sm" className="h-auto text-xs" onClick={() => setLocal({ q: null, categoria: null, ativo: null })}>
+            <Button variant="link" size="sm" className="h-auto text-xs" onClick={() => setLocal({ q: null, categoria: null, ativo: null, cobranca: null, modelo: null })}>
               <X /> Limpar filtros
             </Button>
           ) : null}
@@ -245,7 +260,7 @@ export function ProductsWorkspace({ products, templates, permissions = { create:
                           {p.implementationDays !== undefined ? <span className="text-muted"> · {p.implementationDays} d</span> : null}
                         </span>
                       ) : p.implementationDays !== undefined ? (
-                        <span className="text-muted">{p.implementationDays} dias (sem template)</span>
+                        <span className="text-muted">{p.implementationDays} dias (sem modelo)</span>
                       ) : (
                         <span className="text-muted-light">—</span>
                       )}

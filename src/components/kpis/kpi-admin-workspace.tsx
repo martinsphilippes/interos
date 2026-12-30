@@ -7,7 +7,22 @@ import { Camera, Plus, Sigma } from "lucide-react";
 import type { KpiAdminRow } from "@/server/kpis/queries";
 import type { KpiFormulaMeta } from "@/server/kpis/formulas";
 import { recordKpiSnapshots, toggleKpi, upsertKpi } from "@/server/kpis/actions";
-import { DIRECTION_LABELS, KPI_DEPARTMENTS, KPI_DIRECTIONS, KPI_UNITS, UNIT_LABELS, departmentLabel, formatKpiValue, type KpiInput, type KpiUnit } from "@/server/kpis/schemas";
+import {
+  DIRECTION_LABELS,
+  KPI_ADMIN_SITUATIONS,
+  KPI_ADMIN_SITUATION_LABELS,
+  KPI_DEPARTMENTS,
+  KPI_DIRECTIONS,
+  KPI_UNITS,
+  UNIT_LABELS,
+  departmentLabel,
+  formatKpiValue,
+  inKpiAdminSituation,
+  isKpiAdminSituation,
+  unregisteredFormulas,
+  type KpiInput,
+  type KpiUnit,
+} from "@/server/kpis/schemas";
 import type { KpiDirection } from "@/domain/types";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -22,6 +37,7 @@ import { Switch } from "@/components/ui/switch";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Textarea } from "@/components/ui/textarea";
 import { toast } from "@/components/ui/toast";
+import { useAdminUrl } from "@/components/admin/use-admin-url";
 import { KpiStatusBadge } from "./kpi-status-badge";
 
 export interface KpiAdminWorkspaceProps {
@@ -68,6 +84,10 @@ export function KpiAdminWorkspace({ rows, formulas, owners, periodLabel, snapsho
   const router = useRouter();
   const [query, setQuery] = React.useState("");
   const [department, setDepartment] = React.useState("");
+  // Situação na URL (?situacao=): os cartões do topo abrem a lista já filtrada, também com a tela aberta.
+  const { searchParams, setLocal } = useAdminUrl();
+  const requestedSituation = searchParams.get("situacao");
+  const situation = isKpiAdminSituation(requestedSituation) ? requestedSituation : "";
   const [drawer, setDrawer] = React.useState<DrawerState>(null);
   const [pendingId, setPendingId] = React.useState<string | null>(null);
   const [, startTransition] = React.useTransition();
@@ -75,11 +95,14 @@ export function KpiAdminWorkspace({ rows, formulas, owners, periodLabel, snapsho
   const [snapshotMonth, setSnapshotMonth] = React.useState(snapshotMonths[0]?.value ?? "");
 
   const formulaByKey = React.useMemo(() => new Map(formulas.map((f) => [f.key, f])), [formulas]);
-  const registeredFormulas = new Set(rows.map((r) => r.definition.formula));
-  const unregistered = formulas.filter((f) => !registeredFormulas.has(f.key) && !rows.some((r) => r.definition.key === f.key));
+  const unregistered = unregisteredFormulas(
+    rows.map((r) => r.definition),
+    formulas,
+  );
 
   const filtered = rows.filter((r) => {
     const d = r.definition;
+    if (situation && !inKpiAdminSituation(r, situation)) return false;
     if (department && d.department !== department) return false;
     if (!query.trim()) return true;
     const term = query.trim().toLowerCase();
@@ -115,13 +138,21 @@ export function KpiAdminWorkspace({ rows, formulas, owners, periodLabel, snapsho
       {/* Filtros e botões dividem a linha só a partir do iPad deitado; no iPad em pé os botões descem e a busca e o
           departamento usam a largura toda (antes os dois ficavam espremidos e cortados). */}
       <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-        <div className="flex min-w-0 flex-1 flex-col gap-2 sm:flex-row sm:items-center">
+        <div className="flex min-w-0 flex-1 flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center">
           <SearchInput value={query} onChange={setQuery} placeholder="Nome, chave ou fórmula" aria-label="Buscar indicadores" className="sm:min-w-40 sm:flex-1 xl:max-w-sm" />
           <Select value={department} onChange={(e) => setDepartment(e.target.value)} aria-label="Filtrar por departamento" className="sm:w-56 sm:shrink-0">
             <option value="">Todos os departamentos</option>
             {KPI_DEPARTMENTS.map((d) => (
               <option key={d} value={d}>
                 {departmentLabel(d)}
+              </option>
+            ))}
+          </Select>
+          <Select value={situation} onChange={(e) => setLocal({ situacao: e.target.value || null })} aria-label="Filtrar por situação" className="sm:w-56 sm:shrink-0">
+            <option value="">Todas as situações</option>
+            {KPI_ADMIN_SITUATIONS.map((s) => (
+              <option key={s} value={s}>
+                {KPI_ADMIN_SITUATION_LABELS[s]}
               </option>
             ))}
           </Select>
@@ -142,7 +173,7 @@ export function KpiAdminWorkspace({ rows, formulas, owners, periodLabel, snapsho
 
       {filtered.length === 0 ? (
         <div className="rounded-lg border border-border bg-surface">
-          <EmptyState title="Nenhum indicador encontrado" description={rows.length === 0 ? "Cadastre o primeiro indicador a partir do registro de fórmulas." : "Ajuste a busca ou o filtro de departamento."} />
+          <EmptyState title="Nenhum indicador encontrado" description={rows.length === 0 ? "Cadastre o primeiro indicador a partir das fórmulas do sistema." : "Ajuste a busca ou os filtros de departamento e situação."} />
         </div>
       ) : (
         <>
@@ -274,12 +305,12 @@ export function KpiAdminWorkspace({ rows, formulas, owners, periodLabel, snapsho
       )}
 
       {unregistered.length > 0 ? (
-        <section className="rounded-lg border border-border bg-surface p-4 shadow-card md:p-5">
+        <section id="formulas-sem-indicador" className="scroll-mt-20 rounded-lg border border-border bg-surface p-4 shadow-card md:p-5">
           <h2 className="flex items-center gap-2 text-base font-semibold">
-            <Sigma className="size-4 text-muted" aria-hidden /> Fórmulas do registro sem cadastro
+            <Sigma className="size-4 text-muted" aria-hidden /> Fórmulas ainda sem indicador
             <span className="rounded-full bg-surface-hover px-2 py-0.5 text-xs font-medium tabular-nums text-muted">{unregistered.length}</span>
           </h2>
-          <p className="mt-1 text-sm text-muted">Já calculadas pelo motor (drill-down e scorecards), mas sem meta, peso e status configurados. Cadastre para acompanhar.</p>
+          <p className="mt-1 text-sm text-muted">Já calculadas pelo sistema (com detalhe e nos painéis), mas sem meta, peso e status. Cadastre para acompanhar.</p>
           <ul className="mt-3 grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
             {unregistered.map((f) => (
               <li key={f.key} className="flex items-center justify-between gap-2 rounded-md border border-border px-3 py-2">

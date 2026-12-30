@@ -15,7 +15,8 @@ export type PurchaseStatus = (typeof PURCHASE_STATUSES)[number];
 export const PURCHASE_STATUS_LABELS: Record<PurchaseStatus, string> = {
   rascunho: "Rascunho",
   aguardando_aprovacao: "Aguardando aprovação",
-  aprovado: "Aprovado (a receber)",
+  // Mercadoria que ainda vai chegar ("a receber" é dinheiro, no Financeiro).
+  aprovado: "Aprovado (a chegar)",
   parcial: "Recebido em parte",
   recebido: "Recebido",
   cancelado: "Cancelado",
@@ -23,6 +24,28 @@ export const PURCHASE_STATUS_LABELS: Record<PurchaseStatus, string> = {
 
 /** Pedido que ainda vai trazer mercadoria (conta como "já pedido" nas necessidades). */
 export const OPEN_PURCHASE_STATUSES: readonly PurchaseStatus[] = ["rascunho", "aguardando_aprovacao", "aprovado", "parcial"];
+
+/**
+ * Recortes da lista de pedidos abertos pelos cartões de /compras (?aba=pedidos&situacao=): cada um soma o número do
+ * seu cartão. "a_chegar" = aprovados e recebidos em parte (a mercadoria que ainda vai chegar).
+ */
+export const ORDER_SITUATIONS = ["rascunho", "aguardando_aprovacao", "a_chegar"] as const;
+export type OrderSituation = (typeof ORDER_SITUATIONS)[number];
+
+/** Rótulo do recorte na frase "Mostrando só os …". */
+export const ORDER_SITUATION_LABELS: Record<OrderSituation, string> = {
+  rascunho: "rascunhos (pedidos ainda não enviados)",
+  aguardando_aprovacao: "pedidos aguardando aprovação",
+  a_chegar: "pedidos a chegar (aprovados ou recebidos em parte)",
+};
+
+export function isOrderSituation(value: string | undefined | null): value is OrderSituation {
+  return (ORDER_SITUATIONS as readonly string[]).includes(value ?? "");
+}
+
+export function inOrderSituation(status: PurchaseStatus, situacao: OrderSituation): boolean {
+  return situacao === "a_chegar" ? status === "aprovado" || status === "parcial" : status === situacao;
+}
 
 export const PURCHASE_SETTING_KEY = "compras";
 
@@ -80,6 +103,11 @@ export function lineRemaining(l: Pick<PurchaseLine, "quantity" | "received">): n
   return Math.max(0, (l.quantity || 0) - (l.received || 0));
 }
 
+/** Valor do que ainda falta chegar do pedido (quantidade que falta × custo de cada linha). */
+export function remainingValue(lines: Pick<PurchaseLine, "quantity" | "received" | "unitCost">[]): number {
+  return round2(lines.reduce((s, l) => s + lineRemaining(l) * (Number(l.unitCost) || 0), 0));
+}
+
 /** Situação depois de um recebimento: tudo chegou → recebido; algo chegou → parcial; nada → aprovado. */
 export function statusAfterReceipt(lines: Pick<PurchaseLine, "quantity" | "received">[]): PurchaseStatus {
   const total = lines.reduce((s, l) => s + (l.quantity || 0), 0);
@@ -123,6 +151,19 @@ export function purchaseNeed(i: NeedInput): NeedRow {
   if (suggested > 0 && missing > 0) reasons.push("contratos");
   if (suggested > 0 && min > 0 && available + ordered - missing < min) reasons.push("minimo");
   return { ...i, missing, ordered, available, suggested, reasons };
+}
+
+/**
+ * O que comprar agora, em valor: quantidade sugerida × custo médio de cada item com sugestão (o mesmo valor do pedido
+ * gerado com todos os itens marcados). Item sem custo médio (nunca comprado) entra com zero e é contado à parte.
+ */
+export function purchaseEstimate(rows: { suggested: number; avgCost: number }[]): { items: number; value: number; withoutCost: number } {
+  const needed = rows.filter((r) => r.suggested > 0);
+  return {
+    items: needed.length,
+    value: round2(needed.reduce((s, r) => s + r.suggested * (Number(r.avgCost) || 0), 0)),
+    withoutCost: needed.filter((r) => !(Number(r.avgCost) > 0)).length,
+  };
 }
 
 /** Vencimento do título: data do recebimento + prazo (AAAA-MM-DD). */

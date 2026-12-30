@@ -1,4 +1,7 @@
-/** Estado dos filtros da lista de chamados (lido no servidor a partir da URL e usado no cliente). */
+/**
+ * Estado dos filtros das listas do Suporte (lido no servidor a partir da URL e usado no cliente): chamados e a situação
+ * dos artigos da base de conhecimento.
+ */
 
 /** Filtros na URL (parâmetros em português). */
 export interface TicketFilterState {
@@ -6,7 +9,7 @@ export interface TicketFilterState {
   status: string; // lista separada por vírgula ou "abertos"
   prioridade: string;
   fila: string;
-  atendente: string; // id, "meus" ou "sem"
+  atendente: string; // id, "meus", "fila" (meus e os em aberto sem atendente) ou "sem"
   canal: string;
   produto: string;
   sla: string; // em_risco | violado | atencao
@@ -25,4 +28,23 @@ export function readTicketFilters(params: Record<string, string | string[] | und
     out[key] = (Array.isArray(v) ? v[0] : v) ?? "";
   }
   return out;
+}
+
+/**
+ * Filtro de atendente: "meus" (atribuídos a quem vê), "fila" (a "Minha fila" da Central: os meus e os em aberto ainda
+ * sem atendente, a mesma conta dos indicadores do escopo "minha"), "sem" (sem atendente) ou o id de um atendente.
+ */
+export function matchesAssignee(row: { assigneeId?: string; open: boolean }, atendente: string, currentUserId: string): boolean {
+  if (!atendente) return true;
+  if (atendente === "meus") return row.assigneeId === currentUserId;
+  if (atendente === "fila") return row.assigneeId === currentUserId || (!row.assigneeId && row.open);
+  if (atendente === "sem") return !row.assigneeId;
+  return row.assigneeId === atendente;
+}
+
+/** Artigo da base na situação pedida (?situacao=publicado|rascunho; vazio = todos). */
+export function matchesArticleSituation(article: { published: boolean }, situacao: string): boolean {
+  if (situacao === "publicado") return article.published;
+  if (situacao === "rascunho") return !article.published;
+  return true;
 }

@@ -31,7 +31,7 @@ import { UserChip } from "@/components/ui/user-chip";
 import { cn } from "@/lib/utils";
 import { ResponseCountdown, SlaBadgeAt, useMinuteClock } from "./sla-live";
 import { ChannelIcon, QueueBadge, TicketPriorityBadge, TicketStatusBadge } from "./ticket-badges";
-import { EMPTY_FILTERS, type TicketFilterState } from "./filters";
+import { EMPTY_FILTERS, matchesAssignee, type TicketFilterState } from "./filters";
 import { RelativeTime } from "@/components/ui/relative-time";
 
 const PERIOD_LABELS: Record<string, string> = { hoje: "Hoje", "7d": "Últimos 7 dias", "30d": "Últimos 30 dias", mes: "Este mês", "90d": "Últimos 90 dias" };
@@ -70,9 +70,7 @@ export function applyTicketFilters(rows: TicketRow[], f: TicketFilterState, curr
     if (statuses.length && !statuses.includes(r.status)) return false;
     if (f.prioridade && r.priority !== f.prioridade) return false;
     if (f.fila && r.queue !== f.fila) return false;
-    if (f.atendente === "meus" && r.assigneeId !== currentUserId) return false;
-    if (f.atendente === "sem" && r.assigneeId) return false;
-    if (f.atendente && f.atendente !== "meus" && f.atendente !== "sem" && r.assigneeId !== f.atendente) return false;
+    if (!matchesAssignee(r, f.atendente, currentUserId)) return false;
     if (f.canal && r.channel !== f.canal) return false;
     if (f.produto && r.productId !== f.produto) return false;
     if (f.sla && !(r.open && r.sla?.view.state === f.sla)) return false;
@@ -180,7 +178,13 @@ export function TicketsTable({ rows, mode, team, products, currentUserId, canAss
         value={filters.atendente}
         onChange={(e) => update({ atendente: e.target.value })}
         placeholder="Atendente: todos"
-        options={[{ value: "meus", label: "Meus chamados" }, { value: "sem", label: "Sem atendente" }, ...team.map((u) => ({ value: u.id, label: u.name }))]}
+        options={[
+          { value: "meus", label: "Meus chamados" },
+          // A "Minha fila" da Central (indicadores do escopo "minha"): os meus e os em aberto ainda sem atendente.
+          { value: "fila", label: "Minha fila (meus e sem atendente)" },
+          { value: "sem", label: "Sem atendente" },
+          ...team.map((u) => ({ value: u.id, label: u.name })),
+        ]}
       />
       <Select size="sm" aria-label="Canal" value={filters.canal} onChange={(e) => update({ canal: e.target.value })} placeholder="Canal: todos" options={TICKET_CHANNELS.map((c) => ({ value: c, label: TICKET_CHANNEL_LABELS[c] }))} />
       <Select size="sm" aria-label="Produto" value={filters.produto} onChange={(e) => update({ produto: e.target.value })} placeholder="Produto: todos" options={products.map((p) => ({ value: p.id, label: p.name }))} />

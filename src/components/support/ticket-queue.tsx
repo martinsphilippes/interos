@@ -78,7 +78,11 @@ export interface TicketQueueProps {
  */
 export function TicketQueue({ rows, selectedId, initialTab, baseQuery, title, className }: TicketQueueProps) {
   const now = useMinuteClock();
-  const [tab, setTab] = React.useState<QueueTab>(initialTab);
+  // A aba vale para o ?fila= com que foi escolhida: um novo drill-down dos indicadores com a fila já aberta troca a aba
+  // (sem isso o clique no cartão não mudava nada; mesmo ajuste sem efeito do workspace).
+  const [tabState, setTabState] = React.useState<{ from: QueueTab; tab: QueueTab }>({ from: initialTab, tab: initialTab });
+  const tab: QueueTab = tabState.from === initialTab ? tabState.tab : initialTab;
+  const setTab = (next: QueueTab) => setTabState({ from: initialTab, tab: next });
   const counts = React.useMemo(() => Object.fromEntries(QUEUE_TABS.map((t) => [t.key, rows.filter((r) => inTab(r, t.key, now)).length])) as Record<QueueTab, number>, [rows, now]);
   const visible = rows.filter((r) => inTab(r, tab, now));
   const today = dateKey(new Date().toISOString());

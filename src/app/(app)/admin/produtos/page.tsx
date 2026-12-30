@@ -4,7 +4,7 @@ import { Layers, Package, PackageCheck, Repeat } from "lucide-react";
 import { can, requireScreen } from "@/server/auth/session";
 import { listProductsForAdmin } from "@/server/admin/queries";
 import { loadProductManagement } from "@/server/products/queries";
-import { formatCurrency, formatNumber } from "@/lib/format";
+import { formatCurrency, formatNumber, plural } from "@/lib/format";
 import { PageContainer } from "@/components/layout/page-container";
 import { PageHeader } from "@/components/ui/page-header";
 import { KpiStrip } from "@/components/ui/kpi-strip";
@@ -85,7 +85,7 @@ export default async function ProdutosPage({ searchParams }: { searchParams: Sea
   const active = products.filter((p) => p.active);
   const recurring = active.filter((p) => p.billingType !== "unico");
   const categories = new Set(active.map((p) => p.category)).size;
-  const withTemplate = active.filter((p) => p.implementationTemplateId).length;
+  const withoutTemplate = active.filter((p) => !p.implementationTemplateId).length;
   // Produto sem preço não puxa a média para baixo.
   const priced = recurring.filter((p) => !p.missingPrice);
   const avgMonthly = priced.length > 0 ? priced.reduce((s, p) => s + p.monthlyPrice, 0) / priced.length : 0;
@@ -95,12 +95,38 @@ export default async function ProdutosPage({ searchParams }: { searchParams: Sea
       {header}
       <ProductsPageTabs current={tab} visible={visible} />
 
-      <KpiStrip columns={4}>
-        <StatCard label="Ativos" value={formatNumber(active.length)} icon={<PackageCheck />} tone="success" href="/admin/produtos?ativo=1" hint={`${formatNumber(products.length)} no catálogo`} compact />
-        <StatCard label="Categorias" value={formatNumber(categories)} icon={<Layers />} tone="info" hint="entre os produtos ativos" compact />
-        <StatCard label="Recorrentes" value={formatNumber(recurring.length)} icon={<Repeat />} tone="neutral" hint={recurring.length > 0 ? `mensalidade média ${formatCurrency(avgMonthly)}` : "nenhum produto recorrente"} compact />
-        <StatCard label="Template de implantação" value={formatNumber(withTemplate)} icon={<Package />} tone={withTemplate < active.length ? "warning" : "success"} hint={`${formatNumber(active.length - withTemplate)} sem template`} compact />
+      <KpiStrip columns={4} className="mb-2">
+        <StatCard
+          label="Produtos ativos"
+          value={formatNumber(active.length)}
+          icon={<PackageCheck />}
+          tone="success"
+          href="/admin/produtos?ativo=1"
+          hint={`À venda agora · de ${plural(products.length, "produto")} no catálogo`}
+          compact
+        />
+        {/* Sem link: a lista é de produtos, não de categorias. */}
+        <StatCard label="Categorias em uso" value={formatNumber(categories)} icon={<Layers />} tone="info" hint="Entre os produtos ativos" compact />
+        <StatCard
+          label="Ativos recorrentes"
+          value={formatNumber(recurring.length)}
+          icon={<Repeat />}
+          tone="neutral"
+          href="/admin/produtos?ativo=1&cobranca=recorrente"
+          hint={recurring.length === 0 ? "Nenhum produto ativo com mensalidade" : priced.length > 0 ? `Mensalidade média de ${formatCurrency(avgMonthly)}${priced.length < recurring.length ? " (sem os sem preço)" : ""}` : "Nenhum com preço cadastrado"}
+          compact
+        />
+        <StatCard
+          label="Ativos sem modelo de implantação"
+          value={formatNumber(withoutTemplate)}
+          icon={<Package />}
+          tone={withoutTemplate > 0 ? "warning" : "success"}
+          href="/admin/produtos?ativo=1&modelo=sem"
+          hint={withoutTemplate > 0 ? "A implantação deles nasce sem fases automáticas" : "Todos os ativos têm modelo de implantação"}
+          compact
+        />
       </KpiStrip>
+      <p className="mb-5 text-xs text-muted">Estes números são de todo o catálogo: não mudam com a busca nem com os filtros da lista.</p>
 
       <Suspense fallback={null}>
         <ProductsWorkspace products={products} templates={templates} permissions={permissions} />

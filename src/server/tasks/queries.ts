@@ -19,6 +19,7 @@ import {
   processHrefFor,
   sortForKanban,
   sortTasks,
+  weekStartKey,
   type AssignableUser,
   type ClientOption,
   type DueTone,
@@ -109,6 +110,7 @@ export async function enrichTasks(tasks: Task[]): Promise<TaskListItem[]> {
       dueDayKey,
       dueLabel: task.dueAt ? dateLabel(task.dueAt, today) : undefined,
       dueTone: dueToneFor(task, dueDayKey, today),
+      completedDayKey: task.completedAt ? dayKey(task.completedAt) : undefined,
       completedLabel: task.completedAt ? dateLabel(task.completedAt, today) : undefined,
       updatedLabel: dateLabel(task.updatedAt, today),
       checklistDone: (task.checklist ?? []).filter((c) => c.done).length,
@@ -244,13 +246,6 @@ export async function listClientsForSelect(viewer?: CurrentUser): Promise<Client
 // ---------------------------------------------------------------------------
 // Resumo (StatCards)
 // ---------------------------------------------------------------------------
-
-/** Semana corrente começa na segunda-feira (São Paulo). */
-function weekStartKey(today: string): string {
-  const [y, m, d] = today.split("-").map(Number);
-  const dow = new Date(Date.UTC(y, m - 1, d)).getUTCDay(); // 0 = domingo
-  return addDaysToKey(today, -((dow + 6) % 7));
-}
 
 /** Contadores das tarefas do próprio usuário: hoje, atrasadas, em andamento e concluídas na semana. */
 export async function countTaskSummary(user: CurrentUser): Promise<TaskSummary> {
