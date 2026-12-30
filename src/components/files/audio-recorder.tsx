@@ -29,8 +29,12 @@ export function AudioRecorder({ disabled, onReady, onError, onBusy }: { disabled
   // Trava síncrona: o estado só muda na próxima renderização e o segundo clique chegaria antes.
   const busy = React.useRef(false);
   const mounted = React.useRef(true);
+  const tell = React.useRef(onBusy);
+  React.useEffect(() => {
+    tell.current = onBusy;
+  });
 
-  // Saiu da tela gravando: solta o microfone.
+  // Saiu da tela gravando: solta o microfone, e o campo de resposta, que esconde o resto enquanto grava, volta ao normal.
   React.useEffect(() => {
     mounted.current = true;
     return () => {
@@ -38,6 +42,7 @@ export function AudioRecorder({ disabled, onReady, onError, onBusy }: { disabled
       clearInterval(timer.current);
       recording.current?.cancel();
       recording.current = null;
+      if (busy.current) tell.current(false);
     };
   }, []);
 
@@ -102,7 +107,7 @@ export function AudioRecorder({ disabled, onReady, onError, onBusy }: { disabled
 
   if (state === "parado" || state === "iniciando") {
     return (
-      <Button type="button" size="icon" variant="ghost" onClick={() => void start()} disabled={disabled || state === "iniciando"} aria-label="Gravar áudio" title="Gravar áudio" className="size-10 md:size-8">
+      <Button type="button" size="icon" variant="ghost" onClick={() => void start()} disabled={disabled || state === "iniciando"} aria-label="Gravar áudio" title="Gravar áudio" className="size-11 md:size-8">
         <Mic />
       </Button>
     );
@@ -111,10 +116,10 @@ export function AudioRecorder({ disabled, onReady, onError, onBusy }: { disabled
     <div className="flex items-center gap-1 rounded-lg bg-danger-soft px-2 text-xs text-danger-fg">
       <span className="size-2 animate-pulse rounded-full bg-danger" aria-hidden />
       <span className="px-1 tabular-nums">{state === "preparando" ? "Preparando…" : `Gravando ${clock(elapsed)}`}</span>
-      <Button type="button" size="icon" variant="ghost" onClick={discard} disabled={state !== "gravando"} aria-label="Descartar gravação" title="Descartar" className="size-10 md:size-8">
+      <Button type="button" size="icon" variant="ghost" onClick={discard} disabled={state !== "gravando"} aria-label="Descartar gravação" title="Descartar" className="size-11 md:size-8">
         <X />
       </Button>
-      <Button type="button" size="icon" variant="ghost" onClick={() => void finish()} disabled={state !== "gravando"} aria-label="Parar e anexar" title="Parar e anexar" className="size-10 md:size-8">
+      <Button type="button" size="icon" variant="ghost" onClick={() => void finish()} disabled={state !== "gravando"} aria-label="Parar e anexar" title="Parar e anexar" className="size-11 md:size-8">
         <Check />
       </Button>
     </div>

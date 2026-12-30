@@ -248,6 +248,24 @@ export const COLLECTIONS = {
   partnerXmlMoves: "partner_xml_moves",
   /** Portal do Contador, XMLInter: quanto cada escritório guarda (id = escritório). Trava das mudanças. */
   partnerXmlBoxes: "partner_xml_boxes",
+  /** Portal do Contador, ConnectInter: números de WhatsApp dos escritórios (id = o do número na Meta). */
+  partnerChatChannels: "partner_chat_channels",
+  /** Portal do Contador, ConnectInter: contatos e conversas, uma por contato em cada número. */
+  partnerChats: "partner_chats",
+  /** Portal do Contador, ConnectInter: mensagens, recados internos e registros das conversas. */
+  partnerChatMessages: "partner_chat_messages",
+  /** Portal do Contador, ConnectInter: respostas prontas, horário e automáticas (id = escritório). */
+  partnerChatSettings: "partner_chat_settings",
+  /** Portal do Contador, ConnectInter: modelos de mensagem da conta do escritório na Meta (id `<conta>__<id na Meta>`). */
+  partnerChatTemplates: "partner_chat_templates",
+  /** Portal do Contador, ConnectInter: envios em lote. */
+  partnerChatBatches: "partner_chat_batches",
+  /** Portal do Contador, ConnectInter: as mensagens de cada envio em lote. */
+  partnerChatBatchItems: "partner_chat_batch_items",
+  /** Portal do Contador, ConnectInter: o mês de cada número (id `<número>__<AAAA-MM>`), sem conteúdo. */
+  partnerChatUsage: "partner_chat_usage",
+  /** Portal do Contador, ConnectInter: avisos da Meta ainda não tratados (id = sha256 do conteúdo). */
+  partnerChatInbox: "partner_chat_inbox",
   /** Certificados digitais (D1): pedidos vendidos em venda simples e a fila da certificação (emissão e validade). */
   certificateOrders: "certificate_orders",
   /** Integração bancária (docs/integracao-bradesco.md): certificado cifrado e chave Pix, um documento por banco e ambiente. */

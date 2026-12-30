@@ -6,7 +6,7 @@ import "server-only";
  * O conteúdo só passa por aqui; quem chama já conferiu quem pode ver o arquivo.
  */
 import { COLLECTIONS } from "@/domain/types";
-import { chunkBytesAt, safeFolderName } from "@/domain/stored-files";
+import { chunkBytesAt, parseByteRange, safeFolderName, type ByteRange } from "@/domain/stored-files";
 import type { DriveFile, DriveFilePart, DriveStorage } from "@/domain/partners/office-drive";
 import { freeName } from "@/domain/partners/office-drive";
 import { BusinessError } from "../auth/error-classes";
@@ -52,19 +52,22 @@ export async function readPart(file: DriveFile, index: number): Promise<Uint8Arr
   return bytes;
 }
 
-/** O conteúdo em ordem, com a parte seguinte já a caminho enquanto a atual é entregue. */
-export async function* contentOf(file: DriveFile): AsyncGenerator<Uint8Array> {
+/** O conteúdo (ou um trecho) em ordem, com a parte seguinte já a caminho enquanto a atual é entregue. */
+export async function* contentOf(file: DriveFile, range: ByteRange = { start: 0, end: file.size - 1 }): AsyncGenerator<Uint8Array> {
   const read = (index: number) => {
     const part = readPart(file, index);
     // A falha aparece quando a parte for esperada; até lá, não é "erro sem tratamento".
     part.catch(() => undefined);
     return part;
   };
-  let next = read(0);
-  for (let index = 0; index < file.chunkCount; index++) {
+  const partAt = (byte: number) => Math.floor(byte / file.chunkSize);
+  const last = partAt(range.end);
+  let next = read(partAt(range.start));
+  for (let index = partAt(range.start); index <= last; index++) {
     const current = next;
-    if (index + 1 < file.chunkCount) next = read(index + 1);
-    yield await current;
+    if (index < last) next = read(index + 1);
+    const from = index * file.chunkSize;
+    yield (await current).subarray(Math.max(0, range.start - from), range.end + 1 - from);
   }
 }
 
@@ -87,6 +90,18 @@ export async function removeContent(file: DriveFile): Promise<void> {
 
 /** O arquivo, para abrir no navegador ou baixar. */
 export const fileResponse = async (file: DriveFile, download: boolean): Promise<Response> => new Response(await streamOf(contentOf(file), 1), { headers: storedFileHeaders(file, download) });
+
+/** Áudio e vídeo de uma conversa: o navegador pede em trechos (o Safari só toca assim). */
+export async function mediaResponse(file: DriveFile, request: Request, download: boolean): Promise<Response> {
+  const range = parseByteRange(request.headers.get("range"), file.size);
+  if (range === "invalido") return new Response(null, { status: 416, headers: { "content-range": `bytes */${file.size}` } });
+  const headers = { ...storedFileHeaders(file, download), "accept-ranges": "bytes" };
+  if (!range) return new Response(await streamOf(contentOf(file), 1), { headers });
+  return new Response(await streamOf(contentOf(file, range), 1), {
+    status: 206,
+    headers: { ...headers, "content-length": String(range.end - range.start + 1), "content-range": `bytes ${range.start}-${range.end}/${file.size}` },
+  });
+}
 
 /** Vários arquivos num .zip. `folderOf` diz a pasta de cada um dentro dele ("" = na raiz). */
 export async function zipResponse(name: string, files: readonly DriveFile[], folderOf: (file: DriveFile) => string[]): Promise<Response> {

@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { oggCrc, opusChannels, opusPacketSamples, readWebmOpus, recordingFormat, recordingTarget, webmOpusToOgg } from "@/domain/recorded-audio";
-import { recordedFile } from "@/components/conversations/audio-recording";
+import { recordedFile } from "@/components/files/audio-recording";
 
 /** Áudio gravado na hora: o Chrome grava WebM/Opus, que o WhatsApp recusa. Fixture: gravação real do Chromium (1,5 s). */
 const WEBM = new Uint8Array(readFileSync(join(import.meta.dirname, "fixtures", "gravado-no-chrome.webm")));

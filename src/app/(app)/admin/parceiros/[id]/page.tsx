@@ -4,10 +4,12 @@ import { History } from "lucide-react";
 import { can, requireScreen } from "@/server/auth/session";
 import { getPartnerOfficeDetail, listClientOptionsForPortfolio, listSalesRepOptions } from "@/server/partners/admin-queries";
 import { assistantComments, assistantUsage } from "@/server/partners/assistant";
+import { chatUsage } from "@/server/partners/chat/channels";
 import { appUsage } from "@/server/partners/client-app";
 import { driveUsage } from "@/server/partners/drive";
 import { xmlUsage } from "@/server/partners/xml";
 import { resolvePortalBaseUrl } from "@/server/portal/service";
+import { chatOn } from "@/server/integrations/chat-app";
 import {
   changePartnerMemberRoleAction,
   endPartnerMembershipAction,
@@ -67,7 +69,7 @@ export default async function PartnerOfficePage({ params }: { params: Params }) 
     decide: can(user, "admin.parceiros.solicitacoes.decidir"),
   };
   const pendingRequests = detail.requests.filter((r) => r.status === "pendente").length;
-  const [reps, clients, portalBase, drive, app, assistant, xml, comments] = await Promise.all([
+  const [reps, clients, portalBase, drive, app, assistant, xml, chat, comments] = await Promise.all([
     perm.edit ? listSalesRepOptions() : Promise.resolve([]),
     perm.portfolio ? listClientOptionsForPortfolio() : Promise.resolve([]),
     perm.password ? resolvePortalBaseUrl() : Promise.resolve(null),
@@ -75,6 +77,7 @@ export default async function PartnerOfficePage({ params }: { params: Params }) 
     submodules.has("app-cliente") ? appUsage(office.id) : Promise.resolve(null),
     submodules.has("assistente") ? assistantUsage(office) : Promise.resolve(null),
     submodules.has("xml") ? xmlUsage(office) : Promise.resolve(null),
+    submodules.has("conversas") ? chatUsage(office) : Promise.resolve(null),
     assistantComments(office.id),
   ]);
   const hasResponsible = detail.team.some((m) => m.role === "responsavel");
@@ -108,6 +111,7 @@ export default async function PartnerOfficePage({ params }: { params: Params }) 
                   driveQuotaGb: office.driveQuotaGb ? String(office.driveQuotaGb) : "",
                   assistantQuestions: office.assistantQuestions ? String(office.assistantQuestions) : "",
                   xmlNotes: office.xmlNotes ? String(office.xmlNotes) : "",
+                  chatNumbers: office.chatNumbers ? String(office.chatNumbers) : "",
                 }}
               />
             </div>
@@ -212,6 +216,19 @@ export default async function PartnerOfficePage({ params }: { params: Params }) 
                           `${formatNumber(xml.notes)} de ${formatNumber(xml.limit)} notas guardadas (${formatBytes(xml.bytes)} de ${formatBytes(xml.maxBytes)})`,
                           // O espaço é um só para todos: avisa antes de as importações começarem a ser recusadas.
                           xml.shared >= 0.8 && `os escritórios juntos já usam ${formatNumber(Math.floor(xml.shared * 100))}% do espaço do XMLInter`,
+                        ]
+                          .filter(Boolean)
+                          .join(" · ")
+                      : null,
+                  },
+                  {
+                    label: "ConnectInter",
+                    value: chat
+                      ? [
+                          !chatOn() && "Não aparece para o escritório: falta o aplicativo da Meta em Administração › Integrações",
+                          `${chat.on} de ${chat.limit} ${chat.limit === 1 ? "número ligado" : "números ligados"}`,
+                          chat.down > 0 && (chat.down === 1 ? "um número caiu" : `${chat.down} números caíram`),
+                          chat.received + chat.sent > 0 && `${formatNumber(chat.received)} mensagens recebidas e ${formatNumber(chat.sent)} mandadas neste mês`,
                         ]
                           .filter(Boolean)
                           .join(" · ")

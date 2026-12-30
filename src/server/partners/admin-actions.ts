@@ -9,6 +9,7 @@ import { z } from "zod";
 import type { ActionResult, CurrentUser } from "@/domain/types";
 import { ASSISTANT_MAX_MONTHLY_QUESTIONS } from "@/domain/partners/office-assistant";
 import { XML_NOTES_MAX, XML_NOTES_MIN } from "@/domain/partners/xml-import";
+import { CHAT_NUMBERS_MAX } from "@/domain/partners/office-chat";
 import { DRIVE_MAX_QUOTA_GB } from "@/domain/partners/office-drive";
 import { PARTNER_LINK_CATEGORIES, PARTNER_OFFICE_STATUSES, PARTNER_ROLES } from "@/domain/partners/types";
 import { failAction, requirePermission } from "../auth/session";
@@ -50,6 +51,7 @@ const officeSchema = z.object({
   driveQuotaGb: z.number().int("Espaço em GB inteiros").min(1).max(DRIVE_MAX_QUOTA_GB).optional(),
   assistantQuestions: z.number().int("Perguntas em número inteiro").min(1).max(ASSISTANT_MAX_MONTHLY_QUESTIONS).optional(),
   xmlNotes: z.number().int("Notas em número inteiro").min(XML_NOTES_MIN).max(XML_NOTES_MAX).optional(),
+  chatNumbers: z.number().int("Números de WhatsApp em número inteiro").min(1).max(CHAT_NUMBERS_MAX).optional(),
 });
 
 export async function createPartnerOfficeAction(input: unknown): Promise<ActionResult<{ id: string }>> {

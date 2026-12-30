@@ -52,6 +52,7 @@ export default async function PortalContadorDocumentos({ searchParams }: { searc
   const views = (Object.keys(VIEW_LABELS) as View[]).filter((v) => (v !== "links" || canPortal(ctx, "contador.documentos.links.ver")) && (v !== "lixeira" || canPortal(ctx, "contador.documentos.lixeira.ver")));
   const view = views.find((v) => v === one(sp.visao)) ?? "arquivos";
   const page = Number(one(sp.pagina)) || 1;
+  const whatsapp = canPortal(ctx, "contador.conversas.enviar-lote");
   const scope = scopeOf(ctx);
   const [home, inApp] = await Promise.all([getDriveHome(scope, ctx.office), ctx.submodules.has("app-cliente") ? hasApp(scope) : false]);
   const app = inApp && canPortal(ctx, "contador.app.publicar") ? { publish: publishFilesAction, unpublish: unpublishFilesAction } : undefined;
@@ -104,7 +105,7 @@ export default async function PortalContadorDocumentos({ searchParams }: { searc
         actions={
           <>
             {canConfigure ? <DriveFoldersButton officeId={ctx.office.id} fixed={home.folders.filter((f) => isDepartment(f.key)).map((f) => f.label)} own={home.own} app={inApp} save={saveFolderAction} remove={removeFolderAction} /> : null}
-            {canOrganize ? <DriveUploadButton officeId={ctx.office.id} today={home.today} clients={home.clients} folders={home.folders} own={home.own} preset={{ client: clientId, folder, competence }} share={canShare ? createShareAction : undefined} app={app} /> : null}
+            {canOrganize ? <DriveUploadButton officeId={ctx.office.id} today={home.today} clients={home.clients} folders={home.folders} own={home.own} preset={{ client: clientId, folder, competence }} share={canShare ? createShareAction : undefined} app={app} whatsapp={whatsapp ? "oferecer" : undefined} /> : null}
           </>
         }
       />
@@ -150,6 +151,7 @@ export default async function PortalContadorDocumentos({ searchParams }: { searc
                 change={canOrganize ? changeFilesAction : undefined}
                 share={canShare ? createShareAction : undefined}
                 app={inApp ? (app ?? {}) : undefined}
+                whatsapp={whatsapp}
               />
               <UrlPagination page={files.page} pageSize={DRIVE_PAGE_SIZE} total={files.total} />
             </>

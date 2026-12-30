@@ -4,12 +4,13 @@
  */
 import type { Communication, Contract } from "@/domain/types";
 
-export const INTEGRATION_KEYS = ["whatsapp", "voip", "email", "assinatura", "cobranca", "mapas", "sso", "ia", "erp", "arquivos"] as const;
+export const INTEGRATION_KEYS = ["whatsapp", "connectinter", "voip", "email", "assinatura", "cobranca", "mapas", "sso", "ia", "erp", "arquivos"] as const;
 /** Chave da integração = categoria (um provedor por categoria). */
 export type IntegrationKey = (typeof INTEGRATION_KEYS)[number];
 
 export const INTEGRATION_CATEGORY_LABELS: Record<IntegrationKey, string> = {
   whatsapp: "WhatsApp",
+  connectinter: "WhatsApp dos escritórios",
   voip: "Telefonia / VoIP",
   email: "E-mail",
   assinatura: "Assinatura digital",

@@ -118,6 +118,13 @@ export function formatDay(value: string | Date | undefined | null): string {
   return format(z, "dd MMM", { locale: ptBR });
 }
 
+/** Dia e hora como se fala: "hoje às 19:54", "amanhã às 8h", "segunda-feira, 4/1, às 8h". */
+export function formatWhen(value: string | Date | undefined | null): string {
+  const day = formatDay(value);
+  const time = formatDate(value, "H:mm").replace(":00", "h");
+  return /^(Hoje|Amanhã|Ontem)$/.test(day) ? `${day.toLowerCase()} às ${time}` : `${formatDate(value, "EEEE, d/M")}, às ${time}`;
+}
+
 /** "há 3 horas", "em 2 dias". */
 export function formatRelative(value: string | Date | undefined | null): string {
   const d = toDate(value);
@@ -128,9 +135,9 @@ export function formatRelative(value: string | Date | undefined | null): string 
 }
 
 export function initials(name: string | undefined | null): string {
-  if (!name) return "?";
-  const parts = name.trim().split(/\s+/);
-  return ((parts[0]?.[0] ?? "") + (parts.length > 1 ? parts[parts.length - 1][0] : "")).toUpperCase();
+  // Parênteses e emoji não são inicial de ninguém: "Roberto (sócio)" é RS, "Joana 🌻" é J.
+  const letters = (name ?? "").split(/\s+/).flatMap((word) => word.match(/[\p{L}\p{N}]/u)?.[0] ?? []);
+  return ((letters[0] ?? "?") + (letters.length > 1 ? letters[letters.length - 1] : "")).toUpperCase();
 }
 
 export function formatDocument(value: string | undefined | null): string {

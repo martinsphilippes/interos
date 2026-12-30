@@ -358,8 +358,8 @@ export type RefusalKind = "conta" | "ritmo" | "cliente";
 
 /** Limites de velocidade, indisponibilidade passageira (2, 131016, 131057, 133004) e o modelo aprovado agora, que a Meta ainda não acha (132001). */
 const PACE = new Set([2, 4, 80007, 130429, 131016, 131056, 131057, 132001, 133004]);
-/** Token, permissão, bloqueio, cartão, número (0 a 131048) e o modelo: contra a política, pausado, desativado. */
-const ACCOUNT = new Set([0, 3, 10, 190, 368, 130497, 131005, 131030, 131031, 131042, 131045, 131048, 132000, 132007, 132015, 132016]);
+/** Token, permissão, bloqueio, cartão, número e limites da conta (0 a 131064) e o modelo: contra a política, pausado, desativado. */
+const ACCOUNT = new Set([0, 3, 10, 190, 368, 130497, 131005, 131030, 131031, 131037, 131042, 131045, 131048, 131064, 132000, 132007, 132015, 132016]);
 
 export function refusalKind(code: number | undefined): RefusalKind {
   if (code === undefined) return "cliente";

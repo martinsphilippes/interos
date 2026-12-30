@@ -27,7 +27,7 @@ const FOLDERS: DriveFolder[] = [
   { id: "drive_folder_socios", name: "Sócios", restricted: true },
 ];
 
-const pdf = (title: string, line: string) =>
+export const seedPdf = (title: string, line: string) =>
   new Promise<Buffer>((resolve, reject) => {
     const doc = new PDFDocument({ size: "A4", margin: 60, info: { Title: title } });
     const parts: Buffer[] = [];
@@ -83,7 +83,7 @@ export async function seedOfficeDrive({ store }: SeedContext, officeId: string, 
     const client = f.client === undefined ? undefined : clients[f.client];
     const by = f.by ?? ANA;
     const at = daysAgo(f.days, 10, i);
-    const content = f.content ? Buffer.from(f.content) : await pdf(f.name.replace(/\.pdf$/, ""), [client?.legalName ?? client?.tradeName ?? "Alfa Contabilidade", f.line].filter(Boolean).join("\n"));
+    const content = f.content ? Buffer.from(f.content) : await seedPdf(f.name.replace(/\.pdf$/, ""), [client?.legalName ?? client?.tradeName ?? "Alfa Contabilidade", f.line].filter(Boolean).join("\n"));
     const hash = createHash("sha256").update(content).digest("hex");
     const competence = f.competence ?? null;
     const sent: DriveFile = {

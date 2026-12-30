@@ -15,7 +15,7 @@ import { WHATSAPP_ATTACHMENT_ACCEPT, WHATSAPP_CAPTION_MAX, attachmentKind, attac
 import { formatBytes } from "@/domain/stored-files";
 import { TransferError, normalizePickedFile, sha256OfBlob, uploadInParts } from "@/components/files/stored-file-transfer";
 import { cn } from "@/lib/utils";
-import { AudioRecorder } from "./audio-recorder";
+import { AudioRecorder } from "@/components/files/audio-recorder";
 import { CHANNEL_LABELS, manualHref } from "./model";
 import { ChannelGlyph } from "./channel-icon";
 

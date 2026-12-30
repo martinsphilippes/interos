@@ -1,8 +1,9 @@
 "use client";
 
 import * as React from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { CheckCircle2, Download, FolderInput, History, MoreVertical, Pencil, RotateCcw, Send, Smartphone, Trash2, Undo2 } from "lucide-react";
+import { CheckCircle2, Download, FolderInput, History, MessagesSquare, MoreVertical, Pencil, RotateCcw, Send, Smartphone, Trash2, Undo2 } from "lucide-react";
 import { isReachable } from "@/domain/partners/client-app-office";
 import { DRIVE_TRASH_DAYS, OFFICE_OWN, competenceOptions, opensInBrowser, type FolderOption } from "@/domain/partners/office-drive";
 import { brDate } from "@/domain/partners/office-tasks";
@@ -25,6 +26,7 @@ import { Select } from "@/components/ui/select";
 import { toast } from "@/components/ui/toast";
 import { AccessBadge, DocBadges, WhatsAppLink } from "./app-parts";
 import { PublishDialog, type AppFilesAccess } from "./app-publish";
+import { newBatchHref } from "./chat-path";
 import { ClientSelect } from "./client-select";
 import { ShareDialog, type ShareTarget } from "./drive-share";
 import { DRIVE_API, OWN_OPTION, fileHref } from "./drive-file";
@@ -50,12 +52,14 @@ export interface DriveFileListProps {
   share?: PortalAction<ShareResult>;
   /** AppInter ligado: mostra o que está no app do cliente e, com as ações, põe e tira. */
   app?: Partial<AppFilesAccess>;
+  /** Mandar pelo número do escritório, no ConnectInter. */
+  whatsapp?: boolean;
 }
 
 type Editing = { kind: "renomear" | "historico"; row: DriveRow } | { kind: "mover"; rows: readonly DriveRow[] };
 
 /** Arquivos da tela: o nome abre, o menu faz o resto, e a caixa marca vários. */
-export function DriveFileList({ officeId, today, rows, clients, folders, change, share, app }: DriveFileListProps) {
+export function DriveFileList({ officeId, today, rows, clients, folders, change, share, app, whatsapp }: DriveFileListProps) {
   const router = useRouter();
   const marked = useMarked(rows);
   const [editing, setEditing] = React.useState<Editing | null>(null);
@@ -68,6 +72,8 @@ export function DriveFileList({ officeId, today, rows, clients, folders, change,
   const canPublish = (r: DriveRow) => Boolean(app?.publish && r.clientId && !r.fromClient);
   /** Vão também os do escritório: a janela diz que ficam de fora. */
   const toPublish = selected.some((r) => canPublish(r) && !r.app) ? selected.filter((r) => !r.fromClient && !r.app) : [];
+  const forWhatsApp = (list: readonly DriveRow[]) => (whatsapp ? list.filter((r) => r.clientId && !r.fromClient).map((r) => r.id) : []);
+  const toWhatsApp = forWhatsApp(selected);
   const send = (list: readonly DriveRow[]) => setTarget({ ids: list.map((r) => r.id), names: list.map((r) => r.name), clients: list.map((r) => r.clientName) });
   const trash = (ids: readonly string[], back = false) => {
     if (!change) return;
@@ -141,6 +147,13 @@ export function DriveFileList({ officeId, today, rows, clients, folders, change,
                     <Send /> Mandar para o cliente
                   </DropdownMenuItem>
                 ) : null}
+                {forWhatsApp([r]).length ? (
+                  <DropdownMenuItem asChild>
+                    <Link href={newBatchHref([r.id])}>
+                      <MessagesSquare /> Mandar pelo WhatsApp
+                    </Link>
+                  </DropdownMenuItem>
+                ) : null}
                 {canPublish(r) ? (
                   <DropdownMenuItem onSelect={() => setPublishing([r])}>
                     {r.app ? <CheckCircle2 /> : <Smartphone />} {r.app ? "Corrigir a guia no app" : "Pôr no app do cliente"}
@@ -181,6 +194,13 @@ export function DriveFileList({ officeId, today, rows, clients, folders, change,
         {share ? (
           <Button size="sm" onClick={() => send(selected)}>
             <Send /> Mandar
+          </Button>
+        ) : null}
+        {toWhatsApp.length ? (
+          <Button asChild size="sm" variant="outline">
+            <Link href={newBatchHref(toWhatsApp)}>
+              <MessagesSquare /> Pelo WhatsApp
+            </Link>
           </Button>
         ) : null}
         {toPublish.length ? (
