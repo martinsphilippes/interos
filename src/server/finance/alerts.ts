@@ -9,6 +9,8 @@ import "server-only";
  *   1. aguardando assinatura há mais de N dias → tarefa de follow-up para o vendedor;
  *   1b. aditivo que já vale e espera a assinatura do cliente (módulo ligado no ERP, etapa 2b) há mais de N dias
  *      (`diasAditivoSemAssinatura`, padrão 7) → tarefa de follow-up para o vendedor, uma por aditivo;
+ *   1c. cobrado antes da assinatura com o prazo para assinar vencido → tarefa para o vendedor, uma por prazo (as
+ *      cobranças não param); este contrato não entra no 1;
  *   2. pago e não liberado há mais de N horas → tarefa (e aviso) para o gestor financeiro;
  *   3. liberado com projeto de implantação "aguardando início" há mais de N dias → aviso ao responsável e ao
  *      gestor de implantação.
@@ -25,6 +27,7 @@ import { dateKey, formatCurrency, formatDate, formatDateKey, formatDateTime, for
 import { inPoolBy } from "@/lib/pool";
 import { COLLECTIONS, type Billing, type Client, type Contract, type ContractAmendment, type DomainEvent, type ImplementationProject, type Notification, type Opportunity, type Task, type User } from "@/domain/types";
 import { AMENDABLE_CONTRACT_STATUSES, amendmentAwaitsLateSignature } from "@/domain/contract-snapshot";
+import { isBillingBeforeSignature, isSignatureLate, keepsRecurringBillings, LATE_SIGNATURE_TASK_PREFIX } from "@/domain/contract-billing-early";
 import { notifyFinanceGroup } from "./bank-emission";
 import { dueIso, isUnpaid, markOverdue, ONE_BY_ONE_MAX, round2, SYSTEM_ACTOR, todayKey } from "./billing";
 
@@ -107,7 +110,8 @@ const RECURRING_CONCURRENCY = 4;
 /**
  * Contratos liberados/pagos com renovação automática ou prazo indeterminado sem mensalidade gerada para os próximos
  * N meses (`financeiro_alertas.horizonteCobrancasMeses`) recebem as parcelas que faltam via `generateNextBillings`
- * (ids determinísticos: rodar duas vezes não duplica). Contratos de prazo fixo não entram: o plano inteiro já foi
+ * (ids determinísticos: rodar duas vezes não duplica). O cobrado antes da assinatura entra depois do primeiro
+ * pagamento. Contratos de prazo fixo não entram: o plano inteiro já foi
  * gerado na assinatura e a renovação (aditivo) é quem estende. Os contratos cujas cobranças acabam antes vão primeiro;
  * o que não couber no prazo fica para a próxima rodada, que recomeça do que falta.
  */
@@ -116,7 +120,10 @@ export async function ensureRecurringBillings(now: Date = new Date(), options: {
   const { generateNextBillings } = await import("./service");
   const { hasRollingBilling, isContractExpired, pendingRecurringInstallments } = await import("./billing");
   const today = dateKey(now);
-  const contracts = (await list<Contract>(COLLECTIONS.contracts)).filter((c) => (c.status === "liberado" || c.status === "pago") && c.recurrence !== "unico" && c.monthlyTotal > 0 && hasRollingBilling(c) && !isContractExpired(c, today));
+  const rolling = (await list<Contract>(COLLECTIONS.contracts)).filter((c) => keepsRecurringBillings(c, true) && c.recurrence !== "unico" && c.monthlyTotal > 0 && hasRollingBilling(c) && !isContractExpired(c, today));
+  const early = rolling.filter(isBillingBeforeSignature).map((c) => c.id);
+  const paid = early.length > 0 ? await listLatest<Billing>(COLLECTIONS.billing, "contractId", early, "dueDate", 1, [["status", "==", "paga"]]) : new Map<string, Billing[]>();
+  const contracts = rolling.filter((c) => keepsRecurringBillings(c, (paid.get(c.id)?.length ?? 0) > 0));
   const horizonMonths = settings.horizonteCobrancasMeses;
   const result: RecurringBillingsResult = { contracts: contracts.length, extended: 0, created: 0, horizonMonths, left: 0, errors: [] };
   if (contracts.length === 0) return result;
@@ -156,6 +163,9 @@ export interface ContractAlertsResult {
   /** Aditivos que já valem e seguem sem a assinatura do cliente além do prazo (etapa 2b-2). */
   amendmentsAwaitingSignature: number;
   amendmentFollowupTasks: number;
+  /** Cobrados antes da assinatura com o prazo para assinar vencido. */
+  lateSignatures: number;
+  lateSignatureTasks: number;
   paidNotReleased: number;
   releaseTasks: number;
   releasedNotStarted: number;
@@ -183,14 +193,18 @@ export async function contractAlerts(now: Date = new Date()): Promise<ContractAl
     .filter(amendmentAwaitsLateSignature)
     .map((a) => ({ amendment: a, contract: contractById.get(a.contractId) }))
     .filter((x): x is { amendment: ContractAmendment; contract: Contract } => Boolean(x.contract && AMENDABLE_CONTRACT_STATUSES.includes(x.contract.status)));
-  const result: ContractAlertsResult = { awaitingSignature: 0, followupTasks: 0, amendmentsAwaitingSignature: 0, amendmentFollowupTasks: 0, paidNotReleased: 0, releaseTasks: 0, releasedNotStarted: 0, implementationNotices: 0 };
-  if (contracts.length === 0 && lateAmendments.length === 0) return result;
+  const result: ContractAlertsResult = { awaitingSignature: 0, followupTasks: 0, amendmentsAwaitingSignature: 0, amendmentFollowupTasks: 0, lateSignatures: 0, lateSignatureTasks: 0, paidNotReleased: 0, releaseTasks: 0, releasedNotStarted: 0, implementationNotices: 0 };
+  // Cobrado antes da assinatura e com o prazo vencido, em qualquer situação menos cancelado.
+  const today = dateKey(now);
+  const lateSigning = allContracts.filter((c) => isSignatureLate(c, today));
+  if (contracts.length === 0 && lateAmendments.length === 0 && lateSigning.length === 0) return result;
 
-  const awaiting = contracts.filter((c) => c.status === "aguardando_assinatura");
+  // O cobrado antes da assinatura tem prazo próprio (1c): uma tarefa só para o mesmo assunto.
+  const awaiting = contracts.filter((c) => c.status === "aguardando_assinatura" && !isBillingBeforeSignature(c));
   // Venda simples paga (certificado, seção 7.6) já terminou: não há liberação a cobrar.
   const paid = contracts.filter((c) => c.status === "pago" && c.saleMode !== "venda_simples");
   const released = contracts.filter((c) => c.status === "liberado");
-  const involved = [...contracts, ...lateAmendments.map((x) => x.contract)];
+  const involved = [...contracts, ...lateAmendments.map((x) => x.contract), ...lateSigning];
   const [clients, opps, sentEvents, contractTasks, paidBillings, projects, users] = await Promise.all([
     getManyByIds<Client>(COLLECTIONS.clients, involved.map((c) => c.clientId)),
     getManyByIds<Opportunity>(COLLECTIONS.opportunities, involved.map((c) => c.opportunityId ?? "")),
@@ -203,7 +217,7 @@ export async function contractAlerts(now: Date = new Date()): Promise<ContractAl
   const activeUser = (id: string | undefined) => (id && users.find((u) => u.id === id && u.active !== false) ? id : undefined);
   const name = (c: Contract) => clients.get(c.clientId)?.tradeName ?? c.number;
   // Vendedor do contrato, da oportunidade ou o dono comercial do cliente (só usuários ativos); senão o gestor de vendas.
-  const salesManager = awaiting.length > 0 || lateAmendments.length > 0 ? await getDepartmentManager("vendas") : null;
+  const salesManager = awaiting.length > 0 || lateAmendments.length > 0 || lateSigning.length > 0 ? await getDepartmentManager("vendas") : null;
   const sellerOf = (c: Contract) => activeUser(c.sellerId) ?? activeUser(c.opportunityId ? opps.get(c.opportunityId)?.ownerId : undefined) ?? activeUser(clients.get(c.clientId)?.ownerSalesId) ?? salesManager?.id;
 
   // 1. Aguardando assinatura há mais de N dias → follow-up do vendedor.
@@ -257,6 +271,28 @@ export async function contractAlerts(now: Date = new Date()): Promise<ContractAl
       tags: ["contrato", "aditivo", "assinatura", "follow-up"],
     });
     if (created) result.amendmentFollowupTasks += 1;
+  }
+
+  // 1c. Cobrado antes da assinatura e o prazo para assinar venceu → vendedor. O título leva o prazo: estendido e vencido
+  // de novo, gera outra tarefa.
+  for (const c of lateSigning) {
+    const early = c.billingBeforeSignature!;
+    result.lateSignatures += 1;
+    const pendingSigners = c.signers.filter((s) => s.status !== "assinado").map((s) => s.name);
+    const created = await ensureContractTask(contractTasks, {
+      title: `${LATE_SIGNATURE_TASK_PREFIX}: ${name(c)} (${c.number}) · prazo ${formatDateKey(early.signBy)}`,
+      description: `O contrato ${c.number} está sendo cobrado sem assinatura, e o prazo para o cliente assinar venceu em ${formatDateKey(early.signBy)}. Motivo informado por ${early.authorizedByName}: ${early.reason}. Pendentes: ${pendingSigners.join(", ") || "nenhum signatário cadastrado"}. Colha a assinatura com o cliente; se ele já assinou fora do INTEROS, peça ao Financeiro para anexar o arquivo no contrato. As cobranças continuam.`,
+      clientId: c.clientId,
+      assigneeId: sellerOf(c),
+      departmentId: "vendas",
+      priority: "alta",
+      dueAt: new Date(now.getTime() + 8 * HOUR_MS).toISOString(),
+      processType: "contract",
+      processId: c.id,
+      origin: "automacao",
+      tags: ["contrato", "assinatura", "follow-up"],
+    });
+    if (created) result.lateSignatureTasks += 1;
   }
 
   // 2. Pago e não liberado há mais de N horas → gestor financeiro.

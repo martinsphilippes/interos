@@ -1,4 +1,5 @@
 import { signerWarnings } from "@/domain/contract-signers";
+import { hasLockedValues, isBillingBeforeSignature, isSignatureLate, isSignedOutside } from "@/domain/contract-billing-early";
 import { isPriorContract, validityLabel } from "@/domain/contract-term";
 import type { Metadata } from "next";
 import Link from "next/link";
@@ -16,7 +17,7 @@ import { stripBoleto } from "@/server/finance/redact";
 import { signatureDocumentInfo } from "@/server/finance/contract-templates";
 import { documentReadiness } from "@/server/finance/contract-document";
 import { getIntegrationFlags } from "@/server/integrations/status";
-import { formatDate, formatRelative } from "@/lib/format";
+import { dateKey, formatDate, formatRelative } from "@/lib/format";
 import { PageContainer } from "@/components/layout/page-container";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -31,6 +32,8 @@ import { CONTRACT_STATUS_LABELS, CONTRACT_STATUS_VARIANT } from "@/components/cl
 import { BillingDataCard } from "@/components/finance/billing-data-card";
 import { CancelContractCard } from "@/components/finance/cancel-contract-button";
 import { ContractAmendmentsCard } from "@/components/finance/contract-amendments-card";
+import { contractSignedFilePath } from "@/components/finance/contract-links";
+import { EarlyBillingBadge, SignatureSituationCard } from "@/components/finance/signature-situation-card";
 import { ContractBillingCard } from "@/components/finance/contract-billing-card";
 import { ContractConditionsCard } from "@/components/finance/contract-conditions-card";
 import { ContractReadjustmentCard } from "@/components/finance/contract-readjustment-card";
@@ -94,13 +97,17 @@ export default async function ContractPage({ params }: { params: Params }) {
   const prior = isPriorContract(contract);
   // Contrato já valendo: itens e condições mudam por aditivo (o anterior ao INTEROS chega liberado).
   const amendable = prior ? contract.status !== "cancelado" : signedByAll && !closed;
-  const hasBillings = billings.some((b) => b.status !== "cancelada");
+  const hasBillings = hasLockedValues(billings);
+  // Cobrado antes da assinatura: com cobrança gerada, os itens travam para o contrato bater com o boleto.
+  const early = isBillingBeforeSignature(contract);
+  const late = isSignatureLate(contract, dateKey(new Date()));
+  const signedOutside = isSignedOutside(contract);
   const paymentCheck = gate.checks.find((c) => c.key === "pagamento");
   const owner = contract.ownerId ? users[contract.ownerId] : undefined;
   // Portal do cliente (D31): seção própria; links lidos só para quem a vê.
   const portal = sections.portalView ? await listPortalLinks(client.id) : null;
   // Modelo do documento, autenticação e download do PDF/Word (o arquivo vai ao cliente: exige ver os valores).
-  const documentInfo = sections.signatureView && !prior ? await signatureDocumentInfo(raw.contract, sections.documentsView && !hidden) : undefined;
+  const documentInfo = sections.signatureView && !prior && !signedOutside ? await signatureDocumentInfo(raw.contract, sections.documentsView && !hidden) : undefined;
   // Variáveis do modelo que ainda não têm dado, como o PRÓXIMO envio vai gerar (modelo atual + signatário da
   // Intercert): a tela lista o que falta e o botão de gerar/reenviar fica bloqueado até completar.
   const readiness = sections.signatureView && !closed && detail.editable ? ((await documentReadiness(raw.contract)) ?? undefined) : undefined;
@@ -148,6 +155,7 @@ export default async function ContractPage({ params }: { params: Params }) {
                   Vencido
                 </Badge>
               ) : null}
+              {early ? <EarlyBillingBadge signBy={contract.billingBeforeSignature!.signBy} late={late} /> : null}
             </>
           }
           description={
@@ -170,7 +178,13 @@ export default async function ContractPage({ params }: { params: Params }) {
           breadcrumbs={[{ label: "Financeiro", href: "/financeiro" }, { label: "Contratos", href: "/financeiro/contratos" }, { label: contract.number }]}
           actions={
             <>
-              {sections.documentsView && !prior ? (
+              {sections.documentsView && signedOutside ? (
+                <Button asChild variant="outline" className="h-11 md:h-9">
+                  <a href={contractSignedFilePath(contract.id)} target="_blank" rel="noreferrer">
+                    <FileText /> Ver contrato assinado
+                  </a>
+                </Button>
+              ) : sections.documentsView && !prior ? (
                 <Button asChild variant="outline" className="h-11 md:h-9">
                   <Link href={`/financeiro/contratos/${contract.id}/documento`}>
                     <FileText /> Ver contrato
@@ -238,10 +252,13 @@ export default async function ContractPage({ params }: { params: Params }) {
           <div className="flex min-w-0 flex-col gap-4">
             <ContractSummaryCard summary={detail.summary} />
             {/* Itens e condições (a condição de pagamento cita valores) pedem os valores para editar; dados de faturamento, só a chave. */}
-            <ContractItemsCard contractId={contract.id} items={contract.items} products={detail.products} canEdit={sections.edit && !hidden && detail.editable} sent={sent} version={contract.version} amendable={amendable} />
+            <ContractItemsCard contractId={contract.id} items={contract.items} products={detail.products} canEdit={sections.edit && !hidden && detail.editable && !hasBillings} sent={sent} version={contract.version} amendable={amendable} />
             <ContractConditionsCard contract={contract} canEdit={sections.edit && !hidden && detail.editable} sent={sent} amendable={amendable} indices={indexOptions} />
             {readjustmentView && contract.status !== "cancelado" ? <ContractReadjustmentCard contractId={contract.id} rule={readjustmentView.rule} baseDate={readjustmentView.baseDate} baseLabel={readjustmentView.baseLabel} state={readjustmentView.state} log={readjustmentView.log} hideValues={hidden} indexHref={readjustmentView.indexId ? `/financeiro/cadastros?aba=indices&item=${readjustmentView.indexId}` : undefined} /> : null}
             {sections.amendmentsView && contract.saleMode !== "venda_simples" && (signedByAll || prior || detail.amendments.length > 0) ? <ContractAmendmentsCard contract={contract} amendments={detail.amendments} products={detail.products} closed={contract.status === "cancelado"} indices={indexOptions} /> : null}
+            {!prior && !signedByAll && contract.status !== "cancelado" && contract.saleMode !== "venda_simples" ? (
+              <SignatureSituationCard key={contract.billingBeforeSignature?.authorizedAt ?? "sem"} contract={contract} hasBillings={hasBillings} late={late} hideValues={hidden} />
+            ) : null}
             {caps.billings.view ? (
               <ContractBillingCard
                 contractId={contract.id}
@@ -249,8 +266,8 @@ export default async function ContractPage({ params }: { params: Params }) {
                 billings={billings}
                 // Contrato anterior ao INTEROS já chegou liberado: nenhum pagamento o libera.
                 requiredBillingId={prior ? undefined : detail.requiredBillingId}
-                canGenerate={signedByAll && !hasBillings && contract.status !== "cancelado"}
-                waitingSignature={!signedByAll && !prior}
+                canGenerate={(signedByAll || early) && !hasBillings && contract.status !== "cancelado"}
+                waitingSignature={!signedByAll && !prior && !early}
                 pendingRecurring={detail.pendingRecurring}
                 hideValues={hidden}
               />

@@ -7,6 +7,7 @@ import "server-only";
 import { getById, getManyByIds, list } from "@/server/db";
 import { buildContractSummary, redactContractSummary, type ContractSummaryData } from "@/components/finance/contract-summary";
 import { dateKey } from "@/lib/format";
+import { isBillingBeforeSignature, isSignatureLate, isSignedOutside } from "@/domain/contract-billing-early";
 import { isPriorContract } from "@/domain/contract-term";
 import { COLLECTIONS, type Billing, type Client, type Communication, type Contact, type Contract, type ContractSignerEntry, type DomainEvent, type Opportunity, type User } from "@/domain/types";
 import { communicationStatusLabel } from "@/server/integrations/communications";
@@ -53,6 +54,10 @@ export interface WorkspaceRow {
   expired: boolean;
   /** Assinado fora do INTEROS, antes dele (`origin` "anterior"). */
   prior?: boolean;
+  /** Cobrança liberada antes da assinatura, ainda pendente: o prazo para assinar (AAAA-MM-DD) e se já venceu. */
+  early?: { signBy: string; late: boolean };
+  /** Assinado fora do INTEROS com o arquivo anexado. */
+  signedOutside?: boolean;
 }
 
 export interface KpiValue {
@@ -141,6 +146,9 @@ export interface ContractPanel {
   endDate?: string;
   /** Assinado fora do INTEROS, antes dele: números do contrato no sistema antigo. */
   prior?: { legacyNumbers?: string[] };
+  /** Cobrança antes da assinatura e contrato assinado fora: como na linha da lista. */
+  early?: WorkspaceRow["early"];
+  signedOutside?: boolean;
   /** Resumo do contratado (D7). */
   summary: ContractSummaryData;
   /** Valores ocultos (A13): valor/adesão/hardware zerados e o resumo marcado. */
@@ -185,6 +193,11 @@ function mainProduct(contract: Contract): { name: string; extra: number } {
   if (contract.items.length === 0) return { name: "—", extra: 0 };
   const top = [...contract.items].sort((a, b) => netMonthly(b) - netMonthly(a) || b.setupValue - a.setupValue)[0];
   return { name: top.productName, extra: contract.items.length - 1 };
+}
+
+function earlyFlag(contract: Contract): Pick<WorkspaceRow, "early"> {
+  if (!isBillingBeforeSignature(contract)) return {};
+  return { early: { signBy: contract.billingBeforeSignature!.signBy, late: isSignatureLate(contract, todayKey()) } };
 }
 
 function billingState(billings: Billing[]): BillingState {
@@ -263,6 +276,8 @@ export async function getContractsWorkspace(filters: ContractFilters, selectedId
       telUrl: telHref(phones.phone),
       expired: r.expired,
       ...(isPriorContract(contract) ? { prior: true } : {}),
+      ...earlyFlag(contract),
+      ...(isSignedOutside(contract) ? { signedOutside: true } : {}),
     };
   });
 
@@ -429,10 +444,11 @@ async function buildPanel(contract: Contract, client: Client | undefined, billin
   const billed = first("billing.created");
   const paid = first("payment.approved");
   const signedCount = contract.signers.filter((s) => s.status === "assinado").length;
+  const outside = isSignedOutside(contract);
   const manualDoc = contract.signatureProvider === "manual" || (typeof sent?.payload.method === "string" && sent.payload.method === "manual");
 
   const prior = isPriorContract(contract);
-  const milestones: Milestone[] = [
+  const allMilestones: Milestone[] = [
     { key: "criado", label: prior ? "Contrato trazido do sistema antigo" : "Contrato criado", done: true, at: created?.occurredAt ?? contract.createdAt, by: created?.actorName, detail: created ? undefined : "Registro anterior ao histórico de eventos" },
     {
       key: "enviado",
@@ -457,6 +473,8 @@ async function buildPanel(contract: Contract, client: Client | undefined, billin
     { key: "pagamento", label: "Pagamento registrado", done: billings.some((b) => b.status === "paga"), at: paid?.occurredAt, by: paid?.actorName, detail: paid?.title },
   ];
 
+  // Assinado fora do INTEROS: não houve documento gerado nem aberto aqui.
+  const milestones = outside ? allMilestones.filter((m) => m.key !== "enviado" && m.key !== "visualizado") : allMilestones;
   const recurring = contract.monthlyTotal > 0 && contract.recurrence !== "unico";
   const signedByAll = Boolean(contract.signatureEnvelopeId) && allSigned(contract);
   return {
@@ -490,6 +508,8 @@ async function buildPanel(contract: Contract, client: Client | undefined, billin
     pendingReason: contract.pendingReason,
     expired: isContractExpired(contract),
     endDate: contract.endDate,
+    ...earlyFlag(contract),
+    ...(isSignedOutside(contract) ? { signedOutside: true } : {}),
     ...(prior ? { prior: { legacyNumbers: contract.legacyContractIds } } : {}),
     summary,
   };

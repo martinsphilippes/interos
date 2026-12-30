@@ -6,6 +6,7 @@ import "server-only";
  * envelhecer sem risco de boleto em dobro.
  */
 import { chargeCheckProblems, emissionBlocker, emissionDateKey, manualEmissionNeedsCheck, scheduleBlocker } from "@/domain/billing-emission";
+import { isContractSigned } from "@/domain/contract-billing-early";
 import { COLLECTIONS, type Billing, type Client, type Contract, type CurrentUser } from "@/domain/types";
 import { dateKey } from "@/lib/format";
 import { PermissionError } from "@/server/auth/error-classes";
@@ -73,12 +74,16 @@ export async function previewBulkGeneration(user: CurrentUser, contractIds: stri
     const base = { contractId, contractNumber: contract.number, clientName: nameOf(clients.get(contract.clientId), contract.clientId) };
     const plan = planContractBillings(contract, billings[i]);
     if (!plan.ok) return { ...base, count: 0, problem: plan.problem };
+    const warnings = [
+      ...(isContractSigned(contract) ? [] : ["Contrato ainda sem assinatura"]),
+      ...(dateKey(plan.firstDueDate) < today ? ["O 1º vencimento já passou: a cobrança nasce vencida e o banco não registra boleto vencido"] : []),
+    ];
     return {
       ...base,
       count: plan.drafts.length,
       ...(showValues ? { total: round2(plan.drafts.reduce((s, d) => s + d.amount, 0)) } : {}),
       firstDueDate: plan.firstDueDate,
-      ...(dateKey(plan.firstDueDate) < today ? { warning: "O 1º vencimento já passou: a cobrança nasce vencida e o banco não registra boleto vencido" } : {}),
+      ...(warnings.length ? { warning: warnings.join(". ") } : {}),
     };
   });
 }

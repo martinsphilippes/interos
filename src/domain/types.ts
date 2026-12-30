@@ -1090,6 +1090,7 @@ export interface Contract extends BaseEntity {
   /** Números do contrato no sistema antigo (só no `origin` "anterior"; mais de um quando foram juntados). */
   legacyContractIds?: string[];
   signers: ContractSignerEntry[];
+  /** "clicksign", "manual" (documento do INTEROS assinado à mão) ou "externo" (`signedOutside`). */
   signatureProvider?: string;
   signatureEnvelopeId?: string;
   /** Id do documento no provedor de assinatura (Clicksign): o aviso de assinatura chega por ele. */
@@ -1100,6 +1101,16 @@ export interface Contract extends BaseEntity {
   signedAnnounceClaimAt?: string;
   signedAt?: string;
   documentHash?: string;
+  /**
+   * «Já assinado fora»: o arquivo assinado está nos documentos do cliente e é ele que vale, não o documento do modelo
+   * (`signatureProvider` "externo"; `documentHash` é o SHA-256 do arquivo).
+   */
+  signedOutside?: { fileId: string; fileName: string; signedAt: string; note?: string; registeredBy: string; registeredByName: string; registeredAt: string };
+  /**
+   * «Cobrar agora, assinar depois»: cobranças liberadas antes da assinatura. `signBy` (AAAA-MM-DD) é o prazo para o
+   * cliente assinar; vencido, vira tarefa do vendedor (as cobranças não param). Fica como registro depois de assinado.
+   */
+  billingBeforeSignature?: { reason: string; signBy: string; authorizedBy: string; authorizedByName: string; authorizedAt: string };
   paymentCondition?: string;
   financialStatus: "pendente" | "aprovado" | "pendencia";
   releasedAt?: string;

@@ -31,6 +31,7 @@ import {
   type WorkflowStep,
 } from "@/domain/types";
 import { AGING_BUCKETS, agingBucket, allSigned, daysBetween, evaluateReleaseGate, isContractExpired, listBillingsSwept, pendingRecurringInstallments, requiredPaymentBilling, todayKey, type AgingBucketKey } from "./billing";
+import { isBillingBeforeSignature, keepsRecurringBillings } from "@/domain/contract-billing-early";
 import { isMissingPrice } from "@/domain/products/price";
 import { getFinanceAlertSettings } from "./alerts";
 import { getGateSettings, mergedBillingData } from "./service";
@@ -187,6 +188,7 @@ export interface ContractListResult {
 function matchesStatus(contract: Contract, status: string | undefined, releasedMonth: string): boolean {
   if (!status) return true;
   if (status === "liberados_mes") return contract.status === "liberado" && monthOf(contract.releasedAt) === releasedMonth;
+  if (status === "cobrando_sem_assinatura") return isBillingBeforeSignature(contract);
   // Liberados com a vigência em curso: os que compõem a receita mensal (MRR) e os "Contratos ativos" (D24b).
   if (status === "vigentes") return contract.status === "liberado" && !isContractExpired(contract);
   if (status in CONTRACT_QUEUE_GROUPS) return inContractQueueGroup(contract, status as ContractQueueGroup);
@@ -547,7 +549,7 @@ export const getContract = cache(async (id: string): Promise<ContractDetail | nu
       .map((p) => ({ id: p.id, name: p.name, setupPrice: p.setupPrice, monthlyPrice: p.monthlyPrice, hardwarePrice: p.hardwarePrice, missingPrice: isMissingPrice(p) })),
     editable: contract.status !== "liberado" && contract.status !== "cancelado" && !signedByAll,
     expired: isContractExpired(contract),
-    pendingRecurring: contract.status === "liberado" || contract.status === "pago" ? pendingRecurringInstallments(contract, billings, { horizonMonths: alertSettings.horizonteCobrancasMeses }).length : 0,
+    pendingRecurring: keepsRecurringBillings(contract, billings.some((b) => b.status === "paga")) ? pendingRecurringInstallments(contract, billings, { horizonMonths: alertSettings.horizonteCobrancasMeses }).length : 0,
     amendments,
   };
 });

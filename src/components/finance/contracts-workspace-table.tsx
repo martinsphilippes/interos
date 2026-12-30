@@ -19,7 +19,8 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { Pagination, paginate } from "@/components/ui/pagination";
 import { Select } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { contractDocumentPath } from "./contract-links";
+import { contractDocumentPath, contractSignedFilePath } from "./contract-links";
+import { EarlyBillingBadge } from "./signature-situation-card";
 
 const BILLING_STATE: Record<BillingState, { label: string; variant: "success" | "warning" | "danger" | "muted" }> = {
   pago: { label: "Pago", variant: "success" },
@@ -28,8 +29,8 @@ const BILLING_STATE: Record<BillingState, { label: string; variant: "success" | 
   sem_cobranca: { label: "Sem cobrança", variant: "muted" },
 };
 
-/** Assinado por todos e sem nenhuma cobrança: «Gerar cobranças» está liberado. */
-const readyToBill = (r: WorkspaceRow) => r.status !== "cancelado" && r.documentGenerated && r.signersTotal > 0 && r.signersSigned === r.signersTotal && r.billingState === "sem_cobranca";
+/** Assinado por todos (ou com a cobrança liberada antes da assinatura) e sem nenhuma cobrança: «Gerar cobranças» está liberado. */
+const readyToBill = (r: WorkspaceRow) => r.status !== "cancelado" && (Boolean(r.early) || (r.documentGenerated && r.signersTotal > 0 && r.signersSigned === r.signersTotal)) && r.billingState === "sem_cobranca";
 
 const PAGE_SIZES = [10, 20, 50];
 
@@ -44,6 +45,8 @@ function SignatureBadge({ row, inTable }: { row: WorkspaceRow; /** Na tabela est
       </Badge>
     );
   }
+  if (row.early) return <EarlyBillingBadge signBy={row.early.signBy} late={row.early.late} size="sm" />;
+  if (row.signedOutside) return <Badge variant="success" size="sm" title="Assinado fora do INTEROS, com o arquivo anexado">Assinado</Badge>;
   if (row.signersTotal === 0) return <Badge variant="danger" size="sm">Sem signatários</Badge>;
   if (!row.documentGenerated) return <Badge variant="muted" size="sm">Sem documento</Badge>;
   if (row.signersSigned === row.signersTotal) return <Badge variant="success" size="sm">Assinado</Badge>;
@@ -53,6 +56,12 @@ function SignatureBadge({ row, inTable }: { row: WorkspaceRow; /** Na tabela est
     </Badge>
   );
 }
+
+/** Documento do contrato: a página do INTEROS ou, no assinado fora, o arquivo anexado. */
+const DocumentLink = React.forwardRef<HTMLAnchorElement, Omit<React.AnchorHTMLAttributes<HTMLAnchorElement>, "href"> & { row: WorkspaceRow }>(({ row, ...props }, ref) =>
+  row.signedOutside ? <a ref={ref} {...props} href={contractSignedFilePath(row.id)} target="_blank" rel="noreferrer" /> : <Link ref={ref} {...props} href={contractDocumentPath(row.id)} />,
+);
+DocumentLink.displayName = "DocumentLink";
 
 function dueText(row: WorkspaceRow, short = false): string {
   return row.nextDueDate ? formatDate(row.nextDueDate, short ? "dd/MM/yy" : "dd/MM/yyyy") : `dia ${row.billingDay}`;
@@ -77,9 +86,9 @@ function RowMenu({ row, onSelect }: { row: WorkspaceRow; onSelect: () => void })
         </DropdownMenuItem>
         {row.prior ? null : (
           <DropdownMenuItem asChild>
-            <Link href={contractDocumentPath(row.id)}>
+            <DocumentLink row={row}>
               <FileText /> Ver documento
-            </Link>
+            </DocumentLink>
           </DropdownMenuItem>
         )}
         {row.whatsappUrl || row.telUrl ? <DropdownMenuSeparator /> : null}
@@ -290,15 +299,15 @@ export function ContractsWorkspaceTable({ rows, selectedId }: { rows: WorkspaceR
                     <SignatureBadge row={r} inTable />
                     {/* Atalho do documento só com espaço; o menu da linha também tem "Ver documento". O contrato anterior ao INTEROS não tem. */}
                     {r.prior ? null : (
-                      <Link
-                        href={contractDocumentPath(r.id)}
+                      <DocumentLink
+                        row={r}
                         onClick={(e) => e.stopPropagation()}
                         className="relative z-10 hidden size-6 items-center justify-center rounded-md text-muted hover:bg-surface-hover hover:text-foreground @3xl:inline-flex"
                         aria-label={`Documento do contrato ${r.number}`}
                         title="Ver documento do contrato"
                       >
                         <FileText className="size-4" />
-                      </Link>
+                      </DocumentLink>
                     )}
                   </span>
                 </TableCell>

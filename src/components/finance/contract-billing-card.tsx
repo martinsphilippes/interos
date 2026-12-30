@@ -25,7 +25,7 @@ export interface ContractBillingCardProps {
   billings: Billing[];
   /** Cobrança que o gate exige paga (destacada). */
   requiredBillingId?: string;
-  /** Todos assinaram e ainda não há cobranças: mostra "Gerar cobranças". */
+  /** Todos assinaram (ou a cobrança foi liberada antes) e ainda não há cobranças: mostra "Gerar cobranças". */
   canGenerate: boolean;
   /** Valores ocultos (A13): quantias chegam zeradas; mostra "Restrito". */
   hideValues?: boolean;
@@ -53,7 +53,7 @@ export function ContractBillingCard({ contractId, clientName, billings, required
       <CardHeader className="flex-row items-start justify-between gap-3">
         <div>
           <CardTitle>Cobrança</CardTitle>
-          <CardDescription>{active.length > 0 ? (hideValues ? `${active.length} cobrança(s) · valores: restrito` : `${active.length} cobrança(s) · ${formatCurrency(paid)} recebido de ${formatCurrency(total)}`) : "Cobranças são geradas após a assinatura."}</CardDescription>
+          <CardDescription>{active.length > 0 ? (hideValues ? `${active.length} cobrança(s) · valores: restrito` : `${active.length} cobrança(s) · ${formatCurrency(paid)} recebido de ${formatCurrency(total)}`) : canGenerate ? "Pronto para gerar as cobranças." : "Cobranças são geradas após a assinatura."}</CardDescription>
         </div>
         {canGen && canGenerate ? (
           <Button onClick={generate} loading={pending} className="h-10 md:h-9">
@@ -72,7 +72,7 @@ export function ContractBillingCard({ contractId, clientName, billings, required
             size="sm"
             icon={<Receipt />}
             title="Nenhuma cobrança"
-            description={waitingSignature ? "Aguardando a assinatura de todos os signatários." : canGenerate ? "Gere a adesão, o hardware e as mensalidades do prazo do contrato." : "Sem cobranças para este contrato."}
+            description={waitingSignature ? canGen ? "Aguardando a assinatura de todos os signatários. Para cobrar antes, use «Situação da assinatura»." : "Aguardando a assinatura de todos os signatários." : canGenerate ? "Gere a adesão, o hardware e as mensalidades do prazo do contrato." : "Sem cobranças para este contrato."}
           />
         ) : (
           <>

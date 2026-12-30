@@ -50,6 +50,7 @@ import {
   amendmentInputSchema,
   amendmentSignatureSchema,
   applyReadjustmentSchema,
+  billingBeforeSignatureSchema,
   billingContactSchema,
   cancelAmendmentSchema,
   billingDataSchema,
@@ -58,6 +59,7 @@ import {
   cancelContractSchema,
   contractDocumentSchema,
   contractIdSchema,
+  externalSignatureSchema,
   manualContractSchema,
   manualSignatureSchema,
   opportunityIdSchema,
@@ -86,6 +88,7 @@ import {
   updateItemsSchema,
   zodMessage,
 } from "./schemas";
+import { clearBillingBeforeSignature, registerExternalSignature, setBillingBeforeSignature } from "./signature-situation";
 import { assertAmendmentAccess, assertBillingAccess, assertContractAccess, assertOpportunityContractAccess, canSeeContractValues } from "./access";
 import { emitBillingAtBank, releaseBankEmission, scheduleBankEmission, writeOffBankBoleto, type EmissionOutcome, type WrittenOffBoleto } from "./bank-emission";
 import { previewBulkEmission, previewBulkGeneration, type BulkEmissionPreview, type BulkGenerationItem } from "./bulk";
@@ -442,6 +445,48 @@ export async function cancelAmendmentAction(input: unknown): Promise<ActionResul
 // ---------------------------------------------------------------------------
 // Cobranças
 // ---------------------------------------------------------------------------
+
+/** «Cobrar agora, assinar depois»: libera as cobranças antes da assinatura (ou muda motivo e prazo). */
+export async function setBillingBeforeSignatureAction(input: unknown): Promise<ActionResult<{ extended: boolean }>> {
+  try {
+    const user = await requirePermission("financeiro.cobrancas.gerar");
+    const data = billingBeforeSignatureSchema.parse(input);
+    await assertContractAccess(user, data.contractId);
+    const { clientId, extended } = await setBillingBeforeSignature(data, actorOf(user));
+    revalidateFinance(clientId, data.contractId);
+    return { ok: true, data: { extended } };
+  } catch (error) {
+    return fail(error, "Não foi possível liberar a cobrança antes da assinatura");
+  }
+}
+
+/** Volta ao normal: cobranças só depois da assinatura (enquanto nenhuma foi gerada). */
+export async function clearBillingBeforeSignatureAction(input: unknown): Promise<ActionResult> {
+  try {
+    const user = await requirePermission("financeiro.cobrancas.gerar");
+    const { contractId } = contractIdSchema.parse(input);
+    await assertContractAccess(user, contractId);
+    const { clientId } = await clearBillingBeforeSignature(contractId, actorOf(user));
+    revalidateFinance(clientId, contractId);
+    return { ok: true, data: undefined };
+  } catch (error) {
+    return fail(error, "Não foi possível voltar a esperar a assinatura");
+  }
+}
+
+/** «Já assinado fora»: o arquivo assinado, já nos documentos do cliente, passa a ser o contrato assinado. */
+export async function registerExternalSignatureAction(input: unknown): Promise<ActionResult> {
+  try {
+    const user = await requirePermission("financeiro.cobrancas.gerar");
+    const data = externalSignatureSchema.parse(input);
+    await assertContractAccess(user, data.contractId);
+    const { clientId } = await registerExternalSignature(data, actorOf(user));
+    revalidateFinance(clientId, data.contractId);
+    return { ok: true, data: undefined };
+  } catch (error) {
+    return fail(error, "Não foi possível registrar o contrato assinado");
+  }
+}
 
 export async function generateBillingsAction(input: unknown): Promise<ActionResult<{ count: number }>> {
   try {

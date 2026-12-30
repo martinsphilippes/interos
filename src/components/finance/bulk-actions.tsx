@@ -324,7 +324,7 @@ export function BulkGenerationBar({ visible, selection, quickIds, quickLabel }: 
   const { refreshing, refresh } = useListRefresh();
   return (
     <>
-      <BulkBar visible={visible} selection={selection} quickIds={quickIds} quickLabel={quickLabel} refreshing={refreshing} hint={`${quickIds.length} contrato(s) assinado(s) sem cobrança`}>
+      <BulkBar visible={visible} selection={selection} quickIds={quickIds} quickLabel={quickLabel} refreshing={refreshing} hint={`${quickIds.length} contrato(s) pronto(s) para cobrar`}>
         <PreviewButton ids={selection.ids} action={() => previewBulkGenerationAction({ contractIds: selection.ids })} onPreview={setPreview}>
           <Receipt /> Gerar cobranças
         </PreviewButton>

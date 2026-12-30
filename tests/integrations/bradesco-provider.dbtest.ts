@@ -307,7 +307,7 @@ describe("Bradesco ligado como provedor de cobrança (2b-2c-3)", () => {
     const [a, b] = await previewBulkGeneration(ADMIN, [signed.id, unsigned.id]);
     expect(a).toMatchObject({ count: 4, total: 350 });
     expect(a.problem).toBeUndefined();
-    expect(b).toMatchObject({ count: 0, problem: "Gere as cobranças depois que todos assinarem o contrato" });
+    expect(b).toMatchObject({ count: 0, problem: expect.stringMatching(/^Gere as cobranças depois que todos assinarem/) });
 
     const created = await generateBillings(signed.id, ACTOR);
     expect(created).toHaveLength(a.count);

@@ -18,6 +18,7 @@ import { cn } from "@/lib/utils";
 import { contractDocumentPath, contractEmailHref } from "./contract-links";
 import { ContractSummaryCard } from "./contract-summary-card";
 import { ManualSignatureButton } from "./manual-signature-dialog";
+import { EarlyBillingBadge } from "./signature-situation-card";
 import { PriorContractNote } from "./prior-contract-note";
 import { useFinanceAction } from "./use-finance-action";
 import { useFinanceAccess } from "./finance-access";
@@ -53,7 +54,7 @@ export function ContractSidePanel({ panel, integrations }: { panel: ContractPane
   const signatureManual = integrations.assinatura !== "conectado" || panel.signatureProvider === "manual";
   const closed = panel.status === "liberado" || panel.status === "cancelado";
   // O documento daqui é o do modelo do INTEROS: no contrato anterior ele não é o que o cliente assinou.
-  const showDocument = access.contracts.documentsView && !panel.prior;
+  const showDocument = access.contracts.documentsView && !panel.prior && !panel.signedOutside;
   const mailHref = contractEmailHref({
     number: panel.number,
     version: panel.version,
@@ -86,6 +87,7 @@ export function ContractSidePanel({ panel, integrations }: { panel: ContractPane
                   Vencido
                 </Badge>
               ) : null}
+              {panel.early ? <EarlyBillingBadge signBy={panel.early.signBy} late={panel.early.late} size="sm" /> : null}
             </span>
           </div>
 
@@ -125,7 +127,7 @@ export function ContractSidePanel({ panel, integrations }: { panel: ContractPane
                 )}
               >
                 {allSigned ? <CheckCircle2 className="size-4" /> : <ShieldCheck className="size-4" />}
-                {allSigned ? "Contrato assinado" : panel.documentGenerated ? (signatureManual ? "Aguardando assinatura — envio manual" : "Aguardando assinatura") : "Documento ainda não gerado"}
+                {allSigned ? (panel.signedOutside ? "Assinado fora do INTEROS" : "Contrato assinado") : panel.documentGenerated ? (signatureManual ? "Aguardando assinatura — envio manual" : "Aguardando assinatura") : "Documento ainda não gerado"}
               </div>
               <ul className="flex flex-col gap-2">
                 {total === 0 ? <li className="text-xs text-danger-fg">Nenhum signatário cadastrado.</li> : null}

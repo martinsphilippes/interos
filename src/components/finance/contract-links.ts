@@ -5,6 +5,9 @@
 
 import { mailtoHref } from "@/components/clients/contact-links";
 
+/** Arquivo assinado do contrato: o da Clicksign ou o anexado em «Já assinado fora». */
+export const contractSignedFilePath = (contractId: string) => `/api/financeiro/contratos/${contractId}/assinado`;
+
 export const contractDocumentPath = (contractId: string) => `/financeiro/contratos/${contractId}/documento`;
 
 const mailto = mailtoHref;

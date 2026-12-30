@@ -11,7 +11,7 @@ import { addContactAsSignerAction, addSignerAction, removeSignerAction, sendForS
 import { clicksignSignerNameProblem, isSignerEmail } from "@/domain/contract-templates";
 import { DEFAULT_CLIENT_SIGNER_ROLE, NEW_CONTACT_VALUE, signerChoices, type SignerChoice, type SignerOptions } from "./signer-options";
 import { SIGNER_STATUS_LABELS } from "@/server/finance/schemas";
-import { formatDateTime } from "@/lib/format";
+import { formatDate, formatDateTime } from "@/lib/format";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -33,7 +33,7 @@ import type { SuggestedValue } from "@/domain/client-suggestions";
 const NEW_SIGNER_SECTION_ID = "novo-signatario";
 
 export interface SignatureCardProps {
-  contract: Pick<Contract, "id" | "number" | "version" | "status" | "signers" | "signatureEnvelopeId" | "signatureProvider" | "documentHash" | "signedAt">;
+  contract: Pick<Contract, "id" | "number" | "version" | "status" | "signers" | "signatureEnvelopeId" | "signatureProvider" | "documentHash" | "signedAt" | "signedOutside">;
   sentAt?: string;
   reminders: Record<string, { count: number; lastAt: string }>;
   /** Itens/condições/signatários ainda podem mudar. */
@@ -172,7 +172,9 @@ export function SignatureCard({ contract, sentAt, reminders, editable, clientNam
         </CardTitle>
         <CardDescription>
           {allSigned
-            ? `Assinado por todos${contract.signedAt ? ` em ${formatDateTime(contract.signedAt)}` : ""}.`
+            ? contract.signedOutside
+              ? `Assinado fora do INTEROS em ${formatDate(contract.signedOutside.signedAt)}. Registrado por ${contract.signedOutside.registeredByName}.`
+              : `Assinado por todos${contract.signedAt ? ` em ${formatDateTime(contract.signedAt)}` : ""}.`
             : sent
               ? <>{manual ? "Documento gerado" : "Enviado"} {sentAt ? <RelativeTime value={sentAt} /> : ""} · {signedCount}/{contract.signers.length} assinatura(s).</>
               : nextManual
@@ -184,8 +186,8 @@ export function SignatureCard({ contract, sentAt, reminders, editable, clientNam
         {sent ? (
           <div className="rounded-md bg-surface-muted px-3 py-2 text-xs text-muted">
             <p className="flex items-center gap-1.5">
-              <ShieldCheck className="size-3.5 text-success" /> {contract.signatureProvider === "manual" ? "Envio manual · documento" : `Provedor: ${contract.signatureProvider === "clicksign" ? "Clicksign" : (contract.signatureProvider ?? "—")} · envelope`}{" "}
-              <span className="font-mono">{contract.signatureEnvelopeId}</span> · v{contract.version}
+              <ShieldCheck className="size-3.5 text-success" /> {contract.signedOutside ? `Arquivo anexado: ${contract.signedOutside.fileName}` : contract.signatureProvider === "manual" ? "Envio manual · documento" : `Provedor: ${contract.signatureProvider === "clicksign" ? "Clicksign" : (contract.signatureProvider ?? "—")} · envelope`}{" "}
+              {contract.signedOutside ? null : <span className="font-mono">{contract.signatureEnvelopeId}</span>} · v{contract.version}
             </p>
             {contract.documentHash ? (
               <p className="mt-1 truncate font-mono" title={contract.documentHash}>
@@ -423,17 +425,17 @@ export function SignatureCard({ contract, sentAt, reminders, editable, clientNam
         ) : null}
 
         <div className="flex flex-wrap gap-2">
-          {can.documentsView ? (
+          {can.documentsView && !contract.signedOutside ? (
             <Button asChild variant="outline" className="h-11 flex-1 md:h-9">
               <Link href={contractDocumentPath(contract.id)}>
                 <FileText /> Ver contrato
               </Link>
             </Button>
           ) : null}
-          {can.documentsView && allSigned && contract.signatureProvider === "clicksign" ? (
+          {can.documentsView && allSigned && (contract.signatureProvider === "clicksign" || contract.signedOutside) ? (
             <Button asChild variant="outline" className="h-11 flex-1 md:h-9">
               <a href={`/api/financeiro/contratos/${contract.id}/assinado`} target="_blank" rel="noreferrer">
-                <ShieldCheck /> PDF assinado
+                <ShieldCheck /> {contract.signedOutside ? "Contrato assinado" : "PDF assinado"}
               </a>
             </Button>
           ) : null}

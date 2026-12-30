@@ -65,7 +65,7 @@ import {
   type ContractSignerEntry,
 } from "@/domain/types";
 import type { RoleKey } from "@/domain/constants";
-import { allSigned, billingDocId, buildBillingPlan, defaultFirstDueDate, deriveContractStatus, dueIso, evaluateReleaseGate, extendBillingPlan, lastRecurringBilling, listBillingsSwept, nextRecurringDueDate, pendingRecurringInstallments, round2, SYSTEM_ACTOR, todayKey, type BillingDraft } from "./billing";
+import { billingDocId, buildBillingPlan, defaultFirstDueDate, deriveContractStatus, dueIso, evaluateReleaseGate, extendBillingPlan, lastRecurringBilling, listBillingsSwept, nextRecurringDueDate, pendingRecurringInstallments, round2, SYSTEM_ACTOR, todayKey, type BillingDraft } from "./billing";
 import { getFinanceAlertSettings } from "./alerts";
 import { contractDocumentHash, getSignatureProvider } from "./signature";
 import { MANUAL, manualSendUrl, recordCommunication, sendOrRecord, whatsappRoute, type SendChannel, type SendDelivery } from "@/server/integrations/communications";
@@ -74,6 +74,7 @@ import { isConnected } from "@/server/integrations/status";
 import { billingProviderConnected, getBillingProvider } from "@/server/integrations/billing-provider";
 import { initialChargeStatus, notifyFinance } from "./bank-emission";
 import { claimIsFresh, EMISSION_IN_PROGRESS } from "@/domain/billing-emission";
+import { hasLockedValues, isContractSigned, LATE_SIGNATURE_TASK_PREFIX } from "@/domain/contract-billing-early";
 import { telHref, whatsappHref } from "@/components/clients/contact-links";
 import { markBoletoSent } from "./boleto-send";
 import { billingEmailSubject, billingLabel, billingTemplateValues, boletoLines, boletoLinkLine, defaultBillingMessage, generatedBoletoRef, hasBoletoData, loadBillingMessageContext } from "./billing-message";
@@ -112,7 +113,7 @@ export async function loadBilling(id: string): Promise<Billing> {
   return billing;
 }
 
-async function loadClient(id: string): Promise<Client> {
+export async function loadClient(id: string): Promise<Client> {
   const client = await getById<Client>(COLLECTIONS.clients, id);
   if (!client) throw new Error("Cliente do contrato não encontrado");
   return client;
@@ -130,7 +131,7 @@ async function clearFields(name: typeof COLLECTIONS.contracts | typeof COLLECTIO
  * Cancela na Clicksign o documento de um envio que deixou de valer. Sem confirmação da Clicksign, registra uma nota no
  * contrato com o envelope: os avisos dele passam a ser ignorados, então alguém precisa cancelar lá.
  */
-async function cancelClicksignSend(contract: Pick<Contract, "id" | "number" | "clientId">, send: Pick<Contract, "signatureProvider" | "signatureEnvelopeId" | "signatureDocumentId">, actor: UserRef, why: string): Promise<void> {
+export async function cancelClicksignSend(contract: Pick<Contract, "id" | "number" | "clientId">, send: Pick<Contract, "signatureProvider" | "signatureEnvelopeId" | "signatureDocumentId">, actor: UserRef, why: string): Promise<void> {
   const result = await cancelPreviousClicksignDocument(send);
   if (result === "cancelado") return;
   const finished = result === "finalizado";
@@ -155,7 +156,7 @@ type SendFields = Pick<Contract, "signatureProvider" | "signatureEnvelopeId" | "
  * escrita. Quem cancela ou cria versão nova cancela na Clicksign esse envio — não o lido no início, que pode ter sido
  * trocado por um reenvio feito ao mesmo tempo.
  */
-async function writeContractReturningSend(contractId: string, patch: Partial<Contract>, clear: string[] = [], expected?: Contract): Promise<SendFields> {
+export async function writeContractReturningSend(contractId: string, patch: Partial<Contract>, clear: string[] = [], expected?: Contract): Promise<SendFields> {
   const ref = col(COLLECTIONS.contracts).doc(contractId);
   return docdb.runTransaction(async (tx) => {
     const snap = await tx.get(ref);
@@ -183,19 +184,22 @@ function nextContractNumber(): Promise<string> {
   return nextNumber("CT", { pad: 4, initFrom: { collection: COLLECTIONS.contracts } });
 }
 
-async function contractBillings(contractId: string): Promise<Billing[]> {
+export async function contractBillings(contractId: string): Promise<Billing[]> {
   return listBillingsSwept({ where: [["contractId", "==", contractId]] });
-}
-
-function isSignedContract(contract: Contract): boolean {
-  return Boolean(contract.signatureEnvelopeId) && allSigned(contract);
 }
 
 /** Itens e condições só mudam enquanto o contrato não foi assinado por todos nem liberado. */
 function assertEditable(contract: Contract): void {
   if (contract.status === "liberado") throw new Error("Contrato já liberado não pode ser alterado");
   if (contract.status === "cancelado") throw new Error("Contrato cancelado não pode ser alterado");
-  if (isSignedContract(contract)) throw new Error("Contrato já assinado não pode ser alterado. Registre uma pendência se algo precisar mudar.");
+  if (isContractSigned(contract)) throw new Error("Contrato já assinado não pode ser alterado. Registre uma pendência se algo precisar mudar.");
+}
+
+const VALUES_LOCKED = "Há cobranças geradas, e o contrato que o cliente vai assinar precisa bater com o boleto. Cancele as cobranças em aberto para mudar os valores; se alguma já foi paga, colha a assinatura e faça um aditivo.";
+
+/** Cobrança gerada antes da assinatura: o que muda o valor ou o vencimento fica travado até ela ser cancelada. */
+async function assertValuesUnlocked(contractId: string): Promise<void> {
+  if (hasLockedValues(await list<Billing>(COLLECTIONS.billing, { where: [["contractId", "==", contractId]] }))) throw new Error(VALUES_LOCKED);
 }
 
 // ---------------------------------------------------------------------------
@@ -699,6 +703,7 @@ async function versionPatchIfSent(contract: Contract, actor: UserRef, reason: st
 export async function updateContractItems(contractId: string, items: ContractItemInput[], actor: UserRef): Promise<{ contract: Contract; versioned: boolean }> {
   const contract = await loadContract(contractId);
   assertEditable(contract);
+  await assertValuesUnlocked(contract.id);
   // O pacote do ERP vendido (seção 7.9) não se edita na tela: acompanha o item (pela chave da origem; tela antiga: na
   // ordem do mesmo produto).
   const erpRefs = reattachErpRefs(items, contract.items);
@@ -780,9 +785,23 @@ function renewalPatch(input: Pick<UpdateConditionsInput, "autoRenew" | "renewalT
   return patch;
 }
 
+/** A alteração mexe no que já saiu nas cobranças (vencimento, recorrência, prazo, forma de pagamento, parcelas)? */
+function changesBilling(contract: Contract, input: UpdateConditionsInput): boolean {
+  return (
+    input.billingDay !== contract.billingDay ||
+    input.recurrence !== contract.recurrence ||
+    input.termMonths !== contract.termMonths ||
+    // A data da tela é um dia (AAAA-MM-DD); a do contrato, um instante: comparadas no mesmo formato.
+    (input.firstDueDate ? dateKey(dueIso(input.firstDueDate)) : "") !== (contract.firstDueDate ? dateKey(contract.firstDueDate) : "") ||
+    Boolean(input.paymentMethod && input.paymentMethod !== contract.paymentMethod) ||
+    Boolean(input.setupInstallments && input.setupInstallments !== (contract.setupInstallments ?? 1))
+  );
+}
+
 export async function updateContractConditions(input: UpdateConditionsInput, actor: UserRef): Promise<{ versioned: boolean }> {
   const contract = await loadContract(input.contractId);
   assertEditable(contract);
+  if (changesBilling(contract, input)) await assertValuesUnlocked(contract.id);
   const { normalizeReadjustment } = await import("@/server/finance-registry/indices");
   input = { ...input, readjustment: await normalizeReadjustment(input.readjustment as ContractReadjustment | undefined, contract.readjustment) };
   const version = await versionPatchIfSent(contract, actor, "Condições alteradas");
@@ -1062,7 +1081,7 @@ export async function syncContractSignersFromContact(
   const contracts = await list<Contract>(COLLECTIONS.contracts, { where: [["clientId", "==", contact.clientId]] });
   let count = 0;
   for (const c of contracts) {
-    if (c.id === opts.exceptContractId || c.status === "cancelado" || c.status === "liberado" || c.signatureEnvelopeId || isSignedContract(c)) continue;
+    if (c.id === opts.exceptContractId || c.status === "cancelado" || c.status === "liberado" || c.signatureEnvelopeId || isContractSigned(c)) continue;
     const { signers, changed } = syncSignersFromContact(c.signers, contact, previous);
     if (changed.length === 0) continue;
     await update<Contract>(COLLECTIONS.contracts, c.id, { signers });
@@ -1295,7 +1314,8 @@ export async function registerManualSignature(input: ManualSignatureInput, actor
   const patch: Partial<Contract> = { signers, documentHash };
   if (done) {
     patch.signedAt = signers.map((s) => s.signedAt ?? "").sort().pop() || signedAt;
-    if (contract.status !== "pendencia") patch.status = "assinado";
+    // Cobrado antes da assinatura: já segue para o pagamento, não volta para "gerar cobranças".
+    if (contract.status !== "pendencia") patch.status = deriveContractStatus({ ...contract, signers }, ...(await Promise.all([contractBillings(contract.id), getGateSettings()])));
     // Reserva o anúncio: um aviso da Clicksign chegando agora não anuncia junto (ver ensureSignedAnnounced).
     patch.signedAnnounceClaimAt = now;
   }
@@ -1319,34 +1339,41 @@ export async function registerManualSignature(input: ManualSignatureInput, actor
 
 /**
  * Todos assinaram: o contrato assinado entra nos documentos do cliente (conta para o gate da jornada) e sai o evento
- * contract.signed (cobranças, projeto de implantação, notificações). Usado pelo registro manual e pelo aviso da
- * Clicksign; `patch` é o que acabou de ser gravado no contrato (status/signedAt).
+ * contract.signed (cobranças, projeto de implantação, notificações). Usado pelo registro manual, pelo aviso da
+ * Clicksign e pelo contrato assinado fora ("externo": o arquivo anexado já é o documento); `patch` é o que acabou de
+ * ser gravado no contrato (status/signedAt).
  */
 export async function announceContractSigned(
   contract: Contract,
   patch: Partial<Contract>,
-  input: { method: "manual" | "provedor"; signerCount: number; documentHash: string },
+  input: { method: "manual" | "provedor" | "externo"; signerCount: number; documentHash: string },
   actor: UserRef,
 ): Promise<void> {
   const { documentHash } = input;
   const provider = input.method === "provedor";
-  await addContractDocument(
-    {
-      contractId: contract.id,
-      name: `Contrato ${contract.number} v${contract.version} assinado${provider ? " (Clicksign)" : ""} · ${contract.signatureEnvelopeId} · ${documentHash.slice(0, 19)}`,
-      // Pela Clicksign: o PDF assinado (com o registro das assinaturas); manual: o documento gerado pelo INTEROS.
-      url: provider ? `/api/financeiro/contratos/${contract.id}/assinado` : `/financeiro/contratos/${contract.id}/documento`,
-      category: "Contrato assinado",
-    },
-    actor,
-  );
+  const outside = input.method === "externo";
+  if (!outside) {
+    await addContractDocument(
+      {
+        contractId: contract.id,
+        name: `Contrato ${contract.number} v${contract.version} assinado${provider ? " (Clicksign)" : ""} · ${contract.signatureEnvelopeId} · ${documentHash.slice(0, 19)}`,
+        // Pela Clicksign: o PDF assinado (com o registro das assinaturas); manual: o documento gerado pelo INTEROS.
+        url: provider ? `/api/financeiro/contratos/${contract.id}/assinado` : `/financeiro/contratos/${contract.id}/documento`,
+        category: "Contrato assinado",
+      },
+      actor,
+    );
+  }
+
   await emitEvent({
     type: "contract.signed",
     actor,
     clientId: contract.clientId,
     entity: { type: "contract", id: contract.id },
-    title: `Contrato ${contract.number} assinado por todos`,
-    description: provider
+    title: outside ? `Contrato ${contract.number} já assinado fora do INTEROS` : `Contrato ${contract.number} assinado por todos`,
+    description: outside
+      ? `Arquivo assinado anexado: ${contract.signedOutside?.fileName ?? "—"}${patch.signedAt ? ` · assinado em ${formatDate(patch.signedAt)}` : ""}${contract.signedOutside?.note ? ` · ${contract.signedOutside.note}` : ""}`
+      : provider
       ? `${input.signerCount} assinatura(s) confirmada(s) pela Clicksign · hash ${documentHash.slice(0, 19)}…`
       : `${input.signerCount} assinatura(s) registrada(s) com evidência · hash ${documentHash.slice(0, 19)}…`,
     department: "financeiro",
@@ -1415,7 +1442,7 @@ export async function sendSignatureReminder(contractId: string, email: string, a
 /** O que «Gerar cobranças» criaria agora para o contrato, ou por que não dá (a mesma regra na prévia do lote e na geração). */
 export function planContractBillings(contract: Contract, billings: readonly Billing[]): { ok: true; firstDueDate: string; drafts: BillingDraft[] } | { ok: false; problem: string } {
   if (contract.status === "cancelado") return { ok: false, problem: "Contrato cancelado" };
-  if (!isSignedContract(contract)) return { ok: false, problem: "Gere as cobranças depois que todos assinarem o contrato" };
+  if (!isContractSigned(contract) && !contract.billingBeforeSignature) return { ok: false, problem: "Gere as cobranças depois que todos assinarem o contrato ou libere a cobrança antes da assinatura" };
   if (billings.some((b) => b.status !== "cancelada")) return { ok: false, problem: "As cobranças deste contrato já foram geradas" };
   const firstDueDate = contract.firstDueDate ?? defaultFirstDueDate(contract.billingDay);
   const drafts = buildBillingPlan(contract, firstDueDate);
@@ -1438,8 +1465,9 @@ export async function generateBillings(contractId: string, actor: UserRef): Prom
   await batchSet(writes.map((w) => ({ collection: COLLECTIONS.billing, id: w.id, data: w.data })));
   const created = writes.map((w) => ({ ...w.data, id: w.id }) as Billing);
 
-  const settings = await getGateSettings();
-  const status = contract.status === "pendencia" ? "pendencia" : deriveContractStatus(contract, created, settings);
+  // Relido: sem esperar a assinatura, ela pode ter chegado enquanto as cobranças eram gravadas.
+  const [settings, current] = await Promise.all([getGateSettings(), loadContract(contract.id)]);
+  const status = current.status === "pendencia" ? "pendencia" : deriveContractStatus(current, created, settings);
   await update<Contract>(COLLECTIONS.contracts, contract.id, { status, firstDueDate });
 
   const total = created.reduce((s, b) => s + b.amount, 0);
@@ -1449,7 +1477,7 @@ export async function generateBillings(contractId: string, actor: UserRef): Prom
     actor,
     clientId: contract.clientId,
     entity: { type: "contract", id: contract.id },
-    title: `${created.length} cobrança(s) geradas para o contrato ${contract.number}`,
+    title: `${created.length} cobrança(s) geradas para o contrato ${contract.number}${isContractSigned(current) ? "" : " antes da assinatura"}`,
     description: [
       count("setup") ? `adesão ${formatCurrency(contract.setupTotal)}` : null,
       count("hardware") ? `hardware ${formatCurrency(contract.hardwareTotal)}` : null,
@@ -2709,19 +2737,23 @@ export async function onContractSigned(event: DomainEvent): Promise<void> {
   const title = `Gerar cobrança e liberar: ${client?.tradeName ?? contract.number}`;
   const existing = await list<Task>(COLLECTIONS.tasks, { where: [["processId", "==", contract.id]] });
   const actor = { id: event.actorId, name: event.actorName };
-  for (const task of existing.filter((t) => t.processType === "contract" && t.origin === "evento" && t.title.startsWith("Emitir contrato e cobrança") && OPEN_TASK.has(t.status))) {
+  const done = (t: Task) => (t.origin === "evento" && t.title.startsWith("Emitir contrato e cobrança")) || t.title.startsWith(LATE_SIGNATURE_TASK_PREFIX);
+  for (const task of existing.filter((t) => t.processType === "contract" && done(t) && OPEN_TASK.has(t.status))) {
     try {
       await completeTaskInternal(task, actor);
     } catch (error) {
       console.error(`[financeiro] falha ao concluir a tarefa ${task.id} após a assinatura`, error);
     }
   }
+  // Já liberado (assinatura colhida depois, com a implantação andando): não há cobrança a gerar nem liberação a fazer.
+  if (contract.status === "liberado") return;
   if (existing.some((t) => t.title === title && t.status !== "cancelada")) return;
+  const billed = hasLockedValues(await list<Billing>(COLLECTIONS.billing, { where: [["contractId", "==", contract.id]] }));
   const holidays = await getHolidays();
   await createTaskInternal(
     {
       title,
-      description: `Contrato ${contract.number} v${contract.version} assinado por todos. Gere as cobranças, confirme o pagamento exigido e libere para a implantação.`,
+      description: `Contrato ${contract.number} v${contract.version} assinado por todos. ${billed ? "As cobranças já foram geradas: confirme" : "Gere as cobranças, confirme"} o pagamento exigido e libere para a implantação.`,
       clientId: contract.clientId,
       assigneeId,
       departmentId: "financeiro",
@@ -2731,7 +2763,7 @@ export async function onContractSigned(event: DomainEvent): Promise<void> {
       processId: contract.id,
       origin: "evento",
       sourceEventId: event.id,
-      checklist: ["Gerar cobranças", "Confirmar pagamento exigido", "Liberar para implantação"],
+      checklist: [...(billed ? [] : ["Gerar cobranças"]), "Confirmar pagamento exigido", "Liberar para implantação"],
       tags: ["financeiro", "contrato"],
     },
     actor,
@@ -2741,7 +2773,7 @@ export async function onContractSigned(event: DomainEvent): Promise<void> {
       userIds: [assigneeId],
       kind: "acao",
       title: `Contrato assinado: ${client?.tradeName ?? contract.number}`,
-      body: `Contrato ${contract.number} assinado por todos. Próximo passo: gerar cobrança e liberar.`,
+      body: `Contrato ${contract.number} assinado por todos. Próximo passo: ${billed ? "confirmar o pagamento" : "gerar cobrança"} e liberar.`,
       href: `/financeiro/contratos/${contract.id}`,
       entity: { type: "contract", id: contract.id },
       eventId: event.id,
