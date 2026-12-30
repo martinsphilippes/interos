@@ -22,7 +22,7 @@ describe("a receber em 30 dias e depois", () => {
       ],
       today,
     );
-    expect(r).toEqual({ soon: 286.5, later: 202 });
+    expect(r).toEqual({ soon: 286.5, later: 202, soonCount: 4, laterCount: 2 });
   });
 
   it("a mesma fronteira das faixas da Contas a Receber", () => {
@@ -33,13 +33,13 @@ describe("a receber em 30 dias e depois", () => {
 
   it("soma em centavos, sem sobra de ponto flutuante; lista vazia dá zero", () => {
     const tenths = Array.from({ length: 10 }, () => ({ dueDate: due("2027-01-05"), amount: 0.1 }));
-    expect(splitReceivable(tenths, today)).toEqual({ soon: 1, later: 0 });
-    expect(splitReceivable([], today)).toEqual({ soon: 0, later: 0 });
+    expect(splitReceivable(tenths, today)).toEqual({ soon: 1, later: 0, soonCount: 10, laterCount: 0 });
+    expect(splitReceivable([], today)).toEqual({ soon: 0, later: 0, soonCount: 0, laterCount: 0 });
   });
 
   it("a carga de 29/12: janeiro no curto prazo, fevereiro e março depois", () => {
     const month = (key: string, n: number, amount: number) => Array.from({ length: n }, () => ({ dueDate: due(key), amount }));
     const r = splitReceivable([...month("2027-01-05", 3, 150), ...month("2027-02-05", 3, 150), ...month("2027-03-05", 3, 150)], today);
-    expect(r).toEqual({ soon: 450, later: 900 });
+    expect(r).toEqual({ soon: 450, later: 900, soonCount: 3, laterCount: 6 });
   });
 });

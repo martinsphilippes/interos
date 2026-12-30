@@ -32,6 +32,15 @@ export function plural(count: number, singular: string, pluralForm = `${singular
   return `${number.format(count)} ${Math.abs(count) === 1 ? singular : pluralForm}`;
 }
 
+/**
+ * Nome do cliente para exibir em listas: sem o CNPJ que a Receita põe na frente da razão social do MEI
+ * ("14.744.075 ALANA CRISTINA" → "ALANA CRISTINA"). Nomes que só começam com número ("10/10/10 CONVENIÊNCIA") ficam.
+ */
+export function displayClientName(name: string): string {
+  const stripped = name.replace(/^\s*\d{2}\.?\d{3}\.?\d{3}(?:\/?\d{4}-?\d{2})?\s+(?=\S)/, "");
+  return stripped || name;
+}
+
 /** Recebe fração (0.85) e devolve "85%". */
 export function formatPercent(value: number | undefined | null): string {
   if (value === undefined || value === null || Number.isNaN(value)) return "—";

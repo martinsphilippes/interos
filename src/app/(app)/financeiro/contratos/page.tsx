@@ -8,7 +8,7 @@ import { financeCapabilities } from "@/server/finance/access";
 import { getContractsWorkspace, type KpiValue } from "@/server/finance/workspace";
 import { getEmissionLeadDays } from "@/server/finance/bank-emission";
 import { billingProviderConnected } from "@/server/integrations/billing-provider";
-import { formatDateKey, formatNumber } from "@/lib/format";
+import { formatDateKey, formatNumber, plural } from "@/lib/format";
 import { PageContainer } from "@/components/layout/page-container";
 import { Card, CardHeader, CardTitle } from "@/components/ui/card";
 import { KpiStrip } from "@/components/ui/kpi-strip";
@@ -39,16 +39,19 @@ const STATUS_OPTIONS = [
   ...(["assinado", "aguardando_pagamento", "pago", "liberado", "cancelado"] as const).map((s) => ({ value: s, label: CONTRACT_STATUS_LABELS[s] })),
 ];
 
-/** Variação vs. fim do mês anterior: % para valores, diferença absoluta para contagens. */
-function delta(kpi: KpiValue, kind: "money" | "count", upTone?: Tone, downTone?: Tone, hidden?: boolean) {
+/**
+ * Variação vs. o fim do mês anterior ("vs. 30/11"): % para valores, diferença absoluta para contagens. Só nos cartões
+ * em que a comparação faz sentido (estoque no fim do mês contra agora); "Vence até" e "Programado" não comparam.
+ */
+function delta(kpi: KpiValue, kind: "money" | "count", label: string, upTone?: Tone, downTone?: Tone, hidden?: boolean) {
   if (kpi.previous === null || (kind === "money" && hidden)) return undefined;
   const diff = kpi.value - kpi.previous;
   const direction = diff > 0 ? "up" : diff < 0 ? "down" : "flat";
   const tone = direction === "up" ? upTone : direction === "down" ? downTone : "neutral";
-  if (kind === "count") return { value: `${diff > 0 ? "+" : ""}${formatNumber(diff)}`, direction, tone, label: "vs. mês anterior" } as const;
-  if (kpi.previous === 0) return kpi.value === 0 ? ({ value: "0%", direction: "flat", tone: "neutral", label: "vs. mês anterior" } as const) : undefined;
+  if (kind === "count") return { value: `${diff > 0 ? "+" : ""}${formatNumber(diff)}`, direction, tone, label } as const;
+  if (kpi.previous === 0) return kpi.value === 0 ? ({ value: "0%", direction: "flat", tone: "neutral", label } as const) : undefined;
   const pct = (diff / kpi.previous) * 100;
-  return { value: `${Math.abs(pct).toLocaleString("pt-BR", { maximumFractionDigits: 1 })}%`, direction, tone, label: "vs. mês anterior" } as const;
+  return { value: `${Math.abs(pct).toLocaleString("pt-BR", { maximumFractionDigits: 1 })}%`, direction, tone, label } as const;
 }
 
 /**
@@ -78,6 +81,7 @@ export default async function ContractsPage({ searchParams }: { searchParams: Se
   ]);
   const { kpis, selected } = ws;
   const programadoUntil = formatDateKey(kpis.receivableSoon.until, "dd/MM");
+  const vsLabel = `vs. ${formatDateKey(kpis.previousDate, "dd/MM")}`;
   // Drill-down dos KPIs só para as telas que o usuário abre.
   const link = (key: Parameters<typeof can>[1], href: string) => (can(user, key) ? href : undefined);
 
@@ -92,41 +96,51 @@ export default async function ContractsPage({ searchParams }: { searchParams: Se
         />
 
         <KpiStrip columns={6}>
-          {/* "A receber" pelo prazo (as faixas da Contas a Receber): vencidas e a vencer em até 30 dias, com a data no
-              título; depois, "Programado" — as mensalidades que a cobrança recorrente já deixou geradas para os próximos
-              meses, ainda sem boleto. "Programado" não leva a variação do mês (é um estoque que cresce a cada mês gerado;
-              a comparação confundiria) e assim a data de corte e o prazo do boleto ficam sempre visíveis na dica (curta,
-              para caber em 2 linhas no celular de 360px; sem banco conectado, só a data).
-              O par fica nas duas primeiras posições para ficar lado a lado com 2, 3 e 6 colunas. */}
+          {/* Novo padrão dos painéis: "Vence até" (em aberto, vencendo em até 30 dias, sem as vencidas, que têm cartão
+              próprio) e "Programado" (depois de 30 dias: as mensalidades que a cobrança recorrente já gerou, ainda sem
+              boleto), com a quantidade e sem variação (são estoques que mudam com a geração dos meses). Os demais
+              comparam com o fim do mês anterior ("vs. 30/11"). O par fica nas duas primeiras posições para ficar lado a
+              lado com 2, 3 e 6 colunas. */}
           <StatCard
-            label={`A receber até ${formatDateKey(kpis.receivableSoon.until, "dd/MM")}`}
+            label={`Vence até ${programadoUntil}`}
             value={money(kpis.receivableSoon.value, hidden)}
+            count={plural(kpis.receivableSoon.count, "cobrança")}
             icon={<Wallet />}
-            tone="success"
-            delta={delta(kpis.receivableSoon, "money", "info", "info", hidden)}
-            hint="Vencidas e a vencer em até 30 dias"
-            href={link("financeiro.contas-a-receber.ver", "/financeiro/contas-a-receber")}
+            tone="info"
+            hint="Em aberto, nos próximos 30 dias"
+            href={link("financeiro.cobrancas.ver", "/financeiro/cobrancas")}
             compact
           />
           <StatCard
             label="Programado"
             value={money(kpis.receivableLater.value, hidden)}
+            count={plural(kpis.receivableLater.count, "cobrança")}
             icon={<CalendarRange />}
             tone="info"
-            hint={leadDays === null ? `Vence após ${programadoUntil}` : `Vence após ${programadoUntil} · boleto ${leadDays} dia${leadDays === 1 ? "" : "s"} antes`}
-            href={link("financeiro.contas-a-receber.ver", "/financeiro/contas-a-receber")}
+            hint={leadDays === null ? `Vence após ${programadoUntil}` : `Vence após ${programadoUntil} · boleto ${plural(leadDays, "dia")} antes`}
+            href={link("financeiro.cobrancas.ver", "/financeiro/cobrancas?aba=programadas")}
             compact
           />
-          <StatCard label="Receita recorrente" value={money(kpis.mrr.value, hidden)} icon={<CircleDollarSign />} tone="brand" delta={delta(kpis.mrr, "money", "success", "danger", hidden)} hint={hidden ? RESTRICTED_HINT : "MRR dos contratos liberados"} href={link("financeiro.recorrencia.ver", "/financeiro/recorrencia")} compact />
-          <StatCard label="Contratos ativos" value={formatNumber(kpis.activeContracts.value)} icon={<FileSignature />} tone="info" delta={delta(kpis.activeContracts, "count", "success", "danger")} hint="Liberados para implantação" href="/financeiro/contratos?status=liberado" compact />
           <StatCard
-            label="Vencidos"
+            label="Receita mensal"
+            value={money(kpis.mrr.value, hidden)}
+            icon={<CircleDollarSign />}
+            tone="brand"
+            delta={delta(kpis.mrr, "money", vsLabel, "success", "danger", hidden)}
+            hint={hidden ? RESTRICTED_HINT : "Mensalidades dos contratos liberados (MRR)"}
+            href={link("financeiro.recorrencia.ver", "/financeiro/recorrencia")}
+            compact
+          />
+          <StatCard label="Contratos ativos" value={formatNumber(kpis.activeContracts.value)} icon={<FileSignature />} tone="info" delta={delta(kpis.activeContracts, "count", vsLabel, "success", "danger")} hint="Liberados, com a vigência em curso" href="/financeiro/contratos?status=liberado" compact />
+          <StatCard
+            label="Vencido"
             value={money(kpis.overdue.value, hidden)}
+            count={kpis.overdue.count > 0 ? plural(kpis.overdue.count, "cobrança") : "nenhuma cobrança"}
             icon={<AlertCircle />}
-            tone="danger"
-            delta={delta(kpis.overdue, "money", "danger", "success", hidden)}
-            hint={`${kpis.overdue.count} cobrança(s) vencida(s)`}
-            href={link("financeiro.cobrancas.ver", "/financeiro/cobrancas?status=vencida")}
+            tone={kpis.overdue.count > 0 ? "danger" : "success"}
+            delta={delta(kpis.overdue, "money", vsLabel, "danger", "success", hidden)}
+            hint={kpis.overdue.count > 0 ? "Passou do vencimento e não foi pago" : "Tudo em dia"}
+            href={link("financeiro.cobrancas.ver", "/financeiro/cobrancas?aba=vencidas")}
             compact
           />
           <StatCard
@@ -134,7 +148,7 @@ export default async function ContractsPage({ searchParams }: { searchParams: Se
             value={formatNumber(kpis.awaitingSignature.value)}
             icon={<PenLine />}
             tone="warning"
-            delta={delta(kpis.awaitingSignature, "count", "warning", "success")}
+            delta={delta(kpis.awaitingSignature, "count", vsLabel, "warning", "success")}
             hint="Documento gerado, assinatura pendente"
             href="/financeiro/contratos?status=assinatura"
             compact

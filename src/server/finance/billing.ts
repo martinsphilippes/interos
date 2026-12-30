@@ -360,18 +360,26 @@ export function agingBucket(billing: Pick<Billing, "dueDate">, today = todayKey(
 export const RECEIVABLE_SOON_DAYS = 30;
 
 /**
- * "A receber" separado pelo prazo, com as mesmas faixas da Contas a Receber: `soon` = o que já venceu ou vence em até
- * 30 dias; `later` = o que vence depois (as mensalidades que a cobrança recorrente já gerou para os próximos meses).
- * Soma as cobranças recebidas como estão (quem chama escolhe quais: as em aberto agora, ou as em aberto numa data).
+ * "A receber" separado pelo prazo, com as mesmas faixas da Contas a Receber: `soon` = o que vence em até 30 dias (e o
+ * que já venceu, se vier na lista); `later` = o que vence depois (as mensalidades que a cobrança recorrente já gerou
+ * para os próximos meses), com as quantidades. Soma as cobranças recebidas como estão: quem chama escolhe quais (a
+ * tela de Contratos passa só as em aberto — "Vence até" e "Programado" —, porque as vencidas têm cartão próprio).
  */
-export function splitReceivable(billings: Pick<Billing, "dueDate" | "amount">[], today = todayKey()): { soon: number; later: number } {
+export function splitReceivable(billings: Pick<Billing, "dueDate" | "amount">[], today = todayKey()): { soon: number; later: number; soonCount: number; laterCount: number } {
   let soon = 0;
   let later = 0;
+  let soonCount = 0;
+  let laterCount = 0;
   for (const b of billings) {
-    if (agingBucket(b, today) === "a_vencer_31") later += b.amount;
-    else soon += b.amount;
+    if (agingBucket(b, today) === "a_vencer_31") {
+      later += b.amount;
+      laterCount += 1;
+    } else {
+      soon += b.amount;
+      soonCount += 1;
+    }
   }
   const cents = (n: number) => Math.round(n * 100) / 100;
-  return { soon: cents(soon), later: cents(later) };
+  return { soon: cents(soon), later: cents(later), soonCount, laterCount };
 }
 

@@ -440,7 +440,7 @@ export const BOLETO_EMISSION_FILTERS = ["falta_dado", "recusado"] as const;
 export type BoletoEmissionFilter = (typeof BOLETO_EMISSION_FILTERS)[number];
 export const BOLETO_FILTER_LABELS: Record<BoletoFilter | BoletoEmissionFilter, string> = {
   sem_boleto: "Sem boleto",
-  emitido: "Boleto emitido",
+  emitido: "Boleto no banco",
   pago: "Boleto pago",
   falta_dado: "Falta dado do cliente",
   recusado: "Recusado pelo banco",

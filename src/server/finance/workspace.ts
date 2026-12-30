@@ -63,13 +63,15 @@ export interface KpiValue {
 
 export interface WorkspaceKpis {
   mrr: KpiValue;
-  /** A receber em até 30 dias, com as vencidas (`until`: o último dia, AAAA-MM-DD). */
-  receivableSoon: KpiValue & { until: string };
-  /** A receber depois de 30 dias: mensalidades já geradas para os próximos meses. */
-  receivableLater: KpiValue;
+  /** "Vence até": em aberto e vencendo em até 30 dias, sem as vencidas, que têm cartão próprio (`until`: o último dia). */
+  receivableSoon: KpiValue & { until: string; count: number };
+  /** "Programado": em aberto e vencendo depois de 30 dias (as mensalidades já geradas para os próximos meses). */
+  receivableLater: KpiValue & { count: number };
   overdue: KpiValue & { count: number };
   activeContracts: KpiValue;
   awaitingSignature: KpiValue;
+  /** Data (AAAA-MM-DD) dos valores de comparação: o último dia do mês anterior. */
+  previousDate: string;
 }
 
 export interface FinanceFlow {
@@ -306,8 +308,8 @@ function redactKpis(k: WorkspaceKpis): WorkspaceKpis {
   return {
     ...k,
     mrr: { value: 0, previous: null },
-    receivableSoon: { value: 0, previous: null, until: k.receivableSoon.until },
-    receivableLater: { value: 0, previous: null },
+    receivableSoon: { value: 0, previous: null, until: k.receivableSoon.until, count: k.receivableSoon.count },
+    receivableLater: { value: 0, previous: null, count: k.receivableLater.count },
     overdue: { value: 0, previous: null, count: k.overdue.count },
   };
 }
@@ -350,10 +352,11 @@ function computeKpis(contracts: Contract[], billings: Billing[], sentEvents: Dom
 
   const active = billings.filter((b) => b.status !== "cancelada");
   const unpaidAt = (b: Billing) => b.createdAt <= prevEnd && !(b.status === "paga" && b.paidAt && b.paidAt <= prevEnd);
-  const receivableNow = active.filter((b) => b.status === "aberta" || b.status === "vencida");
-  const receivablePrev = active.filter(unpaidAt);
+  // "Vence até" e "Programado" só com as em aberto: as vencidas têm o próprio cartão (um número, uma coisa).
+  const receivableNow = active.filter((b) => b.status === "aberta");
+  const receivablePrev = active.filter((b) => unpaidAt(b) && dateKey(b.dueDate) >= prevDay);
   const overdueNow = active.filter((b) => b.status === "vencida");
-  const overduePrev = receivablePrev.filter((b) => dateKey(b.dueDate) < prevDay);
+  const overduePrev = active.filter((b) => unpaidAt(b) && dateKey(b.dueDate) < prevDay);
 
   const firstSent = new Map<string, string>();
   for (const e of sentEvents) if (e.entityId && (!firstSent.has(e.entityId) || e.occurredAt < firstSent.get(e.entityId)!)) firstSent.set(e.entityId, e.occurredAt);
@@ -372,11 +375,12 @@ function computeKpis(contracts: Contract[], billings: Billing[], sentEvents: Dom
   const prev = (v: number) => (hasHistory ? v : null);
   return {
     mrr: { value: released.reduce((s, c) => s + c.monthlyTotal, 0), previous: prev(activePrev.reduce((s, c) => s + c.monthlyTotal, 0)) },
-    receivableSoon: { value: receivableNowSplit.soon, previous: prev(receivablePrevSplit.soon), until: addDaysKey(today, RECEIVABLE_SOON_DAYS) },
-    receivableLater: { value: receivableNowSplit.later, previous: prev(receivablePrevSplit.later) },
+    receivableSoon: { value: receivableNowSplit.soon, previous: prev(receivablePrevSplit.soon), until: addDaysKey(today, RECEIVABLE_SOON_DAYS), count: receivableNowSplit.soonCount },
+    receivableLater: { value: receivableNowSplit.later, previous: prev(receivablePrevSplit.later), count: receivableNowSplit.laterCount },
     overdue: { value: sum(overdueNow), previous: prev(sum(overduePrev)), count: overdueNow.length },
     activeContracts: { value: released.length, previous: prev(activePrev.length) },
     awaitingSignature: { value: awaitingNow.length, previous: prev(awaitingPrev.length) },
+    previousDate: prevDay,
   };
 }
 

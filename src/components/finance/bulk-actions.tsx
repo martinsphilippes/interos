@@ -423,7 +423,10 @@ export function BulkEmissionBar({ pick, selection, leftOut, leadDays }: { pick: 
   return (
     <>
       <BulkBar
-        visible={selectable.length > 0 || incompleteClients > 0}
+        // Só quando há o que fazer agora: prontas (vencem dentro do prazo do banco), algo marcado, recusas ou cadastro
+        // incompleto. Antes a barra ocupava o topo da lista mesmo sem nada para emitir; as caixas de marcar continuam
+        // nas linhas, e marcar uma faz a barra aparecer.
+        visible={ready.length > 0 || marked > 0 || retry.length > 0 || refused.length > 0 || incompleteClients > 0}
         selection={selection}
         quickIds={quick.ids}
         quickLabel={quick.label}

@@ -3,7 +3,7 @@
  * "Z" com e sem milissegundos e o fuso de Brasília ("…-03:00").
  */
 import { describe, expect, it } from "vitest";
-import { latestInstant, plural } from "@/lib/format";
+import { displayClientName, latestInstant, plural } from "@/lib/format";
 
 describe("latestInstant", () => {
   it("escolhe pelo tempo e devolve o texto original", () => {
@@ -25,5 +25,15 @@ describe("plural", () => {
     expect(plural(0, "cobrança")).toBe("0 cobranças");
     expect(plural(1068, "cobrança")).toBe("1.068 cobranças");
     expect(plural(2, "mês", "meses")).toBe("2 meses");
+  });
+});
+
+describe("displayClientName", () => {
+  it("tira o CNPJ da frente do nome do MEI e mantém nomes que só começam com número", () => {
+    expect(displayClientName("14.744.075 ALANA CRISTINA SOUZA")).toBe("ALANA CRISTINA SOUZA");
+    expect(displayClientName("22034670 ANA MIKAELY SILVA")).toBe("ANA MIKAELY SILVA");
+    expect(displayClientName("10/10/10 CONVENIENCIA LTDA")).toBe("10/10/10 CONVENIENCIA LTDA");
+    expect(displayClientName("Padaria Pão de Mel")).toBe("Padaria Pão de Mel");
+    expect(displayClientName("14.744.075")).toBe("14.744.075");
   });
 });
