@@ -56,6 +56,12 @@ export function toZonedDate(value: Date): Date {
   return new Date(p.year, p.month - 1, p.day, p.hour, p.minute, p.second, value.getMilliseconds());
 }
 
+/** Saudação pela hora no fuso da operação. */
+export function dayGreeting(now: Date): "Bom dia" | "Boa tarde" | "Boa noite" {
+  const hour = toZonedDate(now).getHours();
+  return hour < 12 ? "Bom dia" : hour < 18 ? "Boa tarde" : "Boa noite";
+}
+
 /** Chave AAAA-MM-DD do instante no fuso da operação. */
 export function dateKey(value: string | Date | undefined | null): string {
   const d = toDate(value);

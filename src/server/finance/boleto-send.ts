@@ -39,7 +39,6 @@ import {
   currentSend,
   dailyRoom,
   DEFAULT_DAILY_LIMIT,
-  deviceBoletoText,
   deviceSendLinks,
   inSendHours,
   latestBoletoTemplates,
@@ -61,6 +60,8 @@ import {
   type SendBlock,
   type SendGroup,
 } from "@/domain/boleto-send";
+import { boletoText, boletoTextValues, DEFAULT_BOLETO_TEXT, sampleBoletoValues, type BoletoLinks, type BoletoTextValues } from "@/domain/boleto-text";
+import { boletoTextFor, type BoletoMessageText } from "@/domain/boleto-variation";
 import { fillTemplate } from "@/domain/message-variables";
 import { displayPhone, mobileDigits, toInternationalDigits } from "@/domain/phone";
 import { PORTAL_BOLETO_URL_MASK, PORTAL_URL_MASK, portalBoletoUrl } from "@/domain/portal";
@@ -80,6 +81,7 @@ import {
 } from "@/domain/types";
 import { dateKey } from "@/lib/format";
 import { assertContractsAccess, filterContractsByScope } from "./access";
+import { currentBoletoText, type CurrentBoletoText } from "./boleto-message";
 import { billingBoletoPdf, productionCollection, renderBoletoPdf } from "./boleto-pdf";
 import { billingLabel, generatedBoletoRef } from "./billing-message";
 import { SYSTEM_ACTOR } from "./billing";
@@ -606,7 +608,11 @@ export interface DeviceStepResult {
 }
 
 /** Quem lê o histórico não abre o portal do cliente por ele. */
-const MASKED_LINKS = { pdf: PORTAL_BOLETO_URL_MASK, portal: PORTAL_URL_MASK };
+const MASKED_LINKS: BoletoLinks = { pdf: PORTAL_BOLETO_URL_MASK, portal: PORTAL_URL_MASK };
+
+/** Os dados de uma cobrança que entram no texto. */
+const valuesFor = ({ billing, mobile }: SendContext, client: Client, beneficiary: Beneficiary, links: BoletoLinks | null) =>
+  boletoTextValues({ billing, client, contactName: mobile?.contact?.name, beneficiary, links });
 
 const isOpenOnDevice = (send: BillingBoletoSend | undefined): send is BillingBoletoSend => send?.via === "aparelho" && send.status === "aberta";
 
@@ -630,18 +636,18 @@ async function dropDeviceSend(billingId: string, next: (send: BillingBoletoSend)
 export async function stepDeviceSends(user: CurrentUser, step: DeviceStep, now: Date = new Date()): Promise<DeviceStepResult> {
   const actor = actorOf(user);
   const { sent = [], opened = [], later = [], wrong = [], release = [], prepare = [] } = step;
-  const [contexts, beneficiary] = await Promise.all([contextsFor(user, [...sent, ...opened, ...later, ...wrong, ...release, ...prepare], now), requireBeneficiary()]);
+  const [contexts, beneficiary, current] = await Promise.all([contextsFor(user, [...sent, ...opened, ...later, ...wrong, ...release, ...prepare], now), requireBeneficiary(), currentBoletoText()]);
   const byId = new Map(contexts.map((c) => [c.billing.id, c]));
   const each = (ids: string[], run: (ctx: SendContext) => Promise<unknown>) => Promise.all(ids.flatMap((id) => byId.get(id) ?? []).map(run));
   const at = now.toISOString();
   await each(opened, (c) => changeSend(c.billing.id, ({ boletoSend: send }) => (isOpenOnDevice(send) && !send.openedAt ? { ...send, openedAt: at } : undefined)));
   await each(sent, (c) => confirmDeviceSend(c, beneficiary, actor, at));
   await each(later, (c) => dropDeviceSend(c.billing.id, () => null));
-  await each(wrong, (c) => dropDeviceSend(c.billing.id, (send) => ({ ...failed(send, "Número errado ou sem WhatsApp: corrija o celular no cadastro do cliente"), linkId: undefined })));
+  await each(wrong, (c) => dropDeviceSend(c.billing.id, (send) => ({ ...failed(send, "Número errado ou sem WhatsApp: corrija o celular no cadastro do cliente"), linkId: undefined, text: undefined })));
   await each(release, (c) => dropDeviceSend(c.billing.id, (send) => (send.openedAt || send.by !== actor.id ? undefined : null)));
 
   const out: DeviceStepResult = { ready: [], refused: [] };
-  const prepared = await Promise.all(prepare.map(async (id) => (byId.has(id) ? prepareDeviceSend(byId.get(id)!, beneficiary, actor, now) : { id, text: "Cobrança não encontrada" })));
+  const prepared = await Promise.all(prepare.map(async (id) => (byId.has(id) ? prepareDeviceSend(byId.get(id)!, current, beneficiary, actor, now) : { id, text: "Cobrança não encontrada" })));
   for (const p of prepared) {
     if ("app" in p) out.ready.push(p);
     else out.refused.push(p);
@@ -649,7 +655,7 @@ export async function stepDeviceSends(user: CurrentUser, step: DeviceStep, now: 
   return out;
 }
 
-async function prepareDeviceSend(ctx: SendContext, beneficiary: Beneficiary, actor: UserRef, now: Date): Promise<DeviceConversation | { id: string; text: string }> {
+async function prepareDeviceSend(ctx: SendContext, message: BoletoMessageText, beneficiary: Beneficiary, actor: UserRef, now: Date): Promise<DeviceConversation | { id: string; text: string }> {
   const { billing: b, client, mobile } = ctx;
   if (ctx.block || !client || !mobile) return { id: b.id, text: ctx.block?.text ?? "Sem celular do cliente no cadastro" };
   const at = now.toISOString();
@@ -670,9 +676,10 @@ async function prepareDeviceSend(ctx: SendContext, beneficiary: Beneficiary, act
   if (!claimed) return { id: b.id, text: refusal };
   await discardLink(unusedLinkId);
   const link = await createMessagePortalLink({ clientId: client.id, contractId: b.contractId, label: `Boleto · ${billingLabel(b)}` }, actor);
-  if (link) await changeSend(b.id, ({ boletoSend: send }) => (isOpenOnDevice(send) && send.at === at ? { ...send, linkId: link.linkId } : undefined));
-  const text = deviceBoletoText(b, client, beneficiary, link ? { pdf: portalBoletoUrl(link.url, ref), portal: link.url } : null);
-  return { id: b.id, client: clientName(client), contact: mobile.name, phone: displayPhone(mobile.to), amount: b.amount, dueDate: b.dueDate, ...deviceSendLinks(mobile.to, text), at };
+  const values = valuesFor(ctx, client, beneficiary, link ? { pdf: portalBoletoUrl(link.url, ref), portal: link.url } : null);
+  const text = boletoTextFor(message, values, b.id, now);
+  await changeSend(b.id, ({ boletoSend: send }) => (isOpenOnDevice(send) && send.at === at ? { ...send, linkId: link?.linkId, text: text === DEFAULT_BOLETO_TEXT ? undefined : text } : undefined));
+  return { id: b.id, client: clientName(client), contact: mobile.name, phone: displayPhone(mobile.to), amount: b.amount, dueDate: b.dueDate, ...deviceSendLinks(mobile.to, boletoText(text, values)), at };
 }
 
 async function confirmDeviceSend(ctx: SendContext, beneficiary: Beneficiary, actor: UserRef, at: string): Promise<void> {
@@ -682,14 +689,14 @@ async function confirmDeviceSend(ctx: SendContext, beneficiary: Beneficiary, act
   const confirmed = await changeSend(b.id, ({ boletoSend: current }) => {
     if (!isOpenOnDevice(current)) return undefined;
     send = current;
-    return { ...current, status: "enviada", at, communicationId };
+    return { ...current, status: "enviada", at, communicationId, text: undefined };
   });
   if (!confirmed || !send || !client) return;
   const { communication } = await sendOrRecord({
     id: communicationId,
     channel: "whatsapp",
     to: send.to,
-    text: deviceBoletoText(b, client, beneficiary, send.linkId ? MASKED_LINKS : null),
+    text: boletoText(send.text ?? DEFAULT_BOLETO_TEXT, valuesFor(ctx, client, beneficiary, send.linkId ? MASKED_LINKS : null)),
     clientId: client.id,
     contactId: ctx.mobile?.to === send.to ? ctx.mobile?.contact?.id : undefined,
     templateKey: "boleto_lote",
@@ -908,27 +915,35 @@ function templateState(templates: MessageTemplate[]): MetaSendStatus["template"]
   return { state: "recusada", kind: boletoTemplateOf(refused.name)?.kind, name: refused.name, reason: refused.rejectedReason };
 }
 
-/** A mensagem de cada via com dados inventados (na do aparelho, sem os links); null: falta o beneficiário. */
-export async function sampleBoletoTexts(): Promise<{ meta: string; device: string } | null> {
-  const [beneficiary, templates] = await Promise.all([boletoBeneficiary(), listTemplates()]);
+/** A mensagem de cada via: a da Meta pronta, com dados inventados; a do aparelho, o texto e os dados para a prévia. */
+export interface BoletoMessages {
+  meta: string;
+  device: CurrentBoletoText & { sample: BoletoTextValues };
+}
+
+/** null: falta o beneficiário do contrato de cobrança, que vai nas duas mensagens. */
+export async function boletoMessages(): Promise<BoletoMessages | null> {
+  const [beneficiary, templates, current] = await Promise.all([boletoBeneficiary(), listTemplates(), currentBoletoText()]);
   if (!beneficiary) return null;
   const kind = sendableBoletoTemplate(templates)?.kind ?? "botao";
   return {
     meta: fillTemplate(boletoTemplateBody(kind, beneficiary), boletoTemplateParams(kind, SAMPLE_BILLING, SAMPLE_CLIENT)),
-    device: deviceBoletoText(SAMPLE_BILLING, SAMPLE_CLIENT, beneficiary, null),
+    device: { ...current, sample: sampleBoletoValues(beneficiary) },
   };
 }
 
 /** O texto que cada via manda para esta cobrança (com os links mascarados). */
 export async function previewBoletoSend(user: CurrentUser, billingId: string): Promise<{ client: string; contact?: string; phone?: string; meta: string; device: string }> {
-  const [[ctx], beneficiary, templates] = await Promise.all([contextsFor(user, [billingId], new Date()), requireBeneficiary(), listTemplates()]);
+  const now = new Date();
+  const [[ctx], beneficiary, templates, current] = await Promise.all([contextsFor(user, [billingId], now), requireBeneficiary(), listTemplates(), currentBoletoText()]);
   if (!ctx?.client || !ctx.contract) throw new BusinessError("Cobrança não encontrada");
   const kind = sendableBoletoTemplate(templates)?.kind ?? "botao";
+  const values = valuesFor(ctx, ctx.client, beneficiary, MASKED_LINKS);
   return {
     client: clientName(ctx.client),
     contact: ctx.mobile?.name,
     phone: displayPhone(ctx.mobile?.to) || undefined,
     meta: fillTemplate(boletoTemplateBody(kind, beneficiary), boletoTemplateParams(kind, ctx.billing, ctx.client)),
-    device: deviceBoletoText(ctx.billing, ctx.client, beneficiary, MASKED_LINKS),
+    device: boletoText(boletoTextFor(current, values, billingId, now), values),
   };
 }

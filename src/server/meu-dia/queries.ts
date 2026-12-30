@@ -50,7 +50,7 @@ import {
 } from "@/domain/types";
 import { DEPARTMENT_LABELS, PRIORITY_WEIGHT, type DepartmentKey, type Priority } from "@/domain/constants";
 import { PAYABLE_STATUS_LABELS } from "@/domain/commissions";
-import { formatCurrency } from "@/lib/format";
+import { dayGreeting, formatCurrency } from "@/lib/format";
 import { computeKpiBatch, kpiHref, monthPeriod, type KpiResult } from "@/server/kpis/queries";
 import { CONTRACT_STATUS_LABELS } from "@/components/clients/labels";
 import type {
@@ -86,7 +86,6 @@ export type { MeuDiaData, MeuDiaScope } from "@/components/meu-dia/model";
 const TZ = "America/Sao_Paulo";
 const keyFormat = new Intl.DateTimeFormat("en-CA", { timeZone: TZ, year: "numeric", month: "2-digit", day: "2-digit" });
 const timeFormat = new Intl.DateTimeFormat("pt-BR", { timeZone: TZ, hour: "2-digit", minute: "2-digit" });
-const hourFormat = new Intl.DateTimeFormat("en-US", { timeZone: TZ, hour: "numeric", hourCycle: "h23" });
 const longDateFormat = new Intl.DateTimeFormat("pt-BR", { timeZone: TZ, weekday: "long", day: "numeric", month: "long", year: "numeric" });
 const MONTHS_SHORT = ["jan", "fev", "mar", "abr", "mai", "jun", "jul", "ago", "set", "out", "nov", "dez"];
 const HOUR_MS = 3_600_000;
@@ -131,13 +130,6 @@ function ago(iso: string, nowMs: number): string {
 
 function until(iso: string, nowMs: number): string {
   return `em ${humanDuration(new Date(iso).getTime() - nowMs)}`;
-}
-
-function greetingFor(now: Date): string {
-  const hour = Number(hourFormat.format(now)) % 24;
-  if (hour < 12) return "Bom dia";
-  if (hour < 18) return "Boa tarde";
-  return "Boa noite";
 }
 
 function plural(count: number, singular: string, pluralForm: string): string {
@@ -1312,7 +1304,7 @@ export async function getMeuDia(user: CurrentUser, requestedScope: MeuDiaScope =
     scope,
     canToggleScope: scopeInfo.canToggle,
     teamSize: members.length,
-    greeting: greetingFor(now),
+    greeting: dayGreeting(now),
     todayLabel: longDateFormat.format(now),
     summaryLine: summaryParts.join(" · "),
     stats,

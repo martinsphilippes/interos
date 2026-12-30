@@ -131,6 +131,10 @@ export const boletoQueuePausedSchema = z.object({ paused: z.boolean() });
 /** Um passo da via do aparelho (ver `stepDeviceSends`). */
 const deviceStepIds = z.array(id("Cobrança")).max(50).optional();
 export const deviceSendStepSchema = z.object({ sent: deviceStepIds, opened: deviceStepIds, later: deviceStepIds, wrong: deviceStepIds, release: deviceStepIds, prepare: z.array(id("Cobrança")).max(10).optional() });
+/** «Editar a mensagem»: o que o texto precisa ter é conferido em src/domain/boleto-text.ts. */
+export const boletoTextSchema = z.object({ text: z.string().max(5000, "A mensagem ficou grande demais") });
+/** «Variar as palavras» da mensagem. */
+export const boletoVariationSchema = z.object({ vary: z.boolean() });
 export const boletoTestSchema = z.object({ phone: z.string().trim().min(1, "Digite o celular com DDD").max(30, "Celular inválido") });
 /** «Gerar cobranças»: `batch` = item de um lote (a tela atualiza uma vez só, no fim). */
 export const generateBillingsSchema = z.object({ contractId: id("Contrato"), batch: z.boolean().optional() });

@@ -189,11 +189,11 @@ export async function consultTitle(deps: CobrancaDeps, payload: string, nossoNum
   }
 }
 
-/** Uma página da lista de títulos pagos (até 50). Recusa "solicitação inexistente" = lista vazia (ver isEmptyPaidList). */
+/** Uma página da lista de títulos pagos (até 50). Recusa "não há dados para esta pesquisa" = lista vazia (ver isEmptyPaidList). */
 export async function listPaidTitlesPage(deps: CobrancaDeps, payload: string): Promise<PaidTitlesPage> {
   const response = await cobrancaRequest(deps, COBRANCA_PATHS.listarPagos, payload);
   if (response.status < 200 || response.status >= 300) {
-    if (response.status < 500 && isEmptyPaidList(response.json)) return { titles: [], page: 0, more: false };
+    if (response.status < 500 && isEmptyPaidList(response.json, response.status)) return { titles: [], page: 0, more: false };
     throw new BradescoError(bradescoErrorMessage(response.json, response.status), "resposta", response.status, response.diagnostic);
   }
   try {

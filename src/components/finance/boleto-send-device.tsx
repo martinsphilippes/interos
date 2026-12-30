@@ -1,17 +1,23 @@
 "use client";
 
 import * as React from "react";
-import { ExternalLink, MessageCircle, Square } from "lucide-react";
-import type { BoletoSendRow } from "@/server/finance/boleto-send";
+import { ExternalLink, MessageCircle, Pencil, Square } from "lucide-react";
+import type { BoletoMessages, BoletoSendRow } from "@/server/finance/boleto-send";
+import { setBoletoVariationAction } from "@/server/finance/boleto-send-actions";
 import { deviceSendLinks } from "@/domain/boleto-send";
+import { boletoVariationCount } from "@/domain/boleto-variation";
 import { formatCurrency, formatDate, formatNumber } from "@/lib/format";
 import { isIosSafari } from "@/lib/ios";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Progress } from "@/components/ui/progress";
 import { SegmentedControl } from "@/components/ui/segmented-control";
-import { Notice, openConversation, SampleDialog, type DeviceTarget } from "./boleto-send-parts";
+import { Switch } from "@/components/ui/switch";
+import { callAction } from "@/components/portal-contador/use-run";
+import { BoletoMessageDialog } from "./boleto-message-dialog";
+import { Notice, openConversation, SampleDialog, useMessageExample, type DeviceTarget } from "./boleto-send-parts";
 import type { DeviceOutcome, DeviceRun, DeviceRunState } from "./device-run";
+import { useFinanceAction } from "./use-finance-action";
 
 const TARGETS: { value: DeviceTarget; label: string }[] = [
   { value: "app", label: "Aplicativo do WhatsApp" },
@@ -25,7 +31,8 @@ export function DeviceSendCard({
   run,
   state,
   chosen,
-  sample,
+  message,
+  canEditMessage,
   target,
   onTarget,
 }: {
@@ -33,11 +40,13 @@ export function DeviceSendCard({
   state: DeviceRunState;
   /** Os que a pessoa deixou marcados para enviar. */
   chosen: BoletoSendRow[];
-  sample?: string;
+  /** O texto em uso e os dados inventados da prévia. */
+  message?: BoletoMessages["device"];
+  canEditMessage: boolean;
   target: DeviceTarget;
   onTarget: (target: DeviceTarget) => void;
 }) {
-  const [testing, setTesting] = React.useState(false);
+  const [dialog, setDialog] = React.useState<"mensagem" | "teste" | null>(null);
   const ios = React.useSyncExternalStore(neverChanges, isIosSafari, () => false);
   return (
     <Card className="flex flex-col">
@@ -59,14 +68,20 @@ export function DeviceSendCard({
                 : ios
                   ? "Cada conversa abre direto no aplicativo. No iPad, deixe o Safari e o WhatsApp lado a lado na tela: são dois toques por cliente."
                   : "Na primeira conversa, o navegador pergunta se pode abrir o WhatsApp: marque «Sempre permitir»."}{" "}
-              Envie em partes ao longo do dia: muita mensagem igual em pouco tempo pode fazer o WhatsApp bloquear o seu número.
+              Envie em partes ao longo do dia: muita mensagem em pouco tempo pode fazer o WhatsApp bloquear o seu número.
             </p>
+            {message ? <VariationSwitch message={message} canEdit={canEditMessage} /> : null}
             <div className="mt-auto flex flex-wrap gap-2 max-sm:*:flex-1">
-              <Button className="h-11 md:h-9" disabled={chosen.length === 0 || !sample} onClick={() => run.start(chosen.map((r) => r.id))}>
+              <Button className="h-11 md:h-9" disabled={chosen.length === 0 || !message} onClick={() => run.start(chosen.map((r) => r.id))}>
                 <MessageCircle /> Começar: {formatNumber(chosen.length)} conversa{chosen.length === 1 ? "" : "s"}
               </Button>
-              {sample ? (
-                <Button variant="ghost" className="h-11 md:h-9" aria-label="Fazer um teste pelo WhatsApp deste aparelho" onClick={() => setTesting(true)}>
+              {message && canEditMessage ? (
+                <Button variant="outline" className="h-11 md:h-9" onClick={() => setDialog("mensagem")}>
+                  <Pencil /> Editar a mensagem
+                </Button>
+              ) : null}
+              {message ? (
+                <Button variant="ghost" className="h-11 md:h-9" aria-label="Fazer um teste pelo WhatsApp deste aparelho" onClick={() => setDialog("teste")}>
                   Fazer um teste
                 </Button>
               ) : null}
@@ -74,16 +89,45 @@ export function DeviceSendCard({
           </>
         )}
       </CardContent>
-      {testing && sample ? (
-        <SampleDialog
-          title="Mensagem pelo aplicativo"
-          text={sample}
-          note="No envio de verdade vão também o link do boleto em PDF e o do portal do cliente."
-          test={{ label: "Abrir no WhatsApp", onTest: (phone) => openConversation(deviceSendLinks(phone, sample), target) }}
-          onClose={() => setTesting(false)}
-        />
-      ) : null}
+      {message && dialog === "mensagem" ? <BoletoMessageDialog message={message} onClose={() => setDialog(null)} /> : null}
+      {message && dialog === "teste" ? <DeviceTestDialog message={message} target={target} onClose={() => setDialog(null)} /> : null}
     </Card>
+  );
+}
+
+/** «Variar as palavras»: um toque liga ou desliga. Quem não edita a mensagem só vê quando está ligada. */
+function VariationSwitch({ message, canEdit }: { message: BoletoMessages["device"]; canEdit: boolean }) {
+  const { run } = useFinanceAction();
+  const [on, setOn] = React.useOptimistic(message.vary);
+  const count = boletoVariationCount(message.text);
+  const change = (vary: boolean) =>
+    run(
+      () => {
+        setOn(vary);
+        return callAction(() => setBoletoVariationAction({ vary }));
+      },
+      vary ? "Variação ligada. Vale da próxima conversa em diante." : "Variação desligada: todos recebem o mesmo texto.",
+    );
+  const what = on ? (count === 1 ? "1 trecho do texto muda" : `${count} trechos do texto mudam`) : "Troca alguns trechos do texto";
+  const description =
+    on && count === 0
+      ? "Nenhum trecho deste texto muda: ele não tem frase que o INTEROS saiba trocar."
+      : `${what} de um cliente para outro, com o mesmo sentido. Nome, valor, datas e links ficam iguais.`;
+  if (!canEdit) return on ? <p className="text-sm text-muted">{description}</p> : null;
+  return <Switch label="Variar as palavras" description={description} checked={on} onCheckedChange={change} className="rounded-lg border border-border px-3 py-2.5" />;
+}
+
+function DeviceTestDialog({ message, target, onClose }: { message: BoletoMessages["device"]; target: DeviceTarget; onClose: () => void }) {
+  const { example, another } = useMessageExample(message);
+  return (
+    <SampleDialog
+      title="Mensagem pelo aplicativo"
+      text={example}
+      onAnother={another}
+      note={/\{link/.test(message.text) ? "Os links de verdade só entram no envio ao cliente." : undefined}
+      test={{ label: "Abrir no WhatsApp", onTest: (phone) => openConversation(deviceSendLinks(phone, example), target) }}
+      onClose={onClose}
+    />
   );
 }
 

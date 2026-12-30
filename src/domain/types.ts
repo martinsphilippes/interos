@@ -1427,6 +1427,11 @@ export interface BillingBoletoSend {
   /** Pelo aparelho: link do portal que foi na mensagem e a hora em que a conversa foi aberta. */
   linkId?: string;
   openedAt?: string;
+  /**
+   * Pelo aparelho, enquanto ninguém diz se enviou: o texto com que a conversa foi separada, já com as palavras sorteadas
+   * para ela (sem ele, o padrão). O registro do envio guarda o que o cliente recebeu, mesmo que alguém edite no meio.
+   */
+  text?: string;
   error?: string;
   /** Não dá para saber se a mensagem saiu (a conexão caiu no meio): mandar de novo pode repetir. */
   uncertain?: boolean;

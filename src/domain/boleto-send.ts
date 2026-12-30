@@ -177,39 +177,8 @@ const HELLO = "Olá! Aqui é a Intercert.";
 const checkLine = (b: Beneficiary) => `Confira antes de pagar: o beneficiário é ${b.name}, CNPJ ${b.document}.`;
 const BYE = "Dúvidas? Responda esta mensagem.";
 
-type SendBilling = Pick<Billing, "type" | "competence" | "amount" | "dueDate" | "boleto" | "pix">;
-
-/** Os links que vão na mensagem: o PDF do boleto e o portal do cliente, onde cada código tem o botão de copiar. */
-export interface BoletoLinks {
-  pdf: string;
-  portal: string;
-}
-
-/**
- * Texto da via do aparelho: tudo para pagar numa mensagem só, porque por ali não dá para mandar o PDF junto. Cada código
- * vai sozinho na linha dele.
- */
-export function deviceBoletoText(b: SendBilling, client: Pick<Client, "legalName" | "tradeName">, beneficiary: Beneficiary, links: BoletoLinks | null): string {
-  const pix = b.pix?.copiaECola?.trim();
-  return [
-    HELLO,
-    "",
-    `O boleto da ${boletoSubject(b)} de ${boletoPayerName(client)} já está disponível.`,
-    "",
-    `Valor: ${formatCurrency(b.amount)}`,
-    `Vencimento: ${formatDate(b.dueDate)}`,
-    ...(links ? ["", `Boleto em PDF: ${links.pdf}`] : []),
-    "",
-    "Código do boleto:",
-    b.boleto?.linhaDigitavel?.trim() ?? "",
-    ...(pix ? ["", "Pix copia e cola:", pix] : []),
-    ...(links ? ["", `Para copiar com um toque, abra o portal do cliente: ${links.portal}`] : []),
-    "",
-    checkLine(beneficiary),
-    "",
-    BYE,
-  ].join("\n");
-}
+/** O que a mensagem lê da cobrança. */
+export type SendBilling = Pick<Billing, "type" | "competence" | "amount" | "dueDate" | "boleto" | "pix">;
 
 /**
  * Conversa já com o número e o texto. "app": o WhatsApp instalado (não abre aba nova); "ios": o endereço que o Safari do

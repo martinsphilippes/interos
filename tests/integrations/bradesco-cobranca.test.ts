@@ -609,10 +609,15 @@ describe("Cobrança com QR Code: cliente HTTP contra um servidor local com mTLS"
     expect(seen.map((r) => JSON.parse(r.body).paginaAnterior)).toEqual(Array.from({ length: 22 }, (_, i) => i));
   });
 
-  it("lista de pagos: \"solicitação inexistente\" é lista vazia; outra recusa vem com a mensagem do banco", async () => {
-    reply = { status: 400, body: { status: 400, mensagem: "Parâmetros informados inválidos", causa: "CBTT0157 - SOLICITACAO INEXISTENTE" } };
-    await expect(listPaidTitlesPage(deps(), listaPayload(0))).resolves.toEqual({ titles: [], page: 0, more: false });
-    await expect(listPaidTitles(deps(), listaPayload)).resolves.toEqual({ titles: [], complete: true });
+  it("lista de pagos: \"não há dados para esta pesquisa\" é lista vazia; outra recusa vem com a mensagem do banco", async () => {
+    for (const body of [
+      { status: 412, mensagem: "Falha ao atender a requisição.", causa: "CBTT0021 - NÃO HÁ DADOS PARA ESTA PESQUISA" },
+      { status: 400, mensagem: "Parâmetros informados inválidos", causa: "CBTT0157 - SOLICITACAO INEXISTENTE" },
+    ]) {
+      reply = { status: body.status, body };
+      await expect(listPaidTitlesPage(deps(), listaPayload(0))).resolves.toEqual({ titles: [], page: 0, more: false });
+      await expect(listPaidTitles(deps(), listaPayload)).resolves.toEqual({ titles: [], complete: true });
+    }
     reply = { status: 400, body: { status: 400, mensagem: "Parâmetros informados inválidos", causa: "CBTT0558 - DATA INICIAL MAIOR QUE DATA FINAL" } };
     await expect(listPaidTitlesPage(deps(), listaPayload(0))).rejects.toMatchObject({ code: "resposta", status: 400, message: "O Bradesco recusou (400): Parâmetros informados inválidos · CBTT0558 - DATA INICIAL MAIOR QUE DATA FINAL" });
     reply = { status: 503, body: { mensagem: "Serviço indisponível" } };

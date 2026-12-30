@@ -11,7 +11,6 @@ import {
   currentSend,
   dailyRoom,
   daysToSend,
-  deviceBoletoText,
   deviceSendLinks,
   inSendHours,
   nextBoletoTemplateName,
@@ -20,7 +19,6 @@ import {
   refusalKind,
   SAMPLE_BILLING,
   SAMPLE_BOLETO_LINE,
-  SAMPLE_CLIENT,
   sendableBoletoTemplate,
   sendGroup,
   sendInProgressOrDone,
@@ -127,32 +125,12 @@ describe("textos", () => {
     expect(boletoSubject({ type: "setup", competence: "2027-03" })).toBe("adesão");
   });
   const beneficiary = { name: "EMPRESA LTDA", document: "11.222.333/0001-81" };
-  const links = { pdf: "https://x.com/portal/t/boleto/1", portal: "https://x.com/portal/t" };
-  it("pelo aplicativo: valor, vencimento, código e Pix sozinhos na linha, PDF, portal e beneficiário", () => {
-    const text = deviceBoletoText(SAMPLE_BILLING, SAMPLE_CLIENT, beneficiary, links);
-    expect(text.split("\n")).toEqual(expect.arrayContaining([SAMPLE_BILLING.boleto!.linhaDigitavel, SAMPLE_BILLING.pix!.copiaECola, `Boleto em PDF: ${links.pdf}`]));
-    for (const part of ["mensalidade de janeiro/2027 de CLIENTE DE EXEMPLO LTDA", "R$\u00a0150,00", "05/01/2027", `portal do cliente: ${links.portal}\n`, "EMPRESA LTDA, CNPJ 11.222.333/0001-81"]) expect(text).toContain(part);
-  });
-  it("pelo aplicativo: sem link ou sem Pix, a linha não aparece", () => {
-    expect(deviceBoletoText(SAMPLE_BILLING, SAMPLE_CLIENT, beneficiary, null)).not.toMatch(/PDF|portal/);
-    expect(deviceBoletoText({ ...SAMPLE_BILLING, pix: undefined }, SAMPLE_CLIENT, beneficiary, links)).not.toContain("Pix");
-  });
   it("endereços: o texto vai inteiro, com acento, & e quebra de linha", () => {
     const text = "Olá & até\nlogo #1";
     const { app, ios, web } = deviceSendLinks("+55 (88) 99811-2040", text);
     expect(app.startsWith("whatsapp://send?phone=5588998112040&text=")).toBe(true);
     expect(ios.startsWith("https://wa.me/5588998112040?text=")).toBe(true);
     for (const url of [ios, web]) expect(new URL(url).searchParams.get("text")).toBe(text);
-  });
-  it("o endereço do aplicativo tem folga para o limite do Windows (cerca de 2 mil letras), mesmo no maior texto", () => {
-    const portal = `https://interos.com.br/portal/${"x".repeat(43)}`;
-    const text = deviceBoletoText(
-      { ...SAMPLE_BILLING, amount: 12345.67, competence: "2027-03", pix: { copiaECola: "00020101021226910014BR.GOV.BCB.PIX2569".padEnd(230, "a b/") } },
-      { legalName: "EMPRESA DE NOME COMPRIDO E COM ACENTO É ".repeat(5), tradeName: "" },
-      { name: "INTER SERVICOS ADMINISTRATIVOS LTDA", document: "33.416.079/0001-95" },
-      { portal, pdf: `${portal}/boleto/63630000001` },
-    );
-    expect(deviceSendLinks("5588998112040", text).app.length).toBeLessThan(2_000);
   });
   it("modelos: as variáveis do texto são as que vão preenchidas, cada uma numa linha só", () => {
     for (const kind of ["botao", "codigo"] as const) {
