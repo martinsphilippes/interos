@@ -1,12 +1,12 @@
 import type { Metadata } from "next";
-import { AlertCircle, CircleDollarSign, FileSignature, PenLine, Wallet } from "lucide-react";
+import { AlertCircle, CalendarRange, CircleDollarSign, FileSignature, PenLine, Wallet } from "lucide-react";
 import { can, requireScreen } from "@/server/auth/session";
 import { resolveDataScope } from "@/server/auth/scope";
 import { parseContractFilters } from "@/server/finance/queries";
 import { PERIOD_OPTIONS } from "@/server/finance/schemas";
 import { financeCapabilities } from "@/server/finance/access";
 import { getContractsWorkspace, type KpiValue } from "@/server/finance/workspace";
-import { formatNumber } from "@/lib/format";
+import { formatDateKey, formatNumber } from "@/lib/format";
 import { PageContainer } from "@/components/layout/page-container";
 import { Card, CardHeader, CardTitle } from "@/components/ui/card";
 import { KpiStrip } from "@/components/ui/kpi-strip";
@@ -83,9 +83,32 @@ export default async function ContractsPage({ searchParams }: { searchParams: Se
           actions={caps.contracts.create ? <NewContractButton opportunities={ws.newContract.opportunities} clients={ws.newContract.clients} /> : undefined}
         />
 
-        <KpiStrip columns={5}>
+        <KpiStrip columns={6}>
+          {/* "A receber" pelo prazo, com a data no título (as faixas da Contas a Receber: vencidas e a vencer em até 30 dias;
+              depois, as mensalidades já geradas para os próximos meses). O par fica nas duas primeiras posições para ficar
+              lado a lado com 2, 3 e 6 colunas (celular, notebook e tela larga). */}
+          <StatCard
+            label={`A receber até ${formatDateKey(kpis.receivableSoon.until, "dd/MM")}`}
+            value={money(kpis.receivableSoon.value, hidden)}
+            icon={<Wallet />}
+            tone="success"
+            delta={delta(kpis.receivableSoon, "money", "info", "info", hidden)}
+            hint="Vencidas e a vencer em até 30 dias"
+            href={link("financeiro.contas-a-receber.ver", "/financeiro/contas-a-receber")}
+            compact
+          />
+          <StatCard
+            label={`A receber após ${formatDateKey(kpis.receivableSoon.until, "dd/MM")}`}
+            value={money(kpis.receivableLater.value, hidden)}
+            icon={<CalendarRange />}
+            tone="info"
+            delta={delta(kpis.receivableLater, "money", "info", "info", hidden)}
+            hint="Já geradas para os próximos meses"
+            href={link("financeiro.contas-a-receber.ver", "/financeiro/contas-a-receber")}
+            compact
+          />
           <StatCard label="Receita recorrente" value={money(kpis.mrr.value, hidden)} icon={<CircleDollarSign />} tone="brand" delta={delta(kpis.mrr, "money", "success", "danger", hidden)} hint={hidden ? RESTRICTED_HINT : "MRR dos contratos liberados"} href={link("financeiro.recorrencia.ver", "/financeiro/recorrencia")} compact />
-          <StatCard label="A receber" value={money(kpis.receivable.value, hidden)} icon={<Wallet />} tone="success" delta={delta(kpis.receivable, "money", "info", "info", hidden)} hint="Cobranças em aberto e vencidas" href={link("financeiro.contas-a-receber.ver", "/financeiro/contas-a-receber")} compact />
+          <StatCard label="Contratos ativos" value={formatNumber(kpis.activeContracts.value)} icon={<FileSignature />} tone="info" delta={delta(kpis.activeContracts, "count", "success", "danger")} hint="Liberados para implantação" href="/financeiro/contratos?status=liberado" compact />
           <StatCard
             label="Vencidos"
             value={money(kpis.overdue.value, hidden)}
@@ -96,7 +119,6 @@ export default async function ContractsPage({ searchParams }: { searchParams: Se
             href={link("financeiro.cobrancas.ver", "/financeiro/cobrancas?status=vencida")}
             compact
           />
-          <StatCard label="Contratos ativos" value={formatNumber(kpis.activeContracts.value)} icon={<FileSignature />} tone="info" delta={delta(kpis.activeContracts, "count", "success", "danger")} hint="Liberados para implantação" href="/financeiro/contratos?status=liberado" compact />
           <StatCard
             label="Aguardando assinatura"
             value={formatNumber(kpis.awaitingSignature.value)}

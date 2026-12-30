@@ -356,3 +356,22 @@ export function agingBucket(billing: Pick<Billing, "dueDate">, today = todayKey(
   return "vencida_60";
 }
 
+/** Até quantos dias à frente o "a receber" conta como do curto prazo (a mesma fronteira das faixas acima). */
+export const RECEIVABLE_SOON_DAYS = 30;
+
+/**
+ * "A receber" separado pelo prazo, com as mesmas faixas da Contas a Receber: `soon` = o que já venceu ou vence em até
+ * 30 dias; `later` = o que vence depois (as mensalidades que a cobrança recorrente já gerou para os próximos meses).
+ * Soma as cobranças recebidas como estão (quem chama escolhe quais: as em aberto agora, ou as em aberto numa data).
+ */
+export function splitReceivable(billings: Pick<Billing, "dueDate" | "amount">[], today = todayKey()): { soon: number; later: number } {
+  let soon = 0;
+  let later = 0;
+  for (const b of billings) {
+    if (agingBucket(b, today) === "a_vencer_31") later += b.amount;
+    else soon += b.amount;
+  }
+  const cents = (n: number) => Math.round(n * 100) / 100;
+  return { soon: cents(soon), later: cents(later) };
+}
+
