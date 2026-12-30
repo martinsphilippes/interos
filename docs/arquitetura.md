@@ -366,7 +366,7 @@ export async function createTask(input: unknown): Promise<ActionResult<{ id: str
   `sendBillingMessage(billingId, { channel: whatsapp | email | ambos, text?, includeBoleto? })`: destinatário =
   contato do contrato → e-mail de cobrança da venda → contato principal → cliente; setting `cobranca_canais`
   (principal WhatsApp, complementar e-mail, `enviarEmailJuntoAoWhatsapp`). Webhook do WhatsApp valida
-  `X-Hub-Signature-256` (WHATSAPP_APP_SECRET) e processa `statuses` (entregue/lida/falha em `communications`).
+  `X-Hub-Signature-256` (App Secret) e processa `statuses` (entregue/lida/falha em `communications`).
   `sendOrRecord` aceita `attachments` (só no e-mail que o INTEROS envia pelo provedor; o registro ganha a linha
   "Anexo: <arquivos>"). Boleto emitido pelo INTEROS (Bradesco 2b-2d-2b): o `{linkBoleto}` é o PDF no portal
   (`generatedBoletoRef`/`boletoLinkLine` em `billing-message.ts`; o link nasce no envio, como o `{linkPortal}` — ver
@@ -1764,6 +1764,9 @@ pelo motor único (`entityType: "conversa"`), as permissões pelo catálogo (`sr
   para todos os operadores (ninguém deixa de ver).
 - **Janela de 24 h do WhatsApp**: fora dela a Meta recusa texto livre. Com o canal conectado e a janela fechada, o
   operador usa um **modelo aprovado** (botão «Enviar modelo» ou «Novo atendimento» com modelo) ou envia pelo aparelho.
+- **Credenciais do WhatsApp** (`integrations/whatsapp-credentials.ts`): documento `whatsapp` de `channel_connections`,
+  segredos cifrados (`vault.ts`), com as variáveis `WHATSAPP_*` de reserva campo a campo. Por virem do banco, o estado é
+  assíncrono: `isWhatsappConnected()`, e não `isConnected`. Pausado: nada sai, tudo continua entrando.
 - **Arquivos do WhatsApp** (`media.ts`; guia da Meta em `docs/integracao-whatsapp.md`): `communications.media` nasce
   `pendente`, o webhook responde e baixa o arquivo com `after()`; o que falhar volta no agendador (`media.status` é a
   fila; `nextAttemptAt` é a reserva) até 7 dias. O conteúdo fica em `stored_files` (dono `conversation_media` = conversa,
@@ -1783,7 +1786,7 @@ pelo motor único (`entityType: "conversa"`), as permissões pelo catálogo (`sr
   respostas rápidas (`{contato}`, `{operador}`…) e régua (`{valor}`, `{linkBoleto}`…). Variável sem valor bloqueia o
   envio — nunca sai «{contato}» para o cliente.
 - **Modelos do WhatsApp** (`message_templates`, `templates.ts`): id `tpl_<nome>_<idioma>`; sincronizados com a Meta
-  (Graph, `WHATSAPP_BUSINESS_ACCOUNT_ID`) a cada hora pelo agendador ou no botão; sem a conta configurada, ficam
+  (Graph, WABA ID) a cada hora pelo agendador ou no botão; sem a conta configurada, ficam
   como rascunho. Contexto `conversa` (Central) ou `cobranca` (régua: cada etapa de WhatsApp pode apontar um modelo;
   sem valor para alguma variável, a régua cai no texto livre).
 - **Respostas rápidas** (`quick_replies`, `quick-replies.ts`): «/atalho» no campo de mensagem; da empresa ou de uma

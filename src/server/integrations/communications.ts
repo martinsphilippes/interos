@@ -15,6 +15,7 @@ import { mailtoHref, whatsappHref } from "@/components/clients/contact-links";
 import { whatsappErrorText } from "@/domain/whatsapp-errors";
 import { sendEmail, type EmailAttachment } from "./providers";
 import { sendWhatsappMedia, sendWhatsappTemplate, sendWhatsappText, type OutboundWhatsappMedia, type OutboundWhatsappTemplate } from "./whatsapp-cloud";
+import { isWhatsappConnected } from "./whatsapp-credentials";
 import { isConnected } from "./status";
 
 export type CommunicationInput = Omit<Communication, "id" | "organizationId" | "createdAt" | "updatedAt" | "status" | "provider"> & {
@@ -221,7 +222,7 @@ const PROVIDER: Record<SendChannel, SendOrRecordResult["provider"]> = { whatsapp
 
 /** O canal está conectado agora (WhatsApp/e-mail por variável; Meta e Telegram pela tela; o chat do site é do INTEROS). */
 export async function channelConnected(channel: SendChannel): Promise<boolean> {
-  if (channel === "whatsapp" || channel === "email") return isConnected(channel);
+  if (channel === "whatsapp" || channel === "email") return channel === "whatsapp" ? isWhatsappConnected() : isConnected("email");
   if (channel === "chat") return true;
   if (channel === "telegram") return (await import("./telegram")).telegramConnected();
   return (await import("./meta-social")).metaConnected(channel);

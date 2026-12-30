@@ -70,6 +70,7 @@ import { contractDocumentHash, getSignatureProvider } from "./signature";
 import { MANUAL, manualSendUrl, recordCommunication, sendOrRecord, type SendChannel, type SendDelivery } from "@/server/integrations/communications";
 import { sendEmail, type EmailAttachment } from "@/server/integrations/providers";
 import { isConnected } from "@/server/integrations/status";
+import { isWhatsappConnected } from "@/server/integrations/whatsapp-credentials";
 import { billingProviderConnected, getBillingProvider } from "@/server/integrations/billing-provider";
 import { initialChargeStatus, notifyFinance } from "./bank-emission";
 import { claimIsFresh, EMISSION_IN_PROGRESS } from "@/domain/billing-emission";
@@ -2118,7 +2119,7 @@ export async function getBillingContactInfo(billingId: string): Promise<BillingC
     whatsappUrl: whatsappHref(ctx.phone),
     telUrl: telHref(ctx.contact?.phone ?? ctx.contact?.whatsapp ?? ctx.primary?.phone ?? ctx.primary?.whatsapp ?? ctx.client.phone ?? ctx.client.whatsapp),
     emailUrl: ctx.email ? manualSendUrl("email", ctx.email, emailSubject, message) : null,
-    whatsappConnected: isConnected("whatsapp"),
+    whatsappConnected: await isWhatsappConnected(),
     emailConnected: isConnected("email"),
     voipConnected: isConnected("voip"),
     hasBoleto: boleto,
@@ -2213,7 +2214,8 @@ export async function sendBillingMessage(
   let portal: { url: string; linkId: string } | null = null;
   if (templateUsesPortalLink(text) || (boletoRef && (wantsBoletoLink || modelWantsBoletoLink))) {
     const whenNotConnected = options.whenNotConnected ?? "manual";
-    const canDeliver = channels.some((ch) => Boolean(ch === "whatsapp" ? ctx.phone : ctx.email) && !client.communicationOptOut?.[ch] && (isConnected(ch) || whenNotConnected === "manual"));
+    const connected = { whatsapp: await isWhatsappConnected(), email: isConnected("email") };
+    const canDeliver = channels.some((ch) => Boolean(ch === "whatsapp" ? ctx.phone : ctx.email) && !client.communicationOptOut?.[ch] && (connected[ch] || whenNotConnected === "manual"));
     if (options.portalLink !== false && canDeliver) portal = await createMessagePortalLink({ clientId: client.id, contractId: contract.id, label: `${options.originLabel ? options.originLabel.charAt(0).toUpperCase() + options.originLabel.slice(1) : what} · ${billingLabel(billing)}` }, actor);
   }
   const boletoUrl = portal && boletoRef ? portalBoletoUrl(portal.url, boletoRef) : undefined;

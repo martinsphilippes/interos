@@ -4,7 +4,8 @@ import { create, getById, nowIso, remove } from "@/server/db";
 import { COLLECTIONS, type ChannelConnection, type UserRef } from "@/domain/types";
 import { seal, unseal } from "./vault";
 
-type Kind = ChannelConnection["kind"];
+/** O WhatsApp tem módulo próprio (whatsapp-credentials.ts): preenchido em partes e com variável de reserva. */
+type Kind = Exclude<ChannelConnection["kind"], "whatsapp">;
 
 export async function getConnection(kind: Kind): Promise<ChannelConnection | null> {
   return getById<ChannelConnection>(COLLECTIONS.channelConnections, kind);

@@ -280,13 +280,14 @@ describe("repositório real", () => {
   // XMLInter: + 1 página, 11 actions (desfazer a importação, abrir e excluir notas, conferir chaves, pedido, sem movimento,
   // dispensar e voltar a cobrar números, cadastrar e excluir sem cliente, exportar) e 5 handlers de API (receber os XML,
   // encerrar a importação, baixar um, a planilha e o arquivo da exportação) no portal.
+  // WhatsApp pela tela: + 3 actions (salvar os dados da Meta, pausar e assinar o app na conta).
   // Bradesco (parte 2b-2d-4): + 1 rota de cron, isenta (o banco de hora em hora, /api/cron/banco).
   // ConnectInter: + 6 páginas (conversas, envios, novo envio, um envio, modelos e ajustes), 19 actions (organizar a
   // conversa, recado, guardar no DriveInter, tarefa, reservar, excluir, mensagem apagada, envio em lote, modelos, números,
   // ajustes e respostas prontas) e 15 handlers de API (lista, conversa, mensagem, anexos, arquivos, envios e números) no
   // portal; + 2 isentos: os avisos da Meta (/api/webhooks/connectinter) e a rotina de 5 em 5 minutos (/api/cron/conversas).
-  it("inventário: 159 páginas (16 isentas; 31 do Portal do Contador; 14 do app do cliente), 538 funções 'use server' (8 isentas; 97 do portal; 14 do app), 83 handlers de API (28 isentos) e 8 rotas do app", () => {
-    expect(report.totals).toMatchObject({ pages: 159, pagesExempt: 16, serverFunctions: 538, serverFunctionsExempt: 8, apiHandlers: 83, apiExempt: 28, portalPages: 31, portalServerFunctions: 97, portalApiHandlers: 29, clientPages: 14, clientServerFunctions: 14, clientHandlers: 8 });
+  it("inventário: 159 páginas (16 isentas; 31 do Portal do Contador; 14 do app do cliente), 541 funções 'use server' (8 isentas; 97 do portal; 14 do app), 83 handlers de API (28 isentos) e 8 rotas do app", () => {
+    expect(report.totals).toMatchObject({ pages: 159, pagesExempt: 16, serverFunctions: 541, serverFunctionsExempt: 8, apiHandlers: 83, apiExempt: 28, portalPages: 31, portalServerFunctions: 97, portalApiHandlers: 29, clientPages: 14, clientServerFunctions: 14, clientHandlers: 8 });
   });
 
   it("categorias estruturais zeradas: toda página/função/rota tem dono, toda chave existe, todo guard aponta para função, nenhum público trocado", () => {

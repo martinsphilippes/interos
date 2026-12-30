@@ -5,7 +5,8 @@
  *
  * "Conectado" exige duas coisas: as variáveis de ambiente do provedor presentes no servidor E um adaptador
  * implementado aqui no código. Credencial sem adaptador aparece como "Verificar" e o fallback manual segue
- * em uso. Os valores das variáveis nunca saem deste módulo, só a presença.
+ * em uso. O WhatsApp é a exceção: as credenciais podem vir da tela (whatsapp-credentials.ts), por isso o estado dele é
+ * assíncrono. Os valores das variáveis nunca saem deste módulo, só a presença.
  *
  * Código de servidor apenas (sem "server-only" para poder ser usado por módulos compartilhados como
  * src/server/sales/maps.ts). NÃO importe em Client Components: no navegador as variáveis não existem e tudo
@@ -20,6 +21,7 @@ import {
   type IntegrationState,
   type IntegrationStatus,
 } from "./types";
+import { canSendWhatsapp, getWhatsappCredentials, isWhatsappConnected, type WhatsappCredentials } from "./whatsapp-credentials";
 
 export type { IntegrationFlags, IntegrationKey, IntegrationState, IntegrationStatus } from "./types";
 
@@ -60,6 +62,7 @@ const CATALOG: CatalogEntry[] = [
     },
     docsUrl: "https://developers.facebook.com/docs/whatsapp/cloud-api/get-started",
     fallback: "Link wa.me: abre o WhatsApp do usuário com o texto pronto e a conversa é registrada manualmente.",
+    whereToConfigure: "Central de Atendimento › Canais e filas › aba WhatsApp: vale na hora, sem deploy. As variáveis abaixo, na Vercel, valem só para o que não estiver preenchido lá.",
   },
   {
     key: "connectinter",
@@ -265,8 +268,20 @@ function conditionHolds(req: IntegrationRequirement): boolean {
   return !req.onlyWhen || normalized(process.env[req.onlyWhen.name]) === normalized(req.onlyWhen.value);
 }
 
-function evaluate(entry: CatalogEntry): IntegrationStatus {
-  const complete = entry.requirements.filter((r) => r.vars.every(hasEnv));
+/** Lê do cadastro da tela (com a variável de reserva) o que é do WhatsApp. */
+function whatsappHas(c: WhatsappCredentials): (name: string) => boolean {
+  const values: Record<string, string | undefined> = {
+    WHATSAPP_ACCESS_TOKEN: c.token,
+    WHATSAPP_PHONE_NUMBER_ID: c.phoneNumberId,
+    WHATSAPP_BUSINESS_ACCOUNT_ID: c.businessAccountId,
+    WHATSAPP_APP_SECRET: c.appSecret,
+    WHATSAPP_VERIFY_TOKEN: c.verifyToken,
+  };
+  return (name) => (name in values ? Boolean(values[name]) : hasEnv(name));
+}
+
+function evaluate(entry: CatalogEntry, has: (name: string) => boolean = hasEnv): IntegrationStatus {
+  const complete = entry.requirements.filter((r) => r.vars.every(has));
   const configured = complete.length > 0;
   const usable = complete.filter((r) => r.implemented && conditionHolds(r));
   const blockedByCondition = complete.filter((r) => r.implemented && !conditionHolds(r));
@@ -295,13 +310,13 @@ function evaluate(entry: CatalogEntry): IntegrationStatus {
     for (const name of req.vars) {
       if (seen.has(name)) continue;
       seen.add(name);
-      envVars.push({ name, description: entry.descriptions[name] ?? "", required: true, present: hasEnv(name) });
+      envVars.push({ name, description: entry.descriptions[name] ?? "", required: true, present: has(name) });
     }
   }
   for (const opt of entry.optional ?? []) {
     if (seen.has(opt.name)) continue;
     seen.add(opt.name);
-    envVars.push({ name: opt.name, description: opt.description, required: false, present: hasEnv(opt.name) });
+    envVars.push({ name: opt.name, description: opt.description, required: false, present: has(opt.name) });
   }
 
   return {
@@ -321,27 +336,44 @@ function evaluate(entry: CatalogEntry): IntegrationStatus {
   };
 }
 
-/** Estado de todas as integrações (lido a cada chamada: variáveis de ambiente podem mudar entre deploys). */
-export function getIntegrationStatus(): IntegrationStatus[] {
-  return CATALOG.map(evaluate);
-}
+type EnvIntegrationKey = Exclude<IntegrationKey, "whatsapp">;
 
-/** Estado de uma integração. */
-export function getIntegration(key: IntegrationKey): IntegrationStatus {
+const entryOf = (key: IntegrationKey): CatalogEntry => {
   const entry = CATALOG.find((c) => c.key === key);
   if (!entry) throw new Error(`Integração desconhecida: ${key}`);
-  return evaluate(entry);
+  return entry;
+};
+
+/** Estado do WhatsApp: as credenciais vêm do banco (tela) ou das variáveis. */
+export async function getWhatsappIntegration(): Promise<IntegrationStatus> {
+  const c = await getWhatsappCredentials();
+  const status = evaluate(entryOf("whatsapp"), whatsappHas(c));
+  if (status.state === "nao_conectado") return { ...status, stateReason: "Faltam o Access Token e o Phone Number ID, ou um deles." };
+  return canSendWhatsapp(c) ? status : { ...status, state: "nao_conectado", stateReason: "Canal pausado em Canais e filas › WhatsApp: nada sai pela Meta até retomar." };
 }
 
-/** true somente quando o INTEROS fala de fato com o provedor (credenciais + adaptador implementado). */
-export function isConnected(key: IntegrationKey): boolean {
+/** Estado de todas as integrações (lido a cada chamada: variáveis de ambiente podem mudar entre deploys). */
+export async function getIntegrationStatus(): Promise<IntegrationStatus[]> {
+  return Promise.all(CATALOG.map((entry) => (entry.key === "whatsapp" ? getWhatsappIntegration() : evaluate(entry))));
+}
+
+/** Estado de uma integração configurada por variável (o WhatsApp é `getWhatsappIntegration`). */
+export function getIntegration(key: EnvIntegrationKey): IntegrationStatus {
+  return evaluate(entryOf(key));
+}
+
+/**
+ * true somente quando o INTEROS fala de fato com o provedor (credenciais + adaptador implementado). O WhatsApp depende do
+ * banco: use `isWhatsappConnected()` (whatsapp-credentials.ts).
+ */
+export function isConnected(key: EnvIntegrationKey): boolean {
   return getIntegration(key).state === "conectado";
 }
 
 /** Snapshot leve (estado por chave) para passar a Client Components por props. */
-export function getIntegrationFlags(): IntegrationFlags {
+export async function getIntegrationFlags(): Promise<IntegrationFlags> {
   const out = {} as IntegrationFlags;
-  for (const s of getIntegrationStatus()) out[s.key] = s.state;
+  for (const s of await getIntegrationStatus()) out[s.key] = s.state;
   for (const key of INTEGRATION_KEYS) out[key] ??= "nao_conectado";
   return out;
 }
@@ -354,6 +386,6 @@ export interface CommunicationChannelStatus {
   maps: boolean;
 }
 
-export function getCommunicationChannelStatus(): CommunicationChannelStatus {
-  return { whatsapp: isConnected("whatsapp"), voip: isConnected("voip"), email: isConnected("email"), maps: isConnected("mapas") };
+export async function getCommunicationChannelStatus(): Promise<CommunicationChannelStatus> {
+  return { whatsapp: await isWhatsappConnected(), voip: isConnected("voip"), email: isConnected("email"), maps: isConnected("mapas") };
 }

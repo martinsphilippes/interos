@@ -15,6 +15,7 @@ import { list, nowIso, update, create } from "@/server/db";
 import { getHolidays } from "@/server/sla";
 import { sendOrRecord } from "@/server/integrations/communications";
 import { isConnected } from "@/server/integrations/status";
+import { isWhatsappConnected } from "@/server/integrations/whatsapp-credentials";
 import { COLLECTIONS, type AutoMessageKind, type Conversation, type Settings } from "@/domain/types";
 import { whatsappWindow, type MenuOption } from "@/domain/conversations";
 import { metaReplyWindow } from "@/domain/channels";
@@ -95,8 +96,8 @@ export async function businessStatus(at: Date = new Date()): Promise<{ open: boo
 }
 
 /** Dá para mandar automaticamente agora? (provedor conectado; no WhatsApp, janela aberta) */
-export function canAutoSend(c: Pick<Conversation, "channel" | "lastInboundAt">, now: number = Date.now()): boolean {
-  if (c.channel === "whatsapp") return isConnected("whatsapp") && whatsappWindow(c.lastInboundAt, now).open;
+export async function canAutoSend(c: Pick<Conversation, "channel" | "lastInboundAt">, now: number = Date.now()): Promise<boolean> {
+  if (c.channel === "whatsapp") return await isWhatsappConnected() && whatsappWindow(c.lastInboundAt, now).open;
   if (c.channel === "email") return isConnected("email");
   // Instagram/Messenger: automática só nas primeiras 24 h (a etiqueta de atendimento humano não vale para robô).
   // A conexão (pela tela) é conferida no envio, que não grava nada se o canal não estiver conectado.
@@ -117,7 +118,7 @@ const SYSTEM = { id: "sistema", name: "Central de Atendimento" };
  */
 export async function sendAutoMessage(c: Conversation, kind: AutoMessageKind, text: string, options: { allowRepeat?: boolean } = {}): Promise<boolean> {
   const now = Date.now();
-  if (!text.trim() || !canAutoSend(c, now)) return false;
+  if (!text.trim() || !(await canAutoSend(c, now))) return false;
   if (!options.allowRepeat && recentlySent(c, kind, now)) return false;
   const sent = await sendOrRecord({
     channel: c.channel,
