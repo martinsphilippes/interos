@@ -1769,6 +1769,13 @@ pelo motor único (`entityType: "conversa"`), as permissões pelo catálogo (`sr
   (DDD + 8 últimos dígitos: une o celular com e sem o 9, que o WhatsApp costuma omitir). Id determinístico
   `cv_<hash do contato>_<n>` criado com `createIfAbsent`: duas mensagens simultâneas do mesmo número abrem UMA conversa.
   Status `nova → na_fila | em_atendimento ⇄ aguardando_cliente → encerrada`.
+- **WhatsApp de quem não mostra o telefone**: quem usa nome de usuário pode esconder o número, e a Meta manda só o código
+  da pessoa ("BR.…"), que vira o `address` (chave `u:<código>`). Cada mensagem guarda o código (`whatsappUserId`; o aviso
+  de entrega traz o de quem recebeu pelo telefone): é por ele que quem já conversou com o número à mostra continua na
+  mesma conversa. O telefone vale mais que o código: quando aparece, `moveContact` leva as conversas para ele; na troca
+  de número, para o código novo. O código é cheio de dígitos e não é telefone: `digitsOnly` dá vazio para ele, e nada o
+  compara, mascara ou disca. A pessoa é lembrada pela última conversa em que alguém a identificou. Sem número não há
+  envio pelo aparelho (`unreachableReason`): desconectado ou parado, nada sai; fora das 24 h, só modelo aprovado.
 - **Entrada** (`inbound.ts`, chamada pelo webhook do WhatsApp): (1) aviso repetido do provedor é ignorado — a
   comunicação tem id derivado do id da Meta; (2) identificação única (`identity.ts`: contato > cliente > lead >
   desconhecido; o lead passa a ser reconhecido; número de mais de um cliente — ex.: o contador de vários — não
@@ -1784,7 +1791,8 @@ pelo motor único (`entityType: "conversa"`), as permissões pelo catálogo (`sr
   para todos os operadores (ninguém deixa de ver).
 - **Janela de 24 h do WhatsApp**: fora dela a Meta recusa texto livre. Com o canal conectado e a janela fechada, o
   operador usa um **modelo aprovado** (botão «Enviar modelo» ou «Novo atendimento» com modelo) ou envia pelo aparelho.
-  Cobrança, link do portal e nota fiscal seguem a mesma regra.
+  Cobrança, link do portal e nota fiscal seguem a mesma regra, e o chamado diz antes de escrever o que vai acontecer
+  (`getTicketChannelStatus`, a mesma regra de `replyToTicket`).
 - **Credenciais do WhatsApp** (`integrations/whatsapp-credentials.ts`): documento `whatsapp` de `channel_connections`,
   segredos cifrados (`vault.ts`), com as variáveis `WHATSAPP_*` de reserva campo a campo. Por virem do banco, o estado é
   assíncrono: `isWhatsappConnected()`, e não `isConnected`. Pausado: nada sai, tudo continua entrando.

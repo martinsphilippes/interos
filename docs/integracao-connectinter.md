@@ -4,8 +4,9 @@ O que a Intercert faz uma vez na Meta para o ConnectInter funcionar, e o que cad
 está descrito na [seção 8.9](portal-contador/05-modulos-de-trabalho.md); o WhatsApp da própria Intercert, na Central, é outra
 ligação: [integracao-whatsapp.md](integracao-whatsapp.md).
 
-**Situação (29/12/2026):** código pronto e testado com a Meta simulada. Nada foi chamado de verdade. Faltam o aplicativo, a
-aprovação dele e o teste com um número. Os nomes de menu abaixo são os do painel nesta data, e a Meta costuma mudá-los.
+**Situação (30/12/2026):** publicado, mas nenhum escritório vê o módulo enquanto faltarem as variáveis do passo 4. Foi testado
+só com a Meta simulada. Faltam o aplicativo, a aprovação dele e o teste com um número. Os nomes de menu abaixo são os do
+painel nesta data, e a Meta costuma mudá-los.
 
 ## Resumo
 

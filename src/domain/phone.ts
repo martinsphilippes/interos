@@ -7,9 +7,20 @@
  * (fixo e celular de 8 dígitos já estão nesse formato).
  */
 
-/** Só os dígitos. */
+/**
+ * Código da pessoa no WhatsApp ("BR.13491208655302741918"): vem no lugar do telefone de quem usa nome de usuário e não
+ * mostra o número. É cheio de dígitos, mas não é telefone (ver `digitsOnly`).
+ */
+export function isWhatsappUserId(value: string | undefined | null): boolean {
+  return /^[A-Z]{2}\.[A-Za-z0-9.]{1,128}$/.test(value ?? "");
+}
+
+/**
+ * Só os dígitos do telefone. O código da pessoa no WhatsApp dá vazio: os dígitos dele, lidos como número, seriam o
+ * telefone de outra pessoa, e a mensagem iria para ela.
+ */
 export function digitsOnly(value: string | undefined | null): string {
-  return (value ?? "").replace(/\D/g, "");
+  return isWhatsappUserId(value) ? "" : (value ?? "").replace(/\D/g, "");
 }
 
 /** Número nacional (sem o DDI 55 e sem o zero de discagem), só dígitos. */
@@ -59,8 +70,9 @@ export function emailIdentity(value: string | undefined | null): string {
 const ID_CHANNEL_PREFIX: Record<string, string> = { instagram: "ig", messenger: "fb", telegram: "tg", chat: "ch" };
 
 /**
- * Chave de contato da conversa: `p:<telefone canônico>`, `e:<e-mail>` ou `<canal>:<id>` (Instagram, Messenger,
- * Telegram e chat do site, em que o provedor identifica a pessoa por um id próprio).
+ * Chave de contato da conversa: `p:<telefone canônico>`, `e:<e-mail>`, `u:<código>` (WhatsApp de quem não mostra o
+ * telefone) ou `<canal>:<id>` (Instagram, Messenger, Telegram e chat do site, em que o provedor identifica a pessoa por
+ * um id próprio).
  */
 export function contactKeyOf(channel: "whatsapp" | "email" | "instagram" | "messenger" | "telegram" | "chat", address: string): string {
   const prefix = ID_CHANNEL_PREFIX[channel];
@@ -72,6 +84,7 @@ export function contactKeyOf(channel: "whatsapp" | "email" | "instagram" | "mess
     const e = emailIdentity(address);
     return e ? `e:${e}` : "";
   }
+  if (isWhatsappUserId(address)) return `u:${address}`;
   const p = phoneIdentity(address);
   return p ? `p:${p}` : "";
 }

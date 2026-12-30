@@ -11,7 +11,7 @@ import "server-only";
 import { getById, list } from "@/server/db";
 import { COLLECTIONS, type Client, type Contact, type Conversation, type ConversationChannel, type ConversationIdentity, type Lead } from "@/domain/types";
 import { contactKeyOf, emailIdentity, samePhoneNumber } from "@/domain/phone";
-import { CHANNEL_INFO } from "@/domain/channels";
+import { CHANNEL_INFO, isPhoneOrEmail } from "@/domain/channels";
 
 export interface ResolvedIdentity {
   identity: ConversationIdentity;
@@ -97,11 +97,12 @@ export interface IdentityHints {
 }
 
 /**
- * Canais por id (Instagram, Messenger, Telegram, chat): a pessoa é reconhecida pelo vínculo feito numa conversa
- * anterior do mesmo id (o operador identificou quem era) ou, no chat, pelo e-mail/telefone que ela informou.
+ * Endereço que não é telefone nem e-mail (Instagram, Messenger, Telegram, chat e WhatsApp de quem não mostra o número): a
+ * pessoa é reconhecida pelo que ficou na última conversa dela (o operador identificou quem era) ou, no chat, pelo
+ * e-mail/telefone que ela informou.
  */
 export async function resolveIdentity(channel: ConversationChannel, address: string, hints?: IdentityHints): Promise<ResolvedIdentity> {
-  if (CHANNEL_INFO[channel].addressKind !== "id") return resolveIdentityIn(await loadDirectory(), channel, address);
+  if (isPhoneOrEmail(channel, address)) return resolveIdentityIn(await loadDirectory(), channel, address);
   const remembered = await rememberedIdentity(channel, address);
   if (remembered) return remembered;
   if (hints?.email || hints?.phone) {
@@ -118,19 +119,22 @@ export async function resolveIdentity(channel: ConversationChannel, address: str
   return { identity: "desconhecido" };
 }
 
-/** A conversa mais recente do mesmo id já identificada (cliente/contato ou lead). */
+/**
+ * De quem é a última conversa do mesmo id. Deixada sem identificar, continua sem; com um contato que saiu do cadastro,
+ * também: a pessoa pode não ser mais do cliente. Contato que mudou de empresa e lead que virou cliente vêm com o de hoje.
+ */
 async function rememberedIdentity(channel: ConversationChannel, address: string): Promise<ResolvedIdentity | null> {
   const key = contactKeyOf(channel, address);
   if (!key) return null;
-  const previous = (await list<Conversation>(COLLECTIONS.conversations, { where: [["channel", "==", channel], ["contactKey", "==", key]] }))
-    .filter((c) => c.clientId || c.leadId)
-    .sort((a, b) => (a.openedAt < b.openedAt ? 1 : -1))[0];
-  if (!previous) return null;
-  const [contact, client, lead] = await Promise.all([
-    previous.contactId ? getById<Contact>(COLLECTIONS.contacts, previous.contactId) : null,
-    previous.clientId ? getById<Client>(COLLECTIONS.clients, previous.clientId) : null,
-    previous.leadId ? getById<Lead>(COLLECTIONS.leads, previous.leadId) : null,
+  const [last] = (await list<Conversation>(COLLECTIONS.conversations, { where: [["channel", "==", channel], ["contactKey", "==", key]] })).sort((a, b) => (a.openedAt < b.openedAt ? 1 : -1));
+  if (!last) return null;
+  const [contact, lead] = await Promise.all([
+    last.contactId ? getById<Contact>(COLLECTIONS.contacts, last.contactId) : null,
+    last.leadId ? getById<Lead>(COLLECTIONS.leads, last.leadId) : null,
   ]);
+  if (last.contactId && !contact) return null;
+  const clientId = contact?.clientId ?? last.clientId ?? lead?.clientId;
+  const client = clientId ? await getById<Client>(COLLECTIONS.clients, clientId) : null;
   if (client) return { identity: "cliente", clientId: client.id, contactId: contact?.id, leadId: lead?.id, name: contact?.name ?? client.tradeName, ownerId: lead?.ownerId };
   if (lead) return { identity: "lead", leadId: lead.id, name: lead.name, ownerId: lead.ownerId };
   return null;

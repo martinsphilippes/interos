@@ -2,7 +2,8 @@
  * Regras puras da Central: escolha do operador (estratégias da fila), janela de 24 h do WhatsApp e fila de entrada.
  */
 import { describe, expect, it } from "vitest";
-import { pickAssignee, whatsappWindow, WHATSAPP_WINDOW_MS } from "@/domain/conversations";
+import { pickAssignee, unreachableReason, whatsappWindow, WHATSAPP_WINDOW_MS } from "@/domain/conversations";
+import { whatsappStopText } from "@/domain/whatsapp-health";
 import { chooseQueue } from "@/server/conversations/queues";
 import type { ServiceQueue } from "@/domain/types";
 
@@ -47,6 +48,32 @@ describe("whatsappWindow", () => {
   it("fechada depois de 24 h ou se o cliente nunca escreveu", () => {
     expect(whatsappWindow(new Date(now - WHATSAPP_WINDOW_MS - 1).toISOString(), now).open).toBe(false);
     expect(whatsappWindow(undefined, now)).toEqual({ open: false });
+  });
+});
+
+describe("unreachableReason", () => {
+  const now = Date.parse("2026-10-21T12:00:00.000Z");
+  const [recent, old] = [1, 25].map((h) => new Date(now - h * 3_600_000).toISOString());
+  const address = "BR.13491208655302741918";
+  const token = whatsappStopText("token");
+  const noCard = whatsappStopText("pagamento");
+
+  it("sem telefone: só pela Meta, conectada e dentro das 24 h", () => {
+    expect(unreachableReason({ address, lastInboundAt: recent }, { connected: true }, now)).toBeUndefined();
+    expect(unreachableReason({ address, lastInboundAt: old }, { connected: true }, now)).toMatch(/só um modelo aprovado.*«Enviar modelo»/);
+    expect(unreachableReason({ address, lastInboundAt: recent }, { connected: false }, now)).toMatch(/não está conectado/);
+  });
+
+  it("a Meta parou: diz o motivo; parado só o modelo, a resposta dentro das 24 h sai", () => {
+    expect(unreachableReason({ address, lastInboundAt: recent }, { connected: false, stop: token, templateStop: token }, now)).toBe(`${token} Este contato não mostra o telefone: a mensagem só sai quando o envio voltar.`);
+    expect(unreachableReason({ address, lastInboundAt: recent }, { connected: true, templateStop: noCard }, now)).toBeUndefined();
+    const closed = unreachableReason({ address, lastInboundAt: old }, { connected: true, templateStop: noCard }, now);
+    expect(closed).toContain(`o envio de modelos parou. ${noCard}`);
+    expect(closed).not.toContain("«Enviar modelo»");
+  });
+
+  it("com telefone, sempre dá: resta o aparelho", () => {
+    expect(unreachableReason({ address: "5588998112040", lastInboundAt: old }, { connected: false, stop: token }, now)).toBeUndefined();
   });
 });
 

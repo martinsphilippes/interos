@@ -2,7 +2,8 @@
  * Regras puras da Central de Atendimento: rótulos, janela de 24 h do WhatsApp e escolha do operador na distribuição.
  * Sem servidor (usado pelo serviço, pela interface e pelos testes).
  */
-import type { ConversationCloseReason, ConversationStatus, QueueStrategy } from "./types";
+import { isWhatsappUserId } from "./phone";
+import type { Conversation, ConversationCloseReason, ConversationStatus, QueueStrategy } from "./types";
 
 export const CONVERSATION_STATUS_LABELS: Record<ConversationStatus, string> = {
   nova: "Nova",
@@ -49,6 +50,20 @@ export function whatsappWindow(lastInboundAt: string | undefined, now: number = 
   const closes = new Date(lastInboundAt).getTime() + WHATSAPP_WINDOW_MS;
   if (!Number.isFinite(closes)) return { open: false };
   return { open: now < closes, closesAt: new Date(closes).toISOString() };
+}
+
+/**
+ * Por que não dá para escrever agora a quem não mostra o telefone no WhatsApp: só a Meta entrega, e não há número para
+ * mandar pelo aparelho. `undefined` = dá (ou o contato tem telefone). `whatsapp`: o que a Meta envia agora e, se parou,
+ * o motivo (`getWhatsappSending`, no servidor).
+ */
+export function unreachableReason(c: Pick<Conversation, "address" | "lastInboundAt">, whatsapp: { connected: boolean; stop?: string; templateStop?: string }, now: number = Date.now()): string | undefined {
+  if (!isWhatsappUserId(c.address)) return undefined;
+  if (whatsapp.stop) return `${whatsapp.stop} Este contato não mostra o telefone: a mensagem só sai quando o envio voltar.`;
+  if (!whatsapp.connected) return "O WhatsApp não está conectado, e este contato não mostra o telefone: a mensagem só sai depois de conectar.";
+  if (whatsappWindow(c.lastInboundAt, now).open) return undefined;
+  const onlyTemplate = "Passou de 24 h da última mensagem, e este contato não mostra o telefone: só um modelo aprovado chega até ele";
+  return whatsapp.templateStop ? `${onlyTemplate}, e o envio de modelos parou. ${whatsapp.templateStop}` : `${onlyTemplate} («Enviar modelo», na conversa).`;
 }
 
 // ---------------------------------------------------------------------------

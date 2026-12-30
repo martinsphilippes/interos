@@ -34,6 +34,7 @@ import {
   type Client,
   type ClientProduct,
   type Contact,
+  type Conversation,
   type CsatResponse,
   type Document,
   type DomainEvent,
@@ -51,8 +52,11 @@ import {
   type KnowledgeArticle,
 } from "@/domain/types";
 import { CHANNEL_NAMES } from "@/domain/channels";
+import { isOpenConversation, unreachableReason, whatsappWindow } from "@/domain/conversations";
+import { contactKeyOf, isWhatsappUserId } from "@/domain/phone";
 import { getSupportChannels, type SupportMessageChannel } from "./channels";
-import { getSupportChannelStatus } from "./integrations";
+import { getSupportChannelStatus, type SupportChannelStatus } from "./integrations";
+import { getWhatsappSending } from "@/server/integrations/whatsapp-credentials";
 import {
   OPEN_TICKET_STATUSES,
   ROOT_CAUSE_LABELS,
@@ -462,6 +466,42 @@ export interface ReplyResult {
   to?: string;
 }
 
+/** Conversas de WhatsApp abertas do chamado, a de quem falou por último primeiro. */
+async function openWhatsappOf(ticketId: string): Promise<Conversation[]> {
+  const { ticketConversations } = await import("@/server/conversations/service");
+  return (await ticketConversations(ticketId)).filter((c) => c.channel === "whatsapp" && isOpenConversation(c)).sort((a, b) => ((a.lastInboundAt ?? "") < (b.lastInboundAt ?? "") ? 1 : -1));
+}
+
+/** Para onde vai o WhatsApp do chamado: quem falou por último, se não mostra o telefone; senão, o telefone do cadastro. */
+function whatsappRecipient(open: Conversation[], contact: Contact | null, client: Client | null): string | undefined {
+  if (isWhatsappUserId(open[0]?.address)) return open[0].address;
+  return contact?.whatsapp ?? contact?.phone ?? client?.whatsapp ?? client?.phone;
+}
+
+export interface TicketChannelStatus extends SupportChannelStatus {
+  /** Janela de 24 h da conversa por onde o WhatsApp sai. Fechada = registro manual, pelo aparelho. */
+  whatsappWindow?: "aberta" | "fechada";
+  /** Por que o texto não chega a quem não mostra o telefone (não há número para mandar pelo aparelho). */
+  whatsappUnreachable?: string;
+  /** Por que o WhatsApp ligado parou de enviar. */
+  whatsappStop?: string;
+  /** Há para onde mandar. Sem telefone (ou e-mail) no cadastro, a resposta fica só registrada no chamado. */
+  hasPhone: boolean;
+  hasEmail: boolean;
+}
+
+/** Canais da caixa de resposta: o que está conectado e, no WhatsApp, o que `replyToTicket` vai fazer com o que for escrito. */
+export async function getTicketChannelStatus({ ticket, contact, client }: { ticket: Pick<SupportTicket, "id">; contact: Contact | null; client: Client | null }): Promise<TicketChannelStatus> {
+  const [channels, whatsapp, open] = await Promise.all([getSupportChannelStatus(), getWhatsappSending(), openWhatsappOf(ticket.id)]);
+  const to = whatsappRecipient(open, contact, client);
+  const status = { ...channels, whatsapp: whatsapp.connected, whatsappStop: whatsapp.stop, hasPhone: Boolean(to), hasEmail: Boolean(contact?.email ?? client?.email) };
+  const contactKey = contactKeyOf("whatsapp", to ?? "");
+  if (!contactKey) return status;
+  const { findOpenConversation } = await import("@/server/conversations/service");
+  const used = open.find((c) => c.contactKey === contactKey) ?? (await findOpenConversation("whatsapp", contactKey));
+  return { ...status, whatsappWindow: whatsappWindow(used?.lastInboundAt).open ? "aberta" : "fechada", whatsappUnreachable: used && unreachableReason(used, whatsapp) };
+}
+
 /**
  * Resposta do atendente. WhatsApp/e-mail com destinatário saem pela conversa da Central do contato (envio único de
  * mensagens: registro manual quando o canal não está conectado, com o destinatário para o wa.me/mailto). Portal é
@@ -475,7 +515,7 @@ export async function replyToTicket(ticketId: string, channel: ReplyChannel, bod
     loadClient(ticket.clientId),
     getSupportChannelStatus(),
   ]);
-  const to = channel === "whatsapp" ? (contact?.whatsapp ?? contact?.phone ?? client.whatsapp ?? client.phone) : channel === "email" ? (contact?.email ?? client.email) : undefined;
+  const to = channel === "whatsapp" ? whatsappRecipient(await openWhatsappOf(ticket.id), contact, client) : channel === "email" ? (contact?.email ?? client.email) : undefined;
   const connected = channel === "portal" || (channel === "whatsapp" ? status.whatsapp : status.email);
 
   // WhatsApp/e-mail com destinatário: sai pela conversa da Central do contato (a resposta do cliente volta para ela e
@@ -504,7 +544,8 @@ export async function replyToTicket(ticketId: string, channel: ReplyChannel, bod
     return { interaction, manual: manualReply, to };
   }
 
-  const manual = !connected;
+  // Portal: a resposta aparece no chamado. Nos outros não há telefone nem e-mail no cadastro, e nada sai, mesmo conectado.
+  const manual = channel !== "portal";
   const interaction = await addInteraction(ticket, { kind: CHANNEL_KIND[channel], body, authorId: actor.id, channel, manual });
   let communicationId: string | undefined;
   if (connected && channel !== "portal") {
