@@ -111,6 +111,18 @@ describe("lugar pelo nome do arquivo", () => {
     // Um pedaço do nome de um e o nome inteiro de outro: não dá para saber.
     expect([of("FOLHA ROCHA FILHOS CASA NOVA"), of("FOLHA ROCHA CASA NOVA")]).toEqual([undefined, "casa"]);
   });
+  it("pedaço do nome com outra palavra ao lado é de outra empresa: não escolhe", () => {
+    const client = (id: string, name: string): DriveClient => ({ id, name, document: id.padEnd(14, "0") });
+    const g = placeGuesser([client("praca", "Mercadinho Boa Praça"), client("modas", "Santa Maria Modas"), client("filhos", "Rocha e Filhos Transportes Ltda"), client("bella", "Bella"), client("central", "Padaria Central")], [{ id: "parc", name: "Regularização" }], TODAY);
+    const of = (name: string) => g(`${name}.pdf`).client?.id;
+    expect(["DAS 122026 Mercadinho Boa Vista", "FOLHA CLINICA SANTA MARIA 11-2026", "DAS ROCHA FILHOS COMERCIAL", "DAS BELLA MASSAS 11-2026", "FOLHA COMERCIAL BELLA"].filter(of)).toEqual([]);
+    // Sozinho, cortado ou ao lado de documento, mês, número ou pasta do escritório: continua valendo.
+    expect(["DAS 122026 Mercadinho Boa", "MERCADINHO BOA PR 11-2026", "Guias novembro Mercadinho Boa", "Mercadinho Boa - Alteração contratual", "Regularização Mercadinho Boa 2026"].map(of)).toEqual(Array(5).fill("praca"));
+    expect(["Junta Comercial Rocha e Filhos", "ROCHA E FILHOS TRANSP DAS", "Recibo de férias Rocha e Filhos dez-26"].map(of)).toEqual(Array(3).fill("filhos"));
+    expect(["DAS BELLA 11-2026", "Bella contrato social", "Folha de pagamento Bella"].map(of)).toEqual(Array(3).fill("bella"));
+    // Com o nome inteiro de duas palavras ou mais, o resto do arquivo pode ser de quem trabalha lá.
+    expect(of("Holerite Padaria Central Maria Souza")).toBe("central");
+  });
   it("data, ordem e parcela no começo do nome não são o código do cliente", () => {
     const client = (code: string, name: string): DriveClient => ({ id: code, name, document: code.padEnd(14, "0"), externalCode: code });
     const g = placeGuesser([client("13", "Alfa Comércio"), client("20", "Beta Serviços"), client("2", "Gama Indústria"), client("3", "Delta Obras"), client("101", "Padaria Central")], [], TODAY);

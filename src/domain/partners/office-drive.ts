@@ -467,11 +467,41 @@ const COUNTED = /^\d{1,2}(?:[ºª°]|[-._ ]{0,3}[ao]?[-._ ]{0,3}(?:vias?|sal[aá
 const COMPANY_WORDS = new Set(["ltda", "me", "epp", "eireli", "mei", "sa", "cia", "de", "da", "do", "das", "dos", "e"]);
 const nameWords = (v: string) => wordsOf(v.replace(/\bs[./ ]?a\.?$/i, "")).filter((w) => !COMPANY_WORDS.has(w));
 
+/** O que costuma vir ao lado do nome do cliente num arquivo, sem ser nome de ninguém. */
+const FILE_WORDS = [
+  ...FOLDER_WORDS.flatMap(([, list]) => list),
+  ...MONTH_NAMES.flatMap((m) => [m, m.slice(0, 3)]),
+  ...["guia", "pagamento", "recolhimento", "relatorio", "resumo", "faturamento", "declaracao", "informe", "rendimentos", "contrato", "documento", "planilha", "parcela", "parcelamento", "via", "ref", "referente", "competencia", "mes", "venc", "vencimento", "matriz", "filial", "empresa", "cliente"],
+];
+/** Comparável, com um espaço em cada ponta. */
+const besideName = (v: string) => phrase(nameWords(v).map(singular));
+
+/** Um começo do nome de um cliente. */
+interface NameStart {
+  words: string;
+  score: number;
+  whole: boolean;
+  /** Vale com qualquer coisa ao lado: o nome inteiro, de duas palavras ou mais. */
+  sure: boolean;
+  /** A palavra do nome que vem depois. */
+  next?: string;
+}
+/** Do nome inteiro às duas primeiras palavras, sem os curtos demais para dizer de quem é. */
+const startsOf = (name: string[]): NameStart[] =>
+  name.flatMap((_, i) => {
+    const n = name.length - i;
+    const [start, whole] = [name.slice(0, n), i === 0];
+    const letters = start.join("").length;
+    if (letters < (whole ? 4 : 8) || (!whole && n < 2)) return [];
+    return [{ words: phrase(start), score: letters * 2 + Number(whole), whole, sure: whole && n > 1, next: name[n] }];
+  });
+const byScore = (a: NameStart, b: NameStart) => b.score - a.score;
+
 interface PreparedClient {
   id: string;
   document: string;
   code: string;
-  names: string[][];
+  names: NameStart[][];
 }
 const codeKey = (v: string) => plain(v).replace(/^0+(?=.)/, "");
 
@@ -480,7 +510,8 @@ const codeKey = (v: string) => plain(v).replace(/^0+(?=.)/, "");
  * dúvida entre dois clientes, não escolhe: arquivo no cliente errado é pior que arquivo sem cliente.
  */
 export function placeGuesser(clients: readonly DriveClient[], own: readonly DriveFolder[], today: string): (fileName: string) => PlaceGuess {
-  const prepared: PreparedClient[] = clients.map((c) => ({ id: c.id, document: c.document, code: codeKey(c.externalCode ?? ""), names: [c.name, c.legalName ?? ""].map(nameWords).filter((n) => n.length) }));
+  const known = [...FILE_WORDS, ...own.map((f) => f.name)].map(besideName).filter((w) => w.trim());
+  const prepared: PreparedClient[] = clients.map((c) => ({ id: c.id, document: c.document, code: codeKey(c.externalCode ?? ""), names: [c.name, c.legalName ?? ""].map((n) => startsOf(nameWords(n))) }));
 
   const byDocument = (stem: string): string | undefined => {
     const text = plain(stem).toUpperCase();
@@ -491,24 +522,31 @@ export function placeGuesser(clients: readonly DriveClient[], own: readonly Driv
   };
 
   /**
+   * O nome está sozinho no arquivo, ou a palavra ao lado diz que é de outra empresa? "Mercadinho Boa Vista" não é o
+   * "Mercadinho Boa Praça", nem "Clínica Santa Maria" a "Santa Maria Modas". A palavra do cliente que falta pode vir
+   * cortada ("ROCHA FILHOS TRANSP").
+   */
+  const alone = (text: string, { words, next = "" }: NameStart): boolean => {
+    const at = text.indexOf(words);
+    const [before, after] = [text.slice(0, at), text.slice(at + words.length)].map(besideName);
+    const cut = after.split(" ")[1];
+    return (!before.trim() || /\d $/.test(before) || known.some((w) => before.endsWith(w))) && (!cut || /^\d/.test(cut) || next.startsWith(cut) || known.some((w) => after.startsWith(w)));
+  };
+
+  /**
    * Quem tem mais do nome no arquivo, a partir das duas primeiras palavras. "FOLHA ROCHA E FILHOS" é da "Rocha e Filhos
-   * Transportes", e não da "Rocha". Um pedaço de nome não vence o nome inteiro de outro cliente: aí é dúvida.
+   * Transportes", e não da "Rocha". Um pedaço de nome não vence o nome inteiro de outro cliente: aí é dúvida. Pedaço, ou
+   * nome de uma palavra só, precisa estar sozinho.
    */
   const byName = (stem: string): { id: string; whole: boolean } | undefined => {
     const text = phrase(nameWords(stem));
     const hits = prepared.flatMap(({ id, names }) => {
-      const found = names.flatMap((name) => {
-        for (let n = name.length; n >= Math.min(2, name.length); n--) {
-          const [start, whole] = [name.slice(0, n), n === name.length];
-          const letters = start.join("").length;
-          if (letters >= (whole ? 4 : 8) && text.includes(phrase(start))) return [{ id, whole, words: phrase(start), score: letters * 2 + Number(whole) }];
-        }
-        return [];
-      });
-      return found.sort((a, b) => b.score - a.score).slice(0, 1);
+      const [found] = names.flatMap((starts) => starts.find((s) => text.includes(s.words)) ?? []).sort(byScore);
+      return found ? [{ id, ...found }] : [];
     });
-    const [best, next] = hits.sort((a, b) => b.score - a.score);
-    if (!best || next?.score === best.score) return undefined;
+    const top = hits.reduce((most, h) => Math.max(most, h.score), 0);
+    const [best, tie] = hits.filter((h) => h.score === top);
+    if (!best || tie || !(best.sure || alone(text, best))) return undefined;
     return !best.whole && hits.some((h) => h.whole && !best.words.includes(h.words)) ? undefined : best;
   };
 

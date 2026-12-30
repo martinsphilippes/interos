@@ -266,6 +266,8 @@ regra mudar; a data da conferência aparece na tela (`STARTERS_CHECKED_AT`).
      pasta: as mesmas valem para todos os clientes, e por isso dá para dizer de quem falta.
    - Pastas: seis fixas (Fiscal, Contábil, Pessoal, Societário, Financeiro e Geral) e até 30 do escritório. A reservada
      só aparece para o responsável, em qualquer tela, busca, .zip ou link.
+   - Na dúvida, o sistema não escolhe o cliente: a guia no lugar errado é pior que a sem lugar. Um pedaço do nome só vale
+     sozinho, ou ao lado de mês, número e tipo de documento: "DAS Mercadinho Boa Vista" não vai para o Mercadinho Boa Praça.
    - O mesmo arquivo no mesmo lugar não é guardado duas vezes. Nome repetido ganha "(2)".
    - A lixeira guarda por 30 dias e ocupa espaço; só o responsável apaga antes.
    - Até 100 MB por arquivo e 300 MB por .zip. Programa, página da web e certificado digital (.pfx, .p12) são recusados.
