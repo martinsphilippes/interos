@@ -884,7 +884,7 @@ export const FINANCEIRO = {
         {
           key: "financeiro.contas-a-receber.por-cliente.ver",
           label: "Por cliente",
-          // Onde: contas-a-receber/page.tsx:114-166 · Hoje: page.tsx:26-27
+          // Onde: contas-a-receber/page.tsx → components/finance/receivables-by-client.tsx (lista com busca) · Hoje: page.tsx:26-27
           rule: "all",
         },
       ],
