@@ -22,7 +22,7 @@ import { getDepartmentManager } from "@/server/workflow/service";
 import { canSendWhatsapp, getWhatsappCredentials, isWhatsappConnected } from "@/server/integrations/whatsapp-credentials";
 import { sendOrRecord, type CommunicationStatusChange } from "@/server/integrations/communications";
 import { createWhatsappTemplate, uploadTemplateSample, whatsappMessagingLimit } from "@/server/integrations/whatsapp-cloud";
-import { listTemplates, META_STATUS, templateId, templateKeyOf } from "@/server/conversations/templates";
+import { listTemplates, META_STATUS, templateId, templateKeyOf, syncTemplatesFromMeta } from "@/server/conversations/templates";
 import { attachPortalLinkCommunication, createMessagePortalLink, revokePortalLink } from "@/server/portal/service";
 import { billingMobile } from "@/domain/billing-recipient";
 import { boletoPrintModel, formatDocumentNumber } from "@/domain/boleto-print";
@@ -41,7 +41,9 @@ import {
   DEFAULT_DAILY_LIMIT,
   deviceSendLinks,
   inSendHours,
+  boletoReview,
   latestBoletoTemplates,
+  type BoletoReview,
   MAX_FAILURES_IN_A_ROW,
   nextBoletoTemplateName,
   parseMessagingLimit,
@@ -884,6 +886,8 @@ export interface MetaSendStatus {
   /** ID da conta configurado: dá para criar a mensagem na Meta. */
   account: boolean;
   template: { state: "falta" | "em_analise" | "recusada" | "pausada" | "aprovada"; kind?: BoletoTemplateKind; name?: string; reason?: string };
+  /** O que a Meta respondeu sobre cada versão da mensagem. */
+  review: BoletoReview;
   /** Clientes diferentes por 24 h; null = sem limite. */
   limit: number | null;
   /** O limite veio da Meta (senão, é o de conta nova). */
@@ -903,6 +907,7 @@ export async function metaSendStatus(now: Date = new Date()): Promise<MetaSendSt
     connected: canSendWhatsapp(whatsapp),
     account: Boolean(whatsapp.businessAccountId),
     template: templateState(templates),
+    review: boletoReview(templates),
     limit: state.limit ? parseMessagingLimit(state.limit.tier) : DEFAULT_DAILY_LIMIT,
     limitKnown: Boolean(state.limit),
     used: used.size,
@@ -911,6 +916,14 @@ export async function metaSendStatus(now: Date = new Date()): Promise<MetaSendSt
     hold: (await queueHold(state, templates, now)) ?? undefined,
     lastRun: state.lastRun,
   };
+}
+
+/** «Verificar agora»: lê os modelos na Meta e devolve como cada versão da mensagem está. */
+export async function checkBoletoTemplates(): Promise<BoletoReview & { ready: boolean }> {
+  const read = await syncTemplatesFromMeta();
+  if (!read.ok) throw new BusinessError(`A Meta não respondeu: ${read.error ?? "tente de novo em alguns minutos"}`);
+  const templates = await listTemplates();
+  return { ...boletoReview(templates), ready: Boolean(sendableBoletoTemplate(templates)) };
 }
 
 function templateState(templates: MessageTemplate[]): MetaSendStatus["template"] {

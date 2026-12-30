@@ -27,6 +27,8 @@ import {
   sendInProgressOrDone,
   boletoLineDigits,
   type SendCheckInput,
+  boletoReview,
+  reviewText,
 } from "@/domain/boleto-send";
 import { linhaDigitavelToBarcode, pixEmvValid } from "@/domain/bradesco-cobranca";
 import { fillTemplate, placeholdersValid } from "@/domain/message-variables";
@@ -239,5 +241,24 @@ describe("recusas da Meta", () => {
     expect([190, 131042, 131031, 132001, 132015, 200, 133010, 368].map(refusalKind)).toEqual(Array(8).fill("conta"));
     expect([4, 80007, 130429, 131056, 2, 131016, 131057, 133004].map(refusalKind)).toEqual(Array(8).fill("ritmo"));
     expect([131026, 131047, 131049, 130472, 132012, undefined].map(refusalKind)).toEqual(Array(6).fill("cliente"));
+  });
+});
+
+describe("resposta da Meta na tela", () => {
+  const version = (name: string, over: Partial<MessageTemplate>) => ({ name, status: "em_analise", body: BOLETO_TEMPLATE_BODY, header: "document", ...over }) as MessageTemplate;
+
+  it("diz como está cada versão, a mais nova de cada, com o motivo da recusa e a hora da leitura", () => {
+    const review = boletoReview([
+      version("boleto_pdf_codigo_v1", { status: "rejeitado", rejectedReason: "INVALID_FORMAT", syncedAt: "2026-12-30T04:42:00.000Z" }),
+      version("boleto_pdf_botao_v1", { status: "rejeitado", syncedAt: "2026-12-30T04:42:00.000Z" }),
+      version("boleto_pdf_botao_v2", { syncedAt: "2026-12-30T04:43:00.000Z" }),
+    ]);
+    expect(reviewText(review)).toBe("Com os botões: em análise · Sem os botões: recusada (INVALID_FORMAT)");
+    expect(review.checkedAt).toBe("2026-12-30T04:42:00.000Z");
+  });
+
+  it("sem leitura não inventa hora; sem modelo, nada a dizer", () => {
+    expect(boletoReview([version("boleto_pdf_botao_v1", {})]).checkedAt).toBeUndefined();
+    expect(boletoReview([])).toEqual({ versions: [], checkedAt: undefined });
   });
 });

@@ -9,6 +9,7 @@ import { z } from "zod";
 import { failAction, requireAlso, requirePermission } from "@/server/auth/session";
 import type { ActionResult, CurrentUser, UserRef } from "@/domain/types";
 import {
+  checkBoletoTemplates,
   createBoletoTemplates,
   pauseBoletoQueue,
   previewBoletoSend,
@@ -158,5 +159,18 @@ export async function createBoletoTemplatesAction(): Promise<ActionResult<{ crea
     return { ok: true, data: result };
   } catch (error) {
     return fail(error, "Não foi possível criar a mensagem na Meta");
+  }
+}
+
+/** «Verificar agora»: lê a resposta da Meta e diz como está cada versão da mensagem. */
+export async function checkBoletoTemplatesAction(): Promise<ActionResult<Awaited<ReturnType<typeof checkBoletoTemplates>>>> {
+  try {
+    await requirePermission("comunicacao.canais.modelos.editar");
+    const result = await checkBoletoTemplates();
+    refreshPage();
+    revalidatePath("/comunicacao/canais");
+    return { ok: true, data: result };
+  } catch (error) {
+    return fail(error, "Não foi possível ler a resposta da Meta");
   }
 }
