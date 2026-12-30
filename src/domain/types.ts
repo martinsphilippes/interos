@@ -1245,7 +1245,7 @@ export interface ContractAmendment extends BaseEntity {
   cancelledAt?: string;
   cancelledBy?: string;
   cancelReason?: string;
-  /** Origem: página do contrato, renovação pelo CS, renovação automática, reajuste anual (varredura) ou módulo ligado no ERP. */
+  /** Origem: página do contrato, renovação pelo CS, renovação automática, reajuste anual (varredura) ou módulo ligado/desligado no ERP. */
   source?: "financeiro" | "renovacao_cs" | "renovacao_automatica" | "reajuste_automatico" | "erp";
   renewalId?: string;
   /**
@@ -1255,6 +1255,11 @@ export interface ContractAmendment extends BaseEntity {
   appliedBeforeSignature?: boolean;
   /** Alteração de módulos do ERP que originou o aditivo (`source: "erp"`). */
   erpChangeId?: string;
+  /**
+   * Aditivo de retirada (etapa 2c): unidades do ERP desligadas cujos módulos cobrados à parte saíram do contrato. Vale na
+   * hora, sem assinatura do cliente (decisão 1 de 30/12/2026); o que já foi pago não é devolvido.
+   */
+  erpTurnedOff?: string[];
   /** Reajuste da renovação: aplicado (percentual/índice) ou pendente (índice do período ainda não publicado). */
   readjustment?: ContractReadjustment;
   /** Reajuste anual aplicado por este aditivo e a data-base que ele cobre. */
@@ -1273,9 +1278,11 @@ export interface ContractAmendment extends BaseEntity {
   renewalMonths?: number;
   /**
    * Cobranças refeitas na aplicação (canceladas → recriadas com a mesma numeração); `keptPaid`: mensalidades mantidas
-   * com o valor antigo porque o boleto já estava pago no banco (2b-2c-2c; ausente nos aditivos antigos).
+   * com o valor antigo porque o boleto já estava pago no banco (2b-2c-2c; ausente nos aditivos antigos); `keptIssued`:
+   * mensalidades que o aditivo do ERP não mexeu porque o boleto já tinha sido emitido (etapa 2c: a mudança entra na
+   * seguinte).
    */
-  billingsRebuilt?: { cancelled: string[]; created: string[]; keptPaid?: string[] };
+  billingsRebuilt?: { cancelled: string[]; created: string[]; keptPaid?: string[]; keptIssued?: string[] };
   /** Itens novos que exigem implantação: só aviso ao gestor (nenhum projeto automático). */
   implementationNoticeProductIds?: string[];
 }

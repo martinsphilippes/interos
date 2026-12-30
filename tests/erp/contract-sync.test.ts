@@ -1,9 +1,10 @@
 /**
- * Ajuste do contrato quando o ERP aplica uma alteração de módulos (etapa 2b da seção 22.1 de
- * docs/central-de-produtos.md): quando vira aditivo, quando não há o que cobrar e quando fica com o Financeiro.
+ * Ajuste do contrato quando o ERP aplica uma alteração de módulos (etapas 2b e 2c da seção 22.1 de
+ * docs/central-de-produtos.md): quando vira aditivo, quando não há o que cobrar, quando fica com o Financeiro, o que sai
+ * do contrato ao desligar e quando a Implantação é avisada.
  */
 import { describe, expect, it } from "vitest";
-import { decideErpContractSync, type ErpContractSyncInput } from "@/domain/erp/contract-sync";
+import { decideErpContractSync, ERP_NOTHING_TO_CHARGE, type ErpContractSyncInput } from "@/domain/erp/contract-sync";
 import type { ErpUnitPrice } from "@/domain/erp/pricing";
 import type { ContractErpRef, ProposalItem } from "@/domain/types";
 
@@ -130,19 +131,48 @@ describe("sem contrato e ajustes do Financeiro", () => {
   });
 });
 
-describe("módulo cobrado à parte desligado no ERP", () => {
-  it("fica para o Financeiro tirar do contrato (o pacote não)", () => {
-    const moduleItem = item({ erp: { kind: "modulo", unit: "05.06", unitName: "Cotações", priceVersion: 2, changeId: "chg1" }, monthlyValue: 49.9 });
-    const d = decideErpContractSync(
-      input({
-        contract: { number: "CT-0042", items: [item({ erp: PACKAGE }), moduleItem] },
-        plan: [
-          { code: "05.06", from: "active", to: "inactive" },
-          { code: "01.03", from: "active", to: "suspension_scheduled", effectiveAt: "2027-01-01T12:00:00.000Z" },
-        ],
-      }),
-    );
+describe("módulo cobrado à parte desligado no ERP (etapa 2c)", () => {
+  const moduleItem = item({ erp: { kind: "modulo", unit: "05.06", unitName: "Cotações", priceVersion: 2, changeId: "chg1" }, monthlyValue: 49.9 });
+  const contract = { number: "CT-0042", items: [item({ erp: PACKAGE }), moduleItem] };
+
+  it("desligar agora: sai do contrato (aditivo de retirada); unidade do pacote não muda nada", () => {
+    const d = decideErpContractSync(input({ contract, plan: [{ code: "05.06", from: "active", to: "inactive" }, { code: "01.03", from: "active", to: "suspended" }] }));
     expect(d.status).toBe("sem_cobranca");
+    expect(d.message).toBe(ERP_NOTHING_TO_CHARGE);
     expect(d.turnedOff).toEqual(["05.06"]);
+    expect(d.scheduledOff).toEqual([]);
+  });
+
+  it("desligamento agendado: sai na data (data vencida vale como hoje)", () => {
+    const later = decideErpContractSync(input({ contract, plan: [{ code: "05.06", from: "active", to: "suspension_scheduled", effectiveAt: "2027-01-20T12:00:00.000Z" }] }));
+    expect(later.turnedOff).toEqual([]);
+    expect(later.scheduledOff).toEqual([{ code: "05.06", date: "2027-01-20" }]);
+    const past = decideErpContractSync(input({ contract, plan: [{ code: "05.06", from: "active", to: "suspension_scheduled", effectiveAt: "2026-12-01T12:00:00.000Z" }] }));
+    expect(past.scheduledOff).toEqual([{ code: "05.06", date: "2026-12-12" }]);
+  });
+
+  it("ativação agendada desfeita (de volta a desligado): sai do contrato agora", () => {
+    const d = decideErpContractSync(input({ contract, plan: [{ code: "05.06", from: "activation_scheduled", to: "inactive" }] }));
+    expect(d.turnedOff).toEqual(["05.06"]);
+  });
+
+  it("o que não está no contrato como módulo avulso não sai de nada", () => {
+    const d = decideErpContractSync(input({ plan: [{ code: "05.19", from: "active", to: "inactive" }] }));
+    expect([d.turnedOff, d.scheduledOff]).toEqual([[], []]);
+  });
+});
+
+describe("implantação (etapa 2c)", () => {
+  it("módulo cobrado com implantação avisa a Implantação; sem implantação, não", () => {
+    const d = decideErpContractSync(input({ plan: [{ code: "05.06", from: null, to: "active" }, { code: "05.19", from: null, to: "active" }] }));
+    expect(d.implementation).toEqual([{ code: "05.06", name: "Cotações" }]);
+  });
+
+  it("também quando fica com o Financeiro ou o cliente não tem contrato; em teste ou já no contrato, não", () => {
+    const plan: ErpContractSyncInput["plan"] = [{ code: "05.06", from: null, to: "active" }];
+    expect(decideErpContractSync(input({ contract: null, pendingContractNumber: "CT-0099", plan })).implementation.map((m) => m.code)).toEqual(["05.06"]);
+    expect(decideErpContractSync(input({ contract: null, plan })).implementation.map((m) => m.code)).toEqual(["05.06"]);
+    expect(decideErpContractSync(input({ plan: [{ code: "05.06", from: null, to: "trial" }] })).implementation).toEqual([]);
+    expect(decideErpContractSync(input({ plan: [{ code: "01.03", from: "inactive", to: "active" }] })).implementation).toEqual([]);
   });
 });

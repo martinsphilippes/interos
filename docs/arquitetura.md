@@ -684,8 +684,9 @@ export async function createTask(input: unknown): Promise<ActionResult<{ id: str
   `contrato.modulos` traz a lista. As comissões acompanham a edição dos itens também no contrato só com o escritório, e
   a origem do ERP (pacote ou módulo avulso, que não se edita na tela) volta ao item pela chave `erpKey` (tela antiga: na
   ordem do mesmo produto) em `updateContractItems` e no aditivo (`reattachErpRefs`); a ficha do contrato mostra o pacote
-  e os módulos no item. Módulo avulso ligado no ERP entra por aditivo aplicado na hora, assinado depois
-  (`src/server/erp/contract-sync.ts`, etapa 2b-1 da seção 22.1 de `docs/central-de-produtos.md`).
+  e os módulos no item. Módulo avulso ligado no ERP entra por aditivo aplicado na hora, assinado depois; desligado, sai
+  por aditivo de retirada sem assinatura (`src/server/erp/contract-sync.ts`, etapas 2b-1 e 2c da seção 22.1 de
+  `docs/central-de-produtos.md`). Nos aditivos do ERP, a mensalidade com boleto já emitido fica como está.
 - **Portal** (`/portal-contador/vendas`, tela `contador.vendas`, submódulo `vendas`, que depende da Carteira): leitura por
   `officeSaleContracts` em `scope.ts` (contratos com `partnerOfficeId` do escritório, sem as vendas de certificado) e
   projeção em `src/server/accountant-portal/sales.ts` (etapa pela situação do contrato — em preparação, assinatura,

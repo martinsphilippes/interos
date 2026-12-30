@@ -13,7 +13,8 @@ import "server-only";
  *
  * Módulo ligado no ERP (etapa 2b da seção 22.1 de docs/central-de-produtos.md): o aditivo nasce da alteração aplicada,
  * vale na hora (`appliedBeforeSignature`: gerado para assinatura e aplicado em seguida) e o cliente assina depois — a
- * assinatura é registrada no aditivo já aplicado.
+ * assinatura é registrada no aditivo já aplicado. Módulo desligado no ERP (etapa 2c): aditivo de retirada, sem
+ * assinatura, aplicado na hora (`erpTurnedOff`). Nos dois, a mensalidade com boleto já emitido fica como está.
  */
 import { createHash } from "node:crypto";
 import { docdb, FieldValue } from "@/server/docdb";
@@ -46,6 +47,8 @@ import { dayInMonth, dueIso, lastRecurringBilling, recurringStep, round2, todayK
 import type { AmendmentInput, AmendmentSignatureInput } from "./schemas";
 import { addContractDocument, billingCancellationPatch, cancelChargeAtProvider, createBillingWithDeterministicId, generateNextBillings, loadContract, recordKeptPaidBilling, syncClientProductsFromContract } from "./service";
 import { initialChargeStatus } from "./bank-emission";
+import { billingLabel } from "./billing-message";
+import { boletoAlreadyIssued } from "@/domain/billing-emission";
 
 const APPLICABLE_STATUSES = AMENDABLE_CONTRACT_STATUSES;
 
@@ -179,9 +182,10 @@ export interface CreateAmendmentOptions {
   readjust?: AmendmentReadjust;
   /**
    * Alteração aplicada no ERP (etapa 2b): o aditivo vale na hora e o cliente assina depois (`appliedBeforeSignature`);
-   * `refs` são as origens novas (módulos avulsos) que os itens da entrada pedem por `erpKey`.
+   * `refs` são as origens novas (módulos avulsos) que os itens da entrada pedem por `erpKey`. `turnedOff` (etapa 2c):
+   * aditivo de retirada das unidades desligadas (sem assinatura).
    */
-  erp?: { changeId: string; refs: readonly AmendmentErpRefSource[] };
+  erp?: { changeId?: string; refs: readonly AmendmentErpRefSource[]; turnedOff?: readonly string[] };
 }
 
 /**
@@ -333,6 +337,7 @@ export async function createAmendment(input: AmendmentInput, actor: UserRef, opt
         source: options.source ?? (options.erp ? "erp" : "financeiro"),
         renewalId: options.renewalId,
         erpChangeId: options.erp?.changeId,
+        erpTurnedOff: options.erp?.turnedOff?.length ? [...options.erp.turnedOff] : undefined,
         appliedBeforeSignature: options.erp && requiresSignature ? true : undefined,
         readjustment,
         readjust,
@@ -352,7 +357,7 @@ export async function createAmendment(input: AmendmentInput, actor: UserRef, opt
       clientId: contract.clientId,
       entity: { type: "contract", id: contract.id },
       title: `Aditivo ${created.number} criado (${AMENDMENT_KIND_LABELS[kind].toLowerCase()})`,
-      description: `${input.reason.trim()} · vigência ${formatDate(dueIso(effectiveFrom))} · ${describeChanges(audit, AMENDMENT_FIELD_LABELS, describeSnapshotValue)}${!requiresSignature ? " · sem assinatura (aplicação direta)" : options.erp ? " · vale na hora (módulo ligado no ERP); o cliente assina depois" : " · exige assinatura do cliente"}`,
+      description: `${input.reason.trim()} · vigência ${formatDate(dueIso(effectiveFrom))} · ${describeChanges(audit, AMENDMENT_FIELD_LABELS, describeSnapshotValue)}${options.erp?.turnedOff?.length ? " · vale na hora, sem assinatura (módulo desligado no ERP)" : !requiresSignature ? " · sem assinatura (aplicação direta)" : options.erp ? " · vale na hora (módulo ligado no ERP); o cliente assina depois" : " · exige assinatura do cliente"}`,
       department: "financeiro",
       payload: { contractId: contract.id, amendmentId: created.id, amendmentNumber: created.number, kind, effectiveFrom, requiresSignature, ...audit },
     });
@@ -465,8 +470,18 @@ export interface ApplyAmendmentOptions {
 export interface ApplyAmendmentResult {
   amendment: ContractAmendment;
   contract: Contract;
-  billings: { cancelled: string[]; created: string[]; keptPaid: string[] };
+  billings: RebuiltBillings;
   products: { created: number; updated: number; cancelled: number };
+}
+
+/** Cobranças do contrato depois do aditivo (ver `rebuildFutureBillings`). */
+export interface RebuiltBillings {
+  cancelled: string[];
+  created: string[];
+  /** Boleto já pago no banco: a parcela fica com o valor antigo (2b-2c-2c). */
+  keptPaid: string[];
+  /** Aditivo do ERP com o boleto da parcela já emitido: ela fica como está e a mudança entra na seguinte (etapa 2c). */
+  keptIssued: string[];
 }
 
 /**
@@ -612,7 +627,7 @@ export async function applyAmendment(amendmentId: string, actor: UserRef, option
       console.error(`[financeiro] renovação ${a.number}: falha ao gerar as mensalidades do novo prazo`, error);
     }
   }
-  if (billings.cancelled.length > 0 || billings.created.length > 0 || billings.keptPaid.length > 0) await update<ContractAmendment>(COLLECTIONS.contractAmendments, a.id, { billingsRebuilt: billings });
+  if (billings.cancelled.length > 0 || billings.created.length > 0 || billings.keptPaid.length > 0 || billings.keptIssued.length > 0) await update<ContractAmendment>(COLLECTIONS.contractAmendments, a.id, { billingsRebuilt: billings });
 
   // 3b. Itens incluídos pelo aditivo ganham a origem (`since`): 1ª mensalidade em aberto a partir da vigência (ou a
   // próxima a gerar) e a cobrança avulsa de adesão/hardware. O motor de comissões não comissiona mensalidades pagas
@@ -624,9 +639,9 @@ export async function applyAmendment(amendmentId: string, actor: UserRef, option
     const createdIds = new Set(billings.created);
     const fromComp = a.effectiveFrom.slice(0, 7);
     // Mesmo critério do refazimento (passo 3): mensalidade em aberto já vencida ficou com o valor antigo, sem o item; a
-    // de boleto já pago no banco também (mantida pelo passo 3).
+    // de boleto já pago no banco também, e a de boleto já emitido no aditivo do ERP (mantidas pelo passo 3).
     const notDue = todayKey();
-    const kept = new Set(billings.keptPaid);
+    const kept = new Set([...billings.keptPaid, ...billings.keptIssued]);
     const openFrom = all.filter((b) => b.type === "mensalidade" && b.status === "aberta" && dateKey(b.dueDate) >= notDue && b.competence >= fromComp && !kept.has(b.id)).map((b) => b.installment ?? 1);
     const installment = openFrom.length > 0 ? Math.min(...openFrom) : lastRecurringBilling(all).installment + 1;
     const setupInstallment = all.find((b) => b.type === "setup" && createdIds.has(b.id))?.installment;
@@ -689,6 +704,7 @@ export async function applyAmendment(amendmentId: string, actor: UserRef, option
         billings.cancelled.length > 0 ? `${billings.cancelled.length} cobrança(s) refeita(s)` : null,
         billings.created.length > 0 ? `${billings.created.length} cobrança(s) gerada(s)` : null,
         billings.keptPaid.length > 0 ? `${billings.keptPaid.length} mensalidade(s) com o boleto já pago no banco mantida(s) com o valor antigo` : null,
+        billings.keptIssued.length > 0 ? `${billings.keptIssued.length} mensalidade(s) com o boleto já emitido mantida(s) como estava(m) (a mudança entra na seguinte)` : null,
         synced.created + synced.updated + synced.cancelled > 0 ? `produtos: ${synced.created} novo(s), ${synced.updated} atualizado(s), ${synced.cancelled} cancelado(s)` : null,
       ]
         .filter(Boolean)
@@ -706,11 +722,13 @@ export async function applyAmendment(amendmentId: string, actor: UserRef, option
  * `installment`, competência e vencimento (ids determinísticos); a que esperava alguém emitir o boleto continua
  * esperando. Pagas e vencidas (inclusive em aberto com vencimento passado, que a rotina ainda não marcou) não são
  * tocadas; a de boleto que o cliente já pagou no banco (pagamento adiantado) também não: fica com o valor antigo, em
- * `keptPaid`, com nota e aviso ao Financeiro (2b-2c-2c). Reajuste anual de contrato com cobrança ANUAL entra 30 dias
- * antes da data-base: a parcela do ano que vence nesse intervalo também é refeita. Diferença de adesão/hardware para
- * mais vira uma cobrança avulsa no próximo vencimento; mensalidade zerada só cancela.
+ * `keptPaid`, com nota e aviso ao Financeiro (2b-2c-2c). Aditivo de módulo do ERP (ligado ou desligado, etapa 2c): a
+ * mensalidade cujo boleto já foi emitido (ou pode ter sido: emissão em dúvida ou em andamento) fica como está, em
+ * `keptIssued`, com nota na cobrança — a mudança entra na seguinte (decisão 3 de 30/12/2026). Reajuste anual de contrato
+ * com cobrança ANUAL entra 30 dias antes da data-base: a parcela do ano que vence nesse intervalo também é refeita.
+ * Diferença de adesão/hardware para mais vira uma cobrança avulsa no próximo vencimento; mensalidade zerada só cancela.
  */
-export async function rebuildFutureBillings(contract: Contract, previous: Contract, amendment: ContractAmendment, actor: UserRef, options: { emit?: boolean } = {}): Promise<{ cancelled: string[]; created: string[]; keptPaid: string[] }> {
+export async function rebuildFutureBillings(contract: Contract, previous: Contract, amendment: ContractAmendment, actor: UserRef, options: { emit?: boolean } = {}): Promise<RebuiltBillings> {
   const all = await list<Billing>(COLLECTIONS.billing, { where: [["contractId", "==", contract.id]] });
   const fromComp = amendment.effectiveFrom.slice(0, 7);
   const today = todayKey();
@@ -720,6 +738,10 @@ export async function rebuildFutureBillings(contract: Contract, previous: Contra
   const cancelled: string[] = [];
   const created: Billing[] = [];
   const keptPaid: string[] = [];
+  const keptIssued: string[] = [];
+  // Aditivo de módulo do ERP: o cliente não recebe dois boletos nem fica com um boleto cancelado na mão.
+  const keepIssued = amendment.source === "erp";
+  const nowMs = Date.now();
   const stamp = nowIso();
   const providerNotes: string[] = [];
   const { amount: monthlyAmount } = recurringStep(contract);
@@ -731,6 +753,11 @@ export async function rebuildFutureBillings(contract: Contract, previous: Contra
       .filter((b) => b.type === "mensalidade" && b.status === "aberta" && dateKey(b.dueDate) >= today && (b.competence >= fromComp || (leadFrom !== null && dateKey(b.dueDate) >= leadFrom)))
       .sort((x, y) => (x.installment ?? 0) - (y.installment ?? 0));
     for (const b of targets) {
+      if (keepIssued && boletoAlreadyIssued(b, nowMs)) {
+        keptIssued.push(b.id);
+        await recordKeptIssuedBilling(b, contract, amendment, monthlyAmount, actor);
+        continue;
+      }
       const atProvider = await cancelChargeAtProvider(b);
       if (atProvider.alreadyPaid) {
         // Boleto já pago no banco (pagamento adiantado): a parcela fica como está, para a baixa (2b-2c-2c).
@@ -772,7 +799,7 @@ export async function rebuildFutureBillings(contract: Contract, previous: Contra
     const r = await createBillingWithDeterministicId(contract.id, draft, { chargeStatus, createdBy: actor.id });
     if (r.created) created.push(r.billing);
   }
-  if (options.emit !== false && (cancelled.length > 0 || created.length > 0 || keptPaid.length > 0)) {
+  if (options.emit !== false && (cancelled.length > 0 || created.length > 0 || keptPaid.length > 0 || keptIssued.length > 0)) {
     const total = created.reduce((s, b) => s + b.amount, 0);
     await emitEvent({
       type: "billing.created",
@@ -784,15 +811,37 @@ export async function rebuildFutureBillings(contract: Contract, previous: Contra
         cancelled.length > 0 ? `${cancelled.length} mensalidade(s) em aberto cancelada(s) a partir de ${fromLabel}` : null,
         created.length > 0 ? `${created.length} cobrança(s) gerada(s) com os novos valores (mesma numeração) · total ${formatCurrency(total)}` : null,
         keptPaid.length > 0 ? `${keptPaid.length} mensalidade(s) com o boleto já pago no banco mantida(s) com o valor antigo` : null,
+        keptIssued.length > 0 ? `${keptIssued.length} mensalidade(s) com o boleto já emitido mantida(s) como estava(m): a mudança entra na seguinte` : null,
         providerNotes.length > 0 ? providerNotes.join(" · ") : null,
       ]
         .filter(Boolean)
         .join(" · "),
       department: "financeiro",
-      payload: { contractId: contract.id, amendmentId: amendment.id, amendmentNumber: amendment.number, cancelledBillingIds: cancelled, billingIds: created.map((b) => b.id), ...(keptPaid.length > 0 ? { keptPaidBillingIds: keptPaid } : {}), total, reason: `Aditivo ${amendment.number}: ${amendment.reason}`, source: "aditivo" },
+      payload: { contractId: contract.id, amendmentId: amendment.id, amendmentNumber: amendment.number, cancelledBillingIds: cancelled, billingIds: created.map((b) => b.id), ...(keptPaid.length > 0 ? { keptPaidBillingIds: keptPaid } : {}), ...(keptIssued.length > 0 ? { keptIssuedBillingIds: keptIssued } : {}), total, reason: `Aditivo ${amendment.number}: ${amendment.reason}`, source: "aditivo" },
     });
   }
-  return { cancelled, created: created.map((b) => b.id), keptPaid };
+  return { cancelled, created: created.map((b) => b.id), keptPaid, keptIssued };
+}
+
+/**
+ * Mensalidade que o aditivo do ERP não mexeu porque o boleto já tinha sido emitido (etapa 2c): nota na cobrança (fora da
+ * linha do tempo do cliente) para o Financeiro saber por que o valor não mudou. Nenhuma ação é pedida: é a regra.
+ */
+async function recordKeptIssuedBilling(b: Billing, contract: Contract, amendment: ContractAmendment, newAmount: number, actor: UserRef): Promise<void> {
+  const turnedOff = Boolean(amendment.erpTurnedOff?.length);
+  const change = turnedOff ? "a retirada do módulo desligado no ERP" : "o módulo ligado no ERP";
+  const amounts = newAmount !== b.amount ? ` (${formatCurrency(b.amount)}; o valor novo é ${formatCurrency(newAmount)})` : "";
+  await emitEvent({
+    type: "note.added",
+    actor,
+    clientId: b.clientId,
+    entity: { type: "billing", id: b.id },
+    title: `Mensalidade mantida, boleto já emitido: ${billingLabel(b)} · ${contract.number}`,
+    description: `O aditivo ${amendment.number} não mudou esta mensalidade porque o boleto já tinha sido emitido: ela fica com o valor de antes${amounts} e ${change} entra na mensalidade seguinte.`,
+    department: "financeiro",
+    payload: { billingId: b.id, contractId: contract.id, amendmentId: amendment.id, amendmentNumber: amendment.number, keptIssued: true },
+    timeline: false,
+  });
 }
 
 /** Documento "Aditivo" nos documentos do contrato (usado pelo seed e por quem quiser anexar o PDF do termo). */
