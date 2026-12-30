@@ -135,7 +135,8 @@ export function ClientHeader({ data, options, ticketOptions, channels, can, bole
  * Indicadores do cliente no padrão dos painéis (cada cartão responde uma pergunta e diz o que conta): receita mensal,
  * vencido, próximo vencimento e saúde. A aba Financeiro não repete os dois primeiros: mostra o que vem a seguir
  * (Vence até · Programado · Recebido no mês). "Vencido" abre as vencidas do cliente na Cobranças, quando o usuário
- * abre a tela (`canOpenBillings`, calculado no servidor); senão, a aba Financeiro. Os financeiros só com a seção
+ * abre a tela (`canOpenBillings`, calculado no servidor); senão, fica sem link — a aba Financeiro não mostra esses
+ * números, e um clique que não leva à lista que soma o cartão confunde. Os financeiros só com a seção
  * Financeiro da ficha; os valores só com "Visualizar valores" (financeiro.valores.ver, A13) — sem ela o número não é
  * renderizado ("Restrito"), e as quantidades continuam; a saúde só com a seção CS.
  */
@@ -168,8 +169,7 @@ export function ClientKpis({ data, sections = ALL_CLIENT_SECTIONS, showValues = 
             count={financial.mrrContracts > 0 ? plural(financial.mrrContracts, "contrato ativo", "contratos ativos") : undefined}
             icon={<DollarSign />}
             tone="brand"
-            href={`${base}?aba=financeiro`}
-            hint={!showValues ? RESTRICTED_HINT : financial.mrrContracts > 0 ? "Mensalidades dos contratos liberados" : mrr > 0 ? "Pelos produtos ativos: nenhum contrato com mensalidade" : "Nenhum contrato com mensalidade"}
+            hint={!showValues ? RESTRICTED_HINT : financial.mrrContracts > 0 ? "Mensalidades dos contratos liberados" : mrr > 0 ? "Estimada pelo cadastro do cliente: nenhum contrato com mensalidade" : "Nenhum contrato com mensalidade"}
           />
           <StatCard
             compact
@@ -179,7 +179,7 @@ export function ClientKpis({ data, sections = ALL_CLIENT_SECTIONS, showValues = 
             icon={overdue ? <AlertTriangle /> : <CheckCircle2 />}
             tone={overdue ? "danger" : "success"}
             valueTone={overdue}
-            href={canOpenBillings ? `/financeiro/cobrancas?cliente=${encodeURIComponent(client.id)}&aba=vencidas` : `${base}?aba=financeiro`}
+            href={canOpenBillings ? `/financeiro/cobrancas?cliente=${encodeURIComponent(client.id)}&aba=vencidas` : undefined}
             hint={overdue ? "Passou do vencimento e não foi pago" : "Tudo em dia"}
           />
           <StatCard
@@ -188,7 +188,6 @@ export function ClientKpis({ data, sections = ALL_CLIENT_SECTIONS, showValues = 
             value={next ? formatDate(next.date) : "—"}
             icon={<CalendarClock />}
             tone={next ? "info" : "neutral"}
-            href={`${base}?aba=financeiro`}
             hint={next ? `${next.title}${nextAmount}` : "Nenhum vencimento à frente"}
           />
         </>

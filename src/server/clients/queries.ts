@@ -671,7 +671,8 @@ export async function getClient360(id: string, access: Client360Access = {}): Pr
   // varredura de vencidas por ficha).
   const financeSummary = await getClientFinancialSummary(id, { contracts, billings: billing });
   // Contratos ativos pela regra do resumo do Financeiro (sem a seção, `contracts` vem vazio).
-  const inForce = contracts.filter((c) => c.status === "liberado" && !isContractExpired(c)).length;
+  // Só os que têm mensalidade: são eles que somam a receita mensal (contrato só de adesão ou equipamento não conta).
+  const inForce = contracts.filter((c) => c.status === "liberado" && !isContractExpired(c) && c.monthlyTotal > 0).length;
   const financial: FinancialSummary = {
     ...financeSummary,
     // Sem a seção Financeiro o resumo fica zerado (inclusive o MRR estimado pelos produtos); sem "Visualizar
