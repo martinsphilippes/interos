@@ -9,7 +9,7 @@
  */
 import { formatDate, toZonedDate } from "@/lib/format";
 import { placeholderCount } from "./message-variables";
-import type { Billing, BillingBoletoSend, BoletoSendStatus, Client, Contract, MessageTemplate } from "./types";
+import type { Billing, BillingBoletoSend, BoletoSendStatus, Client, Contract, MessageTemplate, TemplateStatus } from "./types";
 
 // ---------------------------------------------------------------------------
 // Situação
@@ -268,6 +268,30 @@ export function latestBoletoTemplates<T extends StoredTemplate>(templates: reado
   }
   return out;
 }
+
+/** O que a Meta respondeu sobre cada versão da mensagem, para quem está esperando a aprovação. */
+export interface BoletoReview {
+  versions: { kind: BoletoTemplateKind; text: string }[];
+  /** Última leitura na Meta (ISO); ausente = ainda não foi lida. */
+  checkedAt?: string;
+}
+
+const REVIEW_LABELS: Record<TemplateStatus, string> = { aprovado: "aprovada", em_analise: "em análise", rejeitado: "recusada", pausado: "pausada", desativado: "desativada", rascunho: "ainda não enviada" };
+export const BOLETO_KIND_LABELS: Record<BoletoTemplateKind, string> = { botao: "Com os botões", codigo: "Sem os botões" };
+
+export function boletoReview(templates: readonly (StoredTemplate & Pick<MessageTemplate, "syncedAt">)[]): BoletoReview {
+  const latest = latestBoletoTemplates(templates);
+  const found = BOLETO_TEMPLATE_KINDS.flatMap((kind) => (latest[kind] ? [{ kind, template: latest[kind] }] : []));
+  const read = found.map(({ template }) => template.syncedAt).filter((at) => at !== undefined).sort();
+  return {
+    versions: found.map(({ kind, template: t }) => ({ kind, text: `${REVIEW_LABELS[t.status]}${t.status === "rejeitado" && t.rejectedReason ? ` (${t.rejectedReason})` : ""}` })),
+    // A mais antiga: a hora mostrada vale para todas.
+    checkedAt: read.length === found.length ? read[0] : undefined,
+  };
+}
+
+/** Uma linha: "Com os botões: em análise · Sem os botões: aprovada". */
+export const reviewText = (review: BoletoReview): string => review.versions.map((v) => `${BOLETO_KIND_LABELS[v.kind]}: ${v.text}`).join(" · ");
 
 /** O modelo que sai agora: aprovado com o texto de hoje, com o PDF e com as variáveis que o INTEROS preenche; o dos botões primeiro. */
 export function sendableBoletoTemplate<T extends StoredTemplate>(templates: readonly T[], kinds: readonly BoletoTemplateKind[] = BOLETO_TEMPLATE_KINDS): { kind: BoletoTemplateKind; template: T } | null {
