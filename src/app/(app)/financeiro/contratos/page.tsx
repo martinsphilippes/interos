@@ -7,6 +7,7 @@ import { PERIOD_OPTIONS } from "@/server/finance/schemas";
 import { financeCapabilities } from "@/server/finance/access";
 import { getContractsWorkspace, type KpiValue } from "@/server/finance/workspace";
 import { getEmissionLeadDays } from "@/server/finance/bank-emission";
+import { billingProviderConnected } from "@/server/integrations/billing-provider";
 import { formatDateKey, formatNumber } from "@/lib/format";
 import { PageContainer } from "@/components/layout/page-container";
 import { Card, CardHeader, CardTitle } from "@/components/ui/card";
@@ -72,9 +73,11 @@ export default async function ContractsPage({ searchParams }: { searchParams: Se
       hideValues: hidden,
       sections: { signature: caps.contracts.signatureView, history: caps.contracts.historyView },
     }),
-    getEmissionLeadDays(),
+    // Prazo do boleto só com o banco conectado: sem ele nada vai ao banco sozinho (emissão manual).
+    billingProviderConnected() ? getEmissionLeadDays() : Promise.resolve(null),
   ]);
   const { kpis, selected } = ws;
+  const programadoUntil = formatDateKey(kpis.receivableSoon.until, "dd/MM");
   // Drill-down dos KPIs só para as telas que o usuário abre.
   const link = (key: Parameters<typeof can>[1], href: string) => (can(user, key) ? href : undefined);
 
@@ -92,7 +95,8 @@ export default async function ContractsPage({ searchParams }: { searchParams: Se
           {/* "A receber" pelo prazo (as faixas da Contas a Receber): vencidas e a vencer em até 30 dias, com a data no
               título; depois, "Programado" — as mensalidades que a cobrança recorrente já deixou geradas para os próximos
               meses, ainda sem boleto. "Programado" não leva a variação do mês (é um estoque que cresce a cada mês gerado;
-              a comparação confundiria) e assim a data de corte e a regra do boleto ficam sempre visíveis na dica.
+              a comparação confundiria) e assim a data de corte e o prazo do boleto ficam sempre visíveis na dica (curta,
+              para caber em 2 linhas no celular de 360px; sem banco conectado, só a data).
               O par fica nas duas primeiras posições para ficar lado a lado com 2, 3 e 6 colunas. */}
           <StatCard
             label={`A receber até ${formatDateKey(kpis.receivableSoon.until, "dd/MM")}`}
@@ -109,7 +113,7 @@ export default async function ContractsPage({ searchParams }: { searchParams: Se
             value={money(kpis.receivableLater.value, hidden)}
             icon={<CalendarRange />}
             tone="info"
-            hint={`Vence após ${formatDateKey(kpis.receivableSoon.until, "dd/MM")} · o boleto vai ao banco ${leadDays} dias antes`}
+            hint={leadDays === null ? `Vence após ${programadoUntil}` : `Vence após ${programadoUntil} · boleto ${leadDays} dia${leadDays === 1 ? "" : "s"} antes`}
             href={link("financeiro.contas-a-receber.ver", "/financeiro/contas-a-receber")}
             compact
           />
