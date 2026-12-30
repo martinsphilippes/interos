@@ -6,6 +6,7 @@ import { Pencil, Plus } from "lucide-react";
 import { createPartnerOfficeAction, updatePartnerOfficeAction } from "@/server/partners/admin-actions";
 import type { Option } from "@/server/partners/admin-queries";
 import { ASSISTANT_MAX_MONTHLY_QUESTIONS, ASSISTANT_MONTHLY_QUESTIONS } from "@/domain/partners/office-assistant";
+import { CHAT_NUMBERS_DEFAULT, CHAT_NUMBERS_MAX } from "@/domain/partners/office-chat";
 import { DRIVE_DEFAULT_QUOTA_GB, DRIVE_MAX_QUOTA_GB } from "@/domain/partners/office-drive";
 import { XML_NOTES_DEFAULT, XML_NOTES_MAX, XML_NOTES_MIN } from "@/domain/partners/xml-import";
 import { formatNumber } from "@/lib/format";
@@ -32,9 +33,11 @@ export interface PartnerOfficeValues {
   assistantQuestions: string;
   /** Notas guardadas no XMLInter (texto do campo; vazio = padrão). */
   xmlNotes: string;
+  /** Números de WhatsApp no ConnectInter (texto do campo; vazio = padrão). */
+  chatNumbers: string;
 }
 
-const EMPTY: PartnerOfficeValues = { name: "", legalName: "", document: "", email: "", phone: "", salesRepId: "", licenseWindowDays: "", driveQuotaGb: "", assistantQuestions: "", xmlNotes: "" };
+const EMPTY: PartnerOfficeValues = { name: "", legalName: "", document: "", email: "", phone: "", salesRepId: "", licenseWindowDays: "", driveQuotaGb: "", assistantQuestions: "", xmlNotes: "", chatNumbers: "" };
 const numberOf = (v: string) => (v.trim() ? Number(v) : undefined);
 
 /** Máscara de CNPJ enquanto digita (o servidor confere os dígitos verificadores). */
@@ -85,6 +88,7 @@ function OfficeForm({ officeId, initial, reps, onClose }: { officeId?: string; i
       driveQuotaGb: numberOf(form.driveQuotaGb),
       assistantQuestions: numberOf(form.assistantQuestions),
       xmlNotes: numberOf(form.xmlNotes),
+      chatNumbers: numberOf(form.chatNumbers),
     };
     startTransition(async () => {
       if (officeId) {
@@ -141,6 +145,9 @@ function OfficeForm({ officeId, initial, reps, onClose }: { officeId?: string; i
         </FormField>
         <FormField label="Notas guardadas no XMLInter" htmlFor="po-xml" hint={`Quantas notas o escritório pode guardar. Vazio = ${formatNumber(XML_NOTES_DEFAULT)}.`}>
           <Input id="po-xml" type="number" min={XML_NOTES_MIN} max={XML_NOTES_MAX} step={1} value={form.xmlNotes} onChange={(e) => set("xmlNotes", e.target.value)} placeholder={String(XML_NOTES_DEFAULT)} />
+        </FormField>
+        <FormField label="Números de WhatsApp no ConnectInter" htmlFor="po-chat" hint={`Quantos o escritório pode ter ligados ao mesmo tempo, até ${CHAT_NUMBERS_MAX}. Vazio = ${CHAT_NUMBERS_DEFAULT}.`}>
+          <Input id="po-chat" type="number" min={1} max={CHAT_NUMBERS_MAX} step={1} value={form.chatNumbers} onChange={(e) => set("chatNumbers", e.target.value)} placeholder={String(CHAT_NUMBERS_DEFAULT)} />
         </FormField>
         <div className="sm:col-span-2">
           <FormError message={error} />

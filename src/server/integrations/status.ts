@@ -62,6 +62,23 @@ const CATALOG: CatalogEntry[] = [
     fallback: "Link wa.me: abre o WhatsApp do usuário com o texto pronto e a conversa é registrada manualmente.",
   },
   {
+    key: "connectinter",
+    name: "ConnectInter (WhatsApp dos escritórios)",
+    enables: "O módulo ConnectInter do Portal do Contador: cada escritório liga o próprio WhatsApp, a equipe responde pelo portal e manda as guias do mês de uma vez. É um aplicativo da Meta separado do da Central. Passo a passo na documentação.",
+    requirements: [
+      { label: "Aplicativo da Meta", vars: ["CONNECTINTER_META_APP_ID", "CONNECTINTER_META_APP_SECRET", "CONNECTINTER_META_CONFIG_ID", "CONNECTINTER_META_VERIFY_TOKEN"], implemented: true },
+    ],
+    descriptions: {
+      CONNECTINTER_META_APP_ID: "ID do aplicativo na Meta (Configurações › Básico).",
+      CONNECTINTER_META_APP_SECRET: "Chave secreta do aplicativo: assina os pedidos e confere os avisos de /api/webhooks/connectinter.",
+      CONNECTINTER_META_CONFIG_ID: "ID da configuração do Login do Facebook para Empresas, com chave sem validade.",
+      CONNECTINTER_META_VERIFY_TOKEN: "Texto criado por vocês e repetido na Meta ao cadastrar o endereço dos avisos.",
+    },
+    docsUrl: "https://github.com/martinsphilippes/interos/blob/main/docs/integracao-connectinter.md",
+    fallback: "O módulo não aparece para nenhum escritório, mesmo ligado em Administração › Parceiros.",
+    connectedNote: "Os escritórios só conseguem ligar números depois de a Meta aprovar o aplicativo: isso se acompanha no painel dela.",
+  },
+  {
     key: "voip",
     name: "Telefonia VoIP / PABX",
     enables: "Click-to-call, duração real e gravação das ligações anexadas ao cliente.",

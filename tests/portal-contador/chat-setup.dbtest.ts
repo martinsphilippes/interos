@@ -4,11 +4,11 @@
  */
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 vi.mock("next/server", async (original) => ({ ...(await original<typeof import("next/server")>()), after: (run: () => Promise<unknown>) => void background.push(run()) }));
-import { getById, list, update } from "@/server/db";
+import { create, getById, list, update } from "@/server/db";
 import { COLLECTIONS } from "@/domain/types";
-import { DEFAULT_HOURS, MAX_QUICK_REPLIES, closedTextOf, type ChatChannel, type ChatSettings } from "@/domain/partners/office-chat";
+import { DEFAULT_HOURS, MAX_QUICK_REPLIES, closedTextOf, type ChatChannel, type ChatSettings, type ChatUsage } from "@/domain/partners/office-chat";
 import type { ChatTemplate } from "@/domain/partners/office-chat-templates";
-import { checkChannel, findNumbers, labelChannel, turnOff, turnOn } from "@/server/partners/chat/channels";
+import { chatUsage, checkChannel, findNumbers, labelChannel, turnOff, turnOn } from "@/server/partners/chat/channels";
 import { removeQuickReply, saveQuickReply, saveSettings } from "@/server/partners/chat/settings";
 import { createStandards, createTemplate, syncTemplates } from "@/server/partners/chat/templates";
 import { unseal } from "@/server/integrations/vault";
@@ -182,6 +182,17 @@ describe("ligar", () => {
     await expect(turnOn(w.id, found[2].id, { history: false }, w.ana)).rejects.toThrow("O escritório pode ligar um número, e já tem um ligado. Desligue um deles ou peça mais números à Intercert.");
     await update(COLLECTIONS.partnerOffices, w.id, { chatNumbers: 2 } as never);
     expect(await turnOn(w.id, found[2].id, { history: false }, w.ana)).toEqual({ state: "ligado" });
+  });
+
+  it("a Administração vê os números e as quantidades do mês, sem contato nem texto", async () => {
+    const w = await chatWorld();
+    const other = await linkNumber(w, { status: "caiu" });
+    await linkNumber(w, { status: "desligado" });
+    const at = new Date("2026-12-31T23:30:00-03:00");
+    // Virada do mês em Greenwich, e ainda dezembro em São Paulo.
+    for (const [channelId, month, received, sent] of [[w.channel.id, "2026-12", 40, 30], [other.id, "2026-12", 5, 2], [w.channel.id, "2026-11", 900, 800]] as const) await create<ChatUsage>(COLLECTIONS.partnerChatUsage, { officeId: w.id, channelId, month, received, sent } as never, `${channelId}__${month}`);
+    expect(await chatUsage({ id: w.id }, at)).toEqual({ limit: 1, on: 1, down: 1, received: 45, sent: 32 });
+    expect((await chatUsage({ id: w.id, chatNumbers: 3 }, at)).limit).toBe(3);
   });
 
   it("número ligado em outro escritório só passa depois de desligado lá", async () => {

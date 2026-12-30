@@ -5,9 +5,10 @@ import "server-only";
  */
 import { randomInt } from "node:crypto";
 import { COLLECTIONS } from "@/domain/types";
-import { CHANNEL_LABEL_MAX, CHAT_NUMBERS_DEFAULT, channelId, channelLabel, type ChatChannel, type SyncState } from "@/domain/partners/office-chat";
+import { CHANNEL_LABEL_MAX, CHAT_NUMBERS_DEFAULT, channelId, channelLabel, type ChatChannel, type ChatUsage, type SyncState } from "@/domain/partners/office-chat";
 import type { ChatEvent } from "@/domain/partners/office-chat-webhook";
 import type { PartnerOffice } from "@/domain/partners/types";
+import { dateKey } from "@/lib/format";
 import { BusinessError } from "../../auth/error-classes";
 import { ORG_ID, getById, list, newId, orgQuery, stripUndefined } from "../../db";
 import { FieldValue, docdb, type Transaction } from "../../docdb";
@@ -52,6 +53,17 @@ export async function readyChannel(officeId: string, id: string): Promise<ChatCh
   const channel = await ownChannel(officeId, id);
   if (channel.status !== "ativo") throw new BusinessError("Este número não está ligado. O responsável pode ligar de novo em Ajustes.");
   return channel;
+}
+
+/** Os números do escritório e as quantidades do mês, para a Administração. Nunca contato nem texto. */
+export async function chatUsage(office: Pick<PartnerOffice, "id" | "chatNumbers">, now: Date = new Date()): Promise<{ limit: number; on: number; down: number; received: number; sent: number }> {
+  const [channels, usage] = await Promise.all([
+    officeChannels(office.id),
+    list<ChatUsage>(COLLECTIONS.partnerChatUsage, { where: [["officeId", "==", office.id], ["month", "==", dateKey(now).slice(0, 7)]] }),
+  ]);
+  const count = (status: ChatChannel["status"]) => channels.filter((c) => c.status === status).length;
+  const total = (key: "received" | "sent") => usage.reduce((sum, u) => sum + (u[key] ?? 0), 0);
+  return { limit: office.chatNumbers ?? CHAT_NUMBERS_DEFAULT, on: count("ativo"), down: count("caiu"), received: total("received"), sent: total("sent") };
 }
 
 const writeChannel = (tx: Transaction, { id, ...data }: ChatChannel, at: string) => tx.set(channelRef(id), stripUndefined({ ...data, pulse: newId(COLLECTIONS.partnerChatChannels), updatedAt: at }));

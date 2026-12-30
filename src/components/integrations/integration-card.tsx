@@ -1,4 +1,4 @@
-import { Boxes, Bot, CheckCircle2, CircleDashed, CreditCard, ExternalLink, HardDrive, KeyRound, Mail, MapPin, MessageCircle, PenLine, Phone, Settings2 } from "lucide-react";
+import { Boxes, Bot, CheckCircle2, CircleDashed, CreditCard, ExternalLink, HardDrive, KeyRound, Mail, MapPin, MessageCircle, MessagesSquare, PenLine, Phone, Settings2 } from "lucide-react";
 import type { IntegrationKey, IntegrationState, IntegrationStatus } from "@/server/integrations/types";
 import { INTEGRATION_CATEGORY_LABELS, INTEGRATION_STATE_LABELS } from "@/server/integrations/types";
 import { Badge } from "@/components/ui/badge";
@@ -9,6 +9,7 @@ import { cn } from "@/lib/utils";
 
 const ICON: Record<IntegrationKey, React.ReactNode> = {
   whatsapp: <MessageCircle />,
+  connectinter: <MessagesSquare />,
   voip: <Phone />,
   email: <Mail />,
   assinatura: <PenLine />,
