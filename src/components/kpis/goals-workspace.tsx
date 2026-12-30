@@ -3,10 +3,11 @@
 import * as React from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Building2, Copy, Network, Pencil, Plus, Target, Trash2, User as UserIcon } from "lucide-react";
+import { Building2, Copy, Network, Pencil, Plus, Target, Trash2, User as UserIcon, X } from "lucide-react";
 import type { GoalRow, GoalsBoard } from "@/server/kpis/queries";
 import { copyGoalsFromPreviousMonth, deleteGoal, upsertGoal } from "@/server/kpis/actions";
-import { formatKpiValue, type KpiScope, type KpiUnit } from "@/server/kpis/schemas";
+import { formatKpiValue, type KpiScope, type KpiStatus, type KpiUnit } from "@/server/kpis/schemas";
+import { plural } from "@/lib/format";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Drawer, DrawerBody, DrawerContent, DrawerDescription, DrawerFooter, DrawerHeader, DrawerTitle } from "@/components/ui/drawer";
@@ -21,6 +22,9 @@ import { AttainmentBar } from "./attainment-bar";
 import { KpiStatusBadge } from "./kpi-status-badge";
 
 type Filter = "todas" | KpiScope;
+
+/** Filtro por situação vindo dos cartões do topo (?situacao=atingida|atencao|critico). */
+const STATUS_FILTER_LABELS: Record<KpiStatus, string> = { atingida: "atingidas", atencao: "em atenção", critico: "críticas" };
 type DrawerState = { mode: "new" } | { mode: "edit"; row: GoalRow } | null;
 
 const SCOPE_ICON: Record<KpiScope, React.ReactNode> = { empresa: <Building2 aria-hidden />, departamento: <Network aria-hidden />, usuario: <UserIcon aria-hidden /> };
@@ -37,16 +41,23 @@ function toInput(value: number | undefined, unit: KpiUnit): string {
   return String(unit === "percentual" ? Math.round(value * 100 * 1000) / 1000 : value).replace(".", ",");
 }
 
-export function GoalsWorkspace({ board }: { board: GoalsBoard }) {
+/**
+ * Quadro de metas por escopo. `status` (da URL, ?situacao=) mostra só as metas numa situação: é o drill-down dos cartões
+ * "Atingidas", "Em atenção" e "Críticas"; `clearStatusHref` volta para todas.
+ */
+export function GoalsWorkspace({ board, status = null, clearStatusHref }: { board: GoalsBoard; status?: KpiStatus | null; clearStatusHref?: string }) {
   const router = useRouter();
   const [filter, setFilter] = React.useState<Filter>("todas");
   const [drawer, setDrawer] = React.useState<DrawerState>(null);
   const [toDelete, setToDelete] = React.useState<GoalRow | null>(null);
   const [copyOpen, setCopyOpen] = React.useState(false);
 
-  const counts = { todas: board.rows.length, empresa: 0, departamento: 0, usuario: 0 } as Record<Filter, number>;
-  for (const r of board.rows) counts[r.goal.scope] += 1;
-  const rows = board.rows.filter((r) => filter === "todas" || r.goal.scope === filter);
+  const statusRows = status ? board.rows.filter((r) => r.status === status) : board.rows;
+  // Há metas no mês, mas nenhuma na situação pedida pela URL.
+  const filteredOut = Boolean(status) && board.rows.length > 0 && statusRows.length === 0;
+  const counts = { todas: statusRows.length, empresa: 0, departamento: 0, usuario: 0 } as Record<Filter, number>;
+  for (const r of statusRows) counts[r.goal.scope] += 1;
+  const rows = statusRows.filter((r) => filter === "todas" || r.goal.scope === filter);
 
   // Agrupa por escopo + sujeito (Empresa, cada departamento, cada colaborador).
   const groups: { key: string; scope: KpiScope; label: string; rows: GoalRow[] }[] = [];
@@ -77,7 +88,7 @@ export function GoalsWorkspace({ board }: { board: GoalsBoard }) {
       toast.error(result.error);
       return;
     }
-    toast.success(`${result.data.copied} meta(s) copiada(s) de ${board.previousLabel.toLowerCase()}`);
+    toast.success(`${plural(result.data.copied, "meta copiada", "metas copiadas")} de ${board.previousLabel.toLowerCase()}`);
     router.refresh();
   };
 
@@ -120,18 +131,29 @@ export function GoalsWorkspace({ board }: { board: GoalsBoard }) {
 
       {!board.canManageAny ? <p className="text-sm text-muted">Você vê as suas metas e as do seu departamento. Gestores, diretoria e administradores definem as metas.</p> : null}
 
+      {status ? (
+        <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted">
+          Mostrando só as metas {STATUS_FILTER_LABELS[status]} ({statusRows.length} de {board.rows.length}).
+          {clearStatusHref ? (
+            <Link href={clearStatusHref} className="inline-flex min-h-[44px] items-center gap-1 font-medium text-foreground hover:text-brand md:min-h-0">
+              <X className="size-3.5" aria-hidden /> Ver todas
+            </Link>
+          ) : null}
+        </p>
+      ) : null}
+
       {groups.length === 0 ? (
         <div className="rounded-lg border border-border bg-surface">
           <EmptyState
             icon={<Target />}
-            title={`Nenhuma meta em ${board.period.label.toLowerCase()}`}
-            description={board.canManageAny ? "Crie metas por indicador para a empresa, departamentos ou colaboradores, ou copie as do mês anterior." : "Ainda não há metas visíveis para você neste mês."}
+            title={filteredOut ? `Nenhuma meta ${STATUS_FILTER_LABELS[status!]} em ${board.period.label.toLowerCase()}` : `Nenhuma meta em ${board.period.label.toLowerCase()}`}
+            description={filteredOut ? "As metas nas outras situações aparecem em “Ver todas”." : board.canManageAny ? "Crie metas por indicador para a empresa, departamentos ou colaboradores, ou copie as do mês anterior." : "Ainda não há metas visíveis para você neste mês."}
             action={
-              board.canManageAny ? (
+              !filteredOut && board.canManageAny ? (
                 <>
                   {board.canCopy && board.copyableFromPrevious > 0 ? (
                     <Button variant="outline" onClick={() => setCopyOpen(true)}>
-                      <Copy /> Copiar {board.copyableFromPrevious} meta(s) de {board.previousLabel.toLowerCase()}
+                      <Copy /> Copiar {plural(board.copyableFromPrevious, "meta")} de {board.previousLabel.toLowerCase()}
                     </Button>
                   ) : null}
                   {board.canCreate ? (
@@ -225,7 +247,7 @@ export function GoalsWorkspace({ board }: { board: GoalsBoard }) {
         open={copyOpen}
         onOpenChange={setCopyOpen}
         title="Copiar metas do mês anterior"
-        description={`${board.copyableFromPrevious} meta(s) de ${board.previousLabel.toLowerCase()} que você gerencia serão copiadas para ${board.period.label.toLowerCase()}. Metas que já existem no mês não são alteradas.`}
+        description={`${plural(board.copyableFromPrevious, "meta")} de ${board.previousLabel.toLowerCase()} que você gerencia ${board.copyableFromPrevious === 1 ? "será copiada" : "serão copiadas"} para ${board.period.label.toLowerCase()}. Metas que já existem no mês não são alteradas.`}
         confirmLabel="Copiar"
         onConfirm={onCopy}
       />

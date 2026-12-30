@@ -8,7 +8,7 @@ import { Select } from "@/components/ui/select";
 import { Spinner } from "@/components/ui/spinner";
 import { Checkbox } from "@/components/ui/checkbox";
 import { cn } from "@/lib/utils";
-import { LEAD_STATUSES, LEAD_STATUS_LABELS, PERIOD_OPTIONS, TEMPERATURES, TEMPERATURE_LABELS, type LeadFilters, type MarketingOptions } from "./marketing-model";
+import { ACTIVE_CAMPAIGNS, ANY_CAMPAIGN, LEAD_STATUSES, LEAD_STATUS_LABELS, PERIOD_OPTIONS, TEMPERATURES, TEMPERATURE_LABELS, type LeadFilters, type MarketingOptions } from "./marketing-model";
 import { useMarketingUrl } from "./use-marketing-url";
 
 export interface LeadsFiltersProps {
@@ -91,6 +91,9 @@ export function LeadsFilters({ filters, options, total }: LeadsFiltersProps) {
         </Select>
         <Select size="sm" aria-label="Campanha" value={filters.campaignId ?? ""} onChange={(e) => set({ campanha: e.target.value || undefined })}>
           <option value="">Todas as campanhas</option>
+          {/* Drill-downs dos cartões "Custo por lead de campanha" e "Leads das ativas". */}
+          <option value={ANY_CAMPAIGN}>Vindos de alguma campanha</option>
+          <option value={ACTIVE_CAMPAIGNS}>De campanhas ativas</option>
           {options.campaigns.map((c) => (
             <option key={c.id} value={c.id}>
               {c.name}

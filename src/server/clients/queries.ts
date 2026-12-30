@@ -142,8 +142,11 @@ export interface ClientStats {
   active: number;
   implementing: number;
   pipeline: number;
+  /** Receita mensal (produtos): soma de Client.mrr (produtos ativos) dos clientes ativos. Não é o MRR dos contratos. */
   mrr: number;
   atRisk: number;
+  /** Receita mensal (produtos) dos clientes ativos em risco. */
+  mrrAtRisk: number;
 }
 
 export interface ClientFacets {
@@ -222,6 +225,7 @@ export async function listClients(filters: ClientListFilters = {}, scope?: DataS
     pipeline: clients.filter((c) => c.status === "prospect" || c.status === "lead").length,
     mrr: clients.filter((c) => c.status === "ativo").reduce((s, c) => s + (c.mrr || 0), 0),
     atRisk: clients.filter((c) => c.status === "ativo" && c.healthLevel === "risco").length,
+    mrrAtRisk: clients.filter((c) => c.status === "ativo" && c.healthLevel === "risco").reduce((s, c) => s + (c.mrr || 0), 0),
   };
 
   const users = await resolveUsers(clients.flatMap((c) => [c.ownerSalesId, c.ownerCsId]));

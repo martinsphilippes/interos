@@ -6,8 +6,9 @@ import { resolveDataScope } from "@/server/auth/scope";
 import { getMyPerformance, getPerformanceAccess, resolveSubjectId } from "@/server/performance/queries";
 import { getUserCommissionsDigest } from "@/server/commissions/queries";
 import { parsePeriod, periodOptions } from "@/server/kpis/queries";
+import { comparedToLabel, periodPhrase } from "@/server/kpis/period-text";
 import { DEPARTMENT_LABELS } from "@/domain/constants";
-import { formatCompetence, formatNumber, formatPercent } from "@/lib/format";
+import { formatNumber, formatPercent, plural } from "@/lib/format";
 import { PageContainer } from "@/components/layout/page-container";
 import { Avatar } from "@/components/ui/avatar";
 import { Card, CardContent, CardDescription, CardHeader, CardLink, CardTitle } from "@/components/ui/card";
@@ -97,10 +98,19 @@ export default async function MeuDesempenhoPage({ searchParams }: { searchParams
 
   const { scorecard, user, index, previousIndex } = data;
   const periodQuery = `periodo=${encodeURIComponent(period.key)}${self ? "" : `&usuario=${user.id}`}`;
-  // Mês anterior em forma curta ("vs. nov/2026"): por extenso, o comparativo saía cortado nos cards do celular.
-  const prevLabel = `vs. ${data.previous.kind === "mes" ? formatCompetence(data.previous.key) : data.previous.label.toLowerCase()}`;
+  const phrase = periodPhrase(period);
+  // Cada variação diz com o que compara, pelo período que ela usou de fato (rótulos curtos: "vs. nov/2026",
+  // "vs. 1 a 15/nov"). Metas e índice usam o período anterior inteiro: só valem com o período encerrado (no mês em
+  // andamento as metas ainda estão a caminho). SLA e tarefas comparam com o mesmo trecho do anterior.
+  const prevLabel = comparedToLabel(data.previous);
+  const flowLabel = comparedToLabel(data.comparison);
+  const closed = !data.current;
   const onTime = data.tasks.onTime;
-  const quality = index?.dimensions.find((d) => d.key === "qualidade")?.score ?? null;
+  const qualityDimension = index?.dimensions.find((d) => d.key === "qualidade");
+  const quality = qualityDimension?.score ?? null;
+  const qualityKpis = qualityDimension?.items.map((i) => i.name) ?? [];
+  // Nomes dos indicadores na dica quando cabem; senão, a quantidade.
+  const qualityText = qualityKpis.join(", ").length <= 32 ? qualityKpis.join(", ") : plural(qualityKpis.length, "indicador", "indicadores");
   const prevQuality = previousIndex?.dimensions.find((d) => d.key === "qualidade")?.score ?? null;
   const tasksDelta = data.taskSummary.done - data.taskSummary.previousDone;
   const firstName = user.name.split(" ")[0];
@@ -142,21 +152,22 @@ export default async function MeuDesempenhoPage({ searchParams }: { searchParams
       <div className="flex flex-col max-md:gap-4">
         <KpiStrip columns={5} mobileColumns={2} className="max-md:order-2 max-md:mb-0">
           <StatCard
-            label="Meta geral"
+            label="Atingimento das metas"
             value={formatPercent(scorecard.overallAttainment)}
             icon={<Target />}
             tone={statusTone(scorecard.overallAttainment)}
-            delta={ppDelta(scorecard.overallAttainment, data.previousAttainment, prevLabel)}
-            hint={`${scorecard.achieved} de ${scorecard.withTarget} metas atingidas`}
+            delta={closed ? ppDelta(scorecard.overallAttainment, data.previousAttainment, prevLabel) : undefined}
+            hint={scorecard.withTarget > 0 ? `${scorecard.achieved} de ${scorecard.withTarget} metas atingidas ${phrase}` : `Sem metas ${phrase}`}
             compact
           />
+          {/* "Produtividade" era vago: é a fração das tarefas com prazo concluídas até o prazo. */}
           <StatCard
-            label="Produtividade"
+            label="Tarefas no prazo"
             value={formatPercent(onTime?.value ?? null)}
             icon={<TrendingUp />}
             tone="info"
-            delta={onTime?.trend ? ppDelta(onTime.value, onTime.trend.value, prevLabel) : undefined}
-            hint={onTime?.denominator ? `${onTime.numerator}/${onTime.denominator} tarefas no prazo` : "Sem tarefas com prazo concluídas"}
+            delta={onTime?.trend ? ppDelta(onTime.value, onTime.trend.value, comparedToLabel(onTime.trend.period)) : undefined}
+            hint={onTime?.denominator ? `${onTime.numerator} de ${onTime.denominator} concluídas até o prazo ${phrase}` : `Nenhuma tarefa com prazo concluída ${phrase}`}
             href={onTime?.href}
             compact
           />
@@ -165,8 +176,8 @@ export default async function MeuDesempenhoPage({ searchParams }: { searchParams
             value={quality === null ? "—" : `${Math.round(quality)}%`}
             icon={<Star />}
             tone="purple"
-            delta={quality !== null && prevQuality !== null ? ppDelta(quality / 100, prevQuality / 100, prevLabel) : undefined}
-            hint="Dimensão Qualidade do índice"
+            delta={closed && quality !== null && prevQuality !== null ? ppDelta(quality / 100, prevQuality / 100, prevLabel) : undefined}
+            hint={qualityKpis.length > 0 ? `Nota 0–100 de ${qualityText} ${phrase}` : "Nenhum indicador de qualidade na função"}
             compact
           />
           <StatCard
@@ -174,13 +185,13 @@ export default async function MeuDesempenhoPage({ searchParams }: { searchParams
             value={formatPercent(data.sla.rate)}
             icon={<ShieldCheck />}
             tone={toneForPercent(data.sla.rate === null ? null : data.sla.rate * 100)}
-            delta={ppDelta(data.sla.rate, data.sla.previousRate, prevLabel)}
-            hint={data.sla.evaluated > 0 ? `${data.sla.met}/${data.sla.evaluated} no prazo` : "Nenhum SLA avaliado"}
+            delta={ppDelta(data.sla.rate, data.sla.previousRate, flowLabel)}
+            hint={data.sla.evaluated > 0 ? `${data.sla.met} de ${data.sla.evaluated} no prazo ${phrase}` : `Nenhum SLA avaliado ${phrase}`}
             href={visible(`/sla?${`periodo=${encodeURIComponent(period.key)}&responsavel=${user.id}`}`)}
             compact
           />
           <StatCard
-            label="Tarefas concluídas"
+            label={`Tarefas concluídas ${phrase}`}
             value={
               <span>
                 {formatNumber(data.taskSummary.done)}
@@ -190,10 +201,11 @@ export default async function MeuDesempenhoPage({ searchParams }: { searchParams
             icon={<ClipboardCheck />}
             tone="brand"
             delta={{
-              value: `${formatNumber(Math.abs(tasksDelta))} tarefa(s)`,
+              value: plural(Math.abs(tasksDelta), "tarefa"),
               direction: tasksDelta > 0 ? "up" : tasksDelta < 0 ? "down" : "flat",
-              label: prevLabel,
+              label: flowLabel,
             }}
+            hint={data.taskSummary.total > 0 ? `De ${formatNumber(data.taskSummary.total)}: concluídas + abertas com prazo até o fim do período` : "Nenhuma tarefa concluída ou vencendo no período"}
             href={visible(self ? "/tarefas" : `/gestao/equipe/${user.id}`)}
             compact
           />

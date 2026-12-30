@@ -1,7 +1,9 @@
 import Link from "next/link";
 import { AlertTriangle, ClipboardCheck, Clock, Target, Users, User } from "lucide-react";
 import { KpiStrip } from "@/components/ui/kpi-strip";
-import { formatPercent } from "@/lib/format";
+import { formatPercent, plural } from "@/lib/format";
+import { currentMonthKey } from "@/server/kpis/period";
+import { monthName } from "@/server/kpis/period-text";
 import { PageHeader } from "@/components/ui/page-header";
 import { StatCard } from "@/components/ui/stat-card";
 import type { MeuDiaData, PriorityFilter } from "./model";
@@ -53,6 +55,14 @@ function ScopeToggle({ scope, teamSize }: { scope: MeuDiaData["scope"]; teamSize
 export function MeuDiaHeader({ data, filter }: { data: MeuDiaData; filter: PriorityFilter }) {
   const { stats, scope } = data;
   const team = scope === "equipe";
+  const whose = team ? "da equipe" : "suas";
+  // Metas do mês corrente (as mesmas do Meu Desempenho); sem metas próprias, a média usa as metas visíveis.
+  const goalHint =
+    stats.goalAttainment === null
+      ? "Sem metas com resultado neste mês"
+      : stats.goalFallback
+        ? `Sem metas ${whose}: média de ${plural(stats.goalCount, "meta visível", "metas visíveis")}`
+        : `Média de ${plural(stats.goalCount, "meta", "metas")} ${whose} e do departamento`;
   return (
     <>
       <PageHeader
@@ -72,34 +82,44 @@ export function MeuDiaHeader({ data, filter }: { data: MeuDiaData; filter: Prior
         {/* Tarefas e Meta levam a outras telas: só aparecem para quem tem acesso a elas (perfil/exceção). */}
         {data.sections.tarefas ? (
           <StatCard
-            label="Tarefas"
+            label="Tarefas abertas"
             value={stats.tasksInProgress}
             icon={<ClipboardCheck />}
             tone="info"
             href={team ? "/tarefas?view=equipe" : "/tarefas?view=minha"}
-            hint={stats.overdueTasks > 0 ? `${stats.overdueTasks} atrasada${stats.overdueTasks === 1 ? "" : "s"}` : "Em andamento"}
+            hint={stats.tasksInProgress > 0 ? `Agora · ${plural(stats.overdueTasks, "atrasada", "atrasadas")}, ${plural(stats.tasksToday, "para hoje", "para hoje")}` : "Nenhuma tarefa aberta"}
             compact
           />
         ) : null}
+        {/* Soma de quatro tipos de item (etapas, respostas a clientes, contratos e financeiro); a lista abre filtrada. */}
         <StatCard
           label="Pendências"
           value={stats.pendingOnYou}
           icon={<Clock />}
-          tone={stats.pendingOnYou > 0 ? "warning" : "neutral"}
+          tone={stats.pendingOnYou > 0 ? "warning" : "success"}
           href={meuDiaHref(scope, "pendencias")}
-          hint={team ? "Aguardando a equipe" : "Aguardando você"}
+          hint={stats.pendingOnYou > 0 ? `Etapas, respostas, contratos e financeiro com ${team ? "a equipe" : "você"}` : `Nada aguardando ${team ? "a equipe" : "você"}`}
           compact
           className={cn(filter === "pendencias" && "border-brand")}
         />
-        <StatCard label="SLA em risco" value={stats.slaAtRisk} icon={<AlertTriangle />} tone={stats.slaAtRisk > 0 ? "danger" : "success"} href={meuDiaHref(scope, "sla")} hint="Exigem atenção" compact className={cn(filter === "sla" && "border-brand")} />
+        <StatCard
+          label="SLAs em risco ou violados"
+          value={stats.slaAtRisk}
+          icon={<AlertTriangle />}
+          tone={stats.slaAtRisk > 0 ? "danger" : "success"}
+          href={meuDiaHref(scope, "sla")}
+          hint={stats.slaAtRisk > 0 ? `${team ? "SLAs da equipe" : "Seus SLAs"} em andamento, agora` : "Nenhum SLA em risco"}
+          compact
+          className={cn(filter === "sla" && "border-brand")}
+        />
         {data.sections.metas ? (
           <StatCard
-            label="Meta"
+            label={`Metas de ${monthName(currentMonthKey())}`}
             value={stats.goalAttainment === null ? "—" : formatPercent(stats.goalAttainment)}
             icon={<Target />}
             tone={stats.goalAttainment === null ? "neutral" : stats.goalAttainment >= 0.9 ? "success" : stats.goalAttainment >= 0.7 ? "warning" : "danger"}
             href="/performance"
-            hint={stats.goalAttainment === null ? "Sem metas no mês" : "do objetivo"}
+            hint={goalHint}
             progress={stats.goalAttainment === null ? undefined : Math.min(100, stats.goalAttainment * 100)}
             compact
           />

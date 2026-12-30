@@ -29,7 +29,7 @@ describe("ponto: regras puras", () => {
       { employeeName: "A", month: "2025-10", signature: "aguardando" as const },
       { employeeName: "A", month: "2025-11", signature: "assinou" as const },
     ] };
-    expect(closureState(c)).toEqual({ state: "assinado", signed: 1, total: 1 });
+    expect(closureState(c)).toEqual({ state: "assinado", signed: 1, total: 1, month: "2025-11" });
     expect(closureState({ punches: [], closures: [] }).state).toBe("sem_marcacoes");
   });
 

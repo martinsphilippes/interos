@@ -1,11 +1,13 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { CircleDollarSign, Percent, UserMinus, Users } from "lucide-react";
+import { periodFromKey, shortPeriodLabel } from "@/server/kpis/period";
+import { monthName } from "@/server/kpis/period-text";
 import { canSeeHref, requireScreen } from "@/server/auth/session";
 import { csCapabilities, csLinks } from "@/server/cs/access";
 import { getChurnFormOptions, getChurnMetrics } from "@/server/cs/queries";
 import { CHURN_REASON_LABELS } from "@/server/cs/schemas";
-import { formatCompetence, formatCurrency, formatDate, formatPercent } from "@/lib/format";
+import { dateKey, formatCompetence, formatCurrency, formatDate, formatNumber, formatPercent, plural } from "@/lib/format";
 import { PageContainer } from "@/components/layout/page-container";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -62,6 +64,19 @@ export default async function ChurnPage({ searchParams }: { searchParams: Search
   const [m, form] = await Promise.all([getChurnMetrics(user), canRegister ? getChurnFormOptions(user) : Promise.resolve(null)]);
   const status = STATUS[m.status];
   const initialClientId = typeof params.registrar === "string" ? params.registrar : undefined;
+  const monthText = monthName(m.current.month);
+  // Variação do mês corrente contra o mês anterior até o mesmo dia (o card do mês anterior inteiro era uma variação
+  // disfarçada de indicador e comparava um mês pela metade com um mês fechado).
+  const slice = m.previousSlice;
+  const slicePeriod = slice && !slice.full ? periodFromKey(`${slice.month}-01_${slice.endKey}`) : null;
+  const sliceLabel = slice ? `vs. ${slicePeriod ? shortPeriodLabel(slicePeriod) : formatCompetence(slice.month)}` : "";
+  const rateDelta = m.current.rate !== null && slice?.rate !== null && slice?.rate !== undefined ? (m.current.rate - slice.rate) * 100 : null;
+  const partialMonth = m.current.records - m.current.fullRecords;
+  // Lista dos cancelamentos aberta pelos cartões: os do mês, os dos 8 meses ou (padrão) os 30 mais recentes.
+  const registros = typeof params.registros === "string" ? params.registros : undefined;
+  const listed = registros === "mes" ? m.windowRecords.filter((r) => dateKey(r.date).slice(0, 7) === m.current.month) : registros === "8m" ? m.windowRecords : m.records;
+  const listTitle = registros === "mes" ? `Cancelamentos de ${monthText}` : registros === "8m" ? "Cancelamentos dos últimos 8 meses" : "Cancelamentos registrados";
+  const firstMonth = m.months[0] ? formatCompetence(m.months[0].month) : "";
 
   return (
     <PageContainer>
@@ -72,25 +87,46 @@ export default async function ChurnPage({ searchParams }: { searchParams: Search
         actions={form ? <ChurnDialog key={initialClientId ?? "novo"} clients={form.clients} users={form.users} currentUserId={user.id} initialClientId={initialClientId} /> : undefined}
       />
 
-      <KpiStrip columns={4} className="mb-6">
+      <KpiStrip columns={3} className="mb-6">
         <StatCard
-          label={`Churn em ${formatCompetence(m.current.month)}`}
+          label={`Churn em ${monthText}`}
           value={m.current.rate === null ? "—" : formatPercent(m.current.rate)}
           icon={<Percent />}
           tone={status.tone}
-          hint={`${status.label} · ${m.current.cancelledClients} de ${m.current.activeAtStart} cliente(s)`}
+          delta={
+            rateDelta === null
+              ? undefined
+              : {
+                  value: `${formatNumber(Math.round(Math.abs(rateDelta) * 10) / 10)} p.p.`,
+                  direction: Math.abs(rateDelta) < 0.05 ? "flat" : rateDelta > 0 ? "up" : "down",
+                  // Churn subindo é ruim.
+                  tone: Math.abs(rateDelta) < 0.05 ? "neutral" : rateDelta > 0 ? "danger" : "success",
+                  label: sliceLabel,
+                }
+          }
+          hint={`${status.label} · ${formatNumber(m.current.cancelledClients)} de ${plural(m.current.activeAtStart, "cliente")} ${m.current.cancelledClients === 1 ? "saiu" : "saíram"} de vez`}
           compact
         />
         <StatCard
-          label={m.previous ? `Churn em ${formatCompetence(m.previous.month)}` : "Mês anterior"}
-          value={m.previous?.rate == null ? "—" : formatPercent(m.previous.rate)}
-          icon={<Percent />}
-          tone={m.previous?.rate == null ? "neutral" : m.previous.rate <= m.target ? "success" : "danger"}
-          hint={m.previous ? `${m.previous.cancelledClients} cancelamento(s) total(is)` : undefined}
+          label={`Receita perdida em ${monthText}`}
+          value={formatCurrency(m.current.lostMrr)}
+          count={plural(m.current.records, "cancelamento")}
+          icon={<CircleDollarSign />}
+          tone={m.current.lostMrr > 0 ? "danger" : "success"}
+          hint={m.current.records > 0 ? `${formatNumber(m.current.fullRecords)} totais e ${formatNumber(partialMonth)} parciais · mensalidades perdidas` : "Nenhum cancelamento no mês"}
+          href="/cs/churn?registros=mes#cancelamentos"
           compact
         />
-        <StatCard label="Receita perdida no mês" value={formatCurrency(m.current.lostMrr)} icon={<CircleDollarSign />} tone={m.current.lostMrr > 0 ? "danger" : "success"} hint={`${m.current.records} registro(s) · inclui parciais`} compact />
-        <StatCard label="Últimos 8 meses" value={formatCurrency(m.totals.lostMrr8m)} icon={<Users />} tone="neutral" hint={`${m.totals.cancelled8m} cliente(s) cancelado(s)`} compact />
+        <StatCard
+          label="Receita perdida em 8 meses"
+          value={formatCurrency(m.totals.lostMrr8m)}
+          count={plural(m.totals.records8m, "cancelamento")}
+          icon={<Users />}
+          tone="neutral"
+          hint={`Desde ${firstMonth} · ${plural(m.totals.cancelled8m, "cliente saiu", "clientes saíram")} de vez`}
+          href="/cs/churn?registros=8m#cancelamentos"
+          compact
+        />
       </KpiStrip>
 
       <div className="mb-6 grid gap-4 lg:grid-cols-3">
@@ -135,11 +171,24 @@ export default async function ChurnPage({ searchParams }: { searchParams: Search
         </Card>
       </div>
 
-      <section>
-        <SectionTitle title="Cancelamentos registrados" count={m.records.length} />
-        {m.records.length === 0 ? (
+      <section id="cancelamentos" className="scroll-mt-20">
+        <SectionTitle
+          title={listTitle}
+          count={listed.length}
+          description={
+            registros === "mes" || registros === "8m" ? (
+              <>
+                Totais e parciais.{" "}
+                <Link href="/cs/churn#cancelamentos" className="font-medium text-foreground hover:text-brand hover:underline">
+                  Ver os 30 mais recentes
+                </Link>
+              </>
+            ) : undefined
+          }
+        />
+        {listed.length === 0 ? (
           <Card>
-            <EmptyState icon={<UserMinus />} title="Nenhum cancelamento registrado" />
+            <EmptyState icon={<UserMinus />} title={registros === "mes" ? `Nenhum cancelamento em ${monthText}` : registros === "8m" ? "Nenhum cancelamento nos últimos 8 meses" : "Nenhum cancelamento registrado"} />
           </Card>
         ) : (
           <Card className="overflow-hidden">
@@ -154,13 +203,13 @@ export default async function ChurnPage({ searchParams }: { searchParams: Search
                   <TableHead>Cliente</TableHead>
                   <TableHead>Tipo</TableHead>
                   <TableHead className="hidden lg:table-cell">Produtos</TableHead>
-                  <TableHead className="text-right">MRR perdido</TableHead>
+                  <TableHead className="text-right">Perdido por mês</TableHead>
                   <TableHead>Motivo</TableHead>
                   <TableHead className="hidden xl:table-cell">Responsável</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {m.records.map((r) => (
+                {listed.map((r) => (
                   <TableRow key={r.id}>
                     <TableCell className="whitespace-nowrap">{formatDate(r.date)}</TableCell>
                     <TableCell className="min-w-[8rem]">

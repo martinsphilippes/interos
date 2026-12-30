@@ -2,11 +2,13 @@ import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { CalendarCheck, FileText, Handshake, LockKeyhole, Percent, UserPlus } from "lucide-react";
 import { COLLECTIONS } from "@/domain/types";
-import { ACCESS_DENIED_REDIRECT, can, requireScreen } from "@/server/auth/session";
+import { ACCESS_DENIED_REDIRECT, can, canSeeHref, requireScreen } from "@/server/auth/session";
 import { recordExists, salesCapabilities } from "@/server/sales/access";
 import { getSalesFormOptions, getVisitDetail, hasTeamView } from "@/server/sales/queries";
 import { getSalesWorkspace, getWorkspaceOpportunity } from "@/server/sales/workspace-queries";
-import { formatNumber, formatPercent } from "@/lib/format";
+import { currentMonthKey } from "@/server/kpis/period";
+import { monthName } from "@/server/kpis/period-text";
+import { formatCurrency, formatNumber, formatPercent } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { PageContainer } from "@/components/layout/page-container";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -105,23 +107,36 @@ export default async function CentralDeVendasPage({ searchParams }: { searchPara
   const drill = (fila: string) => `/vendas?fila=${fila}${scopeQs}`;
   // Com uma oportunidade aberta no celular, cabeçalho e KPIs saem da pilha (tela cheia para o trabalho).
   const mobileHidden = requested ? "max-lg:hidden" : undefined;
+  const month = monthName(currentMonthKey());
+  const perMonth = (value: number) => `${formatCurrency(value)}/mês`;
+  // O clique abre a lista exata: propostas aguardando o cliente e as ganhas do mês (no "meu", só as do vendedor).
+  const proposalsHref = "/vendas/propostas?status=aguardando";
+  const wonHref = `/vendas/oportunidades?situacao=ganhas&filtro=ganhas_mes${scopeKind === "meu" ? `&vendedor=${user.id}` : ""}`;
 
   return (
     <SalesAccessProvider value={caps}>
       <PageContainer size="full" className="2xl:max-w-[1760px]">
         {header(mobileHidden)}
         <KpiStrip columns={5} mobileColumns={2} className={cn("mb-4", mobileHidden)}>
-          <StatCard label="Novos leads" value={formatNumber(kpis.newLeads)} icon={<UserPlus />} tone="info" hint="Em qualificação" href={drill("novos")} compact />
-          <StatCard label="Em negociação" value={formatNumber(kpis.negotiating)} icon={<Handshake />} tone="secondary" hint="Negociação e fechamento" href={drill("negociacao")} compact />
-          <StatCard label="Propostas enviadas" value={formatNumber(kpis.proposalsSent)} icon={<FileText />} tone="purple" hint="Aguardando o cliente" href={drill("proposta")} compact />
-          <StatCard label="Visitas agendadas" value={formatNumber(kpis.visitsScheduled)} icon={<CalendarCheck />} tone="warning" hint="De hoje em diante" href={drill("visita")} compact />
+          <StatCard label="Em qualificação" value={formatNumber(kpis.newLeads)} icon={<UserPlus />} tone="info" hint={`Primeira etapa, agora · ${perMonth(kpis.newLeadsMonthly)}`} href={drill("novos")} compact />
+          <StatCard label="Em negociação" value={formatNumber(kpis.negotiating)} icon={<Handshake />} tone="secondary" hint={`Negociação e fechamento, agora · ${perMonth(kpis.negotiatingMonthly)}`} href={drill("negociacao")} compact />
           <StatCard
-            label="Conversão"
+            label="Propostas enviadas"
+            value={formatNumber(kpis.proposalsSent)}
+            icon={<FileText />}
+            tone="purple"
+            hint={`Válidas, de qualquer data de envio · ${perMonth(kpis.proposalsMonthly)}`}
+            href={canSeeHref(user, proposalsHref) ? proposalsHref : drill("proposta")}
+            compact
+          />
+          <StatCard label="Visitas agendadas" value={formatNumber(kpis.visitsScheduled)} icon={<CalendarCheck />} tone="brand" hint="Agendadas ou remarcadas, de hoje em diante" href={drill("visita")} compact />
+          <StatCard
+            label={`Conversão em ${month}`}
             value={kpis.conversion === null ? "—" : formatPercent(kpis.conversion)}
             icon={<Percent />}
             tone="success"
-            hint={`${kpis.wonMonth} ganhas / ${kpis.createdMonth} criadas no mês`}
-            href={sections.painel ? `/vendas?view=painel${scopeQs}` : undefined}
+            hint={kpis.createdMonth > 0 ? `Ganhas ÷ criadas no mês: ${kpis.wonMonth} ÷ ${kpis.createdMonth}` : "Nenhuma oportunidade criada no mês"}
+            href={canSeeHref(user, wonHref) ? wonHref : sections.painel ? `/vendas?view=painel${scopeQs}` : undefined}
             compact
           />
         </KpiStrip>

@@ -173,7 +173,8 @@ export interface PontoCompanySummary {
   activeEmployees: number;
   usage7d: number;
   pendingRequests: number;
-  closure: { state: PontoClosureState; signed: number; total: number };
+  /** Fechamento do último mês fechado (`month`, AAAA-MM; ausente quando nenhum mês foi fechado ainda). */
+  closure: { state: PontoClosureState; signed: number; total: number; month?: string };
   subscription: PontoSubscription;
   /** No limite do plano: ao menos 90% do limite em uso. */
   nearLimit: boolean;
@@ -199,7 +200,7 @@ export function closureState(c: Pick<PontoCompany, "closures" | "punches">): Pon
   if (!month) return { state: c.punches.length ? "nao_fechado" : "sem_marcacoes", signed: 0, total: 0 };
   const rows = c.closures.filter((x) => x.month === month);
   const signed = rows.filter((x) => x.signature === "assinou").length;
-  return { state: signed === rows.length ? "assinado" : "assinaturas_pendentes", signed, total: rows.length };
+  return { state: signed === rows.length ? "assinado" : "assinaturas_pendentes", signed, total: rows.length, month };
 }
 
 export function summarizeCompany(c: PontoCompany): PontoCompanySummary {

@@ -16,7 +16,7 @@ import { resolveDataScope } from "@/server/auth/scope";
 import { computeSlaState } from "@/server/sla";
 import { dateLabel, dayKey, todayKey } from "@/server/tasks/queries";
 import { evaluateInsights, evaluateInsightsForDepartments, type Insight } from "@/server/insights/engine";
-import { SCORECARD_KEYS, computeKpiBatch, getHistory, loadKpiDocs, statusFor, type HistoryPoint, type KpiResult } from "@/server/kpis/engine";
+import { SCORECARD_KEYS, computeKpiBatch, computeKpis, getHistory, loadKpiDocs, statusFor, type HistoryPoint, type KpiResult } from "@/server/kpis/engine";
 import { loadDataBundle } from "@/server/kpis/formulas";
 import { OPERATIONAL_DEPARTMENTS, getCompanyScorecard, getDepartmentScorecard, getUserScorecard, summarizeScorecard, type Scorecard } from "@/server/kpis/queries";
 import { inPeriod, isCurrentPeriod, localDayKey, periodReference, previousPeriod, type Period } from "@/server/kpis/period";
@@ -43,7 +43,7 @@ import {
   type WorkflowStep,
 } from "@/domain/types";
 import { DEPARTMENT_KEYS, DEPARTMENT_LABELS, ROLE_LABELS, SLA_STATE_LABELS, TASK_STATUS_LABELS, WORKFLOW_STEP_STATUS_LABELS, type DepartmentKey, type Priority, type TaskStatus } from "@/domain/constants";
-import { formatCurrency } from "@/lib/format";
+import { formatCurrency, plural } from "@/lib/format";
 import { OVERLOAD_RATIO, STALLED_STEP_DAYS, type FocusKey } from "./schemas";
 
 const DAY_MS = 86_400_000;
@@ -409,7 +409,7 @@ function criticalClients(data: OperationalData, memberIds: Set<string>, today: s
     if (c.healthLevel === "risco") reasons.push(`Saúde em risco${c.healthScore !== undefined ? ` (${Math.round(c.healthScore)})` : ""}`);
     const tickets = ticketsByClient.get(c.id) ?? [];
     const critical = tickets.filter((t) => t.priority === "critico");
-    if (critical.length > 0) reasons.push(`${critical.length} chamado(s) crítico(s) aberto(s)`);
+    if (critical.length > 0) reasons.push(plural(critical.length, "chamado crítico aberto", "chamados críticos abertos"));
     const overdue = overdueByClient.get(c.id);
     if (overdue) reasons.push(`Cobrança vencida (${formatCurrency(overdue)})`);
     if (reasons.length === 0) continue;
@@ -700,7 +700,7 @@ export async function getManagerDashboard(user: CurrentUser, options: { departam
   const alerts: ManagerAlert[] = [];
   const oneDep = scope.kind === "departamento" ? scope.department : undefined;
   if (sla.dueNextHour.length > 0) {
-    alerts.push({ key: "sla-1h", kind: "sla", tone: "danger", title: `${sla.dueNextHour.length} SLA(s) vencem em até 1 hora`, detail: sla.dueNextHour.slice(0, 3).map((i) => `${i.reference === "Tarefa" || i.reference === "Etapa" ? i.title : i.reference}${i.ownerName ? ` · ${i.ownerName.split(" ")[0]}` : ""}`).join(" · "), href: slaPageHref({ janela: "1h", departamento: oneDep, periodo: period.key }) });
+    alerts.push({ key: "sla-1h", kind: "sla", tone: "danger", title: sla.dueNextHour.length === 1 ? "1 SLA vence em até 1 hora" : `${sla.dueNextHour.length} SLAs vencem em até 1 hora`, detail: sla.dueNextHour.slice(0, 3).map((i) => `${i.reference === "Tarefa" || i.reference === "Etapa" ? i.title : i.reference}${i.ownerName ? ` · ${i.ownerName.split(" ")[0]}` : ""}`).join(" · "), href: slaPageHref({ janela: "1h", departamento: oneDep, periodo: period.key }) });
   }
   for (const m of members.filter((x) => x.load !== null && x.load > OVERLOAD_RATIO).sort((a, b) => (b.load ?? 0) - (a.load ?? 0)).slice(0, 3)) {
     alerts.push({ key: `load-${m.id}`, kind: "capacidade", tone: "danger", title: `${m.name.split(" ")[0]} está com ${Math.round((m.load ?? 0) * 100)}% da carga média`, detail: `${m.openTasks} tarefas abertas · média da equipe ${teamAverageOpen.toFixed(1).replace(".", ",")}`, href: `/gestao/equipe/${m.id}` });
@@ -708,7 +708,7 @@ export async function getManagerDashboard(user: CurrentUser, options: { departam
   const nowIso = now.toISOString();
   const lateProjects = projects.filter((p) => p.status !== "concluida" && p.status !== "cancelada" && p.dueDate && p.dueDate < nowIso && (memberSet.has(p.ownerId) || (scope.kind !== "equipe" && scope.departments.includes("implantacao"))));
   if (lateProjects.length > 0) {
-    alerts.push({ key: "impl-late", kind: "implantacao", tone: "warning", title: `${lateProjects.length} implantação(ões) atrasada(s)`, detail: lateProjects.slice(0, 3).map((p) => p.name).join(" · "), href: "/implantacao?atrasadas=1" });
+    alerts.push({ key: "impl-late", kind: "implantacao", tone: "warning", title: plural(lateProjects.length, "implantação atrasada", "implantações atrasadas"), detail: lateProjects.slice(0, 3).map((p) => p.name).join(" · "), href: "/implantacao?atrasadas=1" });
   }
   backlogDeps.forEach((dep, i) => {
     const r = backlogBatch[i]?.[0];
@@ -979,6 +979,8 @@ export interface Cockpit {
     soldRevenue: KpiResult | null;
     activeClients: KpiResult | null;
     received: KpiResult | null;
+    /** Quantidades que formam os valores (regra "valor e quantidade juntos"): contratos no MRR e pagamentos recebidos. */
+    counts: { mrrContracts: number | null; payments: number | null };
     globalGoal: { attainment: number | null; previous: number | null; count: number; href: string };
   };
   health: OperationHealth;
@@ -1029,7 +1031,7 @@ function stageHealth(metrics: StageMetric[]): { health: StageHealth; reason: str
   if (statuses.length === 0) return { health: "neutro", reason: "Nenhum indicador com meta neste estágio" };
   const critical = statuses.filter((s) => s === "critico").length;
   const attention = statuses.filter((s) => s === "atencao").length;
-  const summary = `${critical} crítico(s), ${attention} em atenção, ${statuses.length - critical - attention} atingido(s)`;
+  const summary = `${plural(critical, "crítico", "críticos")}, ${attention} em atenção, ${plural(statuses.length - critical - attention, "atingido", "atingidos")}`;
   if (critical * 2 >= statuses.length) return { health: "vermelho", reason: summary };
   if (critical + attention > 0) return { health: "ambar", reason: summary };
   return { health: "verde", reason: summary };
@@ -1049,7 +1051,7 @@ export async function getCockpit(period: Period): Promise<Cockpit> {
   const previous = previousPeriod(period);
   const kpiDocs = await loadKpiDocs();
   const depKeys = (dep: DepartmentKey) => Array.from(new Set([...(SCORECARD_KEYS[dep] ?? []), ...kpiDocs.filter((d) => d.department === dep && d.active !== false).map((d) => d.key)]));
-  const [[results, ...depResults], bundle, mrrHistory, revenueHistory, bottlenecks, org, health, globalGoal, previousGoal, sla, proposals, principal] = await Promise.all([
+  const [[results, ...depResults], bundle, mrrHistory, revenueHistory, bottlenecks, org, health, globalGoal, previousGoal, sla, proposals, principal, counted] = await Promise.all([
     computeKpiBatch(
       [
         { keys: Array.from(new Set([...COMPANY_KEYS, ...stageKeys, ...EXTRA_KPIS])), scope: "empresa" },
@@ -1069,8 +1071,14 @@ export async function getCockpit(period: Period): Promise<Cockpit> {
     getSlaSummary(period),
     list<Proposal>(COLLECTIONS.proposals),
     getCompanyScorecard(period),
+    // Registros de origem só dos dois cartões que mostram a quantidade (o DataBundle do período já está em cache).
+    computeKpis(["mrr", "recebido"], period, "empresa", undefined, { withTrend: false }),
   ]);
   const byKey = new Map(results.map((r) => [r.key, r]));
+  const countOf = (key: string) => {
+    const r = counted.find((x) => x.key === key);
+    return r && r.value !== null ? r.sourceIds.length : null;
+  };
   const now = new Date(bundle.now);
   const ref = periodReference(period, now);
   const current = isCurrentPeriod(period, now);
@@ -1097,9 +1105,9 @@ export async function getCockpit(period: Period): Promise<Cockpit> {
   const stageMetrics: Record<string, StageMetric[]> = {
     marketing: STAGE_KPIS.marketing.flatMap((k) => kpi(k.key, k.label)),
     vendas: [
-      op({ key: "pipeline", label: "Pipeline aberto", value: pipeline, unit: "moeda", href: "/vendas/pipeline", hint: `${open.length} oportunidade(s) abertas${snapshotHint ? " · agora" : ""}` }),
+      op({ key: "pipeline", label: "Valor das oportunidades abertas", value: pipeline, unit: "moeda", href: "/vendas/pipeline", hint: `${plural(open.length, "oportunidade")} · adesão + 1ª mensalidade + equipamentos${snapshotHint ? " · agora" : ""}` }),
       ...STAGE_KPIS.vendas.flatMap((k) => kpi(k.key, k.label)),
-      op({ key: "forecast", label: "Forecast", value: forecast, unit: "moeda", href: "/vendas/oportunidades", hint: `Valor × probabilidade de ${forecastBase.length} aberta(s) com próxima ação até o fim do período` }),
+      op({ key: "forecast", label: "Previsão de vendas", value: forecast, unit: "moeda", href: "/vendas/oportunidades", hint: `Valor × probabilidade de ${plural(forecastBase.length, "aberta", "abertas")} com próxima ação até o fim do período` }),
     ],
     financeiro: [
       ...STAGE_KPIS.financeiro.flatMap((k) => kpi(k.key, k.label)),
@@ -1232,6 +1240,7 @@ export async function getCockpit(period: Period): Promise<Cockpit> {
       soldRevenue: byKey.get("receita_vendida") ?? null,
       activeClients: byKey.get("clientes_ativos") ?? null,
       received: byKey.get("recebido") ?? null,
+      counts: { mrrContracts: countOf("mrr"), payments: countOf("recebido") },
       globalGoal: { attainment: globalGoal.attainment, previous: previousGoal?.attainment ?? null, count: globalGoal.count, href: globalGoal.href },
     },
     health,

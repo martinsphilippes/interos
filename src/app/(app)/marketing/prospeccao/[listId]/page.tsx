@@ -4,7 +4,8 @@ import { MessageSquareReply, PhoneCall, Target, TrendingUp, UserPlus, Users } fr
 import { ACCESS_DENIED_REDIRECT, getCurrentUser, requireScreen } from "@/server/auth/session";
 import { MARKETING_SCREENS, canSeeProspectListId, marketingCapabilities, prospectListExists, screenScope } from "@/server/marketing/access";
 import { getMarketingOptions, getProspectListDetail } from "@/server/marketing/queries";
-import { formatNumber, formatPercent } from "@/lib/format";
+import type { Prospect } from "@/domain/types";
+import { formatNumber, formatPercent, plural } from "@/lib/format";
 import { PageContainer } from "@/components/layout/page-container";
 import { KpiStrip } from "@/components/ui/kpi-strip";
 import { PageHeader } from "@/components/ui/page-header";
@@ -15,7 +16,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { ProspectListDetailView } from "@/components/marketing/prospect-list-detail";
 import { ProspectPlanningCard } from "@/components/marketing/prospect-planning";
 import { MarketingAccessProvider } from "@/components/marketing/marketing-access";
-import { prospectSegmentLabel } from "@/components/marketing/marketing-model";
+import { PROSPECT_STATUS_LABELS, prospectSegmentLabel } from "@/components/marketing/marketing-model";
 
 type Params = Promise<{ listId: string }>;
 type SearchParams = Promise<Record<string, string | string[] | undefined>>;
@@ -46,6 +47,10 @@ export default async function ProspectListPage({ params, searchParams }: { param
     notFound();
   }
   const { list, dashboard, byOwner } = detail;
+  // ?status= abre a tabela de contatos já filtrada (drill-down dos cartões).
+  const statusParam = Array.isArray(sp.status) ? sp.status[0] : sp.status;
+  const initialStatus: Prospect["status"] | "" = statusParam && statusParam in PROSPECT_STATUS_LABELS ? (statusParam as Prospect["status"]) : "";
+  const base = `/marketing/prospeccao/${encodeURIComponent(list.id)}`;
 
   return (
     <MarketingAccessProvider value={caps}>
@@ -56,13 +61,29 @@ export default async function ProspectListPage({ params, searchParams }: { param
           breadcrumbs={[{ label: "Marketing", href: "/marketing" }, { label: "Prospecção Ativa", href: "/marketing/prospeccao" }, { label: list.name }]}
         />
 
+        {/* Números da lista desde a criação dela; os contatos que você não vê ficam de fora. */}
         <KpiStrip columns={6}>
-          <StatCard label="Contatos" value={formatNumber(dashboard.contacts)} icon={<Users />} compact />
-          <StatCard label="Tentativas" value={formatNumber(dashboard.attempts)} icon={<PhoneCall />} hint={`${formatNumber(dashboard.reached)} contatos trabalhados`} compact />
-          <StatCard label="Respostas" value={formatNumber(dashboard.responses)} icon={<MessageSquareReply />} tone="info" hint={`Taxa ${formatPercent(dashboard.responseRate)}`} compact />
-          <StatCard label="Leads gerados" value={formatNumber(dashboard.leads)} icon={<UserPlus />} tone="info" compact />
-          <StatCard label="Oportunidades" value={formatNumber(dashboard.opportunities)} icon={<Target />} tone="success" compact />
-          <StatCard label="Conversão" value={formatPercent(dashboard.conversion)} icon={<TrendingUp />} tone="success" hint="Convertidos / contatos" compact />
+          <StatCard label="Contatos da lista" value={formatNumber(dashboard.contacts)} icon={<Users />} hint={`${formatNumber(list.computed.pending)} ainda sem resposta`} href={`${base}#contatos`} compact />
+          <StatCard label="Tentativas" value={formatNumber(dashboard.attempts)} icon={<PhoneCall />} hint={`Ligações e mensagens em ${plural(dashboard.reached, "contato")}`} compact />
+          <StatCard
+            label="Respostas"
+            value={formatNumber(dashboard.responses)}
+            icon={<MessageSquareReply />}
+            tone="info"
+            hint={dashboard.reached > 0 ? `${formatPercent(dashboard.responseRate)} dos ${formatNumber(dashboard.reached)} já tentados` : "Nenhum contato tentado ainda"}
+            compact
+          />
+          <StatCard label="Leads gerados" value={formatNumber(dashboard.leads)} icon={<UserPlus />} tone="info" hint="Contatos passados ao Marketing como lead" compact />
+          <StatCard label="Oportunidades" value={formatNumber(dashboard.opportunities)} icon={<Target />} tone="success" hint="Contatos que viraram oportunidade em Vendas" compact />
+          <StatCard
+            label="Conversão"
+            value={formatPercent(dashboard.conversion)}
+            icon={<TrendingUp />}
+            tone="success"
+            hint={dashboard.contacts > 0 ? `Leads + oportunidades ÷ ${plural(dashboard.contacts, "contato")}` : "Nenhum contato na lista ainda"}
+            href={`${base}?status=convertido#contatos`}
+            compact
+          />
         </KpiStrip>
 
         <ProspectPlanningCard list={list} />
@@ -99,8 +120,10 @@ export default async function ProspectListPage({ params, searchParams }: { param
           </section>
         ) : null}
 
-        <SectionTitle title="Contatos" count={detail.prospects.length} />
-        <ProspectListDetailView key={list.id} detail={detail} options={options} autoImport={caps.prospect.import && sp.importar === "1"} />
+        <div id="contatos" className="scroll-mt-20">
+          <SectionTitle title="Contatos" count={detail.prospects.length} />
+        </div>
+        <ProspectListDetailView key={`${list.id}:${initialStatus}`} detail={detail} options={options} autoImport={caps.prospect.import && sp.importar === "1"} initialStatus={initialStatus} />
       </PageContainer>
     </MarketingAccessProvider>
   );

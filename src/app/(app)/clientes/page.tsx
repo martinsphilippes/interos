@@ -5,7 +5,7 @@ import { AlertTriangle, Building2, Plus, Rocket, UserPlus, Wallet } from "lucide
 import { can, requireScreen } from "@/server/auth/session";
 import { clientScope } from "@/server/clients/access";
 import { listClients, parseClientFilters } from "@/server/clients/queries";
-import { formatCurrency, formatNumber } from "@/lib/format";
+import { formatCurrency, formatNumber, plural } from "@/lib/format";
 import { PageContainer } from "@/components/layout/page-container";
 import { PageHeader } from "@/components/ui/page-header";
 import { StatCard } from "@/components/ui/stat-card";
@@ -27,6 +27,8 @@ export default async function ClientesPage({ searchParams }: { searchParams: Sea
   const { rows, total, page, pageSize, stats, facets } = await listClients(filters, scope);
   const canCreate = can(user, "operacao.clientes.criar");
   const filtered = Boolean(filters.q || filters.status || filters.stage || filters.ownerSalesId || filters.ownerCsId || filters.health || filters.segment || filters.city);
+  // Os cartões contam a base inteira do escopo: os filtros da tabela não mudam os números de cima.
+  const base = scope.kind === "empresa" ? "toda a base" : "toda a sua carteira";
 
   return (
     <PageContainer size="full">
@@ -45,11 +47,29 @@ export default async function ClientesPage({ searchParams }: { searchParams: Sea
       />
 
       <KpiStrip columns={5} mobileColumns={2}>
-        <StatCard label="Ativos" value={formatNumber(stats.active)} icon={<Building2 />} tone="success" href="/clientes?status=ativo" hint={`${formatNumber(stats.total)} no total`} compact />
-        <StatCard label="Em implantação" value={formatNumber(stats.implementing)} icon={<Rocket />} tone="info" href="/clientes?status=em_implantacao" compact />
-        <StatCard label="Prospects e leads" value={formatNumber(stats.pipeline)} icon={<UserPlus />} tone="neutral" href="/clientes?status=prospect,lead" compact />
-        <StatCard label="MRR total" value={formatCurrency(stats.mrr)} icon={<Wallet />} tone="success" href="/clientes?status=ativo&ordenar=mrr" hint="soma dos clientes ativos" compact />
-        <StatCard label="Clientes em risco" value={formatNumber(stats.atRisk)} icon={<AlertTriangle />} tone={stats.atRisk > 0 ? "danger" : "neutral"} href="/clientes?saude=risco&status=ativo" compact />
+        <StatCard label="Clientes ativos" value={formatNumber(stats.active)} icon={<Building2 />} tone="success" href="/clientes?status=ativo" hint={`De ${formatNumber(stats.total)} cadastrados · ${base}, sem filtros`} compact />
+        <StatCard label="Em implantação" value={formatNumber(stats.implementing)} icon={<Rocket />} tone="info" href="/clientes?status=em_implantacao" hint={`Vendidos, implantação em curso · ${base}`} compact />
+        <StatCard label="Prospects e leads" value={formatNumber(stats.pipeline)} icon={<UserPlus />} tone="neutral" href="/clientes?status=prospect,lead" hint={`Ainda não são clientes · ${base}`} compact />
+        {/* Regra dos produtos (Client.mrr), não a do Financeiro (contratos): por isso não se chama "Receita mensal (MRR)". */}
+        <StatCard
+          label="Receita mensal (produtos)"
+          value={formatCurrency(stats.mrr)}
+          count={plural(stats.active, "cliente ativo", "clientes ativos")}
+          icon={<Wallet />}
+          tone="success"
+          href="/clientes?status=ativo&ordenar=mrr"
+          hint={`Mensalidades dos produtos ativos · ${base}`}
+          compact
+        />
+        <StatCard
+          label="Clientes em risco"
+          value={formatNumber(stats.atRisk)}
+          icon={<AlertTriangle />}
+          tone={stats.atRisk > 0 ? "danger" : "success"}
+          href="/clientes?saude=risco&status=ativo"
+          hint={stats.atRisk > 0 ? `Ativos com saúde em risco · ${formatCurrency(stats.mrrAtRisk)}/mês` : "Nenhum cliente ativo com saúde em risco"}
+          compact
+        />
       </KpiStrip>
 
       <div className="flex flex-col gap-4">

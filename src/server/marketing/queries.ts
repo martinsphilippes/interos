@@ -20,6 +20,8 @@ import {
 import { dateKey, formatDateKey } from "@/lib/format";
 import { CONVERSATION_STATUS_LABELS, isOpenConversation } from "@/domain/conversations";
 import {
+  ACTIVE_CAMPAIGNS,
+  ANY_CAMPAIGN,
   LEAD_STATUSES,
   TEMPERATURES,
   TEMPERATURE_LABELS,
@@ -133,6 +135,7 @@ function enrichLeads(leads: Lead[], users: Map<string, User>, campaigns: Map<str
     productInterestIds: l.productInterestIds ?? [],
     ownerName: l.ownerId ? users.get(l.ownerId)?.name : undefined,
     campaignName: l.campaignId ? campaigns.get(l.campaignId)?.name : undefined,
+    campaignStatus: l.campaignId ? campaigns.get(l.campaignId)?.status : undefined,
     originName: sources.get(l.origin) ?? l.origin,
     possibleDuplicate: isPossibleDuplicate(l, keys),
     noContact: OPEN_STATUSES.has(l.status) && !l.lastContactAt && l.createdAt < dayAgo,
@@ -154,7 +157,11 @@ function matchesFilters(l: LeadListItem, f: LeadFilters): boolean {
   if (f.status && !f.status.includes(l.status)) return false;
   if (f.temperature && l.temperature !== f.temperature) return false;
   if (f.origin && l.origin !== f.origin) return false;
-  if (f.campaignId && l.campaignId !== f.campaignId) return false;
+  if (f.campaignId === ANY_CAMPAIGN) {
+    if (!l.campaignId) return false;
+  } else if (f.campaignId === ACTIVE_CAMPAIGNS) {
+    if (l.campaignStatus !== "ativa") return false;
+  } else if (f.campaignId && l.campaignId !== f.campaignId) return false;
   if (f.ownerId === "nenhum" ? Boolean(l.ownerId) : f.ownerId && l.ownerId !== f.ownerId) return false;
   if (f.period) {
     const range = periodRange(f.period);
