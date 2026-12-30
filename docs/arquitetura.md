@@ -298,6 +298,8 @@ export async function createTask(input: unknown): Promise<ActionResult<{ id: str
   andam juntas sem repetir cliente. Antes de qualquer mensagem, `boletoSendBlock` + a conferência do PDF
   (`boletoPrintModel`): paga, cancelada, vencida, sem celular, sem consentimento ou boleto que não confere ficam em «Não dá
   para enviar», com o motivo. Quem recebe é o cliente (`src/domain/billing-recipient.ts`): contato «Contador» nunca entra.
+  Em cada linha, «Ver boleto» abre o PDF e «Ver portal» gera um link do portal (`createPortalLinkAction`, com a chave de
+  Contratos e 30 dias, como o da mensagem). É outro link, porque o que foi na mensagem não fica guardado.
   - *Pela Meta*: `queueBoletoSends` põe na fila; `runBoletoQueue` roda depois da resposta (200 s) e na varredura da
     Central a cada 5 minutos (100 s), das 8h às 20h, 4 por vez, uma rodada só (`lease` no setting `envio_boletos`). Cada
     boleto é reservado antes de ir, e a comunicação nasce com o id reservado: rodada interrompida não repete. Limite diário

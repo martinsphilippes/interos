@@ -34,6 +34,7 @@ export default async function SendBoletosPage() {
         messages={messages}
         canEditTemplates={can(user, "comunicacao.canais.modelos.editar")}
         canEditMessage={can(user, "financeiro.cobrancas.boleto.mensagem.editar")}
+        canOpenPortal={can(user, "financeiro.contratos.portal.gerar")}
       />
     </PageContainer>
   );
