@@ -2951,6 +2951,8 @@ export interface MessageTemplate extends BaseEntity {
   status: TemplateStatus;
   /** Corpo com {{1}}, {{2}}… */
   body: string;
+  /** Boletos em lote: o corpo como o INTEROS mandou para análise (a leitura da Meta não mexe nele). */
+  sentBody?: string;
   footer?: string;
   /** Cabeçalho na Meta, em minúsculas: "text", "document", "image", "video". Com arquivo, o envio precisa levar um. */
   header?: string;

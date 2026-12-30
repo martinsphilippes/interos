@@ -29,11 +29,11 @@ import { boletoPrintModel, formatDocumentNumber } from "@/domain/boleto-print";
 import { linhaDigitavelToBarcode, type BankCollectionSettings } from "@/domain/bradesco-cobranca";
 import {
   advancedStatus,
+  BOLETO_TEMPLATE_BODY,
   BOLETO_TEMPLATE_KINDS,
   BOLETO_TEMPLATE_LANGUAGE,
-  boletoLineDigits,
+  boletoCopyCodes,
   boletoSendBlock,
-  boletoTemplateBody,
   boletoTemplateOf,
   boletoTemplateParams,
   currentSend,
@@ -47,8 +47,8 @@ import {
   parseMessagingLimit,
   refusalKind,
   SAMPLE_BILLING,
-  SAMPLE_BOLETO_LINE,
   SAMPLE_CLIENT,
+  SAMPLE_PORTAL_URL,
   sendableBoletoTemplate,
   SEND_HOURS,
   sendGroup,
@@ -57,6 +57,7 @@ import {
   type Beneficiary,
   type BoletoTemplateKind,
   type DeviceSendLinks,
+  type SendBilling,
   type SendBlock,
   type SendGroup,
 } from "@/domain/boleto-send";
@@ -406,7 +407,6 @@ export async function runBoletoQueue(budgetMs: number, now: Date = new Date()): 
   const leased = await changeQueue((s) => (s.paused || (s.lease && s.lease.until > now.toISOString()) ? undefined : { ...s, lease: { id: leaseId, until } }));
   if (!leased) return "outra rodada está enviando";
 
-  const { kind, template } = sendableBoletoTemplate(templates)!;
   const run = { sent: 0, failed: 0, inARow: 0, note: "", stop: false, crash: undefined as unknown };
   const people = new Set<string>();
   try {
@@ -452,16 +452,18 @@ export async function runBoletoQueue(budgetMs: number, now: Date = new Date()): 
       } catch (error) {
         return fail(errorText(error));
       }
-      const params = boletoTemplateParams(kind, full, client);
+      const copyCodes = boletoCopyCodes(full);
+      const ready = sendableBoletoTemplate(templates, copyCodes ? BOLETO_TEMPLATE_KINDS : ["codigo"]);
+      if (!ready) return fail("Boleto sem Pix para copiar: só sai quando a Meta aprovar a mensagem sem botões");
+      const link = await createMessagePortalLink({ clientId: client.id, contractId: b.contractId, label: `Boleto · ${billingLabel(b)}`, communicationId }, queuedBy);
+      if (!link) return fail("Não foi possível gerar o link do portal do cliente");
       const sent = await sendOrRecord({
         id: communicationId,
         channel: "whatsapp",
         to: mobile.to,
-        text: fillTemplate(template.body, params),
-        whatsappTemplate: { name: template.name, language: template.language, params, document, ...(kind === "botao" ? { boletoLine: boletoLineDigits(full) } : {}) },
+        ...templateMessage(ready, { billing: full, client, portalUrl: link.url, document }),
         clientId: client.id,
         contactId: mobile.contact?.id,
-        templateKey: templateKeyOf(template),
         entity: { type: "billing", id: b.id },
         actor: queuedBy,
         whenNotConnected: "nao_enviada",
@@ -470,9 +472,10 @@ export async function runBoletoQueue(budgetMs: number, now: Date = new Date()): 
         await changeAttempt(b.id, communicationId, "enviando", (s) => ({ ...s, status: "enviada", at: nowIso() }));
         run.sent += 1;
         run.inARow = 0;
-        await recordSent(ctx, sent.communication, queuedBy);
+        await recordSent(ctx, sent.communication, queuedBy, { linkId: link.linkId });
         return;
       }
+      if (!sent.unanswered) await discardLink(link.linkId);
       const error = sent.error ?? "A mensagem não saiu";
       const refusal = sent.retryable ? "ritmo" : refusalKind(sent.errorCode);
       if (refusal === "cliente") return fail(sent.unanswered ? `${error} Não dá para saber se a mensagem saiu.` : error, sent.unanswered);
@@ -742,10 +745,20 @@ async function sampleBoletoPdf(): Promise<Uint8Array<ArrayBuffer>> {
   return new Uint8Array(pdf);
 }
 
+/** A mensagem de um boleto no modelo aprovado: o que vai para a Meta e o que fica gravado (sem o link do portal). */
+function templateMessage({ kind, template }: { kind: BoletoTemplateKind; template: MessageTemplate }, data: { billing: SendBilling; client: Pick<Client, "legalName" | "tradeName">; portalUrl: string; document: { bytes: Uint8Array<ArrayBuffer>; filename: string } }) {
+  const params = boletoTemplateParams(data.billing, data.client, data.portalUrl);
+  return {
+    text: fillTemplate(template.body, params),
+    recordText: fillTemplate(template.body, boletoTemplateParams(data.billing, data.client, PORTAL_URL_MASK)),
+    templateKey: templateKeyOf(template),
+    whatsappTemplate: { name: template.name, language: template.language, params, document: data.document, copyCodes: kind === "botao" ? (boletoCopyCodes(data.billing) ?? undefined) : undefined },
+  };
+}
+
 /** Cria na Meta os dois modelos dos boletos (só os que faltam ou foram recusados, em versão nova). */
 export async function createBoletoTemplates(actor: UserRef): Promise<{ created: number; errors: string[] }> {
   if (!(await getWhatsappCredentials()).businessAccountId) throw new BusinessError("Falta o ID da conta do WhatsApp Business (WABA ID, em Canais e filas › WhatsApp) para criar a mensagem na Meta");
-  const beneficiary = await requireBeneficiary();
   const templates = await listTemplates();
   const latest = latestBoletoTemplates(templates);
   const missing = BOLETO_TEMPLATE_KINDS.filter((kind) => !latest[kind] || latest[kind].status === "rejeitado" || latest[kind].status === "desativado");
@@ -756,15 +769,14 @@ export async function createBoletoTemplates(actor: UserRef): Promise<{ created: 
   let created = 0;
   for (const kind of missing) {
     const name = nextBoletoTemplateName(kind, templates);
-    const body = boletoTemplateBody(kind, beneficiary);
     const meta = await createWhatsappTemplate({
       name,
       language: BOLETO_TEMPLATE_LANGUAGE,
       category: "UTILITY",
-      body,
-      examples: boletoTemplateParams(kind, SAMPLE_BILLING, SAMPLE_CLIENT),
+      body: BOLETO_TEMPLATE_BODY,
+      examples: boletoTemplateParams(SAMPLE_BILLING, SAMPLE_CLIENT, SAMPLE_PORTAL_URL),
       documentSample: sample.handle,
-      ...(kind === "botao" ? { boletoSampleLine: SAMPLE_BOLETO_LINE } : {}),
+      copyCodes: kind === "botao" ? (boletoCopyCodes(SAMPLE_BILLING) ?? undefined) : undefined,
     });
     if (!meta.ok) {
       errors.push(meta.error);
@@ -775,7 +787,8 @@ export async function createBoletoTemplates(actor: UserRef): Promise<{ created: 
       language: BOLETO_TEMPLATE_LANGUAGE,
       category: "utilidade",
       status: META_STATUS[meta.status] ?? "em_analise",
-      body,
+      body: BOLETO_TEMPLATE_BODY,
+      sentBody: BOLETO_TEMPLATE_BODY,
       header: "document",
       variables: [],
       context: "cobranca",
@@ -793,13 +806,10 @@ export async function sendBoletoTest(phone: string, actor: UserRef): Promise<voi
   if (!to) throw new BusinessError("Digite um celular com DDD");
   const ready = sendableBoletoTemplate(await listTemplates());
   if (!ready) throw new BusinessError("A mensagem dos boletos ainda não foi aprovada pela Meta");
-  const params = boletoTemplateParams(ready.kind, SAMPLE_BILLING, SAMPLE_CLIENT);
   const sent = await sendOrRecord({
     channel: "whatsapp",
     to,
-    text: fillTemplate(ready.template.body, params),
-    whatsappTemplate: { name: ready.template.name, language: ready.template.language, params, document: { bytes: await sampleBoletoPdf(), filename: "boleto-exemplo.pdf" }, ...(ready.kind === "botao" ? { boletoLine: SAMPLE_BOLETO_LINE } : {}) },
-    templateKey: templateKeyOf(ready.template),
+    ...templateMessage(ready, { billing: SAMPLE_BILLING, client: SAMPLE_CLIENT, portalUrl: SAMPLE_PORTAL_URL, document: { bytes: await sampleBoletoPdf(), filename: "boleto-exemplo.pdf" } }),
     actor,
     whenNotConnected: "nao_enviada",
   });
@@ -923,11 +933,10 @@ export interface BoletoMessages {
 
 /** null: falta o beneficiário do contrato de cobrança, que vai nas duas mensagens. */
 export async function boletoMessages(): Promise<BoletoMessages | null> {
-  const [beneficiary, templates, current] = await Promise.all([boletoBeneficiary(), listTemplates(), currentBoletoText()]);
+  const [beneficiary, current] = await Promise.all([boletoBeneficiary(), currentBoletoText()]);
   if (!beneficiary) return null;
-  const kind = sendableBoletoTemplate(templates)?.kind ?? "botao";
   return {
-    meta: fillTemplate(boletoTemplateBody(kind, beneficiary), boletoTemplateParams(kind, SAMPLE_BILLING, SAMPLE_CLIENT)),
+    meta: fillTemplate(BOLETO_TEMPLATE_BODY, boletoTemplateParams(SAMPLE_BILLING, SAMPLE_CLIENT, SAMPLE_PORTAL_URL)),
     device: { ...current, sample: sampleBoletoValues(beneficiary) },
   };
 }
@@ -935,15 +944,14 @@ export async function boletoMessages(): Promise<BoletoMessages | null> {
 /** O texto que cada via manda para esta cobrança (com os links mascarados). */
 export async function previewBoletoSend(user: CurrentUser, billingId: string): Promise<{ client: string; contact?: string; phone?: string; meta: string; device: string }> {
   const now = new Date();
-  const [[ctx], beneficiary, templates, current] = await Promise.all([contextsFor(user, [billingId], now), requireBeneficiary(), listTemplates(), currentBoletoText()]);
+  const [[ctx], beneficiary, current] = await Promise.all([contextsFor(user, [billingId], now), requireBeneficiary(), currentBoletoText()]);
   if (!ctx?.client || !ctx.contract) throw new BusinessError("Cobrança não encontrada");
-  const kind = sendableBoletoTemplate(templates)?.kind ?? "botao";
   const values = valuesFor(ctx, ctx.client, beneficiary, MASKED_LINKS);
   return {
     client: clientName(ctx.client),
     contact: ctx.mobile?.name,
     phone: displayPhone(ctx.mobile?.to) || undefined,
-    meta: fillTemplate(boletoTemplateBody(kind, beneficiary), boletoTemplateParams(kind, ctx.billing, ctx.client)),
+    meta: fillTemplate(BOLETO_TEMPLATE_BODY, boletoTemplateParams(ctx.billing, ctx.client, PORTAL_URL_MASK)),
     device: boletoText(boletoTextFor(current, values, billingId, now), values),
   };
 }

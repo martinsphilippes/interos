@@ -2,12 +2,12 @@
  * Envio dos boletos pelo WhatsApp em lote (tela «Enviar boletos», docs/integracao-whatsapp.md). Puro: sem servidor.
  *
  * Duas vias, a mesma situação gravada na cobrança (`Billing.boletoSend`), para o mesmo boleto nunca sair duas vezes:
- * - "meta": o INTEROS envia pela API oficial, com o PDF e o botão que copia o código. Só modelo aprovado, dentro do
- *   limite diário da conta e em horário de gente acordada;
+ * - "meta": o INTEROS envia pela API oficial, com o PDF e os botões que copiam o código e o Pix. Só modelo aprovado,
+ *   dentro do limite diário da conta e em horário de gente acordada;
  * - "aparelho": abre a conversa no WhatsApp do aparelho com o texto pronto e a pessoa aperta enviar. O INTEROS nunca
  *   aperta por ela: os termos do WhatsApp proíbem envio automático fora da API oficial.
  */
-import { formatCurrency, formatDate, toZonedDate } from "@/lib/format";
+import { formatDate, toZonedDate } from "@/lib/format";
 import { placeholderCount } from "./message-variables";
 import type { Billing, BillingBoletoSend, BoletoSendStatus, Client, Contract, MessageTemplate } from "./types";
 
@@ -173,10 +173,6 @@ export function boletoLineDigits(b: Pick<Billing, "boleto">): string {
   return digits.length === 47 ? digits : "";
 }
 
-const HELLO = "Olá! Aqui é a Intercert.";
-const checkLine = (b: Beneficiary) => `Confira antes de pagar: o beneficiário é ${b.name}, CNPJ ${b.document}.`;
-const BYE = "Dúvidas? Responda esta mensagem.";
-
 /** O que a mensagem lê da cobrança. */
 export type SendBilling = Pick<Billing, "type" | "competence" | "amount" | "dueDate" | "boleto" | "pix">;
 
@@ -202,15 +198,54 @@ export function deviceSendLinks(to: string, text: string): DeviceSendLinks {
 // ---------------------------------------------------------------------------
 
 /**
- * Dois modelos, os dois com o PDF no cabeçalho: "botao" tem o botão da Meta que copia o código do boleto; "codigo" leva
- * a linha digitável escrita, para o caso de a Meta não liberar o botão. Os dois vão à análise juntos, e a tela usa o do
- * botão assim que ele for aprovado.
+ * Dois modelos com o mesmo texto e o PDF no cabeçalho: "botao" tem os botões da Meta que copiam o código do boleto e o
+ * Pix; "codigo" vai sem botão, para o caso de a Meta não liberar os botões. Os dois vão à análise juntos, e a tela usa o
+ * dos botões assim que ele for aprovado.
  */
 export type BoletoTemplateKind = "botao" | "codigo";
 export const BOLETO_TEMPLATE_KINDS: readonly BoletoTemplateKind[] = ["botao", "codigo"];
 export const BOLETO_TEMPLATE_LANGUAGE = "pt_BR";
 const TEMPLATE_NAME = /^boleto_pdf_(botao|codigo)_v(\d{1,3})$/;
-const PARAMS: Record<BoletoTemplateKind, number> = { botao: 4, codigo: 5 };
+
+/**
+ * O texto que vai à análise da Meta, igual para todos os clientes. Mudou uma palavra, precisa de outra aprovação. O link
+ * do PDF e o Pix escrito ficam de fora porque a mensagem inteira, já preenchida, só pode ter 1.024 letras: o PDF vai
+ * anexado e o Pix vai no botão de copiar.
+ */
+export const BOLETO_TEMPLATE_BODY = `Prezado {{1}}
+
+A Equipe INTERCERT está encaminhando o boleto referente à {{2}} correspondente ao uso do nosso sistema com vencimento em {{3}}.
+
+Para responder mande mensagem para (88)98856-1147
+
+Aproveitamos para informar que o número destinado ao suporte e atendimento permanece o mesmo: (88)98856-1147
+
+Código do boleto:
+{{4}}
+
+Portal do Cliente: {{5}}
+
+A equipe INTERCERT aproveita para desejar a você e sua família um Feliz Ano Novo, repleto de saúde, paz, prosperidade e realizações!
+
+Em caso de dúvidas ou necessidade de suporte, estamos à disposição para ajudar.
+
+Agradecemos pela confiança em nossos serviços. Boas festas!
+
+Atenciosamente,
+Equipe INTERCERT
+
+OBS: Se não quiser receber por aqui, responda SAIR`;
+
+/** Valores de {{1}} a {{5}}: o cliente, o que o boleto cobra, o vencimento, a linha digitável e o link do portal. */
+export function boletoTemplateParams(b: SendBilling, client: Pick<Client, "legalName" | "tradeName">, portalUrl: string): string[] {
+  return [boletoPayerName(client), boletoSubject(b).replace("/", " de "), formatDate(b.dueDate), b.boleto?.linhaDigitavel ?? "", portalUrl].map(oneLine);
+}
+
+/** O que os botões copiam; null = falta um dos dois, e o boleto só vai no modelo sem botões. */
+export function boletoCopyCodes(b: Pick<Billing, "boleto" | "pix">): { boleto: string; pix: string } | null {
+  const codes = { boleto: boletoLineDigits(b), pix: b.pix?.copiaECola?.trim() ?? "" };
+  return codes.boleto && codes.pix ? codes : null;
+}
 
 /** O modelo é dos boletos em lote? O nome diz qual e a versão (a Meta não deixa reaproveitar nome de modelo recusado). */
 export function boletoTemplateOf(name: string): { kind: BoletoTemplateKind; version: number } | null {
@@ -218,23 +253,27 @@ export function boletoTemplateOf(name: string): { kind: BoletoTemplateKind; vers
   return m ? { kind: m[1] as BoletoTemplateKind, version: Number(m[2]) } : null;
 }
 
-type StoredTemplate = Pick<MessageTemplate, "name" | "status" | "body" | "header" | "rejectedReason">;
+type StoredTemplate = Pick<MessageTemplate, "name" | "status" | "body" | "sentBody" | "header" | "rejectedReason">;
 
-/** O modelo de cada tipo com a versão mais nova. */
+const squash = (text: string) => text.replace(/\s+/g, " ").trim();
+/** Aprovado com outro texto não serve: os valores entrariam no lugar errado. */
+const hasCurrentText = (t: StoredTemplate) => squash(t.sentBody ?? t.body) === squash(BOLETO_TEMPLATE_BODY);
+
+/** O modelo de cada tipo com o texto de hoje, na versão mais nova. */
 export function latestBoletoTemplates<T extends StoredTemplate>(templates: readonly T[]): Partial<Record<BoletoTemplateKind, T>> {
   const out: Partial<Record<BoletoTemplateKind, T>> = {};
   for (const t of templates) {
     const id = boletoTemplateOf(t.name);
-    if (id && (boletoTemplateOf(out[id.kind]?.name ?? "")?.version ?? 0) < id.version) out[id.kind] = t;
+    if (id && hasCurrentText(t) && (boletoTemplateOf(out[id.kind]?.name ?? "")?.version ?? 0) < id.version) out[id.kind] = t;
   }
   return out;
 }
 
-/** O modelo que sai agora: aprovado, com o PDF e com as variáveis que o INTEROS preenche; o do botão primeiro. */
-export function sendableBoletoTemplate<T extends StoredTemplate>(templates: readonly T[]): { kind: BoletoTemplateKind; template: T } | null {
-  for (const kind of BOLETO_TEMPLATE_KINDS) {
+/** O modelo que sai agora: aprovado com o texto de hoje, com o PDF e com as variáveis que o INTEROS preenche; o dos botões primeiro. */
+export function sendableBoletoTemplate<T extends StoredTemplate>(templates: readonly T[], kinds: readonly BoletoTemplateKind[] = BOLETO_TEMPLATE_KINDS): { kind: BoletoTemplateKind; template: T } | null {
+  for (const kind of kinds) {
     const approved = templates
-      .filter((t) => boletoTemplateOf(t.name)?.kind === kind && t.status === "aprovado" && t.header === "document" && placeholderCount(t.body) === PARAMS[kind])
+      .filter((t) => boletoTemplateOf(t.name)?.kind === kind && t.status === "aprovado" && t.header === "document" && hasCurrentText(t) && placeholderCount(t.body) === placeholderCount(BOLETO_TEMPLATE_BODY))
       .sort((a, b) => boletoTemplateOf(b.name)!.version - boletoTemplateOf(a.name)!.version);
     if (approved[0]) return { kind, template: approved[0] };
   }
@@ -247,36 +286,13 @@ export function nextBoletoTemplateName(kind: BoletoTemplateKind, templates: read
   return `boleto_pdf_${kind}_v${last + 1}`;
 }
 
-export function boletoTemplateBody(kind: BoletoTemplateKind, beneficiary: Beneficiary): string {
-  return [
-    HELLO,
-    "",
-    "O boleto da {{1}} de {{2}} já está disponível.",
-    "",
-    "Valor: {{3}}",
-    "Vencimento: {{4}}",
-    "",
-    ...(kind === "botao"
-      ? ["O PDF está nesta mensagem. Para pagar pelo celular, toque no botão para copiar o código do boleto e cole no aplicativo do seu banco."]
-      : ["O PDF está nesta mensagem. Para pagar pelo celular, copie o código abaixo e cole no aplicativo do seu banco:", "{{5}}"]),
-    "",
-    checkLine(beneficiary),
-    "",
-    BYE,
-  ].join("\n");
-}
-
-/** Valores de {{1}}, {{2}}… do modelo. */
-export function boletoTemplateParams(kind: BoletoTemplateKind, b: SendBilling, client: Pick<Client, "legalName" | "tradeName">): string[] {
-  const params = [boletoSubject(b), boletoPayerName(client), formatCurrency(b.amount), formatDate(b.dueDate)];
-  return (kind === "codigo" ? [...params, b.boleto?.linhaDigitavel ?? ""] : params).map(oneLine);
-}
-
-/** Linha digitável de amostra da documentação da Meta (o modelo com o botão precisa de uma na criação). */
+/** Linha digitável de amostra da documentação da Meta (o modelo com os botões precisa de uma na criação). */
 export const SAMPLE_BOLETO_LINE = "03399026944140000002628346101018898510000008848";
 
 /** Dados inventados da amostra que vai à análise da Meta e da mensagem de teste: nenhum cliente de verdade. */
-export const SAMPLE_BILLING: SendBilling = { type: "mensalidade", competence: "2027-01", amount: 150, dueDate: "2027-01-05T12:00:00.000Z", boleto: { linhaDigitavel: "03399.02694 41400.000026 28346.101018 8 98510000008848" }, pix: { copiaECola: "00020101021226780014BR.GOV.BCB.PIX2556exemplo.invalid/boleto-de-exemplo/nao-pagar5204000053039865406150.005802BR6304ABCD" } };
+export const SAMPLE_BILLING: SendBilling = { type: "mensalidade", competence: "2027-01", amount: 150, dueDate: "2027-01-05T12:00:00.000Z", boleto: { linhaDigitavel: "03399.02694 41400.000026 28346.101018 8 98510000008848" }, pix: { copiaECola: "00020101021226690014br.gov.bcb.pix2547pix.exemplo.invalid/boleto-de-exemplo/nao-pagar5204000053039865406150.005802BR5917EXEMPLO NAO PAGAR6007EXEMPLO62070503***63049701" } };
+/** Endereço que não abre portal nenhum. */
+export const SAMPLE_PORTAL_URL = "https://interos.com.br/portal/exemplo";
 export const SAMPLE_CLIENT = { legalName: "CLIENTE DE EXEMPLO LTDA", tradeName: "Cliente de exemplo" };
 
 // ---------------------------------------------------------------------------

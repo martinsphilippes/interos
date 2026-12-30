@@ -155,7 +155,7 @@ Em **Cobranças › Enviar boletos**, com duas vias. As duas usam a mesma lista 
 | | Pela Meta | Pelo WhatsApp deste aparelho (computador, iPad ou celular) |
 | --- | --- | --- |
 | Quem envia | O INTEROS, sozinho, das 8h às 20h | A pessoa: um toque abre a conversa pronta, e ela aperta enviar |
-| O que vai | O PDF, o texto e o botão que copia o código | O texto com o código, o Pix copia e cola, o link do PDF e o do portal do cliente |
+| O que vai | O PDF, o texto com o código e o link do portal do cliente, e os botões que copiam o código e o Pix | O texto com o código, o Pix copia e cola, o link do PDF e o do portal do cliente |
 | O texto | Aprovado pela Meta: mudar exige uma aprovação nova | Da empresa: **Editar a mensagem**, na própria tela, vale da próxima conversa em diante. Com **Variar as palavras** ligada, alguns trechos mudam de um cliente para outro, com o mesmo sentido |
 | Precisa de | Número ligado (acima) e mensagem aprovada pela Meta | WhatsApp aberto no aparelho |
 | Limite | Conta nova: 250 clientes por dia; depois da verificação da empresa, 2.000 | O bom senso: muita mensagem em pouco tempo pode bloquear o número |
@@ -163,11 +163,16 @@ Em **Cobranças › Enviar boletos**, com duas vias. As duas usam a mesma lista 
 **São dois números diferentes.** O número ligado direto na API sai do aplicativo, então o que a pessoa usa no aparelho
 não pode ser o mesmo.
 
-1. Na tela, clique em **Criar a mensagem na Meta**. Vão duas versões para análise: com o botão que copia o código e, de
-   reserva, com o código no texto. Costuma levar de minutos a 24 horas.
+1. Na tela, clique em **Criar a mensagem na Meta**. Vão duas versões para análise, com o mesmo texto: com os botões que
+   copiam o código e o Pix e, de reserva, sem botões. Costuma levar de minutos a 24 horas.
 2. Aprovada, use **Fazer um teste** para receber no seu celular, com dados inventados.
 3. Envie para os 10 primeiros e confira em «Enviados». Depois mande o resto: o que passar do limite do dia sai nos dias
    seguintes, sozinho.
+
+O texto está em `BOLETO_TEMPLATE_BODY` (`src/domain/boleto-send.ts`). Mudou uma palavra, a tela volta a pedir **Criar a
+mensagem na Meta** e a fila espera a aprovação: o que foi aprovado com outro texto não sai. Preenchida, a mensagem pode ter
+até 1.024 letras: por isso o PDF vai anexado, e não como link, e o Pix vai no botão. Mensagem com propaganda ou felicitação
+a Meta pode classificar como marketing: custa mais e pode não chegar a todos.
 
 O WhatsApp não deixa automatizar o envio pelo aplicativo comum: por isso a via do aparelho para em cada conversa. No iPad,
 com o Safari e o WhatsApp lado a lado, são dois toques por cliente. A resposta do cliente à mensagem da Meta cai na
