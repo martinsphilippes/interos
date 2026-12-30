@@ -914,14 +914,18 @@ export interface RenewalRow {
 }
 
 export interface RecurrenceMetrics {
+  /** Receita mensal de hoje: mensalidades dos contratos liberados com a vigência em curso. */
   mrr: number;
   activeContracts: number;
   byProduct: { productId: string; name: string; mrr: number; contracts: number }[];
   newMrrMonth: number;
   newContractsMonth: number;
+  /** Destes, os já cancelados: entram na receita nova e na perdida do mês, mas não na lista "Liberados no mês". */
+  newCancelledMonth: number;
   lostMrrMonth: number;
   churnCountMonth: number;
   netNewMrr: number;
+  /** Receita mensal de hoje (`mrr`, a mesma regra) contra a do fim do mês anterior; null com base zero. */
   growthMonth: number | null;
   history: MrrPoint[];
   renewals: RenewalRow[];
@@ -957,15 +961,19 @@ export async function getRecurrenceMetrics(options: FinanceReadOptions = {}): Pr
       .filter((c) => c.releasedAt! <= endIso && !(cancelledAt.has(c.id) && cancelledAt.get(c.id)! <= endIso) && !(c.status === "liberado" && c.endDate && dateKey(c.endDate) < dateKey(endIso)))
       .reduce((s, c) => s + c.monthlyTotal, 0);
 
+  // Vigência terminada sem renovação = fora do MRR (estado derivado; os vencidos seguem na lista de renovação).
+  const active = contracts.filter((c) => c.status === "liberado" && !isContractExpired(c));
+  const mrr = active.reduce((s, c) => s + c.monthlyTotal, 0);
+
+  // Meses fechados: a receita no último dia de cada um (a melhor reconstrução do passado). O mês corrente usa a mesma
+  // regra da "Receita mensal" de hoje: antes era mrrAt(agora), que ainda contava o contrato já cancelado com a data do
+  // cancelamento no futuro, e o gráfico e o "Crescimento no mês" não batiam com o cartão.
   const months = Array.from({ length: 9 }, (_, i) => monthKey(i - 8));
-  const points = months.map((m) => ({ month: m, label: formatCompetence(m), mrr: m === month ? mrrAt(new Date().toISOString()) : mrrAt(lastDayIso(m)) }));
+  const points = months.map((m) => ({ month: m, label: formatCompetence(m), mrr: m === month ? mrr : mrrAt(lastDayIso(m)) }));
   const history: MrrPoint[] = points.slice(1).map((p, i) => {
     const prev = points[i].mrr;
     return { ...p, growth: prev > 0 ? (p.mrr - prev) / prev : null };
   });
-
-  // Vigência terminada sem renovação = fora do MRR (estado derivado; os vencidos seguem na lista de renovação).
-  const active = contracts.filter((c) => c.status === "liberado" && !isContractExpired(c));
   const byProduct = new Map<string, { productId: string; name: string; mrr: number; contracts: Set<string> }>();
   for (const c of active) {
     for (const item of c.items) {
@@ -991,7 +999,7 @@ export async function getRecurrenceMetrics(options: FinanceReadOptions = {}): Pr
 
   const target = goals.mrrCrescimento;
   const metrics: RecurrenceMetrics = {
-    mrr: active.reduce((s, c) => s + c.monthlyTotal, 0),
+    mrr,
     activeContracts: active.length,
     byProduct: Array.from(byProduct.values())
       .map((p) => ({ productId: p.productId, name: p.name, mrr: Math.round(p.mrr * 100) / 100, contracts: p.contracts.size }))
@@ -999,6 +1007,7 @@ export async function getRecurrenceMetrics(options: FinanceReadOptions = {}): Pr
       .sort((a, b) => b.mrr - a.mrr),
     newMrrMonth,
     newContractsMonth: newThisMonth.length,
+    newCancelledMonth: newThisMonth.filter((c) => c.status === "cancelado").length,
     lostMrrMonth,
     churnCountMonth: churnThisMonth.length,
     netNewMrr: newMrrMonth - lostMrrMonth,

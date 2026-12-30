@@ -879,6 +879,8 @@ export interface KindTotal {
   total: number;
   paid: number;
   open: number;
+  /** Quantos lançamentos formam o total (o cartão mostra valor e quantidade juntos). */
+  count: number;
 }
 export interface MonthTotals {
   /** O que vence no mês, sem os cancelados e o que é fora do resultado. */
@@ -892,13 +894,16 @@ export interface MonthTotals {
 }
 
 export function monthTotals(entries: Iterable<Summed>, month: string): MonthTotals {
-  const sum = { receber: { paid: 0, open: 0 }, pagar: { paid: 0, open: 0 } };
+  const sum = { receber: { paid: 0, open: 0, count: 0 }, pagar: { paid: 0, open: 0, count: 0 } };
   const cash = { receber: 0, pagar: 0 };
   for (const e of entries) {
     if (e.status === "pago" && e.paidMonth === month) cash[e.kind] += cents(worth(e));
-    if (e.dueMonth === month && e.status !== "cancelado" && !isOutside(e.category)) sum[e.kind][e.open ? "open" : "paid"] += cents(worth(e));
+    if (e.dueMonth === month && e.status !== "cancelado" && !isOutside(e.category)) {
+      sum[e.kind][e.open ? "open" : "paid"] += cents(worth(e));
+      sum[e.kind].count++;
+    }
   }
-  const of = ({ paid, open }: { paid: number; open: number }): KindTotal => ({ total: (paid + open) / 100, paid: paid / 100, open: open / 100 });
+  const of = ({ paid, open, count }: { paid: number; open: number; count: number }): KindTotal => ({ total: (paid + open) / 100, paid: paid / 100, open: open / 100, count });
   return {
     receber: of(sum.receber),
     pagar: of(sum.pagar),

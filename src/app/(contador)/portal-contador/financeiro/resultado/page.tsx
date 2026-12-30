@@ -26,6 +26,11 @@ export const metadata: Metadata = { title: "Resultado" };
 type SearchParams = Promise<Record<string, string | string[] | undefined>>;
 
 const BASIS_HINTS: Record<ResultBasis, string> = { caixa: "Pela data em que foi pago (regime de caixa).", vencimento: "Pela data do vencimento, pago ou não. Os meses à frente incluem o que se repete." };
+/** O que fica fora de receitas, despesas e lucro (mexe no caixa, mas não é resultado do escritório). */
+const OUTSIDE_NOTE = "Aportes, empréstimos, distribuição de lucros e pagamento de empréstimos ficam fora.";
+
+/** O período como se fala no rótulo dos cartões: "nos últimos 12 meses", "nos próximos 12 meses", "em 2026". */
+const periodWords = (key: string): string => (key === "ultimos" ? "nos últimos 12 meses" : key === "proximos" ? "nos próximos 12 meses" : `em ${key}`);
 
 /** Receitas, despesas e lucro do escritório em doze meses, por mês e por categoria (seção 8.6). */
 export default async function PortalContadorResultado({ searchParams }: { searchParams: SearchParams }) {
@@ -44,6 +49,7 @@ export default async function PortalContadorResultado({ searchParams }: { search
     return next.size ? `${FINANCE_PATH}/resultado?${next}` : `${FINANCE_PATH}/resultado`;
   };
   const thisMonth = monthOf(today);
+  const when = periodWords(period.key);
   const used = months.filter((m) => m.income || m.expense);
   // Só do primeiro ao último mês com movimento: quem começou agora não vê uma fileira de meses vazios.
   const shown = months.slice(months.indexOf(used[0]), months.indexOf(used[used.length - 1]) + 1);
@@ -55,18 +61,29 @@ export default async function PortalContadorResultado({ searchParams }: { search
         <UrlSelect param="periodo" className="w-auto" label="Período" icon={<CalendarDays />} value={period.key} resetValue={periods[0].key} options={periods.map((p) => ({ value: p.key, label: p.label }))} />
         {period.forecast ? null : <ViewNav label="O que contar" views={RESULT_BASES.map((b) => ({ key: b, label: RESULT_BASIS_LABELS[b], active: b === basis, href: href(b) }))} />}
       </div>
-      <p className="mb-4 text-sm text-muted">{BASIS_HINTS[basis]}</p>
+      <p className="mb-4 text-sm text-muted">
+        {BASIS_HINTS[basis]} {OUTSIDE_NOTE}
+      </p>
       {!used.length ? (
         <Card>
           <EmptyState icon={<ChartColumn />} title={basis === "caixa" ? "Nenhuma baixa neste período" : "Nada lançado neste período"} description={basis === "caixa" ? "Aqui entra o que já foi recebido e pago. Dê baixa no Movimento e o resultado aparece." : undefined} />
         </Card>
       ) : (
         <>
+          {/* Cartões (padrão dos painéis): o período no rótulo e o que cada um soma; prejuízo com o número positivo. */}
           <KpiStrip columns={4}>
-            <StatCard compact label="Receitas" value={formatCurrency(summary.income)} icon={<ArrowDownCircle />} tone="info" />
-            <StatCard compact label="Despesas" value={formatCurrency(summary.expense)} icon={<ArrowUpCircle />} tone="brand" />
-            <StatCard compact label={summary.profit < 0 ? "Prejuízo" : "Lucro"} value={formatCurrency(summary.profit)} icon={<Scale />} tone={summary.profit < 0 ? "danger" : "success"} valueTone={summary.profit < 0} />
-            <StatCard compact label="Margem" value={summary.margin === null ? "—" : formatPercent(summary.margin)} icon={<Percent />} tone="neutral" hint="Lucro sobre as receitas" />
+            <StatCard compact label={`Receitas ${when}`} value={formatCurrency(summary.income)} icon={<ArrowDownCircle />} tone="info" hint={basis === "caixa" ? "O que entrou no caixa no período" : "O que venceu ou vai vencer, pago ou não"} />
+            <StatCard compact label={`Despesas ${when}`} value={formatCurrency(summary.expense)} icon={<ArrowUpCircle />} tone="brand" hint={basis === "caixa" ? "O que saiu do caixa no período" : "O que venceu ou vai vencer, pago ou não"} />
+            <StatCard
+              compact
+              label={`${summary.profit < 0 ? "Prejuízo" : "Lucro"} ${when}`}
+              value={formatCurrency(Math.abs(summary.profit))}
+              icon={<Scale />}
+              tone={summary.profit < 0 ? "danger" : "success"}
+              valueTone={summary.profit < 0}
+              hint={summary.profit < 0 ? "Despesas maiores que as receitas" : "Receitas menos despesas"}
+            />
+            <StatCard compact label={`Margem ${when}`} value={summary.margin === null ? "—" : formatPercent(summary.margin)} icon={<Percent />} tone="neutral" hint={summary.margin === null ? "Sem receita no período" : "Lucro sobre as receitas"} />
           </KpiStrip>
           <div className="grid gap-4 lg:grid-cols-2">
             <Card className="flex flex-col">

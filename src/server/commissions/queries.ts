@@ -12,10 +12,18 @@ import {
   COMMISSION_REVENUE_LABELS,
   COMMISSION_STATUS_LABELS,
   COMMISSION_STATUSES,
+  COMMISSION_VOID_FILTER,
   PAYABLE_STATUSES,
   commissionSlotLabel,
+  inCommissionStatusFilter,
+  paidInMonth,
+  payableCardTotals,
   payableCategoryLabel,
+  payableDueWindow,
+  payableSoonUntil,
   commissionOwnerId,
+  type CommissionStatusFilter,
+  type PayableCardTotals,
 } from "@/domain/commissions";
 import {
   COLLECTIONS,
@@ -82,7 +90,8 @@ async function commissionsVisible(vis: CommissionVisibility): Promise<Commission
 
 export interface CommissionFilters {
   vendedor?: string;
-  status?: CommissionStatus;
+  /** Uma situação, ou `canceladas_estornadas` (as duas juntas, a lista do cartão). */
+  status?: CommissionStatusFilter;
   competencia?: string;
   cliente?: string;
   contrato?: string;
@@ -93,7 +102,7 @@ export function parseCommissionFilters(sp: SearchParams): CommissionFilters {
   const comp = first(sp.competencia);
   return {
     vendedor: first(sp.vendedor),
-    status: status && (COMMISSION_STATUSES as string[]).includes(status) ? (status as CommissionStatus) : undefined,
+    status: status && (status === COMMISSION_VOID_FILTER || (COMMISSION_STATUSES as string[]).includes(status)) ? (status as CommissionStatusFilter) : undefined,
     competencia: comp && MONTH.test(comp) ? comp : undefined,
     cliente: first(sp.cliente),
     contrato: first(sp.contrato),
@@ -263,9 +272,10 @@ export async function getCommissionsWorkspace(viewer: CurrentUser, filters: Comm
     kpis[k].count++;
     kpis[k].amount = round2(kpis[k].amount + r.amount);
   }
-  // Sem filtro de situação, canceladas e estornadas ficam fora da lista (continuam nos KPIs e no filtro).
+  // Sem filtro de situação, canceladas e estornadas ficam fora da lista (continuam nos KPIs e no filtro); o filtro
+  // "canceladas_estornadas" traz as duas, a lista que soma o cartão.
   const rows = base
-    .filter((r) => (filters.status ? r.status === filters.status : r.status !== "cancelada" && r.status !== "estornada"))
+    .filter((r) => inCommissionStatusFilter(r.status, filters.status))
     .sort((a, b) => b.competence.localeCompare(a.competence) || b.createdAt.localeCompare(a.createdAt) || a.code.localeCompare(b.code));
 
   const opt = (entries: [string, string][]) => Array.from(new Map(entries).entries()).map(([value, label]) => ({ value, label })).sort((a, b) => a.label.localeCompare(b.label, "pt-BR"));
@@ -627,12 +637,20 @@ export async function getRulesWorkspace(viewer: CurrentUser, selectedId?: string
 // Contas a pagar
 // ---------------------------------------------------------------------------
 
+const PAYABLE_DUE_FILTERS = ["vencidos", "30d", "depois", "7dias", "mes", "proximo_mes"] as const;
+
 export interface PayableFilters {
   status?: PayableStatus;
   categoria?: Payable["category"];
   credor?: string;
   competencia?: string;
-  vencimento?: "vencidos" | "7dias" | "mes" | "proximo_mes";
+  /**
+   * Prazo dos títulos em aberto: as faixas dos cartões (`vencidos`, `30d` = vence em até 30 dias, `depois` = Programado)
+   * e as janelas antigas (próximos 7 dias, este mês, próximo mês).
+   */
+  vencimento?: (typeof PAYABLE_DUE_FILTERS)[number];
+  /** `mes`: pagos com baixa no mês corrente, de qualquer vencimento (o cartão "Pago em <mês>"). */
+  pago?: "mes";
   centro?: string;
   origem?: Payable["origin"];
   serie?: string;
@@ -642,13 +660,13 @@ export function parsePayableFilters(sp: SearchParams): PayableFilters {
   const status = first(sp.status);
   const categoria = first(sp.categoria);
   const comp = first(sp.competencia);
-  const venc = first(sp.vencimento);
   return {
     status: status && (PAYABLE_STATUSES as string[]).includes(status) ? (status as PayableStatus) : undefined,
     categoria: categoria && /^[a-z0-9_]{2,40}$/.test(categoria) ? (categoria as Payable["category"]) : undefined,
     credor: first(sp.credor),
     competencia: comp && MONTH.test(comp) ? comp : undefined,
-    vencimento: venc === "vencidos" || venc === "7dias" || venc === "mes" || venc === "proximo_mes" ? venc : undefined,
+    vencimento: PAYABLE_DUE_FILTERS.find((v) => v === first(sp.vencimento)),
+    pago: first(sp.pago) === "mes" ? "mes" : undefined,
     centro: first(sp.centro),
     origem: (["comissao_automatica", "bonus", "manual", "estorno", "recorrencia"] as const).find((o) => o === first(sp.origem)),
     serie: first(sp.serie),
@@ -707,7 +725,11 @@ export interface CashFlowMonth {
 }
 
 export interface PayablesWorkspace {
-  kpis: { previsto: CountAmount; aprovado: CountAmount; a_pagar: CountAmount; vencidos: CountAmount; pagosMes: CountAmount };
+  /**
+   * Cartões (padrão dos painéis): vencido, vence em até 30 dias, programado (depois de 30 dias) e pago no mês. Seguem
+   * os filtros da lista, menos o prazo (?vencimento=) e o pagamento (?pago=), que é o que cada cartão separa.
+   */
+  kpis: PayableCardTotals;
   rows: PayableRow[];
   total: number;
   facets: { creditors: Opt[]; competences: Opt[]; categories: Opt[]; costCenters: Opt[] };
@@ -720,7 +742,20 @@ export interface PayablesWorkspace {
 }
 
 function isOverduePayable(p: Pick<Payable, "status" | "dueDate">, today: string): boolean {
-  return (p.status === "previsto" || p.status === "aprovado" || p.status === "a_pagar") && dateKey(p.dueDate) < today;
+  return payableDueWindow(p.status, dateKey(p.dueDate), today) === "vencidos";
+}
+
+/** Os filtros da lista que também valem para os cartões (todos, menos o prazo e o pagamento). */
+function inPayableFilters(r: PayableRow, f: PayableFilters): boolean {
+  return (
+    (!f.status || r.status === f.status) &&
+    (!f.categoria || r.category === f.categoria) &&
+    (!f.credor || r.creditorId === f.credor || r.creditorName === f.credor) &&
+    (!f.competencia || r.competence === f.competencia) &&
+    (!f.centro || r.costCenter === f.centro) &&
+    (!f.origem || r.origin === f.origem) &&
+    (!f.serie || r.seriesId === f.serie)
+  );
 }
 
 function addMonthsKey(comp: string, n: number): string {
@@ -757,36 +792,27 @@ export async function getPayablesWorkspace(viewer: CurrentUser, filters: Payable
     recurring: Boolean(p.recurrence) || p.origin === "recorrencia",
   });
   const rowsAll = all.map(toRow);
-  const kpis = { previsto: z(), aprovado: z(), a_pagar: z(), vencidos: z(), pagosMes: z() };
-  const add = (k: keyof typeof kpis, r: PayableRow) => {
-    kpis[k].count++;
-    kpis[k].amount = round2(kpis[k].amount + r.amount);
-  };
-  for (const r of rowsAll) {
-    if (r.status === "previsto") add("previsto", r);
-    if (r.status === "aprovado") add("aprovado", r);
-    if (r.status === "a_pagar") add("a_pagar", r);
-    if (r.overdue) add("vencidos", r);
-    if (r.status === "pago" && r.paidAt && dateKey(r.paidAt).slice(0, 7) === month) add("pagosMes", r);
-  }
+  // Cartões e lista partem do mesmo recorte: os filtros da tela, menos o prazo e o pagamento (o que cada cartão separa).
+  // O clique no cartão acrescenta o dele (?vencimento= ou ?pago=) e a lista soma o mesmo número.
+  const filtered = rowsAll.filter((r) => inPayableFilters(r, filters));
+  const paidOn = (r: PayableRow) => (r.paidAt ? dateKey(r.paidAt) : undefined);
+  const kpis = payableCardTotals(
+    filtered.map((r) => ({ status: r.status, due: dateKey(r.dueDate), paidOn: paidOn(r), amount: r.amount })),
+    today,
+  );
   const in7 = new Date(Date.parse(`${today}T12:00:00Z`) + 7 * 86_400_000).toISOString().slice(0, 10);
-  const rows = rowsAll
-    .filter((r) => !filters.status || r.status === filters.status)
-    .filter((r) => !filters.categoria || r.category === filters.categoria)
-    .filter((r) => !filters.credor || r.creditorId === filters.credor || r.creditorName === filters.credor)
-    .filter((r) => !filters.competencia || r.competence === filters.competencia)
-    .filter((r) => !filters.centro || r.costCenter === filters.centro)
-    .filter((r) => !filters.origem || r.origin === filters.origem)
-    .filter((r) => !filters.serie || r.seriesId === filters.serie)
+  const soon = payableSoonUntil(today);
+  const rows = filtered
     .filter((r) => {
       if (!filters.vencimento) return true;
       const due = dateKey(r.dueDate);
-      if (filters.vencimento === "vencidos") return r.overdue;
+      if (filters.vencimento === "vencidos" || filters.vencimento === "30d" || filters.vencimento === "depois") return payableDueWindow(r.status, due, today, soon) === filters.vencimento;
       if (r.status === "pago" || r.status === "cancelado") return false;
       if (filters.vencimento === "7dias") return due >= today && due <= in7;
       if (filters.vencimento === "mes") return due.slice(0, 7) === month;
       return due.slice(0, 7) === addMonthsKey(month, 1);
     })
+    .filter((r) => !filters.pago || paidInMonth(r.status, paidOn(r), month))
     .sort((a, b) => Number(b.overdue) - Number(a.overdue) || a.dueDate.localeCompare(b.dueDate) || a.code.localeCompare(b.code));
 
   const creditors = Array.from(new Map(rowsAll.map((r) => [r.creditorId ?? r.creditorName, r.creditorName])).entries())

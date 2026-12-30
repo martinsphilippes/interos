@@ -802,11 +802,14 @@ export interface InvoiceListRow extends Omit<Invoice, "organizationId"> {
   billingLabel: string;
 }
 
-/** Notas registradas (mais recentes primeiro), no escopo de quem vê. */
-export async function listInvoices(options: { scope?: DataScope; hideValues?: boolean; limit?: number } = {}): Promise<InvoiceListRow[]> {
+/**
+ * Notas registradas (mais recentes primeiro), no escopo de quem vê. `ids`: só estas notas (a lista exata de um cartão,
+ * como "Emitidas, não enviadas"), recortadas antes do limite para nenhuma antiga ficar de fora.
+ */
+export async function listInvoices(options: { scope?: DataScope; hideValues?: boolean; limit?: number; ids?: ReadonlySet<string> } = {}): Promise<InvoiceListRow[]> {
   const all = await list<Invoice>(COLLECTIONS.invoices);
   const visible = options.scope ? await visibleContractIds(options.scope) : null;
-  const scoped = visible ? all.filter((i) => visible.has(i.contractId)) : all;
+  const scoped = all.filter((i) => (!visible || visible.has(i.contractId)) && (!options.ids || options.ids.has(i.id)));
   const sorted = scoped.sort((a, b) => b.issuedAt.localeCompare(a.issuedAt) || b.createdAt.localeCompare(a.createdAt)).slice(0, options.limit ?? 300);
   const [clients, contracts, billings] = await Promise.all([
     getManyByIds<Client>(

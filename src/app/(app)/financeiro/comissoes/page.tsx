@@ -5,8 +5,8 @@ import { AlertTriangle, Ban, BadgeCheck, CalendarClock, CircleDollarSign, Clock,
 import { can, requireScreen } from "@/server/auth/session";
 import { runDueSweeps } from "@/server/automations/lazy";
 import { getCommissionsWorkspace, parseCommissionFilters } from "@/server/commissions/queries";
-import { COMMISSION_STATUS_LABELS, COMMISSION_STATUSES } from "@/domain/commissions";
-import { formatCurrency } from "@/lib/format";
+import { COMMISSION_STATUS_LABELS, COMMISSION_STATUSES, COMMISSION_VOID_FILTER, type CommissionStatusFilter } from "@/domain/commissions";
+import { formatCompetence, formatCurrency, plural } from "@/lib/format";
 import { PageContainer } from "@/components/layout/page-container";
 import { Button } from "@/components/ui/button";
 import { Card, CardHeader, CardTitle } from "@/components/ui/card";
@@ -52,13 +52,24 @@ export default async function CommissionsPage({ searchParams }: { searchParams: 
   const ws = await getCommissionsWorkspace(user, filters, requested);
   const { kpis } = ws;
   const own = ws.scope === "own" || ws.scope === "none";
-  const statusHref = (status: string) => {
+  const statusHref = (status: CommissionStatusFilter) => {
     const q = new URLSearchParams();
     for (const [k, v] of Object.entries(filters)) if (v && k !== "status") q.set(k, String(v));
     q.set("status", status);
     return `/financeiro/comissoes?${q.toString()}`;
   };
-  const hint = (k: keyof typeof kpis) => `${kpis[k].count} comissão(ões)`;
+  // Cartões (padrão dos painéis): valor e quantidade, o que cada situação soma e de quando. Seguem os filtros de vendedor,
+  // competência, cliente e contrato (não o de situação: cada cartão é uma situação, e o escolhido fica marcado).
+  const since = filters.competencia ? `competência ${formatCompetence(filters.competencia)}` : "desde o início";
+  const filtered = Boolean(filters.vendedor || filters.cliente || filters.contrato);
+  const hint = (what: string) => `${what} · ${since}${filtered ? " · no filtro" : ""}`;
+  const card = (k: keyof typeof kpis, status: CommissionStatusFilter) => ({
+    value: formatCurrency(kpis[k].amount),
+    count: plural(kpis[k].count, "comissão", "comissões"),
+    href: statusHref(status),
+    className: filters.status === status ? "border-brand" : undefined,
+    compact: true,
+  });
 
   return (
     <PageContainer size="full" className="max-w-[1680px]">
@@ -69,8 +80,8 @@ export default async function CommissionsPage({ searchParams }: { searchParams: 
           own
             ? "Suas comissões item a item: situação, data provável e memória de cálculo"
             : ws.scope === "team"
-              ? "Comissões da sua equipe: previstas, em carência, elegíveis, a pagar e pagas"
-              : "Comissões de todos os vendedores: previstas, em carência, elegíveis, a pagar e pagas"
+              ? "Comissões da sua equipe: previstas, em carência, elegíveis, com título gerado e pagas"
+              : "Comissões de todos os vendedores: previstas, em carência, elegíveis, com título gerado e pagas"
         }
         breadcrumbs={[{ label: "Financeiro", href: "/financeiro" }, { label: "Comissões" }]}
         actions={
@@ -96,21 +107,28 @@ export default async function CommissionsPage({ searchParams }: { searchParams: 
       />
 
       <KpiStrip columns={4} mobileColumns={2}>
-        <StatCard label="Previstas" value={formatCurrency(kpis.prevista.amount)} icon={<Clock />} tone="neutral" hint={hint("prevista")} href={statusHref("prevista")} compact />
-        <StatCard label="Em carência" value={formatCurrency(kpis.em_carencia.amount)} icon={<CalendarClock />} tone="info" hint={hint("em_carencia")} href={statusHref("em_carencia")} compact />
-        <StatCard label="Aguardando recebimento" value={formatCurrency(kpis.aguardando_recebimento.amount)} icon={<AlertTriangle />} tone="warning" hint={hint("aguardando_recebimento")} href={statusHref("aguardando_recebimento")} compact />
-        <StatCard label="Elegíveis" value={formatCurrency(kpis.liberada.amount)} icon={<BadgeCheck />} tone="brand" hint={hint("liberada")} href={statusHref("liberada")} compact />
-        <StatCard label="A pagar (título gerado)" value={formatCurrency(kpis.titulo_gerado.amount)} icon={<FileText />} tone="secondary" hint={hint("titulo_gerado")} href={statusHref("titulo_gerado")} compact />
-        <StatCard label="Pagas" value={formatCurrency(kpis.paga.amount)} icon={<CircleDollarSign />} tone="success" hint={hint("paga")} href={statusHref("paga")} compact />
-        <StatCard label="Bloqueadas" value={formatCurrency(kpis.bloqueada.amount)} icon={<Lock />} tone="danger" hint={hint("bloqueada")} href={statusHref("bloqueada")} compact />
-        <StatCard label="Canceladas / estornadas" value={formatCurrency(kpis.void.amount)} icon={<Ban />} tone="neutral" hint={hint("void")} href={statusHref("cancelada")} compact />
+        <StatCard label="Previstas" icon={<Clock />} tone="neutral" hint={hint("Aguardam o gatilho da regra")} {...card("prevista", "prevista")} />
+        <StatCard label="Em carência" icon={<CalendarClock />} tone="info" hint={hint("No prazo de permanência do cliente")} {...card("em_carencia", "em_carencia")} />
+        <StatCard label="Aguardando recebimento" icon={<AlertTriangle />} tone="warning" hint={hint("Esperam o cliente pagar a cobrança")} {...card("aguardando_recebimento", "aguardando_recebimento")} />
+        <StatCard label="Elegíveis" icon={<BadgeCheck />} tone="brand" hint={hint("Prontas para virar título a pagar")} {...card("liberada", "liberada")} />
+        <StatCard label="Com título gerado" icon={<FileText />} tone="secondary" hint={hint("Já em Contas a Pagar, falta pagar")} {...card("titulo_gerado", "titulo_gerado")} />
+        <StatCard label="Pagas" icon={<CircleDollarSign />} tone="success" hint={hint("Título pago ao vendedor ou escritório")} {...card("paga", "paga")} />
+        <StatCard
+          label="Bloqueadas"
+          icon={<Lock />}
+          tone={kpis.bloqueada.count > 0 ? "danger" : "success"}
+          valueTone={kpis.bloqueada.count > 0}
+          hint={hint(kpis.bloqueada.count > 0 ? "Travadas até alguém desbloquear" : "Nenhuma bloqueada")}
+          {...card("bloqueada", "bloqueada")}
+        />
+        <StatCard label="Canceladas e estornadas" icon={<Ban />} tone="neutral" hint={hint("Não contam em nenhum total")} {...card("void", COMMISSION_VOID_FILTER)} />
       </KpiStrip>
 
       <FinanceFilters
         className="mb-4"
         fields={[
           ...(own ? [] : [{ param: "vendedor", label: "Vendedor", allLabel: "Todos os vendedores", options: ws.facets.sellers }]),
-          { param: "status", label: "Situação", allLabel: "Todas as situações", options: COMMISSION_STATUSES.map((s) => ({ value: s, label: COMMISSION_STATUS_LABELS[s] })) },
+          { param: "status", label: "Situação", allLabel: "Todas as situações", options: [...COMMISSION_STATUSES.map((s) => ({ value: s, label: COMMISSION_STATUS_LABELS[s] })), { value: COMMISSION_VOID_FILTER, label: "Canceladas e estornadas" }] },
           { param: "competencia", label: "Competência", allLabel: "Todas as competências", options: ws.facets.competences },
           { param: "cliente", label: "Cliente", allLabel: "Todos os clientes", options: ws.facets.clients },
           { param: "contrato", label: "Contrato", allLabel: "Todos os contratos", options: ws.facets.contracts },

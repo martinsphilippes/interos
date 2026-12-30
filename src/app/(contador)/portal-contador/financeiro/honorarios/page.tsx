@@ -5,7 +5,8 @@ import { canPortal, requirePortalScreen } from "@/server/auth/partner-session";
 import { scopeOf } from "@/server/accountant-portal/scope";
 import { getFeeBoard } from "@/server/accountant-portal/finance";
 import { chargeClientAction, readFeesFileAction, saveFeesAction } from "@/server/accountant-portal/finance-actions";
-import { formatCurrency, formatNumber } from "@/lib/format";
+import { monthName } from "@/domain/partners/office-tasks";
+import { formatCurrency, formatNumber, plural } from "@/lib/format";
 import { PageContainer } from "@/components/layout/page-container";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -24,6 +25,11 @@ export default async function PortalContadorHonorarios() {
   const { rows, totals, today, startMonth, inflation, hasPix } = await getFeeBoard(scopeOf(ctx));
   const canClients = canPortal(ctx, "contador.meus-clientes.ver");
   const active = rows.filter((r) => !r.inactive).length;
+  // Cartões (padrão dos painéis): o valor de cada honorário no mês corrente (sem o 13º), a média só de quem paga e o
+  // atraso, que é toda conta vencida dos clientes (honorário ou não, inativos inclusive): a lista "Com atraso".
+  const name = monthName(today.slice(0, 7), today);
+  const lateEntries = rows.reduce((s, r) => s + r.late.count, 0);
+  const late = totals.late;
   return (
     <PageContainer>
       <PageHeader title="Honorários" description="Quanto cada cliente paga ao escritório por mês. A conta de cada mês entra sozinha no Movimento." />
@@ -31,17 +37,35 @@ export default async function PortalContadorHonorarios() {
       {rows.length ? (
         <>
           <KpiStrip columns={3}>
-            <StatCard compact label="Honorários por mês" value={formatCurrency(totals.monthly)} icon={<HandCoins />} tone="success" hint={`${formatNumber(totals.clients)} de ${active === 1 ? "1 cliente" : `${formatNumber(active)} clientes`}`} />
-            <StatCard compact label="Honorário médio" value={formatCurrency(totals.average)} icon={<Scale />} tone="info" />
             <StatCard
               compact
-              label="Em atraso"
-              value={formatCurrency(totals.late.total)}
+              label="Honorários por mês"
+              value={formatCurrency(totals.monthly)}
+              count={`${formatNumber(totals.clients)} de ${plural(active, "cliente ativo", "clientes ativos")}`}
+              icon={<HandCoins />}
+              tone="success"
+              hint={`Valores em vigor em ${name}, sem o 13º`}
+              href={`${FINANCE_PATH}/honorarios?ver=com`}
+            />
+            <StatCard
+              compact
+              label="Honorário médio"
+              value={formatCurrency(totals.average)}
+              icon={<Scale />}
+              tone="info"
+              hint={totals.clients > 1 ? `Dos ${formatNumber(totals.clients)} clientes com honorário; os sem valor ficam fora` : totals.clients === 1 ? "Do único cliente com honorário" : "Nenhum cliente com honorário"}
+              href={`${FINANCE_PATH}/honorarios?ver=com`}
+            />
+            <StatCard
+              compact
+              label="Clientes em atraso"
+              value={formatCurrency(late.total)}
+              count={late.clients ? `${plural(late.clients, "cliente")} · ${plural(lateEntries, "conta")}` : undefined}
               icon={<AlertTriangle />}
-              tone={totals.late.clients ? "danger" : "neutral"}
-              valueTone={totals.late.clients > 0}
-              hint={totals.late.clients === 1 ? "1 cliente" : `${formatNumber(totals.late.clients)} clientes`}
-              href={totals.late.clients ? `${FINANCE_PATH}/honorarios?ver=atraso` : undefined}
+              tone={late.clients ? "danger" : "success"}
+              valueTone={late.clients > 0}
+              hint={late.clients ? "Toda conta vencida, não só honorário; inativos inclusive" : "Nenhum cliente com conta vencida"}
+              href={late.clients ? `${FINANCE_PATH}/honorarios?ver=atraso` : undefined}
             />
           </KpiStrip>
           {!hasPix && canPortal(ctx, "contador.financeiro.pix") ? (

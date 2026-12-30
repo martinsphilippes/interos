@@ -6,9 +6,9 @@ import { scopeOf } from "@/server/accountant-portal/scope";
 import { FINANCE_PAGE_SIZE, financeQuery, getFinanceBoard } from "@/server/accountant-portal/finance";
 import { changeEntriesAction, changeFollowingAction, chargeClientAction, createEntryAction } from "@/server/accountant-portal/finance-actions";
 import { monthOf } from "@/domain/partners/bank-calendar";
-import { ENTRY_KINDS, ENTRY_KIND_LABELS, ENTRY_SITUATION_LABELS, FINANCE_CATEGORIES, categoriesOf, sumAmounts, sumsText, type EntrySituation } from "@/domain/partners/office-finance";
-import { brDate, monthLabel } from "@/domain/partners/office-tasks";
-import { dateKey, formatCurrency, formatNumber } from "@/lib/format";
+import { ENTRY_KINDS, ENTRY_KIND_LABELS, ENTRY_SITUATION_LABELS, FINANCE_CATEGORIES, categoriesOf, resultPeriods, sumAmounts, sumsText, type EntrySituation, type KindTotal } from "@/domain/partners/office-finance";
+import { brDate, monthLabel, monthName } from "@/domain/partners/office-tasks";
+import { dateKey, formatCurrency, formatNumber, plural } from "@/lib/format";
 import { PageContainer } from "@/components/layout/page-container";
 import { PageHeader } from "@/components/ui/page-header";
 import { Button } from "@/components/ui/button";
@@ -29,6 +29,18 @@ import { UrlPagination, UrlSearch } from "@/components/ui/url-nav";
 export const metadata: Metadata = { title: "Financeiro" };
 
 type SearchParams = Promise<Record<string, string | string[] | undefined>>;
+
+/** O Resultado que mostra o mês pelo vencimento (a mesma conta do cartão do lucro): o período de 12 meses que o contém. */
+function resultHref(month: string, today: string): string {
+  const [last, next, ...years] = resultPeriods(today);
+  const q = new URLSearchParams();
+  if (!last.months.includes(month)) {
+    const period = next.months.includes(month) ? next : years.find((p) => p.months.includes(month));
+    if (period) q.set("periodo", period.key);
+  }
+  q.set("base", "vencimento");
+  return `${FINANCE_PATH}/resultado?${q}`;
+}
 
 /** Financeiro do escritório: o que entra e sai no mês (seção 8.6). Tudo o que filtra fica na URL. */
 export default async function PortalContadorFinanceiro({ searchParams }: { searchParams: SearchParams }) {
@@ -52,6 +64,25 @@ export default async function PortalContadorFinanceiro({ searchParams }: { searc
 
   const { totals, counts, balance, expected } = board;
   const past = month < thisMonth;
+  // Cartões (padrão dos painéis): o mês no rótulo, valor e quantidade, e o que cada um soma. Receitas, despesas e lucro
+  // são do mês inteiro pelo vencimento (sem os filtros da lista); o saldo é o de hoje.
+  const name = monthName(month, board.today);
+  const kindHint = (t: KindTotal, done: string) => {
+    if (t.count === 0) return past ? "Nada venceu no mês" : "Nada vence no mês";
+    if (t.open === 0) return `Do que ${past ? "venceu" : "vence"} no mês: tudo ${done}`;
+    return `Do que ${past ? "venceu" : "vence"} no mês: ${done} ${formatCurrency(t.paid)}, ${past ? "em atraso" : "falta"} ${formatCurrency(t.open)}`;
+  };
+  const realized = sumAmounts([totals.receber.paid, -totals.pagar.paid]);
+  const loss = totals.profit < 0;
+  const profitLabel = `${loss ? "Prejuízo" : "Lucro"}${past ? " de" : " previsto em"} ${name}`;
+  const profitHint =
+    totals.receber.count + totals.pagar.count === 0
+      ? past
+        ? "Nada venceu no mês"
+        : "Nada vence no mês"
+      : totals.receber.open === 0 && totals.pagar.open === 0
+        ? "Pelo vencimento, com tudo já recebido e pago"
+        : `Com o que ${past ? "ficou" : "está"} em aberto · realizado ${formatCurrency(realized)}`;
   const situations: EntrySituation[] = month === thisMonth ? ["vencido", "hoje", "semana", "avisado", "aberto", "pago", "cancelado"] : ["aberto", "pago", "cancelado"];
   const optional: readonly EntrySituation[] = ["avisado", "cancelado"];
   const chips = [clientId ? { label: board.clients.find((c) => c.id === clientId)?.name ?? "Cliente", off: { cliente: undefined } } : null, day ? { label: `Dia ${brDate(day)}`, off: { dia: undefined } } : null].filter((c) => c !== null);
@@ -98,9 +129,38 @@ export default async function PortalContadorFinanceiro({ searchParams }: { searc
           </div>
 
           <KpiStrip columns={4}>
-            <StatCard compact label="Receitas" value={formatCurrency(totals.receber.total)} icon={<ArrowDownCircle />} tone="success" hint={`Recebido ${formatCurrency(totals.receber.paid)}, falta ${formatCurrency(totals.receber.open)}`} href={href({ tipo: kind === "receber" ? undefined : "receber", categoria: undefined })} className={kind === "receber" ? "border-brand" : undefined} />
-            <StatCard compact label="Despesas" value={formatCurrency(totals.pagar.total)} icon={<ArrowUpCircle />} tone="warning" hint={`Pago ${formatCurrency(totals.pagar.paid)}, falta ${formatCurrency(totals.pagar.open)}`} href={href({ tipo: kind === "pagar" ? undefined : "pagar", categoria: undefined })} className={kind === "pagar" ? "border-brand" : undefined} />
-            <StatCard compact label={past ? "Lucro do mês" : "Lucro previsto"} value={formatCurrency(totals.profit)} icon={<Scale />} tone={totals.profit < 0 ? "danger" : "brand"} valueTone={totals.profit < 0} hint={`Realizado: ${formatCurrency(sumAmounts([totals.receber.paid, -totals.pagar.paid]))}`} href={`${FINANCE_PATH}/resultado`} />
+            <StatCard
+              compact
+              label={`Receitas de ${name}`}
+              value={formatCurrency(totals.receber.total)}
+              count={plural(totals.receber.count, "lançamento")}
+              icon={<ArrowDownCircle />}
+              tone="success"
+              hint={kindHint(totals.receber, "recebido")}
+              href={href({ tipo: kind === "receber" ? undefined : "receber", categoria: undefined })}
+              className={kind === "receber" ? "border-brand" : undefined}
+            />
+            <StatCard
+              compact
+              label={`Despesas de ${name}`}
+              value={formatCurrency(totals.pagar.total)}
+              count={plural(totals.pagar.count, "lançamento")}
+              icon={<ArrowUpCircle />}
+              tone="secondary"
+              hint={kindHint(totals.pagar, "pago")}
+              href={href({ tipo: kind === "pagar" ? undefined : "pagar", categoria: undefined })}
+              className={kind === "pagar" ? "border-brand" : undefined}
+            />
+            <StatCard
+              compact
+              label={profitLabel}
+              value={formatCurrency(Math.abs(totals.profit))}
+              icon={<Scale />}
+              tone={loss ? "danger" : "brand"}
+              valueTone={loss}
+              hint={profitHint}
+              href={resultHref(month, board.today)}
+            />
             <StatCard
               compact
               label="Saldo em caixa hoje"
@@ -108,10 +168,20 @@ export default async function PortalContadorFinanceiro({ searchParams }: { searc
               icon={<Landmark />}
               tone={balance < 0 ? "danger" : "info"}
               valueTone={balance < 0}
-              hint={!board.balanceInformed ? "Falta informar o saldo do banco" : expected === undefined ? undefined : `Previsto em ${brDate(board.calendar[board.calendar.length - 1].day)}: ${formatCurrency(expected)}`}
+              hint={
+                !board.balanceInformed
+                  ? "Falta informar o saldo do banco em Ajustes"
+                  : expected === undefined
+                    ? "Saldo informado mais o que entrou e saiu desde então"
+                    : `Se o que está em aberto for quitado, em ${brDate(board.calendar[board.calendar.length - 1].day).slice(0, 5)}: ${formatCurrency(expected)}`
+              }
               href={`${FINANCE_PATH}/ajustes`}
             />
           </KpiStrip>
+          <p className="-mt-2 mb-4 text-xs text-muted" data-testid="finance-cards-note">
+            Receitas, despesas e lucro não contam aportes, empréstimos, distribuição de lucros nem pagamento de empréstimos.
+            {filtered ? " Os cartões mostram o mês inteiro: não seguem os filtros da lista." : null}
+          </p>
 
           <FilterChips
             label="Situação dos lançamentos"
