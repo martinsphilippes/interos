@@ -1483,14 +1483,14 @@ export interface Invoice extends BaseEntity {
 }
 
 /** Dono de um arquivo guardado em partes (cada dono tem as próprias rotas e regras de acesso). */
-export type StoredFileOwnerKind = "lead_consent" | "client_document" | "conversation_media";
+export type StoredFileOwnerKind = "lead_consent" | "client_document" | "conversation_media" | "sent_document";
 /** enviando: partes chegando (descartado em 24 h se não concluir) · ativo: conferido · removido: conteúdo apagado. */
 export type StoredFileStatus = "enviando" | "ativo" | "removido";
 
 /** Arquivo guardado em partes (src/server/files/store.ts). */
 export interface StoredFile extends BaseEntity {
   ownerKind: StoredFileOwnerKind;
-  /** Lead (ownerKind "lead_consent"), cliente ("client_document") ou conversa da Central ("conversation_media"). */
+  /** Lead ("lead_consent"), cliente ("client_document"), conversa da Central ("conversation_media") ou comunicação que levou o arquivo ("sent_document"). */
   ownerId: string;
   /** Nome seguro (safeFileName). */
   name: string;
@@ -2672,6 +2672,11 @@ export interface Communication extends BaseEntity {
   conversationId?: string;
   /** Telefone ou e-mail do outro lado (de quem veio ou para quem foi), como o provedor informou. */
   address?: string;
+  /**
+   * Texto como o cliente recebeu, cifrado (vault.ts), quando `body` leva o link do portal mascarado. O link abre o portal
+   * sem senha: só aparece no chat para quem tem `comunicacao.central.link-cliente.ver`.
+   */
+  sealedBody?: string;
   /** Arquivo da mensagem do WhatsApp (foto, áudio, vídeo, documento, figurinha), recebido ou enviado. */
   media?: CommunicationMedia;
   /** WhatsApp: id (wamid) da mensagem que esta responde (citação). */

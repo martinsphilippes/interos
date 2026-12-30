@@ -17,8 +17,8 @@ import { callAction, useRaise } from "@/components/portal-contador/use-run";
 import { Notice } from "./boleto-send-parts";
 
 /**
- * O link que foi na mensagem não fica guardado, então este é outro, para a mesma página e com a mesma validade. Um por
- * cobrança enquanto a tela está aberta: tocar de novo mostra o que já foi gerado.
+ * O link que foi na mensagem só aparece no chat da Central (`comunicacao.central.link-cliente.ver`); este é outro, para
+ * a mesma página e com a mesma validade. Um por cobrança enquanto a tela está aberta: tocar de novo mostra o que já foi gerado.
  */
 export function usePortalLinks(): { show: (row: BoletoSendRow) => void; dialog: React.ReactNode } {
   const raise = useRaise();

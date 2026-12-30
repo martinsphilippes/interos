@@ -299,7 +299,8 @@ export async function createTask(input: unknown): Promise<ActionResult<{ id: str
   (`boletoPrintModel`): paga, cancelada, vencida, sem celular, sem consentimento ou boleto que não confere ficam em «Não dá
   para enviar», com o motivo. Quem recebe é o cliente (`src/domain/billing-recipient.ts`): contato «Contador» nunca entra.
   Em cada linha, «Ver boleto» abre o PDF e «Ver portal» gera um link do portal (`createPortalLinkAction`, com a chave de
-  Contratos e 30 dias, como o da mensagem). É outro link, porque o que foi na mensagem não fica guardado.
+  Contratos e 30 dias, como o da mensagem). É outro link: o que foi na mensagem só
+  aparece no chat da Central, para quem tem `comunicacao.central.link-cliente.ver`.
   - *Pela Meta*: `queueBoletoSends` põe na fila; `runBoletoQueue` roda depois da resposta (200 s) e na varredura da
     Central a cada 5 minutos (100 s), das 8h às 20h, 4 por vez, uma rodada só (`lease` no setting `envio_boletos`). Cada
     boleto é reservado antes de ir, e a comunicação nasce com o id reservado: rodada interrompida não repete. Limite diário
@@ -1148,7 +1149,9 @@ módulo e `script-imports.test.ts` (serviços usados pelo seed/scripts não pode
 ## Portal do Cliente (D31, etapa 6B, `src/server/portal/*`, `src/app/portal/[token]`)
 - **Modelo**: coleção `portal_links` (regra `if false`, coberta em `scripts/test-rules.ts`). Id = **sha256 do token** em
   hex (64); o token são 32 bytes aleatórios (`randomBytes`) em base64url (43 caracteres), devolvido **uma vez** por
-  `createPortalLink` e **nunca gravado** (nem em claro, nem cifrado). Campos: `clientId`, `contractId?` (de onde foi
+  `createPortalLink` e **nunca gravado em claro**; `portal_links` só tem o hash. Exceção (30/12/2026, pedido do titular):
+  a mensagem que levou o link guarda o texto enviado cifrado (`communications.sealedBody`, `vault.ts`; ver "Chat" em
+  Central de Atendimento). Campos: `clientId`, `contractId?` (de onde foi
   gerado; o portal mostra o CLIENTE inteiro), `label?`, `origin` ("manual" | "mensagem"), `communicationId?`,
   `expiresAt`, `revokedAt/revokedBy/revokeReason?`, `createdBy/createdByName`, `lastAccessAt?`, `accessCount`,
   `lastAccessEventDay?`. Regras puras em `src/domain/portal.ts` (formato, validade 1–365 dias — padrão 90 na tela,
@@ -1192,7 +1195,7 @@ módulo e `script-imports.test.ts` (serviços usados pelo seed/scripts não pode
   do contrato e na aba Financeiro do Cliente 360: gerar (validade/rótulo; link exibido uma vez com Copiar/Abrir/Enviar
   por WhatsApp ou e-mail via `sendOrRecord`, templateKey `portal_link`, entidade `portal_link`) e lista dos ativos
   (rótulo, origem, criado por/em, expira, último acesso, nº de acessos) com "Revogar" (confirmação + motivo opcional).
-- **`{linkPortal}` nas mensagens — decisão**: como o token só existe na criação e não pode ser guardado (nem cifrado),
+- **`{linkPortal}` nas mensagens — decisão**: como o token só existe na criação e `portal_links` não o guarda,
   NÃO há "link ativo mais recente" reaproveitável. Cada envio cujo texto contém `{linkPortal}` gera um link NOVO
   (`createMessagePortalLink`: origem "mensagem", **30 dias**, rótulo "Cobrança · Mensalidade 3" / "Régua · 7 dias antes
   · …", `communicationId` da comunicação que o levou), listado na ficha com a origem e revogável. Motivos: o token nunca
@@ -1805,6 +1808,15 @@ pelo motor único (`entityType: "conversa"`), as permissões pelo catálogo (`sr
   Histórico ou da Central de Comando. Anexo sobe em partes por `/api/conversas/<id>/anexos` e a mensagem sai com id
   `cmout_<arquivo>` (uma vez só). Citação: `replyToExternalId`. Aviso do próprio WhatsApp (troca de número): canal
   `interno`, `templateKey: "aviso_canal"`, sem chamar ninguém. Outro número da conta: só registro técnico.
+- **Anexo e link das mensagens enviadas (30/12/2026)**: a cobrança que saiu pela Meta mostra no chat o PDF (abrir e
+  baixar) e o link que o cliente recebeu. O PDF do cabeçalho do modelo é guardado depois do envio (`storeSentDocument`:
+  `communications.media` + `stored_files`, dono `sent_document` = comunicação; falhar não afeta o envio). Mensagem
+  anterior a isso: a rota gera o boleto de novo, se a cobrança ainda tem o boleto daquele envio (`boletoSend.ref`;
+  paga também gera). A cobrança sem `conversationId` abre pela conversa em que aparece (`isBillingMessageOf`). O link:
+  `sendOrRecord` grava `sealedBody` (texto enviado, AES-256-GCM) quando `body` sai mascarado, e `buildThread` só o abre
+  com `comunicacao.central.link-cliente.ver` (padrão: gestão e Financeiro; ele abre o portal do cliente sem senha); sem
+  a permissão, aparece o aviso `PORTAL_URL_HIDDEN`. Mensagem antiga não tem como mostrar o link: o token não existe
+  mais. Abrir o link pelo chat conta como acesso do cliente ao portal. Na conversa, só o texto da equipe vira link.
 - **Nota interna**: `communications` do canal `interno` com `templateKey: "nota_interna"`, ligada só à conversa
   (sem `clientId`: não aparece em outras telas). Transferência grava nota; o SLA continua de onde estava.
 - **Escopo** (`comunicacao.central`): "meus" = comigo + sem responsável nas minhas filas (e filas sem operador);
