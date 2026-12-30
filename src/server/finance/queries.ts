@@ -40,6 +40,7 @@ import { canSeeFinanceValues, filterBillingsByContracts, filterContractsByScope,
 import { maskMoneyText, redactAmendment, redactBilling, redactContract } from "./redact";
 import { belongsToContractHistory, eventChanges, redactChanges } from "@/domain/audit-format";
 import { bankEmissionState, bulkEmissionCandidate, type ChargeCheck } from "@/domain/billing-emission";
+import { billingPanorama, billingValue, countByTab, DEFAULT_BILLING_TAB, inBillingTab, isBillingTab, redactPanorama, type BillingPanorama, type BillingTab } from "@/domain/billing-panorama";
 import { getBillingProvider } from "@/server/integrations/billing-provider";
 import { BILLING_STATUSES, BILLING_TYPES, BOLETO_EMISSION_FILTERS, BOLETO_FILTERS, boletoState, CONTRACT_QUEUE_GROUPS, inContractQueueGroup, PERIOD_OPTIONS, type BoletoEmissionFilter, type BoletoFilter, type ContractQueueGroup, type PeriodKey, type ReleaseGate } from "./schemas";
 
@@ -634,15 +635,32 @@ export interface BillingFilters {
   contractId?: string;
   /** Situação do boleto (D20: sem boleto · emitido · pago) ou o que trava a emissão no banco (só com `bankChecks`). */
   boleto?: BoletoFilter | BoletoEmissionFilter;
+  /** Aba da lista (?aba=): atenção, vence até, programadas, vencidas, pagas ou todas. Padrão: "vence". */
+  tab?: BillingTab;
+  /** Na aba "Pagas", só as pagas neste mês (AAAA-MM; ?pago=mes = o mês corrente), pela data do pagamento. */
+  paidMonth?: string;
 }
 
+/**
+ * Filtros da Cobranças. A aba (?aba=) substitui o antigo filtro de status; links antigos com ?status= continuam
+ * funcionando: vencida e paga abrem a aba própria, aberta abre "Vence até" e cancelada abre "Todas" filtrada.
+ */
 export function parseBillingFilters(params: SearchParams): BillingFilters {
   const status = one(params, "status");
   const type = one(params, "tipo");
   const comp = one(params, "competencia");
   const boleto = one(params, "boleto");
+  const aba = one(params, "aba");
+  const pago = one(params, "pago");
+  const legacy = (BILLING_STATUSES as readonly string[]).includes(status ?? "") ? (status as Billing["status"]) : undefined;
+  const fromLegacy: BillingTab | undefined = legacy === "vencida" ? "vencidas" : legacy === "paga" ? "pagas" : legacy === "aberta" ? "vence" : legacy === "cancelada" ? "todas" : undefined;
+  // Links de outras telas (notificações, régua, comissões, Contas a Receber) filtram por cliente, contrato, competência
+  // ou boleto sem dizer a aba: abrem "Todas", como antes, para a cobrança de que falam não ficar de fora.
+  const narrowed = Boolean(one(params, "cliente") || one(params, "contrato") || comp || boleto);
   return {
-    status: (BILLING_STATUSES as readonly string[]).includes(status ?? "") ? (status as Billing["status"]) : undefined,
+    tab: isBillingTab(aba) ? aba : (fromLegacy ?? (narrowed ? "todas" : DEFAULT_BILLING_TAB)),
+    paidMonth: pago === "mes" ? todayKey().slice(0, 7) : pago && /^\d{4}-\d{2}$/.test(pago) ? pago : undefined,
+    status: legacy === "cancelada" && !isBillingTab(aba) ? "cancelada" : undefined,
     type: (BILLING_TYPES as readonly string[]).includes(type ?? "") ? (type as Billing["type"]) : undefined,
     competence: comp && /^\d{4}-\d{2}$/.test(comp) ? comp : undefined,
     clientId: one(params, "cliente"),
@@ -664,7 +682,12 @@ export interface BillingRow extends Billing {
 
 export interface BillingListResult {
   rows: BillingRow[];
-  totals: { count: number; amount: number; open: number; overdue: number; paid: number };
+  /** Da lista (aba + filtros): quantas e quanto (nas pagas, o valor pago; canceladas não somam). */
+  totals: { count: number; amount: number };
+  /** Quantas cobranças em cada aba, com os mesmos filtros (sem a aba). */
+  tabCounts: Record<BillingTab, number>;
+  /** Números do topo e linha do tempo: a empresa toda no escopo de quem lê, sem os filtros da lista. */
+  panorama: BillingPanorama;
   facets: { clients: Option[]; competences: Option[] };
   /** Valores ocultos (A13): quantias zeradas. */
   valuesHidden?: boolean;
@@ -673,6 +696,8 @@ export interface BillingListResult {
 export interface BillingListOptions extends FinanceReadOptions {
   /** Banco conectado e quem lê emite boletos: confere em cada cobrança o que falta para o banco aceitar. */
   bankChecks?: boolean;
+  /** Dias antes do vencimento em que o boleto vai ao banco; null/ausente = sem provedor conectado (emissão manual). */
+  leadDays?: number | null;
 }
 
 /**
@@ -701,6 +726,8 @@ export async function listBillings(filters: BillingFilters = {}, options: Billin
   const [clientsById, contracts] = await Promise.all([getManyByIds<Client>(COLLECTIONS.clients, billings.map((b) => b.clientId)), getManyByIds<Contract>(COLLECTIONS.contracts, billings.map((b) => b.contractId))]);
   const nameOf = (clientId: string) => clientsById.get(clientId)?.tradeName ?? clientId;
   const today = todayKey();
+  // Sem aba, a lista toda (quem chama de fora da tela); a tela usa parseBillingFilters, que já põe a aba padrão.
+  const tab = filters.tab ?? "todas";
   const matching = billings.filter(
     (b) =>
       (!filters.status || b.status === filters.status) &&
@@ -717,24 +744,31 @@ export async function listBillings(filters: BillingFilters = {}, options: Billin
     if (filters.boleto === "recusado") return !options.bankChecks || bankEmissionState(b) === "recusada";
     return boletoState(b) === filters.boleto;
   };
-  const filtered = matching.filter(matchesBoleto);
+  const beforeTab = matching.filter(matchesBoleto);
+  const paidIn = (b: Billing) => !filters.paidMonth || (b.paidAt !== undefined && dateKey(b.paidAt).slice(0, 7) === filters.paidMonth);
+  const filtered = beforeTab.filter((b) => inBillingTab(b, tab, today) && (tab !== "pagas" || paidIn(b)));
   const rank: Record<Billing["status"], number> = { vencida: 0, aberta: 1, paga: 2, cancelada: 3 };
+  const paidKey = (b: Billing) => b.paidAt ?? "";
   const rows: BillingRow[] = filtered
     .map((b) => (options.hideValues ? redactBilling(b) : b))
     .map((b) => {
       const bankCheck = checks.get(b.id);
       return { ...b, clientName: nameOf(b.clientId), contractNumber: contracts.get(b.contractId)?.number ?? "—", daysToDue: daysToDue.get(b.id)!, boletoState: boletoState(b), ...(bankCheck ? { bankCheck } : {}) };
     })
-    // Centenas vencem no mesmo dia: sem o desempate pelo nome, a ordem mudaria a cada gravação.
+    // Centenas vencem no mesmo dia: sem o desempate pelo nome, a ordem mudaria a cada gravação. Na aba "Pagas", a
+    // lista vai pelo pagamento (mais recente primeiro), agrupada pelo dia em que o dinheiro entrou; nas abas agrupadas
+    // pelo vencimento, o dia vem antes da situação (senão o mesmo dia apareceria duas vezes, como na "Precisa de
+    // atenção", que mistura em aberto, vencidas e pagas com boleto a baixar).
     .sort(
       (a, b) =>
+        (tab === "pagas" ? paidKey(b).localeCompare(paidKey(a)) : 0) ||
+        (tab !== "pagas" && tab !== "todas" ? dateKey(a.dueDate).localeCompare(dateKey(b.dueDate)) : 0) ||
         rank[a.status] - rank[b.status] ||
         (a.status === "paga" || a.status === "cancelada" ? b.daysToDue - a.daysToDue : a.daysToDue - b.daysToDue) ||
         byName(a.clientName, b.clientName) ||
         byName(a.contractNumber, b.contractNumber),
     );
 
-  const sum = (items: Billing[]) => items.reduce((s, b) => s + b.amount, 0);
   const competences = Array.from(new Set(billings.map((b) => b.competence)))
     .sort()
     .reverse()
@@ -743,15 +777,13 @@ export async function listBillings(filters: BillingFilters = {}, options: Billin
     .map((id) => ({ value: id, label: nameOf(id) }))
     .sort((a, b) => a.label.localeCompare(b.label, "pt-BR"));
   const hide = options.hideValues;
+  const listAmount = filtered.reduce((s, b) => s + billingValue(b), 0);
+  const panorama = billingPanorama(billings, { today, leadDays: options.leadDays ?? null });
   return {
     rows,
-    totals: {
-      count: filtered.length,
-      amount: hide ? 0 : sum(filtered.filter((b) => b.status !== "cancelada")),
-      open: hide ? 0 : sum(filtered.filter((b) => b.status === "aberta")),
-      overdue: hide ? 0 : sum(filtered.filter((b) => b.status === "vencida")),
-      paid: hide ? 0 : filtered.filter((b) => b.status === "paga").reduce((s, b) => s + (b.paidAmount ?? b.amount), 0),
-    },
+    totals: { count: filtered.length, amount: hide ? 0 : Math.round(listAmount * 100) / 100 },
+    tabCounts: countByTab(beforeTab, today),
+    panorama: hide ? redactPanorama(panorama) : panorama,
     facets: { clients, competences },
     ...(hide ? { valuesHidden: true } : {}),
   };
@@ -798,6 +830,8 @@ export interface MonthlyFlow {
 }
 
 export interface ReceivablesAging {
+  /** Os números do topo no padrão dos painéis (Vencido · Vence até · Programado), os mesmos da Cobranças. */
+  panorama: BillingPanorama;
   buckets: AgingBucketView[];
   totalOpen: number;
   totalOverdue: number;
@@ -809,7 +843,7 @@ export interface ReceivablesAging {
   valuesHidden?: boolean;
 }
 
-export async function getReceivablesAging(options: FinanceReadOptions = {}): Promise<ReceivablesAging> {
+export async function getReceivablesAging(options: FinanceReadOptions & { leadDays?: number | null } = {}): Promise<ReceivablesAging> {
   const swept = await listBillingsSwept();
   const billings = options.scope ? filterBillingsByContracts(swept, await visibleContractIds(options.scope)) : swept;
   const today = todayKey();
@@ -866,7 +900,8 @@ export async function getReceivablesAging(options: FinanceReadOptions = {}): Pro
 
   const totalOpen = receivable.filter((b) => b.status === "aberta").reduce((s, b) => s + b.amount, 0);
   const totalOverdue = receivable.filter((b) => b.status === "vencida").reduce((s, b) => s + b.amount, 0);
-  const aging: ReceivablesAging = { buckets, totalOpen, totalOverdue, totalToReceive: totalOpen + totalOverdue, byClient: clients, delinquents: clients.filter((c) => c.overdueCount > 0), monthly };
+  const panorama = billingPanorama(billings, { today, leadDays: options.leadDays ?? null });
+  const aging: ReceivablesAging = { panorama, buckets, totalOpen, totalOverdue, totalToReceive: totalOpen + totalOverdue, byClient: clients, delinquents: clients.filter((c) => c.overdueCount > 0), monthly };
   return options.hideValues ? redactAging(aging) : aging;
 }
 
@@ -880,6 +915,7 @@ export function redactAging(a: ReceivablesAging): ReceivablesAging {
     oldestOverdue: c.oldestOverdue ? redactBilling(c.oldestOverdue) : undefined,
   });
   return {
+    panorama: redactPanorama(a.panorama),
     buckets: a.buckets.map((b) => ({ ...b, amount: 0 })),
     totalOpen: 0,
     totalOverdue: 0,
