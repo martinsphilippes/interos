@@ -469,7 +469,7 @@ async function conversationCallNumbers(c: Conversation, who: { client?: Client; 
     { label: who.contact?.name ?? "Contato", numbers: who.contact ? [who.contact.phone, who.contact.whatsapp] : [] },
     { label: "Telefone informado no chat", numbers: [visitor?.phone] },
     { label: who.lead ? `Lead ${who.lead.name}` : "Lead", numbers: who.lead ? [who.lead.phone] : [] },
-    { label: who.client?.tradeName ?? "Cliente", numbers: who.client ? [who.client.phone, who.client.whatsapp] : [] },
+    { label: who.client?.tradeName ?? "Cliente", numbers: who.client ? [who.client.phone, who.client.whatsapp, who.client.whatsapp2] : [] },
     ...others.map((x) => ({ label: x.name, numbers: [x.phone, x.whatsapp] })),
   ]);
 }

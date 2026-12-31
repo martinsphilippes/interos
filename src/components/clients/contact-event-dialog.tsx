@@ -24,6 +24,7 @@ export interface ContactEventDialogProps {
   /** Telefone principal do cliente (quando nenhum contato é escolhido). */
   clientPhone?: string;
   clientWhatsapp?: string;
+  clientWhatsapp2?: string;
   /** Contato pré-selecionado. */
   defaultContactId?: string;
   /** Sem trigger, o diálogo é controlado por `open`/`onOpenChange` (ex.: item de menu). */
@@ -39,7 +40,7 @@ export interface ContactEventDialogProps {
  * `whatsapp.message.sent` na timeline. O estado real do canal vem do registro de integrações (prop `connected`);
  * sem integração o contato acontece no discador/app e fica como registro manual.
  */
-export function ContactEventDialog({ clientId, clientName, channel, contacts, clientPhone, clientWhatsapp, defaultContactId, trigger, open: openProp, onOpenChange, connected = false }: ContactEventDialogProps) {
+export function ContactEventDialog({ clientId, clientName, channel, contacts, clientPhone, clientWhatsapp, clientWhatsapp2, defaultContactId, trigger, open: openProp, onOpenChange, connected = false }: ContactEventDialogProps) {
   const router = useRouter();
   const isCall = channel === "ligacao";
   const [innerOpen, setInnerOpen] = React.useState(false);
@@ -53,7 +54,7 @@ export function ContactEventDialog({ clientId, clientName, channel, contacts, cl
   const id = React.useId();
 
   // Alvos possíveis: números da empresa (sem contato) e cada contato com telefone.
-  const clientNumbers = Array.from(new Set((isCall ? [clientPhone, clientWhatsapp] : [clientWhatsapp, clientPhone]).filter((p): p is string => Boolean(p))));
+  const clientNumbers = Array.from(new Set((isCall ? [clientPhone, clientWhatsapp, clientWhatsapp2] : [clientWhatsapp, clientWhatsapp2, clientPhone]).filter((p): p is string => Boolean(p))));
   const targets = [
     ...clientNumbers.map((p, i) => ({ key: `empresa-${i}`, contactId: undefined as string | undefined, label: `${clientName} · ${formatPhone(p)}`, phone: p })),
     ...contacts.flatMap((c) => {

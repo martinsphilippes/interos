@@ -26,7 +26,7 @@ import {
   type QueueResult,
 } from "./boleto-send";
 import { saveBoletoText, saveBoletoVariation } from "./boleto-message";
-import { billingIdSchema, boletoQueuePausedSchema, boletoTestSchema, boletoTextSchema, boletoVariationSchema, deviceSendStepSchema, queueBoletoSendsSchema, returnBoletoSendsSchema, zodMessage } from "./schemas";
+import { billingIdSchema, boletoQueuePausedSchema, boletoTestSchema, boletoTextSchema, boletoVariationSchema, deviceSendStepSchema, queueBoletoSendsSchema, resendBoletosSchema, returnBoletoSendsSchema, zodMessage } from "./schemas";
 
 /** Tempo para começar envios depois da resposta da tela (a página tem 5 minutos); o que sobra sai no agendador. */
 const AFTER_RESPONSE_MS = 200_000;
@@ -56,6 +56,22 @@ export async function queueBoletoSendsAction(input: unknown): Promise<ActionResu
     return { ok: true, data: result };
   } catch (error) {
     return fail(error, "Não foi possível pôr os boletos na fila");
+  }
+}
+
+/** «Enviar para outro número»: pela Meta, para o número escolhido de cada cliente, mesmo que o boleto já tenha saído. */
+export async function resendBoletosAction(input: unknown): Promise<ActionResult<QueueResult>> {
+  try {
+    const user = await requirePermission("financeiro.cobrancas.boleto.enviar-em-lote");
+    requireAlso(user, "financeiro.valores.ver");
+    const { items } = resendBoletosSchema.parse(input);
+    const chosen = new Map(items.map((i) => [i.billingId, i.to]));
+    const result = await queueBoletoSends(user, [...chosen.keys()], new Date(), chosen);
+    if (result.queued > 0) sendAfterResponse();
+    refreshPage();
+    return { ok: true, data: result };
+  } catch (error) {
+    return fail(error, "Não foi possível enviar para o número escolhido");
   }
 }
 

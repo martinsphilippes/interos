@@ -312,6 +312,10 @@ export async function createTask(input: unknown): Promise<ActionResult<{ id: str
   (`boletoPrintModel`): paga, cancelada, vencida, sem celular, sem consentimento ou boleto que não confere ficam em «Não dá
   para enviar», com o motivo. Quem recebe é o cliente (`src/domain/billing-recipient.ts`): contato «Contador» nunca entra.
   O campo «WhatsApp» vale com celular ou fixo (`whatsappDigits`); no campo «Telefone», só o celular.
+  O cliente pode ter um segundo WhatsApp (`Client.whatsapp2`). «Outro número» (uma linha, ou várias marcadas em «Enviados» e
+  «Falharam») manda pela Meta para o número escolhido, mesmo que o boleto já tenha saído: `queueBoletoSends` com `chosen`
+  confere que o número é do cadastro (`billingNumbers`), grava `chosen` e guarda os envios de antes em `boletoSend.before`.
+  Desistir do reenvio, ou dispensar a falha dele, volta a valer o último que saiu (`withoutResend`).
   Em cada linha, «Ver boleto» abre o PDF e «Ver portal» gera um link do portal (`createPortalLinkAction`, com a chave de
   Contratos e 30 dias, como o da mensagem). É outro link: o que foi na mensagem só
   aparece no chat da Central, para quem tem `comunicacao.central.link-cliente.ver`.

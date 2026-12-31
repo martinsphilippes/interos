@@ -92,6 +92,7 @@ const clientFieldsSchema = z.object({
   campaignId: optionalText(60),
   phone: optionalDigits("Telefone", [10, 11]),
   whatsapp: optionalDigits("WhatsApp", [10, 11]),
+  whatsapp2: optionalDigits("Segundo WhatsApp", [10, 11]),
   email: optionalEmail,
   website: optionalUrl,
   address: addressSchema.optional().transform((v) => v ?? {}),
@@ -117,6 +118,7 @@ export const findDuplicatesSchema = z.object({
   document: optionalDigits("CNPJ/CPF", [11, 14]),
   phone: optionalDigits("Telefone", [10, 11]),
   whatsapp: optionalDigits("WhatsApp", [10, 11]),
+  whatsapp2: optionalDigits("Segundo WhatsApp", [10, 11]),
   email: optionalEmail,
   excludeId: z.string().optional(),
 });
@@ -213,6 +215,7 @@ const FIELD_LABELS: Record<string, string> = {
   origin: "Origem",
   phone: "Telefone",
   whatsapp: "WhatsApp",
+  whatsapp2: "Segundo WhatsApp",
   email: "E-mail",
   website: "Site",
   "address.street": "Endereço",

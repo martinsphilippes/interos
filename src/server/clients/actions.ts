@@ -104,16 +104,16 @@ export async function findDuplicates(input: unknown): Promise<ActionResult<{ mat
     // Leitura chamada pelo formulário: exige ver a tela (viewGuard) e só compara com clientes do escopo do usuário.
     const user = await requirePermission("operacao.clientes.ver");
     const data = findDuplicatesSchema.parse(input);
-    if (!data.document && !data.phone && !data.whatsapp && !data.email) return { ok: true, data: { matches: [] } };
+    if (!data.document && !data.phone && !data.whatsapp && !data.whatsapp2 && !data.email) return { ok: true, data: { matches: [] } };
     const clients = scopeClients(await list<Client>(COLLECTIONS.clients), await clientScope(user));
     const digits = (v?: string) => (v ?? "").replace(/\D/g, "");
-    const phones = [data.phone, data.whatsapp].filter((p): p is string => Boolean(p));
+    const phones = [data.phone, data.whatsapp, data.whatsapp2].filter((p): p is string => Boolean(p));
     const matches: DuplicateMatch[] = [];
     for (const c of clients) {
       if (c.id === data.excludeId) continue;
       const reasons: string[] = [];
       if (data.document && digits(c.document) === data.document) reasons.push("mesmo CNPJ/CPF");
-      const clientPhones = [digits(c.phone), digits(c.whatsapp)].filter(Boolean);
+      const clientPhones = [digits(c.phone), digits(c.whatsapp), digits(c.whatsapp2)].filter(Boolean);
       if (phones.some((p) => clientPhones.includes(p))) reasons.push("mesmo telefone/WhatsApp");
       if (data.email && c.email?.toLowerCase() === data.email) reasons.push("mesmo e-mail");
       if (reasons.length > 0) {
@@ -144,6 +144,7 @@ export async function createClient(input: unknown): Promise<ActionResult<{ id: s
       campaignId: data.campaignId,
       phone: data.phone,
       whatsapp: data.whatsapp,
+      whatsapp2: data.whatsapp2,
       email: data.email,
       website: data.website,
       address: data.address,
@@ -190,6 +191,7 @@ const TRACKED_FIELDS: { key: keyof Client; label: string }[] = [
   { key: "origin", label: "origem" },
   { key: "phone", label: "telefone" },
   { key: "whatsapp", label: "WhatsApp" },
+  { key: "whatsapp2", label: "segundo WhatsApp" },
   { key: "email", label: "e-mail" },
   { key: "website", label: "site" },
   { key: "ownerSalesId", label: "responsável comercial" },
@@ -211,6 +213,7 @@ export async function updateClient(input: unknown): Promise<ActionResult<{ id: s
       campaignId: data.campaignId,
       phone: data.phone,
       whatsapp: data.whatsapp,
+      whatsapp2: data.whatsapp2,
       email: data.email,
       website: data.website,
       address: data.address,

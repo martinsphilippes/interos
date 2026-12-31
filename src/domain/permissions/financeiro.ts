@@ -648,6 +648,7 @@ export const FINANCEIRO = {
           rule: { any: [{ manager: true }, { role: "financeiro" }, { department: "financeiro" }] },
           guards: [
             "src/server/finance/boleto-send-actions.ts#queueBoletoSendsAction",
+            "src/server/finance/boleto-send-actions.ts#resendBoletosAction",
             "src/server/finance/boleto-send-actions.ts#returnBoletoSendsAction",
             "src/server/finance/boleto-send-actions.ts#setBoletoQueuePausedAction",
             "src/server/finance/boleto-send-actions.ts#stepDeviceSendsAction",

@@ -131,8 +131,8 @@ export function ClientActions({ client, contacts, availableProducts, ownedCatego
 
       <NoteDialog clientId={client.id} clientName={client.tradeName} {...control("nota")} />
       <UpsellDialog clientId={client.id} clientName={client.tradeName} products={availableProducts} ownedCategories={ownedCategories} {...control("oportunidade")} />
-      <ContactEventDialog clientId={client.id} clientName={client.tradeName} channel="ligacao" contacts={contacts} clientPhone={client.phone} clientWhatsapp={client.whatsapp} connected={channels?.voip} {...control("ligar")} />
-      <ContactEventDialog clientId={client.id} clientName={client.tradeName} channel="whatsapp" contacts={contacts} clientPhone={client.phone} clientWhatsapp={client.whatsapp} connected={channels?.whatsapp} {...control("whatsapp")} />
+      <ContactEventDialog clientId={client.id} clientName={client.tradeName} channel="ligacao" contacts={contacts} clientPhone={client.phone} clientWhatsapp={client.whatsapp} clientWhatsapp2={client.whatsapp2} connected={channels?.voip} {...control("ligar")} />
+      <ContactEventDialog clientId={client.id} clientName={client.tradeName} channel="whatsapp" contacts={contacts} clientPhone={client.phone} clientWhatsapp={client.whatsapp} clientWhatsapp2={client.whatsapp2} connected={channels?.whatsapp} {...control("whatsapp")} />
       <StatusDialog clientId={client.id} currentStatus={client.status} open={dialog === "status"} onOpenChange={(open) => setDialog(open ? "status" : null)} />
     </div>
   );

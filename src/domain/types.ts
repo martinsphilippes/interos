@@ -419,6 +419,8 @@ export interface Client extends BaseEntity {
   leadId?: string;
   phone?: string;
   whatsapp?: string;
+  /** Outro número com WhatsApp. O boleto só vai para ele quando alguém escolhe, ou se for o único. */
+  whatsapp2?: string;
   email?: string;
   website?: string;
   address: Address;
@@ -1458,6 +1460,10 @@ export interface BillingBoletoSend {
   error?: string;
   /** Não dá para saber se a mensagem saiu (a conexão caiu no meio): mandar de novo pode repetir. */
   uncertain?: boolean;
+  /** `to` foi escolhido por alguém: é ele que recebe, e não o número que o cadastro indica. */
+  chosen?: boolean;
+  /** Envios anteriores deste boleto (enviado de novo para outro número), do mais antigo ao mais recente. */
+  before?: Omit<BillingBoletoSend, "before">[];
 }
 
 /** Tipo de nota: de serviço (municipal), de produto/mercadoria (estadual) ou nenhuma. */

@@ -127,6 +127,13 @@ const boletoSendIds = z
   .max(5000, "Muitos boletos de uma vez: divida em partes")
   .transform((ids) => Array.from(new Set(ids)));
 export const queueBoletoSendsSchema = z.object({ billingIds: boletoSendIds });
+/** «Enviar para outro número»: o número (dígitos com DDI) de cada cobrança; o serviço confere se é do cliente. */
+export const resendBoletosSchema = z.object({
+  items: z
+    .array(z.object({ billingId: id("Cobrança"), to: z.string().regex(/^\d{12,13}$/, "Escolha o número") }))
+    .min(1, "Escolha o número de pelo menos um cliente")
+    .max(100, "Envie até 100 de cada vez"),
+});
 /** Sem ids: a fila inteira. */
 export const returnBoletoSendsSchema = z.object({ billingIds: boletoSendIds.optional() });
 export const boletoQueuePausedSchema = z.object({ paused: z.boolean() });

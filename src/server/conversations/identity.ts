@@ -64,7 +64,7 @@ function matches(channel: ConversationChannel, address: string, values: (string 
 export function resolveIdentityIn(dir: Directory, channel: ConversationChannel, address: string): ResolvedIdentity {
   const clientById = new Map(dir.clients.map((c) => [c.id, c]));
   const contacts = dir.contacts.filter((c) => clientById.has(c.clientId) && matches(channel, address, channel === "email" ? [c.email] : [c.whatsapp, c.phone]));
-  const clients = dir.clients.filter((c) => matches(channel, address, channel === "email" ? [c.email] : [c.whatsapp, c.phone]));
+  const clients = dir.clients.filter((c) => matches(channel, address, channel === "email" ? [c.email] : [c.whatsapp, c.whatsapp2, c.phone]));
   // Clientes com este número (num contato ou no próprio cadastro); cancelado só conta se não houver outro.
   const owners = Array.from(new Set([...contacts.map((c) => c.clientId), ...clients.map((c) => c.id)]));
   const active = owners.filter((id) => clientById.get(id)?.status !== "cancelado");

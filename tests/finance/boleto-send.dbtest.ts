@@ -249,6 +249,59 @@ describe("pela Meta", () => {
     expect(await sendOf(b)).toMatchObject({ status: "enviada", to: "558835110001", attempt: 1 });
   });
 
+  it("outro número: manda de novo só para o escolhido, guarda o envio de antes e segue os avisos de cada um", async () => {
+    const second = "5588982150036";
+    const [a, b] = await boletos(2);
+    await update<Client>(COLLECTIONS.clients, a.clientId, { whatsapp2: "88982150036" });
+    await queueBoletoSends(ANA, ids([a, b]));
+    await runBoletoQueue(60_000);
+    expect(await sendOf(a)).toMatchObject({ status: "enviada", to: a.phone });
+    const first = (await sendOf(a))!.communicationId!;
+
+    // Número que não é do cliente: não entra.
+    expect((await queueBoletoSends(ANA, [b.id], new Date(), new Map([[b.id, second]]))).refused).toEqual([{ id: b.id, text: expect.stringContaining("não está mais no cadastro") }]);
+    expect(await sendOf(b)).toMatchObject({ status: "enviada", to: b.phone });
+
+    const again = () => queueBoletoSends(BIA, [a.id], new Date(), new Map([[a.id, second]]));
+    expect(await again()).toEqual({ queued: 1, refused: [] });
+    expect((await again()).queued).toBe(0); // já está na fila
+    // Desistiu antes de sair: vale o envio que já tinha ido.
+    expect(await returnBoletoSends(BIA, [a.id])).toBe(1);
+    expect(await sendOf(a)).toMatchObject({ status: "enviada", to: a.phone, communicationId: first });
+    expect((await sendOf(a))!.before).toBeUndefined();
+
+    await again();
+    meta.send.mockClear();
+    expect(await runBoletoQueue(60_000)).toBe("1 enviado(s)");
+    expect(meta.send.mock.calls.map(([to]) => to)).toEqual([second]);
+    expect(await sendOf(a)).toMatchObject({ status: "enviada", to: second, chosen: true, before: [{ to: a.phone, communicationId: first, status: "enviada" }] });
+    expect(await messagesTo(a)).toHaveLength(2);
+
+    // O aviso atrasado do primeiro não mexe no segundo; a recusa do segundo não apaga o primeiro.
+    const notice = async (communicationId: string, status: string, code?: number) => {
+      const { externalId } = (await getById<Communication>(COLLECTIONS.communications, communicationId))!;
+      await syncBoletoSends((await applyWhatsappStatuses([{ id: externalId!, status, ...(code ? { errors: [{ code }] } : {}) }])).changes);
+    };
+    await notice(first, "read");
+    expect(await sendOf(a)).toMatchObject({ status: "enviada", before: [{ status: "lida" }] });
+    await notice((await sendOf(a))!.communicationId!, "failed", 131026);
+    const row = (await listBoletoSends(ANA)).find((r) => r.id === a.id)!;
+    expect(row).toMatchObject({ group: "falha", contact: "Segundo WhatsApp", to: second, before: [{ to: a.phone, status: "lida" }] });
+    expect(row.numbers.map((n) => [n.to, n.who])).toEqual([[a.phone, expect.stringContaining("Dono")], [second, "Segundo WhatsApp"]]);
+    await returnBoletoSends(ANA, [a.id]);
+    expect(await sendOf(a)).toMatchObject({ status: "lida", to: a.phone });
+  });
+
+  it("outro número: tirado do cadastro com o boleto na fila, não vai para ninguém", async () => {
+    const a = await boleto();
+    await update<Client>(COLLECTIONS.clients, a.clientId, { whatsapp2: "88982150037" });
+    await queueBoletoSends(ANA, [a.id], new Date(), new Map([[a.id, "5588982150037"]]));
+    await update<Client>(COLLECTIONS.clients, a.clientId, { whatsapp2: "88982150038" });
+    await runBoletoQueue(60_000);
+    expect(meta.send).not.toHaveBeenCalled();
+    expect(await sendOf(a)).toMatchObject({ status: "falha", error: expect.stringContaining("não está mais no cadastro") });
+  });
+
   it("boleto trocado pode ser enviado de novo", async () => {
     const c = await boleto();
     await queueBoletoSends(ANA, [c.id]);
