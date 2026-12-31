@@ -14,6 +14,7 @@ import { EmptyState } from "@/components/ui/empty-state";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { cn } from "@/lib/utils";
 import { BillingActions, billingLabel, BoletoBadge, InvoiceBadge } from "./billing-actions";
+import { CarneBadge, CarneStrip, GenerateCarneButton } from "./carne";
 import { useFinanceAction } from "./use-finance-action";
 import { hasBillingActions } from "./access-model";
 import { useFinanceAccess } from "./finance-access";
@@ -42,6 +43,8 @@ export function ContractBillingCard({ contractId, clientName, billings, required
   const canOperate = hasBillingActions(access);
   const canGen = access.billings.generate;
   const active = billings.filter((b) => b.status !== "cancelada");
+  // O carnê parte de mensalidades que já existem; o servidor confere o resto (recorrência, liberação, cadastro).
+  const carneReady = canGen && access.billings.bankEmit && access.billings.boletoView && !hideValues && active.some((b) => b.type === "mensalidade");
   const paid = active.filter((b) => b.status === "paga").reduce((s, b) => s + (b.paidAmount ?? b.amount), 0);
   const total = active.reduce((s, b) => s + b.amount, 0);
 
@@ -55,18 +58,22 @@ export function ContractBillingCard({ contractId, clientName, billings, required
           <CardTitle>Cobrança</CardTitle>
           <CardDescription>{active.length > 0 ? (hideValues ? `${active.length} cobrança(s) · valores: restrito` : `${active.length} cobrança(s) · ${formatCurrency(paid)} recebido de ${formatCurrency(total)}`) : canGenerate ? "Pronto para gerar as cobranças." : "Cobranças são geradas após a assinatura."}</CardDescription>
         </div>
-        {canGen && canGenerate ? (
-          <Button onClick={generate} loading={pending} className="h-10 md:h-9">
-            <Receipt /> Gerar cobranças
-          </Button>
-        ) : null}
-        {canGen && !canGenerate && pendingRecurring > 0 ? (
-          <Button variant="outline" onClick={extend} loading={pending} className="h-10 md:h-9" title="Mensalidades que faltam para cobrir o prazo ou o horizonte da cobrança recorrente">
-            <CalendarPlus /> Gerar próximas cobranças ({pendingRecurring})
-          </Button>
-        ) : null}
+        <div className="flex flex-wrap justify-end gap-2 empty:hidden">
+          {canGen && canGenerate ? (
+            <Button onClick={generate} loading={pending} className="h-10 md:h-9">
+              <Receipt /> Gerar cobranças
+            </Button>
+          ) : null}
+          {canGen && !canGenerate && pendingRecurring > 0 ? (
+            <Button variant="outline" onClick={extend} loading={pending} className="h-10 md:h-9" title="Mensalidades que faltam para cobrir o prazo ou o horizonte da cobrança recorrente">
+              <CalendarPlus /> Gerar próximas cobranças ({pendingRecurring})
+            </Button>
+          ) : null}
+          {carneReady ? <GenerateCarneButton contractId={contractId} clientName={clientName} /> : null}
+        </div>
       </CardHeader>
       <CardContent className="px-0 pt-0">
+        <CarneStrip contractId={contractId} billings={billings} />
         {billings.length === 0 ? (
           <EmptyState
             size="sm"
@@ -94,6 +101,7 @@ export function ContractBillingCard({ contractId, clientName, billings, required
                         {BILLING_STATUS_LABELS[b.status]}
                       </Badge>
                       <BoletoBadge billing={b} />
+                      <CarneBadge billing={b} />
                       <InvoiceBadge billing={b} />
                     </span>
                   </div>
@@ -114,7 +122,7 @@ export function ContractBillingCard({ contractId, clientName, billings, required
                     <TableHead className="text-right">Valor</TableHead>
                     <TableHead>Vencimento</TableHead>
                     <TableHead>Status</TableHead>
-                    <TableHead className="hidden @2xl:table-cell">Pagamento</TableHead>
+                    <TableHead className="hidden @3xl:table-cell">Pagamento</TableHead>
                     {canOperate ? (
                       <TableHead sticky="end" className="text-right">
                         Ações
@@ -142,7 +150,7 @@ export function ContractBillingCard({ contractId, clientName, billings, required
                         <TableCell className="whitespace-nowrap text-right tabular-nums">{money(b.amount, hideValues)}</TableCell>
                         <TableCell className={cn("whitespace-nowrap", overdue ? "text-danger-fg" : "text-muted")}>
                           {formatDate(b.dueDate)}
-                          {payment ? <span className="block text-xs text-muted @2xl:hidden">{b.paidAt ? "pago " : null}{payment}</span> : null}
+                          {payment ? <span className="block text-xs text-muted @3xl:hidden">{b.paidAt ? "pago " : null}{payment}</span> : null}
                         </TableCell>
                         <TableCell>
                           <span className="inline-flex flex-wrap gap-1.5">
@@ -150,10 +158,11 @@ export function ContractBillingCard({ contractId, clientName, billings, required
                               {BILLING_STATUS_LABELS[b.status]}
                             </Badge>
                             <BoletoBadge billing={b} />
+                            <CarneBadge billing={b} />
                             <InvoiceBadge billing={b} />
                           </span>
                         </TableCell>
-                        <TableCell className="hidden whitespace-nowrap text-sm text-muted @2xl:table-cell">{payment ?? "—"}</TableCell>
+                        <TableCell className="hidden whitespace-nowrap text-sm text-muted @3xl:table-cell">{payment ?? "—"}</TableCell>
                         {canOperate ? (
                           <TableCell sticky="end" className={cn("text-right", overdue && "bg-[color-mix(in_srgb,var(--color-danger)_6%,var(--color-surface))]")}>
                             <BillingActions billing={{ ...b, clientName }} hideValues={hideValues} payButtonClassName="hidden @xl:inline-flex" />

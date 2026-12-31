@@ -20,6 +20,7 @@ import { registerHandler } from "@/server/events/emit";
 import { registerFinanceHandlers } from "@/server/events/handlers/finance";
 import { notify } from "@/server/notifications";
 import { addBusinessHours, getHolidays } from "@/server/sla";
+import { noticeCarneCancelled } from "./carne-notice";
 import { cancelTaskInternal, completeTaskInternal, createTaskInternal } from "@/server/tasks/service";
 import { completeGate, getDepartmentManager } from "@/server/workflow/service";
 import { createProjectFromContract } from "@/server/implementation/service";
@@ -2042,6 +2043,7 @@ export async function cancelBilling(billingId: string, reason: string, actor: Us
     department: "financeiro",
     payload: { billingId: billing.id, contractId: billing.contractId, type: billing.type, installment: billing.installment ?? null, amount: billing.amount, competence: billing.competence, previousStatus: billing.status, cancelledAt: patch.cancelledAt, providerNote: providerNote ?? null, ...audit },
   });
+  if (billing.carne) await noticeCarneCancelled([billing], billing.contractId ? await getById<Contract>(COLLECTIONS.contracts, billing.contractId) : null, "Uma cobrança foi cancelada");
 }
 
 /** Resultado do cancelamento no provedor de cobrança (`cancelChargeAtProvider`). */
@@ -2546,6 +2548,7 @@ export async function cancelContract(input: { contractId: string; reason: string
     if (r.note) providerNotes.push(`${billingLabel(b)}: ${r.note}`);
   }
   await batchSet(toCancel.map((b) => ({ collection: COLLECTIONS.billing, id: b.id, data: { ...billingCancellationPatch(b, actor, `Contrato ${contract.number} cancelado: ${reason}`, stamp), updatedAt: stamp }, merge: true })));
+  await noticeCarneCancelled(toCancel, contract, `O contrato ${contract.number} foi cancelado`);
   const cancelledBillingIds = toCancel.map((b) => b.id);
   const keptPaidBillingIds = keptPaid.map(({ billing }) => billing.id);
   for (const { billing, detail } of keptPaid) {

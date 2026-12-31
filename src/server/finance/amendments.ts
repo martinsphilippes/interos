@@ -45,6 +45,7 @@ import { readjustmentBaseDate } from "./readjustment-base";
 import { getReadjustmentIndexMap, normalizeReadjustment } from "@/server/finance-registry/indices";
 import { dayInMonth, dueIso, lastRecurringBilling, recurringStep, round2, todayKey } from "./billing";
 import type { AmendmentInput, AmendmentSignatureInput } from "./schemas";
+import { noticeCarneCancelled } from "./carne-notice";
 import { addContractDocument, billingCancellationPatch, cancelChargeAtProvider, createBillingWithDeterministicId, generateNextBillings, loadContract, recordKeptPaidBilling, syncClientProductsFromContract } from "./service";
 import { initialChargeStatus } from "./bank-emission";
 import { billingLabel } from "./billing-message";
@@ -783,6 +784,8 @@ export async function rebuildFutureBillings(contract: Contract, previous: Contra
       if (r.created) created.push(r.billing);
     }
   }
+  // A mensalidade refeita nasce fora do carnê: o papel que o cliente tem na mão precisa ser trocado.
+  await noticeCarneCancelled(all.filter((b) => cancelled.includes(b.id)), contract, `O aditivo ${amendment.number} mudou as mensalidades`);
   // Adesão/hardware a mais: cobrança avulsa no próximo dia de vencimento (≥ vigência do aditivo e ≥ hoje + 3 dias).
   const minKey = amendment.effectiveFrom > today ? amendment.effectiveFrom : today;
   const nextDue = (() => {

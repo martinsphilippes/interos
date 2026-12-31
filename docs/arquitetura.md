@@ -413,6 +413,24 @@ export async function createTask(input: unknown): Promise<ActionResult<{ id: str
   Financeiro com texto e link prontos; evento `billing.reminder_due`. Prévia honesta em Configurações › Cobrança.
   Meu Dia deriva "vencem nos próximos N dias" do menor marco antes do vencimento quando a régua está ativa.
 
+### Carnê (`src/domain/carne.ts`, `src/server/finance/carne*.ts`, `src/components/finance/carne.tsx`)
+
+«Gerar carnê», no cartão Cobrança do contrato, imprime juntos os boletos das próximas mensalidades (padrão 6 meses, até
+24), para quem quer pagar pelo papel. Só contrato mensal e já liberado.
+
+- **Folha = cobrança normal** com boleto registrado no banco. A marca `Billing.carne {id, sheet, total}` diz o carnê;
+  não há coleção nova. Boleto já emitido é aproveitado; os meses que ainda não existem são criados antes
+  (`generateNextBillings`), e a rotina de cobrança recorrente não os repete.
+- **Passos:** prévia (não grava) → `prepareCarne` (cria e marca) → a tela emite um boleto por vez por
+  `emitBillingAtBankAction` → PDF. Parou no meio: o contrato mostra quantos boletos faltam, com o botão para emitir. O
+  PDF só sai com todos conferidos.
+- **PDF** (`GET /api/financeiro/contratos/[id]/carne?carne=`): capa e 3 tiras por A4, com canhoto, código de barras na
+  medida oficial e QR Code do Pix. Gerado na hora, só com as folhas a pagar.
+- **WhatsApp:** folha de carnê não entra em «Enviar boletos» (a já enviada continua lá). «Desfazer» tira a marca, e os
+  boletos voltam para a lista.
+- **Cancelamento, aditivo e reajuste** baixam os boletos como sempre; `noticeCarneCancelled` avisa o Financeiro para
+  recolher o papel, e o contrato mostra quantas folhas foram canceladas. A prévia avisa quando o reajuste cai no meio.
+
 ## Aditivos, renovação, cobrança recorrente e 3ª mensalidade (etapa 5, `src/server/finance/*`)
 - **Aditivo (D25)** = coleção `contract_amendments` (`cta_<contractId>_<n>`, número `<CT>-A<nn>`), UM em andamento
   por contrato, só depois da assinatura (antes dela itens/condições mudam direto no contrato, com `versionPatchIfSent`

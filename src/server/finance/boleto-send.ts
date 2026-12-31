@@ -152,7 +152,7 @@ export async function markBoletoSent(billing: Billing, input: { via: BillingBole
 // ---------------------------------------------------------------------------
 
 /** O que a lista e a conferência leem da cobrança. */
-const BILLING_FIELDS = ["organizationId", "clientId", "contractId", "reference", "description", "type", "installment", "competence", "amount", "dueDate", "status", "provider", "externalId", "boleto", "emissionProblems", "boletoSend"];
+const BILLING_FIELDS = ["organizationId", "clientId", "contractId", "reference", "description", "type", "installment", "competence", "amount", "dueDate", "status", "provider", "externalId", "boleto", "emissionProblems", "boletoSend", "carne"];
 const CONTRACT_FIELDS = ["clientId", "number", "status", "contactId", "sellerId", "ownerId", "opportunityId"];
 const CLIENT_FIELDS = ["legalName", "tradeName", "status", "communicationOptOut", "whatsapp", "whatsapp2", "phone"];
 const CONTACT_FIELDS = ["clientId", "name", "role", "phone", "whatsapp", "isPrimary"];
@@ -953,11 +953,14 @@ export interface SendNumber {
 
 const whoOf = (n: BillingNumber<Contact> | null) => (n?.second ? "Segundo WhatsApp" : n?.name);
 
+/** Folha de carnê que ainda não foi pelo WhatsApp: o cliente já tem o boleto em papel, então não entra na lista. */
+const onlyOnPaper = (b: Billing): boolean => Boolean(b.carne) && !currentSend(b);
+
 /** Boletos em aberto emitidos pelo INTEROS, com a situação do envio, no escopo da pessoa. */
 export async function listBoletoSends(user: CurrentUser, now: Date = new Date()): Promise<BoletoSendRow[]> {
   const snap = await orgQuery(BILLING, [["status", "==", "aberta"], ["provider", "==", "bradesco"]]).select(...BILLING_FIELDS).get();
   const nowMs = now.getTime();
-  const billings = snap.docs.map((d) => toBilling(d.id, d.data())).filter((b) => generatedBoletoRef(b));
+  const billings = snap.docs.map((d) => toBilling(d.id, d.data())).filter((b) => generatedBoletoRef(b) && !onlyOnPaper(b));
   const contexts = await inScope(user, await sendContexts(billings, now));
   return contexts
     .map(({ billing: b, contract, client, numbers, mobile, block }): BoletoSendRow => {

@@ -1,3 +1,4 @@
+import { CARNE_MAX_MONTHS } from "@/domain/carne";
 import { STANDALONE_DESCRIPTION_MAX, STANDALONE_MAX_MONTHS } from "@/domain/standalone-billing";
 import { isValidCpf } from "@/domain/documents";
 import { billingHasBoleto, BULK_LIMIT } from "@/domain/billing-emission";
@@ -394,6 +395,15 @@ export const standaloneBillingSchema = z.object({
   months: z.number("Quantidade de meses inválida").int("Quantidade de meses inválida").min(1, "Mínimo de 1 mês").max(STANDALONE_MAX_MONTHS, `Até ${STANDALONE_MAX_MONTHS} meses por vez: acima disso, faça um contrato`),
 });
 export type StandaloneBillingInput = z.infer<typeof standaloneBillingSchema>;
+
+/** «Gerar carnê»: quantas folhas e por qual parcela começa (sem ela, a próxima em aberto). */
+export const carneSchema = z.object({
+  contractId: id("Contrato"),
+  months: z.number("Quantidade de meses inválida").int("Quantidade de meses inválida").min(1, "Mínimo de 1 mês").max(CARNE_MAX_MONTHS, `Até ${CARNE_MAX_MONTHS} meses por carnê`),
+  start: z.number("Primeira parcela inválida").int("Primeira parcela inválida").min(1, "Primeira parcela inválida").optional(),
+});
+export type CarneInput = z.infer<typeof carneSchema>;
+export const undoCarneSchema = z.object({ contractId: id("Contrato"), carneId: id("Carnê") });
 
 export const manualContractSchema = z.object({
   clientId: id("Cliente"),

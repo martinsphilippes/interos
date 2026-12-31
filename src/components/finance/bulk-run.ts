@@ -11,6 +11,8 @@ export interface BulkResult {
   message: string;
   /** O banco recusou. */
   refused?: boolean;
+  /** Registrado (ou talvez), mas ainda não dá para usar o boleto: falta conferir. */
+  unready?: boolean;
   /** Não seguir com o lote, e por quê. */
   stop?: string;
 }
