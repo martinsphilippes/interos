@@ -158,6 +158,8 @@ export const contractItemSchema = z.object({
    * não se editam, só acompanham o item. null = item sem ERP; ausente = tela antiga (na ordem do mesmo produto).
    */
   erpKey: z.string().trim().max(120).nullable().optional(),
+  planId: z.string().trim().max(60).optional().or(z.literal("").transform(() => undefined)),
+  planName: z.string().trim().max(80, "Nome do plano muito longo").optional().or(z.literal("").transform(() => undefined)),
 });
 export type ContractItemInput = z.input<typeof contractItemSchema>;
 
