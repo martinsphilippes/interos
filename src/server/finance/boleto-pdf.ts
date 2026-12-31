@@ -18,11 +18,11 @@ import { billingLabel } from "./billing-message";
 import { billingNumber, isStandaloneBilling } from "@/domain/standalone-billing";
 
 /** Milímetros → pontos do PDF. */
-const MM = 72 / 25.4;
+export const MM = 72 / 25.4;
 const MARGIN = 28;
 const LINE = 0.6;
-const INK = "#000000";
-const MUTED = "#4B5563";
+export const INK = "#000000";
+export const MUTED = "#4B5563";
 const LABEL_SIZE = 5.6;
 const VALUE_SIZE = 8.6;
 /** Menor letra de um valor que não cabe na caixa; abaixo dela, reticências. */
@@ -58,18 +58,18 @@ export async function boletoPrintData(billing: Billing): Promise<BoletoPrintMode
   return result.model;
 }
 
-type Doc = PDFKit.PDFDocument;
+export type Doc = PDFKit.PDFDocument;
 
 const fontName = (bold?: boolean) => (bold ? "Helvetica-Bold" : "Helvetica");
 
 /** Mede na fonte do PDF. */
-const measureIn = (doc: Doc, font: string): MeasureText => (text, size) => doc.font(font).fontSize(size).widthOfString(text);
+export const measureIn = (doc: Doc, font: string): MeasureText => (text, size) => doc.font(font).fontSize(size).widthOfString(text);
 
 /**
  * Uma linha solta, exatamente onde se pede. Sem `width`: com ele o pdfkit quebra a linha por conta própria (mesmo com
  * `lineBreak: false`), e a sobra saía por cima do campo de baixo.
  */
-function textLine(doc: Doc, text: string, x: number, y: number) {
+export function textLine(doc: Doc, text: string, x: number, y: number) {
   doc.text(text, x, y, { lineBreak: false });
 }
 
@@ -81,7 +81,7 @@ function rowHeight(doc: Doc, value: string, width: number): number {
 }
 
 /** Caixa de um campo: moldura, rótulo pequeno em cima e o valor, sempre dentro dela (`fitText`). `reserve`: espaço livre embaixo. */
-function field(doc: Doc, x: number, y: number, w: number, h: number, label: string, value: string, opts: { bold?: boolean; align?: "left" | "right"; reserve?: number } = {}) {
+export function field(doc: Doc, x: number, y: number, w: number, h: number, label: string, value: string, opts: { bold?: boolean; align?: "left" | "right"; reserve?: number } = {}) {
   doc.lineWidth(LINE).strokeColor(INK).rect(x, y, w, h).stroke();
   doc.font("Helvetica").fontSize(LABEL_SIZE).fillColor(MUTED);
   textLine(doc, label, x + PAD_X, y + 2);
@@ -123,7 +123,7 @@ function bankHeader(doc: Doc, model: BoletoPrintModel, y: number, right: string,
 }
 
 /** QR Code desenhado em vetor (quadrados), com a zona de silêncio de 4 módulos. */
-function drawQr(doc: Doc, text: string, x: number, y: number, size: number) {
+export function drawQr(doc: Doc, text: string, x: number, y: number, size: number) {
   const qr = QRCode.create(text, { errorCorrectionLevel: "M" });
   const n = qr.modules.size;
   const cell = size / (n + 8);
@@ -143,7 +143,7 @@ function drawQr(doc: Doc, text: string, x: number, y: number, size: number) {
 }
 
 /** Código de barras ITF nas medidas do padrão (barra estreita de 0,254 mm, larga = 3 estreitas, 13 mm de altura). */
-function drawBarcode(doc: Doc, digits: string, x: number, y: number) {
+export function drawBarcode(doc: Doc, digits: string, x: number, y: number) {
   const narrow = ITF_NARROW_MM * MM;
   const height = ITF_HEIGHT_MM * MM;
   let cursor = x;

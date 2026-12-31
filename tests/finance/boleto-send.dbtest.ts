@@ -249,6 +249,17 @@ describe("pela Meta", () => {
     expect(await sendOf(b)).toMatchObject({ status: "enviada", to: "558835110001", attempt: 1 });
   });
 
+  it("folha de carnê impresso fica fora da lista, a não ser que já tenha sido enviada", async () => {
+    const carne = { id: "carne_t", sheet: 1, total: 6, at: inDays(0), by: ANA.id };
+    const [paper, sent] = [await boleto({ carne }), await boleto()];
+    await queueBoletoSends(ANA, [sent.id]);
+    await runBoletoQueue(60_000);
+    await update<Billing>(COLLECTIONS.billing, sent.id, { carne });
+    const listed = (await listBoletoSends(ANA)).map((r) => r.id);
+    expect(listed).not.toContain(paper.id);
+    expect(listed).toContain(sent.id);
+  });
+
   it("outro número: manda de novo só para o escolhido, guarda o envio de antes e segue os avisos de cada um", async () => {
     const second = "5588982150036";
     const [a, b] = await boletos(2);

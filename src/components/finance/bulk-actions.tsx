@@ -118,7 +118,7 @@ function BulkBar({ visible, selection, quickIds, quickLabel, refreshing, hint, m
 }
 
 /** Recarrega a lista no fim do lote, sem fechar a janela do resultado. */
-function useListRefresh() {
+export function useListRefresh() {
   const router = useRouter();
   const [refreshing, startTransition] = React.useTransition();
   return { refreshing, refresh: () => startTransition(() => router.refresh()) };
@@ -128,7 +128,7 @@ function useListRefresh() {
 // Execução (uma por vez, com progresso e «Parar»)
 // ---------------------------------------------------------------------------
 
-function useBulkRunner(onEnd: () => void) {
+export function useBulkRunner(onEnd: () => void) {
   const [results, setResults] = React.useState<BulkResult[]>([]);
   const [state, setState] = React.useState<"pronto" | "rodando" | "fim">("pronto");
   const [note, setNote] = React.useState<string | null>(null);
@@ -170,21 +170,22 @@ function useBulkRunner(onEnd: () => void) {
 
 const TONE: Record<BulkTone, string> = { ok: "text-success-fg", atencao: "text-warning-fg", erro: "text-danger-fg" };
 
-interface Line {
+export interface Line {
   id: string;
   title: string;
   detail: string;
   note?: { text: string; tone: BulkTone };
 }
 
-function Lines({ lines, results }: { lines: Line[]; results?: Map<string, BulkResult> }) {
+/** `wide`: duas colunas do tablet para cima, para a lista longa caber na tela do computador. */
+export function Lines({ lines, results, wide }: { lines: Line[]; results?: Map<string, BulkResult>; wide?: boolean }) {
   return (
-    <ul className="flex flex-col divide-y divide-border rounded-lg border border-border">
+    <ul className={cn("flex flex-col divide-y divide-border rounded-lg border border-border", wide && "sm:grid sm:grid-cols-2 sm:gap-2 sm:divide-y-0 sm:border-0")}>
       {lines.map((l) => {
         const r = results?.get(l.id);
         const note = r ? { text: r.message, tone: r.tone } : l.note;
         return (
-          <li key={l.id} className="flex flex-col gap-0.5 px-3 py-2">
+          <li key={l.id} className={cn("flex flex-col gap-0.5 px-3 py-2", wide && "sm:rounded-lg sm:border sm:border-border")}>
             <span className="font-medium">{l.title}</span>
             <span className="text-xs text-muted">{l.detail}</span>
             {note ? <span className={cn("text-xs", TONE[note.tone])}>{note.text}</span> : null}
@@ -288,7 +289,7 @@ function BulkDialog({
 }
 
 /** Botão que confere os marcados no servidor e abre a janela com a prévia. */
-function PreviewButton<T>({
+export function PreviewButton<T>({
   ids,
   action,
   onPreview,
@@ -545,7 +546,18 @@ function BulkScheduleDialog({ preview, onEnd, onClose }: { preview: BulkEmission
   );
 }
 
-function BulkEmissionDialog({ preview, onEnd, onClose }: { preview: BulkEmissionPreview; onEnd: () => void; onClose: () => void }) {
+/** Emite um boleto do lote e traduz o desfecho do banco: dúvida para tudo, recusa conta para parar. */
+export async function emitOne(billingId: string, confirmed: boolean | undefined): Promise<Omit<BulkResult, "id">> {
+  const r = await emitBillingAtBankAction({ billingId, confirmed, batch: true });
+  if (!r.ok) return { tone: "erro", message: r.error };
+  const message = [r.data.message, ...r.data.details].join(" · ");
+  if (r.data.kind === "emitido") return { tone: r.data.details.length > 0 ? "atencao" : "ok", message };
+  if (r.data.kind === "a_conferir") return { tone: "atencao", message, unready: true };
+  if (r.data.kind === "duvida") return { tone: "atencao", message, unready: true, stop: "O lote parou: o banco não confirmou se registrou este boleto. Confira no Net Empresa antes de continuar com as outras." };
+  return { tone: "erro", message, refused: true };
+}
+
+export function BulkEmissionDialog({ preview, onEnd, onClose }: { preview: BulkEmissionPreview; onEnd: () => void; onClose: () => void }) {
   const runner = useBulkRunner(onEnd);
   const { boletoSendBulk } = useFinanceAccess().billings;
   const [checked, setChecked] = React.useState(false);
@@ -565,15 +577,7 @@ function BulkEmissionDialog({ preview, onEnd, onClose }: { preview: BulkEmission
     const manual = new Set(toCheck.map((i) => i.billingId));
     return runner.start(
       ready.map((i) => i.billingId),
-      async (billingId) => {
-        const r = await emitBillingAtBankAction({ billingId, confirmed: manual.has(billingId) ? checked : undefined, batch: true });
-        if (!r.ok) return { tone: "erro", message: r.error };
-        const message = [r.data.message, ...r.data.details].join(" · ");
-        if (r.data.kind === "emitido") return { tone: r.data.details.length > 0 ? "atencao" : "ok", message };
-        if (r.data.kind === "a_conferir") return { tone: "atencao", message };
-        if (r.data.kind === "duvida") return { tone: "atencao", message, stop: "O lote parou: o banco não confirmou se registrou este boleto. Confira no Net Empresa antes de continuar com as outras." };
-        return { tone: "erro", message, refused: true };
-      },
+      (billingId) => emitOne(billingId, manual.has(billingId) ? checked : undefined),
     );
   };
   return (

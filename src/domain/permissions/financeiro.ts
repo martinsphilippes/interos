@@ -572,7 +572,7 @@ export const FINANCEIRO = {
       actions: [
         {
           key: "financeiro.cobrancas.gerar",
-          label: "Gerar cobranças do contrato (inclusive próximas mensalidades), criar cobrança sem contrato, cobrar antes da assinatura e marcar o contrato como já assinado fora",
+          label: "Gerar cobranças do contrato (inclusive próximas mensalidades), criar cobrança sem contrato, gerar o carnê (com «Emitir o boleto no banco»), cobrar antes da assinatura e marcar o contrato como já assinado fora",
           verb: "gerar",
           // Hoje: finance/actions.ts:308-331 → finance/actions.ts:86-93 requireFinanceOperator =
           // canAccessModule(financeiro) && canOperateFinance (finance/schemas.ts:45-47)
@@ -582,6 +582,7 @@ export const FINANCEIRO = {
             "src/server/finance/actions.ts#previewBulkGenerationAction",
             "src/server/finance/actions.ts#createStandaloneBillingsAction",
             "src/server/finance/actions.ts#generateNextBillingsAction",
+            "src/server/finance/carne-actions.ts#prepareCarneAction",
             "src/server/finance/actions.ts#setBillingBeforeSignatureAction",
             "src/server/finance/actions.ts#clearBillingBeforeSignatureAction",
             "src/server/finance/actions.ts#registerExternalSignatureAction",
@@ -611,6 +612,8 @@ export const FINANCEIRO = {
           guards: [
             "src/server/finance/actions.ts#emitBillingAtBankAction",
             "src/server/finance/actions.ts#previewBulkEmissionAction",
+            "src/server/finance/carne-actions.ts#previewCarneAction",
+            "src/server/finance/carne-actions.ts#undoCarneAction",
             "src/server/finance/actions.ts#releaseBankEmissionAction",
             "src/server/finance/actions.ts#scheduleBankEmissionAction",
             "src/server/finance/actions.ts#adoptBankBoletoAction",

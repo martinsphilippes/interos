@@ -1437,6 +1437,19 @@ export interface Billing extends BaseEntity {
   invoiceWaived?: { reason: string; at: string; by: string; byName?: string };
   /** Envio do boleto ao cliente pelo WhatsApp (tela «Enviar boletos», src/domain/boleto-send.ts). */
   boletoSend?: BillingBoletoSend;
+  /** Folha de um carnê impresso (src/domain/carne.ts): fora da lista «Enviar boletos», porque o cliente tem o papel. */
+  carne?: BillingCarne;
+}
+
+/** Folha do carnê a que a cobrança pertence. */
+export interface BillingCarne {
+  /** Igual nas folhas do mesmo carnê. */
+  id: string;
+  sheet: number;
+  total: number;
+  at: string;
+  by: string;
+  byName?: string;
 }
 
 /**
