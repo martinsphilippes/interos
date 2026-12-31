@@ -3,6 +3,7 @@
 import * as React from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { openDestination } from "./after-login";
 import { ArrowLeft } from "lucide-react";
 import { Spinner } from "@/components/ui/spinner";
 import { AuthCard } from "./auth-card";
@@ -34,8 +35,7 @@ export function OAuthReturn() {
     establishSession(fragment.accessToken, query.get("lembrar") !== "0", { next: safeNext(query.get("next")) })
       .then((destination) => {
         // Destino decidido pelo servidor conforme o público de quem entrou.
-        router.replace(destination);
-        router.refresh();
+        openDestination(destination, router);
       })
       .catch((err: unknown) => setError(authErrorMessage(err)));
   }, [router]);

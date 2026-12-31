@@ -14,6 +14,7 @@ import { AuthCard } from "./auth-card";
 import { demoPartnerSignInAction, demoSignInAction } from "@/server/auth/demo-actions";
 import { ForgotPasswordDialog } from "./forgot-password-dialog";
 import { QuickAccess, QuickAccessPartners, type QuickAccessPartner, type QuickAccessUser } from "./quick-access";
+import { openDestination } from "./after-login";
 import { authErrorMessage, establishSession, SessionError } from "./session-client";
 
 const MICROSOFT_DISABLED = "O login com Microsoft ainda não foi habilitado pelo administrador.";
@@ -63,8 +64,8 @@ export function LoginForm({ next, quickAccessUsers = [], quickAccessPartners = [
 
   /** Destino: o que o servidor decidiu pelo público de quem entrou; no acesso rápido (só equipe interna), o next. */
   const finish = (destination?: string) => {
-    router.replace(destination ?? next ?? "/meu-dia");
-    router.refresh();
+    // Arquivo que só baixa deixa esta tela à vista: solta o botão em vez de girar para sempre.
+    if (openDestination(destination ?? next ?? "/meu-dia", router)) window.setTimeout(() => setLoading(null), 8000);
   };
 
   const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {

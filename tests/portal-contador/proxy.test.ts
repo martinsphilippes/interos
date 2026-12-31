@@ -5,12 +5,13 @@
  * - /login com sessão de um público leva ao início dele; `sessao=expirada` apaga os dois cookies (sem laço);
  * - /portal (Portal do Cliente, público por token) continua público e não se confunde com /portal-contador;
  * - /app (app do cliente do escritório) tem sessão e tela de entrada próprias;
- * - o nome do cookie do parceiro no proxy é o mesmo do servidor (o proxy não importa código de servidor).
+ * - a validade do cookie se renova ao abrir uma página inteira, no máximo uma vez por dia.
  */
 import { describe, expect, it } from "vitest";
 import { NextRequest } from "next/server";
 import { proxy } from "@/proxy";
-import { PARTNER_SESSION_COOKIE } from "@/server/auth/partner-session-token";
+import { PARTNER_SESSION_COOKIE, decodePartnerSession, encodePartnerSession } from "@/server/auth/partner-session-token";
+import { decodeSession, encodeSession } from "@/server/auth/session-token";
 
 const SESSION_COOKIE = "interos_session";
 
@@ -49,7 +50,7 @@ describe("proxy por público", () => {
   it("login com sessão do parceiro leva ao portal; sessão recusada pelo servidor apaga os dois cookies", () => {
     expect(target(run("/login", [PARTNER_SESSION_COOKIE]))).toBe("/portal-contador");
     const expired = run("/login?sessao=expirada", [SESSION_COOKIE, PARTNER_SESSION_COOKIE]);
-    expect(target(expired)).toBeNull();
+    expect(target(expired)).toBe("/login");
     const cleared = expired.headers.getSetCookie().map((c) => c.split("=")[0]);
     expect(cleared).toEqual(expect.arrayContaining([SESSION_COOKIE, PARTNER_SESSION_COOKIE]));
   });
@@ -77,5 +78,49 @@ describe("proxy por público", () => {
   it("sem sessão nenhuma, rota interna vai ao login como sempre", () => {
     expect(target(run("/meu-dia"))).toBe(`/login?next=${encodeURIComponent("/meu-dia")}`);
     expect(target(run("/"))).toBe("/login");
+  });
+
+  it("quem já entrou em outra aba segue para o destino pedido (só do próprio público); a marca de expirada sai do endereço", () => {
+    const file = "/api/financeiro/contratos/c1/carne?carne=x";
+    expect(target(run(`/login?next=${encodeURIComponent(file)}`, [SESSION_COOKIE]))).toBe(file);
+    expect(target(run(`/login?next=${encodeURIComponent("https://fora.test")}`, [SESSION_COOKIE]))).toBe("/meu-dia");
+    expect(target(run(`/login?next=${encodeURIComponent(file)}`, [PARTNER_SESSION_COOKIE]))).toBe("/portal-contador");
+    const portalFile = "/api/portal-contador/financeiro?mes=2026-12";
+    expect(target(run(`/login?next=${encodeURIComponent(portalFile)}`, [PARTNER_SESSION_COOKIE]))).toBe(portalFile);
+    expect(target(run(`/login?next=${encodeURIComponent(portalFile)}`, [SESSION_COOKIE]))).toBe("/meu-dia");
+    expect(target(run(`/login?sessao=expirada&next=${encodeURIComponent(file)}`, [SESSION_COOKIE]))).toBe(`/login?${new URLSearchParams({ next: file })}`);
+  });
+});
+
+describe("renovação da sessão pelo uso", () => {
+  const DAY = 86_400_000;
+  const open = (cookie: string, headers: Record<string, string> = { accept: "text/html,application/xhtml+xml" }) =>
+    proxy(new NextRequest("https://interos.test/meu-dia", { headers: { cookie, ...headers } }));
+  const cookieOf = (response: Response, name: string) => response.headers.getSetCookie().find((c) => c.startsWith(`${name}=`));
+
+  it("renova por mais 14 dias quem pediu para lembrar, sem mudar a hora da entrada (um corte continua valendo)", () => {
+    const entered = Date.now() - 13 * DAY;
+    const set = cookieOf(open(`${SESSION_COOKIE}=${encodeSession("user_1", "auth", entered, true)}`), SESSION_COOKIE)!;
+    expect(set).toMatch(/Max-Age=1209600/i);
+    expect(set).toMatch(/HttpOnly/i);
+    const renewed = decodeSession(set.split(";")[0].slice(SESSION_COOKIE.length + 1))!;
+    expect(renewed).toMatchObject({ uid: "user_1", via: "auth", iatMs: entered, rem: true });
+    expect(renewed.exp * 1000).toBeGreaterThan(Date.now() + 13.9 * DAY);
+  });
+
+  it("não renova: entrada recente, sem lembrar, vencida, adulterada ou pedido de fundo", () => {
+    const old = Date.now() - 5 * DAY;
+    const remembered = encodeSession("user_1", "auth", old, true);
+    for (const token of [encodeSession("user_1", "auth", Date.now() - DAY / 2, true), encodeSession("user_1", "auth", old), encodeSession("user_1", "auth", Date.now() - 15 * DAY, true), `${remembered}x`])
+      expect(open(`${SESSION_COOKIE}=${token}`).headers.getSetCookie()).toEqual([]);
+    expect(open(`${SESSION_COOKIE}=${remembered}`, { accept: "*/*", rsc: "1" }).headers.getSetCookie()).toEqual([]);
+  });
+
+  it("vale também para o Portal do Contador", () => {
+    const entered = Date.now() - 5 * DAY;
+    const get = (remember: boolean) =>
+      cookieOf(proxy(new NextRequest("https://interos.test/portal-contador", { headers: { accept: "text/html", cookie: `${PARTNER_SESSION_COOKIE}=${encodePartnerSession("pu_1", "of_1", "auth", entered, remember)}` } })), PARTNER_SESSION_COOKIE);
+    expect(decodePartnerSession(get(true)!.split(";")[0].slice(PARTNER_SESSION_COOKIE.length + 1))).toMatchObject({ uid: "pu_1", oid: "of_1", iatMs: entered });
+    expect(get(false)).toBeUndefined();
   });
 });

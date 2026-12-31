@@ -10,6 +10,7 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { isPartnerUserId } from "@/domain/partners/types";
 import type { SessionVia } from "./session-lock";
+import { renewalDue } from "./session-token";
 
 export const PARTNER_SESSION_COOKIE = "interos_partner_session";
 export const PARTNER_SESSION_DAYS = 14;
@@ -61,6 +62,15 @@ export function decodePartnerSession(token: string, nowMs = Date.now()): Partner
   } catch {
     return null;
   }
+}
+
+/** Cookie com a validade renovada pelo uso (mesma regra da sessão interna, session-token.ts), ou null. */
+export function renewPartnerSession(token: string, nowMs = Date.now()): string | null {
+  const session = decodePartnerSession(token, nowMs);
+  if (!session || session.rem === false || !renewalDue(session.exp, nowMs, PARTNER_SESSION_DAYS)) return null;
+  const body: PartnerSessionPayload = { ...session, exp: Math.floor(nowMs / 1000) + PARTNER_SESSION_DAYS * 24 * 60 * 60 };
+  const payload = Buffer.from(JSON.stringify(body)).toString("base64url");
+  return `${payload}.${sign(payload)}`;
 }
 
 /**
