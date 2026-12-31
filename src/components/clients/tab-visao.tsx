@@ -23,6 +23,7 @@ import {
   UserRound,
   UserCheck,
   ClipboardList,
+  MessageCircle,
 } from "lucide-react";
 import type { Client360 } from "@/server/clients/queries";
 import type { NewTicketOptions } from "@/components/support/new-ticket-dialog";
@@ -163,6 +164,7 @@ export function TabVisao({ data, originName, ticketOptions, sections = ALL_CLIEN
               { key: "cnpj", icon: <Building2 />, label: "CNPJ", value: client.document ? formatDocument(client.document) : undefined },
               { key: "resp", icon: <UserRound />, label: "Responsável", value: primary ? `${primary.name}${primary.role ? ` · ${primary.role}` : ""}` : undefined },
               { key: "tel", icon: <Phone />, label: "Telefone", value: client.phone ? formatPhone(client.phone) : primary?.phone ? formatPhone(primary.phone) : undefined },
+              ...(client.whatsapp2 ? [{ key: "wa2", icon: <MessageCircle />, label: "Segundo WhatsApp", value: formatPhone(client.whatsapp2) }] : []),
               { key: "email", icon: <Mail />, label: "E-mail", value: client.email ?? primary?.email },
               { key: "cidade", icon: <MapPin />, label: "Cidade", value: city || undefined },
               { key: "origem", icon: <Megaphone />, label: "Origem", value: originName ?? client.origin },

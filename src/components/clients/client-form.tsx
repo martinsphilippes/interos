@@ -31,6 +31,7 @@ export interface ClientFormValues {
   campaignId: string;
   phone: string;
   whatsapp: string;
+  whatsapp2: string;
   email: string;
   website: string;
   street: string;
@@ -59,6 +60,7 @@ export const EMPTY_CLIENT_FORM: ClientFormValues = {
   campaignId: "",
   phone: "",
   whatsapp: "",
+  whatsapp2: "",
   email: "",
   website: "",
   street: "",
@@ -88,6 +90,7 @@ export function clientToFormValues(client: Client): ClientFormValues {
     campaignId: client.campaignId ?? "",
     phone: client.phone ? formatPhone(client.phone) : "",
     whatsapp: client.whatsapp ? formatPhone(client.whatsapp) : "",
+    whatsapp2: client.whatsapp2 ? formatPhone(client.whatsapp2) : "",
     email: client.email ?? "",
     website: client.website ?? "",
     street: client.address?.street ?? "",
@@ -117,6 +120,7 @@ function toPayload(v: ClientFormValues) {
     campaignId: v.campaignId,
     phone: v.phone,
     whatsapp: v.whatsapp,
+    whatsapp2: v.whatsapp2,
     email: v.email,
     website: v.website,
     address: { street: v.street, number: v.number, complement: v.complement, district: v.district, city: v.city, state: v.state, zip: v.zip },
@@ -196,9 +200,9 @@ export function ClientForm({ mode, clientId, initial, options, onSuccess, onCanc
     setValues((v) => ({ ...v, [name]: value }));
     if (errors[name]) setErrors((prev) => ({ ...prev, [name]: "" }));
     // Mudou um campo de identidade: a checagem de duplicidade precisa ser refeita.
-    if (["document", "phone", "whatsapp", "email"].includes(name)) setDuplicates(null);
+    if (["document", "phone", "whatsapp", "whatsapp2", "email"].includes(name)) setDuplicates(null);
   };
-  const formatOnBlur = (name: "document" | "phone" | "whatsapp") => () => {
+  const formatOnBlur = (name: "document" | "phone" | "whatsapp" | "whatsapp2") => () => {
     setValues((v) => {
       const raw = v[name];
       if (!raw) return v;
@@ -222,7 +226,7 @@ export function ClientForm({ mode, clientId, initial, options, onSuccess, onCanc
 
     startTransition(async () => {
       if (!ignoreDuplicates) {
-        const check = await findDuplicates({ document: values.document, phone: values.phone, whatsapp: values.whatsapp, email: values.email, excludeId: clientId });
+        const check = await findDuplicates({ document: values.document, phone: values.phone, whatsapp: values.whatsapp, whatsapp2: values.whatsapp2, email: values.email, excludeId: clientId });
         if (check.ok && check.data.matches.length > 0) {
           setDuplicates(check.data.matches);
           toast.warning("Encontramos clientes parecidos. Confira antes de salvar.");
@@ -278,6 +282,9 @@ export function ClientForm({ mode, clientId, initial, options, onSuccess, onCanc
         </FormField>
         <FormField label="WhatsApp" htmlFor={fid("whatsapp")} hint="Celular, ou fixo que tenha WhatsApp." error={errors.whatsapp}>
           <Input id={fid("whatsapp")} type="tel" value={values.whatsapp} onChange={set("whatsapp")} onBlur={formatOnBlur("whatsapp")} invalid={Boolean(errors.whatsapp)} placeholder="(88) 90000-0000" />
+        </FormField>
+        <FormField label="Segundo WhatsApp" htmlFor={fid("whatsapp2")} hint="Opcional. Você escolhe na hora de enviar o boleto." error={errors.whatsapp2}>
+          <Input id={fid("whatsapp2")} type="tel" value={values.whatsapp2} onChange={set("whatsapp2")} onBlur={formatOnBlur("whatsapp2")} invalid={Boolean(errors.whatsapp2)} placeholder="(88) 90000-0000" />
         </FormField>
         <FormField label="E-mail" htmlFor={fid("email")} error={errors.email}>
           <Input id={fid("email")} type="email" value={values.email} onChange={set("email")} invalid={Boolean(errors.email)} placeholder="contato@empresa.com.br" />

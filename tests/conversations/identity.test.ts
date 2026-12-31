@@ -23,6 +23,11 @@ describe("resolveIdentityIn", () => {
     expect(resolveIdentityIn(dir, "whatsapp", "5588998112040")).toMatchObject({ identity: "cliente", clientId: "c1" });
   });
 
+  it("resposta do segundo WhatsApp é do cliente", () => {
+    const dir = { clients: [client("c1", { whatsapp: "88998112040", whatsapp2: "88982150036" })], contacts: [], leads: [] };
+    expect(resolveIdentityIn(dir, "whatsapp", "558882150036")).toMatchObject({ identity: "cliente", clientId: "c1" });
+  });
+
   it("cliente vence lead com o mesmo número", () => {
     const dir = { clients: [client("c1", { whatsapp: "88998112040" })], contacts: [], leads: [lead("l1", { phone: "88998112040" })] };
     expect(resolveIdentityIn(dir, "whatsapp", "88998112040").identity).toBe("cliente");

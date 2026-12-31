@@ -68,6 +68,29 @@ export function sendInProgressOrDone(send: BillingBoletoSend | undefined, nowMs:
   }
 }
 
+/** O que impede mandar de novo, para um número escolhido: só um envio em andamento. O que já saiu pode ir para outro. */
+export function resendBusy(send: BillingBoletoSend | undefined, nowMs: number): string | null {
+  return wasSent(send?.status) ? null : sendInProgressOrDone(send, nowMs);
+}
+
+const KEEP_BEFORE = 10;
+
+/** Envios anteriores a guardar quando este dá lugar a outro. */
+export function sendsBefore(send: BillingBoletoSend | undefined): BillingBoletoSend["before"] {
+  if (!send) return undefined;
+  const { before = [], ...last } = send;
+  const all = wasSent(last.status) || last.status === "falha" ? [...before, last] : before;
+  return all.length > 0 ? all.slice(-KEEP_BEFORE) : undefined;
+}
+
+/** Desistiu do reenvio: volta a valer o último que saiu. null: nenhum saiu, o boleto volta para «A enviar». */
+export function withoutResend(send: BillingBoletoSend): BillingBoletoSend | null {
+  const before = send.before ?? [];
+  const i = before.findLastIndex((s) => wasSent(s.status));
+  if (i < 0) return null;
+  return { ...before[i], ...(i > 0 ? { before: before.slice(0, i) } : {}) };
+}
+
 // ---------------------------------------------------------------------------
 // Quem pode receber
 // ---------------------------------------------------------------------------

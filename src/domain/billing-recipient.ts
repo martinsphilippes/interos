@@ -14,7 +14,7 @@ export function isAccountantContact(c: Pick<Contact, "role">): boolean {
 type Person = Pick<Contact, "id" | "name" | "role" | "phone" | "whatsapp" | "isPrimary">;
 export interface RecipientSource<C extends Person = Person> {
   contract: Pick<Contract, "contactId">;
-  client: Pick<Client, "tradeName" | "phone" | "whatsapp">;
+  client: Pick<Client, "tradeName" | "phone" | "whatsapp" | "whatsapp2">;
   contacts: readonly C[];
 }
 
@@ -29,20 +29,39 @@ export function billingContacts<C extends Person>({ contract, contacts }: Pick<R
   return { contact, primary };
 }
 
+export interface BillingNumber<C extends Person = Person> {
+  /** Dígitos com DDI, pronto para o WhatsApp. */
+  to: string;
+  contact?: C;
+  name: string;
+  /** Campo «Segundo WhatsApp» do cliente. */
+  second?: true;
+}
+
 /**
- * Número que recebe o boleto no envio em lote: contato do contrato, contato principal, os outros contatos do cliente
- * e o cadastro dele, o primeiro que tiver WhatsApp (o campo «WhatsApp», celular ou fixo, antes do celular no campo
- * «Telefone»). null: não há número do cliente para o WhatsApp.
+ * Números do cliente que podem receber o boleto, sem repetir. O primeiro é o do envio normal: contato do contrato,
+ * contato principal, os outros contatos e o cadastro do cliente, o primeiro que tiver WhatsApp (o campo «WhatsApp»,
+ * celular ou fixo, antes do celular no campo «Telefone»). O segundo WhatsApp e os outros celulares vêm depois.
  */
-export function billingMobile<C extends Person>(source: RecipientSource<C>): { to: string; contact?: C; name: string } | null {
+export function billingNumbers<C extends Person>(source: RecipientSource<C>): BillingNumber<C>[] {
+  const { client } = source;
   const { contact, primary } = billingContacts(source);
-  const own = source.contacts.filter((c) => !isAccountantContact(c));
-  for (const c of new Set([contact, primary, ...own])) {
-    const to = c ? whatsappOf(c) : "";
-    if (c && to) return { to, contact: c, name: c.name };
-  }
-  const to = whatsappOf(source.client);
-  return to ? { to, name: source.client.tradeName } : null;
+  const people = [...new Set([contact, primary, ...source.contacts.filter((c) => !isAccountantContact(c))])].filter((c) => c !== undefined);
+  const found = new Map<string, BillingNumber<C>>();
+  const add = (to: string, who: Omit<BillingNumber<C>, "to">) => {
+    if (to && !found.has(to)) found.set(to, { to, ...who });
+  };
+  for (const c of people) add(whatsappOf(c), { contact: c, name: c.name });
+  add(whatsappOf(client), { name: client.tradeName });
+  add(whatsappDigits(client.whatsapp2), { name: client.tradeName, second: true });
+  for (const c of people) add(mobileDigits(c.phone), { contact: c, name: c.name });
+  add(mobileDigits(client.phone), { name: client.tradeName });
+  return [...found.values()];
+}
+
+/** Número que recebe o boleto quando ninguém escolhe outro. null: não há número do cliente para o WhatsApp. */
+export function billingMobile<C extends Person>(source: RecipientSource<C>): BillingNumber<C> | null {
+  return billingNumbers(source)[0] ?? null;
 }
 
 /** O cliente tem telefone fixo no campo «Telefone» (dele ou de um contato que não é o contador)? */

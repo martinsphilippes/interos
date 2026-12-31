@@ -1,6 +1,6 @@
 /** Filtro e marcação da tela «Enviar boletos»: o que os dois botões mandam é o que está visível e marcado. */
 import { describe, expect, it } from "vitest";
-import { chosenToSend, filterSends } from "@/components/finance/boleto-send-model";
+import { chosenToSend, filterSends, numberChoices, reachedBefore, secondWaiting, suggestedNumber } from "@/components/finance/boleto-send-model";
 import type { BoletoSendRow } from "@/server/finance/boleto-send";
 
 const row = (id: string, patch: Partial<BoletoSendRow> = {}): BoletoSendRow =>
@@ -28,5 +28,28 @@ describe("tela «Enviar boletos»", () => {
     expect(ids(chosenToSend(rows, all))).toEqual(["a", "b", "c"]);
     expect(ids(chosenToSend(rows, (id) => id === "b"))).toEqual(["a", "c"]);
     expect(ids(chosenToSend(filterSends(rows, { search: "padaria", competence: "" }), all))).toEqual(["a"]);
+  });
+
+  describe("outro número", () => {
+    const main = { to: "5588998112040", phone: "(88) 99811-2040", who: "Ana" };
+    const second = { to: "5588982150036", phone: "(88) 98215-0036", who: "Segundo WhatsApp", second: true as const };
+    const sent = (patch: Partial<BoletoSendRow> = {}) => row("x", { group: "enviado", status: "lida", to: main.to, numbers: [main, second], ...patch });
+
+    it("sugere o segundo WhatsApp que ainda não recebeu e diz o que houve em cada número", () => {
+      expect(suggestedNumber(sent())).toBe(second.to);
+      expect(numberChoices(sent()).map((c) => c.label)).toEqual(["(88) 99811-2040 · Ana · lido", "(88) 98215-0036 · Segundo WhatsApp"]);
+      expect(suggestedNumber(sent({ numbers: [main] }))).toBe("");
+      expect(suggestedNumber(sent({ to: second.to, before: [{ to: main.to, status: "lida", at: "" }] }))).toBe("");
+    });
+
+    it("«Marcar quem tem segundo WhatsApp» deixa de fora quem já recebeu nele", () => {
+      const done = { ...sent({ to: second.to }), id: "feito" };
+      expect(ids(secondWaiting([sent(), done, sent({ group: "fila" }), sent({ numbers: [main] })]))).toEqual(["x"]);
+    });
+
+    it("falha do segundo número não apaga que o primeiro recebeu", () => {
+      expect(reachedBefore(sent({ group: "falha", status: "falha", before: [{ to: main.to, status: "lida", at: "" }] }))).toBe(true);
+      expect(reachedBefore(sent({ group: "falha", status: "falha" }))).toBe(false);
+    });
   });
 });

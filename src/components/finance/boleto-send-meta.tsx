@@ -45,6 +45,9 @@ function missingStep(meta: MetaSendStatus): { text: React.ReactNode; action?: "c
   return { action: "editar", text: "A Meta recusou a mensagem. Mude o texto e mande de novo." };
 }
 
+/** Dá para mandar pela Meta agora: tudo ligado, mensagem aprovada e nada parado. */
+export const canSendByMeta = (meta: MetaSendStatus): boolean => !missingStep(meta) && !meta.stop;
+
 /** O que vale saber da mensagem aprovada antes de enviar. */
 function templateWarnings({ state, kind, marketing, buttonsPending }: MetaSendStatus["template"]): string[] {
   const out: string[] = [];
@@ -87,7 +90,7 @@ export function MetaSendCard({
   // Token vencido, conta errada…: a Meta não responde sobre a mensagem, então o que falta nela não importa agora.
   const reviewStopped = stopsTemplateReview(stop);
   const missing = missingStep(meta);
-  const canSend = !missing && !stop;
+  const canSend = canSendByMeta(meta);
   const room = dailyRoom(meta.limit, meta.used);
   const canEdit = Boolean(message) && canEditTemplates && canEditMessage;
   const button = "h-11 md:h-9";

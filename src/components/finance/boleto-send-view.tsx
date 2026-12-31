@@ -22,8 +22,9 @@ import { SearchInput } from "@/components/ui/search-input";
 import { Select } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { DeviceSendCard } from "./boleto-send-device";
-import { MetaSendCard } from "./boleto-send-meta";
-import { chosenToSend, filterSends, SEND_GROUPS } from "./boleto-send-model";
+import { canSendByMeta, MetaSendCard } from "./boleto-send-meta";
+import { canResend, chosenToSend, filterSends, MAX_RESEND, reachedBefore, secondWaiting, SEND_GROUPS } from "./boleto-send-model";
+import { OtherNumberDialog } from "./boleto-send-other";
 import { Notice, openConversation, type DeviceTarget } from "./boleto-send-parts";
 import { usePortalLinks } from "./boleto-send-portal";
 import { createDeviceRun } from "./device-run";
@@ -67,6 +68,9 @@ export function BoletoSendView({
   const [group, setGroup] = React.useState<SendGroup>("enviar");
   const [search, setSearch] = React.useState("");
   const [competence, setCompetence] = React.useState("");
+  // Marcados para outro número: ficam marcados enquanto a pessoa procura o próximo.
+  const [picks, setPicks] = React.useState<ReadonlySet<string>>(new Set());
+  const [resending, setResending] = React.useState<BoletoSendRow[] | null>(null);
 
   const [run] = React.useState(() => createDeviceRun({ step: (step) => stepDeviceSendsAction(step), open: (c) => openConversation(c, targetOf(targetStore.read())), outbox }));
   const device = React.useSyncExternalStore(run.subscribe, run.state, run.state);
@@ -169,11 +173,18 @@ export function BoletoSendView({
           group={group}
           rows={found.filter((r) => r.group === group)}
           leftOut={leftOut}
+          resend={{
+            picked: rows.filter((r) => picks.has(r.id) && canResend(r)),
+            enabled: canSendByMeta(meta),
+            pick: (ids, on) => setPicks((all) => (on ? new Set([...all, ...ids]) : new Set([...all].filter((id) => !ids.includes(id))))),
+            open: setResending,
+          }}
           onPortal={canOpenPortal ? portal.show : undefined}
           empty={rows.length === 0 ? "nada" : search || competence ? "filtro" : "grupo"}
         />
       </Card>
       {portal.dialog}
+      {resending ? <OtherNumberDialog rows={resending} meta={meta} onSent={(ids) => setPicks((all) => new Set([...all].filter((id) => !ids.includes(id))))} onClose={() => setResending(null)} /> : null}
     </div>
   );
 }
@@ -206,6 +217,11 @@ function RowStatus({ row }: { row: BoletoSendRow }) {
       </Badge>
       {row.note ? <span className="max-w-80 whitespace-normal text-xs text-danger-fg">{row.note}</span> : null}
       {detail ? <span className="text-xs text-muted">{detail}</span> : null}
+      {row.before?.map((s) => (
+        <span key={s.at} className="whitespace-normal text-xs text-muted">
+          Antes: {[s.phone, BOLETO_SEND_LABELS[s.status].toLowerCase(), formatDateTime(s.at)].filter(Boolean).join(" · ")}
+        </span>
+      ))}
     </span>
   );
 }
@@ -230,9 +246,18 @@ function RowDocs({ row, onPortal }: { row: BoletoSendRow; onPortal?: (row: Bolet
   );
 }
 
+/** Envio para outro número: quem está marcado e como abrir a escolha. */
+interface Resend {
+  picked: BoletoSendRow[];
+  /** A Meta pode enviar agora. */
+  enabled: boolean;
+  pick: (ids: string[], on: boolean) => void;
+  open: (rows: BoletoSendRow[]) => void;
+}
+
 type Act = (action: () => Promise<ActionResult<unknown>>, success: string) => void;
 
-function RowActions({ row, act, pending }: { row: BoletoSendRow; act: Act; pending: boolean }) {
+function RowActions({ row, act, pending, resend }: { row: BoletoSendRow; act: Act; pending: boolean; resend: Resend }) {
   const button = "h-11 md:h-8 pointer-coarse:h-11";
   if (row.group === "impedido")
     return (
@@ -251,10 +276,31 @@ function RowActions({ row, act, pending }: { row: BoletoSendRow; act: Act; pendi
         </Button>
       </span>
     );
-  if ((row.group === "fila" && row.status === "na_fila") || row.group === "falha")
+  const other = (
+    <Button variant="outline" size="sm" className={button} disabled={!resend.enabled || pending} aria-label={`Enviar para outro número de ${row.client}`} onClick={() => resend.open([row])}>
+      Outro número
+    </Button>
+  );
+  if (row.group === "enviado" || (row.group === "enviar" && row.numbers.length > 1)) return other;
+  if (row.group === "falha")
     return (
-      <Button variant="outline" size="sm" className={button} disabled={pending} onClick={() => act(() => returnBoletoSendsAction({ billingIds: [row.id] }), "De volta para «A enviar»")}>
-        {row.group === "falha" ? "Tentar de novo" : "Tirar da fila"}
+      <span className="flex flex-wrap justify-end gap-2">
+        {other}
+        {reachedBefore(row) ? (
+          <Button variant="ghost" size="sm" className={button} disabled={pending} onClick={() => act(() => returnBoletoSendsAction({ billingIds: [row.id] }), "Fica valendo o envio anterior")}>
+            Deixar como estava
+          </Button>
+        ) : (
+          <Button variant="outline" size="sm" className={button} disabled={pending} onClick={() => act(() => returnBoletoSendsAction({ billingIds: [row.id] }), "De volta para «A enviar»")}>
+            Tentar de novo
+          </Button>
+        )}
+      </span>
+    );
+  if (row.group === "fila" && row.status === "na_fila")
+    return (
+      <Button variant="outline" size="sm" className={button} disabled={pending} onClick={() => act(() => returnBoletoSendsAction({ billingIds: [row.id] }), "Fora da fila")}>
+        Tirar da fila
       </Button>
     );
   return null;
@@ -264,12 +310,14 @@ function SendList({
   group,
   rows,
   leftOut,
+  resend,
   onPortal,
   empty,
 }: {
   group: SendGroup;
   rows: BoletoSendRow[];
   leftOut: LeftOut;
+  resend: Resend;
   onPortal?: (row: BoletoSendRow) => void;
   empty: "nada" | "filtro" | "grupo";
 }) {
@@ -280,7 +328,11 @@ function SendList({
   const marked = canMark ? rows.filter((r) => !leftOut.has(r.id)) : [];
   const out = rows.length - marked.length;
   // Sem saber se a mensagem saiu, só uma por uma, com alguém olhando.
-  const retry = group === "falha" ? rows.filter((r) => !r.uncertain) : [];
+  const retry = group === "falha" ? rows.filter((r) => !r.uncertain && !reachedBefore(r)) : [];
+  const canPick = group === "enviado" || group === "falha";
+  const isPicked = (r: BoletoSendRow) => resend.picked.some((p) => p.id === r.id);
+  const second = canPick ? secondWaiting(rows).filter((r) => !isPicked(r)) : [];
+  const hasMark = canMark || canPick;
 
   if (rows.length === 0) {
     if (empty === "nada") return <EmptyState icon={<MessageCircle />} title="Nenhum boleto para enviar" description="Os boletos aparecem aqui depois de emitidos no banco, em Cobranças." />;
@@ -288,9 +340,38 @@ function SendList({
   }
 
   const visible = paginate(rows, Math.min(page, Math.ceil(rows.length / PAGE_SIZE)), PAGE_SIZE);
-  const mark = (r: BoletoSendRow) => <MarkBox checked={!leftOut.has(r.id)} onChange={(on) => (on ? leftOut.remove([r.id]) : leftOut.add([r.id]))} label={`Enviar para ${r.client}`} />;
+  const mark = (r: BoletoSendRow) =>
+    canPick ? <MarkBox checked={isPicked(r)} onChange={(on) => resend.pick([r.id], on)} label={`Enviar para outro número de ${r.client}`} /> : <MarkBox checked={!leftOut.has(r.id)} onChange={(on) => (on ? leftOut.remove([r.id]) : leftOut.add([r.id]))} label={`Enviar para ${r.client}`} />;
   return (
     <div>
+      {canPick ? (
+        <div className="flex min-h-12 flex-wrap items-center justify-between gap-2 border-b border-border bg-surface-muted px-4 py-2 text-sm">
+          <span aria-live="polite" className={resend.picked.length > 0 ? "font-medium" : "text-muted"}>
+            {resend.picked.length > MAX_RESEND
+              ? `${formatNumber(resend.picked.length)} marcados: envie até ${MAX_RESEND} de cada vez`
+              : resend.picked.length > 0
+                ? `${formatNumber(resend.picked.length)} marcado${resend.picked.length === 1 ? "" : "s"} para outro número`
+                : "Marque quem deve receber em outro número."}
+          </span>
+          <span className="flex flex-wrap gap-2">
+            {second.length > 0 ? (
+              <Button variant="outline" size="sm" className="h-11 md:h-8" onClick={() => resend.pick(second.map((r) => r.id), true)}>
+                Marcar quem tem segundo WhatsApp ({formatNumber(second.length)})
+              </Button>
+            ) : null}
+            {resend.picked.length > 0 ? (
+              <>
+                <Button variant="outline" size="sm" className="h-11 md:h-8" onClick={() => resend.pick(resend.picked.map((r) => r.id), false)}>
+                  Desmarcar todos
+                </Button>
+                <Button size="sm" className="h-11 md:h-8" disabled={!resend.enabled || resend.picked.length > MAX_RESEND} onClick={() => resend.open(resend.picked)}>
+                  Escolher os números
+                </Button>
+              </>
+            ) : null}
+          </span>
+        </div>
+      ) : null}
       {canMark || retry.length > 1 ? (
         <div className="flex min-h-12 flex-wrap items-center justify-between gap-2 border-b border-border bg-surface-muted px-4 py-2 text-sm">
           {canMark ? (
@@ -327,7 +408,7 @@ function SendList({
       <ul className="flex flex-col divide-y divide-border md:hidden">
         {visible.map((r) => (
           <li key={r.id} className="flex items-start gap-3 px-4 py-3">
-            {canMark ? mark(r) : null}
+            {hasMark ? mark(r) : null}
             <div className="min-w-0 flex-1">
               <p className="truncate font-medium">{r.client}</p>
               <p className="text-xs text-muted">{[r.phone, r.contact].filter(Boolean).join(" · ") || "Sem celular"}</p>
@@ -341,7 +422,7 @@ function SendList({
               )}
               <div className="-mb-2 flex flex-wrap items-center justify-between gap-x-4">
                 <RowDocs row={r} onPortal={onPortal} />
-                <RowActions row={r} act={act} pending={pending} />
+                <RowActions row={r} act={act} pending={pending} resend={resend} />
               </div>
             </div>
           </li>
@@ -351,7 +432,7 @@ function SendList({
         <Table wrapperClassName="@container" className="min-w-[600px]">
           <TableHeader>
             <TableRow>
-              {canMark ? (
+              {hasMark ? (
                 <TableHead className="w-10">
                   <span className="sr-only">Marcar para enviar</span>
                 </TableHead>
@@ -368,8 +449,8 @@ function SendList({
           <TableBody>
             {visible.map((r) => (
               <TableRow key={r.id}>
-                {canMark ? <TableCell className="w-10">{mark(r)}</TableCell> : null}
-                <TableCell className={cn("font-medium", canMark ? "max-w-[340px]" : "max-w-[210px] whitespace-normal @4xl:max-w-[280px]")}>
+                {hasMark ? <TableCell className="w-10">{mark(r)}</TableCell> : null}
+                <TableCell className={cn("font-medium", canMark ? "max-w-[340px]" : cn("whitespace-normal @4xl:max-w-[280px]", canPick ? "max-w-[160px] @3xl:max-w-[210px]" : "max-w-[210px]"))}>
                   <span className={canMark ? "block truncate" : "line-clamp-2"}>
                     <ScreenLink href={`/clientes/${r.clientId}`} className="hover:text-brand" fallback={r.client}>
                       {r.client}
@@ -386,14 +467,14 @@ function SendList({
                   <span className="block text-xs text-muted">vence {formatDate(r.dueDate)}</span>
                 </TableCell>
                 {canMark ? null : (
-                  <TableCell className="min-w-[11rem] @4xl:min-w-[13rem]">
+                  <TableCell className="min-w-[9.5rem] @3xl:min-w-[11rem] @4xl:min-w-[13rem]">
                     <RowStatus row={r} />
                   </TableCell>
                 )}
                 <TableCell>
                   <span className="-my-1 flex flex-wrap items-center justify-end gap-x-4 @3xl:flex-nowrap">
                     <RowDocs row={r} onPortal={onPortal} />
-                    <RowActions row={r} act={act} pending={pending} />
+                    <RowActions row={r} act={act} pending={pending} resend={resend} />
                   </span>
                 </TableCell>
               </TableRow>

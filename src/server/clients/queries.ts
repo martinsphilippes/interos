@@ -201,7 +201,7 @@ function matchesSearch(client: Client, contactNames: string[], term: string, ter
   const haystack = [client.tradeName, client.legalName, client.address?.city, client.email, ...contactNames].map(normalizeText).join(" ");
   if (haystack.includes(term)) return true;
   if (termDigits.length >= 4) {
-    return [client.document, client.phone, client.whatsapp].some((v) => digits(v).includes(termDigits));
+    return [client.document, client.phone, client.whatsapp, client.whatsapp2].some((v) => digits(v).includes(termDigits));
   }
   return false;
 }
