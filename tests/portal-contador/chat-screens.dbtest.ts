@@ -469,7 +469,9 @@ describe("arquivos", () => {
     const page = await media(w, "nada", {}, { accept: "text/html" });
     expect([page.status, await page.text()]).toEqual([404, expect.stringContaining("Voltar às conversas")]);
     jar.clear();
-    expect(await (await media(w, m.id, {}, { accept: "text/html" })).text()).toContain("sessão expirou");
+    // Sem sessão: a tela de entrar, que depois volta a este arquivo.
+    const signIn = await media(w, m.id, {}, { accept: "text/html" });
+    expect([signIn.status, signIn.headers.get("location")]).toEqual([303, expect.stringMatching(/^\/login\?(sessao=expirada&)?next=%2Fapi%2Fportal-contador%2F/)]);
   });
 
   describe("do DriveInter", () => {
