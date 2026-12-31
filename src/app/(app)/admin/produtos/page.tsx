@@ -17,6 +17,8 @@ import { PriceSimulator } from "@/components/products/price-simulator";
 import { ImportProductsDialog } from "@/components/products/import-products-dialog";
 import { DownloadProductTemplateMenu } from "@/components/products/download-product-template";
 import type { ProductTab } from "@/components/products/model";
+import { PlansCard } from "@/components/admin/plans-card";
+import { listPlans } from "@/server/plans/queries";
 
 export const metadata: Metadata = { title: "Produtos" };
 
@@ -80,7 +82,8 @@ export default async function ProdutosPage({ searchParams }: { searchParams: Sea
   }
 
   const permissions = { create: can(user, "admin.produtos.criar"), edit: can(user, "admin.produtos.editar"), toggle: can(user, "admin.produtos.ativar") };
-  const { products, templates } = await listProductsForAdmin({ paidToday: permissions.edit });
+  const seePlans = can(user, "admin.produtos.planos.ver");
+  const [{ products, templates }, plans] = await Promise.all([listProductsForAdmin({ paidToday: permissions.edit }), seePlans ? listPlans() : Promise.resolve([])]);
 
   const active = products.filter((p) => p.active);
   const recurring = active.filter((p) => p.billingType !== "unico");
@@ -131,6 +134,13 @@ export default async function ProdutosPage({ searchParams }: { searchParams: Sea
       <Suspense fallback={null}>
         <ProductsWorkspace products={products} templates={templates} permissions={permissions} />
       </Suspense>
+      {seePlans ? (
+        <PlansCard
+          plans={plans}
+          products={products.filter((p) => p.active).map((p) => ({ id: p.id, name: p.name }))}
+          can={{ create: can(user, "admin.produtos.planos.criar"), edit: can(user, "admin.produtos.planos.editar"), toggle: can(user, "admin.produtos.planos.ativar") }}
+        />
+      ) : null}
     </PageContainer>
   );
 }

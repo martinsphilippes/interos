@@ -100,7 +100,7 @@ function normalizeItems(items: NonNullable<AmendmentInput["items"]>, previous: P
   const refs = reattachErpRefs(items, [...previous, ...erpRefs]);
   return items.map((i, index) => {
     const erp = refs[index];
-    const item: ProposalItem = { productId: i.productId, productName: i.productName, quantity: i.quantity, setupValue: round2(i.setupValue), monthlyValue: round2(i.monthlyValue), hardwareValue: round2(i.hardwareValue), discountPct: i.discountPct, ...(erp ? { erp } : {}) };
+    const item: ProposalItem = { productId: i.productId, productName: i.productName, quantity: i.quantity, setupValue: round2(i.setupValue), monthlyValue: round2(i.monthlyValue), hardwareValue: round2(i.hardwareValue), discountPct: i.discountPct, ...(i.planId ? { planId: i.planId, planName: i.planName } : {}), ...(erp ? { erp } : {}) };
     const prior = previous.find((p) => p.since && contractItemKey(p) === contractItemKey(item));
     return prior?.since ? { ...item, since: prior.since } : item;
   });

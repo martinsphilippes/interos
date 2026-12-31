@@ -100,10 +100,20 @@ export const KEYS_AFTER_T0: readonly string[] = [
   // Churn), só leitura; a configuração é de gestores. Regras provadas em tests/ponto/ponto.test.ts.
   "cs.ponto.ver",
   "cs.ponto.configuracao.ver",
+  // Comissões v3: simulador e reaplicação retroativa das regras; Remuneração variável (tela nova de Financeiro, item
+  // novo no menu depois de Comissões); planos comerciais (seção nova em Administração › Produtos).
+  "financeiro.comissoes.regras.simular",
+  "financeiro.comissoes.regras.reaplicar",
+  "financeiro.remuneracao-variavel.ver",
+  "financeiro.remuneracao-variavel.fechar",
+  "admin.produtos.planos.ver",
+  "admin.produtos.planos.criar",
+  "admin.produtos.planos.editar",
+  "admin.produtos.planos.ativar",
 ];
 
 /** Rotas de telas novas em módulos antigos (itens de menu criados depois do T0). */
-export const HREFS_AFTER_T0: readonly string[] = ["/financeiro/faturamento", "/estoque", "/compras", "/admin/empresas-erp", "/admin/parceiros", "/certificados", "/cs/ponto"];
+export const HREFS_AFTER_T0: readonly string[] = ["/financeiro/faturamento", "/estoque", "/compras", "/admin/empresas-erp", "/admin/parceiros", "/certificados", "/cs/ponto", "/financeiro/remuneracao-variavel"];
 
 /** A chave (ou tela) pertence a um módulo criado depois do T0 (ou é uma chave nova)? */
 export function isAfterT0Key(key: string): boolean {
