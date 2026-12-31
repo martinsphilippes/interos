@@ -12,7 +12,7 @@ export const SEND_GROUPS: { key: SendGroup; label: string; always?: boolean }[] 
   { key: "impedido", label: "Não dá para enviar" },
 ];
 
-const plain = (text: string) =>
+export const plain = (text: string) =>
   text
     .normalize("NFD")
     .replace(/\p{Diacritic}/gu, "")

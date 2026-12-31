@@ -14,6 +14,7 @@ import "server-only";
  * 8. Alertas do gerente (fila cheia, SLA em risco, cliente sem resposta, pausa longa), quando ligados.
  * 9. Arquivos do WhatsApp que não puderam ser baixados na hora (até a Meta apagá-los, em 7 dias).
  * 10. Boletos na fila de envio em lote pela Meta (tela «Enviar boletos»).
+ * 11. Carnês em emissão (tela «Carnês»), com o tempo que sobrar.
  * Também: a conferência rápida dos pagamentos no banco (src/server/finance/bank-payments.ts, `watchBankPayments`), as
  * gravações vencidas, os relatórios agendados e a rotina do ERP Intercert.
  * No fim, grava a hora da execução (a tela «Ativação dos canais» mostra se o agendador está rodando).
@@ -35,6 +36,9 @@ const MENU_TIMEOUT_MS = 10 * 60_000;
 const MEDIA_BUDGET_MS = 20_000;
 /** Tempo para começar novos envios de boletos: o que sobra sai na próxima execução. */
 const BOLETO_BUDGET_MS = 100_000;
+/** Carnês: no máximo isto, e só até este ponto da execução (a rota tem 5 minutos, e um boleto começado termina). */
+const CARNE_BUDGET_MS = 150_000;
+const CARNE_UNTIL_MS = 230_000;
 export const STATE_SETTING = "central_agendador";
 
 export interface CentralSweepReport {
@@ -58,6 +62,7 @@ async function openConversations(): Promise<Conversation[]> {
 export async function runCentralSweep(now: Date = new Date()): Promise<CentralSweepReport> {
   const report: CentralSweepReport = { ranAt: now.toISOString(), steps: [] };
   const t = now.getTime();
+  const started = Date.now();
   const auto = await getAutoMessages();
 
   await step(report, "menu sem resposta", async () => {
@@ -182,6 +187,11 @@ export async function runCentralSweep(now: Date = new Date()): Promise<CentralSw
   await step(report, "pagamentos no banco", async () => {
     const { watchBankPayments, watchSummary } = await import("@/server/finance/bank-payments");
     return watchSummary(await watchBankPayments(now));
+  });
+
+  await step(report, "carnês", async () => {
+    const { runCarneQueue } = await import("@/server/finance/carne-batch");
+    return runCarneQueue(Math.min(CARNE_BUDGET_MS, CARNE_UNTIL_MS - (Date.now() - started)));
   });
 
   await step(report, "registro da execução", async () => {

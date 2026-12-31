@@ -9,6 +9,7 @@ import "server-only";
 import { randomUUID } from "node:crypto";
 import { billingHasBoleto, chargeCheckProblems, emissionBlocker, manualEmissionNeedsCheck } from "@/domain/billing-emission";
 import { boletoPrintModel, hasPrintableBoleto } from "@/domain/boleto-print";
+import { currentSend, sendsBefore, wasSent } from "@/domain/boleto-send";
 import { keepsRecurringBillings } from "@/domain/contract-billing-early";
 import { coveredAnniversaries, hasReadjustmentRule, readjustmentFloor, readjustmentSchedule } from "@/domain/readjustment";
 import { COLLECTIONS, type Billing, type Client, type Contract, type ContractAmendment, type UserRef } from "@/domain/types";
@@ -88,6 +89,22 @@ export function planCarne(contract: Contract, billings: Billing[], input: { mont
   return { sheets, toCreate: allowed.length, starts: all.map((b) => ({ installment: b.installment ?? 0, dueDate: b.dueDate })) };
 }
 
+/** O boleto desta mensalidade já foi (ou está indo) ao cliente pelo WhatsApp. */
+const alreadySent = (b: Billing) => {
+  const send = currentSend(b);
+  return Boolean(send && (send.status !== "falha" || sendsBefore(send)?.some((s) => wasSent(s.status))));
+};
+
+/**
+ * Parcela em que o carnê do lote começa: a primeira que vence no mês pedido ou depois dele (`month`, AAAA-MM) ou, sem
+ * mês, a primeira que o cliente ainda não recebeu pelo WhatsApp. Passadas todas as que existem, a próxima a criar.
+ */
+export function carneStart(billings: Billing[], today: string, month?: string): number {
+  const open = billings.filter((b) => upcoming(b, today)).sort((a, b) => (a.installment ?? 0) - (b.installment ?? 0));
+  const first = open.find((b) => (month ? dateKey(b.dueDate).slice(0, 7) >= month : !alreadySent(b)));
+  return first?.installment ?? lastRecurringBilling(billings).installment + 1;
+}
+
 export interface CarnePreview extends CarnePlan {
   /** Nada pode ser emitido (banco desligado, certificado…). */
   notReady?: string;
@@ -136,11 +153,15 @@ export async function previewCarne(input: CarneInput, now: Date = new Date()): P
   return { ...plan, ...(notReady ? { notReady } : {}), warnings };
 }
 
-/** Cria as mensalidades que faltam e marca as folhas. Devolve a cobrança de cada parcela, para a tela emitir. */
-export async function prepareCarne(input: CarneInput, actor: UserRef, now: Date = new Date()): Promise<{ carneId: string; sheets: { installment: number; billingId: string; ready: boolean }[] }> {
+export const CARNE_NEEDS_CHECK = "Há mensalidade para emissão manual: confira no Net Empresa e gere o carnê na página do contrato";
+
+/** Cria as mensalidades que faltam e marca as folhas (`batch`: com o carnê já numerado pela fila). Devolve a cobrança de cada parcela, para a tela emitir. */
+export async function prepareCarne(input: CarneInput, actor: UserRef, now: Date = new Date(), batch?: { carneId: string }): Promise<{ carneId: string; sheets: { installment: number; billingId: string; ready: boolean }[] }> {
   const notReady = billingProviderConnected() ? await providerBlocker(now) : "Nenhum banco conectado para emitir boletos";
   if (notReady) throw new BusinessError(notReady);
   let { plan } = await loadPlan(input, now);
+  // No lote ninguém confere o Net Empresa cliente por cliente.
+  if (batch && plan.sheets.some((s) => s.needsCheck)) throw new BusinessError(CARNE_NEEDS_CHECK);
   if (plan.toCreate > 0) {
     await generateNextBillings(input.contractId, actor, { months: plan.toCreate, source: "manual", reason: `Carnê de ${plural(plan.sheets.length, "mês", "meses")}` });
     ({ plan } = await loadPlan(input, now));
@@ -148,7 +169,7 @@ export async function prepareCarne(input: CarneInput, actor: UserRef, now: Date 
   const blocked = plan.sheets.find((s) => s.problem || !s.billingId);
   if (blocked) throw new BusinessError(`${blocked.label}: ${blocked.problem ?? "a cobrança não foi criada, tente de novo"}`);
   const contract = (await getById<Contract>(COLLECTIONS.contracts, input.contractId))!;
-  const carneId = `carne_${randomUUID().replaceAll("-", "").slice(0, 16)}`;
+  const carneId = batch?.carneId ?? `carne_${randomUUID().replaceAll("-", "").slice(0, 16)}`;
   const at = nowIso();
   const total = plan.sheets.length;
   await docdb.runTransaction(async (tx) => {
@@ -170,7 +191,7 @@ export async function prepareCarne(input: CarneInput, actor: UserRef, now: Date 
   return { carneId, sheets: plan.sheets.map((s) => ({ installment: s.installment, billingId: s.billingId!, ready: s.ready })) };
 }
 
-const ofCarne = async (contractId: string, carneId: string) =>
+export const ofCarne = async (contractId: string, carneId: string) =>
   (await list<Billing>(COLLECTIONS.billing, { where: [["contractId", "==", contractId]] })).filter((b) => b.carne?.id === carneId).sort((a, b) => a.carne!.sheet - b.carne!.sheet);
 
 /** «Desfazer carnê»: os boletos continuam valendo e voltam para o envio pelo WhatsApp. */
@@ -189,7 +210,7 @@ export async function undoCarne(contractId: string, carneId: string, actor: User
     clientId: contract.clientId,
     entity: { type: "contract", id: contract.id },
     title: `Carnê desfeito · ${contract.number}`,
-    description: "Os boletos continuam valendo e voltam para o envio pelo WhatsApp.",
+    description: own.some((b) => b.status === "aberta" || b.status === "vencida") ? "Os boletos continuam valendo e voltam para o envio pelo WhatsApp." : "Não havia mais folha a pagar.",
     department: "financeiro",
     payload: { contractId, carneId, billingIds: own.map((b) => b.id) },
   });

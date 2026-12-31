@@ -1,4 +1,4 @@
-import { CARNE_MAX_MONTHS } from "@/domain/carne";
+import { CARNE_BATCH_LIMIT, CARNE_MAX_MONTHS } from "@/domain/carne";
 import { STANDALONE_DESCRIPTION_MAX, STANDALONE_MAX_MONTHS } from "@/domain/standalone-billing";
 import { isValidCpf } from "@/domain/documents";
 import { billingHasBoleto, BULK_LIMIT } from "@/domain/billing-emission";
@@ -404,6 +404,21 @@ export const carneSchema = z.object({
 });
 export type CarneInput = z.infer<typeof carneSchema>;
 export const undoCarneSchema = z.object({ contractId: id("Contrato"), carneId: id("Carnê") });
+
+/** Tela «Carnês»: os contratos marcados, com a mesma quantidade de meses para todos. */
+export const carneBatchPreviewSchema = z.object({
+  contractIds: z.array(id("Contrato")).min(1, "Marque ao menos um cliente").max(CARNE_BATCH_LIMIT, `Até ${CARNE_BATCH_LIMIT} clientes por vez`).transform((ids) => Array.from(new Set(ids))),
+  months: carneSchema.shape.months,
+  /** Mês do primeiro vencimento (AAAA-MM); sem ele, o primeiro que o cliente ainda não recebeu pelo WhatsApp. */
+  month: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, "Mês inválido").optional(),
+});
+/** Confirmação: a parcela inicial de cada contrato vem da prévia, para sair o que a pessoa conferiu. */
+export const carneBatchSchema = z.object({
+  items: z.array(z.object({ contractId: id("Contrato"), start: z.number().int().min(1) })).min(1, "Marque ao menos um cliente").max(CARNE_BATCH_LIMIT, `Até ${CARNE_BATCH_LIMIT} clientes por vez`),
+  months: carneSchema.shape.months,
+});
+export const carneQueueSchema = z.object({ command: z.enum(["andar", "parar", "continuar", "esvaziar"]) });
+export const carnePrintedSchema = undoCarneSchema.extend({ printed: z.boolean() });
 
 export const manualContractSchema = z.object({
   clientId: id("Cliente"),
