@@ -2,7 +2,7 @@ import { requireApiPermission } from "@/server/auth/session";
 import { isUserFacingError } from "@/server/auth/errors";
 import { mediaErrorResponse, openConversationMedia, regenerateSentBoleto } from "@/server/conversations/media-access";
 import { streamFile, streamFileRange } from "@/server/files/store";
-import { htmlErrorPage, storedFileHeaders, wantsHtml } from "@/server/files/http";
+import { fileDenied, htmlErrorPage, storedFileHeaders, wantsHtml } from "@/server/files/http";
 import { isInlineMedia } from "@/domain/whatsapp-media";
 import { parseByteRange } from "@/domain/stored-files";
 
@@ -16,7 +16,7 @@ export const maxDuration = 300;
 export async function GET(request: Request, { params }: { params: Promise<{ id: string; mensagem: string }> }) {
   const page = wantsHtml(request);
   const user = await requireApiPermission("comunicacao.central.ver");
-  if (user instanceof Response) return page ? htmlErrorPage(user.status, "Entre no INTEROS para abrir o arquivo da conversa.") : user;
+  if (user instanceof Response) return fileDenied(request, user);
   const { id, mensagem } = await params;
   try {
     const wantsDownload = new URL(request.url).searchParams.get("download") === "1";

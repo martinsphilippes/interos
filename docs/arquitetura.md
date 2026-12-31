@@ -33,6 +33,10 @@
   `users.sessionsRevokedAt` × hora da sessão (`iatMs`: o início da entrada, em ms, tomado antes de perguntar ao
   Supabase). Logins são vinculados ao usuário por `auth.users.raw_app_meta_data.interos_uid` e
   geridos por `authAdmin` (`src/server/auth/auth-admin.ts`, funções SQL restritas). Ver `src/server/auth/session.ts`.
+- Renovação: com "Lembrar meu acesso", abrir uma página renova a validade por mais 14 dias (`src/proxy.ts`, no máximo uma
+  vez por dia; só o `exp` muda, então um corte continua derrubando o cookie). Vale também para o Portal do Contador.
+- Arquivo aberto pelo endereço (`/api/…`): rota de arquivo usa `fileDenied` e `fileProblem` (`src/server/files/http.ts`).
+  Sem sessão, vai ao login e volta ao arquivo; os outros erros são página legível. JSON só para a chamada da tela.
 - Multiempresa: todo documento tem `organizationId`. Onda 1 usa a organização única `intercert`
   (`ORG_ID` em `src/server/db.ts`). Toda consulta filtra por `organizationId`.
 
@@ -430,6 +434,16 @@ export async function createTask(input: unknown): Promise<ActionResult<{ id: str
   boletos voltam para a lista.
 - **Cancelamento, aditivo e reajuste** baixam os boletos como sempre; `noticeCarneCancelled` avisa o Financeiro para
   recolher o papel, e o contrato mostra quantas folhas foram canceladas. A prévia avisa quando o reajuste cai no meio.
+- **Tela «Carnês»** (`/financeiro/carnes`, tela `financeiro.carnes`, `src/server/finance/carne-batch.ts`,
+  `carnes-view.tsx`): *Gerar* marca até 50 clientes, com a mesma quantidade de meses; *Prontos* lista os carnês (também
+  os feitos no contrato) em Emitindo, Para imprimir, Com problema e Impresso (`Billing.carne.printedAt`), para abrir um a
+  um. Cada carnê começa na primeira mensalidade que o cliente ainda não recebeu pelo WhatsApp, ou no mês escolhido. Fica
+  de fora, com o motivo, quem já tem carnê a pagar, tem mensalidade para emissão manual ou dado que o banco recusaria.
+  - *Fila* (configuração `carnes_em_lote`, um item por contrato, com o carnê já numerado): `runCarneQueue` monta as
+    folhas e emite, depois da resposta da tela (200 s), no agendador de 5 minutos (com o tempo que sobrar) e, com a tela
+    aberta, assim que a rodada anterior acaba. Uma rodada por vez (`lease`); a que morre no meio recomeça pelo que falta.
+  - *Problemas*: recusa pula o resto daquele cliente e segue nos outros; 5 clientes recusados seguidos ou 2 dúvidas do
+    banco param a fila, com aviso. Sem banco pronto (certificado), tudo espera. No fim, quem pediu é avisado.
 
 ## Aditivos, renovação, cobrança recorrente e 3ª mensalidade (etapa 5, `src/server/finance/*`)
 - **Aditivo (D25)** = coleção `contract_amendments` (`cta_<contractId>_<n>`, número `<CT>-A<nn>`), UM em andamento

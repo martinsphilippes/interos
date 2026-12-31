@@ -26,6 +26,9 @@ export function isPortalPath(pathname: string): boolean {
   return path === PORTAL_HOME || path.startsWith(`${PORTAL_HOME}/`);
 }
 
+/** Arquivo do portal aberto pelo endereço (planilha, XML, documento): depois de entrar, só o parceiro volta a ele. */
+const isPortalFilePath = (raw: string): boolean => raw.startsWith("/api/portal-contador/");
+
 /** Caminho interno seguro: começa com uma barra só, sem barra invertida, sem caractere de controle, fora do login. */
 function isSafeInternalPath(raw: string): boolean {
   if (!raw.startsWith("/") || raw.startsWith("//")) return false;
@@ -43,7 +46,7 @@ function isSafeInternalPath(raw: string): boolean {
 export function safeNextFor(audience: Audience, raw: unknown): string {
   const home = audience === "parceiro" ? PORTAL_HOME : INTERNAL_HOME;
   if (typeof raw !== "string" || !raw || raw.length > MAX_NEXT || !isSafeInternalPath(raw)) return home;
-  const portal = isPortalPath(raw);
+  const portal = isPortalPath(raw) || isPortalFilePath(raw);
   if (audience === "parceiro") return portal ? raw : home;
   return portal ? home : raw;
 }

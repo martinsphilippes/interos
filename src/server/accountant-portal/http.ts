@@ -1,7 +1,8 @@
 /** Portal do Contador — respostas das rotas (src/app/api/portal-contador): JSON para a tela, página legível para quem abriu o endereço. */
 import { isUserFacingError } from "../auth/errors";
 import type { PartnerContext } from "../auth/partner-session";
-import { htmlErrorPage, wantsHtml } from "../files/http";
+import { PARTNER_SESSION_COOKIE } from "../auth/partner-session-token";
+import { htmlErrorPage, signInToOpen, wantsHtml } from "../files/http";
 import type { PartnerActor } from "../partners/service";
 
 export const actorOf = (ctx: PartnerContext): PartnerActor => ({ kind: "parceiro", id: ctx.user.id, name: ctx.user.name });
@@ -24,9 +25,11 @@ export interface BackLink {
   label: string;
 }
 
-/** Erro de quem abriu um endereço de arquivo: página legível na aba nova, JSON quando foi a tela que chamou. */
-export const fileError = (request: Request, status: number, message: string, back: BackLink): Response =>
-  wantsHtml(request) ? htmlErrorPage(status, message, status === 401 ? { href: "/login", label: "Entrar" } : back) : refuse(message, status);
+/** Erro de quem abriu um endereço de arquivo: a tela de entrar (sem sessão) ou página legível; JSON quando foi a tela que chamou. */
+export function fileError(request: Request, status: number, message: string, back: BackLink): Response {
+  if (!wantsHtml(request)) return refuse(message, status);
+  return status === 401 ? signInToOpen(request, PARTNER_SESSION_COOKIE) : htmlErrorPage(status, message, back);
+}
 
 /** Falha ao entregar um arquivo: com o motivo, quando ele é para a pessoa. */
 export function deliveryFailed(tag: string, request: Request, error: unknown, fallback: string, back: BackLink): Response {

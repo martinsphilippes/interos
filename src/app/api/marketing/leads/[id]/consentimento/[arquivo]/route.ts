@@ -3,7 +3,7 @@ import { requireApiPermission } from "@/server/auth/session";
 import { assertLeadInScope } from "@/server/marketing/access";
 import { completeConsentEvidenceUpload, evidenceErrorResponse, evidenceViewer, getActiveConsentEvidence, putConsentEvidenceChunk, toEvidenceRow } from "@/server/marketing/consent-evidence";
 import { readChunk, streamFile } from "@/server/files/store";
-import { htmlErrorPage, readBodyLimited, storedFileHeaders, wantsHtml } from "@/server/files/http";
+import { fileDenied, htmlErrorPage, readBodyLimited, storedFileHeaders, wantsHtml } from "@/server/files/http";
 import { isInlineEvidenceType } from "@/domain/consent-evidence";
 import { STORED_FILE_CHUNK_BYTES } from "@/domain/stored-files";
 
@@ -28,12 +28,7 @@ export async function GET(request: Request, { params }: Params) {
   // Aberto direto pelo navegador (link "Abrir"/"Baixar"): erros viram página legível em vez de JSON.
   const page = !url.searchParams.has("parte") && wantsHtml(request);
   const user = await requireApiPermission("marketing.leads.ver");
-  if (user instanceof Response) {
-    if (!page) return user;
-    return user.status === 401
-      ? htmlErrorPage(401, "Sua sessão expirou. Entre no INTEROS e abra o comprovante de novo.", { href: "/login", label: "Entrar no INTEROS" })
-      : htmlErrorPage(403, "Seu perfil não pode abrir comprovantes de leads.");
-  }
+  if (user instanceof Response) return page ? fileDenied(request, user, "Seu perfil não pode abrir comprovantes de leads.") : user;
   const { id, arquivo } = await params;
   const back = { href: `/marketing/leads?lead=${encodeURIComponent(id)}`, label: "Voltar à ficha do lead" };
   try {

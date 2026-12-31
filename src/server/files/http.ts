@@ -3,6 +3,8 @@ import "server-only";
  * Utilitários HTTP dos arquivos guardados em partes (rotas de envio e download).
  */
 
+import { SESSION_COOKIE } from "../auth/session-token";
+
 /** Lê o corpo binário (de um pedido ou de uma resposta) até `limit` bytes; acima disso para de ler e devolve null. */
 export async function readBodyLimited(source: Pick<Request | Response, "headers" | "body">, limit: number): Promise<Uint8Array | null> {
   const declared = Number(source.headers.get("content-length"));
@@ -63,6 +65,29 @@ export function htmlErrorPage(status: number, message: string, back: { href: str
       "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'",
     },
   });
+}
+
+/** Sem sessão ao abrir o endereço de um arquivo: a tela de entrar, que depois volta ao próprio arquivo. */
+export function signInToOpen(request: Request, sessionCookie: string): Response {
+  const { pathname, search } = new URL(request.url);
+  const query = new URLSearchParams();
+  // Cookie presente e recusado: `sessao=expirada` manda o proxy apagá-lo (sem isso, o login devolveria para cá em laço).
+  if ((request.headers.get("cookie") ?? "").split(";").some((c) => c.trim().startsWith(`${sessionCookie}=`))) query.set("sessao", "expirada");
+  query.set("next", `${pathname}${search}`);
+  return new Response(null, { status: 303, headers: { location: `/login?${query}`, "cache-control": "private, no-store" } });
+}
+
+/** Erro ao entregar um arquivo: página legível para quem abriu o endereço, JSON para a chamada da tela. */
+export function fileProblem(request: Request, status: number, message: string, back?: { href: string; label: string }): Response {
+  return wantsHtml(request) ? htmlErrorPage(status, message, back) : Response.json({ ok: false, error: message }, { status });
+}
+
+/** Recusa de requireApiPermission numa rota de arquivo: sem sessão, a tela de entrar; sem permissão, página legível. */
+export async function fileDenied(request: Request, denied: Response, message?: string): Promise<Response> {
+  if (!wantsHtml(request)) return denied;
+  if (denied.status === 401) return signInToOpen(request, SESSION_COOKIE);
+  const body = (await denied.clone().json().catch(() => ({}))) as { error?: string };
+  return htmlErrorPage(denied.status, message ?? body.error ?? "Você não tem acesso a este arquivo.");
 }
 
 /**

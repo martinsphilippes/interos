@@ -1,5 +1,4 @@
 import { cache } from "react";
-import { createHmac, timingSafeEqual } from "node:crypto";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { getById } from "../db";
@@ -19,16 +18,16 @@ import { can, canAny, resolvePermissions } from "./permissions";
 import { loadAccessDocs, permissionsForUser } from "./permission-store";
 import { ACCESS_DENIED_MESSAGE, PermissionError } from "./errors";
 import { PARTNER_SESSION_COOKIE } from "./partner-session-token";
+import { SESSION_COOKIE, SESSION_DAYS, decodeSession, encodeSession, sessionIssuedMs } from "./session-token";
 import { SESSION_LOCK_MESSAGE, SESSION_LOCK_REDIRECT, lockPermissions, sessionLockApplies, sessionLockReason, type SessionVia } from "./session-lock";
 
 // Fachada única de identidade e autorização: páginas e actions importam daqui.
 export { can, canAny, canSeeHref, resolvePermissions } from "./permissions";
 export { PermissionError, AuthenticationError, BusinessError, failAction, isUserFacingError, ACCESS_DENIED_MESSAGE } from "./errors";
 export { resolvePermissionsForUser } from "./permission-store";
+export { SESSION_COOKIE, decodeSession, encodeSession, sessionIssuedMs, type SessionPayload } from "./session-token";
 export { SESSION_LOCK_MESSAGE, SESSION_LOCK_REDIRECT, sessionLockLosses, type SessionVia } from "./session-lock";
 
-export const SESSION_COOKIE = "interos_session";
-const SESSION_DAYS = 14;
 
 /** Destino padrão de acesso negado em páginas (o Meu Dia mostra o aviso). */
 export const ACCESS_DENIED_REDIRECT = "/meu-dia?erro=sem-permissao";
@@ -47,71 +46,10 @@ export interface CreateSessionOptions {
    */
   issuedAtMs?: number;
   /**
-   * "Lembrar meu acesso" (padrão true): cookie persistente por SESSION_DAYS. Com false o cookie não tem
-   * maxAge e dura só a sessão do navegador (a assinatura continua expirando em SESSION_DAYS).
+   * "Lembrar meu acesso" (padrão true): cookie persistente por SESSION_DAYS, renovado com o uso (session-token.ts).
+   * Com false o cookie não tem maxAge, dura só a sessão do navegador e não se renova.
    */
   remember?: boolean;
-}
-
-/*
- * Cookie de sessão do INTEROS: "<payload base64url>.<HMAC-SHA256 base64url>", payload { uid, iat, iatMs, exp, via }
- * (`iat` e `exp` em segundos; `iatMs`, a hora da sessão em milissegundos). Emitido só pelo servidor depois que o
- * Supabase Auth confirma a identidade (/api/auth/session, via "auth") ou no acesso rápido do modo demonstração (via
- * "demo"). A marca `via` está dentro do trecho assinado: não dá para trocar nem retirar. Cookie emitido antes da marca
- * existir volta com `via` indefinido e é tratado como não verificado (travado como o acesso rápido). Revogação:
- * cookies com hora anterior a users.sessionsRevokedAt são recusados (sessionIssuedMs; cookie antigo, sem `iatMs`,
- * usa o segundo do `iat` — arredondado para baixo, então cai também no mesmo segundo do corte).
- */
-export interface SessionPayload {
-  uid: string;
-  iat: number;
-  /** Hora da sessão em ms (cookies anteriores a este campo não têm). */
-  iatMs?: number;
-  exp: number;
-  via?: SessionVia;
-}
-
-/** Hora da sessão em ms, para comparar com users.sessionsRevokedAt. */
-export function sessionIssuedMs(session: Pick<SessionPayload, "iat" | "iatMs">): number {
-  return session.iatMs ?? session.iat * 1000;
-}
-
-function sessionKey(): Buffer {
-  const secret = process.env.SESSION_COOKIE_SECRET;
-  if (!secret && process.env.NODE_ENV === "production") throw new Error("SESSION_COOKIE_SECRET não configurado");
-  // Chave derivada com rótulo próprio: o mesmo segredo assina os tokens do CSAT sem que um sirva para o outro.
-  return createHmac("sha256", secret ?? "dev-only-secret").update("interos-session-v1").digest();
-}
-
-function sign(payload: string): string {
-  return createHmac("sha256", sessionKey()).update(payload).digest("base64url");
-}
-
-export function encodeSession(uid: string, via: SessionVia, nowMs = Date.now()): string {
-  const iatMs = Math.floor(nowMs);
-  const iat = Math.floor(iatMs / 1000);
-  const payload = Buffer.from(JSON.stringify({ uid, iat, iatMs, exp: iat + SESSION_DAYS * 24 * 60 * 60, via } satisfies SessionPayload)).toString("base64url");
-  return `${payload}.${sign(payload)}`;
-}
-
-/** Payload de um cookie válido (assinatura e validade), ou null. */
-export function decodeSession(token: string, nowMs = Date.now()): SessionPayload | null {
-  const [payload, mac, extra] = token.split(".");
-  if (!payload || !mac || extra !== undefined) return null;
-  const expected = Buffer.from(sign(payload));
-  const given = Buffer.from(mac);
-  if (expected.length !== given.length || !timingSafeEqual(expected, given)) return null;
-  try {
-    const data = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as Partial<SessionPayload>;
-    if (typeof data.uid !== "string" || typeof data.iat !== "number" || typeof data.exp !== "number") return null;
-    if (data.exp * 1000 <= nowMs) return null;
-    // Só os dois valores conhecidos passam; qualquer outra coisa (ou a falta da marca) fica indefinida = não verificada.
-    const via: SessionVia | undefined = data.via === "auth" ? "auth" : data.via === "demo" ? "demo" : undefined;
-    const iatMs = typeof data.iatMs === "number" && Number.isFinite(data.iatMs) ? data.iatMs : undefined;
-    return { uid: data.uid, iat: data.iat, ...(iatMs !== undefined ? { iatMs } : {}), exp: data.exp, ...(via ? { via } : {}) };
-  } catch {
-    return null;
-  }
 }
 
 /** Grava o cookie de sessão do usuário (identidade já verificada pelo chamador). */
@@ -122,7 +60,7 @@ export async function createSession(uid: string, options: CreateSessionOptions):
   const issuedMs = Math.min(options.issuedAtMs ?? now, now);
   // Um público por navegador: a sessão interna apaga a do Portal do Contador (e vice-versa, partner-session.ts).
   store.delete(PARTNER_SESSION_COOKIE);
-  store.set(SESSION_COOKIE, encodeSession(uid, options.via, issuedMs), {
+  store.set(SESSION_COOKIE, encodeSession(uid, options.via, issuedMs, options.remember !== false), {
     httpOnly: true,
     secure: process.env.NODE_ENV === "production",
     sameSite: "lax",

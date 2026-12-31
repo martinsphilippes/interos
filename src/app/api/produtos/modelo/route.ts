@@ -6,6 +6,7 @@ import { getCommercialCatalog } from "@/server/products/catalog";
 import { blankTemplateContent, currentTemplateContent } from "@/server/products/import/export";
 import { loadImportContext } from "@/server/products/import/state";
 import { buildProductTemplate, type TemplateContent } from "@/server/products/import/template";
+import { fileDenied, fileProblem } from "@/server/files/http";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -41,7 +42,7 @@ async function currentContent(user: CurrentUser, generatedAt: string): Promise<T
  */
 export async function GET(request: Request) {
   const user = await requireApiPermission("admin.produtos.importar");
-  if (user instanceof Response) return user;
+  if (user instanceof Response) return fileDenied(request, user);
   const blank = new URL(request.url).searchParams.get("modelo") === "vazio";
   const now = new Date();
 
@@ -61,6 +62,6 @@ export async function GET(request: Request) {
     });
   } catch (error) {
     console.error(`[produtos] falha ao gerar o modelo de cadastro (${blank ? "em branco" : "com o cadastro atual"})`, error);
-    return NextResponse.json({ ok: false, error: "Não foi possível gerar a planilha. Tente de novo em instantes." }, { status: 500 });
+    return fileProblem(request, 500, "Não foi possível gerar a planilha. Tente de novo em instantes.");
   }
 }

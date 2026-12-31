@@ -480,7 +480,9 @@ describe("notas", () => {
     const denied = await download(noteId(w, cancelled));
     expect([denied.status, denied.headers.get("content-type")]).toEqual([404, "text/html; charset=utf-8"]);
     jar.clear();
-    expect(await (await download(noteId(w, cancelled))).text()).toContain("Sua sessão expirou");
+    // Sem sessão: a tela de entrar, que depois volta a este arquivo.
+    const signIn = await download(noteId(w, cancelled));
+    expect([signIn.status, signIn.headers.get("location")]).toEqual([303, expect.stringMatching(/^\/login\?(sessao=expirada&)?next=%2Fapi%2Fportal-contador%2F/)]);
   });
 
   const sheet = async (query: string) => SHEET(new Request(`${API}/planilha?${query}`, { headers: { accept: "text/html" } }));

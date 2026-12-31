@@ -1450,6 +1450,9 @@ export interface BillingCarne {
   at: string;
   by: string;
   byName?: string;
+  /** Alguém marcou o carnê como impresso (igual em todas as folhas). */
+  printedAt?: string;
+  printedByName?: string;
 }
 
 /**

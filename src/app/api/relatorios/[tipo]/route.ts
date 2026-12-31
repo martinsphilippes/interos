@@ -5,6 +5,7 @@ import { EXPORT_FORMATS, isReportKey, readReportFilters, type ExportFormat } fro
 import { reportToCsv } from "@/server/reports/export-csv";
 import { reportToXlsx } from "@/server/reports/export-xlsx";
 import { reportToPdf } from "@/server/reports/export-pdf";
+import { fileDenied, fileProblem } from "@/server/files/http";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -23,13 +24,13 @@ const CONTENT_TYPES: Record<ExportFormat, string> = {
  */
 export async function GET(request: Request, { params }: { params: Promise<{ tipo: string }> }) {
   const [user, { tipo }] = await Promise.all([requireApiPermission("gestao.relatorios.exportar"), params]);
-  if (user instanceof Response) return user;
-  if (!isReportKey(tipo)) return NextResponse.json({ error: "Relatório inexistente." }, { status: 404 });
-  if (!canAccessReport(user, tipo) || !can(user, reportExportKey(tipo))) return NextResponse.json({ ok: false, error: ACCESS_DENIED_MESSAGE }, { status: 403 });
+  if (user instanceof Response) return fileDenied(request, user);
+  if (!isReportKey(tipo)) return fileProblem(request, 404, "Relatório inexistente.");
+  if (!canAccessReport(user, tipo) || !can(user, reportExportKey(tipo))) return fileProblem(request, 403, ACCESS_DENIED_MESSAGE);
 
   const url = new URL(request.url);
   const format = (url.searchParams.get("formato") ?? "csv").toLowerCase();
-  if (!(EXPORT_FORMATS as readonly string[]).includes(format)) return NextResponse.json({ error: "Formato inválido: use csv, xlsx ou pdf." }, { status: 400 });
+  if (!(EXPORT_FORMATS as readonly string[]).includes(format)) return fileProblem(request, 400, "Formato inválido: use csv, xlsx ou pdf.");
 
   try {
     const data = await buildReport(tipo, readReportFilters(url.searchParams), user);
@@ -45,8 +46,8 @@ export async function GET(request: Request, { params }: { params: Promise<{ tipo
       },
     });
   } catch (error) {
-    if (error instanceof ReportAccessError) return NextResponse.json({ ok: false, error: error.message }, { status: 403 });
+    if (error instanceof ReportAccessError) return fileProblem(request, 403, error.message);
     console.error(`[relatorios] falha ao exportar ${tipo} em ${format}`, error);
-    return NextResponse.json({ error: "Não foi possível gerar o relatório." }, { status: 500 });
+    return fileProblem(request, 500, "Não foi possível gerar o relatório.");
   }
 }

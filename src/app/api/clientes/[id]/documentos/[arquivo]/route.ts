@@ -3,7 +3,7 @@ import { z } from "zod";
 import { requireApiPermission } from "@/server/auth/session";
 import { assertClientInScope, completeClientDocumentUpload, documentErrorResponse, documentViewer, getActiveClientDocumentFile, putClientDocumentChunk, toClientDocumentRow } from "@/server/clients/documents";
 import { streamFile } from "@/server/files/store";
-import { htmlErrorPage, readBodyLimited, storedFileHeaders, wantsHtml } from "@/server/files/http";
+import { fileDenied, htmlErrorPage, readBodyLimited, storedFileHeaders, wantsHtml } from "@/server/files/http";
 import { CLIENT_DOCUMENT_CATEGORY_MAX, CLIENT_DOCUMENT_TITLE_MAX, isInlineClientDocumentType } from "@/domain/client-documents";
 import { STORED_FILE_CHUNK_BYTES } from "@/domain/stored-files";
 
@@ -30,12 +30,7 @@ export async function GET(request: Request, { params }: Params) {
   const url = new URL(request.url);
   const page = wantsHtml(request);
   const user = await requireApiPermission("operacao.clientes.documentos.ver");
-  if (user instanceof Response) {
-    if (!page) return user;
-    return user.status === 401
-      ? htmlErrorPage(401, "Sua sessão expirou. Entre no INTEROS e abra o documento de novo.", { href: "/login", label: "Entrar no INTEROS" })
-      : htmlErrorPage(403, "Seu perfil não pode abrir documentos de clientes.");
-  }
+  if (user instanceof Response) return page ? fileDenied(request, user, "Seu perfil não pode abrir documentos de clientes.") : user;
   const { id, arquivo } = await params;
   const back = { href: `/clientes/${encodeURIComponent(id)}?aba=documentos`, label: "Voltar aos documentos do cliente" };
   try {

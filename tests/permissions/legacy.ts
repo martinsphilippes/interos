@@ -26,6 +26,7 @@ export const KEYS_AFTER_T0: readonly string[] = [
   "financeiro.assinaturas.configuracao.editar",
   "financeiro.assinaturas.configuracao.testar",
   // Faturamento (notas fiscais): tela nova de Financeiro (item novo no menu, depois de Cobranças).
+  "financeiro.carnes.ver",
   "financeiro.faturamento.ver",
   "financeiro.faturamento.configuracao.ver",
   "financeiro.faturamento.registrar",
@@ -113,7 +114,7 @@ export const KEYS_AFTER_T0: readonly string[] = [
 ];
 
 /** Rotas de telas novas em módulos antigos (itens de menu criados depois do T0). */
-export const HREFS_AFTER_T0: readonly string[] = ["/financeiro/faturamento", "/estoque", "/compras", "/admin/empresas-erp", "/admin/parceiros", "/certificados", "/cs/ponto", "/financeiro/remuneracao-variavel"];
+export const HREFS_AFTER_T0: readonly string[] = ["/financeiro/carnes", "/financeiro/faturamento", "/estoque", "/compras", "/admin/empresas-erp", "/admin/parceiros", "/certificados", "/cs/ponto", "/financeiro/remuneracao-variavel"];
 
 /** A chave (ou tela) pertence a um módulo criado depois do T0 (ou é uma chave nova)? */
 export function isAfterT0Key(key: string): boolean {
